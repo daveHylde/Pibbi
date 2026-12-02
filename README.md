@@ -451,26 +451,32 @@ Ported from [`@mobrienv/pi-tidy-tools`](https://github.com/mikeyobrien/pi-tidy-t
 Pibbi's `user-input` rule routes every question through the ask-user tool, and
 the card is Pibbi's too: `vendor/rpiv-ask-user-question/` is
 [`@juicesharp/rpiv-ask-user-question`](https://www.npmjs.com/package/@juicesharp/rpiv-ask-user-question)
-2.16.0's published tree with three patches, recorded in
+2.16.0's published tree with four patches, recorded in
 [`THIRD-PARTY.md`](THIRD-PARTY.md).
 
-The card sits in the transcript's block instead of across the terminal: an
-overlay **78 cells wide, bottom-centered** — the 3-cell icon column plus the
-75-cell center — so its rows begin where every other row does. Option numbers
-wear the icon column's Nerd Font digits, filled for the live row and outlined
-for the rest, and the unnumbered `Next` row takes the `➜` glyph:
+The card is a **band across the whole terminal**, the way Pi's dock is: its rules
+run edge to edge, its closing border is gone, and every line of text keeps the
+transcript's 3-cell icon column and 75-cell center — so labels start where reply
+text starts and the leftover columns are padding around the text, not a slab
+floating mid-page. One row per option: the plain digit in the icon column,
+accented on the live row, and that row alone carries its description. The
+unnumbered `Next` row takes `→`:
 
 ```text
-󰎤 Write the spec
-󰎧 Write the tickets
-󰎪 Type something.
+1  Write the spec
+   One ticket per deliverable.
+2  Write the tickets
+3  Type something.
 ```
 
-The pointer is gone because the filled digit is the cursor. Interaction is
-upstream's, unchanged: arrows navigate, `Enter` selects, `n` opens notes,
-`Ctrl+]` collapses, `Esc` cancels, and a multi-question call keeps its tabs and
-submit tab. Preview layouts stack, since a 78-cell card is under the
-side-by-side threshold.
+The pointer is gone because the accented digit is the cursor. Above the list
+sits one plain tab line — `Layout ✓ · Glyphs · Submit`, the live tab accented —
+and below it one dim hint: `enter select · ↑↓ move · n notes · tab next · esc
+cancel · Ctrl+] collapse`. Interaction is upstream's, unchanged: arrows
+navigate, `Enter` selects, `n` opens notes, `Tab` moves on, `Ctrl+]` collapses,
+`Esc` cancels, and a multi-question call keeps its tabs and submit tab. Previews
+stack inside the band and fill its column, since the 78-cell text block is under
+the side-by-side threshold.
 
 It is a fork, not a vendored copy, because Pi 1.7.0 gives an extension no hook
 into another extension's dialog: `registerToolRenderer` draws transcript tool

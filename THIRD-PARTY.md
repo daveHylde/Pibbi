@@ -172,30 +172,43 @@ to the first. So the only way to draw the card in Pibbi's layout is to own the
 card. Card interaction — keys, notes, collapse, custom answers, the submit tab —
 is upstream's code, untouched.
 
-### The three local patches
+### The four local patches
 
-- **P1 — the card is an overlay, 78 cells wide** (`presentation.ts`,
-  `ask-user-question.ts`). Upstream mounts the card in Pi's editor slot, which is
-  as wide as the terminal and cannot be narrowed from inside, so the card could
-  never line up with Pibbi's rows. `resolvePresentation()` returns
-  `OVERLAY_PRESENTATION` always, and the overlay asks for
-  `width: CARD_WIDTH` — the transcript's 3-cell icon column plus its 75-cell
-  center (see [`extensions/tool-rows-lib.ts`](extensions/tool-rows-lib.ts)) —
-  anchored `bottom-center`, which is where Pibbi centers that block. Pi clamps
-  the width on a terminal narrower than the card.
+- **P1 — the card is a full-width band** (`presentation.ts`,
+  `ask-user-question.ts`, `view/card-band.ts` new, `view/option-marker.ts`).
+  Upstream mounts the card in Pi's editor slot, which is as wide as the terminal
+  and cannot be narrowed from inside, so the card could never line up with
+  Pibbi's rows. `resolvePresentation()` returns `OVERLAY_PRESENTATION` always,
+  and the overlay asks for `width: terminal.columns` with no `col`: the band
+  spans the screen like Pi's dock, and `frameBand()` does the insetting — it
+  renders the dialog at `cardBand(columns).inner` (the transcript's 3-cell icon
+  column plus its 75-cell center, from
+  [`extensions/tool-rows-lib.ts`](extensions/tool-rows-lib.ts)), prefixes the
+  `padLeft` that puts that block where the transcript puts it, and redraws
+  rule-only rows at full width so the band is not cut in half.
 - **P2 — option numbers move into the icon column** (`view/option-marker.ts`,
   new; `view/components/wrapping-select.ts`, `multi-select-view.ts`,
   `submit-picker.ts`, `view/components/preview/preview-layout-decider.ts`).
   Upstream draws `❯ 1. Label`: pointer, number and separator inline. Pibbi draws
-  a Nerd Font digit-in-box glyph in the icon column and the label in the center
-  column — `nf-md-numeric_<n>_box` for the live row, `…_box_outline` for the
-  rest, the `➜` glyph for the unnumbered `Next` row. The pointer is gone because
-  the filled glyph is the cursor; the description wrap width follows the new
+  the plain digit in the icon column and the label in the center column — a
+  Nerd Font digit-in-box glyph reads as an anonymous square in a font that has
+  the family but not the detail, and the digit is the thing the user presses —
+  with `→` for the unnumbered action rows. The pointer is gone because the
+  accented digit is the cursor; the description wrap width follows the new
   prefix.
 - **P3 — the select theme styles the marker** (`state/build-questionnaire.ts`):
   `WrappingSelectTheme.marker` picks accent for the live row and muted for the
   rest, so `view/components/wrapping-select.ts` needs no theme functions of its
   own.
+- **P4 — the chrome is one row of it per thing** (`view/dialog-builder.ts`,
+  `view/components/tab-bar.ts`, `view/dialog-copy.ts`, `locales/en.json`,
+  `view/tab-content-strategy.ts`, `view/components/preview/*`). Upstream's card
+  is airy and its chrome is heavy: a description row under every option, a tab
+  bar of three glyph vocabularies, a closing border under a footer hint that
+  spells out every key twice over. Pibbi renders the description on the live
+  row only, one plain tab line, telegraphic hint copy, no closing border (the
+  dock's rule ends the band), no residual spacer under the footer, and a
+  preview box that fills the column instead of hugging its content.
 
 A machine that also has the npm package installed keeps the npm card: Pi keeps
 the first registration, and packages load in settings order. `/pibbi doctor`
@@ -213,7 +226,7 @@ npm pack @juicesharp/rpiv-ask-user-question@$V            # → juicesharp-rpiv-
 tar -xzf juicesharp-rpiv-ask-user-question-$V.tgz         # → package/
 rm -rf vendor/rpiv-ask-user-question                      # the whole tree, patches included
 mv package vendor/rpiv-ask-user-question                  # keep locales/, docs/, LICENSE
-# re-apply P1–P3 above by hand; view/option-marker.ts is new and keeps its Pibbi header
+# re-apply P1–P4 above by hand; view/option-marker.ts and view/card-band.ts are new and keep their Pibbi headers
 npm install --no-audit --no-fund                          # its deps may have moved
 npm test && npx tsc --noEmit && npm run smoke
 ```
@@ -221,8 +234,9 @@ npm test && npx tsc --noEmit && npm run smoke
 `npm run typecheck` does not cover `vendor/` — it is upstream's tree, written for
 upstream's own tsconfig, and it typechecks against the pi-tui typings of the
 release it was published with. What Pibbi checks is that the patches survive:
-`test/ask-user.test.ts` asserts the marker column and the card width, and the
-smoke asserts a real Pi offers `ask_user_question` from the vendored entry.
+`test/ask-user.test.ts` asserts the band geometry at several widths, the
+padding and edge-to-edge rules `frameBand()` draws, and the plain-digit markers;
+the smoke asserts a real Pi offers `ask_user_question` from the vendored entry.
 
 ## Mikey O'Brien's pi-tidy-tools
 
