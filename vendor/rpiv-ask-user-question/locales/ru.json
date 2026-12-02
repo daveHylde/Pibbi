@@ -21,8 +21,6 @@
   "review.incomplete": "⚠ Ответьте на оставшиеся вопросы перед отправкой:",
 
   "preview.no_preview": "Предпросмотр недоступен",
-  "preview.notes_affordance": "Заметки: нажмите {key}, чтобы добавить заметки",
-  "preview.notes_edit_affordance": "Заметка сохранена: нажмите {key}, чтобы изменить",
   "notes.header": "Заметки:",
   "notes.saved_label": "Заметка к этому ответу:",
 

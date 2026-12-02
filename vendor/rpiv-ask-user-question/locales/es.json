@@ -21,8 +21,6 @@
   "review.incomplete": "⚠ Responde las preguntas restantes antes de enviar:",
 
   "preview.no_preview": "Vista previa no disponible",
-  "preview.notes_affordance": "Notas: pulsa {key} para añadir notas",
-  "preview.notes_edit_affordance": "Nota guardada: pulsa {key} para editarla",
   "notes.header": "Notas:",
   "notes.saved_label": "Nota para esta respuesta:",
 

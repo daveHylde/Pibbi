@@ -23,7 +23,7 @@ export { ICON_COL };
 /** The glyph plus blanks, padded to fill the icon column. */
 function iconColumn(text: string): string {
 	const cells = [...text].length;
-	return text + " ".repeat(Math.max(1, ICON_COL - cells));
+	return text + " ".repeat(Math.max(0, ICON_COL - cells));
 }
 
 /** Marker for a numbered row. Numbers past 9 still fit the column: two cells + one blank. */
@@ -54,5 +54,7 @@ export function blankIconColumn(): string {
 export function cardBand(columns: number): { width: number; padLeft: number; inner: number } {
 	const width = Math.max(1, Math.floor(columns));
 	const L = layout(width);
-	return { width, padLeft: L.centerStart - L.icon, inner: L.icon + L.center };
+	// `layout()` floors its center at one cell, so on a 1–3 column terminal the block is wider
+	// than the band: keep `inner` inside `width` so `frameBand` never pads a row wider than it.
+	return { width, padLeft: L.centerStart - L.icon, inner: Math.min(width, L.icon + L.center) };
 }

@@ -16,6 +16,13 @@ import {
 	cardBand,
 	numberMarker,
 } from "../vendor/rpiv-ask-user-question/view/option-marker.ts";
+import { TabBar } from "../vendor/rpiv-ask-user-question/view/components/tab-bar.ts";
+import { WrappingSelect } from "../vendor/rpiv-ask-user-question/view/components/wrapping-select.ts";
+import {
+	BORDER_HORIZONTAL_OVERHEAD,
+	BORDER_INNER_PADDING_HORIZONTAL,
+	computeBoxDimensions,
+} from "../vendor/rpiv-ask-user-question/view/components/preview/preview-box-renderer.ts";
 
 test("the card's text is as wide as the transcript's icon column plus center", () => {
 	assert.equal(CARD_WIDTH, ICON_COL + CENTER);
@@ -71,4 +78,45 @@ test("markers are the digits themselves, in the icon column", () => {
 	assert.equal(blankIconColumn(), " ".repeat(ICON_COL));
 	// Distinct digits, so two rows never wear the same mark.
 	assert.equal(new Set([1, 2, 3, 4, 5].map((number) => numberMarker(number))).size, 5);
+});
+
+test("one row per option: only the live row shows its description", () => {
+	const theme = {
+		selectedText: (text: string) => text,
+		description: (text: string) => text,
+		scrollInfo: (text: string) => text,
+		marker: (text: string) => text,
+	};
+	const select = new WrappingSelect(
+		[
+			{ kind: "option", label: "Band full width", description: "Across the terminal." },
+			{ kind: "option", label: "78-cell card", description: "A slab in the middle." },
+		],
+		10,
+		theme,
+	);
+	const rows = select.render(78);
+	assert.equal(rows.length, 3, "two options and the live row's description");
+	assert.match(rows[0] ?? "", /^1 {2}Band full width$/u);
+	assert.equal(rows[1], " ".repeat(3) + "Across the terminal.");
+	assert.match(rows[2] ?? "", /^2 {2}78-cell card$/u);
+});
+
+test("the tab line is words and one check mark, and adds no blank row", () => {
+	const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
+	const bar = new TabBar(theme as never);
+	bar.setProps({
+		tabs: [
+			{ label: "Layout", answered: true, active: true },
+			{ label: "Glyphs", answered: false, active: false },
+		],
+		submit: { active: false, allAnswered: false },
+	});
+	assert.deepEqual(bar.render(78), ["Layout ✓ · Glyphs · Submit"], "one row, no arrow or box glyphs");
+});
+
+test("a preview box fills the column it sits in", () => {
+	const { innerWidth, boxWidth } = computeBoxDimensions(76);
+	assert.equal(innerWidth, 76, "content width is the column, not the widest line");
+	assert.equal(boxWidth, innerWidth + BORDER_HORIZONTAL_OVERHEAD + 2 * BORDER_INNER_PADDING_HORIZONTAL);
 });

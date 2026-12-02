@@ -1,15 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { MarkdownTheme } from "@earendil-works/pi-tui";
-import { DEFAULT_NOTES_KEY, formatNotesKeyForDisplay } from "../../../config.ts";
-import { t } from "../../../state/i18n-bridge.ts";
 import type { QuestionData } from "../../../tool/types.ts";
-import { KEY_PLACEHOLDER } from "../../dialog-copy.ts";
-import {
-	MAX_PREVIEW_HEIGHT_SIDE_BY_SIDE,
-	MAX_PREVIEW_HEIGHT_STACKED,
-	MarkdownContentCache,
-	NOTES_AFFORDANCE_OVERHEAD,
-} from "./markdown-content-cache.ts";
+import { MAX_PREVIEW_HEIGHT_SIDE_BY_SIDE, MAX_PREVIEW_HEIGHT_STACKED, MarkdownContentCache } from "./markdown-content-cache.ts";
 import {
 	BORDER_HORIZONTAL_OVERHEAD,
 	BORDER_INNER_PADDING_HORIZONTAL,
@@ -19,56 +11,29 @@ import {
 } from "./preview-box-renderer.ts";
 import type { PreviewLayoutMode } from "./preview-layout-decider.ts";
 
-/**
- * Affordance text shown below the bordered preview when focused on a preview-bearing option.
- * Re-exported by `preview-pane.ts` for the existing test surface.
- */
-export const NOTES_AFFORDANCE_TEMPLATE = `Notes: press ${KEY_PLACEHOLDER} to add notes`;
-/** Affordance text once the question carries a saved note (#197). */
-export const NOTES_EDIT_AFFORDANCE_TEMPLATE = `Note saved: press ${KEY_PLACEHOLDER} to edit`;
-/** Default-key (`n`) renderings of the two affordance templates. */
-export const NOTES_AFFORDANCE_TEXT = NOTES_AFFORDANCE_TEMPLATE.replace(KEY_PLACEHOLDER, DEFAULT_NOTES_KEY);
-export const NOTES_EDIT_AFFORDANCE_TEXT = NOTES_EDIT_AFFORDANCE_TEMPLATE.replace(KEY_PLACEHOLDER, DEFAULT_NOTES_KEY);
-
-/**
- * Which notes affordance the block shows under the preview: `add` / `edit` (no note yet /
- * a saved note) while the pane is focused with the notes editor closed, `none` otherwise.
- * Decided by the pane from its props; the row itself is kept either way (height-stable).
- */
-export type NotesAffordance = "add" | "edit" | "none";
-
-function affordanceText(affordance: Exclude<NotesAffordance, "none">, notesKey: string): string {
-	const text =
-		affordance === "edit"
-			? t("preview.notes_edit_affordance", NOTES_EDIT_AFFORDANCE_TEMPLATE)
-			: t("preview.notes_affordance", NOTES_AFFORDANCE_TEMPLATE);
-	return text.replace(KEY_PLACEHOLDER, formatNotesKeyForDisplay(notesKey));
-}
-
-/** Content row budget for a layout mode: preview cap minus border + affordance overhead. */
+/** Content row budget for a layout mode: the preview cap minus the borders. */
 function contentBudgetFor(mode: PreviewLayoutMode): number {
 	const cap = mode === "side-by-side" ? MAX_PREVIEW_HEIGHT_SIDE_BY_SIDE : MAX_PREVIEW_HEIGHT_STACKED;
-	return Math.max(1, cap - BORDER_VERTICAL_OVERHEAD - NOTES_AFFORDANCE_OVERHEAD);
+	return Math.max(1, cap - BORDER_VERTICAL_OVERHEAD);
 }
 
 /**
  * Rows a preview block uses for `rawRows` of content. Unconstrained (no `maxRows`), content is
- * capped by the layout's fixed budget and the notes affordance is kept. Under a `maxRows`
- * allowance that the full block would exceed, the affordance (2 rows — the footer hint already
- * names the notes key) goes first, then content shrinks so the box still closes with its
- * "N lines hidden" count. Undefined when not even one content row fits inside a border.
+ * capped by the layout's fixed budget. Under a `maxRows` allowance that the full block would
+ * exceed, content shrinks so the box still closes with its "N lines hidden" count. Undefined
+ * when not even one content row fits inside a border.
  */
 function fitBlock(
 	rawRows: number,
 	mode: PreviewLayoutMode,
 	maxRows: number | undefined,
-): { contentRows: number; affordance: boolean } | undefined {
+): { contentRows: number } | undefined {
 	const contentRows = Math.min(rawRows, contentBudgetFor(mode));
-	if (maxRows === undefined || BORDER_VERTICAL_OVERHEAD + contentRows + NOTES_AFFORDANCE_OVERHEAD <= maxRows) {
-		return { contentRows, affordance: true };
+	if (maxRows === undefined || BORDER_VERTICAL_OVERHEAD + contentRows <= maxRows) {
+		return { contentRows };
 	}
 	const fitted = Math.min(contentRows, maxRows - BORDER_VERTICAL_OVERHEAD);
-	return fitted >= 1 ? { contentRows: fitted, affordance: false } : undefined;
+	return fitted >= 1 ? { contentRows: fitted } : undefined;
 }
 
 /** Inner (padding-aware) content width for a total block width. */
@@ -80,8 +45,6 @@ export interface PreviewBlockRendererConfig {
 	question: QuestionData;
 	theme: Theme;
 	markdownTheme: MarkdownTheme;
-	/** Resolved notes key (`resolveNotesKey` output), named by the affordance. */
-	notesKey: string;
 }
 
 /**
@@ -91,17 +54,16 @@ export interface PreviewBlockRendererConfig {
  * NOT a `Component` — pure render-and-measure helper consumed by `PreviewPane`. The layout mode
  * is threaded as an explicit param (never re-derived from column width post-split).
  *
- * The affordance row is always emitted (visually empty when gated) so the preview block's row
- * count is height-stable across affordance-state transitions.
+ * Pibbi fork: the block is the box. Upstream emitted a notes-affordance row under it (always,
+ * blank when gated); the card's footer names the notes key, so the row and its blank separator
+ * are gone and the block's row count is the box's.
  */
 export class PreviewBlockRenderer {
 	private readonly theme: Theme;
 	private readonly cache: MarkdownContentCache;
-	private readonly notesKey: string;
 
 	constructor(config: PreviewBlockRendererConfig) {
 		this.theme = config.theme;
-		this.notesKey = config.notesKey;
 		this.cache = new MarkdownContentCache(config.question, config.theme, config.markdownTheme);
 	}
 
@@ -119,27 +81,24 @@ export class PreviewBlockRenderer {
 
 	/**
 	 * Height contribution of the preview block — always equal to `renderBlock(...).length`
-	 * for the same arguments (the affordance overhead is not gated by the `NotesAffordance`).
-	 * `maxRows` is the row allowance the dialog can give the block; see `fitBlock`.
+	 * for the same arguments. `maxRows` is the row allowance the dialog can give the block;
+	 * see `fitBlock`.
 	 */
 	blockHeight(width: number, optionIndex: number, mode: PreviewLayoutMode, maxRows?: number): number {
 		const rawRows = this.cache.bodyFor(optionIndex, innerWidthFor(width)).length;
 		const fit = fitBlock(rawRows, mode, maxRows);
-		return fit ? BORDER_VERTICAL_OVERHEAD + fit.contentRows + (fit.affordance ? NOTES_AFFORDANCE_OVERHEAD : 0) : 0;
+		return fit ? BORDER_VERTICAL_OVERHEAD + fit.contentRows : 0;
 	}
 
 	/**
-	 * Render the preview block at `width`: bordered box, then (when it fits) a blank separator
-	 * and the notes-affordance row. `affordance` picks the text (`none` blanks it), shown only when
-	 * the option carries a preview; the row is emitted (empty when gated) whenever the block keeps
-	 * it, so the row count only depends on the fit. Under a `maxRows` allowance the box always closes and its bottom border
-	 * counts the lines left out; with no room for a box the block is empty.
+	 * Render the preview block at `width`: the bordered box, nothing under it. Under a `maxRows`
+	 * allowance the box always closes and its bottom border counts the lines left out; with no
+	 * room for a box the block is empty. `blockHeight(...)` equals this length.
 	 */
 	renderBlock(
 		width: number,
 		optionIndex: number,
 		mode: PreviewLayoutMode,
-		affordance: NotesAffordance,
 		maxRows?: number,
 	): string[] {
 		const maxInnerWidth = innerWidthFor(width);
@@ -149,12 +108,11 @@ export class PreviewBlockRenderer {
 		const hidden = raw.length - fit.contentRows;
 		const contentLines = hidden > 0 ? raw.slice(0, fit.contentRows) : raw;
 
-		const { boxWidth } = computeBoxDimensions(contentLines, maxInnerWidth);
+		const { boxWidth } = computeBoxDimensions(maxInnerWidth);
 		const colorFn = (s: string) => this.theme.fg("accent", s);
 		const boxedLines = renderBorderedBox(contentLines, boxWidth, colorFn, hidden);
-		// Pibbi fork: the box is the block. The affordance row is gone (see
-		// `NOTES_AFFORDANCE_OVERHEAD`) — the card's footer already names the notes key.
-		void affordance;
+		// Pibbi fork: the box is the block. Upstream drew a notes-affordance row under it;
+		// the card's footer already names the notes key, so the row is gone.
 		return boxedLines;
 	}
 }

@@ -10,8 +10,6 @@ export const BORDER_VERTICAL_OVERHEAD = 2;
 export const BORDER_HORIZONTAL_OVERHEAD = 2;
 /** Inner horizontal padding (1 col) between each border bar and content area. */
 export const BORDER_INNER_PADDING_HORIZONTAL = 1;
-/** Floor for the preview box's inner content width — CC parity (`PreviewBox.minWidth`). */
-export const BOX_MIN_CONTENT_WIDTH = 40;
 
 /**
  * Drops fenced-code-block marker lines (` ``` ` opener/closer) from rendered markdown.
@@ -61,25 +59,17 @@ export function renderBorderedBox(
 }
 
 /**
- * Compute box dimensions from content lines. Pure of args.
+ * Compute box dimensions from the column the box sits in. Pure of args.
  *
- * CC parity:
- *   contentWidth = max(minWidth, widestRenderedLine)
- *   boxWidth     = min(contentWidth + 4, effectiveMaxWidth)
- *
- * Trailing whitespace is stripped before measuring because pi-tui's
- * `Markdown.render(width)` pads every line to `width`, which would otherwise force
- * the box to fill the whole column allocation.
+ * Pibbi fork: upstream sized the box to its widest rendered line (`max(minWidth,
+ * widest) + 4`, capped at the column) so it hugged its content — under a full-width
+ * band that left a ragged right edge, and every line of pi-tui's `Markdown.render`
+ * is padded to `width` anyway. The box spans the column it is given.
  */
 export function computeBoxDimensions(
-	contentLines: readonly string[],
 	maxInnerWidth: number,
 ): { innerWidth: number; boxWidth: number } {
-	// Pibbi fork: the box spans the column it sits in. A box hugging its content left a
-	// ragged right edge under a full-width band.
-	void contentLines;
-	void BOX_MIN_CONTENT_WIDTH;
-	const innerWidth = maxInnerWidth;
+	const innerWidth = Math.max(0, maxInnerWidth);
 	const boxWidth = innerWidth + BORDER_HORIZONTAL_OVERHEAD + 2 * BORDER_INNER_PADDING_HORIZONTAL;
 	return { innerWidth, boxWidth };
 }

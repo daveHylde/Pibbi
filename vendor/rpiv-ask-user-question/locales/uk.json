@@ -21,8 +21,6 @@
   "review.incomplete": "⚠ Дайте відповіді на решту питань перед надсиланням:",
 
   "preview.no_preview": "Попередній перегляд недоступний",
-  "preview.notes_affordance": "Нотатки: натисніть {key}, щоб додати нотатки",
-  "preview.notes_edit_affordance": "Нотатку збережено: натисніть {key}, щоб змінити",
   "notes.header": "Нотатки:",
   "notes.saved_label": "Нотатка до цієї відповіді:",
 

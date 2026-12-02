@@ -23,7 +23,12 @@ export interface TabBarProps {
 export class TabBar implements StatefulView<TabBarProps> {
 	private props: TabBarProps;
 
-	constructor(private readonly theme: Theme) {
+	private readonly theme: Theme;
+
+	// Explicit field, not a parameter property: the repo's runner is `node --experimental-strip-types`,
+	// which cannot transform parameter properties — and this file is covered by `test/ask-user.test.ts`.
+	constructor(theme: Theme) {
+		this.theme = theme;
 		this.props = { tabs: [], submit: { active: false, allAnswered: false } };
 	}
 
@@ -49,6 +54,6 @@ export class TabBar implements StatefulView<TabBarProps> {
 			? this.theme.fg("accent", this.theme.bold(SUBMIT_TAB_LABEL))
 			: this.theme.fg(submit.allAnswered ? "success" : "dim", SUBMIT_TAB_LABEL);
 		pieces.push(submitLabel);
-		return [truncateToWidth(pieces.join(TAB_SEPARATOR), width, ""), ""];
+		return [truncateToWidth(pieces.join(TAB_SEPARATOR), width, "")];
 	}
 }

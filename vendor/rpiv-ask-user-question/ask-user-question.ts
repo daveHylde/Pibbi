@@ -22,15 +22,12 @@ import {
 	type Presentation,
 	resolvePresentation,
 	rowBudgetForHost,
-	STACKED_OVERLAY_PRESENTATION,
-	YIELD_TO_OVERLAY,
 } from "./presentation.ts";
 import { type DialogUI, hasDialogUI, runRpcQuestionnaire } from "./rpc-fallback.ts";
 import { displayLabel, t } from "./state/i18n-bridge.ts";
 import { sentinelsToAppend } from "./state/row-intent.ts";
 import { normalizeQuestionParams, prepareQuestionArguments } from "./tool/normalize-params.ts";
 import { buildQuestionnaireResponse, buildToolResult } from "./tool/response-envelope.ts";
-import { CARD_WIDTH } from "./view/option-marker.ts";
 import {
 	MAX_OPTIONS,
 	MAX_QUESTIONS,
@@ -134,8 +131,6 @@ type SessionModule = typeof import("./state/questionnaire-session.ts");
 
 type SessionRef = { current: import("./state/questionnaire-session.ts").QuestionnaireSession | null };
 type OverlayHandleRef = { current: OverlayHandle | undefined };
-/** The mount's terminal, reachable from the overlay options resolved right after the factory. */
-type TerminalRef = { current: { columns: number } | undefined };
 /**
  * Pi's `custom()` options plus `blocked` (OSC 7501 program status): honoured inline on Pi 1.5.0+
  * and for overlays on 1.5.1+, ignored by older Pi, whose typings lack it.
@@ -178,6 +173,9 @@ export async function loadQuestionnaireSession(): Promise<SessionLoad> {
 	return { ok: true, module: mod };
 }
 
+/** Set once the factory sees the TUI: true when another overlay (e.g. `/btw`) is already up. */
+type StackedRef = { current: boolean };
+
 /**
  * Register the raw terminal listener that toggles collapse while the overlay is hidden.
  * Returns the remover, or undefined when the key is off / the host has no raw input hook —
@@ -188,12 +186,19 @@ function registerCollapseKeyListener(
 	collapseKey: string,
 	sessionRef: SessionRef,
 	overlayHandleRef: OverlayHandleRef,
+	stackedRef: StackedRef,
 ): (() => void) | undefined {
 	if (collapseKey === COLLAPSE_KEY_OFF || typeof ctx.ui.onTerminalInput !== "function") return undefined;
 	let hasAnnouncedHide = false;
 	return ctx.ui.onTerminalInput((data) => {
 		const handle = overlayHandleRef.current;
 		if (!handle) return undefined;
+		// Pibbi fork: the card is always an overlay, so a question opened over another
+		// overlay is stacked — see `stackedRef`. It must not hide: Pi closes an
+		// overlay-mode `ui.custom` by popping the TOPMOST overlay, so hiding would strand
+		// the card above `/btw` and leave its promise unsettled (the agent hangs). Collapse
+		// falls back to the visible one-line row there (`canReopenWhileHidden` is false).
+		if (stackedRef.current) return undefined;
 		// Only act while the questionnaire is hidden (its handleInput is
 		// unreachable) or actually focused. When some other overlay is on
 		// top (e.g. `/btw`), leave the keystroke to that overlay instead of
@@ -227,7 +232,7 @@ function makeSessionFactory(config: {
 	canReopenWhileHidden: boolean;
 	presentation: Presentation;
 	sessionRef: SessionRef;
-	terminalRef: TerminalRef;
+	stackedRef: StackedRef;
 	open: OpenQuestionnaire;
 	Session: SessionModule["QuestionnaireSession"];
 }) {
@@ -240,7 +245,7 @@ function makeSessionFactory(config: {
 		canReopenWhileHidden,
 		presentation,
 		sessionRef,
-		terminalRef,
+		stackedRef,
 		open,
 		Session,
 	} = config;
@@ -251,12 +256,8 @@ function makeSessionFactory(config: {
 		done: (result: QuestionnaireResult) => void,
 	): import("./state/questionnaire-session.ts").QuestionnaireSessionComponent => {
 		// The factory runs at mount time — the first point the TUI is reachable — so this is
-		// where an inline mount notices an overlay already on screen and gives the slot up.
-		terminalRef.current = tui.terminal;
-		if (!presentation.overlay && mustYieldInlineSlot(tui)) {
-			done(YIELD_TO_OVERLAY);
-			return INERT_COMPONENT;
-		}
+		// where a card notices an overlay already on screen (see `stackedRef`).
+		stackedRef.current = mustYieldInlineSlot(tui);
 		// Answered from outside before this mount (a host may mount late, e.g. a lane
 		// console): close at once with that answer.
 		if (open.settled) {
@@ -291,7 +292,7 @@ function makeSessionFactory(config: {
 			},
 			collapseKey,
 			notesKey,
-			canReopenWhileHidden,
+			canReopenWhileHidden: canReopenWhileHidden && !stackedRef.current,
 			rowBudget: rowBudgetForHost(tui.terminal, presentation.rowBudget),
 		});
 		sessionRef.current = session;
@@ -326,11 +327,14 @@ async function mountQuestionnaire(config: {
 	const { ctx, collapseKey, presentation } = config;
 	const sessionRef: SessionRef = { current: null };
 	const overlayHandleRef: OverlayHandleRef = { current: undefined };
-	// Pi resolves `overlayOptions` after the factory runs, so the factory's `tui` is the room
-	// the options get to see the terminal — and `layout()` needs its width to place the card.
-	const terminalRef: TerminalRef = { current: undefined };
+	// Pibbi fork: `width: "100%"`. The band spans the terminal like Pi's dock, and
+	// `frameBand` pads the dialog out to whatever width the overlay is rendered at. Pi
+	// re-resolves a `"100%"` per frame, so the card follows a terminal resize; a number
+	// captured at mount would freeze it. `anchor` owns the row: the card grows upward from
+	// the dock.
+	const stackedRef: StackedRef = { current: false };
 	const removeOverlayInputListener = presentation.hideOnCollapse
-		? registerCollapseKeyListener(ctx, collapseKey, sessionRef, overlayHandleRef)
+		? registerCollapseKeyListener(ctx, collapseKey, sessionRef, overlayHandleRef, stackedRef)
 		: undefined;
 	// Hiding the overlay is only reversible through the raw listener above, so the session
 	// may emit `setHidden` only when it was actually registered; otherwise collapse falls
@@ -345,12 +349,10 @@ async function mountQuestionnaire(config: {
 				overlayOptions: () => {
 					// Pibbi fork: the card is a band across the terminal, like Pi's dock — the
 					// dialog itself keeps the transcript's icon column + center block and pads the
-					// rest (see card-band.ts). `anchor` owns the row: the card grows upward from
-					// the dock, and Pi clamps the width to the terminal.
-					const columns = terminalRef.current?.columns;
+					// rest (see card-band.ts).
 					return {
 						anchor: "bottom-center" as const,
-						width: columns ?? CARD_WIDTH,
+						width: "100%" as const,
 						maxHeight: "100%" as const,
 						margin: { left: 0, right: 0, bottom: 0 },
 					};
@@ -363,7 +365,7 @@ async function mountQuestionnaire(config: {
 		: { overlay: false, blocked };
 	try {
 		return await ctx.ui.custom<QuestionnaireResult>(
-			makeSessionFactory({ ...config, canReopenWhileHidden, sessionRef, terminalRef }),
+			makeSessionFactory({ ...config, canReopenWhileHidden, sessionRef, stackedRef }),
 			options,
 		);
 	} finally {
@@ -429,17 +431,12 @@ async function runTuiPath(pi: ExtensionAPI, ctx: ExtensionContext, typed: Questi
 				open.answeredEarly,
 			]);
 
-		// Pi's editor slot (#253); the overlay only while another questionnaire holds the slot,
-		// or stacked when another overlay is already on screen (see below).
+		// Pibbi fork: always the overlay. Whether another overlay is already on screen is
+		// settled in the factory, which is the first point the TUI is reachable (see
+		// `stackedRef`).
 		presentation = resolvePresentation();
 		emitTerminalAttention();
-		let result = await mount(presentation);
-		if (result === YIELD_TO_OVERLAY) {
-			// Another overlay was on screen: stack on top of it instead (see mustYieldInlineSlot).
-			presentation.release?.();
-			presentation = STACKED_OVERLAY_PRESENTATION;
-			result = await mount(presentation);
-		}
+		const result = await mount(presentation);
 
 		if (result === undefined) {
 			// The RPC walker takes over; its prompts cannot be answered from outside.

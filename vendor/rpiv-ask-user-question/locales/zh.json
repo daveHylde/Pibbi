@@ -23,8 +23,6 @@
   "review.incomplete": "⚠ 提交前请先回答以下问题：",
 
   "preview.no_preview": "暂无预览",
-  "preview.notes_affordance": "备注：按 {key} 添加",
-  "preview.notes_edit_affordance": "备注已保存：按 {key} 编辑",
   "notes.header": "备注：",
   "notes.saved_label": "此回答的备注：",
 

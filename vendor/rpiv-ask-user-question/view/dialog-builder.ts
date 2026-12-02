@@ -38,14 +38,14 @@ export {
 const MIN_SCROLL_ROWS_WITH_PINNED_HEADING = 3;
 
 /** The band ends where its content does: trailing blank rows would paint an empty tail. */
-function trimTrailingBlanks(lines: string[]): string[] {
+function trimTrailingBlanks(lines: readonly string[]): string[] {
 	let end = lines.length;
 	while (end > 0 && (lines[end - 1] ?? "").trim() === "") end--;
 	return lines.slice(0, end);
 }
 
 /** Terminal too small for any middle content — show just chrome, hard-clamped to termRows. */
-function renderChromeOnly(natural: string[], topFixed: number, bottomFixed: number, termRows: number): string[] {
+function renderChromeOnly(natural: readonly string[], topFixed: number, bottomFixed: number, termRows: number): string[] {
 	const chromeOnly = [...natural.slice(0, topFixed), ...natural.slice(natural.length - bottomFixed)];
 	return chromeOnly.length > termRows ? chromeOnly.slice(0, termRows) : chromeOnly;
 }
@@ -73,10 +73,6 @@ export interface DialogConfig {
 	tabsByIndex: ReadonlyArray<TabComponents>;
 	/** Optional so single-question mode and non-submit tests can omit it; SubmitTabStrategy falls back to Spacer rows. */
 	submitPicker?: Component;
-	/** Worst-case body height across all tabs/options. Determines the stable overall dialog footprint. */
-	getBodyHeight: (width: number) => number;
-	/** Body height of the CURRENTLY active tab/option. The chrome subtracts this from `getBodyHeight` to absorb the residual OUTSIDE the bordered region. */
-	getCurrentBodyHeight: (width: number) => number;
 	/**
 	 * Row budget getter, read at render time: `tui.terminal.rows` passed through the
 	 * presentation's row budget (identity for the overlay, capped for inline).
@@ -106,7 +102,6 @@ export class DialogView implements StatefulView<DialogProps> {
 	private readonly config: DialogConfig;
 	private readonly questionStrategy: TabContentStrategy;
 	private readonly submitStrategy: TabContentStrategy | undefined;
-	private readonly maxFooterRowCount: number;
 
 	constructor(config: DialogConfig, initialProps: DialogProps) {
 		this.config = config;
@@ -118,7 +113,6 @@ export class DialogView implements StatefulView<DialogProps> {
 			tabsByIndex: config.tabsByIndex,
 			notesInput: config.notesInput,
 			isMulti: config.isMulti,
-			getCurrentBodyHeight: config.getCurrentBodyHeight,
 			collapseKey: config.collapseKey,
 			notesKey: config.notesKey,
 		});
@@ -131,7 +125,6 @@ export class DialogView implements StatefulView<DialogProps> {
 					notesKey: config.notesKey,
 				})
 			: undefined;
-		this.maxFooterRowCount = Math.max(this.questionStrategy.footerRowCount, this.submitStrategy?.footerRowCount ?? 0);
 	}
 
 	setProps(props: DialogProps): void {
@@ -157,7 +150,7 @@ export class DialogView implements StatefulView<DialogProps> {
 
 		// Fixed region sizes (deterministic from structure).
 		// TabBar.render() returns [tabLine, ""] — always 2 rows.
-		const topFixed = 1 + (this.config.isMulti && this.config.tabBar ? 2 : 0) + 1;
+		const topFixed = 1 + (this.config.isMulti && this.config.tabBar ? 1 : 0) + 1;
 		const bottomFixed = strategy.footerRowCount;
 		const termRows = this.config.getTerminalRows();
 
@@ -166,7 +159,6 @@ export class DialogView implements StatefulView<DialogProps> {
 			termRows - topFixed - headingHeight - bottomFixed - this.rowsAroundBody(strategy, width),
 		);
 
-		// Build container WITHOUT residual spacer — spacer handled below based on overflow.
 		const natural = this.buildContainerFromStrategy(strategy, headingRowCache).render(width);
 
 		// Pibbi fork: no residual spacer. Upstream padded the dialog below its footer to a
@@ -212,7 +204,7 @@ export class DialogView implements StatefulView<DialogProps> {
 		return result.length > termRows ? result.slice(0, termRows) : result;
 	}
 
-	/** Rows between the body and the bottom border: the body's trailing Spacer(1) plus any mid rows (e.g. the notes editor). */
+	/** Rows between the body and the footer: the body's trailing Spacer(1) plus any mid rows (e.g. the notes editor). */
 	private rowsAroundBody(strategy: TabContentStrategy, width: number): number {
 		return 1 + strategy.midRows(this.liveProps.state).reduce((rows, c) => rows + c.render(width).length, 0);
 	}
@@ -270,7 +262,6 @@ export class DialogView implements StatefulView<DialogProps> {
 		// ends it — two rules one row apart read as a box drawn around nothing.
 		for (const c of strategy.footerRows(state)) container.addChild(c);
 
-		// BodyResidualSpacer moved out of Container — handled in render().
 		return container;
 	}
 }

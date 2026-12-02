@@ -179,13 +179,20 @@ is upstream's code, untouched.
   Upstream mounts the card in Pi's editor slot, which is as wide as the terminal
   and cannot be narrowed from inside, so the card could never line up with
   Pibbi's rows. `resolvePresentation()` returns `OVERLAY_PRESENTATION` always,
-  and the overlay asks for `width: terminal.columns` with no `col`: the band
-  spans the screen like Pi's dock, and `frameBand()` does the insetting — it
-  renders the dialog at `cardBand(columns).inner` (the transcript's 3-cell icon
-  column plus its 75-cell center, from
+  and the overlay asks for `width: "100%"` with no `col`: the band spans the
+  screen like Pi's dock and follows a terminal resize, because Pi re-resolves a
+  percentage every frame while a number captured at mount would freeze it.
+  `frameBand()` does the insetting — it renders the dialog at
+  `cardBand(columns).inner` (the transcript's 3-cell icon column plus its
+  75-cell center, from
   [`extensions/tool-rows-lib.ts`](extensions/tool-rows-lib.ts)), prefixes the
   `padLeft` that puts that block where the transcript puts it, and redraws
-  rule-only rows at full width so the band is not cut in half.
+  rule-only rows at full width so the band is not cut in half. Forcing the
+  overlay also retires upstream's inline-slot guard, so its job — never *hide* a
+  card that is stacked over another overlay (`/btw`), where pi-tui would pop the
+  wrong overlay and leave the question's promise unsettled — moves into the
+  factory, which checks `mustYieldInlineSlot(tui)` at mount and keeps the
+  collapse one row tall instead (`ask-user-question.ts`).
 - **P2 — option numbers move into the icon column** (`view/option-marker.ts`,
   new; `view/components/wrapping-select.ts`, `multi-select-view.ts`,
   `submit-picker.ts`, `view/components/preview/preview-layout-decider.ts`).
@@ -201,14 +208,17 @@ is upstream's code, untouched.
   rest, so `view/components/wrapping-select.ts` needs no theme functions of its
   own.
 - **P4 — the chrome is one row of it per thing** (`view/dialog-builder.ts`,
-  `view/components/tab-bar.ts`, `view/dialog-copy.ts`, `locales/en.json`,
+  `view/components/tab-bar.ts`, `view/dialog-copy.ts`, `locales/*.json`,
   `view/tab-content-strategy.ts`, `view/components/preview/*`). Upstream's card
   is airy and its chrome is heavy: a description row under every option, a tab
   bar of three glyph vocabularies, a closing border under a footer hint that
-  spells out every key twice over. Pibbi renders the description on the live
-  row only, one plain tab line, telegraphic hint copy, no closing border (the
-  dock's rule ends the band), no residual spacer under the footer, and a
-  preview box that fills the column instead of hugging its content.
+  spells out every key twice over. Pibbi renders the description on the live row
+  only, one plain tab line, telegraphic hint copy, no closing border (the dock's
+  rule ends the band), no residual spacer under the footer, no notes-affordance
+  row under the preview, and a preview box that fills the column instead of
+  hugging its content. The height-equalising machinery those two removed rows fed
+  (`getBodyHeight`, `TabContentStrategy.bodyHeight`, `TabComponents.bodyHeights`)
+  went with them, so `blockHeight` is exactly `renderBlock(...).length`.
 
 A machine that also has the npm package installed keeps the npm card: Pi keeps
 the first registration, and packages load in settings order. `/pibbi doctor`

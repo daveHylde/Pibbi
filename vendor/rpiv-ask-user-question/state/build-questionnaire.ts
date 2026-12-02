@@ -21,7 +21,7 @@ import type { WrappingSelectItem, WrappingSelectTheme } from "../view/components
 import { DialogView } from "../view/dialog-builder.ts";
 import { QuestionnairePropsAdapter } from "../view/props-adapter.ts";
 import type { StatefulView } from "../view/stateful-view.ts";
-import type { TabBodyHeights, TabComponents } from "../view/tab-components.ts";
+import type { TabComponents } from "../view/tab-components.ts";
 import type { PerTabSelector } from "./selectors/contract.ts";
 import { selectActivePreviewPaneIndex } from "./selectors/derivations.ts";
 import {
@@ -67,18 +67,6 @@ export interface QuestionnaireBuilt {
 	invalidate: () => void;
 }
 
-interface HeightComputers {
-	global: (width: number) => number;
-	current: (width: number) => number;
-}
-
-function previewBodyHeights(pane: PreviewPane): (width: number) => TabBodyHeights {
-	return (width) => {
-		const current = pane.naturalHeight(width);
-		return { current, max: Math.max(current, pane.maxNaturalHeight(width)) };
-	};
-}
-
 function editorTheme(theme: Theme): EditorTheme {
 	return {
 		borderColor: (text) => theme.fg("borderMuted", text),
@@ -89,13 +77,6 @@ function editorTheme(theme: Theme): EditorTheme {
 			scrollInfo: (text) => theme.fg("dim", text),
 			noMatch: (text) => theme.fg("warning", text),
 		},
-	};
-}
-
-function multiSelectBodyHeights(view: MultiSelectView): (width: number) => TabBodyHeights {
-	return (width) => {
-		const h = view.naturalHeight(width);
-		return { current: h, max: h };
 	};
 }
 
@@ -167,8 +148,7 @@ class QuestionnaireBuilder {
 		this.injectGlobalLeftWidth(tabs);
 		const submitPicker = this.buildSubmitPicker();
 		const tabBar = this.buildTabBar();
-		const heights = this.buildHeightComputers(tabs);
-		const dialog = this.buildDialog(tabs, submitPicker, tabBar, heights);
+		const dialog = this.buildDialog(tabs, submitPicker, tabBar);
 		const globalBindings = this.buildGlobalBindings(dialog, submitPicker, tabBar);
 		const perTabBindings = this.buildPerTabBindings();
 		const adapter = this.buildAdapter(tabs, globalBindings, perTabBindings);
@@ -198,7 +178,6 @@ class QuestionnaireBuilder {
 			question,
 			theme: this.theme,
 			markdownTheme: this.markdownTheme,
-			notesKey: this.notesKey,
 		});
 		const preview = new PreviewPane({
 			question,
@@ -208,21 +187,12 @@ class QuestionnaireBuilder {
 			previewBlock,
 		});
 		const multiSelect = question.multiSelect ? new MultiSelectView(this.theme, question) : undefined;
-		const bodyHeights = this.buildBodyHeights(question, preview, multiSelect);
-		return { optionList, preview, multiSelect, bodyHeights };
-	}
-
-	private buildBodyHeights(
-		question: QuestionData,
-		preview: PreviewPane,
-		multiSelect: MultiSelectView | undefined,
-	): (width: number) => TabBodyHeights {
-		return question.multiSelect ? multiSelectBodyHeights(multiSelect!) : previewBodyHeights(preview);
+		return { optionList, preview, multiSelect };
 	}
 
 	/**
 	 * Compute cross-tab max adaptive left width and inject into each PreviewPane.
-	 * Mirrors buildHeightComputers pattern — iterates all tabs, takes max.
+	 * Iterates all tabs, takes max.
 	 * Called after buildTabComponents, before buildDialog (so setGlobalLeftWidth
 	 * is set before any rendering occurs).
 	 */
@@ -245,22 +215,6 @@ class QuestionnaireBuilder {
 		return this.isMulti ? new TabBar(this.theme) : undefined;
 	}
 
-	private buildHeightComputers(tabs: ReadonlyArray<TabComponents>): HeightComputers {
-		const global = (width: number): number => {
-			let max = 0;
-			for (const tab of tabs) {
-				const h = tab.bodyHeights(width).max;
-				if (h > max) max = h;
-			}
-			return Math.max(1, max);
-		};
-		const current = (width: number): number => {
-			const idx = Math.min(this.getCurrentTab(), tabs.length - 1);
-			return Math.max(0, tabs[idx]?.bodyHeights(width).current ?? 0);
-		};
-		return { global, current };
-	}
-
 	private pickInitialActivePreview(tabs: ReadonlyArray<TabComponents>): StatefulView<PreviewPaneProps> {
 		const idx = selectActivePreviewPaneIndex(this.initialState.currentTab, this.questions.length);
 		return tabs[idx]?.preview ?? tabs[0]!.preview;
@@ -270,7 +224,6 @@ class QuestionnaireBuilder {
 		tabs: ReadonlyArray<TabComponents>,
 		submitPicker: SubmitPicker | undefined,
 		tabBar: TabBar | undefined,
-		heights: HeightComputers,
 	): DialogView {
 		return new DialogView(
 			{
@@ -281,8 +234,6 @@ class QuestionnaireBuilder {
 				isMulti: this.isMulti,
 				tabsByIndex: tabs,
 				submitPicker,
-				getBodyHeight: heights.global,
-				getCurrentBodyHeight: heights.current,
 				getTerminalRows: this.getTerminalRows,
 				collapseKey: this.collapseKey,
 				notesKey: this.notesKey,

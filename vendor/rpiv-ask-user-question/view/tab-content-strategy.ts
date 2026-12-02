@@ -60,8 +60,7 @@ class OneLineClippedText implements Component {
 
 /**
  * Per-tab content provider. Pure functional — closes over construction-time
- * config; per-tick state threads through method args. The chrome wrapper
- * enforces height equality across tabs via `bodyHeight + footerRowCount`.
+ * config; per-tick state threads through method args.
  */
 export interface TabContentStrategy {
 	/** Total RENDERED footer rows — MUST equal what `footerRows()` actually emits. Drives residual math. */
@@ -73,10 +72,7 @@ export interface TabContentStrategy {
 	/** Body Component placed at the body slot. */
 	bodyComponent(state: DialogState): Component;
 
-	/** Natural rendered height of `bodyComponent(state)` at given width. */
-	bodyHeight(width: number, state: DialogState): number;
-
-	/** Optional rows between body's trailing Spacer and the bottom border. */
+	/** Optional rows between body's trailing Spacer and the footer. */
 	midRows(state: DialogState): Component[];
 
 	/** Footer rows below the bottom border. Rendered row count MUST equal `footerRowCount`. */
@@ -93,7 +89,6 @@ export interface QuestionTabStrategyConfig {
 	tabsByIndex: ReadonlyArray<TabComponents>;
 	notesInput: Editor;
 	isMulti: boolean;
-	getCurrentBodyHeight: (width: number) => number;
 	/** Resolved collapse key spec (`"ctrl+]"`, `"alt+o"`, or `"off"`). Drives the footer's collapse hint. */
 	collapseKey: string;
 	/** Resolved notes key (`resolveNotesKey` output). Named by the footer's notes hint. */
@@ -126,10 +121,6 @@ export class QuestionTabStrategy implements TabContentStrategy {
 		const mso = this.config.tabsByIndex[state.currentTab]?.multiSelect;
 		if (question?.multiSelect === true && mso) return mso;
 		return this.config.getPreviewPane();
-	}
-
-	bodyHeight(width: number, _state: DialogState): number {
-		return this.config.getCurrentBodyHeight(width);
 	}
 
 	midRows(state: DialogState): Component[] {
@@ -235,10 +226,6 @@ export class SubmitTabStrategy implements TabContentStrategy {
 			);
 		}
 		return c;
-	}
-
-	bodyHeight(width: number, state: DialogState): number {
-		return this.bodyComponent(state).render(width).length;
 	}
 
 	midRows(state: DialogState): Component[] {
