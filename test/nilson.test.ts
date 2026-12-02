@@ -56,16 +56,16 @@ test("component switches pose with mode", () => {
 });
 
 interface Recording {
-	widgetFactory?: (
+	factories: ((
 		tui: { requestRender(): void },
 		theme: { fg(color: string, text: string): string },
-	) => NilsonComponent;
+	) => NilsonComponent)[];
 	indicator?: { frames: string[]; intervalMs?: number };
 	handlers: Map<string, (event: NilsonEvent, ctx: NilsonContext) => void>;
 }
 
 function recordingPi(): { pi: Parameters<typeof nilsonExtension>[0]; rec: Recording } {
-	const rec: Recording = { handlers: new Map() };
+	const rec: Recording = { handlers: new Map(), factories: [] };
 	const pi = {
 		on(event: string, handler: () => void) {
 			rec.handlers.set(event, handler);
@@ -73,6 +73,45 @@ function recordingPi(): { pi: Parameters<typeof nilsonExtension>[0]; rec: Record
 	} as Parameters<typeof nilsonExtension>[0];
 	return { pi, rec };
 }
+
+test("disposed component is inert: no timer resurrection via setMode", () => {
+	const component = new NilsonComponent({ requestRender() {} }, { fg: (_c, t) => t });
+	component.dispose();
+	assert.equal(component.disposed, true);
+	component.setMode("work");
+	assert.equal(component.frame(), IDLE_FRAMES[0], "pose frozen after dispose");
+});
+
+test("session_start re-registers after the host clears the widget", () => {
+	const { pi, rec } = recordingPi();
+	nilsonExtension(pi);
+	const ui = {
+		setWidget(
+			_key: string,
+			factory: (tui: { requestRender(): void }, theme: { fg(color: string, text: string): string }) => NilsonComponent,
+		) {
+			rec.factories.push(factory);
+		},
+		setWorkingIndicator(spec: { frames: string[]; intervalMs?: number }) {
+			rec.indicator = spec;
+		},
+	};
+	const ctx = { ui } as NilsonContext;
+
+	rec.handlers.get("session_start")!({ type: "session_start" } as NilsonEvent, ctx);
+	const first = rec.factories[0]!({ requestRender() {} }, { fg: (_c, t) => t });
+	first.dispose(); // host teardown on /new, /resume, /fork, /reload
+
+	rec.handlers.get("session_start")!({ type: "session_start" } as NilsonEvent, ctx);
+	assert.equal(rec.factories.length, 2, "widget re-installed after teardown");
+	const second = rec.factories[1]!({ requestRender() {} }, { fg: (_c, t) => t });
+	try {
+		assert.equal(second.disposed, false, "replacement alive");
+	} finally {
+		second.stop();
+	}
+	first.stop();
+});
 
 test("session_start installs widget and spinner, events switch pose", () => {
 	const { pi, rec } = recordingPi();
@@ -84,7 +123,7 @@ test("session_start installs widget and spinner, events switch pose", () => {
 			_key: string,
 			factory: (tui: { requestRender(): void }, theme: { fg(color: string, text: string): string }) => NilsonComponent,
 		) {
-			rec.widgetFactory = factory;
+			rec.factories.push(factory);
 		},
 		setWorkingIndicator(spec: { frames: string[]; intervalMs?: number }) {
 			rec.indicator = spec;
@@ -92,10 +131,10 @@ test("session_start installs widget and spinner, events switch pose", () => {
 	};
 
 	rec.handlers.get("session_start")!({ type: "session_start" } as NilsonEvent, { ui } as NilsonContext);
-	assert.ok(rec.widgetFactory, "widget installed");
+	assert.equal(rec.factories.length, 1, "widget installed");
 	assert.deepEqual(rec.indicator?.frames, INDICATOR_FRAMES);
 
-	const component = rec.widgetFactory({ requestRender() {} }, { fg: (_c, t) => t });
+	const component = rec.factories[0]!({ requestRender() {} }, { fg: (_c: string, t: string) => t });
 	try {
 		assert.equal(component.frame(), IDLE_FRAMES[0], "idle while no agent is running");
 

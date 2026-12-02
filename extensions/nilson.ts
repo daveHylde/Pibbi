@@ -94,6 +94,7 @@ export class NilsonComponent {
 	private intervalMs: number;
 	private pos = 0;
 	private timer: ReturnType<typeof setInterval> | null = null;
+	private dead = false;
 	private cachedLines: string[] | null = null;
 	private cachedWidth = 0;
 	private cachedPos = -1;
@@ -108,7 +109,13 @@ export class NilsonComponent {
 
 	/** Host teardown hook (Component & { dispose?(): void }) — also used by tests. */
 	dispose(): void {
+		this.dead = true;
 		this.stop();
+	}
+
+	/** True once dispose() ran; the extension re-registers after this. */
+	get disposed(): boolean {
+		return this.dead;
 	}
 
 	/** Stop the animation timer. */
@@ -118,6 +125,7 @@ export class NilsonComponent {
 	}
 
 	setMode(mode: "idle" | "work"): void {
+		if (this.dead) return;
 		const frames = mode === "idle" ? IDLE_FRAMES : WORK_FRAMES;
 		const intervalMs = mode === "idle" ? IDLE_INTERVAL_MS : WORK_INTERVAL_MS;
 		if (frames === this.frames) return;
@@ -151,6 +159,7 @@ export class NilsonComponent {
 	}
 
 	private start(): void {
+		if (this.dead) return;
 		this.timer = setInterval(() => {
 			this.pos++;
 			this.cachedLines = null;
@@ -168,7 +177,9 @@ export default function nilsonExtension(pi: NilsonPi): void {
 	let component: NilsonComponent | null = null;
 
 	pi.on("session_start", (_event, ctx) => {
-		if (component) return;
+		// The host clears widgets (and re-emits session_start) on /new, /resume,
+		// /fork and /reload — re-register whenever the current one is gone.
+		if (component && !component.disposed) return;
 		ctx.ui.setWidget("nilson", (tui, theme) => {
 			component?.dispose(); // host may rebuild the widget; don't orphan the old timer
 			component = new NilsonComponent(tui, theme);
