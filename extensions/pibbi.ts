@@ -15,7 +15,7 @@
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
 
-import { INSTALL_TIMEOUT_MS, findTwins, runDoctor } from "./doctor.ts";
+import { INSTALL_TIMEOUT_MS, findPackageTwins, findTwins, runDoctor } from "./doctor.ts";
 import {
 	modelDisplayName,
 	nameOverrides,
@@ -197,7 +197,12 @@ export default function pibbiExtension(pi: PiLike): void {
 				confirm: (title, message) => ctx.ui.confirm(title, message),
 				exec: (command, argv) => pi.exec(command, argv, { timeout: INSTALL_TIMEOUT_MS }),
 				onInstall: (step) => ctx.ui.notify(`Installing ${step.id} with ${step.manager}…`, "info"),
-				twins: findTwins(path.join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "extensions")),
+				// Both duplicates probe the machine the command is running on: an extension
+				// installed beside Pibbi, and a package Pibbi already ships.
+				twins: [
+					...findTwins(path.join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "extensions")),
+					...findPackageTwins(pi.getSettings()),
+				],
 			});
 			pi.sendMessage({ customType: "pibbi-doctor", content: report, display: true });
 		},

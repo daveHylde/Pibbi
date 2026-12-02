@@ -1,0 +1,7 @@
+{
+  "version": 3,
+  "sources": ["../../src/command-contract.ts"],
+  "sourcesContent": ["import type { AutocompleteItem } from \"@earendil-works/pi-tui\";\n\nexport const STARSHIP_SUBCOMMANDS: readonly AutocompleteItem[] = [\n  { value: \"settings\", label: \"settings\", description: \"Customize the footer TOML\" },\n  { value: \"status\", label: \"status\", description: \"Show configuration health and source\" },\n  { value: \"help\", label: \"help\", description: \"Show configuration help\" },\n];\n\nexport function completeStarshipArguments(prefix: string): AutocompleteItem[] | null {\n  const normalized = prefix.trim().toLowerCase();\n  const matches = STARSHIP_SUBCOMMANDS.filter((item) => item.value.startsWith(normalized));\n  return matches.length > 0 ? [...matches] : null;\n}\n"],
+  "mappings": ";;;;AAEO,IAAM,uBAAoD;AAAA,EAC/D,EAAE,OAAO,YAAY,OAAO,YAAY,aAAa,4BAA4B;AAAA,EACjF,EAAE,OAAO,UAAU,OAAO,UAAU,aAAa,uCAAuC;AAAA,EACxF,EAAE,OAAO,QAAQ,OAAO,QAAQ,aAAa,0BAA0B;AACzE;AAEO,SAAS,0BAA0B,QAA2C;AACnF,QAAM,aAAa,OAAO,KAAK,EAAE,YAAY;AAC7C,QAAM,UAAU,qBAAqB,OAAO,CAAC,SAAS,KAAK,MAAM,WAAW,UAAU,CAAC;AACvF,SAAO,QAAQ,SAAS,IAAI,CAAC,GAAG,OAAO,IAAI;AAC7C;",
+  "names": []
+}

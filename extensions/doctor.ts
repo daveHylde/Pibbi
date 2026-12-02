@@ -23,11 +23,13 @@
  * drives it (and `/pibbi role`) lives in `pibbi.ts`, so both subcommands share
  * one command surface.
  *
- * The report also names twins: an extension installed beside Pibbi that
- * registers what a Pibbi extension already owns (`tool-rows/` today). Pi treats
- * a second registration of the same tool as an error for the second extension
- * and suffixes duplicate command names, so one of the two has to go — the check
- * is what keeps the duplicate from happening unnoticed.
+ * The report also names twins: a second copy, beside Pibbi, of something a
+ * Pibbi extension already owns — `tool-rows/` today, and pi-starship whether it
+ * sits in `extensions/` or in `settings.packages` as the npm package. Pi treats
+ * a second registration of the same tool as an error for the second extension,
+ * suffixes duplicate command names, and keeps whichever footer was set last, so
+ * one of the two has to go — the check is what keeps the duplicate from
+ * happening unnoticed.
  */
 
 import { execFileSync } from "node:child_process";
@@ -234,18 +236,34 @@ export function planInstalls(missing: DepStatus[], env: Environment, options: Pr
 	return { steps, manual };
 }
 
-/** An extension installed beside Pibbi that registers what a Pibbi extension already owns. */
+/** A copy of what a Pibbi extension already owns: an installed extension, or a package that ships one. */
 export interface Twin {
-	/** The stray extension, as it sits on disk. */
+	/** Where the stray copy sits: an extension path, or the settings entry that installed it. */
 	path: string;
 	/** What both register. */
 	owns: string;
+	/** What it costs and what to do about it. Per case, because a directory is deleted and a package is removed. */
+	note: string;
 }
 
 /** What a Pibbi extension registers, keyed by the name the twin is installed under. */
-export const TWINS: Record<string, string> = {
-	"tool-rows": "the built-in tools (read, write, edit, bash, grep, find, ls)",
+export const TWINS: Record<string, { owns: string; hazard: string }> = {
+	"tool-rows": {
+		owns: "the built-in tools (read, write, edit, bash, grep, find, ls)",
+		hazard: "Pi keeps one registration per tool and fails the second extension",
+	},
+	"pi-starship": {
+		owns: "Pi's footer and the /starship command",
+		hazard:
+			"Pi keeps whichever footer was set last and renames the second /starship to /starship:1, so the bar is unpredictable",
+	},
 };
+
+/** The npm install name of a package source, or null for a non-npm source. */
+export function packageInstallName(source: string): string | null {
+	const match = /^npm:((?:@[^/@]+\/)?[^@/]+)(?:@.+)?$/.exec(source);
+	return match === null ? null : (match[1].split("/").pop() ?? null);
+}
 
 /**
  * Find the extensions in `extensionsDir` whose install name is one Pibbi owns —
@@ -271,7 +289,43 @@ export function findTwins(
 	return entries
 		.map((entry) => ({ entry, file: path.join(extensionsDir, entry), stem: entry.replace(/\.(?:ts|js|mjs)$/, "") }))
 		.filter(({ stem, file }) => Object.hasOwn(TWINS, stem) && isExtension(file))
-		.map(({ file, stem }) => ({ path: file, owns: TWINS[stem] }));
+		.map(({ file, stem }) => ({
+			path: file,
+			owns: TWINS[stem].owns,
+			note: `${TWINS[stem].hazard} — delete the stray copy; Pibbi ships it.`,
+		}));
+}
+
+/**
+ * The installed packages that also ship an extension Pibbi owns. The npm
+ * pi-starship is the case this exists for: it and Pibbi's vendored copy both set
+ * the footer at session start and both register `/starship`. Read from the
+ * settings the command already has in hand, never at load. A source that is not
+ * npm, or an entry that switches its own extensions off, registers nothing and
+ * is not a twin.
+ */
+export function findPackageTwins(settings: Record<string, unknown> | undefined): Twin[] {
+	const settingsPackages = settings?.packages;
+	if (!Array.isArray(settingsPackages)) return [];
+	const twins: Twin[] = [];
+	for (const entry of settingsPackages) {
+		const source = typeof entry === "string" ? entry : isSettingsRecord(entry) ? entry.source : undefined;
+		if (typeof source !== "string") continue;
+		if (isSettingsRecord(entry) && Array.isArray(entry.extensions) && entry.extensions.length === 0) continue;
+		const name = packageInstallName(source);
+		if (name === null || !Object.hasOwn(TWINS, name)) continue;
+		const { owns, hazard } = TWINS[name];
+		twins.push({
+			path: source,
+			owns,
+			note: `${hazard} — remove it with: pi remove ${source}; Pibbi ships the same piece.`,
+		});
+	}
+	return twins;
+}
+
+function isSettingsRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Whether `file` is an extension Pi loads: a script, or a directory with an entry point. */
@@ -286,7 +340,7 @@ function isExtensionEntry(file: string): boolean {
 
 /** What a twin costs the session, and what to do about it. */
 function twinNote(twin: Twin): string {
-	return `Twin: ${twin.path} also registers ${twin.owns}. Pi keeps one registration per tool and fails the second extension — delete the stray copy; Pibbi ships it.`;
+	return `Twin: ${twin.path} also registers ${twin.owns}. ${twin.note}`;
 }
 
 export interface DoctorIO {
