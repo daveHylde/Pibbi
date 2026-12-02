@@ -33,6 +33,9 @@ the checkout Pi manages, so `pi update --extensions` is also the update.
 - **Subagents inherit the session**: same provider/profile, same thinking
   level; a dispatch never pins `haiku`/`sonnet`/`opus` or a literal model.
 - **Sitrep output** with status marks rendered as Nerd Font icons.
+- **One transcript, owned**: an icon-led row per tool call with its
+  `reasoning` phrase, framed messages in the same column, `ctrl+o` expansion
+  and `/diff` ([transcript](#transcript)).
 - **No silent machine changes**: `/pibbi doctor` probes the LSP/DAP deps and
   installs only what you approve.
 
@@ -392,6 +395,53 @@ font-codepoint-map = U+F05E1,U+F02FD,U+F015A,U+F0057=Symbols Nerd Font
 ```
 
 Pibbi ships no such mapping.
+
+## Transcript
+
+`extensions/tool-rows.ts` owns how a session looks: one icon-led row per tool
+call, and user messages, replies and Pi's plain notices in that same column.
+
+- **One row per call.** The Nerd Font glyph for the tool family, the call's
+  `reasoning` phrase, then a right-aligned summary — `3 lines`, `+12/-4`,
+  `42 matches in 8 files`, bash's elapsed time or a red `exit 2`. A running
+  call gets a dim `· ` lead and a live elapsed time. Rows never wrap: they fit
+  the width and truncate with `…`.
+- **A required `reasoning` argument.** Every built-in tool Pibbi re-registers
+  (`read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`) carries one, described
+  to the model as the goal of the call rather than a restatement of it. A call
+  without it fails validation, so the row always says why the tool ran.
+  `codemode` states its goal in a leading `// @reasoning: <goal>` line instead,
+  because the tools a script calls are not model-visible.
+- **Frames.** A user message is a full-width band with a dim chevron in the
+  icon column; replies sit in the centre column (75 cells wide); a wide
+  terminal gets an `HH:MM:SS  duration` gutter on the left and a file-name
+  column on the right for `edit`/`write` rows. Pasted clipboard images show as
+  `[img1]`, `[img2]` in the input and the transcript while the model still
+  receives the path.
+- **Expansion.** `ctrl+o` expands the row under the cursor: bash's command and
+  output, a `write`'s content with line numbers, an `edit`'s colourised diff,
+  any other tool's result text. Loading a skill never expands.
+- **Last turn's diff.** `/diff` and `ctrl+shift+o` post every `edit`/`write`
+  diff from the last agent run, file by file; with none it says so.
+
+**Requirement: a [Nerd Font](https://www.nerdfonts.com), Mono** — the same
+requirement as the [status icons](#status-icons). The row glyphs are Nerd Font
+Material Design codepoints, so a Mono Nerd Font keeps them one cell wide and
+the icon, text and gutter columns line up. Without one the rows draw boxes.
+
+**Delete any other `tool-rows` extension.** Pi treats a second registration of
+the same tool as an error for the second extension, so Pibbi's copy and a
+personal one cannot coexist — delete the other file or directory
+(`~/.pi/agent/extensions/tool-rows/` for the common case). `/pibbi doctor`
+names the twin when it finds one.
+
+The extension imports the host's renderer components, which cannot be mirrored
+as types, so `extensions/tool-rows.ts` sits outside `npm run typecheck` the way
+`vendor/` does — `npm run smoke` loads it into a real session instead. Its pure
+half, `extensions/tool-rows-lib.ts`, is typechecked and unit-tested.
+
+Ported from [`@mobrienv/pi-tidy-tools`](https://github.com/mikeyobrien/pi-tidy-tools)
+0.5.4 (MIT); the notice is in [`THIRD-PARTY.md`](THIRD-PARTY.md).
 
 ## Ask-user cards
 

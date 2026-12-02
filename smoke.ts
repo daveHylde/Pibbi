@@ -529,6 +529,10 @@ interface ProbeRun {
 	results: string[];
 	/** Tools the model was offered on this run — the bundled packages' integration point. */
 	tools: string[];
+	/** Each tool's JSON schema, as the model received it, keyed by tool name. */
+	schemas: Record<string, unknown>;
+	/** Names listed twice in one request body: two extensions claiming one tool. */
+	duplicateTools: string[];
 	/** Pi was still running when the probe ended (no crash from the failure). */
 	alive: boolean;
 	/** The probe hit its timeout instead of answering every step. */
@@ -545,6 +549,8 @@ interface ProbeRun {
 async function probeRun(options: { agentDir: string; cwd: string; path?: string; steps: ProbeStep[] }): Promise<ProbeRun> {
 	const results: string[] = [];
 	const tools = new Set<string>();
+	const schemas: Record<string, unknown> = {};
+	const duplicates = new Set<string>();
 	let settled = false;
 	let timedOut = false;
 
@@ -556,11 +562,21 @@ async function probeRun(options: { agentDir: string; cwd: string; path?: string;
 			try {
 				const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
 					messages?: unknown[];
-					tools?: Array<{ function?: { name?: string } }>;
+					tools?: Array<{ function?: { name?: string; parameters?: unknown } }>;
 				};
 				messages = body.messages ?? [];
-				// The chat body lists what every loaded extension registered.
-				for (const tool of body.tools ?? []) if (tool.function?.name) tools.add(tool.function.name);
+				// The chat body lists what every loaded extension registered, with the
+				// schema the model sees; a name listed twice in one body is two
+				// extensions claiming one tool.
+				const named = new Set<string>();
+				for (const tool of body.tools ?? []) {
+					const name = tool.function?.name;
+					if (!name) continue;
+					tools.add(name);
+					schemas[name] = tool.function?.parameters;
+					if (named.has(name)) duplicates.add(name);
+					named.add(name);
+				}
 			} catch {
 				/* ignore an unparsable body */
 			}
@@ -648,7 +664,7 @@ async function probeRun(options: { agentDir: string; cwd: string; path?: string;
 	const alive = child.exitCode === null;
 	child.kill("SIGKILL");
 	await new Promise<void>((resolve) => server.close(() => resolve()));
-	return { results, tools: [...tools].sort(), alive, timedOut, stderr };
+	return { results, tools: [...tools].sort(), schemas, duplicateTools: [...duplicates].sort(), alive, timedOut, stderr };
 }
 
 /** Missing machine deps degrade into clear errors, and never crash Pi or the load. */
@@ -1085,6 +1101,7 @@ async function runSmoke(): Promise<void> {
 		await checkBridge(defaultAgentDir, plainCwd, stub.port);
 		await checkStatusIcons(defaultAgentDir, plainCwd);
 		await checkCopyLast(defaultAgentDir, plainCwd);
+		await checkToolRows(defaultAgentDir, plainCwd);
 		await checkRolePresets(designer, reviewer, designerAgentDir, reviewerAgentDir, plainCwd);
 		await checkRoleSwitch(switchedAgentDir, plainCwd, stub.port);
 		await checkProfile(profileAgentDir, plainCwd, stub.port);
@@ -1251,6 +1268,70 @@ function advertises(capture: PromptCapture, name: string): boolean {
 /** The bundled tool names the model was offered on a run. */
 function bundledTools(tools: string[]): string[] {
 	return tools.filter((name) => BUNDLED_TOOLS["pi-lsp"].includes(name) || BUNDLED_TOOLS["pi-dap"].includes(name));
+}
+
+/** The built-in tools tool-rows re-registers with a required `reasoning` argument. */
+const ROW_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls"];
+
+/** What the model receives for `reasoning`: a required string that says what to write. */
+const REASONING_HINTS = ["the why-in-context, not the what", "Do NOT restate the file, path, or command"];
+
+/**
+ * tool-rows ships in the manifest, Pi loads it without complaint, the built-in
+ * tools it re-registers still reach the model — each with a required
+ * `reasoning` string that says what to write — and the bundled LSP/DAP tools
+ * register beside them. Pi treats a duplicate tool registration as fatal for the
+ * second extension, so a name listed twice in one request body fails here.
+ */
+async function checkToolRows(agentDir: string, cwd: string): Promise<void> {
+	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
+		pi?: { extensions?: string[] };
+	};
+	const entry = "./extensions/tool-rows.ts";
+	check(
+		`the manifest loads ${entry}`,
+		(manifest.pi?.extensions ?? []).includes(entry),
+		(manifest.pi?.extensions ?? []).join(", "),
+	);
+
+	// This file imports host values (`ToolExecutionComponent`, `createBashTool`,
+	// `Container`, …) and so sits outside tsc; the host loader's verdict is its
+	// typecheck — an export a newer Pi renamed surfaces here, not in a session.
+	await runStartupCheck(resolvePi(), agentDir, cwd, {
+		entry: path.join(PKG_ROOT, entry),
+		label: "extensions/tool-rows.ts",
+	});
+
+	const run = await probeRun({ agentDir, cwd, steps: [] });
+	const absent = ROW_TOOLS.filter((name) => !run.tools.includes(name));
+	check("the built-in tools still reach the model as rows", absent.length === 0, absent.join(", ") || ROW_TOOLS.join(", "));
+
+	const noReasoning = ROW_TOOLS.filter((name) => {
+		const required = (run.schemas[name] as { required?: unknown } | undefined)?.required;
+		return !Array.isArray(required) || !required.includes("reasoning");
+	});
+	check(
+		"each row tool requires a `reasoning` argument",
+		noReasoning.length === 0,
+		noReasoning.join(", ") || `${ROW_TOOLS.length} tools`,
+	);
+
+	const vague = ROW_TOOLS.filter((name) => {
+		const properties = (run.schemas[name] as { properties?: Record<string, { description?: string }> } | undefined)?.properties;
+		const description = properties?.reasoning?.description ?? "";
+		return !REASONING_HINTS.every((hint) => description.includes(hint));
+	});
+	check("the reasoning argument says what to write", vague.length === 0, vague.join(", ") || `all ${ROW_TOOLS.length}`);
+
+	check("no tool name is registered twice", run.duplicateTools.length === 0, run.duplicateTools.join(", ") || `${run.tools.length} tools, one each`);
+
+	const bundled = new Set([...BUNDLED_TOOLS["pi-lsp"], ...BUNDLED_TOOLS["pi-dap"]]);
+	const lost = [...bundled].filter((name) => !run.tools.includes(name));
+	check(
+		"the bundled LSP/DAP tools still register beside the rows",
+		lost.length === 0,
+		lost.join(", ") || `${bundled.size} tools`,
+	);
 }
 
 /**

@@ -1,0 +1,666 @@
+/**
+ * Pure row-rendering and schema helpers for tool-rows, testable without the pi runtime.
+ *
+ * Pibbi's row API: `tool-rows.ts` renders the transcript with it, and the other
+ * Pibbi extensions that print into the same icon column + centre (warning-box,
+ * queued-messages) import `frame`, `layout`, `ICON_COL`, `ICONS`, `DIM` and
+ * `RESET` from here rather than carrying their own copy.
+ */
+import { homedir } from "node:os";
+import { basename } from "node:path";
+
+export const CYAN = "\x1b[36m";
+export const YELLOW = "\x1b[33m";
+export const MAGENTA = "\x1b[35m";
+export const GREEN = "\x1b[32m";
+export const RED = "\x1b[31m";
+export const DIM = "\x1b[2m";
+export const BOLD = "\x1b[1m";
+export const RESET = "\x1b[0m";
+
+/** Splits a row into head and right-aligned summary; the renderer fills it with spaces. */
+export const SEP = "\x1f";
+
+/** Expanded lines start at the center column: one blank icon column. */
+const INDENT = "   ";
+
+/** Transcript geometry for terminal width `W`, in cells (spec "Layout (T5–T7)"). */
+export interface Layout {
+	gutter: number;
+	icon: number;
+	centerStart: number;
+	center: number;
+	right: number;
+}
+
+export const ICON_COL = 3;
+const CENTER = 75;
+
+/** Cells kept free right of the gutter: a row's cap and inner cell, or the running `· `. */
+const GUTTER_GAP = 4;
+
+/**
+ * Gutter and right column drop out when narrow; the icon+center block is centered on the page,
+ * shifted only as far as it takes to clear the gutter (plus its gap) and the right column.
+ */
+export function layout(W: number): Layout {
+	const gutter = W >= 95 ? 14 : 0;
+	const right = W >= 130 ? 36 : 0;
+	const minStart = gutter ? gutter + GUTTER_GAP : 0;
+	// The right-column clamp keeps one more cell for a row's right pad, so a row ends before the column.
+	const center = Math.max(1, Math.min(CENTER, W - minStart - right - ICON_COL - (right ? 1 : 0)));
+	const block = ICON_COL + center;
+	const start = Math.max(minStart, Math.min(Math.floor((W - block) / 2), W - right - block - (right ? 1 : 0)));
+	return { gutter, icon: ICON_COL, centerStart: start + ICON_COL, center, right };
+}
+
+/**
+ * Where a block with `pad` cells of right padding goes: icon column start, text width (shrunk so
+ * text plus pad fits `W`), and the width to render Pi's padded components at.
+ */
+export function frame(W: number, pad: number): { iconStart: number; text: number; inner: number } {
+	const L = layout(W);
+	const text = Math.max(1, Math.min(L.center, W - L.centerStart - pad));
+	return { iconStart: L.centerStart - L.icon, text, inner: text + 2 * pad };
+}
+
+/** `icon` in `color`, padded to fill the icon column (pictographs draw two cells). */
+export function iconCell(icon: string, color = ""): string {
+	const width = /\p{Extended_Pictographic}/u.test(icon) ? 2 : 1;
+	return `${color}${icon}${RESET}${" ".repeat(ICON_COL - width)}`;
+}
+
+// Leading OSC 133 zone marks Pi puts on a message's first and last line. They stay at column 0:
+// terminals such as Ghostty start a fresh line on `133;A` past column 0, which shoves the line left.
+const ZONES = /^((?:\x1b\][^\x07]*\x07)*)/;
+
+// A status icon from status-icons.ts at the start of a line: colored Nerd Font glyph, space, no-break space.
+const STATUS_ICON = /^(?:\x1b\[[0-9;]*m)*\x1b\[3\dm[\u{f0000}-\u{fffff}]\x1b\[39m \u00a0/u;
+
+/**
+ * Reply lines Pi rendered at `frame().inner` (each starting with `pad` spaces), moved into the
+ * icon column + center: a status icon fills the icon column; its paragraph's hanging-indent lines
+ * keep their 3-space indent as the blank icon column; every other line gets a blank icon column.
+ */
+export function placeReply(lines: string[], W: number, pad: number): string[] {
+	const margin = " ".repeat(frame(W, pad).iconStart);
+	const lead = " ".repeat(pad);
+	let marked = false;
+	return lines.map((line) => {
+		const zone = line.match(ZONES)![1];
+		const rest = line.slice(zone.length);
+		if (!rest.startsWith(lead)) {
+			marked = false;
+			return rest ? zone + margin + " ".repeat(ICON_COL) + rest : line;
+		}
+		const body = rest.slice(pad);
+		if (STATUS_ICON.test(body)) marked = true;
+		else if (!(marked && body.startsWith(" ".repeat(ICON_COL)) && body.trim())) marked = false;
+		return zone + margin + (marked ? body : " ".repeat(ICON_COL) + body);
+	});
+}
+
+// Image width in cells from a kitty (`c=`) or iTerm2 (`width=`) graphics sequence.
+const IMAGE_COLUMNS = /\x1b_G[^;\x1b]*\bc=(\d+)|\x1b\]1337;File=[^:\x07]*\bwidth=(\d+)/;
+
+/**
+ * Image lines rendered at `frame().text + 2` (Pi's Image keeps 2 cells spare), shifted so the image
+ * sits centered in the center column. `widthOf` measures and `cut` truncates a fallback text line.
+ */
+export function placeImage(
+	lines: string[],
+	W: number,
+	widthOf: (line: string) => number,
+	cut: (line: string, width: number) => string,
+): string[] {
+	const L = layout(W);
+	const { text } = frame(W, 0);
+	return lines.map((line) => {
+		if (!line) return line;
+		const m = line.match(IMAGE_COLUMNS);
+		if (!m && widthOf(line) > W - L.centerStart) line = cut(line, Math.max(1, W - L.centerStart));
+		const cols = m ? Number(m[1] ?? m[2]) : widthOf(line);
+		return " ".repeat(L.centerStart + Math.max(0, Math.floor((text - cols) / 2))) + line;
+	});
+}
+
+// Leading SGR codes (the user message background) before the left pad.
+const ESCAPES = /^((?:\x1b\[[0-9;]*m)*)/;
+const stripAnsi = (s: string) => s.replace(/\x1b\][^\x07]*\x07|\x1b\[[0-9;]*m/g, "");
+
+/**
+ * User message lines rendered at `frame().inner`, as a full-width band that marks each chat segment:
+ * Pi's blank padding lines stay, the background runs from column 0 to `W`, the left pad becomes the
+ * icon column with a dim chevron on the first text line, and the text stays in the center column.
+ */
+export function placeUser(lines: string[], W: number, pad: number): string[] {
+	const { iconStart, inner } = frame(W, pad);
+	const fill = Math.max(0, W - iconStart - ICON_COL - (inner - pad));
+	let arrowed = false;
+	return lines.map((line) => {
+		const zone = line.match(ZONES)![1];
+		const body = line.slice(zone.length);
+		const esc = body.match(ESCAPES)![1];
+		const rest = body.slice(esc.length);
+		if (!esc || !rest.startsWith(" ".repeat(pad))) return zone + " ".repeat(iconStart) + body;
+		let cell = " ".repeat(ICON_COL);
+		if (!arrowed && stripAnsi(rest).trim()) {
+			arrowed = true;
+			cell = `${DIM}${ICONS.user}\x1b[22m${" ".repeat(ICON_COL - 1)}`;
+		}
+		return `${zone}${esc}${" ".repeat(iconStart)}${cell}${rest.slice(pad)}${esc}${" ".repeat(fill)}${RESET}`;
+	});
+}
+
+export const BUILTIN_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls"] as const;
+
+/**
+ * Row icons: Nerd Font Material Design glyphs (nf-md-*), the same source as status-icons.ts. Keep their
+ * codepoints in ghostty's font-codepoint-map so they draw at the status icons' size.
+ */
+export const ICONS = {
+	read: "\u{f0b63}", // book_open_outline
+	edit: "\u{f0cb6}", // pencil_outline
+	bash: "\u{f140c}", // lightning_bolt_outline
+	tool: "\u{f01a7}", // cube_outline
+	codemode: "\u{f0169}", // code_braces
+	skill: "\u{f0336}", // lightbulb_outline
+	diff: "\u{f08aa}", // file_compare
+	user: "\u{f0142}", // chevron_right
+	ok: "\u{f012c}", // check
+	error: "\u{f0156}", // close
+};
+
+export function style(name: string): { icon: string; color: string } {
+	if (["read", "grep", "find", "ls"].includes(name)) return { icon: ICONS.read, color: CYAN };
+	if (["write", "edit"].includes(name)) return { icon: ICONS.edit, color: YELLOW };
+	if (name === "bash") return { icon: ICONS.bash, color: MAGENTA };
+	return { icon: ICONS.tool, color: MAGENTA };
+}
+
+/** Collapse whitespace and newlines to one line (width fitting happens at render). */
+export const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** Compact elapsed time: "<1s", "42s", "3m 05s", "1h 02m". */
+export function formatElapsed(ms: number): string {
+	if (ms < 1000) return "<1s";
+	const seconds = Math.floor(ms / 1000);
+	if (seconds < 60) return `${seconds}s`;
+	const minutes = Math.floor(seconds / 60);
+	if (minutes < 60) return `${minutes}m ${(seconds % 60).toString().padStart(2, "0")}s`;
+	return `${Math.floor(minutes / 60)}h ${(minutes % 60).toString().padStart(2, "0")}m`;
+}
+
+const pad2 = (n: number) => n.toString().padStart(2, "0");
+
+/** Gutter duration, at most 4 cells: "3s", "59s", "1m04", "12m", "2h05", "14h". */
+export function formatDuration(ms: number): string {
+	const s = Math.max(0, Math.floor(ms / 1000));
+	if (s < 60) return `${s}s`;
+	const m = Math.floor(s / 60);
+	if (m < 10) return `${m}m${pad2(s % 60)}`;
+	if (m < 60) return `${m}m`;
+	const h = Math.floor(m / 60);
+	return h < 10 ? `${h}h${pad2(m % 60)}` : `${h}h`;
+}
+
+/** The 14-cell gutter of a tool row: `HH:MM:SS  dur` in `color` (default faint); an unknown part stays blank. */
+export function gutterText(startedAt?: number, elapsedMs?: number, color = (s: string) => `${DIM}${s}${RESET}`): string {
+	const time = startedAt === undefined ? " ".repeat(8) : new Date(startedAt).toTimeString().slice(0, 8);
+	const duration = elapsedMs === undefined ? "" : formatDuration(elapsedMs);
+	return color(`${time}  ${duration.padStart(4)}`);
+}
+
+/** Start time of a settled call: persisted `startedAt`, else result timestamp minus elapsed. */
+export function startOf(details: any, timestamp?: number): number | undefined {
+	const { startedAt, piTidyElapsedMs } = details ?? {};
+	if (Number.isFinite(startedAt)) return startedAt;
+	if (Number.isFinite(timestamp) && Number.isFinite(piTidyElapsedMs)) return timestamp! - piTidyElapsedMs;
+	return undefined;
+}
+
+/** Text blocks of a tool result, joined by newlines. */
+export function textFromResult(r: any): string {
+	const content = r?.content;
+	if (Array.isArray(content)) {
+		const text = content
+			.filter((x: any) => x?.type === "text" && x.text)
+			.map((x: any) => x.text)
+			.join("\n");
+		if (text) return text;
+	}
+	if (typeof r?.details?.error === "string") return r.details.error;
+	return "";
+}
+
+export function grepResultCounts(text: string): { matches: number; files: number } {
+	if (/^No matches found/.test(text.trim())) return { matches: 0, files: 0 };
+	const hits = text
+		.split("\n")
+		.map((line) => line.match(/^(.+):\d+:/))
+		.filter((m): m is RegExpMatchArray => m !== null);
+	if (hits.length > 0) return { matches: hits.length, files: new Set(hits.map((m) => m[1])).size };
+	return { matches: text.trim().split("\n").filter(Boolean).length, files: 0 };
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+const isBuiltin = (name: string) => (BUILTIN_TOOLS as readonly string[]).includes(name);
+
+/**
+ * Colored settled summary for one call; bash appends `in <elapsed>` unless `elapsedMs` is undefined
+ * (the gutter shows it). Success says nothing: bash shows only the elapsed time, other tools `N lines`
+ * of result text or nothing; errors say `error`.
+ */
+export function summarize(name: string, result: any, isError: boolean, args: Record<string, unknown> = {}, elapsedMs?: number): string {
+	const text = textFromResult(result);
+	if (!isBuiltin(name)) {
+		if (isError) return `${RED}error${RESET}`;
+		const body = text.replace(/\s+$/, "");
+		return body ? `${GREEN}${plural(body.split("\n").length, "line", "lines")}${RESET}` : "";
+	}
+	const exit = Number([...text.matchAll(/(?:exited with code|exit code:?) (\d+)/gi)].at(-1)?.[1] ?? 0);
+	const took = elapsedMs === undefined ? "" : ` ${DIM}in ${formatElapsed(elapsedMs)}${RESET}`;
+	if (isError) {
+		if (name === "bash") return `${RED}${exit ? `exit ${exit}` : "error"}${RESET}${took}`;
+		return `${RED}${text.split("\n")[0] || "error"}${RESET}`;
+	}
+	if (name === "read") return `${GREEN}${plural(text.split("\n").length, "line", "lines")}${RESET}`;
+	if (name === "write") {
+		const content = typeof args.content === "string" ? args.content : "";
+		const lines = content.length === 0 ? 0 : (content.match(/\n/g)?.length ?? 0) + (content.endsWith("\n") ? 0 : 1);
+		return `${GREEN}${plural(lines, "line", "lines")}${RESET}`;
+	}
+	if (name === "edit") {
+		const diff = result?.details?.diff;
+		if (typeof diff !== "string" || !diff) return `${GREEN}applied${RESET}`;
+		const { add, del } = diffCounts(diff);
+		return `${GREEN}+${add}${RESET}${DIM}/${RESET}${RED}-${del}${RESET}`;
+	}
+	if (name === "bash") {
+		if (exit !== 0) return `${RED}exit ${exit}${RESET}${took}`;
+		return elapsedMs === undefined ? "" : `${DIM}${formatElapsed(elapsedMs)}${RESET}`;
+	}
+	if (name === "grep") {
+		const { matches, files } = grepResultCounts(text);
+		return `${GREEN}${plural(matches, "match", "matches")}${RESET} ${DIM}in${RESET} ${CYAN}${plural(files, "file", "files")}${RESET}`;
+	}
+	const count = text.trim().split("\n").filter(Boolean).length;
+	if (name === "find") return `${DIM}${plural(count, "file", "files")}${RESET}`;
+	if (name === "ls") return `${DIM}${plural(count, "entry", "entries")}${RESET}`;
+	return `${DIM}${plural(count, "result", "results")}${RESET}`;
+}
+
+// Argument names that usually identify a call of a tool without a tool-rows renderer, best first.
+const MAIN_ARG_KEYS = ["description", "subject", "question", "query", "prompt", "url", "command", "path", "tool", "name", "agent_id", "id"];
+
+/** The argument that best identifies a call of any tool, on one line: a known key, else the first string, searched depth-first. */
+export function mainArg(args: unknown): string {
+	if (typeof args === "string") return oneLine(args);
+	if (!args || typeof args !== "object") return "";
+	const record = args as Record<string, unknown>;
+	for (const key of MAIN_ARG_KEYS) if (typeof record[key] === "string" && record[key].trim()) return oneLine(record[key]);
+	for (const value of Object.values(record)) {
+		const found = typeof value === "number" ? String(value) : mainArg(value);
+		if (found) return found;
+	}
+	return "";
+}
+
+/** A `read` of a `SKILL.md` or a `bash` command naming one: its row never expands. */
+export function loadsSkill(name: string, args: Record<string, unknown>): boolean {
+	if (name === "read") return typeof args.path === "string" && /(^|\/)SKILL\.md$/.test(args.path);
+	return name === "bash" && typeof args.command === "string" && /SKILL\.md\b/.test(args.command);
+}
+
+/** The argument that identifies a call (command, path, pattern), on one line; other tools: `<tool> <main arg>`. */
+export function argDetail(name: string, args: Record<string, unknown>): string {
+	if (!isBuiltin(name)) return oneLine(`${name} ${mainArg(args)}`);
+	if (name === "bash" && typeof args.command === "string") return oneLine(args.command);
+	if ((name === "grep" || name === "find") && typeof args.pattern === "string")
+		return oneLine(typeof args.path === "string" ? `${args.pattern} in ${args.path}` : args.pattern);
+	if (typeof args.path === "string") return oneLine(args.path);
+	return "";
+}
+
+/** Replace tabs with spaces at 8-column stops. */
+function expandTabs(text: string): string {
+	let column = 0;
+	let out = "";
+	for (const ch of text) {
+		if (ch === "\t") {
+			const spaces = 8 - (column % 8);
+			out += " ".repeat(spaces);
+			column += spaces;
+		} else {
+			out += ch;
+			column++;
+		}
+	}
+	return out;
+}
+
+/** Keep a diff line's number prefix out of tab-stop math. */
+function expandDiffTabs(line: string): string {
+	const numbered = line.match(/^([ +\-]\s*\d+ )(.*)$/);
+	return numbered ? `${numbered[1]}${expandTabs(numbered[2])}` : expandTabs(line);
+}
+
+/** Color a unified or line-numbered diff (edit/write `details.diff`). */
+export function colorizeDiff(diff: string): string[] {
+	return diff.split("\n").map((raw) => {
+		const line = expandDiffTabs(raw);
+		if (line.startsWith("+") && !line.startsWith("+++")) return `${GREEN}${line}${RESET}`;
+		if (line.startsWith("-") && !line.startsWith("---")) return `${RED}${line}${RESET}`;
+		if (line.startsWith("@@")) return `${CYAN}${line}${RESET}`;
+		return `${DIM}${line}${RESET}`;
+	});
+}
+
+/** ctrl+o lines: bash command then output; write content numbered; edit diff; else result text. */
+export function expandedLines(name: string, args: Record<string, unknown>, result: any): string[] {
+	const out: string[] = [];
+	if (name === "bash" && typeof args.command === "string") {
+		args.command
+			.replace(/\s+$/, "")
+			.split("\n")
+			.forEach((line, i) => out.push(`${INDENT}${i === 0 ? `${CYAN}$ ` : `${DIM}  `}${RESET}${CYAN}${line}${RESET}`));
+	}
+	if (name === "write" && typeof args.content === "string") {
+		if (args.content.length === 0) return [`${INDENT}${DIM}(empty file)${RESET}`];
+		const split = args.content.split("\n");
+		const lines = args.content.endsWith("\n") ? split.slice(0, -1) : split;
+		const width = String(lines.length).length;
+		lines.forEach((line, i) => out.push(`${INDENT}${DIM}${String(i + 1).padStart(width, " ")} ${RESET}${expandTabs(line)}`));
+		return out;
+	}
+	const diff = result?.details?.diff;
+	if (typeof diff === "string" && diff.trim()) {
+		for (const line of colorizeDiff(diff)) out.push(`${INDENT}${line}`);
+		return out;
+	}
+	const text = textFromResult(result).replace(/\s+$/, "");
+	if (text) for (const raw of text.split("\n")) out.push(`${INDENT}${DIM}${expandTabs(raw)}${RESET}`);
+	return out;
+}
+
+/**
+ * Lines for one call: `<icon> <reasoning>` SEP `<summary>` (summary right-aligned at render), plus expanded lines when settled and
+ * expanded. Running calls show the elapsed time as summary (the renderer adds the `· ` lead).
+ * With `gutter` the gutter shows the duration: settled summaries drop it, running rows have no summary.
+ */
+export function buildRow(
+	name: string,
+	args: Record<string, unknown>,
+	result: any,
+	opts: { isError?: boolean; isPartial?: boolean; expanded?: boolean; elapsedMs?: number; gutter?: boolean } = {},
+): string[] {
+	const { isError = false, isPartial = false, expanded = false, elapsedMs = 0, gutter = false } = opts;
+	if (name === CODEMODE_TOOL) return codemodeRow(args ?? {}, result, { isError, isPartial, expanded, elapsedMs, gutter });
+	const { reasoning, rest } = stripReasoning(args ?? {});
+	const { icon, color } = style(name);
+	const headline = reasoning?.trim() ? oneLine(reasoning) : `${DIM}${argDetail(name, rest)}${RESET}`;
+	const head = `${iconCell(icon, color)}${headline}`;
+	if (isPartial && gutter) return [head];
+	const summary = isPartial
+		? `${DIM}${formatElapsed(elapsedMs)}${RESET}`
+		: summarize(name, result, isError, rest, gutter ? undefined : elapsedMs);
+	const lines = [`${head}${SEP}${summary}`];
+	if (expanded && !isPartial && !loadsSkill(name, rest ?? {})) lines.push(...expandedLines(name, rest, result));
+	return lines;
+}
+
+export const CODEMODE_TOOL = "codemode";
+
+export const CODEMODE_REASONING_GUIDELINE =
+	'Start every codemode script with a "// @reasoning: <goal>" line (directly after the "// @options:" line when you use one) stating the GOAL of the script, not the tools it calls. Tools called from scripts do not take a "reasoning" argument.';
+
+export const MISSING_REASONING_ERROR =
+	'codemode scripts must start with a "// @reasoning: <goal>" line (after the "// @options:" line, if any) stating the GOAL of the script. Re-issue the call with that line.';
+
+const DIRECTIVE = /^\/\/\s*@reasoning:\s*(.*?)\s*$/;
+
+/** The goal of a script's leading `// @reasoning:` comment; only comment lines before the first code line count. */
+export function scriptReasoning(code: unknown): string | undefined {
+	if (typeof code !== "string") return undefined;
+	for (const raw of code.split("\n")) {
+		const line = raw.trim();
+		if (line === "") continue;
+		if (!line.startsWith("//")) return undefined;
+		const match = line.match(DIRECTIVE);
+		if (match) return match[1] || undefined;
+	}
+	return undefined;
+}
+
+/** First line of actual code, the row's headline when the script states no goal. */
+export function firstCodeLine(code: unknown): string {
+	if (typeof code !== "string") return "";
+	for (const raw of code.split("\n")) {
+		const line = raw.trim();
+		if (line !== "" && !line.startsWith("//")) return line;
+	}
+	return "";
+}
+
+/**
+ * Run the host's codemode extension factory against a proxy of `pi` that records the `codemode`
+ * tool instead of registering it; every other call goes to the real `pi`. Undefined without a factory.
+ */
+export function captureCodemodeDefinition(pi: object, createCodemodeExtension: unknown): any {
+	if (typeof createCodemodeExtension !== "function") return undefined;
+	let captured: any;
+	const proxy = new Proxy(pi, {
+		get(target, key) {
+			if (key === "registerTool")
+				return (tool: any) => {
+					if (tool?.name === CODEMODE_TOOL) captured = tool;
+				};
+			const value = Reflect.get(target, key);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
+	createCodemodeExtension()(proxy);
+	return captured;
+}
+
+const CALL_MARK: Record<string, string> = {
+	ok: `${GREEN}${ICONS.ok}${RESET}`,
+	error: `${RED}${ICONS.error}${RESET}`,
+	cancelled: `${DIM}⊘${RESET}`,
+	running: `${DIM}…${RESET}`,
+};
+const SCRIPT_HEADER = /^Script (completed|failed)\nWall time [\d.]+ seconds\nOutput:\n/;
+
+/** Output up to this many lines shows on the collapsed row. */
+export const SHORT_OUTPUT_LINES = 5;
+
+const nestedCalls = (result: any): any[] => (Array.isArray(result?.details?.calls) ? result.details.calls : []);
+
+/** A nested call's duration in whole seconds: "<1s", "13s". */
+const callSeconds = (ms: number) => (ms < 1000 ? "<1s" : `${Math.round(ms / 1000)}s`);
+
+/** First line of an error that is not a script result (the call was rejected before running), else "". */
+export function codemodeRejection(result: any): string {
+	const text = textFromResult(result);
+	return /^Script (completed|failed)\n/.test(text) ? "" : oneLine(text.split("\n")[0]);
+}
+
+/** The script's own output: every text block after the `Script …` header block. */
+function codemodeOutput(result: any): string[] {
+	const texts: string[] = (Array.isArray(result?.content) ? result.content : [])
+		.filter((b: any) => b?.type === "text" && typeof b.text === "string")
+		.map((b: any) => b.text);
+	if (texts.length > 0 && SCRIPT_HEADER.test(texts[0])) {
+		texts[0] = texts[0].replace(SCRIPT_HEADER, "");
+		if (texts[0] === "") texts.shift();
+	}
+	const text = texts.join("\n").replace(/\s+$/, "");
+	return text ? text.split("\n") : [];
+}
+
+/** Output short enough for the collapsed row, else none (ctrl+o shows it); a rejected call has none. */
+function codemodeShortOutput(result: any, isError: boolean): string[] {
+	if (isError && codemodeRejection(result)) return [];
+	const lines = codemodeOutput(result);
+	return lines.length <= SHORT_OUTPUT_LINES ? lines : [];
+}
+
+/**
+ * A codemode call: `<icon> <goal>` SEP `N calls` (red `failed (N calls)`), then one line per nested call
+ * (mark, tool, duration, arguments), a rejected call's reason, and short output. Expanded: nested
+ * failures, the script, then output not already shown.
+ */
+export function codemodeRow(
+	args: Record<string, unknown>,
+	result: any,
+	opts: { isError: boolean; isPartial: boolean; expanded: boolean; elapsedMs: number; gutter: boolean },
+): string[] {
+	const { isError, isPartial, expanded, elapsedMs, gutter } = opts;
+	const goal = scriptReasoning(args.code);
+	const head = `${iconCell(ICONS.codemode, MAGENTA)}${goal ? oneLine(goal) : `${DIM}${oneLine(firstCodeLine(args.code))}${RESET}`}`;
+	if (isPartial) return gutter ? [head] : [`${head}${SEP}${DIM}${formatElapsed(elapsedMs)}${RESET}`];
+	const calls = nestedCalls(result);
+	const took = gutter ? "" : ` in ${formatElapsed(elapsedMs)}`;
+	const count = plural(calls.length, "call", "calls");
+	const summary = isError ? `${RED}failed${RESET} ${DIM}(${count})${took}${RESET}` : `${DIM}${count}${took}${RESET}`;
+	const lines = [`${head}${SEP}${summary}`];
+	for (const call of calls) {
+		const mark = CALL_MARK[call?.status] ?? CALL_MARK.running;
+		const duration = typeof call?.durationMs === "number" ? ` ${DIM}${callSeconds(call.durationMs)}${RESET}` : "";
+		const callArgs = oneLine(String(call?.args ?? ""));
+		lines.push(`${INDENT}${mark} ${call?.status === "error" ? RED : BOLD}${call?.name ?? "?"}${RESET}${duration}${callArgs ? ` ${DIM}${callArgs}${RESET}` : ""}`);
+	}
+	const rejection = isError ? codemodeRejection(result) : "";
+	if (rejection) lines.push(`${INDENT}${RED}${rejection}${RESET}`);
+	const short = codemodeShortOutput(result, isError);
+	for (const line of short) lines.push(`${INDENT}${expandTabs(line)}`);
+	if (!expanded) return lines;
+	for (const call of calls)
+		if (typeof call?.error === "string") lines.push(`${INDENT}${RED}${ICONS.error} ${call?.name ?? "?"}: ${oneLine(call.error)}${RESET}`);
+	if (typeof args.code === "string")
+		for (const line of args.code.replace(/\s+$/, "").split("\n")) lines.push(`${INDENT}${CYAN}${expandTabs(line)}${RESET}`);
+	if (!short.length && !rejection) for (const line of codemodeOutput(result)) lines.push(`${INDENT}${DIM}${expandTabs(line)}${RESET}`);
+	return lines;
+}
+
+/** A skill invocation: `<icon> skill <name>`, its full text below when expanded. */
+export function skillRow(name: string, content: string, expanded: boolean): string[] {
+	const head = `${iconCell(ICONS.skill, MAGENTA)}skill ${oneLine(name)}`;
+	if (!expanded) return [head];
+	const body = content.replace(/\s+$/, "");
+	return [head, ...(body ? body.split("\n").map((line) => `${INDENT}${DIM}${expandTabs(line)}${RESET}`) : [])];
+}
+
+/** JSON-Schema fragment for the injected goal field. */
+export const REASONING_PROPERTY = {
+	type: "string",
+	description:
+		'Short phrase (≤12 words) stating the GOAL behind this call — the why-in-context, not the what. Do NOT restate the file, path, or command (those are already shown next to it); instead give the intent or what you expect to find/confirm. Present-tense, no period. E.g. "confirm executionStarted is a timestamp", "fix the map leak from review", "retry match after previous miss".',
+} as const;
+
+/** Clone a JSON-schema params object with a required `reasoning` property first. */
+export function withReasoning(schema: any): any {
+	const properties = { reasoning: REASONING_PROPERTY, ...(schema?.properties ?? {}) };
+	const required = Array.from(new Set(["reasoning", ...(schema?.required ?? [])]));
+	return { ...schema, properties, required };
+}
+
+/** Split off the injected `reasoning`, keeping every other argument. */
+export function stripReasoning(params: any): { reasoning?: string; rest: any } {
+	if (!params || typeof params !== "object" || !Object.hasOwn(params, "reasoning")) return { rest: params };
+	const { reasoning, ...rest } = params;
+	return { reasoning: typeof reasoning === "string" ? reasoning : undefined, rest };
+}
+
+/** Fill an omitted `reasoning` with "" so a codemode-script call passes validation. */
+export function fillMissingReasoning(args: any): any {
+	if (!args || typeof args !== "object" || Array.isArray(args) || Object.hasOwn(args, "reasoning")) return args;
+	return { ...args, reasoning: "" };
+}
+
+/**
+ * Wrap a built-in tool: `reasoning` injected into its schema and stripped before `execute`;
+ * when `tolerateMissing()` holds, `prepareArguments` fills a missing one.
+ */
+export function composeTool<T extends { name: string; parameters: any; execute: (...a: any[]) => any; prepareArguments?: (a: unknown) => unknown }>(
+	source: T,
+	tolerateMissing: () => boolean,
+): T & { prepareArguments: (a: unknown) => unknown } {
+	if (Object.hasOwn(source.parameters?.properties ?? {}, "reasoning")) throw new Error(`${source.name} schema already has reasoning`);
+	return {
+		...source,
+		parameters: withReasoning(source.parameters),
+		prepareArguments(args: unknown) {
+			const prepared = source.prepareArguments ? source.prepareArguments.call(source, args) : args;
+			return tolerateMissing() ? fillMissingReasoning(prepared) : prepared;
+		},
+		execute(id: string, params: any, ...more: any[]) {
+			return source.execute.call(source, id, stripReasoning(params).rest, ...more);
+		},
+	};
+}
+
+/** One successful edit/write recorded during a turn; `diff` is its raw `details.diff`. */
+export interface TurnDiff {
+	tool: string;
+	path: string;
+	diff: string;
+}
+
+/** `~`-relative path for paths under the home directory. */
+export function shortPath(path: string, home = homedir()): string {
+	return path === home || path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}
+
+/** Added and removed lines of an edit/write `details.diff`. */
+export function diffCounts(diff: string): { add: number; del: number } {
+	let add = 0;
+	let del = 0;
+	for (const l of diff.split("\n")) {
+		if (l.startsWith("+") && !l.startsWith("+++")) add++;
+		if (l.startsWith("-") && !l.startsWith("---")) del++;
+	}
+	return { add, del };
+}
+
+/**
+ * The right-column label for an edit/write: the file name, uncolored (the counts are in the row's
+ * summary). Empty when the diff has no changed lines.
+ */
+export function statLine(path: string, diff: unknown): string {
+	if (typeof diff !== "string") return "";
+	const { add, del } = diffCounts(diff);
+	return add || del ? basename(path) : "";
+}
+
+/** The `/diff` recap: header, then per file `<edit icon> <short path>` and its colorized diff. */
+export function buildTurnDiffBlock(diffs: TurnDiff[], home = homedir()): string[] {
+	const n = diffs.length;
+	const lines = [`${iconCell(ICONS.diff, MAGENTA)}${BOLD}last turn diff${RESET} ${DIM}(${n} file${n === 1 ? "" : "s"})${RESET}`];
+	diffs.forEach((d, i) => {
+		if (i > 0) lines.push("");
+		const { icon, color } = style(d.tool);
+		lines.push(`${iconCell(icon, color)}${color}${BOLD}${shortPath(d.path, home)}${RESET}`);
+		if (d.diff.trim()) lines.push(...colorizeDiff(d.diff.replace(/\s+$/, "")).map((l) => INDENT + l));
+		else lines.push(`${INDENT}${DIM}(new file / full overwrite — no line diff)${RESET}`);
+	});
+	return lines;
+}
+
+// A pasted clipboard image: Pi writes it to `<tmpdir>/pi-clipboard-<uuid>.<ext>` and inserts the path.
+const CLIPBOARD_IMAGE = /\S*pi-clipboard-[0-9a-f-]+\.\w+/g;
+
+/** `text` with each pasted clipboard image path shown as `[imgN]`; `seen` numbers paths in first-seen order. */
+export function labelClipboardImages(text: string, seen: Map<string, number>): string {
+	return text.replace(CLIPBOARD_IMAGE, (path) => {
+		if (!seen.has(path)) seen.set(path, seen.size + 1);
+		return `[img${seen.get(path)}]`;
+	});
+}
+
+/** `text` with each `[imgN]` label from `labelClipboardImages` turned back into its path; unknown labels stay. */
+export function expandClipboardLabels(text: string, seen: Map<string, number>): string {
+	const paths = new Map([...seen].map(([path, n]) => [n, path]));
+	return text.replace(/\[img(\d+)\]/g, (label, n) => paths.get(Number(n)) ?? label);
+}

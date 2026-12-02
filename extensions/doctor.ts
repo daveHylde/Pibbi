@@ -22,10 +22,16 @@
  * This file is the doctor's engine, not an extension: the `/pibbi` command that
  * drives it (and `/pibbi role`) lives in `pibbi.ts`, so both subcommands share
  * one command surface.
+ *
+ * The report also names twins: an extension installed beside Pibbi that
+ * registers what a Pibbi extension already owns (`tool-rows/` today). Pi treats
+ * a second registration of the same tool as an error for the second extension
+ * and suffixes duplicate command names, so one of the two has to go — the check
+ * is what keeps the duplicate from happening unnoticed.
  */
 
 import { execFileSync } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, constants, readdirSync, statSync } from "node:fs";
 import * as path from "node:path";
 
 /** A package manager takes minutes on a cold cache; a genuine hang is still a bug. */
@@ -228,6 +234,49 @@ export function planInstalls(missing: DepStatus[], env: Environment, options: Pr
 	return { steps, manual };
 }
 
+/** An extension installed beside Pibbi that registers what a Pibbi extension already owns. */
+export interface Twin {
+	/** The stray extension, as it sits on disk. */
+	path: string;
+	/** What both register. */
+	owns: string;
+}
+
+/** What a Pibbi extension registers, keyed by the name the twin is installed under. */
+export const TWINS: Record<string, string> = {
+	"tool-rows": "the built-in tools (read, write, edit, bash, grep, find, ls)",
+};
+
+/**
+ * Find the extensions in `extensionsDir` whose install name is one Pibbi owns —
+ * `tool-rows/`, `tool-rows.ts` and its `.js` build all count. A name check, not
+ * a code scan: the duplicate is what Pi fails, so the name is the hazard. A twin
+ * installed under a different name is missed — Pi reports the collision, this
+ * report only names the common one before it happens. An unreadable directory
+ * simply has no twins.
+ */
+export function findTwins(
+	extensionsDir: string,
+	list: (dir: string) => string[] = (dir) => readdirSync(dir),
+): Twin[] {
+	let entries: string[];
+	try {
+		entries = list(extensionsDir);
+	} catch {
+		return [];
+	}
+	return entries
+		.map((entry) => ({ entry, stem: entry.replace(/\.(?:ts|js|mjs)$/, "") }))
+		.filter(({ stem }) => Object.hasOwn(TWINS, stem))
+		.map(({ entry, stem }) => ({ path: path.join(extensionsDir, entry), owns: TWINS[stem] }))
+		.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/** What a twin costs the session, and what to do about it. */
+function twinNote(twin: Twin): string {
+	return `Twin: ${twin.path} also registers ${twin.owns}. Pi keeps one registration per tool and fails the second extension — delete the stray copy; Pibbi ships it.`;
+}
+
 export interface DoctorIO {
 	/** The environment to probe. */
 	env: Environment;
@@ -239,6 +288,8 @@ export interface DoctorIO {
 	probe?: ProbeOptions;
 	/** Progress line before each install, so a slow package manager is visible. */
 	onInstall?: (step: InstallStep) => void;
+	/** Extensions found beside Pibbi that register what Pibbi already owns. */
+	twins?: Twin[];
 }
 
 export interface DoctorOutcome {
@@ -272,9 +323,11 @@ function render(statuses: DepStatus[], notes: string[]): string {
  */
 export async function runDoctor(io: DoctorIO): Promise<DoctorOutcome> {
 	const options = io.probe ?? {};
+	// Twins are reported with the deps: both are "this machine already has a copy" findings.
+	const withTwins = (notes: string[] = []): string[] => [...notes, ...(io.twins ?? []).map(twinNote)];
 	const before = probeDependencies(io.env, options);
 	const missing = before.filter((status) => !status.found);
-	if (missing.length === 0) return { report: render(before, []), installed: [] };
+	if (missing.length === 0) return { report: render(before, withTwins()), installed: [] };
 
 	const plan = planInstalls(missing, io.env, options);
 	const commands = plan.steps.map((step) => `${step.id}: ${step.argv.join(" ")}`);
@@ -284,14 +337,14 @@ export async function runDoctor(io: DoctorIO): Promise<DoctorOutcome> {
 			? undefined
 			: `No package manager on PATH can install ${plan.manual.map((status) => status.id).join(", ")} — install it by hand.`;
 	if (plan.steps.length === 0) {
-		return { report: render(before, manualNote === undefined ? [] : [manualNote]), installed: [] };
+		return { report: render(before, withTwins(manualNote === undefined ? [] : [manualNote])), installed: [] };
 	}
 	if (!io.hasUI) {
 		// Print/json mode: nothing may be installed, so report the commands instead.
 		declined.push("No UI to ask for consent, so nothing was installed. Run:", ...commands.map((command) => `  ${command}`));
 		declined.push("then rerun /pibbi doctor.");
 		if (manualNote !== undefined) declined.push(manualNote);
-		return { report: render(before, declined), installed: [] };
+		return { report: render(before, withTwins(declined)), installed: [] };
 	}
 	if (manualNote !== undefined) declined.push(manualNote);
 
@@ -307,7 +360,7 @@ export async function runDoctor(io: DoctorIO): Promise<DoctorOutcome> {
 	if (!ok) {
 		declined.push("Nothing installed. When you want them, run:");
 		declined.push(...commands.map((command) => `  ${command}`));
-		return { report: render(before, declined), installed: [] };
+		return { report: render(before, withTwins(declined)), installed: [] };
 	}
 
 	const installed: string[] = [];
@@ -332,7 +385,7 @@ export async function runDoctor(io: DoctorIO): Promise<DoctorOutcome> {
 			`Still missing after installing: ${still.map((status) => status.id).join(", ")}. A dependency installed outside PATH shows up after Pi restarts.`,
 		);
 	}
-	const lines = [render(after, notes)];
+	const lines = [render(after, withTwins(notes))];
 	if (installed.length > 0) lines.push("", `Installed: ${installed.join(", ")}.`);
 	return { report: lines.join("\n"), installed };
 }

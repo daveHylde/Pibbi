@@ -1,0 +1,486 @@
+/**
+ * tool-rows — one icon-led row per built-in tool call (`<icon> <reasoning>  <summary>`, summary right-aligned), with a
+ * required `reasoning` argument the row shows. ctrl+o expands bash command+output, write content
+ * and edit/write diffs. `/diff` and ctrl+shift+o post the last turn's edit/write diffs.
+ * Behaviour and look: README "Transcript".
+ *
+ * Ported from @mobrienv/pi-tidy-tools 0.5.4 (MIT, Michael O'Brien) — see THIRD-PARTY.md.
+ *
+ * This file imports runtime values from the host (`@earendil-works/pi-coding-agent`, `@earendil-works/pi-tui`):
+ * a renderer cannot be mirrored as types the way the rest of `extensions/` does it, so this file sits
+ * outside `tsc` (see tsconfig.json) and `npm run smoke` is what proves the host still exports what it
+ * imports. Keep `tool-rows-lib.ts` pure: it is typechecked and unit-tested.
+ */
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import * as host from "@earendil-works/pi-coding-agent";
+import {
+	AssistantMessageComponent,
+	type ExtensionAPI,
+	SkillInvocationMessageComponent,
+	ToolExecutionComponent,
+	UserMessageComponent,
+	createBashTool,
+	createEditTool,
+	createFindTool,
+	createGrepTool,
+	createLsTool,
+	createReadTool,
+	createWriteTool,
+	generateDiffString,
+} from "@earendil-works/pi-coding-agent";
+import { Container, Editor, Image, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import {
+	BUILTIN_TOOLS,
+	CODEMODE_REASONING_GUIDELINE,
+	CODEMODE_TOOL,
+	MISSING_REASONING_ERROR,
+	captureCodemodeDefinition,
+	scriptReasoning,
+	DIM,
+	SEP,
+	ICON_COL,
+	RESET,
+	type TurnDiff,
+	buildRow,
+	buildTurnDiffBlock,
+	composeTool,
+	frame,
+	gutterText,
+	layout,
+	placeImage,
+	placeReply,
+	placeUser,
+	labelClipboardImages,
+	expandClipboardLabels,
+	skillRow,
+	startOf,
+	statLine,
+} from "./tool-rows-lib.ts";
+
+// Replies and user messages render in the shared icon column + center (lib.ts `frame`). Patch the
+// shared prototypes once; keep the originals across /reload so they are never wrapped twice.
+// Their pasted clipboard image paths show as [imgN], numbered per session (the model still gets the path).
+const clipboardImages = new Map<string, number>();
+// The input editor gets the label too when Pi pastes a clipboard image; the input handler expands it on submit.
+const editorProto = Editor.prototype as any;
+editorProto.__origInsertTextAtCursor ??= editorProto.insertTextAtCursor;
+editorProto.insertTextAtCursor = function (text: string) {
+	return editorProto.__origInsertTextAtCursor.call(this, labelClipboardImages(text, clipboardImages));
+};
+for (const [component, place] of [
+	[AssistantMessageComponent, placeReply],
+	[UserMessageComponent, placeUser],
+] as const) {
+	const proto = component.prototype as any;
+	proto.__origRender ??= proto.render;
+	proto.render = function (width: number): string[] {
+		const pad = this.outputPad ?? 1;
+		if (component === UserMessageComponent && typeof this.text === "string" && this.text.includes("pi-clipboard-")) {
+			this.text = labelClipboardImages(this.text, clipboardImages);
+			this.rebuild();
+		}
+		return place(proto.__origRender.call(this, frame(width, pad).inner), width, pad);
+	};
+}
+// Images (tool results) sit centered in the center column.
+const imageProto = Image.prototype as any;
+imageProto.__origRender ??= imageProto.render;
+imageProto.render = function (width: number): string[] {
+	return placeImage(imageProto.__origRender.call(this, frame(width, 0).text + 2), width, visibleWidth, (l, w) =>
+		truncateToWidth(l, w, "…"),
+	);
+};
+
+/** Custom message type of the `/diff` recap; name kept so old sessions render. */
+const DIFF_MSG_TYPE = "minimal-turn-diff";
+
+/** Fit a line to `width`; a `head SEP summary` row keeps the summary, right-aligned, and trims the head. */
+function fitRow(line: string, width: number): string {
+	const max = Math.max(1, width);
+	const sep = line.indexOf(SEP);
+	if (sep < 0) return visibleWidth(line) <= max ? line : truncateToWidth(line, max, "…");
+	const tail = line.slice(sep + 1);
+	const tailWidth = visibleWidth(tail);
+	if (tailWidth + 2 > max) return truncateToWidth(tail, max, "…");
+	const head = truncateToWidth(line.slice(0, sep).trimEnd(), max - tailWidth - 1, "…");
+	return head + " ".repeat(max - visibleWidth(head) - tailWidth) + tail;
+}
+
+/**
+ * Lines that start with the icon column, placed in the icon column + center and fitted to it
+ * (never wrapped), painted with a square row background over the block, its right pad and, with
+ * room, two cells left of the icon column. A `lead` (the running `· `) goes left of that
+ * when there is room right of the gutter.
+ * `gutter` text goes in the gutter of the first line when the layout has one; a function `source`
+ * gets whether it does. `right(cells)` text goes in the right column of the first line when the
+ * layout has one, after a 2-cell gap. `live` rows rerender every time.
+ */
+class Rows {
+	private cache?: { width: number; gutter: string; lines: string[] };
+	constructor(
+		private readonly source: string[] | ((gutter: boolean) => string[]),
+		private readonly opts: {
+			background?: (text: string) => string;
+			pad?: number;
+			lead?: string;
+			gutter?: () => string;
+			right?: (cells: number) => string;
+			live?: boolean;
+		} = {},
+	) {}
+	invalidate(): void {
+		this.cache = undefined;
+	}
+	render(width: number): string[] {
+		const { background, pad = 1, lead = "", live = false } = this.opts;
+		const hasGutter = layout(width).gutter > 0;
+		const gutter = hasGutter && this.opts.gutter ? this.opts.gutter() : "";
+		if (!live && this.cache?.width === width && this.cache.gutter === gutter) return this.cache.lines;
+		const { iconStart, text } = frame(width, pad);
+		const fit = ICON_COL + text;
+		const gutterWidth = visibleWidth(gutter);
+		const leadWidth = visibleWidth(lead);
+		const lines = typeof this.source === "function" ? this.source(hasGutter) : this.source;
+		const left = gutter && iconStart >= gutterWidth ? gutter : "";
+		const used = left ? gutterWidth : 0;
+		// Background cells left of the icon column: on every line, or none, so the block keeps one edge.
+		const deco = background && iconStart - used >= 2 ? 2 : 0;
+		const before = leadWidth && iconStart - used - deco >= leadWidth ? lead : "";
+		const rendered = lines.map((line, i) => {
+			const margin =
+				i === 0
+					? left + " ".repeat(iconStart - used - deco - (before ? leadWidth : 0)) + before
+					: " ".repeat(iconStart - deco);
+			if (!background) return margin + fitRow(line, fit);
+			const fitted = fitRow(line, fit);
+			const padded = " ".repeat(deco) + fitted + " ".repeat(Math.max(0, fit + pad - visibleWidth(fitted)));
+			// Foreground RESETs also clear the background: paint each reset-delimited segment.
+			const painted = padded
+				.split(RESET)
+				.map((segment) => background(`${segment}${RESET}`))
+				.join("");
+			return margin + painted;
+		});
+		const { right } = layout(width);
+		const stat = right > 2 && this.opts.right && rendered.length ? truncateToWidth(this.opts.right(right - 2), right - 2, "…") : "";
+		const rowWidth = stat ? visibleWidth(rendered[0]) : 0;
+		if (stat && rowWidth <= width - right) rendered[0] += " ".repeat(width - right + 2 - rowWidth) + stat;
+		if (!live) this.cache = { width, gutter, lines: rendered };
+		return rendered;
+	}
+}
+
+const paint = (theme: any, name: string) => (text: string) => {
+	try {
+		return theme?.bg ? theme.bg(name, text) : text;
+	} catch {
+		return text;
+	}
+};
+
+/** Session state the prototype patches below read; the extension fills it. */
+const shared = { ui: undefined as any, started: new Map<string, number>() };
+const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
+/** Gutter text in the theme's `dim` color, as Pi's footer and the quota labels use; faint without a theme. */
+const muted = (text: string): string => {
+	try {
+		if (shared.ui?.theme?.fg) return shared.ui.theme.fg("dim", text);
+	} catch {}
+	return `${DIM}${text}${RESET}`;
+};
+
+/** Tools that keep their own renderers: tool-rows' built-ins and codemode. */
+const SELF_RENDERED = new Set<string>([...BUILTIN_TOOLS, CODEMODE_TOOL]);
+
+// Every other tool (other extensions', MCP) renders as one row too, built from the component's
+// own state; its result images still follow it.
+const toolProto = ToolExecutionComponent.prototype as any;
+toolProto.__origRender ??= toolProto.render;
+toolProto.render = function (width: number): string[] {
+	if (!ownsRender(this)) return toolProto.__origRender.call(this, width);
+	if (this.argsPending) this.updateDisplay();
+	if (this.hideComponent) return [];
+	const result = this.result;
+	const isPartial = this.isPartial || !result;
+	const isError = !isPartial && Boolean(result.isError);
+	const started: number | undefined = shared.started.get(this.toolCallId);
+	const elapsedMs = isPartial ? (started === undefined ? undefined : Date.now() - started) : finite(result.durationMs) ? result.durationMs : undefined;
+	const start = started ?? (!isPartial && finite(result.timestamp) && elapsedMs !== undefined ? result.timestamp - elapsedMs : undefined);
+	const rows = new Rows(
+		(gutter) => buildRow(this.toolName, this.args ?? {}, result, { isError, isPartial, expanded: this.expanded, elapsedMs: elapsedMs ?? 0, gutter }),
+		{
+			background: paint(shared.ui?.theme, isPartial ? "toolPendingBg" : isError ? "toolErrorBg" : "toolSuccessBg"),
+			pad: this.outputPad,
+			lead: isPartial ? `${DIM}·${RESET} ` : "",
+			gutter: () => gutterText(start, elapsedMs, muted),
+		},
+	);
+	const lines = ["", ...rows.render(width)];
+	this.imageComponents.forEach((image: any, i: number) => {
+		if (this.imageSpacers[i]) lines.push(...this.imageSpacers[i].render(width));
+		lines.push(...image.render(width));
+	});
+	return lines;
+};
+
+// Their lines are not the children's, so a left click anywhere on the row toggles expansion (once settled).
+const ownsRender = (c: any) => !(SELF_RENDERED.has(c.toolName) && c.hasRendererDefinition() && c.getRenderShell() === "self");
+toolProto.__origHandleMouse ??= toolProto.handleMouse;
+toolProto.handleMouse = function (event: any) {
+	if (!ownsRender(this)) return toolProto.__origHandleMouse.call(this, event);
+	if (!this.result || event.type !== "click" || event.button !== "left") return;
+	this.setExpanded(!this.expanded);
+	return { handled: true };
+};
+
+// Skill invocations: one `skill <name>` row, the full skill only when expanded.
+const skillProto = SkillInvocationMessageComponent.prototype as any;
+skillProto.__origRender ??= skillProto.render;
+skillProto.render = function (width: number): string[] {
+	const block = this.skillBlock ?? {};
+	return new Rows(skillRow(String(block.name ?? ""), String(block.content ?? ""), this.expanded), {
+		background: paint(shared.ui?.theme, "customMessageBg"),
+		gutter: () => gutterText(finite(this.timestamp) ? this.timestamp : undefined, undefined, muted),
+	}).render(width);
+};
+skillProto.__origHandleMouse ??= skillProto.handleMouse;
+skillProto.handleMouse = function (event: any) {
+	if (event.type !== "click" || event.button !== "left") return;
+	this.setExpanded(!this.expanded);
+	return { handled: true };
+};
+
+// The transcript container (the one holding messages and tool calls): Pi's plain notices
+// (warnings, errors, statuses) sit in the center column like replies, and a tool row right after
+// another loses its blank line so consecutive rows stack.
+const isTranscriptPart = (c: unknown) =>
+	c instanceof ToolExecutionComponent || c instanceof AssistantMessageComponent || c instanceof UserMessageComponent;
+const containerProto = Container.prototype as any;
+containerProto.__origRender ??= containerProto.render;
+containerProto.render = function (width: number): string[] {
+	this.__transcript ||= this.children.some(isTranscriptPart);
+	if (!this.__transcript) return containerProto.__origRender.call(this, width);
+	let previousIsTool = false;
+	const parts = this.children.map((child: any) => {
+		let part: string[];
+		if (child.constructor === Text || child.constructor?.name === "ThemedText") {
+			const pad = child.paddingX ?? 1;
+			part = placeReply(child.render(frame(width, pad).inner), width, pad);
+		} else part = child.render(width);
+		if (!part.length) return part;
+		const isTool = child instanceof ToolExecutionComponent;
+		if (isTool && previousIsTool && part[0] === "") part = part.slice(1);
+		previousIsTool = isTool;
+		return part;
+	});
+	this.childLines = { width, children: [...this.children], parts, lines: parts.flat() };
+	return this.childLines.lines;
+};
+
+/** Pi's write tool, capturing a per-call `details.diff` through its operations seam. */
+function createDiffingWriteTool(cwd: string) {
+	const source = createWriteTool(cwd);
+	return {
+		...source,
+		async execute(id: string, params: any, signal: any, onUpdate: any, context: any) {
+			let diff = "";
+			const tool = createWriteTool(cwd, {
+				operations: {
+					mkdir: async (dir: string) => {
+						await mkdir(dir, { recursive: true });
+					},
+					writeFile: async (path: string, content: string) => {
+						let previous = "";
+						try {
+							previous = await readFile(path, "utf8");
+						} catch (error: any) {
+							if (error?.code !== "ENOENT") throw error;
+						}
+						await mkdir(dirname(path), { recursive: true });
+						await writeFile(path, content, "utf8");
+						diff = generateDiffString(previous, content).diff;
+					},
+				},
+			});
+			const result: any = await (tool.execute as any).call(tool, id, params, signal, onUpdate, context);
+			return { ...result, details: { ...(result?.details ?? {}), diff } };
+		},
+	};
+}
+
+export default function (pi: ExtensionAPI) {
+	const cwd = process.cwd();
+	const owned = new Set<string>(BUILTIN_TOOLS);
+	const startedAt = new Map<string, number>();
+	// Result timestamps of the session's tool calls, for start times of results saved before `details.startedAt`.
+	const resultTimestamps = new Map<string, number>();
+	const timers = new Map<string, ReturnType<typeof setInterval>>();
+	const stopTimer = (id: string) => {
+		clearInterval(timers.get(id));
+		timers.delete(id);
+	};
+	const stopAll = () => {
+		for (const timer of timers.values()) clearInterval(timer);
+		timers.clear();
+	};
+	const codemodeActive = () => {
+		try {
+			return pi.getActiveTools().includes("codemode");
+		} catch {
+			return false;
+		}
+	};
+
+	/** renderCall draws only while running, renderResult only once settled: one owner per phase. */
+	const renderers = (name: string) => ({
+		renderShell: "self" as const,
+		renderCall(args: any, theme: any, context: any) {
+			if (!context?.isPartial) return new Container();
+			const id = context.toolCallId ?? "";
+			if (!startedAt.has(id)) startedAt.set(id, Date.now());
+			if (context.invalidate && !timers.has(id)) {
+				const timer = setInterval(() => context.invalidate(), 1000);
+				timer.unref?.();
+				timers.set(id, timer);
+			}
+			const elapsed = () => Date.now() - (startedAt.get(id) ?? Date.now());
+			return new Rows((gutter) => buildRow(name, context.args ?? args ?? {}, {}, { isPartial: true, elapsedMs: elapsed(), gutter }), {
+				background: paint(theme, "toolPendingBg"),
+				pad: context.outputPad,
+				lead: `${DIM}·${RESET} `,
+				gutter: () => gutterText(startedAt.get(id), elapsed(), muted),
+				live: true,
+			});
+		},
+		renderResult(result: any, options: any, theme: any, context: any) {
+			if (options?.isPartial ?? context?.isPartial) return new Container();
+			const id = context?.toolCallId ?? "";
+			stopTimer(id);
+			const started = startedAt.get(id);
+			const persisted = Number(result?.details?.piTidyElapsedMs);
+			const elapsedMs = Number.isFinite(persisted)
+				? persisted
+				: typeof context?.durationMs === "number"
+					? context.durationMs
+					: started === undefined
+						? undefined
+						: Date.now() - started;
+			const isError = context?.isError ?? result?.isError ?? false;
+			const expanded = options?.expanded ?? context?.expanded;
+			const args = context?.args ?? {};
+			return new Rows((gutter) => buildRow(name, args, result, { isError, expanded, elapsedMs, gutter }), {
+				background: paint(theme, isError ? "toolErrorBg" : "toolSuccessBg"),
+				pad: context?.outputPad,
+				gutter: () => gutterText(startOf(result?.details, resultTimestamps.get(id)) ?? started, elapsedMs, muted),
+				right:
+					!isError && (name === "edit" || name === "write") && typeof args.path === "string"
+						? () => muted(statLine(args.path, result?.details?.diff))
+						: undefined,
+			});
+		},
+	});
+
+	const sources: Record<string, any> = {
+		read: createReadTool(cwd),
+		write: createDiffingWriteTool(cwd),
+		edit: createEditTool(cwd),
+		bash: createBashTool(cwd),
+		grep: createGrepTool(cwd),
+		find: createFindTool(cwd),
+		ls: createLsTool(cwd),
+	};
+	for (const name of BUILTIN_TOOLS) pi.registerTool({ ...composeTool(sources[name], codemodeActive), ...renderers(name) } as any);
+
+	// Pi's own codemode (Pi >= 0.99) with the row renderers and a required `// @reasoning:` line. The
+	// schema object stays Pi's: the MCP adapter recognizes codemode by schema identity. Registered at
+	// session_start, not during load, so Pi does not drop its built-in codemode extension with a warning.
+	let codemodeRegistered = false;
+	pi.on("session_start", async () => {
+		if (codemodeRegistered) return;
+		const source = captureCodemodeDefinition(pi, (host as Record<string, unknown>).createCodemodeExtension);
+		if (!source) return;
+		codemodeRegistered = true;
+		owned.add(CODEMODE_TOOL);
+		pi.registerTool({
+			...source,
+			promptGuidelines: [...(source.promptGuidelines ?? []), CODEMODE_REASONING_GUIDELINE],
+			async execute(id: string, params: any, ...more: any[]) {
+				if (!scriptReasoning(params?.code)) throw new Error(MISSING_REASONING_ERROR);
+				return source.execute.call(source, id, params, ...more);
+			},
+			...renderers(CODEMODE_TOOL),
+		} as any);
+	});
+
+	let currentTurn: TurnDiff[] = [];
+	let lastTurn: TurnDiff[] = [];
+	const pathByCallId = new Map<string, string>();
+	const isFileChange = (name: string) => name === "edit" || name === "write";
+
+	pi.on("tool_execution_start", async (e: any) => {
+		if (owned.has(e.toolName) && !startedAt.has(e.toolCallId)) startedAt.set(e.toolCallId, Date.now());
+		if (!owned.has(e.toolName)) shared.started.set(e.toolCallId, Date.now());
+		if (isFileChange(e.toolName) && typeof e.args?.path === "string") pathByCallId.set(e.toolCallId, e.args.path);
+	});
+	pi.on("tool_execution_end", async (e: any) => {
+		stopTimer(e.toolCallId);
+		if (!isFileChange(e.toolName)) return;
+		const path = pathByCallId.get(e.toolCallId);
+		pathByCallId.delete(e.toolCallId);
+		if (!e.isError) currentTurn.push({ tool: e.toolName, path: path ?? "(unknown)", diff: String(e.result?.details?.diff ?? "") });
+	});
+	// Persist elapsed time so rows in reloaded sessions keep it (key kept from the original port).
+	pi.on("tool_result", async (e: any) => {
+		if (!owned.has(e.toolName)) return;
+		const started = startedAt.get(e.toolCallId);
+		if (started === undefined) return;
+		return { details: { ...(e.details ?? {}), startedAt: started, piTidyElapsedMs: Math.max(0, Date.now() - started) } };
+	});
+	pi.on("input", async (e: any) => {
+		const text = expandClipboardLabels(e.text, clipboardImages);
+		return text === e.text ? { action: "continue" } : { action: "transform", text };
+	});
+	pi.on("session_start", async (_e: any, ctx: any) => {
+		shared.ui = ctx.ui;
+		shared.started.clear();
+		clipboardImages.clear();
+		resultTimestamps.clear();
+		for (const entry of ctx.sessionManager.getEntries()) {
+			const m = entry?.type === "message" ? entry.message : undefined;
+			if (m?.role === "toolResult" && typeof m.timestamp === "number") resultTimestamps.set(m.toolCallId, m.timestamp);
+		}
+	});
+	// "Last turn" is the last agent run (one user prompt); Pi's turn_end fires per LLM call.
+	pi.on("agent_start", async () => {
+		currentTurn = [];
+		pathByCallId.clear();
+	});
+	pi.on("agent_end", async () => {
+		lastTurn = currentTurn;
+		currentTurn = [];
+	});
+	pi.on("turn_end", async () => {
+		startedAt.clear();
+		stopAll();
+	});
+	pi.on("session_shutdown", async () => stopAll());
+
+	pi.registerMessageRenderer(DIFF_MSG_TYPE, (message: any) => new Rows(message.details?.rows ?? String(message.content ?? "").split("\n"), { pad: 1 }));
+	const showLastTurnDiff = (ctx: any) => {
+		if (!lastTurn.length) {
+			ctx.ui.notify("No file changes recorded in the last turn.", "info");
+			return;
+		}
+		const rows = buildTurnDiffBlock(lastTurn);
+		pi.sendMessage({ customType: DIFF_MSG_TYPE, content: rows.join("\n"), display: true, details: { rows } });
+	};
+	pi.registerCommand("diff", {
+		description: "Show file changes (edit/write diffs) from the last turn",
+		handler: async (_args, ctx) => showLastTurnDiff(ctx),
+	});
+	pi.registerShortcut("ctrl+shift+o", {
+		description: "Show file changes from the last turn",
+		handler: async (ctx) => showLastTurnDiff(ctx),
+	});
+}
