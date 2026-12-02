@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.3.0] - 2026-12-02
+
+### New Features
+
+- **Claude on your own subscription, bundled:** `pi install git:github.com/daveHylde/Pibbi` now brings [`pi-claude-bridge`](https://github.com/elidickinson/pi-claude-bridge) — vendored verbatim under `vendor/pi-claude-bridge/` at upstream `bc46bc86459a00a93d9486d5d2626d64345af0c0` (v0.13.2, MIT, notices in [`THIRD-PARTY.md`](THIRD-PARTY.md)) — so `claude-bridge/claude-sonnet-4-5`, `claude-bridge/claude-opus-5-5` and the rest of the catalog appear with no second install, in the `claude-bridge` profile that already shipped. The bridge drives Claude Code as the provider, so a request spends the Claude subscription you logged in with (`claude auth login`), not a pi API key; its three runtime deps (`@anthropic-ai/claude-agent-sdk`, `@modelcontextprotocol/sdk`, `cc-session-io`) are declared in the manifest so Pi installs them with the package. No keys, no account data, no rotation machinery: Pibbi ships the transport and the docs, your Claude Code login stays yours.
+- **The "billed to Extra Usage" noise is off by default:** that notice fires when a request is billed to overage with no plan window rejected, and blames Anthropic reading the system prompt as a third-party app — which is what pi always looks like through the bridge, so it is noise by construction, not a finding (upstream [#286](https://github.com/elidickinson/pi-claude-bridge/issues/286) is the same complaint from Enterprise seats). Upstream 0.13.2 has no knob for it, so Pibbi's vendored copy reads one: the notice shows only when `provider.warnings.extraUsage` is `true` in `~/.pi/agent/claude-bridge.json`, and Pibbi ships nothing there, so the default is silence. Re-enable it with that one line. The "rate limit reached — requests are now billed to Extra Usage" notice stays on: it means real money against the plan limit and belongs to the user.
+
+### Improvements
+
+- **One patch, recorded, and dropped when upstream grows a knob:** Pibbi's only delta inside the vendored tree is that gate — a `warnings.extraUsage` field in `vendor/pi-claude-bridge/src/config.ts` and the `&& providerSettings.warnings?.extraUsage === true` it adds to the notice at `src/index.ts`. Both files and this entry name it, the smoke fails if a refresh loses it, and the refresh procedure in `THIRD-PARTY.md` says to drop the patch the moment upstream ships the knob it proposed. No fork: the upstream repository is untouched, and Pibbi tracks a commit.
+- **Docs for the login, not a setup ritual:** the README's new "Claude through the bridge" section covers the one command that matters (`claude auth login`, which is Claude Code's login and *not* pi's `/login`), picking a `claude-bridge/…` model instead of pi's own `anthropic/…` one, where the Extra Usage switch lives, and how to take the bridge out (`pi config`).
+- **Smoke covers the bundle:** the package-load smoke asserts `claude-bridge` registers its models from `vendor/` inside the package with no separate install (17 today, none of them pi's `anthropic` ids), that the tarball carries the whole vendored tree (`package.json`, `LICENSE`, every source), that the vendored patch is still in place and that the rate-limit notice survived it. Registration needs no Claude Code CLI — the bridge bundles one — so those checks run in CI; a host with `claude` on PATH also proves the CLI the bridge drives answers (`claude --version`), and one without reports that live path as `SKIP` rather than failing.
+
 ## [1.2.0] - 2026-12-02
 
 ### New Features

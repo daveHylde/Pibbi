@@ -3,6 +3,77 @@
 Pibbi vendors third-party work it does not own. Everything below keeps its
 original license and copyright.
 
+## Eli Dickinson's pi-claude-bridge
+
+- Source: <https://github.com/elidickinson/pi-claude-bridge>
+- License: MIT, Copyright (c) Eli Dickinson — full text in
+  [`vendor/pi-claude-bridge/LICENSE`](vendor/pi-claude-bridge/LICENSE)
+- Vendored commit: `bc46bc86459a00a93d9486d5d2626d64345af0c0` (2026-11-30, upstream v0.13.2)
+- Vendored into: `vendor/pi-claude-bridge/`
+
+The bridge is what makes Claude models run on a member's own Claude
+subscription: it drives Claude Code as the provider. Pibbi ships it as upstream
+publishes it — `src/`, `package.json`, `README.md`, `LICENSE` and `assets/`, the
+lot that npm would publish — and declares its three runtime dependencies
+(`@anthropic-ai/claude-agent-sdk`, `@modelcontextprotocol/sdk`, `cc-session-io`)
+in the root manifest, so Pi installs them with the package and the vendored
+imports resolve from the package's own `node_modules`. Upstream's `tests/`,
+`diag/` and `askclaude/` are not part of the published package and are not
+vendored.
+
+No fork: the upstream repository is untouched, and Pibbi tracks a commit.
+
+### The one local patch
+
+Upstream 0.13.2 warns "Claude Code request billed to Extra Usage" whenever a
+request is billed to overage without a rejected plan window, and blames the
+system prompt for looking like a third-party app. Through the bridge that is the
+normal case, not a finding — pi always drives Claude Code — so Pibbi defaults the
+notice off. Upstream has no setting for it yet (issue
+[#286](https://github.com/elidickinson/pi-claude-bridge/issues/286) is open), so
+the vendored copy adds the smallest one that upstream could adopt verbatim:
+
+- `src/config.ts`: a `provider.warnings.extraUsage` field, documented as
+  Pibbi's patch.
+- `src/index.ts`: `&& providerSettings.warnings?.extraUsage === true` on the
+  `piUI?.notify(… )` call, so the notice shows only when the user asks for it.
+  `~/.pi/agent/claude-bridge.json` → `{"provider":{"warnings":{"extraUsage":true}}}`
+  turns it back on.
+
+The "rate limit reached — requests are now billed to Extra Usage" notice is
+untouched: it means real money against the plan limit.
+
+Drop the patch as soon as an upstream release carries the knob: re-vendor, then
+delete the two edits. `npm run smoke` fails if a refresh loses the patch without
+saying so, and the CHANGELOG records every refresh and every patch change.
+
+### Refreshing the snapshot
+
+On an upstream release, re-vendor the published tree and record the new commit
+in this file and the CHANGELOG entry, in the same commit:
+
+```bash
+git clone https://github.com/elidickinson/pi-claude-bridge /tmp/pi-claude-bridge
+git -C /tmp/pi-claude-bridge rev-parse HEAD        # → CHANGELOG entry, this file
+rm -rf vendor/pi-claude-bridge
+mkdir -p vendor/pi-claude-bridge
+cd /tmp/pi-claude-bridge && git archive HEAD src assets README.md LICENSE package.json |
+	tar -x -C "$OLDPWD/vendor/pi-claude-bridge"
+cd "$OLDPWD"                                      # re-apply the patch above
+npm install --no-audit --no-fund                   # its deps may have moved
+npm test && npm run smoke
+```
+
+`npm run typecheck` does not cover `vendor/` — it is upstream's tree, written for
+upstream's own `tsconfig.json`. What Pibbi checks is that Pi loads it: the smoke
+starts a real Pi against the package, so a re-applied patch that does not parse
+or import fails there, and a gate that went missing fails the explicit patch
+check.
+
+Upstream dependency ranges are declared in Pibbi's root manifest; a refresh that
+changes them must update it, so `pi install` keeps installing what the vendored
+copy imports.
+
 ## Matt Pocock's skills
 
 - Source: <https://github.com/mattpocock/skills>
