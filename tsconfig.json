@@ -10,5 +10,6 @@
 		"allowImportingTsExtensions": true,
 		"skipLibCheck": true
 	},
-	"include": ["smoke.ts", "extensions", "test"]
+	"include": ["smoke.ts", "extensions", "test"],
+	"exclude": ["extensions/tool-rows.ts"]
 }

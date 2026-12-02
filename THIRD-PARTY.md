@@ -74,6 +74,55 @@ Upstream dependency ranges are declared in Pibbi's root manifest; a refresh that
 changes them must update it, so `pi install` keeps installing what the vendored
 copy imports.
 
+## Mikey O'Brien's pi-tidy-tools
+
+- Source: <https://github.com/mikeyobrien/pi-tidy-tools> (npm
+  [`@mobrienv/pi-tidy-tools`](https://www.npmjs.com/package/@mobrienv/pi-tidy-tools) 0.5.4)
+- License: MIT, Copyright (c) Mikey O'Brien
+- Ported into: `extensions/tool-rows.ts` and `extensions/tool-rows-lib.ts`
+
+Pibbi's transcript is a port, not a vendored copy. Upstream is ~5,200 lines —
+omp host support, `/tidy`, `pi-fff` integration, `default`/`result` modes, an
+icons-off branch, imagegen — and Pibbi carries none of the branches it does not
+use. What came across is the row itself: the `<icon> <reasoning>` line with its
+right-aligned summary, the Nerd Font glyph set, the per-tool summary phrasing,
+the elapsed-time gutter, the colorised diff, the codemode row, and the
+`reasoning` schema injection. `extensions/tool-rows-lib.ts` is the pure half —
+row geometry, row builders, schema helpers — so it is unit-tested without the
+runtime and other extensions can print into the same column.
+
+The MIT notice travels with the port:
+
+```text
+Copyright (c) Mikey O'Brien
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+`npm run typecheck` does not cover `extensions/tool-rows.ts`: it imports the
+host's runtime values (`ToolExecutionComponent`, `createBashTool`,
+`Container`, …) and a renderer cannot be mirrored as types, which is how the
+rest of `extensions/` stays host-free. Pi loading the file is the gate — the
+smoke starts a real Pi against the package and asserts the tools it
+re-registers, their `reasoning` schema and the absence of a duplicate
+registration. Its pure half, `extensions/tool-rows-lib.ts`, *is* typechecked.
+
 ## Matt Pocock's skills
 
 - Source: <https://github.com/mattpocock/skills>

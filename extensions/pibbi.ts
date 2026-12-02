@@ -13,8 +13,9 @@
  */
 
 import { promises as fs } from "node:fs";
+import * as path from "node:path";
 
-import { INSTALL_TIMEOUT_MS, runDoctor } from "./doctor.ts";
+import { INSTALL_TIMEOUT_MS, findTwins, runDoctor } from "./doctor.ts";
 import {
 	modelDisplayName,
 	nameOverrides,
@@ -25,6 +26,7 @@ import {
 } from "./model-names.ts";
 import { runProfileCommand } from "./profiles.ts";
 import { runRoleCommand, type RoleCommandApi } from "./roles.ts";
+import { agentDirPath } from "./settings-file.ts";
 
 interface CommandContext {
 	hasUI?: boolean;
@@ -195,6 +197,7 @@ export default function pibbiExtension(pi: PiLike): void {
 				confirm: (title, message) => ctx.ui.confirm(title, message),
 				exec: (command, argv) => pi.exec(command, argv, { timeout: INSTALL_TIMEOUT_MS }),
 				onInstall: (step) => ctx.ui.notify(`Installing ${step.id} with ${step.manager}…`, "info"),
+				twins: findTwins(path.join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "extensions")),
 			});
 			pi.sendMessage({ customType: "pibbi-doctor", content: report, display: true });
 		},

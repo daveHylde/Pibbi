@@ -14,6 +14,8 @@ import { after, test } from "node:test";
 import pibbiExtension from "../extensions/pibbi.ts";
 import {
 	DEPENDENCIES,
+	TWINS,
+	findTwins,
 	planInstalls,
 	probeDependencies,
 	resolveExecutable,
@@ -343,4 +345,48 @@ test("the command registers /pibbi with doctor, role and profile subcommands and
 
 	await registered?.options.handler("", ctx);
 	assert.match(notifications[0] ?? "", /Usage: \/pibbi doctor/);
+});
+
+test("a twin extension is found by install name, at any depth of that name", () => {
+	const listing = (dir: string) => {
+		assert.equal(dir, "/agent/extensions");
+		return ["tool-rows", "tool-rows.ts", "slim.mjs", "warning-box.ts", "index.ts"];
+	};
+	assert.deepEqual(
+		findTwins("/agent/extensions", listing).map((twin) => path.basename(twin.path)),
+		["tool-rows", "tool-rows.ts"],
+	);
+	assert.match(findTwins("/agent/extensions", listing)[0].owns, /the built-in tools/);
+	// A directory the user does not have yet is simply no twins, not a crash.
+	assert.deepEqual(
+		findTwins("/agent/extensions", () => {
+			throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+		}),
+		[],
+	);
+	assert.deepEqual(findTwins("/agent/extensions", () => ["pi-lsp", "model-names.ts"]), []);
+	assert.ok(Object.hasOwn(TWINS, "tool-rows"));
+});
+
+test("the doctor report names the twin and what it collides over", async () => {
+	const dir = await stubPath(["dlv", "gopls", "python3", "lldb-dap", "bash-language-server"]);
+	const outcome = await runDoctor({
+		env: { PATH: dir },
+		hasUI: false,
+		probe: { hasModule: () => true },
+		confirm: async () => false,
+		exec: async () => ({ code: 0 }),
+		twins: [{ path: "/agent/extensions/tool-rows", owns: TWINS["tool-rows"] }],
+	});
+	assert.match(outcome.report, /Twin: \/agent\/extensions\/tool-rows also registers the built-in tools/);
+	assert.match(outcome.report, /delete the stray copy; Pibbi ships it\./);
+	// With no twin installed (the normal case) the report says nothing about one.
+	const clean = await runDoctor({
+		env: { PATH: dir },
+		hasUI: false,
+		probe: { hasModule: () => true },
+		confirm: async () => false,
+		exec: async () => ({ code: 0 }),
+	});
+	assert.ok(!clean.report.includes("Twin:"));
 });

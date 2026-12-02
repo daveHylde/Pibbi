@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.5.0] - 2026-12-02
+
+### New Features
+
+- **Pibbi owns the transcript.** `pi install git:github.com/daveHylde/Pibbi` now brings the row timeline this machine used to keep in its dotfiles: one icon-led row per tool call (`<icon> <reasoning>` with the summary right-aligned), user messages and replies framed in the same icon column, a dim `HH:MM:SS  duration` gutter and a file-name column on a wide terminal, `ctrl+o` expansion for bash command+output, write content and edit diffs, and `/diff` (also `ctrl+shift+o`) for the last turn's diffs. Every built-in tool Pibbi re-registers — `read`, `write`, `edit`, `bash`, `grep`, `find`, `ls` — carries a required `reasoning` string described to the model as the goal of the call, so the row says why the tool ran; `codemode` states its goal in a leading `// @reasoning:` line. It is a port of [`@mobrienv/pi-tidy-tools`](https://github.com/mikeyobrien/pi-tidy-tools) 0.5.4 (MIT, notice in [`THIRD-PARTY.md`](THIRD-PARTY.md)), not a vendored copy: the omp, `/tidy`, pi-fff, mode and imagegen branches are gone, and the pure half lives in `extensions/tool-rows-lib.ts` where it is unit-tested. **A second `tool-rows` cannot coexist** — Pi fails the second registration of a tool name — so delete any personal copy; `/pibbi doctor` now names the twin when one is installed, and the smoke asserts the seven tools, their `reasoning` schema and the absence of a duplicate registration.
+
+### Improvements
+
+- **The README says what the transcript is and what it requires:** a new "Transcript" section describes the row, the frames, `ctrl+o`, `/diff`, the Mono Nerd Font requirement and the delete-the-twin rule, and states why `extensions/tool-rows.ts` sits outside `npm run typecheck` while its pure half does not.
+- **`agentDirPath` is one function:** the `PI_CODING_AGENT_DIR`-else-`~/.pi/agent` resolution that profiles, roles and model names each spelled out now lives in `extensions/settings-file.ts`, and `/pibbi doctor` uses it to find the extensions directory it checks for twins.
+
 ## [1.4.0] - 2026-12-02
 
 ### New Features

@@ -26,12 +26,16 @@ export function pibbiSettings(settings: Record<string, unknown> | undefined): Re
 	return isRecord(pibbi) ? pibbi : {};
 }
 
-/** Settings file a Pibbi switch persists to: the agent directory's `settings.json`. */
-export function settingsFilePath(agentDir?: string): string {
-	const dir = typeof agentDir === "string" && agentDir.trim() !== ""
+/** The agent directory Pibbi's files live in: `PI_CODING_AGENT_DIR`, else `~/.pi/agent`. */
+export function agentDirPath(agentDir?: string): string {
+	return typeof agentDir === "string" && agentDir.trim() !== ""
 		? agentDir.trim()
 		: path.join(os.homedir(), ".pi", "agent");
-	return path.join(dir, "settings.json");
+}
+
+/** Settings file a Pibbi switch persists to: the agent directory's `settings.json`. */
+export function settingsFilePath(agentDir?: string): string {
+	return path.join(agentDirPath(agentDir), "settings.json");
 }
 
 /** The settings file with `patch` merged over its `pibbi` object and every other key left as it was. */
