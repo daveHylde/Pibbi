@@ -18,10 +18,16 @@
  *
  *   { "pibbi": { "coreRules": { "disabled": ["output-style"], "dedup": true } } }
  *
+ * The active Pibbi role narrows this further: a section whose id or tag the
+ * role does not select is skipped, exactly like a `disabled` entry, so a role's
+ * rule subset lands in the same per-section diff (`roles.ts`).
+ *
  * The interfaces below mirror the host extension API this file uses
  * (`pi.on("before_agent_start")`, `event.systemPromptOptions`, `pi.getSettings()`)
  * so the file typechecks without the host package installed.
  */
+
+import { activeRole, ruleAllowed, type RoleSelection } from "./role-config.ts";
 
 interface ContextFile {
 	path: string;
@@ -176,8 +182,10 @@ export function activeSections(
 	rule: CoreRule,
 	settings: ResolvedSettings,
 	context: string,
+	role?: RoleSelection,
 ): boolean {
 	if (!settings.enabled) return false;
+	if (role && !ruleAllowed(role, rule.id, rule.tag)) return false;
 	if (settings.disabled.has(rule.id) || settings.disabled.has(rule.tag)) return false;
 	if (settings.dedup && alreadyShipped(rule, context)) return false;
 	return true;
@@ -189,10 +197,11 @@ export default function coreRulesExtension(pi: PiLike): void {
 		if (!options || !isRecord(options.sections)) return;
 
 		const settings = resolveSettings(pi.getSettings());
+		const role = activeRole(pi.getSettings()).role;
 		const context = settings.dedup ? contextText(options.contextFiles) : "";
 
 		for (const rule of CORE_RULES) {
-			if (activeSections(rule, settings, context)) {
+			if (activeSections(rule, settings, context, role)) {
 				if (options.sections[rule.tag] !== rule.body) options.sections[rule.tag] = rule.body;
 			} else if (rule.tag in options.sections) {
 				// Turning a section off must remove it, not leave a stale copy

@@ -1,8 +1,8 @@
 # Pibbi
 
 Opinionated distribution of the [Pi coding agent](https://pi.dev): behavioral
-rules, curated skills, LSP/DAP packages, a dependency doctor, and subagent
-model policy — shipped as one installable Pi package.
+rules, curated skills, roles that select them, LSP/DAP packages, a dependency
+doctor, and subagent model policy — shipped as one installable Pi package.
 
 ```bash
 pi install git:github.com/daveHylde/Pibbi
@@ -61,6 +61,66 @@ session.
 
 Pibbi deliberately does not ship an `AGENTS.md` and never writes to yours:
 updates ship freshly through the package, your edits stay yours.
+
+## Roles
+
+A role says what a session is for: it selects which of Pibbi's own skills,
+extensions and rule sections apply. Two presets ship, and `developer` is the
+default.
+
+| Role | Skills | Rules | Extensions |
+| --- | --- | --- | --- |
+| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress` | all five | icons, LSP, DAP |
+| `designer` | `productivity`, `misc` | `user-input`, `output-style` | icons |
+
+`/pibbi role` prints the active role, its selection and every known role;
+`/pibbi role designer` switches it. The switch applies to the running session
+and persists `pibbi.role` in `~/.pi/agent/settings.json`, so the next start comes
+up in that role. A project `.pi/settings.json` that sets `pibbi.role` still wins
+inside that project — put the role there if it belongs to the repository.
+
+### Defining and editing roles
+
+Roles are settings, beside `pibbi.coreRules`:
+
+```json
+{
+  "pibbi": {
+    "role": "designer",
+    "roles": {
+      "designer": { "skills": ["engineering", "productivity", "misc", "in-progress"] },
+      "reviewer": {
+        "description": "Reviews only.",
+        "skills": ["engineering/code-review", "codebase-design"],
+        "rules": ["output-style"],
+        "extensions": ["icons"]
+      }
+    }
+  }
+}
+```
+
+- A field a preset entry omits keeps the shipped value, and a field it spells out
+  replaces that field wholesale — so the `designer` above gains the engineering
+  flow and keeps its shipped rules and extensions. A role with a new name takes
+  `all` for every field it omits.
+- `skills` match a suite (`engineering`), a skill (`code-review`) or both
+  (`engineering/*`); `rules` match a rule id or its section tag; `extensions` are
+  `icons`, `lsp`, `dap`; `prompts` match a template shipped in `prompts/` (none
+  ship yet).
+- `!pattern` excludes, an empty list selects nothing, and `*` is the wildcard.
+
+The presets are starting points, not boundaries: an edit lives in your settings,
+so it survives a switch to another role and back, and a package update never
+overwrites it.
+
+Roles layer on top of Pi's native resource filters: Pi first loads what its
+`packages`, `extensions`, `skills` and `prompts` settings allow, then the role
+narrows that set. A role can remove a resource Pi loaded, never add one Pi
+filtered out, and `/pibbi role` writes only `pibbi.role` — your filters and role
+definitions are never rewritten. Skills outside the package (your
+`~/.agents/skills/`) are never filtered, and neither are the `builtin:` Pi
+extensions.
 
 ## Subagents
 
@@ -186,7 +246,8 @@ applies — Pibbi refreshes it on an upstream release and records the new commit
 (see [`THIRD-PARTY.md`](THIRD-PARTY.md#refreshing-the-snapshot)).
 
 Want your own skills alongside? Keep them in `~/.agents/skills/` or the
-project's `.agents/skills/`; Pibbi's vendored set never touches them.
+project's `.agents/skills/`; Pibbi's vendored set never touches them. Which
+suites a session gets is the active role's call — see [Roles](#roles).
 
 ## Language servers and debugging
 
@@ -220,7 +281,8 @@ their tools would register twice.
 
 ## Doctor
 
-`/pibbi doctor` probes the five machine deps the bundled profiles run on and
+`/pibbi doctor` (the other subcommand of the same `/pibbi` command as
+[`/pibbi role`](#roles)) probes the five machine deps the bundled profiles run on and
 reports found/missing with the path of each:
 
 | Dep | Backs | Install command |

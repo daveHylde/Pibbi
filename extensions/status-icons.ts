@@ -20,10 +20,16 @@
  * Mono Nerd Font the replacement keeps the original mark-and-space cell width
  * exactly.
  *
+ * The active role decides whether icons render at all (`icons` in its
+ * extension selection, see `role-config.ts`): a role that turns icons off gets
+ * the plain marks back, exactly as a terminal without a Nerd Font shows them.
+ *
  * The interfaces below mirror the host extension API this file uses
  * (`pi.registerMarkdownTransformer`, its `messageTypes` option) so the file
  * typechecks without the host package installed.
  */
+
+import { iconsEnabled } from "./role-config.ts";
 
 interface MarkdownTransformerOptions {
 	/** Surfaces the transformer runs on. Default: user, assistant, thinking. */
@@ -56,5 +62,7 @@ export function transformStatusMarks(markdown: string): string {
 
 export default function statusIconsExtension(pi: PiLike): void {
 	// Assistant replies only: a user's own paste of a status mark stays as typed.
-	pi.registerMarkdownTransformer(transformStatusMarks, { messageTypes: ["assistant"] });
+	pi.registerMarkdownTransformer((markdown) => (iconsEnabled() ? transformStatusMarks(markdown) : markdown), {
+		messageTypes: ["assistant"],
+	});
 }

@@ -11,7 +11,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { after, test } from "node:test";
 
-import doctorExtension, {
+import pibbiExtension from "../extensions/pibbi.ts";
+import {
 	DEPENDENCIES,
 	planInstalls,
 	probeDependencies,
@@ -286,7 +287,7 @@ test("a failed install is reported with the command to run by hand", async () =>
 	assert.match(outcome.report, /Still missing after installing: dlv, gopls, debugpy, lldb-dap/);
 });
 
-test("the extension registers /pibbi with a doctor subcommand and never installs without a UI", async () => {
+test("the command registers /pibbi with doctor and role subcommands and never installs without a UI", async () => {
 	let registered:
 		| {
 				name: string;
@@ -301,7 +302,7 @@ test("the extension registers /pibbi with a doctor subcommand and never installs
 	let installations = 0;
 	const notifications: string[] = [];
 
-	doctorExtension({
+	pibbiExtension({
 		registerCommand: (name, options) => {
 			registered = { name, options };
 		},
@@ -312,11 +313,12 @@ test("the extension registers /pibbi with a doctor subcommand and never installs
 		sendMessage: (message) => {
 			sent = message.content;
 		},
+		getSettings: () => ({}),
 	});
 
 	assert.equal(registered?.name, "pibbi");
 	assert.deepEqual(registered?.options.getArgumentCompletions?.("do"), [{ value: "doctor", label: "doctor" }]);
-	assert.equal(registered?.options.getArgumentCompletions?.("role"), null);
+	assert.deepEqual(registered?.options.getArgumentCompletions?.("ro"), [{ value: "role", label: "role" }]);
 
 	const ctx = {
 		hasUI: false,
@@ -333,7 +335,9 @@ test("the extension registers /pibbi with a doctor subcommand and never installs
 
 	sent = "";
 	await registered?.options.handler("role", ctx);
-	assert.equal(sent, "");
+	assert.match(sent, /^Role: developer/);
+	assert.equal(notifications.length, 0);
+
+	await registered?.options.handler("", ctx);
 	assert.match(notifications[0] ?? "", /Usage: \/pibbi doctor/);
 });
-

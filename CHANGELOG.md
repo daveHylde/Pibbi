@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.9.0] - 2026-12-02
+
+### New Features
+
+- **Roles:** a `role` setting read at startup decides which of Pibbi's skills, extensions and core-rule sections a session gets, and `/pibbi role` shows the active role and switches it. `/pibbi role <name>` persists `pibbi.role` in the agent directory's `settings.json`, so the choice survives restarts.
+- **`developer` is the default role:** Matt Pocock's engineering flow, the full five core rules, and the bundled LSP/DAP tools — today's behaviour, now named and switchable.
+- **`designer` ships as the second preset:** status icons and the light `productivity`/`misc` skills, with the engineering and in-progress suites, three of the five rule sections, and the LSP/DAP tools off.
+- **User-defined roles:** `pibbi.roles.<name>` maps a role name to a `skills`/`rules`/`extensions`/`prompts` selection, using Pi's filter idiom (positive pattern, `!pattern` excludes, `*` wildcard, `[]` selects nothing). The shipped presets are editable starting points: an entry with a preset's name merges field by field over it, so a designer can gain the engineering flow and keep its shipped rule subset, and the edit survives role switches because it lives in the user's settings.
+
+### Improvements
+
+- **Roles compose with Pi's native filters:** Pi loads what its `packages`/`extensions`/`skills`/`prompts` settings allow and the role narrows that set — it never resurrects a resource Pi filtered out, never touches skills outside the package, and `/pibbi role` writes only `pibbi.role`, so native filters and edited role definitions are never clobbered.
+- **Role selection reaches every surface:** unselected skills leave the model's prompt skills section and an out-of-role `/skill:<name>` is answered with a note instead of expanding; a role without `lsp`/`dap` leaves their tools out of the request and the prompt; the core-rules extension skips sections the role does not select (same per-section diff as `disabled`), and the status-icon transformer renders plain marks when a role turns icons off.
+- **One `/pibbi` command surface:** doctor and role share one registrar in `extensions/pibbi.ts` (`doctor.ts` keeps the probe/install engine, `roles.ts` applies and switches) — two extensions registering `pibbi` would have surfaced as `/pibbi:1` and `/pibbi:2`.
+- **Verification:** the unit suite covers the role model, pattern matching, preset editing, the settings write and the extension hooks (30 tests total); the package-load smoke adds 14 role checks — the designer preset, a settings-defined role, and a live `/pibbi role` switch that persists while keeping the user's edited preset — and its doctor check now loads `extensions/pibbi.ts` and asserts both subcommands.
+
 ## [0.8.0] - 2026-12-02
 
 ### Improvements

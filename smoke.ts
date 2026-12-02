@@ -664,6 +664,9 @@ async function runSmoke(): Promise<void> {
 	const userCwd = path.join(root, "cwd-user");
 	const degradedAgentDir = path.join(root, "agent-degraded");
 	const degradedCwd = path.join(root, "cwd-degraded");
+	const designerAgentDir = path.join(root, "agent-designer");
+	const reviewerAgentDir = path.join(root, "agent-reviewer");
+	const switchedAgentDir = path.join(root, "agent-switched");
 	// A PATH for the doctor probe: two deps on it, the rest deliberately absent.
 	const doctorPath = path.join(root, "doctor-path");
 	// A PATH with node (so pi itself starts) and nothing else: no language
@@ -671,7 +674,7 @@ async function runSmoke(): Promise<void> {
 	const minimalPath = path.join(root, "minimal-path");
 
 	try {
-		for (const dir of [defaultAgentDir, toggledAgentDir, userAgentDir, plainCwd, userCwd, degradedAgentDir, degradedCwd, minimalPath, doctorPath]) {
+		for (const dir of [defaultAgentDir, toggledAgentDir, userAgentDir, plainCwd, userCwd, degradedAgentDir, degradedCwd, minimalPath, doctorPath, designerAgentDir, reviewerAgentDir, switchedAgentDir]) {
 			await fs.mkdir(dir, { recursive: true });
 		}
 		await fs.writeFile(path.join(degradedCwd, "main.go"), "package main\n\nfunc main() {}\n");
@@ -702,14 +705,52 @@ async function runSmoke(): Promise<void> {
 			JSON.stringify({ pibbi: { coreRules: { disabled: ["pibbi_output_style", "subagent-dispatch"] } } }, null, 2),
 		);
 
+		// The shipped designer preset: icons and light skills, engineering chain off.
+		await fs.writeFile(
+			path.join(designerAgentDir, "settings.json"),
+			JSON.stringify({ pibbi: { role: "designer" } }, null, 2),
+		);
+
+		// A role the user defines: one suite, one rule section, no bundled tools.
+		await fs.writeFile(
+			path.join(reviewerAgentDir, "settings.json"),
+			JSON.stringify(
+				{
+					pibbi: {
+						role: "reviewer",
+						roles: { reviewer: { skills: ["engineering"], rules: ["output-style"], extensions: ["icons"] } },
+					},
+				},
+				null,
+				2,
+			),
+		);
+
+		// A designer preset the user edited, for the switch run below.
+		await fs.writeFile(
+			path.join(switchedAgentDir, "settings.json"),
+			JSON.stringify(
+				{
+					pibbi: {
+						role: "developer",
+						roles: { designer: { skills: ["engineering", "productivity", "misc", "in-progress"] } },
+					},
+				},
+				null,
+				2,
+			),
+		);
+
 		// A run under a user AGENTS.md that already carries one shipped rule.
 		const userRule = "## Processes\n\nWait only on processes you started: track the PID, never pgrep -f a pattern.\n";
 		await fs.writeFile(path.join(userCwd, "AGENTS.md"), `# My rules\n\n${userRule}`);
 
-		const [plain, toggled, deduped] = await Promise.all([
+		const [plain, toggled, deduped, designer, reviewer] = await Promise.all([
 			captureSystemPrompt({ agentDir: defaultAgentDir, cwd: plainCwd, stubPort: stub.port }),
 			captureSystemPrompt({ agentDir: toggledAgentDir, cwd: plainCwd, stubPort: stub.port }),
 			captureSystemPrompt({ agentDir: userAgentDir, cwd: userCwd, stubPort: stub.port }),
+			captureSystemPrompt({ agentDir: designerAgentDir, cwd: plainCwd, stubPort: stub.port }),
+			captureSystemPrompt({ agentDir: reviewerAgentDir, cwd: plainCwd, stubPort: stub.port }),
 		]);
 
 		await checkSections(plain);
@@ -718,6 +759,8 @@ async function runSmoke(): Promise<void> {
 		await checkDegradedTools(degradedAgentDir, degradedCwd, minimalPath);
 		await checkBundled(defaultAgentDir, plainCwd);
 		await checkStatusIcons(defaultAgentDir, plainCwd);
+		await checkRolePresets(designer, reviewer, designerAgentDir, reviewerAgentDir, plainCwd);
+		await checkRoleSwitch(switchedAgentDir, plainCwd, stub.port);
 		await checkDoctor(defaultAgentDir, plainCwd, doctorPath);
 	} finally {
 		await stub.close();
@@ -867,16 +910,203 @@ async function checkStatusIcons(agentDir: string, cwd: string): Promise<void> {
 	check("markdown without status marks is unchanged", render("# Title\n\nplain text\n") === "# Title\n\nplain text\n");
 }
 
+/** Whether the built prompt's skills section offers a model-invocable skill. */
+function advertises(capture: PromptCapture, name: string): boolean {
+	return capture.prompt.includes(`<name>${name}</name>`);
+}
+
+/** The bundled tool names the model was offered on a run. */
+function bundledTools(tools: string[]): string[] {
+	return tools.filter((name) => BUNDLED_TOOLS["pi-lsp"].includes(name) || BUNDLED_TOOLS["pi-dap"].includes(name));
+}
+
 /**
- * The doctor extension ships in the package's extension list, Pi loads that file
- * on its own without complaint, and the registered `/pibbi` command resolves
- * deps against a PATH: two on the stub, three off it, nothing installed.
+ * A role narrows what Pi already loaded: `designer` keeps the light skills and
+ * the two light rule sections and offers no LSP/DAP tools, and a role defined
+ * in settings selects exactly the suite, rule section and extensions it
+ * declares. User skills are never filtered — only the package's own.
+ */
+async function checkRolePresets(
+	designer: PromptCapture,
+	reviewer: PromptCapture,
+	designerAgentDir: string,
+	reviewerAgentDir: string,
+	cwd: string,
+): Promise<void> {
+	const [designerRun, reviewerRun] = await Promise.all([
+		probeRun({ agentDir: designerAgentDir, cwd, steps: [] }),
+		probeRun({ agentDir: reviewerAgentDir, cwd, steps: [] }),
+	]);
+
+	check(
+		"the designer role keeps the light skills",
+		advertises(designer, "grilling"),
+		advertises(designer, "grilling") ? "grilling" : "grilling absent",
+	);
+	check(
+		"the designer role drops the engineering chain",
+		!advertises(designer, "code-review") && !advertises(designer, "tdd"),
+		["code-review", "tdd"].filter((name) => advertises(designer, name)).join(", ") || "both gone",
+	);
+	const engineeringRules = ["pibbi_worktree_changes", "pibbi_process_waits", "pibbi_subagent_dispatch"];
+	check(
+		"the designer role drops the engineering rule sections",
+		engineeringRules.every((tag) => !(tag in designer.sections)),
+		engineeringRules.filter((tag) => tag in designer.sections).join(", ") || "all dropped",
+	);
+	const lightRules = ["pibbi_user_input", "pibbi_output_style"];
+	check(
+		"the designer role keeps the light rule sections",
+		lightRules.every((tag) => tag in designer.sections),
+		lightRules.filter((tag) => !(tag in designer.sections)).join(", ") || "both present",
+	);
+	check(
+		"the designer role offers no bundled LSP/DAP tools",
+		bundledTools(designerRun.tools).length === 0,
+		bundledTools(designerRun.tools).join(", ") || "none offered",
+	);
+
+	check(
+		"a settings-defined role selects the suite it declares",
+		advertises(reviewer, "code-review"),
+		advertises(reviewer, "code-review") ? "code-review" : "code-review absent",
+	);
+	check(
+		"a settings-defined role excludes the suites it does not declare",
+		!advertises(reviewer, "grilling"),
+		advertises(reviewer, "grilling") ? "grilling still offered" : "grilling gone",
+	);
+	check(
+		"a settings-defined role injects only its rule section",
+		"pibbi_output_style" in reviewer.sections &&
+			!Object.keys(EXPECTED_SECTIONS)
+				.filter((tag) => tag !== "pibbi_output_style")
+				.some((tag) => tag in reviewer.sections),
+		Object.keys(reviewer.sections).filter((tag) => tag.startsWith("pibbi_")).join(", "),
+	);
+	check(
+		"a settings-defined role offers no bundled LSP/DAP tools",
+		bundledTools(reviewerRun.tools).length === 0,
+		bundledTools(reviewerRun.tools).join(", ") || "none offered",
+	);
+}
+
+/** `/pibbi role designer` persists `pibbi.role`, keeps the user's edited preset, and applies at once. */
+async function checkRoleSwitch(agentDir: string, cwd: string, stubPort: number): Promise<void> {
+	const before = JSON.parse(await fs.readFile(path.join(agentDir, "settings.json"), "utf8"));
+	const run = await switchRole(agentDir, cwd, stubPort);
+	check("`/pibbi role designer` is handled without a model run", run.disposition === "handled", run.disposition);
+
+	let written: { pibbi?: { role?: string; roles?: unknown } } | undefined;
+	for (let attempt = 0; attempt < 20 && written === undefined; attempt++) {
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		written = JSON.parse(await fs.readFile(path.join(agentDir, "settings.json"), "utf8"));
+	}
+	check("the switch persists pibbi.role", written?.pibbi?.role === "designer", written?.pibbi?.role ?? "missing");
+	check(
+		"the switch keeps the user's edited preset",
+		JSON.stringify(written?.pibbi?.roles) === JSON.stringify(before.pibbi?.roles),
+		JSON.stringify(written?.pibbi?.roles),
+	);
+
+	// The edited preset must survive the switch: designer now ships engineering
+	// too, while its shipped rule subset still applies.
+	const after = await captureSystemPrompt({ agentDir, cwd, stubPort });
+	check(
+		"the edited preset survives a role switch",
+		advertises(after, "code-review") && advertises(after, "grilling"),
+		["code-review", "grilling"].filter((name) => advertises(after, name)).join(", ") || "neither offered",
+	);
+	check(
+		"a switched role applies its rule subset",
+		"pibbi_user_input" in after.sections && !("pibbi_worktree_changes" in after.sections),
+		Object.keys(after.sections).filter((tag) => tag.startsWith("pibbi_")).join(", "),
+	);
+}
+
+/**
+ * Drive `/pibbi role designer` through the RPC command path: the stub model is
+ * selected only so Pi starts, and the command is answered by the extension
+ * before any provider request.
+ */
+async function switchRole(agentDir: string, cwd: string, stubPort: number): Promise<{ disposition: string; stderr: string }> {
+	const pi = resolvePi();
+	let stderr = "";
+	const child = spawn(
+		pi,
+		["-e", PKG_ROOT, "-e", STUB_EXTENSION, "--mode", "rpc", "--no-session", "--no-extensions", "--approve"],
+		{
+			cwd,
+			stdio: ["pipe", "pipe", "pipe"],
+			env: {
+				...process.env,
+				PI_CODING_AGENT_DIR: agentDir,
+				PI_SKIP_VERSION_CHECK: "1",
+				PIBBI_SMOKE_PORT: String(stubPort),
+			},
+		},
+	);
+
+	return await new Promise((resolve, reject) => {
+		let buffer = "";
+		let settled = false;
+		const finish = (result?: { disposition: string; stderr: string }, error?: Error): void => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			child.kill("SIGKILL");
+			if (error) reject(error);
+			else if (result) resolve(result);
+		};
+		const timer = setTimeout(
+			() => finish(undefined, new Error(`/pibbi role did not answer within ${TIMEOUT_MS / 1000}s. stderr:\n${stderr}`)),
+			TIMEOUT_MS,
+		);
+		child.stderr.on("data", (data: Buffer) => {
+			stderr += data.toString();
+		});
+		child.on("error", (error) => finish(undefined, error));
+		child.stdout.on("data", (data: Buffer) => {
+			buffer += data.toString();
+			const lines = buffer.split("\n");
+			buffer = lines.pop() ?? "";
+			for (const line of lines) {
+				if (line.trim() === "") continue;
+				let record: Record<string, unknown>;
+				try {
+					record = JSON.parse(line) as Record<string, unknown>;
+				} catch {
+					continue;
+				}
+				if (record.type === "response" && record.command === "set_model") {
+					if (record.success === true) {
+						child.stdin.write(`${JSON.stringify({ type: "prompt", message: "/pibbi role designer" })}\n`);
+					} else {
+						finish(undefined, new Error(`set_model failed: ${JSON.stringify(record.error ?? record)}`));
+					}
+				}
+				if (record.type === "response" && record.command === "prompt") {
+					const data = record.data as { disposition?: string } | undefined;
+					finish({ disposition: data?.disposition ?? "", stderr });
+				}
+			}
+		});
+		child.on("close", (code) => finish(undefined, new Error(`pi exited (code ${code}) before answering. stderr:\n${stderr}`)));
+		child.stdin.write(`${JSON.stringify({ type: "set_model", provider: "pibbi-smoke", modelId: "stub" })}\n`);
+	});
+}
+
+/**
+ * The `/pibbi` command ships in the package's extension list, Pi loads that file
+ * on its own without complaint, the command offers both subcommands, and the
+ * doctor resolves deps against a PATH: two on the stub, three off it, nothing
+ * installed.
  */
 async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Promise<void> {
 	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
 		pi?: { extensions?: string[] };
 	};
-	const entry = "./extensions/doctor.ts";
+	const entry = "./extensions/pibbi.ts";
 	check(
 		`the manifest loads ${entry}`,
 		(manifest.pi?.extensions ?? []).includes(entry),
@@ -886,7 +1116,7 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 	// The host loader's verdict on the very file the manifest names.
 	await runStartupCheck(resolvePi(), agentDir, cwd, {
 		entry: path.join(PKG_ROOT, entry),
-		label: "extensions/doctor.ts",
+		label: "extensions/pibbi.ts",
 	});
 
 	interface CommandOptions {
@@ -900,6 +1130,9 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 	}
 	const module_ = (await import(pathToFileURL(path.join(PKG_ROOT, entry)).href)) as {
 		default?: (pi: unknown) => void;
+	};
+	// The probe itself stays in doctor.ts; the command surface just dispatches to it.
+	const doctor = (await import(pathToFileURL(path.join(PKG_ROOT, "./extensions/doctor.ts")).href)) as {
 		probeDependencies?: (env: { PATH?: string }, options?: { hasModule?: () => boolean }) => Status[];
 	};
 	let registered: { name: string; options: CommandOptions } | undefined;
@@ -914,13 +1147,15 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 		},
 		sendMessage: () => undefined,
 	});
-	check("the doctor extension registers /pibbi", registered?.name === "pibbi", registered?.name ?? "not registered");
+	check("the command extension registers /pibbi", registered?.name === "pibbi", registered?.name ?? "not registered");
+	const subcommands = registered?.options.getArgumentCompletions?.("")?.map((item) => item.value) ?? [];
 	check(
-		"/pibbi offers the doctor subcommand",
-		registered?.options.getArgumentCompletions?.("")?.some((item) => item.value === "doctor") === true,
+		"/pibbi offers the doctor and role subcommands",
+		["doctor", "role"].every((value) => subcommands.includes(value)),
+		subcommands.join(", ") || "none",
 	);
 
-	const statuses = module_.probeDependencies?.({ PATH: stubBin }, { hasModule: () => true }) ?? [];
+	const statuses = doctor.probeDependencies?.({ PATH: stubBin }, { hasModule: () => true }) ?? [];
 	check("the probe reports all five deps", statuses.length === 5, `${statuses.length} reported`);
 	const dlv = statuses.find((status) => status.id === "dlv");
 	check(

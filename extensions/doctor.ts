@@ -19,8 +19,9 @@
  * says what is now found. A dependency installed somewhere not on PATH stays
  * missing until Pi restarts — the report says so rather than claiming success.
  *
- * The interfaces below mirror the host extension API this file uses so the file
- * typechecks without the host package installed.
+ * This file is the doctor's engine, not an extension: the `/pibbi` command that
+ * drives it (and `/pibbi role`) lives in `pibbi.ts`, so both subcommands share
+ * one command surface.
  */
 
 import { execFileSync } from "node:child_process";
@@ -28,7 +29,7 @@ import { accessSync, constants, statSync } from "node:fs";
 import * as path from "node:path";
 
 /** A package manager takes minutes on a cold cache; a genuine hang is still a bug. */
-const INSTALL_TIMEOUT_MS = 10 * 60 * 1000;
+export const INSTALL_TIMEOUT_MS = 10 * 60 * 1000;
 
 /** The environment the probe reads — `PATH` on POSIX, `Path` on Windows. */
 export interface Environment {
@@ -334,56 +335,4 @@ export async function runDoctor(io: DoctorIO): Promise<DoctorOutcome> {
 	const lines = [render(after, notes)];
 	if (installed.length > 0) lines.push("", `Installed: ${installed.join(", ")}.`);
 	return { report: lines.join("\n"), installed };
-}
-
-interface CommandContext {
-	hasUI?: boolean;
-	ui: {
-		confirm(title: string, message: string): Promise<boolean>;
-		notify(message: string, level?: "info" | "warning" | "error"): void;
-	};
-}
-
-interface PiLike {
-	registerCommand(
-		name: string,
-		options: {
-			description: string;
-			getArgumentCompletions?: (prefix: string) => Array<{ value: string; label: string }> | null;
-			handler: (args: string, ctx: CommandContext) => Promise<void>;
-		},
-	): void;
-	exec(
-		command: string,
-		args: string[],
-		options?: { timeout?: number },
-	): Promise<{ code: number; stdout?: string; stderr?: string }>;
-	sendMessage(message: { customType: string; content: string; display: boolean }): void;
-}
-
-const SUBCOMMANDS: Array<{ value: string; label: string }> = [{ value: "doctor", label: "doctor" }];
-
-export default function doctorExtension(pi: PiLike): void {
-	pi.registerCommand("pibbi", {
-		description: "Probe and install Pibbi's machine dependencies (/pibbi doctor)",
-		getArgumentCompletions: (prefix) => {
-			const items = SUBCOMMANDS.filter((item) => item.value.startsWith(prefix));
-			return items.length > 0 ? items : null;
-		},
-		handler: async (args, ctx) => {
-			const [subcommand = ""] = args.trim().split(/\s+/);
-			if (subcommand !== "doctor") {
-				ctx.ui.notify("Usage: /pibbi doctor — probe and install machine dependencies", "info");
-				return;
-			}
-			const { report } = await runDoctor({
-				env: process.env,
-				hasUI: ctx.hasUI === true,
-				confirm: (title, message) => ctx.ui.confirm(title, message),
-				exec: (command, argv) => pi.exec(command, argv, { timeout: INSTALL_TIMEOUT_MS }),
-				onInstall: (step) => ctx.ui.notify(`Installing ${step.id} with ${step.manager}…`, "info"),
-			});
-			pi.sendMessage({ customType: "pibbi-doctor", content: report, display: true });
-		},
-	});
 }
