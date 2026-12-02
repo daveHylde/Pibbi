@@ -1,6 +1,6 @@
 {
 	"name": "pibbi",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"description": "Opinionated Pi distribution as a native package: curated rules, skills, extensions, and bundled pi-lsp/pi-dap",
 	"type": "module",
 	"license": "MIT",
@@ -9,7 +9,26 @@
 		"type": "git",
 		"url": "git+https://github.com/daveHylde/Pibbi.git"
 	},
-	"files": ["extensions", "skills", "prompts", "themes", "CHANGELOG.md", "README.md", "THIRD-PARTY.md"],
+	"pi": {
+		"extensions": ["./extensions/core-rules.ts", "./vendor/pi-lsp/index.ts", "./vendor/pi-dap/index.ts"],
+		"skills": ["./skills"],
+		"prompts": ["./prompts"],
+		"themes": ["./themes"]
+	},
+	"files": [
+		"extensions",
+		"vendor",
+		"skills",
+		"prompts",
+		"themes",
+		"CHANGELOG.md",
+		"README.md",
+		"THIRD-PARTY.md"
+	],
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": "*",
+		"typebox": "*"
+	},
 	"scripts": {
 		"smoke": "node --experimental-strip-types smoke.ts",
 		"typecheck": "tsc --noEmit"

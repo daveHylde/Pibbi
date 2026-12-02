@@ -90,3 +90,33 @@ applies — Pibbi refreshes it on an upstream release and records the new commit
 
 Want your own skills alongside? Keep them in `~/.agents/skills/` or the
 project's `.agents/skills/`; Pibbi's vendored set never touches them.
+
+## Language servers and debugging
+
+`pi-lsp` and `pi-dap` ship inside Pibbi, vendored in [`vendor/`](vendor/) and
+loaded through the root `package.json` manifest — one `pi install`, one release
+cadence, nothing else to add. Pi's host packages (`@earendil-works/pi-coding-agent`,
+`typebox`) are peers of Pibbi, not copies, so both run inside Pi's own module
+root.
+
+| Bundle | Adds |
+| --- | --- |
+| `pi-lsp` | Tools `lsp_diagnostics`, `lsp_definition`, `lsp_references`, `lsp_hover`, `lsp_symbols`, `lsp_rename`; diagnostics appended to every `edit`/`write` result (silence = clean); `/lsp` for server status. |
+| `pi-dap` | Tools `dbg_start`, `dbg_break`, `dbg_clear`, `dbg_continue`, `dbg_step`, `dbg_stack`, `dbg_vars`, `dbg_eval`, `dbg_output`, `dbg_stop`; `/dbg` for session status. |
+
+Both work on their documented defaults, no config file needed:
+
+- **LSP:** typescript (`typescript-language-server`), rust (`rust-analyzer`),
+  lua (`lua-language-server`), go (`gopls`), python (`pyright-langserver`),
+  bash (`bash-language-server`).
+- **DAP:** go (`dlv`), python (`debugpy`), c/cpp/rust (`lldb-dap`).
+
+When a machine dependency is missing, the tool answers with the profile's clear
+error naming the program it tried to run (`spawn gopls ENOENT`) — the session,
+the package load and every other tool keep working.
+
+Override or extend a bundle by writing the merge-over-defaults config the
+vendored package already reads: `~/.pi/agent/pi-lsp.json` (servers,
+`autoDiagnostics`, `maxAutoDiagnostics`) or `~/.pi/agent/pi-dap.json`
+(`adapters`). Do not install `pi-lsp`/`pi-dap` separately on the same machine:
+their tools would register twice.

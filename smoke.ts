@@ -12,6 +12,7 @@
 
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
+import { accessSync, constants } from "node:fs";
 import { createServer, type Server } from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -41,6 +42,18 @@ const FLOW_SKILLS = ["grilling", "to-spec", "to-tickets", "implement", "code-rev
 /** Lower bound on the vendored snapshot, so a wiped skills/ dir fails the smoke. */
 const MIN_VENDORED_SKILLS = 40;
 
+/** The two Pi packages vendored inside Pibbi, as [slash command, vendor dir]. */
+const BUNDLED_PACKAGES = [
+	["lsp", "pi-lsp"],
+	["dbg", "pi-dap"],
+] as const;
+
+/** Tools each bundled package registers; a model request must advertise them. */
+const BUNDLED_TOOLS: Record<string, string[]> = {
+	"pi-lsp": ["lsp_diagnostics", "lsp_definition", "lsp_references", "lsp_hover", "lsp_symbols", "lsp_rename"],
+	"pi-dap": ["dbg_start", "dbg_break", "dbg_clear", "dbg_continue", "dbg_step", "dbg_stack", "dbg_vars", "dbg_eval", "dbg_output", "dbg_stop"],
+};
+
 let failures = 0;
 
 function check(name: string, ok: boolean, detail = ""): void {
@@ -52,7 +65,21 @@ function resolvePi(): string {
 	// spawn resolves bare names via PATH but needs an absolute path for
 	// slash-prefixed entries like ./node_modules/.bin/pi (what CI passes).
 	const bin = process.env.PI_BIN ?? "pi";
-	return bin.includes("/") ? path.resolve(bin) : bin;
+	if (bin.includes("/")) return path.resolve(bin);
+
+	// Resolve a bare name now, so runs that strip PATH (the missing-deps probe)
+	// can still start pi itself.
+	for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+		const candidate = path.join(dir, bin);
+		if (!dir) continue;
+		try {
+			accessSync(candidate, constants.X_OK);
+			return candidate;
+		} catch {
+			/* not executable here — keep looking */
+		}
+	}
+	return bin;
 }
 
 /** Local OpenAI-compatible endpoint: answers any request with a canned SSE reply. */
@@ -247,14 +274,18 @@ async function listVendoredSkills(): Promise<string[]> {
 }
 
 /** Ask a running pi for its discoverable commands (extension commands, prompts, skills). */
-async function listCommands(agentDir: string, cwd: string): Promise<{ commands: PiCommand[]; stderr: string }> {
+async function listCommands(
+	agentDir: string,
+	cwd: string,
+	env: Record<string, string> = {},
+): Promise<{ commands: PiCommand[]; stderr: string }> {
 	const pi = resolvePi();
 	let stderr = "";
 
 	const child = spawn(pi, ["-e", PKG_ROOT, "--mode", "rpc", "--no-session"], {
 		cwd,
 		stdio: ["pipe", "pipe", "pipe"],
-		env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1" },
+		env: { ...process.env, ...env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1" },
 	});
 
 	return await new Promise<{ commands: PiCommand[]; stderr: string }>((resolve, reject) => {
@@ -348,6 +379,277 @@ async function checkSkills(agentDir: string, cwd: string): Promise<void> {
 	check("no skill from the upstream deprecated/ suite is loaded", deprecated.length === 0, deprecated.map((s) => s.name).join(", "));
 }
 
+/** Every file on disk under the packaged resource dirs, relative to the package root. */
+async function packagedFiles(): Promise<string[]> {
+	const files: string[] = [];
+	const walk = async (dir: string): Promise<void> => {
+		for (const entry of await fs.readdir(path.join(PKG_ROOT, dir), { withFileTypes: true })) {
+			const rel = path.posix.join(dir, entry.name);
+			if (entry.isDirectory()) await walk(rel);
+			else files.push(rel);
+		}
+	};
+	for (const dir of ["extensions", "vendor", "skills", "prompts", "themes"]) await walk(dir);
+	return files;
+}
+
+/** The files `npm pack` would publish, i.e. what a `pi install` actually receives. */
+async function tarballFiles(): Promise<string[]> {
+	let stdout = "";
+	let stderr = "";
+	const code = await new Promise<number>((resolve) => {
+		const child = spawn("npm", ["pack", "--dry-run", "--json"], { cwd: PKG_ROOT, stdio: ["ignore", "pipe", "pipe"] });
+		child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+		child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+		child.on("error", () => resolve(-1));
+		child.on("close", (exit) => resolve(exit ?? -1));
+	});
+	if (code !== 0) throw new Error(`npm pack --dry-run failed (code ${code}): ${stderr.trim()}`);
+	const [packed] = JSON.parse(stdout) as Array<{ files?: Array<{ path?: string }> }>;
+	return (packed?.files ?? []).map((file) => file.path ?? "").filter(Boolean);
+}
+
+/**
+ * Both bundles reach a user's install: the tarball that `pi install` unpacks
+ * must carry every packaged file, entry points and peer manifests included.
+ */
+async function checkPublished(): Promise<void> {
+	let published: string[];
+	try {
+		published = await tarballFiles();
+	} catch (e) {
+		check("npm pack lists the published files", false, String(e instanceof Error ? e.message : e));
+		return;
+	}
+
+	const missing = (await packagedFiles()).filter((file) => !published.includes(file));
+	check(
+		"the tarball publishes every file in extensions/, vendor/, skills/, prompts/ and themes/",
+		missing.length === 0,
+		missing.length === 0 ? `${published.length} files` : `unpublished: ${missing.slice(0, 5).join(", ")}`,
+	);
+	for (const bundle of ["pi-lsp", "pi-dap"]) {
+		check(
+			`vendor/${bundle}/ ships in the tarball`,
+			published.includes(`vendor/${bundle}/index.ts`) && published.includes(`vendor/${bundle}/package.json`),
+			`vendor/${bundle}/index.ts, vendor/${bundle}/package.json`,
+		);
+	}
+}
+
+/**
+ * Both bundled packages are vendored inside the package and load through its
+ * manifest: each registers its slash command from `vendor/<dir>/index.ts` and
+ * advertises its tools to the model.
+ */
+async function checkBundled(agentDir: string, cwd: string): Promise<void> {
+	const { commands, stderr } = await listCommands(agentDir, cwd);
+	check("no extension load errors while listing bundled commands", !/failed to load extension/i.test(stderr), stderr.trim());
+
+	// One finished turn on the normal PATH: the tools the model is offered.
+	const run = await probeRun({ agentDir, cwd, steps: [] });
+	check("a turn completes with the bundles loaded", run.tools.length > 0 && !run.timedOut, run.timedOut ? "timed out" : run.stderr.trim());
+
+	for (const [command, dir] of BUNDLED_PACKAGES) {
+		const entry = commands.find((c) => c.name === command && c.source === "extension");
+		const expected = path.join(PKG_ROOT, "vendor", dir, "index.ts");
+		check(`bundled ${dir} registers /${command}`, entry !== undefined, entry?.sourceInfo?.path ?? "not found");
+		check(
+			`/${command} loads from vendor/${dir}/ inside the package`,
+			entry?.sourceInfo?.path === expected,
+			entry?.sourceInfo?.path ?? "not found",
+		);
+
+		const missing = BUNDLED_TOOLS[dir].filter((name) => !run.tools.includes(name));
+		check(
+			`bundled ${dir} tools reach the model`,
+			missing.length === 0,
+			missing.length === 0 ? `${BUNDLED_TOOLS[dir].length} tools` : `missing: ${missing.join(", ")}`,
+		);
+	}
+}
+
+/** One scripted tool call: what the stub asks for, and what its answer must say. */
+interface ProbeStep {
+	tool: string;
+	args: Record<string, unknown>;
+	/** Substrings the tool's result must carry — the profile's own clear error. */
+	expect: string[];
+}
+
+/**
+ * Each bundled package driven once on a machine with no language server or
+ * debug adapter on PATH. Both must answer with the profile's documented error
+ * naming the missing program, and Pi must survive the failure.
+ */
+const DEGRADED_STEPS: ProbeStep[] = [
+	{ tool: "lsp_diagnostics", args: { path: "main.go" }, expect: ["gopls", "failed to start"] },
+	{ tool: "dbg_start", args: { language: "c", program: "main.c" }, expect: ["lldb-dap"] },
+];
+
+function messageText(message: unknown): string {
+	const content = (message as { content?: unknown } | undefined)?.content;
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return content
+		.map((part) =>
+			typeof part === "string" ? part : typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : "",
+		)
+		.join("\n");
+}
+
+interface ProbeRun {
+	/** Tool results Pi fed back, in call order. */
+	results: string[];
+	/** Tools the model was offered on this run — the bundled packages' integration point. */
+	tools: string[];
+	/** Pi was still running when the probe ended (no crash from the failure). */
+	alive: boolean;
+	/** The probe hit its timeout instead of answering every step. */
+	timedOut: boolean;
+	stderr: string;
+}
+
+/**
+ * Run Pi against the package with a scripted stub model: the stub answers each
+ * request with the next step's tool call and records the tool results Pi sends
+ * back on the following request. With no steps it just records the advertised
+ * tools from one finished turn. `path` overrides PATH for the run.
+ */
+async function probeRun(options: { agentDir: string; cwd: string; path?: string; steps: ProbeStep[] }): Promise<ProbeRun> {
+	const results: string[] = [];
+	const tools = new Set<string>();
+	let settled = false;
+	let timedOut = false;
+
+	const server: Server = createServer((req, res) => {
+		const chunks: Buffer[] = [];
+		req.on("data", (chunk: Buffer) => chunks.push(chunk));
+		req.on("end", () => {
+			let messages: unknown[] = [];
+			try {
+				const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+					messages?: unknown[];
+					tools?: Array<{ function?: { name?: string } }>;
+				};
+				messages = body.messages ?? [];
+				// The chat body lists what every loaded extension registered.
+				for (const tool of body.tools ?? []) if (tool.function?.name) tools.add(tool.function.name);
+			} catch {
+				/* ignore an unparsable body */
+			}
+			const answers = messages.filter((m) => (m as { role?: string })?.role === "tool").map(messageText);
+			if (answers.length > results.length) {
+				results.length = 0;
+				results.push(...answers);
+			}
+			if (results.length >= options.steps.length && !settled) {
+				settled = true;
+				setTimeout(() => finish(), 250);
+			}
+
+			res.writeHead(200, { "content-type": "text/event-stream" });
+			const chunk = (delta: unknown, finishReason: string | null = null) =>
+				res.write(
+					`data: ${JSON.stringify({
+						id: "pibbi-smoke",
+						object: "chat.completion.chunk",
+						created: 0,
+						model: "stub",
+						choices: [{ index: 0, delta, finish_reason: finishReason }],
+					})}\n\n`,
+				);
+			const step = options.steps[results.length];
+			if (step) {
+				chunk({ role: "assistant", content: null });
+				chunk({ tool_calls: [{ index: 0, id: `call_${results.length}`, type: "function", function: { name: step.tool, arguments: "" } }] });
+				chunk({ tool_calls: [{ index: 0, function: { arguments: JSON.stringify(step.args) } }] });
+				chunk({}, "tool_calls");
+			} else {
+				chunk({ role: "assistant", content: "probe done" });
+				chunk({}, "stop");
+			}
+			res.write("data: [DONE]\n\n");
+			res.end();
+		});
+	});
+
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const address = server.address();
+	if (address === null || typeof address === "string") throw new Error("degraded probe failed to bind a port");
+
+	let stderr = "";
+	const child = spawn(
+		resolvePi(),
+		["-e", PKG_ROOT, "-e", STUB_EXTENSION, "--mode", "rpc", "--no-session", "--no-extensions", "--approve"],
+		{
+			cwd: options.cwd,
+			stdio: ["pipe", "pipe", "pipe"],
+			env: {
+				...process.env,
+				...(options.path ? { PATH: options.path } : {}),
+				PI_CODING_AGENT_DIR: options.agentDir,
+				PI_SKIP_VERSION_CHECK: "1",
+				PIBBI_SMOKE_PORT: String(address.port),
+			},
+		},
+	);
+
+	let timer: NodeJS.Timeout | undefined;
+	let finish = (): void => undefined;
+	const done = new Promise<void>((resolve) => {
+		finish = () => {
+			clearTimeout(timer);
+			resolve();
+		};
+	});
+	timer = setTimeout(() => {
+		timedOut = true;
+		finish();
+	}, TIMEOUT_MS);
+
+	child.stdout.resume(); // drain: an undrained pipe stalls pi mid-turn
+	child.stderr.on("data", (data: Buffer) => {
+		stderr += data.toString();
+	});
+	child.stdin.on("error", () => finish()); // pi died before our writes landed
+	child.on("error", () => finish());
+	child.on("close", () => finish());
+	child.stdin.write(`${JSON.stringify({ type: "set_model", provider: "pibbi-smoke", modelId: "stub" })}\n`);
+	child.stdin.write(`${JSON.stringify({ type: "prompt", message: "probe" })}\n`);
+
+	await done;
+	const alive = child.exitCode === null;
+	child.kill("SIGKILL");
+	await new Promise<void>((resolve) => server.close(() => resolve()));
+	return { results, tools: [...tools].sort(), alive, timedOut, stderr };
+}
+
+/** Missing machine deps degrade into clear errors, and never crash Pi or the load. */
+async function checkDegradedTools(agentDir: string, cwd: string, minimalPath: string): Promise<void> {
+	const { commands, stderr } = await listCommands(agentDir, cwd, { PATH: minimalPath });
+	check("pi loads the package with no language server on PATH", !/failed to load extension/i.test(stderr), stderr.trim());
+	for (const [command] of BUNDLED_PACKAGES) {
+		check(`/${command} still registers without its machine deps`, commands.some((c) => c.name === command && c.source === "extension"));
+	}
+
+	const probe = await probeRun({ agentDir, cwd, path: minimalPath, steps: DEGRADED_STEPS });
+	for (const [index, step] of DEGRADED_STEPS.entries()) {
+		const text = probe.results[index] ?? "";
+		const missing = step.expect.filter((needle) => !text.includes(needle));
+		check(
+			`${step.tool} names the missing dep instead of crashing`,
+			text !== "" && missing.length === 0,
+			missing.length === 0 ? text.split("\n")[0].slice(0, 120) : `missing ${missing.join(", ")} in: ${text.slice(0, 160) || "(no result)"}`,
+		);
+	}
+	check(
+		"pi survives both failures",
+		probe.alive && !probe.timedOut && !/uncaught|TypeError|panic/i.test(probe.stderr),
+		probe.timedOut ? "probe timed out" : probe.alive ? probe.stderr.trim() : `pi exited early: ${probe.stderr.trim()}`,
+	);
+}
+
 async function runSmoke(): Promise<void> {
 	const pi = resolvePi();
 	const stub = await startStubProvider();
@@ -357,14 +659,23 @@ async function runSmoke(): Promise<void> {
 	const userAgentDir = path.join(root, "agent-user");
 	const plainCwd = path.join(root, "cwd-plain");
 	const userCwd = path.join(root, "cwd-user");
+	const degradedAgentDir = path.join(root, "agent-degraded");
+	const degradedCwd = path.join(root, "cwd-degraded");
+	// A PATH with node (so pi itself starts) and nothing else: no language
+	// server or debug adapter is findable.
+	const minimalPath = path.join(root, "minimal-path");
 
 	try {
-		for (const dir of [defaultAgentDir, toggledAgentDir, userAgentDir, plainCwd, userCwd]) {
+		for (const dir of [defaultAgentDir, toggledAgentDir, userAgentDir, plainCwd, userCwd, degradedAgentDir, degradedCwd, minimalPath]) {
 			await fs.mkdir(dir, { recursive: true });
 		}
+		await fs.writeFile(path.join(degradedCwd, "main.go"), "package main\n\nfunc main() {}\n");
+		await fs.writeFile(path.join(degradedCwd, "main.c"), "int main(void) { return 0; }\n");
+		await fs.symlink(process.execPath, path.join(minimalPath, "node"));
 
 		await runStartupCheck(pi, defaultAgentDir, plainCwd);
 		await checkSkills(defaultAgentDir, plainCwd);
+		await checkPublished();
 
 		// A run under user settings: two sections disabled, one by tag and one by id.
 		await fs.writeFile(
@@ -385,6 +696,8 @@ async function runSmoke(): Promise<void> {
 		await checkSections(plain);
 		await checkSectionToggle(toggled);
 		await checkUserOverlap(deduped, userRule);
+		await checkDegradedTools(degradedAgentDir, degradedCwd, minimalPath);
+		await checkBundled(defaultAgentDir, plainCwd);
 	} finally {
 		await stub.close();
 		await fs.rm(root, { recursive: true, force: true });

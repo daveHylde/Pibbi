@@ -1,0 +1,10 @@
+{
+  "name": "pi-dap",
+  "version": "0.1.0",
+  "description": "DAP debugging wired into pi: launch, breakpoints, stepping, stack, variables, evaluate",
+  "keywords": ["pi-package"],
+  "type": "module",
+  "pi": {
+    "extensions": ["./index.ts"]
+  }
+}

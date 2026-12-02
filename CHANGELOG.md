@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.0] - 2026-12-02
+
+### New Features
+
+- **Bundled LSP and DAP:** `pi-lsp` and `pi-dap` now ship inside Pibbi. Both live in `vendor/`, load through the root manifest, and are published in the tarball, so `pi install git:github.com/daveHylde/Pibbi` alone gives you the six `lsp_*` tools with diagnostics after every edit/write, the ten `dbg_*` debugging tools, `/lsp` and `/dbg`. Both run on their documented defaults — typescript/rust/lua/go/python/bash for LSP, dlv/debugpy/lldb-dap for DAP — with `~/.pi/agent/pi-lsp.json` and `pi-dap.json` merging over them.
+- **Host packages stay peers:** `@earendil-works/pi-coding-agent` and `typebox` are declared in `peerDependencies` and not bundled, so both packages share Pi's module root instead of loading a second copy of its classes and registries.
+
+### Improvements
+
+- **Load smoke covers both bundles:** the smoke asserts `/lsp` and `/dbg` register from `vendor/` inside the package and that all 16 bundled tools reach the model, then drives one tool per bundle on a PATH with no `gopls`/`lldb-dap` and asserts each answers with the clear error naming the missing program and that Pi survives it. It also runs `npm pack --dry-run` and asserts the tarball carries every packaged file, both bundles included — the publisher-side half of "one install".
+
 ## [0.3.0] - 2026-12-02
 
 ### New Features
