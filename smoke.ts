@@ -1,6 +1,11 @@
 /**
  * smoke.ts — package-load smoke for Pibbi. Runs pi against this package in an
- * isolated agent dir and asserts it loads cleanly. No model involved.
+ * isolated agent dir and asserts it loads cleanly, that the vendored skills are
+ * discoverable, that the core-rules extension actually reaches the model's
+ * system prompt, that the gallery manifest is complete, and that an update
+ * shows the new changelog entry without touching the user's settings. No model involved: a local HTTP stub answers as an
+ * OpenAI-compatible provider (test/stub-provider) so a real pi run builds its
+ * prompt and exits.
  *
  *   node --experimental-strip-types smoke.ts          # uses `pi` from PATH
  *   PI_BIN=./node_modules/.bin/pi node --experimental-strip-types smoke.ts
@@ -8,12 +13,47 @@
 
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
+import { accessSync, constants } from "node:fs";
+import { createServer, type Server } from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const PKG_ROOT = path.dirname(fileURLToPath(import.meta.url));
+const STUB_EXTENSION = path.join(PKG_ROOT, "test", "stub-provider.ts");
 const TIMEOUT_MS = 120_000;
+
+/** Section tags the core-rules extension injects, with text each must carry. */
+const EXPECTED_SECTIONS: Record<string, string> = {
+	pibbi_worktree_changes: "Change repos only in a worktree on its own branch",
+	pibbi_process_waits: "Wait only on processes you started",
+	pibbi_user_input: "Put anything that needs the user's input",
+	pibbi_output_style: "Answer first, then telegraphic facts",
+	pibbi_subagent_dispatch: "Dispatch subagents without a model override",
+};
+
+/**
+ * Skills Matt Pocock's flow needs end to end (grill → to-spec → to-tickets →
+ * implement → code-review → retro). Most of them declare
+ * `disable-model-invocation`, so they are reachable as `/skill:<name>` rather
+ * than through the model's prompt — the command list is where they show up.
+ */
+const FLOW_SKILLS = ["grilling", "to-spec", "to-tickets", "implement", "code-review", "retro"];
+
+/** Lower bound on the vendored snapshot, so a wiped skills/ dir fails the smoke. */
+const MIN_VENDORED_SKILLS = 40;
+
+/** The two Pi packages vendored inside Pibbi, as [slash command, vendor dir]. */
+const BUNDLED_PACKAGES = [
+	["lsp", "pi-lsp"],
+	["dbg", "pi-dap"],
+] as const;
+
+/** Tools each bundled package registers; a model request must advertise them. */
+const BUNDLED_TOOLS: Record<string, string[]> = {
+	"pi-lsp": ["lsp_diagnostics", "lsp_definition", "lsp_references", "lsp_hover", "lsp_symbols", "lsp_rename"],
+	"pi-dap": ["dbg_start", "dbg_break", "dbg_clear", "dbg_continue", "dbg_step", "dbg_stack", "dbg_vars", "dbg_eval", "dbg_output", "dbg_stop"],
+};
 
 let failures = 0;
 
@@ -22,19 +62,943 @@ function check(name: string, ok: boolean, detail = ""): void {
 	if (!ok) failures++;
 }
 
-function resolvePi(): string {
+function resolveOnPath(bin: string): string {
 	// spawn resolves bare names via PATH but needs an absolute path for
 	// slash-prefixed entries like ./node_modules/.bin/pi (what CI passes).
-	const bin = process.env.PI_BIN ?? "pi";
-	return bin.includes("/") ? path.resolve(bin) : bin;
+	if (bin.includes("/")) return path.resolve(bin);
+
+	// Resolve a bare name now, so runs that strip PATH (the missing-deps probe)
+	// can still start pi itself.
+	for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+		const candidate = path.join(dir, bin);
+		if (!dir) continue;
+		try {
+			accessSync(candidate, constants.X_OK);
+			return candidate;
+		} catch {
+			/* not executable here — keep looking */
+		}
+	}
+	return bin;
+}
+
+function resolvePi(): string {
+	return resolveOnPath(process.env.PI_BIN ?? "pi");
+}
+
+/** Local OpenAI-compatible endpoint: answers any request with a canned SSE reply. */
+async function startStubProvider(): Promise<{ port: number; close: () => Promise<void> }> {
+	const server: Server = createServer((req, res) => {
+		req.resume();
+		req.on("end", () => {
+			res.writeHead(200, { "content-type": "text/event-stream" });
+			const chunk = (delta: unknown) =>
+				res.write(
+					`data: ${JSON.stringify({
+						id: "pibbi-smoke",
+						object: "chat.completion.chunk",
+						created: 0,
+						model: "stub",
+						choices: [{ index: 0, delta, finish_reason: null }],
+					})}\n\n`,
+				);
+			chunk({ role: "assistant", content: "ok" });
+			res.write(
+				`data: ${JSON.stringify({
+					id: "pibbi-smoke",
+					object: "chat.completion.chunk",
+					created: 0,
+					model: "stub",
+					choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+				})}\n\n`,
+			);
+			res.write("data: [DONE]\n\n");
+			res.end();
+		});
+	});
+
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const address = server.address();
+	if (address === null || typeof address === "string") throw new Error("stub provider failed to bind a port");
+	return {
+		port: address.port,
+		close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+	};
+}
+
+interface PromptCapture {
+	/** System-prompt sections of the first model request, keyed by section tag. */
+	sections: Record<string, string>;
+	/** The whole built system prompt: every section's text, joined. */
+	prompt: string;
+	stderr: string;
+}
+
+interface CaptureOptions {
+	agentDir: string;
+	cwd: string;
+	stubPort: number;
+}
+
+/**
+ * Start pi against this package, run one prompt, and capture the built system
+ * prompt from the RPC event stream (`message_start` for the system message
+ * carries the sections Pi is sending). Pi is killed as soon as it is captured;
+ * the run never reaches a real provider.
+ */
+async function captureSystemPrompt(options: CaptureOptions): Promise<PromptCapture> {
+	const pi = resolvePi();
+	let stderr = "";
+
+	const child = spawn(
+		pi,
+		[
+			"-e",
+			PKG_ROOT,
+			"-e",
+			STUB_EXTENSION,
+			"--mode",
+			"rpc",
+			"--no-session",
+			"--no-extensions",
+			"--approve",
+		],
+		{
+			cwd: options.cwd,
+			stdio: ["pipe", "pipe", "pipe"],
+			env: {
+				...process.env,
+				PI_CODING_AGENT_DIR: options.agentDir,
+				PI_SKIP_VERSION_CHECK: "1",
+				PIBBI_SMOKE_PORT: String(options.stubPort),
+			},
+		},
+	);
+
+	return await new Promise<PromptCapture>((resolve, reject) => {
+		let captured: Record<string, string> | undefined;
+		let buffer = "";
+		let modelReady = false;
+
+		const finish = (error?: Error): void => {
+			clearTimeout(timer);
+			child.kill("SIGKILL");
+			if (error) reject(error);
+			else if (!captured) reject(new Error(`no system prompt captured. stderr:\n${stderr}`));
+			else
+				resolve({
+					sections: captured,
+					prompt: Object.values(captured).join("\n\n"),
+					stderr,
+				});
+		};
+
+		const timer = setTimeout(
+			() => finish(new Error(`pi did not build a system prompt within ${TIMEOUT_MS / 1000}s. stderr:\n${stderr}`)),
+			TIMEOUT_MS,
+		);
+
+		child.stderr.on("data", (data: Buffer) => {
+			stderr += data.toString();
+		});
+		child.on("error", (error) => finish(error));
+
+		child.stdout.on("data", (data: Buffer) => {
+			buffer += data.toString();
+			// Strict JSONL framing: split on LF only (U+2028/2029 are valid inside strings).
+			const lines = buffer.split("\n");
+			buffer = lines.pop() ?? "";
+			for (const line of lines) {
+				if (line.trim() === "") continue;
+				let record: Record<string, unknown>;
+				try {
+					record = JSON.parse(line) as Record<string, unknown>;
+				} catch {
+					continue;
+				}
+
+				if (record.type === "response" && record.command === "set_model") {
+					if (record.success === true) {
+						modelReady = true;
+						child.stdin.write(`${JSON.stringify({ type: "prompt", message: "smoke" })}\n`);
+					} else {
+						finish(new Error(`set_model failed: ${JSON.stringify(record.error ?? record)}`));
+					}
+				}
+
+				if (record.type === "response" && record.command === "prompt" && record.success !== true && modelReady) {
+					finish(new Error(`prompt rejected: ${JSON.stringify(record.error ?? record)}`));
+				}
+
+				const message = record.message as { role?: string; sections?: Record<string, string> } | undefined;
+				if (record.type === "message_start" && message?.role === "system" && message.sections) {
+					// Keep reading until the message completes: sections are final
+					// on the event that carries them, so capture immediately.
+					captured = message.sections;
+					finish();
+				}
+			}
+		});
+
+		child.on("close", (code) => {
+			if (captured) return;
+			finish(new Error(`pi exited (code ${code}) before building a system prompt. stderr:\n${stderr}`));
+		});
+
+		child.stdin.write(`${JSON.stringify({ type: "set_model", provider: "pibbi-smoke", modelId: "stub" })}\n`);
+	});
+}
+
+/** A command pi advertises: `source` is `skill` for skills, `prompt` for templates. */
+interface PiCommand {
+	name: string;
+	source: string;
+	sourceInfo?: { path?: string };
+}
+
+/** Skill names vendored in this package, read from the `name:` field of each SKILL.md. */
+async function listVendoredSkills(): Promise<string[]> {
+	const names: string[] = [];
+
+	const walk = async (dir: string): Promise<void> => {
+		for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+			const full = path.join(dir, entry.name);
+			if (entry.isDirectory()) {
+				await walk(full);
+			} else if (entry.name === "SKILL.md") {
+				const text = await fs.readFile(full, "utf8");
+				const name = /^name:\s*(.+)$/m.exec(text)?.[1]?.trim();
+				if (name) names.push(name);
+			}
+		}
+	};
+
+	await walk(path.join(PKG_ROOT, "skills"));
+	return names.sort();
+}
+
+/** Ask a running pi for its discoverable commands (extension commands, prompts, skills). */
+async function listCommands(
+	agentDir: string,
+	cwd: string,
+	env: Record<string, string> = {},
+): Promise<{ commands: PiCommand[]; stderr: string }> {
+	const pi = resolvePi();
+	let stderr = "";
+
+	const child = spawn(pi, ["-e", PKG_ROOT, "--mode", "rpc", "--no-session"], {
+		cwd,
+		stdio: ["pipe", "pipe", "pipe"],
+		env: { ...process.env, ...env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1" },
+	});
+
+	return await new Promise<{ commands: PiCommand[]; stderr: string }>((resolve, reject) => {
+		let buffer = "";
+		let settled = false;
+
+		const finish = (commands?: PiCommand[], error?: Error): void => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			child.kill("SIGKILL");
+			if (commands) resolve({ commands, stderr });
+			else reject(error ?? new Error(`pi never answered get_commands. stderr:\n${stderr}`));
+		};
+
+		const timer = setTimeout(
+			() => finish(undefined, new Error(`get_commands timed out after ${TIMEOUT_MS / 1000}s. stderr:\n${stderr}`)),
+			TIMEOUT_MS,
+		);
+
+		child.stderr.on("data", (data: Buffer) => {
+			stderr += data.toString();
+		});
+		child.on("error", (error) => finish(undefined, error));
+
+		child.stdout.on("data", (data: Buffer) => {
+			buffer += data.toString();
+			const lines = buffer.split("\n");
+			buffer = lines.pop() ?? "";
+			for (const line of lines) {
+				if (line.trim() === "") continue;
+				let record: Record<string, unknown>;
+				try {
+					record = JSON.parse(line) as Record<string, unknown>;
+				} catch {
+					continue;
+				}
+				if (record.type === "response" && record.command === "get_commands") {
+					const data = record.data as { commands?: PiCommand[] } | undefined;
+					finish(data?.commands ?? []);
+					return;
+				}
+			}
+		});
+
+		child.on("close", (code) => {
+			finish(undefined, new Error(`pi exited (code ${code}) before answering get_commands. stderr:\n${stderr}`));
+		});
+
+		child.stdin.write(`${JSON.stringify({ type: "get_commands" })}\n`);
+	});
+}
+
+/** Every vendored skill is discoverable and resolves inside this package; none comes from upstream's deprecated/ suite. */
+async function checkSkills(agentDir: string, cwd: string): Promise<void> {
+	const vendored = await listVendoredSkills();
+	check(
+		`the vendored snapshot is complete (${MIN_VENDORED_SKILLS}+ skills)`,
+		vendored.length >= MIN_VENDORED_SKILLS,
+		`${vendored.length} found`,
+	);
+
+	const { commands, stderr } = await listCommands(agentDir, cwd);
+	check("no extension load errors while listing commands", !/failed to load extension/i.test(stderr), stderr.trim());
+
+	const skills = commands.filter((command) => command.source === "skill");
+	const paths = new Map(skills.map((skill) => [skill.name.replace(/^skill:/, ""), skill.sourceInfo?.path ?? ""]));
+
+	const missing = vendored.filter((name) => !paths.has(name));
+	check(
+		"pi discovers every vendored skill",
+		missing.length === 0,
+		missing.length === 0 ? `${vendored.length} skills` : `missing: ${missing.join(", ")}`,
+	);
+
+	const outside = vendored.filter((name) => !paths.get(name)?.startsWith(path.join(PKG_ROOT, "skills") + path.sep));
+	check(
+		"every vendored skill resolves inside the package's skills/ dir",
+		outside.length === 0,
+		outside.length === 0 ? "" : `outside: ${outside.join(", ")}`,
+	);
+
+	const missingFlow = FLOW_SKILLS.filter((name) => !paths.has(name));
+	check(
+		"Matt Pocock's flow skills are all discoverable",
+		missingFlow.length === 0,
+		missingFlow.length === 0 ? FLOW_SKILLS.join(" → ") : `missing: ${missingFlow.join(", ")}`,
+	);
+
+	const deprecated = skills.filter((skill) => skill.sourceInfo?.path?.includes(`${path.sep}deprecated${path.sep}`));
+	check("no skill from the upstream deprecated/ suite is loaded", deprecated.length === 0, deprecated.map((s) => s.name).join(", "));
+}
+
+/** Every file on disk under the packaged resource dirs, relative to the package root. */
+async function packagedFiles(): Promise<string[]> {
+	const files: string[] = [];
+	const walk = async (dir: string): Promise<void> => {
+		for (const entry of await fs.readdir(path.join(PKG_ROOT, dir), { withFileTypes: true })) {
+			const rel = path.posix.join(dir, entry.name);
+			if (entry.isDirectory()) await walk(rel);
+			else files.push(rel);
+		}
+	};
+	for (const dir of ["extensions", "vendor", "skills", "prompts", "themes"]) await walk(dir);
+	return files;
+}
+
+/** The files `npm pack` would publish, i.e. what a `pi install` actually receives. */
+async function tarballFiles(): Promise<string[]> {
+	let stdout = "";
+	let stderr = "";
+	const code = await new Promise<number>((resolve) => {
+		const child = spawn("npm", ["pack", "--dry-run", "--json"], { cwd: PKG_ROOT, stdio: ["ignore", "pipe", "pipe"] });
+		child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+		child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+		child.on("error", () => resolve(-1));
+		child.on("close", (exit) => resolve(exit ?? -1));
+	});
+	if (code !== 0) throw new Error(`npm pack --dry-run failed (code ${code}): ${stderr.trim()}`);
+	const [packed] = JSON.parse(stdout) as Array<{ files?: Array<{ path?: string }> }>;
+	return (packed?.files ?? []).map((file) => file.path ?? "").filter(Boolean);
+}
+
+/**
+ * Both bundles reach a user's install: the tarball that `pi install` unpacks
+ * must carry every packaged file, entry points and peer manifests included.
+ */
+async function checkPublished(): Promise<void> {
+	let published: string[];
+	try {
+		published = await tarballFiles();
+	} catch (e) {
+		check("npm pack lists the published files", false, String(e instanceof Error ? e.message : e));
+		return;
+	}
+
+	const missing = (await packagedFiles()).filter((file) => !published.includes(file));
+	check(
+		"the tarball publishes every file in extensions/, vendor/, skills/, prompts/ and themes/",
+		missing.length === 0,
+		missing.length === 0 ? `${published.length} files` : `unpublished: ${missing.slice(0, 5).join(", ")}`,
+	);
+	for (const bundle of ["pi-lsp", "pi-dap"]) {
+		check(
+			`vendor/${bundle}/ ships in the tarball`,
+			published.includes(`vendor/${bundle}/index.ts`) && published.includes(`vendor/${bundle}/package.json`),
+			`vendor/${bundle}/index.ts, vendor/${bundle}/package.json`,
+		);
+	}
+}
+
+/**
+ * Both bundled packages are vendored inside the package and load through its
+ * manifest: each registers its slash command from `vendor/<dir>/index.ts` and
+ * advertises its tools to the model.
+ */
+async function checkBundled(agentDir: string, cwd: string): Promise<void> {
+	const { commands, stderr } = await listCommands(agentDir, cwd);
+	check("no extension load errors while listing bundled commands", !/failed to load extension/i.test(stderr), stderr.trim());
+
+	// One finished turn on the normal PATH: the tools the model is offered.
+	const run = await probeRun({ agentDir, cwd, steps: [] });
+	check("a turn completes with the bundles loaded", run.tools.length > 0 && !run.timedOut, run.timedOut ? "timed out" : run.stderr.trim());
+
+	for (const [command, dir] of BUNDLED_PACKAGES) {
+		const entry = commands.find((c) => c.name === command && c.source === "extension");
+		const expected = path.join(PKG_ROOT, "vendor", dir, "index.ts");
+		check(`bundled ${dir} registers /${command}`, entry !== undefined, entry?.sourceInfo?.path ?? "not found");
+		check(
+			`/${command} loads from vendor/${dir}/ inside the package`,
+			entry?.sourceInfo?.path === expected,
+			entry?.sourceInfo?.path ?? "not found",
+		);
+
+		const missing = BUNDLED_TOOLS[dir].filter((name) => !run.tools.includes(name));
+		check(
+			`bundled ${dir} tools reach the model`,
+			missing.length === 0,
+			missing.length === 0 ? `${BUNDLED_TOOLS[dir].length} tools` : `missing: ${missing.join(", ")}`,
+		);
+	}
+}
+
+/** One scripted tool call: what the stub asks for, and what its answer must say. */
+interface ProbeStep {
+	tool: string;
+	args: Record<string, unknown>;
+	/** Substrings the tool's result must carry — the profile's own clear error. */
+	expect: string[];
+}
+
+/**
+ * Each bundled package driven once on a machine with no language server or
+ * debug adapter on PATH. Both must answer with the profile's documented error
+ * naming the missing program, and Pi must survive the failure.
+ */
+const DEGRADED_STEPS: ProbeStep[] = [
+	{ tool: "lsp_diagnostics", args: { path: "main.go" }, expect: ["gopls", "failed to start"] },
+	{ tool: "dbg_start", args: { language: "c", program: "main.c" }, expect: ["lldb-dap"] },
+];
+
+function messageText(message: unknown): string {
+	const content = (message as { content?: unknown } | undefined)?.content;
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return content
+		.map((part) =>
+			typeof part === "string" ? part : typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : "",
+		)
+		.join("\n");
+}
+
+interface ProbeRun {
+	/** Tool results Pi fed back, in call order. */
+	results: string[];
+	/** Tools the model was offered on this run — the bundled packages' integration point. */
+	tools: string[];
+	/** Pi was still running when the probe ended (no crash from the failure). */
+	alive: boolean;
+	/** The probe hit its timeout instead of answering every step. */
+	timedOut: boolean;
+	stderr: string;
+}
+
+/**
+ * Run Pi against the package with a scripted stub model: the stub answers each
+ * request with the next step's tool call and records the tool results Pi sends
+ * back on the following request. With no steps it just records the advertised
+ * tools from one finished turn. `path` overrides PATH for the run.
+ */
+async function probeRun(options: { agentDir: string; cwd: string; path?: string; steps: ProbeStep[] }): Promise<ProbeRun> {
+	const results: string[] = [];
+	const tools = new Set<string>();
+	let settled = false;
+	let timedOut = false;
+
+	const server: Server = createServer((req, res) => {
+		const chunks: Buffer[] = [];
+		req.on("data", (chunk: Buffer) => chunks.push(chunk));
+		req.on("end", () => {
+			let messages: unknown[] = [];
+			try {
+				const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+					messages?: unknown[];
+					tools?: Array<{ function?: { name?: string } }>;
+				};
+				messages = body.messages ?? [];
+				// The chat body lists what every loaded extension registered.
+				for (const tool of body.tools ?? []) if (tool.function?.name) tools.add(tool.function.name);
+			} catch {
+				/* ignore an unparsable body */
+			}
+			const answers = messages.filter((m) => (m as { role?: string })?.role === "tool").map(messageText);
+			if (answers.length > results.length) {
+				results.length = 0;
+				results.push(...answers);
+			}
+			if (results.length >= options.steps.length && !settled) {
+				settled = true;
+				setTimeout(() => finish(), 250);
+			}
+
+			res.writeHead(200, { "content-type": "text/event-stream" });
+			const chunk = (delta: unknown, finishReason: string | null = null) =>
+				res.write(
+					`data: ${JSON.stringify({
+						id: "pibbi-smoke",
+						object: "chat.completion.chunk",
+						created: 0,
+						model: "stub",
+						choices: [{ index: 0, delta, finish_reason: finishReason }],
+					})}\n\n`,
+				);
+			const step = options.steps[results.length];
+			if (step) {
+				chunk({ role: "assistant", content: null });
+				chunk({ tool_calls: [{ index: 0, id: `call_${results.length}`, type: "function", function: { name: step.tool, arguments: "" } }] });
+				chunk({ tool_calls: [{ index: 0, function: { arguments: JSON.stringify(step.args) } }] });
+				chunk({}, "tool_calls");
+			} else {
+				chunk({ role: "assistant", content: "probe done" });
+				chunk({}, "stop");
+			}
+			res.write("data: [DONE]\n\n");
+			res.end();
+		});
+	});
+
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const address = server.address();
+	if (address === null || typeof address === "string") throw new Error("degraded probe failed to bind a port");
+
+	let stderr = "";
+	const child = spawn(
+		resolvePi(),
+		["-e", PKG_ROOT, "-e", STUB_EXTENSION, "--mode", "rpc", "--no-session", "--no-extensions", "--approve"],
+		{
+			cwd: options.cwd,
+			stdio: ["pipe", "pipe", "pipe"],
+			env: {
+				...process.env,
+				...(options.path ? { PATH: options.path } : {}),
+				PI_CODING_AGENT_DIR: options.agentDir,
+				PI_SKIP_VERSION_CHECK: "1",
+				PIBBI_SMOKE_PORT: String(address.port),
+			},
+		},
+	);
+
+	let timer: NodeJS.Timeout | undefined;
+	let finish = (): void => undefined;
+	const done = new Promise<void>((resolve) => {
+		finish = () => {
+			clearTimeout(timer);
+			resolve();
+		};
+	});
+	timer = setTimeout(() => {
+		timedOut = true;
+		finish();
+	}, TIMEOUT_MS);
+
+	child.stdout.resume(); // drain: an undrained pipe stalls pi mid-turn
+	child.stderr.on("data", (data: Buffer) => {
+		stderr += data.toString();
+	});
+	child.stdin.on("error", () => finish()); // pi died before our writes landed
+	child.on("error", () => finish());
+	child.on("close", () => finish());
+	child.stdin.write(`${JSON.stringify({ type: "set_model", provider: "pibbi-smoke", modelId: "stub" })}\n`);
+	child.stdin.write(`${JSON.stringify({ type: "prompt", message: "probe" })}\n`);
+
+	await done;
+	const alive = child.exitCode === null;
+	child.kill("SIGKILL");
+	await new Promise<void>((resolve) => server.close(() => resolve()));
+	return { results, tools: [...tools].sort(), alive, timedOut, stderr };
+}
+
+/** Missing machine deps degrade into clear errors, and never crash Pi or the load. */
+async function checkDegradedTools(agentDir: string, cwd: string, minimalPath: string): Promise<void> {
+	const { commands, stderr } = await listCommands(agentDir, cwd, { PATH: minimalPath });
+	check("pi loads the package with no language server on PATH", !/failed to load extension/i.test(stderr), stderr.trim());
+	for (const [command] of BUNDLED_PACKAGES) {
+		check(`/${command} still registers without its machine deps`, commands.some((c) => c.name === command && c.source === "extension"));
+	}
+
+	const probe = await probeRun({ agentDir, cwd, path: minimalPath, steps: DEGRADED_STEPS });
+	for (const [index, step] of DEGRADED_STEPS.entries()) {
+		const text = probe.results[index] ?? "";
+		const missing = step.expect.filter((needle) => !text.includes(needle));
+		check(
+			`${step.tool} names the missing dep instead of crashing`,
+			text !== "" && missing.length === 0,
+			missing.length === 0 ? text.split("\n")[0].slice(0, 120) : `missing ${missing.join(", ")} in: ${text.slice(0, 160) || "(no result)"}`,
+		);
+	}
+	check(
+		"pi survives both failures",
+		probe.alive && !probe.timedOut && !/uncaught|TypeError|panic/i.test(probe.stderr),
+		probe.timedOut ? "probe timed out" : probe.alive ? probe.stderr.trim() : `pi exited early: ${probe.stderr.trim()}`,
+	);
+}
+
+/** Stable JSON for comparing a settings subtree across launches. */
+function stableJson(value: unknown): string {
+	if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+	if (value && typeof value === "object") {
+		const entries = Object.entries(value as Record<string, unknown>)
+			.filter(([, item]) => item !== undefined)
+			.sort(([a], [b]) => a.localeCompare(b));
+		return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableJson(item)}`).join(",")}}`;
+	}
+	return JSON.stringify(value);
+}
+
+/** ANSI, OSC and Kitty-graphics escapes stripped, so TUI output reads as text. */
+function plainText(output: string): string {
+	return output
+		.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+		.replace(/\x1b_G[\s\S]*?\x1b\\/g, "")
+		.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
+		.replace(/\x1b[()][0-9A-B]/g, "");
+}
+
+/**
+ * Launch Pi with a pty, so its interactive startup runs — the only place Pi
+ * draws the "Extension Updates" block and records a package's changelog
+ * version. Kills the child once `done()` agrees or the deadline passes.
+ */
+async function runInteractive(options: {
+	pi: string;
+	script: string;
+	agentDir: string;
+	cwd: string;
+	done: (output: string) => boolean | Promise<boolean>;
+	timeoutMs?: number;
+}): Promise<{ output: string; seen: boolean }> {
+	const timeoutMs = options.timeoutMs ?? 45_000;
+	let output = "";
+	let seen = false;
+
+	// A big enough screen that Pi draws the whole update block, and a shell line
+	// quoted for whichever `script` this host has: util-linux takes `-c`, the BSD
+	// one takes the command as trailing arguments.
+	const line = `stty rows 50 cols 150; exec '${options.pi.replace(/'/g, "'\\''")}' --no-session`;
+	const args =
+		process.platform === "darwin" ? ["-q", "/dev/null", "sh", "-c", line] : ["-q", "-c", line, "/dev/null"];
+
+	const child = spawn(options.script, args, {
+		cwd: options.cwd,
+		detached: true,
+		stdio: ["ignore", "pipe", "pipe"],
+		env: {
+			...process.env,
+			PI_CODING_AGENT_DIR: options.agentDir,
+			PI_SKIP_VERSION_CHECK: "1",
+			TERM: "xterm-256color",
+		},
+	});
+	child.stderr.resume();
+
+	const stop = (): void => {
+		try {
+			process.kill(-child.pid!, "SIGKILL");
+		} catch {
+			/* already gone */
+		}
+	};
+
+	await new Promise<void>((resolve) => {
+		const deadline = Date.now() + timeoutMs;
+		const timer = setInterval(async () => {
+			try {
+				if (await options.done(output)) seen = true;
+			} catch {
+				/* the file is not there yet */
+			}
+			if (!seen && Date.now() < deadline) return;
+			clearInterval(timer);
+			stop();
+			resolve();
+		}, 200);
+		child.on("close", () => {
+			clearInterval(timer);
+			resolve();
+		});
+		child.stdout.on("data", (chunk: Buffer) => {
+			output += chunk.toString("utf8");
+		});
+	});
+
+	return { output: plainText(output), seen };
+}
+
+/** The gallery card: the manifest gate, the preview URL, and the asset behind it. */
+async function checkGallery(): Promise<void> {
+	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
+		keywords?: string[];
+		pi?: { image?: string };
+	};
+	const keywords = manifest.keywords ?? [];
+	check('the manifest carries the "pi-package" keyword', keywords.includes("pi-package"), keywords.join(", ") || "none");
+
+	const image = manifest.pi?.image ?? "";
+	const raw = /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/main\/(.+\.(?:png|jpe?g|gif|webp))$/.exec(image);
+	check("pi.image is a raw GitHub URL on main", raw !== null, image || "unset");
+	if (!raw) return;
+
+	const rel = raw[1];
+	const bytes = await fs.readFile(path.join(PKG_ROOT, rel)).catch(() => undefined);
+	check(`the asset behind pi.image ships in the repo (${rel})`, bytes !== undefined, rel);
+	if (!bytes) return;
+
+	const isPng = bytes[0] === 0x89 && bytes.subarray(1, 4).toString("latin1") === "PNG";
+	check("the preview asset is a PNG", isPng, `${bytes.length} bytes`);
+	if (!isPng) return;
+	const width = bytes.readUInt32BE(16);
+	const height = bytes.readUInt32BE(20);
+	check("the preview is card-sized (at least 1200x675)", width >= 1200 && height >= 675, `${width}x${height}`);
+}
+
+/**
+ * The update path a v1.0 install takes: Pi records the package's changelog
+ * version on the first launch, shows the newer entries after a version bump,
+ * and never rewrites the settings the user edited.
+ */
+async function checkUpdatePath(pi: string, root: string): Promise<void> {
+	let script: string;
+	try {
+		script = resolveOnPath("script");
+	} catch {
+		check("the update path can be exercised (script(1) available)", false, "no script(1) on PATH");
+		return;
+	}
+
+	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
+		name?: string;
+		version?: string;
+	};
+	const version = manifest.version ?? "";
+	const name = manifest.name ?? "pibbi";
+	const changelog = await fs.readFile(path.join(PKG_ROOT, "CHANGELOG.md"), "utf8");
+	const headings = [...changelog.matchAll(/^##\s+\[(\d+\.\d+\.\d+)\]/gm)].map((match) => match[1]);
+	const previous = headings[1] ?? "0.0.0";
+	check("the changelog's newest entry is the manifest version", headings[0] === version, `${headings[0] ?? "none"} vs ${version}`);
+	check("the changelog carries the release before it, for comparison", headings.length >= 2, headings.slice(0, 3).join(" > "));
+
+	const agentDir = path.join(root, "agent-update");
+	const cwd = path.join(root, "cwd-update");
+	await fs.mkdir(agentDir, { recursive: true });
+	await fs.mkdir(cwd, { recursive: true });
+	const settingsPath = path.join(agentDir, "settings.json");
+	// An existing install carries edits: a role and a disabled rule section.
+	const userSettings = { packages: [PKG_ROOT], pibbi: { role: "designer", coreRules: { disabled: ["output-style"] } } };
+	await fs.writeFile(settingsPath, JSON.stringify(userSettings, null, 2));
+
+	const readSettings = async (): Promise<Record<string, unknown>> =>
+		JSON.parse(await fs.readFile(settingsPath, "utf8")) as Record<string, unknown>;
+	const recordedFor = (settings: Record<string, unknown>): [string, string] | undefined => {
+		const versions = (settings.extensionChangelogVersions ?? {}) as Record<string, string>;
+		const key = Object.keys(versions).find((candidate) => candidate.includes(PKG_ROOT));
+		return key === undefined ? undefined : [key, versions[key]];
+	};
+
+	// Launch one: a fresh install records the version without showing anything.
+	const first = await runInteractive({
+		pi,
+		script,
+		agentDir,
+		cwd,
+		done: async () => recordedFor(await readSettings()) !== undefined,
+	});
+	const afterFirst = await readSettings();
+	const recorded = recordedFor(afterFirst);
+	check(
+		"a fresh launch records the package's changelog version",
+		recorded?.[1] === version,
+		recorded ? recorded[1] : "nothing recorded",
+	);
+	check(
+		"the first launch keeps the user's Pibbi settings",
+		stableJson(afterFirst.pibbi) === stableJson(userSettings.pibbi),
+		stableJson(afterFirst.pibbi),
+	);
+	if (!recorded || !first.seen) {
+		check("the update path can be exercised (interactive launch ran)", false, first.output.slice(-300) || "no output");
+		return;
+	}
+
+	// An existing install on the previous release: rewind what Pi last saw.
+	const [key] = recorded;
+	await fs.writeFile(
+		settingsPath,
+		JSON.stringify(
+			{
+				...afterFirst,
+				extensionChangelogVersions: { ...(afterFirst.extensionChangelogVersions as object), [key]: previous },
+			},
+			null,
+			2,
+		),
+	);
+
+	// Launch two: the update. Pi must draw the new entry and record the version.
+	const second = await runInteractive({
+		pi,
+		script,
+		agentDir,
+		cwd,
+		done: (output) => output.includes("Extension Updates"),
+	});
+	check('the next launch shows the "Extension Updates" block', second.seen, second.output.slice(-400) || "no output");
+	check(
+		`the update block carries the v${version} entry`,
+		second.output.includes(`${name} [${version}]`),
+		second.output.includes(`[${version}]`) ? "entry rendered" : second.output.slice(-400),
+	);
+
+	const afterSecond = await readSettings();
+	check(
+		"the update keeps the user's Pibbi settings",
+		stableJson(afterSecond.pibbi) === stableJson(userSettings.pibbi),
+		stableJson(afterSecond.pibbi),
+	);
+	check("the update records the new version", recordedFor(afterSecond)?.[1] === version, recordedFor(afterSecond)?.[1] ?? "nothing recorded");
+	check(
+		"the update keeps the user's package declaration untouched",
+		stableJson(afterSecond.packages) === stableJson(userSettings.packages),
+		stableJson(afterSecond.packages),
+	);
 }
 
 async function runSmoke(): Promise<void> {
-	const agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-smoke-agent-"));
+	const pi = resolvePi();
+	const stub = await startStubProvider();
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-smoke-"));
+	const defaultAgentDir = path.join(root, "agent-default");
+	const toggledAgentDir = path.join(root, "agent-toggled");
+	const userAgentDir = path.join(root, "agent-user");
+	const plainCwd = path.join(root, "cwd-plain");
+	const userCwd = path.join(root, "cwd-user");
+	const degradedAgentDir = path.join(root, "agent-degraded");
+	const degradedCwd = path.join(root, "cwd-degraded");
+	const designerAgentDir = path.join(root, "agent-designer");
+	const reviewerAgentDir = path.join(root, "agent-reviewer");
+	const switchedAgentDir = path.join(root, "agent-switched");
+	const profileAgentDir = path.join(root, "agent-profile");
+	// A PATH for the doctor probe: two deps on it, the rest deliberately absent.
+	const doctorPath = path.join(root, "doctor-path");
+	// A PATH with node (so pi itself starts) and nothing else: no language
+	// server or debug adapter is findable.
+	const minimalPath = path.join(root, "minimal-path");
+
 	try {
-		await runChecks(agentDir);
+		for (const dir of [defaultAgentDir, toggledAgentDir, userAgentDir, plainCwd, userCwd, degradedAgentDir, degradedCwd, minimalPath, doctorPath, designerAgentDir, reviewerAgentDir, switchedAgentDir, profileAgentDir]) {
+			await fs.mkdir(dir, { recursive: true });
+		}
+		await fs.writeFile(path.join(degradedCwd, "main.go"), "package main\n\nfunc main() {}\n");
+		await fs.writeFile(path.join(degradedCwd, "main.c"), "int main(void) { return 0; }\n");
+		await fs.symlink(process.execPath, path.join(minimalPath, "node"));
+		// Pi runs `env bash` at startup, so the shell stays reachable on this
+		// PATH: only language servers and debug adapters are meant to be missing.
+		const bash = resolveOnPath("bash");
+		try {
+			accessSync(bash, constants.X_OK);
+			await fs.symlink(bash, path.join(minimalPath, "bash"));
+		} catch {
+			/* no bash here — the degraded run reports it */
+		}
+		for (const program of ["dlv", "gopls"]) {
+			const file = path.join(doctorPath, program);
+			await fs.writeFile(file, "#!/bin/sh\nexit 0\n");
+			await fs.chmod(file, 0o755);
+		}
+
+		await runStartupCheck(pi, defaultAgentDir, plainCwd);
+		await checkSkills(defaultAgentDir, plainCwd);
+		await checkPublished();
+		await checkGallery();
+
+		// A run under user settings: two sections disabled, one by tag and one by id.
+		await fs.writeFile(
+			path.join(toggledAgentDir, "settings.json"),
+			JSON.stringify({ pibbi: { coreRules: { disabled: ["pibbi_output_style", "subagent-dispatch"] } } }, null, 2),
+		);
+
+		// The shipped designer preset: icons and light skills, engineering chain off.
+		await fs.writeFile(
+			path.join(designerAgentDir, "settings.json"),
+			JSON.stringify({ pibbi: { role: "designer" } }, null, 2),
+		);
+
+		// A role the user defines: one suite, one rule section, no bundled tools.
+		await fs.writeFile(
+			path.join(reviewerAgentDir, "settings.json"),
+			JSON.stringify(
+				{
+					pibbi: {
+						role: "reviewer",
+						roles: { reviewer: { skills: ["engineering"], rules: ["output-style"], extensions: ["icons"] } },
+					},
+				},
+				null,
+				2,
+			),
+		);
+
+		// A designer preset the user edited, for the switch run below.
+		await fs.writeFile(
+			path.join(switchedAgentDir, "settings.json"),
+			JSON.stringify(
+				{
+					pibbi: {
+						role: "developer",
+						roles: { designer: { skills: ["engineering", "productivity", "misc", "in-progress"] } },
+					},
+				},
+				null,
+				2,
+			),
+		);
+
+		// A run under a user AGENTS.md that already carries one shipped rule.
+		const userRule = "## Processes\n\nWait only on processes you started: track the PID, never pgrep -f a pattern.\n";
+		await fs.writeFile(path.join(userCwd, "AGENTS.md"), `# My rules\n\n${userRule}`);
+
+		const [plain, toggled, deduped, designer, reviewer] = await Promise.all([
+			captureSystemPrompt({ agentDir: defaultAgentDir, cwd: plainCwd, stubPort: stub.port }),
+			captureSystemPrompt({ agentDir: toggledAgentDir, cwd: plainCwd, stubPort: stub.port }),
+			captureSystemPrompt({ agentDir: userAgentDir, cwd: userCwd, stubPort: stub.port }),
+			captureSystemPrompt({ agentDir: designerAgentDir, cwd: plainCwd, stubPort: stub.port }),
+			captureSystemPrompt({ agentDir: reviewerAgentDir, cwd: plainCwd, stubPort: stub.port }),
+		]);
+
+		await checkSections(plain);
+		await checkSectionToggle(toggled);
+		await checkUserOverlap(deduped, userRule);
+		await checkDegradedTools(degradedAgentDir, degradedCwd, minimalPath);
+		await checkBundled(defaultAgentDir, plainCwd);
+		await checkStatusIcons(defaultAgentDir, plainCwd);
+		await checkRolePresets(designer, reviewer, designerAgentDir, reviewerAgentDir, plainCwd);
+		await checkRoleSwitch(switchedAgentDir, plainCwd, stub.port);
+		await checkProfile(profileAgentDir, plainCwd, stub.port);
+		await checkDoctor(defaultAgentDir, plainCwd, doctorPath);
+		await checkUpdatePath(pi, root);
 	} finally {
-		await fs.rm(agentDir, { recursive: true, force: true });
+		await stub.close();
+		await fs.rm(root, { recursive: true, force: true });
 	}
 
 	console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
@@ -43,12 +1007,19 @@ async function runSmoke(): Promise<void> {
 	process.exitCode = failures === 0 ? 0 : 1;
 }
 
-async function runChecks(agentDir: string): Promise<void> {
-	const pi = resolvePi();
+/** pi starts, loads the package (or a single extension file) and exits cleanly — no model, no prompt. */
+async function runStartupCheck(
+	pi: string,
+	agentDir: string,
+	cwd: string,
+	options: { entry?: string; label?: string } = {},
+): Promise<void> {
+	const entry = options.entry ?? PKG_ROOT;
+	const label = options.label ?? "the package";
 	let stderr = "";
 	const result = await new Promise<{ code: number; stderr: string }>((resolve, reject) => {
-		const child = spawn(pi, ["-e", PKG_ROOT, "--mode", "rpc"], {
-			cwd: os.tmpdir(),
+		const child = spawn(pi, ["-e", entry, "--mode", "rpc", "--no-session"], {
+			cwd,
 			stdio: ["ignore", "pipe", "pipe"],
 			env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1" },
 		});
@@ -72,9 +1043,554 @@ async function runChecks(agentDir: string): Promise<void> {
 		});
 	});
 
-	check(`pi loads the package (${pi} -e, rpc mode)`, result.code === 0, result.stderr.trim());
-	check("no extension load errors", !/failed to load extension/i.test(result.stderr));
-	check("no extension warnings", !/extension warning/i.test(result.stderr));
+	check(`pi loads ${label} (${pi} -e, rpc mode)`, result.code === 0, result.stderr.trim());
+	check(`no extension load errors from ${label}`, !/failed to load extension/i.test(result.stderr));
+	check(`no extension warnings from ${label}`, !/extension warning/i.test(result.stderr));
+}
+
+/** Default run: the extension registers and every shipped rule reaches the prompt. */
+async function checkSections(capture: PromptCapture): Promise<void> {
+	check("no extension load errors on a full run", !/failed to load extension/i.test(capture.stderr));
+	check("no extension warnings on a full run", !/extension warning/i.test(capture.stderr));
+
+	for (const [tag, text] of Object.entries(EXPECTED_SECTIONS)) {
+		check(`core rule section "${tag}" is in the system prompt`, tag in capture.sections);
+		check(`"${tag}" carries its rule text`, capture.sections[tag]?.includes(text) === true);
+	}
+
+	// Model-invocable skills (the ones without disable-model-invocation) are
+	// advertised to the model in the prompt's skills section.
+	const advertised = ["code-review", "grilling", "tdd"];
+	const absent = advertised.filter((name) => !capture.prompt.includes(`<name>${name}</name>`));
+	check(
+		"model-invocable vendored skills are advertised in the system prompt",
+		absent.length === 0,
+		absent.length === 0 ? advertised.join(", ") : `absent: ${absent.join(", ")}`,
+	);
+}
+
+/**
+ * The status-icons extension ships in the package's extension list, Pi loads
+ * that file on its own without complaint, and the registered transformer turns
+ * each status mark into its colored Nerd Font icon and one plain space — no
+ * terminal-specific configuration.
+ */
+async function checkStatusIcons(agentDir: string, cwd: string): Promise<void> {
+	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
+		pi?: { extensions?: string[] };
+	};
+	const entry = "./extensions/status-icons.ts";
+	check(
+		`the manifest loads ${entry}`,
+		(manifest.pi?.extensions ?? []).includes(entry),
+		(manifest.pi?.extensions ?? []).join(", "),
+	);
+
+	// The host loader's verdict on the very file the manifest names: a syntax
+	// error, a missing export or a bad registration would surface here.
+	await runStartupCheck(resolvePi(), agentDir, cwd, {
+		entry: path.join(PKG_ROOT, entry),
+		label: "extensions/status-icons.ts",
+	});
+
+	const module_ = (await import(pathToFileURL(path.join(PKG_ROOT, entry)).href)) as {
+		default?: (pi: unknown) => void;
+	};
+	let transform: ((markdown: string) => string) | undefined;
+	let messageTypes: string[] | undefined;
+	if (typeof module_.default === "function") {
+		module_.default({
+			registerMarkdownTransformer: (transformer: (markdown: string) => string, options?: { messageTypes?: string[] }) => {
+				transform = transformer;
+				messageTypes = options?.messageTypes;
+			},
+		});
+	}
+	const render = transform ?? ((markdown: string) => markdown);
+	check("the status-icons extension registers a markdown transformer", transform !== undefined);
+	check(
+		"the transformer runs on assistant replies only",
+		JSON.stringify(messageTypes) === '["assistant"]',
+		JSON.stringify(messageTypes),
+	);
+
+	// One line per status mark: green check, yellow info, red cross, blue arrow —
+	// each the outlined-circle Nerd Font icon in a single cell plus one space.
+	const EXPECTED_ICONS: Array<[string, string]> = [
+		["\u2714", "\x1b[32m\u{f05e1}\x1b[39m"],
+		["\u2139", "\x1b[33m\u{f02fd}\x1b[39m"],
+		["\u2718", "\x1b[31m\u{f015a}\x1b[39m"],
+		["\u279c", "\x1b[34m\u{f0057}\x1b[39m"],
+	];
+	for (const [mark, icon] of EXPECTED_ICONS) {
+		const rendered = render(`${mark} status line\n`);
+		check(`"${mark}" renders its Nerd Font icon`, rendered === `${icon} status line\n`, JSON.stringify(rendered));
+		check(`"${mark}" is replaced, not kept`, !rendered.includes(mark), JSON.stringify(rendered));
+	}
+
+	const allMarks = EXPECTED_ICONS.map(([mark, icon]) => `${mark} ${icon}`).join(" | ");
+	const block = render(EXPECTED_ICONS.map(([mark]) => `${mark} one`).join("\n"));
+	check(
+		"four consecutive status lines all render",
+		EXPECTED_ICONS.every(([, icon]) => block.includes(icon)),
+		allMarks,
+	);
+	check(
+		"a mark opens a bulleted line and the icon takes the mark's cell",
+		render("- \u279c next\n") === "- \x1b[34m\u{f0057}\x1b[39m next\n",
+		JSON.stringify(render("- \u279c next\n")),
+	);
+	check("a mark inside a sentence is left alone", render("Use \u2714 freely.\n") === "Use \u2714 freely.\n");
+	check("markdown without status marks is unchanged", render("# Title\n\nplain text\n") === "# Title\n\nplain text\n");
+}
+
+/** Whether the built prompt's skills section offers a model-invocable skill. */
+function advertises(capture: PromptCapture, name: string): boolean {
+	return capture.prompt.includes(`<name>${name}</name>`);
+}
+
+/** The bundled tool names the model was offered on a run. */
+function bundledTools(tools: string[]): string[] {
+	return tools.filter((name) => BUNDLED_TOOLS["pi-lsp"].includes(name) || BUNDLED_TOOLS["pi-dap"].includes(name));
+}
+
+/**
+ * A role narrows what Pi already loaded: `designer` keeps the light skills and
+ * the two light rule sections and offers no LSP/DAP tools, and a role defined
+ * in settings selects exactly the suite, rule section and extensions it
+ * declares. User skills are never filtered — only the package's own.
+ */
+async function checkRolePresets(
+	designer: PromptCapture,
+	reviewer: PromptCapture,
+	designerAgentDir: string,
+	reviewerAgentDir: string,
+	cwd: string,
+): Promise<void> {
+	const [designerRun, reviewerRun] = await Promise.all([
+		probeRun({ agentDir: designerAgentDir, cwd, steps: [] }),
+		probeRun({ agentDir: reviewerAgentDir, cwd, steps: [] }),
+	]);
+
+	check(
+		"the designer role keeps the light skills",
+		advertises(designer, "grilling"),
+		advertises(designer, "grilling") ? "grilling" : "grilling absent",
+	);
+	check(
+		"the designer role drops the engineering chain",
+		!advertises(designer, "code-review") && !advertises(designer, "tdd"),
+		["code-review", "tdd"].filter((name) => advertises(designer, name)).join(", ") || "both gone",
+	);
+	const engineeringRules = ["pibbi_worktree_changes", "pibbi_process_waits", "pibbi_subagent_dispatch"];
+	check(
+		"the designer role drops the engineering rule sections",
+		engineeringRules.every((tag) => !(tag in designer.sections)),
+		engineeringRules.filter((tag) => tag in designer.sections).join(", ") || "all dropped",
+	);
+	const lightRules = ["pibbi_user_input", "pibbi_output_style"];
+	check(
+		"the designer role keeps the light rule sections",
+		lightRules.every((tag) => tag in designer.sections),
+		lightRules.filter((tag) => !(tag in designer.sections)).join(", ") || "both present",
+	);
+	check(
+		"the designer role offers no bundled LSP/DAP tools",
+		bundledTools(designerRun.tools).length === 0,
+		bundledTools(designerRun.tools).join(", ") || "none offered",
+	);
+
+	check(
+		"a settings-defined role selects the suite it declares",
+		advertises(reviewer, "code-review"),
+		advertises(reviewer, "code-review") ? "code-review" : "code-review absent",
+	);
+	check(
+		"a settings-defined role excludes the suites it does not declare",
+		!advertises(reviewer, "grilling"),
+		advertises(reviewer, "grilling") ? "grilling still offered" : "grilling gone",
+	);
+	check(
+		"a settings-defined role injects only its rule section",
+		"pibbi_output_style" in reviewer.sections &&
+			!Object.keys(EXPECTED_SECTIONS)
+				.filter((tag) => tag !== "pibbi_output_style")
+				.some((tag) => tag in reviewer.sections),
+		Object.keys(reviewer.sections).filter((tag) => tag.startsWith("pibbi_")).join(", "),
+	);
+	check(
+		"a settings-defined role offers no bundled LSP/DAP tools",
+		bundledTools(reviewerRun.tools).length === 0,
+		bundledTools(reviewerRun.tools).join(", ") || "none offered",
+	);
+}
+
+/** `/pibbi role designer` persists `pibbi.role`, keeps the user's edited preset, and applies at once. */
+async function checkRoleSwitch(agentDir: string, cwd: string, stubPort: number): Promise<void> {
+	const before = JSON.parse(await fs.readFile(path.join(agentDir, "settings.json"), "utf8"));
+	const run = await switchRole(agentDir, cwd, stubPort);
+	check("`/pibbi role designer` is handled without a model run", run.disposition === "handled", run.disposition);
+
+	let written: { pibbi?: { role?: string; roles?: unknown } } | undefined;
+	for (let attempt = 0; attempt < 20 && written === undefined; attempt++) {
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		written = JSON.parse(await fs.readFile(path.join(agentDir, "settings.json"), "utf8"));
+	}
+	check("the switch persists pibbi.role", written?.pibbi?.role === "designer", written?.pibbi?.role ?? "missing");
+	check(
+		"the switch keeps the user's edited preset",
+		JSON.stringify(written?.pibbi?.roles) === JSON.stringify(before.pibbi?.roles),
+		JSON.stringify(written?.pibbi?.roles),
+	);
+
+	// The edited preset must survive the switch: designer now ships engineering
+	// too, while its shipped rule subset still applies.
+	const after = await captureSystemPrompt({ agentDir, cwd, stubPort });
+	check(
+		"the edited preset survives a role switch",
+		advertises(after, "code-review") && advertises(after, "grilling"),
+		["code-review", "grilling"].filter((name) => advertises(after, name)).join(", ") || "neither offered",
+	);
+	check(
+		"a switched role applies its rule subset",
+		"pibbi_user_input" in after.sections && !("pibbi_worktree_changes" in after.sections),
+		Object.keys(after.sections).filter((tag) => tag.startsWith("pibbi_")).join(", "),
+	);
+}
+
+/**
+ * Drive `/pibbi role designer` through the RPC command path: the stub model is
+ * selected only so Pi starts, and the command is answered by the extension
+ * before any provider request.
+ */
+async function switchRole(agentDir: string, cwd: string, stubPort: number): Promise<{ disposition: string; stderr: string }> {
+	const pi = resolvePi();
+	let stderr = "";
+	const child = spawn(
+		pi,
+		["-e", PKG_ROOT, "-e", STUB_EXTENSION, "--mode", "rpc", "--no-session", "--no-extensions", "--approve"],
+		{
+			cwd,
+			stdio: ["pipe", "pipe", "pipe"],
+			env: {
+				...process.env,
+				PI_CODING_AGENT_DIR: agentDir,
+				PI_SKIP_VERSION_CHECK: "1",
+				PIBBI_SMOKE_PORT: String(stubPort),
+			},
+		},
+	);
+
+	return await new Promise((resolve, reject) => {
+		let buffer = "";
+		let settled = false;
+		const finish = (result?: { disposition: string; stderr: string }, error?: Error): void => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			child.kill("SIGKILL");
+			if (error) reject(error);
+			else if (result) resolve(result);
+		};
+		const timer = setTimeout(
+			() => finish(undefined, new Error(`/pibbi role did not answer within ${TIMEOUT_MS / 1000}s. stderr:\n${stderr}`)),
+			TIMEOUT_MS,
+		);
+		child.stderr.on("data", (data: Buffer) => {
+			stderr += data.toString();
+		});
+		child.on("error", (error) => finish(undefined, error));
+		child.stdout.on("data", (data: Buffer) => {
+			buffer += data.toString();
+			const lines = buffer.split("\n");
+			buffer = lines.pop() ?? "";
+			for (const line of lines) {
+				if (line.trim() === "") continue;
+				let record: Record<string, unknown>;
+				try {
+					record = JSON.parse(line) as Record<string, unknown>;
+				} catch {
+					continue;
+				}
+				if (record.type === "response" && record.command === "set_model") {
+					if (record.success === true) {
+						child.stdin.write(`${JSON.stringify({ type: "prompt", message: "/pibbi role designer" })}\n`);
+					} else {
+						finish(undefined, new Error(`set_model failed: ${JSON.stringify(record.error ?? record)}`));
+					}
+				}
+				if (record.type === "response" && record.command === "prompt") {
+					const data = record.data as { disposition?: string } | undefined;
+					finish({ disposition: data?.disposition ?? "", stderr });
+				}
+			}
+		});
+		child.on("close", (code) => finish(undefined, new Error(`pi exited (code ${code}) before answering. stderr:\n${stderr}`)));
+		child.stdin.write(`${JSON.stringify({ type: "set_model", provider: "pibbi-smoke", modelId: "stub" })}\n`);
+	});
+}
+
+/**
+ * One RPC process driven request by request: write a command, await the
+ * `response` record that carries its name. Used for the profile checks, which
+ * need several round trips through the same session.
+ */
+async function openRpc(
+	agentDir: string,
+	cwd: string,
+	stubPort: number,
+): Promise<{ request: (command: Record<string, unknown>) => Promise<Record<string, unknown>>; close: () => void }> {
+	const child = spawn(
+		resolvePi(),
+		["-e", PKG_ROOT, "-e", STUB_EXTENSION, "--mode", "rpc", "--no-session", "--no-extensions", "--approve"],
+		{
+			cwd,
+			stdio: ["pipe", "pipe", "pipe"],
+			env: {
+				...process.env,
+				PI_CODING_AGENT_DIR: agentDir,
+				PI_SKIP_VERSION_CHECK: "1",
+				PIBBI_SMOKE_PORT: String(stubPort),
+			},
+		},
+	);
+
+	interface Waiter {
+		resolve(record: Record<string, unknown>): void;
+		reject(error: Error): void;
+	}
+	const waiters = new Map<string, Waiter[]>();
+	let buffer = "";
+	let stderr = "";
+
+	const failAll = (message: string): void => {
+		for (const queue of waiters.values()) for (const waiter of queue) waiter.reject(new Error(message));
+		waiters.clear();
+	};
+
+	child.stderr.on("data", (data: Buffer) => {
+		stderr += data.toString();
+	});
+	child.on("error", (error) => failAll(`${error.message}\n${stderr}`));
+	child.on("close", (code) => failAll(`pi exited (code ${code}) before answering. stderr:\n${stderr}`));
+	child.stdout.on("data", (data: Buffer) => {
+		buffer += data.toString();
+		const lines = buffer.split("\n");
+		buffer = lines.pop() ?? "";
+		for (const line of lines) {
+			if (line.trim() === "") continue;
+			let record: Record<string, unknown>;
+			try {
+				record = JSON.parse(line) as Record<string, unknown>;
+			} catch {
+				continue;
+			}
+			if (record.type !== "response" || typeof record.command !== "string") continue;
+			waiters.get(record.command)?.shift()?.resolve(record);
+		}
+	});
+
+	const request = (command: Record<string, unknown>): Promise<Record<string, unknown>> => {
+		const name = String(command.type);
+		return new Promise((resolve, reject) => {
+			const timer = setTimeout(() => {
+				reject(new Error(`${name} did not answer within ${TIMEOUT_MS / 1000}s. stderr:\n${stderr}`));
+				child.kill("SIGKILL");
+			}, TIMEOUT_MS);
+			const queue = waiters.get(name) ?? [];
+			waiters.set(name, queue);
+			queue.push({
+				resolve: (record) => {
+					clearTimeout(timer);
+					resolve(record);
+				},
+				reject: (error) => {
+					clearTimeout(timer);
+					reject(error);
+				},
+			});
+			child.stdin.write(`${JSON.stringify(command)}\n`);
+		});
+	};
+
+	return { request, close: () => child.kill("SIGKILL") };
+}
+
+/** The model layer a `get_state` response reports. */
+function stateModel(record: Record<string, unknown>): { provider?: string; id?: string; thinkingLevel?: string } {
+	const data = record.data as { model?: { provider?: string; id?: string }; thinkingLevel?: string } | undefined;
+	return { provider: data?.model?.provider, id: data?.model?.id, thinkingLevel: data?.thinkingLevel };
+}
+
+/**
+ * A profile applies at startup, `/pibbi profile` shows it without a model run,
+ * `/pibbi profile <name>` switches the running session and persists the choice.
+ * Both profiles point at the stub provider, so no real model is called.
+ */
+async function checkProfile(agentDir: string, cwd: string, stubPort: number): Promise<void> {
+	const settingsFile = path.join(agentDir, "settings.json");
+	const profiles = {
+		"stub-a": {
+			provider: "pibbi-smoke",
+			model: "stub-2",
+			thinkingLevel: "low",
+			tiers: { cheap: { thinkingLevel: "off" } },
+		},
+		"stub-b": { provider: "pibbi-smoke", model: "stub", thinkingLevel: "high" },
+	};
+	await fs.writeFile(settingsFile, JSON.stringify({ pibbi: { profile: "stub-a", profiles } }, null, 2));
+
+	const rpc = await openRpc(agentDir, cwd, stubPort);
+	try {
+		const startup = stateModel(await rpc.request({ type: "get_state" }));
+		check(
+			"the profile active at startup supplies the session's model",
+			startup.provider === "pibbi-smoke" && startup.id === "stub-2",
+			`${startup.provider}/${startup.id}`,
+		);
+		check(
+			"the profile active at startup supplies the thinking level",
+			startup.thinkingLevel === "low",
+			startup.thinkingLevel ?? "none reported",
+		);
+
+		const view = await rpc.request({ type: "prompt", message: "/pibbi profile" });
+		const viewData = view.data as { disposition?: string } | undefined;
+		check("/pibbi profile is handled without a model run", viewData?.disposition === "handled", viewData?.disposition ?? "");
+
+		const switched = await rpc.request({ type: "prompt", message: "/pibbi profile stub-b" });
+		const switchData = switched.data as { disposition?: string } | undefined;
+		check(
+			"/pibbi profile <name> is handled without a model run",
+			switchData?.disposition === "handled",
+			switchData?.disposition ?? "",
+		);
+
+		const after = stateModel(await rpc.request({ type: "get_state" }));
+		check(
+			"a profile switch applies to the running session",
+			after.provider === "pibbi-smoke" && after.id === "stub",
+			`${after.provider}/${after.id}`,
+		);
+
+		const written = JSON.parse(await fs.readFile(settingsFile, "utf8")) as {
+			pibbi?: { profile?: string; profiles?: unknown };
+		};
+		check("the switch persists pibbi.profile", written.pibbi?.profile === "stub-b", written.pibbi?.profile ?? "missing");
+		check(
+			"the switch keeps the profile definitions and their tiers",
+			JSON.stringify(written.pibbi?.profiles) === JSON.stringify(profiles),
+			JSON.stringify(written.pibbi?.profiles),
+		);
+	} finally {
+		rpc.close();
+	}
+}
+
+/**
+ * The `/pibbi` command ships in the package's extension list, Pi loads that file
+ * on its own without complaint, the command offers both subcommands, and the
+ * doctor resolves deps against a PATH: two on the stub, three off it, nothing
+ * installed.
+ */
+async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Promise<void> {
+	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
+		pi?: { extensions?: string[] };
+	};
+	const entry = "./extensions/pibbi.ts";
+	check(
+		`the manifest loads ${entry}`,
+		(manifest.pi?.extensions ?? []).includes(entry),
+		(manifest.pi?.extensions ?? []).join(", "),
+	);
+
+	// The host loader's verdict on the very file the manifest names.
+	await runStartupCheck(resolvePi(), agentDir, cwd, {
+		entry: path.join(PKG_ROOT, entry),
+		label: "extensions/pibbi.ts",
+	});
+
+	interface CommandOptions {
+		description?: string;
+		getArgumentCompletions?: (prefix: string) => Array<{ value: string }> | null;
+	}
+	interface Status {
+		id: string;
+		found: boolean;
+		path: string | null;
+	}
+	const module_ = (await import(pathToFileURL(path.join(PKG_ROOT, entry)).href)) as {
+		default?: (pi: unknown) => void;
+	};
+	// The probe itself stays in doctor.ts; the command surface just dispatches to it.
+	const doctor = (await import(pathToFileURL(path.join(PKG_ROOT, "./extensions/doctor.ts")).href)) as {
+		probeDependencies?: (env: { PATH?: string }, options?: { hasModule?: () => boolean }) => Status[];
+	};
+	let registered: { name: string; options: CommandOptions } | undefined;
+	let executions = 0;
+	module_.default?.({
+		registerCommand: (name: string, options: CommandOptions) => {
+			registered = { name, options };
+		},
+		exec: async () => {
+			executions += 1;
+			return { code: 0 };
+		},
+		sendMessage: () => undefined,
+	});
+	check("the command extension registers /pibbi", registered?.name === "pibbi", registered?.name ?? "not registered");
+	const subcommands = registered?.options.getArgumentCompletions?.("")?.map((item) => item.value) ?? [];
+	check(
+		"/pibbi offers the doctor, role and profile subcommands",
+		["doctor", "role", "profile"].every((value) => subcommands.includes(value)),
+		subcommands.join(", ") || "none",
+	);
+
+	const statuses = doctor.probeDependencies?.({ PATH: stubBin }, { hasModule: () => true }) ?? [];
+	check("the probe reports all five deps", statuses.length === 5, `${statuses.length} reported`);
+	const dlv = statuses.find((status) => status.id === "dlv");
+	check(
+		"a dep on the stubbed PATH is found with its path",
+		dlv?.found === true && dlv.path === path.join(stubBin, "dlv"),
+		dlv?.path ?? "not found",
+	);
+	const lldb = statuses.find((status) => status.id === "lldb-dap");
+	check("a dep absent from the stubbed PATH is missing", lldb?.found === false && lldb.path === null, lldb?.path ?? "");
+	check("probing runs no installer", executions === 0, `${executions} install(s)`);
+}
+
+/** `pibbi.coreRules.disabled` drops the named sections (by tag or id) and leaves the rest intact. */
+async function checkSectionToggle(capture: PromptCapture): Promise<void> {
+	const dropped = ["pibbi_output_style", "pibbi_subagent_dispatch"];
+	check(
+		"disabled sections are absent",
+		dropped.every((tag) => !(tag in capture.sections)),
+		dropped.filter((tag) => tag in capture.sections).join(", ") || "both dropped",
+	);
+	const remaining = Object.keys(EXPECTED_SECTIONS).filter((tag) => !dropped.includes(tag));
+	check(
+		'the other rule sections survive a disabled section',
+		remaining.every((tag) => tag in capture.sections),
+		remaining.filter((tag) => !(tag in capture.sections)).join(", ") || "all present",
+	);
+}
+
+/** A user AGENTS.md that already carries a rule suppresses that shipped section. */
+async function checkUserOverlap(capture: PromptCapture, userRule: string): Promise<void> {
+	const overlaps = /wait only on processes you started/i;
+	check('overlapping rule section "pibbi_process_waits" is not injected', !("pibbi_process_waits" in capture.sections));
+	check(
+		"the user's own copy of the rule is the only occurrence",
+		capture.prompt.match(overlaps)?.length === 1,
+		`${capture.prompt.match(overlaps)?.length ?? 0} occurrence(s)`,
+	);
+	check("the user's AGENTS.md text is still in the prompt", capture.prompt.includes(userRule.trim().split("\n")[0]));
+	const unaffected = Object.keys(EXPECTED_SECTIONS).filter((tag) => tag !== "pibbi_process_waits");
+	check(
+		"unrelated rule sections still ship",
+		unaffected.every((tag) => tag in capture.sections),
+		unaffected.filter((tag) => !(tag in capture.sections)).join(", ") || "all present",
+	);
 }
 
 runSmoke().catch((e) => {

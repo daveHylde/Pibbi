@@ -1,14 +1,470 @@
 # Pibbi
 
 Opinionated distribution of the [Pi coding agent](https://pi.dev): behavioral
-rules, curated skills, LSP/DAP packages, a dependency doctor, and subagent
-model policy — shipped as one installable Pi package.
+rules, Matt Pocock's skills suite, roles that select them, switchable model
+profiles, LSP/DAP tools bundled in, a dependency doctor, and a subagent model
+policy — shipped as one installable Pi package. Stable at v1.0.0.
+
+## Install
 
 ```bash
-pi install git:github.com/daveHylde/Pibbi
+pi install git:github.com/daveHylde/Pibbi   # add it
+pi config                                  # see and toggle each piece
+pi update --extensions                      # update to the latest v1.x
+pi remove git:github.com/daveHylde/Pibbi     # take it out again
 ```
 
-Provider-agnostic: Pibbi has no opinion about which model, provider or web
-search you use, and ships no secrets.
+One command is the whole setup: no `npm install`, no config file to write, no
+key to add. The package loads its extensions, skills, prompts and themes from
+the checkout Pi manages, so `pi update --extensions` is also the update.
 
-Work in progress — see issue #1 for the spec.
+## What Pibbi is opinionated about
+
+- **Change repositories in worktrees**, on a branch, never in the primary
+  checkout — one of five shipped [core rules](#core-rules), each switchable.
+- **Matt Pocock's engineering flow**, vendored: grill → spec → tickets →
+  implement → review → retro, plus TDD, debugging and domain-modeling skills.
+- **The role decides the flow**: `developer` by default (the engineering chain,
+  all five rules, LSP/DAP), `designer` as the second preset.
+- **Subagents inherit the session**: same provider/profile, same thinking
+  level; a dispatch never pins `haiku`/`sonnet`/`opus` or a literal model.
+- **Sitrep output** with status marks rendered as Nerd Font icons.
+- **No silent machine changes**: `/pibbi doctor` probes the LSP/DAP deps and
+  installs only what you approve.
+
+## What Pibbi deliberately is not
+
+- **Not a provider or model opinion.** No keys, no default-model mandate, no
+  web-search provider. Profiles are named presets you switch, and with none set
+  Pi's own model and thinking level stand untouched.
+- **Not a personal dotfiles dump.** Repo-specific tooling, per-repo build steps
+  and dotfiles-sync stay in the author's private overlay; the package ships
+  portable rules only.
+- **Not a fork.** It tracks upstream Pi and pins no version, so it can't drift
+  from the agent it configures.
+- **Not an `AGENTS.md`.** Packages can't ship one and Pibbi never writes yours;
+  rules arrive as an extension that injects prompt sections, and a rule you
+  already wrote yourself is not injected again.
+- **Not a config clobberer.** Updates reconcile the package checkout; your
+  `settings.json`, role and profile edits are never rewritten.
+
+## Requirements
+
+- **Pi 1.7.0 or newer** — the release the package is tested against, plus
+  whatever `latest` upstream ships (the [CI smoke](#for-contributors) runs both).
+- **A Mono Nerd Font** — the only visual requirement, for the
+  [status icons](#status-icons). Without one the marks render as plain Unicode,
+  which still reads correctly.
+- **Optional, for language servers and debugging:** `gopls`, `dlv`, `debugpy`,
+  `lldb-dap`, `bash-language-server`, plus the servers Pi's bundled LSP profiles
+  name (`typescript-language-server`, `rust-analyzer`,
+  `lua-language-server`, `pyright-langserver`). `/pibbi doctor` reports which are
+  present and installs the missing ones with your consent; nothing else depends
+  on them.
+- **Node.js 22+** only to run the package's own tests and smoke from a checkout.
+
+## Turning pieces on and off
+
+Every piece is separately switchable, and no switch rewrites another:
+
+- `pi config` — enable or disable any loaded extension, skill, prompt or theme
+  (Tab switches personal/project scope).
+- Pi's `packages` filter (settings) — narrow what the package contributes, using
+  Pi's glob idiom: `["extensions/*", "!extensions/status-icons.ts", "skills"]`.
+- `/pibbi role [name]` — swap the whole selection: skills, rule sections and the
+  bundled LSP/DAP tools, per [Roles](#roles).
+- `pibbi.coreRules.disabled` — drop individual rule sections while the rest
+  keep working, per [Configuring rules](#configuring-rules).
+- `pi remove git:github.com/daveHylde/Pibbi` — all of it, gone.
+
+## Updates and the changelog
+
+After `pi update --extensions`, the next fresh launch shows Pi's "Extension
+Updates" block with the [changelog](CHANGELOG.md) entries newer than the version
+you ran before. Only the package's own files change: the update reconciles the
+checkout and leaves your settings, roles, profiles and rule toggles as they are.
+Releases bump the version and add the changelog entry in the same commit — the
+maintainer checklist is [`docs/RELEASE.md`](docs/RELEASE.md).
+
+## Core rules
+
+Pi packages cannot ship an `AGENTS.md`, so Pibbi's rules ship as an extension
+(`extensions/core-rules.ts`) that appends one system-prompt section per rule on
+every run. Sections are mutated, not the whole prompt, so Pi patches only what
+changed and the prompt cache survives — and turning one rule off costs one
+section, not all of them.
+
+Exactly these five rules ship:
+
+| Id | Section tag | Rule |
+| --- | --- | --- |
+| `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch; never edit, commit or push the primary checkout, and leave its branch and state alone. |
+| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. |
+| `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; with no user present, take the recommended option and report it. |
+| `output-style` | `pibbi_output_style` | Report in sitrep style: answer first, then telegraphic facts; at most three status-marked lines, no routine passes, file lists or recaps. |
+| `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and custom thinking level; never pin provider tiers (haiku/sonnet/opus) or literal models; pick the least capable tier that fits, resolved through the active profile, where a tier settings do not override inherits the profile's model. |
+
+### Configuring rules
+
+Each section is independent and can be disabled in Pi's settings
+(`~/.pi/agent/settings.json`, or project `.pi/settings.json`). Project settings
+override agent settings:
+
+```json
+{
+  "pibbi": {
+    "coreRules": {
+      "enabled": true,
+      "dedup": true,
+      "disabled": ["output-style", "pibbi_worktree_changes"]
+    }
+  }
+}
+```
+
+- `enabled` — `false` ships no Pibbi rules at all. Default `true`.
+- `disabled` — section ids or tags to drop. The other sections keep working.
+- `dedup` — default `true`. A section is skipped when a loaded context file
+  (`AGENTS.md`, `CLAUDE.md`, …) already carries one of its marker phrases, so
+  your own copy of a rule is not injected on top of it. Set `false` to always
+  inject Pibbi's wording.
+
+A malformed value is ignored with its default, so a bad config never breaks a
+session.
+
+Pibbi deliberately does not ship an `AGENTS.md` and never writes to yours:
+updates ship freshly through the package, your edits stay yours.
+
+## Roles
+
+A role says what a session is for: it selects which of Pibbi's own skills,
+extensions and rule sections apply. Two presets ship, and `developer` is the
+default.
+
+| Role | Skills | Rules | Extensions |
+| --- | --- | --- | --- |
+| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress` | all five | icons, LSP, DAP |
+| `designer` | `productivity`, `misc` | `user-input`, `output-style` | icons |
+
+`/pibbi role` prints the active role, its selection and every known role;
+`/pibbi role designer` switches it. The switch applies to the running session
+and persists `pibbi.role` in `~/.pi/agent/settings.json`, so the next start comes
+up in that role. A project `.pi/settings.json` that sets `pibbi.role` still wins
+inside that project — put the role there if it belongs to the repository.
+
+### Defining and editing roles
+
+Roles are settings, beside `pibbi.coreRules`:
+
+```json
+{
+  "pibbi": {
+    "role": "designer",
+    "roles": {
+      "designer": { "skills": ["engineering", "productivity", "misc", "in-progress"] },
+      "reviewer": {
+        "description": "Reviews only.",
+        "skills": ["engineering/code-review", "codebase-design"],
+        "rules": ["output-style"],
+        "extensions": ["icons"]
+      }
+    }
+  }
+}
+```
+
+- A field a preset entry omits keeps the shipped value, and a field it spells out
+  replaces that field wholesale — so the `designer` above gains the engineering
+  flow and keeps its shipped rules and extensions. A role with a new name takes
+  `all` for every field it omits.
+- `skills` match a suite (`engineering`), a skill (`code-review`) or both
+  (`engineering/*`); `rules` match a rule id or its section tag; `extensions` are
+  `icons`, `lsp`, `dap`; `prompts` match a template shipped in `prompts/` (none
+  ship yet).
+- `!pattern` excludes, an empty list selects nothing, and `*` is the wildcard.
+
+The presets are starting points, not boundaries: an edit lives in your settings,
+so it survives a switch to another role and back, and a package update never
+overwrites it.
+
+Roles layer on top of Pi's native resource filters: Pi first loads what its
+`packages`, `extensions`, `skills` and `prompts` settings allow, then the role
+narrows that set. A role can remove a resource Pi loaded, never add one Pi
+filtered out, and `/pibbi role` writes only `pibbi.role` — your filters and role
+definitions are never rewritten. Skills outside the package (your
+`~/.agents/skills/`) are never filtered, and neither are the `builtin:` Pi
+extensions.
+
+## Profiles
+
+A profile is the model layer: a named provider, model id and thinking level.
+Roles pick the flow, profiles pick the model, and the two are orthogonal — any
+role runs on any profile. `/pibbi profile` prints the active profile, its model,
+its dispatch tiers and every known profile; `/pibbi profile <name>` switches the
+running session and persists `pibbi.profile` in `~/.pi/agent/settings.json`, so
+the next start comes up on it (a project `.pi/settings.json` still wins inside
+that project). Every session start rests on the profile — a new session, a
+reload, a resume and a fork alike — while `/model` inside a session still wins
+for that session: a profile is a starting point, not a lock.
+
+Three thin relay defaults ship — a model id and a thinking level only, no keys
+and no rotation machinery:
+
+| Profile | Provider | Model | Thinking |
+| --- | --- | --- | --- |
+| `claude-bridge` | `claude-bridge` | `claude-sonnet-4-5` | `high` |
+| `opencode-go` | `opencode-go` | `glm-4.6` | `medium` |
+| `openai` | `openai` | `gpt-5.4` | `medium` |
+
+With no `pibbi.profile` set, Pibbi leaves Pi's own model and thinking level
+alone. A profile whose model is not in your catalog, or whose provider has no
+credentials, leaves the session's model alone and says which profile and model
+it could not use.
+
+Subagents follow the session, so they follow the profile with no dispatch
+change. Dispatch tiers resolve through it too: `cheap`, `standard` and `strong`
+are capability names, and a tier settings do not override inherits the profile's
+own model.
+
+### Defining and editing profiles
+
+Profiles are settings, beside `pibbi.role`:
+
+```json
+{
+  "pibbi": {
+    "profile": "opencode-go",
+    "profiles": {
+      "opencode-go": { "thinkingLevel": "high" },
+      "work": {
+        "provider": "openrouter",
+        "model": "typesafe/jev-1.13",
+        "thinkingLevel": "medium",
+        "tiers": {
+          "cheap": { "model": "typesafe/jev-1.13" },
+          "strong": { "provider": "anthropic", "model": "claude-sonnet-4-5", "thinkingLevel": "high" }
+        }
+      }
+    }
+  }
+}
+```
+
+- A new name is a new profile; `provider` and `model` are required, while
+  `thinkingLevel` may be left out to keep the level in effect.
+- An entry with a shipped profile's name edits that profile field by field: the
+  example above keeps `opencode-go`'s provider and model and raises only its
+  thinking level. Because the edit lives in your settings, it survives a switch
+  to another profile and back.
+- `tiers` declares only what diverges. `cheap` above changes the model and keeps
+  the profile's provider and thinking level; `standard` ships no override at all,
+  so it runs the profile's model.
+
+## Subagents
+
+Subagents inherit the main session: a dispatch passes no model override, so each
+runs on the session's provider/profile and its custom thinking level. An
+`opencode/GLM` session spawns GLM subagents; no unrelated provider quota is
+touched. Pi's default agent types already leave both fields at `inherit` — no
+`model:` and no `thinking:` frontmatter — and Pibbi ships the policy on top as
+the [`subagent-dispatch`](#core-rules) rule plus this guidance:
+
+- Never pin provider-tier fuzzy names (`haiku`, `sonnet`, `opus`) or a literal
+  model in a dispatch. Pick the least capable tier that fits the task — cheap,
+  standard or strong — resolved through the active profile, so capability and
+  never a provider name decides the dispatch.
+- Pin a model only when the task genuinely demands that exact model, and say
+  why. A `provider/modelId` pin resolves through any provider with a key, which
+  is how a session on one relay quietly spends another provider's quota.
+- Thinking level follows the session's custom level, not an Anthropic tier
+  mapping; nothing in the policy maps one provider's tiers onto another's.
+
+### Why this is guidance, not agent files
+
+Pi's package manifest carries four resource types — extensions, skills, prompt
+templates and themes. Agent definitions load from `.pi/agents/<name>.md`
+(project) or `~/.pi/agent/agents/<name>.md` (global) only, and there is no
+package `agents` resource, so Pibbi cannot ship default agent types or
+overrides for them. Writing those files into a user's agent directory would
+clobber local edits anyway. The policy therefore lands as the shipped rule plus
+this section, with the provider-agnostic inheritance defaults left to upstream.
+
+If you eject or copy an agent to customize it, leave `model:` and `thinking:`
+out of its frontmatter so it inherits — agent frontmatter wins over anything a
+dispatch passes. The session's model comes from the [active profile](#profiles),
+so switching profiles moves every subagent with it.
+
+## Status icons
+
+Pibbi's output-style rule has the model lead each reply line with a status
+mark. `extensions/status-icons.ts` renders those marks as outlined-circle
+Nerd Font icons, colored by status:
+
+| Mark | Icon | Color | Means |
+| --- | --- | --- | --- |
+| `✔` | `nf-md-check_circle_outline` (U+F05E1) | green | done |
+| `ℹ` | `nf-md-information_outline` (U+F02FD) | yellow | be aware |
+| `✘` | `nf-md-close_circle_outline` (U+F015A) | red | not done / error |
+| `➜` | `nf-md-arrow_right_circle_outline` (U+F0057) | blue | next action |
+
+**Requirement: a [Nerd Font](https://www.nerdfonts.com).** That is the only
+setup — no terminal configuration, no font mapping, nothing to install for
+Pibbi itself. Use a **Mono** Nerd Font: it keeps private-use glyphs one cell
+wide, which is the width Pi's renderer assumes, so wrapping and padding stay
+correct. Without a Nerd Font the marks render as boxes.
+
+The swap is display-only and covers assistant replies: the session and the
+model context keep the plain Unicode marks, so transcripts, exports and
+non-Pi clients (Claude Code has no such hook) still read normally.
+
+Terminal-specific tweaks are yours, not Pibbi's. Ghostty users who prefer the
+icons drawn two cells wide (non-Mono symbol font) add their own mapping and a
+gap follows from it, for example:
+
+```ini
+font-codepoint-map = U+F05E1,U+F02FD,U+F015A,U+F0057=Symbols Nerd Font
+```
+
+Pibbi ships no such mapping.
+
+## Ask-user cards
+
+Pibbi's `user-input` rule routes every question through the ask-user tool, but
+the card is drawn by whichever extension provides that tool — with
+`@juicesharp/rpiv-ask-user-question`, the usual choice, it is a
+`ctx.ui.custom()` dialog built from that extension's own components. Option
+numbers there stay plain `1.`/`2.` text after a pointer, not the Nerd Font
+icons of the [status column](#status-icons), and Pibbi cannot change that:
+Pi 1.7.0 gives an extension no hook into another extension's dialog.
+
+- `registerToolRenderer` chooses how tool calls and results draw in the
+transcript; it never sees a dialog mounted by `ctx.ui.custom()`.
+- `ui_prompt_start`/`ui_prompt_end` are notification-only — built for status
+integrations, not for replacing a component.
+- Themes carry colours, not glyphs, and Pi hard-codes the select row's prefix
+itself, so no theme sets the option marker.
+- A second extension registering an existing tool name does not win:
+registrations keep the first extension's tool, in load order. Overriding a
+built-in (`read`, `bash`, …) is the supported case, not overriding another
+extension.
+
+So the restyle waits on upstream. [earendil-works/pi#12778](https://github.com/earendil-works/pi/issues/12778)
+asks for the smallest hook that would land it — a dialog renderer symmetric to
+`registerToolRenderer` — with row-prefix theme tokens and a core questionnaire
+component as the alternatives. Pibbi ships no partial patch until then: owning
+the number column means owning the whole card, which is a fork of the ask-user
+extension rather than a tweak. Card interaction — navigation, notes, collapse,
+custom answers — is unchanged either way.
+
+## Skills
+
+Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
+vendored into `skills/` — 40 skills, MIT, upstream commit recorded in
+[`THIRD-PARTY.md`](THIRD-PARTY.md). Nothing is required from you: they are
+discoverable as `/skill:<name>` (and advertised to the model when the skill is
+model-invocable) as soon as the package loads.
+
+| Suite | Skills | For |
+| --- | --- | --- |
+| `engineering/` | 20 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills` |
+| `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
+| `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `git-guardrails-claude-code`, `scaffold-exercises`, `migrate-to-shoehorn` |
+| `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, `claude-handoff`, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
+
+The everyday loop, out of the box:
+
+```text
+/skill:grilling → /skill:to-spec → /skill:to-tickets → /skill:implement → /skill:code-review → /skill:retro
+```
+
+Upstream's `deprecated/` suite is excluded on purpose: dead workflows only
+mislead the model. The snapshot is verbatim, so upstream's maintenance cadence
+applies — Pibbi refreshes it on an upstream release and records the new commit
+(see [`THIRD-PARTY.md`](THIRD-PARTY.md#refreshing-the-snapshot)).
+
+Want your own skills alongside? Keep them in `~/.agents/skills/` or the
+project's `.agents/skills/`; Pibbi's vendored set never touches them. Which
+suites a session gets is the active role's call — see [Roles](#roles).
+
+## Language servers and debugging
+
+`pi-lsp` and `pi-dap` ship inside Pibbi, vendored in [`vendor/`](vendor/) and
+loaded through the root `package.json` manifest — one `pi install`, one release
+cadence, nothing else to add. Pi's host packages (`@earendil-works/pi-coding-agent`,
+`typebox`) are peers of Pibbi, not copies, so both run inside Pi's own module
+root.
+
+| Bundle | Adds |
+| --- | --- |
+| `pi-lsp` | Tools `lsp_diagnostics`, `lsp_definition`, `lsp_references`, `lsp_hover`, `lsp_symbols`, `lsp_rename`; diagnostics appended to every `edit`/`write` result (silence = clean); `/lsp` for server status. |
+| `pi-dap` | Tools `dbg_start`, `dbg_break`, `dbg_clear`, `dbg_continue`, `dbg_step`, `dbg_stack`, `dbg_vars`, `dbg_eval`, `dbg_output`, `dbg_stop`; `/dbg` for session status. |
+
+Both work on their documented defaults, no config file needed:
+
+- **LSP:** typescript (`typescript-language-server`), rust (`rust-analyzer`),
+  lua (`lua-language-server`), go (`gopls`), python (`pyright-langserver`),
+  bash (`bash-language-server`).
+- **DAP:** go (`dlv`), python (`debugpy`), c/cpp/rust (`lldb-dap`).
+
+When a machine dependency is missing, the tool answers with the profile's clear
+error naming the program it tried to run (`spawn gopls ENOENT`) — the session,
+the package load and every other tool keep working.
+
+Override or extend a bundle by writing the merge-over-defaults config the
+vendored package already reads: `~/.pi/agent/pi-lsp.json` (servers,
+`autoDiagnostics`, `maxAutoDiagnostics`) or `~/.pi/agent/pi-dap.json`
+(`adapters`). Do not install `pi-lsp`/`pi-dap` separately on the same machine:
+their tools would register twice.
+
+## Doctor
+
+`/pibbi doctor` (one of the `/pibbi` subcommands, beside
+[`/pibbi role`](#roles) and [`/pibbi profile`](#profiles)) probes the five machine
+deps the bundled LSP/DAP profiles run on and reports found/missing with the path
+of each:
+
+| Dep | Backs | Install command |
+| --- | --- | --- |
+| `dlv` | Go debugging (`pi-dap`) | `go install github.com/go-delve/delve/cmd/dlv@latest` |
+| `gopls` | Go language server (`pi-lsp`) | `go install golang.org/x/tools/gopls@latest` |
+| `debugpy` | Python debugging (`pi-dap`) | `python3 -m pip install --user debugpy` |
+| `lldb-dap` | C/C++/Rust debugging (`pi-dap`) | the system package manager (`lldb`) |
+| `bash-language-server` | Bash language server (`pi-lsp`) | `npm install -g bash-language-server` |
+
+**Nothing installs unless you say yes.** The command prints the report, names
+every command it would run, and asks once; pick no and nothing runs. Without a
+UI to ask (print or JSON mode) the commands are printed for you to run by hand.
+No silent package-manager runs, ever.
+
+Installs use the first package manager the probe finds on your PATH: `go`,
+`npm`, `python3` (`-m pip`), `brew`, `apt-get`, `dnf`, `pacman`, `zypper` or
+`apk`, and `sudo` is prepended only for a root-requiring manager when `sudo` is
+there. A dep no detected manager can install is reported as such instead of
+being guessed at. Missing deps never block the load: the DAP/LSP profile still
+answers with its clear error naming the program.
+
+Run `/pibbi doctor` again afterwards and the installed deps report found. A dep
+that landed somewhere not on PATH keeps reporting missing until Pi restarts —
+the report says so rather than claiming a success it cannot see.
+
+## For contributors
+
+Pibbi's own checks need nothing but Node 22+ and a `pi` on `PATH`:
+
+```bash
+npm test        # unit tests: doctor probe, roles, profiles (no model calls)
+npm run smoke   # package-load smoke: loads the manifest in an isolated agent
+                # dir, builds a real Pi prompt against a stub provider, and
+                # verifies the shipped rules, skills, roles, profiles, tools and
+                # the update path — no model involved
+npm run typecheck
+```
+
+The smoke is the release gate and the upstream-tracking guard: CI runs it on
+every push and once a day against both the pinned Pi release and `latest`, so an
+upstream release that breaks the manifest shows up as a red build rather than a
+broken install. It also asserts the gallery metadata and that a v1.0 checkout
+keeps the user's settings while showing the new changelog entry. `npm run smoke`
+greps its own output for `ALL PASS`.
+
+Release steps live in [`docs/RELEASE.md`](docs/RELEASE.md).

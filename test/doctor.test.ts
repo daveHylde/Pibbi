@@ -1,0 +1,346 @@
+/**
+ * Doctor probe + consent gate, driven at the seam the spec names: a stubbed
+ * PATH. Every test gives the probe its own temporary bin directory; nothing
+ * here installs a package or runs a package manager — the install path is
+ * exercised through the injected `exec`, which only touches the stub dir.
+ */
+
+import assert from "node:assert/strict";
+import { promises as fs } from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { after, test } from "node:test";
+
+import pibbiExtension from "../extensions/pibbi.ts";
+import {
+	DEPENDENCIES,
+	planInstalls,
+	probeDependencies,
+	resolveExecutable,
+	runDoctor,
+	type DepStatus,
+	type DoctorIO,
+	type InstallStep,
+} from "../extensions/doctor.ts";
+
+const stubDirs: string[] = [];
+
+/** A throwaway bin dir holding the named programs, executable unless told otherwise. */
+async function stubPath(names: string[], options: { executable?: boolean } = {}): Promise<string> {
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-doctor-"));
+	stubDirs.push(dir);
+	for (const name of names) {
+		const file = path.join(dir, name);
+		await fs.writeFile(file, "#!/bin/sh\nexit 0\n");
+		await fs.chmod(file, options.executable === false ? 0o644 : 0o755);
+	}
+	return dir;
+}
+
+after(async () => {
+	await Promise.all(stubDirs.map((dir) => fs.rm(dir, { recursive: true, force: true })));
+});
+
+function statusOf(statuses: DepStatus[], id: string): DepStatus {
+	const status = statuses.find((candidate) => candidate.id === id);
+	assert.ok(status, `no status for ${id}`);
+	return status;
+}
+
+test("the probe covers the five deps the ticket names", () => {
+	assert.deepEqual(
+		DEPENDENCIES.map((dep) => dep.id),
+		["dlv", "gopls", "debugpy", "lldb-dap", "bash-language-server"],
+	);
+});
+
+test("a stubbed PATH decides found/missing and reports each path", async () => {
+	const dir = await stubPath(["dlv", "gopls", "python3", "bash-language-server"]);
+	const statuses = probeDependencies({ PATH: dir }, { hasModule: () => true });
+
+	assert.equal(statusOf(statuses, "dlv").found, true);
+	assert.equal(statusOf(statuses, "dlv").path, path.join(dir, "dlv"));
+	assert.equal(statusOf(statuses, "gopls").found, true);
+	assert.equal(statusOf(statuses, "gopls").path, path.join(dir, "gopls"));
+	assert.equal(statusOf(statuses, "bash-language-server").found, true);
+	assert.equal(statusOf(statuses, "bash-language-server").path, path.join(dir, "bash-language-server"));
+
+	const lldb = statusOf(statuses, "lldb-dap");
+	assert.equal(lldb.found, false);
+	assert.equal(lldb.path, null);
+	assert.equal(statuses.filter((status) => !status.found).length, 1);
+});
+
+test("an empty PATH finds nothing and asks no interpreter", async () => {
+	const statuses = probeDependencies(
+		{ PATH: "" },
+		{
+			hasModule: () => {
+				throw new Error("an absent interpreter must not be asked for a module");
+			},
+		},
+	);
+	assert.equal(statuses.length, 5);
+	assert.ok(statuses.every((status) => !status.found && status.path === null));
+});
+
+test("a file on PATH without the executable bit does not count", { skip: process.platform === "win32" }, async () => {
+	const dir = await stubPath(["dlv"], { executable: false });
+	assert.equal(resolveExecutable("dlv", { PATH: dir }), null);
+	assert.equal(statusOf(probeDependencies({ PATH: dir }, { hasModule: () => true }), "dlv").found, false);
+});
+
+test("debugpy needs the interpreter and the module", async () => {
+	const dir = await stubPath(["python3"]);
+	const missing = statusOf(probeDependencies({ PATH: dir }, { hasModule: () => false }), "debugpy");
+	assert.equal(missing.found, false);
+	assert.equal(missing.moduleMissing, true);
+	assert.equal(missing.path, path.join(dir, "python3"), "the interpreter path is still reported");
+
+	const found = statusOf(probeDependencies({ PATH: dir }, { hasModule: () => true }), "debugpy");
+	assert.equal(found.found, true);
+	assert.equal(found.moduleMissing, false);
+});
+
+test("the install plan picks the package manager that is on PATH", async () => {
+	// Only the toolchains are installed, so all five deps are missing.
+	const dir = await stubPath(["python3", "go", "npm"]);
+	const statuses = probeDependencies({ PATH: dir }, { hasModule: () => false });
+	const plan = planInstalls(statuses.filter((status) => !status.found), { PATH: dir });
+
+	assert.deepEqual(
+		plan.steps.map((step) => [step.id, step.manager, step.argv]),
+		[
+			["dlv", "go", ["go", "install", "github.com/go-delve/delve/cmd/dlv@latest"]],
+			["gopls", "go", ["go", "install", "golang.org/x/tools/gopls@latest"]],
+			["debugpy", "pip", ["python3", "-m", "pip", "install", "--user", "debugpy"]],
+			["bash-language-server", "npm", ["npm", "install", "-g", "bash-language-server"]],
+		],
+	);
+	assert.deepEqual(
+		plan.manual.map((status) => status.id),
+		["lldb-dap"],
+		"no system package manager is on this PATH",
+	);
+});
+
+test("sudo is prepended only for a root-requiring manager, and only when present", async () => {
+	const missing = statusOf(probeDependencies({ PATH: "" }, { hasModule: () => true }), "lldb-dap");
+	assert.deepEqual(planInstalls([missing], { PATH: "" }).steps, [], "no manager, nothing to run");
+
+	const apt = await stubPath(["apt-get"]);
+	assert.deepEqual(planInstalls([missing], { PATH: apt }).steps[0].argv, ["apt-get", "install", "-y", "lldb"]);
+
+	const sudo = await stubPath(["apt-get", "sudo"]);
+	assert.deepEqual(planInstalls([missing], { PATH: sudo }).steps[0].argv, [
+		"sudo",
+		"apt-get",
+		"install",
+		"-y",
+		"lldb",
+	]);
+
+	const brew = await stubPath(["brew"]);
+	assert.deepEqual(planInstalls([missing], { PATH: brew }).steps[0].argv, ["brew", "install", "llvm"]);
+});
+
+/** A fake installer: creates the program the real package manager would install. */
+function fakeInstaller(dir: string, state: { debugpy: boolean }) {
+	const calls: string[][] = [];
+	const install = async (command: string, argv: string[]): Promise<{ code: number; stderr: string }> => {
+		calls.push([command, ...argv]);
+		const line = [command, ...argv].join(" ");
+		if (line.startsWith("python3 -m pip")) {
+			state.debugpy = true;
+			return { code: 0, stderr: "" };
+		}
+		const program = line.includes("/cmd/dlv")
+			? "dlv"
+			: line.includes("gopls")
+				? "gopls"
+				: line.includes("bash-language-server")
+					? "bash-language-server"
+					: "lldb-dap";
+		const file = path.join(dir, program);
+		await fs.writeFile(file, "#!/bin/sh\nexit 0\n");
+		await fs.chmod(file, 0o755);
+		return { code: 0, stderr: "" };
+	};
+	return { calls, install };
+}
+
+test("with every dep found the doctor asks nothing and installs nothing", async () => {
+	const dir = await stubPath(["dlv", "gopls", "python3", "lldb-dap", "bash-language-server"]);
+	let confirmations = 0;
+	let installations = 0;
+	const outcome = await runDoctor({
+		env: { PATH: dir },
+		hasUI: true,
+		probe: { hasModule: () => true },
+		confirm: async () => {
+			confirmations += 1;
+			return true;
+		},
+		exec: async () => {
+			installations += 1;
+			return { code: 0 };
+		},
+	});
+
+	assert.equal(confirmations, 0);
+	assert.equal(installations, 0);
+	assert.match(outcome.report, /5 of 5 machine dependencies found/);
+	assert.match(outcome.report, /dlv\s+found\s+\S*dlv/);
+});
+
+test("no UI means no install, only the commands", async () => {
+	const dir = await stubPath(["go", "npm", "python3"]);
+	let installations = 0;
+	const outcome = await runDoctor({
+		env: { PATH: dir },
+		hasUI: false,
+		probe: { hasModule: () => false },
+		confirm: async () => true,
+		exec: async () => {
+			installations += 1;
+			return { code: 0 };
+		},
+	});
+
+	assert.equal(installations, 0, "nothing is ever installed without consent");
+	assert.match(outcome.report, /nothing was installed/i);
+	assert.match(outcome.report, /go install github\.com\/go-delve\/delve\/cmd\/dlv@latest/);
+	assert.match(outcome.report, /0 of 5 machine dependencies found/);
+});
+
+test("a declined confirmation installs nothing", async () => {
+	const dir = await stubPath(["go", "npm", "python3"]);
+	let installations = 0;
+	const outcome = await runDoctor({
+		env: { PATH: dir },
+		hasUI: true,
+		probe: { hasModule: () => false },
+		confirm: async () => false,
+		exec: async () => {
+			installations += 1;
+			return { code: 0 };
+		},
+	});
+
+	assert.equal(installations, 0);
+	assert.match(outcome.report, /Nothing installed/i);
+	assert.match(outcome.report, /npm install -g bash-language-server/);
+});
+
+test("consent installs through the detected managers, then the probe reports them found", async () => {
+	const dir = await stubPath(["go", "npm", "python3", "apt-get", "sudo"]);
+	const state = { debugpy: false };
+	const installer = fakeInstaller(dir, state);
+	const steps: InstallStep[] = [];
+	let confirmation = "";
+
+	const outcome = await runDoctor({
+		env: { PATH: dir },
+		hasUI: true,
+		probe: { hasModule: () => state.debugpy },
+		confirm: async (_title, message) => {
+			confirmation = message;
+			return true;
+		},
+		exec: installer.install,
+		onInstall: (step) => steps.push(step),
+	});
+
+	assert.deepEqual(installer.calls, [
+		["go", "install", "github.com/go-delve/delve/cmd/dlv@latest"],
+		["go", "install", "golang.org/x/tools/gopls@latest"],
+		["python3", "-m", "pip", "install", "--user", "debugpy"],
+		["sudo", "apt-get", "install", "-y", "lldb"],
+		["npm", "install", "-g", "bash-language-server"],
+	]);
+	assert.deepEqual(
+		steps.map((step) => step.id),
+		["dlv", "gopls", "debugpy", "lldb-dap", "bash-language-server"],
+	);
+	assert.match(confirmation, /go install github\.com\/go-delve\/delve\/cmd\/dlv@latest/);
+	assert.match(confirmation, /sudo apt-get install -y lldb/);
+	assert.match(outcome.report, /5 of 5 machine dependencies found/);
+	assert.match(outcome.report, /Installed: dlv \(go\), gopls \(go\), debugpy \(pip\), lldb-dap \(apt-get\), bash-language-server \(npm\)/);
+	assert.equal(outcome.installed.length, 5);
+});
+
+test("a failed install is reported with the command to run by hand", async () => {
+	const dir = await stubPath(["go", "npm", "python3"]);
+	const outcome = await runDoctor({
+		env: { PATH: dir },
+		hasUI: true,
+		probe: { hasModule: () => false },
+		confirm: async () => true,
+		exec: async (command) =>
+			command === "npm"
+				? { code: 0, stderr: "" }
+				: { code: 1, stderr: "go: permission denied\n" },
+	});
+
+	assert.match(outcome.report, /dlv install failed \(go, exit 1\)/);
+	assert.match(outcome.report, /run: go install github\.com\/go-delve\/delve\/cmd\/dlv@latest/);
+	assert.match(outcome.report, /Still missing after installing: dlv, gopls, debugpy, lldb-dap/);
+});
+
+test("the command registers /pibbi with doctor, role and profile subcommands and never installs without a UI", async () => {
+	let registered:
+		| {
+				name: string;
+				options: {
+					description: string;
+					getArgumentCompletions?: (prefix: string) => Array<{ value: string; label: string }> | null;
+					handler: (args: string, ctx: any) => Promise<void>;
+				};
+		  }
+		| undefined;
+	let sent = "";
+	let installations = 0;
+	const notifications: string[] = [];
+
+	pibbiExtension({
+		registerCommand: (name, options) => {
+			registered = { name, options };
+		},
+		exec: async () => {
+			installations += 1;
+			return { code: 0 };
+		},
+		sendMessage: (message) => {
+			sent = message.content;
+		},
+		getSettings: () => ({}),
+		setModel: async () => true,
+		setThinkingLevel: () => undefined,
+	});
+
+	assert.equal(registered?.name, "pibbi");
+	assert.deepEqual(registered?.options.getArgumentCompletions?.("do"), [{ value: "doctor", label: "doctor" }]);
+	assert.deepEqual(registered?.options.getArgumentCompletions?.("ro"), [{ value: "role", label: "role" }]);
+	assert.deepEqual(registered?.options.getArgumentCompletions?.("pr"), [{ value: "profile", label: "profile" }]);
+
+	const ctx = {
+		hasUI: false,
+		ui: {
+			confirm: async () => true,
+			notify: (message: string) => {
+				notifications.push(message);
+			},
+		},
+	};
+	await registered?.options.handler("doctor", ctx);
+	assert.equal(installations, 0, "a UI-less mode never installs");
+	assert.match(sent, /^Pibbi doctor — \d of 5 machine dependencies found/);
+
+	sent = "";
+	await registered?.options.handler("role", ctx);
+	assert.match(sent, /^Role: developer/);
+	assert.equal(notifications.length, 0);
+
+	await registered?.options.handler("", ctx);
+	assert.match(notifications[0] ?? "", /Usage: \/pibbi doctor/);
+});

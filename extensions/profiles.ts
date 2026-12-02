@@ -1,0 +1,229 @@
+/**
+ * Pibbi profiles: put the active profile on the session, and switch it.
+ *
+ * Pi starts a session on the model its own settings resolve; this extension then
+ * applies the active profile through `pi.setModel()` and
+ * `pi.setThinkingLevel()`, so the main session runs the profile's provider,
+ * model and thinking level. Subagents inherit the session, so they follow with
+ * no dispatch change — and a dispatch tier that settings do not override
+ * resolves to the same model (see `profile-config.ts`).
+ *
+ * The profile applies on every `session_start` — a fresh start, a new session, a
+ * reload, a resume and a fork — so the session always rests on the configured
+ * profile and `/pibbi profile` never reports an active profile the session is
+ * not running. Changing the model with `/model` afterwards still wins for that
+ * session: the profile is a starting point, not a lock.
+ *
+ * `/pibbi profile` prints the active profile, its model, its tier resolution and
+ * every known profile; `/pibbi profile <name>` switches for this session and
+ * persists `pibbi.profile` in the agent directory's settings file, so the next
+ * start comes up in that profile.
+ *
+ * Nothing here throws at the host: a profile whose model is not in the catalog,
+ * or whose provider has no credentials, leaves the session's model alone and
+ * says which profile and model it could not use.
+ */
+
+import {
+	activeProfile,
+	profileChoice,
+	profileDefinitions,
+	setSwitchedProfile,
+	tierChoices,
+	writeProfileSetting,
+	type ModelChoice,
+	type ResolvedProfile,
+	type ThinkingLevel,
+} from "./profile-config.ts";
+import { settingsFilePath } from "./settings-file.ts";
+
+interface HostModel {
+	provider?: string;
+	id?: string;
+}
+
+/** The part of Pi's model registry a profile resolves through. */
+interface ModelRegistry {
+	find(provider: string, modelId: string): unknown | undefined;
+}
+
+interface Ui {
+	notify(message: string, level?: "info" | "warning" | "error"): void;
+}
+
+/** What the model layer needs from the host. */
+export interface ProfileApplyApi {
+	setModel(model: unknown): Promise<boolean>;
+	setThinkingLevel(level: ThinkingLevel): void;
+}
+
+/** A run's model layer: the registry to resolve through and the UI to report to. */
+export interface ApplyContext {
+	modelRegistry?: ModelRegistry;
+	model?: HostModel;
+	thinkingLevel?: string;
+	ui?: Ui;
+}
+
+/** The host surface `/pibbi profile` needs. */
+export interface ProfileCommandApi extends ProfileApplyApi {
+	getSettings(): Record<string, unknown>;
+	sendMessage(message: { customType: string; content: string; display: boolean }): void;
+}
+
+/** The host surface this extension registers. */
+export interface ProfilePi extends ProfileCommandApi {
+	on(event: "session_start", handler: (event: { reason?: string }, ctx: ApplyContext) => void | Promise<void>): void;
+}
+
+export interface ApplyResult {
+	/** Whether the session now runs the profile's choice. */
+	applied: boolean;
+	/** One line for the command's message: what happened and why. */
+	note: string;
+	/** The choice put on the session, when one was. */
+	choice?: ModelChoice;
+}
+
+function describeChoice(choice: ModelChoice | undefined): string {
+	if (choice === undefined) return "not configured";
+	const level = choice.thinkingLevel === undefined ? "the model's level" : choice.thinkingLevel;
+	return `${choice.provider}/${choice.model} (thinking ${level})`;
+}
+
+/**
+ * Put the profile on the session: resolve its model in the registry, set it,
+ * then set the declared thinking level. Missing catalog models and missing
+ * credentials are warnings — the session keeps the model it had.
+ */
+export async function applyProfile(
+	profile: ResolvedProfile,
+	ctx: ApplyContext,
+	pi: ProfileApplyApi,
+): Promise<ApplyResult> {
+	const warn = (message: string): void => ctx.ui?.notify(message, "warning");
+
+	if (profile.profile === undefined) {
+		if (profile.missing === undefined) return { applied: false, note: "no profile" };
+		const message = `Profile "${profile.missing}" is not a known profile — keeping the session's model. Set one with /pibbi profile <name>.`;
+		warn(message);
+		return { applied: false, note: message };
+	}
+
+	const name = profile.profile.name;
+	const choice = profileChoice(profile.profile);
+	if (choice === undefined) {
+		const message = `Profile "${name}" names no provider and model — keeping the session's model.`;
+		warn(message);
+		return { applied: false, note: message };
+	}
+
+	const model = ctx.modelRegistry?.find(choice.provider, choice.model);
+	if (model === undefined) {
+		const message = `Profile "${name}": ${choice.provider}/${choice.model} is not in the model catalog — keeping the session's model.`;
+		warn(message);
+		return { applied: false, note: message };
+	}
+
+	// Already on it: no need to record a model change the session already has.
+	const onModel = ctx.model?.provider === choice.provider && ctx.model?.id === choice.model;
+	if (!onModel && !(await pi.setModel(model))) {
+		const message = `Profile "${name}": no usable credentials for ${choice.provider}/${choice.model} — keeping the session's model.`;
+		warn(message);
+		return { applied: false, note: message };
+	}
+
+	if (choice.thinkingLevel !== undefined && ctx.thinkingLevel !== choice.thinkingLevel) {
+		pi.setThinkingLevel(choice.thinkingLevel);
+	}
+	return { applied: true, note: `running ${describeChoice(choice)}`, choice };
+}
+
+/** The report `/pibbi profile` prints: the active profile, its model, the tiers and every known profile. */
+export function profileReport(
+	settings: Record<string, unknown> | undefined,
+	active: ResolvedProfile = activeProfile(settings),
+	session?: ApplyContext,
+): string {
+	const note = active.missing === undefined ? "" : ` (settings name "${active.missing}", which is not a profile)`;
+	const lines: string[] = [];
+
+	if (active.profile === undefined) {
+		lines.push(
+			`Profile: none${note} — Pi's own model and thinking level; pick one with /pibbi profile <name>.`,
+		);
+	} else {
+		const choice = profileChoice(active.profile);
+		lines.push(`Profile: ${active.name}${note} — ${active.profile.description}`);
+		lines.push(`Model: ${describeChoice(choice)}`);
+		const tiers = tierChoices(active.profile)
+			.map(({ tier, choice: tierChoiceValue }) => `${tier} → ${describeChoice(tierChoiceValue)}`)
+			.join(", ");
+		lines.push(`Tiers: ${tiers}`);
+	}
+
+	if (session?.model !== undefined) {
+		const id = session.model.provider === undefined ? session.model.id : `${session.model.provider}/${session.model.id}`;
+		const level = session.thinkingLevel === undefined ? "" : ` (thinking ${session.thinkingLevel})`;
+		lines.push(`Session: ${id ?? "no model"}${level}`);
+	}
+
+	lines.push("", "Profiles (switch with /pibbi profile <name>):");
+	for (const profile of profileDefinitions(settings)) {
+		const marks = [
+			profile.name === active.name ? "active" : undefined,
+			profile.edited ? "edited" : undefined,
+		].filter((mark): mark is string => mark !== undefined);
+		lines.push(`  ${profile.name}${marks.length === 0 ? "" : ` (${marks.join(", ")})`} — ${profile.description}`);
+	}
+	return lines.join("\n");
+}
+
+/** `/pibbi profile` message or `/pibbi profile <name>` switch. */
+export async function runProfileCommand(args: string, ctx: ApplyContext & { ui: Ui }, pi: ProfileCommandApi): Promise<void> {
+	const settings = pi.getSettings();
+	const [name] = args.trim().split(/\s+/).filter((word) => word !== "");
+	const send = (content: string): void => pi.sendMessage({ customType: "pibbi-profile", content, display: true });
+
+	if (name === undefined) {
+		send(profileReport(settings, activeProfile(settings), { model: ctx.model, thinkingLevel: ctx.thinkingLevel }));
+		return;
+	}
+
+	const profiles = profileDefinitions(settings);
+	if (!profiles.some((profile) => profile.name === name)) {
+		ctx.ui.notify(
+			`Unknown profile "${name}". Available: ${profiles.map((profile) => profile.name).join(", ")}.`,
+			"error",
+		);
+		return;
+	}
+
+	setSwitchedProfile(name);
+	const result = await applyProfile(activeProfile(settings), ctx, pi);
+
+	// Report the model the session now runs, not the one it had before the switch.
+	const session: ApplyContext =
+		result.applied && result.choice !== undefined
+			? {
+					model: { provider: result.choice.provider, id: result.choice.model },
+					thinkingLevel: result.choice.thinkingLevel ?? ctx.thinkingLevel,
+				}
+			: { model: ctx.model, thinkingLevel: ctx.thinkingLevel };
+
+	const file = settingsFilePath(process.env.PI_CODING_AGENT_DIR);
+	let persisted = `saved to ${file}`;
+	try {
+		await writeProfileSetting(file, name);
+	} catch (error) {
+		persisted = `this session only — could not save ${file}: ${(error as Error).message}`;
+		ctx.ui.notify(`Profile: ${name} applies now, but ${persisted}.`, "warning");
+	}
+	send(`${profileReport(settings, activeProfile(settings), session)}\n\nProfile: ${name} — ${result.note}, ${persisted}.`);
+}
+
+export default function profilesExtension(pi: ProfilePi): void {
+	pi.on("session_start", async (_event, ctx) => {
+		await applyProfile(activeProfile(pi.getSettings()), ctx, pi);
+	});
+}
