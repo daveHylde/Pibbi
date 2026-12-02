@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0] - 2026-12-02
+
+### Improvements
+
+- **Subagent model policy:** subagents inherit the main session — dispatch passes no model override, so they run on the session's provider/profile and its custom thinking level, and an opencode/GLM session never spends Anthropic quota. The `subagent-dispatch` rule now says that outright, forbids provider-tier fuzzy names (`haiku`/`sonnet`/`opus`) and literal model pins (including `model:`/`thinking:` left in a copied agent definition, since frontmatter beats the dispatch), and picks the least capable tier that fits the task — cheap, standard or strong — resolved through the active profile.
+- **Agent overrides cannot ship in a package:** Pi's manifest carries extensions, skills, prompts and themes only, and agent definitions load from `.pi/agents/` (project) or `~/.pi/agent/agents/` (global) — there is no package `agents` resource. The policy therefore lands as the shipped rule plus README guidance, and the README tells anyone ejecting an agent to drop its `model:`/`thinking:` pins so it inherits. Recorded with ticket #7 as the documented fallback.
+
 ## [0.7.0] - 2026-12-02
 
 ### Improvements

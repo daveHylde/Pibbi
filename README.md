@@ -29,7 +29,7 @@ Exactly these five rules ship:
 | `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: answer first, then telegraphic facts; at most three status-marked lines, no routine passes, file lists or recaps. |
-| `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and thinking level; never pin provider tiers (haiku/sonnet/opus) or literal model names. |
+| `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and custom thinking level; never pin provider tiers (haiku/sonnet/opus) or literal models; pick the least capable tier that fits, resolved through the active profile. |
 
 ### Configuring rules
 
@@ -61,6 +61,41 @@ session.
 
 Pibbi deliberately does not ship an `AGENTS.md` and never writes to yours:
 updates ship freshly through the package, your edits stay yours.
+
+## Subagents
+
+Subagents inherit the main session: a dispatch passes no model override, so each
+runs on the session's provider/profile and its custom thinking level. An
+`opencode/GLM` session spawns GLM subagents; no unrelated provider quota is
+touched. Pi's default agent types already leave both fields at `inherit` — no
+`model:` and no `thinking:` frontmatter — and Pibbi ships the policy on top as
+the [`subagent-dispatch`](#core-rules) rule plus this guidance:
+
+- Never pin provider-tier fuzzy names (`haiku`, `sonnet`, `opus`) or a literal
+  model in a dispatch. Pick the least capable tier that fits the task — cheap,
+  standard or strong — resolved through the active profile, so capability and
+  never a provider name decides the dispatch.
+- Pin a model only when the task genuinely demands that exact model, and say
+  why. A `provider/modelId` pin resolves through any provider with a key, which
+  is how a session on one relay quietly spends another provider's quota.
+- Thinking level follows the session's custom level, not an Anthropic tier
+  mapping; nothing in the policy maps one provider's tiers onto another's.
+
+### Why this is guidance, not agent files
+
+Pi's package manifest carries four resource types — extensions, skills, prompt
+templates and themes. Agent definitions load from `.pi/agents/<name>.md`
+(project) or `~/.pi/agent/agents/<name>.md` (global) only, and there is no
+package `agents` resource, so Pibbi cannot ship default agent types or
+overrides for them. Writing those files into a user's agent directory would
+clobber local edits anyway. The policy therefore lands as the shipped rule plus
+this section, with the provider-agnostic inheritance defaults left to upstream.
+
+If you eject or copy an agent to customize it, leave `model:` and `thinking:`
+out of its frontmatter so it inherits — agent frontmatter wins over anything a
+dispatch passes. Switchable named profiles and per-tier overrides arrive with
+the profile work ([#12](https://github.com/daveHylde/Pibbi/issues/12)); until
+then the session itself is the profile.
 
 ## Status icons
 

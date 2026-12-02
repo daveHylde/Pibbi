@@ -108,10 +108,10 @@ export const CORE_RULES: CoreRule[] = [
 		title: "Dispatch subagents with no model override",
 		markers: ["dispatch subagents without a model override", "never pin provider-tier fuzzy names"],
 		body: [
-			"Dispatch subagents without a model override: they inherit the session's provider, model and thinking level.",
-			"Never pin provider-tier fuzzy names (haiku, sonnet, opus) or any literal model in a dispatch.",
+			"Dispatch subagents without a model override: they inherit the session's provider, model and thinking level, so a session on a non-Anthropic provider spawns subagents on that same provider/profile and touches no Anthropic quota.",
+			"Never pin provider-tier fuzzy names (haiku, sonnet, opus) or any literal model in a dispatch; leave `model:` and `thinking:` unset in a copied agent definition too, since that frontmatter beats the dispatch.",
 			"Pin a model only when the task genuinely demands that exact model, and say why.",
-			"Pick the least capable level that fits the work: capability, not provider names, decides the dispatch.",
+			"Pick the least capable dispatch tier that fits the task — cheap, standard or strong — resolved through the active profile: capability, never provider names, decides the dispatch.",
 			"Hand each subagent one small, fully specified, read-only job where possible, and never run parallel writers on the same change.",
 		].join("\n"),
 	},
