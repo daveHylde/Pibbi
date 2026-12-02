@@ -2,8 +2,9 @@
 
 Opinionated distribution of the [Pi coding agent](https://pi.dev): behavioral
 rules, Matt Pocock's skills suite, roles that select them, switchable model
-profiles, LSP/DAP tools bundled in, a dependency doctor, and a subagent model
-policy — shipped as one installable Pi package. Stable at v1.0.0.
+profiles, LSP/DAP tools bundled in, Claude models on your own subscription via
+the bundled bridge, a dependency doctor, and a subagent model policy — shipped
+as one installable Pi package. Stable at v1.0.0.
 
 ## Install
 
@@ -26,6 +27,9 @@ the checkout Pi manages, so `pi update --extensions` is also the update.
   implement → review → retro, plus TDD, debugging and domain-modeling skills.
 - **The role decides the flow**: `developer` by default (the engineering chain,
   all five rules, LSP/DAP), `designer` as the second preset.
+- **Claude the way you pay for it**: Claude models run through Claude Code on
+  your own Claude subscription ([bundled bridge](#claude-through-the-bridge)),
+  never through a pi API key.
 - **Subagents inherit the session**: same provider/profile, same thinking
   level; a dispatch never pins `haiku`/`sonnet`/`opus` or a literal model.
 - **Sitrep output** with status marks rendered as Nerd Font icons.
@@ -64,6 +68,9 @@ the checkout Pi manages, so `pi update --extensions` is also the update.
 - **Optional, for [copy-last](#copy-last):** one clipboard tool — `wl-copy`
   (Wayland), `xclip` (X11), `termux-clipboard-set` (Termux); macOS and WSL have
   one built in. Pibbi picks whichever fits your session and never installs it.
+- **Optional, for Claude models:** a Claude subscription logged in to Claude Code
+  (`claude auth login`). The bridge ships inside the package, Claude Code itself
+  comes with it — nothing to install separately, and no pi API key involved.
 - **Node.js 22+** only to run the package's own tests and smoke from a checkout.
 
 ## Turning pieces on and off
@@ -262,6 +269,58 @@ Profiles are settings, beside `pibbi.role`:
 - `tiers` declares only what diverges. `cheap` above changes the model and keeps
   the profile's provider and thinking level; `standard` ships no override at all,
   so it runs the profile's model.
+
+## Claude through the bridge
+
+Claude models reach Pi the way you already pay for them: Pibbi bundles
+[`pi-claude-bridge`](https://github.com/elidickinson/pi-claude-bridge), which
+drives Claude Code as the model provider, so requests spend the Claude
+subscription you logged in to Claude Code with — not a pi API key, and no second
+install. The whole upstream tree is vendored under `vendor/pi-claude-bridge/`
+(MIT, commit recorded in [`THIRD-PARTY.md`](THIRD-PARTY.md)); the `claude-bridge`
+[profile](#profiles) is just a model choice on top of it.
+
+1. Log in to Claude Code with your Claude subscription:
+
+   ```bash
+   claude auth login
+   ```
+
+   That is Claude Code's login, **not** pi's `/login`. The bridge reads the
+   credentials Claude Code stores; Pibbi never sees them.
+2. Pick a `claude-bridge/…` model with `/model` — `claude-bridge/claude-sonnet-4-5`,
+   or `/pibbi profile claude-bridge` to come up on it every session.
+
+**Do not pick the `anthropic/…` models for this.** Those are pi's own Anthropic
+provider: a pi API key, billed per token, not your subscription.
+
+### The "billed to Extra Usage" warning is off
+
+Claude Code notices when a request is billed to Extra Usage with no plan limit
+reached, and warns that Anthropic may have read the system prompt as a
+third-party app. Through the bridge that is the normal case, not a finding — pi
+always drives Claude Code — so Pibbi ships it off: upstream 0.13.2 has no setting
+for it, and the [vendored patch](THIRD-PARTY.md#the-one-local-patch) adds one.
+
+Turn it back on in `~/.pi/agent/claude-bridge.json`:
+
+```json
+{ "provider": { "warnings": { "extraUsage": true } } }
+```
+
+The bridge reads that file once at load, so `/reload` (or a restart) applies it.
+
+The "rate limit reached — requests are now billed to Extra Usage" notice is not
+part of that patch and stays on: it means real money against your plan limit.
+Other bridge settings (`plan`, `longContextExtraUsage`, `systemPromptPreset` and
+the rest) live in the same file, documented in the vendored `README.md`. There is
+deliberately no per-project bridge config: a cloned repository cannot point your
+Claude Code at its own executable or turn on metered billing.
+
+Take the bridge out with `pi config` (beside the LSP/DAP bundles) if you don't
+run Claude — models you never pick cost nothing. Do not install
+`pi-claude-bridge` separately on the same machine: its models would register
+twice.
 
 ## Subagents
 

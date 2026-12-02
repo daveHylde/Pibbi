@@ -56,10 +56,17 @@ const BUNDLED_TOOLS: Record<string, string[]> = {
 };
 
 let failures = 0;
+let skipped = 0;
 
 function check(name: string, ok: boolean, detail = ""): void {
 	console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  — ${detail}` : ""}`);
 	if (!ok) failures++;
+}
+
+/** A check this host cannot make: reported, never counted as a failure. */
+function skip(name: string, detail = ""): void {
+	console.log(`SKIP  ${name}${detail ? `  — ${detail}` : ""}`);
+	skipped++;
 }
 
 function resolveOnPath(bin: string): string {
@@ -80,6 +87,12 @@ function resolveOnPath(bin: string): string {
 		}
 	}
 	return bin;
+}
+
+/** The program itself when PATH has it, or null — for probes that must know the difference. */
+function which(bin: string): string | null {
+	const found = resolveOnPath(bin);
+	return found === bin ? null : found;
 }
 
 function resolvePi(): string {
@@ -439,6 +452,15 @@ async function checkPublished(): Promise<void> {
 			`vendor/${bundle}/index.ts, vendor/${bundle}/package.json`,
 		);
 	}
+	// The bridge is a whole upstream package, not one file: its entry point, its
+	// manifest, its license and every source it imports must ship together.
+	check(
+		"vendor/pi-claude-bridge/ ships in the tarball",
+		["package.json", "LICENSE", "src/index.ts", "src/config.ts", "src/models.ts"].every((file) =>
+			published.includes(`vendor/pi-claude-bridge/${file}`),
+		),
+		`${published.filter((file) => file.startsWith("vendor/pi-claude-bridge/")).length} files from the vendored bridge`,
+	);
 }
 
 /**
@@ -651,6 +673,76 @@ async function checkDegradedTools(agentDir: string, cwd: string, minimalPath: st
 		"pi survives both failures",
 		probe.alive && !probe.timedOut && !/uncaught|TypeError|panic/i.test(probe.stderr),
 		probe.timedOut ? "probe timed out" : probe.alive ? probe.stderr.trim() : `pi exited early: ${probe.stderr.trim()}`,
+	);
+}
+
+/**
+ * Claude through the vendored bridge: `claude-bridge/*` models register from the
+ * package's own manifest, so one install is enough, and Pibbi's Extra Usage
+ * patch is still in the vendored source. Registration needs no Claude Code CLI —
+ * the bridge bundles one — so that check runs everywhere. The notice itself only
+ * fires on a billed request and this smoke runs no model, so the gate is
+ * asserted where it lives; on a host with the Claude Code CLI, the CLI the bridge
+ * drives must also answer, and without one that live path is reported as skipped.
+ */
+async function checkBridge(agentDir: string, cwd: string, stubPort: number): Promise<void> {
+	const vendored = path.join(PKG_ROOT, "vendor", "pi-claude-bridge", "src");
+	const rpc = await openRpc(agentDir, cwd, stubPort);
+	try {
+		const response = await rpc.request({ type: "get_available_models" });
+		const models = (response.data as { models?: Array<{ provider?: string; id?: string }> } | undefined)?.models ?? [];
+		const bridge = models.filter((model) => model.provider === "claude-bridge");
+		check(
+			"claude-bridge models register from vendor/ inside the package",
+			bridge.length >= 5,
+			bridge.length === 0 ? "no claude-bridge model" : `${bridge.length} models, e.g. claude-bridge/${bridge[0]?.id}`,
+		);
+		check(
+			"the bridge serves Claude ids, not pi's own anthropic provider ones",
+			bridge.every((model) => typeof model.id === "string" && model.id.startsWith("claude-")),
+			bridge.map((model) => model.id).join(", ").slice(0, 120),
+		);
+	} finally {
+		rpc.close();
+	}
+
+	const index = await fs.readFile(path.join(vendored, "index.ts"), "utf8");
+	const config = await fs.readFile(path.join(vendored, "config.ts"), "utf8");
+	const gated = "providerSettings.warnings?.extraUsage === true";
+	check(
+		"the Extra Usage notice only fires when provider.warnings.extraUsage is true",
+		index.includes(gated) && config.includes("extraUsage?: boolean"),
+		index.includes(gated)
+			? "Pibbi patch present in the vendored copy"
+			: "Pibbi patch lost — re-apply it to this refresh (see THIRD-PARTY.md)",
+	);
+	check(
+		"the rate-limit notice still names Extra Usage billing",
+		index.includes("requests are now billed to Extra Usage"),
+		"means real money on the plan limit; Pibbi's patch leaves it on",
+	);
+
+	const claude = which("claude");
+	if (claude === null) {
+		skip(
+			"claude-bridge live request path",
+			"no Claude Code CLI on PATH — models are checked above, a billed request is not made here",
+		);
+		return;
+	}
+
+	const version = await new Promise<{ code: number | null; out: string }>((resolve) => {
+		const child = spawn(claude, ["--version"], { stdio: ["ignore", "pipe", "pipe"] });
+		let out = "";
+		child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+		child.stderr.on("data", (chunk: Buffer) => (out += chunk.toString()));
+		child.on("error", () => resolve({ code: -1, out }));
+		child.on("close", (code) => resolve({ code, out }));
+	});
+	check(
+		"the Claude Code CLI the bridge drives answers",
+		version.code === 0 && version.out.trim() !== "",
+		version.out.trim().split("\n")[0] || `exit ${version.code}`,
 	);
 }
 
@@ -990,6 +1082,7 @@ async function runSmoke(): Promise<void> {
 		await checkUserOverlap(deduped, userRule);
 		await checkDegradedTools(degradedAgentDir, degradedCwd, minimalPath);
 		await checkBundled(defaultAgentDir, plainCwd);
+		await checkBridge(defaultAgentDir, plainCwd, stub.port);
 		await checkStatusIcons(defaultAgentDir, plainCwd);
 		await checkCopyLast(defaultAgentDir, plainCwd);
 		await checkRolePresets(designer, reviewer, designerAgentDir, reviewerAgentDir, plainCwd);
@@ -1003,7 +1096,11 @@ async function runSmoke(): Promise<void> {
 		await fs.rm(root, { recursive: true, force: true });
 	}
 
-	console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
+	console.log(
+		failures === 0
+			? `\nALL PASS${skipped > 0 ? ` (${skipped} skipped on this host)` : ""}`
+			: `\n${failures} FAILURE(S)`,
+	);
 	// Set the code and let the event loop drain: process.exit() can truncate
 	// pending stdout writes when stdout is a pipe (what CI uses).
 	process.exitCode = failures === 0 ? 0 : 1;
