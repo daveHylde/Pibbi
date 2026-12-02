@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.8.0] - 2026-12-02
+
+### New Features
+
+- **Every skill has a short command.** `prompts/` — empty since 1.0.0 — now holds one template per shipped skill, so the 40 skills answer to `/<name>` as well as `/skill:<name>`: `/grill-me`, `/to-spec`, `/code-review`, `/tdd`. Each template is three lines: the skill's own `description` as the command description, and a body that points at the skill rather than copying it, so both spellings run the same instructions and the skill stays the single home of the text. Templates are resources like skills and rules — a role picks them by name (`"prompts": ["code-review"]`), `pi config` toggles each one, and `test/prompts.test.ts` fails the suite when a skill ships without its template or a template's description drifts from its skill.
+
 ## [1.7.0] - 2026-12-02
 
 ### New Features

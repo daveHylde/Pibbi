@@ -195,8 +195,8 @@ Roles are settings, beside `pibbi.coreRules`:
   `all` for every field it omits.
 - `skills` match a suite (`engineering`), a skill (`code-review`) or both
   (`engineering/*`); `rules` match a rule id or its section tag; `extensions` are
-  `icons`, `lsp`, `dap`; `prompts` match a template shipped in `prompts/` (none
-  ship yet).
+  `icons`, `lsp`, `dap`; `prompts` match a prompt template in `prompts/` by name
+  (`code-review` — one ships per skill, see [Skills](#skills)).
 - `!pattern` excludes, an empty list selects nothing, and `*` is the wildcard.
 
 The presets are starting points, not boundaries: an edit lives in your settings,
@@ -652,6 +652,16 @@ The everyday loop, out of the box:
 ```text
 /skill:grilling → /skill:to-spec → /skill:to-tickets → /skill:implement → /skill:code-review → /skill:retro
 ```
+
+Every skill also ships a prompt template of the same name, so the short form is
+one word: `/grill-me`, `/to-spec`, `/code-review`. Each template is three lines —
+the skill's own description as the command's description, and a body that points
+at the skill instead of repeating it — so `/code-review` and
+`/skill:code-review` run the same instructions, and the skill stays the single
+home of the text. `test/prompts.test.ts` fails if a skill ships without its
+template or a template's description drifts from its skill; the templates are
+resources like any other, so a role selects them by name (`prompts` in a role
+entry) and `pi config` toggles them individually.
 
 Upstream's `deprecated/` suite is excluded on purpose: dead workflows only
 mislead the model. The snapshot is verbatim, so upstream's maintenance cadence
