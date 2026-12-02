@@ -38,6 +38,11 @@ export function rowBudgetForHost(terminal: object, budget: RowBudget): RowBudget
  * Resolved by an inline mount that gives the editor slot up (see `mustYieldInlineSlot`);
  * `execute()` remounts as an overlay on seeing it. Compared by identity — a valid cancel
  * result, so it is harmless should it ever escape.
+ *
+ * Pibbi fork: dead. `resolvePresentation()` always picks the overlay, so nothing yields and
+ * nothing remounts. Kept verbatim — with `inlineRowBudget` and `INLINE_*` — so a re-vendor
+ * diffs against upstream line for line; delete the inline half when upstream grows the hook
+ * Pibbi is waiting for (earendil-works/pi#12778) and the fork goes away.
  */
 export const YIELD_TO_OVERLAY: QuestionnaireResult = Object.freeze({
 	answers: [],
@@ -66,6 +71,7 @@ export function mustYieldInlineSlot(tui: { terminal: object; hasOverlay?: () => 
 	return typeof tui.hasOverlay === "function" && tui.hasOverlay();
 }
 
+/** Pibbi fork: dead with the inline path above — kept for re-vendor diffability. */
 export const inlineRowBudget: RowBudget = (terminalRows) =>
 	Math.min(terminalRows, Math.max(INLINE_MIN_ROWS, Math.floor(terminalRows * INLINE_ROW_RATIO)));
 
