@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.1.0] - 2026-12-02
+
+### New Features
+
+- **Copy-last:** `extensions/copy-last.ts` makes the assistant's last text reply copyable and editable without re-running anything. `/copy-last` and `ctrl+shift+y` put it on the clipboard; `/edit-last` and `ctrl+shift+e` open it in Pi's popup editor and copy what `ctrl+s` saves, cancelling copying nothing. The reply is captured on `message_end`, so a compaction or a scrolled transcript never loses it.
+- **Clipboard tool per session, no configuration:** `wl-copy` on Wayland, `xclip` on X11, `pbcopy` on macOS, `clip.exe` on WSL (including WSLg, where `DISPLAY` is set but `xclip` is not installed) and `termux-clipboard-set` on Termux. Each is spawned detached, fed on stdin and unref'd — the tool has to outlive the copy to own the selection — so only its spawn is awaited, which turns a missing tool into a clear notification instead of a crash.
+
+### Improvements
+
+- **Unit-tested at the two seams that decide the result:** `npm test` covers what counts as the model's answer (text parts joined, thinking and tool-call parts dropped, user turns and blank output ignored) and which tool each session gets (the five cases above, plus headless), then the copy itself through a stubbed spawn — a started tool is fed and unref'd, a tool that will not start reports it, no tool spawns nothing.
+- **Load smoke covers copy-last:** it checks the extension is in the manifest, that Pi loads the file alone with no warnings, that both commands and both shortcuts register with a description, and that the commands answer "No output yet." before a capture and hand the captured answer to the editor afterwards.
+
 ## [1.0.0] - 2026-12-02
 
 ### New Features

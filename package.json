@@ -1,6 +1,6 @@
 {
 	"name": "pibbi",
-	"version": "1.0.0",
+	"version": "1.1.0",
 	"description": "Opinionated Pi distribution as a native package: curated rules, skills, extensions, and bundled pi-lsp/pi-dap",
 	"type": "module",
 	"license": "MIT",
@@ -17,6 +17,7 @@
 			"./extensions/profiles.ts",
 			"./extensions/core-rules.ts",
 			"./extensions/status-icons.ts",
+			"./extensions/copy-last.ts",
 			"./vendor/pi-lsp/index.ts",
 			"./vendor/pi-dap/index.ts"
 		],
@@ -40,7 +41,7 @@
 	},
 	"scripts": {
 		"smoke": "node --experimental-strip-types smoke.ts",
-		"test": "node --experimental-strip-types --test test/doctor.test.ts test/role.test.ts test/profile.test.ts",
+		"test": "node --experimental-strip-types --test test/doctor.test.ts test/role.test.ts test/profile.test.ts test/copy-last.test.ts",
 		"typecheck": "tsc --noEmit"
 	},
 	"devDependencies": {
