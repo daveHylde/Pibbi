@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.10.0] - 2026-12-02
+
+### New Features
+
+- **Profiles:** a `profile` setting read at startup names the model layer a session runs on — provider, model id and thinking level — and `/pibbi profile` shows the active one and switches it. `/pibbi profile <name>` applies the choice to the running session and persists `pibbi.profile` in the agent directory's `settings.json`, so the choice survives restarts. Roles pick the flow, profiles pick the model; any role runs on any profile.
+- **The main session runs the profile:** `extensions/profiles.ts` resolves the choice through Pi's model registry at `session_start` and sets it with `pi.setModel()` and `pi.setThinkingLevel()`. Subagents then follow, because the shipped policy inherits the session. Every session start rests on the profile — fresh, new, reload, resume and fork — while `/model` inside a session still wins for that session: the profile is a starting point, not a lock.
+- **Three thin relay defaults:** `claude-bridge` (`claude-sonnet-4-5`, thinking `high`), `opencode-go` (`glm-4.6`, `medium`) and `openai` (`gpt-5.4`, `medium`) ship as provider, model id and thinking level only — no keys, no rotation machinery, no other provider opinions. With no `pibbi.profile` set, Pi's own model and thinking level stand untouched.
+- **User-defined profiles and dispatch tiers:** `pibbi.profiles.<name>` declares a provider, model, thinking level and per-tier overrides. `cheap`, `standard` and `strong` resolve through the active profile: a tier settings do not override inherits the profile's model, and a declared tier diverges only in the fields it sets. A malformed entry never breaks a run — the profile simply does not apply and a warning says why.
+
+### Improvements
+
+- **One settings write path:** `extensions/settings-file.ts` owns the settings shape and the write, and both `pibbi.role` and `pibbi.profile` go through it — a switch patches one key under `pibbi` and leaves Pi's settings, the user's resource filters and the other Pibbi settings exactly as written. The roles module keeps its thin wrappers, so nothing about role behaviour changed.
+- **The subagent-dispatch rule states the tier default:** a tier settings do not override inherits the active profile's model, so dispatch language never names a provider; an override lives in `pibbi.profiles.<name>.tiers` when a task needs a different one.
+- **Verification:** the unit suite grows to 51 tests (20 for profiles: the shipped defaults, the settings merge, tier inheritance and divergence, the settings write, the apply path and the `/pibbi profile` command); the package-load smoke adds 7 checks — a profile applied at startup carries the session's model and thinking level, `/pibbi profile` and a switch are handled without a model run, and the switch applies live while persisting the user's profile definitions.
+
 ## [0.9.0] - 2026-12-02
 
 ### New Features

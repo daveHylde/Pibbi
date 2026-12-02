@@ -41,9 +41,15 @@
  * settings-file write), so the selection rules are unit-tested without Pi.
  */
 
-import { promises as fs } from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
+import {
+	isRecord,
+	nextSettingsContent as nextPibbiSettingsContent,
+	pibbiSettings,
+	settingsFilePath,
+	writeSettings,
+} from "./settings-file.ts";
+
+export { settingsFilePath };
 
 /** The role in effect when settings name none. */
 export const DEFAULT_ROLE = "developer";
@@ -98,15 +104,6 @@ export const SHIPPED_ROLES: RoleDefinition[] = [
 		prompts: ALL,
 	},
 ];
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function pibbiConfig(settings: Record<string, unknown> | undefined): Record<string, unknown> {
-	const pibbi = isRecord(settings) ? settings.pibbi : undefined;
-	return isRecord(pibbi) ? pibbi : {};
-}
 
 /** A settings entry for one role: an object, or nothing. */
 function configuredRole(entries: Record<string, unknown>, name: string): Record<string, unknown> | undefined {
@@ -186,7 +183,7 @@ export function extensionEnabled(role: RoleSelection, id: string): boolean {
 
 /** Every known role: shipped presets in shipped order, then names defined only in settings. */
 export function roleDefinitions(settings: Record<string, unknown> | undefined): RoleDefinition[] {
-	const configured = pibbiConfig(settings).roles;
+	const configured = pibbiSettings(settings).roles;
 	const entries: Record<string, unknown> = isRecord(configured) ? configured : {};
 
 	const roles: RoleDefinition[] = SHIPPED_ROLES.map((preset) => {
@@ -230,7 +227,7 @@ export function roleDefinitions(settings: Record<string, unknown> | undefined): 
  * and reports the name it could not find rather than breaking the run.
  */
 export function resolveRole(settings: Record<string, unknown> | undefined, override?: string): ResolvedRole {
-	const requested = trimmed(override) ?? trimmed(pibbiConfig(settings).role) ?? DEFAULT_ROLE;
+	const requested = trimmed(override) ?? trimmed(pibbiSettings(settings).role) ?? DEFAULT_ROLE;
 	const roles = roleDefinitions(settings);
 	const found = roles.find((role) => role.name === requested) ?? roles.find((role) => role.name === DEFAULT_ROLE);
 	const role = found ?? SHIPPED_ROLES[0];
@@ -283,32 +280,15 @@ export function activeRole(settings: Record<string, unknown> | undefined): Resol
 	return resolveRole(settings, switchedRole());
 }
 
-/** Settings file a role switch persists to: the agent directory's `settings.json`. */
-export function settingsFilePath(agentDir?: string): string {
-	const dir = trimmed(agentDir) ?? path.join(os.homedir(), ".pi", "agent");
-	return path.join(dir, "settings.json");
-}
-
 /**
  * The settings file with `pibbi.role` set and every other key left as it was.
  * Throws on a file that is not a JSON object, so a switch never eats a config.
  */
 export function nextSettingsContent(content: string, role: string): string {
-	const parsed: unknown = content.trim() === "" ? {} : JSON.parse(content);
-	if (!isRecord(parsed)) throw new Error("settings.json does not hold a JSON object");
-	const pibbi = { ...(isRecord(parsed.pibbi) ? parsed.pibbi : {}), role };
-	return `${JSON.stringify({ ...parsed, pibbi }, null, 2)}\n`;
+	return nextPibbiSettingsContent(content, { role });
 }
 
 /** Persist the active role, creating the settings file when the agent dir has none. */
 export async function writeRoleSetting(file: string, role: string): Promise<void> {
-	let content = "";
-	try {
-		content = await fs.readFile(file, "utf8");
-	} catch (error) {
-		if ((error as { code?: string }).code !== "ENOENT") throw error;
-	}
-	const next = nextSettingsContent(content, role);
-	await fs.mkdir(path.dirname(file), { recursive: true });
-	await fs.writeFile(file, next);
+	await writeSettings(file, { role });
 }

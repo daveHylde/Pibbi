@@ -30,6 +30,17 @@ export default function stubProvider(pi: StubApi): void {
 				contextWindow: 128_000,
 				maxTokens: 1024,
 			},
+			{
+				// Reasoning-capable, so a profile's thinking level survives Pi's clamp
+				// and the smoke can read it back from the session state.
+				id: "stub-2",
+				name: "Stub 2",
+				reasoning: true,
+				input: ["text"],
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+				contextWindow: 128_000,
+				maxTokens: 1024,
+			},
 		],
 	});
 }

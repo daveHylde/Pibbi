@@ -118,6 +118,7 @@ export const CORE_RULES: CoreRule[] = [
 			"Never pin provider-tier fuzzy names (haiku, sonnet, opus) or any literal model in a dispatch; leave `model:` and `thinking:` unset in a copied agent definition too, since that frontmatter beats the dispatch.",
 			"Pin a model only when the task genuinely demands that exact model, and say why.",
 			"Pick the least capable dispatch tier that fits the task — cheap, standard or strong — resolved through the active profile: capability, never provider names, decides the dispatch.",
+			"A tier settings do not override inherits the active profile's model, so a dispatch never names a provider; declare an override under `pibbi.profiles.<name>.tiers` only when a task needs a different one.",
 			"Hand each subagent one small, fully specified, read-only job where possible, and never run parallel writers on the same change.",
 		].join("\n"),
 	},

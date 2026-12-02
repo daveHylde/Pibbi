@@ -1,8 +1,9 @@
 # Pibbi
 
 Opinionated distribution of the [Pi coding agent](https://pi.dev): behavioral
-rules, curated skills, roles that select them, LSP/DAP packages, a dependency
-doctor, and subagent model policy — shipped as one installable Pi package.
+rules, curated skills, roles that select them, switchable model profiles,
+LSP/DAP packages, a dependency doctor, and subagent model policy — shipped as
+one installable Pi package.
 
 ```bash
 pi install git:github.com/daveHylde/Pibbi
@@ -29,7 +30,7 @@ Exactly these five rules ship:
 | `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: answer first, then telegraphic facts; at most three status-marked lines, no routine passes, file lists or recaps. |
-| `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and custom thinking level; never pin provider tiers (haiku/sonnet/opus) or literal models; pick the least capable tier that fits, resolved through the active profile. |
+| `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and custom thinking level; never pin provider tiers (haiku/sonnet/opus) or literal models; pick the least capable tier that fits, resolved through the active profile, where a tier settings do not override inherits the profile's model. |
 
 ### Configuring rules
 
@@ -122,6 +123,71 @@ definitions are never rewritten. Skills outside the package (your
 `~/.agents/skills/`) are never filtered, and neither are the `builtin:` Pi
 extensions.
 
+## Profiles
+
+A profile is the model layer: a named provider, model id and thinking level.
+Roles pick the flow, profiles pick the model, and the two are orthogonal — any
+role runs on any profile. `/pibbi profile` prints the active profile, its model,
+its dispatch tiers and every known profile; `/pibbi profile <name>` switches the
+running session and persists `pibbi.profile` in `~/.pi/agent/settings.json`, so
+the next start comes up on it (a project `.pi/settings.json` still wins inside
+that project). Every session start rests on the profile — a new session, a
+reload, a resume and a fork alike — while `/model` inside a session still wins
+for that session: a profile is a starting point, not a lock.
+
+Three thin relay defaults ship — a model id and a thinking level only, no keys
+and no rotation machinery:
+
+| Profile | Provider | Model | Thinking |
+| --- | --- | --- | --- |
+| `claude-bridge` | `claude-bridge` | `claude-sonnet-4-5` | `high` |
+| `opencode-go` | `opencode-go` | `glm-4.6` | `medium` |
+| `openai` | `openai` | `gpt-5.4` | `medium` |
+
+With no `pibbi.profile` set, Pibbi leaves Pi's own model and thinking level
+alone. A profile whose model is not in your catalog, or whose provider has no
+credentials, leaves the session's model alone and says which profile and model
+it could not use.
+
+Subagents follow the session, so they follow the profile with no dispatch
+change. Dispatch tiers resolve through it too: `cheap`, `standard` and `strong`
+are capability names, and a tier settings do not override inherits the profile's
+own model.
+
+### Defining and editing profiles
+
+Profiles are settings, beside `pibbi.role`:
+
+```json
+{
+  "pibbi": {
+    "profile": "opencode-go",
+    "profiles": {
+      "opencode-go": { "thinkingLevel": "high" },
+      "work": {
+        "provider": "openrouter",
+        "model": "typesafe/jev-1.13",
+        "thinkingLevel": "medium",
+        "tiers": {
+          "cheap": { "model": "typesafe/jev-1.13" },
+          "strong": { "provider": "anthropic", "model": "claude-sonnet-4-5", "thinkingLevel": "high" }
+        }
+      }
+    }
+  }
+}
+```
+
+- A new name is a new profile; `provider` and `model` are required, while
+  `thinkingLevel` may be left out to keep the level in effect.
+- An entry with a shipped profile's name edits that profile field by field: the
+  example above keeps `opencode-go`'s provider and model and raises only its
+  thinking level. Because the edit lives in your settings, it survives a switch
+  to another profile and back.
+- `tiers` declares only what diverges. `cheap` above changes the model and keeps
+  the profile's provider and thinking level; `standard` ships no override at all,
+  so it runs the profile's model.
+
 ## Subagents
 
 Subagents inherit the main session: a dispatch passes no model override, so each
@@ -153,9 +219,8 @@ this section, with the provider-agnostic inheritance defaults left to upstream.
 
 If you eject or copy an agent to customize it, leave `model:` and `thinking:`
 out of its frontmatter so it inherits — agent frontmatter wins over anything a
-dispatch passes. Switchable named profiles and per-tier overrides arrive with
-the profile work ([#12](https://github.com/daveHylde/Pibbi/issues/12)); until
-then the session itself is the profile.
+dispatch passes. The session's model comes from the [active profile](#profiles),
+so switching profiles moves every subagent with it.
 
 ## Status icons
 
@@ -281,9 +346,10 @@ their tools would register twice.
 
 ## Doctor
 
-`/pibbi doctor` (the other subcommand of the same `/pibbi` command as
-[`/pibbi role`](#roles)) probes the five machine deps the bundled profiles run on and
-reports found/missing with the path of each:
+`/pibbi doctor` (one of the `/pibbi` subcommands, beside
+[`/pibbi role`](#roles) and [`/pibbi profile`](#profiles)) probes the five machine
+deps the bundled LSP/DAP profiles run on and reports found/missing with the path
+of each:
 
 | Dep | Backs | Install command |
 | --- | --- | --- |

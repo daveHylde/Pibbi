@@ -667,6 +667,7 @@ async function runSmoke(): Promise<void> {
 	const designerAgentDir = path.join(root, "agent-designer");
 	const reviewerAgentDir = path.join(root, "agent-reviewer");
 	const switchedAgentDir = path.join(root, "agent-switched");
+	const profileAgentDir = path.join(root, "agent-profile");
 	// A PATH for the doctor probe: two deps on it, the rest deliberately absent.
 	const doctorPath = path.join(root, "doctor-path");
 	// A PATH with node (so pi itself starts) and nothing else: no language
@@ -674,7 +675,7 @@ async function runSmoke(): Promise<void> {
 	const minimalPath = path.join(root, "minimal-path");
 
 	try {
-		for (const dir of [defaultAgentDir, toggledAgentDir, userAgentDir, plainCwd, userCwd, degradedAgentDir, degradedCwd, minimalPath, doctorPath, designerAgentDir, reviewerAgentDir, switchedAgentDir]) {
+		for (const dir of [defaultAgentDir, toggledAgentDir, userAgentDir, plainCwd, userCwd, degradedAgentDir, degradedCwd, minimalPath, doctorPath, designerAgentDir, reviewerAgentDir, switchedAgentDir, profileAgentDir]) {
 			await fs.mkdir(dir, { recursive: true });
 		}
 		await fs.writeFile(path.join(degradedCwd, "main.go"), "package main\n\nfunc main() {}\n");
@@ -761,6 +762,7 @@ async function runSmoke(): Promise<void> {
 		await checkStatusIcons(defaultAgentDir, plainCwd);
 		await checkRolePresets(designer, reviewer, designerAgentDir, reviewerAgentDir, plainCwd);
 		await checkRoleSwitch(switchedAgentDir, plainCwd, stub.port);
+		await checkProfile(profileAgentDir, plainCwd, stub.port);
 		await checkDoctor(defaultAgentDir, plainCwd, doctorPath);
 	} finally {
 		await stub.close();
@@ -1097,6 +1099,163 @@ async function switchRole(agentDir: string, cwd: string, stubPort: number): Prom
 }
 
 /**
+ * One RPC process driven request by request: write a command, await the
+ * `response` record that carries its name. Used for the profile checks, which
+ * need several round trips through the same session.
+ */
+async function openRpc(
+	agentDir: string,
+	cwd: string,
+	stubPort: number,
+): Promise<{ request: (command: Record<string, unknown>) => Promise<Record<string, unknown>>; close: () => void }> {
+	const child = spawn(
+		resolvePi(),
+		["-e", PKG_ROOT, "-e", STUB_EXTENSION, "--mode", "rpc", "--no-session", "--no-extensions", "--approve"],
+		{
+			cwd,
+			stdio: ["pipe", "pipe", "pipe"],
+			env: {
+				...process.env,
+				PI_CODING_AGENT_DIR: agentDir,
+				PI_SKIP_VERSION_CHECK: "1",
+				PIBBI_SMOKE_PORT: String(stubPort),
+			},
+		},
+	);
+
+	interface Waiter {
+		resolve(record: Record<string, unknown>): void;
+		reject(error: Error): void;
+	}
+	const waiters = new Map<string, Waiter[]>();
+	let buffer = "";
+	let stderr = "";
+
+	const failAll = (message: string): void => {
+		for (const queue of waiters.values()) for (const waiter of queue) waiter.reject(new Error(message));
+		waiters.clear();
+	};
+
+	child.stderr.on("data", (data: Buffer) => {
+		stderr += data.toString();
+	});
+	child.on("error", (error) => failAll(`${error.message}\n${stderr}`));
+	child.on("close", (code) => failAll(`pi exited (code ${code}) before answering. stderr:\n${stderr}`));
+	child.stdout.on("data", (data: Buffer) => {
+		buffer += data.toString();
+		const lines = buffer.split("\n");
+		buffer = lines.pop() ?? "";
+		for (const line of lines) {
+			if (line.trim() === "") continue;
+			let record: Record<string, unknown>;
+			try {
+				record = JSON.parse(line) as Record<string, unknown>;
+			} catch {
+				continue;
+			}
+			if (record.type !== "response" || typeof record.command !== "string") continue;
+			waiters.get(record.command)?.shift()?.resolve(record);
+		}
+	});
+
+	const request = (command: Record<string, unknown>): Promise<Record<string, unknown>> => {
+		const name = String(command.type);
+		return new Promise((resolve, reject) => {
+			const timer = setTimeout(() => {
+				reject(new Error(`${name} did not answer within ${TIMEOUT_MS / 1000}s. stderr:\n${stderr}`));
+				child.kill("SIGKILL");
+			}, TIMEOUT_MS);
+			const queue = waiters.get(name) ?? [];
+			waiters.set(name, queue);
+			queue.push({
+				resolve: (record) => {
+					clearTimeout(timer);
+					resolve(record);
+				},
+				reject: (error) => {
+					clearTimeout(timer);
+					reject(error);
+				},
+			});
+			child.stdin.write(`${JSON.stringify(command)}\n`);
+		});
+	};
+
+	return { request, close: () => child.kill("SIGKILL") };
+}
+
+/** The model layer a `get_state` response reports. */
+function stateModel(record: Record<string, unknown>): { provider?: string; id?: string; thinkingLevel?: string } {
+	const data = record.data as { model?: { provider?: string; id?: string }; thinkingLevel?: string } | undefined;
+	return { provider: data?.model?.provider, id: data?.model?.id, thinkingLevel: data?.thinkingLevel };
+}
+
+/**
+ * A profile applies at startup, `/pibbi profile` shows it without a model run,
+ * `/pibbi profile <name>` switches the running session and persists the choice.
+ * Both profiles point at the stub provider, so no real model is called.
+ */
+async function checkProfile(agentDir: string, cwd: string, stubPort: number): Promise<void> {
+	const settingsFile = path.join(agentDir, "settings.json");
+	const profiles = {
+		"stub-a": {
+			provider: "pibbi-smoke",
+			model: "stub-2",
+			thinkingLevel: "low",
+			tiers: { cheap: { thinkingLevel: "off" } },
+		},
+		"stub-b": { provider: "pibbi-smoke", model: "stub", thinkingLevel: "high" },
+	};
+	await fs.writeFile(settingsFile, JSON.stringify({ pibbi: { profile: "stub-a", profiles } }, null, 2));
+
+	const rpc = await openRpc(agentDir, cwd, stubPort);
+	try {
+		const startup = stateModel(await rpc.request({ type: "get_state" }));
+		check(
+			"the profile active at startup supplies the session's model",
+			startup.provider === "pibbi-smoke" && startup.id === "stub-2",
+			`${startup.provider}/${startup.id}`,
+		);
+		check(
+			"the profile active at startup supplies the thinking level",
+			startup.thinkingLevel === "low",
+			startup.thinkingLevel ?? "none reported",
+		);
+
+		const view = await rpc.request({ type: "prompt", message: "/pibbi profile" });
+		const viewData = view.data as { disposition?: string } | undefined;
+		check("/pibbi profile is handled without a model run", viewData?.disposition === "handled", viewData?.disposition ?? "");
+
+		const switched = await rpc.request({ type: "prompt", message: "/pibbi profile stub-b" });
+		const switchData = switched.data as { disposition?: string } | undefined;
+		check(
+			"/pibbi profile <name> is handled without a model run",
+			switchData?.disposition === "handled",
+			switchData?.disposition ?? "",
+		);
+
+		const after = stateModel(await rpc.request({ type: "get_state" }));
+		check(
+			"a profile switch applies to the running session",
+			after.provider === "pibbi-smoke" && after.id === "stub",
+			`${after.provider}/${after.id}`,
+		);
+
+		const written = JSON.parse(await fs.readFile(settingsFile, "utf8")) as {
+			pibbi?: { profile?: string; profiles?: unknown };
+		};
+		check("the switch persists pibbi.profile", written.pibbi?.profile === "stub-b", written.pibbi?.profile ?? "missing");
+		check(
+			"the switch keeps the profile definitions and their tiers",
+			JSON.stringify(written.pibbi?.profiles) === JSON.stringify(profiles),
+			JSON.stringify(written.pibbi?.profiles),
+		);
+	} finally {
+		rpc.close();
+	}
+}
+
+/**
  * The `/pibbi` command ships in the package's extension list, Pi loads that file
  * on its own without complaint, the command offers both subcommands, and the
  * doctor resolves deps against a PATH: two on the stub, three off it, nothing
@@ -1150,8 +1309,8 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 	check("the command extension registers /pibbi", registered?.name === "pibbi", registered?.name ?? "not registered");
 	const subcommands = registered?.options.getArgumentCompletions?.("")?.map((item) => item.value) ?? [];
 	check(
-		"/pibbi offers the doctor and role subcommands",
-		["doctor", "role"].every((value) => subcommands.includes(value)),
+		"/pibbi offers the doctor, role and profile subcommands",
+		["doctor", "role", "profile"].every((value) => subcommands.includes(value)),
 		subcommands.join(", ") || "none",
 	);
 

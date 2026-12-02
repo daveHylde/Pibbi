@@ -287,7 +287,7 @@ test("a failed install is reported with the command to run by hand", async () =>
 	assert.match(outcome.report, /Still missing after installing: dlv, gopls, debugpy, lldb-dap/);
 });
 
-test("the command registers /pibbi with doctor and role subcommands and never installs without a UI", async () => {
+test("the command registers /pibbi with doctor, role and profile subcommands and never installs without a UI", async () => {
 	let registered:
 		| {
 				name: string;
@@ -314,11 +314,14 @@ test("the command registers /pibbi with doctor and role subcommands and never in
 			sent = message.content;
 		},
 		getSettings: () => ({}),
+		setModel: async () => true,
+		setThinkingLevel: () => undefined,
 	});
 
 	assert.equal(registered?.name, "pibbi");
 	assert.deepEqual(registered?.options.getArgumentCompletions?.("do"), [{ value: "doctor", label: "doctor" }]);
 	assert.deepEqual(registered?.options.getArgumentCompletions?.("ro"), [{ value: "role", label: "role" }]);
+	assert.deepEqual(registered?.options.getArgumentCompletions?.("pr"), [{ value: "profile", label: "profile" }]);
 
 	const ctx = {
 		hasUI: false,
