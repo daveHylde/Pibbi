@@ -106,7 +106,12 @@ export class NilsonComponent {
 		this.start();
 	}
 
-	/** Stop the animation timer; used by tests. */
+	/** Host teardown hook (Component & { dispose?(): void }) — also used by tests. */
+	dispose(): void {
+		this.stop();
+	}
+
+	/** Stop the animation timer. */
 	stop(): void {
 		if (this.timer) clearInterval(this.timer);
 		this.timer = null;
@@ -165,6 +170,7 @@ export default function nilsonExtension(pi: NilsonPi): void {
 	pi.on("session_start", (_event, ctx) => {
 		if (component) return;
 		ctx.ui.setWidget("nilson", (tui, theme) => {
+			component?.dispose(); // host may rebuild the widget; don't orphan the old timer
 			component = new NilsonComponent(tui, theme);
 			return component;
 		});

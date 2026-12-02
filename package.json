@@ -49,7 +49,7 @@
 	},
 	"scripts": {
 		"smoke": "node --experimental-strip-types smoke.ts",
-		"test": "node --experimental-strip-types --test test/doctor.test.ts test/role.test.ts test/profile.test.ts test/copy-last.test.ts test/model-names.test.ts",
+		"test": "node --experimental-strip-types --test test/doctor.test.ts test/role.test.ts test/profile.test.ts test/copy-last.test.ts test/model-names.test.ts test/nilson.test.ts",
 		"typecheck": "tsc --noEmit"
 	},
 	"devDependencies": {
