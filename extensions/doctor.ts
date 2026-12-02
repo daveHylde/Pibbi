@@ -260,7 +260,7 @@ export const TWINS: Record<string, { owns: string; hazard: string }> = {
 	"rpiv-ask-user-question": {
 		owns: "the ask_user_question tool and its card",
 		hazard:
-			"Pi keeps the first extension's tool, so the npm package's full-width card wins over Pibbi's vendored one and the icon-column layout never shows",
+			"Pi keeps the first extension's tool, so the npm package's card wins over Pibbi's vendored one and the icon-column band never shows",
 	},
 };
 

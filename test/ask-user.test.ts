@@ -62,7 +62,9 @@ test("band rows are padded to the terminal, rules drawn edge to edge", () => {
 	// A row wider than the block is cut at the block, never into the right padding.
 	const cut = frameBand([`x`.repeat(200)], 150, rule);
 	assert.equal(visibleWidth(cut[0] ?? ""), 150);
-	assert.equal(cut[0]?.slice(-1), " ".repeat(1).slice(-1), "padded, not overflowing");
+	const { padLeft: cutPad, inner: cutInner } = cardBand(150);
+	const cutPlain = (cut[0] ?? "").replace(/\x1b\[[0-9;]*m/gu, "");
+	assert.equal(cutPlain, `${" ".repeat(cutPad)}${"x".repeat(cutInner)}${" ".repeat(150 - cutPad - cutInner)}`);
 });
 
 test("markers are the digits themselves, in the icon column", () => {

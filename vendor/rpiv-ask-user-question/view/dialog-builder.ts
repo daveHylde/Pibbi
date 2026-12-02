@@ -148,8 +148,8 @@ export class DialogView implements StatefulView<DialogProps> {
 		// Rendered rows, not components: a long question wraps.
 		const headingHeight = headingRowCache.reduce((rows, c) => rows + c.render(width).length, 0);
 
-		// Fixed region sizes (deterministic from structure).
-		// TabBar.render() returns [tabLine, ""] — always 2 rows.
+		// Fixed region sizes (deterministic from structure). The fork's TabBar.render() returns
+		// one row, and the container adds one Spacer under it.
 		const topFixed = 1 + (this.config.isMulti && this.config.tabBar ? 1 : 0) + 1;
 		const bottomFixed = strategy.footerRowCount;
 		const termRows = this.config.getTerminalRows();

@@ -2,16 +2,16 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { displayLabel } from "../../state/i18n-bridge.ts";
 import type { QuestionData } from "../../tool/types.ts";
-import { actionMarker, numberMarker } from "../option-marker.ts";
+import { actionMarker, ICON_COL, numberMarker } from "../option-marker.ts";
 import type { StatefulView } from "../stateful-view.ts";
 import { renderInlineInputRow } from "./inline-input.ts";
 
 const CHECKED = "[✔]";
 const UNCHECKED = "[ ]";
 const BOX_LABEL_GAP = " ";
-// CC parity: description continuation indents to col 2, NOT to the
-// full prefix column. Wrap width still uses prefixVisibleWidth so naturalHeight matches render.
-const CONTINUATION_INDENT = "  ";
+// Pibbi fork: a description starts where its option's label starts — icon column, then the
+// checkbox and its gap — so the card keeps one text column like the transcript does.
+const CONTINUATION_INDENT = " ".repeat(ICON_COL + visibleWidth(`${CHECKED}${BOX_LABEL_GAP}`));
 
 export const MULTI_SUBMIT_LABEL = "Submit";
 
