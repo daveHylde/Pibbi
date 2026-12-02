@@ -996,6 +996,7 @@ async function runSmoke(): Promise<void> {
 		await checkRoleSwitch(switchedAgentDir, plainCwd, stub.port);
 		await checkProfile(profileAgentDir, plainCwd, stub.port);
 		await checkDoctor(defaultAgentDir, plainCwd, doctorPath);
+		await checkModelNames(defaultAgentDir, plainCwd);
 		await checkUpdatePath(pi, root);
 	} finally {
 		await stub.close();
@@ -1565,6 +1566,66 @@ async function checkProfile(agentDir: string, cwd: string, stubPort: number): Pr
  * doctor resolves deps against a PATH: two on the stub, three off it, nothing
  * installed.
  */
+/** Model names: pure derivation, no load cost, and the subcommand reports the derived name. */
+async function checkModelNames(agentDir: string, cwd: string): Promise<void> {
+	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
+		pi?: { extensions?: string[] };
+	};
+	const entry = "./extensions/model-names.ts";
+	check(
+		"model names adds no extension to the manifest (no load cost)",
+		!(manifest.pi?.extensions ?? []).includes(entry),
+		(manifest.pi?.extensions ?? []).join(", "),
+	);
+
+	const names = (await import(pathToFileURL(path.join(PKG_ROOT, entry)).href)) as {
+		modelDisplayName?: (model: { provider: string; id: string; name?: string }, overrides?: Record<string, string>) => string;
+		nameOverrides?: (settings: Record<string, unknown>) => Record<string, string>;
+	};
+	check("model names exports the pure derivation", typeof names.modelDisplayName === "function");
+	check(
+		"the derivation follows the registry name, the id, then an override",
+		names.modelDisplayName?.({ provider: "p", id: "claude-opus-5-5", name: "Claude Opus 5.5 (latest)" }) ===
+			"Claude Opus 5.5" &&
+			names.modelDisplayName?.({ provider: "p", id: "minimax-m3" }) === "MiniMax M3" &&
+			names.modelDisplayName?.({ provider: "p", id: "claude-opus-5-5" }, { "p/claude-opus-5-5": "Opus 5.5" }) ===
+				"Opus 5.5",
+	);
+
+	// Mounting /pibbi derives nothing: the name is computed when it is rendered.
+	let settingsReads = 0;
+	let sent = "";
+	let handler: ((args: string, ctx: unknown) => Promise<void>) | undefined;
+	const pibbi = (await import(pathToFileURL(path.join(PKG_ROOT, "./extensions/pibbi.ts")).href)) as {
+		default?: (pi: unknown) => void;
+	};
+	pibbi.default?.({
+		registerCommand: (_name: string, options: { handler: (args: string, ctx: unknown) => Promise<void> }) => {
+			handler = options.handler;
+		},
+		getSettings: () => {
+			settingsReads += 1;
+			return { pibbi: { modelNames: { overrides: { "openai/gpt-5.6-luna": "Luna" } } } };
+		},
+		sendMessage: (message: { content: string }) => {
+			sent = message.content;
+		},
+	});
+	check("mounting /pibbi derives no model name (no startup cost)", settingsReads === 0, `${settingsReads} settings read(s)`);
+
+	const notices: string[] = [];
+	await handler?.("model-names", {
+		model: { provider: "openai", id: "gpt-5.6-luna" },
+		modelRegistry: { find: () => ({ provider: "openai", id: "gpt-5.6-luna", name: "GPT 5.6 Luna (latest)" }) },
+		ui: { notify: (message: string) => notices.push(message) },
+	});
+	check(
+		"model-names reports the derived name for the current model",
+		sent.startsWith("openai/gpt-5.6-luna → Luna") && sent.includes("Overrides in effect: openai/gpt-5.6-luna"),
+		sent.replace("\n", " | ") || notices[0] || "(nothing)",
+	);
+}
+
 async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Promise<void> {
 	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
 		pi?: { extensions?: string[] };
@@ -1613,8 +1674,8 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 	check("the command extension registers /pibbi", registered?.name === "pibbi", registered?.name ?? "not registered");
 	const subcommands = registered?.options.getArgumentCompletions?.("")?.map((item) => item.value) ?? [];
 	check(
-		"/pibbi offers the doctor, role and profile subcommands",
-		["doctor", "role", "profile"].every((value) => subcommands.includes(value)),
+		"/pibbi offers the doctor, role, profile and model-names subcommands",
+		["doctor", "role", "profile", "model-names"].every((value) => subcommands.includes(value)),
 		subcommands.join(", ") || "none",
 	);
 
