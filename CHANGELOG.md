@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.7.0] - 2026-12-02
+
+### New Features
+
+- **Pibbi owns the footer.** The statusline Pi shows under the editor is now Pibbi's too: `pi install git:github.com/daveHylde/Pibbi` brings upstream [`@narumitw/pi-starship`](https://github.com/narumiruna/pi-starship) 0.68.1's published tree in `vendor/pi-starship/`, so a machine that installs Pibbi renders a bar with **no `pi-starship.toml` at all** — the provider as one Nerd Font glyph, the model's own registry name, the thinking level in a dim brain, context used as `percent(window)` tinted green then yellow at 60% then red at 80%, the working directory and the git branch right-aligned, and any other extension's status in between. It is vendored, not reimplemented: `dist/` ships generated, the two behaviour changes are patches recorded in [`THIRD-PARTY.md`](THIRD-PARTY.md) and re-applied by `scripts/patch-starship.mjs`, and a `pi-starship.toml` you already have is yours byte for byte — Pibbi patches only the built-in config that renders when that file is absent. **If `npm:@narumitw/pi-starship` is installed, remove it first** (`pi remove npm:@narumitw/pi-starship`): both copies call `ctx.ui.setFooter()` and register `/starship`, so the bar is whichever loaded last.
+- **The model card reads the registry's name.** Learning a model's display name used to mean writing `[model.model_aliases]` into `pi-starship.toml` by hand — the `/pibbi model-names` table's whole purpose. The model module now asks the same registry the rest of Pibbi asks, so `Claude Opus 5.5` and `MiMo V2.6 Flash` render from an empty config; an explicit alias still wins, and a model with no registry name falls back to its id exactly as upstream has it. `/pibbi model-names --write` still exists for stock npm pi-starship.
+
+### Improvements
+
+- **`/pibbi doctor` spots a duplicate statusline.** A pi-starship installed as a package never lands in `~/.pi/agent/extensions/`, where 1.6.0's twin check looked, so the check now also reads `settings.packages` (string, pinned and `{source}` forms, skipping non-npm sources and entries with `extensions: []`) and reports the duplicate by install name — `npm:@narumitw/pi-starship` — with `pi remove …` as the remedy, alongside the footer twin (`/starship:1`, last-footer-wins) in an extensions directory.
+- **The vendored tree is checked, not trusted.** `scripts/patch-starship.mjs` applies both patches by content — upstream's `dist/` chunk names are hashed, so no filename is ever matched — and `node scripts/patch-starship.mjs --check` asserts the checked-in tree is patched. `test/starship.test.ts` proves it: apply-twice is byte-stable, reverse-then-apply reproduces the shipped bytes exactly, a moved anchor throws with the file and count, and the model-card order holds against the real chunk. The unit suite is 105 cases over seven files, all still run by `npm test`.
+- **The README says what the bar is:** a new "Footer" section shows the bar, the remove-the-npm-copy command, what each of the two patches does and which file is whose, and the Mono Nerd Font requirement; "Model names" is rewritten for a world where the registry — not an alias table — names the model, and `THIRD-PARTY.md` carries the source, the MIT notice, the upstream commit and the refresh recipe (`npm pack`, three gates).
+
 ## [1.6.0] - 2026-12-02
 
 ### Improvements

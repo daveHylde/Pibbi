@@ -36,6 +36,9 @@ the checkout Pi manages, so `pi update --extensions` is also the update.
 - **One transcript, owned**: an icon-led row per tool call with its
   `reasoning` phrase, framed messages in the same column, `ctrl+o` expansion
   and `/diff` ([transcript](#transcript)).
+- **The footer you actually want**: provider glyph, named model, thinking
+  level, context and branch, on a machine with no starship config at all
+  ([footer](#footer)).
 - **No silent machine changes**: `/pibbi doctor` probes the LSP/DAP deps and
   installs only what you approve.
 
@@ -472,6 +475,64 @@ the number column means owning the whole card, which is a fork of the ask-user
 extension rather than a tweak. Card interaction — navigation, notes, collapse,
 custom answers — is unchanged either way.
 
+## Footer
+
+[`@narumitw/pi-starship`](https://www.npmjs.com/package/@narumitw/pi-starship)
+is Pi's statusline, and Pibbi ships it: upstream 0.68.1's published tree in
+[`vendor/pi-starship/`](vendor/pi-starship/) with two recorded patches (both in
+[`THIRD-PARTY.md`](THIRD-PARTY.md)). A machine that installs Pibbi renders a bar
+with **no `pi-starship.toml` at all**:
+
+```text
+ ✻ Claude Opus 5.5  🧠 medium  42.1%(128k)         ~/repos/Pibbi  main
+```
+
+Left of `$fill`: the provider as one Nerd Font glyph, the model's own
+[name](#model-names), the thinking level in a dim brain, and context used as
+`percent(window)` — green, then yellow at 60%, then red at 80%. Right: the
+directory and the git branch. Anything another extension publishes as a status
+prints in between, because the bar's format carries the generic
+`$extension_status` slot and names no specific status key. A module with nothing
+to say renders nothing.
+
+**If the npm package is installed, remove it first.**
+
+```text
+pi remove npm:@narumitw/pi-starship
+```
+
+Both copies call `ctx.ui.setFooter()` at session start and both register
+`/starship`, which Pi renames to `/starship:1` — the bar becomes whichever copy
+got there last. `/pibbi doctor` reports the duplicate from `settings.json`, and
+names a pi-starship installed in `~/.pi/agent/extensions/` as a twin.
+
+**Your config is yours, byte for byte.** Pibbi patches the *built-in* config,
+which is what renders when `~/.pi/agent/pi-starship.toml` does not exist. A
+config you already have keeps working untouched, `/starship` stays its editor,
+and Pibbi writes no config of its own. The one command that writes is
+[`/pibbi model-names --write`](#model-names), and only when you run it.
+
+**What Pibbi patches** (both re-applied by `scripts/patch-starship.mjs`, both
+asserted by `npm test` and the smoke):
+
+- **the model card reads the registry's name**, so a name renders with no alias
+  table — an explicit `[model.model_aliases]` entry still wins, and a model with
+  no registry name falls back to its id exactly as upstream has it;
+- **the built-in config is the bar above** — provider glyphs for `anthropic`,
+  `claude-bridge`, `opencode` and `opencode-go`, the model without an icon, and
+  the directory/branch pair on the right.
+
+**Requirement: a [Nerd Font](https://www.nerdfonts.com), Mono** — the same
+requirement as the [status icons](#status-icons). Without one the glyphs render
+as boxes; `/starship` → **Presets** → **no-nerd-font** is the emoji-and-text
+variant, and **minimal** is plain text.
+
+Upstream keeps its reference material in the vendored tree: `README.md`, the
+`configure-pi-starship` skill behind `/skill:configure-pi-starship`, and the
+`/starship` menu for presets, profiles and history. A vendored tree is a
+snapshot — refreshing it is a deliberate commit, never an update; the recipe is
+in [`THIRD-PARTY.md`](THIRD-PARTY.md).
+
 ## Model names
 
 `extensions/model-names.ts` is the package's name derivation: one pure
@@ -507,10 +568,15 @@ keyed by **provider and id** so it cannot rename another provider's model:
 `/pibbi model-names` shows what the current model would be called, and which
 overrides are in effect.
 
-The statusline reads none of that on its own, so the same command can hand
-[pi-starship](https://www.npmjs.com/package/@narumitw/pi-starship) the one thing
-it does read — its own `[model.model_aliases]` table — regenerated from the
-registry:
+**The footer Pibbi ships reads that derivation** — that is patch P1, see
+[footer](#footer) — so on a Pibbi machine a model is named correctly with no
+alias table, no generated file and no command.
+
+The table exists for the other case: stock
+[`@narumitw/pi-starship`](https://www.npmjs.com/package/@narumitw/pi-starship),
+installed by you rather than by Pibbi, which renders the raw id and looks names
+up in its own provider-blind `[model.model_aliases]`. For that install the same
+command regenerates the one thing it reads:
 
 ```text
 /pibbi model-names --write   rewrite ~/.pi/agent/pi-starship.toml's alias table
@@ -528,12 +594,12 @@ that is all pi-starship looks up, so when two providers serve one id the choice
 is ranked, not last-wins: a `provider/id` override, then a real registry name
 over one that merely repeats the id, then the provider that sorts first.
 
-**Why the table is not the design:** pi-starship renders the raw model id and
-looks names up in that provider-blind table, so the derivation belongs beside
-the model registry — the model card rendering `modelDisplayName(runtime.model)`
-and the table gone. That is the upstream ask, and `--write` retires the day it
-lands; until then one command keeps a statusline honest, and nothing here fires
-unless you run it.
+**Why the table is not the design:** a provider-blind alias table rots on every
+model release, needs hundreds of entries to cover the registry, and cannot let
+two providers serving one id disagree. The derivation belongs beside the model
+registry, which is what P1 does for the footer Pibbi ships. The command stays
+for the stock package, where nothing else can name a model, and `--write`
+retires the day upstream renders `runtime.model.name` itself.
 
 ## Copy-last
 

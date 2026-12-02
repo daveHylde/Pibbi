@@ -74,6 +74,76 @@ Upstream dependency ranges are declared in Pibbi's root manifest; a refresh that
 changes them must update it, so `pi install` keeps installing what the vendored
 copy imports.
 
+## narumiruna's pi-starship
+
+- Source: <https://github.com/narumiruna/pi-extensions>, directory `packages/pi-starship`
+  (npm [`@narumitw/pi-starship`](https://www.npmjs.com/package/@narumitw/pi-starship) 0.68.1)
+- License: MIT, Copyright (c) 2026 narumiruna — full text in
+  [`vendor/pi-starship/LICENSE`](vendor/pi-starship/LICENSE)
+- Vendored commit: `672e151a038e98eca787bb605dbe7f9ae5d55c4b` (2026-12-01, upstream
+  v0.68.1, npm published 2026-12-02)
+- Vendored into: `vendor/pi-starship/`
+
+pi-starship is the statusline: it renders Pi's footer from Starship-style TOML,
+with provider, model, thinking level, context, directory and branch modules, and
+`/starship` to configure it. Pibbi ships the published tree — `src/`, the
+**generated** `dist/`, `skills/`, `package.json`, `README.md`, `CHANGELOG.md`,
+`LICENSE` and `NOTICES.md`, the lot npm publishes — declares its five runtime
+dependencies (`@narumitw/pi-tui-kit`, `re2js`, `semver`, `smol-toml`, `yaml`) in
+the root manifest, and registers its own entry `./vendor/pi-starship/dist/index.ts`
+and its `skills/configure-pi-starship` skill, since Pi reads Pibbi's manifest and
+not a nested package's.
+
+No fork: the upstream repository is untouched, Pibbi tracks a commit, and the
+two patches below are re-applied by a checked-in script.
+
+### The two local patches
+
+Both are recorded in `scripts/patch-starship.mjs`, which applies them by
+content — `dist/` filenames are hashed by upstream's build, so a patch cannot
+name a file — and fails loudly when a refresh moves an anchor away. The smoke
+asserts the vendored tree is patched, `npm test` asserts the script is
+idempotent, and the CHANGELOG records every patch change.
+
+- **P1 — the model card reads the registry's name** (`src/modules/model.ts` and
+  its chunk). Upstream renders `model_aliases[runtime.model.id]` and otherwise
+  the raw id, ignoring the `runtime.model.name` it is already holding. Pibbi's
+  order: an explicit alias (a user's intent), then the registry name normalized
+  by [`extensions/model-names.ts`](extensions/model-names.ts) — one copy of the
+  rules, same package — then `shorten_model`/the id as upstream has it. This is
+  what makes the generated `[model.model_aliases]` table unnecessary.
+- **P2 — the built-in config is Pibbi's bar** (`src/config.ts` and its chunk).
+  The format, the module defaults and the module choices that a machine with no
+  `pi-starship.toml` renders: Pibbi's bar instead of Pi's native footer. A user
+  who has a config keeps it byte for byte, and `/starship` is still the editor
+  for it — Pibbi writes no config of its own.
+
+Drop a patch as soon as an upstream release carries the same behavior: re-vendor,
+then delete the edits.
+
+### Refreshing the snapshot
+
+On an upstream release, re-vendor the published tarball and record the new
+commit in this file and the CHANGELOG entry, in the same commit:
+
+```bash
+V=0.69.0                                   # the release to take
+npm pack @narumitw/pi-starship@$V          # → narumitw-pi-starship-$V.tgz
+tar -xzf narumitw-pi-starship-$V.tgz       # → package/
+rm -rf vendor/pi-starship                  # the whole tree, patches included
+mv package vendor/pi-starship             # keep skills/, src/, dist/, notices
+node scripts/patch-starship.mjs            # re-applies P1 and P2, loud when an
+                                           # anchor moved — update the script then
+npm install --no-audit --no-fund           # its deps may have moved
+npm test && npx tsc --noEmit && npm run smoke
+```
+
+`npm run typecheck` does not cover `vendor/` — it is upstream's tree, written for
+upstream's own tsconfig. What Pibbi checks is that Pi loads it: the smoke starts a
+real Pi against the package and reads the footer config back from the vendored
+module. Upstream dependency ranges are declared in Pibbi's root manifest; a
+refresh that changes them must update it.
+
 ## Mikey O'Brien's pi-tidy-tools
 
 - Source: <https://github.com/mikeyobrien/pi-tidy-tools> (npm

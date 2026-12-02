@@ -1107,6 +1107,7 @@ async function runSmoke(): Promise<void> {
 		await checkProfile(profileAgentDir, plainCwd, stub.port);
 		await checkDoctor(defaultAgentDir, plainCwd, doctorPath);
 		await checkModelNames(defaultAgentDir, plainCwd);
+		await checkStarship(defaultAgentDir, plainCwd);
 		await checkUpdatePath(pi, root);
 	} finally {
 		await stub.close();
@@ -1914,6 +1915,7 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 	interface CommandOptions {
 		description?: string;
 		getArgumentCompletions?: (prefix: string) => Array<{ value: string }> | null;
+		handler?: (args: string, ctx: unknown) => Promise<void>;
 	}
 	interface Status {
 		id: string;
@@ -1958,6 +1960,152 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 	const lldb = statuses.find((status) => status.id === "lldb-dap");
 	check("a dep absent from the stubbed PATH is missing", lldb?.found === false && lldb.path === null, lldb?.path ?? "");
 	check("probing runs no installer", executions === 0, `${executions} install(s)`);
+
+	// The duplicate that has no directory: the npm pi-starship Pibbi now ships
+	// itself. The command reads it from the settings it already has, never at load.
+	let report = "";
+	module_.default?.({
+		registerCommand: (name: string, options: CommandOptions) => {
+			registered = { name, options };
+		},
+		exec: async () => {
+			executions += 1;
+			return { code: 0 };
+		},
+		sendMessage: (message: { content?: string }) => {
+			report = message.content ?? "";
+		},
+		getSettings: () => ({ packages: ["npm:@narumitw/pi-starship", "git:github.com/daveHylde/Pibbi"] }),
+	});
+	await registered?.options.handler?.("doctor", { hasUI: false, ui: { notify: () => {}, confirm: async () => false } });
+	const twinLine = report.split("\n").find((line) => line.startsWith("Twin:")) ?? "";
+	check(
+		"the doctor reports the duplicate npm install",
+		/npm:@narumitw\/pi-starship/.test(twinLine) && /pi remove npm:@narumitw\/pi-starship/.test(twinLine),
+		twinLine === "" ? report.slice(0, 120) : twinLine,
+	);
+	check("reporting the duplicate installs nothing", executions === 0, `${executions} install(s)`);
+}
+
+/**
+ * The vendored footer: Pibbi's bar is what a machine with no pi-starship.toml
+ * renders, the model card shows the registry's own name (P1), and both recorded
+ * patches are on disk — a refresh that lost one fails here instead of on a
+ * user's statusline. The render itself is read from the vendored module rather
+ * than from a TUI: the footer only draws in TUI mode, and what a footer shows
+ * is its config plus the model card's values.
+ */
+async function checkStarship(agentDir: string, cwd: string): Promise<void> {
+	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
+		pi?: { extensions?: string[]; skills?: string[] };
+	};
+	const entry = "./vendor/pi-starship/dist/index.ts";
+	check(
+		"the manifest loads the vendored pi-starship entry",
+		(manifest.pi?.extensions ?? []).filter((item) => item === entry).length === 1,
+		(manifest.pi?.extensions ?? []).join(", "),
+	);
+	check(
+		"the manifest loads pi-starship's configuration skill",
+		(manifest.pi?.skills ?? []).includes("./vendor/pi-starship/skills"),
+		(manifest.pi?.skills ?? []).join(", "),
+	);
+
+	// The host loader's verdict on the very file the manifest names.
+	await runStartupCheck(resolvePi(), agentDir, cwd, {
+		entry: path.join(PKG_ROOT, entry),
+		label: "vendor/pi-starship/dist/index.ts",
+	});
+
+	const { commands, stderr } = await listCommands(agentDir, cwd);
+	check("no extension load errors while listing /starship", !/failed to load extension/i.test(stderr), stderr.trim());
+	const starship = commands.filter((command) => command.name === "starship");
+	check("/starship is registered exactly once", starship.length === 1, `${starship.length} registration(s)`);
+	check(
+		"/starship loads from vendor/pi-starship/ inside the package",
+		starship[0]?.sourceInfo?.path === path.join(PKG_ROOT, entry),
+		starship[0]?.sourceInfo?.path ?? "not found",
+	);
+	const skill = commands.find((command) => command.source === "skill" && command.name === "skill:configure-pi-starship");
+	check("the vendored configuration skill is discoverable", skill !== undefined, skill?.sourceInfo?.path ?? "not found");
+
+	// The patches, checked by the script that applies them: one source of truth.
+	const patcher = (await import(pathToFileURL(path.join(PKG_ROOT, "scripts/patch-starship.mjs")).href)) as {
+		checkPatches: (root?: string) => string[];
+		PATCHES: Array<{ id: string; what: string }>;
+	};
+	let missing: string[] = [];
+	let patchError = "";
+	try {
+		missing = patcher.checkPatches(path.join(PKG_ROOT, "vendor/pi-starship"));
+	} catch (error) {
+		patchError = error instanceof Error ? error.message : String(error);
+	}
+	check(
+		`both patches are in the vendored tree (${patcher.PATCHES.map((patch) => patch.id).join(", ")})`,
+		missing.length === 0 && patchError === "",
+		patchError === "" ? missing.join(", ") : patchError,
+	);
+
+	// The built-in config is Pibbi's bar — the tree just checked is what a session
+	// with no pi-starship.toml loads.
+	const starshipModule = (await import(pathToFileURL(await starshipChunk("var BUILT_IN_CONFIG = {")).href)) as {
+		loadStarshipConfig: (settingsPath: string) => { source: string; config: { format: string } };
+		MODULE_DEFINITIONS: StarshipModuleDefinition[];
+	};
+	const loaded = starshipModule.loadStarshipConfig(path.join(agentDir, "pi-starship.toml"));
+	check(
+		"the default footer is Pibbi's bar, with no pi-starship.toml",
+		loaded.source === "built-in" && loaded.config.format === STARSHIP_BAR,
+		`${loaded.source}: ${loaded.config.format}`,
+	);
+
+	// P1: the model card reads the registry's name, then falls back to the id, and
+	// an explicit alias still wins. The names are the smoke stub provider's own
+	// models (`test/stub-provider.ts`): `stub-2` is registered as `Stub 2`.
+	const model = starshipModule.MODULE_DEFINITIONS.find((definition) => definition.name === "model");
+	const options = Object.fromEntries(Object.entries(model?.options ?? {}).map(([key, schema]) => [key, schema.default]));
+	const modelName = (runtime: unknown, overrides: Record<string, unknown> = {}): string | undefined =>
+		model?.values?.({ runtime, options: { ...options, ...overrides } })?.model;
+	check(
+		"the model card shows the registry name, not the id (P1)",
+		modelName({ model: { provider: "pibbi-smoke", id: "stub-2", name: "Stub 2" } }) === "Stub 2",
+		String(modelName({ model: { provider: "pibbi-smoke", id: "stub-2", name: "Stub 2" } })),
+	);
+	check(
+		"an explicit model alias still wins over the registry name (P1)",
+		modelName({ model: { provider: "pibbi-smoke", id: "stub-2", name: "Stub 2" } }, { model_aliases: { "stub-2": "Alias" } }) ===
+			"Alias",
+	);
+	check(
+		"a model with no registry name falls back to its id (P1)",
+		modelName({ model: { provider: "pibbi-smoke", id: "stub-2" } }) === "stub-2",
+	);
+}
+
+/** One footer module as the vendored catalog exports it: name, option schemas, values. */
+interface StarshipModuleDefinition {
+	name: string;
+	options?: Record<string, { default?: unknown }>;
+	values?: (context: { runtime: unknown; options: Record<string, unknown> }) => Record<string, string> | undefined;
+}
+
+/** Pibbi's bar, as the README documents it. */
+const STARSHIP_BAR =
+	"$provider$model$thinking$context$extension_status$fill$directory$git_branch";
+
+/**
+ * The one generated chunk holding a named declaration. Upstream's build hashes
+ * chunk filenames, so the name changes on every release and only content is
+ * stable.
+ */
+async function starshipChunk(marker: string): Promise<string> {
+	const dir = path.join(PKG_ROOT, "vendor/pi-starship/dist/chunks");
+	for (const name of await fs.readdir(dir)) {
+		if (!name.endsWith(".ts")) continue;
+		if ((await fs.readFile(path.join(dir, name), "utf8")).includes(marker)) return path.join(dir, name);
+	}
+	throw new Error(`no chunk in vendor/pi-starship/dist/chunks carries ${marker}`);
 }
 
 /** `pibbi.coreRules.disabled` drops the named sections (by tag or id) and leaves the rest intact. */

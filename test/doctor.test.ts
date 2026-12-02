@@ -15,6 +15,7 @@ import pibbiExtension from "../extensions/pibbi.ts";
 import {
 	DEPENDENCIES,
 	TWINS,
+	findPackageTwins,
 	findTwins,
 	planInstalls,
 	probeDependencies,
@@ -356,6 +357,7 @@ test("a twin is found by install name, whoever wrote it", () => {
 	const twins = findTwins("/agent/extensions", { list: listing, isExtension: () => true });
 	assert.deepEqual(twins.map((twin) => path.basename(twin.path)), ["tool-rows", "tool-rows.ts"]);
 	assert.match(twins[0].owns, /the built-in tools/);
+	assert.match(twins[0].note, /fails the second extension/);
 	// A directory the user does not have yet is simply no twins, not a crash.
 	assert.deepEqual(
 		findTwins("/agent/extensions", {
@@ -395,7 +397,7 @@ test("the doctor report names the twin and what it collides over", async () => {
 		probe: { hasModule: () => true },
 		confirm: async () => false,
 		exec: async () => ({ code: 0 }),
-		twins: [{ path: "/agent/extensions/tool-rows", owns: TWINS["tool-rows"] }],
+		twins: [{ path: "/agent/extensions/tool-rows", owns: TWINS["tool-rows"].owns, note: "Pi keeps one registration per tool and fails the second extension — delete the stray copy; Pibbi ships it." }],
 	});
 	assert.match(outcome.report, /Twin: \/agent\/extensions\/tool-rows also registers the built-in tools/);
 	assert.match(outcome.report, /delete the stray copy; Pibbi ships it\./);
@@ -408,4 +410,37 @@ test("the doctor report names the twin and what it collides over", async () => {
 		exec: async () => ({ code: 0 }),
 	});
 	assert.ok(!clean.report.includes("Twin:"));
+});
+
+test("a pi-starship beside Pibbi is the footer twin", () => {
+	const twins = findTwins("/agent/extensions", { list: () => ["pi-starship"], isExtension: () => true });
+	assert.equal(twins.length, 1);
+	assert.match(twins[0].owns, /footer and the \/starship command/);
+	// The wording is the footer's hazard, not the tool registration one.
+	assert.match(twins[0].note, /\/starship:1/);
+	assert.doesNotMatch(twins[0].note, /per tool/);
+});
+
+test("the npm package that also sets the footer is a twin too", () => {
+	const twins = findPackageTwins({
+		packages: ["npm:pi-web-access", "npm:@narumitw/pi-starship", "git:github.com/daveHylde/Pibbi", 7],
+	});
+	assert.deepEqual(
+		twins.map((twin) => twin.path),
+		["npm:@narumitw/pi-starship"],
+	);
+	assert.match(twins[0].owns, /footer and the \/starship command/);
+	// The remedy names the command that removes it, because the copy is a package.
+	assert.match(twins[0].note, /pi remove npm:@narumitw\/pi-starship/);
+
+	// Pinned versions and the settings' object form are the same install.
+	assert.equal(findPackageTwins({ packages: ["npm:@narumitw/pi-starship@0.68.1"] }).length, 1);
+	assert.equal(findPackageTwins({ packages: [{ source: "npm:@narumitw/pi-starship" }] }).length, 1);
+
+	// No packages key, a source that is not npm, and an entry that switches its
+	// own extensions off all register nothing, so none is reported.
+	assert.deepEqual(findPackageTwins(undefined), []);
+	assert.deepEqual(findPackageTwins({}), []);
+	assert.deepEqual(findPackageTwins({ packages: "npm:@narumitw/pi-starship" }), []);
+	assert.deepEqual(findPackageTwins({ packages: [{ source: "npm:@narumitw/pi-starship", extensions: [] }] }), []);
 });
