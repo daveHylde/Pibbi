@@ -1,6 +1,9 @@
 /**
  * smoke.ts — package-load smoke for Pibbi. Runs pi against this package in an
- * isolated agent dir and asserts it loads cleanly. No model involved.
+ * isolated agent dir and asserts it loads cleanly and that the core-rules
+ * extension actually reaches the model's system prompt. No model involved: a
+ * local HTTP stub answers as an OpenAI-compatible provider (test/stub-provider)
+ * so a real pi run builds its prompt and exits.
  *
  *   node --experimental-strip-types smoke.ts          # uses `pi` from PATH
  *   PI_BIN=./node_modules/.bin/pi node --experimental-strip-types smoke.ts
@@ -8,12 +11,23 @@
 
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
+import { createServer, type Server } from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PKG_ROOT = path.dirname(fileURLToPath(import.meta.url));
+const STUB_EXTENSION = path.join(PKG_ROOT, "test", "stub-provider.ts");
 const TIMEOUT_MS = 120_000;
+
+/** Section tags the core-rules extension injects, with text each must carry. */
+const EXPECTED_SECTIONS: Record<string, string> = {
+	pibbi_worktree_changes: "Change repos only in a worktree on its own branch",
+	pibbi_process_waits: "Wait only on processes you started",
+	pibbi_user_input: "Put anything that needs the user's input",
+	pibbi_output_style: "Answer first, then telegraphic facts",
+	pibbi_subagent_dispatch: "Dispatch subagents without a model override",
+};
 
 let failures = 0;
 
@@ -29,12 +43,208 @@ function resolvePi(): string {
 	return bin.includes("/") ? path.resolve(bin) : bin;
 }
 
+/** Local OpenAI-compatible endpoint: answers any request with a canned SSE reply. */
+async function startStubProvider(): Promise<{ port: number; close: () => Promise<void> }> {
+	const server: Server = createServer((req, res) => {
+		req.resume();
+		req.on("end", () => {
+			res.writeHead(200, { "content-type": "text/event-stream" });
+			const chunk = (delta: unknown) =>
+				res.write(
+					`data: ${JSON.stringify({
+						id: "pibbi-smoke",
+						object: "chat.completion.chunk",
+						created: 0,
+						model: "stub",
+						choices: [{ index: 0, delta, finish_reason: null }],
+					})}\n\n`,
+				);
+			chunk({ role: "assistant", content: "ok" });
+			res.write(
+				`data: ${JSON.stringify({
+					id: "pibbi-smoke",
+					object: "chat.completion.chunk",
+					created: 0,
+					model: "stub",
+					choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+				})}\n\n`,
+			);
+			res.write("data: [DONE]\n\n");
+			res.end();
+		});
+	});
+
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const address = server.address();
+	if (address === null || typeof address === "string") throw new Error("stub provider failed to bind a port");
+	return {
+		port: address.port,
+		close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+	};
+}
+
+interface PromptCapture {
+	/** System-prompt sections of the first model request, keyed by section tag. */
+	sections: Record<string, string>;
+	/** The whole built system prompt: every section's text, joined. */
+	prompt: string;
+	stderr: string;
+}
+
+interface CaptureOptions {
+	agentDir: string;
+	cwd: string;
+	stubPort: number;
+}
+
+/**
+ * Start pi against this package, run one prompt, and capture the built system
+ * prompt from the RPC event stream (`message_start` for the system message
+ * carries the sections Pi is sending). Pi is killed as soon as it is captured;
+ * the run never reaches a real provider.
+ */
+async function captureSystemPrompt(options: CaptureOptions): Promise<PromptCapture> {
+	const pi = resolvePi();
+	let stderr = "";
+
+	const child = spawn(
+		pi,
+		[
+			"-e",
+			PKG_ROOT,
+			"-e",
+			STUB_EXTENSION,
+			"--mode",
+			"rpc",
+			"--no-session",
+			"--no-extensions",
+			"--approve",
+		],
+		{
+			cwd: options.cwd,
+			stdio: ["pipe", "pipe", "pipe"],
+			env: {
+				...process.env,
+				PI_CODING_AGENT_DIR: options.agentDir,
+				PI_SKIP_VERSION_CHECK: "1",
+				PIBBI_SMOKE_PORT: String(options.stubPort),
+			},
+		},
+	);
+
+	return await new Promise<PromptCapture>((resolve, reject) => {
+		let captured: Record<string, string> | undefined;
+		let buffer = "";
+		let modelReady = false;
+
+		const finish = (error?: Error): void => {
+			clearTimeout(timer);
+			child.kill("SIGKILL");
+			if (error) reject(error);
+			else if (!captured) reject(new Error(`no system prompt captured. stderr:\n${stderr}`));
+			else
+				resolve({
+					sections: captured,
+					prompt: Object.values(captured).join("\n\n"),
+					stderr,
+				});
+		};
+
+		const timer = setTimeout(
+			() => finish(new Error(`pi did not build a system prompt within ${TIMEOUT_MS / 1000}s. stderr:\n${stderr}`)),
+			TIMEOUT_MS,
+		);
+
+		child.stderr.on("data", (data: Buffer) => {
+			stderr += data.toString();
+		});
+		child.on("error", (error) => finish(error));
+
+		child.stdout.on("data", (data: Buffer) => {
+			buffer += data.toString();
+			// Strict JSONL framing: split on LF only (U+2028/2029 are valid inside strings).
+			const lines = buffer.split("\n");
+			buffer = lines.pop() ?? "";
+			for (const line of lines) {
+				if (line.trim() === "") continue;
+				let record: Record<string, unknown>;
+				try {
+					record = JSON.parse(line) as Record<string, unknown>;
+				} catch {
+					continue;
+				}
+
+				if (record.type === "response" && record.command === "set_model") {
+					if (record.success === true) {
+						modelReady = true;
+						child.stdin.write(`${JSON.stringify({ type: "prompt", message: "smoke" })}\n`);
+					} else {
+						finish(new Error(`set_model failed: ${JSON.stringify(record.error ?? record)}`));
+					}
+				}
+
+				if (record.type === "response" && record.command === "prompt" && record.success !== true && modelReady) {
+					finish(new Error(`prompt rejected: ${JSON.stringify(record.error ?? record)}`));
+				}
+
+				const message = record.message as { role?: string; sections?: Record<string, string> } | undefined;
+				if (record.type === "message_start" && message?.role === "system" && message.sections) {
+					// Keep reading until the message completes: sections are final
+					// on the event that carries them, so capture immediately.
+					captured = message.sections;
+					finish();
+				}
+			}
+		});
+
+		child.on("close", (code) => {
+			if (captured) return;
+			finish(new Error(`pi exited (code ${code}) before building a system prompt. stderr:\n${stderr}`));
+		});
+
+		child.stdin.write(`${JSON.stringify({ type: "set_model", provider: "pibbi-smoke", modelId: "stub" })}\n`);
+	});
+}
+
 async function runSmoke(): Promise<void> {
-	const agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-smoke-agent-"));
+	const pi = resolvePi();
+	const stub = await startStubProvider();
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-smoke-"));
+	const defaultAgentDir = path.join(root, "agent-default");
+	const toggledAgentDir = path.join(root, "agent-toggled");
+	const userAgentDir = path.join(root, "agent-user");
+	const plainCwd = path.join(root, "cwd-plain");
+	const userCwd = path.join(root, "cwd-user");
+
 	try {
-		await runChecks(agentDir);
+		for (const dir of [defaultAgentDir, toggledAgentDir, userAgentDir, plainCwd, userCwd]) {
+			await fs.mkdir(dir, { recursive: true });
+		}
+
+		await runStartupCheck(pi, defaultAgentDir, plainCwd);
+
+		// A run under user settings: two sections disabled, one by tag and one by id.
+		await fs.writeFile(
+			path.join(toggledAgentDir, "settings.json"),
+			JSON.stringify({ pibbi: { coreRules: { disabled: ["pibbi_output_style", "subagent-dispatch"] } } }, null, 2),
+		);
+
+		// A run under a user AGENTS.md that already carries one shipped rule.
+		const userRule = "## Processes\n\nWait only on processes you started: track the PID, never pgrep -f a pattern.\n";
+		await fs.writeFile(path.join(userCwd, "AGENTS.md"), `# My rules\n\n${userRule}`);
+
+		const [plain, toggled, deduped] = await Promise.all([
+			captureSystemPrompt({ agentDir: defaultAgentDir, cwd: plainCwd, stubPort: stub.port }),
+			captureSystemPrompt({ agentDir: toggledAgentDir, cwd: plainCwd, stubPort: stub.port }),
+			captureSystemPrompt({ agentDir: userAgentDir, cwd: userCwd, stubPort: stub.port }),
+		]);
+
+		await checkSections(plain);
+		await checkSectionToggle(toggled);
+		await checkUserOverlap(deduped, userRule);
 	} finally {
-		await fs.rm(agentDir, { recursive: true, force: true });
+		await stub.close();
+		await fs.rm(root, { recursive: true, force: true });
 	}
 
 	console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
@@ -43,12 +253,12 @@ async function runSmoke(): Promise<void> {
 	process.exitCode = failures === 0 ? 0 : 1;
 }
 
-async function runChecks(agentDir: string): Promise<void> {
-	const pi = resolvePi();
+/** pi starts, loads the package and exits cleanly — no model, no prompt. */
+async function runStartupCheck(pi: string, agentDir: string, cwd: string): Promise<void> {
 	let stderr = "";
 	const result = await new Promise<{ code: number; stderr: string }>((resolve, reject) => {
-		const child = spawn(pi, ["-e", PKG_ROOT, "--mode", "rpc"], {
-			cwd: os.tmpdir(),
+		const child = spawn(pi, ["-e", PKG_ROOT, "--mode", "rpc", "--no-session"], {
+			cwd,
 			stdio: ["ignore", "pipe", "pipe"],
 			env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1" },
 		});
@@ -75,6 +285,51 @@ async function runChecks(agentDir: string): Promise<void> {
 	check(`pi loads the package (${pi} -e, rpc mode)`, result.code === 0, result.stderr.trim());
 	check("no extension load errors", !/failed to load extension/i.test(result.stderr));
 	check("no extension warnings", !/extension warning/i.test(result.stderr));
+}
+
+/** Default run: the extension registers and every shipped rule reaches the prompt. */
+async function checkSections(capture: PromptCapture): Promise<void> {
+	check("no extension load errors on a full run", !/failed to load extension/i.test(capture.stderr));
+	check("no extension warnings on a full run", !/extension warning/i.test(capture.stderr));
+
+	for (const [tag, text] of Object.entries(EXPECTED_SECTIONS)) {
+		check(`core rule section "${tag}" is in the system prompt`, tag in capture.sections);
+		check(`"${tag}" carries its rule text`, capture.sections[tag]?.includes(text) === true);
+	}
+}
+
+/** `pibbi.coreRules.disabled` drops the named sections (by tag or id) and leaves the rest intact. */
+async function checkSectionToggle(capture: PromptCapture): Promise<void> {
+	const dropped = ["pibbi_output_style", "pibbi_subagent_dispatch"];
+	check(
+		"disabled sections are absent",
+		dropped.every((tag) => !(tag in capture.sections)),
+		dropped.filter((tag) => tag in capture.sections).join(", ") || "both dropped",
+	);
+	const remaining = Object.keys(EXPECTED_SECTIONS).filter((tag) => !dropped.includes(tag));
+	check(
+		'the other rule sections survive a disabled section',
+		remaining.every((tag) => tag in capture.sections),
+		remaining.filter((tag) => !(tag in capture.sections)).join(", ") || "all present",
+	);
+}
+
+/** A user AGENTS.md that already carries a rule suppresses that shipped section. */
+async function checkUserOverlap(capture: PromptCapture, userRule: string): Promise<void> {
+	const overlaps = /wait only on processes you started/i;
+	check('overlapping rule section "pibbi_process_waits" is not injected', !("pibbi_process_waits" in capture.sections));
+	check(
+		"the user's own copy of the rule is the only occurrence",
+		capture.prompt.match(overlaps)?.length === 1,
+		`${capture.prompt.match(overlaps)?.length ?? 0} occurrence(s)`,
+	);
+	check("the user's AGENTS.md text is still in the prompt", capture.prompt.includes(userRule.trim().split("\n")[0]));
+	const unaffected = Object.keys(EXPECTED_SECTIONS).filter((tag) => tag !== "pibbi_process_waits");
+	check(
+		"unrelated rule sections still ship",
+		unaffected.every((tag) => tag in capture.sections),
+		unaffected.filter((tag) => !(tag in capture.sections)).join(", ") || "all present",
+	);
 }
 
 runSmoke().catch((e) => {
