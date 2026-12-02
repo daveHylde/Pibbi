@@ -13,6 +13,7 @@
 		"image": "https://raw.githubusercontent.com/daveHylde/Pibbi/main/assets/preview.png",
 		"extensions": [
 			"./extensions/pibbi.ts",
+			"./extensions/nilson.ts",
 			"./extensions/roles.ts",
 			"./extensions/profiles.ts",
 			"./extensions/core-rules.ts",
