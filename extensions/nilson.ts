@@ -148,7 +148,7 @@ export class NilsonComponent {
 		this.cachedLines = lines.map((line) =>
 			this.theme.fg("accent", line.slice(0, width).padEnd(width)),
 		);
-		this.cachedLines.push(this.theme.fg("dim", "Hr. Nilson"));
+		this.cachedLines.push(this.theme.fg("dim", "Hr. Nilson".slice(0, width).padEnd(width)));
 		this.cachedWidth = width;
 		this.cachedPos = this.pos;
 		return this.cachedLines;
