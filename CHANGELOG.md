@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0] - 2026-12-02
+
+### Improvements
+
+- **Hr. Nilson is removed.** The animated mascot widget above the editor — and the tiny monkey it put in the spinner slot — was a novelty painted in hand-placed ASCII: 196 lines of frame tables and a component whose only job was to draw an ape, with no behaviour behind it. The file, its six-case test and its manifest entry are gone, so a session is the transcript, the editor and the footer and nothing else. Nothing to do on a machine that had him: the manifest no longer lists the extension and no Pibbi setting, rule or skill named it. The unit suite is 99 cases over six files, all still run by `npm test`.
+- **`/pibbi doctor` no longer calls a leftover directory a twin.** 1.5.0's twin check matched on install name alone, so a `tool-rows/` directory with only helper files left in it — the state this machine actually ended up in — was reported as a second registration that would fail Pi. A twin is now an entry Pi would load: a `.ts`/`.js`/`.mjs` file, or a directory with an `index.*`. An entry under a different name still goes unreported; Pi's own duplicate-registration error is the check that catches that one.
+
 ## [1.5.0] - 2026-12-02
 
 ### New Features
