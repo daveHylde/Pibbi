@@ -1663,7 +1663,7 @@ async function checkProfile(agentDir: string, cwd: string, stubPort: number): Pr
  * doctor resolves deps against a PATH: two on the stub, three off it, nothing
  * installed.
  */
-/** Model names: pure derivation, no load cost, and the subcommand reports the derived name. */
+/** Model names: pure derivation, no load cost, and the subcommand reports the derived name or, on request, writes pi-starship's table. */
 async function checkModelNames(agentDir: string, cwd: string): Promise<void> {
 	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
 		pi?: { extensions?: string[] };
@@ -1678,6 +1678,7 @@ async function checkModelNames(agentDir: string, cwd: string): Promise<void> {
 	const names = (await import(pathToFileURL(path.join(PKG_ROOT, entry)).href)) as {
 		modelDisplayName?: (model: { provider: string; id: string; name?: string }, overrides?: Record<string, string>) => string;
 		nameOverrides?: (settings: Record<string, unknown>) => Record<string, string>;
+		rewriteAliasTable?: (config: string, aliases: Array<[string, string]>) => string;
 	};
 	check("model names exports the pure derivation", typeof names.modelDisplayName === "function");
 	check(
@@ -1721,6 +1722,95 @@ async function checkModelNames(agentDir: string, cwd: string): Promise<void> {
 		sent.startsWith("openai/gpt-5.6-luna → Luna") && sent.includes("Overrides in effect: openai/gpt-5.6-luna"),
 		sent.replace("\n", " | ") || notices[0] || "(nothing)",
 	);
+
+	// --write/--check against a fixture config: the alias table is the only thing
+	// that may change, and a missing config is refused rather than created.
+	const configFile = path.join(agentDir, "pi-starship.toml");
+	const fixture = [
+		'format = "$model"',
+		"",
+		"[model]",
+		"shorten_model = false",
+		"",
+		"[model.model_aliases]",
+		'"stale-id" = "Stale"',
+		"",
+		"[directory]",
+		'format = "$directory"',
+		"",
+	].join("\n");
+	const expected = names.rewriteAliasTable?.(fixture, [
+		["gpt-5.6-luna", "Luna"],
+	]) ?? "";
+
+	const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	try {
+		const registry = {
+			find: () => ({ provider: "openai", id: "gpt-5.6-luna", name: "GPT 5.6 Luna (latest)" }),
+			getAvailable: () => [{ provider: "opencode-go", id: "glm-5.3-flash", name: "GLM 5.3 Flash", type: "chat" }],
+		};
+		const call = async (args: string): Promise<string> => {
+			const lines: string[] = [];
+			await handler?.(args, {
+				model: { provider: "openai", id: "gpt-5.6-luna" },
+				modelRegistry: registry,
+				ui: { notify: (message: string) => lines.push(message) },
+			});
+			return lines.join(" ");
+		};
+
+		await fs.writeFile(configFile, fixture);
+		const drifted = await call("model-names --check");
+		check(
+			"model-names --check reports drift and writes nothing",
+			drifted.includes("drifted") && (await fs.readFile(configFile, "utf8")) === fixture,
+			drifted || "(no notice)",
+		);
+
+		const wrote = await call("model-names --write");
+		const afterWrite = await fs.readFile(configFile, "utf8");
+		check(
+			"model-names --write rewrites only the alias table",
+			afterWrite === expected && wrote.includes("Wrote 1 model names"),
+			wrote || "(no notice)",
+		);
+
+		const again = await call("model-names --write");
+		check(
+			"a second --write is a no-op",
+			again.includes("already current") && (await fs.readFile(configFile, "utf8")) === afterWrite,
+			again || "(no notice)",
+		);
+
+		const current = await call("model-names --check");
+		check("model-names --check is quiet once the table is current", current.includes("already current"), current || "(no notice)");
+
+		const allWrite = await call("model-names --write --all");
+		const allContent = await fs.readFile(configFile, "utf8");
+		check(
+			"model-names --all covers every available chat model",
+			allContent.includes('"glm-5.3-flash" = "GLM 5.3 Flash"') && allContent.includes('"gpt-5.6-luna" = "Luna"'),
+			allWrite || "(no notice)",
+		);
+
+		await fs.rm(configFile);
+		const missing = await call("model-names --write");
+		let created = true;
+		try {
+			await fs.access(configFile);
+		} catch {
+			created = false;
+		}
+		check(
+			"model-names --write refuses to create a missing starship config",
+			!created && missing.includes("nothing written"),
+			missing || "(no notice)",
+		);
+	} finally {
+		if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+	}
 }
 
 async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Promise<void> {
