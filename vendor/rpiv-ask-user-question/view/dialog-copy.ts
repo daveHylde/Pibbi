@@ -12,7 +12,7 @@ export const HINT_PART_NAV = "↑↓ move";
 export const HINT_PART_NEW_LINE = "shift+enter newline";
 export const HINT_PART_CLEAR = "ctrl+u clear";
 export const HINT_PART_TOGGLE = "space toggle";
-export const HINT_PART_TAB = "tab questions";
+export const HINT_PART_TAB = "tab next";
 export const HINT_PART_CANCEL = "esc cancel";
 /**
  * Collapse/expand hint copy is templated on `KEY_PLACEHOLDER` because the

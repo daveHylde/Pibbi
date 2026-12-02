@@ -9,7 +9,7 @@
 	"hint.clear": "ctrl+u clear",
 	"hint.toggle": "space toggle",
 	"hint.notes": "{key} notes",
-	"hint.tab": "tab questions",
+	"hint.tab": "tab next",
 	"hint.collapse": "{key} collapse",
 	"hint.expand_line": "{key} expand · esc cancel",
 	"hint.cancel": "esc cancel",
