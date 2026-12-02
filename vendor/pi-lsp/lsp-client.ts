@@ -205,7 +205,10 @@ export class LspClient {
 
 	request<T = unknown>(method: string, params: unknown, timeoutMs = 15_000): Promise<T> {
 		if (!this.proc || !this.proc.stdin.writable) {
-			return Promise.reject(new Error(`language server ${this.serverId} is not running`));
+			// Name the program: a failed spawn (a missing `gopls`, say) reaches here
+			// before the process error does, and the caller's message is the only
+			// thing the user sees, so it has to say what was tried.
+			return Promise.reject(new Error(`language server ${this.serverId} is not running (${this.command.join(" ")})`));
 		}
 		const id = this.nextId++;
 		const payload = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params }), "utf8");

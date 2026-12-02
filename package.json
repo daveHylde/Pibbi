@@ -1,6 +1,6 @@
 {
 	"name": "pibbi",
-	"version": "0.10.0",
+	"version": "1.0.0",
 	"description": "Opinionated Pi distribution as a native package: curated rules, skills, extensions, and bundled pi-lsp/pi-dap",
 	"type": "module",
 	"license": "MIT",
@@ -10,6 +10,7 @@
 		"url": "git+https://github.com/daveHylde/Pibbi.git"
 	},
 	"pi": {
+		"image": "https://raw.githubusercontent.com/daveHylde/Pibbi/main/assets/preview.png",
 		"extensions": [
 			"./extensions/pibbi.ts",
 			"./extensions/roles.ts",

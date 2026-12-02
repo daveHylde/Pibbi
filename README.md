@@ -1,18 +1,90 @@
 # Pibbi
 
 Opinionated distribution of the [Pi coding agent](https://pi.dev): behavioral
-rules, curated skills, roles that select them, switchable model profiles,
-LSP/DAP packages, a dependency doctor, and subagent model policy — shipped as
-one installable Pi package.
+rules, Matt Pocock's skills suite, roles that select them, switchable model
+profiles, LSP/DAP tools bundled in, a dependency doctor, and a subagent model
+policy — shipped as one installable Pi package. Stable at v1.0.0.
+
+## Install
 
 ```bash
-pi install git:github.com/daveHylde/Pibbi
+pi install git:github.com/daveHylde/Pibbi   # add it
+pi config                                  # see and toggle each piece
+pi update --extensions                      # update to the latest v1.x
+pi remove git:github.com/daveHylde/Pibbi     # take it out again
 ```
 
-Provider-agnostic: Pibbi has no opinion about which model, provider or web
-search you use, and ships no secrets.
+One command is the whole setup: no `npm install`, no config file to write, no
+key to add. The package loads its extensions, skills, prompts and themes from
+the checkout Pi manages, so `pi update --extensions` is also the update.
 
-Work in progress — see issue #1 for the spec.
+## What Pibbi is opinionated about
+
+- **Change repositories in worktrees**, on a branch, never in the primary
+  checkout — one of five shipped [core rules](#core-rules), each switchable.
+- **Matt Pocock's engineering flow**, vendored: grill → spec → tickets →
+  implement → review → retro, plus TDD, debugging and domain-modeling skills.
+- **The role decides the flow**: `developer` by default (the engineering chain,
+  all five rules, LSP/DAP), `designer` as the second preset.
+- **Subagents inherit the session**: same provider/profile, same thinking
+  level; a dispatch never pins `haiku`/`sonnet`/`opus` or a literal model.
+- **Sitrep output** with status marks rendered as Nerd Font icons.
+- **No silent machine changes**: `/pibbi doctor` probes the LSP/DAP deps and
+  installs only what you approve.
+
+## What Pibbi deliberately is not
+
+- **Not a provider or model opinion.** No keys, no default-model mandate, no
+  web-search provider. Profiles are named presets you switch, and with none set
+  Pi's own model and thinking level stand untouched.
+- **Not a personal dotfiles dump.** Repo-specific tooling, per-repo build steps
+  and dotfiles-sync stay in the author's private overlay; the package ships
+  portable rules only.
+- **Not a fork.** It tracks upstream Pi and pins no version, so it can't drift
+  from the agent it configures.
+- **Not an `AGENTS.md`.** Packages can't ship one and Pibbi never writes yours;
+  rules arrive as an extension that injects prompt sections, and a rule you
+  already wrote yourself is not injected again.
+- **Not a config clobberer.** Updates reconcile the package checkout; your
+  `settings.json`, role and profile edits are never rewritten.
+
+## Requirements
+
+- **Pi 1.7.0 or newer** — the release the package is tested against, plus
+  whatever `latest` upstream ships (the [CI smoke](#for-contributors) runs both).
+- **A Mono Nerd Font** — the only visual requirement, for the
+  [status icons](#status-icons). Without one the marks render as plain Unicode,
+  which still reads correctly.
+- **Optional, for language servers and debugging:** `gopls`, `dlv`, `debugpy`,
+  `lldb-dap`, `bash-language-server`, plus the servers Pi's bundled LSP profiles
+  name (`typescript-language-server`, `rust-analyzer`,
+  `lua-language-server`, `pyright-langserver`). `/pibbi doctor` reports which are
+  present and installs the missing ones with your consent; nothing else depends
+  on them.
+- **Node.js 22+** only to run the package's own tests and smoke from a checkout.
+
+## Turning pieces on and off
+
+Every piece is separately switchable, and no switch rewrites another:
+
+- `pi config` — enable or disable any loaded extension, skill, prompt or theme
+  (Tab switches personal/project scope).
+- Pi's `packages` filter (settings) — narrow what the package contributes, using
+  Pi's glob idiom: `["extensions/*", "!extensions/status-icons.ts", "skills"]`.
+- `/pibbi role [name]` — swap the whole selection: skills, rule sections and the
+  bundled LSP/DAP tools, per [Roles](#roles).
+- `pibbi.coreRules.disabled` — drop individual rule sections while the rest
+  keep working, per [Configuring rules](#configuring-rules).
+- `pi remove git:github.com/daveHylde/Pibbi` — all of it, gone.
+
+## Updates and the changelog
+
+After `pi update --extensions`, the next fresh launch shows Pi's "Extension
+Updates" block with the [changelog](CHANGELOG.md) entries newer than the version
+you ran before. Only the package's own files change: the update reconciles the
+checkout and leaves your settings, roles, profiles and rule toggles as they are.
+Releases bump the version and add the changelog entry in the same commit — the
+maintainer checklist is [`docs/RELEASE.md`](docs/RELEASE.md).
 
 ## Core rules
 
@@ -374,3 +446,25 @@ answers with its clear error naming the program.
 Run `/pibbi doctor` again afterwards and the installed deps report found. A dep
 that landed somewhere not on PATH keeps reporting missing until Pi restarts —
 the report says so rather than claiming a success it cannot see.
+
+## For contributors
+
+Pibbi's own checks need nothing but Node 22+ and a `pi` on `PATH`:
+
+```bash
+npm test        # unit tests: doctor probe, roles, profiles (no model calls)
+npm run smoke   # package-load smoke: loads the manifest in an isolated agent
+                # dir, builds a real Pi prompt against a stub provider, and
+                # verifies the shipped rules, skills, roles, profiles, tools and
+                # the update path — no model involved
+npm run typecheck
+```
+
+The smoke is the release gate and the upstream-tracking guard: CI runs it on
+every push and once a day against both the pinned Pi release and `latest`, so an
+upstream release that breaks the manifest shows up as a red build rather than a
+broken install. It also asserts the gallery metadata and that a v1.0 checkout
+keeps the user's settings while showing the new changelog entry. `npm run smoke`
+greps its own output for `ALL PASS`.
+
+Release steps live in [`docs/RELEASE.md`](docs/RELEASE.md).

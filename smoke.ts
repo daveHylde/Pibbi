@@ -1,8 +1,9 @@
 /**
  * smoke.ts — package-load smoke for Pibbi. Runs pi against this package in an
  * isolated agent dir and asserts it loads cleanly, that the vendored skills are
- * discoverable, and that the core-rules extension actually reaches the model's
- * system prompt. No model involved: a local HTTP stub answers as an
+ * discoverable, that the core-rules extension actually reaches the model's
+ * system prompt, that the gallery manifest is complete, and that an update
+ * shows the new changelog entry without touching the user's settings. No model involved: a local HTTP stub answers as an
  * OpenAI-compatible provider (test/stub-provider) so a real pi run builds its
  * prompt and exits.
  *
@@ -653,6 +654,235 @@ async function checkDegradedTools(agentDir: string, cwd: string, minimalPath: st
 	);
 }
 
+/** Stable JSON for comparing a settings subtree across launches. */
+function stableJson(value: unknown): string {
+	if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+	if (value && typeof value === "object") {
+		const entries = Object.entries(value as Record<string, unknown>)
+			.filter(([, item]) => item !== undefined)
+			.sort(([a], [b]) => a.localeCompare(b));
+		return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableJson(item)}`).join(",")}}`;
+	}
+	return JSON.stringify(value);
+}
+
+/** ANSI, OSC and Kitty-graphics escapes stripped, so TUI output reads as text. */
+function plainText(output: string): string {
+	return output
+		.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+		.replace(/\x1b_G[\s\S]*?\x1b\\/g, "")
+		.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")
+		.replace(/\x1b[()][0-9A-B]/g, "");
+}
+
+/**
+ * Launch Pi with a pty, so its interactive startup runs — the only place Pi
+ * draws the "Extension Updates" block and records a package's changelog
+ * version. Kills the child once `done()` agrees or the deadline passes.
+ */
+async function runInteractive(options: {
+	pi: string;
+	script: string;
+	agentDir: string;
+	cwd: string;
+	done: (output: string) => boolean | Promise<boolean>;
+	timeoutMs?: number;
+}): Promise<{ output: string; seen: boolean }> {
+	const timeoutMs = options.timeoutMs ?? 45_000;
+	let output = "";
+	let seen = false;
+
+	// A big enough screen that Pi draws the whole update block, and a shell line
+	// quoted for whichever `script` this host has: util-linux takes `-c`, the BSD
+	// one takes the command as trailing arguments.
+	const line = `stty rows 50 cols 150; exec '${options.pi.replace(/'/g, "'\\''")}' --no-session`;
+	const args =
+		process.platform === "darwin" ? ["-q", "/dev/null", "sh", "-c", line] : ["-q", "-c", line, "/dev/null"];
+
+	const child = spawn(options.script, args, {
+		cwd: options.cwd,
+		detached: true,
+		stdio: ["ignore", "pipe", "pipe"],
+		env: {
+			...process.env,
+			PI_CODING_AGENT_DIR: options.agentDir,
+			PI_SKIP_VERSION_CHECK: "1",
+			TERM: "xterm-256color",
+		},
+	});
+	child.stderr.resume();
+
+	const stop = (): void => {
+		try {
+			process.kill(-child.pid!, "SIGKILL");
+		} catch {
+			/* already gone */
+		}
+	};
+
+	await new Promise<void>((resolve) => {
+		const deadline = Date.now() + timeoutMs;
+		const timer = setInterval(async () => {
+			try {
+				if (await options.done(output)) seen = true;
+			} catch {
+				/* the file is not there yet */
+			}
+			if (!seen && Date.now() < deadline) return;
+			clearInterval(timer);
+			stop();
+			resolve();
+		}, 200);
+		child.on("close", () => {
+			clearInterval(timer);
+			resolve();
+		});
+		child.stdout.on("data", (chunk: Buffer) => {
+			output += chunk.toString("utf8");
+		});
+	});
+
+	return { output: plainText(output), seen };
+}
+
+/** The gallery card: the manifest gate, the preview URL, and the asset behind it. */
+async function checkGallery(): Promise<void> {
+	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
+		keywords?: string[];
+		pi?: { image?: string };
+	};
+	const keywords = manifest.keywords ?? [];
+	check('the manifest carries the "pi-package" keyword', keywords.includes("pi-package"), keywords.join(", ") || "none");
+
+	const image = manifest.pi?.image ?? "";
+	const raw = /^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/main\/(.+\.(?:png|jpe?g|gif|webp))$/.exec(image);
+	check("pi.image is a raw GitHub URL on main", raw !== null, image || "unset");
+	if (!raw) return;
+
+	const rel = raw[1];
+	const bytes = await fs.readFile(path.join(PKG_ROOT, rel)).catch(() => undefined);
+	check(`the asset behind pi.image ships in the repo (${rel})`, bytes !== undefined, rel);
+	if (!bytes) return;
+
+	const isPng = bytes[0] === 0x89 && bytes.subarray(1, 4).toString("latin1") === "PNG";
+	check("the preview asset is a PNG", isPng, `${bytes.length} bytes`);
+	if (!isPng) return;
+	const width = bytes.readUInt32BE(16);
+	const height = bytes.readUInt32BE(20);
+	check("the preview is card-sized (at least 1200x675)", width >= 1200 && height >= 675, `${width}x${height}`);
+}
+
+/**
+ * The update path a v1.0 install takes: Pi records the package's changelog
+ * version on the first launch, shows the newer entries after a version bump,
+ * and never rewrites the settings the user edited.
+ */
+async function checkUpdatePath(pi: string, root: string): Promise<void> {
+	let script: string;
+	try {
+		script = resolveOnPath("script");
+	} catch {
+		check("the update path can be exercised (script(1) available)", false, "no script(1) on PATH");
+		return;
+	}
+
+	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
+		name?: string;
+		version?: string;
+	};
+	const version = manifest.version ?? "";
+	const name = manifest.name ?? "pibbi";
+	const changelog = await fs.readFile(path.join(PKG_ROOT, "CHANGELOG.md"), "utf8");
+	const headings = [...changelog.matchAll(/^##\s+\[(\d+\.\d+\.\d+)\]/gm)].map((match) => match[1]);
+	const previous = headings[1] ?? "0.0.0";
+	check("the changelog's newest entry is the manifest version", headings[0] === version, `${headings[0] ?? "none"} vs ${version}`);
+	check("the changelog carries the release before it, for comparison", headings.length >= 2, headings.slice(0, 3).join(" > "));
+
+	const agentDir = path.join(root, "agent-update");
+	const cwd = path.join(root, "cwd-update");
+	await fs.mkdir(agentDir, { recursive: true });
+	await fs.mkdir(cwd, { recursive: true });
+	const settingsPath = path.join(agentDir, "settings.json");
+	// An existing install carries edits: a role and a disabled rule section.
+	const userSettings = { packages: [PKG_ROOT], pibbi: { role: "designer", coreRules: { disabled: ["output-style"] } } };
+	await fs.writeFile(settingsPath, JSON.stringify(userSettings, null, 2));
+
+	const readSettings = async (): Promise<Record<string, unknown>> =>
+		JSON.parse(await fs.readFile(settingsPath, "utf8")) as Record<string, unknown>;
+	const recordedFor = (settings: Record<string, unknown>): [string, string] | undefined => {
+		const versions = (settings.extensionChangelogVersions ?? {}) as Record<string, string>;
+		const key = Object.keys(versions).find((candidate) => candidate.includes(PKG_ROOT));
+		return key === undefined ? undefined : [key, versions[key]];
+	};
+
+	// Launch one: a fresh install records the version without showing anything.
+	const first = await runInteractive({
+		pi,
+		script,
+		agentDir,
+		cwd,
+		done: async () => recordedFor(await readSettings()) !== undefined,
+	});
+	const afterFirst = await readSettings();
+	const recorded = recordedFor(afterFirst);
+	check(
+		"a fresh launch records the package's changelog version",
+		recorded?.[1] === version,
+		recorded ? recorded[1] : "nothing recorded",
+	);
+	check(
+		"the first launch keeps the user's Pibbi settings",
+		stableJson(afterFirst.pibbi) === stableJson(userSettings.pibbi),
+		stableJson(afterFirst.pibbi),
+	);
+	if (!recorded || !first.seen) {
+		check("the update path can be exercised (interactive launch ran)", false, first.output.slice(-300) || "no output");
+		return;
+	}
+
+	// An existing install on the previous release: rewind what Pi last saw.
+	const [key] = recorded;
+	await fs.writeFile(
+		settingsPath,
+		JSON.stringify(
+			{
+				...afterFirst,
+				extensionChangelogVersions: { ...(afterFirst.extensionChangelogVersions as object), [key]: previous },
+			},
+			null,
+			2,
+		),
+	);
+
+	// Launch two: the update. Pi must draw the new entry and record the version.
+	const second = await runInteractive({
+		pi,
+		script,
+		agentDir,
+		cwd,
+		done: (output) => output.includes("Extension Updates"),
+	});
+	check('the next launch shows the "Extension Updates" block', second.seen, second.output.slice(-400) || "no output");
+	check(
+		`the update block carries the v${version} entry`,
+		second.output.includes(`${name} [${version}]`),
+		second.output.includes(`[${version}]`) ? "entry rendered" : second.output.slice(-400),
+	);
+
+	const afterSecond = await readSettings();
+	check(
+		"the update keeps the user's Pibbi settings",
+		stableJson(afterSecond.pibbi) === stableJson(userSettings.pibbi),
+		stableJson(afterSecond.pibbi),
+	);
+	check("the update records the new version", recordedFor(afterSecond)?.[1] === version, recordedFor(afterSecond)?.[1] ?? "nothing recorded");
+	check(
+		"the update keeps the user's package declaration untouched",
+		stableJson(afterSecond.packages) === stableJson(userSettings.packages),
+		stableJson(afterSecond.packages),
+	);
+}
+
 async function runSmoke(): Promise<void> {
 	const pi = resolvePi();
 	const stub = await startStubProvider();
@@ -699,6 +929,7 @@ async function runSmoke(): Promise<void> {
 		await runStartupCheck(pi, defaultAgentDir, plainCwd);
 		await checkSkills(defaultAgentDir, plainCwd);
 		await checkPublished();
+		await checkGallery();
 
 		// A run under user settings: two sections disabled, one by tag and one by id.
 		await fs.writeFile(
@@ -764,6 +995,7 @@ async function runSmoke(): Promise<void> {
 		await checkRoleSwitch(switchedAgentDir, plainCwd, stub.port);
 		await checkProfile(profileAgentDir, plainCwd, stub.port);
 		await checkDoctor(defaultAgentDir, plainCwd, doctorPath);
+		await checkUpdatePath(pi, root);
 	} finally {
 		await stub.close();
 		await fs.rm(root, { recursive: true, force: true });

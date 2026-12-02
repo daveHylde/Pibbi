@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.0] - 2026-12-02
+
+### New Features
+
+- **Gallery listing:** `package.json` carries the `pi-package` keyword and a `pi.image` preview (`assets/preview.png`) at a stable raw GitHub URL on `main`, so the package card shows Pibbi's role output and status-icon reply rather than a bare title.
+- **v1.0.0:** the manifest version and this entry are the release; Pi matches a package changelog entry against `version`, shows the entries newer than the version it last saw under "Extension Updates" on the next fresh launch, and records the new version there.
+
+### Improvements
+
+- **README finalized for a first release:** it now opens with what Pibbi is opinionated about and what it deliberately is not, the install/update/remove commands and requirements (Pi 1.7.0 or newer, a Mono Nerd Font for the status icons, optional LSP/DAP deps that `/pibbi doctor` reports), and how to take pieces apart — `pi config`, `/pibbi role`, per-rule settings and Pi's own package filters.
+- **Update path verified:** the package-load smoke declares Pibbi in a temp agent directory with edited Pibbi settings, launches Pi in a pty twice — once at the current version and once with the recorded changelog version rewound to the previous release — and asserts the second launch shows `Extension Updates` with this entry while the user's Pibbi settings and package declaration stay as written.
+- **A failed language-server start names the program:** the vendored `pi-lsp` reported only "language server go is not running" when the spawn failed before the process error landed, which hid the missing `gopls` the user has to install; the message now carries the command it tried to run.
+
 ## [0.10.0] - 2026-12-02
 
 ### New Features
