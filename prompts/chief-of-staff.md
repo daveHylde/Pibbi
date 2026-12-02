@@ -1,0 +1,6 @@
+---
+description: Delegate the work to fresh subagents and remember what it taught you in a dated wiki, so the next session picks up the thread.
+argument-hint: "[context]"
+---
+
+Use the `chief-of-staff` skill: read its `SKILL.md` and follow it. Context: $ARGUMENTS

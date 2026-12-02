@@ -394,6 +394,31 @@ async function checkSkills(agentDir: string, cwd: string): Promise<void> {
 
 	const deprecated = skills.filter((skill) => skill.sourceInfo?.path?.includes(`${path.sep}deprecated${path.sep}`));
 	check("no skill from the upstream deprecated/ suite is loaded", deprecated.length === 0, deprecated.map((s) => s.name).join(", "));
+
+	const prompts = commands.filter((command) => command.source === "prompt");
+	const promptPaths = new Map(prompts.map((prompt) => [prompt.name.replace(/^\//, ""), prompt.sourceInfo?.path ?? ""]));
+	const promptless = vendored.filter((name) => !promptPaths.has(name));
+	check(
+		"every vendored skill has a /<name> prompt template",
+		promptless.length === 0,
+		promptless.length === 0 ? `${prompts.length} prompts` : `missing: ${promptless.join(", ")}`,
+	);
+
+	const strayPrompt = [...promptPaths]
+		.filter(([name]) => !vendored.includes(name))
+		.map(([name]) => name);
+	check(
+		"every prompt template is backed by a vendored skill",
+		strayPrompt.length === 0,
+		strayPrompt.length === 0 ? "" : `stray: ${strayPrompt.join(", ")}`,
+	);
+
+	const outsidePrompts = [...promptPaths].filter(([, file]) => !file.startsWith(path.join(PKG_ROOT, "prompts") + path.sep));
+	check(
+		"every prompt template resolves inside the package's prompts/ dir",
+		outsidePrompts.length === 0,
+		outsidePrompts.length === 0 ? "" : `outside: ${outsidePrompts.map(([name]) => name).join(", ")}`,
+	);
 }
 
 /** Every file on disk under the packaged resource dirs, relative to the package root. */

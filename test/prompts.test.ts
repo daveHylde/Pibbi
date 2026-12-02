@@ -1,0 +1,85 @@
+/**
+ * Prompt wrappers: every shipped skill gets a `/name` template, and each one
+ * routes to its skill rather than repeating it.
+ *
+ * The seam worth pinning is drift: a skill added (or renamed) upstream without
+ * its template is a command that silently does not exist, and a template whose
+ * description fell behind its skill routes the model on stale wording. Both are
+ * cheap to check from the files, so the suite reads the trees directly instead
+ * of loading the package.
+ */
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+
+const PACKAGE_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+
+/** The `key: value` lines of a Markdown file's frontmatter, unquoted. */
+function frontmatter(file: string): Record<string, string> {
+	const text = fs.readFileSync(file, "utf8");
+	const match = /^---\n([\s\S]*?)\n---\n/.exec(text);
+	assert.ok(match, `${file} has no frontmatter`);
+	const fields: Record<string, string> = {};
+	for (const line of match[1].split("\n")) {
+		const colon = line.indexOf(":");
+		if (colon === -1) continue;
+		fields[line.slice(0, colon).trim()] = line
+			.slice(colon + 1)
+			.trim()
+			.replace(/^"(.*)"$/, "$1");
+	}
+	return fields;
+}
+
+/** Every shipped skill: its directory name, its declared name and its description. */
+function skills(): Array<{ name: string; description: string }> {
+	const found: Array<{ name: string; description: string }> = [];
+	for (const suite of fs.readdirSync(path.join(PACKAGE_ROOT, "skills"))) {
+		const suiteDir = path.join(PACKAGE_ROOT, "skills", suite);
+		if (!fs.statSync(suiteDir).isDirectory()) continue;
+		for (const dir of fs.readdirSync(suiteDir)) {
+			const file = path.join(suiteDir, dir, "SKILL.md");
+			if (!fs.existsSync(file)) continue;
+			const fields = frontmatter(file);
+			assert.equal(fields.name, dir, `${file} declares "${fields.name}"`);
+			found.push({ name: dir, description: fields.description });
+		}
+	}
+	return found;
+}
+
+/** Every prompt template shipped in `prompts/`, by command name. */
+function prompts(): Map<string, { description: string; body: string }> {
+	const dir = path.join(PACKAGE_ROOT, "prompts");
+	const found = new Map<string, { description: string; body: string }>();
+	for (const file of fs.readdirSync(dir)) {
+		if (!file.endsWith(".md")) continue;
+		const fields = frontmatter(path.join(dir, file));
+		found.set(path.basename(file, ".md"), {
+			description: fields.description,
+			body: fs.readFileSync(path.join(dir, file), "utf8"),
+		});
+	}
+	return found;
+}
+
+test("every shipped skill has a prompt template", () => {
+	const shipped = prompts();
+	for (const skill of skills()) {
+		assert.ok(shipped.has(skill.name), `no prompts/${skill.name}.md`);
+	}
+});
+
+test("every prompt template routes to a shipped skill of the same name", () => {
+	const byName = new Map(skills().map((skill) => [skill.name, skill]));
+	for (const [name, prompt] of prompts()) {
+		const skill = byName.get(name);
+		assert.ok(skill, `prompts/${name}.md has no skill`);
+		assert.equal(prompt.description, skill.description, `prompts/${name}.md description drifted`);
+		assert.match(prompt.body, new RegExp("Use the `" + name + "` skill"));
+		assert.match(prompt.body, /\$ARGUMENTS/, `prompts/${name}.md drops the arguments`);
+	}
+});
