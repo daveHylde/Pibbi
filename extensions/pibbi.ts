@@ -13,6 +13,7 @@
  */
 
 import { INSTALL_TIMEOUT_MS, runDoctor } from "./doctor.ts";
+import { modelDisplayName, nameOverrides } from "./model-names.ts";
 import { runProfileCommand } from "./profiles.ts";
 import { runRoleCommand, type RoleCommandApi } from "./roles.ts";
 
@@ -47,16 +48,37 @@ interface PiLike extends RoleCommandApi {
 
 const SUBCOMMANDS: Array<{ value: string; label: string }> = [
 	{ value: "doctor", label: "doctor" },
+	{ value: "model-names", label: "model-names" },
 	{ value: "role", label: "role" },
 	{ value: "profile", label: "profile" },
 ];
 
 const USAGE =
-	"Usage: /pibbi doctor — probe and install machine dependencies; /pibbi role [name] — show or switch the active role; /pibbi profile [name] — show or switch the active model profile";
+	"Usage: /pibbi doctor — probe and install machine dependencies; /pibbi role [name] — show or switch the active role; /pibbi profile [name] — show or switch the active model profile; /pibbi model-names — show the derived display name of the current model";
+
+/**
+ * `/pibbi model-names`: the display name the current model would carry on a
+ * statusline, derived by `model-names.ts` from the registry name or the id.
+ * A statusline card cannot ask Pibbi for it yet (see the README), so this shows
+ * the derivation and which overrides are in effect.
+ */
+async function reportModelNames(ctx: CommandContext, pi: PiLike): Promise<void> {
+	const overrides = nameOverrides(pi.getSettings());
+	const model = ctx.model?.provider && ctx.model.id ? { provider: ctx.model.provider, id: ctx.model.id } : undefined;
+	if (!model) {
+		ctx.ui.notify("No model selected yet.", "warning");
+		return;
+	}
+	const registryName = (ctx.modelRegistry?.find(model.provider, model.id) as { name?: string } | undefined)?.name;
+	const lines = [`${model.provider}/${model.id} → ${modelDisplayName({ ...model, name: registryName }, overrides)}`];
+	const applied = Object.keys(overrides).join(", ");
+	if (applied) lines.push(`Overrides in effect: ${applied}`);
+	pi.sendMessage({ customType: "pibbi-model-names", content: lines.join("\n"), display: true });
+}
 
 export default function pibbiExtension(pi: PiLike): void {
 	pi.registerCommand("pibbi", {
-		description: "Probe and install Pibbi's machine dependencies, and show or switch the active role or profile",
+		description: "Probe and install Pibbi's machine dependencies, show or switch the active role or profile, and show a model's derived display name",
 		getArgumentCompletions: (prefix) => {
 			const items = SUBCOMMANDS.filter((item) => item.value.startsWith(prefix));
 			return items.length > 0 ? items : null;
@@ -69,6 +91,10 @@ export default function pibbiExtension(pi: PiLike): void {
 			}
 			if (subcommand === "profile") {
 				await runProfileCommand(rest.join(" "), ctx, pi);
+				return;
+			}
+			if (subcommand === "model-names") {
+				await reportModelNames(ctx, pi);
 				return;
 			}
 			if (subcommand !== "doctor") {

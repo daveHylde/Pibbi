@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.0] - 2026-12-02
+
+### New Features
+
+- **Model names derived, not tabled:** `extensions/model-names.ts` exports the pure `modelDisplayName({ provider, id, name })` — no I/O, no network, and nothing derived at load. Order: an override keyed `provider/id` (so a hand-written short alias like `Opus 5.5` keeps working and cannot leak to another provider serving the same id), then the registry's own name normalized, then the id derived. The rules earn their place one at a time: parentheticals and context badges dropped, dated and build tails dropped, one separator style, version tokens merged, acronyms and brand capitals kept, everything else Title Case — so `claude-opus-5-5` → `Claude Opus 5.5`, `minimax-m3` → `MiniMax M3`, `hy4-flash` → `Hy4 Flash`, and a brand-new model is right with no edit anywhere.
+- **`/pibbi model-names`** shows the name the current model would carry on a statusline, plus which overrides are in effect — the derivation working before anything renders it.
+
+### Improvements
+
+- **Statusline gap recorded, not hidden:** pi-starship's `[model]` module renders the raw id and reads only its own provider-blind alias table, so a statusline cannot call Pibbi's helper yet. Rather than generate that table — a hand-kept list that rots on every release and cannot let two providers disagree — the README documents the rules and the override key, and the derivation waits for the statusline to ask for a name.
+- **Unit-tested at the ticket's rule table:** `npm test` has one case per rule for registry names and for derived ids, plus the provider rule (one id, two names) and the override rule (wins, and only for its provider). The smoke asserts the module adds no extension to the manifest, that mounting `/pibbi` derives nothing, and that the subcommand reports the derived name.
+
 ## [1.1.0] - 2026-12-02
 
 ### New Features

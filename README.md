@@ -359,6 +359,51 @@ the number column means owning the whole card, which is a fork of the ask-user
 extension rather than a tweak. Card interaction — navigation, notes, collapse,
 custom answers — is unchanged either way.
 
+## Model names
+
+`extensions/model-names.ts` is the package's name derivation: one pure
+`modelDisplayName({ provider, id, name })`, no I/O, no network, nothing computed
+at load. It reads the provider registry's own name first and derives from the
+id only when that name is missing or just repeats the id:
+
+| Rule | Before | After |
+| --- | --- | --- |
+| Parentheticals dropped | `Claude Haiku 4.5 (latest)` | `Claude Haiku 4.5` |
+| Context badges dropped | `Claude Opus 5.5 1M` | `Claude Opus 5.5` |
+| Dated and build tails dropped | `DeepSeek V4.1 Flash 1017` | `DeepSeek V4.1 Flash` |
+| One separator style | `MiMo-V2.6-Flash` | `MiMo V2.6 Flash` |
+| Version tokens merged | `claude-opus-5-5` | `Claude Opus 5.5` |
+| Acronyms keep case | `gpt-5.6-luna` | `GPT 5.6 Luna` |
+| Brands keep capitals | `minimax-m3` | `MiniMax M3` |
+| Everything else Title Case | `hy4-flash` | `Hy4 Flash` |
+
+Nothing is configured per model, so a model released tomorrow is named
+correctly. The one override exists for a registry name that is genuinely wrong,
+keyed by **provider and id** so it cannot rename another provider's model:
+
+```json
+{
+  "pibbi": {
+    "modelNames": {
+      "overrides": { "anthropic/claude-opus-5-5": "Opus 5.5" }
+    }
+  }
+}
+```
+
+`/pibbi model-names` shows what the current model would be called, and which
+overrides are in effect.
+
+**Where it is not shown yet:** [pi-starship](https://www.npmjs.com/package/@narumitw/pi-starship)
+renders the raw model id and looks names up in its own
+`[model.model_aliases]` table, keyed by id alone — an extension cannot hand it a
+name. Pibbi therefore ships the derivation and no generated table: a table would
+be a hand-kept list that rots on every release, would need ~900 entries to cover
+every provider, and could not let two providers serving one id disagree. The
+derivation belongs beside the model registry, so the statusline card can render
+`modelDisplayName(runtime.model)` and its alias table goes away — that is the
+upstream ask; Pibbi carries the function until it lands.
+
 ## Copy-last
 
 `/copy-last` (or `ctrl+shift+y`) puts the assistant's last text reply on the
