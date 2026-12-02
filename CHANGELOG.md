@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.0] - 2026-12-02
+
+### New Features
+
+- **Status icons:** `extensions/status-icons.ts` renders the output-style status marks as outlined-circle Nerd Font icons in green/yellow/red/blue — ✔ done, ℹ be aware, ✘ not done, ➜ next action. A display-only Markdown transformer swaps them on assistant replies, so the session and the model context keep the plain Unicode marks and non-Pi clients still read normally. Models cannot emit private-use glyphs, which is why the swap happens at render time.
+- **Portable by default:** the only requirement is a Nerd Font, documented in the README. No terminal configuration ships — a terminal that draws the icons two cells wide (Ghostty's `font-codepoint-map`) stays a user-side tweak, and each icon is followed by a plain space so, with a Mono Nerd Font, the replacement keeps the original cell width.
+
+### Improvements
+
+- **Load smoke asserts the extension registers:** it checks the extension is in the package manifest, calls the factory, and asserts the registered transformer runs on assistant replies only and maps each mark to its colored icon — leaving a mark inside a sentence, other Markdown and Nerd-Font-free text untouched.
+
 ## [0.4.0] - 2026-12-02
 
 ### New Features

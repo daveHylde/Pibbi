@@ -16,7 +16,7 @@ import { accessSync, constants } from "node:fs";
 import { createServer, type Server } from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const PKG_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const STUB_EXTENSION = path.join(PKG_ROOT, "test", "stub-provider.ts");
@@ -698,6 +698,7 @@ async function runSmoke(): Promise<void> {
 		await checkUserOverlap(deduped, userRule);
 		await checkDegradedTools(degradedAgentDir, degradedCwd, minimalPath);
 		await checkBundled(defaultAgentDir, plainCwd);
+		await checkStatusIcons(defaultAgentDir, plainCwd);
 	} finally {
 		await stub.close();
 		await fs.rm(root, { recursive: true, force: true });
@@ -709,11 +710,18 @@ async function runSmoke(): Promise<void> {
 	process.exitCode = failures === 0 ? 0 : 1;
 }
 
-/** pi starts, loads the package and exits cleanly — no model, no prompt. */
-async function runStartupCheck(pi: string, agentDir: string, cwd: string): Promise<void> {
+/** pi starts, loads the package (or a single extension file) and exits cleanly — no model, no prompt. */
+async function runStartupCheck(
+	pi: string,
+	agentDir: string,
+	cwd: string,
+	options: { entry?: string; label?: string } = {},
+): Promise<void> {
+	const entry = options.entry ?? PKG_ROOT;
+	const label = options.label ?? "the package";
 	let stderr = "";
 	const result = await new Promise<{ code: number; stderr: string }>((resolve, reject) => {
-		const child = spawn(pi, ["-e", PKG_ROOT, "--mode", "rpc", "--no-session"], {
+		const child = spawn(pi, ["-e", entry, "--mode", "rpc", "--no-session"], {
 			cwd,
 			stdio: ["ignore", "pipe", "pipe"],
 			env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1" },
@@ -738,9 +746,9 @@ async function runStartupCheck(pi: string, agentDir: string, cwd: string): Promi
 		});
 	});
 
-	check(`pi loads the package (${pi} -e, rpc mode)`, result.code === 0, result.stderr.trim());
-	check("no extension load errors", !/failed to load extension/i.test(result.stderr));
-	check("no extension warnings", !/extension warning/i.test(result.stderr));
+	check(`pi loads ${label} (${pi} -e, rpc mode)`, result.code === 0, result.stderr.trim());
+	check(`no extension load errors from ${label}`, !/failed to load extension/i.test(result.stderr));
+	check(`no extension warnings from ${label}`, !/extension warning/i.test(result.stderr));
 }
 
 /** Default run: the extension registers and every shipped rule reaches the prompt. */
@@ -762,6 +770,81 @@ async function checkSections(capture: PromptCapture): Promise<void> {
 		absent.length === 0,
 		absent.length === 0 ? advertised.join(", ") : `absent: ${absent.join(", ")}`,
 	);
+}
+
+/**
+ * The status-icons extension ships in the package's extension list, Pi loads
+ * that file on its own without complaint, and the registered transformer turns
+ * each status mark into its colored Nerd Font icon and one plain space — no
+ * terminal-specific configuration.
+ */
+async function checkStatusIcons(agentDir: string, cwd: string): Promise<void> {
+	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
+		pi?: { extensions?: string[] };
+	};
+	const entry = "./extensions/status-icons.ts";
+	check(
+		`the manifest loads ${entry}`,
+		(manifest.pi?.extensions ?? []).includes(entry),
+		(manifest.pi?.extensions ?? []).join(", "),
+	);
+
+	// The host loader's verdict on the very file the manifest names: a syntax
+	// error, a missing export or a bad registration would surface here.
+	await runStartupCheck(resolvePi(), agentDir, cwd, {
+		entry: path.join(PKG_ROOT, entry),
+		label: "extensions/status-icons.ts",
+	});
+
+	const module_ = (await import(pathToFileURL(path.join(PKG_ROOT, entry)).href)) as {
+		default?: (pi: unknown) => void;
+	};
+	let transform: ((markdown: string) => string) | undefined;
+	let messageTypes: string[] | undefined;
+	if (typeof module_.default === "function") {
+		module_.default({
+			registerMarkdownTransformer: (transformer: (markdown: string) => string, options?: { messageTypes?: string[] }) => {
+				transform = transformer;
+				messageTypes = options?.messageTypes;
+			},
+		});
+	}
+	const render = transform ?? ((markdown: string) => markdown);
+	check("the status-icons extension registers a markdown transformer", transform !== undefined);
+	check(
+		"the transformer runs on assistant replies only",
+		JSON.stringify(messageTypes) === '["assistant"]',
+		JSON.stringify(messageTypes),
+	);
+
+	// One line per status mark: green check, yellow info, red cross, blue arrow —
+	// each the outlined-circle Nerd Font icon in a single cell plus one space.
+	const EXPECTED_ICONS: Array<[string, string]> = [
+		["\u2714", "\x1b[32m\u{f05e1}\x1b[39m"],
+		["\u2139", "\x1b[33m\u{f02fd}\x1b[39m"],
+		["\u2718", "\x1b[31m\u{f015a}\x1b[39m"],
+		["\u279c", "\x1b[34m\u{f0057}\x1b[39m"],
+	];
+	for (const [mark, icon] of EXPECTED_ICONS) {
+		const rendered = render(`${mark} status line\n`);
+		check(`"${mark}" renders its Nerd Font icon`, rendered === `${icon} status line\n`, JSON.stringify(rendered));
+		check(`"${mark}" is replaced, not kept`, !rendered.includes(mark), JSON.stringify(rendered));
+	}
+
+	const allMarks = EXPECTED_ICONS.map(([mark, icon]) => `${mark} ${icon}`).join(" | ");
+	const block = render(EXPECTED_ICONS.map(([mark]) => `${mark} one`).join("\n"));
+	check(
+		"four consecutive status lines all render",
+		EXPECTED_ICONS.every(([, icon]) => block.includes(icon)),
+		allMarks,
+	);
+	check(
+		"a mark opens a bulleted line and the icon takes the mark's cell",
+		render("- \u279c next\n") === "- \x1b[34m\u{f0057}\x1b[39m next\n",
+		JSON.stringify(render("- \u279c next\n")),
+	);
+	check("a mark inside a sentence is left alone", render("Use \u2714 freely.\n") === "Use \u2714 freely.\n");
+	check("markdown without status marks is unchanged", render("# Title\n\nplain text\n") === "# Title\n\nplain text\n");
 }
 
 /** `pibbi.coreRules.disabled` drops the named sections (by tag or id) and leaves the rest intact. */

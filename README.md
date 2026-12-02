@@ -62,6 +62,39 @@ session.
 Pibbi deliberately does not ship an `AGENTS.md` and never writes to yours:
 updates ship freshly through the package, your edits stay yours.
 
+## Status icons
+
+Pibbi's output-style rule has the model lead each reply line with a status
+mark. `extensions/status-icons.ts` renders those marks as outlined-circle
+Nerd Font icons, colored by status:
+
+| Mark | Icon | Color | Means |
+| --- | --- | --- | --- |
+| `✔` | `nf-md-check_circle_outline` (U+F05E1) | green | done |
+| `ℹ` | `nf-md-information_outline` (U+F02FD) | yellow | be aware |
+| `✘` | `nf-md-close_circle_outline` (U+F015A) | red | not done / error |
+| `➜` | `nf-md-arrow_right_circle_outline` (U+F0057) | blue | next action |
+
+**Requirement: a [Nerd Font](https://www.nerdfonts.com).** That is the only
+setup — no terminal configuration, no font mapping, nothing to install for
+Pibbi itself. Use a **Mono** Nerd Font: it keeps private-use glyphs one cell
+wide, which is the width Pi's renderer assumes, so wrapping and padding stay
+correct. Without a Nerd Font the marks render as boxes.
+
+The swap is display-only and covers assistant replies: the session and the
+model context keep the plain Unicode marks, so transcripts, exports and
+non-Pi clients (Claude Code has no such hook) still read normally.
+
+Terminal-specific tweaks are yours, not Pibbi's. Ghostty users who prefer the
+icons drawn two cells wide (non-Mono symbol font) add their own mapping and a
+gap follows from it, for example:
+
+```ini
+font-codepoint-map = U+F05E1,U+F02FD,U+F015A,U+F0057=Symbols Nerd Font
+```
+
+Pibbi ships no such mapping.
+
 ## Skills
 
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
