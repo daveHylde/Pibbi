@@ -991,6 +991,7 @@ async function runSmoke(): Promise<void> {
 		await checkDegradedTools(degradedAgentDir, degradedCwd, minimalPath);
 		await checkBundled(defaultAgentDir, plainCwd);
 		await checkStatusIcons(defaultAgentDir, plainCwd);
+		await checkCopyLast(defaultAgentDir, plainCwd);
 		await checkRolePresets(designer, reviewer, designerAgentDir, reviewerAgentDir, plainCwd);
 		await checkRoleSwitch(switchedAgentDir, plainCwd, stub.port);
 		await checkProfile(profileAgentDir, plainCwd, stub.port);
@@ -1160,6 +1161,77 @@ function bundledTools(tools: string[]): string[] {
  * in settings selects exactly the suite, rule section and extensions it
  * declares. User skills are never filtered — only the package's own.
  */
+/** Copy-last: commands and shortcuts register, and what they copy is the last answer. */
+async function checkCopyLast(agentDir: string, cwd: string): Promise<void> {
+	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
+		pi?: { extensions?: string[] };
+	};
+	const entry = "./extensions/copy-last.ts";
+	check(
+		`the manifest loads ${entry}`,
+		(manifest.pi?.extensions ?? []).includes(entry),
+		(manifest.pi?.extensions ?? []).join(", "),
+	);
+
+	// The host loader's verdict on the file the manifest names: a syntax error,
+	// a missing export or a bad registration would surface here.
+	await runStartupCheck(resolvePi(), agentDir, cwd, {
+		entry: path.join(PKG_ROOT, entry),
+		label: "extensions/copy-last.ts",
+	});
+
+	const module_ = (await import(pathToFileURL(path.join(PKG_ROOT, entry)).href)) as {
+		default?: (pi: unknown) => void;
+	};
+
+	// One mount, recorded: registrations plus the capture hook the commands read.
+	const commands: Array<{ name: string; description: string; handler: (args: string, ctx: unknown) => unknown }> = [];
+	const shortcuts: Array<{ description: string; handler: (ctx: unknown) => unknown }> = [];
+	let handler: ((event: { message?: unknown }) => unknown) | undefined;
+	if (typeof module_.default === "function") {
+		module_.default({
+			on: (_event: string, fn: (event: { message?: unknown }) => unknown) => {
+				handler = fn;
+			},
+			registerCommand: (name: string, options: { description: string; handler: (args: string, ctx: unknown) => unknown }) => {
+				commands.push({ name, ...options });
+			},
+			registerShortcut: (_shortcut: string, options: { description: string; handler: (ctx: unknown) => unknown }) => {
+				shortcuts.push(options);
+			},
+		});
+	}
+	check(
+		"copy-last registers /copy-last and /edit-last",
+		commands.map((command) => command.name).join(", ") === "copy-last, edit-last",
+		commands.map((command) => command.name).join(", ") || "(none)",
+	);
+	check("copy-last binds two shortcuts", shortcuts.length === 2, `${shortcuts.length} registered`);
+	check(
+		"every copy-last entry is described (the shortcut list shows it)",
+		[...commands, ...shortcuts].every((entry_) => entry_.description.length > 0),
+	);
+
+	// Nothing captured yet: the command answers instead of reaching a clipboard.
+	const notices: string[] = [];
+	const ui = {
+		notify: (message: string) => notices.push(message),
+		editor: async (_title: string, text: string) => {
+			notices.push(`editor:${text}`);
+			return undefined;
+		},
+	};
+	await commands.find((command) => command.name === "copy-last")?.handler("", { ui });
+	check("copy-last with nothing captured says so", notices[0] === "No output yet.", notices[0] ?? "(no notice)");
+
+	// A captured answer reaches the editor; cancelling it copies nothing.
+	notices.length = 0;
+	await handler?.({ message: { role: "assistant", content: "the last answer" } });
+	await commands.find((command) => command.name === "edit-last")?.handler("", { ui });
+	check("edit-last opens the last assistant answer", notices[0] === "editor:the last answer", notices[0] ?? "(editor never opened)");
+	check("a cancelled edit copies nothing", notices.length === 1, notices.slice(1).join(" | ") || "(quiet)");
+}
+
 async function checkRolePresets(
 	designer: PromptCapture,
 	reviewer: PromptCapture,

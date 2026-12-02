@@ -61,6 +61,9 @@ the checkout Pi manages, so `pi update --extensions` is also the update.
   `lua-language-server`, `pyright-langserver`). `/pibbi doctor` reports which are
   present and installs the missing ones with your consent; nothing else depends
   on them.
+- **Optional, for [copy-last](#copy-last):** one clipboard tool — `wl-copy`
+  (Wayland), `xclip` (X11), `termux-clipboard-set` (Termux); macOS and WSL have
+  one built in. Pibbi picks whichever fits your session and never installs it.
 - **Node.js 22+** only to run the package's own tests and smoke from a checkout.
 
 ## Turning pieces on and off
@@ -355,6 +358,37 @@ component as the alternatives. Pibbi ships no partial patch until then: owning
 the number column means owning the whole card, which is a fork of the ask-user
 extension rather than a tweak. Card interaction — navigation, notes, collapse,
 custom answers — is unchanged either way.
+
+## Copy-last
+
+`/copy-last` (or `ctrl+shift+y`) puts the assistant's last text reply on the
+clipboard; `/edit-last` (or `ctrl+shift+e`) opens it in Pi's popup editor and
+copies what you save with `ctrl+s`. The reply is captured when it arrives, so
+neither costs a model call and neither re-runs anything — the last answer stays
+copyable after a compaction or after the transcript scrolls away.
+
+| Trigger | What it does |
+| --- | --- |
+| `/copy-last`, `ctrl+shift+y` | Copy the last assistant reply. |
+| `/edit-last`, `ctrl+shift+e` | Open it in the popup editor; saving replaces the stored copy and copies the edited text. Cancelling copies nothing. |
+
+**Requirement: one clipboard tool for your session**, picked automatically —
+nothing to configure:
+
+| Session | Tool |
+| --- | --- |
+| Wayland | `wl-copy` |
+| X11 | `xclip` |
+| macOS | `pbcopy` (built in) |
+| WSL | `clip.exe` (built in) |
+| Termux | `termux-clipboard-set` |
+
+On Linux install the one your session uses, e.g. `apt install wl-clipboard` or
+`xclip`; Pibbi never installs it for you (`/pibbi doctor` covers language-server
+deps only). With none of them present the command says which tools it looked
+for instead of failing silently. The clipboard tool is spawned detached and
+left running — that is how it keeps owning the selection for your next paste —
+so Pi exits without waiting for it.
 
 ## Skills
 
