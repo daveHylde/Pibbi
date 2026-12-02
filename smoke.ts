@@ -486,6 +486,15 @@ async function checkPublished(): Promise<void> {
 		),
 		`${published.filter((file) => file.startsWith("vendor/pi-claude-bridge/")).length} files from the vendored bridge`,
 	);
+	// The ask-user card is a forked package: entry point, manifest, licence and the
+	// patched marker module all have to travel together.
+	check(
+		"vendor/rpiv-ask-user-question/ ships in the tarball",
+		["index.ts", "package.json", "LICENSE", "view/option-marker.ts"].every((file) =>
+			published.includes(`vendor/rpiv-ask-user-question/${file}`),
+		),
+		`${published.filter((file) => file.startsWith("vendor/rpiv-ask-user-question/")).length} files from the vendored card`,
+	);
 }
 
 /**
@@ -518,6 +527,14 @@ async function checkBundled(agentDir: string, cwd: string): Promise<void> {
 			missing.length === 0 ? `${BUNDLED_TOOLS[dir].length} tools` : `missing: ${missing.join(", ")}`,
 		);
 	}
+
+	// The vendored ask-user card is no command and no built-in: assert the tool it owns
+	// reaches the model, so a fork that fails to load cannot pass quietly.
+	check(
+		"the vendored ask-user card offers ask_user_question",
+		run.tools.includes("ask_user_question"),
+		run.tools.includes("ask_user_question") ? "ask_user_question" : "not offered",
+	);
 }
 
 /** One scripted tool call: what the stub asks for, and what its answer must say. */

@@ -144,6 +144,86 @@ real Pi against the package and reads the footer config back from the vendored
 module. Upstream dependency ranges are declared in Pibbi's root manifest; a
 refresh that changes them must update it.
 
+## juicesharp's rpiv-ask-user-question
+
+- Source: <https://github.com/juicesharp/rpiv-mono>, directory
+  `packages/rpiv-ask-user-question` (npm
+  [`@juicesharp/rpiv-ask-user-question`](https://www.npmjs.com/package/@juicesharp/rpiv-ask-user-question) 2.16.0)
+- License: MIT — full text in
+  [`vendor/rpiv-ask-user-question/LICENSE`](vendor/rpiv-ask-user-question/LICENSE)
+- Vendored from: the published npm tarball, 2.16.0 (the repository records no
+  commit for the release; a re-vendor takes the next tarball)
+- Vendored into: `vendor/rpiv-ask-user-question/`
+
+This is the extension that provides the `ask_user_question` tool: it builds the
+questionnaire card and mounts it with `ctx.ui.custom()`. Pibbi ships the whole
+published tree — every root module, `state/`, `tool/`, `view/`, `locales/`,
+`docs/`, `package.json` and `LICENSE` — declares its one runtime dependency
+(`@juicesharp/rpiv-config`) in the root manifest, and registers its entry
+`./vendor/rpiv-ask-user-question/index.ts`, since Pi reads Pibbi's manifest and
+not a nested package's. `@juicesharp/rpiv-i18n` stays an optional peer: without
+it the card falls back to English, exactly as upstream documents.
+
+The card is a fork, not a vendored copy, because Pi 1.7.0 gives an extension no
+hook into another extension's dialog: `registerToolRenderer` draws transcript
+rows, `ui_prompt_start`/`ui_prompt_end` are notification-only, themes carry
+colours and no glyphs, and a second registration of an existing tool name loses
+to the first. So the only way to draw the card in Pibbi's layout is to own the
+card. Card interaction — keys, notes, collapse, custom answers, the submit tab —
+is upstream's code, untouched.
+
+### The three local patches
+
+- **P1 — the card is an overlay, 78 cells wide** (`presentation.ts`,
+  `ask-user-question.ts`). Upstream mounts the card in Pi's editor slot, which is
+  as wide as the terminal and cannot be narrowed from inside, so the card could
+  never line up with Pibbi's rows. `resolvePresentation()` returns
+  `OVERLAY_PRESENTATION` always, and the overlay asks for
+  `width: CARD_WIDTH` — the transcript's 3-cell icon column plus its 75-cell
+  center (see [`extensions/tool-rows-lib.ts`](extensions/tool-rows-lib.ts)) —
+  anchored `bottom-center`, which is where Pibbi centers that block. Pi clamps
+  the width on a terminal narrower than the card.
+- **P2 — option numbers move into the icon column** (`view/option-marker.ts`,
+  new; `view/components/wrapping-select.ts`, `multi-select-view.ts`,
+  `submit-picker.ts`, `view/components/preview/preview-layout-decider.ts`).
+  Upstream draws `❯ 1. Label`: pointer, number and separator inline. Pibbi draws
+  a Nerd Font digit-in-box glyph in the icon column and the label in the center
+  column — `nf-md-numeric_<n>_box` for the live row, `…_box_outline` for the
+  rest, the `➜` glyph for the unnumbered `Next` row. The pointer is gone because
+  the filled glyph is the cursor; the description wrap width follows the new
+  prefix.
+- **P3 — the select theme styles the marker** (`state/build-questionnaire.ts`):
+  `WrappingSelectTheme.marker` picks accent for the live row and muted for the
+  rest, so `view/components/wrapping-select.ts` needs no theme functions of its
+  own.
+
+A machine that also has the npm package installed keeps the npm card: Pi keeps
+the first registration, and packages load in settings order. `/pibbi doctor`
+reports it as a twin and names the `pi remove` line; remove it to see Pibbi's
+card.
+
+### Refreshing the snapshot
+
+On an upstream release, re-vendor the published tarball and record the new
+version in this file and the CHANGELOG entry, in the same commit:
+
+```bash
+V=2.17.0                                                  # the release to take
+npm pack @juicesharp/rpiv-ask-user-question@$V            # → juicesharp-rpiv-ask-user-question-$V.tgz
+tar -xzf juicesharp-rpiv-ask-user-question-$V.tgz         # → package/
+rm -rf vendor/rpiv-ask-user-question                      # the whole tree, patches included
+mv package vendor/rpiv-ask-user-question                  # keep locales/, docs/, LICENSE
+# re-apply P1–P3 above by hand; view/option-marker.ts is new and keeps its Pibbi header
+npm install --no-audit --no-fund                          # its deps may have moved
+npm test && npx tsc --noEmit && npm run smoke
+```
+
+`npm run typecheck` does not cover `vendor/` — it is upstream's tree, written for
+upstream's own tsconfig, and it typechecks against the pi-tui typings of the
+release it was published with. What Pibbi checks is that the patches survive:
+`test/ask-user.test.ts` asserts the marker column and the card width, and the
+smoke asserts a real Pi offers `ask_user_question` from the vendored entry.
+
 ## Mikey O'Brien's pi-tidy-tools
 
 - Source: <https://github.com/mikeyobrien/pi-tidy-tools> (npm

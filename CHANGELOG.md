@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.9.0] - 2026-12-02
+
+### New Features
+
+- **The ask-user card is Pibbi's.** Pi 1.7.0 gives an extension no hook into another extension's dialog, so the card that `ask_user_question` shows — up to now drawn full-width by [`@juicesharp/rpiv-ask-user-question`](https://www.npmjs.com/package/@juicesharp/rpiv-ask-user-question) — is now a fork Pibbi owns: `vendor/rpiv-ask-user-question/`, upstream 2.16.0's published tree with three patches recorded in [`THIRD-PARTY.md`](THIRD-PARTY.md). The card is an overlay **78 cells wide, bottom-centered**: the transcript's 3-cell icon column plus its 75-cell center, so the card's rows start where every other row does instead of running the terminal's width. Option numbers move into that icon column as Nerd Font digit-in-box glyphs — filled for the live row, outlined for the rest, the `➜` glyph for the unnumbered `Next` row — replacing `❯ 1.` inline prefixes and the pointer, which the filled glyph makes redundant. Keys, notes, collapse, custom answers and the submit tab are upstream's code, untouched. **If `npm:@juicesharp/rpiv-ask-user-question` is installed, remove it first** (`pi remove npm:@juicesharp/rpiv-ask-user-question`): Pi keeps the first registration of a tool name, so the npm card would win and Pibbi's layout would never show.
+- **`/pibbi doctor` spots the older ask-user package.** The npm `@juicesharp/rpiv-ask-user-question` is now a twin alongside `tool-rows` and `pi-starship`: the report names it, says why the layout silently stays full-width while it is installed, and prints the `pi remove` line — read from `settings.packages`, never at load.
+
+### Improvements
+
+- **The card's geometry is asserted, not eyeballed.** `test/ask-user.test.ts` pins the marker column to three cells for every digit and both states, and pins the card width to `ICON_COL + CENTER` against the same `layout()` the transcript uses, so a width change on either side fails the suite. The smoke run starts a real Pi and fails if `ask_user_question` is not offered from the vendored entry, or if `vendor/rpiv-ask-user-question/` misses the tarball.
+
 ## [1.8.0] - 2026-12-02
 
 ### New Features

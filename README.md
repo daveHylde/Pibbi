@@ -448,32 +448,43 @@ Ported from [`@mobrienv/pi-tidy-tools`](https://github.com/mikeyobrien/pi-tidy-t
 
 ## Ask-user cards
 
-Pibbi's `user-input` rule routes every question through the ask-user tool, but
-the card is drawn by whichever extension provides that tool — with
-`@juicesharp/rpiv-ask-user-question`, the usual choice, it is a
-`ctx.ui.custom()` dialog built from that extension's own components. Option
-numbers there stay plain `1.`/`2.` text after a pointer, not the Nerd Font
-icons of the [status column](#status-icons), and Pibbi cannot change that:
-Pi 1.7.0 gives an extension no hook into another extension's dialog.
+Pibbi's `user-input` rule routes every question through the ask-user tool, and
+the card is Pibbi's too: `vendor/rpiv-ask-user-question/` is
+[`@juicesharp/rpiv-ask-user-question`](https://www.npmjs.com/package/@juicesharp/rpiv-ask-user-question)
+2.16.0's published tree with three patches, recorded in
+[`THIRD-PARTY.md`](THIRD-PARTY.md).
 
-- `registerToolRenderer` chooses how tool calls and results draw in the
-transcript; it never sees a dialog mounted by `ctx.ui.custom()`.
-- `ui_prompt_start`/`ui_prompt_end` are notification-only — built for status
-integrations, not for replacing a component.
-- Themes carry colours, not glyphs, and Pi hard-codes the select row's prefix
-itself, so no theme sets the option marker.
-- A second extension registering an existing tool name does not win:
-registrations keep the first extension's tool, in load order. Overriding a
-built-in (`read`, `bash`, …) is the supported case, not overriding another
-extension.
+The card sits in the transcript's block instead of across the terminal: an
+overlay **78 cells wide, bottom-centered** — the 3-cell icon column plus the
+75-cell center — so its rows begin where every other row does. Option numbers
+wear the icon column's Nerd Font digits, filled for the live row and outlined
+for the rest, and the unnumbered `Next` row takes the `➜` glyph:
 
-So the restyle waits on upstream. [earendil-works/pi#12778](https://github.com/earendil-works/pi/issues/12778)
-asks for the smallest hook that would land it — a dialog renderer symmetric to
-`registerToolRenderer` — with row-prefix theme tokens and a core questionnaire
-component as the alternatives. Pibbi ships no partial patch until then: owning
-the number column means owning the whole card, which is a fork of the ask-user
-extension rather than a tweak. Card interaction — navigation, notes, collapse,
-custom answers — is unchanged either way.
+```text
+󰎤 Write the spec
+󰎧 Write the tickets
+󰎪 Type something.
+```
+
+The pointer is gone because the filled digit is the cursor. Interaction is
+upstream's, unchanged: arrows navigate, `Enter` selects, `n` opens notes,
+`Ctrl+]` collapses, `Esc` cancels, and a multi-question call keeps its tabs and
+submit tab. Preview layouts stack, since a 78-cell card is under the
+side-by-side threshold.
+
+It is a fork, not a vendored copy, because Pi 1.7.0 gives an extension no hook
+into another extension's dialog: `registerToolRenderer` draws transcript tool
+rows, `ui_prompt_start`/`ui_prompt_end` are notification-only, themes carry
+colours and no glyphs, and a second registration of an existing tool name loses
+to the first. Owning the number column means owning the card.
+[earendil-works/pi#12778](https://github.com/earendil-works/pi/issues/12778) asks
+upstream for the hook that would retire the fork.
+
+**If `npm:@juicesharp/rpiv-ask-user-question` is installed, remove it first**
+(`pi remove npm:@juicesharp/rpiv-ask-user-question`). Pi keeps the first
+registration of a tool name and packages load in settings order, so the npm card
+wins and Pibbi's layout never shows. `/pibbi doctor` reports it as a twin and
+prints the `pi remove` line.
 
 ## Footer
 
