@@ -61,10 +61,9 @@ function check(name: string, ok: boolean, detail = ""): void {
 	if (!ok) failures++;
 }
 
-function resolvePi(): string {
+function resolveOnPath(bin: string): string {
 	// spawn resolves bare names via PATH but needs an absolute path for
 	// slash-prefixed entries like ./node_modules/.bin/pi (what CI passes).
-	const bin = process.env.PI_BIN ?? "pi";
 	if (bin.includes("/")) return path.resolve(bin);
 
 	// Resolve a bare name now, so runs that strip PATH (the missing-deps probe)
@@ -80,6 +79,10 @@ function resolvePi(): string {
 		}
 	}
 	return bin;
+}
+
+function resolvePi(): string {
+	return resolveOnPath(process.env.PI_BIN ?? "pi");
 }
 
 /** Local OpenAI-compatible endpoint: answers any request with a canned SSE reply. */
@@ -674,6 +677,15 @@ async function runSmoke(): Promise<void> {
 		await fs.writeFile(path.join(degradedCwd, "main.go"), "package main\n\nfunc main() {}\n");
 		await fs.writeFile(path.join(degradedCwd, "main.c"), "int main(void) { return 0; }\n");
 		await fs.symlink(process.execPath, path.join(minimalPath, "node"));
+		// Pi runs `env bash` at startup, so the shell stays reachable on this
+		// PATH: only language servers and debug adapters are meant to be missing.
+		const bash = resolveOnPath("bash");
+		try {
+			accessSync(bash, constants.X_OK);
+			await fs.symlink(bash, path.join(minimalPath, "bash"));
+		} catch {
+			/* no bash here — the degraded run reports it */
+		}
 		for (const program of ["dlv", "gopls"]) {
 			const file = path.join(doctorPath, program);
 			await fs.writeFile(file, "#!/bin/sh\nexit 0\n");

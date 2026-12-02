@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0] - 2026-12-02
+
+### Improvements
+
+- **Ask-user icon column recorded as an upstream gap:** ticket #9 wanted the ask-user card's option numbers in the same icon column as the status marks, shipped only if an extension can do it. It cannot: the card belongs to the extension that provides the tool (`@juicesharp/rpiv-ask-user-question` mounts it through `ctx.ui.custom()` with its own components), `registerToolRenderer` draws transcript tool rows only, `ui_prompt_start`/`ui_prompt_end` are notification-only, themes carry colours but no glyphs, and duplicate tool registration keeps the first extension's tool — so taking the card over is a fork, not a tweak. [earendil-works/pi#12778](https://github.com/earendil-works/pi/issues/12778) asks for the smallest hook that would unblock it (a dialog renderer symmetric to `registerToolRenderer`, or row-prefix theme tokens, or a core questionnaire component); the README documents the gap until it lands.
+- **Smoke harness keeps a shell on the stripped PATH:** the missing-deps run died with exit 127 before any assertion, because Pi spawns `env bash` at startup and that PATH held only a `node` symlink. It now symlinks bash too — only the language servers and debug adapters are meant to be missing there.
+
 ## [0.6.0] - 2026-12-02
 
 ### New Features

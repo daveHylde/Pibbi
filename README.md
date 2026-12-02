@@ -95,6 +95,35 @@ font-codepoint-map = U+F05E1,U+F02FD,U+F015A,U+F0057=Symbols Nerd Font
 
 Pibbi ships no such mapping.
 
+## Ask-user cards
+
+Pibbi's `user-input` rule routes every question through the ask-user tool, but
+the card is drawn by whichever extension provides that tool — with
+`@juicesharp/rpiv-ask-user-question`, the usual choice, it is a
+`ctx.ui.custom()` dialog built from that extension's own components. Option
+numbers there stay plain `1.`/`2.` text after a pointer, not the Nerd Font
+icons of the [status column](#status-icons), and Pibbi cannot change that:
+Pi 1.7.0 gives an extension no hook into another extension's dialog.
+
+- `registerToolRenderer` chooses how tool calls and results draw in the
+transcript; it never sees a dialog mounted by `ctx.ui.custom()`.
+- `ui_prompt_start`/`ui_prompt_end` are notification-only — built for status
+integrations, not for replacing a component.
+- Themes carry colours, not glyphs, and Pi hard-codes the select row's prefix
+itself, so no theme sets the option marker.
+- A second extension registering an existing tool name does not win:
+registrations keep the first extension's tool, in load order. Overriding a
+built-in (`read`, `bash`, …) is the supported case, not overriding another
+extension.
+
+So the restyle waits on upstream. [earendil-works/pi#12778](https://github.com/earendil-works/pi/issues/12778)
+asks for the smallest hook that would land it — a dialog renderer symmetric to
+`registerToolRenderer` — with row-prefix theme tokens and a core questionnaire
+component as the alternatives. Pibbi ships no partial patch until then: owning
+the number column means owning the whole card, which is a fork of the ask-user
+extension rather than a tweak. Card interaction — navigation, notes, collapse,
+custom answers — is unchanged either way.
+
 ## Skills
 
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
