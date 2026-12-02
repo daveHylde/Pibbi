@@ -310,6 +310,10 @@ Turn it back on in `~/.pi/agent/claude-bridge.json`:
 
 The bridge reads that file once at load, so `/reload` (or a restart) applies it.
 
+Pi's own `warnings.anthropicExtraUsage` toggle (`/settings` → Warnings) does not
+cover this notice: it gates pi's warning for the `anthropic/…` provider, not
+notices raised by extensions.
+
 The "rate limit reached — requests are now billed to Extra Usage" notice is not
 part of that patch and stays on: it means real money against your plan limit.
 Other bridge settings (`plan`, `longContextExtraUsage`, `systemPromptPreset` and
