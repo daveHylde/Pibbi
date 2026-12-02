@@ -27,7 +27,7 @@ import type { TabComponents } from "./tab-components.ts";
 
 const NOTES_HEADER = "Notes:";
 const GLOBAL_NOTES_HEADER = "Global note:";
-const REVIEW_GLOBAL_HINT_TEMPLATE = `${KEY_PLACEHOLDER} to add a note`;
+const REVIEW_GLOBAL_HINT_TEMPLATE = `${KEY_PLACEHOLDER} notes`;
 const REVIEW_NOTE_LABEL = "Note";
 /** Label for a question's saved note — the question tab's resting row and the review entry (#197). */
 const SAVED_NOTE_LABEL = "Note for this answer:";

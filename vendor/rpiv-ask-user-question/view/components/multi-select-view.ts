@@ -126,7 +126,8 @@ export class MultiSelectView implements StatefulView<MultiSelectViewProps> {
 			const label = truncateToWidth(opt.label, contentWidth, "…");
 			const styledLabel = row.active ? this.theme.fg("accent", this.theme.bold(label)) : label;
 			build.lines.push(truncateToWidth(`${marker}${box}${BOX_LABEL_GAP}${styledLabel}`, width, ""));
-			if (opt.description) {
+			// Pibbi fork: one row per option — only the live row carries its description.
+			if (row.active && opt.description) {
 				for (const segment of wrapTextWithAnsi(opt.description, contentWidth)) {
 					build.lines.push(CONTINUATION_INDENT + this.theme.fg("muted", segment));
 				}
@@ -170,9 +171,9 @@ export class MultiSelectView implements StatefulView<MultiSelectViewProps> {
 		});
 	}
 
-	/** Accent while the row is checked or live, muted otherwise — the marker replaces the pointer. */
+	/** Accent while the row is checked or live, muted otherwise — the digit is the marker. */
 	private marker(number: number, emphasised: boolean): string {
-		return this.theme.fg(emphasised ? "accent" : "muted", numberMarker(number, emphasised ? "filled" : "outline"));
+		return this.theme.fg(emphasised ? "accent" : "muted", numberMarker(number));
 	}
 
 	private prefixVisibleWidth(): number {
@@ -181,6 +182,6 @@ export class MultiSelectView implements StatefulView<MultiSelectViewProps> {
 		// share visibleWidth. The number column fits `options.length + 1` so the "Type something."
 		// row's N+1 number is never clipped. The Next sentinel uses `actionMarker() + label` — its
 		// width never exceeds this prefix, so it is safe to leave out of the canonical computation.
-		return visibleWidth(`${UNCHECKED}${BOX_LABEL_GAP}`) + visibleWidth(numberMarker(1, "outline"));
+		return visibleWidth(`${UNCHECKED}${BOX_LABEL_GAP}`) + visibleWidth(numberMarker(1));
 	}
 }

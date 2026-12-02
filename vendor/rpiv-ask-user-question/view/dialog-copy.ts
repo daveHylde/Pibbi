@@ -7,13 +7,13 @@ import {
 
 /** Leaf: imports nothing from `view/`, so `dialog-builder` and `tab-content-strategy` never form a runtime cycle (#208). */
 
-export const HINT_PART_ENTER = "Enter to select";
-export const HINT_PART_NAV = "↑/↓ to navigate";
-export const HINT_PART_NEW_LINE = "Shift+Enter for newline";
-export const HINT_PART_CLEAR = "Ctrl+U to clear";
-export const HINT_PART_TOGGLE = "Space to toggle";
-export const HINT_PART_TAB = "Tab to switch questions";
-export const HINT_PART_CANCEL = "Esc to cancel";
+export const HINT_PART_ENTER = "enter select";
+export const HINT_PART_NAV = "↑↓ move";
+export const HINT_PART_NEW_LINE = "shift+enter newline";
+export const HINT_PART_CLEAR = "ctrl+u clear";
+export const HINT_PART_TOGGLE = "space toggle";
+export const HINT_PART_TAB = "tab questions";
+export const HINT_PART_CANCEL = "esc cancel";
 /**
  * Collapse/expand hint copy is templated on `KEY_PLACEHOLDER` because the
  * shortcut is configurable (`collapseKey`) and `rpiv-i18n`'s `tr` has no
@@ -22,10 +22,10 @@ export const HINT_PART_CANCEL = "Esc to cancel";
  * lookup, so per-locale word order is preserved.
  */
 export const KEY_PLACEHOLDER = "{key}";
-export const HINT_PART_COLLAPSE_TEMPLATE = `${KEY_PLACEHOLDER} to collapse`;
-export const HINT_PART_EXPAND_TEMPLATE = `${KEY_PLACEHOLDER} to expand`;
+export const HINT_PART_COLLAPSE_TEMPLATE = `${KEY_PLACEHOLDER} collapse`;
+export const HINT_PART_EXPAND_TEMPLATE = `${KEY_PLACEHOLDER} expand`;
 /** Notes hint, templated the same way on the configurable `notesKey`. */
-export const HINT_PART_NOTES_TEMPLATE = `${KEY_PLACEHOLDER} to add notes`;
+export const HINT_PART_NOTES_TEMPLATE = `${KEY_PLACEHOLDER} notes`;
 /** Default-key (`n`) rendering of the notes template. */
 export const HINT_PART_NOTES = HINT_PART_NOTES_TEMPLATE.replace(
 	KEY_PLACEHOLDER,
@@ -37,6 +37,10 @@ export const HINT_PART_COLLAPSE = HINT_PART_COLLAPSE_TEMPLATE.replace(
 	formatKeySpecForDisplay(DEFAULT_COLLAPSE_KEY),
 );
 /**
+ * Pibbi fork: the resting hint is telegraphic — `enter select · ↑↓ move · n notes ·
+ * esc cancel` — because it sits one row under the list it describes and Pi's dock
+ * already spells the same keys out in full.
+ *
  * `HINT_SINGLE` / `HINT_MULTI` are the resting core hint for NON-multiSelect
  * question tabs only: `buildHintText` drops `NOTES` while the notes editor is
  * open (`state.notesVisible`) or the "Type something." row is capturing text

@@ -152,10 +152,9 @@ export class PreviewBlockRenderer {
 		const { boxWidth } = computeBoxDimensions(contentLines, maxInnerWidth);
 		const colorFn = (s: string) => this.theme.fg("accent", s);
 		const boxedLines = renderBorderedBox(contentLines, boxWidth, colorFn, hidden);
-		if (!fit.affordance) return boxedLines;
-
-		const text =
-			affordance !== "none" && this.cache.has(optionIndex) ? affordanceText(affordance, this.notesKey) : "";
-		return [...boxedLines, "", text ? this.theme.fg("muted", text) : ""];
+		// Pibbi fork: the box is the block. The affordance row is gone (see
+		// `NOTES_AFFORDANCE_OVERHEAD`) — the card's footer already names the notes key.
+		void affordance;
+		return boxedLines;
 	}
 }

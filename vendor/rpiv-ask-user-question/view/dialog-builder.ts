@@ -37,9 +37,11 @@ export {
  */
 const MIN_SCROLL_ROWS_WITH_PINNED_HEADING = 3;
 
-/** No-overflow path: append the residual spacer rows after the footer. */
-function renderFitsTerminal(natural: string[], spacerRows: number): string[] {
-	return spacerRows > 0 ? [...natural, ...Array<string>(spacerRows).fill("")] : natural;
+/** The band ends where its content does: trailing blank rows would paint an empty tail. */
+function trimTrailingBlanks(lines: string[]): string[] {
+	let end = lines.length;
+	while (end > 0 && (lines[end - 1] ?? "").trim() === "") end--;
+	return lines.slice(0, end);
 }
 
 /** Terminal too small for any middle content — show just chrome, hard-clamped to termRows. */
@@ -156,7 +158,7 @@ export class DialogView implements StatefulView<DialogProps> {
 		// Fixed region sizes (deterministic from structure).
 		// TabBar.render() returns [tabLine, ""] — always 2 rows.
 		const topFixed = 1 + (this.config.isMulti && this.config.tabBar ? 2 : 0) + 1;
-		const bottomFixed = 1 + strategy.footerRowCount;
+		const bottomFixed = strategy.footerRowCount;
 		const termRows = this.config.getTerminalRows();
 
 		this.allotBodyRows(
@@ -167,26 +169,10 @@ export class DialogView implements StatefulView<DialogProps> {
 		// Build container WITHOUT residual spacer — spacer handled below based on overflow.
 		const natural = this.buildContainerFromStrategy(strategy, headingRowCache).render(width);
 
-		// Residual spacer: equalizes total height across tabs (only needed when no overflow).
-		// Resting mid rows (a question's saved-note row, #197) come out of the spacer's slack,
-		// so a tab with a note keeps the shared height when the body leaves room. The open
-		// notes editor deliberately grows the dialog instead, so it is not absorbed.
-		const restingMidRows = state.notesVisible ? 0 : this.rowsAroundBody(strategy, width) - 1;
-		const spacerRows = Math.max(
-			0,
-			this.config.getBodyHeight(width) +
-				this.maxFooterRowCount -
-				strategy.bodyHeight(width, state) -
-				strategy.footerRowCount -
-				restingMidRows,
-		);
-
-		// The spacer is padding for a stable cross-tab footprint, not content: when only the
-		// padding overflows, clamp it rather than entering the scroll partition, which assumes
-		// the middle region itself is longer than the window (#260).
-		if (natural.length <= termRows) {
-			return renderFitsTerminal(natural, Math.min(spacerRows, termRows - natural.length));
-		}
+		// Pibbi fork: no residual spacer. Upstream padded the dialog below its footer to a
+		// stable height across tabs; that padding is the dead band the card dragged around.
+		// The band is content-sized now, and only the overflow partition below touches rows.
+		if (natural.length <= termRows) return trimTrailingBlanks(natural);
 
 		// OVERFLOW — apply 3-region partition with scroll-to-focus. The heading joins the
 		// fixed top whenever the body keeps a usable window, so the question being answered
@@ -280,7 +266,8 @@ export class DialogView implements StatefulView<DialogProps> {
 		container.addChild(new Spacer(1));
 		for (const c of strategy.midRows(state)) container.addChild(c);
 
-		container.addChild(border());
+		// Pibbi fork: no closing rule. The card sits directly on Pi's dock, whose own rule
+		// ends it — two rules one row apart read as a box drawn around nothing.
 		for (const c of strategy.footerRows(state)) container.addChild(c);
 
 		// BodyResidualSpacer moved out of Container — handled in render().

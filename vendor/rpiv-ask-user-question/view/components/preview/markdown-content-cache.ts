@@ -9,8 +9,11 @@ export const MAX_PREVIEW_HEIGHT_SIDE_BY_SIDE = 20;
 /** Preserves narrow-terminal protection in stacked layout. */
 export const MAX_PREVIEW_HEIGHT_STACKED = 15;
 export const NO_PREVIEW_TEXT = "No preview available";
-/** 1 blank separator + 1 affordance text row reserved when `hasAnyPreview` (height stability of the affordance row's offset relative to the box). */
-export const NOTES_AFFORDANCE_OVERHEAD = 2;
+/**
+ * Pibbi fork: no notes-affordance row under the preview. The card's footer already names the
+ * notes key, so the row under the box only repeated it and bought a blank row with it.
+ */
+export const NOTES_AFFORDANCE_OVERHEAD = 0;
 
 /**
  * Per-question cache for rendered markdown previews. Width-keyed: switching the

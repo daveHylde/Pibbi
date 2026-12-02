@@ -4,6 +4,7 @@ import { COLLAPSE_KEY_OFF, formatKeySpecForDisplay } from "../config.ts";
 import type { QuestionData, QuestionnaireResult, QuestionParams } from "../tool/types.ts";
 import type { WrappingSelectItem } from "../view/components/wrapping-select.ts";
 import { COLLAPSED_HINT_TEMPLATE, HINT_PART_CANCEL, KEY_PLACEHOLDER } from "../view/dialog-builder.ts";
+import { cardBand } from "../view/option-marker.ts";
 import type { QuestionnairePropsAdapter } from "../view/props-adapter.ts";
 import { buildQuestionnaire, type QuestionnaireBuilt } from "./build-questionnaire.ts";
 import { t } from "./i18n-bridge.ts";
@@ -153,7 +154,9 @@ export class QuestionnaireSession {
 			this.collapseKey === COLLAPSE_KEY_OFF
 				? t("hint.cancel", HINT_PART_CANCEL)
 				: t("hint.expand_line", COLLAPSED_HINT_TEMPLATE).replace(KEY_PLACEHOLDER, collapseKeyDisplay);
-		return (_width: number): string[] => [theme.fg("dim", ` ${collapsedHintLine()} `)];
+		// Pibbi fork: the collapsed card is one row of the same band, so it starts at the
+		// band's text column rather than at the terminal's left edge.
+		return (width: number): string[] => [" ".repeat(cardBand(width).padLeft) + theme.fg("dim", collapsedHintLine())];
 	}
 
 	dispatch(data: string): void {

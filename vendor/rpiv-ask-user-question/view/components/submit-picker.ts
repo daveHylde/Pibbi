@@ -20,7 +20,7 @@ export interface SubmitPickerProps {
 /**
  * Static 2-row picker rendered on the Submit Tab. Row 0 = "Submit answers", Row 1 = "Cancel".
  *
- * - The filled digit marker (`1`, `2`) follows `props.rows[i].active` per tick.
+ * - The accented digit (`1`, `2`) follows `props.rows[i].active` per tick.
  * - Both rows render in normal style at all times — D1 (revised) allows partial submission,
  *   so Submit is never dimmed or visually marked as unselectable. The warning header in
  *   `buildSubmitContainer` is the sole signal of incompleteness.
@@ -52,7 +52,7 @@ export class SubmitPicker implements StatefulView<SubmitPickerProps> {
 		for (let i = 0; i < 2; i++) {
 			const text = i === 0 ? t("submit.label", SUBMIT_LABEL) : t("submit.cancel", CANCEL_LABEL);
 			const active = this.props.rows[i]?.active ?? false;
-			const marker = this.theme.fg(active ? "accent" : "muted", numberMarker(i + 1, active ? "filled" : "outline"));
+			const marker = this.theme.fg(active ? "accent" : "muted", numberMarker(i + 1));
 			const label = active ? this.theme.fg("accent", this.theme.bold(text)) : this.theme.fg("text", text);
 			lines.push(truncateToWidth(`${marker}${label}`, width, ""));
 		}

@@ -1,6 +1,7 @@
 import { getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
 import { Editor, type EditorTheme, type TUI } from "@earendil-works/pi-tui";
 import type { QuestionData } from "../tool/types.ts";
+import { frameBand } from "../view/card-band.ts";
 import {
 	type BoundGlobalBinding,
 	type BoundPerTabBinding,
@@ -13,6 +14,7 @@ import { PreviewBlockRenderer } from "../view/components/preview/preview-block-r
 import { crossTabLeftWidthWithDonation } from "../view/components/preview/preview-layout-decider.ts";
 import type { PreviewPaneProps } from "../view/components/preview/preview-pane.ts";
 import { PreviewPane } from "../view/components/preview/preview-pane.ts";
+import { cardBand } from "../view/option-marker.ts";
 import { SubmitPicker } from "../view/components/submit-picker.ts";
 import { TabBar } from "../view/components/tab-bar.ts";
 import type { WrappingSelectItem, WrappingSelectTheme } from "../view/components/wrapping-select.ts";
@@ -342,7 +344,9 @@ class QuestionnaireBuilder {
 			adapter,
 			notesInput: this.notesInput,
 			inlineInput: this.inlineInput,
-			render: (w) => dialog.render(w),
+			// Pibbi fork: the dialog draws into the transcript's column; `frameBand` pads it to
+			// the terminal's full width and redraws its rule edge to edge (see card-band.ts).
+			render: (w) => frameBand(dialog.render(cardBand(w).inner), w, (width) => this.theme.fg("dim", "─".repeat(width))),
 			invalidate: () => adapter.invalidate(),
 		};
 	}

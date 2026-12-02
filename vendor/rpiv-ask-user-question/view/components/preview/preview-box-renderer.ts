@@ -75,12 +75,11 @@ export function computeBoxDimensions(
 	contentLines: readonly string[],
 	maxInnerWidth: number,
 ): { innerWidth: number; boxWidth: number } {
-	let widest = Math.min(BOX_MIN_CONTENT_WIDTH, maxInnerWidth);
-	for (const line of contentLines) {
-		const w = visibleWidth(line.replace(/\s+$/, ""));
-		if (w > widest) widest = w;
-	}
-	const innerWidth = Math.min(widest, maxInnerWidth);
+	// Pibbi fork: the box spans the column it sits in. A box hugging its content left a
+	// ragged right edge under a full-width band.
+	void contentLines;
+	void BOX_MIN_CONTENT_WIDTH;
+	const innerWidth = maxInnerWidth;
 	const boxWidth = innerWidth + BORDER_HORIZONTAL_OVERHEAD + 2 * BORDER_INNER_PADDING_HORIZONTAL;
 	return { innerWidth, boxWidth };
 }

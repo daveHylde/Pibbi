@@ -2,6 +2,11 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import type { StatefulView } from "../stateful-view.ts";
 
+/** Pibbi fork: the tab line is words and one check mark, nothing else. */
+const ANSWERED_MARK = "✓";
+const TAB_SEPARATOR = " · ";
+const SUBMIT_TAB_LABEL = "Submit";
+
 /**
  * Per-tick projection of TabBar state. The selector
  * (`selectTabBarProps`) hoists every render-time derivation
@@ -31,26 +36,19 @@ export class TabBar implements StatefulView<TabBarProps> {
 	invalidate(): void {}
 
 	render(width: number): string[] {
-		const pieces: string[] = [" ← "];
-
-		for (const tab of this.props.tabs) {
-			const box = tab.answered ? "■" : "□";
-			const rawSeg = ` ${box} ${tab.label} `;
-			const styled = tab.active
-				? this.theme.bg("selectedBg", this.theme.fg("text", rawSeg))
-				: this.theme.fg(tab.answered ? "success" : "muted", rawSeg);
-			pieces.push(styled);
-			pieces.push(" ");
-		}
-
-		const submitText = " ✓ Submit ";
-		const submitStyled = this.props.submit.active
-			? this.theme.bg("selectedBg", this.theme.fg("text", submitText))
-			: this.theme.fg(this.props.submit.allAnswered ? "success" : "dim", submitText);
-		pieces.push(submitStyled);
-		pieces.push(" →");
-
-		const tabLine = truncateToWidth(pieces.join(""), width, "");
-		return [tabLine, ""];
+		// Pibbi fork: one plain line — `Layout ✓ · Glyphs · Submit`, the live tab accented.
+		// Upstream's `←  □ Layout   ■ Glyphs   ✓ Submit  →` put three glyph vocabularies on
+		// one row and out-shouted the question it was labelling.
+		const pieces = this.props.tabs.map((tab) => {
+			const label = tab.answered ? `${tab.label} ${ANSWERED_MARK}` : tab.label;
+			if (tab.active) return this.theme.fg("accent", this.theme.bold(label));
+			return this.theme.fg(tab.answered ? "success" : "muted", label);
+		});
+		const submit = this.props.submit;
+		const submitLabel = submit.active
+			? this.theme.fg("accent", this.theme.bold(SUBMIT_TAB_LABEL))
+			: this.theme.fg(submit.allAnswered ? "success" : "dim", SUBMIT_TAB_LABEL);
+		pieces.push(submitLabel);
+		return [truncateToWidth(pieces.join(TAB_SEPARATOR), width, ""), ""];
 	}
 }

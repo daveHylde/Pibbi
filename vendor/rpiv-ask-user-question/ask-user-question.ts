@@ -134,6 +134,8 @@ type SessionModule = typeof import("./state/questionnaire-session.ts");
 
 type SessionRef = { current: import("./state/questionnaire-session.ts").QuestionnaireSession | null };
 type OverlayHandleRef = { current: OverlayHandle | undefined };
+/** The mount's terminal, reachable from the overlay options resolved right after the factory. */
+type TerminalRef = { current: { columns: number } | undefined };
 /**
  * Pi's `custom()` options plus `blocked` (OSC 7501 program status): honoured inline on Pi 1.5.0+
  * and for overlays on 1.5.1+, ignored by older Pi, whose typings lack it.
@@ -225,6 +227,7 @@ function makeSessionFactory(config: {
 	canReopenWhileHidden: boolean;
 	presentation: Presentation;
 	sessionRef: SessionRef;
+	terminalRef: TerminalRef;
 	open: OpenQuestionnaire;
 	Session: SessionModule["QuestionnaireSession"];
 }) {
@@ -237,6 +240,7 @@ function makeSessionFactory(config: {
 		canReopenWhileHidden,
 		presentation,
 		sessionRef,
+		terminalRef,
 		open,
 		Session,
 	} = config;
@@ -248,6 +252,7 @@ function makeSessionFactory(config: {
 	): import("./state/questionnaire-session.ts").QuestionnaireSessionComponent => {
 		// The factory runs at mount time — the first point the TUI is reachable — so this is
 		// where an inline mount notices an overlay already on screen and gives the slot up.
+		terminalRef.current = tui.terminal;
 		if (!presentation.overlay && mustYieldInlineSlot(tui)) {
 			done(YIELD_TO_OVERLAY);
 			return INERT_COMPONENT;
@@ -321,6 +326,9 @@ async function mountQuestionnaire(config: {
 	const { ctx, collapseKey, presentation } = config;
 	const sessionRef: SessionRef = { current: null };
 	const overlayHandleRef: OverlayHandleRef = { current: undefined };
+	// Pi resolves `overlayOptions` after the factory runs, so the factory's `tui` is the room
+	// the options get to see the terminal — and `layout()` needs its width to place the card.
+	const terminalRef: TerminalRef = { current: undefined };
 	const removeOverlayInputListener = presentation.hideOnCollapse
 		? registerCollapseKeyListener(ctx, collapseKey, sessionRef, overlayHandleRef)
 		: undefined;
@@ -334,14 +342,18 @@ async function mountQuestionnaire(config: {
 		? {
 				overlay: true,
 				blocked,
-				overlayOptions: {
-					anchor: "bottom-center",
-					// Pibbi fork: icon column + 75-cell center, so the card sits in the same block as
-					// the transcript's rows. `bottom-center` centers that block; Pi clamps the width
-					// on a narrower terminal.
-					width: CARD_WIDTH,
-					maxHeight: "100%",
-					margin: { left: 0, right: 0, bottom: 0 },
+				overlayOptions: () => {
+					// Pibbi fork: the card is a band across the terminal, like Pi's dock — the
+					// dialog itself keeps the transcript's icon column + center block and pads the
+					// rest (see card-band.ts). `anchor` owns the row: the card grows upward from
+					// the dock, and Pi clamps the width to the terminal.
+					const columns = terminalRef.current?.columns;
+					return {
+						anchor: "bottom-center" as const,
+						width: columns ?? CARD_WIDTH,
+						maxHeight: "100%" as const,
+						margin: { left: 0, right: 0, bottom: 0 },
+					};
 				},
 				onHandle: (handle) => {
 					overlayHandleRef.current = handle;
@@ -351,7 +363,7 @@ async function mountQuestionnaire(config: {
 		: { overlay: false, blocked };
 	try {
 		return await ctx.ui.custom<QuestionnaireResult>(
-			makeSessionFactory({ ...config, canReopenWhileHidden, sessionRef }),
+			makeSessionFactory({ ...config, canReopenWhileHidden, sessionRef, terminalRef }),
 			options,
 		);
 	} finally {

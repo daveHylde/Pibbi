@@ -208,7 +208,10 @@ export class WrappingSelect implements Component {
 
 		return [
 			...this.renderLabelBlock(label, rowPrefix, continuationPrefix, contentWidth, applySelectedStyle),
-			...this.renderDescriptionBlock(item.description, continuationPrefix, contentWidth),
+			// Pibbi fork: one row per option. Each description on its own row made the card
+			// twice as tall as the list it shows; the live row keeps its description, which
+			// is the one being read at any moment.
+			...this.renderDescriptionBlock(isActive ? item.description : undefined, continuationPrefix, contentWidth),
 		];
 	}
 
@@ -236,7 +239,7 @@ export class WrappingSelect implements Component {
 
 	private buildRowPrefix(index: number, isActive: boolean): string {
 		const displayNumber = this.numberStartOffset + index + 1;
-		return this.theme.marker(numberMarker(displayNumber, isActive ? "filled" : "outline"), isActive);
+		return this.theme.marker(numberMarker(displayNumber), isActive);
 	}
 
 	private shouldRenderAsInlineInput(item: WrappingSelectItem, isActive: boolean): boolean {
