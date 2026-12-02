@@ -1,9 +1,10 @@
 /**
  * smoke.ts — package-load smoke for Pibbi. Runs pi against this package in an
- * isolated agent dir and asserts it loads cleanly and that the core-rules
- * extension actually reaches the model's system prompt. No model involved: a
- * local HTTP stub answers as an OpenAI-compatible provider (test/stub-provider)
- * so a real pi run builds its prompt and exits.
+ * isolated agent dir and asserts it loads cleanly, that the vendored skills are
+ * discoverable, and that the core-rules extension actually reaches the model's
+ * system prompt. No model involved: a local HTTP stub answers as an
+ * OpenAI-compatible provider (test/stub-provider) so a real pi run builds its
+ * prompt and exits.
  *
  *   node --experimental-strip-types smoke.ts          # uses `pi` from PATH
  *   PI_BIN=./node_modules/.bin/pi node --experimental-strip-types smoke.ts
@@ -28,6 +29,17 @@ const EXPECTED_SECTIONS: Record<string, string> = {
 	pibbi_output_style: "Answer first, then telegraphic facts",
 	pibbi_subagent_dispatch: "Dispatch subagents without a model override",
 };
+
+/**
+ * Skills Matt Pocock's flow needs end to end (grill → to-spec → to-tickets →
+ * implement → code-review → retro). Most of them declare
+ * `disable-model-invocation`, so they are reachable as `/skill:<name>` rather
+ * than through the model's prompt — the command list is where they show up.
+ */
+const FLOW_SKILLS = ["grilling", "to-spec", "to-tickets", "implement", "code-review", "retro"];
+
+/** Lower bound on the vendored snapshot, so a wiped skills/ dir fails the smoke. */
+const MIN_VENDORED_SKILLS = 40;
 
 let failures = 0;
 
@@ -206,6 +218,136 @@ async function captureSystemPrompt(options: CaptureOptions): Promise<PromptCaptu
 	});
 }
 
+/** A command pi advertises: `source` is `skill` for skills, `prompt` for templates. */
+interface PiCommand {
+	name: string;
+	source: string;
+	sourceInfo?: { path?: string };
+}
+
+/** Skill names vendored in this package, read from the `name:` field of each SKILL.md. */
+async function listVendoredSkills(): Promise<string[]> {
+	const names: string[] = [];
+
+	const walk = async (dir: string): Promise<void> => {
+		for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+			const full = path.join(dir, entry.name);
+			if (entry.isDirectory()) {
+				await walk(full);
+			} else if (entry.name === "SKILL.md") {
+				const text = await fs.readFile(full, "utf8");
+				const name = /^name:\s*(.+)$/m.exec(text)?.[1]?.trim();
+				if (name) names.push(name);
+			}
+		}
+	};
+
+	await walk(path.join(PKG_ROOT, "skills"));
+	return names.sort();
+}
+
+/** Ask a running pi for its discoverable commands (extension commands, prompts, skills). */
+async function listCommands(agentDir: string, cwd: string): Promise<{ commands: PiCommand[]; stderr: string }> {
+	const pi = resolvePi();
+	let stderr = "";
+
+	const child = spawn(pi, ["-e", PKG_ROOT, "--mode", "rpc", "--no-session"], {
+		cwd,
+		stdio: ["pipe", "pipe", "pipe"],
+		env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1" },
+	});
+
+	return await new Promise<{ commands: PiCommand[]; stderr: string }>((resolve, reject) => {
+		let buffer = "";
+		let settled = false;
+
+		const finish = (commands?: PiCommand[], error?: Error): void => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			child.kill("SIGKILL");
+			if (commands) resolve({ commands, stderr });
+			else reject(error ?? new Error(`pi never answered get_commands. stderr:\n${stderr}`));
+		};
+
+		const timer = setTimeout(
+			() => finish(undefined, new Error(`get_commands timed out after ${TIMEOUT_MS / 1000}s. stderr:\n${stderr}`)),
+			TIMEOUT_MS,
+		);
+
+		child.stderr.on("data", (data: Buffer) => {
+			stderr += data.toString();
+		});
+		child.on("error", (error) => finish(undefined, error));
+
+		child.stdout.on("data", (data: Buffer) => {
+			buffer += data.toString();
+			const lines = buffer.split("\n");
+			buffer = lines.pop() ?? "";
+			for (const line of lines) {
+				if (line.trim() === "") continue;
+				let record: Record<string, unknown>;
+				try {
+					record = JSON.parse(line) as Record<string, unknown>;
+				} catch {
+					continue;
+				}
+				if (record.type === "response" && record.command === "get_commands") {
+					const data = record.data as { commands?: PiCommand[] } | undefined;
+					finish(data?.commands ?? []);
+					return;
+				}
+			}
+		});
+
+		child.on("close", (code) => {
+			finish(undefined, new Error(`pi exited (code ${code}) before answering get_commands. stderr:\n${stderr}`));
+		});
+
+		child.stdin.write(`${JSON.stringify({ type: "get_commands" })}\n`);
+	});
+}
+
+/** Every vendored skill is discoverable and resolves inside this package; none comes from upstream's deprecated/ suite. */
+async function checkSkills(agentDir: string, cwd: string): Promise<void> {
+	const vendored = await listVendoredSkills();
+	check(
+		`the vendored snapshot is complete (${MIN_VENDORED_SKILLS}+ skills)`,
+		vendored.length >= MIN_VENDORED_SKILLS,
+		`${vendored.length} found`,
+	);
+
+	const { commands, stderr } = await listCommands(agentDir, cwd);
+	check("no extension load errors while listing commands", !/failed to load extension/i.test(stderr), stderr.trim());
+
+	const skills = commands.filter((command) => command.source === "skill");
+	const paths = new Map(skills.map((skill) => [skill.name.replace(/^skill:/, ""), skill.sourceInfo?.path ?? ""]));
+
+	const missing = vendored.filter((name) => !paths.has(name));
+	check(
+		"pi discovers every vendored skill",
+		missing.length === 0,
+		missing.length === 0 ? `${vendored.length} skills` : `missing: ${missing.join(", ")}`,
+	);
+
+	const outside = vendored.filter((name) => !paths.get(name)?.startsWith(path.join(PKG_ROOT, "skills") + path.sep));
+	check(
+		"every vendored skill resolves inside the package's skills/ dir",
+		outside.length === 0,
+		outside.length === 0 ? "" : `outside: ${outside.join(", ")}`,
+	);
+
+	const missingFlow = FLOW_SKILLS.filter((name) => !paths.has(name));
+	check(
+		"Matt Pocock's flow skills are all discoverable",
+		missingFlow.length === 0,
+		missingFlow.length === 0 ? FLOW_SKILLS.join(" → ") : `missing: ${missingFlow.join(", ")}`,
+	);
+
+	const deprecated = skills.filter((skill) => skill.sourceInfo?.path?.includes(`${path.sep}deprecated${path.sep}`));
+	check("no skill from the upstream deprecated/ suite is loaded", deprecated.length === 0, deprecated.map((s) => s.name).join(", "));
+}
+
 async function runSmoke(): Promise<void> {
 	const pi = resolvePi();
 	const stub = await startStubProvider();
@@ -222,6 +364,7 @@ async function runSmoke(): Promise<void> {
 		}
 
 		await runStartupCheck(pi, defaultAgentDir, plainCwd);
+		await checkSkills(defaultAgentDir, plainCwd);
 
 		// A run under user settings: two sections disabled, one by tag and one by id.
 		await fs.writeFile(
@@ -296,6 +439,16 @@ async function checkSections(capture: PromptCapture): Promise<void> {
 		check(`core rule section "${tag}" is in the system prompt`, tag in capture.sections);
 		check(`"${tag}" carries its rule text`, capture.sections[tag]?.includes(text) === true);
 	}
+
+	// Model-invocable skills (the ones without disable-model-invocation) are
+	// advertised to the model in the prompt's skills section.
+	const advertised = ["code-review", "grilling", "tdd"];
+	const absent = advertised.filter((name) => !capture.prompt.includes(`<name>${name}</name>`));
+	check(
+		"model-invocable vendored skills are advertised in the system prompt",
+		absent.length === 0,
+		absent.length === 0 ? advertised.join(", ") : `absent: ${absent.join(", ")}`,
+	);
 }
 
 /** `pibbi.coreRules.disabled` drops the named sections (by tag or id) and leaves the rest intact. */

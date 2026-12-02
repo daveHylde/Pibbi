@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.3.0] - 2026-12-02
+
+### New Features
+
+- **Vendored skills:** Matt Pocock's entire maintained skills suite now ships inside Pibbi — `engineering/` (20), `productivity/` (7), `misc/` (4) and `in-progress/` (9), 40 skills in total, vendored verbatim from [`mattpocock/skills`](https://github.com/mattpocock/skills) at commit `fe3b143d813e0d9f0b22531e4e4c5f239745d643` (upstream v1.3.2, 2026-11-30). His flow — grill → to-spec → to-tickets → implement → code-review → retro — works out of the box on a fresh install, as `/skill:<name>` and, for model-invocable skills, straight from the model's prompt.
+- **Upstream `deprecated/` excluded:** dead workflows are not shipped, so the model never picks one up.
+- **Attribution:** [`THIRD-PARTY.md`](THIRD-PARTY.md) records the upstream repo, commit, scope and refresh steps; upstream's MIT license ships verbatim at `skills/LICENSE`.
+
+### Improvements
+
+- **Load smoke asserts skills:** the smoke now asks pi for its discoverable commands and checks that every vendored skill is registered and resolves inside the package's `skills/` dir, that the six flow skills are all present, that nothing comes from `deprecated/`, and that model-invocable skills reach the system prompt.
+
 ## [0.2.0] - 2026-12-02
 
 ### New Features

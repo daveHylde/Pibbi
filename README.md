@@ -61,3 +61,32 @@ session.
 
 Pibbi deliberately does not ship an `AGENTS.md` and never writes to yours:
 updates ship freshly through the package, your edits stay yours.
+
+## Skills
+
+Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
+vendored into `skills/` — 40 skills, MIT, upstream commit recorded in
+[`THIRD-PARTY.md`](THIRD-PARTY.md). Nothing is required from you: they are
+discoverable as `/skill:<name>` (and advertised to the model when the skill is
+model-invocable) as soon as the package loads.
+
+| Suite | Skills | For |
+| --- | --- | --- |
+| `engineering/` | 20 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills` |
+| `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
+| `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `git-guardrails-claude-code`, `scaffold-exercises`, `migrate-to-shoehorn` |
+| `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, `claude-handoff`, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
+
+The everyday loop, out of the box:
+
+```text
+/skill:grilling → /skill:to-spec → /skill:to-tickets → /skill:implement → /skill:code-review → /skill:retro
+```
+
+Upstream's `deprecated/` suite is excluded on purpose: dead workflows only
+mislead the model. The snapshot is verbatim, so upstream's maintenance cadence
+applies — Pibbi refreshes it on an upstream release and records the new commit
+(see [`THIRD-PARTY.md`](THIRD-PARTY.md#refreshing-the-snapshot)).
+
+Want your own skills alongside? Keep them in `~/.agents/skills/` or the
+project's `.agents/skills/`; Pibbi's vendored set never touches them.
