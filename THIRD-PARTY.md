@@ -144,6 +144,110 @@ real Pi against the package and reads the footer config back from the vendored
 module. Upstream dependency ranges are declared in Pibbi's root manifest; a
 refresh that changes them must update it.
 
+## juicesharp's rpiv-ask-user-question
+
+- Source: <https://github.com/juicesharp/rpiv-mono>, directory
+  `packages/rpiv-ask-user-question` (npm
+  [`@juicesharp/rpiv-ask-user-question`](https://www.npmjs.com/package/@juicesharp/rpiv-ask-user-question) 2.16.0)
+- License: MIT — full text in
+  [`vendor/rpiv-ask-user-question/LICENSE`](vendor/rpiv-ask-user-question/LICENSE)
+- Vendored from: the published npm tarball, 2.16.0 (the repository records no
+  commit for the release; a re-vendor takes the next tarball)
+- Vendored into: `vendor/rpiv-ask-user-question/`
+
+This is the extension that provides the `ask_user_question` tool: it builds the
+questionnaire card and mounts it with `ctx.ui.custom()`. Pibbi ships the whole
+published tree — every root module, `state/`, `tool/`, `view/`, `locales/`,
+`docs/`, `package.json` and `LICENSE` — declares its one runtime dependency
+(`@juicesharp/rpiv-config`) in the root manifest, and registers its entry
+`./vendor/rpiv-ask-user-question/index.ts`, since Pi reads Pibbi's manifest and
+not a nested package's. `@juicesharp/rpiv-i18n` stays an optional peer: without
+it the card falls back to English, exactly as upstream documents.
+
+The card is a fork, not a vendored copy, because Pi 1.7.0 gives an extension no
+hook into another extension's dialog: `registerToolRenderer` draws transcript
+rows, `ui_prompt_start`/`ui_prompt_end` are notification-only, themes carry
+colours and no glyphs, and a second registration of an existing tool name loses
+to the first. So the only way to draw the card in Pibbi's layout is to own the
+card. Card interaction — keys, notes, collapse, custom answers, the submit tab —
+is upstream's code, untouched.
+
+### The four local patches
+
+- **P1 — the card is a full-width band** (`presentation.ts`,
+  `ask-user-question.ts`, `view/card-band.ts` new, `view/option-marker.ts`).
+  Upstream mounts the card in Pi's editor slot, which is as wide as the terminal
+  and cannot be narrowed from inside, so the card could never line up with
+  Pibbi's rows. `resolvePresentation()` returns `OVERLAY_PRESENTATION` always,
+  and the overlay asks for `width: "100%"` with no `col`: the band spans the
+  screen like Pi's dock and follows a terminal resize, because Pi re-resolves a
+  percentage every frame while a number captured at mount would freeze it.
+  `frameBand()` does the insetting — it renders the dialog at
+  `cardBand(columns).inner` (the transcript's 3-cell icon column plus its
+  75-cell center, from
+  [`extensions/tool-rows-lib.ts`](extensions/tool-rows-lib.ts)), prefixes the
+  `padLeft` that puts that block where the transcript puts it, and redraws
+  rule-only rows at full width so the band is not cut in half. Forcing the
+  overlay also retires upstream's inline-slot guard, so its job — never *hide* a
+  card that is stacked over another overlay (`/btw`), where pi-tui would pop the
+  wrong overlay and leave the question's promise unsettled — moves into the
+  factory, which checks `mustYieldInlineSlot(tui)` at mount and keeps the
+  collapse one row tall instead (`ask-user-question.ts`).
+- **P2 — option numbers move into the icon column** (`view/option-marker.ts`,
+  new; `view/components/wrapping-select.ts`, `multi-select-view.ts`,
+  `submit-picker.ts`, `view/components/preview/preview-layout-decider.ts`).
+  Upstream draws `❯ 1. Label`: pointer, number and separator inline. Pibbi draws
+  the plain digit in the icon column and the label in the center column — a
+  Nerd Font digit-in-box glyph reads as an anonymous square in a font that has
+  the family but not the detail, and the digit is the thing the user presses —
+  with `→` for the unnumbered action rows. The pointer is gone because the
+  accented digit is the cursor; the description wrap width follows the new
+  prefix.
+- **P3 — the select theme styles the marker** (`state/build-questionnaire.ts`):
+  `WrappingSelectTheme.marker` picks accent for the live row and muted for the
+  rest, so `view/components/wrapping-select.ts` needs no theme functions of its
+  own.
+- **P4 — the chrome is one row of it per thing** (`view/dialog-builder.ts`,
+  `view/components/tab-bar.ts`, `view/dialog-copy.ts`, `locales/*.json`,
+  `view/tab-content-strategy.ts`, `view/components/preview/*`). Upstream's card
+  is airy and its chrome is heavy: a description row under every option, a tab
+  bar of three glyph vocabularies, a closing border under a footer hint that
+  spells out every key twice over. Pibbi renders the description on the live row
+  only, one plain tab line, telegraphic hint copy, no closing border (the dock's
+  rule ends the band), no residual spacer under the footer, no notes-affordance
+  row under the preview, and a preview box that fills the column instead of
+  hugging its content. The height-equalising machinery those two removed rows fed
+  (`getBodyHeight`, `TabContentStrategy.bodyHeight`, `TabComponents.bodyHeights`)
+  went with them, so `blockHeight` is exactly `renderBlock(...).length`.
+
+A machine that also has the npm package installed keeps the npm card: Pi keeps
+the first registration, and packages load in settings order. `/pibbi doctor`
+reports it as a twin and names the `pi remove` line; remove it to see Pibbi's
+card.
+
+### Refreshing the snapshot
+
+On an upstream release, re-vendor the published tarball and record the new
+version in this file and the CHANGELOG entry, in the same commit:
+
+```bash
+V=2.17.0                                                  # the release to take
+npm pack @juicesharp/rpiv-ask-user-question@$V            # → juicesharp-rpiv-ask-user-question-$V.tgz
+tar -xzf juicesharp-rpiv-ask-user-question-$V.tgz         # → package/
+rm -rf vendor/rpiv-ask-user-question                      # the whole tree, patches included
+mv package vendor/rpiv-ask-user-question                  # keep locales/, docs/, LICENSE
+# re-apply P1–P4 above by hand; view/option-marker.ts and view/card-band.ts are new and keep their Pibbi headers
+npm install --no-audit --no-fund                          # its deps may have moved
+npm test && npx tsc --noEmit && npm run smoke
+```
+
+`npm run typecheck` does not cover `vendor/` — it is upstream's tree, written for
+upstream's own tsconfig, and it typechecks against the pi-tui typings of the
+release it was published with. What Pibbi checks is that the patches survive:
+`test/ask-user.test.ts` asserts the band geometry at several widths, the
+padding and edge-to-edge rules `frameBand()` draws, and the plain-digit markers;
+the smoke asserts a real Pi offers `ask_user_question` from the vendored entry.
+
 ## Mikey O'Brien's pi-tidy-tools
 
 - Source: <https://github.com/mikeyobrien/pi-tidy-tools> (npm

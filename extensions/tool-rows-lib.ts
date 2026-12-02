@@ -34,7 +34,9 @@ export interface Layout {
 }
 
 export const ICON_COL = 3;
-const CENTER = 75;
+
+/** Widest center column, in cells. The ask-user card is this wide, so it lines up with replies. */
+export const CENTER = 75;
 
 /** Cells kept free right of the gutter: a row's cap and inner cell, or the running `· `. */
 const GUTTER_GAP = 4;

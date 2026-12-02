@@ -257,6 +257,11 @@ export const TWINS: Record<string, { owns: string; hazard: string }> = {
 		hazard:
 			"Pi keeps whichever footer was set last and renames the second /starship to /starship:1, so the bar is unpredictable",
 	},
+	"rpiv-ask-user-question": {
+		owns: "the ask_user_question tool and its card",
+		hazard:
+			"Pi keeps the first extension's tool, so the npm package's card wins over Pibbi's vendored one and the icon-column band never shows",
+	},
 };
 
 /** The npm install name of a package source, or null for a non-npm source. */

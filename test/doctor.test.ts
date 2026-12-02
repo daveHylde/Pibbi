@@ -444,3 +444,18 @@ test("the npm package that also sets the footer is a twin too", () => {
 	assert.deepEqual(findPackageTwins({ packages: "npm:@narumitw/pi-starship" }), []);
 	assert.deepEqual(findPackageTwins({ packages: [{ source: "npm:@narumitw/pi-starship", extensions: [] }] }), []);
 });
+
+test("the npm ask-user package is a twin of Pibbi's card", () => {
+	// Pi keeps the first extension's tool, so the npm copy silently owns the card.
+	const twins = findPackageTwins({ packages: ["npm:@juicesharp/rpiv-ask-user-question", "npm:pi-web-access"] });
+	assert.deepEqual(
+		twins.map((twin) => twin.path),
+		["npm:@juicesharp/rpiv-ask-user-question"],
+	);
+	assert.match(twins[0].owns, /ask_user_question/);
+	assert.match(twins[0].note, /pi remove npm:@juicesharp\/rpiv-ask-user-question/);
+	// A stray extension directory under the same name is the other way it comes back.
+	const stray = findTwins("/agent/extensions", { list: () => ["rpiv-ask-user-question"], isExtension: () => true });
+	assert.equal(stray.length, 1);
+	assert.match(stray[0].note, /delete the stray copy/);
+});
