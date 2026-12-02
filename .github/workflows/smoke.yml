@@ -1,0 +1,34 @@
+name: smoke
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Daily upstream-tracking run: catches upstream releases that break the
+    # manifest even when Pibbi itself hasn't changed.
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+jobs:
+  load-smoke:
+    name: pi ${{ matrix.pi }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pinned: the upstream release Pibbi tracks. Latest: the newest
+        # upstream release — a failure here means upstream broke the manifest.
+        pi: ["1.7.0", "latest"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install upstream pi (${{ matrix.pi }})
+        run: npm install --no-save --no-audit --no-fund @earendil-works/pi-coding-agent@${{ matrix.pi }}
+      - name: Load smoke
+        run: npm run smoke
+        env:
+          PI_BIN: ./node_modules/.bin/pi
