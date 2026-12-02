@@ -37,6 +37,8 @@ jobs:
           node-version: 22
       - name: Install upstream pi (${{ matrix.pi }})
         run: npm install --no-save --no-audit --no-fund @earendil-works/pi-coding-agent@${{ matrix.pi }}
+      - name: Doctor probe unit tests
+        run: npm test
       - name: Load smoke
         run: npm run smoke
         env:

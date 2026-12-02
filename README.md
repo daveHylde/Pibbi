@@ -153,3 +153,32 @@ vendored package already reads: `~/.pi/agent/pi-lsp.json` (servers,
 `autoDiagnostics`, `maxAutoDiagnostics`) or `~/.pi/agent/pi-dap.json`
 (`adapters`). Do not install `pi-lsp`/`pi-dap` separately on the same machine:
 their tools would register twice.
+
+## Doctor
+
+`/pibbi doctor` probes the five machine deps the bundled profiles run on and
+reports found/missing with the path of each:
+
+| Dep | Backs | Install command |
+| --- | --- | --- |
+| `dlv` | Go debugging (`pi-dap`) | `go install github.com/go-delve/delve/cmd/dlv@latest` |
+| `gopls` | Go language server (`pi-lsp`) | `go install golang.org/x/tools/gopls@latest` |
+| `debugpy` | Python debugging (`pi-dap`) | `python3 -m pip install --user debugpy` |
+| `lldb-dap` | C/C++/Rust debugging (`pi-dap`) | the system package manager (`lldb`) |
+| `bash-language-server` | Bash language server (`pi-lsp`) | `npm install -g bash-language-server` |
+
+**Nothing installs unless you say yes.** The command prints the report, names
+every command it would run, and asks once; pick no and nothing runs. Without a
+UI to ask (print or JSON mode) the commands are printed for you to run by hand.
+No silent package-manager runs, ever.
+
+Installs use the first package manager the probe finds on your PATH: `go`,
+`npm`, `python3` (`-m pip`), `brew`, `apt-get`, `dnf`, `pacman`, `zypper` or
+`apk`, and `sudo` is prepended only for a root-requiring manager when `sudo` is
+there. A dep no detected manager can install is reported as such instead of
+being guessed at. Missing deps never block the load: the DAP/LSP profile still
+answers with its clear error naming the program.
+
+Run `/pibbi doctor` again afterwards and the installed deps report found. A dep
+that landed somewhere not on PATH keeps reporting missing until Pi restarts —
+the report says so rather than claiming a success it cannot see.

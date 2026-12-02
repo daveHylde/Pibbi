@@ -661,17 +661,24 @@ async function runSmoke(): Promise<void> {
 	const userCwd = path.join(root, "cwd-user");
 	const degradedAgentDir = path.join(root, "agent-degraded");
 	const degradedCwd = path.join(root, "cwd-degraded");
+	// A PATH for the doctor probe: two deps on it, the rest deliberately absent.
+	const doctorPath = path.join(root, "doctor-path");
 	// A PATH with node (so pi itself starts) and nothing else: no language
 	// server or debug adapter is findable.
 	const minimalPath = path.join(root, "minimal-path");
 
 	try {
-		for (const dir of [defaultAgentDir, toggledAgentDir, userAgentDir, plainCwd, userCwd, degradedAgentDir, degradedCwd, minimalPath]) {
+		for (const dir of [defaultAgentDir, toggledAgentDir, userAgentDir, plainCwd, userCwd, degradedAgentDir, degradedCwd, minimalPath, doctorPath]) {
 			await fs.mkdir(dir, { recursive: true });
 		}
 		await fs.writeFile(path.join(degradedCwd, "main.go"), "package main\n\nfunc main() {}\n");
 		await fs.writeFile(path.join(degradedCwd, "main.c"), "int main(void) { return 0; }\n");
 		await fs.symlink(process.execPath, path.join(minimalPath, "node"));
+		for (const program of ["dlv", "gopls"]) {
+			const file = path.join(doctorPath, program);
+			await fs.writeFile(file, "#!/bin/sh\nexit 0\n");
+			await fs.chmod(file, 0o755);
+		}
 
 		await runStartupCheck(pi, defaultAgentDir, plainCwd);
 		await checkSkills(defaultAgentDir, plainCwd);
@@ -699,6 +706,7 @@ async function runSmoke(): Promise<void> {
 		await checkDegradedTools(degradedAgentDir, degradedCwd, minimalPath);
 		await checkBundled(defaultAgentDir, plainCwd);
 		await checkStatusIcons(defaultAgentDir, plainCwd);
+		await checkDoctor(defaultAgentDir, plainCwd, doctorPath);
 	} finally {
 		await stub.close();
 		await fs.rm(root, { recursive: true, force: true });
@@ -845,6 +853,72 @@ async function checkStatusIcons(agentDir: string, cwd: string): Promise<void> {
 	);
 	check("a mark inside a sentence is left alone", render("Use \u2714 freely.\n") === "Use \u2714 freely.\n");
 	check("markdown without status marks is unchanged", render("# Title\n\nplain text\n") === "# Title\n\nplain text\n");
+}
+
+/**
+ * The doctor extension ships in the package's extension list, Pi loads that file
+ * on its own without complaint, and the registered `/pibbi` command resolves
+ * deps against a PATH: two on the stub, three off it, nothing installed.
+ */
+async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Promise<void> {
+	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
+		pi?: { extensions?: string[] };
+	};
+	const entry = "./extensions/doctor.ts";
+	check(
+		`the manifest loads ${entry}`,
+		(manifest.pi?.extensions ?? []).includes(entry),
+		(manifest.pi?.extensions ?? []).join(", "),
+	);
+
+	// The host loader's verdict on the very file the manifest names.
+	await runStartupCheck(resolvePi(), agentDir, cwd, {
+		entry: path.join(PKG_ROOT, entry),
+		label: "extensions/doctor.ts",
+	});
+
+	interface CommandOptions {
+		description?: string;
+		getArgumentCompletions?: (prefix: string) => Array<{ value: string }> | null;
+	}
+	interface Status {
+		id: string;
+		found: boolean;
+		path: string | null;
+	}
+	const module_ = (await import(pathToFileURL(path.join(PKG_ROOT, entry)).href)) as {
+		default?: (pi: unknown) => void;
+		probeDependencies?: (env: { PATH?: string }, options?: { hasModule?: () => boolean }) => Status[];
+	};
+	let registered: { name: string; options: CommandOptions } | undefined;
+	let executions = 0;
+	module_.default?.({
+		registerCommand: (name: string, options: CommandOptions) => {
+			registered = { name, options };
+		},
+		exec: async () => {
+			executions += 1;
+			return { code: 0 };
+		},
+		sendMessage: () => undefined,
+	});
+	check("the doctor extension registers /pibbi", registered?.name === "pibbi", registered?.name ?? "not registered");
+	check(
+		"/pibbi offers the doctor subcommand",
+		registered?.options.getArgumentCompletions?.("")?.some((item) => item.value === "doctor") === true,
+	);
+
+	const statuses = module_.probeDependencies?.({ PATH: stubBin }, { hasModule: () => true }) ?? [];
+	check("the probe reports all five deps", statuses.length === 5, `${statuses.length} reported`);
+	const dlv = statuses.find((status) => status.id === "dlv");
+	check(
+		"a dep on the stubbed PATH is found with its path",
+		dlv?.found === true && dlv.path === path.join(stubBin, "dlv"),
+		dlv?.path ?? "not found",
+	);
+	const lldb = statuses.find((status) => status.id === "lldb-dap");
+	check("a dep absent from the stubbed PATH is missing", lldb?.found === false && lldb.path === null, lldb?.path ?? "");
+	check("probing runs no installer", executions === 0, `${executions} install(s)`);
 }
 
 /** `pibbi.coreRules.disabled` drops the named sections (by tag or id) and leaves the rest intact. */

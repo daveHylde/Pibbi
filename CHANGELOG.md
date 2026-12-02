@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.6.0] - 2026-12-02
+
+### New Features
+
+- **`/pibbi doctor`:** `extensions/doctor.ts` probes `dlv`, `gopls`, `debugpy`, `lldb-dap` and `bash-language-server` — the deps the bundled LSP/DAP profiles run on — and reports found/missing with a path for each. The probe is a pure function of the environment: PATH resolution plus one Python import for `debugpy`, which has no executable of its own.
+- **Consent-gated installs:** the report names every command the doctor would run and asks once. Only a yes runs them, through the first package manager the probe finds on PATH (`go`, `npm`, `python3 -m pip`, `brew`, `apt-get`, `dnf`, `pacman`, `zypper`, `apk`), with `sudo` prepended for a root-requiring manager only when it is on PATH. A declined answer, a UI-less mode or a dep no detected manager covers installs nothing and reports the commands instead. The probe runs again afterwards, so a rerun reports the deps found — and a dep installed outside PATH says so rather than claiming success.
+- **README:** documents the five deps, their install commands and the consent rule.
+
+### Improvements
+
+- **Unit-tested at the agreed seam:** `npm test` runs the probe against stubbed PATH directories — found/missing/path, the executable bit, `debugpy`'s interpreter-plus-module rule, package-manager and `sudo` selection — plus the consent gate: a declined or UI-less run never calls the installer, a confirmed one runs exactly the planned commands and re-probes.
+- **Load smoke covers doctor:** it checks the extension is in the manifest, that Pi loads the file alone with no warnings, that `/pibbi` registers with its `doctor` subcommand, and that the probe resolves a dep on a stubbed PATH without running an installer.
+
 ## [0.5.0] - 2026-12-02
 
 ### New Features
