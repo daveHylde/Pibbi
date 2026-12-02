@@ -31,7 +31,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { accessSync, constants, readdirSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, readdirSync, statSync } from "node:fs";
 import * as path from "node:path";
 
 /** A package manager takes minutes on a cold cache; a genuine hang is still a bug. */
@@ -250,15 +250,18 @@ export const TWINS: Record<string, string> = {
 /**
  * Find the extensions in `extensionsDir` whose install name is one Pibbi owns —
  * `tool-rows/`, `tool-rows.ts` and its `.js` build all count. A name check, not
- * a code scan: the duplicate is what Pi fails, so the name is the hazard. A twin
- * installed under a different name is missed — Pi reports the collision, this
- * report only names the common one before it happens. An unreadable directory
- * simply has no twins.
+ * a code scan: the duplicate is what Pi fails, so the name is the hazard. An
+ * entry that is not an extension Pi would load (a directory left behind with
+ * only helper files in it) is not a twin, and neither is one installed under a
+ * different name — Pi reports that collision itself; this report names the
+ * common one before it happens. An unreadable directory simply has no twins.
  */
 export function findTwins(
 	extensionsDir: string,
-	list: (dir: string) => string[] = (dir) => readdirSync(dir),
+	options: { list?: (dir: string) => string[]; isExtension?: (file: string) => boolean } = {},
 ): Twin[] {
+	const list = options.list ?? ((dir: string) => readdirSync(dir));
+	const isExtension = options.isExtension ?? isExtensionEntry;
 	let entries: string[];
 	try {
 		entries = list(extensionsDir);
@@ -266,10 +269,19 @@ export function findTwins(
 		return [];
 	}
 	return entries
-		.map((entry) => ({ entry, stem: entry.replace(/\.(?:ts|js|mjs)$/, "") }))
-		.filter(({ stem }) => Object.hasOwn(TWINS, stem))
-		.map(({ entry, stem }) => ({ path: path.join(extensionsDir, entry), owns: TWINS[stem] }))
-		.sort((a, b) => a.path.localeCompare(b.path));
+		.map((entry) => ({ entry, file: path.join(extensionsDir, entry), stem: entry.replace(/\.(?:ts|js|mjs)$/, "") }))
+		.filter(({ stem, file }) => Object.hasOwn(TWINS, stem) && isExtension(file))
+		.map(({ file, stem }) => ({ path: file, owns: TWINS[stem] }));
+}
+
+/** Whether `file` is an extension Pi loads: a script, or a directory with an entry point. */
+function isExtensionEntry(file: string): boolean {
+	try {
+		if (!statSync(file).isDirectory()) return /\.(?:ts|js|mjs)$/.test(file);
+		return ["index.ts", "index.js", "index.mjs"].some((name) => existsSync(path.join(file, name)));
+	} catch {
+		return false;
+	}
 }
 
 /** What a twin costs the session, and what to do about it. */

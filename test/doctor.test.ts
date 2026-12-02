@@ -347,25 +347,44 @@ test("the command registers /pibbi with doctor, role and profile subcommands and
 	assert.match(notifications[0] ?? "", /Usage: \/pibbi doctor/);
 });
 
-test("a twin extension is found by install name, at any depth of that name", () => {
+test("a twin is found by install name, whoever wrote it", () => {
 	const listing = (dir: string) => {
 		assert.equal(dir, "/agent/extensions");
 		return ["tool-rows", "tool-rows.ts", "slim.mjs", "warning-box.ts", "index.ts"];
 	};
-	assert.deepEqual(
-		findTwins("/agent/extensions", listing).map((twin) => path.basename(twin.path)),
-		["tool-rows", "tool-rows.ts"],
-	);
-	assert.match(findTwins("/agent/extensions", listing)[0].owns, /the built-in tools/);
+	// Both are extensions Pi would load: a directory with an index.ts, and a file.
+	const twins = findTwins("/agent/extensions", { list: listing, isExtension: () => true });
+	assert.deepEqual(twins.map((twin) => path.basename(twin.path)), ["tool-rows", "tool-rows.ts"]);
+	assert.match(twins[0].owns, /the built-in tools/);
 	// A directory the user does not have yet is simply no twins, not a crash.
 	assert.deepEqual(
-		findTwins("/agent/extensions", () => {
-			throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+		findTwins("/agent/extensions", {
+			list: () => {
+				throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+			},
 		}),
 		[],
 	);
-	assert.deepEqual(findTwins("/agent/extensions", () => ["pi-lsp", "model-names.ts"]), []);
+	assert.deepEqual(findTwins("/agent/extensions", { list: () => ["pi-lsp", "model-names.ts"] }), []);
 	assert.ok(Object.hasOwn(TWINS, "tool-rows"));
+});
+
+test("only an entry Pi would load counts as a twin", async () => {
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-twins-"));
+	stubDirs.push(dir);
+	// The real case this guards: the old extension deleted, its helper left behind
+	// in a directory of the same name — nothing registers, so nothing collides.
+	await fs.mkdir(path.join(dir, "tool-rows"), { recursive: true });
+	await fs.writeFile(path.join(dir, "tool-rows", "lib.ts"), "export const x = 1;\n");
+	assert.deepEqual(findTwins(dir), []);
+	// With the entry point back, it is the twin that fails Pi's second registration.
+	await fs.writeFile(path.join(dir, "tool-rows", "index.ts"), "export default () => {};\n");
+	assert.deepEqual(findTwins(dir).map((twin) => twin.path), [path.join(dir, "tool-rows")]);
+	await fs.writeFile(path.join(dir, "tool-rows.ts"), "export default () => {};\n");
+	assert.deepEqual(
+		findTwins(dir).map((twin) => path.basename(twin.path)),
+		["tool-rows", "tool-rows.ts"],
+	);
 });
 
 test("the doctor report names the twin and what it collides over", async () => {

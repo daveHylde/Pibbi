@@ -1,6 +1,6 @@
 {
 	"name": "pibbi",
-	"version": "1.5.0",
+	"version": "1.6.0",
 	"description": "Opinionated Pi distribution as a native package: curated rules, skills, extensions, and bundled pi-lsp/pi-dap/pi-claude-bridge",
 	"type": "module",
 	"license": "MIT",
@@ -13,7 +13,6 @@
 		"image": "https://raw.githubusercontent.com/daveHylde/Pibbi/main/assets/preview.png",
 		"extensions": [
 			"./extensions/pibbi.ts",
-			"./extensions/nilson.ts",
 			"./extensions/roles.ts",
 			"./extensions/profiles.ts",
 			"./extensions/core-rules.ts",
@@ -50,7 +49,7 @@
 	},
 	"scripts": {
 		"smoke": "node --experimental-strip-types smoke.ts",
-		"test": "node --experimental-strip-types --test test/doctor.test.ts test/role.test.ts test/profile.test.ts test/copy-last.test.ts test/model-names.test.ts test/nilson.test.ts test/tool-rows.test.ts",
+		"test": "node --experimental-strip-types --test test/doctor.test.ts test/role.test.ts test/profile.test.ts test/copy-last.test.ts test/model-names.test.ts test/tool-rows.test.ts",
 		"typecheck": "tsc --noEmit"
 	},
 	"devDependencies": {
