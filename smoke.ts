@@ -13,7 +13,6 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PKG_ROOT = path.dirname(fileURLToPath(import.meta.url));
-const AGENT_DIR = path.join(os.tmpdir(), "pibbi-smoke-agent");
 const TIMEOUT_MS = 120_000;
 
 let failures = 0;
@@ -32,16 +31,16 @@ function resolvePi(): string {
 async function runSmoke(): Promise<void> {
 	const pi = resolvePi();
 
-	await fs.rm(AGENT_DIR, { recursive: true, force: true });
-	await fs.mkdir(AGENT_DIR, { recursive: true });
+	const agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-smoke-agent-"));
 
 	const result = await new Promise<{ code: number; stderr: string }>((resolve, reject) => {
 		const child = spawn(pi, ["-e", PKG_ROOT, "--mode", "rpc"], {
 			cwd: os.tmpdir(),
 			stdio: ["ignore", "pipe", "pipe"],
-			env: { ...process.env, PI_CODING_AGENT_DIR: AGENT_DIR, PI_SKIP_VERSION_CHECK: "1" },
+			env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1" },
 		});
 		let stderr = "";
+		child.stdout.resume(); // drain: an undrained pipe can deadlock pi
 		const timer = setTimeout(() => {
 			child.kill("SIGKILL");
 			reject(new Error(`pi did not exit within ${TIMEOUT_MS / 1000}s`));
@@ -64,7 +63,7 @@ async function runSmoke(): Promise<void> {
 	check("no extension warnings", !/extension warning/i.test(result.stderr));
 	check("no manifest errors", !/manifest/i.test(result.stderr));
 
-	await fs.rm(AGENT_DIR, { recursive: true, force: true });
+	await fs.rm(agentDir, { recursive: true, force: true });
 
 	console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
 	process.exit(failures === 0 ? 0 : 1);
