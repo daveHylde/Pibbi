@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.4.0] - 2026-12-02
+
+### New Features
+
+- **Named models in the statusline, on one command:** `/pibbi model-names --write` runs the derivation Pibbi already ships over every enabled model and regenerates [pi-starship](https://www.npmjs.com/package/@narumitw/pi-starship)'s `[model.model_aliases]` table in `~/.pi/agent/pi-starship.toml` — the only thing its model card reads, which is why the statusline has been showing raw ids. The write patches that one table and leaves every other line of the config byte-identical, refuses to create a `pi-starship.toml` that is not there, and never fires on its own; `--check` reports drift without writing and `--all` widens the set from the current model, the settings' default and the session's scoped models to every available chat model. Table keys are bare ids because pi-starship cannot see the provider, so a collision is ranked rather than last-wins: a `provider/id` override, then a real registry name over one that merely repeats the id, then provider order.
+
+### Improvements
+
+- **The README says what it does and why it is a workaround:** the model-names section documents the three flags, the merge rule and the collision ranking, and states plainly that the generated table is the interim answer, not the design — the derivation belongs beside the model registry, in pi-starship's model card, and `--write` retires when that upstream ask lands.
+
 ## [1.3.0] - 2026-12-02
 
 ### New Features

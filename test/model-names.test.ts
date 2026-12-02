@@ -7,9 +7,25 @@
  */
 
 import assert from "node:assert/strict";
+import { promises as fs } from "node:fs";
 import { test } from "node:test";
 
-import { modelDisplayName, nameFromId, nameOverrides, normalizeRegistryName } from "../extensions/model-names.ts";
+import pibbiExtension from "../extensions/pibbi.ts";
+
+import * as os from "node:os";
+import * as path from "node:path";
+
+import {
+	ALIAS_MARKER,
+	ALIAS_TABLE_HEADER,
+	modelDisplayName,
+	nameFromId,
+	nameOverrides,
+	normalizeRegistryName,
+	resolveAliases,
+	rewriteAliasTable,
+	starshipFilePath,
+} from "../extensions/model-names.ts";
 
 test("registry names are normalized, one case per rule", () => {
 	const cases: Array<[string, string, string]> = [
@@ -81,4 +97,118 @@ test("overrides are read from settings and anything malformed is ignored", () =>
 	assert.deepEqual(nameOverrides({ pibbi: { modelNames: 7 } }), {});
 	assert.deepEqual(nameOverrides({}), {});
 	assert.deepEqual(nameOverrides(undefined), {});
+});
+
+test("aliases are one per id, and a collision is ranked, not last-wins", () => {
+	const aliases = resolveAliases([
+		{ provider: "requesty", id: "claude-opus-5-5", name: "Claude Opus 5.5" },
+		{ provider: "anthropic", id: "claude-opus-5-5", name: "claude-opus-5-5" },
+		{ provider: "opencode-go", id: "glm-5.3-flash", name: "GLM 5.3 Flash" },
+	]);
+	assert.deepEqual(aliases, [
+		["claude-opus-5-5", "Claude Opus 5.5"],
+		["glm-5.3-flash", "GLM 5.3 Flash"],
+	], "the provider with a real registry name wins, and rows sort by id");
+
+	assert.deepEqual(
+		resolveAliases(
+			[
+				{ provider: "anthropic", id: "claude-opus-5-5", name: "Claude Opus 5.5" },
+				{ provider: "requesty", id: "claude-opus-5-5", name: "Opus 5.5 (relay)" },
+			],
+			{ "requesty/claude-opus-5-5": "Claude Opus 5.5" },
+		),
+		[["claude-opus-5-5", "Claude Opus 5.5"]],
+		"an override outranks a registry name",
+	);
+});
+
+test("the alias table is rewritten in place and only its body changes", () => {
+	const config = [
+		"# a hand-kept config",
+		'format = "$model"',
+		"",
+		"[model]",
+		"shorten_model = false",
+		"",
+		"[model.model_aliases]",
+		'"old-id" = "Old"',
+		"",
+		"[directory]",
+		'format = "$directory"',
+		"",
+	].join("\n");
+	const rewritten = rewriteAliasTable(config, [["claude-opus-5-5", "Claude Opus 5.5"]]);
+	assert.equal(
+		rewritten,
+		[
+			"# a hand-kept config",
+			'format = "$model"',
+			"",
+			"[model]",
+			"shorten_model = false",
+			"",
+			"[model.model_aliases]",
+			ALIAS_MARKER,
+			'"claude-opus-5-5" = "Claude Opus 5.5"',
+			"",
+			"[directory]",
+			'format = "$directory"',
+			"",
+		].join("\n"),
+		"everything outside the table, and the blank line after it, survives",
+	);
+	assert.equal(rewriteAliasTable(rewritten, [["claude-opus-5-5", "Claude Opus 5.5"]]), rewritten, "idempotent");
+});
+
+test("a config without the table gets one appended, and an empty one still parses", () => {
+	const appended = rewriteAliasTable('format = "$model"\n', [["glm-5.3-flash", "GLM 5.3 Flash"]]);
+	assert.equal(appended, `format = "$model"\n\n${ALIAS_TABLE_HEADER}\n${ALIAS_MARKER}\n"glm-5.3-flash" = "GLM 5.3 Flash"\n`);
+	assert.equal(
+		rewriteAliasTable("", []),
+		`${ALIAS_TABLE_HEADER}\n${ALIAS_MARKER}\n`,
+		"a table with no rows is still a table",
+	);
+	const trailing = 'format = "a"\n\n\n';
+	assert.ok(
+		rewriteAliasTable(trailing, [["glm-5.3-flash", "GLM 5.3 Flash"]]).startsWith(trailing),
+		"blank lines at the end of the file survive the append",
+	);
+});
+
+test("the starship config path follows the agent directory", () => {
+	assert.equal(starshipFilePath("/tmp/agent"), path.join("/tmp/agent", "pi-starship.toml"));
+	assert.equal(starshipFilePath("  "), path.join(os.homedir(), ".pi", "agent", "pi-starship.toml"));
+});
+
+test("/pibbi model-names --write refuses a missing starship config and creates nothing", async () => {
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-model-names-"));
+	const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = dir;
+	try {
+		let handler: ((args: string, ctx: any) => Promise<void>) | undefined;
+		pibbiExtension({
+			registerCommand: (_name, options) => {
+				handler = options.handler;
+			},
+			getSettings: () => ({}),
+			sendMessage: () => undefined,
+			setModel: async () => true,
+			setThinkingLevel: () => undefined,
+			exec: async () => ({ code: 0 }),
+		});
+		const notices: string[] = [];
+		await handler?.("model-names --write", {
+			model: { provider: "openai", id: "gpt-5.6-luna" },
+			modelRegistry: { find: () => ({ provider: "openai", id: "gpt-5.6-luna", name: "GPT 5.6 Luna (latest)" }) },
+			ui: { notify: (message: string) => notices.push(message) },
+		});
+		assert.equal(notices.length, 1);
+		assert.match(notices[0], /nothing written/);
+		assert.deepEqual(await fs.readdir(dir), [], "no file appeared in the agent directory");
+	} finally {
+		if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+		await fs.rm(dir, { recursive: true, force: true });
+	}
 });

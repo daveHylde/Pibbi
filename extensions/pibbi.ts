@@ -12,8 +12,17 @@
  * typechecks without the host package installed.
  */
 
+import { promises as fs } from "node:fs";
+
 import { INSTALL_TIMEOUT_MS, runDoctor } from "./doctor.ts";
-import { modelDisplayName, nameOverrides } from "./model-names.ts";
+import {
+	modelDisplayName,
+	nameOverrides,
+	resolveAliases,
+	rewriteAliasTable,
+	starshipFilePath,
+	type ModelRef,
+} from "./model-names.ts";
 import { runProfileCommand } from "./profiles.ts";
 import { runRoleCommand, type RoleCommandApi } from "./roles.ts";
 
@@ -21,7 +30,11 @@ interface CommandContext {
 	hasUI?: boolean;
 	model?: { provider?: string; id?: string };
 	thinkingLevel?: string;
-	modelRegistry?: { find(provider: string, modelId: string): unknown | undefined };
+	modelRegistry?: {
+		find(provider: string, modelId: string): unknown | undefined;
+		getAvailable?(): unknown[];
+	};
+	scopedModels?: Array<{ model?: unknown }>;
 	ui: {
 		confirm(title: string, message: string): Promise<boolean>;
 		notify(message: string, level?: "info" | "warning" | "error"): void;
@@ -54,31 +67,106 @@ const SUBCOMMANDS: Array<{ value: string; label: string }> = [
 ];
 
 const USAGE =
-	"Usage: /pibbi doctor — probe and install machine dependencies; /pibbi role [name] — show or switch the active role; /pibbi profile [name] — show or switch the active model profile; /pibbi model-names — show the derived display name of the current model";
+	"Usage: /pibbi doctor — probe and install machine dependencies; /pibbi role [name] — show or switch the active role; /pibbi profile [name] — show or switch the active model profile; /pibbi model-names [--write | --check] [--all] — show, or write to pi-starship, a model's derived display name";
+
+const MODEL_NAMES_USAGE =
+	"Usage: /pibbi model-names [--write | --check] [--all] — show the current model's display name; --write rewrites pi-starship's alias table for the current, default and scoped models, --check reports drift without writing, --all covers every available chat model";
+
+/** The model fields a registry lookup returns that name derivation reads. */
+function asModelRef(value: unknown): ModelRef | undefined {
+	const model = value as { provider?: unknown; id?: unknown; name?: unknown; type?: unknown } | undefined;
+	if (!model || typeof model.provider !== "string" || typeof model.id !== "string") return undefined;
+	if (model.type !== undefined && model.type !== "chat") return undefined;
+	return { provider: model.provider, id: model.id, name: typeof model.name === "string" ? model.name : undefined };
+}
+
+/**
+ * The models to name: the current one, the settings' default, every model this
+ * session has scoped in (`ctx.scopedModels` — pi resolves `enabledModels`
+ * patterns and `--models` into it, so a glob or a `:high` suffix never reaches
+ * this table as a row) and, with `--all`, every available chat model. A model
+ * the registry cannot resolve is named from its id alone, so an entry never
+ * drops out of the table.
+ */
+function modelsToName(ctx: CommandContext, settings: Record<string, unknown>, all: boolean): ModelRef[] {
+	const wanted = new Map<string, ModelRef>();
+	const add = (value: unknown) => {
+		const model = asModelRef(value);
+		if (model) wanted.set(`${model.provider}/${model.id}`, model);
+	};
+	if (ctx.model?.provider && ctx.model.id) add({ ...ctx.model });
+	const { defaultProvider, defaultModel } = settings as { defaultProvider?: unknown; defaultModel?: unknown };
+	if (typeof defaultProvider === "string" && typeof defaultModel === "string") {
+		add(ctx.modelRegistry?.find(defaultProvider, defaultModel) ?? { provider: defaultProvider, id: defaultModel });
+	}
+	for (const scoped of ctx.scopedModels ?? []) add(scoped?.model);
+	if (all) for (const model of ctx.modelRegistry?.getAvailable?.() ?? []) add(model);
+	return [...wanted.values()];
+}
 
 /**
  * `/pibbi model-names`: the display name the current model would carry on a
  * statusline, derived by `model-names.ts` from the registry name or the id.
- * A statusline card cannot ask Pibbi for it yet (see the README), so this shows
- * the derivation and which overrides are in effect.
+ * A statusline card cannot ask Pibbi for it yet (see the README), so the bare
+ * command shows the derivation and which overrides are in effect, `--write`
+ * hands pi-starship the alias table it reads instead, and `--check` reports
+ * whether that table has drifted without touching the file.
  */
-async function reportModelNames(ctx: CommandContext, pi: PiLike): Promise<void> {
-	const overrides = nameOverrides(pi.getSettings());
-	const model = ctx.model?.provider && ctx.model.id ? { provider: ctx.model.provider, id: ctx.model.id } : undefined;
-	if (!model) {
-		ctx.ui.notify("No model selected yet.", "warning");
+async function runModelNames(args: string, ctx: CommandContext, pi: PiLike): Promise<void> {
+	const flags = new Set(args.split(/\s+/).filter(Boolean));
+	const all = flags.delete("--all");
+	const write = flags.delete("--write");
+	const check = flags.delete("--check");
+	if (flags.size > 0 || (write && check) || (all && !write && !check)) {
+		ctx.ui.notify(MODEL_NAMES_USAGE, "info");
 		return;
 	}
-	const registryName = (ctx.modelRegistry?.find(model.provider, model.id) as { name?: string } | undefined)?.name;
-	const lines = [`${model.provider}/${model.id} → ${modelDisplayName({ ...model, name: registryName }, overrides)}`];
-	const applied = Object.keys(overrides).join(", ");
-	if (applied) lines.push(`Overrides in effect: ${applied}`);
-	pi.sendMessage({ customType: "pibbi-model-names", content: lines.join("\n"), display: true });
+	const settings = pi.getSettings();
+	const overrides = nameOverrides(settings);
+	if (!write && !check) {
+		const model = ctx.model?.provider && ctx.model.id ? { provider: ctx.model.provider, id: ctx.model.id } : undefined;
+		if (!model) {
+			ctx.ui.notify("No model selected yet.", "warning");
+			return;
+		}
+		const registryName = (ctx.modelRegistry?.find(model.provider, model.id) as { name?: string } | undefined)?.name;
+		const lines = [`${model.provider}/${model.id} → ${modelDisplayName({ ...model, name: registryName }, overrides)}`];
+		const applied = Object.keys(overrides).join(", ");
+		if (applied) lines.push(`Overrides in effect: ${applied}`);
+		pi.sendMessage({ customType: "pibbi-model-names", content: lines.join("\n"), display: true });
+		return;
+	}
+	const models = modelsToName(ctx, settings, all);
+	if (models.length === 0) {
+		ctx.ui.notify("No models found to name.", "warning");
+		return;
+	}
+	const aliases = resolveAliases(models, overrides);
+	const file = starshipFilePath(process.env.PI_CODING_AGENT_DIR);
+	let config: string;
+	try {
+		config = await fs.readFile(file, "utf8");
+	} catch (error) {
+		if ((error as { code?: string }).code !== "ENOENT") throw error;
+		ctx.ui.notify(`No pi-starship config at ${file} — nothing written.` + " Install pi-starship there first.", "warning");
+		return;
+	}
+	const next = rewriteAliasTable(config, aliases);
+	if (next === config) {
+		ctx.ui.notify(`Model names already current (${aliases.length}) in ${file}.`, "info");
+		return;
+	}
+	if (check) {
+		ctx.ui.notify(`Model names drifted: ${aliases.length} expected in ${file}. Run /pibbi model-names --write.`, "warning");
+		return;
+	}
+	await fs.writeFile(file, next);
+	ctx.ui.notify(`Wrote ${aliases.length} model names to ${file}.`, "info");
 }
 
 export default function pibbiExtension(pi: PiLike): void {
 	pi.registerCommand("pibbi", {
-		description: "Probe and install Pibbi's machine dependencies, show or switch the active role or profile, and show a model's derived display name",
+		description: "Probe and install Pibbi's machine dependencies, show or switch the active role or profile, and show or write a model's derived display name",
 		getArgumentCompletions: (prefix) => {
 			const items = SUBCOMMANDS.filter((item) => item.value.startsWith(prefix));
 			return items.length > 0 ? items : null;
@@ -94,7 +182,7 @@ export default function pibbiExtension(pi: PiLike): void {
 				return;
 			}
 			if (subcommand === "model-names") {
-				await reportModelNames(ctx, pi);
+				await runModelNames(rest.join(" "), ctx, pi);
 				return;
 			}
 			if (subcommand !== "doctor") {
