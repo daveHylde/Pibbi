@@ -384,6 +384,22 @@ run Claude — models you never pick cost nothing. Do not install
 `pi-claude-bridge` separately on the same machine: its models would register
 twice.
 
+## OpenCode Go key rotation
+
+`vendor/pi-opencode-go-rotation/` is
+[`@lnilluv/pi-opencode-go-rotation`](https://www.npmjs.com/package/@lnilluv/pi-opencode-go-rotation)
+1.5.3: add several OpenCode Go keys with `/opencode add <name> <key>` and it
+rotates to the next one on a 429 or a stalled stream. Pibbi's copy carries
+recorded patches to the stall watchdog (a stall rotates once and continues the
+turn instead of ending it); see
+[`PATCHES.md`](vendor/pi-opencode-go-rotation/PATCHES.md). Without keys it does
+nothing. On by default; turn it off in `pi config`.
+
+**If the npm package or an older local copy is installed, remove it first**
+(`pi remove npm:@lnilluv/pi-opencode-go-rotation`, or the path entry). Two copies
+rotate on the same 429 and Pi renames the second `/opencode` to `/opencode:1`;
+`/pibbi doctor` reports either one as a twin.
+
 ## Subagents
 
 Subagents inherit the main session: a dispatch passes no model override, so each
@@ -711,7 +727,7 @@ model-invocable) as soon as the package loads.
 
 | Suite | Skills | For |
 | --- | --- | --- |
-| `engineering/` | 20 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills` |
+| `engineering/` | 21 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills`, plus Pibbi's own `context7-mcp` (library docs via the bundled Context7 MCP server) |
 | `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `git-guardrails-claude-code`, `scaffold-exercises`, `migrate-to-shoehorn` |
 | `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, `claude-handoff`, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |

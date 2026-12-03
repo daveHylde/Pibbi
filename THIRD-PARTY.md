@@ -248,6 +248,30 @@ release it was published with. What Pibbi checks is that the patches survive:
 padding and edge-to-edge rules `frameBand()` draws, and the plain-digit markers;
 the smoke asserts a real Pi offers `ask_user_question` from the vendored entry.
 
+## lnilluv's pi-opencode-go-rotation
+
+- Source: <https://github.com/lnilluv/pi-opencode-go-rotation> (npm
+  [`@lnilluv/pi-opencode-go-rotation`](https://www.npmjs.com/package/@lnilluv/pi-opencode-go-rotation) 1.5.3)
+- License: MIT, Copyright (c) 2026 lnilluv — full text in
+  [`vendor/pi-opencode-go-rotation/LICENSE`](vendor/pi-opencode-go-rotation/LICENSE)
+- Vendored from: the published npm tarball, 1.5.3 (its built `dist/`, the only
+  tree upstream publishes)
+- Vendored into: `vendor/pi-opencode-go-rotation/`
+
+Rotates OpenCode Go API keys on a 429 or a silent stream stall, and owns the
+`/opencode` command that manages the keys. It has no runtime dependencies; Pibbi
+registers `./vendor/pi-opencode-go-rotation/dist/index.js` in its manifest, so a
+second copy in `settings.json` `packages` (the npm package or the old local path
+fork) double-rotates and `/pibbi doctor` reports it as a twin.
+
+The copy carries eight local patches to the stall watchdog — a stall is not a
+key-health signal, it rotates once and re-arms the turn with `Continue.` — all in
+`dist/index.js` (plus one line in `dist/index.d.ts`). Each is listed, with the
+failure it fixes, in
+[`vendor/pi-opencode-go-rotation/PATCHES.md`](vendor/pi-opencode-go-rotation/PATCHES.md),
+which also holds the refresh recipe. `npm run typecheck` does not cover it; the
+smoke loads it in a real Pi and asserts `/opencode` registers once, from `vendor/`.
+
 ## Mikey O'Brien's pi-tidy-tools
 
 - Source: <https://github.com/mikeyobrien/pi-tidy-tools> (npm
