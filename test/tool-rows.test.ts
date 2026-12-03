@@ -7,6 +7,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { transformStatusMarks } from "../extensions/status-icons.ts";
 import {
 	RED,
 	REASONING_PROPERTY,
@@ -24,6 +25,10 @@ import {
 	mainArg,
 	MISSING_REASONING_ERROR,
 	placeImage,
+	draftImages,
+	thumbRow,
+	THUMB,
+	placeNotice,
 	placeReply,
 	placeUser,
 	captureCodemodeDefinition,
@@ -229,7 +234,8 @@ test("icon column: replies, user messages and tool rows share icon and text colu
 	const W = 160;
 	const { iconStart, inner } = frame(W, 1);
 	const pad = (l: string) => l + " ".repeat(Math.max(0, inner - cells(plain(l))));
-	const status = "\x1b[32m\u{f05e1}\x1b[39m \u00a0";
+	// status-icons.ts's own output, so a drift in its spacing breaks the shared columns here.
+	const status = transformStatusMarks("\u2714 ");
 	const reply = placeReply(
 		[
 			pad(` ${status}done thing`),
@@ -376,4 +382,69 @@ test("labelClipboardImages: numbers pasted image paths in first-seen order, keep
 	assert.equal(labelClipboardImages(`${a} look`, seen), "[img1] look");
 	assert.equal(labelClipboardImages(`${b} vs ${a}, /tmp/x.png`, seen), "[img2] vs [img1], /tmp/x.png");
 	assert.equal(expandClipboardLabels("[img2] vs [img1] and [img9]", seen), `${b} vs ${a} and [img9]`);
+});
+
+test("icon column: a plain-text notice's leading mark takes the icon column", () => {
+	const W = 160;
+	const { iconStart, inner } = frame(W, 0);
+	const pad = (l: string) => l + " ".repeat(Math.max(0, inner - cells(plain(l))));
+	const notice = placeNotice(
+		["", pad("\x1b[33m\u2713\x1b[39m Merge done"), pad("  4 tool uses"), pad("    \u23bf  preview"), pad("/tmp/wrapped")],
+		W,
+		0,
+	);
+	const text0 = iconStart + 3;
+	assert.equal(notice[0], "");
+	assert.deepEqual(columns(notice[1]), { icon: iconStart, text: text0 });
+	assert.equal(plain(notice[2]).search(/\S/), text0);
+	assert.equal(plain(notice[3]).search(/\S/), text0 + 2);
+	assert.equal(plain(notice[4]).search(/\S/), text0);
+	// No leading symbol: placed exactly as a reply.
+	const words = [pad("a plain notice")];
+	assert.deepEqual(placeNotice(words, W, 0), placeReply(words, W, 0));
+	for (const line of notice) assert.ok(cells(plain(line)) <= W);
+});
+
+test("draft thumbnails: the labels a draft still holds, once, in order", () => {
+	const seen = new Map([["/tmp/pi-clipboard-a.png", 1], ["/tmp/pi-clipboard-b.png", 2], ["/tmp/pi-clipboard-c.png", 3]]);
+	assert.deepEqual(draftImages("see [img3], [img1] and [img3] again, [img9]", seen), [
+		{ label: "[img1]", path: "/tmp/pi-clipboard-a.png" },
+		{ label: "[img3]", path: "/tmp/pi-clipboard-c.png" },
+	]);
+	assert.deepEqual(draftImages("no images", seen), []);
+});
+
+test("draft thumbnails: pictures side by side in the text column, labels under them", () => {
+	const W = 160;
+	const kitty = (id: number) => `\x1b_Ga=T,i=${id};AAAA\x1b\\`;
+	const width = (s: string) => plain(s).length;
+	const fit = (s: string, w: number) => s.slice(0, w);
+	const rows = thumbRow(
+		[
+			{ label: "[img1]", lines: [kitty(1), "", ""] },
+			{ label: "[img2]", lines: [kitty(2), ""] },
+		],
+		W,
+		width,
+		fit,
+	);
+	const text0 = frame(W, 0).iconStart + 3;
+	const step = THUMB.cols + THUMB.gap;
+	assert.equal(rows.length, 4);
+	assert.equal(rows[0], `${" ".repeat(text0)}${kitty(1)}${" ".repeat(step)}${kitty(2)}`);
+	assert.deepEqual(rows.slice(1, 3), ["", ""]);
+	assert.equal(plain(rows[3]), `${" ".repeat(text0)}[img1]${" ".repeat(step - 6)}[img2]`);
+	assert.deepEqual(thumbRow([], W, width, fit), []);
+});
+
+test("draft thumbnails: more pictures than fit wrap to the next row", () => {
+	const W = 80;
+	const width = (s: string) => plain(s).length;
+	const fit = (s: string, w: number) => (width(s) <= w ? s : plain(s).slice(0, w));
+	const thumbs = [1, 2, 3, 4, 5].map((n) => ({ label: `[img${n}]`, lines: [`picture ${n}`] }));
+	const rows = thumbRow(thumbs, W, width, fit);
+	const perRow = Math.floor((W - (frame(W, 0).iconStart + 3) + THUMB.gap) / (THUMB.cols + THUMB.gap));
+	assert.equal(rows.length, 2 * Math.ceil(5 / perRow));
+	for (const row of rows) assert.ok(width(row) <= W, `${width(row)} > ${W}`);
+	assert.match(plain(rows.at(-1)!), /\[img5\]$/);
 });

@@ -1,12 +1,12 @@
 /**
- * Context budget nudge — pi twin of ~/.claude/hooks/context-nudge.sh + statusline.
+ * Context budget nudge — hand-off nudges by context size.
  *
  * Hand-off is the main flow; compaction (250k via compaction.reserveTokens) is the
- * fallback. Footer shows `Nk/<compaction point>k` (warning ≥125k, error ≥150k), N being the context size
+ * fallback. Footer shows `Nk/<compaction point>k` (warning ≥100k, error ≥175k), N being the context size
  * the provider (Anthropic via claude-bridge, OpenCode) last reported; `~Nk` is pi's estimate, shown
- * only until the first report after a compaction. Crossing 150k
- * (and every further 25k, stronger wording) stores one hidden notice in the session telling the
- * agent to run the auto-handoff skill, and notifies the user. Headless sessions (subagents,
+ * only until the first report after a compaction. Crossing 100k stores one hidden soft notice (hand
+ * off at the next natural break); crossing 175k (and every further 25k, stronger wording) a firm one
+ * telling the agent to run the auto-handoff skill. Each also notifies the user. Headless sessions (subagents,
  * workflows) get nothing: they cannot hand off.
  *
  * `/marathon` (user only — commands are not callable by the model) toggles the whole flow off
@@ -14,17 +14,17 @@
  * (overflow compaction still happens). Footer shows `Nk/<window>k marathon`.
  *
  * The notice is stored, not injected per request: a per-request message after the cache
- * breakpoint made every call past 150k re-write the whole context to the prompt cache (~12×
+ * breakpoint made every call past the line re-write the whole context to the prompt cache (~12×
  * the cost of a cache read). It never starts a turn of its own.
  *
- * A repo can bring its own nudge (e.g. a session-handoff command): while any `/<name>-marathon`
+ * A repo can bring its own nudge (e.g. Jobbi's session-handoff): while any `/<name>-marathon`
  * command is loaded, this one stands down entirely (no footer, toasts, notices or marathon).
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { compactionPoint, HANDOFF, nudgeLevel, reportedTokens, type Settings, WARN } from "./lib.ts";
+import { compactionPoint, HANDOFF, nudgeLevel, reportedTokens, type Settings, SOFT } from "./context-nudge-lib.ts";
 
 const settingsFile = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "settings.json");
 const readSettings = (): Settings => {
@@ -40,7 +40,9 @@ const SAFE_POINT =
 
 const nudgeText = (k: number, level: number) =>
 	level === 1
-		? `Context is at ${k}k tokens, past the 150k hand-off line. Finish the step in progress (${SAFE_POINT}), then use the auto-handoff skill.`
+		? `Context is at ${k}k tokens. At the next natural break (ticket done, PR opened, investigation written up), use the auto-handoff skill; do not interrupt a step for it.`
+		: level === 2
+		? `Context is at ${k}k tokens, past the 175k hand-off line. Finish the step in progress (${SAFE_POINT}), then use the auto-handoff skill.`
 		: `Context is at ${k}k tokens and you have not handed off yet. Hand off with the auto-handoff skill at the next safe point (${SAFE_POINT}); do not start new work here.`;
 
 export default function (pi: ExtensionAPI) {
@@ -66,7 +68,7 @@ export default function (pi: ExtensionAPI) {
 					? window
 					: compactionPoint(settings, `${ctx.model.provider}/${ctx.model.id}`, window)
 				: undefined;
-		const color = tokens >= HANDOFF ? "error" : tokens >= WARN ? "warning" : "dim";
+		const color = tokens >= HANDOFF ? "error" : tokens >= SOFT ? "warning" : "dim";
 		const label = `${approx}${k}k${cap ? `/${Math.round(cap / 1000)}k` : ""}${marathon ? " marathon" : ""}`;
 		ctx.ui.setStatus("ctx-budget", ctx.ui.theme.fg(color, label));
 
@@ -74,7 +76,7 @@ export default function (pi: ExtensionAPI) {
 		if (now === 0) level = 0;
 		if (marathon || now <= level) return;
 		level = now;
-		ctx.ui.notify(`Context at ${k}k — time to auto-handoff`, "warning");
+		ctx.ui.notify(now === 1 ? `Context at ${k}k — hand off at the next break` : `Context at ${k}k — time to auto-handoff`, "warning");
 		pi.sendMessage({ customType: "context-nudge", content: nudgeText(k, now), display: false }, { deliverAs: "steer" });
 	};
 

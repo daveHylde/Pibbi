@@ -25,6 +25,49 @@
 - **Pinned dependencies.** Absorbed packages are exact-pinned (see [`THIRD-PARTY.md`](THIRD-PARTY.md)); `pi-rtk-optimizer` is an opt-in install, not a dependency; `pi-typesafe`'s library is vendored for jev.
 - **Lazy tool groups default to chrome, remote, workflow, jev and memory.** `lsp` and `dbg` are eager so the developer role keeps its LSP and DAP tools. Set `lazyGroups` in `pibbi-host.json` to change the set.
 - **Slim keeps the `reasoning` contract whole.** Parameter-description trimming no longer clips the injected `reasoning` property, so its guidance reaches the model intact.
+## [1.13.1] - 2026-12-03
+
+### Fixes
+
+- **No colon in a sitrep mark line.** The output-style rule now says a mark line is one sentence with no colon; what would follow a colon is detail, on an indented line below. Replies were packing detail after `Thing done:` on the mark line itself.
+
+## [1.13.0] - 2026-12-03
+
+### Improvements
+
+- **`/implement` and `/implement-spec` set up their own branch and resume it.** The prompt templates add Pibbi's delta on top of the vendored skills, which stay verbatim: work only from a published ticket or spec (else `/to-spec`, `/to-tickets`); a ticket gets branch `<n>-<slug>` in its own worktree, based on its spec's `spec/<n>-<slug>` branch when one exists; a spec gets `spec/<n>-<slug>` from `origin/main`; an existing branch is resumed from its `docs/wip/<branch>/RESUME.md`, never restarted; and that file is kept current at every stop and deleted in the finishing commit. This replaces the separate kickoff step.
+
+## [1.12.0] - 2026-12-03
+
+### New Features
+
+- **Pasted images preview above the editor.** Each `[imgN]` the draft still holds gets a 20×6-cell thumbnail in a row above the input, its label dim underneath, so what goes out is checked before it is sent. Deleting a label drops its thumbnail and submitting clears the row. One `Image` is kept per file, so its kitty placement is replaced rather than stacked as you type. iTerm2 stacks the thumbnails (it cannot share a row), and a terminal without image support shows nothing extra.
+
+## [1.11.0] - 2026-12-03
+
+### Improvements
+
+- **Context-nudge: hand off before a session degrades.** `extensions/context-nudge.ts` tracks the context size the provider last reported and shows it in the footer as `Nk/<compaction point>k` (yellow from 100k, red from 175k). Past 100k it stores one hidden note asking the agent to hand off at the next natural break; past 175k, and every further 25k, a firm one. Notes are stored in the session, never injected per request, so the prompt cache stays intact. `/marathon` turns it off for one session (and skips threshold compaction); a repo's own `/<name>-marathon` makes it stand down. Headless sessions get nothing.
+
+## [1.10.2] - 2026-12-03
+
+### Fixes
+
+- **Reply status icons sit in the icon column again.** `status-icons.ts` wrote the icon plus one space, but the transcript places a status line only when the icon is followed by a space and a no-break space, so every ✔/ℹ/✘/➜ reply drew three cells right of the tool-row icons, with its text one cell off its own hanging indent. The icon now carries the no-break space, and the layout test builds its status line from `transformStatusMarks` itself, so the two cannot drift again.
+- **A subagent's completion notice lines up with the rest.** Its leading ✓ takes the icon column and its two-space continuation lines collapse onto the text column, like a status reply.
+
+## [1.10.1] - 2026-12-03
+
+### Fixes
+
+- **Extension messages drawn as plain text sit in the center column.** A custom message whose renderer returns a plain `Text` — a subagent's completion notice from `@tintinweb/pi-subagents` — rendered flush left at full width, because only bare `Text` children of the transcript were centered. They now go through the same icon column + center as Pi's warnings and replies; renderers that lay themselves out (Pibbi's `/diff`) are untouched.
+
+## [1.10.0] - 2026-12-03
+
+### Improvements
+
+- **remote-pi is one glyph in the bar.** A third vendored pi-starship patch (P3) folds remote-pi's session, relay and peer statuses into one `remote-pi` status key and draws it as nf-md-access_point with no text, coloured by state: dim when only the local session runs, yellow while the relay waits for pairing, green when paired, cyan while a device is active. `📡 local` is gone; pin the glyph with `${extension_status.remote-pi}`.
+- **Directory and branch use Material Design glyphs** (nf-md-folder, nf-md-source_branch), matching the thinking brain and the other md icons in the bar.
 
 ## [1.9.0] - 2026-12-02
 

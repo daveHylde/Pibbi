@@ -1163,6 +1163,7 @@ async function runSmoke(): Promise<void> {
 		await checkBridge(defaultAgentDir, plainCwd, stub.port);
 		await checkStatusIcons(defaultAgentDir, plainCwd);
 		await checkCopyLast(defaultAgentDir, plainCwd);
+		await checkContextNudge(defaultAgentDir, plainCwd);
 		await checkToolRows(defaultAgentDir, plainCwd);
 		await checkRolePresets(designer, reviewer, designerAgentDir, reviewerAgentDir, plainCwd);
 		await checkRoleSwitch(switchedAgentDir, plainCwd, stub.port);
@@ -1308,7 +1309,8 @@ async function checkStatusIcons(agentDir: string, cwd: string): Promise<void> {
 	);
 
 	// One line per status mark: green check, yellow info, red cross, blue arrow —
-	// each the outlined-circle Nerd Font icon in a single cell plus one space.
+	// each the outlined-circle Nerd Font icon in a single cell plus a space and a no-break space,
+	// so the icon fills tool-rows' 3-cell icon column.
 	const EXPECTED_ICONS: Array<[string, string]> = [
 		["\u2714", "\x1b[32m\u{f05e1}\x1b[39m"],
 		["\u2139", "\x1b[33m\u{f02fd}\x1b[39m"],
@@ -1317,7 +1319,7 @@ async function checkStatusIcons(agentDir: string, cwd: string): Promise<void> {
 	];
 	for (const [mark, icon] of EXPECTED_ICONS) {
 		const rendered = render(`${mark} status line\n`);
-		check(`"${mark}" renders its Nerd Font icon`, rendered === `${icon} status line\n`, JSON.stringify(rendered));
+		check(`"${mark}" renders its Nerd Font icon`, rendered === `${icon} \u00a0status line\n`, JSON.stringify(rendered));
 		check(`"${mark}" is replaced, not kept`, !rendered.includes(mark), JSON.stringify(rendered));
 	}
 
@@ -1330,7 +1332,7 @@ async function checkStatusIcons(agentDir: string, cwd: string): Promise<void> {
 	);
 	check(
 		"a mark opens a bulleted line and the icon takes the mark's cell",
-		render("- \u279c next\n") === "- \x1b[34m\u{f0057}\x1b[39m next\n",
+		render("- \u279c next\n") === "- \x1b[34m\u{f0057}\x1b[39m \u00a0next\n",
 		JSON.stringify(render("- \u279c next\n")),
 	);
 	check("a mark inside a sentence is left alone", render("Use \u2714 freely.\n") === "Use \u2714 freely.\n");
@@ -1417,6 +1419,33 @@ async function checkToolRows(agentDir: string, cwd: string): Promise<void> {
  * in settings selects exactly the suite, rule section and extensions it
  * declares. User skills are never filtered — only the package's own.
  */
+/** Context-nudge: the manifest loads it, Pi starts with it, and /marathon registers. */
+async function checkContextNudge(agentDir: string, cwd: string): Promise<void> {
+	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
+		pi?: { extensions?: string[] };
+	};
+	const entry = "./extensions/context-nudge.ts";
+	check(
+		`the manifest loads ${entry}`,
+		(manifest.pi?.extensions ?? []).includes(entry),
+		(manifest.pi?.extensions ?? []).join(", "),
+	);
+	await runStartupCheck(resolvePi(), agentDir, cwd, {
+		entry: path.join(PKG_ROOT, entry),
+		label: "extensions/context-nudge.ts",
+	});
+	const module_ = (await import(pathToFileURL(path.join(PKG_ROOT, entry)).href)) as {
+		default?: (pi: unknown) => void;
+	};
+	const commands: string[] = [];
+	module_.default?.({
+		on: () => undefined,
+		getCommands: () => [],
+		registerCommand: (name: string) => commands.push(name),
+	});
+	check("context-nudge registers /marathon", commands.join(", ") === "marathon", commands.join(", ") || "(none)");
+}
+
 /** Copy-last: commands and shortcuts register, and what they copy is the last answer. */
 async function checkCopyLast(agentDir: string, cwd: string): Promise<void> {
 	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
@@ -2066,8 +2095,8 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 
 /**
  * The vendored footer: Pibbi's bar is what a machine with no pi-starship.toml
- * renders, the model card shows the registry's own name (P1), and both recorded
- * patches are on disk — a refresh that lost one fails here instead of on a
+ * renders, the model card shows the registry's own name (P1), and every recorded
+ * patch is on disk — a refresh that lost one fails here instead of on a
  * user's statusline. The render itself is read from the vendored module rather
  * than from a TUI: the footer only draws in TUI mode, and what a footer shows
  * is its config plus the model card's values.
@@ -2119,7 +2148,7 @@ async function checkStarship(agentDir: string, cwd: string): Promise<void> {
 		patchError = error instanceof Error ? error.message : String(error);
 	}
 	check(
-		`both patches are in the vendored tree (${patcher.PATCHES.map((patch) => patch.id).join(", ")})`,
+		`every patch is in the vendored tree (${patcher.PATCHES.map((patch) => patch.id).join(", ")})`,
 		missing.length === 0 && patchError === "",
 		patchError === "" ? missing.join(", ") : patchError,
 	);

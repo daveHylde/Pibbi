@@ -1,11 +1,12 @@
 /** Context budget math for the context-nudge extension (pure, so it is unit-tested). */
 
-export const HANDOFF = 150_000;
-export const WARN = 125_000;
+export const SOFT = 100_000;
+export const HANDOFF = 175_000;
 const STEP = 25_000;
 
-/** 0 below the hand-off line, then 1 at 150k, 2 at 175k, … — each new level earns one nudge. */
-export const nudgeLevel = (tokens: number) => (tokens < HANDOFF ? 0 : 1 + Math.floor((tokens - HANDOFF) / STEP));
+/** 0 below 100k, 1 (soft: next natural break) to 175k, then 2 at 175k, 3 at 200k, … — each new level earns one notice. */
+export const nudgeLevel = (tokens: number) =>
+	tokens < SOFT ? 0 : tokens < HANDOFF ? 1 : 2 + Math.floor((tokens - HANDOFF) / STEP);
 
 type Reserve = { reserveTokens?: number };
 export type Settings = { compaction?: Reserve & { modelOverrides?: Record<string, Reserve> } };

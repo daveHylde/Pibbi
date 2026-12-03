@@ -95,11 +95,11 @@ and its `skills/configure-pi-starship` skill, since Pi reads Pibbi's manifest an
 not a nested package's.
 
 No fork: the upstream repository is untouched, Pibbi tracks a commit, and the
-two patches below are re-applied by a checked-in script.
+three patches below are re-applied by a checked-in script.
 
-### The two local patches
+### The three local patches
 
-Both are recorded in `scripts/patch-starship.mjs`, which applies them by
+All are recorded in `scripts/patch-starship.mjs`, which applies them by
 content — `dist/` filenames are hashed by upstream's build, so a patch cannot
 name a file — and fails loudly when a refresh moves an anchor away. The smoke
 asserts the vendored tree is patched, `npm test` asserts the script is
@@ -117,6 +117,12 @@ idempotent, and the CHANGELOG records every patch change.
   `pi-starship.toml` renders: Pibbi's bar instead of Pi's native footer. A user
   who has a config keeps it byte for byte, and `/starship` is still the editor
   for it — Pibbi writes no config of its own.
+- **P3 — remote-pi is one glyph coloured by state** (`src/pi-starship.ts`,
+  `src/modules/extension-status.ts`, `dist/index.ts` and the status chunk).
+  remote-pi publishes up to three emoji statuses (`📡 local (0)`, `🟢 relay`,
+  `📱 <device>`); the runtime folds them into one `remote-pi` key valued by
+  state, and the module draws that key as nf-md-access_point, no text, in the
+  state's colour — dim local, yellow waiting, green paired, cyan active.
 
 Drop a patch as soon as an upstream release carries the same behavior: re-vendor,
 then delete the edits.

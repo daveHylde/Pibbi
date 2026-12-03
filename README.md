@@ -490,7 +490,9 @@ call, and user messages, replies and Pi's plain notices in that same column.
   terminal gets an `HH:MM:SS  duration` gutter on the left and a file-name
   column on the right for `edit`/`write` rows. Pasted clipboard images show as
   `[img1]`, `[img2]` in the input and the transcript while the model still
-  receives the path.
+  receives the path; while the draft holds them, a small thumbnail of each sits
+  above the editor, labelled, so you see what goes out before you send it
+  (kitty, Ghostty, WezTerm and iTerm2; other terminals show the labels only).
 - **Expansion.** `ctrl+o` expands the row under the cursor: bash's command and
   output, a `write`'s content with line numbers, an `edit`'s colourised diff,
   any other tool's result text. Loading a skill never expands.
@@ -599,7 +601,7 @@ config you already have keeps working untouched, `/starship` stays its editor,
 and Pibbi writes no config of its own. The one command that writes is
 [`/pibbi model-names --write`](#model-names), and only when you run it.
 
-**What Pibbi patches** (both re-applied by `scripts/patch-starship.mjs`, both
+**What Pibbi patches** (all re-applied by `scripts/patch-starship.mjs`, all
 asserted by `npm test` and the smoke):
 
 - **the model card reads the registry's name**, so a name renders with no alias
@@ -607,7 +609,11 @@ asserted by `npm test` and the smoke):
   no registry name falls back to its id exactly as upstream has it;
 - **the built-in config is the bar above** — provider glyphs for `anthropic`,
   `claude-bridge`, `opencode` and `opencode-go`, the model without an icon, and
-  the directory/branch pair on the right.
+  the directory/branch pair on the right;
+- **remote-pi is one glyph** — its session, relay and peer statuses fold into
+  one `remote-pi` key (pin it with `${extension_status.remote-pi}`), drawn as
+  nf-md-access_point with no text: dim when only local, yellow while the relay
+  waits for pairing, green when paired, cyan while a device is active.
 
 **Requirement: a [Nerd Font](https://www.nerdfonts.com), Mono** — the same
 requirement as the [status icons](#status-icons). Without one the glyphs render
@@ -687,6 +693,27 @@ two providers serving one id disagree. The derivation belongs beside the model
 registry, which is what P1 does for the footer Pibbi ships. The command stays
 for the stock package, where nothing else can name a model, and `--write`
 retires the day upstream renders `runtime.model.name` itself.
+
+## Context-nudge
+
+Long sessions degrade as context grows; handing off to a fresh session beats
+compacting one. The footer shows the context size the provider last reported
+against the compaction point, `Nk/<compaction point>k` (`~Nk` is Pi's estimate,
+shown only until the first report after a compaction).
+
+| Context | Footer | Agent is told |
+| --- | --- | --- |
+| under 100k | dim | nothing |
+| 100k | yellow | hand off at the next natural break (ticket done, PR opened) |
+| 175k, then every 25k | red | finish the step in progress, then hand off |
+
+The notes point at an `auto-handoff` skill, which you bring. They are stored in
+the session rather than injected per request, so the prompt cache is never
+re-written. Headless sessions (subagents, workflows) get no notes.
+
+`/marathon` toggles the whole flow off for this session: no notes and no
+threshold compaction, so context runs to the full window. A repo that loads its
+own `/<name>-marathon` command brings its own nudge, and this one stands down.
 
 ## Copy-last
 

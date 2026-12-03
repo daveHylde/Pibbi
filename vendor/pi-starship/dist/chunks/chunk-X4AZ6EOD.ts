@@ -905,11 +905,11 @@ var extensionStatusModule = defineModule({
     disabled: false
   },
   values: ({ runtime, extensionStatus, palette }) => {
-    const statuses = [...runtime.extensionStatuses.entries()].filter(([key, value]) => key !== "starship" && value.trim()).map(([key, value]) => ({ key, text: formatExtensionStatus(key, value, extensionStatus.icons) })).filter(({ text: text2 }) => text2.trim()).slice(0, extensionStatus.maxStatuses);
+    const statuses = [...runtime.extensionStatuses.entries()].filter(([key, value]) => key !== "starship" && value.trim()).map(([key, value]) => remotePiStatus(key, value) ?? { key, text: formatExtensionStatus(key, value, extensionStatus.icons) }).filter(({ text: text2 }) => text2.trim()).slice(0, extensionStatus.maxStatuses);
     if (statuses.length === 0) return void 0;
     const { separator, styles } = extensionStatus;
-    const content = Object.keys(styles).length === 0 ? statuses.map(({ text: text2 }) => text2).join(separator) : statuses.flatMap(({ key, text: text2 }, index) => {
-      const configured = configuredStatusValue(key, styles);
+    const content = Object.keys(styles).length === 0 && statuses.every(({ style }) => style === void 0) ? statuses.map(({ text: text2 }) => text2).join(separator) : statuses.flatMap(({ key, text: text2, style: own }, index) => {
+      const configured = own ?? configuredStatusValue(key, styles);
       const style = configured ?? (Object.hasOwn(styles, "fallback") ? styles.fallback : void 0);
       return [
         ...index > 0 ? [{ text: separator }] : [],
@@ -919,6 +919,20 @@ var extensionStatusModule = defineModule({
     return { statuses: content, count: `${statuses.length}` };
   }
 });
+// Pibbi patch P3: the folded remote-pi key is nf-md-access_point coloured by state, no text.
+const REMOTE_PI_STATE_STYLES = {
+  local: "#6e6e72",
+  waiting: "bold yellow",
+  paired: "bold green",
+  active: "bold cyan",
+};
+
+function remotePiStatus(key, value) {
+  const state = value.trim();
+  if (key !== "remote-pi" || !Object.hasOwn(REMOTE_PI_STATE_STYLES, state)) return undefined;
+  return { key, text: "\u{F0003}", style: REMOTE_PI_STATE_STYLES[state] };
+}
+
 function formatExtensionStatus(key, value, configuredIcons) {
   const status = splitExtensionStatusIcon(stripExtensionStatusPrefix(key, value));
   const icon = extensionStatusIcon(key, status.icon, configuredIcons);
@@ -2155,11 +2169,11 @@ const PIBBI_MODULE_DEFAULTS = {
   },
   directory: {
     format: "[$symbol $path]($style) ",
-    symbol: "\u{F07B}",
+    symbol: "\u{F024B}",
     style: "blue bold",
     options: { truncation_length: 0, truncate_to_repo: false },
   },
-  git_branch: { format: "[$symbol $branch]($style)", symbol: "\u{E725}", style: "cyan bold" },
+  git_branch: { format: "[$symbol $branch]($style)", symbol: "\u{F062C}", style: "cyan bold" },
 };
 
 for (const [name, defaults] of Object.entries(PIBBI_MODULE_DEFAULTS)) {

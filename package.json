@@ -24,7 +24,7 @@
 			"./extensions/tool-rows.ts",
 			"./extensions/slim.ts",
 			"./extensions/auto-continue/index.ts",
-			"./extensions/context-nudge/index.ts",
+			"./extensions/context-nudge.ts",
 			"./extensions/verify-gate/index.ts",
 			"./extensions/handoff.ts",
 			"./extensions/rewind.ts",

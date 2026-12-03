@@ -79,6 +79,31 @@ const ZONES = /^((?:\x1b\][^\x07]*\x07)*)/;
 // A status icon from status-icons.ts at the start of a line: colored Nerd Font glyph, space, no-break space.
 const STATUS_ICON = /^(?:\x1b\[[0-9;]*m)*\x1b\[3\dm[\u{f0000}-\u{fffff}]\x1b\[39m \u00a0/u;
 
+// A symbol opening an extension's plain-text notice (a subagent's ✓/✗), maybe colored, then one space.
+const NOTICE_MARK = /^((?:\x1b\[[0-9;]*m)*(\p{S})(?:\x1b\[[0-9;]*m)*) (?=\S)/u;
+
+/**
+ * An extension's plain-text notice Pi rendered at `frame().inner`, moved into the icon column +
+ * center like a reply. A symbol opening its first line takes the icon column, and the notice's own
+ * two-space hanging indent under it collapses onto the text column; any other notice is placed
+ * exactly as a reply.
+ */
+export function placeNotice(lines: string[], W: number, pad: number): string[] {
+	const first = lines.findIndex((line) => line.trim());
+	const body = (line: string) => line.slice(line.match(ZONES)![1].length).slice(pad);
+	const mark = first < 0 ? null : body(lines[first]).match(NOTICE_MARK);
+	if (!mark) return placeReply(lines, W, pad);
+	const margin = " ".repeat(frame(W, pad).iconStart);
+	const width = /\p{Extended_Pictographic}/u.test(mark[2]) ? 2 : 1;
+	return lines.map((line, i) => {
+		const zone = line.match(ZONES)![1];
+		const text = body(line);
+		if (i < first || !line.slice(zone.length)) return line;
+		if (i === first) return zone + margin + mark[1] + " ".repeat(Math.max(1, ICON_COL - width)) + text.slice(mark[0].length);
+		return zone + margin + " ".repeat(ICON_COL) + (text.startsWith("  ") ? text.slice(2) : text);
+	});
+}
+
 /**
  * Reply lines Pi rendered at `frame().inner` (each starting with `pad` spaces), moved into the
  * icon column + center: a status icon fills the icon column; its paragraph's hanging-indent lines
@@ -658,6 +683,53 @@ export function labelClipboardImages(text: string, seen: Map<string, number>): s
 	return text.replace(CLIPBOARD_IMAGE, (path) => {
 		if (!seen.has(path)) seen.set(path, seen.size + 1);
 		return `[img${seen.get(path)}]`;
+	});
+}
+
+/** The pasted images a draft still holds: each known `[imgN]` label in `text`, once, in label order. */
+export function draftImages(text: string, seen: Map<string, number>): Array<{ label: string; path: string }> {
+	const paths = new Map([...seen].map(([path, n]) => [n, path]));
+	const found = new Set([...text.matchAll(/\[img(\d+)\]/g)].map((m) => Number(m[1])).filter((n) => paths.has(n)));
+	return [...found].sort((a, b) => a - b).map((n) => ({ label: `[img${n}]`, path: paths.get(n)! }));
+}
+
+// A kitty (`ESC _G`) or iTerm2 (`ESC ]1337;File=`) image sequence: its own placement, not text width.
+const IMAGE_SEQUENCE = /\x1b_G|\x1b\]1337;File=/;
+
+/** Cells per draft thumbnail, and the gap between two. */
+export const THUMB = { cols: 20, rows: 6, gap: 2 };
+
+/**
+ * Draft thumbnails side by side in the text column, each label dim under its picture. A picture's
+ * lines are an image's own render: a kitty sequence (which leaves the cursor where it was) on the
+ * first line, blanks below; or one fallback text line when the terminal shows no images. Each cell
+ * is padded to `THUMB.cols`, so the next picture starts in its own column.
+ */
+export function thumbRow(
+	thumbs: Array<{ label: string; lines: string[] }>,
+	W: number,
+	width: (line: string) => number,
+	fit: (line: string, w: number) => string,
+): string[] {
+	if (!thumbs.length) return [];
+	const margin = " ".repeat(frame(W, 0).iconStart + ICON_COL);
+	const cell = (line: string) => {
+		if (IMAGE_SEQUENCE.test(line)) return line + " ".repeat(THUMB.cols + THUMB.gap);
+		const text = fit(line, THUMB.cols);
+		return text + " ".repeat(THUMB.cols + THUMB.gap - width(text));
+	};
+	// As many pictures per row as fit; the rest wrap to the next row.
+	const perRow = Math.max(1, Math.floor((W - margin.length + THUMB.gap) / (THUMB.cols + THUMB.gap)));
+	const rows: string[] = [];
+	for (let s = 0; s < thumbs.length; s += perRow) {
+		const group = thumbs.slice(s, s + perRow);
+		const height = Math.max(...group.map((t) => t.lines.length));
+		for (let i = 0; i < height; i++) rows.push(group.map((t) => cell(t.lines[i] ?? "")).join(""));
+		rows.push(group.map((t) => cell(`${DIM}${t.label}${RESET}`)).join(""));
+	}
+	return rows.map((row) => {
+		const line = (margin + row).trimEnd();
+		return IMAGE_SEQUENCE.test(line) ? line : fit(line, W);
 	});
 }
 
