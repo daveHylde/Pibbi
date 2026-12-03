@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.11.0] - 2026-12-03
+
+### Improvements
+
+- **Context-nudge: hand off before a session degrades.** `extensions/context-nudge.ts` tracks the context size the provider last reported and shows it in the footer as `Nk/<compaction point>k` (yellow from 100k, red from 175k). Past 100k it stores one hidden note asking the agent to hand off at the next natural break; past 175k, and every further 25k, a firm one. Notes are stored in the session, never injected per request, so the prompt cache stays intact. `/marathon` turns it off for one session (and skips threshold compaction); a repo's own `/<name>-marathon` makes it stand down. Headless sessions get nothing.
+
 ## [1.10.2] - 2026-12-03
 
 ### Fixes

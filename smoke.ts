@@ -1143,6 +1143,7 @@ async function runSmoke(): Promise<void> {
 		await checkBridge(defaultAgentDir, plainCwd, stub.port);
 		await checkStatusIcons(defaultAgentDir, plainCwd);
 		await checkCopyLast(defaultAgentDir, plainCwd);
+		await checkContextNudge(defaultAgentDir, plainCwd);
 		await checkToolRows(defaultAgentDir, plainCwd);
 		await checkRolePresets(designer, reviewer, designerAgentDir, reviewerAgentDir, plainCwd);
 		await checkRoleSwitch(switchedAgentDir, plainCwd, stub.port);
@@ -1384,6 +1385,33 @@ async function checkToolRows(agentDir: string, cwd: string): Promise<void> {
  * in settings selects exactly the suite, rule section and extensions it
  * declares. User skills are never filtered — only the package's own.
  */
+/** Context-nudge: the manifest loads it, Pi starts with it, and /marathon registers. */
+async function checkContextNudge(agentDir: string, cwd: string): Promise<void> {
+	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
+		pi?: { extensions?: string[] };
+	};
+	const entry = "./extensions/context-nudge.ts";
+	check(
+		`the manifest loads ${entry}`,
+		(manifest.pi?.extensions ?? []).includes(entry),
+		(manifest.pi?.extensions ?? []).join(", "),
+	);
+	await runStartupCheck(resolvePi(), agentDir, cwd, {
+		entry: path.join(PKG_ROOT, entry),
+		label: "extensions/context-nudge.ts",
+	});
+	const module_ = (await import(pathToFileURL(path.join(PKG_ROOT, entry)).href)) as {
+		default?: (pi: unknown) => void;
+	};
+	const commands: string[] = [];
+	module_.default?.({
+		on: () => undefined,
+		getCommands: () => [],
+		registerCommand: (name: string) => commands.push(name),
+	});
+	check("context-nudge registers /marathon", commands.join(", ") === "marathon", commands.join(", ") || "(none)");
+}
+
 /** Copy-last: commands and shortcuts register, and what they copy is the last answer. */
 async function checkCopyLast(agentDir: string, cwd: string): Promise<void> {
 	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as {
