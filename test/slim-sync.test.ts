@@ -68,6 +68,8 @@ function fixture(options: { git: boolean }) {
 	if (options.git) {
 		execFileSync("git", ["init", "-q", "--bare", "-b", "main", join(t, "remote.git")]);
 		sh(root, "init", "-q", "-b", "main");
+		sh(root, "config", "user.email", "t@t");
+		sh(root, "config", "user.name", "t");
 		sh(root, "add", "-A");
 		sh(root, "commit", "-q", "-m", "init");
 		sh(root, "remote", "add", "origin", join(t, "remote.git"));
