@@ -20,6 +20,7 @@
 
 ### Improvements
 
+- **Every message in sitrep form.** The output-style rule now covers every message, progress notes included, and ➜ names only what the agent does next; anything the user must do goes through the ask-user tool.
 - **Merge-write defaults.** Shipped config (`subagents.json`, `pi-vcc-config.json`, `hermes-memory-config.json`, `mcp-adapter.json`) is merged into the host's copy: keys the user set win, new keys arrive.
 - **Pinned dependencies.** Absorbed packages are exact-pinned (see [`THIRD-PARTY.md`](THIRD-PARTY.md)); `pi-rtk-optimizer` is an opt-in install, not a dependency; `pi-typesafe`'s library is vendored for jev.
 - **Lazy tool groups default to chrome, remote, workflow, jev and memory.** `lsp` and `dbg` are eager so the developer role keeps its LSP and DAP tools. Set `lazyGroups` in `pibbi-host.json` to change the set.

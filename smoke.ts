@@ -859,11 +859,11 @@ async function runInteractive(options: {
 	let output = "";
 	let seen = false;
 
-	// A big enough screen that Pi draws the whole update block (the 2.0.0 entry runs ~50 lines at
-	// 150 columns, and the fullscreen TUI draws only what fits), and a shell line
+	// A big enough screen that Pi draws the whole update block (the fullscreen TUI
+	// never draws a heading scrolled above the viewport), and a shell line
 	// quoted for whichever `script` this host has: util-linux takes `-c`, the BSD
 	// one takes the command as trailing arguments.
-	const line = `stty rows 120 cols 150; exec '${options.pi.replace(/'/g, "'\\''")}' --no-session`;
+	const line = `stty rows 150 cols 150; exec '${options.pi.replace(/'/g, "'\\''")}' --no-session`;
 	const args =
 		process.platform === "darwin" ? ["-q", "/dev/null", "sh", "-c", line] : ["-q", "-c", line, "/dev/null"];
 
