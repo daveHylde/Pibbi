@@ -1,5 +1,26 @@
 # Changelog
 
+## [2.0.0] - 2026-12-03
+
+### Breaking Changes
+
+- **The local Pi setup lives in Pibbi.** Extensions, agents, prompts, the theme and skills that were kept in `~/dotfiles/pi` and `~/.agents` move into this package: `extensions/` (slim, auto-continue, context-nudge, verify-gate, handoff, rewind, queued-messages, warning-box, wrap-75, slash-arg-hint, hide-thinking, last-model, remote-pi-autoconfig, chrome-defaults), `agents/` (Browser, CorrectnessReviewer, Diagnoser, Explore, Researcher, SpecReviewer, Verifier), `prompts/` and `skills/productivity/` (autoship, catch, kickoff, spec-branch, auto-handoff, pibbi-setup), `themes/matte-black.json`. Personal residue stays in dotfiles (see `docs/specs/pibbi-2.0.md`).
+- **Dotfiles `settings.json` declares `pibbi@2.0.0` only.** Per-file `extensions` entries and their `extensionChangelogVersions` are gone.
+
+### New Features
+
+- **Host config: `pibbi-host.json`.** Machine-specific behaviour (hidden skills, Chrome hosts, loose resources the host keeps on purpose, `lazyGroups`) is read from `pibbi-host.json` in the Pi agent directory, or the file `PI_PIBBI_HOST` names. A missing file means published defaults; a malformed one is reported once per session. Example: `config/pibbi-host.example.json`.
+- **`/pibbi doctor` pin-drift and loose-resource checks.** Host setup merges Pibbi's defaults into `~/.pi/agent` config without clobbering the user's keys, reports exact-pin drift against `package.json`, and flags loose extension/agent files that are not listed in `allowLooseResources`.
+- **`scripts/pibbi-setup`.** Wizard for LSP binary paths, provider login and keys, per-host provider entries and omarchy presence. Writes into `~/.pi/agent`, never commits, never touches auth beyond prompting. Run it with the `/pibbi-setup` prompt.
+- **`scripts/slim-sync`.** Background drift fixer for slim's upstream overrides. It updates the overrides and accepts the new baseline; it no longer commits or pushes.
+
+### Improvements
+
+- **Merge-write defaults.** Shipped config (`subagents.json`, `pi-vcc-config.json`, `hermes-memory-config.json`, `mcp-adapter.json`) is merged into the host's copy: keys the user set win, new keys arrive.
+- **Pinned dependencies.** Absorbed packages are exact-pinned (see [`THIRD-PARTY.md`](THIRD-PARTY.md)); `pi-rtk-optimizer` and `pi-typesafe` are opt-in installs, not dependencies.
+- **Lazy tool groups default to chrome, remote, workflow, jev and memory.** `lsp` and `dbg` are eager so the developer role keeps its LSP and DAP tools. Set `lazyGroups` in `pibbi-host.json` to change the set.
+- **Slim keeps the `reasoning` contract whole.** Parameter-description trimming no longer clips the injected `reasoning` property, so its guidance reaches the model intact.
+
 ## [1.9.0] - 2026-12-02
 
 ### New Features

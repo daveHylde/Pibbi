@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Pibbi setup wizard — the machine-specific half that no package can ship.
+#
+# `pi install` gives a machine Pibbi's code, skills, agents and roles; it cannot know where your
+# language servers live, which provider you pay for, or which of your local skills are noise. This
+# asks, writes only what you confirm, and marks the host set up.
+#
+#   pibbi-setup            interactive
+#   pibbi-setup --check    report what is missing, change nothing (exit 1 when something is)
+#
+# It never touches auth.json, trust.json, sessions or caches.
+set -uo pipefail
+AGENT_DIR=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
+HOST=$AGENT_DIR/pibbi-host.json
+MARKER=$AGENT_DIR/.pibbi-setup.json
+CHECK=0
+[[ ${1:-} == --check ]] && CHECK=1
+
+say() { printf '%s\n' "$*"; }
+ask() { local reply; read -r -p "$1 [y/N] " reply; [[ $reply == [yY]* ]]; }
+
+missing=()
+[[ -f $HOST ]] || missing+=("pibbi-host.json (host config: hidden skills, vouched-for local resources)")
+[[ -f $AGENT_DIR/pi-lsp.json ]] || missing+=("pi-lsp.json (language-server binary paths)")
+[[ -f $MARKER ]] || missing+=("setup marker")
+command -v pi >/dev/null || missing+=("pi on PATH")
+
+if ((CHECK)); then
+	if ((${#missing[@]} == 0)); then
+		say "pibbi setup: complete"
+		exit 0
+	fi
+	say "pibbi setup: missing"
+	printf '  - %s\n' "${missing[@]}"
+	exit 1
+fi
+
+say "Pibbi setup — writing into $AGENT_DIR"
+say
+
+# 1. Host config: the file that keeps personal literals out of the published package.
+if [[ ! -f $HOST ]]; then
+	if ask "Create $HOST from the shipped example?"; then
+		cp "$(dirname "$(readlink -f "$0")")/../config/pibbi-host.example.json" "$HOST"
+		say "  wrote $HOST — edit \"hiddenSkills\", \"hiddenSkillsByPath\" and \"allowLooseResources\"."
+	fi
+else
+	say "  host config exists: $HOST"
+fi
+
+# 2. Language servers and debuggers: names, not guesses. `pi doctor` installs them.
+say
+if [[ -f $AGENT_DIR/pi-lsp.json ]]; then
+	say "  pi-lsp.json exists — run /pibbi doctor if a server binary moved."
+else
+	say "  No pi-lsp.json: Pibbi's bundled LSP/DAP extensions use their built-in defaults."
+	say "  Write per-host paths only when a server lives outside PATH:"
+	say '    { "gopls": { "command": "/home/you/go/bin/gopls" } }'
+	if ask "  Create an empty pi-lsp.json to edit later?"; then
+		printf '{}\n' >"$AGENT_DIR/pi-lsp.json"
+		say "  wrote $AGENT_DIR/pi-lsp.json"
+	fi
+fi
+
+# 3. Provider credentials: the one thing a wizard must not attempt.
+say
+say "  Providers and keys are yours: run \`pi\` and use /login (or an env key), then pick the"
+say "  models in /model. Pibbi ships model profiles; it never stores credentials."
+
+# 4. Local resources Pibbi does not ship: acknowledged, so doctor stops asking.
+say
+loose=$(find "$AGENT_DIR/extensions" "$AGENT_DIR/agents" "$AGENT_DIR/prompts" "$AGENT_DIR/themes" -mindepth 1 -maxdepth 1 ! -name '.*' -printf '%f\n' 2>/dev/null | sort -u)
+if [[ -n $loose ]]; then
+	say "  Local resources in $AGENT_DIR (no package ships these):"
+	printf '    %s\n' $loose
+	say '  Keep them and list them in "allowLooseResources", or delete them if a package now ships them.'
+fi
+
+say
+if ask "Mark this host set up (writes $MARKER)?"; then
+	printf '{"done": true}\n' >"$MARKER"
+	say "  done."
+else
+	say "  not marked; the first-load notice stays."
+fi
+say
+say "Next: /pibbi doctor — probes and installs the language servers and debuggers."

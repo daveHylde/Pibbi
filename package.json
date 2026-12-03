@@ -1,7 +1,7 @@
 {
 	"name": "pibbi",
-	"version": "1.9.0",
-	"description": "Opinionated Pi distribution as a native package: curated rules, skills, extensions, and bundled pi-lsp/pi-dap/pi-claude-bridge",
+	"version": "2.0.0",
+	"description": "Opinionated Pi distribution as a native package: curated rules, skills, agents, prompts, extensions, the host setup wizard, and bundled pi-lsp/pi-dap/pi-claude-bridge",
 	"type": "module",
 	"license": "MIT",
 	"keywords": [
@@ -15,22 +15,53 @@
 		"image": "https://raw.githubusercontent.com/daveHylde/Pibbi/main/assets/preview.png",
 		"extensions": [
 			"./extensions/pibbi.ts",
+			"./extensions/host-setup.ts",
 			"./extensions/roles.ts",
 			"./extensions/profiles.ts",
 			"./extensions/core-rules.ts",
 			"./extensions/status-icons.ts",
 			"./extensions/copy-last.ts",
 			"./extensions/tool-rows.ts",
+			"./extensions/slim.ts",
+			"./extensions/auto-continue/index.ts",
+			"./extensions/context-nudge/index.ts",
+			"./extensions/verify-gate/index.ts",
+			"./extensions/handoff.ts",
+			"./extensions/rewind.ts",
+			"./extensions/queued-messages.ts",
+			"./extensions/warning-box.ts",
+			"./extensions/wrap-75.ts",
+			"./extensions/slash-arg-hint.ts",
+			"./extensions/hide-thinking.ts",
+			"./extensions/last-model.ts",
+			"./extensions/remote-pi-autoconfig.ts",
+			"./extensions/chrome-defaults.ts",
 			"./vendor/pi-lsp/index.ts",
 			"./vendor/pi-dap/index.ts",
 			"./vendor/pi-claude-bridge/src/index.ts",
 			"./vendor/pi-starship/dist/index.ts",
-			"./vendor/rpiv-ask-user-question/index.ts"
+			"./vendor/rpiv-ask-user-question/index.ts",
+			"./node_modules/@tintinweb/pi-subagents/src/index.ts",
+			"./node_modules/@juicesharp/rpiv-todo/index.ts",
+			"./node_modules/@sting8k/pi-vcc/index.ts",
+			"./node_modules/pi-hermes-memory/src/index.ts",
+			"./node_modules/pi-mcp-adapter/index.ts",
+			"./node_modules/pi-btw/extensions/btw.ts",
+			"./node_modules/pi-chrome/extensions/chrome-profile-bridge/index.ts",
+			"./node_modules/pi-web-access/dist",
+			"./node_modules/remote-pi/dist"
 		],
 		"skills": [
 			"./skills",
-			"./vendor/pi-starship/skills"
+			"./vendor/pi-starship/skills",
+			"./node_modules/@tintinweb/pi-subagents/skills",
+			"./node_modules/pi-btw/skills"
 		],
+		"subagents": {
+			"agents": [
+				"./agents"
+			]
+		},
 		"prompts": [
 			"./prompts"
 		],
@@ -44,6 +75,9 @@
 		"skills",
 		"prompts",
 		"themes",
+		"agents",
+		"config",
+		"scripts",
 		"CHANGELOG.md",
 		"README.md",
 		"THIRD-PARTY.md"
@@ -58,17 +92,26 @@
 	"dependencies": {
 		"@anthropic-ai/claude-agent-sdk": "0.3.321",
 		"@juicesharp/rpiv-config": "^2.16.0",
+		"@juicesharp/rpiv-todo": "2.16.0",
 		"@modelcontextprotocol/sdk": "^1.29.0",
 		"@narumitw/pi-tui-kit": "^0.75.0",
+		"@sting8k/pi-vcc": "0.12.1",
+		"@tintinweb/pi-subagents": "0.26.3",
 		"cc-session-io": "^0.4.1",
+		"pi-btw": "0.8.1",
+		"pi-chrome": "0.15.57",
+		"pi-hermes-memory": "0.11.0",
+		"pi-mcp-adapter": "7.0.1",
+		"pi-web-access": "0.48.0",
 		"re2js": "^2.10.0",
+		"remote-pi": "0.7.0",
 		"semver": "^7.8.6",
 		"smol-toml": "^1.9.1",
 		"yaml": "^2.9.1"
 	},
 	"scripts": {
 		"smoke": "node --experimental-strip-types smoke.ts",
-		"test": "node --experimental-strip-types --test test/doctor.test.ts test/role.test.ts test/profile.test.ts test/copy-last.test.ts test/model-names.test.ts test/tool-rows.test.ts test/ask-user.test.ts test/starship.test.ts",
+		"test": "node --experimental-strip-types --test test/doctor.test.ts test/role.test.ts test/profile.test.ts test/copy-last.test.ts test/model-names.test.ts test/tool-rows.test.ts test/ask-user.test.ts test/starship.test.ts test/auto-continue.test.ts test/context-nudge.test.ts test/slim.test.ts test/verify-gate.test.ts test/host-setup.test.ts",
 		"typecheck": "tsc --noEmit"
 	},
 	"devDependencies": {

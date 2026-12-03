@@ -1,0 +1,7 @@
+{
+  "hiddenSkills": ["prod-triage", "agent-issues"],
+  "hiddenSkillsByPath": [
+    { "path": "~/repos/acme", "skills": ["thunderbird-cli", "reverse-engineer-anything", "wizard"] }
+  ],
+  "allowLooseResources": ["anthropic-quota.ts", "jev.ts"]
+}

@@ -330,3 +330,37 @@ npm run smoke                                  # every vendored skill must load
 
 Update the commit above and the CHANGELOG entry in the same commit, so shipped
 skills never drift silently.
+
+## Packages absorbed in Pibbi 2.0
+
+Exact-pinned in `dependencies` and re-exported through `pi.extensions` from their `node_modules`
+entries. Each keeps its upstream licence; the copies in `node_modules` carry the notices.
+
+| Package | Version | Licence |
+| --- | --- | --- |
+| `@sting8k/pi-vcc` | 0.12.1 | MIT |
+| `@tintinweb/pi-subagents` | 0.26.3 | MIT |
+| `@juicesharp/rpiv-todo` | 2.16.0 | MIT |
+| `@juicesharp/rpiv-config` | 2.16.0 | MIT |
+| `@narumitw/pi-tui-kit` | 0.75.1 | MIT |
+| `cc-session-io` | 0.4.1 | MIT |
+| `pi-btw` | 0.8.1 | MIT |
+| `pi-chrome` | 0.15.57 | MIT |
+| `pi-hermes-memory` | 0.11.0 | MIT |
+| `pi-mcp-adapter` | 7.0.1 | MIT |
+| `pi-web-access` | 0.48.0 | MIT |
+| `remote-pi` | 0.7.0 | MIT |
+| `@anthropic-ai/claude-agent-sdk` | 0.3.321 | Anthropic terms (`SEE LICENSE IN README.md`) |
+| `@modelcontextprotocol/sdk` | 1.32.2 | MIT |
+| `re2js` | 2.10.0 | MIT |
+| `semver` | 7.8.6 | ISC |
+| `smol-toml` | 1.9.1 | BSD-3-Clause |
+| `yaml` | 2.9.1 | ISC |
+
+Vendored from Pibbi's own tree, no upstream licence file: `vendor/pi-lsp/`, `vendor/pi-dap/`.
+
+### Opt-in, not dependencies
+
+- `pi-rtk-optimizer` and `pi-typesafe` are **not** dependencies. Their peer ranges (`^0.80.0`,
+  `>=0.85.1 <1`) fail npm resolution on Pi 1.x. `pi-typesafe` is only used by the personal `jev.ts`.
+  Install them by hand where wanted: `pi install npm:pi-rtk-optimizer` / `pi install npm:pi-typesafe`.

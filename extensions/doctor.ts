@@ -361,6 +361,8 @@ export interface DoctorIO {
 	onInstall?: (step: InstallStep) => void;
 	/** Extensions found beside Pibbi that register what Pibbi already owns. */
 	twins?: Twin[];
+	/** Package/config/settings findings prepared by the caller (version drift, loose local resources). */
+	checks?: string[];
 }
 
 export interface DoctorOutcome {
@@ -395,7 +397,7 @@ function render(statuses: DepStatus[], notes: string[]): string {
 export async function runDoctor(io: DoctorIO): Promise<DoctorOutcome> {
 	const options = io.probe ?? {};
 	// Twins are reported with the deps: both are "this machine already has a copy" findings.
-	const withTwins = (notes: string[] = []): string[] => [...notes, ...(io.twins ?? []).map(twinNote)];
+	const withTwins = (notes: string[] = []): string[] => [...notes, ...(io.checks ?? []), ...(io.twins ?? []).map(twinNote)];
 	const before = probeDependencies(io.env, options);
 	const missing = before.filter((status) => !status.found);
 	if (missing.length === 0) return { report: render(before, withTwins()), installed: [] };

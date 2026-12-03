@@ -2,23 +2,31 @@
 
 Opinionated distribution of the [Pi coding agent](https://pi.dev): behavioral
 rules, Matt Pocock's skills suite, roles that select them, switchable model
-profiles, LSP/DAP tools bundled in, Claude models on your own subscription via
-the bundled bridge, a dependency doctor, and a subagent model policy — shipped
-as one installable Pi package. Stable at v1.0.0.
+profiles, subagent roles, LSP/DAP tools bundled in, Claude models on your own
+subscription via the bundled bridge, a dependency doctor, a host setup wizard,
+and the tooling Pibbi's own sessions run on (slim payloads, the verify gate,
+context nudges, handoff, rewind). Stable at v2.0.0.
 
 ## Install
 
 ```bash
-pi install git:github.com/daveHylde/Pibbi   # add it
-pi config                                  # see and toggle each piece
-pi update --extensions                      # update to the latest v1.x
+pi install git:github.com/daveHylde/Pibbi   # add it: code, skills, agents, roles, themes
+scripts/pibbi-setup                         # once per machine: host config, LSP paths, provider notes
+pi config                                   # see and toggle each piece
+pi update --extensions                      # update to the latest v2.x
 pi remove git:github.com/daveHylde/Pibbi     # take it out again
 ```
 
-One command is the whole setup: no `npm install`, no config file to write, no
-key to add. The package loads its extensions, skills, prompts and themes from
-the checkout Pi manages, so `pi update --extensions` is also the update.
+Install is the code; the wizard is the machine. Pi runs no post-install script,
+so `scripts/pibbi-setup --check` reports what a host is still missing and the
+wizard asks before it writes: `pibbi-host.json` (the local skills it hides and
+the local resources it vouches for), an optional `pi-lsp.json` for servers
+outside `PATH`, and a marker so the first-load notice stops. Credentials are
+never touched — `/login` and `/model` stay yours.
 
+From then on Pibbi's extensions read their defaults into your `settings.json` and
+its absorbed packages' config files only when a key is absent; change a value
+and Pibbi leaves it alone.
 ## What Pibbi is opinionated about
 
 - **Change repositories in worktrees**, on a branch, never in the primary
@@ -39,17 +47,25 @@ the checkout Pi manages, so `pi update --extensions` is also the update.
 - **The footer you actually want**: provider glyph, named model, thinking
   level, context and branch, on a machine with no starship config at all
   ([footer](#footer)).
+- **The session tooling, absorbed**: payload slimming with lazy tool groups,
+  the review gate on `task_done`, context-budget nudges, handoff/rewind, queued
+  messages, a 75-column wrap — the extensions Pibbi's own sessions run, gated by
+  role and toggleable in `pi config`.
 - **No silent machine changes**: `/pibbi doctor` probes the LSP/DAP deps and
-  installs only what you approve.
+  installs only what you approve, reports dependency pins that drifted from the
+  versions Pibbi ships, and names any local extension no package ships (the ones
+  a fresh machine would not get).
 
 ## What Pibbi deliberately is not
 
 - **Not a provider or model opinion.** No keys, no default-model mandate, no
   web-search provider. Profiles are named presets you switch, and with none set
   Pi's own model and thinking level stand untouched.
-- **Not a personal dotfiles dump.** Repo-specific tooling, per-repo build steps
-  and dotfiles-sync stay in the author's private overlay; the package ships
-  portable rules only.
+- **Not a personal dotfiles dump.** No host names, employer repositories or
+  machine paths in the shipped code: what a host needs beyond the defaults comes
+  from `pibbi-host.json` and the wizard, so a private overlay stays private.
+  Vendored and absorbed third-party code is listed in
+  [THIRD-PARTY.md](THIRD-PARTY.md).
 - **Not a fork.** It tracks upstream Pi and pins no version, so it can't drift
   from the agent it configures.
 - **Not an `AGENTS.md`.** Packages can't ship one and Pibbi never writes yours;

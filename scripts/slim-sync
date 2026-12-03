@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Keep Pibbi's slim overrides in sync with the upstream text they shorten.
+#
+# slim.ts carries shorter tool descriptions, rule bullets and payload blocks taken from Pi and the
+# extensions it installs. When upstream changes one, slim writes a drift report and this script asks
+# a headless agent to update the overrides, verifies the result, accepts the new baseline and tells
+# you. It never commits or pushes: the diff is yours to review.
+#
+#   slim-sync               check, fix, verify and accept
+#   slim-sync --check-only  check only: write/delete the drift report, print it, exit 1 on drift
+#
+# Wired to a timer or a path unit by the host; safe to run by hand.
+set -uo pipefail
+ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+AGENT_DIR=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
+DRIFT=$AGENT_DIR/slim-drift.json
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}
+LOG=$STATE/slim-sync.log
+CHECK_MODEL=${SLIM_CHECK_MODEL:-${PI_MODEL:-}}
+mkdir -p "$(dirname "$LOG")"
+
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/slim-sync.lock"
+flock -w 3600 9 || { echo "slim-sync: another run holds the lock" >&2; exit 1; }
+exec 3>&2 >>"$LOG" 2>&1
+echo "=== $(date -Is) slim-sync $*"
+
+fail() {
+	echo "FAIL: $1"
+	echo "slim-sync: $1 (log: $LOG)" >&3
+	exit 1
+}
+
+# One cheap `pi -p` run is what produces the report; SLIM_ACCEPT=1 also accepts the new baseline.
+check() {
+	local accept=${1:-} model_args=()
+	[[ -n $CHECK_MODEL ]] && model_args=(--model "$CHECK_MODEL")
+	rm -f "$DRIFT"
+	(cd /tmp && SLIM_ACCEPT=$accept timeout 300 pi -p --no-session --thinking off "${model_args[@]}" "reply ok") ||
+		fail "check run (pi -p) failed"
+}
+
+versions() {
+	echo "pi $(pi --version 2>/dev/null | head -n1)"
+	command -v jq >/dev/null && jq -r '.packages as $p | .packages[""].dependencies | keys[] | "\(.)@\($p["node_modules/" + .].version)"' \
+		"$ROOT/package-lock.json" 2>/dev/null
+}
+
+check
+if [[ ! -f $DRIFT ]]; then
+	echo "no drift"
+	[[ ${1:-} == --check-only ]] && echo "no drift" >&3
+	exit 0
+fi
+echo "drift:"; cat "$DRIFT"; echo
+if [[ ${1:-} == --check-only ]]; then
+	cat "$DRIFT" >&3
+	exit 1
+fi
+
+cp "$DRIFT" /tmp/slim-drift.snapshot.json
+read -r -d '' PROMPT <<EOF
+You are running headless (no user present) from Pibbi's slim-sync script. Upstream Pi, or an
+extension Pibbi installs, changed text that Pibbi's slim extension overrides.
+
+Drift report: /tmp/slim-drift.snapshot.json — {"changed": {key: current upstream text}, "stale": [block tags]}.
+- "desc:<tool>": the tool's current upstream description. Rewrite DESCRIPTIONS[<tool>] in $ROOT/extensions/slim.ts.
+- "rules:<tool>": the tool's current upstream guideline bullets (array, or null if the tool has none).
+  Rewrite GUIDELINES[<tool>] (keep [] when upstream bullets add nothing the overrides miss).
+- "stale": payload block opening tags (<memory-policy>, <chrome-profile-bridge>) whose regex in the
+  before_provider_request handler no longer matches. Grep the extension sources under
+  $ROOT/node_modules and /usr/lib/pi-coding-agent for the current block text and fix the regex.
+
+Rules: each override stays a shorter equivalent of the new upstream text and keeps every upstream
+rule, capability, parameter and constraint; drop only verbosity. Keep the file's style and its
+generic vocabulary (no employer or host names). Change only extensions/slim.ts and, when a helper
+must move, extensions/slim-lib/lib.ts with its test. Then run, from $ROOT:
+  node --experimental-strip-types --test test/slim.test.ts
+  npx tsc --noEmit
+Both must pass. Do not commit, push, or touch the baseline; the script accepts it after you.
+
+Versions now installed:
+$(versions)
+
+End your reply with exactly one final line: "SLIM-SYNC: OK" if done and verified, else "SLIM-SYNC: FAIL <reason>".
+EOF
+
+out=$(cd "$ROOT" && timeout 1800 pi -p --no-session "$PROMPT" 2>&1)
+status=$?
+echo "$out"
+[[ $status -eq 0 ]] || fail "fix agent exited $status"
+[[ $(tail -n1 <<<"$out") == "SLIM-SYNC: OK" ]] || fail "fix agent: $(grep 'SLIM-SYNC:' <<<"$out" | tail -n1)"
+
+(cd "$ROOT" && node --experimental-strip-types --test test/slim.test.ts) || fail "slim tests fail after the fix"
+
+check 1
+check
+[[ ! -f $DRIFT ]] || fail "drift remains after fix: $(jq -c '{changed: (.changed | keys), stale}' "$DRIFT" 2>/dev/null || cat "$DRIFT")"
+
+keys=$(jq -r '[(.changed | keys[]), .stale[]] | join(", ")' /tmp/slim-drift.snapshot.json 2>/dev/null)
+echo "OK: accepted new baseline for $keys"
+echo "Review the change in $ROOT (extensions/slim.ts, ~/.pi/agent/slim-baseline.json) and commit it."
+exit 0
