@@ -24,6 +24,7 @@ import {
 	slimBashContent,
 	stripNoise,
 	writeDrift,
+	baselineDriftNotes,
 } from "../extensions/slim-lib/lib.ts";
 
 const seq = (n: number) => Array.from({ length: n }, (_, i) => String(i + 1)).join("\n");
@@ -331,5 +332,16 @@ test("isDevCheckout: a git checkout or worktree, never a plain install", () => {
 	expect(isDevCheckout(dir)).toBe(false);
 	writeFileSync(join(dir, ".git"), "gitdir: /elsewhere\n");
 	expect(isDevCheckout(dir)).toBe(true);
+	rmSync(dir, { recursive: true, force: true });
+});
+
+test("baselineDriftNotes reports a stale baseline from slim-drift.json, nothing without one", () => {
+	const dir = mkdtempSync(join(tmpdir(), "slim-doctor-"));
+	const path = join(dir, "slim-drift.json");
+	expect(baselineDriftNotes(path)).toEqual([]);
+	writeDrift(path, { changed: { "rules:bash": "x", "desc:a": "A" }, stale: ["chrome"] });
+	expect(baselineDriftNotes(path)).toEqual(["Slim baseline stale: upstream changed chrome, desc:a, rules:bash — run /slim-sync, or update Pibbi."]);
+	writeFileSync(path, "{");
+	expect(baselineDriftNotes(path)[0]).toContain("Slim baseline: cannot read");
 	rmSync(dir, { recursive: true, force: true });
 });

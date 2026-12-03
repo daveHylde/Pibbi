@@ -5,7 +5,6 @@ description: "Diagnose a failure: reproduce it, narrow it, and name the root cau
 tools: read, bash, grep, find, ls, edit, write, ext:pi-lsp/lsp_diagnostics, ext:pi-lsp/lsp_definition, ext:pi-lsp/lsp_references, ext:pi-lsp/lsp_hover, ext:pi-lsp/lsp_symbols, ext:pi-dap
 extensions: [pi-lsp, pi-dap]
 skills: diagnosing-bugs
-thinking: medium
 prompt_mode: replace
 ---
 

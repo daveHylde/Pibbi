@@ -139,6 +139,20 @@ export function writeDrift(path: string, drift: Drift | undefined): void {
 	else rmSync(path, { force: true });
 }
 
+/**
+ * Doctor's view of the shipped baseline: slim writes `slim-drift.json` when upstream moved past
+ * `config/slim-baseline.json` (or a block pattern went stale), so a file there means the baseline is stale.
+ */
+export function baselineDriftNotes(path: string): string[] {
+	let drift: Drift;
+	try {
+		drift = JSON.parse(readFileSync(path, "utf8"));
+	} catch (e) {
+		return existsSync(path) ? [`Slim baseline: cannot read ${path} (${(e as Error).message}).`] : [];
+	}
+	return [`Slim baseline stale: upstream changed ${driftKeys(drift).join(", ")} — run /slim-sync, or update Pibbi.`];
+}
+
 /** The keys of one drift set, sorted: its identity across sessions. */
 export const driftKeys = (drift: Drift): string[] => [...Object.keys(drift.changed), ...drift.stale].sort();
 

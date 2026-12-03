@@ -1,9 +1,9 @@
 ---
 name: auto-handoff
-description: Move the work to a clean session in the current window when context passes 150k tokens. Use when a context-budget notice says the session is past 150k, when the user says "auto-handoff", "context is getting big" or "start fresh", or at a natural break in a long session.
+description: Move the work to a clean session in the current window when a context-budget notice says so (soft from 100k, firm from 175k). Use on such a notice, when the user says "auto-handoff", "context is getting big" or "start fresh", or at a natural break in a long session.
 ---
 
-Long sessions degrade as context grows. Handing off is the main flow; compaction at 250k is only the fallback. Past 125k, look for a natural break; past 150k, hand off as soon as the step in progress is done. The nudge repeats every 25k until you do.
+Long sessions degrade as context grows. Handing off is the main flow; compaction at 250k is only the fallback. Past 100k, look for a natural break; past 175k, hand off as soon as the step in progress is done. The nudge repeats every 25k until you do.
 
 **Marathon.** The user can switch this whole flow off for a session with `/marathon`: no nudges, and no compaction until the window is (nearly) full. Only the user can switch it; without it, these steps apply.
 

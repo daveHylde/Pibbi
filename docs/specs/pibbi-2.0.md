@@ -53,9 +53,9 @@ patched local fork. A fresh machine gets nothing from `pi install git:github.com
 | 12 | Tests | Ported into `test/`, wired into `npm test` and CI with the existing 8 files. |
 | 13 | Skills | Paired skills travel with their prompts. `graphify` is deleted outright, not moved. |
 | 14 | Enforcement | Doctor flags any extension/agent/prompt/theme in `~/.pi/agent` that no installed package ships. |
-| 15 | Leftovers | Local `skills/auto-handoff` is a duplicate → dropped. `APPEND_SYSTEM.md` content folds into Pibbi's core rules → file deleted. |
+| 15 | Leftovers | Local `skills/auto-handoff` is a duplicate → dropped (**Built:** kept and shipped — `context-nudge` names the `auto-handoff` skill, so it is no longer a duplicate; triggers updated to 100k/175k). `APPEND_SYSTEM.md` content folds into Pibbi's core rules → file deleted. |
 | 16 | Packages array | The 12 absorbed entries leave `settings.json` `packages`; Pibbi is the single source. The patched rotation fork stays listed as a local path package. |
-| 17 | Baseline | Pibbi ships and owns `slim-baseline.json`; `/slim` regenerates it, doctor checks it. |
+| 17 | Baseline | Pibbi ships and owns `slim-baseline.json`; `/slim` regenerates it, doctor checks it. (**Built:** doctor reports the `slim-drift.json` slim writes when upstream moved past the baseline.) |
 | 18 | Role gating | Incoming extensions join the role system like today's: `developer` gets the full set, `designer` stays lean, each extension still toggleable in `pi config`. |
 | 19 | Plan home | This file, in the repo. |
 | 20 | README | "One command is the whole setup" is rewritten: install sets up code/skills/roles, the wizard finishes host-specific bits. |
@@ -68,6 +68,7 @@ From `~/dotfiles/pi/.pi/agent/extensions/`:
 
 - `auto-continue/` (index, lib, lib.test) — retry after 429/usage reset
 - `context-nudge/` (index, lib, lib.test) — 125k/150k budget nudge, `/marathon`
+  (**Built:** main's 1.11.0 version wins — `extensions/context-nudge.ts` + `context-nudge-lib.ts`, 100k soft / 175k firm)
 - `slim/` + `slim-lib/` (24.8k + 7.7k) — tool-description/rule/bullet trimming, lazy groups
   (**Built:** `lsp` and `dbg` are eager by default so the Pibbi roles keep them; `pibbi-host.json`
   `lazyGroups` sets the lazy set)
@@ -90,12 +91,13 @@ replaced.
 
 ### Prompts (`prompts/`)
 
-`auto-handoff.md`, `autoship.md`, `catch.md`, `kickoff.md`. Stay personal:
+`auto-handoff.md`, `autoship.md`, `catch.md`, `kickoff.md`. (**Built:** also `spec-branch.md` and `pibbi-setup.md`, each the entry to its shipped skill.) Stay personal:
 `agent-issues.md`, `prod-triage.md`.
 
 ### Skills (`skills/`)
 
 `autoship/`, `catch/`, `kickoff/`, `spec-branch/` from `~/dotfiles/agents/.agents/skills/`.
+(**Built:** also `auto-handoff/` (see Decision 15) and a new `pibbi-setup/`, which drives the wizard.)
 Not moved: `auto-handoff` (duplicate of `productivity/handoff`), `graphify` (deleted),
 `agent-issues`, `prod-triage`, `thunderbird-mail`, `local-docker`, `herdr`, `omarchy*`.
 (`context7-mcp` now moves — A1: `skills/engineering/context7-mcp/` plus `prompts/context7-mcp.md`.)
@@ -105,6 +107,7 @@ Not moved: `auto-handoff` (duplicate of `productivity/handoff`), `graphify` (del
 - `themes/matte-black.json` ships; `omarchy-system.json` stays personal.
 - `config/`: defaults for `subagents.json`, `pi-vcc-config.json`, `hermes-memory-config.json`,
   `pi-rtk-optimizer/config.json`, `mcp-adapter.json`; `config/slim-baseline.json`.
+  (**Built:** no `pi-rtk-optimizer` default — the package is an opt-in install, not a dependency; see `THIRD-PARTY.md`.)
 - `scripts/pibbi-setup` — wizard: LSP binary paths, provider login/keys, per-host provider
   entries, omarchy presence. Writes into `~/.pi/agent`, never commits, never touches auth
   beyond prompting.
