@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.13.0] - 2026-12-03
+
+### Improvements
+
+- **`/implement` and `/implement-spec` set up their own branch and resume it.** The prompt templates add Pibbi's delta on top of the vendored skills, which stay verbatim: work only from a published ticket or spec (else `/to-spec`, `/to-tickets`); a ticket gets branch `<n>-<slug>` in its own worktree, based on its spec's `spec/<n>-<slug>` branch when one exists; a spec gets `spec/<n>-<slug>` from `origin/main`; an existing branch is resumed from its `docs/wip/<branch>/RESUME.md`, never restarted; and that file is kept current at every stop and deleted in the finishing commit. This replaces the separate kickoff step.
+
 ## [1.12.0] - 2026-12-03
 
 ### New Features
