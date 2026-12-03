@@ -32,7 +32,7 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { insideCheckout, readHostConfig } from "./host-config.ts";
-import { clip, driftKeys, driftReport, enabledGroups, readBaseline, replaceBlock, shouldAutoSync, slimBashContent, writeDrift } from "./slim-lib/lib.ts";
+import { clip, DEFAULT_LAZY_GROUPS, driftKeys, driftReport, enabledGroups, readBaseline, replaceBlock, resolveLazyGroups, shouldAutoSync, slimBashContent, writeDrift } from "./slim-lib/lib.ts";
 
 /** Hashes of the upstream text slim overrides; a mismatch means an update changed it. */
 const SHIPPED_BASELINE = fileURLToPath(new URL("../config/slim-baseline.json", import.meta.url));
@@ -51,8 +51,6 @@ const SYNC_LOG = `${homedir()}/.local/state/slim-sync.log`;
 /** The drift set the last auto-sync tried: one run per set, retried only after the cooldown. */
 const SYNC_ATTEMPT = `${homedir()}/.pi/agent/slim-sync-attempt.json`;
 const SYNC_COOLDOWN_MS = 6 * 60 * 60_000;
-/** Groups that start undeclared unless `pibbi-host.json` `lazyGroups` says otherwise; lsp and dbg stay eager so the Pibbi roles keep them. */
-const DEFAULT_LAZY_GROUPS = ["chrome", "remote", "workflow", "jev", "memory"];
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex").slice(0, 16);
 
 const GROUPS: Record<string, { match: (name: string) => boolean; about: string; note?: string }> = {
@@ -289,7 +287,7 @@ export default function (pi: ExtensionAPI) {
 		// Tools registered after session_start (restore ran too early for them) join their enabled group here.
 		for (const group of enabled) activate(group);
 		const host = readHostConfig();
-		lazyGroups = new Set(host.config.lazyGroups ? host.config.lazyGroups.filter((group) => group in GROUPS) : DEFAULT_LAZY_GROUPS);
+		lazyGroups = resolveLazyGroups(host.config.lazyGroups, Object.keys(GROUPS));
 		const keep = o.selectedTools.filter((name: string) => !lazy(name));
 		o.selectedTools.splice(0, o.selectedTools.length, ...keep);
 		for (const [name, bullets] of Object.entries(GUIDELINES)) if (name in o.toolGuidelines) o.toolGuidelines[name] = bullets;

@@ -12,6 +12,8 @@ import {
 	enabledGroups,
 	readBaseline,
 	replaceBlock,
+	DEFAULT_LAZY_GROUPS,
+	resolveLazyGroups,
 	shouldAutoSync,
 	slimBashContent,
 	stripNoise,
@@ -259,4 +261,18 @@ test("shouldAutoSync starts once per drift set, and again after the cooldown", (
 test("shouldAutoSync treats a different drift set as new", () => {
 	const attempt = { key: "desc:Agent", at: 1e12 };
 	expect(shouldAutoSync({ changed: { "rules:bash": [] }, stale: [] }, attempt, 1e12 + 1, 1000)).toBe(true);
+});
+
+const KNOWN_GROUPS = ["chrome", "remote", "workflow", "jev", "memory", "lsp", "dbg"];
+
+test("by default lsp and dbg stay eager; the other groups start lazy", () => {
+	const lazy = [...resolveLazyGroups(undefined, KNOWN_GROUPS)].sort();
+	expect(lazy).toEqual([...DEFAULT_LAZY_GROUPS].sort());
+	expect(lazy).not.toContain("lsp");
+	expect(lazy).not.toContain("dbg");
+});
+
+test("a host lazyGroups list replaces the default and drops unknown names", () => {
+	const lazy = [...resolveLazyGroups(["lsp", "nope"], KNOWN_GROUPS)];
+	expect(lazy).toEqual(["lsp"]);
 });

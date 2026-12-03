@@ -70,9 +70,10 @@ say "  models in /model. Pibbi ships model profiles; it never stores credentials
 # 4. Local resources Pibbi does not ship: acknowledged, so doctor stops asking.
 say
 loose=$(find "$AGENT_DIR/extensions" "$AGENT_DIR/agents" "$AGENT_DIR/prompts" "$AGENT_DIR/themes" -mindepth 1 -maxdepth 1 ! -name '.*' -printf '%f\n' 2>/dev/null | sort -u)
+mapfile -t loose_list <<<"$loose"
 if [[ -n $loose ]]; then
 	say "  Local resources in $AGENT_DIR (no package ships these):"
-	printf '    %s\n' $loose
+	printf '    %s\n' "${loose_list[@]}"
 	say '  Keep them and list them in "allowLooseResources", or delete them if a package now ships them.'
 fi
 

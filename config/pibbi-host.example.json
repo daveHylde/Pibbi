@@ -1,7 +1,7 @@
 {
-  "hiddenSkills": ["prod-triage", "agent-issues"],
+  "hiddenSkills": ["example-skill"],
   "hiddenSkillsByPath": [
-    { "path": "~/repos/acme", "skills": ["thunderbird-cli", "reverse-engineer-anything", "wizard"] }
+    { "path": "~/repos/example-checkout", "skills": ["example-desktop-skill"] }
   ],
-  "allowLooseResources": ["anthropic-quota.ts", "jev.ts"]
+  "allowLooseResources": ["example-extension.ts"]
 }

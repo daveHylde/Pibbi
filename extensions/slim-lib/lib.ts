@@ -52,6 +52,14 @@ export const clip = (text: string, max: number) => {
 };
 
 /** Groups enabled by successful enable_tools results on a session branch (details.group, else the "Enabled <group>:" text). */
+/** Groups that start undeclared unless `pibbi-host.json` `lazyGroups` says otherwise; lsp and dbg stay eager so the Pibbi roles keep them. */
+export const DEFAULT_LAZY_GROUPS = ["chrome", "remote", "workflow", "jev", "memory"];
+
+/** The lazy set: the host's `lazyGroups` (unknown names dropped) when declared, else the default. */
+export function resolveLazyGroups(declared: string[] | undefined, known: readonly string[]): Set<string> {
+	return new Set(declared ? declared.filter((group) => known.includes(group)) : DEFAULT_LAZY_GROUPS);
+}
+
 export function enabledGroups(branch: any[], groups: string[]): Set<string> {
 	const out = new Set<string>();
 	for (const e of branch) {

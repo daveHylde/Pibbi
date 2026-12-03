@@ -206,7 +206,7 @@ export default function pibbiExtension(pi: PiLike): void {
 				],
 				checks: [
 					...pinDrift().map((note) => `Pin drift: ${note}`),
-					...looseResources().map((path) => `Loose local resource: ${path} — no installed package ships it.`),
+					...looseResources().map((file) => `Loose local resource: ${file} — no installed package ships it.`),
 				],
 			});
 			pi.sendMessage({ customType: "pibbi-doctor", content: report, display: true });

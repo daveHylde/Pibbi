@@ -63,7 +63,7 @@ export function parseHostConfig(raw: unknown): HostConfig {
 export function insideCheckout(cwd: string, prefix: string): boolean {
 	const root = prefix.startsWith("~") ? join(homedir(), prefix.slice(1)) : prefix;
 	const trimmed = root.replace(/\/+$/, "");
-	return cwd === trimmed || cwd.startsWith(`${trimmed}/`) || cwd.startsWith(`${trimmed}.`);
+	return cwd === trimmed || cwd.startsWith(`${trimmed}/`);
 }
 
 /** Read the host config; a read or parse failure yields the empty config and the error, never a throw. */
