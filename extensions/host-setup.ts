@@ -98,7 +98,9 @@ export async function applyDefaults(agentDir = agentDirPath(process.env.PI_CODIN
 		if (isRecord(parsed)) {
 			const patch = missingSettings(parsed);
 			if (Object.keys(patch).length > 0) {
-				await fs.writeFile(settings, `${JSON.stringify({ ...parsed, ...patch }, null, 2)}\n`);
+				const tmp = `${settings}.tmp`;
+				await fs.writeFile(tmp, `${JSON.stringify({ ...parsed, ...patch }, null, 2)}\n`);
+				await fs.rename(tmp, settings);
 				touched.push(settings);
 			}
 		}

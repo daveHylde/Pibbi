@@ -105,20 +105,23 @@ interface RunResult {
 /** git wrapper: never throws, binary-safe stdout. */
 async function git(root: string, args: string[], env?: Record<string, string>): Promise<RunResult> {
 	try {
-		const res = await new Promise<{ stdout: Buffer; stderr: Buffer }>((resolve, reject) => {
+		const res = await new Promise<{ stdout: Buffer; stderr: Buffer; exit: number }>((resolve, reject) => {
 			execFile(
 				"git",
 				args,
 				{ cwd: root, env: { ...process.env, ...env }, maxBuffer: 256 * 1024 * 1024, encoding: "buffer" },
 				(err, stdout, stderr) => {
 					if (err && (err as NodeJS.ErrnoException).code === "ENOENT") reject(err);
-					else resolve({ stdout: stdout as Buffer, stderr: stderr as Buffer });
+					else {
+						const exit = err ? ((err as NodeJS.ErrnoException).code as unknown) : 0;
+						resolve({ stdout: stdout as Buffer, stderr: stderr as Buffer, exit: typeof exit === "number" ? exit : 1 });
+					}
 				},
 			);
 		});
 		const text = res.stderr.toString("utf8");
 		// execFile reports non-zero exits via err; treated as code below through the catch.
-		return { code: 0, stdout: res.stdout, stderr: text };
+		return { code: res.exit, stdout: res.stdout, stderr: text };
 	} catch (e) {
 		const err = e as { code?: number | string; stdout?: Buffer; stderr?: Buffer; message?: string };
 		return {

@@ -51,7 +51,6 @@ export const clip = (text: string, max: number) => {
 	return cut > 40 ? head.slice(0, cut + 1) : `${head.trimEnd()}…`;
 };
 
-/** Groups enabled by successful enable_tools results on a session branch (details.group, else the "Enabled <group>:" text). */
 /** Groups that start undeclared unless `pibbi-host.json` `lazyGroups` says otherwise; lsp and dbg stay eager so the Pibbi roles keep them. */
 export const DEFAULT_LAZY_GROUPS = ["chrome", "remote", "workflow", "jev", "memory"];
 
@@ -60,6 +59,7 @@ export function resolveLazyGroups(declared: string[] | undefined, known: readonl
 	return new Set(declared ? declared.filter((group) => known.includes(group)) : DEFAULT_LAZY_GROUPS);
 }
 
+/** Groups enabled by successful enable_tools results on a session branch (details.group, else the "Enabled <group>:" text). */
 export function enabledGroups(branch: any[], groups: string[]): Set<string> {
 	const out = new Set<string>();
 	for (const e of branch) {
@@ -157,9 +157,14 @@ export function slimBashContent(content: Block[], details: { fullOutputPath?: st
 	const fullPath = details?.fullOutputPath;
 	const path = fullPath ?? join(tmpdir(), `pi-bash-${toolCallId}.log`);
 	// pi already truncated the in-memory text to its tail, so the head must come from the full file.
-	const full = fullPath
-		? stripNoise(readFileSync(path, "utf8").replace(/\n$/, ""))
-		: cleaned.filter((b) => b.type === "text").map((b) => b.text).join("\n");
+	let full = cleaned.filter((b) => b.type === "text").map((b) => b.text).join("\n");
+	if (fullPath) {
+		try {
+			full = stripNoise(readFileSync(path, "utf8").replace(/\n$/, ""));
+		} catch {
+			return changed ? cleaned : undefined; // pi removed the temp file; keep its in-memory text
+		}
+	}
 	const capped = capOutput(full, full.split("\n").length, path);
 	if (capped === undefined) return changed ? cleaned : undefined;
 	if (!fullPath) writeFileSync(path, full);

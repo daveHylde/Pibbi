@@ -1,7 +1,7 @@
 /**
  * Slim — keep every tool installed but cut what each request costs.
  *
- * - Lazy groups (chrome, dbg, lsp, remote, workflow, jev, memory curation) start undeclared;
+ * - Lazy groups (chrome, remote, workflow, jev, memory curation) start undeclared; lsp and dbg stay eager;
  *   `enable_tools({group})` declares a group for the rest of the session (rebuilt from the branch's
  *   enable_tools results on session_start/session_tree, so /resume and /reload keep them).
  * - Short tool descriptions (prepareLoadout) and short rule bullets (toolGuidelines).
@@ -191,7 +191,7 @@ export default function (pi: ExtensionAPI) {
 	let syncing = false;
 	let hostWarned = false;
 	pi.registerCommand("slim-sync", {
-		description: "Review upstream drift, update slim.ts, accept the new baseline, commit + push (runs slim-sync in the background)",
+		description: "Review upstream drift, update slim.ts, accept the new baseline (runs slim-sync in the background; nothing is committed or pushed)",
 		handler: async (_args, ctx) => {
 			if (syncing) return ctx.ui.notify("slim: slim-sync is already running", "warning");
 			syncing = true;
@@ -235,7 +235,7 @@ export default function (pi: ExtensionAPI) {
 	};
 	const accept = (guidelines: Record<string, unknown>) => {
 		baseline = snapshot(guidelines);
-		writeFileSync(BASELINE, JSON.stringify(baseline, null, 1));
+		writeFileSync(LOCAL_BASELINE, JSON.stringify(baseline, null, 1));
 		syncDrift();
 	};
 	/**

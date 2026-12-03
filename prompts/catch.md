@@ -1,5 +1,5 @@
 ---
-description: "Throw loose ideas at me; on your word we cluster, grill each theme, and publish specs and tickets."
+description: "You throw loose ideas, bugs and wishes at me; on your word we cluster them, grill each kept theme, and publish specs and tickets."
 argument-hint: "[first items]"
 ---
 

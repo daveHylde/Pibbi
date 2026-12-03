@@ -1,5 +1,5 @@
 ---
-description: "Ship the task's work, bring CI green, fix every review finding, then squash-merge the PR once the merge gate passes"
+description: Ship the task's work end to end — open the PR, bring CI green, fix every review finding, then squash-merge once the merge gate passes, or stop on a named blocker.
 argument-hint: "[extra guidance]"
 ---
 
