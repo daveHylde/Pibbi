@@ -3,5 +3,6 @@
   "hiddenSkillsByPath": [
     { "path": "~/repos/example-checkout", "skills": ["example-desktop-skill"] }
   ],
-  "allowLooseResources": ["example-extension.ts"]
+  "allowLooseResources": ["example-extension.ts"],
+  "jev": { "endpoint": "https://router.requesty.ai" }
 }

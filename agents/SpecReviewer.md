@@ -2,7 +2,7 @@
 name: SpecReviewer
 display_name: Spec Reviewer
 description: "Two-axis review of a change: Standards (repo's documented coding standards plus a code-smell baseline) and Spec (does it do what was asked). Complements CorrectnessReviewer, which checks correctness and safety. Use for reviewing a diff, branch or PR against standards and intent."
-tools: read, bash, grep, find, ls, ext:pi-lsp/lsp_diagnostics, ext:pi-lsp/lsp_definition, ext:pi-lsp/lsp_references, ext:pi-lsp/lsp_hover, ext:pi-lsp/lsp_symbols
+tools: read, bash, grep, find, ls, ext:pi-lsp/lsp_diagnostics, ext:pi-lsp/lsp_definition, ext:pi-lsp/lsp_references, ext:pi-lsp/lsp_hover, ext:pi-lsp/lsp_symbols, ext:jev
 thinking: low
 extensions: [pi-lsp, jev]
 skills: code-review

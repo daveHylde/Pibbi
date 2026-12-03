@@ -60,7 +60,7 @@ export interface RoleSelection {
 	skills: string[];
 	/** Core-rule ids or section tags. */
 	rules: string[];
-	/** Pibbi extension ids: `icons`, `lsp`, `dap`. */
+	/** Pibbi extension ids: `icons`, `lsp`, `dap`, `jev`. */
 	extensions: string[];
 	/** Prompt-template names shipped in the package's `prompts/`. */
 	prompts: string[];
@@ -87,16 +87,16 @@ const ALL: string[] = ["*"];
 export const SHIPPED_ROLES: RoleDefinition[] = [
 	{
 		name: "developer",
-		description: "The default: Matt Pocock's engineering flow, the full core rules, LSP and DAP.",
+		description: "The default: Matt Pocock's engineering flow, the full core rules, LSP, DAP and jev.",
 		edited: false,
 		skills: ["engineering", "productivity", "misc", "in-progress"],
 		rules: ["worktree-changes", "process-waits", "user-input", "output-style", "subagent-dispatch"],
-		extensions: ["icons", "lsp", "dap"],
+		extensions: ["icons", "lsp", "dap", "jev"],
 		prompts: ALL,
 	},
 	{
 		name: "designer",
-		description: "Icons and the light (writing and productivity) skills; engineering flow, LSP and DAP off.",
+		description: "Icons and the light (writing and productivity) skills; engineering flow, LSP, DAP and jev off.",
 		edited: false,
 		skills: ["productivity", "misc"],
 		rules: ["user-input", "output-style"],
@@ -176,7 +176,7 @@ export function ruleAllowed(role: RoleSelection, id: string, tag: string): boole
 	return allows(role.rules, [id, tag]);
 }
 
-/** A Pibbi extension id: `icons`, `lsp`, `dap`. */
+/** A Pibbi extension id: `icons`, `lsp`, `dap`, `jev`. */
 export function extensionEnabled(role: RoleSelection, id: string): boolean {
 	return allows(role.extensions, [id]);
 }

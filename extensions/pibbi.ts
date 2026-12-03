@@ -17,6 +17,7 @@ import * as path from "node:path";
 
 import { INSTALL_TIMEOUT_MS, findPackageTwins, findTwins, runDoctor } from "./doctor.ts";
 import { looseResources, pinDrift } from "./host-setup.ts";
+import { jevDoctorNotes } from "./jev.ts";
 import {
 	modelDisplayName,
 	nameOverrides,
@@ -207,6 +208,7 @@ export default function pibbiExtension(pi: PiLike): void {
 				checks: [
 					...pinDrift().map((note) => `Pin drift: ${note}`),
 					...looseResources().map((file) => `Loose local resource: ${file} — no installed package ships it.`),
+					...jevDoctorNotes(),
 				],
 			});
 			pi.sendMessage({ customType: "pibbi-doctor", content: report, display: true });
