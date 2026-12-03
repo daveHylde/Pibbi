@@ -733,7 +733,7 @@ function runtimeSnapshot(
     gitWorktree: runtime.git?.worktree,
     ...reviews,
     workspace: runtime.workspace,
-    extensionStatuses: footerData.getExtensionStatuses(),
+    extensionStatuses: foldRemotePiStatuses(footerData.getExtensionStatuses()),
     now: new Date(),
   };
 }
@@ -741,6 +741,23 @@ function runtimeSnapshot(
 function isSubscriptionBacked(ctx: ExtensionContext): boolean {
   const model = ctx.model;
   return model !== undefined && (model.provider === "kimi-coding" || ctx.modelRegistry.isUsingOAuth(model));
+}
+
+// Pibbi patch P3: remote-pi's statuses fold into one `remote-pi` key, valued by state.
+function foldRemotePiStatuses(statuses: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
+  if (![...statuses.keys()].some((key) => key.startsWith("remote-pi:"))) return statuses;
+  const relay = statuses.get("remote-pi:relay")?.trim();
+  const state = statuses.get("remote-pi:peer-active")?.trim()
+    ? "active"
+    : relay
+      ? /waiting/iu.test(relay) ? "waiting" : "paired"
+      : "local";
+  const folded = new Map<string, string>();
+  for (const [key, value] of statuses) {
+    if (!key.startsWith("remote-pi:")) folded.set(key, value);
+    else if (!folded.has("remote-pi")) folded.set("remote-pi", state);
+  }
+  return folded;
 }
 
 function formatDiagnostics(loaded: LoadedStarshipConfig): string {

@@ -2031,8 +2031,8 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 
 /**
  * The vendored footer: Pibbi's bar is what a machine with no pi-starship.toml
- * renders, the model card shows the registry's own name (P1), and both recorded
- * patches are on disk — a refresh that lost one fails here instead of on a
+ * renders, the model card shows the registry's own name (P1), and every recorded
+ * patch is on disk — a refresh that lost one fails here instead of on a
  * user's statusline. The render itself is read from the vendored module rather
  * than from a TUI: the footer only draws in TUI mode, and what a footer shows
  * is its config plus the model card's values.
@@ -2084,7 +2084,7 @@ async function checkStarship(agentDir: string, cwd: string): Promise<void> {
 		patchError = error instanceof Error ? error.message : String(error);
 	}
 	check(
-		`both patches are in the vendored tree (${patcher.PATCHES.map((patch) => patch.id).join(", ")})`,
+		`every patch is in the vendored tree (${patcher.PATCHES.map((patch) => patch.id).join(", ")})`,
 		missing.length === 0 && patchError === "",
 		patchError === "" ? missing.join(", ") : patchError,
 	);

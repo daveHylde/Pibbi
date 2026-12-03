@@ -529,7 +529,7 @@ config you already have keeps working untouched, `/starship` stays its editor,
 and Pibbi writes no config of its own. The one command that writes is
 [`/pibbi model-names --write`](#model-names), and only when you run it.
 
-**What Pibbi patches** (both re-applied by `scripts/patch-starship.mjs`, both
+**What Pibbi patches** (all re-applied by `scripts/patch-starship.mjs`, all
 asserted by `npm test` and the smoke):
 
 - **the model card reads the registry's name**, so a name renders with no alias
@@ -537,7 +537,11 @@ asserted by `npm test` and the smoke):
   no registry name falls back to its id exactly as upstream has it;
 - **the built-in config is the bar above** — provider glyphs for `anthropic`,
   `claude-bridge`, `opencode` and `opencode-go`, the model without an icon, and
-  the directory/branch pair on the right.
+  the directory/branch pair on the right;
+- **remote-pi is one glyph** — its session, relay and peer statuses fold into
+  one `remote-pi` key (pin it with `${extension_status.remote-pi}`), drawn as
+  nf-md-access_point with no text: dim when only local, yellow while the relay
+  waits for pairing, green when paired, cyan while a device is active.
 
 **Requirement: a [Nerd Font](https://www.nerdfonts.com), Mono** — the same
 requirement as the [status icons](#status-icons). Without one the glyphs render

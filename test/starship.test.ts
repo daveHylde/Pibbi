@@ -1,11 +1,12 @@
 /**
- * The vendored pi-starship tree and its two recorded patches.
+ * The vendored pi-starship tree and its recorded patches.
  *
  * What these pin, and why each one is a test rather than a smoke check:
  *
  *   - The tree in git is patched. `vendor/pi-starship/` is upstream's, but P1
  *     (the model card reads the registry's name) and P2 (the built-in config is
- *     Pibbi's bar) are Pibbi's, so a refresh that unpacked a new tarball and
+ *     Pibbi's bar) and P3 (remote-pi is one glyph) are Pibbi's, so a refresh
+ *     that unpacked a new tarball and
  *     forgot the script fails here before anyone sees raw ids.
  *   - Applying twice changes nothing, and reversing then re-applying returns the
  *     exact same bytes. That is the property "run the script again" depends on.
@@ -22,7 +23,7 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, test } from "node:test";
 
-import { PATCHES, VENDOR_ROOT, applyPatches, checkPatches } from "../scripts/patch-starship.mjs";
+import { PATCHES, REMOTE_PI_FOLD, VENDOR_ROOT, applyPatches, checkPatches } from "../scripts/patch-starship.mjs";
 
 const temporaries: string[] = [];
 after(() => {
@@ -33,7 +34,7 @@ after(() => {
 function copyVendor(): string {
 	const root = mkdtempSync(path.join(os.tmpdir(), "pibbi-starship-"));
 	temporaries.push(root);
-	for (const dir of ["src", "dist/chunks"]) {
+	for (const dir of ["src", "dist/chunks", "dist/index.ts"]) {
 		cpSync(path.join(VENDOR_ROOT, dir), path.join(root, dir), { recursive: true });
 	}
 	return root;
@@ -60,7 +61,7 @@ async function snapshot(root: string): Promise<Map<string, string>> {
 	return texts;
 }
 
-/** Undo both patches in a copy — the state a fresh tarball arrives in. */
+/** Undo every patch in a copy — the state a fresh tarball arrives in. */
 async function unpatch(root: string): Promise<void> {
 	for (const file of await files(root)) {
 		const text = await fs.readFile(file, "utf8");
@@ -72,7 +73,7 @@ async function unpatch(root: string): Promise<void> {
 	}
 }
 
-test("the vendored tree in git carries both patches", () => {
+test("the vendored tree in git carries every patch", () => {
 	assert.deepEqual(checkPatches(VENDOR_ROOT), []);
 	// A re-run is a no-op: every edit says "already", so nothing is written.
 	const report = applyPatches(VENDOR_ROOT);
@@ -92,7 +93,7 @@ test("applying the patches twice leaves the tree byte for byte", async () => {
 	assert.deepEqual(checkPatches(root), []);
 
 	// The same bytes as the patched tree in git — the script reproduces Pibbi's
-	// two patches exactly, not something close to them.
+	// patches exactly, not something close to them.
 	const shipped = await snapshot(VENDOR_ROOT);
 	for (const [file, text] of once) assert.equal(text, shipped.get(file), `${file} differs from the vendored tree`);
 
@@ -146,13 +147,69 @@ test("the model card reads the alias, then the registry name, then the id", asyn
 	assert.equal(name({ provider: "p", id: "other", name: "Other" }, { model_aliases: { "claude-opus-5-5": "O5" } }), "Other");
 });
 
+test("remote-pi's statuses fold into one key valued by state", () => {
+	// The exact text P3 writes into dist/index.ts (the first test pins that it is there).
+	const fold = new Function(`${REMOTE_PI_FOLD(false)}return foldRemotePiStatuses;`)() as (
+		statuses: Map<string, string>,
+	) => Map<string, string>;
+	const folded = (entries: Array<[string, string]>) => [...fold(new Map(entries))];
+
+	assert.deepEqual(folded([["chrome", "c"]]), [["chrome", "c"]]);
+	assert.deepEqual(folded([["a", "1"], ["remote-pi:session", "📡 local (0)"], ["b", "2"]]), [
+		["a", "1"],
+		["remote-pi", "local"],
+		["b", "2"],
+	]);
+	const session: [string, string] = ["remote-pi:session", "📡 local (1)"];
+	assert.deepEqual(folded([session, ["remote-pi:relay", "🟡 relay waiting for pairing"]]), [["remote-pi", "waiting"]]);
+	assert.deepEqual(folded([session, ["remote-pi:relay", "🟢 relay"]]), [["remote-pi", "paired"]]);
+	assert.deepEqual(
+		folded([session, ["remote-pi:relay", "🟢 relay"], ["remote-pi:peer-active", "📱 phone"]]),
+		[["remote-pi", "active"]],
+	);
+});
+
+test("the folded remote-pi key is one glyph coloured by state, with no text", async () => {
+	const chunk = await chunkHolding("var extensionStatusModule = defineModule({");
+	const starship = (await import(pathToFileURL(chunk).href)) as {
+		MODULE_DEFINITIONS: Array<{ name: string; values?: (context: unknown) => { statuses?: unknown } | undefined }>;
+	};
+	const module = starship.MODULE_DEFINITIONS.find((definition) => definition.name === "extension_status");
+	assert.ok(module?.values !== undefined, "the vendored catalog exports the extension_status module");
+	const render = (entries: Array<[string, string]>, styles: Record<string, string> = {}) =>
+		module.values?.({
+			runtime: { extensionStatuses: new Map(entries) },
+			extensionStatus: { separator: " ", maxStatuses: 5, icons: { "remote-pi": "●" }, styles },
+			palette: {},
+		})?.statuses as Array<{ text: string; style?: { fg?: unknown } }>;
+
+	const [local] = render([["remote-pi", "local"]]);
+	const [waiting] = render([["remote-pi", "waiting"]], { "remote-pi": "bold green" });
+	// The glyph replaces the text and any configured icon; the state's colour beats a configured style.
+	assert.equal(local.text, "\u{F0003}");
+	assert.equal(waiting.text, "\u{F0003}");
+	assert.notDeepEqual(local.style, waiting.style);
+	assert.notDeepEqual(waiting.style, render([["remote-pi", "paired"]])[0].style);
+	// Another extension's statuses keep upstream's plain rendering.
+	assert.equal(module.values?.({
+		runtime: { extensionStatuses: new Map([["x", "🔌 ok"]]) },
+		extensionStatus: { separator: " ", maxStatuses: 5, icons: {}, styles: {} },
+		palette: {},
+	})?.statuses, "🔌 ok");
+});
+
 /** The one generated chunk holding the model module (the build hashes names). */
-async function modelChunk(): Promise<string> {
+function modelChunk(): Promise<string> {
+	return chunkHolding("var modelModule = defineModule({");
+}
+
+/** The one generated chunk holding `marker` (the build hashes names). */
+async function chunkHolding(marker: string): Promise<string> {
 	const dir = path.join(VENDOR_ROOT, "dist/chunks");
 	for (const entry of await fs.readdir(dir)) {
 		if (!entry.endsWith(".ts")) continue;
 		const file = path.join(dir, entry);
-		if (readFileSync(file, "utf8").includes("var modelModule = defineModule({")) return file;
+		if (readFileSync(file, "utf8").includes(marker)) return file;
 	}
-	throw new Error("no chunk under vendor/pi-starship/dist/chunks holds the model module");
+	throw new Error(`no chunk under vendor/pi-starship/dist/chunks holds ${JSON.stringify(marker)}`);
 }
