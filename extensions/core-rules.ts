@@ -106,6 +106,7 @@ export const CORE_RULES: CoreRule[] = [
 			"Answer first, then telegraphic facts: fragments over sentences, articles, hedges and transitions cut.",
 			"A final reply is at most three lines of at most fifteen words, each led by a status mark — ✔ done, ℹ be aware, ✘ not done, ➜ next action.",
 			"Report only status, surprises, risks, decisions taken for the user, and the next action; skip steps taken, routine passes, file lists, commit hashes and recaps.",
+			"A mark line is one sentence with no colon: what would follow a colon is detail, on an indented line below.",
 		].join("\n"),
 	},
 	{
