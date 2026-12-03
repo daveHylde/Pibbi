@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.13.1] - 2026-12-03
+
+### Fixes
+
+- **No colon in a sitrep mark line.** The output-style rule now says a mark line is one sentence with no colon; what would follow a colon is detail, on an indented line below. Replies were packing detail after `Thing done:` on the mark line itself.
+
 ## [1.13.0] - 2026-12-03
 
 ### Improvements
