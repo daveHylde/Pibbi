@@ -142,7 +142,9 @@ back. `pi config` shows no dead rows.
 Delete every migrated file, plus dead ones (`pi/.pi/agent/specs/tool-rows.md`, the `tool-rows`
 copy, `slim-baseline.json`), rewrite tracked `settings.json` (`packages` → Pibbi 2.0.0 only,
 drop per-file `extensions` entries and `extensionChangelogVersions` for deleted files), add
-`pibbi-host.json`. Keep machine state. Leave `~/.claude` twin hooks alone (known divergence,
+`pibbi-host.json`. Drop the local path package `./vendor/pi-opencode-go-rotation` from
+`packages` and delete `pi/.pi/agent/vendor/pi-opencode-go-rotation/` — Pibbi vendors it (A2;
+doctor reports a leftover entry as a twin). Keep machine state. Leave `~/.claude` twin hooks alone (known divergence,
 out of scope; they keep working from the dotfiles copies they ship).
 
 ## Rollback

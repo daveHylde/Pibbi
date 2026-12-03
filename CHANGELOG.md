@@ -12,6 +12,7 @@
 - **Host config: `pibbi-host.json`.** Machine-specific behaviour (hidden skills, Chrome hosts, loose resources the host keeps on purpose, `lazyGroups`) is read from `pibbi-host.json` in the Pi agent directory, or the file `PI_PIBBI_HOST` names. A missing file means published defaults; a malformed one is reported once per session. Example: `config/pibbi-host.example.json`.
 - **`/pibbi doctor` pin-drift and loose-resource checks.** Host setup merges Pibbi's defaults into `~/.pi/agent` config without clobbering the user's keys, reports exact-pin drift against `package.json`, and flags loose extension/agent files that are not listed in `allowLooseResources`.
 - **`scripts/pibbi-setup`.** Wizard for LSP binary paths, provider login and keys, per-host provider entries and omarchy presence. Writes into `~/.pi/agent`, never commits, never touches auth beyond prompting. Run it with the `/pibbi-setup` prompt.
+- **OpenCode Go key rotation ships with Pibbi.** `vendor/pi-opencode-go-rotation/` is lnilluv's [`@lnilluv/pi-opencode-go-rotation`](https://www.npmjs.com/package/@lnilluv/pi-opencode-go-rotation) 1.5.3 with the stall-watchdog patches the local fork carried (see [`THIRD-PARTY.md`](THIRD-PARTY.md)). On by default, toggleable in `pi config`. `/pibbi doctor` reports a second copy — the npm package or the old local path package — as a twin.
 - **`scripts/slim-sync`.** Background drift fixer for slim's upstream overrides. It updates the overrides and accepts the new baseline; it no longer commits or pushes.
 
 ### Improvements
