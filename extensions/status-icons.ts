@@ -57,7 +57,7 @@ const STATUS_MARK = /^(\s*(?:[-*]\s+)?)([\u2714\u2139\u2718\u279c])\uFE0F? ?/gm;
 
 /** Swap every status mark that opens a line for its icon. */
 export function transformStatusMarks(markdown: string): string {
-	return markdown.replace(STATUS_MARK, (_, lead: string, mark: string) => `${lead}${STATUS_ICONS[mark]} `);
+	return markdown.replace(STATUS_MARK, (_, lead: string, mark: string) => `${lead}${STATUS_ICONS[mark]} \u00a0`);
 }
 
 export default function statusIconsExtension(pi: PiLike): void {

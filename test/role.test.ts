@@ -405,7 +405,7 @@ test("a role without icons gets plain status marks; a role with icons gets the N
 
 	// developer ships icons
 	stubHost(settings(undefined)).handlers.get("before_agent_start")?.({ systemPromptOptions: {} });
-	assert.equal(transform(markdown), "\x1b[32m\u{f05e1}\x1b[39m done\n");
+	assert.equal(transform(markdown), "\x1b[32m\u{f05e1}\x1b[39m \u00a0done\n");
 
 	// a role that leaves `icons` out of its extension selection renders the mark as typed
 	const plain = settings({ role: "plain", roles: { plain: { extensions: ["lsp", "dap"] } } });

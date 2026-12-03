@@ -50,6 +50,7 @@ import {
 	gutterText,
 	layout,
 	placeImage,
+	placeNotice,
 	placeReply,
 	placeUser,
 	labelClipboardImages,
@@ -274,7 +275,7 @@ containerProto.render = function (width: number): string[] {
 				: undefined;
 		if (text) {
 			const pad = text.paddingX ?? 1;
-			part = placeReply(child.render(frame(width, pad).inner), width, pad);
+			part = (text === child ? placeReply : placeNotice)(child.render(frame(width, pad).inner), width, pad);
 		} else part = child.render(width);
 		if (!part.length) return part;
 		const isTool = child instanceof ToolExecutionComponent;
