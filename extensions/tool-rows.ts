@@ -16,6 +16,7 @@ import { dirname } from "node:path";
 import * as host from "@earendil-works/pi-coding-agent";
 import {
 	AssistantMessageComponent,
+	CustomMessageComponent,
 	type ExtensionAPI,
 	SkillInvocationMessageComponent,
 	ToolExecutionComponent,
@@ -252,8 +253,10 @@ skillProto.handleMouse = function (event: any) {
 };
 
 // The transcript container (the one holding messages and tool calls): Pi's plain notices
-// (warnings, errors, statuses) sit in the center column like replies, and a tool row right after
+// (warnings, errors, statuses) and extension messages a renderer draws as plain text (a
+// subagent's completion notice) sit in the center column like replies, and a tool row right after
 // another loses its blank line so consecutive rows stack.
+const isPlainText = (c: any) => c?.constructor === Text || c?.constructor?.name === "ThemedText";
 const isTranscriptPart = (c: unknown) =>
 	c instanceof ToolExecutionComponent || c instanceof AssistantMessageComponent || c instanceof UserMessageComponent;
 const containerProto = Container.prototype as any;
@@ -264,8 +267,13 @@ containerProto.render = function (width: number): string[] {
 	let previousIsTool = false;
 	const parts = this.children.map((child: any) => {
 		let part: string[];
-		if (child.constructor === Text || child.constructor?.name === "ThemedText") {
-			const pad = child.paddingX ?? 1;
+		const text = isPlainText(child)
+			? child
+			: child instanceof CustomMessageComponent && isPlainText((child as any).customComponent)
+				? (child as any).customComponent
+				: undefined;
+		if (text) {
+			const pad = text.paddingX ?? 1;
 			part = placeReply(child.render(frame(width, pad).inner), width, pad);
 		} else part = child.render(width);
 		if (!part.length) return part;
