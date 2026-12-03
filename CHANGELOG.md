@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.0] - 2026-12-03
+
+### Improvements
+
+- **remote-pi is one glyph in the bar.** A third vendored pi-starship patch (P3) folds remote-pi's session, relay and peer statuses into one `remote-pi` status key and draws it as nf-md-access_point with no text, coloured by state: dim when only the local session runs, yellow while the relay waits for pairing, green when paired, cyan while a device is active. `📡 local` is gone; pin the glyph with `${extension_status.remote-pi}`.
+- **Directory and branch use Material Design glyphs** (nf-md-folder, nf-md-source_branch), matching the thinking brain and the other md icons in the bar.
+
 ## [1.9.0] - 2026-12-02
 
 ### New Features

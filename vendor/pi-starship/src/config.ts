@@ -127,11 +127,11 @@ const PIBBI_MODULE_DEFAULTS = {
   },
   directory: {
     format: "[$symbol $path]($style) ",
-    symbol: "\u{F07B}",
+    symbol: "\u{F024B}",
     style: "blue bold",
     options: { truncation_length: 0, truncate_to_repo: false },
   },
-  git_branch: { format: "[$symbol $branch]($style)", symbol: "\u{E725}", style: "cyan bold" },
+  git_branch: { format: "[$symbol $branch]($style)", symbol: "\u{F062C}", style: "cyan bold" },
 };
 
 for (const [name, defaults] of Object.entries(PIBBI_MODULE_DEFAULTS)) {

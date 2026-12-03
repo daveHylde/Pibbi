@@ -13,16 +13,16 @@ export const extensionStatusModule = defineModule({
   values: ({ runtime, extensionStatus, palette }) => {
     const statuses = [...runtime.extensionStatuses.entries()]
       .filter(([key, value]) => key !== "starship" && value.trim())
-      .map(([key, value]) => ({ key, text: formatExtensionStatus(key, value, extensionStatus.icons) }))
+      .map(([key, value]): { key: string; text: string; style?: string } => remotePiStatus(key, value) ?? { key, text: formatExtensionStatus(key, value, extensionStatus.icons) })
       .filter(({ text }) => text.trim())
       .slice(0, extensionStatus.maxStatuses);
     if (statuses.length === 0) return undefined;
     const { separator, styles } = extensionStatus;
     const content =
-      Object.keys(styles).length === 0
+      Object.keys(styles).length === 0 && statuses.every(({ style }) => style === undefined)
         ? statuses.map(({ text }) => text).join(separator)
-        : statuses.flatMap(({ key, text }, index) => {
-            const configured = configuredStatusValue(key, styles);
+        : statuses.flatMap(({ key, text, style: own }, index) => {
+            const configured = own ?? configuredStatusValue(key, styles);
             const style = configured ?? (Object.hasOwn(styles, "fallback") ? styles.fallback : undefined);
             return [
               ...(index > 0 ? [{ text: separator }] : []),
@@ -32,6 +32,20 @@ export const extensionStatusModule = defineModule({
     return { statuses: content, count: `${statuses.length}` };
   },
 });
+
+// Pibbi patch P3: the folded remote-pi key is nf-md-access_point coloured by state, no text.
+const REMOTE_PI_STATE_STYLES: Readonly<Record<string, string>> = {
+  local: "#6e6e72",
+  waiting: "bold yellow",
+  paired: "bold green",
+  active: "bold cyan",
+};
+
+function remotePiStatus(key: string, value: string): { key: string; text: string; style: string } | undefined {
+  const state = value.trim();
+  if (key !== "remote-pi" || !Object.hasOwn(REMOTE_PI_STATE_STYLES, state)) return undefined;
+  return { key, text: "\u{F0003}", style: REMOTE_PI_STATE_STYLES[state] };
+}
 
 export function formatExtensionStatus(
   key: string,
