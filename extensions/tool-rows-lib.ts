@@ -686,6 +686,53 @@ export function labelClipboardImages(text: string, seen: Map<string, number>): s
 	});
 }
 
+/** The pasted images a draft still holds: each known `[imgN]` label in `text`, once, in label order. */
+export function draftImages(text: string, seen: Map<string, number>): Array<{ label: string; path: string }> {
+	const paths = new Map([...seen].map(([path, n]) => [n, path]));
+	const found = new Set([...text.matchAll(/\[img(\d+)\]/g)].map((m) => Number(m[1])).filter((n) => paths.has(n)));
+	return [...found].sort((a, b) => a - b).map((n) => ({ label: `[img${n}]`, path: paths.get(n)! }));
+}
+
+// A kitty (`ESC _G`) or iTerm2 (`ESC ]1337;File=`) image sequence: its own placement, not text width.
+const IMAGE_SEQUENCE = /\x1b_G|\x1b\]1337;File=/;
+
+/** Cells per draft thumbnail, and the gap between two. */
+export const THUMB = { cols: 20, rows: 6, gap: 2 };
+
+/**
+ * Draft thumbnails side by side in the text column, each label dim under its picture. A picture's
+ * lines are an image's own render: a kitty sequence (which leaves the cursor where it was) on the
+ * first line, blanks below; or one fallback text line when the terminal shows no images. Each cell
+ * is padded to `THUMB.cols`, so the next picture starts in its own column.
+ */
+export function thumbRow(
+	thumbs: Array<{ label: string; lines: string[] }>,
+	W: number,
+	width: (line: string) => number,
+	fit: (line: string, w: number) => string,
+): string[] {
+	if (!thumbs.length) return [];
+	const margin = " ".repeat(frame(W, 0).iconStart + ICON_COL);
+	const cell = (line: string) => {
+		if (IMAGE_SEQUENCE.test(line)) return line + " ".repeat(THUMB.cols + THUMB.gap);
+		const text = fit(line, THUMB.cols);
+		return text + " ".repeat(THUMB.cols + THUMB.gap - width(text));
+	};
+	// As many pictures per row as fit; the rest wrap to the next row.
+	const perRow = Math.max(1, Math.floor((W - margin.length + THUMB.gap) / (THUMB.cols + THUMB.gap)));
+	const rows: string[] = [];
+	for (let s = 0; s < thumbs.length; s += perRow) {
+		const group = thumbs.slice(s, s + perRow);
+		const height = Math.max(...group.map((t) => t.lines.length));
+		for (let i = 0; i < height; i++) rows.push(group.map((t) => cell(t.lines[i] ?? "")).join(""));
+		rows.push(group.map((t) => cell(`${DIM}${t.label}${RESET}`)).join(""));
+	}
+	return rows.map((row) => {
+		const line = (margin + row).trimEnd();
+		return IMAGE_SEQUENCE.test(line) ? line : fit(line, W);
+	});
+}
+
 /** `text` with each `[imgN]` label from `labelClipboardImages` turned back into its path; unknown labels stay. */
 export function expandClipboardLabels(text: string, seen: Map<string, number>): string {
 	const paths = new Map([...seen].map(([path, n]) => [n, path]));
