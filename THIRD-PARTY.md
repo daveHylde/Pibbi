@@ -321,6 +321,22 @@ smoke starts a real Pi against the package and asserts the tools it
 re-registers, their `reasoning` schema and the absence of a duplicate
 registration. Its pure half, `extensions/tool-rows-lib.ts`, *is* typechecked.
 
+## Ryan Gapac's pi-typesafe
+
+- Source: <https://github.com/DevMortimer/pi-typesafe> (npm
+  [`pi-typesafe`](https://www.npmjs.com/package/pi-typesafe) 0.9.1)
+- License: MIT — full text in [`vendor/pi-typesafe/LICENSE`](vendor/pi-typesafe/LICENSE)
+- Vendored into: `vendor/pi-typesafe/dist/` (the library modules only: `client`, `schema`,
+  `errors`, `backends`, `batch`, `credentials`, `auth`, `usage`, with their `.d.ts`)
+- Used by: `extensions/jev.ts`
+
+Vendored rather than depended on because the package's peer ranges (`@earendil-works/pi-*`
+`>=0.85.1 <1`) fail npm resolution on Pi 1.x; the copied files are unmodified. Pi's own
+extension, `/typesafe` command, UI and login flow are not carried. The client's one runtime
+dependency, `@typesafe-ai/sdk`, is an exact-pinned dependency (below); `typebox` comes from
+Pi. To refresh: copy the listed `dist/` files and `LICENSE` from the new release and rerun
+`node --experimental-strip-types --test test/jev.test.ts`.
+
 ## Matt Pocock's skills
 
 - Source: <https://github.com/mattpocock/skills>
@@ -374,6 +390,7 @@ entries. Each keeps its upstream licence; the copies in `node_modules` carry the
 | `pi-mcp-adapter` | 7.0.1 | MIT |
 | `pi-web-access` | 0.48.0 | MIT |
 | `remote-pi` | 0.7.0 | MIT |
+| `@typesafe-ai/sdk` | 0.6.0 | MIT |
 | `@anthropic-ai/claude-agent-sdk` | 0.3.321 | Anthropic terms (`SEE LICENSE IN README.md`) |
 | `@modelcontextprotocol/sdk` | 1.32.2 | MIT |
 | `re2js` | 2.10.0 | MIT |
@@ -385,6 +402,6 @@ Vendored from Pibbi's own tree, no upstream licence file: `vendor/pi-lsp/`, `ven
 
 ### Opt-in, not dependencies
 
-- `pi-rtk-optimizer` and `pi-typesafe` are **not** dependencies. Their peer ranges (`^0.80.0`,
-  `>=0.85.1 <1`) fail npm resolution on Pi 1.x. `pi-typesafe` is only used by the personal `jev.ts`.
-  Install them by hand where wanted: `pi install npm:pi-rtk-optimizer` / `pi install npm:pi-typesafe`.
+- `pi-rtk-optimizer` is **not** a dependency: its peer range (`^0.80.0`) fails npm resolution on
+  Pi 1.x. Install it by hand where wanted: `pi install npm:pi-rtk-optimizer`. `pi-typesafe` has
+  the same problem; jev uses its vendored library instead (see above).

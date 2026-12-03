@@ -87,7 +87,7 @@ test("developer is the default and selects everything Pibbi ships", () => {
 	]) {
 		assert.equal(allows(active.role.rules, [id, tag]), true, id);
 	}
-	for (const id of ["icons", "lsp", "dap"]) assert.equal(extensionEnabled(active.role, id), true, id);
+	for (const id of ["icons", "lsp", "dap", "jev"]) assert.equal(extensionEnabled(active.role, id), true, id);
 });
 
 test("designer keeps icons and the light skills and closes the engineering chain", () => {
@@ -106,6 +106,7 @@ test("designer keeps icons and the light skills and closes the engineering chain
 	assert.equal(extensionEnabled(designer, "icons"), true);
 	assert.equal(extensionEnabled(designer, "lsp"), false);
 	assert.equal(extensionEnabled(designer, "dap"), false);
+	assert.equal(extensionEnabled(designer, "jev"), false);
 	assert.equal(promptAllowed(designer, "anything"), true);
 });
 
@@ -422,4 +423,14 @@ test("applyRole is a no-op on prompt options a host does not provide", () => {
 	};
 	applyRole(resolveRole(settings({ role: "designer" })), options);
 	assert.deepEqual(options.sections, { keep: "me" });
+});
+
+test("applyRole drops the jev tool for a role without jev and keeps it for developer", () => {
+	const tools = () => ({ selectedTools: ["read", "jev", "lsp_hover", "jevish"] });
+	const designer = tools();
+	applyRole(resolveRole(settings({ role: "designer" })), designer);
+	assert.deepEqual(designer.selectedTools, ["read", "jevish"]);
+	const developer = tools();
+	applyRole(resolveRole(settings({ role: "developer" })), developer);
+	assert.deepEqual(developer.selectedTools, ["read", "jev", "lsp_hover", "jevish"]);
 });

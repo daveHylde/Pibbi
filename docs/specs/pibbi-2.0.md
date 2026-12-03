@@ -20,6 +20,14 @@ Confirmed in a second grilling: finish this branch as one PR (no per-ticket spli
 
 All moved pieces follow #18: default on, role-gated, toggleable in `pi config`.
 
+**Built (A4/A5):** `pi-typesafe` was not a dependency (its peer range fails on Pi 1.x), so its
+library modules are vendored under `vendor/pi-typesafe/` and `@typesafe-ai/sdk` is exact-pinned.
+`extensions/jev.ts` reads `pibbi-host.json` `jev.endpoint` / `jev.model` (defaults
+`https://router.requesty.ai`, `typesafe/jev-1.14.0`); the key is `REQUESTY_API_KEY` from the
+environment. Role id `jev` (on for `developer`, off for `designer`); doctor lists a local `jev.ts`
+as a twin. The wizard step is skippable and checks only that the key is set (no live request).
+CorrectnessReviewer and SpecReviewer list `ext:jev`, byte-identical to the dotfiles overlays.
+
 ## Problem
 
 Pibbi ships an opinionated distribution, but the machine's real setup lives outside it:
@@ -78,7 +86,7 @@ replaced.
 `Browser.md`, `CorrectnessReviewer.md`, `Diagnoser.md`, `Explore.md`, `Researcher.md`,
 `SpecReviewer.md`, `Verifier.md` — registered via `"pi": { "subagents": { "agents": ["./agents"] } }`.
 `ext:jev` in their `tools:` lists must come from host config / role, not the literal.
-**Built:** the shipped agent files omit `ext:jev`; the personal overlay keeps the jev-enabled copies, which win by name.
+**Built:** the shipped agent files omit `ext:jev`; the personal overlay keeps the jev-enabled copies, which win by name. (Superseded by A5: shipped files list `ext:jev`; the overlays go in the cleanup commit.)
 
 ### Prompts (`prompts/`)
 
@@ -141,9 +149,10 @@ back. `pi config` shows no dead rows.
 ## Cleanup commit in dotfiles (after merge)
 
 Delete every migrated file, plus dead ones (`pi/.pi/agent/specs/tool-rows.md`, the `tool-rows`
-copy, `slim-baseline.json`; A1: `agents/.agents/skills/context7-mcp/`), rewrite tracked `settings.json` (`packages` → Pibbi 2.0.0 only,
+copy, `slim-baseline.json`; A1: `agents/.agents/skills/context7-mcp/`; A4/A5: `pi/.pi/agent/extensions/jev.ts` and the
+jev overlay agents `pi/.pi/agent/agents/{CorrectnessReviewer,SpecReviewer}.md`), rewrite tracked `settings.json` (`packages` → Pibbi 2.0.0 only,
 drop per-file `extensions` entries and `extensionChangelogVersions` for deleted files), add
-`pibbi-host.json`. Drop the local path package `./vendor/pi-opencode-go-rotation` from
+`pibbi-host.json` — host `pibbi-host.json` sets `jev.endpoint` to `https://router.eu.requesty.ai` (the old personal route). Drop the local path package `./vendor/pi-opencode-go-rotation` from
 `packages` and delete `pi/.pi/agent/vendor/pi-opencode-go-rotation/` — Pibbi vendors it (A2;
 doctor reports a leftover entry as a twin). Delete `pi/.pi/agent/extensions/anthropic-account.ts` (A3; `anthropic-quota.ts`
 imports nothing from it) — the shipped one keeps the `anthropic-account` status key, so the `pi-starship.toml` styling stays. Keep machine state. Leave `~/.claude` twin hooks alone (known divergence,

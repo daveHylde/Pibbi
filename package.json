@@ -37,6 +37,7 @@
 			"./extensions/remote-pi-autoconfig.ts",
 			"./extensions/chrome-defaults.ts",
 			"./extensions/anthropic-account.ts",
+			"./extensions/jev.ts",
 			"./vendor/pi-lsp/index.ts",
 			"./vendor/pi-dap/index.ts",
 			"./vendor/pi-claude-bridge/src/index.ts",
@@ -99,6 +100,7 @@
 		"@narumitw/pi-tui-kit": "^0.75.0",
 		"@sting8k/pi-vcc": "0.12.1",
 		"@tintinweb/pi-subagents": "0.26.3",
+		"@typesafe-ai/sdk": "0.6.0",
 		"cc-session-io": "^0.4.1",
 		"pi-btw": "0.8.1",
 		"pi-chrome": "0.15.57",
@@ -113,7 +115,7 @@
 	},
 	"scripts": {
 		"smoke": "node --experimental-strip-types smoke.ts",
-		"test": "node --experimental-strip-types --test test/doctor.test.ts test/role.test.ts test/profile.test.ts test/copy-last.test.ts test/model-names.test.ts test/tool-rows.test.ts test/ask-user.test.ts test/starship.test.ts test/auto-continue.test.ts test/context-nudge.test.ts test/slim.test.ts test/slim-compose.test.ts test/slim-sync.test.ts test/verify-gate.test.ts test/host-setup.test.ts test/prompts.test.ts test/anthropic-account.test.ts",
+		"test": "node --experimental-strip-types --test test/doctor.test.ts test/role.test.ts test/profile.test.ts test/copy-last.test.ts test/model-names.test.ts test/tool-rows.test.ts test/ask-user.test.ts test/starship.test.ts test/auto-continue.test.ts test/context-nudge.test.ts test/slim.test.ts test/slim-compose.test.ts test/slim-sync.test.ts test/verify-gate.test.ts test/host-setup.test.ts test/prompts.test.ts test/anthropic-account.test.ts test/jev.test.ts",
 		"typecheck": "tsc --noEmit"
 	},
 	"devDependencies": {
