@@ -275,7 +275,24 @@ export const TWINS: Record<string, { owns: string; hazard: string }> = {
 		hazard:
 			"both copies rotate the key on the same 429 and Pi renames the second /opencode to /opencode:1, so keys skip and the command is unpredictable",
 	},
+	...bundled({
+		"pi-subagents": "the Agent tool, the subagent fleet and /agents",
+		"rpiv-todo": "the todo tool",
+		"pi-vcc": "compaction and the vcc_recall tool",
+		"pi-hermes-memory": "the memory tools",
+		"pi-mcp-adapter": "the mcp tool",
+		"pi-btw": "the /btw command",
+		"pi-chrome": "the chrome_* tools",
+		"pi-web-access": "the web_search and fetch_content tools",
+		"remote-pi": "the agent mesh tools",
+	}),
 };
+
+/** A package Pibbi bundles as a dependency: installed beside it, every registration loads twice. */
+function bundled(owns: Record<string, string>): Record<string, { owns: string; hazard: string }> {
+	const hazard = "Pibbi bundles this package, so it loads twice and Pi fails each second registration of its tools and commands";
+	return Object.fromEntries(Object.entries(owns).map(([name, what]) => [name, { owns: what, hazard }]));
+}
 
 /** The npm install name of a package source, or null for a non-npm source. */
 export function packageInstallName(source: string): string | null {
@@ -283,9 +300,9 @@ export function packageInstallName(source: string): string | null {
 	return match === null ? null : (match[1].split("/").pop() ?? null);
 }
 
-/** The directory name of a local path source, or null for a remote one. */
+/** The directory name of a local path source (absolute, `~/` or relative, bare `vendor/x` too), or null for a remote one. */
 function localPackageName(source: string): string | null {
-	if (!/^(?:\/|~\/|\.\.?\/)/.test(source)) return null;
+	if (/^[a-z][a-z0-9+.-]*:|^git@/i.test(source)) return null;
 	return path.basename(source.replace(/\/+$/, "")) || null;
 }
 

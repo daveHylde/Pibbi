@@ -150,9 +150,15 @@ async function snapshotTree(
 	const idx = path.join(os.tmpdir(), `pi-rewind-${process.pid}-${Math.random().toString(36).slice(2)}`);
 	const env = { GIT_INDEX_FILE: idx, GIT_TERMINAL_PROMPT: "0" };
 	try {
-		let r = await git(root, ["read-tree", "HEAD"], env);
-		if (r.code !== 0) await git(root, ["read-tree", "--empty"], env); // unborn HEAD
-		r = await git(root, ["add", "-A"], env);
+		// Start from a copy of the real index: its stat cache lets `add -A` skip unchanged files,
+		// where a `read-tree HEAD` index would re-hash every tracked file on every turn.
+		const real = await git(root, ["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+		const copied = real.code === 0 && (await fs.copyFile(real.stdout.toString("utf8").trim(), idx).then(() => true, () => false));
+		if (!copied) {
+			const head = await git(root, ["read-tree", "HEAD"], env);
+			if (head.code !== 0) await git(root, ["read-tree", "--empty"], env); // unborn HEAD
+		}
+		let r = await git(root, ["add", "-A"], env);
 		if (r.code !== 0) return undefined;
 		r = await git(root, ["write-tree"], env);
 		if (r.code !== 0) return undefined;

@@ -82,6 +82,24 @@ export function fillServers(text: string, upstream: string | undefined): string 
 	return text.replace("{servers}", servers ? ` (servers: ${servers})` : "");
 }
 
+/**
+ * Upstream text with its host-specific parts masked, so the baseline hash means the same on every
+ * host and in every project: install paths (`…/node_modules/`, the agent dir, home), pi-subagents'
+ * agent-type lists (Agent, SubagentWorkflow: global and project custom agents), and pi-mcp-adapter's server lines (the host's
+ * MCP config).
+ */
+export function hostNeutral(text: unknown, agentDir: string, home: string): unknown {
+	if (typeof text !== "string") return text;
+	return text
+		.split(agentDir)
+		.join("<agentDir>")
+		.split(home)
+		.join("~")
+		.replace(/[^\s`'"(]*\/node_modules\//g, "<node_modules>/")
+		.replace(/((?:^|\n)[^\n]*[Aa]gent types[^\n]*:)\n[\s\S]*?(?=\n\n|$)/g, "$1\n<types>")
+		.replace(/\n(?:Servers: |Search-mode servers \()[^\n]*\n/g, "\n");
+}
+
 /** A git checkout or worktree of Pibbi (a dev install the drift fix can branch from), not a plain package install. */
 export const isDevCheckout = (root: string) => existsSync(join(root, ".git"));
 

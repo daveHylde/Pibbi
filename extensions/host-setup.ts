@@ -15,7 +15,6 @@
  * setup wizard's business: this file only notices that the wizard has not run.
  */
 import { existsSync, promises as fs, readFileSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -121,8 +120,8 @@ export async function applyDefaults(agentDir = agentDirPath(process.env.PI_CODIN
 	return touched;
 }
 
-/** Drift between the versions Pibbi pins and the versions actually installed beside it. */
-export function pinDrift(packageJsonPath = PACKAGE_JSON, installedRoot = join(homedir(), ".pi", "agent", "npm", "node_modules")): string[] {
+/** Drift between the versions Pibbi pins and the versions in its own node_modules (a stale install). */
+export function pinDrift(packageJsonPath = PACKAGE_JSON, installedRoot = join(dirname(packageJsonPath), "node_modules")): string[] {
 	let pins: Record<string, string>;
 	try {
 		const manifest = JSON.parse(readFileSync(packageJsonPath, "utf8")) as { dependencies?: Record<string, string> };
@@ -198,6 +197,8 @@ export default function hostSetup(pi: {
 					"warning",
 				);
 			void marker;
-		})();
+		})().catch((error: unknown) =>
+			ctx.ui.notify(`pibbi: could not write config defaults (${error instanceof Error ? error.message : String(error)})`, "warning"),
+		);
 	});
 }

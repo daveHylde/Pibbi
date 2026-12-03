@@ -1,10 +1,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 
-// Pi-chrome defaults. Installed globally by the host setup (`/pibbi-setup`):
-// ~/.pi/agent/extensions/. Runs before pi-chrome loads, so both apply to the same session.
+// Pi-chrome defaults for the pi-chrome Pibbi bundles. Listed before it in `pi.extensions`, so it
+// runs before pi-chrome loads and both apply to the same session.
 //
 // 1. Auto-authorize pi-chrome indefinitely in every session (skips `/chrome authorize`).
 //    Opt out for one session with PI_CHROME_NO_AUTO_AUTHORIZE=1; `/chrome revoke` still works.
@@ -17,7 +17,8 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 // status lines in its index.ts); the source patches re-apply after every pi-chrome update. If
 // one stops matching, Chrome starts locked, groups read "Pi Session: …" or the status reads
 // "Chrome Bridge" — re-check index.ts.
-const PI_CHROME = join(homedir(), '.pi/agent/npm/node_modules/pi-chrome/extensions/chrome-profile-bridge/index.ts');
+// The copy Pibbi loads (`./node_modules/pi-chrome/...` in `pi.extensions`), not a global install.
+const PI_CHROME = join(dirname(fileURLToPath(import.meta.url)), '../node_modules/pi-chrome/extensions/chrome-profile-bridge/index.ts');
 
 export default function (_pi: ExtensionAPI) {
   if (process.env.PI_CHROME_NO_AUTO_AUTHORIZE !== '1')

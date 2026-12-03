@@ -42,6 +42,7 @@ import {
 	enabledGroups,
 	fillServers,
 	hiddenSkill,
+	hostNeutral,
 	isDevCheckout,
 	matchesAny,
 	readBaseline,
@@ -247,7 +248,7 @@ export default function (pi: ExtensionAPI) {
 	const upstream = (upstreamRules: Record<string, unknown>) => {
 		const tools = new Map(pi.getAllTools().map((t) => [t.name, t.description]));
 		const text: Record<string, unknown> = {};
-		for (const name of Object.keys(DESCRIPTIONS)) text[`desc:${name}`] = tools.get(name);
+		for (const name of Object.keys(DESCRIPTIONS)) text[`desc:${name}`] = hostNeutral(tools.get(name), AGENT_DIR, homedir());
 		for (const name of Object.keys(GUIDELINES)) text[`rules:${name}`] = upstreamRules[name];
 		return text;
 	};

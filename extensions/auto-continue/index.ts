@@ -12,6 +12,7 @@ const STATUS_KEY = "auto-continue";
 const SLACK_MS = 5_000;
 const BACKOFF_MIN = [5, 10, 20, 30, 30, 30, 60, 60]; // ~4h total, then give up
 const MESSAGE = "continue";
+const MAX_RESUMES = 20; // consecutive resumes that hit the limit again, reset time known or not
 
 type Ctx = {
 	isIdle(): boolean;
@@ -23,6 +24,7 @@ export default function (pi: ExtensionAPI) {
 	let headers: Record<string, string> | undefined;
 	let lastError: string | undefined;
 	let guesses = 0; // consecutive resumes with no known reset time
+	let resumes = 0; // consecutive resumes of any kind, so a short retry-after cannot loop forever
 
 	const cancel = (ctx?: Ctx) => {
 		if (timer) clearTimeout(timer);
@@ -41,7 +43,7 @@ export default function (pi: ExtensionAPI) {
 			| { stopReason?: string; errorMessage?: string }
 			| undefined;
 		lastError = last?.stopReason === "error" ? (last.errorMessage ?? "") : undefined;
-		if (last && last.stopReason !== "error") guesses = 0;
+		if (last && last.stopReason !== "error") guesses = resumes = 0;
 	});
 
 	pi.on("agent_settled", (event, c) => {
@@ -51,6 +53,10 @@ export default function (pi: ExtensionAPI) {
 		lastError = headers = undefined;
 		if (event.aborted || msg === undefined || !isLimitError(msg)) return;
 
+		if (resumes >= MAX_RESUMES) {
+			guesses = resumes = 0;
+			return ctx.ui.notify(`auto-continue: limit hit ${MAX_RESUMES} times in a row, giving up.`, "warning");
+		}
 		const now = Date.now();
 		let at = resetAt(hdrs, msg, now);
 		let how = "limit reset";
@@ -71,7 +77,9 @@ export default function (pi: ExtensionAPI) {
 		timer = setTimeout(() => {
 			timer = undefined;
 			ctx.ui.setStatus(STATUS_KEY, undefined);
-			if (ctx.isIdle()) pi.sendUserMessage(MESSAGE);
+			if (!ctx.isIdle()) return;
+			resumes++;
+			pi.sendUserMessage(MESSAGE);
 		}, at - now);
 		timer.unref?.();
 	});
@@ -80,7 +88,7 @@ export default function (pi: ExtensionAPI) {
 	pi.on("input", (event, c) => {
 		if (event.source !== "extension" && timer) {
 			cancel(c as unknown as Ctx);
-			guesses = 0;
+			guesses = resumes = 0;
 		}
 	});
 	pi.on("session_shutdown", (_e, c) => cancel(c as unknown as Ctx));

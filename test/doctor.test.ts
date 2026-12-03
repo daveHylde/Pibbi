@@ -435,7 +435,7 @@ test("a pi-starship beside Pibbi is the footer twin", () => {
 
 test("the npm package that also sets the footer is a twin too", () => {
 	const twins = findPackageTwins({
-		packages: ["npm:pi-web-access", "npm:@narumitw/pi-starship", "git:github.com/daveHylde/Pibbi", 7],
+		packages: ["npm:left-pad", "npm:@narumitw/pi-starship", "git:github.com/daveHylde/Pibbi", 7],
 	});
 	assert.deepEqual(
 		twins.map((twin) => twin.path),
@@ -480,7 +480,7 @@ test("the key-rotation fork Pibbi vendors is a twin, from npm or a local path", 
 
 test("the npm ask-user package is a twin of Pibbi's card", () => {
 	// Pi keeps the first extension's tool, so the npm copy silently owns the card.
-	const twins = findPackageTwins({ packages: ["npm:@juicesharp/rpiv-ask-user-question", "npm:pi-web-access"] });
+	const twins = findPackageTwins({ packages: ["npm:@juicesharp/rpiv-ask-user-question", "npm:left-pad"] });
 	assert.deepEqual(
 		twins.map((twin) => twin.path),
 		["npm:@juicesharp/rpiv-ask-user-question"],
@@ -491,4 +491,21 @@ test("the npm ask-user package is a twin of Pibbi's card", () => {
 	const stray = findTwins("/agent/extensions", { list: () => ["rpiv-ask-user-question"], isExtension: () => true });
 	assert.equal(stray.length, 1);
 	assert.match(stray[0].note, /delete the stray copy/);
+});
+
+test("a package Pibbi bundles, installed beside it, is a twin", () => {
+	const twins = findPackageTwins({ packages: ["npm:pi-web-access", "npm:@tintinweb/pi-subagents@0.26.3"] });
+	assert.deepEqual(
+		twins.map((twin) => twin.path),
+		["npm:pi-web-access", "npm:@tintinweb/pi-subagents@0.26.3"],
+	);
+	assert.match(twins[0].note, /Pibbi bundles this package/);
+});
+
+test("a bare relative local path package counts by its directory name", () => {
+	const twins = findPackageTwins({ packages: ["vendor/pi-opencode-go-rotation", "https://example.com/pi-opencode-go-rotation"] });
+	assert.deepEqual(
+		twins.map((twin) => twin.path),
+		["vendor/pi-opencode-go-rotation"],
+	);
 });

@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	hostNeutral,
 	BASH_HEAD_LINES,
 	BASH_MAX_BYTES,
 	BASH_TAIL_LINES,
@@ -344,4 +345,25 @@ test("baselineDriftNotes reports a stale baseline from slim-drift.json, nothing 
 	writeFileSync(path, "{");
 	expect(baselineDriftNotes(path)[0]).toContain("Slim baseline: cannot read");
 	rmSync(dir, { recursive: true, force: true });
+});
+
+test("hostNeutral: agent dir, home, agent types and MCP servers do not change the hash input", () => {
+	const text = (dir: string, types: string, servers: string) =>
+		`Launch. Agent types:\n${types}\n\nCustom agents: ${dir}/agents/<name>.md.\n\nServers: ${servers}\n\nSearch-mode servers (${servers}): wake.\nEnd ${dir}`;
+	const a = hostNeutral(text("/home/a/.pi/agent", "- Explore", "context7"), "/home/a/.pi/agent", "/home/a");
+	const b = hostNeutral(text("/home/b/.pi/agent", "- Explore\n- Mine", "slack, jira"), "/home/b/.pi/agent", "/home/b");
+	expect(a).toBe(b);
+	expect(a).toBe("Launch. Agent types:\n<types>\n\nCustom agents: <agentDir>/agents/<name>.md.\n\n\nEnd <agentDir>");
+	expect(hostNeutral(undefined, "/x", "/y")).toBe(undefined);
+	// A list that ends the text (SubagentWorkflow's) is masked too.
+	expect(hostNeutral("Run.\n\nAgent types for agent(prompt, {agentType}):\n- a\n- Mine", "/x", "/y")).toBe(
+		"Run.\n\nAgent types for agent(prompt, {agentType}):\n<types>",
+	);
+});
+
+test("hostNeutral: where a package is installed does not change the hash input", () => {
+	const read = (root: string) => `read \`${root}/node_modules/@tintinweb/pi-subagents/skills/x/SKILL.md\` first`;
+	expect(hostNeutral(read("/home/a/.pi/agent/npm"), "/home/a/.pi/agent", "/home/a")).toBe(
+		hostNeutral(read("/home/b/repos/Pibbi.wt"), "/home/b/.pi/agent", "/home/b"),
+	);
 });

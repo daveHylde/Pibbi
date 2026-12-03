@@ -69,3 +69,8 @@ test("wrap-75 keeps the dim and the hang on every wrapped detail line", () => {
 		assert.ok(line.endsWith(DIM_OFF), `dim closed: ${JSON.stringify(line)}`);
 	}
 });
+
+test("a heading, list item or table row right under a mark line is not detail", () => {
+	const out = transformStatusMarks("✔ Done.\n- item\n| a |\n# Head\n");
+	assert.equal(out.split("\n").slice(1).join("\n"), "- item\n| a |\n# Head\n");
+});

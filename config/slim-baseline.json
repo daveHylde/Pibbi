@@ -1,6 +1,6 @@
 {
- "desc:SubagentWorkflow": "d132558b9310111f",
- "desc:Agent": "7bc66c26717045ab",
+ "desc:SubagentWorkflow": "15367e3c00f4fe2e",
+ "desc:Agent": "c04d6052847d1ba0",
  "desc:memory_add": "f5c27aceab6e8ee6",
  "desc:memory_replace": "b41cb169ee97e287",
  "desc:memory_remove": "8e081e79eab2d25f",
@@ -9,7 +9,7 @@
  "desc:skill_manage": "022a01ab9b5bd297",
  "desc:ask_user_question": "ff5b0179ad6bafab",
  "desc:jev": "86456f3b50dcbe12",
- "desc:mcp": "aded2bfbe84b4623",
+ "desc:mcp": "f3ccd70de4dac5e4",
  "desc:todo": "9ea4072ad6da0dd2",
  "desc:vcc_recall": "ea9bd428a26d4ef0",
  "rules:bash": "7c365c47827d37e1",

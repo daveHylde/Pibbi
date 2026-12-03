@@ -69,6 +69,8 @@ export const MARK_HANG = "   ";
  */
 const MARK_LINE = /^(\s*(?:[-*]\s+)?)([✔ℹ✘➜])️? ?(.*)$/;
 const FENCE = /^\s*(```|~~~)/;
+/** A Markdown block that starts at the margin (heading, table row, quote, list item): never detail. */
+const BLOCK_LINE = /^(?:#{1,6}\s|\s{0,3}[|>]|[-*+]\s|\d+[.)]\s)/;
 
 /**
  * Split a mark line's text at its first sentence: the head runs to the first
@@ -110,7 +112,7 @@ export function transformStatusMarks(markdown: string): string {
 			const bold = head ? `**${head}**` : "";
 			out.push(`${m[1]}${STATUS_ICONS[m[2]!]}  ${bold}${tail}`);
 			detail = true;
-		} else if (detail && line.trim() !== "") {
+		} else if (detail && line.trim() !== "" && !BLOCK_LINE.test(line)) {
 			out.push(styleDetail(line));
 		} else {
 			detail = false;
