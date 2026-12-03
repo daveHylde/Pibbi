@@ -111,6 +111,42 @@ Every piece is separately switchable, and no switch rewrites another:
   keep working, per [Configuring rules](#configuring-rules).
 - `pi remove git:github.com/daveHylde/Pibbi` — all of it, gone.
 
+## Request cost (slim)
+
+`extensions/slim.ts` keeps every tool installed but cuts what each request
+costs: short descriptions and rule bullets for the tools Pibbi ships, lazy tool
+groups (`chrome`, `remote`, `workflow`, `jev`, `memory`) that the model declares
+with `enable_tools` when it needs them, a 300-line default for `read`, a capped
+skill index, bash output cut to head + tail with the full log on disk, and the
+long memory and Chrome blocks other extensions append shortened or dropped.
+Measure it with `pi -p --no-session --mode json "reply ok"` (usage `cacheWrite`).
+
+Everything personal lives in `pibbi-host.json` in the agent dir (see
+`config/pibbi-host.example.json`), never in Pibbi:
+
+| Key | Effect |
+|---|---|
+| `hiddenSkills` | Skills kept out of the index (`/skill:name` still works); `prefix*` matches. |
+| `hiddenSkillsByPath` | Hidden only inside a checkout: `[{ "path", "skills" }]`; a trailing `*` on the path covers its worktrees. |
+| `hiddenSkillsOutside` | Hidden everywhere but the named paths: `[{ "paths", "skills" }]`. |
+| `lazyGroups` | The groups that start undeclared (replaces the default set). |
+| `toolGroups` | Extra groups for tools Pibbi does not ship: `{ "name": { "tools": ["x_*"], "about": "…" } }`. |
+| `descriptions` / `guidelines` | Short descriptions and rule bullets for any tool; they win over Pibbi's. |
+
+**Drift.** Pibbi ships `config/slim-baseline.json`, hashes of the upstream text
+slim shortens. When a Pi or package update changes that text, slim notifies at
+session start and writes `slim-drift.json` to the agent dir. From a dev checkout
+(Pibbi installed from a local git clone) it then runs `scripts/slim-sync` in the
+background: a worktree on `slim-sync/<pi version>` off the default branch, a
+headless fix agent on the session's own model (`PI_PROVIDER`/`PI_MODEL`), the
+typecheck and tests, the accepted baseline, then a push and a PR. It never
+commits to the default branch, opens nothing while a `slim-sync/*` PR is open,
+and retries the same drift only after a 6-hour cooldown (state in
+`slim-sync-attempt.json`). From a plain package install it only reports the
+drift. `/slim-sync` runs it on demand; its log is
+`~/.local/state/slim-sync.log`. A leftover `slim.ts` in the agent dir's
+`extensions/` is a twin `/pibbi doctor` names: delete it.
+
 ## Updates and the changelog
 
 After `pi update --extensions`, the next fresh launch shows Pi's "Extension

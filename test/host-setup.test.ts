@@ -73,6 +73,19 @@ test("looseResources: finds local files, skips what the host vouched for and dot
 	assert.deepEqual(found.sort(), ["agents/Mine.md", "extensions/mine.ts", "themes/t.json"]);
 });
 
+test("parseHostConfig: slim's personal lists come from the host file", () => {
+	const config = parseHostConfig({
+		hiddenSkillsOutside: [{ paths: ["~/.config", 3], skills: ["desk*"] }, { paths: "no" }],
+		descriptions: { own: "Short.", bad: 1 },
+		guidelines: { own: ["rule", 2], bad: "no" },
+		toolGroups: { extra: { tools: ["x_*"], about: "x things", note: "close x" }, broken: { tools: "no" }, noabout: { tools: ["y"] } },
+	});
+	assert.deepEqual(config.hiddenSkillsOutside, [{ paths: ["~/.config"], skills: ["desk*"] }]);
+	assert.deepEqual(config.descriptions, { own: "Short." });
+	assert.deepEqual(config.guidelines, { own: ["rule"] });
+	assert.deepEqual(config.toolGroups, { extra: { tools: ["x_*"], about: "x things", note: "close x" }, noabout: { tools: ["y"], about: "y" } });
+});
+
 test("parseHostConfig: bad shapes degrade to the published defaults", () => {
 	assert.deepEqual(parseHostConfig(null), { hiddenSkills: [], hiddenSkillsByPath: [], allowLooseResources: [] });
 	assert.deepEqual(parseHostConfig({ hiddenSkills: ["a", 2], hiddenSkillsByPath: [{ path: "~/x", skills: ["b"] }, {}, "nope"], allowLooseResources: "no" }), {

@@ -1,7 +1,8 @@
 /** Pure helpers for slim, kept apart so they can be tested without the pi runtime. */
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { type HostConfig, insideCheckout } from "../host-config.ts";
 export const BASH_HEAD_LINES = 20;
 export const BASH_TAIL_LINES = 60;
 export const BASH_MAX_LINES = BASH_HEAD_LINES + BASH_TAIL_LINES;
@@ -54,10 +55,35 @@ export const clip = (text: string, max: number) => {
 /** Groups that start undeclared unless `pibbi-host.json` `lazyGroups` says otherwise; lsp and dbg stay eager so the Pibbi roles keep them. */
 export const DEFAULT_LAZY_GROUPS = ["chrome", "remote", "workflow", "jev", "memory"];
 
-/** The lazy set: the host's `lazyGroups` (unknown names dropped) when declared, else the default. */
-export function resolveLazyGroups(declared: string[] | undefined, known: readonly string[]): Set<string> {
-	return new Set(declared ? declared.filter((group) => known.includes(group)) : DEFAULT_LAZY_GROUPS);
+/** The lazy set: the host's `lazyGroups` (unknown names dropped) when declared, else the default plus the host's own groups. */
+export function resolveLazyGroups(declared: string[] | undefined, known: readonly string[], hostGroups: readonly string[] = []): Set<string> {
+	return new Set((declared ?? [...DEFAULT_LAZY_GROUPS, ...hostGroups]).filter((group) => known.includes(group)));
 }
+
+/** A name matches a list of exact names and `prefix*` patterns. */
+export const matchesAny = (name: string, patterns: readonly string[]) =>
+	patterns.some((p) => (p.endsWith("*") ? name.startsWith(p.slice(0, -1)) : name === p));
+
+/** Whether a skill stays out of the model's index: Pibbi's own list, or one of the host's lists for this cwd. */
+export function hiddenSkill(
+	name: string,
+	cwd: string,
+	shipped: readonly string[],
+	host: Pick<HostConfig, "hiddenSkills" | "hiddenSkillsByPath" | "hiddenSkillsOutside">,
+): boolean {
+	if (matchesAny(name, shipped) || matchesAny(name, host.hiddenSkills)) return true;
+	if (host.hiddenSkillsByPath.some((e) => insideCheckout(cwd, e.path) && matchesAny(name, e.skills))) return true;
+	return (host.hiddenSkillsOutside ?? []).some((e) => !e.paths.some((p) => insideCheckout(cwd, p)) && matchesAny(name, e.skills));
+}
+
+/** Fill `{servers}` in a description override with the upstream "Servers: …" line (the host's MCP config), or drop it. */
+export function fillServers(text: string, upstream: string | undefined): string {
+	const servers = /^Servers: (.+)$/m.exec(upstream ?? "")?.[1]?.trim();
+	return text.replace("{servers}", servers ? ` (servers: ${servers})` : "");
+}
+
+/** A git checkout or worktree of Pibbi (a dev install the drift fix can branch from), not a plain package install. */
+export const isDevCheckout = (root: string) => existsSync(join(root, ".git"));
 
 /** Groups enabled by successful enable_tools results on a session branch (details.group, else the "Enabled <group>:" text). */
 export function enabledGroups(branch: any[], groups: string[]): Set<string> {

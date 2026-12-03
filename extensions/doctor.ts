@@ -252,6 +252,10 @@ export const TWINS: Record<string, { owns: string; hazard: string }> = {
 		owns: "the built-in tools (read, write, edit, bash, grep, find, ls)",
 		hazard: "Pi keeps one registration per tool and fails the second extension",
 	},
+	slim: {
+		owns: "the enable_tools tool and the /slim-sync command",
+		hazard: "Pi keeps one registration per tool and fails the second extension, and two copies trim each request twice",
+	},
 	"pi-starship": {
 		owns: "Pi's footer and the /starship command",
 		hazard:

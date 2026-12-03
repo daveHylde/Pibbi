@@ -16,7 +16,7 @@
 - **OpenCode Go key rotation ships with Pibbi.** `vendor/pi-opencode-go-rotation/` is lnilluv's [`@lnilluv/pi-opencode-go-rotation`](https://www.npmjs.com/package/@lnilluv/pi-opencode-go-rotation) 1.5.3 with the stall-watchdog patches the local fork carried (see [`THIRD-PARTY.md`](THIRD-PARTY.md)). On by default, toggleable in `pi config`. `/pibbi doctor` reports a second copy — the npm package or the old local path package — as a twin.
 - **`context7-mcp` skill and `/context7-mcp` prompt.** Library and framework questions are answered from current Context7 docs through the bundled `context7` MCP server. Ships in `skills/engineering/`, role-gated and toggleable like the rest of the suite.
 - **`jev` ships with Pibbi.** The TypeSafe Jev classifier tool, routed through Requesty, is `extensions/jev.ts` on the vendored pi-typesafe client (`vendor/pi-typesafe`). It registers only when `REQUESTY_API_KEY` is set; without it `/pibbi doctor` reports jev as disabled. The endpoint comes from `pibbi-host.json` `jev.endpoint` (default `https://router.requesty.ai`), which the wizard's new jev step writes. Role id `jev`: on for `developer`, off for `designer`. CorrectnessReviewer and SpecReviewer list `ext:jev` again.
-- **`scripts/slim-sync`.** Background drift fixer for slim's upstream overrides. It updates the overrides and accepts the new baseline; it no longer commits or pushes.
+- **Slim fixes drift through a PR; its personal lists live in `pibbi-host.json`.** From a dev checkout, `scripts/slim-sync` fixes upstream drift on a `slim-sync/*` branch and opens a PR, never committing to main; a plain install only reports. `/pibbi doctor` names a leftover agent-dir `slim.ts`. See [Request cost](README.md#request-cost-slim).
 
 ### Improvements
 

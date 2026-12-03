@@ -16,6 +16,7 @@ Confirmed in a second grilling: finish this branch as one PR (no per-ticket spli
 | A3 | `anthropic-account.ts` | Moves to `extensions/`. Strip the `~/.claude-pi` / `~/.claude-pi-jobbi` literals: config dir from `CLAUDE_CONFIG_DIR`, falling back to `~/.claude`. Hidden unless the provider is claude-bridge. **Built:** with `CLAUDE_CONFIG_DIR` unset it also tries `~/.claude.json`, where Claude Code keeps the default dir's account record; the dotfiles copy also showed for `anthropic`, the shipped one does not. |
 | A4 | `jev.ts` | Moves to `extensions/`, default on, toggleable. Wizard step (`/pibbi-setup`) asks for the Requesty endpoint and checks `REQUESTY_API_KEY`; values land in `pibbi-host.json` `jev`. Without a key the tool does not register and doctor reports it as disabled, not an error. Requires `pi-typesafe` (already a dependency). |
 | A5 | Agents and `ext:jev` | With jev shipped, the shipped agent files list `ext:jev` again; the personal jev-enabled overlay copies in dotfiles are deleted in the cleanup commit. |
+| A6 | slim (#38) | **Built:** personal lists live in `pibbi-host.json` (`hiddenSkills`, `hiddenSkillsByPath`, `hiddenSkillsOutside`, `lazyGroups`, `toolGroups`, `descriptions`, `guidelines`), not #38's `pibbi.slim.*` in `settings.json` — this spec's host-config file (#11) wins over #38's wording. Drift self-sync opens a PR on `slim-sync/<pi version>` from a dev checkout (wt worktree, session model, typecheck + tests), never commits to the default branch, skips while a `slim-sync/*` PR is open, 6 h cooldown per drift set; a plain install only reports. The baseline is the shipped `config/slim-baseline.json` only (agent-dir copy and `~/.local/bin/slim-sync` no longer read). Doctor names an agent-dir `slim` as a twin. `jev` keeps its shipped group and overrides (A4). |
 
 All moved pieces follow #18: default on, role-gated, toggleable in `pi config`.
 
@@ -156,6 +157,36 @@ drop per-file `extensions` entries and `extensionChangelogVersions` for deleted 
 doctor reports a leftover entry as a twin). Delete `pi/.pi/agent/extensions/anthropic-account.ts` (A3; `anthropic-quota.ts`
 imports nothing from it) — the shipped one keeps the `anthropic-account` status key, so the `pi-starship.toml` styling stays. Keep machine state. Leave `~/.claude` twin hooks alone (known divergence,
 out of scope; they keep working from the dotfiles copies they ship).
+
+slim (#38/A6) part of the cleanup:
+
+- Delete `pi/.pi/agent/extensions/slim.ts`, `pi/.pi/agent/extensions/slim-lib/` (`lib.ts`, `lib.test.ts`),
+  `bin/.local/bin/slim-sync`, and the stale state `pi/.pi/agent/slim-baseline.json` (the shipped baseline
+  is the only one read). `slim-drift.json` and `slim-sync-attempt.json` stay (machine state).
+- `pibbi-host.json` carries the lists slim.ts hardcoded:
+
+  ```json
+  {
+    "hiddenSkills": ["prod-triage", "agent-issues", "company-suggestions"],
+    "hiddenSkillsByPath": [{ "path": "~/repos/jobbi*", "skills": ["thunderbird-cli", "reverse-engineer-anything", "wizard"] }],
+    "hiddenSkillsOutside": [{ "paths": ["~/.config", "~/dotfiles"], "skills": ["omarchy*"] }]
+  }
+  ```
+
+  (a trailing `*` on a path matches every checkout starting so, as slim.ts's `~/repos/jobbi*` did.)
+- `PENDING.md` step, since deleting `~/.local/bin/slim-sync` needs a re-stow:
+
+  ```markdown
+  ## 2026-12-03: slim lives in Pibbi
+
+  `stow -R -t ~ bin pi` (drops `~/.local/bin/slim-sync`), then `rm -f ~/.pi/agent/slim-baseline.json`;
+  `/pibbi doctor` must name no `slim` twin.
+
+  Done on:
+  ```
+
+- Measure after: `pi -p --no-session --mode json "reply ok"` in a Jobbi checkout, usage `cacheWrite` ~20k
+  (unchanged from the dotfiles slim).
 
 ## Rollback
 

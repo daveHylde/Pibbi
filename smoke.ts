@@ -2054,7 +2054,7 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 		getSettings: () => ({ packages: ["npm:@narumitw/pi-starship", "git:github.com/daveHylde/Pibbi"] }),
 	});
 	await registered?.options.handler?.("doctor", { hasUI: false, ui: { notify: () => {}, confirm: async () => false } });
-	// The host's own extensions dir may add twins of its own (a local jev.ts); pick the package one.
+	// The host's own extensions dir may add twins of its own (a local jev.ts or slim.ts); pick the package one.
 	const twinLine = report.split("\n").find((line) => line.startsWith("Twin: npm:")) ?? "";
 	check(
 		"the doctor reports the duplicate npm install",
