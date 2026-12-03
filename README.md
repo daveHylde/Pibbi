@@ -622,6 +622,27 @@ registry, which is what P1 does for the footer Pibbi ships. The command stays
 for the stock package, where nothing else can name a model, and `--write`
 retires the day upstream renders `runtime.model.name` itself.
 
+## Context-nudge
+
+Long sessions degrade as context grows; handing off to a fresh session beats
+compacting one. The footer shows the context size the provider last reported
+against the compaction point, `Nk/<compaction point>k` (`~Nk` is Pi's estimate,
+shown only until the first report after a compaction).
+
+| Context | Footer | Agent is told |
+| --- | --- | --- |
+| under 100k | dim | nothing |
+| 100k | yellow | hand off at the next natural break (ticket done, PR opened) |
+| 175k, then every 25k | red | finish the step in progress, then hand off |
+
+The notes point at an `auto-handoff` skill, which you bring. They are stored in
+the session rather than injected per request, so the prompt cache is never
+re-written. Headless sessions (subagents, workflows) get no notes.
+
+`/marathon` toggles the whole flow off for this session: no notes and no
+threshold compaction, so context runs to the full window. A repo that loads its
+own `/<name>-marathon` command brings its own nudge, and this one stands down.
+
 ## Copy-last
 
 `/copy-last` (or `ctrl+shift+y`) puts the assistant's last text reply on the

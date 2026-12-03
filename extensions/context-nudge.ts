@@ -1,0 +1,105 @@
+/**
+ * Context budget nudge — hand-off nudges by context size.
+ *
+ * Hand-off is the main flow; compaction (250k via compaction.reserveTokens) is the
+ * fallback. Footer shows `Nk/<compaction point>k` (warning ≥100k, error ≥175k), N being the context size
+ * the provider (Anthropic via claude-bridge, OpenCode) last reported; `~Nk` is pi's estimate, shown
+ * only until the first report after a compaction. Crossing 100k stores one hidden soft notice (hand
+ * off at the next natural break); crossing 175k (and every further 25k, stronger wording) a firm one
+ * telling the agent to run the auto-handoff skill. Each also notifies the user. Headless sessions (subagents,
+ * workflows) get nothing: they cannot hand off.
+ *
+ * `/marathon` (user only — commands are not callable by the model) toggles the whole flow off
+ * for this session: no nudges and no threshold compaction, so context runs to the full window
+ * (overflow compaction still happens). Footer shows `Nk/<window>k marathon`.
+ *
+ * The notice is stored, not injected per request: a per-request message after the cache
+ * breakpoint made every call past the line re-write the whole context to the prompt cache (~12×
+ * the cost of a cache read). It never starts a turn of its own.
+ *
+ * A repo can bring its own nudge (e.g. Jobbi's session-handoff): while any `/<name>-marathon`
+ * command is loaded, this one stands down entirely (no footer, toasts, notices or marathon).
+ */
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { compactionPoint, HANDOFF, nudgeLevel, reportedTokens, type Settings, SOFT } from "./context-nudge-lib.ts";
+
+const settingsFile = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "settings.json");
+const readSettings = (): Settings => {
+	try {
+		return JSON.parse(readFileSync(settingsFile, "utf8"));
+	} catch {
+		return {};
+	}
+};
+
+const SAFE_POINT =
+	"wait for running subagents or workflows, run the check for an unverified edit, and write down an investigation in progress";
+
+const nudgeText = (k: number, level: number) =>
+	level === 1
+		? `Context is at ${k}k tokens. At the next natural break (ticket done, PR opened, investigation written up), use the auto-handoff skill; do not interrupt a step for it.`
+		: level === 2
+		? `Context is at ${k}k tokens, past the 175k hand-off line. Finish the step in progress (${SAFE_POINT}), then use the auto-handoff skill.`
+		: `Context is at ${k}k tokens and you have not handed off yet. Hand off with the auto-handoff skill at the next safe point (${SAFE_POINT}); do not start new work here.`;
+
+export default function (pi: ExtensionAPI) {
+	const repoNudge = () => pi.getCommands().some((c) => c.source === "extension" && c.name.endsWith("-marathon"));
+	let settings = readSettings();
+	let level = 0; // highest nudge level already sent
+	let marathon = false;
+
+	const update = (ctx: ExtensionContext) => {
+		if (!ctx.hasUI) return;
+		if (repoNudge()) return ctx.ui.setStatus("ctx-budget", undefined);
+		const usage = ctx.getContextUsage();
+		// Tokens as Anthropic / OpenCode last reported them. Without a report since the last
+		// compaction, fall back to pi's estimate, marked `~`; nothing at all counts as empty.
+		const reported = reportedTokens(ctx.sessionManager.getBranch() as any);
+		const tokens = reported ?? usage?.tokens ?? 0;
+		const approx = reported === undefined && !!usage?.tokens ? "~" : "";
+		const k = Math.round(tokens / 1000);
+		const window = usage?.contextWindow ?? ctx.model?.contextWindow;
+		const cap =
+			ctx.model && window
+				? marathon
+					? window
+					: compactionPoint(settings, `${ctx.model.provider}/${ctx.model.id}`, window)
+				: undefined;
+		const color = tokens >= HANDOFF ? "error" : tokens >= SOFT ? "warning" : "dim";
+		const label = `${approx}${k}k${cap ? `/${Math.round(cap / 1000)}k` : ""}${marathon ? " marathon" : ""}`;
+		ctx.ui.setStatus("ctx-budget", ctx.ui.theme.fg(color, label));
+
+		const now = nudgeLevel(tokens);
+		if (now === 0) level = 0;
+		if (marathon || now <= level) return;
+		level = now;
+		ctx.ui.notify(now === 1 ? `Context at ${k}k — hand off at the next break` : `Context at ${k}k — time to auto-handoff`, "warning");
+		pi.sendMessage({ customType: "context-nudge", content: nudgeText(k, now), display: false }, { deliverAs: "steer" });
+	};
+
+	pi.registerCommand("marathon", {
+		description: "Toggle marathon for this session: no hand-off nudges, no compaction until the window is full",
+		handler: async (_args, ctx) => {
+			const own = pi.getCommands().find((c) => c.source === "extension" && c.name.endsWith("-marathon"));
+			if (own) return ctx.ui.notify(`This repo runs its own context nudge: use /${own.name}`, "info");
+			marathon = !marathon;
+			level = 0; // switching it off re-nudges right away if still past the line
+			ctx.ui.notify(marathon ? "Marathon on: no nudges, no compaction until the window is full" : "Marathon off", "info");
+			update(ctx);
+		},
+	});
+
+	// Marathon skips threshold compaction only; overflow (window full) and manual /compact still run.
+	pi.on("session_before_compact", (event) => (marathon && event.reason === "threshold" ? { cancel: true } : undefined));
+
+	pi.on("session_start", (_e, ctx) => update(ctx));
+	pi.on("turn_end", (_e, ctx) => update(ctx));
+	pi.on("session_compact", (_e, ctx) => update(ctx));
+	pi.on("model_select", (_e, ctx) => {
+		settings = readSettings();
+		update(ctx);
+	});
+}
