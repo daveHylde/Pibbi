@@ -262,12 +262,23 @@ export const TWINS: Record<string, { owns: string; hazard: string }> = {
 		hazard:
 			"Pi keeps the first extension's tool, so the npm package's card wins over Pibbi's vendored one and the icon-column band never shows",
 	},
+	"pi-opencode-go-rotation": {
+		owns: "OpenCode Go key rotation and the /opencode command",
+		hazard:
+			"both copies rotate the key on the same 429 and Pi renames the second /opencode to /opencode:1, so keys skip and the command is unpredictable",
+	},
 };
 
 /** The npm install name of a package source, or null for a non-npm source. */
 export function packageInstallName(source: string): string | null {
 	const match = /^npm:((?:@[^/@]+\/)?[^@/]+)(?:@.+)?$/.exec(source);
 	return match === null ? null : (match[1].split("/").pop() ?? null);
+}
+
+/** The directory name of a local path source, or null for a remote one. */
+function localPackageName(source: string): string | null {
+	if (!/^(?:\/|~\/|\.\.?\/)/.test(source)) return null;
+	return path.basename(source.replace(/\/+$/, "")) || null;
 }
 
 /**
@@ -305,9 +316,10 @@ export function findTwins(
  * The installed packages that also ship an extension Pibbi owns. The npm
  * pi-starship is the case this exists for: it and Pibbi's vendored copy both set
  * the footer at session start and both register `/starship`. Read from the
- * settings the command already has in hand, never at load. A source that is not
- * npm, or an entry that switches its own extensions off, registers nothing and
- * is not a twin.
+ * settings the command already has in hand, never at load. A local path package
+ * counts by its directory name (the patched rotation fork lived in one before
+ * Pibbi vendored it). Any other source, or an entry that switches its own
+ * extensions off, is not reported.
  */
 export function findPackageTwins(settings: Record<string, unknown> | undefined): Twin[] {
 	const settingsPackages = settings?.packages;
@@ -317,7 +329,7 @@ export function findPackageTwins(settings: Record<string, unknown> | undefined):
 		const source = typeof entry === "string" ? entry : isSettingsRecord(entry) ? entry.source : undefined;
 		if (typeof source !== "string") continue;
 		if (isSettingsRecord(entry) && Array.isArray(entry.extensions) && entry.extensions.length === 0) continue;
-		const name = packageInstallName(source);
+		const name = packageInstallName(source) ?? localPackageName(source);
 		if (name === null || !Object.hasOwn(TWINS, name)) continue;
 		const { owns, hazard } = TWINS[name];
 		twins.push({

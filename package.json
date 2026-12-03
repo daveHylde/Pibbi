@@ -41,6 +41,7 @@
 			"./vendor/pi-claude-bridge/src/index.ts",
 			"./vendor/pi-starship/dist/index.ts",
 			"./vendor/rpiv-ask-user-question/index.ts",
+			"./vendor/pi-opencode-go-rotation/dist/index.js",
 			"./node_modules/@tintinweb/pi-subagents/src/index.ts",
 			"./node_modules/@juicesharp/rpiv-todo/index.ts",
 			"./node_modules/@sting8k/pi-vcc/index.ts",

@@ -495,6 +495,14 @@ async function checkPublished(): Promise<void> {
 		),
 		`${published.filter((file) => file.startsWith("vendor/rpiv-ask-user-question/")).length} files from the vendored card`,
 	);
+	// The key-rotation fork ships its built dist, manifest, licence and patch log together.
+	check(
+		"vendor/pi-opencode-go-rotation/ ships in the tarball",
+		["package.json", "LICENSE", "PATCHES.md", "dist/index.js", "dist/config-store.js"].every((file) =>
+			published.includes(`vendor/pi-opencode-go-rotation/${file}`),
+		),
+		`${published.filter((file) => file.startsWith("vendor/pi-opencode-go-rotation/")).length} files from the vendored rotation`,
+	);
 }
 
 /**
@@ -534,6 +542,15 @@ async function checkBundled(agentDir: string, cwd: string): Promise<void> {
 		"the vendored ask-user card offers ask_user_question",
 		run.tools.includes("ask_user_question"),
 		run.tools.includes("ask_user_question") ? "ask_user_question" : "not offered",
+	);
+
+	// The vendored key-rotation fork registers /opencode once, from inside the package.
+	const opencode = commands.filter((c) => c.name === "opencode" && c.source === "extension");
+	const opencodeEntry = path.join(PKG_ROOT, "vendor", "pi-opencode-go-rotation", "dist", "index.js");
+	check(
+		"vendored pi-opencode-go-rotation registers /opencode once, from vendor/",
+		opencode.length === 1 && opencode[0].sourceInfo?.path === opencodeEntry,
+		opencode.map((c) => c.sourceInfo?.path).join(", ") || "not found",
 	);
 }
 

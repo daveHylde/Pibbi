@@ -348,6 +348,22 @@ run Claude — models you never pick cost nothing. Do not install
 `pi-claude-bridge` separately on the same machine: its models would register
 twice.
 
+## OpenCode Go key rotation
+
+`vendor/pi-opencode-go-rotation/` is
+[`@lnilluv/pi-opencode-go-rotation`](https://www.npmjs.com/package/@lnilluv/pi-opencode-go-rotation)
+1.5.3: add several OpenCode Go keys with `/opencode add <name> <key>` and it
+rotates to the next one on a 429 or a stalled stream. Pibbi's copy carries
+recorded patches to the stall watchdog (a stall rotates once and continues the
+turn instead of ending it); see
+[`PATCHES.md`](vendor/pi-opencode-go-rotation/PATCHES.md). Without keys it does
+nothing. On by default; turn it off in `pi config`.
+
+**If the npm package or an older local copy is installed, remove it first**
+(`pi remove npm:@lnilluv/pi-opencode-go-rotation`, or the path entry). Two copies
+rotate on the same 429 and Pi renames the second `/opencode` to `/opencode:1`;
+`/pibbi doctor` reports either one as a twin.
+
 ## Subagents
 
 Subagents inherit the main session: a dispatch passes no model override, so each

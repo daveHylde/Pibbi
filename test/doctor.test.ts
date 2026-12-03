@@ -445,6 +445,27 @@ test("the npm package that also sets the footer is a twin too", () => {
 	assert.deepEqual(findPackageTwins({ packages: [{ source: "npm:@narumitw/pi-starship", extensions: [] }] }), []);
 });
 
+test("the key-rotation fork Pibbi vendors is a twin, from npm or a local path", () => {
+	const twins = findPackageTwins({
+		packages: [
+			"npm:@lnilluv/pi-opencode-go-rotation",
+			"~/.pi/agent/vendor/pi-opencode-go-rotation",
+			"/home/me/.pi/agent/vendor/pi-opencode-go-rotation/",
+			"../repos/Pibbi",
+		],
+	});
+	assert.deepEqual(
+		twins.map((twin) => twin.path),
+		[
+			"npm:@lnilluv/pi-opencode-go-rotation",
+			"~/.pi/agent/vendor/pi-opencode-go-rotation",
+			"/home/me/.pi/agent/vendor/pi-opencode-go-rotation/",
+		],
+	);
+	assert.match(twins[0].owns, /\/opencode/);
+	assert.match(twins[1].note, /pi remove ~\/\.pi\/agent\/vendor\/pi-opencode-go-rotation/);
+});
+
 test("the npm ask-user package is a twin of Pibbi's card", () => {
 	// Pi keeps the first extension's tool, so the npm copy silently owns the card.
 	const twins = findPackageTwins({ packages: ["npm:@juicesharp/rpiv-ask-user-question", "npm:pi-web-access"] });
