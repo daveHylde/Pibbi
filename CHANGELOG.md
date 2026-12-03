@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.10.1] - 2026-12-03
+
+### Fixes
+
+- **Extension messages drawn as plain text sit in the center column.** A custom message whose renderer returns a plain `Text` — a subagent's completion notice from `@tintinweb/pi-subagents` — rendered flush left at full width, because only bare `Text` children of the transcript were centered. They now go through the same icon column + center as Pi's warnings and replies; renderers that lay themselves out (Pibbi's `/diff`) are untouched.
+
 ## [1.10.0] - 2026-12-03
 
 ### Improvements
