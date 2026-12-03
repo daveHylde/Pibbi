@@ -1319,7 +1319,7 @@ async function checkStatusIcons(agentDir: string, cwd: string): Promise<void> {
 	];
 	for (const [mark, icon] of EXPECTED_ICONS) {
 		const rendered = render(`${mark} status line\n`);
-		check(`"${mark}" renders its Nerd Font icon`, rendered === `${icon} \u00a0status line\n`, JSON.stringify(rendered));
+		check(`"${mark}" renders its Nerd Font icon`, rendered === `${icon} \u00a0**status line**\n`, JSON.stringify(rendered));
 		check(`"${mark}" is replaced, not kept`, !rendered.includes(mark), JSON.stringify(rendered));
 	}
 
@@ -1332,7 +1332,7 @@ async function checkStatusIcons(agentDir: string, cwd: string): Promise<void> {
 	);
 	check(
 		"a mark opens a bulleted line and the icon takes the mark's cell",
-		render("- \u279c next\n") === "- \x1b[34m\u{f0057}\x1b[39m \u00a0next\n",
+		render("- \u279c next\n") === "- \x1b[34m\u{f0057}\x1b[39m \u00a0**next**\n",
 		JSON.stringify(render("- \u279c next\n")),
 	);
 	check("a mark inside a sentence is left alone", render("Use \u2714 freely.\n") === "Use \u2714 freely.\n");

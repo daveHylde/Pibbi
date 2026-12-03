@@ -7,6 +7,14 @@
  * this display-only Markdown transformer swaps them for the outlined-circle
  * Nerd Font icons, colored by status: green, yellow, red, blue.
  *
+ * Each mark line's head (its first sentence) renders bold. The lines under a
+ * mark (its detail) render dimmed and hang under the head text, as in Clibbi's
+ * sitrep plugin. Pi's Markdown has no dim, so the detail is wrapped in the ANSI
+ * dim sequence (`\x1b[2m` … `\x1b[22m`), the same passthrough the icon colors
+ * use. The hang is three no-break spaces — the icon, its space and the
+ * no-break space after it — because Pi's Markdown strips plain leading spaces.
+ * Code fences pass through untouched.
+ *
  * The swap is display-only: Pi renders the transformed Markdown, the session
  * and the model context keep the plain marks (so Claude Code, which has no
  * transformer hook, still shows them).
@@ -16,13 +24,12 @@
  * because it keeps private-use glyphs one cell wide, which is the width Pi
  * assumes here. No terminal-specific configuration ships — a terminal that
  * draws the icons two cells wide (Ghostty's `font-codepoint-map`, say) stays
- * the user's own tweak. Each icon is followed by one plain space, so with a
- * Mono Nerd Font the replacement keeps the original mark-and-space cell width
- * exactly.
+ * the user's own tweak.
  *
  * The active role decides whether icons render at all (`icons` in its
  * extension selection, see `role-config.ts`): a role that turns icons off gets
- * the plain marks back, exactly as a terminal without a Nerd Font shows them.
+ * the plain marks back, exactly as a terminal without a Nerd Font shows them,
+ * with no bold and no dim.
  *
  * The interfaces below mirror the host extension API this file uses
  * (`pi.registerMarkdownTransformer`, its `messageTypes` option) so the file
@@ -42,22 +49,75 @@ interface PiLike {
 
 /** Status mark → colored Nerd Font icon. */
 export const STATUS_ICONS: Record<string, string> = {
-	"\u2714": "\x1b[32m\u{f05e1}\x1b[39m", // ✔ nf-md-check_circle_outline
-	"\u2139": "\x1b[33m\u{f02fd}\x1b[39m", // ℹ nf-md-information_outline
-	"\u2718": "\x1b[31m\u{f015a}\x1b[39m", // ✘ nf-md-close_circle_outline
-	"\u279c": "\x1b[34m\u{f0057}\x1b[39m", // ➜ nf-md-arrow_right_circle_outline
+	"✔": "\x1b[32m\u{f05e1}\x1b[39m", // ✔ nf-md-check_circle_outline
+	"ℹ": "\x1b[33m\u{f02fd}\x1b[39m", // ℹ nf-md-information_outline
+	"✘": "\x1b[31m\u{f015a}\x1b[39m", // ✘ nf-md-close_circle_outline
+	"➜": "\x1b[34m\u{f0057}\x1b[39m", // ➜ nf-md-arrow_right_circle_outline
 };
+
+/** Dim on / dim off (SGR 2 / SGR 22). */
+export const DIM = "\x1b[2m";
+export const DIM_OFF = "\x1b[22m";
+
+/** Hanging indent under a mark: the icon, its space and a no-break space — three cells. */
+export const MARK_HANG = "   ";
 
 /**
  * A mark that opens a line, optionally after list indentation and a bullet: the
  * output-style rule puts it there, so a mark inside a sentence or a table cell
  * is left alone. A variation selector after the mark is dropped with it.
  */
-const STATUS_MARK = /^(\s*(?:[-*]\s+)?)([\u2714\u2139\u2718\u279c])\uFE0F? ?/gm;
+const MARK_LINE = /^(\s*(?:[-*]\s+)?)([✔ℹ✘➜])️? ?(.*)$/;
+const FENCE = /^\s*(```|~~~)/;
 
-/** Swap every status mark that opens a line for its icon. */
+/**
+ * Split a mark line's text at its first sentence: the head runs to the first
+ * `.`, `!` or `?` followed by a space or the end of the line; the rest is tail.
+ */
+export function splitHead(text: string): [head: string, tail: string] {
+	const m = /^(.*?[.!?])(\s+.*)?$/.exec(text);
+	return m ? [m[1]!, m[2] ?? ""] : [text, ""];
+}
+
+/** One detail line under a mark: dimmed, hanging under the head text. */
+export function styleDetail(line: string): string {
+	return `${MARK_HANG}${DIM}${line.trimStart()}${DIM_OFF}`;
+}
+
+/**
+ * Style the Markdown: swap each line-leading status mark for its icon, bold the
+ * head of that line, and dim the detail lines under it up to the next blank
+ * line, fence or non-detail line.
+ */
 export function transformStatusMarks(markdown: string): string {
-	return markdown.replace(STATUS_MARK, (_, lead: string, mark: string) => `${lead}${STATUS_ICONS[mark]} \u00a0`);
+	const out: string[] = [];
+	let fence = false;
+	let detail = false; // inside the lines under a mark line
+	for (const line of markdown.split("\n")) {
+		if (FENCE.test(line)) {
+			fence = !fence;
+			detail = false;
+			out.push(line);
+			continue;
+		}
+		if (fence) {
+			out.push(line);
+			continue;
+		}
+		const m = MARK_LINE.exec(line);
+		if (m) {
+			const [head, tail] = splitHead(m[3]!);
+			const bold = head ? `**${head}**` : "";
+			out.push(`${m[1]}${STATUS_ICONS[m[2]!]}  ${bold}${tail}`);
+			detail = true;
+		} else if (detail && line.trim() !== "") {
+			out.push(styleDetail(line));
+		} else {
+			detail = false;
+			out.push(line);
+		}
+	}
+	return out.join("\n");
 }
 
 export default function statusIconsExtension(pi: PiLike): void {

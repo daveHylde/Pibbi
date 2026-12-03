@@ -8,8 +8,11 @@
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
+import { DIM, DIM_OFF, MARK_HANG } from "./status-icons.ts";
 
 const MAX = 75;
+// A detail line under a mark (see status-icons.ts): hang, then dim on.
+const DETAIL = `${MARK_HANG}${DIM}`;
 // indent/quote | list marker | status mark, raw or already swapped to an icon
 const PREFIX =
 	/^((?:[ \t]*>)*[ \t]*)((?:[-*+]|\d+[.)])[ \t]+)?((?:[✔ℹ✘➜]\uFE0F?[ \t]+)|(?:\x1b\[\d+m[\u{f0000}-\u{fffff}]\x1b\[39m \u00a0))?/u;
@@ -45,15 +48,12 @@ function words(text: string): string[] {
 	return out;
 }
 
-function wrapLine(line: string, width: number): string {
-	if (visibleWidth(line) <= width || SKIP.test(line)) return line;
-	const [head, quote, list = "", mark = ""] = line.match(PREFIX)!;
-	const hang = quote + " ".repeat(visibleWidth(list)) + (mark ? "   " : "");
-	const budget = width - visibleWidth(hang);
+// Greedy fill of words into lines no wider than `budget` cells.
+function fill(text: string, budget: number): string[] {
 	const lines: string[] = [];
 	let cur = "";
 	let curWidth = 0;
-	for (const w of words(line.slice(head.length))) {
+	for (const w of words(text)) {
 		const ww = visibleWidth(w);
 		if (cur && curWidth + 1 + ww > budget) {
 			lines.push(cur);
@@ -65,7 +65,23 @@ function wrapLine(line: string, width: number): string {
 		}
 	}
 	if (cur) lines.push(cur);
-	return lines.map((l, i) => (i ? hang : head) + l).join("\n");
+	return lines;
+}
+
+function wrapLine(line: string, width: number): string {
+	if (visibleWidth(line) <= width || SKIP.test(line)) return line;
+	if (line.startsWith(DETAIL)) {
+		// Dimmed detail: re-open the dim on every wrapped line and close it on each.
+		const body = line.slice(DETAIL.length, line.endsWith(DIM_OFF) ? -DIM_OFF.length : undefined);
+		return fill(body, width - visibleWidth(MARK_HANG))
+			.map((l) => `${DETAIL}${l}${DIM_OFF}`)
+			.join("\n");
+	}
+	const [head, quote, list = "", mark = ""] = line.match(PREFIX)!;
+	const hang = quote + " ".repeat(visibleWidth(list)) + (mark ? MARK_HANG : "");
+	return fill(line.slice(head.length), width - visibleWidth(hang))
+		.map((l, i) => (i ? hang : head) + l)
+		.join("\n");
 }
 
 export function wrap(markdown: string, width: number): string {
