@@ -9,8 +9,8 @@
 | # | Title | State |
 |---|---|---|
 | 38 | U3: absorb slim (settings-driven lists, sync via PR) | in flight — gap-check vs built slim |
-| 42 | A1 context7-mcp skill | in flight |
-| 43 | A2 vendor pi-opencode-go-rotation | in flight |
+| 42 | A1 context7-mcp skill | merged |
+| 43 | A2 vendor pi-opencode-go-rotation | merged |
 | 44 | A3 anthropic-account indicator | in flight |
 | 45 | A4 jev + wizard (+A5 agents ext:jev) | in flight |
 

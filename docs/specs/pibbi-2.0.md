@@ -13,7 +13,7 @@ Confirmed in a second grilling: finish this branch as one PR (no per-ticket spli
 |---|---|---|
 | A1 | `context7-mcp` skill | Moves to `skills/` with a `/context7-mcp` prompt. No longer personal. |
 | A2 | `vendor/pi-opencode-go-rotation` | Vendored under `vendor/` with a `THIRD-PARTY.md` entry and upstream license; registered in `pi.extensions`. Its local path package leaves `settings.json` `packages` (overrides #16). |
-| A3 | `anthropic-account.ts` | Moves to `extensions/`. Strip the `~/.claude-pi` / `~/.claude-pi-jobbi` literals: config dir from `CLAUDE_CONFIG_DIR`, falling back to `~/.claude`. Hidden unless the provider is claude-bridge. |
+| A3 | `anthropic-account.ts` | Moves to `extensions/`. Strip the `~/.claude-pi` / `~/.claude-pi-jobbi` literals: config dir from `CLAUDE_CONFIG_DIR`, falling back to `~/.claude`. Hidden unless the provider is claude-bridge. **Built:** with `CLAUDE_CONFIG_DIR` unset it also tries `~/.claude.json`, where Claude Code keeps the default dir's account record; the dotfiles copy also showed for `anthropic`, the shipped one does not. |
 | A4 | `jev.ts` | Moves to `extensions/`, default on, toggleable. Wizard step (`/pibbi-setup`) asks for the Requesty endpoint and checks `REQUESTY_API_KEY`; values land in `pibbi-host.json` `jev`. Without a key the tool does not register and doctor reports it as disabled, not an error. Requires `pi-typesafe` (already a dependency). |
 | A5 | Agents and `ext:jev` | With jev shipped, the shipped agent files list `ext:jev` again; the personal jev-enabled overlay copies in dotfiles are deleted in the cleanup commit. |
 
@@ -97,7 +97,7 @@ replaced.
 `autoship/`, `catch/`, `kickoff/`, `spec-branch/` from `~/dotfiles/agents/.agents/skills/`.
 Not moved: `auto-handoff` (duplicate of `productivity/handoff`), `graphify` (deleted),
 `agent-issues`, `prod-triage`, `thunderbird-mail`, `local-docker`, `herdr`, `omarchy*`.
-(`context7-mcp` now moves — A1.)
+(`context7-mcp` now moves — A1: `skills/engineering/context7-mcp/` plus `prompts/context7-mcp.md`.)
 
 ### Themes, config, scripts
 
@@ -148,10 +148,13 @@ back. `pi config` shows no dead rows.
 ## Cleanup commit in dotfiles (after merge)
 
 Delete every migrated file, plus dead ones (`pi/.pi/agent/specs/tool-rows.md`, the `tool-rows`
-copy, `slim-baseline.json`, `pi/.pi/agent/extensions/jev.ts` and the jev overlay agents
-`pi/.pi/agent/agents/{CorrectnessReviewer,SpecReviewer}.md` — A4/A5), rewrite tracked `settings.json` (`packages` → Pibbi 2.0.0 only,
+copy, `slim-baseline.json`; A1: `agents/.agents/skills/context7-mcp/`; A4/A5: `pi/.pi/agent/extensions/jev.ts` and the
+jev overlay agents `pi/.pi/agent/agents/{CorrectnessReviewer,SpecReviewer}.md`), rewrite tracked `settings.json` (`packages` → Pibbi 2.0.0 only,
 drop per-file `extensions` entries and `extensionChangelogVersions` for deleted files), add
-`pibbi-host.json` (with `jev.endpoint` for this host's Requesty router). Keep machine state. Leave `~/.claude` twin hooks alone (known divergence,
+`pibbi-host.json` (with `jev.endpoint` for this host's Requesty router). Drop the local path package `./vendor/pi-opencode-go-rotation` from
+`packages` and delete `pi/.pi/agent/vendor/pi-opencode-go-rotation/` — Pibbi vendors it (A2;
+doctor reports a leftover entry as a twin). Delete `pi/.pi/agent/extensions/anthropic-account.ts` (A3; `anthropic-quota.ts`
+imports nothing from it) — the shipped one keeps the `anthropic-account` status key, so the `pi-starship.toml` styling stays. Keep machine state. Leave `~/.claude` twin hooks alone (known divergence,
 out of scope; they keep working from the dotfiles copies they ship).
 
 ## Rollback

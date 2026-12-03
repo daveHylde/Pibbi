@@ -36,12 +36,14 @@
 			"./extensions/last-model.ts",
 			"./extensions/remote-pi-autoconfig.ts",
 			"./extensions/chrome-defaults.ts",
+			"./extensions/anthropic-account.ts",
 			"./extensions/jev.ts",
 			"./vendor/pi-lsp/index.ts",
 			"./vendor/pi-dap/index.ts",
 			"./vendor/pi-claude-bridge/src/index.ts",
 			"./vendor/pi-starship/dist/index.ts",
 			"./vendor/rpiv-ask-user-question/index.ts",
+			"./vendor/pi-opencode-go-rotation/dist/index.js",
 			"./node_modules/@tintinweb/pi-subagents/src/index.ts",
 			"./node_modules/@juicesharp/rpiv-todo/index.ts",
 			"./node_modules/@sting8k/pi-vcc/index.ts",
@@ -113,7 +115,7 @@
 	},
 	"scripts": {
 		"smoke": "node --experimental-strip-types smoke.ts",
-		"test": "node --experimental-strip-types --test test/doctor.test.ts test/role.test.ts test/profile.test.ts test/copy-last.test.ts test/model-names.test.ts test/tool-rows.test.ts test/ask-user.test.ts test/starship.test.ts test/auto-continue.test.ts test/context-nudge.test.ts test/slim.test.ts test/verify-gate.test.ts test/host-setup.test.ts test/jev.test.ts",
+		"test": "node --experimental-strip-types --test test/doctor.test.ts test/role.test.ts test/profile.test.ts test/copy-last.test.ts test/model-names.test.ts test/tool-rows.test.ts test/ask-user.test.ts test/starship.test.ts test/auto-continue.test.ts test/context-nudge.test.ts test/slim.test.ts test/verify-gate.test.ts test/host-setup.test.ts test/prompts.test.ts test/anthropic-account.test.ts test/jev.test.ts",
 		"typecheck": "tsc --noEmit"
 	},
 	"devDependencies": {
