@@ -11,13 +11,14 @@
 
 - **Host config: `pibbi-host.json`.** Machine-specific behaviour (hidden skills, Chrome hosts, loose resources the host keeps on purpose, `lazyGroups`) is read from `pibbi-host.json` in the Pi agent directory, or the file `PI_PIBBI_HOST` names. A missing file means published defaults; a malformed one is reported once per session. Example: `config/pibbi-host.example.json`.
 - **`/pibbi doctor` pin-drift and loose-resource checks.** Host setup merges Pibbi's defaults into `~/.pi/agent` config without clobbering the user's keys, reports exact-pin drift against `package.json`, and flags loose extension/agent files that are not listed in `allowLooseResources`.
-- **`scripts/pibbi-setup`.** Wizard for LSP binary paths, provider login and keys, per-host provider entries and omarchy presence. Writes into `~/.pi/agent`, never commits, never touches auth beyond prompting. Run it with the `/pibbi-setup` prompt.
+- **`scripts/pibbi-setup`.** Wizard for LSP binary paths, jev's Requesty endpoint, provider login and keys, per-host provider entries and omarchy presence. Writes into `~/.pi/agent`, never commits, never touches auth beyond prompting. Run it with the `/pibbi-setup` prompt.
+- **`jev` ships with Pibbi.** The TypeSafe Jev classifier tool, routed through Requesty, is `extensions/jev.ts` on the vendored pi-typesafe client (`vendor/pi-typesafe`). It registers only when `REQUESTY_API_KEY` is set; without it `/pibbi doctor` reports jev as disabled. The endpoint comes from `pibbi-host.json` `jev.endpoint` (default `https://router.requesty.ai`), which the wizard's new jev step writes. Role id `jev`: on for `developer`, off for `designer`. CorrectnessReviewer and SpecReviewer list `ext:jev` again.
 - **`scripts/slim-sync`.** Background drift fixer for slim's upstream overrides. It updates the overrides and accepts the new baseline; it no longer commits or pushes.
 
 ### Improvements
 
 - **Merge-write defaults.** Shipped config (`subagents.json`, `pi-vcc-config.json`, `hermes-memory-config.json`, `mcp-adapter.json`) is merged into the host's copy: keys the user set win, new keys arrive.
-- **Pinned dependencies.** Absorbed packages are exact-pinned (see [`THIRD-PARTY.md`](THIRD-PARTY.md)); `pi-rtk-optimizer` and `pi-typesafe` are opt-in installs, not dependencies.
+- **Pinned dependencies.** Absorbed packages are exact-pinned (see [`THIRD-PARTY.md`](THIRD-PARTY.md)); `pi-rtk-optimizer` is an opt-in install, not a dependency; `pi-typesafe`'s library is vendored for jev.
 - **Lazy tool groups default to chrome, remote, workflow, jev and memory.** `lsp` and `dbg` are eager so the developer role keeps its LSP and DAP tools. Set `lazyGroups` in `pibbi-host.json` to change the set.
 - **Slim keeps the `reasoning` contract whole.** Parameter-description trimming no longer clips the injected `reasoning` property, so its guidance reaches the model intact.
 

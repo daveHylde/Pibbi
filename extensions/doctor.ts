@@ -262,6 +262,10 @@ export const TWINS: Record<string, { owns: string; hazard: string }> = {
 		hazard:
 			"Pi keeps the first extension's tool, so the npm package's card wins over Pibbi's vendored one and the icon-column band never shows",
 	},
+	jev: {
+		owns: "the jev tool",
+		hazard: "Pi keeps one registration per tool and fails the second extension",
+	},
 };
 
 /** The npm install name of a package source, or null for a non-npm source. */

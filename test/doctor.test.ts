@@ -335,9 +335,16 @@ test("the command registers /pibbi with doctor, role and profile subcommands and
 			},
 		},
 	};
-	await registered?.options.handler("doctor", ctx);
+	const key = process.env.REQUESTY_API_KEY;
+	delete process.env.REQUESTY_API_KEY;
+	try {
+		await registered?.options.handler("doctor", ctx);
+	} finally {
+		if (key !== undefined) process.env.REQUESTY_API_KEY = key;
+	}
 	assert.equal(installations, 0, "a UI-less mode never installs");
 	assert.match(sent, /^Pibbi doctor — \d of 5 machine dependencies found/);
+	assert.match(sent, /^jev: disabled — REQUESTY_API_KEY is not set/m, "no key is reported as disabled, not missing");
 
 	sent = "";
 	await registered?.options.handler("role", ctx);
@@ -369,6 +376,8 @@ test("a twin is found by install name, whoever wrote it", () => {
 	);
 	assert.deepEqual(findTwins("/agent/extensions", { list: () => ["pi-lsp", "model-names.ts"] }), []);
 	assert.ok(Object.hasOwn(TWINS, "tool-rows"));
+	const jev = findTwins("/agent/extensions", { list: () => ["jev.ts"], isExtension: () => true });
+	assert.deepEqual(jev.map((twin) => twin.owns), ["the jev tool"], "a local jev.ts collides with the shipped one");
 });
 
 test("only an entry Pi would load counts as a twin", async () => {

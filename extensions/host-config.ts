@@ -30,6 +30,8 @@ export type HostConfig = {
 	allowLooseResources: string[];
 	/** Slim tool groups that start undeclared; absent means slim's default. Known group names only are used. */
 	lazyGroups?: string[];
+	/** jev's Requesty route; absent fields take `jev.ts`'s documented defaults. Written by `pibbi-setup`. */
+	jev?: { endpoint?: string; model?: string };
 };
 
 export const EMPTY_HOST_CONFIG: HostConfig = { hiddenSkills: [], hiddenSkillsByPath: [], allowLooseResources: [] };
@@ -56,7 +58,15 @@ export function parseHostConfig(raw: unknown): HostConfig {
 		hiddenSkillsByPath: byPath,
 		allowLooseResources: strings(value.allowLooseResources),
 		...(Array.isArray(value.lazyGroups) ? { lazyGroups: strings(value.lazyGroups) } : {}),
+		...(value.jev && typeof value.jev === "object" ? { jev: jevEntry(value.jev as Record<string, unknown>) } : {}),
 	};
+}
+
+function jevEntry(value: Record<string, unknown>): { endpoint?: string; model?: string } {
+	const text = (v: unknown) => (typeof v === "string" && v.trim() !== "" ? v.trim() : undefined);
+	const endpoint = text(value.endpoint);
+	const model = text(value.model);
+	return { ...(endpoint ? { endpoint } : {}), ...(model ? { model } : {}) };
 }
 
 /** True when `cwd` is inside the checkout `prefix` names; `~` is expanded. */

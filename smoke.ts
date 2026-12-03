@@ -1150,6 +1150,7 @@ async function runSmoke(): Promise<void> {
 		await checkRoleSwitch(switchedAgentDir, plainCwd, stub.port);
 		await checkProfile(profileAgentDir, plainCwd, stub.port);
 		await checkDoctor(defaultAgentDir, plainCwd, doctorPath);
+		await checkJev(defaultAgentDir, plainCwd);
 		await checkModelNames(defaultAgentDir, plainCwd);
 		await checkStarship(defaultAgentDir, plainCwd);
 		await checkUpdatePath(pi, root);
@@ -1173,7 +1174,7 @@ async function runStartupCheck(
 	pi: string,
 	agentDir: string,
 	cwd: string,
-	options: { entry?: string; label?: string } = {},
+	options: { entry?: string; label?: string; env?: Record<string, string | undefined> } = {},
 ): Promise<void> {
 	const entry = options.entry ?? PKG_ROOT;
 	const label = options.label ?? "the package";
@@ -1182,7 +1183,7 @@ async function runStartupCheck(
 		const child = spawn(pi, ["-e", entry, "--mode", "rpc", "--no-session"], {
 			cwd,
 			stdio: ["ignore", "pipe", "pipe"],
-			env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1" },
+			env: { ...process.env, ...options.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1" },
 		});
 		child.stdout.resume(); // drain: an undrained pipe can deadlock pi
 		const timer = setTimeout(() => {
@@ -1207,6 +1208,19 @@ async function runStartupCheck(
 	check(`pi loads ${label} (${pi} -e, rpc mode)`, result.code === 0, result.stderr.trim());
 	check(`no extension load errors from ${label}`, !/failed to load extension/i.test(result.stderr));
 	check(`no extension warnings from ${label}`, !/extension warning/i.test(result.stderr));
+}
+
+/**
+ * jev ships in the manifest and Pi loads it both ways: without `REQUESTY_API_KEY` it registers
+ * nothing (the doctor's "disabled"), with one it registers the tool. Its gate and request shape are
+ * unit-tested in `test/jev.test.ts`; this is the host loader's verdict on the shipped file.
+ */
+async function checkJev(agentDir: string, cwd: string): Promise<void> {
+	const entry = "./extensions/jev.ts";
+	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as { pi?: { extensions?: string[] } };
+	check(`the manifest loads ${entry}`, (manifest.pi?.extensions ?? []).includes(entry));
+	await runStartupCheck(resolvePi(), agentDir, cwd, { entry: path.join(PKG_ROOT, entry), label: "extensions/jev.ts without a key", env: { REQUESTY_API_KEY: "" } });
+	await runStartupCheck(resolvePi(), agentDir, cwd, { entry: path.join(PKG_ROOT, entry), label: "extensions/jev.ts with a key", env: { REQUESTY_API_KEY: "smoke-key" } });
 }
 
 /** Default run: the extension registers and every shipped rule reaches the prompt. */
@@ -2022,7 +2036,8 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 		getSettings: () => ({ packages: ["npm:@narumitw/pi-starship", "git:github.com/daveHylde/Pibbi"] }),
 	});
 	await registered?.options.handler?.("doctor", { hasUI: false, ui: { notify: () => {}, confirm: async () => false } });
-	const twinLine = report.split("\n").find((line) => line.startsWith("Twin:")) ?? "";
+	// The host's own extensions dir may add twins of its own (a local jev.ts); pick the package one.
+	const twinLine = report.split("\n").find((line) => line.startsWith("Twin: npm:")) ?? "";
 	check(
 		"the doctor reports the duplicate npm install",
 		/npm:@narumitw\/pi-starship/.test(twinLine) && /pi remove npm:@narumitw\/pi-starship/.test(twinLine),

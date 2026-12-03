@@ -21,7 +21,8 @@ Install is the code; the wizard is the machine. Pi runs no post-install script,
 so `scripts/pibbi-setup --check` reports what a host is still missing and the
 wizard asks before it writes: `pibbi-host.json` (the local skills it hides and
 the local resources it vouches for), an optional `pi-lsp.json` for servers
-outside `PATH`, and a marker so the first-load notice stops. Credentials are
+outside `PATH`, jev's Requesty endpoint (`pibbi-host.json` `jev`; default
+`https://router.requesty.ai`), and a marker so the first-load notice stops. Credentials are
 never touched — `/login` and `/model` stay yours.
 
 From then on Pibbi's extensions read their defaults into your `settings.json` and
@@ -34,7 +35,7 @@ and Pibbi leaves it alone.
 - **Matt Pocock's engineering flow**, vendored: grill → spec → tickets →
   implement → review → retro, plus TDD, debugging and domain-modeling skills.
 - **The role decides the flow**: `developer` by default (the engineering chain,
-  all five rules, LSP/DAP), `designer` as the second preset.
+  all five rules, LSP/DAP, jev), `designer` as the second preset.
 - **Claude the way you pay for it**: Claude models run through Claude Code on
   your own Claude subscription ([bundled bridge](#claude-through-the-bridge)),
   never through a pi API key.
@@ -49,8 +50,9 @@ and Pibbi leaves it alone.
   ([footer](#footer)).
 - **The session tooling, absorbed**: payload slimming with lazy tool groups,
   the review gate on `task_done`, context-budget nudges, handoff/rewind, queued
-  messages, a 75-column wrap — the extensions Pibbi's own sessions run, gated by
-  role and toggleable in `pi config`.
+  messages, a 75-column wrap, the `jev` classifier tool (TypeSafe Jev via
+  Requesty; registers only when `REQUESTY_API_KEY` is set) — the extensions
+  Pibbi's own sessions run, gated by role and toggleable in `pi config`.
 - **No silent machine changes**: `/pibbi doctor` probes the LSP/DAP deps and
   installs only what you approve, reports dependency pins that drifted from the
   versions Pibbi ships, and names any local extension no package ships (the ones
@@ -175,7 +177,7 @@ default.
 
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
-| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress` | all five | icons, LSP, DAP |
+| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress` | all five | icons, LSP, DAP, jev |
 | `designer` | `productivity`, `misc` | `user-input`, `output-style` | icons |
 
 `/pibbi role` prints the active role, its selection and every known role;
@@ -211,7 +213,7 @@ Roles are settings, beside `pibbi.coreRules`:
   `all` for every field it omits.
 - `skills` match a suite (`engineering`), a skill (`code-review`) or both
   (`engineering/*`); `rules` match a rule id or its section tag; `extensions` are
-  `icons`, `lsp`, `dap`; `prompts` match a prompt template in `prompts/` by name
+  `icons`, `lsp`, `dap`, `jev`; `prompts` match a prompt template in `prompts/` by name
   (`code-review` — one ships per skill, see [Skills](#skills)).
 - `!pattern` excludes, an empty list selects nothing, and `*` is the wildcard.
 

@@ -51,9 +51,10 @@ const SKILLS_ROOT = path.join(PACKAGE_ROOT, "skills");
 const PROMPTS_ROOT = path.join(PACKAGE_ROOT, "prompts");
 
 /** Tool prefixes owned by the bundled extensions a role can turn off. */
-const TOOL_GROUPS: Array<{ extension: "lsp" | "dap"; prefix: RegExp }> = [
+const TOOL_GROUPS: Array<{ extension: "lsp" | "dap" | "jev"; prefix: RegExp }> = [
 	{ extension: "lsp", prefix: /^lsp_/ },
 	{ extension: "dap", prefix: /^dbg_/ },
+	{ extension: "jev", prefix: /^jev$/ },
 ];
 
 interface PiCommand {
