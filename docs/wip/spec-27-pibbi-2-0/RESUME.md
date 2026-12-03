@@ -13,7 +13,7 @@
 | 43 | A2 vendor pi-opencode-go-rotation | merged |
 | 44 | A3 anthropic-account indicator | merged |
 | 45 | A4 jev + wizard (+A5 agents ext:jev) | merged |
-| 47 | mark lines bold lead, dimmed detail | not started (worktree not created) |
+| 47 | mark lines bold lead, dimmed detail | merged (3bf1b8b) |
 
 All independent. Ticket worktrees: `../Pibbi.<ticket-branch>` via `wt`.
 
@@ -22,3 +22,8 @@ Create #47 worktree + implementer, then code-review on integration, then mark PR
 
 ## Open decisions
 - None.
+
+## Session 2026-12-03
+- main (1.13.1) merged into spec branch. Conflict: context-nudge. Decision: main's 1.11.0 version wins (extensions/context-nudge.ts + context-nudge-lib.ts, 100k soft / 175k firm); spec's context-nudge/ dir removed.
+- docs/specs/pibbi-2.0.md line ~70 still describes the old context-nudge/ (125k/150k): fix when spec is closed.
+- Next: code-review on spec branch vs main, fix findings in one fresh implementer, mark PR #46 ready.
