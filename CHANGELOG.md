@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.2] - 2026-12-03
+
+### Fixes
+
+- **Reply status icons sit in the icon column again.** `status-icons.ts` wrote the icon plus one space, but the transcript places a status line only when the icon is followed by a space and a no-break space, so every ✔/ℹ/✘/➜ reply drew three cells right of the tool-row icons, with its text one cell off its own hanging indent. The icon now carries the no-break space, and the layout test builds its status line from `transformStatusMarks` itself, so the two cannot drift again.
+- **A subagent's completion notice lines up with the rest.** Its leading ✓ takes the icon column and its two-space continuation lines collapse onto the text column, like a status reply.
+
 ## [1.10.1] - 2026-12-03
 
 ### Fixes

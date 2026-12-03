@@ -79,6 +79,31 @@ const ZONES = /^((?:\x1b\][^\x07]*\x07)*)/;
 // A status icon from status-icons.ts at the start of a line: colored Nerd Font glyph, space, no-break space.
 const STATUS_ICON = /^(?:\x1b\[[0-9;]*m)*\x1b\[3\dm[\u{f0000}-\u{fffff}]\x1b\[39m \u00a0/u;
 
+// A symbol opening an extension's plain-text notice (a subagent's ✓/✗), maybe colored, then one space.
+const NOTICE_MARK = /^((?:\x1b\[[0-9;]*m)*(\p{S})(?:\x1b\[[0-9;]*m)*) (?=\S)/u;
+
+/**
+ * An extension's plain-text notice Pi rendered at `frame().inner`, moved into the icon column +
+ * center like a reply. A symbol opening its first line takes the icon column, and the notice's own
+ * two-space hanging indent under it collapses onto the text column; any other notice is placed
+ * exactly as a reply.
+ */
+export function placeNotice(lines: string[], W: number, pad: number): string[] {
+	const first = lines.findIndex((line) => line.trim());
+	const body = (line: string) => line.slice(line.match(ZONES)![1].length).slice(pad);
+	const mark = first < 0 ? null : body(lines[first]).match(NOTICE_MARK);
+	if (!mark) return placeReply(lines, W, pad);
+	const margin = " ".repeat(frame(W, pad).iconStart);
+	const width = /\p{Extended_Pictographic}/u.test(mark[2]) ? 2 : 1;
+	return lines.map((line, i) => {
+		const zone = line.match(ZONES)![1];
+		const text = body(line);
+		if (i < first || !line.slice(zone.length)) return line;
+		if (i === first) return zone + margin + mark[1] + " ".repeat(Math.max(1, ICON_COL - width)) + text.slice(mark[0].length);
+		return zone + margin + " ".repeat(ICON_COL) + (text.startsWith("  ") ? text.slice(2) : text);
+	});
+}
+
 /**
  * Reply lines Pi rendered at `frame().inner` (each starting with `pad` spaces), moved into the
  * icon column + center: a status icon fills the icon column; its paragraph's hanging-indent lines

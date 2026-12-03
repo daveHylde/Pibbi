@@ -1274,7 +1274,8 @@ async function checkStatusIcons(agentDir: string, cwd: string): Promise<void> {
 	);
 
 	// One line per status mark: green check, yellow info, red cross, blue arrow —
-	// each the outlined-circle Nerd Font icon in a single cell plus one space.
+	// each the outlined-circle Nerd Font icon in a single cell plus a space and a no-break space,
+	// so the icon fills tool-rows' 3-cell icon column.
 	const EXPECTED_ICONS: Array<[string, string]> = [
 		["\u2714", "\x1b[32m\u{f05e1}\x1b[39m"],
 		["\u2139", "\x1b[33m\u{f02fd}\x1b[39m"],
@@ -1283,7 +1284,7 @@ async function checkStatusIcons(agentDir: string, cwd: string): Promise<void> {
 	];
 	for (const [mark, icon] of EXPECTED_ICONS) {
 		const rendered = render(`${mark} status line\n`);
-		check(`"${mark}" renders its Nerd Font icon`, rendered === `${icon} status line\n`, JSON.stringify(rendered));
+		check(`"${mark}" renders its Nerd Font icon`, rendered === `${icon} \u00a0status line\n`, JSON.stringify(rendered));
 		check(`"${mark}" is replaced, not kept`, !rendered.includes(mark), JSON.stringify(rendered));
 	}
 
@@ -1296,7 +1297,7 @@ async function checkStatusIcons(agentDir: string, cwd: string): Promise<void> {
 	);
 	check(
 		"a mark opens a bulleted line and the icon takes the mark's cell",
-		render("- \u279c next\n") === "- \x1b[34m\u{f0057}\x1b[39m next\n",
+		render("- \u279c next\n") === "- \x1b[34m\u{f0057}\x1b[39m \u00a0next\n",
 		JSON.stringify(render("- \u279c next\n")),
 	);
 	check("a mark inside a sentence is left alone", render("Use \u2714 freely.\n") === "Use \u2714 freely.\n");
