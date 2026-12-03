@@ -2,18 +2,18 @@
  * Persist the last user-selected model as the startup default.
  *
  * Pi only saves startup defaults on explicit Ctrl+S, so this extension writes
- * defaultProvider/defaultModel to the global settings.json whenever the model
- * is changed by the user (/model, Ctrl+P cycling, etc.). Session restores are
- * ignored so that resuming an old session does not rewrite the default.
+ * defaultProvider/defaultModel to the agent directory's settings.json whenever
+ * the model is changed by the user (/model, Ctrl+P cycling, etc.). Session
+ * restores are ignored so that resuming an old session does not rewrite the
+ * default. The agent directory honors `PI_CODING_AGENT_DIR`, so a pi run against
+ * a temp agent directory (the smoke test) never touches the user's settings.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { existsSync, readFileSync, writeFileSync, renameSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-
-const settingsPath = join(homedir(), ".pi", "agent", "settings.json");
+import { settingsFilePath } from "./settings-file.ts";
 
 function saveDefault(provider: string, modelId: string): void {
+	const settingsPath = settingsFilePath(process.env.PI_CODING_AGENT_DIR);
 	if (!existsSync(settingsPath)) return;
 	const raw = readFileSync(settingsPath, "utf8");
 	const settings = JSON.parse(raw);
