@@ -439,15 +439,15 @@ so switching profiles moves every subagent with it.
 ## Status icons
 
 Pibbi's output-style rule has the model lead each reply line with a status
-mark. `extensions/status-icons.ts` renders those marks as outlined-circle
+mark. `extensions/status-icons.ts` renders those marks as filled-circle
 Nerd Font icons, colored by status:
 
 | Mark | Icon | Color | Means |
 | --- | --- | --- | --- |
-| `✔` | `nf-md-check_circle_outline` (U+F05E1) | green | done |
-| `ℹ` | `nf-md-information_outline` (U+F02FD) | yellow | be aware |
-| `✘` | `nf-md-close_circle_outline` (U+F015A) | red | not done / error |
-| `➜` | `nf-md-arrow_right_circle_outline` (U+F0057) | blue | next action |
+| `✔` | `nf-md-check_circle` (U+F05E0) | green | done |
+| `ℹ` | `nf-md-information` (U+F02FC) | yellow | be aware |
+| `✘` | `nf-md-close_circle` (U+F0159) | red | not done / error |
+| `➜` | `nf-md-arrow_right_circle` (U+F0056) | blue | next action |
 
 **Requirement: a [Nerd Font](https://www.nerdfonts.com).** That is the only
 setup — no terminal configuration, no font mapping, nothing to install for
@@ -464,7 +464,7 @@ icons drawn two cells wide (non-Mono symbol font) add their own mapping and a
 gap follows from it, for example:
 
 ```ini
-font-codepoint-map = U+F05E1,U+F02FD,U+F015A,U+F0057=Symbols Nerd Font
+font-codepoint-map = U+F05E0,U+F02FC,U+F0159,U+F0056=Symbols Nerd Font
 ```
 
 Pibbi ships no such mapping.

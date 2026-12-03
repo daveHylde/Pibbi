@@ -4,7 +4,7 @@
  * The output-style rule asks the model to lead each reply line with a status
  * mark — ✔ done, ℹ be aware, ✘ not done, ➜ next action. Models cannot emit
  * Nerd Font private-use glyphs, so they write those plain Unicode marks and
- * this display-only Markdown transformer swaps them for the outlined-circle
+ * this display-only Markdown transformer swaps them for the filled-circle
  * Nerd Font icons, colored by status: green, yellow, red, blue.
  *
  * Each mark line's head (its first sentence) renders bold. The lines under a
@@ -49,10 +49,10 @@ interface PiLike {
 
 /** Status mark → colored Nerd Font icon. */
 export const STATUS_ICONS: Record<string, string> = {
-	"✔": "\x1b[32m\u{f05e1}\x1b[39m", // ✔ nf-md-check_circle_outline
-	"ℹ": "\x1b[33m\u{f02fd}\x1b[39m", // ℹ nf-md-information_outline
-	"✘": "\x1b[31m\u{f015a}\x1b[39m", // ✘ nf-md-close_circle_outline
-	"➜": "\x1b[34m\u{f0057}\x1b[39m", // ➜ nf-md-arrow_right_circle_outline
+	"✔": "\x1b[32m\u{f05e0}\x1b[39m", // ✔ nf-md-check_circle
+	"ℹ": "\x1b[33m\u{f02fc}\x1b[39m", // ℹ nf-md-information
+	"✘": "\x1b[31m\u{f0159}\x1b[39m", // ✘ nf-md-close_circle
+	"➜": "\x1b[34m\u{f0056}\x1b[39m", // ➜ nf-md-arrow_right_circle
 };
 
 /** Dim on / dim off (SGR 2 / SGR 22). */
