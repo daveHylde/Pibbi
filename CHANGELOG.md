@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.12.0] - 2026-12-03
+
+### New Features
+
+- **Pasted images preview above the editor.** Each `[imgN]` the draft still holds gets a 20×6-cell thumbnail in a row above the input, its label dim underneath, so what goes out is checked before it is sent. Deleting a label drops its thumbnail and submitting clears the row. One `Image` is kept per file, so its kitty placement is replaced rather than stacked as you type. iTerm2 stacks the thumbnails (it cannot share a row), and a terminal without image support shows nothing extra.
+
 ## [1.11.0] - 2026-12-03
 
 ### Improvements

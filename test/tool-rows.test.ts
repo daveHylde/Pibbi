@@ -25,6 +25,9 @@ import {
 	mainArg,
 	MISSING_REASONING_ERROR,
 	placeImage,
+	draftImages,
+	thumbRow,
+	THUMB,
 	placeNotice,
 	placeReply,
 	placeUser,
@@ -400,4 +403,36 @@ test("icon column: a plain-text notice's leading mark takes the icon column", ()
 	const words = [pad("a plain notice")];
 	assert.deepEqual(placeNotice(words, W, 0), placeReply(words, W, 0));
 	for (const line of notice) assert.ok(cells(plain(line)) <= W);
+});
+
+test("draft thumbnails: the labels a draft still holds, once, in order", () => {
+	const seen = new Map([["/tmp/pi-clipboard-a.png", 1], ["/tmp/pi-clipboard-b.png", 2], ["/tmp/pi-clipboard-c.png", 3]]);
+	assert.deepEqual(draftImages("see [img3], [img1] and [img3] again, [img9]", seen), [
+		{ label: "[img1]", path: "/tmp/pi-clipboard-a.png" },
+		{ label: "[img3]", path: "/tmp/pi-clipboard-c.png" },
+	]);
+	assert.deepEqual(draftImages("no images", seen), []);
+});
+
+test("draft thumbnails: pictures side by side in the text column, labels under them", () => {
+	const W = 160;
+	const kitty = (id: number) => `\x1b_Ga=T,i=${id};AAAA\x1b\\`;
+	const width = (s: string) => plain(s).length;
+	const fit = (s: string, w: number) => s.slice(0, w);
+	const rows = thumbRow(
+		[
+			{ label: "[img1]", lines: [kitty(1), "", ""] },
+			{ label: "[img2]", lines: [kitty(2), ""] },
+		],
+		W,
+		width,
+		fit,
+	);
+	const text0 = frame(W, 0).iconStart + 3;
+	const step = THUMB.cols + THUMB.gap;
+	assert.equal(rows.length, 4);
+	assert.equal(rows[0], `${" ".repeat(text0)}${kitty(1)}${" ".repeat(step)}${kitty(2)}`);
+	assert.deepEqual(rows.slice(1, 3), ["", ""]);
+	assert.equal(plain(rows[3]), `${" ".repeat(text0)}[img1]${" ".repeat(step - 6)}[img2]`);
+	assert.deepEqual(thumbRow([], W, width, fit), []);
 });

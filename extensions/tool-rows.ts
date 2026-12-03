@@ -11,6 +11,7 @@
  * outside `tsc` (see tsconfig.json) and `npm run smoke` is what proves the host still exports what it
  * imports. Keep `tool-rows-lib.ts` pure: it is typechecked and unit-tested.
  */
+import { readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import * as host from "@earendil-works/pi-coding-agent";
@@ -30,7 +31,7 @@ import {
 	createWriteTool,
 	generateDiffString,
 } from "@earendil-works/pi-coding-agent";
-import { Container, Editor, Image, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Container, Editor, Image, Text, getCapabilities, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import {
 	BUILTIN_TOOLS,
 	CODEMODE_REASONING_GUIDELINE,
@@ -50,6 +51,9 @@ import {
 	gutterText,
 	layout,
 	placeImage,
+	draftImages,
+	THUMB,
+	thumbRow,
 	placeNotice,
 	placeReply,
 	placeUser,
@@ -68,8 +72,11 @@ const clipboardImages = new Map<string, number>();
 const editorProto = Editor.prototype as any;
 editorProto.__origInsertTextAtCursor ??= editorProto.insertTextAtCursor;
 editorProto.insertTextAtCursor = function (text: string) {
+	if (text.includes("pi-clipboard-")) draftEditor = this;
 	return editorProto.__origInsertTextAtCursor.call(this, labelClipboardImages(text, clipboardImages));
 };
+// The editor an image was last pasted into: the thumbnail widget reads its draft on every frame.
+let draftEditor: { getText(): string } | undefined;
 for (const [component, place] of [
 	[AssistantMessageComponent, placeReply],
 	[UserMessageComponent, placeUser],
@@ -92,6 +99,47 @@ imageProto.render = function (width: number): string[] {
 	return placeImage(imageProto.__origRender.call(this, frame(width, 0).text + 2), width, visibleWidth, (l, w) =>
 		truncateToWidth(l, w, "…"),
 	);
+};
+
+// Draft thumbnails, one Image per pasted file: a stable Image keeps its kitty id, so a frame
+// that redraws the row replaces the placement instead of stacking a new one.
+const draftThumbs = new Map<string, Image | null>();
+const MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+function draftThumb(path: string): Image | null {
+	if (!draftThumbs.has(path)) {
+		let thumb: Image | null = null;
+		try {
+			const mime = MIME[path.split(".").pop()!.toLowerCase()];
+			if (mime) {
+				thumb = new Image(readFileSync(path).toString("base64"), mime, { fallbackColor: (s: string) => `\x1b[2m${s}\x1b[22m` }, {
+					maxWidthCells: THUMB.cols,
+					maxHeightCells: THUMB.rows,
+				});
+			}
+		} catch {
+			// Deleted or unreadable: no thumbnail, the label still goes out.
+		}
+		draftThumbs.set(path, thumb);
+	}
+	return draftThumbs.get(path) ?? null;
+}
+/** Above the editor: a thumbnail per image the draft still holds, so the prompt is checked before it goes. */
+const draftImagesWidget = {
+	render(width: number): string[] {
+		// A terminal that shows no images would only repeat the labels as fallback text.
+		const images = getCapabilities().images;
+		if (!images) return [];
+		const thumbs = draftImages(draftEditor?.getText() ?? "", clipboardImages).flatMap(({ label, path }) => {
+			const thumb = draftThumb(path);
+			// The unpatched render: the row places each picture itself, not centered.
+			return thumb ? [{ label, lines: imageProto.__origRender.call(thumb, THUMB.cols + 2) as string[] }] : [];
+		});
+		const fit = (l: string, w: number) => truncateToWidth(l, w, "…");
+		// iTerm2 draws from the last row and moves the cursor, so pictures cannot share a row there.
+		if (images === "iterm2") return thumbs.flatMap((t) => thumbRow([t], width, visibleWidth, fit));
+		return thumbRow(thumbs, width, visibleWidth, fit);
+	},
+	invalidate() {},
 };
 
 /** Custom message type of the `/diff` recap; name kept so old sessions render. */
@@ -454,6 +502,9 @@ export default function (pi: ExtensionAPI) {
 		shared.ui = ctx.ui;
 		shared.started.clear();
 		clipboardImages.clear();
+		draftThumbs.clear();
+		draftEditor = undefined;
+		ctx.ui.setWidget?.("pibbi-draft-images", () => draftImagesWidget);
 		resultTimestamps.clear();
 		for (const entry of ctx.sessionManager.getEntries()) {
 			const m = entry?.type === "message" ? entry.message : undefined;

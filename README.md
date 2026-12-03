@@ -420,7 +420,9 @@ call, and user messages, replies and Pi's plain notices in that same column.
   terminal gets an `HH:MM:SS  duration` gutter on the left and a file-name
   column on the right for `edit`/`write` rows. Pasted clipboard images show as
   `[img1]`, `[img2]` in the input and the transcript while the model still
-  receives the path.
+  receives the path; while the draft holds them, a small thumbnail of each sits
+  above the editor, labelled, so you see what goes out before you send it
+  (kitty, Ghostty, WezTerm and iTerm2; other terminals show the labels only).
 - **Expansion.** `ctrl+o` expands the row under the cursor: bash's command and
   output, a `write`'s content with line numbers, an `edit`'s colourised diff,
   any other tool's result text. Loading a skill never expands.
