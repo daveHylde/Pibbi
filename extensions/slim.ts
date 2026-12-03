@@ -4,12 +4,13 @@
  * - Lazy groups (chrome, remote, workflow, jev, memory curation) start undeclared; lsp and dbg stay eager;
  *   `enable_tools({group})` declares a group for the rest of the session (rebuilt from the branch's
  *   enable_tools results on session_start/session_tree, so /resume and /reload keep them).
- * - Short tool descriptions (prepareLoadout) and short rule bullets (toolGuidelines).
+ *   `pibbi-host.json` sets the lazy set (`lazyGroups`) and adds groups for tools Pibbi does not ship (`toolGroups`).
+ * - Short tool descriptions (prepareLoadout) and short rule bullets (toolGuidelines) for the tools Pibbi
+ *   ships; `pibbi-host.json` `descriptions`/`guidelines` add or replace them for any other tool.
  * - read without a limit defaults to READ_DEFAULT_LIMIT lines (tool_call input mutation).
- * - Skill index descriptions capped at SKILL_DESC_MAX chars; HIDDEN_SKILLS, and omarchy* outside
- *   ~/.config and ~/dotfiles, left out (`/skill:name` still works). `pibbi-host.json` adds its own
- *   hidden skills, either always (`hiddenSkills`) or only inside named checkouts
- *   (`hiddenSkillsByPath`, for the desktop-only skills that are noise in a work repo).
+ * - Skill index descriptions capped at SKILL_DESC_MAX chars; HIDDEN_SKILLS left out (`/skill:name` still
+ *   works). `pibbi-host.json` hides its own: always (`hiddenSkills`), only inside named checkouts
+ *   (`hiddenSkillsByPath`), or everywhere but named paths (`hiddenSkillsOutside`); `prefix*` matches.
  * - Bash output cap (slim-lib/lib.ts): gh `hint:` blocks and ANSI codes stripped; output over 80 lines
  *   or 4096 bytes is saved in full to a file and replaced by its first 20 and last 60 lines with a
  *   marker line (omitted count + path) between them.
@@ -18,42 +19,62 @@
  *   (both are appended by other extensions, so they are only reachable in the payload); a block whose
  *   opening tag is present but whose pattern no longer matches warns once per session.
  * - Drift: upstream text changed since the shipped config/slim-baseline.json, or a block pattern went stale;
- *   both are notified and written to slim-drift.json (deleted when there is none) for scripts/slim-sync: a
- *   headless agent updates the overrides, then accepts (SLIM_ACCEPT=1 on a `pi -p` run writes the current hashes
- *   to ~/.pi/agent/slim-baseline.json, which then takes precedence). /slim-sync runs it in the background and
- *   reloads the session on success. It never commits for you.
+ *   both are notified and written to slim-drift.json in the agent dir (deleted when there is none). In a dev
+ *   checkout of Pibbi, scripts/slim-sync then branches `slim-sync/<pi version>`, lets a headless agent on the
+ *   session's model update the overrides there, accepts the new baseline into that branch, and opens a PR —
+ *   never a commit to the default branch. A plain package install only reports the drift. Auto-started at
+ *   session start, once per drift set per cooldown; /slim-sync runs it on demand.
  * Measure: `pi -p --no-session --mode json "reply ok"` → usage cacheWrite (baseline ~20k in a large checkout, 2026-11-29).
  */
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { insideCheckout, readHostConfig } from "./host-config.ts";
-import { clip, DEFAULT_LAZY_GROUPS, driftKeys, driftReport, enabledGroups, readBaseline, replaceBlock, resolveLazyGroups, shouldAutoSync, slimBashContent, writeDrift } from "./slim-lib/lib.ts";
+import { readHostConfig } from "./host-config.ts";
+import {
+	clip,
+	DEFAULT_LAZY_GROUPS,
+	driftKeys,
+	driftReport,
+	enabledGroups,
+	fillServers,
+	hiddenSkill,
+	isDevCheckout,
+	matchesAny,
+	readBaseline,
+	replaceBlock,
+	resolveLazyGroups,
+	shouldAutoSync,
+	slimBashContent,
+	writeDrift,
+} from "./slim-lib/lib.ts";
 
-/** Hashes of the upstream text slim overrides; a mismatch means an update changed it. */
-const SHIPPED_BASELINE = fileURLToPath(new URL("../config/slim-baseline.json", import.meta.url));
-/** A host that accepted new upstream text keeps its copy here; it wins over the shipped baseline. */
-const LOCAL_BASELINE = `${homedir()}/.pi/agent/slim-baseline.json`;
-const BASELINE = existsSync(LOCAL_BASELINE) ? LOCAL_BASELINE : SHIPPED_BASELINE;
-/** Shipped drift fixer; a host may override it with ~/.local/bin/slim-sync. */
-const SYNC = existsSync(`${homedir()}/.local/bin/slim-sync`)
-	? `${homedir()}/.local/bin/slim-sync`
-	: fileURLToPath(new URL("../scripts/slim-sync", import.meta.url));
+const PKG_ROOT = fileURLToPath(new URL("..", import.meta.url));
+const AGENT_DIR = process.env.PI_CODING_AGENT_DIR ?? `${homedir()}/.pi/agent`;
+/**
+ * Hashes of the upstream text slim overrides; a mismatch means an update changed it. Pibbi ships it
+ * beside the overrides, so a release updates both; SLIM_BASELINE points elsewhere (slim-sync accepts
+ * into its branch's copy that way).
+ */
+const BASELINE = process.env.SLIM_BASELINE || fileURLToPath(new URL("../config/slim-baseline.json", import.meta.url));
+/** The drift fixer; it opens a PR from a dev checkout and only reports from a plain install. */
+const SYNC = fileURLToPath(new URL("../scripts/slim-sync", import.meta.url));
 /** Machine-readable drift report read by slim-sync; absent when there is no drift. */
-const DRIFT = `${homedir()}/.pi/agent/slim-drift.json`;
-/** Log of slim-sync; its last "OK:"/"no drift" line is the outcome. */
-const SYNC_LOG = `${homedir()}/.local/state/slim-sync.log`;
-/** slim-sync driver, auto-started at session start when there is drift. */
+const DRIFT = `${AGENT_DIR}/slim-drift.json`;
+/** Log of slim-sync; its last "OK:"/"SKIP:"/"no drift" line is the outcome. */
+const SYNC_LOG = `${process.env.XDG_STATE_HOME || `${homedir()}/.local/state`}/slim-sync.log`;
 /** The drift set the last auto-sync tried: one run per set, retried only after the cooldown. */
-const SYNC_ATTEMPT = `${homedir()}/.pi/agent/slim-sync-attempt.json`;
+const SYNC_ATTEMPT = `${AGENT_DIR}/slim-sync-attempt.json`;
 const SYNC_COOLDOWN_MS = 6 * 60 * 60_000;
+const PLAIN_INSTALL = "slim: Pibbi runs from a plain package install, so the drift fix is skipped — update Pibbi once a release covers it";
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex").slice(0, 16);
 
-const GROUPS: Record<string, { match: (name: string) => boolean; about: string; note?: string }> = {
+type Group = { match: (name: string) => boolean; about: string; note?: string };
+
+const SHIPPED_GROUPS: Record<string, Group> = {
 	chrome: {
 		match: (n) => n.startsWith("chrome_"),
 		about: "drive the user's Chrome profile (snapshot, click, type, evaluate, screenshot, CDP)",
@@ -62,7 +83,7 @@ const GROUPS: Record<string, { match: (name: string) => boolean; about: string; 
 	dbg: { match: (n) => n.startsWith("dbg_"), about: "debugger sessions (go, python, c/cpp/rust): breakpoints, step, vars, eval" },
 	lsp: { match: (n) => n.startsWith("lsp_"), about: "language server: diagnostics, definition, references, hover, symbols, rename" },
 	remote: { match: (n) => ["agent_send", "list_peers", "agent_request"].includes(n), about: "message other pi agents on the local mesh" },
-	workflow: { match: (n) => n === "SubagentWorkflow", about: "SubagentWorkflow: deterministic multi-agent workflow scripts (also saved/named workflows like company-suggestions drivers)" },
+	workflow: { match: (n) => n === "SubagentWorkflow", about: "SubagentWorkflow: deterministic multi-agent workflow scripts (also saved/named workflows)" },
 	jev: { match: (n) => n === "jev", about: "jev: batched classifier judgments (choice, score, yes/no) with probabilities" },
 	memory: {
 		match: (n) => ["memory_replace", "memory_remove", "session_search", "skill_manage"].includes(n),
@@ -70,15 +91,8 @@ const GROUPS: Record<string, { match: (name: string) => boolean; about: string; 
 	},
 };
 
-/** Skills reached only by explicit `/skill:name` (timers, slash commands); kept out of the model's index. */
-const HIDDEN_SKILLS = new Set([
-	"prod-triage",
-	"agent-issues",
-	"company-suggestions",
-	"graphify",
-	"context7-mcp",
-	"btw",
-]);
+/** Skills Pibbi ships that are reached only by explicit `/skill:name` or their command; kept out of the model's index. */
+const HIDDEN_SKILLS = ["btw", "context7-mcp"];
 
 
 const SKILL_DESC_MAX = 120;
@@ -101,7 +115,8 @@ const DESCRIPTIONS: Record<string, string> = {
 	ask_user_question:
 		"Ask the user 1–4 structured questions, each with 2–4 options (label ≤60 chars plus a description; optional markdown preview, single-select only). Put your recommended option first with \"(Recommended)\". A free-text row is appended automatically: never author \"Other\" or \"Type something.\". multiSelect for non-exclusive choices. Make each question self-contained: when asking for approval or review, include the content being approved (inline, or as option previews), not a reference to it.",
 	jev: "Judge supplied state with independent questions (choice, score or yes/no) in one external classifier request. Put each item in a named state field and ask one question per item per dimension. Results are model judgments with probabilities, not proof or authorization. No secrets.",
-	mcp: "MCP gateway (servers: context7, slack, rea, nx-mcp, grafana). {} status; {server} list its tools; {search}; {describe: tool}; {tool, args} call (object or JSON string); {connect: server}; {instructions: server}; {action:'install', url} when the user gives an MCP URL; {action:'ui-messages'}; {action:'save-script', args:{name, description, code, inputSchema}} (asks first); {action:'auth-start', server} (opens OAuth, watches for completion); {action:'auth-complete', server, args:{redirectUrl}} (manual OAuth). Precedence: action > tool > connect > describe > instructions > search > server. Call non-MCP tools directly.",
+	// {servers} is filled from the upstream description, which lists the host's configured servers.
+	mcp: "MCP gateway{servers}. {} status; {server} list its tools; {search}; {describe: tool}; {tool, args} call (object or JSON string); {connect: server}; {instructions: server}; {action:'install', url} when the user gives an MCP URL; {action:'ui-messages'}; {action:'save-script', args:{name, description, code, inputSchema}} (asks first); {action:'auth-start', server} (opens OAuth, watches for completion); {action:'auth-complete', server, args:{redirectUrl}} (manual OAuth). Precedence: action > tool > connect > describe > instructions > search > server. Call non-MCP tools directly.",
 	todo: "Task list for multi-step work: create (subject, or tasks[] for several independent ones), update (id + status/fields, addBlockedBy/removeBlockedBy), list, get, delete, clear. Status: pending → in_progress → completed, plus deleted.",
 	vcc_recall:
 		"Recall earlier parts of this session, including what compaction dropped. One per call: query (keywords or regex), range [from, to], expand [N, ...], mode 'touched' (files worked on), or query '#N:path' (file content at entry N). Optional page, scope ('lineage' | 'all').",
@@ -149,8 +164,16 @@ function trimSchema(node: unknown): void {
 }
 
 export default function (pi: ExtensionAPI) {
+	// The host's own groups and overrides shape enable_tools' schema, so they are read once, at load.
+	const hostAtLoad = readHostConfig().config;
+	const GROUPS: Record<string, Group> = { ...SHIPPED_GROUPS };
+	for (const [name, g] of Object.entries(hostAtLoad.toolGroups ?? {}))
+		GROUPS[name] = { match: (n) => matchesAny(n, g.tools), about: g.about, ...(g.note ? { note: g.note } : {}) };
+	const hostGroups = Object.keys(hostAtLoad.toolGroups ?? {});
+	const descriptions = { ...DESCRIPTIONS, ...hostAtLoad.descriptions };
+	const guidelines = { ...GUIDELINES, ...hostAtLoad.guidelines };
 	const enabled = new Set<string>();
-	let lazyGroups = new Set(DEFAULT_LAZY_GROUPS);
+	let lazyGroups = new Set([...DEFAULT_LAZY_GROUPS, ...hostGroups]);
 	const lazy = (name: string) => Object.entries(GROUPS).some(([group, g]) => lazyGroups.has(group) && !enabled.has(group) && g.match(name));
 	const activate = (group: string) => {
 		const names = pi.getAllTools().map((t) => t.name).filter(GROUPS[group].match);
@@ -176,10 +199,15 @@ export default function (pi: ExtensionAPI) {
 			.join("; ")}.`,
 		promptSnippet: `Enable a lazy tool group: ${Object.keys(GROUPS).join(", ")}`,
 		parameters: Type.Object({ group: Type.Union(Object.keys(GROUPS).map((g) => Type.Literal(g))) }),
-		// Loadout hook for every declared tool, not just enable_tools: swaps in the short DESCRIPTIONS.
-		prepareLoadout: (loadout: { declared: readonly { name: string }[] }) => ({
-			descriptions: Object.fromEntries(loadout.declared.filter((t) => DESCRIPTIONS[t.name]).map((t) => [t.name, DESCRIPTIONS[t.name]])),
-		}),
+		// Loadout hook for every declared tool, not just enable_tools: swaps in the short descriptions.
+		prepareLoadout: (loadout: { declared: readonly { name: string }[] }) => {
+			const upstreamText = new Map(pi.getAllTools().map((t) => [t.name, t.description]));
+			return {
+				descriptions: Object.fromEntries(
+					loadout.declared.filter((t) => descriptions[t.name]).map((t) => [t.name, fillServers(descriptions[t.name], upstreamText.get(t.name))]),
+				),
+			};
+		},
 		async execute(_id, { group }) {
 			enabled.add(group);
 			const names = activate(group);
@@ -191,9 +219,10 @@ export default function (pi: ExtensionAPI) {
 	let syncing = false;
 	let hostWarned = false;
 	pi.registerCommand("slim-sync", {
-		description: "Review upstream drift, update slim.ts, accept the new baseline (runs slim-sync in the background; nothing is committed or pushed)",
+		description: "Fix upstream drift in slim's overrides on a slim-sync/* branch and open a PR (background; dev checkouts only, never commits to main)",
 		handler: async (_args, ctx) => {
 			if (syncing) return ctx.ui.notify("slim: slim-sync is already running", "warning");
+			if (!isDevCheckout(PKG_ROOT)) return ctx.ui.notify(PLAIN_INSTALL, "warning");
 			syncing = true;
 			ctx.ui.notify(`slim: slim-sync running in the background — log: ${SYNC_LOG}`, "info");
 			// Detached so a long fix run neither blocks the UI nor dies with the session.
@@ -202,13 +231,12 @@ export default function (pi: ExtensionAPI) {
 				syncing = false;
 				ctx.ui.notify(`slim: cannot start slim-sync (${e.message})`, "error");
 			});
-			child.on("exit", async (code) => {
+			child.on("exit", (code) => {
 				syncing = false;
 				if (code !== 0) return ctx.ui.notify(`slim: slim-sync failed (exit ${code}) — see ${SYNC_LOG}`, "error");
-				const last = readFileSync(SYNC_LOG, "utf8").trim().split("\n").filter((l) => /^(OK:|no drift)/.test(l)).pop();
-				ctx.ui.notify(`slim: ${last ?? "slim-sync done"} — reloading`, "info");
-				await ctx.waitForIdle();
-				await ctx.reload();
+				const last = readFileSync(SYNC_LOG, "utf8").trim().split("\n").filter((l) => /^(OK:|SKIP:|no drift)/.test(l)).pop();
+				// The fix lands with the PR's merge and the next Pibbi update, not in this session.
+				ctx.ui.notify(`slim: ${last ?? "slim-sync done"}`, "info");
 			});
 		},
 	});
@@ -216,15 +244,15 @@ export default function (pi: ExtensionAPI) {
 	/** Upstream guidelines as first seen (before slim overrides them), for the baseline hashes. */
 	let seenGuidelines: Record<string, unknown> | undefined;
 	/** Upstream text slim overrides, keyed like the baseline (desc:<tool>, rules:<tool>). */
-	const upstream = (guidelines: Record<string, unknown>) => {
+	const upstream = (upstreamRules: Record<string, unknown>) => {
 		const tools = new Map(pi.getAllTools().map((t) => [t.name, t.description]));
 		const text: Record<string, unknown> = {};
 		for (const name of Object.keys(DESCRIPTIONS)) text[`desc:${name}`] = tools.get(name);
-		for (const name of Object.keys(GUIDELINES)) text[`rules:${name}`] = guidelines[name];
+		for (const name of Object.keys(GUIDELINES)) text[`rules:${name}`] = upstreamRules[name];
 		return text;
 	};
-	const snapshot = (guidelines: Record<string, unknown>) =>
-		Object.fromEntries(Object.entries(upstream(guidelines)).map(([key, value]) => [key, hash(value)]));
+	const snapshot = (upstreamRules: Record<string, unknown>) =>
+		Object.fromEntries(Object.entries(upstream(upstreamRules)).map(([key, value]) => [key, hash(value)]));
 	let baseline: Record<string, string> | undefined;
 	const stale = new Set<string>();
 	const drift = () => (seenGuidelines ? driftReport(baseline, snapshot(seenGuidelines), upstream(seenGuidelines), stale) : undefined);
@@ -233,9 +261,9 @@ export default function (pi: ExtensionAPI) {
 		if (seenGuidelines) writeDrift(DRIFT, report);
 		return report;
 	};
-	const accept = (guidelines: Record<string, unknown>) => {
-		baseline = snapshot(guidelines);
-		writeFileSync(LOCAL_BASELINE, JSON.stringify(baseline, null, 1));
+	const accept = (upstreamRules: Record<string, unknown>) => {
+		baseline = snapshot(upstreamRules);
+		writeFileSync(BASELINE, `${JSON.stringify(baseline, null, 1)}\n`);
 		syncDrift();
 	};
 	/**
@@ -253,6 +281,10 @@ export default function (pi: ExtensionAPI) {
 			attempt = JSON.parse(readFileSync(SYNC_ATTEMPT, "utf8"));
 		} catch {}
 		const keys = driftKeys(report);
+		if (!isDevCheckout(PKG_ROOT)) {
+			notify(`slim: upstream changed ${keys.join(", ")} — ${PLAIN_INSTALL.replace(/^slim: /, "")}`, "warning");
+			return;
+		}
 		if (!shouldAutoSync(report, attempt, Date.now(), SYNC_COOLDOWN_MS)) {
 			notify(`slim: upstream changed ${keys.join(", ")} — the last auto-sync did not clear it; run /slim-sync`, "warning");
 			return;
@@ -264,7 +296,7 @@ export default function (pi: ExtensionAPI) {
 			child.on("error", (e) => notify(`slim: cannot start slim-sync (${e.message}) — run /slim-sync`, "error"));
 			child.unref();
 			notify(
-				`slim: upstream changed ${keys.join(", ")} — syncing in the background (log: ${SYNC_LOG}); the new overrides apply next session`,
+				`slim: upstream changed ${keys.join(", ")} — fixing on a slim-sync/* branch in the background (log: ${SYNC_LOG}); the PR applies once merged`,
 				"info",
 			);
 		} catch (e) {
@@ -287,20 +319,16 @@ export default function (pi: ExtensionAPI) {
 		// Tools registered after session_start (restore ran too early for them) join their enabled group here.
 		for (const group of enabled) activate(group);
 		const host = readHostConfig();
-		lazyGroups = resolveLazyGroups(host.config.lazyGroups, Object.keys(GROUPS));
+		lazyGroups = resolveLazyGroups(host.config.lazyGroups, Object.keys(GROUPS), hostGroups);
 		const keep = o.selectedTools.filter((name: string) => !lazy(name));
 		o.selectedTools.splice(0, o.selectedTools.length, ...keep);
-		for (const [name, bullets] of Object.entries(GUIDELINES)) if (name in o.toolGuidelines) o.toolGuidelines[name] = bullets;
+		for (const [name, bullets] of Object.entries(guidelines)) if (name in o.toolGuidelines) o.toolGuidelines[name] = bullets;
 		const cwd: string = ctx.cwd ?? process.cwd();
-		const desktop = [`${homedir()}/.config`, `${homedir()}/dotfiles`].some((dir) => cwd === dir || cwd.startsWith(`${dir}/`));
 		if (host.error && !hostWarned) {
 			hostWarned = true;
 			console.warn(`slim: ignoring pibbi-host.json (${host.error})`);
 		}
-		const hostHidden = new Set(host.config.hiddenSkills);
-		for (const entry of host.config.hiddenSkillsByPath) if (insideCheckout(cwd, entry.path)) for (const name of entry.skills) hostHidden.add(name);
-		const hidden = (name: string) =>
-			HIDDEN_SKILLS.has(name) || hostHidden.has(name) || (!desktop && name.startsWith("omarchy"));
+		const hidden = (name: string) => hiddenSkill(name, cwd, HIDDEN_SKILLS, host.config);
 		if (o.skills) o.skills.splice(0, o.skills.length, ...o.skills.filter((s: { name: string }) => !hidden(s.name)));
 		for (const skill of o.skills ?? []) skill.description = clip(skill.description, SKILL_DESC_MAX);
 	});

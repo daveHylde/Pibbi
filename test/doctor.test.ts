@@ -355,9 +355,12 @@ test("a twin is found by install name, whoever wrote it", () => {
 	};
 	// Both are extensions Pi would load: a directory with an index.ts, and a file.
 	const twins = findTwins("/agent/extensions", { list: listing, isExtension: () => true });
-	assert.deepEqual(twins.map((twin) => path.basename(twin.path)), ["tool-rows", "tool-rows.ts"]);
+	assert.deepEqual(twins.map((twin) => path.basename(twin.path)), ["tool-rows", "tool-rows.ts", "slim.mjs"]);
 	assert.match(twins[0].owns, /the built-in tools/);
 	assert.match(twins[0].note, /fails the second extension/);
+	// A leftover slim.ts from before Pibbi absorbed it registers enable_tools and /slim-sync a second time.
+	assert.match(twins[2].owns, /enable_tools/);
+	assert.match(twins[2].owns, /\/slim-sync/);
 	// A directory the user does not have yet is simply no twins, not a crash.
 	assert.deepEqual(
 		findTwins("/agent/extensions", {

@@ -111,7 +111,7 @@
 	},
 	"scripts": {
 		"smoke": "node --experimental-strip-types smoke.ts",
-		"test": "node --experimental-strip-types --test test/doctor.test.ts test/role.test.ts test/profile.test.ts test/copy-last.test.ts test/model-names.test.ts test/tool-rows.test.ts test/ask-user.test.ts test/starship.test.ts test/auto-continue.test.ts test/context-nudge.test.ts test/slim.test.ts test/verify-gate.test.ts test/host-setup.test.ts",
+		"test": "node --experimental-strip-types --test test/doctor.test.ts test/role.test.ts test/profile.test.ts test/copy-last.test.ts test/model-names.test.ts test/tool-rows.test.ts test/ask-user.test.ts test/starship.test.ts test/auto-continue.test.ts test/context-nudge.test.ts test/slim.test.ts test/slim-compose.test.ts test/slim-sync.test.ts test/verify-gate.test.ts test/host-setup.test.ts",
 		"typecheck": "tsc --noEmit"
 	},
 	"devDependencies": {

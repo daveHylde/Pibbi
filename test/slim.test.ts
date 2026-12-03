@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import { expect } from "./expect.ts";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
 	BASH_HEAD_LINES,
 	BASH_MAX_BYTES,
@@ -13,6 +15,10 @@ import {
 	readBaseline,
 	replaceBlock,
 	DEFAULT_LAZY_GROUPS,
+	fillServers,
+	hiddenSkill,
+	isDevCheckout,
+	matchesAny,
 	resolveLazyGroups,
 	shouldAutoSync,
 	slimBashContent,
@@ -275,4 +281,55 @@ test("by default lsp and dbg stay eager; the other groups start lazy", () => {
 test("a host lazyGroups list replaces the default and drops unknown names", () => {
 	const lazy = [...resolveLazyGroups(["lsp", "nope"], KNOWN_GROUPS)];
 	expect(lazy).toEqual(["lsp"]);
+});
+
+test("host tool groups start lazy by default, beside the shipped lazy set", () => {
+	const lazy = [...resolveLazyGroups(undefined, [...KNOWN_GROUPS, "extra"], ["extra"])].sort();
+	expect(lazy).toEqual([...DEFAULT_LAZY_GROUPS, "extra"].sort());
+});
+
+test("matchesAny: exact names and `prefix*` patterns", () => {
+	expect(matchesAny("chrome_click", ["chrome_*"])).toBe(true);
+	expect(matchesAny("jev", ["jev"])).toBe(true);
+	expect(matchesAny("jevx", ["jev"])).toBe(false);
+	expect(matchesAny("x", [])).toBe(false);
+});
+
+const NO_HOST = { hiddenSkills: [], hiddenSkillsByPath: [], hiddenSkillsOutside: [] };
+
+test("hiddenSkill: the shipped list and the host's lists, with `prefix*` patterns", () => {
+	expect(hiddenSkill("btw", "/w", ["btw"], NO_HOST)).toBe(true);
+	expect(hiddenSkill("wizard", "/w", ["btw"], NO_HOST)).toBe(false);
+	expect(hiddenSkill("triage-a", "/w", [], { ...NO_HOST, hiddenSkills: ["triage*"] })).toBe(true);
+});
+
+test("hiddenSkill: hiddenSkillsByPath hides only inside the checkout", () => {
+	const host = { ...NO_HOST, hiddenSkillsByPath: [{ path: "/repos/acme", skills: ["mail"] }] };
+	expect(hiddenSkill("mail", "/repos/acme/sub", [], host)).toBe(true);
+	expect(hiddenSkill("mail", "/repos/acme2", [], host)).toBe(false);
+	const worktrees = { ...NO_HOST, hiddenSkillsByPath: [{ path: "/repos/acme*", skills: ["mail"] }] };
+	expect(hiddenSkill("mail", "/repos/acme.feature/x", [], worktrees)).toBe(true);
+	expect(hiddenSkill("mail", "/repos/other", [], worktrees)).toBe(false);
+});
+
+test("hiddenSkill: hiddenSkillsOutside hides everywhere but the named paths", () => {
+	const host = { ...NO_HOST, hiddenSkillsOutside: [{ paths: ["/cfg", "/dots"], skills: ["desk*"] }] };
+	expect(hiddenSkill("desk-theme", "/repos/acme", [], host)).toBe(true);
+	expect(hiddenSkill("desk-theme", "/cfg", [], host)).toBe(false);
+	expect(hiddenSkill("desk-theme", "/dots/pi", [], host)).toBe(false);
+});
+
+test("fillServers: the upstream server list replaces {servers}; none drops it", () => {
+	const upstream = "MCP gateway — install.\n\nServers: alpha, beta\n\nUsage:\n";
+	expect(fillServers("MCP gateway{servers}. Rest.", upstream)).toBe("MCP gateway (servers: alpha, beta). Rest.");
+	expect(fillServers("MCP gateway{servers}. Rest.", "MCP gateway — install.\n")).toBe("MCP gateway. Rest.");
+	expect(fillServers("MCP gateway{servers}. Rest.", undefined)).toBe("MCP gateway. Rest.");
+});
+
+test("isDevCheckout: a git checkout or worktree, never a plain install", () => {
+	const dir = mkdtempSync(join(tmpdir(), "slim-dev-"));
+	expect(isDevCheckout(dir)).toBe(false);
+	writeFileSync(join(dir, ".git"), "gitdir: /elsewhere\n");
+	expect(isDevCheckout(dir)).toBe(true);
+	rmSync(dir, { recursive: true, force: true });
 });

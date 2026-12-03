@@ -2022,7 +2022,8 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 		getSettings: () => ({ packages: ["npm:@narumitw/pi-starship", "git:github.com/daveHylde/Pibbi"] }),
 	});
 	await registered?.options.handler?.("doctor", { hasUI: false, ui: { notify: () => {}, confirm: async () => false } });
-	const twinLine = report.split("\n").find((line) => line.startsWith("Twin:")) ?? "";
+	// The host's own agent dir may hold other twins (a leftover slim.ts); look for this one.
+	const twinLine = report.split("\n").find((line) => line.startsWith("Twin:") && line.includes("npm:")) ?? "";
 	check(
 		"the doctor reports the duplicate npm install",
 		/npm:@narumitw\/pi-starship/.test(twinLine) && /pi remove npm:@narumitw\/pi-starship/.test(twinLine),
