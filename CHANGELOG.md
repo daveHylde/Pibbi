@@ -13,6 +13,7 @@
 - **Host config: `pibbi-host.json`.** Machine-specific behaviour (hidden skills, Chrome hosts, loose resources the host keeps on purpose, `lazyGroups`) is read from `pibbi-host.json` in the Pi agent directory, or the file `PI_PIBBI_HOST` names. A missing file means published defaults; a malformed one is reported once per session. Example: `config/pibbi-host.example.json`.
 - **`/pibbi doctor` pin-drift and loose-resource checks.** Host setup merges Pibbi's defaults into `~/.pi/agent` config without clobbering the user's keys, reports exact-pin drift against `package.json`, and flags loose extension/agent files that are not listed in `allowLooseResources`.
 - **`scripts/pibbi-setup`.** Wizard for LSP binary paths, provider login and keys, per-host provider entries and omarchy presence. Writes into `~/.pi/agent`, never commits, never touches auth beyond prompting. Run it with the `/pibbi-setup` prompt.
+- **`context7-mcp` skill and `/context7-mcp` prompt.** Library and framework questions are answered from current Context7 docs through the bundled `context7` MCP server. Ships in `skills/engineering/`, role-gated and toggleable like the rest of the suite.
 - **`scripts/slim-sync`.** Background drift fixer for slim's upstream overrides. It updates the overrides and accepts the new baseline; it no longer commits or pushes.
 
 ### Improvements
