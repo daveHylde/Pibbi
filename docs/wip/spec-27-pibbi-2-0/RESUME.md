@@ -8,16 +8,17 @@
 ## Tickets
 | # | Title | State |
 |---|---|---|
-| 38 | U3: absorb slim (settings-driven lists, sync via PR) | in flight — gap-check vs built slim |
+| 38 | U3: absorb slim (settings-driven lists, sync via PR) | merged |
 | 42 | A1 context7-mcp skill | merged |
 | 43 | A2 vendor pi-opencode-go-rotation | merged |
 | 44 | A3 anthropic-account indicator | merged |
 | 45 | A4 jev + wizard (+A5 agents ext:jev) | merged |
+| 47 | mark lines bold lead, dimmed detail | not started (worktree not created) |
 
 All independent. Ticket worktrees: `../Pibbi.<ticket-branch>` via `wt`.
 
 ## Next step
-Wait for implementers; merge each via merger subagent; then code-review on integration branch; draft PR closing #27, #38, #42–#45.
+Create #47 worktree + implementer, then code-review on integration, then mark PR #46 ready, then dotfiles cleanup per spec.
 
 ## Open decisions
 - None.
