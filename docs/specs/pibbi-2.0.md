@@ -151,7 +151,7 @@ Delete every migrated file, plus dead ones (`pi/.pi/agent/specs/tool-rows.md`, t
 copy, `slim-baseline.json`; A1: `agents/.agents/skills/context7-mcp/`; A4/A5: `pi/.pi/agent/extensions/jev.ts` and the
 jev overlay agents `pi/.pi/agent/agents/{CorrectnessReviewer,SpecReviewer}.md`), rewrite tracked `settings.json` (`packages` → Pibbi 2.0.0 only,
 drop per-file `extensions` entries and `extensionChangelogVersions` for deleted files), add
-`pibbi-host.json` (with `jev.endpoint` for this host's Requesty router). Drop the local path package `./vendor/pi-opencode-go-rotation` from
+`pibbi-host.json` — host `pibbi-host.json` sets `jev.endpoint` to `https://router.eu.requesty.ai` (the old personal route). Drop the local path package `./vendor/pi-opencode-go-rotation` from
 `packages` and delete `pi/.pi/agent/vendor/pi-opencode-go-rotation/` — Pibbi vendors it (A2;
 doctor reports a leftover entry as a twin). Delete `pi/.pi/agent/extensions/anthropic-account.ts` (A3; `anthropic-quota.ts`
 imports nothing from it) — the shipped one keeps the `anthropic-account` status key, so the `pi-starship.toml` styling stays. Keep machine state. Leave `~/.claude` twin hooks alone (known divergence,
