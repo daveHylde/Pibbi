@@ -93,6 +93,7 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["put anything that needs the user's input", "in the ask-user tool, batched into one call"],
 		body: [
 			"Put anything that needs the user's input — questions, decisions, confirmations, approvals, review requests, and closing offers — in the ask-user tool, batched into one call, never in prose.",
+			"Anything the user must do, decide or answer goes in the ask-user tool, never on a ➜ line or in prose.",
 			"Make each question self-contained: repeat the content being approved (the plan, the diff, the wording), never just a pointer to it.",
 			"With no user present — scheduled runs, subagents, workflows — take the recommended answer and report it in the final output instead of asking.",
 		].join("\n"),
@@ -104,7 +105,7 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["answer first, then telegraphic facts"],
 		body: [
 			"Answer first, then telegraphic facts: fragments over sentences, articles, hedges and transitions cut.",
-			"A final reply is at most three lines of at most fifteen words, each led by a status mark — ✔ done, ℹ be aware, ✘ not done, ➜ next action.",
+			"Every message to the user, progress notes included, is at most three lines of at most fifteen words, each led by a status mark — ✔ done, ℹ be aware, ✘ not done, ➜ what the agent does next.",
 			"Report only status, surprises, risks, decisions taken for the user, and the next action; skip steps taken, routine passes, file lists, commit hashes and recaps.",
 		].join("\n"),
 	},
