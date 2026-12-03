@@ -1,8 +1,23 @@
 # Pibbi 2.0 — absorb the local Pi setup
 
-Status: implemented (2.0.0). Produced by a grilling session; every decision below was
-chosen explicitly. Shipped as one PR. Where the built code differs from the text below, the
-notes marked **Built:** win.
+Status: implemented (2.0.0), except the **Additions** below (pending). Produced by a grilling
+session; every decision below was chosen explicitly. Shipped as one PR. Where the built code
+differs from the text below, the notes marked **Built:** win; where an **Addition** contradicts
+an earlier line, the Addition wins.
+
+## Additions (2026-12-03 grilling, pending)
+
+Confirmed in a second grilling: finish this branch as one PR (no per-ticket split), and add:
+
+| # | Addition | Choice |
+|---|---|---|
+| A1 | `context7-mcp` skill | Moves to `skills/` with a `/context7-mcp` prompt. No longer personal. |
+| A2 | `vendor/pi-opencode-go-rotation` | Vendored under `vendor/` with a `THIRD-PARTY.md` entry and upstream license; registered in `pi.extensions`. Its local path package leaves `settings.json` `packages` (overrides #16). |
+| A3 | `anthropic-account.ts` | Moves to `extensions/`. Strip the `~/.claude-pi` / `~/.claude-pi-jobbi` literals: config dir from `CLAUDE_CONFIG_DIR`, falling back to `~/.claude`. Hidden unless the provider is claude-bridge. |
+| A4 | `jev.ts` | Moves to `extensions/`, default on, toggleable. Wizard step (`/pibbi-setup`) asks for the Requesty endpoint and checks `REQUESTY_API_KEY`; values land in `pibbi-host.json` `jev`. Without a key the tool does not register and doctor reports it as disabled, not an error. Requires `pi-typesafe` (already a dependency). |
+| A5 | Agents and `ext:jev` | With jev shipped, the shipped agent files list `ext:jev` again; the personal jev-enabled overlay copies in dotfiles are deleted in the cleanup commit. |
+
+All moved pieces follow #18: default on, role-gated, toggleable in `pi config`.
 
 ## Problem
 
@@ -73,8 +88,8 @@ replaced.
 
 `autoship/`, `catch/`, `kickoff/`, `spec-branch/` from `~/dotfiles/agents/.agents/skills/`.
 Not moved: `auto-handoff` (duplicate of `productivity/handoff`), `graphify` (deleted),
-`agent-issues`, `prod-triage`, `thunderbird-mail`, `local-docker`, `herdr`, `context7-mcp`,
-`omarchy*`.
+`agent-issues`, `prod-triage`, `thunderbird-mail`, `local-docker`, `herdr`, `omarchy*`.
+(`context7-mcp` now moves — A1.)
 
 ### Themes, config, scripts
 
@@ -97,10 +112,11 @@ entry paths: `@tintinweb/pi-subagents`, `@juicure`-family as listed, i.e. `@juic
 
 ## Stays in dotfiles (personal residue)
 
-`anthropic-account.ts`, `anthropic-quota.ts`, `jev.ts`, `herdr-agent-state.ts`,
-`herdr-blocked-bridge.ts`, `vendor/pi-opencode-go-rotation/`, `extensions/omarchy` symlink,
+`anthropic-quota.ts`, `herdr-agent-state.ts`,
+`herdr-blocked-bridge.ts`, `extensions/omarchy` symlink,
 `themes/omarchy-system.json`, `prompts/agent-issues.md`, `prompts/prod-triage.md`,
-`~/.agents/skills/{agent-issues,prod-triage,thunderbird-mail,local-docker,herdr,context7-mcp}`,
+`~/.agents/skills/{agent-issues,prod-triage,thunderbird-mail,local-docker,herdr}`,
+(`anthropic-account.ts`, `jev.ts`, `pi-opencode-go-rotation`, `context7-mcp` now move — A1–A4.)
 `pi-lsp.json`, `mcp-project-approvals.json`, auth/keys/trust/sessions/caches.
 New in dotfiles: `pibbi-host.json`.
 
@@ -143,5 +159,5 @@ history), pin Pibbi back to `git:github.com/daveHylde/Pibbi#v1.9.0`.
 - Agent names are one shared space; local files win over package agents, so a stray local
   agent silently shadows Pibbi's.
 - `slim-baseline.json` going stale across upgrades is a silent bug class; doctor must check it.
-- `herdr` and the `pi-opencode-go-rotation` fork keep patched copies in dotfiles; they may
-  drift from Pibbi internals they poke at.
+- `herdr` keeps patched copies in dotfiles; they may drift from Pibbi internals they poke at.
+- The vendored `pi-opencode-go-rotation` fork (A2) drifts from upstream until re-synced.
