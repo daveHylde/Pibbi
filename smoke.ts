@@ -990,13 +990,15 @@ async function checkUpdatePath(pi: string, root: string): Promise<void> {
 		return;
 	}
 
-	// An existing install on the previous release: rewind what Pi last saw.
+	// An existing install on the previous release: rewind what Pi last saw. Pibbi's defaults collapse the
+	// changelog to one "Updated <pkg>" line (no heading, no entry), so expand it for this check.
 	const [key] = recorded;
 	await fs.writeFile(
 		settingsPath,
 		JSON.stringify(
 			{
 				...afterFirst,
+				collapseChangelog: false,
 				extensionChangelogVersions: { ...(afterFirst.extensionChangelogVersions as object), [key]: previous },
 			},
 			null,
