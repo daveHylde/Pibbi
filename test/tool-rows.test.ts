@@ -436,3 +436,15 @@ test("draft thumbnails: pictures side by side in the text column, labels under t
 	assert.equal(plain(rows[3]), `${" ".repeat(text0)}[img1]${" ".repeat(step - 6)}[img2]`);
 	assert.deepEqual(thumbRow([], W, width, fit), []);
 });
+
+test("draft thumbnails: more pictures than fit wrap to the next row", () => {
+	const W = 80;
+	const width = (s: string) => plain(s).length;
+	const fit = (s: string, w: number) => (width(s) <= w ? s : plain(s).slice(0, w));
+	const thumbs = [1, 2, 3, 4, 5].map((n) => ({ label: `[img${n}]`, lines: [`picture ${n}`] }));
+	const rows = thumbRow(thumbs, W, width, fit);
+	const perRow = Math.floor((W - (frame(W, 0).iconStart + 3) + THUMB.gap) / (THUMB.cols + THUMB.gap));
+	assert.equal(rows.length, 2 * Math.ceil(5 / perRow));
+	for (const row of rows) assert.ok(width(row) <= W, `${width(row)} > ${W}`);
+	assert.match(plain(rows.at(-1)!), /\[img5\]$/);
+});

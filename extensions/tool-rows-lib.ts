@@ -718,10 +718,19 @@ export function thumbRow(
 		const text = fit(line, THUMB.cols);
 		return text + " ".repeat(THUMB.cols + THUMB.gap - width(text));
 	};
-	const height = Math.max(...thumbs.map((t) => t.lines.length));
-	const rows = Array.from({ length: height }, (_, i) => thumbs.map((t) => cell(t.lines[i] ?? "")).join(""));
-	rows.push(thumbs.map((t) => cell(`${DIM}${t.label}${RESET}`)).join(""));
-	return rows.map((row) => (margin + row).trimEnd());
+	// As many pictures per row as fit; the rest wrap to the next row.
+	const perRow = Math.max(1, Math.floor((W - margin.length + THUMB.gap) / (THUMB.cols + THUMB.gap)));
+	const rows: string[] = [];
+	for (let s = 0; s < thumbs.length; s += perRow) {
+		const group = thumbs.slice(s, s + perRow);
+		const height = Math.max(...group.map((t) => t.lines.length));
+		for (let i = 0; i < height; i++) rows.push(group.map((t) => cell(t.lines[i] ?? "")).join(""));
+		rows.push(group.map((t) => cell(`${DIM}${t.label}${RESET}`)).join(""));
+	}
+	return rows.map((row) => {
+		const line = (margin + row).trimEnd();
+		return IMAGE_SEQUENCE.test(line) ? line : fit(line, W);
+	});
 }
 
 /** `text` with each `[imgN]` label from `labelClipboardImages` turned back into its path; unknown labels stay. */

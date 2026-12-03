@@ -31,7 +31,16 @@ import {
 	createWriteTool,
 	generateDiffString,
 } from "@earendil-works/pi-coding-agent";
-import { Container, Editor, Image, Text, getCapabilities, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import {
+	Container,
+	Editor,
+	Image,
+	Text,
+	deleteKittyImage,
+	getCapabilities,
+	truncateToWidth,
+	visibleWidth,
+} from "@earendil-works/pi-tui";
 import {
 	BUILTIN_TOOLS,
 	CODEMODE_REASONING_GUIDELINE,
@@ -123,13 +132,24 @@ function draftThumb(path: string): Image | null {
 	}
 	return draftThumbs.get(path) ?? null;
 }
+// Kitty ids the widget drew last frame. pi-tui deletes only the first id on a changed line, and a
+// row holds several, so the widget deletes the ones that went itself.
+let drawnThumbIds = new Set<number>();
+let writeTerminal: ((data: string) => void) | undefined;
 /** Above the editor: a thumbnail per image the draft still holds, so the prompt is checked before it goes. */
 const draftImagesWidget = {
 	render(width: number): string[] {
+		const draft = draftImages(draftEditor?.getText() ?? "", clipboardImages);
+		const kept = new Set(draft.map((d) => d.path));
+		for (const path of draftThumbs.keys()) if (!kept.has(path)) draftThumbs.delete(path);
+		const ids = new Set([...draftThumbs.values()].flatMap((t) => t?.getImageId() ?? []));
+		const gone = [...drawnThumbIds].filter((id) => !ids.has(id));
+		if (gone.length) writeTerminal?.(gone.map(deleteKittyImage).join(""));
+		drawnThumbIds = ids;
 		// A terminal that shows no images would only repeat the labels as fallback text.
 		const images = getCapabilities().images;
 		if (!images) return [];
-		const thumbs = draftImages(draftEditor?.getText() ?? "", clipboardImages).flatMap(({ label, path }) => {
+		const thumbs = draft.flatMap(({ label, path }) => {
 			const thumb = draftThumb(path);
 			// The unpatched render: the row places each picture itself, not centered.
 			return thumb ? [{ label, lines: imageProto.__origRender.call(thumb, THUMB.cols + 2) as string[] }] : [];
@@ -504,7 +524,10 @@ export default function (pi: ExtensionAPI) {
 		clipboardImages.clear();
 		draftThumbs.clear();
 		draftEditor = undefined;
-		ctx.ui.setWidget?.("pibbi-draft-images", () => draftImagesWidget);
+		ctx.ui.setWidget?.("pibbi-draft-images", (tui: any) => {
+			writeTerminal = (data) => tui.terminal?.write(data);
+			return draftImagesWidget;
+		});
 		resultTimestamps.clear();
 		for (const entry of ctx.sessionManager.getEntries()) {
 			const m = entry?.type === "message" ? entry.message : undefined;
