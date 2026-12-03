@@ -89,7 +89,7 @@ replaced.
 `autoship/`, `catch/`, `kickoff/`, `spec-branch/` from `~/dotfiles/agents/.agents/skills/`.
 Not moved: `auto-handoff` (duplicate of `productivity/handoff`), `graphify` (deleted),
 `agent-issues`, `prod-triage`, `thunderbird-mail`, `local-docker`, `herdr`, `omarchy*`.
-(`context7-mcp` now moves — A1.)
+(`context7-mcp` now moves — A1: `skills/engineering/context7-mcp/` plus `prompts/context7-mcp.md`.)
 
 ### Themes, config, scripts
 
@@ -140,7 +140,7 @@ back. `pi config` shows no dead rows.
 ## Cleanup commit in dotfiles (after merge)
 
 Delete every migrated file, plus dead ones (`pi/.pi/agent/specs/tool-rows.md`, the `tool-rows`
-copy, `slim-baseline.json`), rewrite tracked `settings.json` (`packages` → Pibbi 2.0.0 only,
+copy, `slim-baseline.json`; A1: `agents/.agents/skills/context7-mcp/`), rewrite tracked `settings.json` (`packages` → Pibbi 2.0.0 only,
 drop per-file `extensions` entries and `extensionChangelogVersions` for deleted files), add
 `pibbi-host.json`. Drop the local path package `./vendor/pi-opencode-go-rotation` from
 `packages` and delete `pi/.pi/agent/vendor/pi-opencode-go-rotation/` — Pibbi vendors it (A2;
