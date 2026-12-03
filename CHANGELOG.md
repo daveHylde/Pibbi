@@ -4,11 +4,12 @@
 
 ### Breaking Changes
 
-- **The local Pi setup lives in Pibbi.** Extensions, agents, prompts, the theme and skills that were kept in `~/dotfiles/pi` and `~/.agents` move into this package: `extensions/` (slim, auto-continue, context-nudge, verify-gate, handoff, rewind, queued-messages, warning-box, wrap-75, slash-arg-hint, hide-thinking, last-model, remote-pi-autoconfig, chrome-defaults), `agents/` (Browser, CorrectnessReviewer, Diagnoser, Explore, Researcher, SpecReviewer, Verifier), `prompts/` and `skills/productivity/` (autoship, catch, kickoff, spec-branch, auto-handoff, pibbi-setup), `themes/matte-black.json`. Personal residue stays in dotfiles (see `docs/specs/pibbi-2.0.md`).
+- **The local Pi setup lives in Pibbi.** Extensions, agents, prompts, the theme and skills that were kept in `~/dotfiles/pi` and `~/.agents` move into this package: `extensions/` (slim, auto-continue, context-nudge, verify-gate, handoff, rewind, queued-messages, warning-box, wrap-75, slash-arg-hint, hide-thinking, last-model, remote-pi-autoconfig, chrome-defaults, anthropic-account), `agents/` (Browser, CorrectnessReviewer, Diagnoser, Explore, Researcher, SpecReviewer, Verifier), `prompts/` and `skills/productivity/` (autoship, catch, kickoff, spec-branch, auto-handoff, pibbi-setup), `themes/matte-black.json`. Personal residue stays in dotfiles (see `docs/specs/pibbi-2.0.md`).
 - **Dotfiles `settings.json` declares `pibbi@2.0.0` only.** Per-file `extensions` entries and their `extensionChangelogVersions` are gone.
 
 ### New Features
 
+- **Anthropic account indicator.** With the claude-bridge provider active, the status line shows the claude.ai account it bills, read from `.claude.json` in `CLAUDE_CONFIG_DIR` (default `~/.claude`, then `~/.claude.json`). Hidden for other providers or when no account record is readable.
 - **Host config: `pibbi-host.json`.** Machine-specific behaviour (hidden skills, Chrome hosts, loose resources the host keeps on purpose, `lazyGroups`) is read from `pibbi-host.json` in the Pi agent directory, or the file `PI_PIBBI_HOST` names. A missing file means published defaults; a malformed one is reported once per session. Example: `config/pibbi-host.example.json`.
 - **`/pibbi doctor` pin-drift and loose-resource checks.** Host setup merges Pibbi's defaults into `~/.pi/agent` config without clobbering the user's keys, reports exact-pin drift against `package.json`, and flags loose extension/agent files that are not listed in `allowLooseResources`.
 - **`scripts/pibbi-setup`.** Wizard for LSP binary paths, provider login and keys, per-host provider entries and omarchy presence. Writes into `~/.pi/agent`, never commits, never touches auth beyond prompting. Run it with the `/pibbi-setup` prompt.
