@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compactionPoint, nudgeLevel, reportedTokens } from "../extensions/context-nudge-lib.ts";
+import { compactionPoint, nudgeLevel, piCompactionPoint, reportedTokens } from "../extensions/context-nudge-lib.ts";
 
 test("nudgeLevel is 0 below 100k, soft to 175k, then steps every 25k", () => {
 	assert.equal(nudgeLevel(0), 0);
@@ -12,14 +12,20 @@ test("nudgeLevel is 0 below 100k, soft to 175k, then steps every 25k", () => {
 	assert.equal(nudgeLevel(249_000), 4);
 });
 
-test("compactionPoint is window minus the model's reserve, then the default reserve, then pi's 16384", () => {
+test("piCompactionPoint is window minus the model's reserve, then the default reserve, then pi's 16384", () => {
 	const settings = {
 		compaction: { reserveTokens: 150_000, modelOverrides: { "anthropic/claude-opus-5-5": { reserveTokens: 600_000 } } },
 	};
-	assert.equal(compactionPoint(settings, "anthropic/claude-opus-5-5", 1_000_000), 400_000);
-	assert.equal(compactionPoint(settings, "openai/gpt-x", 400_000), 250_000);
-	assert.equal(compactionPoint({}, "openai/gpt-x", 200_000), 183_616);
-	assert.equal(compactionPoint({ compaction: { modelOverrides: { "a/b": {} } } }, "a/b", 200_000), 183_616);
+	assert.equal(piCompactionPoint(settings, "anthropic/claude-opus-5-5", 1_000_000), 400_000);
+	assert.equal(piCompactionPoint(settings, "openai/gpt-x", 400_000), 250_000);
+	assert.equal(piCompactionPoint({}, "openai/gpt-x", 200_000), 183_616);
+	assert.equal(piCompactionPoint({ compaction: { modelOverrides: { "a/b": {} } } }, "a/b", 200_000), 183_616);
+});
+
+test("compactionPoint is 250k, or pi's point when lower", () => {
+	assert.equal(compactionPoint({}, "a/b", 1_000_000), 250_000);
+	assert.equal(compactionPoint({}, "a/b", 200_000), 183_616);
+	assert.equal(compactionPoint({ compaction: { reserveTokens: 900_000 } }, "a/b", 1_000_000), 100_000);
 });
 
 test("reportedTokens takes the newest valid provider usage, stopping at compaction", () => {
