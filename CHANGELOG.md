@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.1.0] - 2026-12-04
+
+### New Features
+
+- **Clibbi's combined rule set.** Three more core rules ship, matching Clibbi's `style` plugin: `main-thread-writes`, `one-slice` and `smallest-change` (developer role). Each is skipped when a loaded context file already carries its markers. (#39)
+
 ## [2.0.0] - 2026-12-03
 
 ### Breaking Changes
