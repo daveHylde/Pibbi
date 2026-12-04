@@ -90,14 +90,13 @@ export function fillServers(text: string, upstream: string | undefined): string 
  */
 export function hostNeutral(text: unknown, agentDir: string, home: string): unknown {
 	if (typeof text !== "string") return text;
-	return text
-		.split(agentDir)
-		.join("<agentDir>")
-		.split(home)
-		.join("~")
+	// A path of "" or "/" would match everywhere; a trailing-boundary check keeps /home/a out of /home/ab.
+	const mask = (s: string, path: string, to: string) =>
+		path.length > 1 ? s.replace(new RegExp(`${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.-])`, "g"), to) : s;
+	return mask(mask(text, agentDir, "<agentDir>"), home, "~")
 		.replace(/[^\s`'"(]*\/node_modules\//g, "<node_modules>/")
 		.replace(/((?:^|\n)[^\n]*[Aa]gent types[^\n]*:)\n[\s\S]*?(?=\n\n|$)/g, "$1\n<types>")
-		.replace(/\n(?:Servers: |Search-mode servers \()[^\n]*\n/g, "\n");
+		.replace(/\n(?:Servers: |Search-mode servers \(|Disabled servers \()[^\n]*\n/g, "\n");
 }
 
 /** A git checkout or worktree of Pibbi (a dev install the drift fix can branch from), not a plain package install. */

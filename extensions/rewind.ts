@@ -153,7 +153,13 @@ async function snapshotTree(
 		// Start from a copy of the real index: its stat cache lets `add -A` skip unchanged files,
 		// where a `read-tree HEAD` index would re-hash every tracked file on every turn.
 		const real = await git(root, ["rev-parse", "--path-format=absolute", "--git-path", "index"]);
-		const copied = real.code === 0 && (await fs.copyFile(real.stdout.toString("utf8").trim(), idx).then(() => true, () => false));
+		let copied = real.code === 0 && (await fs.copyFile(real.stdout.toString("utf8").trim(), idx).then(() => true, () => false));
+		// assume-unchanged (lowercase tag) and skip-worktree (S) entries are skipped by `add -A`,
+		// so their edits would miss the snapshot: start from HEAD instead, which carries no flags.
+		if (copied) {
+			const flags = await git(root, ["ls-files", "-v"], env);
+			if (flags.code !== 0 || /^(?:[a-z]|S) /m.test(flags.stdout.toString("utf8"))) copied = false;
+		}
 		if (!copied) {
 			const head = await git(root, ["read-tree", "HEAD"], env);
 			if (head.code !== 0) await git(root, ["read-tree", "--empty"], env); // unborn HEAD

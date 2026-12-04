@@ -361,6 +361,12 @@ test("hostNeutral: agent dir, home, agent types and MCP servers do not change th
 	);
 });
 
+test("hostNeutral: disabled MCP servers and degenerate home paths do not change the hash input", () => {
+	const text = (disabled: string) => `A\nDisabled servers (enable with mcp): ${disabled}\nB /home/ab/x`;
+	expect(hostNeutral(text("jira"), "/home/a/.pi/agent", "/home/a")).toBe("A\nB /home/ab/x");
+	expect(hostNeutral("a/b /home/a/c", "", "/")).toBe("a/b /home/a/c");
+});
+
 test("hostNeutral: where a package is installed does not change the hash input", () => {
 	const read = (root: string) => `read \`${root}/node_modules/@tintinweb/pi-subagents/skills/x/SKILL.md\` first`;
 	expect(hostNeutral(read("/home/a/.pi/agent/npm"), "/home/a/.pi/agent", "/home/a")).toBe(
