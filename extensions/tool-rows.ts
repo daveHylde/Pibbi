@@ -287,10 +287,13 @@ async function watchBackground(id: string, command: string): Promise<void> {
 	pulseTimer = setInterval(() => {
 		if (++tick % 3 === 0 && !checking) {
 			checking = true;
+			// Only calls watched before the scan read /proc may be judged by it.
+			const scanned = [...shared.backgroundBash.keys()];
 			void markedCalls().then((live) => {
 				checking = false;
-				for (const [callId, redraw] of shared.backgroundBash)
-					if (!live.has(callId)) {
+				for (const callId of scanned)
+					if (!live.has(callId) && shared.backgroundBash.has(callId)) {
+						const redraw = shared.backgroundBash.get(callId);
 						shared.backgroundBash.delete(callId);
 						redraw?.();
 					}

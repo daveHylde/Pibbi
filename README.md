@@ -458,8 +458,8 @@ Pibbi itself. Use a **Mono** Nerd Font: it keeps private-use glyphs one cell
 wide, which is the width Pi's renderer assumes, so wrapping and padding stay
 correct. Without a Nerd Font the marks render as boxes.
 
-A reply that carries no status mark at all gets the information icon in blue
-on its first prose line, so every reply still leads with an icon.
+A reply that opens with prose instead of a status mark gets the information
+icon in blue on that first prose line, so every reply still leads with an icon.
 
 The swap is display-only and covers assistant replies: the session and the
 model context keep the plain Unicode marks, so transcripts, exports and

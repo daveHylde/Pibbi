@@ -74,6 +74,10 @@ const MARK_LINE = /^(\s*(?:[-*]\s+)?)([✔ℹ✘➜])️? ?(.*)$/;
 const FENCE = /^\s*(```|~~~)/;
 /** A Markdown block that starts at the margin (heading, table row, quote, list item): never detail. */
 const BLOCK_LINE = /^(?:#{1,6}\s|\s{0,3}[|>]|[-*+]\s|\d+[.)]\s)/;
+/** Prose for the note icon starts at the margin; indented lines are code or list continuations. */
+const PROSE_LINE = /^\S/;
+/** A thematic break: `---`, `***`, `___`. */
+const RULE = /^([-*_])(\s*\1){2,}\s*$/;
 
 /**
  * Split a mark line's text at its first sentence: the head runs to the first
@@ -98,8 +102,8 @@ export function transformStatusMarks(markdown: string): string {
 	const out: string[] = [];
 	let fence = false;
 	let detail = false; // inside the lines under a mark line
-	let marked = false;
-	let firstText = -1; // first plain prose line, for the note icon
+	let marked = false; // a mark line came before any prose line
+	let firstText = -1; // first prose line before any mark, for the note icon
 	for (const line of markdown.split("\n")) {
 		if (FENCE.test(line)) {
 			fence = !fence;
@@ -122,11 +126,12 @@ export function transformStatusMarks(markdown: string): string {
 			out.push(styleDetail(line));
 		} else {
 			detail = false;
-			if (firstText < 0 && line.trim() !== "" && !BLOCK_LINE.test(line)) firstText = out.length;
+			if (firstText < 0 && !marked && PROSE_LINE.test(line) && !BLOCK_LINE.test(line) && !RULE.test(line)) firstText = out.length;
 			out.push(line);
 		}
 	}
-	if (!marked && firstText >= 0) out[firstText] = `${NOTE_ICON}  ${out[firstText]!.trimStart()}`;
+	// Decided by the reply's start, so a mark streaming in later never moves the icon.
+	if (firstText >= 0) out[firstText] = `${NOTE_ICON} \u00a0${out[firstText]}`;
 	return out.join("\n");
 }
 

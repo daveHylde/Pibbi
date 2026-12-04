@@ -52,6 +52,16 @@ test("a reply with no mark gets the blue note icon on its first prose line only"
 	assert.ok(!transformStatusMarks("✔ Done.\n\nPlain.\n").includes(NOTE_ICON));
 });
 
+test("the note icon stays put while a reply streams in a later mark", () => {
+	assert.equal(transformStatusMarks("Lead.\n"), `${NOTE_ICON}  Lead.\n`);
+	assert.ok(transformStatusMarks("Lead.\n\n✔ Done.\n").startsWith(`${NOTE_ICON}  Lead.\n`));
+});
+
+test("the note icon skips indented code and rules", () => {
+	assert.equal(transformStatusMarks("    code\n\nBody.\n"), `    code\n\n${NOTE_ICON}  Body.\n`);
+	assert.equal(transformStatusMarks("---\nBody.\n"), `---\n${NOTE_ICON}  Body.\n`);
+});
+
 test("code fences pass through, marks and all", () => {
 	const fenced = "```\n✔ not a mark\n  not detail\n```\n";
 	assert.equal(transformStatusMarks(fenced), fenced);
