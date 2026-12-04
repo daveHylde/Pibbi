@@ -31,11 +31,11 @@ and Pibbi leaves it alone.
 ## What Pibbi is opinionated about
 
 - **Change repositories in worktrees**, on a branch, never in the primary
-  checkout — one of five shipped [core rules](#core-rules), each switchable.
+  checkout — one of eight shipped [core rules](#core-rules), each switchable.
 - **Matt Pocock's engineering flow**, vendored: grill → spec → tickets →
   implement → review → retro, plus TDD, debugging and domain-modeling skills.
 - **The role decides the flow**: `developer` by default (the engineering chain,
-  all five rules, LSP/DAP, jev), `designer` as the second preset.
+  all eight rules, LSP/DAP, jev), `designer` as the second preset.
 - **Claude the way you pay for it**: Claude models run through Claude Code on
   your own Claude subscription ([bundled bridge](#claude-through-the-bridge)),
   never through a pi API key.
@@ -164,7 +164,7 @@ every run. Sections are mutated, not the whole prompt, so Pi patches only what
 changed and the prompt cache survives — and turning one rule off costs one
 section, not all of them.
 
-Exactly these five rules ship:
+Exactly these eight rules ship, the same set as Clibbi's `style` plugin (harness names aside):
 
 | Id | Section tag | Rule |
 | --- | --- | --- |
@@ -173,6 +173,9 @@ Exactly these five rules ship:
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: answer first, then telegraphic facts; at most three status-marked lines, no routine passes, file lists or recaps. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and custom thinking level; never pin provider tiers (haiku/sonnet/opus) or literal models; pick the least capable tier that fits, resolved through the active profile, where a tier settings do not override inherits the profile's model. |
+| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, docs, browser work and hard bugs; one Explore call orients before an edit; Verifier and reviewers after changes. |
+| `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
+| `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
 
 ### Configuring rules
 

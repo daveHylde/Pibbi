@@ -30,6 +30,9 @@ const EXPECTED_SECTIONS: Record<string, string> = {
 	pibbi_user_input: "Put anything that needs the user's input",
 	pibbi_output_style: "Answer first, then telegraphic facts",
 	pibbi_subagent_dispatch: "Dispatch subagents without a model override",
+	pibbi_main_thread_writes: "The main thread owns the task's context and writes its code",
+	pibbi_one_slice: "Scope a session to one ticket or vertical slice",
+	pibbi_smallest_change: "No abstraction, option or \"for later\" code",
 };
 
 /**

@@ -124,6 +124,41 @@ export const CORE_RULES: CoreRule[] = [
 			"Hand each subagent one small, fully specified, read-only job where possible, and never run parallel writers on the same change.",
 		].join("\n"),
 	},
+	{
+		id: "main-thread-writes",
+		tag: "pibbi_main_thread_writes",
+		title: "Main thread writes; subagents read and review",
+		markers: ["main thread writes; subagents read and review", "orientation before an edit"],
+		body: [
+			"The main thread owns the task's context and writes its code; delegate the reading and waiting that would flood that context.",
+			"Delegate work that needs more than about three tool calls, reads large output or waits on something slow; do a single quick check inline.",
+			"Search the codebase → Explore; external docs and APIs → Researcher; anything in a browser → Browser; a hard bug → Diagnoser.",
+			"Orientation before an edit (finding references and consumers, related patterns, rules and docs) → one Explore call with a combined brief, returning conclusions and file:line. Main reads only the files it will edit, plus the handoff/skill that drive the plan. Default to Explore when unsure: keep main's context for decisions and edits.",
+			"After code changes → Verifier; on non-trivial diffs also CorrectnessReviewer and SpecReviewer, in parallel. Run independent read-only agents in one message.",
+			"Keep subagent reports short and verify a claim with one targeted check.",
+		].join("\n"),
+	},
+	{
+		id: "one-slice",
+		tag: "pibbi_one_slice",
+		title: "One slice per session",
+		markers: ["one slice per session", "never plan and implement in the same session"],
+		body: [
+			"Scope a session to one ticket or vertical slice; implementing it is main-thread work, never fanned out to implementer subagents.",
+			"Never plan and implement in the same session: save the spec and tickets to the issue tracker or markdown, then implement each ticket in a fresh session.",
+			"After three failed attempts at the same bug, stop and hand off (auto-handoff skill) with what was tried and the exact next step.",
+		].join("\n"),
+	},
+	{
+		id: "smallest-change",
+		tag: "pibbi_smallest_change",
+		title: "Smallest complete change",
+		markers: ["smallest complete change"],
+		body: [
+			'No abstraction, option or "for later" code the task does not need.',
+			"Finish every caller, test and fixture the change breaks; fix root causes once, in shared code; match the surrounding idiom.",
+		].join("\n"),
+	},
 ];
 
 interface ResolvedSettings {
