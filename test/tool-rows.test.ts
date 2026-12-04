@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { transformStatusMarks } from "../extensions/status-icons.ts";
+import { MARK_HANG, transformStatusMarks } from "../extensions/status-icons.ts";
 import {
 	RED,
 	REASONING_PROPERTY,
@@ -239,7 +239,8 @@ test("icon column: replies, user messages and tool rows share icon and text colu
 	const reply = placeReply(
 		[
 			pad(` ${status}done thing`),
-			pad("    hanging line"),
+			// status-icons.ts hangs detail lines with no-break spaces (Pi's Markdown strips plain ones).
+			pad(` ${MARK_HANG}hanging line`),
 			"",
 			pad(" plain paragraph"),
 			`\x1b]133;B\x07\x1b]133;C\x07${pad(` ${status}last`)}`,
