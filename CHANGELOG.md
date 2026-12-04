@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.2.0] - 2026-12-04
+
+### Improvements
+
+- **`/to-spec` and `/to-tickets` open the draft in your editor before publishing.** The draft (the spec, or every ticket in one file) opens in `$VISUAL`/`$EDITOR` in a new terminal window; your edits win, then a card asks Publish / Edit again / Cancel. The final reply shows everything published in full, with links. Nothing to do. Verified by the prompt-template tests.
+
 ## [2.1.0] - 2026-12-04
 
 ### New Features
