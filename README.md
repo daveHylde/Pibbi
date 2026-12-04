@@ -484,7 +484,8 @@ call, and user messages, replies and Pi's plain notices in that same column.
   the tool family, the call's
   `reasoning` phrase, then a right-aligned summary — `3 lines`, `+12/-4`,
   `42 matches in 8 files`, bash's elapsed time or a red `exit 2`. A running
-  call gets a dim spinner left of its icon and a live elapsed time. A settled
+  call's icon slides three cells left and back while it runs, with a live
+  elapsed time. A settled
   call with work still running behind it — a background subagent, or a
   process a bash call left running (`cmd &`; found by a `PIBBI_TOOL_CALL`
   env marker, Linux only) — gets a slow dim pulse instead, until that work

@@ -450,10 +450,9 @@ test("draft thumbnails: more pictures than fit wrap to the next row", () => {
 	assert.match(plain(rows.at(-1)!), /\[img5\]$/);
 });
 
-test("backgroundLead: a dim pulse, distinct from the spinner, two cells wide", async () => {
-	const { BACKGROUND_PULSE, SPINNER, backgroundLead } = await import("../extensions/tool-rows-lib.ts");
+test("backgroundLead: a dim pulse, two cells wide", async () => {
+	const { BACKGROUND_PULSE, backgroundLead } = await import("../extensions/tool-rows-lib.ts");
 	const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
-	assert.ok(BACKGROUND_PULSE.every((f) => !SPINNER.includes(f)));
 	assert.equal(plain(backgroundLead(0)), `${BACKGROUND_PULSE[0]} `);
 	assert.equal(plain(backgroundLead(0)).length, 2);
 });
@@ -482,10 +481,21 @@ test("mayBackground: a lone & or nohup/setsid/disown; not && or redirections", a
 	for (const c of ["a && b", "cmd 2>&1 | tail", "cmd &> log", "cmd >& log", "echo hi"]) assert.equal(mayBackground(c), false, c);
 });
 
-test("spinnerLead: a dim braille frame per SPIN_MS, two cells wide", async () => {
-	const { DIM, RESET, SPINNER, SPIN_MS, spinnerLead } = await import("../extensions/tool-rows-lib.ts");
-	assert.equal(spinnerLead(0), `${DIM}${SPINNER[0]}${RESET} `);
-	assert.equal(spinnerLead(SPIN_MS * 3 + 1), `${DIM}${SPINNER[3]}${RESET} `);
-	assert.equal(spinnerLead(SPIN_MS * SPINNER.length), spinnerLead(0));
-	assert.equal(spinnerLead(0).replace(/\x1b\[[0-9;]*m/g, "").length, 2);
+test("iconShift: home, out ICON_TRAVEL cells and back, one step per SPIN_MS", async () => {
+	const { ICON_TRAVEL, SPIN_MS, iconShift } = await import("../extensions/tool-rows-lib.ts");
+	const path = Array.from({ length: 2 * ICON_TRAVEL }, (_, i) => iconShift(i * SPIN_MS + 1));
+	assert.deepEqual(path, [0, 1, 2, 3, 2, 1]);
+	assert.equal(iconShift(2 * ICON_TRAVEL * SPIN_MS), iconShift(0));
+});
+
+test("bounceIcon: moves the row icon into the lead, its home cell blank; width kept", async () => {
+	const { ICON_TRAVEL, RESET, bounceIcon, iconCell } = await import("../extensions/tool-rows-lib.ts");
+	const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+	const line = `${iconCell("X", "\x1b[33m")}read it`;
+	assert.deepEqual(bounceIcon(line, 0), { lead: " ".repeat(ICON_TRAVEL), line });
+	const moved = bounceIcon(line, 2);
+	assert.equal(plain(moved.lead), " X ");
+	assert.ok(moved.lead.includes(`\x1b[33mX${RESET}`));
+	assert.equal(plain(moved.line), "   read it");
+	assert.equal(plain(bounceIcon(line, ICON_TRAVEL).lead), "X  ");
 });

@@ -70,7 +70,8 @@ import {
 	expandClipboardLabels,
 	skillRow,
 	SPIN_MS,
-	spinnerLead,
+	bounceIcon,
+	iconShift,
 	BACKGROUND_MARKER,
 	backgroundLead,
 	markedCalls,
@@ -186,8 +187,9 @@ function fitRow(line: string, width: number): string {
 /**
  * Lines that start with the icon column, placed in the icon column + center and fitted to it
  * (never wrapped), painted with a square row background over the block, its right pad and, with
- * room, two cells left of the icon column. A `lead` (the working spinner) goes left of that
- * when there is room right of the gutter.
+ * room, two cells left of the icon column. A `lead` (the background pulse) goes left of that
+ * when there is room right of the gutter; `bounce` (a running row) moves the first line's icon
+ * that many cells left into such a lead instead.
  * `gutter` text goes in the gutter of the first line when the layout has one; a function `source`
  * gets whether it does. `right(cells)` text goes in the right column of the first line when the
  * layout has one, after a 2-cell gap. `live` rows rerender every time.
@@ -202,6 +204,7 @@ class Rows {
 			dim?: boolean;
 			pad?: number;
 			lead?: string;
+			bounce?: number;
 			gutter?: () => string;
 			right?: (cells: number) => string;
 			live?: boolean;
@@ -211,19 +214,26 @@ class Rows {
 		this.cache = undefined;
 	}
 	render(width: number): string[] {
-		const { background, pad = 1, lead = "", live = false } = this.opts;
+		const { background, pad = 1, bounce, live = false } = this.opts;
 		const hasGutter = layout(width).gutter > 0;
 		const gutter = hasGutter && this.opts.gutter ? this.opts.gutter() : "";
 		if (!live && this.cache?.width === width && this.cache.gutter === gutter) return this.cache.lines;
 		const { iconStart, text } = frame(width, pad);
 		const fit = ICON_COL + text;
 		const gutterWidth = visibleWidth(gutter);
-		const leadWidth = visibleWidth(lead);
-		const lines = typeof this.source === "function" ? this.source(hasGutter) : this.source;
+		let lines = typeof this.source === "function" ? this.source(hasGutter) : this.source;
 		const left = gutter && iconStart >= gutterWidth ? gutter : "";
 		const used = left ? gutterWidth : 0;
 		// Background cells left of the icon column: on every line, or none, so the block keeps one edge.
 		const deco = background && iconStart - used >= 2 ? 2 : 0;
+		let lead = this.opts.lead ?? "";
+		if (bounce !== undefined && lines.length) {
+			const moved = bounceIcon(lines[0]!, bounce);
+			lead = moved.lead;
+			// Without room for the lead the icon stays home.
+			if (iconStart - used - deco >= visibleWidth(lead)) lines = [moved.line, ...lines.slice(1)];
+		}
+		const leadWidth = visibleWidth(lead);
 		const before = leadWidth && iconStart - used - deco >= leadWidth ? lead : "";
 		const rendered = lines.map((line, i) => {
 			const margin =
@@ -363,7 +373,8 @@ toolProto.render = function (width: number): string[] {
 		{
 			dim: true,
 			pad: this.outputPad,
-			lead: isPartial ? spinnerLead(Date.now()) : working ? backgroundLead(Date.now()) : "",
+			lead: !isPartial && working ? backgroundLead(Date.now()) : "",
+			bounce: isPartial ? iconShift(Date.now()) : undefined,
 			gutter: () => gutterText(start, elapsedMs, muted),
 		},
 	);
@@ -521,7 +532,7 @@ export default function (pi: ExtensionAPI) {
 			return new Rows((gutter) => buildRow(name, context.args ?? args ?? {}, {}, { isPartial: true, elapsedMs: elapsed(), gutter }), {
 				dim: true,
 				pad: context.outputPad,
-				lead: spinnerLead(Date.now()),
+				bounce: iconShift(Date.now()),
 				gutter: () => gutterText(startedAt.get(id), elapsed(), muted),
 				live: true,
 			});
