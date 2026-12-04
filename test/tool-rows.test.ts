@@ -458,21 +458,28 @@ test("backgroundLead: a dim pulse, distinct from the spinner, two cells wide", a
 	assert.equal(plain(backgroundLead(0)).length, 2);
 });
 
-test("processesMarked: finds a detached descendant carrying the call's marker until it exits", async () => {
+test("markedCalls: holds a call's id while a process carrying its marker lives", async () => {
 	const { spawn } = await import("node:child_process");
-	const { BACKGROUND_MARKER, processesMarked } = await import("../extensions/tool-rows-lib.ts");
+	const { BACKGROUND_MARKER, markedCalls } = await import("../extensions/tool-rows-lib.ts");
 	const id = `test-${process.pid}-${Date.now()}`;
-	assert.deepEqual(processesMarked(id), []);
+	assert.equal((await markedCalls()).has(id), false);
 	const child = spawn("sleep", ["30"], { env: { ...process.env, [BACKGROUND_MARKER]: id }, stdio: "ignore", detached: true });
 	await new Promise((r) => setTimeout(r, 100));
 	try {
-		assert.deepEqual(processesMarked(id), [child.pid]);
-		assert.deepEqual(processesMarked(`${id}x`), []);
+		const live = await markedCalls();
+		assert.equal(live.has(id), true);
+		assert.equal(live.has(`${id}x`), false);
 	} finally {
 		child.kill();
 	}
 	await new Promise((r) => child.on("exit", r));
-	assert.deepEqual(processesMarked(id), []);
+	assert.equal((await markedCalls()).has(id), false);
+});
+
+test("mayBackground: a lone & or nohup/setsid/disown; not && or redirections", async () => {
+	const { mayBackground } = await import("../extensions/tool-rows-lib.ts");
+	for (const c of ["sleep 5 &", "cmd > /tmp/x.log 2>&1 & pid=$!", "nohup srv", "setsid x", "a & b"]) assert.equal(mayBackground(c), true, c);
+	for (const c of ["a && b", "cmd 2>&1 | tail", "cmd &> log", "cmd >& log", "echo hi"]) assert.equal(mayBackground(c), false, c);
 });
 
 test("spinnerLead: a dim braille frame per SPIN_MS, two cells wide", async () => {

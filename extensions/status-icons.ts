@@ -55,6 +55,9 @@ export const STATUS_ICONS: Record<string, string> = {
 	"➜": "\x1b[34m\u{f0056}\x1b[39m", // ➜ nf-md-arrow_right_circle
 };
 
+/** Blue information icon leading a reply that carries no status mark (a progress note). */
+export const NOTE_ICON = "\x1b[34m\u{f02fc}\x1b[39m";
+
 /** Dim on / dim off (SGR 2 / SGR 22). */
 export const DIM = "\x1b[2m";
 export const DIM_OFF = "\x1b[22m";
@@ -95,6 +98,8 @@ export function transformStatusMarks(markdown: string): string {
 	const out: string[] = [];
 	let fence = false;
 	let detail = false; // inside the lines under a mark line
+	let marked = false;
+	let firstText = -1; // first plain prose line, for the note icon
 	for (const line of markdown.split("\n")) {
 		if (FENCE.test(line)) {
 			fence = !fence;
@@ -112,13 +117,16 @@ export function transformStatusMarks(markdown: string): string {
 			const bold = head ? `**${head}**` : "";
 			out.push(`${m[1]}${STATUS_ICONS[m[2]!]}  ${bold}${tail}`);
 			detail = true;
+			marked = true;
 		} else if (detail && line.trim() !== "" && !BLOCK_LINE.test(line)) {
 			out.push(styleDetail(line));
 		} else {
 			detail = false;
+			if (firstText < 0 && line.trim() !== "" && !BLOCK_LINE.test(line)) firstText = out.length;
 			out.push(line);
 		}
 	}
+	if (!marked && firstText >= 0) out[firstText] = `${NOTE_ICON}  ${out[firstText]!.trimStart()}`;
 	return out.join("\n");
 }
 

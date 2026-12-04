@@ -73,7 +73,8 @@ import {
 	spinnerLead,
 	BACKGROUND_MARKER,
 	backgroundLead,
-	processesMarked,
+	markedCalls,
+	mayBackground,
 	startOf,
 	statLine,
 } from "./tool-rows-lib.ts";
@@ -197,6 +198,8 @@ class Rows {
 		private readonly source: string[] | ((gutter: boolean) => string[]),
 		private readonly opts: {
 			background?: (text: string) => string;
+			/** Dim the row text (tool rows: quieter than the replies around them). */
+			dim?: boolean;
 			pad?: number;
 			lead?: string;
 			gutter?: () => string;
@@ -227,7 +230,11 @@ class Rows {
 				i === 0
 					? left + " ".repeat(iconStart - used - deco - (before ? leadWidth : 0)) + before
 					: " ".repeat(iconStart - deco);
-			if (!background) return margin + fitRow(line, fit);
+			if (!background) {
+				const fitted = fitRow(line, fit);
+				// Every RESET also ends the dim: reopen it after each one.
+				return margin + (this.opts.dim ? `${DIM}${fitted.split(RESET).join(`${RESET}${DIM}`)}${RESET}` : fitted);
+			}
 			const fitted = fitRow(line, fit);
 			const padded = " ".repeat(deco) + fitted + " ".repeat(Math.max(0, fit + pad - visibleWidth(fitted)));
 			// Foreground RESETs also clear the background: paint each reset-delimited segment.
@@ -271,17 +278,25 @@ const PULSE_MS = SPIN_MS * 3;
 let pulseTimer: ReturnType<typeof setInterval> | undefined;
 
 /** Keeps a bash call's row pulsing while a process it left behind runs. */
-function watchBackground(id: string): void {
-	if (!processesMarked(id).length) return;
+async function watchBackground(id: string, command: string): Promise<void> {
+	if (!mayBackground(command) || !(await markedCalls()).has(id)) return;
 	shared.backgroundBash.set(id, undefined);
 	if (pulseTimer) return;
 	let tick = 0;
+	let checking = false;
 	pulseTimer = setInterval(() => {
-		const check = ++tick % 3 === 0;
-		for (const [callId, redraw] of shared.backgroundBash) {
-			if (check && !processesMarked(callId).length) shared.backgroundBash.delete(callId);
-			redraw?.();
+		if (++tick % 3 === 0 && !checking) {
+			checking = true;
+			void markedCalls().then((live) => {
+				checking = false;
+				for (const [callId, redraw] of shared.backgroundBash)
+					if (!live.has(callId)) {
+						shared.backgroundBash.delete(callId);
+						redraw?.();
+					}
+			});
 		}
+		for (const redraw of shared.backgroundBash.values()) redraw?.();
 		if (!shared.backgroundBash.size) {
 			clearInterval(pulseTimer);
 			pulseTimer = undefined;
@@ -343,7 +358,7 @@ toolProto.render = function (width: number): string[] {
 	const rows = new Rows(
 		(gutter) => buildRow(this.toolName, this.args ?? {}, result, { isError, isPartial, expanded: this.expanded, elapsedMs: elapsedMs ?? 0, gutter }),
 		{
-			background: paint(shared.ui?.theme, isPartial ? "toolPendingBg" : isError ? "toolErrorBg" : "toolSuccessBg"),
+			dim: true,
 			pad: this.outputPad,
 			lead: isPartial ? spinnerLead(Date.now()) : working ? backgroundLead(Date.now()) : "",
 			gutter: () => gutterText(start, elapsedMs, muted),
@@ -425,11 +440,10 @@ function createMarkedBashTool(cwd: string) {
 		...source,
 		async execute(id: string, params: any, ...more: any[]) {
 			const tool = createBashTool(cwd, { spawnHook: (spawn: any) => ({ ...spawn, env: { ...spawn.env, [BACKGROUND_MARKER]: id } }) });
-			try {
-				return await (tool.execute as any).call(tool, id, params, ...more);
-			} finally {
-				watchBackground(id);
-			}
+			// A failed or aborted call's processes are killed with it: watch only calls that returned.
+			const result = await (tool.execute as any).call(tool, id, params, ...more);
+			await watchBackground(id, String(params?.command ?? ""));
+			return result;
 		},
 	};
 }
@@ -502,7 +516,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			const elapsed = () => Date.now() - (startedAt.get(id) ?? Date.now());
 			return new Rows((gutter) => buildRow(name, context.args ?? args ?? {}, {}, { isPartial: true, elapsedMs: elapsed(), gutter }), {
-				background: paint(theme, "toolPendingBg"),
+				dim: true,
 				pad: context.outputPad,
 				lead: spinnerLead(Date.now()),
 				gutter: () => gutterText(startedAt.get(id), elapsed(), muted),
@@ -528,7 +542,7 @@ export default function (pi: ExtensionAPI) {
 			const inBackground = shared.backgroundBash.has(id);
 			if (inBackground && context?.invalidate) shared.backgroundBash.set(id, () => context.invalidate());
 			return new Rows((gutter) => buildRow(name, args, result, { isError, expanded, elapsedMs, gutter }), {
-				background: paint(theme, isError ? "toolErrorBg" : "toolSuccessBg"),
+				dim: true,
 				pad: context?.outputPad,
 				lead: inBackground ? backgroundLead(Date.now()) : undefined,
 				live: inBackground,

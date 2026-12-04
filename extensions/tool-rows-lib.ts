@@ -6,7 +6,7 @@
  * queued-messages) import `frame`, `layout`, `ICON_COL`, `ICONS`, `DIM` and
  * `RESET` from here rather than carrying their own copy.
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename } from "node:path";
 
@@ -58,22 +58,28 @@ export const backgroundLead = (now: number): string =>
 /** Env var bash calls export with their tool call id; every process they start inherits it. */
 export const BACKGROUND_MARKER = "PIBBI_TOOL_CALL";
 
-/** Live processes carrying `id` as their marker (Linux /proc; elsewhere none). */
-export function processesMarked(id: string): number[] {
-	const needle = `\0${BACKGROUND_MARKER}=${id}\0`;
+/** Can this command leave a process running after it returns (`cmd &`, nohup, setsid, disown)? */
+export const mayBackground = (command: string): boolean => /(?<![&|<>])&(?![&>])|\b(?:nohup|setsid|disown)\b/.test(command);
+
+/** Tool call ids that live processes carry as their marker, in one async pass (Linux /proc; elsewhere none). */
+export async function markedCalls(): Promise<Set<string>> {
+	const calls = new Set<string>();
 	let pids: string[];
 	try {
-		pids = readdirSync("/proc").filter((name) => /^\d+$/.test(name));
+		pids = (await readdir("/proc")).filter((name) => /^\d+$/.test(name));
 	} catch {
-		return [];
+		return calls;
 	}
-	const found: number[] = [];
-	for (const pid of pids) {
-		try {
-			if (`\0${readFileSync(`/proc/${pid}/environ`, "latin1")}`.includes(needle)) found.push(Number(pid));
-		} catch {}
-	}
-	return found;
+	const prefix = `${BACKGROUND_MARKER}=`;
+	await Promise.all(
+		pids.map(async (pid) => {
+			try {
+				for (const entry of (await readFile(`/proc/${pid}/environ`, "latin1")).split("\0"))
+					if (entry.startsWith(prefix)) calls.add(entry.slice(prefix.length));
+			} catch {}
+		}),
+	);
+	return calls;
 }
 
 /**
