@@ -2,7 +2,7 @@
 
 export const SOFT = 100_000;
 export const HANDOFF = 175_000;
-const STEP = 25_000;
+export const STEP = 25_000;
 
 /** 0 below 100k, 1 (soft: next natural break) to 175k, then 2 at 175k, 3 at 200k, … — each new level earns one notice. */
 export const nudgeLevel = (tokens: number) =>
@@ -11,11 +11,18 @@ export const nudgeLevel = (tokens: number) =>
 type Reserve = { reserveTokens?: number };
 export type Settings = { compaction?: Reserve & { modelOverrides?: Record<string, Reserve> } };
 
-/** Token count where pi auto-compacts `provider/modelId`: window − reserve, resolved like pi (override → default → 16384). */
-export const compactionPoint = (settings: Settings, model: string, window: number) => {
+/** Context size the extension compacts at, whatever the window. */
+export const COMPACT_AT = 250_000;
+
+/** Token count where pi itself auto-compacts `provider/modelId`: window − reserve, resolved like pi (override → default → 16384). */
+export const piCompactionPoint = (settings: Settings, model: string, window: number) => {
 	const c = settings.compaction;
 	return window - (c?.modelOverrides?.[model]?.reserveTokens ?? c?.reserveTokens ?? 16_384);
 };
+
+/** Effective compaction point: 250k, or pi's own point when the window puts that lower. */
+export const compactionPoint = (settings: Settings, model: string, window: number) =>
+	Math.min(COMPACT_AT, piCompactionPoint(settings, model, window));
 
 type Usage = { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; totalTokens?: number };
 type Entry = { type: string; message?: { role?: string; stopReason?: string; usage?: Usage } };

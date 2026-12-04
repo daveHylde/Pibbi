@@ -711,6 +711,11 @@ shown only until the first report after a compaction).
 | 100k | yellow | hand off at the next natural break (ticket done, PR opened) |
 | 175k, then every 25k | red | finish the step in progress, then hand off |
 
+Compaction is the fallback, at 250k whatever the window: the extension starts it
+once a run settles, never mid-run. Pi's own `window −
+compaction.reserveTokens` point still applies when it is lower (200K windows
+compact at ~184k), so leave `reserveTokens` at its default.
+
 The notes point at an `auto-handoff` skill, which you bring. They are stored in
 the session rather than injected per request, so the prompt cache is never
 re-written. Headless sessions (subagents, workflows) get no notes.

@@ -1,8 +1,10 @@
 /**
  * Context budget nudge — hand-off nudges by context size.
  *
- * Hand-off is the main flow; compaction (250k via compaction.reserveTokens) is the
- * fallback. Footer shows `Nk/<compaction point>k` (warning ≥100k, error ≥175k), N being the context size
+ * Hand-off is the main flow; compaction is the fallback, at 250k whatever the window (or pi's own
+ * window − reserveTokens point when that is lower, e.g. 200K windows). Pi compacts natively only at
+ * window − reserveTokens, so this extension starts the 250k compaction itself once a run settles
+ * (compacting aborts a running agent). Footer shows `Nk/<compaction point>k` (warning ≥100k, error ≥175k), N being the context size
  * the provider (Anthropic via claude-bridge, OpenCode) last reported; `~Nk` is pi's estimate, shown
  * only until the first report after a compaction. Crossing 100k stores one hidden soft notice (hand
  * off at the next natural break); crossing 175k (and every further 25k, stronger wording) a firm one
@@ -24,7 +26,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { compactionPoint, HANDOFF, nudgeLevel, reportedTokens, type Settings, SOFT } from "./context-nudge-lib.ts";
+import { compactionPoint, HANDOFF, nudgeLevel, piCompactionPoint, reportedTokens, type Settings, SOFT, STEP } from "./context-nudge-lib.ts";
 
 const settingsFile = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "settings.json");
 const readSettings = (): Settings => {
@@ -50,24 +52,53 @@ export default function (pi: ExtensionAPI) {
 	let settings = readSettings();
 	let level = 0; // highest nudge level already sent
 	let marathon = false;
+	let compacting = false;
+	let failedAt = 0; // context size of the last failed compaction; no retry until it grows a step
 
-	const update = (ctx: ExtensionContext) => {
-		if (!ctx.hasUI) return;
-		if (repoNudge()) return ctx.ui.setStatus("ctx-budget", undefined);
+	const measure = (ctx: ExtensionContext) => {
 		const usage = ctx.getContextUsage();
 		// Tokens as Anthropic / OpenCode last reported them. Without a report since the last
 		// compaction, fall back to pi's estimate, marked `~`; nothing at all counts as empty.
 		const reported = reportedTokens(ctx.sessionManager.getBranch() as any);
 		const tokens = reported ?? usage?.tokens ?? 0;
-		const approx = reported === undefined && !!usage?.tokens ? "~" : "";
-		const k = Math.round(tokens / 1000);
 		const window = usage?.contextWindow ?? ctx.model?.contextWindow;
-		const cap =
-			ctx.model && window
-				? marathon
-					? window
-					: compactionPoint(settings, `${ctx.model.provider}/${ctx.model.id}`, window)
-				: undefined;
+		const model = ctx.model && `${ctx.model.provider}/${ctx.model.id}`;
+		const approx = reported === undefined && !!usage?.tokens ? "~" : "";
+		return { tokens, window, model, approx };
+	};
+
+	// Pi compacts on its own only at window − reserveTokens; below that the 250k compaction is ours.
+	// Started once the run settles: ctx.compact() aborts a running agent, so never mid-run.
+	const maybeCompact = (ctx: ExtensionContext) => {
+		if (!ctx.hasUI || marathon || compacting || repoNudge()) return;
+		const { tokens, window, model } = measure(ctx);
+		if (!model || !window || tokens < failedAt + STEP) return;
+		const point = compactionPoint(settings, model, window);
+		if (tokens < point || point >= piCompactionPoint(settings, model, window)) return;
+		compacting = true;
+		ctx.compact({
+			onComplete: () => {
+				compacting = false;
+				failedAt = 0;
+			},
+			onError: (error) => {
+				compacting = false;
+				if (/cancel|abort/i.test(error.message)) return; // e.g. a handoff replaced the session
+				failedAt = tokens;
+				try {
+					ctx.ui.notify(`Compaction failed: ${error.message}`, "error");
+				} catch {} // ctx gone stale with its session
+			},
+		});
+	};
+
+	const update = (ctx: ExtensionContext) => {
+		if (!ctx.hasUI) return;
+		if (repoNudge()) return ctx.ui.setStatus("ctx-budget", undefined);
+		const { tokens, window, model, approx } = measure(ctx);
+		const point = model && window ? compactionPoint(settings, model, window) : undefined;
+		const k = Math.round(tokens / 1000);
+		const cap = marathon ? window : point;
 		const color = tokens >= HANDOFF ? "error" : tokens >= SOFT ? "warning" : "dim";
 		const label = `${approx}${k}k${cap ? `/${Math.round(cap / 1000)}k` : ""}${marathon ? " marathon" : ""}`;
 		ctx.ui.setStatus("ctx-budget", ctx.ui.theme.fg(color, label));
@@ -95,9 +126,23 @@ export default function (pi: ExtensionAPI) {
 	// Marathon skips threshold compaction only; overflow (window full) and manual /compact still run.
 	pi.on("session_before_compact", (event) => (marathon && event.reason === "threshold" ? { cancel: true } : undefined));
 
-	pi.on("session_start", (_e, ctx) => update(ctx));
+	pi.on("session_start", (_e, ctx) => {
+		compacting = false;
+		failedAt = 0;
+		update(ctx);
+	});
 	pi.on("turn_end", (_e, ctx) => update(ctx));
 	pi.on("session_compact", (_e, ctx) => update(ctx));
+	// Deferred past the other settle handlers: a run they request (handoff, a queued prompt) wins,
+	// since compacting would abort it or reject its prompt. Not after Esc: the user is about to type.
+	pi.on("agent_settled", (event, ctx) => {
+		if (event.aborted) return;
+		setTimeout(() => {
+			try {
+				if (ctx.isIdle() && !ctx.hasPendingMessages()) maybeCompact(ctx);
+			} catch {} // session replaced meanwhile (handoff): its ctx is stale
+		}, 0);
+	});
 	pi.on("model_select", (_e, ctx) => {
 		settings = readSettings();
 		update(ctx);
