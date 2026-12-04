@@ -219,8 +219,8 @@ export default function verifyGate(pi: ExtensionAPI) {
 			notify = (msg) => ctx.ui.notify(msg, "warning");
 			const root = await git(resolve(ctx.cwd, params.path), ["rev-parse", "--show-toplevel"]);
 			if (!root) return text(`verify-gate: ${params.path} is not inside a git repo.`);
-			if (rounds === 0) {
-				// A new ship check: review the whole branch, not just what changed in this session.
+			if (rounds === 0 || !bases.has(root)) {
+				// A new ship check (or a repo no earlier round tracked): review the whole branch, not just this session's changes.
 				const upstream = (await git(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])) ?? "origin/main";
 				const fork = await git(root, ["merge-base", "HEAD", upstream]);
 				const tree = fork && (await git(root, ["rev-parse", `${fork}^{tree}`]));
@@ -241,15 +241,16 @@ export default function verifyGate(pi: ExtensionAPI) {
 			if (only) result = content;
 			else pi.sendMessage({ customType: "verify-gate", content, display: true, details }, trigger ? { triggerTurn: true, deliverAs: "followUp" } : undefined);
 		};
+		// verify_gate (`only`) settles just its repo; other repos' pending reviews and failures stay.
 		const endTask = () => {
-			bases.clear();
-			checked.clear();
-			failing.clear();
+			for (const m of [bases, checked]) only ? m.delete(only) : m.clear();
+			only ? failing.delete(only) : failing.clear();
 			rounds = 0;
 		};
+		const failingHere = () => (only ? [...failing].filter((r) => r === only) : [...failing]);
 		// Shown to the user only; no turn is triggered, so the agent cannot talk its way past it.
 		const stillFailing = () => {
-			const repos = [...failing].join(", ");
+			const repos = failingHere().join(", ");
 			endTask();
 			post(
 				only
@@ -261,7 +262,7 @@ export default function verifyGate(pi: ExtensionAPI) {
 			const todo = await changes(only);
 			if (todo.length === 0) {
 				if (manual) ctx.ui.notify("verify-gate: no unverified code changes", "info");
-				failing.size > 0 ? stillFailing() : endTask();
+				failingHere().length > 0 ? stillFailing() : endTask();
 				return result;
 			}
 			rounds++;
@@ -308,7 +309,7 @@ export default function verifyGate(pi: ExtensionAPI) {
 			// Shown collapsed in the terminal; the full reports stay in `content` for the agent and the expanded view.
 			const summary = (head: string) => [head, ...reports.map((r) => `  ${r.line}`)].join("\n");
 			if (!anyFailed) {
-				if (failing.size > 0) {
+				if (failingHere().length > 0) {
 					stillFailing(); // another repo's earlier Verifier failure is unresolved
 					return result;
 				}

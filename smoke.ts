@@ -1175,7 +1175,8 @@ async function runSmoke(): Promise<void> {
 		await checkUpdatePath(pi, root);
 	} finally {
 		await stub.close();
-		await fs.rm(root, { recursive: true, force: true });
+		// Detached helpers a session started can still write into an agent dir here (ENOTEMPTY): retry.
+		await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 	}
 
 	console.log(

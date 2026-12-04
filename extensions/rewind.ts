@@ -378,7 +378,8 @@ export default function rewindExtension(pi: ExtensionAPI) {
 	async function dropOldSafety(root: string, sessionId: string, meta: SessionMeta): Promise<void> {
 		while (meta.safety.length > MAX_SAFETY) {
 			const old = meta.safety.shift();
-			if (old) await git(root, ["update-ref", "-d", old.ref]);
+			// The snapshot /rewind undo restores from keeps its ref (gc would otherwise drop it).
+			if (old && old.ref !== meta.lastRewind?.ref) await git(root, ["update-ref", "-d", old.ref]);
 		}
 	}
 
