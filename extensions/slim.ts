@@ -266,7 +266,9 @@ export default function (pi: ExtensionAPI) {
 		return report;
 	};
 	const accept = (upstreamRules: Record<string, unknown>) => {
-		baseline = { ...baseline, ...snapshot(upstreamRules) }; // keeps the hashes of tools this host lacks
+		const current = snapshot(upstreamRules);
+		// Merge into the file on disk: keeps the hashes of tools this host does not register.
+		baseline = { ...(baseline ?? readBaseline(BASELINE, current).baseline), ...current };
 		writeFileSync(BASELINE, `${JSON.stringify(baseline, null, 1)}\n`);
 		syncDrift();
 	};
