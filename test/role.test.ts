@@ -87,7 +87,7 @@ test("developer is the default and selects everything Pibbi ships", () => {
 	]) {
 		assert.equal(allows(active.role.rules, [id, tag]), true, id);
 	}
-	for (const id of ["icons", "lsp", "dap"]) assert.equal(extensionEnabled(active.role, id), true, id);
+	for (const id of ["icons", "lsp", "dap", "jev"]) assert.equal(extensionEnabled(active.role, id), true, id);
 });
 
 test("designer keeps icons and the light skills and closes the engineering chain", () => {
@@ -106,6 +106,7 @@ test("designer keeps icons and the light skills and closes the engineering chain
 	assert.equal(extensionEnabled(designer, "icons"), true);
 	assert.equal(extensionEnabled(designer, "lsp"), false);
 	assert.equal(extensionEnabled(designer, "dap"), false);
+	assert.equal(extensionEnabled(designer, "jev"), false);
 	assert.equal(promptAllowed(designer, "anything"), true);
 });
 
@@ -405,7 +406,7 @@ test("a role without icons gets plain status marks; a role with icons gets the N
 
 	// developer ships icons
 	stubHost(settings(undefined)).handlers.get("before_agent_start")?.({ systemPromptOptions: {} });
-	assert.equal(transform(markdown), "\x1b[32m\u{f05e1}\x1b[39m \u00a0done\n");
+	assert.equal(transform(markdown), "\x1b[32m\u{f05e0}\x1b[39m \u00a0**done**\n");
 
 	// a role that leaves `icons` out of its extension selection renders the mark as typed
 	const plain = settings({ role: "plain", roles: { plain: { extensions: ["lsp", "dap"] } } });
@@ -422,4 +423,14 @@ test("applyRole is a no-op on prompt options a host does not provide", () => {
 	};
 	applyRole(resolveRole(settings({ role: "designer" })), options);
 	assert.deepEqual(options.sections, { keep: "me" });
+});
+
+test("applyRole drops the jev tool for a role without jev and keeps it for developer", () => {
+	const tools = () => ({ selectedTools: ["read", "jev", "lsp_hover", "jevish"] });
+	const designer = tools();
+	applyRole(resolveRole(settings({ role: "designer" })), designer);
+	assert.deepEqual(designer.selectedTools, ["read", "jevish"]);
+	const developer = tools();
+	applyRole(resolveRole(settings({ role: "developer" })), developer);
+	assert.deepEqual(developer.selectedTools, ["read", "jev", "lsp_hover", "jevish"]);
 });

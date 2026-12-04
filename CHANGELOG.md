@@ -1,5 +1,31 @@
 # Changelog
 
+## [2.0.0] - 2026-12-03
+
+### Breaking Changes
+
+- **The local Pi setup lives in Pibbi.** Extensions, agents, prompts, the theme and skills that were kept in `~/dotfiles/pi` and `~/.agents` move into this package: `extensions/` (slim, auto-continue, context-nudge, verify-gate, handoff, rewind, queued-messages, warning-box, wrap-75, slash-arg-hint, hide-thinking, last-model, remote-pi-autoconfig, chrome-defaults, anthropic-account), `agents/` (Browser, CorrectnessReviewer, Diagnoser, Explore, Researcher, SpecReviewer, Verifier), `prompts/` and `skills/productivity/` (autoship, catch, kickoff, spec-branch, auto-handoff, pibbi-setup), `themes/matte-black.json`. Personal residue stays in dotfiles (see `docs/specs/pibbi-2.0.md`).
+- **Dotfiles `settings.json` declares `pibbi@2.0.0` only.** Per-file `extensions` entries and their `extensionChangelogVersions` are gone.
+
+### New Features
+
+- **Anthropic account indicator.** With the claude-bridge provider active, the status line shows the claude.ai account it bills, read from `.claude.json` in `CLAUDE_CONFIG_DIR` (default `~/.claude`, then `~/.claude.json`). Hidden for other providers or when no account record is readable.
+- **Host config: `pibbi-host.json`.** Machine-specific behaviour (hidden skills, Chrome hosts, loose resources the host keeps on purpose, `lazyGroups`) is read from `pibbi-host.json` in the Pi agent directory, or the file `PI_PIBBI_HOST` names. A missing file means published defaults; a malformed one is reported once per session. Example: `config/pibbi-host.example.json`.
+- **`/pibbi doctor` pin-drift and loose-resource checks.** Host setup merges Pibbi's defaults into `~/.pi/agent` config without clobbering the user's keys, reports exact-pin drift against `package.json`, and flags loose extension/agent files that are not listed in `allowLooseResources`.
+- **`scripts/pibbi-setup`.** Wizard for LSP binary paths, jev's Requesty endpoint, provider login and keys, per-host provider entries and omarchy presence. Writes into `~/.pi/agent`, never commits, never touches auth beyond prompting. Run it with the `/pibbi-setup` prompt.
+- **OpenCode Go key rotation ships with Pibbi.** `vendor/pi-opencode-go-rotation/` is lnilluv's [`@lnilluv/pi-opencode-go-rotation`](https://www.npmjs.com/package/@lnilluv/pi-opencode-go-rotation) 1.5.3 with the stall-watchdog patches the local fork carried (see [`THIRD-PARTY.md`](THIRD-PARTY.md)). On by default, toggleable in `pi config`. `/pibbi doctor` reports a second copy — the npm package or the old local path package — as a twin.
+- **`context7-mcp` skill and `/context7-mcp` prompt.** Library and framework questions are answered from current Context7 docs through the bundled `context7` MCP server. Ships in `skills/engineering/`, role-gated and toggleable like the rest of the suite.
+- **`jev` ships with Pibbi.** The TypeSafe Jev classifier tool, routed through Requesty, is `extensions/jev.ts` on the vendored pi-typesafe client (`vendor/pi-typesafe`). It registers only when `REQUESTY_API_KEY` is set; without it `/pibbi doctor` reports jev as disabled. The endpoint comes from `pibbi-host.json` `jev.endpoint` (default `https://router.requesty.ai`), which the wizard's new jev step writes. Role id `jev`: on for `developer`, off for `designer`. CorrectnessReviewer and SpecReviewer list `ext:jev` again.
+- **Slim fixes drift through a PR; its personal lists live in `pibbi-host.json`.** From a dev checkout, `scripts/slim-sync` fixes upstream drift on a `slim-sync/*` branch and opens a PR, never committing to main; a plain install only reports. `/pibbi doctor` names a leftover agent-dir `slim.ts`. See [Request cost](README.md#request-cost-slim).
+
+### Improvements
+
+- **Every message in sitrep form.** The output-style rule now covers every message, progress notes included, and ➜ names only what the agent does next; anything the user must do goes through the ask-user tool.
+- **Merge-write defaults.** Shipped config (`subagents.json`, `pi-vcc-config.json`, `hermes-memory-config.json`, `mcp-adapter.json`) is merged into the host's copy: keys the user set win, new keys arrive.
+- **Pinned dependencies.** Absorbed packages are exact-pinned (see [`THIRD-PARTY.md`](THIRD-PARTY.md)); `pi-rtk-optimizer` is an opt-in install, not a dependency; `pi-typesafe`'s library is vendored for jev.
+- **Lazy tool groups default to chrome, remote, workflow, jev and memory.** `lsp` and `dbg` are eager so the developer role keeps its LSP and DAP tools. Set `lazyGroups` in `pibbi-host.json` to change the set.
+- **Filled status icons.** The ✔ ℹ ✘ ➜ marks render as filled-circle Nerd Font icons instead of outlined ones; the README's `font-codepoint-map` line carries the new codepoints.
+- **Slim keeps the `reasoning` contract whole.** Parameter-description trimming no longer clips the injected `reasoning` property, so its guidance reaches the model intact.
 ## [1.13.1] - 2026-12-03
 
 ### Fixes

@@ -495,6 +495,14 @@ async function checkPublished(): Promise<void> {
 		),
 		`${published.filter((file) => file.startsWith("vendor/rpiv-ask-user-question/")).length} files from the vendored card`,
 	);
+	// The key-rotation fork ships its built dist, manifest, licence and patch log together.
+	check(
+		"vendor/pi-opencode-go-rotation/ ships in the tarball",
+		["package.json", "LICENSE", "PATCHES.md", "dist/index.js", "dist/config-store.js"].every((file) =>
+			published.includes(`vendor/pi-opencode-go-rotation/${file}`),
+		),
+		`${published.filter((file) => file.startsWith("vendor/pi-opencode-go-rotation/")).length} files from the vendored rotation`,
+	);
 }
 
 /**
@@ -534,6 +542,15 @@ async function checkBundled(agentDir: string, cwd: string): Promise<void> {
 		"the vendored ask-user card offers ask_user_question",
 		run.tools.includes("ask_user_question"),
 		run.tools.includes("ask_user_question") ? "ask_user_question" : "not offered",
+	);
+
+	// The vendored key-rotation fork registers /opencode once, from inside the package.
+	const opencode = commands.filter((c) => c.name === "opencode" && c.source === "extension");
+	const opencodeEntry = path.join(PKG_ROOT, "vendor", "pi-opencode-go-rotation", "dist", "index.js");
+	check(
+		"vendored pi-opencode-go-rotation registers /opencode once, from vendor/",
+		opencode.length === 1 && opencode[0].sourceInfo?.path === opencodeEntry,
+		opencode.map((c) => c.sourceInfo?.path).join(", ") || "not found",
 	);
 }
 
@@ -842,10 +859,11 @@ async function runInteractive(options: {
 	let output = "";
 	let seen = false;
 
-	// A big enough screen that Pi draws the whole update block, and a shell line
+	// A big enough screen that Pi draws the whole update block (the fullscreen TUI
+	// never draws a heading scrolled above the viewport), and a shell line
 	// quoted for whichever `script` this host has: util-linux takes `-c`, the BSD
 	// one takes the command as trailing arguments.
-	const line = `stty rows 50 cols 150; exec '${options.pi.replace(/'/g, "'\\''")}' --no-session`;
+	const line = `stty rows 150 cols 150; exec '${options.pi.replace(/'/g, "'\\''")}' --no-session`;
 	const args =
 		process.platform === "darwin" ? ["-q", "/dev/null", "sh", "-c", line] : ["-q", "-c", line, "/dev/null"];
 
@@ -990,13 +1008,15 @@ async function checkUpdatePath(pi: string, root: string): Promise<void> {
 		return;
 	}
 
-	// An existing install on the previous release: rewind what Pi last saw.
+	// An existing install on the previous release: rewind what Pi last saw. Pibbi's defaults collapse the
+	// changelog to one "Updated <pkg>" line (no heading, no entry), so expand it for this check.
 	const [key] = recorded;
 	await fs.writeFile(
 		settingsPath,
 		JSON.stringify(
 			{
 				...afterFirst,
+				collapseChangelog: false,
 				extensionChangelogVersions: { ...(afterFirst.extensionChangelogVersions as object), [key]: previous },
 			},
 			null,
@@ -1149,12 +1169,14 @@ async function runSmoke(): Promise<void> {
 		await checkRoleSwitch(switchedAgentDir, plainCwd, stub.port);
 		await checkProfile(profileAgentDir, plainCwd, stub.port);
 		await checkDoctor(defaultAgentDir, plainCwd, doctorPath);
+		await checkJev(defaultAgentDir, plainCwd);
 		await checkModelNames(defaultAgentDir, plainCwd);
 		await checkStarship(defaultAgentDir, plainCwd);
 		await checkUpdatePath(pi, root);
 	} finally {
 		await stub.close();
-		await fs.rm(root, { recursive: true, force: true });
+		// Detached helpers a session started can still write into an agent dir here (ENOTEMPTY): retry.
+		await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 	}
 
 	console.log(
@@ -1172,7 +1194,7 @@ async function runStartupCheck(
 	pi: string,
 	agentDir: string,
 	cwd: string,
-	options: { entry?: string; label?: string } = {},
+	options: { entry?: string; label?: string; env?: Record<string, string | undefined> } = {},
 ): Promise<void> {
 	const entry = options.entry ?? PKG_ROOT;
 	const label = options.label ?? "the package";
@@ -1181,7 +1203,7 @@ async function runStartupCheck(
 		const child = spawn(pi, ["-e", entry, "--mode", "rpc", "--no-session"], {
 			cwd,
 			stdio: ["ignore", "pipe", "pipe"],
-			env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1" },
+			env: { ...process.env, ...options.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1" },
 		});
 		child.stdout.resume(); // drain: an undrained pipe can deadlock pi
 		const timer = setTimeout(() => {
@@ -1206,6 +1228,19 @@ async function runStartupCheck(
 	check(`pi loads ${label} (${pi} -e, rpc mode)`, result.code === 0, result.stderr.trim());
 	check(`no extension load errors from ${label}`, !/failed to load extension/i.test(result.stderr));
 	check(`no extension warnings from ${label}`, !/extension warning/i.test(result.stderr));
+}
+
+/**
+ * jev ships in the manifest and Pi loads it both ways: without `REQUESTY_API_KEY` it registers
+ * nothing (the doctor's "disabled"), with one it registers the tool. Its gate and request shape are
+ * unit-tested in `test/jev.test.ts`; this is the host loader's verdict on the shipped file.
+ */
+async function checkJev(agentDir: string, cwd: string): Promise<void> {
+	const entry = "./extensions/jev.ts";
+	const manifest = JSON.parse(await fs.readFile(path.join(PKG_ROOT, "package.json"), "utf8")) as { pi?: { extensions?: string[] } };
+	check(`the manifest loads ${entry}`, (manifest.pi?.extensions ?? []).includes(entry));
+	await runStartupCheck(resolvePi(), agentDir, cwd, { entry: path.join(PKG_ROOT, entry), label: "extensions/jev.ts without a key", env: { REQUESTY_API_KEY: "" } });
+	await runStartupCheck(resolvePi(), agentDir, cwd, { entry: path.join(PKG_ROOT, entry), label: "extensions/jev.ts with a key", env: { REQUESTY_API_KEY: "smoke-key" } });
 }
 
 /** Default run: the extension registers and every shipped rule reaches the prompt. */
@@ -1278,14 +1313,14 @@ async function checkStatusIcons(agentDir: string, cwd: string): Promise<void> {
 	// each the outlined-circle Nerd Font icon in a single cell plus a space and a no-break space,
 	// so the icon fills tool-rows' 3-cell icon column.
 	const EXPECTED_ICONS: Array<[string, string]> = [
-		["\u2714", "\x1b[32m\u{f05e1}\x1b[39m"],
-		["\u2139", "\x1b[33m\u{f02fd}\x1b[39m"],
-		["\u2718", "\x1b[31m\u{f015a}\x1b[39m"],
-		["\u279c", "\x1b[34m\u{f0057}\x1b[39m"],
+		["\u2714", "\x1b[32m\u{f05e0}\x1b[39m"],
+		["\u2139", "\x1b[33m\u{f02fc}\x1b[39m"],
+		["\u2718", "\x1b[31m\u{f0159}\x1b[39m"],
+		["\u279c", "\x1b[34m\u{f0056}\x1b[39m"],
 	];
 	for (const [mark, icon] of EXPECTED_ICONS) {
 		const rendered = render(`${mark} status line\n`);
-		check(`"${mark}" renders its Nerd Font icon`, rendered === `${icon} \u00a0status line\n`, JSON.stringify(rendered));
+		check(`"${mark}" renders its Nerd Font icon`, rendered === `${icon} \u00a0**status line**\n`, JSON.stringify(rendered));
 		check(`"${mark}" is replaced, not kept`, !rendered.includes(mark), JSON.stringify(rendered));
 	}
 
@@ -1298,7 +1333,7 @@ async function checkStatusIcons(agentDir: string, cwd: string): Promise<void> {
 	);
 	check(
 		"a mark opens a bulleted line and the icon takes the mark's cell",
-		render("- \u279c next\n") === "- \x1b[34m\u{f0057}\x1b[39m \u00a0next\n",
+		render("- \u279c next\n") === "- \x1b[34m\u{f0056}\x1b[39m \u00a0**next**\n",
 		JSON.stringify(render("- \u279c next\n")),
 	);
 	check("a mark inside a sentence is left alone", render("Use \u2714 freely.\n") === "Use \u2714 freely.\n");
@@ -2049,7 +2084,8 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 		getSettings: () => ({ packages: ["npm:@narumitw/pi-starship", "git:github.com/daveHylde/Pibbi"] }),
 	});
 	await registered?.options.handler?.("doctor", { hasUI: false, ui: { notify: () => {}, confirm: async () => false } });
-	const twinLine = report.split("\n").find((line) => line.startsWith("Twin:")) ?? "";
+	// The host's own extensions dir may add twins of its own (a local jev.ts or slim.ts); pick the package one.
+	const twinLine = report.split("\n").find((line) => line.startsWith("Twin: npm:")) ?? "";
 	check(
 		"the doctor reports the duplicate npm install",
 		/npm:@narumitw\/pi-starship/.test(twinLine) && /pi remove npm:@narumitw\/pi-starship/.test(twinLine),

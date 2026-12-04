@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+# Keep Pibbi's slim overrides in sync with the upstream text they shorten.
+#
+# slim.ts carries shorter tool descriptions, rule bullets and payload blocks taken from Pi and the
+# extensions Pibbi installs. When upstream changes one, slim writes a drift report to the agent dir.
+# From a dev checkout of Pibbi this script then:
+#   1. creates a worktree on `slim-sync/<pi version>` (wt, else git worktree), off the default branch;
+#   2. lets a headless agent on the session's model (PI_PROVIDER/PI_MODEL) update the overrides there;
+#   3. runs the typecheck and tests there, accepts the new baseline into that branch's
+#      config/slim-baseline.json, commits, pushes the branch and opens a PR.
+# It never commits to the default branch. From a plain package install (no git checkout) it only
+# reports the drift. An open slim-sync PR means the fix is already on its way: nothing is started.
+#
+#   slim-sync               check, and fix through a PR
+#   slim-sync --check-only  check only: write/delete the drift report, print it, exit 1 on drift
+#
+# Started by slim at session start (once per drift set per cooldown) or by /slim-sync.
+set -uo pipefail
+ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+AGENT_DIR=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
+DRIFT=$AGENT_DIR/slim-drift.json
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}
+LOG=$STATE/slim-sync.log
+SNAPSHOT=$STATE/slim-drift.snapshot.json
+mkdir -p "$STATE"
+# Every pi run below loads slim; this keeps its session-start auto-sync from spawning another slim-sync.
+export SLIM_SYNC_RUN=1
+
+# The session's own model for every run; without one, pi's default.
+MODEL_ARGS=()
+if [[ -n ${PI_MODEL:-} ]]; then
+	[[ -n ${PI_PROVIDER:-} ]] && MODEL_ARGS=(--provider "$PI_PROVIDER")
+	MODEL_ARGS+=(--model "$PI_MODEL")
+fi
+
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/slim-sync.lock"
+flock -w 3600 9 || { echo "slim-sync: another run holds the lock" >&2; exit 1; }
+exec 3>&2 >>"$LOG" 2>&1
+echo "=== $(date -Is) slim-sync $*"
+
+fail() {
+	echo "FAIL: $1"
+	echo "slim-sync: $1 (log: $LOG)" >&3
+	exit 1
+}
+
+skip() {
+	echo "SKIP: $1"
+	exit 0
+}
+
+# One `pi -p` run is what produces the report; SLIM_ACCEPT=1 with SLIM_BASELINE=<file> accepts into that file.
+check() {
+	local accept=${1:-} baseline=${2:-}
+	rm -f "$DRIFT"
+	(cd /tmp && SLIM_ACCEPT=$accept SLIM_BASELINE=$baseline timeout 300 pi -p --no-session --thinking off "${MODEL_ARGS[@]}" "reply ok") ||
+		fail "check run (pi -p) failed"
+}
+
+versions() {
+	echo "pi $(pi --version 2>/dev/null | head -n1)"
+	command -v jq >/dev/null && jq -r '.packages as $p | .packages[""].dependencies | keys[] | "\(.)@\($p["node_modules/" + .].version)"' \
+		"$ROOT/package-lock.json" 2>/dev/null
+}
+
+check
+if [[ ! -f $DRIFT ]]; then
+	echo "no drift"
+	[[ ${1:-} == --check-only ]] && echo "no drift" >&3
+	exit 0
+fi
+echo "drift:"; cat "$DRIFT"; echo
+if [[ ${1:-} == --check-only ]]; then
+	cat "$DRIFT" >&3
+	exit 1
+fi
+cp "$DRIFT" "$SNAPSHOT"
+keys=$(jq -r '[(.changed | keys[]), .stale[]] | join(", ")' "$SNAPSHOT" 2>/dev/null)
+
+[[ -e $ROOT/.git ]] || skip "$ROOT is not a git checkout (plain package install); drift reported, no fix: $keys"
+git -C "$ROOT" remote get-url origin >/dev/null 2>&1 || skip "$ROOT has no origin remote; drift reported, no fix: $keys"
+command -v gh >/dev/null || skip "gh is not installed; drift reported, no fix: $keys"
+
+open_pr=$(cd "$ROOT" && gh pr list --state open --limit 100 --json headRefName,url 2>/dev/null |
+	jq -r '[.[] | select(.headRefName | startswith("slim-sync/")) | .url] | first // empty' 2>/dev/null)
+[[ -z $open_pr ]] || skip "a slim-sync PR is already open: $open_pr"
+
+base=$(git -C "$ROOT" symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null)
+base=${base#origin/}
+base=${base:-main}
+git -C "$ROOT" fetch --quiet origin "$base" || fail "cannot fetch origin/$base"
+
+version=$(pi --version 2>/dev/null | head -n1 | awk '{print $NF}' | tr -cd '0-9A-Za-z._-')
+branch="slim-sync/${version:-unknown}"
+if git -C "$ROOT" show-ref --verify --quiet "refs/heads/$branch" || git -C "$ROOT" ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+	branch="$branch-$(date +%Y%m%d%H%M%S)"
+fi
+
+if command -v wt >/dev/null; then
+	(cd "$ROOT" && wt switch --create "$branch" --base "origin/$base" --no-cd --yes) || fail "wt switch --create $branch failed"
+else
+	git -C "$ROOT" worktree add -q -b "$branch" "$ROOT.${branch//\//-}" "origin/$base" || fail "git worktree add $branch failed"
+fi
+WT=$(git -C "$ROOT" worktree list --porcelain | awk -v ref="branch refs/heads/$branch" '/^worktree /{p=substr($0, 10)} $0 == ref {print p}')
+[[ -n $WT && -d $WT ]] || fail "no worktree found for $branch"
+[[ $(git -C "$WT" branch --show-current) == "$branch" ]] || fail "$WT is not on $branch"
+echo "worktree: $WT ($branch)"
+
+read -r -d '' PROMPT <<EOF
+You are running headless (no user present) from Pibbi's slim-sync script, in the worktree $WT on
+branch $branch. Upstream Pi, or an extension Pibbi installs, changed text that Pibbi's slim extension overrides.
+
+Drift report: $SNAPSHOT — {"changed": {key: current upstream text}, "stale": [block tags]}.
+- "desc:<tool>": the tool's current upstream description. Rewrite DESCRIPTIONS[<tool>] in $WT/extensions/slim.ts.
+- "rules:<tool>": the tool's current upstream guideline bullets (array, or null if the tool has none).
+  Rewrite GUIDELINES[<tool>] (keep [] when upstream bullets add nothing the overrides miss).
+- "stale": payload block opening tags (<memory-policy>, <chrome-profile-bridge>) whose regex in the
+  before_provider_request handler no longer matches. Grep the extension sources under
+  $WT/node_modules and /usr/lib/pi-coding-agent for the current block text and fix the regex.
+
+Rules: each override stays a shorter equivalent of the new upstream text and keeps every upstream
+rule, capability, parameter and constraint; drop only verbosity. Keep the existing keys: add or remove
+none. Keep the file's style and its generic vocabulary (no employer, host, user or personal tool names).
+Change only files under $WT: extensions/slim.ts and, when a helper must move, extensions/slim-lib/lib.ts
+with its test. Then run, from $WT:
+  npm run typecheck
+  node --experimental-strip-types --test test/slim.test.ts test/slim-compose.test.ts
+Both must pass. Do not commit, push, or touch the baseline; the script does that after you.
+
+Versions now installed:
+$(versions)
+
+End your reply with exactly one final line: "SLIM-SYNC: OK" if done and verified, else "SLIM-SYNC: FAIL <reason>".
+EOF
+
+[[ -d $WT/node_modules ]] || (cd "$WT" && npm ci --no-audit --no-fund --prefer-offline) || fail "npm ci failed in $WT"
+
+out=$(cd "$WT" && timeout 1800 pi -p --no-session "${MODEL_ARGS[@]}" "$PROMPT" 2>&1)
+status=$?
+echo "$out"
+[[ $status -eq 0 ]] || fail "fix agent exited $status (worktree kept: $WT)"
+[[ $(tail -n1 <<<"$out") == "SLIM-SYNC: OK" ]] || fail "fix agent: $(grep 'SLIM-SYNC:' <<<"$out" | tail -n1) (worktree kept: $WT)"
+
+(cd "$WT" && npm run typecheck && npm test) || fail "typecheck or tests fail after the fix (worktree kept: $WT)"
+
+# The installed slim hashes the upstream text it sees; the branch's baseline takes those hashes.
+check 1 "$WT/config/slim-baseline.json"
+check "" "$WT/config/slim-baseline.json"
+# Stale blocks are judged by the installed slim's regexes ($ROOT), not $WT's fix: the ones it reported
+# before may remain until the fix is merged (its next check re-triggers slim-sync if they still fail).
+if [[ -f $DRIFT ]]; then
+	jq -e --slurpfile s "$SNAPSHOT" '(.changed | length) == 0 and (.stale - $s[0].stale) == []' "$DRIFT" >/dev/null ||
+		fail "drift remains after fix: $(jq -c '{changed: (.changed | keys), stale}' "$DRIFT" 2>/dev/null || cat "$DRIFT")"
+	echo "stale blocks still flagged by the installed slim; the fix in $WT applies once merged"
+fi
+
+[[ $(git -C "$WT" branch --show-current) == slim-sync/* ]] || fail "refusing to commit outside a slim-sync/* branch"
+paths=(extensions config)
+[[ -d $WT/test ]] && paths+=(test)
+git -C "$WT" add -A -- "${paths[@]}" || fail "git add failed"
+git -C "$WT" diff --cached --quiet && fail "the fix changed nothing"
+git -C "$WT" commit -q -m "fix(slim): sync overrides with upstream ($keys)" || fail "git commit failed"
+git -C "$WT" push -q -u origin "$branch" || fail "git push $branch failed"
+
+body="slim saw upstream text change since config/slim-baseline.json: $keys.
+
+The headless fix agent ($(IFS=' '; echo "${MODEL_ARGS[*]:-pi default model}")) rewrote the overrides, the typecheck and tests pass, and the baseline is accepted for the new upstream text. Opened by scripts/slim-sync.
+
+Versions:
+$(versions)"
+url=$(cd "$WT" && gh pr create --base "$base" --head "$branch" --title "fix(slim): sync overrides with upstream" --body "$body") ||
+	fail "gh pr create failed (branch $branch pushed)"
+echo "OK: opened $url for $keys"
+exit 0

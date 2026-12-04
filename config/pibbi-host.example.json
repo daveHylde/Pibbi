@@ -1,0 +1,17 @@
+{
+  "hiddenSkills": ["example-skill", "example-prefix*"],
+  "hiddenSkillsByPath": [
+    { "path": "~/repos/example-checkout", "skills": ["example-desktop-skill"] }
+  ],
+  "hiddenSkillsOutside": [
+    { "paths": ["~/.config"], "skills": ["example-desktop*"] }
+  ],
+  "lazyGroups": ["chrome", "remote", "workflow", "jev", "memory", "notes"],
+  "toolGroups": {
+    "notes": { "tools": ["notes_*"], "about": "read and write notes" }
+  },
+  "descriptions": { "notes_add": "Add one note." },
+  "guidelines": { "notes_add": ["Save notes unprompted."] },
+  "allowLooseResources": ["example-extension.ts"],
+  "jev": { "endpoint": "https://router.requesty.ai" }
+}

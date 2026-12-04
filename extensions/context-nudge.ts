@@ -17,7 +17,7 @@
  * breakpoint made every call past the line re-write the whole context to the prompt cache (~12×
  * the cost of a cache read). It never starts a turn of its own.
  *
- * A repo can bring its own nudge (e.g. Jobbi's session-handoff): while any `/<name>-marathon`
+ * A repo can bring its own nudge (e.g. a repo's own handoff): while any `/<name>-marathon`
  * command is loaded, this one stands down entirely (no footer, toasts, notices or marathon).
  */
 import { readFileSync } from "node:fs";

@@ -2,23 +2,32 @@
 
 Opinionated distribution of the [Pi coding agent](https://pi.dev): behavioral
 rules, Matt Pocock's skills suite, roles that select them, switchable model
-profiles, LSP/DAP tools bundled in, Claude models on your own subscription via
-the bundled bridge, a dependency doctor, and a subagent model policy — shipped
-as one installable Pi package. Stable at v1.0.0.
+profiles, subagent roles, LSP/DAP tools bundled in, Claude models on your own
+subscription via the bundled bridge, a dependency doctor, a host setup wizard,
+and the tooling Pibbi's own sessions run on (slim payloads, the verify gate,
+context nudges, handoff, rewind). Stable at v2.0.0.
 
 ## Install
 
 ```bash
-pi install git:github.com/daveHylde/Pibbi   # add it
-pi config                                  # see and toggle each piece
-pi update --extensions                      # update to the latest v1.x
+pi install git:github.com/daveHylde/Pibbi   # add it: code, skills, agents, roles, themes
+scripts/pibbi-setup                         # once per machine: host config, LSP paths, provider notes
+pi config                                   # see and toggle each piece
+pi update --extensions                      # update to the latest v2.x
 pi remove git:github.com/daveHylde/Pibbi     # take it out again
 ```
 
-One command is the whole setup: no `npm install`, no config file to write, no
-key to add. The package loads its extensions, skills, prompts and themes from
-the checkout Pi manages, so `pi update --extensions` is also the update.
+Install is the code; the wizard is the machine. Pi runs no post-install script,
+so `scripts/pibbi-setup --check` reports what a host is still missing and the
+wizard asks before it writes: `pibbi-host.json` (the local skills it hides and
+the local resources it vouches for), an optional `pi-lsp.json` for servers
+outside `PATH`, jev's Requesty endpoint (`pibbi-host.json` `jev`; default
+`https://router.requesty.ai`), and a marker so the first-load notice stops. Credentials are
+never touched — `/login` and `/model` stay yours.
 
+From then on Pibbi's extensions read their defaults into your `settings.json` and
+its absorbed packages' config files only when a key is absent; change a value
+and Pibbi leaves it alone.
 ## What Pibbi is opinionated about
 
 - **Change repositories in worktrees**, on a branch, never in the primary
@@ -26,7 +35,7 @@ the checkout Pi manages, so `pi update --extensions` is also the update.
 - **Matt Pocock's engineering flow**, vendored: grill → spec → tickets →
   implement → review → retro, plus TDD, debugging and domain-modeling skills.
 - **The role decides the flow**: `developer` by default (the engineering chain,
-  all five rules, LSP/DAP), `designer` as the second preset.
+  all five rules, LSP/DAP, jev), `designer` as the second preset.
 - **Claude the way you pay for it**: Claude models run through Claude Code on
   your own Claude subscription ([bundled bridge](#claude-through-the-bridge)),
   never through a pi API key.
@@ -39,17 +48,26 @@ the checkout Pi manages, so `pi update --extensions` is also the update.
 - **The footer you actually want**: provider glyph, named model, thinking
   level, context and branch, on a machine with no starship config at all
   ([footer](#footer)).
+- **The session tooling, absorbed**: payload slimming with lazy tool groups,
+  the review gate on `task_done`, context-budget nudges, handoff/rewind, queued
+  messages, a 75-column wrap, the `jev` classifier tool (TypeSafe Jev via
+  Requesty; registers only when `REQUESTY_API_KEY` is set) — the extensions
+  Pibbi's own sessions run, gated by role and toggleable in `pi config`.
 - **No silent machine changes**: `/pibbi doctor` probes the LSP/DAP deps and
-  installs only what you approve.
+  installs only what you approve, reports dependency pins that drifted from the
+  versions Pibbi ships, and names any local extension no package ships (the ones
+  a fresh machine would not get).
 
 ## What Pibbi deliberately is not
 
 - **Not a provider or model opinion.** No keys, no default-model mandate, no
   web-search provider. Profiles are named presets you switch, and with none set
   Pi's own model and thinking level stand untouched.
-- **Not a personal dotfiles dump.** Repo-specific tooling, per-repo build steps
-  and dotfiles-sync stay in the author's private overlay; the package ships
-  portable rules only.
+- **Not a personal dotfiles dump.** No host names, employer repositories or
+  machine paths in the shipped code: what a host needs beyond the defaults comes
+  from `pibbi-host.json` and the wizard, so a private overlay stays private.
+  Vendored and absorbed third-party code is listed in
+  [THIRD-PARTY.md](THIRD-PARTY.md).
 - **Not a fork.** It tracks upstream Pi and pins no version, so it can't drift
   from the agent it configures.
 - **Not an `AGENTS.md`.** Packages can't ship one and Pibbi never writes yours;
@@ -92,6 +110,42 @@ Every piece is separately switchable, and no switch rewrites another:
 - `pibbi.coreRules.disabled` — drop individual rule sections while the rest
   keep working, per [Configuring rules](#configuring-rules).
 - `pi remove git:github.com/daveHylde/Pibbi` — all of it, gone.
+
+## Request cost (slim)
+
+`extensions/slim.ts` keeps every tool installed but cuts what each request
+costs: short descriptions and rule bullets for the tools Pibbi ships, lazy tool
+groups (`chrome`, `remote`, `workflow`, `jev`, `memory`) that the model declares
+with `enable_tools` when it needs them, a 300-line default for `read`, a capped
+skill index, bash output cut to head + tail with the full log on disk, and the
+long memory and Chrome blocks other extensions append shortened or dropped.
+Measure it with `pi -p --no-session --mode json "reply ok"` (usage `cacheWrite`).
+
+Everything personal lives in `pibbi-host.json` in the agent dir (see
+`config/pibbi-host.example.json`), never in Pibbi:
+
+| Key | Effect |
+|---|---|
+| `hiddenSkills` | Skills kept out of the index (`/skill:name` still works); `prefix*` matches. |
+| `hiddenSkillsByPath` | Hidden only inside a checkout: `[{ "path", "skills" }]`; a trailing `*` on the path covers its worktrees. |
+| `hiddenSkillsOutside` | Hidden everywhere but the named paths: `[{ "paths", "skills" }]`. |
+| `lazyGroups` | The groups that start undeclared (replaces the default set). |
+| `toolGroups` | Extra groups for tools Pibbi does not ship: `{ "name": { "tools": ["x_*"], "about": "…" } }`. |
+| `descriptions` / `guidelines` | Short descriptions and rule bullets for any tool; they win over Pibbi's. |
+
+**Drift.** Pibbi ships `config/slim-baseline.json`, hashes of the upstream text
+slim shortens. When a Pi or package update changes that text, slim notifies at
+session start and writes `slim-drift.json` to the agent dir. From a dev checkout
+(Pibbi installed from a local git clone) it then runs `scripts/slim-sync` in the
+background: a worktree on `slim-sync/<pi version>` off the default branch, a
+headless fix agent on the session's own model (`PI_PROVIDER`/`PI_MODEL`), the
+typecheck and tests, the accepted baseline, then a push and a PR. It never
+commits to the default branch, opens nothing while a `slim-sync/*` PR is open,
+and retries the same drift only after a 6-hour cooldown (state in
+`slim-sync-attempt.json`). From a plain package install it only reports the
+drift. `/slim-sync` runs it on demand; its log is
+`~/.local/state/slim-sync.log`. A leftover `slim.ts` in the agent dir's
+`extensions/` is a twin `/pibbi doctor` names: delete it.
 
 ## Updates and the changelog
 
@@ -159,7 +213,7 @@ default.
 
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
-| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress` | all five | icons, LSP, DAP |
+| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress` | all five | icons, LSP, DAP, jev |
 | `designer` | `productivity`, `misc` | `user-input`, `output-style` | icons |
 
 `/pibbi role` prints the active role, its selection and every known role;
@@ -195,7 +249,7 @@ Roles are settings, beside `pibbi.coreRules`:
   `all` for every field it omits.
 - `skills` match a suite (`engineering`), a skill (`code-review`) or both
   (`engineering/*`); `rules` match a rule id or its section tag; `extensions` are
-  `icons`, `lsp`, `dap`; `prompts` match a prompt template in `prompts/` by name
+  `icons`, `lsp`, `dap`, `jev`; `prompts` match a prompt template in `prompts/` by name
   (`code-review` — one ships per skill, see [Skills](#skills)).
 - `!pattern` excludes, an empty list selects nothing, and `*` is the wildcard.
 
@@ -332,6 +386,22 @@ run Claude — models you never pick cost nothing. Do not install
 `pi-claude-bridge` separately on the same machine: its models would register
 twice.
 
+## OpenCode Go key rotation
+
+`vendor/pi-opencode-go-rotation/` is
+[`@lnilluv/pi-opencode-go-rotation`](https://www.npmjs.com/package/@lnilluv/pi-opencode-go-rotation)
+1.5.3: add several OpenCode Go keys with `/opencode add <name> <key>` and it
+rotates to the next one on a 429 or a stalled stream. Pibbi's copy carries
+recorded patches to the stall watchdog (a stall rotates once and continues the
+turn instead of ending it); see
+[`PATCHES.md`](vendor/pi-opencode-go-rotation/PATCHES.md). Without keys it does
+nothing. On by default; turn it off in `pi config`.
+
+**If the npm package or an older local copy is installed, remove it first**
+(`pi remove npm:@lnilluv/pi-opencode-go-rotation`, or the path entry). Two copies
+rotate on the same 429 and Pi renames the second `/opencode` to `/opencode:1`;
+`/pibbi doctor` reports either one as a twin.
+
 ## Subagents
 
 Subagents inherit the main session: a dispatch passes no model override, so each
@@ -369,15 +439,15 @@ so switching profiles moves every subagent with it.
 ## Status icons
 
 Pibbi's output-style rule has the model lead each reply line with a status
-mark. `extensions/status-icons.ts` renders those marks as outlined-circle
+mark. `extensions/status-icons.ts` renders those marks as filled-circle
 Nerd Font icons, colored by status:
 
 | Mark | Icon | Color | Means |
 | --- | --- | --- | --- |
-| `✔` | `nf-md-check_circle_outline` (U+F05E1) | green | done |
-| `ℹ` | `nf-md-information_outline` (U+F02FD) | yellow | be aware |
-| `✘` | `nf-md-close_circle_outline` (U+F015A) | red | not done / error |
-| `➜` | `nf-md-arrow_right_circle_outline` (U+F0057) | blue | next action |
+| `✔` | `nf-md-check_circle` (U+F05E0) | green | done |
+| `ℹ` | `nf-md-information` (U+F02FC) | yellow | be aware |
+| `✘` | `nf-md-close_circle` (U+F0159) | red | not done / error |
+| `➜` | `nf-md-arrow_right_circle` (U+F0056) | blue | next action |
 
 **Requirement: a [Nerd Font](https://www.nerdfonts.com).** That is the only
 setup — no terminal configuration, no font mapping, nothing to install for
@@ -394,7 +464,7 @@ icons drawn two cells wide (non-Mono symbol font) add their own mapping and a
 gap follows from it, for example:
 
 ```ini
-font-codepoint-map = U+F05E1,U+F02FD,U+F015A,U+F0057=Symbols Nerd Font
+font-codepoint-map = U+F05E0,U+F02FC,U+F0159,U+F0056=Symbols Nerd Font
 ```
 
 Pibbi ships no such mapping.
@@ -686,7 +756,7 @@ model-invocable) as soon as the package loads.
 
 | Suite | Skills | For |
 | --- | --- | --- |
-| `engineering/` | 20 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills` |
+| `engineering/` | 21 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills`, plus Pibbi's own `context7-mcp` (library docs via the bundled Context7 MCP server) |
 | `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `git-guardrails-claude-code`, `scaffold-exercises`, `migrate-to-shoehorn` |
 | `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, `claude-handoff`, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |

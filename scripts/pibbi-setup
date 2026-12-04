@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Pibbi setup wizard — the machine-specific half that no package can ship.
+#
+# `pi install` gives a machine Pibbi's code, skills, agents and roles; it cannot know where your
+# language servers live, which provider you pay for, or which of your local skills are noise. This
+# asks, writes only what you confirm, and marks the host set up.
+#
+#   pibbi-setup            interactive
+#   pibbi-setup --check    report what is missing, change nothing (exit 1 when something is)
+#
+# It never touches auth.json, trust.json, sessions or caches.
+set -uo pipefail
+AGENT_DIR=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
+HOST=$AGENT_DIR/pibbi-host.json
+MARKER=$AGENT_DIR/.pibbi-setup.json
+CHECK=0
+[[ ${1:-} == --check ]] && CHECK=1
+
+say() { printf '%s\n' "$*"; }
+ask() { local reply; read -r -p "$1 [y/N] " reply; [[ $reply == [yY]* ]]; }
+
+missing=()
+[[ -f $HOST ]] || missing+=("pibbi-host.json (host config: hidden skills, vouched-for local resources)")
+[[ -f $AGENT_DIR/pi-lsp.json ]] || missing+=("pi-lsp.json (language-server binary paths)")
+[[ -f $MARKER ]] || missing+=("setup marker")
+command -v pi >/dev/null || missing+=("pi on PATH")
+
+if ((CHECK)); then
+	if ((${#missing[@]} == 0)); then
+		say "pibbi setup: complete"
+		exit 0
+	fi
+	say "pibbi setup: missing"
+	printf '  - %s\n' "${missing[@]}"
+	exit 1
+fi
+
+say "Pibbi setup — writing into $AGENT_DIR"
+say
+
+# 1. Host config: the file that keeps personal literals out of the published package.
+if [[ ! -f $HOST ]]; then
+	if ask "Create $HOST from the shipped example?"; then
+		cp "$(dirname "$(readlink -f "$0")")/../config/pibbi-host.example.json" "$HOST"
+		say "  wrote $HOST — edit \"hiddenSkills\", \"hiddenSkillsByPath\" and \"allowLooseResources\"."
+	fi
+else
+	say "  host config exists: $HOST"
+fi
+
+# 2. Language servers and debuggers: names, not guesses. `pi doctor` installs them.
+say
+if [[ -f $AGENT_DIR/pi-lsp.json ]]; then
+	say "  pi-lsp.json exists — run /pibbi doctor if a server binary moved."
+else
+	say "  No pi-lsp.json: Pibbi's bundled LSP/DAP extensions use their built-in defaults."
+	say "  Write per-host paths only when a server lives outside PATH:"
+	say '    { "gopls": { "command": "/home/you/go/bin/gopls" } }'
+	if ask "  Create an empty pi-lsp.json to edit later?"; then
+		printf '{}\n' >"$AGENT_DIR/pi-lsp.json"
+		say "  wrote $AGENT_DIR/pi-lsp.json"
+	fi
+fi
+
+# 3. Provider credentials: the one thing a wizard must not attempt.
+say
+say "  Providers and keys are yours: run \`pi\` and use /login (or an env key), then pick the"
+say "  models in /model. Pibbi ships model profiles; it never stores credentials."
+
+# 4. jev: the Requesty route for the classifier tool. Off until REQUESTY_API_KEY is set.
+say
+JEV_DEFAULT=$(sed -n 's/^export const DEFAULT_ENDPOINT = "\(.*\)";$/\1/p' "$(dirname "$(readlink -f "$0")")/../extensions/jev.ts")
+if [[ -n ${REQUESTY_API_KEY:-} ]]; then
+	say "  jev: REQUESTY_API_KEY is set, so the jev tool registers."
+else
+	say "  jev: REQUESTY_API_KEY is not set, so the jev tool stays off (doctor says \"disabled\")"
+	say "  until you export it in your shell profile."
+fi
+if ask "  Set jev's Requesty endpoint in $HOST?"; then
+	current=$(node -e 'try { const j = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).jev; process.stdout.write((j && j.endpoint) || "") } catch {}' "$HOST")
+	read -r -p "  Endpoint [${current:-$JEV_DEFAULT}]: " endpoint
+	endpoint=${endpoint:-${current:-$JEV_DEFAULT}}
+	if node -e '
+		const fs = require("fs");
+		const [file, endpoint] = process.argv.slice(1);
+		let host = {};
+		try { host = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { if (e.code !== "ENOENT") throw e; }
+		if (!host || typeof host !== "object" || Array.isArray(host)) throw new Error("not a JSON object");
+		host.jev = { ...(host.jev && typeof host.jev === "object" ? host.jev : {}), endpoint };
+		fs.writeFileSync(file, JSON.stringify(host, null, 2) + "\n");
+	' "$HOST" "$endpoint"; then
+		say "  wrote jev.endpoint = $endpoint"
+	else
+		say "  could not update $HOST; set \"jev\": { \"endpoint\": \"$endpoint\" } by hand."
+	fi
+else
+	say "  skipped; jev keeps pibbi-host.json's \"jev\" endpoint, or the default $JEV_DEFAULT."
+fi
+
+# 5. Local resources Pibbi does not ship: acknowledged, so doctor stops asking.
+say
+loose=$(find "$AGENT_DIR/extensions" "$AGENT_DIR/agents" "$AGENT_DIR/prompts" "$AGENT_DIR/themes" -mindepth 1 -maxdepth 1 ! -name '.*' -printf '%f\n' 2>/dev/null | sort -u)
+mapfile -t loose_list <<<"$loose"
+if [[ -n $loose ]]; then
+	say "  Local resources in $AGENT_DIR (no package ships these):"
+	printf '    %s\n' "${loose_list[@]}"
+	say '  Keep them and list them in "allowLooseResources", or delete them if a package now ships them.'
+fi
+
+say
+if ask "Mark this host set up (writes $MARKER)?"; then
+	printf '{"done": true}\n' >"$MARKER"
+	say "  done."
+else
+	say "  not marked; the first-load notice stays."
+fi
+say
+say "Next: /pibbi doctor — probes and installs the language servers and debuggers."

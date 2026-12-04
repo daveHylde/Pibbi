@@ -254,6 +254,30 @@ release it was published with. What Pibbi checks is that the patches survive:
 padding and edge-to-edge rules `frameBand()` draws, and the plain-digit markers;
 the smoke asserts a real Pi offers `ask_user_question` from the vendored entry.
 
+## lnilluv's pi-opencode-go-rotation
+
+- Source: <https://github.com/lnilluv/pi-opencode-go-rotation> (npm
+  [`@lnilluv/pi-opencode-go-rotation`](https://www.npmjs.com/package/@lnilluv/pi-opencode-go-rotation) 1.5.3)
+- License: MIT, Copyright (c) 2026 lnilluv — full text in
+  [`vendor/pi-opencode-go-rotation/LICENSE`](vendor/pi-opencode-go-rotation/LICENSE)
+- Vendored from: the published npm tarball, 1.5.3 (its built `dist/`, the only
+  tree upstream publishes)
+- Vendored into: `vendor/pi-opencode-go-rotation/`
+
+Rotates OpenCode Go API keys on a 429 or a silent stream stall, and owns the
+`/opencode` command that manages the keys. It has no runtime dependencies; Pibbi
+registers `./vendor/pi-opencode-go-rotation/dist/index.js` in its manifest, so a
+second copy in `settings.json` `packages` (the npm package or the old local path
+fork) double-rotates and `/pibbi doctor` reports it as a twin.
+
+The copy carries eight local patches to the stall watchdog — a stall is not a
+key-health signal, it rotates once and re-arms the turn with `Continue.` — all in
+`dist/index.js` (plus one line in `dist/index.d.ts`). Each is listed, with the
+failure it fixes, in
+[`vendor/pi-opencode-go-rotation/PATCHES.md`](vendor/pi-opencode-go-rotation/PATCHES.md),
+which also holds the refresh recipe. `npm run typecheck` does not cover it; the
+smoke loads it in a real Pi and asserts `/opencode` registers once, from `vendor/`.
+
 ## Mikey O'Brien's pi-tidy-tools
 
 - Source: <https://github.com/mikeyobrien/pi-tidy-tools> (npm
@@ -303,6 +327,22 @@ smoke starts a real Pi against the package and asserts the tools it
 re-registers, their `reasoning` schema and the absence of a duplicate
 registration. Its pure half, `extensions/tool-rows-lib.ts`, *is* typechecked.
 
+## Ryan Gapac's pi-typesafe
+
+- Source: <https://github.com/DevMortimer/pi-typesafe> (npm
+  [`pi-typesafe`](https://www.npmjs.com/package/pi-typesafe) 0.9.1)
+- License: MIT — full text in [`vendor/pi-typesafe/LICENSE`](vendor/pi-typesafe/LICENSE)
+- Vendored into: `vendor/pi-typesafe/dist/` (the library modules only: `client`, `schema`,
+  `errors`, `backends`, `batch`, `credentials`, `auth`, `usage`, with their `.d.ts`)
+- Used by: `extensions/jev.ts`
+
+Vendored rather than depended on because the package's peer ranges (`@earendil-works/pi-*`
+`>=0.85.1 <1`) fail npm resolution on Pi 1.x; the copied files are unmodified. Pi's own
+extension, `/typesafe` command, UI and login flow are not carried. The client's one runtime
+dependency, `@typesafe-ai/sdk`, is an exact-pinned dependency (below); `typebox` comes from
+Pi. To refresh: copy the listed `dist/` files and `LICENSE` from the new release and rerun
+`node --experimental-strip-types --test test/jev.test.ts`.
+
 ## Matt Pocock's skills
 
 - Source: <https://github.com/mattpocock/skills>
@@ -336,3 +376,38 @@ npm run smoke                                  # every vendored skill must load
 
 Update the commit above and the CHANGELOG entry in the same commit, so shipped
 skills never drift silently.
+
+## Packages absorbed in Pibbi 2.0
+
+Exact-pinned in `dependencies` and re-exported through `pi.extensions` from their `node_modules`
+entries. Each keeps its upstream licence; the copies in `node_modules` carry the notices.
+
+| Package | Version | Licence |
+| --- | --- | --- |
+| `@sting8k/pi-vcc` | 0.12.1 | MIT |
+| `@tintinweb/pi-subagents` | 0.26.3 | MIT |
+| `@juicesharp/rpiv-todo` | 2.16.0 | MIT |
+| `@juicesharp/rpiv-config` | 2.16.0 | MIT |
+| `@narumitw/pi-tui-kit` | 0.75.1 | MIT |
+| `cc-session-io` | 0.4.1 | MIT |
+| `pi-btw` | 0.8.1 | MIT |
+| `pi-chrome` | 0.15.57 | MIT |
+| `pi-hermes-memory` | 0.11.0 | MIT |
+| `pi-mcp-adapter` | 7.0.1 | MIT |
+| `pi-web-access` | 0.48.0 | MIT |
+| `remote-pi` | 0.7.0 | MIT |
+| `@typesafe-ai/sdk` | 0.6.0 | MIT |
+| `@anthropic-ai/claude-agent-sdk` | 0.3.321 | Anthropic terms (`SEE LICENSE IN README.md`) |
+| `@modelcontextprotocol/sdk` | 1.32.2 | MIT |
+| `re2js` | 2.10.0 | MIT |
+| `semver` | 7.8.6 | ISC |
+| `smol-toml` | 1.9.1 | BSD-3-Clause |
+| `yaml` | 2.9.1 | ISC |
+
+Vendored from Pibbi's own tree, no upstream licence file: `vendor/pi-lsp/`, `vendor/pi-dap/`.
+
+### Opt-in, not dependencies
+
+- `pi-rtk-optimizer` is **not** a dependency: its peer range (`^0.80.0`) fails npm resolution on
+  Pi 1.x. Install it by hand where wanted: `pi install npm:pi-rtk-optimizer`. `pi-typesafe` has
+  the same problem; jev uses its vendored library instead (see above).

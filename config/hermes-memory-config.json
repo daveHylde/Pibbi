@@ -1,0 +1,7 @@
+{
+  "quickCheckOnOpen": false,
+  "consolidationChunking": true,
+  "consolidationChunkChars": 12000,
+  "consolidationTimeoutMs": 600000,
+  "reviewEnabled": false
+}

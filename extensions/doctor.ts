@@ -252,6 +252,10 @@ export const TWINS: Record<string, { owns: string; hazard: string }> = {
 		owns: "the built-in tools (read, write, edit, bash, grep, find, ls)",
 		hazard: "Pi keeps one registration per tool and fails the second extension",
 	},
+	slim: {
+		owns: "the enable_tools tool and the /slim-sync command",
+		hazard: "Pi keeps one registration per tool and fails the second extension, and two copies trim each request twice",
+	},
 	"pi-starship": {
 		owns: "Pi's footer and the /starship command",
 		hazard:
@@ -262,12 +266,44 @@ export const TWINS: Record<string, { owns: string; hazard: string }> = {
 		hazard:
 			"Pi keeps the first extension's tool, so the npm package's card wins over Pibbi's vendored one and the icon-column band never shows",
 	},
+	jev: {
+		owns: "the jev tool",
+		hazard: "Pi keeps one registration per tool and fails the second extension",
+	},
+	"pi-opencode-go-rotation": {
+		owns: "OpenCode Go key rotation and the /opencode command",
+		hazard:
+			"both copies rotate the key on the same 429 and Pi renames the second /opencode to /opencode:1, so keys skip and the command is unpredictable",
+	},
+	...bundled({
+		"pi-subagents": "the Agent tool, the subagent fleet and /agents",
+		"rpiv-todo": "the todo tool",
+		"pi-vcc": "compaction and the vcc_recall tool",
+		"pi-hermes-memory": "the memory tools",
+		"pi-mcp-adapter": "the mcp tool",
+		"pi-btw": "the /btw command",
+		"pi-chrome": "the chrome_* tools",
+		"pi-web-access": "the web_search and fetch_content tools",
+		"remote-pi": "the agent mesh tools",
+	}),
 };
+
+/** A package Pibbi bundles as a dependency: installed beside it, every registration loads twice. */
+function bundled(owns: Record<string, string>): Record<string, { owns: string; hazard: string }> {
+	const hazard = "Pibbi bundles this package, so it loads twice and Pi fails each second registration of its tools and commands";
+	return Object.fromEntries(Object.entries(owns).map(([name, what]) => [name, { owns: what, hazard }]));
+}
 
 /** The npm install name of a package source, or null for a non-npm source. */
 export function packageInstallName(source: string): string | null {
 	const match = /^npm:((?:@[^/@]+\/)?[^@/]+)(?:@.+)?$/.exec(source);
 	return match === null ? null : (match[1].split("/").pop() ?? null);
+}
+
+/** The directory name of a local path source (absolute, `~/` or relative, bare `vendor/x` too), or null for a remote one. */
+function localPackageName(source: string): string | null {
+	if (/^[a-z][a-z0-9+.-]*:|^git@/i.test(source)) return null;
+	return path.basename(source.replace(/\/+$/, "")) || null;
 }
 
 /**
@@ -305,9 +341,10 @@ export function findTwins(
  * The installed packages that also ship an extension Pibbi owns. The npm
  * pi-starship is the case this exists for: it and Pibbi's vendored copy both set
  * the footer at session start and both register `/starship`. Read from the
- * settings the command already has in hand, never at load. A source that is not
- * npm, or an entry that switches its own extensions off, registers nothing and
- * is not a twin.
+ * settings the command already has in hand, never at load. A local path package
+ * counts by its directory name (the patched rotation fork lived in one before
+ * Pibbi vendored it). Any other source, or an entry that switches its own
+ * extensions off, is not reported.
  */
 export function findPackageTwins(settings: Record<string, unknown> | undefined): Twin[] {
 	const settingsPackages = settings?.packages;
@@ -317,7 +354,7 @@ export function findPackageTwins(settings: Record<string, unknown> | undefined):
 		const source = typeof entry === "string" ? entry : isSettingsRecord(entry) ? entry.source : undefined;
 		if (typeof source !== "string") continue;
 		if (isSettingsRecord(entry) && Array.isArray(entry.extensions) && entry.extensions.length === 0) continue;
-		const name = packageInstallName(source);
+		const name = packageInstallName(source) ?? localPackageName(source);
 		if (name === null || !Object.hasOwn(TWINS, name)) continue;
 		const { owns, hazard } = TWINS[name];
 		twins.push({
@@ -361,6 +398,8 @@ export interface DoctorIO {
 	onInstall?: (step: InstallStep) => void;
 	/** Extensions found beside Pibbi that register what Pibbi already owns. */
 	twins?: Twin[];
+	/** Package/config/settings findings prepared by the caller (version drift, loose local resources). */
+	checks?: string[];
 }
 
 export interface DoctorOutcome {
@@ -395,7 +434,7 @@ function render(statuses: DepStatus[], notes: string[]): string {
 export async function runDoctor(io: DoctorIO): Promise<DoctorOutcome> {
 	const options = io.probe ?? {};
 	// Twins are reported with the deps: both are "this machine already has a copy" findings.
-	const withTwins = (notes: string[] = []): string[] => [...notes, ...(io.twins ?? []).map(twinNote)];
+	const withTwins = (notes: string[] = []): string[] => [...notes, ...(io.checks ?? []), ...(io.twins ?? []).map(twinNote)];
 	const before = probeDependencies(io.env, options);
 	const missing = before.filter((status) => !status.found);
 	if (missing.length === 0) return { report: render(before, withTwins()), installed: [] };

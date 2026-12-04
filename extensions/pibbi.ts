@@ -16,6 +16,9 @@ import { promises as fs } from "node:fs";
 import * as path from "node:path";
 
 import { INSTALL_TIMEOUT_MS, findPackageTwins, findTwins, runDoctor } from "./doctor.ts";
+import { looseResources, pinDrift } from "./host-setup.ts";
+import { jevDoctorNotes } from "./jev.ts";
+import { baselineDriftNotes } from "./slim-lib/lib.ts";
 import {
 	modelDisplayName,
 	nameOverrides,
@@ -202,6 +205,12 @@ export default function pibbiExtension(pi: PiLike): void {
 				twins: [
 					...findTwins(path.join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "extensions")),
 					...findPackageTwins(pi.getSettings()),
+				],
+				checks: [
+					...pinDrift().map((note) => `Pin drift: ${note}`),
+					...looseResources().map((file) => `Loose local resource: ${file} — no installed package ships it.`),
+					...jevDoctorNotes(),
+					...baselineDriftNotes(path.join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "slim-drift.json")),
 				],
 			});
 			pi.sendMessage({ customType: "pibbi-doctor", content: report, display: true });
