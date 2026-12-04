@@ -244,12 +244,15 @@ export default function (pi: ExtensionAPI) {
 
 	/** Upstream guidelines as first seen (before slim overrides them), for the baseline hashes. */
 	let seenGuidelines: Record<string, unknown> | undefined;
-	/** Upstream text slim overrides, keyed like the baseline (desc:<tool>, rules:<tool>). */
+	/**
+	 * Upstream text slim overrides, keyed like the baseline (desc:<tool>, rules:<tool>). A tool this host
+	 * does not register (opted out, disabled in pi config) has no upstream text to compare: it is left out.
+	 */
 	const upstream = (upstreamRules: Record<string, unknown>) => {
 		const tools = new Map(pi.getAllTools().map((t) => [t.name, t.description]));
 		const text: Record<string, unknown> = {};
-		for (const name of Object.keys(DESCRIPTIONS)) text[`desc:${name}`] = hostNeutral(tools.get(name), AGENT_DIR, homedir());
-		for (const name of Object.keys(GUIDELINES)) text[`rules:${name}`] = upstreamRules[name];
+		for (const name of Object.keys(DESCRIPTIONS)) if (tools.has(name)) text[`desc:${name}`] = hostNeutral(tools.get(name), AGENT_DIR, homedir());
+		for (const name of Object.keys(GUIDELINES)) if (tools.has(name)) text[`rules:${name}`] = upstreamRules[name];
 		return text;
 	};
 	const snapshot = (upstreamRules: Record<string, unknown>) =>
@@ -263,7 +266,7 @@ export default function (pi: ExtensionAPI) {
 		return report;
 	};
 	const accept = (upstreamRules: Record<string, unknown>) => {
-		baseline = snapshot(upstreamRules);
+		baseline = { ...baseline, ...snapshot(upstreamRules) }; // keeps the hashes of tools this host lacks
 		writeFileSync(BASELINE, `${JSON.stringify(baseline, null, 1)}\n`);
 		syncDrift();
 	};

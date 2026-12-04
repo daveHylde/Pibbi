@@ -337,7 +337,7 @@ export default function rewindExtension(pi: ExtensionAPI) {
 		}
 	}
 
-	async function createCheckpoint(ctx: ExtensionContext, label?: string): Promise<Checkpoint | undefined> {
+	async function createCheckpoint(ctx: ExtensionContext, label?: string, runStart = false): Promise<Checkpoint | undefined> {
 		const sessionId = ctx.sessionManager.getSessionId();
 		const root = await gitRoot(ctx.cwd);
 		if (!root) {
@@ -350,9 +350,9 @@ export default function rewindExtension(pi: ExtensionAPI) {
 		const leaf = ctx.sessionManager.getLeafEntry();
 		if (!leaf) return undefined;
 		const leafEntry = leaf as { type?: string; message?: { role?: string } };
-		// A message leaf is the true conversation position; a custom leaf at run
-		// start (prompt not persisted yet) is provisional until resolvePendingAnchors.
-		const anchored = leafEntry.type === "message" && leafEntry.message?.role !== "system";
+		// A message leaf is the true conversation position, and so is any leaf mid-run; a custom leaf at
+		// run start (prompt not persisted yet) is provisional until resolvePendingAnchors.
+		const anchored = !runStart || (leafEntry.type === "message" && leafEntry.message?.role !== "system");
 		const meta = await getMeta(sessionId);
 		const seq = (meta.checkpoints[meta.checkpoints.length - 1]?.seq ?? 0) + 1;
 		const tree = await snapshotTree(root, { sessionId, name: `c${seq}` });
@@ -384,18 +384,22 @@ export default function rewindExtension(pi: ExtensionAPI) {
 	}
 
 	// ── automatic checkpoint before every model turn ────────────────────────────
+	let runStart = false;
+	pi.on("agent_start", () => {
+		runStart = true;
+	});
 	pi.on("turn_start", async (_event, ctx) => {
+		const first = runStart;
+		runStart = false;
 		try {
-			await createCheckpoint(ctx);
+			await createCheckpoint(ctx, undefined, first);
 		} catch {
 			/* never disturb the turn */
 		}
 	});
 
-	// Resolve provisional run-start anchors as soon as the prompt lands.
-	pi.on("message_start", async (_event, ctx) => {
-		await resolvePendingAnchors(ctx);
-	});
+	// Resolve provisional run-start anchors once the prompt is saved: by turn_end it is (on its own
+	// message_start it is not yet, so the newest user entry there is the previous prompt).
 	pi.on("turn_end", async (_event, ctx) => {
 		await resolvePendingAnchors(ctx);
 	});
