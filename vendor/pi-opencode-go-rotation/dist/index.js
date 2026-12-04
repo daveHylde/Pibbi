@@ -672,6 +672,10 @@ export function createOpencodeGoRotationExtension(options = {}) {
         let configError;
         let watchdog;
         let watchdogContinuePending = false;
+        // Consecutive stall re-arms with no streamed output between them; capped so an upstream
+        // that keeps stalling cannot loop stall -> abort -> Continue forever.
+        const MAX_WATCHDOG_CONTINUES = 3;
+        let watchdogContinues = 0;
         let watchdogAbortPending = false;
         let watchdogAbortMessage;
         let watchdogTimeoutInfo;
@@ -981,9 +985,10 @@ export function createOpencodeGoRotationExtension(options = {}) {
                         ...timeoutInfo,
                     });
                     watchdogAbortPending = true;
-                    watchdogContinuePending = rotation.keyName !== undefined;
+                    const capped = watchdogContinues >= MAX_WATCHDOG_CONTINUES;
+                    watchdogContinuePending = rotation.keyName !== undefined && !capped;
                     watchdogAbortMessage = rotation.keyName
-                        ? `OpenCode Go timeout: ${formatTimeoutInfo(timeoutInfo)}; ${rotation.rotated ? "rotated to" : "using"} ${rotation.keyName}; continuing.`
+                        ? `OpenCode Go timeout: ${formatTimeoutInfo(timeoutInfo)}; ${rotation.rotated ? "rotated to" : "using"} ${rotation.keyName}; ${capped ? `stalled ${watchdogContinues + 1} times in a row, not continuing.` : "continuing."}`
                         : `OpenCode Go timeout: ${formatTimeoutInfo(timeoutInfo)}; no other key available.`;
                     ctx.ui.notify(watchdogAbortMessage, rotation.keyName ? "info" : "warning");
                     ctx.abort();
@@ -1077,6 +1082,7 @@ export function createOpencodeGoRotationExtension(options = {}) {
             const message = event.message;
             if (message.role !== "assistant" || !shouldWatchProvider(message.provider))
                 return;
+            watchdogContinues = 0;
             watchdog?.streamActivity();
         });
         pi.on("message_end", async (event, ctx) => {
@@ -1555,11 +1561,15 @@ export function createOpencodeGoRotationExtension(options = {}) {
             if (!watchdogContinuePending)
                 return;
             watchdogContinuePending = false;
+            watchdogContinues++;
             // ctx.abort() marks the run as aborted, and pi skips its auto-retry for an aborted
             // run -- so the "retrying" promise in the watchdog notice only holds if we re-arm
             // the turn here. This runs inside agent_settled, so pi defers it until the run has
             // fully settled and then starts a fresh turn on the rotated key.
             pi.sendMessage({ customType: "opencode-go-stall-retry", content: [{ type: "text", text: "Continue." }], display: false }, { triggerTurn: true });
+        });
+        pi.on("input", () => {
+            watchdogContinues = 0;
         });
         pi.on("session_shutdown", () => {
             watchdogContinuePending = false;

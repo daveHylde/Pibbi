@@ -14,11 +14,13 @@ import { expect } from "./expect.ts";
 const SCRIPT = fileURLToPath(new URL("../scripts/slim-sync", import.meta.url));
 
 const PI_STUB = `#!/usr/bin/env bash
-echo "pi $* SLIM_ACCEPT=\${SLIM_ACCEPT:-} SLIM_BASELINE=\${SLIM_BASELINE:-}" >> "$T/calls.log"
+echo "pi $* SLIM_ACCEPT=\${SLIM_ACCEPT:-} SLIM_BASELINE=\${SLIM_BASELINE:-} SLIM_SYNC_RUN=\${SLIM_SYNC_RUN:-}" >> "$T/calls.log"
 [[ $1 == --version ]] && { echo "9.9.9"; exit 0; }
 drift=\${PI_CODING_AGENT_DIR}/slim-drift.json
 if [[ \${*: -1} == "reply ok" ]]; then
-	if [[ \${SLIM_ACCEPT:-} == 1 ]]; then echo '{"desc:Agent":"new"}' > "$SLIM_BASELINE"; rm -f "$drift"
+	# The installed slim's regex flags a stale block even after the worktree fixes it.
+	if [[ -f $T/stale ]]; then echo '{"changed":{},"stale":["<x>"]}' > "$drift"
+	elif [[ \${SLIM_ACCEPT:-} == 1 ]]; then echo '{"desc:Agent":"new"}' > "$SLIM_BASELINE"; rm -f "$drift"
 	elif [[ -f $T/fixed ]]; then rm -f "$drift"
 	else echo '{"changed":{"desc:Agent":"x"},"stale":[]}' > "$drift"; fi
 	exit 0
@@ -118,6 +120,9 @@ test("drift in a dev checkout becomes a PR on a slim-sync/* branch; main is neve
 	const runs = calls.split("\n").filter((l) => l.startsWith("pi -p"));
 	expect(runs.length).toBeGreaterThanOrEqual(3);
 	for (const line of runs) expect(line).toMatch(/--provider prov --model mod/);
+	// None of them may start a nested slim-sync from slim's session-start auto-sync.
+	expect(calls).not.toMatch(/SLIM_SYNC_RUN=(?!1)/);
+	expect(calls.match(/SLIM_SYNC_RUN=1/g)?.length).toBeGreaterThanOrEqual(runs.length);
 	expect(fx.log()).toMatch(/OK: opened https:\/\/github\.com\/acme\/pibbi\/pull\/7/);
 });
 
@@ -138,4 +143,13 @@ test("an open slim-sync PR is not duplicated", () => {
 	expect(fx.log()).toMatch(/SKIP: .*pull\/6/);
 	expect(fx.calls()).not.toMatch(/gh pr create/);
 	expect(fx.calls()).not.toMatch(/wt switch/);
+});
+
+test("a stale block the installed slim still flags after the fix still becomes a PR", () => {
+	const fx = fixture({ git: true });
+	writeFileSync(join(fx.t, "stale"), "");
+	const result = fx.run();
+	expect(`${result.status} ${result.stderr}`).toBe("0 ");
+	expect(fx.calls()).toMatch(/gh pr create/);
+	expect(fx.log()).toMatch(/stale blocks still flagged/);
 });

@@ -23,6 +23,8 @@ STATE=${XDG_STATE_HOME:-$HOME/.local/state}
 LOG=$STATE/slim-sync.log
 SNAPSHOT=$STATE/slim-drift.snapshot.json
 mkdir -p "$STATE"
+# Every pi run below loads slim; this keeps its session-start auto-sync from spawning another slim-sync.
+export SLIM_SYNC_RUN=1
 
 # The session's own model for every run; without one, pi's default.
 MODEL_ARGS=()
@@ -144,7 +146,13 @@ echo "$out"
 # The installed slim hashes the upstream text it sees; the branch's baseline takes those hashes.
 check 1 "$WT/config/slim-baseline.json"
 check "" "$WT/config/slim-baseline.json"
-[[ ! -f $DRIFT ]] || fail "drift remains after fix: $(jq -c '{changed: (.changed | keys), stale}' "$DRIFT" 2>/dev/null || cat "$DRIFT")"
+# Stale blocks are judged by the installed slim's regexes ($ROOT), not $WT's fix: the ones it reported
+# before may remain until the fix is merged (its next check re-triggers slim-sync if they still fail).
+if [[ -f $DRIFT ]]; then
+	jq -e --slurpfile s "$SNAPSHOT" '(.changed | length) == 0 and (.stale - $s[0].stale) == []' "$DRIFT" >/dev/null ||
+		fail "drift remains after fix: $(jq -c '{changed: (.changed | keys), stale}' "$DRIFT" 2>/dev/null || cat "$DRIFT")"
+	echo "stale blocks still flagged by the installed slim; the fix in $WT applies once merged"
+fi
 
 [[ $(git -C "$WT" branch --show-current) == slim-sync/* ]] || fail "refusing to commit outside a slim-sync/* branch"
 paths=(extensions config)

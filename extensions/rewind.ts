@@ -199,38 +199,58 @@ async function restoreTree(
 	root: string,
 	sessionId: string,
 	targetTree: string,
-): Promise<{ changes: DiffRow[]; safetyTree: string; safetyRef: string } | { error: string }> {
+): Promise<{ changes: DiffRow[]; safetyTree: string; safetyRef: string; failed: string[] } | { error: string }> {
 	const safetyName = `safety-${Date.now()}`;
 	const safetyTree = await snapshotTree(root, { sessionId, name: safetyName });
 	if (!safetyTree) return { error: "could not snapshot current state" };
 	const safetyRef = refName(sessionId, safetyName);
 	const rows = await diffTrees(root, targetTree, safetyTree);
-	for (const row of rows) {
+	// Removals first, so a directory that is a file in the checkpoint (or the reverse) is cleared before
+	// the write. A row that still fails is reported, never thrown: the safety snapshot must get recorded.
+	const ordered = [...rows.filter((r) => r.status === "A"), ...rows.filter((r) => r.status !== "A")];
+	const failed: string[] = [];
+	for (const row of ordered) {
 		const abs = path.resolve(root, row.path);
 		if (abs !== root && !abs.startsWith(root + path.sep)) continue; // path safety
-		if (row.status === "A") {
-			await fs.rm(abs, { force: true, recursive: false }).catch(() => undefined);
-			continue;
-		}
-		const ls = await git(root, ["ls-tree", targetTree, "--", row.path]);
-		const line = ls.stdout.toString("utf8").trim();
-		if (!line) continue;
-		const metaPart = line.split("\t")[0];
-		const [mode, type, sha] = metaPart.split(" ");
-		if (type !== "blob" || !sha) continue;
-		const blob = await git(root, ["cat-file", "blob", sha]);
-		if (blob.code !== 0) return { error: `could not read ${row.path} from checkpoint` };
-		await fs.mkdir(path.dirname(abs), { recursive: true }).catch(() => undefined);
-		await fs.rm(abs, { force: true }).catch(() => undefined); // never write through a symlink
-		if (mode === "120000") {
-			await fs.symlink(blob.stdout.toString("utf8"), abs);
-		} else {
-			await fs.writeFile(abs, blob.stdout);
-			await fs.chmod(abs, mode === "100755" ? 0o755 : 0o644).catch(() => undefined);
+		try {
+			if (row.status === "A") {
+				await fs.rm(abs, { force: true, recursive: false }).catch(() => undefined);
+				continue;
+			}
+			const ls = await git(root, ["ls-tree", targetTree, "--", row.path]);
+			const line = ls.stdout.toString("utf8").trim();
+			if (!line) continue;
+			const metaPart = line.split("\t")[0];
+			const [mode, type, sha] = metaPart.split(" ");
+			if (type !== "blob" || !sha) continue;
+			const blob = await git(root, ["cat-file", "blob", sha]);
+			if (blob.code !== 0) throw new Error("unreadable blob");
+			await fs.mkdir(path.dirname(abs), { recursive: true }).catch(() => undefined);
+			// A directory in the way goes only if no file is left in it (ignored files are not in any snapshot).
+			if ((await fs.lstat(abs).catch(() => undefined))?.isDirectory() && (await holdsNoFiles(abs))) await fs.rm(abs, { recursive: true });
+			await fs.rm(abs, { force: true }).catch(() => undefined); // never write through a symlink
+			if (mode === "120000") {
+				await fs.symlink(blob.stdout.toString("utf8"), abs);
+			} else {
+				await fs.writeFile(abs, blob.stdout);
+				await fs.chmod(abs, mode === "100755" ? 0o755 : 0o644).catch(() => undefined);
+			}
+		} catch {
+			failed.push(row.path);
 		}
 	}
-	return { changes: rows, safetyTree, safetyRef };
+	return { changes: rows, safetyTree, safetyRef, failed };
 }
+
+async function holdsNoFiles(dir: string): Promise<boolean> {
+	for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+		if (!entry.isDirectory() || !(await holdsNoFiles(path.join(dir, entry.name)))) return false;
+	}
+	return true;
+}
+
+const failedNote = (failed: string[]) =>
+	failed.length ? ` — could not restore ${failed.length}: ${failed.slice(0, 5).join(", ")}${failed.length > 5 ? ", …" : ""}` : "";
 
 /** First text of a user message entry, flattened to one line. */
 function entryLabel(entry: unknown): string | undefined {
@@ -400,7 +420,7 @@ export default function rewindExtension(pi: ExtensionAPI) {
 				meta.safety.push({ tree: result.safetyTree, ref: result.safetyRef, createdAt: Date.now() });
 				await dropOldSafety(root, sessionId, meta);
 				await saveMeta(sessionId, meta);
-				ctx.ui.notify(`Code restored to checkpoint #${cp.seq}`, "info");
+				ctx.ui.notify(`Code restored to checkpoint #${cp.seq}${failedNote(result.failed)}`, result.failed.length ? "warning" : "info");
 			}
 		} catch {
 			/* never block a fork */
@@ -460,7 +480,10 @@ export default function rewindExtension(pi: ExtensionAPI) {
 					meta.lastRewind = null;
 					await saveMeta(sessionId, meta);
 					const nav = await ctx.navigateTree(lr.entryId, { summarize: true, label: "rewind-undo" });
-					ctx.ui.notify(nav.cancelled ? "Code restored; conversation restore cancelled" : "Restored pre-rewind state", "info");
+					ctx.ui.notify(
+						`${nav.cancelled ? "Code restored; conversation restore cancelled" : "Restored pre-rewind state"}${failedNote(result.failed)}`,
+						result.failed.length ? "warning" : "info",
+					);
 					return;
 				}
 
@@ -524,7 +547,10 @@ export default function rewindExtension(pi: ExtensionAPI) {
 					await dropOldSafety(root, sessionId, meta);
 					meta.lastRewind = { tree: result.safetyTree, ref: result.safetyRef, entryId: leaf?.id ?? cp.entryId, createdAt: Date.now() };
 					await saveMeta(sessionId, meta);
-					ctx.ui.notify(`Code restored (${result.changes.length} file${result.changes.length === 1 ? "" : "s"})`, "info");
+					ctx.ui.notify(
+						`Code restored (${result.changes.length} file${result.changes.length === 1 ? "" : "s"})${failedNote(result.failed)}`,
+						result.failed.length ? "warning" : "info",
+					);
 				}
 
 				// ── conversation rewind (abandoned branch stays in the tree) ───

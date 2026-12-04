@@ -276,7 +276,8 @@ export default function (pi: ExtensionAPI) {
 	const autoSync = (report: ReturnType<typeof drift>, notify: (message: string, level: "info" | "warning" | "error") => void) => {
 		if (autoSynced) return;
 		autoSynced = true;
-		if (!report || syncing) return;
+		// slim-sync's own pi runs (its checks, its fix agent) must not start a second slim-sync.
+		if (!report || syncing || process.env.SLIM_SYNC_RUN) return;
 		let attempt: { key: string; at: number } | undefined;
 		try {
 			attempt = JSON.parse(readFileSync(SYNC_ATTEMPT, "utf8"));
