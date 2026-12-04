@@ -83,8 +83,11 @@ export default function (pi: ExtensionAPI) {
 			},
 			onError: (error) => {
 				compacting = false;
+				if (/cancel|abort/i.test(error.message)) return; // e.g. a handoff replaced the session
 				failedAt = tokens;
-				ctx.ui.notify(`Compaction failed: ${error.message}`, "error");
+				try {
+					ctx.ui.notify(`Compaction failed: ${error.message}`, "error");
+				} catch {} // ctx gone stale with its session
 			},
 		});
 	};
@@ -123,10 +126,23 @@ export default function (pi: ExtensionAPI) {
 	// Marathon skips threshold compaction only; overflow (window full) and manual /compact still run.
 	pi.on("session_before_compact", (event) => (marathon && event.reason === "threshold" ? { cancel: true } : undefined));
 
-	pi.on("session_start", (_e, ctx) => update(ctx));
+	pi.on("session_start", (_e, ctx) => {
+		compacting = false;
+		failedAt = 0;
+		update(ctx);
+	});
 	pi.on("turn_end", (_e, ctx) => update(ctx));
 	pi.on("session_compact", (_e, ctx) => update(ctx));
-	pi.on("agent_settled", (_e, ctx) => maybeCompact(ctx));
+	// Deferred past the other settle handlers: a run they request (handoff, a queued prompt) wins,
+	// since compacting would abort it or reject its prompt. Not after Esc: the user is about to type.
+	pi.on("agent_settled", (event, ctx) => {
+		if (event.aborted) return;
+		setTimeout(() => {
+			try {
+				if (ctx.isIdle() && !ctx.hasPendingMessages()) maybeCompact(ctx);
+			} catch {} // session replaced meanwhile (handoff): its ctx is stale
+		}, 0);
+	});
 	pi.on("model_select", (_e, ctx) => {
 		settings = readSettings();
 		update(ctx);
