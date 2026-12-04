@@ -458,6 +458,9 @@ Pibbi itself. Use a **Mono** Nerd Font: it keeps private-use glyphs one cell
 wide, which is the width Pi's renderer assumes, so wrapping and padding stay
 correct. Without a Nerd Font the marks render as boxes.
 
+A reply that opens with prose instead of a status mark gets the information
+icon in blue on that first prose line, so every reply still leads with an icon.
+
 The swap is display-only and covers assistant replies: the session and the
 model context keep the plain Unicode marks, so transcripts, exports and
 non-Pi clients (Claude Code has no such hook) still read normally.
@@ -477,12 +480,18 @@ Pibbi ships no such mapping.
 `extensions/tool-rows.ts` owns how a session looks: one icon-led row per tool
 call, and user messages, replies and Pi's plain notices in that same column.
 
-- **One row per call.** The Nerd Font glyph for the tool family, the call's
+- **One row per call.** A dimmed, borderless line: the Nerd Font glyph for
+  the tool family, the call's
   `reasoning` phrase, then a right-aligned summary — `3 lines`, `+12/-4`,
   `42 matches in 8 files`, bash's elapsed time or a red `exit 2`. A running
-  call gets a dim spinner left of its icon and a live elapsed time; a
-  background subagent's row keeps spinning until the agent ends. Rows never
-  wrap: they fit the width and truncate with `…`.
+  call's icon slides three cells left and back while it runs, with a live
+  elapsed time. A settled
+  call with work still running behind it — a background subagent, or a
+  process a bash call left running (`cmd &`; found by a `PIBBI_TOOL_CALL`
+  env marker, Linux only) — gets a slow dim pulse instead, until that work
+  ends. While tools run, Pi's working indicator in the editor border hides:
+  it marks the model at work, the rows mark the tools. Rows never wrap: they
+  fit the width and truncate with `…`.
 - **A required `reasoning` argument.** Every built-in tool Pibbi re-registers
   (`read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`) carries one, described
   to the model as the goal of the call rather than a restatement of it. A call

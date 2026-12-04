@@ -6,6 +6,7 @@
  * queued-messages) import `frame`, `layout`, `ICON_COL`, `ICONS`, `DIM` and
  * `RESET` from here rather than carrying their own copy.
  */
+import { readdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename } from "node:path";
 
@@ -38,15 +39,66 @@ export const ICON_COL = 3;
 /** Widest center column, in cells. The ask-user card is this wide, so it lines up with replies. */
 export const CENTER = 75;
 
-/** Cells kept free right of the gutter: a row's cap and inner cell, or the working spinner. */
+/** Cells kept free right of the gutter: a row's cap and inner cell, or a running row's icon on its way out. */
 const GUTTER_GAP = 4;
 
-/** Braille spinner frames, one every `SPIN_MS`: the lead left of a row's icon while its work runs. */
-export const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/** One animation step of a running row, in ms. */
 export const SPIN_MS = 120;
 
-/** The working lead at `now` (ms): a dim spinner frame and a space, two cells. */
-export const spinnerLead = (now: number): string => `${DIM}${SPINNER[Math.floor(now / SPIN_MS) % SPINNER.length]}${RESET} `;
+/** Cells left of its home a running row's icon travels, out and back, one cell per `SPIN_MS`. */
+export const ICON_TRAVEL = 3;
+const BOUNCE_PATH = [0, 1, 2, 3, 2, 1];
+
+/** How many cells left of its home a running row's icon sits at `now` (ms). */
+export const iconShift = (now: number): number => BOUNCE_PATH[Math.floor(now / SPIN_MS) % BOUNCE_PATH.length]!;
+
+/** A row's leading icon cell: its colour codes, the one-cell glyph, its reset. */
+const LEADING_ICON = /^((?:\x1b\[[0-9;]*m)*)(\S)(\x1b\[0m)?/u;
+
+/**
+ * Moves the icon starting a row's first `line` `shift` cells left of its home: the lead
+ * (`ICON_TRAVEL` cells, holding the dimmed icon) and the line with the icon's cell blank.
+ */
+export function bounceIcon(line: string, shift: number): { lead: string; line: string } {
+	const m = LEADING_ICON.exec(line);
+	if (!m || shift <= 0 || /\p{Extended_Pictographic}/u.test(m[2]!)) return { lead: " ".repeat(ICON_TRAVEL), line };
+	const at = Math.min(shift, ICON_TRAVEL);
+	const lead = `${" ".repeat(ICON_TRAVEL - at)}${DIM}${m[1]}${m[2]}${RESET}${" ".repeat(at - 1)}`;
+	return { lead, line: ` ${line.slice(m[0].length)}` };
+}
+
+/** Frames of the lead for a settled call whose background work (a job, a subagent) still runs. */
+export const BACKGROUND_PULSE = ["·", "∙", "•", "∙"];
+/** The background lead at `now` (ms): a slow dim pulse and a space, two cells. */
+export const backgroundLead = (now: number): string =>
+	`${DIM}${BACKGROUND_PULSE[Math.floor(now / (SPIN_MS * 3)) % BACKGROUND_PULSE.length]}${RESET} `;
+
+/** Env var bash calls export with their tool call id; every process they start inherits it. */
+export const BACKGROUND_MARKER = "PIBBI_TOOL_CALL";
+
+/** Can this command leave a process running after it returns (`cmd &`, nohup, setsid, disown)? */
+export const mayBackground = (command: string): boolean => /(?<![&|<>])&(?![&>])|\b(?:nohup|setsid|disown)\b/.test(command);
+
+/** Tool call ids that live processes carry as their marker, in one async pass (Linux /proc; elsewhere none). */
+export async function markedCalls(): Promise<Set<string>> {
+	const calls = new Set<string>();
+	let pids: string[];
+	try {
+		pids = (await readdir("/proc")).filter((name) => /^\d+$/.test(name));
+	} catch {
+		return calls;
+	}
+	const prefix = `${BACKGROUND_MARKER}=`;
+	await Promise.all(
+		pids.map(async (pid) => {
+			try {
+				for (const entry of (await readFile(`/proc/${pid}/environ`, "latin1")).split("\0"))
+					if (entry.startsWith(prefix)) calls.add(entry.slice(prefix.length));
+			} catch {}
+		}),
+	);
+	return calls;
+}
 
 /**
  * Gutter and right column drop out when narrow; the icon+center block is centered on the page,

@@ -70,7 +70,12 @@ import {
 	expandClipboardLabels,
 	skillRow,
 	SPIN_MS,
-	spinnerLead,
+	bounceIcon,
+	iconShift,
+	BACKGROUND_MARKER,
+	backgroundLead,
+	markedCalls,
+	mayBackground,
 	startOf,
 	statLine,
 } from "./tool-rows-lib.ts";
@@ -182,8 +187,9 @@ function fitRow(line: string, width: number): string {
 /**
  * Lines that start with the icon column, placed in the icon column + center and fitted to it
  * (never wrapped), painted with a square row background over the block, its right pad and, with
- * room, two cells left of the icon column. A `lead` (the working spinner) goes left of that
- * when there is room right of the gutter.
+ * room, two cells left of the icon column. A `lead` (the background pulse) goes left of that
+ * when there is room right of the gutter; `bounce` (a running row) moves the first line's icon
+ * that many cells left into such a lead instead.
  * `gutter` text goes in the gutter of the first line when the layout has one; a function `source`
  * gets whether it does. `right(cells)` text goes in the right column of the first line when the
  * layout has one, after a 2-cell gap. `live` rows rerender every time.
@@ -194,8 +200,11 @@ class Rows {
 		private readonly source: string[] | ((gutter: boolean) => string[]),
 		private readonly opts: {
 			background?: (text: string) => string;
+			/** Dim the row text (tool rows: quieter than the replies around them). */
+			dim?: boolean;
 			pad?: number;
 			lead?: string;
+			bounce?: number;
 			gutter?: () => string;
 			right?: (cells: number) => string;
 			live?: boolean;
@@ -205,26 +214,37 @@ class Rows {
 		this.cache = undefined;
 	}
 	render(width: number): string[] {
-		const { background, pad = 1, lead = "", live = false } = this.opts;
+		const { background, pad = 1, bounce, live = false } = this.opts;
 		const hasGutter = layout(width).gutter > 0;
 		const gutter = hasGutter && this.opts.gutter ? this.opts.gutter() : "";
 		if (!live && this.cache?.width === width && this.cache.gutter === gutter) return this.cache.lines;
 		const { iconStart, text } = frame(width, pad);
 		const fit = ICON_COL + text;
 		const gutterWidth = visibleWidth(gutter);
-		const leadWidth = visibleWidth(lead);
-		const lines = typeof this.source === "function" ? this.source(hasGutter) : this.source;
+		let lines = typeof this.source === "function" ? this.source(hasGutter) : this.source;
 		const left = gutter && iconStart >= gutterWidth ? gutter : "";
 		const used = left ? gutterWidth : 0;
 		// Background cells left of the icon column: on every line, or none, so the block keeps one edge.
 		const deco = background && iconStart - used >= 2 ? 2 : 0;
+		let lead = this.opts.lead ?? "";
+		if (bounce !== undefined && lines.length) {
+			const moved = bounceIcon(lines[0]!, bounce);
+			lead = moved.lead;
+			// Without room for the lead the icon stays home.
+			if (iconStart - used - deco >= visibleWidth(lead)) lines = [moved.line, ...lines.slice(1)];
+		}
+		const leadWidth = visibleWidth(lead);
 		const before = leadWidth && iconStart - used - deco >= leadWidth ? lead : "";
 		const rendered = lines.map((line, i) => {
 			const margin =
 				i === 0
 					? left + " ".repeat(iconStart - used - deco - (before ? leadWidth : 0)) + before
 					: " ".repeat(iconStart - deco);
-			if (!background) return margin + fitRow(line, fit);
+			if (!background) {
+				const fitted = fitRow(line, fit);
+				// Every RESET also ends the dim: reopen it after each one.
+				return margin + (this.opts.dim ? `${DIM}${fitted.split(RESET).join(`${RESET}${DIM}`)}${RESET}` : fitted);
+			}
 			const fitted = fitRow(line, fit);
 			const padded = " ".repeat(deco) + fitted + " ".repeat(Math.max(0, fit + pad - visibleWidth(fitted)));
 			// Foreground RESETs also clear the background: paint each reset-delimited segment.
@@ -259,7 +279,44 @@ const shared = {
 	background: new Map<string, string>(),
 	/** Tool rows drawn with a spinner on their last render. */
 	spinning: new Set<any>(),
+	/** Bash calls whose background processes still run, with their row's redraw once it rendered. */
+	backgroundBash: new Map<string, (() => void) | undefined>(),
 };
+
+/** Ticks of the background pulse; every third one also checks which background processes ended. */
+const PULSE_MS = SPIN_MS * 3;
+let pulseTimer: ReturnType<typeof setInterval> | undefined;
+
+/** Keeps a bash call's row pulsing while a process it left behind runs. */
+async function watchBackground(id: string, command: string): Promise<void> {
+	if (!mayBackground(command) || !(await markedCalls()).has(id)) return;
+	shared.backgroundBash.set(id, undefined);
+	if (pulseTimer) return;
+	let tick = 0;
+	let checking = false;
+	pulseTimer = setInterval(() => {
+		if (++tick % 3 === 0 && !checking) {
+			checking = true;
+			// Only calls watched before the scan read /proc may be judged by it.
+			const scanned = [...shared.backgroundBash.keys()];
+			void markedCalls().then((live) => {
+				checking = false;
+				for (const callId of scanned)
+					if (!live.has(callId) && shared.backgroundBash.has(callId)) {
+						const redraw = shared.backgroundBash.get(callId);
+						shared.backgroundBash.delete(callId);
+						redraw?.();
+					}
+			});
+		}
+		for (const redraw of shared.backgroundBash.values()) redraw?.();
+		if (!shared.backgroundBash.size) {
+			clearInterval(pulseTimer);
+			pulseTimer = undefined;
+		}
+	}, PULSE_MS);
+	pulseTimer.unref?.();
+}
 let spinTimer: ReturnType<typeof setInterval> | undefined;
 
 /** Redraws spinning rows each frame; stops once a render draws none. */
@@ -314,9 +371,10 @@ toolProto.render = function (width: number): string[] {
 	const rows = new Rows(
 		(gutter) => buildRow(this.toolName, this.args ?? {}, result, { isError, isPartial, expanded: this.expanded, elapsedMs: elapsedMs ?? 0, gutter }),
 		{
-			background: paint(shared.ui?.theme, isPartial ? "toolPendingBg" : isError ? "toolErrorBg" : "toolSuccessBg"),
+			dim: true,
 			pad: this.outputPad,
-			lead: working ? spinnerLead(Date.now()) : "",
+			lead: !isPartial && working ? backgroundLead(Date.now()) : "",
+			bounce: isPartial ? iconShift(Date.now()) : undefined,
 			gutter: () => gutterText(start, elapsedMs, muted),
 		},
 	);
@@ -389,6 +447,21 @@ containerProto.render = function (width: number): string[] {
 	return this.childLines.lines;
 };
 
+/** Pi's bash tool, marking each call's processes so the row can tell when its background jobs end. */
+function createMarkedBashTool(cwd: string) {
+	const source = createBashTool(cwd);
+	return {
+		...source,
+		async execute(id: string, params: any, ...more: any[]) {
+			const tool = createBashTool(cwd, { spawnHook: (spawn: any) => ({ ...spawn, env: { ...spawn.env, [BACKGROUND_MARKER]: id } }) });
+			// A failed or aborted call's processes are killed with it: watch only calls that returned.
+			const result = await (tool.execute as any).call(tool, id, params, ...more);
+			await watchBackground(id, String(params?.command ?? ""));
+			return result;
+		},
+	};
+}
+
 /** Pi's write tool, capturing a per-call `details.diff` through its operations seam. */
 function createDiffingWriteTool(cwd: string) {
 	const source = createWriteTool(cwd);
@@ -457,9 +530,9 @@ export default function (pi: ExtensionAPI) {
 			}
 			const elapsed = () => Date.now() - (startedAt.get(id) ?? Date.now());
 			return new Rows((gutter) => buildRow(name, context.args ?? args ?? {}, {}, { isPartial: true, elapsedMs: elapsed(), gutter }), {
-				background: paint(theme, "toolPendingBg"),
+				dim: true,
 				pad: context.outputPad,
-				lead: spinnerLead(Date.now()),
+				bounce: iconShift(Date.now()),
 				gutter: () => gutterText(startedAt.get(id), elapsed(), muted),
 				live: true,
 			});
@@ -480,9 +553,13 @@ export default function (pi: ExtensionAPI) {
 			const isError = context?.isError ?? result?.isError ?? false;
 			const expanded = options?.expanded ?? context?.expanded;
 			const args = context?.args ?? {};
+			const inBackground = shared.backgroundBash.has(id);
+			if (inBackground && context?.invalidate) shared.backgroundBash.set(id, () => context.invalidate());
 			return new Rows((gutter) => buildRow(name, args, result, { isError, expanded, elapsedMs, gutter }), {
-				background: paint(theme, isError ? "toolErrorBg" : "toolSuccessBg"),
+				dim: true,
 				pad: context?.outputPad,
+				lead: inBackground ? backgroundLead(Date.now()) : undefined,
+				live: inBackground,
 				gutter: () => gutterText(startOf(result?.details, resultTimestamps.get(id)) ?? started, elapsedMs, muted),
 				right:
 					!isError && (name === "edit" || name === "write") && typeof args.path === "string"
@@ -496,7 +573,7 @@ export default function (pi: ExtensionAPI) {
 		read: createReadTool(cwd),
 		write: createDiffingWriteTool(cwd),
 		edit: createEditTool(cwd),
-		bash: createBashTool(cwd),
+		bash: createMarkedBashTool(cwd),
 		grep: createGrepTool(cwd),
 		find: createFindTool(cwd),
 		ls: createLsTool(cwd),
@@ -529,12 +606,26 @@ export default function (pi: ExtensionAPI) {
 	const pathByCallId = new Map<string, string>();
 	const isFileChange = (name: string) => name === "edit" || name === "write";
 
+	// Pi's working indicator in the editor border marks the model at work; while tools run, their rows spin instead.
+	let toolsRunning = 0;
+	const showWorking = (visible: boolean) => {
+		try {
+			if (visible) shared.ui?.setWorkingIndicator?.();
+			else shared.ui?.setWorkingIndicator?.({ frames: [] });
+		} catch {}
+	};
+	const resetWorking = () => {
+		toolsRunning = 0;
+		showWorking(true);
+	};
 	pi.on("tool_execution_start", async (e: any) => {
+		if (toolsRunning++ === 0) showWorking(false);
 		if (owned.has(e.toolName) && !startedAt.has(e.toolCallId)) startedAt.set(e.toolCallId, Date.now());
 		if (!owned.has(e.toolName)) shared.started.set(e.toolCallId, Date.now());
 		if (isFileChange(e.toolName) && typeof e.args?.path === "string") pathByCallId.set(e.toolCallId, e.args.path);
 	});
 	pi.on("tool_execution_end", async (e: any) => {
+		if (toolsRunning > 0 && --toolsRunning === 0) showWorking(true);
 		stopTimer(e.toolCallId);
 		// A background subagent keeps its row spinning until it ends.
 		const details = e.result?.details;
@@ -557,8 +648,10 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.on("session_start", async (_e: any, ctx: any) => {
 		shared.ui = ctx.ui;
+		resetWorking();
 		shared.started.clear();
 		shared.background.clear();
+		shared.backgroundBash.clear();
 		shared.spinning.clear();
 		clipboardImages.clear();
 		draftThumbs.clear();
@@ -579,6 +672,7 @@ export default function (pi: ExtensionAPI) {
 		pathByCallId.clear();
 	});
 	pi.on("agent_end", async () => {
+		resetWorking();
 		lastTurn = currentTurn;
 		currentTurn = [];
 	});

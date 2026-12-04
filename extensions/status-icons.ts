@@ -55,6 +55,9 @@ export const STATUS_ICONS: Record<string, string> = {
 	"➜": "\x1b[34m\u{f0056}\x1b[39m", // ➜ nf-md-arrow_right_circle
 };
 
+/** Blue information icon leading a reply that carries no status mark (a progress note). */
+export const NOTE_ICON = "\x1b[34m\u{f02fc}\x1b[39m";
+
 /** Dim on / dim off (SGR 2 / SGR 22). */
 export const DIM = "\x1b[2m";
 export const DIM_OFF = "\x1b[22m";
@@ -71,6 +74,10 @@ const MARK_LINE = /^(\s*(?:[-*]\s+)?)([✔ℹ✘➜])️? ?(.*)$/;
 const FENCE = /^\s*(```|~~~)/;
 /** A Markdown block that starts at the margin (heading, table row, quote, list item): never detail. */
 const BLOCK_LINE = /^(?:#{1,6}\s|\s{0,3}[|>]|[-*+]\s|\d+[.)]\s)/;
+/** Prose for the note icon starts at the margin; indented lines are code or list continuations. */
+const PROSE_LINE = /^\S/;
+/** A thematic break: `---`, `***`, `___`. */
+const RULE = /^([-*_])(\s*\1){2,}\s*$/;
 
 /**
  * Split a mark line's text at its first sentence: the head runs to the first
@@ -95,6 +102,8 @@ export function transformStatusMarks(markdown: string): string {
 	const out: string[] = [];
 	let fence = false;
 	let detail = false; // inside the lines under a mark line
+	let marked = false; // a mark line came before any prose line
+	let firstText = -1; // first prose line before any mark, for the note icon
 	for (const line of markdown.split("\n")) {
 		if (FENCE.test(line)) {
 			fence = !fence;
@@ -112,13 +121,17 @@ export function transformStatusMarks(markdown: string): string {
 			const bold = head ? `**${head}**` : "";
 			out.push(`${m[1]}${STATUS_ICONS[m[2]!]}  ${bold}${tail}`);
 			detail = true;
+			marked = true;
 		} else if (detail && line.trim() !== "" && !BLOCK_LINE.test(line)) {
 			out.push(styleDetail(line));
 		} else {
 			detail = false;
+			if (firstText < 0 && !marked && PROSE_LINE.test(line) && !BLOCK_LINE.test(line) && !RULE.test(line)) firstText = out.length;
 			out.push(line);
 		}
 	}
+	// Decided by the reply's start, so a mark streaming in later never moves the icon.
+	if (firstText >= 0) out[firstText] = `${NOTE_ICON} \u00a0${out[firstText]}`;
 	return out.join("\n");
 }
 

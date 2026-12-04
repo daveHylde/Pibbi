@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { DIM, DIM_OFF, MARK_HANG, splitHead, transformStatusMarks } from "../extensions/status-icons.ts";
+import { DIM, DIM_OFF, MARK_HANG, NOTE_ICON, splitHead, transformStatusMarks } from "../extensions/status-icons.ts";
 import { wrap } from "../extensions/wrap-75.ts";
 
 const GREEN_CHECK = "\x1b[32m\u{f05e0}\x1b[39m";
@@ -45,9 +45,21 @@ test("a blank line ends the detail; prose after it is untouched", () => {
 	assert.ok(out.includes(`${MARK_HANG}${DIM}detail${DIM_OFF}`));
 });
 
-test("plain prose and a mark inside a sentence stay untouched", () => {
+test("a reply with no mark gets the blue note icon on its first prose line only", () => {
 	const prose = "Nothing to mark here.\nA ✔ inside a sentence.\n";
-	assert.equal(transformStatusMarks(prose), prose);
+	assert.equal(transformStatusMarks(prose), `${NOTE_ICON}  ${prose}`);
+	assert.equal(transformStatusMarks("# Title\n\nBody.\n"), `# Title\n\n${NOTE_ICON}  Body.\n`);
+	assert.ok(!transformStatusMarks("✔ Done.\n\nPlain.\n").includes(NOTE_ICON));
+});
+
+test("the note icon stays put while a reply streams in a later mark", () => {
+	assert.equal(transformStatusMarks("Lead.\n"), `${NOTE_ICON}  Lead.\n`);
+	assert.ok(transformStatusMarks("Lead.\n\n✔ Done.\n").startsWith(`${NOTE_ICON}  Lead.\n`));
+});
+
+test("the note icon skips indented code and rules", () => {
+	assert.equal(transformStatusMarks("    code\n\nBody.\n"), `    code\n\n${NOTE_ICON}  Body.\n`);
+	assert.equal(transformStatusMarks("---\nBody.\n"), `---\n${NOTE_ICON}  Body.\n`);
 });
 
 test("code fences pass through, marks and all", () => {
