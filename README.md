@@ -712,7 +712,7 @@ shown only until the first report after a compaction).
 | 175k, then every 25k | red | finish the step in progress, then hand off |
 
 Compaction is the fallback, at 250k whatever the window: the extension starts it
-at turn end, headless sessions included. Pi's own `window −
+once a run settles, never mid-run. Pi's own `window −
 compaction.reserveTokens` point still applies when it is lower (200K windows
 compact at ~184k), so leave `reserveTokens` at its default.
 
