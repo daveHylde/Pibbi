@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.2.1] - 2026-12-04
+
+### Fixes
+
+- **slim's request trims work under claude-bridge.** The vendored bridge now runs pi's `before_provider_request` hook on the prompt and tools it hands Claude Code, so slim's schema trims, compact memory policy and chrome-primer drop apply there too (second local patch, see `THIRD-PARTY.md`). Nothing to do. Verified by `test/bridge-payload.test.ts` and smoke.
+
 ## [2.2.0] - 2026-12-04
 
 ### Improvements

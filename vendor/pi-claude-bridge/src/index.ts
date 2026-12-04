@@ -14,6 +14,7 @@ import { debugLogPath, diagLogPath } from "./log-paths.js";
 import { applyLongContext, buildModels, claudeCodeModelId, extraUsageByChoice, type LongContextSettings } from "./models.js";
 import { MCP_SERVER_NAME, MCP_TOOL_PREFIX } from "./skills.js";
 import { verifyWrittenSession as _verifyWrittenSession } from "./session-verify.js";
+import { applyPayloadHook } from "./payload-hook.js";
 import { extractAllToolResults as _extractAllToolResults, type McpResult } from "./extract-tool-results.js";
 import { digestMessage, digestMessages } from "./message-digests.js";
 import { compareHistory, copyRecording, importHistory, LiveRecording, type Recording, type SessionState } from "./session-sync.js";
@@ -1938,7 +1939,7 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 	// Tools and trace readiness are resolved before anything is claimed or reset, so a
 	// failure here leaves no half-built query behind -- in particular no stream claimed on
 	// the shared context that nobody will ever end.
-	const { mcpTools, customToolNameToSdk, customToolNameToPi } = resolveMcpTools(context);
+	const { mcpTools: piTools, customToolNameToSdk, customToolNameToPi } = resolveMcpTools(context);
 	// pi's own prompt, whole: toBridgeContext joined pi's sections via pi-ai. No
 	// capture lookup -- the prompt is forwarded as-is, as the preset's append by
 	// default or as a plain string when provider.systemPromptPreset is off.
@@ -1947,7 +1948,6 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 	} catch (err) {
 		return failBeforeQuery(err);
 	}
-	const systemPromptText = context.systemPrompt;
 
 	queryCtx.piSessionId = options?.sessionId ?? null;
 	queryCtx.resetTurnState(model);
@@ -1955,6 +1955,9 @@ function streamClaudeAgentSdk(model: Model<any>, context: Context, options?: Sim
 	activeQueryContexts.add(queryCtx);
 	let createdBeforeLaunch: { id: string; cwd: string } | undefined;
 	void (async () => {
+		// Pibbi patch (not upstream): run pi's payload hook (see payload-hook.ts).
+		const { systemPrompt: systemPromptText, tools: mcpTools } = await applyPayloadHook(context.systemPrompt, piTools, model, options?.onPayload);
+		if (queryCtx.discarded) return;
 		await waitForSessionWriter(sessionStateFor(queryCtx.piSessionId)?.ccSessionId, options?.signal);
 		if (queryCtx.discarded) return;
 

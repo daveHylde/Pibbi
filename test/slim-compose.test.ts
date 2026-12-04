@@ -67,6 +67,16 @@ test("slim trims tool-rows' composed bash but keeps its reasoning contract whole
 	expect(payload.tools[0].input_schema.required).toEqual(["reasoning", "command"]);
 });
 
+test("slim's payload edits reach claude-bridge's prompt and MCP tools", async () => {
+	const { applyPayloadHook } = await import("../vendor/pi-claude-bridge/src/payload-hook.ts");
+	const { fire } = load();
+	const onPayload = (payload: unknown) => fire("before_provider_request", { payload }, ctx("/w"))?.[0];
+	const prompt = "Rules.\n\n<chrome-profile-bridge>\nlong primer\n</chrome-profile-bridge>\n\nEnd.";
+	const out = await applyPayloadHook(prompt, [{ name: "bash", description: "Run bash.", parameters: bashSchema() }] as any, { id: "m" } as any, onPayload);
+	expect(out.systemPrompt).not.toMatch(/chrome-profile-bridge/);
+	expect((out.tools[0].parameters as any).properties.command.description.length).toBeLessThanOrEqual(161);
+});
+
 test("slim's bash rules replace the composed ones and still ask for `reasoning`", () => {
 	const { fire } = load();
 	const o = {

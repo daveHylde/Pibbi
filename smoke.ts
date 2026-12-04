@@ -799,6 +799,14 @@ async function checkBridge(agentDir: string, cwd: string, stubPort: number): Pro
 		index.includes("requests are now billed to Extra Usage"),
 		"means real money on the plan limit; Pibbi's patch leaves it on",
 	);
+	const hooked = "await applyPayloadHook(context.systemPrompt";
+	check(
+		"the bridge runs pi's payload hook (before_provider_request)",
+		index.includes(hooked),
+		index.includes(hooked)
+			? "Pibbi patch present in the vendored copy"
+			: "Pibbi patch lost — re-apply it to this refresh (see THIRD-PARTY.md)",
+	);
 
 	const claude = which("claude");
 	if (claude === null) {

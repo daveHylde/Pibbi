@@ -23,7 +23,9 @@ vendored.
 
 No fork: the upstream repository is untouched, and Pibbi tracks a commit.
 
-### The one local patch
+### The two local patches
+
+#### 1. Extra Usage notice off by default
 
 Upstream 0.13.2 warns "Claude Code request billed to Extra Usage" whenever a
 request is billed to overage without a rejected plan window, and blames the
@@ -47,6 +49,23 @@ Drop the patch as soon as an upstream release carries the knob: re-vendor, then
 delete the two edits. `npm run smoke` fails if a refresh loses the patch without
 saying so, and the CHANGELOG records every refresh and every patch change.
 
+#### 2. The bridge runs pi's payload hook
+
+Pi's contract says a custom `streamSimple` must call `options.onPayload` before
+sending and use any replacement it returns. Upstream never calls it, so
+`before_provider_request` handlers (Pibbi's slim: schema trims, compact memory
+policy, chrome primer drop) do nothing under the bridge.
+
+- `src/payload-hook.ts` (new): `applyPayloadHook` hands the hook an
+  Anthropic-shaped stand-in (`{ model, system, tools[].input_schema }`, tool
+  schemas cloned) and maps its edits back to the system prompt and tool list.
+- `src/index.ts`: the fresh-query path awaits `applyPayloadHook` before it
+  hashes the prompt and builds the MCP servers.
+
+Covered by `test/bridge-payload.test.ts` and a slim-compose test; `npm run
+smoke` fails if a refresh drops the call. Offer it upstream; drop it once a
+release calls `onPayload` itself.
+
 ### Refreshing the snapshot
 
 On an upstream release, re-vendor the published tree and record the new commit
@@ -59,7 +78,7 @@ rm -rf vendor/pi-claude-bridge
 mkdir -p vendor/pi-claude-bridge
 cd /tmp/pi-claude-bridge && git archive HEAD src assets README.md LICENSE package.json |
 	tar -x -C "$OLDPWD/vendor/pi-claude-bridge"
-cd "$OLDPWD"                                      # re-apply the patch above
+cd "$OLDPWD"                                      # re-apply the patches above
 npm install --no-audit --no-fund                   # its deps may have moved
 npm test && npm run smoke
 ```
