@@ -480,9 +480,13 @@ call, and user messages, replies and Pi's plain notices in that same column.
 - **One row per call.** The Nerd Font glyph for the tool family, the call's
   `reasoning` phrase, then a right-aligned summary — `3 lines`, `+12/-4`,
   `42 matches in 8 files`, bash's elapsed time or a red `exit 2`. A running
-  call gets a dim spinner left of its icon and a live elapsed time; a
-  background subagent's row keeps spinning until the agent ends. Rows never
-  wrap: they fit the width and truncate with `…`.
+  call gets a dim spinner left of its icon and a live elapsed time. A settled
+  call with work still running behind it — a background subagent, or a
+  process a bash call left running (`cmd &`; found by a `PIBBI_TOOL_CALL`
+  env marker, Linux only) — gets a slow dim pulse instead, until that work
+  ends. While tools run, Pi's working indicator in the editor border hides:
+  it marks the model at work, the rows mark the tools. Rows never wrap: they
+  fit the width and truncate with `…`.
 - **A required `reasoning` argument.** Every built-in tool Pibbi re-registers
   (`read`, `write`, `edit`, `bash`, `grep`, `find`, `ls`) carries one, described
   to the model as the goal of the call rather than a restatement of it. A call

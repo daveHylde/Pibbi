@@ -450,6 +450,31 @@ test("draft thumbnails: more pictures than fit wrap to the next row", () => {
 	assert.match(plain(rows.at(-1)!), /\[img5\]$/);
 });
 
+test("backgroundLead: a dim pulse, distinct from the spinner, two cells wide", async () => {
+	const { BACKGROUND_PULSE, SPINNER, backgroundLead } = await import("../extensions/tool-rows-lib.ts");
+	const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+	assert.ok(BACKGROUND_PULSE.every((f) => !SPINNER.includes(f)));
+	assert.equal(plain(backgroundLead(0)), `${BACKGROUND_PULSE[0]} `);
+	assert.equal(plain(backgroundLead(0)).length, 2);
+});
+
+test("processesMarked: finds a detached descendant carrying the call's marker until it exits", async () => {
+	const { spawn } = await import("node:child_process");
+	const { BACKGROUND_MARKER, processesMarked } = await import("../extensions/tool-rows-lib.ts");
+	const id = `test-${process.pid}-${Date.now()}`;
+	assert.deepEqual(processesMarked(id), []);
+	const child = spawn("sleep", ["30"], { env: { ...process.env, [BACKGROUND_MARKER]: id }, stdio: "ignore", detached: true });
+	await new Promise((r) => setTimeout(r, 100));
+	try {
+		assert.deepEqual(processesMarked(id), [child.pid]);
+		assert.deepEqual(processesMarked(`${id}x`), []);
+	} finally {
+		child.kill();
+	}
+	await new Promise((r) => child.on("exit", r));
+	assert.deepEqual(processesMarked(id), []);
+});
+
 test("spinnerLead: a dim braille frame per SPIN_MS, two cells wide", async () => {
 	const { DIM, RESET, SPINNER, SPIN_MS, spinnerLead } = await import("../extensions/tool-rows-lib.ts");
 	assert.equal(spinnerLead(0), `${DIM}${SPINNER[0]}${RESET} `);

@@ -71,6 +71,9 @@ import {
 	skillRow,
 	SPIN_MS,
 	spinnerLead,
+	BACKGROUND_MARKER,
+	backgroundLead,
+	processesMarked,
 	startOf,
 	statLine,
 } from "./tool-rows-lib.ts";
@@ -259,7 +262,33 @@ const shared = {
 	background: new Map<string, string>(),
 	/** Tool rows drawn with a spinner on their last render. */
 	spinning: new Set<any>(),
+	/** Bash calls whose background processes still run, with their row's redraw once it rendered. */
+	backgroundBash: new Map<string, (() => void) | undefined>(),
 };
+
+/** Ticks of the background pulse; every third one also checks which background processes ended. */
+const PULSE_MS = SPIN_MS * 3;
+let pulseTimer: ReturnType<typeof setInterval> | undefined;
+
+/** Keeps a bash call's row pulsing while a process it left behind runs. */
+function watchBackground(id: string): void {
+	if (!processesMarked(id).length) return;
+	shared.backgroundBash.set(id, undefined);
+	if (pulseTimer) return;
+	let tick = 0;
+	pulseTimer = setInterval(() => {
+		const check = ++tick % 3 === 0;
+		for (const [callId, redraw] of shared.backgroundBash) {
+			if (check && !processesMarked(callId).length) shared.backgroundBash.delete(callId);
+			redraw?.();
+		}
+		if (!shared.backgroundBash.size) {
+			clearInterval(pulseTimer);
+			pulseTimer = undefined;
+		}
+	}, PULSE_MS);
+	pulseTimer.unref?.();
+}
 let spinTimer: ReturnType<typeof setInterval> | undefined;
 
 /** Redraws spinning rows each frame; stops once a render draws none. */
@@ -316,7 +345,7 @@ toolProto.render = function (width: number): string[] {
 		{
 			background: paint(shared.ui?.theme, isPartial ? "toolPendingBg" : isError ? "toolErrorBg" : "toolSuccessBg"),
 			pad: this.outputPad,
-			lead: working ? spinnerLead(Date.now()) : "",
+			lead: isPartial ? spinnerLead(Date.now()) : working ? backgroundLead(Date.now()) : "",
 			gutter: () => gutterText(start, elapsedMs, muted),
 		},
 	);
@@ -388,6 +417,22 @@ containerProto.render = function (width: number): string[] {
 	this.childLines = { width, children: [...this.children], parts, lines: parts.flat() };
 	return this.childLines.lines;
 };
+
+/** Pi's bash tool, marking each call's processes so the row can tell when its background jobs end. */
+function createMarkedBashTool(cwd: string) {
+	const source = createBashTool(cwd);
+	return {
+		...source,
+		async execute(id: string, params: any, ...more: any[]) {
+			const tool = createBashTool(cwd, { spawnHook: (spawn: any) => ({ ...spawn, env: { ...spawn.env, [BACKGROUND_MARKER]: id } }) });
+			try {
+				return await (tool.execute as any).call(tool, id, params, ...more);
+			} finally {
+				watchBackground(id);
+			}
+		},
+	};
+}
 
 /** Pi's write tool, capturing a per-call `details.diff` through its operations seam. */
 function createDiffingWriteTool(cwd: string) {
@@ -480,9 +525,13 @@ export default function (pi: ExtensionAPI) {
 			const isError = context?.isError ?? result?.isError ?? false;
 			const expanded = options?.expanded ?? context?.expanded;
 			const args = context?.args ?? {};
+			const inBackground = shared.backgroundBash.has(id);
+			if (inBackground && context?.invalidate) shared.backgroundBash.set(id, () => context.invalidate());
 			return new Rows((gutter) => buildRow(name, args, result, { isError, expanded, elapsedMs, gutter }), {
 				background: paint(theme, isError ? "toolErrorBg" : "toolSuccessBg"),
 				pad: context?.outputPad,
+				lead: inBackground ? backgroundLead(Date.now()) : undefined,
+				live: inBackground,
 				gutter: () => gutterText(startOf(result?.details, resultTimestamps.get(id)) ?? started, elapsedMs, muted),
 				right:
 					!isError && (name === "edit" || name === "write") && typeof args.path === "string"
@@ -496,7 +545,7 @@ export default function (pi: ExtensionAPI) {
 		read: createReadTool(cwd),
 		write: createDiffingWriteTool(cwd),
 		edit: createEditTool(cwd),
-		bash: createBashTool(cwd),
+		bash: createMarkedBashTool(cwd),
 		grep: createGrepTool(cwd),
 		find: createFindTool(cwd),
 		ls: createLsTool(cwd),
@@ -529,12 +578,26 @@ export default function (pi: ExtensionAPI) {
 	const pathByCallId = new Map<string, string>();
 	const isFileChange = (name: string) => name === "edit" || name === "write";
 
+	// Pi's working indicator in the editor border marks the model at work; while tools run, their rows spin instead.
+	let toolsRunning = 0;
+	const showWorking = (visible: boolean) => {
+		try {
+			if (visible) shared.ui?.setWorkingIndicator?.();
+			else shared.ui?.setWorkingIndicator?.({ frames: [] });
+		} catch {}
+	};
+	const resetWorking = () => {
+		toolsRunning = 0;
+		showWorking(true);
+	};
 	pi.on("tool_execution_start", async (e: any) => {
+		if (toolsRunning++ === 0) showWorking(false);
 		if (owned.has(e.toolName) && !startedAt.has(e.toolCallId)) startedAt.set(e.toolCallId, Date.now());
 		if (!owned.has(e.toolName)) shared.started.set(e.toolCallId, Date.now());
 		if (isFileChange(e.toolName) && typeof e.args?.path === "string") pathByCallId.set(e.toolCallId, e.args.path);
 	});
 	pi.on("tool_execution_end", async (e: any) => {
+		if (toolsRunning > 0 && --toolsRunning === 0) showWorking(true);
 		stopTimer(e.toolCallId);
 		// A background subagent keeps its row spinning until it ends.
 		const details = e.result?.details;
@@ -557,8 +620,10 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.on("session_start", async (_e: any, ctx: any) => {
 		shared.ui = ctx.ui;
+		resetWorking();
 		shared.started.clear();
 		shared.background.clear();
+		shared.backgroundBash.clear();
 		shared.spinning.clear();
 		clipboardImages.clear();
 		draftThumbs.clear();
@@ -579,6 +644,7 @@ export default function (pi: ExtensionAPI) {
 		pathByCallId.clear();
 	});
 	pi.on("agent_end", async () => {
+		resetWorking();
 		lastTurn = currentTurn;
 		currentTurn = [];
 	});

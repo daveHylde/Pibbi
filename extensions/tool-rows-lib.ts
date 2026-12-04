@@ -6,6 +6,7 @@
  * queued-messages) import `frame`, `layout`, `ICON_COL`, `ICONS`, `DIM` and
  * `RESET` from here rather than carrying their own copy.
  */
+import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename } from "node:path";
 
@@ -47,6 +48,33 @@ export const SPIN_MS = 120;
 
 /** The working lead at `now` (ms): a dim spinner frame and a space, two cells. */
 export const spinnerLead = (now: number): string => `${DIM}${SPINNER[Math.floor(now / SPIN_MS) % SPINNER.length]}${RESET} `;
+
+/** Frames of the lead for a settled call whose background work (a job, a subagent) still runs. */
+export const BACKGROUND_PULSE = ["·", "∙", "•", "∙"];
+/** The background lead at `now` (ms): a slow dim pulse and a space, two cells. */
+export const backgroundLead = (now: number): string =>
+	`${DIM}${BACKGROUND_PULSE[Math.floor(now / (SPIN_MS * 3)) % BACKGROUND_PULSE.length]}${RESET} `;
+
+/** Env var bash calls export with their tool call id; every process they start inherits it. */
+export const BACKGROUND_MARKER = "PIBBI_TOOL_CALL";
+
+/** Live processes carrying `id` as their marker (Linux /proc; elsewhere none). */
+export function processesMarked(id: string): number[] {
+	const needle = `\0${BACKGROUND_MARKER}=${id}\0`;
+	let pids: string[];
+	try {
+		pids = readdirSync("/proc").filter((name) => /^\d+$/.test(name));
+	} catch {
+		return [];
+	}
+	const found: number[] = [];
+	for (const pid of pids) {
+		try {
+			if (`\0${readFileSync(`/proc/${pid}/environ`, "latin1")}`.includes(needle)) found.push(Number(pid));
+		} catch {}
+	}
+	return found;
+}
 
 /**
  * Gutter and right column drop out when narrow; the icon+center block is centered on the page,
