@@ -104,11 +104,15 @@ export function placeNotice(lines: string[], W: number, pad: number): string[] {
 	});
 }
 
+// A hanging-indent line under a status icon: plain spaces, or status-icons.ts's no-break spaces.
+const HANG = new RegExp(`^[ \u00a0]{${ICON_COL}}`);
+
 /**
  * Reply lines Pi rendered at `frame().inner` (each starting with `pad` spaces), moved into the
  * icon column + center: a status icon fills the icon column; its paragraph's hanging-indent lines
- * keep their 3-space indent as the blank icon column; every other line gets a blank icon column.
+ * keep their 3-cell indent as the blank icon column; every other line gets a blank icon column.
  */
+
 export function placeReply(lines: string[], W: number, pad: number): string[] {
 	const margin = " ".repeat(frame(W, pad).iconStart);
 	const lead = " ".repeat(pad);
@@ -122,7 +126,7 @@ export function placeReply(lines: string[], W: number, pad: number): string[] {
 		}
 		const body = rest.slice(pad);
 		if (STATUS_ICON.test(body)) marked = true;
-		else if (!(marked && body.startsWith(" ".repeat(ICON_COL)) && body.trim())) marked = false;
+		else if (!(marked && HANG.test(body) && body.trim())) marked = false;
 		return zone + margin + (marked ? body : " ".repeat(ICON_COL) + body);
 	});
 }
