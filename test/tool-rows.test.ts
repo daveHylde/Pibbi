@@ -449,3 +449,11 @@ test("draft thumbnails: more pictures than fit wrap to the next row", () => {
 	for (const row of rows) assert.ok(width(row) <= W, `${width(row)} > ${W}`);
 	assert.match(plain(rows.at(-1)!), /\[img5\]$/);
 });
+
+test("spinnerLead: a dim braille frame per SPIN_MS, two cells wide", async () => {
+	const { DIM, RESET, SPINNER, SPIN_MS, spinnerLead } = await import("../extensions/tool-rows-lib.ts");
+	assert.equal(spinnerLead(0), `${DIM}${SPINNER[0]}${RESET} `);
+	assert.equal(spinnerLead(SPIN_MS * 3 + 1), `${DIM}${SPINNER[3]}${RESET} `);
+	assert.equal(spinnerLead(SPIN_MS * SPINNER.length), spinnerLead(0));
+	assert.equal(spinnerLead(0).replace(/\x1b\[[0-9;]*m/g, "").length, 2);
+});

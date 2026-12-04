@@ -38,8 +38,15 @@ export const ICON_COL = 3;
 /** Widest center column, in cells. The ask-user card is this wide, so it lines up with replies. */
 export const CENTER = 75;
 
-/** Cells kept free right of the gutter: a row's cap and inner cell, or the running `· `. */
+/** Cells kept free right of the gutter: a row's cap and inner cell, or the working spinner. */
 const GUTTER_GAP = 4;
+
+/** Braille spinner frames, one every `SPIN_MS`: the lead left of a row's icon while its work runs. */
+export const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+export const SPIN_MS = 120;
+
+/** The working lead at `now` (ms): a dim spinner frame and a space, two cells. */
+export const spinnerLead = (now: number): string => `${DIM}${SPINNER[Math.floor(now / SPIN_MS) % SPINNER.length]}${RESET} `;
 
 /**
  * Gutter and right column drop out when narrow; the icon+center block is centered on the page,

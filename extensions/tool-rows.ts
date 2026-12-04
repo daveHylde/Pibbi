@@ -69,6 +69,8 @@ import {
 	labelClipboardImages,
 	expandClipboardLabels,
 	skillRow,
+	SPIN_MS,
+	spinnerLead,
 	startOf,
 	statLine,
 } from "./tool-rows-lib.ts";
@@ -180,7 +182,7 @@ function fitRow(line: string, width: number): string {
 /**
  * Lines that start with the icon column, placed in the icon column + center and fitted to it
  * (never wrapped), painted with a square row background over the block, its right pad and, with
- * room, two cells left of the icon column. A `lead` (the running `· `) goes left of that
+ * room, two cells left of the icon column. A `lead` (the working spinner) goes left of that
  * when there is room right of the gutter.
  * `gutter` text goes in the gutter of the first line when the layout has one; a function `source`
  * gets whether it does. `right(cells)` text goes in the right column of the first line when the
@@ -250,7 +252,36 @@ const paint = (theme: any, name: string) => (text: string) => {
 };
 
 /** Session state the prototype patches below read; the extension fills it. */
-const shared = { ui: undefined as any, started: new Map<string, number>() };
+const shared = {
+	ui: undefined as any,
+	started: new Map<string, number>(),
+	/** Tool calls whose background work (a background subagent) has not ended, by its agent id. */
+	background: new Map<string, string>(),
+	/** Tool rows drawn with a spinner on their last render. */
+	spinning: new Set<any>(),
+};
+let spinTimer: ReturnType<typeof setInterval> | undefined;
+
+/** Redraws spinning rows each frame; stops once a render draws none. */
+function spin(row: any): void {
+	shared.spinning.add(row);
+	if (spinTimer) return;
+	spinTimer = setInterval(() => {
+		if (!shared.spinning.size) {
+			clearInterval(spinTimer);
+			spinTimer = undefined;
+			return;
+		}
+		const uis = new Set<any>();
+		for (const c of shared.spinning) {
+			c.invalidate?.();
+			uis.add(c.ui);
+		}
+		for (const ui of uis) ui?.requestRender?.();
+	}, SPIN_MS);
+	spinTimer.unref?.();
+}
+const isInBackground = (toolCallId: string) => [...shared.background.values()].includes(toolCallId);
 const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
 /** Gutter text in the theme's `dim` color, as Pi's footer and the quota labels use; faint without a theme. */
 const muted = (text: string): string => {
@@ -274,6 +305,9 @@ toolProto.render = function (width: number): string[] {
 	const result = this.result;
 	const isPartial = this.isPartial || !result;
 	const isError = !isPartial && Boolean(result.isError);
+	const working = isPartial || isInBackground(this.toolCallId);
+	if (working) spin(this);
+	else shared.spinning.delete(this);
 	const started: number | undefined = shared.started.get(this.toolCallId);
 	const elapsedMs = isPartial ? (started === undefined ? undefined : Date.now() - started) : finite(result.durationMs) ? result.durationMs : undefined;
 	const start = started ?? (!isPartial && finite(result.timestamp) && elapsedMs !== undefined ? result.timestamp - elapsedMs : undefined);
@@ -282,7 +316,7 @@ toolProto.render = function (width: number): string[] {
 		{
 			background: paint(shared.ui?.theme, isPartial ? "toolPendingBg" : isError ? "toolErrorBg" : "toolSuccessBg"),
 			pad: this.outputPad,
-			lead: isPartial ? `${DIM}·${RESET} ` : "",
+			lead: working ? spinnerLead(Date.now()) : "",
 			gutter: () => gutterText(start, elapsedMs, muted),
 		},
 	);
@@ -417,7 +451,7 @@ export default function (pi: ExtensionAPI) {
 			const id = context.toolCallId ?? "";
 			if (!startedAt.has(id)) startedAt.set(id, Date.now());
 			if (context.invalidate && !timers.has(id)) {
-				const timer = setInterval(() => context.invalidate(), 1000);
+				const timer = setInterval(() => context.invalidate(), SPIN_MS);
 				timer.unref?.();
 				timers.set(id, timer);
 			}
@@ -425,7 +459,7 @@ export default function (pi: ExtensionAPI) {
 			return new Rows((gutter) => buildRow(name, context.args ?? args ?? {}, {}, { isPartial: true, elapsedMs: elapsed(), gutter }), {
 				background: paint(theme, "toolPendingBg"),
 				pad: context.outputPad,
-				lead: `${DIM}·${RESET} `,
+				lead: spinnerLead(Date.now()),
 				gutter: () => gutterText(startedAt.get(id), elapsed(), muted),
 				live: true,
 			});
@@ -502,6 +536,9 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.on("tool_execution_end", async (e: any) => {
 		stopTimer(e.toolCallId);
+		// A background subagent keeps its row spinning until it ends.
+		const details = e.result?.details;
+		if (!e.isError && details?.status === "background" && typeof details.agentId === "string") shared.background.set(details.agentId, e.toolCallId);
 		if (!isFileChange(e.toolName)) return;
 		const path = pathByCallId.get(e.toolCallId);
 		pathByCallId.delete(e.toolCallId);
@@ -521,6 +558,8 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", async (_e: any, ctx: any) => {
 		shared.ui = ctx.ui;
 		shared.started.clear();
+		shared.background.clear();
+		shared.spinning.clear();
 		clipboardImages.clear();
 		draftThumbs.clear();
 		draftEditor = undefined;
@@ -547,7 +586,16 @@ export default function (pi: ExtensionAPI) {
 		startedAt.clear();
 		stopAll();
 	});
-	pi.on("session_shutdown", async () => stopAll());
+	pi.on("session_shutdown", async () => {
+		stopAll();
+		shared.spinning.clear();
+	});
+	const backgroundEnded = (info: any) => {
+		if (typeof info?.id !== "string" || !shared.background.delete(info.id)) return;
+		for (const row of shared.spinning) row.ui?.requestRender?.();
+	};
+	pi.events.on("subagents:completed", backgroundEnded);
+	pi.events.on("subagents:failed", backgroundEnded);
 
 	pi.registerMessageRenderer(DIFF_MSG_TYPE, (message: any) => new Rows(message.details?.rows ?? String(message.content ?? "").split("\n"), { pad: 1 }));
 	const showLastTurnDiff = (ctx: any) => {
