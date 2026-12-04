@@ -128,7 +128,7 @@ export const CORE_RULES: CoreRule[] = [
 		id: "main-thread-writes",
 		tag: "pibbi_main_thread_writes",
 		title: "Main thread writes; subagents read and review",
-		markers: ["main thread writes; subagents read and review", "orientation before an edit"],
+		markers: ["main thread writes; subagents read and review", "orientation before an edit (finding references and consumers"],
 		body: [
 			"The main thread owns the task's context and writes its code; delegate the reading and waiting that would flood that context.",
 			"Delegate work that needs more than about three tool calls, reads large output or waits on something slow; do a single quick check inline.",
@@ -153,7 +153,7 @@ export const CORE_RULES: CoreRule[] = [
 		id: "smallest-change",
 		tag: "pibbi_smallest_change",
 		title: "Smallest complete change",
-		markers: ["smallest complete change"],
+		markers: ["finish every caller, test and fixture the change breaks"],
 		body: [
 			'No abstraction, option or "for later" code the task does not need.',
 			"Finish every caller, test and fixture the change breaks; fix root causes once, in shared code; match the surrounding idiom.",

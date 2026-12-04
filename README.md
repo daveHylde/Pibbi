@@ -216,7 +216,7 @@ default.
 
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
-| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress` | all five | icons, LSP, DAP, jev |
+| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress` | all eight | icons, LSP, DAP, jev |
 | `designer` | `productivity`, `misc` | `user-input`, `output-style` | icons |
 
 `/pibbi role` prints the active role, its selection and every known role;
