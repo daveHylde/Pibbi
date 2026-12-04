@@ -1339,8 +1339,8 @@ async function checkStatusIcons(agentDir: string, cwd: string): Promise<void> {
 		render("- \u279c next\n") === "- \x1b[34m\u{f0056}\x1b[39m \u00a0**next**\n",
 		JSON.stringify(render("- \u279c next\n")),
 	);
-	check("a mark inside a sentence is left alone", render("Use \u2714 freely.\n") === "Use \u2714 freely.\n");
-	check("markdown without status marks is unchanged", render("# Title\n\nplain text\n") === "# Title\n\nplain text\n");
+	check("a mark inside a sentence is not a mark: the reply gets the note icon", render("Use \u2714 freely.\n") === "\x1b[34m\u{f02fc}\x1b[39m \u00a0Use \u2714 freely.\n");
+	check("markdown without status marks gets the note icon on its first prose line", render("# Title\n\nplain text\n") === "# Title\n\n\x1b[34m\u{f02fc}\x1b[39m \u00a0plain text\n");
 }
 
 /** Whether the built prompt's skills section offers a model-invocable skill. */
