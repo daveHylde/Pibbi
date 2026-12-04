@@ -458,6 +458,9 @@ Pibbi itself. Use a **Mono** Nerd Font: it keeps private-use glyphs one cell
 wide, which is the width Pi's renderer assumes, so wrapping and padding stay
 correct. Without a Nerd Font the marks render as boxes.
 
+A reply that carries no status mark at all gets the information icon in blue
+on its first prose line, so every reply still leads with an icon.
+
 The swap is display-only and covers assistant replies: the session and the
 model context keep the plain Unicode marks, so transcripts, exports and
 non-Pi clients (Claude Code has no such hook) still read normally.
@@ -477,7 +480,8 @@ Pibbi ships no such mapping.
 `extensions/tool-rows.ts` owns how a session looks: one icon-led row per tool
 call, and user messages, replies and Pi's plain notices in that same column.
 
-- **One row per call.** The Nerd Font glyph for the tool family, the call's
+- **One row per call.** A dimmed, borderless line: the Nerd Font glyph for
+  the tool family, the call's
   `reasoning` phrase, then a right-aligned summary — `3 lines`, `+12/-4`,
   `42 matches in 8 files`, bash's elapsed time or a red `exit 2`. A running
   call gets a dim spinner left of its icon and a live elapsed time. A settled
