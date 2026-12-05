@@ -13,7 +13,9 @@
  * The rules (what counts as a main session, titles, order) live in the pure
  * `session-index.ts`. This file loads the metadata and draws the list. Loading
  * parses only the header, session-name entries and the first user message of
- * each file, and skips subagent files after their first chunk.
+ * each file; it never decodes message text. A subagent file is dropped after
+ * its first 16 KiB. A main session file is scanned whole, because `/name` can
+ * append a name anywhere in it.
  *
  * The interfaces below mirror the host extension API this file uses so the file
  * typechecks without the host package installed.
@@ -21,6 +23,8 @@
 
 import { open, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 import { fitTitle, formatAge, isSubagentName, sessionRows, type SessionMeta, type SessionRow } from "./session-index.ts";
 
@@ -199,20 +203,18 @@ export class SessionPicker implements PickerComponent {
 
 	render(width: number): string[] {
 		const first = Math.max(0, Math.min(this.selected - Math.floor(VISIBLE_ROWS / 2), this.rows.length - VISIBLE_ROWS));
-		const lines = [this.theme.fg("accent", fitTitle("Resume a session", width))];
+		const lines = [this.theme.fg("accent", "Resume a session")];
 		for (const [offset, row] of this.rows.slice(first, first + VISIBLE_ROWS).entries()) {
 			const isSelected = first + offset === this.selected;
 			const age = formatAge(row.modified, this.now);
 			const titleWidth = Math.max(0, width - 2 - 1 - age.length);
 			const title = fitTitle(row.title || "(empty session)", titleWidth);
-			const line = `${isSelected ? "› " : "  "}${title.padEnd(titleWidth)} ${this.theme.fg("dim", age)}`;
+			const line = `${isSelected ? "› " : "  "}${title}${" ".repeat(titleWidth - visibleWidth(title))} ${this.theme.fg("dim", age)}`;
 			lines.push(isSelected ? this.theme.fg("accent", line) : line);
 		}
-		if (this.rows.length > VISIBLE_ROWS) {
-			lines.push(this.theme.fg("dim", fitTitle(`  ${this.selected + 1}/${this.rows.length}`, width)));
-		}
-		lines.push(this.theme.fg("dim", fitTitle("↑↓ move · enter open · esc cancel", width)));
-		return lines;
+		if (this.rows.length > VISIBLE_ROWS) lines.push(this.theme.fg("dim", `  ${this.selected + 1}/${this.rows.length}`));
+		lines.push(this.theme.fg("dim", "↑↓ move · enter open · esc cancel"));
+		return lines.map((line) => truncateToWidth(line, width, ""));
 	}
 
 	handleInput(data: string): void {

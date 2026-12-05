@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { visibleWidth } from "@earendil-works/pi-tui";
+
 import resumePickerExtension, {
 	COMMAND_NAME,
 	loadSessionMetas,
@@ -218,8 +220,19 @@ test("SessionPicker_Render_ShowsTitleAndAgePerRow", () => {
 test("SessionPicker_LongTitle_CutToRowWidth", () => {
 	const long: SessionRow[] = [{ path: "/s/a.jsonl", title: "x".repeat(200), modified: 1_000_000 }];
 	const picker = new SessionPicker(long, 1_000_000, plainTheme, keybindings, () => undefined);
-	for (const line of picker.render(40)) assert.ok([...line].length <= 40, line);
+	for (const line of picker.render(40)) assert.ok(visibleWidth(line) <= 40, line);
 	assert.ok(picker.render(40).some((l) => l.includes("x…")));
+});
+
+test("SessionPicker_WideCharacterTitle_FitsTerminalColumns", () => {
+	const wide: SessionRow[] = [{ path: "/s/a.jsonl", title: "修复登录错误".repeat(10), modified: 1_000_000 }];
+	const picker = new SessionPicker(wide, 1_000_000, plainTheme, keybindings, () => undefined);
+	for (const line of picker.render(40)) assert.ok(visibleWidth(line) <= 40, line);
+});
+
+test("SessionPicker_NarrowerThanAge_FitsWidth", () => {
+	const picker = new SessionPicker(rows, 1_000_000, plainTheme, keybindings, () => undefined);
+	for (const line of picker.render(3)) assert.ok(visibleWidth(line) <= 3, JSON.stringify(line));
 });
 
 test("SessionPicker_DownThenEnter_PicksSecondRow", () => {

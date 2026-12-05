@@ -3,6 +3,8 @@
  * rows. No I/O here; the picker loads the metadata and renders the rows.
  */
 
+import { visibleWidth } from "@earendil-works/pi-tui";
+
 /** What the picker knows about one session file: header, name and first user message. */
 export interface SessionMeta {
 	path: string;
@@ -35,9 +37,17 @@ function isSubagent(session: SessionMeta): boolean {
 	return session.parentSessionPath !== undefined && isSubagentName(session.name);
 }
 
+/** One line of plain text: whitespace collapsed, control characters (escape codes) dropped. */
+function oneLine(text: string): string {
+	return text
+		.replace(/\s+/g, " ")
+		.replace(/[\x00-\x1f\x7f-\x9f]/g, "")
+		.trim();
+}
+
 /** A real name: not empty, not the stray "main", not a subagent-style `<type>#<id>`. */
 function realName(name: string | undefined): string | undefined {
-	const trimmed = name?.trim() ?? "";
+	const trimmed = oneLine(name ?? "");
 	if (trimmed === "" || trimmed === "main" || isSubagentName(trimmed)) return undefined;
 	return trimmed;
 }
@@ -58,7 +68,7 @@ const BOILERPLATE: ReadonlyArray<[RegExp, string]> = [
 function firstMessageTitle(message: string): string {
 	let title = message.trim();
 	for (const [pattern, replacement] of BOILERPLATE) title = title.replace(pattern, replacement);
-	return title.replace(/\s+/g, " ").trim();
+	return oneLine(title);
 }
 
 /** Picker rows for the main sessions in `sessions`. */
@@ -73,12 +83,19 @@ export function sessionRows(sessions: readonly SessionMeta[]): SessionRow[] {
 		.sort((a, b) => b.modified - a.modified);
 }
 
-/** `title` cut to `width` characters, ending in "…" when cut. */
+/** `title` cut to `width` terminal columns (wide characters count two), ending in "…" when cut. */
 export function fitTitle(title: string, width: number): string {
-	const chars = [...title];
-	if (chars.length <= width) return title;
+	if (visibleWidth(title) <= width) return title;
 	if (width <= 0) return "";
-	return `${chars.slice(0, width - 1).join("")}…`;
+	let cut = "";
+	let used = 0;
+	for (const { segment } of new Intl.Segmenter().segment(title)) {
+		const segmentWidth = visibleWidth(segment);
+		if (used + segmentWidth > width - 1) break;
+		cut += segment;
+		used += segmentWidth;
+	}
+	return `${cut}…`;
 }
 
 const MINUTE = 60_000;

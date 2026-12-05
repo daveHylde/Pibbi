@@ -123,6 +123,18 @@ test("fitTitle_OneOverWidth_CutWithEllipsis", () => {
 	assert.equal(fitTitle("abcdefg", 6), "abcde…");
 });
 
+test("fitTitle_WideCharacters_CutByTerminalColumns", () => {
+	assert.equal(fitTitle("修复登录错误", 7), "修复登…");
+});
+
+test("sessionRows_ControlCharactersInName_Removed", () => {
+	assert.equal(titleOf({ name: "Fix\tthe\nlogin \x1b[31mbug\x1b[0m" }), "Fix the login [31mbug[0m");
+});
+
+test("sessionRows_ControlCharactersInFirstMessage_Removed", () => {
+	assert.equal(titleOf({ name: undefined, firstMessage: "fix \x1b]0;title\x07the bug\x7f" }), "fix ]0;titlethe bug");
+});
+
 test("fitTitle_ZeroWidth_Empty", () => {
 	assert.equal(fitTitle("abc", 0), "");
 });
