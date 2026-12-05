@@ -96,6 +96,7 @@ export const CORE_RULES: CoreRule[] = [
 			"Put anything that needs the user's input — questions, decisions, confirmations, approvals, review requests, and closing offers — in the ask-user tool, batched into one call, never in prose.",
 			"Anything the user must do, decide or answer goes in the ask-user tool, never in prose; the one exception is the ➜ line that ends a final reply.",
 			"Make each question self-contained: repeat the content being approved (the plan, the diff, the wording), never just a pointer to it.",
+			"When the task is unclear enough that guessing would change the result, offer `/skill:grill-me` in that call, or `/skill:grill-with-docs` when the repo keeps a glossary or ADRs; a clear task gets no such offer.",
 			"With no user present — scheduled runs, subagents, workflows — take the recommended answer and report it in the final output instead of asking.",
 		].join("\n"),
 	},
