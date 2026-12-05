@@ -77,6 +77,7 @@ import {
 	BACKGROUND_MARKER,
 	agentActivity,
 	backgroundLead,
+	backgroundRun,
 	lastLine,
 	logTarget,
 	markedCalls,
@@ -296,11 +297,13 @@ const shared = {
 	bashLogs: new Map<string, string>(),
 	/** Final token and tool-call totals of subagents that ended, by agent id, once their record is gone. */
 	agentTotals: new Map<string, { tokens: number; toolUses: number }>(),
+	/** Final duration of each background subagent launch that ended, by its tool call id. */
+	backgroundFinal: new Map<string, number>(),
 };
 
 /** A subagent's tokens (input + output + cache writes, as pi-subagents counts them) and tool calls so far. */
 function agentTotals(agentId: string): { tokens: number; toolUses: number } | undefined {
-	const record = (globalThis as any)[SUBAGENTS]?.getRecord?.(agentId);
+	const record = agentRecord(agentId);
 	if (!record) return shared.agentTotals.get(agentId);
 	const u = record.lifetimeUsage ?? {};
 	return { tokens: (u.input ?? 0) + (u.output ?? 0) + (u.cacheWrite ?? 0), toolUses: record.toolUses ?? 0 };
@@ -329,10 +332,11 @@ function tailLine(path: string): string | undefined {
 
 /** pi-subagents' cross-package registry: `getRecord(id)` is a live agent's record; its `session` streams events. */
 const SUBAGENTS = Symbol.for("pi-subagents:manager");
+const agentRecord = (agentId: string): any => (globalThis as any)[SUBAGENTS]?.getRecord?.(agentId);
 /** Feeds a background subagent's live activity into its row's right column; retried each render until its session exists. */
 function watchAgent(agentId: string): void {
 	if (shared.agentWatches.has(agentId)) return;
-	const session = (globalThis as any)[SUBAGENTS]?.getRecord?.(agentId)?.session;
+	const session = agentRecord(agentId)?.session;
 	if (typeof session?.subscribe !== "function") return;
 	shared.agentWatches.set(
 		agentId,
@@ -406,8 +410,6 @@ function spin(row: any): void {
 	}, SPIN_MS);
 	spinTimer.unref?.();
 }
-/** The background subagent a tool call started and that still runs, if any. */
-const backgroundAgent = (toolCallId: string) => [...shared.background].find(([, callId]) => callId === toolCallId)?.[0];
 const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
 /** Gutter text in the theme's `dim` color, as Pi's footer and the quota labels use; faint without a theme. */
 const muted = (text: string): string => {
@@ -431,16 +433,30 @@ toolProto.render = function (width: number): string[] {
 	const result = this.result;
 	const isPartial = this.isPartial || !result;
 	const isError = !isPartial && Boolean(result.isError);
-	const agentId = isPartial ? undefined : backgroundAgent(this.toolCallId);
-	if (agentId) watchAgent(agentId);
-	const spawned = isPartial ? undefined : result.details?.agentId;
+	// A background subagent launch settles at once; its row runs on from the agent's record until the agent ends.
+	const details = isPartial ? undefined : result.details;
+	const run = backgroundRun(details, agentRecord(String(details?.agentId)), shared.backgroundFinal.get(this.toolCallId), Date.now());
+	const agentId = run?.running ? run.agentId : undefined;
+	if (agentId) {
+		shared.background.set(agentId, this.toolCallId);
+		watchAgent(agentId);
+	}
+	const spawned = details?.agentId;
 	const totals = typeof spawned === "string" ? agentTotals(spawned) : undefined;
 	const working = isPartial || agentId !== undefined;
 	if (working) spin(this);
 	else shared.spinning.delete(this);
 	const started: number | undefined = shared.started.get(this.toolCallId);
-	const elapsedMs = isPartial ? (started === undefined ? undefined : Date.now() - started) : finite(result.durationMs) ? result.durationMs : undefined;
-	const start = started ?? (!isPartial && finite(result.timestamp) && elapsedMs !== undefined ? result.timestamp - elapsedMs : undefined);
+	const elapsedMs = isPartial
+		? started === undefined
+			? undefined
+			: Date.now() - started
+		: run
+			? run.elapsedMs
+			: finite(result.durationMs)
+				? result.durationMs
+				: undefined;
+	const start = started ?? (!isPartial && finite(result.timestamp) && finite(result.durationMs) ? result.timestamp - result.durationMs : undefined);
 	const rows = new Rows(
 		(gutter) => buildRow(this.toolName, this.args ?? {}, result, { isError, isPartial, expanded: this.expanded, elapsedMs: elapsedMs ?? 0, gutter }),
 		{
@@ -705,9 +721,6 @@ export default function (pi: ExtensionAPI) {
 	pi.on("tool_execution_end", async (e: any) => {
 		if (toolsRunning > 0 && --toolsRunning === 0) showWorking(true);
 		stopTimer(e.toolCallId);
-		// A background subagent keeps its row spinning until it ends.
-		const details = e.result?.details;
-		if (!e.isError && details?.status === "background" && typeof details.agentId === "string") shared.background.set(details.agentId, e.toolCallId);
 		if (!isFileChange(e.toolName)) return;
 		const path = pathByCallId.get(e.toolCallId);
 		pathByCallId.delete(e.toolCallId);
@@ -735,6 +748,7 @@ export default function (pi: ExtensionAPI) {
 		shared.activity.clear();
 		shared.bashLogs.clear();
 		shared.agentTotals.clear();
+		shared.backgroundFinal.clear();
 		shared.spinning.clear();
 		clipboardImages.clear();
 		draftThumbs.clear();
@@ -770,7 +784,10 @@ export default function (pi: ExtensionAPI) {
 	const backgroundEnded = (info: any) => {
 		if (typeof info?.id !== "string") return;
 		shared.agentTotals.set(info.id, { tokens: info.tokens?.total ?? 0, toolUses: info.toolUses ?? 0 });
-		if (!shared.background.delete(info.id)) return;
+		const callId = shared.background.get(info.id);
+		if (callId === undefined) return;
+		shared.background.delete(info.id);
+		shared.backgroundFinal.set(callId, finite(info.durationMs) ? info.durationMs : 0);
 		shared.agentWatches.get(info.id)?.();
 		shared.agentWatches.delete(info.id);
 		shared.activity.delete(info.id);
