@@ -128,6 +128,29 @@ test("slim drops pi's tool list and concise line, and shrinks the docs block to 
 	);
 });
 
+test("a subagent's prompt loses pi's docs and every memory policy copy", () => {
+	const { fire } = load();
+	const memory = "<addendum>\n<memory-policy>\nPolicy.\n</memory-policy>\n\n<available-memory-tools>\n- memory_add\n</available-memory-tools>\n</addendum>";
+	const system = [
+		"Parent prompt.",
+		"",
+		"<docs>\nPi documentation (read only when...):\n- Main documentation: /opt/pi/README.md\n- More.\n</docs>",
+		"",
+		memory,
+		"",
+		'<sub_agent_context>\nBe concise.\n</sub_agent_context>\n\n<active_agent name="general-purpose"/>',
+		"",
+		memory,
+		"",
+		"End.",
+	].join("\n");
+	const payload = { system };
+	fire("before_provider_request", { payload }, ctx("/w"));
+	expect(payload.system).toBe(
+		['Parent prompt.', "", '<sub_agent_context>\nBe concise.\n</sub_agent_context>\n\n<active_agent name="general-purpose"/>', "", "End."].join("\n"),
+	);
+});
+
 test("a mid-session system update is slimmed like the prompt, its added tools like the tool list", () => {
 	const { fire } = load();
 	const text = [

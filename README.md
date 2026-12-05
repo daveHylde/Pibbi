@@ -427,6 +427,20 @@ the [`subagent-dispatch`](#core-rules) rule plus this guidance for profile tiers
 - Thinking level follows the session's custom level, not an Anthropic tier
   mapping; nothing in the policy maps one provider's tiers onto another's.
 
+### What a subagent sees
+
+Subagents are specialists, so they get minimal context by default:
+
+- Core rules: only `worktree-changes`, `process-waits`, `user-input` and
+  `smallest-change`. The orchestration rules (`output-style`,
+  `subagent-dispatch`, `main-thread-writes`, `one-slice`) are main's.
+- No Pi docs block and no memory policy; harness and memory questions are main's.
+- Pibbi's Explore, Verifier, CorrectnessReviewer, Researcher and Browser load
+  no skill index (`skills: false`); Diagnoser and SpecReviewer load their one skill.
+
+A subagent is recognised by the `<active_agent name="…"/>` marker
+pi-subagents puts in its prompt.
+
 ### Why this is guidance, not agent files
 
 Pi's package manifest carries four resource types — extensions, skills, prompt

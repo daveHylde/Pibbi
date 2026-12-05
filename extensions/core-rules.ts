@@ -22,6 +22,10 @@
  * role does not select is skipped, exactly like a `disabled` entry, so a role's
  * rule subset lands in the same per-section diff (`roles.ts`).
  *
+ * A subagent (pi-subagents marks its prompt with `<active_agent name="…"/>`)
+ * carries only SUBAGENT_RULES: the rules about doing the work, not the ones
+ * about orchestrating it, which only the main session acts on.
+ *
  * The interfaces below mirror the host extension API this file uses
  * (`pi.on("before_agent_start")`, `event.systemPromptOptions`, `pi.getSettings()`)
  * so the file typechecks without the host package installed.
@@ -37,6 +41,7 @@ interface ContextFile {
 interface SystemPromptOptions {
 	sections: Record<string, string>;
 	contextFiles?: ContextFile[];
+	customPrompt?: string;
 }
 
 interface BeforeAgentStartEvent {
@@ -161,6 +166,12 @@ export const CORE_RULES: CoreRule[] = [
 	},
 ];
 
+/** Rule ids a subagent keeps; the rest steer the main session's delegation and reporting. */
+export const SUBAGENT_RULES: ReadonlySet<string> = new Set(["worktree-changes", "process-waits", "user-input", "smallest-change"]);
+
+/** pi-subagents puts this marker in every subagent's prompt, in both replace and append mode. */
+const SUBAGENT_MARKER = "<active_agent name=";
+
 interface ResolvedSettings {
 	enabled: boolean;
 	dedup: boolean;
@@ -237,9 +248,10 @@ export default function coreRulesExtension(pi: PiLike): void {
 		const settings = resolveSettings(pi.getSettings());
 		const role = activeRole(pi.getSettings()).role;
 		const context = settings.dedup ? contextText(options.contextFiles) : "";
+		const subagent = typeof options.customPrompt === "string" && options.customPrompt.includes(SUBAGENT_MARKER);
 
 		for (const rule of CORE_RULES) {
-			if (activeSections(rule, settings, context, role)) {
+			if ((!subagent || SUBAGENT_RULES.has(rule.id)) && activeSections(rule, settings, context, role)) {
 				if (options.sections[rule.tag] !== rule.body) options.sections[rule.tag] = rule.body;
 			} else if (rule.tag in options.sections) {
 				// Turning a section off must remove it, not leave a stale copy

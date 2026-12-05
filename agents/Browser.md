@@ -4,6 +4,7 @@ display_name: Browser
 description: "Drive a browser for a well-specified look-and-check task: open a URL, set a viewport, click through a flow, check text, console or network, and capture screenshots to files. Headless by default; uses the user's signed-in Chrome only when the task needs a sign-in and the user is in the loop. Use so snapshots and screenshots stay out of the caller's context. Returns a short report with file paths, not design judgment or code changes."
 tools: read, bash, ls, ext:pi-chrome
 extensions: [pi-chrome]
+skills: false
 prompt_mode: replace
 ---
 
