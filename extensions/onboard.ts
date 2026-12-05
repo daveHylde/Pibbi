@@ -72,13 +72,19 @@ export interface Plan {
 	deps: string;
 }
 
-function readAuthProviders(agentDir: string): string[] {
+/** A JSON file's top-level object, or undefined when it is missing or not an object. */
+function readJsonObject(file: string): Record<string, unknown> | undefined {
 	try {
-		const parsed: unknown = JSON.parse(readFileSync(path.join(agentDir, "auth.json"), "utf8"));
-		return isRecord(parsed) ? Object.keys(parsed) : [];
+		const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+		return isRecord(parsed) ? parsed : undefined;
 	} catch {
-		return [];
+		return undefined;
 	}
+}
+
+/** Provider names only: the credential values are never kept. */
+function readAuthProviders(agentDir: string): string[] {
+	return Object.keys(readJsonObject(path.join(agentDir, "auth.json")) ?? {});
 }
 
 /** What the machine already has. Reads local files only; no network, no secret values. */
@@ -199,30 +205,38 @@ export async function runOnboard(args: string, ctx: OnboardContext, pi: ProfileC
 	const plan = buildPlan(found, { again, settings });
 	const send = (content: string): void => pi.sendMessage({ customType: "pibbi-onboard", content, display: true });
 
-	if (check || ctx.hasUI !== true || ctx.ui.select === undefined || plan.model.status !== "offer") {
-		const note = !check && ctx.hasUI !== true && plan.model.status === "offer" ? ["No UI: run /pibbi onboard in interactive pi to apply."] : [];
+	// Only a ready profile is offered: picking one switches the session at once, and a provider without credentials would fail the next turn.
+	const ready = plan.model.options.filter((option) => option.ready);
+	const select = ctx.hasUI === true ? ctx.ui.select : undefined;
+	if (check || select === undefined || plan.model.status !== "offer" || ready.length === 0) {
+		const note = !check && select === undefined && plan.model.status === "offer" && ready.length > 0 ? ["No UI: run /pibbi onboard in interactive pi to apply."] : [];
 		send(renderReport(plan, note));
 		return;
 	}
 
 	const file = settingsFilePath(process.env.PI_CODING_AGENT_DIR);
-	const ordered = [...plan.model.options].sort((a, b) => Number(b.name === plan.model.recommended) - Number(a.name === plan.model.recommended));
-	const items = ordered.map(
-		(option) => `${option.name}${option.name === plan.model.recommended ? " (recommended)" : ""} — ${option.ready ? option.why : `${option.why}; ${option.todo}`}`,
-	);
+	const items = ready.map((option) => `${option.name}${option.name === plan.model.recommended ? " (recommended)" : ""} — ${option.why}`);
 	const skip = "Skip for now — writes nothing";
 	const never = `Skip, never ask again — writes pibbi.onboard.declined to ${file}`;
-	const answer = await ctx.ui.select(`Model profile — sets pibbi.profile in ${file} via /pibbi profile`, [...items, skip, never]);
+	const answer = await select.call(
+		ctx.ui,
+		`Model profile — switches this session and saves pibbi.profile in ${file} via /pibbi profile`,
+		[...items, skip, never],
+	);
 
 	const done: string[] = [];
-	const chosen = answer === undefined ? undefined : ordered[items.indexOf(answer)];
+	const chosen = answer === undefined ? undefined : ready[items.indexOf(answer)];
 	if (chosen !== undefined) {
-		await runProfileCommand(chosen.name, ctx, pi);
-		done.push(`Set profile ${chosen.name} (pibbi.profile in ${file}).`);
-		if (!chosen.ready) done.push(`Before it works: ${chosen.todo}.`);
+		const saved = await runProfileCommand(chosen.name, ctx, pi);
+		done.push(
+			saved
+				? `Set profile ${chosen.name} (pibbi.profile in ${file}).`
+				: `Switched to profile ${chosen.name} for this session only; could not save ${file}.`,
+		);
 		plan.model = { ...plan.model, status: "set", profile: chosen.name };
 	} else if (answer === never) {
-		const onboard = pibbiSettings(settings).onboard;
+		// Merge into the global file's own `pibbi.onboard`, not the merged settings pi hands the command.
+		const onboard = pibbiSettings(readJsonObject(file)).onboard;
 		const declined = [...new Set([...found.declined, MODEL_STEP])];
 		await writeSettings(file, { onboard: { ...(isRecord(onboard) ? onboard : {}), declined } });
 		done.push(`Declined the model step for good (pibbi.onboard.declined in ${file}).`);

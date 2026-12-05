@@ -2163,8 +2163,8 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 	check("the command extension registers /pibbi", registered?.name === "pibbi", registered?.name ?? "not registered");
 	const subcommands = registered?.options.getArgumentCompletions?.("")?.map((item) => item.value) ?? [];
 	check(
-		"/pibbi offers the doctor, role, profile and model-names subcommands",
-		["doctor", "role", "profile", "model-names"].every((value) => subcommands.includes(value)),
+		"/pibbi offers the doctor, onboard, role, profile and model-names subcommands",
+		["doctor", "onboard", "role", "profile", "model-names"].every((value) => subcommands.includes(value)),
 		subcommands.join(", ") || "none",
 	);
 

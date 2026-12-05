@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.4.0] - 2026-12-05
+
+### New Features
+
+- **`/pibbi onboard`, the first-run wizard.** It detects Claude Code's login, the providers pi holds credentials for and the set key variables (names only, never a value), recommends the first ready profile and asks once; the pick goes through `/pibbi profile`, and the question names the `settings.json` it writes. A missing or logged-out `claude` is reported with the exact command to run. "Skip, never ask again" is remembered (`--again` re-offers); a second run reports "already set" and writes nothing; `--check` prints the plan only. The report also names a duplicate pi-starship install and points at `/pibbi doctor`. Verified by `test/onboard.test.ts` and smoke. (#18)
+
+### Improvements
+
+- **Subagents start lighter.** A subagent's system prompt now carries only the core rules about doing the work (worktree changes, process waits, user input, smallest change), no pi docs block and no memory policy (main owns memory). Verifier, CorrectnessReviewer, Researcher and Browser also drop the skill index. Measured: Verifier 18.8k → 0.9k characters, general-purpose 22.2k → 14.7k. Nothing to do. Verified by `test/core-rules.test.ts`, `test/slim-compose.test.ts` and a smoke check of a real subagent's first request. (#58)
+- **Footer packaging check names pi-starship.** The tarball smoke check now asserts `vendor/pi-starship/` ships; the footer itself shipped in 1.7.0. (#25)
+
 ## [2.3.0] - 2026-12-05
 
 ### Improvements

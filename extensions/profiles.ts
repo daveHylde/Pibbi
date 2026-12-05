@@ -179,15 +179,15 @@ export function profileReport(
 	return lines.join("\n");
 }
 
-/** `/pibbi profile` message or `/pibbi profile <name>` switch. */
-export async function runProfileCommand(args: string, ctx: ApplyContext & { ui: Ui }, pi: ProfileCommandApi): Promise<void> {
+/** `/pibbi profile` message or `/pibbi profile <name>` switch. True when a switch was saved to settings. */
+export async function runProfileCommand(args: string, ctx: ApplyContext & { ui: Ui }, pi: ProfileCommandApi): Promise<boolean> {
 	const settings = pi.getSettings();
 	const [name] = args.trim().split(/\s+/).filter((word) => word !== "");
 	const send = (content: string): void => pi.sendMessage({ customType: "pibbi-profile", content, display: true });
 
 	if (name === undefined) {
 		send(profileReport(settings, activeProfile(settings), { model: ctx.model, thinkingLevel: ctx.thinkingLevel }));
-		return;
+		return false;
 	}
 
 	const profiles = profileDefinitions(settings);
@@ -196,7 +196,7 @@ export async function runProfileCommand(args: string, ctx: ApplyContext & { ui: 
 			`Unknown profile "${name}". Available: ${profiles.map((profile) => profile.name).join(", ")}.`,
 			"error",
 		);
-		return;
+		return false;
 	}
 
 	setSwitchedProfile(name);
@@ -213,13 +213,16 @@ export async function runProfileCommand(args: string, ctx: ApplyContext & { ui: 
 
 	const file = settingsFilePath(process.env.PI_CODING_AGENT_DIR);
 	let persisted = `saved to ${file}`;
+	let saved = true;
 	try {
 		await writeProfileSetting(file, name);
 	} catch (error) {
+		saved = false;
 		persisted = `this session only — could not save ${file}: ${(error as Error).message}`;
 		ctx.ui.notify(`Profile: ${name} applies now, but ${persisted}.`, "warning");
 	}
 	send(`${profileReport(settings, activeProfile(settings), session)}\n\nProfile: ${name} — ${result.note}, ${persisted}.`);
+	return saved;
 }
 
 export default function profilesExtension(pi: ProfilePi): void {

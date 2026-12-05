@@ -404,7 +404,12 @@ export default function (pi: ExtensionAPI) {
 			return out.text;
 		};
 		// A subagent (pi-subagents marks its prompt) gets neither pi's docs nor the memory policy: memory and harness questions are main's.
-		const subagent = JSON.stringify([payload.system, payload.messages ?? payload.input]).includes('<active_agent name=\\"');
+		// Only the system prompt counts: a user message or tool result quoting the marker must not strip main's prompt.
+		const systemParts = [
+			payload.system,
+			...(payload.messages ?? payload.input ?? []).filter((msg: { role?: string }) => msg.role === "system" || msg.role === "developer"),
+		];
+		const subagent = JSON.stringify(systemParts).includes('<active_agent name=\\"');
 		const slimText = (text: string) => {
 			if (subagent) {
 				text = text

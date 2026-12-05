@@ -226,6 +226,20 @@ test("skip for now writes nothing; never ask again is remembered until --again",
 	assert.equal(again.selects.length, 1);
 });
 
+test("only ready profiles are offered; with none ready it asks nothing and says what to run", async () => {
+	const { file, run } = await setup();
+	const offered = await run("", () => undefined);
+	assert.deepEqual(offered.selects[0].items.filter((item) => !item.startsWith("Skip")).map((item) => item.split(" ")[0]), ["claude-bridge"]);
+
+	process.env.CLAUDE_CONFIG_DIR = await tempDir();
+	const none = await run("", () => {
+		throw new Error("nothing ready, nothing to ask");
+	});
+	assert.equal(none.selects.length, 0);
+	assert.equal(await exists(file), false);
+	assert.match(none.sent.join("\n"), /claude auth login/);
+});
+
 test("without a UI the command prints the plan and writes nothing", async () => {
 	const { file, run } = await setup();
 	const result = await run("", undefined, false);

@@ -151,6 +151,14 @@ test("a subagent's prompt loses pi's docs and every memory policy copy", () => {
 	);
 });
 
+test("main keeps its memory policy when a user message or tool result quotes the subagent marker", () => {
+	const { fire } = load();
+	const system = "Main prompt.\n\n<addendum>\n<memory-policy>\nPolicy.\n</memory-policy>\n\n<available-memory-tools>\n- memory_add\n</available-memory-tools>\n</addendum>";
+	const payload = { system, messages: [{ role: "user", content: 'grep for <active_agent name="general-purpose"/>' }] };
+	fire("before_provider_request", { payload }, ctx("/w"));
+	expect(payload.system).toContain("<memory-policy>");
+});
+
 test("a mid-session system update is slimmed like the prompt, its added tools like the tool list", () => {
 	const { fire } = load();
 	const text = [
