@@ -46,7 +46,7 @@ import { isRecord, pibbiSettings, writeSettings } from "./settings-file.ts";
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
 
-/** The dispatch tiers the subagent-dispatch rule names, least capable first. */
+/** The dispatch tiers a profile maps to models, least capable first. */
 export const DISPATCH_TIERS = ["cheap", "standard", "strong"] as const;
 export type DispatchTier = (typeof DISPATCH_TIERS)[number];
 

@@ -1365,7 +1365,7 @@ function bundledTools(tools: string[]): string[] {
 const ROW_TOOLS = ["read", "write", "edit", "bash", "grep", "find", "ls"];
 
 /** What the model receives for `reasoning`: a required string that says what to write. */
-const REASONING_HINTS = ["the why-in-context, not the what", "Do NOT restate the file, path, or command"];
+const REASONING_HINTS = ["Goal of this call", "not its target"];
 
 /**
  * tool-rows ships in the manifest, Pi loads it without complaint, the built-in

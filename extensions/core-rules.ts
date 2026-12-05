@@ -69,10 +69,11 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["change repos only in a worktree on its own branch", "never edit, commit or push the primary checkout"],
 		body: [
 			"Change repos only in a worktree on its own branch: never edit, commit or push the primary checkout, and leave its branch and state alone.",
-			"Create the worktree with the project's worktree tool when it has one, otherwise `git worktree add`.",
+			"Create the worktree with the project's worktree tool (e.g. `wt`) when it has one, never raw `git worktree` around it; only a repo with no such tool uses `git worktree add`.",
 			"Work at the path the tool reports — your session directory does not follow.",
 			"If the directory is not a git repo, or the worktree tool is missing, stop and ask instead of editing in place.",
 			"Every change to a repo — edit, create, delete, commit, push — happens that way, even a one-line fix; read-only work (reading, searching, running tests, reviewing) may happen anywhere.",
+			"A repo a loaded context file exempts (live config such as dotfiles) is changed in place as that file says.",
 		].join("\n"),
 	},
 	{
@@ -93,7 +94,7 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["put anything that needs the user's input", "in the ask-user tool, batched into one call"],
 		body: [
 			"Put anything that needs the user's input — questions, decisions, confirmations, approvals, review requests, and closing offers — in the ask-user tool, batched into one call, never in prose.",
-			"Anything the user must do, decide or answer goes in the ask-user tool, never on a ➜ line or in prose.",
+			"Anything the user must do, decide or answer goes in the ask-user tool, never in prose; the one exception is the ➜ line that ends a final reply.",
 			"Make each question self-contained: repeat the content being approved (the plan, the diff, the wording), never just a pointer to it.",
 			"With no user present — scheduled runs, subagents, workflows — take the recommended answer and report it in the final output instead of asking.",
 		].join("\n"),
@@ -105,7 +106,7 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["answer first, then telegraphic facts"],
 		body: [
 			"Answer first, then telegraphic facts: fragments over sentences, articles, hedges and transitions cut.",
-			"Every message to the user, progress notes included, is at most three lines of at most fifteen words, each led by a status mark — ✔ done, ℹ be aware, ✘ not done, ➜ what the agent does next.",
+			"Every message to the user, progress notes included, carries at most four mark lines of at most fifteen words, each led by a status mark — ✔ done, ℹ warning, ✘ not done or error, ➜ next action, saying who does what.",
 			"Report only status, surprises, risks, decisions taken for the user, and the next action; skip steps taken, routine passes, file lists, commit hashes and recaps.",
 			"A mark line is one sentence with no colon: what would follow a colon is detail, on an indented line below.",
 		].join("\n"),
@@ -119,9 +120,7 @@ export const CORE_RULES: CoreRule[] = [
 			"Dispatch subagents without a model override: they inherit the session's provider, model and thinking level, so a session on a non-Anthropic provider spawns subagents on that same provider/profile and touches no Anthropic quota.",
 			"Never pin provider-tier fuzzy names (haiku, sonnet, opus) or any literal model in a dispatch; leave `model:` and `thinking:` unset in a copied agent definition too, since that frontmatter beats the dispatch.",
 			"Pin a model only when the task genuinely demands that exact model, and say why.",
-			"Pick the least capable dispatch tier that fits the task — cheap, standard or strong — resolved through the active profile: capability, never provider names, decides the dispatch.",
-			"A tier settings do not override inherits the active profile's model, so a dispatch never names a provider; declare an override under `pibbi.profiles.<name>.tiers` only when a task needs a different one.",
-			"Hand each subagent one small, fully specified, read-only job where possible, and never run parallel writers on the same change.",
+			"Hand each subagent one small, fully specified job with only the context it needs; it reads, or writes only a small mechanical change, and never two writers on one change.",
 		].join("\n"),
 	},
 	{

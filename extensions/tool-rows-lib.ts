@@ -704,7 +704,7 @@ export function skillRow(name: string, content: string, expanded: boolean): stri
 export const REASONING_PROPERTY = {
 	type: "string",
 	description:
-		'Short phrase (≤12 words) stating the GOAL behind this call — the why-in-context, not the what. Do NOT restate the file, path, or command (those are already shown next to it); instead give the intent or what you expect to find/confirm. Present-tense, no period. E.g. "confirm executionStarted is a timestamp", "fix the map leak from review", "retry match after previous miss".',
+		'Goal of this call (≤12 words), not its target: path/command are shown already. E.g. "confirm the map leak is fixed".',
 } as const;
 
 /** Clone a JSON-schema params object with a required `reasoning` property first. */

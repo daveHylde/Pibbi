@@ -1,5 +1,5 @@
 ---
-description: "The target state for a library's documentation site: quick starts, Learn, Guides and Reference, one home per fact, concepts taught in learning-graph order, every code example checked against the source, every export covered, rigorous cross-links, redirects for every moved URL. Use when writing, restructuring or auditing a docs site, deciding where a piece of documentation belongs, or adding a check that keeps docs true to the code."
+description: "Target state for a library docs site. Use when writing, restructuring or auditing docs, or checking docs against code."
 argument-hint: "[context]"
 ---
 

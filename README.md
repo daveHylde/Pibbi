@@ -117,8 +117,11 @@ Every piece is separately switchable, and no switch rewrites another:
 costs: short descriptions and rule bullets for the tools Pibbi ships, lazy tool
 groups (`chrome`, `remote`, `workflow`, `jev`, `memory`) that the model declares
 with `enable_tools` when it needs them, a 300-line default for `read`, a capped
-skill index, bash output cut to head + tail with the full log on disk, and the
-long memory and Chrome blocks other extensions append shortened or dropped.
+skill index (a lazy group's skill joins it when the group is enabled), bash
+output cut to head + tail with the full log on disk, rarely used todo/Agent
+parameters dropped, pi's `<tools>` list and "Be concise" line dropped and its
+`<docs>` block cut to one line, and the long memory and Chrome blocks other
+extensions append shortened or dropped.
 Measure it with `pi -p --no-session --mode json "reply ok"` (usage `cacheWrite`).
 
 Everything personal lives in `pibbi-host.json` in the agent dir (see
@@ -172,7 +175,7 @@ Exactly these eight rules ship, the same set as Clibbi's `style` plugin (harness
 | `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: answer first, then telegraphic facts; at most three status-marked lines, no routine passes, file lists or recaps. |
-| `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and custom thinking level; never pin provider tiers (haiku/sonnet/opus) or literal models; pick the least capable tier that fits, resolved through the active profile, where a tier settings do not override inherits the profile's model. |
+| `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and custom thinking level; never pin provider tiers (haiku/sonnet/opus) or literal models unless the task demands that exact model; one small, fully specified job each. |
 | `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, docs, browser work and hard bugs; one Explore call orients before an edit; Verifier and reviewers after changes. |
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
@@ -412,7 +415,7 @@ runs on the session's provider/profile and its custom thinking level. An
 `opencode/GLM` session spawns GLM subagents; no unrelated provider quota is
 touched. Pi's default agent types already leave both fields at `inherit` — no
 `model:` and no `thinking:` frontmatter — and Pibbi ships the policy on top as
-the [`subagent-dispatch`](#core-rules) rule plus this guidance:
+the [`subagent-dispatch`](#core-rules) rule plus this guidance for profile tiers:
 
 - Never pin provider-tier fuzzy names (`haiku`, `sonnet`, `opus`) or a literal
   model in a dispatch. Pick the least capable tier that fits the task — cheap,

@@ -67,6 +67,106 @@ test("slim trims tool-rows' composed bash but keeps its reasoning contract whole
 	expect(payload.tools[0].input_schema.required).toEqual(["reasoning", "command"]);
 });
 
+test("slim drops todo's rarely used parameters and Agent's routing text from the payload", () => {
+	const { fire } = load();
+	const field = (description: string) => ({ type: "string", description });
+	const todo = {
+		type: "object",
+		properties: {
+			action: field("Op."),
+			owner: field("Owner."),
+			metadata: { type: "object" },
+			includeDeleted: { type: "boolean" },
+			tasks: {
+				type: "array",
+				items: {
+					type: "object",
+					properties: { subject: field("Task subject line."), owner: field("Owner."), metadata: { type: "object" }, blockedBy: field("Cannot name an item in this batch.") },
+					required: ["subject"],
+				},
+			},
+		},
+		required: ["action"],
+	};
+	const agent = { type: "object", properties: { subagent_type: field("Available types: a, b."), model: field("Optional model override.") } };
+	const payload = { tools: [{ name: "todo", input_schema: todo }, { name: "Agent", input_schema: agent }] };
+	fire("before_provider_request", { payload }, ctx("/w"));
+	expect(Object.keys(todo.properties)).toEqual(["action", "tasks"]);
+	const item = todo.properties.tasks.items.properties as Record<string, { description?: string }>;
+	expect(Object.keys(item)).toEqual(["subject", "blockedBy"]);
+	expect(item.subject.description).toBeUndefined();
+	expect(item.blockedBy.description).toBe("Cannot name an item in this batch.");
+	expect((agent.properties.subagent_type as { description?: string }).description).toBeUndefined();
+	expect(agent.properties.model.description).toMatch(/^Omit; set provider\/modelId only when/);
+});
+
+test("slim drops pi's tool list and concise line, and shrinks the docs block to one line", () => {
+	const { fire } = load();
+	const system = [
+		"You are a coding assistant.",
+		"",
+		"<tools>\n- bash: Execute bash\n\nAdditional tools may be available.\n</tools>",
+		"",
+		"<rules>\n- Keep it.\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>",
+		"",
+		"<docs>\nPi documentation (read only when...):\n- Main documentation: /opt/pi/README.md\n- Additional docs: /opt/pi/docs\n- Examples: /opt/pi/examples (extensions)\n- More.\n</docs>",
+		"",
+		"End.",
+	].join("\n");
+	const payload = { system };
+	fire("before_provider_request", { payload }, ctx("/w"));
+	expect(payload.system).toBe(
+		[
+			"You are a coding assistant.",
+			"",
+			"<rules>\n- Keep it.\n- Show file paths clearly when working with files\n</rules>",
+			"",
+			"<docs>Pi docs: /opt/pi/{README.md,docs,examples}; read only for harness questions.</docs>",
+			"",
+			"End.",
+		].join("\n"),
+	);
+});
+
+test("a mid-session system update is slimmed like the prompt, its added tools like the tool list", () => {
+	const { fire } = load();
+	const text = [
+		'Updated system prompt section "tools":\n\n<tools>\n- bash: Execute bash\n</tools>',
+		'Updated system prompt section "rules":\n\n<rules>\n- Keep it.\n- Be concise in your responses\n</rules>',
+	].join("\n\n");
+	const todo = { type: "object", properties: { action: { type: "string" }, owner: { type: "string" } } };
+	const payload = {
+		messages: [
+			{
+				role: "system",
+				content: [
+					{ type: "text", text },
+					{ type: "tool_addition", tool: { type: "tool_definition", definition: { name: "todo", input_schema: todo } } },
+				],
+			},
+		],
+	};
+	fire("before_provider_request", { payload }, ctx("/w"));
+	expect(payload.messages[0].content[0].text).toBe('Updated system prompt section "rules":\n\n<rules>\n- Keep it.\n</rules>');
+	expect(Object.keys(todo.properties)).toEqual(["action"]);
+});
+
+test("enabling a group names its skill, which the running prompt's index still lacks", async () => {
+	const { fire, tools } = load();
+	const o = { toolGuidelines: {}, selectedTools: [], skills: [{ name: "workflow-authoring", description: "w", filePath: "/s/wa/SKILL.md" }] };
+	fire("before_agent_start", { systemPromptOptions: o }, ctx("/w"));
+	const result = await tools.find((t) => t.name === "enable_tools").execute("id", { group: "workflow" });
+	expect(result.content[0].text).toMatch(/workflow-authoring.*\/s\/wa\/SKILL\.md/);
+});
+
+test("duplicate rule bullets give way to the core rules and the memory policy", () => {
+	const { fire } = load();
+	const names = ["ask_user_question", "memory_add", "memory_search", "Agent"];
+	const o = { toolGuidelines: Object.fromEntries(names.map((n) => [n, ["upstream rule"]])) as Record<string, string[]>, selectedTools: [], skills: [] };
+	fire("before_agent_start", { systemPromptOptions: o }, ctx("/w"));
+	for (const name of names) expect(o.toolGuidelines[name]).toEqual([]);
+});
+
 test("slim's payload edits reach claude-bridge's prompt and MCP tools", async () => {
 	const { applyPayloadHook } = await import("../vendor/pi-claude-bridge/src/payload-hook.ts");
 	const { fire } = load();
@@ -77,7 +177,7 @@ test("slim's payload edits reach claude-bridge's prompt and MCP tools", async ()
 	expect((out.tools[0].parameters as any).properties.command.description.length).toBeLessThanOrEqual(161);
 });
 
-test("slim's bash rules replace the composed ones and still ask for `reasoning`", () => {
+test("slim's bash rules replace the composed ones; the `reasoning` contract lives in the schema only", () => {
 	const { fire } = load();
 	const o = {
 		toolGuidelines: { bash: ["tool-rows: give every call a reasoning."], own_tool: ["long upstream rule"] } as Record<string, string[]>,
@@ -85,7 +185,7 @@ test("slim's bash rules replace the composed ones and still ask for `reasoning`"
 		skills: [{ name: "desk-theme", description: "d" }, { name: "keep", description: "k" }],
 	};
 	fire("before_agent_start", { systemPromptOptions: o }, ctx("/repos/acme"));
-	expect(o.toolGuidelines.bash.join(" ")).toMatch(/`reasoning`/);
+	expect(o.toolGuidelines.bash.join(" ")).not.toMatch(/reasoning/);
 	expect(o.toolGuidelines.own_tool).toEqual(["One own rule."]);
 	expect(o.selectedTools).toEqual(["bash", "own_tool"]);
 	expect(o.skills.map((s) => s.name)).toEqual(["keep"]);
@@ -93,6 +193,23 @@ test("slim's bash rules replace the composed ones and still ask for `reasoning`"
 	const desk = { toolGuidelines: {}, selectedTools: [], skills: [{ name: "desk-theme", description: "d" }] };
 	fire("before_agent_start", { systemPromptOptions: desk }, ctx("/desk/pi"));
 	expect(desk.skills.map((s) => s.name)).toEqual(["desk-theme"]);
+});
+
+test("a lazy group's skill stays out of the index until that group is enabled", async () => {
+	const { fire, tools } = load();
+	const skills = () => [
+		{ name: "workflow-authoring", description: "w" },
+		{ name: "agent-network", description: "a" },
+		{ name: "keep", description: "k" },
+	];
+	const before = { toolGuidelines: {}, selectedTools: [], skills: skills() };
+	fire("before_agent_start", { systemPromptOptions: before }, ctx("/w"));
+	expect(before.skills.map((s) => s.name)).toEqual(["keep"]);
+
+	await tools.find((t) => t.name === "enable_tools").execute("id", { group: "workflow" });
+	const after = { toolGuidelines: {}, selectedTools: [], skills: skills() };
+	fire("before_agent_start", { systemPromptOptions: after }, ctx("/w"));
+	expect(after.skills.map((s) => s.name)).toEqual(["workflow-authoring", "keep"]);
 });
 
 test("host description overrides and the upstream MCP server list reach the loadout", () => {

@@ -1,6 +1,6 @@
 ---
 name: spec-branch
-description: Deliver a spec as one squash-merged PR to main, with each ticket committed straight onto the spec's integration branch (no ticket PRs). Use when implementing a ticket that belongs to a spec (a Parent issue, or a ticket file under a specs/ directory), when running implement-spec, or when the user mentions spec branches.
+description: "Deliver a spec as one squash-merged PR, tickets committed to its integration branch. Use for spec tickets or branches."
 ---
 
 # Spec branch flow

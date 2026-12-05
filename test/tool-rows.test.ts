@@ -144,8 +144,10 @@ test("a call without reasoning fails validation, with the documented message", (
 	const parameters = composed.parameters as { properties: Record<string, { type?: string; description?: string }>; required: string[] };
 	assert.deepEqual(parameters.required, ["reasoning", "path"]);
 	assert.equal(parameters.properties.reasoning.type, "string");
-	assert.ok((parameters.properties.reasoning.description ?? "").includes("Short phrase (≤12 words) stating the GOAL behind this call"));
-	assert.match(parameters.properties.reasoning.description ?? "", /Do NOT restate the file, path, or command/);
+	const contract = parameters.properties.reasoning.description ?? "";
+	assert.match(contract, /^Goal of this call \(≤12 words\), not its target/);
+	// Repeated on every composed tool, so it stays one short line.
+	assert.ok(contract.length <= 130, `${contract.length} chars`);
 	// Codemode scripts cannot carry a `reasoning` argument at all (the tools they
 	// call are not model-visible), so they state one in a comment instead and the
 	// script tool rejects the call with one message, not two.

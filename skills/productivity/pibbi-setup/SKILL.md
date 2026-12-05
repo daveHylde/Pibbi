@@ -1,6 +1,6 @@
 ---
 name: pibbi-setup
-description: Set up this machine after installing Pibbi — host config, language-server paths, provider login, and the local resources no package ships. Use after `pi install`, on a new machine, or when the first-load notice says this host has not run the setup wizard.
+description: "Set up this machine after installing Pibbi. Use after `pi install`, on a new machine, or on the setup-wizard notice."
 ---
 
 `pi install` gives a machine Pibbi's code, skills, agents, roles and themes. It cannot know where your language servers live, which provider you pay for, or which of your local skills are noise. This skill finishes that half.

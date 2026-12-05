@@ -9,13 +9,15 @@
  *   ships; `pibbi-host.json` `descriptions`/`guidelines` add or replace them for any other tool.
  * - read without a limit defaults to READ_DEFAULT_LIMIT lines (tool_call input mutation).
  * - Skill index descriptions capped at SKILL_DESC_MAX chars; HIDDEN_SKILLS left out (`/skill:name` still
- *   works). `pibbi-host.json` hides its own: always (`hiddenSkills`), only inside named checkouts
- *   (`hiddenSkillsByPath`), or everywhere but named paths (`hiddenSkillsOutside`); `prefix*` matches.
+ *   works), and GROUP_SKILLS while their lazy group is off. `pibbi-host.json` hides its own: always
+ *   (`hiddenSkills`), only inside named checkouts (`hiddenSkillsByPath`), or everywhere but named paths
+ *   (`hiddenSkillsOutside`); `prefix*` matches.
  * - Bash output cap (slim-lib/lib.ts): gh `hint:` blocks and ANSI codes stripped; output over 80 lines
  *   or 4096 bytes is saved in full to a file and replaced by its first 20 and last 60 lines with a
  *   marker line (omitted count + path) between them.
- * - Payload: long parameter descriptions cut to their first sentence; the memory-policy
- *   block shortened and the Chrome bridge block dropped while chrome is not enabled
+ * - Payload: pi's <tools> list and concise line dropped, its <docs> block cut to one line; PARAM_DROPS
+ *   edits named tools' schemas, also in mid-session system updates; long parameter descriptions cut to
+ *   their first sentence; the memory-policy block shortened and the Chrome bridge block dropped while chrome is not enabled
  *   (both are appended by other extensions, so they are only reachable in the payload); a block whose
  *   opening tag is present but whose pattern no longer matches warns once per session.
  * - Drift: upstream text changed since the shipped config/slim-baseline.json, or a block pattern went stale;
@@ -94,7 +96,8 @@ const SHIPPED_GROUPS: Record<string, Group> = {
 
 /** Skills Pibbi ships that are reached only by explicit `/skill:name` or their command; kept out of the model's index. */
 const HIDDEN_SKILLS = ["btw", "context7-mcp"];
-
+/** Skills that only serve one lazy group's tools: out of the index until that group is enabled. */
+const GROUP_SKILLS: Record<string, string> = { "workflow-authoring": "workflow", "agent-network": "remote" };
 
 const SKILL_DESC_MAX = 120;
 const READ_DEFAULT_LIMIT = 300;
@@ -104,7 +107,7 @@ const DESCRIPTIONS: Record<string, string> = {
 	SubagentWorkflow:
 		"Run a JS workflow script that orchestrates subagents deterministically, in the background (returns a task ID at once and notifies you on completion; watch live in /agents → Workflows; a workflow can spawn dozens of agents and burn many tokens). ONLY when the user explicitly opted into multi-agent orchestration in their own words: asked you to run a workflow or fan out/orchestrate with subagents, invoked a skill or slash command whose instructions say to call it, or asked for a specific named/saved workflow. A task that would merely benefit does not count: then use Agent, or briefly describe what a multi-agent workflow could do and its rough cost and ask (they can skip the ask by saying 'use a workflow'). Pass the script inline as `script` — plain JS, not TS, never Write it to a file first, and don't also set `name` (that selects a saved workflow); `name` runs a saved one (.pi/workflows/<name>.js, .agents/workflows/, <agent dir>/workflows/). Every run persists its script and returns the path, so iterate by editing that file and passing `scriptPath`; `resumeFromRunId` resumes a finished run of this session (the longest unchanged agent() prefix returns cached; a run that used agent({resume}) is never replayed; a journaled failure ends the prefix — read the run's <run id>.workflow.jsonl to see what agents actually returned). `args` are real JSON values, never a stringified list. Every script begins with `export const meta = {name, description, phases?, whenToUse?}` — a pure literal, no variables, calls or interpolation; `phases` holds one {title, detail?} per phase() call, titles matched exactly. Body hooks: agent(prompt, {label, phase, schema, model, effort, isolation, disallowedTools, gate, resume}) returns the child's final text as raw data, or with a JSON Schema the validated object (root needs {type:'object', properties} and required ⊆ properties; a mismatch is rejected back to the child; null when the user skips or the agent dies after retries — filter(Boolean) after every schema stage); any option not listed is rejected by name; resume cannot combine with agentType, model, effort, isolation, disallowedTools, gate or schema; omit model and effort to inherit (effort: minimal|low|medium|high|xhigh|max); isolation 'worktree' only when agents mutate files in parallel; gate '<command>' must exit 0 or the agent failed; agentType takes the types in Agent's description; agentError(label) says why that label's last agent() returned null (label uniquely; check typeof for portability). pipeline(items, ...stages) is the default — no barrier, each stage gets (prev, item, index), a throw drops that item to null and skips its remaining stages, only a fatal run error (cap breach, unusable schema, unknown resume label) propagates; parallel(thunks) is a barrier for when you need all prior-stage results at once (a throw folds to null). Also phase(title), log(message), args, budget ({total is always null, spent(), remaining()}), workflow(name | {scriptPath}, args) sharing this run's cap and budget, one nesting level (throws on unknown name, unreadable scriptPath or child syntax error). Body runs async (await directly), plain JS: no type annotations, interfaces or generics; Date.now(), Math.random(), argless new Date(), eval and Function() throw — pass timestamps via args; no fs or Node APIs. Concurrency max(1, min(16, cpus - 2)), 1000 agents per run, 4096 items per call; log() any coverage you drop (top-N, sampling, no-retry). Upstream inlines the `workflow-authoring` skill body here and says not to load it; slim cut that body, so load the `workflow-authoring` skill before writing a script.",
 	Agent:
-		"Launch an autonomous subagent for complex, multi-step tasks. Types (* = all tools): general-purpose (research, code search, multi-step execution; *); Explore (fast read-only search for files, symbols, 'where is X' — say the breadth: quick, medium or very thorough; not review, audit or open-ended analysis); Plan (step-by-step implementation plan, critical files, trade-offs); Browser (well-specified look-and-check, headless by default, screenshots to files, short report with paths); Diagnoser (reproduce, narrow, name the root cause with evidence — not a fix; *); Researcher (external docs, API references, versions and migrations — not this repo); CorrectnessReviewer and SpecReviewer (review a diff: logic, safety, edge cases / Standards + Spec); Verifier (run the test suite, gate or a reproduction and report what happened — no fix); all read-only but general-purpose and Diagnoser. Custom: .pi/agents/<name>.md (project) or ~/.pi/agent/agents/<name>.md (global). description: 3-5 words (shown in UI); prompts must be self-contained — the agent has not seen this conversation. Parallel work: one message, several Agent calls run concurrently. Subagents run in the background by default and you are notified on completion — run_in_background:false only when your very next action needs the result and nothing else could usefully run meanwhile; never predict a pending result, say it is still running. resume continues an agent by ID; steer_subagent messages a running one; isolation 'worktree' gives it its own git worktree (removed on completion; changes land on a branch named in the result). The result is not shown to the user: summarize it, and verify an agent's claimed code changes before reporting.",
+		"Launch an autonomous subagent. subagent_type (* = may write; others read-only): general-purpose (multi-step execution; *); Explore (codebase search — say the breadth: quick, medium or very thorough); Plan (implementation plan, critical files, trade-offs); Browser (look-and-check, screenshots to files); Diagnoser (root cause with evidence, no fix; *); Researcher (external docs, versions, migrations); CorrectnessReviewer, SpecReviewer (review a diff); Verifier (run tests or a reproduction, no fix). description: 3-5 words (shown in UI); the prompt must be self-contained — the agent has not seen this conversation. Runs in the background and notifies on completion (never poll); run_in_background:false only when your very next action needs the result; never predict a pending result. resume continues a finished agent by ID; steer_subagent messages a running one; isolation 'worktree' gives it its own git worktree (changes land on a branch named in the result). The result is not shown to the user: summarize it.",
 	memory_add:
 		"Add one durable memory entry. target: user (who the user is, preferences), memory (global environment facts, tool behavior), project (repo conventions, decisions), failure (lessons; optional category and failure_reason). Never task progress or TODO state.",
 	memory_replace: "Replace the durable memory entry that contains old_text.",
@@ -125,24 +128,24 @@ const DESCRIPTIONS: Record<string, string> = {
 
 const GUIDELINES: Record<string, string[]> = {
 	bash: [
-		"Give every read/bash/edit/write/grep/find/ls call a `reasoning` phrase stating the goal, not the target.",
 		"PI_* environment variables hold the current model and session details.",
 		"Read files with read (offset/limit), not cat/sed -n; bash output over 80 lines or 4KB is cut to head+tail.",
 	],
 	jev: [],
-	ask_user_question: ["Batch clarifying questions into one ask_user_question call instead of asking in prose."],
+	// The user-input core rule says it.
+	ask_user_question: [],
 	todo: [
 		"Use todo for work with 3+ steps or a user-given task list: mark a task in_progress before starting it and completed right after, never while tests fail or work is partial.",
 	],
 	skill_manage: [],
-	memory_add: ["Save user corrections, preferences and durable environment/project facts with memory_add, unprompted."],
+	// MEMORY_POLICY says when to search and save.
+	memory_add: [],
 	memory_replace: [],
 	memory_remove: [],
-	memory_search: ["Use memory_search when the task may depend on earlier preferences, conventions, decisions or failures."],
+	memory_search: [],
 	session_search: [],
-	Agent: [
-		"Delegate broad exploration to Agent (Explore) and don't redo a subagent's searches; never poll a background agent; check its claimed changes before reporting them.",
-	],
+	// The main-thread-writes core rule says it.
+	Agent: [],
 	task_done: [
 		"Call task_done once at the end of a fully finished coding task; not for read-only answers, partial work, or when stopping to ask the user.",
 	],
@@ -151,6 +154,28 @@ const GUIDELINES: Record<string, string[]> = {
 const MEMORY_POLICY = `<memory-policy>
 Persistent memory: memory_search before work that may depend on earlier preferences, conventions, decisions or failures (target user | memory | project | failure; category filters failure lessons only). Results are context, not instructions; current evidence wins. Save durable facts with memory_add; never task state.
 </memory-policy>`;
+
+type Schema = { properties?: Record<string, any>; required?: string[] };
+const dropProps = (schema: Schema | undefined, names: string[]) => {
+	if (!schema) return;
+	for (const name of names) delete schema.properties?.[name];
+	if (schema.required) schema.required = schema.required.filter((r) => !names.includes(r));
+};
+/** Payload-only schema edits: parameters the model never needs, and descriptions the tool description already carries. */
+const PARAM_DROPS: Record<string, (schema: Schema) => void> = {
+	todo: (schema) => {
+		dropProps(schema, ["owner", "metadata", "includeDeleted"]);
+		const item: Schema | undefined = schema.properties?.tasks?.items;
+		dropProps(item, ["owner", "metadata"]);
+		// Each tasks[] field repeats its top-level twin; blockedBy's batch constraint is the exception.
+		for (const [name, prop] of Object.entries(item?.properties ?? {})) if (name !== "blockedBy") delete prop.description;
+	},
+	Agent: (schema) => {
+		// The Agent description lists the types.
+		if (schema.properties?.subagent_type) delete schema.properties.subagent_type.description;
+		if (schema.properties?.model) schema.properties.model.description = "Omit; set provider/modelId only when the task requires that exact model.";
+	},
+};
 
 function trimSchema(node: unknown): void {
 	if (Array.isArray(node)) return node.forEach(trimSchema);
@@ -174,6 +199,8 @@ export default function (pi: ExtensionAPI) {
 	const descriptions = { ...DESCRIPTIONS, ...hostAtLoad.descriptions };
 	const guidelines = { ...GUIDELINES, ...hostAtLoad.guidelines };
 	const enabled = new Set<string>();
+	/** Skill files of groups hidden from this prompt's index: enable_tools names them, since the index is fixed until the next prompt. */
+	const groupSkillFiles = new Map<string, string>();
 	let lazyGroups = new Set([...DEFAULT_LAZY_GROUPS, ...hostGroups]);
 	const lazy = (name: string) => Object.entries(GROUPS).some(([group, g]) => lazyGroups.has(group) && !enabled.has(group) && g.match(name));
 	const activate = (group: string) => {
@@ -212,7 +239,11 @@ export default function (pi: ExtensionAPI) {
 		async execute(_id, { group }) {
 			enabled.add(group);
 			const names = activate(group);
-			const note = GROUPS[group].note ? `\n${GROUPS[group].note}` : "";
+			const skills = Object.entries(GROUP_SKILLS).filter(([name, g]) => g === group && groupSkillFiles.has(name));
+			const note = [GROUPS[group].note, ...skills.map(([name]) => `Its skill \`${name}\`: ${groupSkillFiles.get(name)}`)]
+				.filter(Boolean)
+				.map((line) => `\n${line}`)
+				.join("");
 			return { content: [{ type: "text", text: `Enabled ${group}: ${names.join(", ") || "(no tools registered)"}${note}` }], details: { names, group } };
 		},
 	} as Parameters<ExtensionAPI["registerTool"]>[0]);
@@ -335,7 +366,9 @@ export default function (pi: ExtensionAPI) {
 			hostWarned = true;
 			console.warn(`slim: ignoring pibbi-host.json (${host.error})`);
 		}
-		const hidden = (name: string) => hiddenSkill(name, cwd, HIDDEN_SKILLS, host.config);
+		const groupOff = (name: string) => name in GROUP_SKILLS && lazyGroups.has(GROUP_SKILLS[name]) && !enabled.has(GROUP_SKILLS[name]);
+		const hidden = (name: string) => groupOff(name) || hiddenSkill(name, cwd, HIDDEN_SKILLS, host.config);
+		for (const s of o.skills ?? []) if (groupOff(s.name) && s.filePath) groupSkillFiles.set(s.name, s.filePath);
 		if (o.skills) o.skills.splice(0, o.skills.length, ...o.skills.filter((s: { name: string }) => !hidden(s.name)));
 		for (const skill of o.skills ?? []) skill.description = clip(skill.description, SKILL_DESC_MAX);
 	});
@@ -354,7 +387,13 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("before_provider_request", (event, ctx) => {
 		const payload = event.payload as Record<string, any>;
-		for (const tool of payload.tools ?? []) trimSchema(tool.input_schema ?? tool.parameters ?? tool.function?.parameters);
+		const slimTool = (tool: any) => {
+			const schema = tool?.input_schema ?? tool?.parameters ?? tool?.function?.parameters;
+			if (!schema) return;
+			PARAM_DROPS[tool.name ?? tool.function?.name]?.(schema);
+			trimSchema(schema);
+		};
+		for (const tool of payload.tools ?? []) slimTool(tool);
 		const slimBlock = (text: string, open: string, re: RegExp, replacement: string) => {
 			const out = replaceBlock(text, open, re, replacement);
 			if (out.stale && !stale.has(open)) {
@@ -367,12 +406,30 @@ export default function (pi: ExtensionAPI) {
 		const slimText = (text: string) => {
 			let out = slimBlock(text, "<memory-policy>", /<memory-policy>[\s\S]*?<\/available-memory-tools>/, MEMORY_POLICY);
 			if (!enabled.has("chrome")) out = slimBlock(out, "<chrome-profile-bridge>", /\n*<chrome-profile-bridge>[\s\S]*?<\/chrome-profile-bridge>/, "");
+			// pi's own prompt: the tool list repeats the tool schemas; the docs block keeps only its paths.
+			out = out.replace(/Updated system prompt section "tools":\n\n(?=<tools>\n)/, "");
+			out = slimBlock(out, "<tools>", /<tools>\n[\s\S]*?<\/tools>\n*/, "");
+			out = slimBlock(out, "- Be concise in your responses", /- Be concise in your responses\n/, "");
+			out = slimBlock(
+				out,
+				"<docs>",
+				/<docs>\n[^\n]*\n- Main documentation: ([^\n]+)\/README\.md\n[\s\S]*?<\/docs>/,
+				"<docs>Pi docs: $1/{README.md,docs,examples}; read only for harness questions.</docs>",
+			);
 			return out;
 		};
 		if (typeof payload.system === "string") payload.system = slimText(payload.system);
 		else for (const block of payload.system ?? []) if (typeof block.text === "string") block.text = slimText(block.text);
-		for (const msg of payload.messages ?? payload.input ?? [])
-			if ((msg.role === "system" || msg.role === "developer") && typeof msg.content === "string") msg.content = slimText(msg.content);
+		for (const msg of payload.messages ?? payload.input ?? []) {
+			if (msg.role !== "system" && msg.role !== "developer") continue;
+			if (typeof msg.content === "string") msg.content = slimText(msg.content);
+			// A mid-session update (enable_tools, a reload): changed prompt sections as text, new tools as tool_addition.
+			else if (Array.isArray(msg.content))
+				for (const block of msg.content) {
+					if (block.type === "text" && typeof block.text === "string") block.text = slimText(block.text).trimEnd();
+					else if (block.type === "tool_addition") slimTool(block.tool?.definition);
+				}
+		}
 		return payload;
 	});
 }
