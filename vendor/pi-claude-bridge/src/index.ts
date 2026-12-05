@@ -1600,7 +1600,10 @@ async function consumeQuery(
 				// rises past a new 5% step or the threshold changes.
 				const step = Math.floor(percent / 5);
 				const rose = queryCtx.lastRateLimitWarnStep === null || step > queryCtx.lastRateLimitWarnStep;
-				if (rose || info.surpassedThreshold !== queryCtx.lastRateLimitWarnThreshold) {
+				// Pibbi patch (not upstream): off unless provider.warnings.rateLimit is true.
+				// See config.ts and THIRD-PARTY.md.
+				if ((rose || info.surpassedThreshold !== queryCtx.lastRateLimitWarnThreshold)
+					&& providerSettings.warnings?.rateLimit === true) {
 					queryCtx.lastRateLimitWarnStep = step;
 					queryCtx.lastRateLimitWarnThreshold = info.surpassedThreshold;
 					piUI?.notify(`Claude rate limit warning: ${percent}% used (${info.rateLimitType ?? ""})`, "warning");

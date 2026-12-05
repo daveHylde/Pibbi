@@ -802,6 +802,14 @@ async function checkBridge(agentDir: string, cwd: string, stubPort: number): Pro
 			? "Pibbi patch present in the vendored copy"
 			: "Pibbi patch lost — re-apply it to this refresh (see THIRD-PARTY.md)",
 	);
+	const rateGated = "providerSettings.warnings?.rateLimit === true";
+	check(
+		"the rate-limit usage warning only fires when provider.warnings.rateLimit is true",
+		index.includes(rateGated) && config.includes("rateLimit?: boolean"),
+		index.includes(rateGated)
+			? "Pibbi patch present in the vendored copy"
+			: "Pibbi patch lost — re-apply it to this refresh (see THIRD-PARTY.md)",
+	);
 	check(
 		"the rate-limit notice still names Extra Usage billing",
 		index.includes("requests are now billed to Extra Usage"),

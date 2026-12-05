@@ -23,7 +23,7 @@ vendored.
 
 No fork: the upstream repository is untouched, and Pibbi tracks a commit.
 
-### The two local patches
+### The three local patches
 
 #### 1. Extra Usage notice off by default
 
@@ -65,6 +65,20 @@ policy, chrome primer drop) do nothing under the bridge.
 Covered by `test/bridge-payload.test.ts` and a slim-compose test; `npm run
 smoke` fails if a refresh drops the call. Offer it upstream; drop it once a
 release calls `onPayload` itself.
+
+#### 3. Rate-limit usage warning off by default
+
+Upstream notifies "Claude rate limit warning: N% used" each time plan usage
+crosses another 5% past Claude Code's warning threshold. It is noise in daily
+use, so Pibbi defaults it off with a sibling of patch 1's knob:
+
+- `src/config.ts`: a `provider.warnings.rateLimit` field.
+- `src/index.ts`: `&& providerSettings.warnings?.rateLimit === true` on the
+  `allowed_warning` notify. `{"provider":{"warnings":{"rateLimit":true}}}` in
+  `~/.pi/agent/claude-bridge.json` turns it back on.
+
+The "rate limit reached" notice is untouched. `npm run smoke` fails if a refresh
+loses the gate. Drop it with patch 1 once upstream ships warning settings.
 
 ### Refreshing the snapshot
 
