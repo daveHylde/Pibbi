@@ -4,9 +4,9 @@
  * Hand-off is the main flow; compaction is the fallback, at 250k whatever the window (or pi's own
  * window − reserveTokens point when that is lower, e.g. 200K windows). Pi compacts natively only at
  * window − reserveTokens, so this extension starts the 250k compaction itself once a run settles
- * (compacting aborts a running agent). Footer shows `Nk/<compaction point>k` (warning ≥100k, error ≥175k), N being the context size
+ * (compacting aborts a running agent). Footer shows `Nk/<compaction point>k` (warning ≥150k, error ≥175k), N being the context size
  * the provider (Anthropic via claude-bridge, OpenCode) last reported; `~Nk` is pi's estimate, shown
- * only until the first report after a compaction. Crossing 100k stores one hidden soft notice (hand
+ * only until the first report after a compaction. Crossing 150k stores one hidden soft notice (hand
  * off at the next natural break); crossing 175k (and every further 25k, stronger wording) a firm one
  * telling the agent to run the auto-handoff skill. Each also notifies the user. Headless sessions (subagents,
  * workflows) get nothing: they cannot hand off.
