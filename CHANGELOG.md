@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.6.0] - 2026-12-05
+
+### New Features
+
+- **`/sessions`: resume a main session.** Lists this folder's sessions without the subagent ones (`<type>#<id>` children), newest first, each with a title and how long ago it was last active; enter switches to it. A session's name is its title; unnamed ones (and the stray "main" name) show their first message, with skill and handoff boilerplate trimmed to what it was about. It is `/sessions`, not `/resume`: pi handles `/resume` itself before any extension command can. Verified by `test/session-index.test.ts`, `test/resume-picker.test.ts` and smoke.
+
 ## [2.5.0] - 2026-12-05
 
 ### Improvements
