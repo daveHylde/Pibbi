@@ -11,7 +11,7 @@
  * outside `tsc` (see tsconfig.json) and `npm run smoke` is what proves the host still exports what it
  * imports. Keep `tool-rows-lib.ts` pure: it is typechecked and unit-tested.
  */
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import * as host from "@earendil-works/pi-coding-agent";
@@ -70,10 +70,13 @@ import {
 	expandClipboardLabels,
 	skillRow,
 	SPIN_MS,
-	bounceIcon,
-	iconShift,
+	activityIcons,
+	activityPhase,
 	BACKGROUND_MARKER,
+	agentActivity,
 	backgroundLead,
+	lastLine,
+	logTarget,
 	markedCalls,
 	mayBackground,
 	startOf,
@@ -188,8 +191,8 @@ function fitRow(line: string, width: number): string {
  * Lines that start with the icon column, placed in the icon column + center and fitted to it
  * (never wrapped), painted with a square row background over the block, its right pad and, with
  * room, two cells left of the icon column. A `lead` (the background pulse) goes left of that
- * when there is room right of the gutter; `bounce` (a running row) moves the first line's icon
- * that many cells left into such a lead instead.
+ * when there is room right of the gutter; `phase` (a running row) makes such a lead of the first
+ * line's icon instead: three icons in a row, the brightest at that phase.
  * `gutter` text goes in the gutter of the first line when the layout has one; a function `source`
  * gets whether it does. `right(cells)` text goes in the right column of the first line when the
  * layout has one, after a 2-cell gap. `live` rows rerender every time.
@@ -204,7 +207,7 @@ class Rows {
 			dim?: boolean;
 			pad?: number;
 			lead?: string;
-			bounce?: number;
+			phase?: number;
 			gutter?: () => string;
 			right?: (cells: number) => string;
 			live?: boolean;
@@ -214,7 +217,7 @@ class Rows {
 		this.cache = undefined;
 	}
 	render(width: number): string[] {
-		const { background, pad = 1, bounce, live = false } = this.opts;
+		const { background, pad = 1, phase, live = false } = this.opts;
 		const hasGutter = layout(width).gutter > 0;
 		const gutter = hasGutter && this.opts.gutter ? this.opts.gutter() : "";
 		if (!live && this.cache?.width === width && this.cache.gutter === gutter) return this.cache.lines;
@@ -227,8 +230,8 @@ class Rows {
 		// Background cells left of the icon column: on every line, or none, so the block keeps one edge.
 		const deco = background && iconStart - used >= 2 ? 2 : 0;
 		let lead = this.opts.lead ?? "";
-		if (bounce !== undefined && lines.length) {
-			const moved = bounceIcon(lines[0]!, bounce);
+		if (phase !== undefined && lines.length) {
+			const moved = activityIcons(lines[0]!, phase);
 			lead = moved.lead;
 			// Without room for the lead the icon stays home.
 			if (iconStart - used - deco >= visibleWidth(lead)) lines = [moved.line, ...lines.slice(1)];
@@ -281,7 +284,50 @@ const shared = {
 	spinning: new Set<any>(),
 	/** Bash calls whose background processes still run, with their row's redraw once it rendered. */
 	backgroundBash: new Map<string, (() => void) | undefined>(),
+	/** Right-column text of a running background row: a subagent's activity by agent id, a bash job's log tail by call id. */
+	activity: new Map<string, string>(),
+	/** Session subscriptions feeding `activity`, by agent id. */
+	agentWatches: new Map<string, () => void>(),
+	/** The log file each background bash call redirects to, by call id. */
+	bashLogs: new Map<string, string>(),
 };
+
+/** The last line of a file's final 4 KB; undefined when unreadable. */
+function tailLine(path: string): string | undefined {
+	try {
+		// A FIFO without a writer would block the render thread on open; tail regular files only.
+		const stat = statSync(path);
+		if (!stat.isFile()) return undefined;
+		const size = stat.size;
+		const length = Math.min(size, 4096);
+		const buffer = Buffer.alloc(length);
+		const fd = openSync(path, "r");
+		try {
+			readSync(fd, buffer, 0, length, size - length);
+		} finally {
+			closeSync(fd);
+		}
+		return lastLine(buffer.toString("utf8"));
+	} catch {
+		return undefined;
+	}
+}
+
+/** pi-subagents' cross-package registry: `getRecord(id).session` streams a running agent's events. */
+const SUBAGENTS = Symbol.for("pi-subagents:manager");
+/** Feeds a background subagent's live activity into its row's right column; retried each render until its session exists. */
+function watchAgent(agentId: string): void {
+	if (shared.agentWatches.has(agentId)) return;
+	const session = (globalThis as any)[SUBAGENTS]?.getRecord?.(agentId)?.session;
+	if (typeof session?.subscribe !== "function") return;
+	shared.agentWatches.set(
+		agentId,
+		session.subscribe((event: any) => {
+			const line = agentActivity(event);
+			if (line) shared.activity.set(agentId, line);
+		}),
+	);
+}
 
 /** Ticks of the background pulse; every third one also checks which background processes ended. */
 const PULSE_MS = SPIN_MS * 3;
@@ -291,6 +337,8 @@ let pulseTimer: ReturnType<typeof setInterval> | undefined;
 async function watchBackground(id: string, command: string): Promise<void> {
 	if (!mayBackground(command) || !(await markedCalls()).has(id)) return;
 	shared.backgroundBash.set(id, undefined);
+	const log = logTarget(command);
+	if (log) shared.bashLogs.set(id, log.startsWith("~/") ? `${process.env.HOME}${log.slice(1)}` : log);
 	if (pulseTimer) return;
 	let tick = 0;
 	let checking = false;
@@ -305,9 +353,15 @@ async function watchBackground(id: string, command: string): Promise<void> {
 					if (!live.has(callId) && shared.backgroundBash.has(callId)) {
 						const redraw = shared.backgroundBash.get(callId);
 						shared.backgroundBash.delete(callId);
+						shared.bashLogs.delete(callId);
+						shared.activity.delete(callId);
 						redraw?.();
 					}
 			});
+		}
+		for (const [callId, path] of shared.bashLogs) {
+			const line = tailLine(path);
+			if (line) shared.activity.set(callId, line);
 		}
 		for (const redraw of shared.backgroundBash.values()) redraw?.();
 		if (!shared.backgroundBash.size) {
@@ -338,7 +392,8 @@ function spin(row: any): void {
 	}, SPIN_MS);
 	spinTimer.unref?.();
 }
-const isInBackground = (toolCallId: string) => [...shared.background.values()].includes(toolCallId);
+/** The background subagent a tool call started and that still runs, if any. */
+const backgroundAgent = (toolCallId: string) => [...shared.background].find(([, callId]) => callId === toolCallId)?.[0];
 const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
 /** Gutter text in the theme's `dim` color, as Pi's footer and the quota labels use; faint without a theme. */
 const muted = (text: string): string => {
@@ -362,7 +417,9 @@ toolProto.render = function (width: number): string[] {
 	const result = this.result;
 	const isPartial = this.isPartial || !result;
 	const isError = !isPartial && Boolean(result.isError);
-	const working = isPartial || isInBackground(this.toolCallId);
+	const agentId = isPartial ? undefined : backgroundAgent(this.toolCallId);
+	if (agentId) watchAgent(agentId);
+	const working = isPartial || agentId !== undefined;
 	if (working) spin(this);
 	else shared.spinning.delete(this);
 	const started: number | undefined = shared.started.get(this.toolCallId);
@@ -374,8 +431,9 @@ toolProto.render = function (width: number): string[] {
 			dim: true,
 			pad: this.outputPad,
 			lead: !isPartial && working ? backgroundLead(Date.now()) : "",
-			bounce: isPartial ? iconShift(Date.now()) : undefined,
+			phase: isPartial ? activityPhase(Date.now()) : undefined,
 			gutter: () => gutterText(start, elapsedMs, muted),
+			right: agentId ? () => muted(shared.activity.get(agentId) ?? "") : undefined,
 		},
 	);
 	const lines = ["", ...rows.render(width)];
@@ -532,7 +590,7 @@ export default function (pi: ExtensionAPI) {
 			return new Rows((gutter) => buildRow(name, context.args ?? args ?? {}, {}, { isPartial: true, elapsedMs: elapsed(), gutter }), {
 				dim: true,
 				pad: context.outputPad,
-				bounce: iconShift(Date.now()),
+				phase: activityPhase(Date.now()),
 				gutter: () => gutterText(startedAt.get(id), elapsed(), muted),
 				live: true,
 			});
@@ -561,8 +619,9 @@ export default function (pi: ExtensionAPI) {
 				lead: inBackground ? backgroundLead(Date.now()) : undefined,
 				live: inBackground,
 				gutter: () => gutterText(startOf(result?.details, resultTimestamps.get(id)) ?? started, elapsedMs, muted),
-				right:
-					!isError && (name === "edit" || name === "write") && typeof args.path === "string"
+				right: inBackground
+					? () => muted(shared.activity.get(id) ?? "")
+					: !isError && (name === "edit" || name === "write") && typeof args.path === "string"
 						? () => muted(statLine(args.path, result?.details?.diff))
 						: undefined,
 			});
@@ -652,6 +711,10 @@ export default function (pi: ExtensionAPI) {
 		shared.started.clear();
 		shared.background.clear();
 		shared.backgroundBash.clear();
+		for (const unsubscribe of shared.agentWatches.values()) unsubscribe();
+		shared.agentWatches.clear();
+		shared.activity.clear();
+		shared.bashLogs.clear();
 		shared.spinning.clear();
 		clipboardImages.clear();
 		draftThumbs.clear();
@@ -686,6 +749,9 @@ export default function (pi: ExtensionAPI) {
 	});
 	const backgroundEnded = (info: any) => {
 		if (typeof info?.id !== "string" || !shared.background.delete(info.id)) return;
+		shared.agentWatches.get(info.id)?.();
+		shared.agentWatches.delete(info.id);
+		shared.activity.delete(info.id);
 		for (const row of shared.spinning) row.ui?.requestRender?.();
 	};
 	pi.events.on("subagents:completed", backgroundEnded);

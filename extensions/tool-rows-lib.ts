@@ -39,32 +39,36 @@ export const ICON_COL = 3;
 /** Widest center column, in cells. The ask-user card is this wide, so it lines up with replies. */
 export const CENTER = 75;
 
-/** Cells kept free right of the gutter: a row's cap and inner cell, or a running row's icon on its way out. */
+/** Cells kept free right of the gutter: a row's cap and inner cell, or a running row's extra icons. */
 const GUTTER_GAP = 4;
 
 /** One animation step of a running row, in ms. */
 export const SPIN_MS = 120;
 
-/** Cells left of its home a running row's icon travels, out and back, one cell per `SPIN_MS`. */
-export const ICON_TRAVEL = 3;
-const BOUNCE_PATH = [0, 1, 2, 3, 2, 1];
+/** Cells left of its home a running row's extra icons take: a space and two icons. */
+export const ACTIVITY_LEAD = 3;
+/** How long each of a running row's three icons stays brightest, in ms. */
+export const ACTIVITY_MS = SPIN_MS * 3;
 
-/** How many cells left of its home a running row's icon sits at `now` (ms). */
-export const iconShift = (now: number): number => BOUNCE_PATH[Math.floor(now / SPIN_MS) % BOUNCE_PATH.length]!;
+/** Which of a running row's three icons (0, 1, 2, left to right) is brightest at `now` (ms). */
+export const activityPhase = (now: number): number => Math.floor(now / ACTIVITY_MS) % 3;
 
 /** A row's leading icon cell: its colour codes, the one-cell glyph, its reset. */
 const LEADING_ICON = /^((?:\x1b\[[0-9;]*m)*)(\S)(\x1b\[0m)?/u;
 
+/** Shades of the activity icons after the icon's own colour: bright (dim lifted), mid (dim), faint (grey). */
+export const ACTIVITY_SHADES = ["\x1b[22m", DIM, "\x1b[22m\x1b[38;5;242m"] as const;
+
 /**
- * Moves the icon starting a row's first `line` `shift` cells left of its home: the lead
- * (`ICON_TRAVEL` cells, holding the dimmed icon) and the line with the icon's cell blank.
+ * A running row's icon as three in a row, its home icon the last, with a brightness wave moving
+ * toward the text: the brightest at `phase`, the one it left mid, the other faint. Returns the lead
+ * (`ACTIVITY_LEAD` cells: a space and the first two) and the line with its home icon shaded.
  */
-export function bounceIcon(line: string, shift: number): { lead: string; line: string } {
+export function activityIcons(line: string, phase: number): { lead: string; line: string } {
 	const m = LEADING_ICON.exec(line);
-	if (!m || shift <= 0 || /\p{Extended_Pictographic}/u.test(m[2]!)) return { lead: " ".repeat(ICON_TRAVEL), line };
-	const at = Math.min(shift, ICON_TRAVEL);
-	const lead = `${" ".repeat(ICON_TRAVEL - at)}${DIM}${m[1]}${m[2]}${RESET}${" ".repeat(at - 1)}`;
-	return { lead, line: ` ${line.slice(m[0].length)}` };
+	if (!m || /\p{Extended_Pictographic}/u.test(m[2]!)) return { lead: " ".repeat(ACTIVITY_LEAD), line };
+	const icon = (i: number) => `${m[1]}${ACTIVITY_SHADES[(phase - i + 3) % 3]}${m[2]}${RESET}`;
+	return { lead: ` ${icon(0)}${icon(1)}`, line: `${icon(2)}${line.slice(m[0].length)}` };
 }
 
 /** Frames of the lead for a settled call whose background work (a job, a subagent) still runs. */
@@ -78,6 +82,53 @@ export const BACKGROUND_MARKER = "PIBBI_TOOL_CALL";
 
 /** Can this command leave a process running after it returns (`cmd &`, nohup, setsid, disown)? */
 export const mayBackground = (command: string): boolean => /(?<![&|<>])&(?![&>])|\b(?:nohup|setsid|disown)\b/.test(command);
+
+/** The file a command's last stdout redirect (`> f`, `>> f`, `&> f`) writes, so a background job's row can tail it; never /dev/null. */
+export function logTarget(command: string): string | undefined {
+	let target: string | undefined;
+	for (const m of command.matchAll(/(?:^|[\s;()])(?:1|&)?>>?\s*([^\s;&|()<>'"]+)/g)) if (m[1] !== "/dev/null") target = m[1];
+	return target;
+}
+
+/**
+ * The last non-blank line of `text` (`\r` ends one too, so progress output shows its latest state),
+ * ANSI codes and control characters dropped, whitespace collapsed; undefined when there is none.
+ * Scans back from the end: a streamed block is re-read on every token.
+ */
+export function lastLine(text: unknown): string | undefined {
+	if (typeof text !== "string") return undefined;
+	let end = text.length;
+	while (end > 0) {
+		const start = Math.max(text.lastIndexOf("\n", end - 1), text.lastIndexOf("\r", end - 1)) + 1;
+		const line = text
+			.slice(start, end)
+			.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+			.replace(/[\x00-\x1f\x7f]/g, " ")
+			.replace(/\s+/g, " ")
+			.trim();
+		if (line) return line;
+		end = start - 1;
+	}
+	return undefined;
+}
+
+/**
+ * What a running subagent is doing now, from one of its session events: the tool it starts (with
+ * the call's `reasoning`), or the last line of the thinking or reply it is streaming.
+ */
+export function agentActivity(event: any): string | undefined {
+	if (event?.type === "tool_execution_start") {
+		const reason = lastLine(event.args?.reasoning);
+		return reason ? `${event.toolName} · ${reason}` : String(event.toolName ?? "") || undefined;
+	}
+	if (event?.type !== "message_update" || !Array.isArray(event.message?.content)) return undefined;
+	const block = event.message.content.at(-1);
+	if (block?.type === "thinking") {
+		const line = lastLine(block.thinking);
+		return line ? `thinking… ${line}` : "thinking…";
+	}
+	return block?.type === "text" ? lastLine(block.text) : undefined;
+}
 
 /** Tool call ids that live processes carry as their marker, in one async pass (Linux /proc; elsewhere none). */
 export async function markedCalls(): Promise<Set<string>> {

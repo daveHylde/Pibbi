@@ -481,21 +481,53 @@ test("mayBackground: a lone & or nohup/setsid/disown; not && or redirections", a
 	for (const c of ["a && b", "cmd 2>&1 | tail", "cmd &> log", "cmd >& log", "echo hi"]) assert.equal(mayBackground(c), false, c);
 });
 
-test("iconShift: home, out ICON_TRAVEL cells and back, one step per SPIN_MS", async () => {
-	const { ICON_TRAVEL, SPIN_MS, iconShift } = await import("../extensions/tool-rows-lib.ts");
-	const path = Array.from({ length: 2 * ICON_TRAVEL }, (_, i) => iconShift(i * SPIN_MS + 1));
-	assert.deepEqual(path, [0, 1, 2, 3, 2, 1]);
-	assert.equal(iconShift(2 * ICON_TRAVEL * SPIN_MS), iconShift(0));
+test("logTarget: the last stdout redirect's file; not 2>&1, stderr or /dev/null", async () => {
+	const { logTarget } = await import("../extensions/tool-rows-lib.ts");
+	assert.equal(logTarget("cmd > /tmp/x.log 2>&1 & pid=$!"), "/tmp/x.log");
+	assert.equal(logTarget("(sleep 20; echo done) >/tmp/a.log 2>&1 &"), "/tmp/a.log");
+	assert.equal(logTarget("srv >> out.log &"), "out.log");
+	assert.equal(logTarget("srv &> all.log &"), "all.log");
+	assert.equal(logTarget("a > first.log; b > second.log &"), "second.log");
+	for (const c of ["sleep 5 &", "srv 2> err.log &", "srv > /dev/null 2>&1 &"]) assert.equal(logTarget(c), undefined, c);
 });
 
-test("bounceIcon: moves the row icon into the lead, its home cell blank; width kept", async () => {
-	const { ICON_TRAVEL, RESET, bounceIcon, iconCell } = await import("../extensions/tool-rows-lib.ts");
+test("lastLine: the last non-blank line, whitespace collapsed", async () => {
+	const { lastLine } = await import("../extensions/tool-rows-lib.ts");
+	assert.equal(lastLine("one\n  two   three \n\n"), "two three");
+	assert.equal(lastLine("\n \n"), undefined);
+	assert.equal(lastLine(undefined), undefined);
+	assert.equal(lastLine("10%\r50%\r90%"), "90%");
+	assert.equal(lastLine("\x1b[32mready\x1b[0m\x1b[K\n"), "ready");
+});
+
+test("agentActivity: the tool a subagent starts, or the last line it thinks or writes", async () => {
+	const { agentActivity } = await import("../extensions/tool-rows-lib.ts");
+	assert.equal(agentActivity({ type: "tool_execution_start", toolName: "grep", args: { reasoning: "find the widget" } }), "grep · find the widget");
+	assert.equal(agentActivity({ type: "tool_execution_start", toolName: "Agent", args: {} }), "Agent");
+	const update = (block: unknown) => ({ type: "message_update", message: { content: [{ type: "text", text: "old" }, block] } });
+	assert.equal(agentActivity(update({ type: "thinking", thinking: "Look at\nthe feed rows" })), "thinking… the feed rows");
+	assert.equal(agentActivity(update({ type: "thinking", thinking: "" })), "thinking…");
+	assert.equal(agentActivity(update({ type: "text", text: "It is a TypeScript project." })), "It is a TypeScript project.");
+	assert.equal(agentActivity(update({ type: "toolCall", name: "grep" })), undefined);
+	assert.equal(agentActivity({ type: "turn_end" }), undefined);
+});
+
+test("activityPhase: brightest icon 0, 1, 2, one step per ACTIVITY_MS", async () => {
+	const { ACTIVITY_MS, activityPhase } = await import("../extensions/tool-rows-lib.ts");
+	assert.deepEqual([0, 1, 2, 3].map((i) => activityPhase(i * ACTIVITY_MS + 1)), [0, 1, 2, 0]);
+});
+
+test("activityIcons: three icons ending at home, shaded bright, mid, faint; width kept", async () => {
+	const { ACTIVITY_LEAD, ACTIVITY_SHADES, RESET, activityIcons, iconCell } = await import("../extensions/tool-rows-lib.ts");
 	const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
 	const line = `${iconCell("X", "\x1b[33m")}read it`;
-	assert.deepEqual(bounceIcon(line, 0), { lead: " ".repeat(ICON_TRAVEL), line });
-	const moved = bounceIcon(line, 2);
-	assert.equal(plain(moved.lead), " X ");
-	assert.ok(moved.lead.includes(`\x1b[33mX${RESET}`));
-	assert.equal(plain(moved.line), "   read it");
-	assert.equal(plain(bounceIcon(line, ICON_TRAVEL).lead), "X  ");
+	const [bright, mid, faint] = ACTIVITY_SHADES.map((shade) => `\x1b[33m${shade}X${RESET}`);
+	const icons = activityIcons(line, 1);
+	assert.equal(plain(icons.lead), " XX");
+	assert.equal(plain(icons.line), plain(line));
+	assert.equal(icons.lead, ` ${mid}${bright}`);
+	assert.ok(icons.line.startsWith(faint));
+	assert.equal(activityIcons(line, 0).lead, ` ${bright}${faint}`);
+	assert.ok(activityIcons(line, 2).line.startsWith(bright));
+	assert.deepEqual(activityIcons("\u{1F600} hi", 0), { lead: " ".repeat(ACTIVITY_LEAD), line: "\u{1F600} hi" });
 });

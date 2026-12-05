@@ -484,12 +484,17 @@ call, and user messages, replies and Pi's plain notices in that same column.
   the tool family, the call's
   `reasoning` phrase, then a right-aligned summary — `3 lines`, `+12/-4`,
   `42 matches in 8 files`, bash's elapsed time or a red `exit 2`. A running
-  call's icon slides three cells left and back while it runs, with a live
-  elapsed time. A settled
+  call shows its icon three times in a row, a bright-mid-faint shade
+  stepping toward the text, with a live elapsed time. A settled
   call with work still running behind it — a background subagent, or a
   process a bash call left running (`cmd &`; found by a `PIBBI_TOOL_CALL`
   env marker, Linux only) — gets a slow dim pulse instead, until that work
-  ends. While tools run, Pi's working indicator in the editor border hides:
+  ends. On a wide terminal its right column shows that work live: the
+  subagent's current tool, or the last line it is thinking or writing, or
+  the last line of the log file the bash job redirects to (`> file`). That
+  row is the subagent's only live surface: the shipped `subagents.json` sets
+  `widgetMode` to `off`, so pi-subagents' widget above the editor does not
+  repeat it. While tools run, Pi's working indicator in the editor border hides:
   it marks the model at work, the rows mark the tools. Rows never wrap: they
   fit the width and truncate with `…`.
 - **A required `reasoning` argument.** Every built-in tool Pibbi re-registers
