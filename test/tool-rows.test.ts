@@ -512,6 +512,12 @@ test("agentActivity: the tool a subagent starts, or the last line it thinks or w
 	assert.equal(agentActivity({ type: "turn_end" }), undefined);
 });
 
+test("agentStats: coins and tokens in thousands, hammer and tool calls", async () => {
+	const { ICONS, agentStats } = await import("../extensions/tool-rows-lib.ts");
+	assert.equal(agentStats(12_345, 31), `${ICONS.tokens} 12k ${ICONS.toolUses} 31`);
+	assert.equal(agentStats(400, 0), `${ICONS.tokens} 0k ${ICONS.toolUses} 0`);
+});
+
 test("activityPhase: brightest icon 0, 1, 2, one step per ACTIVITY_MS", async () => {
 	const { ACTIVITY_MS, activityPhase } = await import("../extensions/tool-rows-lib.ts");
 	assert.deepEqual([0, 1, 2, 3].map((i) => activityPhase(i * ACTIVITY_MS + 1)), [0, 1, 2, 0]);

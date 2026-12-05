@@ -505,7 +505,9 @@ call, and user messages, replies and Pi's plain notices in that same column.
   because the tools a script calls are not model-visible.
 - **Frames.** A user message is a full-width band with a dim chevron in the
   icon column; replies sit in the centre column (75 cells wide); a wide
-  terminal gets an `HH:MM:SS  duration` gutter on the left and a file-name
+  terminal gets an `HH:MM:SS  duration` gutter on the left (a subagent's
+  row adds its tokens in thousands and its tool calls after it, room
+  permitting) and a file-name
   column on the right for `edit`/`write` rows. Pasted clipboard images show as
   `[img1]`, `[img2]` in the input and the transcript while the model still
   receives the path; while the draft holds them, a small thumbnail of each sits
