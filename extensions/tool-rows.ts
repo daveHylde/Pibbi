@@ -71,6 +71,8 @@ import {
 	skillRow,
 	SPIN_MS,
 	activityIcons,
+	ACTIVITY_MS,
+	activityDots,
 	activityPhase,
 	agentStats,
 	GUTTER_GAP,
@@ -700,11 +702,17 @@ export default function (pi: ExtensionAPI) {
 	const pathByCallId = new Map<string, string>();
 	const isFileChange = (name: string) => name === "edit" || name === "write";
 
-	// Pi's working indicator in the editor border marks the model at work; while tools run, their rows spin instead.
+	// Pi's working indicator in the editor border marks the model at work, as three dots bouncing like a
+	// running row's icons; while tools run, their rows animate instead.
 	let toolsRunning = 0;
 	const showWorking = (visible: boolean) => {
 		try {
-			if (visible) shared.ui?.setWorkingIndicator?.();
+			const theme = shared.ui?.theme;
+			if (visible)
+				shared.ui?.setWorkingIndicator?.({
+					frames: activityDots((text) => (theme?.fg ? theme.fg("accent", text) : text)),
+					intervalMs: ACTIVITY_MS,
+				});
 			else shared.ui?.setWorkingIndicator?.({ frames: [] });
 		} catch {}
 	};

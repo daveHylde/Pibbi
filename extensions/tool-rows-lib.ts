@@ -45,13 +45,24 @@ export const GUTTER_GAP = 4;
 /** One animation step of a running row, in ms. */
 export const SPIN_MS = 120;
 
-/** Cells left of its home a running row's extra icons take: a space and two icons. */
-export const ACTIVITY_LEAD = 3;
+/**
+ * Cells left of its home a running row's extra icons take: a space, then two icons each followed by a
+ * space. Ghostty draws a Nerd Font icon two cells wide only when a space follows it, so the space keeps
+ * the moving icons the size of the settled one.
+ */
+export const ACTIVITY_LEAD = 5;
 /** How long each of a running row's three icons stays brightest, in ms. */
 export const ACTIVITY_MS = SPIN_MS * 3;
 
-/** Which of a running row's three icons (0, 1, 2, left to right) is brightest at `now` (ms). */
-export const activityPhase = (now: number): number => Math.floor(now / ACTIVITY_MS) % 3;
+/** The brightest of the three icons (0, 1, 2, left to right) at each step: out to the home icon and back. */
+const BOUNCE = [0, 1, 2, 1] as const;
+
+/** The bounce step (0–3) a running row's icons are at, at `now` (ms). */
+export const activityPhase = (now: number): number => Math.floor(now / ACTIVITY_MS) % BOUNCE.length;
+
+/** `ACTIVITY_SHADES` index of icon `i` at bounce step `phase`: bright where the wave is, mid where it just was. */
+const activityShade = (phase: number, i: number): number =>
+	i === BOUNCE[phase] ? 0 : i === BOUNCE[(phase + BOUNCE.length - 1) % BOUNCE.length] ? 1 : 2;
 
 /** A row's leading icon cell: its colour codes, the one-cell glyph, its reset. */
 const LEADING_ICON = /^((?:\x1b\[[0-9;]*m)*)(\S)(\x1b\[0m)?/u;
@@ -60,16 +71,21 @@ const LEADING_ICON = /^((?:\x1b\[[0-9;]*m)*)(\S)(\x1b\[0m)?/u;
 export const ACTIVITY_SHADES = ["\x1b[22m", DIM, "\x1b[22m\x1b[38;5;242m"] as const;
 
 /**
- * A running row's icon as three in a row, its home icon the last, with a brightness wave moving
- * toward the text: the brightest at `phase`, the one it left mid, the other faint. Returns the lead
- * (`ACTIVITY_LEAD` cells: a space and the first two) and the line with its home icon shaded.
+ * A running row's icon as three in a row, its home icon the last, with a brightness wave bouncing
+ * between the ends: the brightest at `phase`, the one it left mid, the other faint. Returns the lead
+ * (`ACTIVITY_LEAD` cells: a space and the first two, each with a space after) and the line with its
+ * home icon shaded.
  */
 export function activityIcons(line: string, phase: number): { lead: string; line: string } {
 	const m = LEADING_ICON.exec(line);
 	if (!m || /\p{Extended_Pictographic}/u.test(m[2]!)) return { lead: " ".repeat(ACTIVITY_LEAD), line };
-	const icon = (i: number) => `${m[1]}${ACTIVITY_SHADES[(phase - i + 3) % 3]}${m[2]}${RESET}`;
-	return { lead: ` ${icon(0)}${icon(1)}`, line: `${icon(2)}${line.slice(m[0].length)}` };
+	const icon = (i: number) => `${m[1]}${ACTIVITY_SHADES[activityShade(phase, i)]}${m[2]}${RESET}`;
+	return { lead: ` ${icon(0)} ${icon(1)} `, line: `${icon(2)}${line.slice(m[0].length)}` };
 }
+
+/** Pi working-indicator frames, one per bounce step: three dots shaded like a running row's icons, coloured by `paint`. */
+export const activityDots = (paint: (text: string) => string): string[] =>
+	BOUNCE.map((_, phase) => [0, 1, 2].map((i) => `${paint(`${ACTIVITY_SHADES[activityShade(phase, i)]}●`)}${RESET}`).join(""));
 
 /** Frames of the lead for a settled call whose background work (a job, a subagent) still runs. */
 export const BACKGROUND_PULSE = ["·", "∙", "•", "∙"];
