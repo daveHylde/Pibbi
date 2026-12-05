@@ -269,6 +269,27 @@ test("icon column: replies, user messages and tool rows share icon and text colu
 	for (const line of [...reply, ...user]) assert.ok(cells(plain(line.replace(OSC, ""))) <= W);
 });
 
+test("a status hang after a reopened style keeps the head's text column", () => {
+	const W = 160;
+	const { iconStart, inner } = frame(W, 1);
+	const pad = (l: string) => l + " ".repeat(Math.max(0, inner - cells(plain(l))));
+	const status = transformStatusMarks("✔ ");
+	// Pi's Markdown reopens a bold head wrapped onto the next line before its hang.
+	const reply = placeReply(
+		[
+			pad(` ${status}\x1b[1mlong bold head`),
+			pad(` \x1b[1m${MARK_HANG}head continued\x1b[22m`),
+			pad(` ${MARK_HANG}\x1b[2mdetail line\x1b[22m`),
+		],
+		W,
+		1,
+	);
+	const firstInk = (line: string) => plain(line).search(/[^\s ]/);
+	assert.equal(firstInk(reply[0]), iconStart);
+	assert.equal(firstInk(reply[1]), iconStart + 3);
+	assert.equal(firstInk(reply[2]), iconStart + 3);
+});
+
 test("images sit centered in the center column", () => {
 	const kitty = "\x1b_Ga=T,f=100,c=25,r=10;AAAA\x1b\\";
 	const [first, rest] = placeImage([kitty, ""], 160, () => 0, (l) => l);

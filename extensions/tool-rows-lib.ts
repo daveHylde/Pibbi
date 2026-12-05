@@ -230,8 +230,9 @@ export function placeNotice(lines: string[], W: number, pad: number): string[] {
 	});
 }
 
-// A hanging-indent line under a status icon: plain spaces, or status-icons.ts's no-break spaces.
-const HANG = new RegExp(`^[ \u00a0]{${ICON_COL}}`);
+// A hanging-indent line under a status icon: plain spaces, or status-icons.ts's no-break spaces,
+// maybe after a style Pi's Markdown reopens on a wrapped line (a bold head's SGR 1).
+const HANG = new RegExp(`^(?:\x1b\\[[0-9;]*m)*[ \u00a0]{${ICON_COL}}`);
 
 /**
  * Reply lines Pi rendered at `frame().inner` (each starting with `pad` spaces), moved into the
