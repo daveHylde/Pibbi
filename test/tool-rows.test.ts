@@ -539,3 +539,18 @@ test("activityIcons: three icons ending at home, shaded bright, mid, faint; widt
 	assert.ok(activityIcons(line, 2).line.startsWith(bright));
 	assert.deepEqual(activityIcons("\u{1F600} hi", 0), { lead: " ".repeat(ACTIVITY_LEAD), line: "\u{1F600} hi" });
 });
+
+test("backgroundRun: a background launch runs and counts up until its agent completes, then holds the final duration", async () => {
+	const { backgroundRun } = await import("../extensions/tool-rows-lib.ts");
+	const launch = { status: "background", agentId: "a1", durationMs: 0 };
+	assert.equal(backgroundRun({ status: "completed", agentId: "a1", durationMs: 5 }, { startedAt: 0 }, undefined, 9_000), undefined);
+	assert.equal(backgroundRun(undefined, undefined, undefined, 9_000), undefined);
+	assert.deepEqual(backgroundRun(launch, { startedAt: 1_000 }, undefined, 9_000), { agentId: "a1", running: true, elapsedMs: 8_000 });
+	assert.deepEqual(backgroundRun(launch, { startedAt: 1_000, completedAt: 4_000 }, undefined, 9_000), { agentId: "a1", running: false, elapsedMs: 3_000 });
+	assert.deepEqual(backgroundRun(launch, undefined, 7_000, 9_000), { agentId: "a1", running: false, elapsedMs: 7_000 });
+	// The launch's own end wins over the record, which a later resume of the agent reuses.
+	assert.deepEqual(backgroundRun(launch, { startedAt: 1_000 }, 7_000, 9_000), { agentId: "a1", running: false, elapsedMs: 7_000 });
+	assert.deepEqual(backgroundRun(launch, { startedAt: 8_000, completedAt: 8_500 }, 7_000, 9_000), { agentId: "a1", running: false, elapsedMs: 7_000 });
+	// A launch from a reloaded session whose agent is gone: settled, duration unknown.
+	assert.deepEqual(backgroundRun(launch, undefined, undefined, 9_000), { agentId: "a1", running: false, elapsedMs: undefined });
+});
