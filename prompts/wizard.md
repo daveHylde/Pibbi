@@ -1,5 +1,5 @@
 ---
-description: "Generate an interactive bash wizard for steps only a human can do. Use for infra, credentials, dashboards or cutovers."
+description: "Generate a bash wizard for steps only a human can do. Use for infra, credentials, dashboards, cutovers; not agent steps."
 argument-hint: "[context]"
 ---
 
