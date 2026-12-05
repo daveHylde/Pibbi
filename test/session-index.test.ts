@@ -23,6 +23,11 @@ test("sessionRows_SubagentSession_Excluded", () => {
 	assert.deepEqual(rows, []);
 });
 
+test("sessionRows_SubagentWithSpacedAgentName_Excluded", () => {
+	const rows = sessionRows([meta({ path: `${DIR}/a.jsonl`, name: "Code Reviewer#a1b2c3d4", parentSessionPath: `${DIR}/main.jsonl` })]);
+	assert.deepEqual(rows, []);
+});
+
 test("sessionRows_HandoffSessionWithParent_Kept", () => {
 	const rows = sessionRows([meta({ path: `${DIR}/h.jsonl`, name: "Handoff work", parentSessionPath: `${DIR}/main.jsonl` })]);
 	assert.deepEqual(

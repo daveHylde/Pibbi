@@ -26,7 +26,7 @@ export interface SessionRow {
 }
 
 /** pi-subagents names its sessions `<type>#<8 hex>`. */
-const SUBAGENT_NAME = /^[\w-]+#[0-9a-f]{8}$/i;
+const SUBAGENT_NAME = /^[^#]+#[0-9a-f]{8}$/i;
 
 /** Whether `name` is a pi-subagents session name (`<type>#<8 hex>`). */
 export function isSubagentName(name: string | undefined): boolean {
