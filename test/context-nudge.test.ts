@@ -1,6 +1,59 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import contextNudge from "../extensions/context-nudge.ts";
 import { compactionPoint, nudgeLevel, piCompactionPoint, reportedTokens } from "../extensions/context-nudge-lib.ts";
+
+/** Loads the extension against a stub pi; `settle` runs agent_settled at `tokens` and reports whether it compacted. */
+function harness(commands: string[]) {
+	const handlers = new Map<string, (e: any, ctx: any) => unknown>();
+	const listeners = new Map<string, (data: unknown) => void>();
+	const pi: any = {
+		getCommands: () => commands.map((name) => ({ name, source: "extension" })),
+		on: (name: string, fn: any) => handlers.set(name, fn),
+		registerCommand: () => {},
+		sendMessage: () => {},
+		events: { on: (name: string, fn: any) => listeners.set(name, fn), emit: (name: string, data: unknown) => listeners.get(name)?.(data) },
+	};
+	contextNudge(pi);
+	const settle = async (tokens: number) => {
+		let compacted = false;
+		const ctx: any = {
+			hasUI: true,
+			model: { provider: "anthropic", id: "claude-x", contextWindow: 1_000_000 },
+			getContextUsage: () => ({ tokens, contextWindow: 1_000_000 }),
+			sessionManager: { getBranch: () => [] },
+			ui: { setStatus: () => {}, notify: () => {}, theme: { fg: (_c: string, t: string) => t } },
+			isIdle: () => true,
+			hasPendingMessages: () => false,
+			compact: () => {
+				compacted = true;
+			},
+		};
+		handlers.get("agent_settled")!({ aborted: false }, ctx);
+		await new Promise((r) => setTimeout(r, 0));
+		return compacted;
+	};
+	return { settle, emit: pi.events.emit };
+}
+
+test("compacts at 250k on a 1M window", async () => {
+	const { settle } = harness([]);
+	assert.equal(await settle(249_999), false);
+	assert.equal(await settle(250_000), true);
+});
+
+test("compacts at 250k while a repo runs its own nudge", async () => {
+	const { settle } = harness(["jobbi-marathon"]);
+	assert.equal(await settle(250_000), true);
+});
+
+test("repo marathon stops the 250k compaction until switched off", async () => {
+	const { settle, emit } = harness(["jobbi-marathon"]);
+	emit("context:marathon", true);
+	assert.equal(await settle(300_000), false);
+	emit("context:marathon", false);
+	assert.equal(await settle(300_000), true);
+});
 
 test("nudgeLevel is 0 below 150k, soft to 175k, then steps every 25k", () => {
 	assert.equal(nudgeLevel(0), 0);

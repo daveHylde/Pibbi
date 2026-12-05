@@ -769,7 +769,9 @@ re-written. Headless sessions (subagents, workflows) get no notes.
 
 `/marathon` toggles the whole flow off for this session: no notes and no
 threshold compaction, so context runs to the full window. A repo that loads its
-own `/<name>-marathon` command brings its own nudge, and this one stands down.
+own `/<name>-marathon` command brings its own nudge, and this one stands down
+except for the 250k compaction. The repo's marathon stops that too by emitting
+`context:marathon` (`true`/`false`) on `pi.events`.
 
 ## Copy-last
 

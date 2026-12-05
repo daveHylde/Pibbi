@@ -20,7 +20,9 @@
  * the cost of a cache read). It never starts a turn of its own.
  *
  * A repo can bring its own nudge (e.g. a repo's own handoff): while any `/<name>-marathon`
- * command is loaded, this one stands down entirely (no footer, toasts, notices or marathon).
+ * command is loaded, this one stands down (no footer, toasts, notices or marathon) but still runs
+ * the 250k compaction, unless the repo's marathon is on (it emits `context:marathon` on
+ * `pi.events` with `true`/`false`).
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -52,6 +54,10 @@ export default function (pi: ExtensionAPI) {
 	let settings = readSettings();
 	let level = 0; // highest nudge level already sent
 	let marathon = false;
+	let repoMarathon = false; // a repo nudge's marathon, from `context:marathon`
+	pi.events.on("context:marathon", (on) => {
+		repoMarathon = on === true;
+	});
 	let compacting = false;
 	let failedAt = 0; // context size of the last failed compaction; no retry until it grows a step
 
@@ -70,7 +76,7 @@ export default function (pi: ExtensionAPI) {
 	// Pi compacts on its own only at window − reserveTokens; below that the 250k compaction is ours.
 	// Started once the run settles: ctx.compact() aborts a running agent, so never mid-run.
 	const maybeCompact = (ctx: ExtensionContext) => {
-		if (!ctx.hasUI || marathon || compacting || repoNudge()) return;
+		if (!ctx.hasUI || marathon || compacting || repoMarathon) return;
 		const { tokens, window, model } = measure(ctx);
 		if (!model || !window || tokens < failedAt + STEP) return;
 		const point = compactionPoint(settings, model, window);

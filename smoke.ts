@@ -1551,6 +1551,7 @@ async function checkContextNudge(agentDir: string, cwd: string): Promise<void> {
 	const commands: string[] = [];
 	module_.default?.({
 		on: () => undefined,
+		events: { on: () => undefined },
 		getCommands: () => [],
 		registerCommand: (name: string) => commands.push(name),
 	});
