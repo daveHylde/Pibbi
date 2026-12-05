@@ -795,18 +795,20 @@ async function checkBridge(agentDir: string, cwd: string, stubPort: number): Pro
 	const index = await fs.readFile(path.join(vendored, "index.ts"), "utf8");
 	const config = await fs.readFile(path.join(vendored, "config.ts"), "utf8");
 	const gated = "providerSettings.warnings?.extraUsage === true";
+	const extraPatched = index.includes(gated) && config.includes("extraUsage?: boolean");
 	check(
 		"the Extra Usage notice only fires when provider.warnings.extraUsage is true",
-		index.includes(gated) && config.includes("extraUsage?: boolean"),
-		index.includes(gated)
+		extraPatched,
+		extraPatched
 			? "Pibbi patch present in the vendored copy"
 			: "Pibbi patch lost — re-apply it to this refresh (see THIRD-PARTY.md)",
 	);
 	const rateGated = "providerSettings.warnings?.rateLimit === true";
+	const ratePatched = index.includes(rateGated) && config.includes("rateLimit?: boolean");
 	check(
 		"the rate-limit usage warning only fires when provider.warnings.rateLimit is true",
-		index.includes(rateGated) && config.includes("rateLimit?: boolean"),
-		index.includes(rateGated)
+		ratePatched,
+		ratePatched
 			? "Pibbi patch present in the vendored copy"
 			: "Pibbi patch lost — re-apply it to this refresh (see THIRD-PARTY.md)",
 	);
