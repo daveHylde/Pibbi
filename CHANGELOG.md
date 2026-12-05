@@ -6,6 +6,12 @@
 
 - **No more "Claude rate limit warning: N% used" toasts.** The vendored claude-bridge now keeps the usage-percent warning off by default (third local patch, see `THIRD-PARTY.md`); `{"provider":{"warnings":{"rateLimit":true}}}` in `~/.pi/agent/claude-bridge.json` brings it back. The "rate limit reached" notice still shows. Verified by smoke.
 
+## [2.4.1] - 2026-12-05
+
+### Fixes
+
+- **Background agent rows stay live.** A background `Agent` launch's row no longer freezes at `0s` looking finished: while the subagent runs it pulses, counts its elapsed time up, and updates tokens, tool calls and the latest activity; when the agent ends it holds the final duration and totals. Nothing to do. Verified by `test/tool-rows.test.ts` and smoke.
+
 ## [2.4.0] - 2026-12-05
 
 ### New Features

@@ -359,6 +359,28 @@ export function agentStats(tokens: number, toolUses: number): string {
 	return `${ICONS.tokens} ${Math.round(tokens / 1000)}k ${ICONS.toolUses} ${toolUses}`;
 }
 
+/**
+ * A background subagent launch's state for its row, from the launch's `details`, the agent's
+ * live record (`startedAt`, `completedAt`) and the final duration this launch's end event
+ * left: running and counting up until the agent completes, then its final duration. The final
+ * duration wins, so a resume of the same agent never reopens an earlier launch's row. Undefined
+ * for any other result.
+ */
+export function backgroundRun(
+	details: any,
+	record: { startedAt?: number; completedAt?: number } | undefined,
+	finalMs: number | undefined,
+	now: number,
+): { agentId: string; running: boolean; elapsedMs: number | undefined } | undefined {
+	if (details?.status !== "background" || typeof details.agentId !== "string") return undefined;
+	const agentId: string = details.agentId;
+	const started = record?.startedAt;
+	const completed = record?.completedAt;
+	if (finalMs !== undefined || !Number.isFinite(started)) return { agentId, running: false, elapsedMs: finalMs };
+	if (Number.isFinite(completed)) return { agentId, running: false, elapsedMs: Math.max(0, completed! - started!) };
+	return { agentId, running: true, elapsedMs: Math.max(0, now - started!) };
+}
+
 /** Start time of a settled call: persisted `startedAt`, else result timestamp minus elapsed. */
 export function startOf(details: any, timestamp?: number): number | undefined {
 	const { startedAt, piTidyElapsedMs } = details ?? {};
