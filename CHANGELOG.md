@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.5.0] - 2026-12-05
+
+### Improvements
+
+- **No more "Claude rate limit warning: N% used" toasts.** The vendored claude-bridge now keeps the usage-percent warning off by default (third local patch, see `THIRD-PARTY.md`); `{"provider":{"warnings":{"rateLimit":true}}}` in `~/.pi/agent/claude-bridge.json` brings it back. The "rate limit reached" notice still shows. Verified by smoke.
+
 ## [2.4.1] - 2026-12-05
 
 ### Fixes

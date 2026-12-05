@@ -36,10 +36,13 @@ export interface Config {
 		// useful to a bridge user, whose requests are always third-party-app shaped, so
 		// Pibbi's vendored copy defaults it off. Upstream has no knob yet
 		// (pi-claude-bridge#286); drop this block and the gate in index.ts the moment it
-		// ships one. Other warnings are unaffected.
+		// ships one. The same goes for the "rate limit warning: N% used" notice, which
+		// repeats every 5% of plan usage. The "rate limit reached" notice is unaffected.
 		warnings?: {
 			/** "Claude Code request billed to Extra Usage" when no plan limit was reached. Default: off in this copy. */
 			extraUsage?: boolean;
+			/** "Claude rate limit warning: N% used" while under the plan limit. Default: off in this copy. */
+			rateLimit?: boolean;
 		};
 	};
 }
