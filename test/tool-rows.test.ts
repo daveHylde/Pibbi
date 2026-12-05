@@ -208,8 +208,8 @@ test("turn diff recap block", () => {
 
 test("layout: icon+center block centered on the page, clear of gutter and right column", () => {
 	assert.deepEqual(layout(80), { gutter: 0, icon: 3, centerStart: 4, center: 75, right: 0 });
-	assert.deepEqual(layout(100), { gutter: 14, icon: 3, centerStart: 21, center: 75, right: 0 });
-	assert.deepEqual(layout(130), { gutter: 14, icon: 3, centerStart: 21, center: 72, right: 36 });
+	assert.deepEqual(layout(100), { gutter: 14, icon: 3, centerStart: 22, center: 75, right: 0 });
+	assert.deepEqual(layout(130), { gutter: 14, icon: 3, centerStart: 22, center: 71, right: 36 });
 	// A row (icon + center + 1-cell pad) always ends before the right column.
 	for (let W = 130; W <= 260; W++) {
 		const L = layout(W);
@@ -520,23 +520,28 @@ test("agentStats: coins and tokens in thousands, hammer and tool calls", async (
 	assert.equal(agentStats(400, 0), `${ICONS.tokens} 0k ${ICONS.toolUses} 0`);
 });
 
-test("activityPhase: brightest icon 0, 1, 2, one step per ACTIVITY_MS", async () => {
+test("activityPhase: four steps of the bounce, one per ACTIVITY_MS, then repeats", async () => {
 	const { ACTIVITY_MS, activityPhase } = await import("../extensions/tool-rows-lib.ts");
-	assert.deepEqual([0, 1, 2, 3].map((i) => activityPhase(i * ACTIVITY_MS + 1)), [0, 1, 2, 0]);
+	assert.deepEqual([0, 1, 2, 3, 4].map((i) => activityPhase(i * ACTIVITY_MS + 1)), [0, 1, 2, 3, 0]);
 });
 
-test("activityIcons: three icons ending at home, shaded bright, mid, faint; width kept", async () => {
+test("activityIcons: three icons ending at home, each followed by a space, shaded bright, mid, faint; width kept", async () => {
 	const { ACTIVITY_LEAD, ACTIVITY_SHADES, RESET, activityIcons, iconCell } = await import("../extensions/tool-rows-lib.ts");
 	const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
 	const line = `${iconCell("X", "\x1b[33m")}read it`;
 	const [bright, mid, faint] = ACTIVITY_SHADES.map((shade) => `\x1b[33m${shade}X${RESET}`);
 	const icons = activityIcons(line, 1);
-	assert.equal(plain(icons.lead), " XX");
+	assert.equal(plain(icons.lead), " X X ");
 	assert.equal(plain(icons.line), plain(line));
-	assert.equal(icons.lead, ` ${mid}${bright}`);
+	assert.equal(icons.lead, ` ${mid} ${bright} `);
 	assert.ok(icons.line.startsWith(faint));
-	assert.equal(activityIcons(line, 0).lead, ` ${bright}${faint}`);
+	assert.equal(activityIcons(line, 0).lead, ` ${bright} ${mid} `);
+	assert.ok(activityIcons(line, 0).line.startsWith(faint));
+	assert.equal(activityIcons(line, 2).lead, ` ${faint} ${mid} `);
 	assert.ok(activityIcons(line, 2).line.startsWith(bright));
+	// Bouncing back from home: the middle icon is brightest again, home trails.
+	assert.equal(activityIcons(line, 3).lead, ` ${faint} ${bright} `);
+	assert.ok(activityIcons(line, 3).line.startsWith(mid));
 	assert.deepEqual(activityIcons("\u{1F600} hi", 0), { lead: " ".repeat(ACTIVITY_LEAD), line: "\u{1F600} hi" });
 });
 
@@ -553,4 +558,19 @@ test("backgroundRun: a background launch runs and counts up until its agent comp
 	assert.deepEqual(backgroundRun(launch, { startedAt: 8_000, completedAt: 8_500 }, 7_000, 9_000), { agentId: "a1", running: false, elapsedMs: 7_000 });
 	// A launch from a reloaded session whose agent is gone: settled, duration unknown.
 	assert.deepEqual(backgroundRun(launch, undefined, undefined, 9_000), { agentId: "a1", running: false, elapsedMs: undefined });
+});
+
+test("activityDots: working-indicator frames bounce three dots like a running row's icons", async () => {
+	const { ACTIVITY_SHADES, RESET, activityDots } = await import("../extensions/tool-rows-lib.ts");
+	const paint = (s: string) => `<${s}>`;
+	const [b, m, f] = ACTIVITY_SHADES.map((shade) => `<${shade}●>${RESET}`);
+	assert.deepEqual(activityDots(paint), [`${b}${m}${f}`, `${m}${b}${f}`, `${f}${m}${b}`, `${f}${b}${m}`]);
+});
+
+test("layout: at every width with a gutter, a full gutter still leaves room for a running row's lead", async () => {
+	const { ACTIVITY_LEAD, frame, layout } = await import("../extensions/tool-rows-lib.ts");
+	for (let W = 95; W <= 240; W++) {
+		const free = frame(W, 1).iconStart - layout(W).gutter;
+		assert.ok(free >= ACTIVITY_LEAD, `width ${W}: ${free} cells free`);
+	}
 });
