@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.5.0] - 2026-12-05
+
+### Improvements
+
+- **No more "Claude rate limit warning: N% used" toasts.** The vendored claude-bridge now keeps the usage-percent warning off by default (third local patch, see `THIRD-PARTY.md`); `{"provider":{"warnings":{"rateLimit":true}}}` in `~/.pi/agent/claude-bridge.json` brings it back. The "rate limit reached" notice still shows. Verified by smoke.
+
 ## [2.4.0] - 2026-12-05
 
 ### New Features
@@ -15,7 +21,6 @@
 
 ### Improvements
 
-- **No more "Claude rate limit warning: N% used" toasts.** The vendored claude-bridge now keeps the usage-percent warning off by default (third local patch, see `THIRD-PARTY.md`); `{"provider":{"warnings":{"rateLimit":true}}}` in `~/.pi/agent/claude-bridge.json` brings it back. The "rate limit reached" notice still shows. Verified by smoke.
 - **A lighter first request.** The turn-1 prompt drops from about 17k to 14.7k tokens. slim now leaves out pi's `<tools>` list (the tool schemas carry it), the "Be concise" line, and all but the paths of the `<docs>` block; drops todo's `owner`, `metadata` and `includeDeleted` parameters and its repeated `tasks[]` field descriptions; shortens the Agent description; and empties the ask-user, memory and Agent rule bullets that the core rules and memory policy already state. The same trims apply to the system update pi sends after `enable_tools`. Nothing to do. Verified by `test/slim-compose.test.ts`, smoke and a measured `pi -p` run.
 - **Shorter `reasoning` argument.** The contract every row tool repeats is one line now, and slim's bash rule no longer restates it.
 - **Group skills follow their group.** `workflow-authoring` and `agent-network` stay out of the skill index until `enable_tools` declares `workflow` or `remote`; the enable result names the skill's file, since the index only updates on the next prompt.
