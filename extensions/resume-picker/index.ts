@@ -14,14 +14,15 @@
  * `session-index.ts`. This file loads the metadata and draws the list. Loading
  * parses only the header, session-name entries and the first user message of
  * each file; it never decodes message text. A subagent file is dropped after
- * its first 16 KiB. A main session file is scanned whole, because `/name` can
- * append a name anywhere in it.
+ * its first 16 KiB. A main session file is streamed whole, a chunk at a time,
+ * because `/name` can append a name anywhere in it.
  *
  * The interfaces below mirror the host extension API this file uses so the file
  * typechecks without the host package installed.
  */
 
-import { open, readdir, readFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
@@ -90,15 +91,13 @@ function lineAt(buffer: Buffer, at: number): string {
 	return buffer.toString("utf8", start, end === -1 ? buffer.length : end);
 }
 
-/** The last session name set in `buffer`; an incomplete last line is ignored. */
-function lastName(buffer: Buffer): string | undefined {
-	let name: string | undefined;
-	for (let at = buffer.indexOf(SESSION_INFO); at !== -1; at = buffer.indexOf(SESSION_INFO, at + 1)) {
-		const entry = parseLine(lineAt(buffer, at));
-		if (entry?.type === "session_info") name = typeof entry.name === "string" ? entry.name : undefined;
-	}
-	return name;
+/** What a scan has found so far: the latest name entry and the first user text. */
+interface ScanState {
+	name?: string;
+	firstMessage?: string;
 }
+
+const USER_ROLE = Buffer.from('"role":"user"');
 
 function userText(entry: Record<string, unknown>): string | undefined {
 	const message = entry.message as { role?: unknown; content?: unknown } | undefined;
@@ -111,14 +110,35 @@ function userText(entry: Record<string, unknown>): string | undefined {
 		.join(" ");
 }
 
-function firstUserMessage(buffer: Buffer): string {
-	const needle = Buffer.from('"role":"user"');
-	for (let at = buffer.indexOf(needle); at !== -1; at = buffer.indexOf(needle, at + 1)) {
+/**
+ * Updates `state` from the lines of `buffer`, parsing only lines that hold a
+ * name entry or, until one with text is found, a user message. A line cut off
+ * at the end of `buffer` fails to parse and is ignored.
+ */
+function scan(buffer: Buffer, state: ScanState): void {
+	for (let at = buffer.indexOf(SESSION_INFO); at !== -1; at = buffer.indexOf(SESSION_INFO, at + 1)) {
+		const entry = parseLine(lineAt(buffer, at));
+		if (entry?.type === "session_info") state.name = typeof entry.name === "string" ? entry.name : undefined;
+	}
+	for (let at = buffer.indexOf(USER_ROLE); state.firstMessage === undefined && at !== -1; at = buffer.indexOf(USER_ROLE, at + 1)) {
 		const entry = parseLine(lineAt(buffer, at));
 		const text = entry && userText(entry);
-		if (text !== undefined) return text;
+		if (text) state.firstMessage = text;
 	}
-	return "";
+}
+
+/** Scans a whole file a chunk at a time, so memory stays bounded by the longest line. */
+async function scanFile(path: string): Promise<ScanState> {
+	const state: ScanState = {};
+	let carry: Buffer = Buffer.alloc(0);
+	for await (const chunk of createReadStream(path, { highWaterMark: 1024 * 1024 }) as AsyncIterable<Buffer>) {
+		const buffer = carry.length > 0 ? Buffer.concat([carry, chunk]) : chunk;
+		const end = buffer.lastIndexOf(0x0a) + 1;
+		scan(buffer.subarray(0, end), state);
+		carry = buffer.subarray(end);
+	}
+	scan(carry, state);
+	return state;
 }
 
 async function readHead(path: string): Promise<{ head: Buffer; size: number; mtimeMs: number }> {
@@ -140,19 +160,14 @@ async function readSessionMeta(path: string): Promise<SessionMeta | undefined> {
 	const header = parseLine(head.toString("utf8", 0, newline === -1 ? head.length : newline));
 	if (header?.type !== "session") return undefined;
 	const parentSessionPath = typeof header.parentSession === "string" ? header.parentSession : undefined;
-	const headName = lastName(head);
+	const headState: ScanState = {};
+	scan(head, headState);
 	// A subagent names itself right after the header; its body is never needed.
-	if (parentSessionPath && isSubagentName(headName)) {
-		return { path, name: headName, parentSessionPath, modified: Math.round(mtimeMs), firstMessage: "" };
+	if (parentSessionPath && isSubagentName(headState.name)) {
+		return { path, name: headState.name, parentSessionPath, modified: Math.round(mtimeMs), firstMessage: "" };
 	}
-	const whole = size > head.length ? await readFile(path) : head;
-	return {
-		path,
-		name: whole === head ? headName : lastName(whole),
-		parentSessionPath,
-		modified: Math.round(mtimeMs),
-		firstMessage: firstUserMessage(whole),
-	};
+	const { name, firstMessage } = size > head.length ? await scanFile(path) : headState;
+	return { path, name, parentSessionPath, modified: Math.round(mtimeMs), firstMessage: firstMessage ?? "" };
 }
 
 /** Metadata of every session file in `dir`; a missing directory has none. */

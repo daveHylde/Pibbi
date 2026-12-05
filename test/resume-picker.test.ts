@@ -198,6 +198,39 @@ test("loadSessionMetas_SessionFiles_ReadsHeaderNameFirstUserMessageAndMtime", as
 	}
 });
 
+test("loadSessionMetas_FirstUserMessageWithoutText_UsesNextOneWithText", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "resume-picker-"));
+	try {
+		const path = writeSession(dir, "a.jsonl", [header(), userMessage([{ type: "image", data: "x" }]), userMessage("describe it")]);
+		const [meta] = await loadSessionMetas(dir);
+		assert.equal(meta?.path, path);
+		assert.equal(meta?.firstMessage, "describe it");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("loadSessionMetas_LargeSession_NameAndMessagePastFirstMegabytesFound", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "resume-picker-"));
+	try {
+		const filler = (id: string) => ({ type: "message", id, message: { role: "assistant", content: "z".repeat(700_000) } });
+		writeSession(dir, "big.jsonl", [
+			header(),
+			filler("f1"),
+			filler("f2"),
+			userMessage("late first message"),
+			filler("f3"),
+			sessionName("late name"),
+			filler("f4"),
+		]);
+		const [meta] = await loadSessionMetas(dir);
+		assert.equal(meta?.firstMessage, "late first message");
+		assert.equal(meta?.name, "late name");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
 test("loadSessionMetas_MissingDirectory_Empty", async () => {
 	assert.deepEqual(await loadSessionMetas(join(tmpdir(), "resume-picker-does-not-exist")), []);
 });
