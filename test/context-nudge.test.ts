@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compactionPoint, nudgeLevel, piCompactionPoint, reportedTokens } from "../extensions/context-nudge-lib.ts";
 
-test("nudgeLevel is 0 below 100k, soft to 175k, then steps every 25k", () => {
+test("nudgeLevel is 0 below 150k, soft to 175k, then steps every 25k", () => {
 	assert.equal(nudgeLevel(0), 0);
-	assert.equal(nudgeLevel(99_999), 0);
-	assert.equal(nudgeLevel(100_000), 1);
+	assert.equal(nudgeLevel(149_999), 0);
+	assert.equal(nudgeLevel(150_000), 1);
 	assert.equal(nudgeLevel(174_999), 1);
 	assert.equal(nudgeLevel(175_000), 2);
 	assert.equal(nudgeLevel(200_000), 3);

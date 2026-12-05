@@ -1,10 +1,10 @@
 /** Context budget math for the context-nudge extension (pure, so it is unit-tested). */
 
-export const SOFT = 100_000;
+export const SOFT = 150_000;
 export const HANDOFF = 175_000;
 export const STEP = 25_000;
 
-/** 0 below 100k, 1 (soft: next natural break) to 175k, then 2 at 175k, 3 at 200k, … — each new level earns one notice. */
+/** 0 below 150k, 1 (soft: next natural break) to 175k, then 2 at 175k, 3 at 200k, … — each new level earns one notice. */
 export const nudgeLevel = (tokens: number) =>
 	tokens < SOFT ? 0 : tokens < HANDOFF ? 1 : 2 + Math.floor((tokens - HANDOFF) / STEP);
 

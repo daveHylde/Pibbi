@@ -723,8 +723,8 @@ shown only until the first report after a compaction).
 
 | Context | Footer | Agent is told |
 | --- | --- | --- |
-| under 100k | dim | nothing |
-| 100k | yellow | hand off at the next natural break (ticket done, PR opened) |
+| under 150k | dim | nothing |
+| 150k | yellow | hand off at the next natural break (ticket done, PR opened) |
 | 175k, then every 25k | red | finish the step in progress, then hand off |
 
 Compaction is the fallback, at 250k whatever the window: the extension starts it
