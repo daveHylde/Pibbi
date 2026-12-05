@@ -13,6 +13,10 @@ Pick model-invocation only when the agent must reach the skill on its own, or an
 
 Shared reference that two user-invoked skills both need can live in neither: with no descriptions, neither can fire the other. Push it to a plain file outside the skill system: external reference any skill can point at.
 
+## Description length
+
+Pibbi's skill index clips every `description` to 120 characters: it keeps the last full sentence ending inside that limit, else hard-cuts with `…`. A trigger in a later sentence never reaches the agent (Claude Code still sees the full text). Keep the whole description within 120 characters, or put the trigger in a first sentence of at most 119; later sentences are detail only some harnesses see.
+
 ## Splitting by invocation
 
 The invocation cut of splitting (the sequence cut lives in `SKILL.md`): split off a model-invoked skill when you have a distinct leading word that should trigger it on its own (a trigger word you actually use in your prompts), or another skill must reach it. You pay context load for the new always-loaded description, so that independent reach has to be worth it.

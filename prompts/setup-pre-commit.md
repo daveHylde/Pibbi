@@ -1,5 +1,5 @@
 ---
-description: Set up Husky pre-commit hooks with lint-staged (Prettier), type checking, and tests in the current repo. Use when user wants to add pre-commit hooks, set up Husky, configure lint-staged, or add commit-time formatting/typechecking/testing.
+description: "Set up Husky pre-commit hooks with lint-staged, type checking and tests. Use to add commit-time checks to a repo."
 argument-hint: "[context]"
 ---
 

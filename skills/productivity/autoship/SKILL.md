@@ -1,6 +1,6 @@
 ---
 name: autoship
-description: Ship the task's work end to end — open the PR, bring CI green, fix every review finding, then squash-merge once the merge gate passes, or stop on a named blocker.
+description: "Ship the task end to end: PR, green CI, every review finding fixed, squash-merge at the gate, or stop on a blocker."
 disable-model-invocation: true
 ---
 

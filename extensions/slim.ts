@@ -51,6 +51,7 @@ import {
 	replaceBlock,
 	resolveLazyGroups,
 	shouldAutoSync,
+	SKILL_DESC_MAX,
 	slimBashContent,
 	writeDrift,
 } from "./slim-lib/lib.ts";
@@ -99,7 +100,6 @@ const HIDDEN_SKILLS = ["btw", "context7-mcp"];
 /** Skills that only serve one lazy group's tools: out of the index until that group is enabled. */
 const GROUP_SKILLS: Record<string, string> = { "workflow-authoring": "workflow", "agent-network": "remote" };
 
-const SKILL_DESC_MAX = 120;
 const READ_DEFAULT_LIMIT = 300;
 const PARAM_DESC_MAX = 160;
 

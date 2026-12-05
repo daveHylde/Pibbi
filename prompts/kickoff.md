@@ -1,5 +1,5 @@
 ---
-description: "End a planning session by starting implementation of its published spec or ticket in a fresh session: in this window or a new herdr tab."
+description: "Start implementing a planning session's published spec or ticket in a fresh session, in this window or a new herdr tab."
 argument-hint: "[spec or ticket ref]"
 ---
 

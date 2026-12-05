@@ -388,7 +388,10 @@ The whole maintained suite is shipped verbatim — `engineering/`,
 consistent for every Pibbi user. Upstream's `deprecated/` suite is deliberately
 excluded: those workflows are dead upstream and would only mislead the model.
 
-Skills are copied unmodified — no edits inside a vendored skill. Pibbi's own
+Skill bodies are copied unmodified. Pibbi's one edit inside `skills/` is
+frontmatter `description`s shortened to fit the skill index's 120-character clip
+(`test/prompts.test.ts` fails on any that would lose its trigger), plus the
+rule's note in `writing-for-agents/SKILL-MECHANICS.md`. The rest of Pibbi's
 delta lives outside `skills/`.
 
 ### Refreshing the snapshot
@@ -405,7 +408,12 @@ git -C /tmp/mp-skills archive HEAD \
 	tar -x -C skills --strip-components=1
 cp /tmp/mp-skills/LICENSE skills/LICENSE
 npm run smoke                                  # every vendored skill must load
+npm test                                       # re-shorten descriptions it flags
 ```
+
+Re-vendoring restores upstream's long descriptions: reapply the shortened ones
+(`git diff` against the previous snapshot shows them) and keep each
+`prompts/<skill>.md` description equal to its skill's.
 
 Update the commit above and the CHANGELOG entry in the same commit, so shipped
 skills never drift silently.

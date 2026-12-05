@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.6.1] - 2026-12-05
+
+### Fixes
+
+- **Skill triggers reach the agent again.** The skill index clips descriptions to 120 characters, which cut the "Use when…" trigger off 22 skills (codebase-design, diagnosing-bugs, grilling, autoship and more). Their descriptions, and the matching `/name` prompt templates, now fit whole; the rule is documented in `writing-for-agents/SKILL-MECHANICS.md`. Nothing to do. Verified by `test/prompts.test.ts`.
+- **`handoff_session` defers to a repo's own handoff tool.** Its description now says to use the repo skill's tool where one exists. Nothing to do.
+
 ## [2.6.0] - 2026-12-05
 
 ### New Features
