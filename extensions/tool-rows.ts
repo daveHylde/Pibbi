@@ -72,6 +72,8 @@ import {
 	SPIN_MS,
 	activityIcons,
 	activityPhase,
+	agentStats,
+	GUTTER_GAP,
 	BACKGROUND_MARKER,
 	agentActivity,
 	backgroundLead,
@@ -194,7 +196,8 @@ function fitRow(line: string, width: number): string {
  * when there is room right of the gutter; `phase` (a running row) makes such a lead of the first
  * line's icon instead: three icons in a row, the brightest at that phase.
  * `gutter` text goes in the gutter of the first line when the layout has one; a function `source`
- * gets whether it does. `right(cells)` text goes in the right column of the first line when the
+ * gets whether it does. Several `gutter` texts are fallbacks, longest first: the first that leaves
+ * `GUTTER_GAP` cells before the icon column, else the last. `right(cells)` text goes in the right column of the first line when the
  * layout has one, after a 2-cell gap. `live` rows rerender every time.
  */
 class Rows {
@@ -208,7 +211,7 @@ class Rows {
 			pad?: number;
 			lead?: string;
 			phase?: number;
-			gutter?: () => string;
+			gutter?: () => string | string[];
 			right?: (cells: number) => string;
 			live?: boolean;
 		} = {},
@@ -219,9 +222,10 @@ class Rows {
 	render(width: number): string[] {
 		const { background, pad = 1, phase, live = false } = this.opts;
 		const hasGutter = layout(width).gutter > 0;
-		const gutter = hasGutter && this.opts.gutter ? this.opts.gutter() : "";
-		if (!live && this.cache?.width === width && this.cache.gutter === gutter) return this.cache.lines;
 		const { iconStart, text } = frame(width, pad);
+		const candidates = hasGutter && this.opts.gutter ? [this.opts.gutter()].flat() : [];
+		const gutter = candidates.find((g, i) => i === candidates.length - 1 || iconStart - visibleWidth(g) >= GUTTER_GAP) ?? "";
+		if (!live && this.cache?.width === width && this.cache.gutter === gutter) return this.cache.lines;
 		const fit = ICON_COL + text;
 		const gutterWidth = visibleWidth(gutter);
 		let lines = typeof this.source === "function" ? this.source(hasGutter) : this.source;
@@ -290,7 +294,17 @@ const shared = {
 	agentWatches: new Map<string, () => void>(),
 	/** The log file each background bash call redirects to, by call id. */
 	bashLogs: new Map<string, string>(),
+	/** Final token and tool-call totals of subagents that ended, by agent id, once their record is gone. */
+	agentTotals: new Map<string, { tokens: number; toolUses: number }>(),
 };
+
+/** A subagent's tokens (input + output + cache writes, as pi-subagents counts them) and tool calls so far. */
+function agentTotals(agentId: string): { tokens: number; toolUses: number } | undefined {
+	const record = (globalThis as any)[SUBAGENTS]?.getRecord?.(agentId);
+	if (!record) return shared.agentTotals.get(agentId);
+	const u = record.lifetimeUsage ?? {};
+	return { tokens: (u.input ?? 0) + (u.output ?? 0) + (u.cacheWrite ?? 0), toolUses: record.toolUses ?? 0 };
+}
 
 /** The last line of a file's final 4 KB; undefined when unreadable. */
 function tailLine(path: string): string | undefined {
@@ -313,7 +327,7 @@ function tailLine(path: string): string | undefined {
 	}
 }
 
-/** pi-subagents' cross-package registry: `getRecord(id).session` streams a running agent's events. */
+/** pi-subagents' cross-package registry: `getRecord(id)` is a live agent's record; its `session` streams events. */
 const SUBAGENTS = Symbol.for("pi-subagents:manager");
 /** Feeds a background subagent's live activity into its row's right column; retried each render until its session exists. */
 function watchAgent(agentId: string): void {
@@ -419,6 +433,8 @@ toolProto.render = function (width: number): string[] {
 	const isError = !isPartial && Boolean(result.isError);
 	const agentId = isPartial ? undefined : backgroundAgent(this.toolCallId);
 	if (agentId) watchAgent(agentId);
+	const spawned = isPartial ? undefined : result.details?.agentId;
+	const totals = typeof spawned === "string" ? agentTotals(spawned) : undefined;
 	const working = isPartial || agentId !== undefined;
 	if (working) spin(this);
 	else shared.spinning.delete(this);
@@ -432,7 +448,10 @@ toolProto.render = function (width: number): string[] {
 			pad: this.outputPad,
 			lead: !isPartial && working ? backgroundLead(Date.now()) : "",
 			phase: isPartial ? activityPhase(Date.now()) : undefined,
-			gutter: () => gutterText(start, elapsedMs, muted),
+			gutter: () => {
+				const time = gutterText(start, elapsedMs, muted);
+				return totals ? [`${time}  ${muted(agentStats(totals.tokens, totals.toolUses))}`, time] : time;
+			},
 			right: agentId ? () => muted(shared.activity.get(agentId) ?? "") : undefined,
 		},
 	);
@@ -715,6 +734,7 @@ export default function (pi: ExtensionAPI) {
 		shared.agentWatches.clear();
 		shared.activity.clear();
 		shared.bashLogs.clear();
+		shared.agentTotals.clear();
 		shared.spinning.clear();
 		clipboardImages.clear();
 		draftThumbs.clear();
@@ -748,7 +768,9 @@ export default function (pi: ExtensionAPI) {
 		shared.spinning.clear();
 	});
 	const backgroundEnded = (info: any) => {
-		if (typeof info?.id !== "string" || !shared.background.delete(info.id)) return;
+		if (typeof info?.id !== "string") return;
+		shared.agentTotals.set(info.id, { tokens: info.tokens?.total ?? 0, toolUses: info.toolUses ?? 0 });
+		if (!shared.background.delete(info.id)) return;
 		shared.agentWatches.get(info.id)?.();
 		shared.agentWatches.delete(info.id);
 		shared.activity.delete(info.id);

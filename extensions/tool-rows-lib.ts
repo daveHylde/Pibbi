@@ -40,7 +40,7 @@ export const ICON_COL = 3;
 export const CENTER = 75;
 
 /** Cells kept free right of the gutter: a row's cap and inner cell, or a running row's extra icons. */
-const GUTTER_GAP = 4;
+export const GUTTER_GAP = 4;
 
 /** One animation step of a running row, in ms. */
 export const SPIN_MS = 120;
@@ -310,6 +310,8 @@ export const ICONS = {
 	user: "\u{f0142}", // chevron_right
 	ok: "\u{f012c}", // check
 	error: "\u{f0156}", // close
+	tokens: "\u{f0695}", // circle_multiple_outline (coins)
+	toolUses: "\u{f08ea}", // hammer
 };
 
 export function style(name: string): { icon: string; color: string } {
@@ -350,6 +352,11 @@ export function gutterText(startedAt?: number, elapsedMs?: number, color = (s: s
 	const time = startedAt === undefined ? " ".repeat(8) : new Date(startedAt).toTimeString().slice(0, 8);
 	const duration = elapsedMs === undefined ? "" : formatDuration(elapsedMs);
 	return color(`${time}  ${duration.padStart(4)}`);
+}
+
+/** A subagent's spend for its row's gutter, after the time: tokens in thousands, then tool calls. */
+export function agentStats(tokens: number, toolUses: number): string {
+	return `${ICONS.tokens} ${Math.round(tokens / 1000)}k ${ICONS.toolUses} ${toolUses}`;
 }
 
 /** Start time of a settled call: persisted `startedAt`, else result timestamp minus elapsed. */
