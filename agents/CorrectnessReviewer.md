@@ -4,6 +4,7 @@ display_name: Correctness Reviewer
 description: "Ordinary code review: is the logic right, is anything unsafe or unhandled, does it hold on edge cases, is every line needed. Use for reviewing a diff, commit or small change. Not for whole-repo audits, architecture judgment, or concurrency analysis — those need the session model."
 tools: read, bash, grep, find, ls, ext:pi-lsp/lsp_diagnostics, ext:pi-lsp/lsp_definition, ext:pi-lsp/lsp_references, ext:pi-lsp/lsp_hover, ext:pi-lsp/lsp_symbols, ext:jev
 extensions: [pi-lsp, jev]
+skills: false
 prompt_mode: replace
 ---
 

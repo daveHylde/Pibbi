@@ -25,6 +25,19 @@ outside `PATH`, jev's Requesty endpoint (`pibbi-host.json` `jev`; default
 `https://router.requesty.ai`), and a marker so the first-load notice stops. Credentials are
 never touched — `/login` and `/model` stay yours.
 
+Inside pi, `/pibbi onboard` is the first-run wizard for the model layer. It
+detects Claude Code's login, the provider names in pi's `auth.json` and the set
+key variables (`OPENAI_API_KEY`, `OPENCODE_API_KEY`) — names only, never a value —
+offers only the profiles that are ready, and asks once; a pick goes through
+`/pibbi profile` (switches the session, saves `pibbi.profile` in `settings.json`,
+both named in the question). It never logs in for you: a missing `claude` or a logged-out one
+is reported with the command to run. "Skip, never ask again" stores
+`pibbi.onboard.declined`; `--again` re-offers it. The report also covers the
+statusline (it ships with Pibbi; a duplicate pi-starship install is named) and
+points at `/pibbi doctor` for language servers and debuggers. A second run with a
+profile set reports "already set" and writes nothing; `--check` prints the plan
+and writes nothing.
+
 From then on Pibbi's extensions read their defaults into your `settings.json` and
 its absorbed packages' config files only when a key is absent; change a value
 and Pibbi leaves it alone.
@@ -426,6 +439,20 @@ the [`subagent-dispatch`](#core-rules) rule plus this guidance for profile tiers
   is how a session on one relay quietly spends another provider's quota.
 - Thinking level follows the session's custom level, not an Anthropic tier
   mapping; nothing in the policy maps one provider's tiers onto another's.
+
+### What a subagent sees
+
+Subagents are specialists, so they get minimal context by default:
+
+- Core rules: only `worktree-changes`, `process-waits`, `user-input` and
+  `smallest-change`. The orchestration rules (`output-style`,
+  `subagent-dispatch`, `main-thread-writes`, `one-slice`) are main's.
+- No Pi docs block and no memory policy; harness and memory questions are main's.
+- Pibbi's Explore, Verifier, CorrectnessReviewer, Researcher and Browser load
+  no skill index (`skills: false`); Diagnoser and SpecReviewer load their one skill.
+
+A subagent is recognised by the `<active_agent name="…"/>` marker
+pi-subagents puts in its prompt.
 
 ### Why this is guidance, not agent files
 

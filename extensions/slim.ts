@@ -403,7 +403,20 @@ export default function (pi: ExtensionAPI) {
 			}
 			return out.text;
 		};
+		// A subagent (pi-subagents marks its prompt) gets neither pi's docs nor the memory policy: memory and harness questions are main's.
+		// Only the system prompt counts: a user message or tool result quoting the marker must not strip main's prompt.
+		const systemParts = [
+			payload.system,
+			...(payload.messages ?? payload.input ?? []).filter((msg: { role?: string }) => msg.role === "system" || msg.role === "developer"),
+		];
+		const subagent = JSON.stringify(systemParts).includes('<active_agent name=\\"');
 		const slimText = (text: string) => {
+			if (subagent) {
+				text = text
+					.replace(/\n*<memory-policy>[\s\S]*?<\/available-memory-tools>/g, "")
+					.replace(/\n*<addendum>\s*<\/addendum>/g, "")
+					.replace(/\n*<docs>\n[\s\S]*?<\/docs>/g, "");
+			}
 			let out = slimBlock(text, "<memory-policy>", /<memory-policy>[\s\S]*?<\/available-memory-tools>/, MEMORY_POLICY);
 			if (!enabled.has("chrome")) out = slimBlock(out, "<chrome-profile-bridge>", /\n*<chrome-profile-bridge>[\s\S]*?<\/chrome-profile-bridge>/, "");
 			// pi's own prompt: the tool list repeats the tool schemas; the docs block keeps only its paths.

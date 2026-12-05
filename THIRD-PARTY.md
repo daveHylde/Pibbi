@@ -157,7 +157,7 @@ npm pack @narumitw/pi-starship@$V          # → narumitw-pi-starship-$V.tgz
 tar -xzf narumitw-pi-starship-$V.tgz       # → package/
 rm -rf vendor/pi-starship                  # the whole tree, patches included
 mv package vendor/pi-starship             # keep skills/, src/, dist/, notices
-node scripts/patch-starship.mjs            # re-applies P1 and P2, loud when an
+node scripts/patch-starship.mjs            # re-applies P1, P2 and P3, loud when an
                                            # anchor moved — update the script then
 npm install --no-audit --no-fund           # its deps may have moved
 npm test && npx tsc --noEmit && npm run smoke

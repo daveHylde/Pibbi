@@ -4,6 +4,7 @@ display_name: Researcher
 description: "Gather external facts: library and framework docs, API references, version and migration details, and what the primary sources actually say. Use when the answer lives outside this repo. Returns findings with source links. Not for questions this codebase can answer — use Explore for those."
 tools: read, grep, find, ls, ext:pi-mcp-adapter/mcp, mcp__context7
 extensions: [pi-mcp-adapter]
+skills: false
 prompt_mode: replace
 ---
 

@@ -489,6 +489,14 @@ async function checkPublished(): Promise<void> {
 		),
 		`${published.filter((file) => file.startsWith("vendor/pi-claude-bridge/")).length} files from the vendored bridge`,
 	);
+	// The footer is pi-starship's whole published tree: entry point, manifest, licence, notices and its skill.
+	check(
+		"vendor/pi-starship/ ships in the tarball",
+		["package.json", "LICENSE", "NOTICES.md", "dist/index.ts", "skills/configure-pi-starship/SKILL.md"].every((file) =>
+			published.includes(`vendor/pi-starship/${file}`),
+		),
+		`${published.filter((file) => file.startsWith("vendor/pi-starship/")).length} files from the vendored footer`,
+	);
 	// The ask-user card is a forked package: entry point, manifest, licence and the
 	// patched marker module all have to travel together.
 	check(
@@ -1183,6 +1191,7 @@ async function runSmoke(): Promise<void> {
 		await checkJev(defaultAgentDir, plainCwd);
 		await checkModelNames(defaultAgentDir, plainCwd);
 		await checkStarship(defaultAgentDir, plainCwd);
+		await checkSubagentPayload(root, plainCwd);
 		await checkUpdatePath(pi, root);
 	} finally {
 		await stub.close();
@@ -1198,6 +1207,85 @@ async function runSmoke(): Promise<void> {
 	// Set the code and let the event loop drain: process.exit() can truncate
 	// pending stdout writes when stdout is a pipe (what CI uses).
 	process.exitCode = failures === 0 ? 0 : 1;
+}
+
+/**
+ * The system prompt a subagent's first request carries. Subagents load only settings-discovered
+ * packages, not `-e` ones, so Pibbi is installed through `packages` here; the stub model answers
+ * the main session with one Agent call and the child's request is recorded.
+ */
+async function subagentPrompt(root: string, cwd: string, agent: string): Promise<string | undefined> {
+	const agentDir = await fs.mkdtemp(path.join(root, `agent-sub-${agent}-`));
+	await fs.writeFile(path.join(agentDir, "settings.json"), JSON.stringify({ packages: [PKG_ROOT] }));
+	let prompt: string | undefined;
+	let calls = 0;
+	let finish = (): void => undefined;
+	const done = new Promise<void>((resolve) => (finish = resolve));
+	const server: Server = createServer((req, res) => {
+		const chunks: Buffer[] = [];
+		req.on("data", (chunk: Buffer) => chunks.push(chunk));
+		req.on("end", () => {
+			let system = "";
+			try {
+				system = messageText((JSON.parse(Buffer.concat(chunks).toString("utf8")) as { messages?: unknown[] }).messages?.[0]);
+			} catch {
+				/* ignore an unparsable body */
+			}
+			const child = system.includes("<active_agent name=");
+			if (child && prompt === undefined) {
+				prompt = system;
+				setTimeout(finish, 250);
+			}
+			res.writeHead(200, { "content-type": "text/event-stream" });
+			const chunk = (delta: unknown, finishReason: string | null = null) =>
+				res.write(`data: ${JSON.stringify({ id: "pibbi-smoke", object: "chat.completion.chunk", created: 0, model: "stub", choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`);
+			if (!child && calls++ === 0) {
+				const args = { subagent_type: agent, description: "probe", prompt: "say ok", run_in_background: false };
+				chunk({ role: "assistant", content: null });
+				chunk({ tool_calls: [{ index: 0, id: "call_0", type: "function", function: { name: "Agent", arguments: JSON.stringify(args) } }] });
+				chunk({}, "tool_calls");
+			} else {
+				chunk({ role: "assistant", content: "ok" });
+				chunk({}, "stop");
+			}
+			res.write("data: [DONE]\n\n");
+			res.end();
+		});
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const address = server.address();
+	if (address === null || typeof address === "string") throw new Error("subagent probe failed to bind a port");
+	const child = spawn(resolvePi(), ["-e", STUB_EXTENSION, "--mode", "rpc", "--no-session", "--approve"], {
+		cwd,
+		stdio: ["pipe", "pipe", "pipe"],
+		env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1", PIBBI_SMOKE_PORT: String(address.port) },
+	});
+	const timer = setTimeout(finish, TIMEOUT_MS);
+	child.stdout.resume();
+	child.stderr.resume();
+	child.stdin.on("error", finish);
+	child.on("close", finish);
+	child.stdin.write(`${JSON.stringify({ type: "set_model", provider: "pibbi-smoke", modelId: "stub" })}\n`);
+	child.stdin.write(`${JSON.stringify({ type: "prompt", message: "probe" })}\n`);
+	await done;
+	clearTimeout(timer);
+	child.kill("SIGKILL");
+	await new Promise<void>((resolve) => server.close(() => resolve()));
+	return prompt;
+}
+
+/** Subagents get minimal context: no skill index for a skill-less agent, no orchestration rules, docs or memory policy (#58). */
+async function checkSubagentPayload(root: string, cwd: string): Promise<void> {
+	const [verifier, general] = await Promise.all([subagentPrompt(root, cwd, "Verifier"), subagentPrompt(root, cwd, "general-purpose")]);
+	check("a Verifier subagent's first request was captured", verifier !== undefined);
+	check("a Verifier subagent carries no skill index", verifier !== undefined && !verifier.includes("<available_skills>"));
+	check("a general-purpose subagent's first request was captured", general !== undefined);
+	if (general === undefined) return;
+	const kept = ["pibbi_worktree_changes", "pibbi_process_waits", "pibbi_user_input", "pibbi_smallest_change"];
+	const dropped = ["pibbi_output_style", "pibbi_subagent_dispatch", "pibbi_main_thread_writes", "pibbi_one_slice"];
+	check("a subagent keeps the core rules about doing the work", kept.every((tag) => general.includes(`<${tag}>`)), kept.filter((tag) => !general.includes(`<${tag}>`)).join(", "));
+	check("a subagent drops the orchestration core rules", dropped.every((tag) => !general.includes(`<${tag}>`)), dropped.filter((tag) => general.includes(`<${tag}>`)).join(", "));
+	check("a subagent gets neither pi's docs nor the memory policy", !general.includes("<docs>") && !general.includes("<memory-policy>"));
 }
 
 /** pi starts, loads the package (or a single extension file) and exits cleanly — no model, no prompt. */
@@ -1851,6 +1939,20 @@ async function checkProfile(agentDir: string, cwd: string, stubPort: number): Pr
 			JSON.stringify(written.pibbi?.profiles) === JSON.stringify(profiles),
 			JSON.stringify(written.pibbi?.profiles),
 		);
+
+		const beforeOnboard = await fs.readFile(settingsFile, "utf8");
+		const onboard = await rpc.request({ type: "prompt", message: "/pibbi onboard --check" });
+		const onboardData = onboard.data as { disposition?: string } | undefined;
+		check(
+			"/pibbi onboard --check is handled without a model run",
+			onboardData?.disposition === "handled",
+			onboardData?.disposition ?? "",
+		);
+		check(
+			"/pibbi onboard --check writes nothing",
+			(await fs.readFile(settingsFile, "utf8")) === beforeOnboard,
+			"settings.json changed",
+		);
 	} finally {
 		rpc.close();
 	}
@@ -2061,8 +2163,8 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 	check("the command extension registers /pibbi", registered?.name === "pibbi", registered?.name ?? "not registered");
 	const subcommands = registered?.options.getArgumentCompletions?.("")?.map((item) => item.value) ?? [];
 	check(
-		"/pibbi offers the doctor, role, profile and model-names subcommands",
-		["doctor", "role", "profile", "model-names"].every((value) => subcommands.includes(value)),
+		"/pibbi offers the doctor, onboard, role, profile and model-names subcommands",
+		["doctor", "onboard", "role", "profile", "model-names"].every((value) => subcommands.includes(value)),
 		subcommands.join(", ") || "none",
 	);
 
