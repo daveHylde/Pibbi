@@ -7,6 +7,10 @@
 - **No more "Claude rate limit warning: N% used" toasts.** The vendored claude-bridge now keeps the usage-percent warning off by default (third local patch, see `THIRD-PARTY.md`); `{"provider":{"warnings":{"rateLimit":true}}}` in `~/.pi/agent/claude-bridge.json` brings it back. The "rate limit reached" notice still shows. Verified by smoke.
 - **Running indicators bounce.** A running row's three shaded icons now sweep back and forth instead of only toward the text, at the settled icon's size (a space after each, so Ghostty draws them two cells wide, not squeezed), and pi's working indicator in the editor border is three accent dots with the same bouncing shade. Verified by `test/tool-rows.test.ts`.
 
+### Fixes
+
+- **Status-mark lines hang straight again.** A bold head that wraps, and the detail lines under it, now start in the head text's column instead of 3 cells to its right (Pi's Markdown reopens the bold before the hanging indent, which the reply placement didn't expect). Verified by `test/tool-rows.test.ts`.
+
 ## [2.4.1] - 2026-12-05
 
 ### Fixes
