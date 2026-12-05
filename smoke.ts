@@ -489,6 +489,14 @@ async function checkPublished(): Promise<void> {
 		),
 		`${published.filter((file) => file.startsWith("vendor/pi-claude-bridge/")).length} files from the vendored bridge`,
 	);
+	// The footer is pi-starship's whole published tree: entry point, manifest, licence, notices and its skill.
+	check(
+		"vendor/pi-starship/ ships in the tarball",
+		["package.json", "LICENSE", "NOTICES.md", "dist/index.ts", "skills/configure-pi-starship/SKILL.md"].every((file) =>
+			published.includes(`vendor/pi-starship/${file}`),
+		),
+		`${published.filter((file) => file.startsWith("vendor/pi-starship/")).length} files from the vendored footer`,
+	);
 	// The ask-user card is a forked package: entry point, manifest, licence and the
 	// patched marker module all have to travel together.
 	check(
