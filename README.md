@@ -25,6 +25,19 @@ outside `PATH`, jev's Requesty endpoint (`pibbi-host.json` `jev`; default
 `https://router.requesty.ai`), and a marker so the first-load notice stops. Credentials are
 never touched — `/login` and `/model` stay yours.
 
+Inside pi, `/pibbi onboard` is the first-run wizard for the model layer. It
+detects Claude Code's login, the provider names in pi's `auth.json` and the set
+key variables (`OPENAI_API_KEY`, `OPENCODE_API_KEY`) — names only, never a value —
+recommends the first ready profile, and asks once; a pick goes through
+`/pibbi profile`, so the only write is `pibbi.profile` in `settings.json`, named
+in the question. It never logs in for you: a missing `claude` or a logged-out one
+is reported with the command to run. "Skip, never ask again" stores
+`pibbi.onboard.declined`; `--again` re-offers it. The report also covers the
+statusline (it ships with Pibbi; a duplicate pi-starship install is named) and
+points at `/pibbi doctor` for language servers and debuggers. A second run with a
+profile set reports "already set" and writes nothing; `--check` prints the plan
+and writes nothing.
+
 From then on Pibbi's extensions read their defaults into your `settings.json` and
 its absorbed packages' config files only when a key is absent; change a value
 and Pibbi leaves it alone.

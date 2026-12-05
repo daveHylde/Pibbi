@@ -1939,6 +1939,20 @@ async function checkProfile(agentDir: string, cwd: string, stubPort: number): Pr
 			JSON.stringify(written.pibbi?.profiles) === JSON.stringify(profiles),
 			JSON.stringify(written.pibbi?.profiles),
 		);
+
+		const beforeOnboard = await fs.readFile(settingsFile, "utf8");
+		const onboard = await rpc.request({ type: "prompt", message: "/pibbi onboard --check" });
+		const onboardData = onboard.data as { disposition?: string } | undefined;
+		check(
+			"/pibbi onboard --check is handled without a model run",
+			onboardData?.disposition === "handled",
+			onboardData?.disposition ?? "",
+		);
+		check(
+			"/pibbi onboard --check writes nothing",
+			(await fs.readFile(settingsFile, "utf8")) === beforeOnboard,
+			"settings.json changed",
+		);
 	} finally {
 		rpc.close();
 	}
