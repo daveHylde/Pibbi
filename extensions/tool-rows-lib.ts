@@ -39,8 +39,8 @@ export const ICON_COL = 3;
 /** Widest center column, in cells. The ask-user card is this wide, so it lines up with replies. */
 export const CENTER = 75;
 
-/** Cells kept free right of the gutter: a row's cap and inner cell, or a running row's extra icons. */
-export const GUTTER_GAP = 4;
+/** Cells kept free right of the gutter: a row's cap and inner cell, or a running row's extra icons (`ACTIVITY_LEAD`). */
+export const GUTTER_GAP = 5;
 
 /** One animation step of a running row, in ms. */
 export const SPIN_MS = 120;

@@ -208,8 +208,8 @@ test("turn diff recap block", () => {
 
 test("layout: icon+center block centered on the page, clear of gutter and right column", () => {
 	assert.deepEqual(layout(80), { gutter: 0, icon: 3, centerStart: 4, center: 75, right: 0 });
-	assert.deepEqual(layout(100), { gutter: 14, icon: 3, centerStart: 21, center: 75, right: 0 });
-	assert.deepEqual(layout(130), { gutter: 14, icon: 3, centerStart: 21, center: 72, right: 36 });
+	assert.deepEqual(layout(100), { gutter: 14, icon: 3, centerStart: 22, center: 75, right: 0 });
+	assert.deepEqual(layout(130), { gutter: 14, icon: 3, centerStart: 22, center: 71, right: 36 });
 	// A row (icon + center + 1-cell pad) always ends before the right column.
 	for (let W = 130; W <= 260; W++) {
 		const L = layout(W);
@@ -565,4 +565,12 @@ test("activityDots: working-indicator frames bounce three dots like a running ro
 	const paint = (s: string) => `<${s}>`;
 	const [b, m, f] = ACTIVITY_SHADES.map((shade) => `<${shade}●>${RESET}`);
 	assert.deepEqual(activityDots(paint), [`${b}${m}${f}`, `${m}${b}${f}`, `${f}${m}${b}`, `${f}${b}${m}`]);
+});
+
+test("layout: at every width with a gutter, a full gutter still leaves room for a running row's lead", async () => {
+	const { ACTIVITY_LEAD, frame, layout } = await import("../extensions/tool-rows-lib.ts");
+	for (let W = 95; W <= 240; W++) {
+		const free = frame(W, 1).iconStart - layout(W).gutter;
+		assert.ok(free >= ACTIVITY_LEAD, `width ${W}: ${free} cells free`);
+	}
 });
