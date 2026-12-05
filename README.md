@@ -802,6 +802,22 @@ for instead of failing silently. The clipboard tool is spawned detached and
 left running — that is how it keeps owning the selection for your next paste —
 so Pi exits without waiting for it.
 
+## Sessions
+
+`/sessions` is a resume picker for the main sessions of the current folder.
+Subagent sessions (a parent session plus a `<type>#<8 hex>` name) are left out;
+handoff and fork sessions stay. Rows are newest first, each with a title and
+the time since the session was last active; enter switches to the session,
+esc closes the list.
+
+The title is the session's name. An unnamed session, or one named "main" or
+`<type>#<id>`, shows its first message instead, with whitespace collapsed and
+known boilerplate trimmed: a skill prompt shows as `/<skill> <context>`, a
+handoff or `RESUME.md` kick-off as its focus.
+
+Pi's own `/resume` stays as it is: pi matches it before extension commands, so
+Pibbi cannot take that name.
+
 ## Skills
 
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
