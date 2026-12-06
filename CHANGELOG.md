@@ -1,10 +1,20 @@
 # Changelog
 
-## [2.15.0] - 2026-12-06
+## [2.16.0] - 2026-12-06
 
 ### Changes
 
 - **`/pibbi stats` looks back 60 days and shows last-used dates.** The default window grows from 14 to 60 days. Every skill, tool and command now shows its last-used date over the whole stats file (`never` if unused; never-used and oldest first), and gate verdict and `task_done` counts are also listed per session as the outcome proxy. The command only reports: it never deletes, hides or rewrites anything. Verified by `npm test` (new tests: the 60-day default, last-used dates, per-session outcomes, and that the stats file and its directory are untouched) and `npm run smoke`.
+
+## [2.15.0] - 2026-12-06
+
+### Features
+
+- **`/to-tickets` self-lints its breakdown before publishing.** Before publishing it checks that every ticket has acceptance criteria, blocking edges reference real tickets and are acyclic, every user story in the spec is covered by some ticket, and no ticket is obviously larger than one context window; it fixes failures itself (adds or splits tickets, repairs edges) without asking. Nothing to do. Verified by `test/prompts.test.ts`.
+
+### Changes
+
+- **`/to-spec` and `/to-tickets` keep drafts out of the feed; `/to-tickets` publishes without asking.** `/to-spec` still opens the spec in your editor with Publish / Edit again / Cancel, but no reply prints the spec body; the final reply gives title and link. `/to-tickets` skips the breakdown quiz and the editor and publishes straight away, since the spec is where you review; its final reply lists one line per ticket (title, link, blockers). Nothing to do.
 
 ## [2.14.0] - 2026-12-06
 
