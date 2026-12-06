@@ -7,7 +7,7 @@ Use the `to-tickets` skill: read its `SKILL.md` and follow it. Context: $ARGUMEN
 
 Pibbi overrides:
 
-- **Trusted breakdown, no approval.** Skip the skill's "Quiz the user" step: do not present the breakdown, ask for approval or open an editor. The spec is where the user reviews; once it exists, self-lint the breakdown and publish it straight away.
+- **Trusted breakdown, no approval, when the source is a published spec.** The spec is where the user reviews. When the input is a spec already on the tracker, skip the skill's "Quiz the user" step: do not present the breakdown, ask for approval or open an editor; self-lint the breakdown and publish it straight away. Any other source (a plan, a conversation, an unpublished draft) gets one ask-user question before publishing: _Publish_ or _Cancel_, with the ticket titles one line each.
 - **Self-lint before publishing.** Check the draft breakdown and fix every failure without asking the user, then re-check; only then publish. The four checks:
   1. Every ticket has acceptance criteria.
   2. Blocking edges reference real tickets in this breakdown and are acyclic.
