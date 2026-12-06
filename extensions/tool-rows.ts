@@ -516,17 +516,20 @@ const AGENT_NOTICE_TYPE = "subagent-notification";
 /** A finished-agents message as rows: one per agent, its time, duration and spend in the gutter. */
 function agentNoticeRows(component: any, width: number): string[] {
 	const details = component.message.details;
-	const at = finite(component.timestamp) ? component.timestamp : undefined;
-	return [details, ...(details.others ?? [])].flatMap((notice: any) =>
-		new Rows(agentNoticeRow(notice, Boolean(component._expanded)), {
+	const ended = finite(component.timestamp) ? component.timestamp : undefined;
+	return [details, ...(details.others ?? [])].flatMap((notice: any) => {
+		const duration = finite(notice.durationMs) ? notice.durationMs : undefined;
+		// Start time beside the duration, as on tool rows.
+		const start = ended !== undefined && duration !== undefined ? ended - duration : ended;
+		return new Rows(agentNoticeRow(notice, Boolean(component._expanded)), {
 			dim: true,
 			pad: component.outputPad,
 			gutter: () => {
-				const time = gutterText(at, finite(notice.durationMs) ? notice.durationMs : undefined, muted);
+				const time = gutterText(start, duration, muted);
 				return [`${time}  ${muted(agentStats(Number(notice.totalTokens) || 0, Number(notice.toolUses) || 0))}`, time];
 			},
-		}).render(width),
-	);
+		}).render(width);
+	});
 }
 
 // The transcript container (the one holding messages and tool calls): Pi's plain notices
