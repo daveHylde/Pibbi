@@ -22,6 +22,7 @@ import {
 	READY_PROMPT,
 	REVIEW_HEADING,
 } from "./dialog-copy.ts";
+import { WrappedHint } from "./components/wrapped-hint.ts";
 import type { StatefulView } from "./stateful-view.ts";
 import type { TabComponents } from "./tab-components.ts";
 
@@ -33,13 +34,8 @@ const REVIEW_NOTE_LABEL = "Note";
 const SAVED_NOTE_LABEL = "Note for this answer:";
 
 /**
- * Single-row, width-clipped chrome cell. The footer row count is invariant
- * (`QuestionTabStrategy.footerRowCount = 2`) — pi-tui's `Text` word-wraps when
- * the styled hint exceeds `width`, inflating that row count and desyncing the
- * `bodyHeight + footerRowCount` math in `DialogView.render`. Clipping with
- * `truncateToWidth` (ANSI-aware, matches `multi-select-view.ts` usage) keeps
- * the hint on one line; the collapse affordance falls off the right edge with
- * `…` on terminals too narrow to advertise it.
+ * Single-row, width-clipped chrome cell (`truncateToWidth`, ANSI-aware) for rows that must
+ * not crowd the card: the saved-note row and the submit prompt.
  */
 class OneLineClippedText implements Component {
 	constructor(
@@ -58,14 +54,16 @@ class OneLineClippedText implements Component {
 	handleInput(_data: string): void {}
 }
 
+/** Rendered rows of a component list at `width`. */
+export function renderedRows(components: readonly Component[], width: number): number {
+	return components.reduce((rows, c) => rows + c.render(width).length, 0);
+}
+
 /**
  * Per-tab content provider. Pure functional — closes over construction-time
  * config; per-tick state threads through method args.
  */
 export interface TabContentStrategy {
-	/** Total RENDERED footer rows — MUST equal what `footerRows()` actually emits. Drives residual math. */
-	readonly footerRowCount: number;
-
 	/** Variable rows above the body, after top chrome (border + tabBar + Spacer). */
 	headingRows(state: DialogState): Component[];
 
@@ -75,7 +73,7 @@ export interface TabContentStrategy {
 	/** Optional rows between body's trailing Spacer and the footer. */
 	midRows(state: DialogState): Component[];
 
-	/** Footer rows below the bottom border. Rendered row count MUST equal `footerRowCount`. */
+	/** Footer rows below the body; `DialogView` measures them by rendering (the hint may wrap). */
 	footerRows(state: DialogState): Component[];
 
 	/** Row range of the focused item within the body's rendered output, or undefined if no interactive focus. */
@@ -96,9 +94,6 @@ export interface QuestionTabStrategyConfig {
 }
 
 export class QuestionTabStrategy implements TabContentStrategy {
-	/** Spacer(1) + OneLineClippedText(hint, 1) = 2 rendered rows. */
-	readonly footerRowCount = 2;
-
 	constructor(private readonly config: QuestionTabStrategyConfig) {}
 
 	headingRows(state: DialogState): Component[] {
@@ -144,17 +139,11 @@ export class QuestionTabStrategy implements TabContentStrategy {
 
 	footerRows(state: DialogState): Component[] {
 		const question = this.config.questions[state.currentTab];
-		// OneLineClippedText (not pi-tui `Text`) — `buildHintText` includes the collapse
-		// affordance, pushing the rendered string past 80 columns; `Text` would wrap and
-		// break the strategy's `footerRowCount = 2` invariant. Clipping on narrow terminals
-		// drops the trailing parts (collapse hint first, then cancel) with `…`.
 		return [
 			new Spacer(1),
-			new OneLineClippedText(
-				this.config.theme.fg(
-					"dim",
-					buildHintText(question, this.config.isMulti, state, this.config.collapseKey, this.config.notesKey),
-				),
+			new WrappedHint(
+				buildHintText(question, this.config.isMulti, state, this.config.collapseKey, this.config.notesKey),
+				(s) => this.config.theme.fg("dim", s),
 				1,
 			),
 		];
@@ -179,9 +168,6 @@ export interface SubmitTabStrategyConfig {
 }
 
 export class SubmitTabStrategy implements TabContentStrategy {
-	/** Spacer(1) + Text(prompt, 1) + submitPicker(2) + OneLineClippedText(hint, 1) = 5 rendered rows. Fallback path lands at 5 via 2 Spacer(1)s in the picker slot. */
-	readonly footerRowCount = 5;
-
 	constructor(private readonly config: SubmitTabStrategyConfig) {}
 
 	headingRows(_state: DialogState): Component[] {
@@ -256,23 +242,20 @@ export class SubmitTabStrategy implements TabContentStrategy {
 						"warning",
 						`${t("review.incomplete", INCOMPLETE_WARNING_PREFIX)} ${missing.join(", ")}`,
 					);
-		// One row, never wrapped: `footerRowCount` counts it as one, and a wrapped prompt
-		// (long list of unanswered headers) would desync the chrome's row math (#261).
+		// One row, never wrapped: a long list of unanswered headers must not crowd the card (#261).
 		const out: Component[] = [new Spacer(1), new OneLineClippedText(promptText, 1)];
 		if (this.config.submitPicker) {
 			out.push(this.config.submitPicker);
 		} else {
-			// Padding when the picker isn't wired — keeps rendered row count at footerRowCount=5.
+			// Padding when the picker isn't wired — keeps the picker's two rows.
 			out.push(new Spacer(1));
 			out.push(new Spacer(1));
 		}
 		// Bottom key-hint row, mirroring QuestionTabStrategy's footer idiom (one dim
 		// `·`-joined line below everything) — the prompt reads straight into its picker
-		// with no hint wedged between them. Always present so footerRowCount stays
-		// exactly 5. OneLineClippedText (not pi-tui Text) — a wrapped hint would inflate
-		// the footer past footerRowCount and desync the chrome's cross-tab height math.
+		// with no hint wedged between them.
 		out.push(
-			new OneLineClippedText(this.config.theme.fg("dim", buildSubmitHintText(state, this.config.notesKey)), 1),
+			new WrappedHint(buildSubmitHintText(state, this.config.notesKey), (s) => this.config.theme.fg("dim", s), 1),
 		);
 		return out;
 	}

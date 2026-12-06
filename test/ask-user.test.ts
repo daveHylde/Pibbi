@@ -122,3 +122,56 @@ test("a preview box fills the column it sits in", () => {
 	assert.equal(innerWidth, 76, "content width is the column, not the widest line");
 	assert.equal(boxWidth, innerWidth + BORDER_HORIZONTAL_OVERHEAD + 2 * BORDER_INNER_PADDING_HORIZONTAL);
 });
+
+test("the list reserves the tallest focused row, so moving the cursor never resizes it", () => {
+	const theme = {
+		selectedText: (text: string) => text,
+		description: (text: string) => text,
+		scrollInfo: (text: string) => text,
+		marker: (text: string) => text,
+	};
+	const select = new WrappingSelect(
+		[
+			{ kind: "option", label: "Short", description: "One row." },
+			{ kind: "option", label: "Long", description: "word ".repeat(40).trim() },
+			{ kind: "other", label: "Type something." },
+		],
+		10,
+		theme,
+	);
+	select.setFocused(true);
+	const heights = [0, 1, 2].map((index) => {
+		select.setSelectedIndex(index);
+		return select.render(40).length;
+	});
+	const reserved = select.maxRenderedRows(40);
+	assert.equal(reserved, Math.max(...heights));
+	assert.ok(heights.some((h) => h < reserved), "focus on a short row renders fewer rows than reserved");
+});
+
+test("the key hint wraps between parts instead of clipping", async () => {
+	const { WrappedHint } = await import("../vendor/rpiv-ask-user-question/view/components/wrapped-hint.ts");
+	const parts = ["enter select", "↑↓ move", "tab next", "esc cancel", "Ctrl+] collapse", "shift+enter newline", "ctrl+u clear"];
+	const hint = new WrappedHint(parts.join(" · "), (s) => s, 1).render(40);
+	assert.ok(hint.length > 1, "hint takes more than one row at 40 cells");
+	for (const row of hint) {
+		assert.ok(visibleWidth(row) <= 40, row);
+		assert.ok(!row.includes("…"), `no clipped part: ${row}`);
+		assert.ok(!/·\s*$/u.test(row) && !/^\s*·/u.test(row), `breaks between parts: ${row}`);
+	}
+	assert.deepEqual(hint.map((r) => r.trim()).join(" · ").split(" · "), parts, "every part shown, in order");
+	assert.deepEqual(new WrappedHint("a · b", (s) => s, 1).render(80), [" a · b"], "fits → one row");
+});
+
+test("the card takes Pi's editor slot; a parallel question stacks as an overlay", async () => {
+	const { resolvePresentation } = await import("../vendor/rpiv-ask-user-question/presentation.ts");
+	const first = resolvePresentation();
+	assert.equal(first.overlay, false, "inline, so the transcript shrinks above it");
+	const second = resolvePresentation();
+	assert.equal(second.overlay, true, "slot held → overlay");
+	first.release?.();
+	first.release?.();
+	const third = resolvePresentation();
+	assert.equal(third.overlay, false, "released slot is free again");
+	third.release?.();
+});

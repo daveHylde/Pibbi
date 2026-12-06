@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.6.2] - 2026-12-06
+
+### Fixes
+
+- **The ask-user card no longer hides the newest transcript rows.** It sits in Pi's editor slot, so the transcript shrinks to fit above it; a second question asked in parallel, or one opened over `/btw`, still stacks as an overlay. Nothing to do.
+- **The ask-user card holds one height for the whole round.** Moving between options, onto "Type something." or to another question no longer resizes it: the card reserves the tallest question in any focus state. Nothing to do.
+- **Every key hint shows.** The hint row wraps between hints instead of cutting the last ones off with `…`. Nothing to do. Verified by `test/ask-user.test.ts`.
+
 ## [2.6.1] - 2026-12-05
 
 ### Fixes

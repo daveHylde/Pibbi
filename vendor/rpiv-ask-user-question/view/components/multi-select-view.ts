@@ -95,6 +95,25 @@ export class MultiSelectView implements StatefulView<MultiSelectViewProps> {
 		return this.layout(width).lines.length;
 	}
 
+	/**
+	 * Pibbi fork: height with the tallest description showing. Only the live row carries its
+	 * description, so the dialog reserves this many rows to keep the card still as focus moves.
+	 */
+	maxHeight(width: number): number {
+		const contentWidth = Math.max(1, width - this.prefixVisibleWidth());
+		const descriptionRows = (i: number) => {
+			const d = this.question.options[i]?.description;
+			return d ? wrapTextWithAnsi(d, contentWidth).length : 0;
+		};
+		let shown = 0;
+		let tallest = 0;
+		for (let i = 0; i < this.question.options.length; i++) {
+			if (this.props.rows[i]?.active) shown = descriptionRows(i);
+			tallest = Math.max(tallest, descriptionRows(i));
+		}
+		return this.naturalHeight(width) - shown + tallest;
+	}
+
 	private layout(width: number): MultiSelectLayout {
 		if (this.cachedLayout?.width === width) return this.cachedLayout.value;
 

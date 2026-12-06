@@ -7,7 +7,7 @@ import type { TabBar } from "./components/tab-bar.ts";
 import { computeScrollStart, decorateOverflow } from "./scroll-window.ts";
 import type { StatefulView } from "./stateful-view.ts";
 import type { TabComponents } from "./tab-components.ts";
-import { QuestionTabStrategy, SubmitTabStrategy, type TabContentStrategy } from "./tab-content-strategy.ts";
+import { QuestionTabStrategy, renderedRows, SubmitTabStrategy, type TabContentStrategy } from "./tab-content-strategy.ts";
 
 export {
 	COLLAPSED_HINT_TEMPLATE,
@@ -42,6 +42,13 @@ function trimTrailingBlanks(lines: readonly string[]): string[] {
 	let end = lines.length;
 	while (end > 0 && (lines[end - 1] ?? "").trim() === "") end--;
 	return lines.slice(0, end);
+}
+
+/** Blank rows inserted just above the footer, so the options stay put and the hint stays at the bottom. */
+function padAboveFooter(lines: readonly string[], rows: number, footerRows: number): string[] {
+	if (rows <= 0) return [...lines];
+	const at = lines.length - footerRows;
+	return [...lines.slice(0, at), ...Array<string>(rows).fill(""), ...lines.slice(at)];
 }
 
 /** Terminal too small for any middle content — show just chrome, hard-clamped to termRows. */
@@ -146,12 +153,12 @@ export class DialogView implements StatefulView<DialogProps> {
 		// Cache heading rows (avoid double construction in render and container build).
 		const headingRowCache = strategy.headingRows(state);
 		// Rendered rows, not components: a long question wraps.
-		const headingHeight = headingRowCache.reduce((rows, c) => rows + c.render(width).length, 0);
+		const headingHeight = renderedRows(headingRowCache, width);
 
-		// Fixed region sizes (deterministic from structure). The fork's TabBar.render() returns
-		// one row, and the container adds one Spacer under it.
+		// Fixed region sizes. The fork's TabBar.render() returns one row, and the container adds
+		// one Spacer under it. The footer is measured: its key hint wraps rather than clips.
 		const topFixed = 1 + (this.config.isMulti && this.config.tabBar ? 1 : 0) + 1;
-		const bottomFixed = strategy.footerRowCount;
+		const bottomFixed = renderedRows(strategy.footerRows(state), width);
 		const termRows = this.config.getTerminalRows();
 
 		this.allotBodyRows(
@@ -161,10 +168,14 @@ export class DialogView implements StatefulView<DialogProps> {
 
 		const natural = this.buildContainerFromStrategy(strategy, headingRowCache).render(width);
 
-		// Pibbi fork: no residual spacer. Upstream padded the dialog below its footer to a
-		// stable height across tabs; that padding is the dead band the card dragged around.
-		// The band is content-sized now, and only the overflow partition below touches rows.
-		if (natural.length <= termRows) return trimTrailingBlanks(natural);
+		// Pibbi fork: the card holds one height for the whole round — the tallest question tab
+		// in any focus state — so moving the cursor or switching tabs never resizes it. The
+		// padding sits above the footer (upstream padded below it, a dead band under the hint).
+		if (natural.length <= termRows) {
+			const trimmed = trimTrailingBlanks(natural);
+			const target = Math.min(termRows, this.roundHeight(width, topFixed));
+			return padAboveFooter(trimmed, target - trimmed.length, bottomFixed);
+		}
 
 		// OVERFLOW — apply 3-region partition with scroll-to-focus. The heading joins the
 		// fixed top whenever the body keeps a usable window, so the question being answered
@@ -202,6 +213,44 @@ export class DialogView implements StatefulView<DialogProps> {
 		// Safety: never exceed terminal rows (covers the availableMiddle === 0 case
 		// where topFixed + bottomFixed > termRows).
 		return result.length > termRows ? result.slice(0, termRows) : result;
+	}
+
+	/**
+	 * Tallest any question tab gets with its editors closed: heading, the body with its
+	 * tallest option focused (description or preview), a saved-note row, and the footer in
+	 * its longest hint variant (typing on the custom row). An open notes editor or the submit
+	 * tab may still exceed it; the card then grows for as long as they need.
+	 */
+	private roundHeight(width: number, topFixed: number): number {
+		const state = this.liveProps.state;
+		const strategy = this.questionStrategy;
+		let tallest = 0;
+		for (let tab = 0; tab < this.config.questions.length; tab++) {
+			const resting = { ...state, currentTab: tab, notesVisible: false, inputMode: false };
+			const typing = { ...resting, inputMode: true };
+			const rows =
+				topFixed +
+				renderedRows(strategy.headingRows(resting), width) +
+				this.maxBodyRows(tab, width) +
+				1 +
+				// The saved-note row, reserved before the first note is saved.
+				Math.max(1, renderedRows(strategy.midRows(resting), width)) +
+				Math.max(
+					renderedRows(strategy.footerRows(resting), width),
+					renderedRows(strategy.footerRows(typing), width),
+				);
+			tallest = Math.max(tallest, rows);
+		}
+		return tallest;
+	}
+
+	private maxBodyRows(tab: number, width: number): number {
+		const components = this.config.tabsByIndex[tab];
+		if (!components) return 0;
+		if (this.config.questions[tab]?.multiSelect === true && components.multiSelect) {
+			return components.multiSelect.maxHeight(width);
+		}
+		return components.preview.maxNaturalHeight(width);
 	}
 
 	/** Rows between the body and the footer: the body's trailing Spacer(1) plus any mid rows (e.g. the notes editor). */
