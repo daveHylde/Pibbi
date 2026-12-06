@@ -388,7 +388,7 @@ Subagents are specialists, so they get minimal context by default:
   `smallest-change`. The orchestration rules (`output-style`,
   `subagent-dispatch`, `main-thread-writes`, `one-slice`, `human-steps`) are main's.
 - No Pi docs block and no memory policy; harness and memory questions are main's.
-- Pibbi's Explore, Verifier, CorrectnessReviewer, Researcher and Browser load
+- Pibbi's Explore, Verifier, CorrectnessReviewer, LightReviewer, Researcher and Browser load
   no skill index (`skills: false`); Diagnoser and SpecReviewer load their one skill.
 
 A subagent is recognised by the `<active_agent name="…"/>` marker
@@ -807,7 +807,7 @@ Pibbi appends one line per usage event to `pibbi-stats.jsonl` in the agent
 dir: timestamp, session id, event kind and name, never content, never sent
 anywhere. Kinds: tool calls and tool errors by tool name, skill loads (a
 `SKILL.md` read or `/skill:<name>`), slash commands, compactions, handoffs,
-verify-gate verdicts, `task_done` outcomes (a verdict, or `no diff`), and the
+verify-gate verdicts, `task_done` outcomes (a verdict, `no diff`, or `gate off`), and the
 edit/write calls each finished subagent made (`subagent_writes`, with a count).
 A failed write is dropped; recording never blocks a tool call.
 
@@ -819,6 +819,36 @@ file, never-used and oldest first), the top tool errors, gate verdict and
 the sessions where general-purpose subagents made more than 3 writes ("main
 writes, subagents read" breached). It only reports: it never deletes, hides
 or rewrites anything.
+
+## Verify gate
+
+When the agent calls `task_done` and the task left a diff (uncommitted work or
+commits made during the task; lockfiles and `.pi/` runtime files do not count),
+the gate reviews it. No diff: skipped silently. Two strengths:
+
+- **Light** (default): one `LightReviewer` subagent checks correctness and
+  spec in one pass, 1 round, 5-minute timeout. It runs no tests unless the
+  repo sets a `quickTest`.
+- **Full**: Verifier, CorrectnessReviewer and SpecReviewer in parallel, up to
+  2 rounds (findings go back to the agent once), 10-minute timeout. The ship
+  path always runs full: the `verify_gate` tool (autoship, PR flows) and
+  `/verify full`.
+
+Each round ends passed, problems found, or not verified (a reviewer or test
+timed out or was throttled). `/verify` runs the configured mode on demand.
+
+Configure per repo in `.pi/settings.json`:
+
+```json
+{ "pibbi": { "verifyGate": { "mode": "light", "quickTest": "npx vitest related --run" } } }
+```
+
+- `mode`: `light` (default), `full`, or `off` (`task_done` skips the gate;
+  `/verify full` still reviews the work).
+- `quickTest`: a command the light review runs first, with the changed code
+  files appended as arguments (`"$@"`), capped at 3 minutes; past that the
+  round is not verified, a non-zero exit is a problem found. Unset: no tests.
+  The command is read from the working tree.
 
 ## Skills
 

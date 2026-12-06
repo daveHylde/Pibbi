@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.17.0] - 2026-12-06
+
+### Changes
+
+- **The verify gate reviews light by default, full on ship.** `task_done` with a diff now launches one combined `LightReviewer` subagent (new agent definition, no model pin) that checks correctness and spec in one pass: 1 round, 5-minute timeout, no Verifier. Problems found hand over to you instead of looping. Full review (Verifier, CorrectnessReviewer, SpecReviewer in parallel, up to 2 rounds, 10-minute timeout) runs on the ship path: the `verify_gate` tool and `/verify full`. The diff-size tiering (`SMALL_DIFF_LINES`) is gone. A repo's `.pi/settings.json` sets `pibbi.verifyGate.mode` (`light`, `full` or `off`; `/verify` runs it) and an optional `pibbi.verifyGate.quickTest` command the light review runs first on the changed code files, capped at 3 minutes (past that: not verified). A `task_done` skipped by `mode: off` records `gate off` in usage stats. **Action:** set `mode: full` in repos that want the old every-task full review. Verified by `test/verify-gate.test.ts` (gate driven through a fake host with real git) and `npm run smoke`.
+
 ## [2.16.0] - 2026-12-06
 
 ### Changes

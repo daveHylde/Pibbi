@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { expect } from "./expect.ts";
-import { conversation, fastForwarded, gateCommand, isCode, judge as judgeReports, MAX_ROUNDS, mergeAdjusted, nextStep, numstat, overall, reviewersFor, SMALL_DIFF_LINES, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
+import verifyGate from "../extensions/verify-gate/index.ts";
+import { conversation, fastForwarded, gateCommand, gateSettings, isCode, judge as judgeReports, LIMITS, mergeAdjusted, nextStep, overall, QUICK_TEST_TIMEOUT_MS, reviewersFor, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 test("isCode skips docs, lockfiles and .pi runtime state but keeps agent prompts", () => {
 	for (const f of ["src/a.ts", "Makefile", "agent/agents/Verifier.md", "AGENTS.md", "agent/AGENTS.md", "skills/x/SKILL.md", ".pi/agents/Foo.md"]) expect(isCode(f)).toBe(true);
@@ -10,23 +11,25 @@ test("isCode skips docs, lockfiles and .pi runtime state but keeps agent prompts
 
 const all = ["Verifier", "CorrectnessReviewer", "SpecReviewer"];
 
-test("reviewersFor scales with the diff: none, docs-only, small code, large code", () => {
-	expect(reviewersFor([])).toEqual([]); // no diff: gate skipped
-	expect(reviewersFor([{ file: "pnpm-lock.yaml", lines: 900 }, { file: ".pi/remote-pi/config.json", lines: 2 }])).toEqual([]); // only lockfiles and pi runtime state
-	expect(reviewersFor([{ file: "README.md", lines: 400 }, { file: "docs/a.md", lines: 3 }])).toEqual(["SpecReviewer"]);
-	expect(reviewersFor([{ file: "src/a.ts", lines: 4 }, { file: "README.md", lines: 300 }])).toEqual(["Verifier"]);
-	expect(reviewersFor([{ file: "src/a.ts", lines: SMALL_DIFF_LINES }])).toEqual(["Verifier"]);
-	expect(reviewersFor([{ file: "src/a.ts", lines: 30 }, { file: "src/b.ts", lines: SMALL_DIFF_LINES - 29 }])).toEqual(all);
-	expect(reviewersFor([{ file: "skills/x/SKILL.md", lines: 200 }])).toEqual(all); // agent prompts are code
+test("reviewersFor: light is the one combined reviewer, full is all three, no reviewable diff is none", () => {
+	for (const review of ["light", "full"] as const) {
+		expect(reviewersFor([], review)).toEqual([]); // no diff: gate skipped
+		expect(reviewersFor(["pnpm-lock.yaml", ".pi/remote-pi/config.json"], review)).toEqual([]); // only lockfiles and pi runtime state
+	}
+	for (const files of [["src/a.ts"], ["README.md"], ["skills/x/SKILL.md", "bun.lock"]]) {
+		expect(reviewersFor(files, "light")).toEqual(["LightReviewer"]);
+		expect(reviewersFor(files, "full")).toEqual(all);
+	}
 });
 
-test("numstat counts added plus removed lines per file; binary files count zero", () => {
-	expect(numstat("3\t2\tsrc/a.ts\n0\t10\tREADME.md\n-\t-\tlogo.png\n")).toEqual([
-		{ file: "src/a.ts", lines: 5 },
-		{ file: "README.md", lines: 10 },
-		{ file: "logo.png", lines: 0 },
-	]);
-	expect(numstat("")).toEqual([]);
+test("gateSettings reads pibbi.verifyGate; light by default, unknown values fall back", () => {
+	const cfg = (verifyGate: unknown) => JSON.stringify({ pibbi: { verifyGate } });
+	expect(gateSettings(undefined)).toEqual({ mode: "light", quickTest: undefined });
+	expect(gateSettings("{")).toEqual({ mode: "light", quickTest: undefined });
+	expect(gateSettings(cfg({ mode: "full" })).mode).toBe("full");
+	expect(gateSettings(cfg({ mode: "off" })).mode).toBe("off");
+	expect(gateSettings(cfg({ mode: "heavy", quickTest: "" }))).toEqual({ mode: "light", quickTest: undefined });
+	expect(gateSettings(cfg({ quickTest: "npx vitest related --run" })).quickTest).toBe("npx vitest related --run");
 });
 
 const ok = "FINDINGS: NONE";
@@ -79,13 +82,30 @@ test("overall: problems found beat not verified, which beats passed", () => {
 	expect(overall(["not verified", "problems found", "passed"])).toBe("problems found");
 });
 
-test("round cap: problems go back for fixing once, then stop at round 2", () => {
-	expect(MAX_ROUNDS).toBe(2);
-	expect(nextStep("problems found", 1)).toBe("fix");
-	expect(nextStep("problems found", 2)).toBe("stop");
-	expect(nextStep("passed", 1)).toBe("done");
-	expect(nextStep("not verified", 1)).toBe("not verified");
-	expect(nextStep("not verified", 2)).toBe("not verified");
+test("full round cap: problems go back for fixing once, then stop at round 2; 10-minute timeout", () => {
+	expect(LIMITS.full).toEqual({ rounds: 2, timeoutMs: 10 * 60_000 });
+	expect(nextStep("problems found", 1, "full")).toBe("fix");
+	expect(nextStep("problems found", 2, "full")).toBe("stop");
+	expect(nextStep("passed", 1, "full")).toBe("done");
+	expect(nextStep("not verified", 1, "full")).toBe("not verified");
+	expect(nextStep("not verified", 2, "full")).toBe("not verified");
+});
+
+test("light round cap is 1 and its 5-minute timeout yields not verified", () => {
+	expect(LIMITS.light).toEqual({ rounds: 1, timeoutMs: 5 * 60_000 });
+	expect(nextStep("problems found", 1, "light")).toBe("stop");
+	expect(nextStep("passed", 1, "light")).toBe("done");
+	expect(judge({ LightReviewer: "(LightReviewer timed out after 5 minutes)" })).toMatchObject({ verdict: "not verified", LightReviewer: "not verified" });
+	expect(judge({ LightReviewer: "FINDINGS: 1" })).toMatchObject({ verdict: "problems found", verifierOk: true });
+	expect(judge({ LightReviewer: ok }).verdict).toBe("passed");
+});
+
+test("a quickTest failure finds problems, a killed one is not verified; neither counts as the Verifier", () => {
+	const quick = (ok: boolean, killed = false) => ({ command: "t", ok, code: ok ? 0 : 1, output: "", killed });
+	expect(QUICK_TEST_TIMEOUT_MS).toBe(3 * 60_000);
+	expect(judge({ LightReviewer: ok }, undefined, quick(true)).verdict).toBe("passed");
+	expect(judge({ LightReviewer: ok }, undefined, quick(false))).toMatchObject({ verdict: "problems found", verifierOk: true });
+	expect(judge({ LightReviewer: ok }, undefined, quick(false, true)).verdict).toBe("not verified");
 });
 
 test("gateCommand: missing file is no gate, a broken file throws", () => {
@@ -283,4 +303,147 @@ test("snapshot ignores changes made before it and sees edits, new files and comm
 	await writeFile(join(dir, "c.ts"), "untracked");
 	expect(await diff(before, await snapshot(git))).toEqual(["b.ts", "c.ts"]);
 	expect(await git(["status", "--short", "a.ts"])).toBe("M a.ts"); // real index untouched
+});
+
+// The gate driven end to end through a fake host: real git in a temp repo, a stub subagent fleet that records
+// which reviewers were spawned and answers with a passing report.
+async function gateHost(settings?: object) {
+	const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const dir = await mkdtemp(join(tmpdir(), "vg-host-"));
+	const sh = (cmd: string, args: string[], cwd = dir) => spawnSync(cmd, args, { cwd, encoding: "utf8" });
+	sh("git", ["init", "-q", "-b", "main"]);
+	await writeFile(join(dir, "a.ts"), "1\n");
+	if (settings) {
+		await mkdir(join(dir, ".pi"));
+		await writeFile(join(dir, ".pi", "settings.json"), JSON.stringify({ pibbi: { verifyGate: settings } }));
+	}
+	sh("git", ["add", "-A"]);
+	sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
+	sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	const spawned: string[] = [];
+	const execs: { command: string; args: string[]; timeout?: number }[] = [];
+	const messages: string[] = [];
+	const bus = new Map<string, Array<(d: any) => void>>();
+	const emit = (name: string, d: any) => {
+		for (const h of bus.get(name) ?? []) h(d);
+	};
+	const handlers = new Map<string, (e: any, ctx: any) => unknown>();
+	const tools = new Map<string, any>();
+	const commands = new Map<string, any>();
+	const pi = {
+		on: (name: string, h: any) => handlers.set(name, h),
+		events: {
+			on: (name: string, h: (d: any) => void) => {
+				bus.set(name, [...(bus.get(name) ?? []), h]);
+				return () => bus.set(name, (bus.get(name) ?? []).filter((x) => x !== h));
+			},
+			emit: (name: string, d: any) => {
+				if (name === "subagents:rpc:spawn") {
+					spawned.push(d.type);
+					const id = `agent-${spawned.length}`;
+					const result = d.type === "Verifier" ? "VERDICT: PASS" : "FINDINGS: NONE";
+					setImmediate(() => {
+						emit(`subagents:rpc:spawn:reply:${d.requestId}`, { success: true, data: { id } });
+						emit("subagents:completed", { id, result });
+					});
+				} else emit(name, d);
+			},
+		},
+		registerTool: (t: any) => tools.set(t.name, t),
+		registerCommand: (name: string, c: any) => commands.set(name, c),
+		registerMessageRenderer: () => {},
+		sendMessage: (m: any) => messages.push(m.content),
+		exec: async (command: string, args: string[], opts: { cwd?: string; timeout?: number }) => {
+			execs.push({ command, args, timeout: opts.timeout });
+			if (command === "bash" && args.join(" ").includes("sleep")) return { code: 143, stdout: "", stderr: "", killed: true };
+			const p = sh(command, args, opts.cwd);
+			return { code: p.status, stdout: p.stdout, stderr: p.stderr, killed: false };
+		},
+	};
+	verifyGate(pi as any);
+	const ctx = {
+		cwd: dir,
+		hasUI: true,
+		isIdle: () => true,
+		hasPendingMessages: () => false,
+		waitForIdle: async () => {},
+		sessionManager: { getBranch: () => [] },
+		ui: { notify: () => {}, setStatus: () => {} },
+	};
+	await handlers.get("before_agent_start")!({ prompt: "change a.ts" }, ctx);
+	return {
+		dir,
+		spawned,
+		execs,
+		messages,
+		write: (f: string, s: string) => writeFile(join(dir, f), s),
+		taskDone: async () => {
+			await tools.get("task_done").execute();
+			await handlers.get("agent_settled")!({}, ctx);
+		},
+		verifyGate: () => tools.get("verify_gate").execute("id", { path: dir }, undefined, undefined, ctx),
+		verify: (args: string) => commands.get("verify").handler(args, ctx),
+	};
+}
+
+test("task_done with a diff launches exactly the one combined light reviewer by default", async () => {
+	const h = await gateHost();
+	await h.write("a.ts", "2\n");
+	await h.taskDone();
+	expect(h.spawned).toEqual(["LightReviewer"]);
+	expect(h.messages.at(-1)).toContain("passed");
+});
+
+test("verify_gate and /verify full launch the full set; plain /verify runs the configured light review", async () => {
+	const ship = await gateHost();
+	await ship.write("a.ts", "2\n");
+	expect((await ship.verifyGate()).content[0].text).toContain("passed");
+	expect([...ship.spawned].sort()).toEqual([...all].sort());
+	const full = await gateHost();
+	await full.write("a.ts", "2\n");
+	await full.verify("full");
+	expect([...full.spawned].sort()).toEqual([...all].sort());
+	const plain = await gateHost();
+	await plain.write("a.ts", "2\n");
+	await plain.verify("");
+	expect(plain.spawned).toEqual(["LightReviewer"]);
+});
+
+test("mode full makes task_done run the full set; mode off skips it, /verify full still runs", async () => {
+	const full = await gateHost({ mode: "full" });
+	await full.write("a.ts", "2\n");
+	await full.taskDone();
+	expect([...full.spawned].sort()).toEqual([...all].sort());
+	const off = await gateHost({ mode: "off" });
+	await off.write("a.ts", "2\n");
+	await off.taskDone();
+	expect(off.spawned).toEqual([]);
+	expect(off.messages).toEqual([]);
+	await off.verify("full");
+	expect([...off.spawned].sort()).toEqual([...all].sort());
+});
+
+test("light review runs the configured quickTest with the changed files; with no config it runs nothing", async () => {
+	const quick = await gateHost({ quickTest: "npx vitest related --run" });
+	await quick.write("a.ts", "2\n");
+	await quick.write("b.ts", "new\n");
+	await quick.write("notes.md", "docs\n");
+	await quick.taskDone();
+	const run = quick.execs.filter((e) => e.command === "bash");
+	expect(run).toEqual([{ command: "bash", args: ["-c", 'npx vitest related --run "$@"', "quick-test", "a.ts", "b.ts"], timeout: QUICK_TEST_TIMEOUT_MS }]);
+	expect(quick.spawned).toEqual(["LightReviewer"]);
+	const none = await gateHost();
+	await none.write("a.ts", "2\n");
+	await none.taskDone();
+	expect(none.execs.filter((e) => e.command === "bash")).toEqual([]);
+});
+
+test("a quickTest that runs past 3 minutes leaves the light review not verified", async () => {
+	const h = await gateHost({ quickTest: "sleep 999" });
+	await h.write("a.ts", "2\n");
+	await h.taskDone();
+	expect(h.messages.at(-1)).toContain("verify-gate round 1: not verified");
+	expect(h.messages.at(-1)).toContain("quickTest not verified (timed out)");
 });
