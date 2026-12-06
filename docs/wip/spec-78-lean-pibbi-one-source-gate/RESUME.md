@@ -35,6 +35,12 @@ Human checks to file: /pibbi doctor + startup line live (failed pi-memory-consol
 - Amendment follow-ups reuse the original ticket branch/worktree, merge tip first.
 - #83 gate diff = task snapshot, not fork point (user approved deviation from spec, 2026-12-06).
 
+- Before marking #87 ready: merge origin/main (PR #91 = fix/spec-tickets-quiet v2.6.5) into spec branch; CHANGELOG/version → next after tip. #88 already carries that branch's content.
+- #89, #90 out of scope; #86 must not contradict them.
+- Dotfiles: pull --rebase before any commit (c234b2f from coordinating session).
+- Review fixes: branch 78-review-fixes (list /tmp/spec78-review-fixes.md), in flight.
+- Item 11 added: doctor warns on disabled core rule with no AGENTS.md copy (coordinator reported 64d9db9 regression; fixed in dotfiles main by coordinator).
+
 ## Open decisions
 
 None.
