@@ -91,3 +91,22 @@ test("every prompt template routes to a shipped skill of the same name", () => {
 		assert.match(prompt.body, /\$ARGUMENTS/, `prompts/${name}.md drops the arguments`);
 	}
 });
+
+test("/to-tickets self-lints the breakdown and fixes it before publishing, without asking", () => {
+	const body = prompts().get("to-tickets")?.body ?? "";
+	const lint = /\*\*Self-lint before publishing\.\*\*([^\n]*(?:\n {2,}[^\n]*)*)/.exec(body);
+	assert.ok(lint, "prompts/to-tickets.md has no self-lint step");
+	const step = lint[1];
+	for (const check of [
+		/acceptance criteria/i,
+		/acyclic/i,
+		/real tickets?/i,
+		/user stor(y|ies)[^\n]*covered|cover[^\n]*user stor(y|ies)/i,
+		/context window/i,
+	]) {
+		assert.match(step, check, `self-lint step misses ${check}`);
+	}
+	assert.match(step, /uncovered[^\n]*(add|fix)/i, "an uncovered story must add or fix a ticket");
+	assert.match(step, /without asking/i, "self-lint fixes must not ask the user");
+	assert.match(step, /only then publish/i, "self-lint must run before publishing");
+});
