@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.6.3] - 2026-12-06
+
+### Changes
+
+- **Tool rows and progress notes read in their icon's colour.** A tool row's label takes its icon's colour (cyan reads, yellow edits, magenta commands and other tools), and a progress note's paragraph takes the blue of its ⓘ. Replies with status marks keep their colours; tool summaries (`+12/-0`, `22 lines`) are unchanged. Nothing to do. Verified by `test/tool-rows.test.ts`.
+
 ## [2.6.2] - 2026-12-06
 
 ### Fixes

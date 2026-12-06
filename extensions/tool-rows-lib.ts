@@ -244,18 +244,33 @@ export function placeReply(lines: string[], W: number, pad: number): string[] {
 	const margin = " ".repeat(frame(W, pad).iconStart);
 	const lead = " ".repeat(pad);
 	let marked = false;
+	let note = false; // inside the paragraph a note icon opens
 	return lines.map((line) => {
 		const zone = line.match(ZONES)![1];
 		const rest = line.slice(zone.length);
 		if (!rest.startsWith(lead)) {
 			marked = false;
+			note = false;
 			return rest ? zone + margin + " ".repeat(ICON_COL) + rest : line;
 		}
-		const body = rest.slice(pad);
-		if (STATUS_ICON.test(body)) marked = true;
+		let body = rest.slice(pad);
+		const icon = body.match(STATUS_ICON)?.[0];
+		if (icon) marked = true;
 		else if (!(marked && HANG.test(body) && body.trim())) marked = false;
+		if (icon) note = icon.includes(NOTE_GLYPH);
+		else if (!body.trim()) note = false;
+		if (note) body = icon ? icon + inNoteColor(body.slice(icon.length)) : inNoteColor(body);
 		return zone + margin + (marked ? body : " ".repeat(ICON_COL) + body);
 	});
+}
+
+// status-icons.ts's NOTE_ICON: the blue information glyph leading a progress note.
+const NOTE_GLYPH = "\x1b[34m\u{f02fc}";
+const NOTE_COLOR = "\x1b[34m";
+
+/** A progress note's text in its icon's blue, reopened after any reset an inline style emits. */
+function inNoteColor(text: string): string {
+	return `${NOTE_COLOR}${text.replace(/\x1b\[(?:0|39)?m/g, (reset) => reset + NOTE_COLOR)}\x1b[39m`;
 }
 
 // Image width in cells from a kitty (`c=`) or iTerm2 (`width=`) graphics sequence.
@@ -587,7 +602,7 @@ export function buildRow(
 	const { reasoning, rest } = stripReasoning(args ?? {});
 	const { icon, color } = style(name);
 	const headline = reasoning?.trim() ? oneLine(reasoning) : `${DIM}${argDetail(name, rest)}${RESET}`;
-	const head = `${iconCell(icon, color)}${headline}`;
+	const head = `${iconCell(icon, color)}${color}${headline}${RESET}`;
 	if (isPartial && gutter) return [head];
 	const summary = isPartial
 		? `${DIM}${formatElapsed(elapsedMs)}${RESET}`
@@ -705,7 +720,7 @@ export function codemodeRow(
 ): string[] {
 	const { isError, isPartial, expanded, elapsedMs, gutter } = opts;
 	const goal = scriptReasoning(args.code);
-	const head = `${iconCell(ICONS.codemode, MAGENTA)}${goal ? oneLine(goal) : `${DIM}${oneLine(firstCodeLine(args.code))}${RESET}`}`;
+	const head = `${iconCell(ICONS.codemode, MAGENTA)}${MAGENTA}${goal ? oneLine(goal) : `${DIM}${oneLine(firstCodeLine(args.code))}`}${RESET}`;
 	if (isPartial) return gutter ? [head] : [`${head}${SEP}${DIM}${formatElapsed(elapsedMs)}${RESET}`];
 	const calls = nestedCalls(result);
 	const took = gutter ? "" : ` in ${formatElapsed(elapsedMs)}`;
@@ -733,7 +748,7 @@ export function codemodeRow(
 
 /** A skill invocation: `<icon> skill <name>`, its full text below when expanded. */
 export function skillRow(name: string, content: string, expanded: boolean): string[] {
-	const head = `${iconCell(ICONS.skill, MAGENTA)}skill ${oneLine(name)}`;
+	const head = `${iconCell(ICONS.skill, MAGENTA)}${MAGENTA}skill ${oneLine(name)}${RESET}`;
 	if (!expanded) return [head];
 	const body = content.replace(/\s+$/, "");
 	return [head, ...(body ? body.split("\n").map((line) => `${INDENT}${DIM}${expandTabs(line)}${RESET}`) : [])];
