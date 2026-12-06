@@ -23,6 +23,7 @@ import {
 	taskStart,
 	type Verdict,
 } from "./lib.ts";
+import { USAGE_EVENT } from "../usage-stats.ts";
 
 // Verify/review gate. It runs automatically when the agent calls `task_done` and the task left a diff, with or
 // without a todo plan; no diff skips it silently. `/verify` runs the same gate on demand. Review scales with the
@@ -260,8 +261,15 @@ export default function verifyGate(pi: ExtensionAPI) {
 			if (only) result = content;
 			else pi.sendMessage({ customType: "verify-gate", content, display: true, details }, trigger ? { triggerTurn: true, deliverAs: "followUp" } : undefined);
 		};
+		// A round started by task_done (not /verify, not verify_gate) also reports the task_done outcome to usage stats.
+		const usage = (kind: string, name: string) => pi.events.emit(USAGE_EVENT, { kind, name });
+		const fromTask = !manual && !only;
 		// The one place a gate verdict leaves the gate.
-		const conclude = (_verdict: Verdict, content: string, details?: { summary: string }, trigger = false) => post(content, details, trigger);
+		const conclude = (verdict: Verdict, content: string, details?: { summary: string }, trigger = false) => {
+			usage("verdict", verdict);
+			if (fromTask) usage("task_done", verdict);
+			post(content, details, trigger);
+		};
 		// verify_gate (`only`) settles just its repo; other repos' pending reviews and failures stay.
 		const endTask = () => {
 			for (const m of [bases, checked]) only ? m.delete(only) : m.clear();
@@ -284,7 +292,11 @@ export default function verifyGate(pi: ExtensionAPI) {
 			const todo = await changes(only);
 			if (todo.length === 0) {
 				if (manual) ctx.ui.notify("verify-gate: no unverified changes", "info");
-				failingHere().length > 0 ? stillFailing() : endTask();
+				if (failingHere().length > 0) stillFailing();
+				else {
+					if (fromTask) usage("task_done", "no diff");
+					endTask();
+				}
 				return result;
 			}
 			rounds++;

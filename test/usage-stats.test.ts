@@ -1,0 +1,216 @@
+/**
+ * Usage stats: the recording extension driven by a fake host (events in, stats
+ * file lines out) and `/pibbi stats` read from a fixture stats file.
+ */
+
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+
+import usageStats, { runStats } from "../extensions/usage-stats.ts";
+import verifyGate from "../extensions/verify-gate/index.ts";
+
+const roots: string[] = [];
+after(() => {
+	for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
+
+function tempDir(): string {
+	const dir = mkdtempSync(join(tmpdir(), "pibbi-stats-"));
+	roots.push(dir);
+	return dir;
+}
+
+/** A fake host: collects `pi.on` handlers and a shared event bus, and fires them like Pi does. */
+function host() {
+	const handlers = new Map<string, Array<(event: any, ctx: any) => unknown>>();
+	const bus = new Map<string, Array<(data: unknown) => void>>();
+	const pi = {
+		on: (name: string, handler: (event: any, ctx: any) => unknown) => {
+			handlers.set(name, [...(handlers.get(name) ?? []), handler]);
+		},
+		events: {
+			on: (name: string, handler: (data: unknown) => void) => {
+				bus.set(name, [...(bus.get(name) ?? []), handler]);
+				return () => {};
+			},
+			emit: (name: string, data: unknown) => {
+				for (const handler of bus.get(name) ?? []) handler(data);
+			},
+		},
+		getCommands: () => [
+			{ name: "pibbi", source: "extension" },
+			{ name: "autoship", source: "prompt" },
+			{ name: "skill:tdd", source: "skill" },
+		],
+	};
+	let terminal: ((data: string) => unknown) | undefined;
+	let editor = "";
+	const ctx = {
+		hasUI: true,
+		cwd: "/repo",
+		sessionManager: { getSessionId: () => "s1" },
+		ui: {
+			onTerminalInput: (handler: (data: string) => unknown) => {
+				terminal = handler;
+				return () => {};
+			},
+			getEditorText: () => editor,
+		},
+	};
+	const fire = async (name: string, event: object = {}) => {
+		for (const handler of handlers.get(name) ?? []) await handler({ type: name, ...event }, ctx);
+	};
+	/** The user types `text` into the editor and presses Enter. */
+	const submit = (text: string) => {
+		editor = text;
+		terminal?.("\r");
+	};
+	return { pi, fire, submit, emit: pi.events.emit };
+}
+
+test("fed events become one compact stats line each, with no payload content", async () => {
+	const agentDir = tempDir();
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const child = join(agentDir, "child.jsonl");
+	const call = (name: string) => JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "x", name, arguments: { path: "/secret/file" } }] } });
+	writeFileSync(child, [call("read"), call("write"), call("edit"), call("bash"), call("edit"), call("write")].join("\n") + "\n");
+
+	const { pi, fire, submit, emit } = host();
+	usageStats(pi as any);
+	await fire("session_start", { reason: "startup" });
+	await fire("tool_call", { toolName: "read", input: { path: "/home/u/.agents/skills/tdd/SKILL.md" } });
+	await fire("tool_call", { toolName: "bash", input: { command: "echo secret-token" } });
+	await fire("tool_result", { toolName: "bash", input: { command: "false" }, content: [{ type: "text", text: "secret-output" }], isError: true });
+	await fire("input", { text: "/skill:grilling secret plan", source: "interactive" });
+	await fire("input", { text: "/autoship secret-arg", source: "interactive" });
+	await fire("input", { text: "plain secret prompt", source: "interactive" });
+	submit("/pibbi doctor secret");
+	submit("/autoship"); // a prompt template: counted once, by the input event
+	await fire("session_compact", {});
+	await fire("tool_result", { toolName: "handoff_session", input: { path: "/tmp/secret.md" }, content: [], isError: false });
+	emit("pibbi:usage", { kind: "verdict", name: "passed" });
+	emit("pibbi:usage", { kind: "task_done", name: "passed" });
+	emit("subagents:completed", { type: "general-purpose", sessionFile: child, result: "secret result" });
+
+	const text = readFileSync(join(agentDir, "pibbi-stats.jsonl"), "utf8");
+	assert.doesNotMatch(text, /secret/);
+	const lines = text.trim().split("\n").map((line) => JSON.parse(line));
+	for (const line of lines) {
+		assert.match(line.ts, /^\d{4}-\d\d-\d\dT/);
+		assert.equal(line.session, "s1");
+	}
+	assert.deepEqual(
+		lines.map(({ ts: _ts, session: _session, ...rest }) => rest),
+		[
+			{ kind: "tool", name: "read" },
+			{ kind: "skill", name: "tdd" },
+			{ kind: "tool", name: "bash" },
+			{ kind: "tool_error", name: "bash" },
+			{ kind: "skill", name: "grilling" },
+			{ kind: "command", name: "autoship" },
+			{ kind: "command", name: "pibbi" },
+			{ kind: "compaction", name: "session" },
+			{ kind: "handoff", name: "handoff_session" },
+			{ kind: "verdict", name: "passed" },
+			{ kind: "task_done", name: "passed" },
+			{ kind: "subagent_writes", name: "general-purpose", count: 4 },
+		],
+	);
+});
+
+test("a task_done that left no diff is recorded as its outcome", async () => {
+	const agentDir = tempDir();
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const { pi, fire } = host();
+	const tools = new Map<string, any>();
+	const gateHandlers = new Map<string, (event: any, ctx: any) => unknown>();
+	usageStats(pi as any);
+	verifyGate({
+		...pi,
+		on: (name: string, handler: any) => gateHandlers.set(name, handler),
+		registerTool: (tool: any) => tools.set(tool.name, tool),
+		registerCommand: () => {},
+		registerMessageRenderer: () => {},
+		sendMessage: () => {},
+		exec: async () => ({ code: 128, stdout: "", stderr: "not a git repository" }),
+	} as any);
+	await fire("session_start", {});
+	await tools.get("task_done").execute();
+	await gateHandlers.get("agent_settled")!({}, { hasUI: true, isIdle: () => true, hasPendingMessages: () => false, ui: { setStatus: () => {}, notify: () => {} } });
+	const lines = readFileSync(join(agentDir, "pibbi-stats.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+	assert.deepEqual(lines.map((l) => [l.kind, l.name]), [["task_done", "no diff"]]);
+});
+
+test("recording never throws when the stats file cannot be written", async () => {
+	const blocker = join(tempDir(), "not-a-dir");
+	writeFileSync(blocker, "");
+	process.env.PI_CODING_AGENT_DIR = blocker; // the stats file would live under a regular file
+	const { pi, fire, emit } = host();
+	usageStats(pi as any);
+	await fire("session_start", {});
+	await fire("tool_call", { toolName: "bash", input: { command: "ls" } });
+	await fire("tool_result", { toolName: "bash", input: {}, content: [], isError: true });
+	emit("pibbi:usage", { kind: "verdict", name: "passed" });
+	emit("subagents:completed", { type: "general-purpose", sessionFile: join(blocker, "missing.jsonl") });
+});
+
+const NOW = Date.parse("2026-12-06T12:00:00Z");
+const DAY = 24 * 60 * 60 * 1000;
+
+function fixture(): string {
+	const file = join(tempDir(), "pibbi-stats.jsonl");
+	const at = (days: number) => new Date(NOW - days * DAY).toISOString();
+	const line = (days: number, session: string, kind: string, name: string, count?: number) => JSON.stringify({ ts: at(days), session, kind, name, ...(count === undefined ? {} : { count }) });
+	writeFileSync(
+		file,
+		[
+			line(1, "a", "tool", "read"),
+			line(1, "a", "tool", "bash"),
+			line(1, "a", "tool_error", "bash"),
+			line(1, "a", "tool_error", "bash"),
+			line(2, "b", "tool_error", "edit"),
+			line(1, "a", "skill", "tdd"),
+			line(1, "a", "command", "pibbi"),
+			line(1, "a", "verdict", "passed"),
+			line(2, "b", "verdict", "passed"),
+			line(2, "b", "verdict", "not verified"),
+			line(1, "a", "subagent_writes", "general-purpose", 2),
+			line(1, "a", "subagent_writes", "general-purpose", 3),
+			line(2, "b", "subagent_writes", "general-purpose", 3),
+			line(2, "c", "subagent_writes", "Explore", 9),
+			line(40, "old", "tool", "grep"),
+			line(40, "old", "subagent_writes", "general-purpose", 20),
+			"not json",
+		].join("\n") + "\n",
+	);
+	return file;
+}
+
+const inventory = { skills: ["tdd", "grilling"], tools: ["read", "bash", "grep", "edit"], commands: ["pibbi", "verify"] };
+
+test("/pibbi stats reports zero-use items, top errors, verdicts and general-purpose writers", () => {
+	const report = runStats({ args: "", file: fixture(), inventory, now: NOW });
+	assert.match(report, /last 14 days/);
+	assert.match(report, /Zero-use skills: grilling/);
+	assert.match(report, /Zero-use tools: edit, grep/); // grep's only use is 40 days old
+	assert.match(report, /Zero-use commands: verify/);
+	assert.match(report, /Top tool errors: bash 2, edit 1/);
+	assert.match(report, /Gate verdicts: passed 2, not verified 1/);
+	assert.match(report, /general-purpose subagents made more than 3 writes: a \(5\)/);
+	assert.doesNotMatch(report, /\bb \(3\)|old|\bc \(/);
+});
+
+test("/pibbi stats [days] widens the window", () => {
+	const report = runStats({ args: "60", file: fixture(), inventory, now: NOW });
+	assert.match(report, /last 60 days/);
+	assert.match(report, /Zero-use tools: edit$/m);
+	assert.match(report, /old \(20\)/);
+});
+
+test("/pibbi stats with no stats file says so; a bad argument prints usage", () => {
+	assert.match(runStats({ args: "", file: join(tempDir(), "none.jsonl"), inventory, now: NOW }), /No usage recorded/);
+	assert.match(runStats({ args: "soon", file: fixture(), inventory, now: NOW }), /Usage: \/pibbi stats/);
+});

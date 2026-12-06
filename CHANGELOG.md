@@ -1,10 +1,16 @@
 # Changelog
 
-## [2.13.0] - 2026-12-06
+## [2.14.0] - 2026-12-06
 
 ### Changes
 
 - **Pibbi is provider-agnostic.** The vendored Anthropic subscription bridge, the account indicator extension and their dependencies (`@anthropic-ai/claude-agent-sdk`, `@modelcontextprotocol/sdk`, `cc-session-io`) leave the package; that provider is now account-bound config you host yourself (the maintainer's dotfiles carry it as one extension with the account indicator and usage bars). The bridge's shipped profile is gone too: two relay defaults remain, `opencode-go` and `openai`. `/pibbi onboard` no longer probes another harness's binary or login; readiness comes from pi's `auth.json` and key variables only. Pibbi-owned rules, skills, docs and code no longer name that harness or its context file; the verify gate counts only `AGENTS.md`, skills and agent definitions as agent prompts. Vendored Pocock skills are unchanged. **Action:** if you ran the bundled bridge, install it yourself before updating (`pi install npm:pi-claude-bridge`, or a local extension), otherwise its models disappear. Verified by `npm test` (a new test fails if any Pibbi-owned file names the vendor, Pocock snapshot and third-party `vendor/` trees excluded) and `npm run smoke`.
+
+## [2.13.0] - 2026-12-06
+
+### Features
+
+- **Local usage stats and `/pibbi stats [days]`.** Pibbi appends one line per usage event to `pibbi-stats.jsonl` in the agent dir (timestamp, session id, kind, name; no content, no network): tool calls and errors, skill loads, slash commands, compactions, handoffs, verify-gate verdicts, `task_done` outcomes and subagent edit/write counts. `/pibbi stats` prints zero-use skills, tools and commands, top tool errors, verdict counts and sessions where general-purpose subagents made more than 3 writes, over the last 14 days or the days given. Nothing to do; recording starts on update. Verified by `test/usage-stats.test.ts` and `npm run smoke`.
 
 ## [2.12.0] - 2026-12-06
 

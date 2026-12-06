@@ -801,6 +801,22 @@ current session are never planned. Main checkouts are not protected: their
 old sessions age out like any other. Run it from a scheduler with `--apply`
 once you trust the dry run.
 
+### Usage stats
+
+Pibbi appends one line per usage event to `pibbi-stats.jsonl` in the agent
+dir: timestamp, session id, event kind and name, never content, never sent
+anywhere. Kinds: tool calls and tool errors by tool name, skill loads (a
+`SKILL.md` read or `/skill:<name>`), slash commands, compactions, handoffs,
+verify-gate verdicts, `task_done` outcomes (a verdict, or `no diff`), and the
+edit/write calls each finished subagent made (`subagent_writes`, with a count).
+A failed write is dropped; recording never blocks a tool call.
+
+`/pibbi stats [days]` reads only that file and prints, for the last 14 days
+by default: zero-use skills, tools and commands (against what this session
+has loaded), the top tool errors, gate verdict and `task_done` outcome counts,
+and the sessions where general-purpose subagents made more than 3 writes
+("main writes, subagents read" breached).
+
 ## Skills
 
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
