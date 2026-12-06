@@ -113,7 +113,8 @@ export default function (pi: ExtensionAPI) {
 			pending = `/handoff-to ${doc}${params.focus ? ` ${params.focus}` : ""}`;
 			return {
 				content: [{ type: "text", text: `Handoff queued. A clean session starts after this response.${note}` }],
-				details: {},
+				// usage-stats counts a handoff by this flag: refusals above are normal results too.
+				details: { handedOff: true },
 				terminate: true,
 			};
 		},

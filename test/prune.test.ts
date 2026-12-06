@@ -10,7 +10,7 @@ import { join, relative } from "node:path";
 import { after, test } from "node:test";
 
 import pibbiExtension from "../extensions/pibbi.ts";
-import { applyPrune, planPrune, scanPrune, type PrunePlan } from "../extensions/prune.ts";
+import { applyPrune, describePlan, liveWorktrees, planPrune, scanPrune, type PrunePlan } from "../extensions/prune.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 /** The fixed clock the planner gets; fixture mtimes are relative to it, so the command (real clock) agrees. */
@@ -41,7 +41,7 @@ function session(root: string, dir: string, file: string, cwd: string, ageDays: 
  * - `gone-old`: cwd deleted, last activity 20 days ago → whole dir planned.
  * - `gone-new`: cwd deleted, last activity 5 days ago → dir kept, its 40-day child planned.
  * - `home`: cwd exists, old child (40d), young child (10d), old root (100d), young root (60d).
- * - `live-wt`: cwd is a live worktree, very old root and child → never planned.
+ * - `live-wt`: cwd is an existing git worktree, very old root and child → never planned.
  * - memory: two recovery files, one retired file, one fresh recovery file (kept),
  *   a failures.md with an exact duplicate (metadata comment differs).
  */
@@ -161,7 +161,7 @@ test("--apply leaves a failures file alone when it changed after the scan", asyn
 	assert.equal(readFileSync(failures, "utf8"), "[failure] new");
 });
 
-test("live worktree sessions and the current session are never planned", async () => {
+test("existing worktree sessions and the current session are never planned", async () => {
 	const m = fakeMachine();
 	// The current session sits in a dir whose cwd is gone: the dir must not go whole.
 	const gone = join(m.root, "repo.gone-but-current");
@@ -184,12 +184,12 @@ async function runCommand(m: ReturnType<typeof fakeMachine>, args: string): Prom
 		registerCommand: (_name, options) => {
 			handler = options.handler;
 		},
-		// `git rev-parse` per existing cwd: the live worktree answers as a linked worktree.
+		// `git rev-parse --show-toplevel` per existing cwd: only the worktree is inside a git work tree.
 		exec: async (_command, argv) => {
 			const cwd = argv[1];
 			gitCwds.push(cwd);
 			if (cwd !== m.liveWt) return { code: 128, stdout: "", stderr: "not a git repository" };
-			return { code: 0, stdout: `${m.liveWt}\n/repo/.git/worktrees/feature\n/repo/.git\n` };
+			return { code: 0, stdout: `${m.liveWt}\n` };
 		},
 		sendMessage: (message) => {
 			sent = message.content;
@@ -221,6 +221,9 @@ test("/pibbi prune lists the plan and deletes nothing; --apply executes it", asy
 	assert.match(dry.sent, /^Prune dry run: 8 actions/);
 	assert.match(dry.sent, new RegExp(`cwd gone 14\\+ days.*\\n.*${join(m.root, "sessions", "gone-old")}`));
 	assert.match(dry.sent, /child session 30\+ days: 2 files/);
+	for (const file of ["sessions/gone-new/a.jsonl", "sessions/home/child-old.jsonl", "sessions/home/root-old.jsonl"]) {
+		assert.ok(dry.sent.includes(`  ${join(m.root, file)}`), `${file} listed by path`);
+	}
 	assert.match(dry.sent, /\/pibbi prune --apply/);
 	assert.ok(dry.gitCwds.includes(m.liveWt), "the live worktree is asked about");
 
@@ -229,4 +232,31 @@ test("/pibbi prune lists the plan and deletes nothing; --apply executes it", asy
 	assert.equal(existsSync(join(m.root, "sessions", "gone-old")), false);
 	assert.equal(existsSync(join(m.root, "sessions", "live-wt", "root.jsonl")), true);
 	assert.equal(existsSync(m.current), true);
+});
+
+test("describePlan lists every file deletion by path under its rule", () => {
+	const plan: PrunePlan = {
+		actions: [
+			{ kind: "delete-file", reason: "child session 30+ days", path: "/s/a.jsonl", size: 1024 },
+			{ kind: "delete-file", reason: "memory recovery file", path: "/m/.x.recovery", size: 1024 },
+			{ kind: "delete-file", reason: "child session 30+ days", path: "/s/b.jsonl", size: 1024 },
+		],
+	};
+	assert.deepEqual(describePlan(plan), [
+		"child session 30+ days: 2 files (2 KB)",
+		"  /s/a.jsonl",
+		"  /s/b.jsonl",
+		"memory recovery file: 1 file (1 KB)",
+		"  /m/.x.recovery",
+	]);
+});
+
+test("liveWorktrees protects main checkouts and linked worktrees alike, not plain dirs", async () => {
+	const answers: Record<string, { code: number; stdout: string }> = {
+		"/repo/sub": { code: 0, stdout: "/repo\n" },
+		"/repo.feature": { code: 0, stdout: "/repo.feature\n" },
+		"/plain": { code: 128, stdout: "" },
+	};
+	const live = await liveWorktrees(Object.keys(answers), async (_command, argv) => answers[argv[1]]);
+	assert.deepEqual(live.sort(), ["/repo", "/repo.feature"]);
 });

@@ -221,6 +221,20 @@ export function alreadyShipped(rule: CoreRule, context: string): boolean {
 	return rule.markers.some((marker) => context.includes(normalize(marker)));
 }
 
+/**
+ * Doctor notes: rules `pibbi.coreRules.disabled` turns off that the global
+ * AGENTS.md (`agentsMd`, its content) does not state, by the same markers the
+ * dedup uses. Such a rule reaches no session.
+ */
+export function disabledRuleGaps(settings: Record<string, unknown> | undefined, agentsMd: string): string[] {
+	const { disabled } = resolveSettings(settings);
+	const context = normalize(agentsMd);
+	return CORE_RULES.filter((rule) => (disabled.has(rule.id) || disabled.has(rule.tag)) && !alreadyShipped(rule, context)).map(
+		(rule) =>
+			`Core rule off everywhere: ${rule.id} (${rule.title}) is in pibbi.coreRules.disabled, but the global AGENTS.md does not state it, so no session gets it — restate it there or re-enable it.`,
+	);
+}
+
 /** Sections this run should carry: tag → body. */
 export function activeSections(
 	rule: CoreRule,

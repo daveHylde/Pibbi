@@ -96,7 +96,7 @@ export default function usageStats(pi: UsageApi): void {
 
 	pi.on("tool_result", (event) => {
 		if (event.isError) record("tool_error", String(event.toolName));
-		else if (event.toolName === "handoff_session") record("handoff", "handoff_session");
+		else if (event.toolName === "handoff_session" && event.details?.handedOff === true) record("handoff", "handoff_session");
 	});
 
 	pi.on("input", (event) => {

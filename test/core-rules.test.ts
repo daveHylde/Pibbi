@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import { expect } from "./expect.ts";
-import coreRules, { CORE_RULES, SUBAGENT_RULES } from "../extensions/core-rules.ts";
+import coreRules, { CORE_RULES, disabledRuleGaps, SUBAGENT_RULES } from "../extensions/core-rules.ts";
 
 function runWith(customPrompt?: string, agentsMd?: string): Record<string, string> {
 	let handler: Function | undefined;
@@ -70,4 +70,15 @@ test("a subagent carries only the rules about doing the work", () => {
 
 test("a custom system prompt without the subagent marker is the main session", () => {
 	expect(run("My own SYSTEM.md.").length).toBe(CORE_RULES.length);
+});
+
+test("a disabled rule the global AGENTS.md does not state is a gap; one it states is not", () => {
+	const settings = { pibbi: { coreRules: { disabled: ["output-style"] } } };
+	const gaps = disabledRuleGaps(settings, "# My rules\nBe nice.\n");
+	expect(gaps.length).toBe(1);
+	expect(gaps[0]).toContain("output-style");
+	expect(disabledRuleGaps(settings, "# Output\nMilitary  sitrep for every\nmessage, please.\n")).toEqual([]);
+	expect(disabledRuleGaps({}, "")).toEqual([]);
+	// Disabled by tag counts the same.
+	expect(disabledRuleGaps({ pibbi: { coreRules: { disabled: ["pibbi_output_style"] } } }, "").length).toBe(1);
 });

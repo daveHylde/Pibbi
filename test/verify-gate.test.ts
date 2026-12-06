@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { expect } from "./expect.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
+import { execGroup } from "../extensions/group-exec.ts";
 import { conversation, fastForwarded, gateCommand, gateSettings, isCode, judge as judgeReports, LIMITS, mergeAdjusted, nextStep, overall, QUICK_TEST_TIMEOUT_MS, reviewersFor, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 test("isCode skips docs, lockfiles and .pi runtime state but keeps agent prompts", () => {
@@ -356,13 +357,17 @@ async function gateHost(settings?: object) {
 		registerMessageRenderer: () => {},
 		sendMessage: (m: any) => messages.push(m.content),
 		exec: async (command: string, args: string[], opts: { cwd?: string; timeout?: number }) => {
-			execs.push({ command, args, timeout: opts.timeout });
-			if (command === "bash" && args.join(" ").includes("sleep")) return { code: 143, stdout: "", stderr: "", killed: true };
 			const p = sh(command, args, opts.cwd);
 			return { code: p.status, stdout: p.stdout, stderr: p.stderr, killed: false };
 		},
 	};
-	verifyGate(pi as any);
+	// quickTest and the fixed gate run through the group runner: recorded, `sleep` stands in for a timeout.
+	verifyGate(pi as any, async (command, args, opts) => {
+		execs.push({ command, args, timeout: opts.timeout });
+		if (args.join(" ").includes("sleep")) return { code: 137, stdout: "", stderr: "", killed: true };
+		const p = sh(command, args, opts.cwd);
+		return { code: p.status ?? 1, stdout: p.stdout, stderr: p.stderr, killed: false };
+	});
 	const ctx = {
 		cwd: dir,
 		hasUI: true,
@@ -379,6 +384,7 @@ async function gateHost(settings?: object) {
 		execs,
 		messages,
 		write: (f: string, s: string) => writeFile(join(dir, f), s),
+		remove: async (f: string) => (await import("node:fs/promises")).rm(join(dir, f)),
 		taskDone: async () => {
 			await tools.get("task_done").execute();
 			await handlers.get("agent_settled")!({}, ctx);
@@ -438,6 +444,46 @@ test("light review runs the configured quickTest with the changed files; with no
 	await none.write("a.ts", "2\n");
 	await none.taskDone();
 	expect(none.execs.filter((e) => e.command === "bash")).toEqual([]);
+});
+
+test("task_done with no diff launches no reviewer and posts nothing", async () => {
+	const h = await gateHost({ quickTest: "true" });
+	await h.taskDone();
+	expect(h.spawned).toEqual([]);
+	expect(h.messages).toEqual([]);
+	expect(h.execs).toEqual([]);
+});
+
+test("deleted files never reach quickTest; a deletion-only diff is still reviewed", async () => {
+	const h = await gateHost({ quickTest: "true" });
+	await h.remove("a.ts");
+	await h.write("c.ts", "new\n");
+	await h.taskDone();
+	expect(h.execs.map((e) => e.args.slice(3))).toEqual([["c.ts"]]);
+	const gone = await gateHost({ quickTest: "true" });
+	await gone.remove("a.ts");
+	await gone.taskDone();
+	expect(gone.execs).toEqual([]);
+	expect(gone.spawned).toEqual(["LightReviewer"]);
+});
+
+test("execGroup kills the whole process group on timeout: no orphaned child survives", async () => {
+	const r = await execGroup("bash", ["-c", "sleep 30 & echo $!; wait"], { timeout: 300 });
+	expect(r.killed).toBe(true);
+	const pid = Number(r.stdout.trim());
+	expect(pid > 0).toBe(true);
+	const alive = () => {
+		try {
+			process.kill(pid, 0);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	for (let i = 0; i < 40 && alive(); i++) await new Promise((r) => setTimeout(r, 50));
+	expect(alive()).toBe(false);
+	const ok = await execGroup("bash", ["-c", "echo hi; exit 3"], { timeout: 5_000 });
+	expect(ok).toEqual({ code: 3, stdout: "hi\n", stderr: "", killed: false });
 });
 
 test("a quickTest that runs past 3 minutes leaves the light review not verified", async () => {

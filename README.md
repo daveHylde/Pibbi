@@ -786,7 +786,7 @@ Pibbi cannot take that name.
 touches nothing; `/pibbi prune --apply` executes exactly that list:
 
 - session dirs whose folder no longer exists and whose newest session is 14+
-  days old (deleted worktrees), listed by path;
+  days old (deleted worktrees);
 - child sessions (a parent session in the header: subagent, batch, handoff,
   fork) older than 30 days, and root sessions older than 90 days, by last
   activity;
@@ -796,9 +796,9 @@ touches nothing; `/pibbi prune --apply` executes exactly that list:
   comment), merged into the first. A file that changed since the dry run is
   skipped.
 
-Sessions in a live linked git worktree (or a folder inside one) and the
-current session are never planned. Main checkouts are not protected: their
-old sessions age out like any other. Run it from a scheduler with `--apply`
+Sessions in an existing git worktree (main checkout or linked worktree, or a
+folder inside one) and the current session are never planned. Every planned
+deletion is listed by path, grouped by rule. Run it from a scheduler with `--apply`
 once you trust the dry run.
 
 ### Usage stats
@@ -806,7 +806,7 @@ once you trust the dry run.
 Pibbi appends one line per usage event to `pibbi-stats.jsonl` in the agent
 dir: timestamp, session id, event kind and name, never content, never sent
 anywhere. Kinds: tool calls and tool errors by tool name, skill loads (a
-`SKILL.md` read or `/skill:<name>`), slash commands, compactions, handoffs,
+`SKILL.md` read or `/skill:<name>`), slash commands, compactions, handoffs that proceeded,
 verify-gate verdicts, `task_done` outcomes (a verdict, `no diff`, or `gate off`), and the
 edit/write calls each finished subagent made (`subagent_writes`, with a count).
 A failed write is dropped; recording never blocks a tool call.
@@ -846,8 +846,9 @@ Configure per repo in `.pi/settings.json`:
 - `mode`: `light` (default), `full`, or `off` (`task_done` skips the gate;
   `/verify full` still reviews the work).
 - `quickTest`: a command the light review runs first, with the changed code
-  files appended as arguments (`"$@"`), capped at 3 minutes; past that the
-  round is not verified, a non-zero exit is a problem found. Unset: no tests.
+  files appended as arguments (`"$@"`; deleted files left out), capped at 3
+  minutes; past that its whole process group is killed and the round is not
+  verified, a non-zero exit is a problem found. Unset: no tests.
   The command is read from the working tree.
 
 ## Skills
@@ -953,17 +954,18 @@ that landed somewhere not on PATH keeps reporting missing until Pi restarts —
 the report says so rather than claiming a success it cannot see.
 
 The report also names failed user systemd units called `pi-*`, extensions that
-fail to load (the agent dir's `extensions/` and `settings.extensions`, loaded
-through pi's own loader as `/reload` does; project extensions are skipped), skill
-collisions and broken skill links, and a pi version outside Pibbi's tested range
-(`^1.7.0`).
+fail to load (global extensions and packages, loaded by a separate offline pi
+process from the agent dir, killed after 30 seconds; project extensions are
+skipped), skill collisions and broken skill links, core rules listed in
+`pibbi.coreRules.disabled` that the global `AGENTS.md` does not state (so no
+session gets them), and a pi version outside Pibbi's tested range (`^1.7.0`).
 
 **Startup check.** An interactive pi start runs the same checks in the
 background, after startup, and shows one warning line when any finds something
 (for example `Pibbi doctor: 1 failed pi-* unit (pi-x.service) — run /pibbi
 doctor.`). The result is cached for the day in
 `~/.pi/agent/pibbi-startup-check.json`, so later starts that day probe nothing;
-delete the file to check again now.
+a manual `/pibbi doctor` refreshes it, so a problem you fixed stops warning.
 
 ## For contributors
 

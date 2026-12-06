@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.19.0] - 2026-12-06
+
+### Fixes
+
+- **The doctor's extension check no longer runs extensions inside your session.** The startup check and `/pibbi doctor` used to load every global extension a second time inside the live pi (their timers, child processes and file writes included). A separate offline pi process from the agent dir now loads them, packages included, and is killed with its whole process group after 30 seconds. Nothing to do. Verified by `test/doctor.test.ts` (stub `pi` and `systemctl` on PATH, startup hookup).
+- **`/pibbi doctor` refreshes the startup check's daily cache**, so a problem you fixed stops warning at the next start.
+- **New doctor finding: a disabled core rule nobody states.** A rule in `pibbi.coreRules.disabled` that the global `AGENTS.md` does not state (same marker check as the dedup) reaches no session; `/pibbi doctor` names it and the startup warning counts it. **Action:** restate the rule in `~/.pi/agent/AGENTS.md` or remove it from the disabled list. Verified by `test/core-rules.test.ts` and `test/doctor.test.ts`.
+- **A timed-out quickTest or fixed gate leaves no processes behind.** The command runs in its own process group and the timeout kills the whole group, not just `bash`. Deleted files no longer reach `quickTest` as arguments; a deletion-only diff is still reviewed. Verified by `test/verify-gate.test.ts`.
+- **`/pibbi prune` lists every planned deletion by path**, grouped by rule, and never plans sessions of any existing git worktree, main checkouts included (they used to age out). Verified by `test/prune.test.ts`.
+- **Usage stats count only handoffs that proceeded**, not refused `handoff_session` calls. Verified by `test/usage-stats.test.ts` and `test/handoff.test.ts`.
+- The `SubagentWorkflow` tool description no longer points at pi-subagents' `workflow-authoring` skill file.
+
 ## [2.18.0] - 2026-12-06
 
 ### New Features

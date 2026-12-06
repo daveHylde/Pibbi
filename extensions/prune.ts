@@ -3,7 +3,7 @@
  *
  * Three steps. `scanPrune` reads the sessions tree (one header line per
  * session file) and the memory dirs into a snapshot. `planPrune` is pure:
- * snapshot + live worktree list + current session + clock → the deletions and
+ * snapshot + existing worktree list + current session + clock → the deletions and
  * merges. `applyPrune` executes exactly a plan. The command scans and plans
  * every run; only `--apply` reaches the apply step, with the plan it just
  * listed.
@@ -17,7 +17,8 @@
  *   once a day old;
  * - exact-duplicate failure-memory entries (equal apart from the metadata
  *   comment) merge into the first.
- * Sessions under a live worktree and the current session are never planned.
+ * Sessions in an existing git worktree (main checkout or linked) and the
+ * current session are never planned.
  */
 
 import { promises as fs } from "node:fs";
@@ -239,18 +240,15 @@ export async function applyPrune(plan: PrunePlan): Promise<{ done: number; skipp
 type Exec = (command: string, args: string[]) => Promise<{ code: number; stdout?: string }>;
 
 /**
- * The live linked worktrees among `cwds`: a cwd whose git dir differs from its
- * common dir sits in a linked worktree. Main checkouts are not protected; their
- * sessions age out like any other.
+ * The existing git worktrees holding `cwds`: each cwd's work-tree top, main
+ * checkout or linked worktree alike. A cwd outside any work tree adds nothing.
  */
 export async function liveWorktrees(cwds: string[], exec: Exec): Promise<string[]> {
 	const worktrees = new Set<string>();
 	for (const cwd of cwds) {
-		const result = await exec("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"]).catch(
-			() => ({ code: 1, stdout: "" }),
-		);
-		const [top, gitDir, commonDir] = (result.stdout ?? "").trim().split("\n");
-		if (result.code === 0 && top && gitDir && commonDir && gitDir !== commonDir) worktrees.add(top);
+		const result = await exec("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--show-toplevel"]).catch(() => ({ code: 1, stdout: "" }));
+		const top = (result.stdout ?? "").trim().split("\n")[0];
+		if (result.code === 0 && top) worktrees.add(top);
 	}
 	return [...worktrees];
 }
@@ -263,7 +261,7 @@ function formatSize(bytes: number): string {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-/** The plan as the command lists it: gone dirs and merges by path, file deletions counted per rule. */
+/** The plan as the command lists it: every deletion and merge by path, file deletions grouped under their rule. */
 export function describePlan(plan: PrunePlan): string[] {
 	const lines: string[] = [];
 	const dirs = plan.actions.filter((a) => a.kind === "delete-dir");
@@ -273,15 +271,18 @@ export function describePlan(plan: PrunePlan): string[] {
 		lines.push(`${dirs[0].reason}: ${plural(dirs.length, "dir")} (${plural(files, "file")}, ${formatSize(size)})`);
 		for (const dir of dirs) lines.push(`  ${dir.path}`);
 	}
-	const byReason = new Map<string, { count: number; size: number }>();
+	const byReason = new Map<string, { paths: string[]; size: number }>();
 	for (const action of plan.actions) {
 		if (action.kind !== "delete-file") continue;
-		const group = byReason.get(action.reason) ?? { count: 0, size: 0 };
-		group.count += 1;
+		const group = byReason.get(action.reason) ?? { paths: [], size: 0 };
+		group.paths.push(action.path);
 		group.size += action.size;
 		byReason.set(action.reason, group);
 	}
-	for (const [reason, group] of byReason) lines.push(`${reason}: ${plural(group.count, "file")} (${formatSize(group.size)})`);
+	for (const [reason, group] of byReason) {
+		lines.push(`${reason}: ${plural(group.paths.length, "file")} (${formatSize(group.size)})`);
+		for (const file of group.paths) lines.push(`  ${file}`);
+	}
 	for (const action of plan.actions) if (action.kind === "merge-duplicates") lines.push(`${action.reason}: ${action.path}`);
 	return lines;
 }

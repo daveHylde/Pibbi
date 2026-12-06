@@ -25,6 +25,7 @@ import {
 	taskStart,
 	type Verdict,
 } from "./lib.ts";
+import { execGroup } from "../group-exec.ts";
 import { USAGE_EVENT } from "../usage-stats.ts";
 
 // Verify/review gate. It runs automatically when the agent calls `task_done` and the task left a diff, with or
@@ -51,9 +52,11 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // shortcut: work never verified (no gate run passed) keeps its snapshots, so the next gate run or /verify reviews it too; add a reset command if that bites.
 const CD = /(?:^|[;&|(]\s*)cd\s+("[^"]+"|'[^']+'|[^\s;&|)]+)/g;
 
-type Change = { root: string; base: string; files: string[]; review: Review; reviewers: Reviewer[]; quickTest?: string; state: string; head?: string; since?: string };
+// `tests`: the changed code files that still exist, the quickTest's arguments.
+type Change = { root: string; base: string; files: string[]; tests: string[]; review: Review; reviewers: Reviewer[]; quickTest?: string; state: string; head?: string; since?: string };
 
-export default function verifyGate(pi: ExtensionAPI) {
+// `exec` runs quickTest and the fixed gate in their own process group (tests stub it).
+export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	let rounds = 0;
 	let prompt = "";
 	let running = false;
@@ -102,7 +105,9 @@ export default function verifyGate(pi: ExtensionAPI) {
 			const reviewers = reviewersFor(changed, review);
 			const code = changed.filter(isCode);
 			const files = code.length > 0 ? code : changed;
-			if (reviewers.length > 0) out.push({ root, base, files, review, reviewers, quickTest: settings.quickTest, state, head: await git(root, ["rev-parse", "HEAD"]), since: b.since });
+			const kept = ((await git(root, ["diff", "--name-only", "--diff-filter=d", base, state])) ?? "").split("\n").filter(Boolean);
+			const tests = kept.filter(isCode);
+			if (reviewers.length > 0) out.push({ root, base, files, tests, review, reviewers, quickTest: settings.quickTest, state, head: await git(root, ["rev-parse", "HEAD"]), since: b.since });
 		}
 		return out;
 	}
@@ -169,14 +174,13 @@ export default function verifyGate(pi: ExtensionAPI) {
 	// The light review's quickTest: the repo's command with the changed code files as its arguments (`"$@"`).
 	// No config or no code files: undefined, no test runs.
 	async function runQuick(c: Change): Promise<Gate | undefined> {
-		const files = c.files.filter(isCode);
-		if (!c.quickTest || files.length === 0) return undefined;
-		return run(c.quickTest, files, c.root, QUICK_TEST_TIMEOUT_MS);
+		if (!c.quickTest || c.tests.length === 0) return undefined;
+		return run(c.quickTest, c.tests, c.root, QUICK_TEST_TIMEOUT_MS);
 	}
 
 	async function run(command: string, files: string[], cwd: string, timeout: number): Promise<Gate> {
 		const args = files.length > 0 ? ["-c", `${command} "$@"`, "quick-test", ...files] : ["-c", command];
-		const r = await pi.exec("bash", args, { cwd, timeout }).catch((e) => ({ code: 1, stdout: "", stderr: String(e), killed: false }));
+		const r = await exec("bash", args, { cwd, timeout });
 		const out = `${r.stdout}\n${r.stderr}`.trim();
 		const output = (r.killed ? `(killed after ${timeout / 60_000} minutes)\n` : "") + (out.length > 4000 ? `…${out.slice(-4000)}` : out);
 		return { command, ok: !r.killed && r.code === 0, code: r.code, output, killed: r.killed };
