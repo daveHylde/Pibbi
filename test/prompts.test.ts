@@ -91,3 +91,18 @@ test("every prompt template routes to a shipped skill of the same name", () => {
 		assert.match(prompt.body, /\$ARGUMENTS/, `prompts/${name}.md drops the arguments`);
 	}
 });
+
+test("to-spec keeps the spec body out of the feed and still asks before publishing", () => {
+	const body = prompts().get("to-spec")!.body;
+	assert.match(body, /Never print the spec body/);
+	assert.match(body, /title and link only/);
+	assert.match(body, /_Publish_, _Edit again_ \(reopen\), or _Cancel_/);
+});
+
+test("to-tickets publishes a published spec's breakdown without approval, asks otherwise", () => {
+	const body = prompts().get("to-tickets")!.body;
+	assert.match(body, /When the input is a spec already on the tracker, skip the skill's "Quiz the user" step/);
+	assert.match(body, /Any other source .* gets one ask-user question before publishing: _Publish_ or _Cancel_/);
+	assert.match(body, /Never print ticket bodies/);
+	assert.match(body, /one line each: title, link and what blocks it/);
+});
