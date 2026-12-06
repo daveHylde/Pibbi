@@ -555,6 +555,14 @@ async function checkBundled(agentDir: string, cwd: string): Promise<void> {
 		run.tools.includes("ask_user_question") ? "ask_user_question" : "not offered",
 	);
 
+	// pi-web-access loads through extensions/web-access.ts: search stays, its fetcher and source checker are gone.
+	const webTools = run.tools.filter((name) => name.startsWith("web_") || ["fetch_content", "source_check"].includes(name));
+	check(
+		"pi-web-access offers search but not fetch_content or source_check",
+		webTools.some((name) => name === "web_enable" || name === "web_search") && !webTools.some((name) => name === "fetch_content" || name === "source_check"),
+		webTools.join(", ") || "no web tools",
+	);
+
 	// The vendored key-rotation fork registers /opencode once, from inside the package.
 	const opencode = commands.filter((c) => c.name === "opencode" && c.source === "extension");
 	const opencodeEntry = path.join(PKG_ROOT, "vendor", "pi-opencode-go-rotation", "dist", "index.js");

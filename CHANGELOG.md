@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.7.0] - 2026-12-06
+
+### Changes
+
+- **One way to fetch a page.** pi-web-access no longer registers `fetch_content` or `source_check`; `web_fetch` fetches pages, and `web_search`, `get_search_content` and the `web_enable` loader stay. Debugger, LSP, remote and browser tools keep their `enable_tools` groups. Optional: remove `fetch_content` and `source_check` from any `toolGroups` entry in `pibbi-host.json`. Verified by `test/web-access.test.ts` and `npm run smoke`.
+
 ## [2.6.4] - 2026-12-06
 
 ### Changes

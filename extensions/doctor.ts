@@ -283,7 +283,7 @@ export const TWINS: Record<string, { owns: string; hazard: string }> = {
 		"pi-mcp-adapter": "the mcp tool",
 		"pi-btw": "the /btw command",
 		"pi-chrome": "the chrome_* tools",
-		"pi-web-access": "the web_search and fetch_content tools",
+		"pi-web-access": "the web_search and web_enable tools",
 		"remote-pi": "the agent mesh tools",
 	}),
 };
