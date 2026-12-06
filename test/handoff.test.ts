@@ -61,6 +61,7 @@ test("without repo config the temp doc is handed off as today", async () => {
 	const { result, kickoff } = await handOff(cwd, { path: doc, focus: "ship it" });
 	assert.equal(result.terminate, true);
 	assert.equal(kickoff, `Read the handoff document at ${doc} and continue the work it describes. Focus: ship it`);
+	assert.equal(result.details.handedOff, true, "usage stats count only a handoff that proceeded");
 	assert.equal(git(cwd, "log", "--oneline").split("\n").length, 1, "nothing committed");
 });
 
@@ -93,6 +94,7 @@ test("with repo config but no doc anywhere the handoff is refused", async () => 
 	handoff({ registerTool: (t: any) => tools.set(t.name, t), registerCommand: () => {}, on: () => {} } as any);
 	const result = await tools.get("handoff_session").execute("id", {}, undefined, undefined, { cwd });
 	assert.notEqual(result.terminate, true);
+	assert.notEqual(result.details?.handedOff, true);
 	assert.match(result.content[0].text, /docs\/wip\/main\/RESUME\.md/);
 	assert.equal(existsSync(join(cwd, "docs")), false);
 });

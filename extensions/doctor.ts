@@ -47,6 +47,8 @@ import {
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 
+import { execGroup } from "./group-exec.ts";
+
 /** A package manager takes minutes on a cold cache; a genuine hang is still a bug. */
 export const INSTALL_TIMEOUT_MS = 10 * 60 * 1000;
 
@@ -494,26 +496,33 @@ export async function failedPiUnits(): Promise<string[]> {
 	}
 }
 
+/** A pi that takes longer to list its extensions is hung; the check then reports nothing. */
+const EXTENSION_CHECK_TIMEOUT_MS = 30_000;
+
+/** The pi to ask: this process when it is the pi binary, else `pi` on PATH. */
+function piExecutable(): string {
+	return path.basename(process.execPath) === "pi" ? process.execPath : "pi";
+}
+
 /**
- * The global extensions (agent dir `extensions/` and `settings.extensions`) that
- * fail to load, as `path: error`. It loads them through pi's own loader into a
- * throwaway runtime, as `/reload` does, so a failure is pi's verdict, not a
- * guess. Project extensions are left out: loading one runs code the user may
- * not have trusted. A host without the loader reports nothing.
+ * The global extensions (agent dir `extensions/`, `settings.extensions` and
+ * packages) that fail to load, as `path: error`. pi exposes no load errors to
+ * extensions, so a separate pi process (`--list-models`, offline, no session)
+ * loads them the way a start does and its error lines are the verdict. The
+ * extensions' code runs in that child, never beside the live runtime, and its
+ * whole process group dies at the timeout. It runs from the agent dir, so no
+ * project's extensions load. No pi, a timeout or a crash reports nothing.
  */
-export async function extensionLoadErrors(agentDir: string, settings: Record<string, unknown>): Promise<string[]> {
-	try {
-		const host = (await import("@earendil-works/pi-coding-agent")) as {
-			discoverAndLoadExtensions?: (paths: string[], cwd: string, agentDir: string) => Promise<{ errors: Array<{ path: string; error: string }> }>;
-		};
-		if (typeof host.discoverAndLoadExtensions !== "function") return [];
-		const configured = Array.isArray(settings.extensions) ? settings.extensions.filter((e): e is string => typeof e === "string") : [];
-		// cwd is the agent dir so no project's .pi/extensions is loaded.
-		const { errors } = await host.discoverAndLoadExtensions(configured, agentDir, agentDir);
-		return errors.map((error) => `${error.path}: ${error.error}`);
-	} catch {
-		return [];
-	}
+export async function extensionLoadErrors(agentDir: string): Promise<string[]> {
+	const r = await execGroup(piExecutable(), ["--offline", "--no-session", "--list-models", "pibbi-doctor-no-such-model"], {
+		cwd: agentDir,
+		timeout: EXTENSION_CHECK_TIMEOUT_MS,
+		env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1" },
+	});
+	if (r.killed) return [];
+	return [...r.stderr.matchAll(/^Error: Failed to load extension "(.+)": (?:Failed to load extension: )?(.*)$/gm)].map(
+		(m) => `${m[1]}: ${m[2].trim()}`,
+	);
 }
 
 /** Seams of the startup check; production probes the machine, tests stub each one. */
@@ -528,6 +537,8 @@ export interface StartupCheckIO {
 	extensionErrors(): Promise<string[]>;
 	/** The skill scan `/pibbi doctor` reports: collisions and broken links. */
 	skillIssues(): string[];
+	/** Disabled core rules the global AGENTS.md does not state. */
+	ruleGaps(): string[];
 	piVersion(): Promise<string | undefined>;
 }
 
@@ -535,10 +546,42 @@ function count(n: number, one: string, many: string): string {
 	return `${n} ${n === 1 ? one : many}`;
 }
 
+/** What the startup check probes; `/pibbi doctor` gathers the same. */
+export interface StartupFindings {
+	units: string[];
+	extensions: string[];
+	skills: string[];
+	rules: string[];
+	version: string | undefined;
+}
+
+/** The one warning line for `findings`, or undefined when all is well. */
+export function startupWarning(findings: StartupFindings): string | undefined {
+	const { units, extensions, skills, rules, version } = findings;
+	const problems = [
+		...(units.length > 0 ? [`${count(units.length, "failed pi-* unit", "failed pi-* units")} (${units.join(", ")})`] : []),
+		...(extensions.length > 0 ? [count(extensions.length, "extension failed to load", "extensions failed to load")] : []),
+		...(skills.length > 0 ? [count(skills.length, "skill issue", "skill issues")] : []),
+		...(rules.length > 0 ? [`${count(rules.length, "disabled core rule", "disabled core rules")} missing from AGENTS.md`] : []),
+		...(piVersionNotes(version).length > 0 ? [`pi ${version} is outside Pibbi's tested range ${TESTED_PI_RANGE}`] : []),
+	];
+	return problems.length === 0 ? undefined : `Pibbi doctor: ${problems.join("; ")} — run /pibbi doctor.`;
+}
+
+/** Keep `warning` as the day's startup result; `/pibbi doctor` calls it too, so a fixed problem stops warning. */
+export async function saveStartupCheck(cacheFile: string, today: string, warning: string | undefined): Promise<void> {
+	try {
+		await mkdir(path.dirname(cacheFile), { recursive: true });
+		await writeFile(cacheFile, `${JSON.stringify({ date: today, warning: warning ?? null })}\n`);
+	} catch {
+		// Read-only agent dir: tomorrow's start probes again, nothing else changes.
+	}
+}
+
 /**
  * The cheap check pi startup runs: one warning line naming what `/pibbi doctor`
  * would report about failed `pi-*` units, extensions that fail to load, skill
- * issues and the pi version, or undefined when all is well. A result is cached
+ * issues, disabled core rules the global AGENTS.md lacks and the pi version, or undefined when all is well. A result is cached
  * per day, so a second start the same day probes nothing. A cache that cannot
  * be read or written just means probing again.
  */
@@ -550,20 +593,8 @@ export async function startupCheck(io: StartupCheckIO): Promise<string | undefin
 		// No cache yet, or unreadable: probe.
 	}
 	const [units, extensions, version] = await Promise.all([io.failedUnits(), io.extensionErrors(), io.piVersion()]);
-	const skills = io.skillIssues();
-	const problems = [
-		...(units.length > 0 ? [`${count(units.length, "failed pi-* unit", "failed pi-* units")} (${units.join(", ")})`] : []),
-		...(extensions.length > 0 ? [count(extensions.length, "extension failed to load", "extensions failed to load")] : []),
-		...(skills.length > 0 ? [count(skills.length, "skill issue", "skill issues")] : []),
-		...(piVersionNotes(version).length > 0 ? [`pi ${version} is outside Pibbi's tested range ${TESTED_PI_RANGE}`] : []),
-	];
-	const warning = problems.length === 0 ? undefined : `Pibbi doctor: ${problems.join("; ")} — run /pibbi doctor.`;
-	try {
-		await mkdir(path.dirname(io.cacheFile), { recursive: true });
-		await writeFile(io.cacheFile, `${JSON.stringify({ date: io.today, warning: warning ?? null })}\n`);
-	} catch {
-		// Read-only agent dir: tomorrow's start probes again, nothing else changes.
-	}
+	const warning = startupWarning({ units, extensions, skills: io.skillIssues(), rules: io.ruleGaps(), version });
+	await saveStartupCheck(io.cacheFile, io.today, warning);
 	return warning;
 }
 

@@ -90,7 +90,9 @@ test("fed events become one compact stats line each, with no payload content", a
 	submit("/pibbi doctor secret");
 	submit("/autoship"); // a prompt template: counted once, by the input event
 	await fire("session_compact", {});
-	await fire("tool_result", { toolName: "handoff_session", input: { path: "/tmp/secret.md" }, content: [], isError: false });
+	await fire("tool_result", { toolName: "handoff_session", input: { path: "/tmp/secret.md" }, content: [], isError: false, details: { handedOff: true } });
+	// A refused handoff (no doc) is a normal result too, but nothing was handed off.
+	await fire("tool_result", { toolName: "handoff_session", input: {}, content: [], isError: false, details: {} });
 	emit("pibbi:usage", { kind: "verdict", name: "passed" });
 	emit("pibbi:usage", { kind: "task_done", name: "passed" });
 	emit("subagents:completed", { type: "general-purpose", sessionFile: child, result: "secret result" });

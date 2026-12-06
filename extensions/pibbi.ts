@@ -28,8 +28,11 @@ import {
 	findTwins,
 	piVersionNotes,
 	runDoctor,
+	saveStartupCheck,
 	startupCheck,
+	startupWarning,
 } from "./doctor.ts";
+import { disabledRuleGaps } from "./core-rules.ts";
 import { looseResources, pinDrift } from "./host-setup.ts";
 import { jevDoctorNotes } from "./jev.ts";
 import { baselineDriftNotes } from "./slim-lib/lib.ts";
@@ -238,6 +241,22 @@ async function hostPiVersion(): Promise<string | undefined> {
 	}
 }
 
+/** Where the startup check keeps the day's result. */
+const startupCacheFile = (agentDir: string) => path.join(agentDir, "pibbi-startup-check.json");
+/** Local date, `YYYY-MM-DD`. */
+const today = () => new Date().toLocaleDateString("sv-SE");
+
+/** Disabled core rules the agent dir's AGENTS.md (pi's global context file) does not state. */
+function ruleGaps(agentDir: string, settings: Record<string, unknown>): string[] {
+	let agentsMd = "";
+	try {
+		agentsMd = readFileSync(path.join(agentDir, "AGENTS.md"), "utf8");
+	} catch {
+		// No global AGENTS.md: a disabled rule is stated nowhere.
+	}
+	return disabledRuleGaps(settings, agentsMd);
+}
+
 export default function pibbiExtension(pi: PiLike): void {
 	// The doctor's cheap startup check: interactive startups only, detached from the
 	// session start so it never delays it, and cached for the day under the agent dir.
@@ -246,11 +265,12 @@ export default function pibbiExtension(pi: PiLike): void {
 		const agentDir = agentDirPath(process.env.PI_CODING_AGENT_DIR);
 		setTimeout(() => {
 			startupCheck({
-				cacheFile: path.join(agentDir, "pibbi-startup-check.json"),
-				today: new Date().toLocaleDateString("sv-SE"),
+				cacheFile: startupCacheFile(agentDir),
+				today: today(),
 				failedUnits: failedPiUnits,
-				extensionErrors: () => extensionLoadErrors(agentDir, pi.getSettings()),
+				extensionErrors: () => extensionLoadErrors(agentDir),
 				skillIssues: () => findSkillIssues(skillRoots(ctx, pi.getSettings())),
+				ruleGaps: () => ruleGaps(agentDir, pi.getSettings()),
 				piVersion: hostPiVersion,
 			})
 				.then((warning) => {
@@ -312,11 +332,15 @@ export default function pibbiExtension(pi: PiLike): void {
 				return;
 			}
 			const agentDir = agentDirPath(process.env.PI_CODING_AGENT_DIR);
-			const [units, extensionErrors, piVersion] = await Promise.all([
-				failedPiUnits(),
-				extensionLoadErrors(agentDir, pi.getSettings()),
-				hostPiVersion(),
-			]);
+			const [units, extensionErrors, piVersion] = await Promise.all([failedPiUnits(), extensionLoadErrors(agentDir), hostPiVersion()]);
+			const skillIssues = findSkillIssues(skillRoots(ctx, pi.getSettings()));
+			const rules = ruleGaps(agentDir, pi.getSettings());
+			// The same findings refresh the startup check's day, so a fixed problem stops warning at the next start.
+			await saveStartupCheck(
+				startupCacheFile(agentDir),
+				today(),
+				startupWarning({ units, extensions: extensionErrors, skills: skillIssues, rules, version: piVersion }),
+			);
 			const { report } = await runDoctor({
 				env: process.env,
 				hasUI: ctx.hasUI === true,
@@ -326,15 +350,16 @@ export default function pibbiExtension(pi: PiLike): void {
 				// Both duplicates probe the machine the command is running on: an extension
 				// installed beside Pibbi, and a package Pibbi already ships.
 				twins: [
-					...findTwins(path.join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "extensions")),
+					...findTwins(path.join(agentDir, "extensions")),
 					...findPackageTwins(pi.getSettings()),
 				],
 				checks: [
 					...pinDrift().map((note) => `Pin drift: ${note}`),
 					...looseResources().map((file) => `Loose local resource: ${file} — no installed package ships it.`),
 					...jevDoctorNotes(),
-					...baselineDriftNotes(path.join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "slim-drift.json")),
-					...findSkillIssues(skillRoots(ctx, pi.getSettings())),
+					...baselineDriftNotes(path.join(agentDir, "slim-drift.json")),
+					...skillIssues,
+					...rules,
 					...units.map((unit) => `Failed unit: ${unit} — see: systemctl --user status ${unit}`),
 					...extensionErrors.map((error) => `Extension failed to load: ${error}`),
 					...piVersionNotes(piVersion),
