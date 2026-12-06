@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.8.0] - 2026-12-06
+
+### Improvements
+
+- **Core rules carry the whole generic global rule set, under 4 KB.** Pibbi's core rules now hold everything a personal global `AGENTS.md` used to repeat: worktrees (the repo's worktree tool, rebuild a local binary after a merge), process waits, ask-user, sitrep output, delegation, one slice per session, smallest change, and a new `human-steps` rule (work only you can do becomes a `ready-for-human` issue). The delegation rule is tighter: general-purpose subagents only make small, fully specified mechanical writes; open reading goes to Explore or Researcher. The whole rendered set stays under 4 KB, and a rule your `AGENTS.md` already states is still skipped. To do: trim your global `AGENTS.md` to personal rules; disable `human-steps` via `pibbi.coreRules.disabled` if you do not want it. Verified by `test/core-rules.test.ts`.
+
 ## [2.7.0] - 2026-12-06
 
 ### Changes

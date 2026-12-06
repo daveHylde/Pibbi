@@ -6,13 +6,57 @@ import { test } from "node:test";
 import { expect } from "./expect.ts";
 import coreRules, { CORE_RULES, SUBAGENT_RULES } from "../extensions/core-rules.ts";
 
-function run(customPrompt?: string): string[] {
+function runWith(customPrompt?: string, agentsMd?: string): Record<string, string> {
 	let handler: Function | undefined;
 	coreRules({ getSettings: () => ({}), on: (_event, fn) => (handler = fn) });
-	const options = { sections: { pibbi_one_slice: "stale copy" } as Record<string, string>, contextFiles: [], customPrompt };
+	const contextFiles = agentsMd === undefined ? [] : [{ path: "/home/u/.pi/agent/AGENTS.md", content: agentsMd }];
+	const options = { sections: { pibbi_one_slice: "stale copy" } as Record<string, string>, contextFiles, customPrompt };
 	handler?.({ systemPromptOptions: options });
-	return Object.keys(options.sections);
+	return options.sections;
 }
+
+function run(customPrompt?: string): string[] {
+	return Object.keys(runWith(customPrompt));
+}
+
+/** The always-on rule context as the model sees it: every section wrapped in its tag. */
+function rendered(): string {
+	return Object.entries(runWith()).map(([tag, body]) => `<${tag}>\n${body}\n</${tag}>`).join("\n\n");
+}
+
+test("the rendered rule set carries the absorbed global rules", () => {
+	const text = rendered();
+	for (const phrase of [
+		"Change repos only in a worktree on its own branch",
+		"rebuild it from the main checkout",
+		"Wait only on processes you started",
+		"ask-user",
+		"Sitrep",
+		"Scope a session to one ticket or vertical slice",
+		"No abstraction, option or \"for later\" code",
+		"ready-for-human",
+	]) {
+		expect(text.includes(phrase)).toBe(true);
+	}
+});
+
+test("general-purpose subagents only make fully specified mechanical writes", () => {
+	const body = CORE_RULES.find((rule) => rule.id === "main-thread-writes")?.body ?? "";
+	expect(body.includes("General-purpose subagents only make small, fully specified mechanical writes")).toBe(true);
+	expect(body.includes("open reading goes to Explore or Researcher")).toBe(true);
+});
+
+test("the always-on rule context stays under 4 KB", () => {
+	expect(Buffer.byteLength(rendered(), "utf8") < 4096).toBe(true);
+});
+
+test("a rule whose marker is in AGENTS.md is not rendered twice", () => {
+	for (const rule of CORE_RULES) {
+		const sections = runWith(undefined, `# My rules\n\n${rule.markers[0].toUpperCase()}: my own wording.\n`);
+		expect(rule.tag in sections).toBe(false);
+		expect(Object.keys(sections).length).toBe(CORE_RULES.length - 1);
+	}
+});
 
 test("the main session carries every core rule", () => {
 	expect(run().sort()).toEqual(CORE_RULES.map((rule) => rule.tag).sort());
