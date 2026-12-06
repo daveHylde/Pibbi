@@ -44,7 +44,7 @@ and Pibbi leaves it alone.
 ## What Pibbi is opinionated about
 
 - **Change repositories in worktrees**, on a branch, never in the primary
-  checkout — one of eight shipped [core rules](#core-rules), each switchable.
+  checkout — one of nine shipped [core rules](#core-rules), each switchable.
 - **Matt Pocock's engineering flow**, vendored: grill → spec → tickets →
   implement → review → retro, plus TDD, debugging and domain-modeling skills.
 - **The role decides the flow**: `developer` by default (the engineering chain,
@@ -180,17 +180,19 @@ every run. Sections are mutated, not the whole prompt, so Pi patches only what
 changed and the prompt cache survives — and turning one rule off costs one
 section, not all of them.
 
-Exactly these eight rules ship, the same set as Clibbi's `style` plugin (harness names aside):
+Exactly these nine rules ship; together they stay under 4 KB of always-on context
+(`test/core-rules.test.ts`). Your own `AGENTS.md` need hold only personal rules.
 
 | Id | Section tag | Rule |
 | --- | --- | --- |
-| `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch; never edit, commit or push the primary checkout, and leave its branch and state alone. |
+| `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean; rebuild a locally installed binary after a merge to main. |
 | `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; offer `grill-me`/`grill-with-docs` only when the task is unclear; with no user present, take the recommended option and report it. |
-| `output-style` | `pibbi_output_style` | Report in sitrep style: answer first, then telegraphic facts; at most three status-marked lines, no routine passes, file lists or recaps. |
-| `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and custom thinking level; never pin provider tiers (haiku/sonnet/opus) or literal models unless the task demands that exact model; one small, fully specified job each. |
-| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, docs, browser work and hard bugs; one Explore call orients before an edit; Verifier and reviewers after changes. |
+| `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps. |
+| `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and custom thinking level; pin a model only when the task demands that exact model. |
+| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, docs, browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes, open reading goes to Explore or Researcher; Verifier and reviewers after changes. |
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
+| `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
 
 ### Configuring rules
@@ -446,7 +448,7 @@ Subagents are specialists, so they get minimal context by default:
 
 - Core rules: only `worktree-changes`, `process-waits`, `user-input` and
   `smallest-change`. The orchestration rules (`output-style`,
-  `subagent-dispatch`, `main-thread-writes`, `one-slice`) are main's.
+  `subagent-dispatch`, `main-thread-writes`, `one-slice`, `human-steps`) are main's.
 - No Pi docs block and no memory policy; harness and memory questions are main's.
 - Pibbi's Explore, Verifier, CorrectnessReviewer, Researcher and Browser load
   no skill index (`skills: false`); Diagnoser and SpecReviewer load their one skill.
@@ -768,10 +770,31 @@ the session rather than injected per request, so the prompt cache is never
 re-written. Headless sessions (subagents, workflows) get no notes.
 
 `/marathon` toggles the whole flow off for this session: no notes and no
-threshold compaction, so context runs to the full window. A repo that loads its
-own `/<name>-marathon` command brings its own nudge, and this one stands down
-except for the 250k compaction. The repo's marathon stops that too by emitting
-`context:marathon` (`true`/`false`) on `pi.events`.
+threshold compaction, so context runs to the full window. One nudge serves every
+repo.
+
+**Repo handoff doc path.** The handoff doc goes to temp unless the repo's
+`.pi/settings.json` says otherwise:
+
+```json
+{
+  "pibbi": {
+    "handoff": {
+      "path": "docs/wip/<branch>/RESUME.md",
+      "kickoff": "Read <doc> and continue the work it describes."
+    }
+  }
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `pibbi.handoff.path` | Repo-relative doc path. `<branch>` is the current branch with `/` → `-`. |
+| `pibbi.handoff.kickoff` | Optional first message of the new session. `<doc>` is the doc's absolute path; the focus is appended. Default: "Read the handoff document at `<doc>` and continue the work it describes." |
+
+With `path` set, `handoff_session` copies the doc there (when written
+elsewhere), commits it on the branch, and starts the new session from it. A
+detached HEAD or a non-git directory falls back to the temp doc.
 
 ## Copy-last
 

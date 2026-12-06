@@ -1,10 +1,21 @@
 # Changelog
 
-## [2.7.0] - 2026-12-06
+## [2.9.0] - 2026-12-06
 
 ### Features
 
 - **`/pibbi prune` clears session and memory debris, dry run first.** It lists session dirs of folders gone 14+ days (deleted worktrees), child sessions older than 30 days, root sessions older than 90 days, memory recovery snapshots older than a day, and exact-duplicate failure-memory entries; `/pibbi prune --apply` deletes and merges exactly that list. Sessions of live linked worktrees and the current session are never touched. Nothing to do; run the dry run, then `--apply` when the list looks right. Verified by `test/prune.test.ts`.
+## [2.8.0] - 2026-12-06
+
+### Improvements
+
+- **Core rules carry the whole generic global rule set, under 4 KB.** Pibbi's core rules now hold everything a personal global `AGENTS.md` used to repeat: worktrees (the repo's worktree tool, rebuild a local binary after a merge), process waits, ask-user, sitrep output, delegation, one slice per session, smallest change, and a new `human-steps` rule (work only you can do becomes a `ready-for-human` issue). The delegation rule is tighter: general-purpose subagents only make small, fully specified mechanical writes; open reading goes to Explore or Researcher. The whole rendered set stays under 4 KB, and a rule your `AGENTS.md` already states is still skipped. To do: trim your global `AGENTS.md` to personal rules; disable `human-steps` via `pibbi.coreRules.disabled` if you do not want it. Verified by `test/core-rules.test.ts`.
+
+## [2.7.0] - 2026-12-06
+
+### Changes
+
+- **A repo can set where the handoff doc goes.** `pibbi.handoff.path` in the repo's `.pi/settings.json` (e.g. `docs/wip/<branch>/RESUME.md`, `/` in the branch becomes `-`) makes `handoff_session` move the doc there, commit it on the branch and start the new session from it; `pibbi.handoff.kickoff` sets that session's first message (`<doc>` is the path). Repos without it keep the temp doc. The context nudge no longer stands down for a repo's `/<name>-marathon` command or listens for `context:marathon`: one nudge serves every repo. To use it, add the keys to the repo's `.pi/settings.json` and drop any repo-specific handoff extension. Verified by `test/handoff.test.ts` and `test/context-nudge.test.ts`.
 
 ## [2.6.4] - 2026-12-06
 

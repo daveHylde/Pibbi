@@ -5,10 +5,35 @@
  * with "read <doc> and continue". The `handoff_session` tool lets the handoff skill
  * trigger it: tools cannot call ctx.newSession(), so the tool ends the run and
  * agent_settled dispatches the command (pattern from examples/reload-runtime.ts).
+ *
+ * A repo can set `pibbi.handoff` in its `.pi/settings.json`: `path` (repo-relative, `<branch>`
+ * becomes the branch with `/` → `-`) and an optional `kickoff` (`<doc>` becomes the doc path).
+ * The tool then copies the doc there when it was written elsewhere, commits it on the branch and
+ * kicks off with that text. Without it the doc stays where it was written (temp).
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { readdirSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { Type } from "typebox";
+
+const git = (cwd: string, ...args: string[]) =>
+	execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+/** The repo's handoff config with `path` resolved to an absolute file, or undefined when unset or unresolvable. */
+function repoHandoff(cwd: string): { path: string; kickoff?: string; root: string; branch: string } | undefined {
+	try {
+		const root = git(cwd, "rev-parse", "--show-toplevel");
+		const cfg = JSON.parse(readFileSync(join(root, ".pi", "settings.json"), "utf8"))?.pibbi?.handoff;
+		if (typeof cfg?.path !== "string" || !cfg.path.trim()) return undefined;
+		const branch = git(cwd, "branch", "--show-current");
+		if (!branch && cfg.path.includes("<branch>")) return undefined; // detached HEAD
+		const path = resolve(root, cfg.path.replaceAll("<branch>", branch.replaceAll("/", "-")));
+		return { path, kickoff: typeof cfg.kickoff === "string" ? cfg.kickoff : undefined, root, branch };
+	} catch {
+		return undefined; // not a git repo, no or unreadable settings
+	}
+}
 
 /** Handoff docs in /tmp, newest first (the handoff skill writes /tmp/handoff-<topic>.md). */
 function handoffDocs(): { path: string; mtime: number }[] {
@@ -22,8 +47,8 @@ function handoffDocs(): { path: string; mtime: number }[] {
 	}
 }
 
-const kickoff = (doc: string, focus: string) =>
-	`Read the handoff document at ${doc} and continue the work it describes.${focus ? ` Focus: ${focus}` : ""}`;
+const kickoff = (doc: string, focus: string, template?: string) =>
+	`${template ? template.replaceAll("<doc>", doc) : `Read the handoff document at ${doc} and continue the work it describes.`}${focus ? ` Focus: ${focus}` : ""}`;
 
 export default function (pi: ExtensionAPI) {
 	pi.registerCommand("handoff-to", {
@@ -42,7 +67,7 @@ export default function (pi: ExtensionAPI) {
 		handler: async (args, ctx) => {
 			const [doc, ...rest] = args.trim().split(/\s+/);
 			if (!doc) return ctx.ui.notify("Usage: /handoff-to <doc> [focus]", "error");
-			const text = kickoff(doc, rest.join(" "));
+			const text = kickoff(doc, rest.join(" "), repoHandoff(ctx.cwd)?.kickoff);
 			await ctx.waitForIdle();
 			await ctx.newSession({
 				parentSession: ctx.sessionManager.getSessionFile(),
@@ -59,15 +84,35 @@ export default function (pi: ExtensionAPI) {
 		name: "handoff_session",
 		label: "Handoff Session",
 		description:
-			"Replace this session with a clean one in the same window, kicked off with the handoff document (auto-handoff, kickoff). Where a repo skill names its own handoff tool, use that instead. Call only after the user agreed.",
+			"Replace this session with a clean one in the same window, kicked off with the handoff document (auto-handoff). Where the repo configures a handoff doc path, the doc is moved there and committed; path may then be omitted if it was written there.",
 		parameters: Type.Object({
-			path: Type.String({ description: "Absolute path of the handoff document" }),
+			path: Type.Optional(Type.String({ description: "Absolute path of the handoff document" })),
 			focus: Type.Optional(Type.String({ description: "What the next session should focus on" })),
 		}),
-		async execute(_id, params) {
-			pending = `/handoff-to ${params.path}${params.focus ? ` ${params.focus}` : ""}`;
+		async execute(_id, params, _signal, _onUpdate, ctx) {
+			const repo = repoHandoff(ctx.cwd);
+			let doc = params.path;
+			let note = "";
+			if (repo) {
+				if (doc && resolve(doc) !== repo.path && existsSync(doc)) {
+					mkdirSync(dirname(repo.path), { recursive: true });
+					copyFileSync(doc, repo.path);
+				}
+				if (!existsSync(repo.path))
+					return { content: [{ type: "text", text: `No handoff doc: write it to ${repo.path} (repo config), then call again.` }], details: {} };
+				doc = repo.path;
+				try {
+					git(repo.root, "add", "--", repo.path);
+					if (git(repo.root, "diff", "--cached", "--name-only", "--", repo.path))
+						git(repo.root, "commit", "-q", "-m", `docs: handoff notes for ${repo.branch || "HEAD"}`, "--", repo.path);
+				} catch (error) {
+					note = ` Commit of ${repo.path} failed: ${(error as Error).message.split("\n")[0]}`;
+				}
+			}
+			if (!doc) return { content: [{ type: "text", text: "path is required: no repo handoff doc path is configured." }], details: {} };
+			pending = `/handoff-to ${doc}${params.focus ? ` ${params.focus}` : ""}`;
 			return {
-				content: [{ type: "text", text: "Handoff queued. A clean session starts after this response." }],
+				content: [{ type: "text", text: `Handoff queued. A clean session starts after this response.${note}` }],
 				details: {},
 				terminate: true,
 			};
