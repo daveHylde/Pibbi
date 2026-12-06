@@ -147,7 +147,7 @@ const GUIDELINES: Record<string, string[]> = {
 	// The main-thread-writes core rule says it.
 	Agent: [],
 	task_done: [
-		"Call task_done once at the end of a fully finished coding task; not for read-only answers, partial work, or when stopping to ask the user.",
+		"Call task_done once, at turn end, when a coding task is fully finished (all changes made, nothing to ask the user); not for read-only answers, partial work, or when stopping to ask. The verify gate then reviews the task's diff (skipped if none); call again after fixing its findings.",
 	],
 };
 
