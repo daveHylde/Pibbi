@@ -99,7 +99,7 @@ const SUBCOMMANDS: Array<{ value: string; label: string }> = [
 ];
 
 const USAGE =
-	"Usage: /pibbi doctor — probe and install machine dependencies; /pibbi onboard [--check | --again] — first-run setup: pick a model profile, report what else to do; /pibbi role [name] — show or switch the active role; /pibbi profile [name] — show or switch the active model profile; /pibbi prune [--apply] — list, or delete, old sessions and memory debris; /pibbi stats [days] — usage over the last days (default 14); /pibbi model-names [--write | --check] [--all] — show, or write to pi-starship, a model's derived display name";
+	"Usage: /pibbi doctor — probe and install machine dependencies; /pibbi onboard [--check | --again] — first-run setup: pick a model profile, report what else to do; /pibbi role [name] — show or switch the active role; /pibbi profile [name] — show or switch the active model profile; /pibbi prune [--apply] — list, or delete, old sessions and memory debris; /pibbi stats [days] — usage over the last days (default 60), report only; /pibbi model-names [--write | --check] [--all] — show, or write to pi-starship, a model's derived display name";
 
 const MODEL_NAMES_USAGE =
 	"Usage: /pibbi model-names [--write | --check] [--all] — show the current model's display name; --write rewrites pi-starship's alias table for the current, default and scoped models, --check reports drift without writing, --all covers every available chat model";

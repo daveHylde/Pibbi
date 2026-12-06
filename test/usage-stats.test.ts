@@ -4,9 +4,9 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 
 import usageStats, { runStats } from "../extensions/usage-stats.ts";
@@ -177,12 +177,13 @@ function fixture(): string {
 			line(1, "a", "verdict", "passed"),
 			line(2, "b", "verdict", "passed"),
 			line(2, "b", "verdict", "not verified"),
+			line(1, "a", "task_done", "passed"),
 			line(1, "a", "subagent_writes", "general-purpose", 2),
 			line(1, "a", "subagent_writes", "general-purpose", 3),
 			line(2, "b", "subagent_writes", "general-purpose", 3),
 			line(2, "c", "subagent_writes", "Explore", 9),
-			line(40, "old", "tool", "grep"),
-			line(40, "old", "subagent_writes", "general-purpose", 20),
+			line(90, "old", "tool", "grep"),
+			line(90, "old", "subagent_writes", "general-purpose", 20),
 			"not json",
 		].join("\n") + "\n",
 	);
@@ -193,9 +194,8 @@ const inventory = { skills: ["tdd", "grilling"], tools: ["read", "bash", "grep",
 
 test("/pibbi stats reports zero-use items, top errors, verdicts and general-purpose writers", () => {
 	const report = runStats({ args: "", file: fixture(), inventory, now: NOW });
-	assert.match(report, /last 14 days/);
 	assert.match(report, /Zero-use skills: grilling/);
-	assert.match(report, /Zero-use tools: edit, grep/); // grep's only use is 40 days old
+	assert.match(report, /Zero-use tools: edit, grep/); // grep's only use is 90 days old
 	assert.match(report, /Zero-use commands: verify/);
 	assert.match(report, /Top tool errors: bash 2, edit 1/);
 	assert.match(report, /Gate verdicts: passed 2, not verified 1/);
@@ -203,9 +203,43 @@ test("/pibbi stats reports zero-use items, top errors, verdicts and general-purp
 	assert.doesNotMatch(report, /\bb \(3\)|old|\bc \(/);
 });
 
+test("/pibbi stats shows every skill, tool and command's last-used date, never-used and oldest first", () => {
+	const report = runStats({ args: "7", file: fixture(), inventory, now: NOW });
+	assert.match(report, /^Last used skills: grilling never, tdd 2026-12-05$/m);
+	// grep's last use lies outside the window and still shows
+	assert.match(report, /^Last used tools: edit never, grep 2026-09-07, bash 2026-12-05, read 2026-12-05$/m);
+	assert.match(report, /^Last used commands: verify never, pibbi 2026-12-05$/m);
+});
+
+test("/pibbi stats counts gate verdicts and task_done outcomes per session", () => {
+	const report = runStats({ args: "", file: fixture(), inventory, now: NOW });
+	assert.match(report, /^Outcomes per session:\n {2}a: verdicts passed 1; task_done passed 1\n {2}b: verdicts not verified 1, passed 1; task_done none$/m);
+});
+
+test("/pibbi stats only reports: the stats file and its directory are untouched", () => {
+	const file = fixture();
+	const dir = dirname(file);
+	const before = { files: readdirSync(dir), text: readFileSync(file, "utf8"), mtime: statSync(file).mtimeMs };
+	for (const args of ["", "1", "120", "soon"]) runStats({ args, file, inventory, now: NOW });
+	assert.deepEqual({ files: readdirSync(dir), text: readFileSync(file, "utf8"), mtime: statSync(file).mtimeMs }, before);
+
+	const empty = tempDir();
+	runStats({ args: "", file: join(empty, "pibbi-stats.jsonl"), inventory, now: NOW });
+	assert.deepEqual(readdirSync(empty), []);
+});
+
+test("/pibbi stats defaults to the last 60 days", () => {
+	const file = join(tempDir(), "pibbi-stats.jsonl");
+	const at = (days: number) => JSON.stringify({ ts: new Date(NOW - days * DAY).toISOString(), session: "s", kind: "tool", name: days === 59 ? "read" : "bash" });
+	writeFileSync(file, `${at(59)}\n${at(61)}\n`);
+	const report = runStats({ args: "", file, inventory, now: NOW });
+	assert.match(report, /last 60 days \(1 events\)/);
+	assert.match(report, /Zero-use tools: bash, edit, grep$/m);
+});
+
 test("/pibbi stats [days] widens the window", () => {
-	const report = runStats({ args: "60", file: fixture(), inventory, now: NOW });
-	assert.match(report, /last 60 days/);
+	const report = runStats({ args: "120", file: fixture(), inventory, now: NOW });
+	assert.match(report, /last 120 days/);
 	assert.match(report, /Zero-use tools: edit$/m);
 	assert.match(report, /old \(20\)/);
 });
