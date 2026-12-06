@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.7.0] - 2026-12-06
+
+### Features
+
+- **`/pibbi prune` clears session and memory debris, dry run first.** It lists session dirs of folders gone 14+ days (deleted worktrees), child sessions older than 30 days, root sessions older than 90 days, memory recovery snapshots older than a day, and exact-duplicate failure-memory entries; `/pibbi prune --apply` deletes and merges exactly that list. Sessions of live linked worktrees and the current session are never touched. Nothing to do; run the dry run, then `--apply` when the list looks right. Verified by `test/prune.test.ts`.
+
 ## [2.6.4] - 2026-12-06
 
 ### Changes

@@ -1,13 +1,14 @@
 /**
- * Pibbi's command surface: `/pibbi doctor`, `/pibbi onboard`, `/pibbi role` and
- * `/pibbi profile`.
+ * Pibbi's command surface: `/pibbi doctor`, `/pibbi onboard`, `/pibbi role`,
+ * `/pibbi profile` and `/pibbi prune`.
  *
  * One command, one registrar. Two extensions registering `pibbi` would surface as
  * `/pibbi:1` and `/pibbi:2` (Pi keeps duplicated command names with numeric
  * suffixes), so the subcommands live here and the engines stay in their own
  * files: `doctor.ts` probes and installs machine dependencies, `roles.ts`
  * applies and switches the active role, `profiles.ts` applies and switches the
- * active profile, `onboard.ts` runs the first-run wizard.
+ * active profile, `onboard.ts` runs the first-run wizard, `prune.ts` plans and
+ * applies session and memory clean-up.
  *
  * The interfaces below mirror the host extension API this file uses so the file
  * typechecks without the host package installed.
@@ -30,6 +31,7 @@ import {
 } from "./model-names.ts";
 import { runOnboard } from "./onboard.ts";
 import { runProfileCommand } from "./profiles.ts";
+import { runPrune } from "./prune.ts";
 import { runRoleCommand, type RoleCommandApi } from "./roles.ts";
 import { agentDirPath } from "./settings-file.ts";
 
@@ -37,6 +39,7 @@ interface CommandContext {
 	hasUI?: boolean;
 	model?: { provider?: string; id?: string };
 	thinkingLevel?: string;
+	sessionManager?: { getSessionFile(): string | undefined };
 	modelRegistry?: {
 		find(provider: string, modelId: string): unknown | undefined;
 		getAvailable?(): unknown[];
@@ -73,10 +76,11 @@ const SUBCOMMANDS: Array<{ value: string; label: string }> = [
 	{ value: "model-names", label: "model-names" },
 	{ value: "role", label: "role" },
 	{ value: "profile", label: "profile" },
+	{ value: "prune", label: "prune" },
 ];
 
 const USAGE =
-	"Usage: /pibbi doctor — probe and install machine dependencies; /pibbi onboard [--check | --again] — first-run setup: pick a model profile, report what else to do; /pibbi role [name] — show or switch the active role; /pibbi profile [name] — show or switch the active model profile; /pibbi model-names [--write | --check] [--all] — show, or write to pi-starship, a model's derived display name";
+	"Usage: /pibbi doctor — probe and install machine dependencies; /pibbi onboard [--check | --again] — first-run setup: pick a model profile, report what else to do; /pibbi role [name] — show or switch the active role; /pibbi profile [name] — show or switch the active model profile; /pibbi prune [--apply] — list, or delete, old sessions and memory debris; /pibbi model-names [--write | --check] [--all] — show, or write to pi-starship, a model's derived display name";
 
 const MODEL_NAMES_USAGE =
 	"Usage: /pibbi model-names [--write | --check] [--all] — show the current model's display name; --write rewrites pi-starship's alias table for the current, default and scoped models, --check reports drift without writing, --all covers every available chat model";
@@ -175,7 +179,7 @@ async function runModelNames(args: string, ctx: CommandContext, pi: PiLike): Pro
 
 export default function pibbiExtension(pi: PiLike): void {
 	pi.registerCommand("pibbi", {
-		description: "Set up Pibbi on a new machine, probe and install its machine dependencies, show or switch the active role or profile, and show or write a model's derived display name",
+		description: "Set up Pibbi on a new machine, probe and install its machine dependencies, show or switch the active role or profile, prune old sessions and memory debris, and show or write a model's derived display name",
 		getArgumentCompletions: (prefix) => {
 			const items = SUBCOMMANDS.filter((item) => item.value.startsWith(prefix));
 			return items.length > 0 ? items : null;
@@ -192,6 +196,16 @@ export default function pibbiExtension(pi: PiLike): void {
 			}
 			if (subcommand === "onboard") {
 				await runOnboard(rest.join(" "), ctx, pi);
+				return;
+			}
+			if (subcommand === "prune") {
+				const report = await runPrune({
+					args: rest.join(" "),
+					agentDir: agentDirPath(process.env.PI_CODING_AGENT_DIR),
+					currentSession: ctx.sessionManager?.getSessionFile(),
+					exec: (command, argv) => pi.exec(command, argv, { timeout: 10_000 }),
+				});
+				pi.sendMessage({ customType: "pibbi-prune", content: report, display: true });
 				return;
 			}
 			if (subcommand === "model-names") {

@@ -820,6 +820,27 @@ handoff or `RESUME.md` kick-off as its focus.
 Pi's own `/resume` stays as it is: pi matches it before extension commands, so
 Pibbi cannot take that name.
 
+### Pruning sessions and memory debris
+
+`/pibbi prune` lists what it would delete or merge under the agent dir and
+touches nothing; `/pibbi prune --apply` executes exactly that list:
+
+- session dirs whose folder no longer exists and whose newest session is 14+
+  days old (deleted worktrees), listed by path;
+- child sessions (a parent session in the header: subagent, batch, handoff,
+  fork) older than 30 days, and root sessions older than 90 days, by last
+  activity;
+- pi-hermes-memory recovery snapshots (`.<file>.recovery-*`, `.<file>.retired-*`)
+  older than a day;
+- exact-duplicate entries in `failures.md` (equal apart from the metadata
+  comment), merged into the first. A file that changed since the dry run is
+  skipped.
+
+Sessions in a live linked git worktree (or a folder inside one) and the
+current session are never planned. Main checkouts are not protected: their
+old sessions age out like any other. Run it from a scheduler with `--apply`
+once you trust the dry run.
+
 ## Skills
 
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
