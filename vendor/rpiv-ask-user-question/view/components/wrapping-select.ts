@@ -153,6 +153,26 @@ export class WrappingSelect implements Component {
 	}
 
 	/**
+	 * Pibbi fork: rows `render(width)` reaches with the tallest row focused. Only the live row
+	 * shows its description, so the list's height depends on focus; the dialog reserves this
+	 * many rows so moving the cursor never resizes the card. A windowed (scrolling) list
+	 * falls back to its current height.
+	 */
+	maxRenderedRows(width: number): number {
+		if (this.items.length === 0) return 0;
+		const { startIndex, endIndex } = this.computeVisibleWindow();
+		if (this.hasItemsOutsideWindow(startIndex, endIndex)) return this.render(width).length;
+		let idleRows = 0;
+		let focusExtra = 0;
+		this.items.forEach((item, i) => {
+			const idle = this.computeItemRowCount(item, i, false, width);
+			idleRows += idle;
+			focusExtra = Math.max(focusExtra, this.computeItemRowCount(item, i, true, width) - idle);
+		});
+		return idleRows + focusExtra;
+	}
+
+	/**
 	 * Returns the [startRow, endRow) range of the focused (selected) item within
 	 * the output of `render(width)`. Computed by iterating the visible window and
 	 * summing per-item row counts — O(maxVisible) per call.

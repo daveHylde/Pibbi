@@ -38,11 +38,6 @@ export function rowBudgetForHost(terminal: object, budget: RowBudget): RowBudget
  * Resolved by an inline mount that gives the editor slot up (see `mustYieldInlineSlot`);
  * `execute()` remounts as an overlay on seeing it. Compared by identity — a valid cancel
  * result, so it is harmless should it ever escape.
- *
- * Pibbi fork: dead. `resolvePresentation()` always picks the overlay, so nothing yields and
- * nothing remounts. Kept verbatim — with `inlineRowBudget` and `INLINE_*` — so a re-vendor
- * diffs against upstream line for line; delete the inline half when upstream grows the hook
- * Pibbi is waiting for (earendil-works/pi#12778) and the fork goes away.
  */
 export const YIELD_TO_OVERLAY: QuestionnaireResult = Object.freeze({
 	answers: [],
@@ -71,7 +66,6 @@ export function mustYieldInlineSlot(tui: { terminal: object; hasOverlay?: () => 
 	return typeof tui.hasOverlay === "function" && tui.hasOverlay();
 }
 
-/** Pibbi fork: dead with the inline path above — kept for re-vendor diffability. */
 export const inlineRowBudget: RowBudget = (terminalRows) =>
 	Math.min(terminalRows, Math.max(INLINE_MIN_ROWS, Math.floor(terminalRows * INLINE_ROW_RATIO)));
 
@@ -99,13 +93,29 @@ export const OVERLAY_PRESENTATION: Presentation = Object.freeze({
 	hideOnCollapse: true,
 });
 
+let inlineSlotHeld = false;
+
 /**
- * Pibbi fork: always the overlay. Pi's editor slot is as wide as the terminal and a
- * component cannot narrow it, so the card could never keep the transcript's column; the
- * overlay asks for `width: "100%"` — Pi re-resolves that every frame, so the band follows
- * a resize — and `frameBand()` pads the dialog out to it. See `ask-user-question.ts` and
- * `view/card-band.ts`.
+ * Pibbi fork: inline first. In Pi's editor slot the card is part of the dock, so the
+ * transcript viewport shrinks to fit above it and its newest rows stay visible; an overlay
+ * painted over them. The slot is as wide as the terminal, and `frameBand()` pads the dialog
+ * out to the full-width band either way (`view/card-band.ts`).
+ *
+ * The slot holds one questionnaire: a parallel call while it is held stacks as an overlay.
+ * An inline mount that lands under another overlay yields (`YIELD_TO_OVERLAY`) and remounts
+ * as one. `release()` frees the slot.
  */
 export function resolvePresentation(): Presentation {
-	return OVERLAY_PRESENTATION;
+	if (inlineSlotHeld) return OVERLAY_PRESENTATION;
+	inlineSlotHeld = true;
+	let released = false;
+	return {
+		overlay: false,
+		rowBudget: inlineRowBudget,
+		release: () => {
+			if (released) return;
+			released = true;
+			inlineSlotHeld = false;
+		},
+	};
 }

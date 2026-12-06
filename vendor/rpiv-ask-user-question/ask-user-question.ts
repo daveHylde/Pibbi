@@ -19,9 +19,11 @@ import {
 // none of the ~560ms TUI render graph that QuestionnaireSession lazy-loads.
 import {
 	mustYieldInlineSlot,
+	OVERLAY_PRESENTATION,
 	type Presentation,
 	resolvePresentation,
 	rowBudgetForHost,
+	YIELD_TO_OVERLAY,
 } from "./presentation.ts";
 import { type DialogUI, hasDialogUI, runRpcQuestionnaire } from "./rpc-fallback.ts";
 import { displayLabel, t } from "./state/i18n-bridge.ts";
@@ -256,8 +258,13 @@ function makeSessionFactory(config: {
 		done: (result: QuestionnaireResult) => void,
 	): import("./state/questionnaire-session.ts").QuestionnaireSessionComponent => {
 		// The factory runs at mount time — the first point the TUI is reachable — so this is
-		// where a card notices an overlay already on screen (see `stackedRef`).
+		// where a card notices an overlay already on screen (see `stackedRef`). Inline, the
+		// card would sit unseen under it while holding focus, so it yields to an overlay.
 		stackedRef.current = mustYieldInlineSlot(tui);
+		if (!presentation.overlay && stackedRef.current) {
+			done(YIELD_TO_OVERLAY);
+			return INERT_COMPONENT;
+		}
 		// Answered from outside before this mount (a host may mount late, e.g. a lane
 		// console): close at once with that answer.
 		if (open.settled) {
@@ -431,12 +438,17 @@ async function runTuiPath(pi: ExtensionAPI, ctx: ExtensionContext, typed: Questi
 				open.answeredEarly,
 			]);
 
-		// Pibbi fork: always the overlay. Whether another overlay is already on screen is
-		// settled in the factory, which is the first point the TUI is reachable (see
-		// `stackedRef`).
+		// Pibbi fork: inline first (see presentation.ts). Whether another overlay is already on
+		// screen is settled in the factory, the first point the TUI is reachable: an inline
+		// mount yields there and remounts as an overlay (stacked, see `stackedRef`).
 		presentation = resolvePresentation();
 		emitTerminalAttention();
-		const result = await mount(presentation);
+		let result = await mount(presentation);
+		if (result === YIELD_TO_OVERLAY) {
+			presentation.release?.();
+			presentation = OVERLAY_PRESENTATION;
+			result = await mount(presentation);
+		}
 
 		if (result === undefined) {
 			// The RPC walker takes over; its prompts cannot be answered from outside.

@@ -62,6 +62,11 @@ export class OptionListView implements StatefulView<OptionListViewProps> {
 		return this.select.render(width);
 	}
 
+	/** Rows with the tallest option focused (see `WrappingSelect.maxRenderedRows`). */
+	maxHeight(width: number): number {
+		return this.select.maxRenderedRows(width);
+	}
+
 	focusedItemRowRange(width: number): [number, number] {
 		return this.select.focusedItemRowRange(width);
 	}

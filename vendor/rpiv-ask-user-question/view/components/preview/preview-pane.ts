@@ -262,16 +262,19 @@ export class PreviewPane implements StatefulView<PreviewPaneProps>, Component {
 		return optionsHeight + STACKED_GAP_ROWS + previewBlockHeight;
 	}
 
+	/**
+	 * Pibbi fork: the tallest body any focus position reaches — the dialog reserves it so the
+	 * card holds still as the cursor moves. Option heights count the tallest focused row
+	 * (`OptionListView.maxHeight`), and the full-width list typed on the custom row
+	 * (`inputMode`) joins the max.
+	 */
 	maxNaturalHeight(width: number): number {
-		if (this.question.multiSelect === true) return this.optionListView.render(width).length;
-		if (!this.previewBlock.hasAnyPreview()) return this.optionListView.render(width).length;
-		// `inputMode`: like naturalHeight — full-width option list only, so the
-		// `maxNaturalHeight >= naturalHeight` parity invariant holds (both equal the list height).
-		if (this.props.inputMode) return this.optionListView.render(width).length;
+		const fullWidthList = this.optionListView.maxHeight(width);
+		if (this.question.multiSelect === true || !this.previewBlock.hasAnyPreview()) return fullWidthList;
 		const mode = decideLayout(this.getTerminalWidth(), width);
 		const adaptiveLeft = this.getAdaptiveLeft(width);
 		const { optionsWidth, previewWidth } = bodyWidths(width, mode, adaptiveLeft);
-		const optionsHeight = this.optionListView.render(optionsWidth).length;
+		const optionsHeight = this.optionListView.maxHeight(optionsWidth);
 		let maxPreviewBlock = 0;
 		for (let i = 0; i < this.question.options.length; i++) {
 			const h = this.previewBlock.blockHeight(previewWidth, i, mode);
@@ -282,7 +285,8 @@ export class PreviewPane implements StatefulView<PreviewPaneProps>, Component {
 				? Math.max(optionsHeight, maxPreviewBlock)
 				: optionsHeight + STACKED_GAP_ROWS + maxPreviewBlock;
 		// A fitted body never exceeds the allowance, whichever option is focused.
-		return this.rowAllowance === undefined ? max : Math.min(max, this.rowAllowance);
+		const fitted = this.rowAllowance === undefined ? max : Math.min(max, this.rowAllowance);
+		return Math.max(fitted, fullWidthList);
 	}
 
 	private renderPaddedPreviewLines(colWidth: number, mode: PreviewLayoutMode, maxRows: number | undefined): string[] {
