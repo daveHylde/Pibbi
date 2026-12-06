@@ -39,6 +39,7 @@ Human checks to file: /pibbi doctor + startup line live (failed pi-memory-consol
 - #89, #90 out of scope; #86 must not contradict them.
 - Dotfiles: pull --rebase before any commit (c234b2f from coordinating session).
 - Review fixes: branch 78-review-fixes (list /tmp/spec78-review-fixes.md), in flight.
+- Item 11 added: doctor warns on disabled core rule with no AGENTS.md copy (coordinator reported 64d9db9 regression; fixed in dotfiles main by coordinator).
 
 ## Open decisions
 
