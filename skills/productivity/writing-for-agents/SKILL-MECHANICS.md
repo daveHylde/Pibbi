@@ -15,7 +15,7 @@ Shared reference that two user-invoked skills both need can live in neither: wit
 
 ## Description length
 
-Pibbi's skill index clips every `description` to 120 characters: it keeps the last full sentence ending past character 40 and inside that limit, else hard-cuts with `…`. A trigger in a later sentence never reaches the agent (Claude Code still sees the full text). Keep the whole description within 120 characters, or put the trigger in a first sentence of at most 119; later sentences are detail only some harnesses see.
+Pibbi's skill index clips every `description` to 120 characters: it keeps the last full sentence ending past character 40 and inside that limit, else hard-cuts with `…`. A trigger in a later sentence never reaches the agent. Keep the whole description within 120 characters, or put the trigger in a first sentence of at most 119; later sentences are detail only some harnesses see.
 
 ## Splitting by invocation
 

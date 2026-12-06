@@ -29,9 +29,9 @@ import {
 
 test("registry names are normalized, one case per rule", () => {
 	const cases: Array<[string, string, string]> = [
-		["drop parentheticals", "Claude Haiku 4.5 (latest)", "Claude Haiku 4.5"],
-		["drop context badges", "Claude Opus 5.5 1M", "Claude Opus 5.5"],
-		["drop a dated tail", "Claude Haiku 4.5 20251001", "Claude Haiku 4.5"],
+		["drop parentheticals", "Gemini Flash 4.5 (latest)", "Gemini Flash 4.5"],
+		["drop context badges", "Gemini Pro 5.5 1M", "Gemini Pro 5.5"],
+		["drop a dated tail", "Gemini Flash 4.5 20251001", "Gemini Flash 4.5"],
 		["drop a build tail", "DeepSeek V4.1 Flash 1017", "DeepSeek V4.1 Flash"],
 		["one separator style", "MiMo-V2.6-Flash", "MiMo V2.6 Flash"],
 		["acronyms keep case", "GPT 5.6 Luna", "GPT 5.6 Luna"],
@@ -42,7 +42,7 @@ test("registry names are normalized, one case per rule", () => {
 
 test("ids are derived, one case per rule", () => {
 	const cases: Array<[string, string, string]> = [
-		["merge version tokens", "claude-opus-5-5", "Claude Opus 5.5"],
+		["merge version tokens", "gemini-pro-5-5", "Gemini Pro 5.5"],
 		["one separator style", "MiMo-V2.6-Flash", "MiMo V2.6 Flash"],
 		["acronyms keep case", "gpt-5.6-luna", "GPT 5.6 Luna"],
 		["a bare acronym", "glm", "GLM"],
@@ -69,22 +69,22 @@ test("the registry name wins, and an id-shaped one is no name at all", () => {
 });
 
 test("the provider is part of the input: one id, two names", () => {
-	const id = "claude-opus-5-5";
-	assert.equal(modelDisplayName({ provider: "anthropic", id, name: "Claude Opus 5.5" }), "Claude Opus 5.5");
-	assert.equal(modelDisplayName({ provider: "requesty", id, name: "Opus 5.5 (relay)" }), "Opus 5.5");
+	const id = "gemini-pro-5-5";
+	assert.equal(modelDisplayName({ provider: "google", id, name: "Gemini Pro 5.5" }), "Gemini Pro 5.5");
+	assert.equal(modelDisplayName({ provider: "requesty", id, name: "Pro 5.5 (relay)" }), "Pro 5.5");
 });
 
 test("an override keyed provider/id wins, and only for that provider", () => {
-	const overrides = { "anthropic/claude-opus-5-5": "Opus 5.5" };
-	assert.equal(modelDisplayName({ provider: "anthropic", id: "claude-opus-5-5", name: "Claude Opus 5.5" }, overrides), "Opus 5.5");
+	const overrides = { "google/gemini-pro-5-5": "Pro 5.5" };
+	assert.equal(modelDisplayName({ provider: "google", id: "gemini-pro-5-5", name: "Gemini Pro 5.5" }, overrides), "Pro 5.5");
 	assert.equal(
-		modelDisplayName({ provider: "requesty", id: "claude-opus-5-5", name: "Claude Opus 5.5" }, overrides),
-		"Claude Opus 5.5",
+		modelDisplayName({ provider: "requesty", id: "gemini-pro-5-5", name: "Gemini Pro 5.5" }, overrides),
+		"Gemini Pro 5.5",
 		"another provider serving the same id keeps its own name",
 	);
 	assert.equal(
-		modelDisplayName({ provider: "anthropic", id: "claude-opus-5-5" }, { "anthropic/claude-opus-5-5": "   " }),
-		"Claude Opus 5.5",
+		modelDisplayName({ provider: "google", id: "gemini-pro-5-5" }, { "google/gemini-pro-5-5": "   " }),
+		"Gemini Pro 5.5",
 		"a blank override is not an override",
 	);
 });
@@ -101,24 +101,24 @@ test("overrides are read from settings and anything malformed is ignored", () =>
 
 test("aliases are one per id, and a collision is ranked, not last-wins", () => {
 	const aliases = resolveAliases([
-		{ provider: "requesty", id: "claude-opus-5-5", name: "Claude Opus 5.5" },
-		{ provider: "anthropic", id: "claude-opus-5-5", name: "claude-opus-5-5" },
+		{ provider: "requesty", id: "gemini-pro-5-5", name: "Gemini Pro 5.5" },
+		{ provider: "google", id: "gemini-pro-5-5", name: "gemini-pro-5-5" },
 		{ provider: "opencode-go", id: "glm-5.3-flash", name: "GLM 5.3 Flash" },
 	]);
 	assert.deepEqual(aliases, [
-		["claude-opus-5-5", "Claude Opus 5.5"],
+		["gemini-pro-5-5", "Gemini Pro 5.5"],
 		["glm-5.3-flash", "GLM 5.3 Flash"],
 	], "the provider with a real registry name wins, and rows sort by id");
 
 	assert.deepEqual(
 		resolveAliases(
 			[
-				{ provider: "anthropic", id: "claude-opus-5-5", name: "Claude Opus 5.5" },
-				{ provider: "requesty", id: "claude-opus-5-5", name: "Opus 5.5 (relay)" },
+				{ provider: "google", id: "gemini-pro-5-5", name: "Gemini Pro 5.5" },
+				{ provider: "requesty", id: "gemini-pro-5-5", name: "Pro 5.5 (relay)" },
 			],
-			{ "requesty/claude-opus-5-5": "Claude Opus 5.5" },
+			{ "requesty/gemini-pro-5-5": "Gemini Pro 5.5" },
 		),
-		[["claude-opus-5-5", "Claude Opus 5.5"]],
+		[["gemini-pro-5-5", "Gemini Pro 5.5"]],
 		"an override outranks a registry name",
 	);
 });
@@ -138,7 +138,7 @@ test("the alias table is rewritten in place and only its body changes", () => {
 		'format = "$directory"',
 		"",
 	].join("\n");
-	const rewritten = rewriteAliasTable(config, [["claude-opus-5-5", "Claude Opus 5.5"]]);
+	const rewritten = rewriteAliasTable(config, [["gemini-pro-5-5", "Gemini Pro 5.5"]]);
 	assert.equal(
 		rewritten,
 		[
@@ -150,7 +150,7 @@ test("the alias table is rewritten in place and only its body changes", () => {
 			"",
 			"[model.model_aliases]",
 			ALIAS_MARKER,
-			'"claude-opus-5-5" = "Claude Opus 5.5"',
+			'"gemini-pro-5-5" = "Gemini Pro 5.5"',
 			"",
 			"[directory]",
 			'format = "$directory"',
@@ -158,7 +158,7 @@ test("the alias table is rewritten in place and only its body changes", () => {
 		].join("\n"),
 		"everything outside the table, and the blank line after it, survives",
 	);
-	assert.equal(rewriteAliasTable(rewritten, [["claude-opus-5-5", "Claude Opus 5.5"]]), rewritten, "idempotent");
+	assert.equal(rewriteAliasTable(rewritten, [["gemini-pro-5-5", "Gemini Pro 5.5"]]), rewritten, "idempotent");
 });
 
 test("a config without the table gets one appended, and an empty one still parses", () => {

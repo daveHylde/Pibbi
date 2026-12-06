@@ -10,12 +10,12 @@
  *
  *   1. an override keyed `provider/id` — the escape hatch for a registry name
  *      that is genuinely wrong. Provider-scoped, so one provider's typo cannot
- *      rename another provider's model; `"anthropic/claude-opus-5-5": "Opus 5.5"`
+ *      rename another provider's model; `"google/gemini-pro-5-5": "Pro 5.5"`
  *      keeps a hand-written short alias working.
- *   2. the registry's own name, normalized — `Claude Haiku 4.5 (latest)` and
+ *   2. the registry's own name, normalized — `Gemini Flash 4.5 (latest)` and
  *      `MiMo-V2.6-Flash` are the same kind of name, so one normalizer covers
  *      both. A registry name that is just the id again is no name at all.
- *   3. the id itself, derived — `claude-opus-5-5` → `Claude Opus 5.5`. This is
+ *   3. the id itself, derived — `gemini-pro-5-5` → `Gemini Pro 5.5`. This is
  *      the case that keeps a brand-new model correct with no edit anywhere.
  *
  * Provider-blind alias tables are the thing this replaces: they rot on every
@@ -119,7 +119,7 @@ function nameTokens(text: string): string[] {
 	return mergeVersions(dropTails(words)).map(prettyToken);
 }
 
-/** A name for an id: `claude-opus-5-5` → `Claude Opus 5.5`, `hy4-flash` → `Hy4 Flash`. */
+/** A name for an id: `gemini-pro-5-5` → `Gemini Pro 5.5`, `hy4-flash` → `Hy4 Flash`. */
 export function nameFromId(id: string): string {
 	return nameTokens(id.split("/").pop() ?? id).join(" ");
 }

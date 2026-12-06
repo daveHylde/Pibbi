@@ -14,8 +14,8 @@ export const SMALL_DIFF_LINES = 50;
 const IGNORED = /\.lock$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$|(^|\/)\.pi\//i;
 // ...docs get only the spec review...
 const DOCS = /\.(md|mdx|txt|rst)$/i;
-// ...except agent prompts: AGENTS.md/CLAUDE.md, skills, and subagent definitions are the product in config repos.
-const PROMPT = /(^|\/)(AGENTS|CLAUDE|SKILL)\.md$|(^|\/)agents\/[^/]+\.md$/i;
+// ...except agent prompts: AGENTS.md, skills, and subagent definitions are the product in config repos.
+const PROMPT = /(^|\/)(AGENTS|SKILL)\.md$|(^|\/)agents\/[^/]+\.md$/i;
 
 export const isCode = (file: string): boolean => file !== "" && (PROMPT.test(file) || !(IGNORED.test(file) || DOCS.test(file)));
 const isDocs = (file: string): boolean => file !== "" && !isCode(file) && !IGNORED.test(file);

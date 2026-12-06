@@ -16,7 +16,7 @@ function harness() {
 		let compacted = false;
 		const ctx: any = {
 			hasUI: true,
-			model: { provider: "anthropic", id: "claude-x", contextWindow: 1_000_000 },
+			model: { provider: "anthropic", id: "model-x", contextWindow: 1_000_000 },
 			getContextUsage: () => ({ tokens, contextWindow: 1_000_000 }),
 			sessionManager: { getBranch: () => [] },
 			ui: { setStatus: () => {}, notify: () => {}, theme: { fg: (_c: string, t: string) => t } },
@@ -52,7 +52,7 @@ test("nudges and shows the footer even where a repo loads its own -marathon comm
 	} as any);
 	handlers.get("turn_end")!({}, {
 		hasUI: true,
-		model: { provider: "anthropic", id: "claude-x", contextWindow: 1_000_000 },
+		model: { provider: "anthropic", id: "model-x", contextWindow: 1_000_000 },
 		getContextUsage: () => ({ tokens: 160_000, contextWindow: 1_000_000 }),
 		sessionManager: { getBranch: () => [] },
 		ui: { setStatus: (_k: string, v?: string) => (status = v), notify: () => {}, theme: { fg: (_c: string, t: string) => t } },
@@ -73,9 +73,9 @@ test("nudgeLevel is 0 below 150k, soft to 175k, then steps every 25k", () => {
 
 test("piCompactionPoint is window minus the model's reserve, then the default reserve, then pi's 16384", () => {
 	const settings = {
-		compaction: { reserveTokens: 150_000, modelOverrides: { "anthropic/claude-opus-5-5": { reserveTokens: 600_000 } } },
+		compaction: { reserveTokens: 150_000, modelOverrides: { "anthropic/big-model": { reserveTokens: 600_000 } } },
 	};
-	assert.equal(piCompactionPoint(settings, "anthropic/claude-opus-5-5", 1_000_000), 400_000);
+	assert.equal(piCompactionPoint(settings, "anthropic/big-model", 1_000_000), 400_000);
 	assert.equal(piCompactionPoint(settings, "openai/gpt-x", 400_000), 250_000);
 	assert.equal(piCompactionPoint({}, "openai/gpt-x", 200_000), 183_616);
 	assert.equal(piCompactionPoint({ compaction: { modelOverrides: { "a/b": {} } } }, "a/b", 200_000), 183_616);

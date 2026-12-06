@@ -198,16 +198,6 @@ test("duplicate rule bullets give way to the core rules and the memory policy", 
 	for (const name of names) expect(o.toolGuidelines[name]).toEqual([]);
 });
 
-test("slim's payload edits reach claude-bridge's prompt and MCP tools", async () => {
-	const { applyPayloadHook } = await import("../vendor/pi-claude-bridge/src/payload-hook.ts");
-	const { fire } = load();
-	const onPayload = (payload: unknown) => fire("before_provider_request", { payload }, ctx("/w"))?.[0];
-	const prompt = "Rules.\n\n<chrome-profile-bridge>\nlong primer\n</chrome-profile-bridge>\n\nEnd.";
-	const out = await applyPayloadHook(prompt, [{ name: "bash", description: "Run bash.", parameters: bashSchema() }] as any, { id: "m" } as any, onPayload);
-	expect(out.systemPrompt).not.toMatch(/chrome-profile-bridge/);
-	expect((out.tools[0].parameters as any).properties.command.description.length).toBeLessThanOrEqual(161);
-});
-
 test("slim's bash rules replace the composed ones; the `reasoning` contract lives in the schema only", () => {
 	const { fire } = load();
 	const o = {

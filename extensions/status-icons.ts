@@ -16,8 +16,8 @@
  * Code fences pass through untouched.
  *
  * The swap is display-only: Pi renders the transformed Markdown, the session
- * and the model context keep the plain marks (so Claude Code, which has no
- * transformer hook, still shows them).
+ * and the model context keep the plain marks (so a harness without a
+ * transformer hook still shows them).
  *
  * Terminal requirements are the user's side and are documented in the README:
  * a Nerd Font is required, and a *Mono* Nerd Font is the portable choice

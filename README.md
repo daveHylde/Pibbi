@@ -2,8 +2,7 @@
 
 Opinionated distribution of the [Pi coding agent](https://pi.dev): behavioral
 rules, Matt Pocock's skills suite, roles that select them, switchable model
-profiles, subagent roles, LSP/DAP tools bundled in, Claude models on your own
-subscription via the bundled bridge, a dependency doctor, a host setup wizard,
+profiles, subagent roles, LSP/DAP tools bundled in, a dependency doctor, a host setup wizard,
 and the tooling Pibbi's own sessions run on (slim payloads, the verify gate,
 context nudges, handoff, rewind). Stable at v2.0.0.
 
@@ -26,11 +25,11 @@ outside `PATH`, jev's Requesty endpoint (`pibbi-host.json` `jev`; default
 never touched — `/login` and `/model` stay yours.
 
 Inside pi, `/pibbi onboard` is the first-run wizard for the model layer. It
-detects Claude Code's login, the provider names in pi's `auth.json` and the set
+detects the provider names in pi's `auth.json` and the set
 key variables (`OPENAI_API_KEY`, `OPENCODE_API_KEY`) — names only, never a value —
 offers only the profiles that are ready, and asks once; a pick goes through
 `/pibbi profile` (switches the session, saves `pibbi.profile` in `settings.json`,
-both named in the question). It never logs in for you: a missing `claude` or a logged-out one
+both named in the question). It never logs in for you: a profile without credentials
 is reported with the command to run. "Skip, never ask again" stores
 `pibbi.onboard.declined`; `--again` re-offers it. The report also covers the
 statusline (it ships with Pibbi; a duplicate pi-starship install is named) and
@@ -49,9 +48,8 @@ and Pibbi leaves it alone.
   implement → review → retro, plus TDD, debugging and domain-modeling skills.
 - **The role decides the flow**: `developer` by default (the engineering chain,
   all eight rules, LSP/DAP, jev), `designer` as the second preset.
-- **Claude the way you pay for it**: Claude models run through Claude Code on
-  your own Claude subscription ([bundled bridge](#claude-through-the-bridge)),
-  never through a pi API key.
+- **Provider-agnostic**: Pibbi ships no provider of its own; profiles name
+  the relays you already use, and account-bound providers stay in your own config.
 - **Subagents inherit the session**: same provider/profile, same thinking
   level; a dispatch never pins `haiku`/`sonnet`/`opus` or a literal model.
 - **Sitrep output** with status marks rendered as Nerd Font icons.
@@ -105,9 +103,6 @@ and Pibbi leaves it alone.
 - **Optional, for [copy-last](#copy-last):** one clipboard tool — `wl-copy`
   (Wayland), `xclip` (X11), `termux-clipboard-set` (Termux); macOS and WSL have
   one built in. Pibbi picks whichever fits your session and never installs it.
-- **Optional, for Claude models:** a Claude subscription logged in to Claude Code
-  (`claude auth login`). The bridge ships inside the package, Claude Code itself
-  comes with it — nothing to install separately, and no pi API key involved.
 - **Node.js 22+** only to run the package's own tests and smoke from a checkout.
 
 ## Turning pieces on and off
@@ -216,7 +211,7 @@ override agent settings:
 - `enabled` — `false` ships no Pibbi rules at all. Default `true`.
 - `disabled` — section ids or tags to drop. The other sections keep working.
 - `dedup` — default `true`. A section is skipped when a loaded context file
-  (`AGENTS.md`, `CLAUDE.md`, …) already carries one of its marker phrases, so
+  (`AGENTS.md`, …) already carries one of its marker phrases, so
   your own copy of a rule is not injected on top of it. Set `false` to always
   inject Pibbi's wording.
 
@@ -298,12 +293,11 @@ that project). Every session start rests on the profile — a new session, a
 reload, a resume and a fork alike — while `/model` inside a session still wins
 for that session: a profile is a starting point, not a lock.
 
-Three thin relay defaults ship — a model id and a thinking level only, no keys
+Two thin relay defaults ship — a model id and a thinking level only, no keys
 and no rotation machinery:
 
 | Profile | Provider | Model | Thinking |
 | --- | --- | --- | --- |
-| `claude-bridge` | `claude-bridge` | `claude-sonnet-4-5` | `high` |
 | `opencode-go` | `opencode-go` | `glm-4.6` | `medium` |
 | `openai` | `openai` | `gpt-5.4` | `medium` |
 
@@ -333,7 +327,7 @@ Profiles are settings, beside `pibbi.role`:
         "thinkingLevel": "medium",
         "tiers": {
           "cheap": { "model": "typesafe/jev-1.13" },
-          "strong": { "provider": "anthropic", "model": "claude-sonnet-4-5", "thinkingLevel": "high" }
+          "strong": { "provider": "openai", "model": "gpt-5.4", "thinkingLevel": "high" }
         }
       }
     }
@@ -350,62 +344,6 @@ Profiles are settings, beside `pibbi.role`:
 - `tiers` declares only what diverges. `cheap` above changes the model and keeps
   the profile's provider and thinking level; `standard` ships no override at all,
   so it runs the profile's model.
-
-## Claude through the bridge
-
-Claude models reach Pi the way you already pay for them: Pibbi bundles
-[`pi-claude-bridge`](https://github.com/elidickinson/pi-claude-bridge), which
-drives Claude Code as the model provider, so requests spend the Claude
-subscription you logged in to Claude Code with — not a pi API key, and no second
-install. The whole upstream tree is vendored under `vendor/pi-claude-bridge/`
-(MIT, commit recorded in [`THIRD-PARTY.md`](THIRD-PARTY.md)); the `claude-bridge`
-[profile](#profiles) is just a model choice on top of it.
-
-1. Log in to Claude Code with your Claude subscription:
-
-   ```bash
-   claude auth login
-   ```
-
-   That is Claude Code's login, **not** pi's `/login`. The bridge reads the
-   credentials Claude Code stores; Pibbi never sees them.
-2. Pick a `claude-bridge/…` model with `/model` — `claude-bridge/claude-sonnet-4-5`,
-   or `/pibbi profile claude-bridge` to come up on it every session.
-
-**Do not pick the `anthropic/…` models for this.** Those are pi's own Anthropic
-provider: a pi API key, billed per token, not your subscription.
-
-### The "billed to Extra Usage" warning is off
-
-Claude Code notices when a request is billed to Extra Usage with no plan limit
-reached, and warns that Anthropic may have read the system prompt as a
-third-party app. Through the bridge that is the normal case, not a finding — pi
-always drives Claude Code — so Pibbi ships it off: upstream 0.13.2 has no setting
-for it, and the [vendored patch](THIRD-PARTY.md#the-one-local-patch) adds one.
-
-Turn it back on in `~/.pi/agent/claude-bridge.json`:
-
-```json
-{ "provider": { "warnings": { "extraUsage": true } } }
-```
-
-The bridge reads that file once at load, so `/reload` (or a restart) applies it.
-
-Pi's own `warnings.anthropicExtraUsage` toggle (`/settings` → Warnings) does not
-cover this notice: it gates pi's warning for the `anthropic/…` provider, not
-notices raised by extensions.
-
-The "rate limit reached — requests are now billed to Extra Usage" notice is not
-part of that patch and stays on: it means real money against your plan limit.
-Other bridge settings (`plan`, `longContextExtraUsage`, `systemPromptPreset` and
-the rest) live in the same file, documented in the vendored `README.md`. There is
-deliberately no per-project bridge config: a cloned repository cannot point your
-Claude Code at its own executable or turn on metered billing.
-
-Take the bridge out with `pi config` (beside the LSP/DAP bundles) if you don't
-run Claude — models you never pick cost nothing. Do not install
-`pi-claude-bridge` separately on the same machine: its models would register
-twice.
 
 ## OpenCode Go key rotation
 
@@ -495,7 +433,7 @@ icon in blue on that first prose line, so every reply still leads with an icon.
 
 The swap is display-only and covers assistant replies: the session and the
 model context keep the plain Unicode marks, so transcripts, exports and
-non-Pi clients (Claude Code has no such hook) still read normally.
+non-Pi clients (without such a hook) still read normally.
 
 Terminal-specific tweaks are yours, not Pibbi's. Ghostty users who prefer the
 icons drawn two cells wide (non-Mono symbol font) add their own mapping and a
@@ -626,7 +564,7 @@ is Pi's statusline, and Pibbi ships it: upstream 0.68.1's published tree in
 with **no `pi-starship.toml` at all**:
 
 ```text
- ✻ Claude Opus 5.5  🧠 medium  42.1%(128k)         ~/repos/Pibbi  main
+ ✻ Gemini Pro 5.5  🧠 medium  42.1%(128k)         ~/repos/Pibbi  main
 ```
 
 Left of `$fill`: the provider as one Nerd Font glyph, the model's own
@@ -661,7 +599,7 @@ asserted by `npm test` and the smoke):
   table — an explicit `[model.model_aliases]` entry still wins, and a model with
   no registry name falls back to its id exactly as upstream has it;
 - **the built-in config is the bar above** — provider glyphs for `anthropic`,
-  `claude-bridge`, `opencode` and `opencode-go`, the model without an icon, and
+  `opencode` and `opencode-go`, the model without an icon, and
   the directory/branch pair on the right;
 - **remote-pi is one glyph** — its session, relay and peer statuses fold into
   one `remote-pi` key (pin it with `${extension_status.remote-pi}`), drawn as
@@ -687,11 +625,11 @@ id only when that name is missing or just repeats the id:
 
 | Rule | Before | After |
 | --- | --- | --- |
-| Parentheticals dropped | `Claude Haiku 4.5 (latest)` | `Claude Haiku 4.5` |
-| Context badges dropped | `Claude Opus 5.5 1M` | `Claude Opus 5.5` |
+| Parentheticals dropped | `Gemini Flash 4.5 (latest)` | `Gemini Flash 4.5` |
+| Context badges dropped | `Gemini Pro 5.5 1M` | `Gemini Pro 5.5` |
 | Dated and build tails dropped | `DeepSeek V4.1 Flash 1017` | `DeepSeek V4.1 Flash` |
 | One separator style | `MiMo-V2.6-Flash` | `MiMo V2.6 Flash` |
-| Version tokens merged | `claude-opus-5-5` | `Claude Opus 5.5` |
+| Version tokens merged | `gemini-pro-5-5` | `Gemini Pro 5.5` |
 | Acronyms keep case | `gpt-5.6-luna` | `GPT 5.6 Luna` |
 | Brands keep capitals | `minimax-m3` | `MiniMax M3` |
 | Everything else Title Case | `hy4-flash` | `Hy4 Flash` |
@@ -704,7 +642,7 @@ keyed by **provider and id** so it cannot rename another provider's model:
 {
   "pibbi": {
     "modelNames": {
-      "overrides": { "anthropic/claude-opus-5-5": "Opus 5.5" }
+      "overrides": { "google/gemini-pro-5-5": "Pro 5.5" }
     }
   }
 }
@@ -875,8 +813,8 @@ model-invocable) as soon as the package loads.
 | --- | --- | --- |
 | `engineering/` | 21 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills`, plus Pibbi's own `context7-mcp` (library docs via the bundled Context7 MCP server) |
 | `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
-| `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `git-guardrails-claude-code`, `scaffold-exercises`, `migrate-to-shoehorn` |
-| `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, `claude-handoff`, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
+| `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
+| `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
 
 The everyday loop, out of the box:
 
