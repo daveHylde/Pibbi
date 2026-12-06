@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.15.0] - 2026-12-06
+
+### New Features
+
+- **Doctor startup check.** An interactive pi start now runs a cheap doctor check in the background and shows one warning line when it finds failed user systemd units named `pi-*`, extensions that fail to load, skill collisions or broken skill links, or a pi version outside Pibbi's tested range (`^1.7.0`). It never delays startup, and its result is cached for the day in `~/.pi/agent/pibbi-startup-check.json`, so later starts that day probe nothing. `/pibbi doctor` lists the same findings in detail. Extension loading is checked through pi's own loader for the agent dir's `extensions/` and `settings.extensions`; project extensions are skipped. Nothing to do. Verified by `npm test` (one warning line per problem type, silence on a clean state, cache reuse on a second same-day start) and `npm run smoke`.
+
 ## [2.14.0] - 2026-12-06
 
 ### Changes

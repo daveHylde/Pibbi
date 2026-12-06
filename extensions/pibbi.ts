@@ -19,7 +19,17 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { INSTALL_TIMEOUT_MS, findPackageTwins, findSkillIssues, findTwins, runDoctor } from "./doctor.ts";
+import {
+	INSTALL_TIMEOUT_MS,
+	extensionLoadErrors,
+	failedPiUnits,
+	findPackageTwins,
+	findSkillIssues,
+	findTwins,
+	piVersionNotes,
+	runDoctor,
+	startupCheck,
+} from "./doctor.ts";
 import { looseResources, pinDrift } from "./host-setup.ts";
 import { jevDoctorNotes } from "./jev.ts";
 import { baselineDriftNotes } from "./slim-lib/lib.ts";
@@ -58,6 +68,7 @@ interface CommandContext {
 }
 
 interface PiLike extends RoleCommandApi {
+	on?(event: "session_start", handler: (event: { reason?: string }, ctx: CommandContext) => void): void;
 	setModel(model: unknown): Promise<boolean>;
 	setThinkingLevel(level: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"): void;
 	getAllTools?(): Array<{ name: string }>;
@@ -217,7 +228,38 @@ function skillRoots(ctx: CommandContext, settings: Record<string, unknown>): str
 	return [...new Set(roots)];
 }
 
+/** The running pi's version, from the host package; undefined when it cannot say. */
+async function hostPiVersion(): Promise<string | undefined> {
+	try {
+		const { VERSION } = (await import("@earendil-works/pi-coding-agent")) as { VERSION?: unknown };
+		return typeof VERSION === "string" ? VERSION : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 export default function pibbiExtension(pi: PiLike): void {
+	// The doctor's cheap startup check: interactive startups only, detached from the
+	// session start so it never delays it, and cached for the day under the agent dir.
+	pi.on?.("session_start", (event, ctx) => {
+		if (event.reason !== "startup" || ctx.hasUI !== true) return;
+		const agentDir = agentDirPath(process.env.PI_CODING_AGENT_DIR);
+		setTimeout(() => {
+			startupCheck({
+				cacheFile: path.join(agentDir, "pibbi-startup-check.json"),
+				today: new Date().toLocaleDateString("sv-SE"),
+				failedUnits: failedPiUnits,
+				extensionErrors: () => extensionLoadErrors(agentDir, pi.getSettings()),
+				skillIssues: () => findSkillIssues(skillRoots(ctx, pi.getSettings())),
+				piVersion: hostPiVersion,
+			})
+				.then((warning) => {
+					if (warning !== undefined) ctx.ui.notify(warning, "warning");
+				})
+				.catch(() => undefined);
+		}, 0);
+	});
+
 	pi.registerCommand("pibbi", {
 		description: "Set up Pibbi on a new machine, probe and install its machine dependencies, show or switch the active role or profile, prune old sessions and memory debris, report usage stats, and show or write a model's derived display name",
 		getArgumentCompletions: (prefix) => {
@@ -269,6 +311,12 @@ export default function pibbiExtension(pi: PiLike): void {
 				ctx.ui.notify(USAGE, "info");
 				return;
 			}
+			const agentDir = agentDirPath(process.env.PI_CODING_AGENT_DIR);
+			const [units, extensionErrors, piVersion] = await Promise.all([
+				failedPiUnits(),
+				extensionLoadErrors(agentDir, pi.getSettings()),
+				hostPiVersion(),
+			]);
 			const { report } = await runDoctor({
 				env: process.env,
 				hasUI: ctx.hasUI === true,
@@ -287,6 +335,9 @@ export default function pibbiExtension(pi: PiLike): void {
 					...jevDoctorNotes(),
 					...baselineDriftNotes(path.join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "slim-drift.json")),
 					...findSkillIssues(skillRoots(ctx, pi.getSettings())),
+					...units.map((unit) => `Failed unit: ${unit} — see: systemctl --user status ${unit}`),
+					...extensionErrors.map((error) => `Extension failed to load: ${error}`),
+					...piVersionNotes(piVersion),
 				],
 			});
 			pi.sendMessage({ customType: "pibbi-doctor", content: report, display: true });

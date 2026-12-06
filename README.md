@@ -919,6 +919,19 @@ Run `/pibbi doctor` again afterwards and the installed deps report found. A dep
 that landed somewhere not on PATH keeps reporting missing until Pi restarts —
 the report says so rather than claiming a success it cannot see.
 
+The report also names failed user systemd units called `pi-*`, extensions that
+fail to load (the agent dir's `extensions/` and `settings.extensions`, loaded
+through pi's own loader as `/reload` does; project extensions are skipped), skill
+collisions and broken skill links, and a pi version outside Pibbi's tested range
+(`^1.7.0`).
+
+**Startup check.** An interactive pi start runs the same checks in the
+background, after startup, and shows one warning line when any finds something
+(for example `Pibbi doctor: 1 failed pi-* unit (pi-x.service) — run /pibbi
+doctor.`). The result is cached for the day in
+`~/.pi/agent/pibbi-startup-check.json`, so later starts that day probe nothing;
+delete the file to check again now.
+
 ## For contributors
 
 Pibbi's own checks need nothing but Node 22+ and a `pi` on `PATH`:
