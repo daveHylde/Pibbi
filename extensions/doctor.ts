@@ -32,7 +32,7 @@
  * happening unnoticed.
  */
 
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import {
 	accessSync,
 	constants,
@@ -44,6 +44,7 @@ import {
 	realpathSync,
 	statSync,
 } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 
 /** A package manager takes minutes on a cold cache; a genuine hang is still a bug. */
@@ -455,6 +456,115 @@ function isExtensionEntry(file: string): boolean {
 /** What a twin costs the session, and what to do about it. */
 function twinNote(twin: Twin): string {
 	return `Twin: ${twin.path} also registers ${twin.owns}. ${twin.note}`;
+}
+
+/** The pi versions Pibbi is tested against (`^min`: same major, at least min); raise it when a release verifies a new pi. */
+export const TESTED_PI_MIN = "1.7.0";
+export const TESTED_PI_RANGE = `^${TESTED_PI_MIN}`;
+
+function versionParts(version: string): number[] | undefined {
+	const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
+	return match === null ? undefined : match.slice(1, 4).map(Number);
+}
+
+/** The doctor notes for a pi outside the tested range; nothing when the version is unknown. */
+export function piVersionNotes(version: string | undefined): string[] {
+	const parts = version === undefined ? undefined : versionParts(version);
+	const min = versionParts(TESTED_PI_MIN) ?? [];
+	if (parts === undefined) return [];
+	const first = parts.findIndex((part, i) => part !== min[i]);
+	if (parts[0] === min[0] && (first === -1 || parts[first] > min[first])) return [];
+	return [`Pi version: pi ${version} is outside Pibbi's tested range ${TESTED_PI_RANGE} — expect breakage until Pibbi catches up.`];
+}
+
+/** Failed user systemd units named `pi-*`; none where systemctl is missing or fails. */
+export async function failedPiUnits(): Promise<string[]> {
+	try {
+		const stdout = await new Promise<string>((resolve, reject) =>
+			execFile(
+				"systemctl",
+				["--user", "list-units", "--failed", "--plain", "--no-legend", "--no-pager", "pi-*"],
+				{ timeout: 5_000 },
+				(error, out) => (error ? reject(error) : resolve(out)),
+			),
+		);
+		return stdout.split("\n").map((line) => line.trim().split(/\s+/)[0]).filter((unit) => unit.startsWith("pi-"));
+	} catch {
+		return [];
+	}
+}
+
+/**
+ * The global extensions (agent dir `extensions/` and `settings.extensions`) that
+ * fail to load, as `path: error`. It loads them through pi's own loader into a
+ * throwaway runtime, as `/reload` does, so a failure is pi's verdict, not a
+ * guess. Project extensions are left out: loading one runs code the user may
+ * not have trusted. A host without the loader reports nothing.
+ */
+export async function extensionLoadErrors(agentDir: string, settings: Record<string, unknown>): Promise<string[]> {
+	try {
+		const host = (await import("@earendil-works/pi-coding-agent")) as {
+			discoverAndLoadExtensions?: (paths: string[], cwd: string, agentDir: string) => Promise<{ errors: Array<{ path: string; error: string }> }>;
+		};
+		if (typeof host.discoverAndLoadExtensions !== "function") return [];
+		const configured = Array.isArray(settings.extensions) ? settings.extensions.filter((e): e is string => typeof e === "string") : [];
+		// cwd is the agent dir so no project's .pi/extensions is loaded.
+		const { errors } = await host.discoverAndLoadExtensions(configured, agentDir, agentDir);
+		return errors.map((error) => `${error.path}: ${error.error}`);
+	} catch {
+		return [];
+	}
+}
+
+/** Seams of the startup check; production probes the machine, tests stub each one. */
+export interface StartupCheckIO {
+	/** Where the day's result is kept (under the agent dir). */
+	cacheFile: string;
+	/** Local date, `YYYY-MM-DD`: the cache holds for one day. */
+	today: string;
+	/** Failed user systemd units named `pi-*`. */
+	failedUnits(): Promise<string[]>;
+	/** Extensions that fail to load, as paths. */
+	extensionErrors(): Promise<string[]>;
+	/** The skill scan `/pibbi doctor` reports: collisions and broken links. */
+	skillIssues(): string[];
+	piVersion(): Promise<string | undefined>;
+}
+
+function count(n: number, one: string, many: string): string {
+	return `${n} ${n === 1 ? one : many}`;
+}
+
+/**
+ * The cheap check pi startup runs: one warning line naming what `/pibbi doctor`
+ * would report about failed `pi-*` units, extensions that fail to load, skill
+ * issues and the pi version, or undefined when all is well. A result is cached
+ * per day, so a second start the same day probes nothing. A cache that cannot
+ * be read or written just means probing again.
+ */
+export async function startupCheck(io: StartupCheckIO): Promise<string | undefined> {
+	try {
+		const cached = JSON.parse(await readFile(io.cacheFile, "utf8")) as { date?: unknown; warning?: unknown };
+		if (cached.date === io.today) return typeof cached.warning === "string" ? cached.warning : undefined;
+	} catch {
+		// No cache yet, or unreadable: probe.
+	}
+	const [units, extensions, version] = await Promise.all([io.failedUnits(), io.extensionErrors(), io.piVersion()]);
+	const skills = io.skillIssues();
+	const problems = [
+		...(units.length > 0 ? [`${count(units.length, "failed pi-* unit", "failed pi-* units")} (${units.join(", ")})`] : []),
+		...(extensions.length > 0 ? [count(extensions.length, "extension failed to load", "extensions failed to load")] : []),
+		...(skills.length > 0 ? [count(skills.length, "skill issue", "skill issues")] : []),
+		...(piVersionNotes(version).length > 0 ? [`pi ${version} is outside Pibbi's tested range ${TESTED_PI_RANGE}`] : []),
+	];
+	const warning = problems.length === 0 ? undefined : `Pibbi doctor: ${problems.join("; ")} — run /pibbi doctor.`;
+	try {
+		await mkdir(path.dirname(io.cacheFile), { recursive: true });
+		await writeFile(io.cacheFile, `${JSON.stringify({ date: io.today, warning: warning ?? null })}\n`);
+	} catch {
+		// Read-only agent dir: tomorrow's start probes again, nothing else changes.
+	}
+	return warning;
 }
 
 export interface DoctorIO {

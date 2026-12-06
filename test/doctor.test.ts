@@ -22,7 +22,9 @@ import {
 	probeDependencies,
 	resolveExecutable,
 	runDoctor,
+	startupCheck,
 	type DepStatus,
+	type StartupCheckIO,
 	type DoctorIO,
 	type InstallStep,
 } from "../extensions/doctor.ts";
@@ -341,10 +343,16 @@ test("the command registers /pibbi with doctor, role and profile subcommands and
 	};
 	const key = process.env.REQUESTY_API_KEY;
 	delete process.env.REQUESTY_API_KEY;
+	// An empty agent dir, so the doctor never loads this machine's own extensions.
+	const agentDir = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-agent-"));
+	stubDirs.push(process.env.PI_CODING_AGENT_DIR);
 	try {
 		await registered?.options.handler("doctor", ctx);
 	} finally {
 		if (key !== undefined) process.env.REQUESTY_API_KEY = key;
+		if (agentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = agentDir;
 	}
 	assert.equal(installations, 0, "a UI-less mode never installs");
 	assert.match(sent, /^Pibbi doctor — \d of 5 machine dependencies found/);
@@ -540,6 +548,69 @@ test("doctor names a skill-name collision across roots and a broken link into a 
 		`Skill collision: "grilling" in ${path.join(dir, "user", "grilling")}, ${path.join(dir, "pkg", "productivity", "grilling")} — Pi loads only one; remove the others.`,
 		`Broken skill link: ${path.join(dir, "user", "old-skill")} -> ${path.join(dir, "gone", "old-skill")} — remove it or restore its target.`,
 	]);
+});
+
+/** A startup-check environment with nothing wrong, a fresh cache file and probe-call counting. */
+async function startupIO(overrides: Partial<StartupCheckIO> = {}): Promise<{ io: StartupCheckIO; calls: { probes: number } }> {
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-startup-"));
+	stubDirs.push(dir);
+	const calls = { probes: 0 };
+	const io: StartupCheckIO = {
+		cacheFile: path.join(dir, "pibbi-startup-check.json"),
+		today: "2026-12-06",
+		failedUnits: async () => {
+			calls.probes += 1;
+			return [];
+		},
+		extensionErrors: async () => [],
+		skillIssues: () => [],
+		piVersion: async () => "1.8.0",
+		...overrides,
+	};
+	return { io, calls };
+}
+
+test("the startup check warns in one line for each problem type", async () => {
+	const cases: Array<[Partial<StartupCheckIO>, RegExp]> = [
+		[{ failedUnits: async () => ["pi-gateway.service"] }, /1 failed pi-\* unit \(pi-gateway\.service\)/],
+		[{ extensionErrors: async () => ["/agent/extensions/broken.ts"] }, /1 extension failed to load/],
+		[{ skillIssues: () => ["Broken skill link: x", "Skill collision: y"] }, /2 skill issues/],
+		[{ piVersion: async () => "2.0.0" }, /pi 2\.0\.0 is outside Pibbi's tested range \^1\.7\.0/],
+	];
+	for (const [override, expected] of cases) {
+		const { io } = await startupIO(override);
+		const warning = await startupCheck(io);
+		assert.ok(warning !== undefined, `no warning for ${expected}`);
+		assert.match(warning, /^Pibbi doctor: /);
+		assert.match(warning, expected);
+		assert.match(warning, /run \/pibbi doctor\.$/);
+		assert.ok(!warning.includes("\n"), "one line");
+	}
+});
+
+test("the startup check is silent on a clean state", async () => {
+	const { io } = await startupIO();
+	assert.equal(await startupCheck(io), undefined);
+	// A pi too old for the range is a problem too; an unknown version is not.
+	assert.match((await startupCheck({ ...(await startupIO()).io, piVersion: async () => "1.6.9" })) ?? "", /pi 1\.6\.9/);
+	assert.equal(await startupCheck({ ...(await startupIO()).io, piVersion: async () => undefined }), undefined);
+});
+
+test("a second start the same day reuses the cached result", async () => {
+	const { io, calls } = await startupIO({ skillIssues: () => ["Broken skill link: x"] });
+	const first = await startupCheck(io);
+	assert.equal(calls.probes, 1);
+	const second = await startupCheck({ ...io, skillIssues: () => assert.fail("probed again the same day") });
+	assert.equal(calls.probes, 1, "no probe runs on the second start");
+	assert.equal(second, first);
+
+	// A clean result is cached too, and the next day probes afresh.
+	const clean = await startupIO();
+	await startupCheck(clean.io);
+	assert.equal(await startupCheck(clean.io), undefined);
+	assert.equal(clean.calls.probes, 1);
+	await startupCheck({ ...clean.io, today: "2026-12-07" });
+	assert.equal(clean.calls.probes, 2);
 });
 
 test("the doctor report carries the skill notes", async () => {
