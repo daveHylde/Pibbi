@@ -1,0 +1,232 @@
+/**
+ * `/pibbi prune`: the planner and the apply step, driven by a fake agent dir
+ * (sessions tree + memory dirs) on disk with fixed mtimes and a fixed clock.
+ */
+
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { after, test } from "node:test";
+
+import pibbiExtension from "../extensions/pibbi.ts";
+import { applyPrune, planPrune, scanPrune, type PrunePlan } from "../extensions/prune.ts";
+
+const DAY = 24 * 60 * 60 * 1000;
+/** The fixed clock the planner gets; fixture mtimes are relative to it, so the command (real clock) agrees. */
+const NOW = Date.now();
+const UUID = "01a230f3-8727-4093-907d-3eedf9ecb32e";
+
+const roots: string[] = [];
+after(() => {
+	for (const root of roots) rmSync(root, { recursive: true, force: true });
+});
+
+function touch(path: string, content: string, ageDays: number): string {
+	mkdirSync(join(path, ".."), { recursive: true });
+	writeFileSync(path, content);
+	const at = (NOW - ageDays * DAY) / 1000;
+	utimesSync(path, at, at);
+	return path;
+}
+
+/** A session file in `sessions/<dir>/`: header line with `cwd`, child when `parent` is set. */
+function session(root: string, dir: string, file: string, cwd: string, ageDays: number, parent?: string): string {
+	const header = { type: "session", version: 3, id: file, timestamp: "t", cwd, ...(parent ? { parentSession: parent } : {}) };
+	return touch(join(root, "sessions", dir, `${file}.jsonl`), `${JSON.stringify(header)}\n`, ageDays);
+}
+
+/**
+ * The fake machine:
+ * - `gone-old`: cwd deleted, last activity 20 days ago → whole dir planned.
+ * - `gone-new`: cwd deleted, last activity 5 days ago → dir kept, its 40-day child planned.
+ * - `home`: cwd exists, old child (40d), young child (10d), old root (100d), young root (60d).
+ * - `live-wt`: cwd is a live worktree, very old root and child → never planned.
+ * - memory: two recovery files, one retired file, one fresh recovery file (kept),
+ *   a failures.md with an exact duplicate (metadata comment differs).
+ */
+function fakeMachine() {
+	const root = mkdtempSync(join(tmpdir(), "pibbi-prune-"));
+	roots.push(root);
+	const home = join(root, "home");
+	const liveWt = join(root, "repo.feature");
+	mkdirSync(home);
+	mkdirSync(liveWt);
+	const gone = join(root, "repo.deleted");
+	const goneNew = join(root, "repo.deleted-recently");
+
+	session(root, "gone-old", "a", gone, 25);
+	session(root, "gone-old", "b", gone, 20, "x");
+	session(root, "gone-new", "a", goneNew, 40, "x");
+	session(root, "gone-new", "b", goneNew, 5);
+	const homeMain = session(root, "home", "root-young", home, 60);
+	session(root, "home", "root-old", home, 100);
+	session(root, "home", "child-old", home, 40, homeMain);
+	session(root, "home", "child-young", home, 10, homeMain);
+	const current = session(root, "home", "current-old-child", home, 45, homeMain);
+	session(root, "live-wt", "root", liveWt, 400);
+	session(root, "live-wt", "child", liveWt, 400, "x");
+
+	const mem = join(root, "pi-hermes-memory");
+	const proj = join(root, "projects-memory", "jobbi");
+	touch(join(mem, `.failures.md.recovery-1764000000000-${UUID}`), "old", 3);
+	touch(join(proj, `.MEMORY.md.recovery-1764000000001-${UUID}`), "old", 2);
+	touch(join(proj, `.MEMORY.md.retired-1764000000002-${UUID}`), "old", 2);
+	touch(join(proj, `.MEMORY.md.recovery-1764000000003-${UUID}`), "fresh", 0.1);
+	touch(join(proj, "MEMORY.md"), "[fact] keep", 0);
+	const failures = [
+		"[failure] a <!-- created=2026-11-01, last=2026-11-01 -->",
+		"[insight] b <!-- created=2026-11-02 -->",
+		"[failure] a <!-- created=2026-11-03, last=2026-11-04 -->",
+	].join("\n§\n");
+	touch(join(mem, "failures.md"), failures, 0);
+
+	return { root, home, liveWt, current };
+}
+
+function scanOf(m: ReturnType<typeof fakeMachine>) {
+	return scanPrune({
+		sessionsDir: join(m.root, "sessions"),
+		memoryDirs: [join(m.root, "pi-hermes-memory"), join(m.root, "projects-memory")],
+	});
+}
+
+/** The plan as `kind reason relative-path` lines, sorted, for literal comparison. */
+function lines(plan: PrunePlan, root: string): string[] {
+	return plan.actions.map((a) => `${a.kind} ${a.reason} ${relative(root, a.path)}`).sort();
+}
+
+test("a fake tree with a fixed clock yields the expected dry-run plan", async () => {
+	const m = fakeMachine();
+	const plan = planPrune({ scan: await scanOf(m), worktrees: [m.liveWt], currentSession: m.current, now: NOW });
+	assert.deepEqual(lines(plan, m.root), [
+		"delete-dir cwd gone 14+ days sessions/gone-old",
+		"delete-file child session 30+ days sessions/gone-new/a.jsonl",
+		"delete-file child session 30+ days sessions/home/child-old.jsonl",
+		"delete-file memory recovery file pi-hermes-memory/.failures.md.recovery-1764000000000-" + UUID,
+		"delete-file memory recovery file projects-memory/jobbi/.MEMORY.md.recovery-1764000000001-" + UUID,
+		"delete-file memory recovery file projects-memory/jobbi/.MEMORY.md.retired-1764000000002-" + UUID,
+		"delete-file root session 90+ days sessions/home/root-old.jsonl",
+		"merge-duplicates 1 duplicate failure memory pi-hermes-memory/failures.md",
+	]);
+});
+
+/** Every file under `dir`, relative to `root`. */
+function filesUnder(dir: string, root: string): string[] {
+	const out: string[] = [];
+	const walk = (d: string) => {
+		for (const name of readdirSync(d, { withFileTypes: true })) {
+			const full = join(d, name.name);
+			if (name.isDirectory()) walk(full);
+			else out.push(relative(root, full));
+		}
+	};
+	walk(dir);
+	return out.sort();
+}
+
+test("--apply deletes exactly the planned items and merges duplicate failure memories", async () => {
+	const m = fakeMachine();
+	const before = filesUnder(m.root, m.root);
+	const plan = planPrune({ scan: await scanOf(m), worktrees: [m.liveWt], currentSession: m.current, now: NOW });
+	const result = await applyPrune(plan);
+
+	assert.equal(result.done, plan.actions.length);
+	assert.deepEqual(result.skipped, []);
+	const deleted = before.filter((file) => !existsSync(join(m.root, file)));
+	assert.deepEqual(deleted, [
+		`pi-hermes-memory/.failures.md.recovery-1764000000000-${UUID}`,
+		`projects-memory/jobbi/.MEMORY.md.recovery-1764000000001-${UUID}`,
+		`projects-memory/jobbi/.MEMORY.md.retired-1764000000002-${UUID}`,
+		"sessions/gone-new/a.jsonl",
+		"sessions/gone-old/a.jsonl",
+		"sessions/gone-old/b.jsonl",
+		"sessions/home/child-old.jsonl",
+		"sessions/home/root-old.jsonl",
+	]);
+	assert.equal(existsSync(join(m.root, "sessions", "gone-old")), false);
+	assert.equal(
+		readFileSync(join(m.root, "pi-hermes-memory", "failures.md"), "utf8"),
+		"[failure] a <!-- created=2026-11-01, last=2026-11-01 -->\n§\n[insight] b <!-- created=2026-11-02 -->",
+	);
+});
+
+test("--apply leaves a failures file alone when it changed after the scan", async () => {
+	const m = fakeMachine();
+	const plan = planPrune({ scan: await scanOf(m), worktrees: [m.liveWt], currentSession: m.current, now: NOW });
+	const failures = join(m.root, "pi-hermes-memory", "failures.md");
+	writeFileSync(failures, "[failure] new");
+	const result = await applyPrune(plan);
+	assert.deepEqual(result.skipped, [`${failures} (changed since the scan)`]);
+	assert.equal(readFileSync(failures, "utf8"), "[failure] new");
+});
+
+test("live worktree sessions and the current session are never planned", async () => {
+	const m = fakeMachine();
+	// The current session sits in a dir whose cwd is gone: the dir must not go whole.
+	const gone = join(m.root, "repo.gone-but-current");
+	session(m.root, "gone-current", "old-root", gone, 200);
+	const current = session(m.root, "gone-current", "current", gone, 50, "x");
+	// A session in a subdir of the live worktree counts as the worktree's.
+	session(m.root, "live-wt-sub", "root", join(m.liveWt, "packages", "api"), 400);
+
+	const plan = planPrune({ scan: await scanOf(m), worktrees: [m.liveWt], currentSession: current, now: NOW });
+	const planned = lines(plan, m.root).filter((line) => /sessions\/(live-wt|gone-current)/.test(line));
+	assert.deepEqual(planned, ["delete-file root session 90+ days sessions/gone-current/old-root.jsonl"]);
+});
+
+/** Drives `/pibbi prune` through the registered command with the fake agent dir. */
+async function runCommand(m: ReturnType<typeof fakeMachine>, args: string): Promise<{ sent: string; gitCwds: string[] }> {
+	let handler: ((args: string, ctx: any) => Promise<void>) | undefined;
+	let sent = "";
+	const gitCwds: string[] = [];
+	pibbiExtension({
+		registerCommand: (_name, options) => {
+			handler = options.handler;
+		},
+		// `git rev-parse` per existing cwd: the live worktree answers as a linked worktree.
+		exec: async (_command, argv) => {
+			const cwd = argv[1];
+			gitCwds.push(cwd);
+			if (cwd !== m.liveWt) return { code: 128, stdout: "", stderr: "not a git repository" };
+			return { code: 0, stdout: `${m.liveWt}\n/repo/.git/worktrees/feature\n/repo/.git\n` };
+		},
+		sendMessage: (message) => {
+			sent = message.content;
+		},
+		getSettings: () => ({}),
+		setModel: async () => true,
+		setThinkingLevel: () => undefined,
+	});
+	const previous = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = m.root;
+	try {
+		await handler?.(args, {
+			hasUI: false,
+			sessionManager: { getSessionFile: () => m.current },
+			ui: { confirm: async () => true, notify: () => undefined },
+		});
+	} finally {
+		if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = previous;
+	}
+	return { sent, gitCwds };
+}
+
+test("/pibbi prune lists the plan and deletes nothing; --apply executes it", async () => {
+	const m = fakeMachine();
+	const before = filesUnder(m.root, m.root);
+	const dry = await runCommand(m, "prune");
+	assert.deepEqual(filesUnder(m.root, m.root), before);
+	assert.match(dry.sent, /^Prune dry run: 8 actions/);
+	assert.match(dry.sent, new RegExp(`cwd gone 14\\+ days.*\\n.*${join(m.root, "sessions", "gone-old")}`));
+	assert.match(dry.sent, /child session 30\+ days: 2 files/);
+	assert.match(dry.sent, /\/pibbi prune --apply/);
+	assert.ok(dry.gitCwds.includes(m.liveWt), "the live worktree is asked about");
+
+	const applied = await runCommand(m, "prune --apply");
+	assert.match(applied.sent, /^Pruned 8 actions/);
+	assert.equal(existsSync(join(m.root, "sessions", "gone-old")), false);
+	assert.equal(existsSync(join(m.root, "sessions", "live-wt", "root.jsonl")), true);
+	assert.equal(existsSync(m.current), true);
+});

@@ -324,7 +324,10 @@ test("the command registers /pibbi with doctor, role and profile subcommands and
 	assert.equal(registered?.name, "pibbi");
 	assert.deepEqual(registered?.options.getArgumentCompletions?.("do"), [{ value: "doctor", label: "doctor" }]);
 	assert.deepEqual(registered?.options.getArgumentCompletions?.("ro"), [{ value: "role", label: "role" }]);
-	assert.deepEqual(registered?.options.getArgumentCompletions?.("pr"), [{ value: "profile", label: "profile" }]);
+	assert.deepEqual(registered?.options.getArgumentCompletions?.("pr"), [
+		{ value: "profile", label: "profile" },
+		{ value: "prune", label: "prune" },
+	]);
 
 	const ctx = {
 		hasUI: false,
