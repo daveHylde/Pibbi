@@ -768,10 +768,31 @@ the session rather than injected per request, so the prompt cache is never
 re-written. Headless sessions (subagents, workflows) get no notes.
 
 `/marathon` toggles the whole flow off for this session: no notes and no
-threshold compaction, so context runs to the full window. A repo that loads its
-own `/<name>-marathon` command brings its own nudge, and this one stands down
-except for the 250k compaction. The repo's marathon stops that too by emitting
-`context:marathon` (`true`/`false`) on `pi.events`.
+threshold compaction, so context runs to the full window. One nudge serves every
+repo.
+
+**Repo handoff doc path.** The handoff doc goes to temp unless the repo's
+`.pi/settings.json` says otherwise:
+
+```json
+{
+  "pibbi": {
+    "handoff": {
+      "path": "docs/wip/<branch>/RESUME.md",
+      "kickoff": "Read <doc> and continue the work it describes."
+    }
+  }
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `pibbi.handoff.path` | Repo-relative doc path. `<branch>` is the current branch with `/` → `-`. |
+| `pibbi.handoff.kickoff` | Optional first message of the new session. `<doc>` is the doc's absolute path; the focus is appended. Default: "Read the handoff document at `<doc>` and continue the work it describes." |
+
+With `path` set, `handoff_session` copies the doc there (when written
+elsewhere), commits it on the branch, and starts the new session from it. A
+detached HEAD or a non-git directory falls back to the temp doc.
 
 ## Copy-last
 
