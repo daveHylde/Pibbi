@@ -306,6 +306,26 @@ test("snapshot ignores changes made before it and sees edits, new files and comm
 	expect(await git(["status", "--short", "a.ts"])).toBe("M a.ts"); // real index untouched
 });
 
+// Racy git: an edit in the same second the index was written keeps the cached size and mtime, so only the index's own
+// mtime tells git to rehash it. Faked with fixed mtimes (ctime ignored) instead of waiting for a second boundary.
+test("snapshot sees a same-size edit made in the same second the index was written", async () => {
+	const { utimes } = await import("node:fs/promises");
+	const { join } = await import("node:path");
+	const { git, write, commit } = await repo();
+	const file = join((await git(["rev-parse", "--show-toplevel"]))!, "a.ts");
+	const t = new Date(Date.now() - 60_000);
+	await git(["config", "core.trustctime", "false"]);
+	await write("a.ts", "1\n");
+	await utimes(file, t, t);
+	await commit("a");
+	const before = await snapshot(git);
+	await write("a.ts", "2\n"); // same size, same inode
+	await utimes(file, t, t);
+	const index = (await git(["rev-parse", "--path-format=absolute", "--git-path", "index"]))!;
+	await utimes(index, t, t);
+	expect(await snapshot(git)).not.toBe(before);
+});
+
 // The gate driven end to end through a fake host: real git in a temp repo, a stub subagent fleet that records
 // which reviewers were spawned and answers with a passing report.
 async function gateHost(settings?: object) {

@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.19.1] - 2026-12-06
+
+### Fixes
+
+- **The verify gate no longer misses an edit made in the same second git last wrote the index.** Its working-tree snapshot copied the index into a throwaway file with a fresh mtime, which hid git's "racy" check: a same-size edit in that second kept its old content, the gate saw no change and passed without launching a reviewer. The copy now keeps the real index's mtime. Nothing to do. Verified by a new `test/verify-gate.test.ts` case that fakes the racy timing with fixed mtimes; it also fixes the once-flaky "verify_gate and /verify full launch the full set" test.
+
 ## [2.19.0] - 2026-12-06
 
 ### Fixes

@@ -1,6 +1,6 @@
 // Helpers for the verify gate, kept apart from pi wiring so they can be unit-tested.
 import { randomUUID } from "node:crypto";
-import { copyFile, rm } from "node:fs/promises";
+import { copyFile, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isLimitError } from "../auto-continue/lib.ts";
@@ -51,12 +51,20 @@ export type Git = (args: string[], env?: Record<string, string>) => Promise<stri
 
 // Tree id of the whole working tree (tracked edits + untracked, minus ignored), written via a
 // throwaway index so the user's real index is untouched. Copying the real index first keeps
-// `add -A` fast (stat cache) instead of rehashing every file.
+// `add -A` fast (stat cache) instead of rehashing every file. The copy keeps the real index's mtime: git rehashes
+// entries modified in the same second the index was written only when it can compare against that mtime (racy git).
 export async function snapshot(git: Git): Promise<string | undefined> {
 	const tmp = join(tmpdir(), `verify-gate-${randomUUID()}`);
 	try {
 		const real = await git(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
-		if (real) await copyFile(real, tmp).catch(() => {}); // no index yet (fresh repo): start empty
+		if (real) {
+			await copyFile(real, tmp)
+				.then(async () => {
+					const { atime, mtime } = await stat(real);
+					await utimes(tmp, atime, mtime);
+				})
+				.catch(() => rm(tmp, { force: true })); // no index yet (fresh repo): start empty
+		}
 		const env = { GIT_INDEX_FILE: tmp };
 		if ((await git(["add", "-A"], env)) === undefined) return undefined;
 		return await git(["write-tree"], env);
