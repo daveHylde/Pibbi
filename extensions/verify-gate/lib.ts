@@ -58,9 +58,10 @@ export async function snapshot(git: Git): Promise<string | undefined> {
 	try {
 		const real = await git(["rev-parse", "--path-format=absolute", "--git-path", "index"]);
 		if (real) {
-			await copyFile(real, tmp)
-				.then(async () => {
-					const { atime, mtime } = await stat(real);
+			// stat before copying: an index rewritten in between then only makes the copy look older (more rehashing)
+			await stat(real)
+				.then(async ({ atime, mtime }) => {
+					await copyFile(real, tmp);
 					await utimes(tmp, atime, mtime);
 				})
 				.catch(() => rm(tmp, { force: true })); // no index yet (fresh repo): start empty
