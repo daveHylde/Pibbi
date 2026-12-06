@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.13.0] - 2026-12-06
+
+### Features
+
+- **Local usage stats and `/pibbi stats [days]`.** Pibbi appends one line per usage event to `pibbi-stats.jsonl` in the agent dir (timestamp, session id, kind, name; no content, no network): tool calls and errors, skill loads, slash commands, compactions, handoffs, verify-gate verdicts, `task_done` outcomes and subagent edit/write counts. `/pibbi stats` prints zero-use skills, tools and commands, top tool errors, verdict counts and sessions where general-purpose subagents made more than 3 writes, over the last 14 days or the days given. Nothing to do; recording starts on update. Verified by `test/usage-stats.test.ts` and `npm run smoke`.
+
 ## [2.12.0] - 2026-12-06
 
 ### Changes
