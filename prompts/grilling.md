@@ -1,5 +1,5 @@
 ---
-description: Grill the user relentlessly about a plan, decision, or idea. Use when the user wants to stress-test their thinking, or uses any 'grill' trigger phrases.
+description: "Grill the user relentlessly about a plan, decision, or idea. Use to stress-test thinking, or on any 'grill' phrase."
 argument-hint: "[context]"
 ---
 

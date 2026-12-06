@@ -1,5 +1,5 @@
 ---
-description: Wire dependency-cruiser into a TypeScript repo so each package is a deep module, with implementation hidden in subfolders and reachable only through its entry-point files. User-invoked.
+description: "Wire dependency-cruiser into a TypeScript repo so each package is a deep module behind its entry points. User-invoked."
 argument-hint: "[context]"
 ---
 

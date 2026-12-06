@@ -41,6 +41,9 @@ export function capOutput(text: string, totalLines: number, path: string): strin
 	return out;
 }
 
+/** Skill-index description cap: a skill's trigger must sit in a sentence that ends inside it (see writing-for-agents SKILL-MECHANICS.md). */
+export const SKILL_DESC_MAX = 120;
+
 const ABBREV = /(?:^|\W)(?:e\.g|i\.e|etc|vs)\.$/i;
 
 /** Cut to the last full sentence (. ! ? before a space/newline, not e.g./i.e./etc./vs.) that fits in max chars past 40, else hard-cut with …. */

@@ -1,6 +1,6 @@
 ---
 name: catch
-description: "You throw loose ideas, bugs and wishes at me; on your word we cluster them, grill each kept theme, and publish specs and tickets."
+description: "Throw loose ideas, bugs and wishes at me; on your word we cluster them, grill each theme, and publish specs and tickets."
 disable-model-invocation: true
 ---
 

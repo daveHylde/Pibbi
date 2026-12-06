@@ -1,5 +1,5 @@
 ---
-description: Shared vocabulary for designing deep modules. Use when the user wants to design or improve a module's interface, find deepening opportunities, decide where a seam goes, make code more testable or AI-navigable, or when another skill needs the deep-module vocabulary.
+description: "Deep-module vocabulary. Use to design a module interface, place a seam, find deepening chances, or aid testability."
 argument-hint: "[context]"
 ---
 

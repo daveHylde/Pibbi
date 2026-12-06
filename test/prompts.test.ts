@@ -14,6 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { clip, SKILL_DESC_MAX } from "../extensions/slim-lib/lib.ts";
 
 const PACKAGE_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -71,6 +72,13 @@ test("every shipped skill has a prompt template", () => {
 	for (const skill of skills()) {
 		assert.ok(shipped.has(skill.name), `no prompts/${skill.name}.md`);
 	}
+});
+
+test("every shipped skill description survives the skill-index clip whole", () => {
+	const clipped = skills()
+		.filter((skill) => clip(skill.description, SKILL_DESC_MAX) !== skill.description)
+		.map((skill) => `${skill.name}: ${clip(skill.description, SKILL_DESC_MAX)}`);
+	assert.deepEqual(clipped, [], "descriptions the index clips (trigger lost)");
 });
 
 test("every prompt template routes to a shipped skill of the same name", () => {

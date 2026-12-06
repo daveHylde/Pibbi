@@ -852,7 +852,8 @@ resources like any other, so a role selects them by name (`prompts` in a role
 entry) and `pi config` toggles them individually.
 
 Upstream's `deprecated/` suite is excluded on purpose: dead workflows only
-mislead the model. The snapshot is verbatim, so upstream's maintenance cadence
+mislead the model. The snapshot is verbatim apart from shortened
+`description`s, so upstream's maintenance cadence
 applies — Pibbi refreshes it on an upstream release and records the new commit
 (see [`THIRD-PARTY.md`](THIRD-PARTY.md#refreshing-the-snapshot)).
 
