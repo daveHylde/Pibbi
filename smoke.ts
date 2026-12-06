@@ -27,11 +27,12 @@ const TIMEOUT_MS = 120_000;
 const EXPECTED_SECTIONS: Record<string, string> = {
 	pibbi_worktree_changes: "Change repos only in a worktree on its own branch",
 	pibbi_process_waits: "Wait only on processes you started",
-	pibbi_user_input: "Put anything that needs the user's input",
-	pibbi_output_style: "Answer first, then telegraphic facts",
+	pibbi_user_input: "Put everything needing the user's input",
+	pibbi_output_style: "Sitrep style for every message",
 	pibbi_subagent_dispatch: "Dispatch subagents without a model override",
-	pibbi_main_thread_writes: "The main thread owns the task's context and writes its code",
+	pibbi_main_thread_writes: "Main owns decisions and writes the code",
 	pibbi_one_slice: "Scope a session to one ticket or vertical slice",
+	pibbi_human_steps: "becomes a `ready-for-human` issue",
 	pibbi_smallest_change: "No abstraction, option or \"for later\" code",
 };
 
@@ -1293,7 +1294,7 @@ async function checkSubagentPayload(root: string, cwd: string): Promise<void> {
 	check("a general-purpose subagent's first request was captured", general !== undefined);
 	if (general === undefined) return;
 	const kept = ["pibbi_worktree_changes", "pibbi_process_waits", "pibbi_user_input", "pibbi_smallest_change"];
-	const dropped = ["pibbi_output_style", "pibbi_subagent_dispatch", "pibbi_main_thread_writes", "pibbi_one_slice"];
+	const dropped = ["pibbi_output_style", "pibbi_subagent_dispatch", "pibbi_main_thread_writes", "pibbi_one_slice", "pibbi_human_steps"];
 	check("a subagent keeps the core rules about doing the work", kept.every((tag) => general.includes(`<${tag}>`)), kept.filter((tag) => !general.includes(`<${tag}>`)).join(", "));
 	check("a subagent drops the orchestration core rules", dropped.every((tag) => !general.includes(`<${tag}>`)), dropped.filter((tag) => general.includes(`<${tag}>`)).join(", "));
 	check("a subagent gets neither pi's docs nor the memory policy", !general.includes("<docs>") && !general.includes("<memory-policy>"));

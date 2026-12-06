@@ -1,6 +1,6 @@
 {
 	"name": "pibbi",
-	"version": "2.8.0",
+	"version": "2.9.0",
 	"description": "Opinionated Pi distribution as a native package: curated rules, skills, agents, prompts, extensions, the host setup wizard, and bundled pi-lsp/pi-dap/pi-claude-bridge",
 	"type": "module",
 	"license": "MIT",

@@ -1,11 +1,17 @@
 # Changelog
 
-## [2.8.0] - 2026-12-06
+## [2.9.0] - 2026-12-06
 
 ### Changes
 
 - **Leaner skill index.** `kickoff` (skill and `/kickoff` prompt), `pibbi-setup` (skill and `/pibbi-setup` prompt), pi-subagents' `workflow-authoring` and pi-starship's `configure-pi-starship` are gone from the index; `scripts/pibbi-setup` itself stays, and `/starship`'s settings chat still works. Exactly one `btw` skill loads, from pi-btw. The workflow tool's description now names the authoring guide's file instead of the skill. Run `scripts/pibbi-setup` directly where you used `/pibbi-setup`.
 - **`/pibbi doctor` names skill collisions and broken skill links.** It scans every skill root (user, `~/.agents/skills`, project, `settings.skills`, Pibbi's manifest, and each loaded skill's directory) and reports a skill name found in more than one place, and a dangling symlink inside a skill root. Nothing to do. Verified by `test/doctor.test.ts` and `npm run smoke`.
+
+## [2.8.0] - 2026-12-06
+
+### Improvements
+
+- **Core rules carry the whole generic global rule set, under 4 KB.** Pibbi's core rules now hold everything a personal global `AGENTS.md` used to repeat: worktrees (the repo's worktree tool, rebuild a local binary after a merge), process waits, ask-user, sitrep output, delegation, one slice per session, smallest change, and a new `human-steps` rule (work only you can do becomes a `ready-for-human` issue). The delegation rule is tighter: general-purpose subagents only make small, fully specified mechanical writes; open reading goes to Explore or Researcher. The whole rendered set stays under 4 KB, and a rule your `AGENTS.md` already states is still skipped. To do: trim your global `AGENTS.md` to personal rules; disable `human-steps` via `pibbi.coreRules.disabled` if you do not want it. Verified by `test/core-rules.test.ts`.
 
 ## [2.7.0] - 2026-12-06
 
