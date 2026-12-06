@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.15.0] - 2026-12-06
+
+### Changes
+
+- **`/pibbi stats` looks back 60 days and shows last-used dates.** The default window grows from 14 to 60 days. Every skill, tool and command now shows its last-used date over the whole stats file (`never` if unused; never-used and oldest first), and gate verdict and `task_done` counts are also listed per session as the outcome proxy. The command only reports: it never deletes, hides or rewrites anything. Verified by `npm test` (new tests: the 60-day default, last-used dates, per-session outcomes, and that the stats file and its directory are untouched) and `npm run smoke`.
+
 ## [2.14.0] - 2026-12-06
 
 ### Changes
