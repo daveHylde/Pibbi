@@ -86,6 +86,7 @@ test("developer is the default and selects everything Pibbi ships", () => {
 		["subagent-dispatch", "pibbi_subagent_dispatch"],
 		["main-thread-writes", "pibbi_main_thread_writes"],
 		["one-slice", "pibbi_one_slice"],
+		["human-steps", "pibbi_human_steps"],
 		["smallest-change", "pibbi_smallest_change"],
 	]) {
 		assert.equal(allows(active.role.rules, [id, tag]), true, id);

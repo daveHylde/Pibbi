@@ -98,6 +98,7 @@ export const SHIPPED_ROLES: RoleDefinition[] = [
 			"subagent-dispatch",
 			"main-thread-writes",
 			"one-slice",
+			"human-steps",
 			"smallest-change",
 		],
 		extensions: ["icons", "lsp", "dap", "jev"],
