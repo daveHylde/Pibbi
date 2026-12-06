@@ -17,7 +17,7 @@
  *           "thinkingLevel": "medium",
  *           "tiers": {
  *             "cheap": { "model": "typesafe/jev-1.13" },
- *             "strong": { "provider": "anthropic", "model": "claude-sonnet-4-5" }
+ *             "strong": { "provider": "openai", "model": "gpt-5.4" }
  *           }
  *         }
  *       }
@@ -30,9 +30,9 @@
  * profile's model. Subagents then follow the session, which is why nothing here
  * touches agent definitions.
  *
- * Shipped defaults are thin: a model id and a thinking level for three common
- * relays (`claude-bridge`, `opencode-go`, `openai`) — no keys, no rotation, no
- * provider opinions beyond those three starting points. A user entry with a
+ * Shipped defaults are thin: a model id and a thinking level for two common
+ * relays (`opencode-go`, `openai`) — no keys, no rotation, no provider
+ * opinions beyond those two starting points. A user entry with a
  * shipped name edits that profile field by field; a new name is a new profile,
  * and its omitted fields declare nothing.
  *
@@ -78,17 +78,8 @@ export interface ResolvedProfile {
 	missing?: string;
 }
 
-/** The three relay defaults Pibbi ships. Thin on purpose: a model id and a thinking level. */
+/** The two relay defaults Pibbi ships. Thin on purpose: a model id and a thinking level. */
 export const SHIPPED_PROFILES: ProfileDefinition[] = [
-	{
-		name: "claude-bridge",
-		description: "Claude through a local bridge; the most reasoning of the three.",
-		edited: false,
-		provider: "claude-bridge",
-		model: "claude-sonnet-4-5",
-		thinkingLevel: "high",
-		tiers: {},
-	},
 	{
 		name: "opencode-go",
 		description: "GLM through opencode-go; thinking at a middle level.",

@@ -2,8 +2,8 @@
  * `/pibbi onboard`: the consent-gated first-run wizard.
  *
  * It configures the machine, never the repo. `detect` reads what is already
- * there (the persisted profile, Claude Code's binary and login record, the key
- * names in pi's `auth.json`, which known key variables are set) and never a
+ * there (the persisted profile, the key names in pi's `auth.json`, which known
+ * key variables are set) and never a
  * secret's value; `buildPlan` turns that into what to offer, pure, so every
  * step is unit-tested without a host. The command asks one question per
  * offered step, names the write in it, and ends with a report of what was set,
@@ -17,11 +17,9 @@
  */
 
 import { readFileSync } from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 
-import { accountEmail } from "./anthropic-account.ts";
-import { findPackageTwins, resolveExecutable, type Twin } from "./doctor.ts";
+import { findPackageTwins, type Twin } from "./doctor.ts";
 import { profileDefinitions, resolveProfile } from "./profile-config.ts";
 import { runProfileCommand, type ApplyContext, type ProfileCommandApi } from "./profiles.ts";
 import { agentDirPath, isRecord, pibbiSettings, settingsFilePath, writeSettings } from "./settings-file.ts";
@@ -41,9 +39,6 @@ export interface Detection {
 	profile?: string;
 	/** Steps the user declined with "never ask again". */
 	declined: string[];
-	claudeCli: string | null;
-	/** The claude.ai account Claude Code is logged in as, from its login record. */
-	claudeAccount: string | null;
 	/** Provider names pi holds credentials for in `auth.json` — names only. */
 	authProviders: string[];
 	/** Known key variables that are set — names only. */
@@ -90,11 +85,9 @@ function readAuthProviders(agentDir: string): string[] {
 /** What the machine already has. Reads local files only; no network, no secret values. */
 export function detect(input: {
 	env: Env;
-	home?: string;
 	agentDir?: string;
 	settings: Record<string, unknown> | undefined;
 }): Detection {
-	const home = input.home ?? os.homedir();
 	const onboard = pibbiSettings(input.settings).onboard;
 	const declined = isRecord(onboard) && Array.isArray(onboard.declined)
 		? onboard.declined.filter((step): step is string => typeof step === "string")
@@ -102,8 +95,6 @@ export function detect(input: {
 	return {
 		profile: resolveProfile(input.settings).name || undefined,
 		declined,
-		claudeCli: resolveExecutable("claude", input.env),
-		claudeAccount: accountEmail(input.env, home),
 		authProviders: readAuthProviders(agentDirPath(input.agentDir)),
 		envKeys: Object.values(PROVIDER_ENV).filter((key) => (input.env[key] ?? "").trim() !== ""),
 		twins: findPackageTwins(input.settings),
@@ -111,18 +102,6 @@ export function detect(input: {
 }
 
 function profileOption(name: string, provider: string | undefined, found: Detection): ProfileOption {
-	if (provider === "claude-bridge") {
-		if (found.claudeAccount) return { name, ready: true, why: `Claude Code logged in as ${found.claudeAccount}` };
-		if (found.claudeCli) {
-			return { name, ready: false, why: "Claude Code installed, not logged in", todo: "run `claude auth login` in a terminal" };
-		}
-		return {
-			name,
-			ready: false,
-			why: "Claude Code not found",
-			todo: "run `npm install -g @anthropic-ai/claude-code`, then `claude auth login` in a terminal",
-		};
-	}
 	const envKey = provider === undefined ? undefined : PROVIDER_ENV[provider];
 	if (provider !== undefined && found.authProviders.includes(provider)) {
 		return { name, ready: true, why: `pi has ${provider} credentials` };

@@ -3,110 +3,6 @@
 Pibbi vendors third-party work it does not own. Everything below keeps its
 original license and copyright.
 
-## Eli Dickinson's pi-claude-bridge
-
-- Source: <https://github.com/elidickinson/pi-claude-bridge>
-- License: MIT, Copyright (c) Eli Dickinson — full text in
-  [`vendor/pi-claude-bridge/LICENSE`](vendor/pi-claude-bridge/LICENSE)
-- Vendored commit: `bc46bc86459a00a93d9486d5d2626d64345af0c0` (2026-11-30, upstream v0.13.2)
-- Vendored into: `vendor/pi-claude-bridge/`
-
-The bridge is what makes Claude models run on a member's own Claude
-subscription: it drives Claude Code as the provider. Pibbi ships it as upstream
-publishes it — `src/`, `package.json`, `README.md`, `LICENSE` and `assets/`, the
-lot that npm would publish — and declares its three runtime dependencies
-(`@anthropic-ai/claude-agent-sdk`, `@modelcontextprotocol/sdk`, `cc-session-io`)
-in the root manifest, so Pi installs them with the package and the vendored
-imports resolve from the package's own `node_modules`. Upstream's `tests/`,
-`diag/` and `askclaude/` are not part of the published package and are not
-vendored.
-
-No fork: the upstream repository is untouched, and Pibbi tracks a commit.
-
-### The three local patches
-
-#### 1. Extra Usage notice off by default
-
-Upstream 0.13.2 warns "Claude Code request billed to Extra Usage" whenever a
-request is billed to overage without a rejected plan window, and blames the
-system prompt for looking like a third-party app. Through the bridge that is the
-normal case, not a finding — pi always drives Claude Code — so Pibbi defaults the
-notice off. Upstream has no setting for it yet (issue
-[#286](https://github.com/elidickinson/pi-claude-bridge/issues/286) is open), so
-the vendored copy adds the smallest one that upstream could adopt verbatim:
-
-- `src/config.ts`: a `provider.warnings.extraUsage` field, documented as
-  Pibbi's patch.
-- `src/index.ts`: `&& providerSettings.warnings?.extraUsage === true` on the
-  `piUI?.notify(… )` call, so the notice shows only when the user asks for it.
-  `~/.pi/agent/claude-bridge.json` → `{"provider":{"warnings":{"extraUsage":true}}}`
-  turns it back on.
-
-The "rate limit reached — requests are now billed to Extra Usage" notice is
-untouched: it means real money against the plan limit.
-
-Drop the patch as soon as an upstream release carries the knob: re-vendor, then
-delete the two edits. `npm run smoke` fails if a refresh loses the patch without
-saying so, and the CHANGELOG records every refresh and every patch change.
-
-#### 2. The bridge runs pi's payload hook
-
-Pi's contract says a custom `streamSimple` must call `options.onPayload` before
-sending and use any replacement it returns. Upstream never calls it, so
-`before_provider_request` handlers (Pibbi's slim: schema trims, compact memory
-policy, chrome primer drop) do nothing under the bridge.
-
-- `src/payload-hook.ts` (new): `applyPayloadHook` hands the hook an
-  Anthropic-shaped stand-in (`{ model, system, tools[].input_schema }`, tool
-  schemas cloned) and maps its edits back to the system prompt and tool list.
-- `src/index.ts`: the fresh-query path awaits `applyPayloadHook` before it
-  hashes the prompt and builds the MCP servers.
-
-Covered by `test/bridge-payload.test.ts` and a slim-compose test; `npm run
-smoke` fails if a refresh drops the call. Offer it upstream; drop it once a
-release calls `onPayload` itself.
-
-#### 3. Rate-limit usage warning off by default
-
-Upstream notifies "Claude rate limit warning: N% used" each time plan usage
-crosses another 5% past Claude Code's warning threshold. It is noise in daily
-use, so Pibbi defaults it off with a sibling of patch 1's knob:
-
-- `src/config.ts`: a `provider.warnings.rateLimit` field.
-- `src/index.ts`: `&& providerSettings.warnings?.rateLimit === true` on the
-  `allowed_warning` notify. `{"provider":{"warnings":{"rateLimit":true}}}` in
-  `~/.pi/agent/claude-bridge.json` turns it back on.
-
-The "rate limit reached" notice is untouched. `npm run smoke` fails if a refresh
-loses the gate. Drop it with patch 1 once upstream ships warning settings.
-
-### Refreshing the snapshot
-
-On an upstream release, re-vendor the published tree and record the new commit
-in this file and the CHANGELOG entry, in the same commit:
-
-```bash
-git clone https://github.com/elidickinson/pi-claude-bridge /tmp/pi-claude-bridge
-git -C /tmp/pi-claude-bridge rev-parse HEAD        # → CHANGELOG entry, this file
-rm -rf vendor/pi-claude-bridge
-mkdir -p vendor/pi-claude-bridge
-cd /tmp/pi-claude-bridge && git archive HEAD src assets README.md LICENSE package.json |
-	tar -x -C "$OLDPWD/vendor/pi-claude-bridge"
-cd "$OLDPWD"                                      # re-apply the patches above
-npm install --no-audit --no-fund                   # its deps may have moved
-npm test && npm run smoke
-```
-
-`npm run typecheck` does not cover `vendor/` — it is upstream's tree, written for
-upstream's own `tsconfig.json`. What Pibbi checks is that Pi loads it: the smoke
-starts a real Pi against the package, so a re-applied patch that does not parse
-or import fails there, and a gate that went missing fails the explicit patch
-check.
-
-Upstream dependency ranges are declared in Pibbi's root manifest; a refresh that
-changes them must update it, so `pi install` keeps installing what the vendored
-copy imports.
-
 ## narumiruna's pi-starship
 
 - Source: <https://github.com/narumiruna/pi-extensions>, directory `packages/pi-starship`
@@ -432,7 +328,6 @@ entries. Each keeps its upstream licence; the copies in `node_modules` carry the
 | `@juicesharp/rpiv-todo` | 2.16.0 | MIT |
 | `@juicesharp/rpiv-config` | 2.16.0 | MIT |
 | `@narumitw/pi-tui-kit` | 0.75.1 | MIT |
-| `cc-session-io` | 0.4.1 | MIT |
 | `pi-btw` | 0.8.1 | MIT |
 | `pi-chrome` | 0.15.57 | MIT |
 | `pi-hermes-memory` | 0.11.0 | MIT |
@@ -440,8 +335,6 @@ entries. Each keeps its upstream licence; the copies in `node_modules` carry the
 | `pi-web-access` | 0.48.0 | MIT |
 | `remote-pi` | 0.7.0 | MIT |
 | `@typesafe-ai/sdk` | 0.6.0 | MIT |
-| `@anthropic-ai/claude-agent-sdk` | 0.3.321 | Anthropic terms (`SEE LICENSE IN README.md`) |
-| `@modelcontextprotocol/sdk` | 1.32.2 | MIT |
 | `re2js` | 2.10.0 | MIT |
 | `semver` | 7.8.6 | ISC |
 | `smol-toml` | 1.9.1 | BSD-3-Clause |

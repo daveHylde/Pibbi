@@ -136,15 +136,15 @@ test("the model card reads the alias, then the registry name, then the id", asyn
 		model.values?.({ runtime: { model: model_ }, options: { ...options, ...overrides } })?.model;
 
 	// 1. An explicit alias is a user's intent, so it wins over everything.
-	assert.equal(name({ provider: "p", id: "claude-opus-5-5", name: "Opus" }, { model_aliases: { "claude-opus-5-5": "O5" } }), "O5");
+	assert.equal(name({ provider: "p", id: "gemini-pro-5-5", name: "Opus" }, { model_aliases: { "gemini-pro-5-5": "O5" } }), "O5");
 	// 2. The registry's own name, normalized by Pibbi's one copy of the rules.
-	assert.equal(name({ provider: "p", id: "claude-opus-5-5", name: "Claude Opus 5.5 (latest)" }), "Claude Opus 5.5");
+	assert.equal(name({ provider: "p", id: "gemini-pro-5-5", name: "Gemini Pro 5.5 (latest)" }), "Gemini Pro 5.5");
 	assert.equal(name({ provider: "p", id: "mimo-v2.6-flash", name: "MiMo-V2.6-Flash" }), "MiMo V2.6 Flash");
 	// 3. No name to show: the id, shortened only when the config asks for it.
-	assert.equal(name({ provider: "p", id: "claude-opus-5-5" }), "claude-opus-5-5");
-	assert.equal(name({ provider: "p", id: "claude-opus-5-5" }, { shorten_model: true }), "opus-5-5");
+	assert.equal(name({ provider: "p", id: "gemini-pro-5-5" }), "gemini-pro-5-5");
+	assert.equal(name({ provider: "p", id: "gemini-pro-5-5-latest" }, { shorten_model: true }), "gemini-pro-5-5");
 	// An alias for another id is not this model's name.
-	assert.equal(name({ provider: "p", id: "other", name: "Other" }, { model_aliases: { "claude-opus-5-5": "O5" } }), "Other");
+	assert.equal(name({ provider: "p", id: "other", name: "Other" }, { model_aliases: { "gemini-pro-5-5": "O5" } }), "Other");
 });
 
 test("remote-pi's statuses fold into one key valued by state", () => {

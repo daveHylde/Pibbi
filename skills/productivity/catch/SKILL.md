@@ -4,7 +4,7 @@ description: "Throw loose ideas, bugs and wishes at me; on your word we cluster 
 disable-model-invocation: true
 ---
 
-**User input:** whenever you need anything from the user (a question, decision, choice, confirmation, approval or feedback), ask through the `ask_user_question` tool (`AskUserQuestion` in Claude Code), never in prose. Batch up to 4 questions per call, one per decision, recommended option first and marked "(Recommended)".
+**User input:** whenever you need anything from the user (a question, decision, choice, confirmation, approval or feedback), ask through the `ask_user_question` tool, never in prose. Batch up to 4 questions per call, one per decision, recommended option first and marked "(Recommended)".
 
 A session in three phases: **catch** everything the user throws, **cluster** it into themes, then **grill** and publish each kept theme. Items live in the conversation only.
 
