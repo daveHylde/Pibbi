@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.6.5] - 2026-12-06
+
+### Changes
+
+- **`/to-spec` and `/to-tickets` keep drafts out of the feed; `/to-tickets` publishes without asking.** `/to-spec` still opens the spec in your editor with Publish / Edit again / Cancel, but no reply prints the spec body; the final reply gives title and link. `/to-tickets` skips the breakdown quiz and the editor and publishes straight away, since the spec is where you review; its final reply lists one line per ticket (title, link, blockers). Nothing to do. Verified by `test/prompts.test.ts`.
+
 ## [2.6.4] - 2026-12-06
 
 ### Changes
