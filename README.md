@@ -671,8 +671,7 @@ requirement as the [status icons](#status-icons). Without one the glyphs render
 as boxes; `/starship` → **Presets** → **no-nerd-font** is the emoji-and-text
 variant, and **minimal** is plain text.
 
-Upstream keeps its reference material in the vendored tree: `README.md`, the
-`configure-pi-starship` skill behind `/skill:configure-pi-starship`, and the
+Upstream keeps its reference material in the vendored tree: `README.md` and the
 `/starship` menu for presets, profiles and history. A vendored tree is a
 snapshot — refreshing it is a deliberate commit, never an update; the recipe is
 in [`THIRD-PARTY.md`](THIRD-PARTY.md).

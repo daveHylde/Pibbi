@@ -123,9 +123,9 @@ with provider, model, thinking level, context, directory and branch modules, and
 **generated** `dist/`, `skills/`, `package.json`, `README.md`, `CHANGELOG.md`,
 `LICENSE` and `NOTICES.md`, the lot npm publishes — declares its five runtime
 dependencies (`@narumitw/pi-tui-kit`, `re2js`, `semver`, `smol-toml`, `yaml`) in
-the root manifest, and registers its own entry `./vendor/pi-starship/dist/index.ts`
-and its `skills/configure-pi-starship` skill, since Pi reads Pibbi's manifest and
-not a nested package's.
+the root manifest, and registers its own entry `./vendor/pi-starship/dist/index.ts`,
+since Pi reads Pibbi's manifest and not a nested package's. The vendored
+`skills/` stays for `/starship`'s settings chat but is not in Pibbi's skill index.
 
 No fork: the upstream repository is untouched, Pibbi tracks a commit, and the
 three patches below are re-applied by a checked-in script.
@@ -393,7 +393,7 @@ Skill bodies are copied unmodified. Pibbi's one edit inside `skills/` is
 frontmatter `description`s shortened to fit the skill index's 120-character clip
 (`test/prompts.test.ts` fails on any that would lose its trigger), plus the
 rule's note in `writing-for-agents/SKILL-MECHANICS.md`. Pibbi's own skills
-(`auto-handoff`, `autoship`, `catch`, `kickoff`, `pibbi-setup`, `spec-branch`,
+(`auto-handoff`, `autoship`, `catch`, `spec-branch`,
 `context7-mcp`) sit beside them; the rest of its delta lives outside `skills/`.
 
 ### Refreshing the snapshot

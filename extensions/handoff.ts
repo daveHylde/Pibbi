@@ -59,7 +59,7 @@ export default function (pi: ExtensionAPI) {
 		name: "handoff_session",
 		label: "Handoff Session",
 		description:
-			"Replace this session with a clean one in the same window, kicked off with the handoff document (auto-handoff, kickoff). Where a repo skill names its own handoff tool, use that instead. Call only after the user agreed.",
+			"Replace this session with a clean one in the same window, kicked off with the handoff document (auto-handoff). Where a repo skill names its own handoff tool, use that instead. Call only after the user agreed.",
 		parameters: Type.Object({
 			path: Type.String({ description: "Absolute path of the handoff document" }),
 			focus: Type.Optional(Type.String({ description: "What the next session should focus on" })),

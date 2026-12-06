@@ -13,10 +13,12 @@
  * typechecks without the host package installed.
  */
 
-import { promises as fs } from "node:fs";
+import { existsSync, promises as fs, readFileSync } from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { INSTALL_TIMEOUT_MS, findPackageTwins, findTwins, runDoctor } from "./doctor.ts";
+import { INSTALL_TIMEOUT_MS, findPackageTwins, findSkillIssues, findTwins, runDoctor } from "./doctor.ts";
 import { looseResources, pinDrift } from "./host-setup.ts";
 import { jevDoctorNotes } from "./jev.ts";
 import { baselineDriftNotes } from "./slim-lib/lib.ts";
@@ -42,6 +44,8 @@ interface CommandContext {
 		getAvailable?(): unknown[];
 	};
 	scopedModels?: Array<{ model?: unknown }>;
+	cwd?: string;
+	getSystemPromptOptions?(): { skills?: Array<{ baseDir?: string }> };
 	ui: {
 		confirm(title: string, message: string): Promise<boolean>;
 		select?(title: string, items: string[]): Promise<string | undefined>;
@@ -173,6 +177,38 @@ async function runModelNames(args: string, ctx: CommandContext, pi: PiLike): Pro
 	ctx.ui.notify(`Wrote ${aliases.length} model names to ${file}.`, "info");
 }
 
+const PACKAGE_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+/**
+ * Every directory Pi reads skills from, for the doctor's collision scan: the user and Agent
+ * Skills roots, the project roots from `cwd` up to its repository root, `settings.skills`,
+ * Pibbi's own manifest, and the directory holding each loaded skill (which covers other
+ * packages; a package whose every skill lost a collision is not seen).
+ */
+function skillRoots(ctx: CommandContext, settings: Record<string, unknown>): string[] {
+	const agentDir = agentDirPath(process.env.PI_CODING_AGENT_DIR);
+	const home = os.homedir();
+	const expand = (entry: string, base: string) => path.resolve(base, entry.replace(/^~(?=$|\/)/, home));
+	const roots = [path.join(agentDir, "skills"), path.join(home, ".agents", "skills")];
+	for (let dir = path.resolve(ctx.cwd ?? process.cwd()); ; dir = path.dirname(dir)) {
+		roots.push(path.join(dir, ".agents", "skills"));
+		if (existsSync(path.join(dir, ".git")) || path.dirname(dir) === dir) break;
+	}
+	roots.push(path.join(path.resolve(ctx.cwd ?? process.cwd()), ".pi", "skills"));
+	const listed = Array.isArray(settings.skills) ? settings.skills.filter((s): s is string => typeof s === "string") : [];
+	roots.push(...listed.map((entry) => expand(entry, agentDir)));
+	try {
+		const manifest = JSON.parse(readFileSync(path.join(PACKAGE_ROOT, "package.json"), "utf8")) as { pi?: { skills?: string[] } };
+		roots.push(...(manifest.pi?.skills ?? []).map((entry) => path.resolve(PACKAGE_ROOT, entry)));
+	} catch {
+		// No readable manifest: the loaded skills below still cover Pibbi's winners.
+	}
+	for (const skill of ctx.getSystemPromptOptions?.().skills ?? []) {
+		if (typeof skill.baseDir === "string") roots.push(path.dirname(skill.baseDir));
+	}
+	return [...new Set(roots)];
+}
+
 export default function pibbiExtension(pi: PiLike): void {
 	pi.registerCommand("pibbi", {
 		description: "Set up Pibbi on a new machine, probe and install its machine dependencies, show or switch the active role or profile, and show or write a model's derived display name",
@@ -219,6 +255,7 @@ export default function pibbiExtension(pi: PiLike): void {
 					...looseResources().map((file) => `Loose local resource: ${file} — no installed package ships it.`),
 					...jevDoctorNotes(),
 					...baselineDriftNotes(path.join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "slim-drift.json")),
+					...findSkillIssues(skillRoots(ctx, pi.getSettings())),
 				],
 			});
 			pi.sendMessage({ customType: "pibbi-doctor", content: report, display: true });

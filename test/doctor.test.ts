@@ -16,6 +16,7 @@ import {
 	DEPENDENCIES,
 	TWINS,
 	findPackageTwins,
+	findSkillIssues,
 	findTwins,
 	planInstalls,
 	probeDependencies,
@@ -508,4 +509,46 @@ test("a bare relative local path package counts by its directory name", () => {
 		twins.map((twin) => twin.path),
 		["vendor/pi-opencode-go-rotation"],
 	);
+});
+
+async function skillTree(): Promise<string> {
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-skills-"));
+	stubDirs.push(dir);
+	const skill = async (root: string, rel: string, name?: string) => {
+		await fs.mkdir(path.join(dir, root, rel), { recursive: true });
+		const front = name === undefined ? "" : `name: ${name}\n`;
+		await fs.writeFile(path.join(dir, root, rel, "SKILL.md"), `---\n${front}description: d\n---\nbody\n`);
+	};
+	await skill("user", "grilling");
+	await skill("pkg", "productivity/grilling", "grilling");
+	await skill("pkg", "engineering/tdd");
+	await skill("pkg", "node_modules/x/grilling");
+	await skill("pkg", ".hidden/grilling");
+	await fs.symlink(path.join(dir, "pkg", "engineering", "tdd"), path.join(dir, "user", "tdd-link"));
+	await fs.symlink(path.join(dir, "gone", "old-skill"), path.join(dir, "user", "old-skill"));
+	return dir;
+}
+
+test("doctor names a skill-name collision across roots and a broken link into a skill dir", async () => {
+	const dir = await skillTree();
+	const roots = [path.join(dir, "user"), path.join(dir, "pkg"), path.join(dir, "pkg", "engineering"), path.join(dir, "missing")];
+	const notes = findSkillIssues(roots);
+	assert.deepEqual(notes, [
+		`Skill collision: "grilling" in ${path.join(dir, "user", "grilling")}, ${path.join(dir, "pkg", "productivity", "grilling")} — Pi loads only one; remove the others.`,
+		`Broken skill link: ${path.join(dir, "user", "old-skill")} -> ${path.join(dir, "gone", "old-skill")} — remove it or restore its target.`,
+	]);
+});
+
+test("the doctor report carries the skill notes", async () => {
+	const dir = await skillTree();
+	const { report } = await runDoctor({
+		env: { PATH: "" },
+		hasUI: false,
+		confirm: async () => true,
+		exec: async () => ({ code: 0 }),
+		probe: { isExecutable: () => true, hasModule: () => true },
+		checks: findSkillIssues([path.join(dir, "user"), path.join(dir, "pkg")]),
+	});
+	assert.match(report, /Skill collision: "grilling"/);
+	assert.match(report, /Broken skill link: .*old-skill/);
 });

@@ -189,7 +189,7 @@ export default function hostSetup(pi: {
 			reported = true;
 			const { done, marker } = setupState(agentDir);
 			if (!done)
-				ctx.ui.notify(`pibbi: this host has not run the setup wizard (\`pibbi-setup\`), which writes machine paths and provider setup; /pibbi-setup walks you through it`, "info");
+				ctx.ui.notify(`pibbi: this host has not run the setup wizard (\`pibbi-setup\`), which writes machine paths and provider setup; run \`scripts/pibbi-setup\` from the Pibbi package`, "info");
 			const loose = looseResources(agentDir);
 			if (loose.length > 0)
 				ctx.ui.notify(
