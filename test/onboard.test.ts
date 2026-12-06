@@ -4,7 +4,7 @@
  * Plan-building is checked as a pure function of what was detected: which
  * profile it recommends, what it tells the user to run by hand, and that a set
  * or declined step is not offered again. The command runs against a stub host
- * with a temporary agent directory and Claude config dir, so `--check`, a
+ * with a temporary agent directory, so `--check`, a
  * consented profile pick, a "never ask again" and an idempotent re-run are all
  * observed through the settings file they write (or do not write).
  */
@@ -34,8 +34,6 @@ function detection(overrides: Partial<Detection> = {}): Detection {
 	return {
 		profile: undefined,
 		declined: [],
-		claudeCli: null,
-		claudeAccount: null,
 		authProviders: [],
 		envKeys: [],
 		twins: [],
@@ -43,32 +41,16 @@ function detection(overrides: Partial<Detection> = {}): Detection {
 	};
 }
 
-test("a logged-in Claude Code makes claude-bridge the recommended, ready profile", () => {
-	const plan = buildPlan(detection({ claudeCli: "/usr/bin/claude", claudeAccount: "me@example.com" }), {});
+test("pi's stored credentials make that provider's profile the recommended, ready one", () => {
+	const plan = buildPlan(detection({ authProviders: ["openai"] }), {});
 	assert.equal(plan.model.status, "offer");
-	assert.equal(plan.model.recommended, "claude-bridge");
-	const bridge = plan.model.options.find((option) => option.name === "claude-bridge");
-	assert.equal(bridge?.ready, true);
-	assert.match(bridge?.why ?? "", /me@example\.com/);
+	assert.equal(plan.model.recommended, "openai");
+	const openai = plan.model.options.find((option) => option.name === "openai");
+	assert.equal(openai?.ready, true);
+	assert.match(openai?.why ?? "", /pi has openai credentials/);
 });
 
-test("a missing claude CLI is reported with the install and login commands to run", () => {
-	const plan = buildPlan(detection(), {});
-	const bridge = plan.model.options.find((option) => option.name === "claude-bridge");
-	assert.equal(bridge?.ready, false);
-	assert.match(bridge?.todo ?? "", /npm install -g @anthropic-ai\/claude-code/);
-	assert.match(bridge?.todo ?? "", /claude auth login/);
-});
-
-test("an installed but logged-out claude CLI is told to log in, not to install", () => {
-	const plan = buildPlan(detection({ claudeCli: "/usr/bin/claude" }), {});
-	const bridge = plan.model.options.find((option) => option.name === "claude-bridge");
-	assert.equal(bridge?.ready, false);
-	assert.match(bridge?.todo ?? "", /claude auth login/);
-	assert.doesNotMatch(bridge?.todo ?? "", /npm install/);
-});
-
-test("without Claude Code a provider key makes its profile the recommendation", () => {
+test("a provider key makes its profile the recommendation", () => {
 	const plan = buildPlan(detection({ envKeys: ["OPENAI_API_KEY"] }), {});
 	assert.equal(plan.model.recommended, "openai");
 	const opencode = plan.model.options.find((option) => option.name === "opencode-go");
@@ -98,19 +80,14 @@ test("a duplicate pi-starship install is surfaced in the statusline step", () =>
 	assert.ok(plan.statusline.some((line) => line.includes("npm:pi-starship")));
 });
 
-test("detect reads the login record, auth.json key names and known env keys only", async () => {
-	const home = await tempDir();
+test("detect reads auth.json key names and known env keys only", async () => {
 	const agentDir = await tempDir();
-	await fs.writeFile(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "a@b.c" } }));
 	await fs.writeFile(path.join(agentDir, "auth.json"), JSON.stringify({ "opencode-go": { type: "api_key", key: "x" } }));
 	const found = detect({
 		env: { PATH: "", OPENAI_API_KEY: "sk", UNRELATED_KEY: "y" },
-		home,
 		agentDir,
 		settings: { pibbi: { profile: "openai", onboard: { declined: ["model"] } } },
 	});
-	assert.equal(found.claudeAccount, "a@b.c");
-	assert.equal(found.claudeCli, null);
 	assert.deepEqual(found.authProviders, ["opencode-go"]);
 	assert.deepEqual(found.envKeys, ["OPENAI_API_KEY"]);
 	assert.equal(found.profile, "openai");
@@ -126,11 +103,11 @@ interface Run {
 
 async function setup(): Promise<{ agentDir: string; file: string; run: (args: string, pick?: (items: string[]) => string | undefined, hasUI?: boolean) => Promise<Run> }> {
 	const agentDir = await tempDir();
-	const home = await tempDir();
-	await fs.writeFile(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "me@example.com" } }));
+	await fs.writeFile(path.join(agentDir, "auth.json"), JSON.stringify({ openai: { type: "api_key", key: "x" } }));
 	const file = path.join(agentDir, "settings.json");
 	process.env.PI_CODING_AGENT_DIR = agentDir;
-	process.env.CLAUDE_CONFIG_DIR = home;
+	delete process.env.OPENAI_API_KEY;
+	delete process.env.OPENCODE_API_KEY;
 	const readSettings = (): Record<string, unknown> => {
 		try {
 			return JSON.parse(readFileSync(file, "utf8"));
@@ -187,18 +164,18 @@ test("/pibbi onboard --check prints the plan and writes nothing", async () => {
 	assert.equal(await exists(file), false);
 	assert.equal(result.selects.length, 0);
 	const report = result.sent.join("\n");
-	assert.match(report, /claude-bridge/);
+	assert.match(report, /openai/);
 	assert.match(report, /\/pibbi doctor/);
 });
 
 test("picking a profile sets it through /pibbi profile, and the question names the write", async () => {
 	const { file, run } = await setup();
-	const first = await run("", (items) => items.find((item) => item.startsWith("claude-bridge")));
+	const first = await run("", (items) => items.find((item) => item.startsWith("openai")));
 	assert.equal(first.selects.length, 1);
 	assert.ok(first.selects[0].title.includes(file), "the question names the settings file it writes");
 	assert.match(first.selects[0].title, /pibbi\.profile/);
-	assert.equal(JSON.parse(await fs.readFile(file, "utf8")).pibbi.profile, "claude-bridge");
-	assert.match(first.sent.at(-1) ?? "", /claude-bridge/);
+	assert.equal(JSON.parse(await fs.readFile(file, "utf8")).pibbi.profile, "openai");
+	assert.match(first.sent.at(-1) ?? "", /openai/);
 
 	const before = await fs.readFile(file, "utf8");
 	const second = await run("", () => {
@@ -227,17 +204,17 @@ test("skip for now writes nothing; never ask again is remembered until --again",
 });
 
 test("only ready profiles are offered; with none ready it asks nothing and says what to run", async () => {
-	const { file, run } = await setup();
+	const { agentDir, file, run } = await setup();
 	const offered = await run("", () => undefined);
-	assert.deepEqual(offered.selects[0].items.filter((item) => !item.startsWith("Skip")).map((item) => item.split(" ")[0]), ["claude-bridge"]);
+	assert.deepEqual(offered.selects[0].items.filter((item) => !item.startsWith("Skip")).map((item) => item.split(" ")[0]), ["openai"]);
 
-	process.env.CLAUDE_CONFIG_DIR = await tempDir();
+	await fs.rm(path.join(agentDir, "auth.json"));
 	const none = await run("", () => {
 		throw new Error("nothing ready, nothing to ask");
 	});
 	assert.equal(none.selects.length, 0);
 	assert.equal(await exists(file), false);
-	assert.match(none.sent.join("\n"), /claude auth login/);
+	assert.match(none.sent.join("\n"), /\/login openai/);
 });
 
 test("without a UI the command prints the plan and writes nothing", async () => {
@@ -245,7 +222,7 @@ test("without a UI the command prints the plan and writes nothing", async () => 
 	const result = await run("", undefined, false);
 	assert.equal(result.selects.length, 0);
 	assert.equal(await exists(file), false);
-	assert.match(result.sent.join("\n"), /claude-bridge/);
+	assert.match(result.sent.join("\n"), /openai/);
 });
 
 test("onboard completes as a /pibbi subcommand", async () => {

@@ -373,3 +373,10 @@ test("hostNeutral: where a package is installed does not change the hash input",
 		hostNeutral(read("/home/b/repos/Pibbi.wt"), "/home/b/.pi/agent", "/home/b"),
 	);
 });
+
+test("no Pibbi extension points at pi-subagents' workflow-authoring skill", async () => {
+	const { readdirSync } = await import("node:fs");
+	const dir = join(import.meta.dirname, "..", "extensions");
+	const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => /\.(ts|js|mjs)$/.test(f));
+	expect(files.filter((f) => readFileSync(join(dir, f), "utf8").includes("workflow-authoring"))).toEqual([]);
+});

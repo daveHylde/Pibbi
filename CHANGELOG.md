@@ -1,10 +1,93 @@
 # Changelog
 
-## [2.6.5] - 2026-12-06
+## [2.19.0] - 2026-12-06
+
+### Fixes
+
+- **The doctor's extension check no longer runs extensions inside your session.** The startup check and `/pibbi doctor` used to load every global extension a second time inside the live pi (their timers, child processes and file writes included). A separate offline pi process from the agent dir now loads them, packages included, and is killed with its whole process group after 30 seconds. Nothing to do. Verified by `test/doctor.test.ts` (stub `pi` and `systemctl` on PATH, startup hookup).
+- **`/pibbi doctor` refreshes the startup check's daily cache**, so a problem you fixed stops warning at the next start.
+- **New doctor finding: a disabled core rule nobody states.** A rule in `pibbi.coreRules.disabled` that the global `AGENTS.md` does not state (same marker check as the dedup) reaches no session; `/pibbi doctor` names it and the startup warning counts it. **Action:** restate the rule in `~/.pi/agent/AGENTS.md` or remove it from the disabled list. Verified by `test/core-rules.test.ts` and `test/doctor.test.ts`.
+- **A timed-out quickTest or fixed gate leaves no processes behind.** The command runs in its own process group and the timeout kills the whole group, not just `bash`. Deleted files no longer reach `quickTest` as arguments; a deletion-only diff is still reviewed. Verified by `test/verify-gate.test.ts`.
+- **`/pibbi prune` lists every planned deletion by path**, grouped by rule, and never plans sessions of any existing git worktree, main checkouts included (they used to age out). Verified by `test/prune.test.ts`.
+- **Usage stats count only handoffs that proceeded**, not refused `handoff_session` calls. Verified by `test/usage-stats.test.ts` and `test/handoff.test.ts`.
+- The `SubagentWorkflow` tool description no longer points at pi-subagents' `workflow-authoring` skill file.
+
+## [2.18.0] - 2026-12-06
+
+### New Features
+
+- **Doctor startup check.** An interactive pi start now runs a cheap doctor check in the background and shows one warning line when it finds failed user systemd units named `pi-*`, extensions that fail to load, skill collisions or broken skill links, or a pi version outside Pibbi's tested range (`^1.7.0`). It never delays startup, and its result is cached for the day in `~/.pi/agent/pibbi-startup-check.json`, so later starts that day probe nothing. `/pibbi doctor` lists the same findings in detail. Extension loading is checked through pi's own loader for the agent dir's `extensions/` and `settings.extensions`; project extensions are skipped. Nothing to do. Verified by `npm test` (one warning line per problem type, silence on a clean state, cache reuse on a second same-day start) and `npm run smoke`.
+
+## [2.17.0] - 2026-12-06
 
 ### Changes
 
-- **`/to-spec` and `/to-tickets` keep drafts out of the feed; `/to-tickets` publishes without asking.** `/to-spec` still opens the spec in your editor with Publish / Edit again / Cancel, but no reply prints the spec body; the final reply gives title and link. When `/to-tickets` breaks down a published spec, it skips the breakdown quiz and the editor and publishes straight away, since the spec is where you review. Any other source gets a single Publish / Cancel question first. Its final reply lists one line per ticket (title, link, blockers). Nothing to do. `test/prompts.test.ts` pins the override text; whether the model follows it is only checked by live runs.
+- **The verify gate reviews light by default, full on ship.** `task_done` with a diff now launches one combined `LightReviewer` subagent (new agent definition, no model pin) that checks correctness and spec in one pass: 1 round, 5-minute timeout, no Verifier. Problems found hand over to you instead of looping. Full review (Verifier, CorrectnessReviewer, SpecReviewer in parallel, up to 2 rounds, 10-minute timeout) runs on the ship path: the `verify_gate` tool and `/verify full`. The diff-size tiering (`SMALL_DIFF_LINES`) is gone. A repo's `.pi/settings.json` sets `pibbi.verifyGate.mode` (`light`, `full` or `off`; `/verify` runs it) and an optional `pibbi.verifyGate.quickTest` command the light review runs first on the changed code files, capped at 3 minutes (past that: not verified). A `task_done` skipped by `mode: off` records `gate off` in usage stats. **Action:** set `mode: full` in repos that want the old every-task full review. Verified by `test/verify-gate.test.ts` (gate driven through a fake host with real git) and `npm run smoke`.
+
+## [2.16.0] - 2026-12-06
+
+### Changes
+
+- **`/pibbi stats` looks back 60 days and shows last-used dates.** The default window grows from 14 to 60 days. Every skill, tool and command now shows its last-used date over the whole stats file (`never` if unused; never-used and oldest first), and gate verdict and `task_done` counts are also listed per session as the outcome proxy. The command only reports: it never deletes, hides or rewrites anything. Verified by `npm test` (new tests: the 60-day default, last-used dates, per-session outcomes, and that the stats file and its directory are untouched) and `npm run smoke`.
+
+## [2.15.0] - 2026-12-06
+
+### Features
+
+- **`/to-tickets` self-lints its breakdown before publishing.** Before publishing it checks that every ticket has acceptance criteria, blocking edges reference real tickets and are acyclic, every user story in the spec is covered by some ticket, and no ticket is obviously larger than one context window; it fixes failures itself (adds or splits tickets, repairs edges) without asking. Nothing to do. Verified by `test/prompts.test.ts`.
+
+### Changes
+
+- **`/to-spec` and `/to-tickets` keep drafts out of the feed; `/to-tickets` publishes without asking.** `/to-spec` still opens the spec in your editor with Publish / Edit again / Cancel, but no reply prints the spec body; the final reply gives title and link. When `/to-tickets` breaks down a published spec, it skips the breakdown quiz and the editor and publishes straight away, since the spec is where you review. Any other source gets a single Publish / Cancel question first. Its final reply lists one line per ticket (title, link, blockers). Nothing to do.
+
+## [2.14.0] - 2026-12-06
+
+### Changes
+
+- **Pibbi is provider-agnostic.** The vendored Anthropic subscription bridge, the account indicator extension and their dependencies (`@anthropic-ai/claude-agent-sdk`, `@modelcontextprotocol/sdk`, `cc-session-io`) leave the package; that provider is now account-bound config you host yourself (the maintainer's dotfiles carry it as one extension with the account indicator and usage bars). The bridge's shipped profile is gone too: two relay defaults remain, `opencode-go` and `openai`. `/pibbi onboard` no longer probes another harness's binary or login; readiness comes from pi's `auth.json` and key variables only. Pibbi-owned rules, skills, docs and code no longer name that harness or its context file; the verify gate counts only `AGENTS.md`, skills and agent definitions as agent prompts. Vendored Pocock skills are unchanged. **Action:** if you ran the bundled bridge, install it yourself before updating (`pi install npm:pi-claude-bridge`, or a local extension), otherwise its models disappear. Verified by `npm test` (a new test fails if any Pibbi-owned file names the vendor, Pocock snapshot and third-party `vendor/` trees excluded) and `npm run smoke`.
+
+## [2.13.0] - 2026-12-06
+
+### Features
+
+- **Local usage stats and `/pibbi stats [days]`.** Pibbi appends one line per usage event to `pibbi-stats.jsonl` in the agent dir (timestamp, session id, kind, name; no content, no network): tool calls and errors, skill loads, slash commands, compactions, handoffs, verify-gate verdicts, `task_done` outcomes and subagent edit/write counts. `/pibbi stats` prints zero-use skills, tools and commands, top tool errors, verdict counts and sessions where general-purpose subagents made more than 3 writes, over the last 14 days or the days given. Nothing to do; recording starts on update. Verified by `test/usage-stats.test.ts` and `npm run smoke`.
+
+## [2.12.0] - 2026-12-06
+
+### Changes
+
+- **Leaner skill index.** `kickoff` (skill and `/kickoff` prompt), `pibbi-setup` (skill and `/pibbi-setup` prompt), pi-subagents' `workflow-authoring` and pi-starship's `configure-pi-starship` are gone from the index; `scripts/pibbi-setup` itself stays, and `/starship`'s settings chat still works. Exactly one `btw` skill loads, from pi-btw. The workflow tool's description now names the authoring guide's file instead of the skill. Run `scripts/pibbi-setup` directly where you used `/pibbi-setup`.
+- **`/pibbi doctor` names skill collisions and broken skill links.** It scans every skill root (user, `~/.agents/skills`, project, `settings.skills`, Pibbi's manifest, and each loaded skill's directory) and reports a skill name found in more than one place, and a dangling symlink inside a skill root. Nothing to do. Verified by `test/doctor.test.ts` and `npm run smoke`.
+
+## [2.11.0] - 2026-12-06
+
+### Features
+
+- **`/pibbi prune` clears session and memory debris, dry run first.** It lists session dirs of folders gone 14+ days (deleted worktrees), child sessions older than 30 days, root sessions older than 90 days, memory recovery snapshots older than a day, and exact-duplicate failure-memory entries; `/pibbi prune --apply` deletes and merges exactly that list. Sessions of live linked worktrees and the current session are never touched. Nothing to do; run the dry run, then `--apply` when the list looks right. Verified by `test/prune.test.ts`.
+
+## [2.10.0] - 2026-12-06
+
+### Improvements
+
+- **The verify gate fires on any `task_done` that left a diff, scaled to it.** No todo plan needed any more; with no diff the gate is skipped silently. Docs-only diffs get only the SpecReviewer, small code diffs (up to `SMALL_DIFF_LINES`, 50 changed lines) only the Verifier, anything larger all three in parallel. At most 2 rounds (was 3) and a 10-minute reviewer timeout (was 15). Each round ends in one verdict: passed, problems found, or not verified, where a timed-out or throttled reviewer is reported as not verified instead of failing or passing; run `/verify` later to review that work. Nothing to do. Verified by `test/verify-gate.test.ts`.
+
+## [2.9.0] - 2026-12-06
+
+### Changes
+
+- **One way to fetch a page.** pi-web-access no longer registers `fetch_content` or `source_check`; `web_fetch` fetches pages, and `web_search`, `get_search_content` and the `web_enable` loader stay. Debugger, LSP, remote and browser tools keep their `enable_tools` groups. Optional: remove `fetch_content` and `source_check` from any `toolGroups` entry in `pibbi-host.json`. Verified by `test/web-access.test.ts` and `npm run smoke`.
+
+## [2.8.0] - 2026-12-06
+
+### Improvements
+
+- **Core rules carry the whole generic global rule set, under 4 KB.** Pibbi's core rules now hold everything a personal global `AGENTS.md` used to repeat: worktrees (the repo's worktree tool, rebuild a local binary after a merge), process waits, ask-user, sitrep output, delegation, one slice per session, smallest change, and a new `human-steps` rule (work only you can do becomes a `ready-for-human` issue). The delegation rule is tighter: general-purpose subagents only make small, fully specified mechanical writes; open reading goes to Explore or Researcher. The whole rendered set stays under 4 KB, and a rule your `AGENTS.md` already states is still skipped. To do: trim your global `AGENTS.md` to personal rules; disable `human-steps` via `pibbi.coreRules.disabled` if you do not want it. Verified by `test/core-rules.test.ts`.
+
+## [2.7.0] - 2026-12-06
+
+### Changes
+
+- **A repo can set where the handoff doc goes.** `pibbi.handoff.path` in the repo's `.pi/settings.json` (e.g. `docs/wip/<branch>/RESUME.md`, `/` in the branch becomes `-`) makes `handoff_session` move the doc there, commit it on the branch and start the new session from it; `pibbi.handoff.kickoff` sets that session's first message (`<doc>` is the path). Repos without it keep the temp doc. The context nudge no longer stands down for a repo's `/<name>-marathon` command or listens for `context:marathon`: one nudge serves every repo. To use it, add the keys to the repo's `.pi/settings.json` and drop any repo-specific handoff extension. Verified by `test/handoff.test.ts` and `test/context-nudge.test.ts`.
 
 ## [2.6.4] - 2026-12-06
 

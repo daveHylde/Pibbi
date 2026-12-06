@@ -1,30 +1,112 @@
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { expect } from "./expect.ts";
-import { conversation, fastForwarded, gateCommand, isCode, judge, mergeAdjusted, planActive, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
+import verifyGate from "../extensions/verify-gate/index.ts";
+import { execGroup } from "../extensions/group-exec.ts";
+import { conversation, fastForwarded, gateCommand, gateSettings, isCode, judge as judgeReports, LIMITS, mergeAdjusted, nextStep, overall, QUICK_TEST_TIMEOUT_MS, reviewersFor, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 test("isCode skips docs, lockfiles and .pi runtime state but keeps agent prompts", () => {
 	for (const f of ["src/a.ts", "Makefile", "agent/agents/Verifier.md", "AGENTS.md", "agent/AGENTS.md", "skills/x/SKILL.md", ".pi/agents/Foo.md"]) expect(isCode(f)).toBe(true);
 	for (const f of ["README.md", "docs/guide.md", "bun.lock", "pnpm-lock.yaml", ".pi/remote-pi/config.json", "skills/x/notes.md", ""]) expect(isCode(f)).toBe(false);
 });
 
-const ok = "FINDINGS: NONE";
+const all = ["Verifier", "CorrectnessReviewer", "SpecReviewer"];
 
-test("verifier PASS and UNVERIFIABLE pass; FAIL, crash and missing verdict fail", () => {
-	expect(judge("VERDICT: PASS", ok, ok).failed).toBe(false);
-	expect(judge("VERDICT: UNVERIFIABLE", ok, ok)).toMatchObject({ failed: false, verdict: "UNVERIFIABLE" });
-	expect(judge("VERDICT: FAIL", ok, ok)).toMatchObject({ failed: true, verifierOk: false });
-	expect(judge("VERDICT: PASS", "FINDINGS: 1", ok)).toMatchObject({ failed: true, verifierOk: true });
-	expect(judge("(Verifier could not start: Unknown agent type)", ok, ok)).toMatchObject({ failed: true, verdict: "UNKNOWN" });
-	expect(judge("VERDICT: pass", ok, ok)).toMatchObject({ failed: false, verdict: "PASS" });
+test("reviewersFor: light is the one combined reviewer, full is all three, no reviewable diff is none", () => {
+	for (const review of ["light", "full"] as const) {
+		expect(reviewersFor([], review)).toEqual([]); // no diff: gate skipped
+		expect(reviewersFor(["pnpm-lock.yaml", ".pi/remote-pi/config.json"], review)).toEqual([]); // only lockfiles and pi runtime state
+	}
+	for (const files of [["src/a.ts"], ["README.md"], ["skills/x/SKILL.md", "bun.lock"]]) {
+		expect(reviewersFor(files, "light")).toEqual(["LightReviewer"]);
+		expect(reviewersFor(files, "full")).toEqual(all);
+	}
+});
+
+test("gateSettings reads pibbi.verifyGate; light by default, unknown values fall back", () => {
+	const cfg = (verifyGate: unknown) => JSON.stringify({ pibbi: { verifyGate } });
+	expect(gateSettings(undefined)).toEqual({ mode: "light", quickTest: undefined });
+	expect(gateSettings("{")).toEqual({ mode: "light", quickTest: undefined });
+	expect(gateSettings(cfg({ mode: "full" })).mode).toBe("full");
+	expect(gateSettings(cfg({ mode: "off" })).mode).toBe("off");
+	expect(gateSettings(cfg({ mode: "heavy", quickTest: "" }))).toEqual({ mode: "light", quickTest: undefined });
+	expect(gateSettings(cfg({ quickTest: "npx vitest related --run" })).quickTest).toBe("npx vitest related --run");
+});
+
+const ok = "FINDINGS: NONE";
+// Per-reviewer status flattened next to the verdict, for the one-level toMatchObject.
+const judge = (...args: Parameters<typeof judgeReports>) => {
+	const j = judgeReports(...args);
+	return { ...j, ...j.status };
+};
+const three = (verifier: string, correctness: string, spec: string) => ({ Verifier: verifier, CorrectnessReviewer: correctness, SpecReviewer: spec });
+
+test("verifier PASS and UNVERIFIABLE pass; FAIL, crash and missing verdict find problems", () => {
+	expect(judge(three("VERDICT: PASS", ok, ok)).verdict).toBe("passed");
+	expect(judge(three("VERDICT: UNVERIFIABLE", ok, ok))).toMatchObject({ verdict: "passed", Verifier: "UNVERIFIABLE" });
+	expect(judge(three("VERDICT: FAIL", ok, ok))).toMatchObject({ verdict: "problems found", verifierOk: false });
+	expect(judge(three("VERDICT: PASS", "FINDINGS: 1", ok))).toMatchObject({ verdict: "problems found", verifierOk: true });
+	expect(judge(three("(Verifier could not start: Unknown agent type)", ok, ok))).toMatchObject({ verdict: "problems found", Verifier: "UNKNOWN" });
+	expect(judge(three("VERDICT: pass", ok, ok))).toMatchObject({ verdict: "passed", Verifier: "PASS" });
+});
+
+test("only the launched reviewers are judged", () => {
+	expect(judge({ SpecReviewer: ok })).toMatchObject({ verdict: "passed", verifierOk: true, SpecReviewer: "clean" });
+	expect(judge({ SpecReviewer: "FINDINGS: 2" }).verdict).toBe("problems found");
+	expect(judge({ Verifier: "VERDICT: PASS" })).toMatchObject({ verdict: "passed", Verifier: "PASS" });
+	expect(judge({ Verifier: "VERDICT: FAIL" }).verdict).toBe("problems found");
+});
+
+test("a timed-out or throttled reviewer is not verified, not a pass", () => {
+	const timeout = "(Verifier timed out after 10 minutes)";
+	expect(judge({ Verifier: timeout })).toMatchObject({ verdict: "not verified", verifierOk: undefined, Verifier: "not verified" });
+	expect(judge(three("VERDICT: PASS", "(CorrectnessReviewer failed: 429 rate_limit_error)", ok))).toMatchObject({ verdict: "not verified", CorrectnessReviewer: "not verified" });
+	expect(judge({ SpecReviewer: "Usage limit reached for 5 hour" }).verdict).toBe("not verified");
+	// a real report that merely mentions rate limits is judged on its final line
+	expect(judge({ SpecReviewer: "The retry on 429 rate limit looks right.\nFINDINGS: NONE" }).verdict).toBe("passed");
+	// a real problem elsewhere still wins: there is something to fix
+	expect(judge(three(timeout, "FINDINGS: 1", ok)).verdict).toBe("problems found");
 });
 
 test("a fixed gate's exit code overrides a passing Verifier; no gate keeps the old behaviour", () => {
 	const gate = (ok: boolean) => ({ command: "make test", ok, code: ok ? 0 : 2, output: "" });
-	expect(judge("VERDICT: PASS", ok, ok, gate(false))).toMatchObject({ failed: true, verifierOk: false, gateOk: false });
-	expect(judge("VERDICT: UNVERIFIABLE", ok, ok, gate(true))).toMatchObject({ failed: false, gateOk: true });
-	expect(judge("VERDICT: FAIL", ok, ok, gate(true))).toMatchObject({ failed: true, verifierOk: false });
-	expect(judge("VERDICT: PASS", ok, ok)).toMatchObject({ failed: false, gateOk: true });
+	expect(judge(three("VERDICT: PASS", ok, ok), gate(false))).toMatchObject({ verdict: "problems found", verifierOk: false, gateOk: false });
+	expect(judge(three("VERDICT: UNVERIFIABLE", ok, ok), gate(true))).toMatchObject({ verdict: "passed", gateOk: true });
+	expect(judge(three("VERDICT: FAIL", ok, ok), gate(true))).toMatchObject({ verdict: "problems found", verifierOk: false });
+	expect(judge(three("VERDICT: PASS", ok, ok))).toMatchObject({ verdict: "passed", gateOk: true });
+	expect(judge({ Verifier: "(Verifier timed out after 10 minutes)" }, gate(false))).toMatchObject({ verdict: "problems found", verifierOk: false });
+});
+
+test("overall: problems found beat not verified, which beats passed", () => {
+	expect(overall(["passed", "passed"])).toBe("passed");
+	expect(overall(["passed", "not verified"])).toBe("not verified");
+	expect(overall(["not verified", "problems found", "passed"])).toBe("problems found");
+});
+
+test("full round cap: problems go back for fixing once, then stop at round 2; 10-minute timeout", () => {
+	expect(LIMITS.full).toEqual({ rounds: 2, timeoutMs: 10 * 60_000 });
+	expect(nextStep("problems found", 1, "full")).toBe("fix");
+	expect(nextStep("problems found", 2, "full")).toBe("stop");
+	expect(nextStep("passed", 1, "full")).toBe("done");
+	expect(nextStep("not verified", 1, "full")).toBe("not verified");
+	expect(nextStep("not verified", 2, "full")).toBe("not verified");
+});
+
+test("light round cap is 1 and its 5-minute timeout yields not verified", () => {
+	expect(LIMITS.light).toEqual({ rounds: 1, timeoutMs: 5 * 60_000 });
+	expect(nextStep("problems found", 1, "light")).toBe("stop");
+	expect(nextStep("passed", 1, "light")).toBe("done");
+	expect(judge({ LightReviewer: "(LightReviewer timed out after 5 minutes)" })).toMatchObject({ verdict: "not verified", LightReviewer: "not verified" });
+	expect(judge({ LightReviewer: "FINDINGS: 1" })).toMatchObject({ verdict: "problems found", verifierOk: true });
+	expect(judge({ LightReviewer: ok }).verdict).toBe("passed");
+});
+
+test("a quickTest failure finds problems, a killed one is not verified; neither counts as the Verifier", () => {
+	const quick = (ok: boolean, killed = false) => ({ command: "t", ok, code: ok ? 0 : 1, output: "", killed });
+	expect(QUICK_TEST_TIMEOUT_MS).toBe(3 * 60_000);
+	expect(judge({ LightReviewer: ok }, undefined, quick(true)).verdict).toBe("passed");
+	expect(judge({ LightReviewer: ok }, undefined, quick(false))).toMatchObject({ verdict: "problems found", verifierOk: true });
+	expect(judge({ LightReviewer: ok }, undefined, quick(false, true)).verdict).toBe("not verified");
 });
 
 test("gateCommand: missing file is no gate, a broken file throws", () => {
@@ -34,21 +116,21 @@ test("gateCommand: missing file is no gate, a broken file throws", () => {
 });
 
 test("reviewers pass only with FINDINGS: NONE or 0", () => {
-	expect(judge("VERDICT: PASS", "FINDINGS: 0", ok).failed).toBe(false);
-	expect(judge("VERDICT: PASS", "FINDINGS: 2", ok)).toMatchObject({ failed: true, correctnessClean: false });
-	expect(judge("VERDICT: PASS", ok, "(SpecReviewer could not start)")).toMatchObject({ failed: true, specClean: false });
+	expect(judge(three("VERDICT: PASS", "FINDINGS: 0", ok)).verdict).toBe("passed");
+	expect(judge(three("VERDICT: PASS", "FINDINGS: 2", ok))).toMatchObject({ verdict: "problems found", CorrectnessReviewer: "issues" });
+	expect(judge(three("VERDICT: PASS", ok, "(SpecReviewer could not start)"))).toMatchObject({ verdict: "problems found", SpecReviewer: "issues" });
 });
 
 test("the last line wins over echoed instructions", () => {
 	const echoed = "End with `VERDICT: PASS`, `VERDICT: FAIL` or `VERDICT: UNVERIFIABLE`.";
-	expect(judge(`${echoed}\nTests broke.\nVERDICT: FAIL`, ok, ok)).toMatchObject({ failed: true, verdict: "FAIL" });
-	expect(judge("VERDICT: FAIL earlier round\nVERDICT: PASS", ok, ok).failed).toBe(false);
-	expect(judge("VERDICT: PASS", "End with `FINDINGS: NONE` or `FINDINGS: <count>`.\nFINDINGS: 3", ok).correctnessClean).toBe(false);
+	expect(judge(three(`${echoed}\nTests broke.\nVERDICT: FAIL`, ok, ok))).toMatchObject({ verdict: "problems found", Verifier: "FAIL" });
+	expect(judge(three("VERDICT: FAIL earlier round\nVERDICT: PASS", ok, ok)).verdict).toBe("passed");
+	expect(judge(three("VERDICT: PASS", "End with `FINDINGS: NONE` or `FINDINGS: <count>`.\nFINDINGS: 3", ok)).status.CorrectnessReviewer).toBe("issues");
 });
 
 test("markdown around the value still parses", () => {
-	expect(judge("**VERDICT:** PASS", "**FINDINGS:** NONE", "FINDINGS: `0`").failed).toBe(false);
-	expect(judge("VERDICT: `FAIL`", ok, ok).verdict).toBe("FAIL");
+	expect(judge(three("**VERDICT:** PASS", "**FINDINGS:** NONE", "FINDINGS: `0`")).verdict).toBe("passed");
+	expect(judge(three("VERDICT: `FAIL`", ok, ok)).status.Verifier).toBe("FAIL");
 });
 
 const msg = (message: any) => ({ type: "message", message });
@@ -93,29 +175,6 @@ test("taskStart is the entry before the latest user message", () => {
 	expect(taskStart([u("1"), a("2")])).toBeUndefined(); // first message: the whole history is the task
 	expect(taskStart([a("1")])).toBeUndefined();
 	expect(taskStart([])).toBeUndefined();
-});
-
-const user = msg({ role: "user", content: "go" });
-const todo = (...status: string[]) => msg({ role: "toolResult", toolName: "todo", details: { tasks: status.map((s, i) => ({ id: i + 1, subject: "t", status: s })), nextId: 9 } });
-const todoEntry = (...status: string[]) => ({ type: "custom", customType: "rpiv-todo-state", data: { tasks: status.map((s, i) => ({ id: i + 1, subject: "t", status: s })), nextId: 9 } });
-
-test("planActive: todo list touched since the user's last message", () => {
-	expect(planActive([user, todo("completed", "completed")])).toBe(true); // plan just finished in this prompt
-	expect(planActive([user, todoEntry("pending")])).toBe(true); // custom state entry counts too
-	expect(planActive([user, todo("in_progress"), msg({ role: "assistant", content: "x" })])).toBe(true);
-});
-
-test("planActive: no plan, finished plan followed by a tweak, cleared or all-deleted list", () => {
-	expect(planActive([])).toBe(false);
-	expect(planActive([user, msg({ role: "toolResult", toolName: "bash", details: { tasks: [{ status: "pending" }] } })])).toBe(false);
-	expect(planActive([user, todo("completed"), user])).toBe(false); // follow-up tweak after the plan
-	expect(planActive([user, todo("pending", "completed"), user])).toBe(false); // leftover pending tasks do not count
-	expect(planActive([user, todo()])).toBe(false); // clear
-	expect(planActive([user, todo("deleted")])).toBe(false);
-});
-
-test("planActive: a steering message mid-plan keeps an in_progress plan active", () => {
-	expect(planActive([user, todo("in_progress", "pending"), user])).toBe(true);
 });
 
 async function repo() {
@@ -245,4 +304,192 @@ test("snapshot ignores changes made before it and sees edits, new files and comm
 	await writeFile(join(dir, "c.ts"), "untracked");
 	expect(await diff(before, await snapshot(git))).toEqual(["b.ts", "c.ts"]);
 	expect(await git(["status", "--short", "a.ts"])).toBe("M a.ts"); // real index untouched
+});
+
+// The gate driven end to end through a fake host: real git in a temp repo, a stub subagent fleet that records
+// which reviewers were spawned and answers with a passing report.
+async function gateHost(settings?: object) {
+	const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const dir = await mkdtemp(join(tmpdir(), "vg-host-"));
+	const sh = (cmd: string, args: string[], cwd = dir) => spawnSync(cmd, args, { cwd, encoding: "utf8" });
+	sh("git", ["init", "-q", "-b", "main"]);
+	await writeFile(join(dir, "a.ts"), "1\n");
+	if (settings) {
+		await mkdir(join(dir, ".pi"));
+		await writeFile(join(dir, ".pi", "settings.json"), JSON.stringify({ pibbi: { verifyGate: settings } }));
+	}
+	sh("git", ["add", "-A"]);
+	sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
+	sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	const spawned: string[] = [];
+	const execs: { command: string; args: string[]; timeout?: number }[] = [];
+	const messages: string[] = [];
+	const bus = new Map<string, Array<(d: any) => void>>();
+	const emit = (name: string, d: any) => {
+		for (const h of bus.get(name) ?? []) h(d);
+	};
+	const handlers = new Map<string, (e: any, ctx: any) => unknown>();
+	const tools = new Map<string, any>();
+	const commands = new Map<string, any>();
+	const pi = {
+		on: (name: string, h: any) => handlers.set(name, h),
+		events: {
+			on: (name: string, h: (d: any) => void) => {
+				bus.set(name, [...(bus.get(name) ?? []), h]);
+				return () => bus.set(name, (bus.get(name) ?? []).filter((x) => x !== h));
+			},
+			emit: (name: string, d: any) => {
+				if (name === "subagents:rpc:spawn") {
+					spawned.push(d.type);
+					const id = `agent-${spawned.length}`;
+					const result = d.type === "Verifier" ? "VERDICT: PASS" : "FINDINGS: NONE";
+					setImmediate(() => {
+						emit(`subagents:rpc:spawn:reply:${d.requestId}`, { success: true, data: { id } });
+						emit("subagents:completed", { id, result });
+					});
+				} else emit(name, d);
+			},
+		},
+		registerTool: (t: any) => tools.set(t.name, t),
+		registerCommand: (name: string, c: any) => commands.set(name, c),
+		registerMessageRenderer: () => {},
+		sendMessage: (m: any) => messages.push(m.content),
+		exec: async (command: string, args: string[], opts: { cwd?: string; timeout?: number }) => {
+			const p = sh(command, args, opts.cwd);
+			return { code: p.status, stdout: p.stdout, stderr: p.stderr, killed: false };
+		},
+	};
+	// quickTest and the fixed gate run through the group runner: recorded, `sleep` stands in for a timeout.
+	verifyGate(pi as any, async (command, args, opts) => {
+		execs.push({ command, args, timeout: opts.timeout });
+		if (args.join(" ").includes("sleep")) return { code: 137, stdout: "", stderr: "", killed: true };
+		const p = sh(command, args, opts.cwd);
+		return { code: p.status ?? 1, stdout: p.stdout, stderr: p.stderr, killed: false };
+	});
+	const ctx = {
+		cwd: dir,
+		hasUI: true,
+		isIdle: () => true,
+		hasPendingMessages: () => false,
+		waitForIdle: async () => {},
+		sessionManager: { getBranch: () => [] },
+		ui: { notify: () => {}, setStatus: () => {} },
+	};
+	await handlers.get("before_agent_start")!({ prompt: "change a.ts" }, ctx);
+	return {
+		dir,
+		spawned,
+		execs,
+		messages,
+		write: (f: string, s: string) => writeFile(join(dir, f), s),
+		remove: async (f: string) => (await import("node:fs/promises")).rm(join(dir, f)),
+		taskDone: async () => {
+			await tools.get("task_done").execute();
+			await handlers.get("agent_settled")!({}, ctx);
+		},
+		verifyGate: () => tools.get("verify_gate").execute("id", { path: dir }, undefined, undefined, ctx),
+		verify: (args: string) => commands.get("verify").handler(args, ctx),
+	};
+}
+
+test("task_done with a diff launches exactly the one combined light reviewer by default", async () => {
+	const h = await gateHost();
+	await h.write("a.ts", "2\n");
+	await h.taskDone();
+	expect(h.spawned).toEqual(["LightReviewer"]);
+	expect(h.messages.at(-1)).toContain("passed");
+});
+
+test("verify_gate and /verify full launch the full set; plain /verify runs the configured light review", async () => {
+	const ship = await gateHost();
+	await ship.write("a.ts", "2\n");
+	expect((await ship.verifyGate()).content[0].text).toContain("passed");
+	expect([...ship.spawned].sort()).toEqual([...all].sort());
+	const full = await gateHost();
+	await full.write("a.ts", "2\n");
+	await full.verify("full");
+	expect([...full.spawned].sort()).toEqual([...all].sort());
+	const plain = await gateHost();
+	await plain.write("a.ts", "2\n");
+	await plain.verify("");
+	expect(plain.spawned).toEqual(["LightReviewer"]);
+});
+
+test("mode full makes task_done run the full set; mode off skips it, /verify full still runs", async () => {
+	const full = await gateHost({ mode: "full" });
+	await full.write("a.ts", "2\n");
+	await full.taskDone();
+	expect([...full.spawned].sort()).toEqual([...all].sort());
+	const off = await gateHost({ mode: "off" });
+	await off.write("a.ts", "2\n");
+	await off.taskDone();
+	expect(off.spawned).toEqual([]);
+	expect(off.messages).toEqual([]);
+	await off.verify("full");
+	expect([...off.spawned].sort()).toEqual([...all].sort());
+});
+
+test("light review runs the configured quickTest with the changed files; with no config it runs nothing", async () => {
+	const quick = await gateHost({ quickTest: "npx vitest related --run" });
+	await quick.write("a.ts", "2\n");
+	await quick.write("b.ts", "new\n");
+	await quick.write("notes.md", "docs\n");
+	await quick.taskDone();
+	const run = quick.execs.filter((e) => e.command === "bash");
+	expect(run).toEqual([{ command: "bash", args: ["-c", 'npx vitest related --run "$@"', "quick-test", "a.ts", "b.ts"], timeout: QUICK_TEST_TIMEOUT_MS }]);
+	expect(quick.spawned).toEqual(["LightReviewer"]);
+	const none = await gateHost();
+	await none.write("a.ts", "2\n");
+	await none.taskDone();
+	expect(none.execs.filter((e) => e.command === "bash")).toEqual([]);
+});
+
+test("task_done with no diff launches no reviewer and posts nothing", async () => {
+	const h = await gateHost({ quickTest: "true" });
+	await h.taskDone();
+	expect(h.spawned).toEqual([]);
+	expect(h.messages).toEqual([]);
+	expect(h.execs).toEqual([]);
+});
+
+test("deleted files never reach quickTest; a deletion-only diff is still reviewed", async () => {
+	const h = await gateHost({ quickTest: "true" });
+	await h.remove("a.ts");
+	await h.write("c.ts", "new\n");
+	await h.taskDone();
+	expect(h.execs.map((e) => e.args.slice(3))).toEqual([["c.ts"]]);
+	const gone = await gateHost({ quickTest: "true" });
+	await gone.remove("a.ts");
+	await gone.taskDone();
+	expect(gone.execs).toEqual([]);
+	expect(gone.spawned).toEqual(["LightReviewer"]);
+});
+
+test("execGroup kills the whole process group on timeout: no orphaned child survives", async () => {
+	const r = await execGroup("bash", ["-c", "sleep 30 & echo $!; wait"], { timeout: 300 });
+	expect(r.killed).toBe(true);
+	const pid = Number(r.stdout.trim());
+	expect(pid > 0).toBe(true);
+	const alive = () => {
+		try {
+			process.kill(pid, 0);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	for (let i = 0; i < 40 && alive(); i++) await new Promise((r) => setTimeout(r, 50));
+	expect(alive()).toBe(false);
+	const ok = await execGroup("bash", ["-c", "echo hi; exit 3"], { timeout: 5_000 });
+	expect(ok).toEqual({ code: 3, stdout: "hi\n", stderr: "", killed: false });
+});
+
+test("a quickTest that runs past 3 minutes leaves the light review not verified", async () => {
+	const h = await gateHost({ quickTest: "sleep 999" });
+	await h.write("a.ts", "2\n");
+	await h.taskDone();
+	expect(h.messages.at(-1)).toContain("verify-gate round 1: not verified");
+	expect(h.messages.at(-1)).toContain("quickTest not verified (timed out)");
 });

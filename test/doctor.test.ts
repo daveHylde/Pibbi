@@ -15,13 +15,18 @@ import pibbiExtension from "../extensions/pibbi.ts";
 import {
 	DEPENDENCIES,
 	TWINS,
+	extensionLoadErrors,
+	failedPiUnits,
 	findPackageTwins,
+	findSkillIssues,
 	findTwins,
 	planInstalls,
 	probeDependencies,
 	resolveExecutable,
 	runDoctor,
+	startupCheck,
 	type DepStatus,
+	type StartupCheckIO,
 	type DoctorIO,
 	type InstallStep,
 } from "../extensions/doctor.ts";
@@ -324,7 +329,10 @@ test("the command registers /pibbi with doctor, role and profile subcommands and
 	assert.equal(registered?.name, "pibbi");
 	assert.deepEqual(registered?.options.getArgumentCompletions?.("do"), [{ value: "doctor", label: "doctor" }]);
 	assert.deepEqual(registered?.options.getArgumentCompletions?.("ro"), [{ value: "role", label: "role" }]);
-	assert.deepEqual(registered?.options.getArgumentCompletions?.("pr"), [{ value: "profile", label: "profile" }]);
+	assert.deepEqual(registered?.options.getArgumentCompletions?.("pr"), [
+		{ value: "profile", label: "profile" },
+		{ value: "prune", label: "prune" },
+	]);
 
 	const ctx = {
 		hasUI: false,
@@ -337,10 +345,16 @@ test("the command registers /pibbi with doctor, role and profile subcommands and
 	};
 	const key = process.env.REQUESTY_API_KEY;
 	delete process.env.REQUESTY_API_KEY;
+	// An empty agent dir, so the doctor never loads this machine's own extensions.
+	const agentDir = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-agent-"));
+	stubDirs.push(process.env.PI_CODING_AGENT_DIR);
 	try {
 		await registered?.options.handler("doctor", ctx);
 	} finally {
 		if (key !== undefined) process.env.REQUESTY_API_KEY = key;
+		if (agentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = agentDir;
 	}
 	assert.equal(installations, 0, "a UI-less mode never installs");
 	assert.match(sent, /^Pibbi doctor — \d of 5 machine dependencies found/);
@@ -508,4 +522,290 @@ test("a bare relative local path package counts by its directory name", () => {
 		twins.map((twin) => twin.path),
 		["vendor/pi-opencode-go-rotation"],
 	);
+});
+
+async function skillTree(): Promise<string> {
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-skills-"));
+	stubDirs.push(dir);
+	const skill = async (root: string, rel: string, name?: string) => {
+		await fs.mkdir(path.join(dir, root, rel), { recursive: true });
+		const front = name === undefined ? "" : `name: ${name}\n`;
+		await fs.writeFile(path.join(dir, root, rel, "SKILL.md"), `---\n${front}description: d\n---\nbody\n`);
+	};
+	await skill("user", "grilling");
+	await skill("pkg", "productivity/grilling", "grilling");
+	await skill("pkg", "engineering/tdd");
+	await skill("pkg", "node_modules/x/grilling");
+	await skill("pkg", ".hidden/grilling");
+	await fs.symlink(path.join(dir, "pkg", "engineering", "tdd"), path.join(dir, "user", "tdd-link"));
+	await fs.symlink(path.join(dir, "gone", "old-skill"), path.join(dir, "user", "old-skill"));
+	return dir;
+}
+
+test("doctor names a skill-name collision across roots and a broken link into a skill dir", async () => {
+	const dir = await skillTree();
+	const roots = [path.join(dir, "user"), path.join(dir, "pkg"), path.join(dir, "pkg", "engineering"), path.join(dir, "missing")];
+	const notes = findSkillIssues(roots);
+	assert.deepEqual(notes, [
+		`Skill collision: "grilling" in ${path.join(dir, "user", "grilling")}, ${path.join(dir, "pkg", "productivity", "grilling")} — Pi loads only one; remove the others.`,
+		`Broken skill link: ${path.join(dir, "user", "old-skill")} -> ${path.join(dir, "gone", "old-skill")} — remove it or restore its target.`,
+	]);
+});
+
+/** A startup-check environment with nothing wrong, a fresh cache file and probe-call counting. */
+async function startupIO(overrides: Partial<StartupCheckIO> = {}): Promise<{ io: StartupCheckIO; calls: { probes: number } }> {
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-startup-"));
+	stubDirs.push(dir);
+	const calls = { probes: 0 };
+	const io: StartupCheckIO = {
+		cacheFile: path.join(dir, "pibbi-startup-check.json"),
+		today: "2026-12-06",
+		failedUnits: async () => {
+			calls.probes += 1;
+			return [];
+		},
+		extensionErrors: async () => [],
+		skillIssues: () => [],
+		ruleGaps: () => [],
+		piVersion: async () => "1.8.0",
+		...overrides,
+	};
+	return { io, calls };
+}
+
+test("the startup check warns in one line for each problem type", async () => {
+	const cases: Array<[Partial<StartupCheckIO>, RegExp]> = [
+		[{ failedUnits: async () => ["pi-gateway.service"] }, /1 failed pi-\* unit \(pi-gateway\.service\)/],
+		[{ extensionErrors: async () => ["/agent/extensions/broken.ts"] }, /1 extension failed to load/],
+		[{ skillIssues: () => ["Broken skill link: x", "Skill collision: y"] }, /2 skill issues/],
+		[{ ruleGaps: () => ["Core rule off everywhere: output-style"] }, /1 disabled core rule missing from AGENTS\.md/],
+		[{ piVersion: async () => "2.0.0" }, /pi 2\.0\.0 is outside Pibbi's tested range \^1\.7\.0/],
+	];
+	for (const [override, expected] of cases) {
+		const { io } = await startupIO(override);
+		const warning = await startupCheck(io);
+		assert.ok(warning !== undefined, `no warning for ${expected}`);
+		assert.match(warning, /^Pibbi doctor: /);
+		assert.match(warning, expected);
+		assert.match(warning, /run \/pibbi doctor\.$/);
+		assert.ok(!warning.includes("\n"), "one line");
+	}
+});
+
+test("the startup check is silent on a clean state", async () => {
+	const { io } = await startupIO();
+	assert.equal(await startupCheck(io), undefined);
+	// A pi too old for the range is a problem too; an unknown version is not.
+	assert.match((await startupCheck({ ...(await startupIO()).io, piVersion: async () => "1.6.9" })) ?? "", /pi 1\.6\.9/);
+	assert.equal(await startupCheck({ ...(await startupIO()).io, piVersion: async () => undefined }), undefined);
+});
+
+test("a second start the same day reuses the cached result", async () => {
+	const { io, calls } = await startupIO({ skillIssues: () => ["Broken skill link: x"] });
+	const first = await startupCheck(io);
+	assert.equal(calls.probes, 1);
+	const second = await startupCheck({ ...io, skillIssues: () => assert.fail("probed again the same day") });
+	assert.equal(calls.probes, 1, "no probe runs on the second start");
+	assert.equal(second, first);
+
+	// A clean result is cached too, and the next day probes afresh.
+	const clean = await startupIO();
+	await startupCheck(clean.io);
+	assert.equal(await startupCheck(clean.io), undefined);
+	assert.equal(clean.calls.probes, 1);
+	await startupCheck({ ...clean.io, today: "2026-12-07" });
+	assert.equal(clean.calls.probes, 2);
+});
+
+test("the doctor report carries the skill notes", async () => {
+	const dir = await skillTree();
+	const { report } = await runDoctor({
+		env: { PATH: "" },
+		hasUI: false,
+		confirm: async () => true,
+		exec: async () => ({ code: 0 }),
+		probe: { isExecutable: () => true, hasModule: () => true },
+		checks: findSkillIssues([path.join(dir, "user"), path.join(dir, "pkg")]),
+	});
+	assert.match(report, /Skill collision: "grilling"/);
+	assert.match(report, /Broken skill link: .*old-skill/);
+});
+
+/** A bin dir of shell scripts (name → body) put first on PATH until the returned restore runs. */
+async function scriptsOnPath(scripts: Record<string, string>): Promise<() => void> {
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-bin-"));
+	stubDirs.push(dir);
+	for (const [name, body] of Object.entries(scripts)) {
+		await fs.writeFile(path.join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+	}
+	const previous = process.env.PATH;
+	process.env.PATH = `${dir}${path.delimiter}${previous ?? ""}`;
+	return () => {
+		process.env.PATH = previous;
+	};
+}
+
+const FAILED_UNIT = 'echo "pi-gateway.service loaded failed failed Pi gateway"; echo "other.service loaded failed failed Other"';
+const BROKEN_EXTENSION = 'echo "Error: Failed to load extension \\"/agent/extensions/broken.ts\\": Failed to load extension: boom" >&2';
+
+test("failedPiUnits lists only failed pi-* units; no systemctl means none", async () => {
+	const restore = await scriptsOnPath({ systemctl: FAILED_UNIT });
+	try {
+		assert.deepEqual(await failedPiUnits(), ["pi-gateway.service"]);
+	} finally {
+		restore();
+	}
+	const previous = process.env.PATH;
+	process.env.PATH = "";
+	try {
+		assert.deepEqual(await failedPiUnits(), []);
+	} finally {
+		process.env.PATH = previous;
+	}
+});
+
+test("extensionLoadErrors asks a separate pi process from the agent dir, never loads extensions in-process", async () => {
+	const agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-agent-"));
+	stubDirs.push(agentDir);
+	const record = path.join(agentDir, "call.txt");
+	const restore = await scriptsOnPath({
+		pi: `printf '%s\\n' "$PWD" "$PI_CODING_AGENT_DIR" "$*" > "${record}"; ${BROKEN_EXTENSION}; echo "Warning: unrelated" >&2`,
+	});
+	try {
+		assert.deepEqual(await extensionLoadErrors(agentDir), ["/agent/extensions/broken.ts: boom"]);
+	} finally {
+		restore();
+	}
+	const [cwd, dirEnv, args] = (await fs.readFile(record, "utf8")).trim().split("\n");
+	assert.equal(await fs.realpath(cwd), await fs.realpath(agentDir), "runs from the agent dir, so no project extension loads");
+	assert.equal(dirEnv, agentDir);
+	assert.match(args, /--offline/);
+	assert.match(args, /--list-models/);
+	const previous = process.env.PATH;
+	process.env.PATH = "";
+	try {
+		assert.deepEqual(await extensionLoadErrors(agentDir), [], "no pi on PATH reports nothing");
+	} finally {
+		process.env.PATH = previous;
+	}
+});
+
+/** Loads Pibbi against a stub host with PI_CODING_AGENT_DIR set to a fresh dir; restores both after `body`. */
+async function withPibbi(body: (host: { agentDir: string; startup(ctx: object): void; doctor(): Promise<void>; notes: string[] }) => Promise<void>) {
+	const agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-agent-"));
+	stubDirs.push(agentDir);
+	let startup: ((event: { reason?: string }, ctx: any) => void) | undefined;
+	let handler: ((args: string, ctx: any) => Promise<void>) | undefined;
+	const notes: string[] = [];
+	pibbiExtension({
+		on: (_event: string, h: any) => {
+			startup = h;
+		},
+		registerCommand: (_name: string, options: any) => {
+			handler = options.handler;
+		},
+		exec: async () => ({ code: 0 }),
+		sendMessage: () => undefined,
+		getSettings: () => ({}),
+		setModel: async () => true,
+		setThinkingLevel: () => undefined,
+	} as any);
+	const ui = { confirm: async () => false, notify: (message: string) => notes.push(message) };
+	const previous = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	try {
+		await body({
+			agentDir,
+			notes,
+			startup: (ctx) => startup?.({ reason: "startup" }, { cwd: agentDir, ui, ...ctx }),
+			doctor: async () => handler?.("doctor", { hasUI: false, cwd: agentDir, ui }),
+		});
+	} finally {
+		if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = previous;
+	}
+}
+
+async function until(check: () => boolean | Promise<boolean>, ms = 10_000): Promise<void> {
+	for (const start = Date.now(); !(await check()); ) {
+		if (Date.now() - start > ms) assert.fail("timed out waiting");
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	}
+}
+
+test("an interactive startup runs the check in the background and warns once; other starts do not", async () => {
+	const restore = await scriptsOnPath({ systemctl: FAILED_UNIT, pi: BROKEN_EXTENSION });
+	try {
+		await withPibbi(async (host) => {
+			host.startup({ hasUI: false });
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			assert.deepEqual(host.notes, [], "no UI, no check");
+			host.startup({ hasUI: true });
+			await until(() => host.notes.length > 0);
+			assert.equal(host.notes.length, 1);
+			assert.match(host.notes[0], /1 failed pi-\* unit \(pi-gateway\.service\)/);
+			assert.match(host.notes[0], /1 extension failed to load/);
+			assert.ok(await fs.stat(path.join(host.agentDir, "pibbi-startup-check.json")), "result cached");
+		});
+	} finally {
+		restore();
+	}
+});
+
+test("a manual /pibbi doctor refreshes the day's cache, so a fixed problem stops warning", async () => {
+	await withPibbi(async (host) => {
+		const today = new Date().toLocaleDateString("sv-SE");
+		const cacheFile = path.join(host.agentDir, "pibbi-startup-check.json");
+		await fs.writeFile(cacheFile, JSON.stringify({ date: today, warning: "Pibbi doctor: 1 failed pi-* unit (pi-old.service) — run /pibbi doctor." }));
+		const restore = await scriptsOnPath({ systemctl: "true", pi: "true" });
+		try {
+			await host.doctor();
+		} finally {
+			restore();
+		}
+		const cached = JSON.parse(await fs.readFile(cacheFile, "utf8"));
+		assert.equal(cached.date, today);
+		assert.doesNotMatch(String(cached.warning), /pi-old\.service/);
+	});
+});
+
+test("/pibbi doctor reports a disabled core rule the global AGENTS.md lacks, and the startup check warns", async () => {
+	const restore = await scriptsOnPath({ systemctl: "true", pi: "true" });
+	try {
+		for (const [agentsMd, expected] of [["# rules\n", true], ["Military sitrep for every message.\n", false]] as const) {
+			const agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-agent-"));
+			stubDirs.push(agentDir);
+			await fs.writeFile(path.join(agentDir, "AGENTS.md"), agentsMd);
+			let startup: ((event: { reason?: string }, ctx: any) => void) | undefined;
+			let handler: ((args: string, ctx: any) => Promise<void>) | undefined;
+			let report = "";
+			const notes: string[] = [];
+			pibbiExtension({
+				on: (_event: string, h: any) => (startup = h),
+				registerCommand: (_name: string, options: any) => (handler = options.handler),
+				exec: async () => ({ code: 0 }),
+				sendMessage: (message: { content: string }) => (report = message.content),
+				getSettings: () => ({ pibbi: { coreRules: { disabled: ["output-style"] } } }),
+				setModel: async () => true,
+				setThinkingLevel: () => undefined,
+			} as any);
+			const ui = { confirm: async () => false, notify: (message: string) => notes.push(message) };
+			const previous = process.env.PI_CODING_AGENT_DIR;
+			process.env.PI_CODING_AGENT_DIR = agentDir;
+			try {
+				await handler?.("doctor", { hasUI: false, cwd: agentDir, ui });
+				assert.equal(/Core rule off everywhere: output-style/.test(report), expected, report);
+				await fs.rm(path.join(agentDir, "pibbi-startup-check.json"), { force: true });
+				startup?.({ reason: "startup" }, { hasUI: true, cwd: agentDir, ui });
+				await until(async () => (await fs.stat(path.join(agentDir, "pibbi-startup-check.json")).catch(() => undefined)) !== undefined);
+				await new Promise((resolve) => setTimeout(resolve, 20));
+				assert.equal(notes.some((n) => /disabled core rule/.test(n)), expected, notes.join("|"));
+			} finally {
+				if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+				else process.env.PI_CODING_AGENT_DIR = previous;
+			}
+		}
+	} finally {
+		restore();
+	}
 });

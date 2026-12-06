@@ -184,10 +184,10 @@ test("a mid-session system update is slimmed like the prompt, its added tools li
 
 test("enabling a group names its skill, which the running prompt's index still lacks", async () => {
 	const { fire, tools } = load();
-	const o = { toolGuidelines: {}, selectedTools: [], skills: [{ name: "workflow-authoring", description: "w", filePath: "/s/wa/SKILL.md" }] };
+	const o = { toolGuidelines: {}, selectedTools: [], skills: [{ name: "agent-network", description: "a", filePath: "/s/an/SKILL.md" }] };
 	fire("before_agent_start", { systemPromptOptions: o }, ctx("/w"));
-	const result = await tools.find((t) => t.name === "enable_tools").execute("id", { group: "workflow" });
-	expect(result.content[0].text).toMatch(/workflow-authoring.*\/s\/wa\/SKILL\.md/);
+	const result = await tools.find((t) => t.name === "enable_tools").execute("id", { group: "remote" });
+	expect(result.content[0].text).toMatch(/agent-network.*\/s\/an\/SKILL\.md/);
 });
 
 test("duplicate rule bullets give way to the core rules and the memory policy", () => {
@@ -196,16 +196,6 @@ test("duplicate rule bullets give way to the core rules and the memory policy", 
 	const o = { toolGuidelines: Object.fromEntries(names.map((n) => [n, ["upstream rule"]])) as Record<string, string[]>, selectedTools: [], skills: [] };
 	fire("before_agent_start", { systemPromptOptions: o }, ctx("/w"));
 	for (const name of names) expect(o.toolGuidelines[name]).toEqual([]);
-});
-
-test("slim's payload edits reach claude-bridge's prompt and MCP tools", async () => {
-	const { applyPayloadHook } = await import("../vendor/pi-claude-bridge/src/payload-hook.ts");
-	const { fire } = load();
-	const onPayload = (payload: unknown) => fire("before_provider_request", { payload }, ctx("/w"))?.[0];
-	const prompt = "Rules.\n\n<chrome-profile-bridge>\nlong primer\n</chrome-profile-bridge>\n\nEnd.";
-	const out = await applyPayloadHook(prompt, [{ name: "bash", description: "Run bash.", parameters: bashSchema() }] as any, { id: "m" } as any, onPayload);
-	expect(out.systemPrompt).not.toMatch(/chrome-profile-bridge/);
-	expect((out.tools[0].parameters as any).properties.command.description.length).toBeLessThanOrEqual(161);
 });
 
 test("slim's bash rules replace the composed ones; the `reasoning` contract lives in the schema only", () => {
@@ -229,7 +219,6 @@ test("slim's bash rules replace the composed ones; the `reasoning` contract live
 test("a lazy group's skill stays out of the index until that group is enabled", async () => {
 	const { fire, tools } = load();
 	const skills = () => [
-		{ name: "workflow-authoring", description: "w" },
 		{ name: "agent-network", description: "a" },
 		{ name: "keep", description: "k" },
 	];
@@ -237,10 +226,10 @@ test("a lazy group's skill stays out of the index until that group is enabled", 
 	fire("before_agent_start", { systemPromptOptions: before }, ctx("/w"));
 	expect(before.skills.map((s) => s.name)).toEqual(["keep"]);
 
-	await tools.find((t) => t.name === "enable_tools").execute("id", { group: "workflow" });
+	await tools.find((t) => t.name === "enable_tools").execute("id", { group: "remote" });
 	const after = { toolGuidelines: {}, selectedTools: [], skills: skills() };
 	fire("before_agent_start", { systemPromptOptions: after }, ctx("/w"));
-	expect(after.skills.map((s) => s.name)).toEqual(["workflow-authoring", "keep"]);
+	expect(after.skills.map((s) => s.name)).toEqual(["agent-network", "keep"]);
 });
 
 test("host description overrides and the upstream MCP server list reach the loadout", () => {

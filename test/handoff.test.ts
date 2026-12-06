@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import handoff from "../extensions/handoff.ts";
+
+const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+
+/** A git repo on `branch`, with `.pi/settings.json` holding `pibbi.handoff` when given. */
+function repo(branch: string, config?: object) {
+	const dir = mkdtempSync(join(tmpdir(), "pibbi-handoff-"));
+	git(dir, "init", "-q", "-b", branch);
+	git(dir, "config", "user.email", "t@example.com");
+	git(dir, "config", "user.name", "t");
+	if (config) {
+		mkdirSync(join(dir, ".pi"));
+		writeFileSync(join(dir, ".pi", "settings.json"), JSON.stringify({ pibbi: { handoff: config } }));
+	}
+	git(dir, "add", "-A");
+	git(dir, "commit", "-q", "--allow-empty", "-m", "init");
+	return dir;
+}
+
+/**
+ * Loads the extension against a stub pi; `handOff` calls handoff_session in `cwd`, settles,
+ * runs the queued /handoff-to and returns the new session's kickoff message.
+ */
+async function handOff(cwd: string, params: { path?: string; focus?: string }) {
+	const tools = new Map<string, any>();
+	const commands = new Map<string, any>();
+	const handlers = new Map<string, () => void>();
+	const sent: string[] = [];
+	const pi: any = {
+		registerTool: (t: any) => tools.set(t.name, t),
+		registerCommand: (name: string, c: any) => commands.set(name, c),
+		on: (name: string, fn: any) => handlers.set(name, fn),
+		sendUserMessage: (m: string) => sent.push(m),
+	};
+	handoff(pi);
+	const ctx: any = { cwd };
+	const result = await tools.get("handoff_session").execute("id", params, undefined, undefined, ctx);
+	handlers.get("agent_settled")!();
+	assert.equal(sent.length, 1, "a /handoff-to is queued");
+	const kicked: string[] = [];
+	await commands.get("handoff-to").handler(sent[0].replace(/^\/handoff-to /, ""), {
+		cwd,
+		ui: { notify: () => {} },
+		waitForIdle: async () => {},
+		sessionManager: { getSessionFile: () => "parent.jsonl" },
+		newSession: async (o: any) => o.withSession({ sendUserMessage: async (t: string) => kicked.push(t) }),
+	});
+	return { result, kickoff: kicked[0] };
+}
+
+test("without repo config the temp doc is handed off as today", async () => {
+	const cwd = repo("main");
+	const doc = join(tmpdir(), "handoff-plain.md");
+	writeFileSync(doc, "# notes\n");
+	const { result, kickoff } = await handOff(cwd, { path: doc, focus: "ship it" });
+	assert.equal(result.terminate, true);
+	assert.equal(kickoff, `Read the handoff document at ${doc} and continue the work it describes. Focus: ship it`);
+	assert.equal(result.details.handedOff, true, "usage stats count only a handoff that proceeded");
+	assert.equal(git(cwd, "log", "--oneline").split("\n").length, 1, "nothing committed");
+});
+
+test("with repo config the doc lands at the resolved path, is committed and kicked off with the repo text", async () => {
+	const cwd = repo("feat/x", { path: "docs/wip/<branch>/RESUME.md", kickoff: "Read <doc> and continue the work it describes." });
+	const doc = join(tmpdir(), "handoff-config.md");
+	writeFileSync(doc, "# resume\n");
+	const { result, kickoff } = await handOff(cwd, { path: doc, focus: "tests" });
+	const target = join(cwd, "docs/wip/feat-x/RESUME.md");
+	assert.equal(result.terminate, true);
+	assert.equal(readFileSync(target, "utf8"), "# resume\n");
+	assert.equal(git(cwd, "status", "--porcelain"), "", "doc committed");
+	assert.match(git(cwd, "log", "-1", "--name-only", "--format="), /docs\/wip\/feat-x\/RESUME\.md/);
+	assert.equal(kickoff, `Read ${target} and continue the work it describes. Focus: tests`);
+});
+
+test("with repo config a doc already written at the resolved path needs no path argument", async () => {
+	const cwd = repo("main", { path: "docs/wip/<branch>/RESUME.md" });
+	const target = join(cwd, "docs/wip/main/RESUME.md");
+	mkdirSync(join(cwd, "docs/wip/main"), { recursive: true });
+	writeFileSync(target, "# resume\n");
+	const { kickoff } = await handOff(cwd, {});
+	assert.equal(git(cwd, "status", "--porcelain"), "");
+	assert.equal(kickoff, `Read the handoff document at ${target} and continue the work it describes.`);
+});
+
+test("with repo config but no doc anywhere the handoff is refused", async () => {
+	const cwd = repo("main", { path: "docs/wip/<branch>/RESUME.md" });
+	const tools = new Map<string, any>();
+	handoff({ registerTool: (t: any) => tools.set(t.name, t), registerCommand: () => {}, on: () => {} } as any);
+	const result = await tools.get("handoff_session").execute("id", {}, undefined, undefined, { cwd });
+	assert.notEqual(result.terminate, true);
+	assert.notEqual(result.details?.handedOff, true);
+	assert.match(result.content[0].text, /docs\/wip\/main\/RESUME\.md/);
+	assert.equal(existsSync(join(cwd, "docs")), false);
+});

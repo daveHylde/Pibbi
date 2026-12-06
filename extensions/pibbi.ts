@@ -1,22 +1,38 @@
 /**
- * Pibbi's command surface: `/pibbi doctor`, `/pibbi onboard`, `/pibbi role` and
- * `/pibbi profile`.
+ * Pibbi's command surface: `/pibbi doctor`, `/pibbi onboard`, `/pibbi role`,
+ * `/pibbi profile`, `/pibbi prune` and `/pibbi stats`.
  *
  * One command, one registrar. Two extensions registering `pibbi` would surface as
  * `/pibbi:1` and `/pibbi:2` (Pi keeps duplicated command names with numeric
  * suffixes), so the subcommands live here and the engines stay in their own
  * files: `doctor.ts` probes and installs machine dependencies, `roles.ts`
  * applies and switches the active role, `profiles.ts` applies and switches the
- * active profile, `onboard.ts` runs the first-run wizard.
+ * active profile, `onboard.ts` runs the first-run wizard, `prune.ts` plans and
+ * applies session and memory clean-up, `usage-stats.ts` records and reports usage.
  *
  * The interfaces below mirror the host extension API this file uses so the file
  * typechecks without the host package installed.
  */
 
-import { promises as fs } from "node:fs";
+import { existsSync, promises as fs, readFileSync } from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { INSTALL_TIMEOUT_MS, findPackageTwins, findTwins, runDoctor } from "./doctor.ts";
+import {
+	INSTALL_TIMEOUT_MS,
+	extensionLoadErrors,
+	failedPiUnits,
+	findPackageTwins,
+	findSkillIssues,
+	findTwins,
+	piVersionNotes,
+	runDoctor,
+	saveStartupCheck,
+	startupCheck,
+	startupWarning,
+} from "./doctor.ts";
+import { disabledRuleGaps } from "./core-rules.ts";
 import { looseResources, pinDrift } from "./host-setup.ts";
 import { jevDoctorNotes } from "./jev.ts";
 import { baselineDriftNotes } from "./slim-lib/lib.ts";
@@ -30,18 +46,23 @@ import {
 } from "./model-names.ts";
 import { runOnboard } from "./onboard.ts";
 import { runProfileCommand } from "./profiles.ts";
+import { runPrune } from "./prune.ts";
 import { runRoleCommand, type RoleCommandApi } from "./roles.ts";
 import { agentDirPath } from "./settings-file.ts";
+import { runStats, statsFilePath } from "./usage-stats.ts";
 
 interface CommandContext {
 	hasUI?: boolean;
 	model?: { provider?: string; id?: string };
 	thinkingLevel?: string;
+	sessionManager?: { getSessionFile(): string | undefined };
 	modelRegistry?: {
 		find(provider: string, modelId: string): unknown | undefined;
 		getAvailable?(): unknown[];
 	};
 	scopedModels?: Array<{ model?: unknown }>;
+	cwd?: string;
+	getSystemPromptOptions?(): { skills?: Array<{ name?: string; baseDir?: string }> };
 	ui: {
 		confirm(title: string, message: string): Promise<boolean>;
 		select?(title: string, items: string[]): Promise<string | undefined>;
@@ -50,8 +71,11 @@ interface CommandContext {
 }
 
 interface PiLike extends RoleCommandApi {
+	on?(event: "session_start", handler: (event: { reason?: string }, ctx: CommandContext) => void): void;
 	setModel(model: unknown): Promise<boolean>;
 	setThinkingLevel(level: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"): void;
+	getAllTools?(): Array<{ name: string }>;
+	getCommands?(): Array<{ name: string; source: string }>;
 	registerCommand(
 		name: string,
 		options: {
@@ -73,10 +97,12 @@ const SUBCOMMANDS: Array<{ value: string; label: string }> = [
 	{ value: "model-names", label: "model-names" },
 	{ value: "role", label: "role" },
 	{ value: "profile", label: "profile" },
+	{ value: "prune", label: "prune" },
+	{ value: "stats", label: "stats" },
 ];
 
 const USAGE =
-	"Usage: /pibbi doctor — probe and install machine dependencies; /pibbi onboard [--check | --again] — first-run setup: pick a model profile, report what else to do; /pibbi role [name] — show or switch the active role; /pibbi profile [name] — show or switch the active model profile; /pibbi model-names [--write | --check] [--all] — show, or write to pi-starship, a model's derived display name";
+	"Usage: /pibbi doctor — probe and install machine dependencies; /pibbi onboard [--check | --again] — first-run setup: pick a model profile, report what else to do; /pibbi role [name] — show or switch the active role; /pibbi profile [name] — show or switch the active model profile; /pibbi prune [--apply] — list, or delete, old sessions and memory debris; /pibbi stats [days] — usage over the last days (default 60), report only; /pibbi model-names [--write | --check] [--all] — show, or write to pi-starship, a model's derived display name";
 
 const MODEL_NAMES_USAGE =
 	"Usage: /pibbi model-names [--write | --check] [--all] — show the current model's display name; --write rewrites pi-starship's alias table for the current, default and scoped models, --check reports drift without writing, --all covers every available chat model";
@@ -173,9 +199,89 @@ async function runModelNames(args: string, ctx: CommandContext, pi: PiLike): Pro
 	ctx.ui.notify(`Wrote ${aliases.length} model names to ${file}.`, "info");
 }
 
+const PACKAGE_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+/**
+ * Every directory Pi reads skills from, for the doctor's collision scan: the user and Agent
+ * Skills roots, the project roots from `cwd` up to its repository root, `settings.skills`,
+ * Pibbi's own manifest, and the directory holding each loaded skill (which covers other
+ * packages; a package whose every skill lost a collision is not seen).
+ */
+function skillRoots(ctx: CommandContext, settings: Record<string, unknown>): string[] {
+	const agentDir = agentDirPath(process.env.PI_CODING_AGENT_DIR);
+	const home = os.homedir();
+	const expand = (entry: string, base: string) => path.resolve(base, entry.replace(/^~(?=$|\/)/, home));
+	const roots = [path.join(agentDir, "skills"), path.join(home, ".agents", "skills")];
+	for (let dir = path.resolve(ctx.cwd ?? process.cwd()); ; dir = path.dirname(dir)) {
+		roots.push(path.join(dir, ".agents", "skills"));
+		if (existsSync(path.join(dir, ".git")) || path.dirname(dir) === dir) break;
+	}
+	roots.push(path.join(path.resolve(ctx.cwd ?? process.cwd()), ".pi", "skills"));
+	const listed = Array.isArray(settings.skills) ? settings.skills.filter((s): s is string => typeof s === "string") : [];
+	roots.push(...listed.map((entry) => expand(entry, agentDir)));
+	try {
+		const manifest = JSON.parse(readFileSync(path.join(PACKAGE_ROOT, "package.json"), "utf8")) as { pi?: { skills?: string[] } };
+		roots.push(...(manifest.pi?.skills ?? []).map((entry) => path.resolve(PACKAGE_ROOT, entry)));
+	} catch {
+		// No readable manifest: the loaded skills below still cover Pibbi's winners.
+	}
+	for (const skill of ctx.getSystemPromptOptions?.().skills ?? []) {
+		if (typeof skill.baseDir === "string") roots.push(path.dirname(skill.baseDir));
+	}
+	return [...new Set(roots)];
+}
+
+/** The running pi's version, from the host package; undefined when it cannot say. */
+async function hostPiVersion(): Promise<string | undefined> {
+	try {
+		const { VERSION } = (await import("@earendil-works/pi-coding-agent")) as { VERSION?: unknown };
+		return typeof VERSION === "string" ? VERSION : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Where the startup check keeps the day's result. */
+const startupCacheFile = (agentDir: string) => path.join(agentDir, "pibbi-startup-check.json");
+/** Local date, `YYYY-MM-DD`. */
+const today = () => new Date().toLocaleDateString("sv-SE");
+
+/** Disabled core rules the agent dir's AGENTS.md (pi's global context file) does not state. */
+function ruleGaps(agentDir: string, settings: Record<string, unknown>): string[] {
+	let agentsMd = "";
+	try {
+		agentsMd = readFileSync(path.join(agentDir, "AGENTS.md"), "utf8");
+	} catch {
+		// No global AGENTS.md: a disabled rule is stated nowhere.
+	}
+	return disabledRuleGaps(settings, agentsMd);
+}
+
 export default function pibbiExtension(pi: PiLike): void {
+	// The doctor's cheap startup check: interactive startups only, detached from the
+	// session start so it never delays it, and cached for the day under the agent dir.
+	pi.on?.("session_start", (event, ctx) => {
+		if (event.reason !== "startup" || ctx.hasUI !== true) return;
+		const agentDir = agentDirPath(process.env.PI_CODING_AGENT_DIR);
+		setTimeout(() => {
+			startupCheck({
+				cacheFile: startupCacheFile(agentDir),
+				today: today(),
+				failedUnits: failedPiUnits,
+				extensionErrors: () => extensionLoadErrors(agentDir),
+				skillIssues: () => findSkillIssues(skillRoots(ctx, pi.getSettings())),
+				ruleGaps: () => ruleGaps(agentDir, pi.getSettings()),
+				piVersion: hostPiVersion,
+			})
+				.then((warning) => {
+					if (warning !== undefined) ctx.ui.notify(warning, "warning");
+				})
+				.catch(() => undefined);
+		}, 0);
+	});
+
 	pi.registerCommand("pibbi", {
-		description: "Set up Pibbi on a new machine, probe and install its machine dependencies, show or switch the active role or profile, and show or write a model's derived display name",
+		description: "Set up Pibbi on a new machine, probe and install its machine dependencies, show or switch the active role or profile, prune old sessions and memory debris, report usage stats, and show or write a model's derived display name",
 		getArgumentCompletions: (prefix) => {
 			const items = SUBCOMMANDS.filter((item) => item.value.startsWith(prefix));
 			return items.length > 0 ? items : null;
@@ -194,6 +300,29 @@ export default function pibbiExtension(pi: PiLike): void {
 				await runOnboard(rest.join(" "), ctx, pi);
 				return;
 			}
+			if (subcommand === "prune") {
+				const report = await runPrune({
+					args: rest.join(" "),
+					agentDir: agentDirPath(process.env.PI_CODING_AGENT_DIR),
+					currentSession: ctx.sessionManager?.getSessionFile(),
+					exec: (command, argv) => pi.exec(command, argv, { timeout: 10_000 }),
+				});
+				pi.sendMessage({ customType: "pibbi-prune", content: report, display: true });
+				return;
+			}
+			if (subcommand === "stats") {
+				const report = runStats({
+					args: rest.join(" "),
+					file: statsFilePath(process.env.PI_CODING_AGENT_DIR),
+					inventory: {
+						skills: (ctx.getSystemPromptOptions?.().skills ?? []).flatMap((s) => (typeof s.name === "string" ? [s.name] : [])),
+						tools: (pi.getAllTools?.() ?? []).map((t) => t.name),
+						commands: (pi.getCommands?.() ?? []).filter((c) => c.source !== "skill").map((c) => c.name),
+					},
+				});
+				pi.sendMessage({ customType: "pibbi-stats", content: report, display: true });
+				return;
+			}
 			if (subcommand === "model-names") {
 				await runModelNames(rest.join(" "), ctx, pi);
 				return;
@@ -202,6 +331,16 @@ export default function pibbiExtension(pi: PiLike): void {
 				ctx.ui.notify(USAGE, "info");
 				return;
 			}
+			const agentDir = agentDirPath(process.env.PI_CODING_AGENT_DIR);
+			const [units, extensionErrors, piVersion] = await Promise.all([failedPiUnits(), extensionLoadErrors(agentDir), hostPiVersion()]);
+			const skillIssues = findSkillIssues(skillRoots(ctx, pi.getSettings()));
+			const rules = ruleGaps(agentDir, pi.getSettings());
+			// The same findings refresh the startup check's day, so a fixed problem stops warning at the next start.
+			await saveStartupCheck(
+				startupCacheFile(agentDir),
+				today(),
+				startupWarning({ units, extensions: extensionErrors, skills: skillIssues, rules, version: piVersion }),
+			);
 			const { report } = await runDoctor({
 				env: process.env,
 				hasUI: ctx.hasUI === true,
@@ -211,14 +350,19 @@ export default function pibbiExtension(pi: PiLike): void {
 				// Both duplicates probe the machine the command is running on: an extension
 				// installed beside Pibbi, and a package Pibbi already ships.
 				twins: [
-					...findTwins(path.join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "extensions")),
+					...findTwins(path.join(agentDir, "extensions")),
 					...findPackageTwins(pi.getSettings()),
 				],
 				checks: [
 					...pinDrift().map((note) => `Pin drift: ${note}`),
 					...looseResources().map((file) => `Loose local resource: ${file} — no installed package ships it.`),
 					...jevDoctorNotes(),
-					...baselineDriftNotes(path.join(agentDirPath(process.env.PI_CODING_AGENT_DIR), "slim-drift.json")),
+					...baselineDriftNotes(path.join(agentDir, "slim-drift.json")),
+					...skillIssues,
+					...rules,
+					...units.map((unit) => `Failed unit: ${unit} — see: systemctl --user status ${unit}`),
+					...extensionErrors.map((error) => `Extension failed to load: ${error}`),
+					...piVersionNotes(piVersion),
 				],
 			});
 			pi.sendMessage({ customType: "pibbi-doctor", content: report, display: true });

@@ -2,8 +2,7 @@
 
 Opinionated distribution of the [Pi coding agent](https://pi.dev): behavioral
 rules, Matt Pocock's skills suite, roles that select them, switchable model
-profiles, subagent roles, LSP/DAP tools bundled in, Claude models on your own
-subscription via the bundled bridge, a dependency doctor, a host setup wizard,
+profiles, subagent roles, LSP/DAP tools bundled in, a dependency doctor, a host setup wizard,
 and the tooling Pibbi's own sessions run on (slim payloads, the verify gate,
 context nudges, handoff, rewind). Stable at v2.0.0.
 
@@ -26,11 +25,11 @@ outside `PATH`, jev's Requesty endpoint (`pibbi-host.json` `jev`; default
 never touched — `/login` and `/model` stay yours.
 
 Inside pi, `/pibbi onboard` is the first-run wizard for the model layer. It
-detects Claude Code's login, the provider names in pi's `auth.json` and the set
+detects the provider names in pi's `auth.json` and the set
 key variables (`OPENAI_API_KEY`, `OPENCODE_API_KEY`) — names only, never a value —
 offers only the profiles that are ready, and asks once; a pick goes through
 `/pibbi profile` (switches the session, saves `pibbi.profile` in `settings.json`,
-both named in the question). It never logs in for you: a missing `claude` or a logged-out one
+both named in the question). It never logs in for you: a profile without credentials
 is reported with the command to run. "Skip, never ask again" stores
 `pibbi.onboard.declined`; `--again` re-offers it. The report also covers the
 statusline (it ships with Pibbi; a duplicate pi-starship install is named) and
@@ -44,14 +43,13 @@ and Pibbi leaves it alone.
 ## What Pibbi is opinionated about
 
 - **Change repositories in worktrees**, on a branch, never in the primary
-  checkout — one of eight shipped [core rules](#core-rules), each switchable.
+  checkout — one of nine shipped [core rules](#core-rules), each switchable.
 - **Matt Pocock's engineering flow**, vendored: grill → spec → tickets →
   implement → review → retro, plus TDD, debugging and domain-modeling skills.
 - **The role decides the flow**: `developer` by default (the engineering chain,
   all eight rules, LSP/DAP, jev), `designer` as the second preset.
-- **Claude the way you pay for it**: Claude models run through Claude Code on
-  your own Claude subscription ([bundled bridge](#claude-through-the-bridge)),
-  never through a pi API key.
+- **Provider-agnostic**: Pibbi ships no provider of its own; profiles name
+  the relays you already use, and account-bound providers stay in your own config.
 - **Subagents inherit the session**: same provider/profile, same thinking
   level; a dispatch never pins `haiku`/`sonnet`/`opus` or a literal model.
 - **Sitrep output** with status marks rendered as Nerd Font icons.
@@ -105,9 +103,6 @@ and Pibbi leaves it alone.
 - **Optional, for [copy-last](#copy-last):** one clipboard tool — `wl-copy`
   (Wayland), `xclip` (X11), `termux-clipboard-set` (Termux); macOS and WSL have
   one built in. Pibbi picks whichever fits your session and never installs it.
-- **Optional, for Claude models:** a Claude subscription logged in to Claude Code
-  (`claude auth login`). The bridge ships inside the package, Claude Code itself
-  comes with it — nothing to install separately, and no pi API key involved.
 - **Node.js 22+** only to run the package's own tests and smoke from a checkout.
 
 ## Turning pieces on and off
@@ -180,17 +175,19 @@ every run. Sections are mutated, not the whole prompt, so Pi patches only what
 changed and the prompt cache survives — and turning one rule off costs one
 section, not all of them.
 
-Exactly these eight rules ship, the same set as Clibbi's `style` plugin (harness names aside):
+Exactly these nine rules ship; together they stay under 4 KB of always-on context
+(`test/core-rules.test.ts`). Your own `AGENTS.md` need hold only personal rules.
 
 | Id | Section tag | Rule |
 | --- | --- | --- |
-| `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch; never edit, commit or push the primary checkout, and leave its branch and state alone. |
+| `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean; rebuild a locally installed binary after a merge to main. |
 | `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; offer `grill-me`/`grill-with-docs` only when the task is unclear; with no user present, take the recommended option and report it. |
-| `output-style` | `pibbi_output_style` | Report in sitrep style: answer first, then telegraphic facts; at most three status-marked lines, no routine passes, file lists or recaps. |
-| `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and custom thinking level; never pin provider tiers (haiku/sonnet/opus) or literal models unless the task demands that exact model; one small, fully specified job each. |
-| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, docs, browser work and hard bugs; one Explore call orients before an edit; Verifier and reviewers after changes. |
+| `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps. |
+| `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and custom thinking level; pin a model only when the task demands that exact model. |
+| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, docs, browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes, open reading goes to Explore or Researcher; Verifier and reviewers after changes. |
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
+| `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
 
 ### Configuring rules
@@ -214,7 +211,7 @@ override agent settings:
 - `enabled` — `false` ships no Pibbi rules at all. Default `true`.
 - `disabled` — section ids or tags to drop. The other sections keep working.
 - `dedup` — default `true`. A section is skipped when a loaded context file
-  (`AGENTS.md`, `CLAUDE.md`, …) already carries one of its marker phrases, so
+  (`AGENTS.md`, …) already carries one of its marker phrases, so
   your own copy of a rule is not injected on top of it. Set `false` to always
   inject Pibbi's wording.
 
@@ -296,12 +293,11 @@ that project). Every session start rests on the profile — a new session, a
 reload, a resume and a fork alike — while `/model` inside a session still wins
 for that session: a profile is a starting point, not a lock.
 
-Three thin relay defaults ship — a model id and a thinking level only, no keys
+Two thin relay defaults ship — a model id and a thinking level only, no keys
 and no rotation machinery:
 
 | Profile | Provider | Model | Thinking |
 | --- | --- | --- | --- |
-| `claude-bridge` | `claude-bridge` | `claude-sonnet-4-5` | `high` |
 | `opencode-go` | `opencode-go` | `glm-4.6` | `medium` |
 | `openai` | `openai` | `gpt-5.4` | `medium` |
 
@@ -331,7 +327,7 @@ Profiles are settings, beside `pibbi.role`:
         "thinkingLevel": "medium",
         "tiers": {
           "cheap": { "model": "typesafe/jev-1.13" },
-          "strong": { "provider": "anthropic", "model": "claude-sonnet-4-5", "thinkingLevel": "high" }
+          "strong": { "provider": "openai", "model": "gpt-5.4", "thinkingLevel": "high" }
         }
       }
     }
@@ -348,62 +344,6 @@ Profiles are settings, beside `pibbi.role`:
 - `tiers` declares only what diverges. `cheap` above changes the model and keeps
   the profile's provider and thinking level; `standard` ships no override at all,
   so it runs the profile's model.
-
-## Claude through the bridge
-
-Claude models reach Pi the way you already pay for them: Pibbi bundles
-[`pi-claude-bridge`](https://github.com/elidickinson/pi-claude-bridge), which
-drives Claude Code as the model provider, so requests spend the Claude
-subscription you logged in to Claude Code with — not a pi API key, and no second
-install. The whole upstream tree is vendored under `vendor/pi-claude-bridge/`
-(MIT, commit recorded in [`THIRD-PARTY.md`](THIRD-PARTY.md)); the `claude-bridge`
-[profile](#profiles) is just a model choice on top of it.
-
-1. Log in to Claude Code with your Claude subscription:
-
-   ```bash
-   claude auth login
-   ```
-
-   That is Claude Code's login, **not** pi's `/login`. The bridge reads the
-   credentials Claude Code stores; Pibbi never sees them.
-2. Pick a `claude-bridge/…` model with `/model` — `claude-bridge/claude-sonnet-4-5`,
-   or `/pibbi profile claude-bridge` to come up on it every session.
-
-**Do not pick the `anthropic/…` models for this.** Those are pi's own Anthropic
-provider: a pi API key, billed per token, not your subscription.
-
-### The "billed to Extra Usage" warning is off
-
-Claude Code notices when a request is billed to Extra Usage with no plan limit
-reached, and warns that Anthropic may have read the system prompt as a
-third-party app. Through the bridge that is the normal case, not a finding — pi
-always drives Claude Code — so Pibbi ships it off: upstream 0.13.2 has no setting
-for it, and the [vendored patch](THIRD-PARTY.md#the-one-local-patch) adds one.
-
-Turn it back on in `~/.pi/agent/claude-bridge.json`:
-
-```json
-{ "provider": { "warnings": { "extraUsage": true } } }
-```
-
-The bridge reads that file once at load, so `/reload` (or a restart) applies it.
-
-Pi's own `warnings.anthropicExtraUsage` toggle (`/settings` → Warnings) does not
-cover this notice: it gates pi's warning for the `anthropic/…` provider, not
-notices raised by extensions.
-
-The "rate limit reached — requests are now billed to Extra Usage" notice is not
-part of that patch and stays on: it means real money against your plan limit.
-Other bridge settings (`plan`, `longContextExtraUsage`, `systemPromptPreset` and
-the rest) live in the same file, documented in the vendored `README.md`. There is
-deliberately no per-project bridge config: a cloned repository cannot point your
-Claude Code at its own executable or turn on metered billing.
-
-Take the bridge out with `pi config` (beside the LSP/DAP bundles) if you don't
-run Claude — models you never pick cost nothing. Do not install
-`pi-claude-bridge` separately on the same machine: its models would register
-twice.
 
 ## OpenCode Go key rotation
 
@@ -446,9 +386,9 @@ Subagents are specialists, so they get minimal context by default:
 
 - Core rules: only `worktree-changes`, `process-waits`, `user-input` and
   `smallest-change`. The orchestration rules (`output-style`,
-  `subagent-dispatch`, `main-thread-writes`, `one-slice`) are main's.
+  `subagent-dispatch`, `main-thread-writes`, `one-slice`, `human-steps`) are main's.
 - No Pi docs block and no memory policy; harness and memory questions are main's.
-- Pibbi's Explore, Verifier, CorrectnessReviewer, Researcher and Browser load
+- Pibbi's Explore, Verifier, CorrectnessReviewer, LightReviewer, Researcher and Browser load
   no skill index (`skills: false`); Diagnoser and SpecReviewer load their one skill.
 
 A subagent is recognised by the `<active_agent name="…"/>` marker
@@ -493,7 +433,7 @@ icon in blue on that first prose line, so every reply still leads with an icon.
 
 The swap is display-only and covers assistant replies: the session and the
 model context keep the plain Unicode marks, so transcripts, exports and
-non-Pi clients (Claude Code has no such hook) still read normally.
+non-Pi clients (without such a hook) still read normally.
 
 Terminal-specific tweaks are yours, not Pibbi's. Ghostty users who prefer the
 icons drawn two cells wide (non-Mono symbol font) add their own mapping and a
@@ -624,7 +564,7 @@ is Pi's statusline, and Pibbi ships it: upstream 0.68.1's published tree in
 with **no `pi-starship.toml` at all**:
 
 ```text
- ✻ Claude Opus 5.5  🧠 medium  42.1%(128k)         ~/repos/Pibbi  main
+ ✻ Gemini Pro 5.5  🧠 medium  42.1%(128k)         ~/repos/Pibbi  main
 ```
 
 Left of `$fill`: the provider as one Nerd Font glyph, the model's own
@@ -659,7 +599,7 @@ asserted by `npm test` and the smoke):
   table — an explicit `[model.model_aliases]` entry still wins, and a model with
   no registry name falls back to its id exactly as upstream has it;
 - **the built-in config is the bar above** — provider glyphs for `anthropic`,
-  `claude-bridge`, `opencode` and `opencode-go`, the model without an icon, and
+  `opencode` and `opencode-go`, the model without an icon, and
   the directory/branch pair on the right;
 - **remote-pi is one glyph** — its session, relay and peer statuses fold into
   one `remote-pi` key (pin it with `${extension_status.remote-pi}`), drawn as
@@ -671,8 +611,7 @@ requirement as the [status icons](#status-icons). Without one the glyphs render
 as boxes; `/starship` → **Presets** → **no-nerd-font** is the emoji-and-text
 variant, and **minimal** is plain text.
 
-Upstream keeps its reference material in the vendored tree: `README.md`, the
-`configure-pi-starship` skill behind `/skill:configure-pi-starship`, and the
+Upstream keeps its reference material in the vendored tree: `README.md` and the
 `/starship` menu for presets, profiles and history. A vendored tree is a
 snapshot — refreshing it is a deliberate commit, never an update; the recipe is
 in [`THIRD-PARTY.md`](THIRD-PARTY.md).
@@ -686,11 +625,11 @@ id only when that name is missing or just repeats the id:
 
 | Rule | Before | After |
 | --- | --- | --- |
-| Parentheticals dropped | `Claude Haiku 4.5 (latest)` | `Claude Haiku 4.5` |
-| Context badges dropped | `Claude Opus 5.5 1M` | `Claude Opus 5.5` |
+| Parentheticals dropped | `Gemini Flash 4.5 (latest)` | `Gemini Flash 4.5` |
+| Context badges dropped | `Gemini Pro 5.5 1M` | `Gemini Pro 5.5` |
 | Dated and build tails dropped | `DeepSeek V4.1 Flash 1017` | `DeepSeek V4.1 Flash` |
 | One separator style | `MiMo-V2.6-Flash` | `MiMo V2.6 Flash` |
-| Version tokens merged | `claude-opus-5-5` | `Claude Opus 5.5` |
+| Version tokens merged | `gemini-pro-5-5` | `Gemini Pro 5.5` |
 | Acronyms keep case | `gpt-5.6-luna` | `GPT 5.6 Luna` |
 | Brands keep capitals | `minimax-m3` | `MiniMax M3` |
 | Everything else Title Case | `hy4-flash` | `Hy4 Flash` |
@@ -703,7 +642,7 @@ keyed by **provider and id** so it cannot rename another provider's model:
 {
   "pibbi": {
     "modelNames": {
-      "overrides": { "anthropic/claude-opus-5-5": "Opus 5.5" }
+      "overrides": { "google/gemini-pro-5-5": "Pro 5.5" }
     }
   }
 }
@@ -768,10 +707,31 @@ the session rather than injected per request, so the prompt cache is never
 re-written. Headless sessions (subagents, workflows) get no notes.
 
 `/marathon` toggles the whole flow off for this session: no notes and no
-threshold compaction, so context runs to the full window. A repo that loads its
-own `/<name>-marathon` command brings its own nudge, and this one stands down
-except for the 250k compaction. The repo's marathon stops that too by emitting
-`context:marathon` (`true`/`false`) on `pi.events`.
+threshold compaction, so context runs to the full window. One nudge serves every
+repo.
+
+**Repo handoff doc path.** The handoff doc goes to temp unless the repo's
+`.pi/settings.json` says otherwise:
+
+```json
+{
+  "pibbi": {
+    "handoff": {
+      "path": "docs/wip/<branch>/RESUME.md",
+      "kickoff": "Read <doc> and continue the work it describes."
+    }
+  }
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `pibbi.handoff.path` | Repo-relative doc path. `<branch>` is the current branch with `/` → `-`. |
+| `pibbi.handoff.kickoff` | Optional first message of the new session. `<doc>` is the doc's absolute path; the focus is appended. Default: "Read the handoff document at `<doc>` and continue the work it describes." |
+
+With `path` set, `handoff_session` copies the doc there (when written
+elsewhere), commits it on the branch, and starts the new session from it. A
+detached HEAD or a non-git directory falls back to the temp doc.
 
 ## Copy-last
 
@@ -820,6 +780,77 @@ handoff or `RESUME.md` kick-off as its focus.
 Pi's own `/resume` stays as it is: pi matches it before extension commands, so
 Pibbi cannot take that name.
 
+### Pruning sessions and memory debris
+
+`/pibbi prune` lists what it would delete or merge under the agent dir and
+touches nothing; `/pibbi prune --apply` executes exactly that list:
+
+- session dirs whose folder no longer exists and whose newest session is 14+
+  days old (deleted worktrees);
+- child sessions (a parent session in the header: subagent, batch, handoff,
+  fork) older than 30 days, and root sessions older than 90 days, by last
+  activity;
+- pi-hermes-memory recovery snapshots (`.<file>.recovery-*`, `.<file>.retired-*`)
+  older than a day;
+- exact-duplicate entries in `failures.md` (equal apart from the metadata
+  comment), merged into the first. A file that changed since the dry run is
+  skipped.
+
+Sessions in an existing git worktree (main checkout or linked worktree, or a
+folder inside one) and the current session are never planned. Every planned
+deletion is listed by path, grouped by rule. Run it from a scheduler with `--apply`
+once you trust the dry run.
+
+### Usage stats
+
+Pibbi appends one line per usage event to `pibbi-stats.jsonl` in the agent
+dir: timestamp, session id, event kind and name, never content, never sent
+anywhere. Kinds: tool calls and tool errors by tool name, skill loads (a
+`SKILL.md` read or `/skill:<name>`), slash commands, compactions, handoffs that proceeded,
+verify-gate verdicts, `task_done` outcomes (a verdict, `no diff`, or `gate off`), and the
+edit/write calls each finished subagent made (`subagent_writes`, with a count).
+A failed write is dropped; recording never blocks a tool call.
+
+`/pibbi stats [days]` reads only that file and prints, for the last 60 days
+by default: zero-use skills, tools and commands (against what this session
+has loaded), every skill, tool and command's last-used date (over the whole
+file, never-used and oldest first), the top tool errors, gate verdict and
+`task_done` outcome counts in total and per session (the outcome proxy), and
+the sessions where general-purpose subagents made more than 3 writes ("main
+writes, subagents read" breached). It only reports: it never deletes, hides
+or rewrites anything.
+
+## Verify gate
+
+When the agent calls `task_done` and the task left a diff (uncommitted work or
+commits made during the task; lockfiles and `.pi/` runtime files do not count),
+the gate reviews it. No diff: skipped silently. Two strengths:
+
+- **Light** (default): one `LightReviewer` subagent checks correctness and
+  spec in one pass, 1 round, 5-minute timeout. It runs no tests unless the
+  repo sets a `quickTest`.
+- **Full**: Verifier, CorrectnessReviewer and SpecReviewer in parallel, up to
+  2 rounds (findings go back to the agent once), 10-minute timeout. The ship
+  path always runs full: the `verify_gate` tool (autoship, PR flows) and
+  `/verify full`.
+
+Each round ends passed, problems found, or not verified (a reviewer or test
+timed out or was throttled). `/verify` runs the configured mode on demand.
+
+Configure per repo in `.pi/settings.json`:
+
+```json
+{ "pibbi": { "verifyGate": { "mode": "light", "quickTest": "npx vitest related --run" } } }
+```
+
+- `mode`: `light` (default), `full`, or `off` (`task_done` skips the gate;
+  `/verify full` still reviews the work).
+- `quickTest`: a command the light review runs first, with the changed code
+  files appended as arguments (`"$@"`; deleted files left out), capped at 3
+  minutes; past that its whole process group is killed and the round is not
+  verified, a non-zero exit is a problem found. Unset: no tests.
+  The command is read from the working tree.
+
 ## Skills
 
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
@@ -832,8 +863,8 @@ model-invocable) as soon as the package loads.
 | --- | --- | --- |
 | `engineering/` | 21 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills`, plus Pibbi's own `context7-mcp` (library docs via the bundled Context7 MCP server) |
 | `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
-| `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `git-guardrails-claude-code`, `scaffold-exercises`, `migrate-to-shoehorn` |
-| `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, `claude-handoff`, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
+| `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
+| `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
 
 The everyday loop, out of the box:
 
@@ -921,6 +952,20 @@ answers with its clear error naming the program.
 Run `/pibbi doctor` again afterwards and the installed deps report found. A dep
 that landed somewhere not on PATH keeps reporting missing until Pi restarts —
 the report says so rather than claiming a success it cannot see.
+
+The report also names failed user systemd units called `pi-*`, extensions that
+fail to load (global extensions and packages, loaded by a separate offline pi
+process from the agent dir, killed after 30 seconds; project extensions are
+skipped), skill collisions and broken skill links, core rules listed in
+`pibbi.coreRules.disabled` that the global `AGENTS.md` does not state (so no
+session gets them), and a pi version outside Pibbi's tested range (`^1.7.0`).
+
+**Startup check.** An interactive pi start runs the same checks in the
+background, after startup, and shows one warning line when any finds something
+(for example `Pibbi doctor: 1 failed pi-* unit (pi-x.service) — run /pibbi
+doctor.`). The result is cached for the day in
+`~/.pi/agent/pibbi-startup-check.json`, so later starts that day probe nothing;
+a manual `/pibbi doctor` refreshes it, so a problem you fixed stops warning.
 
 ## For contributors
 

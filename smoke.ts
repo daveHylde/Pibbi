@@ -27,11 +27,12 @@ const TIMEOUT_MS = 120_000;
 const EXPECTED_SECTIONS: Record<string, string> = {
 	pibbi_worktree_changes: "Change repos only in a worktree on its own branch",
 	pibbi_process_waits: "Wait only on processes you started",
-	pibbi_user_input: "Put anything that needs the user's input",
-	pibbi_output_style: "Answer first, then telegraphic facts",
+	pibbi_user_input: "Put everything needing the user's input",
+	pibbi_output_style: "Sitrep style for every message",
 	pibbi_subagent_dispatch: "Dispatch subagents without a model override",
-	pibbi_main_thread_writes: "The main thread owns the task's context and writes its code",
+	pibbi_main_thread_writes: "Main owns decisions and writes the code",
 	pibbi_one_slice: "Scope a session to one ticket or vertical slice",
+	pibbi_human_steps: "becomes a `ready-for-human` issue",
 	pibbi_smallest_change: "No abstraction, option or \"for later\" code",
 };
 
@@ -90,12 +91,6 @@ function resolveOnPath(bin: string): string {
 		}
 	}
 	return bin;
-}
-
-/** The program itself when PATH has it, or null — for probes that must know the difference. */
-function which(bin: string): string | null {
-	const found = resolveOnPath(bin);
-	return found === bin ? null : found;
 }
 
 function resolvePi(): string {
@@ -480,15 +475,6 @@ async function checkPublished(): Promise<void> {
 			`vendor/${bundle}/index.ts, vendor/${bundle}/package.json`,
 		);
 	}
-	// The bridge is a whole upstream package, not one file: its entry point, its
-	// manifest, its license and every source it imports must ship together.
-	check(
-		"vendor/pi-claude-bridge/ ships in the tarball",
-		["package.json", "LICENSE", "src/index.ts", "src/config.ts", "src/models.ts"].every((file) =>
-			published.includes(`vendor/pi-claude-bridge/${file}`),
-		),
-		`${published.filter((file) => file.startsWith("vendor/pi-claude-bridge/")).length} files from the vendored bridge`,
-	);
 	// The footer is pi-starship's whole published tree: entry point, manifest, licence, notices and its skill.
 	check(
 		"vendor/pi-starship/ ships in the tarball",
@@ -553,6 +539,14 @@ async function checkBundled(agentDir: string, cwd: string): Promise<void> {
 		"the vendored ask-user card offers ask_user_question",
 		run.tools.includes("ask_user_question"),
 		run.tools.includes("ask_user_question") ? "ask_user_question" : "not offered",
+	);
+
+	// pi-web-access loads through extensions/web-access.ts: search stays, its fetcher and source checker are gone.
+	const webTools = run.tools.filter((name) => name.startsWith("web_") || ["fetch_content", "source_check"].includes(name));
+	check(
+		"pi-web-access offers search but not fetch_content or source_check",
+		webTools.some((name) => name === "web_enable" || name === "web_search") && !webTools.some((name) => name === "fetch_content" || name === "source_check"),
+		webTools.join(", ") || "no web tools",
 	);
 
 	// The vendored key-rotation fork registers /opencode once, from inside the package.
@@ -759,94 +753,6 @@ async function checkDegradedTools(agentDir: string, cwd: string, minimalPath: st
 		"pi survives both failures",
 		probe.alive && !probe.timedOut && !/uncaught|TypeError|panic/i.test(probe.stderr),
 		probe.timedOut ? "probe timed out" : probe.alive ? probe.stderr.trim() : `pi exited early: ${probe.stderr.trim()}`,
-	);
-}
-
-/**
- * Claude through the vendored bridge: `claude-bridge/*` models register from the
- * package's own manifest, so one install is enough, and Pibbi's Extra Usage
- * patch is still in the vendored source. Registration needs no Claude Code CLI —
- * the bridge bundles one — so that check runs everywhere. The notice itself only
- * fires on a billed request and this smoke runs no model, so the gate is
- * asserted where it lives; on a host with the Claude Code CLI, the CLI the bridge
- * drives must also answer, and without one that live path is reported as skipped.
- */
-async function checkBridge(agentDir: string, cwd: string, stubPort: number): Promise<void> {
-	const vendored = path.join(PKG_ROOT, "vendor", "pi-claude-bridge", "src");
-	const rpc = await openRpc(agentDir, cwd, stubPort);
-	try {
-		const response = await rpc.request({ type: "get_available_models" });
-		const models = (response.data as { models?: Array<{ provider?: string; id?: string }> } | undefined)?.models ?? [];
-		const bridge = models.filter((model) => model.provider === "claude-bridge");
-		check(
-			"claude-bridge models register from vendor/ inside the package",
-			bridge.length >= 5,
-			bridge.length === 0 ? "no claude-bridge model" : `${bridge.length} models, e.g. claude-bridge/${bridge[0]?.id}`,
-		);
-		check(
-			"the bridge serves Claude ids, not pi's own anthropic provider ones",
-			bridge.every((model) => typeof model.id === "string" && model.id.startsWith("claude-")),
-			bridge.map((model) => model.id).join(", ").slice(0, 120),
-		);
-	} finally {
-		rpc.close();
-	}
-
-	const index = await fs.readFile(path.join(vendored, "index.ts"), "utf8");
-	const config = await fs.readFile(path.join(vendored, "config.ts"), "utf8");
-	const gated = "providerSettings.warnings?.extraUsage === true";
-	const extraPatched = index.includes(gated) && config.includes("extraUsage?: boolean");
-	check(
-		"the Extra Usage notice only fires when provider.warnings.extraUsage is true",
-		extraPatched,
-		extraPatched
-			? "Pibbi patch present in the vendored copy"
-			: "Pibbi patch lost — re-apply it to this refresh (see THIRD-PARTY.md)",
-	);
-	const rateGated = "providerSettings.warnings?.rateLimit === true";
-	const ratePatched = index.includes(rateGated) && config.includes("rateLimit?: boolean");
-	check(
-		"the rate-limit usage warning only fires when provider.warnings.rateLimit is true",
-		ratePatched,
-		ratePatched
-			? "Pibbi patch present in the vendored copy"
-			: "Pibbi patch lost — re-apply it to this refresh (see THIRD-PARTY.md)",
-	);
-	check(
-		"the rate-limit notice still names Extra Usage billing",
-		index.includes("requests are now billed to Extra Usage"),
-		"means real money on the plan limit; Pibbi's patch leaves it on",
-	);
-	const hooked = "await applyPayloadHook(context.systemPrompt";
-	check(
-		"the bridge runs pi's payload hook (before_provider_request)",
-		index.includes(hooked),
-		index.includes(hooked)
-			? "Pibbi patch present in the vendored copy"
-			: "Pibbi patch lost — re-apply it to this refresh (see THIRD-PARTY.md)",
-	);
-
-	const claude = which("claude");
-	if (claude === null) {
-		skip(
-			"claude-bridge live request path",
-			"no Claude Code CLI on PATH — models are checked above, a billed request is not made here",
-		);
-		return;
-	}
-
-	const version = await new Promise<{ code: number | null; out: string }>((resolve) => {
-		const child = spawn(claude, ["--version"], { stdio: ["ignore", "pipe", "pipe"] });
-		let out = "";
-		child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
-		child.stderr.on("data", (chunk: Buffer) => (out += chunk.toString()));
-		child.on("error", () => resolve({ code: -1, out }));
-		child.on("close", (code) => resolve({ code, out }));
-	});
-	check(
-		"the Claude Code CLI the bridge drives answers",
-		version.code === 0 && version.out.trim() !== "",
-		version.out.trim().split("\n")[0] || `exit ${version.code}`,
 	);
 }
 
@@ -1189,7 +1095,6 @@ async function runSmoke(): Promise<void> {
 		await checkUserOverlap(deduped, userRule);
 		await checkDegradedTools(degradedAgentDir, degradedCwd, minimalPath);
 		await checkBundled(defaultAgentDir, plainCwd);
-		await checkBridge(defaultAgentDir, plainCwd, stub.port);
 		await checkStatusIcons(defaultAgentDir, plainCwd);
 		await checkCopyLast(defaultAgentDir, plainCwd);
 		await checkResumePicker(defaultAgentDir, plainCwd);
@@ -1293,7 +1198,7 @@ async function checkSubagentPayload(root: string, cwd: string): Promise<void> {
 	check("a general-purpose subagent's first request was captured", general !== undefined);
 	if (general === undefined) return;
 	const kept = ["pibbi_worktree_changes", "pibbi_process_waits", "pibbi_user_input", "pibbi_smallest_change"];
-	const dropped = ["pibbi_output_style", "pibbi_subagent_dispatch", "pibbi_main_thread_writes", "pibbi_one_slice"];
+	const dropped = ["pibbi_output_style", "pibbi_subagent_dispatch", "pibbi_main_thread_writes", "pibbi_one_slice", "pibbi_human_steps"];
 	check("a subagent keeps the core rules about doing the work", kept.every((tag) => general.includes(`<${tag}>`)), kept.filter((tag) => !general.includes(`<${tag}>`)).join(", "));
 	check("a subagent drops the orchestration core rules", dropped.every((tag) => !general.includes(`<${tag}>`)), dropped.filter((tag) => general.includes(`<${tag}>`)).join(", "));
 	check("a subagent gets neither pi's docs nor the memory policy", !general.includes("<docs>") && !general.includes("<memory-policy>"));
@@ -2023,11 +1928,11 @@ async function checkModelNames(agentDir: string, cwd: string): Promise<void> {
 	check("model names exports the pure derivation", typeof names.modelDisplayName === "function");
 	check(
 		"the derivation follows the registry name, the id, then an override",
-		names.modelDisplayName?.({ provider: "p", id: "claude-opus-5-5", name: "Claude Opus 5.5 (latest)" }) ===
-			"Claude Opus 5.5" &&
+		names.modelDisplayName?.({ provider: "p", id: "gemini-pro-5-5", name: "Gemini Pro 5.5 (latest)" }) ===
+			"Gemini Pro 5.5" &&
 			names.modelDisplayName?.({ provider: "p", id: "minimax-m3" }) === "MiniMax M3" &&
-			names.modelDisplayName?.({ provider: "p", id: "claude-opus-5-5" }, { "p/claude-opus-5-5": "Opus 5.5" }) ===
-				"Opus 5.5",
+			names.modelDisplayName?.({ provider: "p", id: "gemini-pro-5-5" }, { "p/gemini-pro-5-5": "Pro 5.5" }) ===
+				"Pro 5.5",
 	);
 
 	// Mounting /pibbi derives nothing: the name is computed when it is rendered.
@@ -2265,8 +2170,8 @@ async function checkStarship(agentDir: string, cwd: string): Promise<void> {
 		(manifest.pi?.extensions ?? []).join(", "),
 	);
 	check(
-		"the manifest loads pi-starship's configuration skill",
-		(manifest.pi?.skills ?? []).includes("./vendor/pi-starship/skills"),
+		"the manifest keeps pi-starship's configuration skill out of the index",
+		!(manifest.pi?.skills ?? []).includes("./vendor/pi-starship/skills"),
 		(manifest.pi?.skills ?? []).join(", "),
 	);
 
@@ -2285,8 +2190,11 @@ async function checkStarship(agentDir: string, cwd: string): Promise<void> {
 		starship[0]?.sourceInfo?.path === path.join(PKG_ROOT, entry),
 		starship[0]?.sourceInfo?.path ?? "not found",
 	);
-	const skill = commands.find((command) => command.source === "skill" && command.name === "skill:configure-pi-starship");
-	check("the vendored configuration skill is discoverable", skill !== undefined, skill?.sourceInfo?.path ?? "not found");
+	const skills = commands.filter((command) => command.source === "skill").map((command) => command.name);
+	const removed = ["kickoff", "pibbi-setup", "workflow-authoring", "configure-pi-starship"].filter((name) => skills.includes(`skill:${name}`));
+	check("the removed skills stay out of the index", removed.length === 0, removed.join(", ") || "none");
+	const btw = skills.filter((name) => name === "skill:btw").length;
+	check("exactly one btw skill loads", btw === 1, `${btw} btw skill(s)`);
 
 	// The patches, checked by the script that applies them: one source of truth.
 	const patcher = (await import(pathToFileURL(path.join(PKG_ROOT, "scripts/patch-starship.mjs")).href)) as {

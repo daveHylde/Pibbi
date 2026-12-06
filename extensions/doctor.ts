@@ -32,9 +32,22 @@
  * happening unnoticed.
  */
 
-import { execFileSync } from "node:child_process";
-import { accessSync, constants, existsSync, readdirSync, statSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import {
+	accessSync,
+	constants,
+	existsSync,
+	lstatSync,
+	readdirSync,
+	readFileSync,
+	readlinkSync,
+	realpathSync,
+	statSync,
+} from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import * as path from "node:path";
+
+import { execGroup } from "./group-exec.ts";
 
 /** A package manager takes minutes on a cold cache; a genuine hang is still a bug. */
 export const INSTALL_TIMEOUT_MS = 10 * 60 * 1000;
@@ -283,7 +296,7 @@ export const TWINS: Record<string, { owns: string; hazard: string }> = {
 		"pi-mcp-adapter": "the mcp tool",
 		"pi-btw": "the /btw command",
 		"pi-chrome": "the chrome_* tools",
-		"pi-web-access": "the web_search and fetch_content tools",
+		"pi-web-access": "the web_search and web_enable tools",
 		"remote-pi": "the agent mesh tools",
 	}),
 };
@@ -366,6 +379,68 @@ export function findPackageTwins(settings: Record<string, unknown> | undefined):
 	return twins;
 }
 
+/**
+ * Skill-name collisions across `roots` and dangling symlinks inside them, as
+ * report lines. Walks each root the way Pi discovers skills: a directory with a
+ * `SKILL.md` is a skill (named by its frontmatter `name`, else the directory)
+ * and is not descended; dot directories and `node_modules` are skipped;
+ * symlinks are followed. Roots may overlap or link to each other: one skill
+ * reached twice (same real path) is not a collision. Pi loads one skill of a
+ * name and drops the rest, so the report lists every copy in root order. A
+ * missing or unreadable root contributes nothing.
+ */
+export function findSkillIssues(roots: string[]): string[] {
+	const byName = new Map<string, Map<string, string>>();
+	const broken: string[] = [];
+	const walk = (dir: string, seen: Set<string>) => {
+		let real: string;
+		let entries: string[];
+		try {
+			real = realpathSync(dir);
+			entries = readdirSync(dir);
+		} catch {
+			return;
+		}
+		if (seen.has(real)) return;
+		seen.add(real);
+		if (entries.includes("SKILL.md")) {
+			const name = skillName(path.join(dir, "SKILL.md")) ?? path.basename(dir);
+			const copies = byName.get(name) ?? new Map<string, string>();
+			if (!copies.has(real)) copies.set(real, dir);
+			byName.set(name, copies);
+			return;
+		}
+		for (const entry of entries.sort()) {
+			if (entry.startsWith(".") || entry === "node_modules") continue;
+			const full = path.join(dir, entry);
+			try {
+				if (lstatSync(full).isSymbolicLink() && !existsSync(full)) {
+					broken.push(`Broken skill link: ${full} -> ${readlinkSync(full)} — remove it or restore its target.`);
+					continue;
+				}
+				if (statSync(full).isDirectory()) walk(full, seen);
+			} catch {
+				// Vanished or unreadable mid-walk: nothing to report about it.
+			}
+		}
+	};
+	for (const root of roots) walk(root, new Set());
+	const collisions = [...byName]
+		.filter(([, copies]) => copies.size > 1)
+		.map(([name, copies]) => `Skill collision: "${name}" in ${[...copies.values()].join(", ")} — Pi loads only one; remove the others.`);
+	return [...collisions, ...new Set(broken)];
+}
+
+/** The frontmatter `name` of a SKILL.md, or undefined when it has none or cannot be read. */
+function skillName(file: string): string | undefined {
+	try {
+		const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(file, "utf8"))?.[1] ?? "";
+		return /^name:\s*["']?([^"'\r\n]+?)["']?\s*$/m.exec(front)?.[1];
+	} catch {
+		return undefined;
+	}
+}
+
 function isSettingsRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -383,6 +458,144 @@ function isExtensionEntry(file: string): boolean {
 /** What a twin costs the session, and what to do about it. */
 function twinNote(twin: Twin): string {
 	return `Twin: ${twin.path} also registers ${twin.owns}. ${twin.note}`;
+}
+
+/** The pi versions Pibbi is tested against (`^min`: same major, at least min); raise it when a release verifies a new pi. */
+export const TESTED_PI_MIN = "1.7.0";
+export const TESTED_PI_RANGE = `^${TESTED_PI_MIN}`;
+
+function versionParts(version: string): number[] | undefined {
+	const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version.trim());
+	return match === null ? undefined : match.slice(1, 4).map(Number);
+}
+
+/** The doctor notes for a pi outside the tested range; nothing when the version is unknown. */
+export function piVersionNotes(version: string | undefined): string[] {
+	const parts = version === undefined ? undefined : versionParts(version);
+	const min = versionParts(TESTED_PI_MIN) ?? [];
+	if (parts === undefined) return [];
+	const first = parts.findIndex((part, i) => part !== min[i]);
+	if (parts[0] === min[0] && (first === -1 || parts[first] > min[first])) return [];
+	return [`Pi version: pi ${version} is outside Pibbi's tested range ${TESTED_PI_RANGE} — expect breakage until Pibbi catches up.`];
+}
+
+/** Failed user systemd units named `pi-*`; none where systemctl is missing or fails. */
+export async function failedPiUnits(): Promise<string[]> {
+	try {
+		const stdout = await new Promise<string>((resolve, reject) =>
+			execFile(
+				"systemctl",
+				["--user", "list-units", "--failed", "--plain", "--no-legend", "--no-pager", "pi-*"],
+				{ timeout: 5_000 },
+				(error, out) => (error ? reject(error) : resolve(out)),
+			),
+		);
+		return stdout.split("\n").map((line) => line.trim().split(/\s+/)[0]).filter((unit) => unit.startsWith("pi-"));
+	} catch {
+		return [];
+	}
+}
+
+/** A pi that takes longer to list its extensions is hung; the check then reports nothing. */
+const EXTENSION_CHECK_TIMEOUT_MS = 30_000;
+
+/** The pi to ask: this process when it is the pi binary, else `pi` on PATH. */
+function piExecutable(): string {
+	return path.basename(process.execPath) === "pi" ? process.execPath : "pi";
+}
+
+/**
+ * The global extensions (agent dir `extensions/`, `settings.extensions` and
+ * packages) that fail to load, as `path: error`. pi exposes no load errors to
+ * extensions, so a separate pi process (`--list-models`, offline, no session)
+ * loads them the way a start does and its error lines are the verdict. The
+ * extensions' code runs in that child, never beside the live runtime, and its
+ * whole process group dies at the timeout. It runs from the agent dir, so no
+ * project's extensions load. No pi, a timeout or a crash reports nothing.
+ */
+export async function extensionLoadErrors(agentDir: string): Promise<string[]> {
+	const r = await execGroup(piExecutable(), ["--offline", "--no-session", "--list-models", "pibbi-doctor-no-such-model"], {
+		cwd: agentDir,
+		timeout: EXTENSION_CHECK_TIMEOUT_MS,
+		env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1" },
+	});
+	if (r.killed) return [];
+	return [...r.stderr.matchAll(/^Error: Failed to load extension "(.+)": (?:Failed to load extension: )?(.*)$/gm)].map(
+		(m) => `${m[1]}: ${m[2].trim()}`,
+	);
+}
+
+/** Seams of the startup check; production probes the machine, tests stub each one. */
+export interface StartupCheckIO {
+	/** Where the day's result is kept (under the agent dir). */
+	cacheFile: string;
+	/** Local date, `YYYY-MM-DD`: the cache holds for one day. */
+	today: string;
+	/** Failed user systemd units named `pi-*`. */
+	failedUnits(): Promise<string[]>;
+	/** Extensions that fail to load, as paths. */
+	extensionErrors(): Promise<string[]>;
+	/** The skill scan `/pibbi doctor` reports: collisions and broken links. */
+	skillIssues(): string[];
+	/** Disabled core rules the global AGENTS.md does not state. */
+	ruleGaps(): string[];
+	piVersion(): Promise<string | undefined>;
+}
+
+function count(n: number, one: string, many: string): string {
+	return `${n} ${n === 1 ? one : many}`;
+}
+
+/** What the startup check probes; `/pibbi doctor` gathers the same. */
+export interface StartupFindings {
+	units: string[];
+	extensions: string[];
+	skills: string[];
+	rules: string[];
+	version: string | undefined;
+}
+
+/** The one warning line for `findings`, or undefined when all is well. */
+export function startupWarning(findings: StartupFindings): string | undefined {
+	const { units, extensions, skills, rules, version } = findings;
+	const problems = [
+		...(units.length > 0 ? [`${count(units.length, "failed pi-* unit", "failed pi-* units")} (${units.join(", ")})`] : []),
+		...(extensions.length > 0 ? [count(extensions.length, "extension failed to load", "extensions failed to load")] : []),
+		...(skills.length > 0 ? [count(skills.length, "skill issue", "skill issues")] : []),
+		...(rules.length > 0 ? [`${count(rules.length, "disabled core rule", "disabled core rules")} missing from AGENTS.md`] : []),
+		...(piVersionNotes(version).length > 0 ? [`pi ${version} is outside Pibbi's tested range ${TESTED_PI_RANGE}`] : []),
+	];
+	return problems.length === 0 ? undefined : `Pibbi doctor: ${problems.join("; ")} — run /pibbi doctor.`;
+}
+
+/** Keep `warning` as the day's startup result; `/pibbi doctor` calls it too, so a fixed problem stops warning. */
+export async function saveStartupCheck(cacheFile: string, today: string, warning: string | undefined): Promise<void> {
+	try {
+		await mkdir(path.dirname(cacheFile), { recursive: true });
+		await writeFile(cacheFile, `${JSON.stringify({ date: today, warning: warning ?? null })}\n`);
+	} catch {
+		// Read-only agent dir: tomorrow's start probes again, nothing else changes.
+	}
+}
+
+/**
+ * The cheap check pi startup runs: one warning line naming what `/pibbi doctor`
+ * would report about failed `pi-*` units, extensions that fail to load, skill
+ * issues, disabled core rules the global AGENTS.md lacks and the pi version, or undefined when all is well. A result is cached
+ * per day, so a second start the same day probes nothing. A cache that cannot
+ * be read or written just means probing again.
+ */
+export async function startupCheck(io: StartupCheckIO): Promise<string | undefined> {
+	try {
+		const cached = JSON.parse(await readFile(io.cacheFile, "utf8")) as { date?: unknown; warning?: unknown };
+		if (cached.date === io.today) return typeof cached.warning === "string" ? cached.warning : undefined;
+	} catch {
+		// No cache yet, or unreadable: probe.
+	}
+	const [units, extensions, version] = await Promise.all([io.failedUnits(), io.extensionErrors(), io.piVersion()]);
+	const warning = startupWarning({ units, extensions, skills: io.skillIssues(), rules: io.ruleGaps(), version });
+	await saveStartupCheck(io.cacheFile, io.today, warning);
+	return warning;
 }
 
 export interface DoctorIO {
