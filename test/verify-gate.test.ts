@@ -1,30 +1,91 @@
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { expect } from "./expect.ts";
-import { conversation, fastForwarded, gateCommand, isCode, judge, mergeAdjusted, planActive, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
+import { conversation, fastForwarded, gateCommand, isCode, judge as judgeReports, MAX_ROUNDS, mergeAdjusted, nextStep, numstat, overall, reviewersFor, SMALL_DIFF_LINES, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 test("isCode skips docs, lockfiles and .pi runtime state but keeps agent prompts", () => {
 	for (const f of ["src/a.ts", "Makefile", "agent/agents/Verifier.md", "AGENTS.md", "agent/AGENTS.md", "skills/x/SKILL.md", ".pi/agents/Foo.md"]) expect(isCode(f)).toBe(true);
 	for (const f of ["README.md", "docs/guide.md", "bun.lock", "pnpm-lock.yaml", ".pi/remote-pi/config.json", "skills/x/notes.md", ""]) expect(isCode(f)).toBe(false);
 });
 
-const ok = "FINDINGS: NONE";
+const all = ["Verifier", "CorrectnessReviewer", "SpecReviewer"];
 
-test("verifier PASS and UNVERIFIABLE pass; FAIL, crash and missing verdict fail", () => {
-	expect(judge("VERDICT: PASS", ok, ok).failed).toBe(false);
-	expect(judge("VERDICT: UNVERIFIABLE", ok, ok)).toMatchObject({ failed: false, verdict: "UNVERIFIABLE" });
-	expect(judge("VERDICT: FAIL", ok, ok)).toMatchObject({ failed: true, verifierOk: false });
-	expect(judge("VERDICT: PASS", "FINDINGS: 1", ok)).toMatchObject({ failed: true, verifierOk: true });
-	expect(judge("(Verifier could not start: Unknown agent type)", ok, ok)).toMatchObject({ failed: true, verdict: "UNKNOWN" });
-	expect(judge("VERDICT: pass", ok, ok)).toMatchObject({ failed: false, verdict: "PASS" });
+test("reviewersFor scales with the diff: none, docs-only, small code, large code", () => {
+	expect(reviewersFor([])).toEqual([]); // no diff: gate skipped
+	expect(reviewersFor([{ file: "pnpm-lock.yaml", lines: 900 }, { file: ".pi/remote-pi/config.json", lines: 2 }])).toEqual([]); // only lockfiles and pi runtime state
+	expect(reviewersFor([{ file: "README.md", lines: 400 }, { file: "docs/a.md", lines: 3 }])).toEqual(["SpecReviewer"]);
+	expect(reviewersFor([{ file: "src/a.ts", lines: 4 }, { file: "README.md", lines: 300 }])).toEqual(["Verifier"]);
+	expect(reviewersFor([{ file: "src/a.ts", lines: SMALL_DIFF_LINES }])).toEqual(["Verifier"]);
+	expect(reviewersFor([{ file: "src/a.ts", lines: 30 }, { file: "src/b.ts", lines: SMALL_DIFF_LINES - 29 }])).toEqual(all);
+	expect(reviewersFor([{ file: "skills/x/SKILL.md", lines: 200 }])).toEqual(all); // agent prompts are code
+});
+
+test("numstat counts added plus removed lines per file; binary files count zero", () => {
+	expect(numstat("3\t2\tsrc/a.ts\n0\t10\tREADME.md\n-\t-\tlogo.png\n")).toEqual([
+		{ file: "src/a.ts", lines: 5 },
+		{ file: "README.md", lines: 10 },
+		{ file: "logo.png", lines: 0 },
+	]);
+	expect(numstat("")).toEqual([]);
+});
+
+const ok = "FINDINGS: NONE";
+// Per-reviewer status flattened next to the verdict, for the one-level toMatchObject.
+const judge = (...args: Parameters<typeof judgeReports>) => {
+	const j = judgeReports(...args);
+	return { ...j, ...j.status };
+};
+const three = (verifier: string, correctness: string, spec: string) => ({ Verifier: verifier, CorrectnessReviewer: correctness, SpecReviewer: spec });
+
+test("verifier PASS and UNVERIFIABLE pass; FAIL, crash and missing verdict find problems", () => {
+	expect(judge(three("VERDICT: PASS", ok, ok)).verdict).toBe("passed");
+	expect(judge(three("VERDICT: UNVERIFIABLE", ok, ok))).toMatchObject({ verdict: "passed", Verifier: "UNVERIFIABLE" });
+	expect(judge(three("VERDICT: FAIL", ok, ok))).toMatchObject({ verdict: "problems found", verifierOk: false });
+	expect(judge(three("VERDICT: PASS", "FINDINGS: 1", ok))).toMatchObject({ verdict: "problems found", verifierOk: true });
+	expect(judge(three("(Verifier could not start: Unknown agent type)", ok, ok))).toMatchObject({ verdict: "problems found", Verifier: "UNKNOWN" });
+	expect(judge(three("VERDICT: pass", ok, ok))).toMatchObject({ verdict: "passed", Verifier: "PASS" });
+});
+
+test("only the launched reviewers are judged", () => {
+	expect(judge({ SpecReviewer: ok })).toMatchObject({ verdict: "passed", verifierOk: true, SpecReviewer: "clean" });
+	expect(judge({ SpecReviewer: "FINDINGS: 2" }).verdict).toBe("problems found");
+	expect(judge({ Verifier: "VERDICT: PASS" })).toMatchObject({ verdict: "passed", Verifier: "PASS" });
+	expect(judge({ Verifier: "VERDICT: FAIL" }).verdict).toBe("problems found");
+});
+
+test("a timed-out or throttled reviewer is not verified, not a pass", () => {
+	const timeout = "(Verifier timed out after 10 minutes)";
+	expect(judge({ Verifier: timeout })).toMatchObject({ verdict: "not verified", verifierOk: undefined, Verifier: "not verified" });
+	expect(judge(three("VERDICT: PASS", "(CorrectnessReviewer failed: 429 rate_limit_error)", ok))).toMatchObject({ verdict: "not verified", CorrectnessReviewer: "not verified" });
+	expect(judge({ SpecReviewer: "Usage limit reached for 5 hour" }).verdict).toBe("not verified");
+	// a real report that merely mentions rate limits is judged on its final line
+	expect(judge({ SpecReviewer: "The retry on 429 rate limit looks right.\nFINDINGS: NONE" }).verdict).toBe("passed");
+	// a real problem elsewhere still wins: there is something to fix
+	expect(judge(three(timeout, "FINDINGS: 1", ok)).verdict).toBe("problems found");
 });
 
 test("a fixed gate's exit code overrides a passing Verifier; no gate keeps the old behaviour", () => {
 	const gate = (ok: boolean) => ({ command: "make test", ok, code: ok ? 0 : 2, output: "" });
-	expect(judge("VERDICT: PASS", ok, ok, gate(false))).toMatchObject({ failed: true, verifierOk: false, gateOk: false });
-	expect(judge("VERDICT: UNVERIFIABLE", ok, ok, gate(true))).toMatchObject({ failed: false, gateOk: true });
-	expect(judge("VERDICT: FAIL", ok, ok, gate(true))).toMatchObject({ failed: true, verifierOk: false });
-	expect(judge("VERDICT: PASS", ok, ok)).toMatchObject({ failed: false, gateOk: true });
+	expect(judge(three("VERDICT: PASS", ok, ok), gate(false))).toMatchObject({ verdict: "problems found", verifierOk: false, gateOk: false });
+	expect(judge(three("VERDICT: UNVERIFIABLE", ok, ok), gate(true))).toMatchObject({ verdict: "passed", gateOk: true });
+	expect(judge(three("VERDICT: FAIL", ok, ok), gate(true))).toMatchObject({ verdict: "problems found", verifierOk: false });
+	expect(judge(three("VERDICT: PASS", ok, ok))).toMatchObject({ verdict: "passed", gateOk: true });
+	expect(judge({ Verifier: "(Verifier timed out after 10 minutes)" }, gate(false))).toMatchObject({ verdict: "problems found", verifierOk: false });
+});
+
+test("overall: problems found beat not verified, which beats passed", () => {
+	expect(overall(["passed", "passed"])).toBe("passed");
+	expect(overall(["passed", "not verified"])).toBe("not verified");
+	expect(overall(["not verified", "problems found", "passed"])).toBe("problems found");
+});
+
+test("round cap: problems go back for fixing once, then stop at round 2", () => {
+	expect(MAX_ROUNDS).toBe(2);
+	expect(nextStep("problems found", 1)).toBe("fix");
+	expect(nextStep("problems found", 2)).toBe("stop");
+	expect(nextStep("passed", 1)).toBe("done");
+	expect(nextStep("not verified", 1)).toBe("not verified");
+	expect(nextStep("not verified", 2)).toBe("not verified");
 });
 
 test("gateCommand: missing file is no gate, a broken file throws", () => {
@@ -34,21 +95,21 @@ test("gateCommand: missing file is no gate, a broken file throws", () => {
 });
 
 test("reviewers pass only with FINDINGS: NONE or 0", () => {
-	expect(judge("VERDICT: PASS", "FINDINGS: 0", ok).failed).toBe(false);
-	expect(judge("VERDICT: PASS", "FINDINGS: 2", ok)).toMatchObject({ failed: true, correctnessClean: false });
-	expect(judge("VERDICT: PASS", ok, "(SpecReviewer could not start)")).toMatchObject({ failed: true, specClean: false });
+	expect(judge(three("VERDICT: PASS", "FINDINGS: 0", ok)).verdict).toBe("passed");
+	expect(judge(three("VERDICT: PASS", "FINDINGS: 2", ok))).toMatchObject({ verdict: "problems found", CorrectnessReviewer: "issues" });
+	expect(judge(three("VERDICT: PASS", ok, "(SpecReviewer could not start)"))).toMatchObject({ verdict: "problems found", SpecReviewer: "issues" });
 });
 
 test("the last line wins over echoed instructions", () => {
 	const echoed = "End with `VERDICT: PASS`, `VERDICT: FAIL` or `VERDICT: UNVERIFIABLE`.";
-	expect(judge(`${echoed}\nTests broke.\nVERDICT: FAIL`, ok, ok)).toMatchObject({ failed: true, verdict: "FAIL" });
-	expect(judge("VERDICT: FAIL earlier round\nVERDICT: PASS", ok, ok).failed).toBe(false);
-	expect(judge("VERDICT: PASS", "End with `FINDINGS: NONE` or `FINDINGS: <count>`.\nFINDINGS: 3", ok).correctnessClean).toBe(false);
+	expect(judge(three(`${echoed}\nTests broke.\nVERDICT: FAIL`, ok, ok))).toMatchObject({ verdict: "problems found", Verifier: "FAIL" });
+	expect(judge(three("VERDICT: FAIL earlier round\nVERDICT: PASS", ok, ok)).verdict).toBe("passed");
+	expect(judge(three("VERDICT: PASS", "End with `FINDINGS: NONE` or `FINDINGS: <count>`.\nFINDINGS: 3", ok)).status.CorrectnessReviewer).toBe("issues");
 });
 
 test("markdown around the value still parses", () => {
-	expect(judge("**VERDICT:** PASS", "**FINDINGS:** NONE", "FINDINGS: `0`").failed).toBe(false);
-	expect(judge("VERDICT: `FAIL`", ok, ok).verdict).toBe("FAIL");
+	expect(judge(three("**VERDICT:** PASS", "**FINDINGS:** NONE", "FINDINGS: `0`")).verdict).toBe("passed");
+	expect(judge(three("VERDICT: `FAIL`", ok, ok)).status.Verifier).toBe("FAIL");
 });
 
 const msg = (message: any) => ({ type: "message", message });
@@ -93,29 +154,6 @@ test("taskStart is the entry before the latest user message", () => {
 	expect(taskStart([u("1"), a("2")])).toBeUndefined(); // first message: the whole history is the task
 	expect(taskStart([a("1")])).toBeUndefined();
 	expect(taskStart([])).toBeUndefined();
-});
-
-const user = msg({ role: "user", content: "go" });
-const todo = (...status: string[]) => msg({ role: "toolResult", toolName: "todo", details: { tasks: status.map((s, i) => ({ id: i + 1, subject: "t", status: s })), nextId: 9 } });
-const todoEntry = (...status: string[]) => ({ type: "custom", customType: "rpiv-todo-state", data: { tasks: status.map((s, i) => ({ id: i + 1, subject: "t", status: s })), nextId: 9 } });
-
-test("planActive: todo list touched since the user's last message", () => {
-	expect(planActive([user, todo("completed", "completed")])).toBe(true); // plan just finished in this prompt
-	expect(planActive([user, todoEntry("pending")])).toBe(true); // custom state entry counts too
-	expect(planActive([user, todo("in_progress"), msg({ role: "assistant", content: "x" })])).toBe(true);
-});
-
-test("planActive: no plan, finished plan followed by a tweak, cleared or all-deleted list", () => {
-	expect(planActive([])).toBe(false);
-	expect(planActive([user, msg({ role: "toolResult", toolName: "bash", details: { tasks: [{ status: "pending" }] } })])).toBe(false);
-	expect(planActive([user, todo("completed"), user])).toBe(false); // follow-up tweak after the plan
-	expect(planActive([user, todo("pending", "completed"), user])).toBe(false); // leftover pending tasks do not count
-	expect(planActive([user, todo()])).toBe(false); // clear
-	expect(planActive([user, todo("deleted")])).toBe(false);
-});
-
-test("planActive: a steering message mid-plan keeps an in_progress plan active", () => {
-	expect(planActive([user, todo("in_progress", "pending"), user])).toBe(true);
 });
 
 async function repo() {

@@ -3,13 +3,44 @@ import { randomUUID } from "node:crypto";
 import { copyFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { isLimitError } from "../auto-continue/lib.ts";
 
-// Docs, lockfiles, and pi's own per-repo runtime state (e.g. remote-pi writes .pi/remote-pi/config.json) are not code...
-const NON_CODE = /\.(md|mdx|txt|rst|lock)$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$|(^|\/)\.pi\//i;
+export const MAX_ROUNDS = 2; // problems go back to the agent once; a second failed round hands over to the user
+export const AGENT_TIMEOUT_MS = 10 * 60_000; // a subagent that never reports back is not verified instead of wedging the gate
+// Code lines changed (added + removed) up to which a diff is small and gets only the Verifier.
+export const SMALL_DIFF_LINES = 50;
+
+// Lockfiles and pi's own per-repo runtime state (e.g. remote-pi writes .pi/remote-pi/config.json) are never reviewed...
+const IGNORED = /\.lock$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$|(^|\/)\.pi\//i;
+// ...docs get only the spec review...
+const DOCS = /\.(md|mdx|txt|rst)$/i;
 // ...except agent prompts: AGENTS.md/CLAUDE.md, skills, and subagent definitions are the product in config repos.
 const PROMPT = /(^|\/)(AGENTS|CLAUDE|SKILL)\.md$|(^|\/)agents\/[^/]+\.md$/i;
 
-export const isCode = (file: string): boolean => file !== "" && (PROMPT.test(file) || !NON_CODE.test(file));
+export const isCode = (file: string): boolean => file !== "" && (PROMPT.test(file) || !(IGNORED.test(file) || DOCS.test(file)));
+const isDocs = (file: string): boolean => file !== "" && !isCode(file) && !IGNORED.test(file);
+
+export type Reviewer = "Verifier" | "CorrectnessReviewer" | "SpecReviewer";
+export type FileStat = { file: string; lines: number };
+
+// `git diff --numstat` output as changed lines per file; binary files (`-\t-`) count zero.
+export function numstat(out: string): FileStat[] {
+	return out
+		.split("\n")
+		.filter(Boolean)
+		.map((l) => {
+			const [added, removed, ...path] = l.split("\t");
+			return { file: path.join("\t"), lines: (Number(added) || 0) + (Number(removed) || 0) };
+		});
+}
+
+// Review scales with the diff: docs-only → SpecReviewer; small code diff → Verifier; otherwise all three. No diff → none.
+export function reviewersFor(stats: FileStat[]): Reviewer[] {
+	const code = stats.filter((s) => isCode(s.file));
+	if (code.length === 0) return stats.some((s) => isDocs(s.file)) ? ["SpecReviewer"] : [];
+	if (code.reduce((n, s) => n + s.lines, 0) <= SMALL_DIFF_LINES) return ["Verifier"];
+	return ["Verifier", "CorrectnessReviewer", "SpecReviewer"];
+}
 
 export type Git = (args: string[], env?: Record<string, string>) => Promise<string | undefined>;
 
@@ -70,26 +101,6 @@ export async function mergeAdjusted(git: Git, base: string, head: string | undef
 	return (commit && (await git(["rev-parse", `${commit}^{tree}`]))) || base;
 }
 
-// The automatic gate is for plan work only: true when the agent touched its todo list (rpiv-todo) since the
-// user's last message and the list still has tasks, or a task is still in_progress. Otherwise use /verify.
-export function planActive(entries: any[]): boolean {
-	let touched = false;
-	let tasks: any[] = [];
-	for (const e of entries) {
-		if (e?.type === "message" && e.message?.role === "user") touched = false;
-		const t =
-			e?.type === "custom" && e.customType === "rpiv-todo-state"
-				? e.data?.tasks
-				: e?.type === "message" && e.message?.role === "toolResult" && e.message.toolName === "todo"
-					? e.message.details?.tasks
-					: undefined;
-		if (!Array.isArray(t)) continue;
-		tasks = t.filter((x: any) => x?.status !== "deleted");
-		touched = true;
-	}
-	return tasks.length > 0 && (touched || tasks.some((x) => x.status === "in_progress"));
-}
-
 // The repo's fixed gate command from `.pi/verify-gate.json`: `{"command": "pnpm test && pnpm lint"}`.
 // undefined when there is no file; throws when the file exists but is unusable, so the caller fails closed.
 export function gateCommand(json: string | undefined): string | undefined {
@@ -102,22 +113,60 @@ export function gateCommand(json: string | undefined): string | undefined {
 // Result of running the fixed gate command; `ok` is the exit code's verdict, not a model's.
 export type Gate = { command: string; ok: boolean; code: number; output: string };
 
-export type Judgement = { failed: boolean; verdict: string; verifierOk: boolean; gateOk: boolean; correctnessClean: boolean; specClean: boolean };
+export type Verdict = "passed" | "problems found" | "not verified";
+
+// verifierOk: undefined when the Verifier did not run or was not verified, so an earlier failure neither clears nor sticks.
+// status: per launched reviewer, the Verifier's verdict word, `clean`/`issues`, or `not verified`.
+export type Judgement = { verdict: Verdict; verifierOk?: boolean; gateOk: boolean; status: Partial<Record<Reviewer, string>> };
 
 // The required final line wins over any earlier echo of the instructions; \W* skips markdown like ** or `.
 const last = (t: string, label: string) => [...t.matchAll(new RegExp(`${label}:\\W*(\\w+)`, "gi"))].at(-1)?.[1]?.toUpperCase();
-const clean = (t: string) => ["NONE", "0"].includes(last(t, "FINDINGS") ?? "");
+// No report at all because the reviewer timed out or hit a rate/usage limit. A real report ends in its verdict line,
+// so one that merely mentions rate limits is still judged on that line.
+const unavailable = (t: string, label: string) => last(t, label) === undefined && (/timed out after/i.test(t) || isLimitError(t));
 
-// Fail closed: only an explicit PASS or UNVERIFIABLE from the Verifier lets the round pass.
-// A crash, a refused spawn or a missing verdict line reads as UNKNOWN and fails.
-// With a fixed gate, its exit code must also pass; it counts as part of the undismissable Verifier check.
-export function judge(verifier: string, correctness: string, spec: string, gate?: Gate): Judgement {
-	const verdict = last(verifier, "VERDICT") ?? "UNKNOWN";
-	const correctnessClean = clean(correctness);
-	const specClean = clean(spec);
+// Judge the reviewers that were launched. Fail closed: only an explicit PASS or UNVERIFIABLE from the Verifier lets
+// it pass; a crash, a refused spawn or a missing verdict line reads as UNKNOWN and finds problems. A timed-out or
+// throttled reviewer is `not verified`, never a pass. With a fixed gate, its exit code must also pass; it counts as
+// part of the undismissable Verifier check. Problems found beat not verified: there is something to fix.
+export function judge(reports: Partial<Record<Reviewer, string>>, gate?: Gate): Judgement {
+	const status: Partial<Record<Reviewer, string>> = {};
+	let problems = false;
+	let missing = false;
+	let verifierOk: boolean | undefined;
+	for (const [who, text] of Object.entries(reports) as [Reviewer, string][]) {
+		const label = who === "Verifier" ? "VERDICT" : "FINDINGS";
+		if (unavailable(text, label)) {
+			status[who] = "not verified";
+			missing = true;
+		} else if (who === "Verifier") {
+			status[who] = last(text, label) ?? "UNKNOWN";
+			verifierOk = status[who] === "PASS" || status[who] === "UNVERIFIABLE";
+			problems ||= !verifierOk;
+		} else {
+			const clean = ["NONE", "0"].includes(last(text, label) ?? "");
+			status[who] = clean ? "clean" : "issues";
+			problems ||= !clean;
+		}
+	}
 	const gateOk = gate?.ok ?? true;
-	const verifierOk = gateOk && (verdict === "PASS" || verdict === "UNVERIFIABLE");
-	return { failed: !verifierOk || !correctnessClean || !specClean, verdict, verifierOk, gateOk, correctnessClean, specClean };
+	if (!gateOk) {
+		verifierOk = false;
+		problems = true;
+	}
+	if (verifierOk === undefined && !reports.Verifier) verifierOk = true; // not launched: nothing failed
+	return { verdict: problems ? "problems found" : missing ? "not verified" : "passed", verifierOk, gateOk, status };
+}
+
+// One verdict for a round over several repos.
+export const overall = (verdicts: Verdict[]): Verdict =>
+	verdicts.includes("problems found") ? "problems found" : verdicts.includes("not verified") ? "not verified" : "passed";
+
+// What follows a round: done, back to the agent to fix, stop at the round cap, or report what could not be verified.
+export function nextStep(verdict: Verdict, round: number): "done" | "fix" | "stop" | "not verified" {
+	if (verdict === "passed") return "done";
+	if (verdict === "not verified") return "not verified";
+	return round >= MAX_ROUNDS ? "stop" : "fix";
 }
 
 const text = (content: unknown): string =>
