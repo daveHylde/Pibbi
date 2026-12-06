@@ -33,7 +33,17 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { accessSync, constants, existsSync, readdirSync, statSync } from "node:fs";
+import {
+	accessSync,
+	constants,
+	existsSync,
+	lstatSync,
+	readdirSync,
+	readFileSync,
+	readlinkSync,
+	realpathSync,
+	statSync,
+} from "node:fs";
 import * as path from "node:path";
 
 /** A package manager takes minutes on a cold cache; a genuine hang is still a bug. */
@@ -364,6 +374,68 @@ export function findPackageTwins(settings: Record<string, unknown> | undefined):
 		});
 	}
 	return twins;
+}
+
+/**
+ * Skill-name collisions across `roots` and dangling symlinks inside them, as
+ * report lines. Walks each root the way Pi discovers skills: a directory with a
+ * `SKILL.md` is a skill (named by its frontmatter `name`, else the directory)
+ * and is not descended; dot directories and `node_modules` are skipped;
+ * symlinks are followed. Roots may overlap or link to each other: one skill
+ * reached twice (same real path) is not a collision. Pi loads one skill of a
+ * name and drops the rest, so the report lists every copy in root order. A
+ * missing or unreadable root contributes nothing.
+ */
+export function findSkillIssues(roots: string[]): string[] {
+	const byName = new Map<string, Map<string, string>>();
+	const broken: string[] = [];
+	const walk = (dir: string, seen: Set<string>) => {
+		let real: string;
+		let entries: string[];
+		try {
+			real = realpathSync(dir);
+			entries = readdirSync(dir);
+		} catch {
+			return;
+		}
+		if (seen.has(real)) return;
+		seen.add(real);
+		if (entries.includes("SKILL.md")) {
+			const name = skillName(path.join(dir, "SKILL.md")) ?? path.basename(dir);
+			const copies = byName.get(name) ?? new Map<string, string>();
+			if (!copies.has(real)) copies.set(real, dir);
+			byName.set(name, copies);
+			return;
+		}
+		for (const entry of entries.sort()) {
+			if (entry.startsWith(".") || entry === "node_modules") continue;
+			const full = path.join(dir, entry);
+			try {
+				if (lstatSync(full).isSymbolicLink() && !existsSync(full)) {
+					broken.push(`Broken skill link: ${full} -> ${readlinkSync(full)} — remove it or restore its target.`);
+					continue;
+				}
+				if (statSync(full).isDirectory()) walk(full, seen);
+			} catch {
+				// Vanished or unreadable mid-walk: nothing to report about it.
+			}
+		}
+	};
+	for (const root of roots) walk(root, new Set());
+	const collisions = [...byName]
+		.filter(([, copies]) => copies.size > 1)
+		.map(([name, copies]) => `Skill collision: "${name}" in ${[...copies.values()].join(", ")} — Pi loads only one; remove the others.`);
+	return [...collisions, ...new Set(broken)];
+}
+
+/** The frontmatter `name` of a SKILL.md, or undefined when it has none or cannot be read. */
+function skillName(file: string): string | undefined {
+	try {
+		const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(readFileSync(file, "utf8"))?.[1] ?? "";
+		return /^name:\s*["']?([^"'\r\n]+?)["']?\s*$/m.exec(front)?.[1];
+	} catch {
+		return undefined;
+	}
 }
 
 function isSettingsRecord(value: unknown): value is Record<string, unknown> {

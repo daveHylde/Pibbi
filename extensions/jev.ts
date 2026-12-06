@@ -49,7 +49,7 @@ export function jevSetup(host: HostConfig, env: NodeJS.ProcessEnv = process.env)
 /** Doctor findings: a disabled jev, said as such. An enabled one is not a finding. */
 export function jevDoctorNotes(env: NodeJS.ProcessEnv = process.env, host: HostConfig = readHostConfig().config): string[] {
 	if (jevSetup(host, env).enabled) return [];
-	return [`jev: disabled — ${KEY_ENV} is not set. Set it and run /pibbi-setup (endpoint in ${hostConfigPath()} "jev") to enable the tool.`];
+	return [`jev: disabled — ${KEY_ENV} is not set. Set it and run scripts/pibbi-setup (endpoint in ${hostConfigPath()} "jev") to enable the tool.`];
 }
 
 /**

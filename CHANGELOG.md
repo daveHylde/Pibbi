@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.12.0] - 2026-12-06
+
+### Changes
+
+- **Leaner skill index.** `kickoff` (skill and `/kickoff` prompt), `pibbi-setup` (skill and `/pibbi-setup` prompt), pi-subagents' `workflow-authoring` and pi-starship's `configure-pi-starship` are gone from the index; `scripts/pibbi-setup` itself stays, and `/starship`'s settings chat still works. Exactly one `btw` skill loads, from pi-btw. The workflow tool's description now names the authoring guide's file instead of the skill. Run `scripts/pibbi-setup` directly where you used `/pibbi-setup`.
+- **`/pibbi doctor` names skill collisions and broken skill links.** It scans every skill root (user, `~/.agents/skills`, project, `settings.skills`, Pibbi's manifest, and each loaded skill's directory) and reports a skill name found in more than one place, and a dangling symlink inside a skill root. Nothing to do. Verified by `test/doctor.test.ts` and `npm run smoke`.
+
 ## [2.11.0] - 2026-12-06
 
 ### Features

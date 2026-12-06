@@ -2274,8 +2274,8 @@ async function checkStarship(agentDir: string, cwd: string): Promise<void> {
 		(manifest.pi?.extensions ?? []).join(", "),
 	);
 	check(
-		"the manifest loads pi-starship's configuration skill",
-		(manifest.pi?.skills ?? []).includes("./vendor/pi-starship/skills"),
+		"the manifest keeps pi-starship's configuration skill out of the index",
+		!(manifest.pi?.skills ?? []).includes("./vendor/pi-starship/skills"),
 		(manifest.pi?.skills ?? []).join(", "),
 	);
 
@@ -2294,8 +2294,11 @@ async function checkStarship(agentDir: string, cwd: string): Promise<void> {
 		starship[0]?.sourceInfo?.path === path.join(PKG_ROOT, entry),
 		starship[0]?.sourceInfo?.path ?? "not found",
 	);
-	const skill = commands.find((command) => command.source === "skill" && command.name === "skill:configure-pi-starship");
-	check("the vendored configuration skill is discoverable", skill !== undefined, skill?.sourceInfo?.path ?? "not found");
+	const skills = commands.filter((command) => command.source === "skill").map((command) => command.name);
+	const removed = ["kickoff", "pibbi-setup", "workflow-authoring", "configure-pi-starship"].filter((name) => skills.includes(`skill:${name}`));
+	check("the removed skills stay out of the index", removed.length === 0, removed.join(", ") || "none");
+	const btw = skills.filter((name) => name === "skill:btw").length;
+	check("exactly one btw skill loads", btw === 1, `${btw} btw skill(s)`);
 
 	// The patches, checked by the script that applies them: one source of truth.
 	const patcher = (await import(pathToFileURL(path.join(PKG_ROOT, "scripts/patch-starship.mjs")).href)) as {
