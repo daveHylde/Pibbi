@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.6.4] - 2026-12-06
+
+### Changes
+
+- **Finished subagents and progress notes stack as rows.** A background agent's completion notice is one row per agent (✓/✗, description, status; time, duration and spend in the gutter) instead of a multi-line block; its result and transcript path show when expanded. A progress note (ⓘ) loses the blank lines around it, so it sits between tool rows as densely as they do. Nothing to do. Verified by `test/tool-rows.test.ts`.
+
 ## [2.6.3] - 2026-12-06
 
 ### Changes

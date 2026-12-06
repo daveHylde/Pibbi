@@ -74,7 +74,9 @@ import {
 	ACTIVITY_MS,
 	activityDots,
 	activityPhase,
+	agentNoticeRow,
 	agentStats,
+	noteRows,
 	GUTTER_GAP,
 	BACKGROUND_MARKER,
 	agentActivity,
@@ -508,10 +510,29 @@ skillProto.handleMouse = function (event: any) {
 	return { handled: true };
 };
 
+/** pi-subagents' message for finished background agents (several that finish together share one). */
+const AGENT_NOTICE_TYPE = "subagent-notification";
+
+/** A finished-agents message as rows: one per agent, its time, duration and spend in the gutter. */
+function agentNoticeRows(component: any, width: number): string[] {
+	const details = component.message.details;
+	const at = finite(component.timestamp) ? component.timestamp : undefined;
+	return [details, ...(details.others ?? [])].flatMap((notice: any) =>
+		new Rows(agentNoticeRow(notice, Boolean(component._expanded)), {
+			dim: true,
+			pad: component.outputPad,
+			gutter: () => {
+				const time = gutterText(at, finite(notice.durationMs) ? notice.durationMs : undefined, muted);
+				return [`${time}  ${muted(agentStats(Number(notice.totalTokens) || 0, Number(notice.toolUses) || 0))}`, time];
+			},
+		}).render(width),
+	);
+}
+
 // The transcript container (the one holding messages and tool calls): Pi's plain notices
-// (warnings, errors, statuses) and extension messages a renderer draws as plain text (a
-// subagent's completion notice) sit in the center column like replies, and a tool row right after
-// another loses its blank line so consecutive rows stack.
+// (warnings, errors, statuses) and extension messages a renderer draws as plain text sit in the
+// center column like replies. Finished-agent notices and progress notes are rows too, and a row
+// right after another loses its blank line so consecutive rows stack.
 const isPlainText = (c: any) => c?.constructor === Text || c?.constructor?.name === "ThemedText";
 const isTranscriptPart = (c: unknown) =>
 	c instanceof ToolExecutionComponent || c instanceof AssistantMessageComponent || c instanceof UserMessageComponent;
@@ -520,22 +541,32 @@ containerProto.__origRender ??= containerProto.render;
 containerProto.render = function (width: number): string[] {
 	this.__transcript ||= this.children.some(isTranscriptPart);
 	if (!this.__transcript) return containerProto.__origRender.call(this, width);
-	let previousIsTool = false;
+	let previousIsRow = false;
 	const parts = this.children.map((child: any) => {
 		let part: string[];
+		let isRow = child instanceof ToolExecutionComponent;
 		const text = isPlainText(child)
 			? child
 			: child instanceof CustomMessageComponent && isPlainText((child as any).customComponent)
 				? (child as any).customComponent
 				: undefined;
-		if (text) {
+		if (child instanceof CustomMessageComponent && (child as any).message?.customType === AGENT_NOTICE_TYPE && (child as any).message.details) {
+			part = ["", ...agentNoticeRows(child, width)];
+			isRow = true;
+		} else if (text) {
 			const pad = text.paddingX ?? 1;
 			part = (text === child ? placeReply : placeNotice)(child.render(frame(width, pad).inner), width, pad);
-		} else part = child.render(width);
+		} else {
+			part = child.render(width);
+			const note = child instanceof AssistantMessageComponent ? noteRows(part) : undefined;
+			if (note) {
+				part = ["", ...note];
+				isRow = true;
+			}
+		}
 		if (!part.length) return part;
-		const isTool = child instanceof ToolExecutionComponent;
-		if (isTool && previousIsTool && part[0] === "") part = part.slice(1);
-		previousIsTool = isTool;
+		if (isRow && previousIsRow && part[0] === "") part = part.slice(1);
+		previousIsRow = isRow;
 		return part;
 	});
 	this.childLines = { width, children: [...this.children], parts, lines: parts.flat() };
