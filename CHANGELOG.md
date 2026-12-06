@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.7.0] - 2026-12-06
+
+### Changes
+
+- **A repo can set where the handoff doc goes.** `pibbi.handoff.path` in the repo's `.pi/settings.json` (e.g. `docs/wip/<branch>/RESUME.md`, `/` in the branch becomes `-`) makes `handoff_session` move the doc there, commit it on the branch and start the new session from it; `pibbi.handoff.kickoff` sets that session's first message (`<doc>` is the path). Repos without it keep the temp doc. The context nudge no longer stands down for a repo's `/<name>-marathon` command or listens for `context:marathon`: one nudge serves every repo. To use it, add the keys to the repo's `.pi/settings.json` and drop any repo-specific handoff extension. Verified by `test/handoff.test.ts` and `test/context-nudge.test.ts`.
+
 ## [2.6.4] - 2026-12-06
 
 ### Changes
