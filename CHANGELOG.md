@@ -1,10 +1,16 @@
 # Changelog
 
-## [2.7.0] - 2026-12-06
+## [2.8.0] - 2026-12-06
 
 ### Improvements
 
 - **The verify gate fires on any `task_done` that left a diff, scaled to it.** No todo plan needed any more; with no diff the gate is skipped silently. Docs-only diffs get only the SpecReviewer, small code diffs (up to `SMALL_DIFF_LINES`, 50 changed lines) only the Verifier, anything larger all three in parallel. At most 2 rounds (was 3) and a 10-minute reviewer timeout (was 15). Each round ends in one verdict: passed, problems found, or not verified, where a timed-out or throttled reviewer is reported as not verified instead of failing or passing; run `/verify` later to review that work. Nothing to do. Verified by `test/verify-gate.test.ts`.
+
+## [2.7.0] - 2026-12-06
+
+### Changes
+
+- **A repo can set where the handoff doc goes.** `pibbi.handoff.path` in the repo's `.pi/settings.json` (e.g. `docs/wip/<branch>/RESUME.md`, `/` in the branch becomes `-`) makes `handoff_session` move the doc there, commit it on the branch and start the new session from it; `pibbi.handoff.kickoff` sets that session's first message (`<doc>` is the path). Repos without it keep the temp doc. The context nudge no longer stands down for a repo's `/<name>-marathon` command or listens for `context:marathon`: one nudge serves every repo. To use it, add the keys to the repo's `.pi/settings.json` and drop any repo-specific handoff extension. Verified by `test/handoff.test.ts` and `test/context-nudge.test.ts`.
 
 ## [2.6.4] - 2026-12-06
 
