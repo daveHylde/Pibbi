@@ -273,6 +273,48 @@ function inNoteColor(text: string): string {
 	return `${NOTE_COLOR}${text.replace(/\x1b\[(?:0|39)?m/g, (reset) => reset + NOTE_COLOR)}\x1b[39m`;
 }
 
+/**
+ * A placed reply that is only a progress note (one paragraph opened by the note icon): its lines
+ * without the blank lines around them, so it stacks with tool rows. The blank lines' zone marks move
+ * onto the note's first and last line. Undefined for any other reply.
+ */
+export function noteRows(lines: string[]): string[] | undefined {
+	const blank = (line: string) => !stripAnsi(line).trim();
+	const first = lines.findIndex((line) => !blank(line));
+	if (first < 0) return undefined;
+	let last = lines.length - 1;
+	while (blank(lines[last])) last--;
+	const note = lines.slice(first, last + 1);
+	if (!note[0].includes(NOTE_GLYPH) || note.some(blank)) return undefined;
+	const zones = (from: string[]) => from.map((line) => line.match(ZONES)![1]).join("");
+	note[0] = zones(lines.slice(0, first)) + note[0];
+	note[note.length - 1] = zones(lines.slice(last + 1)) + note[note.length - 1];
+	return note;
+}
+
+/** What pi-subagents' `subagent-notification` message carries per finished agent. */
+export interface AgentNotice {
+	description?: string;
+	status?: string;
+	resultPreview?: string;
+	outputFile?: string;
+}
+
+/**
+ * A finished background agent's row: `<✓|✗> <description> <status>`; when expanded, its result
+ * (first 30 lines) and transcript path below.
+ */
+export function agentNoticeRow(notice: AgentNotice, expanded: boolean): string[] {
+	const failed = ["error", "stopped", "aborted"].includes(String(notice.status));
+	const status = failed ? String(notice.status) : notice.status === "steered" ? "completed (steered)" : "completed";
+	const head = `${failed ? iconCell(ICONS.error, RED) : iconCell(ICONS.ok, GREEN)}${oneLine(String(notice.description ?? "agent"))} ${DIM}${status}${RESET}`;
+	if (!expanded) return [head];
+	const preview = String(notice.resultPreview ?? "").replace(/\s+$/, "");
+	const body = preview ? preview.split("\n").slice(0, 30) : [];
+	if (notice.outputFile) body.push(`transcript: ${notice.outputFile}`);
+	return [head, ...body.map((line) => `${INDENT}${DIM}${expandTabs(line)}${RESET}`)];
+}
+
 // Image width in cells from a kitty (`c=`) or iTerm2 (`width=`) graphics sequence.
 const IMAGE_COLUMNS = /\x1b_G[^;\x1b]*\bc=(\d+)|\x1b\]1337;File=[^:\x07]*\bwidth=(\d+)/;
 

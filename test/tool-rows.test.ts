@@ -11,6 +11,8 @@ import { MARK_HANG, transformStatusMarks } from "../extensions/status-icons.ts";
 import {
 	RED,
 	REASONING_PROPERTY,
+	agentNoticeRow,
+	noteRows,
 	SEP,
 	buildRow,
 	buildTurnDiffBlock,
@@ -612,4 +614,29 @@ test("layout: at every width with a gutter, a full gutter still leaves room for 
 		const free = frame(W, 1).iconStart - layout(W).gutter;
 		assert.ok(free >= ACTIVITY_LEAD, `width ${W}: ${free} cells free`);
 	}
+});
+
+test("noteRows: a lone progress note sheds its blank lines and keeps its zone marks; other replies stay", () => {
+	const note = transformStatusMarks("Retry once more.").split("\n")[0];
+	const zone = "\x1b]133;A\x07";
+	const placed = placeReply([zone, "", ` ${note}`, " wraps on.", ""], 160, 1);
+	const rows = noteRows(placed)!;
+	assert.equal(rows.length, 2, "only the note's own lines");
+	assert.ok(rows[0].startsWith(zone), "the dropped line's zone mark moves onto the note");
+	assert.match(plain(rows[1]), /wraps on\./);
+	const reply = transformStatusMarks("\u2714 done.").split("\n")[0];
+	assert.equal(noteRows(placeReply(["", ` ${reply}`], 160, 1)), undefined, "a mark reply is no note");
+	assert.equal(noteRows(placeReply([` ${note}`, "", " more."], 160, 1)), undefined, "a note with a second paragraph stays a reply");
+});
+
+test("agentNoticeRow: one row per finished agent, result and transcript only when expanded", () => {
+	const notice = { description: "Explore agent smoke", status: "completed", resultPreview: "There are 7 agents.\nMore.", outputFile: "/tmp/a.output" };
+	const shut = agentNoticeRow(notice, false).map(plain);
+	assert.equal(shut.length, 1, "collapsed: one row");
+	assert.match(shut[0], /^\S\s+Explore agent smoke completed$/u);
+	const open = agentNoticeRow(notice, true).map(plain);
+	assert.equal(open.length, 4);
+	assert.match(open[3], /transcript: \/tmp\/a\.output/);
+	assert.ok(agentNoticeRow({ ...notice, status: "error" }, false)[0].includes(RED), "a failed agent's row is red");
+	assert.match(plain(agentNoticeRow({ ...notice, status: "steered" }, false)[0]), /completed \(steered\)/);
 });
