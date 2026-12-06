@@ -1,11 +1,17 @@
 # Changelog
 
-## [2.7.0] - 2026-12-06
+## [2.8.0] - 2026-12-06
 
 ### Changes
 
 - **Leaner skill index.** `kickoff` (skill and `/kickoff` prompt), `pibbi-setup` (skill and `/pibbi-setup` prompt), pi-subagents' `workflow-authoring` and pi-starship's `configure-pi-starship` are gone from the index; `scripts/pibbi-setup` itself stays, and `/starship`'s settings chat still works. Exactly one `btw` skill loads, from pi-btw. The workflow tool's description now names the authoring guide's file instead of the skill. Run `scripts/pibbi-setup` directly where you used `/pibbi-setup`.
 - **`/pibbi doctor` names skill collisions and broken skill links.** It scans every skill root (user, `~/.agents/skills`, project, `settings.skills`, Pibbi's manifest, and each loaded skill's directory) and reports a skill name found in more than one place, and a dangling symlink inside a skill root. Nothing to do. Verified by `test/doctor.test.ts` and `npm run smoke`.
+
+## [2.7.0] - 2026-12-06
+
+### Changes
+
+- **A repo can set where the handoff doc goes.** `pibbi.handoff.path` in the repo's `.pi/settings.json` (e.g. `docs/wip/<branch>/RESUME.md`, `/` in the branch becomes `-`) makes `handoff_session` move the doc there, commit it on the branch and start the new session from it; `pibbi.handoff.kickoff` sets that session's first message (`<doc>` is the path). Repos without it keep the temp doc. The context nudge no longer stands down for a repo's `/<name>-marathon` command or listens for `context:marathon`: one nudge serves every repo. To use it, add the keys to the repo's `.pi/settings.json` and drop any repo-specific handoff extension. Verified by `test/handoff.test.ts` and `test/context-nudge.test.ts`.
 
 ## [2.6.4] - 2026-12-06
 
