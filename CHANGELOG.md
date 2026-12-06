@@ -1,10 +1,26 @@
 # Changelog
 
-## [2.15.0] - 2026-12-06
+## [2.17.0] - 2026-12-06
 
 ### Changes
 
 - **The verify gate reviews light by default, full on ship.** `task_done` with a diff now launches one combined `LightReviewer` subagent (new agent definition, no model pin) that checks correctness and spec in one pass: 1 round, 5-minute timeout, no Verifier. Problems found hand over to you instead of looping. Full review (Verifier, CorrectnessReviewer, SpecReviewer in parallel, up to 2 rounds, 10-minute timeout) runs on the ship path: the `verify_gate` tool and `/verify full`. The diff-size tiering (`SMALL_DIFF_LINES`) is gone. A repo's `.pi/settings.json` sets `pibbi.verifyGate.mode` (`light`, `full` or `off`; `/verify` runs it) and an optional `pibbi.verifyGate.quickTest` command the light review runs first on the changed code files, capped at 3 minutes (past that: not verified). A `task_done` skipped by `mode: off` records `gate off` in usage stats. **Action:** set `mode: full` in repos that want the old every-task full review. Verified by `test/verify-gate.test.ts` (gate driven through a fake host with real git) and `npm run smoke`.
+
+## [2.16.0] - 2026-12-06
+
+### Changes
+
+- **`/pibbi stats` looks back 60 days and shows last-used dates.** The default window grows from 14 to 60 days. Every skill, tool and command now shows its last-used date over the whole stats file (`never` if unused; never-used and oldest first), and gate verdict and `task_done` counts are also listed per session as the outcome proxy. The command only reports: it never deletes, hides or rewrites anything. Verified by `npm test` (new tests: the 60-day default, last-used dates, per-session outcomes, and that the stats file and its directory are untouched) and `npm run smoke`.
+
+## [2.15.0] - 2026-12-06
+
+### Features
+
+- **`/to-tickets` self-lints its breakdown before publishing.** Before publishing it checks that every ticket has acceptance criteria, blocking edges reference real tickets and are acyclic, every user story in the spec is covered by some ticket, and no ticket is obviously larger than one context window; it fixes failures itself (adds or splits tickets, repairs edges) without asking. Nothing to do. Verified by `test/prompts.test.ts`.
+
+### Changes
+
+- **`/to-spec` and `/to-tickets` keep drafts out of the feed; `/to-tickets` publishes without asking.** `/to-spec` still opens the spec in your editor with Publish / Edit again / Cancel, but no reply prints the spec body; the final reply gives title and link. `/to-tickets` skips the breakdown quiz and the editor and publishes straight away, since the spec is where you review; its final reply lists one line per ticket (title, link, blockers). Nothing to do.
 
 ## [2.14.0] - 2026-12-06
 

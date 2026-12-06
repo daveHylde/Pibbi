@@ -811,11 +811,14 @@ verify-gate verdicts, `task_done` outcomes (a verdict, `no diff`, or `gate off`)
 edit/write calls each finished subagent made (`subagent_writes`, with a count).
 A failed write is dropped; recording never blocks a tool call.
 
-`/pibbi stats [days]` reads only that file and prints, for the last 14 days
+`/pibbi stats [days]` reads only that file and prints, for the last 60 days
 by default: zero-use skills, tools and commands (against what this session
-has loaded), the top tool errors, gate verdict and `task_done` outcome counts,
-and the sessions where general-purpose subagents made more than 3 writes
-("main writes, subagents read" breached).
+has loaded), every skill, tool and command's last-used date (over the whole
+file, never-used and oldest first), the top tool errors, gate verdict and
+`task_done` outcome counts in total and per session (the outcome proxy), and
+the sessions where general-purpose subagents made more than 3 writes ("main
+writes, subagents read" breached). It only reports: it never deletes, hides
+or rewrites anything.
 
 ## Verify gate
 
