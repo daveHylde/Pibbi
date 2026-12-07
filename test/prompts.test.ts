@@ -132,7 +132,7 @@ test("to-tickets publishes a published spec's breakdown without approval, asks o
 	assert.match(body, /one line each: title, link and what blocks it/);
 });
 
-test("every chain template runs shipped templates, has one arguments slot and repeats none of their text", () => {
+test("every chain template runs shipped templates, has one arguments slot and copies none of their steps", () => {
 	const shipped = prompts();
 	for (const [name, prompt] of shipped) {
 		const steps = chainSteps(prompt.body);
