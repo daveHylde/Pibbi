@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.19.2] - 2026-12-07
+
+### Fixes
+
+- **The ask-user rule offers `/grill-me` instead of `/skill:grill-me`.** Pibbi ships `grill-me` as a prompt, so `/grill-me` works whether or not skill commands are enabled; `/skill:grill-me` failed with `enableSkillCommands: false`. Nothing to do.
+- **Docs and tests no longer name work projects.** The 2.0 spec and two tests used employer repo and host names as examples; they now use neutral ones. Nothing to do.
+
 ## [2.19.1] - 2026-12-06
 
 ### Fixes
