@@ -5,16 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isLimitError } from "../auto-continue/lib.ts";
 
-// How hard a round reviews. Light (default for task_done): one combined LightReviewer, no Verifier. Full (the ship
-// path: verify_gate, `/verify full`): Verifier, CorrectnessReviewer and SpecReviewer in parallel.
-export type Review = "light" | "full";
-export type Mode = Review | "off";
-// rounds: full problems go back to the agent once, a second failed round hands over to the user; light hands over at once.
-// timeoutMs: a subagent that never reports back is not verified instead of wedging the gate.
-export const LIMITS: Record<Review, { rounds: number; timeoutMs: number }> = {
-	light: { rounds: 1, timeoutMs: 5 * 60_000 },
-	full: { rounds: 2, timeoutMs: 10 * 60_000 },
-};
+// The repo's gate mode: on (the diff's size picks the reviewers), full (on, with Standards + Spec forced) or off.
+export type Mode = "on" | "full" | "off";
+// A reviewer that never reports back within REVIEW_TIMEOUT_MS is not verified instead of wedging the gate.
+export const REVIEW_TIMEOUT_MS = 10 * 60_000;
 // The repo's check: still running after CHECK_TIMEOUT_MS it is killed (not verified); a failing one goes back to the
 // agent for fixing up to CHECK_ROUNDS rounds in any mode.
 export const CHECK_TIMEOUT_MS = 10 * 60_000;
@@ -30,12 +24,31 @@ const PROMPT = /(^|\/)(AGENTS|SKILL)\.md$|(^|\/)agents\/[^/]+\.md$/i;
 export const isCode = (file: string): boolean => file !== "" && (PROMPT.test(file) || !(IGNORED.test(file) || DOCS.test(file)));
 const isDocs = (file: string): boolean => file !== "" && !isCode(file) && !IGNORED.test(file);
 
-export type Reviewer = "LightReviewer" | "Verifier" | "CorrectnessReviewer" | "SpecReviewer";
+export type Reviewer = "CombinedReviewer" | "Verifier" | "StandardsReviewer" | "SpecReviewer";
 
-// Who reviews a diff (changed file paths). Nothing reviewable (no diff, only lockfiles or .pi runtime state) → none.
-export function reviewersFor(files: string[], review: Review): Reviewer[] {
-	if (!files.some((f) => isCode(f) || isDocs(f))) return [];
-	return review === "light" ? ["LightReviewer"] : ["Verifier", "CorrectnessReviewer", "SpecReviewer"];
+// One changed file and its changed lines (added + deleted; 0 for a binary file).
+export type FileChange = { file: string; lines: number };
+
+// `git diff --numstat -z` output (`<added>\t<deleted>\t<path>\0` per file, `-` for binary) as FileChanges.
+export function diffStat(numstat: string): FileChange[] {
+	return numstat
+		.split("\0")
+		.filter(Boolean)
+		.map((entry) => {
+			const [added, deleted, ...path] = entry.split("\t");
+			return { file: path.join("\t"), lines: (Number(added) || 0) + (Number(deleted) || 0) };
+		});
+}
+
+// Who reviews a diff. Under SMALL.lines changed lines in at most SMALL.files code files (docs and lockfiles not
+// counted): one CombinedReviewer. Anything larger, or `full`: StandardsReviewer and SpecReviewer in parallel.
+// Nothing reviewable (no diff, only lockfiles or .pi runtime state) → none.
+const SMALL = { lines: 50, files: 2 };
+export function reviewersFor(diff: FileChange[], full = false): Reviewer[] {
+	if (!diff.some(({ file }) => isCode(file) || isDocs(file))) return [];
+	const code = diff.filter(({ file }) => isCode(file));
+	const lines = code.reduce((n, c) => n + c.lines, 0);
+	return !full && lines < SMALL.lines && code.length <= SMALL.files ? ["CombinedReviewer"] : ["StandardsReviewer", "SpecReviewer"];
 }
 
 export const CHECK_KEY = "pibbi.verifyGate.check";
@@ -48,10 +61,10 @@ const verifyGateConfig = (json: string | undefined): any => {
 const nonEmpty = (s: unknown): string | undefined => (typeof s === "string" && s.trim() !== "" ? s : undefined);
 
 // The repo's `pibbi.verifyGate.mode` from its `.pi/settings.json`: `on` (default) or `off`. The old `light` reads as
-// on and `full` as on with the full review forced. Unreadable or unknown values fall back to on (the light review).
+// on and `full` as on with Standards + Spec forced. Unreadable or unknown values fall back to on.
 export function gateSettings(json: string | undefined): { mode: Mode } {
 	const mode = verifyGateConfig(json)?.mode;
-	return { mode: mode === "full" || mode === "off" ? mode : "light" };
+	return { mode: mode === "full" || mode === "off" ? mode : "on" };
 }
 
 // The repo's check command, run before any reviewer with the changed code files as its arguments (`"$@"`).
@@ -203,14 +216,13 @@ export function judge(reports: Partial<Record<Reviewer, string>>, check?: Gate |
 export const overall = (verdicts: Verdict[]): Verdict =>
 	verdicts.includes("problems found") ? "problems found" : verdicts.includes("not verified") ? "not verified" : "passed";
 
-// Rounds before the gate hands over: CHECK_ROUNDS when a check failed this round, else the review's cap.
-export const roundCap = (review: Review, checkFailed = false): number => (checkFailed ? CHECK_ROUNDS : LIMITS[review].rounds);
-
 // What follows a round: done, back to the agent to fix, stop at the round cap, or report what could not be verified.
-export function nextStep(verdict: Verdict, round: number, review: Review, checkFailed = false): "done" | "fix" | "stop" | "not verified" {
+// Reviewer findings always go back once (a task gets one review round; later rounds run the checks only); a failing
+// check loops back until it passes or CHECK_ROUNDS rounds have run, then the gate hands over to the user.
+export function nextStep(verdict: Verdict, round: number, checkFailed = false): "done" | "fix" | "stop" | "not verified" {
 	if (verdict === "passed") return "done";
 	if (verdict === "not verified") return "not verified";
-	return round >= roundCap(review, checkFailed) ? "stop" : "fix";
+	return checkFailed && round >= CHECK_ROUNDS ? "stop" : "fix";
 }
 
 const text = (content: unknown): string =>

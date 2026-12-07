@@ -388,8 +388,8 @@ Subagents are specialists, so they get minimal context by default:
   `smallest-change`. The orchestration rules (`output-style`,
   `subagent-dispatch`, `main-thread-writes`, `one-slice`, `human-steps`) are main's.
 - No Pi docs block and no memory policy; harness and memory questions are main's.
-- Pibbi's Explore, Verifier, CorrectnessReviewer, LightReviewer, Researcher and Browser load
-  no skill index (`skills: false`); Diagnoser and SpecReviewer load their one skill.
+- Pibbi's Explore, Verifier, CombinedReviewer, StandardsReviewer, SpecReviewer, Researcher
+  and Browser load no skill index (`skills: false`); Diagnoser loads its one skill.
 
 A subagent is recognised by the `<active_agent name="…"/>` marker
 pi-subagents puts in its prompt.
@@ -828,14 +828,22 @@ the gate checks it. No diff: skipped silently.
 Every round first runs the repo's **check command** (on `task_done`, `/verify`
 and `verify_gate` alike). If it fails, no reviewer launches: the failing output
 goes back to the agent, which must fix it (it cannot be dismissed), for up to
-3 rounds. Once it passes, the review runs:
+3 rounds, then it goes to you. Once it passes, reviewers sized by the diff
+run (10-minute timeout):
 
-- **Default**: one `LightReviewer` subagent checks correctness and spec in one
-  pass, 1 round, 5-minute timeout.
-- **Full**: Verifier, CorrectnessReviewer and SpecReviewer in parallel, up to
-  2 rounds (findings go back to the agent once), 10-minute timeout. The ship
-  path always runs full: the `verify_gate` tool (autoship, PR flows) and
-  `/verify full`.
+- **Small diff** (under 50 changed lines in at most 2 code files; docs and
+  lockfiles not counted): one `CombinedReviewer` covers standards and spec. It
+  reads the code and runs nothing.
+- **Larger diff**: `StandardsReviewer` (bugs, callers, coding standards,
+  skipping what tooling enforces) and `SpecReviewer` (the spec only, quoting
+  the spec line behind each finding) in parallel, each with fresh context.
+  Their reports are posted side by side, unmerged and unranked. `/verify full`
+  and mode `full` force these two.
+
+Each task gets **one review round** per repo. The agent fixes or dismisses
+each finding with a reason and calls `task_done` again; from then on only the
+check re-runs. The `verify_gate` tool (autoship, PR flows) applies the same
+size rule to the whole branch diff from its fork point.
 
 Each round ends passed, problems found, or not verified (a check or reviewer
 timed out or was throttled, or no check command is configured). `/verify` runs
@@ -856,8 +864,8 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   change it. A docs-only change runs no check. Unset: the reviewers still
   run, but the result is "not verified, no checks configured".
 - `mode`: `on` (default) or `off` (`task_done` skips the gate; `/verify`
-  still runs it). The old `light` reads as `on`, and `full` as `on` with the
-  full review on every `task_done`.
+  still runs it). The old `light` reads as `on`, and `full` as `on` with
+  StandardsReviewer and SpecReviewer on every diff.
 - Deprecated, still honoured with a note in the report: `quickTest` (runs as
   the check, files appended) and `.pi/verify-gate.json` `{"command": "..."}`.
   `check` wins over both.

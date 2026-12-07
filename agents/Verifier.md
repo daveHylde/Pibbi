@@ -1,7 +1,7 @@
 ---
 name: Verifier
 display_name: Verifier
-description: "Prove a claim by running it: run the test suite, the gate command or a reproduction, and report what actually happened. Use after a change to find out whether it works, and for any claim that can be settled by running something. Reports pass or fail with evidence and does not fix. For reading a diff and judging it, use CorrectnessReviewer instead."
+description: "Prove a claim by running it: run the test suite, the gate command or a reproduction, and report what actually happened. Use after a change to find out whether it works, and for any claim that can be settled by running something. Reports pass or fail with evidence and does not fix. For reading a diff and judging it, use StandardsReviewer instead."
 tools: read, bash, grep, find, ls, ext:pi-lsp/lsp_diagnostics, ext:pi-lsp/lsp_definition, ext:pi-lsp/lsp_references, ext:pi-lsp/lsp_hover, ext:pi-lsp/lsp_symbols
 extensions: [pi-lsp]
 skills: false

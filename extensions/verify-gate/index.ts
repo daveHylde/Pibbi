@@ -11,17 +11,16 @@ import {
 	type CheckConfig,
 	checkConfig,
 	conversation,
+	diffStat,
 	fastForwarded,
 	type Gate,
 	gateSettings,
 	isCode,
 	judge,
-	LIMITS,
 	mergeAdjusted,
 	nextStep,
 	overall,
-	type Review,
-	roundCap,
+	REVIEW_TIMEOUT_MS,
 	type Reviewer,
 	reviewersFor,
 	snapshot,
@@ -37,12 +36,15 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // repo's base is taken, so the agent cannot weaken it mid-task) with the changed code files as `"$@"`. A failing
 // check goes straight back to the agent, no reviewer launched, and cannot be dismissed; a timed-out one or none
 // configured leaves the round not verified (a docs- or deletion-only diff runs no check and that is no gap).
-// `pibbi.verifyGate.mode` is on (default; read `light` as on: one combined LightReviewer, 1 round) or off (task_done
-// skips the gate, /verify still runs); `full` (and verify_gate, `/verify full`) runs Verifier, CorrectnessReviewer
-// and SpecReviewer in parallel, up to 2 rounds. A failing check gets up to CHECK_ROUNDS rounds in any mode.
+// `pibbi.verifyGate.mode` is on (default; `light` reads as on) or off (task_done skips the gate, /verify still runs).
+// The diff's size picks the reviewers (`reviewersFor`): under 50 changed lines in at most 2 code files, one
+// CombinedReviewer; anything larger, StandardsReviewer and SpecReviewer in parallel, their reports posted side by
+// side, unmerged. Mode `full` (read as on) and `/verify full` force the two. A task gets one review round per repo
+// (`reviewed`): main fixes or dismisses the findings, and later rounds run the checks only. A failing check loops back
+// until it passes or CHECK_ROUNDS rounds have run, then goes to the user.
 // The legacy `quickTest` and `.pi/verify-gate.json` still serve as the check, with a deprecation note.
 // Every round ends in one verdict (passed, problems found, not verified), posted through `conclude`. Autoship calls the blocking `verify_gate` tool before pushing: it
-// reviews the whole branch (from its fork point off the default branch) in the given repo and returns the findings as
+// reviews the whole branch (from its fork point off the default branch, sized over that diff) in the given repo and returns the findings as
 // the tool result, so the agent fixes and calls it again inside the same turn. For every git repo touched during the task
 // (session cwd, edit/write targets, `cd` targets in bash — so `wt` worktrees count), diff a
 // snapshot of the working tree (the repo's base) against one taken now. The base is taken when the repo is
@@ -55,13 +57,13 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // The SpecReviewer sees only the user's requests since the repo's base was taken or checkpointed.
 // The task (and its snapshots) ends when a round passes or task_done finds nothing new to check.
 // Reviewer findings can be dismissed by calling task_done unchanged; a check or Verifier failure cannot — closing
-// with one unresolved ends the task with a warning to the user, not a silent close. After the round cap (LIMITS) of failed
-// rounds the gate also ends the task and hands the findings to the user. Either way state is reset, never stuck.
+// with one unresolved ends the task with a warning to the user, not a silent close. After CHECK_ROUNDS rounds with a
+// failing check the gate also ends the task and hands the failures to the user. Either way state is reset, never stuck.
 // shortcut: work never verified (no gate run passed) keeps its snapshots, so the next gate run or /verify reviews it too; add a reset command if that bites.
 const CD = /(?:^|[;&|(]\s*)cd\s+("[^"]+"|'[^']+'|[^\s;&|)]+)/g;
 
 // `tests`: the changed code files that still exist, the check's arguments.
-type Change = { root: string; base: string; files: string[]; tests: string[]; review: Review; reviewers: Reviewer[]; check: CheckConfig; state: string; head?: string; since?: string };
+type Change = { root: string; base: string; files: string[]; tests: string[]; reviewers: Reviewer[]; check: CheckConfig; state: string; head?: string; since?: string };
 
 // `exec` runs the check in its own process group (tests stub it).
 export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
@@ -72,6 +74,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	const bases = new Map<string, Base>(); // repo root -> working-tree snapshot (and HEAD) when first seen or last passed
 	const checked = new Map<string, string>(); // repo root -> snapshot the gate last ran on
 	const failing = new Set<string>(); // repo roots whose last check or Verifier run did not pass
+	const reviewed = new Set<string>(); // repo roots whose review round this task is spent: later rounds run checks only
 
 	// pi.exec has no env option, so env vars go through `env`.
 	const git = async (cwd: string, args: string[], env: Record<string, string> = {}) => {
@@ -96,15 +99,13 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		else notify(`verify-gate: could not snapshot ${root}; changes there will not be checked`);
 	}
 
-	// `force` (verify_gate, `/verify full`) overrides each repo's configured mode; `manual` (/verify) ignores `off`.
-	// `off` lists repos skipped as off.
-	async function changes(manual: boolean, only?: string, force?: Review, off: string[] = []): Promise<Change[]> {
+	// `full` (`/verify full`) forces Standards + Spec; `manual` (/verify) ignores `off`. `off` lists repos skipped as off.
+	async function changes(manual: boolean, only?: string, full = false, off: string[] = []): Promise<Change[]> {
 		const out: Change[] = [];
 		for (const [root, stored] of bases) {
 			if (only && root !== only) continue;
 			const mode = gateSettings(await readFile(join(root, ".pi", "settings.json"), "utf8").catch(() => undefined)).mode;
-			const review = force ?? (mode === "off" && manual ? "light" : mode);
-			if (review === "off") {
+			if (mode === "off" && !manual) {
 				off.push(root);
 				continue;
 			}
@@ -115,13 +116,14 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			if (!state) notify(`verify-gate: could not snapshot ${root}; skipped`);
 			if (!state || state === b.tree || checked.get(root) === state) continue;
 			const base = await mergeAdjusted(g, b.tree, b.head);
-			const changed = ((await git(root, ["diff", "--name-only", base, state])) ?? "").split("\n").filter(Boolean);
-			const reviewers = reviewersFor(changed, review);
+			const diff = diffStat((await git(root, ["diff", "--numstat", "-z", "--no-renames", base, state])) ?? "");
+			const changed = diff.map((d) => d.file);
+			const reviewers = reviewersFor(diff, full || mode === "full");
 			const code = changed.filter(isCode);
 			const files = code.length > 0 ? code : changed;
 			const kept = ((await git(root, ["diff", "--name-only", "--diff-filter=d", base, state])) ?? "").split("\n").filter(Boolean);
 			const tests = kept.filter(isCode);
-			if (reviewers.length > 0) out.push({ root, base, files, tests, review, reviewers, check: b.check ?? {}, state, head: await git(root, ["rev-parse", "HEAD"]), since: b.since });
+			if (reviewers.length > 0) out.push({ root, base, files, tests, reviewers, check: b.check ?? {}, state, head: await git(root, ["rev-parse", "HEAD"]), since: b.since });
 		}
 		return out;
 	}
@@ -199,7 +201,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		name: "task_done",
 		label: "Task done",
 		description:
-			"Declare the current coding task completely finished. If the task left a diff, the verify gate checks it once this turn ends: the repo's check command first, then by default one combined reviewer (correctness and spec); repos can configure full review or none.",
+			"Declare the current coding task completely finished. If the task left a diff, the verify gate checks it once this turn ends: the repo's check command first, then reviewers sized by the diff, once per task (later calls re-run the checks only); repos can force the two-reviewer set or turn the gate off.",
 		promptSnippet: "Declare a coding task finished (the verify gate then reviews any diff it left)",
 		promptGuidelines: [
 			"Call task_done once, at the end of the turn, when a coding task is fully finished: every requested change made and nothing left to ask the user. Do not call it for read-only answers, partial progress, or when stopping to ask a question. The verify gate then reviews whatever the task changed; with no diff it is skipped. After fixing verify-gate findings, call it again.",
@@ -212,13 +214,13 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	});
 
 	pi.registerCommand("verify", {
-		description: "Run the verify gate (the repo's check, then its review; `full`: Verifier, CorrectnessReviewer and SpecReviewer) on the changes not yet verified, even with the gate off",
+		description: "Run the verify gate (the repo's check, then reviewers sized by the diff; `full`: StandardsReviewer and SpecReviewer) on the changes not yet verified, even with the gate off",
 		handler: async (args, ctx) => {
 			await ctx.waitForIdle();
 			if (running) return ctx.ui.notify("verify-gate: already running", "warning");
 			notify = (msg) => ctx.ui.notify(msg, "warning");
 			await track(ctx.cwd, ctx);
-			await gate(ctx, true, undefined, args.trim() === "full" ? "full" : undefined);
+			await gate(ctx, true, undefined, args.trim() === "full");
 		},
 	});
 
@@ -257,7 +259,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		name: "verify_gate",
 		label: "Verify gate",
 		description:
-			"Run the full verify gate (the repo's check, then Verifier, CorrectnessReviewer and SpecReviewer) on everything the current branch of a repo changed since it forked from the default branch, and wait for the result. Used by autoship before pushing.",
+			"Run the verify gate (the repo's check, then reviewers sized by the diff) on everything the current branch of a repo changed since it forked from the default branch, and wait for the result. Used by autoship before pushing.",
 		promptSnippet: "Run the verify gate on a branch and wait for the result (autoship calls it before pushing)",
 		parameters: Type.Object({ path: Type.String({ description: "Any path inside the repo/worktree being shipped" }) }),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
@@ -274,15 +276,16 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 				if (!tree) return text(`verify-gate: could not find where ${root} forked from ${upstream}.`);
 				bases.set(root, { tree, head: fork, check: await readCheck(root) });
 				checked.delete(root);
+				reviewed.delete(root);
 			}
-			return text((await gate(ctx, false, root, "full")) ?? "verify-gate: no changes on this branch to verify — passed.");
+			return text((await gate(ctx, false, root)) ?? "verify-gate: no changes on this branch to verify — passed.");
 		},
 	});
 
 	// One gate round over every tracked repo with unchecked changes. `manual` (/verify) only changes the empty case.
 	// With `only` (verify_gate), it checks just that repo and returns the result instead of posting it as a message.
-	// `force` overrides the repos' configured modes.
-	async function gate(ctx: ExtensionContext, manual: boolean, only?: string, force?: Review): Promise<string | undefined> {
+	// `full` forces Standards + Spec.
+	async function gate(ctx: ExtensionContext, manual: boolean, only?: string, full = false): Promise<string | undefined> {
 		running = true;
 		let result: string | undefined;
 		const post = (content: string, details?: { summary: string }, trigger = false) => {
@@ -301,7 +304,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		// verify_gate (`only`) settles just its repo; other repos' pending reviews and failures stay.
 		const endTask = () => {
 			for (const m of [bases, checked]) only ? m.delete(only) : m.clear();
-			only ? failing.delete(only) : failing.clear();
+			for (const s of [failing, reviewed]) only ? s.delete(only) : s.clear();
 			rounds = 0;
 		};
 		const failingHere = () => (only ? [...failing].filter((r) => r === only) : [...failing]);
@@ -318,7 +321,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		};
 		try {
 			const off: string[] = [];
-			const todo = await changes(manual, only, force, off);
+			const todo = await changes(manual, only, full, off);
 			if (todo.length === 0) {
 				if (manual) ctx.ui.notify("verify-gate: no unverified changes", "info");
 				if (failingHere().length > 0) stillFailing();
@@ -330,9 +333,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 				return result;
 			}
 			rounds++;
-			// A round with any full repo gets the full round cap.
-			const review: Review = todo.some((c) => c.review === "full") ? "full" : "light";
-			ctx.ui.setStatus("verify-gate", `verify-gate: ${review} round ${rounds} on ${todo.length} repo(s)…`);
+			ctx.ui.setStatus("verify-gate", `verify-gate: round ${rounds} on ${todo.length} repo(s)…`);
 
 			const branch = ctx.sessionManager.getBranch();
 			const reports = await Promise.all(
@@ -341,34 +342,44 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					const history = conversation(branch, 6000, c.since);
 					const scope = `Repo ${c.root}. The change is \`git diff ${c.base} ${c.state}\` (two tree snapshots: before this task or its last passed review, and now; the working tree matches the second). Ignore other uncommitted changes — they predate the task. Changed files: ${c.files.join(", ")}.`;
 					const ending = "Do not modify files. End with exactly one line: `VERDICT: PASS`, `VERDICT: FAIL` or `VERDICT: UNVERIFIABLE`.";
-					const findings = "End with exactly one line: `FINDINGS: NONE` or `FINDINGS: <count>`.";
-					// The check runs before any reviewer; one that did not pass launches none.
+					const findings = "List each finding on its own line as `- <file>:<line> — <short text>`, then why it matters. End with exactly one line: `FINDINGS: NONE` or `FINDINGS: <count>`.";
+					const tooling = "Skip anything tooling enforces (type-check, lint, format, tests).";
+					// The check runs before any reviewer; one that did not pass launches none. A spent review round: checks only.
 					const check = await runCheck(c);
 					const ran = typeof check === "object" ? check : undefined;
-					const reviewers = ran && !ran.ok ? [] : c.reviewers;
+					const spent = reviewed.has(c.root);
+					const reviewers = (ran && !ran.ok) || spent ? [] : c.reviewers;
 					const checkNote = ran
 						? `The repo's checks \`${ran.command}\` already ran on the changed files and passed; do not rerun them.`
 						: check === "unconfigured"
 							? "No checks are configured; run none."
 							: "No tests ran; do not run any.";
 					const spec = `Spec — the user's request:\n"""\n${prompt}\n"""\nThe user's messages since this change began, oldest first. Decisions the user made here (including answers to clarifying questions) are part of the spec:\n"""\n${history}\n"""\nThese requests may concern other repos: judge only what belongs in this repo, and never report a request as missing when the change it asks for belongs to another repo.`;
-					const timeout = LIMITS[c.review].timeoutMs;
+					const timeout = REVIEW_TIMEOUT_MS;
 					const tasks: Record<Reviewer, () => Promise<string>> = {
-						// The check already ran, so the reviewer reads its result instead of running tests itself.
-						LightReviewer: () =>
-							runAgent("LightReviewer", `${scope}\nReview correctness and spec in one pass. Report only real problems, not style.\n${checkNote}\n${spec}\n${findings}`, c.root, timeout),
+						// The check already ran, so the reviewers read its result instead of running tests themselves.
+						CombinedReviewer: () =>
+							runAgent(
+								"CombinedReviewer",
+								`${scope}\nReview standards (bugs, callers, the repo's coding standards) and spec in one pass. ${tooling} Report only real problems.\n${checkNote}\n${spec}\nQuote the spec line behind each spec finding.\n${findings}`,
+								c.root,
+								timeout,
+							),
 						Verifier: () => {
 							const task = ran
 								? `${scope}\nThe repo's checks \`${ran.command}\` already ran and passed; do not rerun them. Run only checks they do not cover that exercise the changed code. ${ending}`
 								: `${scope}\nRun this repo's real gate (tests, type-check, lint, build) and any check that exercises the changed code. ${ending}`;
 							return runAgent("Verifier", task, c.root, timeout);
 						},
-						CorrectnessReviewer: () => runAgent("CorrectnessReviewer", `${scope}\nReview correctness, safety and edge cases. Report only real problems, not style. ${findings}`, c.root, timeout),
-						SpecReviewer: () => runAgent("SpecReviewer", `${scope}\n${spec}\n${findings}`, c.root, timeout),
+						StandardsReviewer: () =>
+							runAgent("StandardsReviewer", `${scope}\nReview bugs, callers of changed code and the repo's coding standards; not the spec. ${tooling} Report only real problems.\n${checkNote}\n${findings}`, c.root, timeout),
+						SpecReviewer: () => runAgent("SpecReviewer", `${scope}\n${spec}\nCheck the spec only. Quote the spec line behind each finding.\n${findings}`, c.root, timeout),
 					};
 					const texts = await Promise.all(reviewers.map((r) => tasks[r]()));
 					const reports = Object.fromEntries(reviewers.map((r, i) => [r, texts[i]])) as Partial<Record<Reviewer, string>>;
 					const j = judge(reports, check);
+					// The task's one review round is spent once its reviewers all reported (not timed out or throttled).
+					if (reviewers.length > 0 && reviewers.every((r) => j.status[r] !== "not verified")) reviewed.add(c.root);
 					// Checkpoint: the next round reviews only what changes after this passed state, against later requests.
 					if (j.verdict === "passed") bases.set(c.root, { tree: c.state, head: c.head, since: branch.at(-1)?.id, check: c.check });
 					// Not verified: nothing was judged, so a later /verify reviews the same state again.
@@ -380,14 +391,16 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 						: check === "unconfigured"
 							? ["Checks not verified (none configured)"]
 							: [];
-					const status = [...checkStatus, ...reviewers.map((r) => `${r} ${j.status[r]}`)].join(" · ");
+					const status = [...checkStatus, ...reviewers.map((r) => `${r} ${j.status[r]}`), ...(spent ? ["reviewed earlier this task"] : [])].join(" · ");
 					const checkText = ran ? `#### Checks \`${ran.command}\` (exit ${ran.code})\n\`\`\`\n${ran.output}\n\`\`\`\n\n` : "";
 					// On the summary line too: a passed round posts only the summary.
 					const deprecated = c.check.deprecated ? ` (\`${c.check.deprecated}\` is deprecated; set ${CHECK_KEY} in .pi/settings.json, files arrive as "$@")` : "";
-					const sections = reviewers.map((r) => `#### ${r === "SpecReviewer" ? "SpecReviewer (standards + spec)" : r}\n${reports[r]}`).join("\n\n");
+					// Each reviewer's report verbatim under its own heading: never merged or reranked.
+					const sections = reviewers.map((r) => `#### ${r}\n${reports[r]}`).join("\n\n");
 					return {
 						verdict: j.verdict,
 						checkFailed: j.verifierOk === false && !!ran && !ran.ok,
+						reviewedNow: reviewers.length > 0,
 						unconfigured: check === "unconfigured",
 						line: `${c.root}: ${status}${deprecated}`,
 						text: `### ${c.root}\n${status}${deprecated}\n\n${checkText}${sections}`,
@@ -401,7 +414,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			// Shown collapsed in the terminal; the full reports stay in `content` for the agent and the expanded view.
 			const summary = (head: string) => [head, ...reports.map((r) => `  ${r.line}`)].join("\n");
 			const checkFailed = reports.some((r) => r.checkFailed);
-			const step = nextStep(verdict, rounds, review, checkFailed);
+			const step = nextStep(verdict, rounds, checkFailed);
 			if ((step === "done" || step === "not verified") && failingHere().length > 0) {
 				stillFailing(); // another repo's earlier check or Verifier failure is unresolved
 				return result;
@@ -424,15 +437,17 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 				return result;
 			}
 			if (step === "stop") {
+				const after = `stopping after ${rounds} rounds`;
 				endTask(); // handing over: the user decides; a later task starts fresh
-				const cap = roundCap(review, checkFailed);
-				const after = `stopping after ${cap} round${cap === 1 ? "" : "s"}`;
-				const stop = only ? `${after}; do not push or merge, stop and report the findings to the user as a blocker` : `${after}; over to you`;
+				const stop = only ? `${after}; do not push or merge, stop and report the failing checks to the user as a blocker` : `${after}; over to you`;
 				conclude(verdict, `${header} — ${stop}.\n\n${body}`, { summary: summary(`${header} — ${stop}.`) });
 				return result;
 			}
 			const again = only ? "call verify_gate again" : "call task_done again";
-			const instruction = `Fix the real problems below, then ${again}; the gate will re-check. Reviewer points you judge wrong may be ignored: say why, and ${again} without changing anything. A failing check or Verifier cannot be dismissed that way — fix it, or stop and tell the user why it cannot be fixed.`;
+			const findingsNote = reports.some((r) => r.reviewedNow)
+				? ` Fix or dismiss each reviewer finding, giving the reason for a dismissal; this task's review round is spent, so the gate re-runs only the checks. To dismiss them all, say why and ${again} without changing anything.`
+				: "";
+			const instruction = `Fix the real problems below, then ${again}.${findingsNote} A failing check cannot be dismissed — fix it, or stop and tell the user why it cannot be fixed.`;
 			conclude(verdict, `${header}\n\n${instruction}\n\n${body}`, { summary: summary(header) }, true);
 			return result;
 		} finally {
