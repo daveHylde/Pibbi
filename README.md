@@ -853,7 +853,9 @@ Each task gets **one review round** per repo. The agent fixes or dismisses
 each finding with a reason and calls `task_done` again; from then on only the
 check re-runs. A round that ends not verified frees the review round, so the
 next one reviews again. The `verify_gate` tool (autoship, PR flows) applies the same
-size rule to the whole branch diff from its fork point.
+size rule to the whole branch diff from its fork point, with a review round of
+its own even when `task_done` already spent one; its later rounds re-run only
+the check.
 
 **Prove it works** (`verify_gate` only): when the repo names a skill in
 `proveItWorks`, every `verify_gate` round whose check ran and passed also has
@@ -887,7 +889,8 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   ignore them. Capped at 10 minutes; past that its whole process group is
   killed and the round is not verified. A non-zero exit is a problem found.
   It is read when the task starts, so edits made during the task do not
-  change it. A docs-only change runs no check; one that only deletes code
+  change it; `verify_gate` reads it as committed at the branch's fork point
+  (absent there: the one read at task start, else the working tree). A docs-only change runs no check; one that only deletes code
   runs it with no arguments. Unset: the reviewers still
   run, but the result is "not verified, no checks configured".
 - `proveItWorks`: the name of a skill the prove-it-works agent loads and

@@ -36,7 +36,7 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // Verify/review gate. It runs automatically when the agent calls `task_done` and the task left a diff, with or
 // without a todo plan; no diff skips it silently. `/verify` runs the same gate on demand. Every round first runs the
 // repo's check command (`pibbi.verifyGate.check` in `.pi/settings.json`, captured from the working tree when the
-// repo's base is taken, so the agent cannot weaken it mid-task) with the changed code files as `"$@"`. A failing
+// repo's base is taken, and by verify_gate as committed at the branch's fork point, so the agent cannot weaken it) with the changed code files as `"$@"`. A failing
 // check goes straight back to the agent, no reviewer launched, and cannot be dismissed; a timed-out one or none
 // configured leaves the round not verified (a docs-only diff runs no check and that is no gap; one whose code changes
 // are all deletions runs it with no arguments).
@@ -56,7 +56,8 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // finding (its `<file>:<line> — <short text>` line, `findingsOf`) also goes to usage stats as a `findings` event per
 // repo, which /retro reads to propose checks for repeats. Autoship calls the blocking `verify_gate` tool before pushing: it
 // reviews the whole branch (from its fork point off the default branch, sized over that diff) in the given repo and returns the findings as
-// the tool result, so the agent fixes and calls it again inside the same turn. For every git repo touched during the task
+// the tool result, so the agent fixes and calls it again inside the same turn. Each ship (`shipping`) starts with a fresh
+// review round even when task_done spent one; its later rounds run the checks only. For every git repo touched during the task
 // (session cwd, edit/write targets, `cd` targets in bash — so `wt` worktrees count), diff a
 // snapshot of the working tree (the repo's base) against one taken now. The base is taken when the repo is
 // first seen, moves to the reviewed state when the repo passes a round (checkpoint), and is carried over
@@ -90,6 +91,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	const checked = new Map<string, string>(); // repo root -> snapshot the gate last ran on
 	const failing = new Set<string>(); // repo roots whose last check or prove-it-works run did not pass
 	const reviewed = new Set<string>(); // repo roots whose review round this task is spent: later rounds run checks only
+	const shipping = new Set<string>(); // repo roots with a verify_gate ship under way: its later rounds keep its base
 
 	// pi.exec has no env option, so env vars go through `env`.
 	const git = async (cwd: string, args: string[], env: Record<string, string> = {}) => {
@@ -104,10 +106,13 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		const common = await git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
 		return basename(url ? url.replace(/\.git$/, "") : common ? dirname(common) : root);
 	};
-	// The repo's check config as it is now in the working tree; taken with each new base.
-	const readCheck = async (root: string) => {
-		const read = (f: string) => readFile(join(root, ".pi", f), "utf8").catch(() => undefined);
-		return checkConfig(await read("settings.json"), await read("verify-gate.json"));
+	// The repo's check config as it is now in the working tree, taken with each new base; with `rev`, as committed
+	// there, and undefined when neither config file exists at `rev`.
+	const readCheck = async (root: string, rev?: string): Promise<CheckConfig | undefined> => {
+		const read = (f: string) => (rev ? git(root, ["show", `${rev}:.pi/${f}`]) : readFile(join(root, ".pi", f), "utf8").catch(() => undefined));
+		const settings = await read("settings.json");
+		const gateFile = await read("verify-gate.json");
+		return rev && settings === undefined && gateFile === undefined ? undefined : checkConfig(settings, gateFile);
 	};
 
 	// Record the repo containing `dir` (if any) with its working-tree snapshot, once per prompt.
@@ -290,15 +295,22 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			notify = (msg) => ctx.ui.notify(msg, "warning");
 			const root = await git(resolve(ctx.cwd, params.path), ["rev-parse", "--show-toplevel"]);
 			if (!root) return text(`verify-gate: ${params.path} is not inside a git repo.`);
-			if (rounds === 0 || !bases.has(root)) {
-				// A new ship check (or a repo no earlier round tracked): review the whole branch, not just this session's changes.
+			if (!shipping.has(root)) {
+				// A new ship: review the whole branch from its fork point with a fresh review round, even when task_done
+				// already spent one on part of it. Later verify_gate rounds of the same ship run the checks only.
 				const upstream = (await git(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])) ?? "origin/main";
 				const fork = await git(root, ["merge-base", "HEAD", upstream]);
 				const tree = fork && (await git(root, ["rev-parse", `${fork}^{tree}`]));
 				if (!tree) return text(`verify-gate: could not find where ${root} forked from ${upstream}.`);
-				bases.set(root, { tree, head: fork, check: await readCheck(root) });
+				// The check as committed at the fork point, so the branch cannot weaken it; a fork point without one falls
+				// back to the config captured at task start, else the working tree.
+				const check = (await readCheck(root, fork)) ?? bases.get(root)?.check ?? (await readCheck(root));
+				bases.set(root, { tree, head: fork, check });
 				checked.delete(root);
 				reviewed.delete(root);
+				shipping.add(root);
+				rounds = 0;
+				failedRounds = 0;
 			}
 			return text((await gate(ctx, false, root)) ?? "verify-gate: no changes on this branch to verify — passed.");
 		},
@@ -326,7 +338,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		// verify_gate (`only`) settles just its repo; other repos' pending reviews and failures stay.
 		const endTask = () => {
 			for (const m of [bases, checked]) only ? m.delete(only) : m.clear();
-			for (const s of [failing, reviewed]) only ? s.delete(only) : s.clear();
+			for (const s of [failing, reviewed, shipping]) only ? s.delete(only) : s.clear();
 			rounds = 0;
 			failedRounds = 0;
 		};
@@ -464,7 +476,10 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 				// Nothing to fix, so no turn; the unverified repos keep their base for a later /verify, which reviews them again.
 				rounds = 0;
 				failedRounds = 0;
-				for (const c of todo) reviewed.delete(c.root);
+				for (const c of todo) {
+					reviewed.delete(c.root);
+					shipping.delete(c.root); // the ship stopped: the next verify_gate starts a new one
+				}
 				const reasons = [
 					...(reports.some((r) => r.unconfigured) ? [`no checks configured (set ${CHECK_KEY} in .pi/settings.json)`] : []),
 					...(reports.some((r) => r.stalled) ? ["a check or reviewer timed out or was throttled"] : []),

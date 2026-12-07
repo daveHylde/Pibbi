@@ -680,6 +680,66 @@ test("verify_gate sizes the reviewers over the whole branch diff from the fork p
 	expect(big.execs.length).toBe(2);
 });
 
+test("verify_gate starts a ship from the fork point with a fresh review round, even after task_done spent one", async () => {
+	const h = await gateHost(passing);
+	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	await h.write("a.ts", "2\n");
+	await h.taskDone(); // the task's review round is spent
+	await h.write("a.ts", "3\n");
+	h.commit("fix");
+	const text = await h.verifyGate();
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]); // the whole branch is reviewed
+	expect(text).toContain("round 1: problems found");
+	expect(h.prompts.CombinedReviewer).toContain(`git diff ${h.sh("git", ["rev-parse", "origin/main^{tree}"]).stdout.trim()} `);
+	h.reply = passReply;
+	await h.write("a.ts", "4\n");
+	h.commit("fix again");
+	expect(await h.verifyGate()).toContain("round 2: passed");
+	expect(h.spawned.length).toBe(2); // later rounds of the same ship run the checks only
+});
+
+test("verify_gate takes the check from the fork point; absent there, the one captured at task start, else the working tree", async () => {
+	const checks = (h: Awaited<ReturnType<typeof gateHost>>) => h.execs.map((e) => e.args[1]);
+	// the branch weakening its own check does not count
+	const weakened = await gateHost(passing);
+	await weakened.settings({ check: "false" });
+	await weakened.write("a.ts", "2\n");
+	weakened.commit("weaken");
+	expect(await weakened.verifyGate()).toContain("passed");
+	expect(checks(weakened)).toEqual(["true"]);
+	// the fork point wins over the config captured at task start
+	const moved = await gateHost(passing);
+	await moved.settings({ check: "true # fork" });
+	moved.commit("config on main");
+	moved.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	await moved.write("a.ts", "2\n");
+	moved.commit("change");
+	await moved.verifyGate();
+	expect(checks(moved)).toEqual(["true # fork"]);
+	// none at the fork point: the config captured at task start (none here), not the branch's
+	const captured = await gateHost();
+	await captured.settings({ check: "false" });
+	await captured.write("a.ts", "2\n");
+	captured.commit("add config");
+	expect(await captured.verifyGate()).toContain("no checks configured");
+	expect(captured.execs).toEqual([]);
+	// nothing captured either: the working tree
+	const fresh = await gateHost();
+	await fresh.taskDone(); // no diff: the task ends and its base goes
+	await fresh.settings(passing);
+	await fresh.write("a.ts", "2\n");
+	fresh.commit("add config");
+	expect(await fresh.verifyGate()).toContain("passed");
+	expect(checks(fresh)).toEqual(["true"]);
+	// legacy keys at the fork point still work
+	const legacy = await gateHost({ quickTest: "true" });
+	await legacy.settings({ check: "false" });
+	await legacy.write("a.ts", "2\n");
+	legacy.commit("change");
+	await legacy.verifyGate();
+	expect(checks(legacy)).toEqual(['true "$@"']);
+});
+
 test("/verify full and mode full force Standards + Spec on a small diff; plain /verify sizes it", async () => {
 	const full = await gateHost(passing);
 	await full.write("a.ts", "2\n");
