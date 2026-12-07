@@ -8,8 +8,8 @@
  * Nerd Font icons, colored by status: green, yellow, red, blue.
  *
  * Each mark line's head (its first sentence) renders bold. The lines under a
- * mark (its detail) render dimmed and hang under the head text. Pi's Markdown has no dim, so the detail is wrapped in the ANSI
- * dim sequence (`\x1b[2m` … `\x1b[22m`), the same passthrough the icon colors
+ * mark (its detail) render dimmed and hang under the head text. Pi's Markdown
+ * has no dim, so the detail is wrapped in the ANSI dim sequence (`\x1b[2m` … `\x1b[22m`), the same passthrough the icon colors
  * use. The hang is three no-break spaces — the icon, its space and the
  * no-break space after it — because Pi's Markdown strips plain leading spaces.
  * Code fences pass through untouched.
