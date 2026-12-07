@@ -46,6 +46,15 @@ test("general-purpose subagents only make fully specified mechanical writes", ()
 	expect(body.includes("open reading goes to Explore or Researcher")).toBe(true);
 });
 
+test("main runs checks while working and leaves review to the verify gate", () => {
+	const body = CORE_RULES.find((rule) => rule.id === "main-thread-writes")?.body ?? "";
+	expect(body.includes("Run the repo's checks while working; the verify gate reviews at task_done and ship.")).toBe(true);
+	expect(body.includes("After code changes → Verifier")).toBe(false);
+	for (const reviewer of ["Verifier", "CorrectnessReviewer", "SpecReviewer"]) {
+		expect(body.includes(reviewer)).toBe(false);
+	}
+});
+
 test("the always-on rule context stays under 4 KB", () => {
 	expect(Buffer.byteLength(rendered(), "utf8") < 4096).toBe(true);
 });
