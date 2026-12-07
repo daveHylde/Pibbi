@@ -788,6 +788,20 @@ test("with no check configured the reviewers still run and the result is not ver
 	expect(text).toContain("Do not push or merge");
 });
 
+test("a not verified round does not spend the review round: the next one reviews again", async () => {
+	const h = await gateHost();
+	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	await h.write("a.ts", "2\n");
+	await h.taskDone(); // findings, but no check configured
+	h.reply = passReply;
+	await h.write("a.ts", "3\n");
+	await h.taskDone(); // checks only, still unconfigured: not verified
+	expect(h.messages.at(-1)).toContain("not verified");
+	await h.write("a.ts", "4\n");
+	await h.taskDone();
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+});
+
 test("legacy quickTest and .pi/verify-gate.json still run as the check, with a deprecation note", async () => {
 	const quick = await gateHost({ quickTest: "true" });
 	await quick.write("a.ts", "2\n");

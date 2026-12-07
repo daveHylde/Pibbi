@@ -43,7 +43,8 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // The diff's size picks the reviewers (`reviewersFor`): under 50 changed lines in at most 2 code files, one
 // CombinedReviewer; anything larger, StandardsReviewer and SpecReviewer in parallel, their reports posted side by
 // side, unmerged. Mode `full` (read as on) and `/verify full` force the two. A task gets one review round per repo
-// (`reviewed`): main fixes or dismisses the findings, and later rounds run the checks only. A failing check loops back
+// (`reviewed`): main fixes or dismisses the findings, and later rounds run the checks only. A not verified round
+// frees it again, so a repo without a check or with a timed-out one is not locked out of review. A failing check loops back
 // until it passes or CHECK_ROUNDS rounds have failed it (review-only rounds do not count), then goes to the user.
 // The legacy `quickTest` and `.pi/verify-gate.json` still serve as the check, with a deprecation note.
 // Prove it works: `pibbi.verifyGate.proveItWorks` names a skill (captured with the check). On verify_gate only, once
@@ -457,9 +458,10 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 				return result;
 			}
 			if (step === "not verified") {
-				// Nothing to fix, so no turn; the unverified repos keep their base for a later /verify.
+				// Nothing to fix, so no turn; the unverified repos keep their base for a later /verify, which reviews them again.
 				rounds = 0;
 				failedRounds = 0;
+				for (const c of todo) reviewed.delete(c.root);
 				const reasons = [
 					...(reports.some((r) => r.unconfigured) ? [`no checks configured (set ${CHECK_KEY} in .pi/settings.json)`] : []),
 					...(reports.some((r) => r.stalled) ? ["a check or reviewer timed out or was throttled"] : []),

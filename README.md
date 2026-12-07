@@ -851,7 +851,8 @@ run (10-minute timeout):
 
 Each task gets **one review round** per repo. The agent fixes or dismisses
 each finding with a reason and calls `task_done` again; from then on only the
-check re-runs. The `verify_gate` tool (autoship, PR flows) applies the same
+check re-runs. A round that ends not verified frees the review round, so the
+next one reviews again. The `verify_gate` tool (autoship, PR flows) applies the same
 size rule to the whole branch diff from its fork point.
 
 **Prove it works** (`verify_gate` only): when the repo names a skill in
