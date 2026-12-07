@@ -1,5 +1,5 @@
 /**
- * Mark-line styling (status-icons.ts), mirroring Clibbi's sitrep segment cases:
+ * Mark-line styling (status-icons.ts):
  * the head bold, the detail under it dimmed and hung under the head text, fences
  * and plain prose untouched. Plus the wrap-75 interaction, so a wrapped detail
  * line keeps its dim and its hang.

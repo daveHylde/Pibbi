@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.19.3] - 2026-12-07
+
+### Changes
+
+- **Pibbi stands alone from Clibbi.** Comments no longer describe Pibbi code as mirroring Clibbi, and Clibbi no longer runs a parity check against Pibbi's rules, so the two setups may diverge. Nothing to do.
+
 ## [2.19.2] - 2026-12-07
 
 ### Fixes
