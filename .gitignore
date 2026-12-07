@@ -1,3 +1,4 @@
 node_modules/
 *.tsbuildinfo
-.pi/
+.pi/*
+!.pi/settings.json
