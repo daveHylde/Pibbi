@@ -9,6 +9,7 @@ import {
 	CHECK_KEY,
 	CHECK_TIMEOUT_MS,
 	type CheckConfig,
+	type CheckResult,
 	checkConfig,
 	conversation,
 	describeCheck,
@@ -111,12 +112,13 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		return basename(url ? url.replace(/\.git$/, "") : common ? dirname(common) : root);
 	};
 	// The repo's check config as it is now in the working tree, taken with each new base; with `rev`, as committed
-	// there, and undefined when neither config file exists at `rev`.
+	// there, and undefined when `rev` configures no check (so a branch may add the repo's first one).
 	const readCheck = async (root: string, rev?: string): Promise<CheckConfig | undefined> => {
 		const read = (f: string) => (rev ? git(root, ["show", `${rev}:.pi/${f}`]) : readFile(join(root, ".pi", f), "utf8").catch(() => undefined));
 		const settings = await read("settings.json");
 		const gateFile = await read("verify-gate.json");
-		return rev && settings === undefined && gateFile === undefined ? undefined : checkConfig(settings, gateFile);
+		const cfg = checkConfig(settings, gateFile);
+		return rev && !cfg.command && !cfg.error ? undefined : cfg;
 	};
 
 	// Record the repo containing `dir` (if any) with its working-tree snapshot, once per prompt.
@@ -207,7 +209,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	// The repo's check, with the changed code files that still exist as its arguments (`"$@"`; none when the code
 	// changes are all deletions). No code changed (docs only): undefined, nothing runs.
 	// None configured: "unconfigured". A broken legacy config fails closed as a failed check.
-	async function runCheck(c: Change): Promise<Gate | "unconfigured" | undefined> {
+	async function runCheck(c: Change): Promise<CheckResult> {
 		if (!c.code) return undefined;
 		const { command, error } = c.check;
 		if (error) return { command: command ?? "check", ok: false, code: 1, output: error };
@@ -398,8 +400,11 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					if (reviewers.length > 0 && reviewers.every((r) => j.status[r] !== "not verified")) reviewed.add(c.root);
 					// Checkpoint: the next round reviews only what changes after this passed state, against later requests.
 					if (j.verdict === "passed") bases.set(c.root, { tree: c.state, head: c.head, since: branch.at(-1)?.id, check: c.check });
-					// Not verified: nothing was judged, so a later /verify reviews the same state again.
-					if (j.verdict === "not verified") checked.delete(c.root);
+					// Not verified: nothing was judged, so a later /verify reviews the same state again, with a fresh review round.
+					if (j.verdict === "not verified") {
+						checked.delete(c.root);
+						reviewed.delete(c.root);
+					}
 					if (j.checksOk === true) failing.delete(c.root);
 					else if (j.checksOk === false) failing.add(c.root);
 					const { line, text } = repoReport({ root: c.root, check, reviewers, reports, judgement: j, spent, deprecated: c.check.deprecated, skill, proveReport });
@@ -438,7 +443,6 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 				rounds = 0;
 				failedRounds = 0;
 				for (const c of todo) {
-					reviewed.delete(c.root);
 					shipping.delete(c.root); // the ship stopped: the next verify_gate starts a new one
 				}
 				const reasons = [

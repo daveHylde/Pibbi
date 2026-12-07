@@ -781,6 +781,14 @@ test("verify_gate takes the check from the fork point; absent there, the one cap
 	fresh.commit("add config");
 	expect(await fresh.verifyGate()).toContain("passed");
 	expect(checks(fresh)).toEqual(["true"]);
+	// a settings file at the fork point with no check falls back too: a branch may add the repo's first check
+	const modeOnly = await gateHost({ mode: "on" });
+	await modeOnly.taskDone();
+	await modeOnly.settings({ mode: "on", ...passing });
+	await modeOnly.write("a.ts", "2\n");
+	modeOnly.commit("add check");
+	expect(await modeOnly.verifyGate()).toContain("passed");
+	expect(checks(modeOnly)).toEqual(["true"]);
 	// legacy keys at the fork point still work
 	const legacy = await gateHost({ quickTest: "true" });
 	await legacy.settings({ check: "false" });
