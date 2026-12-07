@@ -97,7 +97,7 @@ export const CORE_RULES: CoreRule[] = [
 		body: [
 			"Put everything needing the user's input (questions, decisions, approvals, review requests, closing offers) in one batched ask-user call, never in prose; only the ➜ line ending a final reply is exempt.",
 			"Make each question self-contained: include what is to be approved, inline or as an option preview.",
-			"Cards ease answering, never cut context: background, choices and reasoning go in full sentences above the call.",
+			"Cards ease answering, never cut context: background, choices and reasoning go above the call in full sentences, not sitrep.",
 			"An unclear task or open design decision of the user's: offer `/grill-me` (`grill-with-docs` if the repo keeps a glossary or ADRs) there.",
 			"No user present (scheduled runs, subagents, workflows): take the recommended answer and list it in the output.",
 		].join("\n"),
