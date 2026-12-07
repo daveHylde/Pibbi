@@ -266,7 +266,7 @@ Roles are settings, beside `pibbi.coreRules`:
 - `skills` match a suite (`engineering`), a skill (`code-review`) or both
   (`engineering/*`); `rules` match a rule id or its section tag; `extensions` are
   `icons`, `lsp`, `dap`, `jev`; `prompts` match a prompt template in `prompts/` by name
-  (`to-spec` — four ship, see [Skills](#skills)); a skill's bare `/name` follows `skills`.
+  (`to-spec` — a few ship, see [Skills](#skills)); a skill's bare `/name` follows `skills`.
 - `!pattern` excludes, an empty list selects nothing, and `*` is the wildcard.
 
 The presets are starting points, not boundaries: an edit lives in your settings,
@@ -882,6 +882,15 @@ not listed in the system prompt, so the short form costs no context.
 A prompt template ships in `prompts/` only when Pibbi adds real instructions on
 top of the skill: `/implement`, `/implement-spec`, `/to-spec` and `/to-tickets`.
 Each keeps its skill's description; `test/prompts.test.ts` fails if one drifts.
+
+One template wraps no skill: `/spec-n-ticket [context]` chains `/to-spec` and
+`/to-tickets` on the same conversation, for the usual case where the spec is the
+only review gate. It reads both templates and follows them in order, so it keeps
+`/to-spec`'s editor review; _Cancel_ stops before any tickets, and _Publish_ hands
+the published spec issue to `/to-tickets`. The two stay separate commands because
+`/to-tickets` also takes plans, conversations, wayfinder maps and old specs, gets
+re-run alone when a spec changes or a breakdown is too coarse, and a spec often
+sits for review before its breakdown.
 
 Upstream's `deprecated/` suite is excluded on purpose: dead workflows only
 mislead the model. The snapshot is verbatim apart from shortened
