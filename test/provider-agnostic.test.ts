@@ -2,7 +2,7 @@
  * Pibbi is provider-agnostic: no Pibbi-owned file names Claude.
  *
  * Third-party code is not Pibbi's to edit, so the check skips it: Matt Pocock's
- * skill snapshot (and the `prompts/` wrappers that repeat its descriptions),
+ * skill snapshot (and the `prompts/` templates that repeat its descriptions),
  * the third-party trees under `vendor/` (see THIRD-PARTY.md), and history that
  * records what once shipped (CHANGELOG, specs and work-in-progress notes).
  */
