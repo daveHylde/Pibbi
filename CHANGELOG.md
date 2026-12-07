@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.0.1] - 2026-12-07
+
+### Fixes
+
+- **Grilling rounds keep their explanations when asked through the ask-user tool.** Short question cards had been replacing the round's background, choices and reasoning. `grilling` now writes the full round in the message first, then puts it in the tool as one card per question (header `Q<n>`, recommended option first, four per call). The `pibbi_user_input` rule and the `ask_user_question` description say cards never cut context: background, choices and reasoning go above the call in full sentences, explicitly exempt from sitrep style. Nothing to do.
+
 ## [3.0.0] - 2026-12-07
 
 ### New Features
