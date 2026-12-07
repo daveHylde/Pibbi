@@ -1,12 +1,11 @@
 /**
- * Prompt wrappers: every shipped skill gets a `/name` template, and each one
- * routes to its skill rather than repeating it.
+ * Prompt templates and skill descriptions, read straight from the trees.
  *
- * The seam worth pinning is drift: a skill added (or renamed) upstream without
- * its template is a command that silently does not exist, and a template whose
- * description fell behind its skill routes the model on stale wording. Both are
- * cheap to check from the files, so the suite reads the trees directly instead
- * of loading the package.
+ * Bare `/name` commands come from `extensions/skill-commands.ts`; a template in
+ * `prompts/` exists only to add Pibbi's instructions on top of its skill. The
+ * seam worth pinning is drift: a template whose description fell behind its
+ * skill routes the model on stale wording, and a skill description the index
+ * clips loses its trigger.
  */
 
 import assert from "node:assert/strict";
@@ -66,13 +65,6 @@ function prompts(): Map<string, { description: string; body: string }> {
 	}
 	return found;
 }
-
-test("every shipped skill has a prompt template", () => {
-	const shipped = prompts();
-	for (const skill of skills()) {
-		assert.ok(shipped.has(skill.name), `no prompts/${skill.name}.md`);
-	}
-});
 
 test("every shipped skill description survives the skill-index clip whole", () => {
 	const clipped = skills()

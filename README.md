@@ -855,8 +855,8 @@ Configure per repo in `.pi/settings.json`:
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
 vendored into `skills/` — 40 skills, MIT, upstream commit recorded in
 [`THIRD-PARTY.md`](THIRD-PARTY.md). Nothing is required from you: they are
-discoverable as `/skill:<name>` (and advertised to the model when the skill is
-model-invocable) as soon as the package loads.
+discoverable as `/<name>` and `/skill:<name>` (and advertised to the model when
+the skill is model-invocable) as soon as the package loads.
 
 | Suite | Skills | For |
 | --- | --- | --- |
@@ -868,18 +868,20 @@ model-invocable) as soon as the package loads.
 The everyday loop, out of the box:
 
 ```text
-/skill:grilling → /skill:to-spec → /skill:to-tickets → /skill:implement → /skill:code-review → /skill:retro
+/grilling → /to-spec → /to-tickets → /implement → /code-review → /retro
 ```
 
-Every skill also ships a prompt template of the same name, so the short form is
-one word: `/grill-me`, `/to-spec`, `/code-review`. Each template is three lines —
-the skill's own description as the command's description, and a body that points
-at the skill instead of repeating it — so `/code-review` and
-`/skill:code-review` run the same instructions, and the skill stays the single
-home of the text. `test/prompts.test.ts` fails if a skill ships without its
-template or a template's description drifts from its skill; the templates are
-resources like any other, so a role selects them by name (`prompts` in a role
-entry) and `pi config` toggles them individually.
+Every loaded skill — Pibbi's, the repo's and your own — answers to a bare
+`/<name>`: the `skill-commands` extension registers one command per skill, with
+the skill's description in autocomplete, that forwards `/name args` to
+`/skill:name args`. So `/code-review` and `/skill:code-review` run the same
+instructions, and a skill the active role drops gets the same note. A name a
+prompt template or another command already holds stays theirs, and commands are
+not listed in the system prompt, so the short form costs no context.
+
+A prompt template ships in `prompts/` only when Pibbi adds real instructions on
+top of the skill: `/implement`, `/implement-spec`, `/to-spec` and `/to-tickets`.
+Each keeps its skill's description; `test/prompts.test.ts` fails if one drifts.
 
 Upstream's `deprecated/` suite is excluded on purpose: dead workflows only
 mislead the model. The snapshot is verbatim apart from shortened

@@ -395,11 +395,12 @@ async function checkSkills(agentDir: string, cwd: string): Promise<void> {
 
 	const prompts = commands.filter((command) => command.source === "prompt");
 	const promptPaths = new Map(prompts.map((prompt) => [prompt.name.replace(/^\//, ""), prompt.sourceInfo?.path ?? ""]));
-	const promptless = vendored.filter((name) => !promptPaths.has(name));
+	const bare = new Set(commands.filter((command) => command.source !== "skill").map((command) => command.name));
+	const commandless = vendored.filter((name) => !bare.has(name));
 	check(
-		"every vendored skill has a /<name> prompt template",
-		promptless.length === 0,
-		promptless.length === 0 ? `${prompts.length} prompts` : `missing: ${promptless.join(", ")}`,
+		"every vendored skill answers to a bare /<name> command",
+		commandless.length === 0,
+		commandless.length === 0 ? `${vendored.length} commands` : `missing: ${commandless.join(", ")}`,
 	);
 
 	const strayPrompt = [...promptPaths]
