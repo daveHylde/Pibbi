@@ -836,8 +836,8 @@ the gate checks it. No diff: skipped silently.
 
 Every round first runs the repo's **check command** (on `task_done`, `/verify`
 and `verify_gate` alike). If it fails, no reviewer launches: the failing output
-goes back to the agent, which must fix it (it cannot be dismissed), for up to
-3 rounds, then it goes to you. Once it passes, reviewers sized by the diff
+goes back to the agent, which must fix it (it cannot be dismissed), until 3
+rounds have failed it, then it goes to you. Once it passes, reviewers sized by the diff
 run (10-minute timeout):
 
 - **Small diff** (under 50 changed lines in at most 2 code files; docs and
@@ -861,7 +861,7 @@ modifies no files and ends with its evidence (commands run, their output,
 screenshot paths) and `VERDICT: PASS` or `VERDICT: FAIL`. Anything but PASS,
 including a missing verdict line, counts as a failing check: it goes back to
 the agent, cannot be dismissed, and counts toward the 3-round cap. A timeout
-(15 minutes) leaves the branch not verified. Without the setting the stage is
+(10 minutes) leaves the branch not verified. Without the setting the stage is
 skipped silently; `task_done` and `/verify` never run it.
 
 Each round ends passed, problems found, or not verified (a check, reviewer or

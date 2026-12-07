@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { expect } from "./expect.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 import { execGroup } from "../extensions/group-exec.ts";
-import { CHECK_TIMEOUT_MS, checkConfig, conversation, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, judge as judgeReports, mergeAdjusted, nextStep, overall, REVIEW_TIMEOUT_MS, reviewersFor, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
+import { CHECK_TIMEOUT_MS, PROVE_TIMEOUT_MS, checkConfig, conversation, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, judge as judgeReports, mergeAdjusted, nextStep, overall, REVIEW_TIMEOUT_MS, reviewersFor, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 test("isCode skips docs, lockfiles and .pi runtime state but keeps agent prompts", () => {
 	for (const f of ["src/a.ts", "Makefile", "agent/agents/Explore.md", "AGENTS.md", "agent/AGENTS.md", "skills/x/SKILL.md", ".pi/agents/Foo.md"]) expect(isCode(f)).toBe(true);
@@ -87,7 +87,7 @@ const judge = (...args: Parameters<typeof judgeReports>) => {
 	return { ...j, ...j.status };
 };
 const pair = (standards: string, spec: string) => ({ StandardsReviewer: standards, SpecReviewer: spec });
-const prover = "(general-purpose timed out after 15 minutes)";
+const prover = "(general-purpose timed out after 10 minutes)";
 
 test("the prove-it-works report passes only on VERDICT: PASS; FAIL, UNVERIFIABLE, a crash or no verdict line fail closed", () => {
 	const cases: [string, string, string, boolean | undefined][] = [
@@ -149,15 +149,17 @@ test("a passing check leaves the verdict to the reviewers; a killed one, or none
 	expect(judge({ CombinedReviewer: ok }).verdict).toBe("passed"); // no check ran (docs-only diff): not a gap
 });
 
-test("nextStep: findings go back once; a failing check loops for up to 3 rounds, then stops; 10-minute timeouts", () => {
+test("nextStep: findings go back once; a failing check loops until 3 rounds have failed it, then stops; 10-minute timeouts", () => {
 	expect(CHECK_TIMEOUT_MS).toBe(10 * 60_000);
 	expect(REVIEW_TIMEOUT_MS).toBe(10 * 60_000);
+	expect(PROVE_TIMEOUT_MS).toBe(10 * 60_000);
+	// The count is the rounds whose check (or prove-it-works) failed, this one included; review-only rounds do not count.
 	const cases: [Parameters<typeof nextStep>, string][] = [
-		[["passed", 1], "done"],
-		[["not verified", 1], "not verified"],
-		[["not verified", 3, true], "not verified"],
-		[["problems found", 1], "fix"], // reviewer findings: fix or dismiss, then checks only
-		[["problems found", 3], "fix"], // reviewers that ran after two failing checks still get their one answer
+		[["passed", 0], "done"],
+		[["not verified", 0], "not verified"],
+		[["not verified", 3], "not verified"],
+		[["problems found", 0], "fix"], // reviewer findings: fix or dismiss, then checks only
+		[["problems found", 3], "fix"], // reviewers that ran after failing checks still get their one answer
 		[["problems found", 1, true], "fix"],
 		[["problems found", 2, true], "fix"],
 		[["problems found", 3, true], "stop"],
@@ -633,7 +635,7 @@ test("a failing check spends no review round: once it passes, the reviewers run"
 	expect(h.messages.at(-1)).toContain("round 2: passed");
 });
 
-test("check failures in the checks-only rounds loop back until the cap of 3 rounds, then go to the user", async () => {
+test("check failures in the checks-only rounds loop back until 3 rounds have failed, then go to the user", async () => {
 	const h = await gateHost({ check: "test ! -f broken || { echo still-broken; exit 1; }" });
 	h.reply = () => "- a.ts:1 — bug\nFINDINGS: 1";
 	await h.write("a.ts", "2\n");
@@ -645,10 +647,14 @@ test("check failures in the checks-only rounds loop back until the cap of 3 roun
 	expect(h.messages.at(-1)).toContain("still-broken");
 	expect(h.messages.at(-1)).toContain("Fix");
 	await h.write("a.ts", "4\n");
-	await h.taskDone(); // round 3: still failing, cap reached
+	await h.taskDone(); // round 3: the second failing check; the review round does not count toward the cap
+	expect(h.messages.at(-1)).toContain("round 3: problems found");
+	expect(h.messages.at(-1)).not.toContain("stopping");
+	await h.write("a.ts", "5\n");
+	await h.taskDone(); // round 4: the third failing check, cap reached
 	expect(h.spawned).toEqual(["CombinedReviewer"]);
-	expect(h.execs.length).toBe(3);
-	expect(h.messages.at(-1)).toContain("round 3: problems found — stopping after 3 rounds; over to you");
+	expect(h.execs.length).toBe(4);
+	expect(h.messages.at(-1)).toContain("round 4: problems found — stopping after 3 rounds with failing checks; over to you");
 	expect(h.messages.at(-1)).toContain("still-broken");
 });
 
@@ -922,12 +928,12 @@ test("prove-it-works FAIL loops back like a check until it passes; the passing r
 		stuck.commit(`try ${i}`);
 		last = await stuck.verifyGate();
 	}
-	expect(last).toContain("round 3: problems found — stopping after 3 rounds");
+	expect(last).toContain("round 3: problems found — stopping after 3 rounds with failing checks");
 });
 
 test("a timed-out prove-it-works agent leaves the work not verified; a report without a verdict line finds problems", async () => {
 	const slow = await gateHost(proving);
-	slow.reply = (type) => (type === PROVER ? `(${PROVER} timed out after 15 minutes)` : "FINDINGS: NONE");
+	slow.reply = (type) => (type === PROVER ? `(${PROVER} timed out after 10 minutes)` : "FINDINGS: NONE");
 	await slow.write("a.ts", "2\n");
 	slow.commit("change");
 	const text = await slow.verifyGate();

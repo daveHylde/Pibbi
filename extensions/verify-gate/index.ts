@@ -44,7 +44,7 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // CombinedReviewer; anything larger, StandardsReviewer and SpecReviewer in parallel, their reports posted side by
 // side, unmerged. Mode `full` (read as on) and `/verify full` force the two. A task gets one review round per repo
 // (`reviewed`): main fixes or dismisses the findings, and later rounds run the checks only. A failing check loops back
-// until it passes or CHECK_ROUNDS rounds have run, then goes to the user.
+// until it passes or CHECK_ROUNDS rounds have failed it (review-only rounds do not count), then goes to the user.
 // The legacy `quickTest` and `.pi/verify-gate.json` still serve as the check, with a deprecation note.
 // Prove it works: `pibbi.verifyGate.proveItWorks` names a skill (captured with the check). On verify_gate only, once
 // the check has not failed, one agent (PROVER) follows that skill against the real build, beside the reviewers, and
@@ -79,6 +79,7 @@ type Change = { root: string; base: string; files: string[]; tests: string[]; re
 // `exec` runs the check in its own process group (tests stub it).
 export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	let rounds = 0;
+	let failedRounds = 0; // rounds whose check or prove-it-works stage failed: the CHECK_ROUNDS cap counts these
 	let prompt = "";
 	let running = false;
 	let done = false; // set by task_done when the gate should auto-run, consumed when the agent settles
@@ -323,6 +324,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			for (const m of [bases, checked]) only ? m.delete(only) : m.clear();
 			for (const s of [failing, reviewed]) only ? s.delete(only) : s.clear();
 			rounds = 0;
+			failedRounds = 0;
 		};
 		const failingHere = () => (only ? [...failing].filter((r) => r === only) : [...failing]);
 		// Shown to the user only; no turn is triggered, so the agent cannot talk its way past it.
@@ -443,7 +445,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			// Shown collapsed in the terminal; the full reports stay in `content` for the agent and the expanded view.
 			const summary = (head: string) => [head, ...reports.map((r) => `  ${r.line}`)].join("\n");
 			const checkFailed = reports.some((r) => r.checkFailed);
-			const step = nextStep(verdict, rounds, checkFailed);
+			if (checkFailed) failedRounds++;
+			const step = nextStep(verdict, failedRounds, checkFailed);
 			if ((step === "done" || step === "not verified") && failingHere().length > 0) {
 				stillFailing(); // another repo's earlier check or prove-it-works failure is unresolved
 				return result;
@@ -456,6 +459,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			if (step === "not verified") {
 				// Nothing to fix, so no turn; the unverified repos keep their base for a later /verify.
 				rounds = 0;
+				failedRounds = 0;
 				const reasons = [
 					...(reports.some((r) => r.unconfigured) ? [`no checks configured (set ${CHECK_KEY} in .pi/settings.json)`] : []),
 					...(reports.some((r) => r.stalled) ? ["a check or reviewer timed out or was throttled"] : []),
@@ -467,7 +471,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 				return result;
 			}
 			if (step === "stop") {
-				const after = `stopping after ${rounds} rounds`;
+				const after = `stopping after ${failedRounds} rounds with failing checks`;
 				endTask(); // handing over: the user decides; a later task starts fresh
 				const stop = only ? `${after}; do not push or merge, stop and report the failing checks to the user as a blocker` : `${after}; over to you`;
 				conclude(verdict, `${header} — ${stop}.\n\n${body}`, { summary: summary(`${header} — ${stop}.`) });

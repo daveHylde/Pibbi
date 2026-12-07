@@ -10,11 +10,11 @@ export type Mode = "on" | "full" | "off";
 // A reviewer that never reports back within REVIEW_TIMEOUT_MS is not verified instead of wedging the gate.
 export const REVIEW_TIMEOUT_MS = 10 * 60_000;
 // The repo's check: still running after CHECK_TIMEOUT_MS it is killed (not verified); a failing one goes back to the
-// agent for fixing up to CHECK_ROUNDS rounds in any mode.
+// agent for fixing until CHECK_ROUNDS rounds have failed it, in any mode.
 export const CHECK_TIMEOUT_MS = 10 * 60_000;
 export const CHECK_ROUNDS = 3;
-// The prove-it-works agent builds and drives the real app, so it gets longer; past PROVE_TIMEOUT_MS it is not verified.
-export const PROVE_TIMEOUT_MS = 15 * 60_000;
+// The prove-it-works agent gets the check's cap; past PROVE_TIMEOUT_MS it is not verified.
+export const PROVE_TIMEOUT_MS = CHECK_TIMEOUT_MS;
 
 // Lockfiles and pi's own per-repo runtime state (e.g. remote-pi writes .pi/remote-pi/config.json) are never reviewed...
 const IGNORED = /\.lock$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$|(^|\/)\.pi\//i;
@@ -242,11 +242,12 @@ export const overall = (verdicts: Verdict[]): Verdict =>
 
 // What follows a round: done, back to the agent to fix, stop at the round cap, or report what could not be verified.
 // Reviewer findings always go back once (a task gets one review round; later rounds run the checks only); a failing
-// check loops back until it passes or CHECK_ROUNDS rounds have run, then the gate hands over to the user.
-export function nextStep(verdict: Verdict, round: number, checkFailed = false): "done" | "fix" | "stop" | "not verified" {
+// check loops back until it passes or CHECK_ROUNDS rounds have failed it, then the gate hands over to the user.
+// `failedRounds`: the rounds whose check or prove-it-works stage failed, this one included.
+export function nextStep(verdict: Verdict, failedRounds: number, checkFailed = false): "done" | "fix" | "stop" | "not verified" {
 	if (verdict === "passed") return "done";
 	if (verdict === "not verified") return "not verified";
-	return checkFailed && round >= CHECK_ROUNDS ? "stop" : "fix";
+	return checkFailed && failedRounds >= CHECK_ROUNDS ? "stop" : "fix";
 }
 
 const text = (content: unknown): string =>
