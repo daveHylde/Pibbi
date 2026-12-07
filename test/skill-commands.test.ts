@@ -42,6 +42,7 @@ function stubHost(commands: Command[]) {
 	const sent: Array<{ text: string; options: unknown }> = [];
 	const notified: string[] = [];
 	let idle = true;
+	let streaming = false;
 	let settle = () => {};
 	const pi = {
 		getCommands: () => [
@@ -61,6 +62,9 @@ function stubHost(commands: Command[]) {
 	skillCommands(pi);
 	const ctx = {
 		isIdle: () => idle,
+		get signal() {
+			return streaming ? new AbortController().signal : undefined;
+		},
 		waitForIdle: () => (idle ? Promise.resolve() : new Promise<void>((resolve) => (settle = resolve))),
 		ui: { notify: (message: string) => notified.push(message) },
 	};
@@ -69,11 +73,14 @@ function stubHost(commands: Command[]) {
 		await registered.get(name)!.handler(args, ctx);
 		await new Promise((resolve) => setImmediate(resolve));
 	};
-	const busy = () => {
+	/** The agent is mid-run (`streaming`) or compacting. */
+	const busy = (running: boolean) => {
 		idle = false;
+		streaming = running;
 	};
 	const goIdle = async () => {
 		idle = true;
+		streaming = false;
 		settle();
 		await new Promise((resolve) => setImmediate(resolve));
 	};
@@ -123,14 +130,24 @@ test("the command forwards to /skill: with its arguments", async () => {
 	assert.deepEqual(host.notified, []);
 });
 
-test("a command typed while the agent runs or compacts waits for idle, and says so", async () => {
+test("a command typed mid-run joins Pi's follow-up queue at once, keeping typed order", async () => {
 	const host = stubHost([skill("tdd")]);
 	host.handlers.get("session_start")?.();
-	host.busy();
+	host.busy(true);
+	await host.run("tdd", "foo");
+
+	assert.deepEqual(host.sent, [{ text: "/skill:tdd foo", options: { expandPromptTemplates: true, deliverAs: "followUp" } }]);
+	assert.deepEqual(host.notified, []);
+});
+
+test("a command typed during compaction waits for it to finish, and says so", async () => {
+	const host = stubHost([skill("tdd")]);
+	host.handlers.get("session_start")?.();
+	host.busy(false);
 	await host.run("tdd", "foo");
 
 	assert.deepEqual(host.sent, []);
-	assert.deepEqual(host.notified, ["/tdd runs once the agent is idle."]);
+	assert.deepEqual(host.notified, ["/tdd runs once compaction finishes."]);
 
 	await host.goIdle();
 	assert.deepEqual(host.sent, [{ text: "/skill:tdd foo", options: { expandPromptTemplates: true, deliverAs: "followUp" } }]);

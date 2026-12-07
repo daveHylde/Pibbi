@@ -8,9 +8,9 @@
  * prompt template or another extension's command already holds is left to it.
  * Commands are not listed in the system prompt, so this adds no context.
  *
- * A command typed while the agent runs or compacts waits for it to go idle and
- * then runs as a follow-up: Pi refuses a prompt mid-compaction, and a command
- * handler cannot tell Enter (steer) from Alt+Enter (follow-up).
+ * A command typed mid-run joins Pi's follow-up queue, in typed order: a command
+ * handler cannot tell Enter (steer) from Alt+Enter (follow-up). One typed while
+ * Pi compacts waits for it to finish, since Pi refuses a prompt then.
  *
  * Commands register at `session_start`, where the autocomplete list picks them
  * up. Skills a `resources_discover` handler adds load after that, so the
@@ -27,6 +27,8 @@ interface Command {
 
 interface CommandContext {
 	isIdle(): boolean;
+	/** Set only while an agent run streams. */
+	signal: AbortSignal | undefined;
 	waitForIdle(): Promise<void>;
 	ui: { notify(message: string, level?: "info" | "warning" | "error"): void };
 }
@@ -79,11 +81,11 @@ export default function skillCommands(pi: SkillCommandsPi): void {
 				description: skill.description,
 				handler: async (args, ctx) => {
 					const text = skillInput(skill.name, args.trim() ? ` ${args.trim()}` : "");
-					if (!ctx.isIdle()) ctx.ui.notify(`/${skill.name} runs once the agent is idle.`, "info");
-					// Not awaited: the handler returns at once, and Pi starts the run after.
-					void ctx.waitForIdle().then(() => {
-						pi.sendUserMessage(text, { expandPromptTemplates: true, deliverAs: "followUp" });
-					});
+					const send = () => pi.sendUserMessage(text, { expandPromptTemplates: true, deliverAs: "followUp" });
+					if (ctx.isIdle() || ctx.signal) return send();
+					ctx.ui.notify(`/${skill.name} runs once compaction finishes.`, "info");
+					// Not awaited: the handler returns at once.
+					void ctx.waitForIdle().then(send);
 				},
 			});
 		}
