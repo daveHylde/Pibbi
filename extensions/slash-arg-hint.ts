@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { BUILTIN_COMMANDS, registeredHere } from "./skill-commands.ts";
 
 /**
  * Show a slash command's argument hint in a widget above the editor once its name is
@@ -45,14 +46,18 @@ const readTemplateHint = (file: string): string | undefined => {
 /** Collect hints from the builtin map, EXTRA_HINTS and every `<dir>/<name>.md` template. */
 export const collectHints = (cwd: string, commands: ReturnType<ExtensionAPI["getCommands"]>): Map<string, string> => {
   const hints = new Map<string, string>([...Object.entries(BUILTIN_HINTS), ...Object.entries(EXTRA_HINTS)]);
-  // Bare names come from skill-commands.ts; a template read below overrides its hint.
+  // A bare name goes to the skill only when skill-commands.ts would give it one; a template read below overrides.
+  const taken = new Set([
+    ...BUILTIN_COMMANDS,
+    ...commands.filter((command) => command.source !== "skill" && !registeredHere(command)).map((command) => command.name),
+  ]);
   for (const command of commands) {
     if (command.source !== "skill") continue;
     const path = command.sourceInfo?.path;
     const hint = (path && readTemplateHint(path)) || SKILL_HINT;
     hints.set(command.name, hint);
     const bare = command.name.replace(/^skill:/, "");
-    if (!hints.has(bare)) hints.set(bare, hint);
+    if (!taken.has(bare) && !hints.has(bare)) hints.set(bare, hint);
   }
   const dirs = [
     join(homedir(), ".pi", "agent", "prompts"),

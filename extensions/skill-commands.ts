@@ -59,6 +59,11 @@ export const BUILTIN_COMMANDS: ReadonlySet<string> = new Set([
 	"reload", "quit",
 ]);
 
+/** Whether this extension registered `command`, by its source file. */
+export function registeredHere(command: { source: string; sourceInfo?: { path?: string } }): boolean {
+	return command.source === "extension" && /[\\/]extensions[\\/]skill-commands\.ts$/.test(command.sourceInfo?.path ?? "");
+}
+
 /** Modes that outlive a prompt, so a forwarded skill still runs after the handler returns. */
 const LONG_LIVED_MODES = new Set(["tui", "rpc"]);
 
@@ -98,7 +103,8 @@ export default function skillCommands(pi: SkillCommandsPi): void {
 					if (ctx.isIdle() || ctx.signal) return send();
 					ctx.ui.notify(`/${skill.name} runs once Pi is idle.`, "info");
 					// Not awaited: the handler returns at once.
-					void ctx.waitForIdle().then(send);
+					// A session replaced meanwhile leaves this API stale and `send` throws: drop the skill.
+					void ctx.waitForIdle().then(send).catch(() => {});
 				},
 			});
 		}

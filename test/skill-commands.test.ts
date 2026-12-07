@@ -44,6 +44,7 @@ function stubHost(commands: Command[]) {
 	const notified: string[] = [];
 	let idle = true;
 	let streaming = false;
+	let stale = false;
 	let settle = () => {};
 	const pi = {
 		getCommands: () => [
@@ -54,6 +55,7 @@ function stubHost(commands: Command[]) {
 			registered.set(name, command);
 		},
 		sendUserMessage: (text: string, options: unknown) => {
+			if (stale) throw new Error("This extension ctx is stale after session replacement or reload.");
 			sent.push({ text, options });
 		},
 		on: (event: string, handler: (...args: any[]) => any) => {
@@ -85,8 +87,11 @@ function stubHost(commands: Command[]) {
 		settle();
 		await new Promise((resolve) => setImmediate(resolve));
 	};
+	const replaceSession = () => {
+		stale = true;
+	};
 	const start = (mode = "tui") => handlers.get("session_start")?.({}, { mode });
-	return { handlers, registered, sent, notified, run, busy, goIdle, start };
+	return { handlers, registered, sent, notified, run, busy, goIdle, start, replaceSession };
 }
 
 test("every skill gets a bare command carrying its description", () => {
@@ -174,6 +179,23 @@ test("a command typed while Pi is busy outside a run (compacting) waits for idle
 	assert.deepEqual(host.sent, [{ text: "/skill:tdd foo", options: { expandPromptTemplates: true, deliverAs: "followUp" } }]);
 });
 
+test("a skill waiting on compaction is dropped quietly when the session is replaced", async () => {
+	const host = stubHost([skill("tdd")]);
+	host.start();
+	host.busy(false);
+	await host.run("tdd", "foo");
+	host.replaceSession();
+	const rejections: unknown[] = [];
+	const onRejection = (reason: unknown) => rejections.push(reason);
+	process.on("unhandledRejection", onRejection);
+	await host.goIdle();
+	await new Promise((resolve) => setImmediate(resolve));
+	process.off("unhandledRejection", onRejection);
+
+	assert.deepEqual(host.sent, []);
+	assert.deepEqual(rejections, []);
+});
+
 test("a skill the active role drops gets the /skill: note instead of expanding", async () => {
 	const commands = [skill("to-spec"), skill("grilling", "productivity")];
 	const host = stubHost(commands);
@@ -220,10 +242,21 @@ test("the extension loads before roles, so the role check sees the rewritten /sk
 });
 
 test("bare and /skill: commands show the SKILL.md argument-hint, else [context]", () => {
-	const commands = [skill("spec-branch", "productivity"), skill("tdd")];
+	const commands = [
+		skill("spec-branch", "productivity"),
+		skill("tdd"),
+		skill("diff"),
+		skill("session"),
+		{ name: "tdd", source: "extension", sourceInfo: { path: path.join(ROOT, "extensions", "skill-commands.ts") } },
+		{ name: "diff", source: "extension", sourceInfo: { path: path.join(ROOT, "extensions", "rewind.ts") } },
+	];
 	const hints = collectHints(ROOT, commands as Parameters<typeof collectHints>[1]);
 
 	assert.equal(hints.get("spec-branch"), "[spec or ticket ref]");
 	assert.equal(hints.get("skill:spec-branch"), "[spec or ticket ref]");
 	assert.equal(hints.get("tdd"), "[context]");
+	// Names another command or a built-in holds stay without the skill's hint.
+	assert.equal(hints.get("diff"), undefined);
+	assert.equal(hints.get("session"), undefined);
+	assert.equal(hints.get("skill:diff"), "[context]");
 });
