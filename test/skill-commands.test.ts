@@ -235,6 +235,10 @@ test("a skill loaded after session start still answers to its bare name", () => 
 	const input = host.handlers.get("input")!;
 
 	assert.deepEqual(input({ text: "/late foo\nbar" }), { action: "transform", text: "/skill:late foo\nbar" });
+	assert.deepEqual(input({ text: "/late\nfix X\nmore" }), { action: "transform", text: "/skill:late fix X\nmore" });
+	assert.deepEqual(input({ text: "/late\tfoo" }), { action: "transform", text: "/skill:late foo" });
+	assert.deepEqual(input({ text: "/late  \n" }), { action: "transform", text: "/skill:late" });
+	assert.equal(input({ text: "/late foo", source: "extension" }), undefined);
 	assert.deepEqual(input({ text: "/late" }), { action: "transform", text: "/skill:late" });
 	assert.equal(input({ text: "/implement x" }), undefined);
 	assert.equal(input({ text: "/unknown x" }), undefined);

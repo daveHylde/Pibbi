@@ -266,7 +266,7 @@ Roles are settings, beside `pibbi.coreRules`:
 - `skills` match a suite (`engineering`), a skill (`code-review`) or both
   (`engineering/*`); `rules` match a rule id or its section tag; `extensions` are
   `icons`, `lsp`, `dap`, `jev`; `prompts` match a prompt template in `prompts/` by name
-  (`code-review` — one ships per skill, see [Skills](#skills)).
+  (`to-spec` — four ship, see [Skills](#skills)); a skill's bare `/name` follows `skills`.
 - `!pattern` excludes, an empty list selects nothing, and `*` is the wildcard.
 
 The presets are starting points, not boundaries: an edit lives in your settings,

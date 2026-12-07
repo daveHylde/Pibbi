@@ -49,7 +49,7 @@ export interface SkillCommandsPi {
 	on(event: "session_start", handler: (event: unknown, ctx: { mode: string }) => void): void;
 	on(
 		event: "input",
-		handler: (event: { text: string }) => { action: "transform"; text: string } | undefined,
+		handler: (event: { text: string; source?: string }) => { action: "transform"; text: string } | undefined,
 	): void;
 }
 
@@ -119,10 +119,14 @@ export default function skillCommands(pi: SkillCommandsPi): void {
 	});
 
 	pi.on("input", (event) => {
+		// Another extension's literal text is left alone; Pi does not expand it either.
+		if (event.source === "extension") return undefined;
 		const match = /^\/(\S+)([\s\S]*)$/.exec(event.text);
 		if (!match || match[1].startsWith(SKILL_PREFIX)) return undefined;
 		const { skills, taken } = scan();
 		if (taken.has(match[1]) || !skills.some((skill) => skill.name === match[1])) return undefined;
-		return { action: "transform", text: skillInput(match[1], match[2]) };
+		// Pi's `/skill:` splits on the first space, so a newline or tab after the name becomes one.
+		const rest = /\S/.test(match[2]) ? ` ${match[2].trimStart()}` : "";
+		return { action: "transform", text: skillInput(match[1], rest) };
 	});
 }
