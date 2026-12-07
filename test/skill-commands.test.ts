@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import rolesExtension from "../extensions/roles.ts";
-import skillCommands from "../extensions/skill-commands.ts";
+import skillCommands, { BUILTIN_COMMANDS } from "../extensions/skill-commands.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SKILLS = path.join(ROOT, "skills");
@@ -84,12 +84,13 @@ function stubHost(commands: Command[]) {
 		settle();
 		await new Promise((resolve) => setImmediate(resolve));
 	};
-	return { handlers, registered, sent, notified, run, busy, goIdle };
+	const start = (mode = "tui") => handlers.get("session_start")?.({}, { mode });
+	return { handlers, registered, sent, notified, run, busy, goIdle, start };
 }
 
 test("every skill gets a bare command carrying its description", () => {
 	const host = stubHost([skill("tdd"), skill("grilling", "productivity")]);
-	host.handlers.get("session_start")?.();
+	host.start();
 
 	assert.deepEqual([...host.registered.keys()], ["tdd", "grilling"]);
 	assert.equal(host.registered.get("tdd")?.description, "tdd description");
@@ -101,25 +102,41 @@ test("a name a prompt template or another command already holds is left to it", 
 		{ name: "doctor", source: "extension" },
 		skill("implement"),
 		skill("doctor"),
+		skill("session"),
 		skill("tdd"),
 	]);
-	host.handlers.get("session_start")?.();
+	host.start();
 
 	assert.deepEqual([...host.registered.keys()], ["tdd"]);
 });
 
+test("Pi's built-in command list matches the installed Pi", async () => {
+	const pi = await import("../node_modules/@earendil-works/pi-coding-agent/dist/core/slash-commands.js");
+	assert.deepEqual([...BUILTIN_COMMANDS].sort(), pi.BUILTIN_SLASH_COMMANDS.map((command: { name: string }) => command.name).sort());
+});
+
+test("one-shot modes register nothing and rewrite the bare name inside the same prompt", () => {
+	for (const mode of ["print", "json"]) {
+		const host = stubHost([skill("tdd")]);
+		host.start(mode);
+
+		assert.deepEqual([...host.registered.keys()], []);
+		assert.deepEqual(host.handlers.get("input")!({ text: "/tdd foo" }), { action: "transform", text: "/skill:tdd foo" });
+	}
+});
+
 test("a later session start keeps its own commands rather than skipping them as clashes", () => {
 	const host = stubHost([skill("tdd")]);
-	host.handlers.get("session_start")?.();
+	host.start();
 	host.registered.get("tdd")!.description = "stale";
-	host.handlers.get("session_start")?.();
+	host.start();
 
 	assert.equal(host.registered.get("tdd")?.description, "tdd description");
 });
 
 test("the command forwards to /skill: with its arguments", async () => {
 	const host = stubHost([skill("tdd")]);
-	host.handlers.get("session_start")?.();
+	host.start();
 	await host.run("tdd", " foo bar ");
 	await host.run("tdd", "");
 
@@ -132,7 +149,7 @@ test("the command forwards to /skill: with its arguments", async () => {
 
 test("a command typed mid-run joins Pi's follow-up queue at once, keeping typed order", async () => {
 	const host = stubHost([skill("tdd")]);
-	host.handlers.get("session_start")?.();
+	host.start();
 	host.busy(true);
 	await host.run("tdd", "foo");
 
@@ -140,14 +157,14 @@ test("a command typed mid-run joins Pi's follow-up queue at once, keeping typed 
 	assert.deepEqual(host.notified, []);
 });
 
-test("a command typed during compaction waits for it to finish, and says so", async () => {
+test("a command typed while Pi is busy outside a run (compacting) waits for idle, and says so", async () => {
 	const host = stubHost([skill("tdd")]);
-	host.handlers.get("session_start")?.();
+	host.start();
 	host.busy(false);
 	await host.run("tdd", "foo");
 
 	assert.deepEqual(host.sent, []);
-	assert.deepEqual(host.notified, ["/tdd runs once compaction finishes."]);
+	assert.deepEqual(host.notified, ["/tdd runs once Pi is idle."]);
 
 	await host.goIdle();
 	assert.deepEqual(host.sent, [{ text: "/skill:tdd foo", options: { expandPromptTemplates: true, deliverAs: "followUp" } }]);
@@ -156,7 +173,7 @@ test("a command typed during compaction waits for it to finish, and says so", as
 test("a skill the active role drops gets the /skill: note instead of expanding", async () => {
 	const commands = [skill("to-spec"), skill("grilling", "productivity")];
 	const host = stubHost(commands);
-	host.handlers.get("session_start")?.();
+	host.start();
 	await host.run("to-spec", "x");
 	await host.run("grilling", "");
 
@@ -178,7 +195,7 @@ test("a skill the active role drops gets the /skill: note instead of expanding",
 test("a skill loaded after session start still answers to its bare name", () => {
 	const commands: Command[] = [{ name: "implement", source: "prompt" }];
 	const host = stubHost(commands);
-	host.handlers.get("session_start")?.();
+	host.start();
 	commands.push(skill("late", "external"), skill("implement"));
 	const input = host.handlers.get("input")!;
 

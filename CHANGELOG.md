@@ -4,7 +4,7 @@
 
 ### Changes
 
-- **Every skill answers to a bare `/name`.** A new `skill-commands` extension registers each loaded skill — Pibbi's, the repo's and your own — as a `/name` command that runs exactly what `/skill:name` does, arguments included, with the skill's description in autocomplete; typed mid-run it queues as a follow-up, in typed order, and during compaction it runs once compaction finishes. A name a prompt template or another command holds stays theirs, a skill the active role drops gets the usual `/skill:` note, and the system prompt is unchanged. The 41 thin prompt wrappers in `prompts/` are gone; `/implement`, `/implement-spec`, `/to-spec` and `/to-tickets` stay as templates because they add Pibbi's own steps. A repo can delete its own thin wrappers too. Verified by `test/skill-commands.test.ts`.
+- **Every skill answers to a bare `/name`.** A new `skill-commands` extension registers each loaded skill — Pibbi's, the repo's and your own — as a `/name` command that runs exactly what `/skill:name` does, arguments included, with the skill's description in autocomplete; typed mid-run it queues as a follow-up, in typed order, and during compaction it runs once Pi is idle. Names Pi's built-in commands hold are skipped, and `pi -p "/tdd foo"` works. A name a prompt template or another command holds stays theirs, a skill the active role drops gets the usual `/skill:` note, and the system prompt is unchanged. The 41 thin prompt wrappers in `prompts/` are gone; `/implement`, `/implement-spec`, `/to-spec` and `/to-tickets` stay as templates because they add Pibbi's own steps. A repo can delete its own thin wrappers too. Verified by `test/skill-commands.test.ts`.
 
 ## [2.20.0] - 2026-12-07
 

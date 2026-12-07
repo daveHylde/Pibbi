@@ -13,8 +13,10 @@
  * Pi compacts waits for it to finish, since Pi refuses a prompt then.
  *
  * Commands register at `session_start`, where the autocomplete list picks them
- * up. Skills a `resources_discover` handler adds load after that, so the
- * `input` hook routes their bare names too (without an autocomplete entry).
+ * up, and only in the long-lived TUI and RPC modes: a handler forwards without
+ * waiting, so one-shot `pi -p` would exit before the skill ran. Everywhere else,
+ * and for skills a `resources_discover` handler adds after `session_start`, the
+ * `input` hook rewrites the bare name inside the same prompt instead.
  * This extension loads before `roles.ts`, so the role check sees the rewritten
  * `/skill:` form.
  */
@@ -41,7 +43,7 @@ export interface SkillCommandsPi {
 		command: { description?: string; handler(args: string, ctx: CommandContext): Promise<void> },
 	): void;
 	sendUserMessage(text: string, options: { expandPromptTemplates: true; deliverAs: "followUp" }): void;
-	on(event: "session_start", handler: () => void): void;
+	on(event: "session_start", handler: (event: unknown, ctx: { mode: string }) => void): void;
 	on(
 		event: "input",
 		handler: (event: { text: string }) => { action: "transform"; text: string } | undefined,
@@ -49,6 +51,16 @@ export interface SkillCommandsPi {
 }
 
 const SKILL_PREFIX = "skill:";
+
+/** Pi's built-in interactive commands, which always win; Pi does not export the list. */
+export const BUILTIN_COMMANDS: ReadonlySet<string> = new Set([
+	"settings", "model", "tree", "thinking", "scoped-models", "export", "import", "share", "bug", "copy", "name",
+	"session", "changelog", "hotkeys", "fork", "clone", "trust", "login", "logout", "new", "compact", "resume",
+	"reload", "quit",
+]);
+
+/** Modes that outlive a prompt, so a forwarded skill still runs after the handler returns. */
+const LONG_LIVED_MODES = new Set(["tui", "rpc"]);
 
 /** The `/skill:` input a bare `/name` stands for; `rest` keeps its leading space. */
 function skillInput(name: string, rest: string): string {
@@ -61,7 +73,7 @@ export default function skillCommands(pi: SkillCommandsPi): void {
 	/** Loaded skills by bare name, and the names other commands and templates hold. */
 	function scan(): { skills: Command[]; taken: Set<string> } {
 		const skills: Command[] = [];
-		const taken = new Set<string>();
+		const taken = new Set<string>(BUILTIN_COMMANDS);
 		for (const command of pi.getCommands()) {
 			if (command.source === "skill") {
 				skills.push({ ...command, name: command.name.slice(SKILL_PREFIX.length) });
@@ -72,7 +84,8 @@ export default function skillCommands(pi: SkillCommandsPi): void {
 		return { skills, taken };
 	}
 
-	pi.on("session_start", () => {
+	pi.on("session_start", (_event, ctx) => {
+		if (!LONG_LIVED_MODES.has(ctx.mode)) return;
 		const { skills, taken } = scan();
 		for (const skill of skills) {
 			if (taken.has(skill.name)) continue;
@@ -83,7 +96,7 @@ export default function skillCommands(pi: SkillCommandsPi): void {
 					const text = skillInput(skill.name, args.trim() ? ` ${args.trim()}` : "");
 					const send = () => pi.sendUserMessage(text, { expandPromptTemplates: true, deliverAs: "followUp" });
 					if (ctx.isIdle() || ctx.signal) return send();
-					ctx.ui.notify(`/${skill.name} runs once compaction finishes.`, "info");
+					ctx.ui.notify(`/${skill.name} runs once Pi is idle.`, "info");
 					// Not awaited: the handler returns at once.
 					void ctx.waitForIdle().then(send);
 				},
