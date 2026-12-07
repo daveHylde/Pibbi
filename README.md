@@ -856,7 +856,7 @@ next one reviews again. The `verify_gate` tool (autoship, PR flows) applies the 
 size rule to the whole branch diff from its fork point.
 
 **Prove it works** (`verify_gate` only): when the repo names a skill in
-`proveItWorks`, every `verify_gate` round whose check did not fail also has
+`proveItWorks`, every `verify_gate` round whose check ran and passed also has
 one agent follow that skill against the real build, beside the reviewers. It
 modifies no files and ends with its evidence (commands run, their output,
 screenshot paths) and `VERDICT: PASS` or `VERDICT: FAIL`. Anything but PASS,
@@ -887,7 +887,8 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   ignore them. Capped at 10 minutes; past that its whole process group is
   killed and the round is not verified. A non-zero exit is a problem found.
   It is read when the task starts, so edits made during the task do not
-  change it. A docs-only change runs no check. Unset: the reviewers still
+  change it. A docs-only change runs no check; one that only deletes code
+  runs it with no arguments. Unset: the reviewers still
   run, but the result is "not verified, no checks configured".
 - `proveItWorks`: the name of a skill the prove-it-works agent loads and
   follows on `verify_gate` (see above), e.g. one that builds the app, starts

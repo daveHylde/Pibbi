@@ -747,13 +747,21 @@ test("the check gets the changed code files as \"$@\", deletions and docs left o
 	expect(del.execs.map((e) => e.args.slice(3))).toEqual([["c.ts"]]);
 });
 
-test("a deletion-only or docs-only diff runs no check and is still reviewed to a pass", async () => {
+test("a deletion-only code diff still runs the check, with no file arguments", async () => {
+	const gone = await gateHost(passing);
+	await gone.remove("a.ts");
+	await gone.taskDone();
+	expect(gone.execs.map((e) => e.args)).toEqual([["-c", "true", "check"]]);
+	expect(gone.order).toEqual(["check", "CombinedReviewer"]);
+	expect(gone.messages.at(-1)).toContain("passed");
+	const unset = await gateHost();
+	await unset.remove("a.ts");
+	await unset.taskDone();
+	expect(unset.messages.at(-1)).toContain("no checks configured");
+});
+
+test("a docs-only diff runs no check and is still reviewed to a pass", async () => {
 	for (const settings of [passing, undefined]) {
-		const gone = await gateHost(settings);
-		await gone.remove("a.ts");
-		await gone.taskDone();
-		expect(gone.execs).toEqual([]);
-		expect(gone.spawned).toEqual(["CombinedReviewer"]);
 		const docs = await gateHost(settings);
 		await docs.write("notes.md", "docs\n");
 		await docs.taskDone();
@@ -896,6 +904,21 @@ test("without the setting verify_gate skips the prove-it-works stage silently", 
 	expect(h.spawned).toEqual(["CombinedReviewer"]);
 	expect(text).toContain("passed");
 	expect(text.toLowerCase()).not.toContain("prove");
+});
+
+test("prove-it-works runs only after a check that ran and passed: not when none is configured or none ran", async () => {
+	const unset = await gateHost({ proveItWorks: "prove-app" });
+	unset.reply = proved("VERDICT: PASS");
+	await unset.write("a.ts", "2\n");
+	unset.commit("change");
+	expect(await unset.verifyGate()).toContain("no checks configured");
+	expect(unset.spawned).toEqual(["CombinedReviewer"]);
+	const docs = await gateHost(proving);
+	docs.reply = proved("VERDICT: PASS");
+	await docs.write("notes.md", "docs\n");
+	docs.commit("docs");
+	expect(await docs.verifyGate()).toContain("passed");
+	expect(docs.spawned).toEqual(["CombinedReviewer"]);
 });
 
 test("a failing check runs no prove-it-works stage", async () => {

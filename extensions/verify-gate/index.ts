@@ -38,7 +38,8 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // repo's check command (`pibbi.verifyGate.check` in `.pi/settings.json`, captured from the working tree when the
 // repo's base is taken, so the agent cannot weaken it mid-task) with the changed code files as `"$@"`. A failing
 // check goes straight back to the agent, no reviewer launched, and cannot be dismissed; a timed-out one or none
-// configured leaves the round not verified (a docs- or deletion-only diff runs no check and that is no gap).
+// configured leaves the round not verified (a docs-only diff runs no check and that is no gap; one whose code changes
+// are all deletions runs it with no arguments).
 // `pibbi.verifyGate.mode` is on (default; `light` reads as on) or off (task_done skips the gate, /verify still runs).
 // The diff's size picks the reviewers (`reviewersFor`): under 50 changed lines in at most 2 code files, one
 // CombinedReviewer; anything larger, StandardsReviewer and SpecReviewer in parallel, their reports posted side by
@@ -48,7 +49,7 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // until it passes or CHECK_ROUNDS rounds have failed it (review-only rounds do not count), then goes to the user.
 // The legacy `quickTest` and `.pi/verify-gate.json` still serve as the check, with a deprecation note.
 // Prove it works: `pibbi.verifyGate.proveItWorks` names a skill (captured with the check). On verify_gate only, once
-// the check has not failed, one agent (PROVER) follows that skill against the real build, beside the reviewers, and
+// the check ran and passed, one agent (PROVER) follows that skill against the real build, beside the reviewers, and
 // ends with its evidence and `VERDICT: PASS` or `VERDICT: FAIL`. Anything but PASS counts as a failing check; a
 // timeout is not verified. It runs on every verify_gate round, like the check. Unset, the stage is skipped silently.
 // Every round ends in one verdict (passed, problems found, not verified), posted through `conclude`. Each reviewer
@@ -74,8 +75,9 @@ const CD = /(?:^|[;&|(]\s*)cd\s+("[^"]+"|'[^']+'|[^\s;&|)]+)/g;
 // The prove-it-works agent: it must load skills and run the app, so the general agent, told to modify no files.
 const PROVER = "general-purpose";
 
-// `tests`: the changed code files that still exist, the check's arguments.
-type Change = { root: string; base: string; files: string[]; tests: string[]; reviewers: Reviewer[]; check: CheckConfig; state: string; head?: string; since?: string };
+// `code`: any code file changed (deletions too), so the check runs. `tests`: the changed code files that still exist, the
+// check's arguments.
+type Change = { root: string; base: string; files: string[]; code: boolean; tests: string[]; reviewers: Reviewer[]; check: CheckConfig; state: string; head?: string; since?: string };
 
 // `exec` runs the check in its own process group (tests stub it).
 export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
@@ -142,7 +144,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			const files = code.length > 0 ? code : changed;
 			const kept = ((await git(root, ["diff", "--name-only", "--diff-filter=d", base, state])) ?? "").split("\n").filter(Boolean);
 			const tests = kept.filter(isCode);
-			if (reviewers.length > 0) out.push({ root, base, files, tests, reviewers, check: b.check ?? {}, state, head: await git(root, ["rev-parse", "HEAD"]), since: b.since });
+			if (reviewers.length > 0) out.push({ root, base, files, code: code.length > 0, tests, reviewers, check: b.check ?? {}, state, head: await git(root, ["rev-parse", "HEAD"]), since: b.since });
 		}
 		return out;
 	}
@@ -193,10 +195,11 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		});
 	}
 
-	// The repo's check, with the changed code files as its arguments (`"$@"`). No code files: undefined, nothing runs.
+	// The repo's check, with the changed code files that still exist as its arguments (`"$@"`; none when the code
+	// changes are all deletions). No code changed (docs only): undefined, nothing runs.
 	// None configured: "unconfigured". A broken legacy config fails closed as a failed check.
 	async function runCheck(c: Change): Promise<Gate | "unconfigured" | undefined> {
-		if (c.tests.length === 0) return undefined;
+		if (!c.code) return undefined;
 		const { command, error } = c.check;
 		if (error) return { command: command ?? "check", ok: false, code: 1, output: error };
 		if (command === undefined) return "unconfigured";
@@ -369,8 +372,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					const spent = reviewed.has(c.root);
 					const checkFailed = !!ran && !ran.ok;
 					const reviewers = checkFailed || spent ? [] : c.reviewers;
-					// verify_gate only, every round: like the check, it re-proves the current state.
-					const skill = only && !checkFailed ? c.check.prove : undefined;
+					// verify_gate only, every round whose check ran and passed: like the check, it re-proves the current state.
+					const skill = only && ran?.ok ? c.check.prove : undefined;
 					const checkNote = ran
 						? `The repo's checks \`${ran.command}\` already ran on the changed files and passed; do not rerun them.`
 						: check === "unconfigured"
