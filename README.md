@@ -185,7 +185,7 @@ Exactly these nine rules ship; together they stay under 4 KB of always-on contex
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; offer `grill-me`/`grill-with-docs` only when the task is unclear; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and custom thinking level; pin a model only when the task demands that exact model. |
-| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, docs, browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes, open reading goes to Explore or Researcher; Verifier and reviewers after changes. |
+| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, docs, browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes, open reading goes to Explore or Researcher; run the repo's checks while working, and the verify gate reviews at `task_done` and ship. |
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
@@ -388,8 +388,8 @@ Subagents are specialists, so they get minimal context by default:
   `smallest-change`. The orchestration rules (`output-style`,
   `subagent-dispatch`, `main-thread-writes`, `one-slice`, `human-steps`) are main's.
 - No Pi docs block and no memory policy; harness and memory questions are main's.
-- Pibbi's Explore, Verifier, CorrectnessReviewer, LightReviewer, Researcher and Browser load
-  no skill index (`skills: false`); Diagnoser and SpecReviewer load their one skill.
+- Pibbi's Explore, CombinedReviewer, StandardsReviewer, SpecReviewer, Researcher
+  and Browser load no skill index (`skills: false`); Diagnoser loads its one skill.
 
 A subagent is recognised by the `<active_agent name="…"/>` marker
 pi-subagents puts in its prompt.
@@ -803,12 +803,21 @@ once you trust the dry run.
 ### Usage stats
 
 Pibbi appends one line per usage event to `pibbi-stats.jsonl` in the agent
-dir: timestamp, session id, event kind and name, never content, never sent
-anywhere. Kinds: tool calls and tool errors by tool name, skill loads (a
+dir: timestamp, session id, event kind and name, never sent anywhere, and no
+content except verify-gate findings (below). Kinds: tool calls and tool errors by tool name, skill loads (a
 `SKILL.md` read or `/skill:<name>`), slash commands, compactions, handoffs that proceeded,
 verify-gate verdicts, `task_done` outcomes (a verdict, `no diff`, or `gate off`), and the
 edit/write calls each finished subagent made (`subagent_writes`, with a count).
 A failed write is dropped; recording never blocks a tool call.
+
+The one exception to "no content": every verify-gate round whose reviewers
+found problems adds a `findings` line named after the repo (the origin
+remote's name, else the main worktree's folder) that lists each finding's
+reviewer and short text (the reviewer's `<file>:<line> — <short text>` line,
+at most 20 per line, each cut to 200 characters). `/retro` reads these lines,
+groups findings that repeat across gate runs, and proposes a check (lint rule,
+test or script) for each repeat instead of a new prose rule. `/skill:retro`
+alone skips that step.
 
 `/pibbi stats [days]` reads only that file and prints, for the last 60 days
 by default: zero-use skills, tools and commands (against what this session
@@ -823,32 +832,77 @@ or rewrites anything.
 
 When the agent calls `task_done` and the task left a diff (uncommitted work or
 commits made during the task; lockfiles and `.pi/` runtime files do not count),
-the gate reviews it. No diff: skipped silently. Two strengths:
+the gate checks it. No diff: skipped silently.
 
-- **Light** (default): one `LightReviewer` subagent checks correctness and
-  spec in one pass, 1 round, 5-minute timeout. It runs no tests unless the
-  repo sets a `quickTest`.
-- **Full**: Verifier, CorrectnessReviewer and SpecReviewer in parallel, up to
-  2 rounds (findings go back to the agent once), 10-minute timeout. The ship
-  path always runs full: the `verify_gate` tool (autoship, PR flows) and
-  `/verify full`.
+Every round first runs the repo's **check command** (on `task_done`, `/verify`
+and `verify_gate` alike). If it fails, no reviewer launches: the failing output
+goes back to the agent, which must fix it (it cannot be dismissed), until 3
+rounds have failed it, then it goes to you. Once it passes, reviewers sized by the diff
+run (10-minute timeout):
 
-Each round ends passed, problems found, or not verified (a reviewer or test
-timed out or was throttled). `/verify` runs the configured mode on demand.
+- **Small diff** (under 50 changed lines in at most 2 code files; docs and
+  lockfiles not counted): one `CombinedReviewer` covers standards and spec. It
+  reads the code and runs nothing.
+- **Larger diff**: `StandardsReviewer` (bugs, callers, coding standards,
+  skipping what tooling enforces) and `SpecReviewer` (the spec only, quoting
+  the spec line behind each finding) in parallel, each with fresh context.
+  Their reports are posted side by side, unmerged and unranked. `/verify full`
+  and mode `full` force these two.
 
-Configure per repo in `.pi/settings.json`:
+Each task gets **one review round** per repo. The agent fixes or dismisses
+each finding with a reason and calls `task_done` again; from then on only the
+check re-runs. A round that ends not verified frees the review round, so the
+next one reviews again. The `verify_gate` tool (autoship, PR flows) applies the same
+size rule to the whole branch diff from its fork point, with a review round of
+its own even when `task_done` already spent one; its later rounds re-run only
+the check.
+
+**Prove it works** (`verify_gate` only): when the repo names a skill in
+`proveItWorks`, every `verify_gate` round whose check ran and passed also has
+one agent follow that skill against the real build, beside the reviewers. It
+modifies no files and ends with its evidence (commands run, their output,
+screenshot paths) and `VERDICT: PASS` or `VERDICT: FAIL`. Anything but PASS,
+including a missing verdict line, counts as a failing check: it goes back to
+the agent, cannot be dismissed, and counts toward the 3-round cap. A timeout
+(10 minutes) leaves the branch not verified. Without the setting the stage is
+skipped silently; `task_done` and `/verify` never run it.
+
+Each round ends passed, problems found, or not verified (a check, reviewer or
+prove-it-works agent timed out or was throttled, or no check command is
+configured). `/verify` runs
+the gate on demand.
+
+The gate is the single review trigger: `task_done`, `/verify` and `verify_gate`.
+The core rules tell the agent to run the repo's checks while it works and to
+leave review to the gate, and autoship calls `verify_gate` without running the
+checks itself first.
+
+Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
+`.pi/` can use `.pi/*` plus `!.pi/settings.json` in `.gitignore`):
 
 ```json
-{ "pibbi": { "verifyGate": { "mode": "light", "quickTest": "npx vitest related --run" } } }
+{ "pibbi": { "verifyGate": { "mode": "on", "check": "npm run typecheck && npx vitest related --run \"$@\"", "proveItWorks": "prove-app" } } }
 ```
 
-- `mode`: `light` (default), `full`, or `off` (`task_done` skips the gate;
-  `/verify full` still reviews the work).
-- `quickTest`: a command the light review runs first, with the changed code
-  files appended as arguments (`"$@"`; deleted files left out), capped at 3
-  minutes; past that its whole process group is killed and the round is not
-  verified, a non-zero exit is a problem found. Unset: no tests.
-  The command is read from the working tree.
+- `check`: a shell command run before any reviewer, with the changed code
+  files (deleted files and docs left out) as its arguments, `"$@"`; it may
+  ignore them. Capped at 10 minutes; past that its whole process group is
+  killed and the round is not verified. A non-zero exit is a problem found.
+  It is read when the task starts, so edits made during the task do not
+  change it; `verify_gate` reads it as committed at the branch's fork point
+  (absent there: the one read at task start, else the working tree). A docs-only change runs no check; one that only deletes code
+  runs it with no arguments. Unset: the reviewers still
+  run, but the result is "not verified, no checks configured".
+- `proveItWorks`: the name of a skill the prove-it-works agent loads and
+  follows on `verify_gate` (see above), e.g. one that builds the app, starts
+  it and screenshots the changed page. Read when the task starts, like
+  `check`. Unset or empty: no prove-it-works stage.
+- `mode`: `on` (default) or `off` (`task_done` skips the gate; `/verify`
+  still runs it). The old `light` reads as `on`, and `full` as `on` with
+  StandardsReviewer and SpecReviewer on every diff.
+- Deprecated, still honoured with a note in the report: `quickTest` (runs as
+  the check, files appended) and `.pi/verify-gate.json` `{"command": "..."}`.
+  `check` wins over both.
 
 ## Skills
 

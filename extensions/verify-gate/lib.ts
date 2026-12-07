@@ -5,17 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isLimitError } from "../auto-continue/lib.ts";
 
-// How hard a round reviews. Light (default for task_done): one combined LightReviewer, no Verifier. Full (the ship
-// path: verify_gate, `/verify full`): Verifier, CorrectnessReviewer and SpecReviewer in parallel.
-export type Review = "light" | "full";
-export type Mode = Review | "off";
-// rounds: full problems go back to the agent once, a second failed round hands over to the user; light hands over at once.
-// timeoutMs: a subagent that never reports back is not verified instead of wedging the gate.
-export const LIMITS: Record<Review, { rounds: number; timeoutMs: number }> = {
-	light: { rounds: 1, timeoutMs: 5 * 60_000 },
-	full: { rounds: 2, timeoutMs: 10 * 60_000 },
-};
-export const QUICK_TEST_TIMEOUT_MS = 3 * 60_000; // a quickTest still running then is killed: not verified
+// The repo's gate mode: on (the diff's size picks the reviewers), full (on, with Standards + Spec forced) or off.
+export type Mode = "on" | "full" | "off";
+// A reviewer that never reports back within REVIEW_TIMEOUT_MS is not verified instead of wedging the gate.
+export const REVIEW_TIMEOUT_MS = 10 * 60_000;
+// The repo's check: still running after CHECK_TIMEOUT_MS it is killed (not verified); a failing one goes back to the
+// agent for fixing until CHECK_ROUNDS rounds have failed it, in any mode.
+export const CHECK_TIMEOUT_MS = 10 * 60_000;
+export const CHECK_ROUNDS = 3;
+// The prove-it-works agent gets the check's cap; past PROVE_TIMEOUT_MS it is not verified.
+export const PROVE_TIMEOUT_MS = CHECK_TIMEOUT_MS;
 
 // Lockfiles and pi's own per-repo runtime state (e.g. remote-pi writes .pi/remote-pi/config.json) are never reviewed...
 const IGNORED = /\.lock$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$|(^|\/)\.pi\//i;
@@ -27,24 +26,73 @@ const PROMPT = /(^|\/)(AGENTS|SKILL)\.md$|(^|\/)agents\/[^/]+\.md$/i;
 export const isCode = (file: string): boolean => file !== "" && (PROMPT.test(file) || !(IGNORED.test(file) || DOCS.test(file)));
 const isDocs = (file: string): boolean => file !== "" && !isCode(file) && !IGNORED.test(file);
 
-export type Reviewer = "LightReviewer" | "Verifier" | "CorrectnessReviewer" | "SpecReviewer";
+export type Reviewer = "CombinedReviewer" | "StandardsReviewer" | "SpecReviewer";
 
-// Who reviews a diff (changed file paths). Nothing reviewable (no diff, only lockfiles or .pi runtime state) → none.
-export function reviewersFor(files: string[], review: Review): Reviewer[] {
-	if (!files.some((f) => isCode(f) || isDocs(f))) return [];
-	return review === "light" ? ["LightReviewer"] : ["Verifier", "CorrectnessReviewer", "SpecReviewer"];
+// One changed file and its changed lines (added + deleted; 0 for a binary file).
+export type FileChange = { file: string; lines: number };
+
+// `git diff --numstat -z` output (`<added>\t<deleted>\t<path>\0` per file, `-` for binary) as FileChanges.
+export function diffStat(numstat: string): FileChange[] {
+	return numstat
+		.split("\0")
+		.filter(Boolean)
+		.map((entry) => {
+			const [added, deleted, ...path] = entry.split("\t");
+			return { file: path.join("\t"), lines: (Number(added) || 0) + (Number(deleted) || 0) };
+		});
 }
 
-// The repo's `pibbi.verifyGate` from its `.pi/settings.json`: `mode` light (default), full or off, and an optional
-// `quickTest` command the light review runs on the changed files. Unreadable or unknown values fall back to the defaults.
-export function gateSettings(json: string | undefined): { mode: Mode; quickTest?: string } {
-	let cfg: any;
+// Who reviews a diff. Under SMALL.lines changed lines in at most SMALL.files code files (docs and lockfiles not
+// counted): one CombinedReviewer. Anything larger, or `full`: StandardsReviewer and SpecReviewer in parallel.
+// Nothing reviewable (no diff, only lockfiles or .pi runtime state) → none.
+const SMALL = { lines: 50, files: 2 };
+export function reviewersFor(diff: FileChange[], full = false): Reviewer[] {
+	if (!diff.some(({ file }) => isCode(file) || isDocs(file))) return [];
+	const code = diff.filter(({ file }) => isCode(file));
+	const lines = code.reduce((n, c) => n + c.lines, 0);
+	return !full && lines < SMALL.lines && code.length <= SMALL.files ? ["CombinedReviewer"] : ["StandardsReviewer", "SpecReviewer"];
+}
+
+export const CHECK_KEY = "pibbi.verifyGate.check";
+export const PROVE_KEY = "pibbi.verifyGate.proveItWorks";
+
+const verifyGateConfig = (json: string | undefined): any => {
 	try {
-		cfg = json === undefined ? undefined : JSON.parse(json)?.pibbi?.verifyGate;
+		return json === undefined ? undefined : JSON.parse(json)?.pibbi?.verifyGate;
 	} catch {}
-	const mode: Mode = ["light", "full", "off"].includes(cfg?.mode) ? cfg.mode : "light";
-	const quickTest = typeof cfg?.quickTest === "string" && cfg.quickTest.trim() !== "" ? cfg.quickTest : undefined;
-	return { mode, quickTest };
+};
+const nonEmpty = (s: unknown): string | undefined => (typeof s === "string" && s.trim() !== "" ? s : undefined);
+
+// The repo's `pibbi.verifyGate.mode` from its `.pi/settings.json`: `on` (default) or `off`. The old `light` reads as
+// on and `full` as on with Standards + Spec forced. Unreadable or unknown values fall back to on.
+export function gateSettings(json: string | undefined): { mode: Mode } {
+	const mode = verifyGateConfig(json)?.mode;
+	return { mode: mode === "full" || mode === "off" ? mode : "on" };
+}
+
+// The repo's check command, run before any reviewer with the changed code files as its arguments (`"$@"`).
+// `pibbi.verifyGate.check` wins; the legacy `quickTest` (files appended) and `.pi/verify-gate.json` `{command}` still
+// work and name themselves in `deprecated`. A broken legacy file sets `error`, so the caller fails closed.
+// `prove`: the skill named by `pibbi.verifyGate.proveItWorks`, which verify_gate has one agent follow once the check
+// passes; unset or empty, that stage is skipped.
+export type CheckConfig = { command?: string; deprecated?: string; error?: string; prove?: string };
+export function checkConfig(settings: string | undefined, gateFile: string | undefined): CheckConfig {
+	const cfg = verifyGateConfig(settings);
+	const prove = nonEmpty(cfg?.proveItWorks)?.trim();
+	const check = checkCommand(cfg, gateFile);
+	return prove ? { ...check, prove } : check;
+}
+function checkCommand(cfg: any, gateFile: string | undefined): CheckConfig {
+	const check = nonEmpty(cfg?.check);
+	if (check) return { command: check };
+	const quickTest = nonEmpty(cfg?.quickTest);
+	if (quickTest) return { command: `${quickTest} "$@"`, deprecated: "quickTest" };
+	if (gateFile === undefined) return {};
+	try {
+		return { command: gateCommand(gateFile), deprecated: ".pi/verify-gate.json" };
+	} catch (e) {
+		return { command: ".pi/verify-gate.json", deprecated: ".pi/verify-gate.json", error: `invalid config: ${(e as Error).message}` };
+	}
 }
 
 export type Git = (args: string[], env?: Record<string, string>) => Promise<string | undefined>;
@@ -76,9 +124,9 @@ export async function snapshot(git: Git): Promise<string | undefined> {
 
 const BOT = { GIT_AUTHOR_NAME: "verify-gate", GIT_AUTHOR_EMAIL: "verify-gate@localhost", GIT_COMMITTER_NAME: "verify-gate", GIT_COMMITTER_EMAIL: "verify-gate@localhost" };
 
-// A repo's review base: working-tree snapshot, HEAD when it was taken, and the session entry after which
-// the user's requests concern it (see `conversation`).
-export type Base = { tree: string; head?: string; since?: string };
+// A repo's review base: working-tree snapshot, HEAD when it was taken, the session entry after which
+// the user's requests concern it (see `conversation`), and the check command configured when the task started.
+export type Base = { tree: string; head?: string; since?: string; check?: CheckConfig };
 
 // Move the base over commits that arrived by fast-forward since it was taken (`git pull` of a merged PR,
 // `git merge --ff-only`): they were reviewed where they were made. Walks HEAD's reflog forward from the base's
@@ -115,7 +163,7 @@ export async function mergeAdjusted(git: Git, base: string, head: string | undef
 	return (commit && (await git(["rev-parse", `${commit}^{tree}`]))) || base;
 }
 
-// The repo's fixed gate command from `.pi/verify-gate.json`: `{"command": "pnpm test && pnpm lint"}`.
+// The legacy check command from `.pi/verify-gate.json`: `{"command": "pnpm test && pnpm lint"}`.
 // undefined when there is no file; throws when the file exists but is unusable, so the caller fails closed.
 export function gateCommand(json: string | undefined): string | undefined {
 	if (json === undefined) return undefined;
@@ -124,15 +172,16 @@ export function gateCommand(json: string | undefined): string | undefined {
 	return command;
 }
 
-// Result of running the fixed gate command or a quickTest; `ok` is the exit code's verdict, not a model's.
-// `killed`: it ran past its time cap.
+// Result of running the repo's check; `ok` is the exit code's verdict, not a model's. `killed`: it ran past its time cap.
 export type Gate = { command: string; ok: boolean; code: number; output: string; killed?: boolean };
 
 export type Verdict = "passed" | "problems found" | "not verified";
 
-// verifierOk: undefined when the Verifier did not run or was not verified, so an earlier failure neither clears nor sticks.
-// status: per launched reviewer, the Verifier's verdict word, `clean`/`issues`, or `not verified`.
-export type Judgement = { verdict: Verdict; verifierOk?: boolean; gateOk: boolean; status: Partial<Record<Reviewer, string>> };
+// checksOk: false when the check or the prove-it-works stage failed (undismissable); undefined when the prove-it-works
+// stage was not verified, so an earlier failure neither clears nor sticks.
+// status: per launched reviewer, `clean`/`issues` or `not verified`. prove: the prove-it-works verdict word or
+// `not verified`, when it ran.
+export type Judgement = { verdict: Verdict; checksOk?: boolean; status: Partial<Record<Reviewer, string>>; prove?: string };
 
 // The required final line wins over any earlier echo of the instructions; \W* skips markdown like ** or `.
 const last = (t: string, label: string) => [...t.matchAll(new RegExp(`${label}:\\W*(\\w+)`, "gi"))].at(-1)?.[1]?.toUpperCase();
@@ -140,40 +189,114 @@ const last = (t: string, label: string) => [...t.matchAll(new RegExp(`${label}:\
 // so one that merely mentions rate limits is still judged on that line.
 const unavailable = (t: string, label: string) => last(t, label) === undefined && (/timed out after/i.test(t) || isLimitError(t));
 
-// Judge the reviewers that were launched. Fail closed: only an explicit PASS or UNVERIFIABLE from the Verifier lets
-// it pass; a crash, a refused spawn or a missing verdict line reads as UNKNOWN and finds problems. A timed-out or
-// throttled reviewer is `not verified`, never a pass. With a fixed gate, its exit code must also pass; it counts as
-// part of the undismissable Verifier check. Problems found beat not verified: there is something to fix.
-// A quickTest is not the Verifier's check: its failure is a problem to fix, its timeout leaves the round not verified.
-export function judge(reports: Partial<Record<Reviewer, string>>, gate?: Gate, quick?: Gate): Judgement {
+// A reviewer report's findings as short texts, for usage stats: its top-level list items (`-`, `*` or `1.`) in the
+// requested `<file>:<line> — <short text>` form, or every top-level item when none has that form. Indented lines
+// (the "why it matters") are skipped.
+export function findingsOf(report: string): string[] {
+	const items = [...report.matchAll(/^(?:[-*]|\d+[.)])\s+(.+)$/gm)].map((m) => m[1].trim());
+	const located = items.filter((t) => /^\S+:\d+/.test(t));
+	return located.length > 0 ? located : items;
+}
+
+// Judge the reviewers that were launched, the repo's check and the prove-it-works report. Fail closed: a reviewer
+// passes only with FINDINGS: NONE or 0, the prove-it-works agent only with an explicit VERDICT: PASS; a crash, a
+// refused spawn or a missing verdict line finds problems (the prove verdict reads UNKNOWN). A timed-out or throttled
+// agent is `not verified`, never a pass. The check must pass too: its failure, like a prove-it-works failure, is an
+// undismissable problem; its timeout or its absence (`unconfigured`) leaves the round not verified. No check at all
+// (no code files changed) is no gap. Problems found beat not verified: there is something to fix.
+export function judge(reports: Partial<Record<Reviewer, string>>, check?: CheckResult, proveReport?: string): Judgement {
 	const status: Partial<Record<Reviewer, string>> = {};
 	let problems = false;
 	let missing = false;
-	let verifierOk: boolean | undefined;
+	let checksOk: boolean | undefined = true;
 	for (const [who, text] of Object.entries(reports) as [Reviewer, string][]) {
-		const label = who === "Verifier" ? "VERDICT" : "FINDINGS";
-		if (unavailable(text, label)) {
+		if (unavailable(text, "FINDINGS")) {
 			status[who] = "not verified";
 			missing = true;
-		} else if (who === "Verifier") {
-			status[who] = last(text, label) ?? "UNKNOWN";
-			verifierOk = status[who] === "PASS" || status[who] === "UNVERIFIABLE";
-			problems ||= !verifierOk;
 		} else {
-			const clean = ["NONE", "0"].includes(last(text, label) ?? "");
+			const clean = ["NONE", "0"].includes(last(text, "FINDINGS") ?? "");
 			status[who] = clean ? "clean" : "issues";
 			problems ||= !clean;
 		}
 	}
-	const gateOk = gate?.ok ?? true;
-	if (!gateOk) {
-		verifierOk = false;
-		problems = true;
+	let prove: string | undefined;
+	if (proveReport !== undefined) {
+		if (unavailable(proveReport, "VERDICT")) {
+			prove = "not verified";
+			missing = true;
+			checksOk = undefined;
+		} else {
+			prove = last(proveReport, "VERDICT") ?? "UNKNOWN";
+			if (prove !== "PASS") checksOk = false;
+		}
 	}
-	if (quick?.killed) missing = true;
-	else if (quick && !quick.ok) problems = true;
-	if (verifierOk === undefined && !reports.Verifier) verifierOk = true; // not launched: nothing failed
-	return { verdict: problems ? "problems found" : missing ? "not verified" : "passed", verifierOk, gateOk, status };
+	if (check === "unconfigured" || check?.killed) missing = true;
+	else if (check && !check.ok) checksOk = false;
+	problems ||= checksOk === false;
+	return { verdict: problems ? "problems found" : missing ? "not verified" : "passed", checksOk, status, ...(prove && { prove }) };
+}
+
+// What came of the repo's check: its result, "unconfigured" (none set), or undefined (no code changed, none ran).
+export type CheckResult = Gate | "unconfigured" | undefined;
+
+// The check's result said once: the note the reviewers get and the round's status entry (none when no check ran).
+export function describeCheck(check: CheckResult): { note: string; status?: string } {
+	if (check === "unconfigured") return { note: "No checks are configured; run none.", status: "Checks not verified (none configured)" };
+	if (!check) return { note: "No tests ran; do not run any." };
+	const note = check.ok ? `The repo's checks \`${check.command}\` already ran on the changed files and passed; do not rerun them.` : `The repo's checks \`${check.command}\` did not pass.`;
+	return { note, status: `Checks ${check.killed ? "not verified (timed out)" : check.ok ? "pass" : `FAIL (exit ${check.code})`}` };
+}
+
+// What a round reviews in one repo: `git diff <base> <state>` over `files`.
+export type ReviewScope = { root: string; base: string; state: string; files: string[] };
+const scopeText = (s: ReviewScope) =>
+	`Repo ${s.root}. The change is \`git diff ${s.base} ${s.state}\` (two tree snapshots: before this task or its last passed review, and now; the working tree matches the second). Ignore other uncommitted changes — they predate the task. Changed files: ${s.files.join(", ")}.`;
+const FINDINGS = "List each finding on its own line as `- <file>:<line> — <short text>`, then why it matters. End with exactly one line: `FINDINGS: NONE` or `FINDINGS: <count>`.";
+const TOOLING = "Skip anything tooling enforces (type-check, lint, format, tests).";
+
+// Each reviewer's task. `request`: the user's prompt; `history`: their messages since the change began (`conversation`);
+// `checkNote`: `describeCheck`'s note, so reviewers read the check's result instead of running tests themselves.
+export function reviewPrompts(s: ReviewScope, request: string, history: string, checkNote: string): Record<Reviewer, string> {
+	const scope = scopeText(s);
+	const spec = `Spec — the user's request:\n"""\n${request}\n"""\nThe user's messages since this change began, oldest first. Decisions the user made here (including answers to clarifying questions) are part of the spec:\n"""\n${history}\n"""\nThese requests may concern other repos: judge only what belongs in this repo, and never report a request as missing when the change it asks for belongs to another repo.`;
+	return {
+		CombinedReviewer: `${scope}\nReview standards (bugs, callers, the repo's coding standards) and spec in one pass. ${TOOLING} Report only real problems.\n${checkNote}\n${spec}\nQuote the spec line behind each spec finding.\n${FINDINGS}`,
+		StandardsReviewer: `${scope}\nReview bugs, callers of changed code and the repo's coding standards; not the spec. ${TOOLING} Report only real problems.\n${checkNote}\n${FINDINGS}`,
+		SpecReviewer: `${scope}\n${spec}\nCheck the spec only. Quote the spec line behind each finding.\n${FINDINGS}`,
+	};
+}
+
+// The prove-it-works agent's task: follow `skill` against the real build and end with a verdict line.
+export const provePrompt = (skill: string, s: ReviewScope): string =>
+	`Read and follow the \`${skill}\` skill (load its SKILL.md) to prove that the change works against the real build of this repo. ${scopeText(s)}\nModify no files. Report the commands you ran with their output, and the paths of any screenshots. End with exactly one line: \`VERDICT: PASS\` or \`VERDICT: FAIL\`.`;
+
+// One repo's part of a round: `line` for the collapsed summary, `text` with the check output and each report verbatim
+// under its own heading, never merged or reranked. `spent`: the review round went earlier, so this one ran checks only.
+// `deprecated`: the legacy config key in use, named on the line too, since a passed round posts only the summary.
+export function repoReport(r: {
+	root: string;
+	check: CheckResult;
+	reviewers: readonly Reviewer[];
+	reports: Partial<Record<Reviewer, string>>;
+	judgement: Judgement;
+	spent: boolean;
+	deprecated?: string;
+	skill?: string;
+	proveReport?: string;
+}): { line: string; text: string } {
+	const { status: checkStatus } = describeCheck(r.check);
+	const status = [
+		...(checkStatus ? [checkStatus] : []),
+		...r.reviewers.map((who) => `${who} ${r.judgement.status[who]}`),
+		...(r.judgement.prove ? [`Prove-it-works ${r.judgement.prove}`] : []),
+		...(r.spent ? ["reviewed earlier this task"] : []),
+	].join(" · ");
+	const deprecated = r.deprecated ? ` (\`${r.deprecated}\` is deprecated; set ${CHECK_KEY} in .pi/settings.json, files arrive as "$@")` : "";
+	const ran = typeof r.check === "object" ? r.check : undefined;
+	const checkText = ran ? `#### Checks \`${ran.command}\` (exit ${ran.code})\n\`\`\`\n${ran.output}\n\`\`\`\n\n` : "";
+	const sections = r.reviewers.map((who) => `#### ${who}\n${r.reports[who]}`).join("\n\n");
+	const proveText = r.proveReport === undefined ? "" : `\n\n#### Prove-it-works (\`${r.skill}\` skill)\n${r.proveReport}`;
+	return { line: `${r.root}: ${status}${deprecated}`, text: `### ${r.root}\n${status}${deprecated}\n\n${checkText}${sections}${proveText}` };
 }
 
 // One verdict for a round over several repos.
@@ -181,10 +304,13 @@ export const overall = (verdicts: Verdict[]): Verdict =>
 	verdicts.includes("problems found") ? "problems found" : verdicts.includes("not verified") ? "not verified" : "passed";
 
 // What follows a round: done, back to the agent to fix, stop at the round cap, or report what could not be verified.
-export function nextStep(verdict: Verdict, round: number, review: Review): "done" | "fix" | "stop" | "not verified" {
+// Reviewer findings always go back once (a task gets one review round; later rounds run the checks only); a failing
+// check loops back until it passes or CHECK_ROUNDS rounds have failed it, then the gate hands over to the user.
+// `failedRounds`: the rounds whose check or prove-it-works stage failed, this one included.
+export function nextStep(verdict: Verdict, failedRounds: number, checkFailed = false): "done" | "fix" | "stop" | "not verified" {
 	if (verdict === "passed") return "done";
 	if (verdict === "not verified") return "not verified";
-	return round >= LIMITS[review].rounds ? "stop" : "fix";
+	return checkFailed && failedRounds >= CHECK_ROUNDS ? "stop" : "fix";
 }
 
 const text = (content: unknown): string =>

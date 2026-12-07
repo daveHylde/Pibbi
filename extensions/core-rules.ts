@@ -129,7 +129,7 @@ export const CORE_RULES: CoreRule[] = [
 			"Codebase questions and orientation before an edit (references, consumers, patterns, rules) → one Explore call with a combined brief stating breadth; web and docs → Researcher; browser → Browser; hard bug → Diagnoser. Run independent read-only agents in parallel.",
 			"General-purpose subagents only make small, fully specified mechanical writes (codegen, bulk rename, fixture update), one writer per change; open reading goes to Explore or Researcher.",
 			"Filter bulk output before reading; keep subagent reports ≤12 lines, verify a claim with one targeted check.",
-			"After code changes → Verifier; on non-trivial diffs also CorrectnessReviewer and SpecReviewer, in parallel.",
+			"Run the repo's checks while working; the verify gate reviews at task_done and ship.",
 		].join("\n"),
 	},
 	{
