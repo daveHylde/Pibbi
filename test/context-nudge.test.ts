@@ -44,7 +44,7 @@ test("nudges and shows the footer even where a repo loads its own -marathon comm
 	const sent: unknown[] = [];
 	let status: string | undefined;
 	contextNudge({
-		getCommands: () => [{ name: "jobbi-marathon", source: "extension" }],
+		getCommands: () => [{ name: "work-marathon", source: "extension" }],
 		on: (name: string, fn: any) => handlers.set(name, fn),
 		registerCommand: () => {},
 		sendMessage: (m: unknown) => sent.push(m),

@@ -13,7 +13,7 @@ Confirmed in a second grilling: finish this branch as one PR (no per-ticket spli
 |---|---|---|
 | A1 | `context7-mcp` skill | Moves to `skills/` with a `/context7-mcp` prompt. No longer personal. |
 | A2 | `vendor/pi-opencode-go-rotation` | Vendored under `vendor/` with a `THIRD-PARTY.md` entry and upstream license; registered in `pi.extensions`. Its local path package leaves `settings.json` `packages` (overrides #16). |
-| A3 | `anthropic-account.ts` | Moves to `extensions/`. Strip the `~/.claude-pi` / `~/.claude-pi-jobbi` literals: config dir from `CLAUDE_CONFIG_DIR`, falling back to `~/.claude`. Hidden unless the provider is claude-bridge. **Built:** with `CLAUDE_CONFIG_DIR` unset it also tries `~/.claude.json`, where Claude Code keeps the default dir's account record; the dotfiles copy also showed for `anthropic`, the shipped one does not. |
+| A3 | `anthropic-account.ts` | Moves to `extensions/`. Strip the `~/.claude-pi` / `~/.claude-pi-work` literals: config dir from `CLAUDE_CONFIG_DIR`, falling back to `~/.claude`. Hidden unless the provider is claude-bridge. **Built:** with `CLAUDE_CONFIG_DIR` unset it also tries `~/.claude.json`, where Claude Code keeps the default dir's account record; the dotfiles copy also showed for `anthropic`, the shipped one does not. |
 | A4 | `jev.ts` | Moves to `extensions/`, default on, toggleable. Wizard step (`/pibbi-setup`) asks for the Requesty endpoint and checks `REQUESTY_API_KEY`; values land in `pibbi-host.json` `jev`. Without a key the tool does not register and doctor reports it as disabled, not an error. Requires `pi-typesafe` (already a dependency). |
 | A5 | Agents and `ext:jev` | With jev shipped, the shipped agent files list `ext:jev` again; the personal jev-enabled overlay copies in dotfiles are deleted in the cleanup commit. |
 | A6 | slim (#38) | **Built:** personal lists live in `pibbi-host.json` (`hiddenSkills`, `hiddenSkillsByPath`, `hiddenSkillsOutside`, `lazyGroups`, `toolGroups`, `descriptions`, `guidelines`), not #38's `pibbi.slim.*` in `settings.json` — this spec's host-config file (#11) wins over #38's wording. Drift self-sync opens a PR on `slim-sync/<pi version>` from a dev checkout (wt worktree, session model, typecheck + tests), never commits to the default branch, skips while a `slim-sync/*` PR is open, 6 h cooldown per drift set; a plain install only reports. The baseline is the shipped `config/slim-baseline.json` only (agent-dir copy and `~/.local/bin/slim-sync` no longer read). Doctor names an agent-dir `slim` as a twin. `jev` keeps its shipped group and overrides (A4). |
@@ -78,8 +78,8 @@ From `~/dotfiles/pi/.pi/agent/extensions/`:
 - `chrome-defaults.ts` — **Built:** carries no host literals, so nothing moved to `pibbi-host.json`; its defaults are generic.
 - `tool-rows/lib.ts` — **deleted, not moved**: it is a flagged copy of Pibbi's `tool-rows-lib.ts`
 
-Stripping required: slim's Jobbi hidden-skill list → `pibbi-host.json` `hiddenSkills`; chrome
-profile/host literals → `pibbi-host.json` `chrome`; examples naming Ebh/Jobbi/lazythunder
+Stripping required: slim's work-repo hidden-skill list → `pibbi-host.json` `hiddenSkills`; chrome
+profile/host literals → `pibbi-host.json` `chrome`; examples naming work projects and hosts
 replaced.
 
 ### Agents (`agents/`, new)
@@ -171,12 +171,12 @@ slim (#38/A6) part of the cleanup:
   ```json
   {
     "hiddenSkills": ["prod-triage", "agent-issues", "company-suggestions"],
-    "hiddenSkillsByPath": [{ "path": "~/repos/jobbi*", "skills": ["thunderbird-cli", "reverse-engineer-anything", "wizard"] }],
+    "hiddenSkillsByPath": [{ "path": "~/repos/work*", "skills": ["thunderbird-cli", "reverse-engineer-anything", "wizard"] }],
     "hiddenSkillsOutside": [{ "paths": ["~/.config", "~/dotfiles"], "skills": ["omarchy*"] }]
   }
   ```
 
-  (a trailing `*` on a path matches every checkout starting so, as slim.ts's `~/repos/jobbi*` did.)
+  (a trailing `*` on a path matches every checkout starting so, as slim.ts's `~/repos/work*` did.)
 - `PENDING.md` step, since deleting `~/.local/bin/slim-sync` needs a re-stow:
 
   ```markdown
@@ -188,7 +188,7 @@ slim (#38/A6) part of the cleanup:
   Done on:
   ```
 
-- Measure after: `pi -p --no-session --mode json "reply ok"` in a Jobbi checkout, usage `cacheWrite` ~20k
+- Measure after: `pi -p --no-session --mode json "reply ok"` in a work checkout, usage `cacheWrite` ~20k
   (unchanged from the dotfiles slim).
 
 ## Rollback

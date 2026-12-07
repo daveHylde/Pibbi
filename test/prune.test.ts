@@ -68,7 +68,7 @@ function fakeMachine() {
 	session(root, "live-wt", "child", liveWt, 400, "x");
 
 	const mem = join(root, "pi-hermes-memory");
-	const proj = join(root, "projects-memory", "jobbi");
+	const proj = join(root, "projects-memory", "work");
 	touch(join(mem, `.failures.md.recovery-1764000000000-${UUID}`), "old", 3);
 	touch(join(proj, `.MEMORY.md.recovery-1764000000001-${UUID}`), "old", 2);
 	touch(join(proj, `.MEMORY.md.retired-1764000000002-${UUID}`), "old", 2);
@@ -104,8 +104,8 @@ test("a fake tree with a fixed clock yields the expected dry-run plan", async ()
 		"delete-file child session 30+ days sessions/gone-new/a.jsonl",
 		"delete-file child session 30+ days sessions/home/child-old.jsonl",
 		"delete-file memory recovery file pi-hermes-memory/.failures.md.recovery-1764000000000-" + UUID,
-		"delete-file memory recovery file projects-memory/jobbi/.MEMORY.md.recovery-1764000000001-" + UUID,
-		"delete-file memory recovery file projects-memory/jobbi/.MEMORY.md.retired-1764000000002-" + UUID,
+		"delete-file memory recovery file projects-memory/work/.MEMORY.md.recovery-1764000000001-" + UUID,
+		"delete-file memory recovery file projects-memory/work/.MEMORY.md.retired-1764000000002-" + UUID,
 		"delete-file root session 90+ days sessions/home/root-old.jsonl",
 		"merge-duplicates 1 duplicate failure memory pi-hermes-memory/failures.md",
 	]);
@@ -136,8 +136,8 @@ test("--apply deletes exactly the planned items and merges duplicate failure mem
 	const deleted = before.filter((file) => !existsSync(join(m.root, file)));
 	assert.deepEqual(deleted, [
 		`pi-hermes-memory/.failures.md.recovery-1764000000000-${UUID}`,
-		`projects-memory/jobbi/.MEMORY.md.recovery-1764000000001-${UUID}`,
-		`projects-memory/jobbi/.MEMORY.md.retired-1764000000002-${UUID}`,
+		`projects-memory/work/.MEMORY.md.recovery-1764000000001-${UUID}`,
+		`projects-memory/work/.MEMORY.md.retired-1764000000002-${UUID}`,
 		"sessions/gone-new/a.jsonl",
 		"sessions/gone-old/a.jsonl",
 		"sessions/gone-old/b.jsonl",
