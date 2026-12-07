@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import contextNudge from "../extensions/context-nudge.ts";
-import { compactionPoint, nudgeLevel, piCompactionPoint, reportedTokens } from "../extensions/context-nudge-lib.ts";
+import { compactionPoint, piCompactionPoint, reportedTokens } from "../extensions/context-nudge-lib.ts";
 
 /** Loads the extension against a stub pi; `settle` runs agent_settled at `tokens` and reports whether it compacted. */
 function harness() {
@@ -33,42 +33,43 @@ function harness() {
 	return { settle };
 }
 
-test("compacts at 250k on a 1M window", async () => {
+test("compacts at 150k on a 1M window", async () => {
 	const { settle } = harness();
-	assert.equal(await settle(249_999), false);
-	assert.equal(await settle(250_000), true);
+	assert.equal(await settle(149_999), false);
+	assert.equal(await settle(150_000), true);
 });
 
-test("nudges and shows the footer even where a repo loads its own -marathon command", () => {
+test("footer turns yellow at 100k and red at 125k; the agent is never told to hand off", () => {
 	const handlers = new Map<string, (e: any, ctx: any) => unknown>();
 	const sent: unknown[] = [];
+	const notes: unknown[] = [];
 	let status: string | undefined;
 	contextNudge({
-		getCommands: () => [{ name: "work-marathon", source: "extension" }],
 		on: (name: string, fn: any) => handlers.set(name, fn),
 		registerCommand: () => {},
 		sendMessage: (m: unknown) => sent.push(m),
-		events: { on: () => {} },
 	} as any);
-	handlers.get("turn_end")!({}, {
-		hasUI: true,
-		model: { provider: "anthropic", id: "model-x", contextWindow: 1_000_000 },
-		getContextUsage: () => ({ tokens: 160_000, contextWindow: 1_000_000 }),
-		sessionManager: { getBranch: () => [] },
-		ui: { setStatus: (_k: string, v?: string) => (status = v), notify: () => {}, theme: { fg: (_c: string, t: string) => t } },
-	});
-	assert.equal(status, "~160k/250k");
-	assert.equal(sent.length, 1);
-});
-
-test("nudgeLevel is 0 below 150k, soft to 175k, then steps every 25k", () => {
-	assert.equal(nudgeLevel(0), 0);
-	assert.equal(nudgeLevel(149_999), 0);
-	assert.equal(nudgeLevel(150_000), 1);
-	assert.equal(nudgeLevel(174_999), 1);
-	assert.equal(nudgeLevel(175_000), 2);
-	assert.equal(nudgeLevel(200_000), 3);
-	assert.equal(nudgeLevel(249_000), 4);
+	const footer = (tokens: number) => {
+		handlers.get("turn_end")!({}, {
+			hasUI: true,
+			model: { provider: "anthropic", id: "model-x", contextWindow: 1_000_000 },
+			getContextUsage: () => ({ tokens, contextWindow: 1_000_000 }),
+			sessionManager: { getBranch: () => [] },
+			ui: {
+				setStatus: (_k: string, v?: string) => (status = v),
+				notify: (m: unknown) => notes.push(m),
+				theme: { fg: (c: string, t: string) => `${c}:${t}` },
+			},
+		});
+		return status;
+	};
+	assert.equal(footer(99_999), "dim:~100k/150k");
+	assert.equal(footer(100_000), "warning:~100k/150k");
+	assert.equal(footer(124_999), "warning:~125k/150k");
+	assert.equal(footer(125_000), "error:~125k/150k");
+	assert.equal(footer(400_000), "error:~400k/150k");
+	assert.deepEqual(sent, []);
+	assert.deepEqual(notes, []);
 });
 
 test("piCompactionPoint is window minus the model's reserve, then the default reserve, then pi's 16384", () => {
@@ -81,9 +82,9 @@ test("piCompactionPoint is window minus the model's reserve, then the default re
 	assert.equal(piCompactionPoint({ compaction: { modelOverrides: { "a/b": {} } } }, "a/b", 200_000), 183_616);
 });
 
-test("compactionPoint is 250k, or pi's point when lower", () => {
-	assert.equal(compactionPoint({}, "a/b", 1_000_000), 250_000);
-	assert.equal(compactionPoint({}, "a/b", 200_000), 183_616);
+test("compactionPoint is 150k, or pi's point when lower", () => {
+	assert.equal(compactionPoint({}, "a/b", 1_000_000), 150_000);
+	assert.equal(compactionPoint({}, "a/b", 160_000), 143_616);
 	assert.equal(compactionPoint({ compaction: { reserveTokens: 900_000 } }, "a/b", 1_000_000), 100_000);
 });
 

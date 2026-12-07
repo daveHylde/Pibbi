@@ -1,18 +1,16 @@
 /** Context budget math for the context-nudge extension (pure, so it is unit-tested). */
 
-export const SOFT = 150_000;
-export const HANDOFF = 175_000;
+/** Footer colour points: yellow from WARN, red from ALERT. */
+export const WARN = 100_000;
+export const ALERT = 125_000;
+/** Growth after a failed compaction before the next try. */
 export const STEP = 25_000;
-
-/** 0 below 150k, 1 (soft: next natural break) to 175k, then 2 at 175k, 3 at 200k, … — each new level earns one notice. */
-export const nudgeLevel = (tokens: number) =>
-	tokens < SOFT ? 0 : tokens < HANDOFF ? 1 : 2 + Math.floor((tokens - HANDOFF) / STEP);
 
 type Reserve = { reserveTokens?: number };
 export type Settings = { compaction?: Reserve & { modelOverrides?: Record<string, Reserve> } };
 
 /** Context size the extension compacts at, whatever the window. */
-export const COMPACT_AT = 250_000;
+export const COMPACT_AT = 150_000;
 
 /** Token count where pi itself auto-compacts `provider/modelId`: window − reserve, resolved like pi (override → default → 16384). */
 export const piCompactionPoint = (settings: Settings, model: string, window: number) => {
@@ -20,7 +18,7 @@ export const piCompactionPoint = (settings: Settings, model: string, window: num
 	return window - (c?.modelOverrides?.[model]?.reserveTokens ?? c?.reserveTokens ?? 16_384);
 };
 
-/** Effective compaction point: 250k, or pi's own point when the window puts that lower. */
+/** Effective compaction point: 150k, or pi's own point when the window puts that lower. */
 export const compactionPoint = (settings: Settings, model: string, window: number) =>
 	Math.min(COMPACT_AT, piCompactionPoint(settings, model, window));
 
