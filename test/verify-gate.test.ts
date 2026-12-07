@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { expect } from "./expect.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 import { execGroup } from "../extensions/group-exec.ts";
-import { CHECK_TIMEOUT_MS, PROVE_TIMEOUT_MS, checkConfig, conversation, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, judge as judgeReports, mergeAdjusted, nextStep, overall, REVIEW_TIMEOUT_MS, reviewersFor, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
+import { CHECK_TIMEOUT_MS, PROVE_TIMEOUT_MS, checkConfig, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, REVIEW_TIMEOUT_MS, repoReport, reviewersFor, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 test("isCode skips docs, lockfiles and .pi runtime state but keeps agent prompts", () => {
 	for (const f of ["src/a.ts", "Makefile", "agent/agents/Explore.md", "AGENTS.md", "agent/AGENTS.md", "skills/x/SKILL.md", ".pi/agents/Foo.md"]) expect(isCode(f)).toBe(true);
@@ -166,6 +166,56 @@ test("nextStep: findings go back once; a failing check loops until 3 rounds have
 		[["problems found", 4, true], "stop"],
 	];
 	for (const [args, step] of cases) expect({ args, step: nextStep(...args) }).toEqual({ args, step });
+});
+
+test("describeCheck: the reviewers' note and the round's status for each check result, said once", () => {
+	const cases: [Parameters<typeof describeCheck>[0], string, string | undefined][] = [
+		[check(true), "The repo's checks `make test` already ran on the changed files and passed; do not rerun them.", "Checks pass"],
+		[check(false), "The repo's checks `make test` did not pass.", "Checks FAIL (exit 2)"],
+		[check(false, true), "The repo's checks `make test` did not pass.", "Checks not verified (timed out)"],
+		["unconfigured", "No checks are configured; run none.", "Checks not verified (none configured)"],
+		[undefined, "No tests ran; do not run any.", undefined],
+	];
+	for (const [c, note, status] of cases) expect({ c, ...describeCheck(c) }).toEqual({ c, note, ...(status && { status }) });
+});
+
+test("reviewPrompts and provePrompt: each reviewer gets the scope and its own brief", () => {
+	const scope = { root: "/r", base: "B", state: "S", files: ["a.ts", "b.ts"] };
+	const p = reviewPrompts(scope, "change a.ts", "User: go", "NOTE");
+	const cases: [string, string, string[], string[]][] = [
+		["CombinedReviewer", p.CombinedReviewer, ["git diff B S", "a.ts, b.ts", "standards", "Skip anything tooling enforces", "NOTE", "change a.ts", "User: go", "Quote the spec line"], []],
+		["StandardsReviewer", p.StandardsReviewer, ["git diff B S", "not the spec", "Skip anything tooling enforces", "NOTE"], ["change a.ts", "User: go"]],
+		["SpecReviewer", p.SpecReviewer, ["git diff B S", "change a.ts", "User: go", "Check the spec only", "Quote the spec line"], ["NOTE", "tooling"]],
+		["prove", provePrompt("prove-app", scope), ["`prove-app` skill", "git diff B S", "Modify no files", "`VERDICT: PASS` or `VERDICT: FAIL`"], ["FINDINGS"]],
+	];
+	for (const [who, prompt, has, hasNot] of cases) {
+		for (const s of has) expect({ who, s, has: prompt.includes(s) }).toEqual({ who, s, has: true });
+		for (const s of hasNot) expect({ who, s, has: prompt.includes(s) }).toEqual({ who, s, has: false });
+	}
+	for (const r of ["CombinedReviewer", "StandardsReviewer", "SpecReviewer"] as const) expect(p[r]).toContain("`- <file>:<line> — <short text>`");
+});
+
+test("repoReport: the round's status line per repo, and its full text with every report under its own heading", () => {
+	const base = { root: "/r", check: check(true) as Parameters<typeof repoReport>[0]["check"], reviewers: ["CombinedReviewer"] as const, reports: { CombinedReviewer: ok }, spent: false };
+	const cases: [string, Partial<Parameters<typeof repoReport>[0]>, string][] = [
+		["passed", {}, "/r: Checks pass · CombinedReviewer clean"],
+		["failing check, no reviewers", { check: check(false), reviewers: [], reports: {} }, "/r: Checks FAIL (exit 2)"],
+		["unconfigured", { check: "unconfigured" }, "/r: Checks not verified (none configured) · CombinedReviewer clean"],
+		["docs only", { check: undefined }, "/r: CombinedReviewer clean"],
+		["spent", { reviewers: [], reports: {}, spent: true }, "/r: Checks pass · reviewed earlier this task"],
+		["prove", { skill: "prove-app", proveReport: "VERDICT: PASS" }, "/r: Checks pass · CombinedReviewer clean · Prove-it-works PASS"],
+		["deprecated", { deprecated: "quickTest" }, '/r: Checks pass · CombinedReviewer clean (`quickTest` is deprecated; set pibbi.verifyGate.check in .pi/settings.json, files arrive as "$@")'],
+	];
+	for (const [name, over, line] of cases) {
+		const r = { ...base, ...over } as Parameters<typeof repoReport>[0];
+		const got = repoReport({ ...r, judgement: judgeReports(r.reports, r.check, r.proveReport) });
+		expect({ name, line: got.line }).toEqual({ name, line });
+		expect(got.text.startsWith(`### /r\n${line.slice("/r: ".length)}`)).toBe(true);
+	}
+	const full = repoReport({ ...base, reports: { CombinedReviewer: "- a.ts:1 — x\nFINDINGS: 1" }, judgement: judgeReports({ CombinedReviewer: "- a.ts:1 — x\nFINDINGS: 1" }, check(true)), skill: "prove-app", proveReport: "VERDICT: PASS" });
+	expect(full.text).toContain("#### Checks `make test` (exit 0)");
+	expect(full.text).toContain("#### CombinedReviewer\n- a.ts:1 — x\nFINDINGS: 1");
+	expect(full.text).toContain("#### Prove-it-works (`prove-app` skill)\nVERDICT: PASS");
 });
 
 test("overall: problems found beat not verified, which beats passed", () => {

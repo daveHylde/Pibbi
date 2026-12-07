@@ -204,7 +204,7 @@ export function findingsOf(report: string): string[] {
 // agent is `not verified`, never a pass. The check must pass too: its failure, like a prove-it-works failure, is an
 // undismissable problem; its timeout or its absence (`unconfigured`) leaves the round not verified. No check at all
 // (no code files changed) is no gap. Problems found beat not verified: there is something to fix.
-export function judge(reports: Partial<Record<Reviewer, string>>, check?: Gate | "unconfigured", proveReport?: string): Judgement {
+export function judge(reports: Partial<Record<Reviewer, string>>, check?: CheckResult, proveReport?: string): Judgement {
 	const status: Partial<Record<Reviewer, string>> = {};
 	let problems = false;
 	let missing = false;
@@ -234,6 +234,69 @@ export function judge(reports: Partial<Record<Reviewer, string>>, check?: Gate |
 	else if (check && !check.ok) checksOk = false;
 	problems ||= checksOk === false;
 	return { verdict: problems ? "problems found" : missing ? "not verified" : "passed", checksOk, status, ...(prove && { prove }) };
+}
+
+// What came of the repo's check: its result, "unconfigured" (none set), or undefined (no code changed, none ran).
+export type CheckResult = Gate | "unconfigured" | undefined;
+
+// The check's result said once: the note the reviewers get and the round's status entry (none when no check ran).
+export function describeCheck(check: CheckResult): { note: string; status?: string } {
+	if (check === "unconfigured") return { note: "No checks are configured; run none.", status: "Checks not verified (none configured)" };
+	if (!check) return { note: "No tests ran; do not run any." };
+	const note = check.ok ? `The repo's checks \`${check.command}\` already ran on the changed files and passed; do not rerun them.` : `The repo's checks \`${check.command}\` did not pass.`;
+	return { note, status: `Checks ${check.killed ? "not verified (timed out)" : check.ok ? "pass" : `FAIL (exit ${check.code})`}` };
+}
+
+// What a round reviews in one repo: `git diff <base> <state>` over `files`.
+export type ReviewScope = { root: string; base: string; state: string; files: string[] };
+const scopeText = (s: ReviewScope) =>
+	`Repo ${s.root}. The change is \`git diff ${s.base} ${s.state}\` (two tree snapshots: before this task or its last passed review, and now; the working tree matches the second). Ignore other uncommitted changes — they predate the task. Changed files: ${s.files.join(", ")}.`;
+const FINDINGS = "List each finding on its own line as `- <file>:<line> — <short text>`, then why it matters. End with exactly one line: `FINDINGS: NONE` or `FINDINGS: <count>`.";
+const TOOLING = "Skip anything tooling enforces (type-check, lint, format, tests).";
+
+// Each reviewer's task. `request`: the user's prompt; `history`: their messages since the change began (`conversation`);
+// `checkNote`: `describeCheck`'s note, so reviewers read the check's result instead of running tests themselves.
+export function reviewPrompts(s: ReviewScope, request: string, history: string, checkNote: string): Record<Reviewer, string> {
+	const scope = scopeText(s);
+	const spec = `Spec — the user's request:\n"""\n${request}\n"""\nThe user's messages since this change began, oldest first. Decisions the user made here (including answers to clarifying questions) are part of the spec:\n"""\n${history}\n"""\nThese requests may concern other repos: judge only what belongs in this repo, and never report a request as missing when the change it asks for belongs to another repo.`;
+	return {
+		CombinedReviewer: `${scope}\nReview standards (bugs, callers, the repo's coding standards) and spec in one pass. ${TOOLING} Report only real problems.\n${checkNote}\n${spec}\nQuote the spec line behind each spec finding.\n${FINDINGS}`,
+		StandardsReviewer: `${scope}\nReview bugs, callers of changed code and the repo's coding standards; not the spec. ${TOOLING} Report only real problems.\n${checkNote}\n${FINDINGS}`,
+		SpecReviewer: `${scope}\n${spec}\nCheck the spec only. Quote the spec line behind each finding.\n${FINDINGS}`,
+	};
+}
+
+// The prove-it-works agent's task: follow `skill` against the real build and end with a verdict line.
+export const provePrompt = (skill: string, s: ReviewScope): string =>
+	`Read and follow the \`${skill}\` skill (load its SKILL.md) to prove that the change works against the real build of this repo. ${scopeText(s)}\nModify no files. Report the commands you ran with their output, and the paths of any screenshots. End with exactly one line: \`VERDICT: PASS\` or \`VERDICT: FAIL\`.`;
+
+// One repo's part of a round: `line` for the collapsed summary, `text` with the check output and each report verbatim
+// under its own heading, never merged or reranked. `spent`: the review round went earlier, so this one ran checks only.
+// `deprecated`: the legacy config key in use, named on the line too, since a passed round posts only the summary.
+export function repoReport(r: {
+	root: string;
+	check: CheckResult;
+	reviewers: readonly Reviewer[];
+	reports: Partial<Record<Reviewer, string>>;
+	judgement: Judgement;
+	spent: boolean;
+	deprecated?: string;
+	skill?: string;
+	proveReport?: string;
+}): { line: string; text: string } {
+	const { status: checkStatus } = describeCheck(r.check);
+	const status = [
+		...(checkStatus ? [checkStatus] : []),
+		...r.reviewers.map((who) => `${who} ${r.judgement.status[who]}`),
+		...(r.judgement.prove ? [`Prove-it-works ${r.judgement.prove}`] : []),
+		...(r.spent ? ["reviewed earlier this task"] : []),
+	].join(" · ");
+	const deprecated = r.deprecated ? ` (\`${r.deprecated}\` is deprecated; set ${CHECK_KEY} in .pi/settings.json, files arrive as "$@")` : "";
+	const ran = typeof r.check === "object" ? r.check : undefined;
+	const checkText = ran ? `#### Checks \`${ran.command}\` (exit ${ran.code})\n\`\`\`\n${ran.output}\n\`\`\`\n\n` : "";
+	const sections = r.reviewers.map((who) => `#### ${who}\n${r.reports[who]}`).join("\n\n");
+	const proveText = r.proveReport === undefined ? "" : `\n\n#### Prove-it-works (\`${r.skill}\` skill)\n${r.proveReport}`;
+	return { line: `${r.root}: ${status}${deprecated}`, text: `### ${r.root}\n${status}${deprecated}\n\n${checkText}${sections}${proveText}` };
 }
 
 // One verdict for a round over several repos.

@@ -11,6 +11,7 @@ import {
 	type CheckConfig,
 	checkConfig,
 	conversation,
+	describeCheck,
 	diffStat,
 	fastForwarded,
 	findingsOf,
@@ -23,9 +24,12 @@ import {
 	overall,
 	PROVE_KEY,
 	PROVE_TIMEOUT_MS,
+	provePrompt,
+	repoReport,
 	REVIEW_TIMEOUT_MS,
 	type Reviewer,
 	reviewersFor,
+	reviewPrompts,
 	snapshot,
 	taskStart,
 	type Verdict,
@@ -374,47 +378,16 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			const reports = await Promise.all(
 				todo.map(async (c) => {
 					checked.set(c.root, c.state);
-					const history = conversation(branch, 6000, c.since);
-					const scope = `Repo ${c.root}. The change is \`git diff ${c.base} ${c.state}\` (two tree snapshots: before this task or its last passed review, and now; the working tree matches the second). Ignore other uncommitted changes — they predate the task. Changed files: ${c.files.join(", ")}.`;
-					const findings = "List each finding on its own line as `- <file>:<line> — <short text>`, then why it matters. End with exactly one line: `FINDINGS: NONE` or `FINDINGS: <count>`.";
-					const tooling = "Skip anything tooling enforces (type-check, lint, format, tests).";
 					// The check runs before any reviewer; one that did not pass launches none. A spent review round: checks only.
 					const check = await runCheck(c);
 					const ran = typeof check === "object" ? check : undefined;
 					const spent = reviewed.has(c.root);
-					const checkFailed = !!ran && !ran.ok;
-					const reviewers = checkFailed || spent ? [] : c.reviewers;
+					const reviewers = (ran && !ran.ok) || spent ? [] : c.reviewers;
 					// verify_gate only, every round whose check ran and passed: like the check, it re-proves the current state.
 					const skill = only && ran?.ok ? c.check.prove : undefined;
-					const checkNote = ran
-						? `The repo's checks \`${ran.command}\` already ran on the changed files and passed; do not rerun them.`
-						: check === "unconfigured"
-							? "No checks are configured; run none."
-							: "No tests ran; do not run any.";
-					const spec = `Spec — the user's request:\n"""\n${prompt}\n"""\nThe user's messages since this change began, oldest first. Decisions the user made here (including answers to clarifying questions) are part of the spec:\n"""\n${history}\n"""\nThese requests may concern other repos: judge only what belongs in this repo, and never report a request as missing when the change it asks for belongs to another repo.`;
-					const timeout = REVIEW_TIMEOUT_MS;
-					const tasks: Record<Reviewer, () => Promise<string>> = {
-						// The check already ran, so the reviewers read its result instead of running tests themselves.
-						CombinedReviewer: () =>
-							runAgent(
-								"CombinedReviewer",
-								`${scope}\nReview standards (bugs, callers, the repo's coding standards) and spec in one pass. ${tooling} Report only real problems.\n${checkNote}\n${spec}\nQuote the spec line behind each spec finding.\n${findings}`,
-								c.root,
-								timeout,
-							),
-						StandardsReviewer: () =>
-							runAgent("StandardsReviewer", `${scope}\nReview bugs, callers of changed code and the repo's coding standards; not the spec. ${tooling} Report only real problems.\n${checkNote}\n${findings}`, c.root, timeout),
-						SpecReviewer: () => runAgent("SpecReviewer", `${scope}\n${spec}\nCheck the spec only. Quote the spec line behind each finding.\n${findings}`, c.root, timeout),
-					};
-					const reviewing = Promise.all(reviewers.map((r) => tasks[r]()));
-					const proving = skill
-						? runAgent(
-								PROVER,
-								`Read and follow the \`${skill}\` skill (load its SKILL.md) to prove that the change works against the real build of this repo. ${scope}\nModify no files. Report the commands you ran with their output, and the paths of any screenshots. End with exactly one line: \`VERDICT: PASS\` or \`VERDICT: FAIL\`.`,
-								c.root,
-								PROVE_TIMEOUT_MS,
-							)
-						: undefined;
+					const prompts = reviewPrompts(c, prompt, conversation(branch, 6000, c.since), describeCheck(check).note);
+					const reviewing = Promise.all(reviewers.map((r) => runAgent(r, prompts[r], c.root, REVIEW_TIMEOUT_MS)));
+					const proving = skill ? runAgent(PROVER, provePrompt(skill, c), c.root, PROVE_TIMEOUT_MS) : undefined;
 					const [texts, proveReport] = await Promise.all([reviewing, proving]);
 					const reports = Object.fromEntries(reviewers.map((r, i) => [r, texts[i]])) as Partial<Record<Reviewer, string>>;
 					const j = judge(reports, check, proveReport);
@@ -429,19 +402,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					if (j.verdict === "not verified") checked.delete(c.root);
 					if (j.checksOk === true) failing.delete(c.root);
 					else if (j.checksOk === false) failing.add(c.root);
-					const checkStatus = ran
-						? [`Checks ${ran.killed ? "not verified (timed out)" : ran.ok ? "pass" : `FAIL (exit ${ran.code})`}`]
-						: check === "unconfigured"
-							? ["Checks not verified (none configured)"]
-							: [];
-					const proveStatus = j.prove ? [`Prove-it-works ${j.prove}`] : [];
-					const status = [...checkStatus, ...reviewers.map((r) => `${r} ${j.status[r]}`), ...proveStatus, ...(spent ? ["reviewed earlier this task"] : [])].join(" · ");
-					const checkText = ran ? `#### Checks \`${ran.command}\` (exit ${ran.code})\n\`\`\`\n${ran.output}\n\`\`\`\n\n` : "";
-					const proveText = proveReport === undefined ? "" : `\n\n#### Prove-it-works (\`${skill}\` skill)\n${proveReport}`;
-					// On the summary line too: a passed round posts only the summary.
-					const deprecated = c.check.deprecated ? ` (\`${c.check.deprecated}\` is deprecated; set ${CHECK_KEY} in .pi/settings.json, files arrive as "$@")` : "";
-					// Each reviewer's report verbatim under its own heading: never merged or reranked.
-					const sections = reviewers.map((r) => `#### ${r}\n${reports[r]}`).join("\n\n");
+					const { line, text } = repoReport({ root: c.root, check, reviewers, reports, judgement: j, spent, deprecated: c.check.deprecated, skill, proveReport });
 					return {
 						verdict: j.verdict,
 						checkFailed: j.checksOk === false,
@@ -449,8 +410,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 						unconfigured: check === "unconfigured",
 						stalled: !!ran?.killed || reviewers.some((r) => j.status[r] === "not verified"),
 						proveMissing: j.prove === "not verified",
-						line: `${c.root}: ${status}${deprecated}`,
-						text: `### ${c.root}\n${status}${deprecated}\n\n${checkText}${sections}${proveText}`,
+						line,
+						text,
 					};
 				}),
 			);
