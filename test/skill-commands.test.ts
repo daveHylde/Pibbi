@@ -125,8 +125,8 @@ test("Pi's built-in command list matches the installed Pi", async (t) => {
 	assert.deepEqual([...BUILTIN_COMMANDS].sort(), pi.BUILTIN_SLASH_COMMANDS.map((command: { name: string }) => command.name).sort());
 });
 
-test("one-shot modes register nothing and rewrite the bare name inside the same prompt", () => {
-	for (const mode of ["print", "json"]) {
+test("modes without autocomplete register nothing and rewrite the bare name inside the same prompt", () => {
+	for (const mode of ["print", "json", "rpc"]) {
 		const host = stubHost([skill("tdd")]);
 		host.start(mode);
 

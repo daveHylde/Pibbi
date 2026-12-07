@@ -13,8 +13,9 @@
  * Pi compacts waits for it to finish, since Pi refuses a prompt then.
  *
  * Commands register at `session_start`, where the autocomplete list picks them
- * up, and only in the long-lived TUI and RPC modes: a handler forwards without
- * waiting, so one-shot `pi -p` would exit before the skill ran. Everywhere else,
+ * up, and only in the TUI: a handler forwards without waiting, so one-shot
+ * `pi -p` would exit before the skill ran, and RPC `steer`/`follow_up` refuse
+ * extension commands outright. Everywhere else,
  * and for skills a `resources_discover` handler adds after `session_start`, the
  * `input` hook rewrites the bare name inside the same prompt instead. With Pi's
  * `enableSkillCommands: false`, which hides skills from autocomplete, nothing
@@ -72,8 +73,8 @@ export function skillCommandsListed(settings: { enableSkillCommands?: boolean })
 	return settings.enableSkillCommands !== false;
 }
 
-/** Modes that outlive a prompt, so a forwarded skill still runs after the handler returns. */
-const LONG_LIVED_MODES = new Set(["tui", "rpc"]);
+/** The one mode with autocomplete, the only reason to register a command. */
+const COMMAND_MODE = "tui";
 
 /** The `/skill:` input a bare `/name` stands for; `rest` keeps its leading space. */
 function skillInput(name: string, rest: string): string {
@@ -98,7 +99,7 @@ export default function skillCommands(pi: SkillCommandsPi): void {
 	}
 
 	pi.on("session_start", (_event, ctx) => {
-		if (!LONG_LIVED_MODES.has(ctx.mode) || !skillCommandsListed(pi.getSettings())) return;
+		if (ctx.mode !== COMMAND_MODE || !skillCommandsListed(pi.getSettings())) return;
 		const { skills, taken } = scan();
 		for (const skill of skills) {
 			if (taken.has(skill.name)) continue;
