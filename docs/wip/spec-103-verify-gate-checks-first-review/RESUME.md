@@ -13,15 +13,16 @@
 - #108 findings log + /retro (after #105; run after #107, both touch index.ts)
 
 ## Done
+- #107 merged (key pibbi.verifyGate.proveItWorks; general-purpose agent runs alongside reviewers; only PASS passes; 15-min timeout)
 - #105 merged (size = added+deleted lines over code files; one 10-min reviewer timeout; round spent only when all reviewers report; findings line format `- file:line — text`)
 - #106 merged (core rule + autoship; autoship still runs checks itself on hosts without verify_gate)
 - #104 merged (checks first; check args passed as "$@", not appended; timed-out check skips reviewers)
 
 ## In flight
-- #107
+- #108
 
 ## Next step
-- Merge #107, then run #108, then code-review.
+- Merge #108, then code-review on the integration branch.
 
 ## Decisions
 - Key `pibbi.verifyGate.check`; config captured at task start; Pibbi commits `.pi/settings.json` with `bun run typecheck && bun run test`.
