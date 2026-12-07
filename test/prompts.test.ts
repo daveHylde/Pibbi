@@ -81,13 +81,15 @@ test("every shipped skill description survives the skill-index clip whole", () =
 	assert.deepEqual(clipped, [], "descriptions the index clips (trigger lost)");
 });
 
-/** Templates that chain other templates instead of wrapping one skill, by the templates they run in order. */
-const CHAINS = new Map([["spec-n-ticket", ["to-spec", "to-tickets"]]]);
+/** The templates a chain template runs, in order: every `prompts/<name>.md` its body names. Empty for a skill wrapper. */
+function chainSteps(body: string): string[] {
+	return [...new Set([...body.matchAll(/`prompts\/([\w-]+)\.md`/g)].map((match) => match[1]))];
+}
 
 test("every prompt template routes to a shipped skill of the same name", () => {
 	const byName = new Map(skills().map((skill) => [skill.name, skill]));
 	for (const [name, prompt] of prompts()) {
-		if (CHAINS.has(name)) continue;
+		if (chainSteps(prompt.body).length > 0) continue;
 		const skill = byName.get(name);
 		assert.ok(skill, `prompts/${name}.md has no skill`);
 		assert.equal(prompt.description, skill.description, `prompts/${name}.md description drifted`);
@@ -130,24 +132,26 @@ test("to-tickets publishes a published spec's breakdown without approval, asks o
 	assert.match(body, /one line each: title, link and what blocks it/);
 });
 
-test("every chain template runs its templates in order, passes the arguments and repeats none of their text", () => {
+test("every chain template runs shipped templates, has one arguments slot and repeats none of their text", () => {
 	const shipped = prompts();
-	for (const [name, steps] of CHAINS) {
-		const body = shipped.get(name)?.body;
-		assert.ok(body, `no prompts/${name}.md`);
-		assert.match(body, /\$ARGUMENTS/, `prompts/${name}.md drops the arguments`);
-		const at = steps.map((step) => body.indexOf("`prompts/" + step + ".md`"));
-		assert.ok(at.every((i) => i >= 0), `prompts/${name}.md does not name every step template`);
-		assert.deepEqual([...at].sort((x, y) => x - y), at, `prompts/${name}.md runs its steps out of order`);
+	for (const [name, prompt] of shipped) {
+		const steps = chainSteps(prompt.body);
+		if (steps.length === 0) continue;
+		// Pi substitutes every $ARGUMENTS in the body, so a second mention would arrive as the user's text.
+		assert.equal(prompt.body.split("$ARGUMENTS").length - 1, 1, `prompts/${name}.md needs exactly one $ARGUMENTS`);
 		for (const step of steps) {
-			const own = shipped.get(step)!.body.split("\n").filter((line) => line.startsWith("- **"));
-			for (const line of own) assert.ok(!body.includes(line), `prompts/${name}.md copies ${step}: ${line.slice(0, 40)}`);
+			const own = shipped.get(step)?.body;
+			assert.ok(own, `prompts/${name}.md runs missing prompts/${step}.md`);
+			for (const line of own.split("\n").filter((line) => line.startsWith("- **"))) {
+				assert.ok(!prompt.body.includes(line), `prompts/${name}.md copies ${step}: ${line.slice(0, 40)}`);
+			}
 		}
 	}
 });
 
 test("/spec-n-ticket stops on Cancel and breaks down the published spec issue", () => {
 	const body = prompts().get("spec-n-ticket")?.body ?? "";
+	assert.deepEqual(chainSteps(body), ["to-spec", "to-tickets"]);
 	assert.match(body, /_Cancel_[^\n]*stop[^\n]*(do not|never) run[^\n]*to-tickets/i);
 	assert.match(body, /_Publish_[^\n]*published (spec )?issue[^\n]*source/i);
 });
