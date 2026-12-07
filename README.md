@@ -881,6 +881,15 @@ template or a template's description drifts from its skill; the templates are
 resources like any other, so a role selects them by name (`prompts` in a role
 entry) and `pi config` toggles them individually.
 
+One template wraps no skill: `/spec-n-ticket [context]` chains `/to-spec` and
+`/to-tickets` on the same conversation, for the usual case where the spec is the
+only review gate. It reads both templates and follows them in order, so it keeps
+`/to-spec`'s editor review; _Cancel_ stops before any tickets, and _Publish_ hands
+the published spec issue to `/to-tickets`. The two stay separate commands because
+`/to-tickets` also takes plans, conversations, wayfinder maps and old specs, gets
+re-run alone when a spec changes or a breakdown is too coarse, and a spec often
+sits for review before its breakdown.
+
 Upstream's `deprecated/` suite is excluded on purpose: dead workflows only
 mislead the model. The snapshot is verbatim apart from shortened
 `description`s, so upstream's maintenance cadence
