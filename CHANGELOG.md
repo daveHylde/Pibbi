@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.21.0] - 2026-12-07
+
+### New Features
+
+- `/spec-n-ticket [context]` runs `/to-spec`, then `/to-tickets` on the spec it just published, in one command. The editor review stays: _Cancel_ stops before any tickets. Both commands still work alone and are unchanged. Nothing to do; `test/prompts.test.ts` pins the order, the Cancel stop and that the chain copies neither template.
+
 ## [2.20.0] - 2026-12-07
 
 ### Changes

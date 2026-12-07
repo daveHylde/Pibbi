@@ -402,8 +402,10 @@ async function checkSkills(agentDir: string, cwd: string): Promise<void> {
 		promptless.length === 0 ? `${prompts.length} prompts` : `missing: ${promptless.join(", ")}`,
 	);
 
+	// Templates that chain other templates (see test/prompts.test.ts) are backed by every skill they run.
+	const chains = new Map([["spec-n-ticket", ["to-spec", "to-tickets"]]]);
 	const strayPrompt = [...promptPaths]
-		.filter(([name]) => !vendored.includes(name))
+		.filter(([name]) => !(chains.get(name) ?? [name]).every((step) => vendored.includes(step)))
 		.map(([name]) => name);
 	check(
 		"every prompt template is backed by a vendored skill",
