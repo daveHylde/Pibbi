@@ -23,6 +23,8 @@ Format a round like so:
 
 Word each question so "yes" accepts your recommended answer.
 
+The ask-user tool makes answering easier; it never replaces the round. Write the full round above in your message first, every body, choice and reason intact, then put the same round in the ask-user tool: one card per question, header `Q<n>`, recommended option first, four cards per call. Cards stay short because they point back to the full text, so keep all the detail in the prose. When a choice needs more than a short description, put its full text in that option's preview.
+
 Each round the user answers reshapes the tree: settled decisions push the frontier outward and unblock questions that depended on them. Recompute the frontier and ask the next round. A question whose answer depends on another question still open in this round belongs to a _later_ round, not this one.
 
 Finding _facts_ is your job, never the user's. When a frontier question needs a fact from the environment (filesystem, tools, etc.), dispatch a sub-agent with a fresh context window to find it; don't ask the user for anything you could look up yourself. Don't block on it: a running exploration is an unsettled prerequisite, so only the questions downstream of it wait for the sub-agent to report; ask the rest of the frontier now. The _decisions_ are the user's: put each to them and wait.
