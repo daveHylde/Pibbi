@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { BUILTIN_COMMANDS, registeredHere } from "./skill-commands.ts";
+import { BUILTIN_COMMANDS, registeredHere, skillCommandsListed } from "./skill-commands.ts";
 
 /**
  * Show a slash command's argument hint in a widget above the editor once its name is
@@ -101,7 +101,9 @@ export default function (pi: ExtensionAPI) {
     unsubscribeInput = undefined;
     if (!ctx.hasUI) return;
 
-    const hints = collectHints(ctx.cwd, pi.getCommands());
+    // Skills hidden from autocomplete (`enableSkillCommands: false`) get no hints either.
+    const commands = pi.getCommands().filter((command) => command.source !== "skill" || skillCommandsListed(pi.getSettings()));
+    const hints = collectHints(ctx.cwd, commands);
     let shown: string | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
 

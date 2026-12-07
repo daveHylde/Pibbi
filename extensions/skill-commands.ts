@@ -16,7 +16,9 @@
  * up, and only in the long-lived TUI and RPC modes: a handler forwards without
  * waiting, so one-shot `pi -p` would exit before the skill ran. Everywhere else,
  * and for skills a `resources_discover` handler adds after `session_start`, the
- * `input` hook rewrites the bare name inside the same prompt instead.
+ * `input` hook rewrites the bare name inside the same prompt instead. With Pi's
+ * `enableSkillCommands: false`, which hides skills from autocomplete, nothing
+ * registers either; typed bare names still work through the hook.
  * This extension loads before `roles.ts`, so the role check sees the rewritten
  * `/skill:` form.
  */
@@ -38,6 +40,7 @@ interface CommandContext {
 /** The host surface this extension uses. */
 export interface SkillCommandsPi {
 	getCommands(): Command[];
+	getSettings(): { enableSkillCommands?: boolean };
 	registerCommand(
 		name: string,
 		command: { description?: string; handler(args: string, ctx: CommandContext): Promise<void> },
@@ -62,6 +65,11 @@ export const BUILTIN_COMMANDS: ReadonlySet<string> = new Set([
 /** Whether this extension registered `command`, by its source file. */
 export function registeredHere(command: { source: string; sourceInfo?: { path?: string } }): boolean {
 	return command.source === "extension" && /[\\/]extensions[\\/]skill-commands\.ts$/.test(command.sourceInfo?.path ?? "");
+}
+
+/** Pi's `enableSkillCommands`: whether the user wants skills listed in `/` autocomplete (default on). */
+export function skillCommandsListed(settings: { enableSkillCommands?: boolean }): boolean {
+	return settings.enableSkillCommands !== false;
 }
 
 /** Modes that outlive a prompt, so a forwarded skill still runs after the handler returns. */
@@ -90,7 +98,7 @@ export default function skillCommands(pi: SkillCommandsPi): void {
 	}
 
 	pi.on("session_start", (_event, ctx) => {
-		if (!LONG_LIVED_MODES.has(ctx.mode)) return;
+		if (!LONG_LIVED_MODES.has(ctx.mode) || !skillCommandsListed(pi.getSettings())) return;
 		const { skills, taken } = scan();
 		for (const skill of skills) {
 			if (taken.has(skill.name)) continue;

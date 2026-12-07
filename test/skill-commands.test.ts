@@ -37,7 +37,7 @@ function skill(name: string, suite = "engineering"): Command {
 }
 
 /** A stub host over `commands`; registered commands join the list as Pi's would. */
-function stubHost(commands: Command[]) {
+function stubHost(commands: Command[], settings: { enableSkillCommands?: boolean } = {}) {
 	const handlers = new Map<string, (...args: any[]) => any>();
 	const registered = new Map<string, { description?: string; handler: (args: string, ctx: unknown) => Promise<void> }>();
 	const sent: Array<{ text: string; options: unknown }> = [];
@@ -47,6 +47,7 @@ function stubHost(commands: Command[]) {
 	let stale = false;
 	let settle = () => {};
 	const pi = {
+		getSettings: () => settings,
 		getCommands: () => [
 			...[...registered].map(([name, command]) => ({ name, description: command.description, source: "extension" })),
 			...commands,
@@ -132,6 +133,14 @@ test("one-shot modes register nothing and rewrite the bare name inside the same 
 		assert.deepEqual([...host.registered.keys()], []);
 		assert.deepEqual(host.handlers.get("input")!({ text: "/tdd foo" }), { action: "transform", text: "/skill:tdd foo" });
 	}
+});
+
+test("with enableSkillCommands off nothing registers, and typed bare names still work", () => {
+	const host = stubHost([skill("tdd")], { enableSkillCommands: false });
+	host.start();
+
+	assert.deepEqual([...host.registered.keys()], []);
+	assert.deepEqual(host.handlers.get("input")!({ text: "/tdd foo" }), { action: "transform", text: "/skill:tdd foo" });
 });
 
 test("a later session start keeps its own commands rather than skipping them as clashes", () => {
