@@ -16,6 +16,7 @@
 		"extensions": [
 			"./extensions/pibbi.ts",
 			"./extensions/host-setup.ts",
+			"./extensions/skill-commands.ts",
 			"./extensions/roles.ts",
 			"./extensions/profiles.ts",
 			"./extensions/core-rules.ts",
@@ -34,7 +35,6 @@
 			"./extensions/warning-box.ts",
 			"./extensions/wrap-75.ts",
 			"./extensions/slash-arg-hint.ts",
-			"./extensions/skill-commands.ts",
 			"./extensions/hide-thinking.ts",
 			"./extensions/last-model.ts",
 			"./extensions/remote-pi-autoconfig.ts",

@@ -8,6 +8,7 @@
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -15,7 +16,8 @@ import { test } from "node:test";
 import rolesExtension from "../extensions/roles.ts";
 import skillCommands from "../extensions/skill-commands.ts";
 
-const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "skills");
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SKILLS = path.join(ROOT, "skills");
 
 interface Command {
 	name: string;
@@ -34,10 +36,13 @@ function skill(name: string, suite = "engineering"): Command {
 }
 
 /** A stub host over `commands`; registered commands join the list as Pi's would. */
-function stubHost(commands: Command[], idle = true) {
+function stubHost(commands: Command[]) {
 	const handlers = new Map<string, (...args: any[]) => any>();
 	const registered = new Map<string, { description?: string; handler: (args: string, ctx: unknown) => Promise<void> }>();
 	const sent: Array<{ text: string; options: unknown }> = [];
+	const notified: string[] = [];
+	let idle = true;
+	let settle = () => {};
 	const pi = {
 		getCommands: () => [
 			...[...registered].map(([name, command]) => ({ name, description: command.description, source: "extension" })),
@@ -54,9 +59,25 @@ function stubHost(commands: Command[], idle = true) {
 		},
 	};
 	skillCommands(pi);
-	const ctx = { isIdle: () => idle };
-	const run = (name: string, args: string) => registered.get(name)!.handler(args, ctx);
-	return { handlers, registered, sent, run };
+	const ctx = {
+		isIdle: () => idle,
+		waitForIdle: () => (idle ? Promise.resolve() : new Promise<void>((resolve) => (settle = resolve))),
+		ui: { notify: (message: string) => notified.push(message) },
+	};
+	/** Run a registered command, then let its idle wait resolve. */
+	const run = async (name: string, args: string) => {
+		await registered.get(name)!.handler(args, ctx);
+		await new Promise((resolve) => setImmediate(resolve));
+	};
+	const busy = () => {
+		idle = false;
+	};
+	const goIdle = async () => {
+		idle = true;
+		settle();
+		await new Promise((resolve) => setImmediate(resolve));
+	};
+	return { handlers, registered, sent, notified, run, busy, goIdle };
 }
 
 test("every skill gets a bare command carrying its description", () => {
@@ -89,20 +110,30 @@ test("a later session start keeps its own commands rather than skipping them as 
 	assert.equal(host.registered.get("tdd")?.description, "tdd description");
 });
 
-test("the command forwards to /skill: with its arguments, queued as a steer mid-run", async () => {
-	const idle = stubHost([skill("tdd")]);
-	idle.handlers.get("session_start")?.();
-	await idle.run("tdd", "foo bar");
-	await idle.run("tdd", "");
-	assert.deepEqual(idle.sent, [
-		{ text: "/skill:tdd foo bar", options: { expandPromptTemplates: true, deliverAs: undefined } },
-		{ text: "/skill:tdd", options: { expandPromptTemplates: true, deliverAs: undefined } },
-	]);
+test("the command forwards to /skill: with its arguments", async () => {
+	const host = stubHost([skill("tdd")]);
+	host.handlers.get("session_start")?.();
+	await host.run("tdd", " foo bar ");
+	await host.run("tdd", "");
 
-	const busy = stubHost([skill("tdd")], false);
-	busy.handlers.get("session_start")?.();
-	await busy.run("tdd", "foo");
-	assert.deepEqual(busy.sent, [{ text: "/skill:tdd foo", options: { expandPromptTemplates: true, deliverAs: "steer" } }]);
+	assert.deepEqual(host.sent, [
+		{ text: "/skill:tdd foo bar", options: { expandPromptTemplates: true, deliverAs: "followUp" } },
+		{ text: "/skill:tdd", options: { expandPromptTemplates: true, deliverAs: "followUp" } },
+	]);
+	assert.deepEqual(host.notified, []);
+});
+
+test("a command typed while the agent runs or compacts waits for idle, and says so", async () => {
+	const host = stubHost([skill("tdd")]);
+	host.handlers.get("session_start")?.();
+	host.busy();
+	await host.run("tdd", "foo");
+
+	assert.deepEqual(host.sent, []);
+	assert.deepEqual(host.notified, ["/tdd runs once the agent is idle."]);
+
+	await host.goIdle();
+	assert.deepEqual(host.sent, [{ text: "/skill:tdd foo", options: { expandPromptTemplates: true, deliverAs: "followUp" } }]);
 });
 
 test("a skill the active role drops gets the /skill: note instead of expanding", async () => {
@@ -140,4 +171,12 @@ test("a skill loaded after session start still answers to its bare name", () => 
 	assert.equal(input({ text: "/unknown x" }), undefined);
 	assert.equal(input({ text: "/skill:late x" }), undefined);
 	assert.equal(input({ text: "plain /late" }), undefined);
+});
+
+test("the extension loads before roles, so the role check sees the rewritten /skill: input", () => {
+	const extensions: string[] = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")).pi.extensions;
+	const position = (name: string) => extensions.indexOf(`./extensions/${name}`);
+
+	assert.ok(position("skill-commands.ts") !== -1);
+	assert.ok(position("skill-commands.ts") < position("roles.ts"));
 });

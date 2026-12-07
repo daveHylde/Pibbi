@@ -8,9 +8,15 @@
  * prompt template or another extension's command already holds is left to it.
  * Commands are not listed in the system prompt, so this adds no context.
  *
+ * A command typed while the agent runs or compacts waits for it to go idle and
+ * then runs as a follow-up: Pi refuses a prompt mid-compaction, and a command
+ * handler cannot tell Enter (steer) from Alt+Enter (follow-up).
+ *
  * Commands register at `session_start`, where the autocomplete list picks them
  * up. Skills a `resources_discover` handler adds load after that, so the
  * `input` hook routes their bare names too (without an autocomplete entry).
+ * This extension loads before `roles.ts`, so the role check sees the rewritten
+ * `/skill:` form.
  */
 
 interface Command {
@@ -21,6 +27,8 @@ interface Command {
 
 interface CommandContext {
 	isIdle(): boolean;
+	waitForIdle(): Promise<void>;
+	ui: { notify(message: string, level?: "info" | "warning" | "error"): void };
 }
 
 /** The host surface this extension uses. */
@@ -30,7 +38,7 @@ export interface SkillCommandsPi {
 		name: string,
 		command: { description?: string; handler(args: string, ctx: CommandContext): Promise<void> },
 	): void;
-	sendUserMessage(text: string, options: { expandPromptTemplates: true; deliverAs?: "steer" }): void;
+	sendUserMessage(text: string, options: { expandPromptTemplates: true; deliverAs: "followUp" }): void;
 	on(event: "session_start", handler: () => void): void;
 	on(
 		event: "input",
@@ -39,6 +47,11 @@ export interface SkillCommandsPi {
 }
 
 const SKILL_PREFIX = "skill:";
+
+/** The `/skill:` input a bare `/name` stands for; `rest` keeps its leading space. */
+function skillInput(name: string, rest: string): string {
+	return `/${SKILL_PREFIX}${name}${rest}`;
+}
 
 export default function skillCommands(pi: SkillCommandsPi): void {
 	const ours = new Set<string>();
@@ -65,8 +78,12 @@ export default function skillCommands(pi: SkillCommandsPi): void {
 			pi.registerCommand(skill.name, {
 				description: skill.description,
 				handler: async (args, ctx) => {
-					const text = args.trim() ? `/${SKILL_PREFIX}${skill.name} ${args.trim()}` : `/${SKILL_PREFIX}${skill.name}`;
-					pi.sendUserMessage(text, { expandPromptTemplates: true, deliverAs: ctx.isIdle() ? undefined : "steer" });
+					const text = skillInput(skill.name, args.trim() ? ` ${args.trim()}` : "");
+					if (!ctx.isIdle()) ctx.ui.notify(`/${skill.name} runs once the agent is idle.`, "info");
+					// Not awaited: the handler returns at once, and Pi starts the run after.
+					void ctx.waitForIdle().then(() => {
+						pi.sendUserMessage(text, { expandPromptTemplates: true, deliverAs: "followUp" });
+					});
 				},
 			});
 		}
@@ -77,6 +94,6 @@ export default function skillCommands(pi: SkillCommandsPi): void {
 		if (!match || match[1].startsWith(SKILL_PREFIX)) return undefined;
 		const { skills, taken } = scan();
 		if (taken.has(match[1]) || !skills.some((skill) => skill.name === match[1])) return undefined;
-		return { action: "transform", text: `/${SKILL_PREFIX}${match[1]}${match[2]}` };
+		return { action: "transform", text: skillInput(match[1], match[2]) };
 	});
 }
