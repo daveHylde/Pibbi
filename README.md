@@ -388,7 +388,7 @@ Subagents are specialists, so they get minimal context by default:
   `smallest-change`. The orchestration rules (`output-style`,
   `subagent-dispatch`, `main-thread-writes`, `one-slice`, `human-steps`) are main's.
 - No Pi docs block and no memory policy; harness and memory questions are main's.
-- Pibbi's Explore, Verifier, CombinedReviewer, StandardsReviewer, SpecReviewer, Researcher
+- Pibbi's Explore, CombinedReviewer, StandardsReviewer, SpecReviewer, Researcher
   and Browser load no skill index (`skills: false`); Diagnoser loads its one skill.
 
 A subagent is recognised by the `<active_agent name="…"/>` marker
@@ -845,8 +845,19 @@ each finding with a reason and calls `task_done` again; from then on only the
 check re-runs. The `verify_gate` tool (autoship, PR flows) applies the same
 size rule to the whole branch diff from its fork point.
 
-Each round ends passed, problems found, or not verified (a check or reviewer
-timed out or was throttled, or no check command is configured). `/verify` runs
+**Prove it works** (`verify_gate` only): when the repo names a skill in
+`proveItWorks`, every `verify_gate` round whose check did not fail also has
+one agent follow that skill against the real build, beside the reviewers. It
+modifies no files and ends with its evidence (commands run, their output,
+screenshot paths) and `VERDICT: PASS` or `VERDICT: FAIL`. Anything but PASS,
+including a missing verdict line, counts as a failing check: it goes back to
+the agent, cannot be dismissed, and counts toward the 3-round cap. A timeout
+(15 minutes) leaves the branch not verified. Without the setting the stage is
+skipped silently; `task_done` and `/verify` never run it.
+
+Each round ends passed, problems found, or not verified (a check, reviewer or
+prove-it-works agent timed out or was throttled, or no check command is
+configured). `/verify` runs
 the gate on demand.
 
 The gate is the single review trigger: `task_done`, `/verify` and `verify_gate`.
@@ -858,7 +869,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 `.pi/` can use `.pi/*` plus `!.pi/settings.json` in `.gitignore`):
 
 ```json
-{ "pibbi": { "verifyGate": { "mode": "on", "check": "npm run typecheck && npx vitest related --run \"$@\"" } } }
+{ "pibbi": { "verifyGate": { "mode": "on", "check": "npm run typecheck && npx vitest related --run \"$@\"", "proveItWorks": "prove-app" } } }
 ```
 
 - `check`: a shell command run before any reviewer, with the changed code
@@ -868,6 +879,10 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   It is read when the task starts, so edits made during the task do not
   change it. A docs-only change runs no check. Unset: the reviewers still
   run, but the result is "not verified, no checks configured".
+- `proveItWorks`: the name of a skill the prove-it-works agent loads and
+  follows on `verify_gate` (see above), e.g. one that builds the app, starts
+  it and screenshots the changed page. Read when the task starts, like
+  `check`. Unset or empty: no prove-it-works stage.
 - `mode`: `on` (default) or `off` (`task_done` skips the gate; `/verify`
   still runs it). The old `light` reads as `on`, and `full` as `on` with
   StandardsReviewer and SpecReviewer on every diff.

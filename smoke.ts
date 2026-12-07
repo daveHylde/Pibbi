@@ -1198,9 +1198,9 @@ async function subagentPrompt(root: string, cwd: string, agent: string): Promise
 
 /** Subagents get minimal context: no skill index for a skill-less agent, no orchestration rules, docs or memory policy (#58). */
 async function checkSubagentPayload(root: string, cwd: string): Promise<void> {
-	const [verifier, general] = await Promise.all([subagentPrompt(root, cwd, "Verifier"), subagentPrompt(root, cwd, "general-purpose")]);
-	check("a Verifier subagent's first request was captured", verifier !== undefined);
-	check("a Verifier subagent carries no skill index", verifier !== undefined && !verifier.includes("<available_skills>"));
+	const [explore, general] = await Promise.all([subagentPrompt(root, cwd, "Explore"), subagentPrompt(root, cwd, "general-purpose")]);
+	check("an Explore subagent's first request was captured", explore !== undefined);
+	check("an Explore subagent carries no skill index", explore !== undefined && !explore.includes("<available_skills>"));
 	check("a general-purpose subagent's first request was captured", general !== undefined);
 	if (general === undefined) return;
 	const kept = ["pibbi_worktree_changes", "pibbi_process_waits", "pibbi_user_input", "pibbi_smallest_change"];

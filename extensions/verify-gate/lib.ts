@@ -13,6 +13,8 @@ export const REVIEW_TIMEOUT_MS = 10 * 60_000;
 // agent for fixing up to CHECK_ROUNDS rounds in any mode.
 export const CHECK_TIMEOUT_MS = 10 * 60_000;
 export const CHECK_ROUNDS = 3;
+// The prove-it-works agent builds and drives the real app, so it gets longer; past PROVE_TIMEOUT_MS it is not verified.
+export const PROVE_TIMEOUT_MS = 15 * 60_000;
 
 // Lockfiles and pi's own per-repo runtime state (e.g. remote-pi writes .pi/remote-pi/config.json) are never reviewed...
 const IGNORED = /\.lock$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$|(^|\/)\.pi\//i;
@@ -24,7 +26,7 @@ const PROMPT = /(^|\/)(AGENTS|SKILL)\.md$|(^|\/)agents\/[^/]+\.md$/i;
 export const isCode = (file: string): boolean => file !== "" && (PROMPT.test(file) || !(IGNORED.test(file) || DOCS.test(file)));
 const isDocs = (file: string): boolean => file !== "" && !isCode(file) && !IGNORED.test(file);
 
-export type Reviewer = "CombinedReviewer" | "Verifier" | "StandardsReviewer" | "SpecReviewer";
+export type Reviewer = "CombinedReviewer" | "StandardsReviewer" | "SpecReviewer";
 
 // One changed file and its changed lines (added + deleted; 0 for a binary file).
 export type FileChange = { file: string; lines: number };
@@ -52,6 +54,7 @@ export function reviewersFor(diff: FileChange[], full = false): Reviewer[] {
 }
 
 export const CHECK_KEY = "pibbi.verifyGate.check";
+export const PROVE_KEY = "pibbi.verifyGate.proveItWorks";
 
 const verifyGateConfig = (json: string | undefined): any => {
 	try {
@@ -70,9 +73,16 @@ export function gateSettings(json: string | undefined): { mode: Mode } {
 // The repo's check command, run before any reviewer with the changed code files as its arguments (`"$@"`).
 // `pibbi.verifyGate.check` wins; the legacy `quickTest` (files appended) and `.pi/verify-gate.json` `{command}` still
 // work and name themselves in `deprecated`. A broken legacy file sets `error`, so the caller fails closed.
-export type CheckConfig = { command?: string; deprecated?: string; error?: string };
+// `prove`: the skill named by `pibbi.verifyGate.proveItWorks`, which verify_gate has one agent follow once the check
+// passes; unset or empty, that stage is skipped.
+export type CheckConfig = { command?: string; deprecated?: string; error?: string; prove?: string };
 export function checkConfig(settings: string | undefined, gateFile: string | undefined): CheckConfig {
 	const cfg = verifyGateConfig(settings);
+	const prove = nonEmpty(cfg?.proveItWorks)?.trim();
+	const check = checkCommand(cfg, gateFile);
+	return prove ? { ...check, prove } : check;
+}
+function checkCommand(cfg: any, gateFile: string | undefined): CheckConfig {
 	const check = nonEmpty(cfg?.check);
 	if (check) return { command: check };
 	const quickTest = nonEmpty(cfg?.quickTest);
@@ -167,10 +177,11 @@ export type Gate = { command: string; ok: boolean; code: number; output: string;
 
 export type Verdict = "passed" | "problems found" | "not verified";
 
-// verifierOk: false when the check or the Verifier failed (undismissable); undefined when the Verifier did not run or
-// was not verified, so an earlier failure neither clears nor sticks.
-// status: per launched reviewer, the Verifier's verdict word, `clean`/`issues`, or `not verified`.
-export type Judgement = { verdict: Verdict; verifierOk?: boolean; status: Partial<Record<Reviewer, string>> };
+// checksOk: false when the check or the prove-it-works stage failed (undismissable); undefined when the prove-it-works
+// stage was not verified, so an earlier failure neither clears nor sticks.
+// status: per launched reviewer, `clean`/`issues` or `not verified`. prove: the prove-it-works verdict word or
+// `not verified`, when it ran.
+export type Judgement = { verdict: Verdict; checksOk?: boolean; status: Partial<Record<Reviewer, string>>; prove?: string };
 
 // The required final line wins over any earlier echo of the instructions; \W* skips markdown like ** or `.
 const last = (t: string, label: string) => [...t.matchAll(new RegExp(`${label}:\\W*(\\w+)`, "gi"))].at(-1)?.[1]?.toUpperCase();
@@ -178,38 +189,42 @@ const last = (t: string, label: string) => [...t.matchAll(new RegExp(`${label}:\
 // so one that merely mentions rate limits is still judged on that line.
 const unavailable = (t: string, label: string) => last(t, label) === undefined && (/timed out after/i.test(t) || isLimitError(t));
 
-// Judge the reviewers that were launched. Fail closed: only an explicit PASS or UNVERIFIABLE from the Verifier lets
-// it pass; a crash, a refused spawn or a missing verdict line reads as UNKNOWN and finds problems. A timed-out or
-// throttled reviewer is `not verified`, never a pass. The repo's check must pass too: its failure is an undismissable
-// problem, its timeout or its absence (`unconfigured`) leaves the round not verified. No check at all (no code files
-// changed) is no gap. Problems found beat not verified: there is something to fix.
-export function judge(reports: Partial<Record<Reviewer, string>>, check?: Gate | "unconfigured"): Judgement {
+// Judge the reviewers that were launched, the repo's check and the prove-it-works report. Fail closed: a reviewer
+// passes only with FINDINGS: NONE or 0, the prove-it-works agent only with an explicit VERDICT: PASS; a crash, a
+// refused spawn or a missing verdict line finds problems (the prove verdict reads UNKNOWN). A timed-out or throttled
+// agent is `not verified`, never a pass. The check must pass too: its failure, like a prove-it-works failure, is an
+// undismissable problem; its timeout or its absence (`unconfigured`) leaves the round not verified. No check at all
+// (no code files changed) is no gap. Problems found beat not verified: there is something to fix.
+export function judge(reports: Partial<Record<Reviewer, string>>, check?: Gate | "unconfigured", proveReport?: string): Judgement {
 	const status: Partial<Record<Reviewer, string>> = {};
 	let problems = false;
 	let missing = false;
-	let verifierOk: boolean | undefined;
+	let checksOk: boolean | undefined = true;
 	for (const [who, text] of Object.entries(reports) as [Reviewer, string][]) {
-		const label = who === "Verifier" ? "VERDICT" : "FINDINGS";
-		if (unavailable(text, label)) {
+		if (unavailable(text, "FINDINGS")) {
 			status[who] = "not verified";
 			missing = true;
-		} else if (who === "Verifier") {
-			status[who] = last(text, label) ?? "UNKNOWN";
-			verifierOk = status[who] === "PASS" || status[who] === "UNVERIFIABLE";
-			problems ||= !verifierOk;
 		} else {
-			const clean = ["NONE", "0"].includes(last(text, label) ?? "");
+			const clean = ["NONE", "0"].includes(last(text, "FINDINGS") ?? "");
 			status[who] = clean ? "clean" : "issues";
 			problems ||= !clean;
 		}
 	}
-	if (verifierOk === undefined && !reports.Verifier) verifierOk = true; // not launched: nothing failed
-	if (check === "unconfigured" || check?.killed) missing = true;
-	else if (check && !check.ok) {
-		verifierOk = false;
-		problems = true;
+	let prove: string | undefined;
+	if (proveReport !== undefined) {
+		if (unavailable(proveReport, "VERDICT")) {
+			prove = "not verified";
+			missing = true;
+			checksOk = undefined;
+		} else {
+			prove = last(proveReport, "VERDICT") ?? "UNKNOWN";
+			if (prove !== "PASS") checksOk = false;
+		}
 	}
-	return { verdict: problems ? "problems found" : missing ? "not verified" : "passed", verifierOk, status };
+	if (check === "unconfigured" || check?.killed) missing = true;
+	else if (check && !check.ok) checksOk = false;
+	problems ||= checksOk === false;
+	return { verdict: problems ? "problems found" : missing ? "not verified" : "passed", checksOk, status, ...(prove && { prove }) };
 }
 
 // One verdict for a round over several repos.

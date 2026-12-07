@@ -6,7 +6,7 @@ import { execGroup } from "../extensions/group-exec.ts";
 import { CHECK_TIMEOUT_MS, checkConfig, conversation, diffStat, fastForwarded, gateCommand, gateSettings, isCode, judge as judgeReports, mergeAdjusted, nextStep, overall, REVIEW_TIMEOUT_MS, reviewersFor, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 test("isCode skips docs, lockfiles and .pi runtime state but keeps agent prompts", () => {
-	for (const f of ["src/a.ts", "Makefile", "agent/agents/Verifier.md", "AGENTS.md", "agent/AGENTS.md", "skills/x/SKILL.md", ".pi/agents/Foo.md"]) expect(isCode(f)).toBe(true);
+	for (const f of ["src/a.ts", "Makefile", "agent/agents/Explore.md", "AGENTS.md", "agent/AGENTS.md", "skills/x/SKILL.md", ".pi/agents/Foo.md"]) expect(isCode(f)).toBe(true);
 	for (const f of ["README.md", "docs/guide.md", "bun.lock", "pnpm-lock.yaml", ".pi/remote-pi/config.json", "skills/x/notes.md", ""]) expect(isCode(f)).toBe(false);
 });
 
@@ -69,11 +69,15 @@ test("checkConfig: pibbi.verifyGate.check wins; legacy quickTest and .pi/verify-
 		[cfg({ quickTest: "npx vitest related --run" }), gateFile, { command: 'npx vitest related --run "$@"', deprecated: "quickTest" }],
 		[undefined, gateFile, { command: "make test", deprecated: ".pi/verify-gate.json" }],
 		[undefined, "{", { command: ".pi/verify-gate.json", deprecated: ".pi/verify-gate.json" }],
+		// the prove-it-works skill is captured with the check
+		[cfg({ check: "bun test", proveItWorks: " prove-app " }), undefined, { command: "bun test", prove: "prove-app" }],
+		[cfg({ proveItWorks: "prove-app" }), undefined, { prove: "prove-app" }],
 	];
 	for (const [settings, gate, want] of cases) expect(checkConfig(settings, gate)).toMatchObject(want);
 	expect(checkConfig(undefined, "{}").error).toContain("command"); // a broken legacy file fails closed
 	expect(checkConfig(undefined, gateFile).error).toBeUndefined();
 	expect(checkConfig(undefined, undefined)).toEqual({});
+	for (const prove of ["", "  ", 3, ["prove-app"]]) expect(checkConfig(cfg({ check: "bun test", proveItWorks: prove }), undefined)).toEqual({ command: "bun test" });
 });
 
 const ok = "FINDINGS: NONE";
@@ -82,48 +86,63 @@ const judge = (...args: Parameters<typeof judgeReports>) => {
 	const j = judgeReports(...args);
 	return { ...j, ...j.status };
 };
-const three = (verifier: string, correctness: string, spec: string) => ({ Verifier: verifier, StandardsReviewer: correctness, SpecReviewer: spec });
+const pair = (standards: string, spec: string) => ({ StandardsReviewer: standards, SpecReviewer: spec });
+const prover = "(general-purpose timed out after 15 minutes)";
 
-test("verifier PASS and UNVERIFIABLE pass; FAIL, crash and missing verdict find problems", () => {
-	expect(judge(three("VERDICT: PASS", ok, ok)).verdict).toBe("passed");
-	expect(judge(three("VERDICT: UNVERIFIABLE", ok, ok))).toMatchObject({ verdict: "passed", Verifier: "UNVERIFIABLE" });
-	expect(judge(three("VERDICT: FAIL", ok, ok))).toMatchObject({ verdict: "problems found", verifierOk: false });
-	expect(judge(three("VERDICT: PASS", "FINDINGS: 1", ok))).toMatchObject({ verdict: "problems found", verifierOk: true });
-	expect(judge(three("(Verifier could not start: Unknown agent type)", ok, ok))).toMatchObject({ verdict: "problems found", Verifier: "UNKNOWN" });
-	expect(judge(three("VERDICT: pass", ok, ok))).toMatchObject({ verdict: "passed", Verifier: "PASS" });
+test("the prove-it-works report passes only on VERDICT: PASS; FAIL, UNVERIFIABLE, a crash or no verdict line fail closed", () => {
+	const cases: [string, string, string, boolean | undefined][] = [
+		["Ran it.\nVERDICT: PASS", "passed", "PASS", true],
+		["VERDICT: pass", "passed", "PASS", true],
+		["**VERDICT:** `PASS`", "passed", "PASS", true],
+		["End with `VERDICT: PASS` or `VERDICT: FAIL`.\nThe page 500s.\nVERDICT: FAIL", "problems found", "FAIL", false], // the last line wins
+		["VERDICT: FAIL earlier\nVERDICT: PASS", "passed", "PASS", true],
+		["VERDICT: UNVERIFIABLE", "problems found", "UNVERIFIABLE", false],
+		["(general-purpose could not start: Unknown agent type)", "problems found", "UNKNOWN", false],
+		["Looks fine.", "problems found", "UNKNOWN", false],
+		[prover, "not verified", "not verified", undefined],
+		["(general-purpose failed: 429 rate_limit_error)", "not verified", "not verified", undefined],
+	];
+	for (const [report, verdict, prove, checksOk] of cases) {
+		const j = judgeReports({ CombinedReviewer: ok }, check(true), report);
+		expect({ report, verdict: j.verdict, prove: j.prove, checksOk: j.checksOk }).toEqual({ report, verdict, prove, checksOk });
+	}
+	expect(judgeReports({ CombinedReviewer: ok }, check(true)).prove).toBeUndefined(); // not launched: no status
+	expect(judge({ CombinedReviewer: "FINDINGS: 1" }, check(true), "VERDICT: PASS")).toMatchObject({ verdict: "problems found", checksOk: true });
+	expect(judge({ CombinedReviewer: ok }, check(false), prover)).toMatchObject({ verdict: "problems found", checksOk: false }); // a failed check sticks
 });
 
 test("only the launched reviewers are judged", () => {
-	expect(judge({ SpecReviewer: ok })).toMatchObject({ verdict: "passed", verifierOk: true, SpecReviewer: "clean" });
+	expect(judge({ SpecReviewer: ok })).toMatchObject({ verdict: "passed", checksOk: true, SpecReviewer: "clean" });
 	expect(judge({ SpecReviewer: "FINDINGS: 2" }).verdict).toBe("problems found");
-	expect(judge({ Verifier: "VERDICT: PASS" })).toMatchObject({ verdict: "passed", Verifier: "PASS" });
-	expect(judge({ Verifier: "VERDICT: FAIL" }).verdict).toBe("problems found");
+	expect(judge({ CombinedReviewer: ok }).status).toEqual({ CombinedReviewer: "clean" });
 });
 
 test("a timed-out or throttled reviewer is not verified, not a pass", () => {
-	const timeout = "(Verifier timed out after 10 minutes)";
-	expect(judge({ Verifier: timeout })).toMatchObject({ verdict: "not verified", verifierOk: undefined, Verifier: "not verified" });
-	expect(judge(three("VERDICT: PASS", "(StandardsReviewer failed: 429 rate_limit_error)", ok))).toMatchObject({ verdict: "not verified", StandardsReviewer: "not verified" });
+	const timeout = "(StandardsReviewer timed out after 10 minutes)";
+	expect(judge(pair(timeout, ok))).toMatchObject({ verdict: "not verified", checksOk: true, StandardsReviewer: "not verified" });
+	expect(judge(pair("(StandardsReviewer failed: 429 rate_limit_error)", ok))).toMatchObject({ verdict: "not verified", StandardsReviewer: "not verified" });
 	expect(judge({ SpecReviewer: "Usage limit reached for 5 hour" }).verdict).toBe("not verified");
 	// a real report that merely mentions rate limits is judged on its final line
 	expect(judge({ SpecReviewer: "The retry on 429 rate limit looks right.\nFINDINGS: NONE" }).verdict).toBe("passed");
 	// a real problem elsewhere still wins: there is something to fix
-	expect(judge(three(timeout, "FINDINGS: 1", ok)).verdict).toBe("problems found");
+	expect(judge(pair(timeout, "FINDINGS: 1")).verdict).toBe("problems found");
 });
 
-const check = (ok: boolean, killed = false) => ({ command: "make test", ok, code: ok ? 0 : killed ? 137 : 2, output: "", killed });
+function check(ok: boolean, killed = false) {
+	return { command: "make test", ok, code: ok ? 0 : killed ? 137 : 2, output: "", killed };
+}
 
 test("a failing check finds problems that cannot be dismissed, with or without reviewers", () => {
-	expect(judge({}, check(false))).toMatchObject({ verdict: "problems found", verifierOk: false });
-	expect(judge({ CombinedReviewer: ok }, check(false))).toMatchObject({ verdict: "problems found", verifierOk: false });
-	expect(judge(three("VERDICT: PASS", ok, ok), check(false))).toMatchObject({ verdict: "problems found", verifierOk: false });
-	expect(judge({ Verifier: "(Verifier timed out after 10 minutes)" }, check(false))).toMatchObject({ verdict: "problems found", verifierOk: false });
+	expect(judge({}, check(false))).toMatchObject({ verdict: "problems found", checksOk: false });
+	expect(judge({ CombinedReviewer: ok }, check(false))).toMatchObject({ verdict: "problems found", checksOk: false });
+	expect(judge(pair(ok, ok), check(false))).toMatchObject({ verdict: "problems found", checksOk: false });
+	expect(judge(pair("(StandardsReviewer timed out after 10 minutes)", ok), check(false))).toMatchObject({ verdict: "problems found", checksOk: false });
 });
 
 test("a passing check leaves the verdict to the reviewers; a killed one, or none configured, is not verified", () => {
-	expect(judge({ CombinedReviewer: ok }, check(true))).toMatchObject({ verdict: "passed", verifierOk: true });
+	expect(judge({ CombinedReviewer: ok }, check(true))).toMatchObject({ verdict: "passed", checksOk: true });
 	expect(judge({ CombinedReviewer: "FINDINGS: 1" }, check(true)).verdict).toBe("problems found");
-	expect(judge({}, check(false, true))).toMatchObject({ verdict: "not verified", verifierOk: true });
+	expect(judge({}, check(false, true))).toMatchObject({ verdict: "not verified", checksOk: true });
 	expect(judge({ CombinedReviewer: "(CombinedReviewer timed out after 5 minutes)" }, check(true)).verdict).toBe("not verified");
 	expect(judge({ CombinedReviewer: ok }, "unconfigured").verdict).toBe("not verified");
 	expect(judge({ CombinedReviewer: "FINDINGS: 2" }, "unconfigured").verdict).toBe("problems found");
@@ -155,7 +174,7 @@ test("overall: problems found beat not verified, which beats passed", () => {
 
 test("a timed-out combined reviewer is not verified; its findings are problems", () => {
 	expect(judge({ CombinedReviewer: "(CombinedReviewer timed out after 5 minutes)" })).toMatchObject({ verdict: "not verified", CombinedReviewer: "not verified" });
-	expect(judge({ CombinedReviewer: "FINDINGS: 1" })).toMatchObject({ verdict: "problems found", verifierOk: true });
+	expect(judge({ CombinedReviewer: "FINDINGS: 1" })).toMatchObject({ verdict: "problems found", checksOk: true });
 	expect(judge({ CombinedReviewer: ok }).verdict).toBe("passed");
 });
 
@@ -166,21 +185,19 @@ test("gateCommand: missing file is no gate, a broken file throws", () => {
 });
 
 test("reviewers pass only with FINDINGS: NONE or 0", () => {
-	expect(judge(three("VERDICT: PASS", "FINDINGS: 0", ok)).verdict).toBe("passed");
-	expect(judge(three("VERDICT: PASS", "FINDINGS: 2", ok))).toMatchObject({ verdict: "problems found", StandardsReviewer: "issues" });
-	expect(judge(three("VERDICT: PASS", ok, "(SpecReviewer could not start)"))).toMatchObject({ verdict: "problems found", SpecReviewer: "issues" });
+	expect(judge(pair("FINDINGS: 0", ok)).verdict).toBe("passed");
+	expect(judge(pair("FINDINGS: 2", ok))).toMatchObject({ verdict: "problems found", StandardsReviewer: "issues" });
+	expect(judge(pair(ok, "(SpecReviewer could not start)"))).toMatchObject({ verdict: "problems found", SpecReviewer: "issues" });
 });
 
 test("the last line wins over echoed instructions", () => {
-	const echoed = "End with `VERDICT: PASS`, `VERDICT: FAIL` or `VERDICT: UNVERIFIABLE`.";
-	expect(judge(three(`${echoed}\nTests broke.\nVERDICT: FAIL`, ok, ok))).toMatchObject({ verdict: "problems found", Verifier: "FAIL" });
-	expect(judge(three("VERDICT: FAIL earlier round\nVERDICT: PASS", ok, ok)).verdict).toBe("passed");
-	expect(judge(three("VERDICT: PASS", "End with `FINDINGS: NONE` or `FINDINGS: <count>`.\nFINDINGS: 3", ok)).status.StandardsReviewer).toBe("issues");
+	expect(judge(pair("End with `FINDINGS: NONE` or `FINDINGS: <count>`.\nFINDINGS: 3", ok)).status.StandardsReviewer).toBe("issues");
+	expect(judge(pair("FINDINGS: 2 in the last round\nFINDINGS: NONE", ok)).verdict).toBe("passed");
 });
 
 test("markdown around the value still parses", () => {
-	expect(judge(three("**VERDICT:** PASS", "**FINDINGS:** NONE", "FINDINGS: `0`")).verdict).toBe("passed");
-	expect(judge(three("VERDICT: `FAIL`", ok, ok)).status.Verifier).toBe("FAIL");
+	expect(judge(pair("**FINDINGS:** NONE", "FINDINGS: `0`")).verdict).toBe("passed");
+	expect(judge(pair("**FINDINGS:** `2`", ok)).status.StandardsReviewer).toBe("issues");
 });
 
 const msg = (message: any) => ({ type: "message", message });
@@ -378,7 +395,7 @@ test("snapshot sees a same-size edit made in the same second the index was writt
 
 // A subagent's final text for its type and prompt; the default passes.
 type Reply = (type: string, prompt: string) => string;
-const passReply: Reply = (type) => (type === "Verifier" ? "VERDICT: PASS" : "FINDINGS: NONE");
+const passReply: Reply = () => "FINDINGS: NONE";
 
 // The gate driven end to end through a fake host: real git in a temp repo, a stub subagent fleet that records
 // which reviewers were spawned (and their prompts) and answers through `host.reply`, passing by default; set it to
@@ -806,4 +823,107 @@ test("a check that runs past its cap leaves the round not verified and launches 
 	expect(h.spawned).toEqual([]);
 	expect(h.messages.at(-1)).toContain("verify-gate round 1: not verified");
 	expect(h.messages.at(-1)).toContain("Checks not verified (timed out)");
+});
+
+const proving = { ...passing, proveItWorks: "prove-app" };
+const PROVER = "general-purpose";
+const proved = (verdict: string): Reply => (type) => (type === PROVER ? `Ran \`bun run build\`: ok.\nScreenshot: /tmp/shot.png\n${verdict}` : "FINDINGS: NONE");
+
+test("verify_gate runs the configured prove-it-works skill once, after the check passes, and passes on VERDICT: PASS", async () => {
+	const h = await gateHost(proving);
+	h.reply = proved("VERDICT: PASS");
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	const text = await h.verifyGate();
+	expect(h.order).toEqual(["check", "CombinedReviewer", PROVER]);
+	expect(h.prompts[PROVER]).toContain("`prove-app` skill");
+	expect(h.prompts[PROVER]).toContain("VERDICT: PASS");
+	expect(text).toContain("Prove-it-works PASS");
+	expect(text).toContain("passed");
+});
+
+test("task_done and /verify never run the prove-it-works stage, even when it is configured", async () => {
+	for (const run of [(h: Awaited<ReturnType<typeof gateHost>>) => h.taskDone(), (h: Awaited<ReturnType<typeof gateHost>>) => h.verify("")]) {
+		const h = await gateHost(proving);
+		await h.write("a.ts", "2\n");
+		await run(h);
+		expect(h.order).toEqual(["check", "CombinedReviewer"]);
+		expect(h.messages.at(-1)).toContain("passed");
+		expect(h.messages.at(-1)).not.toContain("Prove-it-works");
+	}
+});
+
+test("without the setting verify_gate skips the prove-it-works stage silently", async () => {
+	const h = await gateHost(passing);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	const text = await h.verifyGate();
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	expect(text).toContain("passed");
+	expect(text.toLowerCase()).not.toContain("prove");
+});
+
+test("a failing check runs no prove-it-works stage", async () => {
+	const h = await gateHost({ ...proving, check: "exit 1" });
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	await h.verifyGate();
+	expect(h.spawned).toEqual([]);
+});
+
+test("prove-it-works FAIL counts as a failing check: its evidence goes back, and calling verify_gate unchanged stays blocked", async () => {
+	const h = await gateHost(proving);
+	h.reply = proved("VERDICT: FAIL");
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	const text = await h.verifyGate();
+	expect(text).toContain("problems found");
+	expect(text).toContain("Prove-it-works FAIL");
+	expect(text).toContain("Screenshot: /tmp/shot.png");
+	expect(text).toContain("call verify_gate again");
+	expect(text).toContain("cannot be dismissed");
+	const again = await h.verifyGate(); // unchanged: an attempt to dismiss
+	expect(again).toContain("NOT VERIFIED");
+	expect(again).toContain("Do not push or merge");
+	expect(h.spawned.filter((t) => t === PROVER).length).toBe(1);
+});
+
+test("prove-it-works FAIL loops back like a check until it passes; the passing round re-proves", async () => {
+	const h = await gateHost(proving);
+	h.reply = proved("VERDICT: FAIL");
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	await h.verifyGate();
+	h.reply = proved("VERDICT: PASS");
+	await h.write("a.ts", "3\n");
+	h.commit("fix");
+	expect(await h.verifyGate()).toContain("round 2: passed");
+	expect(h.spawned).toEqual(["CombinedReviewer", PROVER, PROVER]); // checks-only round: no second review
+	const stuck = await gateHost(proving);
+	stuck.reply = proved("VERDICT: FAIL");
+	let last = "";
+	for (let i = 2; i <= 4; i++) {
+		await stuck.write("a.ts", `${i}\n`);
+		stuck.commit(`try ${i}`);
+		last = await stuck.verifyGate();
+	}
+	expect(last).toContain("round 3: problems found — stopping after 3 rounds");
+});
+
+test("a timed-out prove-it-works agent leaves the work not verified; a report without a verdict line finds problems", async () => {
+	const slow = await gateHost(proving);
+	slow.reply = (type) => (type === PROVER ? `(${PROVER} timed out after 15 minutes)` : "FINDINGS: NONE");
+	await slow.write("a.ts", "2\n");
+	slow.commit("change");
+	const text = await slow.verifyGate();
+	expect(text).toContain("not verified");
+	expect(text).toContain("prove-it-works stage (pibbi.verifyGate.proveItWorks) timed out");
+	expect(text).toContain("Do not push or merge");
+	const vague = await gateHost(proving);
+	vague.reply = (type) => (type === PROVER ? "Looks fine to me." : "FINDINGS: NONE");
+	await vague.write("a.ts", "2\n");
+	vague.commit("change");
+	const out = await vague.verifyGate();
+	expect(out).toContain("problems found");
+	expect(out).toContain("Prove-it-works UNKNOWN");
 });

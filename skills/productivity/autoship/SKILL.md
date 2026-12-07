@@ -31,8 +31,9 @@ Done when every changed path is committed as this task or listed as excluded wit
 1. `git fetch origin && git merge origin/<default>` (no rebase). Resolve conflicts keeping both sides' intent;
    regenerate lockfiles and generated files rather than hand-merging them.
 2. When the `verify_gate` tool is available (Pi), call it with the worktree path and wait; it runs the repo's checks
-   and the review on the merged result, so do not run them yourself first. On failures or findings, fix the real
-   ones, commit, and call it again until it passes; if it reports NOT VERIFIED or stops after its round limit, do not
+   and the review on the merged result (plus the repo's prove-it-works skill, if configured), so do not run them
+   yourself first. On failures or findings, fix the real ones, commit, and call it again until it passes; a
+   prove-it-works FAIL is a failing check, never dismissed; if it reports NOT VERIFIED or stops after its round limit, do not
    push: stop with that as the named blocker. Without `verify_gate`, run the repo's own checks (its `AGENTS.md`, CI
    workflow, or package scripts: lint, build, test) on the merged result; on failure, fix the root cause, commit,
    rerun until green.
