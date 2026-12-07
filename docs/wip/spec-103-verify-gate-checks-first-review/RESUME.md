@@ -20,10 +20,10 @@
 - #104 merged (checks first; check args passed as "$@", not appended; timed-out check skips reviewers)
 
 ## In flight
-- code-review
+- code-review fixes on branch 103-review-fixes (list: /tmp/spec103-notes/review-fixes.md: not-verified clears reviewed, verify_gate reads check from fork, cap counts failing-check rounds, prove only after passing check, deletion-only runs check, verify_gate re-reviews from fork)
 
 ## Next step
-- Run code-review on the integration branch, fix in one implementer, mark PR #111 ready.
+- Merge 103-review-fixes, mark PR #111 ready, clean up ticket worktrees.
 
 ## Decisions
 - Key `pibbi.verifyGate.check`; config captured at task start; Pibbi commits `.pi/settings.json` with `bun run typecheck && bun run test`.
