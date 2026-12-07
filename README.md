@@ -4,7 +4,7 @@ Opinionated distribution of the [Pi coding agent](https://pi.dev): behavioral
 rules, Matt Pocock's skills suite, roles that select them, switchable model
 profiles, subagent roles, LSP/DAP tools bundled in, a dependency doctor, a host setup wizard,
 and the tooling Pibbi's own sessions run on (slim payloads, the verify gate,
-context nudges, handoff, rewind). Stable at v2.0.0.
+context-budget compaction, handoff, rewind). Stable at v2.0.0.
 
 ## Install
 
