@@ -1,6 +1,7 @@
 ---
 name: autoship
 description: "Ship the task end to end: PR, green CI, every review finding fixed, squash-merge at the gate, or stop on a blocker."
+argument-hint: "[extra guidance]"
 disable-model-invocation: true
 ---
 

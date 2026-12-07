@@ -311,7 +311,7 @@ npm test                                       # re-shorten descriptions it flag
 
 Re-vendoring restores upstream's long descriptions: reapply the shortened ones
 (`git diff` against the previous snapshot shows them) and keep each
-`prompts/<skill>.md` description equal to its skill's.
+`prompts/<skill>.md` template's description equal to its skill's.
 
 Update the commit above and the CHANGELOG entry in the same commit, so shipped
 skills never drift silently.

@@ -16,6 +16,7 @@
 		"extensions": [
 			"./extensions/pibbi.ts",
 			"./extensions/host-setup.ts",
+			"./extensions/skill-commands.ts",
 			"./extensions/roles.ts",
 			"./extensions/profiles.ts",
 			"./extensions/core-rules.ts",
@@ -110,7 +111,7 @@
 	},
 	"scripts": {
 		"smoke": "node --experimental-strip-types smoke.ts",
-		"test": "node --experimental-strip-types --test test/doctor.test.ts test/role.test.ts test/profile.test.ts test/copy-last.test.ts test/model-names.test.ts test/tool-rows.test.ts test/ask-user.test.ts test/starship.test.ts test/auto-continue.test.ts test/context-nudge.test.ts test/handoff.test.ts test/slim.test.ts test/slim-compose.test.ts test/core-rules.test.ts test/slim-sync.test.ts test/verify-gate.test.ts test/status-icons.test.ts test/host-setup.test.ts test/prompts.test.ts test/jev.test.ts test/last-model.test.ts test/onboard.test.ts test/session-index.test.ts test/resume-picker.test.ts test/web-access.test.ts test/prune.test.ts test/usage-stats.test.ts test/provider-agnostic.test.ts",
+		"test": "node --experimental-strip-types --test test/doctor.test.ts test/role.test.ts test/profile.test.ts test/copy-last.test.ts test/model-names.test.ts test/tool-rows.test.ts test/ask-user.test.ts test/starship.test.ts test/auto-continue.test.ts test/context-nudge.test.ts test/handoff.test.ts test/slim.test.ts test/slim-compose.test.ts test/core-rules.test.ts test/slim-sync.test.ts test/verify-gate.test.ts test/status-icons.test.ts test/host-setup.test.ts test/prompts.test.ts test/skill-commands.test.ts test/jev.test.ts test/last-model.test.ts test/onboard.test.ts test/session-index.test.ts test/resume-picker.test.ts test/web-access.test.ts test/prune.test.ts test/usage-stats.test.ts test/provider-agnostic.test.ts",
 		"typecheck": "tsc --noEmit"
 	},
 	"devDependencies": {

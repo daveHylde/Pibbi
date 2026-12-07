@@ -395,11 +395,13 @@ async function checkSkills(agentDir: string, cwd: string): Promise<void> {
 
 	const prompts = commands.filter((command) => command.source === "prompt");
 	const promptPaths = new Map(prompts.map((prompt) => [prompt.name.replace(/^\//, ""), prompt.sourceInfo?.path ?? ""]));
-	const promptless = vendored.filter((name) => !promptPaths.has(name));
+	// skill-commands.ts registers bare names only in the TUI; here it is enough that no other command holds one.
+	const heldElsewhere = new Set(commands.filter((command) => command.source === "extension").map((command) => command.name));
+	const clashing = vendored.filter((name) => heldElsewhere.has(name));
 	check(
-		"every vendored skill has a /<name> prompt template",
-		promptless.length === 0,
-		promptless.length === 0 ? `${prompts.length} prompts` : `missing: ${promptless.join(", ")}`,
+		"no extension command holds a vendored skill's bare /<name>",
+		clashing.length === 0,
+		clashing.length === 0 ? `${vendored.length} names free` : `held: ${clashing.join(", ")}`,
 	);
 
 	// A chain template (one naming `prompts/<step>.md`, see test/prompts.test.ts) is backed by the skills it runs.
@@ -1114,6 +1116,7 @@ async function runSmoke(): Promise<void> {
 		await checkModelNames(defaultAgentDir, plainCwd);
 		await checkStarship(defaultAgentDir, plainCwd);
 		await checkSubagentPayload(root, plainCwd);
+		await checkBareSkill(root, plainCwd);
 		await checkUpdatePath(pi, root);
 	} finally {
 		await stub.close();
@@ -1194,6 +1197,62 @@ async function subagentPrompt(root: string, cwd: string, agent: string): Promise
 	child.kill("SIGKILL");
 	await new Promise<void>((resolve) => server.close(() => resolve()));
 	return prompt;
+}
+
+/** The last user message a stub model receives for `message`, sent over RPC with the package loaded. */
+async function userMessageFor(root: string, cwd: string, message: string): Promise<string | undefined> {
+	const agentDir = await fs.mkdtemp(path.join(root, "agent-bare-"));
+	await fs.writeFile(path.join(agentDir, "settings.json"), JSON.stringify({ packages: [PKG_ROOT] }));
+	let received: string | undefined;
+	let finish = (): void => undefined;
+	const done = new Promise<void>((resolve) => (finish = resolve));
+	const server: Server = createServer((req, res) => {
+		const chunks: Buffer[] = [];
+		req.on("data", (chunk: Buffer) => chunks.push(chunk));
+		req.on("end", () => {
+			try {
+				const messages = (JSON.parse(Buffer.concat(chunks).toString("utf8")) as { messages?: Array<{ role?: string }> }).messages ?? [];
+				received ??= messageText(messages.filter((entry) => entry.role === "user").at(-1));
+			} catch {
+				/* ignore an unparsable body */
+			}
+			res.writeHead(200, { "content-type": "text/event-stream" });
+			res.write(`data: ${JSON.stringify({ id: "pibbi-smoke", object: "chat.completion.chunk", created: 0, model: "stub", choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: "stop" }] })}\n\n`);
+			res.write("data: [DONE]\n\n");
+			res.end();
+			setTimeout(finish, 250);
+		});
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const address = server.address();
+	if (address === null || typeof address === "string") throw new Error("bare-skill probe failed to bind a port");
+	const child = spawn(resolvePi(), ["-e", STUB_EXTENSION, "--mode", "rpc", "--no-session", "--approve"], {
+		cwd,
+		stdio: ["pipe", "pipe", "pipe"],
+		env: { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1", PIBBI_SMOKE_PORT: String(address.port) },
+	});
+	const timer = setTimeout(finish, TIMEOUT_MS);
+	child.stdout.resume();
+	child.stderr.resume();
+	child.stdin.on("error", finish);
+	child.on("close", finish);
+	child.stdin.write(`${JSON.stringify({ type: "set_model", provider: "pibbi-smoke", modelId: "stub" })}\n`);
+	child.stdin.write(`${JSON.stringify({ type: "prompt", message })}\n`);
+	await done;
+	clearTimeout(timer);
+	child.kill("SIGKILL");
+	await new Promise<void>((resolve) => server.close(() => resolve()));
+	return received;
+}
+
+/** A bare `/<skill> args` reaches the model as the expanded skill with its arguments (skill-commands.ts). */
+async function checkBareSkill(root: string, cwd: string): Promise<void> {
+	const text = await userMessageFor(root, cwd, "/tdd smoke-arg");
+	check(
+		"a bare /tdd expands to the tdd skill with its arguments",
+		text !== undefined && text.startsWith('<skill name="tdd"') && text.endsWith("smoke-arg"),
+		(text ?? "no request").slice(0, 80),
+	);
 }
 
 /** Subagents get minimal context: no skill index for a skill-less agent, no orchestration rules, docs or memory policy (#58). */
