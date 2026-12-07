@@ -803,12 +803,21 @@ once you trust the dry run.
 ### Usage stats
 
 Pibbi appends one line per usage event to `pibbi-stats.jsonl` in the agent
-dir: timestamp, session id, event kind and name, never content, never sent
-anywhere. Kinds: tool calls and tool errors by tool name, skill loads (a
+dir: timestamp, session id, event kind and name, never sent anywhere, and no
+content except verify-gate findings (below). Kinds: tool calls and tool errors by tool name, skill loads (a
 `SKILL.md` read or `/skill:<name>`), slash commands, compactions, handoffs that proceeded,
 verify-gate verdicts, `task_done` outcomes (a verdict, `no diff`, or `gate off`), and the
 edit/write calls each finished subagent made (`subagent_writes`, with a count).
 A failed write is dropped; recording never blocks a tool call.
+
+The one exception to "no content": every verify-gate round whose reviewers
+found problems adds a `findings` line named after the repo (the origin
+remote's name, else the main worktree's folder) that lists each finding's
+reviewer and short text (the reviewer's `<file>:<line> — <short text>` line,
+at most 20 per line, each cut to 200 characters). `/retro` reads these lines,
+groups findings that repeat across gate runs, and proposes a check (lint rule,
+test or script) for each repeat instead of a new prose rule. `/skill:retro`
+alone skips that step.
 
 `/pibbi stats [days]` reads only that file and prints, for the last 60 days
 by default: zero-use skills, tools and commands (against what this session

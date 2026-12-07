@@ -146,6 +146,25 @@ test("a task_done that left no diff is recorded as its outcome", async () => {
 	assert.deepEqual(lines.map((l) => [l.kind, l.name]), [["task_done", "no diff"]]);
 });
 
+test("a findings event keeps its repo and each finding's reviewer and short text, capped; malformed ones are dropped", async () => {
+	const agentDir = tempDir();
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const { pi, fire, emit } = host();
+	usageStats(pi as any);
+	await fire("session_start", {});
+	const long = `a.ts:1 — ${"x".repeat(500)}`;
+	emit("pibbi:usage", { kind: "findings", name: "Pibbi", findings: [{ reviewer: "SpecReviewer", text: "a.ts:1 — missing flag" }, { reviewer: "StandardsReviewer", text: long }, { reviewer: 3, text: "bad" }, "bad"] });
+	emit("pibbi:usage", { kind: "findings", name: "Pibbi", findings: "not a list" });
+	emit("pibbi:usage", { kind: "findings", name: "Pibbi", findings: Array.from({ length: 40 }, (_, i) => ({ reviewer: "CombinedReviewer", text: `f${i}` })) });
+	const lines = readFileSync(join(agentDir, "pibbi-stats.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+	assert.deepEqual(lines[0].findings, [
+		{ reviewer: "SpecReviewer", text: "a.ts:1 — missing flag" },
+		{ reviewer: "StandardsReviewer", text: `${long.slice(0, 199)}…` },
+	]);
+	assert.deepEqual(lines[1], { ts: lines[1].ts, session: "s1", kind: "findings", name: "Pibbi" });
+	assert.equal(lines[2].findings.length, 20);
+});
+
 test("recording never throws when the stats file cannot be written", async () => {
 	const blocker = join(tempDir(), "not-a-dir");
 	writeFileSync(blocker, "");

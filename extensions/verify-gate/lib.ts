@@ -189,6 +189,15 @@ const last = (t: string, label: string) => [...t.matchAll(new RegExp(`${label}:\
 // so one that merely mentions rate limits is still judged on that line.
 const unavailable = (t: string, label: string) => last(t, label) === undefined && (/timed out after/i.test(t) || isLimitError(t));
 
+// A reviewer report's findings as short texts, for usage stats: its top-level list items (`-`, `*` or `1.`) in the
+// requested `<file>:<line> — <short text>` form, or every top-level item when none has that form. Indented lines
+// (the "why it matters") are skipped.
+export function findingsOf(report: string): string[] {
+	const items = [...report.matchAll(/^(?:[-*]|\d+[.)])\s+(.+)$/gm)].map((m) => m[1].trim());
+	const located = items.filter((t) => /^\S+:\d+/.test(t));
+	return located.length > 0 ? located : items;
+}
+
 // Judge the reviewers that were launched, the repo's check and the prove-it-works report. Fail closed: a reviewer
 // passes only with FINDINGS: NONE or 0, the prove-it-works agent only with an explicit VERDICT: PASS; a crash, a
 // refused spawn or a missing verdict line finds problems (the prove verdict reads UNKNOWN). A timed-out or throttled

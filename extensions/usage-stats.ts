@@ -1,14 +1,17 @@
 /**
  * Local usage stats: one append-only JSONL file in the agent dir
  * (`pibbi-stats.jsonl`), one event per line — timestamp, session id, event kind
- * and name, plus a write count on `subagent_writes`. Never content, never network.
+ * and name, plus a write count on `subagent_writes`. Never network, and never
+ * content except one thing: a `findings` line (name: the repo) carries each
+ * verify-gate reviewer finding's reviewer and short text (at most 20, each cut
+ * to 200 characters), which `/retro` reads to turn repeats into checks.
  *
  * Kinds: `tool` (call by name), `tool_error`, `skill` (a SKILL.md read or a
  * `/skill:` command), `command` (prompt templates via the input event, extension
  * commands via the Enter key, which Pi runs without an input event),
  * `compaction`, `handoff`, `subagent_writes` (edit/write calls a finished
- * subagent made, counted from its session file), and `verdict` / `task_done`,
- * which other extensions report on the `pibbi:usage` event bus channel.
+ * subagent made, counted from its session file), and `verdict` / `task_done` /
+ * `findings`, which other extensions report on the `pibbi:usage` event bus channel.
  *
  * Recording is best effort: a failed write is dropped, and no handler returns a
  * result, so it never blocks or fails a tool call. `/pibbi stats [days]` reads
@@ -28,7 +31,21 @@ const WRITE_TOOLS = new Set(["edit", "write"]);
 const WRITE_LIMIT = 3;
 const DEFAULT_DAYS = 60;
 
-type StatsLine = { ts: string; session: string; kind: string; name: string; count?: number };
+/** A `findings` line keeps at most this many findings, each cut to this many characters. */
+const MAX_FINDINGS = 20;
+const MAX_FINDING_CHARS = 200;
+
+type Finding = { reviewer: string; text: string };
+type StatsLine = { ts: string; session: string; kind: string; name: string; count?: number; findings?: Finding[] };
+
+/** The well-formed findings, capped in number and length; undefined when `data` is not a list. */
+function cappedFindings(data: unknown): Finding[] | undefined {
+	if (!Array.isArray(data)) return undefined;
+	return data
+		.filter((f): f is Finding => typeof f?.reviewer === "string" && typeof f?.text === "string")
+		.slice(0, MAX_FINDINGS)
+		.map(({ reviewer, text }) => ({ reviewer, text: text.length > MAX_FINDING_CHARS ? `${text.slice(0, MAX_FINDING_CHARS - 1)}…` : text }));
+}
 
 export function statsFilePath(agentDir?: string): string {
 	return path.join(agentDirPath(agentDir), "pibbi-stats.jsonl");
@@ -65,9 +82,9 @@ export default function usageStats(pi: UsageApi): void {
 	let session = "";
 	let unsubscribe: (() => void) | undefined;
 
-	const record = (kind: string, name: string, count?: number) => {
+	const record = (kind: string, name: string, count?: number, findings?: Finding[]) => {
 		try {
-			const line: StatsLine = { ts: new Date().toISOString(), session, kind, name, ...(count === undefined ? {} : { count }) };
+			const line: StatsLine = { ts: new Date().toISOString(), session, kind, name, ...(count === undefined ? {} : { count }), ...(findings && { findings }) };
 			appendFileSync(statsFilePath(process.env.PI_CODING_AGENT_DIR), `${JSON.stringify(line)}\n`);
 		} catch {
 			// best effort: stats never break the session
@@ -109,8 +126,8 @@ export default function usageStats(pi: UsageApi): void {
 	pi.on("session_compact", () => record("compaction", "session"));
 
 	pi.events.on(USAGE_EVENT, (data) => {
-		const { kind, name } = (data ?? {}) as { kind?: unknown; name?: unknown };
-		if (typeof kind === "string" && typeof name === "string") record(kind, name);
+		const { kind, name, findings } = (data ?? {}) as { kind?: unknown; name?: unknown; findings?: unknown };
+		if (typeof kind === "string" && typeof name === "string") record(kind, name, undefined, cappedFindings(findings));
 	});
 
 	pi.events.on("subagents:completed", (data) => {

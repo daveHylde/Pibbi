@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { expect } from "./expect.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 import { execGroup } from "../extensions/group-exec.ts";
-import { CHECK_TIMEOUT_MS, checkConfig, conversation, diffStat, fastForwarded, gateCommand, gateSettings, isCode, judge as judgeReports, mergeAdjusted, nextStep, overall, REVIEW_TIMEOUT_MS, reviewersFor, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
+import { CHECK_TIMEOUT_MS, checkConfig, conversation, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, judge as judgeReports, mergeAdjusted, nextStep, overall, REVIEW_TIMEOUT_MS, reviewersFor, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 test("isCode skips docs, lockfiles and .pi runtime state but keeps agent prompts", () => {
 	for (const f of ["src/a.ts", "Makefile", "agent/agents/Explore.md", "AGENTS.md", "agent/AGENTS.md", "skills/x/SKILL.md", ".pi/agents/Foo.md"]) expect(isCode(f)).toBe(true);
@@ -198,6 +198,18 @@ test("the last line wins over echoed instructions", () => {
 test("markdown around the value still parses", () => {
 	expect(judge(pair("**FINDINGS:** NONE", "FINDINGS: `0`")).verdict).toBe("passed");
 	expect(judge(pair("**FINDINGS:** `2`", ok)).status.StandardsReviewer).toBe("issues");
+});
+
+test("findingsOf: the top-level `<file>:<line>` list items, else every top-level item; none in a clean report", () => {
+	const cases: [string, string, string[]][] = [
+		["requested format", "Two problems.\n- a.ts:1 — off by one\n  It skips the last row.\n- b.ts:9 — unused import\nFINDINGS: 2", ["a.ts:1 — off by one", "b.ts:9 — unused import"]],
+		["numbered and starred", "1. a.ts:1 — x\n* src/b.ts:20 - y\nFINDINGS: 2", ["a.ts:1 — x", "src/b.ts:20 - y"]],
+		["why-lines and nested items dropped", "- a.ts:1 — x\n- Why: it breaks callers\n  - a.ts:2 — nested\nFINDINGS: 1", ["a.ts:1 — x"]],
+		["no file:line: every top-level item", "- missing tests for the parser\n- README not updated\nFINDINGS: 2", ["missing tests for the parser", "README not updated"]],
+		["clean", "FINDINGS: NONE", []],
+		["prose only", "Something is off.\nFINDINGS: 1", []],
+	];
+	for (const [name, report, want] of cases) expect({ name, got: findingsOf(report) }).toEqual({ name, got: want });
 });
 
 const msg = (message: any) => ({ type: "message", message });
@@ -424,7 +436,8 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 	const execs: { command: string; args: string[]; timeout?: number }[] = [];
 	const order: string[] = []; // checks and reviewer spawns, in the order they started
 	const messages: string[] = [];
-	const bus = new Map<string, Array<(d: any) => void>>();
+	const usage: any[] = []; // what the gate reported to usage stats
+	const bus = new Map<string, Array<(d: any) => void>>([["pibbi:usage", [(d) => usage.push(d)]]]);
 	const emit = (name: string, d: any) => {
 		for (const h of bus.get(name) ?? []) h(d);
 	};
@@ -491,6 +504,8 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		execs,
 		order,
 		messages,
+		usage,
+		sh,
 		write,
 		settings: (verifyGate: object) => write(".pi/settings.json", settingsJson(verifyGate)),
 		remove: async (f: string) => (await import("node:fs/promises")).rm(join(dir, f)),
@@ -926,4 +941,47 @@ test("a timed-out prove-it-works agent leaves the work not verified; a report wi
 	const out = await vague.verifyGate();
 	expect(out).toContain("problems found");
 	expect(out).toContain("Prove-it-works UNKNOWN");
+});
+
+const findingsLogged = (h: Awaited<ReturnType<typeof gateHost>>) => h.usage.filter((u) => u.kind === "findings");
+
+test("each reviewer finding goes to usage stats with the repo, the reviewer and its short text", async () => {
+	const h = await gateHost(passing);
+	h.reply = (type) => (type === "StandardsReviewer" ? "Bugs.\n- a.ts:1 — off by one\n  Skips the last row.\n- a.ts:7 — unused var\nFINDINGS: 2" : "FINDINGS: NONE");
+	await h.write("a.ts", lines(60));
+	await h.taskDone();
+	expect(findingsLogged(h)).toEqual([
+		{
+			kind: "findings",
+			name: (await import("node:path")).basename(h.dir),
+			findings: [
+				{ reviewer: "StandardsReviewer", text: "a.ts:1 — off by one" },
+				{ reviewer: "StandardsReviewer", text: "a.ts:7 — unused var" },
+			],
+		},
+	]);
+});
+
+test("findings are logged from /verify and verify_gate too, under the origin repo's name", async () => {
+	for (const run of [(h: Awaited<ReturnType<typeof gateHost>>) => h.verify(""), (h: Awaited<ReturnType<typeof gateHost>>) => h.verifyGate()]) {
+		const h = await gateHost(passing);
+		h.sh("git", ["remote", "add", "origin", "git@github.com:someone/Widget.git"]);
+		h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+		await h.write("a.ts", "2\n");
+		await run(h);
+		expect(findingsLogged(h)).toEqual([{ kind: "findings", name: "Widget", findings: [{ reviewer: "CombinedReviewer", text: "a.ts:1 — nit" }] }]);
+	}
+});
+
+test("no findings line when the reviewers are clean or a failing check launched none", async () => {
+	const clean = await gateHost(passing);
+	await clean.write("a.ts", "2\n");
+	await clean.taskDone();
+	expect(clean.messages.at(-1)).toContain("passed");
+	const failed = await gateHost({ check: "false" });
+	failed.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	await failed.write("a.ts", "2\n");
+	await failed.taskDone();
+	expect(failed.messages.at(-1)).toContain("problems found");
+	expect([...findingsLogged(clean), ...findingsLogged(failed)]).toEqual([]);
 });

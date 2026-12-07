@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
@@ -13,6 +13,7 @@ import {
 	conversation,
 	diffStat,
 	fastForwarded,
+	findingsOf,
 	type Gate,
 	gateSettings,
 	isCode,
@@ -49,7 +50,9 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // the check has not failed, one agent (PROVER) follows that skill against the real build, beside the reviewers, and
 // ends with its evidence and `VERDICT: PASS` or `VERDICT: FAIL`. Anything but PASS counts as a failing check; a
 // timeout is not verified. It runs on every verify_gate round, like the check. Unset, the stage is skipped silently.
-// Every round ends in one verdict (passed, problems found, not verified), posted through `conclude`. Autoship calls the blocking `verify_gate` tool before pushing: it
+// Every round ends in one verdict (passed, problems found, not verified), posted through `conclude`. Each reviewer
+// finding (its `<file>:<line> — <short text>` line, `findingsOf`) also goes to usage stats as a `findings` event per
+// repo, which /retro reads to propose checks for repeats. Autoship calls the blocking `verify_gate` tool before pushing: it
 // reviews the whole branch (from its fork point off the default branch, sized over that diff) in the given repo and returns the findings as
 // the tool result, so the agent fixes and calls it again inside the same turn. For every git repo touched during the task
 // (session cwd, edit/write targets, `cd` targets in bash — so `wt` worktrees count), diff a
@@ -91,6 +94,12 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		return r?.code === 0 ? r.stdout.trim() : undefined;
 	};
 	const snap = (root: string) => snapshot((args, env) => git(root, args, env));
+	// A name that stays the same across worktrees and clones: the origin remote's repo name, else the main worktree's folder.
+	const repoName = async (root: string) => {
+		const url = await git(root, ["remote", "get-url", "origin"]);
+		const common = await git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+		return basename(url ? url.replace(/\.git$/, "") : common ? dirname(common) : root);
+	};
 	// The repo's check config as it is now in the working tree; taken with each new base.
 	const readCheck = async (root: string) => {
 		const read = (f: string) => readFile(join(root, ".pi", f), "utf8").catch(() => undefined);
@@ -391,6 +400,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					const [texts, proveReport] = await Promise.all([reviewing, proving]);
 					const reports = Object.fromEntries(reviewers.map((r, i) => [r, texts[i]])) as Partial<Record<Reviewer, string>>;
 					const j = judge(reports, check, proveReport);
+					// Every reviewer finding goes to usage stats, so /retro can spot repeats and propose a check for them.
+					const found = reviewers.filter((r) => j.status[r] === "issues").flatMap((r) => findingsOf(reports[r] ?? "").map((text) => ({ reviewer: r, text })));
+					if (found.length > 0) pi.events.emit(USAGE_EVENT, { kind: "findings", name: await repoName(c.root), findings: found });
 					// The task's one review round is spent once its reviewers all reported (not timed out or throttled).
 					if (reviewers.length > 0 && reviewers.every((r) => j.status[r] !== "not verified")) reviewed.add(c.root);
 					// Checkpoint: the next round reviews only what changes after this passed state, against later requests.

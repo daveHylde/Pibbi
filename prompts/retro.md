@@ -4,3 +4,9 @@ argument-hint: "[context]"
 ---
 
 Use the `retro` skill: read its `SKILL.md` and follow it. Context: $ARGUMENTS
+
+Pibbi adds, alongside the skill's candidates:
+
+- **Repeated reviewer findings.** Read `pibbi-stats.jsonl` in the agent dir (`$PI_CODING_AGENT_DIR`, default `~/.pi/agent`). Each line is JSON; the `"kind": "findings"` lines are verify-gate rounds whose reviewers found problems: `name` is the repo, `findings` lists `{reviewer, text}`, `ts` dates it. Take the current repo's lines (all repos when the session spans several), and group findings that describe the same mistake across two or more gate runs (same kind of problem, not the same wording or line number). A group repeated within one run is not a repeat.
+- **A check per repeat, not a rule.** For each group, propose one deterministic check that would have caught every finding in it: a lint rule, a test, or a script wired into the repo's check command (`pibbi.verifyGate.check` in `.pi/settings.json`) or CI. Show the group (repo, reviewer, count, two or three finding texts, first and last date) and the check, with where it goes. Only when no check could catch it, say so and propose the coding-standards line instead.
+- No findings lines, or no group repeats: say so in one line and go on.
