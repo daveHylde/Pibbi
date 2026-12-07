@@ -15,7 +15,10 @@ export const LIMITS: Record<Review, { rounds: number; timeoutMs: number }> = {
 	light: { rounds: 1, timeoutMs: 5 * 60_000 },
 	full: { rounds: 2, timeoutMs: 10 * 60_000 },
 };
-export const QUICK_TEST_TIMEOUT_MS = 3 * 60_000; // a quickTest still running then is killed: not verified
+// The repo's check: still running after CHECK_TIMEOUT_MS it is killed (not verified); a failing one goes back to the
+// agent for fixing up to CHECK_ROUNDS rounds in any mode.
+export const CHECK_TIMEOUT_MS = 10 * 60_000;
+export const CHECK_ROUNDS = 3;
 
 // Lockfiles and pi's own per-repo runtime state (e.g. remote-pi writes .pi/remote-pi/config.json) are never reviewed...
 const IGNORED = /\.lock$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$|(^|\/)\.pi\//i;
@@ -35,16 +38,38 @@ export function reviewersFor(files: string[], review: Review): Reviewer[] {
 	return review === "light" ? ["LightReviewer"] : ["Verifier", "CorrectnessReviewer", "SpecReviewer"];
 }
 
-// The repo's `pibbi.verifyGate` from its `.pi/settings.json`: `mode` light (default), full or off, and an optional
-// `quickTest` command the light review runs on the changed files. Unreadable or unknown values fall back to the defaults.
-export function gateSettings(json: string | undefined): { mode: Mode; quickTest?: string } {
-	let cfg: any;
+export const CHECK_KEY = "pibbi.verifyGate.check";
+
+const verifyGateConfig = (json: string | undefined): any => {
 	try {
-		cfg = json === undefined ? undefined : JSON.parse(json)?.pibbi?.verifyGate;
+		return json === undefined ? undefined : JSON.parse(json)?.pibbi?.verifyGate;
 	} catch {}
-	const mode: Mode = ["light", "full", "off"].includes(cfg?.mode) ? cfg.mode : "light";
-	const quickTest = typeof cfg?.quickTest === "string" && cfg.quickTest.trim() !== "" ? cfg.quickTest : undefined;
-	return { mode, quickTest };
+};
+const nonEmpty = (s: unknown): string | undefined => (typeof s === "string" && s.trim() !== "" ? s : undefined);
+
+// The repo's `pibbi.verifyGate.mode` from its `.pi/settings.json`: `on` (default) or `off`. The old `light` reads as
+// on and `full` as on with the full review forced. Unreadable or unknown values fall back to on (the light review).
+export function gateSettings(json: string | undefined): { mode: Mode } {
+	const mode = verifyGateConfig(json)?.mode;
+	return { mode: mode === "full" || mode === "off" ? mode : "light" };
+}
+
+// The repo's check command, run before any reviewer with the changed code files as its arguments (`"$@"`).
+// `pibbi.verifyGate.check` wins; the legacy `quickTest` (files appended) and `.pi/verify-gate.json` `{command}` still
+// work and name themselves in `deprecated`. A broken legacy file sets `error`, so the caller fails closed.
+export type CheckConfig = { command?: string; deprecated?: string; error?: string };
+export function checkConfig(settings: string | undefined, gateFile: string | undefined): CheckConfig {
+	const cfg = verifyGateConfig(settings);
+	const check = nonEmpty(cfg?.check);
+	if (check) return { command: check };
+	const quickTest = nonEmpty(cfg?.quickTest);
+	if (quickTest) return { command: `${quickTest} "$@"`, deprecated: "quickTest" };
+	if (gateFile === undefined) return {};
+	try {
+		return { command: gateCommand(gateFile), deprecated: ".pi/verify-gate.json" };
+	} catch (e) {
+		return { command: ".pi/verify-gate.json", deprecated: ".pi/verify-gate.json", error: `invalid config: ${(e as Error).message}` };
+	}
 }
 
 export type Git = (args: string[], env?: Record<string, string>) => Promise<string | undefined>;
@@ -76,9 +101,9 @@ export async function snapshot(git: Git): Promise<string | undefined> {
 
 const BOT = { GIT_AUTHOR_NAME: "verify-gate", GIT_AUTHOR_EMAIL: "verify-gate@localhost", GIT_COMMITTER_NAME: "verify-gate", GIT_COMMITTER_EMAIL: "verify-gate@localhost" };
 
-// A repo's review base: working-tree snapshot, HEAD when it was taken, and the session entry after which
-// the user's requests concern it (see `conversation`).
-export type Base = { tree: string; head?: string; since?: string };
+// A repo's review base: working-tree snapshot, HEAD when it was taken, the session entry after which
+// the user's requests concern it (see `conversation`), and the check command configured when the task started.
+export type Base = { tree: string; head?: string; since?: string; check?: CheckConfig };
 
 // Move the base over commits that arrived by fast-forward since it was taken (`git pull` of a merged PR,
 // `git merge --ff-only`): they were reviewed where they were made. Walks HEAD's reflog forward from the base's
@@ -115,7 +140,7 @@ export async function mergeAdjusted(git: Git, base: string, head: string | undef
 	return (commit && (await git(["rev-parse", `${commit}^{tree}`]))) || base;
 }
 
-// The repo's fixed gate command from `.pi/verify-gate.json`: `{"command": "pnpm test && pnpm lint"}`.
+// The legacy check command from `.pi/verify-gate.json`: `{"command": "pnpm test && pnpm lint"}`.
 // undefined when there is no file; throws when the file exists but is unusable, so the caller fails closed.
 export function gateCommand(json: string | undefined): string | undefined {
 	if (json === undefined) return undefined;
@@ -124,15 +149,15 @@ export function gateCommand(json: string | undefined): string | undefined {
 	return command;
 }
 
-// Result of running the fixed gate command or a quickTest; `ok` is the exit code's verdict, not a model's.
-// `killed`: it ran past its time cap.
+// Result of running the repo's check; `ok` is the exit code's verdict, not a model's. `killed`: it ran past its time cap.
 export type Gate = { command: string; ok: boolean; code: number; output: string; killed?: boolean };
 
 export type Verdict = "passed" | "problems found" | "not verified";
 
-// verifierOk: undefined when the Verifier did not run or was not verified, so an earlier failure neither clears nor sticks.
+// verifierOk: false when the check or the Verifier failed (undismissable); undefined when the Verifier did not run or
+// was not verified, so an earlier failure neither clears nor sticks.
 // status: per launched reviewer, the Verifier's verdict word, `clean`/`issues`, or `not verified`.
-export type Judgement = { verdict: Verdict; verifierOk?: boolean; gateOk: boolean; status: Partial<Record<Reviewer, string>> };
+export type Judgement = { verdict: Verdict; verifierOk?: boolean; status: Partial<Record<Reviewer, string>> };
 
 // The required final line wins over any earlier echo of the instructions; \W* skips markdown like ** or `.
 const last = (t: string, label: string) => [...t.matchAll(new RegExp(`${label}:\\W*(\\w+)`, "gi"))].at(-1)?.[1]?.toUpperCase();
@@ -142,10 +167,10 @@ const unavailable = (t: string, label: string) => last(t, label) === undefined &
 
 // Judge the reviewers that were launched. Fail closed: only an explicit PASS or UNVERIFIABLE from the Verifier lets
 // it pass; a crash, a refused spawn or a missing verdict line reads as UNKNOWN and finds problems. A timed-out or
-// throttled reviewer is `not verified`, never a pass. With a fixed gate, its exit code must also pass; it counts as
-// part of the undismissable Verifier check. Problems found beat not verified: there is something to fix.
-// A quickTest is not the Verifier's check: its failure is a problem to fix, its timeout leaves the round not verified.
-export function judge(reports: Partial<Record<Reviewer, string>>, gate?: Gate, quick?: Gate): Judgement {
+// throttled reviewer is `not verified`, never a pass. The repo's check must pass too: its failure is an undismissable
+// problem, its timeout or its absence (`unconfigured`) leaves the round not verified. No check at all (no code files
+// changed) is no gap. Problems found beat not verified: there is something to fix.
+export function judge(reports: Partial<Record<Reviewer, string>>, check?: Gate | "unconfigured"): Judgement {
 	const status: Partial<Record<Reviewer, string>> = {};
 	let problems = false;
 	let missing = false;
@@ -165,26 +190,27 @@ export function judge(reports: Partial<Record<Reviewer, string>>, gate?: Gate, q
 			problems ||= !clean;
 		}
 	}
-	const gateOk = gate?.ok ?? true;
-	if (!gateOk) {
+	if (verifierOk === undefined && !reports.Verifier) verifierOk = true; // not launched: nothing failed
+	if (check === "unconfigured" || check?.killed) missing = true;
+	else if (check && !check.ok) {
 		verifierOk = false;
 		problems = true;
 	}
-	if (quick?.killed) missing = true;
-	else if (quick && !quick.ok) problems = true;
-	if (verifierOk === undefined && !reports.Verifier) verifierOk = true; // not launched: nothing failed
-	return { verdict: problems ? "problems found" : missing ? "not verified" : "passed", verifierOk, gateOk, status };
+	return { verdict: problems ? "problems found" : missing ? "not verified" : "passed", verifierOk, status };
 }
 
 // One verdict for a round over several repos.
 export const overall = (verdicts: Verdict[]): Verdict =>
 	verdicts.includes("problems found") ? "problems found" : verdicts.includes("not verified") ? "not verified" : "passed";
 
+// Rounds before the gate hands over: CHECK_ROUNDS when a check failed this round, else the review's cap.
+export const roundCap = (review: Review, checkFailed = false): number => (checkFailed ? CHECK_ROUNDS : LIMITS[review].rounds);
+
 // What follows a round: done, back to the agent to fix, stop at the round cap, or report what could not be verified.
-export function nextStep(verdict: Verdict, round: number, review: Review): "done" | "fix" | "stop" | "not verified" {
+export function nextStep(verdict: Verdict, round: number, review: Review, checkFailed = false): "done" | "fix" | "stop" | "not verified" {
 	if (verdict === "passed") return "done";
 	if (verdict === "not verified") return "not verified";
-	return round >= LIMITS[review].rounds ? "stop" : "fix";
+	return round >= roundCap(review, checkFailed) ? "stop" : "fix";
 }
 
 const text = (content: unknown): string =>

@@ -823,32 +823,44 @@ or rewrites anything.
 
 When the agent calls `task_done` and the task left a diff (uncommitted work or
 commits made during the task; lockfiles and `.pi/` runtime files do not count),
-the gate reviews it. No diff: skipped silently. Two strengths:
+the gate checks it. No diff: skipped silently.
 
-- **Light** (default): one `LightReviewer` subagent checks correctness and
-  spec in one pass, 1 round, 5-minute timeout. It runs no tests unless the
-  repo sets a `quickTest`.
+Every round first runs the repo's **check command** (on `task_done`, `/verify`
+and `verify_gate` alike). If it fails, no reviewer launches: the failing output
+goes back to the agent, which must fix it (it cannot be dismissed), for up to
+3 rounds. Once it passes, the review runs:
+
+- **Default**: one `LightReviewer` subagent checks correctness and spec in one
+  pass, 1 round, 5-minute timeout.
 - **Full**: Verifier, CorrectnessReviewer and SpecReviewer in parallel, up to
   2 rounds (findings go back to the agent once), 10-minute timeout. The ship
   path always runs full: the `verify_gate` tool (autoship, PR flows) and
   `/verify full`.
 
-Each round ends passed, problems found, or not verified (a reviewer or test
-timed out or was throttled). `/verify` runs the configured mode on demand.
+Each round ends passed, problems found, or not verified (a check or reviewer
+timed out or was throttled, or no check command is configured). `/verify` runs
+the gate on demand.
 
-Configure per repo in `.pi/settings.json`:
+Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
+`.pi/` can use `.pi/*` plus `!.pi/settings.json` in `.gitignore`):
 
 ```json
-{ "pibbi": { "verifyGate": { "mode": "light", "quickTest": "npx vitest related --run" } } }
+{ "pibbi": { "verifyGate": { "mode": "on", "check": "npm run typecheck && npx vitest related --run \"$@\"" } } }
 ```
 
-- `mode`: `light` (default), `full`, or `off` (`task_done` skips the gate;
-  `/verify full` still reviews the work).
-- `quickTest`: a command the light review runs first, with the changed code
-  files appended as arguments (`"$@"`; deleted files left out), capped at 3
-  minutes; past that its whole process group is killed and the round is not
-  verified, a non-zero exit is a problem found. Unset: no tests.
-  The command is read from the working tree.
+- `check`: a shell command run before any reviewer, with the changed code
+  files (deleted files and docs left out) as its arguments, `"$@"`; it may
+  ignore them. Capped at 10 minutes; past that its whole process group is
+  killed and the round is not verified. A non-zero exit is a problem found.
+  It is read when the task starts, so edits made during the task do not
+  change it. A docs-only change runs no check. Unset: the reviewers still
+  run, but the result is "not verified, no checks configured".
+- `mode`: `on` (default) or `off` (`task_done` skips the gate; `/verify`
+  still runs it). The old `light` reads as `on`, and `full` as `on` with the
+  full review on every `task_done`.
+- Deprecated, still honoured with a note in the report: `quickTest` (runs as
+  the check, files appended) and `.pi/verify-gate.json` `{"command": "..."}`.
+  `check` wins over both.
 
 ## Skills
 

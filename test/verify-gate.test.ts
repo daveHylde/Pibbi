@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { expect } from "./expect.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 import { execGroup } from "../extensions/group-exec.ts";
-import { conversation, fastForwarded, gateCommand, gateSettings, isCode, judge as judgeReports, LIMITS, mergeAdjusted, nextStep, overall, QUICK_TEST_TIMEOUT_MS, reviewersFor, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
+import { CHECK_TIMEOUT_MS, checkConfig, conversation, fastForwarded, gateCommand, gateSettings, isCode, judge as judgeReports, LIMITS, mergeAdjusted, nextStep, overall, reviewersFor, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 test("isCode skips docs, lockfiles and .pi runtime state but keeps agent prompts", () => {
 	for (const f of ["src/a.ts", "Makefile", "agent/agents/Verifier.md", "AGENTS.md", "agent/AGENTS.md", "skills/x/SKILL.md", ".pi/agents/Foo.md"]) expect(isCode(f)).toBe(true);
@@ -23,14 +23,39 @@ test("reviewersFor: light is the one combined reviewer, full is all three, no re
 	}
 });
 
-test("gateSettings reads pibbi.verifyGate; light by default, unknown values fall back", () => {
-	const cfg = (verifyGate: unknown) => JSON.stringify({ pibbi: { verifyGate } });
-	expect(gateSettings(undefined)).toEqual({ mode: "light", quickTest: undefined });
-	expect(gateSettings("{")).toEqual({ mode: "light", quickTest: undefined });
-	expect(gateSettings(cfg({ mode: "full" })).mode).toBe("full");
-	expect(gateSettings(cfg({ mode: "off" })).mode).toBe("off");
-	expect(gateSettings(cfg({ mode: "heavy", quickTest: "" }))).toEqual({ mode: "light", quickTest: undefined });
-	expect(gateSettings(cfg({ quickTest: "npx vitest related --run" })).quickTest).toBe("npx vitest related --run");
+const cfg = (verifyGate: unknown) => JSON.stringify({ pibbi: { verifyGate } });
+
+test("gateSettings: modes on and off; light reads as on, full as on with the full review; unknown values fall back to on", () => {
+	const cases: [string | undefined, string][] = [
+		[undefined, "light"],
+		["{", "light"],
+		[cfg({}), "light"],
+		[cfg({ mode: "on" }), "light"],
+		[cfg({ mode: "light" }), "light"],
+		[cfg({ mode: "heavy" }), "light"],
+		[cfg({ mode: "full" }), "full"],
+		[cfg({ mode: "off" }), "off"],
+	];
+	for (const [json, mode] of cases) expect(gateSettings(json).mode).toBe(mode);
+});
+
+test("checkConfig: pibbi.verifyGate.check wins; legacy quickTest and .pi/verify-gate.json still work, marked deprecated", () => {
+	const gateFile = '{"command": "make test"}';
+	const cases: [string | undefined, string | undefined, Record<string, unknown>][] = [
+		[undefined, undefined, {}],
+		["{", undefined, {}],
+		[cfg({ check: "" }), undefined, {}],
+		[cfg({ check: "bun test" }), undefined, { command: "bun test" }],
+		[cfg({ check: "bun test", quickTest: "q" }), gateFile, { command: "bun test" }],
+		// quickTest took the changed files appended; the check gets them as "$@"
+		[cfg({ quickTest: "npx vitest related --run" }), gateFile, { command: 'npx vitest related --run "$@"', deprecated: "quickTest" }],
+		[undefined, gateFile, { command: "make test", deprecated: ".pi/verify-gate.json" }],
+		[undefined, "{", { command: ".pi/verify-gate.json", deprecated: ".pi/verify-gate.json" }],
+	];
+	for (const [settings, gate, want] of cases) expect(checkConfig(settings, gate)).toMatchObject(want);
+	expect(checkConfig(undefined, "{}").error).toContain("command"); // a broken legacy file fails closed
+	expect(checkConfig(undefined, gateFile).error).toBeUndefined();
+	expect(checkConfig(undefined, undefined)).toEqual({});
 });
 
 const ok = "FINDINGS: NONE";
@@ -68,13 +93,32 @@ test("a timed-out or throttled reviewer is not verified, not a pass", () => {
 	expect(judge(three(timeout, "FINDINGS: 1", ok)).verdict).toBe("problems found");
 });
 
-test("a fixed gate's exit code overrides a passing Verifier; no gate keeps the old behaviour", () => {
-	const gate = (ok: boolean) => ({ command: "make test", ok, code: ok ? 0 : 2, output: "" });
-	expect(judge(three("VERDICT: PASS", ok, ok), gate(false))).toMatchObject({ verdict: "problems found", verifierOk: false, gateOk: false });
-	expect(judge(three("VERDICT: UNVERIFIABLE", ok, ok), gate(true))).toMatchObject({ verdict: "passed", gateOk: true });
-	expect(judge(three("VERDICT: FAIL", ok, ok), gate(true))).toMatchObject({ verdict: "problems found", verifierOk: false });
-	expect(judge(three("VERDICT: PASS", ok, ok))).toMatchObject({ verdict: "passed", gateOk: true });
-	expect(judge({ Verifier: "(Verifier timed out after 10 minutes)" }, gate(false))).toMatchObject({ verdict: "problems found", verifierOk: false });
+const check = (ok: boolean, killed = false) => ({ command: "make test", ok, code: ok ? 0 : killed ? 137 : 2, output: "", killed });
+
+test("a failing check finds problems that cannot be dismissed, with or without reviewers", () => {
+	expect(judge({}, check(false))).toMatchObject({ verdict: "problems found", verifierOk: false });
+	expect(judge({ LightReviewer: ok }, check(false))).toMatchObject({ verdict: "problems found", verifierOk: false });
+	expect(judge(three("VERDICT: PASS", ok, ok), check(false))).toMatchObject({ verdict: "problems found", verifierOk: false });
+	expect(judge({ Verifier: "(Verifier timed out after 10 minutes)" }, check(false))).toMatchObject({ verdict: "problems found", verifierOk: false });
+});
+
+test("a passing check leaves the verdict to the reviewers; a killed one, or none configured, is not verified", () => {
+	expect(judge({ LightReviewer: ok }, check(true))).toMatchObject({ verdict: "passed", verifierOk: true });
+	expect(judge({ LightReviewer: "FINDINGS: 1" }, check(true)).verdict).toBe("problems found");
+	expect(judge({}, check(false, true))).toMatchObject({ verdict: "not verified", verifierOk: true });
+	expect(judge({ LightReviewer: "(LightReviewer timed out after 5 minutes)" }, check(true)).verdict).toBe("not verified");
+	expect(judge({ LightReviewer: ok }, "unconfigured").verdict).toBe("not verified");
+	expect(judge({ LightReviewer: "FINDINGS: 2" }, "unconfigured").verdict).toBe("problems found");
+	expect(judge({ LightReviewer: ok }).verdict).toBe("passed"); // no check ran (docs-only diff): not a gap
+});
+
+test("a failing check goes back for fixing for up to 3 rounds in any mode, with a 10-minute timeout", () => {
+	expect(CHECK_TIMEOUT_MS).toBe(10 * 60_000);
+	for (const review of ["light", "full"] as const) {
+		expect(nextStep("problems found", 1, review, true)).toBe("fix");
+		expect(nextStep("problems found", 2, review, true)).toBe("fix");
+		expect(nextStep("problems found", 3, review, true)).toBe("stop");
+	}
 });
 
 test("overall: problems found beat not verified, which beats passed", () => {
@@ -99,14 +143,6 @@ test("light round cap is 1 and its 5-minute timeout yields not verified", () => 
 	expect(judge({ LightReviewer: "(LightReviewer timed out after 5 minutes)" })).toMatchObject({ verdict: "not verified", LightReviewer: "not verified" });
 	expect(judge({ LightReviewer: "FINDINGS: 1" })).toMatchObject({ verdict: "problems found", verifierOk: true });
 	expect(judge({ LightReviewer: ok }).verdict).toBe("passed");
-});
-
-test("a quickTest failure finds problems, a killed one is not verified; neither counts as the Verifier", () => {
-	const quick = (ok: boolean, killed = false) => ({ command: "t", ok, code: ok ? 0 : 1, output: "", killed });
-	expect(QUICK_TEST_TIMEOUT_MS).toBe(3 * 60_000);
-	expect(judge({ LightReviewer: ok }, undefined, quick(true)).verdict).toBe("passed");
-	expect(judge({ LightReviewer: ok }, undefined, quick(false))).toMatchObject({ verdict: "problems found", verifierOk: true });
-	expect(judge({ LightReviewer: ok }, undefined, quick(false, true)).verdict).toBe("not verified");
 });
 
 test("gateCommand: missing file is no gate, a broken file throws", () => {
@@ -327,24 +363,28 @@ test("snapshot sees a same-size edit made in the same second the index was writt
 });
 
 // The gate driven end to end through a fake host: real git in a temp repo, a stub subagent fleet that records
-// which reviewers were spawned and answers with a passing report.
-async function gateHost(settings?: object) {
+// which reviewers were spawned and answers with a passing report. `files` are committed with the initial state.
+async function gateHost(settings?: object, files: Record<string, string> = {}) {
 	const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
 	const { tmpdir } = await import("node:os");
-	const { join } = await import("node:path");
+	const { dirname, join } = await import("node:path");
 	const dir = await mkdtemp(join(tmpdir(), "vg-host-"));
 	const sh = (cmd: string, args: string[], cwd = dir) => spawnSync(cmd, args, { cwd, encoding: "utf8" });
+	const write = async (f: string, s: string) => {
+		await mkdir(dirname(join(dir, f)), { recursive: true });
+		await writeFile(join(dir, f), s);
+	};
+	const settingsJson = (verifyGate: object) => JSON.stringify({ pibbi: { verifyGate } });
 	sh("git", ["init", "-q", "-b", "main"]);
-	await writeFile(join(dir, "a.ts"), "1\n");
-	if (settings) {
-		await mkdir(join(dir, ".pi"));
-		await writeFile(join(dir, ".pi", "settings.json"), JSON.stringify({ pibbi: { verifyGate: settings } }));
-	}
+	await write("a.ts", "1\n");
+	if (settings) await write(".pi/settings.json", settingsJson(settings));
+	for (const [f, s] of Object.entries(files)) await write(f, s);
 	sh("git", ["add", "-A"]);
 	sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
 	sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
 	const spawned: string[] = [];
 	const execs: { command: string; args: string[]; timeout?: number }[] = [];
+	const order: string[] = []; // checks and reviewer spawns, in the order they started
 	const messages: string[] = [];
 	const bus = new Map<string, Array<(d: any) => void>>();
 	const emit = (name: string, d: any) => {
@@ -363,6 +403,7 @@ async function gateHost(settings?: object) {
 			emit: (name: string, d: any) => {
 				if (name === "subagents:rpc:spawn") {
 					spawned.push(d.type);
+					order.push(d.type);
 					const id = `agent-${spawned.length}`;
 					const result = d.type === "Verifier" ? "VERDICT: PASS" : "FINDINGS: NONE";
 					setImmediate(() => {
@@ -381,9 +422,10 @@ async function gateHost(settings?: object) {
 			return { code: p.status, stdout: p.stdout, stderr: p.stderr, killed: false };
 		},
 	};
-	// quickTest and the fixed gate run through the group runner: recorded, `sleep` stands in for a timeout.
+	// The check runs through the group runner: recorded, `sleep` stands in for a timeout.
 	verifyGate(pi as any, async (command, args, opts) => {
 		execs.push({ command, args, timeout: opts.timeout });
+		order.push("check");
 		if (args.join(" ").includes("sleep")) return { code: 137, stdout: "", stderr: "", killed: true };
 		const p = sh(command, args, opts.cwd);
 		return { code: p.status ?? 1, stdout: p.stdout, stderr: p.stderr, killed: false };
@@ -402,20 +444,40 @@ async function gateHost(settings?: object) {
 		dir,
 		spawned,
 		execs,
+		order,
 		messages,
-		write: (f: string, s: string) => writeFile(join(dir, f), s),
+		write,
+		settings: (verifyGate: object) => write(".pi/settings.json", settingsJson(verifyGate)),
 		remove: async (f: string) => (await import("node:fs/promises")).rm(join(dir, f)),
 		taskDone: async () => {
 			await tools.get("task_done").execute();
 			await handlers.get("agent_settled")!({}, ctx);
 		},
-		verifyGate: () => tools.get("verify_gate").execute("id", { path: dir }, undefined, undefined, ctx),
+		verifyGate: async (): Promise<string> => (await tools.get("verify_gate").execute("id", { path: dir }, undefined, undefined, ctx)).content[0].text,
 		verify: (args: string) => commands.get("verify").handler(args, ctx),
 	};
 }
 
+const passing = { check: "true" };
+
+test("the check runs before any reviewer on task_done, /verify and verify_gate", async () => {
+	const runs: [string, (h: Awaited<ReturnType<typeof gateHost>>) => Promise<unknown>][] = [
+		["task_done", (h) => h.taskDone()],
+		["/verify", (h) => h.verify("")],
+		["verify_gate", (h) => h.verifyGate()],
+	];
+	for (const [name, run] of runs) {
+		const h = await gateHost(passing);
+		await h.write("a.ts", "2\n");
+		const text = await run(h);
+		expect({ name, first: h.order[0], checks: h.execs.length }).toEqual({ name, first: "check", checks: 1 });
+		expect(h.order.length > 1).toBe(true); // reviewers followed
+		expect(typeof text === "string" ? text : h.messages.at(-1)).toContain("passed");
+	}
+});
+
 test("task_done with a diff launches exactly the one combined light reviewer by default", async () => {
-	const h = await gateHost();
+	const h = await gateHost(passing);
 	await h.write("a.ts", "2\n");
 	await h.taskDone();
 	expect(h.spawned).toEqual(["LightReviewer"]);
@@ -423,68 +485,145 @@ test("task_done with a diff launches exactly the one combined light reviewer by 
 });
 
 test("verify_gate and /verify full launch the full set; plain /verify runs the configured light review", async () => {
-	const ship = await gateHost();
+	const ship = await gateHost(passing);
 	await ship.write("a.ts", "2\n");
-	expect((await ship.verifyGate()).content[0].text).toContain("passed");
+	expect(await ship.verifyGate()).toContain("passed");
 	expect([...ship.spawned].sort()).toEqual([...all].sort());
-	const full = await gateHost();
+	const full = await gateHost(passing);
 	await full.write("a.ts", "2\n");
 	await full.verify("full");
 	expect([...full.spawned].sort()).toEqual([...all].sort());
-	const plain = await gateHost();
+	const plain = await gateHost(passing);
 	await plain.write("a.ts", "2\n");
 	await plain.verify("");
 	expect(plain.spawned).toEqual(["LightReviewer"]);
 });
 
-test("mode full makes task_done run the full set; mode off skips it, /verify full still runs", async () => {
-	const full = await gateHost({ mode: "full" });
+test("mode full makes task_done run the full set; mode off skips task_done while /verify still runs", async () => {
+	const full = await gateHost({ ...passing, mode: "full" });
 	await full.write("a.ts", "2\n");
 	await full.taskDone();
 	expect([...full.spawned].sort()).toEqual([...all].sort());
-	const off = await gateHost({ mode: "off" });
+	const off = await gateHost({ ...passing, mode: "off" });
 	await off.write("a.ts", "2\n");
 	await off.taskDone();
 	expect(off.spawned).toEqual([]);
 	expect(off.messages).toEqual([]);
-	await off.verify("full");
-	expect([...off.spawned].sort()).toEqual([...all].sort());
+	await off.verify("");
+	expect(off.order).toEqual(["check", "LightReviewer"]);
+	expect(off.messages.at(-1)).toContain("passed");
+	const on = await gateHost({ ...passing, mode: "on" });
+	await on.write("a.ts", "2\n");
+	await on.taskDone();
+	expect(on.order).toEqual(["check", "LightReviewer"]);
 });
 
-test("light review runs the configured quickTest with the changed files; with no config it runs nothing", async () => {
-	const quick = await gateHost({ quickTest: "npx vitest related --run" });
+test("a failing check launches no reviewer, posts its output to main, and cannot be dismissed", async () => {
+	const h = await gateHost({ check: "echo boom-output; exit 1" });
+	await h.write("a.ts", "2\n");
+	await h.taskDone();
+	expect(h.spawned).toEqual([]);
+	expect(h.messages.at(-1)).toContain("problems found");
+	expect(h.messages.at(-1)).toContain("boom-output");
+	expect(h.messages.at(-1)).toContain("Fix");
+	await h.taskDone(); // unchanged: an attempt to dismiss
+	expect(h.spawned).toEqual([]);
+	expect(h.messages.at(-1)).toContain("NOT VERIFIED");
+	expect(h.messages.at(-1)).toContain("checks still fail");
+});
+
+test("a failing check from verify_gate returns its output and launches no reviewer", async () => {
+	const h = await gateHost({ check: "echo boom-output; exit 1" });
+	await h.write("a.ts", "2\n");
+	const text = await h.verifyGate();
+	expect(h.spawned).toEqual([]);
+	expect(text).toContain("boom-output");
+	expect(text).toContain("call verify_gate again");
+});
+
+test("the check gets the changed code files as \"$@\", deletions and docs left out; 10-minute cap", async () => {
+	const h = await gateHost(passing);
+	await h.write("a.ts", "2\n");
+	await h.write("b.ts", "new\n");
+	await h.write("notes.md", "docs\n");
+	await h.taskDone();
+	expect(h.execs).toEqual([{ command: "bash", args: ["-c", "true", "check", "a.ts", "b.ts"], timeout: CHECK_TIMEOUT_MS }]);
+	const del = await gateHost(passing);
+	await del.remove("a.ts");
+	await del.write("c.ts", "new\n");
+	await del.taskDone();
+	expect(del.execs.map((e) => e.args.slice(3))).toEqual([["c.ts"]]);
+});
+
+test("a deletion-only or docs-only diff runs no check and is still reviewed to a pass", async () => {
+	for (const settings of [passing, undefined]) {
+		const gone = await gateHost(settings);
+		await gone.remove("a.ts");
+		await gone.taskDone();
+		expect(gone.execs).toEqual([]);
+		expect(gone.spawned).toEqual(["LightReviewer"]);
+		const docs = await gateHost(settings);
+		await docs.write("notes.md", "docs\n");
+		await docs.taskDone();
+		expect(docs.execs).toEqual([]);
+		expect(docs.spawned).toEqual(["LightReviewer"]);
+		expect(docs.messages.at(-1)).toContain("passed");
+	}
+});
+
+test("the check command is the one configured when the task started; edits during the task are ignored", async () => {
+	const h = await gateHost(passing);
+	await h.settings({ check: "false" });
+	await h.write("a.ts", "2\n");
+	await h.taskDone();
+	expect(h.execs.map((e) => e.args[1])).toEqual(["true"]);
+	expect(h.messages.at(-1)).toContain("passed");
+});
+
+test("with no check configured the reviewers still run and the result is not verified, naming the key", async () => {
+	const h = await gateHost();
+	await h.write("a.ts", "2\n");
+	await h.taskDone();
+	expect(h.execs).toEqual([]);
+	expect(h.spawned).toEqual(["LightReviewer"]);
+	expect(h.messages.at(-1)).toContain("not verified");
+	expect(h.messages.at(-1)).toContain("no checks configured");
+	expect(h.messages.at(-1)).toContain("pibbi.verifyGate.check");
+	const ship = await gateHost();
+	await ship.write("a.ts", "2\n");
+	const text = await ship.verifyGate();
+	expect(text).toContain("no checks configured");
+	expect(text).toContain("Do not push or merge");
+});
+
+test("legacy quickTest and .pi/verify-gate.json still run as the check, with a deprecation note", async () => {
+	const quick = await gateHost({ quickTest: "true" });
 	await quick.write("a.ts", "2\n");
-	await quick.write("b.ts", "new\n");
-	await quick.write("notes.md", "docs\n");
 	await quick.taskDone();
-	const run = quick.execs.filter((e) => e.command === "bash");
-	expect(run).toEqual([{ command: "bash", args: ["-c", 'npx vitest related --run "$@"', "quick-test", "a.ts", "b.ts"], timeout: QUICK_TEST_TIMEOUT_MS }]);
-	expect(quick.spawned).toEqual(["LightReviewer"]);
-	const none = await gateHost();
-	await none.write("a.ts", "2\n");
-	await none.taskDone();
-	expect(none.execs.filter((e) => e.command === "bash")).toEqual([]);
+	expect(quick.execs.map((e) => e.args)).toEqual([["-c", 'true "$@"', "check", "a.ts"]]);
+	expect(quick.messages.at(-1)).toContain("passed");
+	expect(quick.messages.at(-1)).toContain("`quickTest` is deprecated");
+	const file = await gateHost(undefined, { ".pi/verify-gate.json": '{"command": "true"}' });
+	await file.write("a.ts", "2\n");
+	await file.taskDone();
+	expect(file.execs.map((e) => e.args[1])).toEqual(["true"]);
+	expect(file.messages.at(-1)).toContain("passed");
+	expect(file.messages.at(-1)).toContain("`.pi/verify-gate.json` is deprecated");
+	const broken = await gateHost(undefined, { ".pi/verify-gate.json": "{}" });
+	await broken.write("a.ts", "2\n");
+	await broken.taskDone();
+	expect(broken.execs).toEqual([]);
+	expect(broken.spawned).toEqual([]);
+	expect(broken.messages.at(-1)).toContain("problems found");
+	expect(broken.messages.at(-1)).toContain("invalid config");
 });
 
-test("task_done with no diff launches no reviewer and posts nothing", async () => {
-	const h = await gateHost({ quickTest: "true" });
+test("task_done with no diff launches no reviewer, runs no check and posts nothing", async () => {
+	const h = await gateHost(passing);
 	await h.taskDone();
 	expect(h.spawned).toEqual([]);
 	expect(h.messages).toEqual([]);
 	expect(h.execs).toEqual([]);
-});
-
-test("deleted files never reach quickTest; a deletion-only diff is still reviewed", async () => {
-	const h = await gateHost({ quickTest: "true" });
-	await h.remove("a.ts");
-	await h.write("c.ts", "new\n");
-	await h.taskDone();
-	expect(h.execs.map((e) => e.args.slice(3))).toEqual([["c.ts"]]);
-	const gone = await gateHost({ quickTest: "true" });
-	await gone.remove("a.ts");
-	await gone.taskDone();
-	expect(gone.execs).toEqual([]);
-	expect(gone.spawned).toEqual(["LightReviewer"]);
 });
 
 test("execGroup kills the whole process group on timeout: no orphaned child survives", async () => {
@@ -506,10 +645,11 @@ test("execGroup kills the whole process group on timeout: no orphaned child surv
 	expect(ok).toEqual({ code: 3, stdout: "hi\n", stderr: "", killed: false });
 });
 
-test("a quickTest that runs past 3 minutes leaves the light review not verified", async () => {
-	const h = await gateHost({ quickTest: "sleep 999" });
+test("a check that runs past its cap leaves the round not verified and launches no reviewer", async () => {
+	const h = await gateHost({ check: "sleep 999" });
 	await h.write("a.ts", "2\n");
 	await h.taskDone();
+	expect(h.spawned).toEqual([]);
 	expect(h.messages.at(-1)).toContain("verify-gate round 1: not verified");
-	expect(h.messages.at(-1)).toContain("quickTest not verified (timed out)");
+	expect(h.messages.at(-1)).toContain("Checks not verified (timed out)");
 });
