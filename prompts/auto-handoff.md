@@ -1,5 +1,5 @@
 ---
-description: "Move work to a clean session. Use on a context-budget notice, 'auto-handoff', 'start fresh', or a break in long work."
+description: "Move work to a clean session. Use once /to-tickets has published tickets, or on 'auto-handoff' or 'start fresh'."
 argument-hint: "[context]"
 ---
 

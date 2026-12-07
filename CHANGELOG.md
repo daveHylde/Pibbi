@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.20.0] - 2026-12-07
+
+### Changes
+
+- **Long sessions compact at 150k instead of being nudged to hand off.** The context nudge no longer tells the agent to hand off at 150k and 175k; it compacts at 150k (was 250k) once a run settles, with pi-vcc as the compactor. The footer gauge turns yellow at 100k and red at 125k (was 150k and 175k). Handing off is now only for the move from planning to implementation: the `auto-handoff` skill runs once `/to-tickets` has published tickets, kicked off with `/implement` or `/implement-spec`. `/marathon` now only skips threshold compaction. Nothing to do. Verified by `test/context-nudge.test.ts`.
+
 ## [2.19.3] - 2026-12-07
 
 ### Changes

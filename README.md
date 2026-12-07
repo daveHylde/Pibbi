@@ -4,7 +4,7 @@ Opinionated distribution of the [Pi coding agent](https://pi.dev): behavioral
 rules, Matt Pocock's skills suite, roles that select them, switchable model
 profiles, subagent roles, LSP/DAP tools bundled in, a dependency doctor, a host setup wizard,
 and the tooling Pibbi's own sessions run on (slim payloads, the verify gate,
-context nudges, handoff, rewind). Stable at v2.0.0.
+context-budget compaction, handoff, rewind). Stable at v2.0.0.
 
 ## Install
 
@@ -60,7 +60,7 @@ and Pibbi leaves it alone.
   level, context and branch, on a machine with no starship config at all
   ([footer](#footer)).
 - **The session tooling, absorbed**: payload slimming with lazy tool groups,
-  the review gate on `task_done`, context-budget nudges, handoff/rewind, queued
+  the review gate on `task_done`, context-budget compaction, handoff/rewind, queued
   messages, a 75-column wrap, the `jev` classifier tool (TypeSafe Jev via
   Requesty; registers only when `REQUESTY_API_KEY` is set) — the extensions
   Pibbi's own sessions run, gated by role and toggleable in `pi config`.
@@ -686,29 +686,28 @@ retires the day upstream renders `runtime.model.name` itself.
 
 ## Context-nudge
 
-Long sessions degrade as context grows; handing off to a fresh session beats
-compacting one. The footer shows the context size the provider last reported
+Long sessions compact at 150k with pi-vcc (`config/pi-vcc-config.json` makes it
+pi's compactor). The footer shows the context size the provider last reported
 against the compaction point, `Nk/<compaction point>k` (`~Nk` is Pi's estimate,
 shown only until the first report after a compaction).
 
-| Context | Footer | Agent is told |
-| --- | --- | --- |
-| under 150k | dim | nothing |
-| 150k | yellow | hand off at the next natural break (ticket done, PR opened) |
-| 175k, then every 25k | red | finish the step in progress, then hand off |
+| Context | Footer |
+| --- | --- |
+| under 100k | dim |
+| 100k | yellow |
+| 125k | red |
 
-Compaction is the fallback, at 250k whatever the window: the extension starts it
-once a run settles, never mid-run. Pi's own `window −
-compaction.reserveTokens` point still applies when it is lower (200K windows
-compact at ~184k), so leave `reserveTokens` at its default.
+The extension starts the 150k compaction once a run settles, never mid-run.
+Pi's own `window − compaction.reserveTokens` point still applies when it is
+lower, so leave `reserveTokens` at its default. Headless sessions (subagents,
+workflows) get neither footer nor threshold compaction.
 
-The notes point at an `auto-handoff` skill, which you bring. They are stored in
-the session rather than injected per request, so the prompt cache is never
-re-written. Headless sessions (subagents, workflows) get no notes.
+The agent is never nudged to hand off. Handing off is for the move from
+planning to implementation: the `auto-handoff` skill does it once `/to-tickets`
+has published tickets, kicked off with `/implement` or `/implement-spec`.
 
-`/marathon` toggles the whole flow off for this session: no notes and no
-threshold compaction, so context runs to the full window. One nudge serves every
-repo.
+`/marathon` toggles threshold compaction off for this session, so context runs
+to the full window.
 
 **Repo handoff doc path.** The handoff doc goes to temp unless the repo's
 `.pi/settings.json` says otherwise:
