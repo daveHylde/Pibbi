@@ -1,6 +1,7 @@
 ---
 name: context7-mcp
 description: "Fetch current library docs via Context7. Use for library or framework APIs, setup, config, or code examples."
+argument-hint: "[library and question]"
 ---
 
 Answer library and framework questions from current Context7 documentation rather than training data.

@@ -1,6 +1,7 @@
 ---
 name: spec-branch
 description: "Deliver a spec as one squash-merged PR, tickets committed to its integration branch. Use for spec tickets or branches."
+argument-hint: "[spec or ticket ref]"
 ---
 
 # Spec branch flow

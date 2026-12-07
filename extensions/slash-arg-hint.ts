@@ -7,7 +7,8 @@ import { type ExtensionAPI } from "@earendil-works/pi-coding-agent";
  * Show a slash command's argument hint in a widget above the editor once its name is
  * typed. Pi only shows hints inside the `/` completion list, and `RegisteredCommand`
  * has no argument-hint field, so hints come from here: prompt templates' frontmatter,
- * pi's builtin list, and EXTRA_HINTS for extension and skill commands.
+ * pi's builtin list, EXTRA_HINTS for extension commands, and skills: `/name` and
+ * `/skill:name` show the SKILL.md `argument-hint`, else SKILL_HINT.
  */
 const WIDGET_KEY = "slash-arg-hint";
 
@@ -19,8 +20,11 @@ const BUILTIN_HINTS: Readonly<Record<string, string>> = {
   login: "<provider>",
 };
 
-/** Hints for extension and skill commands, which cannot declare one themselves. */
+/** Hints for extension commands, which cannot declare one themselves. */
 const EXTRA_HINTS: Readonly<Record<string, string>> = {};
+
+/** A skill's hint when its SKILL.md declares none. */
+const SKILL_HINT = "[context]";
 
 /** Read a template's `argument-hint` frontmatter; quoted values are unquoted. */
 const readTemplateHint = (file: string): string | undefined => {
@@ -39,8 +43,17 @@ const readTemplateHint = (file: string): string | undefined => {
 };
 
 /** Collect hints from the builtin map, EXTRA_HINTS and every `<dir>/<name>.md` template. */
-const collectHints = (cwd: string): Map<string, string> => {
+export const collectHints = (cwd: string, commands: ReturnType<ExtensionAPI["getCommands"]>): Map<string, string> => {
   const hints = new Map<string, string>([...Object.entries(BUILTIN_HINTS), ...Object.entries(EXTRA_HINTS)]);
+  // Bare names come from skill-commands.ts; a template read below overrides its hint.
+  for (const command of commands) {
+    if (command.source !== "skill") continue;
+    const path = command.sourceInfo?.path;
+    const hint = (path && readTemplateHint(path)) || SKILL_HINT;
+    hints.set(command.name, hint);
+    const bare = command.name.replace(/^skill:/, "");
+    if (!hints.has(bare)) hints.set(bare, hint);
+  }
   const dirs = [
     join(homedir(), ".pi", "agent", "prompts"),
     join(cwd, ".pi", "prompts"),
@@ -83,7 +96,7 @@ export default function (pi: ExtensionAPI) {
     unsubscribeInput = undefined;
     if (!ctx.hasUI) return;
 
-    const hints = collectHints(ctx.cwd);
+    const hints = collectHints(ctx.cwd, pi.getCommands());
     let shown: string | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
 

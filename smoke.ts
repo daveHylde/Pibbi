@@ -395,7 +395,12 @@ async function checkSkills(agentDir: string, cwd: string): Promise<void> {
 
 	const prompts = commands.filter((command) => command.source === "prompt");
 	const promptPaths = new Map(prompts.map((prompt) => [prompt.name.replace(/^\//, ""), prompt.sourceInfo?.path ?? ""]));
-	const bare = new Set(commands.filter((command) => command.source !== "skill").map((command) => command.name));
+	// A kept template, or a command skill-commands.ts registered; any other command holding the name does not count.
+	const bySkillCommands = (command: PiCommand) =>
+		command.source === "extension" && (command.sourceInfo?.path ?? "").endsWith(path.join("extensions", "skill-commands.ts"));
+	const bare = new Set(
+		commands.filter((command) => command.source === "prompt" || bySkillCommands(command)).map((command) => command.name),
+	);
 	const commandless = vendored.filter((name) => !bare.has(name));
 	check(
 		"every vendored skill answers to a bare /<name> command",

@@ -8,13 +8,14 @@
  */
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import rolesExtension from "../extensions/roles.ts";
 import skillCommands, { BUILTIN_COMMANDS } from "../extensions/skill-commands.ts";
+import { collectHints } from "../extensions/slash-arg-hint.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SKILLS = path.join(ROOT, "skills");
@@ -110,8 +111,11 @@ test("a name a prompt template or another command already holds is left to it", 
 	assert.deepEqual([...host.registered.keys()], ["tdd"]);
 });
 
-test("Pi's built-in command list matches the installed Pi", async () => {
-	const pi = await import("../node_modules/@earendil-works/pi-coding-agent/dist/core/slash-commands.js");
+test("Pi's built-in command list matches the installed Pi", async (t) => {
+	// Pi does not export the list; this reads its private file, so a Pi that moves it skips rather than fails.
+	const file = path.join(ROOT, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "core", "slash-commands.js");
+	if (!existsSync(file)) return t.skip("Pi moved slash-commands.js; check BUILTIN_COMMANDS by hand");
+	const pi = await import(file);
 	assert.deepEqual([...BUILTIN_COMMANDS].sort(), pi.BUILTIN_SLASH_COMMANDS.map((command: { name: string }) => command.name).sort());
 });
 
@@ -213,4 +217,13 @@ test("the extension loads before roles, so the role check sees the rewritten /sk
 
 	assert.ok(position("skill-commands.ts") !== -1);
 	assert.ok(position("skill-commands.ts") < position("roles.ts"));
+});
+
+test("bare and /skill: commands show the SKILL.md argument-hint, else [context]", () => {
+	const commands = [skill("spec-branch", "productivity"), skill("tdd")];
+	const hints = collectHints(ROOT, commands as Parameters<typeof collectHints>[1]);
+
+	assert.equal(hints.get("spec-branch"), "[spec or ticket ref]");
+	assert.equal(hints.get("skill:spec-branch"), "[spec or ticket ref]");
+	assert.equal(hints.get("tdd"), "[context]");
 });
