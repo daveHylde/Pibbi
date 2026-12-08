@@ -928,8 +928,9 @@ the skill is model-invocable) as soon as the package loads.
 
 | Suite | Skills | For |
 | --- | --- | --- |
-| `engineering/` | 22 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `shippediduda`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills`, plus Pibbi's own `context7-mcp` (library docs via the bundled Context7 MCP server) |
-| `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
+<<<<<<< HEAD
+| `engineering/` | 24 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `shippediduda`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills`, `spin-up-local`, `stop-local`, plus Pibbi's own `context7-mcp` (library docs via the bundled Context7 MCP server) |
+| `productivity/` | 10 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents`, `catch`, `spec-branch`, `auto-handoff` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
 | `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
 
