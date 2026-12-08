@@ -100,6 +100,11 @@ test("a disabled rule the global AGENTS.md does not state is a gap; one it state
 	expect(disabledRuleGaps({ pibbi: { coreRules: { disabled: ["pibbi_output_style"] } } }, "").length).toBe(1);
 });
 
+test("the question field asks for paragraphs, not one blob", async () => {
+	const { QuestionSchema } = await import("../vendor/rpiv-ask-user-question/tool/types.ts");
+	expect((QuestionSchema.properties.question as { description?: string }).description?.includes("one paragraph per idea, split by a blank line")).toBe(true);
+});
+
 test("every ask card is headed Q<n>: the user-input rule and the header field say so", async () => {
 	const { QuestionSchema } = await import("../vendor/rpiv-ask-user-question/tool/types.ts");
 	const userInput = CORE_RULES.find((rule) => rule.tag === "pibbi_user_input");

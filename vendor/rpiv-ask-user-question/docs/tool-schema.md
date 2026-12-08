@@ -9,7 +9,7 @@ validation rejects, what comes back, and the event other extensions can listen t
 ask_user_question({
   questions: [
     {
-      question: string,            // full question text, ends with "?"
+      question: string,            // full body, one paragraph per idea, split by "\n\n"
       header: string,              // tab chip: `Q<n>` (Q1, Q2 …), never a title
       options: [
         {

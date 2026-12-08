@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.4.0] - 2026-12-08
+
+### Improvements
+
+- **Ask card questions come in paragraphs.** The `question` field's description now tells the agent to write one paragraph per idea, split by a blank line, never one block. The card already rendered line breaks, but agents wrote the background, choices and ask as a single wall of text. Verified by `test/core-rules.test.ts`. Nothing to do.
+
 ## [3.3.4] - 2026-12-08
 
 ### Fixes
