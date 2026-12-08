@@ -56,7 +56,7 @@ test("➜ only suggests the agent's next step as a command, never a task for the
 
 test("main runs checks while working and leaves review to the verify gate", () => {
 	const body = CORE_RULES.find((rule) => rule.id === "main-thread-writes")?.body ?? "";
-	expect(body.includes("Run the repo's checks while working; the verify gate reviews at task_done and ship.")).toBe(true);
+	expect(body.includes("Run the repo's checks while working; the verify gate reviews once, at ship.")).toBe(true);
 	expect(body.includes("After code changes → Verifier")).toBe(false);
 	for (const reviewer of ["Verifier", "CorrectnessReviewer", "SpecReviewer"]) {
 		expect(body.includes(reviewer)).toBe(false);

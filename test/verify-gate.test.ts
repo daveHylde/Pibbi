@@ -213,9 +213,18 @@ test("repoReport: the round's status line per repo, and its full text with every
 		expect(got.text.startsWith(`### /r\n${line.slice("/r: ".length)}`)).toBe(true);
 	}
 	const full = repoReport({ ...base, reports: { CombinedReviewer: "- a.ts:1 — x\nFINDINGS: 1" }, judgement: judgeReports({ CombinedReviewer: "- a.ts:1 — x\nFINDINGS: 1" }, check(true)), skill: "prove-app", proveReport: "VERDICT: PASS" });
-	expect(full.text).toContain("#### Checks `make test` (exit 0)");
+	expect(full.text).not.toContain("#### Checks"); // a passing check posts no output
 	expect(full.text).toContain("#### CombinedReviewer\n- a.ts:1 — x\nFINDINGS: 1");
 	expect(full.text).toContain("#### Prove-it-works (`prove-app` skill)\nVERDICT: PASS");
+});
+
+test("repoReport: only a check that did not pass gets its output block", () => {
+	const report = (c: Parameters<typeof repoReport>[0]["check"]) =>
+		repoReport({ root: "/r", check: c, reviewers: [], reports: {}, judgement: judgeReports({}, c), spent: false }).text;
+	expect(report({ ...check(true), output: "all green" })).toBe("### /r\nChecks pass\n\n");
+	expect(report({ ...check(false), output: "boom" })).toBe("### /r\nChecks FAIL (exit 2)\n\n#### Checks `make test` (exit 2)\n```\nboom\n```\n\n");
+	expect(report({ ...check(false, true), output: "slow" })).toContain("#### Checks `make test` (exit 137)\n```\nslow\n```");
+	expect(report("unconfigured")).not.toContain("#### Checks");
 });
 
 test("overall: problems found beat not verified, which beats passed", () => {
@@ -576,28 +585,58 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 
 const passing = { check: "true" };
 
-test("the check runs before any reviewer on task_done, /verify and verify_gate", async () => {
-	const runs: [string, (h: Awaited<ReturnType<typeof gateHost>>) => Promise<unknown>][] = [
-		["task_done", (h) => h.taskDone()],
-		["/verify", (h) => h.verify("")],
-		["verify_gate", (h) => h.verifyGate()],
+test("the check runs first on task_done, /verify and verify_gate; only /verify and verify_gate launch reviewers after it", async () => {
+	const runs: [string, (h: Awaited<ReturnType<typeof gateHost>>) => Promise<unknown>, string[]][] = [
+		["task_done", (h) => h.taskDone(), ["check"]],
+		["/verify", (h) => h.verify(""), ["check", "CombinedReviewer"]],
+		["verify_gate", (h) => h.verifyGate(), ["check", "CombinedReviewer"]],
 	];
-	for (const [name, run] of runs) {
+	for (const [name, run, order] of runs) {
 		const h = await gateHost(passing);
 		await h.write("a.ts", "2\n");
 		const text = await run(h);
-		expect({ name, first: h.order[0], checks: h.execs.length }).toEqual({ name, first: "check", checks: 1 });
-		expect(h.order.length > 1).toBe(true); // reviewers followed
+		expect({ name, order: h.order, checks: h.execs.length }).toEqual({ name, order, checks: 1 });
 		expect(typeof text === "string" ? text : h.messages.at(-1)).toContain("passed");
 	}
 });
 
-test("task_done with a diff launches exactly the one combined light reviewer by default", async () => {
+test("/verify with a diff launches exactly the one combined light reviewer by default", async () => {
 	const h = await gateHost(passing);
 	await h.write("a.ts", "2\n");
-	await h.taskDone();
+	await h.verify("");
 	expect(h.spawned).toEqual(["CombinedReviewer"]);
 	expect(h.messages.at(-1)).toContain("passed");
+});
+
+test("task_done with a diff runs the check and launches no reviewer; a pass posts the summary line only, no check output", async () => {
+	const h = await gateHost({ check: "echo check-output; true" });
+	await h.write("a.ts", "2\n");
+	await h.taskDone();
+	expect(h.order).toEqual(["check"]);
+	expect(h.spawned).toEqual([]);
+	const root = h.sh("git", ["rev-parse", "--show-toplevel"]).stdout.trim();
+	expect(h.messages).toEqual([`verify-gate round 1: passed\n  ${root}: Checks pass`]);
+});
+
+test("task_done with a failing check returns its output; past 1500 characters only the tail plus the full output's log path", async () => {
+	const { readFile, rm } = await import("node:fs/promises");
+	const { join } = await import("node:path");
+	const { tmpdir } = await import("node:os");
+	// A script, so the markers are not in the command the report names.
+	const h = await gateHost({ check: "bash fail.sh" }, { "fail.sh": "echo HEAD-MARK; for i in $(seq 1 400); do echo line-$i; done; echo TAIL-MARK >&2; exit 1\n" });
+	await h.write("a.ts", "2\n");
+	await h.taskDone();
+	const full = ["HEAD-MARK", ...Array.from({ length: 400 }, (_, i) => `line-${i + 1}`), "", "TAIL-MARK"].join("\n");
+	const report = h.messages.at(-1)!;
+	expect(h.spawned).toEqual([]);
+	expect(report).toContain("problems found");
+	expect(report).not.toContain("HEAD-MARK");
+	const m = report.match(/```\n…([\s\S]*)\n\(full output: (.*)\)\n```/)!;
+	expect(m[1]).toBe(full.slice(-1500));
+	expect(m[1].endsWith("TAIL-MARK")).toBe(true);
+	expect(m[2].startsWith(join(tmpdir(), "pibbi-verify-gate", ""))).toBe(true);
+	expect(await readFile(m[2], "utf8")).toBe(full);
+	await rm(m[2]);
 });
 
 const lines = (n: number) => Array.from({ length: n }, (_, i) => `${i}\n`).join("");
@@ -613,7 +652,7 @@ test("a small diff gets the combined reviewer; 50 changed lines or 3 code files 
 	for (const [name, files, want] of cases) {
 		const h = await gateHost(passing);
 		for (const [f, s] of Object.entries(files)) await h.write(f, s);
-		await h.taskDone();
+		await h.verify("");
 		expect({ name, spawned: [...h.spawned].sort() }).toEqual({ name, spawned: want });
 		expect(h.messages.at(-1)).toContain("passed");
 	}
@@ -622,14 +661,14 @@ test("a small diff gets the combined reviewer; 50 changed lines or 3 code files 
 test("the reviewers' prompts: Standards skips what tooling enforces, Spec quotes the spec line, combined covers both", async () => {
 	const big = await gateHost(passing);
 	await big.write("a.ts", lines(60));
-	await big.taskDone();
+	await big.verify("");
 	expect(big.prompts.StandardsReviewer).toContain("Skip anything tooling enforces");
 	expect(big.prompts.StandardsReviewer).not.toContain("change a.ts"); // no spec: that is the Spec reviewer's
 	expect(big.prompts.SpecReviewer).toContain("change a.ts");
 	expect(big.prompts.SpecReviewer).toContain("Quote the spec line");
 	const small = await gateHost(passing);
 	await small.write("a.ts", "2\n");
-	await small.taskDone();
+	await small.verify("");
 	expect(small.prompts.CombinedReviewer).toContain("Skip anything tooling enforces");
 	expect(small.prompts.CombinedReviewer).toContain("change a.ts");
 	for (const p of [big.prompts.StandardsReviewer, big.prompts.SpecReviewer, small.prompts.CombinedReviewer]) {
@@ -638,11 +677,11 @@ test("the reviewers' prompts: Standards skips what tooling enforces, Spec quotes
 	}
 });
 
-test("findings are posted per reviewer, verbatim and side by side; the next task_done runs the checks only", async () => {
+test("/verify posts findings per reviewer, verbatim and side by side; the next task_done runs the checks only", async () => {
 	const h = await gateHost(passing);
 	h.reply = (type) => `Report of ${type}.\n- a.ts:1 — ${type} finding\nFINDINGS: 1`;
 	await h.write("a.ts", lines(60));
-	await h.taskDone();
+	await h.verify("");
 	const report = h.messages.at(-1)!;
 	expect(report).toContain("problems found");
 	expect(report).toContain("#### StandardsReviewer\nReport of StandardsReviewer.\n- a.ts:1 — StandardsReviewer finding\nFINDINGS: 1");
@@ -656,15 +695,15 @@ test("findings are posted per reviewer, verbatim and side by side; the next task
 	expect(h.messages.at(-1)).toContain("round 2: passed");
 	await h.newTask(); // the task ended with that pass: the next one is reviewed again
 	await h.write("a.ts", `${lines(61)}new task\n`);
-	await h.taskDone();
+	await h.verify("");
 	expect(h.spawned.length).toBe(3);
 });
 
-test("reviewer findings can be dismissed by calling task_done unchanged", async () => {
+test("reviewer findings from /verify can be dismissed by calling task_done unchanged", async () => {
 	const h = await gateHost(passing);
 	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
 	await h.write("a.ts", "2\n");
-	await h.taskDone();
+	await h.verify("");
 	expect(h.messages.at(-1)).toContain("problems found");
 	const posted = h.messages.length;
 	await h.taskDone(); // unchanged: dismissed
@@ -677,10 +716,10 @@ test("a failing check spends no review round: once it passes, the reviewers run"
 	const h = await gateHost({ check: "test ! -f broken" });
 	await h.write("a.ts", "2\n");
 	await h.write("broken", "x");
-	await h.taskDone();
+	await h.verify("");
 	expect(h.spawned).toEqual([]);
 	await h.remove("broken");
-	await h.taskDone();
+	await h.verify("");
 	expect(h.order).toEqual(["check", "check", "CombinedReviewer"]);
 	expect(h.messages.at(-1)).toContain("round 2: passed");
 });
@@ -689,7 +728,7 @@ test("check failures in the checks-only rounds loop back until 3 rounds have fai
 	const h = await gateHost({ check: "test ! -f broken || { echo still-broken; exit 1; }" });
 	h.reply = () => "- a.ts:1 — bug\nFINDINGS: 1";
 	await h.write("a.ts", "2\n");
-	await h.taskDone(); // round 1: findings
+	await h.verify(""); // round 1: findings
 	await h.write("a.ts", "3\n");
 	await h.write("broken", "x");
 	await h.taskDone(); // round 2: checks only, failing
@@ -730,11 +769,11 @@ test("verify_gate sizes the reviewers over the whole branch diff from the fork p
 	expect(big.execs.length).toBe(2);
 });
 
-test("verify_gate starts a ship from the fork point with a fresh review round, even after task_done spent one", async () => {
+test("verify_gate starts a ship from the fork point with a fresh review round, even after /verify spent one", async () => {
 	const h = await gateHost(passing);
 	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
 	await h.write("a.ts", "2\n");
-	await h.taskDone(); // the task's review round is spent
+	await h.verify(""); // the task's review round is spent
 	await h.write("a.ts", "3\n");
 	h.commit("fix");
 	const text = await h.verifyGate();
@@ -809,11 +848,15 @@ test("/verify full and mode full force Standards + Spec on a small diff; plain /
 	expect(plain.spawned).toEqual(["CombinedReviewer"]);
 });
 
-test("mode full makes task_done run Standards + Spec; mode off skips task_done while /verify still runs", async () => {
+test("mode full makes /verify run Standards + Spec; task_done reviews in no mode; mode off skips task_done while /verify still runs", async () => {
 	const full = await gateHost({ ...passing, mode: "full" });
 	await full.write("a.ts", "2\n");
 	await full.taskDone();
-	expect([...full.spawned].sort()).toEqual(two);
+	expect(full.order).toEqual(["check"]);
+	const manual = await gateHost({ ...passing, mode: "full" });
+	await manual.write("a.ts", "2\n");
+	await manual.verify("");
+	expect([...manual.spawned].sort()).toEqual(two);
 	const off = await gateHost({ ...passing, mode: "off" });
 	await off.write("a.ts", "2\n");
 	await off.taskDone();
@@ -825,7 +868,7 @@ test("mode full makes task_done run Standards + Spec; mode off skips task_done w
 	const on = await gateHost({ ...passing, mode: "on" });
 	await on.write("a.ts", "2\n");
 	await on.taskDone();
-	expect(on.order).toEqual(["check", "CombinedReviewer"]);
+	expect(on.order).toEqual(["check"]);
 });
 
 test("a failing check launches no reviewer, posts its output to main, and cannot be dismissed", async () => {
@@ -835,6 +878,7 @@ test("a failing check launches no reviewer, posts its output to main, and cannot
 	expect(h.spawned).toEqual([]);
 	expect(h.messages.at(-1)).toContain("problems found");
 	expect(h.messages.at(-1)).toContain("boom-output");
+	expect(h.messages.at(-1)).not.toContain("full output"); // short output stays whole, no log file
 	expect(h.messages.at(-1)).toContain("Fix");
 	await h.taskDone(); // unchanged: an attempt to dismiss
 	expect(h.spawned).toEqual([]);
@@ -870,7 +914,7 @@ test("a deletion-only code diff still runs the check, with no file arguments", a
 	await gone.remove("a.ts");
 	await gone.taskDone();
 	expect(gone.execs.map((e) => e.args)).toEqual([["-c", "true", "check"]]);
-	expect(gone.order).toEqual(["check", "CombinedReviewer"]);
+	expect(gone.order).toEqual(["check"]);
 	expect(gone.messages.at(-1)).toContain("passed");
 	const unset = await gateHost();
 	await unset.remove("a.ts");
@@ -878,11 +922,17 @@ test("a deletion-only code diff still runs the check, with no file arguments", a
 	expect(unset.messages.at(-1)).toContain("no checks configured");
 });
 
-test("a docs-only diff runs no check and is still reviewed to a pass", async () => {
+test("a docs-only diff runs no check: task_done passes it, /verify still reviews it to a pass", async () => {
 	for (const settings of [passing, undefined]) {
+		const done = await gateHost(settings);
+		await done.write("notes.md", "docs\n");
+		await done.taskDone();
+		expect(done.execs).toEqual([]);
+		expect(done.spawned).toEqual([]);
+		expect(done.messages.at(-1)).toContain("passed");
 		const docs = await gateHost(settings);
 		await docs.write("notes.md", "docs\n");
-		await docs.taskDone();
+		await docs.verify("");
 		expect(docs.execs).toEqual([]);
 		expect(docs.spawned).toEqual(["CombinedReviewer"]);
 		expect(docs.messages.at(-1)).toContain("passed");
@@ -898,18 +948,26 @@ test("the check command is the one configured when the task started; edits durin
 	expect(h.messages.at(-1)).toContain("passed");
 });
 
-test("with no check configured the reviewers still run and the result is not verified, naming the key", async () => {
+test("with no check configured the result is not verified, naming the key; /verify and verify_gate still review", async () => {
 	const h = await gateHost();
 	await h.write("a.ts", "2\n");
 	await h.taskDone();
 	expect(h.execs).toEqual([]);
-	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	expect(h.spawned).toEqual([]);
 	expect(h.messages.at(-1)).toContain("not verified");
 	expect(h.messages.at(-1)).toContain("no checks configured");
 	expect(h.messages.at(-1)).toContain("pibbi.verifyGate.check");
+	const manual = await gateHost();
+	await manual.write("a.ts", "2\n");
+	await manual.verify("");
+	expect(manual.execs).toEqual([]);
+	expect(manual.spawned).toEqual(["CombinedReviewer"]);
+	expect(manual.messages.at(-1)).toContain("not verified");
+	expect(manual.messages.at(-1)).toContain("no checks configured");
 	const ship = await gateHost();
 	await ship.write("a.ts", "2\n");
 	const text = await ship.verifyGate();
+	expect(ship.spawned).toEqual(["CombinedReviewer"]);
 	expect(text).toContain("no checks configured");
 	expect(text).toContain("Do not push or merge");
 });
@@ -918,13 +976,13 @@ test("a not verified round does not spend the review round: the next one reviews
 	const h = await gateHost();
 	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
 	await h.write("a.ts", "2\n");
-	await h.taskDone(); // findings, but no check configured
+	await h.verify(""); // findings, but no check configured
 	h.reply = passReply;
 	await h.write("a.ts", "3\n");
-	await h.taskDone(); // checks only, still unconfigured: not verified
+	await h.verify(""); // checks only, still unconfigured: not verified
 	expect(h.messages.at(-1)).toContain("not verified");
 	await h.write("a.ts", "4\n");
-	await h.taskDone();
+	await h.verify("");
 	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
 });
 
@@ -1004,11 +1062,15 @@ test("verify_gate runs the configured prove-it-works skill once, after the check
 });
 
 test("task_done and /verify never run the prove-it-works stage, even when it is configured", async () => {
-	for (const run of [(h: Awaited<ReturnType<typeof gateHost>>) => h.taskDone(), (h: Awaited<ReturnType<typeof gateHost>>) => h.verify("")]) {
+	const runs: [(h: Awaited<ReturnType<typeof gateHost>>) => Promise<unknown>, string[]][] = [
+		[(h) => h.taskDone(), ["check"]],
+		[(h) => h.verify(""), ["check", "CombinedReviewer"]],
+	];
+	for (const [run, order] of runs) {
 		const h = await gateHost(proving);
 		await h.write("a.ts", "2\n");
 		await run(h);
-		expect(h.order).toEqual(["check", "CombinedReviewer"]);
+		expect(h.order).toEqual(order);
 		expect(h.messages.at(-1)).toContain("passed");
 		expect(h.messages.at(-1)).not.toContain("Prove-it-works");
 	}
@@ -1110,7 +1172,7 @@ test("each reviewer finding goes to usage stats with the repo, the reviewer and 
 	const h = await gateHost(passing);
 	h.reply = (type) => (type === "StandardsReviewer" ? "Bugs.\n- a.ts:1 — off by one\n  Skips the last row.\n- a.ts:7 — unused var\nFINDINGS: 2" : "FINDINGS: NONE");
 	await h.write("a.ts", lines(60));
-	await h.taskDone();
+	await h.verify("");
 	expect(findingsLogged(h)).toEqual([
 		{
 			kind: "findings",
@@ -1137,7 +1199,8 @@ test("findings are logged from /verify and verify_gate too, under the origin rep
 test("no findings line when the reviewers are clean or a failing check launched none", async () => {
 	const clean = await gateHost(passing);
 	await clean.write("a.ts", "2\n");
-	await clean.taskDone();
+	await clean.verify("");
+	expect(clean.spawned).toEqual(["CombinedReviewer"]);
 	expect(clean.messages.at(-1)).toContain("passed");
 	const failed = await gateHost({ check: "false" });
 	failed.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";

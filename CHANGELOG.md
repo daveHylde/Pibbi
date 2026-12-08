@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.5.0] - 2026-12-08
+
+### Improvements
+
+- **One review per ticket or spec, not per `task_done`.** `task_done` now runs only the repo's check. The LLM reviewers run once, when the whole ticket or spec is done: on `verify_gate` (autoship, PR flows) or `/verify`. `/implement-spec` implementers no longer run their own reviewer, and the spec's single review is `verify_gate` on the integration branch, in place of the skill's `code-review` step. Nothing to do.
+- **Checks stay out of the context.** A passing check adds only its status line to the gate report. A failing one adds its last 1500 characters plus the path of a log file holding the full output, instead of the last 4000 characters every time. Verified by `test/verify-gate.test.ts`.
+
 ## [3.4.0] - 2026-12-08
 
 ### Improvements

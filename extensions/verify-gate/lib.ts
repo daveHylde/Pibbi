@@ -13,6 +13,8 @@ export const REVIEW_TIMEOUT_MS = 10 * 60_000;
 // agent for fixing until CHECK_ROUNDS rounds have failed it, in any mode.
 export const CHECK_TIMEOUT_MS = 10 * 60_000;
 export const CHECK_ROUNDS = 3;
+// The characters of a failing check's output kept in the report; the rest goes to a log file.
+export const CHECK_TAIL = 1500;
 // The prove-it-works agent gets the check's cap; past PROVE_TIMEOUT_MS it is not verified.
 export const PROVE_TIMEOUT_MS = CHECK_TIMEOUT_MS;
 
@@ -270,7 +272,7 @@ export function reviewPrompts(s: ReviewScope, request: string, history: string, 
 export const provePrompt = (skill: string, s: ReviewScope): string =>
 	`Read and follow the \`${skill}\` skill (load its SKILL.md) to prove that the change works against the real build of this repo. ${scopeText(s)}\nModify no files. Report the commands you ran with their output, and the paths of any screenshots. End with exactly one line: \`VERDICT: PASS\` or \`VERDICT: FAIL\`.`;
 
-// One repo's part of a round: `line` for the collapsed summary, `text` with the check output and each report verbatim
+// One repo's part of a round: `line` for the collapsed summary, `text` with a failing check's output and each report verbatim
 // under its own heading, never merged or reranked. `spent`: the review round went earlier, so this one ran checks only.
 // `deprecated`: the legacy config key in use, named on the line too, since a passed round posts only the summary.
 export function repoReport(r: {
@@ -293,7 +295,7 @@ export function repoReport(r: {
 	].join(" · ");
 	const deprecated = r.deprecated ? ` (\`${r.deprecated}\` is deprecated; set ${CHECK_KEY} in .pi/settings.json, files arrive as "$@")` : "";
 	const ran = typeof r.check === "object" ? r.check : undefined;
-	const checkText = ran ? `#### Checks \`${ran.command}\` (exit ${ran.code})\n\`\`\`\n${ran.output}\n\`\`\`\n\n` : "";
+	const checkText = ran && !ran.ok ? `#### Checks \`${ran.command}\` (exit ${ran.code})\n\`\`\`\n${ran.output}\n\`\`\`\n\n` : "";
 	const sections = r.reviewers.map((who) => `#### ${who}\n${r.reports[who]}`).join("\n\n");
 	const proveText = r.proveReport === undefined ? "" : `\n\n#### Prove-it-works (\`${r.skill}\` skill)\n${r.proveReport}`;
 	return { line: `${r.root}: ${status}${deprecated}`, text: `### ${r.root}\n${status}${deprecated}\n\n${checkText}${sections}${proveText}` };
