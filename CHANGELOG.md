@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.3.0] - 2026-12-08
+
+### New Features
+
+- **`/implement-spec` inside herdr offers subagents or a new window.** Inside herdr (`HERDR_ENV=1`) it asks once, unless the arguments say `subagents` or `window`. _Subagents_ keeps the 3.2.0 flow: this session owns the spec and runs each ticket in a subagent. _New window_ opens a herdr workspace `spec #<n> <slug>` with an `owner` tab running `/implement-spec <n> owner`, or focuses that workspace if it already exists. The owner opens one tab `#<t> <slug>` per ready ticket (at most six), each running `/implement <t>`, which reports back to the owner when done. The owner reviews and merges each ticket, closes its tab and opens the tickets it unblocked. `auto-handoff` asks the same question before an `/implement-spec` handoff in herdr when a user is present, and _New window_ launches from the planning session without handing off. Outside herdr nothing changes. Verified by `test/prompts.test.ts`. Nothing to do.
+
 ## [3.2.0] - 2026-12-08
 
 ### Improvements
