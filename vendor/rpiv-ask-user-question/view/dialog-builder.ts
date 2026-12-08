@@ -155,16 +155,12 @@ export class DialogView implements StatefulView<DialogProps> {
 		// Rendered rows, not components: a long question wraps.
 		const headingHeight = renderedRows(headingRowCache, width);
 
-		// Fixed region sizes. The fork's TabBar.render() returns one row, and the container adds
-		// one Spacer under it. The footer is measured: its key hint wraps rather than clips.
-		const topFixed = 1 + (this.config.isMulti && this.config.tabBar ? 1 : 0) + 1;
+		// Fixed region sizes: the rule, the tab bar and the Spacer under it. The tab bar and the
+		// footer are measured: the tab bar wraps between tabs and the key hint between parts.
+		const tabBarRows = this.config.isMulti && this.config.tabBar ? this.config.tabBar.render(width).length : 0;
+		const topFixed = 1 + tabBarRows + 1;
 		const bottomFixed = renderedRows(strategy.footerRows(state), width);
 		const termRows = this.config.getTerminalRows();
-
-		this.allotBodyRows(
-			onSubmit,
-			termRows - topFixed - headingHeight - bottomFixed - this.rowsAroundBody(strategy, width),
-		);
 
 		const natural = this.buildContainerFromStrategy(strategy, headingRowCache).render(width);
 
@@ -216,8 +212,8 @@ export class DialogView implements StatefulView<DialogProps> {
 	}
 
 	/**
-	 * Tallest any question tab gets with its editors closed: heading, the body with its
-	 * tallest option focused (description or preview), a saved-note row, and the footer in
+	 * Tallest any question tab gets with its editors closed: heading, the body in full (every
+	 * description and preview), a saved-note row, and the footer in
 	 * its longest hint variant (typing on the custom row). An open notes editor or the submit
 	 * tab may still exceed it; the card then grows for as long as they need.
 	 */
@@ -275,21 +271,6 @@ export class DialogView implements StatefulView<DialogProps> {
 		if (notesRows <= windowRows) return [notesStart, middle.length];
 		const cursorRow = middle.findIndex((line, i) => i >= notesStart && line.includes(CURSOR_MARKER));
 		return cursorRow === -1 ? [notesStart, middle.length] : [cursorRow, cursorRow + 1];
-	}
-
-	/**
-	 * Hand the active question's preview pane the rows its body may use this frame, so a body
-	 * taller than the space fits itself — options scroll in their column, the preview box
-	 * shrinks but closes — instead of the scroll window below slicing through it (#210).
-	 * Other tabs' panes are cleared so a stale allowance never skews the cross-tab height.
-	 * Below `MIN_SCROLL_ROWS_WITH_PINNED_HEADING` the dialog's own scroll window takes over.
-	 */
-	private allotBodyRows(onSubmit: boolean, bodyRows: number): void {
-		const active =
-			onSubmit || bodyRows < MIN_SCROLL_ROWS_WITH_PINNED_HEADING ? undefined : this.liveProps.activePreviewPane;
-		for (const tab of this.config.tabsByIndex) {
-			tab.preview?.setRowAllowance?.(tab.preview === active ? bodyRows : undefined);
-		}
 	}
 
 	private buildContainerFromStrategy(strategy: TabContentStrategy, headingRowCache: Component[]): Container {

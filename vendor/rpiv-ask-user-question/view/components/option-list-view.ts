@@ -1,15 +1,12 @@
 import type { StatefulView } from "../stateful-view.ts";
+import type { PreviewBlockRenderer } from "./preview/preview-block-renderer.ts";
 import { WrappingSelect, type WrappingSelectItem, type WrappingSelectTheme } from "./wrapping-select.ts";
-
-/**
- * Maximum number of option rows visible in the WrappingSelect window. Lifted here from
- * `preview-pane.ts` so the cap travels with the option-list owner.
- */
-export const MAX_VISIBLE_OPTIONS = 10;
 
 export interface OptionListViewConfig {
 	items: readonly WrappingSelectItem[];
 	theme: WrappingSelectTheme;
+	/** Pibbi fork: draws each option's preview box under its description. */
+	previewBlock?: PreviewBlockRenderer;
 }
 
 /**
@@ -36,11 +33,16 @@ export interface OptionListViewProps {
  */
 export class OptionListView implements StatefulView<OptionListViewProps> {
 	private readonly select: WrappingSelect;
+	private readonly previewBlock: PreviewBlockRenderer | undefined;
 
 	constructor(config: OptionListViewConfig) {
-		this.select = new WrappingSelect(config.items, Math.min(config.items.length, MAX_VISIBLE_OPTIONS), config.theme, {
+		const previewBlock = config.previewBlock;
+		this.previewBlock = previewBlock;
+		// Pibbi fork: no visible-row cap; the dialog scrolls a card taller than the terminal.
+		this.select = new WrappingSelect(config.items, config.theme, {
 			numberStartOffset: 0,
 			totalItemsForNumbering: config.items.length,
+			...(previewBlock ? { previewRows: (index: number, width: number) => previewBlock.renderBlock(width, index) } : {}),
 		});
 	}
 
@@ -55,6 +57,7 @@ export class OptionListView implements StatefulView<OptionListViewProps> {
 	handleInput(_data: string): void {}
 
 	invalidate(): void {
+		this.previewBlock?.invalidate();
 		this.select.invalidate();
 	}
 

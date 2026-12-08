@@ -10,18 +10,18 @@ ask_user_question({
   questions: [
     {
       question: string,            // full question text, ends with "?"
-      header: string,              // chip label, max 16 chars
+      header: string,              // the question's tab chip
       options: [
         {
-          label: string,           // 1-5 words, max 60 chars
+          label: string,           // the option the user selects
           description: string,     // what the choice means / its trade-off
-          preview?: string,        // markdown rendered next to the options
+          preview?: string,        // markdown boxed under the option's description
         },
         // … 2-4 options total
       ],
       multiSelect?: boolean,       // default false
     },
-    // … 1-4 questions total
+    // … 1-12 questions total
   ]
 })
 ```
@@ -30,14 +30,11 @@ ask_user_question({
 
 | Field | Constraint | Enforced by |
 | --- | --- | --- |
-| `questions` | 1-4 entries | TypeBox schema + `validateQuestionnaire` |
-| `questions[].header` | max 16 characters | TypeBox schema only |
+| `questions` | 1-12 entries | TypeBox schema + `validateQuestionnaire` |
 | `questions[].options` | 2-4 entries | TypeBox schema (both bounds) + `validateQuestionnaire` (minimum only) |
-| `options[].label` | max 60 characters | TypeBox schema only |
 | `options[].preview` | single-select questions only | tool description (multi-select tabs render checkbox rows) |
 
-The two `maxLength` limits are checked by the parameter schema before `execute` runs;
-the runtime validator does not re-check them.
+`header` and `label` have no length limit; the card wraps them.
 
 ### Reserved option labels
 

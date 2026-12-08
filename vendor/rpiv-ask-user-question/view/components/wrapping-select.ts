@@ -1,6 +1,6 @@
 import type { Component } from "@earendil-works/pi-tui";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { blankIconColumn, numberMarker } from "../option-marker.ts";
+import { numberMarker } from "../option-marker.ts";
 import { renderInlineInputRow } from "./inline-input.ts";
 
 /**
@@ -25,7 +25,6 @@ export type WrappingSelectItem =
 export interface WrappingSelectTheme {
 	selectedText: (text: string) => string;
 	description: (text: string) => string;
-	scrollInfo: (text: string) => string;
 	/** Styles a row's icon-column marker; `active` is the live cursor row. */
 	marker: (text: string, active: boolean) => string;
 }
@@ -42,6 +41,11 @@ export interface WrappingSelectOptions {
 	numberStartOffset?: number;
 	/** Override the total used to pad the number column (useful when items span multiple lists). */
 	totalItemsForNumbering?: number;
+	/**
+	 * Pibbi fork: rows of the preview box drawn under item `index`'s description, at the full
+	 * list width; empty when the item has no preview.
+	 */
+	previewRows?: (index: number, width: number) => string[];
 }
 
 export class WrappingSelect implements Component {
@@ -49,8 +53,8 @@ export class WrappingSelect implements Component {
 	private static readonly MIN_CONTENT_WIDTH = 1;
 
 	private readonly items: readonly WrappingSelectItem[];
-	private readonly maxVisible: number;
 	private readonly theme: WrappingSelectTheme;
+	private readonly previewRows: ((index: number, width: number) => string[]) | undefined;
 	private numberStartOffset: number;
 	private totalItemsForNumbering: number;
 
@@ -73,15 +77,12 @@ export class WrappingSelect implements Component {
 	 */
 	private confirmedLabelOverride: string | undefined = undefined;
 
-	constructor(
-		items: readonly WrappingSelectItem[],
-		maxVisible: number,
-		theme: WrappingSelectTheme,
-		options: WrappingSelectOptions = {},
-	) {
+	// Pibbi fork: no visible-row cap. Every item renders; a card taller than the terminal
+	// scrolls in `DialogView`, which keeps the focused item in view.
+	constructor(items: readonly WrappingSelectItem[], theme: WrappingSelectTheme, options: WrappingSelectOptions = {}) {
 		this.items = items;
-		this.maxVisible = Math.max(1, maxVisible);
 		this.theme = theme;
+		this.previewRows = options.previewRows;
 		this.numberStartOffset = options.numberStartOffset ?? 0;
 		this.totalItemsForNumbering = options.totalItemsForNumbering ?? items.length;
 	}
@@ -136,32 +137,22 @@ export class WrappingSelect implements Component {
 	render(width: number): string[] {
 		if (this.items.length === 0) return [];
 
-		const { startIndex, endIndex } = this.computeVisibleWindow();
 		const lines: string[] = [];
-
-		for (let i = startIndex; i < endIndex; i++) {
-			const item = this.items[i];
-			if (!item) continue;
+		this.items.forEach((item, i) => {
 			const isActive = i === this.selectedIndex && this.focused;
 			lines.push(...this.renderItem(item, i, isActive, width));
-		}
-
-		if (this.hasItemsOutsideWindow(startIndex, endIndex)) {
-			lines.push(this.theme.scrollInfo(`${blankIconColumn()}(${this.selectedIndex + 1}/${this.items.length})`));
-		}
+		});
 		return lines;
 	}
 
 	/**
-	 * Pibbi fork: rows `render(width)` reaches with the tallest row focused. Only the live row
-	 * shows its description, so the list's height depends on focus; the dialog reserves this
-	 * many rows so moving the cursor never resizes the card. A windowed (scrolling) list
-	 * falls back to its current height.
+	 * Pibbi fork: rows `render(width)` reaches with the tallest row focused. Every row shows its
+	 * description and preview, so focus changes height only where the live row renders
+	 * differently (the custom-answer editor); the dialog reserves this many rows so moving the
+	 * cursor never resizes the card.
 	 */
 	maxRenderedRows(width: number): number {
 		if (this.items.length === 0) return 0;
-		const { startIndex, endIndex } = this.computeVisibleWindow();
-		if (this.hasItemsOutsideWindow(startIndex, endIndex)) return this.render(width).length;
 		let idleRows = 0;
 		let focusExtra = 0;
 		this.items.forEach((item, i) => {
@@ -174,14 +165,12 @@ export class WrappingSelect implements Component {
 
 	/**
 	 * Returns the [startRow, endRow) range of the focused (selected) item within
-	 * the output of `render(width)`. Computed by iterating the visible window and
-	 * summing per-item row counts — O(maxVisible) per call.
+	 * the output of `render(width)`, summing per-item row counts.
 	 */
 	focusedItemRowRange(width: number): [number, number] {
 		if (this.items.length === 0) return [0, 0];
-		const { startIndex, endIndex } = this.computeVisibleWindow();
 		let row = 0;
-		for (let i = startIndex; i < endIndex; i++) {
+		for (let i = 0; i < this.items.length; i++) {
 			const item = this.items[i];
 			if (!item) continue;
 			const isActive = i === this.selectedIndex && this.focused;
@@ -203,17 +192,6 @@ export class WrappingSelect implements Component {
 		return this.renderItem(item, index, isActive, width).length;
 	}
 
-	private computeVisibleWindow(): { startIndex: number; endIndex: number } {
-		const half = Math.floor(this.maxVisible / 2);
-		const startIndex = Math.max(0, Math.min(this.selectedIndex - half, this.items.length - this.maxVisible));
-		const endIndex = Math.min(startIndex + this.maxVisible, this.items.length);
-		return { startIndex, endIndex };
-	}
-
-	private hasItemsOutsideWindow(startIndex: number, endIndex: number): boolean {
-		return startIndex > 0 || endIndex < this.items.length;
-	}
-
 	private renderItem(item: WrappingSelectItem, index: number, isActive: boolean, width: number): string[] {
 		const rowPrefix = this.buildRowPrefix(index, isActive);
 		const continuationPrefix = " ".repeat(visibleWidth(rowPrefix));
@@ -228,10 +206,10 @@ export class WrappingSelect implements Component {
 
 		return [
 			...this.renderLabelBlock(label, rowPrefix, continuationPrefix, contentWidth, applySelectedStyle),
-			// Pibbi fork: one row per option. Each description on its own row made the card
-			// twice as tall as the list it shows; the live row keeps its description, which
-			// is the one being read at any moment.
-			...this.renderDescriptionBlock(isActive ? item.description : undefined, continuationPrefix, contentWidth),
+			// Pibbi fork: every row shows its description and its preview box, focused or not,
+			// so the card hides nothing the user needs to decide.
+			...this.renderDescriptionBlock(item.description, continuationPrefix, contentWidth),
+			...(item.kind === "option" && this.previewRows ? this.previewRows(index, width) : []),
 		];
 	}
 

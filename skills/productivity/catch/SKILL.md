@@ -5,7 +5,7 @@ argument-hint: "[first items]"
 disable-model-invocation: true
 ---
 
-**User input:** whenever you need anything from the user (a question, decision, choice, confirmation, approval or feedback), ask through the `ask_user_question` tool, never in prose. Batch up to 4 questions per call, one per decision, recommended option first and marked "(Recommended)".
+**User input:** whenever you need anything from the user (a question, decision, choice, confirmation, approval or feedback), ask through the `ask_user_question` tool, never in prose. Batch up to 12 questions per call, one per decision, recommended option first and marked "(Recommended)". Each card holds everything needed to decide (background, choices and reasoning in its question and option descriptions); your message needs none of it.
 
 A session in three phases: **catch** everything the user throws, **cluster** it into themes, then **grill** and publish each kept theme. Items live in the conversation only.
 

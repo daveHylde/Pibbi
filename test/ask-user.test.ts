@@ -82,31 +82,145 @@ test("markers are the digits themselves, in the icon column", () => {
 	assert.equal(new Set([1, 2, 3, 4, 5].map((number) => numberMarker(number))).size, 5);
 });
 
-test("one row per option: only the live row shows its description", () => {
-	const theme = {
-		selectedText: (text: string) => text,
-		description: (text: string) => text,
-		scrollInfo: (text: string) => text,
-		marker: (text: string) => text,
-	};
+const plainSelectTheme = {
+	selectedText: (text: string) => text,
+	description: (text: string) => text,
+	marker: (text: string) => text,
+};
+const plainTheme = {
+	fg: (_color: string, text: string) => text,
+	bg: (_color: string, text: string) => text,
+	bold: (text: string) => text,
+} as never;
+
+test("every option shows its description, focused or not", () => {
 	const select = new WrappingSelect(
 		[
 			{ kind: "option", label: "Band full width", description: "Across the terminal." },
 			{ kind: "option", label: "78-cell card", description: "A slab in the middle." },
 		],
-		10,
-		theme,
+		plainSelectTheme,
 	);
+	for (const focused of [true, false]) {
+		select.setFocused(focused);
+		for (const index of [0, 1]) {
+			select.setSelectedIndex(index);
+			assert.deepEqual(select.render(78), [
+				"1  Band full width",
+				"   Across the terminal.",
+				"2  78-cell card",
+				"   A slab in the middle.",
+			]);
+		}
+	}
+	// A long description wraps in the label's column instead of being cut.
+	const long = new WrappingSelect([{ kind: "option", label: "Long", description: "word ".repeat(40).trim() }], plainSelectTheme);
+	const rows = long.render(40);
+	assert.ok(rows.length > 2);
+	for (const row of rows.slice(1)) assert.match(row, /^ {3}word/u);
+	assert.equal(rows.slice(1).join(" ").replace(/\s+/gu, " ").trim(), "word ".repeat(40).trim());
+});
+
+test("no row cap: every option renders, with no scroll counter", () => {
+	const items = Array.from({ length: 12 }, (_, i) => ({ kind: "option" as const, label: `Option ${i + 1}` }));
+	const select = new WrappingSelect(items, plainSelectTheme);
+	select.setSelectedIndex(11);
 	const rows = select.render(78);
-	assert.equal(rows.length, 3, "two options and the live row's description");
-	assert.match(rows[0] ?? "", /^1 {2}Band full width$/u);
-	assert.equal(rows[1], " ".repeat(3) + "Across the terminal.");
-	assert.match(rows[2] ?? "", /^2 {2}78-cell card$/u);
+	assert.equal(rows.length, 12);
+	assert.match(rows[11] ?? "", /Option 12$/u);
+	assert.ok(!rows.some((row) => /\(\d+\/\d+\)/u.test(row)), "no (n/N) counter");
+});
+
+test("every option's preview sits in its own box under its description, at the card's width", () => {
+	const boxes: number[] = [];
+	const select = new WrappingSelect(
+		[
+			{ kind: "option", label: "A", description: "First." },
+			{ kind: "option", label: "B", description: "Second." },
+			{ kind: "option", label: "C", description: "No preview." },
+		],
+		plainSelectTheme,
+		{
+			previewRows: (index, width) => {
+				if (index === 2) return [];
+				boxes.push(width);
+				return [`┌${"─".repeat(width - 2)}┐`, `│ preview ${index}`.padEnd(width - 1) + "│", `└${"─".repeat(width - 2)}┘`];
+			},
+		},
+	);
+	select.setSelectedIndex(0);
+	const rows = select.render(78);
+	assert.deepEqual(rows.slice(0, 2), ["1  A", "   First."]);
+	assert.match(rows[3] ?? "", /preview 0/u);
+	assert.deepEqual(rows.slice(5, 7), ["2  B", "   Second."]);
+	assert.match(rows[8] ?? "", /preview 1/u, "the unfocused option's preview shows too");
+	assert.deepEqual(rows.slice(10), ["3  C", "   No preview."]);
+	assert.ok(boxes.every((width) => width === 78), "boxes span the card");
+	assert.equal(visibleWidth(rows[2] ?? ""), 78);
+});
+
+test("a preview renders in full, never cut to a row budget", async () => {
+	const { PreviewBlockRenderer } = await import(
+		"../vendor/rpiv-ask-user-question/view/components/preview/preview-block-renderer.ts"
+	);
+	const lines = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`);
+	const identity = new Proxy({}, { get: () => (text: string) => text });
+	const block = new PreviewBlockRenderer({
+		question: {
+			question: "Q?",
+			header: "H",
+			options: [
+				{ label: "A", description: "a", preview: lines.join("\n\n") },
+				{ label: "B", description: "b" },
+			],
+		},
+		theme: plainTheme,
+		markdownTheme: identity as never,
+	});
+	const box = block.renderBlock(78, 0);
+	assert.ok(box.some((row) => row.includes("line 40")), "last line shown");
+	assert.ok(!box.some((row) => row.includes("hidden")), "no hidden-lines marker");
+	assert.match(box[0] ?? "", /^┌─+┐$/u);
+	assert.equal(visibleWidth(box[0] ?? ""), 78);
+	assert.deepEqual(block.renderBlock(78, 1), [], "an option without a preview draws no box");
+});
+
+test("multi-select shows every description and wraps long labels", async () => {
+	const { MultiSelectView } = await import("../vendor/rpiv-ask-user-question/view/components/multi-select-view.ts");
+	const label = "A label long enough that it has to wrap onto a second row of the card at forty cells";
+	const view = new MultiSelectView(plainTheme, {
+		question: "Which?",
+		header: "Pick",
+		multiSelect: true,
+		options: [
+			{ label, description: "First description." },
+			{ label: "Short", description: "Second description." },
+		],
+	});
+	view.setProps({
+		rows: [
+			{ checked: false, active: false },
+			{ checked: false, active: true },
+		],
+		other: { active: false, checked: false, inputMode: false, inputBuffer: "", inputCursorOffset: undefined },
+		nextActive: false,
+		nextLabel: "Next",
+	});
+	const rows = view.render(40);
+	const text = rows.join("\n");
+	assert.ok(!text.includes("…"), "label not cut");
+	assert.match(text, /First description\./u, "unfocused option's description shown");
+	assert.match(text, /Second description\./u);
+	const labelRows = rows.slice(0, rows.findIndex((row) => row.includes("First description")));
+	assert.ok(labelRows.length > 1, "label wraps");
+	assert.equal(labelRows.map((row) => row.replace(/^1 {2}\[ \] /u, "").trim()).join(" "), label);
+	for (const row of rows) assert.ok(visibleWidth(row) <= 40, row);
+	// Height no longer depends on focus.
+	assert.equal(view.maxHeight(40), rows.length);
 });
 
 test("the tab line is words and one check mark, and adds no blank row", () => {
-	const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
-	const bar = new TabBar(theme as never);
+	const bar = new TabBar(plainTheme);
 	bar.setProps({
 		tabs: [
 			{ label: "Layout", answered: true, active: true },
@@ -123,30 +237,86 @@ test("a preview box fills the column it sits in", () => {
 	assert.equal(boxWidth, innerWidth + BORDER_HORIZONTAL_OVERHEAD + 2 * BORDER_INNER_PADDING_HORIZONTAL);
 });
 
-test("the list reserves the tallest focused row, so moving the cursor never resizes it", () => {
-	const theme = {
-		selectedText: (text: string) => text,
-		description: (text: string) => text,
-		scrollInfo: (text: string) => text,
-		marker: (text: string) => text,
-	};
-	const select = new WrappingSelect(
-		[
-			{ kind: "option", label: "Short", description: "One row." },
-			{ kind: "option", label: "Long", description: "word ".repeat(40).trim() },
-			{ kind: "other", label: "Type something." },
-		],
-		10,
-		theme,
-	);
-	select.setFocused(true);
-	const heights = [0, 1, 2].map((index) => {
-		select.setSelectedIndex(index);
-		return select.render(40).length;
+test("the tab bar wraps between tabs, every header in full", () => {
+	const bar = new TabBar(plainTheme);
+	const headers = Array.from({ length: 12 }, (_, i) => `Question header number ${i + 1}`);
+	bar.setProps({
+		tabs: headers.map((label, i) => ({ label, answered: i === 0, active: i === 1 })),
+		submit: { active: false, allAnswered: false },
 	});
-	const reserved = select.maxRenderedRows(40);
-	assert.equal(reserved, Math.max(...heights));
-	assert.ok(heights.some((h) => h < reserved), "focus on a short row renders fewer rows than reserved");
+	const rows = bar.render(78);
+	assert.ok(rows.length > 1, "wraps onto more lines");
+	for (const row of rows) {
+		assert.ok(visibleWidth(row) <= 78, row);
+		assert.ok(!row.includes("…"), `nothing cut: ${row}`);
+		assert.ok(!/·\s*$/u.test(row) && !/^\s*·/u.test(row), `breaks between tabs: ${row}`);
+	}
+	assert.deepEqual(
+		rows.join(" · ").split(" · "),
+		[`${headers[0]} ✓`, ...headers.slice(1), "Submit"],
+		"every header, in order",
+	);
+});
+
+test("up to 12 questions per call; header and label have no length cap", async () => {
+	const { Value } = await import("typebox/value");
+	const { QuestionParamsSchema } = await import("../vendor/rpiv-ask-user-question/tool/types.ts");
+	const { validateQuestionnaire } = await import("../vendor/rpiv-ask-user-question/tool/validate-questionnaire.ts");
+	const question = (n: number) => ({
+		question: `Question ${n}?`,
+		header: `A header far longer than sixteen characters ${n}`,
+		options: [
+			{ label: `An option label that is well over sixty characters long, number ${n}, to be sure`, description: "a" },
+			{ label: `Second ${n}`, description: "b" },
+		],
+	});
+	const twelve = { questions: Array.from({ length: 12 }, (_, i) => question(i + 1)) };
+	assert.ok(Value.Check(QuestionParamsSchema, twelve), "12 questions with long header and label pass the schema");
+	assert.equal(validateQuestionnaire(twelve).ok, true);
+	const thirteen = { questions: Array.from({ length: 13 }, (_, i) => question(i + 1)) };
+	assert.equal(Value.Check(QuestionParamsSchema, thirteen), false, "13 fail the schema");
+	assert.equal(validateQuestionnaire(thirteen).ok, false, "and the runtime guard");
+	const schema = JSON.stringify(QuestionParamsSchema);
+	assert.ok(!/maxLength|CHARACTERS|concise|1-5 words|[Ss]hort/u.test(schema), "schema says nothing about length");
+});
+
+test("the question body is the whole list; its focus range spans the option's text and preview", async () => {
+	// DialogView itself imports TS from node_modules, which this runner cannot load; it windows
+	// the body only when the card outgrows the terminal, keeping this focus range in view.
+	const { OptionListView } = await import("../vendor/rpiv-ask-user-question/view/components/option-list-view.ts");
+	const { PreviewPane } = await import("../vendor/rpiv-ask-user-question/view/components/preview/preview-pane.ts");
+	const { PreviewBlockRenderer } = await import(
+		"../vendor/rpiv-ask-user-question/view/components/preview/preview-block-renderer.ts"
+	);
+	const question = {
+		question: "Which layout?",
+		header: "Layout",
+		options: [1, 2, 3, 4].map((n) => ({
+			label: `Option ${n}`,
+			description: "word ".repeat(30).trim(),
+			preview: Array.from({ length: 30 }, (_, i) => `option ${n} line ${i + 1}`).join("\n\n"),
+		})),
+	};
+	const items = [
+		...question.options.map((o) => ({ kind: "option" as const, label: o.label, description: o.description })),
+		{ kind: "other" as const, label: "Type something." },
+	];
+	const identity = new Proxy({}, { get: () => (text: string) => text });
+	const previewBlock = new PreviewBlockRenderer({ question, theme: plainTheme, markdownTheme: identity as never });
+	const optionList = new OptionListView({ items, theme: plainSelectTheme, previewBlock });
+	const body = new PreviewPane({ question, optionListView: optionList });
+	optionList.setProps({ selectedIndex: 3, focused: true, inputBuffer: "" });
+	const rows = body.render(78);
+	for (const n of [1, 2, 3, 4]) {
+		assert.ok(rows.some((row) => row.startsWith(`${n}  Option ${n}`)), `option ${n} shown`);
+		assert.ok(rows.some((row) => row.includes(`option ${n} line 30`)), `option ${n}'s preview in full`);
+	}
+	assert.ok(rows.length > 4 * 30, "no row cap or allowance trims the body");
+	assert.equal(body.maxNaturalHeight(78), rows.length, "the round reserves the full body");
+	const [start, end] = body.focusedItemRowRange(78);
+	assert.match(rows[start] ?? "", /^4 {2}Option 4/u);
+	assert.match(rows[end - 1] ?? "", /^└─+┘$/u, "focus ends with the option's preview box");
+	assert.match(rows[end] ?? "", /Type something\./u);
 });
 
 test("the key hint wraps between parts instead of clipping", async () => {

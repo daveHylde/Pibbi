@@ -11,7 +11,6 @@ import {
 import { MultiSelectView } from "../view/components/multi-select-view.ts";
 import { OptionListView } from "../view/components/option-list-view.ts";
 import { PreviewBlockRenderer } from "../view/components/preview/preview-block-renderer.ts";
-import { crossTabLeftWidthWithDonation } from "../view/components/preview/preview-layout-decider.ts";
 import type { PreviewPaneProps } from "../view/components/preview/preview-pane.ts";
 import { PreviewPane } from "../view/components/preview/preview-pane.ts";
 import { cardBand } from "../view/option-marker.ts";
@@ -115,7 +114,6 @@ class QuestionnaireBuilder {
 	private readonly markdownTheme = getMarkdownTheme();
 	private readonly notesInput: Editor;
 	private readonly inlineInput: Editor;
-	private readonly getTerminalWidth = () => this.tui.terminal.columns;
 	private readonly getTerminalRows = () => this.rowBudget(this.tui.terminal.rows);
 
 	constructor(config: QuestionnaireBuildConfig) {
@@ -145,7 +143,6 @@ class QuestionnaireBuilder {
 
 	build(): QuestionnaireBuilt {
 		const tabs = this.buildTabComponents();
-		this.injectGlobalLeftWidth(tabs);
 		const submitPicker = this.buildSubmitPicker();
 		const tabBar = this.buildTabBar();
 		const dialog = this.buildDialog(tabs, submitPicker, tabBar);
@@ -160,7 +157,6 @@ class QuestionnaireBuilder {
 		return {
 			selectedText: (s) => t.fg("accent", t.bold(s)),
 			description: (s) => t.fg("muted", s),
-			scrollInfo: (s) => t.fg("dim", s),
 			marker: (s, active) => t.fg(active ? "accent" : "muted", s),
 		};
 	}
@@ -170,41 +166,19 @@ class QuestionnaireBuilder {
 	}
 
 	private buildTabFor(question: QuestionData, index: number): TabComponents {
-		const optionList = new OptionListView({
-			items: this.itemsByTab[index] ?? [],
-			theme: this.selectTheme,
-		});
 		const previewBlock = new PreviewBlockRenderer({
 			question,
 			theme: this.theme,
 			markdownTheme: this.markdownTheme,
 		});
-		const preview = new PreviewPane({
-			question,
-			theme: this.theme,
-			getTerminalWidth: this.getTerminalWidth,
-			optionListView: optionList,
-			previewBlock,
+		const optionList = new OptionListView({
+			items: this.itemsByTab[index] ?? [],
+			theme: this.selectTheme,
+			...(previewBlock.hasAnyPreview() ? { previewBlock } : {}),
 		});
+		const preview = new PreviewPane({ question, optionListView: optionList });
 		const multiSelect = question.multiSelect ? new MultiSelectView(this.theme, question) : undefined;
 		return { optionList, preview, multiSelect };
-	}
-
-	/**
-	 * Compute cross-tab max adaptive left width and inject into each PreviewPane.
-	 * Iterates all tabs, takes max.
-	 * Called after buildTabComponents, before buildDialog (so setGlobalLeftWidth
-	 * is set before any rendering occurs).
-	 */
-	private injectGlobalLeftWidth(tabs: ReadonlyArray<TabComponents>): void {
-		const questions = this.questions;
-		const itemsByTab = this.itemsByTab;
-		const tabsDescriptor = questions.map((q) => ({ multiSelect: q.multiSelect }));
-		const globalLeftWidth = (paneWidth: number): number =>
-			crossTabLeftWidthWithDonation(tabsDescriptor, itemsByTab, questions, paneWidth);
-		for (const tab of tabs) {
-			tab.preview.setGlobalLeftWidth(globalLeftWidth);
-		}
 	}
 
 	private buildSubmitPicker(): SubmitPicker | undefined {

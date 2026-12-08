@@ -38,7 +38,10 @@ type I18nSDK = { scope: (namespace: string) => ScopeFn };
 // before evaluating any importer.
 let scopeImpl: ScopeFn;
 try {
-	const sdk = (await import("@juicesharp/rpiv-i18n")) as I18nSDK;
+	// Pibbi fork: a non-literal specifier, so typechecking a file that reaches this module
+	// does not require the optional peer to be installed.
+	const optionalPeer = "@juicesharp/rpiv-i18n";
+	const sdk = (await import(optionalPeer)) as I18nSDK;
 	scopeImpl = sdk.scope(I18N_NAMESPACE);
 } catch {
 	scopeImpl = (_key, fallback) => fallback;

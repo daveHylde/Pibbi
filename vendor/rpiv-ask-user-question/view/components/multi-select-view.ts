@@ -35,8 +35,8 @@ export interface MultiSelectViewProps {
 }
 
 /**
- * Renders the multi-select option list (one row per option — pointer + checkbox + label —
- * plus zero or more wrapped continuation lines per description).
+ * Renders the multi-select option list (per option: number + checkbox + wrapped label,
+ * then its wrapped description).
  *
  * `naturalHeight(width)` is the rendered height for the current props. It grows when
  * the custom-answer editor contains logical or visually wrapped lines, allowing the
@@ -59,11 +59,13 @@ interface MultiSelectBuild {
 export class MultiSelectView implements StatefulView<MultiSelectViewProps> {
 	private props: MultiSelectViewProps;
 	private cachedLayout: { width: number; value: MultiSelectLayout } | undefined;
+	private readonly theme: Theme;
+	private readonly question: QuestionData;
 
-	constructor(
-		private readonly theme: Theme,
-		private readonly question: QuestionData,
-	) {
+	// Explicit fields, not parameter properties: the repo's test runner strips types only.
+	constructor(theme: Theme, question: QuestionData) {
+		this.theme = theme;
+		this.question = question;
 		this.props = {
 			rows: [],
 			other: { active: false, checked: false, inputMode: false, inputBuffer: "", inputCursorOffset: undefined },
@@ -96,22 +98,11 @@ export class MultiSelectView implements StatefulView<MultiSelectViewProps> {
 	}
 
 	/**
-	 * Pibbi fork: height with the tallest description showing. Only the live row carries its
-	 * description, so the dialog reserves this many rows to keep the card still as focus moves.
+	 * Pibbi fork: the height the dialog reserves for this tab. Every row shows its full label
+	 * and description whatever the focus, so this is the natural height.
 	 */
 	maxHeight(width: number): number {
-		const contentWidth = Math.max(1, width - this.prefixVisibleWidth());
-		const descriptionRows = (i: number) => {
-			const d = this.question.options[i]?.description;
-			return d ? wrapTextWithAnsi(d, contentWidth).length : 0;
-		};
-		let shown = 0;
-		let tallest = 0;
-		for (let i = 0; i < this.question.options.length; i++) {
-			if (this.props.rows[i]?.active) shown = descriptionRows(i);
-			tallest = Math.max(tallest, descriptionRows(i));
-		}
-		return this.naturalHeight(width) - shown + tallest;
+		return this.naturalHeight(width);
 	}
 
 	private layout(width: number): MultiSelectLayout {
@@ -142,11 +133,14 @@ export class MultiSelectView implements StatefulView<MultiSelectViewProps> {
 			const marker = this.marker(i + 1, row.active || row.checked);
 			// Checked and active rows share the accent hue, matching the dialog's selection rhythm.
 			const box = row.checked ? this.theme.fg("accent", CHECKED) : this.theme.fg("muted", UNCHECKED);
-			const label = truncateToWidth(opt.label, contentWidth, "…");
-			const styledLabel = row.active ? this.theme.fg("accent", this.theme.bold(label)) : label;
-			build.lines.push(truncateToWidth(`${marker}${box}${BOX_LABEL_GAP}${styledLabel}`, width, ""));
-			// Pibbi fork: one row per option — only the live row carries its description.
-			if (row.active && opt.description) {
+			// Pibbi fork: the label wraps in its column like single-select's, never cut with "…",
+			// and every row carries its description, focused or not.
+			wrapTextWithAnsi(opt.label, contentWidth).forEach((segment, index) => {
+				const styled = row.active ? this.theme.fg("accent", this.theme.bold(segment)) : segment;
+				const prefix = index === 0 ? `${marker}${box}${BOX_LABEL_GAP}` : CONTINUATION_INDENT;
+				build.lines.push(truncateToWidth(`${prefix}${styled}`, width, ""));
+			});
+			if (opt.description) {
 				for (const segment of wrapTextWithAnsi(opt.description, contentWidth)) {
 					build.lines.push(CONTINUATION_INDENT + this.theme.fg("muted", segment));
 				}

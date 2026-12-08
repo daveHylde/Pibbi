@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.1.0] - 2026-12-08
+
+### New Features
+
+- **Ask-user cards show everything needed to decide.** Every option shows its description, focused or not, on single- and multi-select cards, and multi-select labels wrap instead of ending in `…`. Every option's preview renders in full in its own box under its description, at the card's width; the focused-option side pane, the 15–20-row preview cap and the 10-row option window are gone. The card grows to fit its content (still one height for the round) and scrolls only when taller than the terminal, keeping the focused option in view under the question. Verified by `test/ask-user.test.ts`. Nothing to do.
+- **Up to 12 questions per ask call, no length caps.** `ask_user_question` takes 1–12 questions (was 4; options stay 2–4), and `header` and `label` have no length limit. The tab bar wraps between tabs so every header shows in full. Verified by `test/ask-user.test.ts` (12 accepted, 13 rejected, long header and label accepted, wrapped tab bar). Nothing to do.
+- **Grilling rounds live only in the ask-user tool.** `grilling` asks each round as cards, never in the message: header `Q<n>`, the question title and full body as the question, the recommended answer first with its reasoning as the description, each other choice in full; up to 12 per call, a bigger frontier continuing in the next call. The `pibbi_user_input` rule and the `ask_user_question` description now put background, choices and reasoning in the cards' question text and option descriptions, for every ask call; the message may be empty. This replaces 3.0.1's "full round in the message first". `catch` follows suit. Nothing to do.
+
 ## [3.0.3] - 2026-12-08
 
 ### Fixes

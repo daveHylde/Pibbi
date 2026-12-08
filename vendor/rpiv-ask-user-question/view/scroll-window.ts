@@ -1,10 +1,6 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 
-/**
- * Scroll-window row math shared by `DialogView` (the dialog's middle region) and
- * `PreviewPane` (an options column fitted to the row allowance the dialog gives it) —
- * one implementation, so both windows centre, clamp and mark overflow identically.
- */
+/** Scroll-window row math for `DialogView`'s middle region. */
 
 const OVERFLOW_UP = "↑";
 const OVERFLOW_DOWN = "↓";
@@ -51,23 +47,4 @@ export function decorateOverflow(
 	if (hasDown && last > 0 && drawable(last)) {
 		scrollableMiddle[last] = theme.fg("dim", OVERFLOW_DOWN);
 	}
-}
-
-/**
- * Window `lines` to at most `rows` rows, centred on `focus` (end-exclusive row range),
- * with overflow arrows that never cover the focused rows. Returns the visible lines and
- * the focus range in window coordinates. Lines that already fit are returned unchanged.
- */
-export function windowLines(
-	lines: readonly string[],
-	rows: number,
-	focus: [number, number] | undefined,
-	theme: Theme,
-): { lines: string[]; focus: [number, number] | undefined } {
-	if (lines.length <= rows) return { lines: [...lines], focus };
-	const start = computeScrollStart(focus, 0, rows, lines.length);
-	const visible = lines.slice(start, start + rows);
-	const inWindow: [number, number] | undefined = focus && [focus[0] - start, focus[1] - start];
-	decorateOverflow(visible, start > 0, start + rows < lines.length, theme, inWindow);
-	return { lines: visible, focus: inWindow };
 }
