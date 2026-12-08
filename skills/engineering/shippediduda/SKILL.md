@@ -1,0 +1,276 @@
+---
+name: shippediduda
+description: "Ship it: ready PR, green checks, feedback handled, squash-merge, cleanup — or a named blocker. Modes: green|auto|draft."
+argument-hint: "[green|auto|draft] [#PR] [extra guidance]"
+disable-model-invocation: true
+---
+
+Launch the work this task produced as a PR against the repo's default branch, from the worktree it was produced in, and
+follow any extra guidance the user gave.
+
+Zero-config: PR labels are the repo's own business; a repo's review bot is a required check the CI wait already covers;
+the repo identity comes from the origin remote, never from anything written here.
+
+## Arguments and modes
+
+`/shippediduda [green|auto|draft] [#PR] [extra guidance]`
+
+- **Mode** is the first word only when it is exactly `green`, `auto` or `draft`; otherwise the mode is `green`.
+- **PR**: the next word (the first, when no mode was given), when it is `#123` or a bare number, picks an existing PR,
+  whoever authored it. Without one, the current branch's open PR is the existing PR; with none, this run opens a new one.
+- **Guidance**: every remaining word.
+
+| Mode    | Runs       | Ends                                                                                        |
+| ------- | ---------- | ------------------------------------------------------------------------------------------- |
+| `green` | steps 1–8  | a ready PR: all checks green, feedback handled, every thread resolved or a named blocker      |
+| `draft` | steps 1–7  | a draft PR pushed (an existing PR keeps its draft/ready state); no waits                      |
+| `auto`  | steps 1–10 | the PR squash-merged, its issues closed, the worktree removed — or a named blocker            |
+
+**Invoking `/shippediduda` is the explicit shipping request.** It authorizes the commit, the push, the PR, and everything
+step 8 does to bring it green: fix commits and pushes, merging the default branch into the branch, review replies,
+resolving review threads. `auto` adds squash-merging this PR, closing its issues (step 10) and removing its local
+worktree and branch. Naming an existing PR authorizes all of that on it, merge included. Deployment, production changes
+and any other PR stay unauthorized.
+
+**Bound the loop** (green and auto, steps 8–9): a blocker, the third failed round on one cause (the same check or finding
+returning), or the sixth round overall stops the run. Report it as the blocker with what was tried and the next step,
+rather than pushing another fix.
+
+Resolve the repo's **default branch** once from the origin remote
+(`git symbolic-ref refs/remotes/origin/HEAD`) and call it `<default>`; resolve **owner** and **repo** once from
+`git remote get-url origin` (strip the `.git`). The default branch itself is never a ship base.
+
+## 1. Pick the PR
+
+- **New PR**: none named and the current branch has no open PR (`gh pr view --json number,state` fails or is not
+  `OPEN`); the current branch is not `<default>` and holds this task's work.
+- **Existing PR**: `gh pr view <n> --json number,url,headRefName,baseRefName,state,isDraft,author`. The base must be
+  `<default>`; a merged or closed PR ends the run with a note. Work in the worktree holding `headRefName`
+  (`git worktree list`); when there is none, create or switch to it with the repo's worktree tool (never raw
+  `git worktree` where a tool is configured) and work at the path it returns.
+
+Done when you know the PR (or that one is to be created) and stand in its branch's worktree.
+
+## 2. Work out what belongs to the task
+
+Another agent, an editor or an earlier task may have left changes in this worktree.
+
+- Read `git status --short` plus `git diff` (staged and unstaged) and classify every path as **this task** or **not**.
+- Stage explicitly: `git add <path> …`. Never `git add -A`, `git add .` or `git commit -a`: they sweep in other
+  people's work.
+- Leave everything unrelated unstaged and list each excluded path with the reason. When you cannot tell whose change
+  it is, ask.
+- Keep out of the commit: secrets, `.env*`, credentials, and anything the repo treats as build output rather than
+  source.
+
+An existing PR with no local task changes (a dependency bump, review fixes only) skips to step 7: there is no local
+diff for the verify gate, so CI and step 8 are its checks.
+
+Done when every changed path is either staged as this task or listed as excluded with a reason.
+
+## 3. Branch
+
+Ship from a branch whose only unmerged work is this task (new PR only; an existing PR keeps its branch).
+
+- `git log --oneline <default>..HEAD`: when the branch carries commits that are not this task, branch off `<default>`
+  instead of stacking on it.
+- A commit already squash-merged upstream is not unmerged work. Before switching branches run
+  `git diff --name-only HEAD <default>`: empty means the trees match and the switch changes no files, which is safe
+  even while another process writes to the worktree.
+
+## 4. Verify the change (the verify gate)
+
+Push only once the gate passes, in every mode. The repo's own docs (its `AGENTS.md`, CI workflows, package scripts)
+say which checks cover the change.
+
+1. **Checks.** Run the tests covering the change plus the affected lint/build. On failure, fix the root cause and
+   rerun until green; never skip, disable or loosen a check to get there. Write the PR body while the slow ones run.
+2. **Review.** Once green, stage the task's paths (step 2).
+   - Where the harness provides a `verify_gate` tool (Pibbi), call it and wait: it runs the repo's checks and the
+     test, correctness and spec reviews on the branch diff, so do not run them yourself first. Fix every real finding
+     and call it again until it passes.
+   - Without `verify_gate`, run independent test, correctness and spec review on the staged diff
+     (`git diff --cached`) before the PR — in parallel where the harness has subagents, each from a fresh read of the
+     diff; otherwise in turn, yourself. **Test**: the checks above pass for this diff. **Correctness**: logic, safety,
+     edge cases, lines not needed. **Spec**: the repo's documented standards, and whether the diff does what the task
+     asked. Fix every finding you judge real and rerun the checks it touches; record a finding you judge wrong, with
+     the reason, for the report.
+
+The gate passes when the checks are green and no real finding is open. A failure outside this task's scope (broken
+`<default>`, unrelated flaky test, missing local service) is still fixed, in its own commit, when the fix is small and
+clearly correct; otherwise ask before widening the PR.
+
+## 5. Find the issues this closes
+
+Match the work against `gh issue list --state open`. For each issue this change fully resolves add `Fixes #N` to the PR
+body, so **the merge closes it**; an issue the change only advances gets `Part of #N`, which leaves it open.
+
+Also fix the repo's own trackers the work makes wrong, in its triage vocabulary (Matt Pocock's `ready-for-agent` /
+`ready-for-human` where the repo uses it):
+
+- A tracker issue this change completes (a `ready-for-human` / `ready-for-agent` issue, say): move durable guidance to
+  its owning README or runbook, then close it (`Closes #N` in the PR body for code work). Remaining rollout steps the
+  change adds go in a new issue for a human, linked from the PR.
+- A README or AGENTS.md claim the change makes incomplete or wrong.
+
+Report the issues you linked, or say plainly that you found none.
+
+## 6. Commit
+
+Conventional subject (`fix:`, `feat:`, `chore:`, `docs:`, `test:`, `refactor:`) with the PR reference where
+applicable. The body explains what changed and why, not a file listing. One commit per coherent change; unrelated
+refactors go elsewhere.
+
+## 7. Push and open or update the PR
+
+**Merge `<default>` first** on an existing PR in green or auto (draft mode on another existing PR pushes without it,
+and the PR shows any conflict): `git fetch origin <default> && git merge origin/<default>`. A published branch keeps
+its history, so merge rather than rebase. Resolve conflicts keeping both sides' intent — no refactors, formatting
+sweeps or renames; regenerate lockfiles and generated files rather than hand-merging them — and finish the merge
+rather than aborting it. A branch that conflicts with latest `<default>` is never pushed. Right before pushing,
+`git fetch origin <default> && git merge-base --is-ancestor origin/<default> HEAD`; if it fails, `<default>` moved:
+merge again.
+
+Then push and:
+
+- **New PR**: `gh pr create` against `<default>`, adding `--draft` in draft mode. The PR's labels are the repo's own
+  business; do not add any.
+- **Existing PR**: update the body with `gh pr edit <n> --body-file …` when this run changed what it says. In green
+  and auto, a draft is marked ready with `gh pr ready <n>`; draft mode leaves its state as it is.
+
+**Draft mode ends here**: go to step 11.
+
+### The PR body
+
+Short and dense, for humans and agents alike; it says only what changed and what was fixed:
+
+1. **Issues first**: the `Fixes #N` / `Part of #N` lines from step 5; omit when there are none.
+2. **What changed and why**: one or two sentences, then the smallest view that carries it (a diff-style file tree, a
+   short API list), then any behaviour deltas a reviewer would not expect.
+3. **Follow-ups**: only when this PR leaves required work undone (backend, deployment, production steps).
+
+Every section present has content: no preamble, no "None" filler, no verification section (checks that ran go in your
+report to the user).
+
+## 8. Bring the PR green
+
+**Done means: all GitHub checks are green on the PR head, and — only when feedback exists — zero unresolved threads
+and no `CHANGES_REQUESTED`.** A PR with no feedback ships straight after its checks. Run the waits in the background
+or a subagent where you can; each is one bounded wait, never a polling loop of tool calls.
+
+1. **CI.** `timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30`. Right after a push it can exit with "no
+   checks reported" before CI registers; wait a minute and rerun. On a timeout, check the run before waiting again.
+   On a failure, read the failed job log (`gh run view <run> --log-failed`), fix the cause locally, commit, push, and
+   wait again.
+2. **Collect every comment.** Reviewers leave feedback in four places; a missed one is how threads stay unresolved:
+   - top-level PR comments: `gh pr view <n> --comments`;
+   - inline review comments: `gh api repos/{owner}/{repo}/pulls/<n>/comments --paginate`;
+   - reviews, including bodies with no inline comment: `gh api repos/{owner}/{repo}/pulls/<n>/reviews --paginate`;
+   - threads and their resolution state: the query in 4.
+3. **Fix and reply.** Check each finding against the code before accepting it. For each comment, in order:
+   - **fix it** when it is right, scoped to what it asks;
+   - **reply** with what you changed and where (a commit reference), or with the evidence for disagreeing. Every
+     comment gets one of the two; a "done" reply always points at a real change.
+   - Push the fixes before resolving anything: a thread resolved against unpushed work is a lie.
+4. **Resolve every thread** through GraphQL (`gh` has no stable verb for it; `owner` and `repo` come from the origin
+   remote). List threads:
+
+   ```bash
+   gh api graphql --paginate -F owner=<owner> -F name=<repo> -F pr=<N> -f query='
+   query($owner:String!,$name:String!,$pr:Int!,$endCursor:String){
+     repository(owner:$owner,name:$name){
+       pullRequest(number:$pr){
+         reviewThreads(first:100,after:$endCursor){
+           pageInfo{ hasNextPage endCursor }
+           nodes{
+             id isResolved isOutdated path line
+             comments(first:100){ nodes{ databaseId author{login} body } }
+           }
+         }
+       }
+     }
+   }'
+   ```
+
+   Resolve each unresolved thread you have addressed, `isOutdated: true` ones included; when the reviewer asked a
+   question, reply first:
+
+   ```bash
+   gh api graphql -f query='
+   mutation($id:ID!){ resolveReviewThread(input:{threadId:$id}){ thread{ isResolved } } }' \
+     -F id=<THREAD_ID>
+   ```
+
+   **Blocker:** a comment that needs a decision only the user can make stays unresolved and is named in the report.
+   A single named blocker beats a false "all clear".
+5. **Prove it.** Re-run the thread query: the count of `isResolved: false` threads is zero apart from named blockers,
+   otherwise back to 3. Then one CI wait (1) after the last push.
+
+Each pass through 1–5 is a round under **Bound the loop**. **Green mode ends here**: go to step 11.
+
+## 9. Check the merge gate (auto)
+
+Re-check right before merging; a reviewer or CI may have moved since step 8. Every line must hold for one head SHA
+(`gh pr view <n> --json headRefOid,isDraft,state,mergeable,mergeStateStatus,reviewDecision`):
+
+- The PR is open and not a draft.
+- **CI is green**: `gh pr checks <n>` shows no `fail`, `pending` or `cancel` (`skipping` is fine).
+- **Zero unresolved threads** by the 8.4 query, and no named blockers.
+- **No unhandled feedback**: re-collect comments and reviews (8.2); `reviewDecision` is not `CHANGES_REQUESTED`.
+- `mergeable` is `MERGEABLE` and `mergeStateStatus` is `CLEAN` or `HAS_HOOKS`.
+
+When a line fails, act and check the gate again:
+
+| Gate state                                           | Action                                                      |
+| ---------------------------------------------------- | ----------------------------------------------------------- |
+| CI pending                                           | one bounded wait (8.1)                                      |
+| CI failing, or `UNSTABLE`                            | 8.1                                                         |
+| New comments, unresolved threads                     | 8.2–8.5                                                     |
+| `BEHIND` or `DIRTY`                                  | step 7's merge of `<default>`, push, one CI wait            |
+| `UNKNOWN` (GitHub still computing)                   | re-query after a minute; still unknown after 5 is a blocker |
+| `BLOCKED` (required approval or rule you can't meet) | blocker                                                     |
+| A decision only the user can make                    | blocker: leave the thread unresolved                        |
+
+Each gate round counts under **Bound the loop**. Done when every gate line holds for one head SHA.
+
+## 10. Merge and clean up (auto)
+
+1. **Merge.**
+
+   ```bash
+   gh pr merge <n> --squash --match-head-commit <headRefOid>
+   ```
+
+   When the repo disallows squash (`gh repo view --json squashMergeAllowed`), use the allowed method (`--merge` or
+   `--rebase`). `--match-head-commit` makes GitHub refuse the merge when a push landed after the gate check; on that
+   refusal go back to step 9 (a gate round). Leave out `--delete-branch`: it would check out `<default>` in the main
+   checkout, which is already there. Done when `gh pr view <n> --json state,mergeCommit` shows `MERGED`.
+
+2. **Issues.** Every issue in `gh pr view <n> --json closingIssuesReferences` is closed: confirm with
+   `gh issue view <N> --json state`, and close one GitHub left open with
+   `gh issue close <N> --comment "Fixed by <merge commit URL>"`. Every other issue the PR body references
+   (`Part of #N`, a bare `#N`) is closed the same way only when this merge fully resolves it; otherwise it gets a
+   progress comment naming the merge commit and what remains.
+3. **Main checkout.** Find it with `git worktree list` (first entry). When it is clean and on `<default>`,
+   `git -C <main checkout> pull --ff-only`; otherwise leave it and say so.
+4. **Worktree.** Stop the dev servers and watchers this session started from the worktree, by their PIDs. When the
+   worktree has uncommitted changes that are not this task's, or commits missing from the merged head
+   (`git log --oneline <headRefOid>..HEAD` is not empty), keep it and report why. Otherwise remove it from the main
+   checkout with the repo's worktree tool (or `git worktree remove` where there is none), deleting the branch with
+   force: git does not see a squash merge as merged.
+
+Done when the PR is merged, every issue is closed or commented as above, and the worktree is removed or kept with a
+reason.
+
+## 11. Report
+
+- the PR URL and mode; in auto, the merge commit, or the blocker that stopped the merge with what was tried and the
+  next step;
+- the committed files, and the files left behind with the reason;
+- on an existing PR, the `<default>` merge result (clean, or what conflicted and how it was resolved);
+- each review finding and every comment, and what it got: fixed in `<commit>`, or the reasoned reply;
+- the issues linked, and in auto the issues closed or commented;
+- the checks that ran (each failure and its fix, and any that did not run) and the final CI result, or CI pending in
+  draft mode;
+- the unresolved-thread count and any blocker;
+- in auto, the main checkout fast-forward and the worktree removal, or why either was skipped.

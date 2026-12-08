@@ -141,6 +141,20 @@ test("auto-handoff asks the implement-spec mode inside herdr and launches a new 
 	assert.match(skill, /_New window_ → follow its \*\*New window\*\* steps from this session and skip the handoff/);
 });
 
+test("spin-up-local and stop-local stay inside the skill-index clip and defer to a repo's own skill of the same name", () => {
+	for (const name of ["spin-up-local", "stop-local"]) {
+		const file = new URL(`../skills/engineering/${name}/SKILL.md`, import.meta.url);
+		const fields = frontmatter(fileURLToPath(file));
+		assert.ok(
+			fields.description.length <= SKILL_DESC_MAX,
+			`${name} description is ${fields.description.length} chars, over the ${SKILL_DESC_MAX} cap`,
+		);
+		const body = fs.readFileSync(file, "utf8");
+		assert.match(body, new RegExp(`repo has its own \`${name}\` skill`), `${name} has no deferral rule`);
+		assert.match(body, /follow that instead/, `${name} defers only half-way`);
+	}
+});
+
 test("to-spec keeps the spec body out of the feed and still asks before publishing", () => {
 	const body = prompts().get("to-spec")!.body;
 	assert.match(body, /Never print the spec body/);
@@ -169,6 +183,62 @@ test("every chain template runs shipped templates, has one arguments slot and co
 			for (const line of own.split("\n").filter((line) => line.startsWith("- **"))) {
 				assert.ok(!prompt.body.includes(line), `prompts/${name}.md copies ${step}: ${line.slice(0, 40)}`);
 			}
+		}
+	}
+});
+
+test("shippediduda carries the mode table, generic identity, conditional verify gate and bounded loop", () => {
+	const skill = fs.readFileSync(new URL("../skills/engineering/shippediduda/SKILL.md", import.meta.url), "utf8");
+	// The mode table with all three modes and their step ranges.
+	assert.match(skill, /\|\s+Mode\s+\|\s+Runs\s+\|\s+Ends\s+\|/);
+	for (const [mode, range] of [
+		["green", /steps 1–8/],
+		["draft", /steps 1–7/],
+		["auto", /steps 1–10/],
+	] as const) {
+		assert.match(skill, new RegExp("\\|\\s+`" + mode + "`\\s+\\|\\s+" + range.source + " "), `${mode} row`);
+	}
+	// Invocation authorizes the mechanical steps; deployment stays unauthorized.
+	assert.match(skill, /Invoking `\/shippediduda` is the explicit shipping request/);
+	assert.match(skill, /Deployment[\s\S]{0,80}stay unauthorized/);
+	// The verify gate is conditional on the harness providing it, never assumed.
+	assert.match(skill, /Where the harness provides a `verify_gate` tool \(Pibbi\), call it/);
+	assert.match(skill, /Without `verify_gate`/);
+	// Feedback is handled in all four places and threads resolve through GraphQL only after fixes are pushed.
+	assert.match(skill, /four places/);
+	assert.match(skill, /Push the fixes before resolving anything/);
+	// Loop bounds: 3rd failed round on one cause or 6th overall is a named blocker.
+	assert.match(skill, /third failed round on one cause/);
+	assert.match(skill, /sixth round overall/);
+	assert.match(skill, /named blocker/);
+});
+
+test("shippediduda is generic: no Jobbi literals, no label or bot contract, no design machinery", () => {
+	const skill = fs.readFileSync(new URL("../skills/engineering/shippediduda/SKILL.md", import.meta.url), "utf8");
+	assert.doesNotMatch(skill, /Jobbi|Workadvisor|jobbi/i, "no Jobbi literals");
+	assert.doesNotMatch(skill, /\/lib\/generated|apps\/ui|libs\//, "no Jobbi repo paths");
+	assert.doesNotMatch(skill, /--label|`?pi-review`?|design-pr|screenshots?|preview/i, "no PR labels or design machinery");
+	assert.doesNotMatch(skill, /github-actions|gh workflow|--body-marker|pi-pr-review/i, "no review-bot contract");
+	// Repo identity derives from the origin remote, never from literals.
+	assert.match(skill, /git remote get-url origin/);
+	assert.match(skill, /git symbolic-ref refs\/remotes\/origin\/HEAD/);
+});
+
+test("autoship is gone and unreferenced across the shipped skills and prompts", () => {
+	assert.ok(!skills().some((skill) => skill.name === "autoship"), "skills/productivity/autoship still ships");
+	assert.ok(skills().some((skill) => skill.name === "shippediduda"), "shippediduda does not ship");
+	for (const [root, dir] of [
+		["skills", path.join(PACKAGE_ROOT, "skills")],
+		["prompts", path.join(PACKAGE_ROOT, "prompts")],
+	] as const) {
+		for (const file of fs.readdirSync(dir, { recursive: true })) {
+			const full = path.join(dir, file as string);
+			if (!fs.statSync(full).isFile()) continue;
+			assert.doesNotMatch(
+				fs.readFileSync(full, "utf8"),
+				/\bautoship\b/,
+				`${root}/${file} still references autoship`,
+			);
 		}
 	}
 });

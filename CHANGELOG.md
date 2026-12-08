@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.7.0] - 2026-12-08
+
+### Changes
+
+- **One ship skill, one trigger.** `/shippediduda [green|auto|draft] [#PR] [extra guidance]` ships in `engineering/`, generalized from Jobbi's repo-local skill: mode table, invocation-authorizes scope (deployment stays unauthorized), explicit staging, the branch rule, the verify gate (`verify_gate` where the harness provides it), issue matching and tracker curation, conventional commits, merging the default branch instead of rebasing, a dense PR body, the bounded green loop with the four comment places and GraphQL thread resolution, the merge gate on one head SHA, squash with `--match-head-commit`, issue closing, the fast-forwarded main checkout, worktree removal and the full report. Green is generic: all GitHub checks green plus — only when feedback exists — zero unresolved threads and no `CHANGES_REQUESTED`; a zero-feedback PR ships straight after its checks. Loop bounds: the 3rd failed round on one cause or the 6th overall is a named blocker. Deliberately absent: PR labels, any review-bot contract (a repo's bot is a required check the CI wait covers), configure mode, repo config, hardcoded owner/repo (derived from the origin remote), generated-path special cases and design machinery. `autoship` is deleted outright; its README and gate mentions now point at `/shippediduda`. Closes #137. Verified by `test/prompts.test.ts`. Nothing to do.
+- **spin-up-local and stop-local ship as engineering skills.** Running the current branch locally for the user to test (deps, backends, frontend) and tearing that run down, keeping data, are vendored from the personal copies; each defers to a repo's own skill of the same name. The productivity and engineering skill READMEs and the root README's suite table list the shipped-but-unlisted `catch`, `spec-branch` and `auto-handoff` alongside them. Closes #136. Verified by `test/prompts.test.ts`.
+- **Bare `/name` skill commands are on by default.** A fresh install gets them without editing settings: the host-setup defaults now write `enableSkillCommands: true` into machines that have no opinion, and `pibbi-setup` writes the key only when you explicitly toggle the commands off (then it writes `false` — a host's own value is never overwritten). The runtime gate is untouched: unset means on, and an explicit `false` still keeps bare `/name` commands and their argument hints out of autocomplete. Closes #135. Verified by `test/host-setup.test.ts` and `test/skill-commands.test.ts`.
+
 ## [3.6.0] - 2026-12-08
 
 ### Changes
