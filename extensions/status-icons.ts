@@ -54,7 +54,10 @@ export const STATUS_ICONS: Record<string, string> = {
 	"➜": "\x1b[34m\u{f0056}\x1b[39m", // ➜ nf-md-arrow_right_circle
 };
 
-/** Blue information icon leading a reply that carries no status mark (a progress note). */
+/**
+ * Blue information icon leading a reply that carries no status mark (a progress note). A reply with marks is a
+ * final sitrep: its unmarked lead (the bottom line) renders as a ✔ line instead.
+ */
 export const NOTE_ICON = "\x1b[34m\u{f02fc}\x1b[39m";
 
 /** Dim on / dim off (SGR 2 / SGR 22). */
@@ -98,12 +101,37 @@ export function styleDetail(line: string): string {
  * line, fence or non-detail line.
  */
 export function transformStatusMarks(markdown: string): string {
+	const lines = markdown.split("\n");
+	const { lead, marked } = scan(lines);
+	if (lead >= 0 && marked) {
+		lines[lead] = `✔ ${lines[lead]}`;
+		return styleLines(lines).join("\n");
+	}
+	const out = styleLines(lines);
+	if (lead >= 0) out[lead] = `${NOTE_ICON} \u00a0${out[lead]}`;
+	return out.join("\n");
+}
+
+/** The first prose line before any mark (-1: none), and whether any line outside a fence carries a mark. */
+function scan(lines: string[]): { lead: number; marked: boolean } {
+	let fence = false;
+	let lead = -1;
+	let marked = false;
+	lines.forEach((line, i) => {
+		if (FENCE.test(line)) fence = !fence;
+		else if (fence) return;
+		else if (MARK_LINE.test(line)) marked = true;
+		else if (lead < 0 && !marked && PROSE_LINE.test(line) && !BLOCK_LINE.test(line) && !RULE.test(line)) lead = i;
+	});
+	return { lead, marked };
+}
+
+/** Swap marks for icons, bold their heads and dim their detail, line for line. */
+function styleLines(lines: string[]): string[] {
 	const out: string[] = [];
 	let fence = false;
 	let detail = false; // inside the lines under a mark line
-	let marked = false; // a mark line came before any prose line
-	let firstText = -1; // first prose line before any mark, for the note icon
-	for (const line of markdown.split("\n")) {
+	for (const line of lines) {
 		if (FENCE.test(line)) {
 			fence = !fence;
 			detail = false;
@@ -120,18 +148,14 @@ export function transformStatusMarks(markdown: string): string {
 			const bold = head ? `**${head}**` : "";
 			out.push(`${m[1]}${STATUS_ICONS[m[2]!]}  ${bold}${tail}`);
 			detail = true;
-			marked = true;
 		} else if (detail && line.trim() !== "" && !BLOCK_LINE.test(line)) {
 			out.push(styleDetail(line));
 		} else {
 			detail = false;
-			if (firstText < 0 && !marked && PROSE_LINE.test(line) && !BLOCK_LINE.test(line) && !RULE.test(line)) firstText = out.length;
 			out.push(line);
 		}
 	}
-	// Decided by the reply's start, so a mark streaming in later never moves the icon.
-	if (firstText >= 0) out[firstText] = `${NOTE_ICON} \u00a0${out[firstText]}`;
-	return out.join("\n");
+	return out;
 }
 
 export default function statusIconsExtension(pi: PiLike): void {

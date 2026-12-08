@@ -293,9 +293,10 @@ test("a status hang after a reopened style keeps the head's text column", () => 
 });
 
 test("a progress note's paragraph takes its icon's blue; mark replies keep their colours", () => {
-	const note = transformStatusMarks("Moving floor logic.\n\n\u2714 done.");
+	const note = transformStatusMarks("Moving floor logic.");
+	const mark = transformStatusMarks("\u2714 done.");
 	const blue = "\x1b[34m";
-	const reply = placeReply([` ${note.split("\n")[0]}`, " session-handoff \x1b[33mcode\x1b[39m keeps UI.", "", ` ${note.split("\n")[2]}`], 160, 1);
+	const reply = placeReply([` ${note.split("\n")[0]}`, " session-handoff \x1b[33mcode\x1b[39m keeps UI.", "", ` ${mark}`], 160, 1);
 	const afterIcon = (line: string) => line.slice(line.indexOf("\u00a0") + 1);
 	assert.ok(afterIcon(reply[0]).startsWith(blue), "note text opens blue");
 	assert.ok(reply[1].includes(`code\x1b[39m${blue} keeps UI.`), "blue reopens after an inline style");

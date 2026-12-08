@@ -52,9 +52,14 @@ test("a reply with no mark gets the blue note icon on its first prose line only"
 	assert.ok(!transformStatusMarks("✔ Done.\n\nPlain.\n").includes(NOTE_ICON));
 });
 
-test("the note icon stays put while a reply streams in a later mark", () => {
-	assert.equal(transformStatusMarks("Lead.\n"), `${NOTE_ICON}  Lead.\n`);
-	assert.ok(transformStatusMarks("Lead.\n\n✔ Done.\n").startsWith(`${NOTE_ICON}  Lead.\n`));
+test("a reply with marks renders its unmarked lead as a done line", () => {
+	assert.equal(transformStatusMarks("Yes, done. All merged.\n\nℹ Note.\n"), transformStatusMarks("✔ Yes, done. All merged.\n\nℹ Note.\n"));
+	assert.ok(!transformStatusMarks("Lead.\n\n✘ Blocked.\n").includes(NOTE_ICON));
+});
+
+test("the lead keeps the note icon until a mark streams in", () => {
+	assert.equal(transformStatusMarks("Lead.\n"), `${NOTE_ICON} \u00a0Lead.\n`);
+	assert.equal(transformStatusMarks("Lead.\n\n```\n✔ fenced\n```\n"), `${NOTE_ICON} \u00a0Lead.\n\n\`\`\`\n✔ fenced\n\`\`\`\n`);
 });
 
 test("the note icon skips indented code and rules", () => {
