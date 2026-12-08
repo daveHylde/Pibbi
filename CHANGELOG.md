@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.5.2] - 2026-12-08
+
+### Fixes
+
+- **The verify gate no longer reviews pi's own package installs.** A task that `cd`s into a package checkout under `<agent dir>/git` (to run `pi update`, say) had that checkout tracked as the task's work. The update then counted as a change, and the repo's check ran there without its dev dependencies, failing every round (`TS2688: Cannot find type definition file for 'node'`) with nothing to fix. Repos under `<agent dir>/git` and a project's `.pi/git` are now never tracked, including when the agent dir is a symlink (stowed dotfiles) or `PI_CODING_AGENT_DIR` starts with `~`. Verified by `test/verify-gate.test.ts`. Nothing to do.
+
 ## [3.5.1] - 2026-12-08
 
 ### Fixes
