@@ -92,3 +92,10 @@ test("a disabled rule the global AGENTS.md does not state is a gap; one it state
 	// Disabled by tag counts the same.
 	expect(disabledRuleGaps({ pibbi: { coreRules: { disabled: ["pibbi_output_style"] } } }, "").length).toBe(1);
 });
+
+test("every ask card is headed Q<n>: the user-input rule and the header field say so", async () => {
+	const { QuestionSchema } = await import("../vendor/rpiv-ask-user-question/tool/types.ts");
+	const userInput = CORE_RULES.find((rule) => rule.tag === "pibbi_user_input");
+	expect(userInput?.body.includes("Head cards `Q<n>`, not titles")).toBe(true);
+	expect((QuestionSchema.properties.header as { description?: string }).description?.includes("`Q<n>` (Q1, Q2 …), never a title")).toBe(true);
+});
