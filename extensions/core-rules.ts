@@ -96,8 +96,8 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["put anything that needs the user's input", "in the ask-user tool, batched into one call"],
 		body: [
 			"Put everything needing the user's input (questions, decisions, approvals, review requests, closing offers) in one batched ask-user call, never in prose; only the ➜ line ending a final reply is exempt.",
-			"Make each question self-contained: include what is to be approved, inline or as an option preview.",
-			"Every ask call's cards hold all needed to decide: background, choices and reasoning in question text and option descriptions; the message may be empty.",
+			"Head cards `Q<n>`, not titles; make each self-contained: include what is to be approved, inline or as a preview.",
+			"Cards hold all needed to decide: background, choices and reasoning in question text and option descriptions; the message may be empty.",
 			"An unclear task or open design decision of the user's: offer `/grill-me` (`grill-with-docs` if the repo keeps a glossary or ADRs) there.",
 			"No user present (scheduled runs, subagents, workflows): take the recommended answer and list it in the output.",
 		].join("\n"),

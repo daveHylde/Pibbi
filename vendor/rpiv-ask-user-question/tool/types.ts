@@ -57,7 +57,7 @@ export const QuestionSchema = Type.Object({
 		description: "The question with its full body: background, the choices and what hangs on them.",
 	}),
 	header: Type.String({
-		description: "The question's tab chip.",
+		description: "The question's tab chip: `Q<n>` (Q1, Q2 …), never a title.",
 	}),
 	options: Type.Array(OptionSchema, {
 		minItems: MIN_OPTIONS,
