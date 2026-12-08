@@ -372,7 +372,7 @@ test("the card grows to fit and scrolls only past the terminal, focus in view, h
 	};
 	const dialog = new DialogView(
 		{
-			theme: plainTheme,
+			theme: { ...(plainTheme as object), bold: (text: string) => `*${text}*` } as never,
 			questions,
 			tabBar,
 			notesInput: {} as never,
@@ -398,6 +398,7 @@ test("the card grows to fit and scrolls only past the terminal, focus in view, h
 	assert.equal(short.length, 24, "scrolls at the terminal's height");
 	assert.deepEqual(short.slice(1, 1 + tabRows.length), tabRows, "tab bar stays");
 	assert.ok(short.some((row) => row.includes("Which layout for part 1?")), "heading pinned");
+	assert.ok(!short.some((row) => row.includes("*Which layout")), "the question is plain text, not bold");
 	assert.ok(short.some((row) => row.startsWith("4  Option 4")), "focused option in view");
 	assert.ok(!short.some((row) => row.startsWith("1  Option 1")), "top of the list scrolled away");
 	assert.ok(short.some((row) => /^[↑↕]$/u.test(row.trim())), "overflow marked");

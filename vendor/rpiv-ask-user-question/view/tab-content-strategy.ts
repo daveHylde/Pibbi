@@ -113,7 +113,7 @@ export class QuestionTabStrategy implements TabContentStrategy {
 			out.push(new Spacer(1));
 		}
 		if (question) {
-			out.push(new Text(this.config.theme.bold(question.question), 1, 0));
+			out.push(new Text(question.question, 1, 0));
 			out.push(new Spacer(1));
 		}
 		return out;
