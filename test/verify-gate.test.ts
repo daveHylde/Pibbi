@@ -580,6 +580,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		},
 		verifyGate: async (): Promise<string> => (await tools.get("verify_gate").execute("id", { path: dir }, undefined, undefined, ctx)).content[0].text,
 		verify: (args: string) => commands.get("verify").handler(args, ctx),
+		bash: (command: string) => handlers.get("tool_call")!({ toolName: "bash", input: { command } }, ctx),
 	};
 }
 
@@ -1006,6 +1007,78 @@ test("legacy quickTest and .pi/verify-gate.json still run as the check, with a d
 	expect(broken.spawned).toEqual([]);
 	expect(broken.messages.at(-1)).toContain("problems found");
 	expect(broken.messages.at(-1)).toContain("invalid config");
+});
+
+test("a pi package install under the agent dir is never tracked, even through a symlinked agent dir", async () => {
+	const { mkdtemp, mkdir, symlink, writeFile } = await import("node:fs/promises");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const real = await mkdtemp(join(tmpdir(), "vg-agent-"));
+	const pkg = join(real, "git", "github.com", "o", "pkg");
+	await mkdir(pkg, { recursive: true });
+	const sh = (args: string[]) => spawnSync("git", args, { cwd: pkg, encoding: "utf8" });
+	sh(["init", "-q"]);
+	await writeFile(join(pkg, "x.ts"), "1\n");
+	sh(["add", "-A"]);
+	sh(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
+	const link = join(await mkdtemp(join(tmpdir(), "vg-home-")), "agent");
+	await symlink(real, link);
+	const saved = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = link;
+	try {
+		const h = await gateHost(passing);
+		await h.bash(`cd ${join(link, "git", "github.com", "o", "pkg")} && npm install`);
+		await writeFile(join(pkg, "x.ts"), "2\n");
+		await h.taskDone();
+		expect({ spawned: h.spawned, checks: h.execs.length }).toEqual({ spawned: [], checks: 0 });
+	} finally {
+		if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = saved;
+	}
+});
+
+test("a project-scope pi package install under <project>/.pi/git is never tracked either", async () => {
+	const { mkdir, writeFile } = await import("node:fs/promises");
+	const { join } = await import("node:path");
+	const h = await gateHost(passing);
+	const pkg = join(h.dir, ".pi", "git", "github.com", "o", "pkg");
+	await mkdir(pkg, { recursive: true });
+	const sh = (args: string[]) => spawnSync("git", args, { cwd: pkg, encoding: "utf8" });
+	sh(["init", "-q"]);
+	await writeFile(join(pkg, "x.ts"), "1\n");
+	sh(["add", "-A"]);
+	sh(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
+	await h.bash(`cd ${pkg} && pi update`);
+	await writeFile(join(pkg, "x.ts"), "2\n");
+	await h.taskDone();
+	expect({ spawned: h.spawned, checks: h.execs.length }).toEqual({ spawned: [], checks: 0 });
+});
+
+test("an agent dir given as ~/... still excludes its package installs", async () => {
+	const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
+	const { homedir } = await import("node:os");
+	const { join, relative } = await import("node:path");
+	const real = await mkdtemp(join(homedir(), ".vg-agent-"));
+	const pkg = join(real, "git", "github.com", "o", "pkg");
+	await mkdir(pkg, { recursive: true });
+	const sh = (args: string[]) => spawnSync("git", args, { cwd: pkg, encoding: "utf8" });
+	sh(["init", "-q"]);
+	await writeFile(join(pkg, "x.ts"), "1\n");
+	sh(["add", "-A"]);
+	sh(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
+	const saved = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = `~/${relative(homedir(), real)}`;
+	try {
+		const h = await gateHost(passing);
+		await h.bash(`cd ${pkg} && pi update`);
+		await writeFile(join(pkg, "x.ts"), "2\n");
+		await h.taskDone();
+		expect({ spawned: h.spawned, checks: h.execs.length }).toEqual({ spawned: [], checks: 0 });
+	} finally {
+		if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = saved;
+		await (await import("node:fs/promises")).rm(real, { recursive: true, force: true });
+	}
 });
 
 test("task_done with no diff launches no reviewer, runs no check and posts nothing", async () => {

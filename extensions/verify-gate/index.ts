@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import {
@@ -68,7 +68,8 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // reviews the whole branch (from its fork point off the default branch, sized over that diff) in the given repo and returns the findings as
 // the tool result, so the agent fixes and calls it again inside the same turn. Each ship (`shipping`) starts with a fresh
 // review round even when task_done spent one; its later rounds run the checks only. For every git repo touched during the task
-// (session cwd, edit/write targets, `cd` targets in bash — so `wt` worktrees count), diff a
+// (session cwd, edit/write targets, `cd` targets in bash — so `wt` worktrees count; pi's own package installs under
+// `<agent dir>/git` and `<project>/.pi/git` excepted, since `pi update` moves them), diff a
 // snapshot of the working tree (the repo's base) against one taken now. The base is taken when the repo is
 // first seen, moves to the reviewed state when the repo passes a round (checkpoint), and is carried over
 // fast-forwards and merges made since, so `git pull` / `git merge origin/main` is not reviewed as the task's work.
@@ -126,11 +127,20 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		return rev && !cfg.command && !cfg.error ? undefined : cfg;
 	};
 
+	// A pi package checkout (`<agent dir>/git/...` or a project's `.pi/git/...`): pi installs and updates it, so it is
+	// never the task's work. Real paths, since git reports the resolved root and the agent dir may be a symlink (stowed
+	// dotfiles); `getAgentDir` resolves the agent dir as pi does (`PI_CODING_AGENT_DIR` with `~` expanded).
+	const isPackageInstall = async (root: string) => {
+		if (`${root}/`.includes("/.pi/git/")) return true;
+		const packages = await realpath(join(getAgentDir(), "git")).catch(() => undefined);
+		return packages !== undefined && `${root}/`.startsWith(`${packages}/`);
+	};
+
 	// Record the repo containing `dir` (if any) with its working-tree snapshot, once per prompt.
 	let notify = (_msg: string) => {};
 	async function track(dir: string, ctx: ExtensionContext) {
 		const root = await git(dir, ["rev-parse", "--show-toplevel"]);
-		if (!root || bases.has(root)) return;
+		if (!root || bases.has(root) || (await isPackageInstall(root))) return;
 		const tree = await snap(root);
 		if (tree) bases.set(root, { tree, head: await git(root, ["rev-parse", "HEAD"]), since: taskStart(ctx.sessionManager.getBranch()), check: await readCheck(root) });
 		else notify(`verify-gate: could not snapshot ${root}; changes there will not be checked`);
