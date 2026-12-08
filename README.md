@@ -877,7 +877,9 @@ skipped silently; `task_done` and `/verify` never run it.
 
 Each round ends passed, problems found, or not verified (a check, reviewer or
 prove-it-works agent timed out or was throttled, or no check command is
-configured). `/verify` runs
+configured). If Pibbi was updated while the session ran and an agent type the
+gate launches no longer exists, the round is not verified and asks you to
+restart pi, instead of counting the refused spawn as findings. `/verify` runs
 the gate on demand.
 
 The gate is the single review trigger: `verify_gate` and `/verify` review,
