@@ -80,6 +80,24 @@ test("a duplicate pi-starship install is surfaced in the statusline step", () =>
 	assert.ok(plan.statusline.some((line) => line.includes("npm:pi-starship")));
 });
 
+test("the compaction step suggests a reserve when none is pinned", () => {
+	const plan = buildPlan(detection(), {});
+	assert.match(plan.compaction, /compaction\.reserveTokens/);
+	assert.match(plan.compaction, /150000/);
+});
+
+test("a pinned global reserve or per-model override silences the compaction step", () => {
+	assert.match(buildPlan(detection(), { settings: { compaction: { reserveTokens: 850000 } } }).compaction, /nothing to do/);
+	assert.match(
+		buildPlan(detection(), {
+			settings: { compaction: { modelOverrides: { "opencode-go/glm-5.3-flash": { reserveTokens: 850000 } } } },
+		}).compaction,
+		/nothing to do/,
+	);
+	assert.match(buildPlan(detection(), { settings: { compaction: {} } }).compaction, /reserveTokens/);
+	assert.match(buildPlan(detection(), { settings: { compaction: { modelOverrides: {} } } }).compaction, /reserveTokens/);
+});
+
 test("detect reads auth.json key names and known env keys only", async () => {
 	const agentDir = await tempDir();
 	await fs.writeFile(path.join(agentDir, "auth.json"), JSON.stringify({ "opencode-go": { type: "api_key", key: "x" } }));
