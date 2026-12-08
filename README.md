@@ -859,7 +859,7 @@ the rest; a passing check adds nothing but its status line. Once it passes, on
   and mode `full` force these two.
 
 Each task gets **one review round** per repo, ship included. The
-`verify_gate` tool (autoship, PR flows, the end of `/implement-spec`) reviews
+`verify_gate` tool (`/shippediduda`, PR flows, the end of `/implement-spec`) reviews
 the whole branch diff from its fork point; the agent fixes or dismisses each
 finding with a reason and calls it again, and from then on only the check
 re-runs. `/verify` works the same way on the task's changes, and once it has
@@ -887,7 +887,7 @@ the gate on demand.
 
 The gate is the single review trigger: `verify_gate` and `/verify` review,
 `task_done` only checks. The core rules tell the agent to run the repo's checks
-while it works and to leave review to the gate, and autoship calls
+while it works and to leave review to the gate, and `/shippediduda` calls
 `verify_gate` without running the checks itself first.
 
 Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
@@ -928,7 +928,8 @@ the skill is model-invocable) as soon as the package loads.
 
 | Suite | Skills | For |
 | --- | --- | --- |
-| `engineering/` | 23 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills`, `spin-up-local`, `stop-local`, plus Pibbi's own `context7-mcp` (library docs via the bundled Context7 MCP server) |
+<<<<<<< HEAD
+| `engineering/` | 24 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `shippediduda`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills`, `spin-up-local`, `stop-local`, plus Pibbi's own `context7-mcp` (library docs via the bundled Context7 MCP server) |
 | `productivity/` | 10 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents`, `catch`, `spec-branch`, `auto-handoff` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
 | `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |

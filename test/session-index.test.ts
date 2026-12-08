@@ -73,8 +73,8 @@ test("sessionRows_UseSkillPromptWithContext_StrippedToSkillAndContext", () => {
 });
 
 test("sessionRows_UseSkillPromptWithPathAndExtraGuidance_StrippedToSkillAndGuidance", () => {
-	const firstMessage = "Use the `autoship` skill: read `~/.agents/skills/autoship/SKILL.md` and follow it. Extra guidance: ship it";
-	assert.equal(titleOf({ name: undefined, firstMessage }), "/autoship ship it");
+	const firstMessage = "Use the `shippediduda` skill: read `~/.agents/skills/shippediduda/SKILL.md` and follow it. Extra guidance: ship it";
+	assert.equal(titleOf({ name: undefined, firstMessage }), "/shippediduda ship it");
 });
 
 test("sessionRows_UseSkillPromptWithEmptyContext_SkillOnly", () => {
