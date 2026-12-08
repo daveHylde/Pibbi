@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
@@ -7,6 +8,7 @@ import { Type } from "typebox";
 import {
 	type Base,
 	CHECK_KEY,
+	CHECK_TAIL,
 	CHECK_TIMEOUT_MS,
 	type CheckConfig,
 	type CheckResult,
@@ -39,10 +41,13 @@ import { execGroup } from "../group-exec.ts";
 import { USAGE_EVENT } from "../usage-stats.ts";
 
 // Verify/review gate. It runs automatically when the agent calls `task_done` and the task left a diff, with or
-// without a todo plan; no diff skips it silently. `/verify` runs the same gate on demand. Every round first runs the
+// without a todo plan; no diff skips it silently. A task_done round runs the check only: reviewers run once, when the
+// whole ticket or spec is done (`verify_gate` at ship) or on demand (`/verify`). Every round first runs the
 // repo's check command (`pibbi.verifyGate.check` in `.pi/settings.json`, captured from the working tree when the
 // repo's base is taken, and by verify_gate as committed at the branch's fork point, so the agent cannot weaken it) with the changed code files as `"$@"`. A failing
-// check goes straight back to the agent, no reviewer launched, and cannot be dismissed; a timed-out one or none
+// check goes straight back to the agent, no reviewer launched, and cannot be dismissed; only its tail goes in the
+// report (CHECK_TAIL characters), the full output to a log file named there, and a passing check posts no output
+// at all, so checks do not fill the agent's context. A timed-out one or none
 // configured leaves the round not verified (a docs-only diff runs no check and that is no gap; one whose code changes
 // are all deletions runs it with no arguments).
 // `pibbi.verifyGate.mode` is on (default; `light` reads as on) or off (task_done skips the gate, /verify still runs).
@@ -216,8 +221,18 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		if (command === undefined) return "unconfigured";
 		const r = await exec("bash", ["-c", command, "check", ...c.tests], { cwd: c.root, timeout: CHECK_TIMEOUT_MS });
 		const out = `${r.stdout}\n${r.stderr}`.trim();
-		const output = (r.killed ? `(killed after ${CHECK_TIMEOUT_MS / 60_000} minutes)\n` : "") + (out.length > 4000 ? `…${out.slice(-4000)}` : out);
-		return { command, ok: !r.killed && r.code === 0, code: r.code, output, killed: r.killed };
+		const ok = !r.killed && r.code === 0;
+		// Failing output past the tail goes to a log file the report names; a passing check's output is never shown.
+		let tail = out;
+		if (!ok && out.length > CHECK_TAIL) {
+			const log = join(tmpdir(), "pibbi-verify-gate", `${basename(c.root)}-${Date.now()}.log`);
+			const saved = await mkdir(dirname(log), { recursive: true })
+				.then(() => writeFile(log, out))
+				.then(() => true, () => false);
+			tail = `…${out.slice(-CHECK_TAIL)}${saved ? `\n(full output: ${log})` : ""}`;
+		}
+		const output = (r.killed ? `(killed after ${CHECK_TIMEOUT_MS / 60_000} minutes)\n` : "") + tail;
+		return { command, ok, code: r.code, output, killed: r.killed };
 	}
 
 	// Collapsed: the short summary (or the content itself when it is already short). Expanded: everything the agent got.
@@ -234,15 +249,15 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		name: "task_done",
 		label: "Task done",
 		description:
-			"Declare the current coding task completely finished. If the task left a diff, the verify gate checks it once this turn ends: the repo's check command first, then reviewers sized by the diff, once per task (later calls re-run the checks only); repos can force the two-reviewer set or turn the gate off.",
-		promptSnippet: "Declare a coding task finished (the verify gate then reviews any diff it left)",
+			"Declare the current coding task completely finished. If the task left a diff, the verify gate runs the repo's check command on it once this turn ends; reviewers run only once the whole ticket or spec is done (verify_gate at ship, or /verify). Repos can turn the gate off.",
+		promptSnippet: "Declare a coding task finished (the verify gate then runs the repo's checks on any diff it left)",
 		promptGuidelines: [
-			"Call task_done once, at the end of the turn, when a coding task is fully finished: every requested change made and nothing left to ask the user. Do not call it for read-only answers, partial progress, or when stopping to ask a question. The verify gate then reviews whatever the task changed; with no diff it is skipped. After fixing verify-gate findings, call it again.",
+			"Call task_done once, at the end of the turn, when a coding task is fully finished: every requested change made and nothing left to ask the user. Do not call it for read-only answers, partial progress, or when stopping to ask a question. The verify gate then runs the repo's checks on whatever the task changed; with no diff it is skipped. After fixing a failing check, call it again.",
 		],
 		parameters: Type.Object({}),
 		async execute() {
 			done = true;
-			return { content: [{ type: "text", text: "Noted. The verify gate reviews any diff when this turn ends." }], details: undefined };
+			return { content: [{ type: "text", text: "Noted. The verify gate checks any diff when this turn ends." }], details: undefined };
 		},
 	});
 
@@ -380,11 +395,12 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			const reports = await Promise.all(
 				todo.map(async (c) => {
 					checked.set(c.root, c.state);
-					// The check runs before any reviewer; one that did not pass launches none. A spent review round: checks only.
+					// The check runs before any reviewer; one that did not pass launches none. A spent review round, or a
+					// task_done round (review waits for the finished ticket or spec): checks only.
 					const check = await runCheck(c);
 					const ran = typeof check === "object" ? check : undefined;
 					const spent = reviewed.has(c.root);
-					const reviewers = (ran && !ran.ok) || spent ? [] : c.reviewers;
+					const reviewers = (ran && !ran.ok) || spent || fromTask ? [] : c.reviewers;
 					// verify_gate only, every round whose check ran and passed: like the check, it re-proves the current state.
 					const skill = only && ran?.ok ? c.check.prove : undefined;
 					const prompts = reviewPrompts(c, prompt, conversation(branch, 6000, c.since), describeCheck(check).note);
