@@ -1,6 +1,6 @@
 {
 	"name": "pibbi",
-	"version": "3.3.3",
+	"version": "3.3.4",
 	"description": "Opinionated Pi distribution as a native package: curated rules, skills, agents, prompts, extensions, the host setup wizard, and bundled pi-lsp/pi-dap",
 	"type": "module",
 	"license": "MIT",

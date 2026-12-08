@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.3.4] - 2026-12-08
+
+### Fixes
+
+- **An option taller than the ask card can now be read to its bottom.** When the focused option's description and preview don't fit in the card, ↑/↓ scroll through it half a window at a time, and focus moves on once its edge is in view. Before, the arrows only moved between options, so the bottom of a tall preview could never be scrolled into view (#118). Verified by `test/ask-user.test.ts`. Nothing to do.
+
 ## [3.3.3] - 2026-12-08
 
 ### Improvements

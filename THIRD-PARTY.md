@@ -183,6 +183,10 @@ is upstream's code, untouched.
   not need `@juicesharp/rpiv-i18n` installed. Behaviour is unchanged.
 - **P8 — the question is plain text** (`view/tab-content-strategy.ts`): upstream
   bolds it; a multi-paragraph question body reads better in the normal weight.
+- **P9 — ↑/↓ scroll through an option taller than the card** (`view/dialog-builder.ts`,
+  `state/build-questionnaire.ts`, `state/questionnaire-session.ts`): half a window per
+  press until its bottom shows, then focus moves on. Since P5 shows every preview in
+  full, a tall one could otherwise never scroll into view.
 
 A machine that also has the npm package installed keeps the npm card: Pi keeps
 the first registration, and packages load in settings order. `/pibbi doctor`

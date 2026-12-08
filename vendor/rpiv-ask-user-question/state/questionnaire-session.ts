@@ -75,6 +75,7 @@ export class QuestionnaireSession {
 	private readonly notesInput: Editor;
 	private readonly inlineInput: Editor;
 	private readonly viewAdapter: QuestionnairePropsAdapter;
+	private readonly scrollFocused: (direction: 1 | -1) => boolean;
 	private readonly keybindings: QuestionnaireRuntime["keybindings"];
 	private readonly editInput: QuestionnaireSessionConfig["editInput"];
 	private readonly collapseKey: string;
@@ -121,6 +122,7 @@ export class QuestionnaireSession {
 		this.notesInput = built.notesInput;
 		this.inlineInput = built.inlineInput;
 		this.viewAdapter = built.adapter;
+		this.scrollFocused = built.scrollFocused;
 
 		this.component = this.assembleComponent(built, config.theme);
 		this.viewAdapter.apply(this.state);
@@ -161,7 +163,15 @@ export class QuestionnaireSession {
 
 	dispatch(data: string): void {
 		if (this.inputEditorOpen) return;
-		const action = routeKey(data, this.state, this.runtime());
+		const runtime = this.runtime();
+		const action = routeKey(data, this.state, runtime);
+		// Pibbi fork: ↑/↓ first scroll through a focused option taller than the card.
+		const kb = runtime.keybindings;
+		const direction = kb.matches(data, "tui.select.down") ? 1 : kb.matches(data, "tui.select.up") ? -1 : 0;
+		if (action.kind === "nav" && direction !== 0 && this.scrollFocused(direction)) {
+			this.viewAdapter.apply(this.state);
+			return;
+		}
 		if (action.kind === "ignore") {
 			this.handleIgnoreInline(data);
 			return;

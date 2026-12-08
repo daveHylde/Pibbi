@@ -109,6 +109,12 @@ export class DialogView implements StatefulView<DialogProps> {
 	private readonly config: DialogConfig;
 	private readonly questionStrategy: TabContentStrategy;
 	private readonly submitStrategy: TabContentStrategy | undefined;
+	// Pibbi fork: rows scrolled into a focused item taller than the scroll window, the rows it
+	// can scroll at the last render, and the focus they belong to (a new focus starts at its top).
+	private itemScroll = 0;
+	private itemOverflow = 0;
+	private itemStep = 1;
+	private itemFocus = "";
 
 	constructor(config: DialogConfig, initialProps: DialogProps) {
 		this.config = config;
@@ -140,6 +146,17 @@ export class DialogView implements StatefulView<DialogProps> {
 
 	handleInput(_data: string): void {}
 
+	/**
+	 * Pibbi fork: ↑/↓ on a focused item taller than the scroll window scroll within it, half a
+	 * window per press, before focus moves on. Returns false when the item fits or the window is
+	 * already at that end, so the key moves focus as before.
+	 */
+	scrollFocused(direction: 1 | -1): boolean {
+		if (direction > 0 ? this.itemScroll >= this.itemOverflow : this.itemScroll <= 0) return false;
+		this.itemScroll = Math.max(0, Math.min(this.itemOverflow, this.itemScroll + direction * this.itemStep));
+		return true;
+	}
+
 	// Invalidation is driven by `QuestionnairePropsAdapter.invalidate()`, which
 	// owns the full set of renderables (binding registries + extras like
 	// `notesInput`). DialogView has no cached layout of its own.
@@ -167,6 +184,7 @@ export class DialogView implements StatefulView<DialogProps> {
 		// Pibbi fork: the card holds one height for the whole round — the tallest question tab
 		// in any focus state — so moving the cursor or switching tabs never resizes it. The
 		// padding sits above the footer (upstream padded below it, a dead band under the hint).
+		this.itemOverflow = 0;
 		if (natural.length <= termRows) {
 			const trimmed = trimTrailingBlanks(natural);
 			const target = Math.min(termRows, this.roundHeight(width, topFixed));
@@ -194,7 +212,19 @@ export class DialogView implements StatefulView<DialogProps> {
 		const focusedRange = state.notesVisible
 			? this.notesFocusRange(natural.slice(top, top + middleRows), strategy, width, windowRows)
 			: offsetRange(strategy.focusedItemRowRange(width, state), rowsBeforeBody);
-		const scrollStart = computeScrollStart(focusedRange, 0, windowRows, middleRows);
+		let scrollStart = computeScrollStart(focusedRange, 0, windowRows, middleRows);
+		const focus = `${state.currentTab}:${state.optionIndex}:${state.notesVisible}`;
+		if (focus !== this.itemFocus) {
+			this.itemFocus = focus;
+			this.itemScroll = 0;
+		}
+		const focusedHeight = focusedRange ? focusedRange[1] - focusedRange[0] : 0;
+		this.itemOverflow = state.notesVisible ? 0 : Math.max(0, focusedHeight - windowRows);
+		this.itemStep = Math.max(1, Math.floor(windowRows / 2));
+		this.itemScroll = Math.min(this.itemScroll, this.itemOverflow);
+		if (focusedRange && this.itemOverflow > 0) {
+			scrollStart = Math.min(focusedRange[0] + this.itemScroll, middleRows - windowRows);
+		}
 		const scrollableMiddle = natural.slice(top + scrollStart, top + scrollStart + windowRows);
 		const focusedInWindow = offsetRange(focusedRange, -scrollStart);
 		decorateOverflow(
