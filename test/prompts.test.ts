@@ -110,6 +110,10 @@ test("/to-tickets self-lints the breakdown and fixes it before publishing, witho
 	assert.match(step, /only then publish/i, "self-lint must run before publishing");
 });
 
+test("/implement keeps ticket code in the main thread", () => {
+	assert.match(prompts().get("implement")!.body, /This session writes the ticket's code itself; subagents only explore, research and verify/);
+});
+
 test("/implement-spec runs each ticket in a twin subagent it owns, never a herdr tab", () => {
 	const body = prompts().get("implement-spec")!.body;
 	assert.match(body, /one fresh `general-purpose` subagent run in the background, with no model or thinking override/);
