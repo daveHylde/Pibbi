@@ -5,6 +5,7 @@
 ### Changes
 
 - **spin-up-local and stop-local ship as engineering skills.** Running the current branch locally for the user to test (deps, backends, frontend) and tearing that run down, keeping data, are vendored from the personal copies; each defers to a repo's own skill of the same name. The productivity and engineering skill READMEs and the root README's suite table list the shipped-but-unlisted `catch`, `spec-branch` and `auto-handoff` alongside them. Closes #136. Verified by `test/prompts.test.ts`.
+- **Bare `/name` skill commands are on by default.** A fresh install gets them without editing settings: the host-setup defaults now write `enableSkillCommands: true` into machines that have no opinion, and `pibbi-setup` writes the key only when you explicitly toggle the commands off (then it writes `false` — a host's own value is never overwritten). The runtime gate is untouched: unset means on, and an explicit `false` still keeps bare `/name` commands and their argument hints out of autocomplete. Closes #135. Verified by `test/host-setup.test.ts` and `test/skill-commands.test.ts`.
 
 ## [3.6.0] - 2026-12-08
 

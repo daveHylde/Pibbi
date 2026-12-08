@@ -6,9 +6,12 @@
  * host did not vouch for — the check that stops `~/.pi/agent` quietly re-growing its own copies.
  */
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { parseHostConfig } from "../extensions/host-config.ts";
@@ -19,6 +22,68 @@ test("missingSettings: reports absent keys only, never a differing value", () =>
 	assert.deepEqual(Object.keys(missing).sort(), Object.keys(SETTINGS_DEFAULTS).filter((k) => k !== "theme" && k !== "quietStartup").sort());
 	assert.equal("theme" in missing, false);
 	assert.equal("defaultProjectTrust" in SETTINGS_DEFAULTS, false, "a distribution must not decide whom you trust");
+});
+
+test("SETTINGS_DEFAULTS: skill commands are on, opt-out stays the explicit value", () => {
+	assert.equal(SETTINGS_DEFAULTS.enableSkillCommands, true);
+});
+
+test("applyDefaults: writes enableSkillCommands true only into settings that lack it", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "pibbi-skillcmds-"));
+	await writeFile(join(dir, "settings.json"), `${JSON.stringify({ enableSkillCommands: false }, null, 2)}\n`);
+	await applyDefaults(dir);
+	const read = async (file: string) => JSON.parse(await import("node:fs/promises").then((fs) => fs.readFile(file, "utf8")));
+	assert.equal((await read(join(dir, "settings.json"))).enableSkillCommands, false, "the host's opt-out stays");
+	const fresh = await mkdtemp(join(tmpdir(), "pibbi-skillcmds-"));
+	await writeFile(join(fresh, "settings.json"), "{}\n"); // a missing file is Pi's to create
+	await applyDefaults(fresh);
+	assert.equal((await read(join(fresh, "settings.json"))).enableSkillCommands, true);
+});
+
+/** Run the setup wizard in a throwaway agent dir, pi-lsp.json pre-made so its ask is skipped. */
+async function runWizard(dir: string, answers: string) {
+	await writeFile(join(dir, "pi-lsp.json"), "{}\n");
+	return spawnSync(fileURLToPath(new URL("../scripts/pibbi-setup", import.meta.url)), {
+		input: `${answers}\n`,
+		encoding: "utf8",
+		env: { ...process.env, PI_CODING_AGENT_DIR: dir },
+	});
+}
+
+/** A settings.json that is absent reads as an empty object. */
+async function readSettings(dir: string): Promise<Record<string, unknown>> {
+	try {
+		return JSON.parse(await readFile(join(dir, "settings.json"), "utf8")) as Record<string, unknown>;
+	} catch {
+		return {};
+	}
+}
+
+test("pibbi-setup: opting out of skill commands writes enableSkillCommands false, once", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "pibbi-wizard-"));
+	// Asks in order: host config, jev, skill-commands opt-out, setup marker.
+	const run = await runWizard(dir, "n\nn\ny\nn");
+	assert.equal(run.status, 0, run.stderr + run.stdout);
+	assert.deepEqual(await readSettings(dir), { enableSkillCommands: false });
+	assert.equal(existsSync(join(dir, ".pibbi-setup.json")), false, "an unanswered marker ask marks nothing");
+});
+
+test("pibbi-setup: the default keeps skill commands on and writes no settings key", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "pibbi-wizard-"));
+	const run = await runWizard(dir, "n\nn\nn\nn");
+	assert.equal(run.status, 0, run.stderr + run.stdout);
+	assert.equal(existsSync(join(dir, "settings.json")), false, "the wizard writes settings only on an explicit toggle");
+});
+
+test("pibbi-setup: a host's explicit false is reported, not asked about", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "pibbi-wizard-"));
+	await writeFile(join(dir, "settings.json"), `${JSON.stringify({ enableSkillCommands: false }, null, 2)}\n`);
+	// Asks in order: host config, jev, setup marker — no skill-commands ask. A third "y" would
+	// toggle skill commands off if the wizard asked, and leave the marker unmarked.
+	const run = await runWizard(dir, "n\nn\ny");
+	assert.equal(run.status, 0, run.stderr + run.stdout);
+	assert.deepEqual(await readSettings(dir), { enableSkillCommands: false });
+	assert.equal(existsSync(join(dir, ".pibbi-setup.json")), true, "the third answer reached the marker ask");
 });
 
 test("missingKeys: one level deep, non-objects treated as empty", () => {
