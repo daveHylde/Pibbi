@@ -469,7 +469,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 				return result;
 			}
 			if (step === "not verified") {
-				// Nothing to fix, so no turn; the unverified repos keep their base for a later /verify, which reviews them again.
+				// Nothing to fix, so no turn; the unverified repos keep their base for a later /verify, which checks them again
+				// and reviews them only if their review round is not spent.
 				for (const c of todo) {
 					rounds.delete(c.root);
 					failedRounds.delete(c.root);
