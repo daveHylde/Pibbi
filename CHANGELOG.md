@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.5.1] - 2026-12-08
+
+### Fixes
+
+- **An inline ask card may use nearly the full terminal height.** The card's cap was 70% of the terminal's rows, so tall cards started scrolling with a third of the screen left over. It is now the terminal height less 6 rows for the rest of Pi's dock (status line, widgets, footer), still at least 12. On a 24-row terminal that is 18 rows instead of 16; on 50 rows, 44 instead of 35. Short cards stay short. Closes #119. Verified by `test/ask-user.test.ts`. Nothing to do.
+
 ## [3.5.0] - 2026-12-08
 
 ### Improvements

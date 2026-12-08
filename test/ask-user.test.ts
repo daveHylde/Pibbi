@@ -482,6 +482,17 @@ test("the key hint wraps between parts instead of clipping", async () => {
 	assert.deepEqual(new WrappedHint("a · b", (s) => s, 1).render(80), [" a · b"], "fits → one row");
 });
 
+test("an inline card may grow to the terminal height less Pi's dock reserve (#119)", async () => {
+	const { resolvePresentation } = await import("../vendor/rpiv-ask-user-question/presentation.ts");
+	const inline = resolvePresentation();
+	inline.release?.();
+	assert.deepEqual(
+		[10, 18, 24, 40, 50].map(inline.rowBudget),
+		[10, 12, 18, 34, 44],
+		"rows − 6, at least 12, never past the terminal",
+	);
+});
+
 test("the card takes Pi's editor slot; a parallel question stacks as an overlay", async () => {
 	const { resolvePresentation } = await import("../vendor/rpiv-ask-user-question/presentation.ts");
 	const first = resolvePresentation();

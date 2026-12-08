@@ -83,9 +83,10 @@ keystrokes edit the buffer, so `n` types an `n`. Pasted line breaks are preserve
 
 The questionnaire opens in Pi's editor area, below the transcript — where Pi's own select
 and input prompts appear. The transcript keeps scrolling with `PageUp`/`PageDown` and the
-wheel while the dialog keeps its own keys. The dialog takes at most 70% of the terminal
-height (at least 12 rows); a taller questionnaire scrolls its options inside that space,
-keeping the header, the question, the focused option and the key hints visible.
+wheel while the dialog keeps its own keys. The dialog takes at most the terminal height
+less 6 rows for the rest of Pi's dock (at least 12 rows); a taller questionnaire scrolls
+its options inside that space, keeping the header, the question, the focused option and
+the key hints visible.
 
 Wheel and trackpad scrolling reach the transcript only when the terminal reports them as
 mouse events. A terminal with mouse reporting turned off (Warp, for one) converts them
