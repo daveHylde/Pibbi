@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.0.3] - 2026-12-08
+
+### Fixes
+
+- **A final reply's bottom line shows the green ✔, not the blue progress-note icon.** A sitrep that opens with an unmarked bottom line ("Yes, we're done.") and carries status marks below rendered that line like a progress note: blue ⓘ, blue text. The bottom line now renders as a ✔ line (green icon, bold first sentence); a reply with no marks still gets the blue icon. While a reply streams, its lead stays blue until the first mark arrives. Verified by `test/status-icons.test.ts`. Nothing to do.
+
 ## [3.0.2] - 2026-12-08
 
 ### Fixes
