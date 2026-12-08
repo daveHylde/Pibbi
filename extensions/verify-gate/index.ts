@@ -441,7 +441,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 						checkFailed: j.checksOk === false,
 						reviewedNow: reviewers.length > 0,
 						unconfigured: check === "unconfigured",
-						stale: [...texts, proveReport].some((t) => t !== undefined && staleAgent(t)),
+						stale: reviewers.some((r) => j.status[r] === "not verified" && staleAgent(reports[r] ?? "")) || (j.prove === "not verified" && staleAgent(proveReport ?? "")),
 						stalled: !!ran?.killed || reviewers.some((r) => j.status[r] === "not verified" && !staleAgent(reports[r] ?? "")),
 						proveMissing: j.prove === "not verified" && !staleAgent(proveReport ?? ""),
 						line,
