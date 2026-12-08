@@ -4,7 +4,7 @@ Opinionated distribution of the [Pi coding agent](https://pi.dev): behavioral
 rules, Matt Pocock's skills suite, roles that select them, switchable model
 profiles, subagent roles, LSP/DAP tools bundled in, a dependency doctor, a host setup wizard,
 and the tooling Pibbi's own sessions run on (slim payloads, the verify gate,
-context-budget compaction, handoff, rewind). Stable at v2.0.0.
+context-budget compaction, handoff, rewind). Stable at v3.x.
 
 ## Install
 
@@ -47,7 +47,7 @@ and Pibbi leaves it alone.
 - **Matt Pocock's engineering flow**, vendored: grill → spec → tickets →
   implement → review → retro, plus TDD, debugging and domain-modeling skills.
 - **The role decides the flow**: `developer` by default (the engineering chain,
-  all eight rules, LSP/DAP, jev), `designer` as the second preset.
+  all nine rules, LSP/DAP, jev), `designer` as the second preset.
 - **Provider-agnostic**: Pibbi ships no provider of its own; profiles name
   the relays you already use, and account-bound providers stay in your own config.
 - **Subagents inherit the session**: same provider/profile, same thinking
@@ -229,7 +229,7 @@ default.
 
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
-| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress` | all eight | icons, LSP, DAP, jev |
+| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress` | all nine | icons, LSP, DAP, jev |
 | `designer` | `productivity`, `misc` | `user-input`, `output-style` | icons |
 
 `/pibbi role` prints the active role, its selection and every known role;
@@ -922,13 +922,13 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
 vendored into `skills/` — 40 skills, MIT, upstream commit recorded in
-[`THIRD-PARTY.md`](THIRD-PARTY.md). Nothing is required from you: they are
+[`THIRD-PARTY.md`](THIRD-PARTY.md), with Pibbi's own skills beside them (47 in
+total). Nothing is required from you: they are
 discoverable as `/<name>` and `/skill:<name>` (and advertised to the model when
 the skill is model-invocable) as soon as the package loads.
 
 | Suite | Skills | For |
 | --- | --- | --- |
-<<<<<<< HEAD
 | `engineering/` | 24 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `shippediduda`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills`, `spin-up-local`, `stop-local`, plus Pibbi's own `context7-mcp` (library docs via the bundled Context7 MCP server) |
 | `productivity/` | 10 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents`, `catch`, `spec-branch`, `auto-handoff` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
@@ -967,9 +967,11 @@ mislead the model. The snapshot is verbatim apart from shortened
 applies — Pibbi refreshes it on an upstream release and records the new commit
 (see [`THIRD-PARTY.md`](THIRD-PARTY.md#refreshing-the-snapshot)).
 
-Want your own skills alongside? Keep them in `~/.agents/skills/` or the
-project's `.agents/skills/`; Pibbi's vendored set never touches them. Which
-suites a session gets is the active role's call — see [Roles](#roles).
+The vendored suite READMEs speak of upstream's plugin — suites excluded until
+they graduate, `npx skills` installs — but in Pibbi everything ships and the
+active role decides which suites a session gets. Want your own skills
+alongside? Keep them in `~/.agents/skills/` or the project's
+`.agents/skills/`; Pibbi's vendored set never touches them. See [Roles](#roles).
 
 ## Language servers and debugging
 
