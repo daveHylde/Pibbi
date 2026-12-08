@@ -64,6 +64,8 @@ export interface QuestionnaireBuilt {
 	inlineInput: Editor;
 	render: (width: number) => string[];
 	invalidate: () => void;
+	/** Pibbi fork: scroll within a focused item taller than the window (`DialogView.scrollFocused`). */
+	scrollFocused: (direction: 1 | -1) => boolean;
 }
 
 function editorTheme(theme: Theme): EditorTheme {
@@ -273,6 +275,7 @@ class QuestionnaireBuilder {
 			// the terminal's full width and redraws its rule edge to edge (see card-band.ts).
 			render: (w) => frameBand(dialog.render(cardBand(w).inner), w, (width) => this.theme.fg("dim", "─".repeat(width))),
 			invalidate: () => adapter.invalidate(),
+			scrollFocused: (direction) => dialog.scrollFocused(direction),
 		};
 	}
 }

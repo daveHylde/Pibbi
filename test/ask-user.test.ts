@@ -404,6 +404,70 @@ test("the card grows to fit and scrolls only past the terminal, focus in view, h
 	assert.ok(short.some((row) => /^[↑↕]$/u.test(row.trim())), "overflow marked");
 });
 
+test("an option taller than the card scrolls through to its bottom before focus moves on", async () => {
+	const DialogView = await loadDialogView();
+	const { OptionListView } = await import("../vendor/rpiv-ask-user-question/view/components/option-list-view.ts");
+	const { PreviewPane } = await import("../vendor/rpiv-ask-user-question/view/components/preview/preview-pane.ts");
+	const question = {
+		question: "Ship it?",
+		header: "Q1",
+		options: [
+			{ label: "Tall", description: `${"word ".repeat(400)}LASTWORD` },
+			{ label: "Short", description: "Brief." },
+		],
+	};
+	const items = [
+		...question.options.map((o) => ({ kind: "option" as const, label: o.label, description: o.description })),
+		{ kind: "other" as const, label: "Type something." },
+	];
+	const optionList = new OptionListView({ items, theme: plainSelectTheme });
+	optionList.setProps({ selectedIndex: 0, focused: true, inputBuffer: "" });
+	const preview = new PreviewPane({ question, optionListView: optionList });
+	const state = {
+		currentTab: 0,
+		optionIndex: 0,
+		inputMode: false,
+		notesVisible: false,
+		answers: new Map(),
+		multiSelectChecked: new Set<number>(),
+		customDraftsByTab: new Map(),
+		notesByTab: new Map(),
+		submitChoiceIndex: 0,
+		notesDraft: "",
+	};
+	const dialog = new DialogView(
+		{
+			theme: plainTheme,
+			questions: [question],
+			tabBar: undefined,
+			notesInput: {} as never,
+			isMulti: false,
+			tabsByIndex: [{ optionList, preview }],
+			getTerminalRows: () => 20,
+			collapseKey: "off",
+			notesKey: "n",
+		},
+		{ state: state as never, activePreviewPane: preview },
+	);
+	const first = dialog.render(78);
+	assert.ok(first.some((row) => row.startsWith("1  Tall")), "starts at the option's top");
+	assert.ok(!first.some((row) => row.includes("LASTWORD")), "its bottom is out of view");
+	assert.equal(dialog.scrollFocused(-1), false, "↑ at the top moves focus as before");
+	let presses = 0;
+	while (dialog.scrollFocused(1)) {
+		dialog.render(78);
+		assert.ok(++presses < 50, "scrolling ends");
+	}
+	assert.ok(presses > 0, "↓ scrolls within the tall option");
+	assert.ok(dialog.render(78).some((row) => row.includes("LASTWORD")), "its bottom comes into view");
+	assert.equal(dialog.scrollFocused(1), false, "↓ at the bottom moves focus as before");
+	assert.equal(dialog.scrollFocused(-1), true, "↑ scrolls back up");
+	optionList.setProps({ selectedIndex: 1, focused: true, inputBuffer: "" });
+	dialog.setProps({ state: { ...state, optionIndex: 1 } as never, activePreviewPane: preview });
+	dialog.render(78);
+	assert.equal(dialog.scrollFocused(1), false, "a short option never scrolls");
+});
+
 test("the key hint wraps between parts instead of clipping", async () => {
 	const { WrappedHint } = await import("../vendor/rpiv-ask-user-question/view/components/wrapped-hint.ts");
 	const parts = ["enter select", "↑↓ move", "tab next", "esc cancel", "Ctrl+] collapse", "shift+enter newline", "ctrl+u clear"];
