@@ -516,32 +516,35 @@ Ported from [`@mobrienv/pi-tidy-tools`](https://github.com/mikeyobrien/pi-tidy-t
 Pibbi's `user-input` rule routes every question through the ask-user tool, and
 the card is Pibbi's too: `vendor/rpiv-ask-user-question/` is
 [`@juicesharp/rpiv-ask-user-question`](https://www.npmjs.com/package/@juicesharp/rpiv-ask-user-question)
-2.16.0's published tree with four patches, recorded in
+2.16.0's published tree with seven patches, recorded in
 [`THIRD-PARTY.md`](THIRD-PARTY.md).
 
 The card is a **band across the whole terminal**, the way Pi's dock is: its rules
 run edge to edge, its closing border is gone, and every line of text keeps the
 transcript's 3-cell icon column and 75-cell center — so labels start where reply
 text starts and the leftover columns are padding around the text, not a slab
-floating mid-page. One row per option: the plain digit in the icon column,
-accented on the live row, and that row alone carries its description. The
-unnumbered `Next` row takes `→`:
+floating mid-page. The card shows everything needed to decide: each option is
+the plain digit in the icon column, accented on the live row, then its label
+and its full description, focused or not. The unnumbered `Next` row takes `→`:
 
 ```text
 1  Write the spec
    One ticket per deliverable.
 2  Write the tickets
+   One ticket per slice, no spec.
 3  Type something.
 ```
 
 The pointer is gone because the accented digit is the cursor. Above the list
-sits one plain tab line — `Layout ✓ · Glyphs · Submit`, the live tab accented —
-and below it one dim hint: `enter select · ↑↓ move · n notes · tab next · esc
+sits the plain tab line — `Layout ✓ · Glyphs · Submit`, the live tab accented,
+wrapping between tabs so every header shows in full (a call takes up to 12
+questions) — and below it one dim hint: `enter select · ↑↓ move · n notes · tab next · esc
 cancel · Ctrl+] collapse`. Interaction is upstream's, unchanged: arrows
 navigate, `Enter` selects, `n` opens notes, `Tab` moves on, `Ctrl+]` collapses,
-`Esc` cancels, and a multi-question call keeps its tabs and submit tab. Previews
-stack inside the band and fill its column, since the 78-cell text block is under
-the side-by-side threshold.
+`Esc` cancels, and a multi-question call keeps its tabs and submit tab. Every
+option's preview shows in full, in its own box under its description at the
+card's width. The card grows to fit its content and scrolls only when taller
+than the terminal, keeping the focused option in view under the question.
 
 It is a fork, not a vendored copy, because Pi 1.7.0 gives an extension no hook
 into another extension's dialog: `registerToolRenderer` draws transcript tool

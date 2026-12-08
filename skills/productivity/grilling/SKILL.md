@@ -7,23 +7,18 @@ Interview the user relentlessly until you reach a shared understanding. Map this
 
 Work the tree in **rounds**. The **frontier** is every decision whose prerequisites are already settled: the questions you can ask _now_ without guessing at answers you haven't heard yet. Ask the whole frontier in one round: number each question and give your recommended answer. Then wait for the user's answers before the next round.
 
-Format a round like so:
+Ask each round in the ask-user tool, never in your message: one card per
+question, in frontier order, up to 12 per call; a bigger frontier continues
+in the next call, numbering on. Each card is one question of the round:
 
-```
-❓ **Q1** - **<question title>**: <question body, might be multiple paragraphs, including multiple choices>
-
-➡️ <your recommended answer>
-
----
-
-❓ **Q2** - **<question title>**: <question body, might be multiple paragraphs, including multiple choices>
-
-➡️ <your recommended answer>
-```
+- header: `Q<n>`
+- question: `<question title>: <question body, might be multiple paragraphs,
+  including multiple choices>`
+- options: your recommended answer first, labelled `(Recommended)`, its
+  description giving your reasoning; then each other choice, its description
+  the full choice.
 
 Word each question so "yes" accepts your recommended answer.
-
-The ask-user tool makes answering easier; it never replaces the round. Write the full round above in your message first, every body, choice and reason intact, then put the same round in the ask-user tool: one card per question, header `Q<n>`, recommended option first, four cards per call. Cards stay short because they point back to the full text, so keep all the detail in the prose. When a choice needs more than a short description, put its full text in that option's preview.
 
 Each round the user answers reshapes the tree: settled decisions push the frontier outward and unblock questions that depended on them. Recompute the frontier and ask the next round. A question whose answer depends on another question still open in this round belongs to a _later_ round, not this one.
 

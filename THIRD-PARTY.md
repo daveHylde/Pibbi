@@ -107,7 +107,7 @@ to the first. So the only way to draw the card in Pibbi's layout is to own the
 card. Card interaction — keys, notes, collapse, custom answers, the submit tab —
 is upstream's code, untouched.
 
-### The four local patches
+### The seven local patches
 
 - **P1 — the card is a full-width band** (`presentation.ts`,
   `ask-user-question.ts`, `view/card-band.ts` new, `view/option-marker.ts`).
@@ -130,7 +130,7 @@ is upstream's code, untouched.
   collapse one row tall instead (`ask-user-question.ts`).
 - **P2 — option numbers move into the icon column** (`view/option-marker.ts`,
   new; `view/components/wrapping-select.ts`, `multi-select-view.ts`,
-  `submit-picker.ts`, `view/components/preview/preview-layout-decider.ts`).
+  `submit-picker.ts`).
   Upstream draws `❯ 1. Label`: pointer, number and separator inline. Pibbi draws
   the plain digit in the icon column and the label in the center column — a
   Nerd Font digit-in-box glyph reads as an anonymous square in a font that has
@@ -147,13 +147,40 @@ is upstream's code, untouched.
   `view/tab-content-strategy.ts`, `view/components/preview/*`). Upstream's card
   is airy and its chrome is heavy: a description row under every option, a tab
   bar of three glyph vocabularies, a closing border under a footer hint that
-  spells out every key twice over. Pibbi renders the description on the live row
-  only, one plain tab line, telegraphic hint copy, no closing border (the dock's
-  rule ends the band), no residual spacer under the footer, no notes-affordance
-  row under the preview, and a preview box that fills the column instead of
-  hugging its content. The height-equalising machinery those two removed rows fed
-  (`getBodyHeight`, `TabContentStrategy.bodyHeight`, `TabComponents.bodyHeights`)
-  went with them, so `blockHeight` is exactly `renderBlock(...).length`.
+  spells out every key twice over. Pibbi renders one plain tab line, telegraphic
+  hint copy, no closing border (the dock's rule ends the band), no residual
+  spacer under the footer, no notes-affordance row under the preview, and a
+  preview box that fills the column instead of hugging its content. The
+  height-equalising machinery the removed rows fed (`getBodyHeight`,
+  `TabContentStrategy.bodyHeight`, `TabComponents.bodyHeights`) went with them.
+- **P5 — the card shows everything** (`view/components/wrapping-select.ts`,
+  `multi-select-view.ts`, `option-list-view.ts`, `tab-bar.ts`,
+  `view/components/preview/*`, `view/dialog-builder.ts`, `view/scroll-window.ts`,
+  `view/tab-content-strategy.ts`, `state/build-questionnaire.ts`). Everything the user needs to decide is on the
+  card, never behind the cursor. Every option shows its description, focused or
+  not, on single- and multi-select cards, and multi-select labels wrap like
+  single-select ones instead of ending in `…`. Every option's preview renders in
+  full in its own bordered box under its description, at the card's width:
+  upstream's focused-option side pane, its stacked fallback, the 15–20-row cap
+  with its "lines hidden" count, the "No preview available" placeholder and the
+  row allowance the dialog fed the pane are gone (`preview-layout-decider.ts`
+  deleted, `PreviewPane` is the option list). The option list has no 10-row
+  window: the card grows to its content, still one height for the round (the
+  tallest tab), and only a card taller than the terminal scrolls, keeping the
+  focused option in view under the pinned question. The tab bar wraps between
+  tabs onto as many rows as it needs, every header in full, and the dialog
+  measures its rows. Parameter properties in `multi-select-view.ts` and
+  `tab-content-strategy.ts` became explicit fields so `test/ask-user.test.ts`
+  can load them.
+- **P6 — up to 12 questions, no length caps** (`tool/types.ts`,
+  `ask-user-question.ts`). `MAX_QUESTIONS` is 12 (upstream 4), so a grilling
+  round fits one call; options stay 2–4. The `maxLength` caps on `header` (16)
+  and `label` (60) are gone, and the field descriptions only say what each field
+  is; the default tool description and guidelines drop the "concise (1-5
+  words)" and side-by-side wording.
+- **P7 — the optional i18n peer is imported by a non-literal specifier**
+  (`state/i18n-bridge.ts`), so typechecking a test that reaches the module does
+  not need `@juicesharp/rpiv-i18n` installed. Behaviour is unchanged.
 
 A machine that also has the npm package installed keeps the npm card: Pi keeps
 the first registration, and packages load in settings order. `/pibbi doctor`
@@ -171,7 +198,7 @@ npm pack @juicesharp/rpiv-ask-user-question@$V            # → juicesharp-rpiv-
 tar -xzf juicesharp-rpiv-ask-user-question-$V.tgz         # → package/
 rm -rf vendor/rpiv-ask-user-question                      # the whole tree, patches included
 mv package vendor/rpiv-ask-user-question                  # keep locales/, docs/, LICENSE
-# re-apply P1–P4 above by hand; view/option-marker.ts and view/card-band.ts are new and keep their Pibbi headers
+# re-apply P1–P7 above by hand; view/option-marker.ts and view/card-band.ts are new and keep their Pibbi headers
 npm install --no-audit --no-fund                          # its deps may have moved
 npm test && npx tsc --noEmit && npm run smoke
 ```
@@ -180,7 +207,9 @@ npm test && npx tsc --noEmit && npm run smoke
 upstream's own tsconfig, and it typechecks against the pi-tui typings of the
 release it was published with. What Pibbi checks is that the patches survive:
 `test/ask-user.test.ts` asserts the band geometry at several widths, the
-padding and edge-to-edge rules `frameBand()` draws, and the plain-digit markers;
+padding and edge-to-edge rules `frameBand()` draws, the plain-digit markers, and
+P5–P6: descriptions and previews on every option, wrapped tabs and labels, no row
+cap, and the 12-question schema;
 the smoke asserts a real Pi offers `ask_user_question` from the vendored entry.
 
 ## lnilluv's pi-opencode-go-rotation

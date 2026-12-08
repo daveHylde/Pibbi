@@ -1,11 +1,11 @@
 import { type Static, Type } from "typebox";
 import { LABELS_BY_KIND, ROW_INTENT_META } from "../state/row-intent.ts";
 
-export const MAX_QUESTIONS = 4;
+// Pibbi fork: up to 12 questions per call (upstream 4), so a grilling round fits one call;
+// header and label carry no length cap (upstream 16 and 60), the card wraps them.
+export const MAX_QUESTIONS = 12;
 export const MIN_OPTIONS = 2;
 export const MAX_OPTIONS = 4;
-export const MAX_HEADER_LENGTH = 16;
-export const MAX_LABEL_LENGTH = 60;
 
 /**
  * User-facing labels for the three runtime sentinel rows, keyed by their
@@ -39,29 +39,25 @@ export type ReservedLabel = (typeof RESERVED_LABELS)[number];
 
 export const OptionSchema = Type.Object({
 	label: Type.String({
-		maxLength: MAX_LABEL_LENGTH,
-		description: `MAX ${MAX_LABEL_LENGTH} CHARACTERS — hard limit, requests over the limit are rejected. The display text for this option that the user will see and select. Should be concise (1-5 words) and clearly describe the choice.`,
+		description: "The option the user selects.",
 	}),
 	description: Type.String({
-		description:
-			"Explanation of what this option means or what will happen if chosen. Useful for providing context about trade-offs or implications.",
+		description: "The choice's full text: what it means, what follows from it, its trade-offs.",
 	}),
 	preview: Type.Optional(
 		Type.String({
 			description:
-				"Optional preview content rendered when this option is focused. Use for mockups, code snippets, or visual comparisons that help users compare options. See the tool description for the expected content format.",
+				"Optional markdown shown in a box under the option's description: mockups, code snippets, or visual comparisons. Single-select only.",
 		}),
 	),
 });
 
 export const QuestionSchema = Type.Object({
 	question: Type.String({
-		description:
-			'The complete question to ask the user. Should be clear, specific, and end with a question mark. Example: "Which library should we use for date formatting?" If multiSelect is true, phrase it accordingly, e.g. "Which features do you want to enable?"',
+		description: "The question with its full body: background, the choices and what hangs on them.",
 	}),
 	header: Type.String({
-		maxLength: MAX_HEADER_LENGTH,
-		description: `MAX ${MAX_HEADER_LENGTH} CHARACTERS — hard limit, requests over the limit are rejected. Very short chip/tag shown next to the question. Examples: "Auth method", "Library", "Approach".`,
+		description: "The question's tab chip.",
 	}),
 	options: Type.Array(OptionSchema, {
 		minItems: MIN_OPTIONS,
@@ -81,7 +77,7 @@ export const QuestionSchema = Type.Object({
 export const QuestionsSchema = Type.Array(QuestionSchema, {
 	minItems: 1,
 	maxItems: MAX_QUESTIONS,
-	description: "Questions to ask the user (1-4 questions)",
+	description: `Questions to ask the user (1-${MAX_QUESTIONS} questions)`,
 });
 
 export const QuestionParamsSchema = Type.Object({

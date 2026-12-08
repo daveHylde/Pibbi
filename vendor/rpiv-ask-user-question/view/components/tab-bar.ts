@@ -1,5 +1,5 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth } from "@earendil-works/pi-tui";
+import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import type { StatefulView } from "../stateful-view.ts";
 
 /** Pibbi fork: the tab line is words and one check mark, nothing else. */
@@ -41,7 +41,7 @@ export class TabBar implements StatefulView<TabBarProps> {
 	invalidate(): void {}
 
 	render(width: number): string[] {
-		// Pibbi fork: one plain line — `Layout ✓ · Glyphs · Submit`, the live tab accented.
+		// Pibbi fork: plain words — `Layout ✓ · Glyphs · Submit`, the live tab accented.
 		// Upstream's `←  □ Layout   ■ Glyphs   ✓ Submit  →` put three glyph vocabularies on
 		// one row and out-shouted the question it was labelling.
 		const pieces = this.props.tabs.map((tab) => {
@@ -54,6 +54,28 @@ export class TabBar implements StatefulView<TabBarProps> {
 			? this.theme.fg("accent", this.theme.bold(SUBMIT_TAB_LABEL))
 			: this.theme.fg(submit.allAnswered ? "success" : "dim", SUBMIT_TAB_LABEL);
 		pieces.push(submitLabel);
-		return [truncateToWidth(pieces.join(TAB_SEPARATOR), width, "")];
+		return packTabs(pieces, Math.max(1, width));
 	}
+}
+
+/**
+ * Pibbi fork: the tab line wraps between tabs onto as many rows as it needs, so every header
+ * shows in full (a call carries up to 12). A header wider than the row wraps on its own rows.
+ */
+function packTabs(pieces: readonly string[], width: number): string[] {
+	const rows: string[] = [];
+	let row = "";
+	for (const piece of pieces) {
+		const joined = row === "" ? piece : `${row}${TAB_SEPARATOR}${piece}`;
+		if (visibleWidth(joined) <= width) {
+			row = joined;
+			continue;
+		}
+		if (row !== "") rows.push(row);
+		const segments = wrapTextWithAnsi(piece, width);
+		rows.push(...segments.slice(0, -1));
+		row = segments[segments.length - 1] ?? "";
+	}
+	if (row !== "") rows.push(row);
+	return rows;
 }

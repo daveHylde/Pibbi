@@ -38,10 +38,14 @@ const SAVED_NOTE_LABEL = "Note for this answer:";
  * not crowd the card: the saved-note row and the submit prompt.
  */
 class OneLineClippedText implements Component {
-	constructor(
-		private readonly text: string,
-		private readonly paddingLeft: number = 0,
-	) {}
+	private readonly text: string;
+	private readonly paddingLeft: number;
+
+	// Explicit fields, not parameter properties: the repo's test runner strips types only.
+	constructor(text: string, paddingLeft = 0) {
+		this.text = text;
+		this.paddingLeft = paddingLeft;
+	}
 
 	render(width: number): string[] {
 		const pad = " ".repeat(this.paddingLeft);
@@ -94,7 +98,11 @@ export interface QuestionTabStrategyConfig {
 }
 
 export class QuestionTabStrategy implements TabContentStrategy {
-	constructor(private readonly config: QuestionTabStrategyConfig) {}
+	private readonly config: QuestionTabStrategyConfig;
+
+	constructor(config: QuestionTabStrategyConfig) {
+		this.config = config;
+	}
 
 	headingRows(state: DialogState): Component[] {
 		const out: Component[] = [];
@@ -127,9 +135,9 @@ export class QuestionTabStrategy implements TabContentStrategy {
 			];
 		}
 		// A saved note stays visible once its editor closes (#197): one clipped row, so a long
-		// or multi-line note cannot crowd the options — `n` reopens it in full. Mid rows are
-		// subtracted from the body allowance (`DialogView.rowsAroundBody`), so the row is
-		// height-safe.
+		// or multi-line note cannot crowd the options — `n` reopens it in full. The round's
+		// height reserves this row (`DialogView.roundHeight`), and a card taller than the
+		// terminal scrolls, so the row is height-safe.
 		const note = selectSavedNote(state.notesByTab, state.answers, state.currentTab);
 		if (note === undefined) return [];
 		const [firstLine = "", ...rest] = note.split("\n");
@@ -168,7 +176,11 @@ export interface SubmitTabStrategyConfig {
 }
 
 export class SubmitTabStrategy implements TabContentStrategy {
-	constructor(private readonly config: SubmitTabStrategyConfig) {}
+	private readonly config: SubmitTabStrategyConfig;
+
+	constructor(config: SubmitTabStrategyConfig) {
+		this.config = config;
+	}
 
 	headingRows(_state: DialogState): Component[] {
 		return [

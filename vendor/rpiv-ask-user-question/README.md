@@ -75,7 +75,6 @@ Malformed JSON falls back to the defaults with a warning; an individual unusable
 
 - Node.js 22 or newer.
 - Pi Agent, with an interactive terminal or an RPC/ACP host. Non-interactive runs never see the tool.
-- A terminal at least 100 columns wide for side-by-side previews; narrower terminals stack the preview under the options.
 
 No native dependencies, no compiler, no API keys — the extension makes no model calls of its own.
 

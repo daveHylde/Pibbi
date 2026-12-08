@@ -133,11 +133,9 @@ among others — set a different `collapseKey`, or `"off"` to disable the shortc
 
 ## Layout
 
-Options render in a vertical list. When any option in a single-select question carries a
-`preview`, the dialog splits into a side-by-side layout with the option list on the left
-and a bordered monospace preview box on the right — but only when both the terminal and
-the dialog pane are at least 100 columns wide. Below that, the preview stacks underneath
-the options instead.
+Options render in a vertical list, each with its full description. When an option in a
+single-select question carries a `preview`, it renders in a bordered monospace box under
+that option's description, at the dialog's width; every option's preview shows at once.
 
 When the dialog is taller than the terminal, the body scrolls between a sticky heading and
 a sticky footer, and an overflow indicator shows which direction is clipped: `↑` for
