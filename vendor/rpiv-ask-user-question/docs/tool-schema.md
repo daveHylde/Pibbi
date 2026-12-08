@@ -10,7 +10,7 @@ ask_user_question({
   questions: [
     {
       question: string,            // full question text, ends with "?"
-      header: string,              // the question's tab chip
+      header: string,              // tab chip: `Q<n>` (Q1, Q2 …), never a title
       options: [
         {
           label: string,           // the option the user selects

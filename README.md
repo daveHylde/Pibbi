@@ -536,7 +536,7 @@ and its full description, focused or not. The unnumbered `Next` row takes `→`:
 ```
 
 The pointer is gone because the accented digit is the cursor. Above the list
-sits the plain tab line — `Layout ✓ · Glyphs · Submit`, the live tab accented,
+sits the plain tab line — `Q1 ✓ · Q2 · Submit`, the live tab accented,
 wrapping between tabs so every header shows in full (a call takes up to 12
 questions) — and below it one dim hint: `enter select · ↑↓ move · n notes · tab next · esc
 cancel · Ctrl+] collapse`. Interaction is upstream's, unchanged: arrows

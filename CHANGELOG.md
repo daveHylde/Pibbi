@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.3.1] - 2026-12-08
+
+### Improvements
+
+- **Every ask card is headed `Q<n>`, never a title.** The tab bar reads `Q1 · Q2 · … · Submit` on every ask call, not only grilling rounds; the question text names the topic. The `pibbi_user_input` rule, the `ask_user_question` description and its `header` field say so. Short chips keep the tab bar to one row, leaving the card's rows for options. Verified by `test/core-rules.test.ts`. Nothing to do.
+
 ## [3.3.0] - 2026-12-08
 
 ### New Features
