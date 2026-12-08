@@ -281,8 +281,6 @@ test("up to 12 questions per call; header and label have no length cap", async (
 });
 
 test("the question body is the whole list; its focus range spans the option's text and preview", async () => {
-	// DialogView itself imports TS from node_modules, which this runner cannot load; it windows
-	// the body only when the card outgrows the terminal, keeping this focus range in view.
 	const { OptionListView } = await import("../vendor/rpiv-ask-user-question/view/components/option-list-view.ts");
 	const { PreviewPane } = await import("../vendor/rpiv-ask-user-question/view/components/preview/preview-pane.ts");
 	const { PreviewBlockRenderer } = await import(
@@ -317,6 +315,92 @@ test("the question body is the whole list; its focus range spans the option's te
 	assert.match(rows[start] ?? "", /^4 {2}Option 4/u);
 	assert.match(rows[end - 1] ?? "", /^└─+┘$/u, "focus ends with the option's preview box");
 	assert.match(rows[end] ?? "", /Type something\./u);
+});
+
+/**
+ * `DialogView` reaches `@juicesharp/rpiv-config`, which ships TypeScript that Node will not strip
+ * under node_modules; a load hook strips that package's types so the dialog loads here.
+ */
+async function loadDialogView() {
+	const { registerHooks, stripTypeScriptTypes } = await import("node:module");
+	registerHooks({
+		load(url, context, nextLoad) {
+			if (!url.includes("/node_modules/@juicesharp/") || !url.endsWith(".ts")) return nextLoad(url, context);
+			const loaded = nextLoad(url, { ...context, format: "module" });
+			return { ...loaded, format: "module", source: stripTypeScriptTypes(String(loaded.source)) };
+		},
+	});
+	return (await import("../vendor/rpiv-ask-user-question/view/dialog-builder.ts")).DialogView;
+}
+
+test("the card grows to fit and scrolls only past the terminal, focus in view, heading pinned", async () => {
+	const DialogView = await loadDialogView();
+	const { OptionListView } = await import("../vendor/rpiv-ask-user-question/view/components/option-list-view.ts");
+	const { PreviewPane } = await import("../vendor/rpiv-ask-user-question/view/components/preview/preview-pane.ts");
+	const description = "word ".repeat(60).trim();
+	const questions = Array.from({ length: 12 }, (_, q) => ({
+		question: `Which layout for part ${q + 1}?`,
+		header: `Question header number ${q + 1}`,
+		options: [1, 2, 3, 4].map((n) => ({ label: `Option ${n}`, description })),
+	}));
+	const tabsByIndex = questions.map((question) => {
+		const items = [
+			...question.options.map((o) => ({ kind: "option" as const, label: o.label, description: o.description })),
+			{ kind: "other" as const, label: "Type something." },
+		];
+		const optionList = new OptionListView({ items, theme: plainSelectTheme });
+		optionList.setProps({ selectedIndex: 3, focused: true, inputBuffer: "" });
+		return { optionList, preview: new PreviewPane({ question, optionListView: optionList }) };
+	});
+	const tabBar = new TabBar(plainTheme);
+	tabBar.setProps({
+		tabs: questions.map((q, i) => ({ label: q.header, answered: false, active: i === 0 })),
+		submit: { active: false, allAnswered: false },
+	});
+	let rows = 200;
+	const state = {
+		currentTab: 0,
+		optionIndex: 3,
+		inputMode: false,
+		notesVisible: false,
+		answers: new Map(),
+		multiSelectChecked: new Set<number>(),
+		customDraftsByTab: new Map(),
+		notesByTab: new Map(),
+		submitChoiceIndex: 0,
+		notesDraft: "",
+	};
+	const dialog = new DialogView(
+		{
+			theme: plainTheme,
+			questions,
+			tabBar,
+			notesInput: {} as never,
+			isMulti: true,
+			tabsByIndex,
+			getTerminalRows: () => rows,
+			collapseKey: "off",
+			notesKey: "n",
+		},
+		{ state: state as never, activePreviewPane: tabsByIndex[0]!.preview },
+	);
+	const tabRows = tabBar.render(78);
+	assert.ok(tabRows.length > 1);
+	const tall = dialog.render(78);
+	assert.ok(tall.length < rows, "fits: the card is as tall as its content, not the terminal");
+	assert.deepEqual(tall.slice(1, 1 + tabRows.length), tabRows, "every tab row under the rule");
+	for (const n of [1, 2, 3, 4]) assert.ok(tall.some((row) => row.startsWith(`${n}  Option ${n}`)), `Option ${n}`);
+	const first = tall.findIndex((row) => row.startsWith("1  Option 1"));
+	assert.match(tall[first + 1] ?? "", /^ {3}word/u, "an unfocused option's description shows in the card");
+	assert.ok(!tall.some((row) => /^[↑↓↕]$/u.test(row.trim())), "no overflow arrows when it fits");
+	rows = 24;
+	const short = dialog.render(78);
+	assert.equal(short.length, 24, "scrolls at the terminal's height");
+	assert.deepEqual(short.slice(1, 1 + tabRows.length), tabRows, "tab bar stays");
+	assert.ok(short.some((row) => row.includes("Which layout for part 1?")), "heading pinned");
+	assert.ok(short.some((row) => row.startsWith("4  Option 4")), "focused option in view");
+	assert.ok(!short.some((row) => row.startsWith("1  Option 1")), "top of the list scrolled away");
+	assert.ok(short.some((row) => /^[↑↕]$/u.test(row.trim())), "overflow marked");
 });
 
 test("the key hint wraps between parts instead of clipping", async () => {

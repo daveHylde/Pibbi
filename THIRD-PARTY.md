@@ -156,7 +156,7 @@ is upstream's code, untouched.
 - **P5 — the card shows everything** (`view/components/wrapping-select.ts`,
   `multi-select-view.ts`, `option-list-view.ts`, `tab-bar.ts`,
   `view/components/preview/*`, `view/dialog-builder.ts`, `view/scroll-window.ts`,
-  `state/build-questionnaire.ts`). Everything the user needs to decide is on the
+  `view/tab-content-strategy.ts`, `state/build-questionnaire.ts`). Everything the user needs to decide is on the
   card, never behind the cursor. Every option shows its description, focused or
   not, on single- and multi-select cards, and multi-select labels wrap like
   single-select ones instead of ending in `…`. Every option's preview renders in
@@ -169,7 +169,9 @@ is upstream's code, untouched.
   tallest tab), and only a card taller than the terminal scrolls, keeping the
   focused option in view under the pinned question. The tab bar wraps between
   tabs onto as many rows as it needs, every header in full, and the dialog
-  measures its rows.
+  measures its rows. Parameter properties in `multi-select-view.ts` and
+  `tab-content-strategy.ts` became explicit fields so `test/ask-user.test.ts`
+  can load them.
 - **P6 — up to 12 questions, no length caps** (`tool/types.ts`,
   `ask-user-question.ts`). `MAX_QUESTIONS` is 12 (upstream 4), so a grilling
   round fits one call; options stay 2–4. The `maxLength` caps on `header` (16)
