@@ -21,8 +21,8 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { ALERT, compactionPoint, piCompactionPoint, reportedTokens, type Settings, STEP, WARN } from "./context-nudge-lib.ts";
 
-const settingsFile = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "settings.json");
 const readSettings = (): Settings => {
+	const settingsFile = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "settings.json");
 	try {
 		return JSON.parse(readFileSync(settingsFile, "utf8"));
 	} catch {

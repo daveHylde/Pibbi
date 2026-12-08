@@ -65,6 +65,8 @@ export interface Plan {
 	};
 	statusline: string[];
 	deps: string;
+	/** One line: the compaction-reserve state and what to do about it. */
+	compaction: string;
 }
 
 /** A JSON file's top-level object, or undefined when it is missing or not an object. */
@@ -137,7 +139,18 @@ export function buildPlan(found: Detection, options: { again?: boolean; settings
 		},
 		statusline,
 		deps: "run `/pibbi doctor` — it probes language servers and debuggers and asks before each install.",
+		compaction: compactionPinned(options.settings)
+			? "reserve pinned — pi compacts mid-run on its own; nothing to do."
+			: "to compact mid-run at ~150k, set compaction.reserveTokens to contextWindow − 150000 in settings.json (850000 on 1M-window models), or per model under compaction.modelOverrides.",
 	};
+}
+
+/** Whether the host pinned a compaction reserve: a global value or a per-model override. */
+export function compactionPinned(settings: Record<string, unknown> | undefined): boolean {
+	const compaction = isRecord(settings?.compaction) ? settings?.compaction : {};
+	if (typeof compaction.reserveTokens === "number") return true;
+	const overrides = isRecord(compaction.modelOverrides) ? compaction.modelOverrides : {};
+	return Object.values(overrides).some((override) => isRecord(override) && typeof override.reserveTokens === "number");
 }
 
 /** The plan, plus what this run did, as the closing report. */
@@ -154,6 +167,7 @@ export function renderReport(plan: Plan, done: string[] = []): string {
 		lines.push("  No provider is ready: do one of the steps above, then run /pibbi onboard again.");
 	}
 	lines.push(`Statusline: ${plan.statusline.join(" ")}`);
+	lines.push(`Compaction: ${plan.compaction}`);
 	lines.push(`Deps: ${plan.deps}`);
 	lines.push("", done.length === 0 ? "Wrote nothing." : done.join("\n"));
 	return lines.join("\n");
