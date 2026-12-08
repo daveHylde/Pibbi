@@ -107,7 +107,7 @@ to the first. So the only way to draw the card in Pibbi's layout is to own the
 card. Card interaction — keys, notes, collapse, custom answers, the submit tab —
 is upstream's code, untouched.
 
-### The seven local patches
+### The ten local patches
 
 - **P1 — the card is a full-width band** (`presentation.ts`,
   `ask-user-question.ts`, `view/card-band.ts` new, `view/option-marker.ts`).
@@ -187,6 +187,10 @@ is upstream's code, untouched.
   `state/build-questionnaire.ts`, `state/questionnaire-session.ts`): half a window per
   press until its bottom shows, then focus moves on. Since P5 shows every preview in
   full, a tall one could otherwise never scroll into view.
+- **P10 — an inline card may use the terminal height less the dock** (`presentation.ts`):
+  `inlineRowBudget` is `rows − INLINE_DOCK_RESERVE` (6, for Pi's status line, widgets and
+  footer), at least 12; upstream caps it at 70% (`INLINE_ROW_RATIO`). The cards carry the
+  whole question, so the rest of the screen only scrolled them early.
 
 A machine that also has the npm package installed keeps the npm card: Pi keeps
 the first registration, and packages load in settings order. `/pibbi doctor`
@@ -204,7 +208,7 @@ npm pack @juicesharp/rpiv-ask-user-question@$V            # → juicesharp-rpiv-
 tar -xzf juicesharp-rpiv-ask-user-question-$V.tgz         # → package/
 rm -rf vendor/rpiv-ask-user-question                      # the whole tree, patches included
 mv package vendor/rpiv-ask-user-question                  # keep locales/, docs/, LICENSE
-# re-apply P1–P7 above by hand; view/option-marker.ts and view/card-band.ts are new and keep their Pibbi headers
+# re-apply P1–P10 above by hand; view/option-marker.ts and view/card-band.ts are new and keep their Pibbi headers
 npm install --no-audit --no-fund                          # its deps may have moved
 npm test && npx tsc --noEmit && npm run smoke
 ```

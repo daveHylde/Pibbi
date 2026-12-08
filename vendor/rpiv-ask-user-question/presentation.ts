@@ -3,11 +3,13 @@ import type { QuestionnaireResult } from "./tool/types.ts";
 /**
  * Inline row budget. A component in Pi's editor slot only receives a width, and the
  * host clips the slot from the bottom when the dock outgrows the screen, so the inline
- * dialog caps itself — the same idiom Pi's own editor uses in that slot
- * (`max(5, floor(rows * 0.3))`). The floor keeps the dialog chrome plus a few option
- * rows; past the cap, `DialogView`'s scroll-to-focus partition takes over.
+ * dialog caps itself. Pibbi fork (#119): the cards carry the whole question, so the cap is
+ * the terminal height less `INLINE_DOCK_RESERVE` rows for the rest of Pi's dock (status
+ * line, extension widgets, footer) and a line of transcript; upstream took 70%. The floor
+ * keeps the dialog chrome plus a few option rows; past the cap, `DialogView`'s
+ * scroll-to-focus partition takes over.
  */
-export const INLINE_ROW_RATIO = 0.7;
+export const INLINE_DOCK_RESERVE = 6;
 export const INLINE_MIN_ROWS = 12;
 
 /** Maps the terminal's row count to the rows the dialog may render. */
@@ -67,7 +69,7 @@ export function mustYieldInlineSlot(tui: { terminal: object; hasOverlay?: () => 
 }
 
 export const inlineRowBudget: RowBudget = (terminalRows) =>
-	Math.min(terminalRows, Math.max(INLINE_MIN_ROWS, Math.floor(terminalRows * INLINE_ROW_RATIO)));
+	Math.min(terminalRows, Math.max(INLINE_MIN_ROWS, terminalRows - INLINE_DOCK_RESERVE));
 
 export interface Presentation {
 	/** True → focused overlay (`ctx.ui.custom` overlay options); false → Pi's editor slot. */
