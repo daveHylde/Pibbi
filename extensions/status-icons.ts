@@ -2,7 +2,7 @@
  * Pibbi status icons.
  *
  * The output-style rule asks the model to lead each reply line with a status
- * mark — ✔ done, ℹ be aware, ✘ not done, ➜ next action. Models cannot emit
+ * mark — ✔ done, ℹ be aware, ✘ not done, ➜ next agent step. Models cannot emit
  * Nerd Font private-use glyphs, so they write those plain Unicode marks and
  * this display-only Markdown transformer swaps them for the filled-circle
  * Nerd Font icons, colored by status: green, yellow, red, blue.

@@ -183,7 +183,7 @@ Exactly these nine rules ship; together they stay under 4 KB of always-on contex
 | `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean; rebuild a locally installed binary after a merge to main. |
 | `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; offer `grill-me`/`grill-with-docs` only when the task is unclear; with no user present, take the recommended option and report it. |
-| `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps. |
+| `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ only suggests the agent's next step as a command you could send (`Kickoff #1234`, `/to-spec`, `Merge the PR`), never a task for you. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and custom thinking level; pin a model only when the task demands that exact model. |
 | `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, docs, browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes, open reading goes to Explore or Researcher; run the repo's checks while working, and the verify gate reviews at `task_done` and ship. |
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
@@ -420,7 +420,7 @@ Nerd Font icons, colored by status:
 | `✔` | `nf-md-check_circle` (U+F05E0) | green | done |
 | `ℹ` | `nf-md-information` (U+F02FC) | yellow | be aware |
 | `✘` | `nf-md-close_circle` (U+F0159) | red | not done / error |
-| `➜` | `nf-md-arrow_right_circle` (U+F0056) | blue | next action |
+| `➜` | `nf-md-arrow_right_circle` (U+F0056) | blue | suggested next agent step |
 
 **Requirement: a [Nerd Font](https://www.nerdfonts.com).** That is the only
 setup — no terminal configuration, no font mapping, nothing to install for

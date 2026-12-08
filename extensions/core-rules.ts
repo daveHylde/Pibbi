@@ -73,8 +73,8 @@ export const CORE_RULES: CoreRule[] = [
 		title: "Change repos only in a worktree on its own branch",
 		markers: ["change repos only in a worktree on its own branch", "never edit, commit or push the primary checkout"],
 		body: [
-			"Change repos only in a worktree on its own branch, even a one-line fix; the primary checkout stays clean. Read-only work may happen anywhere.",
-			"Use the repo's worktree tool (e.g. `wt`), never raw `git worktree` around it, and work at the path it reports. No git repo or no such tool: stop and ask.",
+			"Change repos only in a worktree on its own branch, even a one-line fix. Read-only work may happen anywhere.",
+			"Use the repo's worktree tool (e.g. `wt`), never raw `git worktree`; work at the path it reports. No git repo or no such tool: stop and ask.",
 			"A repo a loaded context file exempts (live config such as dotfiles) is changed as that file says.",
 			"After a merge to main, if the repo installs a local binary, rebuild it from the main checkout.",
 		].join("\n"),
@@ -85,7 +85,7 @@ export const CORE_RULES: CoreRule[] = [
 		title: "Wait only on processes you started",
 		markers: ["wait only on processes you started", "never pgrep -f or pkill -f a pattern"],
 		body: [
-			"Wait only on processes you started: capture the PID (`cmd > /tmp/<name>.log 2>&1 & pid=$!`), then `wait $pid` or `kill -0 $pid`; never `pgrep -f`/`pkill -f` a pattern, other sessions share the machine.",
+			"Wait only on processes you started: capture the PID (`cmd > /tmp/<name>.log 2>&1 & pid=$!`), then `wait $pid` or `kill -0 $pid`; never `pgrep -f`/`pkill -f`: other sessions share the machine.",
 			"Give every wait a timeout near the job's expected runtime; a job past 3× that is a bug to investigate.",
 		].join("\n"),
 	},
@@ -98,8 +98,8 @@ export const CORE_RULES: CoreRule[] = [
 			"Put everything needing the user's input (questions, decisions, approvals, review requests, closing offers) in one batched ask-user call, never in prose; only the ➜ line ending a final reply is exempt.",
 			"Head cards `Q<n>`, not titles; make each self-contained: include what is to be approved, inline or as a preview.",
 			"Cards hold all needed to decide: background, choices and reasoning in question text and option descriptions; the message may be empty.",
-			"An unclear task or open design decision of the user's: offer `/grill-me` (`grill-with-docs` if the repo keeps a glossary or ADRs) there.",
-			"No user present (scheduled runs, subagents, workflows): take the recommended answer and list it in the output.",
+			"Unclear task or open design decision: offer `/grill-me` (`grill-with-docs` if the repo keeps a glossary or ADRs) there.",
+			"No user present (scheduled runs, subagents, workflows): take the recommended answer, list it in the output.",
 		].join("\n"),
 	},
 	{
@@ -109,8 +109,9 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["answer first, then telegraphic facts", "military sitrep for every message"],
 		body: [
 			"Sitrep style for every message: bottom line first; fragments, no articles, hedges or pleasantries.",
-			"Report only status, surprises, decisions taken for the user and the next action; skip steps, routine passes, hashes, file lists, recaps.",
-			"At most four mark lines, blank line between, each one sentence of ≤15 words with no colon, led by ✔ done, ℹ warning, ✘ not done/error or ➜ next action (who does what). Detail goes on indented lines below.",
+			"Report only status, surprises, decisions taken for the user and your next step; skip steps, routine passes, hashes, file lists, recaps.",
+			"At most four mark lines, blank line between, each one sentence of ≤15 words with no colon, led by ✔ done, ℹ warning, ✘ not done/error or ➜ next step. Detail goes on indented lines below.",
+			"➜ suggests only your next step, as a command the user could send (`Kickoff #1234`, `/to-spec`, `Merge the PR`); never a user task, else omit.",
 		].join("\n"),
 	},
 	{
@@ -127,7 +128,7 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["main thread writes; subagents read", "orientation before an edit (finding references and consumers"],
 		body: [
 			"Main owns decisions and writes the code; delegate reading and waiting, inlining only a single targeted check.",
-			"Codebase questions and orientation before an edit (references, consumers, patterns, rules) → one Explore call with a combined brief stating breadth; web and docs → Researcher; browser → Browser; hard bug → Diagnoser. Run independent readers in parallel.",
+			"Codebase questions before an edit (references, consumers, patterns, rules) → one Explore call stating breadth; web and docs → Researcher; browser → Browser; hard bug → Diagnoser. Run independent readers in parallel.",
 			"General-purpose subagents only make small, fully specified mechanical writes (codegen, renames, fixtures) or `/implement-spec` tickets; one writer per change; open reading goes to Explore or Researcher.",
 			"Filter bulk output before reading; keep subagent reports ≤12 lines, verify a claim with one targeted check.",
 			"Run the repo's checks while working; the verify gate reviews at task_done and ship.",
@@ -139,7 +140,7 @@ export const CORE_RULES: CoreRule[] = [
 		title: "One slice per session",
 		markers: ["one slice per session", "never plan and implement in the same session"],
 		body: [
-			"Scope a session to one ticket or vertical slice. Plan and implement in separate sessions: save spec and tickets, then implement each ticket fresh.",
+			"Scope a session to one ticket or vertical slice. Plan and implement in separate sessions: save spec and tickets, implement each fresh.",
 			"After three failed attempts at one bug, hand off (auto-handoff skill) with what was tried and the exact next step.",
 		].join("\n"),
 	},
