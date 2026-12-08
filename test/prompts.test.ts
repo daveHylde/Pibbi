@@ -122,6 +122,23 @@ test("/implement-spec runs each ticket in a twin subagent it owns, never a herdr
 	assert.match(body, /may run its own Explore, Researcher, Diagnoser and reviewer subagents/);
 });
 
+test("/implement-spec in herdr offers subagents or a new window with a spec owner and a tab per ticket", () => {
+	const body = prompts().get("implement-spec")!.body;
+	assert.match(body, /Outside herdr \(`HERDR_ENV` is not `1`\) it is always `subagents`/);
+	assert.match(body, /ask once: _Subagents_ .* or _New window_/);
+	assert.match(body, /herdr workspace create --cwd <repo root> --label "spec #<n> <slug>"/);
+	assert.match(body, /herdr agent start spec<n>-owner --kind pi --pane <pane> -- "\/implement-spec <n> window"/);
+	assert.match(body, /herdr agent start spec<n>-t<t> --kind pi --pane <its root pane> -- "\/implement <t> — when finished, run: herdr agent prompt spec<n>-owner/);
+	assert.match(body, /Blocked tickets get no tab until they are ready/);
+	assert.match(body, /close its tab \(`herdr tab close`\)/);
+});
+
+test("auto-handoff asks the implement-spec mode inside herdr and launches a new window without handing off", () => {
+	const skill = fs.readFileSync(new URL("../skills/productivity/auto-handoff/SKILL.md", import.meta.url), "utf8");
+	assert.match(skill, /inside herdr \(`HERDR_ENV=1`\) with an `\/implement-spec` kickoff, first ask the mode question/);
+	assert.match(skill, /_New window_ → follow its \*\*New window\*\* steps from this session and skip the handoff/);
+});
+
 test("to-spec keeps the spec body out of the feed and still asks before publishing", () => {
 	const body = prompts().get("to-spec")!.body;
 	assert.match(body, /Never print the spec body/);
