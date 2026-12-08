@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.3.3] - 2026-12-08
+
+### Improvements
+
+- **An ask card's question is no longer bold.** The question now carries its full background, so a long body set in bold was hard to read. It renders in normal weight, and the focused option and the active tab keep their accent. Verified by `test/ask-user.test.ts`. Nothing to do.
+
 ## [3.3.2] - 2026-12-08
 
 ### Improvements

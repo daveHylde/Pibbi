@@ -181,6 +181,8 @@ is upstream's code, untouched.
 - **P7 — the optional i18n peer is imported by a non-literal specifier**
   (`state/i18n-bridge.ts`), so typechecking a test that reaches the module does
   not need `@juicesharp/rpiv-i18n` installed. Behaviour is unchanged.
+- **P8 — the question is plain text** (`view/tab-content-strategy.ts`): upstream
+  bolds it; a multi-paragraph question body reads better in the normal weight.
 
 A machine that also has the npm package installed keeps the npm card: Pi keeps
 the first registration, and packages load in settings order. `/pibbi doctor`
