@@ -591,6 +591,25 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 	};
 }
 
+// A second repo the task touches (tracked through a `cd`), with its own check settings.
+async function otherRepo(h: Awaited<ReturnType<typeof gateHost>>, settings?: object) {
+	const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
+	const { tmpdir } = await import("node:os");
+	const { dirname, join } = await import("node:path");
+	const dir = await mkdtemp(join(tmpdir(), "vg-other-"));
+	const write = async (f: string, s: string) => {
+		await mkdir(dirname(join(dir, f)), { recursive: true });
+		await writeFile(join(dir, f), s);
+	};
+	h.sh("git", ["init", "-q", "-b", "main"], dir);
+	await write("b.ts", "1\n");
+	if (settings) await write(".pi/settings.json", JSON.stringify({ pibbi: { verifyGate: settings } }));
+	h.sh("git", ["add", "-A"], dir);
+	h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"], dir);
+	await h.bash(`cd ${dir}`);
+	return { dir, write };
+}
+
 const passing = { check: "true" };
 
 test("the check runs first on task_done, /verify and verify_gate; only /verify and verify_gate launch reviewers after it", async () => {
@@ -755,6 +774,22 @@ test("check failures in the checks-only rounds loop back until 3 rounds have fai
 	expect(h.messages.at(-1)).toContain("still-broken");
 });
 
+test("the check-failure cap counts per repo: verify_gate passing in one repo does not reset another's count", async () => {
+	const h = await gateHost(passing);
+	const other = await otherRepo(h, { check: "echo still-broken; exit 1" });
+	for (let i = 2; i < 4; i++) {
+		await other.write("b.ts", `${i}\n`);
+		await h.taskDone(); // the other repo's check fails: its rounds 1 and 2
+		expect(h.messages.at(-1)).not.toContain("stopping");
+	}
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("passed");
+	await other.write("b.ts", "4\n");
+	await h.taskDone(); // the other repo's third failing round
+	expect(h.messages.at(-1)).toContain("stopping after 3 rounds with failing checks; over to you");
+});
+
 test("verify_gate sizes the reviewers over the whole branch diff from the fork point and reviews once", async () => {
 	const small = await gateHost(passing);
 	await small.write("a.ts", "2\n");
@@ -777,22 +812,22 @@ test("verify_gate sizes the reviewers over the whole branch diff from the fork p
 	expect(big.execs.length).toBe(2);
 });
 
-test("verify_gate starts a ship from the fork point with a fresh review round, even after /verify spent one", async () => {
+test("verify_gate reviews the whole branch from the fork point, but after /verify spent the task's review round it runs the checks only", async () => {
+	const fresh = await gateHost(passing);
+	fresh.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	await fresh.write("a.ts", "2\n");
+	fresh.commit("change");
+	expect(await fresh.verifyGate()).toContain("round 1: problems found");
+	expect(fresh.prompts.CombinedReviewer).toContain(`git diff ${fresh.sh("git", ["rev-parse", "origin/main^{tree}"]).stdout.trim()} `);
 	const h = await gateHost(passing);
 	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
 	await h.write("a.ts", "2\n");
 	await h.verify(""); // the task's review round is spent
 	await h.write("a.ts", "3\n");
 	h.commit("fix");
-	const text = await h.verifyGate();
-	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]); // the whole branch is reviewed
-	expect(text).toContain("round 1: problems found");
-	expect(h.prompts.CombinedReviewer).toContain(`git diff ${h.sh("git", ["rev-parse", "origin/main^{tree}"]).stdout.trim()} `);
-	h.reply = passReply;
-	await h.write("a.ts", "4\n");
-	h.commit("fix again");
 	expect(await h.verifyGate()).toContain("round 2: passed");
-	expect(h.spawned.length).toBe(2); // later rounds of the same ship run the checks only
+	expect(h.spawned).toEqual(["CombinedReviewer"]); // one review round per task, ship included
+	expect(h.execs.length).toBe(2);
 });
 
 test("verify_gate takes the check from the fork point; absent there, the one captured at task start, else the working tree", async () => {
@@ -980,18 +1015,21 @@ test("with no check configured the result is not verified, naming the key; /veri
 	expect(text).toContain("Do not push or merge");
 });
 
-test("a not verified round does not spend the review round: the next one reviews again", async () => {
+test("a no-check repo is reviewed once per task: not verified keeps the round spent, across two repos and a re-called verify_gate", async () => {
 	const h = await gateHost();
+	const other = await otherRepo(h);
 	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
-	await h.write("a.ts", "2\n");
-	await h.verify(""); // findings, but no check configured
-	h.reply = passReply;
-	await h.write("a.ts", "3\n");
-	await h.verify(""); // checks only, still unconfigured: not verified
-	expect(h.messages.at(-1)).toContain("not verified");
-	await h.write("a.ts", "4\n");
-	await h.verify("");
-	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	for (let i = 2; i < 6; i++) {
+		await h.write("a.ts", `${i}\n`);
+		await other.write("b.ts", `${i}\n`);
+		await h.verify(""); // no check configured: not verified every round
+		expect(h.messages.at(-1)).toContain("not verified");
+	}
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]); // round 1, one per repo
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("no checks configured");
+	expect(await h.verifyGate()).toContain("no checks configured");
+	expect(h.spawned.length).toBe(2);
 });
 
 test("a reviewer type unknown after a package update asks for a restart, spending no review round", async () => {
@@ -1153,6 +1191,17 @@ test("verify_gate runs the configured prove-it-works skill once, after the check
 	expect(h.prompts[PROVER]).toContain("VERDICT: PASS");
 	expect(text).toContain("Prove-it-works PASS");
 	expect(text).toContain("passed");
+});
+
+test("a fork point with prove-it-works but no check keeps its skill when the check falls back", async () => {
+	const h = await gateHost({ proveItWorks: "prove-app" });
+	await h.taskDone(); // no diff: the task ends and its base goes
+	await h.settings(passing); // the branch adds a check and drops the skill
+	await h.write("a.ts", "2\n");
+	h.commit("add check");
+	h.reply = proved("VERDICT: PASS");
+	expect(await h.verifyGate()).toContain("Prove-it-works PASS");
+	expect(h.order).toEqual(["check", "CombinedReviewer", PROVER]);
 });
 
 test("task_done and /verify never run the prove-it-works stage, even when it is configured", async () => {
