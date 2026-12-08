@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.7.0] - 2026-12-08
+
+### Changes
+
+- **Bare `/name` skill commands are on by default.** A fresh install gets them without editing settings: the host-setup defaults now write `enableSkillCommands: true` into machines that have no opinion, and `pibbi-setup` writes the key only when you explicitly toggle the commands off (then it writes `false` — a host's own value is never overwritten). The runtime gate is untouched: unset means on, and an explicit `false` still keeps bare `/name` commands and their argument hints out of autocomplete. Closes #135. Verified by `test/host-setup.test.ts` and `test/skill-commands.test.ts`.
+
 ## [3.6.0] - 2026-12-08
 
 ### Changes
