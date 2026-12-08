@@ -126,6 +126,10 @@ test("a timed-out or throttled reviewer is not verified, not a pass", () => {
 	expect(judge({ SpecReviewer: "The retry on 429 rate limit looks right.\nFINDINGS: NONE" }).verdict).toBe("passed");
 	// a real problem elsewhere still wins: there is something to fix
 	expect(judge(pair(timeout, "FINDINGS: 1")).verdict).toBe("problems found");
+	// refused as unknown: the package changed under the session, nothing was reviewed
+	const stale = '(StandardsReviewer could not start: Unknown or disabled agent type: "StandardsReviewer".)';
+	expect(judge(pair(stale, ok))).toMatchObject({ verdict: "not verified", StandardsReviewer: "not verified" });
+	expect(judge({ CombinedReviewer: ok }, check(true), '(general-purpose could not start: Unknown or disabled agent type: "general-purpose".)')).toMatchObject({ verdict: "not verified", prove: "not verified" });
 });
 
 function check(ok: boolean, killed = false) {
@@ -494,6 +498,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 	const spawned: string[] = [];
 	const prompts: Record<string, string> = {}; // agent type -> its latest prompt
 	let reply: Reply = passReply;
+	const refused = new Set<string>(); // agent types pi-subagents no longer knows, as after a package update
 	const execs: { command: string; args: string[]; timeout?: number }[] = [];
 	const order: string[] = []; // checks and reviewer spawns, in the order they started
 	const messages: string[] = [];
@@ -520,6 +525,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 					const id = `agent-${spawned.length}`;
 					const result = reply(d.type, d.prompt);
 					setImmediate(() => {
+						if (refused.has(d.type)) return emit(`subagents:rpc:spawn:reply:${d.requestId}`, { success: false, error: `Unknown or disabled agent type: "${d.type}".` });
 						emit(`subagents:rpc:spawn:reply:${d.requestId}`, { success: true, data: { id } });
 						emit("subagents:completed", { id, result });
 					});
@@ -562,6 +568,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		set reply(r: Reply) {
 			reply = r;
 		},
+		refused,
 		execs,
 		order,
 		messages,
@@ -984,6 +991,20 @@ test("a not verified round does not spend the review round: the next one reviews
 	expect(h.messages.at(-1)).toContain("not verified");
 	await h.write("a.ts", "4\n");
 	await h.verify("");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+});
+
+test("a reviewer type unknown after a package update asks for a restart, spending no review round", async () => {
+	const h = await gateHost(passing);
+	h.refused.add("CombinedReviewer");
+	await h.write("a.ts", "2\n");
+	const text = await h.verifyGate();
+	expect(text).toContain("not verified");
+	expect(text).toContain("Pibbi was updated under this session; restart pi");
+	expect(text).toContain("Do not push or merge");
+	expect(text).not.toContain("timed out");
+	h.refused.clear();
+	expect(await h.verifyGate()).toContain("passed"); // the next round reviews again
 	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
 });
 

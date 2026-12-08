@@ -34,6 +34,7 @@ import {
 	reviewersFor,
 	reviewPrompts,
 	snapshot,
+	staleAgent,
 	taskStart,
 	type Verdict,
 } from "./lib.ts";
@@ -76,7 +77,8 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // That catches uncommitted work and commits made during the task (across prompts), but not changes
 // that were already lying around before it. Failures/findings go back to the main agent, which fixes and calls
 // task_done again. A timed-out or throttled reviewer or check makes the round not verified: reported to the user,
-// nothing to fix, and the repo stays unchecked so a later /verify reviews it.
+// nothing to fix, and the repo stays unchecked so a later /verify reviews it. So does an agent type pi-subagents no
+// longer knows (Pibbi updated under the session), reported as "restart pi" rather than as findings.
 // The SpecReviewer sees only the user's requests since the repo's base was taken or checkpointed.
 // The task (and its snapshots) ends when a round passes or task_done finds nothing new to check.
 // Reviewer findings can be dismissed by calling task_done unchanged; a check or prove-it-works failure cannot — closing
@@ -439,8 +441,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 						checkFailed: j.checksOk === false,
 						reviewedNow: reviewers.length > 0,
 						unconfigured: check === "unconfigured",
-						stalled: !!ran?.killed || reviewers.some((r) => j.status[r] === "not verified"),
-						proveMissing: j.prove === "not verified",
+						stale: reviewers.some((r) => j.status[r] === "not verified" && staleAgent(reports[r] ?? "")) || (j.prove === "not verified" && staleAgent(proveReport ?? "")),
+						stalled: !!ran?.killed || reviewers.some((r) => j.status[r] === "not verified" && !staleAgent(reports[r] ?? "")),
+						proveMissing: j.prove === "not verified" && !staleAgent(proveReport ?? ""),
 						line,
 						text,
 					};
@@ -472,6 +475,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					shipping.delete(c.root); // the ship stopped: the next verify_gate starts a new one
 				}
 				const reasons = [
+					...(reports.some((r) => r.stale) ? ["Pibbi was updated under this session; restart pi (an agent type the gate launches is unknown now)"] : []),
 					...(reports.some((r) => r.unconfigured) ? [`no checks configured (set ${CHECK_KEY} in .pi/settings.json)`] : []),
 					...(reports.some((r) => r.stalled) ? ["a check or reviewer timed out or was throttled"] : []),
 					...(reports.some((r) => r.proveMissing) ? [`the prove-it-works stage (${PROVE_KEY}) timed out or was throttled`] : []),

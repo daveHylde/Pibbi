@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.5.3] - 2026-12-08
+
+### Fixes
+
+- **The verify gate asks for a restart when Pibbi was updated under the session.** pi-subagents reads the agent definitions from disk before each launch, but the gate's reviewer names were loaded at session start, so after an update that renamed reviewers every `verify_gate` and `/verify` round failed with "Unknown or disabled agent type" and counted as findings, spending the review round. Such a round is now not verified, says "Pibbi was updated under this session; restart pi", and leaves the review round for after the restart. Closes #114. Verified by `test/verify-gate.test.ts`. Nothing to do.
+
 ## [3.5.2] - 2026-12-08
 
 ### Fixes
