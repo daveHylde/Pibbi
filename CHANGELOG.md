@@ -1,5 +1,16 @@
 # Changelog
 
+## [3.6.0] - 2026-12-08
+
+### Changes
+
+- **One review round per task, ship included.** `verify_gate` no longer starts a fresh review round when `/verify` already reviewed the task: the ship runs the checks only. A round that ends not verified (no check configured, say) keeps the review round spent once its reviewers reported, so a repo without a check is no longer re-reviewed every other round. Closes #112. Verified by `test/verify-gate.test.ts`. Nothing to do.
+
+### Fixes
+
+- **The check-failure cap counts per repo.** A `verify_gate` ship in one repo reset every repo's failing-round count, so another repo's failing `task_done` check could dodge the 3-round cap. Each repo now keeps its own count. Verified by `test/verify-gate.test.ts`. Nothing to do.
+- **A fork point's `proveItWorks` survives when it has no check.** `verify_gate` fell back to the task-start or working-tree config and dropped the fork point's skill, so a branch could remove it. Verified by `test/verify-gate.test.ts`. Nothing to do.
+
 ## [3.5.3] - 2026-12-08
 
 ### Fixes
