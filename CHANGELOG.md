@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.7.0] - 2026-12-08
+
+### Changes
+
+- **spin-up-local and stop-local ship as engineering skills.** Running the current branch locally for the user to test (deps, backends, frontend) and tearing that run down, keeping data, are vendored from the personal copies; each defers to a repo's own skill of the same name. The productivity and engineering skill READMEs and the root README's suite table list the shipped-but-unlisted `catch`, `spec-branch` and `auto-handoff` alongside them. Closes #136. Verified by `test/prompts.test.ts`.
+
 ## [3.6.0] - 2026-12-08
 
 ### Changes

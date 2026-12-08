@@ -141,6 +141,20 @@ test("auto-handoff asks the implement-spec mode inside herdr and launches a new 
 	assert.match(skill, /_New window_ → follow its \*\*New window\*\* steps from this session and skip the handoff/);
 });
 
+test("spin-up-local and stop-local stay inside the skill-index clip and defer to a repo's own skill of the same name", () => {
+	for (const name of ["spin-up-local", "stop-local"]) {
+		const file = new URL(`../skills/engineering/${name}/SKILL.md`, import.meta.url);
+		const fields = frontmatter(fileURLToPath(file));
+		assert.ok(
+			fields.description.length <= SKILL_DESC_MAX,
+			`${name} description is ${fields.description.length} chars, over the ${SKILL_DESC_MAX} cap`,
+		);
+		const body = fs.readFileSync(file, "utf8");
+		assert.match(body, new RegExp(`repo has its own \`${name}\` skill`), `${name} has no deferral rule`);
+		assert.match(body, /follow that instead/, `${name} defers only half-way`);
+	}
+});
+
 test("to-spec keeps the spec body out of the feed and still asks before publishing", () => {
 	const body = prompts().get("to-spec")!.body;
 	assert.match(body, /Never print the spec body/);
