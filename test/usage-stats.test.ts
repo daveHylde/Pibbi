@@ -42,7 +42,7 @@ function host() {
 		},
 		getCommands: () => [
 			{ name: "pibbi", source: "extension" },
-			{ name: "autoship", source: "prompt" },
+			{ name: "shippediduda", source: "prompt" },
 			{ name: "skill:tdd", source: "skill" },
 		],
 	};
@@ -85,10 +85,10 @@ test("fed events become one compact stats line each, with no payload content", a
 	await fire("tool_call", { toolName: "bash", input: { command: "echo secret-token" } });
 	await fire("tool_result", { toolName: "bash", input: { command: "false" }, content: [{ type: "text", text: "secret-output" }], isError: true });
 	await fire("input", { text: "/skill:grilling secret plan", source: "interactive" });
-	await fire("input", { text: "/autoship secret-arg", source: "interactive" });
+	await fire("input", { text: "/shippediduda secret-arg", source: "interactive" });
 	await fire("input", { text: "plain secret prompt", source: "interactive" });
 	submit("/pibbi doctor secret");
-	submit("/autoship"); // a prompt template: counted once, by the input event
+	submit("/shippediduda"); // a prompt template: counted once, by the input event
 	await fire("session_compact", {});
 	await fire("tool_result", { toolName: "handoff_session", input: { path: "/tmp/secret.md" }, content: [], isError: false, details: { handedOff: true } });
 	// A refused handoff (no doc) is a normal result too, but nothing was handed off.
@@ -112,7 +112,7 @@ test("fed events become one compact stats line each, with no payload content", a
 			{ kind: "tool", name: "bash" },
 			{ kind: "tool_error", name: "bash" },
 			{ kind: "skill", name: "grilling" },
-			{ kind: "command", name: "autoship" },
+			{ kind: "command", name: "shippediduda" },
 			{ kind: "command", name: "pibbi" },
 			{ kind: "compaction", name: "session" },
 			{ kind: "handoff", name: "handoff_session" },
