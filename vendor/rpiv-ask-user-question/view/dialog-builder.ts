@@ -152,6 +152,7 @@ export class DialogView implements StatefulView<DialogProps> {
 	 * already at that end, so the key moves focus as before.
 	 */
 	scrollFocused(direction: 1 | -1): boolean {
+		if (this.itemOverflow === 0) return false;
 		if (direction > 0 ? this.itemScroll >= this.itemOverflow : this.itemScroll <= 0) return false;
 		this.itemScroll = Math.max(0, Math.min(this.itemOverflow, this.itemScroll + direction * this.itemStep));
 		return true;
@@ -184,6 +185,9 @@ export class DialogView implements StatefulView<DialogProps> {
 		// Pibbi fork: the card holds one height for the whole round — the tallest question tab
 		// in any focus state — so moving the cursor or switching tabs never resizes it. The
 		// padding sits above the footer (upstream padded below it, a dead band under the hint).
+		const focus = `${state.currentTab}:${state.optionIndex}:${state.notesVisible}`;
+		if (focus !== this.itemFocus || natural.length <= termRows) this.itemScroll = 0;
+		this.itemFocus = focus;
 		this.itemOverflow = 0;
 		if (natural.length <= termRows) {
 			const trimmed = trimTrailingBlanks(natural);
@@ -213,11 +217,6 @@ export class DialogView implements StatefulView<DialogProps> {
 			? this.notesFocusRange(natural.slice(top, top + middleRows), strategy, width, windowRows)
 			: offsetRange(strategy.focusedItemRowRange(width, state), rowsBeforeBody);
 		let scrollStart = computeScrollStart(focusedRange, 0, windowRows, middleRows);
-		const focus = `${state.currentTab}:${state.optionIndex}:${state.notesVisible}`;
-		if (focus !== this.itemFocus) {
-			this.itemFocus = focus;
-			this.itemScroll = 0;
-		}
 		const focusedHeight = focusedRange ? focusedRange[1] - focusedRange[0] : 0;
 		this.itemOverflow = state.notesVisible ? 0 : Math.max(0, focusedHeight - windowRows);
 		this.itemStep = Math.max(1, Math.floor(windowRows / 2));
