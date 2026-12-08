@@ -107,6 +107,31 @@ if [[ -n $loose ]]; then
 	say '  Keep them and list them in "allowLooseResources", or delete them if a package now ships them.'
 fi
 
+# 6. Skill commands: bare /name commands with autocomplete hints are on by default;
+# settings.json "enableSkillCommands": false turns them off. The key is written only
+# on an explicit opt-out; the shipped settings default (and merge-write) keeps it true.
+say
+skill_cmds=$(node -e 'try { const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(String(s.enableSkillCommands)); } catch {}' "$AGENT_DIR/settings.json" 2>/dev/null)
+if [[ $skill_cmds == false ]]; then
+	say '  Bare /name skill commands are off ("enableSkillCommands": false in settings.json).'
+elif ask '  Bare /name skill commands are on by default — turn them off (writes "enableSkillCommands": false in settings.json)?'; then
+	if node -e '
+		const fs = require("fs");
+		const [file] = process.argv.slice(1);
+		let settings = {};
+		try { settings = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { if (e.code !== "ENOENT") throw e; }
+		if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw new Error("not a JSON object");
+		settings.enableSkillCommands = false;
+		fs.writeFileSync(file, JSON.stringify(settings, null, 2) + "\n");
+	' "$AGENT_DIR/settings.json"; then
+		say '  wrote "enableSkillCommands": false in settings.json'
+	else
+		say '  could not write it; set "enableSkillCommands": false in settings.json by hand.'
+	fi
+else
+	say "  skipped; bare /name skill commands stay on."
+fi
+
 say
 if ask "Mark this host set up (writes $MARKER)?"; then
 	printf '{"done": true}\n' >"$MARKER"

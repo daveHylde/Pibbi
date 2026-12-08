@@ -39,7 +39,7 @@ export const SETTINGS_DEFAULTS: Record<string, unknown> = {
 	collapseChangelog: true,
 	quietStartup: false,
 	tuiMode: "fullscreen",
-	enableSkillCommands: false,
+	enableSkillCommands: true,
 };
 
 /** The policy configs absorbed extensions keep in the agent directory, and the file each ships. */
