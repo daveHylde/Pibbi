@@ -5,7 +5,9 @@
  * defaultProvider/defaultModel to the agent directory's settings.json whenever
  * the model is changed by the user (/model, Ctrl+P cycling, etc.). Session
  * restores are ignored so that resuming an old session does not rewrite the
- * default. The agent directory honors `PI_CODING_AGENT_DIR`, so a pi run against
+ * default. Only the interactive TUI counts as the user: an RPC `set_model` or a
+ * `pi -p --model` run is a script, which must not move the startup default. The
+ * agent directory honors `PI_CODING_AGENT_DIR`, so a pi run against
  * a temp agent directory (the smoke test) never touches the user's settings.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -27,8 +29,8 @@ function saveDefault(provider: string, modelId: string): void {
 }
 
 export default function (pi: ExtensionAPI) {
-	pi.on("model_select", async (event) => {
-		if (event.source === "restore") return;
+	pi.on("model_select", async (event, ctx) => {
+		if (event.source === "restore" || ctx.mode !== "tui") return;
 		try {
 			saveDefault(event.model.provider, event.model.id);
 		} catch (error) {

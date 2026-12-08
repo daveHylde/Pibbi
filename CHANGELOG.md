@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.0.2] - 2026-12-08
+
+### Fixes
+
+- **A scripted pi run no longer changes your default model.** `last-model` saved every model selection as `defaultProvider`/`defaultModel`, including an RPC `set_model` or a `pi -p --model` run. So a probe against a stub provider that forgot `PI_CODING_AGENT_DIR` set the user's default to `pibbi-smoke/stub` (#115). It now saves only selections made in the interactive TUI (`ctx.mode === "tui"`). Verified by `test/last-model.test.ts`. Nothing to do.
+
 ## [3.0.1] - 2026-12-07
 
 ### Fixes

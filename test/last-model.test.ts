@@ -2,18 +2,19 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
 import lastModel from "../extensions/last-model.ts";
 
-type Handler = (event: unknown) => Promise<void>;
+type Handler = (event: unknown, ctx: unknown) => Promise<void>;
 
-function selectModel(source: string): void {
+async function selectModel(source: string, mode = "tui"): Promise<void> {
 	const handlers: Handler[] = [];
 	lastModel({ on: (_name: string, handler: Handler) => handlers.push(handler) } as never);
-	for (const handler of handlers) void handler({ source, model: { provider: "pibbi-smoke", id: "stub" } });
+	for (const handler of handlers) await handler({ source, model: { provider: "pibbi-smoke", id: "stub" } }, { mode });
 }
 
-test("a model switch writes PI_CODING_AGENT_DIR's settings, never the home one", (t) => {
+/** A temp HOME with real-looking settings and a temp PI_CODING_AGENT_DIR; returns both settings paths. */
+function agentDirs(t: TestContext): { homeSettings: string; agentSettings: string } {
 	const home = mkdtempSync(join(tmpdir(), "last-model-home-"));
 	const agentDir = mkdtempSync(join(tmpdir(), "last-model-agent-"));
 	const homeSettings = join(home, ".pi", "agent", "settings.json");
@@ -29,11 +30,26 @@ test("a model switch writes PI_CODING_AGENT_DIR's settings, never the home one",
 	});
 	process.env.HOME = home;
 	process.env.PI_CODING_AGENT_DIR = agentDir;
+	return { homeSettings, agentSettings: join(agentDir, "settings.json") };
+}
 
-	selectModel("set");
+test("a model switch writes PI_CODING_AGENT_DIR's settings, never the home one", async (t) => {
+	const { homeSettings, agentSettings } = agentDirs(t);
+
+	await selectModel("set");
 
 	assert.equal(readFileSync(homeSettings, "utf8"), '{"defaultProvider":"real","defaultModel":"model"}\n');
-	const written = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
+	const written = JSON.parse(readFileSync(agentSettings, "utf8"));
 	assert.equal(written.defaultProvider, "pibbi-smoke");
 	assert.equal(written.defaultModel, "stub");
+});
+
+test("a model set by an RPC or print-mode run leaves the default alone", async (t) => {
+	const { agentSettings } = agentDirs(t);
+
+	await selectModel("set", "rpc");
+	await selectModel("set", "print");
+	await selectModel("set", "json");
+
+	assert.equal(readFileSync(agentSettings, "utf8"), "{}\n");
 });
