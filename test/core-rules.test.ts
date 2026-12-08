@@ -50,8 +50,8 @@ test("general-purpose subagents only make fully specified mechanical writes", ()
 test("➜ only suggests the agent's next step as a command, never a task for the user", () => {
 	const body = CORE_RULES.find((rule) => rule.id === "output-style")?.body ?? "";
 	expect(body.includes("➜ next action (who does what)")).toBe(false);
-	expect(body.includes("➜ suggests only your next step, as a command the user could send")).toBe(true);
-	expect(body.includes("never a user task, else omit")).toBe(true);
+	expect(body.includes("➜ only your next step, as a command the user could send")).toBe(true);
+	expect(body.includes("no user tasks, else omit")).toBe(true);
 });
 
 test("main runs checks while working and leaves review to the verify gate", () => {

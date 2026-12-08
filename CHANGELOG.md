@@ -4,7 +4,7 @@
 
 ### Improvements
 
-- **The ➜ line only suggests the agent's next step.** It was "next action (who does what)", so replies ended in chores for the user ("You do the #2452 ops steps, then…", "Restart Pi"). Now ➜ is a command the user could send back (`Kickoff #1234`, `/to-spec`, `Merge the PR`), never a task for the user; with no such step there is no ➜. To stay under the 4 KB rule budget, five other rules lost redundant words, with no change in meaning. Verified by `test/core-rules.test.ts`. Nothing to do.
+- **The ➜ line only suggests the agent's next step.** It was "next action (who does what)", so replies ended in chores for the user ("You do the #2452 ops steps, then…", "Restart Pi"). Now ➜ is a command the user could send back (`Kickoff #1234`, `/to-spec`, `Merge the PR`), never a task for the user; with no such step there is no ➜. To stay under the 4 KB rule budget, a few other lines are reworded more tightly, with no change in meaning. Verified by `test/core-rules.test.ts`. Nothing to do.
 
 ## [3.3.1] - 2026-12-08
 
