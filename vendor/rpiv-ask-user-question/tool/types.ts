@@ -54,7 +54,8 @@ export const OptionSchema = Type.Object({
 
 export const QuestionSchema = Type.Object({
 	question: Type.String({
-		description: "The question with its full body: background, the choices and what hangs on them.",
+		description:
+			"The question with its full body: background, the choices and what hangs on them, one paragraph per idea, split by a blank line (\\n\\n), never one block.",
 	}),
 	header: Type.String({
 		description: "The question's tab chip: `Q<n>` (Q1, Q2 …), never a title.",
