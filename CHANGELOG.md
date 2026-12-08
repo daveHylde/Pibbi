@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.2.0] - 2026-12-08
+
+### Improvements
+
+- **`/implement-spec` runs every ticket in a subagent it owns.** Each ticket goes to one fresh background `general-purpose` subagent with no model override, a twin of the session, never a herdr tab or new session. The session tracks the frontier, answers and reviews implementers, gets their work merged and writes no ticket code itself. Implementers may run their own Explore, Researcher, Diagnoser and reviewer subagents. The `pibbi_main_thread_writes` rule lets general-purpose subagents take `/implement-spec` tickets. `/to-tickets` self-lint adds a fifth check: every ticket is self-sufficient for one fresh subagent. `/implement` says outright that the main thread writes the ticket's code. Verified by `test/prompts.test.ts` and `test/core-rules.test.ts`. Nothing to do.
+
 ## [3.1.0] - 2026-12-08
 
 ### New Features
