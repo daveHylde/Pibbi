@@ -44,6 +44,7 @@ test("general-purpose subagents only make fully specified mechanical writes", ()
 	const body = CORE_RULES.find((rule) => rule.id === "main-thread-writes")?.body ?? "";
 	expect(body.includes("General-purpose subagents only make small, fully specified mechanical writes")).toBe(true);
 	expect(body.includes("open reading goes to Explore or Researcher")).toBe(true);
+	expect(body.includes("or `/implement-spec` tickets; one writer per change")).toBe(true);
 });
 
 test("main runs checks while working and leaves review to the verify gate", () => {

@@ -101,12 +101,21 @@ test("/to-tickets self-lints the breakdown and fixes it before publishing, witho
 		/real tickets?/i,
 		/user stor(y|ies)[^\n]*covered|cover[^\n]*user stor(y|ies)/i,
 		/context window/i,
+		/self-sufficient[^\n]*one fresh subagent/i,
 	]) {
 		assert.match(step, check, `self-lint step misses ${check}`);
 	}
 	assert.match(step, /uncovered[^\n]*(add|fix)/i, "an uncovered story must add or fix a ticket");
 	assert.match(step, /without asking/i, "self-lint fixes must not ask the user");
 	assert.match(step, /only then publish/i, "self-lint must run before publishing");
+});
+
+test("/implement-spec runs each ticket in a twin subagent it owns, never a herdr tab", () => {
+	const body = prompts().get("implement-spec")!.body;
+	assert.match(body, /one fresh `general-purpose` subagent run in the background, with no model or thinking override/);
+	assert.match(body, /Never open herdr tabs, new sessions or other agent processes for tickets/);
+	assert.match(body, /It writes no ticket code itself/);
+	assert.match(body, /may run its own Explore, Researcher, Diagnoser and reviewer subagents/);
 });
 
 test("to-spec keeps the spec body out of the feed and still asks before publishing", () => {
