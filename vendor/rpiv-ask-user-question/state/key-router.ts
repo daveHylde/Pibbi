@@ -1,6 +1,6 @@
 import { Key, matchesKey } from "@earendil-works/pi-tui";
 import type { QuestionAnswer } from "../tool/types.ts";
-import { ROW_INTENT_META } from "./row-intent.ts";
+import { optionIndexOfRow, ROW_INTENT_META } from "./row-intent.ts";
 import type { QuestionnaireRuntime, QuestionnaireState } from "./state.ts";
 
 const KEYBIND_UP = "tui.select.up";
@@ -280,7 +280,9 @@ function routeMultiSelectTab(
 	if (matchesKey(data, Key.space)) {
 		if (focusedMeta?.blocksMultiToggle) return { kind: "ignore" };
 		if (focusedMeta?.activatesInputMode) return { kind: "ignore" };
-		return { kind: "toggle", index: state.optionIndex };
+		const toggle = optionIndexOfRow(runtime.items, state.optionIndex);
+		if (toggle === undefined) return { kind: "ignore" };
+		return { kind: "toggle", index: toggle };
 	}
 	if (isConfirm(kb, data)) {
 		// Enter on the "Type something." row is handled by the inputMode block above.
@@ -290,7 +292,11 @@ function routeMultiSelectTab(
 		// gated behind explicit focus on a row whose META declares `autoSubmitsInMulti`
 		// (the Next sentinel), so Enter on options is a no-cost way to flip checkboxes
 		// without leaving the keyboard home row.
-		if (!focusedMeta?.autoSubmitsInMulti) return { kind: "toggle", index: state.optionIndex };
+		if (!focusedMeta?.autoSubmitsInMulti) {
+			const toggle = optionIndexOfRow(runtime.items, state.optionIndex);
+			if (toggle === undefined) return { kind: "ignore" };
+			return { kind: "toggle", index: toggle };
+		}
 		return buildMultiConfirmAction(state, runtime);
 	}
 	if (kb.matches(data, KEYBIND_CANCEL)) return { kind: "cancel" };
@@ -298,7 +304,9 @@ function routeMultiSelectTab(
 	const row = digitRow(data, runtime);
 	if (!row) return { kind: "ignore" };
 	if (row.activatesInputMode) return { kind: "nav", nextIndex: row.index, inputValue: runtime.inputBuffer };
-	return { kind: "toggle", index: row.index };
+	const toggle = optionIndexOfRow(runtime.items, row.index);
+	if (toggle === undefined) return { kind: "ignore" };
+	return { kind: "toggle", index: toggle };
 }
 
 function routeSingleSelectTab(

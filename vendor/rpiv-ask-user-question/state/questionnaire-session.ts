@@ -9,6 +9,7 @@ import type { QuestionnairePropsAdapter } from "../view/props-adapter.ts";
 import { buildQuestionnaire, type QuestionnaireBuilt } from "./build-questionnaire.ts";
 import { t } from "./i18n-bridge.ts";
 import { type QuestionnaireAction, routeKey } from "./key-router.ts";
+import type { RowKind } from "./row-intent.ts";
 import type { QuestionnaireRuntime, QuestionnaireState } from "./state.ts";
 import { type ApplyContext, type Effect, reduce } from "./state-reducer.ts";
 
@@ -43,11 +44,15 @@ export interface QuestionnaireSessionComponent {
 	handleInput(data: string): void;
 }
 
-function initialState(): QuestionnaireState {
+function initialState(firstRowKind: RowKind | undefined): QuestionnaireState {
 	return {
 		currentTab: 0,
 		optionIndex: 0,
-		inputMode: false,
+		// Pibbi fork (other-first): row 0 is the "Type something." editor and the card opens
+		// with it live — dictation starts on the first keystroke, no navigation. The kind
+		// gate keeps the invariant honest: only a leading input-row sentinel opens in
+		// editor mode.
+		inputMode: firstRowKind === "other",
 		notesVisible: false,
 		answers: new Map(),
 		multiSelectChecked: new Set(),
@@ -66,7 +71,7 @@ function initialState(): QuestionnaireState {
  * the `QuestionnairePropsAdapter` produced by `buildQuestionnaire`.
  */
 export class QuestionnaireSession {
-	private state: QuestionnaireState = initialState();
+	private state: QuestionnaireState;
 
 	private readonly questions: readonly QuestionData[];
 	private readonly isMulti: boolean;
@@ -100,6 +105,8 @@ export class QuestionnaireSession {
 		this.questions = config.params.questions;
 		this.isMulti = this.questions.length > 1;
 		this.itemsByTab = config.itemsByTab;
+		// Pibbi fork (other-first): open with the leading free-text editor live.
+		this.state = initialState(this.itemsByTab[0]?.[0]?.kind);
 		this.keybindings = config.keybindings;
 		this.editInput = config.editInput;
 		this.collapseKey = config.collapseKey;

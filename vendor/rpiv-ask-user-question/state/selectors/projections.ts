@@ -33,16 +33,22 @@ export const selectMultiSelectProps: PerTabSelector<MultiSelectViewProps> = (sta
 	if (!question) {
 		return emptyMultiSelectProps(ctx);
 	}
+	// Pibbi fork (other-first): row 0 is the "Type something." sentinel, options follow at
+	// row 1..n, and the Next sentinel trails them. Index the sentinels by kind instead of
+	// arithmetic so the projection survives any future row reorder.
+	const items = ctx.itemsByTab[ctx.i] ?? [];
+	const otherIndex = items.findIndex((it) => it.kind === "other");
+	const nextIndex = items.findIndex((it) => it.kind === "next");
 	const focused = ctx.activeView === "options";
 	const rows: { checked: boolean; active: boolean }[] = [];
 	for (let i = 0; i < question.options.length; i++) {
 		rows.push({
 			checked: state.multiSelectChecked.has(i),
-			active: focused && i === state.optionIndex,
+			active: focused && otherIndex + 1 + i === state.optionIndex,
 		});
 	}
-	const otherActive = focused && state.optionIndex === question.options.length;
-	const nextActive = focused && state.optionIndex === question.options.length + 1;
+	const otherActive = focused && state.optionIndex === otherIndex;
+	const nextActive = focused && nextIndex >= 0 && state.optionIndex === nextIndex;
 	return {
 		rows,
 		other: {

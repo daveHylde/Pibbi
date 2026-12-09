@@ -4,6 +4,7 @@
 
 ### Changes
 
+- **The ask card opens with the free-text editor live.** The first row of every question is now `Type something.` — preselected, numbered 1, and accepting input from the first keystroke, so dictating a custom answer needs no navigation. Authored options are rows 2 and up (their digit hotkeys and multi-select checkbox mapping shifted with them, converted through `optionIndexOfRow` rather than assumed offsets), the multi-select `Next` sentinel still trails, previews still hang under their options, and the RPC fallback lists the free-text row first and reads replies as line indexes. Re-entering a custom-answered question restores the draft live; an option-answered one lands on that option. Verified by `test/ask-user.test.ts`.
 - **The active role shows in the footer.** A dim status (`pibbi-role`) left of the fill names the role the session runs under — at session start, on every run and right after a `/pibbi role` switch, in every role including the shipped default. Headless sessions (subagents, workflows) get none. Verified by `test/role.test.ts`.
 
 ### Fixes
