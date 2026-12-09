@@ -58,6 +58,16 @@ test("a persisted role is reported as already set and not offered", () => {
 	assert.equal(plan.role.role, "designer");
 });
 
+test("a persisted name that is not a role is offered again with the effective default", () => {
+	const plan = buildPlan(detection({ role: "ghost" }), { settings: { pibbi: { role: "ghost" } } });
+	assert.equal(plan.role.status, "offer");
+	assert.equal(plan.role.role, "developer");
+	assert.match(plan.role.note ?? "", /"ghost", which is not a role/);
+	// Even a declined step cannot keep a broken name standing in for one.
+	const declined = buildPlan(detection({ role: "ghost", declined: ["role"] }), { settings: { pibbi: { role: "ghost" } } });
+	assert.equal(declined.role.status, "offer");
+});
+
 test("a declined role step stays declined until asked again", () => {
 	assert.equal(buildPlan(detection({ declined: ["role"] }), {}).role.status, "declined");
 	assert.equal(buildPlan(detection({ declined: ["role"] }), { again: true }).role.status, "offer");

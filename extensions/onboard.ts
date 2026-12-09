@@ -75,6 +75,8 @@ export interface Plan {
 		/** The role actually in effect, whatever the status. */
 		role: string;
 		options: RoleOption[];
+		/** Said in the report when the persisted name does not name a role. */
+		note?: string;
 	};
 	model: {
 		status: "set" | "declined" | "offer";
@@ -147,11 +149,19 @@ export function buildPlan(found: Detection, options: { again?: boolean; settings
 		description: role.description,
 		default: role.name === DEFAULT_ROLE,
 	}));
-	const roleStatus = found.role !== undefined
+	// A persisted name that no longer names a role cannot stand in for one: the
+	// effective role is the default, and the question is offered again.
+	const knownRole = found.role !== undefined && roleOptions.some((option) => option.name === found.role);
+	const roleNote = found.role !== undefined && !knownRole
+		? `settings name "${found.role}", which is not a role`
+		: undefined;
+	const roleStatus = knownRole
 		? "set"
-		: found.declined.includes(ROLE_STEP) && !options.again
-			? "declined"
-			: "offer";
+		: found.role !== undefined
+			? "offer"
+			: found.declined.includes(ROLE_STEP) && !options.again
+				? "declined"
+				: "offer";
 	const profileOptions = profileDefinitions(options.settings).map((profile) =>
 		profileOption(profile.name, profile.provider, found),
 	);
@@ -165,8 +175,9 @@ export function buildPlan(found: Detection, options: { again?: boolean; settings
 	return {
 		role: {
 			status: roleStatus,
-			role: found.role ?? resolveRole(options.settings).name,
+			role: knownRole ? found.role! : resolveRole(options.settings).name,
 			options: roleOptions,
+			note: roleNote,
 		},
 		model: {
 			status,
@@ -210,7 +221,7 @@ export function renderReport(plan: Plan, done: string[] = []): string {
 	const { role, model } = plan;
 	if (role.status === "set") lines.push(`Role: already set — ${role.role}.`);
 	else if (role.status === "declined") lines.push("Role: declined earlier — re-offer with /pibbi onboard --again.");
-	else lines.push(`Role: not chosen yet — the default, ${role.role}, stays active.`);
+	else lines.push(`Role: not chosen yet${role.note ? ` — ${role.note}` : ""} — the default, ${role.role}, stays active.`);
 	for (const option of role.options) {
 		lines.push(`  ${option.name}${option.default ? " (default)" : ""} — ${option.description}`);
 	}
