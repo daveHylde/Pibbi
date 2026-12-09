@@ -26,15 +26,13 @@ import {
 	YIELD_TO_OVERLAY,
 } from "./presentation.ts";
 import { type DialogUI, hasDialogUI, runRpcQuestionnaire } from "./rpc-fallback.ts";
-import { displayLabel, t } from "./state/i18n-bridge.ts";
-import { sentinelsToAppend } from "./state/row-intent.ts";
+import { t } from "./state/i18n-bridge.ts";
 import { normalizeQuestionParams, prepareQuestionArguments } from "./tool/normalize-params.ts";
 import { buildQuestionnaireResponse, buildToolResult } from "./tool/response-envelope.ts";
 import {
 	MAX_OPTIONS,
 	MAX_QUESTIONS,
 	MIN_OPTIONS,
-	type QuestionData,
 	type QuestionnaireError,
 	type QuestionnaireResult,
 	type QuestionParams,
@@ -478,23 +476,14 @@ function prewarmSessionGraph(): void {
 	timer.unref?.();
 }
 
-export function buildItemsForQuestion(question: QuestionData): WrappingSelectItem[] {
-	const items: WrappingSelectItem[] = question.options.map((o) => ({
-		kind: "option",
-		label: o.label,
-		description: o.description,
-	}));
-	for (const kind of sentinelsToAppend(question)) {
-		items.push({ kind, label: displayLabel(kind) });
-	}
-	return items;
-}
+import { buildItemsForQuestion } from "./state/build-items.ts";
+export { buildItemsForQuestion };
 
 export const DEFAULT_PROMPT_SNIPPET = `Ask the user up to ${MAX_QUESTIONS} structured questions (${MIN_OPTIONS}-${MAX_OPTIONS} options each) when requirements are ambiguous`;
 export const DEFAULT_PROMPT_GUIDELINES: string[] = [
 	`Use ask_user_question whenever the user's request is underspecified and you cannot proceed without concrete decisions — you can ask up to ${MAX_QUESTIONS} questions per invocation.`,
-	`Each question MUST have ${MIN_OPTIONS}-${MAX_OPTIONS} options. Every option requires a label and a description giving the choice's full text: what it means and its trade-offs. The user can additionally type a custom answer via the automatically appended "Type something." row on every question, or press Esc to abandon the questionnaire. Do NOT author "Other" or "Type something." labels yourself — reserved labels are rejected at runtime.`,
-	`Set multiSelect: true when multiple answers are valid. Provide an options[].preview markdown string when an option benefits from richer context (mockups, code snippets, diagrams, configs) — single-select only. The "Type something." row is appended to every question. If you recommend a specific option, make that the first option and append "(Recommended)" to its label.`,
+	`Each question MUST have ${MIN_OPTIONS}-${MAX_OPTIONS} options. Every option requires a label and a description giving the choice's full text: what it means and its trade-offs. The preselected first row of every question is the free-text "Type something." editor — the user can start typing immediately to answer in their own words, or press ↑/↓ to reach the authored options, or Esc to abandon the questionnaire. Do NOT author "Other" or "Type something." labels yourself — reserved labels are rejected at runtime.`,
+	`Set multiSelect: true when multiple answers are valid. Provide an options[].preview markdown string when an option benefits from richer context (mockups, code snippets, diagrams, configs) — single-select only. The "Type something." free-text row leads every question (authored options are rows 2+). If you recommend a specific option, make that the first authored option and append "(Recommended)" to its label.`,
 	"Do not stack multiple ask_user_question calls back-to-back — group all clarifying questions into one invocation.",
 ];
 
@@ -505,8 +494,8 @@ export const DEFAULT_TOOL_DESCRIPTION = `Ask the user one or more structured que
 4. Offer choices to the user about what direction to take
 
 Usage notes:
-- Users can type a custom answer via the automatically appended "Type something." row on every question or press Esc to abandon the questionnaire. Do NOT author "Other" or "Type something." labels yourself — reserved labels are rejected at runtime.
-- Use multiSelect: true when multiple answers are valid. The "Type something." row is available on every question, including when options carry a \`preview\`.
+- The preselected first row of every question is the free-text "Type something." editor — the user can start typing immediately to answer in their own words, or press ↑/↓ to reach the authored options, or press Esc to abandon the questionnaire. Do NOT author "Other" or "Type something." labels yourself — reserved labels are rejected at runtime.
+- Use multiSelect: true when multiple answers are valid. The "Type something." free-text row is available on every question, including when options carry a \`preview\` (authored options are rows 2+).
 - If you recommend a specific option, make that the first option in the list and add "(Recommended)" at the end of the label.
 
 Preview feature:

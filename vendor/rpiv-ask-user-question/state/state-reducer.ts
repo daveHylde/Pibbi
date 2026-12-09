@@ -126,8 +126,9 @@ function withoutCustomDraft(state: QuestionnaireState, tab: number): ReadonlyMap
 
 /**
  * Row focused on entering a tab: the chosen option, or Next for a multi-select answer, so a
- * stray Enter re-confirms the answer instead of replacing it with row 0. A custom answer
- * starts at row 0, since focusing its row would enter input mode.
+ * stray Enter re-confirms the answer instead of replacing it with row 0. An unanswered or
+ * custom-answered question starts at row 0 — the "Type something." row (Pibbi fork: other
+ * first) — whose landing input mode `switchTabResult` reads from the row's intent.
  */
 function answeredRowIndex(answer: QuestionAnswer | undefined, items: readonly WrappingSelectItem[]): number {
 	let index = -1;
@@ -138,11 +139,17 @@ function answeredRowIndex(answer: QuestionAnswer | undefined, items: readonly Wr
 
 function switchTabResult(state: QuestionnaireState, nextTab: number, ctx: ApplyContext): ApplyResult {
 	const notesValue = notesValueFor(state, nextTab);
+	const items = ctx.itemsByTab[nextTab] ?? [];
+	const landedIndex = answeredRowIndex(state.answers.get(nextTab), items);
+	const landedItem = items[landedIndex];
 	const transitioned: QuestionnaireState = {
 		...state,
 		currentTab: nextTab,
-		optionIndex: answeredRowIndex(state.answers.get(nextTab), ctx.itemsByTab[nextTab] ?? []),
-		inputMode: false,
+		optionIndex: landedIndex,
+		// Pibbi fork (other-first): landing on the "Type something." row opens its editor
+		// right away — same intent the nav path reads from ROW_INTENT_META — so a returning
+		// user's restored draft (if any) is live, and an unanswered question awaits dictation.
+		inputMode: landedItem !== undefined && ROW_INTENT_META[landedItem.kind].activatesInputMode,
 		notesVisible: false,
 		submitChoiceIndex: 0,
 		multiSelectChecked: syncMultiSelectFromAnswers(state.answers, ctx.questions, nextTab),
@@ -246,6 +253,11 @@ const confirmHandler: Handler<"confirm"> = (state, action, ctx) => {
 	return doneFor(next, ctx, false);
 };
 
+/**
+ * `action.index` is the AUTHORED-OPTION index (key-router converts row indexes through
+ * `optionIndexOfRow`); `multiSelectChecked` and the persisted `selected` labels are keyed
+ * the same way, so this handler stays row-order agnostic.
+ */
 const toggleHandler: Handler<"toggle"> = (state, action, ctx) => {
 	const checked = new Set(state.multiSelectChecked);
 	if (checked.has(action.index)) checked.delete(action.index);

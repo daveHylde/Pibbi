@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changes
+
+- **The ask card opens with the free-text editor live.** The first row of every question is now `Type something.` — preselected, numbered 1, and accepting input from the first keystroke, so dictating a custom answer needs no navigation. Authored options are rows 2 and up (their digit hotkeys and multi-select checkbox mapping shifted with them, converted through `optionIndexOfRow` rather than assumed offsets), the multi-select `Next` sentinel still trails, previews still hang under their options, and the RPC fallback lists the free-text row first and reads replies as line indexes. Re-entering a custom-answered question restores the draft live; an option-answered one lands on that option. Verified by `test/ask-user.test.ts`.
+
 ## [3.8.0] - 2026-12-09
 
 ### Changes

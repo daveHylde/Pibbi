@@ -1,3 +1,4 @@
+import { optionIndexOfRow } from "../../state/row-intent.ts";
 import type { StatefulView } from "../stateful-view.ts";
 import type { PreviewBlockRenderer } from "./preview/preview-block-renderer.ts";
 import { WrappingSelect, type WrappingSelectItem, type WrappingSelectTheme } from "./wrapping-select.ts";
@@ -39,10 +40,21 @@ export class OptionListView implements StatefulView<OptionListViewProps> {
 		const previewBlock = config.previewBlock;
 		this.previewBlock = previewBlock;
 		// Pibbi fork: no visible-row cap; the dialog scrolls a card taller than the terminal.
+		// Pibbi fork: preview blocks hang under authored options, while `WrappingSelect`
+		// addresses rows. The other-first ordering (option row = option index + 1) means the
+		// two no longer coincide, so convert every row index through the kind table instead
+		// of assuming an offset — sentinel rows get no preview either way.
 		this.select = new WrappingSelect(config.items, config.theme, {
 			numberStartOffset: 0,
 			totalItemsForNumbering: config.items.length,
-			...(previewBlock ? { previewRows: (index: number, width: number) => previewBlock.renderBlock(width, index) } : {}),
+			...(previewBlock
+				? {
+						previewRows: (index: number, width: number) => {
+							const optionIndex = optionIndexOfRow(config.items, index);
+							return optionIndex === undefined ? [] : previewBlock.renderBlock(width, optionIndex);
+						},
+					}
+				: {}),
 		});
 	}
 
