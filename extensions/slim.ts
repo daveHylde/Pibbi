@@ -25,7 +25,9 @@
  *   checkout of Pibbi, scripts/slim-sync then branches `slim-sync/<pi version>`, lets a headless agent on the
  *   session's model update the overrides there, accepts the new baseline into that branch, and opens a PR —
  *   never a commit to the default branch. A plain package install only reports the drift. Auto-started at
- *   session start, once per drift set per cooldown; /slim-sync runs it on demand.
+ *   session start, once per drift set per cooldown — silently: an automatic fix is not news, so only
+ *   a case it cannot act on notifies (a plain install, a retry that stayed dirty, a start failure).
+ *   /slim-sync runs it on demand.
  * Measure: `pi -p --no-session --mode json "reply ok"` → usage cacheWrite (baseline ~20k in a large checkout, 2026-11-29).
  */
 import { createHash } from "node:crypto";
@@ -307,7 +309,9 @@ export default function (pi: ExtensionAPI) {
 	/**
 	 * Start slim-sync in the background at session start — before the first request, so the session
 	 * never runs on overrides a fix is about to replace. One run per drift set; the same drift that
-	 * already failed waits for the cooldown instead of re-spawning every session.
+	 * already failed waits for the cooldown instead of re-spawning every session. Silent: an
+	 * automatic fix is not news — only a case it cannot act on notifies, so the session's first
+	 * look at the bar is not slim's bookkeeping.
 	 */
 	let autoSynced = false;
 	const autoSync = (report: ReturnType<typeof drift>, notify: (message: string, level: "info" | "warning" | "error") => void) => {
@@ -334,10 +338,6 @@ export default function (pi: ExtensionAPI) {
 			const child = spawn(SYNC, [], { detached: true, stdio: "ignore" });
 			child.on("error", (e) => notify(`slim: cannot start slim-sync (${e.message}) — run /slim-sync`, "error"));
 			child.unref();
-			notify(
-				`slim: upstream changed ${keys.join(", ")} — fixing on a slim-sync/* branch in the background (log: ${SYNC_LOG}); the PR applies once merged`,
-				"info",
-			);
 		} catch (e) {
 			notify(`slim: cannot start slim-sync (${(e as Error).message}) — run /slim-sync`, "error");
 		}

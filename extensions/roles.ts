@@ -17,6 +17,9 @@
  *   - Core-rule sections and the status-icon transformer read the same role, so
  *     the rule subset and the display follow the selection (see
  *     `core-rules.ts` and `status-icons.ts`).
+ *   - The active role is also a footer status (`pibbi-role`, dim), set at
+ *     session start, on every run and on a switch, so the bar always says whose
+ *     selection this session runs under.
  *
  * `/pibbi role` prints the active role and its selection; `/pibbi role <name>`
  * switches it for this session and persists `pibbi.role` in the agent
@@ -78,15 +81,25 @@ interface BeforeAgentStartEvent {
 	systemPromptOptions?: SystemPromptOptions;
 }
 
+/**
+ * What the run, session and switch paths get as their context: pi's real one has
+ * more, the tests' stubs less. `hasUI` is absent on a context that always has a
+ * UI — a slash command — and false on headless sessions.
+ */
+interface StatusContext {
+	hasUI?: boolean;
+	ui: {
+		notify(message: string, level?: "info" | "warning" | "error"): void;
+		setStatus?(key: string, value: string): void;
+		theme?: { fg(color: string, text: string): string };
+	};
+}
+
 interface InputEvent {
 	text: string;
 }
 
-interface CommandContext {
-	ui: {
-		notify(message: string, level?: "info" | "warning" | "error"): void;
-	};
-}
+type CommandContext = StatusContext;
 
 /** The host surface `/pibbi role` needs. */
 export interface RoleCommandApi {
@@ -98,9 +111,9 @@ export interface RoleCommandApi {
 export interface RolePi {
 	getSettings(): Record<string, unknown>;
 	getCommands?(): PiCommand[];
-	on(event: "before_agent_start", handler: (event: BeforeAgentStartEvent) => void): void;
+	on(event: "before_agent_start", handler: (event: BeforeAgentStartEvent | undefined, ctx?: StatusContext) => void): void;
 	on(event: "input", handler: (event: InputEvent, ctx: CommandContext) => { action: "handled" } | undefined): void;
-	on(event: "session_start", handler: () => void): void;
+	on(event: "session_start", handler: (event: unknown, ctx?: StatusContext) => void): void;
 	sendMessage(message: { customType: string; content: string; display: boolean }): void;
 }
 
@@ -213,6 +226,19 @@ export function roleReport(settings: Record<string, unknown> | undefined, active
 	return lines.join("\n");
 }
 
+/**
+ * Publish the footer status: the active role, dim. Always shown — the role is
+ * what this session runs under, whatever it selected — and silent where there
+ * is nothing to publish on: no context, a headless session, a stub without
+ * `setStatus`, or a stale context whose session was replaced.
+ */
+function showRoleStatus(ctx: StatusContext | undefined, role: ResolvedRole): void {
+	if (ctx === undefined || ctx.hasUI === false || ctx.ui.setStatus === undefined) return;
+	try {
+		ctx.ui.setStatus("pibbi-role", ctx.ui.theme?.fg?.("dim", role.name) ?? role.name);
+	} catch {} // a stale context whose session was replaced
+}
+
 /** An unknown role name falls back to the default; say so in a role listing. */
 function unknownRole(ctx: CommandContext, name: string, roles: RoleDefinition[]): void {
 	ctx.ui.notify(`Unknown role "${name}". Available: ${roles.map((role) => role.name).join(", ")}.`, "error");
@@ -236,7 +262,9 @@ export async function runRoleCommand(args: string, ctx: CommandContext, pi: Role
 	}
 
 	setSwitchedRole(name);
-	remember(activeRole(settings));
+	const switched = activeRole(settings);
+	remember(switched);
+	showRoleStatus(ctx, switched);
 
 	const file = settingsFilePath(process.env.PI_CODING_AGENT_DIR);
 	let persisted = `saved to ${file}`;
@@ -246,14 +274,15 @@ export async function runRoleCommand(args: string, ctx: CommandContext, pi: Role
 		persisted = `this session only — could not save ${file}: ${(error as Error).message}`;
 		ctx.ui.notify(`Role: ${name} applies now, but ${persisted}.`, "warning");
 	}
-	send(`${roleReport(settings, activeRole(settings))}\n\nRole: ${name} — ${persisted}.`);
+	send(`${roleReport(settings, switched)}\n\nRole: ${name} — ${persisted}.`);
 }
 
 export default function rolesExtension(pi: RolePi): void {
-	pi.on("before_agent_start", (event) => {
+	pi.on("before_agent_start", (event, ctx) => {
 		const role = activeRole(pi.getSettings());
 		remember(role);
 		applyRole(role, event?.systemPromptOptions);
+		showRoleStatus(ctx, role);
 	});
 
 	pi.on("input", (event, ctx) => {
@@ -262,7 +291,9 @@ export default function rolesExtension(pi: RolePi): void {
 		return command === undefined ? undefined : refuse(role, command, ctx);
 	});
 
-	pi.on("session_start", () => {
-		remember(activeRole(pi.getSettings()));
+	pi.on("session_start", (_event, ctx) => {
+		const role = activeRole(pi.getSettings());
+		remember(role);
+		showRoleStatus(ctx, role);
 	});
 }

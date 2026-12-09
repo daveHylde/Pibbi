@@ -153,16 +153,18 @@ Everything personal lives in `pibbi-host.json` in the agent dir (see
 | `descriptions` / `guidelines` | Short descriptions and rule bullets for any tool; they win over Pibbi's. |
 
 **Drift.** Pibbi ships `config/slim-baseline.json`, hashes of the upstream text
-slim shortens. When a Pi or package update changes that text, slim notifies at
-session start and writes `slim-drift.json` to the agent dir. From a dev checkout
-(Pibbi installed from a local git clone) it then runs `scripts/slim-sync` in the
-background: a worktree on `slim-sync/<pi version>` off the default branch, a
-headless fix agent on the session's own model (`PI_PROVIDER`/`PI_MODEL`), the
-typecheck and tests, the accepted baseline, then a push and a PR. It never
-commits to the default branch, opens nothing while a `slim-sync/*` PR is open,
-and retries the same drift only after a 6-hour cooldown (state in
-`slim-sync-attempt.json`). From a plain package install it only reports the
-drift. `/slim-sync` runs it on demand; its log is
+slim shortens. When a Pi or package update changes that text, slim writes
+`slim-drift.json` to the agent dir at session start and — from a dev checkout
+(Pibbi installed from a local git clone) — fixes it silently in the background:
+a worktree on `slim-sync/<pi version>` off the default branch, a headless fix
+agent on the session's own model (`PI_PROVIDER`/`PI_MODEL`), the typecheck and
+tests, the accepted baseline, then a push and a PR. It never commits to the
+default branch, opens nothing while a `slim-sync/*` PR is open, and retries the
+same drift only after a 6-hour cooldown (state in `slim-sync-attempt.json`).
+The fix is automatic, so it stays quiet; slim notifies only when it cannot act:
+from a plain package install (it only reports the drift), when a retry stayed
+dirty after the cooldown (it asks for `/slim-sync`), or when the fix cannot
+start. `/slim-sync` runs it on demand; its log is
 `~/.local/state/slim-sync.log`. A leftover `slim.ts` in the agent dir's
 `extensions/` is a twin `/pibbi doctor` names: delete it.
 
@@ -245,6 +247,11 @@ default.
 and persists `pibbi.role` in `~/.pi/agent/settings.json`, so the next start comes
 up in that role. A project `.pi/settings.json` that sets `pibbi.role` still wins
 inside that project — put the role there if it belongs to the repository.
+
+The active role also shows in the footer — dim, among the extension statuses
+left of the fill — at session start, on every run and on a switch, in every
+role (the default included), so the bar always says whose selection the session
+runs under.
 
 ### Defining and editing roles
 

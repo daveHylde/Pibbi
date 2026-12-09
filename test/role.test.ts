@@ -54,6 +54,21 @@ async function tempDir(): Promise<string> {
 	return dir;
 }
 
+/** A context that records what lands in the footer statuses. */
+function statusCtx() {
+	const statuses = new Map<string, string>();
+	const ctx = {
+		hasUI: true,
+		ui: {
+			notify: (_message: string) => {},
+			setStatus: (key: string, value: string) => {
+				statuses.set(key, value);
+			},
+		},
+	};
+	return { ctx, statuses };
+}
+
 /** A settings object as Pi hands it to an extension. */
 function settings(pibbi: Record<string, unknown> | undefined): Record<string, unknown> {
 	return pibbi === undefined ? {} : { pibbi };
@@ -416,6 +431,57 @@ test("a role without icons gets plain status marks; a role with icons gets the N
 	const plain = settings({ role: "plain", roles: { plain: { extensions: ["lsp", "dap"] } } });
 	stubHost(plain).handlers.get("before_agent_start")?.({ systemPromptOptions: {} });
 	assert.equal(transform(markdown), markdown);
+});
+
+test("the footer carries the active role from session start, on every run and after a switch", async () => {
+	const host = stubHost(settings({ role: "designer" }));
+	const { ctx, statuses } = statusCtx();
+
+	host.handlers.get("session_start")?.({}, ctx);
+	assert.equal(statuses.get("pibbi-role"), "designer");
+
+	host.handlers.get("before_agent_start")?.({ systemPromptOptions: {} }, ctx);
+	assert.equal(statuses.get("pibbi-role"), "designer");
+
+	// The default role is named too: the bar says whose selection runs even with nothing narrowed.
+	const plain = stubHost(settings(undefined));
+	const bare = statusCtx();
+	plain.handlers.get("session_start")?.({}, bare.ctx);
+	assert.equal(bare.statuses.get("pibbi-role"), "developer");
+
+	// A switch publishes the new role at once, not on the next run.
+	const dir = await tempDir();
+	const env = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = dir;
+	try {
+		await runRoleCommand("designer", ctx, host.pi);
+	} finally {
+		if (env === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = env;
+	}
+	assert.equal(statuses.get("pibbi-role"), "designer");
+});
+
+test("the role status is dimmed when the theme is there and skipped where there is no UI", () => {
+	const statuses = new Map<string, string>();
+	const themed = {
+		hasUI: true,
+		ui: {
+			notify: (_message: string) => {},
+			setStatus: (key: string, value: string) => {
+				statuses.set(key, value);
+			},
+			theme: { fg: (color: string, text: string) => `<${color}>${text}` },
+		},
+	};
+	stubHost(settings(undefined)).handlers.get("session_start")?.({}, themed);
+	assert.equal(statuses.get("pibbi-role"), "<dim>developer");
+
+	// A headless session (subagent, workflow) gets no status; nor does a host that passes no context.
+	const headless = { hasUI: false, ui: { setStatus: () => statuses.set("pibbi-role", "designer") } };
+	stubHost(settings({ role: "designer" })).handlers.get("session_start")?.({}, headless);
+	stubHost(settings({ role: "designer" })).handlers.get("before_agent_start")?.({ systemPromptOptions: {} });
+	assert.equal(statuses.get("pibbi-role"), "<dim>developer");
 });
 
 test("applyRole is a no-op on prompt options a host does not provide", () => {

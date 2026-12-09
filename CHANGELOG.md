@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Changes
+
+- **The active role shows in the footer.** A dim status (`pibbi-role`) left of the fill names the role the session runs under — at session start, on every run and right after a `/pibbi role` switch, in every role including the shipped default. Headless sessions (subagents, workflows) get none. Verified by `test/role.test.ts`.
+
+### Fixes
+
+- **The automatic slim-sync fix is silent.** When upstream text drifts and a dev checkout starts `scripts/slim-sync` in the background at session start, slim no longer announces it — the fix is automatic, so the session's first look at the transcript is not slim's bookkeeping. It still notifies when it cannot act: a plain package install, a retry that stayed dirty past the 6-hour cooldown, or a fix that fails to start. Verified by the existing slim tests.
+
 ## [3.8.0] - 2026-12-09
 
 ### Changes
