@@ -1,7 +1,9 @@
 /**
  * `/pibbi onboard`: the consent-gated first-run wizard.
  *
- * It configures the machine, never the repo. `detect` reads what is already
+ * The first question is the role: who this machine is for, since it decides
+ * what Pibbi loads. The model profile follows. It configures the machine, never
+ * the repo. `detect` reads what is already
  * there (the persisted profile, the key names in pi's `auth.json`, which known
  * key variables are set) and never a
  * secret's value; `buildPlan` turns that into what to offer, pure, so every
@@ -22,6 +24,7 @@ import * as path from "node:path";
 import { findPackageTwins, type Twin } from "./doctor.ts";
 import { profileDefinitions, resolveProfile } from "./profile-config.ts";
 import { runProfileCommand, type ApplyContext, type ProfileCommandApi } from "./profiles.ts";
+import { DEFAULT_ROLE, extensionEnabled, resolveRole, roleDefinitions, setIconsEnabled, setSwitchedRole, writeRoleSetting } from "./role-config.ts";
 import { agentDirPath, isRecord, pibbiSettings, settingsFilePath, writeSettings } from "./settings-file.ts";
 
 type Env = Record<string, string | undefined>;
@@ -33,8 +36,11 @@ const PROVIDER_ENV: Record<string, string> = {
 };
 
 const MODEL_STEP = "model";
+const ROLE_STEP = "role";
 
 export interface Detection {
+	/** The role name persisted in settings, if any. The default is not a set role. */
+	role?: string;
 	/** The profile persisted in settings, if any. A session-only switch does not count. */
 	profile?: string;
 	/** Steps the user declined with "never ask again". */
@@ -56,7 +62,20 @@ export interface ProfileOption {
 	todo?: string;
 }
 
+export interface RoleOption {
+	name: string;
+	description: string;
+	/** Whether picking nothing leaves this role active. */
+	default: boolean;
+}
+
 export interface Plan {
+	role: {
+		status: "set" | "declined" | "offer";
+		/** The role actually in effect, whatever the status. */
+		role: string;
+		options: RoleOption[];
+	};
 	model: {
 		status: "set" | "declined" | "offer";
 		profile?: string;
@@ -94,7 +113,10 @@ export function detect(input: {
 	const declined = isRecord(onboard) && Array.isArray(onboard.declined)
 		? onboard.declined.filter((step): step is string => typeof step === "string")
 		: [];
+	const rawRole = pibbiSettings(input.settings).role;
+	const role = typeof rawRole === "string" ? rawRole.trim() : undefined;
 	return {
+		role: role === "" ? undefined : role,
 		profile: resolveProfile(input.settings).name || undefined,
 		declined,
 		authProviders: readAuthProviders(agentDirPath(input.agentDir)),
@@ -120,6 +142,16 @@ function profileOption(name: string, provider: string | undefined, found: Detect
 
 /** What to offer, from what was detected. `again` re-offers declined steps. */
 export function buildPlan(found: Detection, options: { again?: boolean; settings?: Record<string, unknown> }): Plan {
+	const roleOptions = roleDefinitions(options.settings).map((role) => ({
+		name: role.name,
+		description: role.description,
+		default: role.name === DEFAULT_ROLE,
+	}));
+	const roleStatus = found.role !== undefined
+		? "set"
+		: found.declined.includes(ROLE_STEP) && !options.again
+			? "declined"
+			: "offer";
 	const profileOptions = profileDefinitions(options.settings).map((profile) =>
 		profileOption(profile.name, profile.provider, found),
 	);
@@ -131,6 +163,11 @@ export function buildPlan(found: Detection, options: { again?: boolean; settings
 	const statusline = ["pi-starship footer ships with Pibbi — nothing to install."];
 	for (const twin of found.twins) statusline.push(`Duplicate: ${twin.path} also ships ${twin.owns} — ${twin.note}`);
 	return {
+		role: {
+			status: roleStatus,
+			role: found.role ?? resolveRole(options.settings).name,
+			options: roleOptions,
+		},
 		model: {
 			status,
 			profile: found.profile,
@@ -145,6 +182,20 @@ export function buildPlan(found: Detection, options: { again?: boolean; settings
 	};
 }
 
+/**
+ * Store a declined step under `pibbi.onboard.declined`, merging into the global
+ * file's own list — not the merged settings pi hands the command — so a step
+ * declined moments earlier survives the second write of one run.
+ */
+async function declineStep(file: string, step: string): Promise<void> {
+	const onboard = pibbiSettings(readJsonObject(file)).onboard;
+	const existing = isRecord(onboard) && Array.isArray(onboard.declined)
+		? onboard.declined.filter((entry): entry is string => typeof entry === "string")
+		: [];
+	const declined = [...new Set([...existing, step])];
+	await writeSettings(file, { onboard: { ...(isRecord(onboard) ? onboard : {}), declined } });
+}
+
 /** Whether the host pinned a compaction reserve: a global value or a per-model override. */
 export function compactionPinned(settings: Record<string, unknown> | undefined): boolean {
 	const compaction = isRecord(settings?.compaction) ? settings?.compaction : {};
@@ -156,7 +207,14 @@ export function compactionPinned(settings: Record<string, unknown> | undefined):
 /** The plan, plus what this run did, as the closing report. */
 export function renderReport(plan: Plan, done: string[] = []): string {
 	const lines = ["Pibbi onboard", ""];
-	const { model } = plan;
+	const { role, model } = plan;
+	if (role.status === "set") lines.push(`Role: already set — ${role.role}.`);
+	else if (role.status === "declined") lines.push("Role: declined earlier — re-offer with /pibbi onboard --again.");
+	else lines.push(`Role: not chosen yet — the default, ${role.role}, stays active.`);
+	for (const option of role.options) {
+		lines.push(`  ${option.name}${option.default ? " (default)" : ""} — ${option.description}`);
+	}
+	lines.push("");
 	if (model.status === "set") lines.push(`Model: already set — profile ${model.profile}.`);
 	else if (model.status === "declined") lines.push("Model: declined earlier — re-offer with /pibbi onboard --again.");
 	else lines.push(`Model: no profile set${model.recommended ? `; recommended ${model.recommended}` : ""}.`);
@@ -174,7 +232,7 @@ export function renderReport(plan: Plan, done: string[] = []): string {
 }
 
 const USAGE =
-	"Usage: /pibbi onboard [--check | --again] — set up the model profile and report what else to do; --check prints the plan and writes nothing, --again re-offers declined steps";
+	"Usage: /pibbi onboard [--check | --again] — pick the role and the model profile, report what else to do; --check prints the plan and writes nothing, --again re-offers declined steps";
 
 interface OnboardContext extends ApplyContext {
 	hasUI?: boolean;
@@ -201,13 +259,53 @@ export async function runOnboard(args: string, ctx: OnboardContext, pi: ProfileC
 	// Only a ready profile is offered: picking one switches the session at once, and a provider without credentials would fail the next turn.
 	const ready = plan.model.options.filter((option) => option.ready);
 	const select = ctx.hasUI === true ? ctx.ui.select : undefined;
-	if (check || select === undefined || plan.model.status !== "offer" || ready.length === 0) {
-		const note = !check && select === undefined && plan.model.status === "offer" && ready.length > 0 ? ["No UI: run /pibbi onboard in interactive pi to apply."] : [];
+	const roleOffered = plan.role.status === "offer";
+	if (check || select === undefined || (plan.model.status !== "offer" || ready.length === 0) && !roleOffered) {
+		const note = !check && select === undefined && (plan.model.status === "offer" && ready.length > 0 || roleOffered)
+			? ["No UI: run /pibbi onboard in interactive pi to apply."]
+			: [];
 		send(renderReport(plan, note));
 		return;
 	}
 
 	const file = settingsFilePath(process.env.PI_CODING_AGENT_DIR);
+	const done: string[] = [];
+
+	// The role is the first question: it decides what this machine loads.
+	if (roleOffered) {
+		const items = plan.role.options.map((option) => `${option.name}${option.default ? " (default)" : ""} — ${option.description}`);
+		const skip = "Skip for now — writes nothing";
+		const never = `Skip, never ask again — writes pibbi.onboard.declined to ${file}`;
+		const answer = await select.call(
+			ctx.ui,
+			`Role — switches this session and saves pibbi.role in ${file} via /pibbi role`,
+			[...items, skip, never],
+		);
+		const chosen = answer === undefined ? undefined : plan.role.options[items.indexOf(answer)];
+		if (chosen !== undefined) {
+			setSwitchedRole(chosen.name);
+			setIconsEnabled(extensionEnabled(resolveRole(settings, chosen.name).role, "icons"));
+			try {
+				await writeRoleSetting(file, chosen.name);
+				done.push(`Set role ${chosen.name} (pibbi.role in ${file}).`);
+			} catch (error) {
+				done.push(`Switched to role ${chosen.name} for this session only; could not save ${file}: ${(error as Error).message}.`);
+			}
+			plan.role = { ...plan.role, status: "set", role: chosen.name };
+		} else if (answer === never) {
+			await declineStep(file, ROLE_STEP);
+			done.push(`Declined the role step for good (pibbi.onboard.declined in ${file}).`);
+			plan.role = { ...plan.role, status: "declined" };
+		} else {
+			done.push("Skipped the role step for now; wrote nothing.");
+		}
+	}
+
+	if (plan.model.status !== "offer" || ready.length === 0) {
+		send(renderReport(plan, done));
+		return;
+	}
+
 	const items = ready.map((option) => `${option.name}${option.name === plan.model.recommended ? " (recommended)" : ""} — ${option.why}`);
 	const skip = "Skip for now — writes nothing";
 	const never = `Skip, never ask again — writes pibbi.onboard.declined to ${file}`;
@@ -217,7 +315,6 @@ export async function runOnboard(args: string, ctx: OnboardContext, pi: ProfileC
 		[...items, skip, never],
 	);
 
-	const done: string[] = [];
 	const chosen = answer === undefined ? undefined : ready[items.indexOf(answer)];
 	if (chosen !== undefined) {
 		const saved = await runProfileCommand(chosen.name, ctx, pi);
@@ -228,10 +325,7 @@ export async function runOnboard(args: string, ctx: OnboardContext, pi: ProfileC
 		);
 		plan.model = { ...plan.model, status: "set", profile: chosen.name };
 	} else if (answer === never) {
-		// Merge into the global file's own `pibbi.onboard`, not the merged settings pi hands the command.
-		const onboard = pibbiSettings(readJsonObject(file)).onboard;
-		const declined = [...new Set([...found.declined, MODEL_STEP])];
-		await writeSettings(file, { onboard: { ...(isRecord(onboard) ? onboard : {}), declined } });
+		await declineStep(file, MODEL_STEP);
 		done.push(`Declined the model step for good (pibbi.onboard.declined in ${file}).`);
 		plan.model = { ...plan.model, status: "declined" };
 	} else {
