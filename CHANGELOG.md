@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changes
+
+- **`/pibbi onboard` asks the role first.** The first question is who this machine is for: every known role — the shipped `developer` and `designer` presets plus the settings-defined ones — with a pick making the same write as `/pibbi role` (switches the session, saves `pibbi.role`). The model-profile question follows. A role already set in settings is reported, never asked again; a skipped one leaves the default active; both steps share the skip / "never ask again" / `--again` rules, and one run's two declines both survive in `pibbi.onboard.declined`. Verified by `test/onboard.test.ts`.
+
 ## [3.7.0] - 2026-12-08
 
 ### Changes

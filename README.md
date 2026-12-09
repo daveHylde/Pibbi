@@ -24,14 +24,20 @@ outside `PATH`, jev's Requesty endpoint (`pibbi-host.json` `jev`; default
 `https://router.requesty.ai`), and a marker so the first-load notice stops. Credentials are
 never touched — `/login` and `/model` stay yours.
 
-Inside pi, `/pibbi onboard` is the first-run wizard for the model layer. It
-detects the provider names in pi's `auth.json` and the set
+Inside pi, `/pibbi onboard` is the first-run wizard, and its first question is
+the role: who this machine is for. It offers every known role — the shipped
+`developer` and `designer` presets plus the settings-defined ones — and a pick
+makes the same write as `/pibbi role` (switches the session, saves `pibbi.role`
+in `settings.json`, both named in the question). Then it covers the model layer:
+it detects the provider names in pi's `auth.json` and the set
 key variables (`OPENAI_API_KEY`, `OPENCODE_API_KEY`) — names only, never a value —
 offers only the profiles that are ready, and asks once; a pick goes through
 `/pibbi profile` (switches the session, saves `pibbi.profile` in `settings.json`,
 both named in the question). It never logs in for you: a profile without credentials
 is reported with the command to run. "Skip, never ask again" stores
-`pibbi.onboard.declined`; `--again` re-offers it. The report also covers the
+`pibbi.onboard.declined`; `--again` re-offers it. The role step follows the same
+rules: a role already set in settings is never asked again, and a skipped one
+leaves the shipped default active. The report also covers the
 statusline (it ships with Pibbi; a duplicate pi-starship install is named) and
 points at `/pibbi doctor` for language servers and debuggers. A second run with a
 profile set reports "already set" and writes nothing; `--check` prints the plan
