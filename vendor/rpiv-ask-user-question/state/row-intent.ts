@@ -106,10 +106,6 @@ export const ROW_INTENT_META: Record<RowKind, RowIntentMeta> = {
 };
 
 /**
- * Kind-keyed label view. `option` is excluded — its label is per-instance,
- * not per-kind. `types.ts#SENTINEL_LABELS` re-sources from here.
- */
-/**
  * The authored-option index a row addresses in multi-select answers.
  *
  * `state.optionIndex` (and digit hotkeys) are ROW indexes into `items`, while
@@ -129,6 +125,10 @@ export function optionIndexOfRow(items: readonly WrappingSelectItem[], rowIndex:
 	return optionIndex;
 }
 
+/**
+ * Kind-keyed label view. `option` is excluded — its label is per-instance,
+ * not per-kind. `types.ts#SENTINEL_LABELS` re-sources from here.
+ */
 export const LABELS_BY_KIND: { readonly [K in SentinelKind]: string } = {
 	other: ROW_INTENT_META.other.label,
 	next: ROW_INTENT_META.next.label,

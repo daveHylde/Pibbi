@@ -55,12 +55,14 @@ export function hasDialogUI(ui: unknown): ui is DialogUI {
 type Option = QuestionData["options"][number];
 
 /**
- * Authored-option line for the walker's text surfaces. Pibbi fork (other-first): the
- * "Type something." row owns number 1, so options are numbered 2..n+1 everywhere a
- * number can refer back to the select list.
+ * Authored-option line for the walker's TEXT-INPUT surfaces (the multi-select fallback).
+ * There the free-text answer is typed into the input itself — no "Type something." row is
+ * shown — so options keep the plain 1..n numbering the reply parser expects. The
+ * single-select SELECT surface (a real list whose row 1 is the sentinel) numbers its
+ * options 2..n+1 inline and reads replies as line indexes.
  */
 function formatOptionLine(option: Option, index: number): string {
-	return `${index + 2}. ${option.label} — ${option.description}`;
+	return `${index + 1}. ${option.label} — ${option.description}`;
 }
 
 /**
@@ -145,8 +147,10 @@ async function askSingleSelect(
 		}
 		// "Type something." sentinel → free-text follow-up; cancelling it, or a blank reply (#301),
 		// goes back to the options.
+		// The follow-up title re-lists the options under the SELECT surface's numbering
+		// (2..n+1 — row 1 there is the sentinel), so the numbers still refer back to it.
 		const typed = await ui.input(
-			`${header}${q.question}\n\n${q.options.map(formatOptionLine).join("\n")}\n\n${t("rpc.custom_answer_title", CUSTOM_ANSWER_TITLE)}`,
+			`${header}${q.question}\n\n${q.options.map((o, i) => `${i + 2}. ${o.label} — ${o.description}`).join("\n")}\n\n${t("rpc.custom_answer_title", CUSTOM_ANSWER_TITLE)}`,
 			"",
 		);
 		if (typed == null || typed.trim().length === 0) continue;

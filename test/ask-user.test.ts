@@ -632,6 +632,33 @@ test("the rpc walker lists the free-text row first and reads replies as line ind
 	assert.deepEqual(result.answers, [{ questionIndex: 0, question: "Q?", kind: "option", answer: "B", preview: undefined }]);
 });
 
+test("the rpc multi-select list keeps plain 1..n numbering its parser agrees with", async () => {
+	const { runRpcQuestionnaire } = await import("../vendor/rpiv-ask-user-question/rpc-fallback.ts");
+	const question = {
+		question: "Which?",
+		header: "Q1",
+		multiSelect: true,
+		options: [
+			{ label: "A", description: "a" },
+			{ label: "B", description: "b" },
+		],
+	};
+	let inputTitle: string | undefined;
+	const ui = {
+		select: async () => undefined, // never reached for multi-select
+		input: async (title: string) => {
+			inputTitle = title;
+			return "2"; // the user answers with the number AS DISPLAYED
+		},
+	};
+	const result = await runRpcQuestionnaire(ui, { questions: [question] } as never);
+	assert.match(inputTitle ?? "", /1\. A — a/u, "options are numbered 1..n (no free-text row on this surface)");
+	assert.match(inputTitle ?? "", /2\. B — b/u);
+	assert.deepEqual(result.answers, [
+		{ questionIndex: 0, question: "Which?", kind: "multi", answer: null, selected: ["B"] },
+	]);
+});
+
 test("an inline card may grow to the terminal height less Pi's dock reserve (#119)", async () => {
 	const { resolvePresentation } = await import("../vendor/rpiv-ask-user-question/presentation.ts");
 	const inline = resolvePresentation();
