@@ -9,12 +9,14 @@ context-budget compaction, handoff, rewind). Stable at v3.x.
 ## Install
 
 ```bash
-pi install git:github.com/daveHylde/Pibbi   # add it: code, skills, agents, roles, themes
-scripts/pibbi-setup                         # once per machine: host config, LSP paths, provider notes
-pi config                                   # see and toggle each piece
-pi update --extensions                      # update to the latest v2.x
-pi remove git:github.com/daveHylde/Pibbi     # take it out again
+pi install npm:pibbi                       # add it: code, skills, agents, roles, themes
+scripts/pibbi-setup                        # once per machine: host config, LSP paths, provider notes
+pi config                                  # see and toggle each piece
+pi update --extensions                     # update to the latest 3.x
+pi remove npm:pibbi                        # take it out again
 ```
+
+Git works too, pin or track the branch: `pi install git:github.com/daveHylde/Pibbi` (and `pi remove git:github.com/daveHylde/Pibbi` to take it out). The two paths load the same package.
 
 Install is the code; the wizard is the machine. Pi runs no post-install script,
 so `scripts/pibbi-setup --check` reports what a host is still missing and the
