@@ -1,8 +1,9 @@
 # Releasing Pibbi
 
-Pibbi releases are one commit on `main` plus one tag. Nothing publishes on its
-own; the package is installed from git, so a release is the tag and the version
-Pi reads out of `package.json` on a user's checkout.
+Pibbi releases are one commit on `main` plus one tag. The tag is the release:
+pushing it publishes to npm (see Publishing); what a user's Pi reads out of
+`package.json` on their checkout is the same version either way — `npm:pibbi`
+and the `git:` source load the same package.
 
 ## Every change
 
@@ -32,6 +33,19 @@ git push origin v1.0.0
 Tag the release commit — the one whose `package.json` carries that version. A
 user can then pin it: `pi install git:github.com/daveHylde/Pibbi@v1.0.0`.
 
+## Publishing
+
+Pushing the tag is the release: the `publish` workflow publishes to npm from
+the tag via trusted publishing — the job exchanges a short-lived OIDC token
+minted from the workflow's identity for a registry session, so nothing is
+stored (no `NPM_TOKEN` secret, no OTP) and each publish gets automatic
+provenance. It runs `npm ci`, `npm test`, refuses a version the registry
+already has, then `npm publish`. The workflow must match the trusted publisher
+configured in the package's settings on npmjs.com (user `daveHylde`, repo
+`daveHylde/Pibbi`, file `publish.yml`); a configuration that never publishes
+expires after 2 days. `workflow_dispatch` exists for publishing an already
+tagged version by hand while the package is new.
+
 ## Gallery listing
 
 The pi.dev package gallery discovers packages through the `pi-package` keyword
@@ -42,9 +56,9 @@ package is on npm; until then `pi install git:github.com/daveHylde/Pibbi` is the
 install path, and the manifest is already gallery-shaped (`pi-package` keyword,
 preview image, `repository`, one-sentence description).
 
-If Pibbi is ever published to npm, keep the two install paths compatible: no
-version pinning in the manifest, and the same resource lists, so `git:` and
-`npm:` users load the same package.
+Pibbi is on npm: `pi install npm:pibbi` is the primary install path. Keep the
+two paths compatible: no version pinning in the manifest, and the same resource
+lists, so `git:` and `npm:` users load the same package.
 
 ## Verify the update path
 

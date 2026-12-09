@@ -1,0 +1,48 @@
+name: publish
+
+# npm trusted publishing: the job authenticates to the registry with a
+# short-lived OIDC token minted from this workflow's identity — no stored
+# NPM_TOKEN, no interactive OTP. The matching trusted publisher lives in the
+# package's settings on npmjs.com (user daveHylde, repo daveHylde/Pibbi, file
+# publish.yml); a first publish from this exact workflow validates it, and an
+# unvalidated configuration expires after 2 days.
+#
+# Runs on a release tag (the commit whose package.json carries that version —
+# docs/RELEASE.md) or by hand while the package is new. Provenance is
+# generated automatically from the OIDC identity.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  id-token: write # the OIDC identity npm exchanges for a publish token
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false # never cache in a release build
+
+      - run: npm ci
+
+      - run: npm test
+
+      # The version on the tag must be the one npm takes: refuse to publish a
+      # version the registry already has, instead of skipping silently.
+      - run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if npm view "pibbi@$VERSION" version >/dev/null 2>&1; then
+            echo "pibbi@$VERSION is already on the registry; publish a new version instead."
+            exit 1
+          fi
+          npm publish
