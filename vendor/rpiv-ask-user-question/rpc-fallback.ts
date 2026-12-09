@@ -54,8 +54,13 @@ export function hasDialogUI(ui: unknown): ui is DialogUI {
 
 type Option = QuestionData["options"][number];
 
+/**
+ * Authored-option line for the walker's text surfaces. Pibbi fork (other-first): the
+ * "Type something." row owns number 1, so options are numbered 2..n+1 everywhere a
+ * number can refer back to the select list.
+ */
 function formatOptionLine(option: Option, index: number): string {
-	return `${index + 1}. ${option.label} — ${option.description}`;
+	return `${index + 2}. ${option.label} — ${option.description}`;
 }
 
 /**
@@ -68,11 +73,11 @@ function parseIndex(token: string, count: number): number | null {
 	return i >= 0 && i < count ? i : null;
 }
 
-/** Previews folded into the select title — RPC has no side-by-side pane. */
+/** Previews folded into the select title — RPC has no side-by-side pane. Pibbi fork (other-first): option numbers are rows 2..n+1, matching the select list. */
 function buildPreviewBlock(question: QuestionData): string {
 	const blocks = question.options.flatMap((o, i) =>
 		o.preview && o.preview.length > 0
-			? [`--- ${i + 1}. ${o.label} preview ---\n${o.preview.slice(0, MAX_PREVIEW_CHARS)}`]
+			? [`--- ${i + 2}. ${o.label} preview ---\n${o.preview.slice(0, MAX_PREVIEW_CHARS)}`]
 			: [],
 	);
 	return blocks.length > 0 ? `\n\n${blocks.join("\n\n")}` : "";
@@ -116,8 +121,9 @@ async function askSingleSelect(
 	questionIndex: number,
 	header: string,
 ): Promise<QuestionAnswer | undefined> {
-	const options = q.options.map(formatOptionLine);
-	options.push(`${q.options.length + 1}. ${displayLabel("other")}`);
+	// Pibbi fork (other-first): the free-text row is line 1; authored options follow at 2..n+1.
+	// Every reply below is a LINE index into `options` — label matches convert through the +1.
+	const options = [`1. ${displayLabel("other")}`, ...q.options.map((o, i) => `${i + 2}. ${o.label} — ${o.description}`)];
 	const title = `${header}${q.question}${buildPreviewBlock(q)}`;
 	for (;;) {
 		const chosen = await ui.select(title, options);
@@ -126,8 +132,9 @@ async function askSingleSelect(
 		if (reply.length === 0) return undefined;
 		const idx = resolveSingleSelectReply(chosen, reply, options, q);
 		if (idx === undefined) return { questionIndex, question: q.question, kind: "custom", answer: reply };
-		if (idx < q.options.length) {
-			const o = q.options[idx];
+		if (idx > 0) {
+			const o = q.options[idx - 1];
+			if (!o) return { questionIndex, question: q.question, kind: "custom", answer: reply };
 			return {
 				questionIndex,
 				question: q.question,
@@ -147,7 +154,10 @@ async function askSingleSelect(
 	}
 }
 
-/** Option index for a select reply, or `undefined` when the reply is the user's own text. */
+/**
+ * Line index into the offered `lines` (0 = the "Type something." sentinel, 1..n = authored
+ * options), or `undefined` when the reply is the user's own text.
+ */
 function resolveSingleSelectReply(
 	chosen: string,
 	reply: string,
@@ -158,7 +168,7 @@ function resolveSingleSelectReply(
 	if (line >= 0) return line;
 	if (/^\d+\.?$/.test(reply)) return parseIndex(reply, lines.length) ?? undefined;
 	const label = q.options.findIndex((o) => o.label === reply);
-	return label >= 0 ? label : undefined;
+	return label >= 0 ? label + 1 : undefined;
 }
 
 /** `undefined` means the user dismissed the dialog (cancel the questionnaire). */

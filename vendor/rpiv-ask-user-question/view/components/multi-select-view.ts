@@ -16,7 +16,10 @@ const CONTINUATION_INDENT = " ".repeat(ICON_COL + visibleWidth(`${CHECKED}${BOX_
 export const MULTI_SUBMIT_LABEL = "Submit";
 
 export interface MultiSelectOtherRowProps {
-	/** The "Type something." row is the focused row (optionIndex === options.length). */
+	/**
+ * The "Type something." row is the focused row. Pibbi fork (other-first): it is row 0
+ * (optionIndex === otherIndex), authored options follow at rows 1..n, and Next trails.
+ */
 	active: boolean;
 	/** Non-empty custom text counts as a selected multi-value. */
 	checked: boolean;
@@ -111,11 +114,12 @@ export class MultiSelectView implements StatefulView<MultiSelectViewProps> {
 		const build: MultiSelectBuild = { lines: [], focusedRange: [0, 0] };
 		const contentWidth = Math.max(1, width - this.prefixVisibleWidth());
 
-		this.appendOptionRows(build, width, contentWidth);
-
+		// Pibbi fork (other-first): the free-text row leads, then options, then Next.
 		const otherStart = build.lines.length;
 		build.lines.push(...this.renderOtherRow(contentWidth));
 		if (this.props.other.active) build.focusedRange = [otherStart, build.lines.length];
+
+		this.appendOptionRows(build, width, contentWidth);
 
 		this.appendNextRow(build, width);
 
@@ -130,7 +134,8 @@ export class MultiSelectView implements StatefulView<MultiSelectViewProps> {
 			const row = this.props.rows[i];
 			if (!opt || !row) continue;
 			const start = build.lines.length;
-			const marker = this.marker(i + 1, row.active || row.checked);
+			// Options are rows 2..n+1: the "Type something." row owns row 1.
+			const marker = this.marker(i + 2, row.active || row.checked);
 			// Checked and active rows share the accent hue, matching the dialog's selection rhythm.
 			const box = row.checked ? this.theme.fg("accent", CHECKED) : this.theme.fg("muted", UNCHECKED);
 			// Pibbi fork: the label wraps in its column like single-select's, never cut with "…",
@@ -161,7 +166,8 @@ export class MultiSelectView implements StatefulView<MultiSelectViewProps> {
 
 	private renderOtherRow(contentWidth: number): string[] {
 		const other = this.props.other;
-		const marker = this.marker(this.question.options.length + 1, other.active || other.checked);
+		// Pibbi fork (other-first): the free-text row is row 1.
+		const marker = this.marker(1, other.active || other.checked);
 		const box = other.checked ? this.theme.fg("accent", CHECKED) : this.theme.fg("muted", UNCHECKED);
 		const rowPrefix = `${marker}${box}${BOX_LABEL_GAP}`;
 		const continuationPrefix = " ".repeat(visibleWidth(rowPrefix));
@@ -192,9 +198,10 @@ export class MultiSelectView implements StatefulView<MultiSelectViewProps> {
 	private prefixVisibleWidth(): number {
 		// Canonical prefix for OPTION rows: the numbered icon column + UNCHECKED + BOX_LABEL_GAP.
 		// State-independent because the marker glyph is one cell in every state and CHECKED/UNCHECKED
-		// share visibleWidth. The number column fits `options.length + 1` so the "Type something."
-		// row's N+1 number is never clipped. The Next sentinel uses `actionMarker() + label` — its
-		// width never exceeds this prefix, so it is safe to leave out of the canonical computation.
+		// share visibleWidth. Pibbi fork (other-first): the "Type something." row is number 1 and
+		// options are 2..n+1, so the column still fits `options.length + 1` digits — never clipped.
+		// The Next sentinel uses `actionMarker() + label` — its width never exceeds this prefix,
+		// so it is safe to leave out of the canonical computation.
 		return visibleWidth(`${UNCHECKED}${BOX_LABEL_GAP}`) + visibleWidth(numberMarker(1));
 	}
 }

@@ -64,7 +64,7 @@ export const QuestionSchema = Type.Object({
 		minItems: MIN_OPTIONS,
 		maxItems: MAX_OPTIONS,
 		description:
-			"The available choices for this question. Must have 2-4 options. Each option should be a distinct, mutually exclusive choice (unless multiSelect is enabled). The 'Type something.' row is appended automatically — do NOT author it.",
+			"The available choices for this question. Must have 2-4 options. Each option should be a distinct, mutually exclusive choice (unless multiSelect is enabled). The preselected first row of every card is the free-text 'Type something.' editor — do NOT author it (your options are rows 2+).",
 	}),
 	multiSelect: Type.Optional(
 		Type.Boolean({

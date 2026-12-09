@@ -211,9 +211,11 @@ test("multi-select shows every description and wraps long labels", async () => {
 	assert.ok(!text.includes("…"), "label not cut");
 	assert.match(text, /First description\./u, "unfocused option's description shown");
 	assert.match(text, /Second description\./u);
-	const labelRows = rows.slice(0, rows.findIndex((row) => row.includes("First description")));
+	// Pibbi fork (other-first): the "Type something." row is row 1, options are 2..n+1.
+	assert.match(rows[0] ?? '', /1 {2}\[ \] Type something\./u, "the free-text row leads and is numbered 1");
+	const labelRows = rows.slice(1, rows.findIndex((row) => row.includes("First description")));
 	assert.ok(labelRows.length > 1, "label wraps");
-	assert.equal(labelRows.map((row) => row.replace(/^1 {2}\[ \] /u, "").trim()).join(" "), label);
+	assert.equal(labelRows.map((row) => row.replace(/^2 {2}\[ \] /u, "").trim()).join(" "), label);
 	for (const row of rows) assert.ok(visibleWidth(row) <= 40, row);
 	// Height no longer depends on focus.
 	assert.equal(view.maxHeight(40), rows.length);
@@ -480,6 +482,154 @@ test("the key hint wraps between parts instead of clipping", async () => {
 	}
 	assert.deepEqual(hint.map((r) => r.trim()).join(" · ").split(" · "), parts, "every part shown, in order");
 	assert.deepEqual(new WrappedHint("a · b", (s) => s, 1).render(80), [" a · b"], "fits → one row");
+});
+
+test("every question leads with the free-text row, preselected and live", async () => {
+	// Not the host module: `ask-user-question.ts` pulls the view layer, whose
+	// `transcript.ts` uses parameter properties Node's strip-only loader refuses.
+	const { buildItemsForQuestion } = await import("../vendor/rpiv-ask-user-question/state/build-items.ts");
+	const single = { question: "Q?", header: "Q1", options: [{ label: "A", description: "a" }, { label: "B", description: "b" }] };
+	assert.deepEqual(buildItemsForQuestion(single), [
+		{ kind: "other", label: "Type something." },
+		{ kind: "option", label: "A", description: "a" },
+		{ kind: "option", label: "B", description: "b" },
+	]);
+	const multi = { ...single, multiSelect: true };
+	assert.deepEqual(buildItemsForQuestion(multi).map((item) => item.kind), ["other", "option", "option", "next"]);
+});
+
+test("multi-select toggles address authored options, not rows (other-first)", async () => {
+	const { optionIndexOfRow } = await import("../vendor/rpiv-ask-user-question/state/row-intent.ts");
+	const items = [
+		{ kind: "other" as const, label: "Type something." },
+		{ kind: "option" as const, label: "A" },
+		{ kind: "option" as const, label: "B" },
+		{ kind: "next" as const, label: "Next" },
+	];
+	assert.equal(optionIndexOfRow(items, 0), undefined, "the other row has no option to toggle");
+	assert.equal(optionIndexOfRow(items, 1), 0, "option row 1 is authored option 0");
+	assert.equal(optionIndexOfRow(items, 2), 1, "option row 2 is authored option 1");
+	assert.equal(optionIndexOfRow(items, 3), undefined, "the next row toggles nothing");
+	assert.equal(optionIndexOfRow(items, 9), undefined, "out of range toggles nothing");
+});
+
+test("the card opens with the free-text editor live: keys dictate, digits move", async () => {
+	const { routeKey } = await import("../vendor/rpiv-ask-user-question/state/key-router.ts");
+	const enter = "\r";
+	const up = "\x1b[A";
+	const down = "\x1b[B";
+	const bound: Record<string, string> = {
+		"tui.select.confirm": enter,
+		"tui.input.submit": enter,
+		"tui.select.up": up,
+		"tui.select.down": down,
+	};
+	const kb = { matches: (data: string, name: string) => bound[name] !== undefined && data === bound[name] };
+	const questions = [
+		{ question: "Q?", header: "Q1", options: [{ label: "A", description: "a" }, { label: "B", description: "b" }] },
+	];
+	const items = [
+		{ kind: "other" as const, label: "Type something." },
+		{ kind: "option" as const, label: "A" },
+		{ kind: "option" as const, label: "B" },
+	];
+	const state = {
+		currentTab: 0,
+		optionIndex: 0,
+		inputMode: true,
+		notesVisible: false,
+		answers: new Map(),
+		multiSelectChecked: new Set<number>(),
+		customDraftsByTab: new Map(),
+		notesByTab: new Map(),
+		submitChoiceIndex: 0,
+		notesDraft: "",
+		collapsed: false,
+	};
+	const runtime = {
+		keybindings: kb,
+		inputBuffer: "my own words",
+		canMoveInputUp: false,
+		canMoveInputDown: false,
+		questions,
+		isMulti: false,
+		currentItem: items[0],
+		items,
+		collapseKey: "off",
+		notesKey: "n",
+	};
+	// Dictation: plain characters reach the editor, Enter with a draft commits it.
+	assert.deepEqual(routeKey("h", state as never, runtime as never), { kind: "ignore" });
+	assert.deepEqual(routeKey(enter, state as never, { ...runtime, inputBuffer: "my own words" } as never), {
+		kind: "confirm",
+		answer: { questionIndex: 0, question: "Q?", kind: "custom", answer: "my own words" },
+		autoAdvanceTab: undefined,
+	});
+	// A blank draft is not an answer — Enter stays on the row.
+	assert.deepEqual(routeKey(enter, state as never, { ...runtime, inputBuffer: "  " } as never), { kind: "ignore" });
+	// ↑/↓ leave the editor for the authored options.
+	assert.deepEqual(routeKey(down, state as never, runtime as never), { kind: "nav", nextIndex: 1, inputValue: "my own words" });
+	assert.deepEqual(routeKey(up, state as never, runtime as never), { kind: "nav", nextIndex: 2, inputValue: "my own words" });
+});
+
+test("entering a tab lands on the free-text row with its editor live", async () => {
+	const { reduce } = await import("../vendor/rpiv-ask-user-question/state/state-reducer.ts");
+	const questions = [
+		{ question: "Q1?", header: "Q1", options: [{ label: "A", description: "a" }] },
+		{ question: "Q2?", header: "Q2", options: [{ label: "B", description: "b" }] },
+	];
+	const itemsByTab = [
+		[{ kind: "other" as const, label: "Type something." }, { kind: "option" as const, label: "A" }],
+		[{ kind: "other" as const, label: "Type something." }, { kind: "option" as const, label: "B" }],
+	];
+	const state = {
+		currentTab: 0,
+		optionIndex: 1,
+		inputMode: false,
+		notesVisible: false,
+		answers: new Map(),
+		multiSelectChecked: new Set<number>(),
+		customDraftsByTab: new Map(),
+		notesByTab: new Map(),
+		submitChoiceIndex: 0,
+		notesDraft: "",
+		collapsed: false,
+	};
+	const result = reduce(state as never, { kind: "tab_switch", nextTab: 1 }, { questions, itemsByTab });
+	assert.equal(result.state.currentTab, 1);
+	assert.equal(result.state.optionIndex, 0, "unanswered questions open on the free-text row");
+	assert.equal(result.state.inputMode, true, "and its editor is live");
+});
+
+test("the rpc walker lists the free-text row first and reads replies as line indexes", async () => {
+	const { runRpcQuestionnaire } = await import("../vendor/rpiv-ask-user-question/rpc-fallback.ts");
+	const question = {
+		question: "Q?",
+		header: "Q1",
+		options: [
+			{ label: "A", description: "a" },
+			{ label: "B", description: "b" },
+		],
+	};
+	const titles: string[] = [];
+	const lists: string[][] = [];
+	let step = 0;
+	const ui = {
+		select: async (title: string, options: string[]) => {
+			titles.push(title);
+			lists.push(options);
+			return options[step++ === 0 ? 2 : 1]; // first round: option B; second: the typed reply
+		},
+		input: async () => "dictated answer",
+	};
+	const result = await runRpcQuestionnaire(ui, { questions: [question] } as never);
+	assert.equal(result.cancelled, false);
+	assert.deepEqual(lists[0], [
+		"1. Type something.",
+		"2. A — a",
+		"3. B — b",
+	]);
+	assert.deepEqual(result.answers, [{ questionIndex: 0, question: "Q?", kind: "option", answer: "B", preview: undefined }]);
 });
 
 test("an inline card may grow to the terminal height less Pi's dock reserve (#119)", async () => {

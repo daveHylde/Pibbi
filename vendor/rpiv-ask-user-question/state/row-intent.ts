@@ -47,11 +47,15 @@ export const SENTINEL_KINDS: readonly SentinelKind[] = ["other", "next"];
  *   on this row is suppressed. The Next sentinel is the only true.
  * - `autoSubmitsInMulti` — in multiSelect mode, Enter on this row commits
  *   the question (emits `multi_confirm`). The Next sentinel is the only true.
- * - `autoAppendOnSingleSelect` — `buildItemsForQuestion` appends
+ * - `autoAppendOnSingleSelect` — `buildItemsForQuestion` synthesizes
  *   this row when the question is single-select, regardless of whether any
  *   option carries a `preview`. The "other" sentinel is the only true.
- * - `autoAppendOnMultiSelect` — `buildItemsForQuestion` appends this row
+ * - `autoAppendOnMultiSelect` — `buildItemsForQuestion` synthesizes this row
  *   when the question is multi-select. The `other` and `next` sentinels are both true.
+ *
+ *   Pibbi fork: the synthesized "other" row PRECEDES the authored options
+ *   (row 1, preselected — type to answer in your own words immediately); the
+ *   "next" sentinel still trails them. See `buildItemsForQuestion`.
  */
 export interface RowIntentMeta {
 	label: string;
@@ -105,6 +109,26 @@ export const ROW_INTENT_META: Record<RowKind, RowIntentMeta> = {
  * Kind-keyed label view. `option` is excluded — its label is per-instance,
  * not per-kind. `types.ts#SENTINEL_LABELS` re-sources from here.
  */
+/**
+ * The authored-option index a row addresses in multi-select answers.
+ *
+ * `state.optionIndex` (and digit hotkeys) are ROW indexes into `items`, while
+ * `state.multiSelectChecked` and the answer's `selected` labels are keyed by
+ * authored-option index. With the other-first ordering the two no longer
+ * coincide — option row 1 is option index 0 — so every toggle site converts
+ * through this helper. `undefined` for the sentinel rows ("other", "next")
+ * and out-of-range indexes: callers treat that as "nothing to toggle".
+ */
+export function optionIndexOfRow(items: readonly WrappingSelectItem[], rowIndex: number): number | undefined {
+	const row = items[rowIndex];
+	if (!row || row.kind !== "option") return undefined;
+	let optionIndex = 0;
+	for (let i = 0; i < rowIndex; i++) {
+		if (items[i]?.kind === "option") optionIndex++;
+	}
+	return optionIndex;
+}
+
 export const LABELS_BY_KIND: { readonly [K in SentinelKind]: string } = {
 	other: ROW_INTENT_META.other.label,
 	next: ROW_INTENT_META.next.label,
