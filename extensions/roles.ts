@@ -83,8 +83,8 @@ interface BeforeAgentStartEvent {
 
 /**
  * What the run, session and switch paths get as their context: pi's real one has
- * more, the tests' stubs less. `hasUI` is absent on a context that always has a
- * UI — a slash command — and false on headless sessions.
+ * more, the tests' stubs less. Pi's real contexts all carry `hasUI` — true in the
+ * TUI and RPC, false in print/json (headless); the tests' stubs may omit it.
  */
 interface StatusContext {
 	hasUI?: boolean;
