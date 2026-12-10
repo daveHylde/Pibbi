@@ -893,9 +893,12 @@ the agent, cannot be dismissed, and counts toward the 3-round cap. A timeout
 (10 minutes) leaves the branch not verified. Without the setting the stage is
 skipped silently; `task_done` and `/verify` never run it.
 
-Each round ends passed, problems found, or not verified (a check, reviewer or
-prove-it-works agent timed out or was throttled, or no check command is
-configured). If Pibbi was updated while the session ran and an agent type the
+A reviewer that times out (10 minutes) or is throttled gets one retry with a
+fresh budget; if its retry fails too, or a check or prove-it-works agent times
+out or is throttled, or no check command is configured, the round ends not
+verified. Even then the round logs its findings line, each reviewer that never
+reported marked with its timeout report, so `/retro` keeps the run's history.
+If Pibbi was updated while the session ran and an agent type the
 gate launches no longer exists, the round is not verified and asks you to
 restart pi, instead of counting the refused spawn as findings. `/verify` runs
 the gate on demand.
