@@ -1,0 +1,61 @@
+/**
+ * The bash tool keeps working when the session cwd vanishes (a checkout renamed mid-session):
+ * the call falls back to the nearest existing ancestor, prepends a one-line warning naming the
+ * dead path and the fallback, and still runs the command. A live cwd runs untouched.
+ */
+
+import { test } from "node:test";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect } from "./expect.ts";
+import { createBashTool } from "@earendil-works/pi-coding-agent";
+import { resolveFallbackCwd, withCwdFallback } from "../extensions/cwd-fallback-lib.ts";
+
+const ctx = (cwd: string) =>
+	({
+		cwd,
+		sessionManager: { getSessionId: () => "test", getSessionFile: () => undefined },
+		model: undefined,
+		thinkingLevel: undefined,
+	}) as never;
+
+test("the fallback is the nearest existing ancestor", () => {
+	const root = mkdtempSync(join(tmpdir(), "cwd-dead-"));
+	mkdirSync(join(root, "live"));
+	expect(resolveFallbackCwd(join(root, "live", "gone", "deeper"))).toBe(join(root, "live"));
+	rmSync(root, { recursive: true, force: true });
+});
+
+test("the fallback ends at $HOME when no ancestor exists", () => {
+	expect(resolveFallbackCwd("/nowhere/deeper", () => false)).toBe(homedir());
+});
+
+test("wrapped execute is untouched when the session cwd exists", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "cwd-ok-"));
+	const execute = withCwdFallback(async () => ({ content: [{ type: "text", text: "PIBBI_OK" }] }));
+	const result = await execute("id", {}, undefined, undefined, ctx(dir));
+	expect(result.content[0].text).toBe("PIBBI_OK");
+	rmSync(dir, { recursive: true, force: true });
+});
+
+test("wrapped execute warns and still runs when the session cwd is gone", async () => {
+	const root = mkdtempSync(join(tmpdir(), "cwd-dead-"));
+	const dead = join(root, "missing", "deeper");
+	const bash = withCwdFallback(createBashTool(process.cwd()).execute as any);
+	const result = await bash("id", { command: "echo PIBBI_OK" }, undefined, undefined, ctx(dead));
+	const text: string = result.content[0].text;
+	expect(text).toContain(`Warning: working directory ${dead} no longer exists; running in ${root}`);
+	expect(text).toContain("PIBBI_OK");
+	rmSync(root, { recursive: true, force: true });
+});
+
+test("a failing command keeps its error status under the fallback", async () => {
+	const root = mkdtempSync(join(tmpdir(), "cwd-dead-"));
+	const dead = join(root, "gone");
+	const bash = withCwdFallback(createBashTool(process.cwd()).execute as any);
+	const result = await bash("id", { command: "exit 3" }, undefined, undefined, ctx(dead));
+	expect(result.isError).toBe(true);
+	expect(String(result.content[0].text)).toContain("Command exited with code 3");
+	rmSync(root, { recursive: true, force: true });
+});
