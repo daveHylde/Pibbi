@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.9.1] - 2026-12-10
+
+### Fixes
+
+- **A timed-out or throttled reviewer gets one retry with a fresh budget.** On larger diffs the verify gate's Standards and Spec reviewers kept running out of their 10 minutes while the checks passed, so every round came back not verified and the work stayed unreviewed. Each such reviewer is now launched once more; a refused spawn (an agent type a package update removed) is not retried — restarting pi is the fix. Even a round that ends not verified now logs its findings line, with each reviewer that never reported marked by its timeout report, so `/retro` keeps history for runs the reviewers never finished. Verified by `test/verify-gate.test.ts`. Nothing to do.
+
 ## [3.9.0] - 2026-12-09
 
 ### Changes
