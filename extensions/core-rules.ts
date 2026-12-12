@@ -20,7 +20,8 @@
  *
  * The active Pibbi role narrows this further: a section whose id or tag the
  * role does not select is skipped, exactly like a `disabled` entry, so a role's
- * rule subset lands in the same per-section diff (`roles.ts`).
+ * rule subset lands in the same per-section diff (the role file's `rules:`, see
+ * `role-config.ts`). Before the roles extension starts a role, nothing is narrowed.
  *
  * A subagent (pi-subagents marks its prompt with `<active_agent name="…"/>`)
  * carries only SUBAGENT_RULES: the rules about doing the work, not the ones
@@ -31,7 +32,7 @@
  * so the file typechecks without the host package installed.
  */
 
-import { activeRole, ruleAllowed, type RoleSelection } from "./role-config.ts";
+import { activeRole, ruleAllowed, type Role } from "./role-config.ts";
 
 interface ContextFile {
 	path: string;
@@ -240,7 +241,7 @@ export function activeSections(
 	rule: CoreRule,
 	settings: ResolvedSettings,
 	context: string,
-	role?: RoleSelection,
+	role?: Pick<Role, "rules">,
 ): boolean {
 	if (!settings.enabled) return false;
 	if (role && !ruleAllowed(role, rule.id, rule.tag)) return false;
@@ -255,7 +256,7 @@ export default function coreRulesExtension(pi: PiLike): void {
 		if (!options || !isRecord(options.sections)) return;
 
 		const settings = resolveSettings(pi.getSettings());
-		const role = activeRole(pi.getSettings()).role;
+		const role = activeRole();
 		const context = settings.dedup ? contextText(options.contextFiles) : "";
 		const subagent = typeof options.customPrompt === "string" && options.customPrompt.includes(SUBAGENT_MARKER);
 

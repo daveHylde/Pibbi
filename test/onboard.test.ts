@@ -19,6 +19,7 @@ import { after, beforeEach, test } from "node:test";
 import { buildPlan, detect, type Detection } from "../extensions/onboard.ts";
 import pibbiExtension from "../extensions/pibbi.ts";
 import { setSwitchedProfile } from "../extensions/profile-config.ts";
+import { loadRoles, readStickyRole } from "../extensions/role-config.ts";
 
 const dirs: string[] = [];
 async function tempDir(): Promise<string> {
@@ -73,15 +74,22 @@ test("a declined role step stays declined until asked again", () => {
 	assert.equal(buildPlan(detection({ declined: ["role"] }), { again: true }).role.status, "offer");
 });
 
-test("settings-defined roles are offered beside the shipped presets", () => {
-	const plan = buildPlan(detection(), { settings: { pibbi: { roles: { reviewer: { skills: ["misc"] } } } } });
-	assert.deepEqual(plan.role.options.map((option) => option.name), ["developer", "designer", "reviewer"]);
+test("a user role file is offered beside the shipped presets", async () => {
+	const agentDir = await tempDir();
+	await fs.mkdir(path.join(agentDir, "roles"));
+	await fs.writeFile(path.join(agentDir, "roles", "reviewer.md"), "---\ndescription: Reviews diffs\n---\n");
+	const cwd = await tempDir();
+	const plan = buildPlan(detection(), { roles: loadRoles(cwd, agentDir) });
+	assert.deepEqual(plan.role.options.map((option) => option.name).sort(), ["designer", "developer", "reviewer"]);
+	assert.equal(plan.role.options.find((option) => option.default)?.name, "developer");
 });
 
-test("detect reads the persisted role name only", async () => {
-	const found = detect({ env: {}, settings: { pibbi: { role: "designer" } } });
-	assert.equal(found.role, "designer");
-	assert.equal(detect({ env: {}, settings: { pibbi: { role: "  " } } }).role, undefined);
+test("detect reads the sticky role, then a not-yet-migrated pibbi.role", async () => {
+	const agentDir = await tempDir();
+	assert.equal(detect({ env: {}, agentDir, settings: { pibbi: { role: "designer" } } }).role, "designer");
+	assert.equal(detect({ env: {}, agentDir, settings: { pibbi: { role: "  " } } }).role, undefined);
+	await fs.writeFile(path.join(agentDir, "role-state.json"), JSON.stringify({ role: "developer" }));
+	assert.equal(detect({ env: {}, agentDir, settings: { pibbi: { role: "designer" } } }).role, "developer");
 });
 
 test("pi's stored credentials make that provider's profile the recommended, ready one", () => {
@@ -241,13 +249,13 @@ test("/pibbi onboard --check prints the plan and writes nothing", async () => {
 	assert.match(report, /\/pibbi doctor/);
 });
 
-test("picking a role switches the session and persists pibbi.role", async () => {
-	const { file, run } = await setup();
+test("picking a role persists it as the sticky role", async () => {
+	const { agentDir, file, run } = await setup();
 	const result = await run("", (title, items) => (title.startsWith("Role") ? items.find((item) => item.startsWith("designer")) : SKIP_NOW));
 	assert.equal(result.selects.length, 2, "the role question is followed by the model question");
-	assert.ok(result.selects[0].title.includes(file), "the question names the settings file it writes");
-	assert.match(result.selects[0].title, /pibbi\.role/);
-	assert.equal(JSON.parse(await fs.readFile(file, "utf8")).pibbi.role, "designer");
+	assert.ok(result.selects[0].title.includes(path.join(agentDir, "role-state.json")), "the question names the file it writes");
+	assert.equal(readStickyRole(agentDir), "designer");
+	assert.equal(await exists(file), false, "settings are not touched");
 	assert.match(result.sent.at(-1) ?? "", /Role: already set — designer/);
 
 	const second = await run("", (title) => {

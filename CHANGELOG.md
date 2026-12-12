@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- **Roles are files, and `/role` replaces `/pibbi role`.** Pibbi now runs Jobbi's role engine as its only role system. A role is a Markdown file — `roles/*.md` in the package (the `developer` and `designer` presets), `~/.pi/agent/roles/*.md` (yours) and `<repo>/.pi/roles/*.md` (the repository's), a later one replacing a same-named role whole. Besides selecting `skills` (names or `suite:<suite>`), `rules`, `extensions` and `prompts`, a role can remove tools, drop system-prompt sections, set `thinkingLevel`, use `context: minimal`, carry instructions in its body and be a repo's `default: true`. Commands: `/role` rotates, `/role <name>` picks, `/role list` shows all and any problem, and `/role-session` (tool `role_session`) starts a clean session from a file with a role, model and thinking floor pinned to it. Closes #154. Verified by `test/role.test.ts`, `test/onboard.test.ts` and `smoke.ts`.
+  - **Moving over:** `pibbi.role` is moved into `~/.pi/agent/role-state.json` on the first start and removed from `settings.json`; `/role <name>` and `/pibbi onboard` write that file now. `pibbi.roles.<name>` settings are no longer read — a start warns about them. Move each into `~/.pi/agent/roles/<name>.md` as frontmatter (`skills: suite:engineering, code-review`, `rules: output-style`, `extensions: icons`); a role that only tweaked a preset must now spell out every field it wants, since files are not merged with the preset. A project `.pi/settings.json` `pibbi.role` no longer picks a role: mark a `.pi/roles/<name>.md` `default: true` instead.
+
 ### Changes
 
 - **`context7-mcp` skill removed.** Pibbi ships the Context7 MCP server and the Researcher calls it directly; the slash-only skill only restated the server's own tool descriptions.

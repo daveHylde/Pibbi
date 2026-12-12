@@ -28,9 +28,9 @@ never touched — `/login` and `/model` stay yours.
 
 Inside pi, `/pibbi onboard` is the first-run wizard, and its first question is
 the role: who this machine is for. It offers every known role — the shipped
-`developer` and `designer` presets plus the settings-defined ones — and a pick
-makes the same write as `/pibbi role` (switches the session, saves `pibbi.role`
-in `settings.json`, both named in the question). Then it covers the model layer:
+`developer` and `designer` presets plus your and the repository's role files —
+and a pick makes the same write as `/role <name>` (switches the session, saves
+the role in `role-state.json`, named in the question). Then it covers the model layer:
 it detects the provider names in pi's `auth.json` and the set
 key variables (`OPENAI_API_KEY`, `OPENCODE_API_KEY`) — names only, never a value —
 offers only the profiles that are ready, and asks once; a pick goes through
@@ -121,7 +121,7 @@ Every piece is separately switchable, and no switch rewrites another:
   (Tab switches personal/project scope).
 - Pi's `packages` filter (settings) — narrow what the package contributes, using
   Pi's glob idiom: `["extensions/*", "!extensions/status-icons.ts", "skills"]`.
-- `/pibbi role [name]` — swap the whole selection: skills, rule sections and the
+- `/role [name]` — swap the whole selection: skills, rule sections and the
   bundled LSP/DAP tools, per [Roles](#roles).
 - `pibbi.coreRules.disabled` — drop individual rule sections while the rest
   keep working, per [Configuring rules](#configuring-rules).
@@ -235,68 +235,80 @@ updates ship freshly through the package, your edits stay yours.
 
 ## Roles
 
-A role says what a session is for: it selects which of Pibbi's own skills,
-extensions and rule sections apply. Two presets ship, and `developer` is the
-default.
+A role says what a session is for. It selects which of Pibbi's own skills,
+prompt templates, extensions and rule sections apply, and it can also remove
+tools, drop system-prompt sections, set a thinking level and add instructions.
+Two presets ship, and `developer` is the default.
 
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
 | `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress` | all nine | icons, LSP, DAP, jev |
 | `designer` | `productivity`, `misc` | `user-input`, `output-style` | icons |
 
-`/pibbi role` prints the active role, its selection and every known role;
-`/pibbi role designer` switches it. The switch applies to the running session
-and persists `pibbi.role` in `~/.pi/agent/settings.json`, so the next start comes
-up in that role. A project `.pi/settings.json` that sets `pibbi.role` still wins
-inside that project — put the role there if it belongs to the repository.
+- `/role` rotates to the next role, `/role <name>` picks one, `/role list`
+  shows every role, marks the active and the default one, and lists any
+  problem in the role files.
+- A switch applies to the running session at once and is saved for you in
+  `~/.pi/agent/role-state.json`, so the next start comes up in that role.
+- `/role-session [--role r] [--model m] [--thinking t] <file> [focus]` (tool
+  `role_session`) starts a clean session that reads `<file>` and continues,
+  with the role pinned to that session only: your saved role is untouched, and
+  resuming the session keeps the pin. The model (`provider/id`, or a bare id
+  that prefers the current provider) and the thinking floor (a higher level
+  stays) apply before the role. When either fails, no role is pinned and the
+  new session starts no work. Context handoffs are not this: they use
+  `handoff_session`.
 
-The active role also shows in the footer — dim, among the extension statuses
-left of the fill — at session start, on every run and on a switch, in every
-role (the default included), so the bar always says whose selection the session
-runs under.
+The active role is, in order: the role a `/role-session` carried in, the role
+pinned to the session, your saved role, the role a repo marks `default: true`,
+`developer`. It shows in the footer, dim, on every run and switch.
 
 ### Defining and editing roles
 
-Roles are settings, beside `pibbi.coreRules`:
+A role is a Markdown file `<name>.md`: a frontmatter block, then an optional
+body appended to the system prompt on every run. Roles are read from three
+places, later ones replacing a same-named role whole (fields are not merged):
 
-```json
-{
-  "pibbi": {
-    "role": "designer",
-    "roles": {
-      "designer": { "skills": ["engineering", "productivity", "misc", "in-progress"] },
-      "reviewer": {
-        "description": "Reviews only.",
-        "skills": ["engineering/code-review", "codebase-design"],
-        "rules": ["output-style"],
-        "extensions": ["icons"]
-      }
-    }
-  }
-}
+1. the package's `roles/` (the presets),
+2. `~/.pi/agent/roles/` (your roles),
+3. `<repo>/.pi/roles/` (the repository's roles).
+
+```markdown
+---
+description: Reviews only.
+skills: code-review, codebase-design
+rules: output-style
+extensions: icons
+thinkingLevel: high
+tools: bash, dbg_*
+---
+Review the diff you are given. Do not edit files.
 ```
 
-- A field a preset entry omits keeps the shipped value, and a field it spells out
-  replaces that field wholesale — so the `designer` above gains the engineering
-  flow and keeps its shipped rules and extensions. A role with a new name takes
-  `all` for every field it omits.
-- `skills` match a suite (`engineering`), a skill (`code-review`) or both
-  (`engineering/*`); `rules` match a rule id or its section tag; `extensions` are
-  `icons`, `lsp`, `dap`, `jev`; `prompts` match a prompt template in `prompts/` by name
-  (`to-spec` — a few ship, see [Skills](#skills)); a skill's bare `/name` follows `skills`.
-- `!pattern` excludes, an empty list selects nothing, and `*` is the wildcard.
+- `skills` take skill names or `suite:<suite>` (`suite:engineering`); `rules`
+  take a rule id or its section tag; `extensions` are `icons`, `lsp`, `dap`,
+  `jev`; `prompts` match a Pibbi prompt template by name (see [Skills](#skills)).
+  `!x` excludes, an omitted key selects everything, an empty one selects nothing.
+- `tools` lists tool names or `*` patterns to remove; `sections` lists
+  system-prompt section ids to drop.
+- `thinkingLevel` overrides the profile's level while the role is active.
+- `context: minimal` also drops the repository's own context files (`AGENTS.md`;
+  your agent-dir ones stay) and every non-Pibbi skill the role does not list.
+- `default: true` makes a repository role the default for people who have not
+  picked one; more than one default is a problem `/role list` reports.
 
-The presets are starting points, not boundaries: an edit lives in your settings,
-so it survives a switch to another role and back, and a package update never
-overwrites it.
+To change a preset, copy it into `~/.pi/agent/roles/` under the same name and
+edit the copy: it replaces the preset, survives package updates, and a switch
+never rewrites it. `node --experimental-strip-types extensions/roles.ts [repo]`
+checks a repository's role files and exits non-zero on a problem, for CI.
 
 Roles layer on top of Pi's native resource filters: Pi first loads what its
 `packages`, `extensions`, `skills` and `prompts` settings allow, then the role
 narrows that set. A role can remove a resource Pi loaded, never add one Pi
-filtered out, and `/pibbi role` writes only `pibbi.role` — your filters and role
-definitions are never rewritten. Skills outside the package (your
+filtered out. Outside `context: minimal`, skills outside the package (your
 `~/.agents/skills/`) are never filtered, and neither are the `builtin:` Pi
-extensions.
+extensions. A `/skill:` or Pibbi prompt template outside the role is answered
+with a note naming the role file to edit instead of expanding.
 
 ## Profiles
 
@@ -330,7 +342,7 @@ own model.
 
 ### Defining and editing profiles
 
-Profiles are settings, beside `pibbi.role`:
+Profiles are settings, beside `pibbi.coreRules`:
 
 ```json
 {
@@ -1023,7 +1035,7 @@ their tools would register twice.
 ## Doctor
 
 `/pibbi doctor` (one of the `/pibbi` subcommands, beside
-[`/pibbi role`](#roles) and [`/pibbi profile`](#profiles)) probes the five machine
+[`/pibbi profile`](#profiles)) probes the five machine
 deps the bundled LSP/DAP profiles run on and reports found/missing with the path
 of each:
 
