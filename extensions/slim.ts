@@ -204,7 +204,7 @@ export default function (pi: ExtensionAPI) {
 	/** Skill files of groups hidden from this prompt's index: enable_tools names them, since the index is fixed until the next prompt. */
 	const groupSkillFiles = new Map<string, string>();
 	let lazyGroups = resolveLazyGroups(hostAtLoad.lazyGroups, Object.keys(GROUPS), hostGroups);
-	/** Groups enable_tools offers: the lazy set at load; eager groups (lsp, dbg) are already active. */
+	/** Groups enable_tools describes: the lazy set at load; eager groups (lsp, dbg) are already active. */
 	const offered = Object.keys(GROUPS).filter((group) => lazyGroups.has(group));
 	/** Skills only the user starts (`disable-model-invocation`): named after the index so rules that cite them resolve. */
 	let slashOnly: string[] = [];
@@ -232,7 +232,8 @@ export default function (pi: ExtensionAPI) {
 			.map((group) => `${group} — ${GROUPS[group].about}`)
 			.join("; ")}.`,
 		promptSnippet: `Enable a lazy tool group: ${offered.join(", ")}`,
-		parameters: Type.Object({ group: Type.Union(offered.map((g) => Type.Literal(g))) }),
+		// The schema keeps every group: a host may make one lazy mid-session (pibbi-host.json is re-read each turn).
+		parameters: Type.Object({ group: Type.Union(Object.keys(GROUPS).map((g) => Type.Literal(g))) }),
 		// Loadout hook for every declared tool, not just enable_tools: swaps in the short descriptions.
 		prepareLoadout: (loadout: { declared: readonly { name: string }[] }) => {
 			const upstreamText = new Map(pi.getAllTools().map((t) => [t.name, t.description]));

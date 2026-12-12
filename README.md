@@ -132,7 +132,7 @@ Every piece is separately switchable, and no switch rewrites another:
 `extensions/slim.ts` keeps every tool installed but cuts what each request
 costs: short descriptions and rule bullets for the tools Pibbi ships, lazy tool
 groups (`chrome`, `remote`, `workflow`, `jev`, `memory`) that the model declares
-with `enable_tools` when it needs them (it offers only the lazy groups), a
+with `enable_tools` when it needs them (its description lists only the lazy groups), a
 300-line default for `read`, a capped skill index (a lazy group's skill joins it
 when the group is enabled) followed by one line naming the slash-only skills
 (`disable-model-invocation`), so rules that cite `/shippediduda` resolve, bash

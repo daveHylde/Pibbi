@@ -5,7 +5,7 @@
 ### Changes
 
 - **Slash-only skills are named after the skill index.** Pi leaves `disable-model-invocation` skills out of `<available_skills>`, so rules citing `/shippediduda`, `/grill-me` or `/to-spec` pointed at nothing the model could see. Slim now adds one line after the index naming them (hidden skills stay out). Verified by `test/slim-compose.test.ts`.
-- **`enable_tools` offers only lazy groups.** Its description, snippet and `group` schema used to list `lsp` and `dbg` too, which are already active. Verified by `test/slim-compose.test.ts`.
+- **`enable_tools` offers only lazy groups.** Its description and snippet used to list `lsp` and `dbg` too, which are already active; the `group` schema still accepts every group, since a host may make one lazy mid-session. Verified by `test/slim-compose.test.ts`.
 - **Main-thread rule: web and long docs go to the Researcher.** Quick library API lookups for code main writes stay in main, matching the repos that say to delegate only long pages.
 
 ## [3.9.0] - 2026-12-09

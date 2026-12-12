@@ -242,12 +242,12 @@ test("host description overrides and the upstream MCP server list reach the load
 	expect(enable.description).toMatch(/extra — x things/);
 });
 
-test("enable_tools offers only lazy groups, not the eager lsp and dbg", () => {
+test("enable_tools describes only lazy groups but still accepts every group", () => {
 	const { tools } = load();
 	const enable = tools.find((t) => t.name === "enable_tools");
 	expect(enable.description).toMatch(/chrome — /);
 	expect(enable.description).not.toMatch(/(lsp|dbg) — /);
-	expect(enable.parameters.properties.group.anyOf.map((g: { const: string }) => g.const)).toEqual(["chrome", "remote", "workflow", "jev", "memory", "extra"]);
+	expect(enable.parameters.properties.group.anyOf.map((g: { const: string }) => g.const)).toContain("lsp");
 });
 
 test("slash-only skills are named once after the skill index; hidden ones stay out", () => {
