@@ -97,7 +97,7 @@ const SHIPPED_GROUPS: Record<string, Group> = {
 };
 
 /** Skills Pibbi ships that are reached only by explicit `/skill:name` or their command; kept out of the model's index. */
-const HIDDEN_SKILLS = ["btw", "context7-mcp"];
+const HIDDEN_SKILLS = ["btw"];
 /** Skills that only serve one lazy group's tools: out of the index until that group is enabled. */
 const GROUP_SKILLS: Record<string, string> = { "agent-network": "remote" };
 

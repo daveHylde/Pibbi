@@ -62,6 +62,11 @@ test("main runs checks while working and leaves review to the verify gate", () =
 	}
 });
 
+test("human-steps moves a ready-for-agent issue that turns human-only to ready-for-human", () => {
+	const body = runWith().pibbi_human_steps;
+	expect(body.includes("A `ready-for-agent` issue that turns human-only moves to `ready-for-human`")).toBe(true);
+});
+
 test("the always-on rule context stays under 4 KB", () => {
 	expect(Buffer.byteLength(rendered(), "utf8") < 4096).toBe(true);
 });

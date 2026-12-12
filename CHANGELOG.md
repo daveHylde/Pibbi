@@ -4,6 +4,8 @@
 
 ### Changes
 
+- **`context7-mcp` skill removed.** Pibbi ships the Context7 MCP server and the Researcher calls it directly; the slash-only skill only restated the server's own tool descriptions.
+- **Human-steps rule covers relabelling.** A `ready-for-agent` issue that turns human-only moves to `ready-for-human` with a comment on why, matching the triage skill. Users no longer need their own AGENTS.md line for it, which used to switch the rule off through its `ready-for-human` marker. Verified by `test/core-rules.test.ts`.
 - **Slash-only skills are named after the skill index.** Pi leaves `disable-model-invocation` skills out of `<available_skills>`, so rules citing `/shippediduda`, `/grill-me` or `/to-spec` pointed at nothing the model could see. Slim now adds one line after the index naming them (hidden skills stay out). Verified by `test/slim-compose.test.ts`.
 - **`enable_tools` offers only lazy groups.** Its description and snippet used to list `lsp` and `dbg` too, which are already active; the `group` schema still accepts every group, since a host may make one lazy mid-session. Verified by `test/slim-compose.test.ts`.
 - **Main-thread rule: web and long docs go to the Researcher.** Quick library API lookups for code main writes stay in main, matching the repos that say to delegate only long pages.

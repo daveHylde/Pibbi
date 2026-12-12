@@ -147,7 +147,7 @@ export const CORE_RULES: CoreRule[] = [
 		tag: "pibbi_human_steps",
 		title: "Manual steps go in ready-for-human issues",
 		markers: ["ready-for-human"],
-		body: "Work only the user can do (production commands, deploys, browser checks, missing access) becomes a `ready-for-human` issue in that repo (create the label if missing) before the session ends: title the action, body a checklist plus source spec/PR. Link it in the final reply.",
+		body: "Work only the user can do (production commands, deploys, browser checks, missing access) becomes a `ready-for-human` issue in that repo (create the label if missing) before the session ends: title the action, body a checklist plus source spec/PR. Link it in the final reply. A `ready-for-agent` issue that turns human-only moves to `ready-for-human`, with a comment on why it can't be delegated.",
 	},
 	{
 		id: "smallest-change",
