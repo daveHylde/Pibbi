@@ -13,6 +13,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
+import { loadRoles, setActiveRole } from "../extensions/role-config.ts";
 import rolesExtension from "../extensions/roles.ts";
 import skillCommands, { BUILTIN_COMMANDS } from "../extensions/skill-commands.ts";
 import { collectHints } from "../extensions/slash-arg-hint.ts";
@@ -214,17 +215,19 @@ test("a skill the active role drops gets the /skill: note instead of expanding",
 
 	const roleHandlers = new Map<string, (...args: any[]) => any>();
 	rolesExtension({
-		getSettings: () => ({ pibbi: { role: "designer" } }),
 		getCommands: () => commands,
-		sendMessage: () => {},
 		on: (event: string, handler: (...args: any[]) => any) => roleHandlers.set(event, handler),
-	} as Parameters<typeof rolesExtension>[0]);
+		registerCommand: () => {},
+		registerTool: () => {},
+	} as unknown as Parameters<typeof rolesExtension>[0]);
+	setActiveRole(loadRoles(ROOT, path.join(ROOT, "no-agent-dir")).find((role) => role.name === "designer"));
 	const notified: string[] = [];
 	const ctx = { ui: { notify: (message: string) => notified.push(message) } };
 	const results = host.sent.map((message) => roleHandlers.get("input")?.({ text: message.text }, ctx));
 
 	assert.deepEqual(results, [{ action: "handled" }, undefined]);
 	assert.match(notified[0] ?? "", /^\/skill:to-spec is a Pibbi engineering skill, outside role "designer"/);
+	setActiveRole(undefined);
 });
 
 test("a skill loaded after session start still answers to its bare name", () => {

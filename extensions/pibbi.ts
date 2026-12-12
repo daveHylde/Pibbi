@@ -1,12 +1,11 @@
 /**
- * Pibbi's command surface: `/pibbi doctor`, `/pibbi onboard`, `/pibbi role`,
- * `/pibbi profile`, `/pibbi prune` and `/pibbi stats`.
+ * Pibbi's command surface: `/pibbi doctor`, `/pibbi onboard`, `/pibbi profile`,
+ * `/pibbi prune` and `/pibbi stats`. Roles have their own `/role` (`roles.ts`).
  *
  * One command, one registrar. Two extensions registering `pibbi` would surface as
  * `/pibbi:1` and `/pibbi:2` (Pi keeps duplicated command names with numeric
  * suffixes), so the subcommands live here and the engines stay in their own
- * files: `doctor.ts` probes and installs machine dependencies, `roles.ts`
- * applies and switches the active role, `profiles.ts` applies and switches the
+ * files: `doctor.ts` probes and installs machine dependencies, `profiles.ts` applies and switches the
  * active profile, `onboard.ts` runs the first-run wizard, `prune.ts` plans and
  * applies session and memory clean-up, `usage-stats.ts` records and reports usage.
  *
@@ -47,7 +46,6 @@ import {
 import { runOnboard } from "./onboard.ts";
 import { runProfileCommand } from "./profiles.ts";
 import { runPrune } from "./prune.ts";
-import { runRoleCommand, type RoleCommandApi } from "./roles.ts";
 import { agentDirPath } from "./settings-file.ts";
 import { runStats, statsFilePath } from "./usage-stats.ts";
 
@@ -70,7 +68,9 @@ interface CommandContext {
 	};
 }
 
-interface PiLike extends RoleCommandApi {
+interface PiLike {
+	getSettings(): Record<string, unknown>;
+	sendMessage(message: { customType: string; content: string; display: boolean }): void;
 	on?(event: "session_start", handler: (event: { reason?: string }, ctx: CommandContext) => void): void;
 	setModel(model: unknown): Promise<boolean>;
 	setThinkingLevel(level: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"): void;
@@ -95,14 +95,13 @@ const SUBCOMMANDS: Array<{ value: string; label: string }> = [
 	{ value: "doctor", label: "doctor" },
 	{ value: "onboard", label: "onboard" },
 	{ value: "model-names", label: "model-names" },
-	{ value: "role", label: "role" },
 	{ value: "profile", label: "profile" },
 	{ value: "prune", label: "prune" },
 	{ value: "stats", label: "stats" },
 ];
 
 const USAGE =
-	"Usage: /pibbi doctor — probe and install machine dependencies; /pibbi onboard [--check | --again] — first-run setup: pick the role, then a model profile, report what else to do; /pibbi role [name] — show or switch the active role; /pibbi profile [name] — show or switch the active model profile; /pibbi prune [--apply] — list, or delete, old sessions and memory debris; /pibbi stats [days] — usage over the last days (default 60), report only; /pibbi model-names [--write | --check] [--all] — show, or write to pi-starship, a model's derived display name";
+	"Usage: /pibbi doctor — probe and install machine dependencies; /pibbi onboard [--check | --again] — first-run setup: pick the role, then a model profile, report what else to do; /pibbi profile [name] — show or switch the active model profile; /pibbi prune [--apply] — list, or delete, old sessions and memory debris; /pibbi stats [days] — usage over the last days (default 60), report only; /pibbi model-names [--write | --check] [--all] — show, or write to pi-starship, a model's derived display name";
 
 const MODEL_NAMES_USAGE =
 	"Usage: /pibbi model-names [--write | --check] [--all] — show the current model's display name; --write rewrites pi-starship's alias table for the current, default and scoped models, --check reports drift without writing, --all covers every available chat model";
@@ -281,17 +280,13 @@ export default function pibbiExtension(pi: PiLike): void {
 	});
 
 	pi.registerCommand("pibbi", {
-		description: "Set up Pibbi on a new machine, probe and install its machine dependencies, show or switch the active role or profile, prune old sessions and memory debris, report usage stats, and show or write a model's derived display name",
+		description: "Set up Pibbi on a new machine, probe and install its machine dependencies, show or switch the active profile, prune old sessions and memory debris, report usage stats, and show or write a model's derived display name",
 		getArgumentCompletions: (prefix) => {
 			const items = SUBCOMMANDS.filter((item) => item.value.startsWith(prefix));
 			return items.length > 0 ? items : null;
 		},
 		handler: async (args, ctx) => {
 			const [subcommand = "", ...rest] = args.trim().split(/\s+/);
-			if (subcommand === "role") {
-				await runRoleCommand(rest.join(" "), ctx, pi);
-				return;
-			}
 			if (subcommand === "profile") {
 				await runProfileCommand(rest.join(" "), ctx, pi);
 				return;

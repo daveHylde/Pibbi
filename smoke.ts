@@ -73,6 +73,32 @@ function skip(name: string, detail = ""): void {
 	skipped++;
 }
 
+/** Pick an agent dir's sticky role, as `/role <name>` would. */
+async function writeRoleState(agentDir: string, role: string): Promise<void> {
+	await fs.writeFile(path.join(agentDir, "role-state.json"), `${JSON.stringify({ role }, null, 2)}\n`);
+}
+
+/** The sticky role in an agent dir's `role-state.json`, if any. */
+async function readRoleState(agentDir: string): Promise<string | undefined> {
+	try {
+		const state = JSON.parse(await fs.readFile(path.join(agentDir, "role-state.json"), "utf8")) as { role?: unknown };
+		return typeof state.role === "string" ? state.role : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** A user's `designer.md` replacing the preset: the shipped rules and extensions, plus the engineering skills. */
+const EDITED_DESIGNER = [
+	"---",
+	"description: My designer, with the engineering skills too.",
+	"skills: suite:engineering, suite:productivity, suite:misc, suite:in-progress",
+	"rules: user-input, output-style",
+	"extensions: icons",
+	"---",
+	"",
+].join("\n");
+
 function resolveOnPath(bin: string): string {
 	// spawn resolves bare names via PATH but needs an absolute path for
 	// slash-prefixed entries like ./node_modules/.bin/pi (what CI passes).
@@ -914,9 +940,13 @@ async function checkUpdatePath(pi: string, root: string): Promise<void> {
 	await fs.mkdir(agentDir, { recursive: true });
 	await fs.mkdir(cwd, { recursive: true });
 	const settingsPath = path.join(agentDir, "settings.json");
-	// An existing install carries edits: a role and a disabled rule section.
+	// An existing install carries edits: a retired `pibbi.role` and a disabled rule section.
 	const userSettings = { packages: [PKG_ROOT], pibbi: { role: "designer", coreRules: { disabled: ["output-style"] } } };
 	await fs.writeFile(settingsPath, JSON.stringify(userSettings, null, 2));
+	// Session start moves `pibbi.role` into role-state.json. Dropping the key from settings is
+	// best-effort: Pi may write its in-memory settings back over it, and the key is ignored once
+	// role-state.json exists. The rest of the user's Pibbi settings stays.
+	const keptPibbi = { coreRules: userSettings.pibbi.coreRules };
 
 	const readSettings = async (): Promise<Record<string, unknown>> =>
 		JSON.parse(await fs.readFile(settingsPath, "utf8")) as Record<string, unknown>;
@@ -926,13 +956,18 @@ async function checkUpdatePath(pi: string, root: string): Promise<void> {
 		return key === undefined ? undefined : [key, versions[key]];
 	};
 
-	// Launch one: a fresh install records the version without showing anything.
+	// Launch one: a fresh install records the version without showing anything, and Pibbi's
+	// session start moves the role; wait for both.
 	const first = await runInteractive({
 		pi,
 		script,
 		agentDir,
 		cwd,
-		done: async () => recordedFor(await readSettings()) !== undefined,
+		done: async () => {
+			const settings = await readSettings();
+			const migrated = (await readRoleState(agentDir)) !== undefined;
+			return recordedFor(settings) !== undefined && migrated;
+		},
 	});
 	const afterFirst = await readSettings();
 	const recorded = recordedFor(afterFirst);
@@ -942,10 +977,12 @@ async function checkUpdatePath(pi: string, root: string): Promise<void> {
 		recorded ? recorded[1] : "nothing recorded",
 	);
 	check(
-		"the first launch keeps the user's Pibbi settings",
-		stableJson(afterFirst.pibbi) === stableJson(userSettings.pibbi),
+		"the first launch keeps the user's other Pibbi settings",
+		stableJson({ ...(afterFirst.pibbi as object), role: undefined }) === stableJson(keptPibbi),
 		stableJson(afterFirst.pibbi),
 	);
+	const state = await readRoleState(agentDir);
+	check("the first launch moves pibbi.role into role-state.json", state === "designer", state ?? "missing");
 	if (!recorded || !first.seen) {
 		check("the update path can be exercised (interactive launch ran)", false, first.output.slice(-300) || "no output");
 		return;
@@ -985,7 +1022,7 @@ async function checkUpdatePath(pi: string, root: string): Promise<void> {
 	const afterSecond = await readSettings();
 	check(
 		"the update keeps the user's Pibbi settings",
-		stableJson(afterSecond.pibbi) === stableJson(userSettings.pibbi),
+		stableJson({ ...(afterSecond.pibbi as object), role: undefined }) === stableJson(keptPibbi),
 		stableJson(afterSecond.pibbi),
 	);
 	check("the update records the new version", recordedFor(afterSecond)?.[1] === version, recordedFor(afterSecond)?.[1] ?? "nothing recorded");
@@ -1051,40 +1088,20 @@ async function runSmoke(): Promise<void> {
 		);
 
 		// The shipped designer preset: icons and light skills, engineering chain off.
-		await fs.writeFile(
-			path.join(designerAgentDir, "settings.json"),
-			JSON.stringify({ pibbi: { role: "designer" } }, null, 2),
-		);
+		await writeRoleState(designerAgentDir, "designer");
 
-		// A role the user defines: one suite, one rule section, no bundled tools.
+		// A role file the user writes: one suite, one rule section, icons only (no LSP/DAP/jev tools).
+		await fs.mkdir(path.join(reviewerAgentDir, "roles"), { recursive: true });
 		await fs.writeFile(
-			path.join(reviewerAgentDir, "settings.json"),
-			JSON.stringify(
-				{
-					pibbi: {
-						role: "reviewer",
-						roles: { reviewer: { skills: ["engineering"], rules: ["output-style"], extensions: ["icons"] } },
-					},
-				},
-				null,
-				2,
-			),
+			path.join(reviewerAgentDir, "roles", "reviewer.md"),
+			"---\ndescription: Reviews only.\nskills: suite:engineering\nrules: output-style\nextensions: icons\n---\n",
 		);
+		await writeRoleState(reviewerAgentDir, "reviewer");
 
-		// A designer preset the user edited, for the switch run below.
-		await fs.writeFile(
-			path.join(switchedAgentDir, "settings.json"),
-			JSON.stringify(
-				{
-					pibbi: {
-						role: "developer",
-						roles: { designer: { skills: ["engineering", "productivity", "misc", "in-progress"] } },
-					},
-				},
-				null,
-				2,
-			),
-		);
+		// A designer preset the user overrode with their own file, for the switch run below.
+		await fs.mkdir(path.join(switchedAgentDir, "roles"), { recursive: true });
+		await fs.writeFile(path.join(switchedAgentDir, "roles", "designer.md"), EDITED_DESIGNER);
+		await writeRoleState(switchedAgentDir, "developer");
 
 		// A run under a user AGENTS.md that already carries one shipped rule.
 		const userRule = "## Processes\n\nWait only on processes you started: track the PID, never pgrep -f a pattern.\n";
@@ -1496,9 +1513,9 @@ async function checkToolRows(agentDir: string, cwd: string): Promise<void> {
 
 /**
  * A role narrows what Pi already loaded: `designer` keeps the light skills and
- * the two light rule sections and offers no LSP/DAP tools, and a role defined
- * in settings selects exactly the suite, rule section and extensions it
- * declares. User skills are never filtered — only the package's own.
+ * the two light rule sections and offers no LSP/DAP tools, and a user role file
+ * in `<agent-dir>/roles/` selects exactly the suite, rule section and
+ * extensions it declares. User skills are never filtered — only the package's own.
  */
 /** Context-nudge: the manifest loads it, Pi starts with it, and /marathon registers. */
 async function checkContextNudge(agentDir: string, cwd: string): Promise<void> {
@@ -1667,17 +1684,17 @@ async function checkRolePresets(
 	);
 
 	check(
-		"a settings-defined role selects the suite it declares",
+		"a user role file selects the suite it declares",
 		advertises(reviewer, "code-review"),
 		advertises(reviewer, "code-review") ? "code-review" : "code-review absent",
 	);
 	check(
-		"a settings-defined role excludes the suites it does not declare",
+		"a user role file excludes the suites it does not declare",
 		!advertises(reviewer, "grilling"),
 		advertises(reviewer, "grilling") ? "grilling still offered" : "grilling gone",
 	);
 	check(
-		"a settings-defined role injects only its rule section",
+		"a user role file injects only its rule section",
 		"pibbi_output_style" in reviewer.sections &&
 			!Object.keys(EXPECTED_SECTIONS)
 				.filter((tag) => tag !== "pibbi_output_style")
@@ -1685,32 +1702,36 @@ async function checkRolePresets(
 		Object.keys(reviewer.sections).filter((tag) => tag.startsWith("pibbi_")).join(", "),
 	);
 	check(
-		"a settings-defined role offers no bundled LSP/DAP tools",
+		"a user role file offers no bundled LSP/DAP tools",
 		bundledTools(reviewerRun.tools).length === 0,
 		bundledTools(reviewerRun.tools).join(", ") || "none offered",
 	);
 }
 
-/** `/pibbi role designer` persists `pibbi.role`, keeps the user's edited preset, and applies at once. */
+/**
+ * `/role designer` persists the role in role-state.json, leaves the user's own
+ * designer.md untouched, and applies at once.
+ */
 async function checkRoleSwitch(agentDir: string, cwd: string, stubPort: number): Promise<void> {
-	const before = JSON.parse(await fs.readFile(path.join(agentDir, "settings.json"), "utf8"));
+	const { commands } = await listCommands(agentDir, cwd);
+	const missing = ["role", "role-session"].filter((name) => !commands.some((c) => c.name === name && c.source === "extension"));
+	check("the role extension registers /role and /role-session", missing.length === 0, missing.join(", ") || "both registered");
+
+	const userFile = path.join(agentDir, "roles", "designer.md");
 	const run = await switchRole(agentDir, cwd, stubPort);
-	check("`/pibbi role designer` is handled without a model run", run.disposition === "handled", run.disposition);
+	check("`/role designer` is handled without a model run", run.disposition === "handled", run.disposition);
 
-	let written: { pibbi?: { role?: string; roles?: unknown } } | undefined;
-	for (let attempt = 0; attempt < 20 && written === undefined; attempt++) {
+	let written: string | undefined;
+	for (let attempt = 0; attempt < 20 && written !== "designer"; attempt++) {
 		await new Promise((resolve) => setTimeout(resolve, 50));
-		written = JSON.parse(await fs.readFile(path.join(agentDir, "settings.json"), "utf8"));
+		written = await readRoleState(agentDir);
 	}
-	check("the switch persists pibbi.role", written?.pibbi?.role === "designer", written?.pibbi?.role ?? "missing");
-	check(
-		"the switch keeps the user's edited preset",
-		JSON.stringify(written?.pibbi?.roles) === JSON.stringify(before.pibbi?.roles),
-		JSON.stringify(written?.pibbi?.roles),
-	);
+	check("the switch persists the role in role-state.json", written === "designer", written ?? "missing");
+	const fileAfter = await fs.readFile(userFile, "utf8").catch(() => "(missing)");
+	check("the switch leaves the user's designer.md untouched", fileAfter === EDITED_DESIGNER, fileAfter === EDITED_DESIGNER ? "unchanged" : fileAfter);
 
-	// The edited preset must survive the switch: designer now ships engineering
-	// too, while its shipped rule subset still applies.
+	// The user's file replaces the preset: designer now offers engineering
+	// skills too, while its light rule subset still applies.
 	const after = await captureSystemPrompt({ agentDir, cwd, stubPort });
 	check(
 		"the edited preset survives a role switch",
@@ -1725,7 +1746,7 @@ async function checkRoleSwitch(agentDir: string, cwd: string, stubPort: number):
 }
 
 /**
- * Drive `/pibbi role designer` through the RPC command path: the stub model is
+ * Drive `/role designer` through the RPC command path: the stub model is
  * selected only so Pi starts, and the command is answered by the extension
  * before any provider request.
  */
@@ -1759,7 +1780,7 @@ async function switchRole(agentDir: string, cwd: string, stubPort: number): Prom
 			else if (result) resolve(result);
 		};
 		const timer = setTimeout(
-			() => finish(undefined, new Error(`/pibbi role did not answer within ${TIMEOUT_MS / 1000}s. stderr:\n${stderr}`)),
+			() => finish(undefined, new Error(`/role did not answer within ${TIMEOUT_MS / 1000}s. stderr:\n${stderr}`)),
 			TIMEOUT_MS,
 		);
 		child.stderr.on("data", (data: Buffer) => {
@@ -1780,7 +1801,7 @@ async function switchRole(agentDir: string, cwd: string, stubPort: number): Prom
 				}
 				if (record.type === "response" && record.command === "set_model") {
 					if (record.success === true) {
-						child.stdin.write(`${JSON.stringify({ type: "prompt", message: "/pibbi role designer" })}\n`);
+						child.stdin.write(`${JSON.stringify({ type: "prompt", message: "/role designer" })}\n`);
 					} else {
 						finish(undefined, new Error(`set_model failed: ${JSON.stringify(record.error ?? record)}`));
 					}
@@ -2172,8 +2193,13 @@ async function checkDoctor(agentDir: string, cwd: string, stubBin: string): Prom
 	check("the command extension registers /pibbi", registered?.name === "pibbi", registered?.name ?? "not registered");
 	const subcommands = registered?.options.getArgumentCompletions?.("")?.map((item) => item.value) ?? [];
 	check(
-		"/pibbi offers the doctor, onboard, role, profile and model-names subcommands",
-		["doctor", "onboard", "role", "profile", "model-names"].every((value) => subcommands.includes(value)),
+		"/pibbi offers the doctor, onboard, profile and model-names subcommands",
+		["doctor", "onboard", "profile", "model-names"].every((value) => subcommands.includes(value)),
+		subcommands.join(", ") || "none",
+	);
+	check(
+		"/pibbi no longer offers a role subcommand (roles moved to /role)",
+		!subcommands.includes("role"),
 		subcommands.join(", ") || "none",
 	);
 
