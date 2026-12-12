@@ -15,11 +15,18 @@ Blocks: https://github.com/WeAreWorkadvisor/Jobbi/issues/2529 (Jobbi drops its c
 - Pibbi current: `extensions/roles.ts`, `extensions/role-config.ts` (presets L86-116), README "Roles" (~L236-300),
   `test/role.test.ts`, `extensions/profiles.ts` (model/thinking live there today).
 
-## Next step
-Plan with `tdd`: settle how Pibbi presets map into the `.pi/roles/*.md` format and how `/pibbi role` +
-`pibbi.role` migrate (alias or remove, CHANGELOG note). Then port slice by slice, tests first.
+## Decisions (user, 2026-12-12)
+- `/pibbi role` dropped; `/role`, `/role <name>`, `/role list`, `/role-session` are the commands (CHANGELOG).
+- Roles are files at three levels: package `roles/*.md` (presets) < `~/.pi/agent/roles/*.md` < `<repo>/.pi/roles/*.md`;
+  same name replaces whole file, no field merge. `pibbi.roles.<name>` settings dropped (CHANGELOG: how to move to a file).
+- Precedence: handoff carry > session pin > sticky `~/.pi/agent/role-state.json` > repo `default: true` role > `developer`.
+  Self-check fails on >1 default.
+- `pibbi.role` in agent settings: one-time migration into role-state.json (then key removed); onboarding writes role-state.json.
+- Extra frontmatter keys `rules`, `extensions`, `prompts` with Pibbi pattern syntax (`!x`, omitted=all, empty=none).
+  `skills:` takes names and `suite:<name>`; always filters Pibbi-owned skills; other skills only under `context: minimal`.
+- `/role-session` carried model wins over profile for that session; thinking = max(profile, role thinkingLevel, floor);
+  otherwise role `thinkingLevel` overrides profile thinking. All tool removal (incl. lsp/dap/jev toggles) via
+  `setActiveTools`. Floor messages translated to neutral English (no "David").
 
-## Open decisions
-- Keep `/pibbi role` as alias of `/role`, or drop it?
-- Where Pibbi's built-in presets live (shipped `roles/*.md` in the package vs. settings).
-- Default role when a repo declares none (Pibbi: `developer`).
+## Next step
+Port slice by slice, tests first (`test/role.test.ts`).
