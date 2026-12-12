@@ -76,7 +76,6 @@ export const CORE_RULES: CoreRule[] = [
 			"Change repos only in a worktree on its own branch, even a one-line fix, never in the primary checkout. Read-only work may happen anywhere.",
 			"Use the repo's worktree tool (e.g. `wt`), never raw `git worktree`; work at the path it reports. No repo or tool: stop and ask.",
 			"A repo a loaded context file exempts (live config such as dotfiles) is changed as that file says.",
-			"After a merge to main, if the repo installs a local binary, rebuild it from the main checkout.",
 		].join("\n"),
 	},
 	{
@@ -97,7 +96,6 @@ export const CORE_RULES: CoreRule[] = [
 		body: [
 			"Put everything needing the user's input (questions, decisions, approvals, review requests, closing offers) in one batched ask-user call, never in prose; only the ➜ line ending a final reply is exempt.",
 			"Head cards `Q<n>`, not titles; make each self-contained: include what is approved, inline or as a preview.",
-			"Cards hold all needed to decide: background, choices and reasoning in question text and option descriptions; the message may be empty.",
 			"User's unclear task or open design decision: offer `/grill-me` (`grill-with-docs` if the repo keeps a glossary or ADRs) there.",
 			"No user present (scheduled runs, subagents, workflows): take the recommended answer, list it in the output.",
 		].join("\n"),
