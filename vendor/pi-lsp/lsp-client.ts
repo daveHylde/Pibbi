@@ -6,7 +6,7 @@
  * coordinates are converted at the boundary.
  */
 
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { promises as fs } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -109,7 +109,7 @@ export class LspClient {
 	private command: string[];
 	private rootPath: string;
 	private initOptions: unknown;
-	private proc: ChildProcess | undefined;
+	private proc: ChildProcessWithoutNullStreams | undefined;
 	private nextId = 1;
 	private pending = new Map<number, Pending>();
 	private buf = Buffer.alloc(0);
@@ -332,8 +332,8 @@ export class LspClient {
 			path: uriToPath(filePath),
 			line: (d.range?.start?.line ?? 0) + 1,
 			character: (d.range?.start?.character ?? 0) + 1,
-			endLine: d.range?.end ? d.range.end.line + 1 : undefined,
-			endCharacter: d.range?.end ? d.range.end.character + 1 : undefined,
+			endLine: d.range?.end?.line !== undefined ? d.range.end.line + 1 : undefined,
+			endCharacter: d.range?.end?.character !== undefined ? d.range.end.character + 1 : undefined,
 			severity: SEVERITY_NAMES[d.severity ?? 1] ?? "error",
 			message: d.message ?? "",
 			source: d.source,
@@ -513,8 +513,8 @@ export class LspClient {
 				path: uriToPath(uri),
 				line: (range?.start?.line ?? 0) + 1,
 				character: (range?.start?.character ?? 0) + 1,
-				endLine: range?.end ? range.end.line + 1 : undefined,
-				endCharacter: range?.end ? range.end.character + 1 : undefined,
+				endLine: range?.end?.line !== undefined ? range.end.line + 1 : undefined,
+				endCharacter: range?.end?.character !== undefined ? range.end.character + 1 : undefined,
 			});
 		}
 		return out;
