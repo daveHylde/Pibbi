@@ -24,6 +24,8 @@ export interface ServerProfile {
 	command: string[];
 	/** passed to LSP initialize as initializationOptions */
 	initializationOptions?: unknown;
+	/** answers the server's workspace/configuration requests, looked up by dotted section */
+	settings?: Record<string, unknown>;
 	/** set false to disable a profile */
 	enabled?: boolean;
 }
@@ -41,8 +43,10 @@ const DEFAULT_SERVERS: ServerProfile[] = [
 		id: "typescript",
 		languages: ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
 		command: ["typescript-language-server", "--stdio"],
-		// The syntax server answers navigation from the open file alone while the project loads.
+		// The syntax server answers navigation from the open file alone while the project loads:
+		// off for typescript-language-server (initializationOptions) and vtsls (settings).
 		initializationOptions: { tsserver: { useSyntaxServer: "never" } },
+		settings: { typescript: { tsserver: { useSyntaxServer: "never" } } },
 	},
 	{ id: "rust", languages: ["rs"], command: ["rust-analyzer"] },
 	{ id: "lua", languages: ["lua"], command: ["lua-language-server"] },

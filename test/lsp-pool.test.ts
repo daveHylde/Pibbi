@@ -41,7 +41,7 @@ function session() {
 	};
 }
 
-const spawns = () => fs.readFileSync(spawnLog, "utf8").split("\n").filter(Boolean).length;
+const spawns = () => fs.readFileSync(spawnLog, "utf8").split("\n").filter((line) => line === "start").length;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 200));
 
 test("lspPool_SecondSessionSameRoot_ReusesRunningServer", async () => {

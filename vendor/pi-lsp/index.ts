@@ -88,7 +88,7 @@ export default function lspExtension(pi: ExtensionAPI) {
 
 	async function startClient(profile: ServerProfile, root: string, key: string, ctx?: { ui?: ExtensionContext["ui"] }): Promise<ClientRecord | { error: string }> {
 		const failKey = `${profile.id}:${root}`;
-		const client = new LspClient(profile.id, profile.command, root, profile.initializationOptions);
+		const client = new LspClient(profile.id, profile.command, root, profile.initializationOptions, profile.settings);
 		try {
 			await client.start();
 		} catch (e) {
@@ -209,12 +209,12 @@ export default function lspExtension(pi: ExtensionAPI) {
 		description: "Jump to the definition of the symbol at a position (1-based line/character) using the language server. Prefer over text search when precise.",
 		promptSnippet: "lsp_definition — go to symbol definition",
 		parameters: Type.Object({ path: pathParam, line: lineParam, character: charParam }),
-		async execute(_id, params, _signal, _onUpdate, ctx: ExtensionToolContext) {
+		async execute(_id, params, signal, _onUpdate, ctx: ExtensionToolContext) {
 			const filePath = resolvePath(ctx.cwd, params.path);
 			const rec = await clientFor(ctx.cwd, filePath);
 			if ("error" in rec) return fail(`lsp_definition: ${rec.error}`);
 			try {
-				const locs = await rec.client.definition(filePath, params.line, params.character);
+				const locs = await rec.client.definition(filePath, params.line, params.character, signal);
 				if (!locs.length) return ok("No definition found");
 				return ok(locs.slice(0, 20).map((l) => `${rel(rec.root, l.path)}:${l.line}:${l.character}`).join("\n"));
 			} catch (e) {
@@ -229,12 +229,12 @@ export default function lspExtension(pi: ExtensionAPI) {
 		description: "Find all references to the symbol at a position (1-based line/character) across the workspace, including the declaration. Prefer over grep for rename planning.",
 		promptSnippet: "lsp_references — find symbol usages workspace-wide",
 		parameters: Type.Object({ path: pathParam, line: lineParam, character: charParam }),
-		async execute(_id, params, _signal, _onUpdate, ctx: ExtensionToolContext) {
+		async execute(_id, params, signal, _onUpdate, ctx: ExtensionToolContext) {
 			const filePath = resolvePath(ctx.cwd, params.path);
 			const rec = await clientFor(ctx.cwd, filePath);
 			if ("error" in rec) return fail(`lsp_references: ${rec.error}`);
 			try {
-				const locs = await rec.client.references(filePath, params.line, params.character);
+				const locs = await rec.client.references(filePath, params.line, params.character, signal);
 				if (!locs.length) return ok("No references found");
 				const shown = locs.slice(0, 50);
 				const more = locs.length > shown.length ? `\n… and ${locs.length - shown.length} more` : "";
@@ -251,12 +251,12 @@ export default function lspExtension(pi: ExtensionAPI) {
 		description: "Type information and documentation for the symbol at a position (1-based line/character).",
 		promptSnippet: "lsp_hover — types and docs at a position",
 		parameters: Type.Object({ path: pathParam, line: lineParam, character: charParam }),
-		async execute(_id, params, _signal, _onUpdate, ctx: ExtensionToolContext) {
+		async execute(_id, params, signal, _onUpdate, ctx: ExtensionToolContext) {
 			const filePath = resolvePath(ctx.cwd, params.path);
 			const rec = await clientFor(ctx.cwd, filePath);
 			if ("error" in rec) return fail(`lsp_hover: ${rec.error}`);
 			try {
-				const text = await rec.client.hover(filePath, params.line, params.character);
+				const text = await rec.client.hover(filePath, params.line, params.character, signal);
 				return ok(text ?? "No hover information");
 			} catch (e) {
 				return fail(`lsp_hover: ${String(e instanceof Error ? e.message : e)}`);
@@ -270,12 +270,12 @@ export default function lspExtension(pi: ExtensionAPI) {
 		description: "Outline of a file: classes, functions, methods, types with their positions (1-based). Good for orienting in an unfamiliar file.",
 		promptSnippet: "lsp_symbols — file outline",
 		parameters: Type.Object({ path: pathParam }),
-		async execute(_id, params, _signal, _onUpdate, ctx: ExtensionToolContext) {
+		async execute(_id, params, signal, _onUpdate, ctx: ExtensionToolContext) {
 			const filePath = resolvePath(ctx.cwd, params.path);
 			const rec = await clientFor(ctx.cwd, filePath);
 			if ("error" in rec) return fail(`lsp_symbols: ${rec.error}`);
 			try {
-				const symbols = await rec.client.documentSymbols(filePath);
+				const symbols = await rec.client.documentSymbols(filePath, signal);
 				if (!symbols.length) return ok("No symbols found");
 				const shown = symbols.slice(0, 100);
 				const more = symbols.length > shown.length ? `\n… and ${symbols.length - shown.length} more` : "";
@@ -305,12 +305,12 @@ export default function lspExtension(pi: ExtensionAPI) {
 		],
 		parameters: Type.Object({ path: pathParam, line: lineParam, character: charParam, newName: Type.String({ description: "The new name for the symbol" }) }),
 		executionMode: "sequential",
-		async execute(_id, params, _signal, _onUpdate, ctx: ExtensionToolContext) {
+		async execute(_id, params, signal, _onUpdate, ctx: ExtensionToolContext) {
 			const filePath = resolvePath(ctx.cwd, params.path);
 			const rec = await clientFor(ctx.cwd, filePath);
 			if ("error" in rec) return fail(`lsp_rename: ${rec.error}`);
 			try {
-				const edit = await rec.client.rename(filePath, params.line, params.character, params.newName);
+				const edit = await rec.client.rename(filePath, params.line, params.character, params.newName, signal);
 				if (!edit) return ok("Rename not supported at this position");
 				const applied = await applyWorkspaceEdit(edit, withFileMutationQueue);
 				await rec.client.syncDocuments(applied.paths); // keep the server's view in step with disk

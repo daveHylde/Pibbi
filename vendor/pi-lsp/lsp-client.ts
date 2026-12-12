@@ -104,11 +104,21 @@ interface DocState {
 	open: boolean;
 }
 
+/** The value at a dotted `section` ("typescript.tsserver") of a server's settings, or null. */
+function settingAt(settings: Record<string, unknown> | undefined, section: string | undefined): unknown {
+	let value: unknown = settings ?? null;
+	for (const key of section ? section.split(".") : []) {
+		value = value !== null && typeof value === "object" ? ((value as Record<string, unknown>)[key] ?? null) : null;
+	}
+	return value ?? null;
+}
+
 export class LspClient {
 	readonly serverId: string;
 	private command: string[];
 	private rootPath: string;
 	private initOptions: unknown;
+	private settings: Record<string, unknown> | undefined;
 	private proc: ChildProcessWithoutNullStreams | undefined;
 	private nextId = 1;
 	private pending = new Map<number, Pending>();
@@ -128,11 +138,12 @@ export class LspClient {
 	/** Last start, document open or progress event: servers begin reporting load shortly after these. */
 	private lastActivityAt = 0;
 
-	constructor(serverId: string, command: string[], rootPath: string, initOptions?: unknown) {
+	constructor(serverId: string, command: string[], rootPath: string, initOptions?: unknown, settings?: Record<string, unknown>) {
 		this.serverId = serverId;
 		this.command = command;
 		this.rootPath = rootPath;
 		this.initOptions = initOptions;
+		this.settings = settings;
 	}
 
 	async start(): Promise<void> {
@@ -155,6 +166,7 @@ export class LspClient {
 		proc.on("exit", () => {
 			this.alive = false;
 			this.docs.clear();
+			this.activeProgress.clear();
 			this.failAllPending(new Error(`language server ${this.serverId} exited`));
 		});
 
@@ -182,7 +194,7 @@ export class LspClient {
 						workspaceFolders: true,
 						applyEdit: false,
 						workspaceEdit: { documentChanges: true },
-						configuration: false,
+						configuration: true,
 					},
 					window: { workDoneProgress: true },
 				},
@@ -309,7 +321,7 @@ export class LspClient {
 			let result: unknown = null;
 			if (msg.method === "workspace/configuration") {
 				const items = (msg.params as { items?: unknown[] })?.items ?? [];
-				result = items.map(() => null);
+				result = items.map((item) => settingAt(this.settings, (item as { section?: string })?.section));
 			} else if (msg.method === "workspace/applyEdit") {
 				result = { applied: false };
 			}
@@ -374,7 +386,6 @@ export class LspClient {
 			if (!doc || !doc.open) {
 				const state: DocState = { version: 1, text, open: true };
 				this.docs.set(filePath, state);
-				this.lastActivityAt = Date.now();
 				this.notify("textDocument/didOpen", {
 					textDocument: { uri, languageId: languageId(filePath), version: state.version, text },
 				});
@@ -398,23 +409,26 @@ export class LspClient {
 
 	/**
 	 * Wait until the server has finished loading: no work-done progress open and none begun for
-	 * QUIET_MS after the last start, open or progress event, capped at `readyTimeoutMs`.
+	 * QUIET_MS after start or the last progress event, capped at `readyTimeoutMs`. Rejects when the
+	 * server dies or `signal` aborts meanwhile.
 	 * A server asked mid-load answers from a partial view (vtsls' syntax server, Roslyn loading
 	 * the solution), typically returning only the definition as the sole reference.
 	 */
-	private async settled(): Promise<void> {
+	private async settled(signal?: AbortSignal): Promise<void> {
 		const QUIET_MS = 1_000;
 		const deadline = Date.now() + this.readyTimeoutMs;
 		while (Date.now() < deadline) {
+			signal?.throwIfAborted();
+			if (!this.alive) throw new Error(`language server ${this.serverId} is not running`);
 			if (this.activeProgress.size === 0 && Date.now() - this.lastActivityAt >= QUIET_MS) return;
 			await new Promise((r) => setTimeout(r, 100));
 		}
 	}
 
 	/** Sync the document, then wait for the server to finish loading before a navigation query. */
-	private async prepareQuery(filePath: string): Promise<void> {
+	private async prepareQuery(filePath: string, signal?: AbortSignal): Promise<void> {
 		await this.syncDocument(filePath);
-		await this.settled();
+		await this.settled(signal);
 	}
 
 	// ── queries (all take/return 1-based positions) ───────────────────────────
@@ -449,8 +463,8 @@ export class LspClient {
 		return this.published.get(uri)?.items ?? [];
 	}
 
-	async definition(filePath: string, line: number, character: number): Promise<LspLocation[]> {
-		await this.prepareQuery(filePath);
+	async definition(filePath: string, line: number, character: number, signal?: AbortSignal): Promise<LspLocation[]> {
+		await this.prepareQuery(filePath, signal);
 		const result = await this.request<unknown>("textDocument/definition", {
 			textDocument: { uri: pathToUri(filePath) },
 			position: { line: line - 1, character: character - 1 },
@@ -458,8 +472,8 @@ export class LspClient {
 		return this.normalizeLocations(result);
 	}
 
-	async references(filePath: string, line: number, character: number): Promise<LspLocation[]> {
-		await this.prepareQuery(filePath);
+	async references(filePath: string, line: number, character: number, signal?: AbortSignal): Promise<LspLocation[]> {
+		await this.prepareQuery(filePath, signal);
 		const result = await this.request<unknown>("textDocument/references", {
 			textDocument: { uri: pathToUri(filePath) },
 			position: { line: line - 1, character: character - 1 },
@@ -468,8 +482,8 @@ export class LspClient {
 		return this.normalizeLocations(result);
 	}
 
-	async hover(filePath: string, line: number, character: number): Promise<string | undefined> {
-		await this.prepareQuery(filePath);
+	async hover(filePath: string, line: number, character: number, signal?: AbortSignal): Promise<string | undefined> {
+		await this.prepareQuery(filePath, signal);
 		const result = await this.request<unknown>("textDocument/hover", {
 			textDocument: { uri: pathToUri(filePath) },
 			position: { line: line - 1, character: character - 1 },
@@ -490,8 +504,8 @@ export class LspClient {
 		return undefined;
 	}
 
-	async documentSymbols(filePath: string): Promise<LspSymbol[]> {
-		await this.prepareQuery(filePath);
+	async documentSymbols(filePath: string, signal?: AbortSignal): Promise<LspSymbol[]> {
+		await this.prepareQuery(filePath, signal);
 		const result = await this.request<unknown>("textDocument/documentSymbol", {
 			textDocument: { uri: pathToUri(filePath) },
 		});
@@ -521,8 +535,8 @@ export class LspClient {
 		return flat;
 	}
 
-	async rename(filePath: string, line: number, character: number, newName: string): Promise<Record<string, unknown> | null> {
-		await this.prepareQuery(filePath);
+	async rename(filePath: string, line: number, character: number, newName: string, signal?: AbortSignal): Promise<Record<string, unknown> | null> {
+		await this.prepareQuery(filePath, signal);
 		const result = await this.request<unknown>("textDocument/rename", {
 			textDocument: { uri: pathToUri(filePath) },
 			position: { line: line - 1, character: character - 1 },
