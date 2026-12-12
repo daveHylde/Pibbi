@@ -430,7 +430,12 @@ export default function (pi: ExtensionAPI) {
 			out = slimBlock(out, "<tools>", /<tools>\n[\s\S]*?<\/tools>\n*/, "");
 			out = slimBlock(out, "- Be concise in your responses", /- Be concise in your responses\n/, "");
 			if (slashOnly.length)
-				out = out.replace(/<\/available_skills>\n(?!Slash-only skills)/, `</available_skills>\nSlash-only skills (the user runs \`/name\`): ${slashOnly.join(", ")}.\n`);
+				out = slimBlock(
+					out,
+					"<available_skills>",
+					/<\/available_skills>\n(?:Slash-only skills[^\n]*\n)?/,
+					`</available_skills>\nSlash-only skills (the user runs \`/name\`): ${slashOnly.join(", ")}.\n`,
+				);
 			out = slimBlock(
 				out,
 				"<docs>",

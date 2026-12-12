@@ -273,6 +273,16 @@ test("slash-only skills are named once after the skill index; hidden ones stay o
 	expect(again.system).toBe(listed);
 });
 
+test("a skill index slim cannot extend warns as drift instead of losing the slash-only line silently", () => {
+	const { fire } = load();
+	const o = { toolGuidelines: {}, selectedTools: [], skills: [{ name: "ship", description: "s", disableModelInvocation: true }] };
+	fire("before_agent_start", { systemPromptOptions: o }, ctx("/w"));
+	const warnings: string[] = [];
+	const payload = { system: "<available_skills>\n  <skill>keep</skill>\n</available_skills>End." };
+	fire("before_provider_request", { payload }, { ...ctx("/w"), ui: { notify: (message: string) => warnings.push(message) } });
+	expect(warnings.join("\n")).toMatch(/<available_skills> block/);
+});
+
 test("enable_tools declares a host tool group", async () => {
 	const { tools, active } = load();
 	const enable = tools.find((t) => t.name === "enable_tools");
