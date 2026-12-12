@@ -203,6 +203,12 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /Deployment[\s\S]{0,80}stay unauthorized/);
 	// The verify gate is conditional on the harness providing it, never assumed.
 	assert.match(skill, /Where the harness provides a `verify_gate` tool \(Pibbi\), call it/);
+	// A review bot outside the required checks gates on its review of the head SHA, in step 8 and the merge gate.
+	assert.match(skill, /\*\*Review bot\.\*\*[\s\S]{0,200}its review of the PR head SHA/);
+	assert.match(skill, /\*\*Review bot\*\* \(when 8\.1 found one\): its latest review covers this head SHA/);
+	// Findings are proposed on one card; only ticked ones get fixed.
+	assert.match(skill, /one multi-select `ask_user_question` card/);
+	assert.match(skill, /\*\*fix it\*\* when the user ticked it/);
 	assert.match(skill, /Without `verify_gate`/);
 	// Feedback is handled in all four places and threads resolve through GraphQL only after fixes are pushed.
 	assert.match(skill, /four places/);
