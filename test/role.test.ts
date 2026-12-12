@@ -596,6 +596,29 @@ test("thinkingLevel_RoleDeclaresOne_IsSet", async () => {
 	assert.equal(h.state.thinking, "xhigh");
 });
 
+test("thinkingLevel_SwitchToRoleWithoutOne_RestoresStartLevel", async () => {
+	const h = await host({ cwd: await repo({ deep: "---\nthinkingLevel: xhigh\n---\n", plain: "---\n---\n" }), thinking: "low" });
+	await h.start();
+	await h.role("deep");
+	await h.role("plain");
+	assert.equal(h.state.thinking, "low");
+});
+
+test("thinkingLevel_ManualChangeUnderRoleWithoutOne_IsKeptOnSwitch", async () => {
+	const h = await host({ cwd: await repo({ plain: "---\n---\n", other: "---\n---\n" }), thinking: "low" });
+	await h.start();
+	h.state.thinking = "high";
+	await h.role("plain");
+	await h.role("other");
+	assert.equal(h.state.thinking, "high");
+});
+
+test("manifest_RolesLoadAfterProfiles_SoRoleAndCarryWinAtStart", async () => {
+	const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+	const extensions: string[] = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8")).pi.extensions;
+	assert.ok(extensions.indexOf("./extensions/roles.ts") > extensions.indexOf("./extensions/profiles.ts"));
+});
+
 test("run_RoleBody_IsAppendedOnceAcrossTurns", async () => {
 	const h = await host({ cwd: await repo({ developer: "---\n---\nBe brief.\n" }) });
 	await h.start();

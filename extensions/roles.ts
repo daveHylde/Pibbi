@@ -9,7 +9,10 @@
  *     extensions it turns off (`lsp_*`, `dbg_*`, `jev`) are removed with
  *     `setActiveTools`. Tools present at session start, or added later (pi-chrome
  *     after `/chrome authorize`), come back on a switch to a role that keeps them.
- *   - **Thinking** — an optional `thinkingLevel` overrides the profile's level.
+ *   - **Thinking** — an optional `thinkingLevel` overrides the profile's level;
+ *     switching to a role without one puts the level from before it back.
+ *     The manifest loads this extension after `profiles.ts`, so at session
+ *     start the role and a `/role-session` carry act on the profile, not under it.
  *   - **Prompt** — each run appends the role body, drops its `sections:` (again
  *     at request time, since package sections are added after this hook) and
  *     drops the Pibbi skills it does not select. `context: minimal` also drops
@@ -206,12 +209,22 @@ export default function rolesExtension(pi: RolePi): void {
 	/** True when a handoff pinned the role to this session. */
 	let pinned = false;
 	let sessionCtx: SessionContext | undefined;
+	/** The level before a role's `thinkingLevel` replaced it; restored when a role without one follows. */
+	let baseThinking: string | undefined;
+	let roleThinking = false;
 
 	const byName = (name: string | undefined): Role | undefined => roles.find((role) => role.name === name?.toLowerCase());
 
 	function apply(role: Role, ctx: SessionContext | undefined, sticky: boolean): void {
 		setActiveRole(role);
-		if (role.thinkingLevel) pi.setThinkingLevel(role.thinkingLevel as never);
+		if (role.thinkingLevel) {
+			if (!roleThinking) baseThinking = pi.getThinkingLevel();
+			pi.setThinkingLevel(role.thinkingLevel as never);
+			roleThinking = true;
+		} else if (roleThinking) {
+			if (baseThinking) pi.setThinkingLevel(baseThinking as never);
+			roleThinking = false;
+		}
 		const current = pi.getActiveTools();
 		// Union with current: tools added after start (pi-chrome) survive a switch.
 		const removed = removedTools(role);
@@ -326,6 +339,7 @@ export default function rolesExtension(pi: RolePi): void {
 		await migrateRoleSetting().catch(() => undefined);
 		roles = loadRoles(ctx.cwd);
 		baseAppend = undefined;
+		roleThinking = false;
 		for (const warning of [settingsRolesWarning(pi.getSettings()), ...roleProblems(roles)]) {
 			if (warning) ctx.ui.notify(warning, "warning");
 		}
