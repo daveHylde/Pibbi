@@ -957,7 +957,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
 vendored into `skills/` — 40 skills, MIT, upstream commit recorded in
-[`THIRD-PARTY.md`](THIRD-PARTY.md), with Pibbi's own skills beside them (47 in
+[`THIRD-PARTY.md`](THIRD-PARTY.md), with Pibbi's own skills beside them (48 in
 total). Nothing is required from you: they are
 discoverable as `/<name>` and `/skill:<name>` (and advertised to the model when
 the skill is model-invocable) as soon as the package loads.
@@ -965,7 +965,7 @@ the skill is model-invocable) as soon as the package loads.
 | Suite | Skills | For |
 | --- | --- | --- |
 | `engineering/` | 23 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `shippediduda`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills`, `spin-up-local`, `stop-local` |
-| `productivity/` | 10 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents`, `catch`, `spec-branch`, `auto-handoff` |
+| `productivity/` | 11 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents`, `catch`, `spec-branch`, `auto-handoff`, `pibbi-daddy` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
 | `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
 
