@@ -259,8 +259,10 @@ export function writeStickyRole(name: string, agentDir = process.env.PI_CODING_A
 
 /**
  * One-time move of the retired `pibbi.role` setting into `role-state.json`.
- * The key is removed from the agent settings either way; an existing sticky
- * role is kept. Returns the role moved, if any.
+ * The key is removed from the agent settings either way, best-effort: Pi can
+ * write its in-memory settings back over the file, which only brings the key
+ * back until the next start, since an existing sticky role is kept and wins.
+ * Returns the role moved, if any.
  */
 export async function migrateRoleSetting(agentDir = process.env.PI_CODING_AGENT_DIR): Promise<string | undefined> {
 	const file = settingsFilePath(agentDir);

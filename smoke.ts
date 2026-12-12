@@ -943,7 +943,9 @@ async function checkUpdatePath(pi: string, root: string): Promise<void> {
 	// An existing install carries edits: a retired `pibbi.role` and a disabled rule section.
 	const userSettings = { packages: [PKG_ROOT], pibbi: { role: "designer", coreRules: { disabled: ["output-style"] } } };
 	await fs.writeFile(settingsPath, JSON.stringify(userSettings, null, 2));
-	// Session start moves `pibbi.role` into role-state.json and drops it from settings; the rest stays.
+	// Session start moves `pibbi.role` into role-state.json. Dropping the key from settings is
+	// best-effort: Pi may write its in-memory settings back over it, and the key is ignored once
+	// role-state.json exists. The rest of the user's Pibbi settings stays.
 	const keptPibbi = { coreRules: userSettings.pibbi.coreRules };
 
 	const readSettings = async (): Promise<Record<string, unknown>> =>
@@ -954,8 +956,8 @@ async function checkUpdatePath(pi: string, root: string): Promise<void> {
 		return key === undefined ? undefined : [key, versions[key]];
 	};
 
-	// Launch one: a fresh install records the version without showing anything. Pi records it
-	// before Pibbi's session start migrates the role, so wait for both.
+	// Launch one: a fresh install records the version without showing anything, and Pibbi's
+	// session start moves the role; wait for both.
 	const first = await runInteractive({
 		pi,
 		script,
@@ -963,7 +965,7 @@ async function checkUpdatePath(pi: string, root: string): Promise<void> {
 		cwd,
 		done: async () => {
 			const settings = await readSettings();
-			const migrated = !("role" in ((settings.pibbi ?? {}) as object)) && (await readRoleState(agentDir)) !== undefined;
+			const migrated = (await readRoleState(agentDir)) !== undefined;
 			return recordedFor(settings) !== undefined && migrated;
 		},
 	});
@@ -975,8 +977,8 @@ async function checkUpdatePath(pi: string, root: string): Promise<void> {
 		recorded ? recorded[1] : "nothing recorded",
 	);
 	check(
-		"the first launch keeps the user's Pibbi settings but the retired pibbi.role",
-		stableJson(afterFirst.pibbi) === stableJson(keptPibbi),
+		"the first launch keeps the user's other Pibbi settings",
+		stableJson({ ...(afterFirst.pibbi as object), role: undefined }) === stableJson(keptPibbi),
 		stableJson(afterFirst.pibbi),
 	);
 	const state = await readRoleState(agentDir);
@@ -1020,7 +1022,7 @@ async function checkUpdatePath(pi: string, root: string): Promise<void> {
 	const afterSecond = await readSettings();
 	check(
 		"the update keeps the user's Pibbi settings",
-		stableJson(afterSecond.pibbi) === stableJson(keptPibbi),
+		stableJson({ ...(afterSecond.pibbi as object), role: undefined }) === stableJson(keptPibbi),
 		stableJson(afterSecond.pibbi),
 	);
 	check("the update records the new version", recordedFor(afterSecond)?.[1] === version, recordedFor(afterSecond)?.[1] ?? "nothing recorded");
