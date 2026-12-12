@@ -42,6 +42,12 @@
  * whose value is the state (local / waiting / paired / active), so
  * `${extension_status.remote-pi}` pins it, and the module draws that key as
  * nf-md-access_point in the state's colour, with no text.
+ *
+ * P4 — a status its extension coloured keeps that colour. Upstream sanitizes
+ * every status, dropping the escapes `theme.fg` wrote (context-nudge's yellow
+ * and red gauge drew as plain module style). The first truecolor or 256-colour
+ * foreground in the text becomes the status's style, unless the config styles
+ * that key.
  */
 
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -196,6 +202,27 @@ const STATUS_PICK =
 
 const STATUS_CHUNK = { dir: CHUNK_DIR, marker: "var extensionStatusModule = defineModule({" };
 
+/** Where the module has its statuses and the configured styles in hand. */
+const STATUS_STYLES = "    const { separator, styles } = extensionStatus;";
+
+/** P4: a status with no style of its own or configured for its key takes its extension's colour. */
+const STATUS_STYLES_COLOURED = (types) => `${STATUS_STYLES}
+    // Pibbi patch P4: the sanitizer drops a status's colour codes, so its colour becomes its style.
+    for (const status of statuses${types ? " as Array<{ key: string; text: string; style?: string }>" : ""}) {
+      if (status.style === undefined && configuredStatusValue(status.key, styles) === undefined) status.style = statusColour(status.text);
+    }`;
+
+/** P4: the first foreground colour Pi's theme.fg wrote into a status, as a style. */
+const STATUS_COLOUR = (types) => `// Pibbi patch P4: theme.fg's truecolor or 256-colour foreground, as a style string.
+function statusColour(text${types ? ": string" : ""})${types ? ": string | undefined" : ""} {
+  const sgr = /\\u001b\\[38;(?:2;(\\d{1,3});(\\d{1,3});(\\d{1,3})|5;(\\d{1,3}))m/u.exec(text);
+  if (!sgr) return undefined;
+  if (sgr[4] !== undefined) return sgr[4];
+  return \`#\${[sgr[1], sgr[2], sgr[3]].map((part) => Number(part).toString(16).padStart(2, "0")).join("")}\`;
+}
+
+`;
+
 const RUNTIME_STATUSES = "    extensionStatuses: footerData.getExtensionStatuses(),";
 const RUNTIME_STATUSES_FOLDED = "    extensionStatuses: foldRemotePiStatuses(footerData.getExtensionStatuses()),";
 
@@ -304,6 +331,24 @@ export const PATCHES = [
 				file: STATUS_CHUNK,
 				find: "function formatExtensionStatus(key, value, configuredIcons) {",
 				replace: `${REMOTE_PI_STATUS(false)}function formatExtensionStatus(key, value, configuredIcons) {`,
+			},
+		],
+	},
+	{
+		id: "P4",
+		what: "a status its extension coloured keeps that colour",
+		edits: [
+			{ file: "src/modules/extension-status.ts", find: STATUS_STYLES, replace: STATUS_STYLES_COLOURED(true) },
+			{ file: STATUS_CHUNK, find: STATUS_STYLES, replace: STATUS_STYLES_COLOURED(false) },
+			{
+				file: "src/modules/extension-status.ts",
+				find: "function configuredStatusValue(key: string, configured: Readonly<Record<string, string>>): string | undefined {",
+				replace: `${STATUS_COLOUR(true)}function configuredStatusValue(key: string, configured: Readonly<Record<string, string>>): string | undefined {`,
+			},
+			{
+				file: STATUS_CHUNK,
+				find: "function configuredStatusValue(key, configured) {",
+				replace: `${STATUS_COLOUR(false)}function configuredStatusValue(key, configured) {`,
 			},
 		],
 	},

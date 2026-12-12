@@ -5,7 +5,8 @@
  *
  *   - The tree in git is patched. `vendor/pi-starship/` is upstream's, but P1
  *     (the model card reads the registry's name) and P2 (the built-in config is
- *     Pibbi's bar) and P3 (remote-pi is one glyph) are Pibbi's, so a refresh
+ *     Pibbi's bar), P3 (remote-pi is one glyph) and P4 (a coloured status keeps
+ *     its colour) are Pibbi's, so a refresh
  *     that unpacked a new tarball and
  *     forgot the script fails here before anyone sees raw ids.
  *   - Applying twice changes nothing, and reversing then re-applying returns the
@@ -196,6 +197,34 @@ test("the folded remote-pi key is one glyph coloured by state, with no text", as
 		extensionStatus: { separator: " ", maxStatuses: 5, icons: {}, styles: {} },
 		palette: {},
 	})?.statuses, "🔌 ok");
+});
+
+test("a status its extension coloured keeps that colour unless the config styles its key", async () => {
+	const chunk = await chunkHolding("var extensionStatusModule = defineModule({");
+	const starship = (await import(pathToFileURL(chunk).href)) as {
+		MODULE_DEFINITIONS: Array<{ name: string; values?: (context: unknown) => { statuses?: unknown } | undefined }>;
+	};
+	const module = starship.MODULE_DEFINITIONS.find((definition) => definition.name === "extension_status");
+	assert.ok(module?.values !== undefined, "the vendored catalog exports the extension_status module");
+	const render = (value: string, styles: Record<string, string> = {}) =>
+		module.values?.({
+			runtime: { extensionStatuses: new Map([["ctx-budget", value]]) },
+			extensionStatus: { separator: " ", maxStatuses: 5, icons: { "ctx-budget": "●" }, styles },
+			palette: {},
+		})?.statuses as Array<{ text: string; style?: unknown }>;
+
+	// Pi's theme.fg in truecolor and in 256-colour mode; the sanitizer later drops the escapes.
+	assert.deepEqual(render("\x1b[38;2;255;204;0m112k/150k\x1b[39m")[0].style, {
+		foreground: { kind: "rgb", red: 255, green: 204, blue: 0 },
+	});
+	assert.deepEqual(render("\x1b[38;5;214m112k/150k\x1b[39m")[0].style, { foreground: { kind: "fixed", value: 214 } });
+	// A style configured for the key is the user's intent and beats the extension's colour.
+	assert.deepEqual(render("\x1b[38;5;214m112k/150k\x1b[39m", { "ctx-budget": "bold white" })[0].style, {
+		bold: true,
+		foreground: { kind: "named", name: "white" },
+	});
+	// An uncoloured status keeps upstream's plain rendering.
+	assert.equal(render("112k/150k"), "● 112k/150k");
 });
 
 /** The one generated chunk holding the model module (the build hashes names). */

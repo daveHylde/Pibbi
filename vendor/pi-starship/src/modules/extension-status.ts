@@ -18,6 +18,10 @@ export const extensionStatusModule = defineModule({
       .slice(0, extensionStatus.maxStatuses);
     if (statuses.length === 0) return undefined;
     const { separator, styles } = extensionStatus;
+    // Pibbi patch P4: the sanitizer drops a status's colour codes, so its colour becomes its style.
+    for (const status of statuses as Array<{ key: string; text: string; style?: string }>) {
+      if (status.style === undefined && configuredStatusValue(status.key, styles) === undefined) status.style = statusColour(status.text);
+    }
     const content =
       Object.keys(styles).length === 0 && statuses.every(({ style }) => style === undefined)
         ? statuses.map(({ text }) => text).join(separator)
@@ -67,6 +71,14 @@ function extensionStatusIcon(
   if (configured !== undefined) return configured;
   const fallback = Object.hasOwn(configuredIcons, "fallback") ? configuredIcons.fallback : undefined;
   return leadingIcon ?? fallback ?? "🔌";
+}
+
+// Pibbi patch P4: theme.fg's truecolor or 256-colour foreground, as a style string.
+function statusColour(text: string): string | undefined {
+  const sgr = /\u001b\[38;(?:2;(\d{1,3});(\d{1,3});(\d{1,3})|5;(\d{1,3}))m/u.exec(text);
+  if (!sgr) return undefined;
+  if (sgr[4] !== undefined) return sgr[4];
+  return `#${[sgr[1], sgr[2], sgr[3]].map((part) => Number(part).toString(16).padStart(2, "0")).join("")}`;
 }
 
 function configuredStatusValue(key: string, configured: Readonly<Record<string, string>>): string | undefined {
