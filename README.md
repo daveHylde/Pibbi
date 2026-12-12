@@ -639,6 +639,10 @@ asserted by `npm test` and the smoke):
   one `remote-pi` key (pin it with `${extension_status.remote-pi}`), drawn as
   nf-md-access_point with no text: dim when only local, yellow while the relay
   waits for pairing, green when paired, cyan while a device is active.
+- **a status keeps its extension's colour** — upstream strips the escape codes
+  from every status, so the context budget gauge drew yellow and red as plain
+  text; the first foreground colour in a status now becomes its style, unless
+  `[extension_status.styles]` styles that key.
 
 **Requirement: a [Nerd Font](https://www.nerdfonts.com), Mono** — the same
 requirement as the [status icons](#status-icons). Without one the glyphs render

@@ -16,6 +16,10 @@
 - **Main-thread rule: web and long docs go to the Researcher.** Quick library API lookups for code main writes stay in main, matching the repos that say to delegate only long pages.
 - **Core rules shed two lines.** The user-input rule's card-contents line repeated the `ask_user_question` description, and the rebuild-a-local-binary-after-merge line only fits repos that install one; it belongs in that repo's or the user's own `AGENTS.md`. Frees room under the 4 KB rule budget.
 
+### Fixes
+
+- **The context budget gauge turns yellow and red again.** pi-starship strips the escape codes from every extension status, so `ctx-budget` always drew in the module style. New patch P4 turns a status's first truecolor or 256-colour foreground into its style, unless `[extension_status.styles]` styles that key. Verified by `test/starship.test.ts`.
+
 ## [3.9.0] - 2026-12-09
 
 ### Changes
