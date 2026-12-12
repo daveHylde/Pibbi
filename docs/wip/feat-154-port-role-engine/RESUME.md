@@ -29,4 +29,5 @@ Blocks: https://github.com/WeAreWorkadvisor/Jobbi/issues/2529 (Jobbi drops its c
   `setActiveTools`. Floor messages translated to neutral English (no "David").
 
 ## Next step
-Port slice by slice, tests first (`test/role.test.ts`).
+Implemented and committed (49946a9 engine+docs, 55e7f1e smoke). npm test 537/537, typecheck clean, smoke ALL PASS.
+Remaining: review the diff, ship (verify gate, push, PR closing #154), then Jobbi #2529 drops its copy.
