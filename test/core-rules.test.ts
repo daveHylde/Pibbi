@@ -28,7 +28,6 @@ test("the rendered rule set carries the absorbed global rules", () => {
 	const text = rendered();
 	for (const phrase of [
 		"Change repos only in a worktree on its own branch",
-		"rebuild it from the main checkout",
 		"Wait only on processes you started",
 		"ask-user",
 		"Sitrep",

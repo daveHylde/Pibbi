@@ -132,8 +132,10 @@ Every piece is separately switchable, and no switch rewrites another:
 `extensions/slim.ts` keeps every tool installed but cuts what each request
 costs: short descriptions and rule bullets for the tools Pibbi ships, lazy tool
 groups (`chrome`, `remote`, `workflow`, `jev`, `memory`) that the model declares
-with `enable_tools` when it needs them, a 300-line default for `read`, a capped
-skill index (a lazy group's skill joins it when the group is enabled), bash
+with `enable_tools` when it needs them (its description lists only the lazy groups), a
+300-line default for `read`, a capped skill index (a lazy group's skill joins it
+when the group is enabled) followed by one line naming the slash-only skills
+(`disable-model-invocation`), so rules that cite `/shippediduda` resolve, bash
 output cut to head + tail with the full log on disk, rarely used todo/Agent
 parameters dropped, pi's `<tools>` list and "Be concise" line dropped and its
 `<docs>` block cut to one line, and the long memory and Chrome blocks other
@@ -190,12 +192,12 @@ Exactly these nine rules ship; together they stay under 4 KB of always-on contex
 
 | Id | Section tag | Rule |
 | --- | --- | --- |
-| `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean; rebuild a locally installed binary after a merge to main. |
+| `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean. |
 | `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; offer `grill-me`/`grill-with-docs` only when the task is unclear; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ only suggests the agent's next step as a command you could send (`Kickoff #1234`, `/to-spec`, `Merge the PR`), never a task for you. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and custom thinking level; pin a model only when the task demands that exact model. |
-| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, docs, browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes, open reading goes to Explore or Researcher; run the repo's checks while working; the verify gate reviews once, at ship. |
+| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes, open reading goes to Explore or Researcher; run the repo's checks while working; the verify gate reviews once, at ship. |
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |

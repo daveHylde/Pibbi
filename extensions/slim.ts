@@ -40,7 +40,6 @@ import { Type } from "typebox";
 import { readHostConfig } from "./host-config.ts";
 import {
 	clip,
-	DEFAULT_LAZY_GROUPS,
 	driftKeys,
 	driftReport,
 	enabledGroups,
@@ -204,7 +203,11 @@ export default function (pi: ExtensionAPI) {
 	const enabled = new Set<string>();
 	/** Skill files of groups hidden from this prompt's index: enable_tools names them, since the index is fixed until the next prompt. */
 	const groupSkillFiles = new Map<string, string>();
-	let lazyGroups = new Set([...DEFAULT_LAZY_GROUPS, ...hostGroups]);
+	let lazyGroups = resolveLazyGroups(hostAtLoad.lazyGroups, Object.keys(GROUPS), hostGroups);
+	/** Groups enable_tools describes: the lazy set at load; eager groups (lsp, dbg) are already active. */
+	const offered = Object.keys(GROUPS).filter((group) => lazyGroups.has(group));
+	/** Skills only the user starts (`disable-model-invocation`): named after the index so rules that cite them resolve. */
+	let slashOnly: string[] = [];
 	const lazy = (name: string) => Object.entries(GROUPS).some(([group, g]) => lazyGroups.has(group) && !enabled.has(group) && g.match(name));
 	const activate = (group: string) => {
 		const names = pi.getAllTools().map((t) => t.name).filter(GROUPS[group].match);
@@ -225,10 +228,11 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "enable_tools",
 		label: "Enable Tools",
-		description: `Declare a tool group for the rest of this session (usable from the next request). Groups: ${Object.entries(GROUPS)
-			.map(([group, g]) => `${group} — ${g.about}`)
+		description: `Declare a tool group for the rest of this session (usable from the next request). Groups: ${offered
+			.map((group) => `${group} — ${GROUPS[group].about}`)
 			.join("; ")}.`,
-		promptSnippet: `Enable a lazy tool group: ${Object.keys(GROUPS).join(", ")}`,
+		promptSnippet: `Enable a lazy tool group: ${offered.join(", ")}`,
+		// The schema keeps every group: a host may make one lazy mid-session (pibbi-host.json is re-read each turn).
 		parameters: Type.Object({ group: Type.Union(Object.keys(GROUPS).map((g) => Type.Literal(g))) }),
 		// Loadout hook for every declared tool, not just enable_tools: swaps in the short descriptions.
 		prepareLoadout: (loadout: { declared: readonly { name: string }[] }) => {
@@ -370,6 +374,7 @@ export default function (pi: ExtensionAPI) {
 		const groupOff = (name: string) => name in GROUP_SKILLS && lazyGroups.has(GROUP_SKILLS[name]) && !enabled.has(GROUP_SKILLS[name]);
 		const hidden = (name: string) => groupOff(name) || hiddenSkill(name, cwd, HIDDEN_SKILLS, host.config);
 		for (const s of o.skills ?? []) if (groupOff(s.name) && s.filePath) groupSkillFiles.set(s.name, s.filePath);
+		slashOnly = (o.skills ?? []).filter((s: { name: string; disableModelInvocation?: boolean }) => s.disableModelInvocation && !hidden(s.name)).map((s: { name: string }) => s.name);
 		if (o.skills) o.skills.splice(0, o.skills.length, ...o.skills.filter((s: { name: string }) => !hidden(s.name)));
 		for (const skill of o.skills ?? []) skill.description = clip(skill.description, SKILL_DESC_MAX);
 	});
@@ -424,6 +429,13 @@ export default function (pi: ExtensionAPI) {
 			out = out.replace(/Updated system prompt section "tools":\n\n(?=<tools>\n)/, "");
 			out = slimBlock(out, "<tools>", /<tools>\n[\s\S]*?<\/tools>\n*/, "");
 			out = slimBlock(out, "- Be concise in your responses", /- Be concise in your responses\n/, "");
+			if (slashOnly.length)
+				out = slimBlock(
+					out,
+					"<available_skills>",
+					/<\/available_skills>\n(?:Slash-only skills[^\n]*\n)?/,
+					`</available_skills>\nSlash-only skills (the user runs \`/name\`): ${slashOnly.join(", ")}.\n`,
+				);
 			out = slimBlock(
 				out,
 				"<docs>",
