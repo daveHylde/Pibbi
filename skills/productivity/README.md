@@ -12,6 +12,7 @@ Reachable only when you type them (Claude Code: `disable-model-invocation: true`
 - **[to-questionnaire](./to-questionnaire/SKILL.md)**: Turn a decision you can't answer alone into a Markdown questionnaire for the one person who can (filled in async, or together over a meeting).
 - **[wait-what](./wait-what/SKILL.md)**: Fire this the moment a message doesn't land. The agent re-pitches it with the context you're missing, in plain English, using your `GLOSSARY.md` vocabulary.
 - **[catch](./catch/SKILL.md)**: Throw loose ideas, bugs and wishes at me; on your word we cluster them, grill each theme, and publish specs and tickets.
+- **[pibbi-daddy](./pibbi-daddy/SKILL.md)**: Turn this session into the orchestrator every other Pi session on the mesh answers to: it holds their goals, answers their questions, and drives each to done.
 
 ## Model-invoked
 
