@@ -9,6 +9,7 @@
 
 ### Changes
 
+- **Explore navigates symbols through the language server.** Explore gets `lsp_definition`, `lsp_references`, `lsp_hover` and `lsp_symbols` and asks the server before grep for a symbol's definition, references, type or outline. pi-lsp now shares its servers across the sessions of one process, so a subagent reuses the main session's warm server (a cold Roslyn takes a minute or more and returns partial references meanwhile); the last session to close stops them. Verified by `test/lsp-pool.test.ts`. Nothing to do.
 - **`context7-mcp` skill removed.** Pibbi ships the Context7 MCP server and the Researcher calls it directly; the slash-only skill only restated the server's own tool descriptions.
 - **Human-steps rule covers relabelling.** A `ready-for-agent` issue that turns human-only moves to `ready-for-human` with a comment on why, matching the triage skill. Users no longer need their own AGENTS.md line for it, which used to switch the rule off through its `ready-for-human` marker. Verified by `test/core-rules.test.ts`.
 - **Slash-only skills are named after the skill index.** Pi leaves `disable-model-invocation` skills out of `<available_skills>`, so rules citing `/shippediduda`, `/grill-me` or `/to-spec` pointed at nothing the model could see. Slim now adds one line after the index naming them (hidden skills stay out). Verified by `test/slim-compose.test.ts`.

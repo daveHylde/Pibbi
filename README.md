@@ -419,6 +419,8 @@ Subagents are specialists, so they get minimal context by default:
 - No Pi docs block and no memory policy; harness and memory questions are main's.
 - Pibbi's Explore, CombinedReviewer, StandardsReviewer, SpecReviewer, Researcher
   and Browser load no skill index (`skills: false`); Diagnoser loads its one skill.
+- Explore, Diagnoser and the reviewers get the read-only `lsp_*` tools; they
+  share the main session's warm language servers.
 
 A subagent is recognised by the `<active_agent name="…"/>` marker
 pi-subagents puts in its prompt.
@@ -1016,7 +1018,7 @@ root.
 
 | Bundle | Adds |
 | --- | --- |
-| `pi-lsp` | Tools `lsp_diagnostics`, `lsp_definition`, `lsp_references`, `lsp_hover`, `lsp_symbols`, `lsp_rename`; diagnostics appended to every `edit`/`write` result (silence = clean); `/lsp` for server status. |
+| `pi-lsp` | Tools `lsp_diagnostics`, `lsp_definition`, `lsp_references`, `lsp_hover`, `lsp_symbols`, `lsp_rename`; diagnostics appended to every `edit`/`write` result (silence = clean); `/lsp` for server status. Sessions in one process (in-process subagents included) share one server per language and root; the last to close stops it. |
 | `pi-dap` | Tools `dbg_start`, `dbg_break`, `dbg_clear`, `dbg_continue`, `dbg_step`, `dbg_stack`, `dbg_vars`, `dbg_eval`, `dbg_output`, `dbg_stop`; `/dbg` for session status. |
 
 Both work on their documented defaults, no config file needed:

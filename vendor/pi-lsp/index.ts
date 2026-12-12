@@ -6,7 +6,8 @@
  * edit/write tool result (silence = clean), and /lsp for status.
  *
  * Language servers are spawned per workspace root (git root preferred) and
- * reused across turns. Positions in tool inputs are 1-based.
+ * reused across turns and across the sessions of one process (in-process
+ * subagents included). Positions in tool inputs are 1-based.
  */
 
 import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
@@ -23,9 +24,29 @@ interface ClientRecord {
 	root: string;
 }
 
+/**
+ * Language servers shared by every session in this process, so an in-process subagent reuses a
+ * warm server instead of cold-starting its own. Kept on `globalThis` because Pi loads extensions
+ * without a module cache; the last session to shut down stops the servers.
+ */
+interface ServerPool {
+	clients: Map<string, ClientRecord>;
+	starting: Map<string, Promise<ClientRecord | { error: string }>>;
+	sessions: number;
+}
+
+const POOL_KEY = Symbol.for("pibbi.pi-lsp.pool");
+
+function serverPool(): ServerPool {
+	const g = globalThis as typeof globalThis & { [POOL_KEY]?: ServerPool };
+	return (g[POOL_KEY] ??= { clients: new Map(), starting: new Map(), sessions: 0 });
+}
+
 export default function lspExtension(pi: ExtensionAPI) {
 	let configPromise: Promise<LspConfig> | undefined;
-	const clients = new Map<string, ClientRecord>();
+	const pool = serverPool();
+	const clients = pool.clients;
+	pool.sessions++;
 	const startFailures = new Map<string, string>();
 	const notifiedFailures = new Set<string>();
 	const rootCache = new Map<string, string>();
@@ -58,7 +79,14 @@ export default function lspExtension(pi: ExtensionAPI) {
 		const key = `${profile.id}:${root}`;
 		const existing = clients.get(key);
 		if (existing?.client.alive) return existing;
+		const pending = pool.starting.get(key);
+		if (pending) return pending;
+		const started = startClient(profile, root, key, ctx).finally(() => pool.starting.delete(key));
+		pool.starting.set(key, started);
+		return started;
+	}
 
+	async function startClient(profile: ServerProfile, root: string, key: string, ctx?: { ui?: ExtensionContext["ui"] }): Promise<ClientRecord | { error: string }> {
 		const failKey = `${profile.id}:${root}`;
 		const client = new LspClient(profile.id, profile.command, root, profile.initializationOptions);
 		try {
@@ -324,7 +352,12 @@ export default function lspExtension(pi: ExtensionAPI) {
 	});
 
 	// ── cleanup on session shutdown ───────────────────────────────────────────
+	let shutDown = false;
 	pi.on("session_shutdown", async () => {
+		if (shutDown) return;
+		shutDown = true;
+		pool.sessions--;
+		if (pool.sessions > 0) return;
 		for (const [, rec] of clients) await rec.client.stop().catch(() => undefined);
 		clients.clear();
 	});
