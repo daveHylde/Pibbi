@@ -41,6 +41,8 @@ const DEFAULT_SERVERS: ServerProfile[] = [
 		id: "typescript",
 		languages: ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"],
 		command: ["typescript-language-server", "--stdio"],
+		// The syntax server answers navigation from the open file alone while the project loads.
+		initializationOptions: { tsserver: { useSyntaxServer: "never" } },
 	},
 	{ id: "rust", languages: ["rs"], command: ["rust-analyzer"] },
 	{ id: "lua", languages: ["lua"], command: ["lua-language-server"] },

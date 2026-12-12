@@ -1018,7 +1018,7 @@ root.
 
 | Bundle | Adds |
 | --- | --- |
-| `pi-lsp` | Tools `lsp_diagnostics`, `lsp_definition`, `lsp_references`, `lsp_hover`, `lsp_symbols`, `lsp_rename`; diagnostics appended to every `edit`/`write` result (silence = clean); `/lsp` for server status. Sessions in one process (in-process subagents included) share one server per language and root; the last to close stops it. |
+| `pi-lsp` | Tools `lsp_diagnostics`, `lsp_definition`, `lsp_references`, `lsp_hover`, `lsp_symbols`, `lsp_rename`; diagnostics appended to every `edit`/`write` result (silence = clean); `/lsp` for server status. Sessions in one process (in-process subagents included) share one server per language and root; the last to close stops it. Navigation queries wait (up to two minutes) until the server finishes loading the project. |
 | `pi-dap` | Tools `dbg_start`, `dbg_break`, `dbg_clear`, `dbg_continue`, `dbg_step`, `dbg_stack`, `dbg_vars`, `dbg_eval`, `dbg_output`, `dbg_stop`; `/dbg` for session status. |
 
 Both work on their documented defaults, no config file needed:

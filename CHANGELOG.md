@@ -9,6 +9,7 @@
 
 ### Changes
 
+- **LSP queries wait for the project to load.** Definition, references, hover, symbols and rename wait until the language server has ended its work-done progress (up to two minutes), so the first query of a session no longer gets a partial answer such as only the definition as the sole reference. The default `typescript-language-server` profile turns its syntax server off. Verified by `test/lsp-ready.test.ts`. Nothing to do.
 - **Explore asks the language server for types and callers.** Explore gets `lsp_definition`, `lsp_references`, `lsp_hover` and `lsp_symbols` for types, outlines and callers in large C#/TypeScript code; grep stays first for definitions, usages and strings, and confirms any LSP reference list. pi-lsp now shares its servers across the sessions of one process, so a subagent reuses the main session's warm server (a cold Roslyn takes a minute or more and returns partial references meanwhile); the last session to close stops them. Verified by `test/lsp-pool.test.ts`. Nothing to do.
 - **`context7-mcp` skill removed.** Pibbi ships the Context7 MCP server and the Researcher calls it directly; the slash-only skill only restated the server's own tool descriptions.
 - **Human-steps rule covers relabelling.** A `ready-for-agent` issue that turns human-only moves to `ready-for-human` with a comment on why, matching the triage skill. Users no longer need their own AGENTS.md line for it, which used to switch the rule off through its `ready-for-human` marker. Verified by `test/core-rules.test.ts`.

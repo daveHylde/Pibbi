@@ -1,5 +1,8 @@
-// A minimal language server for tests: answers initialize, documentSymbol and shutdown,
-// and appends one line to the log file named by argv[2] on every start.
+// A minimal language server for tests: answers initialize, documentSymbol, references and
+// shutdown, and appends one line to the log file named by argv[2] on every start.
+// argv[3] "load:<ms>" reports a work-done progress 300 ms after `initialized` (as real servers
+// do) that ends <ms> later
+// ("load:never" never ends); until it ends, references only knows the queried file.
 import { appendFileSync } from "node:fs";
 
 appendFileSync(process.argv[2], "start\n");
@@ -11,6 +14,10 @@ function send(message) {
 	process.stdout.write(body);
 }
 
+const load = /^load:(\w+)$/.exec(process.argv[3] ?? "")?.[1];
+let loaded = load === undefined;
+const location = (line) => ({ uri: "file:///ws/a.fake", range: { start: { line, character: 0 }, end: { line, character: 1 } } });
+
 process.stdin.on("data", (chunk) => {
 	buf = Buffer.concat([buf, chunk]);
 	for (;;) {
@@ -21,8 +28,27 @@ process.stdin.on("data", (chunk) => {
 		const message = JSON.parse(buf.subarray(end + 4, end + 4 + length).toString());
 		buf = buf.subarray(end + 4 + length);
 		if (message.method === "exit") process.exit(0);
+		if (message.method === "initialized" && load !== undefined) {
+			setTimeout(() => {
+				send({ method: "$/progress", params: { token: "load", value: { kind: "begin", title: "Loading" } } });
+				if (load !== "never")
+					setTimeout(() => {
+						loaded = true;
+						send({ method: "$/progress", params: { token: "load", value: { kind: "end" } } });
+					}, Number(load));
+			}, 300);
+		}
 		if (message.id === undefined) continue;
-		const result = message.method === "initialize" ? { capabilities: { documentSymbolProvider: true } } : message.method === "textDocument/documentSymbol" ? [] : null;
+		const result =
+			message.method === "initialize"
+				? { capabilities: { documentSymbolProvider: true, referencesProvider: true } }
+				: message.method === "textDocument/documentSymbol"
+					? []
+					: message.method === "textDocument/references"
+						? loaded
+							? [location(0), location(1), location(2)]
+							: [location(0)]
+						: null;
 		send({ id: message.id, result });
 	}
 });
