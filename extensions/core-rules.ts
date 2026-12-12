@@ -128,7 +128,7 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["main thread writes; subagents read", "orientation before an edit (finding references and consumers"],
 		body: [
 			"Main owns decisions and writes the code; delegate reading and waiting, inlining only one targeted check.",
-			"Codebase questions or orientation before an edit (references, consumers, patterns, rules) → one combined Explore brief stating breadth; web and docs → Researcher; browser → Browser; hard bug → Diagnoser. Run independent readers in parallel.",
+			"Codebase questions or orientation before an edit (references, consumers, patterns, rules) → one combined Explore brief stating breadth; web and long docs → Researcher; browser → Browser; hard bug → Diagnoser. Run independent readers in parallel.",
 			"General-purpose subagents only make small, fully specified mechanical writes (codegen, renames, fixtures) or `/implement-spec` tickets; one writer per change; open reading goes to Explore or Researcher.",
 			"Filter bulk output before reading; keep subagent reports ≤12 lines, verify a claim with one targeted check.",
 			"Run the repo's checks while working; the verify gate reviews once, at ship.",
