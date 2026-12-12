@@ -957,7 +957,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
 vendored into `skills/` — 40 skills, MIT, upstream commit recorded in
-[`THIRD-PARTY.md`](THIRD-PARTY.md), with Pibbi's own skills beside them (48 in
+[`THIRD-PARTY.md`](THIRD-PARTY.md), with Pibbi's own skills beside them (47 in
 total). Nothing is required from you: they are
 discoverable as `/<name>` and `/skill:<name>` (and advertised to the model when
 the skill is model-invocable) as soon as the package loads.
