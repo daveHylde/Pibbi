@@ -3,7 +3,7 @@ name: stop-local
 description: "Tear down what spin-up-local started, keeping data. Use when asked to stop, tear down or shut down the local run."
 ---
 
-**Local wins:** if the repo has its own `stop-local` skill (`.agents/skills/` or `.claude/skills/`), follow that instead.
+**Local wins:** if the repo has its own `stop-local` skill (`.agents/skills/` or a harness's own `.<harness>/skills/`), follow that instead.
 
 The counterpart of the `spin-up-local` skill. **Data is kept**: volumes, databases, logs and files survive every step here. Teardown stops processes and containers; it never deletes what they hold.
 

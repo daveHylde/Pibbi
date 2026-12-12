@@ -328,7 +328,8 @@ Skill bodies are copied unmodified. Pibbi's one edit inside `skills/` is
 frontmatter `description`s shortened to fit the skill index's 120-character clip
 (`test/prompts.test.ts` fails on any that would lose its trigger), plus the
 rule's note in `writing-for-agents/SKILL-MECHANICS.md`. Pibbi's own skills
-(`auto-handoff`, `catch`, `pibbi-daddy`, `shippediduda`, `spec-branch`) sit beside
+(`auto-handoff`, `catch`, `pibbi-daddy`, `shippediduda`, `spec-branch`,
+`spin-up-local`, `stop-local`) sit beside
 them; the rest of its delta lives outside `skills/`.
 
 ### Refreshing the snapshot
