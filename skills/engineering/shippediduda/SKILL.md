@@ -154,8 +154,9 @@ report to the user).
 
 ## 8. Bring the PR green
 
-**Done means: all GitHub checks are green on the PR head, and — only when feedback exists — zero unresolved threads
-and no `CHANGES_REQUESTED`.** A PR with no feedback ships straight after its checks. Run the waits in the background
+**Done means: all GitHub checks are green on the PR head, any review bot (1) has reviewed that head, and — only when
+feedback exists — zero unresolved threads and no `CHANGES_REQUESTED`.** A PR with no feedback ships straight after
+its checks and that review. Run the waits in the background
 or a subagent where you can; each is one bounded wait, never a polling loop of tool calls.
 
 1. **CI.** `timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30`. Right after a push it can exit with "no
@@ -171,8 +172,9 @@ or a subagent where you can; each is one bounded wait, never a polling loop of t
    - reviews, including bodies with no inline comment: `gh api repos/{owner}/{repo}/pulls/<n>/reviews --paginate`;
    - threads and their resolution state: the query in 4.
 3. **Propose, fix and reply.** Check each finding against the code and give it a verdict: real, or wrong with the
-   evidence. Put every finding with its verdict on one multi-select `ask_user_question` card, real ones labelled
-   "(Recommended)"; the user's ticks decide what gets fixed. For each comment, in order:
+   evidence. Put the findings on one multi-select `ask_user_question` card, each finding an option carrying its verdict,
+   real ones labelled "(Recommended)" (four options per question, so more findings take more questions on the same
+   card; a lone finding gets a fix/dismiss question); the user's ticks decide what gets fixed. For each comment, in order:
    - **fix it** when the user ticked it, scoped to what it asks;
    - **reply** with what you changed and where (a commit reference), or with the reason it was dismissed. Every
      comment gets one of the two; a "done" reply always points at a real change.
