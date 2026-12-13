@@ -109,6 +109,17 @@ test("the question field asks for paragraphs, not one blob", async () => {
 	expect((QuestionSchema.properties.question as { description?: string }).description?.includes("one paragraph per idea, split by a blank line")).toBe(true);
 });
 
+test("a skill's markdown question format is asked as ask-user cards, in main sessions and subagents", () => {
+	const userInput = CORE_RULES.find((rule) => rule.tag === "pibbi_user_input");
+	expect(
+		userInput?.body.includes(
+			"A skill's markdown question format (grilling's `❓ Q1 … ➡️`): one card per question instead, title and body as its question, recommended answer first as `(Recommended)`, reasoning as description, then the others.",
+		),
+	).toBe(true);
+	expect(SUBAGENT_RULES.has("user-input")).toBe(true);
+	expect(run('Parent.\n\n<active_agent name="general-purpose"/>\n\nTask.')).toContain("pibbi_user_input");
+});
+
 test("every ask card is headed Q<n>: the user-input rule and the header field say so", async () => {
 	const { QuestionSchema } = await import("../vendor/rpiv-ask-user-question/tool/types.ts");
 	const userInput = CORE_RULES.find((rule) => rule.tag === "pibbi_user_input");

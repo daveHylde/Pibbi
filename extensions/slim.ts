@@ -8,7 +8,7 @@
  * - Short tool descriptions (prepareLoadout) and short rule bullets (toolGuidelines) for the tools Pibbi
  *   ships; `pibbi-host.json` `descriptions`/`guidelines` add or replace them for any other tool.
  * - read without a limit defaults to READ_DEFAULT_LIMIT lines (tool_call input mutation).
- * - Skill index descriptions capped at SKILL_DESC_MAX chars; HIDDEN_SKILLS left out (`/skill:name` still
+ * - Skill index: descriptions shown whole; HIDDEN_SKILLS left out (`/skill:name` still
  *   works), and GROUP_SKILLS while their lazy group is off. `pibbi-host.json` hides its own: always
  *   (`hiddenSkills`), only inside named checkouts (`hiddenSkillsByPath`), or everywhere but named paths
  *   (`hiddenSkillsOutside`); `prefix*` matches.
@@ -52,7 +52,6 @@ import {
 	replaceBlock,
 	resolveLazyGroups,
 	shouldAutoSync,
-	SKILL_DESC_MAX,
 	slimBashContent,
 	writeDrift,
 } from "./slim-lib/lib.ts";
@@ -376,7 +375,6 @@ export default function (pi: ExtensionAPI) {
 		for (const s of o.skills ?? []) if (groupOff(s.name) && s.filePath) groupSkillFiles.set(s.name, s.filePath);
 		slashOnly = (o.skills ?? []).filter((s: { name: string; disableModelInvocation?: boolean }) => s.disableModelInvocation && !hidden(s.name)).map((s: { name: string }) => s.name);
 		if (o.skills) o.skills.splice(0, o.skills.length, ...o.skills.filter((s: { name: string }) => !hidden(s.name)));
-		for (const skill of o.skills ?? []) skill.description = clip(skill.description, SKILL_DESC_MAX);
 	});
 
 	// read without a limit gets READ_DEFAULT_LIMIT lines; read's own footer names the offset to continue from.
