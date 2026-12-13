@@ -9,10 +9,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, test } from "node:test";
 
-import { report } from "../skills/engineering/retro/scripts/context-report.ts";
+import { report } from "../scripts/context-report.ts";
 import { expect } from "./expect.ts";
 
-const SCRIPT = fileURLToPath(new URL("../skills/engineering/retro/scripts/context-report.ts", import.meta.url));
+const SCRIPT = fileURLToPath(new URL("../scripts/context-report.ts", import.meta.url));
 
 const assistant = (id: string, parentId: string, cacheRead: number, output: number, calls: Array<[string, string, object]> = []) => ({
 	type: "message",

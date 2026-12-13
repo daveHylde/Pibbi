@@ -288,3 +288,15 @@ test("/spec-n-ticket runs the to-spec wrapper, stops on Cancel and runs Matt's t
 	assert.match(body, /_Cancel_[^\n]*stop[^\n]*(do not|never) run[^\n]*to-tickets/i);
 	assert.match(body, /_Publish_[^\n]*published (spec )?issue[^\n]*source/i);
 });
+
+test("/retro runs Pibbi's context report from a path an installed Pibbi resolves; Matt's retro holds no Pibbi file", () => {
+	const skillDir = path.join(PACKAGE_ROOT, "skills", "engineering", "retro");
+	assert.deepEqual(fs.readdirSync(skillDir).sort(), ["SKILL.md", "agents"]);
+	assert.doesNotMatch(fs.readFileSync(path.join(skillDir, "SKILL.md"), "utf8"), /context-report/);
+	const body = prompts().get("retro")?.body ?? "";
+	const script = /<retro skill dir>\/(\S*context-report\.ts)/.exec(body);
+	assert.ok(script, "retro.md names the script relative to the retro skill's directory");
+	assert.ok(fs.existsSync(path.resolve(skillDir, script[1])), `${script[1]} resolves from the skill dir`);
+	assert.match(body, /<session\.jsonl>[^\n]*--cwd <repo> --last 3/);
+	assert.match(body, /\*\*Repeated reviewer findings\.\*\*/);
+});

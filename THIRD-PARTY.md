@@ -417,12 +417,10 @@ below) — `engineering/`,
 consistent for every Pibbi user. Upstream's `deprecated/` suite is deliberately
 excluded: those workflows are dead upstream and would only mislead the model.
 
-Skill bodies are copied unmodified, except `retro`'s. Pibbi's edits inside `skills/` are
+Skill bodies are copied unmodified. Pibbi's edits inside `skills/` are
 frontmatter `description`s, shortened for a skill-index length cut Pibbi no
-longer has (`test/prompts.test.ts` now fails only on one over 500 characters),
-plus `retro`'s
-`scripts/context-report.ts` and the **Tool economy** line pointing at it
-(restore both after a refresh). Pibbi's own skills
+longer has (`test/prompts.test.ts` now fails only on one over 500 characters).
+Pibbi's own skills
 (`auto-handoff`, `catch`, `pibbi-daddy`, `shippediduda`, `spec-branch`,
 `spin-up-local`, `stop-local`) live in their own folder,
 `skills/pibbi/`, which the refresh below leaves alone; the rest of its delta lives outside `skills/`.
