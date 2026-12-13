@@ -4,6 +4,7 @@
  * dead path and the fallback, and still runs the command. A live cwd runs untouched.
  */
 
+import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -57,5 +58,25 @@ test("a failing command keeps its error status under the fallback", async () => 
 	const result = await bash("id", { command: "exit 3" }, undefined, undefined, ctx(dead));
 	expect(result.isError).toBe(true);
 	expect(String(result.content[0].text)).toContain("Command exited with code 3");
+	rmSync(root, { recursive: true, force: true });
+});
+
+test("the fallback ctx keeps non-enumerable members, and a thrown error carries the warning", async () => {
+	const root = mkdtempSync(join(tmpdir(), "cwd-dead-"));
+	const dead = join(root, "gone");
+	const live = ctx(dead);
+	Object.defineProperty(live, "executeTool", { value: () => "PIBBI_TOOL", enumerable: false });
+	let seen: any;
+	const execute = withCwdFallback(async (_id, _params, _signal, _onUpdate, c) => {
+		seen = c;
+		throw new Error("aborted");
+	});
+	await assert.rejects(execute("id", {}, undefined, undefined, live), (error: Error) => {
+		expect(error.message).toContain(`Warning: working directory ${dead} no longer exists; running in ${root}`);
+		expect(error.message).toContain("aborted");
+		return true;
+	});
+	expect(seen.cwd).toBe(root);
+	expect(seen.executeTool()).toBe("PIBBI_TOOL");
 	rmSync(root, { recursive: true, force: true });
 });

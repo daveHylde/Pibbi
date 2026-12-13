@@ -29,13 +29,22 @@ export function withCwdFallback(execute: ShellExecute): ShellExecute {
 	// pi's shell tools call execute(toolCallId, params, signal, onUpdate, ctx); ctx carries the live cwd.
 	return async (id, params, ...rest) => {
 		const ctx = rest[2] as { cwd?: string } | undefined;
-		const cwd = ctx?.cwd ?? process.cwd();
-		if (existsSync(cwd)) return execute(id, params, ...rest);
+		// No ctx cwd: the tool runs in the cwd it was created with, which this wrapper cannot see.
+		const cwd = ctx?.cwd;
+		if (!cwd || existsSync(cwd)) return execute(id, params, ...rest);
 		const fallback = resolveFallbackCwd(cwd);
 		const rerouted = [...rest];
-		rerouted[2] = { ...ctx, cwd: fallback };
-		const result = await execute(id, params, ...rerouted);
+		// Copy descriptors, not a spread: pi's ctx has getters and non-enumerable members (tools, executeTool).
+		rerouted[2] = Object.defineProperties({}, { ...Object.getOwnPropertyDescriptors(ctx), cwd: { value: fallback, enumerable: true } });
 		const warning = `Warning: working directory ${cwd} no longer exists; running in ${fallback}.`;
+		let result: any;
+		try {
+			result = await execute(id, params, ...rerouted);
+		} catch (error) {
+			// Abort and timeout throw; the model still learns the command ran elsewhere.
+			if (error instanceof Error) error.message = `${warning}\n${error.message}`;
+			throw error;
+		}
 		return { ...result, content: [{ type: "text" as const, text: `${warning}\n${result.content[0].text}` }] };
 	};
 }
