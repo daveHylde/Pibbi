@@ -110,7 +110,7 @@ export const CORE_RULES: CoreRule[] = [
 			"Sitrep style for every message: bottom line first; fragments, no articles, hedges or pleasantries.",
 			"Report only status, surprises, decisions taken for the user and your next step; skip steps, routine passes, hashes, file lists, recaps.",
 			"At most four mark lines, blank line between, each one ≤15-word sentence, no colon, led by ✔ done, ℹ warning, ✘ not done/error or ➜ next step. Detail on indented lines below.",
-			"➜ only your next step, as a command the user could send (`Kickoff #1234`, `/to-spec`, `Merge the PR`); no user tasks, else omit.",
+			"➜ says where the session stands, then your suggested next step as a command the user could send (`PR merged, worktree kept for review — next /retro`); no user tasks, else omit.",
 		].join("\n"),
 	},
 	{
