@@ -136,14 +136,14 @@ test("/implement-spec in herdr offers subagents or a new window with a spec owne
 });
 
 test("auto-handoff asks the implement-spec mode inside herdr and launches a new window without handing off", () => {
-	const skill = fs.readFileSync(new URL("../skills/productivity/auto-handoff/SKILL.md", import.meta.url), "utf8");
+	const skill = fs.readFileSync(new URL("../skills/pibbi/auto-handoff/SKILL.md", import.meta.url), "utf8");
 	assert.match(skill, /with a user present inside herdr \(`HERDR_ENV=1`\) and an `\/implement-spec` kickoff, first ask the mode question/);
 	assert.match(skill, /_New window_ → follow its \*\*New window\*\* steps from this session and skip the handoff/);
 });
 
 test("spin-up-local and stop-local stay inside the skill-index clip and defer to a repo's own skill of the same name", () => {
 	for (const name of ["spin-up-local", "stop-local"]) {
-		const file = new URL(`../skills/engineering/${name}/SKILL.md`, import.meta.url);
+		const file = new URL(`../skills/pibbi/${name}/SKILL.md`, import.meta.url);
 		const fields = frontmatter(fileURLToPath(file));
 		assert.ok(
 			fields.description.length <= SKILL_DESC_MAX,
@@ -188,7 +188,7 @@ test("every chain template runs shipped templates, has one arguments slot and co
 });
 
 test("shippediduda carries the mode table, generic identity, conditional verify gate and bounded loop", () => {
-	const skill = fs.readFileSync(new URL("../skills/engineering/shippediduda/SKILL.md", import.meta.url), "utf8");
+	const skill = fs.readFileSync(new URL("../skills/pibbi/shippediduda/SKILL.md", import.meta.url), "utf8");
 	// The mode table with every mode and its step range.
 	assert.match(skill, /\|\s+Mode\s+\|\s+Runs\s+\|\s+Ends\s+\|/);
 	for (const [mode, range] of [
@@ -231,7 +231,7 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /--watch --fail-fast --interval 30 >\/dev\/null`: discard only stdout/);
 	assert.doesNotMatch(skill, /gh pr checks[^`]*2>&1/);
 	assert.match(skill, /\*\*network error\*\*[\s\S]{0,200}is no CI result: rerun the reachability loop/);
-	const specBranch = fs.readFileSync(new URL("../skills/productivity/spec-branch/SKILL.md", import.meta.url), "utf8");
+	const specBranch = fs.readFileSync(new URL("../skills/pibbi/spec-branch/SKILL.md", import.meta.url), "utf8");
 	assert.match(specBranch, /gh pr checks <spec-pr> --watch >\/dev\/null/);
 	assert.match(specBranch, /`TLS handshake timeout` is GitHub unreachable, not a CI result/);
 	// Loop bounds: 3rd failed round on one cause or 6th overall is a named blocker.
@@ -246,7 +246,7 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 });
 
 test("shippediduda blocks a new PR whose files overlap an open or freshly merged PR", () => {
-	const skill = fs.readFileSync(new URL("../skills/engineering/shippediduda/SKILL.md", import.meta.url), "utf8");
+	const skill = fs.readFileSync(new URL("../skills/pibbi/shippediduda/SKILL.md", import.meta.url), "utf8");
 	const check = skill.slice(skill.indexOf("**Overlap check**"), skill.indexOf("`gh pr create`"));
 	assert.ok(skill.indexOf("**Overlap check**") > 0 && check.length > 0, "the overlap check comes before gh pr create");
 	assert.match(check, /git diff --name-only <default>\.\.\.HEAD/);
@@ -261,7 +261,7 @@ test("shippediduda blocks a new PR whose files overlap an open or freshly merged
 });
 
 test("shippediduda is generic: no Jobbi literals, no label or bot contract, no design machinery", () => {
-	const skill = fs.readFileSync(new URL("../skills/engineering/shippediduda/SKILL.md", import.meta.url), "utf8");
+	const skill = fs.readFileSync(new URL("../skills/pibbi/shippediduda/SKILL.md", import.meta.url), "utf8");
 	assert.doesNotMatch(skill, /Jobbi|Workadvisor|jobbi/i, "no Jobbi literals");
 	assert.doesNotMatch(skill, /\/lib\/generated|apps\/ui|libs\//, "no Jobbi repo paths");
 	assert.doesNotMatch(skill, /--label|`?pi-review`?|design-pr|screenshots?|preview/i, "no PR labels or design machinery");
@@ -272,7 +272,7 @@ test("shippediduda is generic: no Jobbi literals, no label or bot contract, no d
 });
 
 test("shippediduda labels post-deploy rollout issues with the repo's own label", () => {
-	const skill = fs.readFileSync(new URL("../skills/engineering/shippediduda/SKILL.md", import.meta.url), "utf8");
+	const skill = fs.readFileSync(new URL("../skills/pibbi/shippediduda/SKILL.md", import.meta.url), "utf8");
 	assert.match(skill, /Post-deploy label/);
 	assert.match(skill, /gh label list/);
 	assert.match(skill, /--add-label/);
