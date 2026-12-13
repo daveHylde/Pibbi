@@ -151,7 +151,9 @@ compare this branch with the others:
 2. Open PRs: `gh pr list --state open --limit 100 --json number,title,headRefName,files`, leaving out this branch's
    own PR (`headRefName` equal to this branch).
 3. PRs merged in the last 24 hours:
-   `gh pr list --state merged --limit 100 --search "merged:>=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)" --json number,title,files`.
+   `gh pr list --state merged --limit 100 --search "merged:>=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)" --json number,title,files,mergeCommit`,
+   keeping only those not in this branch: `git merge-base --is-ancestor <mergeCommit.oid> HEAD` fails. One the
+   branch already contains is work it builds on, not a duplicate.
 4. Intersect the file lists, ignoring shared append-only files: `CHANGELOG.md` and lockfiles (`*.lock`,
    `*-lock.json`, `*-lock.yaml`).
 
