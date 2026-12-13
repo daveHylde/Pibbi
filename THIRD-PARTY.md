@@ -257,6 +257,76 @@ failure it fixes, in
 which also holds the refresh recipe. `npm run typecheck` does not cover it; the
 smoke loads it in a real Pi and asserts `/opencode` registers once, from `vendor/`.
 
+## Jacob Moura's remote-pi
+
+- Source: <https://github.com/jacobaraujo7/remote_pi> (`pi-extension/`; npm
+  [`remote-pi`](https://www.npmjs.com/package/remote-pi) 0.7.0)
+- License: MIT, Copyright (c) 2026 Jacob Moura — full text in
+  [`vendor/remote-pi/LICENSE`](vendor/remote-pi/LICENSE)
+- Vendored from: the published npm tarball, 0.7.0 (its built `dist/`, the only
+  tree upstream publishes, plus `skills/`, `service-templates/` and `docs/`,
+  which `dist/` reads relative to itself)
+- Vendored into: `vendor/remote-pi/`
+
+The agent mesh and phone relay. Pibbi registers `./vendor/remote-pi/dist` in its
+manifest. remote-pi's runtime dependencies (`@modelcontextprotocol/sdk`,
+`@napi-rs/keyring`, `@noble/ed25519`, `croner`, `qrcode-terminal`, `ws`, `zod`)
+are Pibbi `dependencies` at upstream's ranges, so `vendor/` resolves them;
+`typebox` and the `@earendil-works/*` packages come from Pi.
+
+### The three local patches
+
+All in `dist/index.js`, each marked `Pibbi patch R<n>`, plus R1's test hook
+declared in `dist/index.d.ts`; `dist/index.js.map` is upstream's and does not
+reflect them. They fix one failure: Pi caches extension
+modules, so an in-process subagent (pi-subagents) reuses remote-pi's module and
+runs its factory with its own `pi`, which goes stale when the subagent is
+disposed. Upstream then holds that stale `pi`, and the next `/remote-pi`
+command (Pibbi's automatic `/remote-pi rename` included) fails with "This
+extension ctx is stale…". Every subagent triggers it: factories run before an
+agent's `extensions:` allowlist or `exclude_extensions` applies.
+
+- **R1 — the session with the UI owns remote-pi.** The factory binds `_pi` and
+  the pi-ask UI bridge only when no session owns them (`_pi ??= pi`).
+  `session_start` takes ownership (and rebinds the bridge) when its ctx has the
+  UI or nothing owns it; any other session (a subagent, which binds without a
+  UI) returns before touching the owner's ctx. That session's input, model,
+  thinking, agent, turn, message, tool and compaction handlers are registered
+  through `onOwned` and do nothing, so its turns never reach the relay, the
+  message buffer the phone syncs from, or the run state that gates mesh
+  delivery. Its tools and commands still work. `_setMeshNodeForTest` is the
+  test hook `test/remote-pi.test.ts` joins a stub mesh with.
+- **R2 — only the owner's shutdown tears down.** A subagent's
+  `session_shutdown` used to dispose the bridge and close the owner's mesh and
+  relay; it is now a no-op. The owner's clears `_pi`, so a replacement session
+  (`/new`, a daemon's `switch_session`) binds its own `pi` in the factory or
+  in `session_start`.
+- **R3 — notices tolerate a stale `pi`.** The rename, mesh-join, pairing,
+  pair-code and revocation notices go through `_sendToSession`, which catches
+  the throw as `_emitRelayState` already did.
+
+Upstream issue: [jacobaraujo7/remote_pi#363](https://github.com/jacobaraujo7/remote_pi/issues/363).
+When a release ships its fix, drop the vendored copy: restore `remote-pi` as an
+exact-pinned dependency, point the manifest back at
+`./node_modules/remote-pi/dist`, remove the dependencies listed above that
+nothing else needs, and keep `test/remote-pi.test.ts` against the package.
+
+### Refreshing the snapshot
+
+```bash
+tmp=$(mktemp -d)                  # from the repo root
+npm pack remote-pi@<version> --pack-destination "$tmp"
+tar -xzf "$tmp"/remote-pi-<version>.tgz -C "$tmp"
+rm -rf vendor/remote-pi && cp -r "$tmp"/package vendor/remote-pi
+# re-apply R1–R3 above by hand (`git grep "Pibbi patch" HEAD -- vendor/remote-pi`),
+# match Pibbi's dependencies to the new package.json's, then:
+npm install
+UPDATE_VENDOR_BASELINE=1 node --experimental-strip-types --test test/provider-agnostic.test.ts
+npm test && npx tsc --noEmit && npm run smoke
+```
+
+Update the version in this section and the CHANGELOG entry in the same commit.
+
 ## Mikey O'Brien's pi-tidy-tools
 
 - Source: <https://github.com/mikeyobrien/pi-tidy-tools> (npm
@@ -386,7 +456,6 @@ entries. Each keeps its upstream licence; the copies in `node_modules` carry the
 | `pi-hermes-memory` | 0.11.0 | MIT |
 | `pi-mcp-adapter` | 7.0.1 | MIT |
 | `pi-web-access` | 0.48.0 | MIT |
-| `remote-pi` | 0.7.0 | MIT |
 | `@typesafe-ai/sdk` | 0.6.0 | MIT |
 | `re2js` | 2.10.0 | MIT |
 | `semver` | 7.8.6 | ISC |

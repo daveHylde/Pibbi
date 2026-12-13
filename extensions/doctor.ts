@@ -288,6 +288,11 @@ export const TWINS: Record<string, { owns: string; hazard: string }> = {
 		hazard:
 			"both copies rotate the key on the same 429 and Pi renames the second /opencode to /opencode:1, so keys skip and the command is unpredictable",
 	},
+	"remote-pi": {
+		owns: "the agent mesh tools and the /remote-pi commands",
+		hazard:
+			"the first copy to load owns the mesh, so the npm package can win over Pibbi's patched one and a subagent run breaks /remote-pi commands again",
+	},
 	...bundled({
 		"pi-subagents": "the Agent tool, the subagent fleet and /agents",
 		"rpiv-todo": "the todo tool",
@@ -297,7 +302,6 @@ export const TWINS: Record<string, { owns: string; hazard: string }> = {
 		"pi-btw": "the /btw command",
 		"pi-chrome": "the chrome_* tools",
 		"pi-web-access": "the web_search and web_enable tools",
-		"remote-pi": "the agent mesh tools",
 	}),
 };
 
