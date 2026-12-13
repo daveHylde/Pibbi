@@ -56,6 +56,13 @@ idempotent, and the CHANGELOG records every patch change.
   `📱 <device>`); the runtime folds them into one `remote-pi` key valued by
   state, and the module draws that key as nf-md-access_point, no text, in the
   state's colour — dim local, yellow waiting, green paired, cyan active.
+- **P4 — a coloured status keeps its colour** (`src/modules/render.ts`,
+  `src/modules/extension-status.ts`, `dist/index.ts` and the status chunk).
+  Upstream sanitizes every extension status before the module's values run,
+  dropping the escapes `theme.fg` wrote, so context-nudge's yellow and red gauge
+  drew in the plain module style. The render step also hands the raw statuses
+  along, and the first truecolor or 256-colour foreground in a status's raw text
+  becomes its style, unless the config styles that key.
 
 Drop a patch as soon as an upstream release carries the same behavior: re-vendor,
 then delete the edits.
