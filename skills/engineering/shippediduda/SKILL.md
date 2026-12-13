@@ -174,13 +174,13 @@ or a subagent where you can; each is one bounded wait, never a polling loop of t
    - inline review comments: `gh api repos/{owner}/{repo}/pulls/<n>/comments --paginate`;
    - reviews, including bodies with no inline comment: `gh api repos/{owner}/{repo}/pulls/<n>/reviews --paginate`;
    - threads and their resolution state: the query in 4.
-3. **Propose, fix and reply.** Check each finding against the code and give it a verdict: real, or wrong with the
-   evidence. Put the findings on one multi-select `ask_user_question` card, each finding an option carrying its verdict,
-   real ones labelled "(Recommended)" (four options per question, so more findings take more questions on the same
-   card; a lone finding gets a fix/dismiss question); the user's ticks decide what gets fixed. For each comment, in order:
-   - **fix it** when the user ticked it, scoped to what it asks;
-   - **reply** with what you changed and where (a commit reference), or with the reason it was dismissed. Every
-     comment gets one of the two; a "done" reply always points at a real change.
+3. **Verify, fix and reply.** Check each finding against the code and give it a verdict: real, or wrong with the
+   evidence. Do not ask the user. For each comment, in order:
+   - **fix it** when it is real, scoped to what it asks;
+   - **never change code for a wrong one**, even when the fix looks harmless: a wrong claim gets a reply, not a commit;
+   - **reply** with what you changed and where (a commit reference), or with the evidence that the claim is wrong.
+     Every comment gets one of the two; a "done" reply always points at a real change. List dismissed findings and
+     their evidence in the report, so the user can overrule one.
    - Push the fixes before resolving anything: a thread resolved against unpushed work is a lie.
 4. **Resolve every thread** through GraphQL (`gh` has no stable verb for it; `owner` and `repo` come from the origin
    remote). List threads:
