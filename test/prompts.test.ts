@@ -219,6 +219,14 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	// Feedback is handled in all four places and threads resolve through GraphQL only after fixes are pushed.
 	assert.match(skill, /four places/);
 	assert.match(skill, /Push the fixes before resolving anything/);
+	// CI waits retry GitHub reachability and keep gh's stderr visible, so a network error is never read as a result.
+	assert.match(skill, /for i in 1 2 3 4 5 6; do gh api zen >\/dev\/null && break; \[ \$i -lt 6 \] && sleep 30; done/);
+	assert.match(skill, /--watch --fail-fast --interval 30 >\/dev\/null`: discard only stdout/);
+	assert.doesNotMatch(skill, /gh pr checks[^`]*2>&1/);
+	assert.match(skill, /\*\*network error\*\*[\s\S]{0,200}is no CI result: rerun the reachability loop/);
+	const specBranch = fs.readFileSync(new URL("../skills/productivity/spec-branch/SKILL.md", import.meta.url), "utf8");
+	assert.match(specBranch, /gh pr checks <spec-pr> --watch >\/dev\/null/);
+	assert.match(specBranch, /`TLS handshake timeout` is GitHub unreachable, not a CI result/);
 	// Loop bounds: 3rd failed round on one cause or 6th overall is a named blocker.
 	assert.match(skill, /third failed round on one cause/);
 	assert.match(skill, /sixth round overall/);
