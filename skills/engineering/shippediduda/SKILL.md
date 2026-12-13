@@ -189,13 +189,16 @@ report to the user).
 ## 8. Bring the PR green
 
 **Done means: all GitHub checks are green on the PR head, the review bot (8.1) is done, and — only when feedback exists — zero unresolved threads and no `CHANGES_REQUESTED`.** A PR with
-no feedback ships straight after its checks and that review. Run the waits in the background
-or a subagent where you can; each is one bounded wait, never a polling loop of tool calls.
+no feedback ships straight after its checks and that review. Each wait is one bounded wait, never a polling loop
+of `gh` calls. A single tool call that blocks longer than 5 minutes can be aborted by the harness, so a longer
+wait runs detached and you check in on it in calls of at most 5 minutes.
 
 1. **CI.** Confirm GitHub answers first: `for i in 1 2 3 4 5 6; do gh api zen >/dev/null && break; [ $i -lt 6 ] && sleep 30; done`;
-   it exits non-zero when the sixth try gets no answer, which is a blocker. Then
-   `timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30 >/dev/null`: discard only stdout, so gh's errors
-   stay visible. A **network error** (`TLS handshake timeout`, `connection reset`, `could not resolve host`) from the
+   it exits non-zero when the sixth try gets no answer, which is a blocker. Then start the watch detached, keeping
+   gh's errors and exit code:
+   `rm -f /tmp/ci-<n>.exit; (timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30 >/dev/null 2>/tmp/ci-<n>.err; echo $? >/tmp/ci-<n>.exit) >/dev/null 2>/dev/null &`
+   and check in with `for i in $(seq 30); do [ -f /tmp/ci-<n>.exit ] && break; sleep 10; done; cat /tmp/ci-<n>.exit /tmp/ci-<n>.err 2>/dev/null`
+   until the exit file exists (exit 0: green). These check-ins are one wait, not rounds. A **network error** (`TLS handshake timeout`, `connection reset`, `could not resolve host`) from the
    watch or from any later `gh pr checks <n>` is no CI result: rerun the reachability loop, then the same command; each such retry is a round under
    **Bound the loop**.
    Right after a push it can exit with "no checks reported" before CI registers; wait a minute and rerun. On a
