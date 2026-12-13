@@ -408,46 +408,53 @@ Pi. To refresh: copy the listed `dist/` files and `LICENSE` from the new release
 
 - Source: <https://github.com/mattpocock/skills>
 - License: MIT, Copyright (c) 2026 Matt Pocock — full text in [`skills/LICENSE`](skills/LICENSE)
-- Vendored commit: `fe3b143d813e0d9f0b22531e4e4c5f239745d643` (2026-11-30, upstream v1.3.2)
+- Vendored commit: `dc4eb4d7e5e8c7a6720fb10d7823984ad11b49bf` (2026-12-13, main after upstream v1.3.2, its latest release)
 - Vendored into: `skills/`
 
-The whole maintained suite is shipped verbatim (apart from the edits
-below) — `engineering/`,
-`productivity/`, `misc/` and `in-progress/`, 40 skills — as a snapshot, so it is
-consistent for every Pibbi user. Upstream's `deprecated/` suite is deliberately
-excluded: those workflows are dead upstream and would only mislead the model.
+His four maintained suites, `engineering/`, `productivity/`, `misc/` and
+`in-progress/` (40 skills), are shipped verbatim: byte for byte his tree at the
+commit above, so the snapshot is consistent for every Pibbi user. Upstream's
+`deprecated/` suite is deliberately excluded: those workflows are dead upstream
+and would only mislead the model. The commit is on main past the release
+because v1.3.2 predates skills Pibbi already shipped (`perfect-docs`,
+`software-factory`); the drift check still compares the release.
 
-Skill bodies are copied unmodified. Pibbi's edits inside `skills/` are
-frontmatter `description`s, shortened for a skill-index length cut Pibbi no
-longer has (`test/prompts.test.ts` now fails only on one over 500 characters).
-Pibbi's own skills
-(`auto-handoff`, `catch`, `pibbi-daddy`, `shippediduda`, `spec-branch`,
-`spin-up-local`, `stop-local`) live in their own folder,
-`skills/pibbi/`, which the refresh below leaves alone; the rest of its delta lives outside `skills/`.
+Pibbi changes none of his files. Its delta lives in:
+
+- `skills/pibbi/`: Pibbi's own skills (`auto-handoff`, `catch`, `pibbi-daddy`,
+  `shippediduda`, `spec-branch`, `spin-up-local`, `stop-local`) and their README.
+- `prompts/`: the wrappers `to-spec`, `implement`, `implement-spec`, `retro` and
+  `spec-n-ticket`, each adding Pibbi's instructions on top of his skill (the
+  first four keep its description).
+- The ask-user core rule (`pibbi_user_input` in `extensions/core-rules.ts`): a
+  skill's markdown question format, such as grilling's rounds, is asked as cards.
+
+`test/prompts.test.ts` fails if a Pibbi skill or the word "Pibbi" appears in his
+suite folders, or a wrapper's description drifts from its skill's.
 
 ### Refreshing the snapshot
 
-On an upstream release, re-vendor the maintained suites and record the new
-commit:
+On an upstream release, re-vendor the four suites into a fresh, empty clone
+and record the new commit:
 
 ```bash
-git clone https://github.com/mattpocock/skills /tmp/mp-skills
-git -C /tmp/mp-skills rev-parse HEAD          # → CHANGELOG entry, this file
+mp=$(mktemp -d)/mp-skills
+git clone https://github.com/mattpocock/skills "$mp"
+git -C "$mp" rev-parse HEAD                    # → CHANGELOG entry, this file
 rm -rf skills/engineering skills/productivity skills/misc skills/in-progress
-git -C /tmp/mp-skills archive HEAD \
+git -C "$mp" archive HEAD \
 	skills/engineering skills/productivity skills/misc skills/in-progress |
 	tar -x -C skills --strip-components=1
-cp /tmp/mp-skills/LICENSE skills/LICENSE
-npm run smoke                                  # every vendored skill must load
-npm test                                       # re-shorten descriptions it flags
+cp "$mp/LICENSE" skills/LICENSE
+diff -r -x deprecated -x pibbi "$mp/skills" skills   # only "Only in skills: LICENSE"
+npm run smoke                                  # every skill and wrapper must load
+bun run typecheck && bun run test              # wrapper descriptions, no Pibbi in his folders
 ```
 
-Re-vendoring restores upstream's long descriptions: reapply the shortened ones
-(`git diff` against the previous snapshot shows them) and keep each
-`prompts/<skill>.md` template's description equal to its skill's.
-
-Update the commit above and the CHANGELOG entry in the same commit, so shipped
-skills never drift silently.
+`skills/pibbi/` is untouched by the `rm -rf`. If a test flags a wrapper (a
+description that changed, a renamed skill, a step it names that is gone), fix
+the wrapper, never his file. Update the commit above and the CHANGELOG entry in
+the same commit, so shipped skills never drift silently.
 
 ## Packages absorbed in Pibbi 2.0
 

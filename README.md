@@ -1031,9 +1031,9 @@ re-run alone when a spec changes or a breakdown is too coarse, and a spec often
 sits for review before its breakdown.
 
 Upstream's `deprecated/` suite is excluded on purpose: dead workflows only
-mislead the model. The snapshot is verbatim apart from shortened
-`description`s, so upstream's maintenance cadence
-applies — Pibbi refreshes it on an upstream release and records the new commit
+mislead the model. Matt's four suites are his snapshot byte for byte, and
+Pibbi's changes live in `skills/pibbi/`, the `prompts/` wrappers and its core
+rules, so upstream's maintenance cadence applies — Pibbi refreshes it on an upstream release and records the new commit
 (see [`THIRD-PARTY.md`](THIRD-PARTY.md#refreshing-the-snapshot)).
 
 The vendored suite READMEs speak of upstream's plugin — suites excluded until
