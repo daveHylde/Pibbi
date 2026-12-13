@@ -45,9 +45,10 @@
  *
  * P4 — a status its extension coloured keeps that colour. Upstream sanitizes
  * every status, dropping the escapes `theme.fg` wrote (context-nudge's yellow
- * and red gauge drew as plain module style). The first truecolor or 256-colour
- * foreground in the text becomes the status's style, unless the config styles
- * that key.
+ * and red gauge drew as plain module style), and does so before the module's
+ * values run, so the render step hands the raw statuses along. The first
+ * truecolor or 256-colour foreground in the raw text becomes the status's style,
+ * unless the config styles that key.
  */
 
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -209,8 +210,24 @@ const STATUS_STYLES = "    const { separator, styles } = extensionStatus;";
 const STATUS_STYLES_COLOURED = (types) => `${STATUS_STYLES}
     // Pibbi patch P4: the sanitizer drops a status's colour codes, so its colour becomes its style.
     for (const status of statuses${types ? " as Array<{ key: string; text: string; style?: string }>" : ""}) {
-      if (status.style === undefined && configuredStatusValue(status.key, styles) === undefined) status.style = statusColour(status.text);
+      if (status.style === undefined && configuredStatusValue(status.key, styles) === undefined) status.style = statusColour(${types ? "(runtime as { rawExtensionStatuses?: ReadonlyMap<string, string> })" : "runtime"}.rawExtensionStatuses?.get(status.key) ?? status.text);
     }`;
+
+/** P4: the render step sanitizes statuses before the module sees them, so it hands over the raw ones too. */
+const SANITIZED_STATUSES = (types) =>
+	types
+		? `          [...runtime.extensionStatuses].map(([key, value]) => [key, sanitizeTerminalText(value)]),
+        ),`
+		: `          [...runtime.extensionStatuses].map(([key, value]) => [key, sanitizeTerminalText(value)])
+        )`;
+const SANITIZED_STATUSES_RAW = (types) =>
+	types
+		? `${SANITIZED_STATUSES(true)}
+        // Pibbi patch P4: the escapes theme.fg wrote, for extension_status to read the colour from.
+        ...({ rawExtensionStatuses: runtime.extensionStatuses } as object),`
+		: `${SANITIZED_STATUSES(false)},
+        // Pibbi patch P4: the escapes theme.fg wrote, for extension_status to read the colour from.
+        rawExtensionStatuses: runtime.extensionStatuses`;
 
 /** P4: the first foreground colour Pi's theme.fg wrote into a status, as a style. */
 const STATUS_COLOUR = (types) => `// Pibbi patch P4: theme.fg's truecolor or 256-colour foreground, as a style string.
@@ -340,6 +357,8 @@ export const PATCHES = [
 		edits: [
 			{ file: "src/modules/extension-status.ts", find: STATUS_STYLES, replace: STATUS_STYLES_COLOURED(true) },
 			{ file: STATUS_CHUNK, find: STATUS_STYLES, replace: STATUS_STYLES_COLOURED(false) },
+			{ file: "src/modules/render.ts", find: SANITIZED_STATUSES(true), replace: SANITIZED_STATUSES_RAW(true) },
+			{ file: "dist/index.ts", find: SANITIZED_STATUSES(false), replace: SANITIZED_STATUSES_RAW(false) },
 			{
 				file: "src/modules/extension-status.ts",
 				find: "function configuredStatusValue(key: string, configured: Readonly<Record<string, string>>): string | undefined {",

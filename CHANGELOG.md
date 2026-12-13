@@ -9,6 +9,7 @@
 
 ### Changes
 
+- **The context gauge turns yellow and red again.** Patch P4 read the colour context-nudge's `theme.fg` writes only after pi-starship's render step had already stripped it, so the gauge (and every coloured extension status) drew in the module's plain style, bold white in most configs. The render step now hands the raw statuses along and P4 reads the colour from them. Verified by `test/starship.test.ts`, which now renders through the footer's own `renderStatusline`. Nothing to do.
 - **The Diagnoser bounds its command output.** A session retro found one Diagnoser run pulling two unbounded Loki group-bys through curl (75 KB, ~43k tokens) where a `topk` would have answered the same question. Its brief now says to count or aggregate first and read a few samples. Nothing to do.
 - **Explore, Diagnoser and Researcher reports stay short.** The same retro found Explore reports of 8–18 KB (up to ~5k tokens) landing in the main session, though core rules ask for 12 lines. Each brief now caps its report at 12 lines unless the caller sets a length; detail stays one `resume` away. Nothing to do.
 - **Fresh worktrees and merged branches have current dependencies.** Pibbi's `.config/wt.toml` runs `bun install --frozen-lockfile` (in place of `npm ci`) as a blocking `pre-start` hook instead of a background `post-start` one, so tests run right after `wt switch --create` no longer meet a half-installed `node_modules`. `/shippediduda` reinstalls when merging `<default>` changed a lockfile, before any check runs. Nothing to do.

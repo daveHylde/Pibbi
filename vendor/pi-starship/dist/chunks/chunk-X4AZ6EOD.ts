@@ -910,7 +910,7 @@ var extensionStatusModule = defineModule({
     const { separator, styles } = extensionStatus;
     // Pibbi patch P4: the sanitizer drops a status's colour codes, so its colour becomes its style.
     for (const status of statuses) {
-      if (status.style === undefined && configuredStatusValue(status.key, styles) === undefined) status.style = statusColour(status.text);
+      if (status.style === undefined && configuredStatusValue(status.key, styles) === undefined) status.style = statusColour(runtime.rawExtensionStatuses?.get(status.key) ?? status.text);
     }
     const content = Object.keys(styles).length === 0 && statuses.every(({ style }) => style === void 0) ? statuses.map(({ text: text2 }) => text2).join(separator) : statuses.flatMap(({ key, text: text2, style: own }, index) => {
       const configured = own ?? configuredStatusValue(key, styles);
