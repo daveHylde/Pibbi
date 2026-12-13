@@ -424,8 +424,8 @@ rule's note in `writing-for-agents/SKILL-MECHANICS.md`, plus `retro`'s
 `scripts/context-report.ts` and the **Tool economy** line pointing at it
 (restore both after a refresh). Pibbi's own skills
 (`auto-handoff`, `catch`, `pibbi-daddy`, `shippediduda`, `spec-branch`,
-`spin-up-local`, `stop-local`) sit beside
-them; the rest of its delta lives outside `skills/`.
+`spin-up-local`, `stop-local`) live in their own folder,
+`skills/pibbi/`, which the refresh below leaves alone; the rest of its delta lives outside `skills/`.
 
 ### Refreshing the snapshot
 

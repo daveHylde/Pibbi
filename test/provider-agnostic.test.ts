@@ -18,8 +18,9 @@ import { expect } from "./expect.ts";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SELF = "test/provider-agnostic.test.ts";
 
-/** Skills Pibbi wrote itself; every other skill under these suites is Pocock's snapshot. */
+/** Skills Pibbi wrote itself, all in Pibbi's own suite; every skill under the Pocock suites is his snapshot. */
 const PIBBI_SKILLS = new Set(["auto-handoff", "shippediduda", "catch", "spec-branch", "pibbi-daddy", "spin-up-local", "stop-local"]);
+const PIBBI_SUITE = "pibbi";
 const POCOCK_SUITES = /^skills\/(engineering|productivity|misc|in-progress)\/([^/]+)/;
 /** Vendored trees that are Pibbi's own code; the rest of `vendor/` is third-party. */
 const PIBBI_VENDOR = new Set(["pi-lsp", "pi-dap"]);
@@ -27,8 +28,7 @@ const HISTORY = /^(CHANGELOG\.md$|docs\/(specs|wip)\/)/;
 
 function pocockSkill(file: string): string | undefined {
 	const match = POCOCK_SUITES.exec(file);
-	if (!match || PIBBI_SKILLS.has(match[2])) return undefined;
-	return match[2];
+	return match?.[2];
 }
 
 function pibbiOwned(file: string, pocockSkills: Set<string>): boolean {
@@ -76,7 +76,8 @@ test("hand-kept skill lists match the skills on disk and PIBBI_SKILLS", () => {
 
 	const own = /Pibbi's own skills\s*\(([^)]*)\)/.exec(thirdParty)?.[1] ?? "";
 	expect([...own.matchAll(/`([^`]+)`/g)].map((m) => m[1]).sort()).toEqual([...PIBBI_SKILLS].sort());
-	for (const name of PIBBI_SKILLS) expect(all).toContain(name);
+	expect([...(suites.get(PIBBI_SUITE) ?? [])].sort()).toEqual([...PIBBI_SKILLS].sort());
+	for (const [suite, names] of suites) if (suite !== PIBBI_SUITE) expect(names.filter((n) => PIBBI_SKILLS.has(n))).toEqual([]);
 
 	expect(/(\d+) skills, MIT/.exec(readme)?.[1]).toBe(String(all.length - PIBBI_SKILLS.size));
 	expect(/\((\d+) in\s+total\)/.exec(readme)?.[1]).toBe(String(all.length));
@@ -85,6 +86,18 @@ test("hand-kept skill lists match the skills on disk and PIBBI_SKILLS", () => {
 		expect(row?.[1]).toBe(String(names.length));
 		for (const [, listed] of (row?.[2] ?? "").matchAll(/`([^`]+)`/g)) expect(names).toContain(listed);
 		for (const name of names.filter((n) => PIBBI_SKILLS.has(n))) expect(row?.[2] ?? "").toContain(`\`${name}\``);
+	}
+});
+
+test("skills/pibbi/README.md lists Pibbi's skills and Pocock's suite READMEs list none of them", () => {
+	const linked = (suite: string): string[] => {
+		const file = path.join(ROOT, "skills", suite, "README.md");
+		if (!fs.existsSync(file)) return [];
+		return [...fs.readFileSync(file, "utf8").matchAll(/\]\(\.\/([^/]+)\/SKILL\.md\)/g)].map((m) => m[1]);
+	};
+	expect(linked(PIBBI_SUITE).sort()).toEqual([...PIBBI_SKILLS].sort());
+	for (const suite of ["engineering", "productivity", "misc", "in-progress"]) {
+		expect(linked(suite).filter((name) => PIBBI_SKILLS.has(name))).toEqual([]);
 	}
 });
 
