@@ -242,8 +242,8 @@ Two presets ship, and `developer` is the default.
 
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
-| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress` | all nine | icons, LSP, DAP, jev |
-| `designer` | `productivity`, `misc` | `user-input`, `output-style` | icons |
+| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all nine | icons, LSP, DAP, jev |
+| `designer` | `productivity`, `misc`, plus `catch`, `pibbi-daddy`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
 
 - `/role` rotates to the next role, `/role <name>` picks one, `/role list`
   shows every role, marks the active and the default one, and lists any
@@ -989,17 +989,18 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
 vendored into `skills/` — 40 skills, MIT, upstream commit recorded in
-[`THIRD-PARTY.md`](THIRD-PARTY.md), with Pibbi's own skills beside them (47 in
-total). Nothing is required from you: they are
+[`THIRD-PARTY.md`](THIRD-PARTY.md), with Pibbi's own skills beside them in
+`skills/pibbi/` (47 in total). Nothing is required from you: they are
 discoverable as `/<name>` and `/skill:<name>` (and advertised to the model when
 the skill is model-invocable) as soon as the package loads.
 
 | Suite | Skills | For |
 | --- | --- | --- |
-| `engineering/` | 23 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `shippediduda`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills`, `spin-up-local`, `stop-local` |
-| `productivity/` | 11 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents`, `catch`, `spec-branch`, `auto-handoff`, `pibbi-daddy` |
+| `engineering/` | 20 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills` |
+| `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
 | `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
+| `pibbi/` | 7 | Pibbi's own: `shippediduda`, `spec-branch`, `auto-handoff`, `catch`, `pibbi-daddy`, `spin-up-local`, `stop-local` |
 
 The everyday loop, out of the box:
 
