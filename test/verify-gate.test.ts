@@ -1,12 +1,22 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { expect } from "./expect.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 import { retryable } from "../extensions/verify-gate/lib.ts";
 import { execGroup } from "../extensions/group-exec.ts";
 import { CHECK_TIMEOUT_MS, PROVE_TIMEOUT_MS, checkConfig, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, REVIEW_TIMEOUT_MS, repoReport, reviewersFor, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
+
+const tempDirs: string[] = [];
+async function tempDir(prefix: string, base = tmpdir()) {
+	const dir = await mkdtemp(join(base, prefix));
+	tempDirs.push(dir);
+	return dir;
+}
+after(() => Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true }))));
 
 test("isCode skips docs, lockfiles and .pi runtime state but keeps agent prompts", () => {
 	for (const f of ["src/a.ts", "Makefile", "agent/agents/Explore.md", "AGENTS.md", "agent/AGENTS.md", "skills/x/SKILL.md", ".pi/agents/Foo.md"]) expect(isCode(f)).toBe(true);
@@ -334,10 +344,9 @@ test("taskStart is the entry before the latest user message", () => {
 });
 
 async function repo() {
-	const { mkdtemp, writeFile } = await import("node:fs/promises");
-	const { tmpdir } = await import("node:os");
+	const { writeFile } = await import("node:fs/promises");
 	const { join } = await import("node:path");
-	const dir = await mkdtemp(join(tmpdir(), "vg-test-"));
+	const dir = await tempDir("vg-test-");
 	const git = async (args: string[], env: Record<string, string> = {}) => {
 		const p = spawnSync("git", args, { cwd: dir, env: { ...process.env, ...env } });
 		return p.status === 0 ? p.stdout.toString().trim() : undefined;
@@ -438,10 +447,9 @@ test("fastForwarded keeps the base over the task's own commits, without a head, 
 });
 
 test("snapshot ignores changes made before it and sees edits, new files and commits after", async () => {
-	const { mkdtemp, writeFile } = await import("node:fs/promises");
-	const { tmpdir } = await import("node:os");
+	const { writeFile } = await import("node:fs/promises");
 	const { join } = await import("node:path");
-	const dir = await mkdtemp(join(tmpdir(), "vg-test-"));
+	const dir = await tempDir("vg-test-");
 	const git = async (args: string[], env: Record<string, string> = {}) => {
 		const p = spawnSync("git", args, { cwd: dir, env: { ...process.env, ...env } });
 		return p.status === 0 ? p.stdout.toString().trim() : undefined;
@@ -490,10 +498,9 @@ const passReply: Reply = () => "FINDINGS: NONE";
 // which reviewers were spawned (and their prompts) and answers through `host.reply`, passing by default; set it to
 // return findings. `files` are committed with the initial state.
 async function gateHost(settings?: object, files: Record<string, string> = {}) {
-	const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
-	const { tmpdir } = await import("node:os");
+	const { mkdir, writeFile } = await import("node:fs/promises");
 	const { dirname, join } = await import("node:path");
-	const dir = await mkdtemp(join(tmpdir(), "vg-host-"));
+	const dir = await tempDir("vg-host-");
 	const sh = (cmd: string, args: string[], cwd = dir) => spawnSync(cmd, args, { cwd, encoding: "utf8" });
 	const write = async (f: string, s: string) => {
 		await mkdir(dirname(join(dir, f)), { recursive: true });
@@ -605,10 +612,9 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 
 // A second repo the task touches (tracked through a `cd`), with its own check settings.
 async function otherRepo(h: Awaited<ReturnType<typeof gateHost>>, settings?: object) {
-	const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
-	const { tmpdir } = await import("node:os");
+	const { mkdir, writeFile } = await import("node:fs/promises");
 	const { dirname, join } = await import("node:path");
-	const dir = await mkdtemp(join(tmpdir(), "vg-other-"));
+	const dir = await tempDir("vg-other-");
 	const write = async (f: string, s: string) => {
 		await mkdir(dirname(join(dir, f)), { recursive: true });
 		await writeFile(join(dir, f), s);
@@ -660,7 +666,6 @@ test("task_done with a diff runs the check and launches no reviewer; a pass post
 test("task_done with a failing check returns its output; past 1500 characters only the tail plus the full output's log path", async () => {
 	const { readFile, rm } = await import("node:fs/promises");
 	const { join } = await import("node:path");
-	const { tmpdir } = await import("node:os");
 	// A script, so the markers are not in the command the report names.
 	const h = await gateHost({ check: "bash fail.sh" }, { "fail.sh": "echo HEAD-MARK; for i in $(seq 1 400); do echo line-$i; done; echo TAIL-MARK >&2; exit 1\n" });
 	await h.write("a.ts", "2\n");
@@ -1114,10 +1119,9 @@ test("legacy quickTest and .pi/verify-gate.json still run as the check, with a d
 });
 
 test("a pi package install under the agent dir is never tracked, even through a symlinked agent dir", async () => {
-	const { mkdtemp, mkdir, symlink, writeFile } = await import("node:fs/promises");
-	const { tmpdir } = await import("node:os");
+	const { mkdir, symlink, writeFile } = await import("node:fs/promises");
 	const { join } = await import("node:path");
-	const real = await mkdtemp(join(tmpdir(), "vg-agent-"));
+	const real = await tempDir("vg-agent-");
 	const pkg = join(real, "git", "github.com", "o", "pkg");
 	await mkdir(pkg, { recursive: true });
 	const sh = (args: string[]) => spawnSync("git", args, { cwd: pkg, encoding: "utf8" });
@@ -1125,7 +1129,7 @@ test("a pi package install under the agent dir is never tracked, even through a 
 	await writeFile(join(pkg, "x.ts"), "1\n");
 	sh(["add", "-A"]);
 	sh(["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init"]);
-	const link = join(await mkdtemp(join(tmpdir(), "vg-home-")), "agent");
+	const link = join(await tempDir("vg-home-"), "agent");
 	await symlink(real, link);
 	const saved = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = link;
@@ -1159,10 +1163,10 @@ test("a project-scope pi package install under <project>/.pi/git is never tracke
 });
 
 test("an agent dir given as ~/... still excludes its package installs", async () => {
-	const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
+	const { mkdir, writeFile } = await import("node:fs/promises");
 	const { homedir } = await import("node:os");
 	const { join, relative } = await import("node:path");
-	const real = await mkdtemp(join(homedir(), ".vg-agent-"));
+	const real = await tempDir(".vg-agent-", homedir());
 	const pkg = join(real, "git", "github.com", "o", "pkg");
 	await mkdir(pkg, { recursive: true });
 	const sh = (args: string[]) => spawnSync("git", args, { cwd: pkg, encoding: "utf8" });
@@ -1181,7 +1185,6 @@ test("an agent dir given as ~/... still excludes its package installs", async ()
 	} finally {
 		if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR;
 		else process.env.PI_CODING_AGENT_DIR = saved;
-		await (await import("node:fs/promises")).rm(real, { recursive: true, force: true });
 	}
 });
 
