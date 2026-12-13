@@ -236,6 +236,13 @@ test("shippediduda is generic: no Jobbi literals, no label or bot contract, no d
 	assert.match(skill, /git symbolic-ref refs\/remotes\/origin\/HEAD/);
 });
 
+test("shippediduda labels post-deploy rollout issues with the repo's own label", () => {
+	const skill = fs.readFileSync(new URL("../skills/engineering/shippediduda/SKILL.md", import.meta.url), "utf8");
+	assert.match(skill, /Post-deploy label/);
+	assert.match(skill, /gh label list/);
+	assert.match(skill, /--add-label/);
+});
+
 test("autoship is gone and unreferenced across the shipped skills and prompts", () => {
 	assert.ok(!skills().some((skill) => skill.name === "autoship"), "skills/productivity/autoship still ships");
 	assert.ok(skills().some((skill) => skill.name === "shippediduda"), "shippediduda does not ship");
