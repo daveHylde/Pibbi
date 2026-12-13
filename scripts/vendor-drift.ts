@@ -171,7 +171,7 @@ export function liveUpstream(token = process.env.GITHUB_TOKEN ?? process.env.GH_
 		async fixed(ref) {
 			if (ref.kind === "pull") return (await getJson(`https://api.github.com/repos/${ref.repo}/pulls/${ref.number}`, gh)).merged_at != null;
 			const issue = await getJson(`https://api.github.com/repos/${ref.repo}/issues/${ref.number}`, gh);
-			return issue.state === "closed" && issue.state_reason !== "not_planned";
+			return issue.state === "closed" && issue.state_reason === "completed";
 		},
 	};
 }
