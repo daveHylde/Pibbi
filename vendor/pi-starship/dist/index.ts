@@ -220,7 +220,9 @@ function runtimeForDisplay(name, runtime) {
         ...runtime,
         extensionStatuses: new Map(
           [...runtime.extensionStatuses].map(([key, value]) => [key, sanitizeTerminalText(value)])
-        )
+        ),
+        // Pibbi patch P4: the escapes theme.fg wrote, for extension_status to read the colour from.
+        rawExtensionStatuses: runtime.extensionStatuses
       };
     default:
       return runtime;

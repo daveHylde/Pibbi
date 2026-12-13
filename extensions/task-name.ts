@@ -2,11 +2,11 @@
  * Name the session after its task, and show that name everywhere you look for it.
  *
  * Each prompt typed in the interactive session asks the session's model, in the background, whether it starts a new
- * task; when it does, the session name (the one /resume and /name show) becomes a short task name. A /name you set
+ * task; when it does, the session name (the one /resume and /name show) becomes a task name of at most three words. A /name you set
  * yourself wins: auto-naming stops for that session, also after a restart.
  *
  * Whenever the session name changes, by either route:
- * - inside herdr (HERDR_ENV=1), this pane and its tab get the name as their label;
+ * - inside herdr (HERDR_ENV=1), this pane and its tab get its first three words as their label;
  * - with remote-pi loaded, the mesh agent is renamed to a slug of it (`/remote-pi rename`), so an orchestrator
  *   addresses the session by the name you see. The rename waits until the agent is idle, since remote-pi cycles its
  *   relay to re-register.
@@ -17,6 +17,13 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 
 const ENTRY = "pibbi-task-name";
 const MAX_PROMPT = 2000;
+/** Task names and herdr labels stay this short; an issue number (#123) counts as a word. */
+const MAX_WORDS = 3;
+
+/** The first {@link MAX_WORDS} words of a name. */
+export function shortName(name: string): string {
+	return name.trim().split(/\s+/).slice(0, MAX_WORDS).join(" ");
+}
 
 /** The mesh name for a task name: lowercase words joined by `-`, at most 32 characters. */
 export function meshSlug(name: string): string {
@@ -34,8 +41,9 @@ export function parseAnswer(answer: string): string | undefined {
 		.split("\n")[0]
 		.replace(/^["'`*]+|["'`*.]+$/g, "")
 		.trim();
-	if (!name || /^same$/i.test(name) || name.length > 60) return undefined;
-	return name;
+	if (!name || /^same$/i.test(name)) return undefined;
+	const short = shortName(name);
+	return short.length > 40 ? undefined : short;
 }
 
 export function namingPrompt(current: string | undefined, prompt: string): string {
@@ -49,7 +57,7 @@ export function namingPrompt(current: string | undefined, prompt: string): strin
 		current
 			? "If the message continues the current task (a follow-up, a correction, an answer, a yes), reply exactly SAME."
 			: "",
-		"Otherwise reply only a task name of 2 to 5 words, at most 40 characters, no quotes. Start it with the issue or PR number (#123) when the message names one.",
+		"Otherwise reply only a task name of 1 to 3 words, at most 30 characters, no quotes. Start it with the issue or PR number (#123) when the message names one; the number counts as one of the 3 words.",
 	]
 		.filter(Boolean)
 		.join("\n");
@@ -67,9 +75,10 @@ export default function (pi: ExtensionAPI) {
 	async function labelHerdr(name: string) {
 		const ids = herdrIds();
 		if (!ids) return;
+		const label = shortName(name);
 		const runs = [];
-		if (ids.pane) runs.push(pi.exec("herdr", ["pane", "rename", ids.pane, name], { timeout: 5000 }));
-		if (ids.tab) runs.push(pi.exec("herdr", ["tab", "rename", ids.tab, name], { timeout: 5000 }));
+		if (ids.pane) runs.push(pi.exec("herdr", ["pane", "rename", ids.pane, label], { timeout: 5000 }));
+		if (ids.tab) runs.push(pi.exec("herdr", ["tab", "rename", ids.tab, label], { timeout: 5000 }));
 		await Promise.allSettled(runs);
 	}
 
