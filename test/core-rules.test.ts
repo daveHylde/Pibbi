@@ -56,6 +56,12 @@ test("➜ states where the session stands and suggests the agent's next step as 
 	expect(body.includes("no user tasks, else omit")).toBe(true);
 });
 
+test("sitrep style ships a sample reply, since compaction drops the earlier replies the model would copy", () => {
+	const body = CORE_RULES.find((rule) => rule.id === "output-style")?.body ?? "";
+	expect(body.includes("Shape, whatever earlier replies did:\n✔ ")).toBe(true);
+	expect(/\n➜ .+ — next \//.test(body)).toBe(true);
+});
+
 test("main runs checks while working and leaves review to the verify gate", () => {
 	const body = CORE_RULES.find((rule) => rule.id === "main-thread-writes")?.body ?? "";
 	expect(body.includes("Run the repo's checks while working; the verify gate reviews once, at ship.")).toBe(true);
