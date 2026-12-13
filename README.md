@@ -912,15 +912,20 @@ the rest; a passing check adds nothing but its status line. Once it passes, on
   Their reports are posted side by side, unmerged and unranked. `/verify full`
   and mode `full` force these two.
 
-Each task gets **one review round** per repo, ship included. The
+Each branch gets **one review round** per repo, ship included. The
 `verify_gate` tool (`/shippediduda`, PR flows, the end of `/implement-spec`) reviews
 the whole branch diff from its fork point; the agent fixes or dismisses each
 finding with a reason and calls it again, and from then on only the check
 re-runs. `/verify` works the same way on the task's changes, and once it has
-reviewed, the ship runs the checks only. A round that ends not verified keeps
-the review round spent (unless a reviewer timed out or was refused), so a repo
-with no check is reviewed once per task. Each repo counts its own failing
-rounds toward the 3-round cap.
+reviewed, the ship runs the checks only. The spent round is recorded in a
+`pibbi-reviewed` file in the worktree's git dir naming the branch, so a later
+task or session on that branch (a ship agent fixing CI review comments) runs
+the checks only too. A detached HEAD or the default branch gets no marker and
+is reviewed once per task. An explicit `/verify` ignores the marker and still
+reviews (and writes it). A round that ends not verified keeps the review round
+spent (unless a reviewer timed out or was refused), so a repo with no check is
+reviewed once per branch. Each repo counts its own failing rounds toward the
+3-round cap.
 
 **Prove it works** (`verify_gate` only): when the repo names a skill in
 `proveItWorks`, every `verify_gate` round whose check ran and passed also has

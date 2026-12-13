@@ -296,7 +296,7 @@ export function repoReport(r: {
 		...(checkStatus ? [checkStatus] : []),
 		...r.reviewers.map((who) => `${who} ${r.judgement.status[who]}`),
 		...(r.judgement.prove ? [`Prove-it-works ${r.judgement.prove}`] : []),
-		...(r.spent ? ["reviewed earlier this task"] : []),
+		...(r.spent ? ["reviewed earlier"] : []),
 	].join(" · ");
 	const deprecated = r.deprecated ? ` (\`${r.deprecated}\` is deprecated; set ${CHECK_KEY} in .pi/settings.json, files arrive as "$@")` : "";
 	const ran = typeof r.check === "object" ? r.check : undefined;
