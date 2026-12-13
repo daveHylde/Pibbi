@@ -300,3 +300,20 @@ test("/retro runs Pibbi's context report from a path an installed Pibbi resolves
 	assert.match(body, /<session\.jsonl>[^\n]*--cwd <repo> --last 3/);
 	assert.match(body, /\*\*Repeated reviewer findings\.\*\*/);
 });
+
+test("Matt's suite folders hold no Pibbi skill and no Pibbi text", () => {
+	const pibbiSkills = fs.readdirSync(path.join(PACKAGE_ROOT, "skills", "pibbi")).filter((name) =>
+		fs.existsSync(path.join(PACKAGE_ROOT, "skills", "pibbi", name, "SKILL.md")),
+	);
+	assert.ok(pibbiSkills.includes("shippediduda"), "skills/pibbi/ lists Pibbi's skills");
+	const found: string[] = [];
+	for (const suite of ["engineering", "productivity", "misc", "in-progress"]) {
+		const dir = path.join(PACKAGE_ROOT, "skills", suite);
+		for (const file of fs.readdirSync(dir, { recursive: true }) as string[]) {
+			const full = path.join(dir, file);
+			if (pibbiSkills.includes(path.basename(file))) found.push(`${suite}/${file}: a Pibbi skill`);
+			if (fs.statSync(full).isFile() && /pibbi/i.test(fs.readFileSync(full, "utf8"))) found.push(`${suite}/${file}: names Pibbi`);
+		}
+	}
+	assert.deepEqual(found, [], "Matt's folders must be his release verbatim");
+});
