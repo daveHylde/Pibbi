@@ -38,7 +38,7 @@ and any other PR stay unauthorized.
 **Bound the loop** (green and auto, steps 8–9): a blocker, the third failed round on one cause (the same check or finding
 returning), or the sixth round overall stops the run. Report it as the blocker with what was tried and the next step,
 rather than pushing another fix. These rounds are CI rounds. **Review is never a loop**: one agent review (step 4)
-and one review-bot review (step 8) per PR, each followed by one pass of fixes. A finding that one pass cannot
+and the review bot (8.1) per PR, each followed by one pass of fixes. A finding that one pass cannot
 settle is a named blocker for the user: it means the plan was wrong earlier, and another review round won't fix that.
 
 Resolve the repo's **default branch** once from the origin remote
@@ -93,7 +93,7 @@ say which checks cover the change.
 2. **Review.** Once green, stage the task's paths (step 2).
    - Where the harness provides a `verify_gate` tool (Pibbi), call it and wait: it runs the repo's checks and the
      test, correctness and spec reviews on the branch diff, so do not run them yourself first. Its reviewers run once
-     per task, the one review round: fix every real finding (or dismiss it with the reason) and call it again; later
+     per branch, the one review round: fix every real finding (or dismiss it with the reason) and call it again; later
      calls rerun only the checks.
    - Without `verify_gate`, run independent test, correctness and spec review on the staged diff
      (`git diff --cached`) before the PR — in parallel where the harness has subagents, each from a fresh read of the
@@ -144,6 +144,20 @@ dependencies fail checks for reasons the branch never had. A branch that conflic
 `git fetch origin <default> && git merge-base --is-ancestor origin/<default> HEAD`; if it fails, `<default>` moved:
 merge again.
 
+**Overlap check** (new PR only). Parallel sessions have shipped the same fix twice, so before creating the PR
+compare this branch with the others:
+
+1. This branch's files: `git diff --name-only <default>...HEAD`.
+2. Open PRs: `gh pr list --state open --limit 100 --json number,title,headRefName,files`, leaving out this branch's
+   own PR (`headRefName` equal to this branch).
+3. PRs merged in the last 24 hours:
+   `gh pr list --state merged --limit 100 --search "merged:>=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)" --json number,title,files`.
+4. Intersect the file lists, ignoring shared append-only files: `CHANGELOG.md` and lockfiles (`*.lock`,
+   `*-lock.json`, `*-lock.yaml`).
+
+Any file in common is a blocker: do not create the PR; report the overlapping PR numbers, titles and files to the
+user, who decides whether this work duplicates theirs.
+
 Then push and:
 
 - **New PR**: `gh pr create` against `<default>`, adding `--draft` in draft mode. The PR's labels are the repo's own
@@ -169,8 +183,7 @@ report to the user).
 
 ## 8. Bring the PR green
 
-**Done means: all GitHub checks are green on the PR head, any review bot (1) has reviewed the PR once (any head),
-and — only when feedback exists — zero unresolved threads and no `CHANGES_REQUESTED`.** A PR with
+**Done means: all GitHub checks are green on the PR head, the review bot (8.1) is done, and — only when feedback exists — zero unresolved threads and no `CHANGES_REQUESTED`.** A PR with
 no feedback ships straight after its checks and that review. Run the waits in the background
 or a subagent where you can; each is one bounded wait, never a polling loop of tool calls.
 
@@ -250,7 +263,7 @@ Re-check right before merging; a reviewer or CI may have moved since step 8. Eve
   is retried as in 8.1, never read as a state.
 - **Zero unresolved threads** by the 8.4 query, and no named blockers.
 - **No unhandled feedback**: re-collect comments and reviews (8.2); `reviewDecision` is not `CHANGES_REQUESTED`.
-- **Review bot** (when 8.1 found one): it has reviewed the PR once (any head).
+- **Review bot**: the review bot (8.1) is done.
 - `mergeable` is `MERGEABLE` and `mergeStateStatus` is `CLEAN` or `HAS_HOOKS`.
 
 When a line fails, act and check the gate again:
@@ -260,7 +273,7 @@ When a line fails, act and check the gate again:
 | CI pending                                           | one bounded wait (8.1)                                      |
 | CI failing, or `UNSTABLE`                            | 8.1                                                         |
 | New comments, unresolved threads                     | 8.2–8.5                                                     |
-| Review bot has not reviewed the PR yet               | 8.1's review-bot wait                                       |
+| The review bot (8.1) is not done                     | 8.1                                                         |
 | `BEHIND` or `DIRTY`                                  | step 7's merge of `<default>`, push, one CI wait            |
 | `UNKNOWN` (GitHub still computing)                   | re-query after a minute; still unknown after 5 is a blocker |
 | `BLOCKED` (required approval or rule you can't meet) | blocker                                                     |
@@ -319,7 +332,7 @@ Done when the worktree is removed or kept with a reason.
 - the checks that ran (each failure and its fix, and any that did not run) and the final CI result, or CI pending in
   draft mode;
 - the unresolved-thread count and any blocker;
-- with a review bot (8.1), the fix commits unreviewed by the bot;
+- the fix commits the review bot (8.1) did not review;
 - in auto, the main checkout fast-forward or why it was skipped, and that the worktree stays for `/retro` until
   `/shippediduda cleanup #<n>`;
 - in cleanup, the worktree removal or why it was kept.

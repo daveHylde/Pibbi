@@ -210,13 +210,14 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /Where the harness provides a `verify_gate` tool \(Pibbi\), call it/);
 	// A review bot outside the required checks gates on its review of the head SHA, in step 8 and the merge gate.
 	assert.match(skill, /\*\*Review bot\.\*\*[\s\S]{0,200}its review of the PR head SHA/);
-	// Any review bot reviews a PR once: never waited on nor re-requested after a fix push, in every place that gates on it.
+	// Any review bot reviews a PR once, stated in 8.1 only; every other place that gates on it points there.
 	assert.match(skill, /done after its first review, whatever the bot does on later pushes: after a fix push, neither\s+wait for nor\s+request another review/);
-	assert.match(skill, /any review bot \(1\) has reviewed the PR once \(any head\)/);
-	assert.match(skill, /\*\*Review bot\*\* \(when 8\.1 found one\): it has reviewed the PR once \(any head\)/);
-	assert.match(skill, /Review bot has not reviewed the PR yet/);
-	assert.doesNotMatch(skill, /once-per-PR/);
-	assert.match(skill, /## 12\. Report[\s\S]*fix commits unreviewed by the bot/);
+	assert.equal(skill.split("manual workflow dispatch").length - 1, 1);
+	assert.match(skill, /\*\*Done means:[^*]*the review bot \(8\.1\) is done/);
+	assert.match(skill, /- \*\*Review bot\*\*: the review bot \(8\.1\) is done\./);
+	assert.match(skill, /\| The review bot \(8\.1\) is not done +\| 8\.1 +\|/);
+	assert.match(skill, /## 12\. Report[\s\S]*the fix commits the review bot \(8\.1\) did not review/);
+	assert.doesNotMatch(skill, /any head|once-per-PR/);
 	// Real findings are fixed without asking; wrong ones get an evidence reply, never a code change.
 	assert.match(skill, /\*\*fix it\*\* when it is real/);
 	assert.match(skill, /\*\*never change code for a wrong one\*\*/);
@@ -239,8 +240,21 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /named blocker/);
 	// One review round each: the local gate runs its reviewers once, the bot is never re-dispatched by hand.
 	assert.match(skill, /\*\*Review is never a loop\*\*/);
-	assert.match(skill, /Its reviewers run once\s+per task, the one review round[\s\S]{0,120}later\s+calls rerun only the checks/);
+	assert.match(skill, /Its reviewers run once\s+per branch, the one review round[\s\S]{0,120}later\s+calls rerun only the checks/);
+	assert.doesNotMatch(skill, /once\s+per task/);
 	assert.match(skill, /no manual workflow dispatch, which forces a re-review/);
+});
+
+test("shippediduda blocks a new PR whose files overlap an open or freshly merged PR", () => {
+	const skill = fs.readFileSync(new URL("../skills/engineering/shippediduda/SKILL.md", import.meta.url), "utf8");
+	const check = skill.slice(skill.indexOf("**Overlap check**"), skill.indexOf("`gh pr create`"));
+	assert.ok(skill.indexOf("**Overlap check**") > 0 && check.length > 0, "the overlap check comes before gh pr create");
+	assert.match(check, /git diff --name-only <default>\.\.\.HEAD/);
+	assert.match(check, /gh pr list --state open [^`]*--json number,title,headRefName,files/);
+	assert.match(check, /gh pr list --state merged [^`]*--search "merged:>=[^`]*--json number,title,files/);
+	assert.match(check, /this branch's\s+own PR/);
+	assert.match(check, /`CHANGELOG\.md` and lockfiles/);
+	assert.match(check, /Any file in common is a blocker: do not create the PR; report the overlapping PR numbers/);
 });
 
 test("shippediduda is generic: no Jobbi literals, no label or bot contract, no design machinery", () => {
