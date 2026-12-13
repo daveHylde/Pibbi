@@ -54,7 +54,7 @@
       "./node_modules/pi-btw/extensions/btw.ts",
       "./node_modules/pi-chrome/extensions/chrome-profile-bridge/index.ts",
       "./extensions/web-access.ts",
-      "./node_modules/remote-pi/dist"
+      "./vendor/remote-pi/dist"
     ],
     "skills": [
       "./skills",
@@ -96,20 +96,26 @@
   "dependencies": {
     "@juicesharp/rpiv-config": "^2.16.0",
     "@juicesharp/rpiv-todo": "2.16.0",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@napi-rs/keyring": "^1.3.0",
     "@narumitw/pi-tui-kit": "^0.75.0",
+    "@noble/ed25519": "^3.1.0",
     "@sting8k/pi-vcc": "0.12.1",
     "@tintinweb/pi-subagents": "0.26.3",
     "@typesafe-ai/sdk": "0.6.0",
+    "croner": "^10.0.1",
     "pi-btw": "0.8.1",
     "pi-chrome": "0.15.57",
     "pi-hermes-memory": "0.11.0",
     "pi-mcp-adapter": "7.0.1",
     "pi-web-access": "0.48.0",
+    "qrcode-terminal": "^0.12.0",
     "re2js": "^2.10.0",
-    "remote-pi": "0.7.0",
     "semver": "^7.8.6",
     "smol-toml": "^1.9.1",
-    "yaml": "^2.9.1"
+    "ws": "^8.21.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.4.3"
   },
   "scripts": {
     "smoke": "node --experimental-strip-types smoke.ts",
