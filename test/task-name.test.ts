@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import taskName, { meshSlug, parseAnswer, namingPrompt } from "../extensions/task-name.ts";
+import taskName, { meshSlug, parseAnswer, namingPrompt, shortName } from "../extensions/task-name.ts";
 
 test("meshSlug makes a remote-pi-safe lowercase slug of at most 32 characters", () => {
 	assert.equal(meshSlug("#212 Herdr tab naming"), "212-herdr-tab-naming");
@@ -14,6 +14,13 @@ test("parseAnswer reads SAME as unchanged and strips quotes", () => {
 	assert.equal(parseAnswer(" same.\n"), undefined);
 	assert.equal(parseAnswer('"#12 Herdr naming"'), "#12 Herdr naming");
 	assert.equal(parseAnswer(""), undefined);
+});
+
+test("task names are at most three words, an issue number counting as one", () => {
+	assert.equal(parseAnswer("#212 Herdr tab naming rules"), "#212 Herdr tab");
+	assert.equal(parseAnswer("Footer gauge colours"), "Footer gauge colours");
+	assert.equal(shortName("  Fix   the broker  "), "Fix the broker");
+	assert.match(namingPrompt(undefined, "rename tabs"), /1 to 3 words/);
 });
 
 test("namingPrompt offers SAME only when the session already has a name", () => {
@@ -112,6 +119,21 @@ test("a /name set by the user stops auto-naming, also after a restart", async ()
 	await restarted.fire("input", { text: "something else", source: "interactive" });
 	await restarted.settle();
 	assert.equal(restarted.getName(), "My name");
+});
+
+test("a long /name still gives herdr a three-word label", async () => {
+	process.env.HERDR_ENV = "1";
+	process.env.HERDR_PANE_ID = "w1:p1";
+	process.env.HERDR_TAB_ID = "w1:t1";
+	const h = harness({ reply: "SAME" });
+	await h.fire("session_start", {});
+	h.pi.setSessionName("Review the folio of all the worktrees");
+	await h.settle();
+	assert.equal(h.getName(), "Review the folio of all the worktrees");
+	assert.deepEqual(h.execs.slice(-2), [
+		["herdr", "pane", "rename", "w1:p1", "Review the folio"],
+		["herdr", "tab", "rename", "w1:t1", "Review the folio"],
+	]);
 });
 
 test("headless sessions are left alone", async () => {

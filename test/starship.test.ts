@@ -18,7 +18,7 @@
  */
 
 import assert from "node:assert/strict";
-import { cpSync, promises as fs, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, promises as fs, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -213,7 +213,7 @@ test("a status its extension coloured keeps that colour unless the config styles
 			palette: {},
 		})?.statuses as Array<{ text: string; style?: unknown }>;
 
-	// Pi's theme.fg in truecolor and in 256-colour mode; the sanitizer later drops the escapes.
+	// Pi's theme.fg in truecolor and in 256-colour mode, read from the text when no raw statuses come along.
 	assert.deepEqual(render("\x1b[38;2;255;204;0m112k/150k\x1b[39m")[0].style, {
 		foreground: { kind: "rgb", red: 255, green: 204, blue: 0 },
 	});
@@ -225,6 +225,55 @@ test("a status its extension coloured keeps that colour unless the config styles
 	});
 	// An uncoloured status keeps upstream's plain rendering.
 	assert.equal(render("112k/150k"), "● 112k/150k");
+});
+
+test("the footer Pi draws keeps a coloured status's colour, pinned by key or not", async () => {
+	// The render step sanitizes statuses before the module's values run, so this goes through renderStatusline,
+	// the function the footer calls, on a copy of dist laid out as in the repo (P1 imports ../../../extensions).
+	const root = mkdtempSync(path.join(os.tmpdir(), "pibbi-starship-render-"));
+	temporaries.push(root);
+	const dist = path.join(root, "vendor/pi-starship/dist");
+	cpSync(path.join(VENDOR_ROOT, "dist/chunks"), path.join(dist, "chunks"), { recursive: true });
+	const repo = path.resolve(VENDOR_ROOT, "../..");
+	for (const dir of ["extensions", "node_modules"]) symlinkSync(path.join(repo, dir), path.join(root, dir));
+	const index = path.join(dist, "index.ts");
+	writeFileSync(index, `${readFileSync(path.join(VENDOR_ROOT, "dist/index.ts"), "utf8")}\nexport { renderStatusline };\n`);
+	const configFile = path.join(root, "pi-starship.toml");
+	writeFileSync(
+		configFile,
+		'format = "(${extension_status.ctx-budget} )$extension_status"\n[extension_status]\nstyle = "bold white"\n',
+	);
+
+	const configChunk = readdirSync(path.join(dist, "chunks")).find(
+		(name) => name.endsWith(".ts") && readFileSync(path.join(dist, "chunks", name), "utf8").includes("function loadStarshipConfig"),
+	);
+	assert.ok(configChunk, "a vendored chunk defines loadStarshipConfig");
+	const { loadStarshipConfig } = (await import(pathToFileURL(path.join(dist, "chunks", configChunk)).href)) as {
+		loadStarshipConfig: (file: string) => { config: unknown; diagnostics: unknown[] };
+	};
+	const { renderStatusline } = (await import(pathToFileURL(index).href)) as {
+		renderStatusline: (config: unknown, runtime: unknown, width: number, trueColor: boolean) => { ansi: string };
+	};
+	const loaded = loadStarshipConfig(configFile);
+	assert.deepEqual(loaded.diagnostics, []);
+	const runtime = {
+		cwd: root,
+		thinkingLevel: "off",
+		turnCount: 0,
+		activeTools: new Map(),
+		isStreaming: false,
+		tokenTotals: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 },
+		usingSubscription: false,
+		gitBranch: null,
+		now: new Date(),
+		extensionStatuses: new Map([
+			["ctx-budget", "\x1b[38;2;245;158;11m112k/150k\x1b[39m"], // pinned in format: context-nudge's yellow gauge
+			["other", "\x1b[38;5;167mhey\x1b[39m"], // through $extension_status, 256-colour
+		]),
+	};
+	const { ansi } = renderStatusline(loaded.config, runtime, 80, true);
+	assert.match(ansi, /\x1b\[38;2;245;158;11m[^\x1b]*112k\/150k/);
+	assert.match(ansi, /\x1b\[38;5;167m[^\x1b]*hey/);
 });
 
 /** The one generated chunk holding the model module (the build hashes names). */
