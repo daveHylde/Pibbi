@@ -189,15 +189,20 @@ test("every chain template runs shipped templates, has one arguments slot and co
 
 test("shippediduda carries the mode table, generic identity, conditional verify gate and bounded loop", () => {
 	const skill = fs.readFileSync(new URL("../skills/engineering/shippediduda/SKILL.md", import.meta.url), "utf8");
-	// The mode table with all three modes and their step ranges.
+	// The mode table with every mode and its step range.
 	assert.match(skill, /\|\s+Mode\s+\|\s+Runs\s+\|\s+Ends\s+\|/);
 	for (const [mode, range] of [
 		["green", /steps 1–8/],
 		["draft", /steps 1–7/],
 		["auto", /steps 1–10/],
+		["cleanup", /step 11/],
 	] as const) {
 		assert.match(skill, new RegExp("\\|\\s+`" + mode + "`\\s+\\|\\s+" + range.source + " "), `${mode} row`);
 	}
+	// Auto keeps the worktree for /retro; only the explicit cleanup mode removes it.
+	assert.match(skill, /No mode but `cleanup` removes the worktree/);
+	assert.match(skill, /## 11\. Clean up \(cleanup\)[\s\S]*repo's worktree tool[\s\S]*## 12\. Report/);
+	assert.doesNotMatch(skill.split("## 11.")[0], /git worktree remove/);
 	// Invocation authorizes the mechanical steps; deployment stays unauthorized.
 	assert.match(skill, /Invoking `\/shippediduda` is the explicit shipping request/);
 	assert.match(skill, /Deployment[\s\S]{0,80}stay unauthorized/);

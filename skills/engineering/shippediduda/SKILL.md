@@ -1,7 +1,7 @@
 ---
 name: shippediduda
-description: "Ship it: ready PR, green checks, feedback handled, squash-merge, cleanup — or a named blocker. Modes: green|auto|draft."
-argument-hint: "[green|auto|draft] [#PR] [extra guidance]"
+description: "Ship it: ready PR, green checks, feedback handled, squash-merge — or a named blocker. Modes: green|auto|draft|cleanup."
+argument-hint: "[green|auto|draft|cleanup] [#PR] [extra guidance]"
 disable-model-invocation: true
 ---
 
@@ -13,23 +13,26 @@ the repo identity comes from the origin remote, never from anything written here
 
 ## Arguments and modes
 
-`/shippediduda [green|auto|draft] [#PR] [extra guidance]`
+`/shippediduda [green|auto|draft|cleanup] [#PR] [extra guidance]`
 
-- **Mode** is the first word only when it is exactly `green`, `auto` or `draft`; otherwise the mode is `green`.
+- **Mode** is the first word only when it is exactly `green`, `auto`, `draft` or `cleanup`; otherwise the mode is `green`.
 - **PR**: the next word (the first, when no mode was given), when it is `#123` or a bare number, picks an existing PR,
   whoever authored it. Without one, the current branch's open PR is the existing PR; with none, this run opens a new one.
 - **Guidance**: every remaining word.
 
 | Mode    | Runs       | Ends                                                                                        |
 | ------- | ---------- | ------------------------------------------------------------------------------------------- |
-| `green` | steps 1–8  | a ready PR: all checks green, feedback handled, every thread resolved or a named blocker      |
-| `draft` | steps 1–7  | a draft PR pushed (an existing PR keeps its draft/ready state); no waits                      |
-| `auto`  | steps 1–10 | the PR squash-merged, its issues closed, the worktree removed — or a named blocker            |
+| `green`   | steps 1–8  | a ready PR: all checks green, feedback handled, every thread resolved or a named blocker      |
+| `draft`   | steps 1–7  | a draft PR pushed (an existing PR keeps its draft/ready state); no waits                      |
+| `auto`    | steps 1–10 | the PR squash-merged, its issues closed, `<default>` pulled — or a named blocker; worktree kept |
+| `cleanup` | step 11    | a merged PR's worktree, branch and dev servers removed, or kept with a reason                 |
 
 **Invoking `/shippediduda` is the explicit shipping request.** It authorizes the commit, the push, the PR, and everything
 step 8 does to bring it green: fix commits and pushes, merging the default branch into the branch, review replies,
-resolving review threads. `auto` adds squash-merging this PR, closing its issues (step 10) and removing its local
-worktree and branch. Naming an existing PR authorizes all of that on it, merge included. Deployment, production changes
+resolving review threads. `auto` adds squash-merging this PR, closing its issues and pulling the main checkout
+(step 10). **No mode but `cleanup` removes the worktree, its branch or its dev servers**: the user may run `/retro` on
+the session first, so local cleanup is its own explicit run, `/shippediduda cleanup`. Naming an existing PR authorizes
+all of that on it, merge included. Deployment, production changes
 and any other PR stay unauthorized.
 
 **Bound the loop** (green and auto, steps 8–9): a blocker, the third failed round on one cause (the same check or finding
@@ -138,7 +141,7 @@ Then push and:
 - **Existing PR**: update the body with `gh pr edit <n> --body-file …` when this run changed what it says. In green
   and auto, a draft is marked ready with `gh pr ready <n>`; draft mode leaves its state as it is.
 
-**Draft mode ends here**: go to step 11.
+**Draft mode ends here**: go to step 12.
 
 ### The PR body
 
@@ -213,7 +216,7 @@ or a subagent where you can; each is one bounded wait, never a polling loop of t
 5. **Prove it.** Re-run the thread query: the count of `isResolved: false` threads is zero apart from named blockers,
    otherwise back to 3. Then one CI wait (1) after the last push.
 
-Each pass through 1–5 is a round under **Bound the loop**. **Green mode ends here**: go to step 11.
+Each pass through 1–5 is a round under **Bound the loop**. **Green mode ends here**: go to step 12.
 
 ## 9. Check the merge gate (auto)
 
@@ -242,7 +245,7 @@ When a line fails, act and check the gate again:
 
 Each gate round counts under **Bound the loop**. Done when every gate line holds for one head SHA.
 
-## 10. Merge and clean up (auto)
+## 10. Merge (auto)
 
 1. **Merge.**
 
@@ -262,16 +265,26 @@ Each gate round counts under **Bound the loop**. Done when every gate line holds
    progress comment naming the merge commit and what remains.
 3. **Main checkout.** Find it with `git worktree list` (first entry). When it is clean and on `<default>`,
    `git -C <main checkout> pull --ff-only`; otherwise leave it and say so.
-4. **Worktree.** Stop the dev servers and watchers this session started from the worktree, by their PIDs. When the
-   worktree has uncommitted changes that are not this task's, or commits missing from the merged head
+
+Leave the worktree, its branch and its dev servers as they are: step 11 removes them, only in `cleanup` mode.
+
+Done when the PR is merged and every issue is closed or commented as above.
+
+## 11. Clean up (cleanup)
+
+The PR is the one named, else the current branch's (`gh pr view <n> --json number,state,headRefName,headRefOid`). It
+must be `MERGED`; anything else ends the run with a note. Steps 1–10 do not run.
+
+1. **Dev servers.** Stop the dev servers and watchers this session started from the worktree, by their PIDs.
+2. **Worktree.** When the worktree has uncommitted changes, or commits missing from the merged head
    (`git log --oneline <headRefOid>..HEAD` is not empty), keep it and report why. Otherwise remove it from the main
    checkout with the repo's worktree tool (or `git worktree remove` where there is none), deleting the branch with
    force: git does not see a squash merge as merged.
+3. **Main checkout.** Pull it as in step 10.3 when the merge has not reached it yet.
 
-Done when the PR is merged, every issue is closed or commented as above, and the worktree is removed or kept with a
-reason.
+Done when the worktree is removed or kept with a reason.
 
-## 11. Report
+## 12. Report
 
 - the PR URL and mode; in auto, the merge commit, or the blocker that stopped the merge with what was tried and the
   next step;
@@ -282,4 +295,6 @@ reason.
 - the checks that ran (each failure and its fix, and any that did not run) and the final CI result, or CI pending in
   draft mode;
 - the unresolved-thread count and any blocker;
-- in auto, the main checkout fast-forward and the worktree removal, or why either was skipped.
+- in auto, the main checkout fast-forward or why it was skipped, and that the worktree stays for `/retro` until
+  `/shippediduda cleanup #<n>`;
+- in cleanup, the worktree removal or why it was kept.
