@@ -49,7 +49,7 @@ test("general-purpose subagents only make fully specified mechanical writes", ()
 test("➜ states where the session stands and suggests the agent's next step as a command, never a task for the user", () => {
 	const body = CORE_RULES.find((rule) => rule.id === "output-style")?.body ?? "";
 	expect(body.includes("➜ next action (who does what)")).toBe(false);
-	expect(body.includes("➜ ends a final reply with where the session stands and your suggested next step, as a command the user could send")).toBe(true);
+	expect(body.includes("➜ says where the session stands, then your suggested next step as a command the user could send")).toBe(true);
 	expect(body.includes("no user tasks, else omit")).toBe(true);
 });
 
