@@ -907,6 +907,14 @@ function _persistModelDefault(provider, modelId) {
 let _currentTurnId = null;
 // Module-level pi reference
 let _pi = null;
+// Pibbi patch R3: a session's pi throws once it is replaced or disposed, so the
+// notices below are best-effort, as _emitRelayState already is.
+function _sendToSession(message) {
+    try {
+        _pi?.sendMessage(message);
+    }
+    catch { /* stale pi — the notice is advisory */ }
+}
 // Plan/57 — Bridge to pi-ask's clarification-flow events. null until the
 // extension factory wires it (and null if the SDK exposes no events bus).
 let _extensionUiBridge = null;
@@ -1122,7 +1130,7 @@ function _inspectPeerRecord(record) {
 }
 function _reportRevocationByFingerprint(canonicalOwnerPubkey) {
     const fingerprint = _runtimeOwnerFingerprint(canonicalOwnerPubkey);
-    _pi?.sendMessage({
+    _sendToSession({
         customType: "remote-pi:mesh-revoked",
         content: `🔒 Revoked by Owner ${fingerprint}…\n\n` +
             `The mobile app for this Owner removed this PC from the mesh. ` +
@@ -1491,7 +1499,7 @@ async function _renameAgent(newName) {
     }
     if (wasStarted && !_disposed)
         await _cmdStart(ctx); // relay back up → roomIdFor(cwd, assigned)
-    _pi?.sendMessage({
+    _sendToSession({
         customType: "remote-pi:name-assigned",
         content: assigned === newName
             ? `Mesh name: ${assigned}`
@@ -1743,7 +1751,7 @@ async function _handlePairRequest(relay, appPeerId, inner, hasListenerAuthority)
     // Notify local RPC clients (e.g. Cockpit) that pairing completed, so they can
     // close the QR screen and show the new device. Pure data event (display:false)
     // — still emitted to the RPC stdout via the session stream.
-    _pi?.sendMessage({
+    _sendToSession({
         customType: "remote-pi:paired",
         content: `Paired with ${inner.device_name}`,
         details: { name: inner.device_name, peerId: appPeerId, pairedAt },
@@ -1795,14 +1803,20 @@ const extension = (pi) => {
     if (applied.has(pi))
         return; // this session's pi was already wired
     applied.add(pi);
-    _pi = pi;
+    // Pibbi patch R1: an in-process subagent session (pi-subagents) reuses this
+    // module instance and runs the factory with its own pi, which goes stale when
+    // the subagent is disposed. Only the first pi binds here; a later one takes
+    // over in session_start when it has the UI, or once the owner shut down.
+    _pi ??= pi;
     // Plan/57 — bridge @eko24ive/pi-ask clarification flows to the paired app.
     // Inert when pi-ask isn't installed (no events fire) or the SDK exposes no
     // events bus. ask_user without pi-ask doesn't exist, so this never breaks a
     // Pi that doesn't use the extension. Dispose any prior bridge first so a
     // factory re-run (new pi session) can't leak subscriptions or double-send.
-    _extensionUiBridge?.dispose();
-    _extensionUiBridge = createExtensionUiBridge(pi, _broadcastToActive);
+    if (_pi === pi) {
+        _extensionUiBridge?.dispose();
+        _extensionUiBridge = createExtensionUiBridge(pi, _broadcastToActive);
+    }
     // Plano 19: ensure ~/.pi/remote/{sessions,skills}/ exist and deploy the
     // agent-network skill on first load. resources_discover lets Pi find it.
     try {
@@ -2053,6 +2067,12 @@ const extension = (pi) => {
     // New session. Fires on startup/new/fork/reload/resume; the ctx is always
     // bound to the current session.
     pi.on("session_start", (_event, ctx) => {
+        // Pibbi patch R1: a session with the UI is the user's; a subagent binds
+        // without one and leaves the owner's pi, ctx, bridge and relay alone.
+        if (!_pi || ctx.hasUI)
+            _pi = pi;
+        if (_pi !== pi)
+            return;
         _lastEventCtx = ctx;
         // session_shutdown disposes per-session pi-ask subscriptions. A host that
         // reuses this module instance does NOT re-run the factory, so rebind the
@@ -2144,6 +2164,12 @@ const extension = (pi) => {
     // best-effort: every step is guarded so a partially-initialised instance
     // (e.g. shutdown lands mid-`_cmdRoot`) tears down without throwing.
     pi.on("session_shutdown", async () => {
+        // Pibbi patch R2: a subagent's shutdown must not tear down the owner's
+        // mesh and relay. The owner's releases _pi so the replacement session's
+        // factory or session_start binds its own.
+        if (_pi !== pi)
+            return;
+        _pi = null;
         // Revoke async authority synchronously, before any teardown await. `_disposed`
         // blocks the outgoing continuation immediately; the root and candidate
         // generations keep queued work stale even if a same-module session_start
@@ -2899,7 +2925,7 @@ async function _cmdPair(ctx, args = "") {
     // content string renders correctly without raw escape bytes.
     if (_pi) {
         const qrAscii = renderQRAscii(qrUri);
-        _pi.sendMessage({
+        _sendToSession({
             customType: "remote-pi:pair-code",
             content: `📱 Scan to pair:\n\n${qrAscii}\n` +
                 `📋 Or copy this pairing code (camera-less devices):\n\n${qrUri}`,
@@ -3911,7 +3937,7 @@ async function _cmdJoin(ctx) {
         // accident and causes cross-folder name ping-pong across restarts. The clean
         // name (wizard / explicit `agent_name`) already lives in config or re-derives
         // from `basename(cwd)`; the event above carries the live `#N` for the UI.
-        _pi?.sendMessage({
+        _sendToSession({
             customType: "remote-pi:name-assigned",
             content: assigned === requestedName
                 ? `Mesh name: ${assigned}`

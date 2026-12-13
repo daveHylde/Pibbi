@@ -534,6 +534,14 @@ async function checkPublished(): Promise<void> {
 		),
 		`${published.filter((file) => file.startsWith("vendor/pi-opencode-go-rotation/")).length} files from the vendored rotation`,
 	);
+	// remote-pi's dist reads its skill and service templates relative to itself.
+	check(
+		"vendor/remote-pi/ ships in the tarball",
+		["package.json", "LICENSE", "dist/index.js", "skills/agent-network/SKILL.md", "service-templates/systemd.service.template"].every((file) =>
+			published.includes(`vendor/remote-pi/${file}`),
+		),
+		`${published.filter((file) => file.startsWith("vendor/remote-pi/")).length} files from the vendored remote-pi`,
+	);
 }
 
 /**
@@ -590,6 +598,15 @@ async function checkBundled(agentDir: string, cwd: string): Promise<void> {
 		"vendored pi-opencode-go-rotation registers /opencode once, from vendor/",
 		opencode.length === 1 && opencode[0].sourceInfo?.path === opencodeEntry,
 		opencode.map((c) => c.sourceInfo?.path).join(", ") || "not found",
+	);
+
+	// The patched remote-pi registers /remote-pi once, from inside the package (not a node_modules copy).
+	const remotePi = commands.filter((c) => c.name === "remote-pi" && c.source === "extension");
+	const remotePiEntry = path.join(PKG_ROOT, "vendor", "remote-pi", "dist", "index.js");
+	check(
+		"vendored remote-pi registers /remote-pi once, from vendor/",
+		remotePi.length === 1 && remotePi[0].sourceInfo?.path === remotePiEntry,
+		remotePi.map((c) => c.sourceInfo?.path).join(", ") || "not found",
 	);
 }
 
