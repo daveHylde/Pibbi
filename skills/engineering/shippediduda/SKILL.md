@@ -152,8 +152,11 @@ compare this branch with the others:
    own PR (`headRefName` equal to this branch).
 3. PRs merged in the last 24 hours:
    `gh pr list --state merged --limit 100 --search "merged:>=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)" --json number,title,files,mergeCommit`,
-   keeping only those not in this branch: `git merge-base --is-ancestor <mergeCommit.oid> HEAD` fails. One the
-   branch already contains is work it builds on, not a duplicate.
+   keeping only those merged after this branch forked. The fork point is the parent of the branch's oldest
+   first-parent commit, so a later merge of `<default>` does not move it:
+   `fork=$(git rev-list --first-parent HEAD --not origin/<default> | tail -1)^`; a PR counts when
+   `git merge-base --is-ancestor <mergeCommit.oid> $fork` fails. One merged before the fork is work the branch
+   builds on, not a duplicate.
 4. Intersect the file lists, ignoring shared append-only files: `CHANGELOG.md` and lockfiles (`*.lock`,
    `*-lock.json`, `*-lock.yaml`).
 
