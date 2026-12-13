@@ -522,6 +522,10 @@ call, and user messages, replies and Pi's plain notices in that same column.
   any other tool's result text. Loading a skill never expands.
 - **Last turn's diff.** `/diff` and `ctrl+shift+o` post every `edit`/`write`
   diff from the last agent run, file by file; with none it says so.
+- **`!!` output you can dismiss.** `!!cmd` streams its output tail into a panel
+  above the editor instead of a chat card (`extensions/bang-panel.ts`). Esc
+  aborts it while it runs; the first Esc after it finishes closes the panel.
+  Nothing is saved to the session. Single `!cmd` keeps Pi's card.
 
 **Requirement: a [Nerd Font](https://www.nerdfonts.com), Mono** — the same
 requirement as the [status icons](#status-icons). The row glyphs are Nerd Font
