@@ -259,7 +259,7 @@ test("the extension loads before roles, so the role check sees the rewritten /sk
 
 test("bare and /skill: commands show the SKILL.md argument-hint, else [context]", () => {
 	const commands = [
-		skill("spec-branch", "productivity"),
+		skill("spec-branch", "pibbi"),
 		skill("tdd"),
 		skill("diff"),
 		skill("session"),

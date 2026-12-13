@@ -224,7 +224,7 @@ test("loadRoles_NoRepoRoles_ShipsDeveloperAndDesignerPresets", async () => {
 		["designer", "developer"],
 	);
 	const developer = byName(cwd, "developer");
-	for (const suite of ["engineering", "productivity", "misc", "in-progress"]) {
+	for (const suite of ["engineering", "productivity", "misc", "in-progress", "pibbi"]) {
 		assert.equal(skillAllowed(developer, { name: "any", suite }), true, suite);
 	}
 	for (const id of ["worktree-changes", "process-waits", "user-input", "output-style", "subagent-dispatch", "main-thread-writes", "one-slice", "human-steps", "smallest-change"]) {
@@ -237,6 +237,11 @@ test("loadRoles_NoRepoRoles_ShipsDeveloperAndDesignerPresets", async () => {
 	assert.equal(skillAllowed(designer, { name: "software-factory", suite: "in-progress" }), false);
 	assert.equal(skillAllowed(designer, { name: "grilling", suite: "productivity" }), true);
 	assert.equal(skillAllowed(designer, { name: "setup-pre-commit", suite: "misc" }), true);
+	// Pibbi's skills that sat in productivity/ before skills/pibbi/ existed stay with the designer.
+	for (const name of ["catch", "pibbi-daddy", "spec-branch", "auto-handoff"]) {
+		assert.equal(skillAllowed(designer, { name, suite: "pibbi" }), true, name);
+	}
+	assert.equal(skillAllowed(designer, { name: "shippediduda", suite: "pibbi" }), false);
 	assert.equal(ruleAllowed(designer, "user-input", "pibbi_user_input"), true);
 	assert.equal(ruleAllowed(designer, "output-style", "pibbi_output_style"), true);
 	assert.equal(ruleAllowed(designer, "worktree-changes", "pibbi_worktree_changes"), false);

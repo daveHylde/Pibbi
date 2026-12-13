@@ -133,7 +133,7 @@ Every piece is separately switchable, and no switch rewrites another:
 costs: short descriptions and rule bullets for the tools Pibbi ships, lazy tool
 groups (`chrome`, `remote`, `workflow`, `jev`, `memory`) that the model declares
 with `enable_tools` when it needs them (its description lists only the lazy groups), a
-300-line default for `read`, a capped skill index (a lazy group's skill joins it
+300-line default for `read`, a skill index with every description whole (a lazy group's skill joins it
 when the group is enabled) followed by one line naming the slash-only skills
 (`disable-model-invocation`), so rules that cite `/shippediduda` resolve, bash
 output cut to head + tail with the full log on disk, rarely used todo/Agent
@@ -194,8 +194,8 @@ Exactly these nine rules ship; together they stay under 4 KB of always-on contex
 | --- | --- | --- |
 | `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean. |
 | `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. |
-| `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; offer `grill-me`/`grill-with-docs` only when the task is unclear; with no user present, take the recommended option and report it. |
-| `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ says where the session stands and suggests the agent's next step as a command you could send (`PR merged, worktree kept for review — next /retro`), never a task for you. |
+| `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; a skill's markdown question format (grilling's `❓ Q1 … ➡️`) becomes one card per question, recommended answer first; offer `grill-me`/`grill-with-docs` only when the task is unclear; with no user present, take the recommended option and report it. |
+| `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ says where the session stands and suggests the agent's next step as a command you could send (`PR merged — next /retro`), never a task for you. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and custom thinking level; pin a model only when the task demands that exact model. |
 | `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes, open reading goes to Explore or Researcher; run the repo's checks while working; the verify gate reviews once, at ship. |
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
@@ -242,8 +242,8 @@ Two presets ship, and `developer` is the default.
 
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
-| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress` | all nine | icons, LSP, DAP, jev |
-| `designer` | `productivity`, `misc` | `user-input`, `output-style` | icons |
+| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all nine | icons, LSP, DAP, jev |
+| `designer` | `productivity`, `misc`, plus `catch`, `pibbi-daddy`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
 
 - `/role` rotates to the next role, `/role <name>` picks one, `/role list`
   shows every role, marks the active and the default one, and lists any
@@ -989,17 +989,18 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
 vendored into `skills/` — 40 skills, MIT, upstream commit recorded in
-[`THIRD-PARTY.md`](THIRD-PARTY.md), with Pibbi's own skills beside them (47 in
-total). Nothing is required from you: they are
+[`THIRD-PARTY.md`](THIRD-PARTY.md), with Pibbi's own skills beside them in
+`skills/pibbi/` (47 in total). Nothing is required from you: they are
 discoverable as `/<name>` and `/skill:<name>` (and advertised to the model when
 the skill is model-invocable) as soon as the package loads.
 
 | Suite | Skills | For |
 | --- | --- | --- |
-| `engineering/` | 23 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `shippediduda`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills`, `spin-up-local`, `stop-local` |
-| `productivity/` | 11 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents`, `catch`, `spec-branch`, `auto-handoff`, `pibbi-daddy` |
+| `engineering/` | 20 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills` |
+| `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
 | `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
+| `pibbi/` | 7 | Pibbi's own: `shippediduda`, `spec-branch`, `auto-handoff`, `catch`, `pibbi-daddy`, `spin-up-local`, `stop-local` |
 
 The everyday loop, out of the box:
 
@@ -1016,22 +1017,23 @@ prompt template or another command already holds stays theirs, and commands are
 not listed in the system prompt, so the short form costs no context.
 
 A prompt template ships in `prompts/` only when Pibbi adds real instructions on
-top of the skill: `/implement`, `/implement-spec`, `/to-spec` and `/to-tickets`.
+top of the skill: `/implement`, `/implement-spec`, `/retro` and `/to-spec`.
 Each keeps its skill's description; `test/prompts.test.ts` fails if one drifts.
+`/to-tickets` is Matt's skill as written.
 
 One template wraps no skill: `/spec-n-ticket [context]` chains `/to-spec` and
 `/to-tickets` on the same conversation, for the usual case where the spec is the
-only review gate. It reads both templates and follows them in order, so it keeps
-`/to-spec`'s editor review; _Cancel_ stops before any tickets, and _Publish_ hands
-the published spec issue to `/to-tickets`. The two stay separate commands because
+only review gate. It follows the `/to-spec` template, so it keeps its editor
+review; _Cancel_ stops before any tickets, and _Publish_ hands the published spec
+issue to the `to-tickets` skill. The two stay separate commands because
 `/to-tickets` also takes plans, conversations, wayfinder maps and old specs, gets
 re-run alone when a spec changes or a breakdown is too coarse, and a spec often
 sits for review before its breakdown.
 
 Upstream's `deprecated/` suite is excluded on purpose: dead workflows only
-mislead the model. The snapshot is verbatim apart from shortened
-`description`s, so upstream's maintenance cadence
-applies — Pibbi refreshes it on an upstream release and records the new commit
+mislead the model. Matt's four suites are his snapshot byte for byte, and
+Pibbi's changes live in `skills/pibbi/`, the `prompts/` wrappers and its core
+rules, so upstream's maintenance cadence applies — Pibbi refreshes it on an upstream release and records the new commit
 (see [`THIRD-PARTY.md`](THIRD-PARTY.md#refreshing-the-snapshot)).
 
 The vendored suite READMEs speak of upstream's plugin — suites excluded until
