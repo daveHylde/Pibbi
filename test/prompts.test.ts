@@ -305,7 +305,11 @@ test("Matt's suite folders hold no Pibbi skill and no Pibbi text", () => {
 	const pibbiSkills = fs.readdirSync(path.join(PACKAGE_ROOT, "skills", "pibbi")).filter((name) =>
 		fs.existsSync(path.join(PACKAGE_ROOT, "skills", "pibbi", name, "SKILL.md")),
 	);
-	assert.ok(pibbiSkills.includes("shippediduda"), "skills/pibbi/ lists Pibbi's skills");
+	assert.deepEqual(
+		pibbiSkills.sort(),
+		["auto-handoff", "catch", "pibbi-daddy", "shippediduda", "spec-branch", "spin-up-local", "stop-local"],
+		"all seven Pibbi skills live in skills/pibbi/",
+	);
 	const found: string[] = [];
 	for (const suite of ["engineering", "productivity", "misc", "in-progress"]) {
 		const dir = path.join(PACKAGE_ROOT, "skills", suite);
