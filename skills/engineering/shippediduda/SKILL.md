@@ -114,6 +114,12 @@ Also fix the repo's own trackers the work makes wrong, in its triage vocabulary 
 - A tracker issue this change completes (a `ready-for-human` / `ready-for-agent` issue, say): move durable guidance to
   its owning README or runbook, then close it (`Closes #N` in the PR body for code work). Remaining rollout steps the
   change adds go in a new issue for a human, linked from the PR.
+- **Post-deploy label.** Check `gh label list` and the repo's issue-tracker docs for a label marking steps that wait on
+  a production release (e.g. `after-prod-deploy`). When the repo has one, every rollout issue this run opens or
+  updates whose steps need this change live gets it (`gh issue edit <N> --add-label <label>`), with the body format
+  the repo documents for it (typically a first line naming the PR the steps wait on, and pre-deploy checks under their
+  own heading). Steps that need no release (hand-applied manifests, console settings) do not get it. Open such an
+  issue once the PR exists (step 7), so it can name the PR, then link it from the PR body.
 - A README or AGENTS.md claim the change makes incomplete or wrong.
 
 Report the issues you linked, or say plainly that you found none.
@@ -141,6 +147,8 @@ Then push and:
   business; do not add any.
 - **Existing PR**: update the body with `gh pr edit <n> --body-file …` when this run changed what it says. In green
   and auto, a draft is marked ready with `gh pr ready <n>`; draft mode leaves its state as it is.
+- **Rollout issue** (step 5): open or update it now that the PR number is known, labelled and formatted as step 5
+  says, and add its link to the PR body's Follow-ups.
 
 **Draft mode ends here**: go to step 12.
 
@@ -263,7 +271,8 @@ Each gate round counts under **Bound the loop**. Done when every gate line holds
    `gh issue view <N> --json state`, and close one GitHub left open with
    `gh issue close <N> --comment "Fixed by <merge commit URL>"`. Every other issue the PR body references
    (`Part of #N`, a bare `#N`) is closed the same way only when this merge fully resolves it; otherwise it gets a
-   progress comment naming the merge commit and what remains.
+   progress comment naming the merge commit and what remains. A post-deploy issue (step 5) stays open with its label;
+   when the repo's format names the merge commit, fill it in now.
 3. **Main checkout.** Find it with `git worktree list` (first entry). When it is clean and on `<default>`,
    `git -C <main checkout> pull --ff-only`; otherwise leave it and say so.
 
