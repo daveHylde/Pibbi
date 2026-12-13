@@ -210,12 +210,12 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /Where the harness provides a `verify_gate` tool \(Pibbi\), call it/);
 	// A review bot outside the required checks gates on its review of the head SHA, in step 8 and the merge gate.
 	assert.match(skill, /\*\*Review bot\.\*\*[\s\S]{0,200}its review of the PR head SHA/);
-	assert.match(skill, /\*\*Review bot\*\* \(when 8\.1 found one\): its latest review covers this head SHA/);
-	// A bot that reviews once per PR is neither waited on nor re-requested after a fix push, in every place that gates on it.
-	assert.match(skill, /\*\*once-per-PR bot\*\*[\s\S]{0,200}after a fix push, neither\s+wait nor request another review/);
-	assert.match(skill, /reviewed that head \(a once-per-PR\s+bot: any review\)/);
-	assert.match(skill, /covers this head SHA \(a once-per-PR bot, 8\.1: any review\)/);
-	assert.match(skill, /a reviewed once-per-PR bot: none/);
+	// Any review bot reviews a PR once: never waited on nor re-requested after a fix push, in every place that gates on it.
+	assert.match(skill, /done after its first review, whatever the bot does on later pushes: after a fix push, neither\s+wait for nor\s+request another review/);
+	assert.match(skill, /any review bot \(1\) has reviewed the PR once \(any head\)/);
+	assert.match(skill, /\*\*Review bot\*\* \(when 8\.1 found one\): it has reviewed the PR once \(any head\)/);
+	assert.match(skill, /Review bot has not reviewed the PR yet/);
+	assert.doesNotMatch(skill, /once-per-PR/);
 	assert.match(skill, /## 12\. Report[\s\S]*fix commits unreviewed by the bot/);
 	// Real findings are fixed without asking; wrong ones get an evidence reply, never a code change.
 	assert.match(skill, /\*\*fix it\*\* when it is real/);
@@ -237,6 +237,10 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /third failed round on one cause/);
 	assert.match(skill, /sixth round overall/);
 	assert.match(skill, /named blocker/);
+	// One review round each: the local gate runs its reviewers once, the bot is never re-dispatched by hand.
+	assert.match(skill, /\*\*Review is never a loop\*\*/);
+	assert.match(skill, /Its reviewers run once\s+per task, the one review round[\s\S]{0,120}later\s+calls rerun only the checks/);
+	assert.match(skill, /no manual workflow dispatch, which forces a re-review/);
 });
 
 test("shippediduda is generic: no Jobbi literals, no label or bot contract, no design machinery", () => {
