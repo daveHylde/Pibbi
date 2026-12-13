@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -10,11 +10,13 @@ process.env.HOME = tmp;
 delete process.env.REMOTE_PI_DAEMON;
 process.chdir(tmp);
 const remotePi = await import("../vendor/remote-pi/dist/index.js");
+after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
+type Message = { customType?: string };
 
 /** A fake extension API: records handlers, commands, messages and pi.events subscriptions; every other method is a no-op. */
-function fakePi(sendMessage: (message: unknown) => void) {
+function fakePi(sendMessage: (message: Message) => void) {
 	const handlers = new Map<string, Handler[]>();
 	const commands = new Map<string, (args: string, ctx: unknown) => Promise<void>>();
 	const subscriptions: string[] = [];
@@ -36,23 +38,32 @@ const stale = () => {
 	throw new Error("This extension ctx is stale after session replacement or reload");
 };
 
-test("a subagent's run of remote-pi leaves the main session's pi, bridge and mesh in charge", async () => {
-	const sent: unknown[] = [];
+test("after a subagent's run of remote-pi, /remote-pi rename and mesh messages still reach the main session", async () => {
+	const sent: Message[] = [];
 	const main = fakePi((message) => sent.push(message));
 	remotePi.default(main.pi);
 	await main.emit("session_start", ctx(true), { type: "session_start", reason: "startup" });
 
-	// pi-subagents: the child reuses this module instance, binds without a UI, then is shut down.
+	// pi-subagents: the child reuses this module instance, binds without a UI, runs a turn, then is shut down.
 	const child = fakePi(stale);
 	remotePi.default(child.pi);
 	await child.emit("session_start", ctx(false), { type: "session_start", reason: "startup" });
+	await child.emit("message_end", ctx(false), { type: "message_end", message: { role: "assistant", content: [] } });
 	await child.emit("session_shutdown", ctx(false), { type: "session_shutdown", reason: "quit" });
 
 	assert.deepEqual(child.subscriptions, [], "the UI bridge stays bound to the main session");
+	assert.deepEqual(remotePi._getMessageBufferForTest(), [], "the subagent's messages stay out of the phone's session sync");
 	assert.equal(remotePi._getDisposedForTest(), false, "the child's shutdown does not dispose the main session's remote-pi");
 
-	await main.commands.get("remote-pi rename")!("pibbi-174", ctx(true));
+	remotePi._setMeshNodeForTest({ rename: async (name: string) => name });
+	try {
+		await main.commands.get("remote-pi rename")!("pibbi-174", ctx(true));
+	} finally {
+		remotePi._setMeshNodeForTest(null);
+	}
+	assert.deepEqual(sent.map((message) => message.customType), ["remote-pi:name-assigned"], "the rename notice reaches the main session's pi");
+
 	remotePi._deliverMeshMessageToAgentForTest({ from: "peer", id: "m1", re: null, body: "hello" });
 	await new Promise((resolve) => setTimeout(resolve, 10));
-	assert.equal(sent.length, 1, "mesh messages reach the main session's pi, not the disposed child's");
+	assert.equal(sent.length, 2, "mesh messages reach the main session's pi, not the disposed child's");
 });

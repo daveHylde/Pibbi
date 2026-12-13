@@ -276,8 +276,9 @@ are Pibbi `dependencies` at upstream's ranges, so `vendor/` resolves them;
 
 ### The three local patches
 
-All in `dist/index.js`, each marked `Pibbi patch R<n>`; `dist/index.js.map` is
-upstream's and does not reflect them. They fix one failure: Pi caches extension
+All in `dist/index.js`, each marked `Pibbi patch R<n>`, plus R1's test hook
+declared in `dist/index.d.ts`; `dist/index.js.map` is upstream's and does not
+reflect them. They fix one failure: Pi caches extension
 modules, so an in-process subagent (pi-subagents) reuses remote-pi's module and
 runs its factory with its own `pi`, which goes stale when the subagent is
 disposed. Upstream then holds that stale `pi`, and the next `/remote-pi`
@@ -287,9 +288,14 @@ agent's `extensions:` allowlist or `exclude_extensions` applies.
 
 - **R1 — the session with the UI owns remote-pi.** The factory binds `_pi` and
   the pi-ask UI bridge only when no session owns them (`_pi ??= pi`).
-  `session_start` takes ownership when its ctx has the UI or nothing owns it;
-  any other session (a subagent, which binds without a UI) returns before
-  touching the owner's ctx, bridge or relay.
+  `session_start` takes ownership (and rebinds the bridge) when its ctx has the
+  UI or nothing owns it; any other session (a subagent, which binds without a
+  UI) returns before touching the owner's ctx. That session's input, model,
+  thinking, agent, turn, message, tool and compaction handlers are registered
+  through `onOwned` and do nothing, so its turns never reach the relay, the
+  message buffer the phone syncs from, or the run state that gates mesh
+  delivery. Its tools and commands still work. `_setMeshNodeForTest` is the
+  test hook `test/remote-pi.test.ts` joins a stub mesh with.
 - **R2 — only the owner's shutdown tears down.** A subagent's
   `session_shutdown` used to dispose the bridge and close the owner's mesh and
   relay; it is now a no-op. The owner's clears `_pi`, so a replacement session
@@ -308,13 +314,18 @@ nothing else needs, and keep `test/remote-pi.test.ts` against the package.
 ### Refreshing the snapshot
 
 ```bash
-npm pack remote-pi@<version>      # in an empty temp dir
-tar -xzf remote-pi-<version>.tgz  # then replace vendor/remote-pi/ with package/
-# re-apply R1–R3 above by hand (grep the old copy for "Pibbi patch"), and match
-# Pibbi's dependencies to the new package.json's
-node --experimental-strip-types --test test/remote-pi.test.ts
+tmp=$(mktemp -d)                  # from the repo root
+npm pack remote-pi@<version> --pack-destination "$tmp"
+tar -xzf "$tmp"/remote-pi-<version>.tgz -C "$tmp"
+rm -rf vendor/remote-pi && cp -r "$tmp"/package vendor/remote-pi
+# re-apply R1–R3 above by hand (`git grep "Pibbi patch" HEAD -- vendor/remote-pi`),
+# match Pibbi's dependencies to the new package.json's, then:
+npm install
 UPDATE_VENDOR_BASELINE=1 node --experimental-strip-types --test test/provider-agnostic.test.ts
+npm test && npx tsc --noEmit && npm run smoke
 ```
+
+Update the version in this section and the CHANGELOG entry in the same commit.
 
 ## Mikey O'Brien's pi-tidy-tools
 

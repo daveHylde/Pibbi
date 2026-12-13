@@ -118,6 +118,8 @@ export declare function _getPendingSteerIdsForTest(text: string): string[];
 /** Test-only: override the bound AgentSession so a spy can capture the
  *  content handed to `sendUserMessage` (plan/30 multimodal ingest). */
 export declare function _setPiForTest(pi: unknown): void;
+/** Pibbi patch R1 test hook: stand in for the joined mesh node. */
+export declare function _setMeshNodeForTest(node: unknown): void;
 /** Test-only: exposes pending reconnect timer state. */
 export declare function _hasPendingReconnect(): boolean;
 /**

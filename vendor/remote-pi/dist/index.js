@@ -872,6 +872,10 @@ export function _getPendingSteerIdsForTest(text) {
 export function _setPiForTest(pi) {
     _pi = pi;
 }
+/** Pibbi patch R1 test hook: stand in for the joined mesh node. */
+export function _setMeshNodeForTest(node) {
+    _meshNode = node;
+}
 /**
  * Persist a model change to the PROJECT settings (`<cwd>/.pi/settings.json`) so
  * a model picked from the app survives a Pi/daemon restart. `pi.setModel` only
@@ -1817,6 +1821,10 @@ const extension = (pi) => {
         _extensionUiBridge?.dispose();
         _extensionUiBridge = createExtensionUiBridge(pi, _broadcastToActive);
     }
+    // Pibbi patch R1: the turn, message, tool, model and compaction handlers run
+    // for the owning session only, so a subagent's turns never reach the relay,
+    // the message buffer or the run state.
+    const onOwned = (event, handler) => pi.on(event, (...args) => (_pi === pi ? handler(...args) : undefined));
     // Plano 19: ensure ~/.pi/remote/{sessions,skills}/ exist and deploy the
     // agent-network skill on first load. resources_discover lets Pi find it.
     try {
@@ -1849,7 +1857,7 @@ const extension = (pi) => {
     // connected owner. 'extension' source is our own sendUserMessage call
     // from routeClientMessage, which already set _currentTurnId — skip to
     // avoid a double turnId.
-    pi.on("input", (event) => {
+    onOwned("input", (event) => {
         // Transparent control channel: a `CTRL_PREFIX`-tagged input from an RPC
         // client (Cockpit button) toggles the relay. Run it and SWALLOW the input
         // (`action:"handled"`) so it never reaches the LLM or the transcript.
@@ -1871,7 +1879,7 @@ const extension = (pi) => {
     // SDK fires model_select on settings load + every user switch. We cache the
     // friendly name and broadcast a room_meta_update so the relay can fan it
     // out to subscribed apps without needing a new pair.
-    pi.on("model_select", (event) => {
+    onOwned("model_select", (event) => {
         const m = event?.model;
         const modelName = m?.name ?? m?.id;
         if (!modelName)
@@ -1886,7 +1894,7 @@ const extension = (pi) => {
     // of starting null. SDK fires `thinking_level_select` on settings load
     // AND on every user toggle (matching `model_select`'s behavior), so
     // late-pairing apps see the current level via `room_meta_updated`.
-    pi.on("thinking_level_select", (event) => {
+    onOwned("thinking_level_select", (event) => {
         const level = event?.level;
         if (!level)
             return;
@@ -1901,17 +1909,17 @@ const extension = (pi) => {
             meta: { thinking: level },
         });
     });
-    pi.on("agent_start", () => {
+    onOwned("agent_start", () => {
         _agentRunActive = true;
         _agentRunGeneration += 1;
     });
-    pi.on("message_start", (event) => {
+    onOwned("message_start", (event) => {
         const message = event?.message;
         if (!_anyPeerActive() || message?.role !== "user")
             return;
         _broadcastConsumedSteerForUserContent(message.content);
     });
-    pi.on("message_update", (event) => {
+    onOwned("message_update", (event) => {
         if (!_anyPeerActive() || !_currentTurnId)
             return;
         const ae = event.assistantMessageEvent;
@@ -1923,7 +1931,7 @@ const extension = (pi) => {
     // only, NOT approval). tool_execution_start fires before the tool
     // executes; tool_execution_end closes the loop with the result. Together
     // they render a "Tool running… done" timeline in each paired app.
-    pi.on("tool_execution_start", (event) => {
+    onOwned("tool_execution_start", (event) => {
         if (!_anyPeerActive())
             return;
         _broadcastToActive({
@@ -1933,7 +1941,7 @@ const extension = (pi) => {
             args: _enrichToolArgs(event.toolName, event.args),
         });
     });
-    pi.on("tool_execution_end", (event) => {
+    onOwned("tool_execution_end", (event) => {
         if (!_anyPeerActive())
             return;
         // Stringify like the history mapper (same helper) so the live text == what
@@ -1953,7 +1961,7 @@ const extension = (pi) => {
     // turn — including turns initiated from the Pi terminal (source:"interactive")
     // or RPC. Previous impl overwrote on `agent_end` and lost everything but the
     // last turn (see diagnostics 14, 15).
-    pi.on("message_end", (event) => {
+    onOwned("message_end", (event) => {
         const m = event?.message;
         if (!m)
             return;
@@ -1979,7 +1987,7 @@ const extension = (pi) => {
             _broadcastToActive(errMsg);
         }
     });
-    pi.on("agent_end", () => {
+    onOwned("agent_end", () => {
         // Buffer is fed by `message_end`; here we only finalize the outbound
         // turn signal to every connected owner. No buffer mutation.
         if (_anyPeerActive() && _currentTurnId) {
@@ -2006,7 +2014,7 @@ const extension = (pi) => {
     // longer notify it of turn lifecycle. Working state is still published as
     // room_meta over the relay (plan/32) below — that's independent of the
     // broker and drives the app's working indicator.
-    pi.on("turn_start", (_event, ctx) => {
+    onOwned("turn_start", (_event, ctx) => {
         // Late model hydration: if the model was still unknown at connect (resolved
         // lazily by the SDK), grab it on the first turn and fan it out — so a daemon
         // whose model only materialises at turn 1 still reports it to the app.
@@ -2027,7 +2035,7 @@ const extension = (pi) => {
             _relay.sendControl({ type: "room_meta_update", room_id: _myRoomId, meta: { working: true } });
         }
     });
-    pi.on("turn_end", () => {
+    onOwned("turn_end", () => {
         // Plan/32 Part B: publish working=false as room_meta (raw, no debounce).
         if (_myRoomMeta)
             _myRoomMeta = { ..._myRoomMeta, working: false };
@@ -2039,14 +2047,14 @@ const extension = (pi) => {
     // Plan/32: compaction feedback. compact() doesn't run a turn, so bracket it
     // with working=true/false here. Returning void = no veto → default
     // compaction proceeds.
-    pi.on("session_before_compact", (event) => {
+    onOwned("session_before_compact", (event) => {
         if (event.preparation) {
             event.preparation.messagesToSummarize = _filterInternalMessagesFromContext(event.preparation.messagesToSummarize);
             event.preparation.turnPrefixMessages = _filterInternalMessagesFromContext(event.preparation.turnPrefixMessages);
         }
         _publishWorking(true);
     });
-    pi.on("session_compact", (event) => {
+    onOwned("session_compact", (event) => {
         const entry = event?.compactionEntry;
         const summary = typeof entry?.summary === "string" ? entry.summary : "";
         const tokensBefore = typeof entry?.tokensBefore === "number" ? entry.tokensBefore : 0;
@@ -2069,8 +2077,11 @@ const extension = (pi) => {
     pi.on("session_start", (_event, ctx) => {
         // Pibbi patch R1: a session with the UI is the user's; a subagent binds
         // without one and leaves the owner's pi, ctx, bridge and relay alone.
-        if (!_pi || ctx.hasUI)
+        if ((!_pi || ctx.hasUI) && _pi !== pi) {
             _pi = pi;
+            _extensionUiBridge?.dispose();
+            _extensionUiBridge = null;
+        }
         if (_pi !== pi)
             return;
         _lastEventCtx = ctx;
