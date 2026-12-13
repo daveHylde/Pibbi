@@ -39,6 +39,8 @@
 
 ### Fixes
 
+- **`/remote-pi` commands work after a subagent ran.** Every in-process subagent reused remote-pi's module and left it holding the subagent's disposed `pi`, so the next `/remote-pi` command (usually Pibbi's automatic `/remote-pi rename`) failed with "This extension ctx is stale…". The subagent's turns also reached the phone as the main session's, and its shutdown closed the main session's mesh and relay. Pibbi now vendors remote-pi 0.7.0 into `vendor/remote-pi/` with three patches (in `THIRD-PARTY.md`): the session with the UI owns remote-pi and only its events reach the relay, only its shutdown tears down, and notices tolerate a stale `pi`. They go once upstream jacobaraujo7/remote_pi#363 ships. Closes #174. Verified by `test/remote-pi.test.ts` and `smoke.ts`.
+  - **Moving over:** if you ran `/remote-pi install` from Pibbi's bundled copy, its service and `~/.local/bin/remote-pi` link point into the removed `node_modules/remote-pi/`: run `/remote-pi install` again. A separate `remote-pi` package in `settings.json` can load first and shadow the patched copy; `/pibbi doctor` reports it as a twin to remove.
 - **The context budget gauge turns yellow and red again.** pi-starship strips the escape codes from every extension status, so `ctx-budget` always drew in the module style. New patch P4 turns a status's first truecolor or 256-colour foreground into its style, unless `[extension_status.styles]` styles that key. Verified by `test/starship.test.ts`.
 
 ## [3.9.0] - 2026-12-09
