@@ -918,7 +918,7 @@ the whole branch diff from its fork point; the agent fixes or dismisses each
 finding with a reason and calls it again, and from then on only the check
 re-runs. `/verify` works the same way on the task's changes, and once it has
 reviewed, the ship runs the checks only. The spent round is recorded in a
-`pibbi-reviewed` file in the worktree's git dir naming the branch, so a later
+`pibbi-reviewed` file in the worktree's git dir listing the branch, so a later
 task or session on that branch (a ship agent fixing CI review comments) runs
 the checks only too. A detached HEAD or the default branch gets no marker and
 is reviewed once per task. An explicit `/verify` ignores the marker and still

@@ -863,8 +863,13 @@ test("verify_gate reviews a branch once: a later task on it runs the checks only
 	expect(await h.verifyGate()).toContain("passed");
 	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
 	h.sh("git", ["checkout", "-q", "feat"]);
-	await h.newTask();
+	await h.newTask(); // back on feat, reviewed before "other" was: still checks only
 	await h.write("a.ts", "5\n");
+	h.commit("another fix");
+	expect(await h.verifyGate()).toContain("passed");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	await h.newTask();
+	await h.write("a.ts", "6\n");
 	await h.verify("");
 	expect(h.messages.at(-1)).toContain("passed");
 	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer", "CombinedReviewer"]);

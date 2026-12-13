@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -57,7 +57,7 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // CombinedReviewer; anything larger, StandardsReviewer and SpecReviewer in parallel, their reports posted side by
 // side, unmerged. Mode `full` (read as on) and `/verify full` force the two. A branch gets one review round per repo,
 // ship included: main fixes or dismisses the findings, and later rounds run the checks only. The task keeps it in
-// `reviewed`; the branch keeps it in a `pibbi-reviewed` file in the worktree's git dir naming the branch, so a later
+// `reviewed`; the branch keeps it in a `pibbi-reviewed` file in the worktree's git dir (one line per reviewed branch), so a later
 // task or session (a ship agent fixing CI review comments) on that branch runs the checks only too. A detached HEAD or
 // the default branch gets no marker (once per task there); `/verify` ignores the marker but still writes it. A not verified
 // round keeps it spent once its reviewers all reported (a timed-out or refused reviewer spends none), so a repo without a
@@ -120,8 +120,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		return r?.code === 0 ? r.stdout.trim() : undefined;
 	};
 	const snap = (root: string) => snapshot((args, env) => git(root, args, env));
-	// The branch's review marker, in the worktree's own git dir so it outlives the task and the session (a ship
-	// subagent on the same branch). None for a detached HEAD or the default branch.
+	// The review marker, in the worktree's own git dir so it outlives the task and the session (a ship subagent on the
+	// same branch): one line per reviewed branch, so switching branches in one checkout keeps each. None for a detached
+	// HEAD or the default branch.
 	const marker = async (root: string) => {
 		const branch = await git(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
 		const upstream = (await git(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])) ?? "origin/main";
@@ -130,11 +131,11 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	};
 	const branchReviewed = async (root: string) => {
 		const m = await marker(root);
-		return !!m && (await readFile(m.file, "utf8").catch(() => "")).trim() === m.branch;
+		return !!m && (await readFile(m.file, "utf8").catch(() => "")).split("\n").includes(m.branch);
 	};
 	const markReviewed = async (root: string) => {
 		const m = await marker(root);
-		if (m) await writeFile(m.file, `${m.branch}\n`).catch(() => notify(`verify-gate: could not write ${m.file}`));
+		if (m && !(await branchReviewed(root))) await appendFile(m.file, `${m.branch}\n`).catch(() => notify(`verify-gate: could not write ${m.file}`));
 	};
 	// A name that stays the same across worktrees and clones: the origin remote's repo name, else the main worktree's folder.
 	const repoName = async (root: string) => {
