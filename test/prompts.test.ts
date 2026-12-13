@@ -237,6 +237,11 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /third failed round on one cause/);
 	assert.match(skill, /sixth round overall/);
 	assert.match(skill, /named blocker/);
+	// One review round each: the local gate runs its reviewers once, the bot is never re-dispatched by hand.
+	assert.match(skill, /\*\*Review is never a loop\*\*/);
+	assert.match(skill, /one\s+review round: fix every real finding, then rerun only the repo's check command/);
+	assert.match(skill, /never `verify_gate` again/);
+	assert.match(skill, /no manual workflow dispatch, which forces a\s+re-review/);
 });
 
 test("shippediduda is generic: no Jobbi literals, no label or bot contract, no design machinery", () => {

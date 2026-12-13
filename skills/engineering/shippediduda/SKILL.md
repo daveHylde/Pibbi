@@ -37,7 +37,9 @@ and any other PR stay unauthorized.
 
 **Bound the loop** (green and auto, steps 8–9): a blocker, the third failed round on one cause (the same check or finding
 returning), or the sixth round overall stops the run. Report it as the blocker with what was tried and the next step,
-rather than pushing another fix.
+rather than pushing another fix. These rounds are CI rounds. **Review is never a loop**: one agent review (step 4)
+and one review-bot review (step 8) per PR, each followed by one pass of fixes. A finding that one pass cannot
+settle is a named blocker for the user: it means the plan was wrong earlier, and another review round won't fix that.
 
 Resolve the repo's **default branch** once from the origin remote
 (`git symbolic-ref refs/remotes/origin/HEAD`) and call it `<default>`; resolve **owner** and **repo** once from
@@ -90,8 +92,9 @@ say which checks cover the change.
    rerun until green; never skip, disable or loosen a check to get there. Write the PR body while the slow ones run.
 2. **Review.** Once green, stage the task's paths (step 2).
    - Where the harness provides a `verify_gate` tool (Pibbi), call it and wait: it runs the repo's checks and the
-     test, correctness and spec reviews on the branch diff, so do not run them yourself first. Fix every real finding
-     and call it again until it passes.
+     test, correctness and spec reviews on the branch diff, so do not run them yourself first. This is the one
+     review round: fix every real finding, then rerun only the repo's check command (`pibbi.verifyGate.check` in
+     `.pi/settings.json`), never `verify_gate` again.
    - Without `verify_gate`, run independent test, correctness and spec review on the staged diff
      (`git diff --cached`) before the PR — in parallel where the harness has subagents, each from a fresh read of the
      diff; otherwise in turn, yourself. **Test**: the checks above pass for this diff. **Correctness**: logic, safety,
@@ -185,7 +188,8 @@ or a subagent where you can; each is one bounded wait, never a polling loop of t
    CI green is not enough: wait (one bounded wait) for its review of the PR head SHA. When the head has none and the
    docs name a way to request one, request it that way; still none after the wait is a blocker. A **once-per-PR bot**
    (the docs say it reviews once per PR or only on request) is done after its first review: after a fix push, neither
-   wait nor request another review (no label, no reviewer request); report the fix commits as unreviewed by the bot.
+   wait nor request another review (no label, no reviewer request, no manual workflow dispatch, which forces a
+   re-review); report the fix commits as unreviewed by the bot.
 2. **Collect every comment.** Reviewers leave feedback in four places; a missed one is how threads stay unresolved:
    - top-level PR comments: `gh pr view <n> --comments`;
    - inline review comments: `gh api repos/{owner}/{repo}/pulls/<n>/comments --paginate`;
