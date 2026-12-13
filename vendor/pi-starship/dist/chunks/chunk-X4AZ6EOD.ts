@@ -908,6 +908,10 @@ var extensionStatusModule = defineModule({
     const statuses = [...runtime.extensionStatuses.entries()].filter(([key, value]) => key !== "starship" && value.trim()).map(([key, value]) => remotePiStatus(key, value) ?? { key, text: formatExtensionStatus(key, value, extensionStatus.icons) }).filter(({ text: text2 }) => text2.trim()).slice(0, extensionStatus.maxStatuses);
     if (statuses.length === 0) return void 0;
     const { separator, styles } = extensionStatus;
+    // Pibbi patch P4: the sanitizer drops a status's colour codes, so its colour becomes its style.
+    for (const status of statuses) {
+      if (status.style === undefined && configuredStatusValue(status.key, styles) === undefined) status.style = statusColour(status.text);
+    }
     const content = Object.keys(styles).length === 0 && statuses.every(({ style }) => style === void 0) ? statuses.map(({ text: text2 }) => text2).join(separator) : statuses.flatMap(({ key, text: text2, style: own }, index) => {
       const configured = own ?? configuredStatusValue(key, styles);
       const style = configured ?? (Object.hasOwn(styles, "fallback") ? styles.fallback : void 0);
@@ -945,6 +949,14 @@ function extensionStatusIcon(key, leadingIcon, configuredIcons) {
   const fallback = Object.hasOwn(configuredIcons, "fallback") ? configuredIcons.fallback : void 0;
   return leadingIcon ?? fallback ?? "\u{1F50C}";
 }
+// Pibbi patch P4: theme.fg's truecolor or 256-colour foreground, as a style string.
+function statusColour(text) {
+  const sgr = /\u001b\[38;(?:2;(\d{1,3});(\d{1,3});(\d{1,3})|5;(\d{1,3}))m/u.exec(text);
+  if (!sgr) return undefined;
+  if (sgr[4] !== undefined) return sgr[4];
+  return `#${[sgr[1], sgr[2], sgr[3]].map((part) => Number(part).toString(16).padStart(2, "0")).join("")}`;
+}
+
 function configuredStatusValue(key, configured) {
   if (Object.hasOwn(configured, key)) return configured[key];
   let match;

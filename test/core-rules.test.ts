@@ -28,7 +28,6 @@ test("the rendered rule set carries the absorbed global rules", () => {
 	const text = rendered();
 	for (const phrase of [
 		"Change repos only in a worktree on its own branch",
-		"rebuild it from the main checkout",
 		"Wait only on processes you started",
 		"ask-user",
 		"Sitrep",
@@ -47,10 +46,10 @@ test("general-purpose subagents only make fully specified mechanical writes", ()
 	expect(body.includes("or `/implement-spec` tickets; one writer per change")).toBe(true);
 });
 
-test("➜ only suggests the agent's next step as a command, never a task for the user", () => {
+test("➜ states where the session stands and suggests the agent's next step as a command, never a task for the user", () => {
 	const body = CORE_RULES.find((rule) => rule.id === "output-style")?.body ?? "";
 	expect(body.includes("➜ next action (who does what)")).toBe(false);
-	expect(body.includes("➜ only your next step, as a command the user could send")).toBe(true);
+	expect(body.includes("➜ says where the session stands, then your suggested next step as a command the user could send")).toBe(true);
 	expect(body.includes("no user tasks, else omit")).toBe(true);
 });
 
@@ -61,6 +60,11 @@ test("main runs checks while working and leaves review to the verify gate", () =
 	for (const reviewer of ["Verifier", "CorrectnessReviewer", "SpecReviewer"]) {
 		expect(body.includes(reviewer)).toBe(false);
 	}
+});
+
+test("human-steps moves a ready-for-agent issue that turns human-only to ready-for-human", () => {
+	const body = runWith().pibbi_human_steps;
+	expect(body.includes("A `ready-for-agent` issue that turns human-only moves to `ready-for-human`")).toBe(true);
 });
 
 test("the always-on rule context stays under 4 KB", () => {

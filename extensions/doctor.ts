@@ -20,7 +20,7 @@
  * missing until Pi restarts — the report says so rather than claiming success.
  *
  * This file is the doctor's engine, not an extension: the `/pibbi` command that
- * drives it (and `/pibbi role`) lives in `pibbi.ts`, so both subcommands share
+ * drives it (and `/pibbi profile`) lives in `pibbi.ts`, so the subcommands share
  * one command surface.
  *
  * The report also names twins: a second copy, beside Pibbi, of something a

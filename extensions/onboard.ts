@@ -13,7 +13,8 @@
  * print the plan and write nothing; a step declined with "never ask again" is
  * kept under `pibbi.onboard.declined` until `--again`.
  *
- * Only the model step writes, and only through `/pibbi profile`. The statusline
+ * The role step writes the sticky role (`role-state.json`, as `/role <name>`
+ * does) and the model step writes only through `/pibbi profile`. The statusline
  * ships with Pibbi (vendored pi-starship), so that step reports duplicates; deps
  * are `/pibbi doctor`'s, so that step points there.
  */
@@ -24,7 +25,7 @@ import * as path from "node:path";
 import { findPackageTwins, type Twin } from "./doctor.ts";
 import { profileDefinitions, resolveProfile } from "./profile-config.ts";
 import { runProfileCommand, type ApplyContext, type ProfileCommandApi } from "./profiles.ts";
-import { DEFAULT_ROLE, extensionEnabled, resolveRole, roleDefinitions, setIconsEnabled, setSwitchedRole, writeRoleSetting } from "./role-config.ts";
+import { DEFAULT_ROLE, defaultRole, loadRoles, readStickyRole, statePath, switchRole, writeStickyRole, type Role } from "./role-config.ts";
 import { agentDirPath, isRecord, pibbiSettings, settingsFilePath, writeSettings } from "./settings-file.ts";
 
 type Env = Record<string, string | undefined>;
@@ -39,7 +40,10 @@ const MODEL_STEP = "model";
 const ROLE_STEP = "role";
 
 export interface Detection {
-	/** The role name persisted in settings, if any. The default is not a set role. */
+	/**
+	 * The role chosen for this person (`role-state.json`, or a `pibbi.role` the
+	 * roles extension has not migrated yet), if any. The default is not a set role.
+	 */
 	role?: string;
 	/** The profile persisted in settings, if any. A session-only switch does not count. */
 	profile?: string;
@@ -116,9 +120,9 @@ export function detect(input: {
 		? onboard.declined.filter((step): step is string => typeof step === "string")
 		: [];
 	const rawRole = pibbiSettings(input.settings).role;
-	const role = typeof rawRole === "string" ? rawRole.trim() : undefined;
+	const legacy = typeof rawRole === "string" && rawRole.trim() !== "" ? rawRole.trim() : undefined;
 	return {
-		role: role === "" ? undefined : role,
+		role: readStickyRole(input.agentDir) ?? legacy,
 		profile: resolveProfile(input.settings).name || undefined,
 		declined,
 		authProviders: readAuthProviders(agentDirPath(input.agentDir)),
@@ -143,12 +147,16 @@ function profileOption(name: string, provider: string | undefined, found: Detect
 }
 
 /** What to offer, from what was detected. `again` re-offers declined steps. */
-export function buildPlan(found: Detection, options: { again?: boolean; settings?: Record<string, unknown> }): Plan {
-	const roleOptions = roleDefinitions(options.settings).map((role) => ({
-		name: role.name,
-		description: role.description,
-		default: role.name === DEFAULT_ROLE,
-	}));
+export function buildPlan(
+	found: Detection,
+	options: { again?: boolean; settings?: Record<string, unknown>; roles?: readonly Role[] },
+): Plan {
+	const roles = options.roles ?? loadRoles(process.cwd());
+	const fallback = defaultRole(roles)?.name ?? DEFAULT_ROLE;
+	// The default first: picking nothing leaves it active.
+	const roleOptions = roles
+		.map((role) => ({ name: role.name, description: role.description, default: role.name === fallback }))
+		.sort((a, b) => Number(b.default) - Number(a.default));
 	// A persisted name that no longer names a role cannot stand in for one: the
 	// effective role is the default, and the question is offered again.
 	const knownRole = found.role !== undefined && roleOptions.some((option) => option.name === found.role);
@@ -175,7 +183,7 @@ export function buildPlan(found: Detection, options: { again?: boolean; settings
 	return {
 		role: {
 			status: roleStatus,
-			role: knownRole ? found.role! : resolveRole(options.settings).name,
+			role: knownRole ? found.role! : fallback,
 			options: roleOptions,
 			note: roleNote,
 		},
@@ -254,7 +262,7 @@ interface OnboardContext extends ApplyContext {
 }
 
 /** `/pibbi onboard [--check | --again]`. */
-export async function runOnboard(args: string, ctx: OnboardContext, pi: ProfileCommandApi): Promise<void> {
+export async function runOnboard(args: string, ctx: OnboardContext & { cwd?: string }, pi: ProfileCommandApi): Promise<void> {
 	const flags = new Set(args.split(/\s+/).filter(Boolean));
 	const check = flags.delete("--check");
 	const again = flags.delete("--again");
@@ -264,7 +272,7 @@ export async function runOnboard(args: string, ctx: OnboardContext, pi: ProfileC
 	}
 	const settings = pi.getSettings();
 	const found = detect({ env: process.env, agentDir: process.env.PI_CODING_AGENT_DIR, settings });
-	const plan = buildPlan(found, { again, settings });
+	const plan = buildPlan(found, { again, settings, roles: loadRoles(ctx.cwd ?? process.cwd()) });
 	const send = (content: string): void => pi.sendMessage({ customType: "pibbi-onboard", content, display: true });
 
 	// Only a ready profile is offered: picking one switches the session at once, and a provider without credentials would fail the next turn.
@@ -287,21 +295,22 @@ export async function runOnboard(args: string, ctx: OnboardContext, pi: ProfileC
 		const items = plan.role.options.map((option) => `${option.name}${option.default ? " (default)" : ""} — ${option.description}`);
 		const skip = "Skip for now — writes nothing";
 		const never = `Skip, never ask again — writes pibbi.onboard.declined to ${file}`;
+		const state = statePath(process.env.PI_CODING_AGENT_DIR);
 		const answer = await select.call(
 			ctx.ui,
-			`Role — switches this session and saves pibbi.role in ${file} via /pibbi role`,
+			`Role — switches this session and saves it in ${state}, like /role <name>`,
 			[...items, skip, never],
 		);
 		const chosen = answer === undefined ? undefined : plan.role.options[items.indexOf(answer)];
 		if (chosen !== undefined) {
-			setSwitchedRole(chosen.name);
-			setIconsEnabled(extensionEnabled(resolveRole(settings, chosen.name).role, "icons"));
-			try {
-				await writeRoleSetting(file, chosen.name);
-				done.push(`Set role ${chosen.name} (pibbi.role in ${file}).`);
-			} catch (error) {
-				done.push(`Switched to role ${chosen.name} for this session only; could not save ${file}: ${(error as Error).message}.`);
-			}
+			// Saved first, so the result is known; the switch (when the roles extension runs) saves the same name again.
+			const saved = writeStickyRole(chosen.name);
+			switchRole(chosen.name);
+			done.push(
+				saved
+					? `Set role ${chosen.name} (${state}).`
+					: `Switched to role ${chosen.name} for this session only; could not save ${state}.`,
+			);
 			plan.role = { ...plan.role, status: "set", role: chosen.name };
 		} else if (answer === never) {
 			await declineStep(file, ROLE_STEP);

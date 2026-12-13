@@ -5,13 +5,13 @@ description: "Run the current branch locally for the user to test (deps, backend
 
 The **deliverable** is a running stack built from the current branch's worktree, left running for the user, plus a report of URLs and logs. The `stop-local` skill tears it down. You start it; the user tests it.
 
-**Local wins:** if the repo has its own `spin-up-local` skill (`.agents/skills/` or `.claude/skills/`), follow that instead.
+**Local wins:** if the repo has its own `spin-up-local` skill (`.agents/skills/` or a harness's own `.<harness>/skills/`), follow that instead.
 
 ## 1. Find the recipe
 
 The **checkout** is `git rev-parse --show-toplevel` from the current directory: the worktree of the branch to test. Every command runs from it, never from the main checkout or another worktree.
 
-The **recipe** is the repo's documented way to run locally. Read, in order, until you have the containers, the services, their start commands and their URLs: `AGENTS.md`/`CLAUDE.md` pointers, a local-dev doc (`docs/dev/local-dev.md`, `CONTRIBUTING.md`, `README.md`), then the environment itself (compose files, `Makefile`/`justfile`/`Taskfile`, `package.json` scripts, `Properties/launchSettings.json`, an Aspire AppHost, `Procfile`). The docs beat your guesses on ports, profiles, env vars and project names.
+The **recipe** is the repo's documented way to run locally. Read, in order, until you have the containers, the services, their start commands and their URLs: `AGENTS.md` pointers (or a harness's own twin of it), a local-dev doc (`docs/dev/local-dev.md`, `CONTRIBUTING.md`, `README.md`), then the environment itself (compose files, `Makefile`/`justfile`/`Taskfile`, `package.json` scripts, `Properties/launchSettings.json`, an Aspire AppHost, `Procfile`). The docs beat your guesses on ports, profiles, env vars and project names.
 
 Pick the **set** to start: the dependencies plus the services a user needs to exercise the branch's change. Default to the docs' core set (API, frontend, background worker); add an optional service only when `git diff --stat origin/<default>...HEAD` touches it.
 

@@ -20,7 +20,8 @@
  *
  * The active Pibbi role narrows this further: a section whose id or tag the
  * role does not select is skipped, exactly like a `disabled` entry, so a role's
- * rule subset lands in the same per-section diff (`roles.ts`).
+ * rule subset lands in the same per-section diff (the role file's `rules:`, see
+ * `role-config.ts`). Before the roles extension starts a role, nothing is narrowed.
  *
  * A subagent (pi-subagents marks its prompt with `<active_agent name="…"/>`)
  * carries only SUBAGENT_RULES: the rules about doing the work, not the ones
@@ -31,7 +32,7 @@
  * so the file typechecks without the host package installed.
  */
 
-import { activeRole, ruleAllowed, type RoleSelection } from "./role-config.ts";
+import { activeRole, ruleAllowed, type Role } from "./role-config.ts";
 
 interface ContextFile {
 	path: string;
@@ -76,7 +77,6 @@ export const CORE_RULES: CoreRule[] = [
 			"Change repos only in a worktree on its own branch, even a one-line fix, never in the primary checkout. Read-only work may happen anywhere.",
 			"Use the repo's worktree tool (e.g. `wt`), never raw `git worktree`; work at the path it reports. No repo or tool: stop and ask.",
 			"A repo a loaded context file exempts (live config such as dotfiles) is changed as that file says.",
-			"After a merge to main, if the repo installs a local binary, rebuild it from the main checkout.",
 		].join("\n"),
 	},
 	{
@@ -97,7 +97,6 @@ export const CORE_RULES: CoreRule[] = [
 		body: [
 			"Put everything needing the user's input (questions, decisions, approvals, review requests, closing offers) in one batched ask-user call, never in prose; only the ➜ line ending a final reply is exempt.",
 			"Head cards `Q<n>`, not titles; make each self-contained: include what is approved, inline or as a preview.",
-			"Cards hold all needed to decide: background, choices and reasoning in question text and option descriptions; the message may be empty.",
 			"User's unclear task or open design decision: offer `/grill-me` (`grill-with-docs` if the repo keeps a glossary or ADRs) there.",
 			"No user present (scheduled runs, subagents, workflows): take the recommended answer, list it in the output.",
 		].join("\n"),
@@ -111,7 +110,7 @@ export const CORE_RULES: CoreRule[] = [
 			"Sitrep style for every message: bottom line first; fragments, no articles, hedges or pleasantries.",
 			"Report only status, surprises, decisions taken for the user and your next step; skip steps, routine passes, hashes, file lists, recaps.",
 			"At most four mark lines, blank line between, each one ≤15-word sentence, no colon, led by ✔ done, ℹ warning, ✘ not done/error or ➜ next step. Detail on indented lines below.",
-			"➜ only your next step, as a command the user could send (`Kickoff #1234`, `/to-spec`, `Merge the PR`); no user tasks, else omit.",
+			"➜ says where the session stands, then your suggested next step as a command the user could send (`PR merged, worktree kept for review — next /retro`); no user tasks, else omit.",
 		].join("\n"),
 	},
 	{
@@ -128,7 +127,7 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["main thread writes; subagents read", "orientation before an edit (finding references and consumers"],
 		body: [
 			"Main owns decisions and writes the code; delegate reading and waiting, inlining only one targeted check.",
-			"Codebase questions or orientation before an edit (references, consumers, patterns, rules) → one combined Explore brief stating breadth; web and docs → Researcher; browser → Browser; hard bug → Diagnoser. Run independent readers in parallel.",
+			"Codebase questions or orientation before an edit (references, consumers, patterns, rules) → one combined Explore brief stating breadth; web and long docs → Researcher; browser → Browser; hard bug → Diagnoser. Run independent readers in parallel.",
 			"General-purpose subagents only make small, fully specified mechanical writes (codegen, renames, fixtures) or `/implement-spec` tickets; one writer per change; open reading goes to Explore or Researcher.",
 			"Filter bulk output before reading; keep subagent reports ≤12 lines, verify a claim with one targeted check.",
 			"Run the repo's checks while working; the verify gate reviews once, at ship.",
@@ -149,7 +148,7 @@ export const CORE_RULES: CoreRule[] = [
 		tag: "pibbi_human_steps",
 		title: "Manual steps go in ready-for-human issues",
 		markers: ["ready-for-human"],
-		body: "Work only the user can do (production commands, deploys, browser checks, missing access) becomes a `ready-for-human` issue in that repo (create the label if missing) before the session ends: title the action, body a checklist plus source spec/PR. Link it in the final reply.",
+		body: "Work only the user can do (production commands, deploys, browser checks, missing access) becomes a `ready-for-human` issue in that repo (create the label if missing) before the session ends: title the action, body a checklist plus source spec/PR. Link it in the final reply. A `ready-for-agent` issue that turns human-only moves to `ready-for-human`, with a comment on why it can't be delegated.",
 	},
 	{
 		id: "smallest-change",
@@ -242,7 +241,7 @@ export function activeSections(
 	rule: CoreRule,
 	settings: ResolvedSettings,
 	context: string,
-	role?: RoleSelection,
+	role?: Pick<Role, "rules">,
 ): boolean {
 	if (!settings.enabled) return false;
 	if (role && !ruleAllowed(role, rule.id, rule.tag)) return false;
@@ -257,7 +256,7 @@ export default function coreRulesExtension(pi: PiLike): void {
 		if (!options || !isRecord(options.sections)) return;
 
 		const settings = resolveSettings(pi.getSettings());
-		const role = activeRole(pi.getSettings()).role;
+		const role = activeRole();
 		const context = settings.dedup ? contextText(options.contextFiles) : "";
 		const subagent = typeof options.customPrompt === "string" && options.customPrompt.includes(SUBAGENT_MARKER);
 

@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { parseHostConfig } from "../extensions/host-config.ts";
-import { applyDefaults, looseResources, mergeJsonFile, missingKeys, missingSettings, pinDrift, SETTINGS_DEFAULTS } from "../extensions/host-setup.ts";
+import { applyDefaults, installStaleness, looseResources, mergeJsonFile, missingKeys, missingSettings, pinDrift, SETTINGS_DEFAULTS } from "../extensions/host-setup.ts";
 
 test("missingSettings: reports absent keys only, never a differing value", () => {
 	const missing = missingSettings({ theme: "solarized", quietStartup: true });
@@ -126,6 +126,36 @@ test("pinDrift: reports an installed version that differs from an exact pin, ign
 	const notes = pinDrift(join(dir, "package.json"), join(dir, "node_modules"));
 	assert.equal(notes.length, 1);
 	assert.match(notes[0], /pkg-a: installed 1\.2\.4, Pibbi pins 1\.2\.3/);
+});
+
+test("installStaleness: a git install behind upstream or edited is reported; a lockfile rewrite and a dev checkout are not", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "pibbi-stale-"));
+	const git = (cwd: string, ...args: string[]) =>
+		assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd }).status, 0, args.join(" "));
+	const upstream = join(dir, "upstream");
+	await mkdir(upstream);
+	git(upstream, "init", "-q", "-b", "main");
+	await writeFile(join(upstream, "a.md"), "one\n");
+	await writeFile(join(upstream, "package-lock.json"), "{}\n");
+	git(upstream, "add", ".");
+	git(upstream, "commit", "-q", "-m", "one");
+	const agentDir = join(dir, "agent");
+	const install = join(agentDir, "git", "host", "pibbi");
+	await mkdir(join(agentDir, "git", "host"), { recursive: true });
+	git(dir, "clone", "-q", upstream, install);
+	assert.deepEqual(installStaleness(install, agentDir), [], "fresh and clean");
+
+	await writeFile(join(install, "package-lock.json"), "{ }\n");
+	assert.deepEqual(installStaleness(install, agentDir), [], "the lockfile pi's npm install rewrites");
+
+	await writeFile(join(upstream, "a.md"), "two\n");
+	git(upstream, "commit", "-q", "-am", "two");
+	await writeFile(join(install, "a.md"), "edited\n");
+	const notes = installStaleness(install, agentDir);
+	assert.equal(notes.length, 2);
+	assert.match(notes[0], /is 1 commit\(s\) behind its upstream — run: pi update --extensions/);
+	assert.match(notes[1], /has local changes \(a\.md\)/);
+	assert.deepEqual(installStaleness(install, join(dir, "elsewhere")), [], "a checkout outside <agentDir>/git");
 });
 
 test("looseResources: finds local files, skips what the host vouched for and dotted entries", async () => {

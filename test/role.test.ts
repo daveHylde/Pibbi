@@ -1,12 +1,13 @@
 /**
- * Roles: the selection model and the parts that are pure functions of it.
+ * Roles: role files, the selection model, sticky state, the handoff carry and
+ * the extension hooks.
  *
- * The shipped presets are checked as shipped values, then through the settings
- * merge a user edits them with — a preset gains a suite without losing its
- * rules, and a new role narrows only what it declares. The write path is checked
- * for the one thing the ticket forbids it to do: touch anything but
- * `pibbi.role`. The extension hooks are driven through a stub host, so a
- * role-less run and a switched session are both exercised without Pi.
+ * Role files are parsed and merged from three directories (package presets,
+ * the agent directory, the repo), so each frontmatter field, the precedence and
+ * the default are checked on real files in temp directories. The extension is
+ * driven through a stub host that records tool sets, pins, model and thinking
+ * changes, so startup precedence, `/role`, `/role-session` and the per-run
+ * prompt filters are exercised without Pi.
  */
 
 import assert from "node:assert/strict";
@@ -14,39 +15,42 @@ import { promises as fs } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { after, beforeEach, test } from "node:test";
+import { after, afterEach, beforeEach, test } from "node:test";
 
-import rolesExtension, { applyRole, roleReport, runRoleCommand } from "../extensions/roles.ts";
+import rolesExtension from "../extensions/roles.ts";
 import statusIconsExtension from "../extensions/status-icons.ts";
 import {
-	activeRole,
 	allows,
+	carryFailure,
 	DEFAULT_ROLE,
+	defaultRole,
 	extensionEnabled,
-	nextSettingsContent,
+	loadRoles,
+	matchesPattern,
+	migrateRoleSetting,
+	parseRole,
+	parseRoleSessionArgs,
 	promptAllowed,
-	resolveRole,
-	roleDefinitions,
+	readStickyRole,
+	roleProblems,
+	roleSessionCarry,
+	roleSessionCommand,
+	ruleAllowed,
+	sessionRole,
 	setIconsEnabled,
-	setSwitchedRole,
-	SHIPPED_ROLES,
-	settingsFilePath,
+	setRoleSessionCarry,
 	skillAllowed,
-	writeRoleSetting,
+	statePath,
+	writeStickyRole,
+	type RoleSessionCarry,
+	type ThinkingLevel,
 } from "../extensions/role-config.ts";
 
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SKILLS = path.join(PACKAGE_ROOT, "skills");
 const tempDirs: string[] = [];
-
-beforeEach(() => {
-	setSwitchedRole(undefined);
-	setIconsEnabled(true);
-});
-
-after(async () => {
-	for (const dir of tempDirs) await fs.rm(dir, { recursive: true, force: true });
-});
+const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
+let agentDir = "";
 
 async function tempDir(): Promise<string> {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-role-"));
@@ -54,453 +58,796 @@ async function tempDir(): Promise<string> {
 	return dir;
 }
 
-/** A context that records what lands in the footer statuses. */
-function statusCtx() {
-	const statuses = new Map<string, string>();
-	const ctx = {
-		hasUI: true,
-		ui: {
-			notify: (_message: string) => {},
-			setStatus: (key: string, value: string) => {
-				statuses.set(key, value);
-			},
-		},
-	};
-	return { ctx, statuses };
+beforeEach(async () => {
+	agentDir = await tempDir();
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	setIconsEnabled(true);
+	setRoleSessionCarry(undefined);
+});
+
+afterEach(() => {
+	if (savedAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+	else process.env.PI_CODING_AGENT_DIR = savedAgentDir;
+});
+
+after(async () => {
+	for (const dir of tempDirs) await fs.rm(dir, { recursive: true, force: true });
+});
+
+/** A repo root with these `.pi/roles/<name>.md` files. */
+async function repo(files: Record<string, string> = {}): Promise<string> {
+	const root = await tempDir();
+	await fs.mkdir(path.join(root, ".pi", "roles"), { recursive: true });
+	for (const [name, text] of Object.entries(files)) {
+		await fs.writeFile(path.join(root, ".pi", "roles", `${name}.md`), text);
+	}
+	return root;
 }
 
-/** A settings object as Pi hands it to an extension. */
-function settings(pibbi: Record<string, unknown> | undefined): Record<string, unknown> {
-	return pibbi === undefined ? {} : { pibbi };
-}
-
-/** The shipped preset of that name, from the model. */
-function role(name: string) {
-	const found = roleDefinitions(undefined).find((candidate) => candidate.name === name);
+function byName(cwd: string, name: string) {
+	const found = loadRoles(cwd).find((role) => role.name === name);
 	assert.ok(found, `missing role ${name}`);
 	return found;
 }
 
-// --- shipped presets -------------------------------------------------------
+// --- role files ------------------------------------------------------------
 
-test("developer is the default and selects everything Pibbi ships", () => {
-	const active = resolveRole(undefined);
-	assert.equal(DEFAULT_ROLE, "developer");
-	assert.equal(active.name, "developer");
-	assert.equal(active.missing, undefined);
-	assert.equal(active.role.edited, false);
-
-	for (const suite of ["engineering", "productivity", "misc", "in-progress"]) {
-		assert.equal(skillAllowed(active.role, suite, "anything"), true, suite);
-	}
-	for (const [id, tag] of [
-		["worktree-changes", "pibbi_worktree_changes"],
-		["process-waits", "pibbi_process_waits"],
-		["user-input", "pibbi_user_input"],
-		["output-style", "pibbi_output_style"],
-		["subagent-dispatch", "pibbi_subagent_dispatch"],
-		["main-thread-writes", "pibbi_main_thread_writes"],
-		["one-slice", "pibbi_one_slice"],
-		["human-steps", "pibbi_human_steps"],
-		["smallest-change", "pibbi_smallest_change"],
-	]) {
-		assert.equal(allows(active.role.rules, [id, tag]), true, id);
-	}
-	for (const id of ["icons", "lsp", "dap", "jev"]) assert.equal(extensionEnabled(active.role, id), true, id);
+test("parseRole_EveryFrontmatterField_IsRead", () => {
+	const role = parseRole(
+		"demo",
+		[
+			"---",
+			"description: Reviewer: reads, never writes",
+			"thinkingLevel: medium",
+			"tools: -edit, -write",
+			"sections: -pibbi_one_slice",
+			"context: minimal",
+			"skills: code-review, suite:productivity",
+			"rules: output-style",
+			"extensions: icons, !lsp",
+			"prompts: review",
+			"default: true",
+			"---",
+			"Do the thing.",
+			"",
+		].join("\n"),
+	);
+	assert.equal(role.name, "demo");
+	assert.equal(role.description, "Reviewer: reads, never writes");
+	assert.equal(role.thinkingLevel, "medium");
+	assert.deepEqual(role.removeTools, ["edit", "write"]);
+	assert.deepEqual(role.dropSections, ["pibbi_one_slice"]);
+	assert.equal(role.context, "minimal");
+	assert.deepEqual(role.skills, ["code-review", "suite:productivity"]);
+	assert.deepEqual(role.rules, ["output-style"]);
+	assert.deepEqual(role.extensions, ["icons", "!lsp"]);
+	assert.deepEqual(role.prompts, ["review"]);
+	assert.equal(role.isDefault, true);
+	assert.equal(role.body, "Do the thing.");
+	assert.deepEqual(role.problems, []);
 });
 
-test("designer keeps icons and the light skills and closes the engineering chain", () => {
-	const designer = role("designer");
-
-	assert.equal(skillAllowed(designer, "engineering", "to-spec"), false);
-	assert.equal(skillAllowed(designer, "in-progress", "software-factory"), false);
-	assert.equal(skillAllowed(designer, "productivity", "grilling"), true);
-	assert.equal(skillAllowed(designer, "misc", "setup-pre-commit"), true);
-
-	assert.equal(allows(designer.rules, ["user-input", "pibbi_user_input"]), true);
-	assert.equal(allows(designer.rules, ["output-style", "pibbi_output_style"]), true);
-	assert.equal(allows(designer.rules, ["worktree-changes", "pibbi_worktree_changes"]), false);
-	assert.equal(allows(designer.rules, ["subagent-dispatch", "pibbi_subagent_dispatch"]), false);
-
-	assert.equal(extensionEnabled(designer, "icons"), true);
-	assert.equal(extensionEnabled(designer, "lsp"), false);
-	assert.equal(extensionEnabled(designer, "dap"), false);
-	assert.equal(extensionEnabled(designer, "jev"), false);
-	assert.equal(promptAllowed(designer, "anything"), true);
+test("parseRole_OmittedFields_NarrowNothing", () => {
+	const role = parseRole("plain", "Just a body.\n");
+	assert.equal(role.description, "");
+	assert.equal(role.thinkingLevel, undefined);
+	assert.deepEqual(role.removeTools, []);
+	assert.deepEqual(role.dropSections, []);
+	assert.equal(role.context, "full");
+	assert.equal(role.skills, undefined);
+	assert.equal(role.rules, undefined);
+	assert.equal(role.extensions, undefined);
+	assert.equal(role.prompts, undefined);
+	assert.equal(role.isDefault, false);
+	assert.equal(role.body, "Just a body.");
 });
 
-test("the default role is the fallback for an unknown name, and the name is reported", () => {
-	const active = resolveRole(settings({ role: "desgner" }));
-	assert.equal(active.name, "developer");
-	assert.equal(active.missing, "desgner");
-
-	assert.equal(resolveRole(settings({ role: "" })).name, "developer");
-	assert.equal(resolveRole(settings({ role: 42 })).name, "developer");
+test("parseRole_EmptySelectionKey_SelectsNothing", () => {
+	const role = parseRole("bare", "---\nskills:\nextensions:\n---\n");
+	assert.deepEqual(role.skills, []);
+	assert.deepEqual(role.extensions, []);
+	assert.equal(extensionEnabled(role, "icons"), false);
 });
 
-// --- selection matching ----------------------------------------------------
+test("parseRole_WrappedList_KeepsContinuationLines", () => {
+	const role = parseRole("x", "---\ntools: -agent_browser,\n  -lsp_*\nsections: -agent_browser\n---\nbody\n");
+	assert.deepEqual(role.removeTools, ["agent_browser", "lsp_*"]);
+	assert.deepEqual(role.dropSections, ["agent_browser"]);
+});
 
-test("an exclusion wins, an omitted list narrows nothing and an empty list selects nothing", () => {
-	assert.equal(allows([], ["engineering", "code-review"]), false);
+test("parseRole_BadValuesAndUnknownKeys_AreReportedAsProblems", () => {
+	const role = parseRole("typo", "---\nthinkingLevel: loud\ncontext: tiny\nskils: tdd\ndefault: yes\n---\n");
+	assert.equal(role.thinkingLevel, undefined);
+	assert.equal(role.context, "full");
+	assert.equal(role.isDefault, false);
+	assert.deepEqual(role.problems, [
+		'typo: thinkingLevel "loud" is not a thinking level',
+		'typo: context "tiny" is not minimal or full',
+		'typo: default "yes" is not true or false',
+		'typo: unknown key "skils"',
+	]);
+});
+
+test("matchesPattern_Glob_NeverOverMatches", () => {
+	assert.equal(matchesPattern("lsp_hover", ["lsp_*"]), true);
+	assert.equal(matchesPattern("lsp", ["lsp_*"]), false);
+	assert.equal(matchesPattern("agent_browser_code", ["agent_browser"]), false);
+	assert.equal(matchesPattern("jev", ["jev"]), true);
+});
+
+test("allows_ExclusionOmittedAndEmpty_FollowPibbiFilterIdiom", () => {
+	assert.equal(allows([], ["anything"]), false);
 	assert.equal(allows(undefined, ["anything"]), true);
 	assert.equal(allows(["*"], ["anything"]), true);
-
-	assert.equal(allows(["engineering"], ["engineering", "code-review"]), true);
-	assert.equal(allows(["engineering"], ["productivity", "grilling"]), false);
-	assert.equal(allows(["eng*"], ["engineering", "code-review"]), true);
-	assert.equal(allows(["engineering/*"], ["engineering", "code-review", "engineering/code-review"]), true);
-	assert.equal(allows(["engineering", "!code-review"], ["engineering", "code-review"]), false);
-	assert.equal(allows(["!engineering"], ["engineering", "code-review"]), false);
-	assert.equal(allows(["!engineering"], ["productivity", "grilling"]), true);
+	assert.equal(allows(["eng*"], ["engineering"]), true);
+	assert.equal(allows(["suite:engineering", "!code-review"], ["code-review", "suite:engineering"]), false);
+	assert.equal(allows(["!engineering"], ["productivity"]), true);
 	assert.equal(allows(["!*"], ["anything"]), false);
-	// Blank entries are not a selection error, but they select nothing either.
 	assert.equal(allows([" ", ""], ["anything"]), false);
 });
 
-test("a skill answers to its suite, its name or suite/name", () => {
-	const engineeringOnly = { skills: ["engineering"], rules: [], extensions: [], prompts: [] };
-	assert.equal(skillAllowed(engineeringOnly, "engineering", "tdd"), true);
-	assert.equal(skillAllowed(engineeringOnly, "productivity", "grilling"), false);
-
-	const oneSkill = { skills: ["grilling"], rules: [], extensions: [], prompts: [] };
-	assert.equal(skillAllowed(oneSkill, "productivity", "grilling"), true);
-	assert.equal(skillAllowed(oneSkill, "productivity", "handoff"), false);
+test("skillAllowed_PibbiSkill_MatchesNameOrSuite", () => {
+	const role = parseRole("r", "---\nskills: suite:productivity, tdd\n---\n");
+	assert.equal(skillAllowed(role, { name: "grilling", suite: "productivity" }), true);
+	assert.equal(skillAllowed(role, { name: "tdd", suite: "engineering" }), true);
+	assert.equal(skillAllowed(role, { name: "to-spec", suite: "engineering" }), false);
+	// A bare suite name is a skill name, not a suite.
+	assert.equal(skillAllowed(parseRole("s", "---\nskills: engineering\n---\n"), { name: "tdd", suite: "engineering" }), false);
 });
 
-// --- user edits ------------------------------------------------------------
-
-test("a settings entry edits a preset field by field and keeps the shipped rest", () => {
-	const edited = resolveRole(
-		settings({
-			role: "designer",
-			roles: { designer: { skills: ["engineering", "productivity", "misc", "in-progress"] } },
-		}),
-	);
-
-	assert.equal(edited.name, "designer");
-	assert.equal(edited.role.edited, true);
-	assert.equal(skillAllowed(edited.role, "engineering", "to-spec"), true, "the edit grants the engineering flow");
-	assert.deepEqual(edited.role.rules, role("designer").rules, "the shipped rule subset survives the edit");
-	assert.deepEqual(edited.role.extensions, ["icons"], "the shipped extensions survive the edit");
-
-	// And an explicit empty list selects nothing, rather than falling back to the preset.
-	const stripped = resolveRole(settings({ role: "designer", roles: { designer: { skills: [] } } }));
-	assert.equal(skillAllowed(stripped.role, "productivity", "grilling"), false);
+test("skillAllowed_OtherSkill_FilteredOnlyUnderMinimalContext", () => {
+	const full = parseRole("f", "---\nskills: tdd\n---\n");
+	const minimal = parseRole("m", "---\ncontext: minimal\nskills: tdd, issue-tracker\n---\n");
+	assert.equal(skillAllowed(full, { name: "issue-tracker" }), true);
+	assert.equal(skillAllowed(minimal, { name: "issue-tracker" }), true);
+	assert.equal(skillAllowed(minimal, { name: "popcorn" }), false);
+	assert.equal(skillAllowed(parseRole("o", "---\ncontext: minimal\n---\n"), { name: "popcorn" }), true);
 });
 
-test("a role defined only in settings selects as declared, and omitted fields narrow nothing", () => {
-	const declared = resolveRole(
-		settings({
-			role: "reviewer",
-			roles: {
-				reviewer: {
-					description: "Reviews only.",
-					skills: ["engineering/code-review", "codebase-design"],
-					rules: ["output-style"],
-					extensions: ["icons"],
-					prompts: ["review"],
-				},
-			},
-		}),
-	);
-
-	assert.equal(declared.name, "reviewer");
-	assert.equal(declared.role.description, "Reviews only.");
-	assert.equal(skillAllowed(declared.role, "engineering", "code-review"), true);
-	assert.equal(skillAllowed(declared.role, "engineering", "codebase-design"), true);
-	assert.equal(skillAllowed(declared.role, "engineering", "tdd"), false);
-	assert.equal(allows(declared.role.rules, ["output-style", "pibbi_output_style"]), true);
-	assert.equal(allows(declared.role.rules, ["user-input", "pibbi_user_input"]), false);
-	assert.equal(extensionEnabled(declared.role, "lsp"), false);
-	assert.equal(promptAllowed(declared.role, "review"), true);
-	assert.equal(promptAllowed(declared.role, "other"), false);
-
-	const loose = resolveRole(settings({ role: "loose", roles: { loose: {} } }));
-	assert.equal(skillAllowed(loose.role, "engineering", "tdd"), true);
-	assert.equal(allows(loose.role.rules, ["output-style", "pibbi_output_style"]), true);
-	for (const id of ["icons", "lsp", "dap"]) assert.equal(extensionEnabled(loose.role, id), true);
-	assert.equal(promptAllowed(loose.role, "anything"), true);
+test("ruleExtensionPrompt_Selection_MatchesIdTagOrName", () => {
+	const role = parseRole("r", "---\nrules: output-style\nextensions: icons\nprompts: review\n---\n");
+	assert.equal(ruleAllowed(role, "output-style", "pibbi_output_style"), true);
+	assert.equal(ruleAllowed(role, "user-input", "pibbi_user_input"), false);
+	assert.equal(ruleAllowed(parseRole("t", "---\nrules: pibbi_user_input\n---\n"), "user-input", "pibbi_user_input"), true);
+	assert.equal(extensionEnabled(role, "icons"), true);
+	assert.equal(extensionEnabled(role, "lsp"), false);
+	assert.equal(promptAllowed(role, "review"), true);
+	assert.equal(promptAllowed(role, "other"), false);
 });
 
-test("presets stay shipped order, then settings roles alphabetically", () => {
-	const names = roleDefinitions(
-		settings({ roles: { zebra: {}, alpha: {}, developer: { skills: ["engineering"] } } }),
-	).map((entry) => entry.name);
-	assert.deepEqual(names, ["developer", "designer", "alpha", "zebra"]);
+// --- presets, levels and the default ---------------------------------------
+
+test("loadRoles_NoRepoRoles_ShipsDeveloperAndDesignerPresets", async () => {
+	const cwd = await tempDir();
 	assert.deepEqual(
-		SHIPPED_ROLES.map((preset) => preset.name),
-		["developer", "designer"],
+		loadRoles(cwd).map((role) => role.name),
+		["designer", "developer"],
 	);
+	const developer = byName(cwd, "developer");
+	for (const suite of ["engineering", "productivity", "misc", "in-progress"]) {
+		assert.equal(skillAllowed(developer, { name: "any", suite }), true, suite);
+	}
+	for (const id of ["worktree-changes", "process-waits", "user-input", "output-style", "subagent-dispatch", "main-thread-writes", "one-slice", "human-steps", "smallest-change"]) {
+		assert.equal(ruleAllowed(developer, id, `pibbi_${id.replaceAll("-", "_")}`), true, id);
+	}
+	for (const id of ["icons", "lsp", "dap", "jev"]) assert.equal(extensionEnabled(developer, id), true, id);
+
+	const designer = byName(cwd, "designer");
+	assert.equal(skillAllowed(designer, { name: "to-spec", suite: "engineering" }), false);
+	assert.equal(skillAllowed(designer, { name: "software-factory", suite: "in-progress" }), false);
+	assert.equal(skillAllowed(designer, { name: "grilling", suite: "productivity" }), true);
+	assert.equal(skillAllowed(designer, { name: "setup-pre-commit", suite: "misc" }), true);
+	assert.equal(ruleAllowed(designer, "user-input", "pibbi_user_input"), true);
+	assert.equal(ruleAllowed(designer, "output-style", "pibbi_output_style"), true);
+	assert.equal(ruleAllowed(designer, "worktree-changes", "pibbi_worktree_changes"), false);
+	assert.equal(extensionEnabled(designer, "icons"), true);
+	for (const id of ["lsp", "dap", "jev"]) assert.equal(extensionEnabled(designer, id), false, id);
+	assert.equal(promptAllowed(designer, "anything"), true);
 });
 
-// --- persistence -----------------------------------------------------------
+test("loadRoles_SameNameInLaterLevel_ReplacesWholeRole", async () => {
+	await fs.mkdir(path.join(agentDir, "roles"), { recursive: true });
+	await fs.writeFile(path.join(agentDir, "roles", "designer.md"), "---\ndescription: mine\nskills: suite:engineering\n---\nPersonal.\n");
+	await fs.writeFile(path.join(agentDir, "roles", "reviewer.md"), "---\ndescription: personal reviewer\n---\n");
+	await fs.writeFile(path.join(agentDir, "roles", "notes.txt"), "not a role");
+	const cwd = await repo({ reviewer: "---\ndescription: repo reviewer\n---\n" });
 
-test("a switch writes pibbi.role and leaves every other key alone", () => {
-	const before = {
-		defaultModel: "glm-5",
-		packages: [{ source: "github.com/daveHylde/Pibbi", skills: ["!**/engineering/**"] }],
-		pibbi: {
-			role: "developer",
-			coreRules: { disabled: ["output-style"] },
-			roles: { designer: { skills: ["engineering", "productivity"] } },
-		},
-	};
-	const after = JSON.parse(nextSettingsContent(JSON.stringify(before, null, 2), "designer"));
-
-	assert.equal(after.pibbi.role, "designer");
-	assert.deepEqual(after.packages, before.packages, "native package filters are not clobbered");
-	assert.deepEqual(after.pibbi.coreRules, before.pibbi.coreRules);
-	assert.deepEqual(after.pibbi.roles, before.pibbi.roles, "the user's edited preset survives the switch");
-	assert.equal(after.defaultModel, "glm-5");
-
-	assert.equal(nextSettingsContent("", "designer").includes('"role": "designer"'), true, "an empty file gets one");
-	assert.throws(() => nextSettingsContent("[1,2]", "designer"), /does not hold a JSON object/);
-});
-
-test("a switch persists to the agent directory's settings file, creating it when absent", async () => {
-	const dir = await tempDir();
-	assert.equal(settingsFilePath(dir), path.join(dir, "settings.json"));
-	assert.equal(settingsFilePath(undefined).endsWith(path.join(".pi", "agent", "settings.json")), true);
-
-	const file = settingsFilePath(dir);
-	await writeRoleSetting(file, "designer");
-	assert.equal(JSON.parse(await fs.readFile(file, "utf8")).pibbi.role, "designer");
-
-	await fs.writeFile(file, JSON.stringify({ pibbi: { role: "developer", roles: { designer: {} } }, skills: [] }));
-	await writeRoleSetting(file, "designer");
-	const written = JSON.parse(await fs.readFile(file, "utf8"));
-	assert.equal(written.pibbi.role, "designer");
-	assert.deepEqual(written.skills, []);
-	assert.deepEqual(written.pibbi.roles, { designer: {} });
-});
-
-// --- the extension hooks ---------------------------------------------------
-
-interface StubHost {
-	pi: Parameters<typeof rolesExtension>[0];
-	handlers: Map<string, (...args: any[]) => any>;
-	sent: string[];
-	notified: string[];
-}
-
-/** A stub host: captured handlers, the settings it reports, and a command list. */
-function stubHost(settingsValue: Record<string, unknown>, commands: unknown[] = []): StubHost {
-	const handlers = new Map<string, (...args: any[]) => any>();
-	const sent: string[] = [];
-	const notified: string[] = [];
-	const pi: Parameters<typeof rolesExtension>[0] = {
-		getSettings: () => settingsValue,
-		getCommands: () => commands as ReturnType<NonNullable<Parameters<typeof rolesExtension>[0]["getCommands"]>>,
-		sendMessage: (message) => {
-			sent.push(message.content);
-		},
-		on: (event: "before_agent_start" | "input" | "session_start", handler: (...args: any[]) => any) => {
-			handlers.set(event, handler);
-		},
-	};
-	rolesExtension(pi);
-	return { pi, handlers, sent, notified };
-}
-
-test("the run hook drops unselected Pibbi skills and extension tools, and keeps user resources", () => {
-	const host = stubHost(settings({ role: "designer" }));
-	const skills = [
-		{ name: "to-spec", filePath: path.join(SKILLS, "engineering", "to-spec", "SKILL.md") },
-		{ name: "grilling", filePath: path.join(SKILLS, "productivity", "grilling", "SKILL.md") },
-		{ name: "mine", filePath: path.join(os.homedir(), ".agents", "skills", "mine", "SKILL.md") },
-	];
-	const selectedTools = ["read", "lsp_diagnostics", "dbg_start", "bash"];
-
-	host.handlers.get("before_agent_start")?.({ systemPromptOptions: { skills, selectedTools } });
-
+	const roles = loadRoles(cwd);
 	assert.deepEqual(
-		skills.map((skill) => skill.name),
-		["grilling", "mine"],
+		roles.map((role) => role.name),
+		["designer", "developer", "reviewer"],
 	);
-	assert.deepEqual(selectedTools, ["read", "bash"]);
+	const designer = byName(cwd, "designer");
+	assert.equal(designer.description, "mine");
+	assert.equal(designer.body, "Personal.");
+	// No field merge: the preset's rules and extensions are gone with it.
+	assert.equal(designer.rules, undefined);
+	assert.equal(designer.extensions, undefined);
+	assert.equal(byName(cwd, "reviewer").description, "repo reviewer");
+	assert.equal(byName(cwd, "reviewer").path, path.join(cwd, ".pi", "roles", "reviewer.md"));
 });
 
-test("developer keeps every Pibbi skill and every bundled tool", () => {
-	const host = stubHost(settings(undefined));
-	const skills = [
-		{ name: "to-spec", filePath: path.join(SKILLS, "engineering", "to-spec", "SKILL.md") },
-		{ name: "grilling", filePath: path.join(SKILLS, "productivity", "grilling", "SKILL.md") },
+test("defaultRole_RepoMarksOne_ThatRoleWins", async () => {
+	const cwd = await repo({ designer: "---\ndefault: true\n---\n" });
+	assert.equal(defaultRole(loadRoles(cwd))?.name, "designer");
+});
+
+test("defaultRole_NoneMarked_IsDeveloper", async () => {
+	assert.equal(DEFAULT_ROLE, "developer");
+	assert.equal(defaultRole(loadRoles(await tempDir()))?.name, "developer");
+	assert.equal(defaultRole([parseRole("solo", "")])?.name, "solo");
+});
+
+test("roleProblems_TwoDefaults_IsAProblem", async () => {
+	const cwd = await repo({ designer: "---\ndefault: true\n---\n", reviewer: "---\ndefault: true\nthinkingLevel: loud\n---\n" });
+	assert.deepEqual(roleProblems(loadRoles(cwd)), [
+		'reviewer: thinkingLevel "loud" is not a thinking level',
+		"more than one default role: designer, reviewer",
+	]);
+	assert.deepEqual(roleProblems(loadRoles(await tempDir())), []);
+});
+
+// --- sticky state ------------------------------------------------------------
+
+test("stickyRole_WriteThenRead_RoundTripsInAgentDir", () => {
+	assert.equal(statePath(), path.join(agentDir, "role-state.json"));
+	assert.equal(readStickyRole(), undefined);
+	writeStickyRole("designer");
+	assert.equal(readStickyRole(), "designer");
+});
+
+test("migrateRoleSetting_PibbiRoleInSettings_MovesToRoleState", async () => {
+	const settings = path.join(agentDir, "settings.json");
+	await fs.writeFile(settings, JSON.stringify({ defaultModel: "glm-5", pibbi: { role: "designer", profile: "openai" } }));
+
+	assert.equal(await migrateRoleSetting(), "designer");
+
+	assert.equal(readStickyRole(), "designer");
+	const written = JSON.parse(await fs.readFile(settings, "utf8"));
+	assert.deepEqual(written, { defaultModel: "glm-5", pibbi: { profile: "openai" } });
+	assert.equal(await migrateRoleSetting(), undefined, "a second run finds nothing to move");
+});
+
+test("migrateRoleSetting_RoleStateExists_KeepsItAndDropsOldKey", async () => {
+	const settings = path.join(agentDir, "settings.json");
+	await fs.writeFile(settings, JSON.stringify({ pibbi: { role: "designer" } }));
+	writeStickyRole("developer");
+
+	assert.equal(await migrateRoleSetting(), undefined);
+
+	assert.equal(readStickyRole(), "developer");
+	assert.equal(JSON.parse(await fs.readFile(settings, "utf8")).pibbi.role, undefined);
+});
+
+test("migrateRoleSetting_NoSettingsFile_DoesNothing", async () => {
+	assert.equal(await migrateRoleSetting(), undefined);
+	assert.equal(readStickyRole(), undefined);
+});
+
+// --- session pin and role-session arguments --------------------------------
+
+test("sessionRole_SeveralPins_LatestWinsAndLegacyJobbiPinCounts", () => {
+	const pins = [
+		{ type: "custom", customType: "pibbi-session-role", data: { role: "designer" } },
+		{ type: "custom", customType: "jobbi-session-role", data: { role: "developer" } },
+		{ type: "custom", customType: "pibbi-session-role", data: {} },
+		{ type: "custom", customType: "other", data: { role: "x" } },
+		{ type: "message" },
 	];
-	const selectedTools = ["read", "lsp_diagnostics", "dbg_start"];
-
-	host.handlers.get("before_agent_start")?.({ systemPromptOptions: { skills, selectedTools } });
-
-	assert.equal(skills.length, 2);
-	assert.deepEqual(selectedTools, ["read", "lsp_diagnostics", "dbg_start"]);
+	assert.equal(sessionRole(pins), "developer");
+	assert.equal(sessionRole([]), undefined);
 });
 
-test("an out-of-role /skill: is answered instead of expanded; a selected one passes through", () => {
-	const commands = [
-		{ name: "skill:to-spec", source: "skill", sourceInfo: { path: path.join(SKILLS, "engineering", "to-spec", "SKILL.md") } },
-		{ name: "skill:grilling", source: "skill", sourceInfo: { path: path.join(SKILLS, "productivity", "grilling", "SKILL.md") } },
-	];
-	const host = stubHost(settings({ role: "designer" }), commands);
-	const input = host.handlers.get("input");
-	assert.ok(input);
-	const ctx = { ui: { notify: (message: string) => host.notified.push(message) } };
-
-	assert.deepEqual(input({ text: "/skill:to-spec" }, ctx), { action: "handled" });
-	assert.match(host.notified[0] ?? "", /outside role "designer"/);
-	assert.match(host.notified[0] ?? "", /"skills": \["to-spec"\]/);
-
-	assert.equal(input({ text: "/skill:grilling" }, ctx), undefined);
-	assert.equal(input({ text: "plain words" }, ctx), undefined);
-	assert.equal(host.notified.length, 1);
-});
-
-test("a role switch beats settings for the session and reports a failed save", async () => {
-	const host = stubHost(settings({ role: "developer" }));
-	const ctx = { ui: { notify: (message: string) => host.notified.push(message) } };
-
-	// A path that cannot be written: the switch still applies to this session.
-	const env = process.env.PI_CODING_AGENT_DIR;
-	process.env.PI_CODING_AGENT_DIR = path.join(await tempDir(), "readonly-file");
-	await fs.writeFile(process.env.PI_CODING_AGENT_DIR, "not a directory");
-	try {
-		await runRoleCommand("designer", ctx, host.pi);
-	} finally {
-		if (env === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = env;
-	}
-
-	assert.equal(activeRole(host.pi.getSettings()).name, "designer");
-	assert.match(host.notified[0] ?? "", /could not save/);
-	assert.match(host.sent.at(-1) ?? "", /^Role: designer/);
-	assert.match(host.sent.at(-1) ?? "", /this session only/);
-});
-
-test("/pibbi role <name> persists the switch and lists every role; an unknown name is refused", async () => {
-	const dir = await tempDir();
-	const file = settingsFilePath(dir);
-	await fs.writeFile(file, JSON.stringify({ pibbi: { role: "developer" }, packages: [] }, null, 2));
-
-	const host = stubHost(settings({ role: "developer" }));
-	const ctx = { ui: { notify: (message: string) => host.notified.push(message) } };
-	const env = process.env.PI_CODING_AGENT_DIR;
-	process.env.PI_CODING_AGENT_DIR = dir;
-	try {
-		await runRoleCommand("designer", ctx, host.pi);
-	} finally {
-		if (env === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = env;
-	}
-
-	const written = JSON.parse(await fs.readFile(file, "utf8"));
-	assert.equal(written.pibbi.role, "designer");
-	assert.deepEqual(written.packages, []);
-	assert.equal(activeRole(host.pi.getSettings()).name, "designer");
-	assert.match(host.sent.at(-1) ?? "", /saved to /);
-
-	await runRoleCommand("nope", ctx, host.pi);
-	assert.match(host.notified.at(-1) ?? "", /Unknown role "nope"\. Available: developer, designer/);
-	assert.equal(activeRole(host.pi.getSettings()).name, "designer", "a refused switch changes nothing");
-});
-
-test("the role report names the active role, marks it and shows the selection", () => {
-	const report = roleReport(settings({ role: "designer" }), resolveRole(settings({ role: "designer" })));
-	assert.match(report, /^Role: designer — /);
-	assert.match(report, /Skills: productivity, misc/);
-	assert.match(report, /Rules: user-input, output-style/);
-	assert.match(report, /Extensions: icons/);
-	assert.match(report, /Prompts: all/);
-	assert.match(report, /developer \(default\)/);
-	assert.match(report, /designer \(active\)/);
-	assert.match(report, /switch with \/pibbi role <name>/);
-});
-
-test("a role without icons gets plain status marks; a role with icons gets the Nerd Font glyph", () => {
-	let transform: ((markdown: string) => string) | undefined;
-	statusIconsExtension({
-		registerMarkdownTransformer: (transformer: (markdown: string) => string) => {
-			transform = transformer;
-		},
+test("parseRoleSessionArgs_FlagsFileAndFocus_AreSplit", () => {
+	assert.deepEqual(parseRoleSessionArgs("/r.md"), { focus: "", doc: "/r.md" });
+	assert.deepEqual(parseRoleSessionArgs("--role developer --model big-5 --thinking medium /s.md pick one"), {
+		focus: "pick one",
+		role: "developer",
+		model: "big-5",
+		minThinking: "medium",
+		doc: "/s.md",
 	});
-	assert.ok(transform);
-	const markdown = "\u2714 done\n";
-
-	// developer ships icons
-	stubHost(settings(undefined)).handlers.get("before_agent_start")?.({ systemPromptOptions: {} });
-	assert.equal(transform(markdown), "\x1b[32m\u{f05e0}\x1b[39m \u00a0**done**\n");
-
-	// a role that leaves `icons` out of its extension selection renders the mark as typed
-	const plain = settings({ role: "plain", roles: { plain: { extensions: ["lsp", "dap"] } } });
-	stubHost(plain).handlers.get("before_agent_start")?.({ systemPromptOptions: {} });
-	assert.equal(transform(markdown), markdown);
+	assert.deepEqual(parseRoleSessionArgs("--thinking loud /r.md"), {
+		focus: "",
+		error: "Unknown or invalid option --thinking loud",
+		doc: "/r.md",
+	});
+	assert.deepEqual(parseRoleSessionArgs("--role"), { focus: "", error: "Unknown or invalid option --role", doc: undefined });
 });
 
-test("the footer carries the active role from session start, on every run and after a switch", async () => {
-	const host = stubHost(settings({ role: "designer" }));
-	const { ctx, statuses } = statusCtx();
-
-	host.handlers.get("session_start")?.({}, ctx);
-	assert.equal(statuses.get("pibbi-role"), "designer");
-
-	host.handlers.get("before_agent_start")?.({ systemPromptOptions: {} }, ctx);
-	assert.equal(statuses.get("pibbi-role"), "designer");
-
-	// The default role is named too: the bar says whose selection runs even with nothing narrowed.
-	const plain = stubHost(settings(undefined));
-	const bare = statusCtx();
-	plain.handlers.get("session_start")?.({}, bare.ctx);
-	assert.equal(bare.statuses.get("pibbi-role"), "developer");
-
-	// A switch publishes the new role at once, not on the next run.
-	const dir = await tempDir();
-	const env = process.env.PI_CODING_AGENT_DIR;
-	process.env.PI_CODING_AGENT_DIR = dir;
-	try {
-		await runRoleCommand("designer", ctx, host.pi);
-	} finally {
-		if (env === undefined) delete process.env.PI_CODING_AGENT_DIR;
-		else process.env.PI_CODING_AGENT_DIR = env;
-	}
-	assert.equal(statuses.get("pibbi-role"), "designer");
+test("roleSessionCommand_ToolParams_RoundTripThroughParser", () => {
+	const line = roleSessionCommand({ path: "/s.md", focus: "pick one", role: "developer", model: "m", minThinking: "high" });
+	assert.equal(line, "/role-session --role developer --model m --thinking high /s.md pick one");
+	const { doc, focus, ...carry } = parseRoleSessionArgs(line.slice("/role-session ".length));
+	assert.deepEqual({ doc, focus, carry }, { doc: "/s.md", focus: "pick one", carry: { role: "developer", model: "m", minThinking: "high" } });
 });
 
-test("the role status is dimmed when the theme is there and skipped where there is no UI", () => {
-	const statuses = new Map<string, string>();
-	const themed = {
-		hasUI: true,
+test("carryFailure_AskedButNeverApplied_FailsClosed", () => {
+	assert.equal(carryFailure(undefined), undefined);
+	assert.equal(carryFailure({}), undefined);
+	assert.equal(carryFailure({ role: "developer", applied: true }), undefined);
+	assert.match(carryFailure({ role: "developer" }) ?? "", /did not get its setup/);
+	assert.equal(carryFailure({ error: "boom" }), "boom");
+});
+
+// --- the extension -----------------------------------------------------------
+
+type Model = { provider: string; id: string };
+
+interface HostOptions {
+	cwd?: string;
+	tools?: string[];
+	entries?: unknown[];
+	model?: Model;
+	models?: Model[];
+	authed?: string[];
+	thinking?: ThinkingLevel;
+	/** Highest level the model takes; higher requests clamp to it. */
+	max?: ThinkingLevel;
+	/** Thinking changes after this many are ignored (a model that stops obeying). */
+	obeys?: number;
+	throwOnPin?: boolean;
+	hasUI?: boolean;
+	settings?: Record<string, unknown>;
+	commands?: unknown[];
+}
+
+const LEVEL_ORDER: ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/** A stub Pi host plus a context; records everything the extension does. */
+async function host(o: HostOptions = {}) {
+	const cwd = o.cwd ?? (await tempDir());
+	const handlers = new Map<string, (...args: any[]) => any>();
+	const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
+	const tools = new Map<string, { execute: (...args: any[]) => Promise<any> }>();
+	const state = {
+		active: [...(o.tools ?? ["read", "bash", "edit", "lsp_hover", "dbg_start", "jev", "jevish"])],
+		model: o.model ?? { provider: "acme", id: "mid-5" },
+		thinking: o.thinking ?? ("medium" as ThinkingLevel),
+		thinkingCalls: 0,
+		pins: [] as string[],
+		sent: [] as string[],
+		notified: [] as string[],
+		statuses: new Map<string, string>(),
+		entries: [...(o.entries ?? [])] as unknown[],
+	};
+	const pi = {
+		on: (event: string, handler: (...args: any[]) => any) => handlers.set(event, handler),
+		registerCommand: (name: string, command: { handler: (args: string, ctx: unknown) => Promise<void> }) => commands.set(name, command),
+		registerTool: (tool: { name: string; execute: (...args: any[]) => Promise<any> }) => tools.set(tool.name, tool),
+		getActiveTools: () => [...state.active],
+		setActiveTools: (names: string[]) => {
+			state.active = [...names];
+		},
+		appendEntry: (customType: string, data: { role: string }) => {
+			if (o.throwOnPin) throw new Error("appendEntry");
+			state.pins.push(data.role);
+			state.entries.push({ type: "custom", customType, data });
+		},
+		setModel: async (model: Model) => {
+			if (!(o.authed ?? []).includes(`${model.provider}/${model.id}`)) return false;
+			state.model = model;
+			return true;
+		},
+		getThinkingLevel: () => state.thinking,
+		setThinkingLevel: (level: ThinkingLevel) => {
+			if (++state.thinkingCalls > (o.obeys ?? Infinity)) return;
+			const max = o.max ?? "max";
+			state.thinking = LEVEL_ORDER.indexOf(level) > LEVEL_ORDER.indexOf(max) ? max : level;
+		},
+		sendUserMessage: (text: string) => state.sent.push(text),
+		getSettings: () => o.settings ?? {},
+		getCommands: () => o.commands ?? [],
+	};
+	const ctx = {
+		cwd,
+		hasUI: o.hasUI ?? true,
+		get model() {
+			return state.model;
+		},
+		modelRegistry: {
+			find: (provider: string, id: string) => (o.models ?? []).find((m) => m.provider === provider && m.id === id),
+			getAvailable: () => o.models ?? [],
+		},
+		sessionManager: { getEntries: () => state.entries, getSessionFile: () => "/s.jsonl" },
 		ui: {
-			notify: (_message: string) => {},
-			setStatus: (key: string, value: string) => {
-				statuses.set(key, value);
-			},
+			notify: (message: string) => state.notified.push(message),
+			setStatus: (key: string, value: string) => state.statuses.set(key, value),
 			theme: { fg: (color: string, text: string) => `<${color}>${text}` },
 		},
 	};
-	stubHost(settings(undefined)).handlers.get("session_start")?.({}, themed);
-	assert.equal(statuses.get("pibbi-role"), "<dim>developer");
-
-	// A headless session (subagent, workflow) gets no status; nor does a host that passes no context.
-	const headless = { hasUI: false, ui: { setStatus: () => statuses.set("pibbi-role", "designer") } };
-	stubHost(settings({ role: "designer" })).handlers.get("session_start")?.({}, headless);
-	stubHost(settings({ role: "designer" })).handlers.get("before_agent_start")?.({ systemPromptOptions: {} });
-	assert.equal(statuses.get("pibbi-role"), "<dim>developer");
-});
-
-test("applyRole is a no-op on prompt options a host does not provide", () => {
-	assert.doesNotThrow(() => applyRole(resolveRole(settings({ role: "designer" })), undefined));
-	const options: Record<string, unknown> = {
-		skills: undefined,
-		selectedTools: undefined,
-		sections: { keep: "me" },
+	rolesExtension(pi as unknown as Parameters<typeof rolesExtension>[0]);
+	const start = (reason = "startup") => handlers.get("session_start")?.({ reason }, ctx);
+	const run = (options: Record<string, unknown>) => {
+		const event = { systemPromptOptions: options };
+		handlers.get("before_agent_start")?.(event, ctx);
+		return event.systemPromptOptions;
 	};
-	applyRole(resolveRole(settings({ role: "designer" })), options);
-	assert.deepEqual(options.sections, { keep: "me" });
+	const role = (args: string) => commands.get("role")!.handler(args, ctx);
+	return { cwd, state, handlers, commands, tools, ctx, start, run, role };
+}
+
+const status = (h: Awaited<ReturnType<typeof host>>) => h.state.statuses.get("pibbi-role");
+
+test("sessionStart_NothingChosen_RunsDeveloper", async () => {
+	const h = await host();
+	await h.start();
+	assert.equal(status(h), "<dim>developer");
+	assert.equal(readStickyRole(), undefined, "startup never writes the sticky role");
 });
 
-test("applyRole drops the jev tool for a role without jev and keeps it for developer", () => {
-	const tools = () => ({ selectedTools: ["read", "jev", "lsp_hover", "jevish"] });
-	const designer = tools();
-	applyRole(resolveRole(settings({ role: "designer" })), designer);
-	assert.deepEqual(designer.selectedTools, ["read", "jevish"]);
-	const developer = tools();
-	applyRole(resolveRole(settings({ role: "developer" })), developer);
-	assert.deepEqual(developer.selectedTools, ["read", "jev", "lsp_hover", "jevish"]);
+test("sessionStart_RepoDefault_BeatsDeveloper", async () => {
+	const h = await host({ cwd: await repo({ designer: "---\ndefault: true\n---\n" }) });
+	await h.start();
+	assert.equal(status(h), "<dim>designer");
+});
+
+test("sessionStart_StickyRole_BeatsRepoDefault", async () => {
+	writeStickyRole("developer");
+	const h = await host({ cwd: await repo({ designer: "---\ndefault: true\n---\n" }) });
+	await h.start();
+	assert.equal(status(h), "<dim>developer");
+});
+
+test("sessionStart_StickyRoleUnknownHere_FallsToDefault", async () => {
+	writeStickyRole("astronaut");
+	const h = await host();
+	await h.start();
+	assert.equal(status(h), "<dim>developer");
+});
+
+test("sessionStart_SessionPin_BeatsSticky", async () => {
+	writeStickyRole("developer");
+	const h = await host({ entries: [{ type: "custom", customType: "pibbi-session-role", data: { role: "designer" } }] });
+	await h.start("resume");
+	assert.equal(status(h), "<dim>designer");
+	assert.equal(readStickyRole(), "developer");
+});
+
+test("sessionStart_OldPibbiRoleSetting_IsMigratedAndUsed", async () => {
+	await fs.writeFile(path.join(agentDir, "settings.json"), JSON.stringify({ pibbi: { role: "designer" } }));
+	const h = await host();
+	await h.start();
+	assert.equal(status(h), "<dim>designer");
+	assert.equal(readStickyRole(), "designer");
+});
+
+test("sessionStart_SettingsDefinedRoles_WarnTheyAreIgnored", async () => {
+	const h = await host({ settings: { pibbi: { roles: { reviewer: {} } } } });
+	await h.start();
+	assert.match(h.state.notified.join("\n"), /pibbi\.roles is no longer read.*roles\/reviewer\.md/);
+});
+
+test("sessionStart_RoleProblems_AreWarned", async () => {
+	const h = await host({ cwd: await repo({ a: "---\ndefault: true\n---\n", b: "---\ndefault: true\n---\n" }) });
+	await h.start();
+	assert.match(h.state.notified.join("\n"), /more than one default role: a, b/);
+});
+
+test("roleCommand_Name_SwitchesPersistsAndShowsStatus", async () => {
+	const h = await host();
+	await h.start();
+	await h.role("designer");
+	assert.equal(status(h), "<dim>designer");
+	assert.equal(readStickyRole(), "designer");
+	assert.match(h.state.notified.at(-1) ?? "", /^Role: designer/);
+	assert.deepEqual(h.state.pins, [], "an unpinned session gets no pin");
+});
+
+test("roleCommand_UnknownName_IsRefusedAndChangesNothing", async () => {
+	const h = await host();
+	await h.start();
+	await h.role("nope");
+	assert.match(h.state.notified.at(-1) ?? "", /Unknown role "nope"\. Available: designer, developer/);
+	assert.equal(status(h), "<dim>developer");
+	assert.equal(readStickyRole(), undefined);
+});
+
+test("roleCommand_Bare_RotatesToNextRole", async () => {
+	const h = await host();
+	await h.start();
+	await h.role("");
+	assert.equal(status(h), "<dim>designer", "developer is last, so it wraps to designer");
+	await h.role("");
+	assert.equal(status(h), "<dim>developer");
+});
+
+test("roleCommand_List_MarksActiveAndDefault", async () => {
+	const h = await host();
+	await h.start();
+	await h.role("list");
+	const listing = h.state.notified.at(-1) ?? "";
+	assert.match(listing, /designer — full context/);
+	assert.match(listing, /developer \(active, default\) — full context/);
+});
+
+test("roleCommand_PinnedSession_MovesThePin", async () => {
+	const h = await host({ entries: [{ type: "custom", customType: "pibbi-session-role", data: { role: "developer" } }] });
+	await h.start("resume");
+	await h.role("designer");
+	assert.deepEqual(h.state.pins, ["designer"]);
+});
+
+test("tools_DesignerRole_RemovesExtensionToolsAndRoleTools", async () => {
+	const cwd = await repo({ reviewer: "---\ntools: -edit, -dbg_*\n---\n" });
+	const h = await host({ cwd });
+	await h.start();
+	assert.deepEqual(h.state.active, ["read", "bash", "edit", "lsp_hover", "dbg_start", "jev", "jevish"]);
+
+	await h.role("designer");
+	assert.deepEqual(h.state.active, ["read", "bash", "edit", "jevish"]);
+
+	await h.role("reviewer");
+	assert.deepEqual(h.state.active, ["read", "bash", "lsp_hover", "jev", "jevish"], "tools present at start come back");
+});
+
+test("tools_AddedAfterStart_SurviveASwitch", async () => {
+	const h = await host();
+	await h.start();
+	h.state.active.push("chrome_tab");
+	await h.role("designer");
+	assert.ok(h.state.active.includes("chrome_tab"));
+});
+
+test("thinkingLevel_RoleDeclaresOne_IsSet", async () => {
+	const h = await host({ cwd: await repo({ deep: "---\nthinkingLevel: xhigh\n---\n" }), thinking: "low" });
+	await h.start();
+	await h.role("deep");
+	assert.equal(h.state.thinking, "xhigh");
+});
+
+test("thinkingLevel_SwitchToRoleWithoutOne_RestoresStartLevel", async () => {
+	const h = await host({ cwd: await repo({ deep: "---\nthinkingLevel: xhigh\n---\n", plain: "---\n---\n" }), thinking: "low" });
+	await h.start();
+	await h.role("deep");
+	await h.role("plain");
+	assert.equal(h.state.thinking, "low");
+});
+
+test("thinkingLevel_ManualChangeUnderRoleWithoutOne_IsKeptOnSwitch", async () => {
+	const h = await host({ cwd: await repo({ plain: "---\n---\n", other: "---\n---\n" }), thinking: "low" });
+	await h.start();
+	h.state.thinking = "high";
+	await h.role("plain");
+	await h.role("other");
+	assert.equal(h.state.thinking, "high");
+});
+
+test("manifest_RolesLoadAfterProfiles_SoRoleAndCarryWinAtStart", async () => {
+	const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+	const extensions: string[] = JSON.parse(await fs.readFile(path.join(root, "package.json"), "utf8")).pi.extensions;
+	assert.ok(extensions.indexOf("./extensions/roles.ts") > extensions.indexOf("./extensions/profiles.ts"));
+});
+
+test("run_RoleBody_IsAppendedOnceAcrossTurns", async () => {
+	const h = await host({ cwd: await repo({ developer: "---\n---\nBe brief.\n" }) });
+	await h.start();
+	const first = h.run({ appendSystemPrompt: "base", sections: {}, contextFiles: [], skills: [] });
+	assert.equal(first.appendSystemPrompt, "base\n\nBe brief.");
+	const second = h.run(first);
+	assert.equal(second.appendSystemPrompt, "base\n\nBe brief.");
+});
+
+test("run_DroppedSections_AreRemovedFromPromptAndRequest", async () => {
+	const h = await host({ cwd: await repo({ developer: "---\nsections: agent_*\n---\n" }) });
+	await h.start();
+	const options = h.run({ sections: { agent_browser: "x", keep: "y" }, contextFiles: [], skills: [] });
+	assert.deepEqual(options.sections, { keep: "y" });
+
+	const messages = [{ role: "system", sections: { agent_browser: "x", keep: "y" } }, { role: "user" }];
+	const result = await h.handlers.get("context_with_system")?.({ messages });
+	assert.deepEqual(result.messages[0].sections, { keep: "y" });
+});
+
+test("run_MinimalContext_DropsRepoContextFilesAndUnlistedSkills", async () => {
+	const cwd = await repo({ developer: "---\ncontext: minimal\nskills: tdd, issue-tracker\n---\n" });
+	const h = await host({ cwd });
+	await h.start();
+	const agentRules = { path: path.join(agentDir, "AGENTS.md") };
+	const options = h.run({
+		sections: {},
+		contextFiles: [{ path: path.join(cwd, "AGENTS.md") }, agentRules],
+		skills: [
+			{ name: "tdd", filePath: path.join(SKILLS, "engineering", "tdd", "SKILL.md") },
+			{ name: "to-spec", filePath: path.join(SKILLS, "engineering", "to-spec", "SKILL.md") },
+			{ name: "issue-tracker", filePath: path.join(cwd, ".agents", "skills", "issue-tracker", "SKILL.md") },
+			{ name: "popcorn", filePath: path.join(cwd, ".agents", "skills", "popcorn", "SKILL.md") },
+		],
+	});
+	assert.deepEqual(options.contextFiles, [agentRules]);
+	assert.deepEqual(
+		(options.skills as { name: string }[]).map((skill) => skill.name),
+		["tdd", "issue-tracker"],
+	);
+});
+
+test("run_FullContext_FiltersOnlyPibbiSkills", async () => {
+	const h = await host();
+	await h.start();
+	await h.role("designer");
+	const repoFile = { path: path.join(h.cwd, "AGENTS.md") };
+	const options = h.run({
+		sections: {},
+		contextFiles: [repoFile],
+		skills: [
+			{ name: "to-spec", filePath: path.join(SKILLS, "engineering", "to-spec", "SKILL.md") },
+			{ name: "grilling", filePath: path.join(SKILLS, "productivity", "grilling", "SKILL.md") },
+			{ name: "mine", filePath: path.join(os.homedir(), ".agents", "skills", "mine", "SKILL.md") },
+		],
+	});
+	assert.deepEqual(options.contextFiles, [repoFile]);
+	assert.deepEqual(
+		(options.skills as { name: string }[]).map((skill) => skill.name),
+		["grilling", "mine"],
+	);
+});
+
+test("input_OutOfRoleSkillOrPrompt_IsAnsweredNotExpanded", async () => {
+	const commands = [
+		{ name: "skill:to-spec", source: "skill", sourceInfo: { path: path.join(SKILLS, "engineering", "to-spec", "SKILL.md") } },
+		{ name: "skill:grilling", source: "skill", sourceInfo: { path: path.join(SKILLS, "productivity", "grilling", "SKILL.md") } },
+		{ name: "review", source: "prompt", sourceInfo: { path: path.join(PACKAGE_ROOT, "prompts", "review.md") } },
+	];
+	const cwd = await repo({ narrow: "---\nskills: suite:productivity\nprompts: other\n---\n" });
+	const h = await host({ cwd, commands });
+	await h.start();
+	await h.role("narrow");
+	const input = h.handlers.get("input")!;
+
+	assert.deepEqual(input({ text: "/skill:to-spec" }, h.ctx), { action: "handled" });
+	assert.match(h.state.notified.at(-1) ?? "", /\/skill:to-spec is a Pibbi engineering skill, outside role "narrow"/);
+	assert.deepEqual(input({ text: "/review now" }, h.ctx), { action: "handled" });
+	assert.match(h.state.notified.at(-1) ?? "", /\/review is a Pibbi prompt template, outside role "narrow"/);
+	assert.equal(input({ text: "/skill:grilling" }, h.ctx), undefined);
+	assert.equal(input({ text: "plain words" }, h.ctx), undefined);
+});
+
+test("icons_RoleWithoutIcons_RendersPlainMarks", async () => {
+	let transform: ((markdown: string) => string) | undefined;
+	statusIconsExtension({ registerMarkdownTransformer: (t: (markdown: string) => string) => (transform = t) });
+	assert.ok(transform);
+	const markdown = "✔ done\n";
+	const h = await host({ cwd: await repo({ plain: "---\nextensions: lsp, dap\n---\n" }) });
+	await h.start();
+	assert.equal(transform(markdown), "\x1b[32m\u{f05e0}\x1b[39m  **done**\n");
+	await h.role("plain");
+	assert.equal(transform(markdown), markdown);
+});
+
+test("status_Headless_IsNotPublished", async () => {
+	const h = await host({ hasUI: false });
+	await h.start();
+	assert.equal(status(h), undefined);
+});
+
+// --- role-session --------------------------------------------------------------
+
+const big = { provider: "acme", id: "big-5" };
+const copilot = { provider: "copilot", id: "big-5" };
+const mid = { provider: "acme", id: "mid-5" };
+const dev: RoleSessionCarry = { role: "developer", model: "big-5", minThinking: "medium" };
+
+/** Start a `new` session carrying `carry`; report model, thinking, outcome and pins. */
+async function carried(carry: RoleSessionCarry, o: HostOptions, reason = "new"): Promise<string> {
+	const h = await host(o);
+	setRoleSessionCarry(carry);
+	await h.start(reason);
+	setRoleSessionCarry(undefined);
+	const failed = !!carry.error || (reason === "new" && !carry.applied);
+	return `${h.state.model.provider}/${h.state.model.id} ${h.state.thinking} ${failed ? "failed" : "ok"} pin=${h.state.pins.join(",")}`;
+}
+
+test("roleSession_BareModelId_PrefersCurrentProviderAndRaisesThinking", async () => {
+	assert.equal(
+		await carried({ ...dev }, { model: mid, models: [mid, big, copilot], authed: ["acme/big-5", "copilot/big-5"], thinking: "low" }),
+		"acme/big-5 medium ok pin=developer",
+	);
+});
+
+test("roleSession_HigherThinking_IsNeverLowered", async () => {
+	assert.equal(
+		await carried({ ...dev }, { model: big, models: [big], authed: ["acme/big-5"], thinking: "xhigh" }),
+		"acme/big-5 xhigh ok pin=developer",
+	);
+});
+
+test("roleSession_BareModelId_FallsThroughToAuthedProvider", async () => {
+	assert.equal(
+		await carried({ ...dev }, { model: mid, models: [mid, big, copilot], authed: ["copilot/big-5"] }),
+		"copilot/big-5 medium ok pin=developer",
+	);
+});
+
+test("roleSession_MissingModel_FailsKeepsModelAndPinsNothing", async () => {
+	const carry = { ...dev };
+	assert.equal(
+		await carried(carry, { model: mid, models: [mid], authed: ["acme/mid-5"], thinking: "high" }),
+		"acme/mid-5 high failed pin=",
+	);
+	assert.match(carry.error ?? "", /could not get the model/);
+	assert.doesNotMatch(carry.error ?? "", /David/);
+});
+
+test("roleSession_ExplicitProviderWithoutAuth_Fails", async () => {
+	assert.equal(
+		await carried({ model: "acme/big-5" }, { model: mid, models: [mid, big, copilot], authed: ["copilot/big-5"], thinking: "high" }),
+		"acme/mid-5 high failed pin=",
+	);
+});
+
+test("roleSession_FloorTheModelClamps_Fails", async () => {
+	const carry: RoleSessionCarry = { role: "developer", minThinking: "medium" };
+	assert.equal(await carried(carry, { model: mid, models: [mid], thinking: "off", max: "off" }), "acme/mid-5 off failed pin=");
+	assert.match(carry.error ?? "", /cannot think deeply enough/);
+});
+
+test("roleSession_UnknownRole_FailsBeforeModelChanges", async () => {
+	const carry = { ...dev, role: "astronaut" };
+	assert.equal(
+		await carried(carry, { model: mid, models: [mid, big], authed: ["acme/big-5"], thinking: "low" }),
+		"acme/mid-5 low failed pin=",
+	);
+	assert.match(carry.error ?? "", /role "astronaut"/);
+});
+
+test("roleSession_RoleName_MatchesCaseInsensitively", async () => {
+	assert.equal(await carried({ role: "Developer" }, { model: mid, thinking: "low" }), "acme/mid-5 low ok pin=developer");
+});
+
+test("roleSession_Startup_IgnoresCarry", async () => {
+	assert.equal(
+		await carried({ ...dev }, { model: mid, models: [big], authed: ["acme/big-5"], thinking: "low" }, "startup"),
+		"acme/mid-5 low ok pin=",
+	);
+});
+
+test("roleSession_RoleWithLowerThinking_DoesNotUndoFloorOrProfileLevel", async () => {
+	const cwd = await repo({ developer: "---\nthinkingLevel: low\n---\n" });
+	// The profile already put the session on high: floor medium, role low, high stays.
+	assert.equal(
+		await carried({ ...dev }, { cwd, model: big, models: [big], authed: ["acme/big-5"], thinking: "high" }),
+		"acme/big-5 high ok pin=developer",
+	);
+});
+
+test("roleSession_FinalFloorCheckFails_PinsNoRole", async () => {
+	const cwd = await repo({ developer: "---\nthinkingLevel: low\n---\n" });
+	assert.equal(
+		await carried({ ...dev }, { cwd, model: big, models: [big], authed: ["acme/big-5"], thinking: "off", obeys: 2 }),
+		"acme/big-5 low failed pin=",
+	);
+});
+
+test("roleSession_ThrowingPin_FailsTheHandoff", async () => {
+	assert.equal(
+		await carried({ ...dev }, { model: big, models: [big], authed: ["acme/big-5"], throwOnPin: true }),
+		"acme/big-5 medium failed pin=",
+	);
+});
+
+test("roleSession_PinnedRole_DoesNotTouchSticky", async () => {
+	writeStickyRole("designer");
+	assert.equal(await carried({ role: "developer" }, { model: mid }), "acme/mid-5 medium ok pin=developer");
+	assert.equal(readStickyRole(), "designer");
+});
+
+test("roleSessionTool_Params_QueueTheCommandForAgentSettled", async () => {
+	const h = await host();
+	const tool = h.tools.get("role_session")!;
+	await assert.rejects(tool.execute("id", { path: "/a b.md" }), /must not contain whitespace/);
+
+	const result = await tool.execute("id", { path: "/s.md", focus: "go", role: "developer", minThinking: "high" });
+	assert.equal(result.terminate, true);
+	assert.deepEqual(h.state.sent, []);
+	h.handlers.get("agent_settled")?.();
+	assert.deepEqual(h.state.sent, ["/role-session --role developer --thinking high /s.md go"]);
+	h.handlers.get("agent_settled")?.();
+	assert.equal(h.state.sent.length, 1, "the queued command runs once");
+});
+
+test("roleSessionCommand_BadArgs_PrintsUsage", async () => {
+	const h = await host();
+	await h.commands.get("role-session")!.handler("--thinking loud /r.md", h.ctx);
+	assert.match(h.state.notified.at(-1) ?? "", /Unknown or invalid option --thinking loud\. Usage: \/role-session/);
+	assert.equal(roleSessionCarry(), undefined);
 });
