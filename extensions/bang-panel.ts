@@ -4,9 +4,10 @@
  * Core draws the `!` card into the chat container and no extension API removes it, so Enter on
  * `!!…` is consumed here before core dispatches it (only while the editor has focus and no
  * autocomplete list is open). The command runs through Pi's local bash backend; a bounded tail
- * of its output streams into a widget. Esc while it runs aborts it and still reaches core's
- * interrupt chain; the first Esc after it finishes (with no agent turn streaming) closes the
- * panel. Nothing reaches the session. Single `!cmd` is left to core.
+ * of its output streams into a widget. While the panel is open the first Esc is its own, even
+ * with an agent turn streaming: it aborts a running command, or closes a finished panel, and
+ * core never sees it. The next Esc reaches core's interrupt chain. Nothing reaches the session.
+ * Single `!cmd` is left to core.
  */
 import { createLocalBashOperations, type ExtensionAPI, type Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, isKeyRelease, matchesKey, replaceControlCharacters, stripTerminalSequences, truncateToWidth } from "@earendil-works/pi-tui";
@@ -27,16 +28,10 @@ export function bangCommand(editorText: string): string | undefined {
 
 /**
  * What a key does. `editorReady` is true when the editor has focus with no autocomplete list
- * open; otherwise the key belongs to whatever has focus. Aborting never consumes Esc, so core's
- * interrupt chain (stream abort, double-Esc selector) still sees it.
+ * open; otherwise the key belongs to whatever has focus. An open panel consumes Esc, so it never
+ * also interrupts a streaming agent turn.
  */
-export function route(
-	key: "enter" | "escape" | "other",
-	editorText: string,
-	panel: PanelState,
-	streaming: boolean,
-	editorReady: boolean,
-): Action {
+export function route(key: "enter" | "escape" | "other", editorText: string, panel: PanelState, editorReady: boolean): Action {
 	if (!editorReady) return undefined;
 	if (key === "enter") {
 		const command = bangCommand(editorText);
@@ -44,7 +39,7 @@ export function route(
 	}
 	if (key !== "escape") return undefined;
 	if (panel === "running") return { kind: "abort" };
-	if (panel === "done" && !streaming) return { kind: "dismiss" };
+	if (panel === "done") return { kind: "dismiss" };
 	return undefined;
 }
 
@@ -183,7 +178,7 @@ export default function (pi: ExtensionAPI) {
 			const ready = !!editor && !editor.isShowingAutocomplete();
 			const state: PanelState = !panel ? "none" : panel.exitCode === undefined ? "running" : "done";
 			const text = ctx.ui.getEditorText();
-			const action = route(key, text, state, !ctx.isIdle(), ready);
+			const action = route(key, text, state, ready);
 			if (!action) return undefined;
 			if (action.kind === "run") {
 				editor?.addToHistory?.(text.trim());
@@ -193,7 +188,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			if (action.kind === "abort") {
 				controller?.abort();
-				return undefined;
+				return { consume: true };
 			}
 			close();
 			return { consume: true };

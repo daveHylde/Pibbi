@@ -524,8 +524,9 @@ call, and user messages, replies and Pi's plain notices in that same column.
   diff from the last agent run, file by file; with none it says so.
 - **`!!` output you can dismiss.** `!!cmd` streams its output tail into a panel
   above the editor instead of a chat card (`extensions/bang-panel.ts`). Esc
-  aborts it while it runs; the first Esc after it finishes closes the panel.
-  Nothing is saved to the session. Single `!cmd` keeps Pi's card.
+  aborts it while it runs; after it finishes, Esc closes the panel. That first
+  Esc is the panel's even while the agent is working: it never also interrupts
+  the turn, the next one does. Nothing is saved to the session. Single `!cmd` keeps Pi's card.
 
 **Requirement: a [Nerd Font](https://www.nerdfonts.com), Mono** — the same
 requirement as the [status icons](#status-icons). The row glyphs are Nerd Font
