@@ -1,7 +1,7 @@
 /**
  * Pibbi's settings shape and its one write path.
  *
- * Every Pibbi setting (`pibbi.role`, `pibbi.profile`, …) is persisted into the
+ * Every Pibbi setting (`pibbi.profile`, `pibbi.onboard`, …) is persisted into the
  * agent directory's `settings.json`, and a switch patches exactly one key under
  * `pibbi`: Pi's own settings, the user's resource filters, sibling Pibbi
  * settings and the user's edited definitions are written back as they were

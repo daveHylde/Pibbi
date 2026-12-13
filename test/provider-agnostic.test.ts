@@ -7,9 +7,11 @@
  * records what once shipped (CHANGELOG, specs and work-in-progress notes).
  */
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import assert from "node:assert/strict";
 import { test } from "node:test";
 import { expect } from "./expect.ts";
 
@@ -17,7 +19,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SELF = "test/provider-agnostic.test.ts";
 
 /** Skills Pibbi wrote itself; every other skill under these suites is Pocock's snapshot. */
-const PIBBI_SKILLS = new Set(["auto-handoff", "shippediduda", "catch", "spec-branch", "context7-mcp"]);
+const PIBBI_SKILLS = new Set(["auto-handoff", "shippediduda", "catch", "spec-branch", "pibbi-daddy", "spin-up-local", "stop-local"]);
 const POCOCK_SUITES = /^skills\/(engineering|productivity|misc|in-progress)\/([^/]+)/;
 /** Vendored trees that are Pibbi's own code; the rest of `vendor/` is third-party. */
 const PIBBI_VENDOR = new Set(["pi-lsp", "pi-dap"]);
@@ -51,4 +53,58 @@ test("no Pibbi-owned file names Claude", () => {
 		.filter((file) => pibbiOwned(file, pocockSkills))
 		.filter((file) => /claude/i.test(file) || /claude/i.test(fs.readFileSync(path.join(ROOT, file), "latin1")));
 	expect(offenders).toEqual([]);
+});
+
+function suiteSkills(): Map<string, string[]> {
+	const suites = new Map<string, string[]>();
+	for (const suite of fs.readdirSync(path.join(ROOT, "skills"), { withFileTypes: true })) {
+		if (!suite.isDirectory()) continue;
+		const names = fs
+			.readdirSync(path.join(ROOT, "skills", suite.name), { withFileTypes: true })
+			.filter((dir) => dir.isDirectory() && fs.existsSync(path.join(ROOT, "skills", suite.name, dir.name, "SKILL.md")))
+			.map((dir) => dir.name);
+		suites.set(suite.name, names);
+	}
+	return suites;
+}
+
+test("hand-kept skill lists match the skills on disk and PIBBI_SKILLS", () => {
+	const suites = suiteSkills();
+	const all = [...suites.values()].flat();
+	const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+	const thirdParty = fs.readFileSync(path.join(ROOT, "THIRD-PARTY.md"), "utf8");
+
+	const own = /Pibbi's own skills\s*\(([^)]*)\)/.exec(thirdParty)?.[1] ?? "";
+	expect([...own.matchAll(/`([^`]+)`/g)].map((m) => m[1]).sort()).toEqual([...PIBBI_SKILLS].sort());
+	for (const name of PIBBI_SKILLS) expect(all).toContain(name);
+
+	expect(/(\d+) skills, MIT/.exec(readme)?.[1]).toBe(String(all.length - PIBBI_SKILLS.size));
+	expect(/\((\d+) in\s+total\)/.exec(readme)?.[1]).toBe(String(all.length));
+	for (const [suite, names] of suites) {
+		const row = new RegExp(`^\\| \`${suite}/\` \\| (\\d+) \\| (.*)\\|$`, "m").exec(readme);
+		expect(row?.[1]).toBe(String(names.length));
+		for (const [, listed] of (row?.[2] ?? "").matchAll(/`([^`]+)`/g)) expect(names).toContain(listed);
+		for (const name of names.filter((n) => PIBBI_SKILLS.has(n))) expect(row?.[2] ?? "").toContain(`\`${name}\``);
+	}
+});
+
+const VENDOR_BASELINE = path.join(ROOT, "test/vendor-baseline.json");
+
+test("third-party vendor files match the baseline: a patch is recorded in THIRD-PARTY.md first", () => {
+	const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "vendor"], { cwd: ROOT, encoding: "utf8" })
+		.split("\n")
+		.filter((file) => {
+			const vendored = /^vendor\/([^/]+)\//.exec(file);
+			return vendored !== null && !PIBBI_VENDOR.has(vendored[1]) && fs.existsSync(path.join(ROOT, file));
+		})
+		.sort();
+	const hashes = Object.fromEntries(
+		files.map((file) => [file, createHash("sha256").update(fs.readFileSync(path.join(ROOT, file))).digest("hex").slice(0, 16)]),
+	);
+	if (process.env.UPDATE_VENDOR_BASELINE === "1") fs.writeFileSync(VENDOR_BASELINE, `${JSON.stringify(hashes, null, "\t")}\n`);
+	const baseline = JSON.parse(fs.readFileSync(VENDOR_BASELINE, "utf8")) as Record<string, string>;
+	const changed = [...new Set([...Object.keys(baseline), ...files])].filter((file) => baseline[file] !== hashes[file]).sort();
+	// A changed file fails until its patch is recorded in THIRD-PARTY.md (and the vendored docs it makes wrong are
+	// fixed); then rerun with UPDATE_VENDOR_BASELINE=1 to accept it.
+	assert.deepEqual(changed, [], "vendor files changed since test/vendor-baseline.json");
 });

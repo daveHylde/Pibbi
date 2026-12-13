@@ -1,35 +1,38 @@
 ---
 name: shippediduda
-description: "Ship it: ready PR, green checks, feedback handled, squash-merge, cleanup — or a named blocker. Modes: green|auto|draft."
-argument-hint: "[green|auto|draft] [#PR] [extra guidance]"
+description: "Ship it: ready PR, green checks, feedback handled, squash-merge — or a named blocker. Modes: green|auto|draft|cleanup."
+argument-hint: "[green|auto|draft|cleanup] [#PR] [extra guidance]"
 disable-model-invocation: true
 ---
 
 Launch the work this task produced as a PR against the repo's default branch, from the worktree it was produced in, and
 follow any extra guidance the user gave.
 
-Zero-config: PR labels are the repo's own business; a repo's review bot is a required check the CI wait already covers;
+Zero-config: PR labels are the repo's own business; a repo's review bot is a required check the CI wait covers, or one its own docs describe, which step 8 waits on;
 the repo identity comes from the origin remote, never from anything written here.
 
 ## Arguments and modes
 
-`/shippediduda [green|auto|draft] [#PR] [extra guidance]`
+`/shippediduda [green|auto|draft|cleanup] [#PR] [extra guidance]`
 
-- **Mode** is the first word only when it is exactly `green`, `auto` or `draft`; otherwise the mode is `green`.
+- **Mode** is the first word only when it is exactly `green`, `auto`, `draft` or `cleanup`; otherwise the mode is `green`.
 - **PR**: the next word (the first, when no mode was given), when it is `#123` or a bare number, picks an existing PR,
   whoever authored it. Without one, the current branch's open PR is the existing PR; with none, this run opens a new one.
 - **Guidance**: every remaining word.
 
 | Mode    | Runs       | Ends                                                                                        |
 | ------- | ---------- | ------------------------------------------------------------------------------------------- |
-| `green` | steps 1–8  | a ready PR: all checks green, feedback handled, every thread resolved or a named blocker      |
-| `draft` | steps 1–7  | a draft PR pushed (an existing PR keeps its draft/ready state); no waits                      |
-| `auto`  | steps 1–10 | the PR squash-merged, its issues closed, the worktree removed — or a named blocker            |
+| `green`   | steps 1–8  | a ready PR: all checks green, feedback handled, every thread resolved or a named blocker      |
+| `draft`   | steps 1–7  | a draft PR pushed (an existing PR keeps its draft/ready state); no waits                      |
+| `auto`    | steps 1–10 | the PR squash-merged, its issues closed, `<default>` pulled — or a named blocker; worktree kept |
+| `cleanup` | step 11    | a merged PR's worktree, branch and dev servers removed, or kept with a reason                 |
 
 **Invoking `/shippediduda` is the explicit shipping request.** It authorizes the commit, the push, the PR, and everything
 step 8 does to bring it green: fix commits and pushes, merging the default branch into the branch, review replies,
-resolving review threads. `auto` adds squash-merging this PR, closing its issues (step 10) and removing its local
-worktree and branch. Naming an existing PR authorizes all of that on it, merge included. Deployment, production changes
+resolving review threads. `auto` adds squash-merging this PR, closing its issues and pulling the main checkout
+(step 10). **No mode but `cleanup` removes the worktree, its branch or its dev servers**: the user may run `/retro` on
+the session first, so local cleanup is its own explicit run, `/shippediduda cleanup`. Naming an existing PR authorizes
+all of that on it, merge included. Deployment, production changes
 and any other PR stay unauthorized.
 
 **Bound the loop** (green and auto, steps 8–9): a blocker, the third failed round on one cause (the same check or finding
@@ -138,7 +141,7 @@ Then push and:
 - **Existing PR**: update the body with `gh pr edit <n> --body-file …` when this run changed what it says. In green
   and auto, a draft is marked ready with `gh pr ready <n>`; draft mode leaves its state as it is.
 
-**Draft mode ends here**: go to step 11.
+**Draft mode ends here**: go to step 12.
 
 ### The PR body
 
@@ -154,23 +157,30 @@ report to the user).
 
 ## 8. Bring the PR green
 
-**Done means: all GitHub checks are green on the PR head, and — only when feedback exists — zero unresolved threads
-and no `CHANGES_REQUESTED`.** A PR with no feedback ships straight after its checks. Run the waits in the background
+**Done means: all GitHub checks are green on the PR head, any review bot (1) has reviewed that head, and — only when
+feedback exists — zero unresolved threads and no `CHANGES_REQUESTED`.** A PR with no feedback ships straight after
+its checks and that review. Run the waits in the background
 or a subagent where you can; each is one bounded wait, never a polling loop of tool calls.
 
 1. **CI.** `timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30`. Right after a push it can exit with "no
    checks reported" before CI registers; wait a minute and rerun. On a timeout, check the run before waiting again.
    On a failure, read the failed job log (`gh run view <run> --log-failed`), fix the cause locally, commit, push, and
    wait again.
+   **Review bot.** When the repo's docs or workflows describe a review bot that posts outside the required checks,
+   CI green is not enough: wait (one bounded wait) for its review of the PR head SHA. When the head has none and the
+   docs name a way to request one, request it that way; still none after the wait is a blocker.
 2. **Collect every comment.** Reviewers leave feedback in four places; a missed one is how threads stay unresolved:
    - top-level PR comments: `gh pr view <n> --comments`;
    - inline review comments: `gh api repos/{owner}/{repo}/pulls/<n>/comments --paginate`;
    - reviews, including bodies with no inline comment: `gh api repos/{owner}/{repo}/pulls/<n>/reviews --paginate`;
    - threads and their resolution state: the query in 4.
-3. **Fix and reply.** Check each finding against the code before accepting it. For each comment, in order:
-   - **fix it** when it is right, scoped to what it asks;
-   - **reply** with what you changed and where (a commit reference), or with the evidence for disagreeing. Every
-     comment gets one of the two; a "done" reply always points at a real change.
+3. **Verify, fix and reply.** Check each finding against the code and give it a verdict: real, or wrong with the
+   evidence. Do not ask the user. For each comment, in order:
+   - **fix it** when it is real, scoped to what it asks;
+   - **never change code for a wrong one**, even when the fix looks harmless: a wrong claim gets a reply, not a commit;
+   - **reply** with what you changed and where (a commit reference), or with the evidence that the claim is wrong.
+     Every comment gets one of the two; a "done" reply always points at a real change. List dismissed findings and
+     their evidence in the report, so the user can overrule one.
    - Push the fixes before resolving anything: a thread resolved against unpushed work is a lie.
 4. **Resolve every thread** through GraphQL (`gh` has no stable verb for it; `owner` and `repo` come from the origin
    remote). List threads:
@@ -206,7 +216,7 @@ or a subagent where you can; each is one bounded wait, never a polling loop of t
 5. **Prove it.** Re-run the thread query: the count of `isResolved: false` threads is zero apart from named blockers,
    otherwise back to 3. Then one CI wait (1) after the last push.
 
-Each pass through 1–5 is a round under **Bound the loop**. **Green mode ends here**: go to step 11.
+Each pass through 1–5 is a round under **Bound the loop**. **Green mode ends here**: go to step 12.
 
 ## 9. Check the merge gate (auto)
 
@@ -217,6 +227,7 @@ Re-check right before merging; a reviewer or CI may have moved since step 8. Eve
 - **CI is green**: `gh pr checks <n>` shows no `fail`, `pending` or `cancel` (`skipping` is fine).
 - **Zero unresolved threads** by the 8.4 query, and no named blockers.
 - **No unhandled feedback**: re-collect comments and reviews (8.2); `reviewDecision` is not `CHANGES_REQUESTED`.
+- **Review bot** (when 8.1 found one): its latest review covers this head SHA.
 - `mergeable` is `MERGEABLE` and `mergeStateStatus` is `CLEAN` or `HAS_HOOKS`.
 
 When a line fails, act and check the gate again:
@@ -226,6 +237,7 @@ When a line fails, act and check the gate again:
 | CI pending                                           | one bounded wait (8.1)                                      |
 | CI failing, or `UNSTABLE`                            | 8.1                                                         |
 | New comments, unresolved threads                     | 8.2–8.5                                                     |
+| Review bot has not reviewed the head SHA             | 8.1's review-bot wait                                       |
 | `BEHIND` or `DIRTY`                                  | step 7's merge of `<default>`, push, one CI wait            |
 | `UNKNOWN` (GitHub still computing)                   | re-query after a minute; still unknown after 5 is a blocker |
 | `BLOCKED` (required approval or rule you can't meet) | blocker                                                     |
@@ -233,7 +245,7 @@ When a line fails, act and check the gate again:
 
 Each gate round counts under **Bound the loop**. Done when every gate line holds for one head SHA.
 
-## 10. Merge and clean up (auto)
+## 10. Merge (auto)
 
 1. **Merge.**
 
@@ -253,16 +265,26 @@ Each gate round counts under **Bound the loop**. Done when every gate line holds
    progress comment naming the merge commit and what remains.
 3. **Main checkout.** Find it with `git worktree list` (first entry). When it is clean and on `<default>`,
    `git -C <main checkout> pull --ff-only`; otherwise leave it and say so.
-4. **Worktree.** Stop the dev servers and watchers this session started from the worktree, by their PIDs. When the
-   worktree has uncommitted changes that are not this task's, or commits missing from the merged head
+
+Leave the worktree, its branch and its dev servers as they are: step 11 removes them, only in `cleanup` mode.
+
+Done when the PR is merged and every issue is closed or commented as above.
+
+## 11. Clean up (cleanup)
+
+The PR is the one named, else the current branch's (`gh pr view <n> --json number,state,headRefName,headRefOid`). It
+must be `MERGED`; anything else ends the run with a note. Steps 1–10 do not run.
+
+1. **Dev servers.** Stop the dev servers and watchers this session started from the worktree, by their PIDs.
+2. **Worktree.** When the worktree has uncommitted changes, or commits missing from the merged head
    (`git log --oneline <headRefOid>..HEAD` is not empty), keep it and report why. Otherwise remove it from the main
    checkout with the repo's worktree tool (or `git worktree remove` where there is none), deleting the branch with
    force: git does not see a squash merge as merged.
+3. **Main checkout.** Pull it as in step 10.3 when the merge has not reached it yet.
 
-Done when the PR is merged, every issue is closed or commented as above, and the worktree is removed or kept with a
-reason.
+Done when the worktree is removed or kept with a reason.
 
-## 11. Report
+## 12. Report
 
 - the PR URL and mode; in auto, the merge commit, or the blocker that stopped the merge with what was tried and the
   next step;
@@ -273,4 +295,6 @@ reason.
 - the checks that ran (each failure and its fix, and any that did not run) and the final CI result, or CI pending in
   draft mode;
 - the unresolved-thread count and any blocker;
-- in auto, the main checkout fast-forward and the worktree removal, or why either was skipped.
+- in auto, the main checkout fast-forward or why it was skipped, and that the worktree stays for `/retro` until
+  `/shippediduda cleanup #<n>`;
+- in cleanup, the worktree removal or why it was kept.

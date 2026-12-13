@@ -28,9 +28,9 @@ never touched — `/login` and `/model` stay yours.
 
 Inside pi, `/pibbi onboard` is the first-run wizard, and its first question is
 the role: who this machine is for. It offers every known role — the shipped
-`developer` and `designer` presets plus the settings-defined ones — and a pick
-makes the same write as `/pibbi role` (switches the session, saves `pibbi.role`
-in `settings.json`, both named in the question). Then it covers the model layer:
+`developer` and `designer` presets plus your and the repository's role files —
+and a pick makes the same write as `/role <name>` (switches the session, saves
+the role in `role-state.json`, named in the question). Then it covers the model layer:
 it detects the provider names in pi's `auth.json` and the set
 key variables (`OPENAI_API_KEY`, `OPENCODE_API_KEY`) — names only, never a value —
 offers only the profiles that are ready, and asks once; a pick goes through
@@ -121,7 +121,7 @@ Every piece is separately switchable, and no switch rewrites another:
   (Tab switches personal/project scope).
 - Pi's `packages` filter (settings) — narrow what the package contributes, using
   Pi's glob idiom: `["extensions/*", "!extensions/status-icons.ts", "skills"]`.
-- `/pibbi role [name]` — swap the whole selection: skills, rule sections and the
+- `/role [name]` — swap the whole selection: skills, rule sections and the
   bundled LSP/DAP tools, per [Roles](#roles).
 - `pibbi.coreRules.disabled` — drop individual rule sections while the rest
   keep working, per [Configuring rules](#configuring-rules).
@@ -132,8 +132,10 @@ Every piece is separately switchable, and no switch rewrites another:
 `extensions/slim.ts` keeps every tool installed but cuts what each request
 costs: short descriptions and rule bullets for the tools Pibbi ships, lazy tool
 groups (`chrome`, `remote`, `workflow`, `jev`, `memory`) that the model declares
-with `enable_tools` when it needs them, a 300-line default for `read`, a capped
-skill index (a lazy group's skill joins it when the group is enabled), bash
+with `enable_tools` when it needs them (its description lists only the lazy groups), a
+300-line default for `read`, a capped skill index (a lazy group's skill joins it
+when the group is enabled) followed by one line naming the slash-only skills
+(`disable-model-invocation`), so rules that cite `/shippediduda` resolve, bash
 output cut to head + tail with the full log on disk, rarely used todo/Agent
 parameters dropped, pi's `<tools>` list and "Be concise" line dropped and its
 `<docs>` block cut to one line, and the long memory and Chrome blocks other
@@ -190,14 +192,14 @@ Exactly these nine rules ship; together they stay under 4 KB of always-on contex
 
 | Id | Section tag | Rule |
 | --- | --- | --- |
-| `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean; rebuild a locally installed binary after a merge to main. |
+| `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean. |
 | `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; offer `grill-me`/`grill-with-docs` only when the task is unclear; with no user present, take the recommended option and report it. |
-| `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ only suggests the agent's next step as a command you could send (`Kickoff #1234`, `/to-spec`, `Merge the PR`), never a task for you. |
+| `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ says where the session stands and suggests the agent's next step as a command you could send (`PR merged, worktree kept for review — next /retro`), never a task for you. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and custom thinking level; pin a model only when the task demands that exact model. |
-| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, docs, browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes, open reading goes to Explore or Researcher; run the repo's checks while working; the verify gate reviews once, at ship. |
+| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes, open reading goes to Explore or Researcher; run the repo's checks while working; the verify gate reviews once, at ship. |
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
-| `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply. |
+| `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply; a `ready-for-agent` issue that turns human-only moves to `ready-for-human`. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
 
 ### Configuring rules
@@ -233,68 +235,80 @@ updates ship freshly through the package, your edits stay yours.
 
 ## Roles
 
-A role says what a session is for: it selects which of Pibbi's own skills,
-extensions and rule sections apply. Two presets ship, and `developer` is the
-default.
+A role says what a session is for. It selects which of Pibbi's own skills,
+prompt templates, extensions and rule sections apply, and it can also remove
+tools, drop system-prompt sections, set a thinking level and add instructions.
+Two presets ship, and `developer` is the default.
 
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
 | `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress` | all nine | icons, LSP, DAP, jev |
 | `designer` | `productivity`, `misc` | `user-input`, `output-style` | icons |
 
-`/pibbi role` prints the active role, its selection and every known role;
-`/pibbi role designer` switches it. The switch applies to the running session
-and persists `pibbi.role` in `~/.pi/agent/settings.json`, so the next start comes
-up in that role. A project `.pi/settings.json` that sets `pibbi.role` still wins
-inside that project — put the role there if it belongs to the repository.
+- `/role` rotates to the next role, `/role <name>` picks one, `/role list`
+  shows every role, marks the active and the default one, and lists any
+  problem in the role files.
+- A switch applies to the running session at once and is saved for you in
+  `~/.pi/agent/role-state.json`, so the next start comes up in that role.
+- `/role-session [--role r] [--model m] [--thinking t] <file> [focus]` (tool
+  `role_session`) starts a clean session that reads `<file>` and continues,
+  with the role pinned to that session only: your saved role is untouched, and
+  resuming the session keeps the pin. The model (`provider/id`, or a bare id
+  that prefers the current provider) and the thinking floor (a higher level
+  stays) apply before the role. When either fails, no role is pinned and the
+  new session starts no work. Context handoffs are not this: they use
+  `handoff_session`.
 
-The active role also shows in the footer — dim, among the extension statuses
-left of the fill — at session start, on every run and on a switch, in every
-role (the default included), so the bar always says whose selection the session
-runs under.
+The active role is, in order: the role a `/role-session` carried in, the role
+pinned to the session, your saved role, the role a repo marks `default: true`,
+`developer`. It shows in the footer, dim, on every run and switch.
 
 ### Defining and editing roles
 
-Roles are settings, beside `pibbi.coreRules`:
+A role is a Markdown file `<name>.md`: a frontmatter block, then an optional
+body appended to the system prompt on every run. Roles are read from three
+places, later ones replacing a same-named role whole (fields are not merged):
 
-```json
-{
-  "pibbi": {
-    "role": "designer",
-    "roles": {
-      "designer": { "skills": ["engineering", "productivity", "misc", "in-progress"] },
-      "reviewer": {
-        "description": "Reviews only.",
-        "skills": ["engineering/code-review", "codebase-design"],
-        "rules": ["output-style"],
-        "extensions": ["icons"]
-      }
-    }
-  }
-}
+1. the package's `roles/` (the presets),
+2. `~/.pi/agent/roles/` (your roles),
+3. `<repo>/.pi/roles/` (the repository's roles).
+
+```markdown
+---
+description: Reviews only.
+skills: code-review, codebase-design
+rules: output-style
+extensions: icons
+thinkingLevel: high
+tools: bash, dbg_*
+---
+Review the diff you are given. Do not edit files.
 ```
 
-- A field a preset entry omits keeps the shipped value, and a field it spells out
-  replaces that field wholesale — so the `designer` above gains the engineering
-  flow and keeps its shipped rules and extensions. A role with a new name takes
-  `all` for every field it omits.
-- `skills` match a suite (`engineering`), a skill (`code-review`) or both
-  (`engineering/*`); `rules` match a rule id or its section tag; `extensions` are
-  `icons`, `lsp`, `dap`, `jev`; `prompts` match a prompt template in `prompts/` by name
-  (`to-spec` — a few ship, see [Skills](#skills)); a skill's bare `/name` follows `skills`.
-- `!pattern` excludes, an empty list selects nothing, and `*` is the wildcard.
+- `skills` take skill names or `suite:<suite>` (`suite:engineering`); `rules`
+  take a rule id or its section tag; `extensions` are `icons`, `lsp`, `dap`,
+  `jev`; `prompts` match a Pibbi prompt template by name (see [Skills](#skills)).
+  `!x` excludes, an omitted key selects everything, an empty one selects nothing.
+- `tools` lists tool names or `*` patterns to remove; `sections` lists
+  system-prompt section ids to drop.
+- `thinkingLevel` overrides the profile's level while the role is active.
+- `context: minimal` also drops the repository's own context files (`AGENTS.md`;
+  your agent-dir ones stay) and every non-Pibbi skill the role does not list.
+- `default: true` makes a repository role the default for people who have not
+  picked one; more than one default is a problem `/role list` reports.
 
-The presets are starting points, not boundaries: an edit lives in your settings,
-so it survives a switch to another role and back, and a package update never
-overwrites it.
+To change a preset, copy it into `~/.pi/agent/roles/` under the same name and
+edit the copy: it replaces the preset, survives package updates, and a switch
+never rewrites it. `node --experimental-strip-types extensions/roles.ts [repo]`
+checks a repository's role files and exits non-zero on a problem, for CI.
 
 Roles layer on top of Pi's native resource filters: Pi first loads what its
 `packages`, `extensions`, `skills` and `prompts` settings allow, then the role
 narrows that set. A role can remove a resource Pi loaded, never add one Pi
-filtered out, and `/pibbi role` writes only `pibbi.role` — your filters and role
-definitions are never rewritten. Skills outside the package (your
+filtered out. Outside `context: minimal`, skills outside the package (your
 `~/.agents/skills/`) are never filtered, and neither are the `builtin:` Pi
-extensions.
+extensions. A `/skill:` or Pibbi prompt template outside the role is answered
+with a note naming the role file to edit instead of expanding.
 
 ## Profiles
 
@@ -328,7 +342,7 @@ own model.
 
 ### Defining and editing profiles
 
-Profiles are settings, beside `pibbi.role`:
+Profiles are settings, beside `pibbi.coreRules`:
 
 ```json
 {
@@ -405,6 +419,8 @@ Subagents are specialists, so they get minimal context by default:
 - No Pi docs block and no memory policy; harness and memory questions are main's.
 - Pibbi's Explore, CombinedReviewer, StandardsReviewer, SpecReviewer, Researcher
   and Browser load no skill index (`skills: false`); Diagnoser loads its one skill.
+- Explore, Diagnoser and the reviewers get the read-only `lsp_*` tools; they
+  share the main session's warm language servers.
 
 A subagent is recognised by the `<active_agent name="…"/>` marker
 pi-subagents puts in its prompt.
@@ -435,7 +451,7 @@ Nerd Font icons, colored by status:
 | `✔` | `nf-md-check_circle` (U+F05E0) | green | done |
 | `ℹ` | `nf-md-information` (U+F02FC) | yellow | be aware |
 | `✘` | `nf-md-close_circle` (U+F0159) | red | not done / error |
-| `➜` | `nf-md-arrow_right_circle` (U+F0056) | blue | suggested next agent step |
+| `➜` | `nf-md-arrow_right_circle` (U+F0056) | blue | session status and suggested next agent step |
 
 **Requirement: a [Nerd Font](https://www.nerdfonts.com).** That is the only
 setup — no terminal configuration, no font mapping, nothing to install for
@@ -625,6 +641,10 @@ asserted by `npm test` and the smoke):
   one `remote-pi` key (pin it with `${extension_status.remote-pi}`), drawn as
   nf-md-access_point with no text: dim when only local, yellow while the relay
   waits for pairing, green when paired, cyan while a device is active.
+- **a status keeps its extension's colour** — upstream strips the escape codes
+  from every status, so the context budget gauge drew yellow and red as plain
+  text; the first foreground colour in a status now becomes its style, unless
+  `[extension_status.styles]` styles that key.
 
 **Requirement: a [Nerd Font](https://www.nerdfonts.com), Mono** — the same
 requirement as the [status icons](#status-icons). Without one the glyphs render
@@ -799,6 +819,25 @@ handoff or `RESUME.md` kick-off as its focus.
 Pi's own `/resume` stays as it is: pi matches it before extension commands, so
 Pibbi cannot take that name.
 
+### Task names
+
+The interactive session names itself after its task. Each prompt you type asks
+the session's model, in the background and at minimal reasoning, whether it
+starts a new task; when it does, the session name becomes a short task name,
+starting with the issue number when the prompt gives one. A `/name` you set
+yourself wins and stops auto-naming for that session, also after a restart.
+Whenever the name changes:
+
+- inside herdr, this pane and its tab take the name as
+  their label;
+- with remote-pi loaded, the mesh agent is renamed to a slug of it
+  (`/remote-pi rename`), so an orchestrator such as `/pibbi-daddy` addresses
+  the session by the name you see. The rename waits until the agent is idle,
+  since remote-pi cycles its relay to re-register; the name is saved per
+  folder, so a new session there starts with it until its first task.
+
+Subagents, workflows and `pi -p` runs are left alone.
+
 ### Pruning sessions and memory debris
 
 `/pibbi prune` lists what it would delete or merge under the agent dir and
@@ -947,8 +986,8 @@ the skill is model-invocable) as soon as the package loads.
 
 | Suite | Skills | For |
 | --- | --- | --- |
-| `engineering/` | 24 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `shippediduda`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills`, `spin-up-local`, `stop-local`, plus Pibbi's own `context7-mcp` (library docs via the bundled Context7 MCP server) |
-| `productivity/` | 10 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents`, `catch`, `spec-branch`, `auto-handoff` |
+| `engineering/` | 23 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `shippediduda`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills`, `spin-up-local`, `stop-local` |
+| `productivity/` | 11 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents`, `catch`, `spec-branch`, `auto-handoff`, `pibbi-daddy` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
 | `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
 
@@ -1001,7 +1040,7 @@ root.
 
 | Bundle | Adds |
 | --- | --- |
-| `pi-lsp` | Tools `lsp_diagnostics`, `lsp_definition`, `lsp_references`, `lsp_hover`, `lsp_symbols`, `lsp_rename`; diagnostics appended to every `edit`/`write` result (silence = clean); `/lsp` for server status. |
+| `pi-lsp` | Tools `lsp_diagnostics`, `lsp_definition`, `lsp_references`, `lsp_hover`, `lsp_symbols`, `lsp_rename`; diagnostics appended to every `edit`/`write` result (silence = clean); `/lsp` for server status. Sessions in one process (in-process subagents included) share one server per language and root; the last to close stops it. Navigation queries wait (up to two minutes) until the server finishes loading the project. |
 | `pi-dap` | Tools `dbg_start`, `dbg_break`, `dbg_clear`, `dbg_continue`, `dbg_step`, `dbg_stack`, `dbg_vars`, `dbg_eval`, `dbg_output`, `dbg_stop`; `/dbg` for session status. |
 
 Both work on their documented defaults, no config file needed:
@@ -1024,7 +1063,7 @@ their tools would register twice.
 ## Doctor
 
 `/pibbi doctor` (one of the `/pibbi` subcommands, beside
-[`/pibbi role`](#roles) and [`/pibbi profile`](#profiles)) probes the five machine
+[`/pibbi profile`](#profiles)) probes the five machine
 deps the bundled LSP/DAP profiles run on and reports found/missing with the path
 of each:
 
@@ -1057,7 +1096,10 @@ fail to load (global extensions and packages, loaded by a separate offline pi
 process from the agent dir, killed after 30 seconds; project extensions are
 skipped), skill collisions and broken skill links, core rules listed in
 `pibbi.coreRules.disabled` that the global `AGENTS.md` does not state (so no
-session gets them), and a pi version outside Pibbi's tested range (`^1.7.0`).
+session gets them), a pi version outside Pibbi's tested range (`^1.7.0`), and a
+git-installed Pibbi (under `<agent dir>/git/`) that is behind its upstream
+(run `pi update --extensions`) or carries local edits; the `package-lock.json`
+Pi's install rewrites does not count.
 
 **Startup check.** An interactive pi start runs the same checks in the
 background, after startup, and shows one warning line when any finds something

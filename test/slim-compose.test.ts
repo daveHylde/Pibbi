@@ -242,6 +242,47 @@ test("host description overrides and the upstream MCP server list reach the load
 	expect(enable.description).toMatch(/extra — x things/);
 });
 
+test("enable_tools describes only lazy groups but still accepts every group", () => {
+	const { tools } = load();
+	const enable = tools.find((t) => t.name === "enable_tools");
+	expect(enable.description).toMatch(/chrome — /);
+	expect(enable.description).not.toMatch(/(lsp|dbg) — /);
+	expect(enable.parameters.properties.group.anyOf.map((g: { const: string }) => g.const)).toContain("lsp");
+});
+
+test("slash-only skills are named once after the skill index; hidden ones stay out", () => {
+	const { fire } = load();
+	const o = {
+		toolGuidelines: {},
+		selectedTools: [],
+		skills: [
+			{ name: "keep", description: "k" },
+			{ name: "ship", description: "s", disableModelInvocation: true },
+			{ name: "grill-me", description: "g", disableModelInvocation: true },
+			{ name: "btw", description: "b", disableModelInvocation: true },
+		],
+	};
+	fire("before_agent_start", { systemPromptOptions: o }, ctx("/w"));
+	const system = "<available_skills>\n  <skill>keep</skill>\n</available_skills>\nEnd.";
+	const payload = { system };
+	fire("before_provider_request", { payload }, ctx("/w"));
+	const listed = "<available_skills>\n  <skill>keep</skill>\n</available_skills>\nSlash-only skills (the user runs `/name`): ship, grill-me.\nEnd.";
+	expect(payload.system).toBe(listed);
+	const again = { system: listed };
+	fire("before_provider_request", { payload: again }, ctx("/w"));
+	expect(again.system).toBe(listed);
+});
+
+test("a skill index slim cannot extend warns as drift instead of losing the slash-only line silently", () => {
+	const { fire } = load();
+	const o = { toolGuidelines: {}, selectedTools: [], skills: [{ name: "ship", description: "s", disableModelInvocation: true }] };
+	fire("before_agent_start", { systemPromptOptions: o }, ctx("/w"));
+	const warnings: string[] = [];
+	const payload = { system: "<available_skills>\n  <skill>keep</skill>\n</available_skills>End." };
+	fire("before_provider_request", { payload }, { ...ctx("/w"), ui: { notify: (message: string) => warnings.push(message) } });
+	expect(warnings.join("\n")).toMatch(/<available_skills> block/);
+});
+
 test("enable_tools declares a host tool group", async () => {
 	const { tools, active } = load();
 	const enable = tools.find((t) => t.name === "enable_tools");

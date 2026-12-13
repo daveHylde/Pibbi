@@ -328,7 +328,7 @@ test("the command registers /pibbi with doctor, role and profile subcommands and
 
 	assert.equal(registered?.name, "pibbi");
 	assert.deepEqual(registered?.options.getArgumentCompletions?.("do"), [{ value: "doctor", label: "doctor" }]);
-	assert.deepEqual(registered?.options.getArgumentCompletions?.("ro"), [{ value: "role", label: "role" }]);
+	assert.equal(registered?.options.getArgumentCompletions?.("ro"), null, "roles moved to /role");
 	assert.deepEqual(registered?.options.getArgumentCompletions?.("pr"), [
 		{ value: "profile", label: "profile" },
 		{ value: "prune", label: "prune" },
@@ -359,11 +359,6 @@ test("the command registers /pibbi with doctor, role and profile subcommands and
 	assert.equal(installations, 0, "a UI-less mode never installs");
 	assert.match(sent, /^Pibbi doctor — \d of 5 machine dependencies found/);
 	assert.match(sent, /^jev: disabled — REQUESTY_API_KEY is not set/m, "no key is reported as disabled, not missing");
-
-	sent = "";
-	await registered?.options.handler("role", ctx);
-	assert.match(sent, /^Role: developer/);
-	assert.equal(notifications.length, 0);
 
 	await registered?.options.handler("", ctx);
 	assert.match(notifications[0] ?? "", /Usage: \/pibbi doctor/);

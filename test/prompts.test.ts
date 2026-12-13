@@ -189,20 +189,32 @@ test("every chain template runs shipped templates, has one arguments slot and co
 
 test("shippediduda carries the mode table, generic identity, conditional verify gate and bounded loop", () => {
 	const skill = fs.readFileSync(new URL("../skills/engineering/shippediduda/SKILL.md", import.meta.url), "utf8");
-	// The mode table with all three modes and their step ranges.
+	// The mode table with every mode and its step range.
 	assert.match(skill, /\|\s+Mode\s+\|\s+Runs\s+\|\s+Ends\s+\|/);
 	for (const [mode, range] of [
 		["green", /steps 1–8/],
 		["draft", /steps 1–7/],
 		["auto", /steps 1–10/],
+		["cleanup", /step 11/],
 	] as const) {
 		assert.match(skill, new RegExp("\\|\\s+`" + mode + "`\\s+\\|\\s+" + range.source + " "), `${mode} row`);
 	}
+	// Auto keeps the worktree for /retro; only the explicit cleanup mode removes it.
+	assert.match(skill, /No mode but `cleanup` removes the worktree/);
+	assert.match(skill, /## 11\. Clean up \(cleanup\)[\s\S]*repo's worktree tool[\s\S]*## 12\. Report/);
+	assert.doesNotMatch(skill.split("## 11.")[0], /git worktree remove/);
 	// Invocation authorizes the mechanical steps; deployment stays unauthorized.
 	assert.match(skill, /Invoking `\/shippediduda` is the explicit shipping request/);
 	assert.match(skill, /Deployment[\s\S]{0,80}stay unauthorized/);
 	// The verify gate is conditional on the harness providing it, never assumed.
 	assert.match(skill, /Where the harness provides a `verify_gate` tool \(Pibbi\), call it/);
+	// A review bot outside the required checks gates on its review of the head SHA, in step 8 and the merge gate.
+	assert.match(skill, /\*\*Review bot\.\*\*[\s\S]{0,200}its review of the PR head SHA/);
+	assert.match(skill, /\*\*Review bot\*\* \(when 8\.1 found one\): its latest review covers this head SHA/);
+	// Real findings are fixed without asking; wrong ones get an evidence reply, never a code change.
+	assert.match(skill, /\*\*fix it\*\* when it is real/);
+	assert.match(skill, /\*\*never change code for a wrong one\*\*/);
+	assert.doesNotMatch(skill, /multi-select `ask_user_question` card/);
 	assert.match(skill, /Without `verify_gate`/);
 	// Feedback is handled in all four places and threads resolve through GraphQL only after fixes are pushed.
 	assert.match(skill, /four places/);

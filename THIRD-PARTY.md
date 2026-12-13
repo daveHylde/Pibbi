@@ -3,6 +3,10 @@
 Pibbi vendors third-party work it does not own. Everything below keeps its
 original license and copyright.
 
+`test/vendor-baseline.json` hashes every third-party file under `vendor/`, so a
+patch or refresh fails `test/provider-agnostic.test.ts` until it is recorded
+below; then rerun the tests with `UPDATE_VENDOR_BASELINE=1` to accept it.
+
 ## narumiruna's pi-starship
 
 - Source: <https://github.com/narumiruna/pi-extensions>, directory `packages/pi-starship`
@@ -328,8 +332,9 @@ Skill bodies are copied unmodified. Pibbi's one edit inside `skills/` is
 frontmatter `description`s shortened to fit the skill index's 120-character clip
 (`test/prompts.test.ts` fails on any that would lose its trigger), plus the
 rule's note in `writing-for-agents/SKILL-MECHANICS.md`. Pibbi's own skills
-(`auto-handoff`, `catch`, `shippediduda`, `spec-branch`,
-`context7-mcp`) sit beside them; the rest of its delta lives outside `skills/`.
+(`auto-handoff`, `catch`, `pibbi-daddy`, `shippediduda`, `spec-branch`,
+`spin-up-local`, `stop-local`) sit beside
+them; the rest of its delta lives outside `skills/`.
 
 ### Refreshing the snapshot
 
