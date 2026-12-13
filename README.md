@@ -1017,14 +1017,15 @@ prompt template or another command already holds stays theirs, and commands are
 not listed in the system prompt, so the short form costs no context.
 
 A prompt template ships in `prompts/` only when Pibbi adds real instructions on
-top of the skill: `/implement`, `/implement-spec`, `/to-spec` and `/to-tickets`.
+top of the skill: `/implement`, `/implement-spec`, `/retro` and `/to-spec`.
 Each keeps its skill's description; `test/prompts.test.ts` fails if one drifts.
+`/to-tickets` is Matt's skill as written.
 
 One template wraps no skill: `/spec-n-ticket [context]` chains `/to-spec` and
 `/to-tickets` on the same conversation, for the usual case where the spec is the
-only review gate. It reads both templates and follows them in order, so it keeps
-`/to-spec`'s editor review; _Cancel_ stops before any tickets, and _Publish_ hands
-the published spec issue to `/to-tickets`. The two stay separate commands because
+only review gate. It follows the `/to-spec` template, so it keeps its editor
+review; _Cancel_ stops before any tickets, and _Publish_ hands the published spec
+issue to the `to-tickets` skill. The two stay separate commands because
 `/to-tickets` also takes plans, conversations, wayfinder maps and old specs, gets
 re-run alone when a spec changes or a breakdown is too coarse, and a spec often
 sits for review before its breakdown.
