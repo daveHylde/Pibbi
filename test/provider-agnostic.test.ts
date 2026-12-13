@@ -7,9 +7,11 @@
  * records what once shipped (CHANGELOG, specs and work-in-progress notes).
  */
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import assert from "node:assert/strict";
 import { test } from "node:test";
 import { expect } from "./expect.ts";
 
@@ -84,4 +86,25 @@ test("hand-kept skill lists match the skills on disk and PIBBI_SKILLS", () => {
 		for (const [, listed] of (row?.[2] ?? "").matchAll(/`([^`]+)`/g)) expect(names).toContain(listed);
 		for (const name of names.filter((n) => PIBBI_SKILLS.has(n))) expect(row?.[2] ?? "").toContain(`\`${name}\``);
 	}
+});
+
+const VENDOR_BASELINE = path.join(ROOT, "test/vendor-baseline.json");
+
+test("third-party vendor files match the baseline: a patch is recorded in THIRD-PARTY.md first", () => {
+	const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "vendor"], { cwd: ROOT, encoding: "utf8" })
+		.split("\n")
+		.filter((file) => {
+			const vendored = /^vendor\/([^/]+)\//.exec(file);
+			return vendored !== null && !PIBBI_VENDOR.has(vendored[1]) && fs.existsSync(path.join(ROOT, file));
+		})
+		.sort();
+	const hashes = Object.fromEntries(
+		files.map((file) => [file, createHash("sha256").update(fs.readFileSync(path.join(ROOT, file))).digest("hex").slice(0, 16)]),
+	);
+	if (process.env.UPDATE_VENDOR_BASELINE === "1") fs.writeFileSync(VENDOR_BASELINE, `${JSON.stringify(hashes, null, "\t")}\n`);
+	const baseline = JSON.parse(fs.readFileSync(VENDOR_BASELINE, "utf8")) as Record<string, string>;
+	const changed = [...new Set([...Object.keys(baseline), ...files])].filter((file) => baseline[file] !== hashes[file]).sort();
+	// A changed file fails until its patch is recorded in THIRD-PARTY.md (and the vendored docs it makes wrong are
+	// fixed); then rerun with UPDATE_VENDOR_BASELINE=1 to accept it.
+	assert.deepEqual(changed, [], "vendor files changed since test/vendor-baseline.json");
 });

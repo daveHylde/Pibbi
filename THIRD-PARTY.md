@@ -3,6 +3,10 @@
 Pibbi vendors third-party work it does not own. Everything below keeps its
 original license and copyright.
 
+`test/vendor-baseline.json` hashes every third-party file under `vendor/`, so a
+patch or refresh fails `test/provider-agnostic.test.ts` until it is recorded
+below; then rerun the tests with `UPDATE_VENDOR_BASELINE=1` to accept it.
+
 ## narumiruna's pi-starship
 
 - Source: <https://github.com/narumiruna/pi-extensions>, directory `packages/pi-starship`

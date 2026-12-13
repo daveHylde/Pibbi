@@ -32,7 +32,7 @@ import {
 	startupWarning,
 } from "./doctor.ts";
 import { disabledRuleGaps } from "./core-rules.ts";
-import { looseResources, pinDrift } from "./host-setup.ts";
+import { installStaleness, looseResources, pinDrift } from "./host-setup.ts";
 import { jevDoctorNotes } from "./jev.ts";
 import { baselineDriftNotes } from "./slim-lib/lib.ts";
 import {
@@ -349,6 +349,7 @@ export default function pibbiExtension(pi: PiLike): void {
 					...findPackageTwins(pi.getSettings()),
 				],
 				checks: [
+					...installStaleness(),
 					...pinDrift().map((note) => `Pin drift: ${note}`),
 					...looseResources().map((file) => `Loose local resource: ${file} — no installed package ships it.`),
 					...jevDoctorNotes(),
