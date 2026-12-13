@@ -1,2 +1,2 @@
-[[post-start]]
-install = "npm ci"
+[[pre-start]]
+install = "bun install --frozen-lockfile"
