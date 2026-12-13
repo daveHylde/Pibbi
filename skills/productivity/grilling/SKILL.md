@@ -7,16 +7,19 @@ Interview the user relentlessly until you reach a shared understanding. Map this
 
 Work the tree in **rounds**. The **frontier** is every decision whose prerequisites are already settled: the questions you can ask _now_ without guessing at answers you haven't heard yet. Ask the whole frontier in one round: number each question and give your recommended answer. Then wait for the user's answers before the next round.
 
-Ask each round in the ask-user tool, never in your message: one card per
-question, in frontier order, up to 12 per call; a bigger frontier continues
-in the next call, numbering on. Each card is one question of the round:
+Format a round like so:
 
-- header: `Q<n>`
-- question: `<question title>: <question body, might be multiple paragraphs,
-  including multiple choices>`
-- options: your recommended answer first, labelled `(Recommended)`, its
-  description giving your reasoning; then each other choice, its description
-  the full choice.
+```
+❓ **Q1** - **<question title>**: <question body, might be multiple paragraphs, including multiple choices>
+
+➡️ <your recommended answer>
+
+---
+
+❓ **Q2** - **<question title>**: <question body, might be multiple paragraphs, including multiple choices>
+
+➡️ <your recommended answer>
+```
 
 Word each question so "yes" accepts your recommended answer.
 

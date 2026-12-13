@@ -74,9 +74,9 @@ export const CORE_RULES: CoreRule[] = [
 		title: "Change repos only in a worktree on its own branch",
 		markers: ["change repos only in a worktree on its own branch", "never edit, commit or push the primary checkout"],
 		body: [
-			"Change repos only in a worktree on its own branch, even a one-line fix, never in the primary checkout. Read-only work may happen anywhere.",
+			"Change repos only in a worktree on its own branch, even a one-line fix, never the primary checkout. Read-only work: anywhere.",
 			"Use the repo's worktree tool (e.g. `wt`), never raw `git worktree`; work at the path it reports. No repo or tool: stop and ask.",
-			"A repo a loaded context file exempts (live config such as dotfiles) is changed as that file says.",
+			"A repo a loaded context file exempts (live config like dotfiles) changes as that file says.",
 		].join("\n"),
 	},
 	{
@@ -85,8 +85,8 @@ export const CORE_RULES: CoreRule[] = [
 		title: "Wait only on processes you started",
 		markers: ["wait only on processes you started", "never pgrep -f or pkill -f a pattern"],
 		body: [
-			"Wait only on processes you started: capture the PID (`cmd > /tmp/<name>.log 2>&1 & pid=$!`), then `wait $pid` or `kill -0 $pid`; never `pgrep -f`/`pkill -f`: other sessions share the machine.",
-			"Give every wait a timeout near the job's expected runtime; past 3× that is a bug to investigate.",
+			"Wait only on processes you started: capture the PID (`cmd > /tmp/x.log 2>&1 & pid=$!`), then `wait $pid`/`kill -0 $pid`; never `pgrep -f`/`pkill -f`: other sessions share the machine.",
+			"Time out every wait near the job's expected runtime; past 3× is a bug to investigate.",
 		].join("\n"),
 	},
 	{
@@ -97,6 +97,7 @@ export const CORE_RULES: CoreRule[] = [
 		body: [
 			"Put everything needing the user's input (questions, decisions, approvals, review requests, closing offers) in one batched ask-user call, never in prose; only the ➜ line ending a final reply is exempt.",
 			"Head cards `Q<n>`, not titles; make each self-contained: include what is approved, inline or as a preview.",
+			"A skill's markdown question format (grilling's `❓ Q1 … ➡️`): one card per question instead, title and body as its question, recommended answer first as `(Recommended)`, reasoning as description, then the others.",
 			"User's unclear task or open design decision: offer `/grill-me` (`grill-with-docs` if the repo keeps a glossary or ADRs) there.",
 			"No user present (scheduled runs, subagents, workflows): take the recommended answer, list it in the output.",
 		].join("\n"),
@@ -108,9 +109,9 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["answer first, then telegraphic facts", "military sitrep for every message"],
 		body: [
 			"Sitrep style for every message: bottom line first; fragments, no articles, hedges or pleasantries.",
-			"Report only status, surprises, decisions taken for the user and your next step; skip steps, routine passes, hashes, file lists, recaps.",
-			"At most four mark lines, blank line between, each one ≤15-word sentence, no colon, led by ✔ done, ℹ warning, ✘ not done/error or ➜ next step. Detail on indented lines below.",
-			"➜ says where the session stands, then your suggested next step as a command the user could send (`PR merged, worktree kept for review — next /retro`); no user tasks, else omit.",
+			"Report only status, surprises, decisions made for the user and your next step; skip steps, routine passes, hashes, file lists, recaps.",
+			"At most four mark lines, blank line between, each a ≤15-word sentence, no colon, led by ✔ done, ℹ warning, ✘ not done/error or ➜ next step. Detail goes indented below.",
+			"➜ says where the session stands, then your suggested next step as a command the user could send (`PR merged — next /retro`); no user tasks, else omit.",
 		].join("\n"),
 	},
 	{
@@ -118,7 +119,7 @@ export const CORE_RULES: CoreRule[] = [
 		tag: "pibbi_subagent_dispatch",
 		title: "Dispatch subagents with no model override",
 		markers: ["dispatch subagents without a model override", "never pin provider-tier fuzzy names"],
-		body: "Dispatch subagents without a model override so they inherit the session's provider, model and thinking level; leave `model:`/`thinking:` unset in copied agent definitions. Pin a model only when the task demands it, and say why.",
+		body: "Dispatch subagents without a model override inheriting the session's provider, model and thinking; leave `model:`/`thinking:` unset in copied agent definitions. Pin one only when the task demands it, saying why.",
 	},
 	{
 		id: "main-thread-writes",
@@ -127,9 +128,9 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["main thread writes; subagents read", "orientation before an edit (finding references and consumers"],
 		body: [
 			"Main owns decisions and writes the code; delegate reading and waiting, inlining only one targeted check.",
-			"Codebase questions or orientation before an edit (references, consumers, patterns, rules) → one combined Explore brief stating breadth; web and long docs → Researcher; browser → Browser; hard bug → Diagnoser. Run independent readers in parallel.",
+			"Codebase questions or pre-edit orientation (references, consumers, patterns, rules) → one combined Explore brief stating breadth; web and long docs → Researcher; browser → Browser; hard bug → Diagnoser. Run independent readers in parallel.",
 			"General-purpose subagents only make small, fully specified mechanical writes (codegen, renames, fixtures) or `/implement-spec` tickets; one writer per change; open reading goes to Explore or Researcher.",
-			"Filter bulk output before reading; keep subagent reports ≤12 lines, verify a claim with one targeted check.",
+			"Filter bulk output before reading; subagent reports ≤12 lines; verify a claim with one targeted check.",
 			"Run the repo's checks while working; the verify gate reviews once, at ship.",
 		].join("\n"),
 	},
@@ -140,7 +141,7 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["one slice per session", "never plan and implement in the same session"],
 		body: [
 			"Scope a session to one ticket or vertical slice. Plan and implement in separate sessions: save spec and tickets, implement each fresh.",
-			"After three failed attempts at one bug, hand off (auto-handoff skill) with what was tried and the next step.",
+			"After three failed fixes for one bug, hand off (auto-handoff skill): what was tried, next step.",
 		].join("\n"),
 	},
 	{
@@ -148,7 +149,7 @@ export const CORE_RULES: CoreRule[] = [
 		tag: "pibbi_human_steps",
 		title: "Manual steps go in ready-for-human issues",
 		markers: ["ready-for-human"],
-		body: "Work only the user can do (production commands, deploys, browser checks, missing access) becomes a `ready-for-human` issue in that repo (create the label if missing) before the session ends: title the action, body a checklist plus source spec/PR. Link it in the final reply. A `ready-for-agent` issue that turns human-only moves to `ready-for-human`, with a comment on why it can't be delegated.",
+		body: "Work only the user can do (prod commands, deploys, browser checks, missing access) becomes a `ready-for-human` issue in that repo (add the label if missing) before the session ends: title the action, body a checklist plus source spec/PR. Link it in the final reply. A `ready-for-agent` issue that turns human-only moves to `ready-for-human`, commenting why.",
 	},
 	{
 		id: "smallest-change",
@@ -156,8 +157,8 @@ export const CORE_RULES: CoreRule[] = [
 		title: "Smallest complete change",
 		markers: ["finish every caller, test and fixture the change breaks"],
 		body: [
-			'No abstraction, option or "for later" code the task does not need.',
-			"Finish every caller, test and fixture the change breaks; fix root causes once, in shared code; match the surrounding idiom.",
+			"No abstraction, option or \"for later\" code the task doesn't need.",
+			"Finish every caller, test and fixture the change breaks; fix root causes once, in shared code; match surrounding idiom.",
 		].join("\n"),
 	},
 ];
