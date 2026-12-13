@@ -133,7 +133,7 @@ Every piece is separately switchable, and no switch rewrites another:
 costs: short descriptions and rule bullets for the tools Pibbi ships, lazy tool
 groups (`chrome`, `remote`, `workflow`, `jev`, `memory`) that the model declares
 with `enable_tools` when it needs them (its description lists only the lazy groups), a
-300-line default for `read`, a capped skill index (a lazy group's skill joins it
+300-line default for `read`, a skill index with every description whole (a lazy group's skill joins it
 when the group is enabled) followed by one line naming the slash-only skills
 (`disable-model-invocation`), so rules that cite `/shippediduda` resolve, bash
 output cut to head + tail with the full log on disk, rarely used todo/Agent
