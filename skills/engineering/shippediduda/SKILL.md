@@ -130,7 +130,8 @@ refactors go elsewhere.
 and the PR shows any conflict): `git fetch origin <default> && git merge origin/<default>`. A published branch keeps
 its history, so merge rather than rebase. Resolve conflicts keeping both sides' intent — no refactors, formatting
 sweeps or renames; regenerate lockfiles and generated files rather than hand-merging them — and finish the merge
-rather than aborting it. A branch that conflicts with latest `<default>` is never pushed. Right before pushing,
+rather than aborting it. When the merge changed a lockfile, run the repo's install before any check: stale
+dependencies fail checks for reasons the branch never had. A branch that conflicts with latest `<default>` is never pushed. Right before pushing,
 `git fetch origin <default> && git merge-base --is-ancestor origin/<default> HEAD`; if it fails, `<default>` moved:
 merge again.
 
