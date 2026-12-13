@@ -92,9 +92,9 @@ say which checks cover the change.
    rerun until green; never skip, disable or loosen a check to get there. Write the PR body while the slow ones run.
 2. **Review.** Once green, stage the task's paths (step 2).
    - Where the harness provides a `verify_gate` tool (Pibbi), call it and wait: it runs the repo's checks and the
-     test, correctness and spec reviews on the branch diff, so do not run them yourself first. This is the one
-     review round: fix every real finding, then rerun only the repo's check command (`pibbi.verifyGate.check` in
-     `.pi/settings.json`), never `verify_gate` again.
+     test, correctness and spec reviews on the branch diff, so do not run them yourself first. Its reviewers run once
+     per task, the one review round: fix every real finding (or dismiss it with the reason) and call it again; later
+     calls rerun only the checks.
    - Without `verify_gate`, run independent test, correctness and spec review on the staged diff
      (`git diff --cached`) before the PR — in parallel where the harness has subagents, each from a fresh read of the
      diff; otherwise in turn, yourself. **Test**: the checks above pass for this diff. **Correctness**: logic, safety,
@@ -169,8 +169,8 @@ report to the user).
 
 ## 8. Bring the PR green
 
-**Done means: all GitHub checks are green on the PR head, any review bot (1) has reviewed that head (a once-per-PR
-bot: any review), and — only when feedback exists — zero unresolved threads and no `CHANGES_REQUESTED`.** A PR with
+**Done means: all GitHub checks are green on the PR head, any review bot (1) has reviewed the PR once (any head),
+and — only when feedback exists — zero unresolved threads and no `CHANGES_REQUESTED`.** A PR with
 no feedback ships straight after its checks and that review. Run the waits in the background
 or a subagent where you can; each is one bounded wait, never a polling loop of tool calls.
 
@@ -185,11 +185,12 @@ or a subagent where you can; each is one bounded wait, never a polling loop of t
    On a failure, `gh pr checks <n>` names the failed run; read its log (`gh run view <run> --log-failed`), fix the cause locally, commit, push, and
    wait again.
    **Review bot.** When the repo's docs or workflows describe a review bot that posts outside the required checks,
-   CI green is not enough: wait (one bounded wait) for its review of the PR head SHA. When the head has none and the
-   docs name a way to request one, request it that way; still none after the wait is a blocker. A **once-per-PR bot**
-   (the docs say it reviews once per PR or only on request) is done after its first review: after a fix push, neither
-   wait nor request another review (no label, no reviewer request, no manual workflow dispatch, which forces a
-   re-review); report the fix commits as unreviewed by the bot.
+   CI green is not enough: wait (one bounded wait) for its review of the PR head SHA. When the PR has no review yet
+   and the docs name a way to request one, request it that way; still none after the wait is a blocker. The bot is
+   done after its first review, whatever the bot does on later pushes: after a fix push, neither wait for nor
+   request another review (no label, no reviewer request, no manual workflow dispatch, which forces a re-review);
+   report the fix commits as unreviewed by the bot. Comments a bot posts on its own on a later head are still
+   collected (2) and settled in that same pass.
 2. **Collect every comment.** Reviewers leave feedback in four places; a missed one is how threads stay unresolved:
    - top-level PR comments: `gh pr view <n> --comments`;
    - inline review comments: `gh api repos/{owner}/{repo}/pulls/<n>/comments --paginate`;
@@ -249,7 +250,7 @@ Re-check right before merging; a reviewer or CI may have moved since step 8. Eve
   is retried as in 8.1, never read as a state.
 - **Zero unresolved threads** by the 8.4 query, and no named blockers.
 - **No unhandled feedback**: re-collect comments and reviews (8.2); `reviewDecision` is not `CHANGES_REQUESTED`.
-- **Review bot** (when 8.1 found one): its latest review covers this head SHA (a once-per-PR bot, 8.1: any review).
+- **Review bot** (when 8.1 found one): it has reviewed the PR once (any head).
 - `mergeable` is `MERGEABLE` and `mergeStateStatus` is `CLEAN` or `HAS_HOOKS`.
 
 When a line fails, act and check the gate again:
@@ -259,7 +260,7 @@ When a line fails, act and check the gate again:
 | CI pending                                           | one bounded wait (8.1)                                      |
 | CI failing, or `UNSTABLE`                            | 8.1                                                         |
 | New comments, unresolved threads                     | 8.2–8.5                                                     |
-| Review bot has not reviewed the head SHA             | 8.1's review-bot wait; a reviewed once-per-PR bot: none     |
+| Review bot has not reviewed the PR yet               | 8.1's review-bot wait                                       |
 | `BEHIND` or `DIRTY`                                  | step 7's merge of `<default>`, push, one CI wait            |
 | `UNKNOWN` (GitHub still computing)                   | re-query after a minute; still unknown after 5 is a blocker |
 | `BLOCKED` (required approval or rule you can't meet) | blocker                                                     |
@@ -318,7 +319,7 @@ Done when the worktree is removed or kept with a reason.
 - the checks that ran (each failure and its fix, and any that did not run) and the final CI result, or CI pending in
   draft mode;
 - the unresolved-thread count and any blocker;
-- with a once-per-PR bot (8.1), the fix commits unreviewed by the bot;
+- with a review bot (8.1), the fix commits unreviewed by the bot;
 - in auto, the main checkout fast-forward or why it was skipped, and that the worktree stays for `/retro` until
   `/shippediduda cleanup #<n>`;
 - in cleanup, the worktree removal or why it was kept.
