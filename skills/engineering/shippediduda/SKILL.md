@@ -171,14 +171,15 @@ feedback exists — zero unresolved threads and no `CHANGES_REQUESTED`.** A PR w
 its checks and that review. Run the waits in the background
 or a subagent where you can; each is one bounded wait, never a polling loop of tool calls.
 
-1. **CI.** Confirm GitHub answers first: `for i in 1 2 3 4 5 6; do gh api zen >/dev/null && break; sleep 30; done`;
-   no answer after the sixth try is a blocker. Then
+1. **CI.** Confirm GitHub answers first: `for i in 1 2 3 4 5 6; do gh api zen >/dev/null && break; [ $i -lt 6 ] && sleep 30; done`;
+   it exits non-zero when the sixth try gets no answer, which is a blocker. Then
    `timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30 >/dev/null`: discard only stdout, so gh's errors
    stay visible. A **network error** (`TLS handshake timeout`, `connection reset`, `could not resolve host`) from the
-   watch or from any later `gh pr checks <n>` is no CI result: rerun the reachability loop, then the same command.
+   watch or from any later `gh pr checks <n>` is no CI result: rerun the reachability loop, then the same command; each such retry is a round under
+   **Bound the loop**.
    Right after a push it can exit with "no checks reported" before CI registers; wait a minute and rerun. On a
    timeout, check the run before waiting again.
-   On a failure, read the failed job log (`gh run view <run> --log-failed`), fix the cause locally, commit, push, and
+   On a failure, `gh pr checks <n>` names the failed run; read its log (`gh run view <run> --log-failed`), fix the cause locally, commit, push, and
    wait again.
    **Review bot.** When the repo's docs or workflows describe a review bot that posts outside the required checks,
    CI green is not enough: wait (one bounded wait) for its review of the PR head SHA. When the head has none and the

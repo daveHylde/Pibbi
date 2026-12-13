@@ -36,7 +36,7 @@ When `main` moves and the spec branch conflicts or falls far behind, merge `orig
 
 ## 4. Finish the spec
 
-When every ticket is landed (or `wontfix`): `gh pr ready <spec-pr>` — the one notification to reviewers, and the point where full CI runs if the repo skips drafts. Watch `gh pr checks <spec-pr> --watch >/dev/null` (stdout only, so gh's errors show); a network error such as `TLS handshake timeout` is GitHub unreachable, not a CI result: wait until `gh api zen` answers (30s apart, six tries at most), then watch again. Fix any red with further commits on the spec branch. Report the URL. A human squash-merges it to `main`.
+When every ticket is landed (or `wontfix`): `gh pr ready <spec-pr>` — the one notification to reviewers, and the point where full CI runs if the repo skips drafts. Watch `gh pr checks <spec-pr> --watch >/dev/null` (stdout only, so gh's errors show); a network error such as `TLS handshake timeout` is GitHub unreachable, not a CI result: wait until `gh api zen` answers (30s apart, six tries at most), then watch again; a third network failure in a row is a blocker to report. On a red result, `gh pr checks <spec-pr>` names the failed check; fix it with further commits on the spec branch. Report the URL. A human squash-merges it to `main`.
 
 ## Authority
 
