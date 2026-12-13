@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { expect } from "./expect.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
+import { retryable } from "../extensions/verify-gate/lib.ts";
 import { execGroup } from "../extensions/group-exec.ts";
 import { CHECK_TIMEOUT_MS, PROVE_TIMEOUT_MS, checkConfig, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, REVIEW_TIMEOUT_MS, repoReport, reviewersFor, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
@@ -135,6 +136,15 @@ test("a timed-out or throttled reviewer is not verified, not a pass", () => {
 function check(ok: boolean, killed = false) {
 	return { command: "make test", ok, code: ok ? 0 : killed ? 137 : 2, output: "", killed };
 }
+
+test("retryable: a timed-out or throttled report without a findings line, not a real report or a refused spawn", () => {
+	expect(retryable("(CombinedReviewer timed out after 10 minutes)", "FINDINGS")).toBe(true);
+	expect(retryable("(CombinedReviewer failed: 429 rate_limit_error)", "FINDINGS")).toBe(true);
+	// a real report ends in its verdict line, even when it mentions a timeout
+	expect(retryable("The check timed out after a retry.\nFINDINGS: NONE", "FINDINGS")).toBe(false);
+	// a refused spawn is not worth a retry: the agent type is gone
+	expect(retryable('(CombinedReviewer could not start: Unknown or disabled agent type: "CombinedReviewer".)', "FINDINGS")).toBe(false);
+});
 
 test("a failing check finds problems that cannot be dismissed, with or without reviewers", () => {
 	expect(judge({}, check(false))).toMatchObject({ verdict: "problems found", checksOk: false });
@@ -1309,6 +1319,36 @@ test("a timed-out prove-it-works agent leaves the work not verified; a report wi
 	expect(out).toContain("Prove-it-works UNKNOWN");
 });
 
+test("a reviewer that timed out or was throttled is retried once with a fresh budget and its retry judged", async () => {
+	for (const [name, first] of [
+		["timed out", "(CombinedReviewer timed out after 10 minutes)"],
+		["throttled", "(CombinedReviewer failed: 429 rate_limit_error)"],
+	] as const) {
+		const h = await gateHost(passing);
+		let run = 0;
+		h.reply = () => (run++ === 0 ? first : "FINDINGS: NONE");
+		await h.write("a.ts", "2\n");
+		await h.verify("");
+		expect({ name, spawned: h.spawned }).toEqual({ name, spawned: ["CombinedReviewer", "CombinedReviewer"] });
+		expect(h.messages.at(-1)).toContain("passed");
+	}
+});
+
+test("a reviewer whose retry also fails leaves the round not verified; a refused spawn is not retried", async () => {
+	const h = await gateHost(passing);
+	h.reply = () => "(CombinedReviewer timed out after 10 minutes)";
+	await h.write("a.ts", "2\n");
+	await h.verify("");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]); // the retry had its fresh budget
+	expect(h.messages.at(-1)).toContain("not verified");
+	const stale = await gateHost(passing);
+	stale.refused.add("CombinedReviewer");
+	await stale.write("a.ts", "2\n");
+	await stale.verify("");
+	expect(stale.spawned).toEqual(["CombinedReviewer"]); // gone for good: no retry
+	expect(stale.messages.at(-1)).toContain("restart pi");
+});
+
 const findingsLogged = (h: Awaited<ReturnType<typeof gateHost>>) => h.usage.filter((u) => u.kind === "findings");
 
 test("each reviewer finding goes to usage stats with the repo, the reviewer and its short text", async () => {
@@ -1337,6 +1377,42 @@ test("findings are logged from /verify and verify_gate too, under the origin rep
 		await run(h);
 		expect(findingsLogged(h)).toEqual([{ kind: "findings", name: "Widget", findings: [{ reviewer: "CombinedReviewer", text: "a.ts:1 — nit" }] }]);
 	}
+});
+
+test("a round whose reviewers never reported keeps history: the findings line carries their timeout mark", async () => {
+	const h = await gateHost(passing);
+	h.reply = () => "(CombinedReviewer timed out after 10 minutes)";
+	await h.write("a.ts", "2\n");
+	await h.verify("");
+	expect(findingsLogged(h)).toEqual([
+		{
+			kind: "findings",
+			name: (await import("node:path")).basename(h.dir),
+			findings: [{ reviewer: "CombinedReviewer", text: "(CombinedReviewer timed out after 10 minutes)" }],
+		},
+	]);
+});
+
+test("real findings and a timeout mark share the line; a refused spawn marks nothing", async () => {
+	const h = await gateHost(passing);
+	h.reply = (type) => (type === "StandardsReviewer" ? "- a.ts:1 — bug\nFINDINGS: 1" : "(SpecReviewer failed: 429 rate_limit_error)");
+	await h.write("a.ts", lines(60));
+	await h.verify("");
+	expect(findingsLogged(h)).toEqual([
+		{
+			kind: "findings",
+			name: (await import("node:path")).basename(h.dir),
+			findings: [
+				{ reviewer: "StandardsReviewer", text: "a.ts:1 — bug" },
+				{ reviewer: "SpecReviewer", text: "(SpecReviewer failed: 429 rate_limit_error)" },
+			],
+		},
+	]);
+	const stale = await gateHost(passing);
+	stale.refused.add("CombinedReviewer");
+	await stale.write("a.ts", "2\n");
+	await stale.verify("");
+	expect(findingsLogged(stale)).toEqual([]);
 });
 
 test("no findings line when the reviewers are clean or a failing check launched none", async () => {
