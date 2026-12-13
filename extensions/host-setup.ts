@@ -14,6 +14,7 @@
  * Everything machine-specific (LSP binary paths, provider keys, per-host provider entries) is the
  * setup wizard's business: this file only notices that the wizard has not run.
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, promises as fs, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -140,6 +141,33 @@ export function pinDrift(packageJsonPath = PACKAGE_JSON, installedRoot = join(di
 		}
 		if (installed !== undefined && installed !== pinned) notes.push(`${name}: installed ${installed}, Pibbi pins ${pinned}`);
 	}
+	return notes;
+}
+
+/**
+ * A git-installed Pibbi (`<agentDir>/git/…`) that is behind its upstream or carries local edits: the running
+ * skills and rules are then not the merged ones. A dev checkout outside `<agentDir>/git` is never reported.
+ */
+export function installStaleness(root = dirname(PACKAGE_JSON), agentDir = agentDirPath(process.env.PI_CODING_AGENT_DIR)): string[] {
+	if (!root.startsWith(join(agentDir, "git") + "/") || !existsSync(join(root, ".git"))) return [];
+	const git = (...args: string[]): string | undefined => {
+		try {
+			return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "ignore"] });
+		} catch {
+			return undefined;
+		}
+	};
+	git("fetch", "--quiet"); // offline: compare against the last fetch
+	const notes: string[] = [];
+	const behind = Number(git("rev-list", "--count", "HEAD..@{upstream}")?.trim() ?? 0);
+	if (behind > 0) notes.push(`Pibbi install at ${root} is ${behind} commit(s) behind its upstream — run: pi update --extensions`);
+	// Pi's `npm install` reformats the committed package-lock.json on every install, so it is never a finding.
+	const changed = (git("status", "--porcelain") ?? "")
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => line.slice(3))
+		.filter((file) => file !== "package-lock.json");
+	if (changed.length > 0) notes.push(`Pibbi install at ${root} has local changes (${changed.join(", ")}) — see: git -C ${root} diff`);
 	return notes;
 }
 
