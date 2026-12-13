@@ -210,7 +210,10 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /Push the fixes before resolving anything/);
 	// CI waits retry GitHub reachability and keep gh's stderr visible, so a network error is never read as a result.
 	assert.match(skill, /for i in 1 2 3 4 5 6; do gh api zen >\/dev\/null && break; \[ \$i -lt 6 \] && sleep 30; done/);
-	assert.match(skill, /--watch --fail-fast --interval 30 >\/dev\/null`: discard only stdout/);
+	// The watch runs detached (a long foreground call gets aborted); its stderr and exit code land in files the check-in prints.
+	assert.match(skill, /--watch --fail-fast --interval 30 >\/dev\/null 2>\/tmp\/ci-<n>\.err; echo \$\? >\/tmp\/ci-<n>\.exit\) >\/dev\/null 2>\/dev\/null &/);
+	assert.match(skill, /cat \/tmp\/ci-<n>\.exit \/tmp\/ci-<n>\.err/);
+	assert.match(skill, /calls of at most 5 minutes/);
 	assert.doesNotMatch(skill, /gh pr checks[^`]*2>&1/);
 	assert.match(skill, /\*\*network error\*\*[\s\S]{0,200}is no CI result: rerun the reachability loop/);
 	const specBranch = fs.readFileSync(new URL("../skills/pibbi/spec-branch/SKILL.md", import.meta.url), "utf8");
