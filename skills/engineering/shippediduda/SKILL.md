@@ -171,8 +171,13 @@ feedback exists — zero unresolved threads and no `CHANGES_REQUESTED`.** A PR w
 its checks and that review. Run the waits in the background
 or a subagent where you can; each is one bounded wait, never a polling loop of tool calls.
 
-1. **CI.** `timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30`. Right after a push it can exit with "no
-   checks reported" before CI registers; wait a minute and rerun. On a timeout, check the run before waiting again.
+1. **CI.** Confirm GitHub answers first: `for i in 1 2 3 4 5 6; do gh api zen >/dev/null && break; sleep 30; done`;
+   no answer after the sixth try is a blocker. Then
+   `timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30 >/dev/null`: discard only stdout, so gh's errors
+   stay visible. A **network error** (`TLS handshake timeout`, `connection reset`, `could not resolve host`) from the
+   watch or from any later `gh pr checks <n>` is no CI result: rerun the reachability loop, then the same command.
+   Right after a push it can exit with "no checks reported" before CI registers; wait a minute and rerun. On a
+   timeout, check the run before waiting again.
    On a failure, read the failed job log (`gh run view <run> --log-failed`), fix the cause locally, commit, push, and
    wait again.
    **Review bot.** When the repo's docs or workflows describe a review bot that posts outside the required checks,
@@ -233,7 +238,8 @@ Re-check right before merging; a reviewer or CI may have moved since step 8. Eve
 (`gh pr view <n> --json headRefOid,isDraft,state,mergeable,mergeStateStatus,reviewDecision`):
 
 - The PR is open and not a draft.
-- **CI is green**: `gh pr checks <n>` shows no `fail`, `pending` or `cancel` (`skipping` is fine).
+- **CI is green**: `gh pr checks <n>` shows no `fail`, `pending` or `cancel` (`skipping` is fine); a network error
+  is retried as in 8.1, never read as a state.
 - **Zero unresolved threads** by the 8.4 query, and no named blockers.
 - **No unhandled feedback**: re-collect comments and reviews (8.2); `reviewDecision` is not `CHANGES_REQUESTED`.
 - **Review bot** (when 8.1 found one): its latest review covers this head SHA.
