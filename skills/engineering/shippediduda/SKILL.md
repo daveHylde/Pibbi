@@ -166,9 +166,9 @@ report to the user).
 
 ## 8. Bring the PR green
 
-**Done means: all GitHub checks are green on the PR head, any review bot (1) has reviewed that head, and — only when
-feedback exists — zero unresolved threads and no `CHANGES_REQUESTED`.** A PR with no feedback ships straight after
-its checks and that review. Run the waits in the background
+**Done means: all GitHub checks are green on the PR head, any review bot (1) has reviewed that head (a once-per-PR
+bot: any review), and — only when feedback exists — zero unresolved threads and no `CHANGES_REQUESTED`.** A PR with
+no feedback ships straight after its checks and that review. Run the waits in the background
 or a subagent where you can; each is one bounded wait, never a polling loop of tool calls.
 
 1. **CI.** `timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30`. Right after a push it can exit with "no
@@ -177,7 +177,9 @@ or a subagent where you can; each is one bounded wait, never a polling loop of t
    wait again.
    **Review bot.** When the repo's docs or workflows describe a review bot that posts outside the required checks,
    CI green is not enough: wait (one bounded wait) for its review of the PR head SHA. When the head has none and the
-   docs name a way to request one, request it that way; still none after the wait is a blocker.
+   docs name a way to request one, request it that way; still none after the wait is a blocker. A **once-per-PR bot**
+   (the docs say it reviews once per PR or only on request) is done after its first review: after a fix push, neither
+   wait nor request another review (no label, no reviewer request); report the fix commits as unreviewed by the bot.
 2. **Collect every comment.** Reviewers leave feedback in four places; a missed one is how threads stay unresolved:
    - top-level PR comments: `gh pr view <n> --comments`;
    - inline review comments: `gh api repos/{owner}/{repo}/pulls/<n>/comments --paginate`;
@@ -236,7 +238,7 @@ Re-check right before merging; a reviewer or CI may have moved since step 8. Eve
 - **CI is green**: `gh pr checks <n>` shows no `fail`, `pending` or `cancel` (`skipping` is fine).
 - **Zero unresolved threads** by the 8.4 query, and no named blockers.
 - **No unhandled feedback**: re-collect comments and reviews (8.2); `reviewDecision` is not `CHANGES_REQUESTED`.
-- **Review bot** (when 8.1 found one): its latest review covers this head SHA.
+- **Review bot** (when 8.1 found one): its latest review covers this head SHA (a once-per-PR bot, 8.1: any review).
 - `mergeable` is `MERGEABLE` and `mergeStateStatus` is `CLEAN` or `HAS_HOOKS`.
 
 When a line fails, act and check the gate again:
@@ -246,7 +248,7 @@ When a line fails, act and check the gate again:
 | CI pending                                           | one bounded wait (8.1)                                      |
 | CI failing, or `UNSTABLE`                            | 8.1                                                         |
 | New comments, unresolved threads                     | 8.2–8.5                                                     |
-| Review bot has not reviewed the head SHA             | 8.1's review-bot wait                                       |
+| Review bot has not reviewed the head SHA             | 8.1's review-bot wait; a reviewed once-per-PR bot: none     |
 | `BEHIND` or `DIRTY`                                  | step 7's merge of `<default>`, push, one CI wait            |
 | `UNKNOWN` (GitHub still computing)                   | re-query after a minute; still unknown after 5 is a blocker |
 | `BLOCKED` (required approval or rule you can't meet) | blocker                                                     |
@@ -305,6 +307,7 @@ Done when the worktree is removed or kept with a reason.
 - the checks that ran (each failure and its fix, and any that did not run) and the final CI result, or CI pending in
   draft mode;
 - the unresolved-thread count and any blocker;
+- with a once-per-PR bot (8.1), the fix commits unreviewed by the bot;
 - in auto, the main checkout fast-forward or why it was skipped, and that the worktree stays for `/retro` until
   `/shippediduda cleanup #<n>`;
 - in cleanup, the worktree removal or why it was kept.

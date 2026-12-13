@@ -211,6 +211,12 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	// A review bot outside the required checks gates on its review of the head SHA, in step 8 and the merge gate.
 	assert.match(skill, /\*\*Review bot\.\*\*[\s\S]{0,200}its review of the PR head SHA/);
 	assert.match(skill, /\*\*Review bot\*\* \(when 8\.1 found one\): its latest review covers this head SHA/);
+	// A bot that reviews once per PR is neither waited on nor re-requested after a fix push, in every place that gates on it.
+	assert.match(skill, /\*\*once-per-PR bot\*\*[\s\S]{0,200}after a fix push, neither\s+wait nor request another review/);
+	assert.match(skill, /reviewed that head \(a once-per-PR\s+bot: any review\)/);
+	assert.match(skill, /covers this head SHA \(a once-per-PR bot, 8\.1: any review\)/);
+	assert.match(skill, /a reviewed once-per-PR bot: none/);
+	assert.match(skill, /## 12\. Report[\s\S]*fix commits unreviewed by the bot/);
 	// Real findings are fixed without asking; wrong ones get an evidence reply, never a code change.
 	assert.match(skill, /\*\*fix it\*\* when it is real/);
 	assert.match(skill, /\*\*never change code for a wrong one\*\*/);
