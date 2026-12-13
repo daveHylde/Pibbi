@@ -251,7 +251,10 @@ test("shippediduda blocks a new PR whose files overlap an open or freshly merged
 	assert.ok(skill.indexOf("**Overlap check**") > 0 && check.length > 0, "the overlap check comes before gh pr create");
 	assert.match(check, /git diff --name-only <default>\.\.\.HEAD/);
 	assert.match(check, /gh pr list --state open [^`]*--json number,title,headRefName,files/);
-	assert.match(check, /gh pr list --state merged [^`]*--search "merged:>=[^`]*--json number,title,files/);
+	assert.match(check, /gh pr list --state merged [^`]*--search "merged:>=[^`]*--json number,title,files,mergeCommit`/);
+	// A PR merged before the branch forked is work it builds on; the fork point ignores later merges of <default>.
+	assert.match(check, /fork=\$\(git rev-list --first-parent HEAD --not origin\/<default> \| tail -1\)\^/);
+	assert.match(check, /git merge-base --is-ancestor <mergeCommit\.oid> \$fork` fails/);
 	assert.match(check, /this branch's\s+own PR/);
 	assert.match(check, /`CHANGELOG\.md` and lockfiles/);
 	assert.match(check, /Any file in common is a blocker: do not create the PR; report the overlapping PR numbers/);

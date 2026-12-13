@@ -1,9 +1,9 @@
 /**
  * Bang panel: the key routing decides which keys this extension takes from core, so it is the
- * seam pinned here. Enter takes `!!` submits only; Esc closes a finished panel only when no agent
- * turn is streaming; while the command runs Esc aborts it but still reaches core's interrupt
- * chain. Nothing is taken unless the editor has focus with no autocomplete list open. The output
- * tail stays bounded however much a command prints.
+ * seam pinned here. Enter takes `!!` submits only; while the panel is open the first Esc is the
+ * panel's (abort a running command, close a finished one), consumed even with an agent turn
+ * streaming. Nothing is taken unless the editor has focus with no autocomplete list open. The
+ * output tail stays bounded however much a command prints.
  */
 
 import assert from "node:assert/strict";
@@ -12,36 +12,34 @@ import { test } from "node:test";
 import { bangCommand, MAX_LINES, route, Tail } from "../extensions/bang-panel.ts";
 
 test("Enter with !! is consumed as a run of the command", () => {
-	assert.deepEqual(route("enter", "!!ls -la", "none", false, true), { kind: "run", command: "ls -la" });
-	assert.deepEqual(route("enter", "  !! git status ", "done", true, true), { kind: "run", command: "git status" });
+	assert.deepEqual(route("enter", "!!ls -la", "none", true), { kind: "run", command: "ls -la" });
+	assert.deepEqual(route("enter", "  !! git status ", "done", true), { kind: "run", command: "git status" });
 });
 
 test("Enter with single !, plain text or a bare !! passes through to core", () => {
-	assert.equal(route("enter", "!ls", "none", false, true), undefined);
-	assert.equal(route("enter", "hello !!", "none", false, true), undefined);
-	assert.equal(route("enter", "!!  ", "none", false, true), undefined);
+	assert.equal(route("enter", "!ls", "none", true), undefined);
+	assert.equal(route("enter", "hello !!", "none", true), undefined);
+	assert.equal(route("enter", "!!  ", "none", true), undefined);
 	assert.equal(bangCommand("! !ls"), undefined);
 });
 
-test("Esc closes the panel only when the command finished and nothing streams", () => {
-	assert.deepEqual(route("escape", "", "done", false, true), { kind: "dismiss" });
-	assert.equal(route("escape", "", "done", true, true), undefined);
-	assert.equal(route("escape", "", "none", false, true), undefined);
+test("Esc closes a finished panel, and with no panel goes to core", () => {
+	assert.deepEqual(route("escape", "", "done", true), { kind: "dismiss" });
+	assert.equal(route("escape", "", "none", true), undefined);
 });
 
-test("Esc while the command runs aborts it without consuming the key", () => {
-	assert.deepEqual(route("escape", "", "running", false, true), { kind: "abort" });
-	assert.deepEqual(route("escape", "", "running", true, true), { kind: "abort" });
+test("Esc while the command runs aborts it", () => {
+	assert.deepEqual(route("escape", "", "running", true), { kind: "abort" });
 });
 
 test("Nothing is taken while autocomplete, a picker or a dialog has the keys", () => {
-	assert.equal(route("enter", "!!ls ext", "none", false, false), undefined);
-	assert.equal(route("escape", "", "done", false, false), undefined);
-	assert.equal(route("escape", "", "running", false, false), undefined);
+	assert.equal(route("enter", "!!ls ext", "none", false), undefined);
+	assert.equal(route("escape", "", "done", false), undefined);
+	assert.equal(route("escape", "", "running", false), undefined);
 });
 
 test("Other keys are never taken", () => {
-	assert.equal(route("other", "!!ls", "done", false, true), undefined);
+	assert.equal(route("other", "!!ls", "done", true), undefined);
 });
 
 test("Tail strips escapes, resolves carriage returns and joins chunks", () => {
