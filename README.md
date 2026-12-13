@@ -819,6 +819,25 @@ handoff or `RESUME.md` kick-off as its focus.
 Pi's own `/resume` stays as it is: pi matches it before extension commands, so
 Pibbi cannot take that name.
 
+### Task names
+
+The interactive session names itself after its task. Each prompt you type asks
+the session's model, in the background and at minimal reasoning, whether it
+starts a new task; when it does, the session name becomes a short task name,
+starting with the issue number when the prompt gives one. A `/name` you set
+yourself wins and stops auto-naming for that session, also after a restart.
+Whenever the name changes:
+
+- inside herdr, this pane and its tab take the name as
+  their label;
+- with remote-pi loaded, the mesh agent is renamed to a slug of it
+  (`/remote-pi rename`), so an orchestrator such as `/pibbi-daddy` addresses
+  the session by the name you see. The rename waits until the agent is idle,
+  since remote-pi cycles its relay to re-register; the name is saved per
+  folder, so a new session there starts with it until its first task.
+
+Subagents, workflows and `pi -p` runs are left alone.
+
 ### Pruning sessions and memory debris
 
 `/pibbi prune` lists what it would delete or merge under the agent dir and

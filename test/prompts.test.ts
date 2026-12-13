@@ -211,9 +211,10 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	// A review bot outside the required checks gates on its review of the head SHA, in step 8 and the merge gate.
 	assert.match(skill, /\*\*Review bot\.\*\*[\s\S]{0,200}its review of the PR head SHA/);
 	assert.match(skill, /\*\*Review bot\*\* \(when 8\.1 found one\): its latest review covers this head SHA/);
-	// Findings are proposed on one card; only ticked ones get fixed.
-	assert.match(skill, /one multi-select `ask_user_question` card/);
-	assert.match(skill, /\*\*fix it\*\* when the user ticked it/);
+	// Real findings are fixed without asking; wrong ones get an evidence reply, never a code change.
+	assert.match(skill, /\*\*fix it\*\* when it is real/);
+	assert.match(skill, /\*\*never change code for a wrong one\*\*/);
+	assert.doesNotMatch(skill, /multi-select `ask_user_question` card/);
 	assert.match(skill, /Without `verify_gate`/);
 	// Feedback is handled in all four places and threads resolve through GraphQL only after fixes are pushed.
 	assert.match(skill, /four places/);
