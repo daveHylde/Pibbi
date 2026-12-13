@@ -1138,4 +1138,11 @@ broken install. It also asserts the gallery metadata and that a v1.0 checkout
 keeps the user's settings while showing the new changelog entry. `npm run smoke`
 greps its own output for `ALL PASS`.
 
+Vendored code is watched too: a weekly `vendor-drift` workflow
+(`scripts/vendor-drift.ts`) compares each package in
+[THIRD-PARTY.md](THIRD-PARTY.md) with upstream's latest release and checks the
+upstream issues its patches link. While a package is behind, or a patch's fix
+has shipped, it keeps one "Vendor drift" issue open with a checklist line each;
+it closes the issue once nothing has drifted.
+
 Release steps live in [`docs/RELEASE.md`](docs/RELEASE.md).
