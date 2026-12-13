@@ -89,6 +89,7 @@ import {
 	startOf,
 	statLine,
 } from "./tool-rows-lib.ts";
+import { withCwdFallback } from "./cwd-fallback-lib.ts";
 
 // Replies and user messages render in the shared icon column + center (lib.ts `frame`). Patch the
 // shared prototypes once; keep the originals across /reload so they are never wrapped twice.
@@ -576,15 +577,16 @@ containerProto.render = function (width: number): string[] {
 	return this.childLines.lines;
 };
 
-/** Pi's bash tool, marking each call's processes so the row can tell when its background jobs end. */
+/** Pi's bash tool, marking each call's processes so the row can tell when its background jobs end, and rerouting to a fallback cwd when the session cwd has vanished. */
 function createMarkedBashTool(cwd: string) {
 	const source = createBashTool(cwd);
 	return {
 		...source,
 		async execute(id: string, params: any, ...more: any[]) {
 			const tool = createBashTool(cwd, { spawnHook: (spawn: any) => ({ ...spawn, env: { ...spawn.env, [BACKGROUND_MARKER]: id } }) });
+			const execute = withCwdFallback((id2, params2, ...rest) => (tool.execute as any).call(tool, id2, params2, ...rest));
 			// A failed or aborted call's processes are killed with it: watch only calls that returned.
-			const result = await (tool.execute as any).call(tool, id, params, ...more);
+			const result = await execute(id, params, ...more);
 			await watchBackground(id, String(params?.command ?? ""));
 			return result;
 		},
