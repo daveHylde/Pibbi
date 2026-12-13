@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import { expect } from "./expect.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
@@ -216,7 +218,7 @@ test("repoReport: the round's status line per repo, and its full text with every
 		["failing check, no reviewers", { check: check(false), reviewers: [], reports: {} }, "/r: Checks FAIL (exit 2)"],
 		["unconfigured", { check: "unconfigured" }, "/r: Checks not verified (none configured) · CombinedReviewer clean"],
 		["docs only", { check: undefined }, "/r: CombinedReviewer clean"],
-		["spent", { reviewers: [], reports: {}, spent: true }, "/r: Checks pass · reviewed earlier this task"],
+		["spent", { reviewers: [], reports: {}, spent: true }, "/r: Checks pass · reviewed earlier"],
 		["prove", { skill: "prove-app", proveReport: "VERDICT: PASS" }, "/r: Checks pass · CombinedReviewer clean · Prove-it-works PASS"],
 		["deprecated", { deprecated: "quickTest" }, '/r: Checks pass · CombinedReviewer clean (`quickTest` is deprecated; set pibbi.verifyGate.check in .pi/settings.json, files arrive as "$@")'],
 	];
@@ -806,6 +808,7 @@ test("verify_gate sizes the reviewers over the whole branch diff from the fork p
 	small.commit("small");
 	expect(await small.verifyGate()).toContain("passed");
 	expect(small.spawned).toEqual(["CombinedReviewer"]);
+	expect(existsSync(join(small.dir, ".git", "pibbi-reviewed"))).toBe(false); // the default branch gets no marker
 	const big = await gateHost(passing);
 	big.reply = () => "- a.ts:1 — bug\nFINDINGS: 1";
 	for (let i = 0; i < 3; i++) {
@@ -838,6 +841,38 @@ test("verify_gate reviews the whole branch from the fork point, but after /verif
 	expect(await h.verifyGate()).toContain("round 2: passed");
 	expect(h.spawned).toEqual(["CombinedReviewer"]); // one review round per task, ship included
 	expect(h.execs.length).toBe(2);
+});
+
+test("verify_gate reviews a branch once: a later task on it runs the checks only; another branch and /verify still review", async () => {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: passed");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	await h.newTask(); // the pass ended the task; a ship agent fixing CI review comments starts another
+	await h.write("a.ts", "3\n");
+	h.commit("ci fix");
+	expect(await h.verifyGate()).toContain("passed");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	expect(h.execs.length).toBe(2);
+	h.sh("git", ["checkout", "-qb", "other", "main"]);
+	await h.write("a.ts", "4\n");
+	h.commit("other");
+	await h.newTask();
+	expect(await h.verifyGate()).toContain("passed");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	h.sh("git", ["checkout", "-q", "feat"]);
+	await h.newTask(); // back on feat, reviewed before "other" was: still checks only
+	await h.write("a.ts", "5\n");
+	h.commit("another fix");
+	expect(await h.verifyGate()).toContain("passed");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	await h.newTask();
+	await h.write("a.ts", "6\n");
+	await h.verify("");
+	expect(h.messages.at(-1)).toContain("passed");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer", "CombinedReviewer"]);
 });
 
 test("verify_gate takes the check from the fork point; absent there, the one captured at task start, else the working tree", async () => {
