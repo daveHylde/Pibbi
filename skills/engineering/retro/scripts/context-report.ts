@@ -31,6 +31,9 @@ type Entry = {
 		toolCallId?: string;
 		toolName?: string;
 		toolsAdded?: Array<{ name: string }>;
+		command?: string;
+		output?: string;
+		excludeFromContext?: boolean;
 	};
 };
 type Cause = { label: string; chars: number };
@@ -75,7 +78,14 @@ export function report(text: string, label: string, minJump = 5000): string[] {
 	const entries = text
 		.split("\n")
 		.filter((line) => line.trim() !== "")
-		.map((line) => JSON.parse(line) as Entry);
+		.flatMap((line) => {
+			// Skip a malformed line (a truncated last write) the way Pi's session loader does.
+			try {
+				return [JSON.parse(line) as Entry];
+			} catch {
+				return [];
+			}
+		});
 	const name = entries.find((entry) => entry.type === "session_info")?.name ?? "(unnamed)";
 	const calls = new Map<string, string>();
 	const results: Array<Cause & { request: number }> = [];
@@ -108,6 +118,8 @@ export function report(text: string, label: string, minJump = 5000): string[] {
 			results.push({ ...cause, request: request + 1 });
 		} else if (message.role === "user") {
 			pending.push({ label: hasImage(message.content) ? "user +image" : "user", chars: chars(message.content) });
+		} else if (message.role === "bashExecution" && !message.excludeFromContext) {
+			pending.push({ label: `!bash[${argSummary({ command: message.command })}]`, chars: (message.command ?? "").length + (message.output ?? "").length });
 		} else if (message.role === "system") {
 			const added = message.toolsAdded?.map((tool) => tool.name) ?? [];
 			pending.push({ label: added.length ? `tools added[${added.join(",").slice(0, 50)}]` : "system", chars: chars(message.content) });

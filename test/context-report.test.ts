@@ -77,6 +77,21 @@ test("a jump the log cannot explain names the previous output and the unlogged r
 	expect(report(lines.join("\n"), "s")[1]).toBe("  jump +10.0k -> 20.0k at #2: user 0.0kc; prev output 3.0k tok; unlogged ~7.0k tok");
 });
 
+test("a malformed line is skipped, the rest still reported", () => {
+	expect(report(`${FIXTURE}\n{"type":"message","id":"trunc`, "fixture-session")).toEqual(EXPECTED);
+});
+
+test("a user ! shell command counts as a jump cause; a !! one stays out of context", () => {
+	const lines = [
+		{ type: "session", version: 3, id: "s" },
+		assistant("a1", "s", 10000, 100),
+		{ type: "message", id: "b1", parentId: "a1", message: { role: "bashExecution", command: "cat log", output: "a".repeat(39993) } },
+		{ type: "message", id: "b2", parentId: "b1", message: { role: "bashExecution", command: "env", output: "a".repeat(50000), excludeFromContext: true } },
+		assistant("a2", "b2", 20000, 100),
+	].map((entry) => JSON.stringify(entry));
+	expect(report(lines.join("\n"), "s")[1]).toBe("  jump +10.0k -> 20.0k at #2: !bash[cat log] 40.0kc");
+});
+
 test("--cwd --last reads the newest sessions of that project", () => {
 	const agentDir = mkdtempSync(join(tmpdir(), "context-report-"));
 	roots.push(agentDir);
