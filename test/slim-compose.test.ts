@@ -216,6 +216,15 @@ test("slim's bash rules replace the composed ones; the `reasoning` contract live
 	expect(desk.skills.map((s) => s.name)).toEqual(["desk-theme"]);
 });
 
+test("the skill index shows a long description whole", () => {
+	const { fire } = load();
+	const description =
+		"Grill the user relentlessly about a plan, decision, or idea. Use when the user wants to stress-test their thinking, or says 'grill me', 'poke holes in this' or 'devil's advocate'.";
+	const o = { toolGuidelines: {}, selectedTools: [], skills: [{ name: "grilling", description }] };
+	fire("before_agent_start", { systemPromptOptions: o }, ctx("/w"));
+	expect(o.skills[0].description).toBe(description);
+});
+
 test("a lazy group's skill stays out of the index until that group is enabled", async () => {
 	const { fire, tools } = load();
 	const skills = () => [

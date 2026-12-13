@@ -4,8 +4,8 @@
  * Bare `/name` commands come from `extensions/skill-commands.ts`; a template in
  * `prompts/` exists only to add Pibbi's instructions on top of its skill. The
  * seam worth pinning is drift: a template whose description fell behind its
- * skill routes the model on stale wording, and a skill description the index
- * clips loses its trigger.
+ * skill routes the model on stale wording, and a runaway skill description
+ * bloats every session's skill index.
  */
 
 import assert from "node:assert/strict";
@@ -13,7 +13,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { clip, SKILL_DESC_MAX } from "../extensions/slim-lib/lib.ts";
 
 const PACKAGE_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -66,11 +65,14 @@ function prompts(): Map<string, { description: string; body: string }> {
 	return found;
 }
 
-test("every shipped skill description survives the skill-index clip whole", () => {
-	const clipped = skills()
-		.filter((skill) => clip(skill.description, SKILL_DESC_MAX) !== skill.description)
-		.map((skill) => `${skill.name}: ${clip(skill.description, SKILL_DESC_MAX)}`);
-	assert.deepEqual(clipped, [], "descriptions the index clips (trigger lost)");
+/** Longest skill description the index carries; Matt Pocock's longest upstream one is ~435 characters. */
+const DESCRIPTION_MAX = 500;
+
+test("no shipped skill description runs past 500 characters", () => {
+	const long = skills()
+		.filter((skill) => skill.description.length > DESCRIPTION_MAX)
+		.map((skill) => `${skill.name}: ${skill.description.length} chars`);
+	assert.deepEqual(long, [], `descriptions over ${DESCRIPTION_MAX} characters`);
 });
 
 /** The templates a chain template runs, in order: every `prompts/<name>.md` its body names. Empty for a skill wrapper. */
@@ -141,14 +143,9 @@ test("auto-handoff asks the implement-spec mode inside herdr and launches a new 
 	assert.match(skill, /_New window_ → follow its \*\*New window\*\* steps from this session and skip the handoff/);
 });
 
-test("spin-up-local and stop-local stay inside the skill-index clip and defer to a repo's own skill of the same name", () => {
+test("spin-up-local and stop-local defer to a repo's own skill of the same name", () => {
 	for (const name of ["spin-up-local", "stop-local"]) {
 		const file = new URL(`../skills/pibbi/${name}/SKILL.md`, import.meta.url);
-		const fields = frontmatter(fileURLToPath(file));
-		assert.ok(
-			fields.description.length <= SKILL_DESC_MAX,
-			`${name} description is ${fields.description.length} chars, over the ${SKILL_DESC_MAX} cap`,
-		);
 		const body = fs.readFileSync(file, "utf8");
 		assert.match(body, new RegExp(`repo has its own \`${name}\` skill`), `${name} has no deferral rule`);
 		assert.match(body, /follow that instead/, `${name} defers only half-way`);
