@@ -190,9 +190,11 @@ const last = (t: string, label: string) => [...t.matchAll(new RegExp(`${label}:\
 // pi-subagents refused the spawn as an unknown agent type: it re-reads `agents/*.md` before each launch, but this
 // extension's reviewer names were loaded at session start, so Pibbi was updated under the session.
 export const staleAgent = (t: string) => /could not start: Unknown or disabled agent type/i.test(t);
-// No report at all because the reviewer timed out, hit a rate/usage limit or names a type the update removed. A real
-// report ends in its verdict line, so one that merely mentions rate limits is still judged on that line.
-const unavailable = (t: string, label: string) => last(t, label) === undefined && (/timed out after/i.test(t) || isLimitError(t) || staleAgent(t));
+// Timed out or throttled with no report at all: worth one retry with a fresh budget. A real report ends in its verdict
+// line, so one that merely mentions rate limits or timeouts is still judged on that line, and a refused spawn (a type
+// the update removed) is gone for good — neither is retried.
+export const retryable = (t: string, label: string) => last(t, label) === undefined && (/timed out after/i.test(t) || isLimitError(t));
+const unavailable = (t: string, label: string) => retryable(t, label) || staleAgent(t);
 
 // A reviewer report's findings as short texts, for usage stats: its top-level list items (`-`, `*` or `1.`) in the
 // requested `<file>:<line> — <short text>` form, or every top-level item when none has that form. Indented lines

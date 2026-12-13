@@ -28,6 +28,7 @@ import {
 	PROVE_KEY,
 	PROVE_TIMEOUT_MS,
 	provePrompt,
+	retryable,
 	repoReport,
 	REVIEW_TIMEOUT_MS,
 	type Reviewer,
@@ -77,8 +78,10 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // fast-forwards and merges made since, so `git pull` / `git merge origin/main` is not reviewed as the task's work.
 // That catches uncommitted work and commits made during the task (across prompts), but not changes
 // that were already lying around before it. Failures/findings go back to the main agent, which fixes and calls
-// task_done again. A timed-out or throttled reviewer or check makes the round not verified: reported to the user,
-// nothing to fix, and the repo stays unchecked so a later /verify reviews it. So does an agent type pi-subagents no
+// task_done again. A reviewer that still timed out or was throttled after its one retry, or a check that timed out,
+// makes the round not verified: reported to the user, nothing to fix, and the repo stays unchecked so a later /verify
+// reviews it. Such a round still logs its findings line, each never-reporting reviewer marked with its timeout report,
+// so usage stats keep the run's history. So does an agent type pi-subagents no
 // longer knows (Pibbi updated under the session), reported as "restart pi" rather than as findings.
 // The SpecReviewer sees only the user's requests since the repo's base was taken or checkpointed.
 // The task (and its snapshots) ends when a round passes or task_done finds nothing new to check.
@@ -415,13 +418,25 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					// verify_gate only, every round whose check ran and passed: like the check, it re-proves the current state.
 					const skill = only && ran?.ok ? c.check.prove : undefined;
 					const prompts = reviewPrompts(c, prompt, conversation(branch, 6000, c.since), describeCheck(check).note);
-					const reviewing = Promise.all(reviewers.map((r) => runAgent(r, prompts[r], c.root, REVIEW_TIMEOUT_MS)));
+					// One retry with a fresh budget: a reviewer that timed out or was throttled gets a second chance (a refused
+					// spawn is gone for good); the retry's report is the one judged.
+					const runReviewer = async (r: Reviewer) => {
+						const text = await runAgent(r, prompts[r], c.root, REVIEW_TIMEOUT_MS);
+						return retryable(text, "FINDINGS") ? runAgent(r, prompts[r], c.root, REVIEW_TIMEOUT_MS) : text;
+					};
+					const reviewing = Promise.all(reviewers.map(runReviewer));
 					const proving = skill ? runAgent(PROVER, provePrompt(skill, c), c.root, PROVE_TIMEOUT_MS) : undefined;
 					const [texts, proveReport] = await Promise.all([reviewing, proving]);
 					const reports = Object.fromEntries(reviewers.map((r, i) => [r, texts[i]])) as Partial<Record<Reviewer, string>>;
 					const j = judge(reports, check, proveReport);
-					// Every reviewer finding goes to usage stats, so /retro can spot repeats and propose a check for them.
-					const found = reviewers.filter((r) => j.status[r] === "issues").flatMap((r) => findingsOf(reports[r] ?? "").map((text) => ({ reviewer: r, text })));
+					// Every reviewer finding goes to usage stats, so /retro can spot repeats and propose a check for them. A
+					// reviewer that never reported marks the line with its timeout report instead, so the round keeps its history;
+					// a refused spawn (a package update) marks nothing — it is not the repo's review history.
+					const found = reviewers.flatMap((r) => {
+						if (j.status[r] === "issues") return findingsOf(reports[r] ?? "").map((text) => ({ reviewer: r, text }));
+						if (j.status[r] === "not verified" && retryable(reports[r] ?? "", "FINDINGS")) return [{ reviewer: r, text: reports[r]! }];
+						return [];
+					});
 					if (found.length > 0) pi.events.emit(USAGE_EVENT, { kind: "findings", name: await repoName(c.root), findings: found });
 					// The task's one review round is spent once its reviewers all reported (not timed out or throttled).
 					if (reviewers.length > 0 && reviewers.every((r) => j.status[r] !== "not verified")) reviewed.add(c.root);
