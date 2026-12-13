@@ -1,3 +1,5 @@
 # AGENTS.md — Pibbi
 
+- **Checks.** `bun run typecheck && bun run test` (the verify gate's `check` in `.pi/settings.json`).
+- **After a merge**, the running Pibbi is the install under `~/.pi/agent/git/`, not this checkout: run `pi update --extensions` before relying on the change.
 - **Stale claims.** A change fixes every claim it makes wrong, in the same change: code comments, READMEs and `docs/`, test titles, skill and prompt text, vendored docs and their `THIRD-PARTY.md` patch notes, and CHANGELOG `Verified by` lines. Before the verify gate, grep the touched files and the docs naming them for the old behaviour.

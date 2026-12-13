@@ -1074,7 +1074,10 @@ fail to load (global extensions and packages, loaded by a separate offline pi
 process from the agent dir, killed after 30 seconds; project extensions are
 skipped), skill collisions and broken skill links, core rules listed in
 `pibbi.coreRules.disabled` that the global `AGENTS.md` does not state (so no
-session gets them), and a pi version outside Pibbi's tested range (`^1.7.0`).
+session gets them), a pi version outside Pibbi's tested range (`^1.7.0`), and a
+git-installed Pibbi (under `<agent dir>/git/`) that is behind its upstream
+(run `pi update --extensions`) or carries local edits; the `package-lock.json`
+Pi's install rewrites does not count.
 
 **Startup check.** An interactive pi start runs the same checks in the
 background, after startup, and shows one warning line when any finds something
