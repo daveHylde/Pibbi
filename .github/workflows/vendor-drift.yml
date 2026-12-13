@@ -1,0 +1,48 @@
+name: vendor-drift
+
+# Weekly: are vendored packages (THIRD-PARTY.md) behind upstream, or carrying a
+# patch whose upstream fix has shipped? Keeps one "Vendor drift" issue open
+# while they are, and closes it when nothing has drifted.
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: vendor-drift
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check upstream
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node --experimental-strip-types scripts/vendor-drift.ts > drift.md
+      - name: Open, update or close the "Vendor drift" issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          num=$(gh issue list --state open --search '"Vendor drift" in:title' --json number,title \
+            --jq '[.[] | select(.title == "Vendor drift")][0].number // empty')
+          if [ -s drift.md ]; then
+            if [ -n "$num" ]; then
+              gh issue edit "$num" --body-file drift.md
+            else
+              gh label create ready-for-agent --color 0E8A16 2>/dev/null || true
+              gh issue create --title "Vendor drift" --label ready-for-agent --body-file drift.md
+            fi
+          elif [ -n "$num" ]; then
+            gh issue close "$num" --comment "No vendored package is behind upstream; nothing to drop."
+          fi

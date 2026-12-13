@@ -7,6 +7,18 @@ original license and copyright.
 patch or refresh fails `test/provider-agnostic.test.ts` until it is recorded
 below; then rerun the tests with `UPDATE_VENDOR_BASELINE=1` to accept it.
 
+On an upstream release, the weekly `vendor-drift` workflow notices.
+`scripts/vendor-drift.ts` reads every section below with a `Vendored into:` line:
+the npm version its Source line names (else the `upstream vX` of its
+`Vendored commit:` line, against the repo's latest GitHub release), and every
+GitHub issue or PR the section or the package's `PATCHES.md` links. It keeps one
+open issue titled "Vendor drift" (label `ready-for-agent`) with a line per
+package behind upstream (current → latest, changelog link) and each patch whose
+linked issue closed as completed or whose PR merged; when nothing has drifted it
+closes that issue. So keep those lines in that shape, and link a patch's upstream
+issue by its full GitHub URL. Run it locally with
+`node --experimental-strip-types scripts/vendor-drift.ts`.
+
 ## narumiruna's pi-starship
 
 - Source: <https://github.com/narumiruna/pi-extensions>, directory `packages/pi-starship`
