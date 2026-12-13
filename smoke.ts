@@ -430,9 +430,13 @@ async function checkSkills(agentDir: string, cwd: string): Promise<void> {
 		clashing.length === 0 ? `${vendored.length} names free` : `held: ${clashing.join(", ")}`,
 	);
 
-	// A chain template (one naming `prompts/<step>.md`, see test/prompts.test.ts) is backed by the skills it runs.
+	// A chain template (one naming `prompts/<step>.md` or `<step>/SKILL.md`, see test/prompts.test.ts) is backed by the skills it runs.
 	const chainSteps = async (file: string) => [
-		...new Set([...(await fs.readFile(file, "utf8").catch(() => "")).matchAll(/`prompts\/([\w-]+)\.md`/g)].map((match) => match[1])),
+		...new Set(
+			[...(await fs.readFile(file, "utf8").catch(() => "")).matchAll(/`(?:prompts\/([\w-]+)\.md|([\w-]+)\/SKILL\.md)`/g)].map(
+				(match) => match[1] ?? match[2],
+			),
+		),
 	];
 	const strayPrompt: string[] = [];
 	for (const [name, file] of promptPaths) {

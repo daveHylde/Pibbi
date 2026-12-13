@@ -75,9 +75,12 @@ test("no shipped skill description runs past 500 characters", () => {
 	assert.deepEqual(long, [], `descriptions over ${DESCRIPTION_MAX} characters`);
 });
 
-/** The templates a chain template runs, in order: every `prompts/<name>.md` its body names. Empty for a skill wrapper. */
+/**
+ * The steps a chain template runs, in order: every `prompts/<name>.md` (a template) and
+ * `<name>/SKILL.md` (a skill as written) its body names. Empty for a skill wrapper.
+ */
 function chainSteps(body: string): string[] {
-	return [...new Set([...body.matchAll(/`prompts\/([\w-]+)\.md`/g)].map((match) => match[1]))];
+	return [...new Set([...body.matchAll(/`(?:prompts\/([\w-]+)\.md|([\w-]+)\/SKILL\.md)`/g)].map((match) => match[1] ?? match[2]))];
 }
 
 test("every prompt template routes to a shipped skill of the same name", () => {
@@ -92,55 +95,42 @@ test("every prompt template routes to a shipped skill of the same name", () => {
 	}
 });
 
-test("/to-tickets self-lints the breakdown and fixes it before publishing, without asking", () => {
-	const body = prompts().get("to-tickets")?.body ?? "";
-	const lint = /\*\*Self-lint before publishing\.\*\*([^\n]*(?:\n {2,}[^\n]*)*)/.exec(body);
-	assert.ok(lint, "prompts/to-tickets.md has no self-lint step");
-	const step = lint[1];
-	for (const check of [
-		/acceptance criteria/i,
-		/acyclic/i,
-		/real tickets?/i,
-		/user stor(y|ies)[^\n]*covered|cover[^\n]*user stor(y|ies)/i,
-		/context window/i,
-		/self-sufficient[^\n]*one fresh subagent/i,
-	]) {
-		assert.match(step, check, `self-lint step misses ${check}`);
+test("/to-tickets is Matt's skill as written: no Pibbi template overrides it", () => {
+	assert.ok(!prompts().has("to-tickets"), "prompts/to-tickets.md still ships");
+});
+
+test("/implement adds only the published ticket, its worktree, resume and RESUME.md", () => {
+	const body = prompts().get("implement")!.body;
+	const rules = [...body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
+	assert.deepEqual(rules, ["Published ticket only.", "Own worktree.", "Exists → resume.", "RESUME.md."]);
+	assert.match(body, /Branch `<n>-<slug>`/);
+	assert.match(body, /`origin\/spec\/<spec-n>-…` when the ticket has a parent spec and that branch exists, else `origin\/main`/);
+});
+
+test("/implement-spec has no herdr modes, only spec gate, integration branch, resume, RESUME.md and verify_gate", () => {
+	const prompt = prompts().get("implement-spec")!;
+	const rules = [...prompt.body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
+	assert.deepEqual(rules, ["Published spec only.", "Integration branch.", "Exists → resume.", "RESUME.md.", "One review, at the end."]);
+	assert.doesNotMatch(prompt.body, /herdr|`window`|`owner`|`subagents`|\bmode\b/i);
+	assert.equal(frontmatter(path.join(PACKAGE_ROOT, "prompts", "implement-spec.md"))["argument-hint"], "<spec>");
+	assert.match(prompt.body, /`spec\/<n>-<slug>`[^\n]*from `origin\/main`[^\n]*own worktree[^\n]*based on the integration branch/);
+	assert.match(prompt.body, /check which tickets are already merged, and pick up at the frontier/);
+	// verify_gate replaces Matt's code-review step, named not numbered, and its report replaces code-review's on the PR.
+	assert.match(prompt.body, /In place of the skill's `code-review` step, call `verify_gate` on the integration worktree once every ticket is merged/);
+	assert.match(prompt.body, /one fresh implementer, then call `verify_gate` again/);
+	assert.match(prompt.body, /[Ww]here the skill posts the code review's reports on the PR, post the gate's report instead/);
+});
+
+test("no prompt wrapper refers to a step of Matt's skill by number", () => {
+	for (const [name, prompt] of prompts()) {
+		assert.doesNotMatch(prompt.body, /\bsteps? \d|\(\d\)|step's? #\d/i, `prompts/${name}.md numbers a skill step`);
 	}
-	assert.match(step, /uncovered[^\n]*(add|fix)/i, "an uncovered story must add or fix a ticket");
-	assert.match(step, /without asking/i, "self-lint fixes must not ask the user");
-	assert.match(step, /only then publish/i, "self-lint must run before publishing");
 });
 
-test("/implement keeps ticket code in the main thread", () => {
-	assert.match(prompts().get("implement")!.body, /This session writes the ticket's code itself; subagents only explore, research and verify/);
-});
-
-test("/implement-spec in subagents mode runs each ticket in a twin subagent it owns, never a herdr tab", () => {
-	const body = prompts().get("implement-spec")!.body;
-	assert.match(body, /one fresh `general-purpose` subagent run in the background, with no model or thinking override/);
-	assert.match(body, /Never open herdr tabs, new sessions or other agent processes for tickets in this mode/);
-	assert.match(body, /It writes no ticket code itself/);
-	assert.match(body, /may run its own Explore, Researcher, Diagnoser and reviewer subagents/);
-});
-
-test("/implement-spec in herdr offers subagents or a new window with a spec owner and a tab per ticket", () => {
-	const body = prompts().get("implement-spec")!.body;
-	assert.match(body, /Outside herdr \(`HERDR_ENV` is not `1`\) it is always `subagents`/);
-	assert.match(body, /ask once: _Subagents_ .* or _New window_/);
-	assert.match(body, /herdr workspace create --cwd <repo root> --label "spec #<n> <slug>"/);
-	assert.match(body, /herdr agent start spec<n>-owner --kind pi --pane <pane> -- "\/implement-spec <n> owner"/);
-	assert.match(body, /herdr agent start spec<n>-t<t> --kind pi --pane <its root pane> -- "\/implement <t> — when finished, run: herdr agent prompt spec<n>-owner/);
-	assert.match(body, /Blocked tickets get no tab until they are ready/);
-	assert.match(body, /`owner` is only ever set by the \*\*New window\*\* launch/);
-	assert.match(body, /already has a `spec #<n> …` workspace, focus it/);
-	assert.match(body, /close its tab \(`herdr tab close`\)/);
-});
-
-test("auto-handoff asks the implement-spec mode inside herdr and launches a new window without handing off", () => {
+test("auto-handoff kicks off /implement-spec with no herdr mode question", () => {
 	const skill = fs.readFileSync(new URL("../skills/pibbi/auto-handoff/SKILL.md", import.meta.url), "utf8");
-	assert.match(skill, /with a user present inside herdr \(`HERDR_ENV=1`\) and an `\/implement-spec` kickoff, first ask the mode question/);
-	assert.match(skill, /_New window_ → follow its \*\*New window\*\* steps from this session and skip the handoff/);
+	assert.doesNotMatch(skill, /herdr|HERDR_ENV|mode question|_New window_/);
+	assert.match(skill, /kickoff `\/implement-spec <n>`/);
 });
 
 test("spin-up-local and stop-local defer to a repo's own skill of the same name", () => {
@@ -159,22 +149,17 @@ test("to-spec keeps the spec body out of the feed and still asks before publishi
 	assert.match(body, /_Publish_, _Edit again_ \(reopen\), or _Cancel_/);
 });
 
-test("to-tickets publishes a published spec's breakdown without approval, asks otherwise", () => {
-	const body = prompts().get("to-tickets")!.body;
-	assert.match(body, /When the input is a spec already on the tracker, skip the skill's "Quiz the user" step/);
-	assert.match(body, /Any other source .* gets one ask-user question before publishing: _Publish_ or _Cancel_/);
-	assert.match(body, /Never print ticket bodies/);
-	assert.match(body, /one line each: title, link and what blocks it/);
-});
-
-test("every chain template runs shipped templates, has one arguments slot and copies none of their steps", () => {
+test("every chain template runs shipped templates and skills, has one arguments slot and copies none of their steps", () => {
 	const shipped = prompts();
+	const skillNames = new Set(skills().map((skill) => skill.name));
 	for (const [name, prompt] of shipped) {
 		const steps = chainSteps(prompt.body);
 		if (steps.length === 0) continue;
 		// Pi substitutes every $ARGUMENTS in the body, so a second mention would arrive as the user's text.
 		assert.equal(prompt.body.split("$ARGUMENTS").length - 1, 1, `prompts/${name}.md needs exactly one $ARGUMENTS`);
 		for (const step of steps) {
+			assert.ok(skillNames.has(step), `prompts/${name}.md runs ${step}, which no shipped skill backs`);
+			if (!prompt.body.includes("`prompts/" + step + ".md`")) continue;
 			const own = shipped.get(step)?.body;
 			assert.ok(own, `prompts/${name}.md runs missing prompts/${step}.md`);
 			for (const line of own.split("\n").filter((line) => line.startsWith("- **"))) {
@@ -294,9 +279,12 @@ test("autoship is gone and unreferenced across the shipped skills and prompts", 
 	}
 });
 
-test("/spec-n-ticket stops on Cancel and breaks down the published spec issue", () => {
+test("/spec-n-ticket runs the to-spec wrapper, stops on Cancel and runs Matt's to-tickets skill on the published spec issue", () => {
 	const body = prompts().get("spec-n-ticket")?.body ?? "";
 	assert.deepEqual(chainSteps(body), ["to-spec", "to-tickets"]);
+	assert.match(body, /`prompts\/to-spec\.md`/);
+	assert.match(body, /`to-tickets\/SKILL\.md`/);
+	assert.doesNotMatch(body, /prompts\/to-tickets/);
 	assert.match(body, /_Cancel_[^\n]*stop[^\n]*(do not|never) run[^\n]*to-tickets/i);
 	assert.match(body, /_Publish_[^\n]*published (spec )?issue[^\n]*source/i);
 });
