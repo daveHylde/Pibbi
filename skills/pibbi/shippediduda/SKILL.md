@@ -158,9 +158,15 @@ compare this branch with the others:
    builds on, not a duplicate.
 4. Intersect the file lists, ignoring shared append-only files: `CHANGELOG.md` and lockfiles (`*.lock`,
    `*-lock.json`, `*-lock.yaml`).
+5. For each shared file, compare changed line ranges: this branch's hunks from `git diff -U0 <default>...HEAD -- <file>`
+   against the other PR's hunks for that file in `gh pr diff <n>` (the `-start,count` side of each `@@` header). For
+   a Markdown file, also name the heading section each hunk falls under (the nearest `#` heading above it), for the
+   note.
 
-Any file in common is a blocker: do not create the PR; report the overlapping PR numbers, titles and files to the
-user, who decides whether this work duplicates theirs.
+Hunks that overlap or lie within 3 lines of each other are a blocker, whatever their sections; sharing a section
+alone is not. On a blocker, do not create the PR; report the overlapping PR numbers, titles, files and hunks to the user, who decides
+whether this work duplicates theirs. A shared file whose hunks are all apart is a **note** for the report (PR
+numbers, files and sections), and the run goes on without asking.
 
 Then push and:
 
@@ -317,6 +323,7 @@ worktree is removed or kept with a reason.
 - the checks that ran (each failure and its fix, and any that did not run) and the final CI result, or CI pending in
   draft mode;
 - the unresolved-thread count and any blocker;
+- the overlap notes (step 7): shared files whose hunks were apart;
 - the fix commits the review bot (8.1) did not review;
 - in auto, the main checkout fast-forward or why it was skipped, and that the worktree stays for `/retro` until
   `/shippediduda cleanup #<n>`;

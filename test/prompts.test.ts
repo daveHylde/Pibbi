@@ -264,7 +264,7 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /no manual workflow dispatch, which forces a re-review/);
 });
 
-test("shippediduda blocks a new PR whose files overlap an open or freshly merged PR", () => {
+test("shippediduda blocks a new PR only on hunks that overlap an open or freshly merged PR's", () => {
 	const skill = fs.readFileSync(new URL("../skills/pibbi/shippediduda/SKILL.md", import.meta.url), "utf8");
 	const check = skill.slice(skill.indexOf("**Overlap check**"), skill.indexOf("`gh pr create`"));
 	assert.ok(skill.indexOf("**Overlap check**") > 0 && check.length > 0, "the overlap check comes before gh pr create");
@@ -276,7 +276,17 @@ test("shippediduda blocks a new PR whose files overlap an open or freshly merged
 	assert.match(check, /git merge-base --is-ancestor <mergeCommit\.oid> \$fork` fails/);
 	assert.match(check, /this branch's\s+own PR/);
 	assert.match(check, /`CHANGELOG\.md` and lockfiles/);
-	assert.match(check, /Any file in common is a blocker: do not create the PR; report the overlapping PR numbers/);
+	// A shared file alone is not a blocker (#205): compare its hunks; same file, other section is a note.
+	assert.doesNotMatch(check, /Any file in common is a blocker/);
+	assert.match(check, /git diff -U0 <default>\.\.\.HEAD -- <file>/);
+	assert.match(check, /gh pr diff <n>/);
+	assert.match(check, /overlap or lie within 3 lines/);
+	// Sharing a Markdown section alone is not a blocker: long sections and heading-less files would block again.
+	assert.match(check, /sharing a section\s+alone is not/);
+	assert.match(check, /On a blocker, do not create the PR; report the overlapping PR numbers/);
+	assert.match(check, /a \*\*note\*\*[^.]*PR\snumbers, files and sections[^.]*without asking/);
+	const report = skill.slice(skill.indexOf("## 12. Report"));
+	assert.match(report, /overlap notes/);
 });
 
 test("shippediduda is generic: no Jobbi literals, no label or bot contract, no design machinery", () => {
