@@ -142,8 +142,14 @@ docs a spec branch merged in, and a doc `handoff_session` committed at the repo'
 **Merge `<default>` first** on an existing PR in green or auto (draft mode on another existing PR pushes without it,
 and the PR shows any conflict): `git fetch origin <default> && git merge origin/<default>`. A published branch keeps
 its history, so merge rather than rebase. On a conflict, follow [`FAILURES.md`](FAILURES.md#conflicts). When the
-merge changed a lockfile, run the repo's install before any check: stale
-dependencies fail checks for reasons the branch never had. A branch that conflicts with latest `<default>` is never pushed,
+merge changed a lockfile, run the repo's install before any check: stale dependencies fail checks for reasons the
+branch never had. Every merge of `<default>` in this step that made a merge commit (not "Already up to date") is then
+checked against this PR's own files, once the merge commit exists (after any conflict is resolved and committed):
+`git rev-parse -q --verify HEAD^2 >/dev/null && git diff --name-only HEAD^1 HEAD | grep -qxFf <(git diff --name-only origin/<default>...HEAD^1)`.
+It compares the files the merge brought in with the files the PR changed before it, from the merge commit's parents,
+so it holds in a fresh shell. When it exits 0, the merge touched this PR's own files: rerun the repo's check before
+pushing (call `verify_gate` again where it exists, which then reruns only the checks; else step 4's checks), since a
+clean merge can still break them. A non-zero exit means no overlap, and the push goes ahead. A branch that conflicts with latest `<default>` is never pushed,
 and the push below is gated so a `<default>` that moved meanwhile stops it.
 
 **Overlap check** (new PR only). Parallel sessions have shipped the same fix twice, so before creating the PR

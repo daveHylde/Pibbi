@@ -343,6 +343,57 @@ test("shippediduda's step 7 push cannot run when <default> moved, and only the u
 	}
 });
 
+test("shippediduda's step 7 reruns the check only when merging <default> touched the PR's own files (Pibbi #229)", () => {
+	const merge = shipSnippet("git fetch origin <default> && git merge origin/<default>").replaceAll("<default>", "main");
+	const overlaps = shipSnippet("git diff --name-only HEAD^1 HEAD").replaceAll("<default>", "main");
+	assert.match(flat(shipFile("SKILL.md")), /exits 0, the merge touched this PR's own files: rerun the repo's check/);
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ship-remerge-"));
+	try {
+		gitIn(root, "init -q --bare -b main origin.git");
+		gitIn(root, "clone -q origin.git work");
+		gitIn(root, "clone -q origin.git other");
+		const work = path.join(root, "work");
+		const other = path.join(root, "other");
+		const write = (cwd: string, file: string, text: string) => fs.writeFileSync(path.join(cwd, file), text);
+		write(work, "a.txt", "one\ntwo\nthree\nfour\nfive\n");
+		write(work, "b.txt", "b\n");
+		gitIn(work, "add -A");
+		gitIn(work, "commit -q -m base");
+		gitIn(work, "push -q origin HEAD:main");
+		gitIn(work, "checkout -q -b feature");
+		write(work, "a.txt", "ONE\ntwo\nthree\nfour\nfive\n");
+		gitIn(work, "commit -q -am feature");
+		gitIn(other, "pull -q origin main");
+		const moveMain = (file: string, text: string) => {
+			write(other, file, text);
+			gitIn(other, `commit -q -am ${file}`);
+			gitIn(other, "push -q origin HEAD:main");
+		};
+		const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+		// The agent runs the merge and the check in separate shells, as it does across tool calls.
+		const mergeMain = () => sh(work, merge, env).status;
+		const check = () => sh(work, overlaps, env).status;
+		assert.notEqual(check(), 0, "no merge commit on HEAD: nothing to check");
+		moveMain("b.txt", "b changed\n");
+		assert.equal(mergeMain(), 0);
+		assert.notEqual(check(), 0, "main changed only b.txt, which the PR leaves alone: no rerun");
+		moveMain("a.txt", "one\ntwo\nthree\nfour\nFIVE\n");
+		assert.equal(mergeMain(), 0);
+		assert.equal(fs.readFileSync(path.join(work, "a.txt"), "utf8"), "ONE\ntwo\nthree\nfour\nFIVE\n", "the merge went through");
+		assert.equal(check(), 0, "main changed a.txt, which the PR changed too: rerun the check");
+		// A conflict resolved to main's side: the PR's post-merge diff no longer lists a.txt, yet the merge rewrote it.
+		moveMain("a.txt", "uno\ntwo\nthree\nfour\nFIVE\n");
+		assert.notEqual(mergeMain(), 0, "the merge conflicts");
+		gitIn(work, "checkout --theirs a.txt");
+		gitIn(work, "add a.txt");
+		gitIn(work, "commit -q --no-edit");
+		assert.equal(sh(work, "git diff --name-only origin/main...HEAD").stdout.trim(), "", "a.txt left the PR's diff");
+		assert.equal(check(), 0, "a conflict on the PR's file, resolved in other calls: rerun the check");
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("shippediduda's CI watch retries 'no checks reported' for about a minute, and nothing else (Pibbi #226)", () => {
 	const watch = shipSnippet("rm -f /tmp/ci-<n>.exit");
 	const s = scratch("ship-watch-");
