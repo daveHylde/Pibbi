@@ -6,7 +6,7 @@
  * verify-gate reviewer finding's reviewer and short text (at most 20, each cut
  * to 200 characters), which `/retro flush` reads to turn repeats into checks;
  * and a `tool_error` line carries `detail`, the first 100 characters of the
- * failing call's command or input, which `/retro note`'s friction summary
+ * failing call's command or input with secret shapes masked, which `/retro note`'s friction summary
  * (`scripts/friction-summary.ts`) groups into repeated failures.
  *
  * Kinds: `tool` (call by name), `tool_error`, `skill` (a SKILL.md read or a
@@ -39,14 +39,26 @@ const MAX_FINDINGS = 20;
 const MAX_FINDING_CHARS = 200;
 /** A `tool_error` line's `detail` keeps this many characters of the failing input. */
 const MAX_DETAIL_CHARS = 100;
+/**
+ * Secret shapes masked in a `tool_error` detail, applied in order. Clibbi's list is identical:
+ * change both together.
+ */
+const SECRET_MASKS: Array<[RegExp, string]> = [
+	[/\bBearer\s+\S+/gi, "Bearer ***"],
+	[/(\/\/[^\s:/@]+):[^\s@/]+@/g, "$1:***@"],
+	[/\b(ghp_|gho_|ghs_|github_pat_|sk-|xox)[A-Za-z0-9_-]+/g, "$1***"],
+	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)=)("[^"]*"|'[^']*'|\S+)/gi, "$1***"],
+	[/(--password)(\s+|=)\S+/gi, "$1$2***"],
+	[/(^|\s)-p\S+/g, "$1-p***"],
+];
 
 type Finding = { reviewer: string; text: string };
 type StatsLine = { ts: string; session: string; kind: string; name: string; count?: number; findings?: Finding[]; detail?: string };
 
 /**
  * A failing call's input in at most 100 characters: its `command` when a string, else its
- * first string field (path, pattern …), else the input as JSON; whitespace runs become one space.
- * An input JSON cannot hold (circular, BigInt) gives an empty detail rather than a throw.
+ * first string field (path, pattern …), else the input as JSON. Secret shapes are masked first
+ * (`SECRET_MASKS`), then whitespace runs become one space, then the cut. An input JSON cannot hold (circular, BigInt) gives an empty detail rather than a throw.
  */
 export function errorDetail(input: unknown): string {
 	try {
@@ -60,7 +72,8 @@ function detailOf(input: unknown): string {
 	const fields = input && typeof input === "object" ? Object.values(input as Record<string, unknown>) : [];
 	const command = (input as { command?: unknown } | undefined)?.command;
 	const raw = typeof command === "string" ? command : ((fields.find((v) => typeof v === "string") as string | undefined) ?? JSON.stringify(input ?? null));
-	return raw.replace(/\s+/g, " ").trim().slice(0, MAX_DETAIL_CHARS);
+	const masked = SECRET_MASKS.reduce((text, [pattern, replacement]) => text.replace(pattern, replacement), raw);
+	return masked.replace(/\s+/g, " ").trim().slice(0, MAX_DETAIL_CHARS);
 }
 
 /** The well-formed findings, capped in number and length; undefined when `data` is not a list. */
