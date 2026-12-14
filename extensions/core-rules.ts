@@ -8,6 +8,8 @@
  *
  * Every section is independent. A section is skipped when
  *   - `pibbi.coreRules.enabled` is false,
+ *   - it is opt-in (`optIn`) and `pibbi.<optIn>` is not `true`: `retro-notes`
+ *     ships only with `"pibbi": { "retroNotes": true }`,
  *   - its id or tag is listed in `pibbi.coreRules.disabled`, or
  *   - `pibbi.coreRules.dedup` is on (the default) and a loaded context file
  *     (AGENTS.md, …) already carries one of its marker phrases, so a
@@ -65,6 +67,8 @@ export interface CoreRule {
 	body: string;
 	/** Phrases whose presence in a loaded context file means the user already ships this rule. */
 	markers: string[];
+	/** Key under `pibbi` that must be `true` for this rule to ship; unset, the rule is on by default. */
+	optIn?: string;
 }
 
 export const CORE_RULES: CoreRule[] = [
@@ -161,6 +165,15 @@ export const CORE_RULES: CoreRule[] = [
 			"Finish every caller, test and fixture the change breaks; fix root causes once, in shared code; match surrounding idiom.",
 		].join("\n"),
 	},
+	{
+		id: "retro-notes",
+		tag: "pibbi_retro_notes",
+		title: "Note retro-worthy things with /retro note (opt-in)",
+		markers: ["note retro-worthy things any time with /retro note"],
+		optIn: "retroNotes",
+		// Same text as Clibbi's SessionStart hook (CLIBBI_RETRO_NOTES=1): change both together.
+		body: "Note retro-worthy things any time with /retro note, and sweep with /retro note at session end.",
+	},
 ];
 
 /** Rule ids a subagent keeps; the rest steer the main session's delegation and reporting. */
@@ -173,6 +186,8 @@ interface ResolvedSettings {
 	enabled: boolean;
 	dedup: boolean;
 	disabled: Set<string>;
+	/** `pibbi.<key>` keys set to `true`, for opt-in rules. */
+	optedIn: Set<string>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -196,10 +211,16 @@ export function resolveSettings(settings: Record<string, unknown> | undefined): 
 		}
 	}
 
+	const optedIn = new Set<string>();
+	for (const rule of CORE_RULES) {
+		if (rule.optIn && isRecord(pibbi) && pibbi[rule.optIn] === true) optedIn.add(rule.optIn);
+	}
+
 	return {
 		enabled: typeof config.enabled === "boolean" ? config.enabled : true,
 		dedup: typeof config.dedup === "boolean" ? config.dedup : true,
 		disabled,
+		optedIn,
 	};
 }
 
@@ -245,6 +266,7 @@ export function activeSections(
 	role?: Pick<Role, "rules">,
 ): boolean {
 	if (!settings.enabled) return false;
+	if (rule.optIn && !settings.optedIn.has(rule.optIn)) return false;
 	if (role && !ruleAllowed(role, rule.id, rule.tag)) return false;
 	if (settings.disabled.has(rule.id) || settings.disabled.has(rule.tag)) return false;
 	if (settings.dedup && alreadyShipped(rule, context)) return false;

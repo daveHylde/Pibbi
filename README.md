@@ -51,11 +51,11 @@ and Pibbi leaves it alone.
 ## What Pibbi is opinionated about
 
 - **Change repositories in worktrees**, on a branch, never in the primary
-  checkout — one of nine shipped [core rules](#core-rules), each switchable.
+  checkout — one of ten shipped [core rules](#core-rules), each switchable.
 - **Matt Pocock's engineering flow**, vendored: grill → spec → tickets →
   implement → review → retro, plus TDD, debugging and domain-modeling skills.
 - **The role decides the flow**: `developer` by default (the engineering chain,
-  all nine rules, LSP/DAP, jev), `designer` as the second preset.
+  all ten rules, LSP/DAP, jev), `designer` as the second preset.
 - **Provider-agnostic**: Pibbi ships no provider of its own; profiles name
   the relays you already use, and account-bound providers stay in your own config.
 - **Subagents inherit the session**: same provider/profile, same thinking
@@ -190,8 +190,9 @@ every run. Sections are mutated, not the whole prompt, so Pi patches only what
 changed and the prompt cache survives — and turning one rule off costs one
 section, not all of them.
 
-Exactly these nine rules ship; together they stay under 4 KB of always-on context
-(`test/core-rules.test.ts`). Your own `AGENTS.md` need hold only personal rules.
+Exactly these ten rules ship. Nine are on by default and stay under 4 KB of
+always-on context (`test/core-rules.test.ts`); `retro-notes` is opt-in and adds
+one line. Your own `AGENTS.md` need hold only personal rules.
 
 | Id | Section tag | Rule |
 | --- | --- | --- |
@@ -204,6 +205,7 @@ Exactly these nine rules ship; together they stay under 4 KB of always-on contex
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply; a `ready-for-agent` issue that turns human-only moves to `ready-for-human`. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
+| `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: note retro-worthy things any time with `/retro note`, and sweep with `/retro note` at session end. Ships only with `"pibbi": { "retroNotes": true }` (agent or project settings); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
 
 ### Configuring rules
 
@@ -229,6 +231,8 @@ override agent settings:
   (`AGENTS.md`, …) already carries one of its marker phrases, so
   your own copy of a rule is not injected on top of it. Set `false` to always
   inject Pibbi's wording.
+- `pibbi.retroNotes` — `true` ships the opt-in `retro-notes` rule (a sibling
+  of `coreRules`, not inside it). Default off.
 
 A malformed value is ignored with its default, so a bad config never breaks a
 session.
@@ -245,7 +249,7 @@ Two presets ship, and `developer` is the default.
 
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
-| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all nine | icons, LSP, DAP, jev |
+| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all ten | icons, LSP, DAP, jev |
 | `designer` | `productivity`, `misc`, plus `catch`, `pibbi-daddy`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
 
 - `/role` rotates to the next role, `/role <name>` picks one, `/role list`
@@ -418,7 +422,8 @@ Subagents are specialists, so they get minimal context by default:
 
 - Core rules: only `worktree-changes`, `process-waits`, `user-input` and
   `smallest-change`. The orchestration rules (`output-style`,
-  `subagent-dispatch`, `main-thread-writes`, `one-slice`, `human-steps`) are main's.
+  `subagent-dispatch`, `main-thread-writes`, `one-slice`, `human-steps`,
+  `retro-notes`) are main's.
 - No Pi docs block and no memory policy; harness and memory questions are main's.
 - Pibbi's Explore, CombinedReviewer, StandardsReviewer, SpecReviewer, Researcher
   and Browser load no skill index (`skills: false`); Diagnoser loads its one skill.
@@ -884,10 +889,10 @@ The one exception to "no content": every verify-gate round whose reviewers
 found problems adds a `findings` line named after the repo (the origin
 remote's name, else the main worktree's folder) that lists each finding's
 reviewer and short text (the reviewer's `<file>:<line> — <short text>` line,
-at most 20 per line, each cut to 200 characters). `/retro` reads these lines,
-groups findings that repeat across gate runs, and proposes a check (lint rule,
-test or script) for each repeat instead of a new prose rule. `/skill:retro`
-alone skips that step.
+at most 20 per line, each cut to 200 characters). `/retro flush` reads the
+lines since its last flush, groups findings that repeat across gate runs, and
+proposes a check (lint rule, test or script) for each repeat instead of a new
+prose rule. `/skill:retro` alone skips that step.
 
 `/pibbi stats [days]` reads only that file and prints, for the last 60 days
 by default: zero-use skills, tools and commands (against what this session
@@ -953,7 +958,7 @@ A reviewer that times out (10 minutes) or is throttled gets one retry with a
 fresh budget; if its retry fails too, or a check or prove-it-works agent times
 out or is throttled, or no check command is configured, the round ends not
 verified. Even then the round logs its findings line, each reviewer that never
-reported marked with its timeout report, so `/retro` keeps the run's history.
+reported marked with its timeout report, so `/retro flush` keeps the run's history.
 If Pibbi was updated while the session ran and an agent type the
 gate launches no longer exists, the round is not verified and asks you to
 restart pi, instead of counting the refused spawn as findings. `/verify` runs
@@ -1031,6 +1036,29 @@ A prompt template ships in `prompts/` only when Pibbi adds real instructions on
 top of the skill: `/implement`, `/implement-spec`, `/retro` and `/to-spec`.
 Each keeps its skill's description; `test/prompts.test.ts` fails if one drifts.
 `/to-tickets` is Matt's skill as written.
+
+### Retro notes
+
+`/retro` is split in two; Matt's `retro` skill stays as written and gives both
+modes their candidate categories.
+
+- `/retro note` (bare `/retro` is `note`) writes one Markdown file per
+  retro-worthy item, from what the session already knows: no transcript
+  reread, no card, no code, no PR or issue. Notes live in
+  `~/.local/share/retro-notes/<repo>/<date>-<session>-<slug>.md`, shared with
+  Clibbi and outside every repo; each is a new file, so concurrent sessions
+  never collide. Frontmatter: `kind` (check, rule, doc or tool), `big`,
+  `session`, `evidence`, and later `status` (in-pr, built or dropped) and `pr`.
+- `/retro flush` is the real retro, run only by hand. It settles notes whose PR
+  merged, deletes built and dropped ones, turns repeated reviewer findings
+  since the last flush into check notes, drops and merges the rest, grills you
+  on the survivors in rounds (build, reword, drop or mark big) and builds every
+  confirmed note: one PR per repo via `/shippediduda`, dotfiles as one commit on
+  `main`.
+
+Set `"pibbi": { "retroNotes": true }` to have sessions note as they go (the
+`retro-notes` core rule). Off, no rule is injected and both modes still work by
+hand.
 
 One template wraps no skill: `/spec-n-ticket [context]` chains `/to-spec` and
 `/to-tickets` on the same conversation, for the usual case where the spec is the

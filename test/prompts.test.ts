@@ -615,6 +615,33 @@ test("/retro runs Pibbi's context report from a path an installed Pibbi resolves
 	assert.match(body, /\*\*Repeated reviewer findings\.\*\*/);
 });
 
+test("/retro has a note mode (the default) and a user-only flush; notes share Clibbi's file format and path", () => {
+	const body = prompts().get("retro")?.body ?? "";
+	assert.match(body, /argument-hint: "\[note\|flush\] \[context\]"/);
+	assert.match(body, /bare `\/retro` is `note`/);
+	assert.match(body, /^## Note$/m);
+	assert.match(body, /^## Flush$/m);
+	// The same <repo> key the verify gate writes into findings lines (repoName in extensions/verify-gate/index.ts).
+	assert.match(body, /origin remote's repo name without `\.git`[\s\S]{0,80}else the main checkout's folder name[\s\S]{0,120}outside a repo, `global`/);
+	const note = body.split("## Note")[1].split("## Flush")[0];
+	assert.match(note, /Do not reread the transcript, show no card, write no code, open no PR or issue/);
+	assert.match(note, /~\/\.local\/share\/retro-notes\/<repo>\/<YYYY-MM-DD>-<session>-<slug>\.md/);
+	assert.match(note, /first 8 characters of `\$PI_SESSION_ID`/);
+	const keys = [...note.matchAll(/^(kind|big|session|evidence|status|pr):/gm)].map((match) => match[1]);
+	assert.deepEqual(keys, ["kind", "big", "session", "evidence"]);
+	assert.match(note, /kind: check +# check \| rule \| doc \| tool/);
+	assert.match(note, /never edit or append to an existing note/i);
+	// Only a user-invoked flush runs the real retro.
+	const flush = body.split("## Flush")[1];
+	assert.match(flush, /Run it only when the user invokes `\/retro flush`; nothing runs it on its own/);
+	assert.match(flush, /`pi <ISO-8601 UTC>` line of `~\/\.local\/share\/retro-notes\/\.last-flush`/);
+	assert.match(flush, /Rewrite only the `pi` line/);
+	assert.match(flush, /build \/ reword \/ drop \/ mark big/);
+	assert.match(flush, /\/shippediduda/);
+	// Matt's skill supplies the lens, not the steps: it stays verbatim.
+	assert.match(body, /neither mode follows its Steps/);
+});
+
 test("Matt's suite folders hold no Pibbi skill and no Pibbi text", () => {
 	const pibbiSkills = fs.readdirSync(path.join(PACKAGE_ROOT, "skills", "pibbi")).filter((name) =>
 		fs.existsSync(path.join(PACKAGE_ROOT, "skills", "pibbi", name, "SKILL.md")),
