@@ -2,9 +2,12 @@
  * Local usage stats: one append-only JSONL file in the agent dir
  * (`pibbi-stats.jsonl`), one event per line — timestamp, session id, event kind
  * and name, plus a write count on `subagent_writes`. Never network, and never
- * content except one thing: a `findings` line (name: the repo) carries each
+ * content except two things: a `findings` line (name: the repo) carries each
  * verify-gate reviewer finding's reviewer and short text (at most 20, each cut
- * to 200 characters), which `/retro flush` reads to turn repeats into checks.
+ * to 200 characters), which `/retro flush` reads to turn repeats into checks;
+ * and a `tool_error` line carries `detail`, the first 100 characters of the
+ * failing call's command or input, which `/retro note`'s friction summary
+ * (`scripts/friction-summary.ts`) groups into repeated failures.
  *
  * Kinds: `tool` (call by name), `tool_error`, `skill` (a SKILL.md read or a
  * `/skill:` command), `command` (prompt templates via the input event, extension
@@ -34,9 +37,31 @@ const DEFAULT_DAYS = 60;
 /** A `findings` line keeps at most this many findings, each cut to this many characters. */
 const MAX_FINDINGS = 20;
 const MAX_FINDING_CHARS = 200;
+/** A `tool_error` line's `detail` keeps this many characters of the failing input. */
+const MAX_DETAIL_CHARS = 100;
 
 type Finding = { reviewer: string; text: string };
-type StatsLine = { ts: string; session: string; kind: string; name: string; count?: number; findings?: Finding[] };
+type StatsLine = { ts: string; session: string; kind: string; name: string; count?: number; findings?: Finding[]; detail?: string };
+
+/**
+ * A failing call's input in at most 100 characters: its `command` when a string, else its
+ * first string field (path, pattern …), else the input as JSON; whitespace runs become one space.
+ * An input JSON cannot hold (circular, BigInt) gives an empty detail rather than a throw.
+ */
+export function errorDetail(input: unknown): string {
+	try {
+		return detailOf(input);
+	} catch {
+		return "";
+	}
+}
+
+function detailOf(input: unknown): string {
+	const fields = input && typeof input === "object" ? Object.values(input as Record<string, unknown>) : [];
+	const command = (input as { command?: unknown } | undefined)?.command;
+	const raw = typeof command === "string" ? command : ((fields.find((v) => typeof v === "string") as string | undefined) ?? JSON.stringify(input ?? null));
+	return raw.replace(/\s+/g, " ").trim().slice(0, MAX_DETAIL_CHARS);
+}
 
 /** The well-formed findings, capped in number and length; undefined when `data` is not a list. */
 function cappedFindings(data: unknown): Finding[] | undefined {
@@ -82,9 +107,9 @@ export default function usageStats(pi: UsageApi): void {
 	let session = "";
 	let unsubscribe: (() => void) | undefined;
 
-	const record = (kind: string, name: string, count?: number, findings?: Finding[]) => {
+	const record = (kind: string, name: string, count?: number, findings?: Finding[], detail?: string) => {
 		try {
-			const line: StatsLine = { ts: new Date().toISOString(), session, kind, name, ...(count === undefined ? {} : { count }), ...(findings && { findings }) };
+			const line: StatsLine = { ts: new Date().toISOString(), session, kind, name, ...(count === undefined ? {} : { count }), ...(findings && { findings }), ...(detail && { detail }) };
 			appendFileSync(statsFilePath(process.env.PI_CODING_AGENT_DIR), `${JSON.stringify(line)}\n`);
 		} catch {
 			// best effort: stats never break the session
@@ -112,7 +137,7 @@ export default function usageStats(pi: UsageApi): void {
 	});
 
 	pi.on("tool_result", (event) => {
-		if (event.isError) record("tool_error", String(event.toolName));
+		if (event.isError) record("tool_error", String(event.toolName), undefined, undefined, errorDetail(event.input));
 		else if (event.toolName === "handoff_session" && event.details?.handedOff === true) record("handoff", "handoff_session");
 	});
 

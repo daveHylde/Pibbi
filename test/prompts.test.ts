@@ -615,6 +615,15 @@ test("/retro runs Pibbi's context report from a path an installed Pibbi resolves
 	assert.match(body, /\*\*Repeated reviewer findings\.\*\*/);
 });
 
+test("/retro note first prints the session's friction summary, from a path an installed Pibbi resolves", () => {
+	const skillDir = path.join(PACKAGE_ROOT, "skills", "engineering", "retro");
+	const note = (prompts().get("retro")?.body ?? "").split("## Note")[1].split("## Flush")[0];
+	const script = /^First print this session's friction summary[^\n]*<retro skill dir>\/(\S*friction-summary\.ts)/m.exec(note);
+	assert.ok(script, "the note mode opens with the friction summary script");
+	assert.ok(fs.existsSync(path.resolve(skillDir, script[1])), `${script[1]} resolves from the skill dir`);
+	assert.match(note, /one retro note per retro-worthy item from that summary and what this session already knows/);
+});
+
 test("/retro has a note mode (the default) and a user-only flush; notes share Clibbi's file format and path", () => {
 	const body = prompts().get("retro")?.body ?? "";
 	assert.match(body, /argument-hint: "\[note\|flush\] \[context\]"/);

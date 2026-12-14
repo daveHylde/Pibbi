@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 
-import usageStats, { runStats } from "../extensions/usage-stats.ts";
+import usageStats, { errorDetail, runStats } from "../extensions/usage-stats.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 
 const roots: string[] = [];
@@ -71,7 +71,7 @@ function host() {
 	return { pi, fire, submit, emit: pi.events.emit };
 }
 
-test("fed events become one compact stats line each, with no payload content", async () => {
+test("fed events become one compact stats line each, with no payload content but a failing call's detail", async () => {
 	const agentDir = tempDir();
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	const child = join(agentDir, "child.jsonl");
@@ -110,7 +110,7 @@ test("fed events become one compact stats line each, with no payload content", a
 			{ kind: "tool", name: "read" },
 			{ kind: "skill", name: "tdd" },
 			{ kind: "tool", name: "bash" },
-			{ kind: "tool_error", name: "bash" },
+			{ kind: "tool_error", name: "bash", detail: "false" },
 			{ kind: "skill", name: "grilling" },
 			{ kind: "command", name: "shippediduda" },
 			{ kind: "command", name: "pibbi" },
@@ -268,4 +268,13 @@ test("/pibbi stats [days] widens the window", () => {
 test("/pibbi stats with no stats file says so; a bad argument prints usage", () => {
 	assert.match(runStats({ args: "", file: join(tempDir(), "none.jsonl"), inventory, now: NOW }), /No usage recorded/);
 	assert.match(runStats({ args: "soon", file: fixture(), inventory, now: NOW }), /Usage: \/pibbi stats/);
+});
+
+test("a tool_error detail is the command, else the first string field, else JSON, one-spaced and cut to 100 characters", () => {
+	assert.equal(errorDetail({ command: "bun  run\n test", timeout: 60 }), "bun run test");
+	assert.equal(errorDetail({ limit: 5, path: "src/a.ts" }), "src/a.ts");
+	assert.equal(errorDetail({ edits: [{ oldText: "x" }] }), '{"edits":[{"oldText":"x"}]}');
+	assert.equal(errorDetail(undefined), "null");
+	assert.equal(errorDetail({ command: "x".repeat(150) }).length, 100);
+	assert.equal(errorDetail({ size: 1n }), "");
 });

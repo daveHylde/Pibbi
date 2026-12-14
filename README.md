@@ -204,7 +204,7 @@ one line. Your own `AGENTS.md` need hold only personal rules.
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply; a `ready-for-agent` issue that turns human-only moves to `ready-for-human`. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
-| `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: note retro-worthy things any time with `/retro note`, and sweep with `/retro note` at session end; process improvements (rules, docs, checks, tooling) go to a retro note, never an issue or a side PR (product bugs still get issues). Ships only with `"pibbi": { "retroNotes": true }` or `{ "retroNotes": { "dir": "<path>" } }` (agent or project settings); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
+| `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: when the goal is done, or before a handoff, sweep once with `/retro note`; process improvements (rules, docs, checks, tooling) go to a retro note, never an issue or a side PR (product bugs still get issues). Ships only with `"pibbi": { "retroNotes": true }` or `{ "retroNotes": { "dir": "<path>" } }` (agent or project settings); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
 
 ### Configuring rules
 
@@ -870,13 +870,16 @@ once you trust the dry run.
 
 Pibbi appends one line per usage event to `pibbi-stats.jsonl` in the agent
 dir: timestamp, session id, event kind and name, never sent anywhere, and no
-content except verify-gate findings (below). Kinds: tool calls and tool errors by tool name, skill loads (a
+content except verify-gate findings and tool-error details (below). Kinds: tool calls and tool errors by tool name, skill loads (a
 `SKILL.md` read or `/skill:<name>`), slash commands, compactions, handoffs that proceeded,
 verify-gate verdicts, `task_done` outcomes (a verdict, `no diff`, or `gate off`), and the
 edit/write calls each finished subagent made (`subagent_writes`, with a count).
 A failed write is dropped; recording never blocks a tool call.
 
-The one exception to "no content": every verify-gate round whose reviewers
+Two exceptions to "no content". A `tool_error` line carries `detail`: the
+first 100 characters of the failing call's command (else its first string
+input, such as a path, else the input as JSON), so `/retro note`'s friction
+summary can name a command that failed three or more times. And every verify-gate round whose reviewers
 found problems adds a `findings` line named after the repo (the origin
 remote's name, else the main worktree's folder) that lists each finding's
 reviewer and short text (the reviewer's `<file>:<line> — <short text>` line,
@@ -1033,8 +1036,12 @@ Each keeps its skill's description; `test/prompts.test.ts` fails if one drifts.
 `/retro` is split in two; Matt's `retro` skill stays as written and gives both
 modes their candidate categories.
 
-- `/retro note` (bare `/retro` is `note`) writes one Markdown file per
-  retro-worthy item, from what the session already knows: no transcript
+- `/retro note` (bare `/retro` is `note`) first prints the session's friction
+  summary from the usage stats (`scripts/friction-summary.ts`, about ten lines:
+  gate verdicts in order, reviewer findings, tool errors with the commands that
+  failed 3+ times, compactions, handoffs; Clibbi prints the same lines without
+  findings). It then writes one Markdown file per retro-worthy item, from that
+  summary and what the session already knows: no transcript
   reread, no card, no code, no PR or issue. Notes live in
   `<dir>/<repo>/<date>-<session>-<slug>.md`, shared with Clibbi and outside
   every repo; `<dir>` is `pibbi.retroNotes.dir`, default
@@ -1052,8 +1059,8 @@ modes their candidate categories.
   (build, reword, drop or mark big) and builds every confirmed note: one PR per
   repo via `/shippediduda`, dotfiles as one commit on `main`.
 
-Set `"pibbi": { "retroNotes": true }` to have sessions note as they go (the
-`retro-notes` core rule). Off, no rule is injected and both modes still work by
+Set `"pibbi": { "retroNotes": true }` to have sessions sweep their notes once,
+when the goal is done or before a handoff (the `retro-notes` core rule). Off, no rule is injected and both modes still work by
 hand.
 
 One template wraps no skill: `/spec-n-ticket [context]` chains `/to-spec` and
