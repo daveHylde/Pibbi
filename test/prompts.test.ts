@@ -287,6 +287,31 @@ const shipSnippet = (marker: string) => {
 const sh = (cwd: string, command: string, env: NodeJS.ProcessEnv = process.env) =>
 	spawnSync("bash", ["-c", command], { cwd, env, encoding: "utf8" });
 
+/** Runs git in `cwd` with a throwaway identity, failing the test on a non-zero exit; returns stdout trimmed. */
+const gitIn = (cwd: string, args: string) => {
+	const r = sh(cwd, `git -c user.name=t -c user.email=t@t ${args}`);
+	assert.equal(r.status, 0, r.stderr);
+	return r.stdout.trim();
+};
+
+/** A scratch dir whose bin/ shadows `sleep` (records the seconds and returns at once) and, once written, `gh`. */
+const scratch = (prefix: string) => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+	const bin = path.join(root, "bin");
+	fs.mkdirSync(bin);
+	fs.writeFileSync(path.join(bin, "sleep"), `#!/usr/bin/env bash\necho "$1" >>"${root}/slept"\n`, { mode: 0o755 });
+	const read = (f: string) => (fs.existsSync(path.join(root, f)) ? fs.readFileSync(path.join(root, f), "utf8") : "");
+	return {
+		root,
+		env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+		gh: (body: string) => fs.writeFileSync(path.join(bin, "gh"), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 }),
+		read,
+		slept: () => read("slept").split("\n").filter(Boolean).reduce((sum, n) => sum + Number(n), 0),
+		reset: (...files: string[]) => files.forEach((f) => fs.rmSync(path.join(root, f), { force: true })),
+		done: () => fs.rmSync(root, { recursive: true, force: true }),
+	};
+};
+
 test("shippediduda's step 7 push cannot run when <default> moved, and only the user overrides it (Pibbi #226)", () => {
 	const push = shipSnippet("merge-base --is-ancestor origin/<default> HEAD");
 	assert.match(push, /&& git push\b/);
@@ -294,27 +319,23 @@ test("shippediduda's step 7 push cannot run when <default> moved, and only the u
 	assert.match(flat(shipFile("SKILL.md")), /Only the user overrides it/);
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ship-push-"));
 	try {
-		const git = (cwd: string, args: string) => {
-			const r = sh(cwd, `git -c user.name=t -c user.email=t@t ${args}`);
-			assert.equal(r.status, 0, r.stderr);
-		};
-		git(root, "init -q --bare -b main origin.git");
-		git(root, "clone -q origin.git work");
-		git(root, "clone -q origin.git other");
+		gitIn(root, "init -q --bare -b main origin.git");
+		gitIn(root, "clone -q origin.git work");
+		gitIn(root, "clone -q origin.git other");
 		const work = path.join(root, "work");
 		const other = path.join(root, "other");
-		git(work, "commit -q --allow-empty -m base");
-		git(work, "push -q origin HEAD:main");
-		git(work, "checkout -q -b feature");
-		git(work, "commit -q --allow-empty -m feature");
-		git(other, "pull -q origin main");
-		git(other, "commit -q --allow-empty -m moved");
-		git(other, "push -q origin HEAD:main");
+		gitIn(work, "commit -q --allow-empty -m base");
+		gitIn(work, "push -q origin HEAD:main");
+		gitIn(work, "checkout -q -b feature");
+		gitIn(work, "commit -q --allow-empty -m feature");
+		gitIn(other, "pull -q origin main");
+		gitIn(other, "commit -q --allow-empty -m moved");
+		gitIn(other, "push -q origin HEAD:main");
 		const run = () => sh(work, push.replaceAll("<default>", "main"));
 		const pushed = () => sh(work, "git ls-remote --heads origin feature").stdout.trim() !== "";
 		assert.notEqual(run().status, 0, "the gated push fails while main moved");
 		assert.equal(pushed(), false, "nothing is pushed while main moved");
-		git(work, "merge -q --no-edit origin/main");
+		gitIn(work, "merge -q --no-edit origin/main");
 		assert.equal(run().status, 0, "the gated push succeeds once main is merged");
 		assert.equal(pushed(), true);
 	} finally {
@@ -324,15 +345,11 @@ test("shippediduda's step 7 push cannot run when <default> moved, and only the u
 
 test("shippediduda's CI watch retries 'no checks reported' for about a minute, and nothing else (Pibbi #226)", () => {
 	const watch = shipSnippet("rm -f /tmp/ci-<n>.exit");
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ship-watch-"));
+	const s = scratch("ship-watch-");
+	const root = s.root;
 	try {
-		const bin = path.join(root, "bin");
-		fs.mkdirSync(bin);
 		// Fake gh: a head SHA, one registered run, and `pr checks` answers from a script of exit codes.
-		fs.writeFileSync(
-			path.join(bin, "gh"),
-			`#!/usr/bin/env bash
-case "$1 $2" in
+		s.gh(`case "$1 $2" in
   "pr view") echo abc123 ;;
   "run list") echo 42 ;;
   "pr checks")
@@ -343,21 +360,13 @@ case "$1 $2" in
       fail) echo "some check failed" >&2; exit 1 ;;
       *) exit 0 ;;
     esac ;;
-esac
-`,
-			{ mode: 0o755 },
-		);
-		// Fake sleep records the seconds slept, so the test runs instantly and can sum the retry budget.
-		fs.writeFileSync(path.join(bin, "sleep"), `#!/usr/bin/env bash\necho "$1" >>"${root}/slept"\n`, { mode: 0o755 });
-		const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+esac`);
 		const script = `${watch.replaceAll("/tmp/ci-<n>", `${root}/ci`).replaceAll("<n>", "7")}\nwait`;
 		const once = (answers: string) => {
-			for (const f of ["calls", "slept"]) fs.rmSync(path.join(root, f), { force: true });
+			s.reset("calls", "slept");
 			fs.writeFileSync(path.join(root, "answers"), answers.split(" ").join("\n") + "\n");
-			assert.equal(sh(root, script, env).status, 0);
-			const read = (f: string) => (fs.existsSync(path.join(root, f)) ? fs.readFileSync(path.join(root, f), "utf8") : "");
-			const slept = read("slept").split("\n").filter(Boolean).reduce((sum, s) => sum + Number(s), 0);
-			return { exit: read("ci.exit").trim(), err: read("ci.err"), calls: Number(read("calls")), slept };
+			assert.equal(sh(root, script, s.env).status, 0);
+			return { exit: s.read("ci.exit").trim(), err: s.read("ci.err"), calls: Number(s.read("calls")), slept: s.slept() };
 		};
 		// Checks register a little after the run: the watch rides it out and reports green, with no stale error.
 		const late = once("none none ok");
@@ -372,7 +381,73 @@ esac
 		assert.deepEqual([failed.exit, failed.calls], ["1", 1]);
 		assert.match(failed.err, /some check failed/);
 	} finally {
+		s.done();
+	}
+});
+
+test("shippediduda's reachability loop exits zero once GitHub answers and non-zero after the sixth miss", () => {
+	const loop = shipSnippet("gh api zen");
+	const s = scratch("ship-zen-");
+	try {
+		s.gh(`n=$(( $(cat "${s.root}/calls" 2>/dev/null || echo 0) + 1 )); echo $n >"${s.root}/calls"; [ $n -ge "$(cat "${s.root}/answer-at")" ]`);
+		const once = (answerAt: number) => {
+			s.reset("calls", "slept");
+			fs.writeFileSync(path.join(s.root, "answer-at"), String(answerAt));
+			return [sh(s.root, loop, s.env).status, Number(s.read("calls")), s.slept()];
+		};
+		assert.deepEqual(once(3), [0, 3, 60], "[exit, gh calls, seconds slept] when the third try answers");
+		assert.deepEqual(once(99), [1, 6, 150], "six tries, no sleep after the last, and a non-zero exit");
+	} finally {
+		s.done();
+	}
+});
+
+test("shippediduda's overlap check dates the fork before a later merge of <default>", () => {
+	const fork = shipSnippet("rev-list --first-parent HEAD").replaceAll("<default>", "main");
+	const counts = shipSnippet("<mergeCommit.oid> $fork");
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ship-fork-"));
+	try {
+		gitIn(root, "init -q --bare -b main origin.git");
+		gitIn(root, "clone -q origin.git work");
+		gitIn(root, "clone -q origin.git other");
+		const work = path.join(root, "work");
+		const other = path.join(root, "other");
+		const commit = (cwd: string, msg: string) => (gitIn(cwd, `commit -q --allow-empty -m ${msg}`), gitIn(cwd, "rev-parse HEAD"));
+		const before = commit(work, "merged-before-fork");
+		const base = commit(work, "base");
+		gitIn(work, "push -q origin HEAD:main");
+		gitIn(work, "checkout -q -b feature");
+		commit(work, "feature-1");
+		gitIn(other, "pull -q origin main");
+		const after = commit(other, "merged-after-fork");
+		gitIn(other, "push -q origin HEAD:main");
+		gitIn(work, "fetch -q origin");
+		gitIn(work, "merge -q --no-edit origin/main");
+		commit(work, "feature-2");
+		assert.equal(sh(work, `${fork}; git rev-parse "$fork"`).stdout.trim(), base, "the fork is the base, not the merged-in main");
+		const isDuplicate = (oid: string) => sh(work, `${fork}; ${counts.replace("<mergeCommit.oid>", oid)}`).status !== 0;
+		assert.equal(isDuplicate(after), true, "a PR merged after the fork counts");
+		assert.equal(isDuplicate(before), false, "a PR merged before the fork is work the branch builds on");
+	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("shippediduda's CI check-in prints the result at once, and waits at most 5 minutes for one", () => {
+	const checkIn = shipSnippet("for i in $(seq 30)");
+	const s = scratch("ship-checkin-");
+	try {
+		const script = checkIn.replaceAll("/tmp/ci-<n>", `${s.root}/ci`);
+		const once = () => {
+			s.reset("slept");
+			return [sh(s.root, script, s.env).stdout, s.slept()];
+		};
+		assert.deepEqual(once(), ["", 300], "no result: one 5-minute check-in, then the next call");
+		fs.writeFileSync(path.join(s.root, "ci.exit"), "1\n");
+		fs.writeFileSync(path.join(s.root, "ci.err"), "some check failed\n");
+		assert.deepEqual(once(), ["1\nsome check failed\n", 0], "a result prints its exit code and gh's errors at once");
+	} finally {
+		s.done();
 	}
 });
 
