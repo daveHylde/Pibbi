@@ -239,7 +239,7 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /Without `verify_gate`/);
 	// Feedback is handled in all four places and threads resolve through GraphQL only after fixes are pushed.
 	assert.match(skill, /four places/);
-	assert.match(skill, /Push the fixes before resolving anything/);
+	assert.match(skill, /Push the fixes, in their own call, before replying or resolving/);
 	// CI waits retry GitHub reachability and keep gh's stderr visible, so a network error is never read as a result.
 	assert.match(skill, /for i in 1 2 3 4 5 6; do gh api zen >\/dev\/null && break; \[ \$i -lt 6 \] && sleep 30; done/);
 	// The watch runs detached (a long foreground call gets aborted); its stderr and exit code land in files the check-in prints.
