@@ -25,7 +25,7 @@ test("isCode skips docs, lockfiles and .pi runtime state but keeps agent prompts
 
 const two = ["SpecReviewer", "StandardsReviewer"]; // sorted, as the harness tests compare them
 
-test("reviewersFor: under 50 changed lines in at most 2 code files gets the combined reviewer, else Standards + Spec", () => {
+test("reviewersFor: under 50 changed lines in at most 2 code files gets the combined reviewer, else Standards + Spec; a CI workflow change always gets both", () => {
 	const f = (file: string, lines: number) => ({ file, lines });
 	const combined = ["CombinedReviewer"];
 	const cases: [{ file: string; lines: number }[], boolean, string[]][] = [
@@ -39,6 +39,9 @@ test("reviewersFor: under 50 changed lines in at most 2 code files gets the comb
 		[[f("src/a.ts", 1), f("README.md", 400), f("docs/x.md", 9), f("bun.lock", 900)], false, combined], // docs and lockfiles are not counted
 		[[f("skills/x/SKILL.md", 60)], false, two], // agent prompts count as code
 		[[f("logo.png", 0)], false, combined], // binary: a file, no lines
+		[[f(".github/workflows/ci.yaml", 3)], false, two], // CI workflows run with secrets: always both
+		[[f("src/a.ts", 1), f("app/.github/workflows/ci.yml", 1)], false, two], // nested repo's workflows too
+		[[f(".github/dependabot.yml", 3)], false, combined], // other .github files stay sized
 		[[f("src/a.ts", 1)], true, two], // full forces both
 		[[f("README.md", 1)], true, two],
 	];
