@@ -3,7 +3,7 @@
  * repeated failures, compactions and handoffs from a fixture stats file. Clibbi prints
  * the same format, without Findings.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,4 +75,12 @@ test("the script reads the agent dir's stats file for $PI_SESSION_ID or its argu
 	expect(none.split("\n").at(-2)).toBe("Handoffs: 0");
 	const { PI_SESSION_ID: _id, ...noSession } = process.env;
 	expect(() => execFileSync(process.execPath, ["--experimental-strip-types", script], { env: { ...noSession, PI_CODING_AGENT_DIR: empty }, stdio: "pipe" })).toThrow();
+});
+
+test("the script prints usage and exits 2 on an argument starting with -, not a summary for session --help", () => {
+	const script = fileURLToPath(new URL("../scripts/friction-summary.ts", import.meta.url));
+	const result = spawnSync(process.execPath, ["--experimental-strip-types", script, "--help"], { env: { ...process.env, PI_SESSION_ID: "s9" }, encoding: "utf8" });
+	expect(result.status).toBe(2);
+	expect(result.stderr).toContain("Usage: friction-summary.ts");
+	expect(result.stdout).toBe("");
 });
