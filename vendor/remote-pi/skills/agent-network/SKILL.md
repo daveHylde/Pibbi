@@ -167,7 +167,8 @@ agent_send({ to: "/Users/jo/acme/backend@backend", body: { q: "what's the JWT sh
 → Delivered to backend        # status received; remember the message id
 ```
 
-Your turn continues. A turn or two later you receive:
+Your turn continues. When the peer answers, you receive (on Pi after your
+current tool calls; on Claude from your next `get_messages`):
 
 ```
 from=backend re=<your-id>  id=<new-id>
@@ -263,8 +264,9 @@ On Pi you may see a tool called `agent_request` that takes a target + body and
 **blocks the entire turn** waiting for the peer's content reply. It still
 works but emits a deprecation warning. It blocks your turn (costs tokens and
 wall time), gives no ACK signal, and pairs badly with parallel multi-peer
-questions. **Migrate every `agent_request` to `agent_send`** + reading your
-inbox on a later turn. (Claude has no `agent_request` — use `agent_send`.)
+questions. **Migrate every `agent_request` to `agent_send`** + reading
+the reply when it arrives (after your current tool calls). (Claude has no
+`agent_request` — use `agent_send`.)
 
 ---
 

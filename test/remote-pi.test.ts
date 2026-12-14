@@ -104,3 +104,29 @@ test("a mesh message reaching a busy agent is steered into its run; one arriving
 	await main.emit("agent_end", ctx(true), { type: "agent_end", messages: [] });
 	await settle();
 });
+
+test("a mesh message whose steer Pi rejects is kept and delivered once the run ends", async () => {
+	const sent: SendOptions[] = [];
+	let reject = true;
+	const main = fakePi((message, options) => {
+		if (message.customType !== "remote-pi:mesh-message") return;
+		if (reject) throw new Error("rejected");
+		sent.push(options!);
+	});
+	remotePi.default(main.pi);
+	const { cwd: _, ...noCwd } = ctx(true);
+	await main.emit("session_start", noCwd, { type: "session_start", reason: "startup" });
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+	await main.emit("agent_start", ctx(true));
+	remotePi._deliverMeshMessageToAgentForTest({ from: "daddy", id: "m5", re: null, body: "kept" });
+	await settle();
+	reject = false;
+	assert.deepEqual(sent, [], "nothing was sent");
+	await main.emit("agent_end", ctx(true), { type: "agent_end", messages: [] });
+	await settle();
+	assert.deepEqual(sent, [{ triggerTurn: true, deliverAs: "followUp" }], "the run stays busy, so the kept message starts the next turn");
+	await main.emit("agent_start", ctx(true));
+	await main.emit("agent_end", ctx(true), { type: "agent_end", messages: [] });
+	await settle();
+});
