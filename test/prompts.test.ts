@@ -622,6 +622,8 @@ test("/retro note first prints the session's friction summary, from a path an in
 	assert.ok(script, "the note mode opens with the friction summary script");
 	assert.ok(fs.existsSync(path.resolve(skillDir, script[1])), `${script[1]} resolves from the skill dir`);
 	assert.match(note, /one retro note per retro-worthy item from that summary and what this session already knows/);
+	// The summary's detail is masked; the session's raw commands are not.
+	assert.match(note, /Never copy raw command detail into a note beyond what the summary shows\./);
 });
 
 test("/retro has a note mode (the default) and a user-only flush; notes share Clibbi's file format and path", () => {

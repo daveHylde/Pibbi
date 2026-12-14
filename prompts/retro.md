@@ -17,7 +17,7 @@ When `<dir>` is the top of a git repo (`git -C "$dir" rev-parse --show-prefix` s
 
 ## Note
 
-First print this session's friction summary from Pibbi's usage stats: `node --experimental-strip-types <retro skill dir>/../../../scripts/friction-summary.ts` (Pibbi's `scripts/` directory, three levels above the `retro` skill's directory). In about ten lines it gives the gate verdicts in order (two or more mean extra review rounds; `not verified` means a timeout or similar), the reviewer findings, tool errors per tool with the commands that failed 3+ times, compactions and handoffs.
+First print this session's friction summary from Pibbi's usage stats: `node --experimental-strip-types <retro skill dir>/../../../scripts/friction-summary.ts` (Pibbi's `scripts/` directory, three levels above the `retro` skill's directory). In about ten lines it gives the gate verdicts in order (two or more mean extra review rounds; `not verified` means a timeout or similar), the reviewer findings, tool errors per tool with the commands that failed 3+ times, compactions and handoffs. Never copy raw command detail into a note beyond what the summary shows.
 
 Write one retro note per retro-worthy item from that summary and what this session already knows: a mistake a check would catch, a missing or wrong rule or doc, a slow or wasteful tool. Do not reread the transcript, show no card, write no code, open no PR or issue, use no subagent. Nothing worth noting: say so in one line.
 
