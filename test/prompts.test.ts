@@ -365,6 +365,13 @@ test("standards reviewers name code left without callers for deletion", () => {
 	}
 });
 
+test("standards reviewers hold each new guard to the repo's testing rules", () => {
+	for (const agent of ["StandardsReviewer", "CombinedReviewer"]) {
+		const body = fs.readFileSync(path.join(PACKAGE_ROOT, "agents", `${agent}.md`), "utf8");
+		assert.match(body, /Untested guards: every guard the change adds \(a `catch`, `when` filter, `if` or early return\) has a test that reaches it/, agent);
+	}
+});
+
 test("shippediduda collects top-level comments in a jq-friendly form", () => {
 	const skill = fs.readFileSync(new URL("../skills/pibbi/shippediduda/SKILL.md", import.meta.url), "utf8");
 	assert.match(skill, /`gh pr view <n> --json comments`/);
