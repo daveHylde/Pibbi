@@ -25,13 +25,13 @@ The step 8.1 watch ended other than green.
 
 A step 9 gate line fails:
 
-| Gate state                                           | Action                                                      |
-| ---------------------------------------------------- | ----------------------------------------------------------- |
-| CI pending                                           | one bounded wait (8.1)                                      |
-| CI failing, or `UNSTABLE`                            | 8.1                                                         |
-| New comments, unresolved threads                     | 8.2–8.5                                                     |
-| The review bot (8.1) is not done                     | 8.1                                                         |
-| `BEHIND` or `DIRTY`                                  | step 7's merge of `<default>`, gated push, one CI wait      |
-| `UNKNOWN` (GitHub still computing)                   | re-query after a minute; still unknown after 5 is a blocker |
-| `BLOCKED` (required approval or rule you can't meet) | blocker                                                     |
-| A decision only the user can make                    | blocker: leave the thread unresolved                        |
+| Gate state                                           | Action                                                                                     |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| CI pending                                           | one bounded wait (8.1)                                                                     |
+| CI failing, or `UNSTABLE`                            | 8.1                                                                                        |
+| New comments, unresolved threads                     | 8.2–8.5                                                                                    |
+| The review bot (8.1) is not done                     | 8.1                                                                                        |
+| `BEHIND` or `DIRTY`                                  | step 7's merge of `<default>`, check rerun if it touched PR files, gated push, one CI wait |
+| `UNKNOWN` (GitHub still computing)                   | re-query after a minute; still unknown after 5 is a blocker                                |
+| `BLOCKED` (required approval or rule you can't meet) | blocker                                                                                    |
+| A decision only the user can make                    | blocker: leave the thread unresolved                                                       |
