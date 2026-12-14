@@ -213,7 +213,7 @@ wait runs detached and you check in on it in calls of at most 5 minutes.
    report the fix commits as unreviewed by the bot. Comments a bot posts on its own on a later head are still
    collected (2) and settled in that same pass.
 2. **Collect every comment.** Reviewers leave feedback in four places; a missed one is how threads stay unresolved:
-   - top-level PR comments: `gh pr view <n> --comments`;
+   - top-level PR comments and review bodies: `gh pr view <n> --json comments,reviews` (`--comments` cannot take `--json`);
    - inline review comments: `gh api repos/{owner}/{repo}/pulls/<n>/comments --paginate`;
    - reviews, including bodies with no inline comment: `gh api repos/{owner}/{repo}/pulls/<n>/reviews --paginate`;
    - threads and their resolution state: the query in 4.

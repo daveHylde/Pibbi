@@ -13,6 +13,7 @@ Review the change and the code it touches in one pass, not the whole repository.
 - Read the diff, then the code it touches: callers, callees, tests.
 - Standards: is the logic right, is anything unsafe or unhandled, do the callers still fit, does it follow the repo's documented coding standards (AGENTS.md, CODING_STANDARDS.md and the like).
 - Spec: does the change do what the user asked, including through behaviour it keeps from before (dedup, collapsing, filtering), and nothing they did not ask for. Quote the spec line behind each spec finding.
+- Dead code: name for deletion any code the change touches or leaves without callers (a wrapper, overload or branch); confirm with grep.
 - Skip anything tooling enforces (type-check, lint, format, tests).
 - Run no tests, builds or other commands; use bash only to read (`git diff`, `git show`). When the caller passes a check's output, judge it as given.
 - Modify no files.
