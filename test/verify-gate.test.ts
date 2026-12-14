@@ -8,7 +8,7 @@ import { expect } from "./expect.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 import { retryable } from "../extensions/verify-gate/lib.ts";
 import { execGroup } from "../extensions/group-exec.ts";
-import { CHECK_TIMEOUT_MS, checkConfig, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, REVIEW_TIMEOUT_MS, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
+import { CHECK_TIMEOUT_MS, checkConfig, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 const tempDirs: string[] = [];
 async function tempDir(prefix: string, base = tmpdir()) {
@@ -99,11 +99,13 @@ test("checkConfig: pibbi.verifyGate.check wins; legacy quickTest and .pi/verify-
 test("checkConfig: pibbi.verifyGate.checkTimeoutMinutes overrides the 10-minute cap; invalid values fall back with a warning", () => {
 	expect(checkConfig(cfg({ check: "bun test", checkTimeoutMinutes: 25 }), undefined)).toEqual({ command: "bun test", timeoutMs: 25 * 60_000 });
 	expect(checkConfig(cfg({ check: "bun test", checkTimeoutMinutes: 2.5 }), undefined).timeoutMs).toBe(150_000);
+	expect(checkConfig(cfg({ check: "bun test", checkTimeoutMinutes: MAX_TIMEOUT_MINUTES }), undefined).timeoutMs).toBeLessThanOrEqual(2 ** 31 - 1); // setTimeout's limit
+	const bigOrInfinite = ['{"pibbi":{"verifyGate":{"check":"bun test","checkTimeoutMinutes":1e999}}}', cfg({ check: "bun test", checkTimeoutMinutes: MAX_TIMEOUT_MINUTES + 1 })];
 	expect(checkConfig(cfg({ check: "bun test" }), undefined)).toEqual({ command: "bun test" }); // unset: the default, no warning
-	for (const bad of [0, -5, "25", null, true, [25], {}]) {
-		const got = checkConfig(cfg({ check: "bun test", checkTimeoutMinutes: bad }), undefined);
+	for (const settings of [...[0, -5, "25", null, true, [25], {}].map((bad) => cfg({ check: "bun test", checkTimeoutMinutes: bad })), ...bigOrInfinite]) {
+		const got = checkConfig(settings, undefined);
 		expect(got.timeoutMs).toBeUndefined();
-		expect(got.warning).toBe(`${TIMEOUT_KEY} must be a positive number of minutes; using 10`);
+		expect(got.warning).toBe(`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 10`);
 	}
 });
 
@@ -1252,7 +1254,7 @@ test("checkTimeoutMinutes sets the check's cap and the report says so; an invali
 	await bad.taskDone();
 	expect(bad.execs.map((e) => e.timeout)).toEqual([CHECK_TIMEOUT_MS]);
 	expect(bad.messages.at(-1)).toContain("passed");
-	expect(bad.messages.at(-1)).toContain(`${TIMEOUT_KEY} must be a positive number of minutes; using 10`);
+	expect(bad.messages.at(-1)).toContain(`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 10`);
 });
 
 const proving = { ...passing, proveItWorks: "prove-app" };

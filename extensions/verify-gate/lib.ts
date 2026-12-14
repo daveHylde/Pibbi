@@ -81,7 +81,8 @@ export function gateSettings(json: string | undefined): { mode: Mode } {
 // `prove`: the skill named by `pibbi.verifyGate.proveItWorks`, which verify_gate has one agent follow once the check
 // passes; unset or empty, that stage is skipped.
 // `timeoutMs`: the check's and prove-it-works agent's cap from `pibbi.verifyGate.checkTimeoutMinutes`; unset, they
-// get CHECK_TIMEOUT_MS. A value that is not a positive number keeps the default and sets `warning`.
+// get CHECK_TIMEOUT_MS. A value that is not a positive number up to MAX_TIMEOUT_MINUTES keeps the default and sets
+// `warning`: past that, Node's setTimeout (2^31-1 ms) fires at once and would kill the check immediately.
 export type CheckConfig = { command?: string; deprecated?: string; error?: string; prove?: string; timeoutMs?: number; warning?: string };
 export function checkConfig(settings: string | undefined, gateFile: string | undefined): CheckConfig {
 	const cfg = verifyGateConfig(settings);
@@ -89,10 +90,11 @@ export function checkConfig(settings: string | undefined, gateFile: string | und
 	const check = checkCommand(cfg, gateFile);
 	return { ...check, ...(prove ? { prove } : {}), ...checkTimeout(cfg?.checkTimeoutMinutes) };
 }
+export const MAX_TIMEOUT_MINUTES = Math.floor((2 ** 31 - 1) / 60_000);
 function checkTimeout(minutes: unknown): Pick<CheckConfig, "timeoutMs" | "warning"> {
 	if (minutes === undefined) return {};
-	if (typeof minutes === "number" && Number.isFinite(minutes) && minutes > 0) return { timeoutMs: minutes * 60_000 };
-	return { warning: `${TIMEOUT_KEY} must be a positive number of minutes; using ${CHECK_TIMEOUT_MS / 60_000}` };
+	if (typeof minutes === "number" && minutes > 0 && minutes <= MAX_TIMEOUT_MINUTES) return { timeoutMs: minutes * 60_000 };
+	return { warning: `${TIMEOUT_KEY} must be a positive number of minutes, at most ${MAX_TIMEOUT_MINUTES}; using ${CHECK_TIMEOUT_MS / 60_000}` };
 }
 function checkCommand(cfg: any, gateFile: string | undefined): CheckConfig {
 	const check = nonEmpty(cfg?.check);

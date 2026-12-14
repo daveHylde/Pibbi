@@ -984,8 +984,8 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   `check`. Unset or empty: no prove-it-works stage.
 - `checkTimeoutMinutes`: the cap for `check` and the prove-it-works agent, in
   minutes (default 10), e.g. `25` for a check that waits behind other agents'
-  runs. Read with `check`. A value that is not a positive number keeps 10 and
-  the report says so. Reviewers keep their 10 minutes.
+  runs. Read with `check`. A value that is not a positive number up to 35791
+  (Node's timer limit, about 24 days) keeps 10 and the report says so. Reviewers keep their 10 minutes.
 - `mode`: `on` (default) or `off` (`task_done` skips the gate; `/verify`
   still runs it). The old `light` reads as `on`, and `full` as `on` with
   StandardsReviewer and SpecReviewer on every reviewed diff.
