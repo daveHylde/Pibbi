@@ -109,7 +109,14 @@ test("/to-tickets is Matt's skill as written: no Pibbi template overrides it", (
 	assert.ok(!prompts().has("to-tickets"), "prompts/to-tickets.md still ships");
 });
 
-test("/implement adds only the published ticket, its worktree, resume, RESUME.md, testing skill, core-goal findings, seams, brief vs. ticket and one review", () => {
+test("pibbi-daddy files issues whose acceptance criteria agree with their proposal", () => {
+	// #231's proposal named a trigger its acceptance criteria left out; the build narrowed it and review flagged that.
+	const body = flat(fs.readFileSync(new URL("../skills/pibbi/pibbi-daddy/SKILL.md", import.meta.url), "utf8"));
+	assert.match(body, /the acceptance criteria are its scope: every proposal in the body agrees with them/);
+	assert.match(body, /under `## Open decisions`/);
+});
+
+test("/implement adds only the published ticket, its worktree, resume, RESUME.md, testing skill, core-goal findings, seams, brief vs. ticket, narrowed proposal and one review", () => {
 	const body = prompts().get("implement")!.body;
 	const rules = [...body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
 	assert.deepEqual(rules, [
@@ -121,11 +128,14 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 		"Core-goal findings.",
 		"Seams.",
 		"Brief vs. ticket.",
+		"Narrowed proposal.",
 		"One review.",
 	]);
 	assert.match(body, /acceptance criteria are the pre-agreed seams the `tdd` skill asks for/);
 	// A brief that silently overrode its ticket cost a review round (Pibbi #205).
 	assert.match(body, /dispatch brief and the ticket disagree, settle which wins with whoever dispatched you before writing the first test/);
+	// A narrowing only announced to daddy cost a gate round and a blocking question (Pibbi #231).
+	assert.match(body, /settle it with whoever dispatched you before writing the first test: telling them is not settling it/);
 	assert.match(body, /Skip the skill's `code-review` step when the branch ships through `verify_gate`/);
 	assert.match(body, /Branch `<n>-<slug>`/);
 	assert.match(body, /`gh issue view <n> --json url`/);
