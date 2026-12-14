@@ -276,4 +276,5 @@ test("a tool_error detail is the command, else the first string field, else JSON
 	assert.equal(errorDetail({ edits: [{ oldText: "x" }] }), '{"edits":[{"oldText":"x"}]}');
 	assert.equal(errorDetail(undefined), "null");
 	assert.equal(errorDetail({ command: "x".repeat(150) }).length, 100);
+	assert.equal(errorDetail({ size: 1n }), "");
 });

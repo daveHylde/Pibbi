@@ -46,8 +46,17 @@ type StatsLine = { ts: string; session: string; kind: string; name: string; coun
 /**
  * A failing call's input in at most 100 characters: its `command` when a string, else its
  * first string field (path, pattern …), else the input as JSON; whitespace runs become one space.
+ * An input JSON cannot hold (circular, BigInt) gives an empty detail rather than a throw.
  */
 export function errorDetail(input: unknown): string {
+	try {
+		return detailOf(input);
+	} catch {
+		return "";
+	}
+}
+
+function detailOf(input: unknown): string {
 	const fields = input && typeof input === "object" ? Object.values(input as Record<string, unknown>) : [];
 	const command = (input as { command?: unknown } | undefined)?.command;
 	const raw = typeof command === "string" ? command : ((fields.find((v) => typeof v === "string") as string | undefined) ?? JSON.stringify(input ?? null));
