@@ -1,0 +1,83 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, test } from "node:test";
+
+import { changelogVerified } from "../scripts/changelog-verified.ts";
+import { expect } from "./expect.ts";
+
+let root: string;
+
+const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root, stdio: "pipe" });
+
+function write(path: string, text: string) {
+	mkdirSync(dirname(join(root, path)), { recursive: true });
+	writeFileSync(join(root, path), text);
+}
+
+const changelog = (unreleased: string[], released: string[] = []) =>
+	["# Changelog", "", "## [Unreleased]", "", "### Fixes", "", ...unreleased, "", "## [1.0.0]", "", "### Fixes", "", ...released, ""].join("\n");
+
+beforeEach(() => {
+	root = mkdtempSync(join(tmpdir(), "pibbi-changelog-verified-"));
+	git("init", "-q", "-b", "main");
+	write("CHANGELOG.md", changelog([], ["- **Old.** Verified by `test/old.test.ts`."]));
+	write("test/old.test.ts", "old\n");
+	write("test/x.test.ts", "x\n");
+	git("add", ".");
+	git("commit", "-q", "-m", "base");
+	git("update-ref", "refs/remotes/origin/main", "HEAD");
+});
+
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+test("changelogVerified fails an added entry naming a test the branch leaves unchanged", () => {
+	write("CHANGELOG.md", changelog(["- **Fix.** Text. Verified by `test/x.test.ts`."], ["- **Old.** Verified by `test/old.test.ts`."]));
+	const result = changelogVerified(root);
+	expect(result.code).toBe(1);
+	expect(result.messages[0]).toBe("CHANGELOG.md:7: says Verified by `test/x.test.ts`, but this branch does not change that test");
+});
+
+test("changelogVerified passes when the branch changes the named test", () => {
+	write("CHANGELOG.md", changelog(["- **Fix.** Verified by `test/x.test.ts`."], ["- **Old.** Verified by `test/old.test.ts`."]));
+	write("test/x.test.ts", "x\ny\n");
+	expect(changelogVerified(root)).toEqual({ code: 0, messages: [] });
+});
+
+test("changelogVerified passes when the branch adds the named test untracked", () => {
+	write("CHANGELOG.md", changelog(["- **Fix.** Verified by `test/new.test.ts`."], ["- **Old.** Verified by `test/old.test.ts`."]));
+	write("test/new.test.ts", "new\n");
+	expect(changelogVerified(root).code).toBe(0);
+});
+
+test("changelogVerified checks every test one Verified by line names", () => {
+	write("CHANGELOG.md", changelog(["- **Fix.** Verified by `test/x.test.ts` and `test/old.test.ts`."], ["- **Old.** Verified by `test/old.test.ts`."]));
+	write("test/x.test.ts", "x\ny\n");
+	expect(changelogVerified(root).messages).toEqual(["CHANGELOG.md:7: says Verified by `test/old.test.ts`, but this branch does not change that test"]);
+});
+
+test("changelogVerified ignores a test named outside a Verified by sentence", () => {
+	write("CHANGELOG.md", changelog(["- **Fix.** `test/x.test.ts` was slow. Verified by a two-peer repro."], ["- **Old.** Verified by `test/old.test.ts`."]));
+	expect(changelogVerified(root).code).toBe(0);
+});
+
+test("changelogVerified ignores lines added outside the Unreleased section", () => {
+	write("CHANGELOG.md", changelog([], ["- **Old.** Verified by `test/old.test.ts` (reworded)."]));
+	expect(changelogVerified(root).code).toBe(0);
+});
+
+test("changelogVerified passes without origin/main", () => {
+	git("update-ref", "-d", "refs/remotes/origin/main");
+	write("CHANGELOG.md", changelog(["- **Fix.** Verified by `test/x.test.ts`."]));
+	expect(changelogVerified(root)).toEqual({ code: 0, messages: [] });
+});
+
+test("the script prints each problem to stderr and exits 1", () => {
+	write("CHANGELOG.md", changelog(["- **Fix.** Verified by `test/x.test.ts`."], ["- **Old.** Verified by `test/old.test.ts`."]));
+	const script = fileURLToPath(new URL("../scripts/changelog-verified.ts", import.meta.url));
+	const result = spawnSync(process.execPath, ["--experimental-strip-types", script], { cwd: root, encoding: "utf8" });
+	expect(result.status).toBe(1);
+	expect(result.stderr).toContain("CHANGELOG.md:7: says Verified by `test/x.test.ts`");
+});

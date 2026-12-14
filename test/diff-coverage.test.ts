@@ -1,0 +1,113 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, test } from "node:test";
+
+import { diffCoverage } from "../scripts/diff-coverage.ts";
+import { expect } from "./expect.ts";
+
+let root: string;
+
+const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root, stdio: "pipe" });
+
+function write(path: string, text: string) {
+	mkdirSync(dirname(join(root, path)), { recursive: true });
+	writeFileSync(join(root, path), text);
+}
+
+/** lcov for one file: `hits[i]` is the count of line i + 1; null leaves the line out. */
+function lcov(file: string, hits: (number | null)[]) {
+	const lines = hits.flatMap((hit, i) => (hit === null ? [] : [`DA:${i + 1},${hit}`]));
+	return ["TN:", `SF:${join(root, file)}`, ...lines, "end_of_record", ""].join("\n");
+}
+
+function check(report: string) {
+	write("cov/lcov.info", report);
+	return diffCoverage([join(root, "cov/lcov.info")], root);
+}
+
+beforeEach(() => {
+	root = mkdtempSync(join(tmpdir(), "pibbi-diff-coverage-"));
+	git("init", "-q", "-b", "main");
+	write("extensions/old.ts", "export const a = 1;\n");
+	write(".gitignore", "cov/\n");
+	git("add", ".");
+	git("commit", "-q", "-m", "base");
+	git("update-ref", "refs/remotes/origin/main", "HEAD");
+});
+
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+test("diffCoverage fails an added extension line no test reaches, naming file and line", () => {
+	write("extensions/old.ts", "export const a = 1;\nexport function f() {\n\treturn 2;\n}\n");
+	const result = check(lcov("extensions/old.ts", [1, 1, 0, 1]));
+	expect(result.code).toBe(1);
+	expect(result.messages[0]).toBe("extensions/old.ts:3: no test reaches this line: return 2;");
+	expect(result.messages[1]).toContain("// coverage-ignore: <reason>");
+});
+
+test("diffCoverage passes when every added line ran", () => {
+	write("extensions/old.ts", "export const a = 1;\nexport function f() {\n\treturn 2;\n}\n");
+	expect(check(lcov("extensions/old.ts", [1, 1, 3, 1]))).toEqual({ code: 0, messages: [] });
+});
+
+test("diffCoverage ignores an unreached line the branch did not add", () => {
+	write("extensions/old.ts", "export const a = 1;\nexport const b = 2;\n");
+	expect(check(lcov("extensions/old.ts", [0, 1])).code).toBe(0);
+});
+
+test("diffCoverage judges an added scripts/ line", () => {
+	write("scripts/tool.ts", "export const a = 1;\nprocess.exit(3);\n");
+	expect(check(lcov("scripts/tool.ts", [1, 0])).messages[0]).toBe("scripts/tool.ts:2: no test reaches this line: process.exit(3);");
+});
+
+test("diffCoverage fails a changed file no test loads, naming its first added line", () => {
+	write("extensions/new.ts", "export const a = 1;\nexport const b = 2;\n");
+	expect(check(lcov("extensions/old.ts", [1])).messages[0]).toBe("extensions/new.ts:1: no test imports or runs this file (2 added lines)");
+});
+
+test("diffCoverage skips a line ending in a coverage-ignore comment with a reason", () => {
+	write("extensions/old.ts", "export const a = 1;\nmain(); // coverage-ignore: CLI entry\n");
+	expect(check(lcov("extensions/old.ts", [1, 0])).code).toBe(0);
+});
+
+test("diffCoverage still fails a coverage-ignore comment without a reason", () => {
+	write("extensions/old.ts", "export const a = 1;\nmain(); // coverage-ignore:\n");
+	expect(check(lcov("extensions/old.ts", [1, 0])).code).toBe(1);
+});
+
+test("diffCoverage leaves out tests, vendored files and paths outside extensions/ and scripts/", () => {
+	write("extensions/old.test.ts", "x();\n");
+	write("extensions/slim-lib/vendor/x.js", "x();\n");
+	write("vendor/remote-pi/dist/index.js", "x();\n");
+	write("test/x.test.ts", "x();\n");
+	write("smoke.ts", "x();\n");
+	expect(check("")).toEqual({ code: 0, messages: [] });
+});
+
+test("diffCoverage fails closed on a missing lcov file", () => {
+	const result = diffCoverage([join(root, "nope.info")], root);
+	expect(result.code).toBe(1);
+	expect(result.messages[0]).toContain("cannot read");
+});
+
+test("diffCoverage prints usage without exactly one lcov argument", () => {
+	expect(diffCoverage([], root)).toEqual({ code: 2, messages: ["Usage: diff-coverage.ts <lcov.info>"] });
+});
+
+test("diffCoverage passes without origin/main", () => {
+	git("update-ref", "-d", "refs/remotes/origin/main");
+	write("extensions/old.ts", "export const a = 1;\nexport const b = 2;\n");
+	expect(diffCoverage([join(root, "nope.info")], root)).toEqual({ code: 0, messages: [] });
+});
+
+test("the script prints each problem to stderr and exits 1", () => {
+	write("extensions/old.ts", "export const a = 1;\nexport const b = 2;\n");
+	write("cov/lcov.info", lcov("extensions/old.ts", [1, 0]));
+	const script = fileURLToPath(new URL("../scripts/diff-coverage.ts", import.meta.url));
+	const result = spawnSync(process.execPath, ["--experimental-strip-types", script, "cov/lcov.info"], { cwd: root, encoding: "utf8" });
+	expect(result.status).toBe(1);
+	expect(result.stderr).toContain("extensions/old.ts:2: no test reaches this line");
+});
