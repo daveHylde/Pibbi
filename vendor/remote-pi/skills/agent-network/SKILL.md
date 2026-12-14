@@ -263,9 +263,11 @@ internally, not as inbox replies.
 On Pi you may see a tool called `agent_request` that takes a target + body and
 **blocks the entire turn** waiting for the peer's content reply. Its
 description calls it deprecated, but use it when you cannot take another
-step until the peer answers: the answer comes back as its result. For
-everything else use `agent_send`: a reply then reaches you after your
-current tool call, in the same run, so you keep working meanwhile.
+step until the peer answers: the answer comes back as its result. It gives up
+after 30 s unless you pass `timeout_ms`; a busy peer sees the request only
+once its current tool calls finish and then has to work out the answer, so
+set `timeout_ms` to a few minutes. For everything else use `agent_send` and
+keep working: the reply arrives as *Receiving: replies arrive later* describes.
 `agent_request` gives no ACK signal and pairs badly with parallel multi-peer
 questions. (Claude has no `agent_request`: use `agent_send` and wait for the
 reply.)

@@ -396,7 +396,7 @@
 	"vendor/remote-pi/service-templates/systemd.service.template": "904fba35ac9f0312",
 	"vendor/remote-pi/service-templates/task-launcher.vbs.template": "c370a7dd44e3c912",
 	"vendor/remote-pi/service-templates/task-scheduler.xml.template": "318162a28bcc96d6",
-	"vendor/remote-pi/skills/agent-network/SKILL.md": "27810fe9cd2fe0ff",
+	"vendor/remote-pi/skills/agent-network/SKILL.md": "fa4099d2c0c08710",
 	"vendor/rpiv-ask-user-question/LICENSE": "25d0d5e4e54033f9",
 	"vendor/rpiv-ask-user-question/README.md": "5b20164a8c4bf8c7",
 	"vendor/rpiv-ask-user-question/answer-channel.ts": "338e55091ec7a11e",
