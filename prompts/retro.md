@@ -17,9 +17,11 @@ When `<dir>` is the top of a git repo (`git -C "$dir" rev-parse --show-prefix` s
 
 ## Note
 
-Write one retro note per retro-worthy item from what this session already knows: a mistake a check would catch, a missing or wrong rule or doc, a slow or wasteful tool. Do not reread the transcript, show no card, write no code, open no PR or issue, use no subagent. Nothing worth noting: say so in one line.
+First print this session's friction summary from Pibbi's usage stats: `node --experimental-strip-types <retro skill dir>/../../../scripts/friction-summary.ts` (Pibbi's `scripts/` directory, three levels above the `retro` skill's directory). In about ten lines it gives the gate verdicts in order (two or more mean extra review rounds; `not verified` means a timeout or similar), the reviewer findings, tool errors per tool with the commands that failed 3+ times, compactions and handoffs.
 
-Pull first when `<dir>` is a git repo. Then list the titles of the repo's open notes (no `status`), one line each: `grep -L '^status:' "$dir"/<repo>/*.md 2>/dev/null | xargs -r grep -H '^title:'`. That grep is all you read, apart from a note you merge into.
+Write one retro note per retro-worthy item from that summary and what this session already knows: a mistake a check would catch, a missing or wrong rule or doc, a slow or wasteful tool. Do not reread the transcript, show no card, write no code, open no PR or issue, use no subagent. Nothing worth noting: say so in one line.
+
+Pull first when `<dir>` is a git repo. Then list the titles of the repo's open notes (no `status`), one line each: `grep -L '^status:' "$dir"/<repo>/*.md 2>/dev/null | xargs -r grep -H '^title:'`. That grep and the summary are all you read, apart from a note you merge into.
 
 - **A title already covers the snag:** merge into that note. Append a `## <YYYY-MM-DD> <session>` block with this session's evidence to its body and bump its `seen` by one; leave its other frontmatter as it is. A rare lost append between concurrent writers is acceptable.
 - **Otherwise** write a new file `<dir>/<repo>/<YYYY-MM-DD>-<session>-<slug>.md`: the local date, `<session>` the first 8 characters of `$PI_SESSION_ID`, and at most six kebab-case words; when that name exists, append `-2`, `-3`. Keys in this order:
