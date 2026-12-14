@@ -122,6 +122,9 @@ test("a disabled rule the global AGENTS.md does not state is a gap; one it state
 	expect(disabledRuleGaps({}, "")).toEqual([]);
 	// Disabled by tag counts the same.
 	expect(disabledRuleGaps({ pibbi: { coreRules: { disabled: ["pibbi_output_style"] } } }, "").length).toBe(1);
+	// An opt-in rule left off is off by design: disabling it too is no gap, unless the settings opt into it.
+	expect(disabledRuleGaps({ pibbi: { coreRules: { disabled: ["retro-notes"] } } }, "")).toEqual([]);
+	expect(disabledRuleGaps({ pibbi: { retroNotes: true, coreRules: { disabled: ["retro-notes"] } } }, "").length).toBe(1);
 });
 
 test("the question field asks for paragraphs, not one blob", async () => {
