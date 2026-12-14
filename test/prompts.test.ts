@@ -116,6 +116,8 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 	assert.match(body, /Skip the skill's `code-review` step when the branch ships through `verify_gate`/);
 	assert.match(body, /Branch `<n>-<slug>`/);
 	assert.match(body, /`gh issue view <n> --json url`/);
+	// Sessions die mid-run (usage limits); state that lives only in context is lost.
+	assert.match(body, /\*\*RESUME\.md\.\*\* Write `docs\/wip\/[^`]+\/RESUME\.md` right after creating the worktree/);
 	assert.match(body, /`origin\/spec\/<spec-n>-…` when the ticket has a parent spec and that branch exists, else `origin\/main`/);
 });
 
@@ -338,4 +340,17 @@ test("Matt's suite folders hold no Pibbi skill and no Pibbi text", () => {
 		}
 	}
 	assert.deepEqual(found, [], "Matt's folders must be his release verbatim");
+});
+
+test("standards reviewers name code left without callers for deletion", () => {
+	for (const agent of ["StandardsReviewer", "CombinedReviewer"]) {
+		const body = fs.readFileSync(path.join(PACKAGE_ROOT, "agents", `${agent}.md`), "utf8");
+		assert.match(body, /Dead code: name for deletion any code that has no callers after the change/, agent);
+	}
+});
+
+test("shippediduda collects top-level comments in a jq-friendly form", () => {
+	const skill = fs.readFileSync(new URL("../skills/pibbi/shippediduda/SKILL.md", import.meta.url), "utf8");
+	assert.match(skill, /`gh pr view <n> --json comments`/);
+	assert.doesNotMatch(skill, /`gh pr view <n> --comments`/);
 });
