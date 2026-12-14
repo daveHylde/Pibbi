@@ -882,7 +882,7 @@ input, such as a path, else the input as JSON), so `/retro note`'s friction
 summary can name a command that failed three or more times. Common secret
 shapes are masked with `***` before the cut, with the same list as Clibbi:
 `Bearer <x>`; the value after `…TOKEN=`, `…PASSWORD=`, `…SECRET=` or `…KEY=`
-(any case); `-p<x>` and `--password <x>`; strings starting `ghp_`, `gho_`,
+(any case); `-p<x>` and `--password <x>`, a quoted value whole; strings starting `ghp_`, `gho_`,
 `ghs_`, `github_pat_`, `sk-` or `xox`; and the password in `user:pass@` URLs. And every verify-gate round whose reviewers
 found problems adds a `findings` line named after the repo (the origin
 remote's name, else the main worktree's folder) that lists each finding's

@@ -296,6 +296,9 @@ test("a tool_error detail masks every listed secret shape, before the cut", () =
 		["mysql -u root -phunter2 db", "mysql -u root -p*** db"],
 		["login --password hunter2", "login --password ***"],
 		["login --Password=hunter2", "login --Password=***"],
+		['psql --password "a b" db', "psql --password *** db"],
+		["mysql -p'my pass' db", "mysql -p*** db"],
+		["-phunter2 at start", "-p*** at start"],
 	];
 	for (const [input, masked] of cases) assert.equal(errorDetail({ command: input }), masked, input);
 	// Masked before the cut: a secret straddling character 100 leaves no prefix of itself behind.
