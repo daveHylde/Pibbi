@@ -161,10 +161,9 @@ compare this branch with the others:
 3. PRs merged in the last 24 hours:
    `gh pr list --state merged --limit 100 --search "merged:>=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)" --json number,title,files,mergeCommit`,
    keeping only those merged after this branch forked. The fork point is the parent of the branch's oldest
-   first-parent commit, so a later merge of `<default>` does not move it:
-   `fork=$(git rev-list --first-parent HEAD --not origin/<default> | tail -1)^`; a PR counts when
-   `git merge-base --is-ancestor <mergeCommit.oid> $fork` fails. One merged before the fork is work the branch
-   builds on, not a duplicate.
+   first-parent commit, so a later merge of `<default>` does not move it. A PR counts when this fails:
+   `git merge-base --is-ancestor <mergeCommit.oid> "$(git rev-list --first-parent HEAD --not origin/<default> | tail -1)^"`.
+   One merged before the fork is work the branch builds on, not a duplicate.
 4. Intersect the file lists, ignoring shared append-only files: `CHANGELOG.md` and lockfiles (`*.lock`,
    `*-lock.json`, `*-lock.yaml`).
 5. For each shared file, compare changed line ranges: this branch's hunks from `git diff -U0 <default>...HEAD -- <file>`

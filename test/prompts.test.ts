@@ -284,12 +284,26 @@ const shipSnippet = (marker: string) => {
 	return found[0];
 };
 
-const sh = (cwd: string, command: string, env: NodeJS.ProcessEnv = process.env) =>
+/** The environment with a throwaway git identity, so a skill snippet's own `git merge` or `git commit` can run. */
+const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+
+const sh = (cwd: string, command: string, env: NodeJS.ProcessEnv = gitEnv) =>
 	spawnSync("bash", ["-c", command], { cwd, env, encoding: "utf8" });
+
+test("every shippediduda snippet sets each shell variable it reads: agents run snippets in separate shells (retro of Pibbi #229)", () => {
+	for (const file of ["SKILL.md", "FAILURES.md", "CLEANUP.md"]) {
+		for (const [, code] of shipFile(file).matchAll(/`([^`\n]+)`/g)) {
+			const set = new Set([...code.matchAll(/(?:^|[\s;(&|{])([A-Za-z_]\w*)=|\bfor ([A-Za-z_]\w*) in\b/g)].map((m) => m[1] ?? m[2]));
+			for (const [, name] of code.matchAll(/\$\{?([A-Za-z_]\w*)/g)) {
+				assert.ok(set.has(name), `${file}: \`${code}\` reads $${name}, set in another snippet's shell`);
+			}
+		}
+	}
+});
 
 /** Runs git in `cwd` with a throwaway identity, failing the test on a non-zero exit; returns stdout trimmed. */
 const gitIn = (cwd: string, args: string) => {
-	const r = sh(cwd, `git -c user.name=t -c user.email=t@t ${args}`);
+	const r = sh(cwd, `git ${args}`);
 	assert.equal(r.status, 0, r.stderr);
 	return r.stdout.trim();
 };
@@ -303,7 +317,7 @@ const scratch = (prefix: string) => {
 	const read = (f: string) => (fs.existsSync(path.join(root, f)) ? fs.readFileSync(path.join(root, f), "utf8") : "");
 	return {
 		root,
-		env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+		env: { ...gitEnv, PATH: `${bin}:${process.env.PATH}` },
 		gh: (body: string) => fs.writeFileSync(path.join(bin, "gh"), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 }),
 		read,
 		slept: () => read("slept").split("\n").filter(Boolean).reduce((sum, n) => sum + Number(n), 0),
@@ -369,10 +383,9 @@ test("shippediduda's step 7 reruns the check only when merging <default> touched
 			gitIn(other, `commit -q -am ${file}`);
 			gitIn(other, "push -q origin HEAD:main");
 		};
-		const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 		// The agent runs the merge and the check in separate shells, as it does across tool calls.
-		const mergeMain = () => sh(work, merge, env).status;
-		const check = () => sh(work, overlaps, env).status;
+		const mergeMain = () => sh(work, merge).status;
+		const check = () => sh(work, overlaps).status;
 		assert.notEqual(check(), 0, "no merge commit on HEAD: nothing to check");
 		moveMain("b.txt", "b changed\n");
 		assert.equal(mergeMain(), 0);
@@ -454,8 +467,9 @@ test("shippediduda's reachability loop exits zero once GitHub answers and non-ze
 });
 
 test("shippediduda's overlap check dates the fork before a later merge of <default>", () => {
-	const fork = shipSnippet("rev-list --first-parent HEAD").replaceAll("<default>", "main");
-	const counts = shipSnippet("<mergeCommit.oid> $fork");
+	const counts = shipSnippet("<mergeCommit.oid>").replaceAll("<default>", "main");
+	const fork = counts.match(/"(\$\(git rev-list[^"]+)"/)?.[1];
+	assert.ok(fork, "the check computes the fork point itself");
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ship-fork-"));
 	try {
 		gitIn(root, "init -q --bare -b main origin.git");
@@ -475,8 +489,8 @@ test("shippediduda's overlap check dates the fork before a later merge of <defau
 		gitIn(work, "fetch -q origin");
 		gitIn(work, "merge -q --no-edit origin/main");
 		commit(work, "feature-2");
-		assert.equal(sh(work, `${fork}; git rev-parse "$fork"`).stdout.trim(), base, "the fork is the base, not the merged-in main");
-		const isDuplicate = (oid: string) => sh(work, `${fork}; ${counts.replace("<mergeCommit.oid>", oid)}`).status !== 0;
+		assert.equal(sh(work, `git rev-parse "${fork}"`).stdout.trim(), base, "the fork is the base, not the merged-in main");
+		const isDuplicate = (oid: string) => sh(work, counts.replace("<mergeCommit.oid>", oid)).status !== 0;
 		assert.equal(isDuplicate(after), true, "a PR merged after the fork counts");
 		assert.equal(isDuplicate(before), false, "a PR merged before the fork is work the branch builds on");
 	} finally {
@@ -515,8 +529,7 @@ test("shippediduda blocks a new PR only on hunks that overlap an open or freshly
 	assert.match(check, /gh pr list --state open [^`]*--json number,title,headRefName,files/);
 	assert.match(check, /gh pr list --state merged [^`]*--search "merged:>=[^`]*--json number,title,files,mergeCommit`/);
 	// A PR merged before the branch forked is work it builds on; the fork point ignores later merges of <default>.
-	assert.match(check, /fork=\$\(git rev-list --first-parent HEAD --not origin\/<default> \| tail -1\)\^/);
-	assert.match(check, /git merge-base --is-ancestor <mergeCommit\.oid> \$fork` fails/);
+	assert.match(check, /A PR counts when this fails: `git merge-base --is-ancestor <mergeCommit\.oid> "\$\(git rev-list --first-parent HEAD --not origin\/<default> \| tail -1\)\^"`/);
 	assert.match(check, /this branch's own PR/);
 	assert.match(check, /`CHANGELOG\.md` and lockfiles/);
 	// A shared file alone is not a blocker (#205): compare its hunks; same file, other section is a note.
