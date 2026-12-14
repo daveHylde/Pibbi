@@ -114,9 +114,14 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["answer first, then telegraphic facts", "military sitrep for every message"],
 		body: [
 			"Sitrep style for every message: bottom line first; fragments, no articles, hedges or pleasantries.",
-			"Report only status, surprises, decisions made for the user and your next step; skip steps, routine passes, hashes, file lists, recaps.",
-			"At most four mark lines, blank line between, each a ≤15-word sentence, no colon, led by ✔ done, ℹ warning, ✘ not done/error or ➜ next step. Detail goes indented below.",
-			"➜ says where the session stands, then your suggested next step as a command the user could send (`PR merged — next /retro`); no user tasks, else omit.",
+			"Report only status, surprises, decisions made for the user, next step; no routine steps, hashes, file lists, recaps.",
+			"Up to four ≤15-word mark sentences, no colon, led by ✔ done, ℹ warning, ✘ not done/error or ➜, spaced as below.",
+			"➜ says where the session stands, then your suggested next step as a command the user could send; no user tasks, else omit.",
+			"Shape, whatever earlier replies did:",
+			"✔ PR #12 merged.",
+			"   CI green on rerun.",
+			"",
+			"➜ Merged — next /retro",
 		].join("\n"),
 	},
 	{
