@@ -278,3 +278,29 @@ test("a tool_error detail is the command, else the first string field, else JSON
 	assert.equal(errorDetail({ command: "x".repeat(150) }).length, 100);
 	assert.equal(errorDetail({ size: 1n }), "");
 });
+
+test("a tool_error detail masks every listed secret shape, before the cut", () => {
+	const cases: Array<[string, string]> = [
+		["curl -H 'Authorization: Bearer abc.def'", "curl -H 'Authorization: Bearer ***"],
+		["git clone https://dave:hunter2@github.com/x/y", "git clone https://dave:***@github.com/x/y"],
+		["echo ghp_abc123", "echo ghp_***"],
+		["echo gho_abc123", "echo gho_***"],
+		["echo ghs_abc123", "echo ghs_***"],
+		["echo github_pat_11AB_cd", "echo github_pat_***"],
+		["echo sk-proj-abc123", "echo sk-***"],
+		["echo xoxb-123-abc", "echo xox***"],
+		["GITHUB_TOKEN=t1 gh pr list", "GITHUB_TOKEN=*** gh pr list"],
+		["DB_PASSWORD='a b' run", "DB_PASSWORD=*** run"],
+		["client_secret=\"s 1\" run", "client_secret=*** run"],
+		["run --api-key=k1", "run --api-key=***"],
+		["mysql -u root -phunter2 db", "mysql -u root -p*** db"],
+		["login --password hunter2", "login --password ***"],
+		["login --Password=hunter2", "login --Password=***"],
+	];
+	for (const [input, masked] of cases) assert.equal(errorDetail({ command: input }), masked, input);
+	// Masked before the cut: a secret straddling character 100 leaves no prefix of itself behind.
+	const detail = errorDetail({ command: `${"x".repeat(94)} TOKEN=abcdefghij` });
+	assert.equal(detail, `${"x".repeat(94)} TOKEN`);
+	assert.doesNotMatch(detail, /abc/);
+	assert.equal(errorDetail({ command: "bun run test -p 8080 --filter x" }), "bun run test -p 8080 --filter x");
+});
