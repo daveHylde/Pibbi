@@ -25,7 +25,7 @@ Done when every item sits in exactly one theme and the user has picked.
 
 ## 3. Grill and publish
 
-For each kept theme, in the user's order:
+For each kept theme, in the user's order, read each skill's `SKILL.md` and follow it:
 
 1. **Grill** it with the `grilling` skill, scoped to its items, the Explore findings as facts.
 2. **Spec** it with the `to-spec` skill.

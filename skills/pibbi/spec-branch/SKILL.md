@@ -17,7 +17,7 @@ One spec branch per spec: look first with `git ls-remote --heads origin 'spec/*'
 
 ## 1. Open the spec branch (first ticket only)
 
-1. From `origin/main`, create `spec/...` with `git commit --allow-empty -m "chore: open spec <spec-id> <title>"` and push. The squash drops the empty commit.
+1. `git fetch origin main`; from `origin/main`, create `spec/...` with `git commit --allow-empty -m "chore: open spec <spec-id> <title>"` and push. The squash drops the empty commit.
 2. `gh pr create --draft --base main --head spec/...`. Title: the spec's conventional subject, with its Jira key if it has one (`jira-fix-version.sh` reads keys off main). Body: the spec link, a checklist of every ticket, and on GitHub one `Closes #<n>` per spec and ticket: only the merge to `main` closes issues.
 
 ## 2. Land each ticket
@@ -25,7 +25,7 @@ One spec branch per spec: look first with `git ls-remote --heads origin 'spec/*'
 1. **Frontier from the spec branch tip**, not `main`. A ticket is done when the spec branch has its commit (`git log origin/spec/... --grep "Ticket: #<n>"`) or its ticket file says `Status: done`. Blocked tickets wait.
 2. Work on a local ticket branch from `origin/spec/...`.
 3. **Verify locally. This is the only gate**: drafts and non-main pushes may run no CI. Ticket tests plus the repo's affected lint, build and test. Red → don't push; report.
-4. **Land as one commit** on the fresh `origin/spec/...` tip: conventional subject, `Ticket: #<n>` trailer (or the ticket file path). On a local tracker the same commit sets `Status: done`. Tip moved since step 3 → rerun the affected tests. `git push origin HEAD:spec/...`, fast-forward only; rejected → fetch, rebase, retest, retry.
+4. **Land as one commit** on the fresh `origin/spec/...` tip: conventional subject, `Ticket: #<n>` trailer (or the ticket file path). On a local tracker the same commit sets `Status: done`, and on the last ticket deletes the spec directory as the tracker doc says. Tip moved since step 3 → rerun the affected tests. `git push origin HEAD:spec/...`, fast-forward only; rejected → fetch, rebase, retest, retry.
 5. Tick the ticket in the spec PR body. Delete the ticket branch and worktree.
 
 ## 3. Keep the spec branch current
@@ -34,7 +34,7 @@ One spec branch per spec: look first with `git ls-remote --heads origin 'spec/*'
 
 ## 4. Finish the spec
 
-Every ticket landed or `wontfix` → `gh pr ready <spec-pr>`: the one notification, and where full CI runs. Watch `gh pr checks <spec-pr> --watch >/dev/null` (stdout only, so gh's errors show). `TLS handshake timeout` is GitHub unreachable, not a CI result: wait until `gh api zen` answers (30s apart, six tries), then watch again; a third network failure in a row is a blocker. Red → `gh pr checks <spec-pr>` names the check; fix it with more commits. Report the URL. A human squash-merges.
+Every ticket landed or `wontfix` → `gh pr ready <spec-pr>`: the one notification, and where full CI runs. Watch `gh pr checks <spec-pr> --watch >/dev/null` (stdout only, so gh's errors show). A network error such as `TLS handshake timeout` is GitHub unreachable, not a CI result: wait until `gh api zen` answers (30s apart, six tries), then watch again; a third network failure in a row is a blocker. Red → `gh pr checks <spec-pr>` names the check; fix it with more commits. Report the URL. A human squash-merges.
 
 ## Authority
 

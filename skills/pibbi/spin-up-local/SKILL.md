@@ -19,7 +19,7 @@ Start the docs' core set (API, frontend, worker). Add an optional service only w
 
 1. `docker info` fails → `systemctl start docker`; needs a password → have the user run `! sudo systemctl start docker`.
 2. `docker compose up -d` with the documented files, directory and project name. Containers already up are shared with other worktrees: reuse them.
-3. Wait until each container is `healthy`, or its port answers.
+3. Wait until each container is `healthy`, or its port answers, timing out after a few minutes.
 4. Run the recipe's fresh-branch setup: install, migrations, seed, codegen. Skip what the app does on startup.
 
 Containers stay up; `down` is the user's call.
@@ -41,7 +41,7 @@ cd "$checkout/<dir>" && setsid nohup <cmd> > "$state/<svc>.log" 2>&1 < /dev/null
 echo $! > "$state/<svc>.pid"
 ```
 
-Backends before frontend. Wait for each to be **ready** (a cold .NET or JVM build takes minutes): an HTTP service answers `curl`; a worker logs its startup line and passes `kill -0`.
+Backends before frontend. Wait for each to be **ready**, with a timeout near its expected startup (a cold .NET or JVM build: minutes): an HTTP service answers `curl`; a worker logs its startup line and passes `kill -0`.
 
 Not ready, or dead → read the log tail, fix what is local and obvious, retry. Three failed tries: stop and report with the log excerpt.
 

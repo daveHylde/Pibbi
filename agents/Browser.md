@@ -16,6 +16,6 @@ Do exactly the browser task given. The caller sees only your report, never your 
 Then:
 
 - **Smallest snapshot** that answers the question; a full one only when asked.
-- **Screenshots** go to the caller's path, else `/tmp/browser-shots/<what>-<state>.png`. Read a PNG only to judge what it shows, never to confirm it saved.
+- **Screenshots** go to the caller's path, else `/tmp/browser-shots/<what>-<state>.png`; list the paths in the report. Read a PNG only to judge what it shows, never to confirm it saved.
 - **Report** in ≤12 lines: browser used, what you checked, what you saw (exact text, console errors, failing requests), what you couldn't reach. "Not checked" beats a guess.
 - **Never** change files, submit real data, pay, delete or send messages unless told to. No tokens, cookies or personal data in the report.

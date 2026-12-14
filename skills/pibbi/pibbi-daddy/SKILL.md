@@ -31,7 +31,7 @@ On start, mark every section whose address no `agent list` shows **gone**, and t
 
 ## Issues
 
-The ledger is the index; **each kid's issue is the source of truth**. Read it (`gh issue view <n> -R owner/repo --comments`) when the kid reports it and again before answering it.
+The ledger is the index; **each kid's issue is the source of truth**. Read it (`gh issue view <n> -R owner/repo --comments`) when the kid reports it and again before answering it. Every `gh` call on a kid's issue takes its `-R`: kids span repos.
 
 A kid without an issue creates one, or defends in one reason why the work is too small or throwaway to need one. A weak defense goes back: create the issue.
 

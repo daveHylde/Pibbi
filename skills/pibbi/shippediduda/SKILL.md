@@ -56,9 +56,9 @@ Push only once the gate passes, in every mode. The repo's docs and CI say which 
 1. **Checks.** Tests covering the change plus affected lint and build. Fix root causes; never skip or loosen a check. Write the PR body while slow ones run.
 2. **Review.** Stage the task's paths.
    - Where the harness provides a `verify_gate` tool (Pibbi), call it and wait. It runs checks and reviews itself. Its reviewers run once per branch, the one review round: fix every real finding (or dismiss it with a reason) and call it again; later calls rerun only the checks.
-   - Without `verify_gate`, review the staged diff for **test** (checks pass), **correctness** (logic, edge cases, lines not needed) and **spec** (repo standards, does what was asked), in parallel subagents where you have them. Fix real findings; record wrong ones with the reason.
+   - Without `verify_gate`, review the staged diff for **test** (checks pass), **correctness** (logic, edge cases, lines not needed) and **spec** (repo standards, does what was asked), in parallel subagents where you have them. Fix real findings and rerun the checks they touch; record wrong ones with the reason.
 
-A failure outside the task (broken `<default>`, flaky test) gets its own commit when the fix is small and clearly right; else ask before widening the PR.
+The gate passes when the checks are green and no real finding is open. A failure outside the task (broken `<default>`, flaky test) gets its own commit when the fix is small and clearly right; else ask before widening the PR.
 
 ## 5. Find the issues this closes
 
@@ -67,20 +67,20 @@ Match against `gh issue list --state open`. Fully resolved → `Fixes #N` in the
 Also fix the trackers the work makes wrong:
 
 - A tracker issue this completes (`ready-for-human`, `ready-for-agent`): move durable guidance to its README or runbook, close it via the PR body. Rollout steps the change adds go in a new human issue.
-- **Post-deploy label.** Look in `gh label list` and the tracker docs for a label marking steps that wait on a release (e.g. `after-prod-deploy`). Each rollout issue needing this change live gets it (`gh issue edit <N> --add-label <label>`) in the documented format. Open it once the PR exists (step 7), so it names the PR.
+- **Post-deploy label.** Look in `gh label list` and the tracker docs for a label marking steps that wait on a release (e.g. `after-prod-deploy`). Each rollout issue needing this change live gets it (`gh issue edit <N> --add-label <label>`) in the documented format. Steps needing no release (hand-applied manifests, console settings) don't get it. Open it once the PR exists (step 7), so it names the PR.
 - A README or AGENTS.md claim the change makes wrong.
 
 Report what you linked, or that you found none.
 
 ## 6. Commit
 
-Conventional subject, PR reference where it fits. The body says what changed and why, not which files.
+Conventional subject, PR reference where it fits. The body says what changed and why, not which files. One commit per coherent change; unrelated refactors go elsewhere.
 
-Shipping to `<default>` finishes the work: delete every resume or handoff doc it left under `docs/wip/` in this commit (`git ls-files docs/wip`).
+Shipping to `<default>` finishes the work: delete every resume or handoff doc it left under `docs/wip/` in this commit (`git ls-files docs/wip`), and the doc `handoff_session` committed at the repo's `pibbi.handoff.path`.
 
 ## 7. Push and open or update the PR
 
-**Merge `<default>` first** on an existing PR in green or auto: `git fetch origin <default> && git merge origin/<default>`. Merge, never rebase, a published branch. A conflict → [`FAILURES.md`](FAILURES.md#conflicts). A changed lockfile → run the repo's install before any check.
+**Merge `<default>` first** on an existing PR in green or auto (draft mode pushes without it; the PR shows any conflict): `git fetch origin <default> && git merge origin/<default>`. Merge, never rebase, a published branch. A conflict → [`FAILURES.md`](FAILURES.md#conflicts). A changed lockfile → run the repo's install before any check.
 
 After any merge commit, check it against the PR's own files: `git rev-parse -q --verify HEAD^2 >/dev/null && git diff --name-only HEAD^1 HEAD | grep -qxFf <(git diff --name-only origin/<default>...HEAD^1)`. If it exits 0, the merge touched this PR's own files: rerun the repo's check (`verify_gate` again where it exists) before pushing. Non-zero: push.
 
@@ -94,7 +94,7 @@ After any merge commit, check it against the PR's own files: `git rev-parse -q -
 
 Hunks that overlap or lie within 3 lines are a blocker; sharing a section alone is not. On a blocker, do not create the PR; report the overlapping PR numbers, titles, files and hunks for the user to decide. A shared file with hunks apart is a **note** for the report (PR numbers, files and sections), and the run goes on without asking.
 
-**Push** through the gate, in one call: `git fetch origin <default> && git merge-base --is-ancestor origin/<default> HEAD && git push -u origin HEAD`. Non-zero pushed nothing: `<default>` moved (merge again, rerun the check), the fetch failed (rerun), or the push was rejected (network → rerun; remote ahead → blocker); never push the branch another way. Only the user overrides it.
+**Push.** Wherever this step merged `<default>`, push only through the gate, in one call: `git fetch origin <default> && git merge-base --is-ancestor origin/<default> HEAD && git push -u origin HEAD`. Non-zero pushed nothing: `<default>` moved (merge again, rerun the check), the fetch failed (rerun), or the push was rejected (network → rerun; remote ahead → blocker); never push the branch another way. Only the user overrides it.
 
 - **New PR**: `gh pr create` against `<default>`, `--draft` in draft mode. Add no labels.
 - **Existing PR**: `gh pr edit <n> --body-file …` if the body is now wrong. Green and auto mark a draft ready (`gh pr ready <n>`).
@@ -167,7 +167,7 @@ Each pass through 1–5 is a round. **Green mode ends here**: step 12.
 Re-check right before merging. Every line holds for one head SHA (`gh pr view <n> --json headRefOid,isDraft,state,mergeable,mergeStateStatus,reviewDecision`):
 
 - Open, not a draft.
-- **CI green**: `gh pr checks <n>` shows no `fail`, `pending` or `cancel`.
+- **CI green**: `gh pr checks <n>` shows no `fail`, `pending` or `cancel` (`skipping` is fine). A network error is retried as in [`FAILURES.md`](FAILURES.md#ci), never read as a state.
 - **Zero unresolved threads** (8.4), no named blockers.
 - **No unhandled feedback** (8.2); `reviewDecision` isn't `CHANGES_REQUESTED`.
 - **Review bot**: the review bot (8.1) is done.

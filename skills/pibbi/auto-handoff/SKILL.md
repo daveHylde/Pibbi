@@ -7,5 +7,5 @@ Hand off at the move from planning to implementation: once `/to-tickets` has pub
 
 1. **Pick the moment.** Finish the step in progress, with its check. The new session kills running subagents and workflows: wait for them (`get_subagent_result`, `wait: true`) and carry their results over, or list what was dropped.
 2. **Don't ask.** Handing off is the default. Stay only if the user said to keep going here; with no user present, name the kickoff in the output instead.
-3. **Write the document** by the `handoff` skill's rules. If the repo's `.pi/settings.json` sets `pibbi.handoff.path`, `handoff_session` moves it there and commits it: write it as the repo's resume notes.
+3. **Write the document** to `$TMPDIR` (else `/tmp`). Reference specs, issues, commits and diffs by path or URL, never copy them. List suggested skills, redact secrets, and state the next concrete step and any open user decisions. If the repo's `.pi/settings.json` sets `pibbi.handoff.path`, `handoff_session` moves it there and commits it: write it as the repo's resume notes.
 4. **Switch.** Call `handoff_session` with the document's absolute path and a one-line focus. It replaces this session, so write nothing after it. No such tool: tell the user to run `/handoff-to <path>`.
