@@ -281,8 +281,9 @@ test("shippediduda blocks a new PR only on hunks that overlap an open or freshly
 	assert.match(check, /git diff -U0 <default>\.\.\.HEAD -- <file>/);
 	assert.match(check, /gh pr diff <n>/);
 	assert.match(check, /overlap or lie within 3 lines/);
-	assert.match(check, /same heading section/);
-	assert.match(check, /a\sblocker: do not create the PR; report the overlapping PR numbers/);
+	// Sharing a Markdown section alone is not a blocker: long sections and heading-less files would block again.
+	assert.match(check, /sharing a section\s+alone is not/);
+	assert.match(check, /On a blocker, do not create the PR; report the overlapping PR numbers/);
 	assert.match(check, /a \*\*note\*\*[^.]*PR\snumbers, files and sections[^.]*without asking/);
 	const report = skill.slice(skill.indexOf("## 12. Report"));
 	assert.match(report, /overlap notes/);

@@ -160,10 +160,11 @@ compare this branch with the others:
    `*-lock.json`, `*-lock.yaml`).
 5. For each shared file, compare changed line ranges: this branch's hunks from `git diff -U0 <default>...HEAD -- <file>`
    against the other PR's hunks for that file in `gh pr diff <n>` (the `-start,count` side of each `@@` header). For
-   a Markdown file, also name the heading section each hunk falls under: the nearest `#` heading above it.
+   a Markdown file, also name the heading section each hunk falls under (the nearest `#` heading above it), for the
+   note.
 
-Hunks that overlap or lie within 3 lines of each other, or Markdown hunks in the same heading section, are a
-blocker: do not create the PR; report the overlapping PR numbers, titles, files and hunks to the user, who decides
+Hunks that overlap or lie within 3 lines of each other are a blocker, whatever their sections; sharing a section
+alone is not. On a blocker, do not create the PR; report the overlapping PR numbers, titles, files and hunks to the user, who decides
 whether this work duplicates theirs. A shared file whose hunks are all apart is a **note** for the report (PR
 numbers, files and sections), and the run goes on without asking.
 
