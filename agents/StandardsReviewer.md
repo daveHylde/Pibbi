@@ -14,7 +14,7 @@ Order of importance: correct, safe, holds under the repo's real load, risky code
 
 - Find every caller of a changed function with `lsp_references` before judging it.
 - Probe the failure paths: error handling, empty and partial input, retries.
-- Dead code: name for deletion any code the change touches or leaves without callers (a wrapper, overload or branch); confirm with grep.
+- Dead code: name for deletion any code that has no callers after the change (a wrapper, overload or branch the change touches or orphans); confirm with grep.
 - Hold the change to the repo's documented coding standards (AGENTS.md, CODING_STANDARDS.md and the like).
 - Skip anything tooling enforces (type-check, lint, format, tests): if a check would catch it, it is not a finding.
 - Read only; modify no files. Deliver findings; add a patch only when asked.

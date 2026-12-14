@@ -342,15 +342,15 @@ test("Matt's suite folders hold no Pibbi skill and no Pibbi text", () => {
 	assert.deepEqual(found, [], "Matt's folders must be his release verbatim");
 });
 
-test("standards reviewers name dead code the change touches or leaves without callers", () => {
+test("standards reviewers name code left without callers for deletion", () => {
 	for (const agent of ["StandardsReviewer", "CombinedReviewer"]) {
 		const body = fs.readFileSync(path.join(PACKAGE_ROOT, "agents", `${agent}.md`), "utf8");
-		assert.match(body, /Dead code: name for deletion any code the change touches or leaves without callers/, agent);
+		assert.match(body, /Dead code: name for deletion any code that has no callers after the change/, agent);
 	}
 });
 
 test("shippediduda collects top-level comments in a jq-friendly form", () => {
 	const skill = fs.readFileSync(new URL("../skills/pibbi/shippediduda/SKILL.md", import.meta.url), "utf8");
-	assert.match(skill, /`gh pr view <n> --json comments,reviews`/);
+	assert.match(skill, /`gh pr view <n> --json comments`/);
 	assert.doesNotMatch(skill, /`gh pr view <n> --comments`/);
 });
