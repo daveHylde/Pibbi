@@ -105,6 +105,32 @@ test("on the default branch the doc is left untracked and the kickoff says so", 
 	);
 });
 
+test("on the default branch the kickoff claims untracked only for the repo doc, and only while untracked", async () => {
+	const cwd = repo("main", { path: "docs/wip/<branch>/RESUME.md" });
+	const other = join(tmpdir(), "handoff-other.md");
+	writeFileSync(other, "# other\n");
+	const kickoffFor = async (doc: string) => {
+		const kicked: string[] = [];
+		const commands = new Map<string, any>();
+		handoff({ registerTool: () => {}, registerCommand: (n: string, c: any) => commands.set(n, c), on: () => {} } as any);
+		await commands.get("handoff-to").handler(doc, {
+			cwd,
+			waitForIdle: async () => {},
+			sessionManager: { getSessionFile: () => "parent.jsonl" },
+			newSession: async (o: any) => o.withSession({ sendUserMessage: async (t: string) => kicked.push(t) }),
+		});
+		return kicked[0];
+	};
+	assert.doesNotMatch(await kickoffFor(other), /untracked/, "a hand-picked other doc gets no note");
+	const target = join(cwd, "docs/wip/main/RESUME.md");
+	mkdirSync(join(cwd, "docs/wip/main"), { recursive: true });
+	writeFileSync(target, "# resume\n");
+	assert.match(await kickoffFor(target), /untracked/);
+	git(cwd, "add", "--", target);
+	git(cwd, "commit", "-q", "-m", "committed by the old tool");
+	assert.doesNotMatch(await kickoffFor(target), /untracked/, "a doc already tracked is not called untracked");
+});
+
 test("the default branch is read from origin/HEAD", async () => {
 	const cwd = repo("trunk", { path: "docs/wip/<branch>/RESUME.md" });
 	git(cwd, "update-ref", "refs/remotes/origin/trunk", "HEAD");

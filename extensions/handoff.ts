@@ -50,6 +50,7 @@ function isDefaultBranch(root: string, branch: string): boolean {
 function untrackedNote(cwd: string, doc: string): string {
 	const repo = repoHandoff(cwd);
 	if (!repo || resolve(doc) !== repo.path || !isDefaultBranch(repo.root, repo.branch)) return "";
+	if (git(repo.root, "ls-files", "--", repo.path)) return ""; // tracked already (committed before this guard)
 	return ` ${repo.path} is untracked: ${repo.branch} is the default branch, so the handoff did not commit it. Move it into your worktree's branch and commit it there.`;
 }
 
