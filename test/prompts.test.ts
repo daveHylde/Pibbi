@@ -670,6 +670,11 @@ test("/retro has a note mode (the default) and a user-only flush; notes share Cl
 	assert.match(flush, /Rewrite only the `pi` line/);
 	assert.match(flush, /build \/ reword \/ drop \/ mark big/);
 	assert.match(flush, /highest `seen` first/);
+	// Hermes' failure memory feeds both modes: note reads today's lessons, flush everything since the last flush.
+	assert.match(note, /`<agent dir>\/pi-hermes-memory\/failures\.md`/);
+	assert.match(note, /project64=<base64 of the repo folder name> -->`[^\n]*without `project64` is global/);
+	assert.match(note, /whose `created` or `last` is today, and run `memory_search` \(target `failure`\) for each snag/);
+	assert.match(flush, /\*\*Failure memory\.\*\*[^\n]*whose `last` is after the `pi` line of `\.last-flush`[^\n]*becomes a note/);
 	assert.match(flush, /\/shippediduda/);
 	// Matt's skill supplies the lens, not the steps: it stays verbatim.
 	assert.match(body, /neither mode follows its Steps/);

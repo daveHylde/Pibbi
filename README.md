@@ -1044,8 +1044,10 @@ modes their candidate categories.
   summary from the usage stats (`scripts/friction-summary.ts`, about ten lines:
   gate verdicts in order, reviewer findings, tool errors with the commands that
   failed 3+ times, compactions, handoffs; Clibbi prints the same lines without
-  findings). It then writes one Markdown file per retro-worthy item, from that
-  summary and what the session already knows: no transcript
+  findings). It then checks Hermes' failure memory: today's `failure` entries
+  for the repo and global ones, plus a `memory_search` per snag. It writes one
+  Markdown file per retro-worthy item, from the summary, those lessons and what
+  the session already knows: no transcript
   reread, no card, no code, no PR or issue. Notes live in
   `<dir>/<repo>/<date>-<session>-<slug>.md`, shared with Clibbi and outside
   every repo; `<dir>` is `pibbi.retroNotes.dir`, default
@@ -1058,7 +1060,8 @@ modes their candidate categories.
   (in-pr, built or dropped) and `pr`.
 - `/retro flush` is the real retro, run only by hand. It settles notes whose PR
   merged, deletes built and dropped ones, turns repeated reviewer findings
-  since the last flush into check notes, ranks the rest by `seen`, drops what
+  since the last flush into check notes, turns failure-memory entries since
+  then that a check, rule, doc or tool would have prevented into notes, ranks the rest by `seen`, drops what
   main already has, merges duplicates, grills you on the survivors in rounds
   (build, reword, drop or mark big) and builds every confirmed note: one PR per
   repo via `/shippediduda`, dotfiles as one commit on `main`.
