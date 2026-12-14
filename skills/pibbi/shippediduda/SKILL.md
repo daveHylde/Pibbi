@@ -5,245 +5,132 @@ argument-hint: "[green|auto|draft|cleanup] [#PR] [extra guidance]"
 disable-model-invocation: true
 ---
 
-Launch the work this task produced as a PR against the repo's default branch, from the worktree it was produced in, and
-follow any extra guidance the user gave.
+Ship this task's work as a PR against the default branch, from the worktree it was made in, following the user's extra guidance.
 
-Zero-config: PR labels are the repo's own business; a repo's review bot is a required check the CI wait covers, or one its own docs describe, which step 8 waits on;
-the repo identity comes from the origin remote, never from anything written here.
+Zero-config: labels are the repo's business, a review bot is either a required check or one the repo's docs describe, and the repo's identity comes from the origin remote.
 
 ## Arguments and modes
 
 `/shippediduda [green|auto|draft|cleanup] [#PR] [extra guidance]`
 
-- **Mode** is the first word only when it is exactly `green`, `auto`, `draft` or `cleanup`; otherwise the mode is `green`.
-- **PR**: the next word (the first, when no mode was given), when it is `#123` or a bare number, picks an existing PR,
-  whoever authored it. Without one, the current branch's open PR is the existing PR; with none, this run opens a new one.
-- **Guidance**: every remaining word.
+- **Mode**: the first word if it is exactly a mode, else `green`.
+- **PR**: the next word if it is `#123` or a number, whoever authored it. Else the current branch's open PR. Else this run opens one.
+- **Guidance**: the rest.
 
 | Mode    | Runs       | Ends                                                                                        |
 | ------- | ---------- | ------------------------------------------------------------------------------------------- |
-| `green`   | steps 1–8  | a ready PR: all checks green, feedback handled, every thread resolved or a named blocker      |
+| `green`   | steps 1–8  | a ready PR: checks green, feedback handled, every thread resolved — or a named blocker        |
 | `draft`   | steps 1–7  | a draft PR pushed (an existing PR keeps its draft/ready state); no waits                      |
 | `auto`    | steps 1–10 | the PR squash-merged, its issues closed, `<default>` pulled — or a named blocker; worktree kept |
 | `cleanup` | step 11    | a merged PR's worktree, branch and dev servers removed, or kept with a reason                 |
 
-**Invoking `/shippediduda` is the explicit shipping request.** It authorizes the commit, the push, the PR, and everything
-step 8 does to bring it green: fix commits and pushes, merging the default branch into the branch, review replies,
-resolving review threads. `auto` adds squash-merging this PR, closing its issues and pulling the main checkout
-(step 10). **No mode but `cleanup` removes the worktree, its branch or its dev servers**: the user may run `/retro` on
-the session first, so local cleanup is its own explicit run, `/shippediduda cleanup`. Naming an existing PR authorizes
-all of that on it, merge included. Deployment, production changes
-and any other PR stay unauthorized.
+**Invoking `/shippediduda` is the explicit shipping request.** It authorizes the commit, push, PR, and all step 8 does to get green: fix commits, merging `<default>` in, review replies, resolving threads. `auto` adds the squash merge, closing its issues and pulling the main checkout. **No mode but `cleanup` removes the worktree**, its branch or dev servers: the user may `/retro` first. Naming an existing PR authorizes all of this on it. Deployment, production changes and any other PR stay unauthorized.
 
-**Bound the loop** (green and auto, steps 8–9): a blocker, the third failed round on one cause (the same check or finding
-returning), or the sixth round overall stops the run. Report it as the blocker with what was tried and the next step,
-rather than pushing another fix. These rounds are CI rounds. **Review is never a loop**: one agent review (step 4)
-and the review bot (8.1) per PR, each followed by one pass of fixes. A finding that one pass cannot
-settle is a named blocker for the user: it means the plan was wrong earlier, and another review round won't fix that.
+**Bound the loop** (steps 8–9). A blocker, the third failed round on one cause, or the sixth round overall stops the run as a named blocker: what was tried, the next step. Rounds are CI rounds. **Review is never a loop**: one agent review (step 4) and one review bot pass (8.1) per PR, each followed by one pass of fixes. A finding one pass can't settle is a blocker for the user: the plan was wrong earlier.
 
-Resolve the repo's **default branch** once from the origin remote
-(`git symbolic-ref refs/remotes/origin/HEAD`) and call it `<default>`; resolve **owner** and **repo** once from
-`git remote get-url origin` (strip the `.git`). The default branch itself is never a ship base.
+Resolve once: `<default>` from `git symbolic-ref refs/remotes/origin/HEAD`; owner and repo from `git remote get-url origin`. `<default>` itself is never shipped from.
 
 ## 1. Pick the PR
 
-- **New PR**: none named and the current branch has no open PR (`gh pr view --json number,state` fails or is not
-  `OPEN`); the current branch is not `<default>` and holds this task's work.
-- **Existing PR**: `gh pr view <n> --json number,url,headRefName,baseRefName,state,isDraft,author`. The base must be
-  `<default>`; a merged or closed PR ends the run with a note. Work in the worktree holding `headRefName`
-  (`git worktree list`); when there is none, create or switch to it with the repo's worktree tool (never raw
-  `git worktree` where a tool is configured) and work at the path it returns.
-
-Done when you know the PR (or that one is to be created) and stand in its branch's worktree.
+- **New PR**: none named, the current branch has no open PR, isn't `<default>`, and holds this task's work.
+- **Existing PR**: `gh pr view <n> --json number,url,headRefName,baseRefName,state,isDraft,author`. Base must be `<default>`; merged or closed ends the run. Work in the worktree holding `headRefName`, creating it with the repo's worktree tool if missing.
 
 ## 2. Work out what belongs to the task
 
-Another agent, an editor or an earlier task may have left changes in this worktree.
+Others may have left changes in this worktree. Classify every path in `git status --short` and `git diff` as **this task** or **not**.
 
-- Read `git status --short` plus `git diff` (staged and unstaged) and classify every path as **this task** or **not**.
-- Stage explicitly: `git add <path> …`. Never `git add -A`, `git add .` or `git commit -a`: they sweep in other
-  people's work.
-- Leave everything unrelated unstaged and list each excluded path with the reason. When you cannot tell whose change
-  it is, ask.
-- Keep out of the commit: secrets, `.env*`, credentials, and anything the repo treats as build output rather than
-  source.
+- Stage by path. Never `git add -A`, `git add .` or `git commit -a`.
+- List each excluded path with its reason. Can't tell whose it is: ask.
+- Never commit secrets, `.env*`, credentials or build output.
 
-An existing PR with no local task changes (a dependency bump, review fixes only) skips to step 7: there is no local
-diff for the verify gate, so CI and step 8 are its checks.
-
-Done when every changed path is either staged as this task or listed as excluded with a reason.
+An existing PR with no local changes skips to step 7.
 
 ## 3. Branch
 
-Ship from a branch whose only unmerged work is this task (new PR only; an existing PR keeps its branch).
+New PR only: the branch's unmerged work must be this task alone. `git log --oneline <default>..HEAD` shows other work → branch off `<default>`. A squash-merged commit isn't unmerged work; `git diff --name-only HEAD <default>` empty means the switch touches no files.
 
-- `git log --oneline <default>..HEAD`: when the branch carries commits that are not this task, branch off `<default>`
-  instead of stacking on it.
-- A commit already squash-merged upstream is not unmerged work. Before switching branches run
-  `git diff --name-only HEAD <default>`: empty means the trees match and the switch changes no files, which is safe
-  even while another process writes to the worktree.
+## 4. Verify the change
 
-## 4. Verify the change (the verify gate)
+Push only once the gate passes, in every mode. The repo's docs and CI say which checks cover the change.
 
-Push only once the gate passes, in every mode. The repo's own docs (its `AGENTS.md`, CI workflows, package scripts)
-say which checks cover the change.
+1. **Checks.** Tests covering the change plus affected lint and build. Fix root causes; never skip or loosen a check. Write the PR body while slow ones run.
+2. **Review.** Stage the task's paths.
+   - Where the harness provides a `verify_gate` tool (Pibbi), call it and wait. It runs checks and reviews itself. Its reviewers run once per branch, the one review round: fix every real finding (or dismiss it with a reason) and call it again; later calls rerun only the checks.
+   - Without `verify_gate`, review the staged diff for **test** (checks pass), **correctness** (logic, edge cases, lines not needed) and **spec** (repo standards, does what was asked), in parallel subagents where you have them. Fix real findings and rerun the checks they touch; record wrong ones with the reason.
 
-1. **Checks.** Run the tests covering the change plus the affected lint/build. On failure, fix the root cause and
-   rerun until green; never skip, disable or loosen a check to get there. Write the PR body while the slow ones run.
-2. **Review.** Once green, stage the task's paths (step 2).
-   - Where the harness provides a `verify_gate` tool (Pibbi), call it and wait: it runs the repo's checks and the
-     test, correctness and spec reviews on the branch diff, so do not run them yourself first. Its reviewers run once
-     per branch, the one review round: fix every real finding (or dismiss it with the reason) and call it again; later
-     calls rerun only the checks.
-   - Without `verify_gate`, run independent test, correctness and spec review on the staged diff
-     (`git diff --cached`) before the PR — in parallel where the harness has subagents, each from a fresh read of the
-     diff; otherwise in turn, yourself. **Test**: the checks above pass for this diff. **Correctness**: logic, safety,
-     edge cases, lines not needed. **Spec**: the repo's documented standards, and whether the diff does what the task
-     asked. Fix every finding you judge real and rerun the checks it touches; record a finding you judge wrong, with
-     the reason, for the report.
-
-The gate passes when the checks are green and no real finding is open. A failure outside this task's scope (broken
-`<default>`, unrelated flaky test, missing local service) is still fixed, in its own commit, when the fix is small and
-clearly correct; otherwise ask before widening the PR.
+The gate passes when the checks are green and no real finding is open. A failure outside the task (broken `<default>`, flaky test) gets its own commit when the fix is small and clearly right; else ask before widening the PR.
 
 ## 5. Find the issues this closes
 
-Match the work against `gh issue list --state open`. For each issue this change fully resolves add `Fixes #N` to the PR
-body, so **the merge closes it**; an issue the change only advances gets `Part of #N`, which leaves it open.
+Match against `gh issue list --state open`. Fully resolved → `Fixes #N` in the body, so **the merge closes it**. Advanced only → `Part of #N`.
 
-Also fix the repo's own trackers the work makes wrong, in its triage vocabulary (Matt Pocock's `ready-for-agent` /
-`ready-for-human` where the repo uses it):
+Also fix the trackers the work makes wrong:
 
-- A tracker issue this change completes (a `ready-for-human` / `ready-for-agent` issue, say): move durable guidance to
-  its owning README or runbook, then close it (`Closes #N` in the PR body for code work). Remaining rollout steps the
-  change adds go in a new issue for a human, linked from the PR.
-- **Post-deploy label.** Check `gh label list` and the repo's issue-tracker docs for a label marking steps that wait on
-  a production release (e.g. `after-prod-deploy`). When the repo has one, every rollout issue this run opens or
-  updates whose steps need this change live gets it (`gh issue edit <N> --add-label <label>`), with the body format
-  the repo documents for it (typically a first line naming the PR the steps wait on, and pre-deploy checks under their
-  own heading). Steps that need no release (hand-applied manifests, console settings) do not get it. Open such an
-  issue once the PR exists (step 7), so it can name the PR, then link it from the PR body.
-- A README or AGENTS.md claim the change makes incomplete or wrong.
+- A tracker issue this completes (`ready-for-human`, `ready-for-agent`): move durable guidance to its README or runbook, close it via the PR body. Rollout steps the change adds go in a new human issue.
+- **Post-deploy label.** Look in `gh label list` and the tracker docs for a label marking steps that wait on a release (e.g. `after-prod-deploy`). Each rollout issue needing this change live gets it (`gh issue edit <N> --add-label <label>`) in the documented format. Steps needing no release (hand-applied manifests, console settings) don't get it. Open it once the PR exists (step 7), so it names the PR.
+- A README or AGENTS.md claim the change makes wrong.
 
-Report the issues you linked, or say plainly that you found none.
+Report what you linked, or that you found none.
 
 ## 6. Commit
 
-Conventional subject (`fix:`, `feat:`, `chore:`, `docs:`, `test:`, `refactor:`) with the PR reference where
-applicable. The body explains what changed and why, not a file listing. One commit per coherent change; unrelated
-refactors go elsewhere.
+Conventional subject, PR reference where it fits. The body says what changed and why, not which files. One commit per coherent change; unrelated refactors go elsewhere.
 
-Shipping to `<default>` finishes the work: delete every resume or handoff doc it left under `docs/wip/` in this
-commit (`git ls-files docs/wip`). That is the branch's own `RESUME.md` (at `docs/wip/<branch, / → ->/`), the ticket
-docs a spec branch merged in, and a doc `handoff_session` committed at the repo's `pibbi.handoff.path`.
+Shipping to `<default>` finishes the work: delete every resume or handoff doc it left under `docs/wip/` in this commit (`git ls-files docs/wip`), and the doc `handoff_session` committed at the repo's `pibbi.handoff.path`.
 
 ## 7. Push and open or update the PR
 
-**Merge `<default>` first** on an existing PR in green or auto (draft mode on another existing PR pushes without it,
-and the PR shows any conflict): `git fetch origin <default> && git merge origin/<default>`. A published branch keeps
-its history, so merge rather than rebase. On a conflict, follow [`FAILURES.md`](FAILURES.md#conflicts). When the
-merge changed a lockfile, run the repo's install before any check: stale dependencies fail checks for reasons the
-branch never had. Every merge of `<default>` in this step that made a merge commit (not "Already up to date") is then
-checked against this PR's own files, once the merge commit exists (after any conflict is resolved and committed):
-`git rev-parse -q --verify HEAD^2 >/dev/null && git diff --name-only HEAD^1 HEAD | grep -qxFf <(git diff --name-only origin/<default>...HEAD^1)`.
-It compares the files the merge brought in with the files the PR changed before it, from the merge commit's parents,
-so it holds in a fresh shell. When it exits 0, the merge touched this PR's own files: rerun the repo's check before
-pushing (call `verify_gate` again where it exists, which then reruns only the checks; else step 4's checks), since a
-clean merge can still break them. A non-zero exit means no overlap, and the push goes ahead. A branch that conflicts with latest `<default>` is never pushed,
-and the push below is gated so a `<default>` that moved meanwhile stops it.
+**Merge `<default>` first** on an existing PR in green or auto (draft mode pushes without it; the PR shows any conflict): `git fetch origin <default> && git merge origin/<default>`. Merge, never rebase, a published branch. A conflict → [`FAILURES.md`](FAILURES.md#conflicts). A changed lockfile → run the repo's install before any check.
 
-**Overlap check** (new PR only). Parallel sessions have shipped the same fix twice, so before creating the PR
-compare this branch with the others:
+After any merge commit, check it against the PR's own files: `git rev-parse -q --verify HEAD^2 >/dev/null && git diff --name-only HEAD^1 HEAD | grep -qxFf <(git diff --name-only origin/<default>...HEAD^1)`. If it exits 0, the merge touched this PR's own files: rerun the repo's check (`verify_gate` again where it exists) before pushing. Non-zero: push.
+
+**Overlap check** (new PR only). Parallel sessions have shipped the same fix twice.
 
 1. This branch's files: `git diff --name-only <default>...HEAD`.
-2. Open PRs: `gh pr list --state open --limit 100 --json number,title,headRefName,files`, leaving out this branch's
-   own PR (`headRefName` equal to this branch).
-3. PRs merged in the last 24 hours:
-   `gh pr list --state merged --limit 100 --search "merged:>=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)" --json number,title,files,mergeCommit`,
-   keeping only those merged after this branch forked. The fork point is the parent of the branch's oldest
-   first-parent commit, so a later merge of `<default>` does not move it. A PR counts when this fails:
-   `git merge-base --is-ancestor <mergeCommit.oid> "$(git rev-list --first-parent HEAD --not origin/<default> | tail -1)^"`.
-   One merged before the fork is work the branch builds on, not a duplicate.
-4. Intersect the file lists, ignoring shared append-only files: `CHANGELOG.md` and lockfiles (`*.lock`,
-   `*-lock.json`, `*-lock.yaml`).
-5. For each shared file, compare changed line ranges: this branch's hunks from `git diff -U0 <default>...HEAD -- <file>`
-   against the other PR's hunks for that file in `gh pr diff <n>` (the `-start,count` side of each `@@` header). For
-   a Markdown file, also name the heading section each hunk falls under (the nearest `#` heading above it), for the
-   note.
+2. Open PRs: `gh pr list --state open --limit 100 --json number,title,headRefName,files`, minus this branch's own PR.
+3. PRs merged in the last day: `gh pr list --state merged --limit 100 --search "merged:>=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)" --json number,title,files,mergeCommit`. A PR counts when this fails: `git merge-base --is-ancestor <mergeCommit.oid> "$(git rev-list --first-parent HEAD --not origin/<default> | tail -1)^"`. One merged before the fork is work this branch builds on.
+4. Intersect the file lists, ignoring `CHANGELOG.md` and lockfiles.
+5. Per shared file, compare `git diff -U0 <default>...HEAD -- <file>` hunks against that file's in `gh pr diff <n>`. In Markdown, name each hunk's heading section.
 
-Hunks that overlap or lie within 3 lines of each other are a blocker, whatever their sections; sharing a section
-alone is not. On a blocker, do not create the PR; report the overlapping PR numbers, titles, files and hunks to the user, who decides
-whether this work duplicates theirs. A shared file whose hunks are all apart is a **note** for the report (PR
-numbers, files and sections), and the run goes on without asking.
+Hunks that overlap or lie within 3 lines are a blocker; sharing a section alone is not. On a blocker, do not create the PR; report the overlapping PR numbers, titles, files and hunks for the user to decide. A shared file with hunks apart is a **note** for the report (PR numbers, files and sections), and the run goes on without asking.
 
-Then push. Wherever this step merged `<default>`, push only through the gate, in one call:
-`git fetch origin <default> && git merge-base --is-ancestor origin/<default> HEAD && git push -u origin HEAD`.
-A non-zero exit pushed nothing: `<default>` moved (merge again, then rerun the gate), the fetch failed (rerun it), or
-the push itself was rejected (read its error: a network error is rerun, a remote branch ahead of yours is a blocker);
-never push the branch another way. Only the user overrides it, by asking to push this branch behind `<default>`.
-Then:
+**Push.** Wherever this step merged `<default>`, push only through the gate, in one call: `git fetch origin <default> && git merge-base --is-ancestor origin/<default> HEAD && git push -u origin HEAD`. Non-zero pushed nothing: `<default>` moved (merge again, rerun the check), the fetch failed (rerun), or the push was rejected (network → rerun; remote ahead → blocker); never push the branch another way. Only the user overrides it.
 
-- **New PR**: `gh pr create` against `<default>`, adding `--draft` in draft mode. The PR's labels are the repo's own
-  business; do not add any.
-- **Existing PR**: update the body with `gh pr edit <n> --body-file …` when this run changed what it says. In green
-  and auto, a draft is marked ready with `gh pr ready <n>`; draft mode leaves its state as it is.
-- **Rollout issue** (step 5): open or update it now that the PR number is known, labelled and formatted as step 5
-  says, and add its link to the PR body's Follow-ups.
+- **New PR**: `gh pr create` against `<default>`, `--draft` in draft mode. Add no labels.
+- **Existing PR**: `gh pr edit <n> --body-file …` if the body is now wrong. Green and auto mark a draft ready (`gh pr ready <n>`).
+- **Rollout issue** (step 5): open it now, link it under Follow-ups.
 
-**Draft mode ends here**: go to step 12.
+**Draft mode ends here**: step 12.
 
 ### The PR body
 
-Short and dense, for humans and agents alike; it says only what changed and what was fixed:
+Short and dense:
 
-1. **Issues first**: the `Fixes #N` / `Part of #N` lines from step 5; omit when there are none.
-2. **What changed and why**: one or two sentences, then the smallest view that carries it (a diff-style file tree, a
-   short API list), then any behaviour deltas a reviewer would not expect.
-3. **Follow-ups**: only when this PR leaves required work undone (backend, deployment, production steps).
+1. **Issues**: the `Fixes` / `Part of` lines.
+2. **What changed and why**: a sentence or two, the smallest view that carries it (file tree, API list), surprising behaviour changes.
+3. **Follow-ups**: only required work this PR leaves undone.
 
-Every section present has content: no preamble, no "None" filler, no verification section (checks that ran go in your
-report to the user).
+No preamble, no "None", no verification section.
 
 ## 8. Bring the PR green
 
-**Done means: all GitHub checks are green on the PR head, the review bot (8.1) is done, and — only when feedback exists — zero unresolved threads and no `CHANGES_REQUESTED`.** A PR with
-no feedback ships straight after its checks and that review. Each wait is one bounded wait, never a polling loop
-of `gh` calls. A single tool call that blocks longer than 5 minutes can be aborted by the harness, so a longer
-wait runs detached and you check in on it in calls of at most 5 minutes.
+**Done means: all checks green on the PR head, the review bot (8.1) is done, and — only when feedback exists — zero unresolved threads and no `CHANGES_REQUESTED`.** Each wait is one bounded wait, never a polling loop. The harness may abort a call past 5 minutes, so long waits run detached and you check in, in calls of at most 5 minutes.
 
-1. **CI.** Confirm GitHub answers first: `for i in 1 2 3 4 5 6; do gh api zen >/dev/null && break; [ $i -lt 6 ] && sleep 30; done`;
-   it exits non-zero when the sixth try gets no answer, which is a blocker. Then start the watch detached, keeping
-   gh's errors and exit code. It first waits (3 minutes at most) for a CI run on the PR head: a watch started before
-   the new head's checks register reads the previous head's and can pass while CI is still pending.
+1. **CI.** Confirm GitHub answers: `for i in 1 2 3 4 5 6; do gh api zen >/dev/null && break; [ $i -lt 6 ] && sleep 30; done` (non-zero after six misses: blocker). Start the watch detached. It waits for a run on the new head first, or it reads the old head's checks:
    `rm -f /tmp/ci-<n>.exit /tmp/ci-<n>.err; (head=$(gh pr view <n> --json headRefOid --jq .headRefOid 2>>/tmp/ci-<n>.err) || { echo 1 >/tmp/ci-<n>.exit; exit; }; for i in $(seq 18); do [ -n "$(gh run list --commit "$head" --limit 1 --json databaseId --jq '.[].databaseId' 2>>/tmp/ci-<n>.err)" ] && break; sleep 10; done; for j in $(seq 7); do timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30 >/dev/null 2>/tmp/ci-<n>.try; rc=$?; grep -q 'no checks reported' /tmp/ci-<n>.try && [ $j -lt 7 ] || break; sleep 10; done; cat /tmp/ci-<n>.try >>/tmp/ci-<n>.err; echo $rc >/tmp/ci-<n>.exit) >/dev/null 2>/dev/null &`
-   and check in with `for i in $(seq 30); do [ -f /tmp/ci-<n>.exit ] && break; sleep 10; done; cat /tmp/ci-<n>.exit /tmp/ci-<n>.err 2>/dev/null`
-   until the exit file exists (exit 0: green). These check-ins are one wait, not rounds. gh says "no checks reported"
-   for a while after the run registers and before its checks do, so the watch retries that one message for a minute.
-   Any other ending — a failed check, a network error, "no checks reported" after that minute, a timeout — goes to
-   [`FAILURES.md`](FAILURES.md#ci); its retries and fixes are rounds under **Bound the loop**.
-   **Review bot.** When the repo's docs or workflows describe a review bot that posts outside the required checks,
-   CI green is not enough: wait (one bounded wait) for its review of the PR head SHA. When the PR has no review yet
-   and the docs name a way to request one, request it that way; still none after the wait is a blocker. The bot is
-   done after its first review, whatever the bot does on later pushes: after a fix push, neither wait for nor
-   request another review (no label, no reviewer request, no manual workflow dispatch, which forces a re-review);
-   report the fix commits as unreviewed by the bot. Comments a bot posts on its own on a later head are still
-   collected (2) and settled in that same pass.
-2. **Collect every comment.** Reviewers leave feedback in four places; a missed one is how threads stay unresolved:
-   - top-level PR comments: `gh pr view <n> --json comments` (`--comments` cannot take `--json`);
-   - inline review comments: `gh api repos/{owner}/{repo}/pulls/<n>/comments --paginate`;
-   - reviews, including bodies with no inline comment: `gh api repos/{owner}/{repo}/pulls/<n>/reviews --paginate`;
-   - threads and their resolution state: the query in 4.
-3. **Verify, fix and reply.** Check each finding against the code and give it a verdict: real, or wrong with the
-   evidence. Do not ask the user. For each comment, in order:
+   Check in with `for i in $(seq 30); do [ -f /tmp/ci-<n>.exit ] && break; sleep 10; done; cat /tmp/ci-<n>.exit /tmp/ci-<n>.err 2>/dev/null` until the exit file exists (0 is green). Check-ins are one wait, not rounds. Anything but green → [`FAILURES.md`](FAILURES.md#ci).
+   **Review bot.** If the repo's docs describe a bot reviewing outside the required checks, wait (one bounded wait) for its review of the PR head SHA, requesting one the documented way if none exists. Still none: blocker. The bot is done after its first review, whatever the bot does on later pushes: after a fix push, neither wait for nor request another review (no label, no reviewer request, no manual workflow dispatch, which forces a re-review). Comments it posts on its own later are still collected and settled in that pass.
+2. **Collect every comment.** Feedback lives in four places:
+   - top-level: `gh pr view <n> --json comments`;
+   - inline: `gh api repos/{owner}/{repo}/pulls/<n>/comments --paginate`;
+   - reviews: `gh api repos/{owner}/{repo}/pulls/<n>/reviews --paginate`;
+   - threads: the query in 4.
+3. **Verify, fix, reply.** Judge each finding against the code: real, or wrong with evidence. Don't ask the user.
    - **fix it** when it is real, scoped to what it asks;
-   - **never change code for a wrong one**, even when the fix looks harmless: a wrong claim gets a reply, not a commit;
-   - **reply** with what you changed and where (a commit reference), or with the evidence that the claim is wrong.
-     Every comment gets one of the two; a "done" reply always points at a real change. List dismissed findings and
-     their evidence in the report, so the user can overrule one.
-   - Push the fixes, in their own call, before replying or resolving: a thread resolved against unpushed work is a
-     lie, and a hook blocks a reply or resolve while the branch is ahead of its pushed copy.
-4. **Resolve every thread** through GraphQL (`gh` has no stable verb for it; `owner` and `repo` come from the origin
-   remote). List threads:
+   - **never change code for a wrong one**: a wrong claim gets a reply, not a commit;
+   - **reply** with the change and its commit, or the evidence. List dismissed findings in the report.
+   - Push the fixes, in their own call, before replying or resolving: a hook blocks both while the branch is ahead of its pushed copy.
+4. **Resolve every thread** through GraphQL. List:
 
    ```bash
    gh api graphql --paginate -F owner=<owner> -F name=<repo> -F pr=<N> -f query='
@@ -262,8 +149,7 @@ wait runs detached and you check in on it in calls of at most 5 minutes.
    }'
    ```
 
-   Resolve each unresolved thread you have addressed, `isOutdated: true` ones included; when the reviewer asked a
-   question, reply first:
+   Resolve each addressed thread, outdated ones included, replying first to a question:
 
    ```bash
    gh api graphql -f query='
@@ -271,29 +157,23 @@ wait runs detached and you check in on it in calls of at most 5 minutes.
      -F id=<THREAD_ID>
    ```
 
-   **Blocker:** a comment that needs a decision only the user can make stays unresolved and is named in the report.
-   A single named blocker beats a false "all clear".
-5. **Prove it.** Re-run the thread query: the count of `isResolved: false` threads is zero apart from named blockers,
-   otherwise back to 3. Then one CI wait (1) after the last push.
+   A comment needing the user's decision stays unresolved, named as a **blocker**. One named blocker beats a false all-clear.
+5. **Prove it.** Rerun the thread query: zero `isResolved: false` beyond named blockers, else back to 3. Then one CI wait after the last push.
 
-Each pass through 1–5 is a round under **Bound the loop**. **Green mode ends here**: go to step 12.
+Each pass through 1–5 is a round. **Green mode ends here**: step 12.
 
 ## 9. Check the merge gate (auto)
 
-Re-check right before merging; a reviewer or CI may have moved since step 8. Every line must hold for one head SHA
-(`gh pr view <n> --json headRefOid,isDraft,state,mergeable,mergeStateStatus,reviewDecision`):
+Re-check right before merging. Every line holds for one head SHA (`gh pr view <n> --json headRefOid,isDraft,state,mergeable,mergeStateStatus,reviewDecision`):
 
-- The PR is open and not a draft.
-- **CI is green**: `gh pr checks <n>` shows no `fail`, `pending` or `cancel` (`skipping` is fine); a network error
-  is retried as in [`FAILURES.md`](FAILURES.md#ci), never read as a state.
-- **Zero unresolved threads** by the 8.4 query, and no named blockers.
-- **No unhandled feedback**: re-collect comments and reviews (8.2); `reviewDecision` is not `CHANGES_REQUESTED`.
+- Open, not a draft.
+- **CI green**: `gh pr checks <n>` shows no `fail`, `pending` or `cancel` (`skipping` is fine). A network error is retried as in [`FAILURES.md`](FAILURES.md#ci), never read as a state.
+- **Zero unresolved threads** (8.4), no named blockers.
+- **No unhandled feedback** (8.2); `reviewDecision` isn't `CHANGES_REQUESTED`.
 - **Review bot**: the review bot (8.1) is done.
-- `mergeable` is `MERGEABLE` and `mergeStateStatus` is `CLEAN` or `HAS_HOOKS`.
+- `mergeable` is `MERGEABLE`, `mergeStateStatus` is `CLEAN` or `HAS_HOOKS`.
 
-When a line fails, act as [`FAILURES.md`](FAILURES.md#merge-gate) says and check the gate again.
-
-Each gate round counts under **Bound the loop**. Done when every gate line holds for one head SHA.
+A failing line → [`FAILURES.md`](FAILURES.md#merge-gate), then check again. Each gate round counts.
 
 ## 10. Merge (auto)
 
@@ -303,42 +183,27 @@ Each gate round counts under **Bound the loop**. Done when every gate line holds
    gh pr merge <n> --squash --match-head-commit <headRefOid>
    ```
 
-   When the repo disallows squash (`gh repo view --json squashMergeAllowed`), use the allowed method (`--merge` or
-   `--rebase`). `--match-head-commit` makes GitHub refuse the merge when a push landed after the gate check; on that
-   refusal go back to step 9 (a gate round). Leave out `--delete-branch`: it would check out `<default>` in the main
-   checkout, which is already there. Done when `gh pr view <n> --json state,mergeCommit` shows `MERGED`.
+   Squash disallowed (`gh repo view --json squashMergeAllowed`) → the allowed method. A refusal means a push landed after the gate: back to step 9. No `--delete-branch`: it checks out `<default>` in the main checkout. Done when `state` is `MERGED`.
 
-2. **Issues.** Every issue in `gh pr view <n> --json closingIssuesReferences` is closed: confirm with
-   `gh issue view <N> --json state`, and close one GitHub left open with
-   `gh issue close <N> --comment "Fixed by <merge commit URL>"`. Every other issue the PR body references
-   (`Part of #N`, a bare `#N`) is closed the same way only when this merge fully resolves it; otherwise it gets a
-   progress comment naming the merge commit and what remains. A post-deploy issue (step 5) stays open with its label;
-   when the repo's format names the merge commit, fill it in now.
-3. **Main checkout.** Find it with `git worktree list` (first entry). When it is clean and on `<default>`,
-   `git -C <main checkout> pull --ff-only`; otherwise leave it and say so.
+2. **Issues.** Every `closingIssuesReferences` issue is closed; close any GitHub left open with `gh issue close <N> --comment "Fixed by <merge commit URL>"`. Other referenced issues close only if fully resolved, else get a progress comment. A post-deploy issue stays open, merge commit filled in.
+3. **Main checkout** (first in `git worktree list`). Clean and on `<default>` → `git -C <main checkout> pull --ff-only`; else leave it and say so.
 
-Leave the worktree, its branch and its dev servers as they are: step 11 removes them, only in `cleanup` mode.
-
-Done when the PR is merged and every issue is closed or commented as above.
+The worktree, branch and dev servers stay: only `cleanup` removes them.
 
 ## 11. Clean up (cleanup)
 
-Cleanup mode runs this step only, with the repo's worktree tool: follow [`CLEANUP.md`](CLEANUP.md). Done when the
-worktree is removed or kept with a reason.
+Only this step runs, with the repo's worktree tool: follow [`CLEANUP.md`](CLEANUP.md).
 
 ## 12. Report
 
-- the PR URL and mode; in auto, the merge commit, or the blocker that stopped the merge with what was tried and the
-  next step;
-- the committed files, and the files left behind with the reason;
-- on an existing PR, the `<default>` merge result (clean, or what conflicted and how it was resolved);
-- each review finding and every comment, and what it got: fixed in `<commit>`, or the reasoned reply;
-- the issues linked, and in auto the issues closed or commented;
-- the checks that ran (each failure and its fix, and any that did not run) and the final CI result, or CI pending in
-  draft mode;
-- the unresolved-thread count and any blocker;
-- the overlap notes (step 7): shared files whose hunks were apart;
+- PR URL and mode; in auto, the merge commit or the blocker, what was tried and the next step;
+- files committed, and files left behind with why;
+- on an existing PR, the `<default>` merge result;
+- every finding and comment, and what it got: `<commit>` or the reasoned reply;
+- issues linked; in auto, closed or commented;
+- checks run (failures and fixes, any skipped) and final CI, or pending in draft;
+- unresolved threads and blockers;
+- overlap notes (step 7);
 - the fix commits the review bot (8.1) did not review;
-- in auto, the main checkout fast-forward or why it was skipped, and that the worktree stays for `/retro` until
-  `/shippediduda cleanup #<n>`;
-- in cleanup, the worktree removal or why it was kept.
+- in auto, the main checkout pull, and that the worktree stays for `/retro` until `/shippediduda cleanup #<n>`;
+- in cleanup, the removal or why it was kept.
