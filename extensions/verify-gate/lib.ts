@@ -9,14 +9,13 @@ import { isLimitError } from "../auto-continue/lib.ts";
 export type Mode = "on" | "full" | "off";
 // A reviewer that never reports back within REVIEW_TIMEOUT_MS is not verified instead of wedging the gate.
 export const REVIEW_TIMEOUT_MS = 10 * 60_000;
-// The repo's check: still running after CHECK_TIMEOUT_MS it is killed (not verified); a failing one goes back to the
-// agent for fixing until CHECK_ROUNDS rounds have failed it, in any mode.
+// The repo's check: still running after its cap (CHECK_TIMEOUT_MS unless `pibbi.verifyGate.checkTimeoutMinutes` sets
+// one) it is killed (not verified); a failing one goes back to the agent for fixing until CHECK_ROUNDS rounds have
+// failed it, in any mode. The prove-it-works agent gets the same cap.
 export const CHECK_TIMEOUT_MS = 10 * 60_000;
 export const CHECK_ROUNDS = 3;
 // The characters of a failing check's output kept in the report; the rest goes to a log file.
 export const CHECK_TAIL = 1500;
-// The prove-it-works agent gets the check's cap; past PROVE_TIMEOUT_MS it is not verified.
-export const PROVE_TIMEOUT_MS = CHECK_TIMEOUT_MS;
 
 // Lockfiles and pi's own per-repo runtime state (e.g. remote-pi writes .pi/remote-pi/config.json) are never reviewed...
 const IGNORED = /\.lock$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$|(^|\/)\.pi\//i;
@@ -60,6 +59,7 @@ export function reviewersFor(diff: FileChange[], full = false): Reviewer[] {
 
 export const CHECK_KEY = "pibbi.verifyGate.check";
 export const PROVE_KEY = "pibbi.verifyGate.proveItWorks";
+export const TIMEOUT_KEY = "pibbi.verifyGate.checkTimeoutMinutes";
 
 const verifyGateConfig = (json: string | undefined): any => {
 	try {
@@ -80,12 +80,21 @@ export function gateSettings(json: string | undefined): { mode: Mode } {
 // work and name themselves in `deprecated`. A broken legacy file sets `error`, so the caller fails closed.
 // `prove`: the skill named by `pibbi.verifyGate.proveItWorks`, which verify_gate has one agent follow once the check
 // passes; unset or empty, that stage is skipped.
-export type CheckConfig = { command?: string; deprecated?: string; error?: string; prove?: string };
+// `timeoutMs`: the check's and prove-it-works agent's cap from `pibbi.verifyGate.checkTimeoutMinutes`; unset, they
+// get CHECK_TIMEOUT_MS. A value that is not a positive number up to MAX_TIMEOUT_MINUTES keeps the default and sets
+// `warning`: past that, Node's setTimeout (2^31-1 ms) fires at once and would kill the check immediately.
+export type CheckConfig = { command?: string; deprecated?: string; error?: string; prove?: string; timeoutMs?: number; warning?: string };
 export function checkConfig(settings: string | undefined, gateFile: string | undefined): CheckConfig {
 	const cfg = verifyGateConfig(settings);
 	const prove = nonEmpty(cfg?.proveItWorks)?.trim();
 	const check = checkCommand(cfg, gateFile);
-	return prove ? { ...check, prove } : check;
+	return { ...check, ...(prove ? { prove } : {}), ...checkTimeout(cfg?.checkTimeoutMinutes) };
+}
+export const MAX_TIMEOUT_MINUTES = Math.floor((2 ** 31 - 1) / 60_000);
+function checkTimeout(minutes: unknown): Pick<CheckConfig, "timeoutMs" | "warning"> {
+	if (minutes === undefined) return {};
+	if (typeof minutes === "number" && minutes > 0 && minutes <= MAX_TIMEOUT_MINUTES) return { timeoutMs: minutes * 60_000 };
+	return { warning: `${TIMEOUT_KEY} must be a positive number of minutes, at most ${MAX_TIMEOUT_MINUTES}; using ${CHECK_TIMEOUT_MS / 60_000}` };
 }
 function checkCommand(cfg: any, gateFile: string | undefined): CheckConfig {
 	const check = nonEmpty(cfg?.check);
@@ -291,6 +300,7 @@ export function repoReport(r: {
 	judgement: Judgement;
 	spent: boolean;
 	deprecated?: string;
+	warning?: string;
 	skill?: string;
 	proveReport?: string;
 }): { line: string; text: string } {
@@ -301,12 +311,14 @@ export function repoReport(r: {
 		...(r.judgement.prove ? [`Prove-it-works ${r.judgement.prove}`] : []),
 		...(r.spent ? ["reviewed earlier"] : []),
 	].join(" · ");
-	const deprecated = r.deprecated ? ` (\`${r.deprecated}\` is deprecated; set ${CHECK_KEY} in .pi/settings.json, files arrive as "$@")` : "";
+	const notes =
+		(r.deprecated ? ` (\`${r.deprecated}\` is deprecated; set ${CHECK_KEY} in .pi/settings.json, files arrive as "$@")` : "") +
+		(r.warning ? ` (${r.warning})` : "");
 	const ran = typeof r.check === "object" ? r.check : undefined;
 	const checkText = ran && !ran.ok ? `#### Checks \`${ran.command}\` (exit ${ran.code})\n\`\`\`\n${ran.output}\n\`\`\`\n\n` : "";
 	const sections = r.reviewers.map((who) => `#### ${who}\n${r.reports[who]}`).join("\n\n");
 	const proveText = r.proveReport === undefined ? "" : `\n\n#### Prove-it-works (\`${r.skill}\` skill)\n${r.proveReport}`;
-	return { line: `${r.root}: ${status}${deprecated}`, text: `### ${r.root}\n${status}${deprecated}\n\n${checkText}${sections}${proveText}` };
+	return { line: `${r.root}: ${status}${notes}`, text: `### ${r.root}\n${status}${notes}\n\n${checkText}${sections}${proveText}` };
 }
 
 // One verdict for a round over several repos.

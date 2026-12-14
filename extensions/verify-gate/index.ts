@@ -26,7 +26,6 @@ import {
 	nextStep,
 	overall,
 	PROVE_KEY,
-	PROVE_TIMEOUT_MS,
 	provePrompt,
 	retryable,
 	repoReport,
@@ -255,7 +254,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		const { command, error } = c.check;
 		if (error) return { command: command ?? "check", ok: false, code: 1, output: error };
 		if (command === undefined) return "unconfigured";
-		const r = await exec("bash", ["-c", command, "check", ...c.tests], { cwd: c.root, timeout: CHECK_TIMEOUT_MS });
+		const cap = c.check.timeoutMs ?? CHECK_TIMEOUT_MS;
+		const r = await exec("bash", ["-c", command, "check", ...c.tests], { cwd: c.root, timeout: cap });
 		const out = `${r.stdout}\n${r.stderr}`.trim();
 		const ok = !r.killed && r.code === 0;
 		// Failing output past the tail goes to a log file the report names; a passing check's output is never shown.
@@ -267,7 +267,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 				.then(() => true, () => false);
 			tail = `…${out.slice(-CHECK_TAIL)}${saved ? `\n(full output: ${log})` : ""}`;
 		}
-		const output = (r.killed ? `(killed after ${CHECK_TIMEOUT_MS / 60_000} minutes)\n` : "") + tail;
+		const output = (r.killed ? `(killed after ${cap / 60_000} minutes)\n` : "") + tail;
 		return { command, ok, code: r.code, output, killed: r.killed };
 	}
 
@@ -442,7 +442,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 						return retryable(text, "FINDINGS") ? runAgent(r, prompts[r], c.root, REVIEW_TIMEOUT_MS) : text;
 					};
 					const reviewing = Promise.all(reviewers.map(runReviewer));
-					const proving = skill ? runAgent(PROVER, provePrompt(skill, c), c.root, PROVE_TIMEOUT_MS) : undefined;
+					const proving = skill ? runAgent(PROVER, provePrompt(skill, c), c.root, c.check.timeoutMs ?? CHECK_TIMEOUT_MS) : undefined;
 					const [texts, proveReport] = await Promise.all([reviewing, proving]);
 					const reports = Object.fromEntries(reviewers.map((r, i) => [r, texts[i]])) as Partial<Record<Reviewer, string>>;
 					const j = judge(reports, check, proveReport);
@@ -471,7 +471,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 						failing.add(c.root);
 						failedRounds.set(c.root, (failedRounds.get(c.root) ?? 0) + 1);
 					}
-					const { line, text } = repoReport({ root: c.root, check, reviewers, reports, judgement: j, spent, deprecated: c.check.deprecated, skill, proveReport });
+					const { line, text } = repoReport({ root: c.root, check, reviewers, reports, judgement: j, spent, deprecated: c.check.deprecated, warning: c.check.warning, skill, proveReport });
 					return {
 						verdict: j.verdict,
 						checkFailed: j.checksOk === false,
