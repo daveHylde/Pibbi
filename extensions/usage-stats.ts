@@ -48,8 +48,8 @@ const SECRET_MASKS: Array<[RegExp, string]> = [
 	[/(\/\/[^\s:/@]+):[^\s@/]+@/g, "$1:***@"],
 	[/\b(ghp_|gho_|ghs_|github_pat_|sk-|xox)[A-Za-z0-9_-]+/g, "$1***"],
 	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)=)("[^"]*"|'[^']*'|\S+)/gi, "$1***"],
-	[/(--password)(\s+|=)\S+/gi, "$1$2***"],
-	[/(^|\s)-p\S+/g, "$1-p***"],
+	[/(--password)(\s+|=)("[^"]*"|'[^']*'|\S+)/gi, "$1$2***"],
+	[/(^|\s)-p("[^"]*"|'[^']*'|\S+)/g, "$1-p***"],
 ];
 
 type Finding = { reviewer: string; text: string };
