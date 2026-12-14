@@ -26,6 +26,8 @@ function harness(opts: { reply: string; entries?: unknown[]; name?: string }) {
 	const execs: string[][] = [];
 	const entries: unknown[] = opts.entries ?? [];
 	let name: string | undefined = opts.name;
+	let editor = "";
+	const keyListeners: ((data: string) => unknown)[] = [];
 	const pi = {
 		on: (n: string, h: any) => handlers.set(n, h),
 		exec: async (cmd: string, args: string[]) => {
@@ -42,6 +44,10 @@ function harness(opts: { reply: string; entries?: unknown[]; name?: string }) {
 	const ctx = {
 		hasUI: true,
 		mode: "tui",
+		ui: {
+			onTerminalInput: (l: (data: string) => unknown) => (keyListeners.push(l), () => {}),
+			getEditorText: () => editor,
+		},
 		model: { provider: "p", id: "m" },
 		sessionManager: { getEntries: () => entries },
 		modelRegistry: {
@@ -51,7 +57,14 @@ function harness(opts: { reply: string; entries?: unknown[]; name?: string }) {
 	taskName(pi as never);
 	const fire = (n: string, event: any) => handlers.get(n)!(event, ctx);
 	const settle = () => new Promise((r) => setTimeout(r, 10));
-	return { fire, settle, execs, entries, ctx, getName: () => name, pi };
+	/** What typing `/name <n>` and pressing Enter does: the keypress sees the text, then Pi clears it and sets the name. */
+	const typeName = (n: string) => {
+		editor = `/name ${n}`;
+		for (const l of keyListeners) l("\r");
+		editor = "";
+		pi.setSessionName(n);
+	};
+	return { fire, settle, execs, entries, ctx, getName: () => name, pi, typeName };
 }
 
 test("a new task names the session and labels the herdr pane and tab", async () => {
@@ -80,12 +93,16 @@ test("SAME keeps the name", async () => {
 test("a /name set by the user stops auto-naming, also after a restart", async () => {
 	const h = harness({ reply: "Auto name" });
 	await h.fire("session_start", {});
-	h.pi.setSessionName("My name"); // what /name does
+	h.typeName("My name");
 	await h.settle();
 	await h.fire("input", { text: "something new", source: "interactive" });
 	await h.settle();
 	assert.equal(h.getName(), "My name");
-	assert.deepEqual(h.entries.at(-1), { type: "custom", customType: "pibbi-task-name", data: { manual: true } });
+	assert.deepEqual(h.entries.at(-1), {
+		type: "custom",
+		customType: "pibbi-task-name",
+		data: { manual: true, name: "My name" },
+	});
 
 	const restarted = harness({ reply: "Auto name", entries: h.entries, name: "My name" });
 	await restarted.fire("session_start", {});
@@ -94,13 +111,56 @@ test("a /name set by the user stops auto-naming, also after a restart", async ()
 	assert.equal(restarted.getName(), "My name");
 });
 
+test("a name another extension sets is not a /name: auto-naming carries on and herdr keeps its labels", async () => {
+	process.env.HERDR_ENV = "1";
+	process.env.HERDR_PANE_ID = "w1:p1";
+	process.env.HERDR_TAB_ID = "w1:t1";
+	const h = harness({ reply: "Footer gauge" });
+	h.pi.setSessionName("main"); // a project extension naming the session after its git branch
+	await h.fire("session_start", {});
+	await h.settle();
+	assert.deepEqual(h.execs, []);
+	assert.deepEqual(h.entries, []);
+
+	await h.fire("input", { text: "fix the footer gauge", source: "interactive" });
+	await h.settle();
+	assert.equal(h.getName(), "Footer gauge");
+	assert.deepEqual(h.execs, [
+		["herdr", "pane", "rename", "w1:p1", "Footer gauge"],
+		["herdr", "tab", "rename", "w1:t1", "Footer gauge"],
+	]);
+
+	const restarted = harness({ reply: "Other task", entries: h.entries, name: "main" });
+	await restarted.fire("session_start", {});
+	assert.deepEqual(restarted.execs, []);
+	await restarted.fire("input", { text: "now something else", source: "interactive" });
+	await restarted.settle();
+	assert.equal(restarted.getName(), "Other task");
+});
+
+test("/name still wins over an extension-set name", async () => {
+	const h = harness({ reply: "Auto name" });
+	h.pi.setSessionName("main");
+	await h.fire("session_start", {});
+	h.typeName("My name");
+	await h.settle();
+	await h.fire("input", { text: "something new", source: "interactive" });
+	await h.settle();
+	assert.equal(h.getName(), "My name");
+	assert.deepEqual(h.entries.at(-1), {
+		type: "custom",
+		customType: "pibbi-task-name",
+		data: { manual: true, name: "My name" },
+	});
+});
+
 test("a long /name still gives herdr a three-word label", async () => {
 	process.env.HERDR_ENV = "1";
 	process.env.HERDR_PANE_ID = "w1:p1";
 	process.env.HERDR_TAB_ID = "w1:t1";
 	const h = harness({ reply: "SAME" });
 	await h.fire("session_start", {});
-	h.pi.setSessionName("Review the folio of all the worktrees");
+	h.typeName("Review the folio of all the worktrees");
 	await h.settle();
 	assert.equal(h.getName(), "Review the folio of all the worktrees");
 	assert.deepEqual(h.execs.slice(-2), [

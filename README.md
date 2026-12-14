@@ -838,8 +838,10 @@ the session's model, in the background and at minimal reasoning, whether it
 starts a new task; when it does, the session name becomes a short task name,
 starting with the issue number when the prompt gives one. A `/name` you set
 yourself wins and stops auto-naming for that session, also after a restart.
-Whenever the name changes inside herdr, this pane and its tab take the name as
-their label.
+A name another extension sets (a project naming sessions after their git
+branch, say) is not a `/name`: auto-naming carries on and herdr keeps its
+labels. Whenever the name changes to a task name or a `/name` inside herdr,
+this pane and its tab take the name as their label.
 
 Subagents, workflows and `pi -p` runs are left alone.
 

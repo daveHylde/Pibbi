@@ -5,7 +5,11 @@
  * task; when it does, the session name (the one /resume and /name show) becomes a task name of at most three words. A /name you set
  * yourself wins: auto-naming stops for that session, also after a restart.
  *
- * Whenever the session name changes, by either route, inside herdr (HERDR_ENV=1) this pane and its tab get its first
+ * Pi runs /name before any extension event sees the prompt, so a /name is recognised by the editor text at the
+ * submitting keypress: `/name <the new name>`. A name another extension sets (a project naming sessions after their
+ * git branch, say) is neither: auto-naming carries on, and herdr keeps its labels.
+ *
+ * Whenever the session name changes to a task name or a /name, inside herdr (HERDR_ENV=1) this pane and its tab get its first
  * three words as their label.
  *
  * Headless sessions (subagents, workflows, `pi -p`) are left alone: they share the pane of the session that started them.
@@ -34,6 +38,14 @@ export function parseAnswer(answer: string): string | undefined {
 	return short.length > 40 ? undefined : short;
 }
 
+/** The name a `/name` command line sets, normalised as Pi stores it. */
+export function nameArg(text: string): string {
+	return text
+		.replace(/^\s*\/name\s*/, "")
+		.replace(/[\r\n]+/g, " ")
+		.trim();
+}
+
 export function namingPrompt(current: string | undefined, prompt: string): string {
 	return [
 		"You name a coding agent's session after its current task.",
@@ -54,6 +66,8 @@ export function namingPrompt(current: string | undefined, prompt: string): strin
 export default function (pi: ExtensionAPI) {
 	let manual = false; // the user named this session with /name
 	let autoName: string | undefined; // the last name this extension set
+	let submitted = ""; // the editor text at the last keypress: what Enter submits
+	let stopListening: (() => void) | undefined;
 
 	const herdrIds = () =>
 		process.env.HERDR_ENV === "1" ? { pane: process.env.HERDR_PANE_ID, tab: process.env.HERDR_TAB_ID } : undefined;
@@ -72,7 +86,7 @@ export default function (pi: ExtensionAPI) {
 	async function nameTask(prompt: string, ctx: ExtensionContext) {
 		const model = ctx.model;
 		if (!model) return;
-		const current = pi.getSessionName();
+		const current = autoName;
 		try {
 			const reply = await ctx.modelRegistry
 				.streamSimple(
@@ -90,8 +104,8 @@ export default function (pi: ExtensionAPI) {
 			const name = parseAnswer(text);
 			if (!name || name === current) return;
 			autoName = name;
+			pi.appendEntry(ENTRY, { manual: false, name });
 			pi.setSessionName(name);
-			pi.appendEntry(ENTRY, { manual: false });
 		} catch {
 			// Naming is cosmetic: a failed call leaves the name as it was.
 		}
@@ -102,11 +116,18 @@ export default function (pi: ExtensionAPI) {
 		const last = ctx.sessionManager
 			.getEntries()
 			.filter((e) => e.type === "custom" && e.customType === ENTRY)
-			.at(-1) as { data?: { manual?: boolean } } | undefined;
+			.at(-1) as { data?: { manual?: boolean; name?: string } } | undefined;
 		manual = last?.data?.manual === true;
 		const name = pi.getSessionName();
-		if (!manual) autoName = name;
-		if (name) await labelHerdr(name);
+		// Entries before names were stored mean the name was ours.
+		const ours = last !== undefined && (last.data?.name === undefined || last.data.name === name);
+		autoName = ours && !manual ? name : undefined;
+		stopListening?.();
+		stopListening = ctx.ui.onTerminalInput(() => {
+			submitted = ctx.ui.getEditorText();
+			return undefined;
+		});
+		if (name && ours) await labelHerdr(name);
 	});
 
 	pi.on("input", async (event, ctx) => {
@@ -118,10 +139,13 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_info_changed", async (event, ctx) => {
 		if (!interactive(ctx) || !event.name) return;
-		if (event.name !== autoName && !manual) {
+		const typed = /^\s*\/name\s/.test(submitted) && nameArg(submitted) === event.name;
+		submitted = "";
+		if (typed) {
 			manual = true;
-			pi.appendEntry(ENTRY, { manual: true });
-		}
+			autoName = undefined;
+			pi.appendEntry(ENTRY, { manual: true, name: event.name });
+		} else if (event.name !== autoName) return; // another extension's name: not ours to show
 		await labelHerdr(event.name);
 	});
 }
