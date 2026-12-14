@@ -119,14 +119,16 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 	assert.match(body, /`origin\/spec\/<spec-n>-…` when the ticket has a parent spec and that branch exists, else `origin\/main`/);
 });
 
-test("/implement-spec has no herdr modes, only spec gate, integration branch, resume, RESUME.md and verify_gate", () => {
+test("/implement-spec has no herdr modes, only spec gate, integration branch, resume, RESUME.md, committed red check and verify_gate", () => {
 	const prompt = prompts().get("implement-spec")!;
 	const rules = [...prompt.body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
-	assert.deepEqual(rules, ["Published spec only.", "Integration branch.", "Exists → resume.", "RESUME.md.", "One review, at the end."]);
+	assert.deepEqual(rules, ["Published spec only.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end."]);
 	assert.doesNotMatch(prompt.body, /herdr|`window`|`owner`|`subagents`|\bmode\b/i);
 	assert.equal(frontmatter(path.join(PACKAGE_ROOT, "prompts", "implement-spec.md"))["argument-hint"], "<spec>");
 	assert.match(prompt.body, /`spec\/<n>-<slug>`[^\n]*from `origin\/main`[^\n]*own worktree[^\n]*based on the integration branch/);
 	assert.match(prompt.body, /check which tickets are already merged, and pick up at the frontier/);
+	// Manifest and config tickets get a lasting invariant test, not a /tmp script that dies with the session.
+	assert.match(prompt.body, /commit the failing check before the change[^\n]*manifests and config[^\n]*invariant test in the repo's own suite[^\n]*never a throwaway script/);
 	// verify_gate replaces Matt's code-review step, named not numbered, and its report replaces code-review's on the PR.
 	assert.match(prompt.body, /In place of the skill's `code-review` step, call `verify_gate` on the integration worktree once every ticket is merged/);
 	assert.match(prompt.body, /one fresh implementer, then call `verify_gate` again/);
