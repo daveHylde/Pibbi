@@ -4,7 +4,7 @@
  * and name, plus a write count on `subagent_writes`. Never network, and never
  * content except one thing: a `findings` line (name: the repo) carries each
  * verify-gate reviewer finding's reviewer and short text (at most 20, each cut
- * to 200 characters), which `/retro` reads to turn repeats into checks.
+ * to 200 characters), which `/retro flush` reads to turn repeats into checks.
  *
  * Kinds: `tool` (call by name), `tool_error`, `skill` (a SKILL.md read or a
  * `/skill:` command), `command` (prompt templates via the input event, extension

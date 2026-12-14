@@ -70,7 +70,7 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // timeout is not verified. It runs on every verify_gate round, like the check. Unset, the stage is skipped silently.
 // Every round ends in one verdict (passed, problems found, not verified), posted through `conclude`. Each reviewer
 // finding (its `<file>:<line> — <short text>` line, `findingsOf`) also goes to usage stats as a `findings` event per
-// repo, which /retro reads to propose checks for repeats. /shippediduda calls the blocking `verify_gate` tool before pushing: it
+// repo, which /retro flush reads to propose checks for repeats. /shippediduda calls the blocking `verify_gate` tool before pushing: it
 // reviews the whole branch (from its fork point off the default branch, sized over that diff) in the given repo and returns the findings as
 // the tool result, so the agent fixes and calls it again inside the same turn. A ship (`shipping`) is part of the task: it
 // reviews only if neither /verify nor an earlier ship has spent the branch's review round, and its later rounds run the checks only. For every git repo touched during the task
@@ -446,7 +446,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					const [texts, proveReport] = await Promise.all([reviewing, proving]);
 					const reports = Object.fromEntries(reviewers.map((r, i) => [r, texts[i]])) as Partial<Record<Reviewer, string>>;
 					const j = judge(reports, check, proveReport);
-					// Every reviewer finding goes to usage stats, so /retro can spot repeats and propose a check for them. A
+					// Every reviewer finding goes to usage stats, so /retro flush can spot repeats and propose a check for them. A
 					// reviewer that never reported marks the line with its timeout report instead, so the round keeps its history;
 					// a refused spawn (a package update) marks nothing — it is not the repo's review history.
 					const found = reviewers.flatMap((r) => {

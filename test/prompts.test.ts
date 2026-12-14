@@ -615,6 +615,45 @@ test("/retro runs Pibbi's context report from a path an installed Pibbi resolves
 	assert.match(body, /\*\*Repeated reviewer findings\.\*\*/);
 });
 
+test("/retro has a note mode (the default) and a user-only flush; notes share Clibbi's file format and path", () => {
+	const body = prompts().get("retro")?.body ?? "";
+	assert.match(body, /argument-hint: "\[note\|flush\] \[context\]"/);
+	assert.match(body, /bare `\/retro` is `note`/);
+	assert.match(body, /^## Note$/m);
+	assert.match(body, /^## Flush$/m);
+	// <dir> comes from pibbi.retroNotes.dir (project over global), default ~/.local/share/retro-notes; a git <dir> syncs.
+	assert.match(body, /`<dir>` is `pibbi\.retroNotes\.dir` from Pi's settings \(project over global; `true` or no setting means the default `~\/\.local\/share\/retro-notes`\)/);
+	assert.match(body, /pull --rebase --autostash/);
+	assert.match(body, /never `add -A`/);
+	assert.match(body, /A rejected push pulls with rebase again and retries\. A rebase that conflicts[\s\S]{0,200}`git rebase --abort`/);
+	assert.match(body, /Not a git repo: notes stay local/);
+	// The same <repo> key the verify gate writes into findings lines (repoName in extensions/verify-gate/index.ts).
+	assert.match(body, /origin remote's repo name without `\.git`[\s\S]{0,80}else the main checkout's folder name[\s\S]{0,120}outside a repo, `global`/);
+	const note = body.split("## Note")[1].split("## Flush")[0];
+	assert.match(note, /Do not reread the transcript, show no card, write no code, open no PR or issue, use no subagent/);
+	// Merge at write time: open-note titles first; a match gets the evidence appended and `seen` bumped.
+	assert.ok(note.includes(`grep -L '^status:' "$dir"/<repo>/*.md 2>/dev/null | xargs -r grep -H '^title:'`));
+	assert.match(note, /A title already covers the snag:\*\* merge into that note[\s\S]{0,120}bump its `seen` by one/);
+	assert.match(note, /`<dir>\/<repo>\/<YYYY-MM-DD>-<session>-<slug>\.md`/);
+	assert.match(note, /^Pull first when `<dir>` is a git repo\.[\s\S]*Last, commit and push when `<dir>` is a git repo\.$/m);
+	assert.match(note, /first 8 characters of `\$PI_SESSION_ID`/);
+	const keys = [...note.matchAll(/^(title|kind|big|seen|session|evidence|status|pr):/gm)].map((match) => match[1]);
+	assert.deepEqual(keys, ["title", "kind", "big", "seen", "session", "evidence"]);
+	assert.match(note, /^seen: 1$/m);
+	assert.match(note, /kind: check +# check \| rule \| doc \| tool/);
+	// Only a user-invoked flush runs the real retro.
+	const flush = body.split("## Flush")[1];
+	assert.match(flush, /Run it only when the user invokes `\/retro flush`; nothing runs it on its own/);
+	assert.match(flush, /`pi <ISO-8601 UTC>` line of `<dir>\/\.last-flush`/);
+	assert.match(flush, /Pull first when `<dir>` is a git repo[\s\S]*Last, commit and push every status change, deletion and `\.last-flush`/);
+	assert.match(flush, /Rewrite only the `pi` line/);
+	assert.match(flush, /build \/ reword \/ drop \/ mark big/);
+	assert.match(flush, /highest `seen` first/);
+	assert.match(flush, /\/shippediduda/);
+	// Matt's skill supplies the lens, not the steps: it stays verbatim.
+	assert.match(body, /neither mode follows its Steps/);
+});
+
 test("Matt's suite folders hold no Pibbi skill and no Pibbi text", () => {
 	const pibbiSkills = fs.readdirSync(path.join(PACKAGE_ROOT, "skills", "pibbi")).filter((name) =>
 		fs.existsSync(path.join(PACKAGE_ROOT, "skills", "pibbi", name, "SKILL.md")),

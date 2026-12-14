@@ -8,6 +8,9 @@
  *
  * Every section is independent. A section is skipped when
  *   - `pibbi.coreRules.enabled` is false,
+ *   - it is opt-in (`optIn`) and `pibbi.<optIn>` is neither `true` nor an object:
+ *     `retro-notes` ships only with `"pibbi": { "retroNotes": true }` or
+ *     `{ "retroNotes": { "dir": "…" } }`,
  *   - its id or tag is listed in `pibbi.coreRules.disabled`, or
  *   - `pibbi.coreRules.dedup` is on (the default) and a loaded context file
  *     (AGENTS.md, …) already carries one of its marker phrases, so a
@@ -65,6 +68,8 @@ export interface CoreRule {
 	body: string;
 	/** Phrases whose presence in a loaded context file means the user already ships this rule. */
 	markers: string[];
+	/** Key under `pibbi` that must be `true` or an object (its options) for this rule to ship; unset, the rule is on by default. */
+	optIn?: string;
 }
 
 export const CORE_RULES: CoreRule[] = [
@@ -161,6 +166,15 @@ export const CORE_RULES: CoreRule[] = [
 			"Finish every caller, test and fixture the change breaks; fix root causes once, in shared code; match surrounding idiom.",
 		].join("\n"),
 	},
+	{
+		id: "retro-notes",
+		tag: "pibbi_retro_notes",
+		title: "Note retro-worthy things with /retro note (opt-in)",
+		markers: ["note retro-worthy things any time with /retro note"],
+		optIn: "retroNotes",
+		// Same text as Clibbi's SessionStart hook (CLIBBI_RETRO_NOTES=1): change both together.
+		body: "Note retro-worthy things any time with /retro note, and sweep with /retro note at session end. Process improvements (rules, docs, checks, tooling) go to a retro note, never an issue or a side PR.",
+	},
 ];
 
 /** Rule ids a subagent keeps; the rest steer the main session's delegation and reporting. */
@@ -173,6 +187,8 @@ interface ResolvedSettings {
 	enabled: boolean;
 	dedup: boolean;
 	disabled: Set<string>;
+	/** `pibbi.<key>` keys set to `true` or an object, for opt-in rules. */
+	optedIn: Set<string>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -196,10 +212,17 @@ export function resolveSettings(settings: Record<string, unknown> | undefined): 
 		}
 	}
 
+	const optedIn = new Set<string>();
+	for (const rule of CORE_RULES) {
+		const value = rule.optIn && isRecord(pibbi) ? pibbi[rule.optIn] : undefined;
+		if (rule.optIn && (value === true || isRecord(value))) optedIn.add(rule.optIn);
+	}
+
 	return {
 		enabled: typeof config.enabled === "boolean" ? config.enabled : true,
 		dedup: typeof config.dedup === "boolean" ? config.dedup : true,
 		disabled,
+		optedIn,
 	};
 }
 
@@ -226,12 +249,16 @@ export function alreadyShipped(rule: CoreRule, context: string): boolean {
 /**
  * Doctor notes: rules `pibbi.coreRules.disabled` turns off that the global
  * AGENTS.md (`agentsMd`, its content) does not state, by the same markers the
- * dedup uses. Such a rule reaches no session.
+ * dedup uses. Such a rule reaches no session. An opt-in rule the settings do not
+ * opt into is off by design, not a gap.
  */
 export function disabledRuleGaps(settings: Record<string, unknown> | undefined, agentsMd: string): string[] {
-	const { disabled } = resolveSettings(settings);
+	const { disabled, optedIn } = resolveSettings(settings);
 	const context = normalize(agentsMd);
-	return CORE_RULES.filter((rule) => (disabled.has(rule.id) || disabled.has(rule.tag)) && !alreadyShipped(rule, context)).map(
+	return CORE_RULES.filter(
+		(rule) =>
+			(!rule.optIn || optedIn.has(rule.optIn)) && (disabled.has(rule.id) || disabled.has(rule.tag)) && !alreadyShipped(rule, context),
+	).map(
 		(rule) =>
 			`Core rule off everywhere: ${rule.id} (${rule.title}) is in pibbi.coreRules.disabled, but the global AGENTS.md does not state it, so no session gets it — restate it there or re-enable it.`,
 	);
@@ -245,6 +272,7 @@ export function activeSections(
 	role?: Pick<Role, "rules">,
 ): boolean {
 	if (!settings.enabled) return false;
+	if (rule.optIn && !settings.optedIn.has(rule.optIn)) return false;
 	if (role && !ruleAllowed(role, rule.id, rule.tag)) return false;
 	if (settings.disabled.has(rule.id) || settings.disabled.has(rule.tag)) return false;
 	if (settings.dedup && alreadyShipped(rule, context)) return false;

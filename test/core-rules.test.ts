@@ -6,9 +6,9 @@ import { test } from "node:test";
 import { expect } from "./expect.ts";
 import coreRules, { CORE_RULES, disabledRuleGaps, SUBAGENT_RULES } from "../extensions/core-rules.ts";
 
-function runWith(customPrompt?: string, agentsMd?: string): Record<string, string> {
+function runWith(customPrompt?: string, agentsMd?: string, settings: Record<string, unknown> = {}): Record<string, string> {
 	let handler: Function | undefined;
-	coreRules({ getSettings: () => ({}), on: (_event, fn) => (handler = fn) });
+	coreRules({ getSettings: () => settings, on: (_event, fn) => (handler = fn) });
 	const contextFiles = agentsMd === undefined ? [] : [{ path: "/home/u/.pi/agent/AGENTS.md", content: agentsMd }];
 	const options = { sections: { pibbi_one_slice: "stale copy" } as Record<string, string>, contextFiles, customPrompt };
 	handler?.({ systemPromptOptions: options });
@@ -18,6 +18,9 @@ function runWith(customPrompt?: string, agentsMd?: string): Record<string, strin
 function run(customPrompt?: string): string[] {
 	return Object.keys(runWith(customPrompt));
 }
+
+/** Rules every main session carries with default settings: all but the opt-in ones. */
+const DEFAULT_RULES = CORE_RULES.filter((rule) => !rule.optIn);
 
 /** The always-on rule context as the model sees it: every section wrapped in its tag. */
 function rendered(): string {
@@ -72,15 +75,33 @@ test("the always-on rule context stays under 4 KB", () => {
 });
 
 test("a rule whose marker is in AGENTS.md is not rendered twice", () => {
+	const allOn = { pibbi: { retroNotes: true } };
 	for (const rule of CORE_RULES) {
-		const sections = runWith(undefined, `# My rules\n\n${rule.markers[0].toUpperCase()}: my own wording.\n`);
+		const sections = runWith(undefined, `# My rules\n\n${rule.markers[0].toUpperCase()}: my own wording.\n`, allOn);
 		expect(rule.tag in sections).toBe(false);
 		expect(Object.keys(sections).length).toBe(CORE_RULES.length - 1);
 	}
 });
 
-test("the main session carries every core rule", () => {
-	expect(run().sort()).toEqual(CORE_RULES.map((rule) => rule.tag).sort());
+test("the main session carries every core rule but the opt-in ones", () => {
+	expect(run().sort()).toEqual(DEFAULT_RULES.map((rule) => rule.tag).sort());
+	expect(CORE_RULES.filter((rule) => rule.optIn).map((rule) => rule.id)).toEqual(["retro-notes"]);
+});
+
+test("the retro-notes rule ships only with pibbi.retroNotes set to true or { dir }, never in a subagent", () => {
+	const text = "Note retro-worthy things any time with /retro note, and sweep with /retro note at session end. Process improvements (rules, docs, checks, tooling) go to a retro note, never an issue or a side PR.";
+	expect(CORE_RULES.find((rule) => rule.id === "retro-notes")?.body).toBe(text);
+	expect("pibbi_retro_notes" in runWith()).toBe(false);
+	for (const value of [false, "true", 1, ["dir"]]) {
+		expect("pibbi_retro_notes" in runWith(undefined, undefined, { pibbi: { retroNotes: value } })).toBe(false);
+	}
+	const on = { pibbi: { retroNotes: true } };
+	expect(runWith(undefined, undefined, on).pibbi_retro_notes).toBe(text);
+	expect(runWith(undefined, undefined, { pibbi: { retroNotes: { dir: "~/notes" } } }).pibbi_retro_notes).toBe(text);
+	expect("pibbi_retro_notes" in runWith('Parent.\n\n<active_agent name="general-purpose"/>\n\nTask.', undefined, on)).toBe(false);
+	expect("pibbi_retro_notes" in runWith(undefined, undefined, { pibbi: { retroNotes: true, coreRules: { disabled: ["retro-notes"] } } })).toBe(false);
+	// The rule names a command, never the flush: nothing flushes on its own.
+	expect(text.includes("flush")).toBe(false);
 });
 
 test("a subagent carries only the rules about doing the work", () => {
@@ -90,7 +111,7 @@ test("a subagent carries only the rules about doing the work", () => {
 });
 
 test("a custom system prompt without the subagent marker is the main session", () => {
-	expect(run("My own SYSTEM.md.").length).toBe(CORE_RULES.length);
+	expect(run("My own SYSTEM.md.").length).toBe(DEFAULT_RULES.length);
 });
 
 test("a disabled rule the global AGENTS.md does not state is a gap; one it states is not", () => {
@@ -102,6 +123,9 @@ test("a disabled rule the global AGENTS.md does not state is a gap; one it state
 	expect(disabledRuleGaps({}, "")).toEqual([]);
 	// Disabled by tag counts the same.
 	expect(disabledRuleGaps({ pibbi: { coreRules: { disabled: ["pibbi_output_style"] } } }, "").length).toBe(1);
+	// An opt-in rule left off is off by design: disabling it too is no gap, unless the settings opt into it.
+	expect(disabledRuleGaps({ pibbi: { coreRules: { disabled: ["retro-notes"] } } }, "")).toEqual([]);
+	expect(disabledRuleGaps({ pibbi: { retroNotes: true, coreRules: { disabled: ["retro-notes"] } } }, "").length).toBe(1);
 });
 
 test("the question field asks for paragraphs, not one blob", async () => {
