@@ -777,8 +777,11 @@ to the full window.
 | `pibbi.handoff.kickoff` | Optional first message of the new session. `<doc>` is the doc's absolute path; the focus is appended. Default: "Read the handoff document at `<doc>` and continue the work it describes." |
 
 With `path` set, `handoff_session` copies the doc there (when written
-elsewhere), commits it on the branch, and starts the new session from it. A
-detached HEAD or a non-git directory falls back to the temp doc.
+elsewhere), commits it on the branch, and starts the new session from it. On
+the default branch (`origin/HEAD`, else `main` or `master`) it leaves the doc
+untracked, and the kickoff tells the new session to move it into its
+worktree's branch. A detached HEAD or a non-git directory falls back to the
+temp doc.
 
 ## Copy-last
 
