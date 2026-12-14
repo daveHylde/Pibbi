@@ -258,15 +258,19 @@ internally, not as inbox replies.
 
 ---
 
-## Legacy: `agent_request` (Pi only, deprecated)
+## `agent_request` (Pi only): for a question that blocks your work
 
 On Pi you may see a tool called `agent_request` that takes a target + body and
-**blocks the entire turn** waiting for the peer's content reply. It still
-works but emits a deprecation warning. It blocks your turn (costs tokens and
-wall time), gives no ACK signal, and pairs badly with parallel multi-peer
-questions. **Migrate every `agent_request` to `agent_send`** + reading
-the reply when it arrives (after your current tool calls). (Claude has no
-`agent_request` — use `agent_send`.)
+**blocks the entire turn** waiting for the peer's content reply. Its
+description calls it deprecated, but use it when you cannot take another
+step until the peer answers: the answer comes back as its result. It gives up
+after 30 s unless you pass `timeout_ms`; a busy peer sees the request only
+once its current tool calls finish and then has to work out the answer, so
+set `timeout_ms` to a few minutes. For everything else use `agent_send` and
+keep working: the reply arrives as *Receiving: replies arrive later* describes.
+`agent_request` gives no ACK signal and pairs badly with parallel multi-peer
+questions. (Claude has no `agent_request`: use `agent_send` and wait for the
+reply.)
 
 ---
 

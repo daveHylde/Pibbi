@@ -7,6 +7,9 @@ import path from "node:path";
 // remote-pi writes ~/.pi/remote at load and `.pi/remote-pi/config.json` in process.cwd() on rename: keep both in a temp dir.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pibbi-remote-pi-"));
 process.env.HOME = tmp;
+process.env.REMOTE_PI_HOME = tmp;
+// A test that starts remote-pi by accident must not reach a real relay: this one refuses connections.
+process.env.REMOTE_PI_RELAY = "http://127.0.0.1:9";
 delete process.env.REMOTE_PI_DAEMON;
 process.chdir(tmp);
 const remotePi = await import("../vendor/remote-pi/dist/index.js");
@@ -34,7 +37,8 @@ function fakePi(sendMessage: (message: Message, options?: SendOptions) => void) 
 	return { pi, emit, commands, subscriptions };
 }
 
-const ctx = (hasUI: boolean) => ({ hasUI, cwd: tmp, ui: { notify: () => undefined }, abort: () => undefined });
+// No cwd: a session_start whose cwd holds a remote-pi config (the rename test writes one) joins the mesh.
+const ctx = (hasUI: boolean) => ({ hasUI, ui: { notify: () => undefined }, abort: () => undefined });
 const stale = () => {
 	throw new Error("This extension ctx is stale after session replacement or reload");
 };
@@ -58,7 +62,7 @@ test("after a subagent's run of remote-pi, /remote-pi rename and mesh messages s
 
 	remotePi._setMeshNodeForTest({ rename: async (name: string) => name });
 	try {
-		await main.commands.get("remote-pi rename")!("pibbi-174", ctx(true));
+		await main.commands.get("remote-pi rename")!("pibbi-174", { ...ctx(true), cwd: tmp });
 	} finally {
 		remotePi._setMeshNodeForTest(null);
 	}
@@ -73,9 +77,7 @@ test("a mesh message reaching a busy agent is steered into its run; one arriving
 	const sent: { message: Message; options?: SendOptions }[] = [];
 	const main = fakePi((message, options) => sent.push({ message, options }));
 	remotePi.default(main.pi);
-	// No cwd: the first test's rename wrote a config into tmp, and a session_start that sees it joins the real mesh.
-	const { cwd: _, ...noCwd } = ctx(true);
-	await main.emit("session_start", noCwd, { type: "session_start", reason: "startup" });
+	await main.emit("session_start", ctx(true), { type: "session_start", reason: "startup" });
 	const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
 	const mesh = () => sent.filter((entry) => entry.message.customType === "remote-pi:mesh-message");
 
@@ -114,8 +116,7 @@ test("a mesh message whose steer Pi rejects is kept and delivered once the run e
 		sent.push(options!);
 	});
 	remotePi.default(main.pi);
-	const { cwd: _, ...noCwd } = ctx(true);
-	await main.emit("session_start", noCwd, { type: "session_start", reason: "startup" });
+	await main.emit("session_start", ctx(true), { type: "session_start", reason: "startup" });
 	const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 	await main.emit("agent_start", ctx(true));

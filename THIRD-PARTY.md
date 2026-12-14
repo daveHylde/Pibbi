@@ -291,7 +291,9 @@ are Pibbi `dependencies` at upstream's ranges, so `vendor/` resolves them;
 All in `dist/index.js`, each marked `Pibbi patch R<n>`, plus R1's test hook
 declared in `dist/index.d.ts`; `dist/index.js.map` is upstream's and does not
 reflect them. R4 also rewrites the Pi delivery lines of
-`skills/agent-network/SKILL.md` and `README.md`. R1–R3 fix one failure: Pi caches extension
+`skills/agent-network/SKILL.md` and `README.md`, and the skill's
+`agent_request` section keeps that tool for a question that blocks work
+instead of telling agents to migrate off it. R1–R3 fix one failure: Pi caches extension
 modules, so an in-process subagent (pi-subagents) reuses remote-pi's module and
 runs its factory with its own `pi`, which goes stale when the subagent is
 disposed. Upstream then holds that stale `pi`, and the next `/remote-pi`
@@ -327,7 +329,10 @@ agent's `extensions:` allowlist or `exclude_extensions` applies.
   `agent_end` listeners unwind it keeps upstream's wait, since an older Pi
   already reports idle there and a steer would start a competing prompt. One
   loss remains: interactive Esc-abort clears Pi's steering queue, dropping a
-  message steered in but not yet handed over.
+  message steered in but not yet handed over (#214). Pi's side: `sendCustomMessage`
+  in `@earendil-works/pi-coding-agent`'s `dist/core/agent-session.js` (which
+  `deliverAs` does what, when `isStreaming` drops) and the steering polls in
+  `@earendil-works/pi-agent-core`'s `dist/agent-loop.js`.
 
 Upstream issues: [jacobaraujo7/remote_pi#363](https://github.com/jacobaraujo7/remote_pi/issues/363)
 (R1–R3); [#342](https://github.com/jacobaraujo7/remote_pi/issues/342) and its
@@ -336,6 +341,24 @@ opt-in steering PR [#343](https://github.com/jacobaraujo7/remote_pi/pull/343)
 exact-pinned dependency, point the manifest back at
 `./node_modules/remote-pi/dist`, remove the dependencies listed above that
 nothing else needs, and keep `test/remote-pi.test.ts` against the package.
+
+### Reproducing mesh behaviour with a throwaway peer
+
+A peer joins the phone relay too, under the identity in `~/.pi/remote`: set
+`REMOTE_PI_RELAY=http://127.0.0.1:9` so its relay connect fails and only the
+local mesh is joined. `pi -p` never joins; use RPC mode in a temp cwd:
+
+```bash
+d=$(mktemp -d); mkdir -p "$d/.pi/remote-pi"; cd "$d"
+echo '{"agent_name":"repro","auto_start_relay":true}' > .pi/remote-pi/config.json
+{ echo '{"type":"prompt","message":"Run `sleep 30` five times, one bash call each."}'; sleep 300; } |
+  REMOTE_PI_RELAY=http://127.0.0.1:9 timeout 320 pi --mode rpc --no-session --no-extensions \
+    -e <repo>/vendor/remote-pi/dist/index.js --model <provider>/<small model> > events.jsonl
+```
+
+It shows up in `list_peers` as `<cwd>@repro`; `agent_send` to it and read
+`events.jsonl` for the `remote-pi:mesh-message` entry against the tool calls.
+`--no-extensions` drops providers that an extension adds, so pick a built-in one.
 
 ### Refreshing the snapshot
 
