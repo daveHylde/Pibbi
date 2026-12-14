@@ -193,12 +193,13 @@ of `gh` calls. A single tool call that blocks longer than 5 minutes can be abort
 wait runs detached and you check in on it in calls of at most 5 minutes.
 
 1. **CI.** Confirm GitHub answers first: `for i in 1 2 3 4 5 6; do gh api zen >/dev/null && break; [ $i -lt 6 ] && sleep 30; done`;
-   it exits non-zero when the sixth try gets no answer, which is a blocker. Then start the watch detached, keeping
-   gh's errors and exit code:
-   `rm -f /tmp/ci-<n>.exit; (timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30 >/dev/null 2>/tmp/ci-<n>.err; echo $? >/tmp/ci-<n>.exit) >/dev/null 2>/dev/null &`
+   it exits non-zero when the sixth try gets no answer, which is a blocker. Then, in one call, wait for the CI runs of
+   the PR head and watch them detached, keeping gh's errors and exit code: a watch started before the new head's runs
+   register reads the previous head's checks and can pass while CI is still pending.
+   `head=$(gh pr view <n> --json headRefOid --jq .headRefOid); for i in $(seq 28); do runs=$(gh run list --commit "$head" --json databaseId --jq '.[].databaseId'); [ -n "$runs" ] && break; sleep 10; done; rm -f /tmp/ci-<n>.exit /tmp/ci-<n>.err; [ -n "$runs" ] || { echo "no run for $head" >/tmp/ci-<n>.err; echo 1 >/tmp/ci-<n>.exit; }; [ -n "$runs" ] && (s=0; for r in $runs; do timeout 1800 gh run watch "$r" --exit-status --interval 30 >/dev/null 2>>/tmp/ci-<n>.err || { s=$?; break; }; done; echo $s >/tmp/ci-<n>.exit) >/dev/null 2>/dev/null &`
    and check in with `for i in $(seq 30); do [ -f /tmp/ci-<n>.exit ] && break; sleep 10; done; cat /tmp/ci-<n>.exit /tmp/ci-<n>.err 2>/dev/null`
    until the exit file exists (exit 0: green). These check-ins are one wait, not rounds.
-   Any other ending — a failed check, a network error, "no checks reported", a timeout — goes to
+   Any other ending — a failed run, a network error, no run for the head, a timeout — goes to
    [`FAILURES.md`](FAILURES.md#ci); its retries and fixes are rounds under **Bound the loop**.
    **Review bot.** When the repo's docs or workflows describe a review bot that posts outside the required checks,
    CI green is not enough: wait (one bounded wait) for its review of the PR head SHA. When the PR has no review yet

@@ -13,9 +13,11 @@ rather than aborting it.
 
 The step 8.1 watch ended other than green.
 
-- **Network error** (`TLS handshake timeout`, `connection reset`, `could not resolve host`) from the watch or from any
-  later `gh pr checks <n>`: it is no CI result. Rerun the reachability loop, then the same command.
-- **"no checks reported"** right after a push: CI has not registered yet; wait a minute and rerun.
+- **Network error** (`TLS handshake timeout`, `connection reset`, `could not resolve host`) from the poll, the watch or
+  any later `gh pr checks <n>`: it is no CI result. Rerun the reachability loop, then the same command.
+- **No run for the head** (`no run for <sha>` in the error file): CI has not registered it within the poll; rerun 8.1
+  once. Still none: the repo runs no Actions CI on this PR; `gh pr checks <n>` shows what does, and no checks at all is a
+  blocker.
 - **Timeout**: check the run before waiting again.
 - **Failure**: `gh pr checks <n>` names the failed run; read its log (`gh run view <run> --log-failed`), fix the cause
   locally, commit, push, and wait again.
