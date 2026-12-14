@@ -59,6 +59,20 @@ After each batch of messages, scan the ledger. Daddy wakes only on a message, so
 - A **new peer** in `list_peers`: roll-call it.
 - A kid **drifting** from its goal: steer it back with the goal line from the ledger.
 
+## Ticket tabs in herdr
+
+When a kid, or you, runs a ticket in its own herdr tab instead of a subagent:
+
+```bash
+pane=$(herdr tab create --workspace <ws> --cwd <ticket worktree> --label "#<t> <slug>" --no-focus | jq -r .result.root_pane.pane_id)
+herdr agent start t<t> --kind pi --pane "$pane"
+herdr agent prompt t<t> "$(cat <prompt file>)"
+herdr agent wait t<t> --until done --until blocked --timeout <ms>
+```
+
+- The prompt names a report file outside the repo (`/tmp/t<t>-report.md`) that the tab writes its final report to; read that file, never the tab's TUI scrollback.
+- Track tabs by pane id and agent name: the agent's session title overwrites the tab label.
+
 ## Finish
 
 Done when every ledger goal that is not gone is confirmed done, or waiting on a user decision you have already asked. Report to the user: each goal and its outcome, decisions you made on their behalf, and what is still open.
