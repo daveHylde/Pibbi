@@ -905,10 +905,10 @@ var extensionStatusModule = defineModule({
     disabled: false
   },
   values: ({ runtime, extensionStatus, palette }) => {
-    const statuses = [...runtime.extensionStatuses.entries()].filter(([key, value]) => key !== "starship" && value.trim()).map(([key, value]) => remotePiStatus(key, value) ?? { key, text: formatExtensionStatus(key, value, extensionStatus.icons) }).filter(({ text: text2 }) => text2.trim()).slice(0, extensionStatus.maxStatuses);
+    const statuses = [...runtime.extensionStatuses.entries()].filter(([key, value]) => key !== "starship" && value.trim()).map(([key, value]) => ({ key, text: formatExtensionStatus(key, value, extensionStatus.icons) })).filter(({ text: text2 }) => text2.trim()).slice(0, extensionStatus.maxStatuses);
     if (statuses.length === 0) return void 0;
     const { separator, styles } = extensionStatus;
-    // Pibbi patch P4: the sanitizer drops a status's colour codes, so its colour becomes its style.
+    // Pibbi patch P3: the sanitizer drops a status's colour codes, so its colour becomes its style.
     for (const status of statuses) {
       if (status.style === undefined && configuredStatusValue(status.key, styles) === undefined) status.style = statusColour(runtime.rawExtensionStatuses?.get(status.key) ?? status.text);
     }
@@ -923,20 +923,6 @@ var extensionStatusModule = defineModule({
     return { statuses: content, count: `${statuses.length}` };
   }
 });
-// Pibbi patch P3: the folded remote-pi key is nf-md-access_point coloured by state, no text.
-const REMOTE_PI_STATE_STYLES = {
-  local: "#6e6e72",
-  waiting: "bold yellow",
-  paired: "bold green",
-  active: "bold cyan",
-};
-
-function remotePiStatus(key, value) {
-  const state = value.trim();
-  if (key !== "remote-pi" || !Object.hasOwn(REMOTE_PI_STATE_STYLES, state)) return undefined;
-  return { key, text: "\u{F0003}", style: REMOTE_PI_STATE_STYLES[state] };
-}
-
 function formatExtensionStatus(key, value, configuredIcons) {
   const status = splitExtensionStatusIcon(stripExtensionStatusPrefix(key, value));
   const icon = extensionStatusIcon(key, status.icon, configuredIcons);
@@ -949,7 +935,7 @@ function extensionStatusIcon(key, leadingIcon, configuredIcons) {
   const fallback = Object.hasOwn(configuredIcons, "fallback") ? configuredIcons.fallback : void 0;
   return leadingIcon ?? fallback ?? "\u{1F50C}";
 }
-// Pibbi patch P4: theme.fg's truecolor or 256-colour foreground, as a style string.
+// Pibbi patch P3: theme.fg's truecolor or 256-colour foreground, as a style string.
 function statusColour(text) {
   const sgr = /\u001b\[38;(?:2;(\d{1,3});(\d{1,3});(\d{1,3})|5;(\d{1,3}))m/u.exec(text);
   if (!sgr) return undefined;

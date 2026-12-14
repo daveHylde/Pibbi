@@ -1,7 +1,7 @@
 /**
  * Slim — keep every tool installed but cut what each request costs.
  *
- * - Lazy groups (chrome, remote, workflow, jev, memory curation) start undeclared; lsp and dbg stay eager;
+ * - Lazy groups (chrome, workflow, jev, memory curation) start undeclared; lsp and dbg stay eager;
  *   `enable_tools({group})` declares a group for the rest of the session (rebuilt from the branch's
  *   enable_tools results on session_start/session_tree, so /resume and /reload keep them).
  *   `pibbi-host.json` sets the lazy set (`lazyGroups`) and adds groups for tools Pibbi does not ship (`toolGroups`).
@@ -9,7 +9,7 @@
  *   ships; `pibbi-host.json` `descriptions`/`guidelines` add or replace them for any other tool.
  * - read without a limit defaults to READ_DEFAULT_LIMIT lines (tool_call input mutation).
  * - Skill index: descriptions shown whole; HIDDEN_SKILLS left out (`/skill:name` still
- *   works), and GROUP_SKILLS while their lazy group is off. `pibbi-host.json` hides its own: always
+ *   works). `pibbi-host.json` hides its own: always
  *   (`hiddenSkills`), only inside named checkouts (`hiddenSkillsByPath`), or everywhere but named paths
  *   (`hiddenSkillsOutside`); `prefix*` matches.
  * - Bash output cap (slim-lib/lib.ts): gh `hint:` blocks and ANSI codes stripped; output over 80 lines
@@ -86,7 +86,6 @@ const SHIPPED_GROUPS: Record<string, Group> = {
 	},
 	dbg: { match: (n) => n.startsWith("dbg_"), about: "debugger sessions (go, python, c/cpp/rust): breakpoints, step, vars, eval" },
 	lsp: { match: (n) => n.startsWith("lsp_"), about: "language server: diagnostics, definition, references, hover, symbols, rename" },
-	remote: { match: (n) => ["agent_send", "list_peers", "agent_request"].includes(n), about: "message other pi agents on the local mesh" },
 	workflow: { match: (n) => n === "SubagentWorkflow", about: "SubagentWorkflow: deterministic multi-agent workflow scripts (also saved/named workflows)" },
 	jev: { match: (n) => n === "jev", about: "jev: batched classifier judgments (choice, score, yes/no) with probabilities" },
 	memory: {
@@ -97,8 +96,6 @@ const SHIPPED_GROUPS: Record<string, Group> = {
 
 /** Skills Pibbi ships that are reached only by explicit `/skill:name` or their command; kept out of the model's index. */
 const HIDDEN_SKILLS = ["btw"];
-/** Skills that only serve one lazy group's tools: out of the index until that group is enabled. */
-const GROUP_SKILLS: Record<string, string> = { "agent-network": "remote" };
 
 const READ_DEFAULT_LIMIT = 300;
 const PARAM_DESC_MAX = 160;
@@ -200,8 +197,6 @@ export default function (pi: ExtensionAPI) {
 	const descriptions = { ...DESCRIPTIONS, ...hostAtLoad.descriptions };
 	const guidelines = { ...GUIDELINES, ...hostAtLoad.guidelines };
 	const enabled = new Set<string>();
-	/** Skill files of groups hidden from this prompt's index: enable_tools names them, since the index is fixed until the next prompt. */
-	const groupSkillFiles = new Map<string, string>();
 	let lazyGroups = resolveLazyGroups(hostAtLoad.lazyGroups, Object.keys(GROUPS), hostGroups);
 	/** Groups enable_tools describes: the lazy set at load; eager groups (lsp, dbg) are already active. */
 	const offered = Object.keys(GROUPS).filter((group) => lazyGroups.has(group));
@@ -245,11 +240,7 @@ export default function (pi: ExtensionAPI) {
 		async execute(_id, { group }) {
 			enabled.add(group);
 			const names = activate(group);
-			const skills = Object.entries(GROUP_SKILLS).filter(([name, g]) => g === group && groupSkillFiles.has(name));
-			const note = [GROUPS[group].note, ...skills.map(([name]) => `Its skill \`${name}\`: ${groupSkillFiles.get(name)}`)]
-				.filter(Boolean)
-				.map((line) => `\n${line}`)
-				.join("");
+			const note = GROUPS[group].note ? `\n${GROUPS[group].note}` : "";
 			return { content: [{ type: "text", text: `Enabled ${group}: ${names.join(", ") || "(no tools registered)"}${note}` }], details: { names, group } };
 		},
 	} as Parameters<ExtensionAPI["registerTool"]>[0]);
@@ -370,9 +361,7 @@ export default function (pi: ExtensionAPI) {
 			hostWarned = true;
 			console.warn(`slim: ignoring pibbi-host.json (${host.error})`);
 		}
-		const groupOff = (name: string) => name in GROUP_SKILLS && lazyGroups.has(GROUP_SKILLS[name]) && !enabled.has(GROUP_SKILLS[name]);
-		const hidden = (name: string) => groupOff(name) || hiddenSkill(name, cwd, HIDDEN_SKILLS, host.config);
-		for (const s of o.skills ?? []) if (groupOff(s.name) && s.filePath) groupSkillFiles.set(s.name, s.filePath);
+		const hidden = (name: string) => hiddenSkill(name, cwd, HIDDEN_SKILLS, host.config);
 		slashOnly = (o.skills ?? []).filter((s: { name: string; disableModelInvocation?: boolean }) => s.disableModelInvocation && !hidden(s.name)).map((s: { name: string }) => s.name);
 		if (o.skills) o.skills.splice(0, o.skills.length, ...o.skills.filter((s: { name: string }) => !hidden(s.name)));
 	});

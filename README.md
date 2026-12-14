@@ -134,10 +134,9 @@ Every piece is separately switchable, and no switch rewrites another:
 
 `extensions/slim.ts` keeps every tool installed but cuts what each request
 costs: short descriptions and rule bullets for the tools Pibbi ships, lazy tool
-groups (`chrome`, `remote`, `workflow`, `jev`, `memory`) that the model declares
+groups (`chrome`, `workflow`, `jev`, `memory`) that the model declares
 with `enable_tools` when it needs them (its description lists only the lazy groups), a
-300-line default for `read`, a skill index with every description whole (a lazy group's skill joins it
-when the group is enabled) followed by one line naming the slash-only skills
+300-line default for `read`, a skill index with every description whole followed by one line naming the slash-only skills
 (`disable-model-invocation`), so rules that cite `/shippediduda` resolve, bash
 output cut to head + tail with the full log on disk, rarely used todo/Agent
 parameters dropped, pi's `<tools>` list and "Be concise" line dropped and its
@@ -651,10 +650,6 @@ asserted by `npm test` and the smoke):
 - **the built-in config is the bar above** — provider glyphs for `anthropic`,
   `opencode` and `opencode-go`, the model without an icon, and
   the directory/branch pair on the right;
-- **remote-pi is one glyph** — its session, relay and peer statuses fold into
-  one `remote-pi` key (pin it with `${extension_status.remote-pi}`), drawn as
-  nf-md-access_point with no text: dim when only local, yellow while the relay
-  waits for pairing, green when paired, cyan while a device is active.
 - **a status keeps its extension's colour** — upstream strips the escape codes
   from every status, so the context budget gauge drew yellow and red as plain
   text; the first foreground colour in a status now becomes its style, unless
@@ -843,15 +838,8 @@ the session's model, in the background and at minimal reasoning, whether it
 starts a new task; when it does, the session name becomes a short task name,
 starting with the issue number when the prompt gives one. A `/name` you set
 yourself wins and stops auto-naming for that session, also after a restart.
-Whenever the name changes:
-
-- inside herdr, this pane and its tab take the name as
-  their label;
-- with remote-pi loaded, the mesh agent is renamed to a slug of it
-  (`/remote-pi rename`), so an orchestrator such as `/pibbi-daddy` addresses
-  the session by the name you see. The rename waits until the agent is idle,
-  since remote-pi cycles its relay to re-register; the name is saved per
-  folder, so a new session there starts with it until its first task.
+Whenever the name changes inside herdr, this pane and its tab take the name as
+their label.
 
 Subagents, workflows and `pi -p` runs are left alone.
 

@@ -1,13 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import taskName, { meshSlug, parseAnswer, namingPrompt, shortName } from "../extensions/task-name.ts";
-
-test("meshSlug makes a remote-pi-safe lowercase slug of at most 32 characters", () => {
-	assert.equal(meshSlug("#212 Herdr tab naming"), "212-herdr-tab-naming");
-	assert.equal(meshSlug("  Fix: the / broker @ bug  "), "fix-the-broker-bug");
-	assert.ok(meshSlug("a very long task name that goes on and on forever").length <= 32);
-	assert.equal(meshSlug("!!!"), "");
-});
+import taskName, { parseAnswer, namingPrompt, shortName } from "../extensions/task-name.ts";
 
 test("parseAnswer reads SAME as unchanged and strips quotes", () => {
 	assert.equal(parseAnswer("SAME"), undefined);
@@ -28,13 +21,11 @@ test("namingPrompt offers SAME only when the session already has a name", () => 
 	assert.doesNotMatch(namingPrompt(undefined, "rename tabs"), /SAME/);
 });
 
-function harness(opts: { reply: string; idle?: boolean; remotePi?: boolean; entries?: unknown[]; name?: string }) {
+function harness(opts: { reply: string; entries?: unknown[]; name?: string }) {
 	const handlers = new Map<string, (event: any, ctx: any) => Promise<void>>();
 	const execs: string[][] = [];
-	const sent: string[] = [];
 	const entries: unknown[] = opts.entries ?? [];
 	let name: string | undefined = opts.name;
-	let idle = opts.idle ?? true;
 	const pi = {
 		on: (n: string, h: any) => handlers.set(n, h),
 		exec: async (cmd: string, args: string[]) => {
@@ -47,14 +38,11 @@ function harness(opts: { reply: string; idle?: boolean; remotePi?: boolean; entr
 			void handlers.get("session_info_changed")!({ type: "session_info_changed", name: n }, ctx);
 		},
 		appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data }),
-		getCommands: () => (opts.remotePi === false ? [] : [{ name: "remote-pi" }]),
-		sendUserMessage: (m: string) => sent.push(m),
 	};
 	const ctx = {
 		hasUI: true,
 		mode: "tui",
 		model: { provider: "p", id: "m" },
-		isIdle: () => idle,
 		sessionManager: { getEntries: () => entries },
 		modelRegistry: {
 			streamSimple: () => ({ result: async () => ({ stopReason: "stop", content: [{ type: "text", text: opts.reply }] }) }),
@@ -63,10 +51,10 @@ function harness(opts: { reply: string; idle?: boolean; remotePi?: boolean; entr
 	taskName(pi as never);
 	const fire = (n: string, event: any) => handlers.get(n)!(event, ctx);
 	const settle = () => new Promise((r) => setTimeout(r, 10));
-	return { fire, settle, execs, sent, entries, ctx, getName: () => name, setIdle: (v: boolean) => (idle = v), pi };
+	return { fire, settle, execs, entries, ctx, getName: () => name, pi };
 }
 
-test("a new task names the session, labels the herdr pane and tab, and renames the mesh agent", async () => {
+test("a new task names the session and labels the herdr pane and tab", async () => {
 	process.env.HERDR_ENV = "1";
 	process.env.HERDR_PANE_ID = "w1:p1";
 	process.env.HERDR_TAB_ID = "w1:t1";
@@ -79,29 +67,14 @@ test("a new task names the session, labels the herdr pane and tab, and renames t
 		["herdr", "pane", "rename", "w1:p1", "#7 Herdr naming"],
 		["herdr", "tab", "rename", "w1:t1", "#7 Herdr naming"],
 	]);
-	assert.deepEqual(h.sent, ["/remote-pi rename 7-herdr-naming"]);
 });
 
-test("the mesh rename waits until the agent settles", async () => {
-	const h = harness({ reply: "Herdr naming", idle: false });
-	await h.fire("session_start", {});
-	await h.fire("input", { text: "rename herdr tabs", source: "interactive" });
-	await h.settle();
-	assert.deepEqual(h.sent, []);
-	h.setIdle(true);
-	await h.fire("agent_settled", {});
-	assert.deepEqual(h.sent, ["/remote-pi rename herdr-naming"]);
-});
-
-test("SAME keeps the name; no remote-pi means no mesh rename", async () => {
-	const h = harness({ reply: "SAME", remotePi: false });
+test("SAME keeps the name", async () => {
+	const h = harness({ reply: "SAME" });
 	await h.fire("session_start", {});
 	await h.fire("input", { text: "yes", source: "interactive" });
 	await h.settle();
 	assert.equal(h.getName(), undefined);
-	h.pi.setSessionName("Manual");
-	await h.settle();
-	assert.deepEqual(h.sent, []);
 });
 
 test("a /name set by the user stops auto-naming, also after a restart", async () => {

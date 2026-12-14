@@ -62,13 +62,7 @@ idempotent, and the CHANGELOG records every patch change.
   `pi-starship.toml` renders: Pibbi's bar instead of Pi's native footer. A user
   who has a config keeps it byte for byte, and `/starship` is still the editor
   for it — Pibbi writes no config of its own.
-- **P3 — remote-pi is one glyph coloured by state** (`src/pi-starship.ts`,
-  `src/modules/extension-status.ts`, `dist/index.ts` and the status chunk).
-  remote-pi publishes up to three emoji statuses (`📡 local (0)`, `🟢 relay`,
-  `📱 <device>`); the runtime folds them into one `remote-pi` key valued by
-  state, and the module draws that key as nf-md-access_point, no text, in the
-  state's colour — dim local, yellow waiting, green paired, cyan active.
-- **P4 — a coloured status keeps its colour** (`src/modules/render.ts`,
+- **P3 — a coloured status keeps its colour** (`src/modules/render.ts`,
   `src/modules/extension-status.ts`, `dist/index.ts` and the status chunk).
   Upstream sanitizes every extension status before the module's values run,
   dropping the escapes `theme.fg` wrote, so context-nudge's yellow and red gauge
@@ -268,113 +262,6 @@ failure it fixes, in
 [`vendor/pi-opencode-go-rotation/PATCHES.md`](vendor/pi-opencode-go-rotation/PATCHES.md),
 which also holds the refresh recipe. `npm run typecheck` does not cover it; the
 smoke loads it in a real Pi and asserts `/opencode` registers once, from `vendor/`.
-
-## Jacob Moura's remote-pi
-
-- Source: <https://github.com/jacobaraujo7/remote_pi> (`pi-extension/`; npm
-  [`remote-pi`](https://www.npmjs.com/package/remote-pi) 0.7.0)
-- License: MIT, Copyright (c) 2026 Jacob Moura — full text in
-  [`vendor/remote-pi/LICENSE`](vendor/remote-pi/LICENSE)
-- Vendored from: the published npm tarball, 0.7.0 (its built `dist/`, the only
-  tree upstream publishes, plus `skills/`, `service-templates/` and `docs/`,
-  which `dist/` reads relative to itself)
-- Vendored into: `vendor/remote-pi/`
-
-The agent mesh and phone relay. Pibbi registers `./vendor/remote-pi/dist` in its
-manifest. remote-pi's runtime dependencies (`@modelcontextprotocol/sdk`,
-`@napi-rs/keyring`, `@noble/ed25519`, `croner`, `qrcode-terminal`, `ws`, `zod`)
-are Pibbi `dependencies` at upstream's ranges, so `vendor/` resolves them;
-`typebox` and the `@earendil-works/*` packages come from Pi.
-
-### The four local patches
-
-All in `dist/index.js`, each marked `Pibbi patch R<n>`, plus R1's test hook
-declared in `dist/index.d.ts`; `dist/index.js.map` is upstream's and does not
-reflect them. R4 also rewrites the Pi delivery lines of
-`skills/agent-network/SKILL.md` and `README.md`, and the skill's
-`agent_request` section keeps that tool for a question that blocks work
-instead of telling agents to migrate off it. R1–R3 fix one failure: Pi caches extension
-modules, so an in-process subagent (pi-subagents) reuses remote-pi's module and
-runs its factory with its own `pi`, which goes stale when the subagent is
-disposed. Upstream then holds that stale `pi`, and the next `/remote-pi`
-command (Pibbi's automatic `/remote-pi rename` included) fails with "This
-extension ctx is stale…". Every subagent triggers it: factories run before an
-agent's `extensions:` allowlist or `exclude_extensions` applies.
-
-- **R1 — the session with the UI owns remote-pi.** The factory binds `_pi` and
-  the pi-ask UI bridge only when no session owns them (`_pi ??= pi`).
-  `session_start` takes ownership (and rebinds the bridge) when its ctx has the
-  UI or nothing owns it; any other session (a subagent, which binds without a
-  UI) returns before touching the owner's ctx. That session's input, model,
-  thinking, agent, turn, message, tool and compaction handlers are registered
-  through `onOwned` and do nothing, so its turns never reach the relay, the
-  message buffer the phone syncs from, or the run state that gates mesh
-  delivery. Its tools and commands still work. `_setMeshNodeForTest` is the
-  test hook `test/remote-pi.test.ts` joins a stub mesh with.
-- **R2 — only the owner's shutdown tears down.** A subagent's
-  `session_shutdown` used to dispose the bridge and close the owner's mesh and
-  relay; it is now a no-op. The owner's clears `_pi`, so a replacement session
-  (`/new`, a daemon's `switch_session`) binds its own `pi` in the factory or
-  in `session_start`.
-- **R3 — notices tolerate a stale `pi`.** The rename, mesh-join, pairing,
-  pair-code and revocation notices go through `_sendToSession`, which catches
-  the throw as `_emitRelayState` already did.
-- **R4 — mesh messages reach a busy agent after its next tool call.**
-  Upstream holds every incoming mesh message until the receiving run ends, so
-  an agent in a long run of tool calls saw none of its peers' replies until it
-  stopped (Pibbi #211). Between `agent_start` and `agent_end`
-  `_scheduleMeshMessageDrain` now sends each message with
-  `deliverAs: "steer"`, which Pi hands over once the current tool calls
-  finish; `agent_start` drains what arrived while the run was starting. While
-  `agent_end` listeners unwind it keeps upstream's wait, since an older Pi
-  already reports idle there and a steer would start a competing prompt. One
-  loss remains: interactive Esc-abort clears Pi's steering queue, dropping a
-  message steered in but not yet handed over (#214). Pi's side: `sendCustomMessage`
-  in `@earendil-works/pi-coding-agent`'s `dist/core/agent-session.js` (which
-  `deliverAs` does what, when `isStreaming` drops) and the steering polls in
-  `@earendil-works/pi-agent-core`'s `dist/agent-loop.js`.
-
-Upstream issues: [jacobaraujo7/remote_pi#363](https://github.com/jacobaraujo7/remote_pi/issues/363)
-(R1–R3); [#342](https://github.com/jacobaraujo7/remote_pi/issues/342) and its
-opt-in steering PR [#343](https://github.com/jacobaraujo7/remote_pi/pull/343)
-(R4). When a release ships both fixes, drop the vendored copy: restore `remote-pi` as an
-exact-pinned dependency, point the manifest back at
-`./node_modules/remote-pi/dist`, remove the dependencies listed above that
-nothing else needs, and keep `test/remote-pi.test.ts` against the package.
-
-### Reproducing mesh behaviour with a throwaway peer
-
-A peer joins the phone relay too, under the identity in `~/.pi/remote`: set
-`REMOTE_PI_RELAY=http://127.0.0.1:9` so its relay connect fails and only the
-local mesh is joined. `pi -p` never joins; use RPC mode in a temp cwd:
-
-```bash
-d=$(mktemp -d); mkdir -p "$d/.pi/remote-pi"; cd "$d"
-echo '{"agent_name":"repro","auto_start_relay":true}' > .pi/remote-pi/config.json
-{ echo '{"type":"prompt","message":"Run `sleep 30` five times, one bash call each."}'; sleep 300; } |
-  REMOTE_PI_RELAY=http://127.0.0.1:9 timeout 320 pi --mode rpc --no-session --no-extensions \
-    -e <repo>/vendor/remote-pi/dist/index.js --model <provider>/<small model> > events.jsonl
-```
-
-It shows up in `list_peers` as `<cwd>@repro`; `agent_send` to it and read
-`events.jsonl` for the `remote-pi:mesh-message` entry against the tool calls.
-`--no-extensions` drops providers that an extension adds, so pick a built-in one.
-
-### Refreshing the snapshot
-
-```bash
-tmp=$(mktemp -d)                  # from the repo root
-npm pack remote-pi@<version> --pack-destination "$tmp"
-tar -xzf "$tmp"/remote-pi-<version>.tgz -C "$tmp"
-rm -rf vendor/remote-pi && cp -r "$tmp"/package vendor/remote-pi
-# re-apply R1–R4 above by hand (`git grep "Pibbi patch" HEAD -- vendor/remote-pi`),
-# match Pibbi's dependencies to the new package.json's, then:
-npm install
-UPDATE_VENDOR_BASELINE=1 node --experimental-strip-types --test test/provider-agnostic.test.ts
-npm test && npx tsc --noEmit && npm run smoke
-```
-
-Update the version in this section and the CHANGELOG entry in the same commit.
 
 ## Mikey O'Brien's pi-tidy-tools
 

@@ -92,8 +92,7 @@ test("nothing drifted renders no body", async () => {
 test("the real THIRD-PARTY.md parses: every vendor/ package with a version", () => {
 	const root = dirname(dirname(fileURLToPath(import.meta.url)));
 	const pkgs = readVendored(root);
-	for (const dir of ["vendor/pi-starship", "vendor/rpiv-ask-user-question", "vendor/pi-opencode-go-rotation", "vendor/remote-pi", "vendor/pi-typesafe/dist"]) {
+	for (const dir of ["vendor/pi-starship", "vendor/rpiv-ask-user-question", "vendor/pi-opencode-go-rotation", "vendor/pi-typesafe/dist"]) {
 		expect(pkgs.some((p) => p.dir === dir && p.npm && p.version)).toBe(true);
 	}
-	expect(pkgs.find((p) => p.dir === "vendor/remote-pi")?.refs.map((r) => r.number)).toContain(363);
 });

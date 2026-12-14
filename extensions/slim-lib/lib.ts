@@ -53,7 +53,7 @@ export const clip = (text: string, max: number) => {
 };
 
 /** Groups that start undeclared unless `pibbi-host.json` `lazyGroups` says otherwise; lsp and dbg stay eager so the Pibbi roles keep them. */
-export const DEFAULT_LAZY_GROUPS = ["chrome", "remote", "workflow", "jev", "memory"];
+export const DEFAULT_LAZY_GROUPS = ["chrome", "workflow", "jev", "memory"];
 
 /** The lazy set: the host's `lazyGroups` (unknown names dropped) when declared, else the default plus the host's own groups. */
 export function resolveLazyGroups(declared: string[] | undefined, known: readonly string[], hostGroups: readonly string[] = []): Set<string> {
