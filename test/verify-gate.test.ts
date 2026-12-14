@@ -8,7 +8,7 @@ import { expect } from "./expect.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 import { retryable } from "../extensions/verify-gate/lib.ts";
 import { execGroup } from "../extensions/group-exec.ts";
-import { CHECK_TIMEOUT_MS, PROVE_TIMEOUT_MS, checkConfig, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, REVIEW_TIMEOUT_MS, repoReport, reviewersFor, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
+import { CHECK_TIMEOUT_MS, checkConfig, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, REVIEW_TIMEOUT_MS, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 const tempDirs: string[] = [];
 async function tempDir(prefix: string, base = tmpdir()) {
@@ -96,6 +96,17 @@ test("checkConfig: pibbi.verifyGate.check wins; legacy quickTest and .pi/verify-
 	for (const prove of ["", "  ", 3, ["prove-app"]]) expect(checkConfig(cfg({ check: "bun test", proveItWorks: prove }), undefined)).toEqual({ command: "bun test" });
 });
 
+test("checkConfig: pibbi.verifyGate.checkTimeoutMinutes overrides the 10-minute cap; invalid values fall back with a warning", () => {
+	expect(checkConfig(cfg({ check: "bun test", checkTimeoutMinutes: 25 }), undefined)).toEqual({ command: "bun test", timeoutMs: 25 * 60_000 });
+	expect(checkConfig(cfg({ check: "bun test", checkTimeoutMinutes: 2.5 }), undefined).timeoutMs).toBe(150_000);
+	expect(checkConfig(cfg({ check: "bun test" }), undefined)).toEqual({ command: "bun test" }); // unset: the default, no warning
+	for (const bad of [0, -5, "25", null, true, [25], {}]) {
+		const got = checkConfig(cfg({ check: "bun test", checkTimeoutMinutes: bad }), undefined);
+		expect(got.timeoutMs).toBeUndefined();
+		expect(got.warning).toBe(`${TIMEOUT_KEY} must be a positive number of minutes; using 10`);
+	}
+});
+
 const ok = "FINDINGS: NONE";
 // Per-reviewer status flattened next to the verdict, for the one-level toMatchObject.
 const judge = (...args: Parameters<typeof judgeReports>) => {
@@ -181,7 +192,6 @@ test("a passing check leaves the verdict to the reviewers; a killed one, or none
 test("nextStep: findings go back once; a failing check loops until 3 rounds have failed it, then stops; 10-minute timeouts", () => {
 	expect(CHECK_TIMEOUT_MS).toBe(10 * 60_000);
 	expect(REVIEW_TIMEOUT_MS).toBe(10 * 60_000);
-	expect(PROVE_TIMEOUT_MS).toBe(10 * 60_000);
 	// The count is the rounds whose check (or prove-it-works) failed, this one included; review-only rounds do not count.
 	const cases: [Parameters<typeof nextStep>, string][] = [
 		[["passed", 0], "done"],
@@ -1225,6 +1235,24 @@ test("a check that runs past its cap leaves the round not verified and launches 
 	expect(h.spawned).toEqual([]);
 	expect(h.messages.at(-1)).toContain("verify-gate round 1: not verified");
 	expect(h.messages.at(-1)).toContain("Checks not verified (timed out)");
+	expect(h.messages.at(-1)).toContain("killed after 10 minutes");
+});
+
+test("checkTimeoutMinutes sets the check's cap and the report says so; an invalid value warns and keeps 10 minutes", async () => {
+	const long = await gateHost({ check: "true", checkTimeoutMinutes: 25 });
+	await long.write("a.ts", "2\n");
+	await long.taskDone();
+	expect(long.execs.map((e) => e.timeout)).toEqual([25 * 60_000]);
+	const killed = await gateHost({ check: "sleep 999", checkTimeoutMinutes: 25 });
+	await killed.write("a.ts", "2\n");
+	await killed.taskDone();
+	expect(killed.messages.at(-1)).toContain("killed after 25 minutes");
+	const bad = await gateHost({ check: "true", checkTimeoutMinutes: "25" });
+	await bad.write("a.ts", "2\n");
+	await bad.taskDone();
+	expect(bad.execs.map((e) => e.timeout)).toEqual([CHECK_TIMEOUT_MS]);
+	expect(bad.messages.at(-1)).toContain("passed");
+	expect(bad.messages.at(-1)).toContain(`${TIMEOUT_KEY} must be a positive number of minutes; using 10`);
 });
 
 const proving = { ...passing, proveItWorks: "prove-app" };
@@ -1242,6 +1270,29 @@ test("verify_gate runs the configured prove-it-works skill once, after the check
 	expect(h.prompts[PROVER]).toContain("VERDICT: PASS");
 	expect(text).toContain("Prove-it-works PASS");
 	expect(text).toContain("passed");
+});
+
+test("the prove-it-works agent gets the check's cap, checkTimeoutMinutes included; reviewers keep 10 minutes", async () => {
+	const delays: number[] = [];
+	const real = globalThis.setTimeout;
+	globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: any[]) => {
+		delays.push(ms ?? 0);
+		return (real as any)(fn, ms, ...rest);
+	}) as typeof setTimeout;
+	try {
+		for (const [settings, cap] of [[proving, CHECK_TIMEOUT_MS], [{ ...proving, checkTimeoutMinutes: 25 }, 25 * 60_000]] as const) {
+			const h = await gateHost(settings);
+			h.reply = proved("VERDICT: PASS");
+			await h.write("a.ts", "2\n");
+			h.commit("change");
+			delays.length = 0;
+			expect(await h.verifyGate()).toContain("Prove-it-works PASS");
+			expect(h.execs.map((e) => e.timeout)).toEqual([cap]);
+			expect(delays.filter((ms) => ms >= 60_000).sort((a, b) => a - b)).toEqual([REVIEW_TIMEOUT_MS, cap].sort((a, b) => a - b));
+		}
+	} finally {
+		globalThis.setTimeout = real;
+	}
 });
 
 test("a fork point with prove-it-works but no check keeps its skill when the check falls back", async () => {

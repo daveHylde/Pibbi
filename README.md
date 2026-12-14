@@ -942,7 +942,8 @@ modifies no files and ends with its evidence (commands run, their output,
 screenshot paths) and `VERDICT: PASS` or `VERDICT: FAIL`. Anything but PASS,
 including a missing verdict line, counts as a failing check: it goes back to
 the agent, cannot be dismissed, and counts toward the 3-round cap. A timeout
-(10 minutes) leaves the branch not verified. Without the setting the stage is
+(the check's cap, 10 minutes unless `checkTimeoutMinutes` sets it) leaves the
+branch not verified. Without the setting the stage is
 skipped silently; `task_done` and `/verify` never run it.
 
 A reviewer that times out (10 minutes) or is throttled gets one retry with a
@@ -969,8 +970,8 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 
 - `check`: a shell command run before any reviewer, with the changed code
   files (deleted files and docs left out) as its arguments, `"$@"`; it may
-  ignore them. Capped at 10 minutes; past that its whole process group is
-  killed and the round is not verified. A non-zero exit is a problem found.
+  ignore them. Capped at 10 minutes (`checkTimeoutMinutes` changes it); past
+  that its whole process group is killed and the round is not verified. A non-zero exit is a problem found.
   It is read when the task starts, so edits made during the task do not
   change it; `verify_gate` reads it as committed at the branch's fork point
   (absent there: the one read at task start, else the working tree). A docs-only change runs no check; one that only deletes code
@@ -981,6 +982,10 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   follows on `verify_gate` (see above), e.g. one that builds the app, starts
   it and screenshots the changed page. Read when the task starts, like
   `check`. Unset or empty: no prove-it-works stage.
+- `checkTimeoutMinutes`: the cap for `check` and the prove-it-works agent, in
+  minutes (default 10), e.g. `25` for a check that waits behind other agents'
+  runs. Read with `check`. A value that is not a positive number keeps 10 and
+  the report says so. Reviewers keep their 10 minutes.
 - `mode`: `on` (default) or `off` (`task_done` skips the gate; `/verify`
   still runs it). The old `light` reads as `on`, and `full` as `on` with
   StandardsReviewer and SpecReviewer on every reviewed diff.
