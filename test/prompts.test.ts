@@ -131,7 +131,8 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 		"Narrowed proposal.",
 		"One review.",
 	]);
-	assert.match(body, /acceptance criteria are the pre-agreed seams the `tdd` skill asks for/);
+	assert.match(body, /acceptance criteria and test-plan scenarios \(the ticket's, else its parent spec's that it covers\) are the pre-agreed seams the `tdd` skill asks for/);
+	assert.match(body, /proposing each in the same format: a `Tested through: <public interface>` line, then `given …, when …, then …` scenarios/);
 	// A brief that silently overrode its ticket cost a review round (Pibbi #205).
 	assert.match(body, /dispatch brief and the ticket disagree, settle which wins with whoever dispatched you before writing the first test/);
 	// A narrowing only announced to daddy cost a gate round and a blocking question (Pibbi #231).
@@ -186,6 +187,14 @@ test("to-spec keeps the spec body out of the feed and still asks before publishi
 	assert.match(body, /Never print the spec body/);
 	assert.match(body, /title and link only/);
 	assert.match(body, /_Publish_, _Edit again_ \(reopen\), or _Cancel_/);
+});
+
+test("to-spec writes its seams as a test plan: a Tested through line per seam, then given/when/then scenarios with one line of why", () => {
+	const body = prompts().get("to-spec")!.body;
+	assert.match(body, /\*\*Test plan\.\*\*[^\n]*seams you sketch[^\n]*Testing Decisions/);
+	assert.match(body, /`Tested through: <public interface> \(existing\|new seam; what is faked\)`/);
+	assert.match(body, /`given …, when …, then …`, with one line under it: what it proves, why it matters, how it fits the feature/);
+	assert.match(body, /not every test: `tdd` still finds edge cases one test at a time/);
 });
 
 test("every chain template runs shipped templates and skills, has one arguments slot and copies none of their steps", () => {
@@ -601,6 +610,7 @@ test("/spec-n-ticket runs the to-spec wrapper, stops on Cancel and runs Matt's t
 	assert.match(body, /_Cancel_[^\n]*stop[^\n]*(do not|never) run[^\n]*to-tickets/i);
 	assert.match(body, /_Publish_[^\n]*published (spec )?issue[^\n]*source/i);
 	assert.match(body, /acceptance criteria name the behaviour to prove, never the test layer/);
+	assert.match(body, /each ticket copies the spec's test-plan scenarios it covers, verbatim, with their `Tested through:` line/);
 });
 
 test("/retro runs Pibbi's context report from a path an installed Pibbi resolves; Matt's retro holds no Pibbi file", () => {
