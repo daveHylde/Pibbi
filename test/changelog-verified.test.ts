@@ -68,6 +68,11 @@ test("changelogVerified ignores lines added outside the Unreleased section", () 
 	expect(changelogVerified(root).code).toBe(0);
 });
 
+test("changelogVerified passes a CHANGELOG without an Unreleased section", () => {
+	write("CHANGELOG.md", "# Changelog\n\n- **Fix.** Verified by `test/x.test.ts`.\n");
+	expect(changelogVerified(root).code).toBe(0);
+});
+
 test("changelogVerified passes without origin/main", () => {
 	git("update-ref", "-d", "refs/remotes/origin/main");
 	write("CHANGELOG.md", changelog(["- **Fix.** Verified by `test/x.test.ts`."]));

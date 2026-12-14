@@ -32,7 +32,7 @@ export function addedLines(root: string, base: string, keep: (file: string) => b
 	const added: AddedLine[] = [];
 	let file: string | null = null;
 	let line = 0;
-	for (const raw of git(root, "diff", "-U0", "--no-color", "--no-ext-diff", base).split("\n")) {
+	for (const raw of git(root, "diff", "-U0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", base).split("\n")) {
 		if (raw.startsWith("+++ ")) file = raw === "+++ /dev/null" ? null : raw.slice(6);
 		else if (raw.startsWith("@@")) line = Number(/\+(\d+)/.exec(raw)![1]);
 		else if (raw.startsWith("+") && file && keep(file)) added.push({ file, line: line++, text: raw.slice(1) });

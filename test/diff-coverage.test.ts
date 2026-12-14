@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -95,6 +95,29 @@ test("diffCoverage fails closed on a missing lcov file", () => {
 
 test("diffCoverage prints usage without exactly one lcov argument", () => {
 	expect(diffCoverage([], root)).toEqual({ code: 2, messages: ["Usage: diff-coverage.ts <lcov.info>"] });
+});
+
+test("diffCoverage reads paths right under diff.noprefix and skips a deleted file and an untracked symlink", () => {
+	git("config", "diff.noprefix", "true");
+	write("extensions/gone.ts", "export const g = 1;\n");
+	git("add", ".");
+	git("commit", "-q", "-m", "gone");
+	git("update-ref", "refs/remotes/origin/main", "HEAD");
+	rmSync(join(root, "extensions/gone.ts"));
+	symlinkSync(join(root, "extensions/old.ts"), join(root, "extensions/link.ts"));
+	write("extensions/old.ts", "export const a = 1;\nexport const b = 2;\n");
+	const { messages } = check(lcov("extensions/old.ts", [1, 0]));
+	expect(messages).toHaveLength(2);
+	expect(messages[0]).toBe("extensions/old.ts:2: no test reaches this line: export const b = 2;");
+});
+
+test("diffCoverage passes outside a git repo", () => {
+	const outside = mkdtempSync(join(tmpdir(), "pibbi-no-git-"));
+	try {
+		expect(diffCoverage([join(outside, "nope.info")], outside)).toEqual({ code: 0, messages: [] });
+	} finally {
+		rmSync(outside, { recursive: true, force: true });
+	}
 });
 
 test("diffCoverage passes without origin/main", () => {

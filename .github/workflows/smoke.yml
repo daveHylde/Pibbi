@@ -32,13 +32,16 @@ jobs:
         pi: ["1.7.0", "latest"]
     steps:
       - uses: actions/checkout@v4
+        with:
+          # check:diff diffs against the fork point from origin/main.
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Install upstream pi (${{ matrix.pi }})
         run: npm install --no-save --no-audit --no-fund @earendil-works/pi-coding-agent@${{ matrix.pi }}
-      - name: Doctor probe unit tests
-        run: npm test
+      - name: Unit tests, diff coverage and Verified by
+        run: npm run check:diff
       - name: Load smoke
         run: npm run smoke
         env:
