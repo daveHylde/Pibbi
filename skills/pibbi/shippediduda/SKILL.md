@@ -143,9 +143,8 @@ docs a spec branch merged in, and a doc `handoff_session` committed at the repo'
 and the PR shows any conflict): `git fetch origin <default> && git merge origin/<default>`. A published branch keeps
 its history, so merge rather than rebase. On a conflict, follow [`FAILURES.md`](FAILURES.md#conflicts). When the
 merge changed a lockfile, run the repo's install before any check: stale
-dependencies fail checks for reasons the branch never had. A branch that conflicts with latest `<default>` is never pushed. Right before pushing,
-`git fetch origin <default> && git merge-base --is-ancestor origin/<default> HEAD`; if it fails, `<default>` moved:
-merge again.
+dependencies fail checks for reasons the branch never had. A branch that conflicts with latest `<default>` is never pushed,
+and the push below is gated so a `<default>` that moved meanwhile stops it.
 
 **Overlap check** (new PR only). Parallel sessions have shipped the same fix twice, so before creating the PR
 compare this branch with the others:
@@ -172,7 +171,12 @@ alone is not. On a blocker, do not create the PR; report the overlapping PR numb
 whether this work duplicates theirs. A shared file whose hunks are all apart is a **note** for the report (PR
 numbers, files and sections), and the run goes on without asking.
 
-Then push and:
+Then push. Wherever this step merged `<default>`, push only through the gate, in one call:
+`git fetch origin <default> && git merge-base --is-ancestor origin/<default> HEAD && git push -u origin HEAD`.
+A non-zero exit pushed nothing: `<default>` moved (merge again, then rerun the gate), the fetch failed (rerun it), or
+the push itself was rejected (read its error: a network error is rerun, a remote branch ahead of yours is a blocker);
+never push the branch another way. Only the user overrides it, by asking to push this branch behind `<default>`.
+Then:
 
 - **New PR**: `gh pr create` against `<default>`, adding `--draft` in draft mode. The PR's labels are the repo's own
   business; do not add any.
@@ -206,10 +210,11 @@ wait runs detached and you check in on it in calls of at most 5 minutes.
    it exits non-zero when the sixth try gets no answer, which is a blocker. Then start the watch detached, keeping
    gh's errors and exit code. It first waits (3 minutes at most) for a CI run on the PR head: a watch started before
    the new head's checks register reads the previous head's and can pass while CI is still pending.
-   `rm -f /tmp/ci-<n>.exit /tmp/ci-<n>.err; (head=$(gh pr view <n> --json headRefOid --jq .headRefOid 2>>/tmp/ci-<n>.err) || { echo 1 >/tmp/ci-<n>.exit; exit; }; for i in $(seq 18); do [ -n "$(gh run list --commit "$head" --limit 1 --json databaseId --jq '.[].databaseId' 2>>/tmp/ci-<n>.err)" ] && break; sleep 10; done; timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30 >/dev/null 2>>/tmp/ci-<n>.err; echo $? >/tmp/ci-<n>.exit) >/dev/null 2>/dev/null &`
+   `rm -f /tmp/ci-<n>.exit /tmp/ci-<n>.err; (head=$(gh pr view <n> --json headRefOid --jq .headRefOid 2>>/tmp/ci-<n>.err) || { echo 1 >/tmp/ci-<n>.exit; exit; }; for i in $(seq 18); do [ -n "$(gh run list --commit "$head" --limit 1 --json databaseId --jq '.[].databaseId' 2>>/tmp/ci-<n>.err)" ] && break; sleep 10; done; for j in $(seq 7); do timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30 >/dev/null 2>/tmp/ci-<n>.try; rc=$?; grep -q 'no checks reported' /tmp/ci-<n>.try && [ $j -lt 7 ] || break; sleep 10; done; cat /tmp/ci-<n>.try >>/tmp/ci-<n>.err; echo $rc >/tmp/ci-<n>.exit) >/dev/null 2>/dev/null &`
    and check in with `for i in $(seq 30); do [ -f /tmp/ci-<n>.exit ] && break; sleep 10; done; cat /tmp/ci-<n>.exit /tmp/ci-<n>.err 2>/dev/null`
-   until the exit file exists (exit 0: green). These check-ins are one wait, not rounds.
-   Any other ending — a failed check, a network error, "no checks reported", a timeout — goes to
+   until the exit file exists (exit 0: green). These check-ins are one wait, not rounds. gh says "no checks reported"
+   for a while after the run registers and before its checks do, so the watch retries that one message for a minute.
+   Any other ending — a failed check, a network error, "no checks reported" after that minute, a timeout — goes to
    [`FAILURES.md`](FAILURES.md#ci); its retries and fixes are rounds under **Bound the loop**.
    **Review bot.** When the repo's docs or workflows describe a review bot that posts outside the required checks,
    CI green is not enough: wait (one bounded wait) for its review of the PR head SHA. When the PR has no review yet

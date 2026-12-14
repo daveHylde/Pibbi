@@ -9,7 +9,9 @@
  */
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -254,7 +256,7 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	// CI waits retry GitHub reachability and keep gh's stderr visible, so a network error is never read as a result.
 	assert.match(skill, /for i in 1 2 3 4 5 6; do gh api zen >\/dev\/null && break; \[ \$i -lt 6 \] && sleep 30; done/);
 	// The watch runs detached (a long foreground call gets aborted); its stderr and exit code land in files the check-in prints.
-	assert.match(skill, /timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30 >\/dev\/null 2>>\/tmp\/ci-<n>\.err; echo \$\? >\/tmp\/ci-<n>\.exit\) >\/dev\/null 2>\/dev\/null &/);
+	assert.match(skill, /timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30 >\/dev\/null 2>\/tmp\/ci-<n>\.try;[^`]*cat \/tmp\/ci-<n>\.try >>\/tmp\/ci-<n>\.err; echo \$rc >\/tmp\/ci-<n>\.exit\) >\/dev\/null 2>\/dev\/null &/);
 	// The watch starts once the PR head has a run: a watch right after a push passed on the previous head's checks (Jobbi #2673).
 	assert.match(skill, /\(head=\$\(gh pr view <n> --json headRefOid --jq \.headRefOid 2>>\/tmp\/ci-<n>\.err\) \|\| \{ echo 1 >\/tmp\/ci-<n>\.exit; exit; \}; for i in \$\(seq 18\); do \[ -n "\$\(gh run list --commit "\$head"/);
 	assert.match(skill, /cat \/tmp\/ci-<n>\.exit \/tmp\/ci-<n>\.err/);
@@ -273,6 +275,105 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /Its reviewers run once per branch, the one review round[\s\S]{0,120}later calls rerun only the checks/);
 	assert.doesNotMatch(skill, /once per task/);
 	assert.match(skill, /no manual workflow dispatch, which forces a re-review/);
+});
+
+/** The one inline-code snippet in shippediduda's SKILL.md that contains `marker`. */
+const shipSnippet = (marker: string) => {
+	const found = [...shipFile("SKILL.md").matchAll(/`([^`\n]+)`/g)].map((m) => m[1]).filter((code) => code.includes(marker));
+	assert.equal(found.length, 1, `exactly one snippet contains ${marker}`);
+	return found[0];
+};
+
+const sh = (cwd: string, command: string, env: NodeJS.ProcessEnv = process.env) =>
+	spawnSync("bash", ["-c", command], { cwd, env, encoding: "utf8" });
+
+test("shippediduda's step 7 push cannot run when <default> moved, and only the user overrides it (Pibbi #226)", () => {
+	const push = shipSnippet("merge-base --is-ancestor origin/<default> HEAD");
+	assert.match(push, /&& git push\b/);
+	assert.match(flat(shipFile("SKILL.md")), /never push the branch another way/);
+	assert.match(flat(shipFile("SKILL.md")), /Only the user overrides it/);
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ship-push-"));
+	try {
+		const git = (cwd: string, args: string) => {
+			const r = sh(cwd, `git -c user.name=t -c user.email=t@t ${args}`);
+			assert.equal(r.status, 0, r.stderr);
+		};
+		git(root, "init -q --bare -b main origin.git");
+		git(root, "clone -q origin.git work");
+		git(root, "clone -q origin.git other");
+		const work = path.join(root, "work");
+		const other = path.join(root, "other");
+		git(work, "commit -q --allow-empty -m base");
+		git(work, "push -q origin HEAD:main");
+		git(work, "checkout -q -b feature");
+		git(work, "commit -q --allow-empty -m feature");
+		git(other, "pull -q origin main");
+		git(other, "commit -q --allow-empty -m moved");
+		git(other, "push -q origin HEAD:main");
+		const run = () => sh(work, push.replaceAll("<default>", "main"));
+		const pushed = () => sh(work, "git ls-remote --heads origin feature").stdout.trim() !== "";
+		assert.notEqual(run().status, 0, "the gated push fails while main moved");
+		assert.equal(pushed(), false, "nothing is pushed while main moved");
+		git(work, "merge -q --no-edit origin/main");
+		assert.equal(run().status, 0, "the gated push succeeds once main is merged");
+		assert.equal(pushed(), true);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("shippediduda's CI watch retries 'no checks reported' for about a minute, and nothing else (Pibbi #226)", () => {
+	const watch = shipSnippet("rm -f /tmp/ci-<n>.exit");
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "ship-watch-"));
+	try {
+		const bin = path.join(root, "bin");
+		fs.mkdirSync(bin);
+		// Fake gh: a head SHA, one registered run, and `pr checks` answers from a script of exit codes.
+		fs.writeFileSync(
+			path.join(bin, "gh"),
+			`#!/usr/bin/env bash
+case "$1 $2" in
+  "pr view") echo abc123 ;;
+  "run list") echo 42 ;;
+  "pr checks")
+    n=$(( $(cat "${root}/calls" 2>/dev/null || echo 0) + 1 )); echo $n >"${root}/calls"
+    answer=$(sed -n "\${n}p" "${root}/answers"); [ -n "$answer" ] || answer=$(tail -1 "${root}/answers")
+    case $answer in
+      none) echo "no checks reported on the 'x' branch" >&2; exit 1 ;;
+      fail) echo "some check failed" >&2; exit 1 ;;
+      *) exit 0 ;;
+    esac ;;
+esac
+`,
+			{ mode: 0o755 },
+		);
+		// Fake sleep records the seconds slept, so the test runs instantly and can sum the retry budget.
+		fs.writeFileSync(path.join(bin, "sleep"), `#!/usr/bin/env bash\necho "$1" >>"${root}/slept"\n`, { mode: 0o755 });
+		const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+		const script = `${watch.replaceAll("/tmp/ci-<n>", `${root}/ci`).replaceAll("<n>", "7")}\nwait`;
+		const once = (answers: string) => {
+			for (const f of ["calls", "slept"]) fs.rmSync(path.join(root, f), { force: true });
+			fs.writeFileSync(path.join(root, "answers"), answers.split(" ").join("\n") + "\n");
+			assert.equal(sh(root, script, env).status, 0);
+			const read = (f: string) => (fs.existsSync(path.join(root, f)) ? fs.readFileSync(path.join(root, f), "utf8") : "");
+			const slept = read("slept").split("\n").filter(Boolean).reduce((sum, s) => sum + Number(s), 0);
+			return { exit: read("ci.exit").trim(), err: read("ci.err"), calls: Number(read("calls")), slept };
+		};
+		// Checks register a little after the run: the watch rides it out and reports green, with no stale error.
+		const late = once("none none ok");
+		assert.deepEqual([late.exit, late.calls, late.err], ["0", 3, ""]);
+		// Never registered: gives up after 30–60 s of retries and reports gh's message.
+		const never = once("none");
+		assert.notEqual(never.exit, "0");
+		assert.match(never.err, /no checks reported/);
+		assert.ok(never.slept >= 30 && never.slept <= 60, `retried for ${never.slept}s`);
+		// A real failure is not retried.
+		const failed = once("fail ok");
+		assert.deepEqual([failed.exit, failed.calls], ["1", 1]);
+		assert.match(failed.err, /some check failed/);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
 });
 
 test("shippediduda's ship commit deletes every resume doc under docs/wip, as Pibbi's no-wip CI job requires", () => {
