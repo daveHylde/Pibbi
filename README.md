@@ -205,7 +205,7 @@ one line. Your own `AGENTS.md` need hold only personal rules.
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply; a `ready-for-agent` issue that turns human-only moves to `ready-for-human`. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
-| `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: note retro-worthy things any time with `/retro note`, and sweep with `/retro note` at session end; process improvements (rules, docs, checks, tooling) go to a retro note, never an issue or a side PR (product bugs still get issues). Ships only with `"pibbi": { "retroNotes": true }` or `{ "retroNotes": { "dir": "<path>" } }` (agent or project settings); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
+| `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: when the goal is done, or before a handoff, sweep once with `/retro note`; process improvements (rules, docs, checks, tooling) go to a retro note, never an issue or a side PR (product bugs still get issues). Ships only with `"pibbi": { "retroNotes": true }` or `{ "retroNotes": { "dir": "<path>" } }` (agent or project settings); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
 
 ### Configuring rules
 
@@ -1062,8 +1062,8 @@ modes their candidate categories.
   (build, reword, drop or mark big) and builds every confirmed note: one PR per
   repo via `/shippediduda`, dotfiles as one commit on `main`.
 
-Set `"pibbi": { "retroNotes": true }` to have sessions note as they go (the
-`retro-notes` core rule). Off, no rule is injected and both modes still work by
+Set `"pibbi": { "retroNotes": true }` to have sessions sweep their notes once,
+when the goal is done or before a handoff (the `retro-notes` core rule). Off, no rule is injected and both modes still work by
 hand.
 
 One template wraps no skill: `/spec-n-ticket [context]` chains `/to-spec` and

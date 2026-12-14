@@ -174,11 +174,11 @@ export const CORE_RULES: CoreRule[] = [
 	{
 		id: "retro-notes",
 		tag: "pibbi_retro_notes",
-		title: "Note retro-worthy things with /retro note (opt-in)",
-		markers: ["note retro-worthy things any time with /retro note"],
+		title: "Sweep retro notes once with /retro note when the goal is done (opt-in)",
+		markers: ["sweep once with /retro note"],
 		optIn: "retroNotes",
 		// Same text as Clibbi's SessionStart hook (CLIBBI_RETRO_NOTES=1): change both together.
-		body: "Note retro-worthy things any time with /retro note, and sweep with /retro note at session end. Process improvements (rules, docs, checks, tooling) go to a retro note, never an issue or a side PR.",
+		body: "When your goal is done, or before a handoff, sweep once with /retro note. Process improvements (rules, docs, checks, tooling) go to a retro note, never an issue or a side PR.",
 	},
 ];
 
