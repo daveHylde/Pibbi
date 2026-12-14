@@ -16,6 +16,14 @@ import { test } from "node:test";
 
 const PACKAGE_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
+/**
+ * Skill and agent text with every whitespace run collapsed to one space. Skills and agents wrap at
+ * 120 columns, so a phrase assertion on the raw file fails whenever a reflow moves a line break.
+ * Match their phrases on this; keep raw text for structure (headings, bullets, line-bound `[^\n]*`).
+ * Prompt templates keep each bullet on one line, so their assertions read the raw body.
+ */
+const flat = (text: string) => text.replace(/\s+/g, " ");
+
 /** The `key: value` lines of a Markdown file's frontmatter, unquoted. */
 function frontmatter(file: string): Record<string, string> {
 	const text = fs.readFileSync(file, "utf8");
@@ -99,7 +107,7 @@ test("/to-tickets is Matt's skill as written: no Pibbi template overrides it", (
 	assert.ok(!prompts().has("to-tickets"), "prompts/to-tickets.md still ships");
 });
 
-test("/implement adds only the published ticket, its worktree, resume, RESUME.md, testing skill, core-goal findings, seams and one review", () => {
+test("/implement adds only the published ticket, its worktree, resume, RESUME.md, testing skill, core-goal findings, seams, brief vs. ticket and one review", () => {
 	const body = prompts().get("implement")!.body;
 	const rules = [...body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
 	assert.deepEqual(rules, [
@@ -110,9 +118,12 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 		"Testing skill.",
 		"Core-goal findings.",
 		"Seams.",
+		"Brief vs. ticket.",
 		"One review.",
 	]);
 	assert.match(body, /acceptance criteria are the pre-agreed seams the `tdd` skill asks for/);
+	// A brief that silently overrode its ticket cost a review round (Pibbi #205).
+	assert.match(body, /dispatch brief and the ticket disagree, settle which wins with whoever dispatched you before writing the first test/);
 	assert.match(body, /Skip the skill's `code-review` step when the branch ships through `verify_gate`/);
 	assert.match(body, /Branch `<n>-<slug>`/);
 	assert.match(body, /`gh issue view <n> --json url`/);
@@ -144,7 +155,7 @@ test("no prompt wrapper refers to a step of Matt's skill by number", () => {
 });
 
 test("auto-handoff kicks off /implement-spec with no herdr mode question", () => {
-	const skill = fs.readFileSync(new URL("../skills/pibbi/auto-handoff/SKILL.md", import.meta.url), "utf8");
+	const skill = flat(fs.readFileSync(new URL("../skills/pibbi/auto-handoff/SKILL.md", import.meta.url), "utf8"));
 	assert.doesNotMatch(skill, /herdr|HERDR_ENV|mode question|_New window_/);
 	assert.match(skill, /kickoff `\/implement-spec <n>`/);
 });
@@ -152,7 +163,7 @@ test("auto-handoff kicks off /implement-spec with no herdr mode question", () =>
 test("spin-up-local and stop-local defer to a repo's own skill of the same name", () => {
 	for (const name of ["spin-up-local", "stop-local"]) {
 		const file = new URL(`../skills/pibbi/${name}/SKILL.md`, import.meta.url);
-		const body = fs.readFileSync(file, "utf8");
+		const body = flat(fs.readFileSync(file, "utf8"));
 		assert.match(body, new RegExp(`repo has its own \`${name}\` skill`), `${name} has no deferral rule`);
 		assert.match(body, /follow that instead/, `${name} defers only half-way`);
 	}
@@ -201,8 +212,8 @@ test("shippediduda discloses its failure branches and cleanup mode in sibling fi
 });
 
 test("shippediduda carries the mode table, generic identity, conditional verify gate and bounded loop", () => {
-	const skill = shipFile("SKILL.md");
-	const failures = shipFile("FAILURES.md");
+	const skill = flat(shipFile("SKILL.md"));
+	const failures = flat(shipFile("FAILURES.md"));
 	// The mode table with every mode and its step range.
 	assert.match(skill, /\|\s+Mode\s+\|\s+Runs\s+\|\s+Ends\s+\|/);
 	for (const [mode, range] of [
@@ -225,7 +236,7 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	// A review bot outside the required checks gates on its review of the head SHA, in step 8 and the merge gate.
 	assert.match(skill, /\*\*Review bot\.\*\*[\s\S]{0,200}its review of the PR head SHA/);
 	// Any review bot reviews a PR once, stated in 8.1 only; every other place that gates on it points there.
-	assert.match(skill, /done after its first review, whatever the bot does on later pushes: after a fix push, neither\s+wait for nor\s+request another review/);
+	assert.match(skill, /done after its first review, whatever the bot does on later pushes: after a fix push, neither wait for nor request another review/);
 	assert.equal(skill.split("manual workflow dispatch").length - 1, 1);
 	assert.match(skill, /\*\*Done means:[^*]*the review bot \(8\.1\) is done/);
 	assert.match(skill, /- \*\*Review bot\*\*: the review bot \(8\.1\) is done\./);
@@ -250,7 +261,7 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /calls of at most 5 minutes/);
 	assert.doesNotMatch(skill + failures, /gh pr checks[^`]*2>&1/);
 	assert.match(failures, /\*\*Network error\*\*[\s\S]{0,200}it is no CI result\. Rerun the reachability loop/);
-	const specBranch = fs.readFileSync(new URL("../skills/pibbi/spec-branch/SKILL.md", import.meta.url), "utf8");
+	const specBranch = flat(fs.readFileSync(new URL("../skills/pibbi/spec-branch/SKILL.md", import.meta.url), "utf8"));
 	assert.match(specBranch, /gh pr checks <spec-pr> --watch >\/dev\/null/);
 	assert.match(specBranch, /`TLS handshake timeout` is GitHub unreachable, not a CI result/);
 	// Loop bounds: 3rd failed round on one cause or 6th overall is a named blocker.
@@ -259,13 +270,13 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /named blocker/);
 	// One review round each: the local gate runs its reviewers once, the bot is never re-dispatched by hand.
 	assert.match(skill, /\*\*Review is never a loop\*\*/);
-	assert.match(skill, /Its reviewers run once\s+per branch, the one review round[\s\S]{0,120}later\s+calls rerun only the checks/);
-	assert.doesNotMatch(skill, /once\s+per task/);
+	assert.match(skill, /Its reviewers run once per branch, the one review round[\s\S]{0,120}later calls rerun only the checks/);
+	assert.doesNotMatch(skill, /once per task/);
 	assert.match(skill, /no manual workflow dispatch, which forces a re-review/);
 });
 
 test("shippediduda blocks a new PR only on hunks that overlap an open or freshly merged PR's", () => {
-	const skill = fs.readFileSync(new URL("../skills/pibbi/shippediduda/SKILL.md", import.meta.url), "utf8");
+	const skill = flat(shipFile("SKILL.md"));
 	const check = skill.slice(skill.indexOf("**Overlap check**"), skill.indexOf("`gh pr create`"));
 	assert.ok(skill.indexOf("**Overlap check**") > 0 && check.length > 0, "the overlap check comes before gh pr create");
 	assert.match(check, /git diff --name-only <default>\.\.\.HEAD/);
@@ -274,7 +285,7 @@ test("shippediduda blocks a new PR only on hunks that overlap an open or freshly
 	// A PR merged before the branch forked is work it builds on; the fork point ignores later merges of <default>.
 	assert.match(check, /fork=\$\(git rev-list --first-parent HEAD --not origin\/<default> \| tail -1\)\^/);
 	assert.match(check, /git merge-base --is-ancestor <mergeCommit\.oid> \$fork` fails/);
-	assert.match(check, /this branch's\s+own PR/);
+	assert.match(check, /this branch's own PR/);
 	assert.match(check, /`CHANGELOG\.md` and lockfiles/);
 	// A shared file alone is not a blocker (#205): compare its hunks; same file, other section is a note.
 	assert.doesNotMatch(check, /Any file in common is a blocker/);
@@ -282,15 +293,15 @@ test("shippediduda blocks a new PR only on hunks that overlap an open or freshly
 	assert.match(check, /gh pr diff <n>/);
 	assert.match(check, /overlap or lie within 3 lines/);
 	// Sharing a Markdown section alone is not a blocker: long sections and heading-less files would block again.
-	assert.match(check, /sharing a section\s+alone is not/);
+	assert.match(check, /sharing a section alone is not/);
 	assert.match(check, /On a blocker, do not create the PR; report the overlapping PR numbers/);
-	assert.match(check, /a \*\*note\*\*[^.]*PR\snumbers, files and sections[^.]*without asking/);
+	assert.match(check, /a \*\*note\*\*[^.]*PR numbers, files and sections[^.]*without asking/);
 	const report = skill.slice(skill.indexOf("## 12. Report"));
 	assert.match(report, /overlap notes/);
 });
 
 test("shippediduda is generic: no Jobbi literals, no label or bot contract, no design machinery", () => {
-	const skill = ["SKILL.md", "FAILURES.md", "CLEANUP.md"].map(shipFile).join("\n");
+	const skill = flat(["SKILL.md", "FAILURES.md", "CLEANUP.md"].map(shipFile).join("\n"));
 	assert.doesNotMatch(skill, /Jobbi|Workadvisor|jobbi/i, "no Jobbi literals");
 	assert.doesNotMatch(skill, /\/lib\/generated|apps\/ui|libs\//, "no Jobbi repo paths");
 	assert.doesNotMatch(skill, /--label|`?pi-review`?|design-pr|screenshots?|preview/i, "no PR labels or design machinery");
@@ -301,7 +312,7 @@ test("shippediduda is generic: no Jobbi literals, no label or bot contract, no d
 });
 
 test("shippediduda labels post-deploy rollout issues with the repo's own label", () => {
-	const skill = fs.readFileSync(new URL("../skills/pibbi/shippediduda/SKILL.md", import.meta.url), "utf8");
+	const skill = flat(shipFile("SKILL.md"));
 	assert.match(skill, /Post-deploy label/);
 	assert.match(skill, /gh label list/);
 	assert.match(skill, /--add-label/);
@@ -372,20 +383,20 @@ test("Matt's suite folders hold no Pibbi skill and no Pibbi text", () => {
 
 test("standards reviewers name code left without callers for deletion", () => {
 	for (const agent of ["StandardsReviewer", "CombinedReviewer"]) {
-		const body = fs.readFileSync(path.join(PACKAGE_ROOT, "agents", `${agent}.md`), "utf8");
+		const body = flat(fs.readFileSync(path.join(PACKAGE_ROOT, "agents", `${agent}.md`), "utf8"));
 		assert.match(body, /Dead code: name for deletion any code that has no callers after the change/, agent);
 	}
 });
 
 test("standards reviewers hold each new guard to the repo's testing rules", () => {
 	for (const agent of ["StandardsReviewer", "CombinedReviewer"]) {
-		const body = fs.readFileSync(path.join(PACKAGE_ROOT, "agents", `${agent}.md`), "utf8");
+		const body = flat(fs.readFileSync(path.join(PACKAGE_ROOT, "agents", `${agent}.md`), "utf8"));
 		assert.match(body, /Untested guards: every guard the change adds \(a `catch`, `when` filter, `if` or early return\) has a test that reaches it/, agent);
 	}
 });
 
 test("shippediduda collects top-level comments in a jq-friendly form", () => {
-	const skill = fs.readFileSync(new URL("../skills/pibbi/shippediduda/SKILL.md", import.meta.url), "utf8");
+	const skill = flat(shipFile("SKILL.md"));
 	assert.match(skill, /`gh pr view <n> --json comments`/);
 	assert.doesNotMatch(skill, /`gh pr view <n> --comments`/);
 });
