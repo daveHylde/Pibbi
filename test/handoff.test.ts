@@ -79,13 +79,40 @@ test("with repo config the doc lands at the resolved path, is committed and kick
 });
 
 test("with repo config a doc already written at the resolved path needs no path argument", async () => {
-	const cwd = repo("main", { path: "docs/wip/<branch>/RESUME.md" });
-	const target = join(cwd, "docs/wip/main/RESUME.md");
-	mkdirSync(join(cwd, "docs/wip/main"), { recursive: true });
+	const cwd = repo("feat/x", { path: "docs/wip/<branch>/RESUME.md" });
+	const target = join(cwd, "docs/wip/feat-x/RESUME.md");
+	mkdirSync(join(cwd, "docs/wip/feat-x"), { recursive: true });
 	writeFileSync(target, "# resume\n");
 	const { kickoff } = await handOff(cwd, {});
 	assert.equal(git(cwd, "status", "--porcelain"), "");
 	assert.equal(kickoff, `Read the handoff document at ${target} and continue the work it describes.`);
+});
+
+test("on the default branch the doc is left untracked and the kickoff says so", async () => {
+	const cwd = repo("main", { path: "docs/wip/<branch>/RESUME.md", kickoff: "Read <doc> and continue the work it describes." });
+	const doc = join(tmpdir(), "handoff-default.md");
+	writeFileSync(doc, "# resume\n");
+	const { result, kickoff } = await handOff(cwd, { path: doc, focus: "tests" });
+	const target = join(cwd, "docs/wip/main/RESUME.md");
+	assert.equal(result.terminate, true);
+	assert.equal(readFileSync(target, "utf8"), "# resume\n");
+	assert.equal(git(cwd, "log", "--oneline").split("\n").length, 1, "nothing committed on main");
+	assert.match(git(cwd, "status", "--porcelain"), /^\?\? docs\//, "doc untracked");
+	assert.match(result.content[0].text, /not committed/);
+	assert.equal(
+		kickoff,
+		`Read ${target} and continue the work it describes. ${target} is untracked: main is the default branch, so the handoff did not commit it. Move it into your worktree's branch and commit it there. Focus: tests`,
+	);
+});
+
+test("the default branch is read from origin/HEAD", async () => {
+	const cwd = repo("trunk", { path: "docs/wip/<branch>/RESUME.md" });
+	git(cwd, "update-ref", "refs/remotes/origin/trunk", "HEAD");
+	git(cwd, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+	mkdirSync(join(cwd, "docs/wip/trunk"), { recursive: true });
+	writeFileSync(join(cwd, "docs/wip/trunk/RESUME.md"), "# resume\n");
+	await handOff(cwd, {});
+	assert.equal(git(cwd, "log", "--oneline").split("\n").length, 1, "nothing committed on trunk");
 });
 
 test("with repo config but no doc anywhere the handoff is refused", async () => {
