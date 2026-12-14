@@ -99,7 +99,7 @@ test("/to-tickets is Matt's skill as written: no Pibbi template overrides it", (
 	assert.ok(!prompts().has("to-tickets"), "prompts/to-tickets.md still ships");
 });
 
-test("/implement adds only the published ticket, its worktree, resume, RESUME.md, testing skill and core-goal findings", () => {
+test("/implement adds only the published ticket, its worktree, resume, RESUME.md, testing skill, core-goal findings, seams and one review", () => {
 	const body = prompts().get("implement")!.body;
 	const rules = [...body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
 	assert.deepEqual(rules, [
@@ -109,7 +109,11 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 		"RESUME.md.",
 		"Testing skill.",
 		"Core-goal findings.",
+		"Seams.",
+		"One review.",
 	]);
+	assert.match(body, /acceptance criteria are the pre-agreed seams the `tdd` skill asks for/);
+	assert.match(body, /Skip the skill's `code-review` step when the branch ships through `verify_gate`/);
 	assert.match(body, /Branch `<n>-<slug>`/);
 	assert.match(body, /`gh issue view <n> --json url`/);
 	assert.match(body, /`origin\/spec\/<spec-n>-…` when the ticket has a parent spec and that branch exists, else `origin\/main`/);
@@ -297,7 +301,7 @@ test("/spec-n-ticket runs the to-spec wrapper, stops on Cancel and runs Matt's t
 	assert.match(body, /`to-tickets\/SKILL\.md`/);
 	assert.doesNotMatch(body, /prompts\/to-tickets/);
 	assert.match(body, /_Cancel_[^\n]*stop[^\n]*(do not|never) run[^\n]*to-tickets/i);
-	assert.match(body, /_Publish_[^\n]*published (spec )?issue[^\n]*source/i);
+	assert.match(body, /_Publish_[^\n]*published (spec )?issue[^\n]*source/i);	assert.match(body, /acceptance criteria name the behaviour to prove, never the test layer/);
 });
 
 test("/retro runs Pibbi's context report from a path an installed Pibbi resolves; Matt's retro holds no Pibbi file", () => {
