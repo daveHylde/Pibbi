@@ -301,7 +301,8 @@ test("/spec-n-ticket runs the to-spec wrapper, stops on Cancel and runs Matt's t
 	assert.match(body, /`to-tickets\/SKILL\.md`/);
 	assert.doesNotMatch(body, /prompts\/to-tickets/);
 	assert.match(body, /_Cancel_[^\n]*stop[^\n]*(do not|never) run[^\n]*to-tickets/i);
-	assert.match(body, /_Publish_[^\n]*published (spec )?issue[^\n]*source/i);	assert.match(body, /acceptance criteria name the behaviour to prove, never the test layer/);
+	assert.match(body, /_Publish_[^\n]*published (spec )?issue[^\n]*source/i);
+	assert.match(body, /acceptance criteria name the behaviour to prove, never the test layer/);
 });
 
 test("/retro runs Pibbi's context report from a path an installed Pibbi resolves; Matt's retro holds no Pibbi file", () => {
