@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
@@ -40,6 +40,7 @@ import {
 	type Verdict,
 } from "./lib.ts";
 import { execGroup } from "../group-exec.ts";
+import { cdDirs } from "../shell-cd.ts";
 import { USAGE_EVENT } from "../usage-stats.ts";
 
 // Verify/review gate. It runs automatically when the agent calls `task_done` and the task left a diff, with or
@@ -92,7 +93,6 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // with one unresolved ends the task with a warning to the user, not a silent close. After CHECK_ROUNDS rounds with a
 // failing check the gate also ends the task and hands the failures to the user. Either way state is reset, never stuck.
 // shortcut: work never verified (no gate run passed) keeps its snapshots, so the next gate run or /verify reviews it too; add a reset command if that bites.
-const CD = /(?:^|[;&|(]\s*)cd\s+("[^"]+"|'[^']+'|[^\s;&|)]+)/g;
 // The prove-it-works agent: it must load skills and run the app, so the general agent, told to modify no files.
 const PROVER = "general-purpose";
 
@@ -325,10 +325,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		if ((event.toolName === "edit" || event.toolName === "write") && typeof input.path === "string") {
 			dirs.push(dirname(resolve(ctx.cwd, input.path)));
 		} else if (event.toolName === "bash" && typeof input.command === "string") {
-			for (const m of input.command.matchAll(CD)) {
-				const p = m[1].replace(/^["']|["']$/g, "").replace(/^~(?=\/|$)/, process.env.HOME ?? "~");
-				dirs.push(isAbsolute(p) ? p : resolve(ctx.cwd, p));
-			}
+			dirs.push(...cdDirs(input.command, ctx.cwd));
 		}
 		for (const d of dirs) await track(d, ctx);
 	});
