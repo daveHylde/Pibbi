@@ -623,7 +623,10 @@ test("/retro has a note mode (the default) and a user-only flush; notes share Cl
 	assert.match(body, /^## Flush$/m);
 	// <dir> comes from pibbi.retroNotes.dir (project over global), default ~/.local/share/retro-notes; a git <dir> syncs.
 	assert.match(body, /`<dir>` is `pibbi\.retroNotes\.dir` from Pi's settings \(project over global; `true` or no setting means the default `~\/\.local\/share\/retro-notes`\)/);
-	assert.match(body, /rejected push pulls with rebase again and retries\. Not a git repo: notes stay local/);
+	assert.match(body, /pull --rebase --autostash/);
+	assert.match(body, /never `add -A`/);
+	assert.match(body, /A rejected push pulls with rebase again and retries\. A rebase that conflicts[\s\S]{0,200}`git rebase --abort`/);
+	assert.match(body, /Not a git repo: notes stay local/);
 	// The same <repo> key the verify gate writes into findings lines (repoName in extensions/verify-gate/index.ts).
 	assert.match(body, /origin remote's repo name without `\.git`[\s\S]{0,80}else the main checkout's folder name[\s\S]{0,120}outside a repo, `global`/);
 	const note = body.split("## Note")[1].split("## Flush")[0];
