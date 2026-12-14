@@ -65,9 +65,14 @@ export function frictionSummary(jsonl: string, session: string): string {
 }
 
 if (import.meta.main) {
+	const usage = "Usage: friction-summary.ts [session id] (default $PI_SESSION_ID)";
+	if (process.argv[2]?.startsWith("-")) {
+		console.error(usage);
+		process.exit(2);
+	}
 	const session = process.argv[2] ?? process.env.PI_SESSION_ID ?? "";
 	if (!session) {
-		console.error("Usage: friction-summary.ts [session id] (default $PI_SESSION_ID)");
+		console.error(usage);
 		process.exit(1);
 	}
 	let jsonl = "";

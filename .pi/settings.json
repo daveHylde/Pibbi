@@ -1,7 +1,7 @@
 {
 	"pibbi": {
 		"verifyGate": {
-			"check": "bun run typecheck && bun run test"
+			"check": "bun run typecheck && bun run check:diff"
 		}
 	}
 }
