@@ -5,11 +5,8 @@
  * task; when it does, the session name (the one /resume and /name show) becomes a task name of at most three words. A /name you set
  * yourself wins: auto-naming stops for that session, also after a restart.
  *
- * Whenever the session name changes, by either route:
- * - inside herdr (HERDR_ENV=1), this pane and its tab get its first three words as their label;
- * - with remote-pi loaded, the mesh agent is renamed to a slug of it (`/remote-pi rename`), so an orchestrator
- *   addresses the session by the name you see. The rename waits until the agent is idle, since remote-pi cycles its
- *   relay to re-register.
+ * Whenever the session name changes, by either route, inside herdr (HERDR_ENV=1) this pane and its tab get its first
+ * three words as their label.
  *
  * Headless sessions (subagents, workflows, `pi -p`) are left alone: they share the pane of the session that started them.
  */
@@ -23,15 +20,6 @@ const MAX_WORDS = 3;
 /** The first {@link MAX_WORDS} words of a name. */
 export function shortName(name: string): string {
 	return name.trim().split(/\s+/).slice(0, MAX_WORDS).join(" ");
-}
-
-/** The mesh name for a task name: lowercase words joined by `-`, at most 32 characters. */
-export function meshSlug(name: string): string {
-	return name
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, "-")
-		.slice(0, 32)
-		.replace(/^-+|-+$/g, "");
 }
 
 /** The model's answer as a task name, or undefined when it says the task is unchanged or gives nothing usable. */
@@ -66,7 +54,6 @@ export function namingPrompt(current: string | undefined, prompt: string): strin
 export default function (pi: ExtensionAPI) {
 	let manual = false; // the user named this session with /name
 	let autoName: string | undefined; // the last name this extension set
-	let pendingMesh: string | undefined;
 
 	const herdrIds = () =>
 		process.env.HERDR_ENV === "1" ? { pane: process.env.HERDR_PANE_ID, tab: process.env.HERDR_TAB_ID } : undefined;
@@ -80,14 +67,6 @@ export default function (pi: ExtensionAPI) {
 		if (ids.pane) runs.push(pi.exec("herdr", ["pane", "rename", ids.pane, label], { timeout: 5000 }));
 		if (ids.tab) runs.push(pi.exec("herdr", ["tab", "rename", ids.tab, label], { timeout: 5000 }));
 		await Promise.allSettled(runs);
-	}
-
-	function renameMesh(ctx: ExtensionContext) {
-		if (!pendingMesh || !ctx.isIdle()) return;
-		const slug = pendingMesh;
-		pendingMesh = undefined;
-		if (!pi.getCommands().some((c) => c.name === "remote-pi")) return;
-		pi.sendUserMessage(`/remote-pi rename ${slug}`, { expandPromptTemplates: true });
 	}
 
 	async function nameTask(prompt: string, ctx: ExtensionContext) {
@@ -144,14 +123,5 @@ export default function (pi: ExtensionAPI) {
 			pi.appendEntry(ENTRY, { manual: true });
 		}
 		await labelHerdr(event.name);
-		const slug = meshSlug(event.name);
-		if (slug) {
-			pendingMesh = slug;
-			renameMesh(ctx);
-		}
-	});
-
-	pi.on("agent_settled", async (_event, ctx) => {
-		renameMesh(ctx);
 	});
 }
