@@ -27,6 +27,8 @@ Every kid works from an issue. Read it (`gh issue view <n> -R owner/repo --comme
 
 A kid without an issue justifies its existence: it creates the issue (following the repo's issue-tracker conventions) and reports it, or defends in one clear reason why this work needs no issue. Accept a defense only when the work is too small or too throwaway for anyone to pick up later; log it under Issue. A weak defense gets sent back: create the issue. The kid keeps working meanwhile.
 
+In an issue daddy or a kid files, the acceptance criteria are its scope: every proposal in the body agrees with them. An alternative not yet decided goes under `## Open decisions`, never into the proposal.
+
 Running `/pibbi-daddy` is the user's standing permission to comment daddy's decisions on kids' issues. A comment states the decision and its reason; it quotes nothing private from the user's answers.
 
 ## 1. Roll call
