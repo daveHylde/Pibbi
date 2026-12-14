@@ -13,3 +13,5 @@ Pibbi adds, the first four before the skill's first step:
 - **RESUME.md.** Keep `docs/wip/<branch, / → ->/RESUME.md` in the worktree: issue link (from `gh issue view <n> --json url`, never a guessed owner), worktree path, state, next step, open decisions. Update it at every stopping point; delete it in the commit that finishes the work.
 - **Testing skill.** Before the first test, load the testing skill the repo's `AGENTS.md` names for each layer the ticket touches.
 - **Core-goal findings.** A review finding that the change may miss the ticket's goal (it may not work on the target device, browser or data) is fixed in the same pass whenever code or a test can settle it. Park only a check that truly needs a human, in a `ready-for-human` follow-up.
+- **Seams.** The ticket's acceptance criteria are the pre-agreed seams the `tdd` skill asks for; ask only about seams beyond them.
+- **One review.** Skip the skill's `code-review` step when the branch ships through `verify_gate` (`/shippediduda`): the gate runs the same standards and spec review.
