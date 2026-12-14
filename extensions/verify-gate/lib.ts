@@ -45,14 +45,17 @@ export function diffStat(numstat: string): FileChange[] {
 }
 
 // Who reviews a diff. Under SMALL.lines changed lines in at most SMALL.files code files (docs and lockfiles not
-// counted): one CombinedReviewer. Anything larger, or `full`: StandardsReviewer and SpecReviewer in parallel.
-// Nothing reviewable (no diff, only lockfiles or .pi runtime state) → none.
+// counted): one CombinedReviewer. Anything larger, `full`, or any GitHub Actions workflow change: StandardsReviewer
+// and SpecReviewer in parallel. Nothing reviewable (no diff, only lockfiles or .pi runtime state) → none.
 const SMALL = { lines: 50, files: 2 };
+// A few workflow lines carry secrets, permissions and failure modes the combined pass missed (Jobbi PR #2606).
+const WORKFLOW = /(^|\/)\.github\/workflows\//;
 export function reviewersFor(diff: FileChange[], full = false): Reviewer[] {
 	if (!diff.some(({ file }) => isCode(file) || isDocs(file))) return [];
 	const code = diff.filter(({ file }) => isCode(file));
 	const lines = code.reduce((n, c) => n + c.lines, 0);
-	return !full && lines < SMALL.lines && code.length <= SMALL.files ? ["CombinedReviewer"] : ["StandardsReviewer", "SpecReviewer"];
+	const small = lines < SMALL.lines && code.length <= SMALL.files && !code.some(({ file }) => WORKFLOW.test(file));
+	return !full && small ? ["CombinedReviewer"] : ["StandardsReviewer", "SpecReviewer"];
 }
 
 export const CHECK_KEY = "pibbi.verifyGate.check";

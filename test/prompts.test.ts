@@ -185,8 +185,24 @@ test("every chain template runs shipped templates and skills, has one arguments 
 	}
 });
 
+const shipFile = (name: string) => fs.readFileSync(new URL(`../skills/pibbi/shippediduda/${name}`, import.meta.url), "utf8");
+
+test("shippediduda discloses its failure branches and cleanup mode in sibling files it points at", () => {
+	const skill = shipFile("SKILL.md");
+	const failures = shipFile("FAILURES.md");
+	for (const [anchor, heading] of [["conflicts", "## Conflicts"], ["ci", "## CI"], ["merge-gate", "## Merge gate"]]) {
+		assert.ok(skill.includes(`(FAILURES.md#${anchor})`), `SKILL.md points at FAILURES.md#${anchor}`);
+		assert.ok(failures.includes(`\n${heading}\n`), `FAILURES.md has ${heading}`);
+	}
+	assert.match(skill, /## 11\. Clean up \(cleanup\)[\s\S]{0,160}\(CLEANUP\.md\)[\s\S]*## 12\. Report/);
+	assert.match(shipFile("CLEANUP.md"), /repo's worktree tool \(or `git worktree remove` where there is none\)/);
+	// The happy path stays in SKILL.md: the failure detail is not duplicated there.
+	assert.doesNotMatch(skill, /--log-failed|before CI registers|\| `UNKNOWN`/);
+});
+
 test("shippediduda carries the mode table, generic identity, conditional verify gate and bounded loop", () => {
-	const skill = fs.readFileSync(new URL("../skills/pibbi/shippediduda/SKILL.md", import.meta.url), "utf8");
+	const skill = shipFile("SKILL.md");
+	const failures = shipFile("FAILURES.md");
 	// The mode table with every mode and its step range.
 	assert.match(skill, /\|\s+Mode\s+\|\s+Runs\s+\|\s+Ends\s+\|/);
 	for (const [mode, range] of [
@@ -213,7 +229,7 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.equal(skill.split("manual workflow dispatch").length - 1, 1);
 	assert.match(skill, /\*\*Done means:[^*]*the review bot \(8\.1\) is done/);
 	assert.match(skill, /- \*\*Review bot\*\*: the review bot \(8\.1\) is done\./);
-	assert.match(skill, /\| The review bot \(8\.1\) is not done +\| 8\.1 +\|/);
+	assert.match(failures, /\| The review bot \(8\.1\) is not done +\| 8\.1 +\|/);
 	assert.match(skill, /## 12\. Report[\s\S]*the fix commits the review bot \(8\.1\) did not review/);
 	assert.doesNotMatch(skill, /any head|once-per-PR/);
 	// Real findings are fixed without asking; wrong ones get an evidence reply, never a code change.
@@ -230,8 +246,8 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /--watch --fail-fast --interval 30 >\/dev\/null 2>\/tmp\/ci-<n>\.err; echo \$\? >\/tmp\/ci-<n>\.exit\) >\/dev\/null 2>\/dev\/null &/);
 	assert.match(skill, /cat \/tmp\/ci-<n>\.exit \/tmp\/ci-<n>\.err/);
 	assert.match(skill, /calls of at most 5 minutes/);
-	assert.doesNotMatch(skill, /gh pr checks[^`]*2>&1/);
-	assert.match(skill, /\*\*network error\*\*[\s\S]{0,200}is no CI result: rerun the reachability loop/);
+	assert.doesNotMatch(skill + failures, /gh pr checks[^`]*2>&1/);
+	assert.match(failures, /\*\*Network error\*\*[\s\S]{0,200}it is no CI result\. Rerun the reachability loop/);
 	const specBranch = fs.readFileSync(new URL("../skills/pibbi/spec-branch/SKILL.md", import.meta.url), "utf8");
 	assert.match(specBranch, /gh pr checks <spec-pr> --watch >\/dev\/null/);
 	assert.match(specBranch, /`TLS handshake timeout` is GitHub unreachable, not a CI result/);
@@ -262,7 +278,7 @@ test("shippediduda blocks a new PR whose files overlap an open or freshly merged
 });
 
 test("shippediduda is generic: no Jobbi literals, no label or bot contract, no design machinery", () => {
-	const skill = fs.readFileSync(new URL("../skills/pibbi/shippediduda/SKILL.md", import.meta.url), "utf8");
+	const skill = ["SKILL.md", "FAILURES.md", "CLEANUP.md"].map(shipFile).join("\n");
 	assert.doesNotMatch(skill, /Jobbi|Workadvisor|jobbi/i, "no Jobbi literals");
 	assert.doesNotMatch(skill, /\/lib\/generated|apps\/ui|libs\//, "no Jobbi repo paths");
 	assert.doesNotMatch(skill, /--label|`?pi-review`?|design-pr|screenshots?|preview/i, "no PR labels or design machinery");

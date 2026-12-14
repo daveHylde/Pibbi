@@ -54,7 +54,7 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // are all deletions runs it with no arguments).
 // `pibbi.verifyGate.mode` is on (default; `light` reads as on) or off (task_done skips the gate, /verify still runs).
 // The diff's size picks the reviewers (`reviewersFor`): under 50 changed lines in at most 2 code files, one
-// CombinedReviewer; anything larger, StandardsReviewer and SpecReviewer in parallel, their reports posted side by
+// CombinedReviewer; anything larger or touching `.github/workflows/`, StandardsReviewer and SpecReviewer in parallel, their reports posted side by
 // side, unmerged. Mode `full` (read as on) and `/verify full` force the two. A branch gets one review round per repo,
 // ship included: main fixes or dismisses the findings, and later rounds run the checks only. The task keeps it in
 // `reviewed`; the branch keeps it in a `pibbi-reviewed` file in the worktree's git dir (one line per reviewed branch), so a later

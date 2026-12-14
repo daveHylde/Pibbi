@@ -137,9 +137,8 @@ refactors go elsewhere.
 
 **Merge `<default>` first** on an existing PR in green or auto (draft mode on another existing PR pushes without it,
 and the PR shows any conflict): `git fetch origin <default> && git merge origin/<default>`. A published branch keeps
-its history, so merge rather than rebase. Resolve conflicts keeping both sides' intent — no refactors, formatting
-sweeps or renames; regenerate lockfiles and generated files rather than hand-merging them — and finish the merge
-rather than aborting it. When the merge changed a lockfile, run the repo's install before any check: stale
+its history, so merge rather than rebase. On a conflict, follow [`FAILURES.md`](FAILURES.md#conflicts). When the
+merge changed a lockfile, run the repo's install before any check: stale
 dependencies fail checks for reasons the branch never had. A branch that conflicts with latest `<default>` is never pushed. Right before pushing,
 `git fetch origin <default> && git merge-base --is-ancestor origin/<default> HEAD`; if it fails, `<default>` moved:
 merge again.
@@ -198,13 +197,9 @@ wait runs detached and you check in on it in calls of at most 5 minutes.
    gh's errors and exit code:
    `rm -f /tmp/ci-<n>.exit; (timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30 >/dev/null 2>/tmp/ci-<n>.err; echo $? >/tmp/ci-<n>.exit) >/dev/null 2>/dev/null &`
    and check in with `for i in $(seq 30); do [ -f /tmp/ci-<n>.exit ] && break; sleep 10; done; cat /tmp/ci-<n>.exit /tmp/ci-<n>.err 2>/dev/null`
-   until the exit file exists (exit 0: green). These check-ins are one wait, not rounds. A **network error** (`TLS handshake timeout`, `connection reset`, `could not resolve host`) from the
-   watch or from any later `gh pr checks <n>` is no CI result: rerun the reachability loop, then the same command; each such retry is a round under
-   **Bound the loop**.
-   Right after a push it can exit with "no checks reported" before CI registers; wait a minute and rerun. On a
-   timeout, check the run before waiting again.
-   On a failure, `gh pr checks <n>` names the failed run; read its log (`gh run view <run> --log-failed`), fix the cause locally, commit, push, and
-   wait again.
+   until the exit file exists (exit 0: green). These check-ins are one wait, not rounds.
+   Any other ending — a failed check, a network error, "no checks reported", a timeout — goes to
+   [`FAILURES.md`](FAILURES.md#ci); its retries and fixes are rounds under **Bound the loop**.
    **Review bot.** When the repo's docs or workflows describe a review bot that posts outside the required checks,
    CI green is not enough: wait (one bounded wait) for its review of the PR head SHA. When the PR has no review yet
    and the docs name a way to request one, request it that way; still none after the wait is a blocker. The bot is
@@ -268,24 +263,13 @@ Re-check right before merging; a reviewer or CI may have moved since step 8. Eve
 
 - The PR is open and not a draft.
 - **CI is green**: `gh pr checks <n>` shows no `fail`, `pending` or `cancel` (`skipping` is fine); a network error
-  is retried as in 8.1, never read as a state.
+  is retried as in [`FAILURES.md`](FAILURES.md#ci), never read as a state.
 - **Zero unresolved threads** by the 8.4 query, and no named blockers.
 - **No unhandled feedback**: re-collect comments and reviews (8.2); `reviewDecision` is not `CHANGES_REQUESTED`.
 - **Review bot**: the review bot (8.1) is done.
 - `mergeable` is `MERGEABLE` and `mergeStateStatus` is `CLEAN` or `HAS_HOOKS`.
 
-When a line fails, act and check the gate again:
-
-| Gate state                                           | Action                                                      |
-| ---------------------------------------------------- | ----------------------------------------------------------- |
-| CI pending                                           | one bounded wait (8.1)                                      |
-| CI failing, or `UNSTABLE`                            | 8.1                                                         |
-| New comments, unresolved threads                     | 8.2–8.5                                                     |
-| The review bot (8.1) is not done                     | 8.1                                                         |
-| `BEHIND` or `DIRTY`                                  | step 7's merge of `<default>`, push, one CI wait            |
-| `UNKNOWN` (GitHub still computing)                   | re-query after a minute; still unknown after 5 is a blocker |
-| `BLOCKED` (required approval or rule you can't meet) | blocker                                                     |
-| A decision only the user can make                    | blocker: leave the thread unresolved                        |
+When a line fails, act as [`FAILURES.md`](FAILURES.md#merge-gate) says and check the gate again.
 
 Each gate round counts under **Bound the loop**. Done when every gate line holds for one head SHA.
 
@@ -317,17 +301,8 @@ Done when the PR is merged and every issue is closed or commented as above.
 
 ## 11. Clean up (cleanup)
 
-The PR is the one named, else the current branch's (`gh pr view <n> --json number,state,headRefName,headRefOid`). It
-must be `MERGED`; anything else ends the run with a note. Steps 1–10 do not run.
-
-1. **Dev servers.** Stop the dev servers and watchers this session started from the worktree, by their PIDs.
-2. **Worktree.** When the worktree has uncommitted changes, or commits missing from the merged head
-   (`git log --oneline <headRefOid>..HEAD` is not empty), keep it and report why. Otherwise remove it from the main
-   checkout with the repo's worktree tool (or `git worktree remove` where there is none), deleting the branch with
-   force: git does not see a squash merge as merged.
-3. **Main checkout.** Pull it as in step 10.3 when the merge has not reached it yet.
-
-Done when the worktree is removed or kept with a reason.
+Cleanup mode runs this step only, with the repo's worktree tool: follow [`CLEANUP.md`](CLEANUP.md). Done when the
+worktree is removed or kept with a reason.
 
 ## 12. Report
 

@@ -911,7 +911,7 @@ the rest; a passing check adds nothing but its status line. Once it passes, on
 - **Small diff** (under 50 changed lines in at most 2 code files; docs and
   lockfiles not counted): one `CombinedReviewer` covers standards and spec. It
   reads the code and runs nothing.
-- **Larger diff**: `StandardsReviewer` (bugs, callers, coding standards,
+- **Larger diff**, or any change under `.github/workflows/`: `StandardsReviewer` (bugs, callers, coding standards,
   skipping what tooling enforces) and `SpecReviewer` (the spec only, quoting
   the spec line behind each finding) in parallel, each with fresh context.
   Their reports are posted side by side, unmerged and unranked. `/verify full`
