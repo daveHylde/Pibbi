@@ -624,19 +624,23 @@ test("/retro has a note mode (the default) and a user-only flush; notes share Cl
 	// The same <repo> key the verify gate writes into findings lines (repoName in extensions/verify-gate/index.ts).
 	assert.match(body, /origin remote's repo name without `\.git`[\s\S]{0,80}else the main checkout's folder name[\s\S]{0,120}outside a repo, `global`/);
 	const note = body.split("## Note")[1].split("## Flush")[0];
-	assert.match(note, /Do not reread the transcript, show no card, write no code, open no PR or issue/);
+	assert.match(note, /Do not reread the transcript, show no card, write no code, open no PR or issue, use no subagent/);
+	// Merge at write time: open-note titles first; a match gets the evidence appended and `seen` bumped.
+	assert.ok(note.includes("grep -L '^status:' ~/.local/share/retro-notes/<repo>/*.md 2>/dev/null | xargs -r grep -H '^title:'"));
+	assert.match(note, /A title already covers the snag:\*\* merge into that note[\s\S]{0,120}bump its `seen` by one/);
 	assert.match(note, /~\/\.local\/share\/retro-notes\/<repo>\/<YYYY-MM-DD>-<session>-<slug>\.md/);
 	assert.match(note, /first 8 characters of `\$PI_SESSION_ID`/);
-	const keys = [...note.matchAll(/^(kind|big|session|evidence|status|pr):/gm)].map((match) => match[1]);
-	assert.deepEqual(keys, ["kind", "big", "session", "evidence"]);
+	const keys = [...note.matchAll(/^(title|kind|big|seen|session|evidence|status|pr):/gm)].map((match) => match[1]);
+	assert.deepEqual(keys, ["title", "kind", "big", "seen", "session", "evidence"]);
+	assert.match(note, /^seen: 1$/m);
 	assert.match(note, /kind: check +# check \| rule \| doc \| tool/);
-	assert.match(note, /never edit or append to an existing note/i);
 	// Only a user-invoked flush runs the real retro.
 	const flush = body.split("## Flush")[1];
 	assert.match(flush, /Run it only when the user invokes `\/retro flush`; nothing runs it on its own/);
 	assert.match(flush, /`pi <ISO-8601 UTC>` line of `~\/\.local\/share\/retro-notes\/\.last-flush`/);
 	assert.match(flush, /Rewrite only the `pi` line/);
 	assert.match(flush, /build \/ reword \/ drop \/ mark big/);
+	assert.match(flush, /highest `seen` first/);
 	assert.match(flush, /\/shippediduda/);
 	// Matt's skill supplies the lens, not the steps: it stays verbatim.
 	assert.match(body, /neither mode follows its Steps/);

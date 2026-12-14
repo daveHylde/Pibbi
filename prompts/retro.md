@@ -11,20 +11,23 @@ Use the `retro` skill: read its `SKILL.md` for its candidate categories and its 
 
 ## Note
 
-Write one retro note per retro-worthy item from what this session already knows: a mistake a check would catch, a missing or wrong rule or doc, a slow or wasteful tool. Do not reread the transcript, show no card, write no code, open no PR or issue. Nothing worth noting: say so in one line.
+Write one retro note per retro-worthy item from what this session already knows: a mistake a check would catch, a missing or wrong rule or doc, a slow or wasteful tool. Do not reread the transcript, show no card, write no code, open no PR or issue, use no subagent. Nothing worth noting: say so in one line.
 
-Each note is a new file `~/.local/share/retro-notes/<repo>/<YYYY-MM-DD>-<session>-<slug>.md`: the local date, the first 8 characters of `$PI_SESSION_ID`, and at most six kebab-case words; when that name exists, append `-2`, `-3`. Never edit or append to an existing note, so concurrent sessions never collide. Keys in this order:
+First list the titles of the repo's open notes (no `status`), one line each: `grep -L '^status:' ~/.local/share/retro-notes/<repo>/*.md 2>/dev/null | xargs -r grep -H '^title:'`. That grep is all you read, apart from a note you merge into.
+
+- **A title already covers the snag:** merge into that note. Append a `## <YYYY-MM-DD> <session>` block with this session's evidence to its body and bump its `seen` by one; leave its other frontmatter as it is. A rare lost append between concurrent writers is acceptable.
+- **Otherwise** write a new file `~/.local/share/retro-notes/<repo>/<YYYY-MM-DD>-<session>-<slug>.md`: the local date, `<session>` the first 8 characters of `$PI_SESSION_ID`, and at most six kebab-case words; when that name exists, append `-2`, `-3`. Keys in this order:
 
 ```markdown
 ---
+title: <one line naming the snag>
 kind: check            # check | rule | doc | tool
 big: false             # true when it needs its own spec, not one PR item
+seen: 1
 session: <full $PI_SESSION_ID>
 evidence:
   - <file:line, log path, PR or issue URL, transcript path ($PI_SESSION_FILE)>
 ---
-# One-line title
-
 What went wrong or cost time, and the change that would prevent it. As much evidence as useful: log lines, diff hunks, file:line.
 ```
 
@@ -36,9 +39,9 @@ The real retro. Run it only when the user invokes `/retro flush`; nothing runs i
 
 1. For each note with `status: in-pr`, check its `pr` (`gh pr view <url> --json state`). Merged: set `status: built`.
 2. Delete the notes whose `status` is `built` or `dropped`.
-3. **Repeated reviewer findings.** From this harness's stats only: `pibbi-stats.jsonl` in the agent dir (`$PI_CODING_AGENT_DIR`, default `~/.pi/agent`), only lines whose `ts` is after the `pi <ISO-8601 UTC>` line of `~/.local/share/retro-notes/.last-flush` (all lines when the file or that line is missing; the `claude` line is Claude Code's and stays untouched). Each line is JSON; the `"kind": "findings"` lines are verify-gate rounds whose reviewers found problems: `name` is the repo, `findings` lists `{reviewer, text}`, `ts` dates it. Group findings that describe the same mistake across two or more gate runs (same kind of problem, not the same wording or line number). A group repeated within one run is not a repeat. Each group becomes a `kind: check` note: one deterministic check that would have caught every finding in it (a lint rule, a test, or a script wired into the repo's check command, `pibbi.verifyGate.check` in `.pi/settings.json`, or CI), citing the repo, reviewer, count, two or three finding texts and first and last date. Only when no check could catch it, propose the coding-standards line instead. A finding whose text is the reviewer's own timeout or throttle report (`(<Reviewer> timed out after …)`, a rate or usage limit) is not a code mistake: when it repeats, propose raising the reviewer budget or splitting the diffs, never a check.
-4. Take the notes with no `status`: drop what main already has, merge duplicates, and open a cited session transcript only when a note needs more detail. **Measured context load**, for a `kind: tool` note about context or tool cost: Pibbi's script lives in its `scripts/` directory, three levels above the `retro` skill's directory: run `node --experimental-strip-types <retro skill dir>/../../../scripts/context-report.ts <session.jsonl>` (or `--cwd <repo> --last 3`). It prints the start context, jumps of 5k+ tokens with their causes, the largest tool results and compactions. Context and jump totals are real tokens from request usage; tool-result and cause sizes are characters, since usage is recorded per request only.
-5. Grill the user on the survivors in rounds of ask-user cards: one card per note or merged group, options build / reword / drop / mark big, recommended answer first with the reason. A note that depends on another goes in a later round, after the one it depends on is settled.
+3. **Repeated reviewer findings.** From this harness's stats only: `pibbi-stats.jsonl` in the agent dir (`$PI_CODING_AGENT_DIR`, default `~/.pi/agent`), only lines whose `ts` is after the `pi <ISO-8601 UTC>` line of `~/.local/share/retro-notes/.last-flush` (all lines when the file or that line is missing; the `claude` line is Claude Code's and stays untouched). Each line is JSON; the `"kind": "findings"` lines are verify-gate rounds whose reviewers found problems: `name` is the repo, `findings` lists `{reviewer, text}`, `ts` dates it. Group findings that describe the same mistake across two or more gate runs (same kind of problem, not the same wording or line number). A group repeated within one run is not a repeat. Each group becomes a `kind: check` note, written or merged as **Note** says: one deterministic check that would have caught every finding in it (a lint rule, a test, or a script wired into the repo's check command, `pibbi.verifyGate.check` in `.pi/settings.json`, or CI), citing the repo, reviewer, count, two or three finding texts and first and last date. Only when no check could catch it, propose the coding-standards line instead. A finding whose text is the reviewer's own timeout or throttle report (`(<Reviewer> timed out after …)`, a rate or usage limit) is not a code mistake: when it repeats, propose raising the reviewer budget or splitting the diffs, never a check.
+4. Take the notes with no `status`, highest `seen` first: drop what main already has, merge duplicates, and open a cited session transcript only when a note needs more detail. **Measured context load**, for a `kind: tool` note about context or tool cost: Pibbi's script lives in its `scripts/` directory, three levels above the `retro` skill's directory: run `node --experimental-strip-types <retro skill dir>/../../../scripts/context-report.ts <session.jsonl>` (or `--cwd <repo> --last 3`). It prints the start context, jumps of 5k+ tokens with their causes, the largest tool results and compactions. Context and jump totals are real tokens from request usage; tool-result and cause sizes are characters, since usage is recorded per request only.
+5. Grill the user on the survivors in rounds of ask-user cards, in `seen` order: one card per note or merged group, options build / reword / drop / mark big, recommended answer first with the reason. A note that depends on another goes in a later round, after the one it depends on is settled.
 6. After the user confirms, build every confirmed note, with no cap, following the skill's Reference for where each change goes (call the `writing-for-agents` skill before editing steering files):
    - a code repo (e.g. Jobbi, Pibbi): one worktree and one PR per repo for all its notes, shipped via `/shippediduda`;
    - `dotfiles`: one commit on `main`.
