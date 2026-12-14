@@ -243,7 +243,9 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	// CI waits retry GitHub reachability and keep gh's stderr visible, so a network error is never read as a result.
 	assert.match(skill, /for i in 1 2 3 4 5 6; do gh api zen >\/dev\/null && break; \[ \$i -lt 6 \] && sleep 30; done/);
 	// The watch runs detached (a long foreground call gets aborted); its stderr and exit code land in files the check-in prints.
-	assert.match(skill, /--watch --fail-fast --interval 30 >\/dev\/null 2>\/tmp\/ci-<n>\.err; echo \$\? >\/tmp\/ci-<n>\.exit\) >\/dev\/null 2>\/dev\/null &/);
+	assert.match(skill, /timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30 >\/dev\/null 2>>\/tmp\/ci-<n>\.err; echo \$\? >\/tmp\/ci-<n>\.exit\) >\/dev\/null 2>\/dev\/null &/);
+	// The watch starts once the PR head has a run: a watch right after a push passed on the previous head's checks (Jobbi #2673).
+	assert.match(skill, /\(head=\$\(gh pr view <n> --json headRefOid --jq \.headRefOid 2>>\/tmp\/ci-<n>\.err\) \|\| \{ echo 1 >\/tmp\/ci-<n>\.exit; exit; \}; for i in \$\(seq 18\); do \[ -n "\$\(gh run list --commit "\$head"/);
 	assert.match(skill, /cat \/tmp\/ci-<n>\.exit \/tmp\/ci-<n>\.err/);
 	assert.match(skill, /calls of at most 5 minutes/);
 	assert.doesNotMatch(skill + failures, /gh pr checks[^`]*2>&1/);

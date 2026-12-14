@@ -194,8 +194,9 @@ wait runs detached and you check in on it in calls of at most 5 minutes.
 
 1. **CI.** Confirm GitHub answers first: `for i in 1 2 3 4 5 6; do gh api zen >/dev/null && break; [ $i -lt 6 ] && sleep 30; done`;
    it exits non-zero when the sixth try gets no answer, which is a blocker. Then start the watch detached, keeping
-   gh's errors and exit code:
-   `rm -f /tmp/ci-<n>.exit; (timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30 >/dev/null 2>/tmp/ci-<n>.err; echo $? >/tmp/ci-<n>.exit) >/dev/null 2>/dev/null &`
+   gh's errors and exit code. It first waits (3 minutes at most) for a CI run on the PR head: a watch started before
+   the new head's checks register reads the previous head's and can pass while CI is still pending.
+   `rm -f /tmp/ci-<n>.exit /tmp/ci-<n>.err; (head=$(gh pr view <n> --json headRefOid --jq .headRefOid 2>>/tmp/ci-<n>.err) || { echo 1 >/tmp/ci-<n>.exit; exit; }; for i in $(seq 18); do [ -n "$(gh run list --commit "$head" --limit 1 --json databaseId --jq '.[].databaseId' 2>>/tmp/ci-<n>.err)" ] && break; sleep 10; done; timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30 >/dev/null 2>>/tmp/ci-<n>.err; echo $? >/tmp/ci-<n>.exit) >/dev/null 2>/dev/null &`
    and check in with `for i in $(seq 30); do [ -f /tmp/ci-<n>.exit ] && break; sleep 10; done; cat /tmp/ci-<n>.exit /tmp/ci-<n>.err 2>/dev/null`
    until the exit file exists (exit 0: green). These check-ins are one wait, not rounds.
    Any other ending — a failed check, a network error, "no checks reported", a timeout — goes to
