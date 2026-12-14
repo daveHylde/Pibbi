@@ -205,6 +205,8 @@ export class LspClient {
 		this.alive = true;
 		this.lastActivityAt = Date.now();
 		this.notify("initialized", {});
+		// vtsls applies some settings (autoUseWorkspaceTsdk) only when pushed, not when asked for.
+		if (this.settings) this.notify("workspace/didChangeConfiguration", { settings: this.settings });
 	}
 
 	async stop(): Promise<void> {
