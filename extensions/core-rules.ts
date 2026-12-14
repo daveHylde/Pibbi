@@ -8,8 +8,9 @@
  *
  * Every section is independent. A section is skipped when
  *   - `pibbi.coreRules.enabled` is false,
- *   - it is opt-in (`optIn`) and `pibbi.<optIn>` is not `true`: `retro-notes`
- *     ships only with `"pibbi": { "retroNotes": true }`,
+ *   - it is opt-in (`optIn`) and `pibbi.<optIn>` is neither `true` nor an object:
+ *     `retro-notes` ships only with `"pibbi": { "retroNotes": true }` or
+ *     `{ "retroNotes": { "dir": "…" } }`,
  *   - its id or tag is listed in `pibbi.coreRules.disabled`, or
  *   - `pibbi.coreRules.dedup` is on (the default) and a loaded context file
  *     (AGENTS.md, …) already carries one of its marker phrases, so a
@@ -67,7 +68,7 @@ export interface CoreRule {
 	body: string;
 	/** Phrases whose presence in a loaded context file means the user already ships this rule. */
 	markers: string[];
-	/** Key under `pibbi` that must be `true` for this rule to ship; unset, the rule is on by default. */
+	/** Key under `pibbi` that must be `true` or an object (its options) for this rule to ship; unset, the rule is on by default. */
 	optIn?: string;
 }
 
@@ -186,7 +187,7 @@ interface ResolvedSettings {
 	enabled: boolean;
 	dedup: boolean;
 	disabled: Set<string>;
-	/** `pibbi.<key>` keys set to `true`, for opt-in rules. */
+	/** `pibbi.<key>` keys set to `true` or an object, for opt-in rules. */
 	optedIn: Set<string>;
 }
 
@@ -213,7 +214,8 @@ export function resolveSettings(settings: Record<string, unknown> | undefined): 
 
 	const optedIn = new Set<string>();
 	for (const rule of CORE_RULES) {
-		if (rule.optIn && isRecord(pibbi) && pibbi[rule.optIn] === true) optedIn.add(rule.optIn);
+		const value = rule.optIn && isRecord(pibbi) ? pibbi[rule.optIn] : undefined;
+		if (rule.optIn && (value === true || isRecord(value))) optedIn.add(rule.optIn);
 	}
 
 	return {

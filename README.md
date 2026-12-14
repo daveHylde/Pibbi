@@ -205,7 +205,7 @@ one line. Your own `AGENTS.md` need hold only personal rules.
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply; a `ready-for-agent` issue that turns human-only moves to `ready-for-human`. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
-| `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: note retro-worthy things any time with `/retro note`, and sweep with `/retro note` at session end; process improvements (rules, docs, checks, tooling) go to a retro note, never an issue or a side PR (product bugs still get issues). Ships only with `"pibbi": { "retroNotes": true }` (agent or project settings); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
+| `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: note retro-worthy things any time with `/retro note`, and sweep with `/retro note` at session end; process improvements (rules, docs, checks, tooling) go to a retro note, never an issue or a side PR (product bugs still get issues). Ships only with `"pibbi": { "retroNotes": true }` or `{ "retroNotes": { "dir": "<path>" } }` (agent or project settings); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
 
 ### Configuring rules
 
@@ -231,8 +231,9 @@ override agent settings:
   (`AGENTS.md`, …) already carries one of its marker phrases, so
   your own copy of a rule is not injected on top of it. Set `false` to always
   inject Pibbi's wording.
-- `pibbi.retroNotes` — `true` ships the opt-in `retro-notes` rule (a sibling
-  of `coreRules`, not inside it). Default off.
+- `pibbi.retroNotes` — `true`, or `{ "dir": "<path>" }` to move the notes
+  directory, ships the opt-in `retro-notes` rule (a sibling of `coreRules`, not
+  inside it). Default off.
 
 A malformed value is ignored with its default, so a bad config never breaks a
 session.
@@ -1045,8 +1046,11 @@ modes their candidate categories.
 - `/retro note` (bare `/retro` is `note`) writes one Markdown file per
   retro-worthy item, from what the session already knows: no transcript
   reread, no card, no code, no PR or issue. Notes live in
-  `~/.local/share/retro-notes/<repo>/<date>-<session>-<slug>.md`, shared with
-  Clibbi and outside every repo. It first greps the titles of the repo's open
+  `<dir>/<repo>/<date>-<session>-<slug>.md`, shared with Clibbi and outside
+  every repo; `<dir>` is `pibbi.retroNotes.dir`, default
+  `~/.local/share/retro-notes`. When `<dir>` is a git repo, notes travel
+  between machines: each mode pulls with rebase first and commits and pushes
+  to `main` last. It first greps the titles of the repo's open
   notes: a matching note gets the new evidence appended and its `seen` count
   bumped; otherwise it writes a new file. Frontmatter: `title`, `kind` (check,
   rule, doc or tool), `big`, `seen`, `session`, `evidence`, and later `status`

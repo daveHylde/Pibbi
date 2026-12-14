@@ -88,15 +88,16 @@ test("the main session carries every core rule but the opt-in ones", () => {
 	expect(CORE_RULES.filter((rule) => rule.optIn).map((rule) => rule.id)).toEqual(["retro-notes"]);
 });
 
-test("the retro-notes rule ships only with pibbi.retroNotes set to true, never in a subagent", () => {
+test("the retro-notes rule ships only with pibbi.retroNotes set to true or { dir }, never in a subagent", () => {
 	const text = "Note retro-worthy things any time with /retro note, and sweep with /retro note at session end. Process improvements (rules, docs, checks, tooling) go to a retro note, never an issue or a side PR.";
 	expect(CORE_RULES.find((rule) => rule.id === "retro-notes")?.body).toBe(text);
 	expect("pibbi_retro_notes" in runWith()).toBe(false);
-	for (const value of [false, "true", 1]) {
+	for (const value of [false, "true", 1, ["dir"]]) {
 		expect("pibbi_retro_notes" in runWith(undefined, undefined, { pibbi: { retroNotes: value } })).toBe(false);
 	}
 	const on = { pibbi: { retroNotes: true } };
 	expect(runWith(undefined, undefined, on).pibbi_retro_notes).toBe(text);
+	expect(runWith(undefined, undefined, { pibbi: { retroNotes: { dir: "~/notes" } } }).pibbi_retro_notes).toBe(text);
 	expect("pibbi_retro_notes" in runWith('Parent.\n\n<active_agent name="general-purpose"/>\n\nTask.', undefined, on)).toBe(false);
 	expect("pibbi_retro_notes" in runWith(undefined, undefined, { pibbi: { retroNotes: true, coreRules: { disabled: ["retro-notes"] } } })).toBe(false);
 	// The rule names a command, never the flush: nothing flushes on its own.
