@@ -286,11 +286,12 @@ manifest. remote-pi's runtime dependencies (`@modelcontextprotocol/sdk`,
 are Pibbi `dependencies` at upstream's ranges, so `vendor/` resolves them;
 `typebox` and the `@earendil-works/*` packages come from Pi.
 
-### The three local patches
+### The four local patches
 
 All in `dist/index.js`, each marked `Pibbi patch R<n>`, plus R1's test hook
 declared in `dist/index.d.ts`; `dist/index.js.map` is upstream's and does not
-reflect them. They fix one failure: Pi caches extension
+reflect them. R4 also rewrites the Pi delivery lines of
+`skills/agent-network/SKILL.md` and `README.md`. R1–R3 fix one failure: Pi caches extension
 modules, so an in-process subagent (pi-subagents) reuses remote-pi's module and
 runs its factory with its own `pi`, which goes stale when the subagent is
 disposed. Upstream then holds that stale `pi`, and the next `/remote-pi`
@@ -316,9 +317,22 @@ agent's `extensions:` allowlist or `exclude_extensions` applies.
 - **R3 — notices tolerate a stale `pi`.** The rename, mesh-join, pairing,
   pair-code and revocation notices go through `_sendToSession`, which catches
   the throw as `_emitRelayState` already did.
+- **R4 — mesh messages reach a busy agent after its next tool call.**
+  Upstream holds every incoming mesh message until the receiving run ends, so
+  an agent in a long run of tool calls saw none of its peers' replies until it
+  stopped (Pibbi #211). Between `agent_start` and `agent_end`
+  `_scheduleMeshMessageDrain` now sends each message with
+  `deliverAs: "steer"`, which Pi hands over once the current tool calls
+  finish; `agent_start` drains what arrived while the run was starting. While
+  `agent_end` listeners unwind it keeps upstream's wait, since an older Pi
+  already reports idle there and a steer would start a competing prompt. One
+  loss remains: interactive Esc-abort clears Pi's steering queue, dropping a
+  message steered in but not yet handed over.
 
-Upstream issue: [jacobaraujo7/remote_pi#363](https://github.com/jacobaraujo7/remote_pi/issues/363).
-When a release ships its fix, drop the vendored copy: restore `remote-pi` as an
+Upstream issues: [jacobaraujo7/remote_pi#363](https://github.com/jacobaraujo7/remote_pi/issues/363)
+(R1–R3); [#342](https://github.com/jacobaraujo7/remote_pi/issues/342) and its
+opt-in steering PR [#343](https://github.com/jacobaraujo7/remote_pi/pull/343)
+(R4). When a release ships both fixes, drop the vendored copy: restore `remote-pi` as an
 exact-pinned dependency, point the manifest back at
 `./node_modules/remote-pi/dist`, remove the dependencies listed above that
 nothing else needs, and keep `test/remote-pi.test.ts` against the package.
@@ -330,7 +344,7 @@ tmp=$(mktemp -d)                  # from the repo root
 npm pack remote-pi@<version> --pack-destination "$tmp"
 tar -xzf "$tmp"/remote-pi-<version>.tgz -C "$tmp"
 rm -rf vendor/remote-pi && cp -r "$tmp"/package vendor/remote-pi
-# re-apply R1–R3 above by hand (`git grep "Pibbi patch" HEAD -- vendor/remote-pi`),
+# re-apply R1–R4 above by hand (`git grep "Pibbi patch" HEAD -- vendor/remote-pi`),
 # match Pibbi's dependencies to the new package.json's, then:
 npm install
 UPDATE_VENDOR_BASELINE=1 node --experimental-strip-types --test test/provider-agnostic.test.ts
