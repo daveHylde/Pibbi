@@ -685,6 +685,8 @@ let _lastConsumedSteerText = null;
 let _queuedItems = [];
 let _pendingMeshMessages = [];
 let _agentRunActive = false;
+// Pibbi patch R4: between agent_start and agent_end, when Pi takes steers.
+let _agentStreaming = false;
 let _agentRunGeneration = 0;
 let _meshDrainScheduled = false;
 function _queuedStateMessage() {
@@ -1912,6 +1914,9 @@ const extension = (pi) => {
     onOwned("agent_start", () => {
         _agentRunActive = true;
         _agentRunGeneration += 1;
+        // Pibbi patch R4: steer anything that arrived while the run was starting.
+        _agentStreaming = true;
+        _scheduleMeshMessageDrain();
     });
     onOwned("message_start", (event) => {
         const message = event?.message;
@@ -1988,6 +1993,7 @@ const extension = (pi) => {
         }
     });
     onOwned("agent_end", () => {
+        _agentStreaming = false; // Pibbi patch R4
         // Buffer is fed by `message_end`; here we only finalize the outbound
         // turn signal to every connected owner. No buffer mutation.
         if (_anyPeerActive() && _currentTurnId) {
@@ -3746,11 +3752,10 @@ function _wakeAgent(content, label, steeringBehavior) {
  * Wake: we inject a CUSTOM message (role:"custom"), not a user message. The
  * SDK's `convertToLlm` maps custom → a user-role LLM message, so the agent
  * still sees + replies to it, but `message_end` does NOT buffer role:"custom",
- * so it never replays as `user_input` on session_sync. Mesh messages are held
- * until the current `agent_end` listeners finish, then appended as one batch
- * before a single turn starts. This avoids calling `prompt()` during the gap
- * where Pi has stopped streaming but the current agent run is still active.
- * `id` lets the LLM echo it via
+ * so it never replays as `user_input` on session_sync. While idle, mesh
+ * messages are appended as one batch before a single turn starts. During a run
+ * they are steered in (Pibbi patch R4), so they reach the agent after its next
+ * tool result instead of after the run. `id` lets the LLM echo it via
  * `agent_send(..., re=<id>)`.
  */
 function _meshMessageForAgent(env) {
@@ -3772,7 +3777,14 @@ function _scheduleMeshMessageDrain() {
     queueMicrotask(() => {
         _meshDrainScheduled = false;
         const pi = _pi;
-        if (_agentRunActive || !pi || _pendingMeshMessages.length === 0)
+        // Pibbi patch R4: upstream held messages until the run ended, so a peer's
+        // reply reached a busy agent only once its whole run (every tool call)
+        // was over. Between agent_start and agent_end, steer them into the run:
+        // Pi hands a steer over once the current tool calls finish. Outside that
+        // window (the run is starting, or its agent_end listeners are unwinding,
+        // where an older Pi already reports idle) keep upstream's wait.
+        const steer = _agentStreaming;
+        if ((_agentRunActive && !steer) || !pi || _pendingMeshMessages.length === 0)
             return;
         const batch = _pendingMeshMessages.splice(0);
         let delivered = 0;
@@ -3780,14 +3792,16 @@ function _scheduleMeshMessageDrain() {
         try {
             batch.forEach((env, index) => {
                 const isLast = index === batch.length - 1;
-                pi.sendMessage(_meshMessageForAgent(env), isLast
-                    ? { triggerTurn: true, deliverAs: "followUp" }
-                    : { triggerTurn: false });
+                pi.sendMessage(_meshMessageForAgent(env), steer
+                    ? { triggerTurn: true, deliverAs: "steer" }
+                    : isLast
+                        ? { triggerTurn: true, deliverAs: "followUp" }
+                        : { triggerTurn: false });
                 delivered += 1;
             });
         }
         catch (err) {
-            _agentRunActive = false;
+            _agentRunActive = steer;
             _pendingMeshMessages = [...batch.slice(delivered), ..._pendingMeshMessages];
             const detail = err instanceof Error ? err.message : String(err);
             console.error(`[remote-pi] queued mesh delivery failed: ${detail}`);

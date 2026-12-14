@@ -13,10 +13,11 @@ const remotePi = await import("../vendor/remote-pi/dist/index.js");
 after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
-type Message = { customType?: string };
+type Message = { customType?: string; content?: string };
+type SendOptions = { triggerTurn?: boolean; deliverAs?: string };
 
 /** A fake extension API: records handlers, commands, messages and pi.events subscriptions; every other method is a no-op. */
-function fakePi(sendMessage: (message: Message) => void) {
+function fakePi(sendMessage: (message: Message, options?: SendOptions) => void) {
 	const handlers = new Map<string, Handler[]>();
 	const commands = new Map<string, (args: string, ctx: unknown) => Promise<void>>();
 	const subscriptions: string[] = [];
@@ -66,4 +67,40 @@ test("after a subagent's run of remote-pi, /remote-pi rename and mesh messages s
 	remotePi._deliverMeshMessageToAgentForTest({ from: "peer", id: "m1", re: null, body: "hello" });
 	await new Promise((resolve) => setTimeout(resolve, 10));
 	assert.equal(sent.length, 2, "mesh messages reach the main session's pi, not the disposed child's");
+});
+
+test("a mesh message reaching a busy agent is steered into its run; one arriving as the run ends or starts waits for the boundary", async () => {
+	const sent: { message: Message; options?: SendOptions }[] = [];
+	const main = fakePi((message, options) => sent.push({ message, options }));
+	remotePi.default(main.pi);
+	// No cwd: the first test's rename wrote a config into tmp, and a session_start that sees it joins the real mesh.
+	const { cwd: _, ...noCwd } = ctx(true);
+	await main.emit("session_start", noCwd, { type: "session_start", reason: "startup" });
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+	const mesh = () => sent.filter((entry) => entry.message.customType === "remote-pi:mesh-message");
+
+	await main.emit("agent_start", ctx(true));
+	remotePi._deliverMeshMessageToAgentForTest({ from: "daddy", id: "m2", re: "q1", body: "answer" });
+	await settle();
+	assert.equal(mesh().length, 1, "the reply reaches the agent while its run is still going, not after it ends");
+	assert.match(mesh()[0].message.content!, /re=q1/);
+	assert.deepEqual(mesh()[0].options, { triggerTurn: true, deliverAs: "steer" }, "steered, so Pi hands it over after the next tool result");
+
+	// agent_end listeners unwinding: an older Pi already reports idle here, so a steer could start a competing prompt.
+	await main.emit("agent_end", ctx(true), { type: "agent_end", messages: [] });
+	remotePi._deliverMeshMessageToAgentForTest({ from: "daddy", id: "m3", re: null, body: "new task" });
+	await Promise.resolve();
+	assert.equal(mesh().length, 1, "nothing is sent while agent_end listeners unwind");
+	await settle();
+	assert.deepEqual(mesh()[1].options, { triggerTurn: true, deliverAs: "followUp" }, "once the run is over, the message starts a fresh turn");
+
+	// That turn is starting but agent_start has not fired: the message waits for it, then is steered in.
+	remotePi._deliverMeshMessageToAgentForTest({ from: "daddy", id: "m4", re: null, body: "more" });
+	await settle();
+	assert.equal(mesh().length, 2, "held until the starting run can take steers");
+	await main.emit("agent_start", ctx(true));
+	await settle();
+	assert.deepEqual(mesh()[2].options, { triggerTurn: true, deliverAs: "steer" }, "steered into the run it was waiting for");
+	await main.emit("agent_end", ctx(true), { type: "agent_end", messages: [] });
+	await settle();
 });

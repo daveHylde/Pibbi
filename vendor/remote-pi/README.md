@@ -61,9 +61,10 @@ Send a ping to agent-B using its listed address and ask it to reply later.
 
 Pi calls `agent_send({ to: "<exact address from list_peers>", body: {
 type: "ping" } })`. For unicast, the call waits only for the broker's delivery
-ACK. Terminal B receives the message as a user-facing turn and can answer later
-with `agent_send`, setting `re` to the ping's message id; that reply arrives in
-terminal A's inbox or a later turn. It does not block terminal A waiting for
+ACK. Terminal B receives the message as a new turn, or after its current tool
+calls if it is busy, and can answer with `agent_send`, setting `re` to the
+ping's message id; that reply reaches terminal A the same way (or its inbox on
+Claude). It does not block terminal A waiting for
 agent-B's content reply.
 
 Copy the complete address exactly as listed. Do not build, parse, decode, or
