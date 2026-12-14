@@ -1148,6 +1148,10 @@ broken install. It also asserts the gallery metadata and that a v1.0 checkout
 keeps the user's settings while showing the new changelog entry. `npm run smoke`
 greps its own output for `ALL PASS`.
 
+A pull request into `main` also fails while `docs/wip/` holds a file: a
+`RESUME.md` or handoff doc there describes unfinished work, so the finishing
+commit deletes it.
+
 Vendored code is watched too: a weekly `vendor-drift` workflow
 (`scripts/vendor-drift.ts`) compares each package in
 [THIRD-PARTY.md](THIRD-PARTY.md) with upstream's latest release and checks the

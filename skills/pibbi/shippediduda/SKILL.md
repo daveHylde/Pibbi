@@ -133,6 +133,10 @@ Conventional subject (`fix:`, `feat:`, `chore:`, `docs:`, `test:`, `refactor:`) 
 applicable. The body explains what changed and why, not a file listing. One commit per coherent change; unrelated
 refactors go elsewhere.
 
+Shipping to `<default>` finishes the work: delete every resume or handoff doc it left under `docs/wip/` in this
+commit (`git ls-files docs/wip`). That is the branch's own `RESUME.md` (at `docs/wip/<branch, / → ->/`), the ticket
+docs a spec branch merged in, and a doc `handoff_session` committed at the repo's `pibbi.handoff.path`.
+
 ## 7. Push and open or update the PR
 
 **Merge `<default>` first** on an existing PR in green or auto (draft mode on another existing PR pushes without it,

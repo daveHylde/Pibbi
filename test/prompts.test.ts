@@ -275,6 +275,11 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /no manual workflow dispatch, which forces a re-review/);
 });
 
+test("shippediduda's ship commit deletes every resume doc under docs/wip, as Pibbi's no-wip CI job requires", () => {
+	assert.match(flat(shipFile("SKILL.md")), /Shipping to `<default>` finishes the work: delete every resume or handoff doc it left under `docs\/wip\/` in this commit/);
+	assert.match(fs.readFileSync(new URL("../.github/workflows/smoke.yml", import.meta.url), "utf8"), /git ls-files docs\/wip/);
+});
+
 test("shippediduda blocks a new PR only on hunks that overlap an open or freshly merged PR's", () => {
 	const skill = flat(shipFile("SKILL.md"));
 	const check = skill.slice(skill.indexOf("**Overlap check**"), skill.indexOf("`gh pr create`"));
