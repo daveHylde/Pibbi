@@ -1,38 +1,30 @@
 /**
  * Blocks a bash call that replies to a PR review comment or resolves a review thread while the
- * branch it runs in has commits its upstream lacks, or no upstream at all. A reply that cites a
+ * branch it runs on has commits its pushed copy lacks, or was never pushed. A reply that cites a
  * fix, or a thread resolved against it, is a false claim until that fix is pushed. Jobbi #2641:
  * a `git fetch` failed, so `&&` skipped the push, and the `;` after it still ran the reply and
  * the resolve. Push in its own call, confirm it, then reply.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execFile } from "node:child_process";
-import { homedir } from "node:os";
-import { isAbsolute, resolve } from "node:path";
 import { promisify } from "node:util";
+import { cdDirs } from "./shell-cd.ts";
 
 const run = promisify(execFile);
 
-// GraphQL resolve/reply mutations and the REST reply endpoint (`gh api …/pulls/<n>/comments/<id>/replies`).
-const REVIEW_WRITE = /\bresolveReviewThread\b|\baddPullRequestReviewThreadReply\b|\bpulls\/[^/\s]+\/comments\/[^/\s]+\/replies\b/;
-
-// `cd <dir>` or `git -C <dir>` before the review write decides where it runs.
-const DIR = /(?:^|[;&|(]\s*|\s)(?:cd|git\s+-C)\s+("[^"]*"|'[^']*'|[^\s;&|)]+)/g;
+// A `gh api` call (at the start of a command) that resolves a thread or replies to a review comment,
+// through GraphQL or the REST reply endpoint. Text that only names them (grep, commit messages) is not a call.
+const REVIEW_WRITE =
+	/(?:^|[;&|(\n]\s*)gh\s+api\b[^;&|]*?(?:\bresolveReviewThread\b|\baddPullRequestReviewThreadReply\b|\bpulls\/[^/\s]+\/comments\/[^/\s]+\/replies\b)/;
 
 /** The review write's index in the command, or -1 when it makes none. */
 export function reviewWriteAt(command: string): number {
 	return command.search(REVIEW_WRITE);
 }
 
-/** The directory the review write runs in: the last `cd`/`git -C` before it, else the session cwd. */
+/** The directory the review write runs in: the last `cd` before it, else the session cwd. */
 export function reviewDir(command: string, at: number, cwd: string): string {
-	let dir = cwd;
-	for (const match of command.slice(0, at).matchAll(DIR)) {
-		const raw = match[1].replace(/^["']|["']$/g, "");
-		const path = raw === "~" ? homedir() : raw.startsWith("~/") ? homedir() + raw.slice(1) : raw;
-		dir = isAbsolute(path) ? path : resolve(dir, path);
-	}
-	return dir;
+	return cdDirs(command.slice(0, at), cwd).at(-1) ?? cwd;
 }
 
 async function git(dir: string, args: string[]): Promise<string | undefined> {
@@ -43,14 +35,20 @@ async function git(dir: string, args: string[]): Promise<string | undefined> {
 	}
 }
 
-/** Why a review write from `dir` is refused, or undefined when the branch is pushed (or `dir` is no branch). */
+/**
+ * Why a review write from `dir` is refused, or undefined when the branch is pushed (or `dir` is on no branch).
+ * The comparison is with the branch's push destination, else `origin/<branch>`: a branch cut from `origin/main`
+ * may still track `origin/main`, which says nothing about whether it was pushed.
+ */
 export async function unpushedReason(dir: string): Promise<string | undefined> {
 	const branch = await git(dir, ["symbolic-ref", "-q", "--short", "HEAD"]);
 	if (!branch) return undefined;
-	const upstream = await git(dir, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
-	if (!upstream) return `branch ${branch} in ${dir} has no upstream`;
-	const ahead = Number(await git(dir, ["rev-list", "--count", "@{u}..HEAD"]));
-	return ahead > 0 ? `branch ${branch} in ${dir} is ${ahead} commit(s) ahead of ${upstream}` : undefined;
+	const pushed =
+		(await git(dir, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{push}"])) ??
+		((await git(dir, ["rev-parse", "--verify", "-q", `refs/remotes/origin/${branch}`])) ? `origin/${branch}` : undefined);
+	if (!pushed) return `branch ${branch} in ${dir} was never pushed`;
+	const ahead = Number(await git(dir, ["rev-list", "--count", `${pushed}..HEAD`]));
+	return ahead > 0 ? `branch ${branch} in ${dir} is ${ahead} commit(s) ahead of ${pushed}` : undefined;
 }
 
 export default function reviewPushGuard(pi: ExtensionAPI): void {
@@ -63,7 +61,7 @@ export default function reviewPushGuard(pi: ExtensionAPI): void {
 		if (!reason) return;
 		return {
 			block: true,
-			reason: `Review reply/resolve blocked: ${reason}. Push in its own call, confirm the branch is even with its upstream, then reply and resolve.`,
+			reason: `Review reply/resolve blocked: ${reason}. Push in its own call, confirm the branch is even with its pushed copy, then reply and resolve.`,
 		};
 	});
 }

@@ -220,7 +220,7 @@ wait runs detached and you check in on it in calls of at most 5 minutes.
      Every comment gets one of the two; a "done" reply always points at a real change. List dismissed findings and
      their evidence in the report, so the user can overrule one.
    - Push the fixes, in their own call, before replying or resolving: a thread resolved against unpushed work is a
-     lie, and a hook blocks a reply or resolve while the branch is ahead of its upstream.
+     lie, and a hook blocks a reply or resolve while the branch is ahead of its pushed copy.
 4. **Resolve every thread** through GraphQL (`gh` has no stable verb for it; `owner` and `repo` come from the origin
    remote). List threads:
 

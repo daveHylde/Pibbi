@@ -74,7 +74,7 @@ and Pibbi leaves it alone.
   Pibbi's own sessions run, gated by role and toggleable in `pi config`.
 - **No review reply ahead of the push**: a bash call that replies to a PR
   review comment or resolves a review thread is blocked while its branch has
-  unpushed commits or no upstream (`extensions/review-push-guard.ts`).
+  unpushed commits or was never pushed (`extensions/review-push-guard.ts`).
 - **No silent machine changes**: `/pibbi doctor` probes the LSP/DAP deps and
   installs only what you approve, reports dependency pins that drifted from the
   versions Pibbi ships, and names any local extension no package ships (the ones

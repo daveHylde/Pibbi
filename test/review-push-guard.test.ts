@@ -1,6 +1,6 @@
 /**
  * A bash call that replies to a review comment or resolves a review thread is blocked while its
- * branch has unpushed commits or no upstream; a pushed branch, a detached HEAD, a non-repo and
+ * branch has commits its pushed copy lacks, or was never pushed; a pushed branch, a detached HEAD, a non-repo and
  * every other command pass.
  */
 import { test } from "node:test";
@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "./expect.ts";
 import reviewPushGuard, { reviewDir, reviewWriteAt, unpushedReason } from "../extensions/review-push-guard.ts";
+import { cdDirs } from "../extensions/shell-cd.ts";
 
 const RESOLVE = `gh api graphql -f query='mutation($id:ID!){ resolveReviewThread(input:{threadId:$id}){ thread{ isResolved } } }' -F id=T1`;
 const REPLY = "gh api repos/o/r/pulls/12/comments/345/replies -f body=done";
@@ -49,14 +50,23 @@ test("reviewWriteAt finds GraphQL resolve and reply mutations and the REST reply
 	expect(reviewWriteAt("gh api graphql -f query='mutation{ addPullRequestReviewThreadReply(input:{}){ comment{ id } } }'")).not.toBe(-1);
 	expect(reviewWriteAt("gh api repos/o/r/pulls/12/comments --paginate")).toBe(-1);
 	expect(reviewWriteAt("gh pr view 12 --json comments")).toBe(-1);
+	expect(reviewWriteAt(`git add x && git commit -m "block resolveReviewThread and pulls/1/comments/2/replies"`)).toBe(-1);
+	expect(reviewWriteAt("rg -n 'resolveReviewThread|addPullRequestReviewThreadReply' skills/")).toBe(-1);
+	expect(reviewWriteAt(`git push\n${REPLY}`)).not.toBe(-1);
 });
 
-test("reviewDir follows the last cd or git -C before the review write", () => {
+test("reviewDir follows the last cd before the review write", () => {
 	const command = `cd /a && git push; cd b && ${REPLY}; cd /z`;
 	expect(reviewDir(command, reviewWriteAt(command), "/s")).toBe("/a/b");
-	const quoted = `git -C "/x y" push && ${REPLY}`;
+	const quoted = `cd "/x y" && ${REPLY}`;
 	expect(reviewDir(quoted, reviewWriteAt(quoted), "/s")).toBe("/x y");
 	expect(reviewDir(REPLY, 0, "/s")).toBe("/s");
+});
+
+test("cdDirs expands ~ and resolves each cd from the one before", () => {
+	const home = process.env.HOME;
+	expect(cdDirs("cd ~ && cd ~/repos/x && cd sub; cd ../y", "/s")).toEqual([home, `${home}/repos/x`, `${home}/repos/x/sub`, `${home}/repos/x/y`]);
+	expect(cdDirs("ls", "/s")).toEqual([]);
 });
 
 test("an unpushed commit blocks a resolve and a reply, naming the branch and the count", async () => {
@@ -71,10 +81,22 @@ test("an unpushed commit blocks a resolve and a reply, naming the branch and the
 	expect((await guard(`cd ${clone} && ${REPLY}`, tmpdir()))?.block).toBe(true);
 });
 
-test("a branch with no upstream blocks", async () => {
+test("a branch never pushed blocks, even when it tracks the default branch", async () => {
 	const clone = pushedClone();
 	sh(clone, "switch", "-q", "-c", "local-only");
-	expect(await unpushedReason(clone)).toContain("has no upstream");
+	expect(await unpushedReason(clone)).toContain("was never pushed");
+	sh(clone, "branch", "-q", "--set-upstream-to=origin/work");
+	expect(await unpushedReason(clone)).toContain("was never pushed");
+});
+
+test("a branch tracking the default branch counts as pushed once origin/<branch> holds its head", async () => {
+	const clone = pushedClone();
+	sh(clone, "switch", "-q", "-c", "feature", "--track", "origin/work");
+	commit(clone);
+	sh(clone, "push", "-q", "origin", "HEAD:feature");
+	expect(await unpushedReason(clone)).toBe(undefined);
+	commit(clone);
+	expect(await unpushedReason(clone)).toContain("1 commit(s) ahead of origin/feature");
 });
 
 test("a pushed branch, a detached HEAD, a non-repo, a non-review command and a non-bash tool pass", async () => {
