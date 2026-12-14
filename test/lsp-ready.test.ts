@@ -106,3 +106,21 @@ test("lspClient_ServerAsksForUnsetSetting_AnswersNull", async () => {
 	await client.stop();
 	expect(fs.readFileSync(log, "utf8").includes("config [null]")).toBe(true);
 });
+
+test("lspClient_ProfileHasSettings_PushesThemAfterInitialized", async () => {
+	fs.writeFileSync(log, "");
+	const client = fakeClient(undefined, { vtsls: { autoUseWorkspaceTsdk: true } });
+	await client.start();
+	await client.references(file, 1, 1);
+	await client.stop();
+	expect(fs.readFileSync(log, "utf8").includes('pushed {"vtsls":{"autoUseWorkspaceTsdk":true}}')).toBe(true);
+});
+
+test("lspClient_ProfileWithoutSettings_PushesNothing", async () => {
+	fs.writeFileSync(log, "");
+	const client = fakeClient();
+	await client.start();
+	await client.references(file, 1, 1);
+	await client.stop();
+	expect(fs.readFileSync(log, "utf8").includes("pushed")).toBe(false);
+});

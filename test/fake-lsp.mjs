@@ -3,7 +3,8 @@
 // argv[3] "load:<ms>" reports a work-done progress 300 ms after `initialized` (as real servers
 // do) that ends <ms> later
 // ("load:never" never ends); until it ends, references only knows the queried file.
-// After `initialized` it asks for the "fake.flag" setting and logs the answer as `config <json>`.
+// After `initialized` it asks for the "fake.flag" setting and logs the answer as `config <json>`;
+// it logs a pushed workspace/didChangeConfiguration as `pushed <json settings>`.
 import { appendFileSync } from "node:fs";
 
 appendFileSync(process.argv[2], "start\n");
@@ -29,6 +30,8 @@ process.stdin.on("data", (chunk) => {
 		const message = JSON.parse(buf.subarray(end + 4, end + 4 + length).toString());
 		buf = buf.subarray(end + 4 + length);
 		if (message.method === "exit") process.exit(0);
+		if (message.method === "workspace/didChangeConfiguration")
+			appendFileSync(process.argv[2], `pushed ${JSON.stringify(message.params.settings)}\n`);
 		if (message.id === 9001 && message.method === undefined) {
 			appendFileSync(process.argv[2], `config ${JSON.stringify(message.result)}\n`);
 			continue;

@@ -99,11 +99,19 @@ test("/to-tickets is Matt's skill as written: no Pibbi template overrides it", (
 	assert.ok(!prompts().has("to-tickets"), "prompts/to-tickets.md still ships");
 });
 
-test("/implement adds only the published ticket, its worktree, resume and RESUME.md", () => {
+test("/implement adds only the published ticket, its worktree, resume, RESUME.md, testing skill and core-goal findings", () => {
 	const body = prompts().get("implement")!.body;
 	const rules = [...body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
-	assert.deepEqual(rules, ["Published ticket only.", "Own worktree.", "Exists → resume.", "RESUME.md."]);
+	assert.deepEqual(rules, [
+		"Published ticket only.",
+		"Own worktree.",
+		"Exists → resume.",
+		"RESUME.md.",
+		"Testing skill.",
+		"Core-goal findings.",
+	]);
 	assert.match(body, /Branch `<n>-<slug>`/);
+	assert.match(body, /`gh issue view <n> --json url`/);
 	assert.match(body, /`origin\/spec\/<spec-n>-…` when the ticket has a parent spec and that branch exists, else `origin\/main`/);
 });
 
