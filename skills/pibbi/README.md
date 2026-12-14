@@ -8,7 +8,7 @@ Reachable only when you type them (`disable-model-invocation: true`).
 
 - **[shippediduda](./shippediduda/SKILL.md)**: Ship it: ready PR, green checks, feedback handled, squash-merge — or a named blocker. Modes: green|auto|draft|cleanup.
 - **[catch](./catch/SKILL.md)**: Throw loose ideas, bugs and wishes at me; on your word we cluster them, grill each theme, and publish specs and tickets.
-- **[pibbi-daddy](./pibbi-daddy/SKILL.md)**: Turn this session into the orchestrator every other Pi session on the mesh answers to: it holds their goals, answers their questions, and drives each to done.
+- **[pibbi-daddy](./pibbi-daddy/SKILL.md)**: Turn this session into the orchestrator every other agent session in herdr answers to: it holds their goals, answers their questions, and drives each to done.
 
 ## Model-invoked
 

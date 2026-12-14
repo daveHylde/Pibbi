@@ -221,7 +221,7 @@ function runtimeForDisplay(name, runtime) {
         extensionStatuses: new Map(
           [...runtime.extensionStatuses].map(([key, value]) => [key, sanitizeTerminalText(value)])
         ),
-        // Pibbi patch P4: the escapes theme.fg wrote, for extension_status to read the colour from.
+        // Pibbi patch P3: the escapes theme.fg wrote, for extension_status to read the colour from.
         rawExtensionStatuses: runtime.extensionStatuses
       };
     default:
@@ -1323,7 +1323,7 @@ function runtimeSnapshot(ctx, footerData, runtime, reviews, history = createFoot
     gitWorktree: runtime.git?.worktree,
     ...reviews,
     workspace: runtime.workspace,
-    extensionStatuses: foldRemotePiStatuses(footerData.getExtensionStatuses()),
+    extensionStatuses: footerData.getExtensionStatuses(),
     now: /* @__PURE__ */ new Date()
   };
 }
@@ -1331,23 +1331,6 @@ function isSubscriptionBacked(ctx) {
   const model = ctx.model;
   return model !== void 0 && (model.provider === "kimi-coding" || ctx.modelRegistry.isUsingOAuth(model));
 }
-// Pibbi patch P3: remote-pi's statuses fold into one `remote-pi` key, valued by state.
-function foldRemotePiStatuses(statuses) {
-  if (![...statuses.keys()].some((key) => key.startsWith("remote-pi:"))) return statuses;
-  const relay = statuses.get("remote-pi:relay")?.trim();
-  const state = statuses.get("remote-pi:peer-active")?.trim()
-    ? "active"
-    : relay
-      ? /waiting/iu.test(relay) ? "waiting" : "paired"
-      : "local";
-  const folded = new Map();
-  for (const [key, value] of statuses) {
-    if (!key.startsWith("remote-pi:")) folded.set(key, value);
-    else if (!folded.has("remote-pi")) folded.set("remote-pi", state);
-  }
-  return folded;
-}
-
 function formatDiagnostics(loaded) {
   const details = loaded.diagnostics.slice(0, 5).map((item) => item.message);
   const remaining = loaded.diagnostics.length - details.length;

@@ -4,11 +4,10 @@
  * What these pin, and why each one is a test rather than a smoke check:
  *
  *   - The tree in git is patched. `vendor/pi-starship/` is upstream's, but P1
- *     (the model card reads the registry's name) and P2 (the built-in config is
- *     Pibbi's bar), P3 (remote-pi is one glyph) and P4 (a coloured status keeps
- *     its colour) are Pibbi's, so a refresh
- *     that unpacked a new tarball and
- *     forgot the script fails here before anyone sees raw ids.
+ *     (the model card reads the registry's name), P2 (the built-in config is
+ *     Pibbi's bar) and P3 (a coloured status keeps its colour) are Pibbi's, so a
+ *     refresh that unpacked a new tarball and forgot the script fails here before
+ *     anyone sees raw ids.
  *   - Applying twice changes nothing, and reversing then re-applying returns the
  *     exact same bytes. That is the property "run the script again" depends on.
  *   - An anchor that a refresh moved away fails loudly and names its patch,
@@ -24,7 +23,7 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, test } from "node:test";
 
-import { PATCHES, REMOTE_PI_FOLD, VENDOR_ROOT, applyPatches, checkPatches } from "../scripts/patch-starship.mjs";
+import { PATCHES, VENDOR_ROOT, applyPatches, checkPatches } from "../scripts/patch-starship.mjs";
 
 const temporaries: string[] = [];
 after(() => {
@@ -148,50 +147,13 @@ test("the model card reads the alias, then the registry name, then the id", asyn
 	assert.equal(name({ provider: "p", id: "other", name: "Other" }, { model_aliases: { "gemini-pro-5-5": "O5" } }), "Other");
 });
 
-test("remote-pi's statuses fold into one key valued by state", () => {
-	// The exact text P3 writes into dist/index.ts (the first test pins that it is there).
-	const fold = new Function(`${REMOTE_PI_FOLD(false)}return foldRemotePiStatuses;`)() as (
-		statuses: Map<string, string>,
-	) => Map<string, string>;
-	const folded = (entries: Array<[string, string]>) => [...fold(new Map(entries))];
-
-	assert.deepEqual(folded([["chrome", "c"]]), [["chrome", "c"]]);
-	assert.deepEqual(folded([["a", "1"], ["remote-pi:session", "📡 local (0)"], ["b", "2"]]), [
-		["a", "1"],
-		["remote-pi", "local"],
-		["b", "2"],
-	]);
-	const session: [string, string] = ["remote-pi:session", "📡 local (1)"];
-	assert.deepEqual(folded([session, ["remote-pi:relay", "🟡 relay waiting for pairing"]]), [["remote-pi", "waiting"]]);
-	assert.deepEqual(folded([session, ["remote-pi:relay", "🟢 relay"]]), [["remote-pi", "paired"]]);
-	assert.deepEqual(
-		folded([session, ["remote-pi:relay", "🟢 relay"], ["remote-pi:peer-active", "📱 phone"]]),
-		[["remote-pi", "active"]],
-	);
-});
-
-test("the folded remote-pi key is one glyph coloured by state, with no text", async () => {
+test("an uncoloured status keeps upstream's plain rendering", async () => {
 	const chunk = await chunkHolding("var extensionStatusModule = defineModule({");
 	const starship = (await import(pathToFileURL(chunk).href)) as {
 		MODULE_DEFINITIONS: Array<{ name: string; values?: (context: unknown) => { statuses?: unknown } | undefined }>;
 	};
 	const module = starship.MODULE_DEFINITIONS.find((definition) => definition.name === "extension_status");
 	assert.ok(module?.values !== undefined, "the vendored catalog exports the extension_status module");
-	const render = (entries: Array<[string, string]>, styles: Record<string, string> = {}) =>
-		module.values?.({
-			runtime: { extensionStatuses: new Map(entries) },
-			extensionStatus: { separator: " ", maxStatuses: 5, icons: { "remote-pi": "●" }, styles },
-			palette: {},
-		})?.statuses as Array<{ text: string; style?: { fg?: unknown } }>;
-
-	const [local] = render([["remote-pi", "local"]]);
-	const [waiting] = render([["remote-pi", "waiting"]], { "remote-pi": "bold green" });
-	// The glyph replaces the text and any configured icon; the state's colour beats a configured style.
-	assert.equal(local.text, "\u{F0003}");
-	assert.equal(waiting.text, "\u{F0003}");
-	assert.notDeepEqual(local.style, waiting.style);
-	assert.notDeepEqual(waiting.style, render([["remote-pi", "paired"]])[0].style);
-	// Another extension's statuses keep upstream's plain rendering.
 	assert.equal(module.values?.({
 		runtime: { extensionStatuses: new Map([["x", "🔌 ok"]]) },
 		extensionStatus: { separator: " ", maxStatuses: 5, icons: {}, styles: {} },

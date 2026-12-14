@@ -17,7 +17,7 @@
  *     "hiddenSkillsOutside": [                               // hidden everywhere except under these paths
  *       { "paths": ["~/.config"], "skills": ["desktop*"] }
  *     ],
- *     "lazyGroups": ["chrome", "remote"],                    // slim groups that start undeclared (replaces the default)
+ *     "lazyGroups": ["chrome", "jev"],                       // slim groups that start undeclared (replaces the default)
  *     "toolGroups": {                                        // extra slim groups for tools Pibbi does not ship
  *       "notes": { "tools": ["notes_*"], "about": "read and write notes" }
  *     },

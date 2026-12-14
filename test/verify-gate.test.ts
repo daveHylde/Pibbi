@@ -20,7 +20,7 @@ after(() => Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: 
 
 test("isCode skips docs, lockfiles and .pi runtime state but keeps agent prompts", () => {
 	for (const f of ["src/a.ts", "Makefile", "agent/agents/Explore.md", "AGENTS.md", "agent/AGENTS.md", "skills/x/SKILL.md", ".pi/agents/Foo.md"]) expect(isCode(f)).toBe(true);
-	for (const f of ["README.md", "docs/guide.md", "bun.lock", "pnpm-lock.yaml", ".pi/remote-pi/config.json", "skills/x/notes.md", ""]) expect(isCode(f)).toBe(false);
+	for (const f of ["README.md", "docs/guide.md", "bun.lock", "pnpm-lock.yaml", ".pi/settings.json", "skills/x/notes.md", ""]) expect(isCode(f)).toBe(false);
 });
 
 const two = ["SpecReviewer", "StandardsReviewer"]; // sorted, as the harness tests compare them
@@ -30,7 +30,7 @@ test("reviewersFor: under 50 changed lines in at most 2 code files gets the comb
 	const combined = ["CombinedReviewer"];
 	const cases: [{ file: string; lines: number }[], boolean, string[]][] = [
 		[[], false, []], // no diff: gate skipped
-		[[f("pnpm-lock.yaml", 500), f(".pi/remote-pi/config.json", 3)], true, []], // only lockfiles and pi runtime state
+		[[f("pnpm-lock.yaml", 500), f(".pi/settings.json", 3)], true, []], // only lockfiles and pi runtime state
 		[[f("src/a.ts", 1)], false, combined],
 		[[f("src/a.ts", 30), f("src/b.ts", 19)], false, combined], // 49 lines in 2 files
 		[[f("src/a.ts", 50)], false, two],

@@ -182,14 +182,6 @@ test("a mid-session system update is slimmed like the prompt, its added tools li
 	expect(Object.keys(todo.properties)).toEqual(["action"]);
 });
 
-test("enabling a group names its skill, which the running prompt's index still lacks", async () => {
-	const { fire, tools } = load();
-	const o = { toolGuidelines: {}, selectedTools: [], skills: [{ name: "agent-network", description: "a", filePath: "/s/an/SKILL.md" }] };
-	fire("before_agent_start", { systemPromptOptions: o }, ctx("/w"));
-	const result = await tools.find((t) => t.name === "enable_tools").execute("id", { group: "remote" });
-	expect(result.content[0].text).toMatch(/agent-network.*\/s\/an\/SKILL\.md/);
-});
-
 test("duplicate rule bullets give way to the core rules and the memory policy", () => {
 	const { fire } = load();
 	const names = ["ask_user_question", "memory_add", "memory_search", "Agent"];
@@ -223,22 +215,6 @@ test("the skill index shows a long description whole", () => {
 	const o = { toolGuidelines: {}, selectedTools: [], skills: [{ name: "grilling", description }] };
 	fire("before_agent_start", { systemPromptOptions: o }, ctx("/w"));
 	expect(o.skills[0].description).toBe(description);
-});
-
-test("a lazy group's skill stays out of the index until that group is enabled", async () => {
-	const { fire, tools } = load();
-	const skills = () => [
-		{ name: "agent-network", description: "a" },
-		{ name: "keep", description: "k" },
-	];
-	const before = { toolGuidelines: {}, selectedTools: [], skills: skills() };
-	fire("before_agent_start", { systemPromptOptions: before }, ctx("/w"));
-	expect(before.skills.map((s) => s.name)).toEqual(["keep"]);
-
-	await tools.find((t) => t.name === "enable_tools").execute("id", { group: "remote" });
-	const after = { toolGuidelines: {}, selectedTools: [], skills: skills() };
-	fire("before_agent_start", { systemPromptOptions: after }, ctx("/w"));
-	expect(after.skills.map((s) => s.name)).toEqual(["agent-network", "keep"]);
 });
 
 test("host description overrides and the upstream MCP server list reach the loadout", () => {

@@ -36,14 +36,7 @@
  * `pi-starship.toml` gets Pibbi's format and module defaults instead of Pi's
  * native footer; a user who has a config keeps it byte for byte.
  *
- * P3 — remote-pi is one glyph coloured by state. remote-pi sets up to three
- * statuses (`remote-pi:session` "📡 local (0)", `remote-pi:relay`,
- * `remote-pi:peer-active`); the runtime folds them into one `remote-pi` key
- * whose value is the state (local / waiting / paired / active), so
- * `${extension_status.remote-pi}` pins it, and the module draws that key as
- * nf-md-access_point in the state's colour, with no text.
- *
- * P4 — a status its extension coloured keeps that colour. Upstream sanitizes
+ * P3 — a status its extension coloured keeps that colour. Upstream sanitizes
  * every status, dropping the escapes `theme.fg` wrote (context-nudge's yellow
  * and red gauge drew as plain module style), and does so before the module's
  * values run, so the render step hands the raw statuses along. The first
@@ -161,43 +154,6 @@ for (const [name, defaults] of Object.entries(PIBBI_MODULE_DEFAULTS)) {
 
 `;
 
-/** P3: the remote-pi statuses, folded into one key valued by state. */
-export const REMOTE_PI_FOLD = (types) => `// Pibbi patch P3: remote-pi's statuses fold into one \`remote-pi\` key, valued by state.
-function foldRemotePiStatuses(statuses${types ? ": ReadonlyMap<string, string>" : ""})${types ? ": ReadonlyMap<string, string>" : ""} {
-  if (![...statuses.keys()].some((key) => key.startsWith("remote-pi:"))) return statuses;
-  const relay = statuses.get("remote-pi:relay")?.trim();
-  const state = statuses.get("remote-pi:peer-active")?.trim()
-    ? "active"
-    : relay
-      ? /waiting/iu.test(relay) ? "waiting" : "paired"
-      : "local";
-  const folded = new Map${types ? "<string, string>" : ""}();
-  for (const [key, value] of statuses) {
-    if (!key.startsWith("remote-pi:")) folded.set(key, value);
-    else if (!folded.has("remote-pi")) folded.set("remote-pi", state);
-  }
-  return folded;
-}
-
-`;
-
-/** P3: the folded key drawn as one glyph, coloured by state. */
-const REMOTE_PI_STATUS = (types) => `// Pibbi patch P3: the folded remote-pi key is nf-md-access_point coloured by state, no text.
-const REMOTE_PI_STATE_STYLES${types ? ": Readonly<Record<string, string>>" : ""} = {
-  local: "#6e6e72",
-  waiting: "bold yellow",
-  paired: "bold green",
-  active: "bold cyan",
-};
-
-function remotePiStatus(key${types ? ": string" : ""}, value${types ? ": string" : ""})${types ? ": { key: string; text: string; style: string } | undefined" : ""} {
-  const state = value.trim();
-  if (key !== "remote-pi" || !Object.hasOwn(REMOTE_PI_STATE_STYLES, state)) return undefined;
-  return { key, text: "\\u{F0003}", style: REMOTE_PI_STATE_STYLES[state] };
-}
-
-`;
-
 const STATUS_PICK =
 	".map(([key, value]) => ({ key, text: formatExtensionStatus(key, value, extensionStatus.icons) }))";
 
@@ -206,14 +162,14 @@ const STATUS_CHUNK = { dir: CHUNK_DIR, marker: "var extensionStatusModule = defi
 /** Where the module has its statuses and the configured styles in hand. */
 const STATUS_STYLES = "    const { separator, styles } = extensionStatus;";
 
-/** P4: a status with no style of its own or configured for its key takes its extension's colour. */
+/** P3: a status with no style of its own or configured for its key takes its extension's colour. */
 const STATUS_STYLES_COLOURED = (types) => `${STATUS_STYLES}
-    // Pibbi patch P4: the sanitizer drops a status's colour codes, so its colour becomes its style.
+    // Pibbi patch P3: the sanitizer drops a status's colour codes, so its colour becomes its style.
     for (const status of statuses${types ? " as Array<{ key: string; text: string; style?: string }>" : ""}) {
       if (status.style === undefined && configuredStatusValue(status.key, styles) === undefined) status.style = statusColour(${types ? "(runtime as { rawExtensionStatuses?: ReadonlyMap<string, string> })" : "runtime"}.rawExtensionStatuses?.get(status.key) ?? status.text);
     }`;
 
-/** P4: the render step sanitizes statuses before the module sees them, so it hands over the raw ones too. */
+/** P3: the render step sanitizes statuses before the module sees them, so it hands over the raw ones too. */
 const SANITIZED_STATUSES = (types) =>
 	types
 		? `          [...runtime.extensionStatuses].map(([key, value]) => [key, sanitizeTerminalText(value)]),
@@ -223,14 +179,14 @@ const SANITIZED_STATUSES = (types) =>
 const SANITIZED_STATUSES_RAW = (types) =>
 	types
 		? `${SANITIZED_STATUSES(true)}
-        // Pibbi patch P4: the escapes theme.fg wrote, for extension_status to read the colour from.
+        // Pibbi patch P3: the escapes theme.fg wrote, for extension_status to read the colour from.
         ...({ rawExtensionStatuses: runtime.extensionStatuses } as object),`
 		: `${SANITIZED_STATUSES(false)},
-        // Pibbi patch P4: the escapes theme.fg wrote, for extension_status to read the colour from.
+        // Pibbi patch P3: the escapes theme.fg wrote, for extension_status to read the colour from.
         rawExtensionStatuses: runtime.extensionStatuses`;
 
-/** P4: the first foreground colour Pi's theme.fg wrote into a status, as a style. */
-const STATUS_COLOUR = (types) => `// Pibbi patch P4: theme.fg's truecolor or 256-colour foreground, as a style string.
+/** P3: the first foreground colour Pi's theme.fg wrote into a status, as a style. */
+const STATUS_COLOUR = (types) => `// Pibbi patch P3: theme.fg's truecolor or 256-colour foreground, as a style string.
 function statusColour(text${types ? ": string" : ""})${types ? ": string | undefined" : ""} {
   const sgr = /\\u001b\\[38;(?:2;(\\d{1,3});(\\d{1,3});(\\d{1,3})|5;(\\d{1,3}))m/u.exec(text);
   if (!sgr) return undefined;
@@ -239,9 +195,6 @@ function statusColour(text${types ? ": string" : ""})${types ? ": string | undef
 }
 
 `;
-
-const RUNTIME_STATUSES = "    extensionStatuses: footerData.getExtensionStatuses(),";
-const RUNTIME_STATUSES_FOLDED = "    extensionStatuses: foldRemotePiStatuses(footerData.getExtensionStatuses()),";
 
 /**
  * Every edit Pibbi applies, in order. `file` is a path relative to the vendored
@@ -295,31 +248,13 @@ export const PATCHES = [
 	},
 	{
 		id: "P3",
-		what: "remote-pi is one glyph coloured by state, not '📡 local'",
+		what: "a status its extension coloured keeps that colour",
 		edits: [
-			{ file: "src/pi-starship.ts", find: RUNTIME_STATUSES, replace: RUNTIME_STATUSES_FOLDED },
-			{ file: "dist/index.ts", find: RUNTIME_STATUSES, replace: RUNTIME_STATUSES_FOLDED },
-			{
-				file: "src/pi-starship.ts",
-				find: "function formatDiagnostics(loaded: LoadedStarshipConfig): string {",
-				replace: `${REMOTE_PI_FOLD(true)}function formatDiagnostics(loaded: LoadedStarshipConfig): string {`,
-			},
-			{
-				file: "dist/index.ts",
-				find: "function formatDiagnostics(loaded) {",
-				replace: `${REMOTE_PI_FOLD(false)}function formatDiagnostics(loaded) {`,
-			},
 			{
 				file: "src/modules/extension-status.ts",
 				find: STATUS_PICK,
 				replace:
-					".map(([key, value]): { key: string; text: string; style?: string } => remotePiStatus(key, value) ?? { key, text: formatExtensionStatus(key, value, extensionStatus.icons) })",
-			},
-			{
-				file: STATUS_CHUNK,
-				find: STATUS_PICK,
-				replace:
-					".map(([key, value]) => remotePiStatus(key, value) ?? { key, text: formatExtensionStatus(key, value, extensionStatus.icons) })",
+					".map(([key, value]): { key: string; text: string; style?: string } => ({ key, text: formatExtensionStatus(key, value, extensionStatus.icons) }))",
 			},
 			{
 				file: "src/modules/extension-status.ts",
@@ -339,22 +274,6 @@ export const PATCHES = [
 				replace: `const content = Object.keys(styles).length === 0 && statuses.every(({ style }) => style === void 0) ? statuses.map(({ text: text2 }) => text2).join(separator) : statuses.flatMap(({ key, text: text2, style: own }, index) => {
       const configured = own ?? configuredStatusValue(key, styles);`,
 			},
-			{
-				file: "src/modules/extension-status.ts",
-				find: "export function formatExtensionStatus(",
-				replace: `${REMOTE_PI_STATUS(true)}export function formatExtensionStatus(`,
-			},
-			{
-				file: STATUS_CHUNK,
-				find: "function formatExtensionStatus(key, value, configuredIcons) {",
-				replace: `${REMOTE_PI_STATUS(false)}function formatExtensionStatus(key, value, configuredIcons) {`,
-			},
-		],
-	},
-	{
-		id: "P4",
-		what: "a status its extension coloured keeps that colour",
-		edits: [
 			{ file: "src/modules/extension-status.ts", find: STATUS_STYLES, replace: STATUS_STYLES_COLOURED(true) },
 			{ file: STATUS_CHUNK, find: STATUS_STYLES, replace: STATUS_STYLES_COLOURED(false) },
 			{ file: "src/modules/render.ts", find: SANITIZED_STATUSES(true), replace: SANITIZED_STATUSES_RAW(true) },

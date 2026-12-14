@@ -13,12 +13,12 @@ export const extensionStatusModule = defineModule({
   values: ({ runtime, extensionStatus, palette }) => {
     const statuses = [...runtime.extensionStatuses.entries()]
       .filter(([key, value]) => key !== "starship" && value.trim())
-      .map(([key, value]): { key: string; text: string; style?: string } => remotePiStatus(key, value) ?? { key, text: formatExtensionStatus(key, value, extensionStatus.icons) })
+      .map(([key, value]): { key: string; text: string; style?: string } => ({ key, text: formatExtensionStatus(key, value, extensionStatus.icons) }))
       .filter(({ text }) => text.trim())
       .slice(0, extensionStatus.maxStatuses);
     if (statuses.length === 0) return undefined;
     const { separator, styles } = extensionStatus;
-    // Pibbi patch P4: the sanitizer drops a status's colour codes, so its colour becomes its style.
+    // Pibbi patch P3: the sanitizer drops a status's colour codes, so its colour becomes its style.
     for (const status of statuses as Array<{ key: string; text: string; style?: string }>) {
       if (status.style === undefined && configuredStatusValue(status.key, styles) === undefined) status.style = statusColour((runtime as { rawExtensionStatuses?: ReadonlyMap<string, string> }).rawExtensionStatuses?.get(status.key) ?? status.text);
     }
@@ -36,20 +36,6 @@ export const extensionStatusModule = defineModule({
     return { statuses: content, count: `${statuses.length}` };
   },
 });
-
-// Pibbi patch P3: the folded remote-pi key is nf-md-access_point coloured by state, no text.
-const REMOTE_PI_STATE_STYLES: Readonly<Record<string, string>> = {
-  local: "#6e6e72",
-  waiting: "bold yellow",
-  paired: "bold green",
-  active: "bold cyan",
-};
-
-function remotePiStatus(key: string, value: string): { key: string; text: string; style: string } | undefined {
-  const state = value.trim();
-  if (key !== "remote-pi" || !Object.hasOwn(REMOTE_PI_STATE_STYLES, state)) return undefined;
-  return { key, text: "\u{F0003}", style: REMOTE_PI_STATE_STYLES[state] };
-}
 
 export function formatExtensionStatus(
   key: string,
@@ -73,7 +59,7 @@ function extensionStatusIcon(
   return leadingIcon ?? fallback ?? "🔌";
 }
 
-// Pibbi patch P4: theme.fg's truecolor or 256-colour foreground, as a style string.
+// Pibbi patch P3: theme.fg's truecolor or 256-colour foreground, as a style string.
 function statusColour(text: string): string | undefined {
   const sgr = /\u001b\[38;(?:2;(\d{1,3});(\d{1,3});(\d{1,3})|5;(\d{1,3}))m/u.exec(text);
   if (!sgr) return undefined;

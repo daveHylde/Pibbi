@@ -271,7 +271,7 @@ test("shouldAutoSync treats a different drift set as new", () => {
 	expect(shouldAutoSync({ changed: { "rules:bash": [] }, stale: [] }, attempt, 1e12 + 1, 1000)).toBe(true);
 });
 
-const KNOWN_GROUPS = ["chrome", "remote", "workflow", "jev", "memory", "lsp", "dbg"];
+const KNOWN_GROUPS = ["chrome", "workflow", "jev", "memory", "lsp", "dbg"];
 
 test("by default lsp and dbg stay eager; the other groups start lazy", () => {
 	const lazy = [...resolveLazyGroups(undefined, KNOWN_GROUPS)].sort();
