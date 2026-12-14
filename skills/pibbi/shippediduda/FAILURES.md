@@ -1,7 +1,7 @@
 # shippediduda: failure branches
 
-Reached from [`SKILL.md`](SKILL.md) when a step does not end the happy way. Every retry and fix here is a round under
-its **Bound the loop**.
+Reached from [`SKILL.md`](SKILL.md) when a step does not end the happy way. In the CI and merge-gate sections (steps
+8–9), every retry and fix is a round under its **Bound the loop**; resolving a step 7 conflict is not.
 
 ## Conflicts
 
