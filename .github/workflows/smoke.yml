@@ -43,3 +43,20 @@ jobs:
         run: npm run smoke
         env:
           PI_BIN: ./node_modules/.bin/pi
+
+  # A RESUME.md or handoff doc under docs/wip/ describes unfinished work: the
+  # finishing commit deletes it (/implement, /implement-spec, /shippediduda).
+  # Only PRs into main: ticket PRs into a spec branch carry its RESUME.md.
+  no-wip:
+    name: no docs/wip on main
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: docs/wip is empty
+        run: |
+          left=$(git ls-files docs/wip)
+          [ -z "$left" ] && exit 0
+          echo "::error::Delete docs/wip/<branch>/ (the work's RESUME.md or handoff doc) before merging to main:"
+          echo "$left"
+          exit 1

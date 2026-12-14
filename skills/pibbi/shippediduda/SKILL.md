@@ -133,6 +133,10 @@ Conventional subject (`fix:`, `feat:`, `chore:`, `docs:`, `test:`, `refactor:`) 
 applicable. The body explains what changed and why, not a file listing. One commit per coherent change; unrelated
 refactors go elsewhere.
 
+Shipping to `<default>` finishes the work: when its resume doc is still there (`docs/wip/<branch>/RESUME.md` from
+`/implement` or `/implement-spec`, or one `handoff_session` committed at the repo's `pibbi.handoff.path`), delete it
+in this commit.
+
 ## 7. Push and open or update the PR
 
 **Merge `<default>` first** on an existing PR in green or auto (draft mode on another existing PR pushes without it,
