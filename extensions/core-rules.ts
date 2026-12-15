@@ -121,7 +121,7 @@ export const CORE_RULES: CoreRule[] = [
 			"✔ PR #12 merged.",
 			"   CI green on rerun.",
 			"",
-			"➜ Merged — next /retro",
+			"➜ Merged — next /retro note",
 		].join("\n"),
 	},
 	{

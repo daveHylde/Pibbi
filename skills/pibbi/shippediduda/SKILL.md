@@ -24,7 +24,7 @@ Zero-config: labels are the repo's business, a review bot is either a required c
 | `auto`    | steps 1–10 | the PR squash-merged, its issues closed, `<default>` pulled — or a named blocker; worktree kept |
 | `cleanup` | step 11    | a merged PR's worktree, branch and dev servers removed, or kept with a reason                 |
 
-**Invoking `/shippediduda` is the explicit shipping request.** It authorizes the commit, push, PR, and all step 8 does to get green: fix commits, merging `<default>` in, review replies, resolving threads. `auto` adds the squash merge, closing its issues and pulling the main checkout. **No mode but `cleanup` removes the worktree**, its branch or dev servers: the user may `/retro` first. Naming an existing PR authorizes all of this on it. Deployment, production changes and any other PR stay unauthorized.
+**Invoking `/shippediduda` is the explicit shipping request.** It authorizes the commit, push, PR, and all step 8 does to get green: fix commits, merging `<default>` in, review replies, resolving threads. `auto` adds the squash merge, closing its issues and pulling the main checkout. **No mode but `cleanup` removes the worktree**, its branch or dev servers: the user may `/retro note` first. Naming an existing PR authorizes all of this on it. Deployment, production changes and any other PR stay unauthorized.
 
 **Bound the loop** (steps 8–9). A blocker, the third failed round on one cause, or the sixth round overall stops the run as a named blocker: what was tried, the next step. Rounds are CI rounds. **Review is never a loop**: one agent review (step 4) and one review bot pass (8.1) per PR, each followed by one pass of fixes. A finding one pass can't settle is a blocker for the user: the plan was wrong earlier.
 
@@ -205,5 +205,5 @@ Only this step runs, with the repo's worktree tool: follow [`CLEANUP.md`](CLEANU
 - unresolved threads and blockers;
 - overlap notes (step 7);
 - the fix commits the review bot (8.1) did not review;
-- in auto, the main checkout pull, and that the worktree stays for `/retro` until `/shippediduda cleanup #<n>`;
+- in auto, the main checkout pull, and that the worktree stays for `/retro note` until `/shippediduda cleanup #<n>`;
 - in cleanup, the removal or why it was kept.

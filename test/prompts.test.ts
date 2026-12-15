@@ -667,9 +667,11 @@ test("/retro has a note mode and a user-only flush (the default, this repo or al
 	assert.match(flush, /Run it only when the user invokes `\/retro`, `\/retro flush` or `\/retro all`; nothing runs it on its own/);
 	// One repo's flush leaves other repos' notes, findings and cutoff alone; the old global .last-flush still bounds it.
 	assert.match(flush, /The scope is this `<repo>`'s open notes in `<dir>\/<repo>\/`, or every repo directory under `<dir>` for `all`; every step stays inside it/);
-	assert.match(flush, /`pi <ISO-8601 UTC>` line of the scope's `\.last-flush` \(`<dir>\/<repo>\/\.last-flush`; `<dir>\/\.last-flush` for `all`\), and for one repo the later of that and `<dir>\/\.last-flush`'s/);
+	// all honours a one-repo flush's newer cutoff too, so it never re-proposes findings already grilled.
+	assert.match(flush, /Each repo's cutoff is the later `pi <ISO-8601 UTC>` line of `<dir>\/<repo>\/\.last-flush` and `<dir>\/\.last-flush`/);
 	assert.match(flush, /`name` the repo \(only in-scope repos count\)/);
-	assert.match(flush, /Rewrite only the `pi` line of the scope's `\.last-flush`/);
+	assert.match(flush, /Rewrite only the `pi` line to `pi <now, ISO-8601 UTC>` in each in-scope repo's `<dir>\/<repo>\/\.last-flush`, and for `all` in `<dir>\/\.last-flush` too/);
+	assert.match(body, /`all` commits as `flush: all: <summary>`/);
 	assert.match(flush, /Pull first when `<dir>` is a git repo[\s\S]*Last, commit and push every status change, deletion and `\.last-flush`/);
 	assert.match(flush, /Rewrite only the `pi` line/);
 	assert.match(flush, /build \/ reword \/ drop \/ mark big/);
@@ -678,7 +680,7 @@ test("/retro has a note mode and a user-only flush (the default, this repo or al
 	assert.match(note, /`<agent dir>\/pi-hermes-memory\/failures\.md`/);
 	assert.match(note, /project64=<base64 of the repo folder name> -->`[^\n]*without `project64` is global/);
 	assert.match(note, /whose `created` or `last` is today, and run `memory_search` \(target `failure`\) for each snag/);
-	assert.match(flush, /\*\*Failure memory\.\*\*[^\n]*of the in-scope repos \(global entries only for `all`\) whose `last` is after the cutoff[^\n]*becomes a note/);
+	assert.match(flush, /\*\*Failure memory\.\*\*[^\n]*of the in-scope repos \(global entries only for `all`\) whose `last` is after their repo's cutoff[^\n]*becomes a note/);
 	assert.match(flush, /\/shippediduda/);
 	// Matt's skill supplies the lens, not the steps: it stays verbatim.
 	assert.match(body, /neither mode follows its Steps/);
