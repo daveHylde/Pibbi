@@ -94,8 +94,8 @@ test("the main session carries every core rule but the opt-in ones", () => {
 	expect(CORE_RULES.filter((rule) => rule.optIn).map((rule) => rule.id)).toEqual(["retro-notes"]);
 });
 
-test("the retro-notes rule ships only with pibbi.retroNotes set to true or { dir }, never in a subagent", () => {
-	const text = "When your goal is done, or before a handoff, sweep once with /retro note. Process improvements (rules, docs, checks, tooling) go to a retro note, never an issue or a side PR.";
+test("the retro-notes rule ships only with pibbi.retroNotes set to true or an old { dir } object, never in a subagent", () => {
+	const text = "When your goal is done, or before a handoff, sweep once with /retro note. Process improvements (rules, docs, checks, tooling) go to a retro note, never a side PR or another issue.";
 	expect(CORE_RULES.find((rule) => rule.id === "retro-notes")?.body).toBe(text);
 	expect("pibbi_retro_notes" in runWith()).toBe(false);
 	for (const value of [false, "true", 1, ["dir"]]) {

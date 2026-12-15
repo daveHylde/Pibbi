@@ -7,57 +7,50 @@ Arguments: $ARGUMENTS
 
 First word `note` runs **Note**; `all` runs **Flush** for every repo; `flush` or anything else (bare `/retro` is `flush`) runs **Flush** for this `<repo>` only. The rest is context.
 
-Use the `retro` skill: read its `SKILL.md` for its candidate categories and Reference; neither mode follows its Steps. Notes live in `<dir>/<repo>/`. `<dir>` is `pibbi.retroNotes.dir` from Pi's settings (project over global; `true` or no setting means the default `~/.local/share/retro-notes`):
+Use the `retro` skill: read its `SKILL.md` for its candidate categories and Reference; neither mode follows its Steps.
 
-```bash
-dir=$(cat "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/settings.json" .pi/settings.json 2>/dev/null | jq -rs '[.[] | .pibbi.retroNotes? | select(. != null)] | last | objects | .dir? // empty'); dir=${dir:-$HOME/.local/share/retro-notes}; dir=${dir/#\~/$HOME}
+**A retro note is a GitHub issue** in `<repo>` labelled `retro-note`. `<repo>` is the origin remote's `owner/name` (`gh repo view "$(git remote get-url origin)" --json nameWithOwner,hasIssuesEnabled,viewerPermission`, never gh's default repo, which in a fork is upstream); outside a repo, or when issues are off or `viewerPermission` is not `WRITE`, `MAINTAIN` or `ADMIN`, it is Pibbi's own repo, `daveHylde/Pibbi`. Stats lines name a repo by its `name` part alone. Claude Code's Clibbi writes the same issues. Create the label once if missing: `gh label create retro-note -R <repo> --color C5DEF5 --description "Retro note: a process improvement for /retro to grill" 2>/dev/null || true`. A note never gets a triage label (`ready-for-agent`, `needs-triage`, …): only `/retro` works it.
+
+**Notes are public.** Write every note as a proper issue anyone may read, whatever the repo's visibility: never a session id, transcript, log or home path, hostname, username, token, secret, raw command line or output beyond the friction summary, nor another repo's private code or data. Evidence is public-safe: `path:line` in `<repo>`, PR and issue URLs, a short quoted error message with any secret, path or private name cut. Generalise what a private session taught ("a .NET test project", not its name).
+
+The issue body, in this order:
+
+```markdown
+**Kind:** check            <!-- check | rule | doc | tool -->
+**Seen:** 1
+**Big:** no                <!-- yes when it needs its own spec, not one PR item -->
+
+What went wrong or cost time, and the change that would prevent it.
+
+## Evidence
+
+- <public-safe evidence>
 ```
-
-**Sync.** When `<dir>` is the top of a git repo (`git -C "$dir" rev-parse --show-prefix` prints nothing), each mode starts with `git -C "$dir" pull --rebase --autostash` and ends with `git -C "$dir" add <files it wrote, merged or deleted> && git -C "$dir" commit -m "<mode>: <repo>: <summary>" && git -C "$dir" push origin HEAD:main` (`all` commits as `flush: all: <summary>`), never `add -A`: it sweeps in another session's half-written note. A rejected push pulls with rebase again and retries. A rebase that conflicts is aborted (`git rebase --abort`), then `git -C "$dir" reset --keep origin/main` and the write redone on top; a lost append is fine. Not a git repo: notes stay local.
-
-**`<repo>`** is the verify gate's key for the repo: the origin remote's repo name without `.git` (`basename "$(git remote get-url origin)" .git`), else the main checkout's folder name (`basename "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"`); outside a repo, `global`. Pi and Claude Code share the directory and format.
 
 ## Note
 
 First print this session's friction summary: `node --experimental-strip-types <retro skill dir>/../../../scripts/friction-summary.ts`. It lists gate verdicts (two or more mean extra review rounds), reviewer findings, tool errors with commands failing 3+ times, compactions and handoffs. Never copy raw command detail into a note beyond what the summary shows.
 
-Then check failure memory. Hermes saves lessons as `failure` entries in `<agent dir>/pi-hermes-memory/failures.md` (`$PI_CODING_AGENT_DIR`, default `~/.pi/agent`). Entries are split by `§`, and each ends `<!-- created=<date>, last=<date>, project64=<base64 of the repo folder name> -->`; an entry without `project64` is global. Read this repo's and the global entries whose `created` or `last` is today, and run `memory_search` (target `failure`) for each snag the summary shows. A lesson this session learned or hit again is a retro-worthy item, its entry text cited as evidence.
+Then check failure memory. Hermes saves lessons as `failure` entries in `<agent dir>/pi-hermes-memory/failures.md` (`$PI_CODING_AGENT_DIR`, default `~/.pi/agent`). Entries are split by `§`, and each ends `<!-- created=<date>, last=<date>, project64=<base64 of the repo folder name> -->`; an entry without `project64` is global. Read this repo's and the global entries whose `created` or `last` is today, and run `memory_search` (target `failure`) for each snag the summary shows. A lesson this session learned or hit again is a retro-worthy item, its gist (never its raw text) cited as evidence.
 
-Write one retro note per retro-worthy item from that summary and what this session already knows: a mistake a check would catch, a missing or wrong rule or doc, a wasteful tool. Do not reread the transcript, show no card, write no code, open no PR or issue, use no subagent. Nothing worth noting: say so in one line.
+Write one retro note per retro-worthy item from that summary and what this session already knows: a mistake a check would catch, a missing or wrong rule or doc, a wasteful tool. Do not reread the transcript, show no card, write no code, open no PR and no other issue, use no subagent. Nothing worth noting: say so in one line.
 
-Pull first when `<dir>` is a git repo. Then list the repo's open note titles: `grep -L '^status:' "$dir"/<repo>/*.md 2>/dev/null | xargs -r grep -H '^title:'`. Read nothing else but a note you merge into.
+First list the open notes: `gh issue list -R <repo> --label retro-note --state open --limit 200 --json number,title`, and per snag search the other open issues: `gh issue list -R <repo> --state open --search "<two or three key words> in:title" --json number,title`. Read nothing else but an issue you merge into.
 
-- **A title already covers the snag:** merge into that note. Append a `## <YYYY-MM-DD> <session>` block with this session's evidence and bump its `seen` by one.
-- **Otherwise** write `<dir>/<repo>/<YYYY-MM-DD>-<session>-<slug>.md`: local date, the first 8 characters of `$PI_SESSION_ID`, at most six kebab-case words; `-2`, `-3` on a clash. Keys in this order:
-
-```markdown
----
-title: <one line naming the snag>
-kind: check            # check | rule | doc | tool
-big: false             # true when it needs its own spec, not one PR item
-seen: 1
-session: <full $PI_SESSION_ID>
-evidence:
-  - <file:line, log path, PR or issue URL, transcript path ($PI_SESSION_FILE)>
----
-What went wrong or cost time, and the change that would prevent it, with evidence: log lines, diff hunks, file:line.
-```
-
-Only flush adds `status` and `pr`.
-Last, commit and push when `<dir>` is a git repo.
+- **A note's title already covers the snag:** merge into that note. Comment `## <YYYY-MM-DD>` with this session's public-safe evidence, then re-read the body and edit its `**Seen:**` up by one (`gh issue edit <n> -R <repo> --body-file …`).
+- **Another open issue covers it:** comment the evidence there; open no note.
+- **Otherwise** `gh issue create -R <repo> --label retro-note --title "<one line naming the snag>" --body-file …`.
 
 ## Flush
 
-The real retro. Run it only when the user invokes `/retro`, `/retro flush` or `/retro all`; nothing runs it on its own. Pull first when `<dir>` is a git repo. The scope is this `<repo>`'s open notes in `<dir>/<repo>/`, or every repo directory under `<dir>` for `all`; every step stays inside it. Each repo's cutoff is the later `pi <ISO-8601 UTC>` line of `<dir>/<repo>/.last-flush` and `<dir>/.last-flush` (global entries: `<dir>/.last-flush` alone); no line anywhere means all. The `claude` line is Claude Code's.
+The real retro. Run it only when the user invokes `/retro`, `/retro flush` or `/retro all`; nothing runs it on its own. The scope is `<repo>`'s open notes, or for `all` every open `retro-note` issue `gh search issues --label retro-note --state open --limit 200` finds with `--owner` for you and each org in `gh org list`; every step stays inside it. Each repo's cutoff is its line `<owner/name> <ISO-8601 UTC>` in `<agent dir>/retro-last-flush` (Pi's stats are per machine, so the cutoff is too), or the `all <ISO-8601 UTC>` line if later; no line means all.
 
-1. In-scope `status: in-pr` notes whose `pr` merged (`gh pr view <url> --json state`) → `status: built`.
-2. Delete in-scope `built` and `dropped` notes.
-3. **Repeated reviewer findings.** From this harness's stats only: `pibbi-stats.jsonl` in the agent dir (`$PI_CODING_AGENT_DIR`, default `~/.pi/agent`), lines whose `ts` is after their repo's cutoff. `"kind": "findings"` lines are gate rounds with problems: `name` the repo (only in-scope repos count), `findings` the `{reviewer, text}` list. Group findings describing the same mistake (same kind of problem, not the same wording or line) across two or more gate runs; a repeat within one run doesn't count. Each group becomes a `kind: check` note, written or merged as in **Note**: one deterministic check (lint rule, test, or script in the repo's check command or CI) that would catch every finding in it, citing repo, reviewer, count, two or three texts, first and last date. No check possible → a coding-standards line. A repeated reviewer timeout or rate limit is no code mistake: propose a bigger reviewer budget or smaller diffs.
-4. **Failure memory.** Hermes' `failure` entries, read as in **Note**, of the in-scope repos (global entries only for `all`) whose `last` is after their repo's cutoff. Each entry a check, rule, doc or tool change would have prevented becomes a note in its repo's directory (global entries: `global`), written or merged as in **Note**, citing the entry text and its dates. Entries for the same lesson merge into one note, `seen` counting them.
-5. Take the in-scope status-less notes, highest `seen` first: drop what main already has, merge duplicates, open a cited transcript only when a note needs it. For a `kind: tool` note on context cost, measure: `node --experimental-strip-types <retro skill dir>/../../../scripts/context-report.ts <session.jsonl>` (or `--cwd <repo> --last 3`). Context and jump totals are tokens; tool-result sizes are characters.
-6. Grill the user in rounds, in `seen` order: one card per note or group, options build / reword / drop / mark big, recommended first. A note depending on another waits for a later round.
-7. Build every confirmed note, following the skill's Reference for where each change goes (the `writing-for-agents` skill before editing steering files):
-   - a code repo: one worktree and one PR per repo, shipped via `/shippediduda`;
-   - `dotfiles`: one commit on `main`.
+1. **Repeated reviewer findings.** From this harness's stats only: `pibbi-stats.jsonl` in the agent dir (`$PI_CODING_AGENT_DIR`, default `~/.pi/agent`), lines whose `ts` is after their repo's cutoff. `"kind": "findings"` lines are gate rounds with problems: `name` the repo's name (only in-scope repos count), `findings` the `{reviewer, text}` list. Group findings describing the same mistake (same kind of problem, not the same wording or line) across two or more gate runs; a repeat within one run doesn't count. Each group becomes a `Kind: check` note, written or merged as in **Note**: one deterministic check (lint rule, test, or script in the repo's check command or CI) that would catch every finding in it, citing reviewer, count, first and last date and two or three findings rewritten public-safe. No check possible → a coding-standards line. A repeated reviewer timeout or rate limit is no code mistake: propose a bigger reviewer budget or smaller diffs.
+2. **Failure memory.** Hermes' `failure` entries, read as in **Note**, of the in-scope repos (global entries, to `daveHylde/Pibbi`, only for `all`) whose `last` is after their repo's cutoff. Each entry a check, rule, doc or tool change would have prevented becomes a note, written or merged as in **Note**, citing the entry's gist and dates. Entries for the same lesson merge into one note, `Seen` counting them.
+3. Take the in-scope open notes, highest `Seen` first: close what main already has (`gh issue close <n> --reason completed --comment "<where main has it>"`), merge duplicates (add the evidence and `Seen` to one, close the rest `--reason "not planned"` naming it), read a note's comments only when it needs them. For a `Kind: tool` note on context cost, measure: `node --experimental-strip-types <retro skill dir>/../../../scripts/context-report.ts <session.jsonl>` (or `--cwd <repo> --last 3`). Context and jump totals are tokens; tool-result sizes are characters; only totals go into a note.
+4. Grill the user in rounds, in `Seen` order: one card per note or group, options build / reword / drop / mark big, recommended first. A note depending on another waits for a later round.
+5. Build every confirmed note, following the skill's Reference for where each change goes (the `writing-for-agents` skill before editing steering files):
+   - a code repo: one worktree and one PR per repo, its body saying `Fixes <owner/name>#<n>` for each note it builds, shipped via `/shippediduda`; the merge closes the notes;
+   - `dotfiles`: one commit on `main`, then `gh issue close <n> --comment "<commit URL>"`.
 
-   Then set `status: in-pr` and `pr: <url>` (a dotfiles commit: `status: built`), `status: dropped` on dropped ones; `big` notes keep no status. Rewrite only the `pi` line to `pi <now, ISO-8601 UTC>` in each in-scope repo's `<dir>/<repo>/.last-flush`, and for `all` in `<dir>/.last-flush` too. Last, commit and push every status change, deletion and `.last-flush` when `<dir>` is a git repo.
+   Reword edits the title or body. Drop closes the note `--reason "not planned"`. Mark big sets `**Big:** yes`; the note stays open. Last, set each in-scope repo's line in `<agent dir>/retro-last-flush` to `<owner/name> <now, ISO-8601 UTC>`, and for `all` the `all` line too, keeping the other lines.

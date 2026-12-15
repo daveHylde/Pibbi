@@ -636,52 +636,56 @@ test("/retro note first prints the session's friction summary, from a path an in
 	assert.match(note, /Never copy raw command detail into a note beyond what the summary shows\./);
 });
 
-test("/retro has a note mode and a user-only flush (the default, this repo or all); notes share Clibbi's file format and path", () => {
+test("/retro has a note mode and a user-only flush (the default, this repo or all); notes are public retro-note issues Clibbi shares", () => {
 	const body = prompts().get("retro")?.body ?? "";
 	assert.match(body, /argument-hint: "\[flush\|all\|note\] \[context\]"/);
 	assert.match(body, /First word `note` runs \*\*Note\*\*; `all` runs \*\*Flush\*\* for every repo; `flush` or anything else \(bare `\/retro` is `flush`\) runs \*\*Flush\*\* for this `<repo>` only/);
 	assert.match(body, /^## Note$/m);
 	assert.match(body, /^## Flush$/m);
-	// <dir> comes from pibbi.retroNotes.dir (project over global), default ~/.local/share/retro-notes; a git <dir> syncs.
-	assert.match(body, /`<dir>` is `pibbi\.retroNotes\.dir` from Pi's settings \(project over global; `true` or no setting means the default `~\/\.local\/share\/retro-notes`\)/);
-	assert.match(body, /pull --rebase --autostash/);
-	assert.match(body, /never `add -A`/);
-	assert.match(body, /A rejected push pulls with rebase again and retries\. A rebase that conflicts[\s\S]{0,200}`git rebase --abort`/);
-	assert.match(body, /Not a git repo: notes stay local/);
-	// The same <repo> key the verify gate writes into findings lines (repoName in extensions/verify-gate/index.ts).
-	assert.match(body, /origin remote's repo name without `\.git`[\s\S]{0,80}else the main checkout's folder name[\s\S]{0,120}outside a repo, `global`/);
+	// A note is an issue in the current repo; outside one, Pibbi's own repo.
+	assert.match(body, /\*\*A retro note is a GitHub issue\*\* in `<repo>` labelled `retro-note`/);
+	assert.match(body, /outside a repo, or when issues are off or[^\n]*it is Pibbi's own repo, `daveHylde\/Pibbi`/);
+	assert.match(body, /gh label create retro-note -R <repo>[^\n]*\|\| true/);
+	assert.match(body, /A note never gets a triage label/);
+	// Public whatever the repo: no session ids, paths, secrets or another repo's private data.
+	assert.match(body, /\*\*Notes are public\.\*\* Write every note as a proper issue anyone may read, whatever the repo's visibility: never a session id, transcript, log or home path, hostname, username, token, secret, raw command line/);
+	assert.match(body, /nor another repo's private code or data/);
+	const fields = [...body.matchAll(/^\*\*(Kind|Seen|Big):\*\*/gm)].map((match) => match[1]);
+	assert.deepEqual(fields, ["Kind", "Seen", "Big"]);
+	assert.match(body, /^\*\*Seen:\*\* 1$/m);
+	assert.match(body, /^## Evidence$/m);
+	assert.doesNotMatch(body, /retroNotes|<dir>|session: </);
 	const note = body.split("## Note")[1].split("## Flush")[0];
-	assert.match(note, /Do not reread the transcript, show no card, write no code, open no PR or issue, use no subagent/);
-	// Merge at write time: open-note titles first; a match gets the evidence appended and `seen` bumped.
-	assert.ok(note.includes(`grep -L '^status:' "$dir"/<repo>/*.md 2>/dev/null | xargs -r grep -H '^title:'`));
-	assert.match(note, /A title already covers the snag:\*\* merge into that note[\s\S]{0,120}bump its `seen` by one/);
-	assert.match(note, /`<dir>\/<repo>\/<YYYY-MM-DD>-<session>-<slug>\.md`/);
-	assert.match(note, /^Pull first when `<dir>` is a git repo\.[\s\S]*Last, commit and push when `<dir>` is a git repo\.$/m);
-	assert.match(note, /first 8 characters of `\$PI_SESSION_ID`/);
-	const keys = [...note.matchAll(/^(title|kind|big|seen|session|evidence|status|pr):/gm)].map((match) => match[1]);
-	assert.deepEqual(keys, ["title", "kind", "big", "seen", "session", "evidence"]);
-	assert.match(note, /^seen: 1$/m);
-	assert.match(note, /kind: check +# check \| rule \| doc \| tool/);
+	assert.match(note, /Do not reread the transcript, show no card, write no code, open no PR and no other issue, use no subagent/);
+	// Merge at write time: open-note titles first; a match gets a dated evidence comment and `Seen` bumped.
+	assert.ok(note.includes("gh issue list -R <repo> --label retro-note --state open --limit 200 --json number,title"));
+	assert.match(note, /A note's title already covers the snag:\*\* merge into that note\. Comment `## <YYYY-MM-DD>`[^\n]*re-read the body and edit its `\*\*Seen:\*\*` up by one/);
+	assert.match(note, /gh issue create -R <repo> --label retro-note/);
+	// An unlabelled issue on the same snag gets the evidence instead of a duplicate note.
+	assert.match(note, /--search "<two or three key words> in:title"/);
+	assert.match(note, /\*\*Another open issue covers it:\*\* comment the evidence there; open no note/);
+	// The origin remote, never gh's default (upstream in a fork); no write access falls back to Pibbi.
+	assert.match(body, /gh repo view "\$\(git remote get-url origin\)" --json nameWithOwner,hasIssuesEnabled,viewerPermission/);
+	assert.match(body, /`viewerPermission` is not `WRITE`, `MAINTAIN` or `ADMIN`, it is Pibbi's own repo/);
 	// Only a user-invoked flush runs the real retro.
 	const flush = body.split("## Flush")[1];
 	assert.match(flush, /Run it only when the user invokes `\/retro`, `\/retro flush` or `\/retro all`; nothing runs it on its own/);
-	// One repo's flush leaves other repos' notes, findings and cutoff alone; the old global .last-flush still bounds it.
-	assert.match(flush, /The scope is this `<repo>`'s open notes in `<dir>\/<repo>\/`, or every repo directory under `<dir>` for `all`; every step stays inside it/);
-	// all honours a one-repo flush's newer cutoff too, so it never re-proposes findings already grilled.
-	assert.match(flush, /Each repo's cutoff is the later `pi <ISO-8601 UTC>` line of `<dir>\/<repo>\/\.last-flush` and `<dir>\/\.last-flush`/);
-	assert.match(flush, /`name` the repo \(only in-scope repos count\)/);
-	assert.match(flush, /Rewrite only the `pi` line to `pi <now, ISO-8601 UTC>` in each in-scope repo's `<dir>\/<repo>\/\.last-flush`, and for `all` in `<dir>\/\.last-flush` too/);
-	assert.match(body, /`all` commits as `flush: all: <summary>`/);
-	assert.match(flush, /Pull first when `<dir>` is a git repo[\s\S]*Last, commit and push every status change, deletion and `\.last-flush`/);
-	assert.match(flush, /Rewrite only the `pi` line/);
+	assert.match(flush, /for `all` every open `retro-note` issue `gh search issues --label retro-note --state open --limit 200` finds with `--owner` for you and each org in `gh org list`; every step stays inside it/);
+	// Stats are per machine, so the cutoff is; all honours a one-repo flush's newer cutoff and vice versa.
+	assert.match(flush, /Each repo's cutoff is its line `<owner\/name> <ISO-8601 UTC>` in `<agent dir>\/retro-last-flush`[^\n]*or the `all <ISO-8601 UTC>` line if later; no line means all/);
+	assert.match(flush, /set each in-scope repo's line in `<agent dir>\/retro-last-flush` to `<owner\/name> <now, ISO-8601 UTC>`, and for `all` the `all` line too, keeping the other lines/);
+	assert.match(flush, /`name` the repo's name \(only in-scope repos count\)/);
 	assert.match(flush, /build \/ reword \/ drop \/ mark big/);
-	assert.match(flush, /highest `seen` first/);
-	// Hermes' failure memory feeds both modes: note reads today's lessons, flush everything since the last flush.
+	assert.match(flush, /highest `Seen` first/);
+	// Issues settle themselves: the PR's Fixes line closes them; drop and duplicates close as not planned.
+	assert.match(flush, /its body saying `Fixes <owner\/name>#<n>` for each note it builds, shipped via `\/shippediduda`; the merge closes the notes/);
+	assert.match(flush, /Drop closes the note `--reason "not planned"`\. Mark big sets `\*\*Big:\*\* yes`/);
+	assert.match(flush, /close what main already has/);
+	// Hermes' failure memory feeds both modes: note reads today's lessons, flush everything since the cutoff.
 	assert.match(note, /`<agent dir>\/pi-hermes-memory\/failures\.md`/);
 	assert.match(note, /project64=<base64 of the repo folder name> -->`[^\n]*without `project64` is global/);
 	assert.match(note, /whose `created` or `last` is today, and run `memory_search` \(target `failure`\) for each snag/);
-	assert.match(flush, /\*\*Failure memory\.\*\*[^\n]*of the in-scope repos \(global entries only for `all`\) whose `last` is after their repo's cutoff[^\n]*becomes a note/);
-	assert.match(flush, /\/shippediduda/);
+	assert.match(flush, /\*\*Failure memory\.\*\*[^\n]*whose `last` is after their repo's cutoff[^\n]*becomes a note/);
 	// Matt's skill supplies the lens, not the steps: it stays verbatim.
 	assert.match(body, /neither mode follows its Steps/);
 });
