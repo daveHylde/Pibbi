@@ -642,9 +642,12 @@ test("/retro has a note mode and a user-only flush (the default, this repo or al
 	assert.match(body, /First word `note` runs \*\*Note\*\*; `all` runs \*\*Flush\*\* for every repo; `flush` or anything else \(bare `\/retro` is `flush`\) runs \*\*Flush\*\* for this `<repo>` only/);
 	assert.match(body, /^## Note$/m);
 	assert.match(body, /^## Flush$/m);
-	// A note is an issue in the current repo; outside one, Pibbi's own repo.
+	// A note is an issue in the current repo.
 	assert.match(body, /\*\*A retro note is a GitHub issue\*\* in `<repo>` labelled `retro-note`/);
-	assert.match(body, /outside a repo, or when issues are off or[^\n]*it is Pibbi's own repo, `daveHylde\/Pibbi`/);
+	// No repo or no write access (a machine without a dotfiles repo): a local file, shared with Clibbi.
+	assert.match(body, /\*\*No issues to write to\*\* \(outside a repo, issues off, or `viewerPermission` not `WRITE`, `MAINTAIN` or `ADMIN`[^\n]*the note is a local file instead, `~\/\.retro-notes\/<folder>\/<slug>\.md`, `<folder>` the repo folder's name or `global` outside a repo, shared with Clibbi/);
+	assert.match(body, /close or drop = delete the file/);
+	assert.doesNotMatch(body, /daveHylde\/Pibbi/);
 	assert.match(body, /gh label create retro-note -R <repo>[^\n]*\|\| true/);
 	assert.match(body, /A note never gets a triage label/);
 	// Public whatever the repo: no session ids, paths, secrets or another repo's private data.
@@ -666,11 +669,10 @@ test("/retro has a note mode and a user-only flush (the default, this repo or al
 	assert.match(note, /\*\*Another open issue covers it:\*\* comment the evidence there; open no note/);
 	// The origin remote, never gh's default (upstream in a fork); no write access falls back to Pibbi.
 	assert.match(body, /gh repo view "\$\(git remote get-url origin\)" --json nameWithOwner,hasIssuesEnabled,viewerPermission/);
-	assert.match(body, /`viewerPermission` is not `WRITE`, `MAINTAIN` or `ADMIN`, it is Pibbi's own repo/);
 	// Only a user-invoked flush runs the real retro.
 	const flush = body.split("## Flush")[1];
 	assert.match(flush, /Run it only when the user invokes `\/retro`, `\/retro flush` or `\/retro all`; nothing runs it on its own/);
-	assert.match(flush, /for `all` every open `retro-note` issue `gh search issues --label retro-note --state open --limit 200` finds with `--owner` for you and each org in `gh org list`; every step stays inside it/);
+	assert.match(flush, /for `all` every open `retro-note` issue `gh search issues --label retro-note --state open --limit 200` finds with `--owner` for you and each org in `gh org list`, plus every local note under `~\/\.retro-notes\/` \(for `flush`, its own `<folder>`'s\); every step stays inside it/);
 	// Stats are per machine, so the cutoff is; all honours a one-repo flush's newer cutoff and vice versa.
 	assert.match(flush, /Each repo's cutoff is its line `<owner\/name> <ISO-8601 UTC>` in `<agent dir>\/retro-last-flush`[^\n]*or the `all <ISO-8601 UTC>` line if later; no line means all/);
 	assert.match(flush, /set each in-scope repo's line in `<agent dir>\/retro-last-flush` to `<owner\/name> <now, ISO-8601 UTC>`, and for `all` the `all` line too, keeping the other lines/);

@@ -1041,8 +1041,9 @@ Each keeps its skill's description; `test/prompts.test.ts` fails if one drifts.
 modes their candidate categories.
 
 A retro note is a GitHub issue labelled `retro-note` in the repo the session
-ran in (outside a repo, or in one without issues, `daveHylde/Pibbi`), shared
-with Clibbi. It is written to be public whatever the repo's visibility: no
+ran in, shared with Clibbi. With no issues to write to (outside a repo, issues
+off, no write access, e.g. a machine without a dotfiles repo) it is a local file,
+`~/.retro-notes/<repo folder or global>/<slug>.md`, deleted once built or dropped. It is written to be public whatever the repo's visibility: no
 session ids, local paths, hostnames, secrets, raw commands or another repo's
 private data. Its body holds `Kind` (check, rule, doc or tool), `Seen` and
 `Big`, then the snag and its public-safe evidence. Notes never get a triage
