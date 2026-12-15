@@ -645,7 +645,7 @@ test("/retro has a note mode and a user-only flush (the default, this repo or al
 	// A note is an issue in the current repo.
 	assert.match(body, /\*\*A retro note is a GitHub issue\*\* in `<repo>` labelled `retro-note`/);
 	// No repo or no write access (a machine without a dotfiles repo): a local file, shared with Clibbi.
-	assert.match(body, /\*\*No issues to write to\*\* \(outside a repo, issues off, or `viewerPermission` not `WRITE`, `MAINTAIN` or `ADMIN`[^\n]*the note is a local file instead, `~\/\.retro-notes\/<folder>\/<slug>\.md`, `<folder>` the repo folder's name or `global` outside a repo, shared with Clibbi/);
+	assert.match(body, /\*\*No issues to write to\*\* \(outside a repo, issues off, or `viewerPermission` not `WRITE`, `MAINTAIN` or `ADMIN`[^\n]*the note is a local file instead, `~\/\.retro-notes\/<folder>\/<slug>\.md`, `<folder>` `<repo>`'s `name` part, else the main checkout's folder name[^\n]*the same from every worktree\), or `global` outside a repo, shared with Clibbi/);
 	assert.match(body, /close or drop = delete the file/);
 	assert.doesNotMatch(body, /daveHylde\/Pibbi/);
 	assert.match(body, /gh label create retro-note -R <repo>[^\n]*\|\| true/);
@@ -667,7 +667,7 @@ test("/retro has a note mode and a user-only flush (the default, this repo or al
 	// An unlabelled issue on the same snag gets the evidence instead of a duplicate note.
 	assert.match(note, /--search "<two or three key words> in:title"/);
 	assert.match(note, /\*\*Another open issue covers it:\*\* comment the evidence there; open no note/);
-	// The origin remote, never gh's default (upstream in a fork); no write access falls back to Pibbi.
+	// The origin remote, never gh's default (upstream in a fork); no write access writes a local file.
 	assert.match(body, /gh repo view "\$\(git remote get-url origin\)" --json nameWithOwner,hasIssuesEnabled,viewerPermission/);
 	// Only a user-invoked flush runs the real retro.
 	const flush = body.split("## Flush")[1];
