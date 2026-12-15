@@ -172,6 +172,10 @@ const PARAM_DROPS: Record<string, (schema: Schema) => void> = {
 		// The Agent description lists the types.
 		if (schema.properties?.subagent_type) delete schema.properties.subagent_type.description;
 		if (schema.properties?.model) schema.properties.model.description = "Omit; set provider/modelId only when the task requires that exact model.";
+		// Agents claimed scheduled jobs survive deleting the session; pi-subagents keeps the timer in-session.
+		if (schema.properties?.schedule)
+			schema.properties.schedule.description =
+				'Fire later: 6-field cron ("0 0 9 * * 1"), "5m", "+10m" or ISO; omit to run now. Dies with this session; outlive it with a systemd-run --user timer on pi -p.';
 	},
 };
 

@@ -88,7 +88,7 @@ test("slim drops todo's rarely used parameters and Agent's routing text from the
 		},
 		required: ["action"],
 	};
-	const agent = { type: "object", properties: { subagent_type: field("Available types: a, b."), model: field("Optional model override.") } };
+	const agent = { type: "object", properties: { subagent_type: field("Available types: a, b."), model: field("Optional model override."), schedule: field("Opt-in only.") } };
 	const payload = { tools: [{ name: "todo", input_schema: todo }, { name: "Agent", input_schema: agent }] };
 	fire("before_provider_request", { payload }, ctx("/w"));
 	expect(Object.keys(todo.properties)).toEqual(["action", "tasks"]);
@@ -98,6 +98,15 @@ test("slim drops todo's rarely used parameters and Agent's routing text from the
 	expect(item.blockedBy.description).toBe("Cannot name an item in this batch.");
 	expect((agent.properties.subagent_type as { description?: string }).description).toBeUndefined();
 	expect(agent.properties.model.description).toMatch(/^Omit; set provider\/modelId only when/);
+	expect(agent.properties.schedule.description).toContain("Dies with this session");
+	expect(agent.properties.schedule.description).toContain("6-field cron");
+});
+
+test("slim adds no schedule parameter when scheduling is off", () => {
+	const { fire } = load();
+	const agent = { type: "object", properties: { model: { type: "string", description: "Optional model override." } } };
+	fire("before_provider_request", { payload: { tools: [{ name: "Agent", input_schema: agent }] } }, ctx("/w"));
+	expect(Object.keys(agent.properties)).toEqual(["model"]);
 });
 
 test("slim drops pi's tool list and concise line, and shrinks the docs block to one line", () => {
