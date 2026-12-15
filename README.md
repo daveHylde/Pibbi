@@ -1055,11 +1055,12 @@ label, so triage and agent queues skip them.
   findings). It then checks Hermes' failure memory: today's `failure` entries
   for the repo and global ones, plus a `memory_search` per snag. It lists the
   repo's open notes; a matching title gets a dated evidence comment and its
-  `Seen` bumped, otherwise it opens a new note. No transcript reread, no card,
+  `Seen` bumped, an open issue on the same snag gets the evidence instead,
+  otherwise it opens a new note. No transcript reread, no card,
   no code, no PR, no other issue.
 - `/retro` (or `/retro flush`) is the real retro, run only by hand, over the
-  current repo's open notes; `/retro all` runs it over every open note that
-  involves you. It turns repeated reviewer findings and failure-memory entries
+  current repo's open notes; `/retro all` runs it over every open note under
+  you and your orgs. It turns repeated reviewer findings and failure-memory entries
   since the last flush into notes (the cutoff is per repo and per machine, in
   `<agent dir>/retro-last-flush`, since the stats are), closes what main
   already has, merges duplicates, ranks by `Seen`, grills you on the survivors
