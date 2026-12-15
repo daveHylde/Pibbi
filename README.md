@@ -204,7 +204,7 @@ one line. Your own `AGENTS.md` need hold only personal rules.
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply; a `ready-for-agent` issue that turns human-only moves to `ready-for-human`. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
-| `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: when the goal is done, or before a handoff, sweep once with `/retro note`; process improvements (rules, docs, checks, tooling) go to a retro note, never an issue or a side PR (product bugs still get issues). Ships only with `"pibbi": { "retroNotes": true }` or `{ "retroNotes": { "dir": "<path>" } }` (agent or project settings); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
+| `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: when the goal is done, or before a handoff, sweep once with `/retro note`; process improvements (rules, docs, checks, tooling) go to a retro note (a `retro-note` issue), never a side PR or another issue (product bugs still get issues). Ships only with `"pibbi": { "retroNotes": true }` (agent or project settings; an old `{ "dir" }` object still counts); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
 
 ### Configuring rules
 
@@ -230,8 +230,8 @@ override agent settings:
   (`AGENTS.md`, …) already carries one of its marker phrases, so
   your own copy of a rule is not injected on top of it. Set `false` to always
   inject Pibbi's wording.
-- `pibbi.retroNotes` — `true`, or `{ "dir": "<path>" }` to move the notes
-  directory, ships the opt-in `retro-notes` rule (a sibling of `coreRules`, not
+- `pibbi.retroNotes` — `true` (an old `{ "dir": "<path>" }` object still
+  counts; notes are issues now, so `dir` is unused) ships the opt-in `retro-notes` rule (a sibling of `coreRules`, not
   inside it). Default off.
 
 A malformed value is ignored with its default, so a bad config never breaks a
@@ -1040,34 +1040,32 @@ Each keeps its skill's description; `test/prompts.test.ts` fails if one drifts.
 `/retro` is split in two; Matt's `retro` skill stays as written and gives both
 modes their candidate categories.
 
+A retro note is a GitHub issue labelled `retro-note` in the repo the session
+ran in (outside a repo, or in one without issues, `daveHylde/Pibbi`), shared
+with Clibbi. It is written to be public whatever the repo's visibility: no
+session ids, local paths, hostnames, secrets, raw commands or another repo's
+private data. Its body holds `Kind` (check, rule, doc or tool), `Seen` and
+`Big`, then the snag and its public-safe evidence. Notes never get a triage
+label, so triage and agent queues skip them.
+
 - `/retro note` first prints the session's friction
   summary from the usage stats (`scripts/friction-summary.ts`, about ten lines:
   gate verdicts in order, reviewer findings, tool errors with the commands that
   failed 3+ times, compactions, handoffs; Clibbi prints the same lines without
   findings). It then checks Hermes' failure memory: today's `failure` entries
-  for the repo and global ones, plus a `memory_search` per snag. It writes one
-  Markdown file per retro-worthy item, from the summary, those lessons and what
-  the session already knows: no transcript
-  reread, no card, no code, no PR or issue. Notes live in
-  `<dir>/<repo>/<date>-<session>-<slug>.md`, shared with Clibbi and outside
-  every repo; `<dir>` is `pibbi.retroNotes.dir`, default
-  `~/.local/share/retro-notes`. When `<dir>` is a git repo, notes travel
-  between machines: each mode pulls with rebase first and commits and pushes
-  to `main` last. It first greps the titles of the repo's open
-  notes: a matching note gets the new evidence appended and its `seen` count
-  bumped; otherwise it writes a new file. Frontmatter: `title`, `kind` (check,
-  rule, doc or tool), `big`, `seen`, `session`, `evidence`, and later `status`
-  (in-pr, built or dropped) and `pr`.
+  for the repo and global ones, plus a `memory_search` per snag. It lists the
+  repo's open notes; a matching title gets a dated evidence comment and its
+  `Seen` bumped, otherwise it opens a new note. No transcript reread, no card,
+  no code, no PR, no other issue.
 - `/retro` (or `/retro flush`) is the real retro, run only by hand, over the
-  current repo's open notes; `/retro all` runs it over every repo. Each scope
-  keeps its own `.last-flush` (`<dir>/<repo>/.last-flush`, `<dir>/.last-flush`
-  for `all`); a repo's cutoff is the later of the two. It settles notes whose PR
-  merged, deletes built and dropped ones, turns repeated reviewer findings
-  since the last flush into check notes, turns failure-memory entries since
-  then that a check, rule, doc or tool would have prevented into notes, ranks the rest by `seen`, drops what
-  main already has, merges duplicates, grills you on the survivors in rounds
-  (build, reword, drop or mark big) and builds every confirmed note: one PR per
-  repo via `/shippediduda`, dotfiles as one commit on `main`.
+  current repo's open notes; `/retro all` runs it over every open note that
+  involves you. It turns repeated reviewer findings and failure-memory entries
+  since the last flush into notes (the cutoff is per repo and per machine, in
+  `<agent dir>/retro-last-flush`, since the stats are), closes what main
+  already has, merges duplicates, ranks by `Seen`, grills you on the survivors
+  in rounds (build, reword, drop or mark big) and builds every confirmed note:
+  one PR per repo via `/shippediduda` whose `Fixes` lines close the notes on
+  merge, dotfiles as one commit on `main`. Dropped notes close as not planned.
 
 Set `"pibbi": { "retroNotes": true }` to have sessions sweep their notes once,
 when the goal is done or before a handoff (the `retro-notes` core rule). Off, no rule is injected and both modes still work by

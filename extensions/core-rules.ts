@@ -9,8 +9,8 @@
  * Every section is independent. A section is skipped when
  *   - `pibbi.coreRules.enabled` is false,
  *   - it is opt-in (`optIn`) and `pibbi.<optIn>` is neither `true` nor an object:
- *     `retro-notes` ships only with `"pibbi": { "retroNotes": true }` or
- *     `{ "retroNotes": { "dir": "…" } }`,
+ *     `retro-notes` ships only with `"pibbi": { "retroNotes": true }` (an
+ *     object, left from when notes had a `dir`, still counts),
  *   - its id or tag is listed in `pibbi.coreRules.disabled`, or
  *   - `pibbi.coreRules.dedup` is on (the default) and a loaded context file
  *     (AGENTS.md, …) already carries one of its marker phrases, so a
@@ -178,7 +178,7 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["sweep once with /retro note"],
 		optIn: "retroNotes",
 		// Same text as Clibbi's SessionStart hook (CLIBBI_RETRO_NOTES=1): change both together.
-		body: "When your goal is done, or before a handoff, sweep once with /retro note. Process improvements (rules, docs, checks, tooling) go to a retro note, never an issue or a side PR.",
+		body: "When your goal is done, or before a handoff, sweep once with /retro note. Process improvements (rules, docs, checks, tooling) go to a retro note, never a side PR or another issue.",
 	},
 ];
 
