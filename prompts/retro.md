@@ -1,11 +1,11 @@
 ---
 description: "Conduct a retrospective on a coding session."
-argument-hint: "[note|flush] [context]"
+argument-hint: "[flush|all|note] [context]"
 ---
 
 Arguments: $ARGUMENTS
 
-First word `flush` runs **Flush**; anything else runs **Note** (bare `/retro` is `note`), the rest being context.
+First word `note` runs **Note**; `all` runs **Flush** for every repo; `flush` or anything else (bare `/retro` is `flush`) runs **Flush** for this `<repo>` only. The rest is context.
 
 Use the `retro` skill: read its `SKILL.md` for its candidate categories and Reference; neither mode follows its Steps. Notes live in `<dir>/<repo>/`. `<dir>` is `pibbi.retroNotes.dir` from Pi's settings (project over global; `true` or no setting means the default `~/.local/share/retro-notes`):
 
@@ -48,16 +48,16 @@ Last, commit and push when `<dir>` is a git repo.
 
 ## Flush
 
-The real retro. Run it only when the user invokes `/retro flush`; nothing runs it on its own. Pull first when `<dir>` is a git repo, then work through every repo directory under `<dir>`.
+The real retro. Run it only when the user invokes `/retro`, `/retro flush` or `/retro all`; nothing runs it on its own. Pull first when `<dir>` is a git repo. The scope is this `<repo>`'s open notes in `<dir>/<repo>/`, or every repo directory under `<dir>` for `all`; every step stays inside it. The cutoff is the `pi <ISO-8601 UTC>` line of the scope's `.last-flush` (`<dir>/<repo>/.last-flush`; `<dir>/.last-flush` for `all`), and for one repo the later of that and `<dir>/.last-flush`'s; no line anywhere means all. The `claude` line is Claude Code's.
 
-1. `status: in-pr` notes whose `pr` merged (`gh pr view <url> --json state`) → `status: built`.
-2. Delete `built` and `dropped` notes.
-3. **Repeated reviewer findings.** From this harness's stats only: `pibbi-stats.jsonl` in the agent dir (`$PI_CODING_AGENT_DIR`, default `~/.pi/agent`), lines whose `ts` is after the `pi <ISO-8601 UTC>` line of `<dir>/.last-flush` (all, if missing; the `claude` line is Claude Code's). `"kind": "findings"` lines are gate rounds with problems: `name` the repo, `findings` the `{reviewer, text}` list. Group findings describing the same mistake (same kind of problem, not the same wording or line) across two or more gate runs; a repeat within one run doesn't count. Each group becomes a `kind: check` note, written or merged as in **Note**: one deterministic check (lint rule, test, or script in the repo's check command or CI) that would catch every finding in it, citing repo, reviewer, count, two or three texts, first and last date. No check possible → a coding-standards line. A repeated reviewer timeout or rate limit is no code mistake: propose a bigger reviewer budget or smaller diffs.
-4. **Failure memory.** Hermes' `failure` entries, read as in **Note**, whose `last` is after the `pi` line of `.last-flush` (all, if missing). Each entry a check, rule, doc or tool change would have prevented becomes a note in its repo's directory (global entries: `global`), written or merged as in **Note**, citing the entry text and its dates. Entries for the same lesson merge into one note, `seen` counting them.
-5. Take the status-less notes, highest `seen` first: drop what main already has, merge duplicates, open a cited transcript only when a note needs it. For a `kind: tool` note on context cost, measure: `node --experimental-strip-types <retro skill dir>/../../../scripts/context-report.ts <session.jsonl>` (or `--cwd <repo> --last 3`). Context and jump totals are tokens; tool-result sizes are characters.
+1. In-scope `status: in-pr` notes whose `pr` merged (`gh pr view <url> --json state`) → `status: built`.
+2. Delete in-scope `built` and `dropped` notes.
+3. **Repeated reviewer findings.** From this harness's stats only: `pibbi-stats.jsonl` in the agent dir (`$PI_CODING_AGENT_DIR`, default `~/.pi/agent`), lines whose `ts` is after the cutoff. `"kind": "findings"` lines are gate rounds with problems: `name` the repo (only in-scope repos count), `findings` the `{reviewer, text}` list. Group findings describing the same mistake (same kind of problem, not the same wording or line) across two or more gate runs; a repeat within one run doesn't count. Each group becomes a `kind: check` note, written or merged as in **Note**: one deterministic check (lint rule, test, or script in the repo's check command or CI) that would catch every finding in it, citing repo, reviewer, count, two or three texts, first and last date. No check possible → a coding-standards line. A repeated reviewer timeout or rate limit is no code mistake: propose a bigger reviewer budget or smaller diffs.
+4. **Failure memory.** Hermes' `failure` entries, read as in **Note**, of the in-scope repos (global entries only for `all`) whose `last` is after the cutoff. Each entry a check, rule, doc or tool change would have prevented becomes a note in its repo's directory (global entries: `global`), written or merged as in **Note**, citing the entry text and its dates. Entries for the same lesson merge into one note, `seen` counting them.
+5. Take the in-scope status-less notes, highest `seen` first: drop what main already has, merge duplicates, open a cited transcript only when a note needs it. For a `kind: tool` note on context cost, measure: `node --experimental-strip-types <retro skill dir>/../../../scripts/context-report.ts <session.jsonl>` (or `--cwd <repo> --last 3`). Context and jump totals are tokens; tool-result sizes are characters.
 6. Grill the user in rounds, in `seen` order: one card per note or group, options build / reword / drop / mark big, recommended first. A note depending on another waits for a later round.
 7. Build every confirmed note, following the skill's Reference for where each change goes (the `writing-for-agents` skill before editing steering files):
    - a code repo: one worktree and one PR per repo, shipped via `/shippediduda`;
    - `dotfiles`: one commit on `main`.
 
-   Then set `status: in-pr` and `pr: <url>` (a dotfiles commit: `status: built`), `status: dropped` on dropped ones; `big` notes keep no status. Rewrite only the `pi` line of `<dir>/.last-flush` to `pi <now, ISO-8601 UTC>`. Last, commit and push every status change, deletion and `.last-flush` when `<dir>` is a git repo.
+   Then set `status: in-pr` and `pr: <url>` (a dotfiles commit: `status: built`), `status: dropped` on dropped ones; `big` notes keep no status. Rewrite only the `pi` line of the scope's `.last-flush` to `pi <now, ISO-8601 UTC>`. Last, commit and push every status change, deletion and `.last-flush` when `<dir>` is a git repo.

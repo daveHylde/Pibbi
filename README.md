@@ -1040,7 +1040,7 @@ Each keeps its skill's description; `test/prompts.test.ts` fails if one drifts.
 `/retro` is split in two; Matt's `retro` skill stays as written and gives both
 modes their candidate categories.
 
-- `/retro note` (bare `/retro` is `note`) first prints the session's friction
+- `/retro note` first prints the session's friction
   summary from the usage stats (`scripts/friction-summary.ts`, about ten lines:
   gate verdicts in order, reviewer findings, tool errors with the commands that
   failed 3+ times, compactions, handoffs; Clibbi prints the same lines without
@@ -1058,7 +1058,10 @@ modes their candidate categories.
   bumped; otherwise it writes a new file. Frontmatter: `title`, `kind` (check,
   rule, doc or tool), `big`, `seen`, `session`, `evidence`, and later `status`
   (in-pr, built or dropped) and `pr`.
-- `/retro flush` is the real retro, run only by hand. It settles notes whose PR
+- `/retro` (or `/retro flush`) is the real retro, run only by hand, over the
+  current repo's open notes; `/retro all` runs it over every repo. Each scope
+  keeps its own `.last-flush` (`<dir>/<repo>/.last-flush`, `<dir>/.last-flush`
+  for `all`). It settles notes whose PR
   merged, deletes built and dropped ones, turns repeated reviewer findings
   since the last flush into check notes, turns failure-memory entries since
   then that a check, rule, doc or tool would have prevented into notes, ranks the rest by `seen`, drops what
