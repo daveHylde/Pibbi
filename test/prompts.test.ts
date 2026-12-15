@@ -636,10 +636,10 @@ test("/retro note first prints the session's friction summary, from a path an in
 	assert.match(note, /Never copy raw command detail into a note beyond what the summary shows\./);
 });
 
-test("/retro has a note mode (the default) and a user-only flush; notes share Clibbi's file format and path", () => {
+test("/retro has a note mode and a user-only flush (the default, this repo or all); notes share Clibbi's file format and path", () => {
 	const body = prompts().get("retro")?.body ?? "";
-	assert.match(body, /argument-hint: "\[note\|flush\] \[context\]"/);
-	assert.match(body, /bare `\/retro` is `note`/);
+	assert.match(body, /argument-hint: "\[flush\|all\|note\] \[context\]"/);
+	assert.match(body, /First word `note` runs \*\*Note\*\*; `all` runs \*\*Flush\*\* for every repo; `flush` or anything else \(bare `\/retro` is `flush`\) runs \*\*Flush\*\* for this `<repo>` only/);
 	assert.match(body, /^## Note$/m);
 	assert.match(body, /^## Flush$/m);
 	// <dir> comes from pibbi.retroNotes.dir (project over global), default ~/.local/share/retro-notes; a git <dir> syncs.
@@ -664,8 +664,14 @@ test("/retro has a note mode (the default) and a user-only flush; notes share Cl
 	assert.match(note, /kind: check +# check \| rule \| doc \| tool/);
 	// Only a user-invoked flush runs the real retro.
 	const flush = body.split("## Flush")[1];
-	assert.match(flush, /Run it only when the user invokes `\/retro flush`; nothing runs it on its own/);
-	assert.match(flush, /`pi <ISO-8601 UTC>` line of `<dir>\/\.last-flush`/);
+	assert.match(flush, /Run it only when the user invokes `\/retro`, `\/retro flush` or `\/retro all`; nothing runs it on its own/);
+	// One repo's flush leaves other repos' notes, findings and cutoff alone; the old global .last-flush still bounds it.
+	assert.match(flush, /The scope is this `<repo>`'s open notes in `<dir>\/<repo>\/`, or every repo directory under `<dir>` for `all`; every step stays inside it/);
+	// all honours a one-repo flush's newer cutoff too, so it never re-proposes findings already grilled.
+	assert.match(flush, /Each repo's cutoff is the later `pi <ISO-8601 UTC>` line of `<dir>\/<repo>\/\.last-flush` and `<dir>\/\.last-flush`/);
+	assert.match(flush, /`name` the repo \(only in-scope repos count\)/);
+	assert.match(flush, /Rewrite only the `pi` line to `pi <now, ISO-8601 UTC>` in each in-scope repo's `<dir>\/<repo>\/\.last-flush`, and for `all` in `<dir>\/\.last-flush` too/);
+	assert.match(body, /`all` commits as `flush: all: <summary>`/);
 	assert.match(flush, /Pull first when `<dir>` is a git repo[\s\S]*Last, commit and push every status change, deletion and `\.last-flush`/);
 	assert.match(flush, /Rewrite only the `pi` line/);
 	assert.match(flush, /build \/ reword \/ drop \/ mark big/);
@@ -674,7 +680,7 @@ test("/retro has a note mode (the default) and a user-only flush; notes share Cl
 	assert.match(note, /`<agent dir>\/pi-hermes-memory\/failures\.md`/);
 	assert.match(note, /project64=<base64 of the repo folder name> -->`[^\n]*without `project64` is global/);
 	assert.match(note, /whose `created` or `last` is today, and run `memory_search` \(target `failure`\) for each snag/);
-	assert.match(flush, /\*\*Failure memory\.\*\*[^\n]*whose `last` is after the `pi` line of `\.last-flush`[^\n]*becomes a note/);
+	assert.match(flush, /\*\*Failure memory\.\*\*[^\n]*of the in-scope repos \(global entries only for `all`\) whose `last` is after their repo's cutoff[^\n]*becomes a note/);
 	assert.match(flush, /\/shippediduda/);
 	// Matt's skill supplies the lens, not the steps: it stays verbatim.
 	assert.match(body, /neither mode follows its Steps/);
