@@ -1092,6 +1092,48 @@ test("main merged in after the review is not counted as follow-up work", async (
 	expect(h.spawned).toEqual(["CombinedReviewer"]);
 });
 
+test("a branch rebased onto main after the review does not count main's changes as follow-up work", async () => {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: passed");
+	h.sh("git", ["checkout", "-q", "main"]);
+	await h.write("b.ts", lines(300));
+	h.commit("main moves on");
+	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	h.sh("git", ["checkout", "-q", "feat"]);
+	expect(h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "rebase", "-q", "main"]).status).toBe(0);
+	await h.newTask();
+	await h.write("a.ts", "3\n");
+	h.commit("follow-up");
+	expect(await h.verifyGate()).toContain("reviewed earlier (2 lines changed since; re-review over 150)");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+});
+
+test("main merged in with a conflict against the reviewed state is not counted: reviewed earlier, with the reason", async () => {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: passed");
+	h.sh("git", ["checkout", "-q", "main"]);
+	await h.write("a.ts", "main\n");
+	await h.write("b.ts", lines(300));
+	h.commit("main moves on, touching a.ts too");
+	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	h.sh("git", ["checkout", "-q", "feat"]);
+	expect(h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]).status).not.toBe(0); // conflicts on a.ts
+	await h.write("a.ts", "2\nmain\n");
+	h.commit("merge main");
+	await h.newTask();
+	await h.write("a.ts", "3\nmain\n");
+	h.commit("follow-up");
+	const text = await h.verifyGate();
+	expect(text).toContain("Checks pass · reviewed earlier (follow-up not sized: the default branch merged in or rebased onto since conflicts with the reviewed state)");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+});
+
 test("verify_gate reviews a branch once: a later task on it runs the checks only; another branch and /verify still review", async () => {
 	const h = await gateHost(passing);
 	h.sh("git", ["checkout", "-qb", "feat"]);
