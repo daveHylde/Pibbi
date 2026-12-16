@@ -29,6 +29,8 @@ const OTHER_REPO_SPANS = new Set([
 	// spin-up-local's example of where a target repo keeps its local-dev doc.
 	"skills/pibbi/spin-up-local/SKILL.md: docs/dev/local-dev.md",
 ]);
+/** `docs/wip/` holds per-branch scratch (RESUME.md) that is deleted before merge, so it exists only mid-branch. */
+const SCRATCH = /^docs\/wip\//;
 
 /** Backticked spans in `text` that name a path under one of `topDirs`, with any `:line` suffix stripped. */
 function repoPaths(text: string, topDirs: Set<string>): string[] {
@@ -36,7 +38,7 @@ function repoPaths(text: string, topDirs: Set<string>): string[] {
 	for (const [, span] of text.matchAll(/`([^`\n]+)`/g)) {
 		const top = /^([^/\s]+)\//.exec(span)?.[1];
 		// A span with whitespace is a command or a phrase, not a bare path.
-		if (top === undefined || !topDirs.has(top) || OTHER_REPO_DIRS.has(top) || PLACEHOLDER.test(span) || /\s/.test(span)) continue;
+		if (top === undefined || !topDirs.has(top) || OTHER_REPO_DIRS.has(top) || PLACEHOLDER.test(span) || SCRATCH.test(span) || /\s/.test(span)) continue;
 		paths.push(span.replace(/(:\d+)+$/, ""));
 	}
 	return paths;
