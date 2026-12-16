@@ -961,7 +961,10 @@ sized over it, and the new state becomes the reviewed one. The report says
 which way it went: `re-reviewed (151 lines changed since the last review, over
 150)` or `reviewed earlier (12 lines changed since; re-review over 150)`. Test
 files, docs and lockfiles do not count, and neither does the default branch
-merged in or rebased onto since the review. A marker written before this, or a
+merged in or rebased onto since the review; when those changes conflict with
+the reviewed state, the follow-up cannot be sized apart from them, so the round
+does not re-review and says `reviewed earlier (follow-up not sized: …)`. A
+marker written before this, or a
 reviewed state git has pruned, only says `reviewed earlier`.
 
 **Prove it works** (`verify_gate` only): when the repo names a skill in

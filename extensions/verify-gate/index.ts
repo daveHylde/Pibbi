@@ -68,7 +68,8 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // state (tree snapshot and fork point): a later reviewing round (verify_gate, /verify) whose diff since it changed more
 // than `pibbi.verifyGate.rereviewLines` (REREVIEW_LINES) lines of non-test code re-reviews that diff alone, reviewers
 // sized over it, and the report says why it re-reviewed or skipped (with the size); the default branch merged in or
-// rebased onto since is carried over (`carried`), not counted. A marker line from before it kept the state, or a
+// rebased onto since is carried over (`carried`), not counted; when that conflicts with the reviewed state the follow-up
+// goes unsized and the report says reviewed earlier, with that reason. A marker line from before it kept the state, or a
 // reviewed tree git has since pruned, only says "reviewed earlier". A detached HEAD or
 // the default branch gets no marker (once per task there); `/verify` ignores the marker but still writes it. A not verified
 // round keeps it spent once its reviewers all reported (a timed-out or refused reviewer spends none), so a repo without a
@@ -165,11 +166,14 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	};
 	// The follow-up since a spent review round: its diff from the reviewed state (carried over the default branch's
 	// changes merged in or rebased onto since) to `c.state`, and that diff's non-test code lines. undefined when the
-	// reviewed state is unknown or git no longer has its tree.
+	// reviewed state is unknown or git no longer has its tree; "conflict" when it cannot be carried over (unsized, since
+	// diffing from the reviewed tree itself would count the default branch's changes as follow-up work).
 	const followUp = async (c: Change, prior: Reviewed) => {
 		if (!prior.tree) return undefined;
 		const fork = await forkPoint(c.root);
-		const moved = prior.fork && fork && fork !== prior.fork ? await carried((args, env) => git(c.root, args, env), prior.tree, prior.fork, fork) : undefined;
+		const moves = !!prior.fork && !!fork && fork !== prior.fork;
+		const moved = moves ? await carried((args, env) => git(c.root, args, env), prior.tree, prior.fork, fork) : undefined;
+		if (moves && !moved) return "conflict" as const;
 		const base = moved ?? prior.tree;
 		const numstat = await git(c.root, ["diff", "--numstat", "-z", "--no-renames", base, c.state]);
 		if (numstat === undefined) return undefined;
@@ -494,10 +498,18 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					const prior = reviewed.get(c.root) ?? (!manual && !fromTask ? await branchReviewed(c.root) : undefined);
 					const limit = c.check.rereviewLines ?? REREVIEW_LINES;
 					const follow = prior && !fromTask && !(ran && !ran.ok) ? await followUp(c, prior) : undefined;
-					const rereview = !!follow && follow.lines > limit;
+					const sized = typeof follow === "object" ? follow : undefined;
+					const rereview = !!sized && sized.lines > limit;
 					const spent = !!prior && !rereview;
-					const why = !follow ? undefined : rereview ? `re-reviewed (${follow.lines} lines changed since the last review, over ${limit})` : `reviewed earlier (${follow.lines} lines changed since; re-review over ${limit})`;
-					const scope = follow && rereview ? { ...c, base: follow.base, files: follow.diff.map((d) => d.file), reviewers: reviewersFor(follow.diff, c.full), rereview } : c;
+					const why =
+						follow === "conflict"
+							? "reviewed earlier (follow-up not sized: the default branch merged in or rebased onto since conflicts with the reviewed state)"
+							: !sized
+								? undefined
+								: rereview
+									? `re-reviewed (${sized.lines} lines changed since the last review, over ${limit})`
+									: `reviewed earlier (${sized.lines} lines changed since; re-review over ${limit})`;
+					const scope = sized && rereview ? { ...c, base: sized.base, files: sized.diff.map((d) => d.file), reviewers: reviewersFor(sized.diff, c.full), rereview } : c;
 					const reviewers = (ran && !ran.ok) || spent || fromTask ? [] : scope.reviewers;
 					// verify_gate only, every round whose check ran and passed: like the check, it re-proves the current state.
 					const skill = only && ran?.ok ? c.check.prove : undefined;
