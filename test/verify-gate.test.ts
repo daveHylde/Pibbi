@@ -8,7 +8,7 @@ import { expect } from "./expect.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 import { retryable } from "../extensions/verify-gate/lib.ts";
 import { execGroup } from "../extensions/group-exec.ts";
-import { branchIssue, CHECK_TIMEOUT_MS, checkConfig, followUpLines, REREVIEW_KEY, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
+import { branchIssue, issueFits, CHECK_TIMEOUT_MS, checkConfig, followUpLines, REREVIEW_KEY, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 const tempDirs: string[] = [];
 async function tempDir(prefix: string, base = tmpdir()) {
@@ -279,6 +279,22 @@ test("branchIssue reads the issue number of `<n>-<slug>` and `spec/<n>-<slug>` b
 		[undefined, undefined],
 	];
 	for (const [branch, n] of cases) expect({ branch, n: branchIssue(branch) }).toEqual({ branch, n });
+});
+
+test("issueFits: most of the branch slug's words start like words of the issue title (slugs abridge), else not", () => {
+	const raw = (title: unknown) => JSON.stringify({ number: 1, title });
+	const cases: [string, string, boolean][] = [
+		["spec/256-verify-gate-recipe-prelude-fixes", "Spec: verify-gate, recipe and prelude fixes batch", true],
+		["229-rerun-checks-after-main-merge", "shippediduda step 7: rerun checks when merging main touches files the PR changed", true],
+		["105-sized-reviewers-one-round", "Verify gate sizes reviewers by diff and reviews once per task", true],
+		["231-handoff-never-commit-default-branch", "handoff_session: never commit the handoff doc on the default branch", true],
+		["99-register-skills-as-bare-commands", "feat: register every skill as a bare /name command; drop thin prompt wrappers", true],
+		["2-column-layout", "Fix the login redirect", false],
+		["20261216-hotfix", "Retro notes are issues", false],
+		["12-foo-bar-baz", "Foo only", false],
+	];
+	for (const [branch, title, fits] of cases) expect({ branch, fits: issueFits(branch, raw(title)) }).toEqual({ branch, fits });
+	for (const bad of ["not json", raw(undefined)]) expect(issueFits("12-foo", bad)).toBe(false);
 });
 
 test("issuesText: each issue's title, body and comments in order, bounded per issue and overall; unreadable JSON skipped", () => {
@@ -812,11 +828,11 @@ test("the reviewers' prompts: Standards skips what tooling enforces, Spec quotes
 	}
 });
 
-// gh's answers for spec #12 with ticket #13, each with a decision posted as a comment.
+// gh's answers for spec #12 ("Foo the bar", fitting a `12-foo` branch) with ticket #13, each with a decision posted as a comment.
 const ghSpec = (args: string[]) => {
 	const view = (number: number, body: string, comment: string) => ({
 		code: 0,
-		stdout: JSON.stringify({ number, title: `Issue ${number}`, body, comments: [{ author: { login: "owner" }, body: comment }] }),
+		stdout: JSON.stringify({ number, title: number === 12 ? "Foo the bar" : `Issue ${number}`, body, comments: [{ author: { login: "owner" }, body: comment }] }),
 	});
 	if (args[0] === "api" && args[1] === "repos/{owner}/{repo}/issues/12/sub_issues") return { code: 0, stdout: "13\n" };
 	if (args.slice(0, 3).join(" ") === "issue view 12") return view(12, "SPEC-BODY", "SPEC-DECISION");
@@ -845,6 +861,20 @@ test("on a `spec/<n>-<slug>` branch the Spec and Combined reviewers get the issu
 	}
 	expect(other.ghCalls).toEqual([]);
 	expect(other.prompts.CombinedReviewer.replaceAll(other.dir, "DIR")).toBe(plain.prompts.CombinedReviewer.replaceAll(plain.dir, "DIR"));
+});
+
+test("an issue whose title does not fit the branch's slug leaves the spec block unchanged", async () => {
+	const plain = await gateHost(passing);
+	await plain.write("a.ts", "2\n");
+	await plain.verify("");
+	const h = await gateHost(passing);
+	h.gh = ghSpec;
+	h.sh("git", ["checkout", "-qb", "12-column-layout"]); // issue 12 is "Foo the bar"
+	await h.write("a.ts", "2\n");
+	await h.verify("");
+	expect(h.ghCalls.length > 0).toBe(true);
+	expect(h.prompts.CombinedReviewer.replaceAll(h.dir, "DIR")).toBe(plain.prompts.CombinedReviewer.replaceAll(plain.dir, "DIR"));
+	expect(h.messages.at(-1)).toContain("passed");
 });
 
 test("a failing or missing gh leaves the spec block unchanged and the gate still runs", async () => {
