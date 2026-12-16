@@ -87,6 +87,8 @@ mv package vendor/pi-starship             # keep skills/, src/, dist/, notices
 node scripts/patch-starship.mjs            # re-applies P1, P2 and P3, loud when an
                                            # anchor moved — update the script then
 npm install --no-audit --no-fund           # its deps may have moved
+node -e 'const fs=require("fs"),f="package-lock.json";fs.writeFileSync(f,JSON.stringify(JSON.parse(fs.readFileSync(f,"utf8")),null,"\t")+"\n")'
+                                           # npm re-indents the lockfile; back to tabs
 npm test && npx tsc --noEmit && npm run smoke
 ```
 
@@ -95,6 +97,12 @@ upstream's own tsconfig. What Pibbi checks is that Pi loads it: the smoke starts
 real Pi against the package and reads the footer config back from the vendored
 module. Upstream dependency ranges are declared in Pibbi's root manifest; a
 refresh that changes them must update it.
+
+The recipe installs with npm because `package-lock.json` is the lockfile Pi's
+`npm install` reads; `bun install` writes `bun.lock` and leaves it stale. npm 11
+re-indents the lockfile with two spaces, so the `node -e` line puts the tabs
+back; `test/package-lock.test.ts` fails on a space-indented lockfile or a
+recipe without that line.
 
 ## juicesharp's rpiv-ask-user-question
 
@@ -227,6 +235,8 @@ rm -rf vendor/rpiv-ask-user-question                      # the whole tree, patc
 mv package vendor/rpiv-ask-user-question                  # keep locales/, docs/, LICENSE
 # re-apply P1–P10 above by hand; view/option-marker.ts and view/card-band.ts are new and keep their Pibbi headers
 npm install --no-audit --no-fund                          # its deps may have moved
+node -e 'const fs=require("fs"),f="package-lock.json";fs.writeFileSync(f,JSON.stringify(JSON.parse(fs.readFileSync(f,"utf8")),null,"\t")+"\n")'
+                                                          # npm re-indents the lockfile; back to tabs
 npm test && npx tsc --noEmit && npm run smoke
 ```
 
