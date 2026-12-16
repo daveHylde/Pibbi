@@ -1,6 +1,6 @@
 ---
 description: Icons and the light (writing and productivity) skills. Engineering flow, LSP, DAP and jev off.
-skills: suite:productivity, suite:misc, catch, pibbi-daddy, spec-branch, auto-handoff
+skills: suite:productivity, suite:misc, catch, pibbi-daddy, merge-train, spec-branch, auto-handoff
 rules: user-input, output-style
 extensions: icons
 ---

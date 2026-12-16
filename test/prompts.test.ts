@@ -124,7 +124,7 @@ test("pibbi-daddy oversees one repo's workspace, refuses a second daddy, keeps a
 	assert.match(body, /cwd is the repo's checkout or one of its worktrees \(folder `<Repo>` or `<Repo>\.<branch>`/);
 	assert.match(body, /\*\*Adopt only\.\*\* You adopt sessions that exist; you never spawn kids for open issues/);
 	// Name and refusal.
-	assert.match(body, /already shows an agent named `daddy-<repo>`, refuse: tell the user on which machine and pane the live daddy runs, and stop/);
+	assert.match(body, /already shows an agent named `daddy-<repo>` in a pane other than yours \(`\$HERDR_PANE_ID` on this machine\), refuse: tell the user on which machine and pane the live daddy runs, and stop/);
 	assert.match(body, /`herdr agent rename \$HERDR_PANE_ID daddy-<repo>`/);
 	// Workspace.
 	assert.match(body, /One herdr workspace per device per repo, labelled `<repo>`/);
