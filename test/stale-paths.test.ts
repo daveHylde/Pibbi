@@ -21,6 +21,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCANNED = /^(README\.md|THIRD-PARTY\.md|AGENTS\.md|docs\/(?!specs\/|wip\/).+\.md|skills\/pibbi\/.+|prompts\/[^/]+\.md)$/;
 /** Placeholder or glob characters: such a span is a pattern, not a path. */
 const PLACEHOLDER = /[<>*{$…]/;
+/** Top-level folders whose paths in prose name another repo's files: `.pi/` is any project's pi config (the user's
+ * `.pi/settings.json`, the legacy `.pi/verify-gate.json`), not this checkout's. */
+const OTHER_REPO_DIRS = new Set([".pi"]);
 /** Spans that name a file in the user's repo, not Pibbi's, as `file: span`. */
 const OTHER_REPO_SPANS = new Set([
 	// spin-up-local's example of where a target repo keeps its local-dev doc.
@@ -33,7 +36,7 @@ function repoPaths(text: string, topDirs: Set<string>): string[] {
 	for (const [, span] of text.matchAll(/`([^`\n]+)`/g)) {
 		const top = /^([^/\s]+)\//.exec(span)?.[1];
 		// A span with whitespace is a command or a phrase, not a bare path.
-		if (top === undefined || !topDirs.has(top) || PLACEHOLDER.test(span) || /\s/.test(span)) continue;
+		if (top === undefined || !topDirs.has(top) || OTHER_REPO_DIRS.has(top) || PLACEHOLDER.test(span) || /\s/.test(span)) continue;
 		paths.push(span.replace(/(:\d+)+$/, ""));
 	}
 	return paths;
@@ -48,7 +51,8 @@ function stalePaths(root: string): string[] {
 	const stale: string[] = [];
 	for (const file of files.filter((f) => SCANNED.test(f))) {
 		for (const p of repoPaths(fs.readFileSync(path.join(root, file), "utf8"), topDirs)) {
-			if (!fs.existsSync(path.join(root, p))) stale.push(`${file}: ${p}`);
+			const flag = `${file}: ${p}`;
+			if (!fs.existsSync(path.join(root, p)) && !OTHER_REPO_SPANS.has(flag)) stale.push(flag);
 		}
 	}
 	return stale;
@@ -67,9 +71,10 @@ test("a planted backticked path to a missing file is flagged; excluded and place
 			fs.writeFileSync(path.join(root, file), text);
 		};
 		write("scripts/real.ts", "");
+		write(".pi/settings.json", "{}");
 		write(
 			"README.md",
-			"See `scripts/real.ts:12`, `scripts/` and `scripts/gone.ts`; patterns `scripts/*.ts`, `scripts/<name>.ts` and `nowhere/x.ts` are skipped.",
+			"See `scripts/real.ts:12`, `scripts/` and `scripts/gone.ts`; patterns `scripts/*.ts`, `scripts/<name>.ts` and `nowhere/x.ts` are skipped, as is the user repo's `.pi/verify-gate.json`.",
 		);
 		write("CHANGELOG.md", "Moved `scripts/old.ts`.");
 		write("docs/specs/1.md", "Was `scripts/old.ts`.");
