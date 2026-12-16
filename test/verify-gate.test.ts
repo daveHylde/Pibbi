@@ -125,7 +125,8 @@ test("checkConfig: pibbi.verifyGate.rereviewLines sets the re-review threshold; 
 test("followUpLines counts the changed lines of code files that are not tests", () => {
 	const f = (file: string, lines: number) => ({ file, lines });
 	expect(followUpLines([f("src/a.ts", 10), f("README.md", 100), f("bun.lock", 50), f("skills/x/SKILL.md", 3)])).toBe(13);
-	for (const t of ["test/a.test.ts", "src/tests/b.ts", "src/__tests__/c.ts", "src/a.spec.ts", "pkg/a_test.go", "Jobbi.Tests/FooTests.cs"]) expect({ t, n: followUpLines([f(t, 99)]) }).toEqual({ t, n: 0 });
+	for (const t of ["test/a.test.ts", "src/tests/b.ts", "src/__tests__/c.ts", "src/a.spec.ts", "pkg/a_test.go", "Jobbi.Tests/FooTests.cs", "src/FooTests.cs", "src/FooTest.cs"]) expect({ t, n: followUpLines([f(t, 99)]) }).toEqual({ t, n: 0 });
+	for (const c of ["src/Latest.cs", "src/Contest.cs", "src/Attest.cs"]) expect({ c, n: followUpLines([f(c, 99)]) }).toEqual({ c, n: 99 }); // code whose name merely ends in "test"
 });
 
 const ok = "FINDINGS: NONE";
