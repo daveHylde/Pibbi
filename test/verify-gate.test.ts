@@ -863,6 +863,19 @@ test("verify_gate reviews the whole branch from the fork point, but after /verif
 	expect(h.execs.length).toBe(2);
 });
 
+test("verify_gate unchanged after a round says nothing is new since it; only a branch empty against its fork point says no changes", async () => {
+	const h = await gateHost(passing);
+	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: problems found");
+	expect(await h.verifyGate()).toBe("verify-gate: no new changes since round 1; checks reused — passed."); // findings dismissed
+	expect(h.execs.length).toBe(1);
+	const empty = await gateHost(passing);
+	expect(await empty.verifyGate()).toBe("verify-gate: no changes on this branch to verify — passed.");
+	expect(empty.execs.length).toBe(0);
+});
+
 test("verify_gate reviews a branch once: a later task on it runs the checks only; another branch and /verify still review", async () => {
 	const h = await gateHost(passing);
 	h.sh("git", ["checkout", "-qb", "feat"]);
