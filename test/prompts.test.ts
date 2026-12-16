@@ -178,6 +178,10 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 	// Sessions die mid-run (usage limits); state that lives only in context is lost.
 	assert.match(body, /\*\*RESUME\.md\.\*\* Write `docs\/wip\/[^`]+\/RESUME\.md` right after creating the worktree/);
 	assert.match(body, /`origin\/spec\/<spec-n>-…` when the ticket has a parent spec and that branch exists, else `origin\/main`/);
+	// An investigate-only ticket's worktree held only RESUME.md and was removed unused (Jobbi #2393).
+	assert.match(body, /ticket whose output is not a code change \(investigation, measurement, triage\): work read-only from the current checkout and create the branch and worktree at its first file change/);
+	assert.match(body, /Until then the `RESUME\.md` state goes in your report to whoever dispatched you, or an issue comment, not a file/);
+	assert.match(body, /A ticket that clearly changes code creates the worktree first/);
 });
 
 test("/implement-spec has no herdr modes, only spec gate, integration branch, resume, RESUME.md, committed red check and verify_gate", () => {
