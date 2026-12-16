@@ -55,7 +55,7 @@ Push only once the gate passes, in every mode. The repo's docs and CI say which 
 
 1. **Checks.** Tests covering the change plus affected lint and build. Fix root causes; never skip or loosen a check. Write the PR body while slow ones run.
 2. **Review.** Stage the task's paths.
-   - Where the harness provides a `verify_gate` tool (Pibbi), call it and wait. It runs checks and reviews itself. Its reviewers run once per branch, the one review round: fix every real finding (or dismiss it with a reason) and call it again; later calls rerun only the checks.
+   - Where the harness provides a `verify_gate` tool (Pibbi), call it and wait. It runs checks and reviews itself. Its reviewers run once per branch, the one review round: fix every real finding (or dismiss it with a reason) and call it again; later calls rerun only the checks, unless the code changed since that review grows past the repo's `rereviewLines` (150 non-test lines by default): then the gate re-reviews just that follow-up, and its report says why it did or did not.
    - Without `verify_gate`, review the staged diff for **test** (checks pass), **correctness** (logic, edge cases, lines not needed) and **spec** (repo standards, does what was asked), in parallel subagents where you have them. Fix real findings and rerun the checks they touch; record wrong ones with the reason.
 
 The gate passes when the checks are green and no real finding is open. A failure outside the task (broken `<default>`, flaky test) gets its own commit when the fix is small and clearly right; else ask before widening the PR.

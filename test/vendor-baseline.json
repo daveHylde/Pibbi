@@ -1,6 +1,6 @@
 {
 	"vendor/pi-opencode-go-rotation/LICENSE": "23e149cfc98c06ae",
-	"vendor/pi-opencode-go-rotation/PATCHES.md": "154c1f1b7b19dac4",
+	"vendor/pi-opencode-go-rotation/PATCHES.md": "c7ee77f12daf84c3",
 	"vendor/pi-opencode-go-rotation/README.md": "b993f1065ff79f46",
 	"vendor/pi-opencode-go-rotation/dist/config-store.d.ts": "c25388d569bfc20b",
 	"vendor/pi-opencode-go-rotation/dist/config-store.js": "c1b03679806f56eb",

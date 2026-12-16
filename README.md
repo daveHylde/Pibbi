@@ -927,13 +927,27 @@ the rest; a passing check adds nothing but its status line. Once it passes, on
   Their reports are posted side by side, unmerged and unranked. `/verify full`
   and mode `full` force these two.
 
+The **spec** the SpecReviewer and CombinedReviewer judge against is your
+request and your messages since the change began (answers to clarifying
+questions included). On a branch named `<n>-<slug>` or `spec/<n>-<slug>` (the
+`/implement` and `/implement-spec` conventions), it also holds issue `<n>` of
+the repo's origin and its sub-issues, each with its comments, read through
+`gh`: the published spec and tickets and the decisions posted on them. Each
+issue is cut to 3000 characters (the newest comments kept), 20000 in all.
+Issue `<n>` must fit the branch: at least half the slug's words start (first 4
+letters) like a word of its title, so `2-column-layout` does not pull in an
+unrelated issue 2. Without `gh`, on another branch, when the issue does not
+fit or when the read fails, the spec is your messages alone and the gate still
+runs.
+
 Each branch gets **one review round** per repo, ship included. The
 `verify_gate` tool (`/shippediduda`, PR flows, the end of `/implement-spec`) reviews
 the whole branch diff from its fork point; the agent fixes or dismisses each
 finding with a reason and calls it again, and from then on only the check
-re-runs. `/verify` works the same way on the task's changes, and once it has
+re-runs, unless the follow-up grows past the review (below). `/verify` works the same way on the task's changes, and once it has
 reviewed, the ship runs the checks only. The spent round is recorded in a
-`pibbi-reviewed` file in the worktree's git dir listing the branch, so a later
+`pibbi-reviewed` file in the worktree's git dir listing the branch (with the
+reviewed tree snapshot and fork point), so a later
 task or session on that branch (a ship agent fixing CI review comments) runs
 the checks only too. A detached HEAD or the default branch gets no marker and
 is reviewed once per task. An explicit `/verify` ignores the marker and still
@@ -941,6 +955,20 @@ reviews (and writes it). A round that ends not verified keeps the review round
 spent (unless a reviewer timed out or was refused), so a repo with no check is
 reviewed once per branch. Each repo counts its own failing rounds toward the
 3-round cap.
+
+A **follow-up that grows past the review** is reviewed again. The task and the
+marker keep the reviewed state, and a later `verify_gate` or `/verify` round
+sizes the diff since it: when more than `rereviewLines` lines of non-test code
+changed (150 by default), the reviewers re-run on that follow-up diff alone,
+sized over it, and the new state becomes the reviewed one. The report says
+which way it went: `re-reviewed (151 lines changed since the last review, over
+150)` or `reviewed earlier (12 lines changed since; re-review over 150)`. Test
+files, docs and lockfiles do not count, and neither does the default branch
+merged in or rebased onto since the review; when those changes conflict with
+the reviewed state, the follow-up cannot be sized apart from them, so the round
+does not re-review and says `reviewed earlier (follow-up not sized: …)`. A
+marker written before this, or a
+reviewed state git has pruned, only says `reviewed earlier`.
 
 **Prove it works** (`verify_gate` only): when the repo names a skill in
 `proveItWorks`, every `verify_gate` round whose check ran and passed also has
@@ -993,6 +1021,14 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   minutes (default 10), e.g. `25` for a check that waits behind other agents'
   runs. Read with `check`. A value that is not a positive number up to 35791
   (Node's timer limit, about 24 days) keeps 10 and the report says so. Reviewers keep their 10 minutes.
+- `rereviewLines`: how many changed lines of non-test code since the branch's
+  review make a later `verify_gate` or `/verify` round re-review that
+  follow-up (default 150; `0` re-reviews any follow-up). Read with `check`, so
+  the branch cannot raise it. The default comes from the session logs to
+  2026-12-16: after 275 review rounds, the main agent's later edits to
+  non-test code had a median of 0 lines, p90 102 and p95 177; over 150
+  re-reviews about 6% of them (16). A value that is not a whole number of 0
+  or more keeps 150 and the report says so.
 - `mode`: `on` (default) or `off` (`task_done` skips the gate; `/verify`
   still runs it). The old `light` reads as `on`, and `full` as `on` with
   StandardsReviewer and SpecReviewer on every reviewed diff.

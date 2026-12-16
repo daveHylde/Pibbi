@@ -8,7 +8,7 @@ import { expect } from "./expect.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 import { retryable } from "../extensions/verify-gate/lib.ts";
 import { execGroup } from "../extensions/group-exec.ts";
-import { CHECK_TIMEOUT_MS, checkConfig, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
+import { branchIssue, issueFits, CHECK_TIMEOUT_MS, checkConfig, followUpLines, REREVIEW_KEY, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 const tempDirs: string[] = [];
 async function tempDir(prefix: string, base = tmpdir()) {
@@ -107,6 +107,26 @@ test("checkConfig: pibbi.verifyGate.checkTimeoutMinutes overrides the 10-minute 
 		expect(got.timeoutMs).toBeUndefined();
 		expect(got.warning).toBe(`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 10`);
 	}
+});
+
+test("checkConfig: pibbi.verifyGate.rereviewLines sets the re-review threshold; invalid values keep 150 with a warning, beside a timeout warning", () => {
+	expect(checkConfig(cfg({ check: "bun test", rereviewLines: 40 }), undefined)).toEqual({ command: "bun test", rereviewLines: 40 });
+	expect(checkConfig(cfg({ check: "bun test", rereviewLines: 0 }), undefined).rereviewLines).toBe(0); // 0: any follow-up change re-reviews
+	for (const bad of [-1, 2.5, "40", null, [40]]) {
+		const got = checkConfig(cfg({ check: "bun test", rereviewLines: bad }), undefined);
+		expect(got.rereviewLines).toBeUndefined();
+		expect(got.warning).toBe(`${REREVIEW_KEY} must be a whole number of lines, 0 or more; using 150`);
+	}
+	expect(checkConfig(cfg({ check: "bun test", checkTimeoutMinutes: 0, rereviewLines: -1 }), undefined).warning).toBe(
+		`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 10; ${REREVIEW_KEY} must be a whole number of lines, 0 or more; using 150`,
+	);
+});
+
+test("followUpLines counts the changed lines of code files that are not tests", () => {
+	const f = (file: string, lines: number) => ({ file, lines });
+	expect(followUpLines([f("src/a.ts", 10), f("README.md", 100), f("bun.lock", 50), f("skills/x/SKILL.md", 3)])).toBe(13);
+	for (const t of ["test/a.test.ts", "src/tests/b.ts", "src/__tests__/c.ts", "src/a.spec.ts", "pkg/a_test.go", "Jobbi.Tests/FooTests.cs", "src/FooTests.cs", "src/FooTest.cs"]) expect({ t, n: followUpLines([f(t, 99)]) }).toEqual({ t, n: 0 });
+	for (const c of ["src/Latest.cs", "src/Contest.cs", "src/Attest.cs"]) expect({ c, n: followUpLines([f(c, 99)]) }).toEqual({ c, n: 99 }); // code whose name merely ends in "test"
 });
 
 const ok = "FINDINGS: NONE";
@@ -236,6 +256,66 @@ test("reviewPrompts and provePrompt: each reviewer gets the scope and its own br
 	for (const r of ["CombinedReviewer", "StandardsReviewer", "SpecReviewer"] as const) expect(p[r]).toContain("`- <file>:<line> — <short text>`");
 });
 
+test("reviewPrompts adds the branch's issues to the spec block of Spec and Combined only; none leaves the prompts as they were", () => {
+	const scope = { root: "/r", base: "B", state: "S", files: ["a.ts"] };
+	const plain = reviewPrompts(scope, "change a.ts", "User: go", "NOTE");
+	expect(reviewPrompts(scope, "change a.ts", "User: go", "NOTE", "")).toEqual(plain);
+	const p = reviewPrompts(scope, "change a.ts", "User: go", "NOTE", "#12 Spec\nISSUE-TEXT");
+	for (const r of ["CombinedReviewer", "SpecReviewer"] as const) {
+		expect(p[r]).toContain("ISSUE-TEXT");
+		expect(p[r]).toContain("User: go"); // the conversation still counts
+		expect(p[r]).toContain("decisions recorded on them");
+	}
+	expect(p.StandardsReviewer).toBe(plain.StandardsReviewer);
+});
+
+test("branchIssue reads the issue number of `<n>-<slug>` and `spec/<n>-<slug>` branches only", () => {
+	const cases: [string | undefined, number | undefined][] = [
+		["spec/12-foo", 12],
+		["196-spec-review", 196],
+		["feature-x", undefined],
+		["12", undefined],
+		["spec/foo-12", undefined],
+		["other/12-foo", undefined],
+		[undefined, undefined],
+	];
+	for (const [branch, n] of cases) expect({ branch, n: branchIssue(branch) }).toEqual({ branch, n });
+});
+
+test("issueFits: most of the branch slug's words start like words of the issue title (slugs abridge), else not", () => {
+	const raw = (title: unknown) => JSON.stringify({ number: 1, title });
+	const cases: [string, string, boolean][] = [
+		["spec/256-verify-gate-recipe-prelude-fixes", "Spec: verify-gate, recipe and prelude fixes batch", true],
+		["229-rerun-checks-after-main-merge", "shippediduda step 7: rerun checks when merging main touches files the PR changed", true],
+		["105-sized-reviewers-one-round", "Verify gate sizes reviewers by diff and reviews once per task", true],
+		["231-handoff-never-commit-default-branch", "handoff_session: never commit the handoff doc on the default branch", true],
+		["99-register-skills-as-bare-commands", "feat: register every skill as a bare /name command; drop thin prompt wrappers", true],
+		["2-column-layout", "Fix the login redirect", false],
+		["20261216-hotfix", "Retro notes are issues", false],
+		["12-foo-bar-baz", "Foo only", false],
+	];
+	for (const [branch, title, fits] of cases) expect({ branch, fits: issueFits(branch, raw(title)) }).toEqual({ branch, fits });
+	for (const bad of ["not json", raw(undefined)]) expect(issueFits("12-foo", bad)).toBe(false);
+});
+
+test("issuesText: each issue's title, body and comments in order, bounded per issue and overall; unreadable JSON skipped", () => {
+	const issue = (number: number, body: string, comments: string[]) =>
+		JSON.stringify({ number, title: `T${number}`, body, comments: comments.map((c, i) => ({ author: { login: `u${i}` }, body: c })) });
+	expect(issuesText([issue(12, "spec body", ["keep 4 KB", "vendor main"]), "not json", issue(13, "ticket body", [])])).toBe(
+		"#12 T12\nspec body\nComments, oldest first:\nu0: keep 4 KB\nu1: vendor main\n\n#13 T13\nticket body",
+	);
+	// A long body and thread: the body is cut, the newest comments kept within the issue's budget.
+	const long = issuesText([issue(1, "b".repeat(5000), [...Array.from({ length: 20 }, () => "old ".repeat(100)), "NEWEST"])], 3000);
+	expect(long.length).toBeLessThanOrEqual(3000);
+	expect(long).toContain("NEWEST");
+	expect(long).toContain("b…");
+	// Past the overall budget, later issues are dropped.
+	const many = issuesText(Array.from({ length: 20 }, (_, i) => issue(i + 1, "x".repeat(2000), [])), 3000, 10000);
+	expect(many.length).toBeLessThanOrEqual(10000);
+	expect(many).toContain("#1 T1");
+	expect(many).not.toContain("#20 T20");
+});
+
 test("repoReport: the round's status line per repo, and its full text with every report under its own heading", () => {
 	const base = { root: "/r", check: check(true) as Parameters<typeof repoReport>[0]["check"], reviewers: ["CombinedReviewer"] as const, reports: { CombinedReviewer: ok }, spent: false };
 	const cases: [string, Partial<Parameters<typeof repoReport>[0]>, string][] = [
@@ -244,6 +324,8 @@ test("repoReport: the round's status line per repo, and its full text with every
 		["unconfigured", { check: "unconfigured" }, "/r: Checks not verified (none configured) · CombinedReviewer clean"],
 		["docs only", { check: undefined }, "/r: CombinedReviewer clean"],
 		["spent", { reviewers: [], reports: {}, spent: true }, "/r: Checks pass · reviewed earlier"],
+		["spent, with the reason", { reviewers: [], reports: {}, spent: true, why: "reviewed earlier (3 lines changed since; re-review over 150)" }, "/r: Checks pass · reviewed earlier (3 lines changed since; re-review over 150)"],
+		["re-reviewed", { why: "re-reviewed (200 lines changed since the last review, over 150)" }, "/r: Checks pass · CombinedReviewer clean · re-reviewed (200 lines changed since the last review, over 150)"],
 		["prove", { skill: "prove-app", proveReport: "VERDICT: PASS" }, "/r: Checks pass · CombinedReviewer clean · Prove-it-works PASS"],
 		["deprecated", { deprecated: "quickTest" }, '/r: Checks pass · CombinedReviewer clean (`quickTest` is deprecated; set pibbi.verifyGate.check in .pi/settings.json, files arrive as "$@")'],
 	];
@@ -534,6 +616,9 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 	let reply: Reply = passReply;
 	const refused = new Set<string>(); // agent types pi-subagents no longer knows, as after a package update
 	const execs: { command: string; args: string[]; timeout?: number }[] = [];
+	// `gh` never reaches the network: each call is recorded and answered by `host.gh` (default: fails, as without auth).
+	const ghCalls: string[][] = [];
+	let gh: (args: string[]) => { code: number; stdout: string } = () => ({ code: 1, stdout: "" });
 	const order: string[] = []; // checks and reviewer spawns, in the order they started
 	const messages: string[] = [];
 	const usage: any[] = []; // what the gate reported to usage stats
@@ -571,6 +656,10 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		registerMessageRenderer: () => {},
 		sendMessage: (m: any) => messages.push(m.content),
 		exec: async (command: string, args: string[], opts: { cwd?: string; timeout?: number }) => {
+			if (command === "gh") {
+				ghCalls.push(args);
+				return { ...gh(args), stderr: "", killed: false };
+			}
 			const p = sh(command, args, opts.cwd);
 			return { code: p.status, stdout: p.stdout, stderr: p.stderr, killed: false };
 		},
@@ -604,6 +693,10 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		},
 		refused,
 		execs,
+		ghCalls,
+		set gh(g: (args: string[]) => { code: number; stdout: string }) {
+			gh = g;
+		},
 		order,
 		messages,
 		usage,
@@ -736,6 +829,78 @@ test("the reviewers' prompts: Standards skips what tooling enforces, Spec quotes
 	}
 });
 
+// gh's answers for spec #12 ("Foo the bar", fitting a `12-foo` branch) with ticket #13, each with a decision posted as a comment.
+const ghSpec = (args: string[]) => {
+	const view = (number: number, body: string, comment: string) => ({
+		code: 0,
+		stdout: JSON.stringify({ number, title: number === 12 ? "Foo the bar" : `Issue ${number}`, body, comments: [{ author: { login: "owner" }, body: comment }] }),
+	});
+	if (args[0] === "api" && args[1] === "repos/{owner}/{repo}/issues/12/sub_issues") return { code: 0, stdout: "13\n" };
+	if (args.slice(0, 3).join(" ") === "issue view 12") return view(12, "SPEC-BODY", "SPEC-DECISION");
+	if (args.slice(0, 3).join(" ") === "issue view 13") return view(13, "TICKET-BODY", "TICKET-DECISION");
+	return { code: 1, stdout: "" };
+};
+
+test("on a `spec/<n>-<slug>` branch the Spec and Combined reviewers get the issue, its sub-issues and their comments; `feature-x` gets none", async () => {
+	for (const [size, who] of [[lines(60), "SpecReviewer"], ["2\n", "CombinedReviewer"]] as const) {
+		const h = await gateHost(passing);
+		h.gh = ghSpec;
+		h.sh("git", ["checkout", "-qb", "spec/12-foo"]);
+		await h.write("a.ts", size);
+		await h.verify("");
+		for (const s of ["SPEC-BODY", "SPEC-DECISION", "TICKET-BODY", "TICKET-DECISION", "change a.ts"]) expect({ who, s, has: h.prompts[who].includes(s) }).toEqual({ who, s, has: true });
+		if (who === "SpecReviewer") expect(h.prompts.StandardsReviewer).not.toContain("SPEC-DECISION");
+		expect(h.messages.at(-1)).toContain("passed");
+	}
+	const plain = await gateHost(passing);
+	const other = await gateHost(passing);
+	other.gh = ghSpec;
+	other.sh("git", ["checkout", "-qb", "feature-x"]);
+	for (const h of [plain, other]) {
+		await h.write("a.ts", "2\n");
+		await h.verify("");
+	}
+	expect(other.ghCalls).toEqual([]);
+	expect(other.prompts.CombinedReviewer.replaceAll(other.dir, "DIR")).toBe(plain.prompts.CombinedReviewer.replaceAll(plain.dir, "DIR"));
+});
+
+test("an issue whose title does not fit the branch's slug leaves the spec block unchanged", async () => {
+	const plain = await gateHost(passing);
+	await plain.write("a.ts", "2\n");
+	await plain.verify("");
+	const h = await gateHost(passing);
+	h.gh = ghSpec;
+	h.sh("git", ["checkout", "-qb", "12-column-layout"]); // issue 12 is "Foo the bar"
+	await h.write("a.ts", "2\n");
+	await h.verify("");
+	expect(h.ghCalls.length > 0).toBe(true);
+	expect(h.prompts.CombinedReviewer.replaceAll(h.dir, "DIR")).toBe(plain.prompts.CombinedReviewer.replaceAll(plain.dir, "DIR"));
+	expect(h.messages.at(-1)).toContain("passed");
+});
+
+test("a failing or missing gh leaves the spec block unchanged and the gate still runs", async () => {
+	const failures: [string, (args: string[]) => { code: number; stdout: string }][] = [
+		["fails", () => ({ code: 1, stdout: "" })],
+		["missing", () => {
+			throw new Error("spawn gh ENOENT");
+		}],
+		["garbage", () => ({ code: 0, stdout: "not json" })],
+	];
+	const plain = await gateHost(passing);
+	await plain.write("a.ts", "2\n");
+	await plain.verify("");
+	for (const [name, gh] of failures) {
+		const h = await gateHost(passing);
+		h.gh = gh;
+		h.sh("git", ["checkout", "-qb", "spec/12-foo"]);
+		await h.write("a.ts", "2\n");
+		await h.verify("");
+		expect({ name, called: h.ghCalls.length > 0 }).toEqual({ name, called: true });
+		expect({ name, prompt: h.prompts.CombinedReviewer.replaceAll(h.dir, "DIR") }).toEqual({ name, prompt: plain.prompts.CombinedReviewer.replaceAll(plain.dir, "DIR") });
+		expect(h.messages.at(-1)).toContain("passed");
+	}
+});
+
 test("/verify posts findings per reviewer, verbatim and side by side; the next task_done runs the checks only", async () => {
 	const h = await gateHost(passing);
 	h.reply = (type) => `Report of ${type}.\n- a.ts:1 — ${type} finding\nFINDINGS: 1`;
@@ -861,6 +1026,143 @@ test("verify_gate reviews the whole branch from the fork point, but after /verif
 	expect(await h.verifyGate()).toContain("round 2: passed");
 	expect(h.spawned).toEqual(["CombinedReviewer"]); // one review round per task, ship included
 	expect(h.execs.length).toBe(2);
+});
+
+test("verify_gate unchanged after a round says nothing is new since it; only a branch empty against its fork point says no changes", async () => {
+	const h = await gateHost(passing);
+	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: problems found");
+	expect(await h.verifyGate()).toBe("verify-gate: no new changes since round 1; checks reused — passed."); // findings dismissed
+	expect(h.execs.length).toBe(1);
+	const empty = await gateHost(passing);
+	expect(await empty.verifyGate()).toBe("verify-gate: no changes on this branch to verify — passed.");
+	expect(empty.execs.length).toBe(0);
+});
+
+// Lines sharing nothing with "2\n", so a rewrite of it counts every line.
+const xs = (n: number) => Array.from({ length: n }, (_, i) => `x${i}\n`).join("");
+
+test("verify_gate re-reviews only the diff since the last review once it passes 150 non-test code lines, and says why it did or did not", async () => {
+	const h = await gateHost(passing);
+	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: problems found");
+	const reviewedTree = h.sh("git", ["rev-parse", "HEAD^{tree}"]).stdout.trim();
+	await h.write("a.ts", xs(149)); // 150 lines against "2\n": at the threshold, not over
+	await h.write("test/a.test.ts", lines(500)); // tests do not count
+	h.commit("small follow-up");
+	const small = await h.verifyGate();
+	expect(small).toContain("round 2: passed");
+	expect(small).toContain("reviewed earlier (150 lines changed since; re-review over 150)");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	await h.write("a.ts", xs(150)); // now 151 since the review
+	h.commit("new feature");
+	const big = await h.verifyGate(); // round 2 passed and ended the ship: a new one, its review round spent on the branch
+	expect(big).toContain("round 1: problems found");
+	expect(big).toContain("re-reviewed (151 lines changed since the last review, over 150)");
+	expect([...h.spawned.slice(1)].sort()).toEqual(two); // sized over the follow-up diff alone
+	expect(h.prompts.StandardsReviewer).toContain(`git diff ${reviewedTree} `);
+	expect(h.prompts.SpecReviewer).toContain("re-reviews only the changes made since");
+	await h.write("a.ts", `${xs(150)}fix\n`); // counted from the re-reviewed state
+	h.commit("fix");
+	expect(await h.verifyGate()).toContain("reviewed earlier (1 lines changed since; re-review over 150)");
+	expect(h.spawned.length).toBe(3);
+});
+
+test("rereviewLines sets the threshold; a later session reads the reviewed state from the branch marker; an old marker line or a pruned tree only says reviewed earlier", async () => {
+	const { readFile, writeFile } = await import("node:fs/promises");
+	const h = await gateHost({ ...passing, rereviewLines: 5 });
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: passed");
+	const markerFile = join(h.dir, ".git", "pibbi-reviewed");
+	expect((await readFile(markerFile, "utf8")).split("\t")[0]).toBe("feat");
+	await h.newTask(); // another session on the branch
+	await h.write("a.ts", xs(5)); // 6 lines since the review
+	h.commit("feature");
+	expect(await h.verifyGate()).toContain("CombinedReviewer clean · re-reviewed (6 lines changed since the last review, over 5)");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	await h.newTask();
+	await writeFile(markerFile, "feat\n"); // written before the marker kept the reviewed state
+	await h.write("a.ts", lines(50));
+	h.commit("more");
+	const text = await h.verifyGate();
+	expect(text).toContain("Checks pass · reviewed earlier");
+	expect(text).not.toContain("lines changed since");
+	await h.newTask();
+	await writeFile(markerFile, `feat\t${"0".repeat(40)}\t\n`); // a reviewed tree git has since pruned
+	await h.write("a.ts", lines(60));
+	h.commit("more still");
+	const pruned = await h.verifyGate();
+	expect(pruned).toContain("Checks pass · reviewed earlier");
+	expect(pruned).not.toContain("lines changed since");
+	expect(h.spawned.length).toBe(2);
+});
+
+test("main merged in after the review is not counted as follow-up work", async () => {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: passed");
+	h.sh("git", ["checkout", "-q", "main"]);
+	await h.write("b.ts", lines(300));
+	h.commit("main moves on");
+	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	h.sh("git", ["checkout", "-q", "feat"]);
+	h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]);
+	await h.newTask();
+	await h.write("a.ts", "3\n");
+	h.commit("follow-up");
+	expect(await h.verifyGate()).toContain("reviewed earlier (2 lines changed since; re-review over 150)");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+});
+
+test("a branch rebased onto main after the review does not count main's changes as follow-up work", async () => {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: passed");
+	h.sh("git", ["checkout", "-q", "main"]);
+	await h.write("b.ts", lines(300));
+	h.commit("main moves on");
+	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	h.sh("git", ["checkout", "-q", "feat"]);
+	expect(h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "rebase", "-q", "main"]).status).toBe(0);
+	await h.newTask();
+	await h.write("a.ts", "3\n");
+	h.commit("follow-up");
+	expect(await h.verifyGate()).toContain("reviewed earlier (2 lines changed since; re-review over 150)");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+});
+
+test("main merged in with a conflict against the reviewed state is not counted: reviewed earlier, with the reason", async () => {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: passed");
+	h.sh("git", ["checkout", "-q", "main"]);
+	await h.write("a.ts", "main\n");
+	await h.write("b.ts", lines(300));
+	h.commit("main moves on, touching a.ts too");
+	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	h.sh("git", ["checkout", "-q", "feat"]);
+	expect(h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]).status).not.toBe(0); // conflicts on a.ts
+	await h.write("a.ts", "2\nmain\n");
+	h.commit("merge main");
+	await h.newTask();
+	await h.write("a.ts", "3\nmain\n");
+	h.commit("follow-up");
+	const text = await h.verifyGate();
+	expect(text).toContain("Checks pass · reviewed earlier (follow-up not sized: the default branch merged in or rebased onto since conflicts with the reviewed state)");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
 });
 
 test("verify_gate reviews a branch once: a later task on it runs the checks only; another branch and /verify still review", async () => {
