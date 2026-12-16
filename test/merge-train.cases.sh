@@ -1,0 +1,118 @@
+# Cases for test/merge-train.test.ts: the merge-train script levels one PR at a time and pulls stuck ones.
+# Each test_ function runs in its own bash with $T a fresh temp dir and $TRAIN the script.
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# A fake gh answering from JSON fixtures in $T/gh (prs.json, checks-N.json, view-N.json, runs.json),
+# applying -q as gh does, and logging every call to $T/gh.log. A fake herdr logs to $T/herdr.log.
+setup_train() {
+  mkdir -p "$T/bin" "$T/gh"
+  echo '{"nameWithOwner":"o/r"}' >"$T/gh/repo.json"
+  echo '[]' >"$T/gh/runs.json"
+  cat >"$T/bin/gh" <<'EOF'
+#!/bin/bash
+echo "$*" >>"$T/gh.log"
+q=. f=""
+args=("$@")
+for i in "${!args[@]}"; do [ "${args[$i]}" = -q ] && q=${args[$((i + 1))]}; done
+case "$1 $2" in
+  "repo view") f=repo.json ;;
+  "pr list") f=prs.json ;;
+  "pr checks") f="checks-$3.json" ;;
+  "pr view") f="view-$3.json" ;;
+  "run list") f=runs.json ;;
+  *) exit 0 ;;
+esac
+[ -f "$T/gh/$f" ] && jq -r "$q" "$T/gh/$f"
+EOF
+  printf '#!/bin/bash\necho "$*" >>"$T/herdr.log"\n' >"$T/bin/herdr"
+  chmod +x "$T/bin/gh" "$T/bin/herdr"
+}
+
+pr() { echo "{\"number\":$1,\"mergeStateStatus\":\"$2\",\"headRefOid\":\"sha$1\",\"autoMergeRequest\":{}}"; }
+checks() { local n=$1; shift; printf '%s\n' "$@" | jq -Rn '[inputs | {bucket: .}]' >"$T/gh/checks-$n.json"; }
+
+run_train() {
+  OUT=$(PATH="$T/bin:$PATH" XDG_STATE_HOME="$T/state" bash "$TRAIN" --once --notify overseer "$@" 2>&1)
+}
+
+test_levels_the_oldest_behind_pr_when_nothing_is_in_flight() {
+  setup_train
+  echo "[$(pr 12 BEHIND), $(pr 9 BEHIND)]" >"$T/gh/prs.json"
+  checks 12 pass; checks 9 pass
+  run_train
+  grep -qx 'pr update-branch 9' "$T/gh.log" || fail "did not level #9: $(cat "$T/gh.log")"
+  grep -q 'update-branch 12' "$T/gh.log" && fail "levelled #12 too"
+  true
+}
+
+test_waits_while_a_queued_pr_has_ci_running() {
+  setup_train
+  echo "[$(pr 9 BLOCKED), $(pr 12 BEHIND)]" >"$T/gh/prs.json"
+  checks 9 pass pending; checks 12 pass
+  run_train
+  grep -q 'update-branch' "$T/gh.log" && fail "levelled a PR while #9 ran CI"
+  true
+}
+
+test_a_failed_pr_is_rerun_once_then_pulled_and_the_train_moves_on() {
+  setup_train
+  echo "[$(pr 9 BLOCKED), $(pr 12 BEHIND)]" >"$T/gh/prs.json"
+  checks 9 pass fail; checks 12 pass
+  echo '[{"databaseId":77,"conclusion":"failure"},{"databaseId":78,"conclusion":"success"}]' >"$T/gh/runs.json"
+  run_train
+  grep -qx 'run rerun 77 --failed' "$T/gh.log" || fail "did not rerun the failed run: $(cat "$T/gh.log")"
+  grep -q 'update-branch' "$T/gh.log" && fail "levelled #12 during the rerun"
+  : >"$T/gh.log"
+  run_train
+  grep -qx 'pr merge 9 --disable-auto' "$T/gh.log" || fail "did not pull #9 after the second failure"
+  grep -qx 'pr update-branch 12' "$T/gh.log" || fail "train did not move on to #12"
+  grep -q 'agent prompt overseer .*pulled #9' "$T/herdr.log" || fail "overseer not told: $(cat "$T/herdr.log")"
+}
+
+test_a_conflicting_pr_is_pulled() {
+  setup_train
+  echo "[$(pr 9 DIRTY)]" >"$T/gh/prs.json"
+  run_train
+  grep -qx 'pr merge 9 --disable-auto' "$T/gh.log" || fail "did not pull DIRTY #9"
+  grep -q 'conflicts with main' "$T/herdr.log" || fail "conflict not reported"
+}
+
+test_a_green_but_blocked_pr_is_pulled_after_three_rounds() {
+  setup_train
+  echo "[$(pr 9 BLOCKED)]" >"$T/gh/prs.json"
+  checks 9 pass
+  run_train; run_train
+  grep -q 'disable-auto' "$T/gh.log" && fail "pulled before the third round"
+  run_train
+  grep -qx 'pr merge 9 --disable-auto' "$T/gh.log" || fail "did not pull #9 on the third round"
+}
+
+test_reports_a_merge() {
+  setup_train
+  echo "[$(pr 9 CLEAN)]" >"$T/gh/prs.json"
+  checks 9 pass
+  run_train
+  echo '[]' >"$T/gh/prs.json"
+  echo '{"state":"MERGED"}' >"$T/gh/view-9.json"
+  run_train
+  grep -q 'agent prompt overseer .*merged #9' "$T/herdr.log" || fail "merge not reported: $(cat "$T/herdr.log")"
+}
+
+test_keeps_a_report_the_busy_overseer_refused_for_the_next_round() {
+  setup_train
+  printf '#!/bin/bash\nexit 1\n' >"$T/bin/herdr"
+  echo "[$(pr 9 DIRTY)]" >"$T/gh/prs.json"
+  run_train
+  grep -q 'pulled #9' "$T/state/merge-train/o_r/outbox" || fail "refused report was dropped"
+}
+
+test_a_behind_pr_with_old_failures_is_levelled_not_pulled() {
+  setup_train
+  echo "[$(pr 9 BEHIND)]" >"$T/gh/prs.json"
+  checks 9 fail
+  run_train
+  grep -qx 'pr update-branch 9' "$T/gh.log" || fail "did not level #9"
+  grep -qE 'disable-auto|rerun' "$T/gh.log" && fail "judged a stale run"
+  true
+}

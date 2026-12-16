@@ -698,8 +698,8 @@ test("Matt's suite folders hold no Pibbi skill and no Pibbi text", () => {
 	);
 	assert.deepEqual(
 		pibbiSkills.sort(),
-		["auto-handoff", "catch", "pibbi-daddy", "shippediduda", "spec-branch", "spin-up-local", "stop-local"],
-		"all seven Pibbi skills live in skills/pibbi/",
+		["auto-handoff", "catch", "merge-train", "pibbi-daddy", "shippediduda", "spec-branch", "spin-up-local", "stop-local"],
+		"all eight Pibbi skills live in skills/pibbi/",
 	);
 	const found: string[] = [];
 	for (const suite of ["engineering", "productivity", "misc", "in-progress"]) {
