@@ -8,7 +8,7 @@ import { expect } from "./expect.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 import { retryable } from "../extensions/verify-gate/lib.ts";
 import { execGroup } from "../extensions/group-exec.ts";
-import { branchIssue, CHECK_TIMEOUT_MS, checkConfig, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
+import { branchIssue, CHECK_TIMEOUT_MS, checkConfig, followUpLines, REREVIEW_KEY, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 const tempDirs: string[] = [];
 async function tempDir(prefix: string, base = tmpdir()) {
@@ -107,6 +107,25 @@ test("checkConfig: pibbi.verifyGate.checkTimeoutMinutes overrides the 10-minute 
 		expect(got.timeoutMs).toBeUndefined();
 		expect(got.warning).toBe(`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 10`);
 	}
+});
+
+test("checkConfig: pibbi.verifyGate.rereviewLines sets the re-review threshold; invalid values keep 150 with a warning, beside a timeout warning", () => {
+	expect(checkConfig(cfg({ check: "bun test", rereviewLines: 40 }), undefined)).toEqual({ command: "bun test", rereviewLines: 40 });
+	expect(checkConfig(cfg({ check: "bun test", rereviewLines: 0 }), undefined).rereviewLines).toBe(0); // 0: any follow-up change re-reviews
+	for (const bad of [-1, 2.5, "40", null, [40]]) {
+		const got = checkConfig(cfg({ check: "bun test", rereviewLines: bad }), undefined);
+		expect(got.rereviewLines).toBeUndefined();
+		expect(got.warning).toBe(`${REREVIEW_KEY} must be a whole number of lines, 0 or more; using 150`);
+	}
+	expect(checkConfig(cfg({ check: "bun test", checkTimeoutMinutes: 0, rereviewLines: -1 }), undefined).warning).toBe(
+		`${TIMEOUT_KEY} must be a positive number of minutes, at most 35791; using 10; ${REREVIEW_KEY} must be a whole number of lines, 0 or more; using 150`,
+	);
+});
+
+test("followUpLines counts the changed lines of code files that are not tests", () => {
+	const f = (file: string, lines: number) => ({ file, lines });
+	expect(followUpLines([f("src/a.ts", 10), f("README.md", 100), f("bun.lock", 50), f("skills/x/SKILL.md", 3)])).toBe(13);
+	for (const t of ["test/a.test.ts", "src/tests/b.ts", "src/__tests__/c.ts", "src/a.spec.ts", "pkg/a_test.go", "Jobbi.Tests/FooTests.cs"]) expect({ t, n: followUpLines([f(t, 99)]) }).toEqual({ t, n: 0 });
 });
 
 const ok = "FINDINGS: NONE";
@@ -288,6 +307,8 @@ test("repoReport: the round's status line per repo, and its full text with every
 		["unconfigured", { check: "unconfigured" }, "/r: Checks not verified (none configured) · CombinedReviewer clean"],
 		["docs only", { check: undefined }, "/r: CombinedReviewer clean"],
 		["spent", { reviewers: [], reports: {}, spent: true }, "/r: Checks pass · reviewed earlier"],
+		["spent, with the reason", { reviewers: [], reports: {}, spent: true, why: "reviewed earlier (3 lines changed since; re-review over 150)" }, "/r: Checks pass · reviewed earlier (3 lines changed since; re-review over 150)"],
+		["re-reviewed", { why: "re-reviewed (200 lines changed since the last review, over 150)" }, "/r: Checks pass · CombinedReviewer clean · re-reviewed (200 lines changed since the last review, over 150)"],
 		["prove", { skill: "prove-app", proveReport: "VERDICT: PASS" }, "/r: Checks pass · CombinedReviewer clean · Prove-it-works PASS"],
 		["deprecated", { deprecated: "quickTest" }, '/r: Checks pass · CombinedReviewer clean (`quickTest` is deprecated; set pibbi.verifyGate.check in .pi/settings.json, files arrive as "$@")'],
 	];
@@ -987,6 +1008,80 @@ test("verify_gate unchanged after a round says nothing is new since it; only a b
 	const empty = await gateHost(passing);
 	expect(await empty.verifyGate()).toBe("verify-gate: no changes on this branch to verify — passed.");
 	expect(empty.execs.length).toBe(0);
+});
+
+// Lines sharing nothing with "2\n", so a rewrite of it counts every line.
+const xs = (n: number) => Array.from({ length: n }, (_, i) => `x${i}\n`).join("");
+
+test("verify_gate re-reviews only the diff since the last review once it passes 150 non-test code lines, and says why it did or did not", async () => {
+	const h = await gateHost(passing);
+	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: problems found");
+	const reviewedTree = h.sh("git", ["rev-parse", "HEAD^{tree}"]).stdout.trim();
+	await h.write("a.ts", xs(149)); // 150 lines against "2\n": at the threshold, not over
+	await h.write("test/a.test.ts", lines(500)); // tests do not count
+	h.commit("small follow-up");
+	const small = await h.verifyGate();
+	expect(small).toContain("round 2: passed");
+	expect(small).toContain("reviewed earlier (150 lines changed since; re-review over 150)");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	await h.write("a.ts", xs(150)); // now 151 since the review
+	h.commit("new feature");
+	const big = await h.verifyGate();
+	expect(big).toContain("round 3: problems found");
+	expect(big).toContain("re-reviewed (151 lines changed since the last review, over 150)");
+	expect([...h.spawned.slice(1)].sort()).toEqual(two); // sized over the follow-up diff alone
+	expect(h.prompts.StandardsReviewer).toContain(`git diff ${reviewedTree} `);
+	expect(h.prompts.SpecReviewer).toContain("re-reviews only the changes made since");
+	await h.write("a.ts", `${xs(150)}fix\n`); // counted from the re-reviewed state
+	h.commit("fix");
+	expect(await h.verifyGate()).toContain("reviewed earlier (1 lines changed since; re-review over 150)");
+	expect(h.spawned.length).toBe(3);
+});
+
+test("rereviewLines sets the threshold; a later session reads the reviewed state from the branch marker; an old marker line only says reviewed earlier", async () => {
+	const { readFile, writeFile } = await import("node:fs/promises");
+	const h = await gateHost({ ...passing, rereviewLines: 5 });
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: passed");
+	const markerFile = join(h.dir, ".git", "pibbi-reviewed");
+	expect((await readFile(markerFile, "utf8")).split("\t")[0]).toBe("feat");
+	await h.newTask(); // another session on the branch
+	await h.write("a.ts", xs(5)); // 6 lines since the review
+	h.commit("feature");
+	expect(await h.verifyGate()).toContain("CombinedReviewer clean · re-reviewed (6 lines changed since the last review, over 5)");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	await h.newTask();
+	await writeFile(markerFile, "feat\n"); // written before the marker kept the reviewed state
+	await h.write("a.ts", lines(50));
+	h.commit("more");
+	const text = await h.verifyGate();
+	expect(text).toContain("Checks pass · reviewed earlier");
+	expect(text).not.toContain("lines changed since");
+	expect(h.spawned.length).toBe(2);
+});
+
+test("main merged in after the review is not counted as follow-up work", async () => {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: passed");
+	h.sh("git", ["checkout", "-q", "main"]);
+	await h.write("b.ts", lines(300));
+	h.commit("main moves on");
+	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	h.sh("git", ["checkout", "-q", "feat"]);
+	h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]);
+	await h.newTask();
+	await h.write("a.ts", "3\n");
+	h.commit("follow-up");
+	expect(await h.verifyGate()).toContain("reviewed earlier (2 lines changed since; re-review over 150)");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
 });
 
 test("verify_gate reviews a branch once: a later task on it runs the checks only; another branch and /verify still review", async () => {
