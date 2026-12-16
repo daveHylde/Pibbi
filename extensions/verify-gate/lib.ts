@@ -385,6 +385,21 @@ export function branchIssue(branch: string | undefined): number | undefined {
 	return m ? Number(m[1]) : undefined;
 }
 
+// Whether the issue (`gh issue view --json title` output) is the one the branch's `<n>-<slug>` names, not an unrelated
+// issue n of a branch like `2-column-layout`: the slug is ≤5 words of the issue's title, possibly abridged, so at least
+// half its words must start (first 4 letters, or the whole shorter word) like a word of the title.
+export function issueFits(branch: string, raw: string): boolean {
+	let title: unknown;
+	try {
+		title = JSON.parse(raw)?.title;
+	} catch {}
+	if (typeof title !== "string") return false;
+	const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map((w) => w.slice(0, 4));
+	const slug = words(branch.replace(/^(?:spec\/)?\d+-/, ""));
+	const inTitle = new Set(words(title));
+	return slug.length > 0 && slug.filter((w) => inTitle.has(w)).length * 2 >= slug.length;
+}
+
 const cut = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
 // Issues as the spec reviewer reads them, from `gh issue view --json number,title,body,comments` output: title, body,

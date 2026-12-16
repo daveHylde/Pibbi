@@ -24,6 +24,7 @@ import {
 	type Gate,
 	gateSettings,
 	isCode,
+	issueFits,
 	issuesText,
 	judge,
 	mergeAdjusted,
@@ -101,7 +102,8 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // The spec the SpecReviewer and CombinedReviewer judge against: the user's requests since the repo's base was taken or
 // checkpointed, plus, on a `<n>-<slug>` or `spec/<n>-<slug>` branch, issue n and its sub-issues with their comments
 // (the published spec and tickets and the decisions posted on them), read through `gh` and bounded per issue; without
-// gh, on another branch or when the read fails, the user's requests alone.
+// gh, on another branch, when issue n's title does not fit the branch's slug (`issueFits`) or when the read fails, the
+// user's requests alone.
 // The task (and its snapshots) ends when a round passes or task_done finds nothing new to check.
 // Reviewer findings can be dismissed by calling task_done unchanged; a check or prove-it-works failure cannot — closing
 // with one unresolved ends the task with a warning to the user, not a silent close. After CHECK_ROUNDS rounds with a
@@ -181,17 +183,19 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		return { base, diff, lines: followUpLines(diff) };
 	};
 	// The spec reviewer's published spec: on a `<n>-<slug>` or `spec/<n>-<slug>` branch, issue n of the repo's origin
-	// and its sub-issues, with their comments (`issuesText`). Empty without gh, on any other branch, or when gh fails.
+	// and its sub-issues, with their comments (`issuesText`). Empty without gh, on any other branch, when issue n's title
+	// does not fit the branch's slug (`issueFits`), or when gh fails.
 	const issueSpec = async (root: string): Promise<string> => {
-		const n = branchIssue(await git(root, ["symbolic-ref", "--short", "-q", "HEAD"]));
-		if (n === undefined) return "";
+		const branch = await git(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
+		const n = branchIssue(branch);
+		if (n === undefined || branch === undefined) return "";
 		const gh = async (args: string[]) => {
 			const r = await pi.exec("gh", args, { cwd: root, timeout: 30_000 }).catch(() => undefined);
 			return r?.code === 0 ? r.stdout : undefined;
 		};
 		const view = (i: number) => gh(["issue", "view", String(i), "--json", "number,title,body,comments"]);
 		const spec = await view(n);
-		if (spec === undefined) return "";
+		if (spec === undefined || !issueFits(branch, spec)) return "";
 		const subs = ((await gh(["api", `repos/{owner}/{repo}/issues/${n}/sub_issues`, "--jq", ".[].number"])) ?? "").split("\n").filter((s) => /^\d+$/.test(s));
 		const tickets = await Promise.all(subs.map((s) => view(Number(s))));
 		return issuesText([spec, ...tickets.filter((t) => t !== undefined)]);

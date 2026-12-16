@@ -934,8 +934,11 @@ questions included). On a branch named `<n>-<slug>` or `spec/<n>-<slug>` (the
 the repo's origin and its sub-issues, each with its comments, read through
 `gh`: the published spec and tickets and the decisions posted on them. Each
 issue is cut to 3000 characters (the newest comments kept), 20000 in all.
-Without `gh`, on another branch or when the read fails, the spec is your
-messages alone and the gate still runs.
+Issue `<n>` must fit the branch: at least half the slug's words start (first 4
+letters) like a word of its title, so `2-column-layout` does not pull in an
+unrelated issue 2. Without `gh`, on another branch, when the issue does not
+fit or when the read fails, the spec is your messages alone and the gate still
+runs.
 
 Each branch gets **one review round** per repo, ship included. The
 `verify_gate` tool (`/shippediduda`, PR flows, the end of `/implement-spec`) reviews
