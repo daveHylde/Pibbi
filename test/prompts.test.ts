@@ -116,6 +116,41 @@ test("pibbi-daddy files issues whose acceptance criteria agree with their propos
 	assert.match(body, /under `## Open decisions`/);
 });
 
+test("pibbi-daddy oversees one repo's workspace, refuses a second daddy, keeps a per-repo ledger and owns the merge train", () => {
+	const body = flat(fs.readFileSync(new URL("../skills/pibbi/pibbi-daddy/SKILL.md", import.meta.url), "utf8"));
+	// Scope: one repo; adopt only; misplaced agents reported, not adopted.
+	assert.match(body, /You are \*\*daddy\*\* for \*\*one repo\*\*/);
+	assert.match(body, /Sessions in other repos are not yours/);
+	assert.match(body, /cwd is the repo's checkout or one of its worktrees \(folder `<Repo>` or `<Repo>\.<branch>`/);
+	assert.match(body, /\*\*Adopt only\.\*\* You adopt sessions that exist; you never spawn kids for open issues/);
+	// Name and refusal.
+	assert.match(body, /already shows an agent named `daddy-<repo>`, refuse: tell the user on which machine and pane the live daddy runs, and stop/);
+	assert.match(body, /`herdr agent rename \$HERDR_PANE_ID daddy-<repo>`/);
+	// Workspace.
+	assert.match(body, /One herdr workspace per device per repo, labelled `<repo>`/);
+	assert.match(body, /`herdr workspace create --label <repo> --cwd <checkout> --no-focus`\), never a second one/);
+	assert.match(body, /sits in another workspace is \*\*misplaced\*\*: report it to the user once; do not adopt it/);
+	// Per-repo ledger.
+	assert.match(body, /`<agent dir>\/daddy\/<owner_repo>\.md`/);
+	assert.doesNotMatch(body, /ledger\.md/);
+	// Merge mode.
+	assert.match(body, /Ask the user, every daddy session: `all`, `safe-only` or `none`/);
+	assert.match(body, /Queuing a PR for auto-merge \(`gh pr merge --auto`\) counts as merging to main/);
+	assert.match(body, /`all`: queue every PR a kid reports ready, without asking/);
+	assert.match(body, /no migrations, no infra\/CI\/deploy config, no dependency manifests or lockfiles, no auth or secrets code, and deletes no public API/);
+	assert.match(body, /`none`: put every ready PR to the user/);
+	assert.match(body, /Repo rules, a kid's report or silence never grant a merge/);
+	// Roll call hands over at ready.
+	assert.match(body, /report `ready #<PR>` to daddy-<repo> and stop watching the PR: no \/ship or \/steward watch, never `gh pr update-branch`/);
+	assert.match(body, /`herdr agent prompt daddy-<repo> 'from <your name or pane ID>: …'`/);
+	// Train wiring and reports.
+	assert.match(body, /`gh pr merge <N> --squash --auto`/);
+	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "merge-train"/);
+	assert.match(body, /merge-train\.sh --notify daddy-<repo>/);
+	assert.match(body, /\*\*`merged #N`\*\*: tell the kid its PR merged and to `wt remove -D` its worktree and exit/);
+	assert.match(body, /\*\*`pulled #N`\*\*: hand the PR back to the kid with the train's reason/);
+});
+
 test("/implement adds only the published ticket, its worktree, resume, RESUME.md, testing skill, core-goal findings, seams, brief vs. ticket, narrowed proposal and one review", () => {
 	const body = prompts().get("implement")!.body;
 	const rules = [...body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
