@@ -274,10 +274,14 @@ const FINDINGS = "List each finding on its own line as `- <file>:<line> — <sho
 const TOOLING = "Skip anything tooling enforces (type-check, lint, format, tests).";
 
 // Each reviewer's task. `request`: the user's prompt; `history`: their messages since the change began (`conversation`);
-// `checkNote`: `describeCheck`'s note, so reviewers read the check's result instead of running tests themselves.
-export function reviewPrompts(s: ReviewScope, request: string, history: string, checkNote: string): Record<Reviewer, string> {
+// `checkNote`: `describeCheck`'s note, so reviewers read the check's result instead of running tests themselves;
+// `issues`: the spec and ticket issues the branch is named after (`issuesText`), empty when there are none.
+export function reviewPrompts(s: ReviewScope, request: string, history: string, checkNote: string, issues = ""): Record<Reviewer, string> {
 	const scope = scopeText(s);
-	const spec = `Spec — the user's request:\n"""\n${request}\n"""\nThe user's messages since this change began, oldest first. Decisions the user made here (including answers to clarifying questions) are part of the spec:\n"""\n${history}\n"""\nThese requests may concern other repos: judge only what belongs in this repo, and never report a request as missing when the change it asks for belongs to another repo.`;
+	const published = issues
+		? `\nThe published spec and tickets this branch implements (GitHub issues) and the decisions recorded on them as comments, also part of the spec:\n"""\n${issues}\n"""`
+		: "";
+	const spec = `Spec — the user's request:\n"""\n${request}\n"""\nThe user's messages since this change began, oldest first. Decisions the user made here (including answers to clarifying questions) are part of the spec:\n"""\n${history}\n"""${published}\nThese requests may concern other repos: judge only what belongs in this repo, and never report a request as missing when the change it asks for belongs to another repo.`;
 	return {
 		CombinedReviewer: `${scope}\nReview standards (bugs, callers, the repo's coding standards) and spec in one pass. ${TOOLING} Report only real problems.\n${checkNote}\n${spec}\nQuote the spec line behind each spec finding.\n${FINDINGS}`,
 		StandardsReviewer: `${scope}\nReview bugs, callers of changed code and the repo's coding standards; not the spec. ${TOOLING} Report only real problems.\n${checkNote}\n${FINDINGS}`,
@@ -341,6 +345,46 @@ const text = (content: unknown): string =>
 		: Array.isArray(content)
 			? content.filter((c: any) => c?.type === "text").map((c: any) => c.text).join("\n")
 			: "";
+
+// The issue a branch named `<n>-<slug>` or `spec/<n>-<slug>` (the /implement and /implement-spec conventions) implements.
+export function branchIssue(branch: string | undefined): number | undefined {
+	const m = branch?.match(/^(?:spec\/)?(\d+)-./);
+	return m ? Number(m[1]) : undefined;
+}
+
+const cut = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
+
+// Issues as the spec reviewer reads them, from `gh issue view --json number,title,body,comments` output: title, body,
+// then the comments oldest first. Each issue fits `perIssue` characters (body cut to half, then the newest comments
+// that fit), all of them `total`; issues past it, and output that is not such JSON, are dropped.
+export function issuesText(raw: string[], perIssue = 3000, total = 20000): string {
+	const out: string[] = [];
+	let size = 0;
+	for (const r of raw) {
+		let issue: any;
+		try {
+			issue = JSON.parse(r);
+		} catch {
+			continue;
+		}
+		if (typeof issue?.number !== "number") continue;
+		const head = cut(`#${issue.number} ${issue.title ?? ""}\n${String(issue.body ?? "").trim()}`, Math.floor(perIssue / 2));
+		const label = "\nComments, oldest first:";
+		const comments: string[] = [];
+		let used = head.length + label.length;
+		for (const c of [...(Array.isArray(issue.comments) ? issue.comments : [])].reverse()) {
+			const line = `\n${cut(`${c?.author?.login ?? "?"}: ${String(c?.body ?? "").trim()}`, 1000)}`;
+			if (used + line.length > perIssue) break;
+			comments.unshift(line);
+			used += line.length;
+		}
+		const text = head + (comments.length > 0 ? label + comments.join("") : "");
+		if (size + text.length + 2 > total) break;
+		out.push(text);
+		size += text.length + 2;
+	}
+	return out.join("\n\n");
+}
 
 // Id of the entry before the latest user message: where the current task's requests start.
 // undefined when that message opens the session (the whole history is the task) or there is none.

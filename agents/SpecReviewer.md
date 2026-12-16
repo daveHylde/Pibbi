@@ -10,7 +10,7 @@ prompt_mode: replace
 
 Check the change against the spec only. Bugs and standards are someone else's.
 
-- **The spec** is what the caller supplies: the user's request and their decisions. Nothing more → the request is the spec. Ask nothing.
+- **The spec** is what the caller supplies: the user's request and their decisions, and any published spec or ticket issues with the decisions recorded on them as comments. Nothing more → the request is the spec. Ask nothing.
 - Read the diff, then enough surrounding code to tell what it does.
 - Find what the spec asks that the change skips, does differently, or adds unasked.
 - **Old behaviour counts too**: dedup, collapsing or filtering the diff routes new data through can still break the ask.

@@ -7,6 +7,7 @@ import { Box, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import {
 	type Base,
+	branchIssue,
 	CHECK_KEY,
 	CHECK_TAIL,
 	CHECK_TIMEOUT_MS,
@@ -21,6 +22,7 @@ import {
 	type Gate,
 	gateSettings,
 	isCode,
+	issuesText,
 	judge,
 	mergeAdjusted,
 	nextStep,
@@ -86,7 +88,10 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // reviews it. Such a round still logs its findings line, each never-reporting reviewer marked with its timeout report,
 // so usage stats keep the run's history. So does an agent type pi-subagents no
 // longer knows (Pibbi updated under the session), reported as "restart pi" rather than as findings.
-// The SpecReviewer sees only the user's requests since the repo's base was taken or checkpointed.
+// The spec the SpecReviewer and CombinedReviewer judge against: the user's requests since the repo's base was taken or
+// checkpointed, plus, on a `<n>-<slug>` or `spec/<n>-<slug>` branch, issue n and its sub-issues with their comments
+// (the published spec and tickets and the decisions posted on them), read through `gh` and bounded per issue; without
+// gh, on another branch or when the read fails, the user's requests alone.
 // The task (and its snapshots) ends when a round passes or task_done finds nothing new to check.
 // Reviewer findings can be dismissed by calling task_done unchanged; a check or prove-it-works failure cannot — closing
 // with one unresolved ends the task with a warning to the user, not a silent close. After CHECK_ROUNDS rounds with a
@@ -135,6 +140,22 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	const markReviewed = async (root: string) => {
 		const m = await marker(root);
 		if (m && !(await branchReviewed(root))) await appendFile(m.file, `${m.branch}\n`).catch(() => notify(`verify-gate: could not write ${m.file}`));
+	};
+	// The spec reviewer's published spec: on a `<n>-<slug>` or `spec/<n>-<slug>` branch, issue n of the repo's origin
+	// and its sub-issues, with their comments (`issuesText`). Empty without gh, on any other branch, or when gh fails.
+	const issueSpec = async (root: string): Promise<string> => {
+		const n = branchIssue(await git(root, ["symbolic-ref", "--short", "-q", "HEAD"]));
+		if (n === undefined) return "";
+		const gh = async (args: string[]) => {
+			const r = await pi.exec("gh", args, { cwd: root, timeout: 30_000 }).catch(() => undefined);
+			return r?.code === 0 ? r.stdout : undefined;
+		};
+		const view = (i: number) => gh(["issue", "view", String(i), "--json", "number,title,body,comments"]);
+		const spec = await view(n);
+		if (spec === undefined) return "";
+		const subs = ((await gh(["api", `repos/{owner}/{repo}/issues/${n}/sub_issues`, "--jq", ".[].number"])) ?? "").split("\n").filter((s) => /^\d+$/.test(s));
+		const tickets = await Promise.all(subs.map((s) => view(Number(s))));
+		return issuesText([spec, ...tickets.filter((t) => t !== undefined)]);
 	};
 	// A name that stays the same across worktrees and clones: the origin remote's repo name, else the main worktree's folder.
 	const repoName = async (root: string) => {
@@ -438,7 +459,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					const reviewers = (ran && !ran.ok) || spent || fromTask ? [] : c.reviewers;
 					// verify_gate only, every round whose check ran and passed: like the check, it re-proves the current state.
 					const skill = only && ran?.ok ? c.check.prove : undefined;
-					const prompts = reviewPrompts(c, prompt, conversation(branch, 6000, c.since), describeCheck(check).note);
+					const issues = reviewers.length > 0 ? await issueSpec(c.root) : "";
+					const prompts = reviewPrompts(c, prompt, conversation(branch, 6000, c.since), describeCheck(check).note, issues);
 					// One retry with a fresh budget: a reviewer that timed out or was throttled gets a second chance (a refused
 					// spawn is gone for good); the retry's report is the one judged.
 					const runReviewer = async (r: Reviewer) => {

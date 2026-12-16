@@ -927,6 +927,16 @@ the rest; a passing check adds nothing but its status line. Once it passes, on
   Their reports are posted side by side, unmerged and unranked. `/verify full`
   and mode `full` force these two.
 
+The **spec** the SpecReviewer and CombinedReviewer judge against is your
+request and your messages since the change began (answers to clarifying
+questions included). On a branch named `<n>-<slug>` or `spec/<n>-<slug>` (the
+`/implement` and `/implement-spec` conventions), it also holds issue `<n>` of
+the repo's origin and its sub-issues, each with its comments, read through
+`gh`: the published spec and tickets and the decisions posted on them. Each
+issue is cut to 3000 characters (the newest comments kept), 20000 in all.
+Without `gh`, on another branch or when the read fails, the spec is your
+messages alone and the gate still runs.
+
 Each branch gets **one review round** per repo, ship included. The
 `verify_gate` tool (`/shippediduda`, PR flows, the end of `/implement-spec`) reviews
 the whole branch diff from its fork point; the agent fixes or dismisses each
