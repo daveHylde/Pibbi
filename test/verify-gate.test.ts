@@ -1016,6 +1016,7 @@ const xs = (n: number) => Array.from({ length: n }, (_, i) => `x${i}\n`).join(""
 test("verify_gate re-reviews only the diff since the last review once it passes 150 non-test code lines, and says why it did or did not", async () => {
 	const h = await gateHost(passing);
 	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	h.sh("git", ["checkout", "-qb", "feat"]);
 	await h.write("a.ts", "2\n");
 	h.commit("change");
 	expect(await h.verifyGate()).toContain("round 1: problems found");
@@ -1029,8 +1030,8 @@ test("verify_gate re-reviews only the diff since the last review once it passes 
 	expect(h.spawned).toEqual(["CombinedReviewer"]);
 	await h.write("a.ts", xs(150)); // now 151 since the review
 	h.commit("new feature");
-	const big = await h.verifyGate();
-	expect(big).toContain("round 3: problems found");
+	const big = await h.verifyGate(); // round 2 passed and ended the ship: a new one, its review round spent on the branch
+	expect(big).toContain("round 1: problems found");
 	expect(big).toContain("re-reviewed (151 lines changed since the last review, over 150)");
 	expect([...h.spawned.slice(1)].sort()).toEqual(two); // sized over the follow-up diff alone
 	expect(h.prompts.StandardsReviewer).toContain(`git diff ${reviewedTree} `);
@@ -1041,7 +1042,7 @@ test("verify_gate re-reviews only the diff since the last review once it passes 
 	expect(h.spawned.length).toBe(3);
 });
 
-test("rereviewLines sets the threshold; a later session reads the reviewed state from the branch marker; an old marker line only says reviewed earlier", async () => {
+test("rereviewLines sets the threshold; a later session reads the reviewed state from the branch marker; an old marker line or a pruned tree only says reviewed earlier", async () => {
 	const { readFile, writeFile } = await import("node:fs/promises");
 	const h = await gateHost({ ...passing, rereviewLines: 5 });
 	h.sh("git", ["checkout", "-qb", "feat"]);
@@ -1062,6 +1063,13 @@ test("rereviewLines sets the threshold; a later session reads the reviewed state
 	const text = await h.verifyGate();
 	expect(text).toContain("Checks pass · reviewed earlier");
 	expect(text).not.toContain("lines changed since");
+	await h.newTask();
+	await writeFile(markerFile, `feat\t${"0".repeat(40)}\t\n`); // a reviewed tree git has since pruned
+	await h.write("a.ts", lines(60));
+	h.commit("more still");
+	const pruned = await h.verifyGate();
+	expect(pruned).toContain("Checks pass · reviewed earlier");
+	expect(pruned).not.toContain("lines changed since");
 	expect(h.spawned.length).toBe(2);
 });
 

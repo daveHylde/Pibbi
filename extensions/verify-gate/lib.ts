@@ -60,6 +60,17 @@ export function reviewersFor(diff: FileChange[], full = false): Reviewer[] {
 export const CHECK_KEY = "pibbi.verifyGate.check";
 export const PROVE_KEY = "pibbi.verifyGate.proveItWorks";
 export const TIMEOUT_KEY = "pibbi.verifyGate.checkTimeoutMinutes";
+export const REREVIEW_KEY = "pibbi.verifyGate.rereviewLines";
+// A branch's review round is spent once reviewed; a later reviewing round re-reviews the diff since that review only
+// when it changed more than this many lines of non-test code (`followUpLines`). Picked from pibbi-stats (session logs to
+// 2026-12-16): after 275 review rounds the main session's later edits to non-test code had median 0, p90 102, p95 177
+// lines; over 150 re-reviews about 6% of them (16 of 275).
+export const REREVIEW_LINES = 150;
+
+// Test files: their lines do not count toward a re-review.
+const TEST = /(^|\/)(tests?|__tests__)\/|\.tests?\/|[._-](test|spec)\.\w+$|tests?\.cs$/i;
+// The changed lines of code files that are not tests: what a follow-up diff is sized by.
+export const followUpLines = (diff: FileChange[]): number => diff.filter(({ file }) => isCode(file) && !TEST.test(file)).reduce((n, c) => n + c.lines, 0);
 
 const verifyGateConfig = (json: string | undefined): any => {
 	try {
@@ -83,12 +94,22 @@ export function gateSettings(json: string | undefined): { mode: Mode } {
 // `timeoutMs`: the check's and prove-it-works agent's cap from `pibbi.verifyGate.checkTimeoutMinutes`; unset, they
 // get CHECK_TIMEOUT_MS. A value that is not a positive number up to MAX_TIMEOUT_MINUTES keeps the default and sets
 // `warning`: past that, Node's setTimeout (2^31-1 ms) fires at once and would kill the check immediately.
-export type CheckConfig = { command?: string; deprecated?: string; error?: string; prove?: string; timeoutMs?: number; warning?: string };
+// `rereviewLines`: `pibbi.verifyGate.rereviewLines`, captured with the check so the branch cannot raise it; unset, the
+// gate uses REREVIEW_LINES. A value that is not a whole number of 0 or more keeps the default and adds a `warning`.
+export type CheckConfig = { command?: string; deprecated?: string; error?: string; prove?: string; timeoutMs?: number; rereviewLines?: number; warning?: string };
 export function checkConfig(settings: string | undefined, gateFile: string | undefined): CheckConfig {
 	const cfg = verifyGateConfig(settings);
 	const prove = nonEmpty(cfg?.proveItWorks)?.trim();
 	const check = checkCommand(cfg, gateFile);
-	return { ...check, ...(prove ? { prove } : {}), ...checkTimeout(cfg?.checkTimeoutMinutes) };
+	const timeout = checkTimeout(cfg?.checkTimeoutMinutes);
+	const rereview = rereviewLines(cfg?.rereviewLines);
+	const warning = [timeout.warning, rereview.warning].filter(Boolean).join("; ");
+	return { ...check, ...(prove ? { prove } : {}), ...timeout, ...rereview, ...(warning ? { warning } : {}) };
+}
+function rereviewLines(lines: unknown): Pick<CheckConfig, "rereviewLines" | "warning"> {
+	if (lines === undefined) return {};
+	if (Number.isInteger(lines) && (lines as number) >= 0) return { rereviewLines: lines as number };
+	return { warning: `${REREVIEW_KEY} must be a whole number of lines, 0 or more; using ${REREVIEW_LINES}` };
 }
 export const MAX_TIMEOUT_MINUTES = Math.floor((2 ** 31 - 1) / 60_000);
 function checkTimeout(minutes: unknown): Pick<CheckConfig, "timeoutMs" | "warning"> {
@@ -155,6 +176,13 @@ export async function fastForwarded(git: Git, base: Base): Promise<Base> {
 	const commit = await git(["commit-tree", base.tree, "-p", base.head, "-m", "verify-gate base"], BOT);
 	const tree = commit && (await git(["merge-tree", "--write-tree", commit, head]))?.split("\n")[0]; // undefined on conflict
 	return tree ? { ...base, tree, head } : base;
+}
+
+// A reviewed `tree` of a branch that forked at `from`, carried onto its fork point `to` now (the default branch merged
+// in or rebased onto since), so the default branch's changes are not counted as follow-up work. undefined on conflict.
+export async function carried(git: Git, tree: string, from: string, to: string): Promise<string | undefined> {
+	const commit = await git(["commit-tree", tree, "-p", from, "-m", "verify-gate reviewed"], BOT);
+	return commit && (await git(["merge-tree", "--write-tree", commit, to]))?.split("\n")[0];
 }
 
 // Carry the base snapshot over merges made on HEAD's first-parent line since `head` (e.g. `git merge origin/main`),
@@ -266,10 +294,12 @@ export function describeCheck(check: CheckResult): { note: string; status?: stri
 	return { note, status: `Checks ${check.killed ? "not verified (timed out)" : check.ok ? "pass" : `FAIL (exit ${check.code})`}` };
 }
 
-// What a round reviews in one repo: `git diff <base> <state>` over `files`.
-export type ReviewScope = { root: string; base: string; state: string; files: string[] };
+// What a round reviews in one repo: `git diff <base> <state>` over `files`. `rereview`: the base is the branch's last
+// reviewed state, and only the follow-up work since is reviewed.
+export type ReviewScope = { root: string; base: string; state: string; files: string[]; rereview?: boolean };
 const scopeText = (s: ReviewScope) =>
-	`Repo ${s.root}. The change is \`git diff ${s.base} ${s.state}\` (two tree snapshots: before this task or its last passed review, and now; the working tree matches the second). Ignore other uncommitted changes — they predate the task. Changed files: ${s.files.join(", ")}.`;
+	`Repo ${s.root}. The change is \`git diff ${s.base} ${s.state}\` (two tree snapshots: before this task or its last passed review, and now; the working tree matches the second). Ignore other uncommitted changes — they predate the task. Changed files: ${s.files.join(", ")}.` +
+	(s.rereview ? " This round re-reviews only the changes made since the branch's earlier review: judge just them, and do not report a spec item as missing that this diff leaves untouched." : "");
 const FINDINGS = "List each finding on its own line as `- <file>:<line> — <short text>`, then why it matters. End with exactly one line: `FINDINGS: NONE` or `FINDINGS: <count>`.";
 const TOOLING = "Skip anything tooling enforces (type-check, lint, format, tests).";
 
@@ -295,6 +325,7 @@ export const provePrompt = (skill: string, s: ReviewScope): string =>
 
 // One repo's part of a round: `line` for the collapsed summary, `text` with a failing check's output and each report verbatim
 // under its own heading, never merged or reranked. `spent`: the review round went earlier, so this one ran checks only.
+// `why`: why this round re-reviewed, or skipped a re-review (with the follow-up's size), in place of "reviewed earlier".
 // `deprecated`: the legacy config key in use, named on the line too, since a passed round posts only the summary.
 export function repoReport(r: {
 	root: string;
@@ -303,6 +334,7 @@ export function repoReport(r: {
 	reports: Partial<Record<Reviewer, string>>;
 	judgement: Judgement;
 	spent: boolean;
+	why?: string;
 	deprecated?: string;
 	warning?: string;
 	skill?: string;
@@ -313,7 +345,7 @@ export function repoReport(r: {
 		...(checkStatus ? [checkStatus] : []),
 		...r.reviewers.map((who) => `${who} ${r.judgement.status[who]}`),
 		...(r.judgement.prove ? [`Prove-it-works ${r.judgement.prove}`] : []),
-		...(r.spent ? ["reviewed earlier"] : []),
+		...(r.why ? [r.why] : r.spent ? ["reviewed earlier"] : []),
 	].join(" · ");
 	const notes =
 		(r.deprecated ? ` (\`${r.deprecated}\` is deprecated; set ${CHECK_KEY} in .pi/settings.json, files arrive as "$@")` : "") +
@@ -330,7 +362,8 @@ export const overall = (verdicts: Verdict[]): Verdict =>
 	verdicts.includes("problems found") ? "problems found" : verdicts.includes("not verified") ? "not verified" : "passed";
 
 // What follows a round: done, back to the agent to fix, stop at the round cap, or report what could not be verified.
-// Reviewer findings always go back once (a task gets one review round; later rounds run the checks only); a failing
+// Reviewer findings always go back once (a task gets one review round; later rounds run the checks only, or re-review a
+// follow-up past the re-review threshold); a failing
 // check loops back until it passes or CHECK_ROUNDS rounds have failed it, then the gate hands over to the user.
 // `failedRounds`: the rounds whose check or prove-it-works stage failed, this one included.
 export function nextStep(verdict: Verdict, failedRounds: number, checkFailed = false): "done" | "fix" | "stop" | "not verified" {
