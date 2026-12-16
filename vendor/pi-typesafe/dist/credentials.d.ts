@@ -27,18 +27,19 @@ export declare function piTypesafeDir(): string;
 export declare function credentialsPath(): string;
 /** Accepts the key only when it is a plausible token; never logs or echoes the value. */
 export declare function normalizeApiKey(value: unknown): string;
+/** Where a stored key belongs: the registry name, or an endpoint's `keyEnv`. Environment variables still win. */
+export declare function credentialId(backend?: BackendSpec): string;
 /**
- * The stored key, or `undefined` when the file is missing, unreadable, or holds no usable value. Throws
+ * The stored key for one backend, or `undefined` when the file is missing, unreadable, or holds no usable value. Throws
  * `configuration` when the file is readable by other users; keySituation() reports that case as `unusable` instead.
  */
-export declare function readStoredApiKey(): string | undefined;
+export declare function readStoredApiKey(backend?: BackendSpec): string | undefined;
 /**
  * What the environment, the login store, and file permissions add up to right now for one judgment backend. A valid
  * backend never throws: the "unusable" kind carries the user-facing reason (a stored key that other local users can
  * read). An invalid backend — an unknown name or an endpoint object that fails validation — throws the same
  * `configuration` error as resolveBackend(), so validate a user-supplied endpoint with resolveBackend() first.
- * The TypeSafe backend reads `TYPESAFE_API_KEY`, then the login store. Every other backend reads only its own
- * environment variable, because the store holds a TypeSafe key and a login verifies against api.typesafe.ai.
+ * One rule for every backend: its own environment variable, then the key stored for it, then missing.
  */
 export declare function keySituation(backend?: BackendSpec): KeySituation;
 /** Short phrase naming the source; full sentences stay with the caller. */
@@ -54,5 +55,6 @@ export declare function resolveApiKey(backend?: BackendSpec): {
     key: string;
     source: KeySource;
 } | undefined;
-export declare function storeApiKey(value: unknown): string;
-export declare function clearStoredApiKey(): boolean;
+export declare function storeApiKey(value: unknown, backend?: BackendSpec): string;
+/** Remove one backend's stored key, or with no argument every stored key. Returns true when a key was removed. */
+export declare function clearStoredApiKey(backend?: BackendSpec): boolean;

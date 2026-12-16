@@ -385,10 +385,11 @@ Profiles are settings, beside `pibbi.coreRules`:
 
 `vendor/pi-opencode-go-rotation/` is
 [`@lnilluv/pi-opencode-go-rotation`](https://www.npmjs.com/package/@lnilluv/pi-opencode-go-rotation)
-1.5.3: add several OpenCode Go keys with `/opencode add <name> <key>` and it
-rotates to the next one on a 429 or a stalled stream. Pibbi's copy carries
-recorded patches to the stall watchdog (a stall rotates once and continues the
-turn instead of ending it); see
+1.6.0: add several OpenCode Go keys with `/opencode add <name> <key>` and it
+rotates to the next one on a 429 or a stalled stream; `/opencode home <n>` keeps
+it on key n while that key is free. Pibbi's copy carries recorded patches to the
+stall watchdog (a stall rotates once and continues the turn instead of ending
+it; on a free home key it continues on that key); see
 [`PATCHES.md`](vendor/pi-opencode-go-rotation/PATCHES.md). Without keys it does
 nothing. On by default; turn it off in `pi config`.
 
@@ -607,8 +608,8 @@ prints the `pi remove` line.
 ## Footer
 
 [`@narumitw/pi-starship`](https://www.npmjs.com/package/@narumitw/pi-starship)
-is Pi's statusline, and Pibbi ships it: upstream 0.68.1's published tree in
-[`vendor/pi-starship/`](vendor/pi-starship/) with two recorded patches (both in
+is Pi's statusline, and Pibbi ships it: upstream 0.70.2's published tree in
+[`vendor/pi-starship/`](vendor/pi-starship/) with three recorded patches (both in
 [`THIRD-PARTY.md`](THIRD-PARTY.md)). A machine that installs Pibbi renders a bar
 with **no `pi-starship.toml` at all**:
 

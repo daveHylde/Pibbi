@@ -1,5 +1,41 @@
 # @narumitw/pi-starship
 
+## 0.70.2
+
+### Patch Changes
+
+- Updated dependencies [ac1b1ba]
+  - @narumitw/pi-tui-kit@0.78.0
+
+## 0.70.1
+
+### Patch Changes
+
+- Updated dependencies [08f5831]
+- Updated dependencies [d8cb72e]
+- Updated dependencies [328daff]
+- Updated dependencies [2e8e72e]
+  - @narumitw/pi-tui-kit@0.77.0
+
+## 0.70.0
+
+### Minor Changes
+
+- 18bbb60: Add independent styles and one-line formats for Pi's main editor borders, including an optional format for the native Working indicator.
+
+## 0.69.1
+
+### Patch Changes
+
+- Updated dependencies [cd4e332]
+  - @narumitw/pi-tui-kit@0.76.0
+
+## 0.69.0
+
+### Minor Changes
+
+- 73812e0: List existing profiles when saving a reviewed configuration-chat draft. Create a profile with an unused name or confirm replacement of an existing profile before choosing whether to apply it.
+
 ## 0.68.1
 
 ### Patch Changes
