@@ -349,6 +349,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			notify = (msg) => ctx.ui.notify(msg, "warning");
 			const root = await git(resolve(ctx.cwd, params.path), ["rev-parse", "--show-toplevel"]);
 			if (!root) return text(`verify-gate: ${params.path} is not inside a git repo.`);
+			// A ship under way that ran a round and finds nothing new (findings dismissed unchanged) reused that round's checks;
+			// a new ship finding nothing has a branch empty against its fork point.
+			const since = shipping.has(root) ? rounds.get(root) : undefined;
 			if (!shipping.has(root)) {
 				// A new ship: check the whole branch from its fork point. It is part of the task, so a review round /verify
 				// already spent stays spent and its round counters carry on; later rounds of the ship run the checks only.
@@ -365,7 +368,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 				checked.delete(root);
 				shipping.add(root);
 			}
-			return text((await gate(ctx, false, root)) ?? "verify-gate: no changes on this branch to verify — passed.");
+			const none = since ? `verify-gate: no new changes since round ${since}; checks reused — passed.` : "verify-gate: no changes on this branch to verify — passed.";
+			return text((await gate(ctx, false, root)) ?? none);
 		},
 	});
 
