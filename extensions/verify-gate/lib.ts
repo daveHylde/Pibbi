@@ -67,10 +67,13 @@ export const REREVIEW_KEY = "pibbi.verifyGate.rereviewLines";
 // lines; over 150 re-reviews about 6% of them (16 of 275).
 export const REREVIEW_LINES = 150;
 
-// Test files: their lines do not count toward a re-review.
-const TEST = /(^|\/)(tests?|__tests__)\/|\.tests?\/|[._-](test|spec)\.\w+$|tests?\.cs$/i;
+// Test files: their lines do not count toward a re-review. C#'s `FooTests.cs`/`FooTest.cs` by their capital T
+// (case-sensitive), so `Latest.cs` or `Contest.cs` stay code.
+const TEST = /(^|\/)(tests?|__tests__)\/|\.tests?\/|[._-](test|spec)\.\w+$/i;
+const CS_TEST = /Tests?\.cs$/;
 // The changed lines of code files that are not tests: what a follow-up diff is sized by.
-export const followUpLines = (diff: FileChange[]): number => diff.filter(({ file }) => isCode(file) && !TEST.test(file)).reduce((n, c) => n + c.lines, 0);
+export const followUpLines = (diff: FileChange[]): number =>
+	diff.filter(({ file }) => isCode(file) && !TEST.test(file) && !CS_TEST.test(file)).reduce((n, c) => n + c.lines, 0);
 
 const verifyGateConfig = (json: string | undefined): any => {
 	try {
