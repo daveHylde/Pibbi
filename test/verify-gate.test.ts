@@ -8,7 +8,7 @@ import { expect } from "./expect.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 import { retryable } from "../extensions/verify-gate/lib.ts";
 import { execGroup } from "../extensions/group-exec.ts";
-import { CHECK_TIMEOUT_MS, checkConfig, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
+import { branchIssue, CHECK_TIMEOUT_MS, checkConfig, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 const tempDirs: string[] = [];
 async function tempDir(prefix: string, base = tmpdir()) {
@@ -234,6 +234,50 @@ test("reviewPrompts and provePrompt: each reviewer gets the scope and its own br
 		for (const s of hasNot) expect({ who, s, has: prompt.includes(s) }).toEqual({ who, s, has: false });
 	}
 	for (const r of ["CombinedReviewer", "StandardsReviewer", "SpecReviewer"] as const) expect(p[r]).toContain("`- <file>:<line> — <short text>`");
+});
+
+test("reviewPrompts adds the branch's issues to the spec block of Spec and Combined only; none leaves the prompts as they were", () => {
+	const scope = { root: "/r", base: "B", state: "S", files: ["a.ts"] };
+	const plain = reviewPrompts(scope, "change a.ts", "User: go", "NOTE");
+	expect(reviewPrompts(scope, "change a.ts", "User: go", "NOTE", "")).toEqual(plain);
+	const p = reviewPrompts(scope, "change a.ts", "User: go", "NOTE", "#12 Spec\nISSUE-TEXT");
+	for (const r of ["CombinedReviewer", "SpecReviewer"] as const) {
+		expect(p[r]).toContain("ISSUE-TEXT");
+		expect(p[r]).toContain("User: go"); // the conversation still counts
+		expect(p[r]).toContain("decisions recorded on them");
+	}
+	expect(p.StandardsReviewer).toBe(plain.StandardsReviewer);
+});
+
+test("branchIssue reads the issue number of `<n>-<slug>` and `spec/<n>-<slug>` branches only", () => {
+	const cases: [string | undefined, number | undefined][] = [
+		["spec/12-foo", 12],
+		["196-spec-review", 196],
+		["feature-x", undefined],
+		["12", undefined],
+		["spec/foo-12", undefined],
+		["other/12-foo", undefined],
+		[undefined, undefined],
+	];
+	for (const [branch, n] of cases) expect({ branch, n: branchIssue(branch) }).toEqual({ branch, n });
+});
+
+test("issuesText: each issue's title, body and comments in order, bounded per issue and overall; unreadable JSON skipped", () => {
+	const issue = (number: number, body: string, comments: string[]) =>
+		JSON.stringify({ number, title: `T${number}`, body, comments: comments.map((c, i) => ({ author: { login: `u${i}` }, body: c })) });
+	expect(issuesText([issue(12, "spec body", ["keep 4 KB", "vendor main"]), "not json", issue(13, "ticket body", [])])).toBe(
+		"#12 T12\nspec body\nComments, oldest first:\nu0: keep 4 KB\nu1: vendor main\n\n#13 T13\nticket body",
+	);
+	// A long body and thread: the body is cut, the newest comments kept within the issue's budget.
+	const long = issuesText([issue(1, "b".repeat(5000), [...Array.from({ length: 20 }, () => "old ".repeat(100)), "NEWEST"])], 3000);
+	expect(long.length).toBeLessThanOrEqual(3000);
+	expect(long).toContain("NEWEST");
+	expect(long).toContain("b…");
+	// Past the overall budget, later issues are dropped.
+	const many = issuesText(Array.from({ length: 20 }, (_, i) => issue(i + 1, "x".repeat(2000), [])), 3000, 10000);
+	expect(many.length).toBeLessThanOrEqual(10000);
+	expect(many).toContain("#1 T1");
+	expect(many).not.toContain("#20 T20");
 });
 
 test("repoReport: the round's status line per repo, and its full text with every report under its own heading", () => {
@@ -534,6 +578,9 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 	let reply: Reply = passReply;
 	const refused = new Set<string>(); // agent types pi-subagents no longer knows, as after a package update
 	const execs: { command: string; args: string[]; timeout?: number }[] = [];
+	// `gh` never reaches the network: each call is recorded and answered by `host.gh` (default: fails, as without auth).
+	const ghCalls: string[][] = [];
+	let gh: (args: string[]) => { code: number; stdout: string } = () => ({ code: 1, stdout: "" });
 	const order: string[] = []; // checks and reviewer spawns, in the order they started
 	const messages: string[] = [];
 	const usage: any[] = []; // what the gate reported to usage stats
@@ -571,6 +618,10 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		registerMessageRenderer: () => {},
 		sendMessage: (m: any) => messages.push(m.content),
 		exec: async (command: string, args: string[], opts: { cwd?: string; timeout?: number }) => {
+			if (command === "gh") {
+				ghCalls.push(args);
+				return { ...gh(args), stderr: "", killed: false };
+			}
 			const p = sh(command, args, opts.cwd);
 			return { code: p.status, stdout: p.stdout, stderr: p.stderr, killed: false };
 		},
@@ -604,6 +655,10 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		},
 		refused,
 		execs,
+		ghCalls,
+		set gh(g: (args: string[]) => { code: number; stdout: string }) {
+			gh = g;
+		},
 		order,
 		messages,
 		usage,
@@ -733,6 +788,64 @@ test("the reviewers' prompts: Standards skips what tooling enforces, Spec quotes
 	for (const p of [big.prompts.StandardsReviewer, big.prompts.SpecReviewer, small.prompts.CombinedReviewer]) {
 		expect(p).toContain("`- <file>:<line> — <short text>`");
 		expect(p).not.toContain("jev");
+	}
+});
+
+// gh's answers for spec #12 with ticket #13, each with a decision posted as a comment.
+const ghSpec = (args: string[]) => {
+	const view = (number: number, body: string, comment: string) => ({
+		code: 0,
+		stdout: JSON.stringify({ number, title: `Issue ${number}`, body, comments: [{ author: { login: "owner" }, body: comment }] }),
+	});
+	if (args[0] === "api" && args[1] === "repos/{owner}/{repo}/issues/12/sub_issues") return { code: 0, stdout: "13\n" };
+	if (args.slice(0, 3).join(" ") === "issue view 12") return view(12, "SPEC-BODY", "SPEC-DECISION");
+	if (args.slice(0, 3).join(" ") === "issue view 13") return view(13, "TICKET-BODY", "TICKET-DECISION");
+	return { code: 1, stdout: "" };
+};
+
+test("on a `spec/<n>-<slug>` branch the Spec and Combined reviewers get the issue, its sub-issues and their comments; `feature-x` gets none", async () => {
+	for (const [size, who] of [[lines(60), "SpecReviewer"], ["2\n", "CombinedReviewer"]] as const) {
+		const h = await gateHost(passing);
+		h.gh = ghSpec;
+		h.sh("git", ["checkout", "-qb", "spec/12-foo"]);
+		await h.write("a.ts", size);
+		await h.verify("");
+		for (const s of ["SPEC-BODY", "SPEC-DECISION", "TICKET-BODY", "TICKET-DECISION", "change a.ts"]) expect({ who, s, has: h.prompts[who].includes(s) }).toEqual({ who, s, has: true });
+		if (who === "SpecReviewer") expect(h.prompts.StandardsReviewer).not.toContain("SPEC-DECISION");
+		expect(h.messages.at(-1)).toContain("passed");
+	}
+	const plain = await gateHost(passing);
+	const other = await gateHost(passing);
+	other.gh = ghSpec;
+	other.sh("git", ["checkout", "-qb", "feature-x"]);
+	for (const h of [plain, other]) {
+		await h.write("a.ts", "2\n");
+		await h.verify("");
+	}
+	expect(other.ghCalls).toEqual([]);
+	expect(other.prompts.CombinedReviewer.replaceAll(other.dir, "DIR")).toBe(plain.prompts.CombinedReviewer.replaceAll(plain.dir, "DIR"));
+});
+
+test("a failing or missing gh leaves the spec block unchanged and the gate still runs", async () => {
+	const failures: [string, (args: string[]) => { code: number; stdout: string }][] = [
+		["fails", () => ({ code: 1, stdout: "" })],
+		["missing", () => {
+			throw new Error("spawn gh ENOENT");
+		}],
+		["garbage", () => ({ code: 0, stdout: "not json" })],
+	];
+	const plain = await gateHost(passing);
+	await plain.write("a.ts", "2\n");
+	await plain.verify("");
+	for (const [name, gh] of failures) {
+		const h = await gateHost(passing);
+		h.gh = gh;
+		h.sh("git", ["checkout", "-qb", "spec/12-foo"]);
+		await h.write("a.ts", "2\n");
+		await h.verify("");
+		expect({ name, called: h.ghCalls.length > 0 }).toEqual({ name, called: true });
+		expect({ name, prompt: h.prompts.CombinedReviewer.replaceAll(h.dir, "DIR") }).toEqual({ name, prompt: plain.prompts.CombinedReviewer.replaceAll(plain.dir, "DIR") });
+		expect(h.messages.at(-1)).toContain("passed");
 	}
 });
 
