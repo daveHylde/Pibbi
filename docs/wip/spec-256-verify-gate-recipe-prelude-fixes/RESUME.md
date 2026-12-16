@@ -16,19 +16,19 @@ Spec lists a landing order; tickets touching the same files are serialized, othe
 
 | # | Status |
 |---|---|
-| 206 | pending |
-| 254 | pending |
-| 255 | pending |
-| 196 | pending (after 206) |
-| 197 | pending (after 254, 255, 209) |
-| 209 | pending |
-| 198 | pending |
+| 206 | landed |
+| 254 | landed |
+| 255 | landed |
+| 196 | in flight (t196) |
+| 197 | in flight (t197) |
+| 209 | landed |
+| 198 | in flight (t198, diagnosing) |
 | 225 | pending (after 196) |
 
 ## Next step
 
-Dispatch frontier: 206, 254, 255, 209, 198.
+Land 196/197/198 as they finish; dispatch 225 after 196 lands. Draft PR #257. Merger brief /tmp/spec256-merger.md, implementer brief /tmp/spec256-implementer.md.
 
 ## Open decisions
 
-None.
+- #254 kept npm (bun install doesn't update package-lock.json); recipe re-indents lockfile with tabs after npm install + invariant test.
