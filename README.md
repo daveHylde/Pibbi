@@ -250,7 +250,7 @@ Two presets ship, and `developer` is the default.
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
 | `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all ten | icons, LSP, DAP, jev |
-| `designer` | `productivity`, `misc`, plus `catch`, `pibbi-daddy`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
+| `designer` | `productivity`, `misc`, plus `catch`, `pibbi-daddy`, `merge-train`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
 
 - `/role` rotates to the next role, `/role <name>` picks one, `/role list`
   shows every role, marks the active and the default one, and lists any
