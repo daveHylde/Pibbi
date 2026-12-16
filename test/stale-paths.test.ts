@@ -1,0 +1,82 @@
+/**
+ * A backticked repo path in Pibbi's prose must exist, so a moved or deleted file can't leave a stale claim behind.
+ *
+ * Covers only the mechanical part (paths); stale meaning stays with the reviewers and AGENTS.md's Stale claims rule.
+ */
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { test } from "node:test";
+import { expect } from "./expect.ts";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+/** Prose scanned. Excluded by omission, each for one reason:
+ * - Matt Pocock's suite folders (`skills/engineering|productivity|misc|in-progress`): verbatim upstream, not Pibbi's to edit.
+ * - CHANGELOG.md: history; it names paths as they were when each entry shipped.
+ * - `docs/specs/`, `docs/wip/`: history and scratch, not current claims.
+ */
+const SCANNED = /^(README\.md|THIRD-PARTY\.md|AGENTS\.md|docs\/(?!specs\/|wip\/).+\.md|skills\/pibbi\/.+|prompts\/[^/]+\.md)$/;
+/** Placeholder or glob characters: such a span is a pattern, not a path. */
+const PLACEHOLDER = /[<>*{$…]/;
+/** Spans that name a file in the user's repo, not Pibbi's, as `file: span`. */
+const OTHER_REPO_SPANS = new Set([
+	// spin-up-local's example of where a target repo keeps its local-dev doc.
+	"skills/pibbi/spin-up-local/SKILL.md: docs/dev/local-dev.md",
+]);
+
+/** Backticked spans in `text` that name a path under one of `topDirs`, with any `:line` suffix stripped. */
+function repoPaths(text: string, topDirs: Set<string>): string[] {
+	const paths: string[] = [];
+	for (const [, span] of text.matchAll(/`([^`\n]+)`/g)) {
+		const top = /^([^/\s]+)\//.exec(span)?.[1];
+		// A span with whitespace is a command or a phrase, not a bare path.
+		if (top === undefined || !topDirs.has(top) || PLACEHOLDER.test(span) || /\s/.test(span)) continue;
+		paths.push(span.replace(/(:\d+)+$/, ""));
+	}
+	return paths;
+}
+
+/** `file: path` for every backticked repo path in the scanned files of `root` that doesn't exist. */
+function stalePaths(root: string): string[] {
+	const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8" })
+		.split("\n")
+		.filter((file) => file !== "" && fs.existsSync(path.join(root, file)));
+	const topDirs = new Set(files.filter((file) => file.includes("/")).map((file) => file.split("/")[0]));
+	const stale: string[] = [];
+	for (const file of files.filter((f) => SCANNED.test(f))) {
+		for (const p of repoPaths(fs.readFileSync(path.join(root, file), "utf8"), topDirs)) {
+			if (!fs.existsSync(path.join(root, p))) stale.push(`${file}: ${p}`);
+		}
+	}
+	return stale;
+}
+
+test("every backticked repo path in Pibbi's prose exists", () => {
+	expect(stalePaths(ROOT)).toEqual([]);
+});
+
+test("a planted backticked path to a missing file is flagged; excluded and placeholder spans are not", () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "stale-paths-"));
+	try {
+		execFileSync("git", ["init", "-q"], { cwd: root });
+		const write = (file: string, text: string): void => {
+			fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+			fs.writeFileSync(path.join(root, file), text);
+		};
+		write("scripts/real.ts", "");
+		write(
+			"README.md",
+			"See `scripts/real.ts:12`, `scripts/` and `scripts/gone.ts`; patterns `scripts/*.ts`, `scripts/<name>.ts` and `nowhere/x.ts` are skipped.",
+		);
+		write("CHANGELOG.md", "Moved `scripts/old.ts`.");
+		write("docs/specs/1.md", "Was `scripts/old.ts`.");
+		write("skills/engineering/tdd/SKILL.md", "Upstream `scripts/upstream.ts`.");
+		write("docs/guide.md", "Run `scripts/missing.ts:3`.");
+		expect(stalePaths(root).sort()).toEqual(["README.md: scripts/gone.ts", "docs/guide.md: scripts/missing.ts"]);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
