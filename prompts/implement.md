@@ -8,7 +8,7 @@ Use the `implement` skill: read its `SKILL.md` and follow it. Context: $ARGUMENT
 Pibbi adds, the first four before the skill starts:
 
 - **Published ticket only.** Work from a published ticket (an issue or a ticket file). None → stop; tell the user to run `/to-spec` or `/to-tickets`.
-- **Own worktree.** Branch `<n>-<slug>` (ticket title, kebab-case, ≤5 words) in its own worktree. Base: `origin/spec/<spec-n>-…` when the ticket has a parent spec and that branch exists, else `origin/main`. The skill's "current branch" is this one.
+- **Own worktree.** Branch `<n>-<slug>` (ticket title, kebab-case, ≤5 words) in its own worktree. Base: `origin/spec/<spec-n>-…` when the ticket has a parent spec and that branch exists, else `origin/main`. The skill's "current branch" is this one. A ticket that clearly changes code creates the worktree first. A ticket whose output is not a code change (investigation, measurement, triage): work read-only from the current checkout and create the branch and worktree at its first file change, if any. Until then the `RESUME.md` state goes in your report to whoever dispatched you, or an issue comment, not a file.
 - **Exists → resume.** Branch or worktree exists → read its `RESUME.md` and continue from its next step. Never recreate it.
 - **RESUME.md.** Write `docs/wip/<branch, / → ->/RESUME.md` right after creating the worktree, before anything else: a usage limit can end any session. Issue link (from `gh issue view <n> --json url`, never guessed), worktree path, state, next step, open decisions. Update it at every stop; delete it in the finishing commit.
 - **Testing skill.** Before the first test, load the testing skill the repo's `AGENTS.md` names for each layer touched.
