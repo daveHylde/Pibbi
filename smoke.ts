@@ -929,15 +929,16 @@ async function checkUpdatePath(pi: string, root: string): Promise<void> {
 		),
 	);
 
-	// Launch two: the update. Pi must draw the new entry and record the version.
+	// Launch two: the update. Pi must draw the new entry and record the version; wait for both,
+	// as Pi is killed once done and saves nothing after.
 	const second = await runInteractive({
 		pi,
 		script,
 		agentDir,
 		cwd,
-		done: (output) => output.includes("Extension Updates"),
+		done: async (output) => output.includes("Extension Updates") && recordedFor(await readSettings())?.[1] === version,
 	});
-	check('the next launch shows the "Extension Updates" block', second.seen, second.output.slice(-400) || "no output");
+	check('the next launch shows the "Extension Updates" block', second.output.includes("Extension Updates"), second.output.slice(-400) || "no output");
 	check(
 		`the update block carries the v${version} entry`,
 		second.output.includes(`${name} [${version}]`),

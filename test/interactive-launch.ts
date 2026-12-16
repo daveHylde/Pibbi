@@ -5,6 +5,9 @@
  */
 
 import { spawn } from "node:child_process";
+import { promises as fs } from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 
 /** ANSI, OSC and Kitty-graphics escapes stripped, so TUI output reads as text. */
 function plainText(output: string): string {
@@ -18,7 +21,10 @@ function plainText(output: string): string {
 /**
  * Launch Pi with a pty, so its interactive startup runs — the only place Pi
  * draws the "Extension Updates" block and records a package's changelog
- * version. Kills the child once `done()` agrees or the deadline passes.
+ * version. Kills Pi once `done()` agrees or the deadline passes, and returns
+ * only once it is gone: script(1) starts Pi in a session of its own, so killing
+ * script leaves Pi running, and a Pi left running saves its settings again
+ * later, over whatever the caller writes next.
  */
 export async function runInteractive(options: {
 	pi: string;
@@ -31,12 +37,16 @@ export async function runInteractive(options: {
 	const timeoutMs = options.timeoutMs ?? 45_000;
 	let output = "";
 	let seen = false;
+	const pidDir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-launch-"));
+	const pidFile = path.join(pidDir, "pi.pid");
 
+	// The shell records its pid first: `exec` keeps it, so it is Pi's pid and process group.
 	// A big enough screen that Pi draws the whole update block (the fullscreen TUI
 	// never draws a heading scrolled above the viewport), and a shell line
 	// quoted for whichever `script` this host has: util-linux takes `-c`, the BSD
 	// one takes the command as trailing arguments.
-	const line = `stty rows 150 cols 150; exec '${options.pi.replace(/'/g, "'\\''")}' --no-session`;
+	const quote = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
+	const line = `echo $$ > ${quote(pidFile)}; stty rows 150 cols 150; exec ${quote(options.pi)} --no-session`;
 	const args =
 		process.platform === "darwin" ? ["-q", "/dev/null", "sh", "-c", line] : ["-q", "-c", line, "/dev/null"];
 
@@ -53,9 +63,9 @@ export async function runInteractive(options: {
 	});
 	child.stderr.resume();
 
-	const stop = (): void => {
+	const kill = (pid: number): void => {
 		try {
-			process.kill(-child.pid!, "SIGKILL");
+			process.kill(pid, "SIGKILL");
 		} catch {
 			/* already gone */
 		}
@@ -71,7 +81,6 @@ export async function runInteractive(options: {
 			}
 			if (!seen && Date.now() < deadline) return;
 			clearInterval(timer);
-			stop();
 			resolve();
 		}, 200);
 		child.on("close", () => {
@@ -82,6 +91,23 @@ export async function runInteractive(options: {
 			output += chunk.toString("utf8");
 		});
 	});
+
+	const piPid = Number(await fs.readFile(pidFile, "utf8").catch(() => ""));
+	if (piPid > 0) kill(-piPid);
+	kill(-child.pid!);
+	await fs.rm(pidDir, { recursive: true, force: true });
+	const running = (): boolean => {
+		try {
+			process.kill(piPid, 0);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+	for (const end = Date.now() + 10_000; piPid > 0 && running(); ) {
+		if (Date.now() > end) throw new Error(`pi (pid ${piPid}) still runs 10s after SIGKILL`);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
 
 	return { output: plainText(output), seen };
 }
