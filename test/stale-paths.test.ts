@@ -79,7 +79,7 @@ test("a planted backticked path to a missing file is flagged; excluded and place
 		write("CHANGELOG.md", "Moved `scripts/old.ts`.");
 		write("docs/specs/1.md", "Was `scripts/old.ts`.");
 		write("skills/engineering/tdd/SKILL.md", "Upstream `scripts/upstream.ts`.");
-		write("docs/guide.md", "Run `scripts/missing.ts:3`.");
+		write("docs/guide.md", "Run `scripts/missing.ts:3`; notes go in `docs/wip/<branch>/RESUME.md` under `docs/wip/`.");
 		expect(stalePaths(root).sort()).toEqual(["README.md: scripts/gone.ts", "docs/guide.md: scripts/missing.ts"]);
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
