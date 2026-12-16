@@ -22,11 +22,11 @@ issue by its full GitHub URL. Run it locally with
 ## narumiruna's pi-starship
 
 - Source: <https://github.com/narumiruna/pi-extensions>, directory `packages/pi-starship`
-  (npm [`@narumitw/pi-starship`](https://www.npmjs.com/package/@narumitw/pi-starship) 0.68.1)
+  (npm [`@narumitw/pi-starship`](https://www.npmjs.com/package/@narumitw/pi-starship) 0.70.2)
 - License: MIT, Copyright (c) 2026 narumiruna — full text in
   [`vendor/pi-starship/LICENSE`](vendor/pi-starship/LICENSE)
-- Vendored commit: `672e151a038e98eca787bb605dbe7f9ae5d55c4b` (2026-12-01, upstream
-  v0.68.1, npm published 2026-12-02)
+- Vendored commit: `eec7c5c7a23f0d286f72fe75ec334e7593a023d5` (2026-12-14, upstream
+  v0.70.2, npm published 2026-12-14)
 - Vendored into: `vendor/pi-starship/`
 
 pi-starship is the statusline: it renders Pi's footer from Starship-style TOML,
@@ -79,7 +79,7 @@ On an upstream release, re-vendor the published tarball and record the new
 commit in this file and the CHANGELOG entry, in the same commit:
 
 ```bash
-V=0.69.0                                   # the release to take
+V=0.71.0                                   # the release to take
 npm pack @narumitw/pi-starship@$V          # → narumitw-pi-starship-$V.tgz
 tar -xzf narumitw-pi-starship-$V.tgz       # → package/
 rm -rf vendor/pi-starship                  # the whole tree, patches included
@@ -242,10 +242,10 @@ the smoke asserts a real Pi offers `ask_user_question` from the vendored entry.
 ## lnilluv's pi-opencode-go-rotation
 
 - Source: <https://github.com/lnilluv/pi-opencode-go-rotation> (npm
-  [`@lnilluv/pi-opencode-go-rotation`](https://www.npmjs.com/package/@lnilluv/pi-opencode-go-rotation) 1.5.3)
+  [`@lnilluv/pi-opencode-go-rotation`](https://www.npmjs.com/package/@lnilluv/pi-opencode-go-rotation) 1.6.0)
 - License: MIT, Copyright (c) 2026 lnilluv — full text in
   [`vendor/pi-opencode-go-rotation/LICENSE`](vendor/pi-opencode-go-rotation/LICENSE)
-- Vendored from: the published npm tarball, 1.5.3 (its built `dist/`, the only
+- Vendored from: the published npm tarball, 1.6.0 (its built `dist/`, the only
   tree upstream publishes)
 - Vendored into: `vendor/pi-opencode-go-rotation/`
 
@@ -255,8 +255,9 @@ registers `./vendor/pi-opencode-go-rotation/dist/index.js` in its manifest, so a
 second copy in `settings.json` `packages` (the npm package or the old local path
 fork) double-rotates and `/pibbi doctor` reports it as a twin.
 
-The copy carries eight local patches to the stall watchdog — a stall is not a
-key-health signal, it rotates once and re-arms the turn with `Continue.` — all in
+The copy carries nine local patches to the stall watchdog — a stall is not a
+key-health signal, it rotates once (or stays on a free home key) and re-arms the
+turn with `Continue.` — all in
 `dist/index.js` (plus one line in `dist/index.d.ts`). Each is listed, with the
 failure it fixes, in
 [`vendor/pi-opencode-go-rotation/PATCHES.md`](vendor/pi-opencode-go-rotation/PATCHES.md),
@@ -315,17 +316,22 @@ registration. Its pure half, `extensions/tool-rows-lib.ts`, *is* typechecked.
 ## Ryan Gapac's pi-typesafe
 
 - Source: <https://github.com/DevMortimer/pi-typesafe> (npm
-  [`pi-typesafe`](https://www.npmjs.com/package/pi-typesafe) 0.9.1)
+  [`pi-typesafe`](https://www.npmjs.com/package/pi-typesafe) 0.19.0)
 - License: MIT — full text in [`vendor/pi-typesafe/LICENSE`](vendor/pi-typesafe/LICENSE)
-- Vendored into: `vendor/pi-typesafe/dist/` (the library modules only: `client`, `schema`,
-  `errors`, `backends`, `batch`, `credentials`, `auth`, `usage`, with their `.d.ts`)
+- Vendored into: `vendor/pi-typesafe/dist/` (the library modules `extensions/jev.ts` imports —
+  `client`, `schema`, `errors` — and everything they import: `attribution`, `atomic`, `auth`,
+  `backends`, `batch`, `credentials`, `local-model`, `trace`, `usage`, `warden-s1-daemon`,
+  `warden-s1-mlx-worker`, plus `warden-s1-onnx-worker`, which the daemon loads by path; each
+  with its `.d.ts`)
 - Used by: `extensions/jev.ts`
 
-Vendored rather than depended on because the package's peer ranges (`@earendil-works/pi-*`
-`>=0.85.1 <1`) fail npm resolution on Pi 1.x; the copied files are unmodified. Pi's own
-extension, `/typesafe` command, UI and login flow are not carried. The client's one runtime
-dependency, `@typesafe-ai/sdk`, is an exact-pinned dependency (below); `typebox` comes from
-Pi. To refresh: copy the listed `dist/` files and `LICENSE` from the new release and rerun
+Vendored because the package's peer ranges (`@earendil-works/pi-*` `>=0.85.1 <1`) failed npm
+resolution on Pi 1.x. Since 0.19.0 they read `<2`, so a dependency would now resolve, but its
+root export lacks `safeError`, which jev uses; the copy stays until that move is worth it. The
+copied files are unmodified. Pi's own extension, `/typesafe` command, UI and login flow are not
+carried. The client's one runtime dependency, `@typesafe-ai/sdk`, is an exact-pinned
+dependency (below); `typebox` comes from Pi. To refresh: copy the listed `dist/` files (and any
+new module they import) and `LICENSE` from the new release, and rerun
 `node --experimental-strip-types --test test/jev.test.ts`.
 
 ## Matt Pocock's skills
@@ -392,13 +398,13 @@ entries. Each keeps its upstream licence; the copies in `node_modules` carry the
 | `@tintinweb/pi-subagents` | 0.26.3 | MIT |
 | `@juicesharp/rpiv-todo` | 2.16.0 | MIT |
 | `@juicesharp/rpiv-config` | 2.16.0 | MIT |
-| `@narumitw/pi-tui-kit` | 0.75.1 | MIT |
+| `@narumitw/pi-tui-kit` | 0.78.0 | MIT |
 | `pi-btw` | 0.8.1 | MIT |
 | `pi-chrome` | 0.15.57 | MIT |
 | `pi-hermes-memory` | 0.11.0 | MIT |
 | `pi-mcp-adapter` | 7.0.1 | MIT |
 | `pi-web-access` | 0.48.0 | MIT |
-| `@typesafe-ai/sdk` | 0.6.0 | MIT |
+| `@typesafe-ai/sdk` | 0.7.0 | MIT |
 | `re2js` | 2.10.0 | MIT |
 | `semver` | 7.8.6 | ISC |
 | `smol-toml` | 1.9.1 | BSD-3-Clause |

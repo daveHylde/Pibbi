@@ -144,17 +144,31 @@ function getQuotaBlockedTargets(config, now, skipKeyIndex) {
     }
     return targets;
 }
+function isKeyAvailable(config, keyIndex, now) {
+    if (getQuotaBlockedUntil(config, keyIndex, now) !== undefined)
+        return false;
+    const cooldownStart = config.cooldowns[keyIndex];
+    return cooldownStart === undefined || now - cooldownStart >= getCooldownMs(config);
+}
+/** The home key, when it is set and usable; manual switches away from it are refused then. */
+function getAvailableHomeKeyIndex(config, now) {
+    const home = config.homeKeyIndex;
+    return home !== undefined && home < config.keys.length && isKeyAvailable(config, home, now) ? home : undefined;
+}
 function pickAvailableKeyIndex(config, now = Date.now()) {
-    const cdMs = getCooldownMs(config);
+    const home = getAvailableHomeKeyIndex(config, now);
+    if (home !== undefined)
+        return home;
     for (let i = 0; i < config.keys.length; i++) {
         const idx = (config.activeKeyIndex + i) % config.keys.length;
-        if (getQuotaBlockedUntil(config, idx, now) !== undefined)
-            continue;
-        const cooldownStart = config.cooldowns[idx];
-        if (cooldownStart === undefined || now - cooldownStart >= cdMs)
+        if (isKeyAvailable(config, idx, now))
             return idx;
     }
     return undefined;
+}
+function formatHomeHold(config, home) {
+    const name = config.keys[home]?.name || `key-${home + 1}`;
+    return `Home key ${name} is available, so OpenCode stays on it. Use /opencode home off to switch freely.`;
 }
 function rotateToNextKey(config, options = {}) {
     if (config.keys.length === 0)
@@ -281,8 +295,14 @@ function sanitizeReasoningPayload(payload) {
     return request;
 }
 const lastAppliedRuntimeKeys = new WeakMap();
+/**
+ * Pi has no public extension API for runtime API keys. Older Pi exposes the key
+ * store as `modelRegistry.authStorage`; Pi 0.80.8+ keeps it on the private
+ * `runtime` field, so the registry is accepted as a plain object and read here.
+ */
 function getRuntimeKeyStore(modelRegistry) {
-    const store = modelRegistry.authStorage ?? modelRegistry.runtime;
+    const registry = modelRegistry;
+    const store = registry.authStorage ?? registry.runtime;
     if (!store)
         throw new Error("Model registry does not expose runtime API key storage");
     return store;
@@ -633,7 +653,8 @@ function formatStatus(config, now = Date.now()) {
             if (remaining > 0)
                 tag = ` [cooldown ${Math.ceil(remaining / 60_000)}m]`;
         }
-        return `${marker} ${i + 1}. ${key.name}${tag}`;
+        const home = i === config.homeKeyIndex ? " (home)" : "";
+        return `${marker} ${i + 1}. ${key.name}${home}${tag}`;
     }).join("\n")}\n${watchdogStatus}`;
 }
 function formatDuration(ms) {
@@ -683,6 +704,8 @@ export function createOpencodeGoRotationExtension(options = {}) {
         let usageDecisionEpoch = 0;
         let requestRateLimitState;
         const watchdogEvents = [];
+        /** Key currently advertised through the provider registry, if any. */
+        let registeredProviderKey;
         const now = () => options.clock?.now() ?? Date.now();
         const fetchApi = options.fetch ?? globalThis.fetch.bind(globalThis);
         function formatConfigError(error) {
@@ -708,6 +731,7 @@ export function createOpencodeGoRotationExtension(options = {}) {
                 const updated = updateConfig(mutator);
                 config = updated.config;
                 configError = undefined;
+                syncRegisteredProvider();
                 return updated.result;
             }
             catch (error) {
@@ -720,6 +744,34 @@ export function createOpencodeGoRotationExtension(options = {}) {
                 return true;
             ctx.ui.notify(`OpenCode: ${configError}. No configuration was changed.`, "error");
             return false;
+        }
+        /**
+         * Advertise the current key through the provider registry.
+         *
+         * Pi resolves `enabledModels`/scoped models during startup, before
+         * `session_start` runs, so a runtime key applied there is too late: every
+         * configured opencode-go pattern fails to match and the saved selection is
+         * dropped. Registering a key at load time marks the provider as configured
+         * for startup selection; the per-request runtime override still rotates keys.
+         */
+        function syncRegisteredProvider() {
+            const api = pi;
+            if (typeof api.registerProvider !== "function")
+                return;
+            const availableIndex = pickAvailableKeyIndex(config, now());
+            const entry = (availableIndex === undefined ? config.keys[config.activeKeyIndex] : config.keys[availableIndex])
+                ?? config.keys[0];
+            if (!entry) {
+                if (registeredProviderKey !== undefined) {
+                    registeredProviderKey = undefined;
+                    api.unregisterProvider?.(PROVIDER);
+                }
+                return;
+            }
+            if (entry.key === registeredProviderKey)
+                return;
+            registeredProviderKey = entry.key;
+            api.registerProvider(PROVIDER, { apiKey: entry.key });
         }
         function applySynchronizedActiveKey(ctx) {
             if (!refreshConfig())
@@ -735,7 +787,9 @@ export function createOpencodeGoRotationExtension(options = {}) {
                 if (selectedIndex === undefined)
                     return undefined;
             }
-            return applyActiveKey(config, ctx.modelRegistry, now());
+            const keyName = applyActiveKey(config, ctx.modelRegistry, now());
+            syncRegisteredProvider();
+            return keyName;
         }
         function invalidateAutomaticDecisions() {
             usageDecisionEpoch++;
@@ -928,7 +982,7 @@ export function createOpencodeGoRotationExtension(options = {}) {
             while (watchdogEvents.length > 10)
                 watchdogEvents.shift();
         }
-        function rotateForWatchdog(ctx, timeoutInfo, rateLimitAlreadyRotated) {
+        function rotateForWatchdog(ctx, timeoutInfo, rateLimitAlreadyRotated, requestKey) {
             if (!refreshConfig())
                 return { rotated: false };
             const currentTime = now();
@@ -941,7 +995,18 @@ export function createOpencodeGoRotationExtension(options = {}) {
                 return { rotated: false };
             if (shouldRotateAfterWatchdogTimeout(timeoutInfo, rateLimitAlreadyRotated)) {
                 const previousIndex = config.activeKeyIndex;
-                const nextIndex = mutateSharedConfig((freshConfig) => rotateToNextKey(freshConfig, { now: currentTime, cooldown: !stallLike }));
+                const nextIndex = mutateSharedConfig((freshConfig) => {
+                    // Another session may have switched the shared selection (for example back to the
+                    // home key) while this request ran; the stalled key is then no longer the active one,
+                    // so the retry uses the current key instead of benching it.
+                    if (requestKey !== undefined && freshConfig.keys[freshConfig.activeKeyIndex]?.key !== requestKey)
+                        return undefined;
+                    // A stall leaves no cooldown, so an available home key would win the next
+                    // applyActiveKey anyway: stay on it and let the re-arm retry it.
+                    if (stallLike && getAvailableHomeKeyIndex(freshConfig, currentTime) === freshConfig.activeKeyIndex)
+                        return undefined;
+                    return rotateToNextKey(freshConfig, { now: currentTime, cooldown: !stallLike });
+                });
                 if (nextIndex === undefined)
                     return { keyName: applyActiveKey(config, ctx.modelRegistry, currentTime), rotated: false };
                 const rotated = nextIndex !== previousIndex;
@@ -955,6 +1020,7 @@ export function createOpencodeGoRotationExtension(options = {}) {
             if (!refreshConfig())
                 return;
             applyActiveKey(config, ctx.modelRegistry, now());
+            const requestKey = lastAppliedRuntimeKeys.get(ctx.modelRegistry);
             stopWatchdog();
             resetWatchdogAbortState();
             clearWatchdogTimeoutGuard();
@@ -975,7 +1041,7 @@ export function createOpencodeGoRotationExtension(options = {}) {
                         idleForMs: idleMs,
                     };
                     const previousKey = config.keys[config.activeKeyIndex]?.name;
-                    const rotation = rotateForWatchdog(ctx, timeoutInfo, rateLimitAlreadyHandled);
+                    const rotation = rotateForWatchdog(ctx, timeoutInfo, rateLimitAlreadyHandled, requestKey);
                     watchdogTimeoutInfo = timeoutInfo;
                     recordWatchdogEvent({
                         time: now(),
@@ -1010,6 +1076,11 @@ export function createOpencodeGoRotationExtension(options = {}) {
             });
             return imported === true;
         }
+        // Resolve the active key before Pi's startup model selection runs, so saved
+        // enabledModels/scoped models keep matching this provider. The runtime key
+        // override still follows rotations per request.
+        refreshConfig();
+        syncRegisteredProvider();
         pi.on("session_start", async (event, ctx) => {
             lastAppliedRuntimeKeys.delete(ctx.modelRegistry);
             invalidateAutomaticDecisions();
@@ -1309,6 +1380,7 @@ export function createOpencodeGoRotationExtension(options = {}) {
                     ["events", "recent rotations and timeouts"],
                     ["use", "<n> switch to key n"],
                     ["next", "rotate to the next free key"],
+                    ["home", "[<n>|off] keep to key n while it is free"],
                     ["add", "<name> <key> add a key"],
                     ["rm", "<n> remove key n"],
                     ["reset", "clear cooldowns"],
@@ -1323,9 +1395,11 @@ export function createOpencodeGoRotationExtension(options = {}) {
                 }
                 const [, sub, arg] = m;
                 let opts = [];
-                if (sub === "use" || sub === "rm" || sub === "remove") {
+                if (sub === "use" || sub === "rm" || sub === "remove" || sub === "home") {
                     refreshConfig();
                     opts = config.keys.map((k, i) => [String(i + 1), `${k.name}${i === config.activeKeyIndex ? " (active)" : ""}`]);
+                    if (sub === "home")
+                        opts.push(["off", "switch keys freely"]);
                 }
                 else if (sub === "watchdog")
                     opts = [["status", ""], ["on", ""], ["off", ""], ["90", "seconds idle"]];
@@ -1366,6 +1440,9 @@ export function createOpencodeGoRotationExtension(options = {}) {
                             if (isNaN(targetIndex) || targetIndex < 0 || targetIndex >= freshConfig.keys.length) {
                                 return { error: `Invalid index. Use 1-${freshConfig.keys.length}.` };
                             }
+                            const home = getAvailableHomeKeyIndex(freshConfig, now());
+                            if (home !== undefined && home !== targetIndex)
+                                return { error: formatHomeHold(freshConfig, home) };
                             freshConfig.activeKeyIndex = targetIndex;
                             delete freshConfig.cooldowns[targetIndex];
                             delete freshConfig.quotaBlockedUntil[targetIndex];
@@ -1389,7 +1466,11 @@ export function createOpencodeGoRotationExtension(options = {}) {
                         const result = mutateSharedConfig((freshConfig) => {
                             if (freshConfig.keys.length === 0)
                                 return { error: "No keys configured. Use /opencode add <name> <key>." };
-                            freshConfig.activeKeyIndex = (freshConfig.activeKeyIndex + 1) % freshConfig.keys.length;
+                            const nextIndex = (freshConfig.activeKeyIndex + 1) % freshConfig.keys.length;
+                            const home = getAvailableHomeKeyIndex(freshConfig, now());
+                            if (home !== undefined && home !== nextIndex)
+                                return { error: formatHomeHold(freshConfig, home) };
+                            freshConfig.activeKeyIndex = nextIndex;
                             delete freshConfig.cooldowns[freshConfig.activeKeyIndex];
                             delete freshConfig.quotaBlockedUntil[freshConfig.activeKeyIndex];
                             return { index: freshConfig.activeKeyIndex };
@@ -1405,6 +1486,46 @@ export function createOpencodeGoRotationExtension(options = {}) {
                         }
                         const keyName = applyActiveKey(config, ctx.modelRegistry, now());
                         ctx.ui.notify(`Switched to ${keyName}`, "info");
+                        break;
+                    }
+                    case "home": {
+                        const arg = parts[1];
+                        if (arg === undefined) {
+                            const home = config.homeKeyIndex;
+                            ctx.ui.notify(home === undefined ? "No home key set." : `Home key: ${home + 1}. ${config.keys[home]?.name}`, "info");
+                            break;
+                        }
+                        invalidateAutomaticDecisions();
+                        const homeIndex = arg === "off" ? undefined : parseInt(arg, 10) - 1;
+                        const result = mutateSharedConfig((freshConfig) => {
+                            if (homeIndex === undefined) {
+                                delete freshConfig.homeKeyIndex;
+                                return { cleared: true };
+                            }
+                            if (isNaN(homeIndex) || homeIndex < 0 || homeIndex >= freshConfig.keys.length) {
+                                return { error: `Invalid index. Use 1-${freshConfig.keys.length} or off.` };
+                            }
+                            freshConfig.homeKeyIndex = homeIndex;
+                            freshConfig.activeKeyIndex = homeIndex;
+                            delete freshConfig.cooldowns[homeIndex];
+                            delete freshConfig.quotaBlockedUntil[homeIndex];
+                            return { index: homeIndex };
+                        });
+                        if (!result) {
+                            if (configError)
+                                ctx.ui.notify(`OpenCode: ${configError}.`, "error");
+                            return;
+                        }
+                        if ("error" in result && typeof result.error === "string") {
+                            ctx.ui.notify(result.error, "warning");
+                            return;
+                        }
+                        if ("cleared" in result) {
+                            ctx.ui.notify("Home key cleared", "info");
+                            break;
+                        }
+                        const keyName = applyActiveKey(config, ctx.modelRegistry, now());
+                        ctx.ui.notify(`Home key set to ${keyName}`, "info");
                         break;
                     }
                     case "add": {
@@ -1446,6 +1567,10 @@ export function createOpencodeGoRotationExtension(options = {}) {
                                 freshConfig.activeKeyIndex = 0;
                             else if (removeIndex < freshConfig.activeKeyIndex)
                                 freshConfig.activeKeyIndex--;
+                            if (freshConfig.homeKeyIndex === removeIndex)
+                                delete freshConfig.homeKeyIndex;
+                            else if (freshConfig.homeKeyIndex !== undefined && removeIndex < freshConfig.homeKeyIndex)
+                                freshConfig.homeKeyIndex--;
                             return { removedName: removed.name, count: freshConfig.keys.length };
                         });
                         if (!result) {
@@ -1543,7 +1668,7 @@ export function createOpencodeGoRotationExtension(options = {}) {
                         break;
                     }
                     default:
-                        ctx.ui.notify("Usage: /opencode [status|usage|quota|events|use <n>|next|add <name> <key>|rm <n>|reset|cooldown <min>|watchdog [status|on|off|<seconds>]]", "info");
+                        ctx.ui.notify("Usage: /opencode [status|usage|quota|events|use <n>|next|home [<n>|off]|add <name> <key>|rm <n>|reset|cooldown <min>|watchdog [status|on|off|<seconds>]]", "info");
                 }
             },
         });

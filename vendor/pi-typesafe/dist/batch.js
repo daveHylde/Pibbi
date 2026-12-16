@@ -1,7 +1,30 @@
 import { TypeSafeIntegrationError } from "./errors.js";
-import { DEFAULT_MAX_QUESTIONS, prepareEvaluationRequest } from "./schema.js";
+import { resolveBackend } from "./backends.js";
+import { DEFAULT_BACKEND_LIMITS, prepareEvaluationRequest } from "./schema.js";
 /** Default number of requests in flight. TypeSafe answers in isolation, so a small pool is enough. */
 export const DEFAULT_CONCURRENCY = 4;
+// First stop transition wins so a late signal abort during drain cannot overwrite a prior stop cause.
+function transitionPool(state, reason, cause) {
+    if (state.status === "stopping")
+        return state;
+    return cause === undefined ? { status: "stopping", reason } : { status: "stopping", reason, cause };
+}
+function skippedItem(index, reason, cause) {
+    if (reason === "aborted") {
+        return {
+            status: "skipped",
+            ok: false,
+            skipped: true,
+            skipReason: "aborted",
+            index,
+            error: new TypeSafeIntegrationError("aborted", "TypeSafe batch cancelled before this request was submitted."),
+        };
+    }
+    const error = cause instanceof TypeSafeIntegrationError && cause.code === "budget"
+        ? new TypeSafeIntegrationError("budget", "TypeSafe batch stopped after a budget limit was reached; this request was not submitted.")
+        : new TypeSafeIntegrationError("aborted", "TypeSafe batch stopped after a failed request; this request was not submitted.");
+    return { status: "skipped", ok: false, skipped: true, skipReason: "stopped", index, error };
+}
 /**
  * Run `worker` over `items` with bounded concurrency, preserving input order. Never throws: every item comes back as a
  * settled result. This is the pool the client's batching methods use, exported so script authors stop hand-rolling one.
@@ -10,31 +33,45 @@ export async function fanOut(items, worker, options = {}) {
     const concurrency = Math.max(1, Math.floor(options.concurrency ?? DEFAULT_CONCURRENCY));
     const results = new Array(items.length);
     let next = 0;
-    let stopped = false;
+    const pool = { state: { status: "running" } };
+    const stopPool = (reason, cause) => {
+        pool.state = transitionPool(pool.state, reason, cause);
+    };
+    const onAbort = () => { stopPool("aborted"); };
+    if (options.signal?.aborted)
+        stopPool("aborted");
+    else
+        options.signal?.addEventListener?.("abort", onAbort, { once: true });
     const run = async () => {
-        while (!stopped) {
+        while (pool.state.status === "running") {
+            if (options.signal?.aborted) {
+                stopPool("aborted");
+                return;
+            }
             const index = next++;
             if (index >= items.length)
                 return;
-            if (options.signal?.aborted) {
-                stopped = true;
-                return;
-            }
             try {
-                results[index] = { ok: true, index, value: await worker(items[index], index) };
+                results[index] = { status: "succeeded", ok: true, index, value: await worker(items[index], index) };
             }
             catch (error) {
-                results[index] = { ok: false, index, error, skipped: false };
+                results[index] = { status: "failed", ok: false, skipped: false, index, error };
                 if (options.stopOn?.(error))
-                    stopped = true;
+                    stopPool("stopped", error);
             }
         }
     };
-    await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, run));
-    const reason = options.signal?.aborted ? "TypeSafe batch cancelled before this request was submitted." : "TypeSafe batch stopped after a failed request; this request was not submitted.";
-    for (let index = 0; index < items.length; index++) {
-        if (!results[index])
-            results[index] = { ok: false, index, error: new TypeSafeIntegrationError("aborted", reason), skipped: true };
+    try {
+        await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, run));
+    }
+    finally {
+        options.signal?.removeEventListener?.("abort", onAbort);
+    }
+    if (pool.state.status === "stopping") {
+        for (let index = 0; index < items.length; index++) {
+            if (!results[index])
+                results[index] = skippedItem(index, pool.state.reason, pool.state.cause);
+        }
     }
     return results;
 }
@@ -46,16 +83,20 @@ function summarize(results, elapsedMs) {
     let skipped = 0;
     let model;
     for (const result of results) {
-        if (!result.ok) {
-            if (result.skipped)
+        switch (result.status) {
+            case "succeeded":
+                succeeded++;
+                Object.assign(answers, result.value.answers);
+                inputTokens += result.value.usage.input_tokens ?? 0;
+                outputTokens += result.value.usage.output_tokens ?? 0;
+                model ??= result.value.model;
+                break;
+            case "skipped":
                 skipped++;
-            continue;
+                break;
+            case "failed":
+                break;
         }
-        succeeded++;
-        Object.assign(answers, result.value.answers);
-        inputTokens += result.value.usage.input_tokens;
-        outputTokens += result.value.usage.output_tokens;
-        model ??= result.value.model;
     }
     return {
         ok: succeeded === results.length,
@@ -79,21 +120,30 @@ function stopsBatch(error) {
  */
 export async function evaluateMany(client, requests, options = {}) {
     const start = performance.now();
-    const results = await fanOut(requests, (request) => client.evaluate(prepareEvaluationRequest(request), options.signal ? { signal: options.signal } : {}), {
-        ...(options.concurrency === undefined ? {} : { concurrency: options.concurrency }),
+    const { concurrency, ...evaluationOptions } = options;
+    const results = await fanOut(requests, (request) => client.evaluate(prepareEvaluationRequest(request), evaluationOptions), {
+        ...(concurrency === undefined ? {} : { concurrency }),
         ...(options.signal === undefined ? {} : { signal: options.signal }),
         stopOn: stopsBatch,
     });
     return summarize(results, Math.round(performance.now() - start));
 }
+/** A caller's chunk size, capped at the backend's question limit; the limit itself when the caller names none. */
+function chunkSize(maxQuestions, backendMax) {
+    return Math.max(1, Math.min(backendMax, Math.floor(maxQuestions ?? backendMax)));
+}
 /**
- * Split a request that asks more questions than one request may carry into chunks of at most `maxQuestions`. Sharing
- * one state across several questions is one request; asking more than the per-request limit is the only reason to fan
- * out, and the state is repeated in each chunk. The order of `questions` is preserved. A pure splitter: admission still
- * happens once per chunk, in `evaluate` or `evaluateMany`, so what one accepts the others accept.
+ * Split a request that asks more questions than one request may carry into chunks of at most `maxQuestions`, capped at
+ * the question limit of `backend` (default: the TypeSafe backend). Sharing one state across several questions is one
+ * request; asking more than the per-request limit is the only reason to fan out, and the state is repeated in each
+ * chunk. The order of `questions` is preserved. A pure splitter: admission still happens once per chunk, in `evaluate`
+ * or `evaluateMany`, so what one accepts the others accept.
  */
 export function chunkEvaluationRequest(request, options = {}) {
-    const limit = Math.max(1, Math.floor(options.maxQuestions ?? DEFAULT_MAX_QUESTIONS));
+    const limit = chunkSize(options.maxQuestions, resolveBackend(options.backend).limits.maxQuestions);
+    return splitQuestions(request, limit);
+}
+function splitQuestions(request, limit) {
     const questions = request.questions;
     const entries = questions && typeof questions === "object" && !Array.isArray(questions) ? Object.entries(questions) : undefined;
     // Anything that is not a plain question map, or that already fits, is one chunk and is validated later.
@@ -107,10 +157,13 @@ export function chunkEvaluationRequest(request, options = {}) {
     return chunks;
 }
 /**
- * Ask any number of questions about one state: chunk to the per-request limit, fan out, and merge the answers, usage,
- * and model. Use this when one coherent state carries many independent questions; use `evaluate` for one request.
+ * Ask any number of questions about one state: chunk to the client's question limit, or the caller's `maxQuestions`
+ * when smaller, fan out, and merge the answers, usage, and model. Use this when one coherent state carries many
+ * independent questions; use `evaluate` for one request.
  */
 export async function evaluateAll(client, request, options = {}) {
-    const chunks = chunkEvaluationRequest(request, options.maxQuestions === undefined ? {} : { maxQuestions: options.maxQuestions });
-    return evaluateMany(client, chunks, options);
+    const { maxQuestions, ...batchOptions } = options;
+    const limit = chunkSize(maxQuestions, (client.limits ?? DEFAULT_BACKEND_LIMITS).maxQuestions);
+    const chunks = splitQuestions(request, limit);
+    return evaluateMany(client, chunks, batchOptions);
 }

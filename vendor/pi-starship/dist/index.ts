@@ -12,7 +12,7 @@ import {
   loadStarshipConfig,
   referencesModule,
   settingsFilePath
-} from "./chunks/chunk-X4AZ6EOD.ts";
+} from "./chunks/chunk-CJ4IYCP4.ts";
 import {
   execWorkspaceCommand
 } from "./chunks/chunk-IMTXPIST.ts";
@@ -22,30 +22,241 @@ import {
 } from "./chunks/chunk-QGB3NNTM.ts";
 import {
   createFileSystem
-} from "./chunks/chunk-2C4HSUZN.ts";
+} from "./chunks/chunk-Y3HXSWHJ.ts";
 import {
   formatVariables,
   isFillChunk,
   parseFormat,
+  parseStyle,
   renderChunksToAnsi,
   renderFormat
-} from "./chunks/chunk-2P4CAKGD.ts";
+} from "./chunks/chunk-VZKTBCT2.ts";
 import {
+  isSingleLineText,
   sanitizeFormatText
-} from "./chunks/chunk-EYGPTZ35.ts";
+} from "./chunks/chunk-2U7OMM6E.ts";
 
 // src/pi-starship.ts
 import { homedir, hostname, userInfo } from "node:os";
 import {
   getAgentDir
 } from "@earendil-works/pi-coding-agent";
-import { getCapabilities, truncateToWidth, visibleWidth as visibleWidth2, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { getCapabilities as getCapabilities2, truncateToWidth, visibleWidth as visibleWidth3, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+
+// src/editor-borders.ts
+import { CustomEditor } from "@earendil-works/pi-coding-agent";
+import { getCapabilities, stripTerminalSequences, visibleWidth as visibleWidth2 } from "@earendil-works/pi-tui";
+
+// src/format/fill-layout.ts
+import { visibleWidth } from "@earendil-works/pi-tui";
+function resolveFillLayout(layout, width) {
+  const lines = splitLogicalLines(layout);
+  const resolved = [];
+  for (const [lineIndex, line] of lines.entries()) {
+    const fills = line.filter(isFillChunk);
+    const fixedWidth = line.reduce(
+      (total, chunk) => total + (isFillChunk(chunk) ? 0 : visibleWidth(renderChunksToAnsi([chunk]))),
+      0
+    );
+    const remaining = Math.max(0, width - fixedWidth);
+    const base = fills.length > 0 ? Math.floor(remaining / fills.length) : 0;
+    let remainder = fills.length > 0 ? remaining % fills.length : 0;
+    for (const chunk of line) {
+      if (!isFillChunk(chunk)) {
+        resolved.push(chunk);
+        continue;
+      }
+      const allocation = base + (remainder > 0 ? 1 : 0);
+      if (remainder > 0) remainder -= 1;
+      resolved.push(...expandFill(chunk.pattern, allocation));
+    }
+    if (lineIndex < lines.length - 1) resolved.push({ text: "\n" });
+  }
+  return resolved;
+}
+function splitLogicalLines(layout) {
+  const lines = [[]];
+  for (const chunk of layout) {
+    if (isFillChunk(chunk)) {
+      lines.at(-1)?.push(chunk);
+      continue;
+    }
+    const parts = chunk.text.split("\n");
+    for (const [index, text] of parts.entries()) {
+      if (text) lines.at(-1)?.push({ ...chunk, text });
+      if (index < parts.length - 1) lines.push([]);
+    }
+  }
+  return lines;
+}
+function expandFill(pattern, width) {
+  if (width <= 0) return [];
+  const patternWidth = visibleWidth(renderChunksToAnsi(pattern));
+  if (patternWidth <= 0) return [{ text: " ".repeat(width), style: pattern[0]?.style }];
+  const repetitions = Math.floor(width / patternWidth);
+  const result = [];
+  for (let index = 0; index < repetitions; index += 1) {
+    result.push(...pattern.map((chunk) => ({ ...chunk })));
+  }
+  const remainder = width - repetitions * patternWidth;
+  if (remainder > 0) result.push({ text: " ".repeat(remainder), style: pattern.at(-1)?.style });
+  return result;
+}
+
+// src/editor-borders.ts
+var DEFAULT_FORMAT = parseFormat("$fill");
+var WORKING_PROBE_WIDTH = 4096;
+function renderEditorBorder(border, width, options) {
+  if (width <= 0) return void 0;
+  const { palette, nativeColor, trueColor, themeColors } = options;
+  const working = options.working === void 0 ? void 0 : sanitizeFormatText(options.working).trim();
+  const ast = working === void 0 ? border.format?.ast ?? DEFAULT_FORMAT : border.workingFormat?.ast;
+  if (!ast || working !== void 0 && (!isSingleLineText(working) || visibleWidth2(working) === 0)) return void 0;
+  const style = border.style === void 0 ? void 0 : parseStyle(border.style, palette) ?? {};
+  const layout = renderFormat(ast, {
+    palette,
+    styleVariables: { style: border.style },
+    variables: {
+      fill: [{ type: "fill", pattern: [{ text: border.symbol ?? "\u2500", style, styleUncolored: nativeColor }] }],
+      working
+    }
+  });
+  if (working !== void 0 && !layout.some((chunk) => !isFillChunk(chunk) && chunk.text === working && !chunk.style?.hidden))
+    return void 0;
+  const line = renderChunksToAnsi(resolveFillLayout(layout, width), trueColor, themeColors);
+  const cells = visibleWidth2(line);
+  if (cells > width) return void 0;
+  return line + " ".repeat(width - cells);
+}
+var StarshipBorderEditor = class extends CustomEditor {
+  constructor(tui, theme, keys, getConfig, getThemeColors) {
+    super(tui, theme, keys, { embedWorkingStatus: true });
+    this.getConfig = getConfig;
+    this.getThemeColors = getThemeColors;
+  }
+  getConfig;
+  getThemeColors;
+  static supported() {
+    return typeof Reflect.get(CustomEditor.prototype, "renderTopBorder") === "function" && typeof Reflect.get(CustomEditor.prototype, "renderBottomBorder") === "function" && typeof CustomEditor.prototype.setWorkingStatusIndicator === "function";
+  }
+  indicator;
+  setWorkingStatusIndicator(indicator) {
+    super.setWorkingStatusIndicator(indicator);
+    this.indicator = indicator;
+  }
+  renderTopBorder(width, hiddenLineCount) {
+    const config = this.getConfig();
+    const border = config.editor?.top;
+    if (border && width > 0 && hiddenLineCount === 0) {
+      if (!this.indicator) {
+        const rendered = this.renderBorder(config, border, width);
+        if (rendered !== void 0) return rendered;
+      } else if (border.workingFormat && this.indicator.kind === "working" && typeof this.indicator.renderInBorder === "function") {
+        const fragment = this.indicator.renderInBorder(Math.max(WORKING_PROBE_WIDTH, width + 1));
+        const rendered = this.renderBorder(config, border, width, stripTerminalSequences(fragment));
+        if (rendered !== void 0) return rendered;
+      }
+    }
+    return super.renderTopBorder(width, hiddenLineCount);
+  }
+  renderBottomBorder(width, hiddenLineCount) {
+    const config = this.getConfig();
+    const border = config.editor?.bottom;
+    if (border && hiddenLineCount === 0) {
+      const rendered = this.renderBorder(config, border, width);
+      if (rendered !== void 0) return rendered;
+    }
+    return super.renderBottomBorder(width, hiddenLineCount);
+  }
+  renderBorder(config, border, width, working) {
+    return renderEditorBorder(border, width, {
+      palette: activePalette(config),
+      trueColor: getCapabilities().trueColor,
+      themeColors: this.getThemeColors(),
+      nativeColor: (text) => this.borderColor(text),
+      working
+    });
+  }
+};
+function createEditorBorders() {
+  let owner;
+  let superseded = false;
+  let lastWarning;
+  const release = () => {
+    if (owner && owner.ui.getEditorComponent() === owner.factory) owner.ui.setEditorComponent(void 0);
+    owner = void 0;
+  };
+  const warn = (ui, reason) => {
+    if (lastWarning === reason) return;
+    ui.notify(`pi-starship editor borders are inactive: ${reason}`, "warning");
+    lastWarning = reason;
+  };
+  return {
+    sync(ctx, config) {
+      if (owner && owner.ui.getEditorComponent() !== owner.factory) {
+        superseded = true;
+        owner = void 0;
+      }
+      if (ctx.mode !== "tui" || !config.editor) {
+        release();
+        lastWarning = void 0;
+        return;
+      }
+      const { ui } = ctx;
+      if (owner) {
+        owner.config = config;
+        owner.requestRender?.();
+        return;
+      }
+      if (typeof ui.getEditorComponent !== "function" || typeof ui.setEditorComponent !== "function" || !StarshipBorderEditor.supported()) {
+        warn(ui, "this Pi version does not support the required editor hooks.");
+        return;
+      }
+      if (superseded || ui.getEditorComponent() !== void 0) {
+        warn(ui, "another extension controls the main editor.");
+        return;
+      }
+      const next = {
+        ui,
+        config,
+        factory(tui, theme, keys) {
+          next.requestRender = () => tui.requestRender();
+          const editor = new StarshipBorderEditor(
+            tui,
+            theme,
+            keys,
+            () => next.config,
+            () => ui.theme.colors
+          );
+          for (const entry of ctx.sessionManager.buildContextEntries()) {
+            if (entry.type !== "message" || entry.message.role !== "user") continue;
+            const { content } = entry.message;
+            editor.addToHistory(
+              typeof content === "string" ? content : content.flatMap((part) => part.type === "text" ? [part.text] : []).join("")
+            );
+          }
+          return editor;
+        }
+      };
+      try {
+        ui.setEditorComponent(next.factory);
+      } finally {
+        if (ui.getEditorComponent() === next.factory) owner = next;
+      }
+      lastWarning = void 0;
+    },
+    dispose() {
+      release();
+      superseded = false;
+      lastWarning = void 0;
+    }
+  };
+}
 
 // src/modules/inspection.ts
 import { stripVTControlCharacters } from "node:util";
 
 // src/modules/render.ts
-import { visibleWidth } from "@earendil-works/pi-tui";
 import { sanitizeTerminalText } from "@narumitw/pi-tui-kit/terminal-text";
 
 // src/modules/style-rules.ts
@@ -253,59 +464,6 @@ function reachableModuleRequirements(config) {
     requirements.set(definition.name, variables);
   }
   return requirements;
-}
-function resolveFillLayout(layout, width) {
-  const lines = splitLogicalLines(layout);
-  const resolved = [];
-  for (const [lineIndex, line] of lines.entries()) {
-    const fills = line.filter(isFillChunk);
-    const fixedWidth = line.reduce(
-      (total, chunk) => total + (isFillChunk(chunk) ? 0 : visibleWidth(renderChunksToAnsi([chunk]))),
-      0
-    );
-    const remaining = Math.max(0, width - fixedWidth);
-    const base = fills.length > 0 ? Math.floor(remaining / fills.length) : 0;
-    let remainder = fills.length > 0 ? remaining % fills.length : 0;
-    for (const chunk of line) {
-      if (!isFillChunk(chunk)) {
-        resolved.push(chunk);
-        continue;
-      }
-      const allocation = base + (remainder > 0 ? 1 : 0);
-      if (remainder > 0) remainder -= 1;
-      resolved.push(...expandFill(chunk.pattern, allocation));
-    }
-    if (lineIndex < lines.length - 1) resolved.push({ text: "\n" });
-  }
-  return resolved;
-}
-function splitLogicalLines(layout) {
-  const lines = [[]];
-  for (const chunk of layout) {
-    if (isFillChunk(chunk)) {
-      lines.at(-1)?.push(chunk);
-      continue;
-    }
-    const parts = chunk.text.split("\n");
-    for (const [index, text] of parts.entries()) {
-      if (text) lines.at(-1)?.push({ ...chunk, text });
-      if (index < parts.length - 1) lines.push([]);
-    }
-  }
-  return lines;
-}
-function expandFill(pattern, width) {
-  if (width <= 0) return [];
-  const patternWidth = visibleWidth(renderChunksToAnsi(pattern));
-  if (patternWidth <= 0) return [{ text: " ".repeat(width), style: pattern[0]?.style }];
-  const repetitions = Math.floor(width / patternWidth);
-  const result = [];
-  for (let index = 0; index < repetitions; index += 1) {
-    result.push(...pattern.map((chunk) => ({ ...chunk })));
-  }
-  const remainder = width - repetitions * patternWidth;
-  if (remainder > 0) result.push({ text: " ".repeat(remainder), style: pattern.at(-1)?.style });
-  return result;
 }
 
 // src/modules/inspection.ts
@@ -545,7 +703,7 @@ async function collectWorkspaceSnapshot(input) {
   };
   const modules = {};
   if (requirements.has("package")) {
-    const { collectPackage } = await import("./chunks/package-53EOIAHP.ts");
+    const { collectPackage } = await import("./chunks/package-R7WENHJC.ts");
     if (input.signal?.aborted) return freezeSnapshot({});
     const packageValues = await collectPackage(context);
     if (input.signal?.aborted) return freezeSnapshot({});
@@ -573,31 +731,31 @@ var COLLECTOR_GROUPS = [
   },
   {
     modules: ["jj_bookmark", "jj_change", "jj_metrics", "jj_status"],
-    load: async () => (await import("./chunks/jujutsu-YO4ER74W.ts")).collectJujutsu
+    load: async () => (await import("./chunks/jujutsu-ZQUWVU2T.ts")).collectJujutsu
   },
   {
     modules: ["memory_usage", "battery"],
-    load: async () => (await import("./chunks/system-LQA727XY.ts")).collectSystem
+    load: async () => (await import("./chunks/system-6FWP3LP6.ts")).collectSystem
   },
   {
     modules: ["nodejs", "python", "rust", "golang", "bun", "deno"],
-    load: async () => (await import("./chunks/languages-LXMZPO3O.ts")).collectLanguages
+    load: async () => (await import("./chunks/languages-VAQXA3QO.ts")).collectLanguages
   },
   {
     modules: ["mise", "direnv", "pixi", "conda", "nix_shell", "guix_shell"],
-    load: async () => (await import("./chunks/development-BACQZ3TJ.ts")).collectDevelopment
+    load: async () => (await import("./chunks/development-VJ7PBACM.ts")).collectDevelopment
   },
   {
     modules: ["docker_context", "kubernetes", "terraform"],
-    load: async () => (await import("./chunks/deployment-JZBPXA25.ts")).collectDeployment
+    load: async () => (await import("./chunks/deployment-WVFHNZGQ.ts")).collectDeployment
   },
   {
     modules: ["aws", "gcloud", "azure", "openstack"],
-    load: async () => (await import("./chunks/cloud-MBJIEL5T.ts")).collectCloud
+    load: async () => (await import("./chunks/cloud-DDUWSHYI.ts")).collectCloud
   },
   {
     modules: ["container", "hostname", "os", "username"],
-    load: async () => (await import("./chunks/execution-NSGXMZTQ.ts")).collectExecution
+    load: async () => (await import("./chunks/execution-AQXJF7KK.ts")).collectExecution
   }
 ];
 var BUILT_IN_ONLY_MODULES = /* @__PURE__ */ new Set([
@@ -739,7 +897,7 @@ var EMPTY_TOKEN_TOTALS = summarizeFooterUsage([]);
 var starshipCommandsPromise;
 function loadStarshipCommands() {
   if (!starshipCommandsPromise) {
-    starshipCommandsPromise = import("./chunks/commands-3PT65QGA.ts").catch((error) => {
+    starshipCommandsPromise = import("./chunks/commands-SAPBW2Q2.ts").catch((error) => {
       starshipCommandsPromise = void 0;
       throw error;
     });
@@ -750,6 +908,7 @@ function piStarship(pi, options = {}) {
   let loaded;
   let loadedRevision = 0;
   let previewLoaded;
+  const editorBorders = createEditorBorders();
   const runtime = {
     activeTools: /* @__PURE__ */ new Map(),
     isStreaming: false,
@@ -797,7 +956,7 @@ function piStarship(pi, options = {}) {
   });
   const githubPr = new ReviewRefresh({
     async read(input, signal) {
-      const { queryGithubPr } = await import("./chunks/github-pr-BHHGLMPY.ts");
+      const { queryGithubPr } = await import("./chunks/github-pr-GAILPAIS.ts");
       if (signal.aborted) return void 0;
       return queryGithubPr(options.githubPrExec ?? execWorkspaceCommand, input.cwd, signal);
     },
@@ -806,7 +965,7 @@ function piStarship(pi, options = {}) {
   });
   const gitlabMr = new ReviewRefresh({
     async read(input, signal) {
-      const { queryGitlabMr } = await import("./chunks/gitlab-mr-HTT6YKBC.ts");
+      const { queryGitlabMr } = await import("./chunks/gitlab-mr-NOUH24TD.ts");
       if (signal.aborted) return void 0;
       return queryGitlabMr(options.gitlabMrExec ?? execWorkspaceCommand, { ...input, signal });
     },
@@ -931,7 +1090,7 @@ function piStarship(pi, options = {}) {
       runtime.renderPreview = (preview, width) => {
         const snapshot = snapshotForLayout(preview.config);
         return wrapFormattedStatusline(
-          renderStatusline(preview.config, snapshot, width, getCapabilities().trueColor, theme.colors).ansi,
+          renderStatusline(preview.config, snapshot, width, getCapabilities2().trueColor, theme.colors).ansi,
           width
         );
       };
@@ -972,7 +1131,7 @@ function piStarship(pi, options = {}) {
             lastRender.config,
             { ...lastRender.snapshot, now },
             lastRender.width,
-            getCapabilities().trueColor,
+            getCapabilities2().trueColor,
             theme.colors
           ).ansi,
           lastRender.width
@@ -1018,7 +1177,7 @@ function piStarship(pi, options = {}) {
           if (!current2) return [];
           const snapshot = snapshotForLayout(current2.config);
           const lines = wrapFormattedStatusline(
-            renderStatusline(current2.config, snapshot, width, getCapabilities().trueColor, theme.colors).ansi,
+            renderStatusline(current2.config, snapshot, width, getCapabilities2().trueColor, theme.colors).ansi,
             width
           );
           lastRender = { snapshot, lines, config: current2.config, width };
@@ -1079,6 +1238,7 @@ function piStarship(pi, options = {}) {
         requestRefresh(target);
         requestReviews(target);
       }
+      editorBorders.sync(ctx, next.config);
       refresh();
     },
     preview(next, ctx) {
@@ -1103,7 +1263,7 @@ function piStarship(pi, options = {}) {
             collectReviewSnapshots()
           ),
           width,
-          getCapabilities().trueColor,
+          getCapabilities2().trueColor,
           ctx.ui.theme.colors
         ).ansi,
         width
@@ -1142,7 +1302,9 @@ function piStarship(pi, options = {}) {
       ctx.ui.notify(formatDiagnostics(loaded), "warning");
     }
     runtime.thinkingLevel = pi.getThinkingLevel();
+    editorBorders.dispose();
     installFooter(ctx);
+    editorBorders.sync(ctx, loaded.config);
   });
   pi.on("session_tree", (_event, ctx) => {
     installFooter(ctx);
@@ -1155,6 +1317,7 @@ function piStarship(pi, options = {}) {
     previewLoaded = void 0;
     sessionGeneration += 1;
     menuController.abort(new DOMException("Starship session shut down", "AbortError"));
+    editorBorders.dispose();
     releaseFooter();
     runtime.activeTools.clear();
     runtime.isStreaming = false;
@@ -1339,7 +1502,7 @@ function formatDiagnostics(loaded) {
 function wrapFormattedStatusline(format, width) {
   if (width <= 0) return [];
   return wrapTextWithAnsi(format, width).map(
-    (line) => visibleWidth2(line) > width ? truncateToWidth(line, width, "\u2026") : line
+    (line) => visibleWidth3(line) > width ? truncateToWidth(line, width, "\u2026") : line
   );
 }
 function snapshotEqual(left, right) {

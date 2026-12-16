@@ -34,6 +34,15 @@ export interface BlockedCap {
     readonly used: number;
     readonly day: string;
 }
+/**
+ * One stored day. `costUsd` is the cost recorded request by request, at each request's own price, and
+ * `costedInputTokens` the input tokens it covers. A day written before costs were recorded has neither, so all of its
+ * input tokens are estimated at the ledger's rate.
+ */
+interface DayRecord extends UsageTotals {
+    readonly costUsd?: number;
+    readonly costedInputTokens?: number;
+}
 export declare function localDay(now?: Date): string;
 /** The stored ledger. Alongside the key store so one directory holds every pi-typesafe file. */
 export declare function usagePath(): string;
@@ -44,6 +53,49 @@ export declare function emptyTotals(): UsageTotals;
 export declare const LOCK_WAIT_MS = 200;
 /** A lock this old belongs to a process that died while holding it; the next update takes it over. */
 export declare const LOCK_STALE_MS = 5000;
+/** Single attempt to acquire the exclusive lock file. */
+export type LockProbe = {
+    readonly status: "acquired";
+    readonly release: () => void;
+} | {
+    readonly status: "contended_stale";
+} | {
+    readonly status: "contended_active";
+} | {
+    readonly status: "unavailable";
+};
+/** Final result of waiting up to LOCK_WAIT_MS for the ledger lock. */
+export type LockOutcome = {
+    readonly status: "acquired";
+    readonly release: () => void;
+} | {
+    readonly status: "timed_out";
+} | {
+    readonly status: "unavailable";
+};
+/** In-process delta buffer state keyed by local day so held-back deltas survive contention and midnight rollover. */
+export type DeltaBufferState = {
+    readonly status: "synced";
+} | {
+    readonly status: "buffered";
+    readonly pending: Readonly<Record<string, DayRecord>>;
+};
+export type DeltaBufferEvent = {
+    readonly type: "record";
+    readonly day: string;
+    readonly delta: DayRecord;
+} | {
+    readonly type: "flushed";
+};
+/** Single-writer transition helper for the in-process usage delta buffer. */
+export declare function transitionDeltaBuffer(state: DeltaBufferState, event: DeltaBufferEvent): DeltaBufferState;
+/** One non-blocking probe of the lock file; unlinks a lock older than LOCK_STALE_MS before signaling retry. */
+export declare function probeLock(lock: string, nowMs: number): LockProbe;
+/**
+ * Take the lock file next to the ledger, created exclusively. Waits at most LOCK_WAIT_MS; a lock older than
+ * LOCK_STALE_MS is taken over.
+ */
+export declare function takeLock(lock: string): LockOutcome;
 /** The caps a headless run may set without code: `PI_TYPESAFE_MAX_USD_PER_DAY` and its siblings. */
 export declare function capsFromEnvironment(env?: NodeJS.ProcessEnv): SpendCaps;
 /** Environment first for day caps, then the explicit option; a cap is never raised by the environment. */
@@ -81,3 +133,4 @@ export interface UsageLedger {
     flush?(): void;
 }
 export declare function openUsageLedger(options?: UsageLedgerOptions): UsageLedger;
+export {};

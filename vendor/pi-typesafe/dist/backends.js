@@ -1,8 +1,11 @@
 import { TypeSafeIntegrationError } from "./errors.js";
+import { DEFAULT_BACKEND_LIMITS } from "./schema.js";
 /** The backend every key and auth function assumes when none is named. */
 export const DEFAULT_BACKEND = "typesafe";
 /** The environment variable and login store that the default backend reads. */
 export const TYPESAFE_KEY_ENV = "TYPESAFE_API_KEY";
+/** Where OpenRouter serves its Decisions API: the judgment request goes here, and the model list keeps what is served here. */
+const OPENROUTER_DECISIONS_PATH = "/api/alpha/decisions";
 /** Registry of known judgment backends. Callers pass a `BackendEndpoint` for a host this registry does not name. */
 export const DECISIONS_BACKENDS = {
     typesafe: { label: "TypeSafe", host: "https://api.typesafe.ai", keyEnv: TYPESAFE_KEY_ENV },
@@ -10,11 +13,13 @@ export const DECISIONS_BACKENDS = {
         label: "OpenRouter",
         host: "https://openrouter.ai",
         keyEnv: "OPENROUTER_API_KEY",
-        path: "/api/alpha/decisions",
-        modelsPath: "/api/v1/models",
+        path: OPENROUTER_DECISIONS_PATH,
+        // The bare catalogue lists chat models, which the Decisions API refuses; keep TypeSafe's models served at its path.
+        modelsPath: `/api/v1/models?endpoints=${encodeURIComponent(OPENROUTER_DECISIONS_PATH)}&model_authors=typesafe`,
         modelsField: "data",
         modelsIdField: "id",
         modelsVerifyKey: false,
+        reportsCost: true,
     },
     commandcode: {
         label: "Command Code",
@@ -35,13 +40,67 @@ export const DECISIONS_BACKENDS = {
         modelsVerifyKey: true,
         prices: { d1: 0.04, "d1:free": 0 },
     },
+    subq: {
+        label: "SubQ",
+        host: "https://api.subq.ai",
+        keyEnv: "SUBQ_API_KEY",
+        modelsField: "data",
+        modelsIdField: "id",
+        modelsVerifyKey: false,
+        // SubQ answers 422 to 17 questions, a 1-option Choice, or an 11-level Score. Its 255-option Choice cap is above the schema's 64.
+        limits: { maxQuestions: 16, minChoiceOptions: 2, maxScoreLevels: 10 },
+        prices: { "subq-snap-preview": 0.05 },
+    },
+    nace: {
+        label: "Nace.AI",
+        host: "https://console.nace.ai",
+        keyEnv: "NACE_API_KEY",
+        // No limits: measured on 2026-11-04, Nace accepted 1 option, 2 and 33 score levels, 64 options, and 64 questions.
+        // An alias or retired id is billed at the version that answers it; `drex-max-finance` has no published price, so it falls back to the default estimate.
+        prices: { "drex-v2.0": 0.06, "drex-v1.5": 0.05, "drex-max": 0.03, "drex-max-v1.1": 0.03, "drex-latest": 0.06, "nacedm-latest": 0.06, "drex-v1.0": 0.03, "drex-v1.1": 0.05 },
+    },
+    "warden-s1": {
+        label: "Warden-S1",
+        host: "http://127.0.0.1",
+        local: true,
+        modelsVerifyKey: false,
+        prices: {
+            "warden-s1-752m": 0,
+            "warden-s1-752m-mlx-q4": 0,
+            "warden-s1-752m-onnx-int4": 0,
+        },
+    },
 };
 /** The registry entry for a backend name; a `configuration` error for a name the registry does not know. */
 export function backendConfig(name) {
-    const backend = DECISIONS_BACKENDS[name];
+    // A bare lookup finds `toString` on Object.prototype, so only an own entry is a backend.
+    const backend = Object.hasOwn(DECISIONS_BACKENDS, name) ? DECISIONS_BACKENDS[name] : undefined;
     if (!backend)
         throw new TypeSafeIntegrationError("configuration", `Unknown judgment backend "${name}". Valid backends: ${Object.keys(DECISIONS_BACKENDS).join(", ")}.`);
     return backend;
+}
+/** The environment variable naming the judgment backend a Pi session uses; unset means `typesafe`. */
+export const BACKEND_ENV = "PI_TYPESAFE_BACKEND";
+/** The environment variable overriding the backend's default model; unset sends the backend's own default. */
+export const MODEL_ENV = "PI_TYPESAFE_MODEL";
+/**
+ * The backend a Pi session uses, from `PI_TYPESAFE_BACKEND`. An unset or blank variable means the default backend; a
+ * name the registry does not know is a `configuration` error naming the valid names, so a typo fails loudly at
+ * session start instead of silently sending judgments to a host the operator did not choose.
+ */
+export function backendFromEnvironment(env = process.env) {
+    const name = env[BACKEND_ENV]?.trim();
+    if (!name)
+        return DEFAULT_BACKEND;
+    backendConfig(name);
+    return name;
+}
+/**
+ * The model the Pi session sends, from `PI_TYPESAFE_MODEL`; `undefined` when unset or blank, so the backend's own
+ * default applies. Returned as the caller wrote it: the client maps it to the backend's id form.
+ */
+export function modelFromEnvironment(env = process.env) {
+    return env[MODEL_ENV]?.trim() || undefined;
 }
 /** Each backend's default model id as the caller writes it, before mapping: OpenRouter pins a version, TypeSafe follows latest. */
 const DEFAULT_MODEL = {
@@ -49,6 +108,9 @@ const DEFAULT_MODEL = {
     openrouter: "typesafe/jev-1.13",
     commandcode: "typesafe/jev",
     liquid: "d1:free",
+    subq: "subq-snap-preview",
+    nace: "drex-v2.0",
+    "warden-s1": "warden-s1-752m",
 };
 /**
  * The model id to send for a caller's `model` on this backend. OpenRouter routes a bare Jev id under the `typesafe`
@@ -72,19 +134,21 @@ export function defaultModelId(backend) {
     return backendModelId(backend, DEFAULT_MODEL[backend]);
 }
 /**
+ * The model id a request carries on this backend: the caller's id mapped to the backend's id form, or the backend's
+ * own default when the caller names none. The client sends this value and callers print it, so the two cannot disagree.
+ */
+export function sentModelId(backend, model) {
+    return model === undefined ? defaultModelId(backend) : backendModelId(backend, model);
+}
+/**
  * The registry's price for a model, in USD per million input tokens, or undefined when the backend names none.
  * `model` is the id as sent. A caller-supplied endpoint has no prices.
  */
 export function backendPrice(backend, model) {
+    if (backend.local)
+        return 0;
     const prices = backend.prices;
     return prices !== undefined && Object.hasOwn(prices, model) ? prices[model] : undefined;
-}
-/**
- * Whether a backend's key comes from the TypeSafe resolution (`TYPESAFE_API_KEY`, then the login store) or only from
- * its own environment variable. Only the TypeSafe backend has a login store; every other backend is environment-only.
- */
-export function usesTypesafeKey(backend) {
-    return (backend.keyEnv ?? TYPESAFE_KEY_ENV) === TYPESAFE_KEY_ENV;
 }
 const KEY_ENV_MESSAGE = "Backend keyEnv must name an environment variable: letters, digits, and underscores, not starting with a digit.";
 const HOST_MESSAGE = "Backend host must be an absolute https: URL with no user info, path, query, or fragment (http: is allowed only for localhost, 127.0.0.0/8, and [::1]).";
@@ -94,6 +158,32 @@ function refuse(message) {
 /** `https://gw.example.com?` and `https://gw.example.com#` parse clean, so the raw string itself must carry neither. */
 function hasRawQueryOrFragment(value) {
     return value.includes("?") || value.includes("#");
+}
+const LIMITS_MESSAGE = `Backend limits must be an object of whole numbers within the schema's bounds: maxQuestions 1–${DEFAULT_BACKEND_LIMITS.maxQuestions}, minChoiceOptions and maxChoiceOptions ${DEFAULT_BACKEND_LIMITS.minChoiceOptions}–${DEFAULT_BACKEND_LIMITS.maxChoiceOptions} with min at most max, maxScoreLevels 2–${DEFAULT_BACKEND_LIMITS.maxScoreLevels}.`;
+/** An endpoint's limits, each within the schema's bound: a backend can narrow what the schema admits, never widen it. */
+function resolveLimits(value) {
+    if (value === undefined)
+        return { ...DEFAULT_BACKEND_LIMITS };
+    if (value === null || typeof value !== "object" || Array.isArray(value))
+        refuse(LIMITS_MESSAGE);
+    const given = value;
+    const floors = { maxQuestions: 1, minChoiceOptions: DEFAULT_BACKEND_LIMITS.minChoiceOptions, maxChoiceOptions: DEFAULT_BACKEND_LIMITS.minChoiceOptions, maxScoreLevels: 2 };
+    const ceilings = { ...DEFAULT_BACKEND_LIMITS, minChoiceOptions: DEFAULT_BACKEND_LIMITS.maxChoiceOptions };
+    for (const key of Object.keys(given))
+        if (!Object.hasOwn(floors, key))
+            refuse(LIMITS_MESSAGE);
+    const limits = { ...DEFAULT_BACKEND_LIMITS };
+    for (const key of Object.keys(floors)) {
+        const field = given[key];
+        if (field === undefined)
+            continue;
+        if (typeof field !== "number" || !Number.isInteger(field) || field < floors[key] || field > ceilings[key])
+            refuse(LIMITS_MESSAGE);
+        limits[key] = field;
+    }
+    if (limits.minChoiceOptions > limits.maxChoiceOptions)
+        refuse(LIMITS_MESSAGE);
+    return limits;
 }
 /**
  * Resolve a registry name or a caller-supplied endpoint into the validated form the client uses. A name resolves to
@@ -105,13 +195,16 @@ export function resolveBackend(backend) {
     const spec = backend === undefined ? DEFAULT_BACKEND : backend;
     if (typeof spec === "string") {
         const entry = backendConfig(spec);
+        const local = entry.local === true;
         return {
             ...entry,
             name: spec,
             host: entry.host,
-            keyEnv: entry.keyEnv ?? TYPESAFE_KEY_ENV,
+            local,
+            keyEnv: local ? "" : (entry.keyEnv ?? TYPESAFE_KEY_ENV),
             defaultModel: defaultModelId(spec),
             modelsVerifyKey: entry.modelsVerifyKey !== false,
+            limits: { ...DEFAULT_BACKEND_LIMITS, ...entry.limits },
         };
     }
     if (spec === null || typeof spec !== "object") {
@@ -145,6 +238,7 @@ export function resolveBackend(backend) {
         refuse("Backend modelsIdField must be a nonempty string.");
     if (spec.modelsVerifyKey !== undefined && typeof spec.modelsVerifyKey !== "boolean")
         refuse("Backend modelsVerifyKey must be a boolean.");
+    const limits = resolveLimits(spec.limits);
     if (typeof spec.keyEnv !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(spec.keyEnv))
         refuse(KEY_ENV_MESSAGE);
     if (spec.keyEnv.toUpperCase() === TYPESAFE_KEY_ENV) {
@@ -156,8 +250,10 @@ export function resolveBackend(backend) {
     return {
         label,
         host: host.origin,
+        local: false,
         keyEnv: spec.keyEnv,
         modelsVerifyKey: spec.modelsVerifyKey === true,
+        limits,
         ...(spec.path === undefined ? {} : { path: spec.path }),
         ...(spec.modelsPath === undefined ? {} : { modelsPath: spec.modelsPath }),
         ...(spec.modelsField === undefined ? {} : { modelsField: spec.modelsField }),

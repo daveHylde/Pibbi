@@ -24,6 +24,10 @@ The first key added becomes active immediately.
 
 The extension sets the active key as a runtime override, which takes priority over `OPENCODE_API_KEY` environment variables and `auth.json` credentials.
 
+At extension load, before Pi resolves its startup model selection, the active key is also registered with the
+provider registry. This keeps saved `enabledModels`/scoped models matching `opencode-go` across restarts,
+because Pi resolves those before `session_start` runs. The runtime override above still follows each rotation.
+
 The extension has three recovery paths:
 
 1. **Usage-verified Go quota exhaustion**: when OpenCode Go returns HTTP 429, the extension sends the active key only to `https://opencode.ai/zen/go/v1/usage`. If a usage window is `rate-limited`, the failed key is blocked until the latest reported reset and the next non-quota-blocked key is activated. Rotation prefers keys outside transient cooldown, but can clear a cooldown rather than keep using an exhausted key. Repeated failures try each configured key once. When every key is quota-blocked, rotation stops and reports the earliest reset instead of cycling.
@@ -48,6 +52,7 @@ Usage commands use `https://opencode.ai/zen/go/v1/usage` and stop waiting after 
 | `/opencode usage` or `/opencode quota` | Fetch OpenCode Go usage for the active key without showing key material |
 | `/opencode use <n>` | Switch to key number `n` (1-based) and clear its cooldown and quota block |
 | `/opencode next` | Advance to the next configured key and clear its cooldown and quota block before activating it |
+| `/opencode home [<n>\|off]` | Show, set or clear this machine's home key (see [Several machines](#several-machines)) |
 | `/opencode add <name> <key>` | Add a new key |
 | `/opencode rm <n>` | Remove key number `n` |
 | `/opencode reset` | Clear all cooldowns and quota blocks |
@@ -70,9 +75,24 @@ Keys are stored in `~/.pi/agent/opencode-keys.json` with file permissions `0600`
   "watchdogEnabled": true,
   "watchdogIdleMs": 90000,
   "cooldowns": {},
-  "quotaBlockedUntil": {}
+  "quotaBlockedUntil": {},
+  "homeKeyIndex": 0
 }
 ```
+
+`homeKeyIndex` is optional. Leave it out when you don't use a home key.
+
+### Several machines
+
+Each machine has its own config file, so each machine can have its own home key. Set it with `/opencode home <n>`.
+
+While the home key is usable, the extension uses it. When the home key is quota-blocked or cooling down, rotation works as usual and moves to the other keys. Once the block or cooldown ends, the extension goes back to the home key.
+
+For example, with keys `go-1`, `go-2` and a shared spare `go-3`, run `/opencode home 1` on the first machine and `/opencode home 2` on the second. Each machine then stays on its own key and only uses `go-3`, or the other machine's key, while its own key is unavailable.
+
+While the home key is usable, `/opencode use` and `/opencode next` stay on it and say so. Run `/opencode home off` to switch freely again.
+
+Keys from the same OpenCode Go workspace share one quota (see [Limitations](#limitations)), so this only helps with keys from separate workspaces.
 
 ### Retry settings
 

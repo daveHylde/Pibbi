@@ -123,45 +123,83 @@ function writeDays(path, days) {
 function pause(ms) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
+/** Single-writer transition helper for the in-process usage delta buffer. */
+export function transitionDeltaBuffer(state, event) {
+    switch (event.type) {
+        case "record": {
+            const base = state.status === "buffered" ? state.pending : {};
+            const existing = base[event.day] ?? emptyTotals();
+            return {
+                status: "buffered",
+                pending: { ...base, [event.day]: addDay(existing, event.delta) },
+            };
+        }
+        case "flushed":
+            return { status: "synced" };
+    }
+}
+/** One non-blocking probe of the lock file; unlinks a lock older than LOCK_STALE_MS before signaling retry. */
+export function probeLock(lock, nowMs) {
+    try {
+        closeSync(openSync(lock, "wx", 0o600));
+        return { status: "acquired", release: () => { try {
+                unlinkSync(lock);
+            }
+            catch { /* already gone */ } } };
+    }
+    catch (error) {
+        if (error.code !== "EEXIST")
+            return { status: "unavailable" };
+    }
+    try {
+        if (nowMs - statSync(lock).mtimeMs > LOCK_STALE_MS) {
+            try {
+                unlinkSync(lock);
+            }
+            catch (error) {
+                if (error.code !== "ENOENT")
+                    return { status: "unavailable" };
+            }
+            return { status: "contended_stale" };
+        }
+    }
+    catch (error) {
+        // The holder released it, or another process took it over, between our open and our stat.
+        if (error.code !== "ENOENT")
+            return { status: "unavailable" };
+        return { status: "contended_stale" };
+    }
+    return { status: "contended_active" };
+}
 /**
  * Take the lock file next to the ledger, created exclusively. Waits at most LOCK_WAIT_MS; a lock older than
- * LOCK_STALE_MS is taken over. Returns the release function, or undefined when the lock could not be taken.
+ * LOCK_STALE_MS is taken over.
  */
-function takeLock(lock) {
+export function takeLock(lock) {
     const deadline = Date.now() + LOCK_WAIT_MS;
     try {
         mkdirSync(dirname(lock), { recursive: true, mode: 0o700 });
-        for (;;) {
-            try {
-                closeSync(openSync(lock, "wx", 0o600));
-                return () => { try {
-                    unlinkSync(lock);
-                }
-                catch { /* already gone */ } };
-            }
-            catch (error) {
-                if (error.code !== "EEXIST")
-                    return undefined;
-            }
-            try {
-                if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) {
-                    unlinkSync(lock);
-                    continue;
-                }
-            }
-            catch (error) {
-                // The holder released it, or another process took it over, between our open and our stat.
-                if (error.code !== "ENOENT")
-                    return undefined;
-                continue;
-            }
-            if (Date.now() >= deadline)
-                return undefined;
-            pause(LOCK_RETRY_MS);
-        }
     }
     catch {
-        return undefined;
+        return { status: "unavailable" };
+    }
+    for (;;) {
+        const probe = probeLock(lock, Date.now());
+        switch (probe.status) {
+            case "acquired":
+            case "unavailable":
+                return probe;
+            case "contended_stale":
+                // Stale or just-released lock: retry without sleeping, still bounded by deadline.
+                if (Date.now() >= deadline)
+                    return { status: "timed_out" };
+                continue;
+            case "contended_active":
+                if (Date.now() >= deadline)
+                    return { status: "timed_out" };
+                pause(LOCK_RETRY_MS);
+                continue;
+        }
     }
 }
 /** The caps a headless run may set without code: `PI_TYPESAFE_MAX_USD_PER_DAY` and its siblings. */
@@ -200,8 +238,7 @@ export function openUsageLedger(options = {}) {
     const lock = `${path}.lock`;
     const now = options.now ?? (() => new Date());
     const usdPerMTok = options.usdPerMTok !== undefined && Number.isFinite(options.usdPerMTok) && options.usdPerMTok >= 0 ? options.usdPerMTok : DEFAULT_USD_PER_MTOK;
-    /** Deltas this process has recorded and the file does not hold yet, by day. */
-    let pending = {};
+    let buffer = { status: "synced" };
     /** Recorded costs plus an estimate for the input tokens that have none. */
     const costOf = (value) => Math.round(((value.costUsd ?? 0) + estimateUsd(Math.max(0, value.inputTokens - (value.costedInputTokens ?? 0)), usdPerMTok)) * 1e6) / 1e6;
     const report = (value, name) => ({
@@ -217,14 +254,15 @@ export function openUsageLedger(options = {}) {
     const current = () => {
         const day = localDay(now());
         const stored = readDays(path)?.[day] ?? emptyTotals();
-        return { day, totals: pending[day] === undefined ? stored : addDay(stored, pending[day]) };
+        const pendingDay = buffer.status === "buffered" ? buffer.pending[day] : undefined;
+        return { day, totals: pendingDay === undefined ? stored : addDay(stored, pendingDay) };
     };
     const flush = () => {
-        const owed = Object.entries(pending);
-        if (owed.length === 0)
+        if (buffer.status === "synced")
             return;
-        const release = takeLock(lock);
-        if (!release)
+        const owed = Object.entries(buffer.pending);
+        const outcome = takeLock(lock);
+        if (outcome.status !== "acquired")
             return;
         try {
             const stored = readDays(path);
@@ -232,16 +270,17 @@ export function openUsageLedger(options = {}) {
                 return;
             for (const [name, delta] of owed)
                 stored[name] = addDay(stored[name] ?? emptyTotals(), delta);
-            if (writeDays(path, keepRecent(stored, localDay(now()))))
-                pending = {};
+            if (writeDays(path, keepRecent(stored, localDay(now())))) {
+                buffer = transitionDeltaBuffer(buffer, { type: "flushed" });
+            }
         }
         finally {
-            release();
+            outcome.release();
         }
     };
     const add = (delta) => {
         const day = localDay(now());
-        pending[day] = addDay(pending[day] ?? emptyTotals(), { ...emptyTotals(), ...delta });
+        buffer = transitionDeltaBuffer(buffer, { type: "record", day, delta: { ...emptyTotals(), ...delta } });
         flush();
     };
     return {

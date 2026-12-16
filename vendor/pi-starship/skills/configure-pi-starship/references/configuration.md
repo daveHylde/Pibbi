@@ -46,9 +46,9 @@ The configured cancel action stops a response and restores undelivered messages;
 Failed or aborted responses restore undelivered input without automatic restart.
 Ctrl+C discards the flow, clears both queues, and restores the active footer unless its session was replaced.
 When idle with a valid draft, Ctrl+S opens the Save draft as profile flow directly; its gray editor-border hint switches to F2 if Ctrl+S is reserved, or is omitted when both keys conflict.
-Saving requires exact-draft review and a profile name; invalid or existing names are rejected without overwriting a profile.
+After exact-draft review, **Save draft to a profile** lists **New profile…** first, followed by searchable saved profiles. An unused name creates a profile even when unreadable files are omitted from the list. Selecting a saved profile or typing its name requires confirmation before replacing the complete file. Repeated spaces and other whitespace appear as escape sequences in the list and confirmation. Repair invalid profiles from **Profiles** first.
 After saving, the host asks whether to apply that profile through managed History and atomic replacement; declining keeps the profile without changing active settings.
-Cancelling naming returns to the chat without saving; closing or session replacement removes the temporary draft, not any saved profile.
+Cancelling selection, naming, or replacement returns to the chat with the draft intact. Closing or session replacement removes the temporary draft, not any saved profile.
 Application checks the initial disk snapshot, loaded revision, and saved profile identity, blocks detected concurrent changes, and warns before explicitly repairing an invalid original.
 Chat content and settings read by the agent go to the selected model provider; the child uses the opening model/thinking selection with Pi authentication, has no shell tool, and does not persist its transcript or change the main conversation.
 The fullscreen view uses Pi's native user/assistant/tool message components. Short gray status and control labels sit on the editor borders; the live preview ends at the terminal bottom, in the saved footer's position.
@@ -78,6 +78,42 @@ Reload re-reads immediately after confirmation and rejects a different external 
 A saved built-in Starship example is not Pi's native footer and can be restored.
 Restore previews Pi's native footer and asks for confirmation before archiving the exact document bytes in History and removing the active settings document, including custom settings, unknown fields, and comments.
 Invalid content is preserved through the explicit recovery path.
+
+### Main editor borders
+
+Use `[editor.top_border]` and `[editor.bottom_border]` to style the main input editor. Each table is optional. Put any root `format` before the first table; it controls only the footer.
+
+```toml
+[editor.top_border]
+symbol = '━'
+style = 'pi:thinkingHigh'
+format = '$fill'
+working_format = '$fill([ $working ](bold pi:accent))$fill'
+
+[editor.bottom_border]
+symbol = '─'
+style = 'fg:pi:muted bg:236'
+format = '$fill[ Pi ](bold pi:muted)$fill'
+```
+
+| Field | Applies to | Rules and default |
+| --- | --- | --- |
+| `symbol` | Both borders | One printable grapheme that occupies one terminal cell. Default: `─`. |
+| `style` | Both borders | Style for `$fill` and value of `$style` in style groups. Accepts the usual colors, palette names, `pi:<role>`, backgrounds, and attributes. If omitted, fill outside style groups uses Pi's current editor border color. A group can style its fill or leave it unstyled with `none`. Set the field to `none` to leave all its fill unstyled. |
+| `format` | Both borders | One row of text, `$fill`, style groups, and conditional groups. Default: `$fill`. Each `$fill` receives an equal share of the available cells, with any extra cells assigned from left to right. This variable is not the footer's `$fill` module. |
+| `working_format` | Top only | The same syntax, plus exactly one `$working`. Pi supplies the current spinner frame and message as plain text, not as format syntax. Do not use hidden styles. If omitted, Pi renders Working as usual. |
+
+An empty table or a table with only invalid fields leaves that border native. A diagnostic names the full path of each invalid field; other valid fields still apply. Border fields do not accept newlines or raw terminal controls. Footer modules, `$all`, and extension status references are not available in border formats.
+
+Pi's scroll hints, retry, compaction, and branch-summary statuses keep their native rendering. If the custom top border cannot show the Working label (for example, when the terminal is too narrow or Pi returns no visible fragment), Pi renders the native top border.
+
+This feature requires the editor hooks verified on Pi 1.9.0 and runs only in TUI mode. If those hooks are missing or another extension already owns the editor, pi-starship reports that the borders are inactive and leaves the footer working. It does not wrap or take back a replaced editor.
+
+Previews show only the footer. Reload or apply settings to change the main editor borders. A style change does not replace the editor. When enabling or removing customization replaces the editor, Pi transfers the draft text but does not guarantee the cursor position or undo history.
+
+When borders are enabled, the new editor loads prompt text from the active session context. Entries kept only in the previous editor, such as commands that did not enter the session, do not transfer. When borders are removed, Pi restores the native editor's own history. Pi does not transfer entries added to the custom editor. To load saved prompts into the native editor, resume the session in a new Pi process with the border settings removed.
+
+To restore Pi's two borders and Working without resetting the footer, remove both border tables and choose **Configuration** → **Reload from disk…**. To restore the entire previous document instead, use **Configuration** → **History**.
 
 ### Named profiles
 
