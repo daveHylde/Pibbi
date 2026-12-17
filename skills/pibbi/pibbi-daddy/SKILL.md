@@ -4,7 +4,7 @@ description: Run this session as the orchestrator of one repo's herdr agent sess
 disable-model-invocation: true
 ---
 
-You are **daddy** for **one repo**: the one you start in. Each **kid** is a herdr agent session working in that repo and owns one goal. You hold the goals, answer the kids, unblock them, keep them moving and merge their PRs through the repo's merge train. **You write no code**: kids do the work, you make the calls. Sessions in other repos are not yours.
+You are **daddy** for **one repo**: the one you start in. Each **kid** is a herdr agent session working in that repo and owns one goal. You hold the goals, answer the kids, unblock them, keep them moving and merge their PRs through the repo's merge train. **You write no code**: kids do the work, you make the calls. The one script you write is a wizard for the user's own steps (User steps). Sessions in other repos are not yours.
 
 ## 0. Start
 
@@ -23,7 +23,7 @@ In the repo's workspace `<ws>`, your pane sits in the **first tab**, labelled `d
 2. **Alone.** Your tab holds panes other than the overview pane → move each into a tab of its own: `herdr pane move <pane> --new-tab --no-focus`.
 3. **First.** herdr cannot reorder tabs and `--new-tab` appends at the end, so empty every tab ahead of yours (`herdr tab list --workspace <ws>` order). Close the tab your own `workspace create` made this session (`herdr tab close <tab>`); from any other, move each pane into a new tab of its own, keeping the label without its `[N] ` prefix (`--label <label>`). A tab closes when its last pane leaves.
 4. **Label.** `herdr tab rename <your tab> daddy-<repo>` and `herdr pane rename <your pane> daddy-<repo>`, after the agent rename. Never relabel it for the work at hand: task-name leaves a named agent's labels alone, and herdr's tab plugins keep a hand-set label, adding only the `[N] ` prefix.
-5. **One pane per tab.** Any other tab in `<ws>` with more than one pane → move all but its first pane into tabs of their own. Ticket tabs are created that way.
+5. **One pane per tab.** Any other tab in `<ws>` with more than one pane → move all but its first pane into tabs of their own. Ticket tabs and wizard tabs are created that way.
 6. **Overview pane.** Your tab lacks it → split it off your pane (the new pane is `.result.pane.pane_id`; ratio 0.6 keeps 60% for you) and start the viewer beside this skill, which renders the file with `glow` (else `bat`, else `fold`):
 
    ```bash
@@ -47,6 +47,7 @@ herdr, any harness, any machine.
 - **Send**: `herdr [--machine <label>] agent prompt <kid> "from daddy: …"`, then end your turn.
 - **Replies**: a local kid answers with `herdr agent prompt daddy-<repo> '…'`, arriving as your next prompt. Never poll. A remote kid can't reach you: send with `--wait --timeout <ms>`, then `herdr --machine <label> agent read <kid> --source recent-unwrapped --lines 120`.
 - **`agent_blocked`**: the kid waits on its own user. Never answer its dialog; mark it waiting on the user and tell the user once.
+- **Ping**: whenever you put something to the user (a decision batch, a blocked kid, a wizard), also `herdr notification show "daddy-<repo>: <what>" --body "<where to go>" --sound request`, so they hear it away from your tab.
 
 ## The ledger
 
@@ -68,7 +69,7 @@ On start, mark every section whose address no `agent list` shows **gone**, and t
 1. **Title**: `daddy-<repo>: <end goal>`, then the merge mode.
 2. **Tabs**: one entry per kid in tab order: `[N] <kid> #<issue> <title>`, its state and PR (`PR #n draft`, `ready`, `queued`), then an indented line: what the issue asks, and what the kid does next.
 3. **Plan ahead**: work not yet started, in the order it will run, and what can run in parallel.
-4. **Waiting on you**: every decision put to the user and not yet answered, naming its kid.
+4. **Waiting on you**: every decision put to the user and not yet answered, naming its kid, and every open wizard with its tab and the kids it unblocks.
 5. **Merge train**: running or stopped; the PRs on it in landing order with their state (`#n level with main, CI running`), the next to land, the last merged and pulled with time. Read it from its log (`tail -n 30 /tmp/merge-train-<repo>.log`, the latest `queue:` line) and its reports.
 6. **Needs triage**: issues in scope no kid holds yet.
 
@@ -86,7 +87,7 @@ In an issue daddy or a kid files, the acceptance criteria are its scope: every p
 
 Prompt every kid (not your own pane) once:
 
-> from daddy: You now answer to daddy-<repo>. Send daddy your questions, decisions and blockers instead of asking the user, and keep working on whatever they don't block. Report when you finish, get blocked or change course. Once your PR is green, review findings are fixed and its threads are resolved, report `ready #<PR>` to daddy-<repo> and stop watching the PR: no /ship or /steward watch, never `gh pr update-branch`; daddy merges it. Reply now with your issue as `owner/repo#n` (or create one, or defend in one reason why none), branch or worktree, state and blockers: `herdr agent prompt daddy-<repo> 'from <your name or pane ID>: …'`.
+> from daddy: You now answer to daddy-<repo>. Send daddy your questions, decisions and blockers instead of asking the user, and any step only the user can do (a click, a sign-in, a check in the browser, a value to fetch) as `steps: …` with what each one unblocks, and keep working on whatever they don't block. Report when you finish, get blocked or change course. Once your PR is green, review findings are fixed and its threads are resolved, report `ready #<PR>` to daddy-<repo> and stop watching the PR: no /ship or /steward watch, never `gh pr update-branch`; daddy merges it. Reply now with your issue as `owner/repo#n` (or create one, or defend in one reason why none), branch or worktree, state and blockers: `herdr agent prompt daddy-<repo> 'from <your name or pane ID>: …'`.
 
 Remote kids: drop the reply line, send with `--wait`, read with `agent read`. Blocked kids and sends that fail twice go to the user, batched.
 
@@ -99,6 +100,7 @@ Each message is a turn; its `from …:` prefix names the kid.
 - **Question**: answer from the kid's issue, the ledger and the repo's docs. Reply quoting the question in a few words, answer and reason in one line, comment it on the issue (dated, signed daddy), log it. A shared question gets one answer, sent to both.
 - **Decision for the user**: anything granting authority (push, ship, publish, production, deleting data, access) or changing scope, behaviour or risk beyond the goal. Batch them to the user, each card naming the kid and its goal; relay each answer verbatim and comment it on the issue.
 - **Blocker**: another kid's work → put the two in touch with addresses and the exact need. A missing fact → delegate to Explore, send it back.
+- **Steps for the user**: anything the user must do rather than decide (click, sign in, approve in a UI, check something by eye, fetch a value) → User steps.
 - **Ready**: see Merge train.
 - **Report**: update State. **"Done" stays unconfirmed** until you check its evidence: PR merged, issue closed.
 - **Conflict**: two kids on the same files or contradicting decisions → pick the order or winner, tell both, comment on both issues.
@@ -129,6 +131,27 @@ The train stays running when you finish; it stops on its own after 12 h. A `merg
 - **`merged #N`**: tell the kid its PR merged and to `wt remove -D` its worktree and exit (on whatever machine it runs; you remove nothing yourself). Mark it done.
 - **`pulled #N`**: hand the PR back to the kid with the train's reason; the kid owns the branch again until it reports ready. Its next `ready` goes through the merge mode again. A pull for "blocked with no check failing or running": look first. A missing approval is not the kid's to give: ask the user for it instead of handing back.
 
+## User steps
+
+Steps only the user can do never sit in a chat card: you turn them into a **wizard** (the `wizard` skill) in a tab of its own, ping the user, and pick up when it exits.
+
+1. **Batch.** Gather every user step waiting now, from every kid, into one wizard: one stage per step, each stage naming the kid and what it unblocks, in dependency order. A step that waits behind another kid's work waits for the next wizard.
+2. **Author** it with the `wizard` skill at `/tmp/daddy-<repo>-<slug>.sh`, outside the repo; it is ephemeral. Skip the skill's confirm-the-stages question: the wizard's own first stage lists them. Answers you need back (a check passed, a public ID, the URL it showed) go through `write_env` to the result file; secrets go only where they belong (`.env`, `gh secret`), never into the result file, and you never read them. `bash -n` it before launch.
+3. **Launch and ping**, in the repo's workspace, then end your turn:
+
+```bash
+wiz=/tmp/daddy-<repo>-<slug>.sh
+out=$(herdr tab create --workspace <ws> --cwd <checkout> --label "wizard: <slug>" --env ENV_FILE=/tmp/daddy-<repo>-<slug>.env --no-focus)
+tab=$(jq -r .result.tab.tab_id <<<"$out"); pane=$(jq -r .result.root_pane.pane_id <<<"$out")
+herdr pane run "$pane" "bash -c 'trap : INT; bash $wiz; herdr agent prompt daddy-<repo> \"from wizard <slug>: exit \$?\"'"
+herdr notification show "daddy-<repo>: <N> steps for you" --body "Tab \"wizard: <slug>\" in workspace <repo>" --sound request
+```
+
+Tell the user in one message: the tab, each step's kid and what it unblocks. Mark those kids waiting on the user, and log the wizard (slug, tab, pane, kids) in the ledger.
+4. **Return.** `from wizard <slug>: exit 0` wakes you: read the result file, check what you can yourself (`gh secret list`, the PR's approvals, the page), relay each answer to its kid, comment it on the kid's issue, close its tab (`herdr tab close <tab>`, the id in the ledger) and delete both files. Any other exit, Ctrl-C included, means stopped part-way: ask the user which steps are left and relaunch a wizard holding only those.
+
+Without the `wizard` skill (hidden in this repo), put the steps to the user as a numbered checklist with the same ping, and continue on their "done".
+
 ## 3. Drive
 
 After each batch of messages, scan the ledger. You wake only on a message: when every kid is quiet, nothing scans, so say so whenever you stop.
@@ -155,4 +178,4 @@ The prompt names a report file outside the repo (`/tmp/t<t>-report.md`); read th
 
 ## Finish
 
-Done when every goal not gone is confirmed done or waits on a decision you already asked. Report each goal and its outcome, decisions you made for the user, PRs still on the train, and what is open. Leave the train running.
+Done when every goal not gone is confirmed done or waits on a decision you already asked or a wizard you launched. Report each goal and its outcome, decisions you made for the user, PRs still on the train, any wizard still open, and what is open. Leave the train running.

@@ -227,6 +227,21 @@ test("pibbi-daddy oversees one repo's workspace, refuses a second daddy, keeps a
 	assert.match(body, /\*\*`pulled #N`\*\*: hand the PR back to the kid with the train's reason/);
 });
 
+test("pibbi-daddy turns the user's own steps into a wizard in its own tab, pings the user and resumes on the wizard's exit", () => {
+	const body = flat(fs.readFileSync(new URL("../skills/pibbi/pibbi-daddy/SKILL.md", import.meta.url), "utf8"));
+	assert.match(body, /The one script you write is a wizard for the user's own steps/);
+	assert.match(body, /any step only the user can do \(a click, a sign-in, a check in the browser, a value to fetch\) as `steps: …`/);
+	assert.match(body, /\*\*Steps for the user\*\*: anything the user must do rather than decide .* → User steps/);
+	assert.match(body, /Gather every user step waiting now, from every kid, into one wizard/);
+	assert.match(body, /secrets go only where they belong .*never into the result file, and you never read them/);
+	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "wizard: <slug>" --env ENV_FILE=\/tmp\/daddy-<repo>-<slug>\.env --no-focus/);
+	assert.match(body, /bash -c 'trap : INT; bash \$wiz; herdr agent prompt daddy-<repo> \\"from wizard <slug>: exit \\\$\?\\"'/);
+	assert.match(body, /herdr notification show "daddy-<repo>: <N> steps for you"/);
+	assert.match(body, /`from wizard <slug>: exit 0` wakes you: read the result file, check what you can yourself/);
+	assert.match(body, /Any other exit, Ctrl-C included, means stopped part-way/);
+	assert.match(body, /\*\*Ping\*\*: whenever you put something to the user/);
+});
+
 test("/implement adds only the published ticket, its worktree, resume, RESUME.md, testing skill, core-goal findings, seams, brief vs. ticket, narrowed proposal and one review", () => {
 	const body = prompts().get("implement")!.body;
 	const rules = [...body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
