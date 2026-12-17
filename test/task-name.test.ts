@@ -21,7 +21,7 @@ test("namingPrompt offers SAME only when the session already has a name", () => 
 	assert.doesNotMatch(namingPrompt(undefined, "rename tabs"), /SAME/);
 });
 
-function harness(opts: { reply: string; entries?: unknown[]; name?: string }) {
+function harness(opts: { reply: string; entries?: unknown[]; name?: string; agents?: unknown[] }) {
 	const handlers = new Map<string, (event: any, ctx: any) => Promise<void>>();
 	const execs: string[][] = [];
 	const entries: unknown[] = opts.entries ?? [];
@@ -31,6 +31,9 @@ function harness(opts: { reply: string; entries?: unknown[]; name?: string }) {
 	const pi = {
 		on: (n: string, h: any) => handlers.set(n, h),
 		exec: async (cmd: string, args: string[]) => {
+			// `herdr agent list` answers from opts.agents and is not logged: execs holds the renames.
+			if (cmd === "herdr" && args.join(" ") === "agent list")
+				return { code: 0, stdout: JSON.stringify({ result: { agents: opts.agents ?? [] } }), stderr: "" };
 			execs.push([cmd, ...args]);
 			return { code: 0, stdout: "", stderr: "" };
 		},
@@ -80,6 +83,18 @@ test("a new task names the session and labels the herdr pane and tab", async () 
 		["herdr", "pane", "rename", "w1:p1", "#7 Herdr naming"],
 		["herdr", "tab", "rename", "w1:t1", "#7 Herdr naming"],
 	]);
+});
+
+test("a named herdr agent keeps its labels: daddy-<repo> stays daddy-<repo> whatever the task", async () => {
+	process.env.HERDR_ENV = "1";
+	process.env.HERDR_PANE_ID = "w1:p1";
+	process.env.HERDR_TAB_ID = "w1:t1";
+	const h = harness({ reply: "Merge train watch", agents: [{ pane_id: "w1:p1", name: "daddy-pibbi" }, { pane_id: "w1:p2" }] });
+	await h.fire("session_start", {});
+	await h.fire("input", { text: "watch the merge train", source: "interactive" });
+	await h.settle();
+	assert.equal(h.getName(), "Merge train watch");
+	assert.deepEqual(h.execs, []);
 });
 
 test("SAME keeps the name", async () => {

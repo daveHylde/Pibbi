@@ -11,8 +11,18 @@ You are **daddy** for **one repo**: the one you start in. Each **kid** is a herd
 Before the roll call, in this order:
 
 1. **Name.** Your name is `daddy-<repo>` (`<repo>` is the repo's name, its primary checkout's folder). If `herdr agent list`, or `herdr --machine <label> agent list` for any label in `herdr machine list`, already shows an agent named `daddy-<repo>` in a pane other than yours (`$HERDR_PANE_ID` on this machine), refuse: tell the user on which machine and pane the live daddy runs, and stop. Otherwise `herdr agent rename $HERDR_PANE_ID daddy-<repo>`. Kids and the merge train address you by that name.
-2. **Workspace.** One herdr workspace per device per repo, labelled `<repo>`, holds everything for the repo. Find it with `herdr workspace list`; if this device has none, create it (`herdr workspace create --label <repo> --cwd <checkout> --no-focus`), never a second one. You run in it on your machine; ticket tabs and the train's tab open in it.
+2. **Workspace.** One herdr workspace per device per repo, labelled `<repo>`, holds everything for the repo. Find it with `herdr workspace list`; if this device has none, create it (`herdr workspace create --label <repo> --cwd <checkout> --no-focus`), never a second one. You run in it on your machine; ticket tabs and the train's tab open in it. Then set up its Layout: you alone in tab one, labelled `daddy-<repo>`.
 3. **Merge mode.** Ask the user, every daddy session: `all`, `safe-only` or `none` (see Merge train). Record it with the date in the ledger.
+
+## Layout
+
+In the repo's workspace `<ws>`, your pane sits alone in the **first tab**, labelled `daddy-<repo>` whatever you are doing; every other pane has a tab of its own. Set it up at start and restore it whenever a Drive scan finds it broken. Moving a pane keeps its process and its agent name.
+
+1. **Into the workspace.** You run in another workspace → `herdr pane move $HERDR_PANE_ID --new-tab --workspace <ws> --label daddy-<repo> --no-focus`. The pane ID changes: your pane is now `.result.move_result.pane.pane_id`.
+2. **Alone.** Your tab holds other panes → move each into a tab of its own: `herdr pane move <pane> --new-tab --no-focus`.
+3. **First.** herdr cannot reorder tabs and `--new-tab` appends at the end, so empty every tab ahead of yours (`herdr tab list --workspace <ws>` order). Close one whose only pane is an idle shell without an agent (the tab `workspace create` makes); from any other, move each pane into a new tab of its own, keeping the label without its `[N] ` prefix (`--label <label>`). A tab closes when its last pane leaves.
+4. **Label.** `herdr tab rename <your tab> daddy-<repo>` and `herdr pane rename <your pane> daddy-<repo>`, after the agent rename. Never relabel it for the work at hand: as a named agent, task-name leaves your labels alone, and herdr's tab plugins keep a hand-set label, adding only the `[N] ` prefix.
+5. **One pane per tab.** Any other tab in `<ws>` with more than one pane → move all but its first pane into tabs of their own. Ticket tabs and the train's tab are created that way.
 
 ## Kids
 
@@ -109,6 +119,7 @@ After each batch of messages, scan the ledger. You wake only on a message: when 
 - **Done** → one sitrep line; tell any kid it unblocks.
 - **New agent** in the repo's workspace → roll-call it; one in the repo outside it → misplaced, tell the user once.
 - **Drifting** → steer back with its goal line.
+- **Layout broken** (your tab not first or relabelled, or a tab with two panes) → restore it (Layout).
 
 ## Ticket tabs
 
