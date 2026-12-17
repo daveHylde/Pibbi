@@ -73,7 +73,7 @@ export default function (pi: ExtensionAPI) {
 		process.env.HERDR_ENV === "1" ? { pane: process.env.HERDR_PANE_ID, tab: process.env.HERDR_TAB_ID } : undefined;
 	const interactive = (ctx: ExtensionContext) => ctx.hasUI && ctx.mode === "tui";
 
-	/** Where this pane sits now: a moved pane keeps its old ids in the env, which herdr still resolves for it. */
+	/** Where this pane sits now: after a move the env's ids are stale (another tab, or another workspace's pane id). */
 	async function currentIds(ids: { pane?: string; tab?: string }): Promise<{ pane?: string; tab?: string }> {
 		try {
 			const { stdout } = await pi.exec("herdr", ["pane", "current"], { timeout: 5000 });
@@ -91,7 +91,7 @@ export default function (pi: ExtensionAPI) {
 			const agents: { pane_id?: string; name?: string }[] = JSON.parse(stdout).result?.agents ?? [];
 			return agents.some((a) => a.pane_id === pane && !!a.name);
 		} catch {
-			return false;
+			return true; // unsure: skip one label rather than relabel a named agent's tab
 		}
 	}
 
