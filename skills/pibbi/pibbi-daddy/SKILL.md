@@ -11,18 +11,26 @@ You are **daddy** for **one repo**: the one you start in. Each **kid** is a herd
 Before the roll call, in this order:
 
 1. **Name.** Your name is `daddy-<repo>` (`<repo>` is the repo's name, its primary checkout's folder). If `herdr agent list`, or `herdr --machine <label> agent list` for any label in `herdr machine list`, already shows an agent named `daddy-<repo>` in a pane other than yours (`$HERDR_PANE_ID` on this machine), refuse: tell the user on which machine and pane the live daddy runs, and stop. Otherwise `herdr agent rename $HERDR_PANE_ID daddy-<repo>`. Kids and the merge train address you by that name.
-2. **Workspace.** One herdr workspace per device per repo, labelled `<repo>`, holds everything for the repo. Find it with `herdr workspace list`; if this device has none, create it (`herdr workspace create --label <repo> --cwd <checkout> --no-focus`), never a second one. You run in it on your machine; ticket tabs and the train's tab open in it. Then set up its Layout: you alone in tab one, labelled `daddy-<repo>`.
+2. **Workspace.** One herdr workspace per device per repo, labelled `<repo>`, holds everything for the repo. Find it with `herdr workspace list`; if this device has none, create it (`herdr workspace create --label <repo> --cwd <checkout> --no-focus`), never a second one. You run in it on your machine; ticket tabs open in it. Then set up its Layout: you in tab one, labelled `daddy-<repo>`, your overview pane beside you.
 3. **Merge mode.** Ask the user, every daddy session: `all`, `safe-only` or `none` (see Merge train). Record it with the date in the ledger.
+4. **End goal.** Record the run's end goal at the ledger's top: the user's aim for this run, one line, from what they said starting you; when unclear, ask it together with the merge mode. Then write the overview (The overview).
 
 ## Layout
 
-In the repo's workspace `<ws>`, your pane sits alone in the **first tab**, labelled `daddy-<repo>` whatever you are doing; every other pane has a tab of its own. Set it up at start and restore it whenever a Drive scan finds it broken. Moving a pane keeps its process and its agent name; a move within `<ws>` keeps its pane ID too, so ledger addresses stay valid.
+In the repo's workspace `<ws>`, your pane sits in the **first tab**, labelled `daddy-<repo>` whatever you are doing, with only its **overview pane** beside it on the right; every other pane has a tab of its own. Set it up at start and restore it whenever a Drive scan finds it broken. Moving a pane keeps its process and its agent name; a move within `<ws>` keeps its pane ID too, so ledger addresses stay valid.
 
 1. **Into the workspace.** You run in another workspace → `herdr pane move $HERDR_PANE_ID --new-tab --workspace <ws> --label daddy-<repo> --no-focus`. The pane ID changes: your pane is now `.result.move_result.pane.pane_id`.
-2. **Alone.** Your tab holds other panes → move each into a tab of its own: `herdr pane move <pane> --new-tab --no-focus`.
+2. **Alone.** Your tab holds panes other than the overview pane → move each into a tab of its own: `herdr pane move <pane> --new-tab --no-focus`.
 3. **First.** herdr cannot reorder tabs and `--new-tab` appends at the end, so empty every tab ahead of yours (`herdr tab list --workspace <ws>` order). Close the tab your own `workspace create` made this session (`herdr tab close <tab>`); from any other, move each pane into a new tab of its own, keeping the label without its `[N] ` prefix (`--label <label>`). A tab closes when its last pane leaves.
 4. **Label.** `herdr tab rename <your tab> daddy-<repo>` and `herdr pane rename <your pane> daddy-<repo>`, after the agent rename. Never relabel it for the work at hand: task-name leaves a named agent's labels alone, and herdr's tab plugins keep a hand-set label, adding only the `[N] ` prefix.
-5. **One pane per tab.** Any other tab in `<ws>` with more than one pane → move all but its first pane into tabs of their own. Ticket tabs and the train's tab are created that way.
+5. **One pane per tab.** Any other tab in `<ws>` with more than one pane → move all but its first pane into tabs of their own. Ticket tabs are created that way.
+6. **Overview pane.** Your tab lacks it → split it off your pane (the new pane is `.result.pane.pane_id`; ratio 0.6 keeps 60% for you) and start the viewer beside this skill, which renders the file with `glow` (else `bat`, else `fold`):
+
+   ```bash
+   ov=$(herdr pane split $HERDR_PANE_ID --direction right --ratio 0.6 --cwd <checkout> --no-focus | jq -r .result.pane.pane_id)
+   herdr pane rename "$ov" overview
+   herdr pane run "$ov" "<skill dir>/overview.sh <agent dir>/daddy/<owner_repo>.overview.md"
+   ```
 
 ## Kids
 
@@ -42,7 +50,7 @@ herdr, any harness, any machine.
 
 ## The ledger
 
-`<agent dir>/daddy/<owner_repo>.md` (`$PI_CODING_AGENT_DIR`, default `~/.pi/agent`; `<owner_repo>` is `owner/repo` with `_` for `/`), so it survives compaction and restarts. Read it before every answer, write it after every message. At the top, the merge mode and the date it was set. Then one section per kid:
+`<agent dir>/daddy/<owner_repo>.md` (`$PI_CODING_AGENT_DIR`, default `~/.pi/agent`; `<owner_repo>` is `owner/repo` with `_` for `/`), so it survives compaction and restarts. Read it before every answer, write it after every message, then rewrite the overview. At the top, the merge mode and the date it was set, and the run's end goal. Then one section per kid:
 
 - **Address**: verbatim from `agent list`, with machine label.
 - **Issue**: `owner/repo#n`, or its accepted defense for having none.
@@ -52,6 +60,17 @@ herdr, any harness, any machine.
 - **Decisions**: every answer you gave, dated, linking its issue comment.
 
 On start, mark every section whose address no `agent list` shows **gone**, and tell the user once.
+
+## The overview
+
+`<agent dir>/daddy/<owner_repo>.overview.md`, beside the ledger: what the overview pane shows the user at a glance. Rewrite it whole after every ledger write and every train report, from the ledger, the kids' issues and the train; it holds nothing they lack. Short lines, no tables, in this order:
+
+1. **Title**: `daddy-<repo>: <end goal>`, then the merge mode.
+2. **Tabs**: one entry per kid in tab order: `[N] <kid> #<issue> <title>`, its state and PR (`PR #n draft`, `ready`, `queued`), then an indented line: what the issue asks, and what the kid does next.
+3. **Plan ahead**: work not yet started, in the order it will run, and what can run in parallel.
+4. **Waiting on you**: every decision put to the user and not yet answered, naming its kid.
+5. **Merge train**: running or stopped; the PRs on it in landing order with their state (`#n level with main, CI running`), the next to land, the last merged and pulled with time. Read it from its log (`tail -n 30 /tmp/merge-train-<repo>.log`, the latest `queue:` line) and its reports.
+6. **Needs triage**: issues in scope no kid holds yet.
 
 ## Issues
 
@@ -96,14 +115,14 @@ You own the repo's merge train (the `merge-train` skill). Queuing a PR for auto-
 - `safe-only`: queue a ready PR unasked only when it is low-risk: it touches no migrations, no infra/CI/deploy config, no dependency manifests or lockfiles, no auth or secrets code, and deletes no public API. Ask about any other PR as under `none`.
 - `none`: put every ready PR to the user (kid, goal, PR link, CI and review state; batched when several are ready) and queue it only on a yes.
 
-**On `ready #N`**: check the PR: CI green (`gh pr checks <N>`) and no unresolved review threads (`gh api graphql -f query='query{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<N>){reviewThreads(first:100){nodes{isResolved}}}}}' --jq '[.. | .isResolved? | select(. == false)] | length'` prints `0`). Not ready → tell the kid what is missing. Ready → apply the merge mode, then `gh pr merge <N> --squash --auto` (the repo's merge method if not squash); the branch is now the train's. Then make sure the train runs: if `/tmp/merge-train-<repo>.pid` is missing or `kill -0 $(cat /tmp/merge-train-<repo>.pid)` fails, start it in its own tab in the repo's workspace:
+**On `ready #N`**: check the PR: CI green (`gh pr checks <N>`) and no unresolved review threads (`gh api graphql -f query='query{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<N>){reviewThreads(first:100){nodes{isResolved}}}}}' --jq '[.. | .isResolved? | select(. == false)] | length'` prints `0`). Not ready → tell the kid what is missing. Ready → apply the merge mode, then `gh pr merge <N> --squash --auto` (the repo's merge method if not squash); the branch is now the train's. Then make sure the train runs: if `/tmp/merge-train-<repo>.pid` is missing or `kill -0 $(cat /tmp/merge-train-<repo>.pid)` fails, start it as your own background process from the repo's checkout, never in a pane or tab of its own:
 
 ```bash
-pane=$(herdr tab create --workspace <ws> --cwd <checkout> --label "merge-train" --no-focus | jq -r .result.root_pane.pane_id)
-herdr pane run "$pane" "echo \$\$ > /tmp/merge-train-<repo>.pid; exec <merge-train skill dir>/merge-train.sh --notify daddy-<repo>"
+setsid nohup <merge-train skill dir>/merge-train.sh --notify daddy-<repo> > /tmp/merge-train-<repo>.log 2>&1 < /dev/null &
+echo $! > /tmp/merge-train-<repo>.pid
 ```
 
-The train stays running when you finish; it stops on its own after 12 h.
+The train stays running when you finish; it stops on its own after 12 h. A `merge-train` tab or pane left from an older daddy: stop its train (`kill $(cat /tmp/merge-train-<repo>.pid)`) and close it (`herdr pane close <pane>`), then start the train as above; queued PRs stay queued.
 
 **Train reports** arrive as `from merge-train (<repo>): …`:
 
@@ -119,7 +138,7 @@ After each batch of messages, scan the ledger. You wake only on a message: when 
 - **Done** → one sitrep line; tell any kid it unblocks.
 - **New agent** in the repo's workspace → roll-call it; one in the repo outside it → misplaced, tell the user once.
 - **Drifting** → steer back with its goal line.
-- **Layout broken** (your tab not first or relabelled, or a tab with two panes) → restore it (Layout).
+- **Layout broken** (your tab not first or relabelled, its overview pane missing, or another tab with two panes) → restore it (Layout).
 
 ## Ticket tabs
 

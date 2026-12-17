@@ -9,7 +9,7 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -111,12 +111,77 @@ test("/to-tickets is Matt's skill as written: no Pibbi template overrides it", (
 
 test("pibbi-daddy holds tab one of the repo's workspace and gives every other pane a tab of its own", () => {
 	const body = flat(fs.readFileSync(new URL("../skills/pibbi/pibbi-daddy/SKILL.md", import.meta.url), "utf8"));
-	assert.match(body, /your pane sits alone in the \*\*first tab\*\*, labelled `daddy-<repo>` whatever you are doing; every other pane has a tab of its own/);
+	assert.match(body, /your pane sits in the \*\*first tab\*\*, labelled `daddy-<repo>` whatever you are doing, with only its \*\*overview pane\*\* beside it on the right; every other pane has a tab of its own/);
+	assert.match(body, /Your tab holds panes other than the overview pane → move each/);
 	assert.match(body, /`herdr pane move \$HERDR_PANE_ID --new-tab --workspace <ws> --label daddy-<repo> --no-focus`/);
 	assert.match(body, /empty every tab ahead of yours/);
 	assert.match(body, /`herdr tab rename <your tab> daddy-<repo>`/);
-	assert.match(body, /\*\*Layout broken\*\* .* → restore it \(Layout\)/);
+	assert.match(body, /\*\*Layout broken\*\* \([^)]*its overview pane missing[^)]*\) → restore it \(Layout\)/);
 });
+
+test("pibbi-daddy keeps a live overview pane beside it, rewritten from the ledger, issues and train", () => {
+	const body = flat(fs.readFileSync(new URL("../skills/pibbi/pibbi-daddy/SKILL.md", import.meta.url), "utf8"));
+	assert.match(body, /herdr pane split \$HERDR_PANE_ID --direction right --ratio 0\.6 --cwd <checkout> --no-focus \| jq -r \.result\.pane\.pane_id/);
+	assert.match(body, /herdr pane rename "\$ov" overview/);
+	assert.match(body, /herdr pane run "\$ov" "<skill dir>\/overview\.sh <agent dir>\/daddy\/<owner_repo>\.overview\.md"/);
+	assert.match(body, /Record the run's end goal at the ledger's top/);
+	assert.match(body, /Rewrite it whole after every ledger write and every train report, from the ledger, the kids' issues and the train/);
+	assert.match(body, /`tail -n 30 \/tmp\/merge-train-<repo>\.log`, the latest `queue:` line/);
+	const sections = ["Title", "Tabs", "Plan ahead", "Waiting on you", "Merge train", "Needs triage"].map((s) => body.indexOf(`**${s}**:`));
+	assert.ok(sections.every((at, i) => at > 0 && (i === 0 || at > sections[i - 1])), `overview sections out of order: ${sections}`);
+	fs.accessSync(new URL("../skills/pibbi/pibbi-daddy/overview.sh", import.meta.url), fs.constants.X_OK);
+});
+
+/**
+ * Run overview.sh on `file` with only `fakes` (name → shell body) and the coreutils it needs on PATH, so the test
+ * picks the renderer. `steps` run in turn, each once the output matches its `until`; resolves with the output.
+ */
+async function viewOverview(file: string, fakes: Record<string, string>, steps: { until: RegExp; then?: () => void }[]) {
+	const bin = fs.mkdtempSync(path.join(os.tmpdir(), "overview-bin-"));
+	for (const tool of ["bash", "stat", "tput", "clear", "sleep", "fold"]) {
+		const real = spawnSync("bash", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
+		if (real) fs.symlinkSync(real, path.join(bin, tool));
+	}
+	for (const [name, body] of Object.entries(fakes)) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+	const script = fileURLToPath(new URL("../skills/pibbi/pibbi-daddy/overview.sh", import.meta.url));
+	const child = spawn(path.join(bin, "bash"), [script, file], { env: { PATH: bin, TERM: "dumb", COLUMNS: "40" } });
+	let out = "";
+	try {
+		return await new Promise<string>((resolve, reject) => {
+			const timer = setTimeout(() => reject(new Error(`overview.sh timed out; output so far:\n${out}`)), 10_000);
+			child.stdout.on("data", (chunk) => {
+				out += chunk;
+				while (steps.length && steps[0].until.test(out)) steps.shift()?.then?.();
+				if (!steps.length) {
+					clearTimeout(timer);
+					resolve(out);
+				}
+			});
+		});
+	} finally {
+		child.kill();
+		fs.rmSync(bin, { recursive: true, force: true });
+	}
+}
+
+for (const [renderer, fakes, shown] of [
+	["glow when installed", { glow: 'echo "glow $*"', bat: 'echo "bat $*"' }, /glow -s dark -w \d+ \S+o_r\.overview\.md/],
+	["bat without glow", { bat: 'echo "bat $*"' }, /bat --paging=never --style=plain --color=always --language=md --terminal-width=\d+ \S+o_r\.overview\.md/],
+	["fold without either", {}, /daddy-r: ship it/],
+] as const) {
+	test(`pibbi-daddy's overview.sh waits for the file, then renders it with ${renderer}`, async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overview-"));
+		const file = path.join(dir, "o_r.overview.md");
+		try {
+			await viewOverview(file, fakes, [
+				{ until: /waiting for \S+o_r\.overview\.md/, then: () => fs.writeFileSync(file, "# daddy-r: ship it\n") },
+				{ until: shown },
+			]);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+}
 
 test("pibbi-daddy files issues whose acceptance criteria agree with their proposal", () => {
 	// #231's proposal named a trigger its acceptance criteria left out; the build narrowed it and review flagged that.
@@ -154,7 +219,9 @@ test("pibbi-daddy oversees one repo's workspace, refuses a second daddy, keeps a
 	assert.match(body, /`herdr agent prompt daddy-<repo> 'from <your name or pane ID>: …'`/);
 	// Train wiring and reports.
 	assert.match(body, /`gh pr merge <N> --squash --auto`/);
-	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "merge-train"/);
+	assert.match(body, /start it as your own background process from the repo's checkout, never in a pane or tab of its own/);
+	assert.match(body, /setsid nohup <merge-train skill dir>\/merge-train\.sh --notify daddy-<repo> > \/tmp\/merge-train-<repo>\.log 2>&1 < \/dev\/null &/);
+	assert.doesNotMatch(body, /--label "merge-train"|train's tab/);
 	assert.match(body, /merge-train\.sh --notify daddy-<repo>/);
 	assert.match(body, /\*\*`merged #N`\*\*: tell the kid its PR merged and to `wt remove -D` its worktree and exit/);
 	assert.match(body, /\*\*`pulled #N`\*\*: hand the PR back to the kid with the train's reason/);
