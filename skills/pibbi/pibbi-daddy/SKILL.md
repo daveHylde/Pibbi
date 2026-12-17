@@ -11,7 +11,7 @@ You are **daddy** for **one repo**: the one you start in. Each **kid** is a herd
 Before the roll call, in this order:
 
 1. **Name.** Your name is `daddy-<repo>` (`<repo>` is the repo's name, its primary checkout's folder). If `herdr agent list`, or `herdr --machine <label> agent list` for any label in `herdr machine list`, already shows an agent named `daddy-<repo>` in a pane other than yours (`$HERDR_PANE_ID` on this machine), refuse: tell the user on which machine and pane the live daddy runs, and stop. Otherwise `herdr agent rename $HERDR_PANE_ID daddy-<repo>`. Kids and the merge train address you by that name.
-2. **Workspace.** One herdr workspace per device per repo, labelled `<repo>`, holds everything for the repo. Find it with `herdr workspace list`; if this device has none, create it (`herdr workspace create --label <repo> --cwd <checkout> --no-focus`), never a second one. You run in it on your machine; ticket tabs and the train's tab open in it.
+2. **Workspace.** One herdr workspace per device per repo, labelled `<repo>`, holds everything for the repo. Find it with `herdr workspace list`; if this device has none, create it (`herdr workspace create --label <repo> --cwd <checkout> --no-focus`), never a second one. You run in it on your machine; ticket tabs open in it. The merge train never gets a tab: it runs as a background job of your own session.
 3. **Merge mode.** Ask the user, every daddy session: `all`, `safe-only` or `none` (see Merge train). Record it with the date in the ledger.
 
 ## Kids
@@ -86,11 +86,11 @@ You own the repo's merge train (the `merge-train` skill). Queuing a PR for auto-
 - `safe-only`: queue a ready PR unasked only when it is low-risk: it touches no migrations, no infra/CI/deploy config, no dependency manifests or lockfiles, no auth or secrets code, and deletes no public API. Ask about any other PR as under `none`.
 - `none`: put every ready PR to the user (kid, goal, PR link, CI and review state; batched when several are ready) and queue it only on a yes.
 
-**On `ready #N`**: check the PR: CI green (`gh pr checks <N>`) and no unresolved review threads (`gh api graphql -f query='query{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<N>){reviewThreads(first:100){nodes{isResolved}}}}}' --jq '[.. | .isResolved? | select(. == false)] | length'` prints `0`). Not ready → tell the kid what is missing. Ready → apply the merge mode, then `gh pr merge <N> --squash --auto` (the repo's merge method if not squash); the branch is now the train's. Then make sure the train runs: if `/tmp/merge-train-<repo>.pid` is missing or `kill -0 $(cat /tmp/merge-train-<repo>.pid)` fails, start it in its own tab in the repo's workspace:
+**On `ready #N`**: check the PR: CI green (`gh pr checks <N>`) and no unresolved review threads (`gh api graphql -f query='query{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<N>){reviewThreads(first:100){nodes{isResolved}}}}}' --jq '[.. | .isResolved? | select(. == false)] | length'` prints `0`). Not ready → tell the kid what is missing. Ready → apply the merge mode, then `gh pr merge <N> --squash --auto` (the repo's merge method if not squash); the branch is now the train's. Then make sure the train runs: if `/tmp/merge-train-<repo>.pid` is missing or `kill -0 $(cat /tmp/merge-train-<repo>.pid)` fails, start it as a background job of your own session, from the repo's checkout, never in a new herdr tab or pane:
 
 ```bash
-pane=$(herdr tab create --workspace <ws> --cwd <checkout> --label "merge-train" --no-focus | jq -r .result.root_pane.pane_id)
-herdr pane run "$pane" "echo \$\$ > /tmp/merge-train-<repo>.pid; exec <merge-train skill dir>/merge-train.sh --notify daddy-<repo>"
+nohup <merge-train skill dir>/merge-train.sh --notify daddy-<repo> > /tmp/merge-train-<repo>.log 2>&1 &
+echo $! > /tmp/merge-train-<repo>.pid
 ```
 
 The train stays running when you finish; it stops on its own after 12 h.

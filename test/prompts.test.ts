@@ -145,8 +145,9 @@ test("pibbi-daddy oversees one repo's workspace, refuses a second daddy, keeps a
 	assert.match(body, /`herdr agent prompt daddy-<repo> 'from <your name or pane ID>: …'`/);
 	// Train wiring and reports.
 	assert.match(body, /`gh pr merge <N> --squash --auto`/);
-	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "merge-train"/);
-	assert.match(body, /merge-train\.sh --notify daddy-<repo>/);
+	assert.match(body, /start it as a background job of your own session, from the repo's checkout, never in a new herdr tab or pane/);
+	assert.match(body, /nohup <merge-train skill dir>\/merge-train\.sh --notify daddy-<repo> > \/tmp\/merge-train-<repo>\.log 2>&1 &/);
+	assert.doesNotMatch(body, /--label "merge-train"/);
 	assert.match(body, /\*\*`merged #N`\*\*: tell the kid its PR merged and to `wt remove -D` its worktree and exit/);
 	assert.match(body, /\*\*`pulled #N`\*\*: hand the PR back to the kid with the train's reason/);
 });
