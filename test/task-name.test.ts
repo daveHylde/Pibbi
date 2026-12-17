@@ -21,7 +21,7 @@ test("namingPrompt offers SAME only when the session already has a name", () => 
 	assert.doesNotMatch(namingPrompt(undefined, "rename tabs"), /SAME/);
 });
 
-function harness(opts: { reply: string; entries?: unknown[]; name?: string; agents?: unknown[] }) {
+function harness(opts: { reply: string; entries?: unknown[]; name?: string; agents?: unknown[]; current?: unknown }) {
 	const handlers = new Map<string, (event: any, ctx: any) => Promise<void>>();
 	const execs: string[][] = [];
 	const entries: unknown[] = opts.entries ?? [];
@@ -31,9 +31,13 @@ function harness(opts: { reply: string; entries?: unknown[]; name?: string; agen
 	const pi = {
 		on: (n: string, h: any) => handlers.set(n, h),
 		exec: async (cmd: string, args: string[]) => {
-			// `herdr agent list` answers from opts.agents and is not logged: execs holds the renames.
+			// `herdr agent list` and `pane current` answer from opts and are not logged: execs holds the renames.
 			if (cmd === "herdr" && args.join(" ") === "agent list")
 				return { code: 0, stdout: JSON.stringify({ result: { agents: opts.agents ?? [] } }), stderr: "" };
+			if (cmd === "herdr" && args.join(" ") === "pane current")
+				return opts.current
+					? { code: 0, stdout: JSON.stringify({ result: { pane: opts.current } }), stderr: "" }
+					: { code: 1, stdout: "", stderr: "no pane" };
 			execs.push([cmd, ...args]);
 			return { code: 0, stdout: "", stderr: "" };
 		},
@@ -95,6 +99,20 @@ test("a named herdr agent keeps its labels: daddy-<repo> stays daddy-<repo> what
 	await h.settle();
 	assert.equal(h.getName(), "Merge train watch");
 	assert.deepEqual(h.execs, []);
+});
+
+test("a moved pane labels the tab it sits in now, not the one its env names", async () => {
+	process.env.HERDR_ENV = "1";
+	process.env.HERDR_PANE_ID = "w1:p1";
+	process.env.HERDR_TAB_ID = "w1:t1";
+	const h = harness({ reply: "Login fix", current: { pane_id: "w2:p4", tab_id: "w2:t3" } });
+	await h.fire("session_start", {});
+	await h.fire("input", { text: "fix the login", source: "interactive" });
+	await h.settle();
+	assert.deepEqual(h.execs, [
+		["herdr", "pane", "rename", "w2:p4", "Login fix"],
+		["herdr", "tab", "rename", "w2:t3", "Login fix"],
+	]);
 });
 
 test("SAME keeps the name", async () => {
