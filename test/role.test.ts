@@ -243,6 +243,8 @@ test("loadRoles_NoRepoRoles_ShipsDeveloperAndDesignerPresets", async () => {
 	}
 	// pibbi-daddy runs the repo's merge train, so the role that ships daddy ships the train.
 	assert.equal(skillAllowed(designer, { name: "merge-train", suite: "pibbi" }), true);
+	// pibbi-daddy hands the user's own steps to a wizard, so the role that ships daddy ships the wizard skill.
+	assert.equal(skillAllowed(designer, { name: "wizard", suite: "engineering" }), true);
 	assert.equal(skillAllowed(designer, { name: "shippediduda", suite: "pibbi" }), false);
 	assert.equal(ruleAllowed(designer, "user-input", "pibbi_user_input"), true);
 	assert.equal(ruleAllowed(designer, "output-style", "pibbi_output_style"), true);
