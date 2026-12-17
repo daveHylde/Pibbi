@@ -111,11 +111,60 @@ test("/to-tickets is Matt's skill as written: no Pibbi template overrides it", (
 
 test("pibbi-daddy holds tab one of the repo's workspace and gives every other pane a tab of its own", () => {
 	const body = flat(fs.readFileSync(new URL("../skills/pibbi/pibbi-daddy/SKILL.md", import.meta.url), "utf8"));
-	assert.match(body, /your pane sits alone in the \*\*first tab\*\*, labelled `daddy-<repo>` whatever you are doing; every other pane has a tab of its own/);
+	assert.match(body, /your pane sits in the \*\*first tab\*\*, labelled `daddy-<repo>` whatever you are doing, with only its \*\*overview pane\*\* beside it on the right; every other pane has a tab of its own/);
+	assert.match(body, /Your tab holds panes other than the overview pane → move each/);
 	assert.match(body, /`herdr pane move \$HERDR_PANE_ID --new-tab --workspace <ws> --label daddy-<repo> --no-focus`/);
 	assert.match(body, /empty every tab ahead of yours/);
 	assert.match(body, /`herdr tab rename <your tab> daddy-<repo>`/);
-	assert.match(body, /\*\*Layout broken\*\* .* → restore it \(Layout\)/);
+	assert.match(body, /\*\*Layout broken\*\* \([^)]*its overview pane missing[^)]*\) → restore it \(Layout\)/);
+});
+
+test("pibbi-daddy keeps a live overview pane beside it, rewritten from the ledger, issues and train", () => {
+	const body = flat(fs.readFileSync(new URL("../skills/pibbi/pibbi-daddy/SKILL.md", import.meta.url), "utf8"));
+	assert.match(body, /herdr pane split \$HERDR_PANE_ID --direction right --ratio 0\.6 --cwd <checkout> --no-focus \| jq -r \.result\.pane\.pane_id/);
+	assert.match(body, /herdr pane rename "\$ov" overview/);
+	assert.match(body, /herdr pane run "\$ov" "<skill dir>\/overview\.sh <agent dir>\/daddy\/<owner_repo>\.overview\.md"/);
+	assert.match(body, /Record the run's end goal at the ledger's top/);
+	assert.match(body, /Rewrite it whole after every ledger write and every train report, from the ledger, the kids' issues and the train/);
+	assert.match(body, /`tail -n 30 \/tmp\/merge-train-<repo>\.log`, the latest `queue:` line/);
+	const sections = ["Title", "Tabs", "Plan ahead", "Waiting on you", "Merge train", "Needs triage"].map((s) => body.indexOf(`**${s}**:`));
+	assert.ok(sections.every((at, i) => at > 0 && (i === 0 || at > sections[i - 1])), `overview sections out of order: ${sections}`);
+	fs.accessSync(new URL("../skills/pibbi/pibbi-daddy/overview.sh", import.meta.url), fs.constants.X_OK);
+});
+
+test("pibbi-daddy's overview.sh renders the file with glow when installed", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overview-"));
+	try {
+		const file = path.join(dir, "o_r.overview.md");
+		fs.writeFileSync(file, "# daddy-r\n");
+		fs.writeFileSync(path.join(dir, "glow"), '#!/bin/sh\necho "glow $*"\n', { mode: 0o755 });
+		const script = fileURLToPath(new URL("../skills/pibbi/pibbi-daddy/overview.sh", import.meta.url));
+		const run = spawnSync("bash", ["-c", `"$0" "$1" & pid=$!; sleep 0.5; kill $pid`, script, file], {
+			env: { ...process.env, TERM: "dumb", PATH: `${dir}:${process.env.PATH}` },
+			encoding: "utf8",
+		});
+		assert.match(run.stdout, new RegExp(`glow -s dark -w \\d+ ${file}`));
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("pibbi-daddy's overview.sh waits for the file, then shows it", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overview-"));
+	try {
+		const file = path.join(dir, "o_r.overview.md");
+		const script = fileURLToPath(new URL("../skills/pibbi/pibbi-daddy/overview.sh", import.meta.url));
+		// The viewer loops forever: write the file after its first draw, stop it after its second.
+		const run = spawnSync("bash", ["-c", `"$0" "$1" & pid=$!; sleep 0.5; printf '# daddy-r: ship it\\n' > "$1"; sleep 1.8; kill $pid`, script, file], {
+			env: { ...process.env, TERM: "dumb" },
+			encoding: "utf8",
+		});
+		const out = run.stdout.replace(/\x1b\[[0-9;]*m/g, "");
+		assert.match(out, new RegExp(`waiting for ${file}`));
+		assert.match(out, /daddy-r: ship it/);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test("pibbi-daddy files issues whose acceptance criteria agree with their proposal", () => {
@@ -154,7 +203,9 @@ test("pibbi-daddy oversees one repo's workspace, refuses a second daddy, keeps a
 	assert.match(body, /`herdr agent prompt daddy-<repo> 'from <your name or pane ID>: …'`/);
 	// Train wiring and reports.
 	assert.match(body, /`gh pr merge <N> --squash --auto`/);
-	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "merge-train"/);
+	assert.match(body, /start it as your own background process from the repo's checkout, never in a pane or tab of its own/);
+	assert.match(body, /setsid nohup <merge-train skill dir>\/merge-train\.sh --notify daddy-<repo> > \/tmp\/merge-train-<repo>\.log 2>&1 < \/dev\/null &/);
+	assert.doesNotMatch(body, /--label "merge-train"|train's tab/);
 	assert.match(body, /merge-train\.sh --notify daddy-<repo>/);
 	assert.match(body, /\*\*`merged #N`\*\*: tell the kid its PR merged and to `wt remove -D` its worktree and exit/);
 	assert.match(body, /\*\*`pulled #N`\*\*: hand the PR back to the kid with the train's reason/);
