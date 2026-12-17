@@ -136,7 +136,7 @@ test("pibbi-daddy keeps a live overview pane beside it, rewritten from the ledge
  * Run overview.sh on `file` with only `fakes` (name → shell body) and the coreutils it needs on PATH, so the test
  * picks the renderer. `steps` run in turn, each once the output matches its `until`; resolves with the output.
  */
-async function viewOverview(file: string, fakes: Record<string, string>, steps: { until: RegExp; then?: () => void }[]) {
+async function viewOverview(file: string, fakes: Record<string, string>, steps: { until: RegExp; then?: () => void }[], env: Record<string, string> = {}) {
 	const bin = fs.mkdtempSync(path.join(os.tmpdir(), "overview-bin-"));
 	for (const tool of ["bash", "stat", "tput", "clear", "sleep", "fold"]) {
 		const real = spawnSync("bash", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
@@ -144,7 +144,7 @@ async function viewOverview(file: string, fakes: Record<string, string>, steps: 
 	}
 	for (const [name, body] of Object.entries(fakes)) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 	const script = fileURLToPath(new URL("../skills/pibbi/pibbi-daddy/overview.sh", import.meta.url));
-	const child = spawn(path.join(bin, "bash"), [script, file], { env: { PATH: bin, TERM: "dumb", COLUMNS: "40" } });
+	const child = spawn(path.join(bin, "bash"), [script, file], { env: { PATH: bin, TERM: "dumb", COLUMNS: "40", ...env } });
 	let out = "";
 	try {
 		return await new Promise<string>((resolve, reject) => {
@@ -182,6 +182,22 @@ for (const [renderer, fakes, shown] of [
 		}
 	});
 }
+
+test("pibbi-daddy's overview.sh renders with the Omarchy theme's glow.json, redraws when the theme changes, and PIBBI_GLOW_STYLE wins", async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overview-"));
+	const file = path.join(dir, "o_r.overview.md");
+	const theme = path.join(dir, "omarchy", "current", "theme");
+	const style = path.join(theme, "glow.json");
+	fs.writeFileSync(file, "# daddy-r: ship it\n");
+	fs.mkdirSync(theme, { recursive: true });
+	const glow = { glow: 'echo "glow $*"' };
+	try {
+		await viewOverview(file, glow, [{ until: /glow -s dark -w/, then: () => fs.writeFileSync(style, "{}") }, { until: new RegExp(`glow -s ${style} -w`), then: () => fs.writeFileSync(style, '{"document":{}}') }, { until: new RegExp(`glow -s ${style} -w[^]*glow -s ${style} -w`) }], { XDG_STATE_HOME: dir });
+		await viewOverview(file, glow, [{ until: /glow -s pink -w \d+ \S+o_r\.overview\.md/ }], { XDG_STATE_HOME: dir, PIBBI_GLOW_STYLE: "pink" });
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
 
 test("pibbi-daddy files issues whose acceptance criteria agree with their proposal", () => {
 	// #231's proposal named a trigger its acceptance criteria left out; the build narrowed it and review flagged that.

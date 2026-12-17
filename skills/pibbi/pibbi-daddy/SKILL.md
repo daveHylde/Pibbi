@@ -24,7 +24,7 @@ In the repo's workspace `<ws>`, your pane sits in the **first tab**, labelled `d
 3. **First.** herdr cannot reorder tabs and `--new-tab` appends at the end, so empty every tab ahead of yours (`herdr tab list --workspace <ws>` order). Close the tab your own `workspace create` made this session (`herdr tab close <tab>`); from any other, move each pane into a new tab of its own, keeping the label without its `[N] ` prefix (`--label <label>`). A tab closes when its last pane leaves.
 4. **Label.** `herdr tab rename <your tab> daddy-<repo>` and `herdr pane rename <your pane> daddy-<repo>`, after the agent rename. Never relabel it for the work at hand: task-name leaves a named agent's labels alone, and herdr's tab plugins keep a hand-set label, adding only the `[N] ` prefix.
 5. **One pane per tab.** Any other tab in `<ws>` with more than one pane → move all but its first pane into tabs of their own. Ticket tabs and wizard tabs are created that way.
-6. **Overview pane.** Your tab lacks it → split it off your pane (the new pane is `.result.pane.pane_id`; ratio 0.6 keeps 60% for you) and start the viewer beside this skill, which renders the file with `glow` (else `bat`, else `fold`):
+6. **Overview pane.** Your tab lacks it → split it off your pane (the new pane is `.result.pane.pane_id`; ratio 0.6 keeps 60% for you) and start the viewer beside this skill, which renders the file with `glow` (else `bat`, else `fold`) in the current Omarchy theme's `glow.json` when one is rendered, `$PIBBI_GLOW_STYLE` overriding it:
 
    ```bash
    ov=$(herdr pane split $HERDR_PANE_ID --direction right --ratio 0.6 --cwd <checkout> --no-focus | jq -r .result.pane.pane_id)
