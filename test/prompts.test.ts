@@ -9,7 +9,7 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -132,40 +132,56 @@ test("pibbi-daddy keeps a live overview pane beside it, rewritten from the ledge
 	fs.accessSync(new URL("../skills/pibbi/pibbi-daddy/overview.sh", import.meta.url), fs.constants.X_OK);
 });
 
-test("pibbi-daddy's overview.sh renders the file with glow when installed", () => {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overview-"));
-	try {
-		const file = path.join(dir, "o_r.overview.md");
-		fs.writeFileSync(file, "# daddy-r\n");
-		fs.writeFileSync(path.join(dir, "glow"), '#!/bin/sh\necho "glow $*"\n', { mode: 0o755 });
-		const script = fileURLToPath(new URL("../skills/pibbi/pibbi-daddy/overview.sh", import.meta.url));
-		const run = spawnSync("bash", ["-c", `"$0" "$1" & pid=$!; sleep 0.5; kill $pid`, script, file], {
-			env: { ...process.env, TERM: "dumb", PATH: `${dir}:${process.env.PATH}` },
-			encoding: "utf8",
-		});
-		assert.match(run.stdout, new RegExp(`glow -s dark -w \\d+ ${file}`));
-	} finally {
-		fs.rmSync(dir, { recursive: true, force: true });
+/**
+ * Run overview.sh on `file` with only `fakes` (name → shell body) and the coreutils it needs on PATH, so the test
+ * picks the renderer. `steps` run in turn, each once the output matches its `until`; resolves with the output.
+ */
+async function viewOverview(file: string, fakes: Record<string, string>, steps: { until: RegExp; then?: () => void }[]) {
+	const bin = fs.mkdtempSync(path.join(os.tmpdir(), "overview-bin-"));
+	for (const tool of ["bash", "stat", "tput", "clear", "sleep", "fold"]) {
+		const real = spawnSync("bash", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
+		if (real) fs.symlinkSync(real, path.join(bin, tool));
 	}
-});
+	for (const [name, body] of Object.entries(fakes)) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+	const script = fileURLToPath(new URL("../skills/pibbi/pibbi-daddy/overview.sh", import.meta.url));
+	const child = spawn(path.join(bin, "bash"), [script, file], { env: { PATH: bin, TERM: "dumb", COLUMNS: "40" } });
+	let out = "";
+	try {
+		return await new Promise<string>((resolve, reject) => {
+			const timer = setTimeout(() => reject(new Error(`overview.sh timed out; output so far:\n${out}`)), 10_000);
+			child.stdout.on("data", (chunk) => {
+				out += chunk;
+				while (steps.length && steps[0].until.test(out)) steps.shift()?.then?.();
+				if (!steps.length) {
+					clearTimeout(timer);
+					resolve(out);
+				}
+			});
+		});
+	} finally {
+		child.kill();
+		fs.rmSync(bin, { recursive: true, force: true });
+	}
+}
 
-test("pibbi-daddy's overview.sh waits for the file, then shows it", () => {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overview-"));
-	try {
+for (const [renderer, fakes, shown] of [
+	["glow when installed", { glow: 'echo "glow $*"', bat: 'echo "bat $*"' }, /glow -s dark -w \d+ \S+o_r\.overview\.md/],
+	["bat without glow", { bat: 'echo "bat $*"' }, /bat --paging=never --style=plain --color=always --language=md --terminal-width=\d+ \S+o_r\.overview\.md/],
+	["fold without either", {}, /daddy-r: ship it/],
+] as const) {
+	test(`pibbi-daddy's overview.sh waits for the file, then renders it with ${renderer}`, async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overview-"));
 		const file = path.join(dir, "o_r.overview.md");
-		const script = fileURLToPath(new URL("../skills/pibbi/pibbi-daddy/overview.sh", import.meta.url));
-		// The viewer loops forever: write the file after its first draw, stop it after its second.
-		const run = spawnSync("bash", ["-c", `"$0" "$1" & pid=$!; sleep 0.5; printf '# daddy-r: ship it\\n' > "$1"; sleep 1.8; kill $pid`, script, file], {
-			env: { ...process.env, TERM: "dumb" },
-			encoding: "utf8",
-		});
-		const out = run.stdout.replace(/\x1b\[[0-9;]*m/g, "");
-		assert.match(out, new RegExp(`waiting for ${file}`));
-		assert.match(out, /daddy-r: ship it/);
-	} finally {
-		fs.rmSync(dir, { recursive: true, force: true });
-	}
-});
+		try {
+			await viewOverview(file, fakes, [
+				{ until: /waiting for \S+o_r\.overview\.md/, then: () => fs.writeFileSync(file, "# daddy-r: ship it\n") },
+				{ until: shown },
+			]);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+}
 
 test("pibbi-daddy files issues whose acceptance criteria agree with their proposal", () => {
 	// #231's proposal named a trigger its acceptance criteria left out; the build narrowed it and review flagged that.
