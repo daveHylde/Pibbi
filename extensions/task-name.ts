@@ -73,9 +73,33 @@ export default function (pi: ExtensionAPI) {
 		process.env.HERDR_ENV === "1" ? { pane: process.env.HERDR_PANE_ID, tab: process.env.HERDR_TAB_ID } : undefined;
 	const interactive = (ctx: ExtensionContext) => ctx.hasUI && ctx.mode === "tui";
 
+	/** Where this pane sits now: after a move the env's ids are stale (another tab, or another workspace's pane id). */
+	async function currentIds(ids: { pane?: string; tab?: string }): Promise<{ pane?: string; tab?: string }> {
+		try {
+			const { stdout } = await pi.exec("herdr", ["pane", "current"], { timeout: 5000 });
+			const pane = JSON.parse(stdout).result?.pane;
+			if (pane?.pane_id && pane?.tab_id) return { pane: pane.pane_id, tab: pane.tab_id };
+		} catch {}
+		return ids;
+	}
+
+	/** A named herdr agent's labels are set on purpose: by its launcher (`t<t>`'s ticket tab) or by itself (`daddy-<repo>`). */
+	async function namedAgent(pane: string | undefined): Promise<boolean> {
+		if (!pane) return false;
+		try {
+			const { stdout } = await pi.exec("herdr", ["agent", "list"], { timeout: 5000 });
+			const agents: { pane_id?: string; name?: string }[] = JSON.parse(stdout).result?.agents ?? [];
+			return agents.some((a) => a.pane_id === pane && !!a.name);
+		} catch {
+			return true; // unsure: skip one label rather than relabel a named agent's tab
+		}
+	}
+
 	async function labelHerdr(name: string) {
-		const ids = herdrIds();
-		if (!ids) return;
+		const env = herdrIds();
+		if (!env) return;
+		const ids = await currentIds(env);
+		if (await namedAgent(ids.pane)) return;
 		const label = shortName(name);
 		const runs = [];
 		if (ids.pane) runs.push(pi.exec("herdr", ["pane", "rename", ids.pane, label], { timeout: 5000 }));

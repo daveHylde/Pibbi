@@ -109,6 +109,15 @@ test("/to-tickets is Matt's skill as written: no Pibbi template overrides it", (
 	assert.ok(!prompts().has("to-tickets"), "prompts/to-tickets.md still ships");
 });
 
+test("pibbi-daddy holds tab one of the repo's workspace and gives every other pane a tab of its own", () => {
+	const body = flat(fs.readFileSync(new URL("../skills/pibbi/pibbi-daddy/SKILL.md", import.meta.url), "utf8"));
+	assert.match(body, /your pane sits alone in the \*\*first tab\*\*, labelled `daddy-<repo>` whatever you are doing; every other pane has a tab of its own/);
+	assert.match(body, /`herdr pane move \$HERDR_PANE_ID --new-tab --workspace <ws> --label daddy-<repo> --no-focus`/);
+	assert.match(body, /empty every tab ahead of yours/);
+	assert.match(body, /`herdr tab rename <your tab> daddy-<repo>`/);
+	assert.match(body, /\*\*Layout broken\*\* .* → restore it \(Layout\)/);
+});
+
 test("pibbi-daddy files issues whose acceptance criteria agree with their proposal", () => {
 	// #231's proposal named a trigger its acceptance criteria left out; the build narrowed it and review flagged that.
 	const body = flat(fs.readFileSync(new URL("../skills/pibbi/pibbi-daddy/SKILL.md", import.meta.url), "utf8"));
