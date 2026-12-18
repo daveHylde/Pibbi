@@ -26,6 +26,37 @@ echo $! > /tmp/merge-train-<repo>.pid
 It keeps running while the queue is empty, for 12 hours (`--hours`). Check it with `kill -0 $(cat <pid file>)` and
 `tail` on the log; restart it the same way if it has stopped. Without herdr, drop `--notify` and read the log.
 
+### status.json
+
+The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/state}/merge-train/<owner_repo>/`
+(atomically, via a temp file), at start, after each round and on exit. hr-nilson's dashboard (nilson-dash) shows it;
+`jq . <state dir>/status.json` reads it too. A file saying `running` whose `pid` is gone means the train died.
+
+```json
+{
+  "version": 1,
+  "repo": "owner/name",
+  "updated_at": "2026-12-18T10:00:00Z",
+  "running": true,
+  "pid": 12345,
+  "started_at": "2026-12-18T08:00:00Z",
+  "stops_at": "2026-12-18T20:00:00Z",
+  "queue": [
+    { "pr": 42, "title": "Add feature", "merge_state": "BLOCKED", "ci": "running", "notify": "hr-nilson-r" }
+  ],
+  "next": 42,
+  "last_merged": { "pr": 40, "at": "2026-12-18T09:30:00Z" },
+  "last_pulled": { "pr": 41, "at": "2026-12-18T09:00:00Z", "reason": "it conflicts with main" }
+}
+```
+
+- `queue`: open PRs with auto-merge on, in landing order: not BEHIND first, then BEHIND, each by number.
+- `merge_state`: GitHub's `mergeStateStatus`.
+- `ci`: `running`, `passing`, `failing`, or `""` when not checked (BEHIND).
+- `notify`: the train's `--notify`; absent without one.
+- `next`: the first car; `0` when the queue is empty.
+- `last_merged`, `last_pulled`: `null` until one happens; kept across restarts.
+
 ## 3. Act on its reports
 
 Reports arrive as prompts `from merge-train (<repo>): …`; one refused while you wait on your user is resent next round.

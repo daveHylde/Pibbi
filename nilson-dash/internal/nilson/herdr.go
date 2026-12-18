@@ -1,0 +1,184 @@
+package nilson
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// Herdr runs the herdr CLI; Run is swapped in tests.
+type Herdr struct {
+	Run func(ctx context.Context, args ...string) ([]byte, error)
+}
+
+// ExecHerdr runs the real herdr binary.
+func ExecHerdr(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "herdr", args...)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(errb.String()); msg != "" {
+			return nil, fmt.Errorf("herdr %s: %w: %s", strings.Join(args, " "), err, msg)
+		}
+		return nil, fmt.Errorf("herdr %s: %w", strings.Join(args, " "), err)
+	}
+	return out.Bytes(), nil
+}
+
+// Tab is one herdr tab in the repo's workspace.
+type Tab struct {
+	Machine string // "" = this machine
+	ID      string // herdr tab id, for tab focus
+	Pos     int    // [N] position shown in the tab label
+	Label   string // label without the "[N] " prefix
+	Status  string // agent_status: working, idle, done, …
+	Agents  []string
+}
+
+// NilsonAgent is the agent name hr-nilson runs under for repo ("owner/name"),
+// lowercased because herdr agent names are [a-z][a-z0-9_-]*.
+func NilsonAgent(repo string) string {
+	_, name, _ := strings.Cut(repo, "/")
+	return "hr-nilson-" + strings.ToLower(name)
+}
+
+func (h Herdr) run(ctx context.Context, machine string, out any, args ...string) error {
+	if machine != "" {
+		args = append([]string{"--machine", machine}, args...)
+	}
+	b, err := h.Run(ctx, args...)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(b, out); err != nil {
+		return fmt.Errorf("herdr %s: parse: %w", strings.Join(args, " "), err)
+	}
+	return nil
+}
+
+// Machines lists the enabled remote machine labels.
+func (h Herdr) Machines(ctx context.Context) ([]string, error) {
+	var ms []struct {
+		Label   string `json:"label"`
+		Enabled bool   `json:"enabled"`
+	}
+	if err := h.run(ctx, "", &ms, "machine", "list", "--json"); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, m := range ms {
+		if m.Enabled {
+			out = append(out, m.Label)
+		}
+	}
+	return out, nil
+}
+
+type herdrAgent struct {
+	Name        string `json:"name"`
+	TabID       string `json:"tab_id"`
+	WorkspaceID string `json:"workspace_id"`
+}
+
+var labelPos = regexp.MustCompile(`^\[(\d+)\]\s*`)
+
+// splitLabel splits herdr's "[N] label" into N and label.
+func splitLabel(s string) (int, string) {
+	m := labelPos.FindStringSubmatch(s)
+	if m == nil {
+		return 0, s
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n, s[len(m[0]):]
+}
+
+// Tabs lists the tabs of repo's workspace on machine ("" = this one), in tab
+// order. The workspace is the one hr-nilson-<repo> runs in, else the one
+// labelled with the repo's name; none found is no tabs, not an error.
+func (h Herdr) Tabs(ctx context.Context, machine, repo string) ([]Tab, error) {
+	var al struct {
+		Result struct {
+			Agents []herdrAgent `json:"agents"`
+		} `json:"result"`
+	}
+	if err := h.run(ctx, machine, &al, "agent", "list"); err != nil {
+		return nil, err
+	}
+	ws := ""
+	for _, a := range al.Result.Agents {
+		if strings.EqualFold(a.Name, NilsonAgent(repo)) {
+			ws = a.WorkspaceID
+		}
+	}
+	if ws == "" {
+		var wl struct {
+			Result struct {
+				Workspaces []struct {
+					ID    string `json:"workspace_id"`
+					Label string `json:"label"`
+				} `json:"workspaces"`
+			} `json:"result"`
+		}
+		if err := h.run(ctx, machine, &wl, "workspace", "list"); err != nil {
+			return nil, err
+		}
+		_, name, _ := strings.Cut(repo, "/")
+		for _, w := range wl.Result.Workspaces {
+			if _, l := splitLabel(w.Label); strings.EqualFold(l, name) {
+				ws = w.ID
+				break
+			}
+		}
+	}
+	if ws == "" {
+		return nil, nil
+	}
+	var tl struct {
+		Result struct {
+			Tabs []struct {
+				ID     string `json:"tab_id"`
+				Label  string `json:"label"`
+				Status string `json:"agent_status"`
+			} `json:"tabs"`
+		} `json:"result"`
+	}
+	if err := h.run(ctx, machine, &tl, "tab", "list", "--workspace", ws); err != nil {
+		return nil, err
+	}
+	var out []Tab
+	for i, t := range tl.Result.Tabs {
+		pos, label := splitLabel(t.Label)
+		if pos == 0 {
+			pos = i + 1
+		}
+		tab := Tab{Machine: machine, ID: t.ID, Pos: pos, Label: label, Status: t.Status}
+		for _, a := range al.Result.Agents {
+			if a.TabID == t.ID && a.Name != "" {
+				tab.Agents = append(tab.Agents, a.Name)
+			}
+		}
+		out = append(out, tab)
+	}
+	return out, nil
+}
+
+// Focus focuses a tab on this machine.
+func (h Herdr) Focus(ctx context.Context, tabID string) error {
+	_, err := h.Run(ctx, "tab", "focus", tabID)
+	return err
+}
+
+// Prompt submits text to agent on machine ("" = this one).
+func (h Herdr) Prompt(ctx context.Context, machine, agent, text string) error {
+	args := []string{"agent", "prompt", agent, text}
+	if machine != "" {
+		args = append([]string{"--machine", machine}, args...)
+	}
+	_, err := h.Run(ctx, args...)
+	return err
+}
