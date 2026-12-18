@@ -116,3 +116,32 @@ test_a_behind_pr_with_old_failures_is_levelled_not_pulled() {
   grep -qE 'disable-auto|rerun' "$T/gh.log" && fail "judged a stale run"
   true
 }
+
+# status.json: the train's state for githubby's Overview tab.
+status() { jq -c "$1" "$T/state/merge-train/o_r/status.json"; }
+
+test_writes_status_json_in_landing_order() {
+  setup_train
+  echo "[$(pr 12 BEHIND), $(pr 11 CLEAN), $(pr 9 BLOCKED)]" >"$T/gh/prs.json"
+  checks 9 pass pending; checks 11 pass
+  run_train
+  got=$(status '[.queue[] | [.pr, .merge_state, .ci, .notify]]')
+  [ "$got" = '[[9,"BLOCKED","running","overseer"],[11,"CLEAN","passing","overseer"],[12,"BEHIND","","overseer"]]' ] ||
+    fail "queue: $got"
+  got=$(status '[.version, .repo, .next, .running]')
+  [ "$got" = '[1,"o/r",9,false]' ] || fail "header: $got"
+}
+
+test_status_json_records_pulls_and_merges() {
+  setup_train
+  echo "[$(pr 9 DIRTY), $(pr 12 CLEAN)]" >"$T/gh/prs.json"
+  checks 12 pass
+  run_train
+  got=$(status '[.queue[].pr, .last_pulled.pr, .last_pulled.reason]')
+  [ "$got" = '[12,9,"it conflicts with main"]' ] || fail "after pull: $got"
+  echo '[]' >"$T/gh/prs.json"
+  echo '{"state":"MERGED"}' >"$T/gh/view-12.json"
+  run_train
+  got=$(status '[.queue, .next, .last_merged.pr, .last_pulled.pr]')
+  [ "$got" = '[[],0,12,9]' ] || fail "after merge: $got"
+}

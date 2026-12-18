@@ -111,77 +111,25 @@ test("/to-tickets is Matt's skill as written: no Pibbi template overrides it", (
 
 test("hr-nilson holds tab one of the repo's workspace and gives every other pane a tab of its own", () => {
 	const body = flat(fs.readFileSync(new URL("../skills/pibbi/hr-nilson/SKILL.md", import.meta.url), "utf8"));
-	assert.match(body, /your pane sits in the \*\*first tab\*\*, labelled `hr-nilson-<repo>` whatever you are doing, with only its \*\*overview pane\*\* beside it on the right; every other pane has a tab of its own/);
-	assert.match(body, /Your tab holds panes other than the overview pane → move each/);
+	assert.match(body, /your pane sits in the \*\*first tab\*\*, labelled `hr-nilson-<repo>` whatever you are doing, with only its \*\*dashboard pane\*\* beside it on the right; every other pane has a tab of its own/);
+	assert.match(body, /Your tab holds panes other than the dashboard pane → move each/);
 	assert.match(body, /`herdr pane move \$HERDR_PANE_ID --new-tab --workspace <ws> --label hr-nilson-<repo> --no-focus`/);
 	assert.match(body, /empty every tab ahead of yours/);
 	assert.match(body, /`herdr tab rename <your tab> hr-nilson-<repo>`/);
-	assert.match(body, /\*\*Layout broken\*\* \([^)]*its overview pane missing[^)]*\) → restore it \(Layout\)/);
+	assert.match(body, /\*\*Layout broken\*\* \([^)]*its dashboard pane missing[^)]*\) → restore it \(Layout\)/);
 });
 
-test("hr-nilson keeps a live overview pane beside it, rewritten from the ledger, issues and train", () => {
+test("hr-nilson keeps githubby's Overview tab beside it as a dashboard, fed only its judgement", () => {
 	const body = flat(fs.readFileSync(new URL("../skills/pibbi/hr-nilson/SKILL.md", import.meta.url), "utf8"));
 	assert.match(body, /herdr pane split \$HERDR_PANE_ID --direction right --ratio 0\.6 --cwd <checkout> --no-focus \| jq -r \.result\.pane\.pane_id/);
-	assert.match(body, /herdr pane rename "\$ov" overview/);
-	assert.match(body, /herdr pane run "\$ov" "<skill dir>\/overview\.sh <agent dir>\/hr-nilson\/<owner_repo>\.overview\.md"/);
+	assert.match(body, /herdr pane rename "\$ov" dashboard/);
+	assert.match(body, /herdr pane run "\$ov" "githubby --tab overview --nilson <agent dir>\/hr-nilson\/<owner_repo>\.nilson\.json"/);
 	assert.match(body, /Record the run's end goal at the ledger's top/);
-	assert.match(body, /Rewrite it whole after every ledger write and every train report, from the ledger, the kids' issues and the train/);
-	assert.match(body, /`tail -n 30 \/tmp\/merge-train-<repo>\.log`, the latest `queue:` line/);
-	const sections = ["Title", "Waiting on you", "Tabs", "Open PRs", "Plan ahead", "Merge train", "Needs triage"].map((s) => body.indexOf(`**${s}**:`));
-	assert.ok(sections.every((at, i) => at > 0 && (i === 0 || at > sections[i - 1])), `overview sections out of order: ${sections}`);
-	fs.accessSync(new URL("../skills/pibbi/hr-nilson/overview.sh", import.meta.url), fs.constants.X_OK);
+	assert.match(body, /rewritten whole \(write a temp file, then `mv`\) after every ledger write and every train report/);
+	for (const key of ['"version": 1', '"end_goal"', '"merge_mode"', '"waiting"', '"kids"', '"plan"']) assert.ok(body.includes(key), `dashboard JSON lacks ${key}`);
+	for (const msg of ["`user: enqueue #N`", "`user: dequeued #N`", "`user answers ▶ <tab>: <what>`"]) assert.ok(body.includes(msg), `no handling of ${msg}`);
+	assert.ok(!fs.existsSync(new URL("../skills/pibbi/hr-nilson/overview.sh", import.meta.url)), "overview.sh is retired");
 });
-
-/**
- * Run overview.sh on `file` with only `fakes` (name → shell body) and the coreutils it needs on PATH, so the test
- * picks the renderer. `steps` run in turn, each once the output matches its `until`; resolves with the output.
- */
-async function viewOverview(file: string, fakes: Record<string, string>, steps: { until: RegExp; then?: () => void }[], env: Record<string, string> = {}) {
-	const bin = fs.mkdtempSync(path.join(os.tmpdir(), "overview-bin-"));
-	for (const tool of ["bash", "stat", "tput", "clear", "sleep", "fold"]) {
-		const real = spawnSync("bash", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
-		if (real) fs.symlinkSync(real, path.join(bin, tool));
-	}
-	for (const [name, body] of Object.entries(fakes)) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-	const script = fileURLToPath(new URL("../skills/pibbi/hr-nilson/overview.sh", import.meta.url));
-	const child = spawn(path.join(bin, "bash"), [script, file], { env: { PATH: bin, TERM: "dumb", COLUMNS: "40", ...env } });
-	let out = "";
-	try {
-		return await new Promise<string>((resolve, reject) => {
-			const timer = setTimeout(() => reject(new Error(`overview.sh timed out; output so far:\n${out}`)), 10_000);
-			child.stdout.on("data", (chunk) => {
-				out += chunk;
-				while (steps.length && steps[0].until.test(out)) steps.shift()?.then?.();
-				if (!steps.length) {
-					clearTimeout(timer);
-					resolve(out);
-				}
-			});
-		});
-	} finally {
-		child.kill();
-		fs.rmSync(bin, { recursive: true, force: true });
-	}
-}
-
-for (const [renderer, fakes, shown] of [
-	["glow when installed", { glow: 'echo "glow $*"', bat: 'echo "bat $*"' }, /glow -s dark -w \d+ \S+o_r\.overview\.md/],
-	["bat without glow", { bat: 'echo "bat $*"' }, /bat --paging=never --style=plain --color=always --language=md --terminal-width=\d+ \S+o_r\.overview\.md/],
-	["fold without either", {}, /hr-nilson-r: ship it/],
-] as const) {
-	test(`hr-nilson's overview.sh waits for the file, then renders it with ${renderer}`, async () => {
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overview-"));
-		const file = path.join(dir, "o_r.overview.md");
-		try {
-			await viewOverview(file, fakes, [
-				{ until: /waiting for \S+o_r\.overview\.md/, then: () => fs.writeFileSync(file, "# hr-nilson-r: ship it\n") },
-				{ until: shown },
-			]);
-		} finally {
-			fs.rmSync(dir, { recursive: true, force: true });
-		}
-	});
-}
 
 test("hr-nilson gives everything waiting on the user a place to act and keeps it in front of them", () => {
 	const body = fs.readFileSync(new URL("../skills/pibbi/hr-nilson/SKILL.md", import.meta.url), "utf8");
@@ -191,23 +139,7 @@ test("hr-nilson gives everything waiting on the user a place to act and keeps it
 	assert.match(body, /`agent_blocked`[^\n]*put it on Waiting on you, its tab as the place/);
 	assert.match(body, /`⚑ <n> waiting on you, first ▶ \[N\] <tab label>: <what>`/);
 	assert.match(body, /\*\*Waiting on you\*\* → every item has its place/);
-	assert.match(body, /\*\*Open PRs\*\*: every open PR in the repo, kid or not/);
-});
-
-test("hr-nilson's overview.sh renders with the Omarchy theme's glow.json, redraws when the theme changes, and PIBBI_GLOW_STYLE wins", async () => {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overview-"));
-	const file = path.join(dir, "o_r.overview.md");
-	const theme = path.join(dir, "omarchy", "current", "theme");
-	const style = path.join(theme, "glow.json");
-	fs.writeFileSync(file, "# hr-nilson-r: ship it\n");
-	fs.mkdirSync(theme, { recursive: true });
-	const glow = { glow: 'echo "glow $*"' };
-	try {
-		await viewOverview(file, glow, [{ until: /glow -s dark -w/, then: () => fs.writeFileSync(style, "{}") }, { until: new RegExp(`glow -s ${style} -w`), then: () => fs.writeFileSync(style, '{"document":{}}') }, { until: new RegExp(`glow -s ${style} -w[^]*glow -s ${style} -w`) }], { XDG_STATE_HOME: dir });
-		await viewOverview(file, glow, [{ until: /glow -s pink -w \d+ \S+o_r\.overview\.md/ }], { XDG_STATE_HOME: dir, PIBBI_GLOW_STYLE: "pink" });
-	} finally {
-		fs.rmSync(dir, { recursive: true, force: true });
-	}
+	assert.match(body, /`tab` is the place to act/);
 });
 
 test("hr-nilson files issues whose acceptance criteria agree with their proposal", () => {
