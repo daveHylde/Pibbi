@@ -124,7 +124,7 @@ test("hr-nilson builds nilson-dash and keeps it beside it as a dashboard, fed on
 	assert.match(body, /herdr pane split \$HERDR_PANE_ID --direction right --ratio 0\.6 --cwd <checkout> --no-focus \| jq -r \.result\.pane\.pane_id/);
 	assert.match(body, /herdr pane rename "\$ov" dashboard/);
 	assert.match(body, /Run `<skill dir>\/\.\.\/\.\.\/\.\.\/nilson-dash\/build\.sh`/);
-	assert.match(body, /herdr pane run "\$ov" "<dash> --nilson <agent dir>\/hr-nilson\/<owner_repo>\.nilson\.json"/);
+	assert.match(body, /herdr pane run "\$ov" "<dash> --nilson <agent dir>\/hr-nilson\/<owner_repo>\.nilson\.json --train <merge-train skill dir>\/merge-train\.sh"/);
 	assert.match(body, /Record the run's end goal at the ledger's top/);
 	assert.match(body, /rewritten whole \(write a temp file, then `mv`\) after every ledger write and every train report/);
 	const schema = fs.readFileSync(new URL("../nilson-dash/README.md", import.meta.url), "utf8");
@@ -180,7 +180,10 @@ test("hr-nilson oversees one repo's workspace, refuses a second hr-nilson, keeps
 	assert.match(body, /`herdr agent prompt hr-nilson-<repo> 'from <your name or pane ID>: …'`/);
 	// Train wiring and reports.
 	assert.match(body, /`gh pr merge <N> --squash --auto`/);
-	assert.match(body, /start it as your own background process from the repo's checkout, never in a pane or tab of its own/);
+	assert.match(body, /The dashboard pane runs it as its child \(`--train`, Layout step 6\), so it runs while that pane does and stops when the dashboard quits/);
+	assert.match(body, /No dashboard \(its build failed, Start step 2\) → .*start the train as your own background process from the repo's checkout/);
+	assert.match(body, /Leave the dashboard pane, and with it the train, running/);
+	assert.doesNotMatch(body, /never in a pane or tab of its own|Leave the train running/);
 	assert.match(body, /setsid nohup <merge-train skill dir>\/merge-train\.sh --notify hr-nilson-<repo> > \/tmp\/merge-train-<repo>\.log 2>&1 < \/dev\/null &/);
 	assert.doesNotMatch(body, /--label "merge-train"|train's tab/);
 	assert.match(body, /merge-train\.sh --notify hr-nilson-<repo>/);

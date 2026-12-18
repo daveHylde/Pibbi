@@ -459,3 +459,37 @@ func confirming(m *Model) bool {
 	_, ok := m.modal.(*confirmModal)
 	return ok
 }
+
+func TestQuitStopsTheTrainOnlyAfterAConfirmWhenPRsAreQueued(t *testing.T) {
+	quits := func(m *Model, k string) bool {
+		_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
+		if cmd == nil {
+			return false
+		}
+		_, ok := cmd().(tea.QuitMsg)
+		return ok
+	}
+	m, _, _ := overviewTest(t)
+	if !quits(m, "q") {
+		t.Error("q without a train of its own should quit at once")
+	}
+	m.RunsTrain = true
+	if quits(m, "q") || !confirming(m) || !strings.Contains(screenText(m), "stop the merge train with 1 PRs queued") {
+		t.Fatalf("q with PRs queued should ask first:\n%s", screenText(m))
+	}
+	if quits(m, "n") || confirming(m) {
+		t.Error("n should cancel the quit")
+	}
+	quits(m, "q")
+	if !quits(m, "y") {
+		t.Error("y should quit")
+	}
+	m.ov.train.Running = false
+	if !quits(m, "q") {
+		t.Error("q with the train stopped should quit at once")
+	}
+	m.ov.train.Running, m.ov.train.Queue = true, nil
+	if !quits(m, "q") {
+		t.Error("q with an empty queue should quit at once")
+	}
+}

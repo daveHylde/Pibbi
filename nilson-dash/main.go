@@ -7,17 +7,22 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/daveHylde/Pibbi/nilson-dash/internal/dash"
 	"github.com/daveHylde/Pibbi/nilson-dash/internal/gh"
+	"github.com/daveHylde/Pibbi/nilson-dash/internal/nilson"
+	"github.com/daveHylde/Pibbi/nilson-dash/internal/train"
 )
 
 func main() {
 	repo := flag.String("repo", "", "repository as owner/name (default: the current directory's)")
 	path := flag.String("nilson", "", "hr-nilson's JSON (schema: README.md)")
+	script := flag.String("train", "", "merge-train.sh to run as this dashboard's child, reporting to hr-nilson (run from the repo's checkout)")
 	flag.Parse()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -31,10 +36,38 @@ func main() {
 		os.Exit(1)
 	}
 	m := dash.New(gh.New(gh.ExecRunner{}, name), name, *path)
-	_, err = tea.NewProgram(m, tea.WithAltScreen()).Run()
+	p := tea.NewProgram(m, tea.WithAltScreen())
+	stopTrain := func() {}
+	if *script != "" {
+		m.RunsTrain = true
+		stopTrain = runTrain(*script, name, p)
+	}
+	_, err = p.Run()
+	stopTrain()
 	fmt.Print("\x1b[?7h") // the view turns line wrap off; give the terminal it back
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "nilson-dash:", err)
 		os.Exit(1)
 	}
+}
+
+// runTrain starts the merge train under supervision, its notes going to p's
+// status line; the func it returns stops the train and waits for it.
+func runTrain(script, repo string, p *tea.Program) func() {
+	dir, _ := os.Getwd()
+	state := nilson.TrainDir(repo)
+	if err := os.MkdirAll(state, 0o755); err != nil {
+		fmt.Fprintln(os.Stderr, "nilson-dash: merge train:", err)
+		return func() {}
+	}
+	cfg := train.Config{Script: script, Notify: nilson.NilsonAgent(repo), Dir: dir,
+		Log: filepath.Join(state, "train.log"), Retry: 30 * time.Second}
+	cx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		train.Supervise(cx, cfg, func(s string) { p.Send(dash.Notice(s)) })
+	}()
+	return func() { cancel(); wg.Wait() }
 }

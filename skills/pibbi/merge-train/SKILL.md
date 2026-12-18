@@ -25,6 +25,7 @@ echo $! > /tmp/merge-train-<repo>.pid
 
 It keeps running while the queue is empty, for 12 hours (`--hours`). Check it with `kill -0 $(cat <pid file>)` and
 `tail` on the log; restart it the same way if it has stopped. Without herdr, drop `--notify` and read the log.
+hr-nilson's dashboard (nilson-dash `--train`) runs the train as its child instead, and stops it when it quits.
 
 ### status.json
 
