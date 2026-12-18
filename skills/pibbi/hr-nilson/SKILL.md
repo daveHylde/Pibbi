@@ -10,7 +10,7 @@ You are **hr-nilson** for **one repo**: the one you start in. Each **kid** is a 
 
 Before the roll call, in this order:
 
-1. **Name.** Your name is `hr-nilson-<repo>` (`<repo>` is the repo's name, its primary checkout's folder). If `herdr agent list`, or `herdr --machine <label> agent list` for any label in `herdr machine list`, already shows an agent named `hr-nilson-<repo>` in a pane other than yours (`$HERDR_PANE_ID` on this machine), refuse: tell the user on which machine and pane the live hr-nilson runs, and stop. Otherwise `herdr agent rename $HERDR_PANE_ID hr-nilson-<repo>`. Kids and the merge train address you by that name.
+1. **Name.** Your name is `hr-nilson-<repo>` (`<repo>` is the repo's name, its primary checkout's folder). If `herdr agent list`, or `herdr --machine <label> agent list` for any label in `herdr machine list`, already shows an agent named `hr-nilson-<repo>`, or `daddy-<repo>` (this skill's old name), in a pane other than yours (`$HERDR_PANE_ID` on this machine), refuse: tell the user on which machine and pane the live hr-nilson runs, and stop. Otherwise `herdr agent rename $HERDR_PANE_ID hr-nilson-<repo>`. Kids and the merge train address you by that name. A train still running for the old name (`ps -o args= -p $(cat /tmp/merge-train-<repo>.pid)` shows `--notify daddy-<repo>`): stop it (`kill $(cat /tmp/merge-train-<repo>.pid)`) and start it again as under Merge train; queued PRs stay queued.
 2. **Workspace.** One herdr workspace per device per repo, labelled `<repo>`, holds everything for the repo. Find it with `herdr workspace list`; if this device has none, create it (`herdr workspace create --label <repo> --cwd <checkout> --no-focus`), never a second one. You run in it on your machine; ticket tabs open in it. Then set up its Layout: you in tab one, labelled `hr-nilson-<repo>`, your overview pane beside you.
 3. **Merge mode.** Ask the user, every hr-nilson session: `all`, `safe-only` or `none` (see Merge train). Record it with the date in the ledger.
 4. **End goal.** Record the run's end goal at the ledger's top: the user's aim for this run, one line, from what they said starting you; when unclear, ask it together with the merge mode. Then write the overview (The overview).
@@ -69,9 +69,10 @@ On start, mark every section whose address no `agent list` shows **gone**, and t
 1. **Title**: `hr-nilson-<repo>: <end goal>`, then the merge mode.
 2. **Waiting on you**: always first after the title, `nothing waits on you` when empty. One entry per item, oldest first: `▶ [N] <tab label>: <what to do there>`, then an indented line: the kids and goals it unblocks, and how long it has waited. Every entry names its place to act (Waiting on you).
 3. **Tabs**: one entry per kid in tab order: `[N] <kid> #<issue> <title>`, its state and PR (`PR #n draft`, `ready`, `queued`), then an indented line: what the issue asks, and what the kid does next.
-4. **Plan ahead**: work not yet started, in the order it will run, and what can run in parallel.
-5. **Merge train**: running or stopped; the PRs on it in landing order with their state (`#n level with main, CI running`), the next to land, the last merged and pulled with time. Read it from its log (`tail -n 30 /tmp/merge-train-<repo>.log`, the latest `queue:` line) and its reports.
-6. **Needs triage**: issues in scope no kid holds yet.
+4. **Open PRs**: every open PR in the repo, kid or not, from `gh pr list --state open --json number,title,author,headRefName,isDraft,reviewDecision,mergeStateStatus,statusCheckRollup`: `#n <title> (<kid, else author>)`, its state (`draft`, `CI failing`, `CI running`, `changes requested`, `<n> open threads`, `behind main`, `ready`, `queued`), then an indented line: the next step and who takes it (the kid, you, the user, the train, or nobody: no kid holds it). One waiting on the user is also on Waiting on you.
+5. **Plan ahead**: work not yet started, in the order it will run, and what can run in parallel.
+6. **Merge train**: running or stopped; the PRs on it in landing order with their state (`#n level with main, CI running`), the next to land, the last merged and pulled with time. Read it from its log (`tail -n 30 /tmp/merge-train-<repo>.log`, the latest `queue:` line) and its reports.
+7. **Needs triage**: issues in scope no kid holds yet.
 
 ## Waiting on you
 

@@ -127,7 +127,7 @@ test("hr-nilson keeps a live overview pane beside it, rewritten from the ledger,
 	assert.match(body, /Record the run's end goal at the ledger's top/);
 	assert.match(body, /Rewrite it whole after every ledger write and every train report, from the ledger, the kids' issues and the train/);
 	assert.match(body, /`tail -n 30 \/tmp\/merge-train-<repo>\.log`, the latest `queue:` line/);
-	const sections = ["Title", "Waiting on you", "Tabs", "Plan ahead", "Merge train", "Needs triage"].map((s) => body.indexOf(`**${s}**:`));
+	const sections = ["Title", "Waiting on you", "Tabs", "Open PRs", "Plan ahead", "Merge train", "Needs triage"].map((s) => body.indexOf(`**${s}**:`));
 	assert.ok(sections.every((at, i) => at > 0 && (i === 0 || at > sections[i - 1])), `overview sections out of order: ${sections}`);
 	fs.accessSync(new URL("../skills/pibbi/hr-nilson/overview.sh", import.meta.url), fs.constants.X_OK);
 });
@@ -191,6 +191,7 @@ test("hr-nilson gives everything waiting on the user a place to act and keeps it
 	assert.match(body, /`agent_blocked`[^\n]*put it on Waiting on you, its tab as the place/);
 	assert.match(body, /`⚑ <n> waiting on you, first ▶ \[N\] <tab label>: <what>`/);
 	assert.match(body, /\*\*Waiting on you\*\* → every item has its place/);
+	assert.match(body, /\*\*Open PRs\*\*: every open PR in the repo, kid or not/);
 });
 
 test("hr-nilson files issues whose acceptance criteria agree with their proposal", () => {
@@ -208,7 +209,7 @@ test("hr-nilson oversees one repo's workspace, refuses a second hr-nilson, keeps
 	assert.match(body, /cwd is the repo's checkout or one of its worktrees \(folder `<Repo>` or `<Repo>\.<branch>`/);
 	assert.match(body, /\*\*Adopt only\.\*\* You adopt sessions that exist; you never spawn kids for open issues/);
 	// Name and refusal.
-	assert.match(body, /already shows an agent named `hr-nilson-<repo>` in a pane other than yours \(`\$HERDR_PANE_ID` on this machine\), refuse: tell the user on which machine and pane the live hr-nilson runs, and stop/);
+	assert.match(body, /already shows an agent named `hr-nilson-<repo>`, or `daddy-<repo>` \(this skill's old name\), in a pane other than yours \(`\$HERDR_PANE_ID` on this machine\), refuse: tell the user on which machine and pane the live hr-nilson runs, and stop/);
 	assert.match(body, /`herdr agent rename \$HERDR_PANE_ID hr-nilson-<repo>`/);
 	// Workspace.
 	assert.match(body, /One herdr workspace per device per repo, labelled `<repo>`/);
