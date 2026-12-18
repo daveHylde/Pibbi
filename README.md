@@ -204,7 +204,7 @@ one line. Your own `AGENTS.md` need hold only personal rules.
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply; a `ready-for-agent` issue that turns human-only moves to `ready-for-human`. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
-| `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: when the goal is done, or before a handoff, sweep once with `/retro note`; process improvements (rules, docs, checks, tooling) go to a retro note (a `retro-note` issue), never a side PR or another issue (product bugs still get issues). Ships only with `"pibbi": { "retroNotes": true }` (agent or project settings; an old `{ "dir" }` object still counts); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
+| `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: when the goal is done, or before a handoff, sweep once with `/retro note`; process improvements (rules, docs, checks, tooling) go to a retro note (a `needs-triage` issue), never a side PR or another issue (product bugs still get issues). Ships only with `"pibbi": { "retroNotes": true }` (agent or project settings; an old `{ "dir" }` object still counts); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
 
 ### Configuring rules
 
@@ -1077,8 +1077,8 @@ Each keeps its skill's description; `test/prompts.test.ts` fails if one drifts.
 `/retro` is split in two; Matt's `retro` skill stays as written and gives both
 modes their candidate categories.
 
-A retro note is a GitHub issue labelled `retro-note` in the repo the session
-ran in, shared with Clibbi. With no issues to write to (outside a repo, issues
+A retro note is a GitHub issue labelled `needs-triage` (the Matt Pocock triage
+flow's label; its body starts `**Kind:**`) in the repo the session ran in, shared with Clibbi. With no issues to write to (outside a repo, issues
 off, no write access, e.g. a machine without a dotfiles repo) it is a local file,
 `~/.retro-notes/<repo folder or global>/<slug>.md`, deleted once built or dropped. It is written to be public whatever the repo's visibility: no
 session ids, local paths, hostnames, secrets, raw commands or another repo's
