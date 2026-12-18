@@ -30,7 +30,7 @@ In the repo's workspace `<ws>`, your pane sits in the **first tab**, labelled `h
    ```bash
    ov=$(herdr pane split $HERDR_PANE_ID --direction right --ratio 0.6 --cwd <checkout> --no-focus | jq -r .result.pane.pane_id)
    herdr pane rename "$ov" dashboard
-   herdr pane run "$ov" "<dash> --nilson <agent dir>/hr-nilson/<owner_repo>.nilson.json"
+   herdr pane run "$ov" "<dash> --nilson <agent dir>/hr-nilson/<owner_repo>.nilson.json --train <merge-train skill dir>/merge-train.sh"
    ```
 
 ## Kids
@@ -130,14 +130,14 @@ You own the repo's merge train (the `merge-train` skill). Queuing a PR for auto-
 - `safe-only`: queue a ready PR unasked only when it is low-risk: it touches no migrations, no infra/CI/deploy config, no dependency manifests or lockfiles, no auth or secrets code, and deletes no public API. Ask about any other PR as under `none`.
 - `none`: put every ready PR to the user (kid, goal, PR link, CI and review state; batched when several are ready) and queue it only on a yes.
 
-**On `ready #N`**: check the PR: CI green (`gh pr checks <N>`) and no unresolved review threads (`gh api graphql -f query='query{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<N>){reviewThreads(first:100){nodes{isResolved}}}}}' --jq '[.. | .isResolved? | select(. == false)] | length'` prints `0`). Not ready → tell the kid what is missing. Ready → apply the merge mode, then `gh pr merge <N> --squash --auto` (the repo's merge method if not squash); the branch is now the train's. Then make sure the train runs: if `/tmp/merge-train-<repo>.pid` is missing or `kill -0 $(cat /tmp/merge-train-<repo>.pid)` fails, start it as your own background process from the repo's checkout, never in a pane or tab of its own:
+**On `ready #N`**: check the PR: CI green (`gh pr checks <N>`) and no unresolved review threads (`gh api graphql -f query='query{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<N>){reviewThreads(first:100){nodes{isResolved}}}}}' --jq '[.. | .isResolved? | select(. == false)] | length'` prints `0`). Not ready → tell the kid what is missing. Ready → apply the merge mode, then `gh pr merge <N> --squash --auto` (the repo's merge method if not squash); the branch is now the train's. Then make sure the train runs. The dashboard pane runs it as its child (`--train`, Layout step 6), so it runs while that pane does and stops when the dashboard quits. Pane gone → restore it (Layout step 6). Pane up but the dashboard shows the train stopped after its 12 h → `herdr pane send-keys <pane> q`, then rerun the dashboard command. No dashboard (its build failed, Start step 2) → if `/tmp/merge-train-<repo>.pid` is missing or `kill -0 $(cat /tmp/merge-train-<repo>.pid)` fails, start the train as your own background process from the repo's checkout:
 
 ```bash
 setsid nohup <merge-train skill dir>/merge-train.sh --notify hr-nilson-<repo> > /tmp/merge-train-<repo>.log 2>&1 < /dev/null &
 echo $! > /tmp/merge-train-<repo>.pid
 ```
 
-The train stays running when you finish; it stops on its own after 12 h. A `merge-train` tab or pane left from an older hr-nilson: stop its train (`kill $(cat /tmp/merge-train-<repo>.pid)`) and close it (`herdr pane close <pane>`), then start the train as above; queued PRs stay queued.
+A train from an older hr-nilson (a background one with `/tmp/merge-train-<repo>.pid`, or a `merge-train` tab or pane): stop it (`kill $(cat /tmp/merge-train-<repo>.pid)`) and close any such pane (`herdr pane close <pane>`); the dashboard starts its own once the lock is free. Queued PRs stay queued.
 
 **Train reports** arrive as `from merge-train (<repo>): …`:
 
@@ -192,4 +192,4 @@ The prompt names a report file outside the repo (`/tmp/t<t>-report.md`); read th
 
 ## Finish
 
-Done when every goal not gone is confirmed done or waits on the user at a place listed under Waiting on you. Report each goal and its outcome, decisions you made for the user, PRs still on the train, any wizard still open, and what is open. Leave the train running.
+Done when every goal not gone is confirmed done or waits on the user at a place listed under Waiting on you. Report each goal and its outcome, decisions you made for the user, PRs still on the train, any wizard still open, and what is open. Leave the dashboard pane, and with it the train, running.

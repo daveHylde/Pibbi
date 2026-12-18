@@ -17,10 +17,12 @@ type action struct {
 	run              func(m *Model, r ovRow) tea.Cmd
 }
 
-// confirmAct is a write: prompt asks first, busy shows while it runs, done on success.
+// confirmAct is a write: prompt asks first, busy shows while it runs, done on
+// success. With quit, yes quits nilson-dash instead.
 type confirmAct struct {
 	prompt, busy, done string
 	run                func(context.Context) error
+	quit               bool
 }
 
 // mergeModeCurrent marks the current merge mode in the picker.
@@ -141,7 +143,7 @@ func (helpModal) view(*Model) string {
 	lines := []string{titleSt.Render("Keys"), "",
 		"j/k ↑↓  move · g/G  top/bottom · ctrl+d/u  page",
 		"enter/l  focus the tab in herdr, or open the PR or issue in the browser",
-		"r  reload now · q  quit", ""}
+		"r  reload now · q  quit (stops the merge train this dashboard runs)", ""}
 	for _, a := range actions {
 		lines = append(lines, fmt.Sprintf("%s  %s", bold.Render(a.key), a.label))
 	}
@@ -159,6 +161,9 @@ func (c *confirmModal) update(m *Model, msg tea.Msg) tea.Cmd {
 	switch k.String() {
 	case "y", "Y":
 		m.modal = nil
+		if c.a.quit {
+			return tea.Quit
+		}
 		return m.act(c.a)
 	case "n", "N", "esc", "q":
 		m.modal = nil

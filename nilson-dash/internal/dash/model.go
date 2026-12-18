@@ -47,6 +47,9 @@ type Model struct {
 	status    string
 	statusErr bool
 	busy      int
+
+	// RunsTrain: this dashboard runs the merge train, so quitting stops it.
+	RunsTrain bool
 }
 
 // New returns the dashboard for repo ("owner/name") reading hr-nilson's JSON
@@ -63,6 +66,9 @@ type actionMsg struct {
 	done string
 	err  error
 }
+
+// Notice is a message that sets the status line to text.
+func Notice(text string) tea.Msg { return statusMsg{text: text} }
 
 // statusMsg sets the status line.
 type statusMsg struct {
@@ -223,6 +229,10 @@ func (m *Model) key(k string) tea.Cmd {
 	page := max(1, (m.h-4)/3)
 	switch k {
 	case "q":
+		if n := m.queued(); m.RunsTrain && n > 0 {
+			m.ask(confirmAct{prompt: fmt.Sprintf("Quit and stop the merge train with %d PRs queued?", n), quit: true})
+			return nil
+		}
 		return tea.Quit
 	case "j", "down":
 		m.move(1)
@@ -458,3 +468,11 @@ func clean1(s string) string {
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 func clamp(v, lo, hi int) int { return max(lo, min(v, hi)) }
+
+// queued is how many PRs the running train has queued.
+func (m *Model) queued() int {
+	if m.ov.train == nil || !m.ov.train.Running {
+		return 0
+	}
+	return len(m.ov.train.Queue)
+}
