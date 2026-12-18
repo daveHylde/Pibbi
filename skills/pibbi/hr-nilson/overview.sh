@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Live view of daddy's overview file, run in the overview pane beside daddy.
+# Live view of hr-nilson's overview file, run in the overview pane beside hr-nilson.
 #   overview.sh <overview.md>
 # Redraws whenever the file or the pane width changes; says it waits while the file does not exist yet.
 # Renders with glow when installed, else highlights the raw text with bat, else wraps it with fold.
