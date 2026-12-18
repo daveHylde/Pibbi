@@ -57,11 +57,11 @@ func TestWaitsWhileAnotherTrainHoldsTheLock(t *testing.T) {
 	}
 }
 
-func TestGivesUpOnAUsageError(t *testing.T) {
+func TestGivesUpOnAUsageErrorAfterThreeTries(t *testing.T) {
 	cfg, runs := fake(t, `exit 2`)
 	said := supervise(t, cfg)
-	if got := len(strings.Split(strings.TrimSpace(mustRead(t, runs)), "\n")); got != 1 {
-		t.Errorf("runs = %d, want 1", got)
+	if got := len(strings.Split(strings.TrimSpace(mustRead(t, runs)), "\n")); got != refusals {
+		t.Errorf("runs = %d, want %d", got, refusals)
 	}
 	if len(said) != 1 || !strings.Contains(said[0], "train.log") {
 		t.Errorf("reports = %q, want one pointing at the log", said)

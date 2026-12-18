@@ -25,15 +25,19 @@ type Config struct {
 // merge-train.sh's exit codes.
 const (
 	exitStopped = 0 // ran its hours (or --once)
-	exitUsage   = 2 // bad arguments, or not a GitHub checkout
+	exitUsage   = 2 // bad arguments, not a GitHub checkout, or gh failing
 	exitLocked  = 3 // another train holds the repo's lock
 )
+
+// refusals is how many exit-2 runs in a row Supervise retries before giving
+// up: a gh call can fail for a moment (network, token refresh).
+const refusals = 3
 
 // Supervise runs the train until ctx ends, its hours run out or it cannot
 // start; it reports each exit in one line through say. When ctx ends it stops
 // the train and its children and returns once they are gone.
 func Supervise(ctx context.Context, cfg Config, say func(string)) {
-	waiting := false
+	waiting, refused := false, 0
 	for {
 		code, err := run(ctx, cfg)
 		if ctx.Err() != nil {
@@ -47,16 +51,18 @@ func Supervise(ctx context.Context, cfg Config, say func(string)) {
 			say("merge train stopped after its hours")
 			return
 		case code == exitUsage:
-			say("merge train refused to start; see " + cfg.Log)
-			return
+			if refused++; refused == refusals {
+				say("merge train refused to start; see " + cfg.Log)
+				return
+			}
 		case code == exitLocked:
 			if !waiting {
 				say("another merge train runs for this repo; taking over when it stops")
 			}
-			waiting = true
+			waiting, refused = true, 0
 		default:
 			say(fmt.Sprintf("merge train exited (%d); restarting", code))
-			waiting = false
+			waiting, refused = false, 0
 		}
 		select {
 		case <-ctx.Done():

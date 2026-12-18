@@ -143,7 +143,7 @@ func (helpModal) view(*Model) string {
 	lines := []string{titleSt.Render("Keys"), "",
 		"j/k ↑↓  move · g/G  top/bottom · ctrl+d/u  page",
 		"enter/l  focus the tab in herdr, or open the PR or issue in the browser",
-		"r  reload now · q  quit (stops the merge train this dashboard runs)", ""}
+		"r  reload now · q  quit (stops the merge train this dashboard runs) · ctrl+c  quit without asking", ""}
 	for _, a := range actions {
 		lines = append(lines, fmt.Sprintf("%s  %s", bold.Render(a.key), a.label))
 	}
