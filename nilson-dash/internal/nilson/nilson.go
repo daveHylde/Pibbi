@@ -175,7 +175,9 @@ func lockHeld(path string) (held, known bool) {
 // they cannot be read (another user's process, or one gone since, like
 // flock(1) taking the lock on an inherited fd) the inode match stands. A
 // holder pid reused by an unrelated process falls back to any process having
-// path open, as the train's shell does.
+// path open, as the train's shell does. The price: an flock on another
+// filesystem's file with the same inode, held by a process whose fds cannot
+// be read, also reads as the train's.
 func flockOn(locks, path string, ino uint64) bool {
 	suffix := fmt.Sprintf(":%d", ino)
 	for _, line := range strings.Split(locks, "\n") {

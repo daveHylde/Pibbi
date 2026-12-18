@@ -104,9 +104,12 @@ func (m *Model) nilsonAgent() string {
 	return clean1(nilson.NilsonAgent(repo))
 }
 
-// tellNilson submits text to hr-nilson on this machine.
-func (m *Model) tellNilson(cx context.Context, text string) error {
-	return m.herdr.Prompt(cx, "", m.nilsonAgent(), text)
+// nilsonTeller is hr-nilson's name now and a func that submits text to it on
+// this machine; the func runs in a command, off the model, so it reads nothing
+// the UI changes.
+func (m *Model) nilsonTeller() (string, func(context.Context, string) error) {
+	agent, h := m.nilsonAgent(), m.herdr
+	return agent, func(cx context.Context, text string) error { return h.Prompt(cx, "", agent, text) }
 }
 
 // ovRebuild re-renders the rows for the current width, keeping the cursor on

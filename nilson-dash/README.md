@@ -28,9 +28,11 @@ Under the merge mode line, sections: **Waiting on you**, **Tabs**, **Open PRs**,
 - **Tabs**: each tab with its agent's herdr state as a coloured mark, in herdr's colours: `●` working (yellow),
   `▲` blocked (red), `✔` done (cyan), `○` idle (green), `?` unknown (grey). A kid's line adds its issue, state and
   PR, with its ask and next step below.
-- **Open PRs**: one line each, `#n title (author or kid) · states`, led by a coloured mark for the most pressing
+- **Open PRs**: one line each, cut to fit, `#n title (author) · states`, led by a coloured mark for the most pressing
   state: `◌` draft, `✘` conflicts or CI failing, `✎` changes requested or open threads, `⇶` queued, `◐` CI
-  running, `↓` behind main, `✔` ready. The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
+  running, `↓` behind main, `✔` ready.
+
+The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
 
 ## Keys
 

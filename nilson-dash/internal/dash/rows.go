@@ -257,6 +257,13 @@ func (b *ovBuilder) iconItem(r ovRow, g glyph, text string, notes ...string) {
 	b.rows = append(b.rows, r)
 }
 
+// oneLine is a selectable entry kept to one line: g, then text cut to fit.
+func (b *ovBuilder) oneLine(r ovRow, g glyph, text string) {
+	r.sel = true
+	r.lines = []string{g.st.Render(g.mark) + " " + ansi.Truncate(clean1(text), max(4, b.w-2), "…")}
+	b.rows = append(b.rows, r)
+}
+
 func (b *ovBuilder) line(key, text string, st lipgloss.Style) {
 	b.rows = append(b.rows, ovRow{lines: wrapLines(text, b.w, "", "  ", st), key: key})
 }
@@ -281,14 +288,10 @@ func (m *Model) ovRows(w int) []ovRow {
 	b := &ovBuilder{w: w}
 	d := m.ov.doc
 	kidByAgent := map[string]nilson.Kid{}
-	kidByPR := map[int]nilson.Kid{}
 	kidIssue := map[int]bool{}
 	if d != nil {
 		for _, k := range d.Kids {
 			kidByAgent[strings.ToLower(k.Name)] = k
-			if k.PR != 0 {
-				kidByPR[k.PR] = k
-			}
 			if k.Issue != 0 {
 				kidIssue[k.Issue] = true
 			}
@@ -433,14 +436,9 @@ func (m *Model) ovRows(w int) []ovRow {
 		b.line("prs-none", "no open PRs", dim)
 	}
 	for _, p := range m.ov.prs {
-		k, held := kidByPR[p.Number]
-		who := p.Author
-		if held {
-			who = k.Name
-		}
 		queued := p.AutoMerge || m.onTrain(p.Number)
-		b.iconItem(ovRow{key: fmt.Sprintf("pr:%d", p.Number), pr: p.Number, queued: queued}, prGlyph(p, queued),
-			fmt.Sprintf("#%d %s (%s) · %s", p.Number, p.Title, who, strings.Join(prStates(p, queued), ", ")))
+		b.oneLine(ovRow{key: fmt.Sprintf("pr:%d", p.Number), pr: p.Number, queued: queued}, prGlyph(p, queued),
+			fmt.Sprintf("#%d %s (%s) · %s", p.Number, p.Title, p.Author, strings.Join(prStates(p, queued), ", ")))
 	}
 
 	// 5. Plan ahead

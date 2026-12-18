@@ -30,22 +30,24 @@ var actions = []action{
 	{key: "e", hint: "enqueue", label: "Enqueue the PR on the merge train (asks hr-nilson)",
 		when: func(r ovRow) bool { return r.pr != 0 && !r.queued },
 		run: func(m *Model, r ovRow) tea.Cmd {
-			m.ask(confirmAct{prompt: fmt.Sprintf("Ask %s to queue #%d?", m.nilsonAgent(), r.pr),
-				busy: "asking " + m.nilsonAgent(), done: fmt.Sprintf("asked %s to queue #%d", m.nilsonAgent(), r.pr),
-				run: func(cx context.Context) error { return m.tellNilson(cx, fmt.Sprintf("user: enqueue #%d", r.pr)) }})
+			agent, tell := m.nilsonTeller()
+			m.ask(confirmAct{prompt: fmt.Sprintf("Ask %s to queue #%d?", agent, r.pr),
+				busy: "asking " + agent, done: fmt.Sprintf("asked %s to queue #%d", agent, r.pr),
+				run: func(cx context.Context) error { return tell(cx, fmt.Sprintf("user: enqueue #%d", r.pr)) }})
 			return nil
 		}},
 	{key: "x", hint: "dequeue", label: "Dequeue the PR (auto-merge off), then tell hr-nilson",
 		when: func(r ovRow) bool { return r.pr != 0 && r.queued },
 		run: func(m *Model, r ovRow) tea.Cmd {
+			agent, tell := m.nilsonTeller()
 			m.ask(confirmAct{prompt: fmt.Sprintf("Pull #%d off the train (auto-merge off)?", r.pr),
-				busy: "dequeuing", done: fmt.Sprintf("dequeued #%d; told %s", r.pr, m.nilsonAgent()),
+				busy: "dequeuing", done: fmt.Sprintf("dequeued #%d; told %s", r.pr, agent),
 				run: func(cx context.Context) error {
 					if err := m.c.PRDisableAutoMerge(cx, r.pr); err != nil {
 						return err
 					}
-					if err := m.tellNilson(cx, fmt.Sprintf("user: dequeued #%d", r.pr)); err != nil {
-						return fmt.Errorf("dequeued #%d, but telling %s failed: %w", r.pr, m.nilsonAgent(), err)
+					if err := tell(cx, fmt.Sprintf("user: dequeued #%d", r.pr)); err != nil {
+						return fmt.Errorf("dequeued #%d, but telling %s failed: %w", r.pr, agent, err)
 					}
 					return nil
 				}})
@@ -54,11 +56,12 @@ var actions = []action{
 	{key: "a", hint: "answer", label: "Answer the waiting item (to hr-nilson)",
 		when: func(r ovRow) bool { return r.wait != nil },
 		run: func(m *Model, r ovRow) tea.Cmd {
+			agent, tell := m.nilsonTeller()
 			w := *r.wait
 			return m.compose("Answer: "+clean1(w.What), func(body string) tea.Cmd {
 				text := fmt.Sprintf("user answers ▶ %s: %s\n\n%s", w.Tab, w.What, body)
-				return m.act(confirmAct{busy: "sending answer", done: "answer sent to " + m.nilsonAgent(),
-					run: func(cx context.Context) error { return m.tellNilson(cx, text) }})
+				return m.act(confirmAct{busy: "sending answer", done: "answer sent to " + agent,
+					run: func(cx context.Context) error { return tell(cx, text) }})
 			})
 		}},
 	{key: "m", hint: "message kid", label: "Message the selected kid",
@@ -71,13 +74,15 @@ var actions = []action{
 		}},
 	{key: "M", hint: "message hr-nilson", label: "Message hr-nilson", noRow: true,
 		run: func(m *Model, _ ovRow) tea.Cmd {
-			return m.compose("Message "+m.nilsonAgent(), func(body string) tea.Cmd {
-				return m.act(confirmAct{busy: "sending", done: "sent to " + m.nilsonAgent(),
-					run: func(cx context.Context) error { return m.tellNilson(cx, body) }})
+			agent, tell := m.nilsonTeller()
+			return m.compose("Message "+agent, func(body string) tea.Cmd {
+				return m.act(confirmAct{busy: "sending", done: "sent to " + agent,
+					run: func(cx context.Context) error { return tell(cx, body) }})
 			})
 		}},
 	{key: "t", hint: "merge mode", label: "Set the merge mode (tells hr-nilson)", noRow: true,
 		run: func(m *Model, _ ovRow) tea.Cmd {
+			agent, tell := m.nilsonTeller()
 			cur := ""
 			if m.ov.doc != nil {
 				cur = m.ov.doc.MergeMode.Mode
@@ -92,9 +97,9 @@ var actions = []action{
 			}
 			p.submit = func(picked string) tea.Cmd {
 				mode := strings.TrimSuffix(picked, mergeModeCurrent)
-				m.ask(confirmAct{prompt: fmt.Sprintf("Tell %s merge mode %s?", m.nilsonAgent(), mode),
-					busy: "telling " + m.nilsonAgent(), done: fmt.Sprintf("told %s merge mode %s", m.nilsonAgent(), mode),
-					run: func(cx context.Context) error { return m.tellNilson(cx, "user: merge mode "+mode) }})
+				m.ask(confirmAct{prompt: fmt.Sprintf("Tell %s merge mode %s?", agent, mode),
+					busy: "telling " + agent, done: fmt.Sprintf("told %s merge mode %s", agent, mode),
+					run: func(cx context.Context) error { return tell(cx, "user: merge mode "+mode) }})
 				return nil
 			}
 			m.modal = p

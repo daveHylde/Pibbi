@@ -100,7 +100,7 @@ func TestDashSections(t *testing.T) {
 		"Waiting on you", "▶ [2] kid-a: approve the schema",
 		"Tabs", "○ [1] hr-nilson-r · idle", "● [2] kid-a · working · #5 Overview tab · working · PR #43", "build it → next: write tests",
 		"Open PRs", "⇶ #42 Add feature (erin) · behind main, queued",
-		"✘ #43 Fix bug (kid-a) · CI failing, 1 open threads",
+		"✘ #43 Fix bug (bob) · CI failing, 1 open threads",
 		"Plan ahead", "1. actions (parallel with docs)",
 		"Merge train", "running", "1. #42 Add feature", "next to land: #42", "last merged: #40",
 		"Needs triage", "#9 Untriaged thing",
@@ -113,6 +113,14 @@ func TestDashSections(t *testing.T) {
 		if strings.Contains(s, gone) {
 			t.Errorf("overview still shows %q:\n%s", gone, s)
 		}
+	}
+}
+
+func TestPRRowIsOneLine(t *testing.T) {
+	b := &ovBuilder{w: 20}
+	b.oneLine(ovRow{}, prGlyph(gh.OpenPR{}, false), "#7 a title far too long to fit (erin) · ready")
+	if l := b.rows[0].lines; len(l) != 1 || ansi.StringWidth(l[0]) > 20 {
+		t.Errorf("PR row = %q, want one line of at most 20 columns", l)
 	}
 }
 

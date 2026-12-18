@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { expect } from "./expect.ts";
 
 // nilson-dash/build.sh, against a fake go that logs each build: it builds only when the binary is missing, older
-// than the source or built from another copy. The Go code's own tests run with `go test ./...` in nilson-dash/.
+// than the source or built from another copy. The Go code's own tests run below when go is installed.
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../nilson-dash");
 
 function sandbox() {
@@ -61,5 +61,14 @@ test("build.sh without go says so", () => {
 		expect(r.stderr).toContain("Go is not installed");
 	} finally {
 		fs.rmSync(T, { recursive: true, force: true });
+	}
+});
+
+const haveGo = spawnSync("go", ["version"], { encoding: "utf8" }).status === 0;
+
+test("nilson-dash go vet and go test pass", { skip: !haveGo && "go not installed" }, () => {
+	for (const args of [["vet", "./..."], ["test", "-count=1", "./..."]]) {
+		const r = spawnSync("go", args, { cwd: SRC, encoding: "utf8", timeout: 300_000 });
+		if (r.status !== 0) throw new Error(`go ${args.join(" ")} failed:\n${r.stdout}${r.stderr}`);
 	}
 });
