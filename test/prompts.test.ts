@@ -119,15 +119,17 @@ test("hr-nilson holds tab one of the repo's workspace and gives every other pane
 	assert.match(body, /\*\*Layout broken\*\* \([^)]*its dashboard pane missing[^)]*\) → restore it \(Layout\)/);
 });
 
-test("hr-nilson keeps githubby's Overview tab beside it as a dashboard, fed only its judgement", () => {
+test("hr-nilson builds nilson-dash and keeps it beside it as a dashboard, fed only its judgement", () => {
 	const body = flat(fs.readFileSync(new URL("../skills/pibbi/hr-nilson/SKILL.md", import.meta.url), "utf8"));
 	assert.match(body, /herdr pane split \$HERDR_PANE_ID --direction right --ratio 0\.6 --cwd <checkout> --no-focus \| jq -r \.result\.pane\.pane_id/);
 	assert.match(body, /herdr pane rename "\$ov" dashboard/);
-	assert.match(body, /herdr pane run "\$ov" "githubby --tab overview --nilson <agent dir>\/hr-nilson\/<owner_repo>\.nilson\.json"/);
+	assert.match(body, /Run `<skill dir>\/\.\.\/\.\.\/\.\.\/nilson-dash\/build\.sh`/);
+	assert.match(body, /herdr pane run "\$ov" "<dash> --nilson <agent dir>\/hr-nilson\/<owner_repo>\.nilson\.json"/);
 	assert.match(body, /Record the run's end goal at the ledger's top/);
 	assert.match(body, /rewritten whole \(write a temp file, then `mv`\) after every ledger write and every train report/);
-	for (const key of ['"version": 1', '"end_goal"', '"merge_mode"', '"waiting"', '"kids"', '"plan"']) assert.ok(body.includes(key), `dashboard JSON lacks ${key}`);
-	for (const msg of ["`user: enqueue #N`", "`user: dequeued #N`", "`user answers ▶ <tab>: <what>`"]) assert.ok(body.includes(msg), `no handling of ${msg}`);
+	const schema = fs.readFileSync(new URL("../nilson-dash/README.md", import.meta.url), "utf8");
+	for (const key of ['"version": 1', '"end_goal"', '"merge_mode"', '"waiting"', '"kids"', '"plan"']) assert.ok(schema.includes(key), `dashboard JSON lacks ${key}`);
+	for (const msg of ["`user: merge mode <mode>`", "`user: enqueue #N`", "`user: dequeued #N`", "`user answers ▶ <tab>: <what>`"]) assert.ok(body.includes(msg), `no handling of ${msg}`);
 	assert.ok(!fs.existsSync(new URL("../skills/pibbi/hr-nilson/overview.sh", import.meta.url)), "overview.sh is retired");
 });
 
@@ -139,7 +141,7 @@ test("hr-nilson gives everything waiting on the user a place to act and keeps it
 	assert.match(body, /`agent_blocked`[^\n]*put it on Waiting on you, its tab as the place/);
 	assert.match(body, /`⚑ <n> waiting on you, first ▶ \[N\] <tab label>: <what>`/);
 	assert.match(body, /\*\*Waiting on you\*\* → every item has its place/);
-	assert.match(body, /`tab` is the place to act/);
+	assert.match(fs.readFileSync(new URL("../nilson-dash/README.md", import.meta.url), "utf8"), /`tab` is the place to act/);
 });
 
 test("hr-nilson files issues whose acceptance criteria agree with their proposal", () => {

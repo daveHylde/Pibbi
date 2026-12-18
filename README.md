@@ -111,6 +111,9 @@ and Pibbi leaves it alone.
   `lua-language-server`, `pyright-langserver`). `/pibbi doctor` reports which are
   present and installs the missing ones with your consent; nothing else depends
   on them.
+- **Optional, for `/hr-nilson`'s dashboard:** Go 1.24 or newer. The first
+  `/hr-nilson` builds `nilson-dash` with it; without Go hr-nilson runs without
+  the dashboard pane.
 - **Optional, for [copy-last](#copy-last):** one clipboard tool — `wl-copy`
   (Wayland), `xclip` (X11), `termux-clipboard-set` (Termux); macOS and WSL have
   one built in. Pibbi picks whichever fits your session and never installs it.

@@ -1,0 +1,424 @@
+package dash
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/daveHylde/Pibbi/nilson-dash/internal/gh"
+	"github.com/daveHylde/Pibbi/nilson-dash/internal/nilson"
+)
+
+type fakeHerdr struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (f *fakeHerdr) run(_ context.Context, args ...string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	j := strings.Join(args, " ")
+	f.calls = append(f.calls, j)
+	switch {
+	case j == "machine list --json":
+		return []byte(`[]`), nil
+	case j == "agent list":
+		return []byte(`{"result":{"agents":[{"name":"hr-nilson-r","tab_id":"w:t1","workspace_id":"w"},` +
+			`{"name":"kid-a","tab_id":"w:t2","workspace_id":"w"}]}}`), nil
+	case j == "tab list --workspace w":
+		return []byte(`{"result":{"tabs":[{"tab_id":"w:t1","label":"[1] hr-nilson-r","agent_status":"idle"},` +
+			`{"tab_id":"w:t2","label":"[2] kid-a","agent_status":"working"}]}}`), nil
+	}
+	return []byte(`{}`), nil
+}
+
+func (f *fakeHerdr) has(prefix string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	openPRsJSON = `{"data":{"repository":{"pullRequests":{"nodes":[` +
+		`{"number":42,"title":"Add feature","author":{"login":"erin"},"mergeStateStatus":"BEHIND","autoMergeRequest":{"enabledAt":"x"},"reviewDecision":"APPROVED","commits":{"nodes":[]},"reviewThreads":{"nodes":[]}},` +
+		`{"number":43,"title":"Fix bug","author":{"login":"bob"},"mergeStateStatus":"BLOCKED","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},"reviewThreads":{"nodes":[{"isResolved":false}]}}]}}}}`
+	nilsonJSON = `{"version":1,"repo":"o/r","end_goal":"ship the dashboard","merge_mode":{"mode":"safe-only","set_at":"2026-12-18"},
+"waiting":[{"tab":"kid-a","what":"approve the schema","unblocks":"kid-a on #5"}],
+"kids":[{"name":"kid-a","issue":5,"title":"Overview tab","state":"working","pr":43,"asks":"build it","next":"write tests"}],
+"plan":[{"item":"actions","parallel_with":["docs"]}]}`
+)
+
+func overviewTest(t *testing.T) (*Model, *fakeRunner, *fakeHerdr) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", dir)
+	path := filepath.Join(dir, "o_r.nilson.json")
+	if err := os.WriteFile(path, []byte(nilsonJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	td := filepath.Join(dir, "merge-train", "o_r")
+	if err := os.MkdirAll(td, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	status := fmt.Sprintf(`{"version":1,"repo":"o/r","updated_at":%q,"running":true,"pid":%d,"queue":[{"pr":42,"title":"Add feature","merge_state":"BEHIND","ci":""}],"next":42,"last_merged":{"pr":40,"at":%q}}`,
+		now, os.Getpid(), now)
+	if err := os.WriteFile(filepath.Join(td, "status.json"), []byte(status), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeRunner{canned: map[string]string{
+		"api graphql -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(first:100,states:[OPEN]": openPRsJSON,
+		"issue list --state open --label needs-triage": `[{"number":9,"title":"Untriaged thing"}]`,
+	}}
+	h := &fakeHerdr{}
+	m := New(gh.New(f, "o/r"), "o/r", path)
+	m.herdr = nilson.Herdr{Run: h.run}
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 60})
+	drive(t, m, m.Init())
+	return m, f, h
+}
+
+func TestDashSections(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	s := screenText(m)
+	for _, want := range []string{
+		"hr-nilson-r: ship the dashboard", "merge mode: safe-only",
+		"Waiting on you", "▶ [2] kid-a: approve the schema",
+		"Tabs", "[1] hr-nilson-r · idle", "[2] kid-a · working · #5 Overview tab · working · PR #43", "build it → next: write tests",
+		"Open PRs", "#42 Add feature (erin) · behind main, queued", "next: the train brings it level with main",
+		"#43 Fix bug (kid-a) · CI failing, 1 open threads", "next: kid-a fixes CI",
+		"Plan ahead", "1. actions (parallel with docs)",
+		"Merge train", "running", "1. #42 Add feature", "next to land: #42", "last merged: #40",
+		"Needs triage", "#9 Untriaged thing",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("overview missing %q:\n%s", want, s)
+		}
+	}
+	if !strings.Contains(s, "⇶ #42 Add feature") {
+		t.Errorf("open PRs lack the train marker:\n%s", s)
+	}
+}
+
+// selectRow moves the cursor to the first row containing text.
+func selectRow(t *testing.T, m *Model, text string) {
+	t.Helper()
+	for i, r := range m.rows {
+		if r.sel && strings.Contains(strings.Join(r.lines, " "), text) {
+			m.cur = i
+			return
+		}
+	}
+	t.Fatalf("no selectable row with %q", text)
+}
+
+func TestDashActions(t *testing.T) {
+	m, f, h := overviewTest(t)
+
+	selectRow(t, m, "[2] kid-a · working")
+	drive(t, m, m.ovEnter())
+	if !h.has("tab focus w:t2") {
+		t.Errorf("enter did not focus the tab: %v", h.calls)
+	}
+
+	selectRow(t, m, "#43 Fix bug")
+	key(t, m, "e")
+	if !confirming(m) {
+		t.Fatal("enqueue did not ask")
+	}
+	key(t, m, "y")
+	if !h.has("agent prompt hr-nilson-r user: enqueue #43") {
+		t.Errorf("enqueue did not reach hr-nilson: %v", h.calls)
+	}
+
+	selectRow(t, m, "#42 Add feature (erin)")
+	key(t, m, "x")
+	key(t, m, "y")
+	if f.called("pr merge 42 --disable-auto") != 1 || !h.has("agent prompt hr-nilson-r user: dequeued #42") {
+		t.Errorf("dequeue: gh %v, herdr %v", f.writes(), h.calls)
+	}
+
+	selectRow(t, m, "#42 Add feature (erin)")
+	key(t, m, "enter")
+	if f.called("browse 42") != 1 {
+		t.Errorf("enter on a PR did not open it: %v", f.calls)
+	}
+}
+
+func TestDashWithoutNilson(t *testing.T) {
+	f := &fakeRunner{empty: true}
+	h := &fakeHerdr{}
+	m := New(gh.New(f, "o/r"), "o/r", "")
+	m.herdr = nilson.Herdr{Run: h.run}
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	drive(t, m, m.Init())
+	s := screenText(m)
+	if strings.Contains(s, "Waiting on you") {
+		t.Errorf("nilson section without its file:\n%s", s)
+	}
+	for _, want := range []string{"Tabs", "Open PRs", "no open PRs", "Merge train", "no merge train has run for this repo"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q:\n%s", want, s)
+		}
+	}
+}
+
+func TestDashMergeMode(t *testing.T) {
+	m, _, h := overviewTest(t)
+	key(t, m, "t")
+	if _, ok := m.modal.(*pickerModal); !ok {
+		t.Fatal("t did not open the merge mode picker")
+	}
+	if s := screenText(m); !strings.Contains(s, "safe-only (current)") {
+		t.Errorf("picker does not mark the current mode:\n%s", s)
+	}
+	key(t, m, "down")
+	key(t, m, "enter")
+	if !confirming(m) {
+		t.Fatal("merge mode did not ask")
+	}
+	key(t, m, "y")
+	if !h.has("agent prompt hr-nilson-r user: merge mode none") {
+		t.Errorf("merge mode did not reach hr-nilson: %v", h.calls)
+	}
+}
+
+func TestDashAutoMergeOffTrain(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	if err := os.Remove(m.ov.trainPath); err != nil {
+		t.Fatal(err)
+	}
+	m.ovFiles(true)
+	m.ovRebuild()
+	s := screenText(m)
+	for _, want := range []string{"no merge train has run for this repo", "#42 Add feature · queued, train not running"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("train section missing %q:\n%s", want, s)
+		}
+	}
+	selectRow(t, m, "queued, train not running")
+	key(t, m, "x")
+	if !confirming(m) {
+		t.Error("dequeue not offered on a PR queued off the train")
+	}
+}
+
+func TestDashStoppedTrainStillMarks(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	p := m.ov.trainPath
+	if err := os.WriteFile(p, []byte(`{"version":1,"repo":"o/r","running":false,"queue":[{"pr":42,"title":"Add feature"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.ovFiles(true)
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "stopped") || !strings.Contains(s, "⇶ #42 Add feature") {
+		t.Errorf("stopped train lost its marks:\n%s", s)
+	}
+}
+
+func TestDashScrollReachesBothEnds(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 14})
+	m.cur = m.selectable(len(m.rows)-1, -1)
+	if s := screenText(m); !strings.Contains(s, "#9 Untriaged thing") {
+		t.Errorf("last row not in view:\n%s", s)
+	}
+	m.cur = m.selectable(0, 1)
+	if s := screenText(m); !strings.Contains(s, "hr-nilson-r: ship the dashboard") {
+		t.Errorf("title not in view at the first row:\n%s", s)
+	}
+}
+
+func TestDashRemoteWaitAndRepoAgent(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.ov.doc.Waiting[0].Machine = "box"
+	m.ov.doc.Repo = "o/other"
+	m.ovRebuild()
+	if got := m.nilsonAgent(); got != "hr-nilson-other" {
+		t.Errorf("nilsonAgent = %q, want the JSON's repo", got)
+	}
+	selectRow(t, m, "approve the schema")
+	key(t, m, "enter")
+	if !strings.Contains(m.status, "on box: tab kid-a") {
+		t.Errorf("status = %q", m.status)
+	}
+}
+
+func TestDashHerdrErrorsPerMachine(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.ovSetErr("box", errors.New("box unreachable"))
+	m.ovSetTabs("", nil, nil)
+	if s := screenText(m); !strings.Contains(s, "box: box unreachable") {
+		t.Errorf("local success cleared box's error:\n%s", s)
+	}
+	m.ovSetTabs("box", nil, nil)
+	if s := screenText(m); strings.Contains(s, "box unreachable") {
+		t.Errorf("box's success kept its error:\n%s", s)
+	}
+}
+
+func TestDashLiveWaiting(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.ovSetTabs("", []nilson.Tab{
+		{ID: "w:t2", Pos: 2, Label: "kid-a", Status: "blocked", Agents: []string{"kid-a"}}, // listed by nilson
+		{ID: "w:t3", Pos: 3, Label: "kid-b", Status: "blocked", Agents: []string{"kid-b"}},
+		{ID: "w:t4", Pos: 4, Label: "wizard: gh-secret"},
+		{ID: "w:t5", Pos: 5, Label: "kid-c", Status: "working", Agents: []string{"kid-c"}},
+	}, nil)
+	s := screenText(m)
+	for _, want := range []string{"▶ [3] kid-b: kid-b is blocked, waits on you", "▶ [4] wizard: gh-secret: run the wizard", "▶ [2] kid-a: approve the schema"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "kid-a is blocked") || strings.Contains(s, "kid-c is") {
+		t.Errorf("listed or working tab shown as live waiting:\n%s", s)
+	}
+	selectRow(t, m, "kid-b is blocked")
+	key(t, m, "a")
+	if s := screenText(m); !strings.Contains(s, "Answer: kid-b is blocked") {
+		t.Errorf("a on a live waiting item opens no answer form:\n%s", s)
+	}
+}
+
+func TestDashMessageHrNilson(t *testing.T) {
+	m, _, h := overviewTest(t)
+	key(t, m, "M")
+	key(t, m, "hello")
+	key(t, m, "ctrl+s")
+	if !h.has("agent prompt hr-nilson-r hello") {
+		t.Errorf("M did not reach hr-nilson: %v", h.calls)
+	}
+}
+
+func TestDashHelpListsActions(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	key(t, m, "?")
+	s := screenText(m)
+	for _, a := range actions {
+		if !strings.Contains(s, a.label) {
+			t.Errorf("help lacks %q:\n%s", a.label, s)
+		}
+	}
+}
+
+// helpers
+
+type fakeRunner struct {
+	mu     sync.Mutex
+	calls  []string
+	empty  bool
+	canned map[string]string // prefix of the joined args → output
+}
+
+func (f *fakeRunner) Run(_ context.Context, args ...string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	joined := strings.Join(args, " ")
+	f.calls = append(f.calls, joined)
+	for prefix, o := range f.canned {
+		if strings.HasPrefix(joined, prefix) {
+			return []byte(o), nil
+		}
+	}
+	switch {
+	case f.empty && args[0] == "api":
+		return []byte(`{"data":{"repository":{"pullRequests":{"nodes":[]}}}}`), nil
+	case f.empty && len(args) > 1 && args[1] == "list":
+		return []byte(`[]`), nil
+	}
+	return nil, nil
+}
+
+func (f *fakeRunner) called(c string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, x := range f.calls {
+		if strings.HasPrefix(x, c) {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *fakeRunner) writes() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, c := range f.calls {
+		if !strings.Contains(c, " list ") && !strings.HasPrefix(c, "api graphql") {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// drive runs cmd and feeds the messages it returns back into m, skipping ticks.
+func drive(t *testing.T, m *Model, cmd tea.Cmd) {
+	t.Helper()
+	if cmd == nil {
+		return
+	}
+	ch := make(chan tea.Msg, 1)
+	go func() { ch <- cmd() }()
+	var msg tea.Msg
+	select {
+	case msg = <-ch:
+	case <-time.After(100 * time.Millisecond):
+		return
+	}
+	switch msg := msg.(type) {
+	case tea.BatchMsg:
+		for _, c := range msg {
+			drive(t, m, c)
+		}
+	case actionMsg, statusMsg, applyMsg:
+		_, next := m.Update(msg)
+		drive(t, m, next)
+	}
+}
+
+func key(t *testing.T, m *Model, k string) {
+	t.Helper()
+	var msg tea.KeyMsg
+	switch k {
+	case "enter":
+		msg = tea.KeyMsg{Type: tea.KeyEnter}
+	case "esc":
+		msg = tea.KeyMsg{Type: tea.KeyEsc}
+	case "ctrl+s":
+		msg = tea.KeyMsg{Type: tea.KeyCtrlS}
+	case "up":
+		msg = tea.KeyMsg{Type: tea.KeyUp}
+	case "down":
+		msg = tea.KeyMsg{Type: tea.KeyDown}
+	default:
+		msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+	}
+	_, cmd := m.Update(msg)
+	drive(t, m, cmd)
+}
+
+func screenText(m *Model) string { return ansi.Strip(m.View()) }
+
+// confirming reports whether a y/n confirm is open.
+func confirming(m *Model) bool {
+	_, ok := m.modal.(*confirmModal)
+	return ok
+}

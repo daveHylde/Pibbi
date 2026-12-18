@@ -11,7 +11,7 @@
 # Reports (pulled, merged) go to --notify through `herdr agent prompt`; one that fails (agent busy
 # with its user) is retried next round. Without --notify they are only logged.
 # The train writes its state to status.json in the state dir at start, after each round and on exit
-# (schema in SKILL.md); githubby's Overview tab reads it.
+# (schema in SKILL.md); hr-nilson's dashboard (nilson-dash) reads it.
 set -uo pipefail
 
 notify="" interval=60 hours=12 once=0
@@ -40,14 +40,18 @@ if [ -s "$state/status.json" ]; then
   last_merged=$(jq -c '.last_merged // null' "$state/status.json" 2>/dev/null) || last_merged=null
   last_pulled=$(jq -c '.last_pulled // null' "$state/status.json" 2>/dev/null) || last_pulled=null
 fi
-prs='[]'
+# shown: the PRs status.json lists. Until the first round lists PRs it is the last known queue (CI unknown);
+# a failed list keeps it.
+shown=$(jq -c '[.queue[]? | {number: .pr, title, autoMergeRequest: {}, mergeStateStatus: .merge_state}]' \
+  "$state/status.json" 2>/dev/null) || shown='[]'
+[ -n "$shown" ] || shown='[]'
 declare -A ci=() pulled=()
 
 write_status() { # write_status true|false: the queue in landing order, atomically
   local n cis=""
   for n in "${!ci[@]}"; do cis+="$n ${ci[$n]}"$'\n'; done
   jq -n --argjson running "$1" --argjson pid $$ --arg repo "$repo" --arg started "$started" --arg stops "$stops" \
-    --argjson prs "$prs" --arg cis "$cis" --arg pulls "${!pulled[*]}" --arg notify "$notify" \
+    --argjson prs "$shown" --arg cis "$cis" --arg pulls "${!pulled[*]}" --arg notify "$notify" \
     --argjson lm "$last_merged" --argjson lp "$last_pulled" '
     ($cis | split("\n") | map(select(. != "") | split(" ") | {(.[0]): .[1]}) | add // {}) as $ci
     | ($pulls | split(" ")) as $gone
@@ -87,7 +91,8 @@ pull() { # pull N REASON
 end=$((SECONDS + hours * 3600))
 touch "$state/tracked"
 while :; do
-  prs=$(gh pr list --state open --limit 100 --json number,title,autoMergeRequest,mergeStateStatus,headRefOid) || prs='[]'
+  prs=$(gh pr list --state open --limit 100 --json number,title,autoMergeRequest,mergeStateStatus,headRefOid) \
+    && shown=$prs || prs='[]'
   queued=$(jq -r '.[] | select(.autoMergeRequest != null) | "\(.number) \(.mergeStateStatus) \(.headRefOid)"' <<<"$prs")
   ci=() pulled=()
 

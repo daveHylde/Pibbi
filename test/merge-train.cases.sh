@@ -12,6 +12,7 @@ setup_train() {
   cat >"$T/bin/gh" <<'EOF'
 #!/bin/bash
 echo "$*" >>"$T/gh.log"
+[ "$1 $2" = "pr list" ] && [ -f "$T/gh/fail-list" ] && exit 1
 q=. f=""
 args=("$@")
 for i in "${!args[@]}"; do [ "${args[$i]}" = -q ] && q=${args[$((i + 1))]}; done
@@ -117,7 +118,7 @@ test_a_behind_pr_with_old_failures_is_levelled_not_pulled() {
   true
 }
 
-# status.json: the train's state for githubby's Overview tab.
+# status.json: the train's state for hr-nilson's dashboard (nilson-dash).
 status() { jq -c "$1" "$T/state/merge-train/o_r/status.json"; }
 
 test_writes_status_json_in_landing_order() {
@@ -144,4 +145,15 @@ test_status_json_records_pulls_and_merges() {
   run_train
   got=$(status '[.queue, .next, .last_merged.pr, .last_pulled.pr]')
   [ "$got" = '[[],0,12,9]' ] || fail "after merge: $got"
+}
+
+test_status_json_keeps_the_last_queue_when_the_list_fails() {
+  setup_train
+  echo "[$(pr 11 CLEAN)]" >"$T/gh/prs.json"
+  checks 11 pass
+  run_train
+  touch "$T/gh/fail-list"
+  run_train
+  got=$(status '[.queue[].pr, .next, .running]')
+  [ "$got" = '[11,11,false]' ] || fail "queue after a failed list: $got"
 }

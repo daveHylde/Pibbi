@@ -29,7 +29,7 @@ It keeps running while the queue is empty, for 12 hours (`--hours`). Check it wi
 ### status.json
 
 The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/state}/merge-train/<owner_repo>/`
-(atomically, via a temp file), at start, after each round and on exit. githubby's Overview tab shows it;
+(atomically, via a temp file), at start, after each round and on exit. hr-nilson's dashboard (nilson-dash) shows it;
 `jq . <state dir>/status.json` reads it too. A file saying `running` whose `pid` is gone means the train died.
 
 ```json

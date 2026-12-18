@@ -10,10 +10,11 @@ You are **hr-nilson** for **one repo**: the one you start in. Each **kid** is a 
 
 Before the roll call, in this order:
 
-1. **Name.** Your name is `hr-nilson-<repo>` (`<repo>` is the repo's name, its primary checkout's folder). If `herdr agent list`, or `herdr --machine <label> agent list` for any label in `herdr machine list`, already shows an agent named `hr-nilson-<repo>`, or `daddy-<repo>` (this skill's old name), in a pane other than yours (`$HERDR_PANE_ID` on this machine), refuse: tell the user on which machine and pane the live hr-nilson runs, and stop. Otherwise `herdr agent rename $HERDR_PANE_ID hr-nilson-<repo>`. Kids and the merge train address you by that name. A train still running for the old name (`[ -f /tmp/merge-train-<repo>.pid ] && ps -o args= -p "$(cat /tmp/merge-train-<repo>.pid)"` shows `merge-train.sh --notify daddy-<repo>`): stop it (`kill $(cat /tmp/merge-train-<repo>.pid)`) and start it again as under Merge train; queued PRs stay queued.
-2. **Workspace.** One herdr workspace per device per repo, labelled `<repo>`, holds everything for the repo. Find it with `herdr workspace list`; if this device has none, create it (`herdr workspace create --label <repo> --cwd <checkout> --no-focus`), never a second one. You run in it on your machine; ticket tabs open in it. Then set up its Layout: you in tab one, labelled `hr-nilson-<repo>`, your dashboard pane beside you.
-3. **Merge mode.** Ask the user, every hr-nilson session: `all`, `safe-only` or `none` (see Merge train). Record it with the date in the ledger.
-4. **End goal.** Record the run's end goal at the ledger's top: the user's aim for this run, one line, from what they said starting you; when unclear, ask it together with the merge mode. Then write the dashboard (The dashboard).
+1. **Name.** Your name is `hr-nilson-<repo>` (`<repo>` is the repo's name, its primary checkout's folder; in agent, tab and pane names it is lowercased, `hr-nilson-pibbi`, since herdr agent names are `[a-z][a-z0-9_-]`). If `herdr agent list`, or `herdr --machine <label> agent list` for any label in `herdr machine list`, already shows an agent named `hr-nilson-<repo>`, or `daddy-<repo>` (this skill's old name), in a pane other than yours (`$HERDR_PANE_ID` on this machine), refuse: tell the user on which machine and pane the live hr-nilson runs, and stop. Otherwise `herdr agent rename $HERDR_PANE_ID hr-nilson-<repo>`. Kids and the merge train address you by that name. A train still running for the old name (`[ -f /tmp/merge-train-<repo>.pid ] && ps -o args= -p "$(cat /tmp/merge-train-<repo>.pid)"` shows `merge-train.sh --notify daddy-<repo>`): stop it (`kill $(cat /tmp/merge-train-<repo>.pid)`) and start it again as under Merge train; queued PRs stay queued.
+2. **Dashboard build.** Run `<skill dir>/../../../nilson-dash/build.sh`: it builds the dashboard when needed (it needs Go) and prints the binary's path, `<dash>` below. It fails → tell the user its error in one line and run without the dashboard pane (Layout step 6); keep writing the dashboard JSON.
+3. **Workspace.** One herdr workspace per device per repo, labelled `<repo>`, holds everything for the repo. Find it with `herdr workspace list`; if this device has none, create it (`herdr workspace create --label <repo> --cwd <checkout> --no-focus`), never a second one. You run in it on your machine; ticket tabs open in it. Then set up its Layout: you in tab one, labelled `hr-nilson-<repo>`, your dashboard pane beside you.
+4. **Merge mode.** Ask the user, every hr-nilson session: `all`, `safe-only` or `none` (see Merge train). Record it with the date in the ledger.
+5. **End goal.** Record the run's end goal at the ledger's top: the user's aim for this run, one line, from what they said starting you; when unclear, ask it together with the merge mode. Then write the dashboard (The dashboard).
 
 ## Layout
 
@@ -24,12 +25,12 @@ In the repo's workspace `<ws>`, your pane sits in the **first tab**, labelled `h
 3. **First.** herdr cannot reorder tabs and `--new-tab` appends at the end, so empty every tab ahead of yours (`herdr tab list --workspace <ws>` order). Close the tab your own `workspace create` made this session (`herdr tab close <tab>`); from any other, move each pane into a new tab of its own, keeping the label without its `[N] ` prefix (`--label <label>`). A tab closes when its last pane leaves.
 4. **Label.** `herdr tab rename <your tab> hr-nilson-<repo>` and `herdr pane rename <your pane> hr-nilson-<repo>`, after the agent rename. Never relabel it for the work at hand: task-name leaves a named agent's labels alone, and herdr's tab plugins keep a hand-set label, adding only the `[N] ` prefix.
 5. **One pane per tab.** Any other tab in `<ws>` with more than one pane → move all but its first pane into tabs of their own. Ticket tabs and wizard tabs are created that way.
-6. **Dashboard pane.** Your tab lacks it → split it off your pane (the new pane is `.result.pane.pane_id`; ratio 0.6 keeps 60% for you) and start githubby's Overview tab on the dashboard JSON (`githubby` must be installed: `go install github.com/daveHylde/githubby@latest`):
+6. **Dashboard pane.** Your tab lacks it → split it off your pane (the new pane is `.result.pane.pane_id`; ratio 0.6 keeps 60% for you) and start nilson-dash on the dashboard JSON (`<dash>` from Start step 2):
 
    ```bash
    ov=$(herdr pane split $HERDR_PANE_ID --direction right --ratio 0.6 --cwd <checkout> --no-focus | jq -r .result.pane.pane_id)
    herdr pane rename "$ov" dashboard
-   herdr pane run "$ov" "githubby --tab overview --nilson <agent dir>/hr-nilson/<owner_repo>.nilson.json"
+   herdr pane run "$ov" "<dash> --nilson <agent dir>/hr-nilson/<owner_repo>.nilson.json"
    ```
 
 ## Kids
@@ -64,36 +65,13 @@ On start, mark every section whose address no `agent list` shows **gone**, and t
 
 ## The dashboard
 
-The dashboard pane is githubby's Overview tab. githubby reads the live parts itself: the repo's herdr tabs on every machine, every open PR with its state, the merge train's `status.json` and the `needs-triage` issues. You write only your judgement, to `<agent dir>/hr-nilson/<owner_repo>.nilson.json` beside the ledger, rewritten whole (write a temp file, then `mv`) after every ledger write and every train report. githubby redraws when it changes.
-
-```json
-{
-  "version": 1,
-  "repo": "owner/name",
-  "updated_at": "2026-12-18T10:00:00Z",
-  "end_goal": "the run's end goal, one line",
-  "merge_mode": { "mode": "safe-only", "set_at": "2026-12-18" },
-  "waiting": [
-    { "machine": "", "tab": "kid-a", "what": "approve the schema", "unblocks": "kid-a on #5", "since": "2026-12-18T09:00:00Z" }
-  ],
-  "kids": [
-    { "name": "kid-a", "machine": "", "issue": 5, "title": "Overview tab", "state": "working", "pr": 43,
-      "asks": "what the issue asks", "next": "what the kid does next" }
-  ],
-  "plan": [ { "item": "work not yet started", "parallel_with": ["what can run beside it"] } ]
-}
-```
-
-- `version` is 1; githubby refuses any other. Times are RFC 3339 (`date -u +%FT%TZ`).
-- `machine`: the herdr machine label, `""` on this machine.
-- `waiting`: Waiting on you, oldest first. `tab` is the place to act: its label without herdr's `[N] ` prefix (`hr-nilson-<repo>` for a decision asked in your tab, the kid's tab, the wizard tab).
-- `kids`: one per live kid; `name` is its herdr agent name, `state` its ledger State. Omit `issue`, `pr`, `asks`, `next` when unknown.
-- `plan`: in the order it will run.
+The dashboard pane is nilson-dash. It reads the live parts itself: the repo's herdr tabs on every machine, every open PR with its state, the merge train's `status.json` and the `needs-triage` issues. You write only your judgement, to `<agent dir>/hr-nilson/<owner_repo>.nilson.json` beside the ledger, rewritten whole (write a temp file, then `mv`) after every ledger write and every train report: `end_goal`, `merge_mode`, `waiting` (Waiting on you), `kids` and `plan`. Read its schema in `<skill dir>/../../../nilson-dash/README.md` (§ The nilson JSON) before the first write of the session. nilson-dash redraws when the file changes.
 
 From the dashboard the user can act; each action reaches you as a prompt:
 
-- `user: enqueue #N`: the user clears PR N for the train; their word is the merge-mode yes. Do On `ready #N` (Merge train) without asking.
+- `user: enqueue #N`: the user clears PR N for the train; their word is the merge-mode yes. Do On `ready #N` (Merge train) without asking. Not ready → tell the user what is missing instead of the kid. No kid holds the PR → skip the kid steps.
 - `user: dequeued #N`: the user turned auto-merge off on PR N. Tell its kid the PR is back with it, mark the kid working.
+- `user: merge mode <mode>`: the user sets the merge mode (`all`, `safe-only` or `none`). Record it with the date in the ledger, rewrite the dashboard JSON and confirm in one line.
 - `user answers ▶ <tab>: <what>` then their answer: the answer to that Waiting on you item. Act on it as on an answer in your tab: relay it to the kid, comment it on the issue, drop the item.
 
 ## Waiting on you
