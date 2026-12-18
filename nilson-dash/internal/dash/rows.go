@@ -243,10 +243,8 @@ type glyph struct {
 // iconItem is item with g in front of its first line.
 func (b *ovBuilder) iconItem(r ovRow, g glyph, text string, notes ...string) {
 	r.sel = true
-	if g.mark == "" {
-		r.lines = wrapLines(text, b.w, "", "  ", plain)
-	} else {
-		r.lines = wrapLines(text, b.w, "  ", "  ", plain)
+	r.lines = wrapLines(text, b.w, "  ", "  ", plain)
+	if g.mark != "" {
 		r.lines[0] = g.st.Render(g.mark) + " " + strings.TrimPrefix(r.lines[0], "  ")
 	}
 	for _, n := range notes {
