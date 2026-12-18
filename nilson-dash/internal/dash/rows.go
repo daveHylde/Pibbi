@@ -15,7 +15,7 @@ import (
 )
 
 // The dashboard: one repo at a glance. hr-nilson's JSON (--nilson) gives
-// what only it knows (end goal, waiting on you, kids' next steps, plan);
+// what only it knows (merge mode, waiting on you, kids' next steps, plan);
 // everything else is read live: herdr tabs, open PRs, the merge train's
 // status.json and needs-triage issues.
 
@@ -231,8 +231,24 @@ func (b *ovBuilder) head(s string) {
 // item adds a selectable entry: text wrapped, then each note wrapped and
 // indented below it.
 func (b *ovBuilder) item(r ovRow, text string, notes ...string) {
+	b.iconItem(r, glyph{}, text, notes...)
+}
+
+// glyph is a one-column state mark in its colour; the zero glyph is a blank.
+type glyph struct {
+	mark string
+	st   lipgloss.Style
+}
+
+// iconItem is item with g in front of its first line.
+func (b *ovBuilder) iconItem(r ovRow, g glyph, text string, notes ...string) {
 	r.sel = true
-	r.lines = wrapLines(text, b.w, "", "  ", plain)
+	if g.mark == "" {
+		r.lines = wrapLines(text, b.w, "", "  ", plain)
+	} else {
+		r.lines = wrapLines(text, b.w, "  ", "  ", plain)
+		r.lines[0] = g.st.Render(g.mark) + " " + strings.TrimPrefix(r.lines[0], "  ")
+	}
 	for _, n := range notes {
 		if n != "" {
 			r.lines = append(r.lines, wrapLines(n, b.w, "    ", "    ", dim)...)
@@ -287,7 +303,7 @@ func (m *Model) ovRows(w int) []ovRow {
 		return nil
 	}
 
-	// 1. Title
+	// 1. Merge mode
 	switch {
 	case m.ov.path == "":
 	case m.ov.docErr != "":
@@ -295,7 +311,6 @@ func (m *Model) ovRows(w int) []ovRow {
 	case d == nil:
 		b.line("doc-wait", "waiting for "+m.ov.path, dim)
 	default:
-		b.line("title", m.nilsonAgent()+": "+d.EndGoal, bold)
 		mode := "merge mode: " + orDash(d.MergeMode.Mode)
 		if d.MergeMode.SetAt != "" {
 			mode += " (set " + d.MergeMode.SetAt + ")"
@@ -387,7 +402,7 @@ func (m *Model) ovRows(w int) []ovRow {
 					note = kidNote(k)
 				}
 			}
-			b.item(r, text, note)
+			b.iconItem(r, agentGlyph(t.Status), text, note)
 		}
 	}
 	if d != nil {
@@ -400,7 +415,7 @@ func (m *Model) ovRows(w int) []ovRow {
 			if k.Machine != "" {
 				text += " on " + k.Machine
 			}
-			b.item(ovRow{key: "kid:" + k.Name, agent: k.Name, machine: k.Machine}, text+") · "+kidLine(k), kidNote(k))
+			b.iconItem(ovRow{key: "kid:" + k.Name, agent: k.Name, machine: k.Machine}, agentGlyph("unknown"), text+") · "+kidLine(k), kidNote(k))
 		}
 	}
 	if nTabs == 0 && len(m.ov.herdrErr) == 0 {
@@ -424,13 +439,8 @@ func (m *Model) ovRows(w int) []ovRow {
 			who = k.Name
 		}
 		queued := p.AutoMerge || m.onTrain(p.Number)
-		mark := ""
-		if m.onTrain(p.Number) {
-			mark = "⇶ "
-		}
-		b.item(ovRow{key: fmt.Sprintf("pr:%d", p.Number), pr: p.Number, queued: queued},
-			fmt.Sprintf("%s#%d %s (%s) · %s", mark, p.Number, p.Title, who, strings.Join(prStates(p, queued), ", ")),
-			"next: "+prNext(p, k, held))
+		b.iconItem(ovRow{key: fmt.Sprintf("pr:%d", p.Number), pr: p.Number, queued: queued}, prGlyph(p, queued),
+			fmt.Sprintf("#%d %s (%s) · %s", p.Number, p.Title, who, strings.Join(prStates(p, queued), ", ")))
 	}
 
 	// 5. Plan ahead
@@ -633,35 +643,42 @@ func prStates(p gh.OpenPR, queued bool) []string {
 	return s
 }
 
-// prNext is the PR's next step and who takes it.
-func prNext(p gh.OpenPR, k nilson.Kid, held bool) string {
-	who := func(what string) string {
-		if held {
-			return k.Name + " " + what
-		}
-		return what + " (no kid holds it)"
+// agentGlyph marks a herdr agent state in herdr's own colours: working
+// yellow, blocked red, done cyan, idle green, anything else grey. A tab with
+// no agent gets none.
+func agentGlyph(status string) glyph {
+	switch status {
+	case "":
+		return glyph{}
+	case "working":
+		return glyph{"●", warnSt}
+	case "blocked":
+		return glyph{"▲", errSt}
+	case "done":
+		return glyph{"✔", doneSt}
+	case "idle":
+		return glyph{"○", okSt}
 	}
+	return glyph{"?", dim}
+}
+
+// prGlyph marks a PR's most pressing state, in prStates' terms.
+func prGlyph(p gh.OpenPR, queued bool) glyph {
 	switch {
-	case p.MergeState == "DIRTY":
-		return who("resolves conflicts")
 	case p.IsDraft:
-		return who("finishes it")
-	case p.ChecksState == "fail":
-		return who("fixes CI")
-	case p.ReviewDecision == "CHANGES_REQUESTED" || p.OpenThreads > 0:
-		return who("answers the review")
-	case p.AutoMerge && p.MergeState == "BEHIND":
-		return "the train brings it level with main"
-	case p.AutoMerge:
-		return "the train lands it"
+		return glyph{"◌", dim}
+	case p.MergeState == "DIRTY", p.ChecksState == "fail":
+		return glyph{"✘", errSt}
+	case p.ReviewDecision == "CHANGES_REQUESTED", p.OpenThreads > 0:
+		return glyph{"✎", errSt}
+	case queued:
+		return glyph{"⇶", doneSt}
 	case p.ChecksState == "pending":
-		return "CI finishes"
-	case held && k.State == "ready":
-		return "hr-nilson queues it (merge mode)"
-	case held:
-		return k.Name + " reports it ready"
+		return glyph{"◐", warnSt}
+	case p.MergeState == "BEHIND":
+		return glyph{"↓", warnSt}
 	}
-	return "you decide: no kid holds it"
+	return glyph{"✔", okSt}
 }
 
 func carState(c nilson.Car) string {

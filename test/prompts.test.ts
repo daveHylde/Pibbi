@@ -128,7 +128,7 @@ test("hr-nilson builds nilson-dash and keeps it beside it as a dashboard, fed on
 	assert.match(body, /Record the run's end goal at the ledger's top/);
 	assert.match(body, /rewritten whole \(write a temp file, then `mv`\) after every ledger write and every train report/);
 	const schema = fs.readFileSync(new URL("../nilson-dash/README.md", import.meta.url), "utf8");
-	for (const key of ['"version": 1', '"end_goal"', '"merge_mode"', '"waiting"', '"kids"', '"plan"']) assert.ok(schema.includes(key), `dashboard JSON lacks ${key}`);
+	for (const key of ['"version": 1', '"merge_mode"', '"waiting"', '"kids"', '"plan"']) assert.ok(schema.includes(key), `dashboard JSON lacks ${key}`);
 	for (const msg of ["`user: merge mode <mode>`", "`user: enqueue #N`", "`user: dequeued #N`", "`user answers ▶ <tab>: <what>`"]) assert.ok(body.includes(msg), `no handling of ${msg}`);
 	assert.ok(!fs.existsSync(new URL("../skills/pibbi/hr-nilson/overview.sh", import.meta.url)), "overview.sh is retired");
 });

@@ -1,6 +1,7 @@
 package nilson
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -23,7 +24,7 @@ func write(t *testing.T, name, body string) string {
 
 func TestLoadDocVersion(t *testing.T) {
 	d, err := LoadDoc(write(t, "ok.json", `{"version":1,"end_goal":"g","kids":[{"name":"k","issue":3}]}`))
-	if err != nil || d.EndGoal != "g" || len(d.Kids) != 1 || d.Kids[0].Issue != 3 {
+	if err != nil || len(d.Kids) != 1 || d.Kids[0].Issue != 3 {
 		t.Fatalf("LoadDoc = %+v, %v", d, err)
 	}
 	_, err = LoadDoc(write(t, "v2.json", `{"version":2}`))
@@ -97,13 +98,50 @@ func TestFlockOnMatchesInodeAcrossDevices(t *testing.T) {
 		t.Fatal("holder with the file open, other device: not held")
 	}
 	if flockOn(line(os.Getpid()), path+".other", st.Ino) {
-		t.Fatal("holder without the file open: held")
+		t.Fatal("no process has the file open: held")
+	}
+	// The holder's pid reused by a process without the file: another process (this one) still has it open.
+	other := exec.Command("sleep", "5")
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer other.Process.Kill()
+	if !flockOn(line(other.Process.Pid), path, st.Ino) {
+		t.Fatal("reused holder pid while the lock file is open: not held")
 	}
 	if !flockOn(line(0x7ffffff0), path, st.Ino) {
 		t.Fatal("holder gone (flock(1) on an inherited fd): not held")
 	}
 	if flockOn(fmt.Sprintf("1: POSIX  ADVISORY  WRITE %d 00:1f:%d 0 EOF\n", os.Getpid(), st.Ino), path, st.Ino) {
 		t.Fatal("POSIX lock counted as the train's flock")
+	}
+}
+
+// The train's own way: flock(1) takes the lock on the shell's fd 9 and exits,
+// so /proc/locks names a gone pid while the shell holds the lock.
+func TestLoadTrainLockOnInheritedFd(t *testing.T) {
+	if _, err := exec.LookPath("flock"); err != nil {
+		t.Skip("no flock(1)")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "status.json")
+	if err := os.WriteFile(path, []byte(`{"version":1,"running":false}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sh := exec.Command("bash", "-c", `exec 9>"$1"; flock -n 9 && echo locked && sleep 5`, "_", filepath.Join(dir, "lock"))
+	out, err := sh.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sh.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { sh.Process.Kill(); sh.Wait() }()
+	if _, err := bufio.NewReader(out).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	if tr, _, _ := LoadTrain(path); !tr.Running {
+		t.Fatal("lock held through an inherited fd reports stopped")
 	}
 }
 

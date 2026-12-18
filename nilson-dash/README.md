@@ -20,10 +20,17 @@ terminal screen beside hr-nilson. hr-nilson starts it; you can also run it by ha
 
 Read live: the repo's herdr tabs on every `herdr machine list` machine, every open PR with its checks, review and
 merge state, the merge train's `status.json` (from the `merge-train` skill) and the `needs-triage` issues. From the
-nilson JSON: the end goal, the merge mode, what waits on you, each kid's issue and next step, and the plan.
+nilson JSON: the merge mode, what waits on you, each kid's issue and next step, and the plan.
 
-Sections: **Waiting on you**, **Tabs** (each kid with its PR and next step), **Open PRs**, **Plan ahead**,
-**Needs triage**, **Merge train**. The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
+Under the merge mode line, sections: **Waiting on you**, **Tabs**, **Open PRs**, **Plan ahead**, **Merge train**,
+**Needs triage**.
+
+- **Tabs**: each tab with its agent's herdr state as a coloured mark, in herdr's colours: `●` working (yellow),
+  `▲` blocked (red), `✔` done (cyan), `○` idle (green), `?` unknown (grey). A kid's line adds its issue, state and
+  PR, with its ask and next step below.
+- **Open PRs**: one line each, `#n title (author or kid) · states`, led by a coloured mark for the most pressing
+  state: `◌` draft, `✘` conflicts or CI failing, `✎` changes requested or open threads, `⇶` queued, `◐` CI
+  running, `↓` behind main, `✔` ready. The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
 
 ## Keys
 
@@ -50,7 +57,6 @@ rewritten whole (temp file, then `mv`).
   "version": 1,
   "repo": "owner/name",
   "updated_at": "2026-12-18T10:00:00Z",
-  "end_goal": "the run's end goal, one line",
   "merge_mode": { "mode": "safe-only", "set_at": "2026-12-18" },
   "waiting": [
     { "machine": "", "tab": "kid-a", "what": "approve the schema", "unblocks": "kid-a on #5", "since": "2026-12-18T09:00:00Z" }

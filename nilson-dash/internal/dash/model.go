@@ -26,6 +26,7 @@ var (
 	errSt    = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
 	okSt     = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
 	warnSt   = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
+	doneSt   = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
 	plain    = lipgloss.NewStyle()
 )
 

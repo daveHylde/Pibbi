@@ -96,11 +96,11 @@ func TestDashSections(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	s := screenText(m)
 	for _, want := range []string{
-		"hr-nilson-r: ship the dashboard", "merge mode: safe-only",
+		"merge mode: safe-only",
 		"Waiting on you", "▶ [2] kid-a: approve the schema",
-		"Tabs", "[1] hr-nilson-r · idle", "[2] kid-a · working · #5 Overview tab · working · PR #43", "build it → next: write tests",
-		"Open PRs", "#42 Add feature (erin) · behind main, queued", "next: the train brings it level with main",
-		"#43 Fix bug (kid-a) · CI failing, 1 open threads", "next: kid-a fixes CI",
+		"Tabs", "○ [1] hr-nilson-r · idle", "● [2] kid-a · working · #5 Overview tab · working · PR #43", "build it → next: write tests",
+		"Open PRs", "⇶ #42 Add feature (erin) · behind main, queued",
+		"✘ #43 Fix bug (kid-a) · CI failing, 1 open threads",
 		"Plan ahead", "1. actions (parallel with docs)",
 		"Merge train", "running", "1. #42 Add feature", "next to land: #42", "last merged: #40",
 		"Needs triage", "#9 Untriaged thing",
@@ -109,8 +109,37 @@ func TestDashSections(t *testing.T) {
 			t.Errorf("overview missing %q:\n%s", want, s)
 		}
 	}
-	if !strings.Contains(s, "⇶ #42 Add feature") {
-		t.Errorf("open PRs lack the train marker:\n%s", s)
+	for _, gone := range []string{"ship the dashboard", "next: the train", "next: kid-a fixes CI"} {
+		if strings.Contains(s, gone) {
+			t.Errorf("overview still shows %q:\n%s", gone, s)
+		}
+	}
+}
+
+func TestGlyphs(t *testing.T) {
+	for status, want := range map[string]string{"working": "●", "blocked": "▲", "done": "✔", "idle": "○", "odd": "?", "": ""} {
+		if g := agentGlyph(status); g.mark != want {
+			t.Errorf("agentGlyph(%q) = %q, want %q", status, g.mark, want)
+		}
+	}
+	for _, c := range []struct {
+		p      gh.OpenPR
+		queued bool
+		want   string
+	}{
+		{gh.OpenPR{IsDraft: true, ChecksState: "fail"}, false, "◌"},
+		{gh.OpenPR{ChecksState: "fail"}, true, "✘"},
+		{gh.OpenPR{MergeState: "DIRTY"}, false, "✘"},
+		{gh.OpenPR{ReviewDecision: "CHANGES_REQUESTED"}, false, "✎"},
+		{gh.OpenPR{OpenThreads: 2}, true, "✎"},
+		{gh.OpenPR{MergeState: "BEHIND", ChecksState: "pending"}, true, "⇶"},
+		{gh.OpenPR{ChecksState: "pending"}, false, "◐"},
+		{gh.OpenPR{MergeState: "BEHIND"}, false, "↓"},
+		{gh.OpenPR{}, false, "✔"},
+	} {
+		if g := prGlyph(c.p, c.queued); g.mark != c.want {
+			t.Errorf("prGlyph(%+v, %v) = %q, want %q", c.p, c.queued, g.mark, c.want)
+		}
 	}
 }
 
@@ -239,8 +268,8 @@ func TestDashScrollReachesBothEnds(t *testing.T) {
 		t.Errorf("last row not in view:\n%s", s)
 	}
 	m.cur = m.selectable(0, 1)
-	if s := screenText(m); !strings.Contains(s, "hr-nilson-r: ship the dashboard") {
-		t.Errorf("title not in view at the first row:\n%s", s)
+	if s := screenText(m); !strings.Contains(s, "merge mode: safe-only") {
+		t.Errorf("merge mode not in view at the first row:\n%s", s)
 	}
 }
 

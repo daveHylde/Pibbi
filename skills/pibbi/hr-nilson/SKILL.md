@@ -65,7 +65,7 @@ On start, mark every section whose address no `agent list` shows **gone**, and t
 
 ## The dashboard
 
-The dashboard pane is nilson-dash. It reads the live parts itself: the repo's herdr tabs on every machine, every open PR with its state, the merge train's `status.json` and the `needs-triage` issues. You write only your judgement, to `<agent dir>/hr-nilson/<owner_repo>.nilson.json` beside the ledger, rewritten whole (write a temp file, then `mv`) after every ledger write and every train report: `end_goal`, `merge_mode`, `waiting` (Waiting on you), `kids` and `plan`. Read its schema in `<skill dir>/../../../nilson-dash/README.md` (§ The nilson JSON) before the first write of the session. nilson-dash redraws when the file changes.
+The dashboard pane is nilson-dash. It reads the live parts itself: the repo's herdr tabs on every machine, every open PR with its state, the merge train's `status.json` and the `needs-triage` issues. You write only your judgement, to `<agent dir>/hr-nilson/<owner_repo>.nilson.json` beside the ledger, rewritten whole (write a temp file, then `mv`) after every ledger write and every train report: `merge_mode`, `waiting` (Waiting on you), `kids` and `plan`. Read its schema in `<skill dir>/../../../nilson-dash/README.md` (§ The nilson JSON) before the first write of the session. nilson-dash redraws when the file changes.
 
 From the dashboard the user can act; each action reaches you as a prompt:
 

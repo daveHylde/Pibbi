@@ -22,7 +22,6 @@ type Doc struct {
 	Version   int       `json:"version"`
 	Repo      string    `json:"repo"`
 	UpdatedAt time.Time `json:"updated_at"`
-	EndGoal   string    `json:"end_goal"`
 	MergeMode struct {
 		Mode  string `json:"mode"`
 		SetAt string `json:"set_at"`
@@ -174,13 +173,15 @@ func lockHeld(path string) (held, known bool) {
 // subvolume's anonymous one while /proc/locks shows the superblock's, so the
 // maj:min never agree. The holder's open files then confirm the path; when
 // they cannot be read (another user's process, or one gone since, like
-// flock(1) taking the lock on an inherited fd) the inode match stands.
+// flock(1) taking the lock on an inherited fd) the inode match stands. A
+// holder pid reused by an unrelated process falls back to any process having
+// path open, as the train's shell does.
 func flockOn(locks, path string, ino uint64) bool {
 	suffix := fmt.Sprintf(":%d", ino)
 	for _, line := range strings.Split(locks, "\n") {
 		f := strings.Fields(line)
 		// "1: FLOCK ADVISORY WRITE <pid> <maj:min:ino> 0 EOF"; blocked waiters carry "->".
-		if len(f) >= 6 && f[1] == "FLOCK" && strings.HasSuffix(f[5], suffix) && opens(f[4], path) {
+		if len(f) >= 6 && f[1] == "FLOCK" && strings.HasSuffix(f[5], suffix) && (opens(f[4], path) || anyOpens(path)) {
 			return true
 		}
 	}
@@ -189,17 +190,33 @@ func flockOn(locks, path string, ino uint64) bool {
 
 // opens reports whether process pid has path open; true when its fds cannot be read.
 func opens(pid, path string) bool {
-	dir := filepath.Join("/proc", pid, "fd")
-	fds, err := os.ReadDir(dir)
-	if err != nil {
-		return true
-	}
-	for _, fd := range fds {
-		if target, err := os.Readlink(filepath.Join(dir, fd.Name())); err == nil && target == path {
+	has, readable := hasOpen(pid, path)
+	return has || !readable
+}
+
+// anyOpens reports whether any process whose fds can be read has path open.
+func anyOpens(path string) bool {
+	procs, _ := os.ReadDir("/proc")
+	for _, p := range procs {
+		if has, _ := hasOpen(p.Name(), path); has {
 			return true
 		}
 	}
 	return false
+}
+
+func hasOpen(pid, path string) (has, readable bool) {
+	dir := filepath.Join("/proc", pid, "fd")
+	fds, err := os.ReadDir(dir)
+	if err != nil {
+		return false, false
+	}
+	for _, fd := range fds {
+		if target, err := os.Readlink(filepath.Join(dir, fd.Name())); err == nil && target == path {
+			return true, true
+		}
+	}
+	return false, true
 }
 
 // alive reports whether process pid exists (EPERM: exists, not ours).
