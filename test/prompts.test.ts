@@ -191,6 +191,18 @@ test("hr-nilson oversees one repo's workspace, refuses a second hr-nilson, keeps
 	assert.match(body, /\*\*`pulled #N`\*\*: hand the PR back to the kid with the train's reason/);
 });
 
+test("hr-nilson cleans up after finished work: sessions, worktrees and tabs", () => {
+	const body = flat(fs.readFileSync(new URL("../skills/pibbi/hr-nilson/SKILL.md", import.meta.url), "utf8"));
+	assert.doesNotMatch(body, /you remove nothing yourself/);
+	assert.match(body, /Once hr-nilson tells you it merged, `wt remove -D` your worktree, report `cleaned #<PR>` and exit/);
+	assert.match(body, /Mark it done, then Cleanup\./);
+	assert.match(body, /## Cleanup Finished work leaves nothing behind: no agent session, no worktree, no tab\./);
+	assert.match(body, /remove it yourself from the checkout \(`wt remove -D <branch>`\) only when its PR is merged or closed and `git -C <worktree> status --porcelain` prints nothing; otherwise it goes on Waiting on you/);
+	assert.match(body, /`herdr \[--machine <label>\] tab close <tab>` for the kid's, ticket's or wizard's tab once nothing in it is working or blocked\. Never your own tab/);
+	assert.match(body, /\*\*Leftovers\*\* → [^.]*→ Cleanup\./);
+	assert.match(body, /and Cleanup has run on every done and gone kid, ticket tab and wizard/);
+});
+
 test("hr-nilson turns the user's own steps into a wizard in its own tab, pings the user and resumes on the wizard's exit", () => {
 	const body = flat(fs.readFileSync(new URL("../skills/pibbi/hr-nilson/SKILL.md", import.meta.url), "utf8"));
 	assert.match(body, /The one script you write is a wizard for the user's own steps/);
