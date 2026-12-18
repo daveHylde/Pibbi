@@ -55,6 +55,7 @@ func Supervise(ctx context.Context, cfg Config, say func(string)) {
 				say("merge train refused to start; see " + cfg.Log)
 				return
 			}
+			waiting = false
 		case code == exitLocked:
 			if !waiting {
 				say("another merge train runs for this repo; taking over when it stops")
