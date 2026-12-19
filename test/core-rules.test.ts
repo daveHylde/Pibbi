@@ -77,8 +77,8 @@ test("human-steps moves a ready-for-agent issue that turns human-only to ready-f
 	expect(body.includes("A `ready-for-agent` issue that turns human-only moves to `ready-for-human`")).toBe(true);
 });
 
-test("the always-on rule context stays under 4544 B", () => {
-	expect(Buffer.byteLength(rendered(), "utf8") < 4544).toBe(true);
+test("the always-on rule context stays under 4760 B", () => {
+	expect(Buffer.byteLength(rendered(), "utf8") < 4760).toBe(true);
 });
 
 test("a rule whose marker is in AGENTS.md is not rendered twice", () => {

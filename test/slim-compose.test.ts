@@ -358,6 +358,8 @@ test("each fact the rule/description dedupe moved lives once in the composed pro
 		/quick, medium or very thorough/,
 		/rebuild any local binary from the main checkout/,
 		/question holds its full body/,
+		/When done, stop subagents and background processes you started, delete your temp files, remove your worktrees whose branch merged or was dropped unless a skill keeps them/,
+		/an unshipped branch's worktree stays/,
 		/multi-select ones in the message above/,
 		/may be empty/,
 		/Past 12 questions/,
