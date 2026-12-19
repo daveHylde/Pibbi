@@ -136,9 +136,16 @@ Every piece is separately switchable, and no switch rewrites another:
 ## Request cost (slim)
 
 `extensions/slim.ts` keeps every tool installed but cuts what each request
-costs: short descriptions and rule bullets for the tools Pibbi ships, lazy tool
-groups (`chrome`, `workflow`, `jev`, `memory`) that the model declares
-with `enable_tools` when it needs them (its description lists only the lazy groups), a
+costs: short descriptions and rule bullets for the tools Pibbi ships, a lean
+default loadout (read, bash, edit, write, grep, find, ls, Agent,
+ask_user_question, task_done, verify_gate, enable_tools, memory_search,
+memory_add) with every other tool in a lazy group (`chrome`, `dbg`, `lsp`,
+`workflow`, `jev`, `memory`, `mcp`, `todo`, `recall`, `agents`, `session`,
+`web`) that the model declares with `enable_tools` when it needs it (its
+description lists the lazy groups). A group also turns on by itself: when a
+loaded skill names one of its tools, `agents` when an Agent runs in the
+background, `recall` after compaction; /resume and /reload keep what is on.
+pi-lsp's diagnostics after an edit need no lsp tool. Then a
 300-line default for `read`, a skill index with every description whole followed by one line naming the slash-only skills
 (`disable-model-invocation`), so rules that cite `/shippediduda` resolve, bash
 output cut to head + tail with the full log on disk, rarely used todo/Agent

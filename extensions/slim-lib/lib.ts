@@ -52,8 +52,26 @@ export const clip = (text: string, max: number) => {
 	return cut > 40 ? head.slice(0, cut + 1) : `${head.trimEnd()}…`;
 };
 
-/** Groups that start undeclared unless `pibbi-host.json` `lazyGroups` says otherwise; lsp and dbg stay eager so the Pibbi roles keep them. */
-export const DEFAULT_LAZY_GROUPS = ["chrome", "workflow", "jev", "memory"];
+/**
+ * Groups that start undeclared unless `pibbi-host.json` `lazyGroups` says otherwise: every group slim
+ * ships, so a fresh session declares only the tools outside them (read, bash, edit, write, grep, find,
+ * ls, Agent, ask_user_question, task_done, verify_gate, enable_tools, memory_add, memory_search).
+ */
+export const DEFAULT_LAZY_GROUPS = ["chrome", "dbg", "lsp", "workflow", "jev", "memory", "mcp", "todo", "recall", "agents", "session", "web"];
+
+/** The custom entry slim appends when a trigger, not enable_tools, enables a group; /resume and /reload read it back. */
+export const AUTO_ENABLED = "slim-auto-enabled";
+
+/**
+ * The names a text cites: a name with `_` or a capital (lsp_hover, SubagentWorkflow) anywhere as a word;
+ * a plain lowercase word (todo, mcp, jev) only in backticks, so prose like "a todo list" cites nothing.
+ */
+export function mentionedTools(text: string, names: readonly string[]): string[] {
+	const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	return names.filter((name) =>
+		/^[a-z]+$/.test(name) ? text.includes(`\`${name}\``) : new RegExp(`(?<![\\w-])${escape(name)}(?![\\w-])`).test(text),
+	);
+}
 
 /** The lazy set: the host's `lazyGroups` (unknown names dropped) when declared, else the default plus the host's own groups. */
 export function resolveLazyGroups(declared: string[] | undefined, known: readonly string[], hostGroups: readonly string[] = []): Set<string> {
@@ -102,10 +120,11 @@ export function hostNeutral(text: unknown, agentDir: string, home: string): unkn
 /** A git checkout or worktree of Pibbi (a dev install the drift fix can branch from), not a plain package install. */
 export const isDevCheckout = (root: string) => existsSync(join(root, ".git"));
 
-/** Groups enabled by successful enable_tools results on a session branch (details.group, else the "Enabled <group>:" text). */
+/** Groups enabled on a session branch: successful enable_tools results (details.group, else the "Enabled <group>:" text) and AUTO_ENABLED entries. */
 export function enabledGroups(branch: any[], groups: string[]): Set<string> {
 	const out = new Set<string>();
 	for (const e of branch) {
+		if (e.type === "custom" && e.customType === AUTO_ENABLED && groups.includes(e.data?.group)) out.add(e.data.group);
 		const m = e.type === "message" ? e.message : undefined;
 		if (m?.role !== "toolResult" || m.toolName !== "enable_tools" || m.isError) continue;
 		const group = m.details?.group ?? /^Enabled (\S+):/.exec(m.content?.[0]?.text ?? "")?.[1];

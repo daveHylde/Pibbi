@@ -70,7 +70,7 @@ From `~/dotfiles/pi/.pi/agent/extensions/`:
 - `context-nudge/` (index, lib, lib.test) — 125k/150k budget nudge, `/marathon`
   (**Built:** main's 1.11.0 version wins — `extensions/context-nudge.ts` + `context-nudge-lib.ts`, 100k soft / 175k firm)
 - `slim/` + `slim-lib/` (24.8k + 7.7k) — tool-description/rule/bullet trimming, lazy groups
-  (**Built:** `lsp` and `dbg` are eager by default so the Pibbi roles keep them; `pibbi-host.json`
+  (**Built:** every shipped group, `lsp` and `dbg` included, is lazy by default (#275); `pibbi-host.json`
   `lazyGroups` sets the lazy set)
 - `verify-gate/` (index, lib, lib.test) — review gate on `task_done`, `/verify`
 - `handoff.ts`, `rewind.ts`, `queued-messages.ts`, `warning-box.ts`, `wrap-75.ts`

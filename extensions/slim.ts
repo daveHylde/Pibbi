@@ -1,9 +1,14 @@
 /**
  * Slim — keep every tool installed but cut what each request costs.
  *
- * - Lazy groups (chrome, workflow, jev, memory curation) start undeclared; lsp and dbg stay eager;
- *   `enable_tools({group})` declares a group for the rest of the session (rebuilt from the branch's
- *   enable_tools results on session_start/session_tree, so /resume and /reload keep them).
+ * - Lean loadout: every shipped group (SHIPPED_GROUPS) starts undeclared, so a fresh session declares only
+ *   read, bash, edit, write, grep, find, ls, Agent, ask_user_question, task_done, verify_gate, enable_tools,
+ *   memory_add and memory_search. `enable_tools({group})` declares a group for the rest of the session;
+ *   so do three triggers, before the model needs the tools: a loaded skill (read by the model, or a
+ *   user's `/skill:name`) whose body names a lazy tool enables that tool's group, an Agent that runs in
+ *   the background enables `agents`, and compaction enables `recall`. Enabled groups are rebuilt from the
+ *   branch (enable_tools results, AUTO_ENABLED entries) on session_start/session_tree, so /resume and
+ *   /reload keep them. pi-lsp's diagnostics after an edit hook tool results, so they need no lsp tool.
  *   `pibbi-host.json` sets the lazy set (`lazyGroups`) and adds groups for tools Pibbi does not ship (`toolGroups`).
  * - Short tool descriptions (prepareLoadout) and short rule bullets (toolGuidelines) for the tools Pibbi
  *   ships; `pibbi-host.json` `descriptions`/`guidelines` add or replace them for any other tool.
@@ -34,11 +39,13 @@ import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { readHostConfig } from "./host-config.ts";
 import {
+	AUTO_ENABLED,
 	clip,
 	driftKeys,
 	driftReport,
@@ -48,6 +55,7 @@ import {
 	hostNeutral,
 	isDevCheckout,
 	matchesAny,
+	mentionedTools,
 	readBaseline,
 	replaceBlock,
 	resolveLazyGroups,
@@ -78,19 +86,38 @@ const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(valu
 
 type Group = { match: (name: string) => boolean; about: string; note?: string };
 
-const SHIPPED_GROUPS: Record<string, Group> = {
+/** The groups Pibbi ships, all lazy by default (DEFAULT_LAZY_GROUPS); each `about` says when to enable it. */
+export const SHIPPED_GROUPS: Record<string, Group> = {
 	chrome: {
 		match: (n) => n.startsWith("chrome_"),
 		about: "drive the user's Chrome profile (snapshot, click, type, evaluate, screenshot, CDP)",
 		note: 'When done, close the tabs you opened with chrome_tab action:"close" (no target closes this session\'s automation tab); close only tabs you opened.',
 	},
-	dbg: { match: (n) => n.startsWith("dbg_"), about: "debugger sessions (go, python, c/cpp/rust): breakpoints, step, vars, eval" },
-	lsp: { match: (n) => n.startsWith("lsp_"), about: "language server: diagnostics, definition, references, hover, symbols, rename" },
+	dbg: { match: (n) => n.startsWith("dbg_"), about: "debugger (go, python, c/cpp/rust) for a bug hard to reproduce by reading code: breakpoints, step, vars, eval" },
+	lsp: {
+		match: (n) => n.startsWith("lsp_"),
+		about: "language server: diagnostics, definition, references, hover, symbols, rename (prefer it to find/replace)",
+	},
 	workflow: { match: (n) => n === "SubagentWorkflow", about: "SubagentWorkflow: deterministic multi-agent workflow scripts (also saved/named workflows)" },
 	jev: { match: (n) => n === "jev", about: "jev: batched classifier judgments (choice, score, yes/no) with probabilities" },
 	memory: {
 		match: (n) => ["memory_replace", "memory_remove", "session_search", "skill_manage"].includes(n),
 		about: "edit/remove memory entries, search past sessions, create or edit saved skills",
+	},
+	mcp: { match: (n) => n === "mcp", about: "mcp{servers}: the MCP servers' tools, and installing one from a URL the user gives" },
+	todo: { match: (n) => n === "todo", about: "todo: task list for work with 3+ steps or a user-given task list" },
+	recall: { match: (n) => n === "vcc_recall", about: "vcc_recall: earlier parts of this session, incl. what compaction dropped" },
+	agents: {
+		match: (n) => n === "get_subagent_result" || n === "steer_subagent",
+		about: "get_subagent_result, steer_subagent: wait for or message a background agent",
+	},
+	session: {
+		match: (n) => n === "role_session" || n === "handoff_session",
+		about: "role_session, handoff_session: replace this session with a clean one (role pin, or context handoff)",
+	},
+	web: {
+		match: (n) => ["web_fetch", "web_search", "get_search_content"].includes(n),
+		about: "web_fetch a URL (not curl/wget in bash; gh for GitHub), web_search and its stored results",
 	},
 };
 
@@ -206,7 +233,7 @@ export default function (pi: ExtensionAPI) {
 	const guidelines = { ...GUIDELINES, ...hostAtLoad.guidelines };
 	const enabled = new Set<string>();
 	let lazyGroups = resolveLazyGroups(hostAtLoad.lazyGroups, Object.keys(GROUPS), hostGroups);
-	/** Groups enable_tools describes: the lazy set at load; eager groups (lsp, dbg) are already active. */
+	/** Groups enable_tools describes: the lazy set at load (a host may make some eager; those are already active). */
 	const offered = Object.keys(GROUPS).filter((group) => lazyGroups.has(group));
 	/** Skills only the user starts (`disable-model-invocation`): named after the index so rules that cite them resolve. */
 	let slashOnly: string[] = [];
@@ -217,6 +244,19 @@ export default function (pi: ExtensionAPI) {
 		if (names.some((n) => !active.includes(n))) pi.setActiveTools([...new Set([...active, ...names])]);
 		return names;
 	};
+	/** A trigger's enable: only a lazy group not yet on, recorded on the branch so /resume and /reload keep it. */
+	const autoEnable = (group: string) => {
+		if (!lazyGroups.has(group) || enabled.has(group)) return;
+		enabled.add(group);
+		activate(group);
+		pi.appendEntry(AUTO_ENABLED, { group });
+	};
+	/** Enable each lazy group whose tools a skill body names. */
+	const enableNamed = (text: string) => {
+		const names = pi.getAllTools().map((t) => t.name);
+		for (const [group, g] of Object.entries(GROUPS))
+			if (lazyGroups.has(group) && !enabled.has(group) && mentionedTools(text, names.filter(g.match)).length) autoEnable(group);
+	};
 	const restore = (_event: unknown, ctx: { sessionManager: { getBranch(): any[] } }) => {
 		enabled.clear();
 		for (const group of enabledGroups(ctx.sessionManager.getBranch(), Object.keys(GROUPS))) {
@@ -226,22 +266,29 @@ export default function (pi: ExtensionAPI) {
 	};
 	pi.on("session_start", restore);
 	pi.on("session_tree", restore);
+	// Compaction drops history only vcc_recall can bring back.
+	pi.on("session_compact", () => autoEnable("recall"));
 
+	const enableText = `Declare a tool group for the rest of this session (usable from the next request). Groups: ${offered
+		.map((group) => `${group} — ${GROUPS[group].about}`)
+		.join("; ")}.`;
 	pi.registerTool({
 		name: "enable_tools",
 		label: "Enable Tools",
-		description: `Declare a tool group for the rest of this session (usable from the next request). Groups: ${offered
-			.map((group) => `${group} — ${GROUPS[group].about}`)
-			.join("; ")}.`,
+		description: fillServers(enableText, undefined),
 		promptSnippet: `Enable a lazy tool group: ${offered.join(", ")}`,
 		// The schema keeps every group: a host may make one lazy mid-session (pibbi-host.json is re-read each turn).
 		parameters: Type.Object({ group: Type.Union(Object.keys(GROUPS).map((g) => Type.Literal(g))) }),
 		// Loadout hook for every declared tool, not just enable_tools: swaps in the short descriptions.
 		prepareLoadout: (loadout: { declared: readonly { name: string }[] }) => {
 			const upstreamText = new Map(pi.getAllTools().map((t) => [t.name, t.description]));
+			// enable_tools names the MCP servers from the gateway's upstream text, so a lazy mcp still shows them.
+			const own: Record<string, string> = { ...descriptions, enable_tools: enableText };
 			return {
 				descriptions: Object.fromEntries(
-					loadout.declared.filter((t) => descriptions[t.name]).map((t) => [t.name, fillServers(descriptions[t.name], upstreamText.get(t.name))]),
+					loadout.declared
+						.filter((t) => own[t.name])
+						.map((t) => [t.name, fillServers(own[t.name], upstreamText.get(t.name === "enable_tools" ? "mcp" : t.name))]),
 				),
 			};
 		},
@@ -346,6 +393,8 @@ export default function (pi: ExtensionAPI) {
 	};
 	pi.on("before_agent_start", (event, ctx) => {
 		const o = event.systemPromptOptions;
+		// A user's `/skill:name` arrives expanded: `<skill name="…" location="…">body</skill>` then their own words.
+		for (const block of (event.messageType === "user" ? event.prompt : "").match(/<skill name="[^"]*"[^>]*>[\s\S]*?<\/skill>/g) ?? []) enableNamed(block);
 		if (!seenGuidelines) {
 			seenGuidelines = { ...o.toolGuidelines };
 			if (process.env.SLIM_ACCEPT === "1") accept(seenGuidelines);
@@ -381,6 +430,12 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("tool_result", (event) => {
+		// The model loads a skill by reading its SKILL.md.
+		const path = (event.input as { path?: unknown }).path;
+		if (event.toolName === "read" && typeof path === "string" && basename(path) === "SKILL.md")
+			enableNamed((event.content as { type: string; text?: string }[]).map((b) => b.text ?? "").join("\n"));
+		// A background agent's result is fetched or steered later (its start result names both tools).
+		if (event.toolName === "Agent" && (event.details as { status?: string } | undefined)?.status === "background") autoEnable("agents");
 		if (event.toolName !== "bash") return;
 		const content = slimBashContent(event.content as any, event.details as any, event.toolCallId);
 		if (content) return { content: content as any };

@@ -236,12 +236,20 @@ test("host description overrides and the upstream MCP server list reach the load
 	expect(enable.description).toMatch(/extra — x things/);
 });
 
-test("enable_tools describes only lazy groups but still accepts every group", () => {
+test("with mcp lazy, enable_tools still names the host's MCP servers", () => {
+	const { tools } = load();
+	const enable = tools.find((t) => t.name === "enable_tools");
+	const { descriptions } = enable.prepareLoadout({ declared: [{ name: "enable_tools" }] });
+	expect(descriptions.enable_tools).toMatch(/mcp — mcp \(servers: alpha, beta\): /);
+});
+
+test("enable_tools describes the shipped lazy groups beside a host's extra group", () => {
 	const { tools } = load();
 	const enable = tools.find((t) => t.name === "enable_tools");
 	expect(enable.description).toMatch(/chrome — /);
-	expect(enable.description).not.toMatch(/(lsp|dbg) — /);
-	expect(enable.parameters.properties.group.anyOf.map((g: { const: string }) => g.const)).toContain("lsp");
+	expect(enable.description).toMatch(/lsp — /);
+	expect(enable.description).toMatch(/extra — x things/);
+	expect(enable.parameters.properties.group.anyOf.map((g: { const: string }) => g.const)).toContain("extra");
 });
 
 test("slash-only skills are named once after the skill index; hidden ones stay out", () => {
