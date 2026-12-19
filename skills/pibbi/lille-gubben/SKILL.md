@@ -166,6 +166,7 @@ After each batch of messages, run `<dash> snapshot` and scan it with the ledger.
 - **New agent** in the repo's workspace → roll-call it; one in the repo outside it → misplaced, tell herr-nilsson once.
 - **Drifting** → steer back with its goal line.
 - **Waiting on you** → every item has its place (a wizard tab still open, a blocked worker still blocked, a decision still with herr-nilsson); give any that lacks one its place, drop any its worker has moved past.
+- **Layout broken** (herr-nilsson's tab not first, tingfinn missing, or another tab in the workspace with two panes) → tell herr-nilsson, which restores it.
 - **Leftovers** → a done or gone worker, a read ticket tab or a returned wizard whose agent, worktree or tab is still there → Cleanup.
 
 ## Ticket tabs
