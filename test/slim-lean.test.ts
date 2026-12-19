@@ -157,7 +157,7 @@ test("/resume and /reload restore auto-enabled and enable_tools groups", async (
 
 test("enabling a group never brings back tools the active role turns off", async () => {
 	// The designer role: only icons, so LSP, DAP (dbg_*) and jev are off.
-	setActiveRole({ name: "designer", description: "", removeTools: [], dropSections: [], context: "full", extensions: ["icons"] });
+	setActiveRole({ name: "designer", description: "", removeTools: [], dropSections: [], context: "full", extensions: ["icons"], isDefault: false, body: "", path: "", problems: [] });
 	try {
 		// roles.ts already took the role's tools off the active set.
 		const { tools, loadout } = load([], ALL.filter((n) => !/^(dbg_|lsp_)|^jev$/.test(n)));
