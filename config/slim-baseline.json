@@ -12,6 +12,8 @@
  "desc:mcp": "f3ccd70de4dac5e4",
  "desc:todo": "9ea4072ad6da0dd2",
  "desc:vcc_recall": "ea9bd428a26d4ef0",
+ "desc:lsp_rename": "e98550f33117059c",
+ "desc:dbg_start": "bdb3f41877272ad6",
  "rules:bash": "7c365c47827d37e1",
  "rules:jev": "d85b1089003c7660",
  "rules:ask_user_question": "32b5706d15281fde",
@@ -23,5 +25,6 @@
  "rules:memory_search": "7de77ccbbd085b70",
  "rules:session_search": "40c83eaac5ce1699",
  "rules:Agent": "c8b8ed1c68f4117d",
- "rules:task_done": "6d638f9ab99ac996"
+ "rules:lsp_rename": "b9ebfd5c07230f22",
+ "rules:dbg_start": "5ac23f5a0f4ba3c7"
 }

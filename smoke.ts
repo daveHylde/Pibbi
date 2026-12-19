@@ -963,6 +963,10 @@ async function runSmoke(): Promise<void> {
 	const pi = resolvePi();
 	const stub = await startStubProvider();
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-smoke-"));
+	// Every tool group eager: these checks ask whether each bundled tool registers and reaches the model,
+	// not slim's lean loadout (test/slim-lean.test.ts covers that).
+	process.env.PI_PIBBI_HOST = path.join(root, "pibbi-host.json");
+	await fs.writeFile(process.env.PI_PIBBI_HOST, JSON.stringify({ lazyGroups: [] }));
 	const defaultAgentDir = path.join(root, "agent-default");
 	const toggledAgentDir = path.join(root, "agent-toggled");
 	const userAgentDir = path.join(root, "agent-user");

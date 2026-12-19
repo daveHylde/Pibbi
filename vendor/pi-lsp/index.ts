@@ -154,7 +154,7 @@ export default function lspExtension(pi: ExtensionAPI) {
 			const warnings = result.items.filter((d) => d.severity === "warning").length;
 			const shown = result.items.slice(0, cfg.maxAutoDiagnostics);
 			const lines = shown.map((d) => formatDiag(result.root, d));
-			const more = result.items.length > shown.length ? `\n… and ${result.items.length - shown.length} more (use lsp_diagnostics)` : "";
+			const more = result.items.length > shown.length ? `\n… and ${result.items.length - shown.length} more (use lsp_diagnostics; enable_tools lsp if absent)` : "";
 			const block = `\n\n<pi-lsp ${errors} error(s), ${warnings} warning(s)>\n${lines.join("\n")}${more}\n</pi-lsp>`;
 			return { content: [...event.content, { type: "text", text: block }] };
 		} catch {
