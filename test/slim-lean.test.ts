@@ -68,6 +68,17 @@ test("the default loadout declares exactly the always-on tools", () => {
 	expect(load().loadout().sort()).toEqual([...ALWAYS_ON].sort());
 });
 
+test("the curl and todo rules stay in the default prompt though web and todo are lazy", () => {
+	const { fire } = load();
+	const o = { toolGuidelines: { bash: ["upstream"], todo: ["upstream"], web_fetch: ["upstream"] }, selectedTools: [...ALL], skills: [] };
+	fire("before_agent_start", { messageType: "user", prompt: "go", systemPromptOptions: o });
+	const bash = (o.toolGuidelines.bash as string[]).join("\n");
+	expect(bash).toContain("web_fetch (`enable_tools web`), not curl/wget; gh for GitHub");
+	expect(bash).toContain("Use todo (`enable_tools todo`) for work with 3+ steps");
+	expect(bash).toContain("never while tests fail or work is partial");
+	expect([o.toolGuidelines.todo, o.toolGuidelines.web_fetch]).toEqual([[], []]);
+});
+
 test("every shipped group starts lazy, and enable_tools describes and accepts each one", () => {
 	expect([...DEFAULT_LAZY_GROUPS].sort()).toEqual(Object.keys(SHIPPED_GROUPS).sort());
 	const enable = load().tools.find((t) => t.name === "enable_tools");

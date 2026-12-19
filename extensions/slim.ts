@@ -159,13 +159,16 @@ const GUIDELINES: Record<string, string[]> = {
 	bash: [
 		"PI_* environment variables hold the current model and session details.",
 		"Read files with read (offset/limit), not cat/sed -n; bash output over 80 lines or 4KB is cut to head+tail.",
+		// web and todo are lazy, so their rules ride on always-on bash.
+		"Read web pages and URLs with web_fetch (`enable_tools web`), not curl/wget; gh for GitHub.",
+		"Use todo (`enable_tools todo`) for work with 3+ steps or a user-given task list: mark a task in_progress before starting it and completed right after, never while tests fail or work is partial.",
 	],
 	jev: [],
 	// The user-input core rule says it.
 	ask_user_question: [],
-	todo: [
-		"Use todo for work with 3+ steps or a user-given task list: mark a task in_progress before starting it and completed right after, never while tests fail or work is partial.",
-	],
+	// bash's bullets carry it while todo is lazy.
+	todo: [],
+	web_fetch: [],
 	skill_manage: [],
 	// MEMORY_POLICY says when to search and save.
 	memory_add: [],
