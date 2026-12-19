@@ -164,7 +164,7 @@ test("issues split by readiness: herr-nilsson takes the user through every issue
 	assert.match(lg, /Never start work on one of those/);
 	assert.match(lg, /\*\*A spec\*\* \(a ready-for-agent issue whose tickets name it as their parent\): \*\*never start it unasked\.\*\* Mail herr-nilsson `from lille-gubben: start spec #<n>\? <title>; I recommend/);
 	assert.match(lg, /start it only on `from herr-nilsson: yes: start spec #<n>`, the user's yes relayed down/);
-	assert.match(lg, /\*\*A standalone ticket\*\* \(ready-for-agent, no parent spec\): pick it up without asking, in an implementation session holding that one ticket, and tell herr-nilsson in one line/);
+	assert.match(lg, /\*\*A standalone ticket\*\* \(ready-for-agent, no parent spec\): pick it up without asking and hand it off as a one-ticket spec \(Hand-off, with `<n>` the ticket\), and tell herr-nilsson in one line/);
 	assert.match(lg, /\*\*`spec #<n> ready <url>`\*\* from herr-nilsson: a spec session published spec `#<n>` with its tickets\. Ask before you start it \(Permission\)/);
 });
 
@@ -187,7 +187,7 @@ test("herr-nilsson starts lille-gubben on its skill and tingfinn beside it, and 
 	assert.match(body, /ov=\$\(herdr pane split "\$lg" --direction down --ratio 0\.5 --cwd <checkout> --no-focus \| jq -r \.result\.pane\.pane_id\)/);
 	assert.match(body, /herdr pane rename "\$ov" tingfinn/);
 	assert.match(body, /Run `<skill dir>\/\.\.\/\.\.\/\.\.\/tingfinn\/build\.sh`/);
-	assert.match(body, /herdr pane run "\$ov" "<dash> --nilsson <agent dir>\/herr-nilsson\/<owner_repo>\.nilsson\.json --train <merge-train skill dir>\/merge-train\.sh"/);
+	assert.match(body, /herdr pane run "\$ov" "<dash> --nilsson <agent dir>\/herr-nilsson\/<owner_repo>\.nilsson\.json --train <merge-train skill dir>\/merge-train\.sh --capacity <lille-gubben skill dir>\/capacity\.sh"/);
 	assert.match(body, /herdr agent start lille-gubben-<repo> --kind pi --pane "\$lg"/);
 	assert.match(body, /herdr agent prompt lille-gubben-<repo> "\/skill:lille-gubben <owner\/repo>"/);
 	assert.match(body, /That one `agent prompt` is the only one: from then on you reach lille-gubben with `<mail> send lille-gubben-<repo> '…'`/);
@@ -259,7 +259,11 @@ test("lille-gubben implements specs: it hands each ready spec to one implementat
 	assert.match(body, /\*\*Anything that needs a spec\*\*[^:]*: mail herr-nilsson `from lille-gubben: needs spec: <what>`; it starts a spec session with the user\. You never grill, write a spec or a ticket/);
 	assert.match(body, /record it as a kid \(`role: "spec"`\) so it does not dangle/);
 	assert.match(body, /\*\*New agent\*\* in the repo's workspace, spec sessions aside → roll-call it/);
-	assert.match(body, /At most \*\*2\*\* run at once per repo \(machine load\); more ready specs wait on the board's `plan`/);
+	// Amendment E: no fixed cap; capacity.sh decides.
+	assert.match(body, /There is no fixed number of sessions: the machine decides\. `<skill dir>\/capacity\.sh` prints one line and a verdict/);
+	assert.match(body, /Run it at the start of every Drive pass and before you start any session\. While it says \*\*go\*\* and there is work you may start \(a spec the user said yes to, a standalone ticket\), start the next one, then run it again\. On \*\*hold\*\*, put the rest on the board's `plan` with the hold's reason/);
+	assert.match(body, /Capacity is this machine's; work on another `herdr machine list` machine is not counted here/);
+	assert.doesNotMatch(body, /At most \*\*\d\*\*|at most \d (sessions|at once)|~3/);
 	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "spec #<n> <slug>" --no-focus/);
 	assert.match(body, /herdr agent start spec<n>-owner --kind pi --pane "\$pane"/);
 	assert.match(body, /herdr agent prompt spec<n>-owner "\/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user"/);
@@ -275,7 +279,12 @@ test("lille-gubben claims its inbox, takes over a run and reads the board back e
 	assert.match(body, /\*\*Take over\.\*\* The ledger exists → this is a run to take over/);
 	assert.match(body, /`herdr agent list` \(and every machine's\), `gh pr list`, `git -C <checkout> worktree list`, the train's status/);
 	assert.match(body, /`from lille-gubben: taking over: <N> workers, <M> PRs, <K> waiting`/);
-	assert.match(body, /After each batch of messages, run `<dash> snapshot` and scan it with the ledger/);
+	assert.match(body, /After each batch of messages, run `<skill dir>\/capacity\.sh` and `<dash> snapshot`, and scan them with the ledger\. A quiet org still gets a pass: Pibbi's inbox extension wakes you with a `drive:` message after 5 minutes without one/);
+	assert.match(body, /\*\*Idle or silent\*\*: an implementation session idle with tickets left on its frontier, or silent past its rhythm → nudge it for state/);
+	assert.match(body, /Dead → start a fresh one on the same spec \(Hand-off\): it resumes from the spec branch's `RESUME\.md`/);
+	assert.match(body, /\*\*Blocked on the org\*\*: a session `blocked` on something the org can answer \(a question, a decision\) → answer it, or escalate it up the chain/);
+	assert.match(body, /\*\*Ready, not started\*\*: work you may start \(a spec the user said yes to, a standalone ticket\) not yet held while Capacity says go → start it/);
+	assert.match(body, /What a pass cannot resolve goes up the chain to herr-nilsson/);
 	assert.match(body, /\*\*Nothing dangles\*\*: every open PR, worktree and tab in the repo's workspace has an owner in the ledger/);
 	assert.match(body, /The snapshot's `dangling` PRs are the check/);
 });
@@ -355,7 +364,9 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 test("/implement-spec has no herdr modes, only spec gate, integration branch, resume, RESUME.md, committed red check, verify_gate and lille-gubben's reporting line", () => {
 	const prompt = prompts().get("implement-spec")!;
 	const rules = [...prompt.body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
-	assert.deepEqual(rules, ["Published spec only.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end.", "Started by lille-gubben."]);
+	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end.", "Started by lille-gubben.", "Capacity."]);
+	assert.match(prompt.body.replace(/\s+/g, " "), /Given a published ticket with no parent spec, treat it as a one-ticket spec: the ticket is the spec and its only ticket/);
+	assert.match(prompt.body.replace(/\s+/g, " "), /Start the frontier as wide as the machine allows, not a fixed number at a time: before each new ticket subagent run lille-gubben's `capacity\.sh`/);
 	// Communication follows the org chart: a session lille-gubben starts never reaches past it to the user.
 	const body = prompt.body.replace(/\s+/g, " ");
 	assert.match(body, /A kickoff saying `started by lille-gubben-<repo>` makes you its implementation session for this spec\. You report and escalate only to it/);
@@ -377,6 +388,17 @@ test("no prompt wrapper refers to a step of Matt's skill by number", () => {
 	for (const [name, prompt] of prompts()) {
 		assert.doesNotMatch(prompt.body, /\bsteps? \d|\(\d\)|step's? #\d/i, `prompts/${name}.md numbers a skill step`);
 	}
+});
+
+test("/implement is internal to /implement-spec: only an implementation session starts it", () => {
+	const prompt = prompts().get("implement")!;
+	const body = prompt.body.replace(/\s+/g, " ");
+	assert.match(body, /\*\*Internal to `\/implement-spec`\.\*\* Only an implementation session starts `\/implement`, handing one ticket to a ticket subagent \(the default\) or a ticket session\. Nothing else does: herr-nilsson, lille-gubben and spec sessions never start it; a standalone ticket goes through `\/implement-spec` as a one-ticket spec/);
+	for (const name of ["herr-nilsson", "lille-gubben", "auto-handoff"]) {
+		const skill = fs.readFileSync(path.join(PACKAGE_ROOT, "skills", "pibbi", name, "SKILL.md"), "utf8");
+		assert.doesNotMatch(skill, /\/implement <|\/implement`? \(one ticket\)/, `${name} starts /implement`);
+	}
+	assert.doesNotMatch(fs.readFileSync(path.join(PACKAGE_ROOT, "skills", "pibbi", "herr-nilsson", "SKILL.md"), "utf8"), /grill-me/);
 });
 
 test("auto-handoff kicks off /implement-spec with no herdr mode question", () => {

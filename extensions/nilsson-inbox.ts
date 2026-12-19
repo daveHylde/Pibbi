@@ -17,6 +17,10 @@
  * `session_before_compact` until the compaction ends (or the session is idle again). A compaction may also drop the
  * long skill text an orchestrator started from, so after each one, every herr-nilsson-* or lille-gubben-* mailbox this
  * pane reads gets a reminder to re-read its skill and the ledger, delivered with the mail.
+ *
+ * Drive wake: lille-gubben wakes only on a message, so a quiet org would never re-check its sessions or start work
+ * the machine has room for. A pane reading a lille-gubben-* mailbox that has sat idle for DRIVE_EVERY_MS (5 minutes)
+ * gets a `drive:` message, so it runs a Drive pass at least that often.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -103,8 +107,17 @@ export function roleReminder(name: string, env: NodeJS.ProcessEnv = process.env,
 	return `Compacted: re-read \`${path.join(skills, role, "SKILL.md")}\` (you are ${name}) and the ledger \`${ledger}\`, then continue.`;
 }
 
-export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: NodeJS.ProcessEnv } = {}) {
+/** How long a lille-gubben pane may sit idle before it is woken for a Drive pass. */
+export const DRIVE_EVERY_MS = 5 * 60_000;
+
+/** The wake message a lille-gubben pane gets after DRIVE_EVERY_MS idle. */
+export const DRIVE_WAKE =
+	"drive: no message for 5 minutes. Run a Drive pass (lille-gubben § 3. Drive): capacity.sh, then nothing stuck, stale or idle; start what capacity allows.";
+
+export default function (pi: ExtensionAPI, opts: { intervalMs?: number; driveEveryMs?: number; env?: NodeJS.ProcessEnv } = {}) {
 	const env = opts.env ?? process.env;
+	const driveEvery = opts.driveEveryMs ?? DRIVE_EVERY_MS;
+	let lastBusy = Date.now();
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let compacting = false;
 	let reminders: string[] = [];
@@ -118,6 +131,12 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 			const text = [...reminders, collect(root, pane)].filter(Boolean).join("\n\n");
 			reminders = [];
 			if (text) pi.sendUserMessage(text, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
+			if (text || !ctx.isIdle()) {
+				lastBusy = Date.now();
+			} else if (Date.now() - lastBusy >= driveEvery && mailboxesFor(root, pane).some((dir) => path.basename(dir).startsWith("lille-gubben-"))) {
+				lastBusy = Date.now();
+				pi.sendUserMessage(DRIVE_WAKE);
+			}
 		}, opts.intervalMs ?? 1000);
 		timer.unref();
 	});

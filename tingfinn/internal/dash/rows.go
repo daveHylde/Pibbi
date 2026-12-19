@@ -38,6 +38,9 @@ type ovState struct {
 	trainErr   string
 	trainStamp string
 
+	capLine, capErr  string // capacity.sh's line, or why it failed
+	capHold, busyCap bool
+
 	tabs     map[string][]nilsson.Tab // by machine label, "" = this machine
 	herdrErr map[string]string        // by machine label; "machines" = the machine list
 	prs      []gh.OpenPR
@@ -153,6 +156,9 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 				return nil
 			})
 		})
+	}
+	if slow {
+		cmds = append(cmds, m.capacityLoad())
 	}
 	if slow && !m.ov.busyGH {
 		m.ov.busyGH = true
@@ -331,6 +337,9 @@ func (m *Model) ovRows(w int) []ovRow {
 		}
 		return nil
 	}
+
+	// 0. Capacity
+	m.capacityRows(b)
 
 	// 1. Merge mode
 	switch {

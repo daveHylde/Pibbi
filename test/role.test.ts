@@ -244,6 +244,8 @@ test("loadRoles_NoRepoRoles_ShipsDeveloperAndDesignerPresets", async () => {
 	// herr-nilsson starts lille-gubben on its skill, and lille-gubben runs the merge train and hands the user's own
 	// steps to a wizard, so the role that ships herr-nilsson ships all three.
 	assert.equal(skillAllowed(designer, { name: "lille-gubben", suite: "pibbi" }), true);
+	// herr-nilsson's spec sessions always start with grill-with-docs, so every role that ships herr-nilsson loads it.
+	assert.equal(skillAllowed(designer, { name: "grill-with-docs", suite: "engineering" }), true);
 	assert.equal(skillAllowed(designer, { name: "merge-train", suite: "pibbi" }), true);
 	assert.equal(skillAllowed(designer, { name: "wizard", suite: "engineering" }), true);
 	assert.equal(skillAllowed(designer, { name: "shippediduda", suite: "pibbi" }), false);

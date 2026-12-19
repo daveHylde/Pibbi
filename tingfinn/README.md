@@ -23,6 +23,10 @@ and reads it back with `tingfinn snapshot`; herr-nilsson starts it; you can also
   once that one stops. After an early exit it restarts 30 s later; after its own 12 h stop it stays stopped. Killing
   the train by hand therefore only restarts it. Three refusals in a row (exit 2, such as `gh` failing) end it. Its
   output goes to `train.log` in its state dir. Quitting the dashboard stops it.
+- `--capacity <path>/capacity.sh` (lille-gubben's, beside its skill) puts the machine's capacity line at the top of
+  the board and of `snapshot`, refreshed with GitHub: `capacity: heavy 1/2 busy, 0 waiting, recent wait 0s · cpu psi
+  some avg60 12% · mem avail 35G · agents.slice 21G · verdict: go`, red when the verdict is `hold (<reasons>)`.
+  lille-gubben starts more work only while it says go.
 - `--remind <duration>` (default `2h`; `0` turns it off): while something waits on you, tingfinn re-pings you
   (`herdr notification show … --sound request`) about the **top** waiting item only, the one herr-nilsson is taking
   you through, naming herr-nilsson's pane as the place to go; at that interval since the item was raised or last
@@ -34,7 +38,7 @@ and reads it back with `tingfinn snapshot`; herr-nilsson starts it; you can also
 "$(<pibbi>/tingfinn/build.sh)" snapshot --nilsson <agent dir>/herr-nilsson/<owner_repo>.nilsson.json
 ```
 
-Loads the board once (files, herdr, GitHub) and prints it as Markdown: the same sections and lines the screen
+Loads the board once (files, herdr, GitHub, capacity) and prints it as Markdown: the same sections and lines the screen
 shows, one `##` heading per section, without colour or scrolling, then exits. Takes `--repo` and `--nilsson` like
 the screen. lille-gubben runs it at the start of every Drive pass and whenever it needs the overview.
 
@@ -45,7 +49,7 @@ merge state, the merge train's `status.json` (from the `merge-train` skill) and 
 nilsson JSON: the merge mode, what waits on you, each worker's issue and next step, who owns each PR, and the
 plan.
 
-Under the merge mode line, sections: **Waiting on you**, **Tabs**, **Open PRs**, **Plan ahead**, **Merge train**,
+Under the capacity line (with `--capacity`) and the merge mode line, sections: **Waiting on you**, **Tabs**, **Open PRs**, **Plan ahead**, **Merge train**,
 **Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage` issues no kid holds. Issues that are not ready for an agent are
 herr-nilsson's to take you through; `ready-for-agent` ones are lille-gubben's.
 
