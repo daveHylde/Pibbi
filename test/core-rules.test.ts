@@ -144,7 +144,7 @@ test("a skill's markdown question format is asked as ask-user cards, in main ses
 	const userInput = CORE_RULES.find((rule) => rule.tag === "pibbi_user_input");
 	expect(
 		userInput?.body.includes(
-			"Skill markdown question formats (grilling's `❓ Q1 … ➡️`): a card per question, title and body as question, reasoning as option description.",
+			"Skill markdown question formats (grilling's `❓ Q1 … ➡️`): a card per question, title and body as question; option description: one sentence of reasoning.",
 		),
 	).toBe(true);
 	expect(SUBAGENT_RULES.has("user-input")).toBe(true);

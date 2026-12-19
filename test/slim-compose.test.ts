@@ -334,7 +334,7 @@ test("each fact the rule/description dedupe moved lives once in the composed pro
 	const count = (re: RegExp) => prompt.match(new RegExp(re.source, `g${re.flags}`))?.length ?? 0;
 	for (const fact of [
 		/\(Recommended\)/,
-		/what is approved/,
+		/the approved content, not a reference to it/,
 		/carries nothing required/,
 		/Type something/,
 		/read-only answers, partial progress/,
@@ -360,18 +360,18 @@ test("each fact the rule/description dedupe moved lives once in the composed pro
 	for (const name of ["ask_user_question", "Agent", "lsp_rename", "dbg_start", "memory_add", "memory_search"]) expect(toolGuidelines[name]).toEqual([]);
 });
 
-test("prototype and stop-local load slash-only and are named on the slash-only line", async () => {
+test("prototype loads slash-only and is named on the slash-only line; stop-local stays model-invocable", async () => {
 	const { loadSkillsFromDir } = await import("@earendil-works/pi-coding-agent");
 	const { fileURLToPath } = await import("node:url");
 	const { skills } = loadSkillsFromDir({ dir: fileURLToPath(new URL("../skills", import.meta.url)), source: "pibbi" });
 	const mine = skills.filter((s) => s.name === "prototype" || s.name === "stop-local");
 	expect(mine.map((s) => [s.name, s.disableModelInvocation])).toEqual([
 		["prototype", true],
-		["stop-local", true],
+		["stop-local", false],
 	]);
 	const { fire } = load();
 	fire("before_agent_start", { systemPromptOptions: { toolGuidelines: {}, selectedTools: [], skills: mine } }, ctx("/w"));
 	const payload = { system: "<available_skills>\n</available_skills>\nEnd." };
 	fire("before_provider_request", { payload }, ctx("/w"));
-	expect(payload.system).toContain("Slash-only skills (the user runs `/name`): prototype, stop-local.\n");
+	expect(payload.system).toContain("Slash-only skills (the user runs `/name`): prototype.\n");
 });
