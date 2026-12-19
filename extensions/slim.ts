@@ -1,9 +1,9 @@
 /**
  * Slim — keep every tool installed but cut what each request costs.
  *
- * - Lean loadout: every shipped group (SHIPPED_GROUPS) starts undeclared, so a fresh session declares only
- *   read, bash, edit, write, grep, find, ls, Agent, ask_user_question, task_done, verify_gate, enable_tools,
- *   memory_add and memory_search. `enable_tools({group})` declares a group for the rest of the session;
+ * - Lean loadout: every shipped group (SHIPPED_GROUPS) but lsp starts undeclared, so a fresh session declares
+ *   only read, bash, edit, write, grep, find, ls, Agent, ask_user_question, task_done, verify_gate, enable_tools,
+ *   memory_add, memory_search and the lsp tools. `enable_tools({group})` declares a group for the rest of the session;
  *   so do three triggers, before the model needs the tools: a loaded skill (read by the model, or a
  *   user's `/skill:name`) whose body names a lazy tool enables that tool's group, an Agent that runs in
  *   the background enables `agents`, and compaction enables `recall`. Enabled groups are rebuilt from the
@@ -44,6 +44,7 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { readHostConfig } from "./host-config.ts";
+import { activeRole, matchesPattern, removedTools } from "./role-config.ts";
 import {
 	AUTO_ENABLED,
 	clip,
@@ -241,8 +242,11 @@ export default function (pi: ExtensionAPI) {
 	/** Skills only the user starts (`disable-model-invocation`): named after the index so rules that cite them resolve. */
 	let slashOnly: string[] = [];
 	const lazy = (name: string) => Object.entries(GROUPS).some(([group, g]) => lazyGroups.has(group) && !enabled.has(group) && g.match(name));
+	/** A group's registered tools, minus those the active role turns off (designer drops lsp, dbg, jev). */
 	const activate = (group: string) => {
-		const names = pi.getAllTools().map((t) => t.name).filter(GROUPS[group].match);
+		const role = activeRole();
+		const barred = role ? removedTools(role) : [];
+		const names = pi.getAllTools().map((t) => t.name).filter((n) => GROUPS[group].match(n) && !matchesPattern(n, barred));
 		const active = pi.getActiveTools();
 		if (names.some((n) => !active.includes(n))) pi.setActiveTools([...new Set([...active, ...names])]);
 		return names;
@@ -299,7 +303,9 @@ export default function (pi: ExtensionAPI) {
 			enabled.add(group);
 			const names = activate(group);
 			const note = GROUPS[group].note ? `\n${GROUPS[group].note}` : "";
-			return { content: [{ type: "text", text: `Enabled ${group}: ${names.join(", ") || "(no tools registered)"}${note}` }], details: { names, group } };
+			const role = activeRole();
+			const none = role ? `(none: not registered, or turned off by role ${role.name})` : "(no tools registered)";
+			return { content: [{ type: "text", text: `Enabled ${group}: ${names.join(", ") || none}${note}` }], details: { names, group } };
 		},
 	} as Parameters<ExtensionAPI["registerTool"]>[0]);
 

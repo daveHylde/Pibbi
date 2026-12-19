@@ -54,8 +54,9 @@ export const clip = (text: string, max: number) => {
 
 /**
  * Groups that start undeclared unless `pibbi-host.json` `lazyGroups` says otherwise: every group slim
- * ships, so a fresh session declares only the tools outside them (read, bash, edit, write, grep, find,
- * ls, Agent, ask_user_question, task_done, verify_gate, enable_tools, memory_add, memory_search).
+ * ships but lsp, so a fresh session declares only the tools outside them (read, bash, edit, write, grep,
+ * find, ls, Agent, ask_user_question, task_done, verify_gate, enable_tools, memory_add, memory_search,
+ * and the lsp tools).
  */
 export const DEFAULT_LAZY_GROUPS = ["chrome", "dbg", "workflow", "jev", "memory", "mcp", "todo", "recall", "agents", "session", "web"];
 

@@ -17,6 +17,7 @@ const host = (config: object) => writeFileSync(process.env.PI_PIBBI_HOST!, JSON.
 host({});
 const { default: slim, SHIPPED_GROUPS } = await import("../extensions/slim.ts");
 const { DEFAULT_LAZY_GROUPS } = await import("../extensions/slim-lib/lib.ts");
+const { setActiveRole } = await import("../extensions/role-config.ts");
 
 const ALWAYS_ON = [
 	"read", "bash", "edit", "write", "grep", "find", "ls",
@@ -35,12 +36,12 @@ const ALL = [
 
 type Entry = { type: string; customType?: string; data?: unknown };
 
-/** slim on a fake pi whose active tools follow the prompt's selected tools, as pi's own do. */
-function load(branch: Entry[] = []) {
+/** slim on a fake pi whose active tools follow the prompt's selected tools, as pi's own do; `start` is the active set a role left. */
+function load(branch: Entry[] = [], start: string[] = ALL) {
 	const handlers: Record<string, Function[]> = {};
 	const tools: any[] = [];
 	const entries: Entry[] = [];
-	let active = [...ALL];
+	let active = [...start];
 	const pi = {
 		on: (event: string, fn: Function) => (handlers[event] ??= []).push(fn),
 		registerTool: (tool: any) => tools.push(tool),
@@ -151,6 +152,23 @@ test("/resume and /reload restore auto-enabled and enable_tools groups", async (
 		const declared = next.loadout();
 		for (const name of ["vcc_recall", "dbg_start", "mcp"]) expect(declared).toContain(name);
 		expect(declared).not.toContain("todo");
+	}
+});
+
+test("enabling a group never brings back tools the active role turns off", async () => {
+	// The designer role: only icons, so LSP, DAP (dbg_*) and jev are off.
+	setActiveRole({ name: "designer", description: "", removeTools: [], dropSections: [], context: "full", extensions: ["icons"] });
+	try {
+		// roles.ts already took the role's tools off the active set.
+		const { tools, loadout } = load([], ALL.filter((n) => !/^(dbg_|lsp_)|^jev$/.test(n)));
+		const declared = loadout('<skill name="debug" location="/p/skills/debug/SKILL.md">\nStart with dbg_start.\n</skill>');
+		expect(declared).not.toContain("dbg_start");
+		const result = await tools.find((t) => t.name === "enable_tools").execute("id", { group: "dbg" });
+		expect(result.details.names).toEqual([]);
+		expect(result.content[0].text).toContain("turned off by role designer");
+		expect(loadout()).not.toContain("dbg_vars");
+	} finally {
+		setActiveRole(undefined);
 	}
 });
 

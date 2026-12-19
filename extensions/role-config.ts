@@ -230,6 +230,18 @@ export function extensionEnabled(role: Pick<Role, "extensions">, id: string): bo
 	return allows(role.extensions, [id]);
 }
 
+/** Tool patterns owned by the bundled extensions a role can turn off. */
+const TOOL_GROUPS: Array<{ extension: string; pattern: string }> = [
+	{ extension: "lsp", pattern: "lsp_*" },
+	{ extension: "dap", pattern: "dbg_*" },
+	{ extension: "jev", pattern: "jev" },
+];
+
+/** Tool patterns a role turns off: its removeTools plus the tools of each bundled extension it disables. */
+export function removedTools(role: Role): string[] {
+	return [...role.removeTools, ...TOOL_GROUPS.filter((group) => !extensionEnabled(role, group.extension)).map((group) => group.pattern)];
+}
+
 // --- sticky state -----------------------------------------------------------
 
 /** The sticky role file, machine-local so a role switch never dirties a repo. */
