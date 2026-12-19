@@ -83,6 +83,7 @@ export const CORE_RULES: CoreRule[] = [
 			"Use the repo's worktree tool (e.g. `wt`), never raw `git worktree`; work at the path it reports. No repo or tool: stop and ask.",
 			"A repo a loaded context file exempts (live config like dotfiles) changes as that file says.",
 			"After a merge to main, rebuild any local binary from the main checkout.",
+			"When done, stop subagents and background processes you started, delete your temp files, remove your worktrees whose branch merged or was dropped unless a skill keeps them; an unshipped branch's worktree stays.",
 		].join("\n"),
 	},
 	{
