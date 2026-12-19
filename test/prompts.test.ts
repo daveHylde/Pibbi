@@ -944,3 +944,17 @@ test("shippediduda collects top-level comments in a jq-friendly form", () => {
 	assert.match(skill, /`gh pr view <n> --json comments`/);
 	assert.doesNotMatch(skill, /`gh pr view <n> --comments`/);
 });
+
+test("every Pibbi skill's frontmatter is valid YAML, so pi loads the skill", async () => {
+	// lille-gubben's description held a bare `: `, so pi dropped the skill and the CI load smoke caught it.
+	const { parse } = await import("yaml");
+	const dir = path.join(PACKAGE_ROOT, "skills", "pibbi");
+	for (const name of fs.readdirSync(dir)) {
+		const file = path.join(dir, name, "SKILL.md");
+		if (!fs.existsSync(file)) continue;
+		const head = /^---\n([\s\S]*?)\n---/.exec(fs.readFileSync(file, "utf8"))?.[1] ?? "";
+		const fm = parse(head) as { name?: string; description?: string };
+		assert.equal(fm.name, name, `${name}: name`);
+		assert.ok(fm.description, `${name}: description`);
+	}
+});
