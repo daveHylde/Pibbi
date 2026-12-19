@@ -149,8 +149,8 @@ test("herr-nilsson starts one spec session per grilling, never grills itself, an
 	assert.match(body, /Grilling, the spec and its tickets happen in one \*\*spec session\*\* per topic, never in your pane and never in lille-gubben's, so no context is mixed\. One topic is one spec session; never reuse one for a second grilling/);
 	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "grill <slug>" --no-focus/);
 	assert.match(body, /herdr agent start grill-<slug> --kind pi --pane "\$pane"/);
-	assert.match(body, /herdr agent prompt grill-<slug> "\/skill:grill-with-docs <the user's topic, verbatim> — then \/to-spec and \/to-tickets in this session\. When the tickets are published, report to herr-nilsson-<repo> via <mail>: \\`spec #<n> ready <url>\\`\. Ask the user directly: this is their session\."/);
-	assert.match(body, /`from grill-<slug>: spec #<n> ready <url>` → forward it to lille-gubben \(`<mail> send lille-gubben-<repo> 'from herr-nilsson: spec #<n> ready <url>'`\), which implements it/);
+	assert.match(body, /herdr agent prompt grill-<slug> "\/skill:grill-with-docs <the user's topic, verbatim> \[source issue #<i>\] — then \/to-spec and \/to-tickets in this session\. When the tickets are published, report to herr-nilsson-<repo> via <mail>: \\`spec #<n> ready <url> \[source #<i>\]\\`\. Ask the user directly: this is their session\."/);
+	assert.match(body, /`from grill-<slug>: spec #<n> ready <url> \[source #<i>\]` → copy the source's Priority \(Issues\), then forward it to lille-gubben \(`<mail> send lille-gubben-<repo> 'from herr-nilsson: spec #<n> ready <url>'`\), which implements it/);
 	assert.match(body, /unsure → put "close grill <slug>\?" on their queue/);
 	assert.match(body, /Mail lille-gubben `spec session: grill-<slug> in tab "grill <slug>", topic <…>` so it is on the board/);
 });
@@ -176,8 +176,10 @@ test("herr-nilsson asks the user for a Priority when it makes an issue ready-for
 	const hn = HN();
 	assert.match(hn, /\*\*Priority\*\*, only where the repo's issue-tracker doc \([^)]*\) declares a Priority field/);
 	assert.match(hn, /a second question beside it: its Priority, Urgent, High, Medium, Low or leave unset, your recommendation first/);
-	assert.match(hn, /set it with the doc's set command once the user's answer makes the issue ready-for-agent or a spec/);
-	assert.match(hn, /`spec #<n> ready <url>` arrives, set the same Priority on spec `#<n>`/);
+	// The pick lives on the source issue, not in herr-nilsson's context: a grilling can outlast a compaction.
+	assert.match(hn, /set it on the issue with the doc's set command as soon as the user picks it, before any spec exists: the issue holds the pick/);
+	assert.match(hn, /When `spec #<n> ready <url> source #<i>` arrives, read issue `#<i>`'s Priority with the doc's read command and set the same on spec `#<n>` before you forward it; no source, or the source unset → leave the spec unset, never a guess/);
+	assert.match(hn, /An issue made a spec goes into the kickoff as `source issue #<i>`/);
 	assert.match(hn, /Never set a Priority the user did not pick/);
 });
 
