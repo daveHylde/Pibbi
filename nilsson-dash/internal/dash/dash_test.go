@@ -14,8 +14,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/daveHylde/Pibbi/nilson-dash/internal/gh"
-	"github.com/daveHylde/Pibbi/nilson-dash/internal/nilson"
+	"github.com/daveHylde/Pibbi/nilsson-dash/internal/gh"
+	"github.com/daveHylde/Pibbi/nilsson-dash/internal/nilsson"
 )
 
 type fakeHerdr struct {
@@ -32,10 +32,10 @@ func (f *fakeHerdr) run(_ context.Context, args ...string) ([]byte, error) {
 	case j == "machine list --json":
 		return []byte(`[]`), nil
 	case j == "agent list":
-		return []byte(`{"result":{"agents":[{"name":"hr-nilson-r","tab_id":"w:t1","workspace_id":"w"},` +
+		return []byte(`{"result":{"agents":[{"name":"herr-nilsson-r","tab_id":"w:t1","workspace_id":"w"},` +
 			`{"name":"kid-a","tab_id":"w:t2","workspace_id":"w"}]}}`), nil
 	case j == "tab list --workspace w":
-		return []byte(`{"result":{"tabs":[{"tab_id":"w:t1","label":"[1] hr-nilson-r","agent_status":"idle"},` +
+		return []byte(`{"result":{"tabs":[{"tab_id":"w:t1","label":"[1] herr-nilsson-r","agent_status":"idle"},` +
 			`{"tab_id":"w:t2","label":"[2] kid-a","agent_status":"working"}]}}`), nil
 	}
 	return []byte(`{}`), nil
@@ -56,7 +56,7 @@ const (
 	openPRsJSON = `{"data":{"repository":{"pullRequests":{"nodes":[` +
 		`{"number":42,"title":"Add feature","author":{"login":"erin"},"mergeStateStatus":"BEHIND","autoMergeRequest":{"enabledAt":"x"},"reviewDecision":"APPROVED","commits":{"nodes":[]},"reviewThreads":{"nodes":[]}},` +
 		`{"number":43,"title":"Fix bug","author":{"login":"bob"},"mergeStateStatus":"BLOCKED","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},"reviewThreads":{"nodes":[{"isResolved":false}]}}]}}}}`
-	nilsonJSON = `{"version":1,"repo":"o/r","end_goal":"ship the dashboard","merge_mode":{"mode":"safe-only","set_at":"2026-12-18"},
+	nilssonJSON = `{"version":1,"repo":"o/r","end_goal":"ship the dashboard","merge_mode":{"mode":"safe-only","set_at":"2026-12-18"},
 "waiting":[{"tab":"kid-a","what":"approve the schema","unblocks":"kid-a on #5"}],
 "kids":[{"name":"kid-a","issue":5,"title":"Overview tab","state":"working","pr":43,"asks":"build it","next":"write tests"}],
 "plan":[{"item":"actions","parallel_with":["docs"]}]}`
@@ -66,8 +66,8 @@ func overviewTest(t *testing.T) (*Model, *fakeRunner, *fakeHerdr) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", dir)
-	path := filepath.Join(dir, "o_r.nilson.json")
-	if err := os.WriteFile(path, []byte(nilsonJSON), 0o644); err != nil {
+	path := filepath.Join(dir, "o_r.nilsson.json")
+	if err := os.WriteFile(path, []byte(nilssonJSON), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	td := filepath.Join(dir, "merge-train", "o_r")
@@ -86,7 +86,7 @@ func overviewTest(t *testing.T) (*Model, *fakeRunner, *fakeHerdr) {
 	}}
 	h := &fakeHerdr{}
 	m := New(gh.New(f, "o/r"), "o/r", path)
-	m.herdr = nilson.Herdr{Run: h.run}
+	m.herdr = nilsson.Herdr{Run: h.run}
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 60})
 	drive(t, m, m.Init())
 	return m, f, h
@@ -98,7 +98,7 @@ func TestDashSections(t *testing.T) {
 	for _, want := range []string{
 		"merge mode: safe-only",
 		"Waiting on you", "▶ [2] kid-a: approve the schema",
-		"Tabs", "○ [1] hr-nilson-r · idle", "● [2] kid-a · working · #5 Overview tab · working · PR #43", "build it → next: write tests",
+		"Tabs", "○ [1] herr-nilsson-r · idle", "● [2] kid-a · working · #5 Overview tab · working · PR #43", "build it → next: write tests",
 		"Open PRs", "⇶ #42 Add feature (erin) · behind main, queued",
 		"✘ #43 Fix bug (bob) · CI failing, 1 open threads",
 		"Plan ahead", "1. actions (parallel with docs)",
@@ -178,14 +178,14 @@ func TestDashActions(t *testing.T) {
 		t.Fatal("enqueue did not ask")
 	}
 	key(t, m, "y")
-	if !h.has("agent prompt hr-nilson-r user: enqueue #43") {
-		t.Errorf("enqueue did not reach hr-nilson: %v", h.calls)
+	if !h.has("agent prompt herr-nilsson-r user: enqueue #43") {
+		t.Errorf("enqueue did not reach herr-nilsson: %v", h.calls)
 	}
 
 	selectRow(t, m, "#42 Add feature (erin)")
 	key(t, m, "x")
 	key(t, m, "y")
-	if f.called("pr merge 42 --disable-auto") != 1 || !h.has("agent prompt hr-nilson-r user: dequeued #42") {
+	if f.called("pr merge 42 --disable-auto") != 1 || !h.has("agent prompt herr-nilsson-r user: dequeued #42") {
 		t.Errorf("dequeue: gh %v, herdr %v", f.writes(), h.calls)
 	}
 
@@ -196,17 +196,17 @@ func TestDashActions(t *testing.T) {
 	}
 }
 
-func TestDashWithoutNilson(t *testing.T) {
+func TestDashWithoutNilsson(t *testing.T) {
 	f := &fakeRunner{empty: true}
 	h := &fakeHerdr{}
 	m := New(gh.New(f, "o/r"), "o/r", "")
-	m.herdr = nilson.Herdr{Run: h.run}
+	m.herdr = nilsson.Herdr{Run: h.run}
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
 	drive(t, m, m.Init())
 	s := screenText(m)
 	if strings.Contains(s, "Waiting on you") {
-		t.Errorf("nilson section without its file:\n%s", s)
+		t.Errorf("nilsson section without its file:\n%s", s)
 	}
 	for _, want := range []string{"Tabs", "Open PRs", "no open PRs", "Merge train", "no merge train has run for this repo"} {
 		if !strings.Contains(s, want) {
@@ -230,8 +230,8 @@ func TestDashMergeMode(t *testing.T) {
 		t.Fatal("merge mode did not ask")
 	}
 	key(t, m, "y")
-	if !h.has("agent prompt hr-nilson-r user: merge mode none") {
-		t.Errorf("merge mode did not reach hr-nilson: %v", h.calls)
+	if !h.has("agent prompt herr-nilsson-r user: merge mode none") {
+		t.Errorf("merge mode did not reach herr-nilsson: %v", h.calls)
 	}
 }
 
@@ -286,8 +286,8 @@ func TestDashRemoteWaitAndRepoAgent(t *testing.T) {
 	m.ov.doc.Waiting[0].Machine = "box"
 	m.ov.doc.Repo = "o/other"
 	m.ovRebuild()
-	if got := m.nilsonAgent(); got != "hr-nilson-other" {
-		t.Errorf("nilsonAgent = %q, want the JSON's repo", got)
+	if got := m.nilssonAgent(); got != "herr-nilsson-other" {
+		t.Errorf("nilssonAgent = %q, want the JSON's repo", got)
 	}
 	selectRow(t, m, "approve the schema")
 	key(t, m, "enter")
@@ -311,8 +311,8 @@ func TestDashHerdrErrorsPerMachine(t *testing.T) {
 
 func TestDashLiveWaiting(t *testing.T) {
 	m, _, _ := overviewTest(t)
-	m.ovSetTabs("", []nilson.Tab{
-		{ID: "w:t2", Pos: 2, Label: "kid-a", Status: "blocked", Agents: []string{"kid-a"}}, // listed by nilson
+	m.ovSetTabs("", []nilsson.Tab{
+		{ID: "w:t2", Pos: 2, Label: "kid-a", Status: "blocked", Agents: []string{"kid-a"}}, // listed by nilsson
 		{ID: "w:t3", Pos: 3, Label: "kid-b", Status: "blocked", Agents: []string{"kid-b"}},
 		{ID: "w:t4", Pos: 4, Label: "wizard: gh-secret"},
 		{ID: "w:t5", Pos: 5, Label: "kid-c", Status: "working", Agents: []string{"kid-c"}},
@@ -333,13 +333,13 @@ func TestDashLiveWaiting(t *testing.T) {
 	}
 }
 
-func TestDashMessageHrNilson(t *testing.T) {
+func TestDashMessageHrNilsson(t *testing.T) {
 	m, _, h := overviewTest(t)
 	key(t, m, "M")
 	key(t, m, "hello")
 	key(t, m, "ctrl+s")
-	if !h.has("agent prompt hr-nilson-r hello") {
-		t.Errorf("M did not reach hr-nilson: %v", h.calls)
+	if !h.has("agent prompt herr-nilsson-r hello") {
+		t.Errorf("M did not reach herr-nilsson: %v", h.calls)
 	}
 }
 

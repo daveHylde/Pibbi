@@ -1,4 +1,4 @@
-package nilson
+package nilsson
 
 import (
 	"bufio"
@@ -159,15 +159,15 @@ func fake(resp map[string]string, calls *[]string) Herdr {
 func TestTabs(t *testing.T) {
 	var calls []string
 	h := fake(map[string]string{
-		"--machine box agent list":              `{"result":{"agents":[{"name":"hr-nilson-r","tab_id":"t1","workspace_id":"w2"},{"name":"kid","tab_id":"t2","workspace_id":"w2"},{"name":"other","tab_id":"t9","workspace_id":"w1"}]}}`,
-		"--machine box tab list --workspace w2": `{"result":{"tabs":[{"tab_id":"t1","label":"[1] hr-nilson-r","agent_status":"idle"},{"tab_id":"t2","label":"build","agent_status":"working"}]}}`,
+		"--machine box agent list":              `{"result":{"agents":[{"name":"herr-nilsson-r","tab_id":"t1","workspace_id":"w2"},{"name":"kid","tab_id":"t2","workspace_id":"w2"},{"name":"other","tab_id":"t9","workspace_id":"w1"}]}}`,
+		"--machine box tab list --workspace w2": `{"result":{"tabs":[{"tab_id":"t1","label":"[1] herr-nilsson-r","agent_status":"idle"},{"tab_id":"t2","label":"build","agent_status":"working"}]}}`,
 	}, &calls)
 	got, err := h.Tabs(context.Background(), "box", "o/R")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []Tab{
-		{Machine: "box", ID: "t1", Pos: 1, Label: "hr-nilson-r", Status: "idle", Agents: []string{"hr-nilson-r"}},
+		{Machine: "box", ID: "t1", Pos: 1, Label: "herr-nilsson-r", Status: "idle", Agents: []string{"herr-nilsson-r"}},
 		{Machine: "box", ID: "t2", Pos: 2, Label: "build", Status: "working", Agents: []string{"kid"}},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -212,8 +212,8 @@ func TestMachinesAndPrompt(t *testing.T) {
 	}
 }
 
-func TestNilsonAgentIsLowercase(t *testing.T) {
-	if got := NilsonAgent("daveHylde/Pibbi"); got != "hr-nilson-pibbi" {
-		t.Fatalf("NilsonAgent = %q, want hr-nilson-pibbi (herdr names are lowercase)", got)
+func TestNilssonAgentIsLowercase(t *testing.T) {
+	if got := NilssonAgent("daveHylde/Pibbi"); got != "herr-nilsson-pibbi" {
+		t.Fatalf("NilssonAgent = %q, want herr-nilsson-pibbi (herdr names are lowercase)", got)
 	}
 }

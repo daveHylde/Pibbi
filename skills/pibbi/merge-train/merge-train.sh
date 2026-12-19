@@ -11,7 +11,7 @@
 # Reports (pulled, merged) go to --notify through `herdr agent prompt`; one that fails (agent busy
 # with its user) is retried next round. Without --notify they are only logged.
 # The train writes its state to status.json in the state dir at start, after each round and on exit
-# (schema in SKILL.md); hr-nilson's dashboard (nilson-dash) reads it.
+# (schema in SKILL.md); herr-nilsson's dashboard (nilsson-dash) reads it.
 set -uo pipefail
 
 notify="" interval=60 hours=12 once=0

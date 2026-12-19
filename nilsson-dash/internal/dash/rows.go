@@ -10,11 +10,11 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/daveHylde/Pibbi/nilson-dash/internal/gh"
-	"github.com/daveHylde/Pibbi/nilson-dash/internal/nilson"
+	"github.com/daveHylde/Pibbi/nilsson-dash/internal/gh"
+	"github.com/daveHylde/Pibbi/nilsson-dash/internal/nilsson"
 )
 
-// The dashboard: one repo at a glance. hr-nilson's JSON (--nilson) gives
+// The dashboard: one repo at a glance. herr-nilsson's JSON (--nilsson) gives
 // what only it knows (merge mode, waiting on you, kids' next steps, plan);
 // everything else is read live: herdr tabs, open PRs, the merge train's
 // status.json and needs-triage issues.
@@ -29,17 +29,17 @@ const (
 )
 
 type ovState struct {
-	path       string // nilson JSON; "" = none
-	doc        *nilson.Doc
+	path       string // nilsson JSON; "" = none
+	doc        *nilsson.Doc
 	docErr     string
 	docStamp   string
 	trainPath  string
-	train      *nilson.Train
+	train      *nilsson.Train
 	trainErr   string
 	trainStamp string
 
-	tabs     map[string][]nilson.Tab // by machine label, "" = this machine
-	herdrErr map[string]string       // by machine label; "machines" = the machine list
+	tabs     map[string][]nilsson.Tab // by machine label, "" = this machine
+	herdrErr map[string]string        // by machine label; "machines" = the machine list
 	prs      []gh.OpenPR
 	prsErr   string
 	triage   []gh.TriageIssue
@@ -56,25 +56,25 @@ type ovRow struct {
 	lines   []string
 	sel     bool
 	key     string
-	tab     *nilson.Tab     // place to act: enter focuses it
-	agent   string          // kid to message
-	machine string          // the kid's machine
-	pr      int             // PR row
-	queued  bool            // the PR is queued: auto-merge on or in the train's queue
-	issue   int             // issue row
-	wait    *nilson.Waiting // waiting-on-you row
+	tab     *nilsson.Tab     // place to act: enter focuses it
+	agent   string           // kid to message
+	machine string           // the kid's machine
+	pr      int              // PR row
+	queued  bool             // the PR is queued: auto-merge on or in the train's queue
+	issue   int              // issue row
+	wait    *nilsson.Waiting // waiting-on-you row
 }
 
-// ovFiles re-reads the nilson JSON and the train's status.json when their
+// ovFiles re-reads the nilsson JSON and the train's status.json when their
 // stamps changed (or always with force) and reports whether either did.
 func (m *Model) ovFiles(force bool) bool {
 	changed := false
 	if m.ov.path != "" {
-		if s := nilson.Stamp(m.ov.path); force || s != m.ov.docStamp {
+		if s := nilsson.Stamp(m.ov.path); force || s != m.ov.docStamp {
 			m.ov.docStamp, changed = s, true
 			m.ov.doc, m.ov.docErr = nil, ""
 			if s != "" {
-				d, err := nilson.LoadDoc(m.ov.path)
+				d, err := nilsson.LoadDoc(m.ov.path)
 				if err != nil {
 					m.ov.docErr = oneLine(err.Error())
 				} else {
@@ -83,11 +83,11 @@ func (m *Model) ovFiles(force bool) bool {
 			}
 		}
 	}
-	if s := nilson.Stamp(m.ov.trainPath); force || s != m.ov.trainStamp || m.ov.train != nil && m.ov.train.Running {
+	if s := nilsson.Stamp(m.ov.trainPath); force || s != m.ov.trainStamp || m.ov.train != nil && m.ov.train.Running {
 		// A running train is re-read every tick: its process may have died.
 		was := m.ov.train
 		m.ov.trainStamp = s
-		t, ok, err := nilson.LoadTrain(m.ov.trainPath)
+		t, ok, err := nilsson.LoadTrain(m.ov.trainPath)
 		m.ov.train, m.ov.trainErr = nil, ""
 		switch {
 		case err != nil:
@@ -127,7 +127,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 			cx, cancel := ctx()
 			defer cancel()
 			ms, err := h.Machines(cx)
-			got := map[string][]nilson.Tab{}
+			got := map[string][]nilsson.Tab{}
 			errs := map[string]error{}
 			for _, mc := range ms {
 				got[mc], errs[mc] = h.Tabs(cx, mc, repo)
@@ -179,9 +179,9 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
-func (m *Model) ovSetTabs(machine string, tabs []nilson.Tab, err error) {
+func (m *Model) ovSetTabs(machine string, tabs []nilsson.Tab, err error) {
 	if m.ov.tabs == nil {
-		m.ov.tabs = map[string][]nilson.Tab{}
+		m.ov.tabs = map[string][]nilsson.Tab{}
 	}
 	m.ovSetErr(machine, err)
 	if err == nil {
@@ -285,7 +285,7 @@ func wrapLines(s string, w int, first, rest string, st lipgloss.Style) []string 
 func (m *Model) ovRows(w int) []ovRow {
 	b := &ovBuilder{w: w}
 	d := m.ov.doc
-	kidByAgent := map[string]nilson.Kid{}
+	kidByAgent := map[string]nilsson.Kid{}
 	kidIssue := map[int]bool{}
 	if d != nil {
 		for _, k := range d.Kids {
@@ -295,7 +295,7 @@ func (m *Model) ovRows(w int) []ovRow {
 			}
 		}
 	}
-	findTab := func(machine, label string) *nilson.Tab {
+	findTab := func(machine, label string) *nilsson.Tab {
 		for _, t := range m.ov.tabs[machine] {
 			if strings.EqualFold(t.Label, label) {
 				return &t
@@ -319,9 +319,9 @@ func (m *Model) ovRows(w int) []ovRow {
 		b.line("mode", mode, dim)
 	}
 
-	// 2. Waiting on you: hr-nilson's items, then what herdr shows live that it
+	// 2. Waiting on you: herr-nilsson's items, then what herdr shows live that it
 	// has not listed yet (blocked agents, open wizard tabs).
-	var waiting []nilson.Waiting
+	var waiting []nilsson.Waiting
 	if d != nil {
 		waiting = d.Waiting
 	}
@@ -338,7 +338,7 @@ func (m *Model) ovRows(w int) []ovRow {
 				place = lw.wait.Machine + " " + place
 			}
 			b.item(ovRow{key: "live-wait:" + lw.wait.Machine + ":" + lw.tab.ID, tab: lw.tab, wait: &lw.wait, machine: lw.wait.Machine},
-				"▶ "+place+": "+lw.wait.What, "live from herdr; hr-nilson has not listed it yet")
+				"▶ "+place+": "+lw.wait.What, "live from herdr; herr-nilsson has not listed it yet")
 		}
 		for i := range waiting {
 			wt := waiting[i]
@@ -471,13 +471,13 @@ func (m *Model) ovRows(w int) []ovRow {
 }
 
 type liveWait struct {
-	tab  *nilson.Tab
-	wait nilson.Waiting
+	tab  *nilsson.Tab
+	wait nilsson.Waiting
 }
 
 // liveWaiting is what herdr shows waiting on the user that listed does not
 // name by tab: tabs whose agent is blocked, and open wizard tabs.
-func (m *Model) liveWaiting(listed []nilson.Waiting) []liveWait {
+func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
 	named := map[string]bool{}
 	for _, w := range listed {
 		named[w.Machine+"\x00"+strings.ToLower(w.Tab)] = true
@@ -506,13 +506,13 @@ func (m *Model) liveWaiting(listed []nilson.Waiting) []liveWait {
 				continue
 			}
 			t := t
-			out = append(out, liveWait{tab: &t, wait: nilson.Waiting{Machine: mc, Tab: t.Label, What: what}})
+			out = append(out, liveWait{tab: &t, wait: nilsson.Waiting{Machine: mc, Tab: t.Label, What: what}})
 		}
 	}
 	return out
 }
 
-// isWizardTab reports whether label is a tab hr-nilson opened for the user's
+// isWizardTab reports whether label is a tab herr-nilsson opened for the user's
 // own steps ("wizard: <slug>" or "you: <task>").
 func isWizardTab(label string) bool {
 	l := strings.ToLower(label)
@@ -582,7 +582,7 @@ func (m *Model) offTrainRows(b *ovBuilder) {
 	}
 }
 
-func kidLine(k nilson.Kid) string {
+func kidLine(k nilsson.Kid) string {
 	var parts []string
 	if k.Issue != 0 {
 		parts = append(parts, strings.TrimSpace(fmt.Sprintf("#%d %s", k.Issue, k.Title)))
@@ -598,7 +598,7 @@ func kidLine(k nilson.Kid) string {
 	return strings.Join(parts, " · ")
 }
 
-func kidNote(k nilson.Kid) string {
+func kidNote(k nilsson.Kid) string {
 	switch {
 	case k.Asks != "" && k.Next != "":
 		return k.Asks + " → next: " + k.Next
@@ -677,7 +677,7 @@ func prGlyph(p gh.OpenPR, queued bool) glyph {
 	return glyph{"✔", okSt}
 }
 
-func carState(c nilson.Car) string {
+func carState(c nilsson.Car) string {
 	var s string
 	switch c.MergeState {
 	case "BEHIND":

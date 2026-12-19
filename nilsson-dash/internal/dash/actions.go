@@ -18,7 +18,7 @@ type action struct {
 }
 
 // confirmAct is a write: prompt asks first, busy shows while it runs, done on
-// success. With quit, yes quits nilson-dash instead.
+// success. With quit, yes quits nilsson-dash instead.
 type confirmAct struct {
 	prompt, busy, done string
 	run                func(context.Context) error
@@ -29,19 +29,19 @@ type confirmAct struct {
 const mergeModeCurrent = " (current)"
 
 var actions = []action{
-	{key: "e", hint: "enqueue", label: "Enqueue the PR on the merge train (asks hr-nilson)",
+	{key: "e", hint: "enqueue", label: "Enqueue the PR on the merge train (asks herr-nilsson)",
 		when: func(r ovRow) bool { return r.pr != 0 && !r.queued },
 		run: func(m *Model, r ovRow) tea.Cmd {
-			agent, tell := m.nilsonTeller()
+			agent, tell := m.nilssonTeller()
 			m.ask(confirmAct{prompt: fmt.Sprintf("Ask %s to queue #%d?", agent, r.pr),
 				busy: "asking " + agent, done: fmt.Sprintf("asked %s to queue #%d", agent, r.pr),
 				run: func(cx context.Context) error { return tell(cx, fmt.Sprintf("user: enqueue #%d", r.pr)) }})
 			return nil
 		}},
-	{key: "x", hint: "dequeue", label: "Dequeue the PR (auto-merge off), then tell hr-nilson",
+	{key: "x", hint: "dequeue", label: "Dequeue the PR (auto-merge off), then tell herr-nilsson",
 		when: func(r ovRow) bool { return r.pr != 0 && r.queued },
 		run: func(m *Model, r ovRow) tea.Cmd {
-			agent, tell := m.nilsonTeller()
+			agent, tell := m.nilssonTeller()
 			m.ask(confirmAct{prompt: fmt.Sprintf("Pull #%d off the train (auto-merge off)?", r.pr),
 				busy: "dequeuing", done: fmt.Sprintf("dequeued #%d; told %s", r.pr, agent),
 				run: func(cx context.Context) error {
@@ -55,10 +55,10 @@ var actions = []action{
 				}})
 			return nil
 		}},
-	{key: "a", hint: "answer", label: "Answer the waiting item (to hr-nilson)",
+	{key: "a", hint: "answer", label: "Answer the waiting item (to herr-nilsson)",
 		when: func(r ovRow) bool { return r.wait != nil },
 		run: func(m *Model, r ovRow) tea.Cmd {
-			agent, tell := m.nilsonTeller()
+			agent, tell := m.nilssonTeller()
 			w := *r.wait
 			return m.compose("Answer: "+clean1(w.What), func(body string) tea.Cmd {
 				text := fmt.Sprintf("user answers ▶ %s: %s\n\n%s", w.Tab, w.What, body)
@@ -74,17 +74,17 @@ var actions = []action{
 					run: func(cx context.Context) error { return m.herdr.Prompt(cx, r.machine, r.agent, body) }})
 			})
 		}},
-	{key: "M", hint: "message hr-nilson", label: "Message hr-nilson", noRow: true,
+	{key: "M", hint: "message herr-nilsson", label: "Message herr-nilsson", noRow: true,
 		run: func(m *Model, _ ovRow) tea.Cmd {
-			agent, tell := m.nilsonTeller()
+			agent, tell := m.nilssonTeller()
 			return m.compose("Message "+agent, func(body string) tea.Cmd {
 				return m.act(confirmAct{busy: "sending", done: "sent to " + agent,
 					run: func(cx context.Context) error { return tell(cx, body) }})
 			})
 		}},
-	{key: "t", hint: "merge mode", label: "Set the merge mode (tells hr-nilson)", noRow: true,
+	{key: "t", hint: "merge mode", label: "Set the merge mode (tells herr-nilsson)", noRow: true,
 		run: func(m *Model, _ ovRow) tea.Cmd {
-			agent, tell := m.nilsonTeller()
+			agent, tell := m.nilssonTeller()
 			cur := ""
 			if m.ov.doc != nil {
 				cur = m.ov.doc.MergeMode.Mode

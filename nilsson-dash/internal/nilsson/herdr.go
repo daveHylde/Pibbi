@@ -1,4 +1,4 @@
-package nilson
+package nilsson
 
 import (
 	"bytes"
@@ -40,11 +40,11 @@ type Tab struct {
 	Agents  []string
 }
 
-// NilsonAgent is the agent name hr-nilson runs under for repo ("owner/name"),
+// NilssonAgent is the agent name herr-nilsson runs under for repo ("owner/name"),
 // lowercased because herdr agent names are [a-z][a-z0-9_-]*.
-func NilsonAgent(repo string) string {
+func NilssonAgent(repo string) string {
 	_, name, _ := strings.Cut(repo, "/")
-	return "hr-nilson-" + strings.ToLower(name)
+	return "herr-nilsson-" + strings.ToLower(name)
 }
 
 func (h Herdr) run(ctx context.Context, machine string, out any, args ...string) error {
@@ -98,7 +98,7 @@ func splitLabel(s string) (int, string) {
 }
 
 // Tabs lists the tabs of repo's workspace on machine ("" = this one), in tab
-// order. The workspace is the one hr-nilson-<repo> runs in, else the one
+// order. The workspace is the one herr-nilsson-<repo> runs in, else the one
 // labelled with the repo's name; none found is no tabs, not an error.
 func (h Herdr) Tabs(ctx context.Context, machine, repo string) ([]Tab, error) {
 	var al struct {
@@ -111,7 +111,7 @@ func (h Herdr) Tabs(ctx context.Context, machine, repo string) ([]Tab, error) {
 	}
 	ws := ""
 	for _, a := range al.Result.Agents {
-		if strings.EqualFold(a.Name, NilsonAgent(repo)) {
+		if strings.EqualFold(a.Name, NilssonAgent(repo)) {
 			ws = a.WorkspaceID
 		}
 	}

@@ -85,7 +85,7 @@
     "CHANGELOG.md",
     "README.md",
     "THIRD-PARTY.md",
-    "nilson-dash"
+    "nilsson-dash"
   ],
   "peerDependencies": {
     "@earendil-works/pi-agent-core": "*",

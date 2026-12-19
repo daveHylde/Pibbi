@@ -1,21 +1,21 @@
-# nilson-dash
+# nilsson-dash
 
-`/hr-nilson`'s dashboard: one repo's agent sessions, open PRs, merge train and what waits on you, in one
-terminal screen beside hr-nilson. hr-nilson starts it; you can also run it by hand.
+`/herr-nilsson`'s dashboard: one repo's agent sessions, open PRs, merge train and what waits on you, in one
+terminal screen beside herr-nilsson. herr-nilsson starts it; you can also run it by hand.
 
 ## Run
 
 ```bash
-"$(<pibbi>/nilson-dash/build.sh)" --nilson <agent dir>/hr-nilson/<owner_repo>.nilson.json
+"$(<pibbi>/nilsson-dash/build.sh)" --nilsson <agent dir>/herr-nilsson/<owner_repo>.nilsson.json
 ```
 
 - `<pibbi>` is this package's folder; `<agent dir>` is `$PI_CODING_AGENT_DIR`, default `~/.pi/agent`.
-- `build.sh` builds the binary into `${XDG_CACHE_HOME:-~/.cache}/nilson-dash/` when it is missing, older than the
+- `build.sh` builds the binary into `${XDG_CACHE_HOME:-~/.cache}/nilsson-dash/` when it is missing, older than the
   source or built from another copy, and prints its path. Needs Go, plus `gh` (signed in) and
   [herdr](https://herdr.dev) at run time.
-- `--repo owner/name` picks the repo; default is the current directory's. `--nilson` is optional: without it the
+- `--repo owner/name` picks the repo; default is the current directory's. `--nilsson` is optional: without it the
   dashboard shows only the live parts.
-- `--train <path>/merge-train.sh` makes the dashboard run the repo's merge train itself, reporting to hr-nilson; start
+- `--train <path>/merge-train.sh` makes the dashboard run the repo's merge train itself, reporting to herr-nilsson; start
   it from the repo's checkout. The train starts with the dashboard, or, while another train holds the repo's lock,
   once that one stops. After an early exit it restarts 30 s later; after its own 12 h stop it stays stopped. Killing
   the train by hand therefore only restarts it. Three refusals in a row (exit 2, such as `gh` failing) end it. Its
@@ -25,7 +25,7 @@ terminal screen beside hr-nilson. hr-nilson starts it; you can also run it by ha
 
 Read live: the repo's herdr tabs on every `herdr machine list` machine, every open PR with its checks, review and
 merge state, the merge train's `status.json` (from the `merge-train` skill) and the `needs-triage` issues. From the
-nilson JSON: the merge mode, what waits on you, each kid's issue and next step, and the plan.
+nilsson JSON: the merge mode, what waits on you, each kid's issue and next step, and the plan.
 
 Under the merge mode line, sections: **Waiting on you**, **Tabs**, **Open PRs**, **Plan ahead**, **Merge train**,
 **Needs triage**.
@@ -45,18 +45,18 @@ The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
 |---|---|
 | `j` `k` / arrows, `ctrl+d` `ctrl+u`, `g` `G` | Move |
 | `enter` / `l` | Open the row's place: its herdr tab, else its PR or issue in the browser |
-| `e` | Enqueue the PR on the merge train: sends `user: enqueue #N` to hr-nilson |
+| `e` | Enqueue the PR on the merge train: sends `user: enqueue #N` to herr-nilsson |
 | `x` | Dequeue the PR: turns auto-merge off, then sends `user: dequeued #N` |
 | `a` | Answer the waiting item: sends `user answers ▶ <tab>: <what>` and your answer |
-| `m` / `M` | Message the selected kid / hr-nilson |
+| `m` / `M` | Message the selected kid / herr-nilsson |
 | `t` | Set the merge mode: sends `user: merge mode <mode>` |
 | `r`, `?`, `q` | Refresh, help, quit; with `--train`, quitting stops the train, asking first while PRs are queued; `ctrl+c` quits without asking |
 
-Messages go through `herdr agent prompt` to `hr-nilson-<repo>` (lowercased) on this machine.
+Messages go through `herdr agent prompt` to `herr-nilsson-<repo>` (lowercased) on this machine.
 
-## The nilson JSON
+## The nilsson JSON
 
-hr-nilson writes `<agent dir>/hr-nilson/<owner_repo>.nilson.json` (`<owner_repo>` is `owner/repo` with `/` as `_`),
+herr-nilsson writes `<agent dir>/herr-nilsson/<owner_repo>.nilsson.json` (`<owner_repo>` is `owner/repo` with `/` as `_`),
 rewritten whole (temp file, then `mv`).
 
 ```json
@@ -76,10 +76,10 @@ rewritten whole (temp file, then `mv`).
 }
 ```
 
-- `version` is 1; nilson-dash refuses any other. Times are RFC 3339 (`date -u +%FT%TZ`).
+- `version` is 1; nilsson-dash refuses any other. Times are RFC 3339 (`date -u +%FT%TZ`).
 - `machine`: the herdr machine label, `""` on this machine.
-- `waiting`: oldest first. `tab` is the place to act: its label without herdr's `[N] ` prefix (`hr-nilson-<repo>`
-  for a decision asked in hr-nilson's tab, the kid's tab, the `you: <task>` wizard tab).
+- `waiting`: oldest first. `tab` is the place to act: its label without herdr's `[N] ` prefix (`herr-nilsson-<repo>`
+  for a decision asked in herr-nilsson's tab, the kid's tab, the `you: <task>` wizard tab).
 - `kids`: one per live kid; `name` is its herdr agent name, `state` its ledger state. Omit `issue`, `pr`, `asks`,
   `next` when unknown.
 - `plan`: in the order it will run.
