@@ -348,6 +348,11 @@ test("each fact the rule/description dedupe moved lives once in the composed pro
 		/codebase/i,
 		/quick, medium or very thorough/,
 		/rebuild any local binary from the main checkout/,
+		/one short sentence/,
+		/multi-select ones in the message above/,
+		/may be empty/,
+		/Past 12 questions/,
+		/numbering on/,
 	])
 		expect([fact.source, count(fact)]).toEqual([fact.source, 1]);
 	// Pinned in two places on purpose (core-rules test "every ask card is headed Q<n>"): the user-input rule and the header field.

@@ -102,7 +102,8 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["put anything that needs the user's input", "in the ask-user tool, batched into one call"],
 		body: [
 			"Put everything needing the user's input (questions, decisions, approvals, review requests, closing offers) in one batched ask-user call, never in prose; only the ➜ line ending a final reply is exempt.",
-			"Head cards `Q<n>`, not titles; recommended option first as `(Recommended)`; each self-contained (all needed to decide, incl. what is approved) in its text or previews; the message carries nothing required.",
+			"Head cards `Q<n>`, not titles; question one short sentence; recommended first as `(Recommended)`; each self-contained (all needed to decide, incl. what is approved).",
+			"Lists, plans and diffs go in option previews, multi-select ones in the message above; else the message carries nothing required and may be empty. Past 12 questions, go on next call, numbering on, dropping none.",
 			"Skill markdown question formats (grilling's `❓ Q1 … ➡️`): a card per question, title and body as question, reasoning as option description.",
 			"Unclear task or open design decision: offer `/grill-me` (`grill-with-docs` if the repo keeps a glossary or ADRs) there.",
 			"No user present (scheduled runs, subagents, workflows): take the recommended answer and list it.",
