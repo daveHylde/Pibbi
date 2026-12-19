@@ -348,7 +348,7 @@ test("each fact the rule/description dedupe moved lives once in the composed pro
 		/codebase/i,
 		/quick, medium or very thorough/,
 		/rebuild any local binary from the main checkout/,
-		/one short sentence/,
+		/question holds its full body/,
 		/multi-select ones in the message above/,
 		/may be empty/,
 		/Past 12 questions/,

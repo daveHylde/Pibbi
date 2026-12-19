@@ -29,7 +29,7 @@ Containers stay up; `down` is the user's call.
 Check each port first: `ss -ltnp "sport = :<port>"`.
 
 - **Free** → start.
-- **This branch's earlier run** (its pid in the state dir) → stop it as `stop-local` does, start fresh.
+- **This branch's earlier run** (its pid in the state dir) → stop it as the stop-local skill (`../stop-local/SKILL.md`) does, start fresh.
 - **Anything else** → ask: stop it, or skip this service. It is not yours to kill.
 
 ## 4. Start the services
