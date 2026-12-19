@@ -66,14 +66,6 @@ var actions = []action{
 					run: func(cx context.Context) error { return tell(cx, text) }})
 			})
 		}},
-	{key: "m", hint: "message kid", label: "Message the selected kid",
-		when: func(r ovRow) bool { return r.agent != "" },
-		run: func(m *Model, r ovRow) tea.Cmd {
-			return m.compose("Message "+clean1(r.agent), func(body string) tea.Cmd {
-				return m.act(confirmAct{busy: "sending", done: "sent to " + clean1(r.agent),
-					run: func(cx context.Context) error { return m.herdr.Prompt(cx, r.machine, r.agent, body) }})
-			})
-		}},
 	{key: "M", hint: "message herr-nilsson", label: "Message herr-nilsson about the selected row (it names the row)", noRow: true,
 		run: func(m *Model, _ ovRow) tea.Cmd { return m.messageAbout(m.nilssonTeller()) }},
 	{key: "t", hint: "merge mode", label: "Set the merge mode (tells lille-gubben)", noRow: true,

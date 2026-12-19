@@ -203,8 +203,8 @@ func (m *Model) ovSetErr(key string, err error) {
 	m.ov.herdrErr[key] = oneLine(err.Error())
 }
 
-// prOwner names who holds open PR n in lille-gubben's JSON: the kid or
-// subagent listing it, its owners entry, a waiting item about it, or the merge
+// prOwner names who holds open PR n in lille-gubben's JSON: the kid (an
+// implementation session) listing it, its owners entry, a waiting item about it, or the merge
 // train when it is queued. "" when nobody does: the PR dangles.
 func (m *Model) prOwner(n int, queued bool) string {
 	d := m.ov.doc
@@ -440,14 +440,6 @@ func (m *Model) ovRows(w int) []ovRow {
 				continue
 			}
 			nTabs++
-			if k.Kind == "subagent" {
-				text := k.Name + " (subagent"
-				if k.ID != "" {
-					text += " " + k.ID
-				}
-				b.iconItem(ovRow{key: "kid:" + k.Name}, glyph{"◆", warnSt}, text+") · "+kidLine(k), kidNote(k))
-				continue
-			}
 			text := k.Name + " (no tab"
 			if k.Machine != "" {
 				text += " on " + k.Machine
