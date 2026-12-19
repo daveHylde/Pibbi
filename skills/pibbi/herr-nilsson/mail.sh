@@ -1,0 +1,79 @@
+#!/bin/bash
+# herr-nilsson's inbox: messages to herr-nilsson land in a mail folder instead of being typed into its pane.
+# `herdr agent prompt` types into the target's input field, so a message arriving while the user writes there
+# would be sent along with their half-written text. The reader picks mail up without touching the editor: Pibbi's
+# nilsson-inbox extension, a harness Stop hook (stop-hook) or a background `wait`.
+#
+#   mail.sh claim <name>        make <name>'s mailbox and mark this herdr pane ($HERDR_PANE_ID) as its reader
+#   mail.sh send <to> <text…>   deliver to <to>'s mailbox when it has one, else `herdr agent prompt <to> <text>`
+#   mail.sh take <name>         print and remove <name>'s waiting messages, oldest first, a blank line between
+#   mail.sh wait <name>         block until <name> has mail, then take it
+#   mail.sh stop-hook           Stop hook: block the stop with this pane's mail as the reason
+#
+# Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` (the reader's pane ID) and
+# tmp/, new/, cur/: a message is written to tmp/, renamed into new/, and taken by renaming it into cur/.
+set -uo pipefail
+
+root="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/mail"
+
+usage() {
+  sed -n '7,11p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+take() { # take DIR: print and remove the messages in DIR/new
+  local dir=$1 f base first=1
+  [ -d "$dir/new" ] || return 0
+  for f in $(ls "$dir/new" 2>/dev/null | sort); do
+    base=$(basename "$f")
+    mv "$dir/new/$base" "$dir/cur/$base" 2>/dev/null || continue # another reader took it
+    [ $first = 1 ] || printf '\n\n'
+    first=0
+    cat "$dir/cur/$base"
+    rm -f "$dir/cur/$base"
+  done
+  [ $first = 1 ] || printf '\n'
+}
+
+cmd=${1:-}
+[ $# -gt 0 ] && shift
+case "$cmd" in
+  claim)
+    [ $# -eq 1 ] || usage
+    [ -n "${HERDR_PANE_ID:-}" ] || { echo "mail.sh: HERDR_PANE_ID is not set (run inside herdr)" >&2; exit 1; }
+    mkdir -p "$root/$1/tmp" "$root/$1/new" "$root/$1/cur"
+    printf '%s\n' "$HERDR_PANE_ID" >"$root/$1/pane"
+    ;;
+  send)
+    [ $# -ge 2 ] || usage
+    to=$1
+    shift
+    text="$*"
+    if [ -f "$root/$to/pane" ]; then
+      name="$(date +%s%N).$$.$RANDOM.msg"
+      printf '%s' "$text" >"$root/$to/tmp/$name" && mv "$root/$to/tmp/$name" "$root/$to/new/$name"
+    else
+      herdr agent prompt "$to" "$text"
+    fi
+    ;;
+  take)
+    [ $# -eq 1 ] || usage
+    take "$root/$1"
+    ;;
+  wait)
+    [ $# -eq 1 ] || usage
+    until [ -n "$(ls "$root/$1/new" 2>/dev/null)" ]; do sleep 1; done
+    take "$root/$1"
+    ;;
+  stop-hook)
+    cat >/dev/null
+    [ -n "${HERDR_PANE_ID:-}" ] || exit 0
+    for pane in "$root"/*/pane; do
+      [ -f "$pane" ] && [ "$(cat "$pane")" = "$HERDR_PANE_ID" ] || continue
+      msgs=$(take "$(dirname "$pane")")
+      [ -n "$msgs" ] && jq -nc --arg r "$msgs" '{decision: "block", reason: $r}'
+      exit 0
+    done
+    ;;
+  *) usage ;;
+esac

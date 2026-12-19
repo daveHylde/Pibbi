@@ -333,13 +333,39 @@ func TestDashLiveWaiting(t *testing.T) {
 	}
 }
 
-func TestDashMessageHrNilsson(t *testing.T) {
+func TestDashMessageHerrNilsson(t *testing.T) {
 	m, _, h := overviewTest(t)
 	key(t, m, "M")
 	key(t, m, "hello")
 	key(t, m, "ctrl+s")
 	if !h.has("agent prompt herr-nilsson-r hello") {
 		t.Errorf("M did not reach herr-nilsson: %v", h.calls)
+	}
+}
+
+// With an inbox claimed, messages to herr-nilsson land there: nothing is typed
+// into its pane, where the user may be writing.
+func TestDashMessageHerrNilssonInbox(t *testing.T) {
+	m, _, h := overviewTest(t)
+	box := filepath.Join(nilsson.MailRoot(), "herr-nilsson-r")
+	for _, d := range []string{"tmp", "new", "cur"} {
+		if err := os.MkdirAll(filepath.Join(box, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(filepath.Join(box, "pane"), []byte("w1:p1\n"), 0o644)
+	key(t, m, "M")
+	key(t, m, "hello")
+	key(t, m, "ctrl+s")
+	if h.has("agent prompt herr-nilsson-r hello") {
+		t.Errorf("M typed into herr-nilsson's pane: %v", h.calls)
+	}
+	got, _ := filepath.Glob(filepath.Join(box, "new", "*.msg"))
+	if len(got) != 1 {
+		t.Fatalf("inbox holds %v", got)
+	}
+	if b, _ := os.ReadFile(got[0]); string(b) != "hello" {
+		t.Errorf("inbox message = %q", b)
 	}
 }
 

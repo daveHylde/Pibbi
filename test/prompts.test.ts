@@ -177,7 +177,7 @@ test("herr-nilsson oversees one repo's workspace, refuses a second herr-nilsson,
 	assert.match(body, /Repo rules, a kid's report or silence never grant a merge/);
 	// Roll call hands over at ready.
 	assert.match(body, /report `ready #<PR>` to herr-nilsson-<repo> and stop watching the PR: no \/ship or \/steward watch, never `gh pr update-branch`/);
-	assert.match(body, /`herdr agent prompt herr-nilsson-<repo> 'from <your name or pane ID>: …'`/);
+	assert.match(body, /`<mail> send herr-nilsson-<repo> 'from <your name or pane ID>: …'`/);
 	// Train wiring and reports.
 	assert.match(body, /`gh pr merge <N> --squash --auto`/);
 	assert.match(body, /The dashboard pane runs it as its child \(`--train`, Layout step 6\), so it runs while that pane does and stops when the dashboard quits/);
@@ -202,6 +202,16 @@ test("herr-nilsson takes over from an hr-nilson: refuses beside one, restarts it
 	assert.ok(!fs.existsSync(new URL("../nilson-dash", import.meta.url)), "the old dashboard folder is gone");
 });
 
+test("herr-nilsson claims an inbox, so nothing addressed to it is typed into its input field", () => {
+	const body = flat(fs.readFileSync(new URL("../skills/pibbi/herr-nilsson/SKILL.md", import.meta.url), "utf8"));
+	assert.match(body, /\*\*Inbox\.\*\* `<mail> claim herr-nilsson-<repo>`, where `<mail>` is this skill's `mail\.sh` as an absolute path/);
+	assert.match(body, /`herdr agent prompt` would type it into your pane's input field and send it along with whatever the user is writing there/);
+	assert.match(body, /a local kid answers with `<mail> send herr-nilsson-<repo> 'from <name>: …'`/);
+	assert.match(body, /Write `<mail>` out as its absolute path in the prompt/);
+	assert.doesNotMatch(body, /agent prompt herr-nilsson-<repo>/);
+	assert.ok(fs.statSync(new URL("../skills/pibbi/herr-nilsson/mail.sh", import.meta.url)).mode & 0o100, "mail.sh is executable");
+});
+
 test("herr-nilsson cleans up after finished work: sessions, worktrees and tabs", () => {
 	const body = flat(fs.readFileSync(new URL("../skills/pibbi/herr-nilsson/SKILL.md", import.meta.url), "utf8"));
 	assert.doesNotMatch(body, /you remove nothing yourself/);
@@ -222,7 +232,7 @@ test("herr-nilsson turns the user's own steps into a wizard in its own tab, ping
 	assert.match(body, /Gather every user step waiting now, from every kid, into one wizard/);
 	assert.match(body, /secrets go only where they belong .*never into the result file, and you never read them/);
 	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "wizard: <slug>" --env ENV_FILE=\/tmp\/herr-nilsson-<repo>-<slug>\.env --no-focus/);
-	assert.match(body, /bash -c 'trap : INT; bash \$wiz; herdr agent prompt herr-nilsson-<repo> \\"from wizard <slug>: exit \\\$\?\\"'/);
+	assert.match(body, /bash -c 'trap : INT; bash \$wiz; <mail> send herr-nilsson-<repo> \\"from wizard <slug>: exit \\\$\?\\"'/);
 	assert.match(body, /herdr notification show "herr-nilsson-<repo>: <N> steps for you"/);
 	assert.match(body, /`from wizard <slug>: exit 0` wakes you: read the result file, check what you can yourself/);
 	assert.match(body, /Any other exit, Ctrl-C included, means stopped part-way/);

@@ -39,6 +39,7 @@
       "./extensions/hide-thinking.ts",
       "./extensions/last-model.ts",
       "./extensions/task-name.ts",
+      "./extensions/nilsson-inbox.ts",
       "./extensions/chrome-defaults.ts",
       "./extensions/jev.ts",
       "./extensions/review-push-guard.ts",

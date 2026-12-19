@@ -110,12 +110,18 @@ func (m *Model) nilssonAgent() string {
 	return clean1(nilsson.NilssonAgent(repo))
 }
 
-// nilssonTeller is herr-nilsson's name now and a func that submits text to it on
-// this machine; the func runs in a command, off the model, so it reads nothing
-// the UI changes.
+// nilssonTeller is herr-nilsson's name now and a func that sends text to it on
+// this machine: into its inbox when it has claimed one, so nothing is typed into
+// the input field the user may be writing in, else through herdr agent prompt.
+// The func runs in a command, off the model, so it reads nothing the UI changes.
 func (m *Model) nilssonTeller() (string, func(context.Context, string) error) {
 	agent, h := m.nilssonAgent(), m.herdr
-	return agent, func(cx context.Context, text string) error { return h.Prompt(cx, "", agent, text) }
+	return agent, func(cx context.Context, text string) error {
+		if ok, err := nilsson.Send(agent, text); ok || err != nil {
+			return err
+		}
+		return h.Prompt(cx, "", agent, text)
+	}
 }
 
 // ovRebuild re-renders the rows for the current width, keeping the cursor on

@@ -12,6 +12,7 @@ Before the roll call, in this order:
 
 1. **Name.** Your name is `herr-nilsson-<repo>` (`<repo>` is the repo's name, its primary checkout's folder; in agent, tab and pane names it is lowercased, `herr-nilsson-pibbi`, since herdr agent names are `[a-z][a-z0-9_-]`). If `herdr agent list`, or `herdr --machine <label> agent list` for any label in `herdr machine list`, already shows an agent named `herr-nilsson-<repo>`, or `hr-nilson-<repo>` or `daddy-<repo>` (this skill's old names), in a pane other than yours (`$HERDR_PANE_ID` on this machine), refuse: tell the user on which machine and pane the live herr-nilsson runs, and stop. Otherwise `herdr agent rename $HERDR_PANE_ID herr-nilsson-<repo>`. Kids and the merge train address you by that name.
    - **Old train.** A train still reporting to an old name: a background one (`[ -f /tmp/merge-train-<repo>.pid ] && ps -o args= -p "$(cat /tmp/merge-train-<repo>.pid)"` shows `merge-train.sh --notify hr-nilson-<repo>` or `--notify daddy-<repo>`) → stop it (`kill $(cat /tmp/merge-train-<repo>.pid)`) and start it again as under Merge train; a dashboard pane still running the old `nilson-dash` → quit it (`herdr pane send-keys <pane> q`) and start it again (Layout step 6). Queued PRs stay queued.
+   - **Inbox.** `<mail> claim herr-nilsson-<repo>`, where `<mail>` is this skill's `mail.sh` as an absolute path (`<skill dir>/mail.sh`, the folder this file is in). Everything addressed to you (kids, the merge train, wizards, the dashboard) goes to that inbox with `<mail> send herr-nilsson-<repo> '…'` and reaches you as a queued message, a follow-up when you are mid-turn. `herdr agent prompt` would type it into your pane's input field and send it along with whatever the user is writing there. The claim records `$HERDR_PANE_ID` as your session started; a pane move (Layout step 1) gives the pane a new ID but leaves your session's variable and the claim as they are, so claim once.
    - **Old ledger.** `<agent dir>/hr-nilson/<owner_repo>.md` exists and `<agent dir>/herr-nilsson/<owner_repo>.md` does not → move it over: `mkdir -p <agent dir>/herr-nilsson && mv <agent dir>/hr-nilson/<owner_repo>.md <agent dir>/herr-nilsson/`, and its dashboard JSON when there is one: `mv <agent dir>/hr-nilson/<owner_repo>.nilson.json <agent dir>/herr-nilsson/<owner_repo>.nilsson.json`.
 2. **Dashboard build.** Run `<skill dir>/../../../nilsson-dash/build.sh`: it builds the dashboard when needed (it needs Go) and prints the binary's path, `<dash>` below. It fails → tell the user its error in one line and run without the dashboard pane (Layout step 6); keep writing the dashboard JSON.
 3. **Workspace.** One herdr workspace per device per repo, labelled `<repo>`, holds everything for the repo. Find it with `herdr workspace list`; if this device has none, create it (`herdr workspace create --label <repo> --cwd <checkout> --no-focus`), never a second one. You run in it on your machine; ticket tabs open in it. Then set up its Layout: you in tab one, labelled `herr-nilsson-<repo>`, your dashboard pane beside you.
@@ -48,7 +49,7 @@ herdr, any harness, any machine.
 - **Find kids**: `herdr agent list`, then `herdr --machine <label> agent list` for each label in `herdr machine list`, filtered to the repo's workspace and folders.
 - **Address** a kid by its live agent name, else its pane ID, plus `--machine <label>` off this machine.
 - **Send**: `herdr [--machine <label>] agent prompt <kid> "from herr-nilsson: …"`, then end your turn.
-- **Replies**: a local kid answers with `herdr agent prompt herr-nilsson-<repo> '…'`, arriving as your next prompt. Never poll. A remote kid can't reach you: send with `--wait --timeout <ms>`, then `herdr --machine <label> agent read <kid> --source recent-unwrapped --lines 120`.
+- **Replies**: a local kid answers with `<mail> send herr-nilsson-<repo> 'from <name>: …'` (the absolute path, Start step 1), landing in your inbox and arriving as your next message, never typed into your input field. You still reach kids with `herdr agent prompt`. Never poll. A remote kid can't reach you: send with `--wait --timeout <ms>`, then `herdr --machine <label> agent read <kid> --source recent-unwrapped --lines 120`.
 - **`agent_blocked`**: the kid waits on its own user. Never answer its dialog; mark it waiting on the user and put it on Waiting on you, its tab as the place.
 - **Ping**: whenever you put something to the user (a decision batch, a blocked kid, a wizard), also `herdr notification show "herr-nilsson-<repo>: <what>" --body "<where to go>" --sound request`, so they hear it away from your tab.
 
@@ -69,7 +70,7 @@ On start, mark every section whose address no `agent list` shows **gone**, and t
 
 The dashboard pane is nilsson-dash. It reads the live parts itself: the repo's herdr tabs on every machine, every open PR with its state, the merge train's `status.json` and the `needs-triage` issues. You write only your judgement, to `<agent dir>/herr-nilsson/<owner_repo>.nilsson.json` beside the ledger, rewritten whole (write a temp file, then `mv`) after every ledger write and every train report: `merge_mode`, `waiting` (Waiting on you), `kids` and `plan`. Read its schema in `<skill dir>/../../../nilsson-dash/README.md` (§ The nilsson JSON) before the first write of the session. nilsson-dash redraws when the file changes.
 
-From the dashboard the user can act; each action reaches you as a prompt:
+From the dashboard the user can act; each action reaches you as a message in your inbox:
 
 - `user: enqueue #N`: the user clears PR N for the train; their word is the merge-mode yes. Do On `ready #N` (Merge train) without asking. Not ready → tell the user what is missing instead of the kid. No kid holds the PR → skip the kid steps.
 - `user: dequeued #N`: the user turned auto-merge off on PR N. Tell its kid the PR is back with it, mark the kid working.
@@ -102,9 +103,9 @@ In an issue herr-nilsson or a kid files, the acceptance criteria are its scope: 
 
 Prompt every kid (not your own pane) once:
 
-> from herr-nilsson: You now answer to herr-nilsson-<repo>. Send herr-nilsson your questions, decisions and blockers instead of asking the user, and any step only the user can do (a click, a sign-in, a check in the browser, a value to fetch) as `steps: …` with what each one unblocks, and keep working on whatever they don't block. Report when you finish, get blocked or change course. Once your PR is green, review findings are fixed and its threads are resolved, report `ready #<PR>` to herr-nilsson-<repo> and stop watching the PR: no /ship or /steward watch, never `gh pr update-branch`; herr-nilsson merges it. Once herr-nilsson tells you it merged, `wt remove -D` your worktree, report `cleaned #<PR>` and exit. Reply now with your issue as `owner/repo#n` (or create one, or defend in one reason why none), branch or worktree, state and blockers: `herdr agent prompt herr-nilsson-<repo> 'from <your name or pane ID>: …'`.
+> from herr-nilsson: You now answer to herr-nilsson-<repo>. Send herr-nilsson your questions, decisions and blockers instead of asking the user, and any step only the user can do (a click, a sign-in, a check in the browser, a value to fetch) as `steps: …` with what each one unblocks, and keep working on whatever they don't block. Report when you finish, get blocked or change course. Once your PR is green, review findings are fixed and its threads are resolved, report `ready #<PR>` to herr-nilsson-<repo> and stop watching the PR: no /ship or /steward watch, never `gh pr update-branch`; herr-nilsson merges it. Once herr-nilsson tells you it merged, `wt remove -D` your worktree, report `cleaned #<PR>` and exit. Reply now with your issue as `owner/repo#n` (or create one, or defend in one reason why none), branch or worktree, state and blockers, and send every message to herr-nilsson the same way: `<mail> send herr-nilsson-<repo> 'from <your name or pane ID>: …'`.
 
-Remote kids: drop the reply line, send with `--wait`, read with `agent read`. Blocked kids and sends that fail twice go to the user, batched.
+Write `<mail>` out as its absolute path in the prompt. Remote kids: drop the reply line, send with `--wait`, read with `agent read`. Blocked kids and sends that fail twice go to the user, batched.
 
 Done when every live kid has a ledger section with its issue and goal.
 
@@ -158,7 +159,7 @@ Steps only the user can do never sit in a chat card: you turn them into a **wiza
 wiz=/tmp/herr-nilsson-<repo>-<slug>.sh
 out=$(herdr tab create --workspace <ws> --cwd <checkout> --label "wizard: <slug>" --env ENV_FILE=/tmp/herr-nilsson-<repo>-<slug>.env --no-focus)
 tab=$(jq -r .result.tab.tab_id <<<"$out"); pane=$(jq -r .result.root_pane.pane_id <<<"$out")
-herdr pane run "$pane" "bash -c 'trap : INT; bash $wiz; herdr agent prompt herr-nilsson-<repo> \"from wizard <slug>: exit \$?\"'"
+herdr pane run "$pane" "bash -c 'trap : INT; bash $wiz; <mail> send herr-nilsson-<repo> \"from wizard <slug>: exit \$?\"'"
 herdr notification show "herr-nilsson-<repo>: <N> steps for you" --body "Tab \"wizard: <slug>\" in workspace <repo>" --sound request
 ```
 

@@ -60,7 +60,7 @@ The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/sta
 
 ## 3. Act on its reports
 
-Reports arrive as prompts `from merge-train (<repo>): …`; one refused while you wait on your user is resent next round.
+Reports arrive as messages `from merge-train (<repo>): …`: into your inbox when you have claimed one with herr-nilsson's `mail.sh claim`, else typed into your pane with `herdr agent prompt`. One refused while you wait on your user is resent next round.
 
 - **merged #N**: the work is done. Close the author's session and `wt remove` its worktree (`-D` after a squash merge).
 - **pulled #N** (auto-merge is now off, the train has moved on to the next PR): hand the PR back to its author with the

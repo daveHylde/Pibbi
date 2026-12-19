@@ -849,6 +849,18 @@ this pane and its tab take the name as their label.
 
 Subagents, workflows and `pi -p` runs are left alone.
 
+### herr-nilsson's inbox
+
+`herdr agent prompt` types a message into the target pane's input field, so a
+message reaching `/herr-nilsson` while you write in its pane would be sent with
+your half-written text. Instead herr-nilsson claims an inbox
+(`skills/pibbi/herr-nilsson/mail.sh claim`) and kids, the merge train, wizards
+and the dashboard send to it with `mail.sh send`. Inside herdr, the
+`nilsson-inbox` extension checks every second for mail addressed to this pane
+and hands it to the session as one message: a new turn when idle, a follow-up
+while the agent works. Your editor is never touched. A sender whose target has
+no inbox falls back to `herdr agent prompt`.
+
 ### Pruning sessions and memory debris
 
 `/pibbi prune` lists what it would delete or merge under the agent dir and
