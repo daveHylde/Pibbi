@@ -174,7 +174,7 @@ test("issues split by readiness: herr-nilsson takes the user through every issue
 // A repo's issue-tracker doc may declare a Priority field and issue types (WeAreWorkadvisor/jobbi#3061).
 test("herr-nilsson asks the user for a Priority when it makes an issue ready-for-agent or a spec, and sets none unasked", () => {
 	const hn = HN();
-	assert.match(hn, /\*\*Priority\*\*, only where the repo's issue-tracker doc declares a Priority field/);
+	assert.match(hn, /\*\*Priority\*\*, only where the repo's issue-tracker doc \([^)]*\) declares a Priority field/);
 	assert.match(hn, /a second question beside it: its Priority, Urgent, High, Medium, Low or leave unset, your recommendation first/);
 	assert.match(hn, /set it with the doc's set command once the user's answer makes the issue ready-for-agent or a spec/);
 	assert.match(hn, /`spec #<n> ready <url>` arrives, set the same Priority on spec `#<n>`/);
