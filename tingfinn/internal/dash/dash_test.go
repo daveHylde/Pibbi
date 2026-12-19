@@ -98,20 +98,23 @@ func TestDashSections(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	s := screenText(m)
 	for _, want := range []string{
-		"merge mode: safe-only",
-		"Waiting on you", "▶ [2] kid-a: approve the schema",
-		"Tabs", "○ [1] herr-nilsson-r · idle", "● [2] kid-a · working · #5 Overview tab · working · PR #43", "build it → next: write tests",
+		"MERGE MODE", "■ safe-only", "queues low-risk only", "set 2026-12-18",
+		"MERGE TRAIN  ● running", "⇶ 1 queued · next #42", "✔ merged #40 · now",
+		"WORK", "● 1 working  ○ 1 idle", "3 PRs ⇶1 ✘1 ✔1", "1 step planned",
+		"▶ Waiting on you · 1", "▶ [2] kid-a: approve the schema",
+		"Tabs", "○ [1] herr-nilsson-r\n", "● [2] kid-a · Overview tab\n",
 		"Open PRs", "⇶ #42 Add feature (erin) · behind main, queued",
 		"✘ #43 Fix bug (bob) · CI failing, 1 open threads",
 		"Plan ahead", "1. actions (parallel with docs)",
-		"Merge train", "running", "1. #42 Add feature", "next to land: #42", "last merged: #40",
 		"Needs triage · herr-nilsson puts these to you", "#9 Untriaged thing",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("overview missing %q:\n%s", want, s)
 		}
 	}
-	for _, gone := range []string{"ship the dashboard", "next: the train", "next: kid-a fixes CI"} {
+	// The tabs show no status text and no next step; the train is on the dashboard.
+	for _, gone := range []string{"ship the dashboard", "next: the train", "next: kid-a fixes CI", "· idle", "· working", "next: write tests",
+		"merge mode:", "Merge train\n", "next to land"} {
 		if strings.Contains(s, gone) {
 			t.Errorf("overview still shows %q:\n%s", gone, s)
 		}
@@ -170,7 +173,7 @@ func selectRow(t *testing.T, m *Model, text string) {
 func TestDashActions(t *testing.T) {
 	m, f, h := overviewTest(t)
 
-	selectRow(t, m, "[2] kid-a · working")
+	selectRow(t, m, "[2] kid-a")
 	drive(t, m, m.ovEnter())
 	if !h.has("tab focus w:t2") {
 		t.Errorf("enter did not focus the tab: %v", h.calls)
@@ -212,7 +215,7 @@ func TestDashWithoutNilsson(t *testing.T) {
 	if strings.Contains(s, "Waiting on you") {
 		t.Errorf("nilsson section without its file:\n%s", s)
 	}
-	for _, want := range []string{"Tabs", "Open PRs", "no open PRs", "Merge train", "no merge train has run for this repo"} {
+	for _, want := range []string{"Tabs", "Open PRs", "no open PRs", "MERGE TRAIN  ○ never run"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -247,12 +250,12 @@ func TestDashAutoMergeOffTrain(t *testing.T) {
 	m.ovFiles(true)
 	m.ovRebuild()
 	s := screenText(m)
-	for _, want := range []string{"no merge train has run for this repo", "#42 Add feature · queued, train not running"} {
+	for _, want := range []string{"○ never run", "⚠ #42 queued, train not running"} {
 		if !strings.Contains(s, want) {
-			t.Errorf("train section missing %q:\n%s", want, s)
+			t.Errorf("train card missing %q:\n%s", want, s)
 		}
 	}
-	selectRow(t, m, "queued, train not running")
+	selectRow(t, m, "#42 Add feature (erin)")
 	key(t, m, "x")
 	if !confirming(m) {
 		t.Error("dequeue not offered on a PR queued off the train")
@@ -267,7 +270,7 @@ func TestDashStoppedTrainStillMarks(t *testing.T) {
 	}
 	m.ovFiles(true)
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "stopped") || !strings.Contains(s, "⇶ #42 Add feature") {
+	if s := screenText(m); !strings.Contains(s, "■ stopped") || !strings.Contains(s, "⇶ #42 Add feature") {
 		t.Errorf("stopped train lost its marks:\n%s", s)
 	}
 }
@@ -280,7 +283,7 @@ func TestDashScrollReachesBothEnds(t *testing.T) {
 		t.Errorf("last row not in view:\n%s", s)
 	}
 	m.cur = m.selectable(0, 1)
-	if s := screenText(m); !strings.Contains(s, "merge mode: safe-only") {
+	if s := screenText(m); !strings.Contains(s, "MERGE MODE") {
 		t.Errorf("merge mode not in view at the first row:\n%s", s)
 	}
 }
@@ -467,14 +470,14 @@ func TestDashDanglingPRs(t *testing.T) {
 // A spec session herr-nilsson started is on the board as a kid, so it never dangles.
 func TestDashSpecSessionRow(t *testing.T) {
 	m, _, _ := overviewTest(t)
-	if s := screenText(m); !strings.Contains(s, "grill-search (no tab) · spec session · Search · grilling") {
+	if s := screenText(m); !strings.Contains(s, "? grill-search (no tab) · spec: Search") {
 		t.Errorf("spec session row missing:\n%s", s)
 	}
 }
 
 func TestDashNoDirectWorkerMessage(t *testing.T) {
 	m, _, h := overviewTest(t)
-	selectRow(t, m, "[2] kid-a · working")
+	selectRow(t, m, "[2] kid-a")
 	key(t, m, "m")
 	if m.modal != nil || h.has("agent prompt kid-a") {
 		t.Errorf("m still messages a kid: %v", h.calls)
@@ -493,7 +496,10 @@ func TestSnapshot(t *testing.T) {
 	s := m2.Snapshot()
 	for _, want := range []string{"# tingfinn · o/r · herr-nilsson-r", "## Waiting on you", "▶ [2] kid-a: approve the schema",
 		"## Tabs", "● [2] kid-a · working", "## Open PRs", "! #44 Orphan (carl) · dangling: no owner, ready",
-		"## Merge train", "1. #42 Add feature", "## Needs triage", "#9 Untriaged thing", "## Plan ahead"} {
+		"## Merge train", "1. #42 Add feature", "## Needs triage", "#9 Untriaged thing", "## Plan ahead",
+		// What the screen leaves out, agents still read here.
+		"merge mode: safe-only (set 2026-12-18)", "● [2] kid-a · working · #5 Overview tab · working · PR #43", "build it → next: write tests",
+		"grill-search (no tab) · spec session · Search · grilling", "1. actions (parallel with docs)", "next to land: #42", "last merged: #40"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("snapshot missing %q:\n%s", want, s)
 		}
@@ -665,7 +671,14 @@ func key(t *testing.T, m *Model, k string) {
 	drive(t, m, cmd)
 }
 
-func screenText(m *Model) string { return ansi.Strip(m.View()) }
+// screenText is the screen without colour or the pane's side borders.
+func screenText(m *Model) string {
+	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(strings.Trim(l, "│"), " ")
+	}
+	return strings.Join(lines, "\n")
+}
 
 // confirming reports whether a y/n confirm is open.
 func confirming(m *Model) bool {
@@ -707,12 +720,12 @@ func TestQuitStopsTheTrainOnlyAfterAConfirmWhenPRsAreQueued(t *testing.T) {
 	}
 }
 
-// The board's first line is lille-gubben's capacity line, red on hold, also in
-// the snapshot; without --capacity there is none.
+// The dashboard's first card is lille-gubben's capacity, its loads as bars,
+// red on hold; the snapshot leads with its line. Without --capacity there is none.
 func TestDashCapacityLine(t *testing.T) {
 	m, _, _ := overviewTest(t)
-	if strings.Contains(screenText(m), "capacity:") {
-		t.Errorf("capacity line without --capacity:\n%s", screenText(m))
+	if strings.Contains(screenText(m), "CAPACITY") {
+		t.Errorf("capacity card without --capacity:\n%s", screenText(m))
 	}
 	m.CapacityScript = "cap.sh"
 	hold := false
@@ -722,14 +735,19 @@ func TestDashCapacityLine(t *testing.T) {
 		}
 		return "heavy 0/2 busy, 0 waiting · verdict: go", false, nil
 	}
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "CAPACITY  checking…") {
+		t.Errorf("no checking capacity card:\n%s", s)
+	}
 	drive(t, m, m.ovLoad(false, true))
-	if s := screenText(m); !strings.Contains(s, "capacity: heavy 0/2 busy, 0 waiting · verdict: go") {
-		t.Errorf("no capacity line:\n%s", s)
+	if s := screenText(m); !strings.Contains(s, "CAPACITY  ● go") || !strings.Contains(s, "heavy ░░░░░░░ 0/2") {
+		t.Errorf("no capacity card:\n%s", s)
 	}
 	hold = true
 	drive(t, m, m.ovLoad(false, true))
-	if r := m.rows[0]; r.key != "capacity" || !strings.Contains(r.lines[0], "verdict: hold (heavy line)") {
-		t.Errorf("first row = %+v, want the hold line", r)
+	if r := ansi.Strip(strings.Join(m.rows[0].lines, "\n")); m.rows[0].key != "dash" ||
+		!strings.Contains(r, "CAPACITY  ▲ hold") || !strings.Contains(r, "heavy ███████ 2/2 +1") || !strings.Contains(r, "hold (heavy line)") {
+		t.Errorf("first row = %s, want the hold card", r)
 	}
 	m2 := New(m.c, "o/r", m.ov.path)
 	m2.herdr, m2.CapacityScript, m2.capacity = m.herdr, "cap.sh", m.capacity

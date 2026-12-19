@@ -258,11 +258,14 @@ type ovBuilder struct {
 	w    int
 }
 
-func (b *ovBuilder) head(s string) {
+func (b *ovBuilder) head(s string) { b.headSt(s, titleSt) }
+
+// headSt is a section header in st.
+func (b *ovBuilder) headSt(s string, st lipgloss.Style) {
 	if len(b.rows) > 0 {
 		b.rows = append(b.rows, ovRow{lines: []string{""}, key: "gap:" + s})
 	}
-	b.rows = append(b.rows, ovRow{lines: []string{titleSt.Render(s)}, key: "head:" + s, head: true})
+	b.rows = append(b.rows, ovRow{lines: []string{st.Render(s)}, key: "head:" + s, head: true})
 }
 
 // item adds a selectable entry: text wrapped, then each note wrapped and
@@ -319,7 +322,11 @@ func wrapLines(s string, w int, first, rest string, st lipgloss.Style) []string 
 	return out
 }
 
-func (m *Model) ovRows(w int) []ovRow {
+// ovRows builds the board at width w: for the screen, or with snap for the
+// snapshot's Markdown, which keeps the capacity and merge mode lines, each
+// kid's state, PR and next step, and the merge train section that the screen
+// shows as its dashboard.
+func (m *Model) ovRows(w int, snap bool) []ovRow {
 	b := &ovBuilder{w: w}
 	d := m.ov.doc
 	kidByAgent := map[string]nilsson.Kid{}
@@ -341,8 +348,12 @@ func (m *Model) ovRows(w int) []ovRow {
 		return nil
 	}
 
-	// 0. Capacity
-	m.capacityRows(b)
+	// 0. Capacity; on the screen, the dashboard
+	if snap {
+		m.capacityRows(b)
+	} else {
+		m.dashRows(b)
+	}
 
 	// 1. Merge mode
 	switch {
@@ -351,6 +362,7 @@ func (m *Model) ovRows(w int) []ovRow {
 		b.line("doc-err", m.ov.docErr, errSt)
 	case d == nil:
 		b.line("doc-wait", "waiting for "+m.ov.path, dim)
+	case !snap: // on the dashboard
 	default:
 		mode := "merge mode: " + orDash(d.MergeMode.Mode)
 		if d.MergeMode.SetAt != "" {
@@ -367,7 +379,11 @@ func (m *Model) ovRows(w int) []ovRow {
 	}
 	live := m.liveWaiting(waiting)
 	if d != nil || len(live) > 0 {
-		b.head("Waiting on you")
+		if n := len(waiting) + len(live); n > 0 && !snap {
+			b.headSt(fmt.Sprintf("▶ Waiting on you · %d", n), waitSt)
+		} else {
+			b.head("Waiting on you")
+		}
 		if len(waiting) == 0 && len(live) == 0 {
 			b.line("wait-none", "nothing waits on you", okSt)
 		}
@@ -430,20 +446,27 @@ func (m *Model) ovRows(w int) []ovRow {
 			if mc != "" {
 				text = mc + " " + text
 			}
+			place := text
 			if t.Status != "" {
 				text += " · " + t.Status
 			}
 			r := ovRow{key: "tab:" + mc + ":" + t.ID, tab: &t, machine: mc}
 			var note string
+			var kid *nilsson.Kid
 			for _, a := range t.Agents {
 				r.agent = a
 				if k, ok := kidByAgent[strings.ToLower(a)]; ok {
 					seenKid[strings.ToLower(a)] = true
 					text += " · " + kidLine(k)
 					note = kidNote(k)
+					kid = &k
 				}
 			}
-			b.iconItem(r, agentGlyph(t.Status), text, note)
+			if snap {
+				b.iconItem(r, agentGlyph(t.Status), text, note)
+			} else {
+				b.tabLine(r, agentGlyph(t.Status), place, kid)
+			}
 		}
 	}
 	if d != nil {
@@ -456,7 +479,12 @@ func (m *Model) ovRows(w int) []ovRow {
 			if k.Machine != "" {
 				text += " on " + k.Machine
 			}
-			b.iconItem(ovRow{key: "kid:" + k.Name, agent: k.Name, machine: k.Machine}, agentGlyph("unknown"), text+") · "+kidLine(k), kidNote(k))
+			r := ovRow{key: "kid:" + k.Name, agent: k.Name, machine: k.Machine}
+			if snap {
+				b.iconItem(r, agentGlyph("unknown"), text+") · "+kidLine(k), kidNote(k))
+			} else {
+				b.tabLine(r, agentGlyph("unknown"), text+")", &k)
+			}
 		}
 	}
 	if nTabs == 0 && len(m.ov.herdrErr) == 0 {
@@ -492,6 +520,10 @@ func (m *Model) ovRows(w int) []ovRow {
 	if d != nil && len(d.Plan) > 0 {
 		b.head("Plan ahead")
 		for i, p := range d.Plan {
+			if !snap {
+				b.planLine(fmt.Sprintf("plan:%d", i), i, p)
+				continue
+			}
 			s := fmt.Sprintf("%d. %s", i+1, p.Item)
 			if len(p.ParallelWith) > 0 {
 				s += " (parallel with " + strings.Join(p.ParallelWith, ", ") + ")"
@@ -500,8 +532,10 @@ func (m *Model) ovRows(w int) []ovRow {
 		}
 	}
 
-	// 6. Merge train
-	m.trainRows(b)
+	// 6. Merge train; on the screen, the dashboard
+	if snap {
+		m.trainRows(b)
+	}
 
 	// 7. Needs triage
 	var tri []gh.TriageIssue
