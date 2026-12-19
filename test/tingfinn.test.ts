@@ -6,12 +6,12 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { expect } from "./expect.ts";
 
-// nilsson-dash/build.sh, against a fake go that logs each build: it builds only when the binary is missing, older
+// tingfinn/build.sh, against a fake go that logs each build: it builds only when the binary is missing, older
 // than the source or built from another copy. The Go code's own tests run below when go is installed.
-const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../nilsson-dash");
+const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../tingfinn");
 
 function sandbox() {
-	const T = fs.mkdtempSync(path.join(os.tmpdir(), "nilsson-dash-"));
+	const T = fs.mkdtempSync(path.join(os.tmpdir(), "tingfinn-"));
 	fs.mkdirSync(path.join(T, "bin"));
 	fs.writeFileSync(path.join(T, "bin/go"), `#!/bin/bash\necho "$*" >>"${T}/go-calls"\nprintf '#!/bin/sh\\n' >"$3"; chmod +x "$3"\n`, { mode: 0o755 });
 	fs.cpSync(SRC, path.join(T, "src"), { recursive: true });
@@ -28,7 +28,7 @@ function sandbox() {
 test("build.sh builds only when the binary is missing, stale or from another copy", () => {
 	const { T, build, builds, age } = sandbox();
 	try {
-		const bin = path.join(T, "cache/nilsson-dash/nilsson-dash");
+		const bin = path.join(T, "cache/tingfinn/tingfinn");
 		expect(build().stdout.trim()).toBe(bin);
 		expect(builds()).toBe(1);
 		age(path.join(T, "src/main.go"), -3600);
@@ -40,7 +40,7 @@ test("build.sh builds only when the binary is missing, stale or from another cop
 		fs.cpSync(path.join(T, "src"), path.join(T, "other"), { recursive: true });
 		build(path.join(T, "other"));
 		expect(builds()).toBe(3);
-		expect(fs.readdirSync(path.join(T, "cache/nilsson-dash")).filter((f) => f.startsWith(".build"))).toEqual([]);
+		expect(fs.readdirSync(path.join(T, "cache/tingfinn")).filter((f) => f.startsWith(".build"))).toEqual([]);
 	} finally {
 		fs.rmSync(T, { recursive: true, force: true });
 	}
@@ -66,7 +66,7 @@ test("build.sh without go says so", () => {
 
 const haveGo = spawnSync("go", ["version"], { encoding: "utf8" }).status === 0;
 
-test("nilsson-dash go vet and go test pass", { skip: !haveGo && "go not installed" }, () => {
+test("tingfinn go vet and go test pass", { skip: !haveGo && "go not installed" }, () => {
 	for (const args of [["vet", "./..."], ["test", "-count=1", "./..."]]) {
 		const r = spawnSync("go", args, { cwd: SRC, encoding: "utf8", timeout: 300_000 });
 		if (r.status !== 0) throw new Error(`go ${args.join(" ")} failed:\n${r.stdout}${r.stderr}`);

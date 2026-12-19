@@ -10,8 +10,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/daveHylde/Pibbi/nilsson-dash/internal/gh"
-	"github.com/daveHylde/Pibbi/nilsson-dash/internal/nilsson"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
 // The dashboard: one repo at a glance. herr-nilsson's JSON (--nilsson) gives

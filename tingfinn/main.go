@@ -1,4 +1,4 @@
-// Command nilsson-dash is herr-nilsson's dashboard: one repo's agent sessions,
+// Command tingfinn is herr-nilsson's dashboard: one repo's agent sessions,
 // open PRs, merge train and what waits on you, live in one terminal screen.
 package main
 
@@ -13,10 +13,10 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/daveHylde/Pibbi/nilsson-dash/internal/dash"
-	"github.com/daveHylde/Pibbi/nilsson-dash/internal/gh"
-	"github.com/daveHylde/Pibbi/nilsson-dash/internal/nilsson"
-	"github.com/daveHylde/Pibbi/nilsson-dash/internal/train"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/dash"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/train"
 )
 
 func main() {
@@ -36,7 +36,7 @@ func main() {
 		err = fmt.Errorf("empty repository name")
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "nilsson-dash: cannot resolve repository: %v\n(run inside a GitHub repo or pass --repo owner/name)\n", err)
+		fmt.Fprintf(os.Stderr, "tingfinn: cannot resolve repository: %v\n(run inside a GitHub repo or pass --repo owner/name)\n", err)
 		os.Exit(1)
 	}
 	m := dash.New(gh.New(gh.ExecRunner{}, name), name, *path)
@@ -50,7 +50,7 @@ func main() {
 	stopTrain()
 	fmt.Print("\x1b[?7h") // the view turns line wrap off; give the terminal it back
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "nilsson-dash:", err)
+		fmt.Fprintln(os.Stderr, "tingfinn:", err)
 		os.Exit(1)
 	}
 }
@@ -61,7 +61,7 @@ func runTrain(script, repo string, p *tea.Program) func() {
 	dir, _ := os.Getwd()
 	state := nilsson.TrainDir(repo)
 	if err := os.MkdirAll(state, 0o755); err != nil {
-		fmt.Fprintln(os.Stderr, "nilsson-dash: merge train:", err)
+		fmt.Fprintln(os.Stderr, "tingfinn: merge train:", err)
 		return func() {}
 	}
 	cfg := train.Config{Script: script, Notify: nilsson.NilssonAgent(repo), Dir: dir,

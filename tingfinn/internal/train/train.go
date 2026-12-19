@@ -1,4 +1,4 @@
-// Package train runs the repo's merge train (merge-train.sh) as nilsson-dash's
+// Package train runs the repo's merge train (merge-train.sh) as tingfinn's
 // child: started with the dashboard, restarted when it dies early, stopped
 // when the dashboard quits. The script keeps all the train's logic.
 package train

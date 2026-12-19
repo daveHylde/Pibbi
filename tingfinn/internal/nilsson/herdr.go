@@ -47,6 +47,13 @@ func NilssonAgent(repo string) string {
 	return "herr-nilsson-" + strings.ToLower(name)
 }
 
+// LilleGubbenAgent is the agent name of herr-nilsson's worker for repo
+// ("owner/name"), lowercased like NilssonAgent.
+func LilleGubbenAgent(repo string) string {
+	_, name, _ := strings.Cut(repo, "/")
+	return "lille-gubben-" + strings.ToLower(name)
+}
+
 func (h Herdr) run(ctx context.Context, machine string, out any, args ...string) error {
 	if machine != "" {
 		args = append([]string{"--machine", machine}, args...)

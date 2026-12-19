@@ -18,7 +18,7 @@ type action struct {
 }
 
 // confirmAct is a write: prompt asks first, busy shows while it runs, done on
-// success. With quit, yes quits nilsson-dash instead.
+// success. With quit, yes quits tingfinn instead.
 type confirmAct struct {
 	prompt, busy, done string
 	run                func(context.Context) error
@@ -74,25 +74,10 @@ var actions = []action{
 					run: func(cx context.Context) error { return m.herdr.Prompt(cx, r.machine, r.agent, body) }})
 			})
 		}},
-	{key: "M", hint: "message herr-nilsson", label: "Message herr-nilsson about the selected row (it names the row)", noRow: true,
-		run: func(m *Model, _ ovRow) tea.Cmd {
-			agent, tell := m.nilssonTeller()
-			title, ref := "Message "+agent, ""
-			if r, ok := m.selected(); ok {
-				ref = rowRef(r)
-			}
-			if ref != "" {
-				title += " about " + ref
-			}
-			return m.compose(title, func(body string) tea.Cmd {
-				text := body
-				if ref != "" {
-					text = "user about " + ref + "\n\n" + body
-				}
-				return m.act(confirmAct{busy: "sending", done: "sent to " + agent,
-					run: func(cx context.Context) error { return tell(cx, text) }})
-			})
-		}},
+	{key: "M", hint: "message lille-gubben", label: "Message lille-gubben about the selected row (it names the row)", noRow: true,
+		run: func(m *Model, _ ovRow) tea.Cmd { return m.messageAbout(m.lilleGubbenTeller()) }},
+	{key: "N", hint: "message herr-nilsson", label: "Message herr-nilsson about the selected row (it names the row)", noRow: true,
+		run: func(m *Model, _ ovRow) tea.Cmd { return m.messageAbout(m.nilssonTeller()) }},
 	{key: "t", hint: "merge mode", label: "Set the merge mode (tells herr-nilsson)", noRow: true,
 		run: func(m *Model, _ ovRow) tea.Cmd {
 			agent, tell := m.nilssonTeller()
@@ -120,7 +105,27 @@ var actions = []action{
 		}},
 }
 
-// rowRef names the row a message to herr-nilsson is about: what it is (a
+// messageAbout opens a message to agent; with a row selected, the message starts
+// with `user about <rowRef>` so agent knows which task the user means.
+func (m *Model) messageAbout(agent string, tell func(context.Context, string) error) tea.Cmd {
+	title, ref := "Message "+agent, ""
+	if r, ok := m.selected(); ok {
+		ref = rowRef(r)
+	}
+	if ref != "" {
+		title += " about " + ref
+	}
+	return m.compose(title, func(body string) tea.Cmd {
+		text := body
+		if ref != "" {
+			text = "user about " + ref + "\n\n" + body
+		}
+		return m.act(confirmAct{busy: "sending", done: "sent to " + agent,
+			run: func(cx context.Context) error { return tell(cx, text) }})
+	})
+}
+
+// rowRef names the row a message to herr-nilsson or lille-gubben is about: what it is (a
 // waiting item, PR, issue, kid or tab, with its machine) and the row as shown.
 // "" for a row that is none of these.
 func rowRef(r ovRow) string {
