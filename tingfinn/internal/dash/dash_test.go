@@ -60,7 +60,7 @@ const (
 	nilssonJSON = `{"version":1,"repo":"o/r","end_goal":"ship the dashboard","merge_mode":{"mode":"safe-only","set_at":"2026-12-18"},
 "waiting":[{"tab":"kid-a","what":"approve the schema","unblocks":"kid-a on #5"}],
 "kids":[{"name":"kid-a","issue":5,"title":"Overview tab","state":"working","pr":43,"asks":"build it","next":"write tests"},
- {"name":"grill-search","kind":"session","role":"spec","title":"Search","state":"grilling"}],
+ {"name":"grill-search","role":"spec","title":"Search","state":"grilling"}],
 "plan":[{"item":"actions","parallel_with":["docs"]}]}`
 )
 
@@ -105,7 +105,7 @@ func TestDashSections(t *testing.T) {
 		"✘ #43 Fix bug (bob) · CI failing, 1 open threads",
 		"Plan ahead", "1. actions (parallel with docs)",
 		"Merge train", "running", "1. #42 Add feature", "next to land: #42", "last merged: #40",
-		"Needs triage · herr-nilsson's", "#9 Untriaged thing",
+		"Needs triage · herr-nilsson puts these to you", "#9 Untriaged thing",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("overview missing %q:\n%s", want, s)

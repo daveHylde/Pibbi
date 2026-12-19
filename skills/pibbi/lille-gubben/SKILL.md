@@ -47,7 +47,7 @@ At the top: the merge mode and the date it was set, and the run's end goal. Then
 
 ## The board
 
-tingfinn is the board, in the pane below yours. It reads the live parts itself: the repo's herdr tabs on every machine, every open PR, the merge train's `status.json` and the `needs-triage` issues. You alone write its curated layer, `<agent dir>/herr-nilsson/<owner_repo>.nilsson.json` beside the ledger, rewritten whole (write a temp file, then `mv`) after every ledger write and every train report: `merge_mode`, `waiting`, `kids` (every session; an implementation session with `kind: "session"`, `issue` the spec, `branch` the spec branch, `pr` the spec PR; its ticket subagents are its own business and not on the board), `owners` and `plan`. Read its schema in `<skill dir>/../../../tingfinn/README.md` (§ The nilsson JSON) before the first write of the session. herr-nilsson sends you board items by mail (`waiting: …`, `plan: …`): add them.
+tingfinn is the board, in the pane below yours. It reads the live parts itself: the repo's herdr tabs on every machine, every open PR, the merge train's `status.json` and the `needs-triage` issues. You alone write its curated layer, `<agent dir>/herr-nilsson/<owner_repo>.nilsson.json` beside the ledger, rewritten whole (write a temp file, then `mv`) after every ledger write and every train report: `merge_mode`, `waiting`, `kids` (every session, with its `role`: `implementation` for an implementation session, with `issue` the spec, `branch` the spec branch and `pr` the spec PR; `spec` for herr-nilsson's spec sessions; its ticket subagents are its own business and not on the board), `owners` and `plan`. Read its schema in `<skill dir>/../../../tingfinn/README.md` (§ The nilsson JSON) before the first write of the session. herr-nilsson sends you board items by mail (`waiting: …`, `plan: …`): add them.
 
 **Read it back** with `<dash> snapshot --nilsson <board json>` at the start of every Drive pass and whenever you need the overview: the same board as Markdown.
 
@@ -68,11 +68,11 @@ Is anyone already on it? Check the ledger, the board and the open PRs, issues an
 - **`spec #<n> ready <url>`** from herr-nilsson: a spec session published spec `#<n>` with its tickets. Ask before you start it (Permission).
 - **Operations** (status, a chore, a PR to fix): a PR goes to an implementation session; status and chores you do yourself, read-only. A ticket goes by Your issues.
 - **Anything that needs a spec** (a new feature, a bug whose fix needs decisions): mail herr-nilsson `from lille-gubben: needs spec: <what>`; it starts a spec session with the user. You never grill, write a spec or a ticket.
-- **`spec session: grill-<slug> …`** from herr-nilsson: record it as a kid (`kind: "session"`, `role: "spec"`) so it does not dangle; `spec session done: grill-<slug>` drops it. Never message a spec session.
+- **`spec session: grill-<slug> …`** from herr-nilsson: record it as a kid (`role: "spec"`) so it does not dangle; `spec session done: grill-<slug>` drops it. Never message a spec session.
 
 ## Your issues
 
-You own the repo's open issues labelled **ready-for-agent** (the label's name in the repo's triage-label mapping that `setup-matt-pocock-skills` wrote, default `ready-for-agent`): you are the only one who starts work on them. Every other open issue (needs-triage, needs-info, ready-for-human, unlabelled) is herr-nilsson's: it takes the user through them until they are ready for an agent. Never start work on one of those; a ready-for-agent issue that needs the user goes to herr-nilsson as a `decide:`. List yours each Drive pass with `gh issue list --label ready-for-agent --state open`.
+You own the repo's open issues labelled **ready-for-agent** (the string `docs/agents/triage-labels.md` maps the `triage` skill's roles to; `ready-for-agent` when the repo has no mapping): you are the only one who starts work on them. Every other open issue (needs-triage, needs-info, ready-for-human, unlabelled) is herr-nilsson's: it takes the user through them until they are ready for an agent. Never start work on one of those; a ready-for-agent issue that needs the user goes to herr-nilsson as a `decide:`. List yours each Drive pass with `gh issue list --label ready-for-agent --state open`.
 
 ## Permission
 
@@ -88,10 +88,10 @@ Each spec you may start (Permission) goes to its own **implementation session**,
 ```bash
 pane=$(herdr tab create --workspace <ws> --cwd <checkout> --label "spec #<n> <slug>" --no-focus | jq -r .result.root_pane.pane_id)
 herdr agent start spec<n>-owner --kind pi --pane "$pane"
-herdr agent prompt spec<n>-owner "/implement-spec <n> — you are spec<n>-owner, lille-gubben-<repo>'s implementation session: you report to lille-gubben-<repo> via <mail>; never ask the user."
+herdr agent prompt spec<n>-owner "/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user"
 ```
 
-Write `<mail>` out as its absolute path. That one `agent prompt` is its brief; from then on it reports by mail and you reach it with `herdr agent prompt spec<n>-owner "from lille-gubben: …"`. It delivers the spec the `implement-spec` way: one fresh background subagent per ticket on the spec's integration branch, its one review, the spec PR. It mails you `ready #<pr>`, `stuck: …` and `decide: …` with options and its recommendation; its ticket subagents escalate to it, never to you. Record it in the ledger and on the board at start (`kind: "session"`, `issue` the spec).
+Write `<mail>` out as its absolute path. That one `agent prompt` is its brief; from then on it reports by mail and you reach it with `herdr agent prompt spec<n>-owner "from lille-gubben: …"`. It delivers the spec the `implement-spec` way: one fresh background subagent per ticket on the spec's integration branch, its one review, the spec PR. It mails you `ready #<pr>`, `stuck: …`, `decide: …` with options and its recommendation, and `cleaned #<pr>` after the merge; its ticket subagents escalate to it, never to you. Record it in the ledger and on the board at start (`role: "implementation"`, `issue` the spec).
 
 Sessions run on this machine. An adopted kid on another `herdr machine list` machine stays where it runs.
 

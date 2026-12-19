@@ -42,7 +42,7 @@ Write `<mail>` out as its absolute path; where the active role does not load `gr
 
 ## Issues
 
-Open issues split by readiness. **lille-gubben owns the ones labelled ready-for-agent** (the label's name in the repo's triage-label mapping, default `ready-for-agent`). **You own every other open issue**: needs-triage, needs-info, ready-for-human, unlabelled (`gh issue list --state open`, minus ready-for-agent; tingfinn's Needs triage list is your input). Put them to the user one at a time on their queue, each with your recommendation:
+Open issues split by readiness. **lille-gubben owns the ones labelled ready-for-agent** (the string `docs/agents/triage-labels.md` maps the `triage` skill's roles to; `ready-for-agent` when the repo has no mapping). **You own every other open issue**: needs-triage, needs-info, ready-for-human, unlabelled (`gh issue list --state open`, minus ready-for-agent; tingfinn's Needs triage list is your input). Put them to the user one at a time on their queue, each with your recommendation:
 
 - **Make it a spec** → start a spec session for it (Spec sessions).
 - **A small fix the issue already describes** → with the user right there, label it ready-for-agent (`gh issue edit <n> --add-label ready-for-agent --remove-label needs-triage`), the one issue edit you make; one that needs words written or decisions made → a spec session.

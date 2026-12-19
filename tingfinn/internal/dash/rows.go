@@ -498,7 +498,7 @@ func (m *Model) ovRows(w int) []ovRow {
 		}
 	}
 	if len(tri) > 0 {
-		b.head("Needs triage · herr-nilsson's")
+		b.head("Needs triage · herr-nilsson puts these to you")
 		for _, x := range tri {
 			b.item(ovRow{key: fmt.Sprintf("issue:%d", x.Number), issue: x.Number}, fmt.Sprintf("#%d %s", x.Number, x.Title))
 		}

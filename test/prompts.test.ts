@@ -154,7 +154,7 @@ test("herr-nilsson starts one spec session per grilling, never grills itself, an
 
 test("issues split by readiness: herr-nilsson takes the user through every issue not ready for an agent; lille-gubben asks before a spec", () => {
 	const hn = HN();
-	assert.match(hn, /\*\*lille-gubben owns the ones labelled ready-for-agent\*\* \(the label's name in the repo's triage-label mapping, default `ready-for-agent`\)\. \*\*You own every other open issue\*\*: needs-triage, needs-info, ready-for-human, unlabelled/);
+	assert.match(hn, /\*\*lille-gubben owns the ones labelled ready-for-agent\*\* \(the string `docs\/agents\/triage-labels\.md` maps the `triage` skill's roles to; `ready-for-agent` when the repo has no mapping\)\. \*\*You own every other open issue\*\*: needs-triage, needs-info, ready-for-human, unlabelled/);
 	assert.match(hn, /\*\*Make it a spec\*\* → start a spec session for it/);
 	assert.match(hn, /`gh issue edit <n> --add-label ready-for-agent --remove-label needs-triage`\), the one issue edit you make/);
 	assert.match(hn, /Your goal: everything the user wants done becomes ready for an agent/);
@@ -245,7 +245,7 @@ test("lille-gubben runs operations: sole writer of the ledger and board, follows
 	assert.match(body, /mail herr-nilsson `from lille-gubben: waiting: <what>, place <tab>, unblocks <what>, my recommendation <…>`: it pings the user, you never do/);
 	assert.doesNotMatch(body, /herdr notification show "/);
 	const schema = fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8");
-	for (const key of ['"version": 1', '"merge_mode"', '"waiting"', '"kids"', '"owners"', '"plan"', '"kind": "session"']) assert.ok(schema.includes(key), `board JSON lacks ${key}`);
+	for (const key of ['"version": 1', '"merge_mode"', '"waiting"', '"kids"', '"owners"', '"plan"', '"role": "implementation"', '"role": "spec"']) assert.ok(schema.includes(key), `board JSON lacks ${key}`);
 	assert.doesNotMatch(schema, /subagent <id>|"kind": "subagent"|\| `m` \|/);
 	for (const msg of ["`user: merge mode <mode>`", "`user: enqueue #N`", "`user: dequeued #N`"]) assert.ok(body.includes(msg), `no handling of ${msg}`);
 });
@@ -257,12 +257,12 @@ test("lille-gubben implements specs: it hands each ready spec to one implementat
 	assert.match(body, /plus user ↔ spec sessions, the user's own grilling sessions that herr-nilsson starts and that report to herr-nilsson, not to you/);
 	assert.match(body, /Intake[^#]*Is anyone already on it\?/);
 	assert.match(body, /\*\*Anything that needs a spec\*\*[^:]*: mail herr-nilsson `from lille-gubben: needs spec: <what>`; it starts a spec session with the user\. You never grill, write a spec or a ticket/);
-	assert.match(body, /record it as a kid \(`kind: "session"`, `role: "spec"`\) so it does not dangle/);
+	assert.match(body, /record it as a kid \(`role: "spec"`\) so it does not dangle/);
 	assert.match(body, /\*\*New agent\*\* in the repo's workspace, spec sessions aside → roll-call it/);
 	assert.match(body, /At most \*\*2\*\* run at once per repo \(machine load\); more ready specs wait on the board's `plan`/);
 	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "spec #<n> <slug>" --no-focus/);
 	assert.match(body, /herdr agent start spec<n>-owner --kind pi --pane "\$pane"/);
-	assert.match(body, /herdr agent prompt spec<n>-owner "\/implement-spec <n> — you are spec<n>-owner, lille-gubben-<repo>'s implementation session: you report to lille-gubben-<repo> via <mail>; never ask the user\."/);
+	assert.match(body, /herdr agent prompt spec<n>-owner "\/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user"/);
 	assert.match(body, /one fresh background subagent per ticket on the spec's integration branch/);
 	assert.match(body, /its ticket subagents escalate to it, never to you/);
 	assert.doesNotMatch(body, /grill-with-docs|\/to-spec|\/to-tickets|`ask:`|At most \*\*3\*\*|isolation: "worktree"|`resume: <ID>`|get_subagent_result|## Ticket tabs|## Dispatch|## Specs/);
@@ -358,8 +358,8 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 	assert.deepEqual(rules, ["Published spec only.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end.", "Started by lille-gubben."]);
 	// Communication follows the org chart: a session lille-gubben starts never reaches past it to the user.
 	const body = prompt.body.replace(/\s+/g, " ");
-	assert.match(body, /A kickoff naming `lille-gubben-<repo>` makes you its implementation session for this spec\. You report and escalate only to it/);
-	assert.match(body, /`decide: …` with the options and your recommendation, in place of every question the skill would put to the user, open decisions included\. Never ask the user and never notify them: no ask card/);
+	assert.match(body, /A kickoff saying `started by lille-gubben-<repo>` makes you its implementation session for this spec\. You report and escalate only to it/);
+	assert.match(body, /`decide: …` with the options and your recommendation, in place of every question the skill would put to the user, open decisions included, and, once lille-gubben tells you the PR merged, `cleaned #<pr>` after removing your worktrees\. Never ask the user and never notify them: no ask card/);
 	assert.match(body, /Ticket subagents bring their questions back to you in their result; answer what is within the spec, pass the rest up/);
 	assert.doesNotMatch(prompt.body, /herdr|`window`|`owner`|`subagents`|\bmode\b/i);
 	assert.equal(frontmatter(path.join(PACKAGE_ROOT, "prompts", "implement-spec.md"))["argument-hint"], "<spec>");

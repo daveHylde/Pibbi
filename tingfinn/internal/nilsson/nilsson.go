@@ -53,8 +53,7 @@ type Waiting struct {
 // are its business and not on the board.
 type Kid struct {
 	Name    string `json:"name"`              // herdr agent name
-	Kind    string `json:"kind,omitempty"`    // "session"
-	Role    string `json:"role,omitempty"`    // "spec" for a spec session
+	Role    string `json:"role,omitempty"`    // "implementation" or "spec"; "" for an adopted session
 	Branch  string `json:"branch,omitempty"`  // its branch
 	Machine string `json:"machine,omitempty"` // "" = this machine
 	Issue   int    `json:"issue,omitempty"`
