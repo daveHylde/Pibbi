@@ -335,11 +335,35 @@ func TestDashLiveWaiting(t *testing.T) {
 
 func TestDashMessageHerrNilsson(t *testing.T) {
 	m, _, h := overviewTest(t)
+	m.cur = -1 // no row selected: the message goes as typed
 	key(t, m, "M")
 	key(t, m, "hello")
 	key(t, m, "ctrl+s")
 	if !h.has("agent prompt herr-nilsson-r hello") {
 		t.Errorf("M did not reach herr-nilsson: %v", h.calls)
+	}
+}
+
+// M names the selected row, so herr-nilsson knows which task the user asks
+// about without the user retyping it.
+func TestDashMessageHerrNilssonAboutRow(t *testing.T) {
+	m, _, h := overviewTest(t)
+	selectRow(t, m, "#43 Fix bug")
+	key(t, m, "M")
+	if s := screenText(m); !strings.Contains(s, "Message herr-nilsson-r about PR #43") {
+		t.Errorf("compose title does not name the row:\n%s", s)
+	}
+	key(t, m, "why red?")
+	key(t, m, "ctrl+s")
+	if !h.has("agent prompt herr-nilsson-r user about PR #43 (✘ #43 Fix bug (bob) · CI failing, 1 open threads)\n\nwhy red?") {
+		t.Errorf("M on a PR row did not send the PR's reference: %v", h.calls)
+	}
+	selectRow(t, m, "approve the schema")
+	key(t, m, "M")
+	key(t, m, "which schema?")
+	key(t, m, "ctrl+s")
+	if !h.has("agent prompt herr-nilsson-r user about waiting item ▶ kid-a (▶ [2] kid-a: approve the schema") {
+		t.Errorf("M on a waiting item did not send its reference: %v", h.calls)
 	}
 }
 
@@ -354,6 +378,7 @@ func TestDashMessageHerrNilssonInbox(t *testing.T) {
 		}
 	}
 	os.WriteFile(filepath.Join(box, "pane"), []byte("w1:p1\n"), 0o644)
+	m.cur = -1
 	key(t, m, "M")
 	key(t, m, "hello")
 	key(t, m, "ctrl+s")

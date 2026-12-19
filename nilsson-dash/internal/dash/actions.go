@@ -74,12 +74,23 @@ var actions = []action{
 					run: func(cx context.Context) error { return m.herdr.Prompt(cx, r.machine, r.agent, body) }})
 			})
 		}},
-	{key: "M", hint: "message herr-nilsson", label: "Message herr-nilsson", noRow: true,
+	{key: "M", hint: "message herr-nilsson", label: "Message herr-nilsson about the selected row (it names the row)", noRow: true,
 		run: func(m *Model, _ ovRow) tea.Cmd {
 			agent, tell := m.nilssonTeller()
-			return m.compose("Message "+agent, func(body string) tea.Cmd {
+			title, ref := "Message "+agent, ""
+			if r, ok := m.selected(); ok {
+				ref = rowRef(r)
+			}
+			if ref != "" {
+				title += " about " + ref
+			}
+			return m.compose(title, func(body string) tea.Cmd {
+				text := body
+				if ref != "" {
+					text = "user about " + ref + "\n\n" + body
+				}
 				return m.act(confirmAct{busy: "sending", done: "sent to " + agent,
-					run: func(cx context.Context) error { return tell(cx, body) }})
+					run: func(cx context.Context) error { return tell(cx, text) }})
 			})
 		}},
 	{key: "t", hint: "merge mode", label: "Set the merge mode (tells herr-nilsson)", noRow: true,
@@ -107,6 +118,31 @@ var actions = []action{
 			m.modal = p
 			return nil
 		}},
+}
+
+// rowRef names the row a message to herr-nilsson is about: what it is (a
+// waiting item, PR, issue, kid or tab, with its machine) and the row as shown.
+// "" for a row that is none of these.
+func rowRef(r ovRow) string {
+	var what string
+	switch {
+	case r.wait != nil:
+		what = "waiting item ▶ " + r.wait.Tab
+	case r.pr != 0:
+		what = fmt.Sprintf("PR #%d", r.pr)
+	case r.issue != 0:
+		what = fmt.Sprintf("issue #%d", r.issue)
+	case r.agent != "":
+		what = "kid " + r.agent
+	case r.tab != nil:
+		what = fmt.Sprintf("tab [%d] %s", r.tab.Pos, r.tab.Label)
+	default:
+		return ""
+	}
+	if r.machine != "" {
+		what += " on " + r.machine
+	}
+	return clean1(what) + " (" + oneLine(clean1(strings.Join(r.lines, " "))) + ")"
 }
 
 // actions lists the keys that apply to the selected row, plus the row-less ones.
@@ -257,5 +293,5 @@ func (c *composeModal) update(m *Model, msg tea.Msg) tea.Cmd {
 }
 
 func (c *composeModal) view(*Model) string {
-	return titleSt.Render(clean1(c.title)) + "\n\n" + c.area.View() + "\n\n" + dim.Render("ctrl+s send · esc cancel")
+	return titleSt.Width(c.area.Width()).Render(clean1(c.title)) + "\n\n" + c.area.View() + "\n\n" + dim.Render("ctrl+s send · esc cancel")
 }

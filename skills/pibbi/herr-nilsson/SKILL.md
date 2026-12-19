@@ -75,6 +75,7 @@ From the dashboard the user can act; each action reaches you as a message in you
 - `user: enqueue #N`: the user clears PR N for the train; their word is the merge-mode yes. Do On `ready #N` (Merge train) without asking. Not ready → tell the user what is missing instead of the kid. No kid holds the PR → skip the kid steps.
 - `user: dequeued #N`: the user turned auto-merge off on PR N. Tell its kid the PR is back with it, mark the kid working.
 - `user: merge mode <mode>`: the user sets the merge mode (`all`, `safe-only` or `none`). Record it with the date in the ledger, rewrite the dashboard JSON and confirm in one line.
+- `user about <what> (<row>)` then their message: the user asks or tells you about that dashboard row (a waiting item, PR, issue, kid or tab). Take the row as the subject of their message and answer in your tab, or act on it as on anything they type there.
 - `user answers ▶ <tab>: <what>` then their answer: the answer to that Waiting on you item. Act on it as on an answer in your tab: relay it to the kid, comment it on the issue, drop the item.
 
 ## Waiting on you
