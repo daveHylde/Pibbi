@@ -167,18 +167,18 @@ echo $! > /tmp/merge-train-<repo>.pid
 
 ## Verify
 
-A spec PR the user verifies before it merges: under `none`, or one `safe-only` would ask about, or any spec labelled `needs-human` (Merge train). Start its implementation session with `write a verify wizard` in the kickoff, or tell it so before it finishes; it labels the PR `needs-human` when the spec issue has it, and reports `ready #<pr> verify: <wizard path>, <k> checks`, the wizard at `/tmp/lille-gubben-<repo>-verify-<n>.sh` (`<n>` the spec): a summary of what changed, one stage per acceptance criterion (where to look, what to do, what to see; visual checks first), its first stage showing `$VERIFY_URLS` and its last recording `VERDICT=approve|reject` and `REASON=…` with `write_env`.
+A spec PR the user verifies before it merges: under `none`, or one `safe-only` would ask about, or any spec labelled `needs-human` (Merge train). Start its implementation session with `write a verify wizard` in the kickoff, or tell it so before it finishes; it labels the PR `needs-human` when the spec issue has it, and reports `ready #<pr> verify: <wizard path>, <k> checks`, the wizard at `${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/<owner_repo>.wizards/verify-<n>.sh` (`<n>` the spec): a summary of what changed, one stage per acceptance criterion (where to look, what to do, what to see; visual checks first), its first stage showing `$VERIFY_URLS` and its last recording `VERDICT=approve|reject` and `REASON=…` with `write_env`.
 
 1. **Local env**, while Capacity says go (a local env counts as heavy load) and the repo's `spin-up-local` supports another one at once (its ports and containers; else queue it on `plan`): a worktree on the PR head, `wt switch --no-cd --create --yes verify-<n> --base origin/<head branch>`, and the repo's `spin-up-local` skill there. Note the URLs it serves.
 2. **Verify tab** in the repo's workspace, then mail herr-nilsson and put it on Waiting on you with `pr` the spec PR and place `verify #<n> <slug>`; end your turn:
 
 ```bash
 pane=$(herdr tab create --workspace <ws> --cwd <verify worktree> --label "verify #<n> <slug>" --no-focus | jq -r .result.root_pane.pane_id)
-herdr pane run "$pane" "VERIFY_URLS='<urls>' ENV_FILE=/tmp/lille-gubben-<repo>-verify-<n>.result bash /tmp/lille-gubben-<repo>-verify-<n>.sh; <mail> send lille-gubben-<repo> \"from wizard verify-<n>: exit \$?\""
+herdr pane run "$pane" "VERIFY_URLS='<urls>' ENV_FILE=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/<owner_repo>.wizards/verify-<n>.result bash ${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/<owner_repo>.wizards/verify-<n>.sh; <mail> send lille-gubben-<repo> \"from wizard verify-<n>: exit \$?\""
 <mail> send herr-nilsson-<repo> 'from lille-gubben: waiting: verify spec #<n> in tab "verify #<n> <slug>", <k> checks'
 ```
 
-3. **`from wizard verify-<n>: exit …`**: read `VERDICT` and `REASON` from `/tmp/lille-gubben-<repo>-verify-<n>.result`.
+3. **`from wizard verify-<n>: exit …`**: read `VERDICT` and `REASON` from `${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/<owner_repo>.wizards/verify-<n>.result`.
    - **approve** → remove `needs-human` from the spec issue and the PR (`gh issue edit <n> --remove-label needs-human`, `gh pr edit <pr> --remove-label needs-human`), queue the PR (`gh pr merge <pr> --squash --auto`; the approval is the merge-mode yes), stop the env with the repo's `stop-local` skill, close the tab, `wt remove -D verify-<n>`, delete the three files and drop the item.
    - **reject**, or no verdict → the label stays; send `REASON` to the implementation session as fix work (`from lille-gubben: verify rejected #<pr>: <REASON>`). Its next `ready` starts a fresh round: wizard updated, env refreshed from the new head.
 

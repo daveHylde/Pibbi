@@ -394,11 +394,11 @@ test("a spec the user verifies gets a verify wizard, a local env and a tab, and 
 	const lg = LG();
 	assert.match(lg, /A spec PR the user verifies before it merges: under `none`, or one `safe-only` would ask about, or any spec labelled `needs-human`/);
 	assert.match(lg, /a spec PR whose spec issue or PR carries it goes through Verify \*\*whatever the merge mode\*\*, `all` included; never queue it before the user approves\. The merge train pulls a queued PR labelled `needs-human` as a second guard/);
-	assert.match(lg, /reports `ready #<pr> verify: <wizard path>, <k> checks`, the wizard at `\/tmp\/lille-gubben-<repo>-verify-<n>\.sh`/);
+	assert.match(lg, /reports `ready #<pr> verify: <wizard path>, <k> checks`, the wizard at `\$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.sh`/);
 	assert.match(lg, /while Capacity says go \(a local env counts as heavy load\) and the repo's `spin-up-local` supports another one at once/);
 	assert.match(lg, /`wt switch --no-cd --create --yes verify-<n> --base origin\/<head branch>`, and the repo's `spin-up-local` skill there/);
 	assert.match(lg, /herdr tab create --workspace <ws> --cwd <verify worktree> --label "verify #<n> <slug>" --no-focus/);
-	assert.match(lg, /VERIFY_URLS='<urls>' ENV_FILE=\/tmp\/lille-gubben-<repo>-verify-<n>\.result bash \/tmp\/lille-gubben-<repo>-verify-<n>\.sh; <mail> send lille-gubben-<repo> \\"from wizard verify-<n>: exit \\\$\?\\"/);
+	assert.match(lg, /VERIFY_URLS='<urls>' ENV_FILE=\$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.result bash \$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.sh; <mail> send lille-gubben-<repo> \\"from wizard verify-<n>: exit \\\$\?\\"/);
 	assert.match(lg, /<mail> send herr-nilsson-<repo> 'from lille-gubben: waiting: verify spec #<n> in tab "verify #<n> <slug>", <k> checks'/);
 	assert.match(lg, /\*\*approve\*\* → remove `needs-human` from the spec issue and the PR \(`gh issue edit <n> --remove-label needs-human`, `gh pr edit <pr> --remove-label needs-human`\), queue the PR/);
 	assert.match(lg, /stop the env with the repo's `stop-local` skill, close the tab, `wt remove -D verify-<n>`/);
