@@ -130,6 +130,18 @@ test_a_behind_pr_with_old_failures_is_levelled_not_pulled() {
   true
 }
 
+test_a_needs_human_pr_is_held_off_the_train_until_a_human_verifies_it() {
+  setup_train
+  echo "[$(pr 9 CLEAN | jq -c '.labels = [{"name":"ui"},{"name":"needs-human"}]'), $(pr 12 BEHIND | jq -c '.labels = [{"name":"ui"}]')]" >"$T/gh/prs.json"
+  checks 9 pass; checks 12 pass
+  run_train
+  grep -qx 'pr merge 9 --disable-auto' "$T/gh.log" || fail "did not pull needs-human #9: $(cat "$T/gh.log")"
+  grep -q 'pulled #9 from the train: it is labelled needs-human: a human verifies it first. Auto-merge is off; queue it again once approved.' "$T/herdr.log" || fail "hold not reported: $(cat "$T/herdr.log")"
+  grep -qx 'pr update-branch 12' "$T/gh.log" || fail "train did not move on to #12"
+  grep -q 'checks 9' "$T/gh.log" && fail "judged #9's checks"
+  true
+}
+
 # status.json: the train's state for the work board (tingfinn).
 status() { jq -c "$1" "$T/state/merge-train/o_r/status.json"; }
 

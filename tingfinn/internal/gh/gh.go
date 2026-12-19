@@ -75,12 +75,27 @@ type OpenPR struct {
 	AutoMerge      bool   // auto-merge is on (queued)
 	ChecksState    string // pass, fail, pending or ""
 	OpenThreads    int    // unresolved review threads
+	Labels         []string
 }
 
 const openPRsQuery = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){` +
 	`pullRequests(first:100,states:[OPEN],orderBy:{field:CREATED_AT,direction:ASC}){nodes{` +
 	`number title isDraft author{login} headRefName reviewDecision mergeStateStatus autoMergeRequest{enabledAt} ` +
-	`commits(last:1){nodes{commit{statusCheckRollup{state}}}} reviewThreads(first:100){nodes{isResolved}}}}}}`
+	`commits(last:1){nodes{commit{statusCheckRollup{state}}}} reviewThreads(first:100){nodes{isResolved}} labels(first:20){nodes{name}}}}}}`
+
+// NeedsHuman is the flag label for work agents implement and a human verifies
+// before it merges.
+const NeedsHuman = "needs-human"
+
+// HasLabel reports whether p carries label name.
+func (p OpenPR) HasLabel(name string) bool {
+	for _, l := range p.Labels {
+		if strings.EqualFold(l, name) {
+			return true
+		}
+	}
+	return false
+}
 
 // OpenPRs lists up to 100 open pull requests, oldest first.
 func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, error) {
@@ -114,6 +129,11 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, error) {
 							IsResolved bool `json:"isResolved"`
 						} `json:"nodes"`
 					} `json:"reviewThreads"`
+					Labels struct {
+						Nodes []struct {
+							Name string `json:"name"`
+						} `json:"nodes"`
+					} `json:"labels"`
 				} `json:"nodes"`
 			} `json:"pullRequests"`
 		} `json:"repository"`
@@ -134,6 +154,9 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, error) {
 			if !t.IsResolved {
 				p.OpenThreads++
 			}
+		}
+		for _, l := range n.Labels.Nodes {
+			p.Labels = append(p.Labels, l.Name)
 		}
 		out = append(out, p)
 	}
