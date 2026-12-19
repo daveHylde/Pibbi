@@ -704,3 +704,62 @@ func TestQuitStopsTheTrainOnlyAfterAConfirmWhenPRsAreQueued(t *testing.T) {
 		t.Error("q with an empty queue should quit at once")
 	}
 }
+
+// The board's first line is lille-gubben's capacity line, red on hold, also in
+// the snapshot; without --capacity there is none.
+func TestDashCapacityLine(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	if strings.Contains(screenText(m), "capacity:") {
+		t.Errorf("capacity line without --capacity:\n%s", screenText(m))
+	}
+	m.CapacityScript = "cap.sh"
+	hold := false
+	m.capacity = func(_ context.Context, script string) (string, bool, error) {
+		if hold {
+			return "heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)", true, nil
+		}
+		return "heavy 0/2 busy, 0 waiting · verdict: go", false, nil
+	}
+	drive(t, m, m.ovLoad(false, true))
+	if s := screenText(m); !strings.Contains(s, "capacity: heavy 0/2 busy, 0 waiting · verdict: go") {
+		t.Errorf("no capacity line:\n%s", s)
+	}
+	hold = true
+	drive(t, m, m.ovLoad(false, true))
+	if r := m.rows[0]; r.key != "capacity" || !strings.Contains(r.lines[0], "verdict: hold (heavy line)") {
+		t.Errorf("first row = %+v, want the hold line", r)
+	}
+	m2 := New(m.c, "o/r", m.ov.path)
+	m2.herdr, m2.CapacityScript, m2.capacity = m.herdr, "cap.sh", m.capacity
+	if s := m2.Snapshot(); !strings.HasPrefix(s, "# tingfinn · o/r · herr-nilsson-r\ncapacity: heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)\n") {
+		t.Errorf("snapshot does not lead with the capacity line:\n%s", s)
+	}
+	m.capacity = func(context.Context, string) (string, bool, error) { return "", false, errors.New("boom") }
+	drive(t, m, m.ovLoad(false, true))
+	if s := screenText(m); !strings.Contains(s, "capacity: boom") {
+		t.Errorf("capacity error not shown:\n%s", s)
+	}
+}
+
+// Capacity reads capacity.sh's line and maps exit 1 to hold, any other
+// failure to an error.
+func TestCapacityRunsTheScript(t *testing.T) {
+	dir := t.TempDir()
+	script := func(body string) string {
+		p := filepath.Join(dir, fmt.Sprintf("c%d.sh", len(body)))
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	cx := context.Background()
+	if line, hold, err := Capacity(cx, script("echo 'x · verdict: go'")); line != "x · verdict: go" || hold || err != nil {
+		t.Errorf("go: %q %v %v", line, hold, err)
+	}
+	if line, hold, err := Capacity(cx, script("echo 'x · verdict: hold (mem 5G)'; exit 1")); line != "x · verdict: hold (mem 5G)" || !hold || err != nil {
+		t.Errorf("hold: %q %v %v", line, hold, err)
+	}
+	if _, _, err := Capacity(cx, script("exit 3")); err == nil {
+		t.Error("exit 3 is no error")
+	}
+}

@@ -7,7 +7,7 @@
 #   mail.sh claim <name>        make <name>'s mailbox and mark this herdr pane ($HERDR_PANE_ID) as its reader
 #   mail.sh send <to> <text…>   deliver to <to>'s mailbox when it has one, else `herdr agent prompt <to> <text>`
 #   mail.sh take <name>         print and remove <name>'s waiting messages, oldest first, a blank line between
-#   mail.sh wait <name>         block until <name> has mail, then take it
+#   mail.sh wait <name> [secs]  block until <name> has mail, then take it; after secs without mail exit 0, silent
 #   mail.sh stop-hook           Stop hook: block the stop with this pane's mail as the reason
 #
 # Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` (the reader's pane ID) and
@@ -61,8 +61,12 @@ case "$cmd" in
     take "$root/$1"
     ;;
   wait)
-    [ $# -eq 1 ] || usage
-    until [ -n "$(ls "$root/$1/new" 2>/dev/null)" ]; do sleep 1; done
+    [ $# -eq 1 ] || [ $# -eq 2 ] || usage
+    end=$((SECONDS + ${2:-0}))
+    until [ -n "$(ls "$root/$1/new" 2>/dev/null)" ]; do
+      [ $# -eq 2 ] && [ "$SECONDS" -ge "$end" ] && exit 0
+      sleep 1
+    done
     take "$root/$1"
     ;;
   stop-hook)

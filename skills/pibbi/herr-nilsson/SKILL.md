@@ -36,7 +36,7 @@ herdr agent start grill-<slug> --kind pi --pane "$pane"
 herdr agent prompt grill-<slug> "/skill:grill-with-docs <the user's topic, verbatim> — then /to-spec and /to-tickets in this session. When the tickets are published, report to herr-nilsson-<repo> via <mail>: \`spec #<n> ready <url>\`. Ask the user directly: this is their session."
 ```
 
-Write `<mail>` out as its absolute path; where the active role does not load `grill-with-docs`, kick off with `/skill:grill-me` instead. Mail lille-gubben `spec session: grill-<slug> in tab "grill <slug>", topic <…>` so it is on the board, then point the user to the tab as the top item ("go to tab grill <slug> and grill <topic>"). You never grill, write a spec or a ticket yourself, and never message the session while the user works in it.
+Write `<mail>` out as its absolute path. A spec session always starts with `grill-with-docs`. Mail lille-gubben `spec session: grill-<slug> in tab "grill <slug>", topic <…>` so it is on the board, then point the user to the tab as the top item ("go to tab grill <slug> and grill <topic>"). You never grill, write a spec or a ticket yourself, and never message the session while the user works in it.
 
 `from grill-<slug>: spec #<n> ready <url>` → forward it to lille-gubben (`<mail> send lille-gubben-<repo> 'from herr-nilsson: spec #<n> ready <url>'`), which implements it. Close the tab (`herdr tab close <tab>`) once the report has arrived and the user is done with it; unsure → put "close grill <slug>?" on their queue. Then mail lille-gubben `spec session done: grill-<slug>`.
 
@@ -98,7 +98,7 @@ In the repo's workspace `<ws>`, your pane sits in the **first tab**, labelled `h
    herdr pane rename "$lg" lille-gubben
    ov=$(herdr pane split "$lg" --direction down --ratio 0.5 --cwd <checkout> --no-focus | jq -r .result.pane.pane_id)
    herdr pane rename "$ov" tingfinn
-   herdr pane run "$ov" "<dash> --nilsson <agent dir>/herr-nilsson/<owner_repo>.nilsson.json --train <merge-train skill dir>/merge-train.sh"
+   herdr pane run "$ov" "<dash> --nilsson <agent dir>/herr-nilsson/<owner_repo>.nilsson.json --train <merge-train skill dir>/merge-train.sh --capacity <lille-gubben skill dir>/capacity.sh"
    herdr agent start lille-gubben-<repo> --kind pi --pane "$lg"
    herdr agent prompt lille-gubben-<repo> "/skill:lille-gubben <owner/repo>"
    ```

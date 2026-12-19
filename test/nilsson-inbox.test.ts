@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import inbox, { collect, mailRoot, mailboxesFor, roleReminder, take } from "../extensions/nilsson-inbox.ts";
+import inbox, { DRIVE_WAKE, collect, mailRoot, mailboxesFor, roleReminder, take } from "../extensions/nilsson-inbox.ts";
 
 const MAIL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson/mail.sh");
 
@@ -75,14 +75,14 @@ test("mail.sh take and stop-hook hand the mail over once; claim needs a herdr pa
 	assert.equal(mail(state, ["wait", "n"]), "z\n");
 });
 
-function harness(env: NodeJS.ProcessEnv, opts: { hasUI?: boolean; idle?: boolean | (() => boolean) } = {}) {
+function harness(env: NodeJS.ProcessEnv, opts: { hasUI?: boolean; idle?: boolean | (() => boolean); driveEveryMs?: number } = {}) {
 	const handlers = new Map<string, (e: unknown, ctx: unknown) => void>();
 	const sent: { text: string; options: unknown }[] = [];
 	const pi = {
 		on: (n: string, h: (e: unknown, ctx: unknown) => void) => handlers.set(n, h),
 		sendUserMessage: (text: string, options: unknown) => sent.push({ text, options }),
 	};
-	inbox(pi as never, { intervalMs: 10, env });
+	inbox(pi as never, { intervalMs: 10, env, driveEveryMs: opts.driveEveryMs });
 	const idle = opts.idle;
 	const ctx = { hasUI: opts.hasUI ?? true, isIdle: typeof idle === "function" ? idle : () => idle ?? true };
 	const emit = (n: string) => handlers.get(n)!({}, ctx);
@@ -207,4 +207,39 @@ test("outside herdr a compaction sends no reminder", () => {
 	h.emit("session_compact");
 	h.stop();
 	assert.deepEqual(h.sent, []);
+});
+
+test("mail.sh wait gives up silently after its timeout", () => {
+	const state = tmpState();
+	mail(state, ["claim", "n"], { pane: "w1:p1" });
+	const t0 = Date.now();
+	assert.equal(mail(state, ["wait", "n", "1"]), "");
+	assert.ok(Date.now() - t0 < 5000);
+	mail(state, ["send", "n", "hi"]);
+	assert.equal(mail(state, ["wait", "n", "30"]), "hi\n");
+});
+
+test("an idle lille-gubben pane is woken for a Drive pass; busy panes and other mailboxes are not", async () => {
+	const state = tmpState();
+	mail(state, ["claim", "lille-gubben-x"], { pane: "w1:p1" });
+	mail(state, ["claim", "herr-nilsson-x"], { pane: "w1:p2" });
+	const lg = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { driveEveryMs: 30 });
+	lg.start();
+	await tick();
+	lg.stop();
+	assert.ok(lg.sent.length >= 1);
+	assert.deepEqual(lg.sent[0], { text: DRIVE_WAKE, options: undefined });
+	const hn = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p2" }, { driveEveryMs: 30 });
+	hn.start();
+	let idle = false;
+	const busy = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { driveEveryMs: 30, idle: () => idle });
+	busy.start();
+	await tick();
+	hn.stop();
+	assert.deepEqual(hn.sent, []);
+	assert.equal(busy.sent.length, 0);
+	idle = true;
+	await tick();
+	busy.stop();
+	assert.deepEqual(busy.sent[0], { text: DRIVE_WAKE, options: undefined });
 });

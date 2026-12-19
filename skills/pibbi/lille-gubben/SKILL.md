@@ -77,13 +77,15 @@ You own the repo's open issues labelled **ready-for-agent** (the string `docs/ag
 ## Permission
 
 - **A spec** (a ready-for-agent issue whose tickets name it as their parent): **never start it unasked.** Mail herr-nilsson `from lille-gubben: start spec #<n>? <title>; I recommend <now, or after #<m>>, because <order, parallel load>`, and start it only on `from herr-nilsson: yes: start spec #<n>`, the user's yes relayed down. A user's own "implement spec #<n>", forwarded by herr-nilsson or said in your pane, counts as the yes. A no or later → it waits on `plan`.
-- **A standalone ticket** (ready-for-agent, no parent spec): pick it up without asking, in an implementation session holding that one ticket, and tell herr-nilsson in one line: the Hand-off block with tab `#<n> <slug>`, agent `t<n>-owner` and kickoff `/implement <n>` plus the same reporting line.
+- **A standalone ticket** (ready-for-agent, no parent spec): pick it up without asking and hand it off as a one-ticket spec (Hand-off, with `<n>` the ticket), and tell herr-nilsson in one line.
 
-Many spec sessions, implementation sessions and tickets run at once; the caps below are machine load, not caution.
+## Capacity
+
+There is no fixed number of sessions: the machine decides. `<skill dir>/capacity.sh` prints one line and a verdict (`… · verdict: go`, or `… · verdict: hold (<reasons>)`) and exits 0 on go, 1 on hold. It reads the `heavy` slots and line (builds and gates queue there), CPU pressure and free memory; all agents run in the user's `agents.slice`, and `heavy` already serialises the expensive part. Run it at the start of every Drive pass and before you start any session. While it says **go** and there is work you may start (a spec the user said yes to, a standalone ticket), start the next one, then run it again. On **hold**, put the rest on the board's `plan` with the hold's reason, and start them on a later pass. Many spec sessions, implementation sessions and tickets run at once: the aim is a busy machine with nothing stuck, stale or idle. Capacity is this machine's; work on another `herdr machine list` machine is not counted here.
 
 ## Hand-off: one implementation session per spec
 
-Each spec you may start (Permission) goes to its own **implementation session**, in a tab of its own in the repo's workspace. At most **2** run at once per repo (machine load); more ready specs wait on the board's `plan`, started as a session frees.
+Each spec you may start (Permission), and each standalone ticket as a one-ticket spec, goes to its own **implementation session**, in a tab of its own in the repo's workspace, while Capacity says go.
 
 ```bash
 pane=$(herdr tab create --workspace <ws> --cwd <checkout> --label "spec #<n> <slug>" --no-focus | jq -r .result.root_pane.pane_id)
@@ -187,17 +189,21 @@ Without the `wizard` skill (hidden in this repo), send herr-nilsson the steps as
 
 ## 3. Drive
 
-After each batch of messages, run `<dash> snapshot` and scan it with the ledger. You wake only on a message: when every worker is quiet, nothing scans.
+After each batch of messages, run `<skill dir>/capacity.sh` and `<dash> snapshot`, and scan them with the ledger. A quiet org still gets a pass: Pibbi's inbox extension wakes you with a `drive:` message after 5 minutes without one, so run a Drive pass then too. Nothing stuck, stale or idle:
 
 - **Nothing dangles**: every open PR, worktree and tab in the repo's workspace has an owner in the ledger: a worker, the train, a waiting item. The snapshot's `dangling` PRs are the check. An unowned one → adopt it (a PR: hand it to an implementation session, a fresh one started from its spec, branch and PR) or put it on Waiting on you for herr-nilsson to decide.
-- **Silent** past its rhythm → nudge for state.
+- **Idle or silent**: an implementation session idle with tickets left on its frontier, or silent past its rhythm → nudge it for state; its ticket subagents are its to chase, so ask it about one that has gone quiet. Dead → start a fresh one on the same spec (Hand-off): it resumes from the spec branch's `RESUME.md`.
+- **Blocked on the org**: a session `blocked` on something the org can answer (a question, a decision) → answer it, or escalate it up the chain.
+- **Ready, not started**: work you may start (a spec the user said yes to, a standalone ticket) not yet held while Capacity says go → start it.
 - **Missing** from `agent list`, or its prompt fails → gone; stop messaging, tell herr-nilsson once.
-- **Done** → one line to herr-nilsson; tell any worker it unblocks; start the next spec the user said yes to on `plan` when an implementation session frees; list your ready-for-agent issues (Your issues) and ask about, or pick up, any not yet held.
+- **Done** → one line to herr-nilsson; tell any worker it unblocks; list your ready-for-agent issues (Your issues) and ask about, or pick up, any not yet held.
 - **New agent** in the repo's workspace, spec sessions aside → roll-call it; one in the repo outside it → misplaced, tell herr-nilsson once.
 - **Drifting** → steer back with its goal line.
 - **Waiting on you** → every item has its place (a wizard tab still open, a blocked worker still blocked, a decision still with herr-nilsson); give any that lacks one its place, drop any its worker has moved past.
 - **Layout broken** (herr-nilsson's tab not first, tingfinn missing, or another tab in the workspace with two panes) → tell herr-nilsson, which restores it.
 - **Leftovers** → a done or gone session or a returned wizard whose agent, worktree or tab is still there → Cleanup.
+
+What a pass cannot resolve goes up the chain to herr-nilsson.
 
 ## Cleanup
 

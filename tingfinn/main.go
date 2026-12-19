@@ -35,6 +35,7 @@ func main() {
 	path := fs.String("nilsson", "", "lille-gubben's board JSON (schema: README.md)")
 	oldPath := fs.String("nilson", "", "old name of --nilsson, accepted for one release")
 	script := fs.String("train", "", "merge-train.sh to run as this board's child, reporting to lille-gubben (run from the repo's checkout)")
+	capacity := fs.String("capacity", "", "lille-gubben's capacity.sh: show the machine's capacity line on the board")
 	remind := fs.Duration("remind", dash.DefaultRemind, "re-ping the user about the top waiting item this often; 0 = never")
 	_ = fs.Parse(args)
 	if *path == "" {
@@ -52,6 +53,7 @@ func main() {
 		os.Exit(1)
 	}
 	m := dash.New(gh.New(gh.ExecRunner{}, name), name, *path)
+	m.CapacityScript = *capacity
 	if snapshot {
 		fmt.Print(m.Snapshot())
 		return

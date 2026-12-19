@@ -50,6 +50,9 @@ type Model struct {
 
 	// RunsTrain: this dashboard runs the merge train, so quitting stops it.
 	RunsTrain bool
+	// CapacityScript is lille-gubben's capacity.sh; "" = no capacity line.
+	CapacityScript string
+	capacity       func(ctx context.Context, script string) (string, bool, error)
 	// Remind: how often to re-ping the user about the top waiting item; 0 = never.
 	Remind time.Duration
 	rem    reminder
@@ -60,7 +63,7 @@ type Model struct {
 // at path ("" = none).
 func New(c *gh.Client, repo, path string) *Model {
 	return &Model{c: c, repo: repo, herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, ov: ovState{path: path}, w: 80, h: 24, cur: -1,
-		Remind: DefaultRemind, now: time.Now}
+		Remind: DefaultRemind, now: time.Now, capacity: Capacity}
 }
 
 // applyMsg runs on the UI goroutine: background loads report through it.

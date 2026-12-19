@@ -253,7 +253,7 @@ Two presets ship, and `developer` is the default.
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
 | `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all ten | icons, LSP, DAP, jev |
-| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `lille-gubben`, `merge-train`, `wizard`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
+| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `lille-gubben`, `merge-train`, `wizard`, `grill-with-docs`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
 
 - `/role` rotates to the next role, `/role <name>` picks one, `/role list`
   shows every role, marks the active and the default one, and lists any
@@ -757,7 +757,7 @@ workflows) get neither footer nor threshold compaction.
 
 The agent is never nudged to hand off. Handing off is for the move from
 planning to implementation: the `auto-handoff` skill does it once `/to-tickets`
-has published tickets, kicked off with `/implement` or `/implement-spec`.
+has published tickets, kicked off with `/implement-spec` (a lone ticket too).
 
 `/marathon` toggles threshold compaction off for this session, so context runs
 to the full window.
@@ -1076,7 +1076,7 @@ the skill is model-invocable) as soon as the package loads.
 The everyday loop, out of the box:
 
 ```text
-/grilling → /to-spec → /to-tickets → /implement → /code-review → /retro
+/grill-with-docs → /to-spec → /to-tickets → /implement-spec → /retro
 ```
 
 Every loaded skill — Pibbi's, the repo's and your own — answers to a bare
