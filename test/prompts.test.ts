@@ -173,7 +173,7 @@ test("herr-nilsson takes the user through their queue one item at a time and alo
 	assert.match(body, /## One at a time The user.s queue is the board.s \*\*Waiting on you\*\*, in lille-gubben.s priority order, top first/);
 	assert.match(body, /\*\*Present only the top item\*\*: what it is, why it matters, your recommendation, and the one action needed/);
 	assert.match(body, /\*\*Next item\*\* only after that one is resolved or the user says skip or later/);
-	assert.match(body, /\*\*Nothing waits\*\* \(the queue is empty, or lille-gubben mails `idle`\) → offer the user triage in one ask-user card: one question per item, your recommendation first/);
+	assert.match(body, /\*\*Nothing waits\*\* \(the queue is empty, or lille-gubben mails `idle`\) → offer the user triage in one ask-user card, once each time the queue empties: one question per item, your recommendation first/);
 	assert.match(body, /The items: needs-triage and ready-for-human issues, and stale ready-for-agent ones \(open, held by no session on the board, and on neither `plan` nor the queue\)/);
 	assert.match(body, /`⚑ <n> waiting on you, now: <what>`/);
 	assert.match(body, /only when the queue goes from empty to non-empty or an executive decision is urgent\. Nobody else pings the user/);
@@ -259,10 +259,21 @@ test("lille-gubben mails herr-nilsson only decisions, waiting items, done summar
 	assert.match(lg, /`idle` when nothing waits on the user: Waiting on you is empty and no `decide:` is open with herr-nilsson; once each time it empties/);
 	assert.match(lg, /Routine events \(a merge, a session started, a cleanup, an install, a relay of what someone said\) go in the ledger and on the board, and into their goal's `done:` summary/);
 	assert.match(lg, /\*\*Nothing waits on the user\*\* → `idle` to herr-nilsson \(Up\), once until something waits again/);
-	assert.doesNotMatch(lg, /tell herr-nilsson (in )?one line|tell herr-nilsson the outcome|tell herr-nilsson once|user asked me/);
+	assert.doesNotMatch(lg, /(tell|ask) herr-nilsson|user asked me/);
+	assert.match(lg, /Pane gone → `incident:` to herr-nilsson, which restores its layout/);
+	assert.match(lg, /\*\*Layout broken\*\* [^→]*→ `incident:` to herr-nilsson, which restores it/);
+	assert.match(lg, /No worker holds the PR → skip the worker steps; not ready then → a `waiting:` item naming what is missing/);
+	assert.match(lg, /in a pane other than yours, mail herr-nilsson an `incident:` and stop/);
+	assert.match(lg, /once reconciled, mail herr-nilsson each Waiting on you item as `waiting:`, or `idle` when there is none/);
+	assert.match(lg, /mail herr-nilsson `waiting: which steps of wizard <slug> are left\?`/);
+	assert.match(lg, /mail herr-nilsson one `done: run` summary/);
 	const hn = HN();
 	assert.match(hn, /\*\*lille-gubben mails you\*\* only `decide:` .*`waiting:` .*`done: <goal or spec>` .*`incident:` .*and `idle` \(nothing waits on the user\)\. Routine events \(merges, starts, cleanups, installs, relays\) stay in the ledger and on the board/);
 	assert.match(hn, /\*\*You tell the user only what has CEO value\*\*/);
+	assert.match(hn, /restore it whenever it breaks \(lille-gubben mails `incident:`, or you see it\)/);
+	assert.match(hn, /on its first mail \(`waiting:` or `idle`, sent once it has reconciled\), read the ledger and the snapshot/);
+	assert.match(hn, /offer the user triage in one ask-user card, once each time the queue empties/);
+	assert.match(hn, /lille-gubben's `done: run` summary has arrived/);
 	assert.doesNotMatch(hn, /taking over: …` line|tells you the outcome|tells you when it picks one up|what it took on/);
 });
 

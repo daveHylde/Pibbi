@@ -47,9 +47,9 @@ At the top: the merge mode and the date it was set, and the run's end goal. Then
 
 ## 0. Start
 
-1. **Name.** You run as `lille-gubben-<repo>` (herr-nilsson started you under that name). If `herdr agent list`, or `herdr --machine <label> agent list` for any label in `herdr machine list`, shows another live `lille-gubben-<repo>` in a pane other than yours, tell herr-nilsson by mail and stop.
+1. **Name.** You run as `lille-gubben-<repo>` (herr-nilsson started you under that name). If `herdr agent list`, or `herdr --machine <label> agent list` for any label in `herdr machine list`, shows another live `lille-gubben-<repo>` in a pane other than yours, mail herr-nilsson an `incident:` and stop.
 2. **Inbox.** `<mail> claim lille-gubben-<repo>`, where `<mail>` is herr-nilsson's `mail.sh` as an absolute path (`<skill dir>/../herr-nilsson/mail.sh`). Workers, the merge train, wizards, tingfinn and herr-nilsson send to it with `<mail> send lille-gubben-<repo> '…'`; it reaches you as a queued message, a follow-up when you are mid-turn, never typed over anything. Mail sent while no lille-gubben ran waits in the mailbox and arrives once you claim it. Claim once: a pane move leaves your claim valid.
-3. **Take over.** The ledger exists → this is a run to take over. Read it and reconcile it with what is live: `herdr agent list` (and every machine's), `gh pr list`, `git -C <checkout> worktree list`, the train's status (`jq . ${XDG_STATE_HOME:-~/.local/state}/merge-train/<owner_repo>/status.json`) and the board (`<dash> snapshot --nilsson <board json>`, `<dash>` being what `<skill dir>/../../../tingfinn/build.sh` prints). Mark gone what is gone, in the ledger. A live implementation session → message it for its state; a gone one with an unfinished spec → start a fresh implementation session on the same spec (Hand-off): `implement-spec` resumes from the spec branch's `RESUME.md`. No ledger → create it with herr-nilsson's merge mode and end goal (it mails them to you as `merge mode <mode>`, `end goal: …`).
+3. **Take over.** The ledger exists → this is a run to take over. Read it and reconcile it with what is live: `herdr agent list` (and every machine's), `gh pr list`, `git -C <checkout> worktree list`, the train's status (`jq . ${XDG_STATE_HOME:-~/.local/state}/merge-train/<owner_repo>/status.json`) and the board (`<dash> snapshot --nilsson <board json>`, `<dash>` being what `<skill dir>/../../../tingfinn/build.sh` prints). Mark gone what is gone, in the ledger; once reconciled, mail herr-nilsson each Waiting on you item as `waiting:`, or `idle` when there is none: its first mail from you is its cue to read the ledger. A live implementation session → message it for its state; a gone one with an unfinished spec → start a fresh implementation session on the same spec (Hand-off): `implement-spec` resumes from the spec branch's `RESUME.md`. No ledger → create it with herr-nilsson's merge mode and end goal (it mails them to you as `merge mode <mode>`, `end goal: …`).
 4. **Roll call** (1. Roll call), then Drive.
 
 ## The board
@@ -209,7 +209,7 @@ herdr pane run "$pane" "bash -c 'trap : INT; bash $wiz; <mail> send lille-gubben
 ```
 
 Mark those workers waiting on the user, and log the wizard (slug, tab, pane, workers) in the ledger.
-4. **Return.** `from wizard <slug>: exit 0` wakes you: read the result file, check what you can yourself (`gh secret list`, the PR's approvals, the page), relay each answer to its worker, comment it on the worker's issue, close its tab (`herdr tab close <tab>`, the id in the ledger), delete both files and drop the item. Any other exit, Ctrl-C included, means stopped part-way: ask herr-nilsson which steps the user says are left and relaunch a wizard holding only those.
+4. **Return.** `from wizard <slug>: exit 0` wakes you: read the result file, check what you can yourself (`gh secret list`, the PR's approvals, the page), relay each answer to its worker, comment it on the worker's issue, close its tab (`herdr tab close <tab>`, the id in the ledger), delete both files and drop the item. Any other exit, Ctrl-C included, means stopped part-way: mail herr-nilsson `waiting: which steps of wizard <slug> are left?` and relaunch a wizard holding only those.
 
 Without the `wizard` skill (hidden in this repo), send herr-nilsson the steps as a numbered checklist (`waiting: …`) and continue on its "done".
 
@@ -245,4 +245,4 @@ Log in the worker's ledger section what was removed and anything left, with why.
 
 ## Finish
 
-When herr-nilsson tells you to finish, or every goal not gone is confirmed done or waits on the user at a place on Waiting on you and Cleanup has run on every done and gone session and wizard: report to herr-nilsson each goal and its outcome, decisions you made, PRs still on the train, any wizard still open, anything Cleanup left and why, and what is open. Keep running: the train reports to you.
+When herr-nilsson tells you to finish, or every goal not gone is confirmed done or waits on the user at a place on Waiting on you and Cleanup has run on every done and gone session and wizard: mail herr-nilsson one `done: run` summary: each goal and its outcome, decisions you made, PRs still on the train, any wizard still open, anything Cleanup left and why, and what is open. Keep running: the train reports to you.
