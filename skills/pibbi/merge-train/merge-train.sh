@@ -12,7 +12,7 @@
 # claimed one, else through `herdr agent prompt`. One that fails (agent busy with its user) is retried
 # next round. Without --notify they are only logged.
 # The train writes its state to status.json in the state dir at start, after each round and on exit
-# (schema in SKILL.md); herr-nilsson's dashboard (tingfinn) reads it.
+# (schema in SKILL.md); the work board (tingfinn) reads it.
 set -uo pipefail
 mail="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../herr-nilsson/mail.sh"
 

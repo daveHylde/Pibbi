@@ -111,9 +111,9 @@ and Pibbi leaves it alone.
   `lua-language-server`, `pyright-langserver`). `/pibbi doctor` reports which are
   present and installs the missing ones with your consent; nothing else depends
   on them.
-- **Optional, for `/herr-nilsson`'s dashboard:** Go 1.24 or newer. The first
-  `/herr-nilsson` builds `tingfinn` with it; without Go herr-nilsson runs without
-  tingfinn, its dashboard.
+- **Optional, for `/herr-nilsson`'s work board:** Go 1.24 or newer. The first
+  `/herr-nilsson` builds `tingfinn` with it; without Go herr-nilsson and
+  lille-gubben run without tingfinn, the board.
 - **Optional, for [copy-last](#copy-last):** one clipboard tool — `wl-copy`
   (Wayland), `xclip` (X11), `termux-clipboard-set` (Termux); macOS and WSL have
   one built in. Pibbi picks whichever fits your session and never installs it.
@@ -253,7 +253,7 @@ Two presets ship, and `developer` is the default.
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
 | `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all ten | icons, LSP, DAP, jev |
-| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `merge-train`, `wizard`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
+| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `lille-gubben`, `merge-train`, `wizard`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
 
 - `/role` rotates to the next role, `/role <name>` picks one, `/role list`
   shows every role, marks the active and the default one, and lists any
@@ -853,13 +853,18 @@ Subagents, workflows and `pi -p` runs are left alone.
 
 `herdr agent prompt` types a message into the target pane's input field, so a
 message reaching `/herr-nilsson` while you write in its pane would be sent with
-your half-written text. Instead herr-nilsson claims an inbox
-(`skills/pibbi/herr-nilsson/mail.sh claim`) and kids, the merge train, wizards
-and the dashboard send to it with `mail.sh send`. Inside herdr, the
-`nilsson-inbox` extension checks every second for mail addressed to this pane
-and hands it to the session as one message: a new turn when idle, a follow-up
-while the agent works. Your editor is never touched. A sender whose target has
-no inbox falls back to `herdr agent prompt`.
+your half-written text. Instead herr-nilsson and lille-gubben each claim an
+inbox (`skills/pibbi/herr-nilsson/mail.sh claim`); workers, the merge train,
+wizards, tingfinn and each other send to it with `mail.sh send`. Inside herdr,
+the `nilsson-inbox` extension checks every second for mail addressed to this
+pane and hands it to the session as one message: a new turn when idle, a
+follow-up while the agent works. Your editor is never touched. A sender whose
+target has no inbox falls back to `herdr agent prompt`.
+
+Pi refuses any prompt while it compacts, so mail waits in the mailbox until the
+compaction ends. A compaction may also drop the long skill text these sessions
+started from: after each one, a herr-nilsson or lille-gubben pane is told to
+re-read its skill and the repo's ledger before it continues.
 
 ### Pruning sessions and memory debris
 
@@ -1056,7 +1061,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
 vendored into `skills/` — 40 skills, MIT, upstream commit recorded in
 [`THIRD-PARTY.md`](THIRD-PARTY.md), with Pibbi's own skills beside them in
-`skills/pibbi/` (48 in total). Nothing is required from you: they are
+`skills/pibbi/` (49 in total). Nothing is required from you: they are
 discoverable as `/<name>` and `/skill:<name>` (and advertised to the model when
 the skill is model-invocable) as soon as the package loads.
 
@@ -1066,7 +1071,7 @@ the skill is model-invocable) as soon as the package loads.
 | `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
 | `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
-| `pibbi/` | 8 | Pibbi's own: `shippediduda`, `spec-branch`, `auto-handoff`, `catch`, `herr-nilsson`, `spin-up-local`, `stop-local`, `merge-train` |
+| `pibbi/` | 9 | Pibbi's own: `shippediduda`, `spec-branch`, `auto-handoff`, `catch`, `herr-nilsson`, `lille-gubben`, `spin-up-local`, `stop-local`, `merge-train` |
 
 The everyday loop, out of the box:
 

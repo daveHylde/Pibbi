@@ -241,9 +241,10 @@ test("loadRoles_NoRepoRoles_ShipsDeveloperAndDesignerPresets", async () => {
 	for (const name of ["catch", "herr-nilsson", "spec-branch", "auto-handoff"]) {
 		assert.equal(skillAllowed(designer, { name, suite: "pibbi" }), true, name);
 	}
-	// herr-nilsson runs the repo's merge train, so the role that ships herr-nilsson ships the train.
+	// herr-nilsson starts lille-gubben on its skill, and lille-gubben runs the merge train and hands the user's own
+	// steps to a wizard, so the role that ships herr-nilsson ships all three.
+	assert.equal(skillAllowed(designer, { name: "lille-gubben", suite: "pibbi" }), true);
 	assert.equal(skillAllowed(designer, { name: "merge-train", suite: "pibbi" }), true);
-	// herr-nilsson hands the user's own steps to a wizard, so the role that ships herr-nilsson ships the wizard skill.
 	assert.equal(skillAllowed(designer, { name: "wizard", suite: "engineering" }), true);
 	assert.equal(skillAllowed(designer, { name: "shippediduda", suite: "pibbi" }), false);
 	assert.equal(ruleAllowed(designer, "user-input", "pibbi_user_input"), true);
