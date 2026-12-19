@@ -134,6 +134,9 @@ test("herr-nilsson is the user's PA and way in: it does no work, forwards asks t
 	assert.doesNotMatch(body, /only channel|the one pane they talk to/);
 	assert.match(body, /goes to lille-gubben \*\*verbatim\*\*: `<mail> send lille-gubben-<repo> 'from herr-nilsson: user asks: <their words, unchanged>'`/);
 	assert.match(body, /never reword, summarise or translate the ask/);
+	// Questions are answered by herr-nilsson's own read-only subagent, never relayed (#292).
+	assert.match(body, /A question \(why, what, status\) is never relayed to lille-gubben: answer it from the ledger, the board .* else through one read-only subagent of your own, its type yours to pick: Explore for code and state, Diagnoser for why something is broken or slow, Researcher for external docs\. An answer showing work is needed → that work goes to lille-gubben as a decision \(`decided: …`\)\. Every other ask, for work/);
+	assert.match(body, /an ask for work goes to lille-gubben verbatim, with the row as context; a question you answer \(The user's asks\)/);
 	assert.match(body, /`from lille-gubben: decide: <question>; options: …; I recommend …`/);
 	assert.match(body, /`<mail> send lille-gubben-<repo> 'from herr-nilsson: decided: <answer>, because <reason>'`/);
 	assert.match(body, /it is the board's only writer/);
@@ -293,8 +296,8 @@ test("lille-gubben implements specs: it hands each ready spec to one implementat
 	assert.doesNotMatch(body, /At most \*\*\d\*\*|at most \d (sessions|at once)|~3/);
 	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "spec #<n> <slug>" --no-focus/);
 	assert.match(body, /herdr agent start spec<n>-owner --kind pi --pane "\$pane"/);
-	assert.match(body, /herdr agent prompt spec<n>-owner "\/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user"/);
-	assert.match(body, /one fresh background subagent per ticket on the spec's integration branch/);
+	assert.match(body, /herdr agent prompt spec<n>-owner "\/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user\. Past ~130k context, hand off to a fresh session at your next natural stop \(RESUME\.md\); a ticket subagent past it returns at its next natural stop with what is left, and a fresh one takes that over\. Review once, with verify_gate: no review subagent per ticket or per fix"/);
+	assert.match(body, /one fresh background subagent per ticket on the spec's integration branch, its one review \(`verify_gate` once every ticket is in; a later fix, a verify reject or a pulled PR included, reruns the gate, which re-reviews only a large follow-up\)/);
 	assert.match(body, /its ticket subagents escalate to it, never to you/);
 	assert.doesNotMatch(body, /grill-with-docs|\/to-spec|\/to-tickets|`ask:`|At most \*\*3\*\*|isolation: "worktree"|`resume: <ID>`|get_subagent_result|## Ticket tabs|## Dispatch|## Specs/);
 });
@@ -306,7 +309,10 @@ test("lille-gubben claims its inbox, takes over a run and reads the board back e
 	assert.match(body, /\*\*Take over\.\*\* The ledger exists → this is a run to take over/);
 	assert.match(body, /`herdr agent list` \(and every machine's\), `gh pr list`, `git -C <checkout> worktree list`, the train's status/);
 	assert.doesNotMatch(body, /taking over: <N> workers/);
-	assert.match(body, /After each batch of messages, run `<skill dir>\/capacity\.sh` and `<dash> snapshot`, and scan them with the ledger\. A quiet org still gets a pass: Pibbi's inbox extension wakes you with a `drive:` message after 5 minutes without one/);
+	assert.match(body, /After each batch of messages, run `<skill dir>\/capacity\.sh` and `<dash> snapshot`, and scan them with the ledger\. A quiet org still gets a pass: Pibbi's inbox extension wakes you with a `drive:` message after 10 minutes without one/);
+	assert.match(body, /\*\*Context\*\* past ~130k → at your next natural stop \(a pass done, no reply half-sent\), write the ledger and hand off to a fresh lille-gubben in your pane \(`auto-handoff` skill\), the ledger its brief\. An implementation session past it that has not handed off → tell it to/);
+	assert.match(body, /\*\*Never poll\*\*: you wait on mail and notifications, never a check loop .* A wait you must run yourself is long, 10 minutes or more, shorter only when a deadline needs it/);
+	assert.match(flat(fs.readFileSync(new URL("../skills/pibbi/auto-handoff/SKILL.md", import.meta.url), "utf8")), /past ~130k context as lille-gubben or one of its implementation sessions \(lille-gubben § Drive\)/);
 	assert.match(body, /\*\*Idle or silent\*\*: an implementation session idle with tickets left on its frontier, or silent past its rhythm → nudge it for state/);
 	assert.match(body, /Dead → start a fresh one on the same spec \(Hand-off\): it resumes from the spec branch's `RESUME\.md`/);
 	assert.match(body, /\*\*Blocked on the org\*\*: a session `blocked` on something the org can answer \(a question, a decision\) → answer it, or escalate it up the chain/);
@@ -339,15 +345,48 @@ test("lille-gubben rolls kids into reporting to it, owns the merge train and its
 	assert.match(body, /under `## Open decisions`/);
 });
 
+test("lille-gubben's wizard launches report the exit when the tab closes mid-wizard and when the wizard ends (#290)", () => {
+	const launches = fs
+		.readFileSync(new URL("../skills/pibbi/lille-gubben/SKILL.md", import.meta.url), "utf8")
+		.split("\n")
+		.filter((line) => line.startsWith('herdr pane run "$pane" "') && line.includes("from wizard"));
+	assert.equal(launches.length, 2);
+	for (const line of launches) {
+		for (const [wizard, expected] of [["touch UP; sleep 30", "exit 129"], ["exit 3", "exit 3"]]) {
+			const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pibbi-wizard-launch-"));
+			fs.mkdirSync(path.join(dir, "herr-nilsson", "o_r.wizards"), { recursive: true });
+			fs.writeFileSync(path.join(dir, "mail"), `#!/bin/bash\necho "$*" >> ${dir}/log\n`, { mode: 0o755 });
+			for (const wiz of ["wiz.sh", "herr-nilsson/o_r.wizards/verify-1.sh"]) fs.writeFileSync(path.join(dir, wiz), `${wizard.replace("UP", `${dir}/up`)}\n`);
+			const typed = line
+				.slice('herdr pane run "$pane" '.length)
+				.replaceAll("<mail>", `${dir}/mail`)
+				.replaceAll("<repo>", "r")
+				.replaceAll("<slug>", "s")
+				.replaceAll("<owner_repo>", "o_r")
+				.replaceAll("<n>", "1")
+				.replaceAll("<urls>", "u");
+			// Expand the snippet as lille-gubben's shell does, run what herdr types into the pane, then hang the tab up.
+			const script = `wiz=${dir}/wiz.sh; PI_CODING_AGENT_DIR=${dir}; cmd=${typed}\nsetsid bash -c "$cmd" & p=$!\n# The HUP trap is set before the wizard runs, so the wizard's marker means the tab can close.\nfor i in $(seq 200); do [ -f ${dir}/up ] || ! kill -0 $p 2>/dev/null && break; sleep 0.1; done; kill -HUP -- -$p 2>/dev/null; wait $p; true`;
+			const run = spawnSync("bash", ["-c", script], { encoding: "utf8", timeout: 20_000 });
+			assert.equal(run.status, 0, run.stderr);
+			assert.match(fs.readFileSync(path.join(dir, "log"), "utf8"), new RegExp(`^send lille-gubben-r from wizard (s|verify-1): ${expected}\\n$`));
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	}
+});
+
 test("lille-gubben turns the user's own steps into a wizard tab that herr-nilsson takes the user to, and cleans up after finished work", () => {
 	const body = LG();
 	assert.match(body, /Gather every user step waiting now, from every worker, into one wizard/);
 	assert.match(body, /secrets go only where they belong .*never into the result file, and you never read them/);
 	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "wizard: <slug>" --env ENV_FILE=\/tmp\/lille-gubben-<repo>-<slug>\.env --no-focus/);
-	assert.match(body, /bash -c 'trap : INT; bash \$wiz; <mail> send lille-gubben-<repo> \\"from wizard <slug>: exit \\\$\?\\"'/);
+	assert.match(body, /Cleanup a step leaves \(shred a key backup, revoke a temporary token\) is a stage of its own that does it and checks it is gone, behind one `confirm`/);
+	assert.match(body, /The wizard reports its exit however it ends, a closed tab included \(`exit 129`\)/);
+	assert.match(body, /drop the item and mail herr-nilsson `done: wizard <slug>: <what it unblocked>`/);
+	assert.match(HN(), /its `done: wizard <slug>` reaches you: tell the user unasked that those steps are done, then present the next top item/);
 	assert.match(body, /<mail> send herr-nilsson-<repo> 'from lille-gubben: waiting: <N> steps for you in tab "wizard: <slug>"/);
 	assert.match(body, /`from wizard <slug>: exit 0` wakes you: read the result file, check what you can yourself/);
-	assert.match(body, /Any other exit, Ctrl-C included, means stopped part-way/);
+	assert.match(body, /Any other exit, Ctrl-C or a closed tab included, means stopped part-way/);
 	assert.match(body, /## Cleanup Finished work leaves nothing behind: no agent session, no worktree, no tab\./);
 	assert.match(body, /remove it yourself from the checkout \(`wt remove -D <branch>`\) only when its PR is merged or closed and `git -C <worktree> status --porcelain` prints nothing; otherwise it goes on Waiting on you/);
 	assert.match(body, /`herdr \[--machine <label>\] tab close <tab>` for the kid's, implementation session's or wizard's tab once nothing in it is working or blocked\. Never herr-nilsson's tab/);
@@ -425,11 +464,12 @@ test("a spec the user verifies gets a verify wizard, a local env and a tab, and 
 	assert.match(lg, /while Capacity says go \(a local env counts as heavy load\) and the repo's `spin-up-local` supports another one at once/);
 	assert.match(lg, /`wt switch --no-cd --create --yes verify-<n> --base origin\/<head branch>`, and the repo's `spin-up-local` skill there/);
 	assert.match(lg, /herdr tab create --workspace <ws> --cwd <verify worktree> --label "verify #<n> <slug>" --no-focus/);
-	assert.match(lg, /VERIFY_URLS='<urls>' ENV_FILE=\$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.result bash \$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.sh; <mail> send lille-gubben-<repo> \\"from wizard verify-<n>: exit \\\$\?\\"/);
+	assert.match(lg, /VERIFY_URLS='<urls>' ENV_FILE=\$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.result bash -c '.* bash \$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.sh; r \\\$\?'/);
 	assert.match(lg, /<mail> send herr-nilsson-<repo> 'from lille-gubben: waiting: verify spec #<n> in tab "verify #<n> <slug>", <k> checks'/);
 	assert.match(lg, /\*\*approve\*\* → remove `needs-human` from the spec issue and the PR \(`gh issue edit <n> --remove-label needs-human`, `gh pr edit <pr> --remove-label needs-human`\), queue the PR/);
 	assert.match(lg, /stop the env with the repo's `stop-local` skill, close the tab, `wt remove -D verify-<n>`/);
-	assert.match(lg, /\*\*reject\*\*, or no verdict → the label stays; send `REASON` to the implementation session as fix work/);
+	assert.match(lg, /\*\*No verdict\*\* \(stopped part-way: a closed tab, Ctrl-C\) → nothing goes to the session; run step 2 again in a fresh tab, the env still up/);
+	assert.match(lg, /\*\*reject\*\* → the label stays; send `REASON` to the implementation session as fix work/);
 	assert.match(lg, /Ready → a spec PR the user verifies goes to Verify/);
 	const spec = prompts().get("implement-spec")!.body.replace(/\s+/g, " ");
 	assert.match(spec, /When the kickoff says `write a verify wizard`, or the spec issue is labelled `needs-human`: label the spec PR `needs-human` too/);

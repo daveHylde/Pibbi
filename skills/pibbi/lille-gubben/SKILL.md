@@ -20,7 +20,7 @@ The only message paths: user ↔ herr-nilsson ↔ you ↔ implementation session
 - **Up**: you mail herr-nilsson only (`<mail> send herr-nilsson-<repo> 'from lille-gubben: …'`), and only what the user acts on or needs to know:
   - `decide:` escalations (Answer), with `start spec #<n>?` (Permission) and `needs spec:` (Intake);
   - `waiting:` items, steps for the user among them (The board, User steps);
-  - `done: <goal or spec>` once it is confirmed finished: one batched summary of everything routine that happened for it (sessions started, PRs merged, cleanups, the decisions you made);
+  - `done: <goal or spec>` once it is confirmed finished: one batched summary of everything routine that happened for it (sessions started, PRs merged, cleanups, the decisions you made); and `done: wizard <slug>` once you have read a wizard back (User steps);
   - `incident:` production incidents and risks, and what breaks the org itself (a second lille-gubben, a broken layout, a worker you cannot reach);
   - `idle` when nothing waits on the user: Waiting on you is empty and no `decide:` is open with herr-nilsson; once each time it empties.
 
@@ -95,12 +95,12 @@ Each spec you may start (Permission), and each standalone ticket as a one-ticket
 ```bash
 pane=$(herdr tab create --workspace <ws> --cwd <checkout> --label "spec #<n> <slug>" --no-focus | jq -r .result.root_pane.pane_id)
 herdr agent start spec<n>-owner --kind pi --pane "$pane"
-herdr agent prompt spec<n>-owner "/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user"
+herdr agent prompt spec<n>-owner "/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user. Past ~130k context, hand off to a fresh session at your next natural stop (RESUME.md); a ticket subagent past it returns at its next natural stop with what is left, and a fresh one takes that over. Review once, with verify_gate: no review subagent per ticket or per fix"
 ```
 
 Append `; write a verify wizard` to the kickoff when the spec will be verified (Verify).
 
-Write `<mail>` out as its absolute path. That one `agent prompt` is its brief; from then on it reports by mail and you reach it with `herdr agent prompt spec<n>-owner "from lille-gubben: …"`. It delivers the spec the `implement-spec` way: one fresh background subagent per ticket on the spec's integration branch, its one review, the spec PR. It mails you `ready #<pr>`, `stuck: …`, `decide: …` with options and its recommendation, and `cleaned #<pr>` after the merge; its ticket subagents escalate to it, never to you. Record it in the ledger and on the board at start (`role: "implementation"`, `issue` the spec).
+Write `<mail>` out as its absolute path. That one `agent prompt` is its brief; from then on it reports by mail and you reach it with `herdr agent prompt spec<n>-owner "from lille-gubben: …"`. It delivers the spec the `implement-spec` way: one fresh background subagent per ticket on the spec's integration branch, its one review (`verify_gate` once every ticket is in; a later fix, a verify reject or a pulled PR included, reruns the gate, which re-reviews only a large follow-up), the spec PR. It mails you `ready #<pr>`, `stuck: …`, `decide: …` with options and its recommendation, and `cleaned #<pr>` after the merge; its ticket subagents escalate to it, never to you. Record it in the ledger and on the board at start (`role: "implementation"`, `issue` the spec).
 
 Sessions run on this machine. An adopted kid on another `herdr machine list` machine stays where it runs.
 
@@ -115,7 +115,7 @@ herdr, any harness, any machine.
 - **Find kids**: `herdr agent list`, then `herdr --machine <label> agent list` for each label in `herdr machine list`, filtered to the repo's workspace and folders.
 - **Address** a kid by its live agent name, else its pane ID, plus `--machine <label>` off this machine.
 - **Send**: `herdr [--machine <label>] agent prompt <kid> "from lille-gubben: …"`, then end your turn.
-- **Replies**: a local kid answers with `<mail> send lille-gubben-<repo> 'from <name>: …'`, landing in your inbox. Never poll. A remote kid can't reach you: send with `--wait --timeout <ms>`, then `herdr --machine <label> agent read <kid> --source recent-unwrapped --lines 120`.
+- **Replies**: a local kid answers with `<mail> send lille-gubben-<repo> 'from <name>: …'`, landing in your inbox. **Never poll**: you wait on mail and notifications, never a check loop (`sleep`, `watch`, a repeated `gh` or `agent read`). A wait you must run yourself is long, 10 minutes or more, shorter only when a deadline needs it. A remote kid can't reach you: send with `--wait --timeout <ms>` (600000 or more), then `herdr --machine <label> agent read <kid> --source recent-unwrapped --lines 120`.
 - **To herr-nilsson**: always `<mail> send herr-nilsson-<repo> 'from lille-gubben: …'`, never `herdr agent prompt`: the user types in its pane.
 - **`agent_blocked`**: the kid waits on its own dialog. Never answer it; mark it waiting on the user and put it on Waiting on you, its tab as the place.
 
@@ -179,13 +179,14 @@ A spec PR the user verifies before it merges: under `none`, or one `safe-only` w
 
 ```bash
 pane=$(herdr tab create --workspace <ws> --cwd <verify worktree> --label "verify #<n> <slug>" --no-focus | jq -r .result.root_pane.pane_id)
-herdr pane run "$pane" "VERIFY_URLS='<urls>' ENV_FILE=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/<owner_repo>.wizards/verify-<n>.result bash ${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/<owner_repo>.wizards/verify-<n>.sh; <mail> send lille-gubben-<repo> \"from wizard verify-<n>: exit \$?\""
+herdr pane run "$pane" "VERIFY_URLS='<urls>' ENV_FILE=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/<owner_repo>.wizards/verify-<n>.result bash -c 'r() { <mail> send lille-gubben-<repo> \"from wizard verify-<n>: exit \$1\" >/dev/null 2>&1; exit \$1; }; trap \"r 129\" HUP; trap : INT; bash ${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/<owner_repo>.wizards/verify-<n>.sh; r \$?'"
 <mail> send herr-nilsson-<repo> 'from lille-gubben: waiting: verify spec #<n> in tab "verify #<n> <slug>", <k> checks'
 ```
 
 3. **`from wizard verify-<n>: exit …`**: read `VERDICT` and `REASON` from `${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/<owner_repo>.wizards/verify-<n>.result`.
    - **approve** → remove `needs-human` from the spec issue and the PR (`gh issue edit <n> --remove-label needs-human`, `gh pr edit <pr> --remove-label needs-human`), queue the PR (`gh pr merge <pr> --squash --auto`; the approval is the merge-mode yes), stop the env with the repo's `stop-local` skill, close the tab, `wt remove -D verify-<n>`, delete the three files and drop the item.
-   - **reject**, or no verdict → the label stays; send `REASON` to the implementation session as fix work (`from lille-gubben: verify rejected #<pr>: <REASON>`). Its next `ready` starts a fresh round: wizard updated, env refreshed from the new head.
+   - **No verdict** (stopped part-way: a closed tab, Ctrl-C) → nothing goes to the session; run step 2 again in a fresh tab, the env still up.
+   - **reject** → the label stays; send `REASON` to the implementation session as fix work (`from lille-gubben: verify rejected #<pr>: <REASON>`). Its next `ready` starts a fresh round: wizard updated, env refreshed from the new head.
 
 **Train reports** arrive as `from merge-train (<repo>): …`:
 
@@ -197,25 +198,27 @@ herdr pane run "$pane" "VERIFY_URLS='<urls>' ENV_FILE=${PI_CODING_AGENT_DIR:-$HO
 Steps only the user can do become a **wizard** (the `wizard` skill) in a tab of its own; the board's Waiting on you is how they reach the user, through herr-nilsson.
 
 1. **Batch.** Gather every user step waiting now, from every worker, into one wizard: one stage per step, each stage naming the worker and what it unblocks, in dependency order. A step that waits behind another worker's work waits for the next wizard.
-2. **Author** it with the `wizard` skill at `/tmp/lille-gubben-<repo>-<slug>.sh`, outside the repo; it is ephemeral. Skip the skill's confirm-the-stages question: the wizard's own first stage lists them. Answers you need back (a check passed, a public ID, the URL it showed) go through `write_env` to the result file; secrets go only where they belong (`.env`, `gh secret`), never into the result file, and you never read them. `bash -n` it before launch.
+2. **Author** it with the `wizard` skill at `/tmp/lille-gubben-<repo>-<slug>.sh`, outside the repo; it is ephemeral. Skip the skill's confirm-the-stages question: the wizard's own first stage lists them. Answers you need back (a check passed, a public ID, the URL it showed) go through `write_env` to the result file; secrets go only where they belong (`.env`, `gh secret`), never into the result file, and you never read them. Cleanup a step leaves (shred a key backup, revoke a temporary token) is a stage of its own that does it and checks it is gone, behind one `confirm`, never left for the user to find. `bash -n` it before launch.
 3. **Launch** it in the repo's workspace, put it on Waiting on you with the wizard's tab as the place, and mail herr-nilsson, which takes the user there; then end your turn:
 
 ```bash
 wiz=/tmp/lille-gubben-<repo>-<slug>.sh
 out=$(herdr tab create --workspace <ws> --cwd <checkout> --label "wizard: <slug>" --env ENV_FILE=/tmp/lille-gubben-<repo>-<slug>.env --no-focus)
 tab=$(jq -r .result.tab.tab_id <<<"$out"); pane=$(jq -r .result.root_pane.pane_id <<<"$out")
-herdr pane run "$pane" "bash -c 'trap : INT; bash $wiz; <mail> send lille-gubben-<repo> \"from wizard <slug>: exit \$?\"'"
+herdr pane run "$pane" "bash -c 'r() { <mail> send lille-gubben-<repo> \"from wizard <slug>: exit \$1\" >/dev/null 2>&1; exit \$1; }; trap \"r 129\" HUP; trap : INT; bash $wiz; r \$?'"
 <mail> send herr-nilsson-<repo> 'from lille-gubben: waiting: <N> steps for you in tab "wizard: <slug>": <each step, its worker and what it unblocks>'
 ```
 
-Mark those workers waiting on the user, and log the wizard (slug, tab, pane, workers) in the ledger.
-4. **Return.** `from wizard <slug>: exit 0` wakes you: read the result file, check what you can yourself (`gh secret list`, the PR's approvals, the page), relay each answer to its worker, comment it on the worker's issue, close its tab (`herdr tab close <tab>`, the id in the ledger), delete both files and drop the item. Any other exit, Ctrl-C included, means stopped part-way: mail herr-nilsson `waiting: which steps of wizard <slug> are left?` and relaunch a wizard holding only those.
+The wizard reports its exit however it ends, a closed tab included (`exit 129`). Mark those workers waiting on the user, and log the wizard (slug, tab, pane, workers) in the ledger.
+4. **Return.** `from wizard <slug>: exit 0` wakes you: read the result file, check what you can yourself (`gh secret list`, the PR's approvals, the page), relay each answer to its worker, comment it on the worker's issue, close its tab (`herdr tab close <tab>`, the id in the ledger), delete both files, drop the item and mail herr-nilsson `done: wizard <slug>: <what it unblocked>`. Any other exit, Ctrl-C or a closed tab included, means stopped part-way: mail herr-nilsson `waiting: which steps of wizard <slug> are left?` and relaunch a wizard holding only those.
 
 Without the `wizard` skill (hidden in this repo), send herr-nilsson the steps as a numbered checklist (`waiting: …`) and continue on its "done".
 
 ## 3. Drive
 
-After each batch of messages, run `<skill dir>/capacity.sh` and `<dash> snapshot`, and scan them with the ledger. A quiet org still gets a pass: Pibbi's inbox extension wakes you with a `drive:` message after 5 minutes without one, so run a Drive pass then too. Nothing stuck, stale or idle:
+After each batch of messages, run `<skill dir>/capacity.sh` and `<dash> snapshot`, and scan them with the ledger. A quiet org still gets a pass: Pibbi's inbox extension wakes you with a `drive:` message after 10 minutes without one, so run a Drive pass then too. Nothing stuck, stale or idle:
+
+- **Context** past ~130k → at your next natural stop (a pass done, no reply half-sent), write the ledger and hand off to a fresh lille-gubben in your pane (`auto-handoff` skill), the ledger its brief. An implementation session past it that has not handed off → tell it to (Hand-off).
 
 - **Nothing dangles**: every open PR, worktree and tab in the repo's workspace has an owner in the ledger: a worker, the train, a waiting item. The snapshot's `dangling` PRs are the check. An unowned one → adopt it (a PR: hand it to an implementation session, a fresh one started from its spec, branch and PR) or put it on Waiting on you for herr-nilsson to decide.
 - **Idle or silent**: an implementation session idle with tickets left on its frontier, or silent past its rhythm → nudge it for state; its ticket subagents are its to chase, so ask it about one that has gone quiet. Dead → start a fresh one on the same spec (Hand-off): it resumes from the spec branch's `RESUME.md`.

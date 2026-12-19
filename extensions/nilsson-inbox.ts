@@ -19,7 +19,7 @@
  * pane reads gets a reminder to re-read its skill and the ledger, delivered with the mail.
  *
  * Drive wake: lille-gubben wakes only on a message, so a quiet org would never re-check its sessions or start work
- * the machine has room for. A pane reading a lille-gubben-* mailbox that has sat idle for DRIVE_EVERY_MS (5 minutes)
+ * the machine has room for. A pane reading a lille-gubben-* mailbox that has sat idle for DRIVE_EVERY_MS (10 minutes)
  * gets a `drive:` message, so it runs a Drive pass at least that often.
  */
 import fs from "node:fs";
@@ -108,11 +108,11 @@ export function roleReminder(name: string, env: NodeJS.ProcessEnv = process.env,
 }
 
 /** How long a lille-gubben pane may sit idle before it is woken for a Drive pass. */
-export const DRIVE_EVERY_MS = 5 * 60_000;
+export const DRIVE_EVERY_MS = 10 * 60_000;
 
 /** The wake message a lille-gubben pane gets after DRIVE_EVERY_MS idle. */
 export const DRIVE_WAKE =
-	"drive: no message for 5 minutes. Run a Drive pass (lille-gubben § 3. Drive): capacity.sh, then nothing stuck, stale or idle; start what capacity allows.";
+	"drive: no message for 10 minutes. Run a Drive pass (lille-gubben § 3. Drive): capacity.sh, then nothing stuck, stale or idle; start what capacity allows.";
 
 export default function (pi: ExtensionAPI, opts: { intervalMs?: number; driveEveryMs?: number; env?: NodeJS.ProcessEnv } = {}) {
 	const env = opts.env ?? process.env;
