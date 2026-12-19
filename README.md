@@ -139,7 +139,7 @@ Every piece is separately switchable, and no switch rewrites another:
 costs: short descriptions and rule bullets for the tools Pibbi ships, a lean
 default loadout (read, bash, edit, write, grep, find, ls, Agent,
 ask_user_question, task_done, verify_gate, enable_tools, memory_search,
-memory_add) with every other tool in a lazy group (`chrome`, `dbg`, `lsp`,
+memory_add and the lsp tools) with every other tool in a lazy group (`chrome`, `dbg`,
 `workflow`, `jev`, `memory`, `mcp`, `todo`, `recall`, `agents`, `session`,
 `web`) that the model declares with `enable_tools` when it needs it (its
 description lists the lazy groups). A group also turns on by itself: when a
