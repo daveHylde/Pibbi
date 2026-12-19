@@ -28,6 +28,9 @@ const OTHER_REPO_DIRS = new Set([".pi"]);
 const OTHER_REPO_SPANS = new Set([
 	// spin-up-local's example of where a target repo keeps its local-dev doc.
 	"skills/pibbi/spin-up-local/SKILL.md: docs/dev/local-dev.md",
+	// Where setup-matt-pocock-skills writes the user's repo's triage-label mapping.
+	"skills/pibbi/herr-nilsson/SKILL.md: docs/agents/triage-labels.md",
+	"skills/pibbi/lille-gubben/SKILL.md: docs/agents/triage-labels.md",
 ]);
 /** `docs/wip/` holds per-branch scratch (RESUME.md) that is deleted before merge, so it exists only mid-branch. */
 const SCRATCH = /^docs\/wip\//;
