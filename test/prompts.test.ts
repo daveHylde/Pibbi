@@ -949,7 +949,7 @@ test("/retro has a note mode and a user-only flush (the default, this repo or al
 	const note = body.split("## Note")[1].split("## Flush")[0];
 	assert.match(note, /Do not reread the transcript, show no card, write no code, open no PR and no other issue, use no subagent/);
 	// Merge at write time: open-note titles first; a match gets a dated evidence comment and `Seen` bumped.
-	assert.ok(note.includes("gh issue list -R <repo> --label needs-triage --state open --limit 200 --json number,title,body --jq '.[] | select(.body | startswith(\"**Kind:**\"))"));
+	assert.ok(note.includes("gh issue list -R <repo> --label needs-triage --state open --limit 1000 --json number,title,body --jq '.[] | select(.body // \"\" | startswith(\"**Kind:**\"))"));
 	assert.match(note, /A note's title already covers the snag:\*\* merge into that note\. Comment `## <YYYY-MM-DD>`[^\n]*re-read the body and edit its `\*\*Seen:\*\*` up by one/);
 	assert.match(note, /gh issue create -R <repo> --label needs-triage/);
 	// An unlabelled issue on the same snag gets the evidence instead of a duplicate note.
@@ -960,7 +960,7 @@ test("/retro has a note mode and a user-only flush (the default, this repo or al
 	// Only a user-invoked flush runs the real retro.
 	const flush = body.split("## Flush")[1];
 	assert.match(flush, /Run it only when the user invokes `\/retro`, `\/retro flush` or `\/retro all`; nothing runs it on its own/);
-	assert.match(flush, /for `all` every open note `gh search issues --label needs-triage --state open --limit 200 --json repository,number,title,body` finds, its body starting `\*\*Kind:\*\*`, with `--owner` for you and each org in `gh org list`, plus every local note under `~\/\.retro-notes\/` \(for `flush`, its own `<folder>`'s\); every step stays inside it/);
+	assert.match(flush, /for `all` every open note `gh search issues --label needs-triage --state open --limit 1000 --json repository,number,title,body` finds, its body starting `\*\*Kind:\*\*`, with `--owner` for you and each org in `gh org list`, plus every local note under `~\/\.retro-notes\/` \(for `flush`, its own `<folder>`'s\); every step stays inside it/);
 	// Stats are per machine, so the cutoff is; all honours a one-repo flush's newer cutoff and vice versa.
 	assert.match(flush, /Each repo's cutoff is its line `<owner\/name> <ISO-8601 UTC>` in `<agent dir>\/retro-last-flush`[^\n]*or the `all <ISO-8601 UTC>` line if later; no line means all/);
 	assert.match(flush, /set each in-scope repo's line in `<agent dir>\/retro-last-flush` to `<owner\/name> <now, ISO-8601 UTC>`, and for `all` the `all` line too, keeping the other lines/);
