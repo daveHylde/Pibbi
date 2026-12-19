@@ -122,14 +122,16 @@ test("herr-nilsson holds tab one of the repo's workspace and gives every other p
 	assert.match(body, /`herdr tab rename <your tab> herr-nilsson-<repo>`/);
 });
 
-test("herr-nilsson is the user's PA and only channel: it does no work, forwards asks to lille-gubben verbatim and decides escalations", () => {
+test("herr-nilsson is the user's PA and way in: it does no work, forwards asks to lille-gubben verbatim and decides escalations", () => {
 	const body = HN();
-	assert.match(body, /You are the user's PA and their workspace: \*\*the one pane they talk to\*\*/);
+	assert.match(body, /You are the user's PA and their workspace: \*\*their way into the system\*\*/);
 	assert.match(body, /\*\*You do no work yourself\*\*: no code, no triage, no investigation/);
-	assert.match(body, /who does the work \(a subagent, a session\) is lille-gubben's call, never the user's/);
+	assert.match(body, /Nor do you start or message implementation sessions: how work is shaped and who builds it is lille-gubben's call, never the user's/);
 	assert.match(body, /\*\*executive decisions\*\*: anything granting authority \(production, publishing, deleting data, access, spending money\)/);
-	assert.match(body, /Escalation goes one level at a time: worker → lille-gubben → you → user\. Workers and lille-gubben never address the user/);
-	assert.match(body, /\*\*You are the user's only channel\.\*\*/);
+	// Communication follows the org chart.
+	assert.match(body, /The only message paths: user ↔ you ↔ lille-gubben ↔ implementation session ↔ its ticket subagents\. Nobody skips a level/);
+	assert.match(body, /\*\*Only you notify the user\.\*\* The user may also talk to lille-gubben directly in its pane \(operations\); lille-gubben then tells you in one line what they asked/);
+	assert.doesNotMatch(body, /only channel|the one pane they talk to/);
 	assert.match(body, /goes to lille-gubben \*\*verbatim\*\*: `<mail> send lille-gubben-<repo> 'from herr-nilsson: user asks: <their words, unchanged>'`/);
 	assert.match(body, /never reword, summarise or translate the ask/);
 	assert.match(body, /`from lille-gubben: decide: <question>; options: …; I recommend …`/);
@@ -146,6 +148,7 @@ test("herr-nilsson takes the user through their queue one item at a time and alo
 	assert.match(body, /\*\*Nothing pending\*\* → say so in one line/);
 	assert.match(body, /`⚑ <n> waiting on you, now: <what>`/);
 	assert.match(body, /only when the queue goes from empty to non-empty or an executive decision is urgent\. Nobody else pings the user/);
+	assert.match(body, /each question for the user from grilling a spec \(`from lille-gubben: ask: …`, one at a time; it waits for your `answered: …` before the next\)/);
 	assert.match(fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8"), /`tab` is the place to act/);
 });
 
@@ -197,7 +200,7 @@ test("herr-nilsson claims an inbox, reads the ledger and board lille-gubben writ
 	assert.ok(fs.statSync(new URL("../skills/pibbi/herr-nilsson/mail.sh", import.meta.url)).mode & 0o100, "mail.sh is executable");
 });
 
-test("lille-gubben runs operations: sole writer of the ledger and board, never addresses the user, does no implementation", () => {
+test("lille-gubben runs operations: sole writer of the ledger and board, follows the org chart, does no implementation", () => {
 	const body = LG();
 	assert.match(body, /^--- name: lille-gubben .* disable-model-invocation: true ---/);
 	assert.match(body, /You are \*\*lille-gubben\*\* for \*\*one repo\*\*: its head of operations/);
@@ -205,28 +208,37 @@ test("lille-gubben runs operations: sole writer of the ledger and board, never a
 	assert.match(body, /the ledger on disk holds the IDs, addresses and decisions, never your memory of them/);
 	assert.match(body, /You alone write its curated layer, `<agent dir>\/herr-nilsson\/<owner_repo>\.nilsson\.json`/);
 	assert.match(body, /rewritten whole \(write a temp file, then `mv`\) after every ledger write and every train report/);
-	assert.match(body, /\*\*You never address the user\*\*: no `herdr notification show`, no sound, no question in your pane aimed at them/);
-	assert.match(body, /\*\*You do no implementation\.\*\*/);
-	assert.match(body, /Escalation goes one level at a time: worker → you → herr-nilsson → user/);
+	assert.match(body, /The only message paths: user ↔ herr-nilsson ↔ you ↔ implementation session ↔ its ticket subagents\. Nobody skips a level/);
+	assert.match(body, /\*\*Down\*\*: you message your implementation sessions only; never a session's ticket subagents/);
+	assert.match(body, /\*\*The user\*\* may talk to you directly in your pane: answer them there, and tell herr-nilsson in one line what they asked/);
+	assert.match(body, /Otherwise \*\*you never address the user\*\*: no `herdr notification show`, no sound; only herr-nilsson notifies them/);
+	assert.match(body, /\*\*You do no implementation\.\*\* Code, PRs and ticket work are an implementation session's, even a one-line fix/);
 	assert.match(body, /`<mail> send herr-nilsson-<repo> 'from lille-gubben: decide: <question>; options: …; I recommend <…> because <…>'`/);
-	assert.match(body, /`user asks: …` is the user's ask, verbatim: take it in like any new work \(Dispatch\) and tell herr-nilsson in one line what you took on/);
+	assert.match(body, /`user asks: …` is the user's ask, verbatim: take it in like any new work \(Specs\) and tell herr-nilsson in one line what you took on/);
 	assert.match(body, /mail herr-nilsson `from lille-gubben: waiting: <what>, place <tab>, unblocks <what>, my recommendation <…>`: it pings the user, you never do/);
 	assert.doesNotMatch(body, /herdr notification show "/);
 	const schema = fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8");
-	for (const key of ['"version": 1', '"merge_mode"', '"waiting"', '"kids"', '"owners"', '"plan"', '"kind": "subagent"']) assert.ok(schema.includes(key), `board JSON lacks ${key}`);
+	for (const key of ['"version": 1', '"merge_mode"', '"waiting"', '"kids"', '"owners"', '"plan"', '"kind": "session"']) assert.ok(schema.includes(key), `board JSON lacks ${key}`);
+	assert.doesNotMatch(schema, /subagent <id>|"kind": "subagent"|\| `m` \|/);
 	for (const msg of ["`user: merge mode <mode>`", "`user: enqueue #N`", "`user: dequeued #N`"]) assert.ok(body.includes(msg), `no handling of ${msg}`);
 });
 
-test("lille-gubben picks subagent or session, records every subagent at spawn and resumes it", () => {
+test("lille-gubben works at spec level and hands each ready spec to one implementation session", () => {
 	const body = LG();
+	assert.match(body, /you run the work below it, \*\*at spec level\*\*/);
 	assert.match(body, /Intake first: is anyone already on it\?/);
-	assert.match(body, /The user never sees this choice/);
-	assert.match(body, /\*\*Subagent\*\* \(the default for implementing a ticket\): the `Agent` tool with `run_in_background: true`, `isolation: "worktree"` and a `name`/);
-	assert.match(body, /At most \*\*3\*\* implementation subagents at once/);
-	assert.match(body, /At spawn, record its ID, name, ticket, branch, worktree and PR in the ledger and on the board/);
-	assert.match(body, /resume that subagent if this harness session still has it \(`Agent` with `resume: <ID>`, or `steer_subagent` while it runs\), else spawn a fresh one briefed from the issue, branch and PR/);
-	assert.match(body, /\*\*Session\*\* \(a tab of its own, Ticket tabs\): work that must outlive you, long hands-on steps, or work big enough that the user may want to step in/);
-	assert.match(body, /Subagents run only on this machine/);
+	assert.match(body, /\*\*Grill\*\* the ask with `grill-with-docs` \(or `grill-me`\) until its decisions are made, then publish it with `\/to-spec` and break it into tickets with `\/to-tickets`/);
+	assert.match(body, /\*\*Triage\*\* a bug report, alert or `needs-triage` issue with the `triage` skill/);
+	assert.match(body, /Huge work: the `wayfinder` skill first/);
+	assert.match(body, /\*\*Questions for the user\*\* while grilling go up to herr-nilsson \*\*one at a time\*\*: `<mail> send herr-nilsson-<repo> 'from lille-gubben: ask: <question>; options: …; I recommend <…>'`/);
+	assert.match(body, /\*\*A small change or a single bug fix\*\* still becomes a spec with one ticket: you never implement/);
+	assert.match(body, /At most \*\*2\*\* run at once per repo \(machine load\); more ready specs wait on the board's `plan`/);
+	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "spec #<n> <slug>" --no-focus/);
+	assert.match(body, /herdr agent start spec<n>-owner --kind pi --pane "\$pane"/);
+	assert.match(body, /herdr agent prompt spec<n>-owner "\/implement-spec <n> — you are spec<n>-owner, lille-gubben-<repo>'s implementation session: you report to lille-gubben-<repo> via <mail>; never ask the user\."/);
+	assert.match(body, /one fresh background subagent per ticket on the spec's integration branch/);
+	assert.match(body, /its ticket subagents escalate to it, never to you/);
+	assert.doesNotMatch(body, /At most \*\*3\*\*|isolation: "worktree"|`resume: <ID>`|get_subagent_result|## Ticket tabs|## Dispatch/);
 });
 
 test("lille-gubben claims its inbox, takes over a run and reads the board back every Drive pass; nothing dangles", () => {
@@ -259,7 +271,7 @@ test("lille-gubben rolls kids into reporting to it, owns the merge train and its
 	assert.match(body, /tingfinn runs it as its child \(`--train`\), reporting to you, so it runs while that pane does and stops when the board quits/);
 	assert.match(body, /setsid nohup <merge-train skill dir>\/merge-train\.sh --notify lille-gubben-<repo> > \/tmp\/merge-train-<repo>\.log 2>&1 < \/dev\/null &/);
 	assert.match(body, /\*\*`merged #N`\*\*: tell the worker its PR merged and to `wt remove -D` its worktree and exit/);
-	assert.match(body, /\*\*`pulled #N`\*\*: hand the PR back to its worker with the train's reason/);
+	assert.match(body, /\*\*`pulled #N`\*\*: hand the PR back to its implementation session with the train's reason; gone → start a fresh one on the same spec/);
 	assert.match(body, /the acceptance criteria are its scope: every proposal in the body agrees with them/);
 	assert.match(body, /under `## Open decisions`/);
 });
@@ -275,7 +287,7 @@ test("lille-gubben turns the user's own steps into a wizard tab that herr-nilsso
 	assert.match(body, /Any other exit, Ctrl-C included, means stopped part-way/);
 	assert.match(body, /## Cleanup Finished work leaves nothing behind: no agent session, no worktree, no tab\./);
 	assert.match(body, /remove it yourself from the checkout \(`wt remove -D <branch>`\) only when its PR is merged or closed and `git -C <worktree> status --porcelain` prints nothing; otherwise it goes on Waiting on you/);
-	assert.match(body, /`herdr \[--machine <label>\] tab close <tab>` for the kid's, ticket's or wizard's tab once nothing in it is working or blocked\. Never herr-nilsson's tab/);
+	assert.match(body, /`herdr \[--machine <label>\] tab close <tab>` for the kid's, implementation session's or wizard's tab once nothing in it is working or blocked\. Never herr-nilsson's tab/);
 	assert.match(body, /\*\*Leftovers\*\* → [^.]*→ Cleanup\./);
 	assert.match(body, /Mark it done, tell herr-nilsson in one line, then Cleanup\./);
 });
@@ -313,10 +325,15 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 	assert.match(body, /A ticket that clearly changes code creates the worktree first/);
 });
 
-test("/implement-spec has no herdr modes, only spec gate, integration branch, resume, RESUME.md, committed red check and verify_gate", () => {
+test("/implement-spec has no herdr modes, only spec gate, integration branch, resume, RESUME.md, committed red check, verify_gate and lille-gubben's reporting line", () => {
 	const prompt = prompts().get("implement-spec")!;
 	const rules = [...prompt.body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
-	assert.deepEqual(rules, ["Published spec only.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end."]);
+	assert.deepEqual(rules, ["Published spec only.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end.", "Started by lille-gubben."]);
+	// Communication follows the org chart: a session lille-gubben starts never reaches past it to the user.
+	const body = prompt.body.replace(/\s+/g, " ");
+	assert.match(body, /A kickoff naming `lille-gubben-<repo>` makes you its implementation session for this spec\. You report and escalate only to it/);
+	assert.match(body, /`decide: …` with the options and your recommendation, in place of every question the skill would put to the user, open decisions included\. Never ask the user and never notify them: no ask card/);
+	assert.match(body, /Ticket subagents bring their questions back to you in their result; answer what is within the spec, pass the rest up/);
 	assert.doesNotMatch(prompt.body, /herdr|`window`|`owner`|`subagents`|\bmode\b/i);
 	assert.equal(frontmatter(path.join(PACKAGE_ROOT, "prompts", "implement-spec.md"))["argument-hint"], "<spec>");
 	assert.match(prompt.body, /`spec\/<n>-<slug>`[^\n]*from `origin\/main`[^\n]*own worktree[^\n]*based on the integration branch/);
