@@ -105,6 +105,12 @@ func TestCapacityCardBars(t *testing.T) {
 	if n := old(); n <= 0 {
 		t.Errorf("memTotalGB() = %d on a machine with /proc/meminfo", n)
 	}
+	if n := memTotal("MemFree: 1 kB\nMemTotal:       65011712 kB\n"); n != 62 {
+		t.Errorf("memTotal = %d, want 62", n)
+	}
+	if n := memTotal(""); n != 0 {
+		t.Errorf("memTotal of nothing = %d", n)
+	}
 }
 
 func TestParseCapacity(t *testing.T) {
@@ -151,7 +157,8 @@ func TestTrainCard(t *testing.T) {
 	}
 	m.ov.trainErr = "bad status.json"
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "MERGE TRAIN  ✘ error") || !strings.Contains(s, "bad status.json") {
+	if s := screenText(m); !strings.Contains(s, "MERGE TRAIN  ✘ error") || !strings.Contains(s, "bad status.json") ||
+		!strings.Contains(s, "⚠ #7 queued, not in its queue") {
 		t.Errorf("train error:\n%s", s)
 	}
 }
@@ -170,6 +177,15 @@ func TestWorkCard(t *testing.T) {
 	m.ovRebuild()
 	if s := screenText(m); !strings.Contains(s, "no open PRs") || !strings.Contains(s, "▲ 1 blocked  ✔ 1 done") || !strings.Contains(s, "2 steps planned") {
 		t.Errorf("work card:\n%s", s)
+	}
+}
+
+// A label that fills the line leaves no room for the kid's title.
+func TestTabLineLongLabel(t *testing.T) {
+	b := &ovBuilder{w: 20}
+	b.tabLine(ovRow{}, agentGlyph("working"), "[3] a label far too long for the pane", &nilsson.Kid{Title: "Search"})
+	if l := ansi.Strip(b.rows[0].lines[0]); l != "● [3] a label far t…" || strings.Contains(l, "Search") {
+		t.Errorf("tab line = %q", l)
 	}
 }
 

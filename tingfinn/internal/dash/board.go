@@ -149,11 +149,13 @@ func parseCapacity(s string) (c capacityLine, ok bool) {
 
 // memTotalGB is this machine's memory in GB, 0 when unknown.
 var memTotalGB = func() int {
-	b, err := os.ReadFile("/proc/meminfo")
-	if err != nil {
-		return 0
-	}
-	for _, l := range strings.Split(string(b), "\n") {
+	b, _ := os.ReadFile("/proc/meminfo")
+	return memTotal(string(b))
+}
+
+// memTotal is MemTotal in GB from a /proc/meminfo text, 0 when it has none.
+func memTotal(meminfo string) int {
+	for _, l := range strings.Split(meminfo, "\n") {
 		if f := strings.Fields(l); len(f) >= 2 && f[0] == "MemTotal:" {
 			kb, _ := strconv.Atoi(f[1])
 			return kb / 1048576
@@ -256,11 +258,10 @@ func (m *Model) modeCard() []string {
 // queue and what it last merged and pulled.
 func (m *Model) trainCard() []string {
 	t := m.ov.train
-	if m.ov.trainErr != "" {
-		return []string{cardTitle("merge train", errSt.Render("✘ error")), errSt.Render(m.ov.trainErr)}
-	}
 	var lines []string
 	switch {
+	case m.ov.trainErr != "":
+		lines = []string{cardTitle("merge train", errSt.Render("✘ error")), errSt.Render(m.ov.trainErr)}
 	case t == nil:
 		lines = []string{cardTitle("merge train", dim.Render("○ never run"))}
 	case t.Running:
