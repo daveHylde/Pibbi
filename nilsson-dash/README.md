@@ -1,7 +1,8 @@
 # nilsson-dash
 
 `/herr-nilsson`'s dashboard: one repo's agent sessions, open PRs, merge train and what waits on you, in one
-terminal screen beside herr-nilsson. herr-nilsson starts it; you can also run it by hand.
+terminal screen beside herr-nilsson, in the pane labelled tingfinn below lille-gubben. herr-nilsson starts it; you
+can also run it by hand.
 
 ## Run
 

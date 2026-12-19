@@ -113,7 +113,7 @@ and Pibbi leaves it alone.
   on them.
 - **Optional, for `/herr-nilsson`'s dashboard:** Go 1.24 or newer. The first
   `/herr-nilsson` builds `nilsson-dash` with it; without Go herr-nilsson runs without
-  the dashboard pane.
+  the dashboard in tingfinn, its dashboard pane.
 - **Optional, for [copy-last](#copy-last):** one clipboard tool — `wl-copy`
   (Wayland), `xclip` (X11), `termux-clipboard-set` (Termux); macOS and WSL have
   one built in. Pibbi picks whichever fits your session and never installs it.
