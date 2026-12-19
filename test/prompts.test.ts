@@ -144,6 +144,20 @@ test("herr-nilsson gives everything waiting on the user a place to act and keeps
 	assert.match(fs.readFileSync(new URL("../nilsson-dash/README.md", import.meta.url), "utf8"), /`tab` is the place to act/);
 });
 
+test("herr-nilsson does no work itself: every task runs in another session, and it makes every call short of an executive one", () => {
+	// herr-nilsson diagnosed an outage, opened a PR and filed issues in its own session, holding its tab while kids waited.
+	const body = flat(fs.readFileSync(new URL("../skills/pibbi/herr-nilsson/SKILL.md", import.meta.url), "utf8"));
+	assert.match(body, /\*\*You do no work yourself\*\*/);
+	assert.match(body, /\*\*Every piece of work happens in another session, never in yours\.\*\* That covers code, triage/);
+	assert.match(body, /A session, in a tab of its own, for anything with a human in the loop \(triage, grilling, research or exploration/);
+	assert.match(body, /The user talks to it in its tab, not through you; it reports to you by mail/);
+	assert.match(body, /A subagent only for a bounded, read-only fact you need to make a call[^.]*, run in the background, asking no one anything/);
+	assert.match(body, /Only \*\*executive decisions\*\* go to the user, on Waiting on you with your recommendation/);
+	assert.match(body, /never dig yourself/);
+	assert.match(body, /Every session you start \(a ticket, a triage, an investigation[^)]*\) runs in its own herdr tab in the repo's workspace, never as a subagent/);
+	assert.doesNotMatch(body, /delegate to Explore|Everything else is the user's|You write no code/);
+});
+
 test("herr-nilsson files issues whose acceptance criteria agree with their proposal", () => {
 	// #231's proposal named a trigger its acceptance criteria left out; the build narrowed it and review flagged that.
 	const body = flat(fs.readFileSync(new URL("../skills/pibbi/herr-nilsson/SKILL.md", import.meta.url), "utf8"));
