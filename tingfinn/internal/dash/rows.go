@@ -14,8 +14,8 @@ import (
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
-// The dashboard: one repo at a glance. herr-nilsson's JSON (--nilsson) gives
-// what only it knows (merge mode, waiting on you, kids' next steps, plan);
+// The board: one repo at a glance. lille-gubben's JSON (--nilsson) gives what
+// only it knows (merge mode, waiting on you, workers' next steps, PR owners, plan);
 // everything else is read live: herdr tabs, open PRs, the merge train's
 // status.json and needs-triage issues.
 
@@ -63,6 +63,7 @@ type ovRow struct {
 	queued  bool             // the PR is queued: auto-merge on or in the train's queue
 	issue   int              // issue row
 	wait    *nilsson.Waiting // waiting-on-you row
+	head    bool             // a section header
 }
 
 // ovFiles re-reads the nilsson JSON and the train's status.json when their
@@ -202,6 +203,33 @@ func (m *Model) ovSetErr(key string, err error) {
 	m.ov.herdrErr[key] = oneLine(err.Error())
 }
 
+// prOwner names who holds open PR n in lille-gubben's JSON: the kid or
+// subagent listing it, its owners entry, a waiting item about it, or the merge
+// train when it is queued. "" when nobody does: the PR dangles.
+func (m *Model) prOwner(n int, queued bool) string {
+	d := m.ov.doc
+	if d == nil {
+		return ""
+	}
+	for _, k := range d.Kids {
+		if k.PR == n {
+			return k.Name
+		}
+	}
+	if o := d.Owners[n]; o != "" {
+		return o
+	}
+	for _, w := range d.Waiting {
+		if w.PR == n {
+			return "waiting on you"
+		}
+	}
+	if queued {
+		return "merge train"
+	}
+	return ""
+}
+
 // onTrain reports whether PR n is in the merge train's queue, running or not.
 func (m *Model) onTrain(n int) bool {
 	t := m.ov.train
@@ -225,7 +253,7 @@ func (b *ovBuilder) head(s string) {
 	if len(b.rows) > 0 {
 		b.rows = append(b.rows, ovRow{lines: []string{""}, key: "gap:" + s})
 	}
-	b.rows = append(b.rows, ovRow{lines: []string{titleSt.Render(s)}, key: "head:" + s})
+	b.rows = append(b.rows, ovRow{lines: []string{titleSt.Render(s)}, key: "head:" + s, head: true})
 }
 
 // item adds a selectable entry: text wrapped, then each note wrapped and
@@ -319,8 +347,8 @@ func (m *Model) ovRows(w int) []ovRow {
 		b.line("mode", mode, dim)
 	}
 
-	// 2. Waiting on you: herr-nilsson's items, then what herdr shows live that it
-	// has not listed yet (blocked agents, open wizard tabs).
+	// 2. Waiting on you: lille-gubben's items, top first, then what herdr shows
+	// live that it has not listed yet (blocked agents, open wizard tabs).
 	var waiting []nilsson.Waiting
 	if d != nil {
 		waiting = d.Waiting
@@ -338,7 +366,7 @@ func (m *Model) ovRows(w int) []ovRow {
 				place = lw.wait.Machine + " " + place
 			}
 			b.item(ovRow{key: "live-wait:" + lw.wait.Machine + ":" + lw.tab.ID, tab: lw.tab, wait: &lw.wait, machine: lw.wait.Machine},
-				"▶ "+place+": "+lw.wait.What, "live from herdr; herr-nilsson has not listed it yet")
+				"▶ "+place+": "+lw.wait.What, "live from herdr; lille-gubben has not listed it yet")
 		}
 		for i := range waiting {
 			wt := waiting[i]
@@ -412,6 +440,14 @@ func (m *Model) ovRows(w int) []ovRow {
 				continue
 			}
 			nTabs++
+			if k.Kind == "subagent" {
+				text := k.Name + " (subagent"
+				if k.ID != "" {
+					text += " " + k.ID
+				}
+				b.iconItem(ovRow{key: "kid:" + k.Name}, glyph{"◆", warnSt}, text+") · "+kidLine(k), kidNote(k))
+				continue
+			}
 			text := k.Name + " (no tab"
 			if k.Machine != "" {
 				text += " on " + k.Machine
@@ -435,8 +471,16 @@ func (m *Model) ovRows(w int) []ovRow {
 	}
 	for _, p := range m.ov.prs {
 		queued := p.AutoMerge || m.onTrain(p.Number)
-		b.oneLine(ovRow{key: fmt.Sprintf("pr:%d", p.Number), pr: p.Number, queued: queued}, prGlyph(p, queued),
-			fmt.Sprintf("#%d %s (%s) · %s", p.Number, p.Title, p.Author, strings.Join(prStates(p, queued), ", ")))
+		g, states := prGlyph(p, queued), prStates(p, queued)
+		switch owner := m.prOwner(p.Number, queued); {
+		case d == nil:
+		case owner == "":
+			g, states = glyph{"!", errSt}, append([]string{"dangling: no owner"}, states...)
+		default:
+			states = append(states, "owner "+owner)
+		}
+		b.oneLine(ovRow{key: fmt.Sprintf("pr:%d", p.Number), pr: p.Number, queued: queued}, g,
+			fmt.Sprintf("#%d %s (%s) · %s", p.Number, p.Title, p.Author, strings.Join(states, ", ")))
 	}
 
 	// 5. Plan ahead
@@ -512,7 +556,7 @@ func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
 	return out
 }
 
-// isWizardTab reports whether label is a tab herr-nilsson opened for the user's
+// isWizardTab reports whether label is a tab lille-gubben opened for the user's
 // own steps ("wizard: <slug>" or "you: <task>").
 func isWizardTab(label string) bool {
 	l := strings.ToLower(label)

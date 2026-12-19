@@ -19,7 +19,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SELF = "test/provider-agnostic.test.ts";
 
 /** Skills Pibbi wrote itself, all in Pibbi's own suite; every skill under the Pocock suites is his snapshot. */
-const PIBBI_SKILLS = new Set(["auto-handoff", "shippediduda", "catch", "spec-branch", "herr-nilsson", "spin-up-local", "stop-local", "merge-train"]);
+const PIBBI_SKILLS = new Set(["auto-handoff", "shippediduda", "catch", "spec-branch", "herr-nilsson", "lille-gubben", "spin-up-local", "stop-local", "merge-train"]);
 const PIBBI_SUITE = "pibbi";
 const POCOCK_SUITES = /^skills\/(engineering|productivity|misc|in-progress)\/([^/]+)/;
 /** Vendored trees that are Pibbi's own code; the rest of `vendor/` is third-party. */

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import inbox, { collect, mailRoot, mailboxesFor, take } from "../extensions/nilsson-inbox.ts";
+import inbox, { collect, mailRoot, mailboxesFor, roleReminder, take } from "../extensions/nilsson-inbox.ts";
 
 const MAIL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson/mail.sh");
 
@@ -75,7 +75,7 @@ test("mail.sh take and stop-hook hand the mail over once; claim needs a herdr pa
 	assert.equal(mail(state, ["wait", "n"]), "z\n");
 });
 
-function harness(env: NodeJS.ProcessEnv, opts: { hasUI?: boolean; idle?: boolean } = {}) {
+function harness(env: NodeJS.ProcessEnv, opts: { hasUI?: boolean; idle?: boolean | (() => boolean) } = {}) {
 	const handlers = new Map<string, (e: unknown, ctx: unknown) => void>();
 	const sent: { text: string; options: unknown }[] = [];
 	const pi = {
@@ -83,8 +83,10 @@ function harness(env: NodeJS.ProcessEnv, opts: { hasUI?: boolean; idle?: boolean
 		sendUserMessage: (text: string, options: unknown) => sent.push({ text, options }),
 	};
 	inbox(pi as never, { intervalMs: 10, env });
-	const ctx = { hasUI: opts.hasUI ?? true, isIdle: () => opts.idle ?? true };
-	return { start: () => handlers.get("session_start")!({}, ctx), stop: () => handlers.get("session_shutdown")!({}, ctx), sent };
+	const idle = opts.idle;
+	const ctx = { hasUI: opts.hasUI ?? true, isIdle: typeof idle === "function" ? idle : () => idle ?? true };
+	const emit = (n: string) => handlers.get(n)!({}, ctx);
+	return { start: () => emit("session_start"), stop: () => emit("session_shutdown"), emit, sent };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 60));
@@ -122,4 +124,87 @@ test("outside herdr or headless, the extension reads no mail", async () => {
 	headless.stop();
 	assert.deepEqual([...outside.sent, ...headless.sent], []);
 	assert.equal(mail(state, ["take", "n"]), "stay\n");
+});
+
+test("mail sent while no reader ran waits in the mailbox and arrives once a new session claims it", () => {
+	// lille-gubben restarts: its old claim keeps the mailbox, so mail lands in new/ meanwhile, and the new pane's claim
+	// only rewrites `pane`.
+	const state = tmpState();
+	mail(state, ["claim", "lille-gubben-x"], { pane: "w1:p1" });
+	mail(state, ["send", "lille-gubben-x", "from merge-train (o/x): merged #4"]);
+	mail(state, ["claim", "lille-gubben-x"], { pane: "w2:p7" });
+	const root = mailRoot({ XDG_STATE_HOME: state });
+	assert.equal(collect(root, "w1:p1"), undefined);
+	assert.equal(collect(root, "w2:p7"), "from merge-train (o/x): merged #4");
+});
+
+test("roleReminder names the role's skill and the repo's ledger, only for herr-nilsson and lille-gubben mailboxes", () => {
+	const agent = tmpState();
+	const env = { PI_CODING_AGENT_DIR: agent };
+	assert.equal(roleReminder("t7", env, "/s"), undefined);
+	assert.equal(roleReminder("merge-train", env, "/s"), undefined);
+	assert.equal(
+		roleReminder("lille-gubben-pibbi", env, "/s"),
+		`Compacted: re-read \`/s/lille-gubben/SKILL.md\` (you are lille-gubben-pibbi) and the ledger \`${agent}/herr-nilsson/<owner_repo>.md\`, then continue.`,
+	);
+	fs.mkdirSync(path.join(agent, "herr-nilsson"));
+	fs.writeFileSync(path.join(agent, "herr-nilsson", "daveHylde_Pibbi.md"), "");
+	fs.writeFileSync(path.join(agent, "herr-nilsson", "daveHylde_Pibbi.nilsson.json"), "");
+	assert.match(roleReminder("herr-nilsson-pibbi", env, "/s")!, /re-read `\/s\/herr-nilsson\/SKILL\.md` \(you are herr-nilsson-pibbi\) and the ledger `[^`]*\/herr-nilsson\/daveHylde_Pibbi\.md`/);
+	assert.match(roleReminder("herr-nilsson-x", { HOME: "/h" }, "/s")!, /ledger `\/h\/\.pi\/agent\/herr-nilsson\/<owner_repo>\.md`/);
+	assert.match(roleReminder("lille-gubben-x")!, /skills\/pibbi\/lille-gubben\/SKILL\.md/);
+});
+
+test("Pi refuses prompts while it compacts: mail waits until the compaction ends, then comes with a role reminder", async () => {
+	const state = tmpState();
+	const agent = tmpState();
+	mail(state, ["claim", "lille-gubben-x"], { pane: "w1:p1" });
+	mail(state, ["claim", "kid-box"], { pane: "w1:p1" });
+	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PI_CODING_AGENT_DIR: agent };
+	const h = harness(env, { idle: false }); // isIdle() is false while Pi compacts
+	h.start();
+	h.emit("session_before_compact");
+	mail(state, ["send", "lille-gubben-x", "from t7: ready #9"]);
+	await tick();
+	assert.equal(h.sent.length, 0);
+	h.emit("session_compact");
+	await tick();
+	h.stop();
+	assert.equal(h.sent.length, 1);
+	assert.deepEqual(h.sent[0].options, { deliverAs: "followUp" });
+	assert.match(h.sent[0].text, /^Compacted: re-read `[^`]*lille-gubben\/SKILL\.md` \(you are lille-gubben-x\)[^\n]*\n\nfrom t7: ready #9$/);
+});
+
+test("a failed compaction, or an idle session, lets mail through again; no reminder without a compaction", async () => {
+	const state = tmpState();
+	mail(state, ["claim", "herr-nilsson-x"], { pane: "w1:p1" });
+	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" };
+	const failed = harness(env, { idle: false });
+	failed.start();
+	failed.emit("session_before_compact");
+	failed.emit("session_compact_failed");
+	mail(state, ["send", "herr-nilsson-x", "one"]);
+	await tick();
+	failed.stop();
+	assert.deepEqual(failed.sent, [{ text: "one", options: { deliverAs: "followUp" } }]);
+
+	let idle = false;
+	const stuck = harness(env, { idle: () => idle });
+	stuck.start();
+	stuck.emit("session_before_compact");
+	mail(state, ["send", "herr-nilsson-x", "two"]);
+	await tick();
+	assert.equal(stuck.sent.length, 0);
+	idle = true; // a compaction that ended without its event
+	await tick();
+	stuck.stop();
+	assert.deepEqual(stuck.sent, [{ text: "two", options: undefined }]);
+});
+
+test("outside herdr a compaction sends no reminder", () => {
+	const h = harness({ XDG_STATE_HOME: tmpState() });
+	h.start();
+	h.emit("session_compact");
+	h.stop();
+	assert.deepEqual(h.sent, []);
 });

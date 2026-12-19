@@ -1,4 +1,4 @@
-// Package nilsson reads what the dashboard shows besides GitHub: herr-nilsson's
+// Package nilsson reads what the board shows besides GitHub: lille-gubben's
 // JSON (its judgement), a merge train's status.json and herdr's tabs and agents.
 package nilsson
 
@@ -16,8 +16,9 @@ import (
 // Version is the nilsson JSON schema version this build reads.
 const Version = 1
 
-// Doc is herr-nilsson's JSON: only what nilsson alone knows. Everything else on the
-// dashboard (tabs, PRs, train, triage) is read live. Schema: README.md.
+// Doc is the board's curated layer, written by lille-gubben alone: only what it
+// knows. Everything else on the board (tabs, PRs, train, triage) is read live.
+// Schema: README.md.
 type Doc struct {
 	Version   int       `json:"version"`
 	Repo      string    `json:"repo"`
@@ -29,10 +30,16 @@ type Doc struct {
 	Waiting []Waiting `json:"waiting"`
 	Kids    []Kid     `json:"kids"`
 	Plan    []Plan    `json:"plan"`
+	// Owners names who holds an open PR no kid lists (a worker, "merge train",
+	// lille-gubben), by PR number.
+	Owners map[int]string `json:"owners,omitempty"`
 }
 
 // Waiting is one item waiting on the user, with the tab where it is acted on.
+// The list is in priority order: the first is the one herr-nilsson puts to the
+// user now.
 type Waiting struct {
+	PR       int       `json:"pr,omitempty"`      // the PR it holds, if any
 	Machine  string    `json:"machine,omitempty"` // herdr machine label; "" = this machine
 	Tab      string    `json:"tab"`               // tab label, without herdr's "[N] " prefix
 	What     string    `json:"what"`
@@ -40,9 +47,13 @@ type Waiting struct {
 	Since    time.Time `json:"since"`
 }
 
-// Kid is one agent session working in the repo.
+// Kid is one worker in the repo: a herdr agent session, or one of
+// lille-gubben's subagents.
 type Kid struct {
-	Name    string `json:"name"`              // herdr agent name
+	Name    string `json:"name"`              // herdr agent name, or the subagent's name
+	Kind    string `json:"kind,omitempty"`    // "subagent", else a session
+	ID      string `json:"id,omitempty"`      // the subagent's ID
+	Branch  string `json:"branch,omitempty"`  // its branch
 	Machine string `json:"machine,omitempty"` // "" = this machine
 	Issue   int    `json:"issue,omitempty"`
 	Title   string `json:"title,omitempty"`

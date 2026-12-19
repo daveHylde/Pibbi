@@ -25,12 +25,13 @@ echo $! > /tmp/merge-train-<repo>.pid
 
 It keeps running while the queue is empty, for 12 hours (`--hours`). Check it with `kill -0 $(cat <pid file>)` and
 `tail` on the log; restart it the same way if it has stopped. Without herdr, drop `--notify` and read the log.
-herr-nilsson's dashboard (tingfinn `--train`) runs the train as its child instead, and stops it when it quits.
+Under `/herr-nilsson`, the work board (tingfinn `--train`) runs the train as its child instead, reporting to
+lille-gubben, and stops it when it quits.
 
 ### status.json
 
 The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/state}/merge-train/<owner_repo>/`
-(atomically, via a temp file), at start, after each round and on exit. herr-nilsson's dashboard (tingfinn) shows it;
+(atomically, via a temp file), at start, after each round and on exit. The work board (tingfinn) shows it;
 `jq . <state dir>/status.json` reads it too. A file saying `running` whose `pid` is gone means the train died.
 
 ```json
@@ -43,7 +44,7 @@ The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/sta
   "started_at": "2026-12-18T08:00:00Z",
   "stops_at": "2026-12-18T20:00:00Z",
   "queue": [
-    { "pr": 42, "title": "Add feature", "merge_state": "BLOCKED", "ci": "running", "notify": "herr-nilsson-r" }
+    { "pr": 42, "title": "Add feature", "merge_state": "BLOCKED", "ci": "running", "notify": "lille-gubben-r" }
   ],
   "next": 42,
   "last_merged": { "pr": 40, "at": "2026-12-18T09:30:00Z" },

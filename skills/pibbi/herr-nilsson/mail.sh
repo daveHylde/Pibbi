@@ -1,5 +1,5 @@
 #!/bin/bash
-# herr-nilsson's inbox: messages to herr-nilsson land in a mail folder instead of being typed into its pane.
+# herr-nilsson's and lille-gubben's inboxes: their messages land in a mail folder, never typed into their pane.
 # `herdr agent prompt` types into the target's input field, so a message arriving while the user writes there
 # would be sent along with their half-written text. The reader picks mail up without touching the editor: Pibbi's
 # nilsson-inbox extension, a harness Stop hook (stop-hook) or a background `wait`.
