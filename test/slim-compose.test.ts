@@ -247,7 +247,8 @@ test("enable_tools describes the shipped lazy groups beside a host's extra group
 	const { tools } = load();
 	const enable = tools.find((t) => t.name === "enable_tools");
 	expect(enable.description).toMatch(/chrome — /);
-	expect(enable.description).toMatch(/lsp — /);
+	expect(enable.description).toMatch(/dbg — /);
+	expect(enable.description).not.toMatch(/lsp — /);
 	expect(enable.description).toMatch(/extra — x things/);
 	expect(enable.parameters.properties.group.anyOf.map((g: { const: string }) => g.const)).toContain("extra");
 });

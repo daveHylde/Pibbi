@@ -272,9 +272,9 @@ test("shouldAutoSync treats a different drift set as new", () => {
 
 const KNOWN_GROUPS = ["chrome", "workflow", "jev", "memory", "lsp", "dbg"];
 
-test("by default every known group starts lazy; a default group this load lacks drops out", () => {
+test("by default every known group but lsp starts lazy; a default group this load lacks drops out", () => {
 	const lazy = [...resolveLazyGroups(undefined, KNOWN_GROUPS)].sort();
-	expect(lazy).toEqual(["chrome", "dbg", "jev", "lsp", "memory", "workflow"]);
+	expect(lazy).toEqual(["chrome", "dbg", "jev", "memory", "workflow"]);
 });
 
 test("a host lazyGroups list replaces the default and drops unknown names", () => {
@@ -284,7 +284,7 @@ test("a host lazyGroups list replaces the default and drops unknown names", () =
 
 test("host tool groups start lazy by default, beside the shipped lazy set", () => {
 	const lazy = [...resolveLazyGroups(undefined, [...KNOWN_GROUPS, "extra"], ["extra"])].sort();
-	expect(lazy).toEqual([...KNOWN_GROUPS, "extra"].sort());
+	expect(lazy).toEqual([...KNOWN_GROUPS.filter((g) => g !== "lsp"), "extra"].sort());
 });
 
 test("matchesAny: exact names and `prefix*` patterns", () => {

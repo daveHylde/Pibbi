@@ -1,5 +1,5 @@
 /**
- * With lsp lazy (the lean default), pi-lsp still appends a language server's diagnostics to an
+ * With lsp lazy (a host's `lazyGroups` can make it so), pi-lsp still appends a language server's diagnostics to an
  * edit's result: its tool_result hook does not need any lsp_* tool declared.
  */
 import fs from "node:fs";
@@ -15,6 +15,7 @@ process.env.PI_CODING_AGENT_DIR = path.join(home, ".pi", "agent");
 process.env.SLIM_BASELINE = path.join(home, "slim-baseline.json");
 process.env.PI_PIBBI_HOST = path.join(home, "pibbi-host.json");
 fs.mkdirSync(process.env.PI_CODING_AGENT_DIR, { recursive: true });
+fs.writeFileSync(process.env.PI_PIBBI_HOST, JSON.stringify({ lazyGroups: ["lsp"] }));
 const server = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-lsp.mjs");
 const log = path.join(home, "server.log");
 fs.writeFileSync(

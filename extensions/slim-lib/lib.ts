@@ -57,7 +57,7 @@ export const clip = (text: string, max: number) => {
  * ships, so a fresh session declares only the tools outside them (read, bash, edit, write, grep, find,
  * ls, Agent, ask_user_question, task_done, verify_gate, enable_tools, memory_add, memory_search).
  */
-export const DEFAULT_LAZY_GROUPS = ["chrome", "dbg", "lsp", "workflow", "jev", "memory", "mcp", "todo", "recall", "agents", "session", "web"];
+export const DEFAULT_LAZY_GROUPS = ["chrome", "dbg", "workflow", "jev", "memory", "mcp", "todo", "recall", "agents", "session", "web"];
 
 /** The custom entry slim appends when a trigger, not enable_tools, enables a group; /resume and /reload read it back. */
 export const AUTO_ENABLED = "slim-auto-enabled";

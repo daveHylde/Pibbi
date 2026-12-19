@@ -21,12 +21,13 @@ const { DEFAULT_LAZY_GROUPS } = await import("../extensions/slim-lib/lib.ts");
 const ALWAYS_ON = [
 	"read", "bash", "edit", "write", "grep", "find", "ls",
 	"Agent", "ask_user_question", "task_done", "verify_gate", "enable_tools", "memory_add", "memory_search",
+	// The language server: C#/TS navigation and renames lean on it, so it is not left to enable_tools.
+	"lsp_diagnostics", "lsp_definition", "lsp_references", "lsp_hover", "lsp_symbols", "lsp_rename",
 ];
-const LSP = ["lsp_diagnostics", "lsp_definition", "lsp_references", "lsp_hover", "lsp_symbols", "lsp_rename"];
 const DBG = ["dbg_start", "dbg_break", "dbg_clear", "dbg_continue", "dbg_step", "dbg_stack", "dbg_vars", "dbg_eval", "dbg_output", "dbg_stop"];
 /** Every tool a full Pibbi session registers (the 2026-12-19 jobbi baseline, plus the groups that were already lazy). */
 const ALL = [
-	...ALWAYS_ON, ...LSP, ...DBG,
+	...ALWAYS_ON, ...DBG,
 	"mcp", "todo", "vcc_recall", "get_subagent_result", "steer_subagent", "role_session", "handoff_session",
 	"web_fetch", "web_search", "get_search_content",
 	"memory_replace", "memory_remove", "session_search", "skill_manage", "jev", "SubagentWorkflow", "chrome_tab",
@@ -79,11 +80,11 @@ test("the curl and todo rules stay in the default prompt though web and todo are
 	expect([o.toolGuidelines.todo, o.toolGuidelines.web_fetch]).toEqual([[], []]);
 });
 
-test("every shipped group starts lazy, and enable_tools describes and accepts each one", () => {
-	expect([...DEFAULT_LAZY_GROUPS].sort()).toEqual(Object.keys(SHIPPED_GROUPS).sort());
+test("every shipped group but lsp starts lazy, and enable_tools describes and accepts each lazy one", () => {
+	expect([...DEFAULT_LAZY_GROUPS].sort()).toEqual(Object.keys(SHIPPED_GROUPS).filter((g) => g !== "lsp").sort());
 	const enable = load().tools.find((t) => t.name === "enable_tools");
 	const accepted = enable.parameters.properties.group.anyOf.map((g: { const: string }) => g.const);
-	for (const group of Object.keys(SHIPPED_GROUPS)) {
+	for (const group of DEFAULT_LAZY_GROUPS) {
 		expect(enable.description).toContain(`${group} — `);
 		expect(accepted).toContain(group);
 	}
@@ -138,7 +139,7 @@ test("/resume and /reload restore auto-enabled and enable_tools groups", async (
 	const first = load();
 	first.loadout();
 	first.fire("session_compact", { reason: "threshold" });
-	first.fire("tool_result", skillRead("/p/skills/x/SKILL.md", "Use lsp_hover."));
+	first.fire("tool_result", skillRead("/p/skills/x/SKILL.md", "Use dbg_start."));
 	const enableResult = await first.tools.find((t) => t.name === "enable_tools").execute("id", { group: "mcp" });
 	const branch: Entry[] = [
 		...first.entries,
@@ -148,7 +149,7 @@ test("/resume and /reload restore auto-enabled and enable_tools groups", async (
 		const next = load(branch);
 		next.fire(event, { reason: event === "session_start" ? "reload" : undefined });
 		const declared = next.loadout();
-		for (const name of ["vcc_recall", "lsp_hover", "mcp"]) expect(declared).toContain(name);
+		for (const name of ["vcc_recall", "dbg_start", "mcp"]) expect(declared).toContain(name);
 		expect(declared).not.toContain("todo");
 	}
 });
