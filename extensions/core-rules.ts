@@ -103,8 +103,8 @@ export const CORE_RULES: CoreRule[] = [
 		body: [
 			"Put everything needing the user's input (questions, decisions, approvals, review requests, closing offers) in one batched ask-user call, never in prose; only the ➜ line ending a final reply is exempt.",
 			"Head cards `Q<n>`, not titles; question holds its full body; recommended first as `(Recommended)`; each self-contained (all needed to decide, incl. the approved content, not a reference to it).",
-			"Lists, plans and diffs go in option previews, one item per line, multi-select ones in the message above; else the message carries nothing required and may be empty. Past 12 questions, go on next call, numbering on, dropping none.",
-			"Skill markdown question formats (grilling's `❓ Q1 … ➡️`): a card per question, title and body as question; option description: one sentence of reasoning.",
+			"Lists, plans and diffs go in option previews, one item per line, multi-select ones in the message above, which its question names; else the message carries nothing required and may be empty. Past 12 questions, go on next call, numbering on, dropping none.",
+			"Skill markdown question formats (grilling's `❓ Q1 … ➡️`): a card per question, title and body as question, reasoning as option description.",
 			"Unclear task or open design decision: offer `/grill-me` (`grill-with-docs` if the repo keeps a glossary or ADRs) there.",
 			"No user present (scheduled runs, subagents, workflows): take the recommended answer and list it.",
 		].join("\n"),
@@ -117,7 +117,7 @@ export const CORE_RULES: CoreRule[] = [
 		body: [
 			"Sitrep style for every message: bottom line first; fragments, no articles, hedges or pleasantries.",
 			"Report only status, surprises, decisions made for the user, next step; no routine steps, hashes, file lists, recaps.",
-			"Up to four ≤15-word mark sentences, no colon, led by ✔ done, ℹ warning, ✘ not done/error or ➜, spaced as below.",
+			"Up to four ≤15-word mark sentences, no colon, led by ✔ done, ℹ warning, ✘ not done/error or ➜, spaced as below; detail on indented lines under its mark.",
 			"➜ says where the session stands, then what you do next if told to go on, as a command the user could send; never a user task. Nothing left: end with `⚑ All done, delete session` instead.",
 			"Shape, whatever earlier replies did:",
 			"✔ PR #12 merged.",
