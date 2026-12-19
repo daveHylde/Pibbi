@@ -79,7 +79,7 @@ The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
 | `r`, `?`, `q` | Refresh, help, quit; with `--train`, quitting stops the train, asking first while PRs are queued; `ctrl+c` quits without asking |
 
 Messages follow the org chart: `M` and `a` go to `herr-nilsson-<repo>`, your PA. `e`, `x` and `t` are plain work
-orders and go to `lille-gubben-<repo>` (both lowercased), which tells herr-nilsson the outcome. No key messages an
+orders and go to `lille-gubben-<repo>` (both lowercased); the board shows the outcome. No key messages an
 implementation session or any other worker directly. Both on this machine: into the receiver's inbox when it has claimed one (`mail.sh claim`, in `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/`), so nothing is typed into the input field you may be writing in, else through `herdr agent prompt`.
 
 ## The nilsson JSON

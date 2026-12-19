@@ -130,7 +130,7 @@ test("herr-nilsson is the user's PA and way in: it does no work, forwards asks t
 	assert.match(body, /\*\*executive decisions\*\*: anything granting authority \(production, publishing, deleting data, access, spending money\)/);
 	// Communication follows the org chart.
 	assert.match(body, /The only message paths: user ↔ you ↔ lille-gubben ↔ implementation session ↔ its ticket subagents; plus user ↔ spec sessions, the user's own working sessions, which you start and which report to you\. Nobody skips a level/);
-	assert.match(body, /\*\*Only you notify the user\.\*\* The user may also talk to lille-gubben directly in its pane \(operations\); lille-gubben then tells you in one line what they asked/);
+	assert.match(body, /\*\*Only you notify the user\.\*\* The user may also talk to lille-gubben directly in its pane \(operations\); lille-gubben logs what they asked in the ledger, where you read it/);
 	assert.doesNotMatch(body, /only channel|the one pane they talk to/);
 	assert.match(body, /goes to lille-gubben \*\*verbatim\*\*: `<mail> send lille-gubben-<repo> 'from herr-nilsson: user asks: <their words, unchanged>'`/);
 	assert.match(body, /never reword, summarise or translate the ask/);
@@ -164,7 +164,7 @@ test("issues split by readiness: herr-nilsson takes the user through every issue
 	assert.match(lg, /Never start work on one of those/);
 	assert.match(lg, /\*\*A spec\*\* \(a ready-for-agent issue whose tickets name it as their parent\): \*\*never start it unasked\.\*\* Mail herr-nilsson `from lille-gubben: start spec #<n>\? <title>; I recommend/);
 	assert.match(lg, /start it only on `from herr-nilsson: yes: start spec #<n>`, the user's yes relayed down/);
-	assert.match(lg, /\*\*A standalone ticket\*\* \(ready-for-agent, no parent spec\): pick it up without asking and hand it off as a one-ticket spec \(Hand-off, with `<n>` the ticket\), and tell herr-nilsson in one line/);
+	assert.match(lg, /\*\*A standalone ticket\*\* \(ready-for-agent, no parent spec\): pick it up without asking and hand it off as a one-ticket spec \(Hand-off, with `<n>` the ticket\)\./);
 	assert.match(lg, /\*\*`spec #<n> ready <url>`\*\* from herr-nilsson: a spec session published spec `#<n>` with its tickets\. Ask before you start it \(Permission\)/);
 });
 
@@ -173,7 +173,8 @@ test("herr-nilsson takes the user through their queue one item at a time and alo
 	assert.match(body, /## One at a time The user.s queue is the board.s \*\*Waiting on you\*\*, in lille-gubben.s priority order, top first/);
 	assert.match(body, /\*\*Present only the top item\*\*: what it is, why it matters, your recommendation, and the one action needed/);
 	assert.match(body, /\*\*Next item\*\* only after that one is resolved or the user says skip or later/);
-	assert.match(body, /\*\*Nothing pending\*\* → say so in one line/);
+	assert.match(body, /\*\*Nothing waits\*\* \(the queue is empty, or lille-gubben mails `idle`\) → offer the user triage in one ask-user card: one question per item, your recommendation first/);
+	assert.match(body, /The items: needs-triage and ready-for-human issues, and stale ready-for-agent ones \(open, held by no session on the board, and on neither `plan` nor the queue\)/);
 	assert.match(body, /`⚑ <n> waiting on you, now: <what>`/);
 	assert.match(body, /only when the queue goes from empty to non-empty or an executive decision is urgent\. Nobody else pings the user/);
 	assert.doesNotMatch(body, /`ask:`|answered:/);
@@ -238,16 +239,31 @@ test("lille-gubben runs operations: sole writer of the ledger and board, follows
 	assert.match(body, /rewritten whole \(write a temp file, then `mv`\) after every ledger write and every train report/);
 	assert.match(body, /The only message paths: user ↔ herr-nilsson ↔ you ↔ implementation session ↔ its ticket subagents; plus user ↔ spec sessions/);
 	assert.match(body, /\*\*Down\*\*: you message your implementation sessions only; never a session's ticket subagents/);
-	assert.match(body, /\*\*The user\*\* may talk to you directly in your pane: answer them there, and tell herr-nilsson in one line what they asked/);
+	assert.match(body, /\*\*The user\*\* may talk to you directly in your pane: answer them there, and log the ask in the ledger, where herr-nilsson reads it/);
 	assert.match(body, /Otherwise \*\*you never address the user\*\*: no `herdr notification show`, no sound; only herr-nilsson notifies them/);
 	assert.match(body, /`<mail> send herr-nilsson-<repo> 'from lille-gubben: decide: <question>; options: …; I recommend <…> because <…>'`/);
-	assert.match(body, /`user asks: …` is the user's ask, verbatim: take it in like any new work \(Intake\) and tell herr-nilsson in one line what you took on/);
+	assert.match(body, /`user asks: …` is the user's ask, verbatim: take it in like any new work \(Intake\); what came of it goes in its goal's `done:` summary/);
 	assert.match(body, /mail herr-nilsson `from lille-gubben: waiting: <what>, place <tab>, unblocks <what>, my recommendation <…>`: it pings the user, you never do/);
 	assert.doesNotMatch(body, /herdr notification show "/);
 	const schema = fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8");
 	for (const key of ['"version": 1', '"merge_mode"', '"waiting"', '"kids"', '"owners"', '"plan"', '"role": "implementation"', '"role": "spec"']) assert.ok(schema.includes(key), `board JSON lacks ${key}`);
 	assert.doesNotMatch(schema, /subagent <id>|"kind": "subagent"|\| `m` \|/);
 	for (const msg of ["`user: merge mode <mode>`", "`user: enqueue #N`", "`user: dequeued #N`"]) assert.ok(body.includes(msg), `no handling of ${msg}`);
+});
+
+test("lille-gubben mails herr-nilsson only decisions, waiting items, done summaries, incidents and idle; herr-nilsson tells the user only what has CEO value", () => {
+	const lg = LG();
+	assert.match(lg, /\*\*Up\*\*: you mail herr-nilsson only .*, and only what the user acts on or needs to know: - `decide:` escalations \(Answer\), with `start spec #<n>\?` \(Permission\) and `needs spec:` \(Intake\); - `waiting:` items, steps for the user among them/);
+	assert.match(lg, /`done: <goal or spec>` once it is confirmed finished: one batched summary of everything routine that happened for it/);
+	assert.match(lg, /`incident:` production incidents and risks, and what breaks the org itself/);
+	assert.match(lg, /`idle` when nothing waits on the user: Waiting on you is empty and no `decide:` is open with herr-nilsson; once each time it empties/);
+	assert.match(lg, /Routine events \(a merge, a session started, a cleanup, an install, a relay of what someone said\) go in the ledger and on the board, and into their goal's `done:` summary/);
+	assert.match(lg, /\*\*Nothing waits on the user\*\* → `idle` to herr-nilsson \(Up\), once until something waits again/);
+	assert.doesNotMatch(lg, /tell herr-nilsson (in )?one line|tell herr-nilsson the outcome|tell herr-nilsson once|user asked me/);
+	const hn = HN();
+	assert.match(hn, /\*\*lille-gubben mails you\*\* only `decide:` .*`waiting:` .*`done: <goal or spec>` .*`incident:` .*and `idle` \(nothing waits on the user\)\. Routine events \(merges, starts, cleanups, installs, relays\) stay in the ledger and on the board/);
+	assert.match(hn, /\*\*You tell the user only what has CEO value\*\*/);
+	assert.doesNotMatch(hn, /taking over: …` line|tells you the outcome|tells you when it picks one up|what it took on/);
 });
 
 test("lille-gubben implements specs: it hands each ready spec to one implementation session and never grills or writes specs", () => {
@@ -278,7 +294,7 @@ test("lille-gubben claims its inbox, takes over a run and reads the board back e
 	assert.match(body, /Mail sent while no lille-gubben ran waits in the mailbox and arrives once you claim it/);
 	assert.match(body, /\*\*Take over\.\*\* The ledger exists → this is a run to take over/);
 	assert.match(body, /`herdr agent list` \(and every machine's\), `gh pr list`, `git -C <checkout> worktree list`, the train's status/);
-	assert.match(body, /`from lille-gubben: taking over: <N> workers, <M> PRs, <K> waiting`/);
+	assert.doesNotMatch(body, /taking over: <N> workers/);
 	assert.match(body, /After each batch of messages, run `<skill dir>\/capacity\.sh` and `<dash> snapshot`, and scan them with the ledger\. A quiet org still gets a pass: Pibbi's inbox extension wakes you with a `drive:` message after 5 minutes without one/);
 	assert.match(body, /\*\*Idle or silent\*\*: an implementation session idle with tickets left on its frontier, or silent past its rhythm → nudge it for state/);
 	assert.match(body, /Dead → start a fresh one on the same spec \(Hand-off\): it resumes from the spec branch's `RESUME\.md`/);
@@ -292,7 +308,7 @@ test("lille-gubben claims its inbox, takes over a run and reads the board back e
 test("lille-gubben rolls kids into reporting to it, owns the merge train and its reports", () => {
 	const body = LG();
 	assert.match(body, /cwd is the repo's checkout or one of its worktrees \(folder `<Repo>` or `<Repo>\.<branch>`/);
-	assert.match(body, /sits in another workspace is \*\*misplaced\*\*: tell herr-nilsson once; do not adopt it/);
+	assert.match(body, /sits in another workspace is \*\*misplaced\*\*: note it in the ledger; do not adopt it/);
 	assert.match(body, /Never ask the user and never notify them: send lille-gubben your questions/);
 	assert.match(body, /any step only the user can do \(a click, a sign-in, a check in the browser, a value to fetch\) as `steps: …`/);
 	assert.match(body, /report `ready #<PR>` to lille-gubben-<repo> and stop watching the PR: no \/ship or \/steward watch, never `gh pr update-branch`/);
@@ -325,7 +341,7 @@ test("lille-gubben turns the user's own steps into a wizard tab that herr-nilsso
 	assert.match(body, /remove it yourself from the checkout \(`wt remove -D <branch>`\) only when its PR is merged or closed and `git -C <worktree> status --porcelain` prints nothing; otherwise it goes on Waiting on you/);
 	assert.match(body, /`herdr \[--machine <label>\] tab close <tab>` for the kid's, implementation session's or wizard's tab once nothing in it is working or blocked\. Never herr-nilsson's tab/);
 	assert.match(body, /\*\*Leftovers\*\* → [^.]*→ Cleanup\./);
-	assert.match(body, /Mark it done, tell herr-nilsson in one line, then Cleanup\./);
+	assert.match(body, /Mark it done, then Cleanup\./);
 });
 
 test("/implement adds only the published ticket, its worktree, resume, RESUME.md, testing skill, core-goal findings, seams, brief vs. ticket, narrowed proposal and one review", () => {
