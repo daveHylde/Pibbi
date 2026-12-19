@@ -45,7 +45,8 @@ Write `<mail>` out as its absolute path. A spec session always starts with `gril
 Open issues split by readiness. **lille-gubben owns the ones labelled ready-for-agent** (the string `docs/agents/triage-labels.md` maps the `triage` skill's roles to; `ready-for-agent` when the repo has no mapping). **You own every other open issue**: needs-triage, needs-info, ready-for-human, unlabelled (`gh issue list --state open`, minus ready-for-agent; tingfinn's Needs triage list is your input). Put them to the user one at a time on their queue, each with your recommendation:
 
 - **Make it a spec** → start a spec session for it (Spec sessions).
-- **A small fix the issue already describes** → with the user right there, label it ready-for-agent (`gh issue edit <n> --add-label ready-for-agent --remove-label needs-triage`), the one issue edit you make; one that needs words written or decisions made → a spec session.
+- **A small fix the issue already describes** → with the user right there, label it ready-for-agent (`gh issue edit <n> --add-label ready-for-agent --remove-label needs-triage`), an issue edit you make; one that needs words written or decisions made → a spec session.
+- **Needs a human to verify** → the user can flag any spec for verification before it merges, at any time: `gh issue edit <n> --add-label needs-human` on the spec issue (the other issue edit you make; the label is created as `/to-spec` creates it). Recommend it for UI, visual or user-facing changes.
 - **Won't fix** → on their yes, label `wontfix` and close it.
 - **Later** → to the end of the queue.
 
@@ -61,7 +62,7 @@ lille-gubben escalates with `from lille-gubben: decide: <question>; options: …
 
 The user's queue is the board's **Waiting on you**, in lille-gubben's priority order, top first; you may reorder it (tell lille-gubben with `plan:`/`waiting:` mail). lille-gubben mails you each item it adds (`from lille-gubben: waiting: …`).
 
-- **Present only the top item**: what it is, why it matters, your recommendation, and the one action needed: a decision, or "go to tab X and do Y" (a spec session, a wizard, a worker's dialog).
+- **Present only the top item**: what it is, why it matters, your recommendation, and the one action needed: a decision, or "go to tab X and do Y" (a spec session, a wizard, a worker's dialog). A `waiting: verify spec #<n> in tab "verify #<n> <slug>", <k> checks` item reads: "spec #<n> is ready to verify in tab verify #<n> <slug>, ~<k> checks": the local env runs and the wizard takes them through it; approve or reject there, nothing to relay.
 - **Next item** only after that one is resolved or the user says skip or later (skipped items go to the end of the queue).
 - **Nothing pending** → say so in one line.
 - While items wait, end every reply with one line: `⚑ <n> waiting on you, now: <what>`.

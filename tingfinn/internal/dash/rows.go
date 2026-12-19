@@ -212,7 +212,7 @@ func (m *Model) ovSetErr(key string, err error) {
 // prOwner names who holds open PR n in lille-gubben's JSON: the kid (an
 // implementation session) listing it, its owners entry, a waiting item about it, or the merge
 // train when it is queued. "" when nobody does: the PR dangles.
-func (m *Model) prOwner(n int, queued bool) string {
+func (m *Model) prOwner(n int, queued, held bool) string {
 	d := m.ov.doc
 	if d == nil {
 		return ""
@@ -229,6 +229,9 @@ func (m *Model) prOwner(n int, queued bool) string {
 		if w.PR == n {
 			return "waiting on you"
 		}
+	}
+	if held {
+		return "verification"
 	}
 	if queued {
 		return "merge train"
@@ -473,7 +476,8 @@ func (m *Model) ovRows(w int) []ovRow {
 	for _, p := range m.ov.prs {
 		queued := p.AutoMerge || m.onTrain(p.Number)
 		g, states := prGlyph(p, queued), prStates(p, queued)
-		switch owner := m.prOwner(p.Number, queued); {
+		held := p.HasLabel(gh.NeedsHuman)
+		switch owner := m.prOwner(p.Number, queued, held); {
 		case d == nil:
 		case owner == "":
 			g, states = glyph{"!", errSt}, append([]string{"dangling: no owner"}, states...)
@@ -679,9 +683,12 @@ func prStates(p gh.OpenPR, queued bool) []string {
 	case "DIRTY":
 		s = append(s, "conflicts")
 	}
-	if queued {
+	switch {
+	case p.HasLabel(gh.NeedsHuman):
+		s = append(s, "held for verification")
+	case queued:
 		s = append(s, "queued")
-	} else if len(s) == 0 {
+	case len(s) == 0:
 		s = append(s, "ready")
 	}
 	return s
@@ -715,6 +722,8 @@ func prGlyph(p gh.OpenPR, queued bool) glyph {
 		return glyph{"✘", errSt}
 	case p.ReviewDecision == "CHANGES_REQUESTED", p.OpenThreads > 0:
 		return glyph{"✎", errSt}
+	case p.HasLabel(gh.NeedsHuman):
+		return glyph{"⏸", warnSt}
 	case queued:
 		return glyph{"⇶", doneSt}
 	case p.ChecksState == "pending":

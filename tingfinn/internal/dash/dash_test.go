@@ -146,6 +146,8 @@ func TestGlyphs(t *testing.T) {
 		{gh.OpenPR{ChecksState: "pending"}, false, "◐"},
 		{gh.OpenPR{MergeState: "BEHIND"}, false, "↓"},
 		{gh.OpenPR{}, false, "✔"},
+		{gh.OpenPR{Labels: []string{"needs-human"}}, true, "⏸"},
+		{gh.OpenPR{Labels: []string{"Needs-Human"}, ChecksState: "fail"}, false, "✘"},
 	} {
 		if g := prGlyph(c.p, c.queued); g.mark != c.want {
 			t.Errorf("prGlyph(%+v, %v) = %q, want %q", c.p, c.queued, g.mark, c.want)
@@ -761,5 +763,28 @@ func TestCapacityRunsTheScript(t *testing.T) {
 	}
 	if _, _, err := Capacity(cx, script("exit 3")); err == nil {
 		t.Error("exit 3 is no error")
+	}
+}
+
+// A needs-human PR is held for verification: never dangling, never shown as
+// ready or queued.
+func TestDashNeedsHumanHeldForVerification(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.ov.prs = append(m.ov.prs, gh.OpenPR{Number: 50, Title: "Dark mode", Author: "ann", Labels: []string{"ui", "needs-human"}},
+		gh.OpenPR{Number: 51, Title: "Queued look", Author: "ann", AutoMerge: true, Labels: []string{"needs-human"}})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 80})
+	s := screenText(m)
+	for _, want := range []string{"⏸ #50 Dark mode (ann) · held for verification, owner verification", "⏸ #51 Queued look (ann) · held for verification, owner verification"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q:\n%s", want, s)
+		}
+	}
+}
+
+func TestOpenPRsReadsLabels(t *testing.T) {
+	f := &fakeRunner{canned: map[string]string{"api graphql": `{"data":{"repository":{"pullRequests":{"nodes":[{"number":7,"title":"x","author":{"login":"a"},"mergeStateStatus":"CLEAN","commits":{"nodes":[]},"reviewThreads":{"nodes":[]},"labels":{"nodes":[{"name":"needs-human"}]}}]}}}}`}}
+	prs, err := gh.New(f, "o/r").OpenPRs(context.Background())
+	if err != nil || len(prs) != 1 || !prs[0].HasLabel("needs-human") || prs[0].HasLabel("ui") {
+		t.Errorf("OpenPRs = %+v, %v", prs, err)
 	}
 }

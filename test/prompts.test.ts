@@ -156,7 +156,7 @@ test("issues split by readiness: herr-nilsson takes the user through every issue
 	const hn = HN();
 	assert.match(hn, /\*\*lille-gubben owns the ones labelled ready-for-agent\*\* \(the string `docs\/agents\/triage-labels\.md` maps the `triage` skill's roles to; `ready-for-agent` when the repo has no mapping\)\. \*\*You own every other open issue\*\*: needs-triage, needs-info, ready-for-human, unlabelled/);
 	assert.match(hn, /\*\*Make it a spec\*\* → start a spec session for it/);
-	assert.match(hn, /`gh issue edit <n> --add-label ready-for-agent --remove-label needs-triage`\), the one issue edit you make/);
+	assert.match(hn, /`gh issue edit <n> --add-label ready-for-agent --remove-label needs-triage`\), an issue edit you make/);
 	assert.match(hn, /Your goal: everything the user wants done becomes ready for an agent/);
 	assert.match(hn, /on their yes mail `<mail> send lille-gubben-<repo> 'from herr-nilsson: yes: start spec #<n>'`\. The user saying "implement spec #<n>" is the yes/);
 	const lg = LG();
@@ -364,7 +364,7 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 test("/implement-spec has no herdr modes, only spec gate, integration branch, resume, RESUME.md, committed red check, verify_gate and lille-gubben's reporting line", () => {
 	const prompt = prompts().get("implement-spec")!;
 	const rules = [...prompt.body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
-	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end.", "Started by lille-gubben.", "Capacity."]);
+	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end.", "Started by lille-gubben.", "Verify wizard.", "Capacity."]);
 	assert.match(prompt.body.replace(/\s+/g, " "), /Given a published ticket with no parent spec, treat it as a one-ticket spec: the ticket is the spec and its only ticket/);
 	assert.match(prompt.body.replace(/\s+/g, " "), /Start the frontier as wide as the machine allows, not a fixed number at a time: before each new ticket subagent run lille-gubben's `capacity\.sh`/);
 	// Communication follows the org chart: a session lille-gubben starts never reaches past it to the user.
@@ -388,6 +388,32 @@ test("no prompt wrapper refers to a step of Matt's skill by number", () => {
 	for (const [name, prompt] of prompts()) {
 		assert.doesNotMatch(prompt.body, /\bsteps? \d|\(\d\)|step's? #\d/i, `prompts/${name}.md numbers a skill step`);
 	}
+});
+
+test("a spec the user verifies gets a verify wizard, a local env and a tab, and merges only on their approval; needs-human forces it in every merge mode", () => {
+	const lg = LG();
+	assert.match(lg, /A spec PR the user verifies before it merges: under `none`, or one `safe-only` would ask about, or any spec labelled `needs-human`/);
+	assert.match(lg, /a spec PR whose spec issue or PR carries it goes through Verify \*\*whatever the merge mode\*\*, `all` included; never queue it before the user approves\. The merge train pulls a queued PR labelled `needs-human` as a second guard/);
+	assert.match(lg, /reports `ready #<pr> verify: <wizard path>, <k> checks`, the wizard at `\/tmp\/lille-gubben-<repo>-verify-<n>\.sh`/);
+	assert.match(lg, /while Capacity says go \(a local env counts as heavy load\) and the repo's `spin-up-local` supports another one at once/);
+	assert.match(lg, /`wt switch --no-cd --create --yes verify-<n> --base origin\/<head branch>`, and the repo's `spin-up-local` skill there/);
+	assert.match(lg, /herdr tab create --workspace <ws> --cwd <verify worktree> --label "verify #<n> <slug>" --no-focus/);
+	assert.match(lg, /VERIFY_URLS='<urls>' ENV_FILE=\/tmp\/lille-gubben-<repo>-verify-<n>\.result bash \/tmp\/lille-gubben-<repo>-verify-<n>\.sh; <mail> send lille-gubben-<repo> \\"from wizard verify-<n>: exit \\\$\?\\"/);
+	assert.match(lg, /<mail> send herr-nilsson-<repo> 'from lille-gubben: waiting: verify spec #<n> in tab "verify #<n> <slug>", <k> checks'/);
+	assert.match(lg, /\*\*approve\*\* → remove `needs-human` from the spec issue and the PR \(`gh issue edit <n> --remove-label needs-human`, `gh pr edit <pr> --remove-label needs-human`\), queue the PR/);
+	assert.match(lg, /stop the env with the repo's `stop-local` skill, close the tab, `wt remove -D verify-<n>`/);
+	assert.match(lg, /\*\*reject\*\*, or no verdict → the label stays; send `REASON` to the implementation session as fix work/);
+	assert.match(lg, /Ready → a spec PR the user verifies goes to Verify/);
+	const spec = prompts().get("implement-spec")!.body.replace(/\s+/g, " ");
+	assert.match(spec, /When the kickoff says `write a verify wizard`, or the spec issue is labelled `needs-human`: label the spec PR `needs-human` too/);
+	assert.match(spec, /its first stage shows the local env's URLs from `\$VERIFY_URLS`; then one stage per acceptance criterion, from the spec, the tickets and the diff, nothing invented/);
+	assert.match(spec, /its last stage asks approve or reject with notes and records `VERDICT=approve\|reject` and `REASON=…` with `write_env`/);
+	const toSpec = prompts().get("to-spec")!.body.replace(/\s+/g, " ");
+	assert.match(toSpec, /\*\*Needs a human to verify\?\*\* Before publishing, ask the user whether a human must verify the result before it merges; recommend yes for any UI, visual or user-facing behaviour change/);
+	assert.match(toSpec, /`gh label create needs-human --color FBCA04 --description "Agents implement; a human verifies before merge"`/);
+	const hn = HN();
+	assert.match(hn, /"spec #<n> is ready to verify in tab verify #<n> <slug>, ~<k> checks"/);
+	assert.match(hn, /\*\*Needs a human to verify\*\* → the user can flag any spec for verification before it merges, at any time: `gh issue edit <n> --add-label needs-human`/);
 });
 
 test("/implement is internal to /implement-spec: only an implementation session starts it", () => {

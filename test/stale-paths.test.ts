@@ -31,6 +31,7 @@ const OTHER_REPO_SPANS = new Set([
 	// Where setup-matt-pocock-skills writes the user's repo's triage-label mapping.
 	"skills/pibbi/herr-nilsson/SKILL.md: docs/agents/triage-labels.md",
 	"skills/pibbi/lille-gubben/SKILL.md: docs/agents/triage-labels.md",
+	"prompts/to-spec.md: docs/agents/triage-labels.md",
 ]);
 /** `docs/wip/` holds per-branch scratch (RESUME.md) that is deleted before merge, so it exists only mid-branch. */
 const SCRATCH = /^docs\/wip\//;

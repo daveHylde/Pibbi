@@ -7,7 +7,8 @@
 # A PR is pulled from the train (auto-merge off) and reported when it:
 #   - fails a check twice on one head commit level with main (the first failure reruns the failed jobs once);
 #   - conflicts with main (DIRTY);
-#   - stays BLOCKED with no check failing or running for 3 rounds (review or threads open).
+#   - stays BLOCKED with no check failing or running for 3 rounds (review or threads open);
+#   - is labelled needs-human: a human verifies it in a verify wizard first, then the label comes off.
 # Reports (pulled, merged) go to --notify through herr-nilsson's mail.sh: into its inbox when it has
 # claimed one, else through `herdr agent prompt`. One that fails (agent busy with its user) is retried
 # next round. Without --notify they are only logged.
@@ -82,20 +83,21 @@ flush_outbox() {
   if [ ${#rest[@]} -gt 0 ]; then printf '%s\n' "${rest[@]}" >"$state/outbox"; else : >"$state/outbox"; fi
 }
 
-pull() { # pull N REASON
+pull() { # pull N REASON [UNTIL]: UNTIL ends the report's "queue it again once …" (default: fixed)
   gh pr merge "$1" --disable-auto >/dev/null 2>&1
   rm -f "$state/green-blocked-$1"
   pulled[$1]=1
   last_pulled=$(jq -nc --argjson pr "$1" --arg at "$(now)" --arg reason "$2" '{pr: $pr, at: $at, reason: $reason}')
-  report "pulled #$1 from the train: $2. Auto-merge is off; queue it again once fixed."
+  report "pulled #$1 from the train: $2. Auto-merge is off; queue it again once ${3:-fixed}."
 }
 
 end=$((SECONDS + hours * 3600))
 touch "$state/tracked"
 while :; do
-  prs=$(gh pr list --state open --limit 100 --json number,title,autoMergeRequest,mergeStateStatus,headRefOid) \
+  prs=$(gh pr list --state open --limit 100 --json number,title,autoMergeRequest,mergeStateStatus,headRefOid,labels) \
     && shown=$prs || prs='[]'
   queued=$(jq -r '.[] | select(.autoMergeRequest != null) | "\(.number) \(.mergeStateStatus) \(.headRefOid)"' <<<"$prs")
+  held=$(jq -r '.[] | select(.autoMergeRequest != null) | select([.labels[]?.name | ascii_downcase] | index("needs-human")) | .number' <<<"$prs")
   ci=() pulled=()
 
   # Tracked PRs that left the queue: merged, closed, or auto-merge turned off by someone.
@@ -114,6 +116,7 @@ while :; do
   while read -r n mss sha; do
     [ -z "$n" ] && continue
     grep -qx "$n" "$state/tracked" || echo "$n" >>"$state/tracked"
+    if grep -qx "$n" <<<"$held"; then pull "$n" "it is labelled needs-human: a human verifies it first" "approved"; continue; fi
     if [ "$mss" = DIRTY ]; then pull "$n" "it conflicts with main"; continue; fi
     # A BEHIND PR cannot merge: its checks are levelling's business, so they neither block nor count.
     if [ "$mss" = BEHIND ]; then behind+="$n"$'\n'; continue; fi

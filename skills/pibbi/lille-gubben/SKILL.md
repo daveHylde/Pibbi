@@ -93,6 +93,8 @@ herdr agent start spec<n>-owner --kind pi --pane "$pane"
 herdr agent prompt spec<n>-owner "/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user"
 ```
 
+Append `; write a verify wizard` to the kickoff when the spec will be verified (Verify).
+
 Write `<mail>` out as its absolute path. That one `agent prompt` is its brief; from then on it reports by mail and you reach it with `herdr agent prompt spec<n>-owner "from lille-gubben: …"`. It delivers the spec the `implement-spec` way: one fresh background subagent per ticket on the spec's integration branch, its one review, the spec PR. It mails you `ready #<pr>`, `stuck: …`, `decide: …` with options and its recommendation, and `cleaned #<pr>` after the merge; its ticket subagents escalate to it, never to you. Record it in the ledger and on the board at start (`role: "implementation"`, `issue` the spec).
 
 Sessions run on this machine. An adopted kid on another `herdr machine list` machine stays where it runs.
@@ -152,14 +154,33 @@ You own the repo's merge train (the `merge-train` skill). Queuing a PR for auto-
 
 - `all`: queue every PR a worker reports ready, without asking.
 - `safe-only`: queue a ready PR unasked only when it is low-risk: it touches no migrations, no infra/CI/deploy config, no dependency manifests or lockfiles, no auth or secrets code, and deletes no public API. Any other PR goes as under `none`.
-- `none`: every ready PR goes to herr-nilsson as a `decide:` (worker, goal, PR link, CI and review state; batched when several are ready) and a Waiting on you item, and is queued only on a yes.
+- `none`: every ready PR goes to herr-nilsson as a `decide:` (worker, goal, PR link, CI and review state; batched when several are ready) and a Waiting on you item, and is queued only on a yes. A spec PR goes through Verify instead: the user's approval is the yes.
 
-**On `ready #N`**: check the PR: CI green (`gh pr checks <N>`) and no unresolved review threads (`gh api graphql -f query='query{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<N>){reviewThreads(first:100){nodes{isResolved}}}}}' --jq '[.. | .isResolved? | select(. == false)] | length'` prints `0`). Not ready → tell the worker what is missing. Ready → apply the merge mode, then `gh pr merge <N> --squash --auto` (the repo's merge method if not squash); the branch is now the train's. Then make sure the train runs. tingfinn runs it as its child (`--train`), reporting to you, so it runs while that pane does and stops when the board quits. Pane gone → ask herr-nilsson to restore its layout. Pane up but its train not running (stopped after its 12 h, or the status line says it refused or cannot start) → `herdr pane send-keys <pane> q`, then rerun the board command from herr-nilsson's Layout. No board (its build failed) → if `/tmp/merge-train-<repo>.pid` is missing or `kill -0 $(cat /tmp/merge-train-<repo>.pid)` fails, start the train as your own background process from the repo's checkout:
+**`needs-human`** (a flag label beside `ready-for-agent`, the repo's own name for it when `docs/agents/triage-labels.md` has a Flag labels table): a spec PR whose spec issue or PR carries it goes through Verify **whatever the merge mode**, `all` included; never queue it before the user approves. The merge train pulls a queued PR labelled `needs-human` as a second guard.
+
+**On `ready #N`**: check the PR: CI green (`gh pr checks <N>`) and no unresolved review threads (`gh api graphql -f query='query{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<N>){reviewThreads(first:100){nodes{isResolved}}}}}' --jq '[.. | .isResolved? | select(. == false)] | length'` prints `0`). Not ready → tell the worker what is missing. Ready → a spec PR the user verifies goes to Verify; otherwise apply the merge mode, then `gh pr merge <N> --squash --auto` (the repo's merge method if not squash); the branch is now the train's. Then make sure the train runs. tingfinn runs it as its child (`--train`), reporting to you, so it runs while that pane does and stops when the board quits. Pane gone → ask herr-nilsson to restore its layout. Pane up but its train not running (stopped after its 12 h, or the status line says it refused or cannot start) → `herdr pane send-keys <pane> q`, then rerun the board command from herr-nilsson's Layout. No board (its build failed) → if `/tmp/merge-train-<repo>.pid` is missing or `kill -0 $(cat /tmp/merge-train-<repo>.pid)` fails, start the train as your own background process from the repo's checkout:
 
 ```bash
 setsid nohup <merge-train skill dir>/merge-train.sh --notify lille-gubben-<repo> > /tmp/merge-train-<repo>.log 2>&1 < /dev/null &
 echo $! > /tmp/merge-train-<repo>.pid
 ```
+
+## Verify
+
+A spec PR the user verifies before it merges: under `none`, or one `safe-only` would ask about, or any spec labelled `needs-human` (Merge train). Start its implementation session with `write a verify wizard` in the kickoff, or tell it so before it finishes; it labels the PR `needs-human` when the spec issue has it, and reports `ready #<pr> verify: <wizard path>, <k> checks`, the wizard at `/tmp/lille-gubben-<repo>-verify-<n>.sh` (`<n>` the spec): a summary of what changed, one stage per acceptance criterion (where to look, what to do, what to see; visual checks first), its first stage showing `$VERIFY_URLS` and its last recording `VERDICT=approve|reject` and `REASON=…` with `write_env`.
+
+1. **Local env**, while Capacity says go (a local env counts as heavy load) and the repo's `spin-up-local` supports another one at once (its ports and containers; else queue it on `plan`): a worktree on the PR head, `wt switch --no-cd --create --yes verify-<n> --base origin/<head branch>`, and the repo's `spin-up-local` skill there. Note the URLs it serves.
+2. **Verify tab** in the repo's workspace, then mail herr-nilsson and put it on Waiting on you with `pr` the spec PR and place `verify #<n> <slug>`; end your turn:
+
+```bash
+pane=$(herdr tab create --workspace <ws> --cwd <verify worktree> --label "verify #<n> <slug>" --no-focus | jq -r .result.root_pane.pane_id)
+herdr pane run "$pane" "VERIFY_URLS='<urls>' ENV_FILE=/tmp/lille-gubben-<repo>-verify-<n>.result bash /tmp/lille-gubben-<repo>-verify-<n>.sh; <mail> send lille-gubben-<repo> \"from wizard verify-<n>: exit \$?\""
+<mail> send herr-nilsson-<repo> 'from lille-gubben: waiting: verify spec #<n> in tab "verify #<n> <slug>", <k> checks'
+```
+
+3. **`from wizard verify-<n>: exit …`**: read `VERDICT` and `REASON` from `/tmp/lille-gubben-<repo>-verify-<n>.result`.
+   - **approve** → remove `needs-human` from the spec issue and the PR (`gh issue edit <n> --remove-label needs-human`, `gh pr edit <pr> --remove-label needs-human`), queue the PR (`gh pr merge <pr> --squash --auto`; the approval is the merge-mode yes), stop the env with the repo's `stop-local` skill, close the tab, `wt remove -D verify-<n>`, delete the three files and drop the item.
+   - **reject**, or no verdict → the label stays; send `REASON` to the implementation session as fix work (`from lille-gubben: verify rejected #<pr>: <REASON>`). Its next `ready` starts a fresh round: wizard updated, env refreshed from the new head.
 
 **Train reports** arrive as `from merge-train (<repo>): …`:
 
