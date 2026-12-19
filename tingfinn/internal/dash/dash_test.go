@@ -59,7 +59,8 @@ const (
 		`{"number":44,"title":"Orphan","author":{"login":"carl"},"mergeStateStatus":"CLEAN","commits":{"nodes":[]},"reviewThreads":{"nodes":[]}}]}}}}`
 	nilssonJSON = `{"version":1,"repo":"o/r","end_goal":"ship the dashboard","merge_mode":{"mode":"safe-only","set_at":"2026-12-18"},
 "waiting":[{"tab":"kid-a","what":"approve the schema","unblocks":"kid-a on #5"}],
-"kids":[{"name":"kid-a","issue":5,"title":"Overview tab","state":"working","pr":43,"asks":"build it","next":"write tests"}],
+"kids":[{"name":"kid-a","issue":5,"title":"Overview tab","state":"working","pr":43,"asks":"build it","next":"write tests"},
+ {"name":"grill-search","kind":"session","role":"spec","title":"Search","state":"grilling"}],
 "plan":[{"item":"actions","parallel_with":["docs"]}]}`
 )
 
@@ -104,7 +105,7 @@ func TestDashSections(t *testing.T) {
 		"✘ #43 Fix bug (bob) · CI failing, 1 open threads",
 		"Plan ahead", "1. actions (parallel with docs)",
 		"Merge train", "running", "1. #42 Add feature", "next to land: #42", "last merged: #40",
-		"Needs triage", "#9 Untriaged thing",
+		"Needs triage · herr-nilsson's", "#9 Untriaged thing",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("overview missing %q:\n%s", want, s)
@@ -461,6 +462,14 @@ func TestDashDanglingPRs(t *testing.T) {
 
 // Communication follows the org chart: no key messages a worker session
 // directly, so there is no m.
+// A spec session herr-nilsson started is on the board as a kid, so it never dangles.
+func TestDashSpecSessionRow(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	if s := screenText(m); !strings.Contains(s, "grill-search (no tab) · spec session · Search · grilling") {
+		t.Errorf("spec session row missing:\n%s", s)
+	}
+}
+
 func TestDashNoDirectWorkerMessage(t *testing.T) {
 	m, _, h := overviewTest(t)
 	selectRow(t, m, "[2] kid-a · working")

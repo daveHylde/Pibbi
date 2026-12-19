@@ -498,7 +498,7 @@ func (m *Model) ovRows(w int) []ovRow {
 		}
 	}
 	if len(tri) > 0 {
-		b.head("Needs triage")
+		b.head("Needs triage · herr-nilsson's")
 		for _, x := range tri {
 			b.item(ovRow{key: fmt.Sprintf("issue:%d", x.Number), issue: x.Number}, fmt.Sprintf("#%d %s", x.Number, x.Title))
 		}
@@ -620,6 +620,9 @@ func (m *Model) offTrainRows(b *ovBuilder) {
 
 func kidLine(k nilsson.Kid) string {
 	var parts []string
+	if k.Role == "spec" {
+		parts = append(parts, "spec session")
+	}
 	if k.Issue != 0 {
 		parts = append(parts, strings.TrimSpace(fmt.Sprintf("#%d %s", k.Issue, k.Title)))
 	} else if k.Title != "" {

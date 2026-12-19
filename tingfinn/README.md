@@ -46,7 +46,8 @@ nilsson JSON: the merge mode, what waits on you, each worker's issue and next st
 plan.
 
 Under the merge mode line, sections: **Waiting on you**, **Tabs**, **Open PRs**, **Plan ahead**, **Merge train**,
-**Needs triage**.
+**Needs triage · herr-nilsson's**: the `needs-triage` issues no kid holds. Issues that are not ready for an agent are
+herr-nilsson's to take you through; `ready-for-agent` ones are lille-gubben's.
 
 - **Tabs**: each tab with its agent's herdr state as a coloured mark, in herdr's colours: `●` working (yellow),
   `▲` blocked (red), `✔` done (cyan), `○` idle (green), `?` unknown (grey). A kid's line adds its issue, state and
@@ -96,7 +97,8 @@ lille-gubben, and only lille-gubben, writes `<agent dir>/herr-nilsson/<owner_rep
     { "name": "kid-a", "machine": "", "issue": 5, "title": "Dashboard", "state": "working", "pr": 43,
       "asks": "what the issue asks", "next": "what the kid does next" },
     { "name": "spec7-owner", "kind": "session", "branch": "spec/7-snapshot", "issue": 7, "title": "Snapshot",
-      "state": "working", "pr": 44 }
+      "state": "working", "pr": 44 },
+    { "name": "grill-search", "kind": "session", "role": "spec", "title": "Search", "state": "grilling" }
   ],
   "owners": { "44": "lille-gubben" },
   "plan": [ { "item": "work not yet started", "parallel_with": ["what can run beside it"] } ]
@@ -110,8 +112,9 @@ lille-gubben, and only lille-gubben, writes `<agent dir>/herr-nilsson/<owner_rep
   for a decision asked in herr-nilsson's tab, the kid's tab, the `you: <task>` wizard tab).
 - `kids`: one per live session; `name` is its herdr agent name, `state` its ledger state. An implementation
   session lille-gubben started for a spec has `kind: "session"`, `issue` the spec's number, `branch` the spec
-  branch and `pr` the spec PR. Its ticket subagents are its own business and not on the board. Omit `issue`, `pr`,
-  `asks`, `next`, `kind`, `branch` when unknown.
+  branch and `pr` the spec PR. Its ticket subagents are its own business and not on the board. A spec session
+  herr-nilsson started for a grilling (`grill-<slug>`) has `kind: "session"` and `role: "spec"`, shown as
+  `spec session`. Omit `issue`, `pr`, `asks`, `next`, `kind`, `role`, `branch` when unknown.
 - `owners`: who holds an open PR no worker lists (`"lille-gubben"`, a worker's name), by PR number. Optional.
 - `plan`: in the order it will run.
 
