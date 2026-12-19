@@ -8,7 +8,7 @@ Reachable only when you type them (`disable-model-invocation: true`).
 
 - **[shippediduda](./shippediduda/SKILL.md)**: Ship it: ready PR, green checks, feedback handled, squash-merge — or a named blocker. Modes: green|auto|draft|cleanup.
 - **[catch](./catch/SKILL.md)**: Throw loose ideas, bugs and wishes at me; on your word we cluster them, grill each theme, and publish specs and tickets.
-- **[hr-nilson](./hr-nilson/SKILL.md)**: Turn this session into `hr-nilson-<repo>`, the orchestrator of one repo: the herdr agent sessions in that repo's workspace answer to it, on every machine. It holds their goals, answers their questions, drives each to done, merges their ready PRs through the repo's merge train in the merge mode you pick at start, and turns steps only you can do into a wizard in its own tab, pings you, and carries on when it exits.
+- **[herr-nilsson](./herr-nilsson/SKILL.md)**: Turn this session into `herr-nilsson-<repo>`, the orchestrator of one repo: the herdr agent sessions in that repo's workspace answer to it, on every machine. It holds their goals, answers their questions, drives each to done, merges their ready PRs through the repo's merge train in the merge mode you pick at start, and turns steps only you can do into a wizard in its own tab, pings you, and carries on when it exits. When work finishes it makes sure nothing is left behind: the kid's session, worktree and tab. Kids, the merge train, wizards and the dashboard message it through its inbox (`mail.sh`, read by the `nilsson-inbox` extension), never by typing into its input field.
 
 ## Model-invoked
 

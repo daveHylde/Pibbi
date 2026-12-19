@@ -20,7 +20,7 @@ func fake(t *testing.T, body string) (cfg Config, runs string) {
 	if err := os.WriteFile(script, []byte(src), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return Config{Script: script, Notify: "hr-nilson-r", Dir: d, Log: filepath.Join(d, "train.log"), Retry: 10 * time.Millisecond}, runs
+	return Config{Script: script, Notify: "herr-nilsson-r", Dir: d, Log: filepath.Join(d, "train.log"), Retry: 10 * time.Millisecond}, runs
 }
 
 func supervise(t *testing.T, cfg Config) []string {
@@ -38,7 +38,7 @@ func supervise(t *testing.T, cfg Config) []string {
 func TestRestartsAnEarlyExitAndStopsOnItsHours(t *testing.T) {
 	cfg, runs := fake(t, `[ "$n" -lt 3 ] && exit 1; exit 0`)
 	said := supervise(t, cfg)
-	if got := strings.Count(mustRead(t, runs), "--notify hr-nilson-r"); got != 3 {
+	if got := strings.Count(mustRead(t, runs), "--notify herr-nilsson-r"); got != 3 {
 		t.Errorf("runs = %d, want 3 (two early exits restarted, then its own stop)", got)
 	}
 	if len(said) != 3 || !strings.Contains(said[0], "restarting") || !strings.Contains(said[2], "stopped") {

@@ -39,6 +39,7 @@
       "./extensions/hide-thinking.ts",
       "./extensions/last-model.ts",
       "./extensions/task-name.ts",
+      "./extensions/nilsson-inbox.ts",
       "./extensions/chrome-defaults.ts",
       "./extensions/jev.ts",
       "./extensions/review-push-guard.ts",
@@ -85,7 +86,7 @@
     "CHANGELOG.md",
     "README.md",
     "THIRD-PARTY.md",
-    "nilson-dash"
+    "nilsson-dash"
   ],
   "peerDependencies": {
     "@earendil-works/pi-agent-core": "*",

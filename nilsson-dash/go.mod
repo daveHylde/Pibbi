@@ -1,4 +1,4 @@
-module github.com/daveHylde/Pibbi/nilson-dash
+module github.com/daveHylde/Pibbi/nilsson-dash
 
 go 1.24.2
 

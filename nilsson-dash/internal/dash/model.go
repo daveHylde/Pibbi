@@ -1,4 +1,4 @@
-// Package dash is nilson-dash's one screen: the dashboard rows, their keys and
+// Package dash is nilsson-dash's one screen: the dashboard rows, their keys and
 // the modals they open.
 package dash
 
@@ -13,8 +13,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/daveHylde/Pibbi/nilson-dash/internal/gh"
-	"github.com/daveHylde/Pibbi/nilson-dash/internal/nilson"
+	"github.com/daveHylde/Pibbi/nilsson-dash/internal/gh"
+	"github.com/daveHylde/Pibbi/nilsson-dash/internal/nilsson"
 )
 
 var (
@@ -37,7 +37,7 @@ const autowrapOff = "\x1b[?7l"
 type Model struct {
 	c     *gh.Client
 	repo  string
-	herdr nilson.Herdr
+	herdr nilsson.Herdr
 	w, h  int
 	ov    ovState
 	rows  []ovRow
@@ -52,10 +52,10 @@ type Model struct {
 	RunsTrain bool
 }
 
-// New returns the dashboard for repo ("owner/name") reading hr-nilson's JSON
+// New returns the dashboard for repo ("owner/name") reading herr-nilsson's JSON
 // at path ("" = none).
 func New(c *gh.Client, repo, path string) *Model {
-	return &Model{c: c, repo: repo, herdr: nilson.Herdr{Run: nilson.ExecHerdr}, ov: ovState{path: path}, w: 80, h: 24, cur: -1}
+	return &Model{c: c, repo: repo, herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, ov: ovState{path: path}, w: 80, h: 24, cur: -1}
 }
 
 // applyMsg runs on the UI goroutine: background loads report through it.
@@ -82,7 +82,7 @@ func ctx() (context.Context, context.CancelFunc) {
 
 // Init reads the files, starts the tick and the first live loads.
 func (m *Model) Init() tea.Cmd {
-	m.ov.trainPath = nilson.TrainPath(m.repo)
+	m.ov.trainPath = nilsson.TrainPath(m.repo)
 	m.ovFiles(true)
 	m.ovRebuild()
 	return tea.Batch(m.ovTickCmd(), m.ovLoad(true, true))
@@ -101,21 +101,27 @@ func (m *Model) ovOnTick() tea.Cmd {
 	return tea.Batch(m.ovTickCmd(), m.ovLoad(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovSlowEvery == 0))
 }
 
-// nilsonAgent is hr-nilson's agent name, from the JSON's repo when it names one.
-func (m *Model) nilsonAgent() string {
+// nilssonAgent is herr-nilsson's agent name, from the JSON's repo when it names one.
+func (m *Model) nilssonAgent() string {
 	repo := m.repo
 	if m.ov.doc != nil && m.ov.doc.Repo != "" {
 		repo = m.ov.doc.Repo
 	}
-	return clean1(nilson.NilsonAgent(repo))
+	return clean1(nilsson.NilssonAgent(repo))
 }
 
-// nilsonTeller is hr-nilson's name now and a func that submits text to it on
-// this machine; the func runs in a command, off the model, so it reads nothing
-// the UI changes.
-func (m *Model) nilsonTeller() (string, func(context.Context, string) error) {
-	agent, h := m.nilsonAgent(), m.herdr
-	return agent, func(cx context.Context, text string) error { return h.Prompt(cx, "", agent, text) }
+// nilssonTeller is herr-nilsson's name now and a func that sends text to it on
+// this machine: into its inbox when it has claimed one, so nothing is typed into
+// the input field the user may be writing in, else through herdr agent prompt.
+// The func runs in a command, off the model, so it reads nothing the UI changes.
+func (m *Model) nilssonTeller() (string, func(context.Context, string) error) {
+	agent, h := m.nilssonAgent(), m.herdr
+	return agent, func(cx context.Context, text string) error {
+		if ok, err := nilsson.Send(agent, text); ok || err != nil {
+			return err
+		}
+		return h.Prompt(cx, "", agent, text)
+	}
 }
 
 // ovRebuild re-renders the rows for the current width, keeping the cursor on
@@ -308,9 +314,9 @@ func (m *Model) ovEnter() tea.Cmd {
 
 // View draws the screen: the rows in a pane, the status line, any modal over them.
 func (m *Model) View() string {
-	title := "nilson-dash · " + m.repo
+	title := "nilsson-dash · " + m.repo
 	if m.ov.path != "" {
-		title += " · " + m.nilsonAgent()
+		title += " · " + m.nilssonAgent()
 	}
 	h := max(3, m.h-1)
 	screen := autowrapOff + pane(title, m.lines(m.w-2, h-2), m.w, h) + "\n" + m.statusLine()

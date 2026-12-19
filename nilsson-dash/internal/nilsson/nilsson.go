@@ -1,6 +1,6 @@
-// Package nilson reads what the dashboard shows besides GitHub: hr-nilson's
+// Package nilsson reads what the dashboard shows besides GitHub: herr-nilsson's
 // JSON (its judgement), a merge train's status.json and herdr's tabs and agents.
-package nilson
+package nilsson
 
 import (
 	"encoding/json"
@@ -13,10 +13,10 @@ import (
 	"time"
 )
 
-// Version is the nilson JSON schema version this build reads.
+// Version is the nilsson JSON schema version this build reads.
 const Version = 1
 
-// Doc is hr-nilson's JSON: only what nilson alone knows. Everything else on the
+// Doc is herr-nilsson's JSON: only what nilsson alone knows. Everything else on the
 // dashboard (tabs, PRs, train, triage) is read live. Schema: README.md.
 type Doc struct {
 	Version   int       `json:"version"`
@@ -58,7 +58,7 @@ type Plan struct {
 	ParallelWith []string `json:"parallel_with,omitempty"`
 }
 
-// LoadDoc reads and checks a nilson JSON file.
+// LoadDoc reads and checks a nilsson JSON file.
 func LoadDoc(path string) (Doc, error) {
 	var d Doc
 	b, err := os.ReadFile(path)
@@ -69,7 +69,7 @@ func LoadDoc(path string) (Doc, error) {
 		return d, fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
 	if d.Version != Version {
-		return d, fmt.Errorf("%s: schema version %d, nilson-dash reads %d", filepath.Base(path), d.Version, Version)
+		return d, fmt.Errorf("%s: schema version %d, nilsson-dash reads %d", filepath.Base(path), d.Version, Version)
 	}
 	return d, nil
 }
@@ -136,7 +136,7 @@ func LoadTrain(path string) (t Train, ok bool, err error) {
 		return t, false, fmt.Errorf("train status.json: %w", err)
 	}
 	if t.Version != TrainVersion {
-		return t, false, fmt.Errorf("train status.json: schema version %d, nilson-dash reads %d", t.Version, TrainVersion)
+		return t, false, fmt.Errorf("train status.json: schema version %d, nilsson-dash reads %d", t.Version, TrainVersion)
 	}
 	if held, known := lockHeld(filepath.Join(filepath.Dir(path), "lock")); known {
 		t.Running = held

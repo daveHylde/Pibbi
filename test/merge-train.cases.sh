@@ -108,6 +108,18 @@ test_keeps_a_report_the_busy_overseer_refused_for_the_next_round() {
   grep -q 'pulled #9' "$T/state/merge-train/o_r/outbox" || fail "refused report was dropped"
 }
 
+test_a_report_lands_in_the_inbox_herr_nilsson_claimed_not_its_input_field() {
+  setup_train
+  mkdir -p "$T/state/herr-nilsson/mail/overseer/"{tmp,new,cur}
+  echo w1:p1 >"$T/state/herr-nilsson/mail/overseer/pane"
+  echo "[$(pr 9 DIRTY)]" >"$T/gh/prs.json"
+  run_train
+  [ -e "$T/herdr.log" ] && fail "typed into the pane: $(cat "$T/herdr.log")"
+  grep -q 'from merge-train (o/r): .*pulled #9' "$T/state/herr-nilsson/mail/overseer/new/"*.msg || fail "no report in the inbox"
+  [ -s "$T/state/merge-train/o_r/outbox" ] && fail "delivered report kept in the outbox"
+  true
+}
+
 test_a_behind_pr_with_old_failures_is_levelled_not_pulled() {
   setup_train
   echo "[$(pr 9 BEHIND)]" >"$T/gh/prs.json"
@@ -118,7 +130,7 @@ test_a_behind_pr_with_old_failures_is_levelled_not_pulled() {
   true
 }
 
-# status.json: the train's state for hr-nilson's dashboard (nilson-dash).
+# status.json: the train's state for herr-nilsson's dashboard (nilsson-dash).
 status() { jq -c "$1" "$T/state/merge-train/o_r/status.json"; }
 
 test_writes_status_json_in_landing_order() {

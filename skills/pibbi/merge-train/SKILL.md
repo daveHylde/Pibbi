@@ -25,12 +25,12 @@ echo $! > /tmp/merge-train-<repo>.pid
 
 It keeps running while the queue is empty, for 12 hours (`--hours`). Check it with `kill -0 $(cat <pid file>)` and
 `tail` on the log; restart it the same way if it has stopped. Without herdr, drop `--notify` and read the log.
-hr-nilson's dashboard (nilson-dash `--train`) runs the train as its child instead, and stops it when it quits.
+herr-nilsson's dashboard (nilsson-dash `--train`) runs the train as its child instead, and stops it when it quits.
 
 ### status.json
 
 The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/state}/merge-train/<owner_repo>/`
-(atomically, via a temp file), at start, after each round and on exit. hr-nilson's dashboard (nilson-dash) shows it;
+(atomically, via a temp file), at start, after each round and on exit. herr-nilsson's dashboard (nilsson-dash) shows it;
 `jq . <state dir>/status.json` reads it too. A file saying `running` whose `pid` is gone means the train died.
 
 ```json
@@ -43,7 +43,7 @@ The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/sta
   "started_at": "2026-12-18T08:00:00Z",
   "stops_at": "2026-12-18T20:00:00Z",
   "queue": [
-    { "pr": 42, "title": "Add feature", "merge_state": "BLOCKED", "ci": "running", "notify": "hr-nilson-r" }
+    { "pr": 42, "title": "Add feature", "merge_state": "BLOCKED", "ci": "running", "notify": "herr-nilsson-r" }
   ],
   "next": 42,
   "last_merged": { "pr": 40, "at": "2026-12-18T09:30:00Z" },
@@ -60,7 +60,7 @@ The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/sta
 
 ## 3. Act on its reports
 
-Reports arrive as prompts `from merge-train (<repo>): …`; one refused while you wait on your user is resent next round.
+Reports arrive as messages `from merge-train (<repo>): …`: into your inbox when you have claimed one with herr-nilsson's `mail.sh claim`, else typed into your pane with `herdr agent prompt`. One refused while you wait on your user is resent next round.
 
 - **merged #N**: the work is done. Close the author's session and `wt remove` its worktree (`-D` after a squash merge).
 - **pulled #N** (auto-merge is now off, the train has moved on to the next PR): hand the PR back to its author with the

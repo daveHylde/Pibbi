@@ -8,11 +8,13 @@
 #   - fails a check twice on one head commit level with main (the first failure reruns the failed jobs once);
 #   - conflicts with main (DIRTY);
 #   - stays BLOCKED with no check failing or running for 3 rounds (review or threads open).
-# Reports (pulled, merged) go to --notify through `herdr agent prompt`; one that fails (agent busy
-# with its user) is retried next round. Without --notify they are only logged.
+# Reports (pulled, merged) go to --notify through herr-nilsson's mail.sh: into its inbox when it has
+# claimed one, else through `herdr agent prompt`. One that fails (agent busy with its user) is retried
+# next round. Without --notify they are only logged.
 # The train writes its state to status.json in the state dir at start, after each round and on exit
-# (schema in SKILL.md); hr-nilson's dashboard (nilson-dash) reads it.
+# (schema in SKILL.md); herr-nilsson's dashboard (nilsson-dash) reads it.
 set -uo pipefail
+mail="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../herr-nilsson/mail.sh"
 
 notify="" interval=60 hours=12 once=0
 while [ $# -gt 0 ]; do
@@ -75,7 +77,7 @@ flush_outbox() {
   [ -n "$notify" ] && [ -s "$state/outbox" ] || return 0
   local msg rest=()
   while IFS= read -r msg; do
-    herdr agent prompt "$notify" "$msg" >/dev/null 2>&1 || rest+=("$msg")
+    bash "$mail" send "$notify" "$msg" >/dev/null 2>&1 || rest+=("$msg")
   done <"$state/outbox"
   if [ ${#rest[@]} -gt 0 ]; then printf '%s\n' "${rest[@]}" >"$state/outbox"; else : >"$state/outbox"; fi
 }
