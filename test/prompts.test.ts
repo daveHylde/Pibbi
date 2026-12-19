@@ -149,8 +149,8 @@ test("herr-nilsson starts one spec session per grilling, never grills itself, an
 	assert.match(body, /Grilling, the spec and its tickets happen in one \*\*spec session\*\* per topic, never in your pane and never in lille-gubben's, so no context is mixed\. One topic is one spec session; never reuse one for a second grilling/);
 	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "grill <slug>" --no-focus/);
 	assert.match(body, /herdr agent start grill-<slug> --kind pi --pane "\$pane"/);
-	assert.match(body, /herdr agent prompt grill-<slug> "\/skill:grill-with-docs <the user's topic, verbatim> — then \/to-spec and \/to-tickets in this session\. When the tickets are published, report to herr-nilsson-<repo> via <mail>: \\`spec #<n> ready <url>\\`\. Ask the user directly: this is their session\."/);
-	assert.match(body, /`from grill-<slug>: spec #<n> ready <url>` → forward it to lille-gubben \(`<mail> send lille-gubben-<repo> 'from herr-nilsson: spec #<n> ready <url>'`\), which implements it/);
+	assert.match(body, /herdr agent prompt grill-<slug> "\/skill:grill-with-docs <the user's topic, verbatim> \[source issue #<i>\] — then \/to-spec and \/to-tickets in this session\. When the tickets are published, report to herr-nilsson-<repo> via <mail>: \\`spec #<n> ready <url> \[source #<i>\]\\`\. Ask the user directly: this is their session\."/);
+	assert.match(body, /`from grill-<slug>: spec #<n> ready <url> \[source #<i>\]` → copy the source's Priority \(Issues\), then forward it to lille-gubben \(`<mail> send lille-gubben-<repo> 'from herr-nilsson: spec #<n> ready <url>'`\), which implements it/);
 	assert.match(body, /unsure → put "close grill <slug>\?" on their queue/);
 	assert.match(body, /Mail lille-gubben `spec session: grill-<slug> in tab "grill <slug>", topic <…>` so it is on the board/);
 });
@@ -165,10 +165,43 @@ test("issues split by readiness: herr-nilsson takes the user through every issue
 	const lg = LG();
 	assert.match(lg, /You own the repo's open issues labelled \*\*ready-for-agent\*\*[^:]*: you are the only one who starts work on them/);
 	assert.match(lg, /Never start work on one of those/);
-	assert.match(lg, /\*\*A spec\*\* \(a ready-for-agent issue whose tickets name it as their parent\): \*\*never start it unasked\.\*\* Mail herr-nilsson `from lille-gubben: start spec #<n>\? <title>; I recommend/);
+	assert.match(lg, /\*\*A spec\*\* \(a ready-for-agent issue whose tickets name it as their parent\): \*\*never start it unasked\.\*\* Mail herr-nilsson `from lille-gubben: start spec #<n>\? <title>, Priority <level or unset>; I recommend/);
 	assert.match(lg, /start it only on `from herr-nilsson: yes: start spec #<n>`, the user's yes relayed down/);
 	assert.match(lg, /\*\*A standalone ticket\*\* \(ready-for-agent, no parent spec\): pick it up without asking and hand it off as a one-ticket spec \(Hand-off, with `<n>` the ticket\)\./);
 	assert.match(lg, /\*\*`spec #<n> ready <url>`\*\* from herr-nilsson: a spec session published spec `#<n>` with its tickets\. Ask before you start it \(Permission\)/);
+});
+
+// A repo's issue-tracker doc may declare a Priority field and issue types (WeAreWorkadvisor/jobbi#3061).
+test("herr-nilsson asks the user for a Priority when it makes an issue ready-for-agent or a spec, and sets none unasked", () => {
+	const hn = HN();
+	assert.match(hn, /\*\*Priority\*\*, only where the repo's issue-tracker doc \([^)]*\) declares a Priority field/);
+	assert.match(hn, /a second question beside it: its Priority, Urgent, High, Medium, Low or leave unset, your recommendation first/);
+	// The pick lives on the source issue, not in herr-nilsson's context: a grilling can outlast a compaction.
+	assert.match(hn, /set it on the issue with the doc's set command as soon as the user picks it, before any spec exists: the issue holds the pick/);
+	assert.match(hn, /When `spec #<n> ready <url> source #<i>` arrives, read issue `#<i>`'s Priority with the doc's read command and set the same on spec `#<n>` before you forward it; no source, or the source unset → leave the spec unset, never a guess/);
+	assert.match(hn, /An issue made a spec goes into the kickoff as `source issue #<i>`/);
+	assert.match(hn, /Never set a Priority the user did not pick/);
+});
+
+test("lille-gubben takes ready-for-agent work in Priority order and cites the spec's Priority when it asks to start it", () => {
+	const lg = LG();
+	assert.match(lg, /take them in \*\*Priority order\*\*: Urgent, High, Medium, Low, then unset, oldest first within a level/);
+	assert.match(lg, /A spec's tickets rank by the spec's Priority/);
+	assert.match(lg, /Mail herr-nilsson `from lille-gubben: start spec #<n>\? <title>, Priority <level or unset>; I recommend/);
+	assert.match(lg, /start the next one in Priority order, then run it again/);
+});
+
+test("/triage sets the issue type a repo maps a category role to, in place of a category label", () => {
+	const body = prompts().get("triage")?.body ?? "";
+	assert.match(body, /Use the `triage` skill: read its `SKILL\.md` and follow it\./);
+	assert.match(body, /\*\*Category as issue type\.\*\* Where the repo's issue-tracker doc maps a category role to an issue type/);
+	assert.match(body, /`gh issue edit <n> --type <type>` and apply no category label/);
+	assert.match(body, /A role without a mapped type stays a label/);
+});
+
+test("to-spec, its tickets and retro notes leave Priority unset", () => {
+	assert.match(prompts().get("to-spec")!.body, /\*\*Priority stays unset\.\*\* [^\n]*set none on the spec, nor on the tickets `to-tickets` writes from it/);
+	assert.match(prompts().get("retro")!.body, /A note gets no other label and no Priority/);
 });
 
 test("herr-nilsson takes the user through their queue one item at a time and alone pings them", () => {
@@ -291,7 +324,7 @@ test("lille-gubben implements specs: it hands each ready spec to one implementat
 	assert.match(body, /\*\*New agent\*\* in the repo's workspace, spec sessions aside → roll-call it/);
 	// Amendment E: no fixed cap; capacity.sh decides.
 	assert.match(body, /There is no fixed number of sessions: the machine decides\. `<skill dir>\/capacity\.sh` prints one line and a verdict/);
-	assert.match(body, /Run it at the start of every Drive pass and before you start any session\. While it says \*\*go\*\* and there is work you may start \(a spec the user said yes to, a standalone ticket\), start the next one, then run it again\. On \*\*hold\*\*, put the rest on the board's `plan` with the hold's reason/);
+	assert.match(body, /Run it at the start of every Drive pass and before you start any session\. While it says \*\*go\*\* and there is work you may start \(a spec the user said yes to, a standalone ticket\), start the next one in Priority order, then run it again\. On \*\*hold\*\*, put the rest on the board's `plan` with the hold's reason/);
 	assert.match(body, /Capacity is this machine's; work on another `herdr machine list` machine is not counted here/);
 	assert.doesNotMatch(body, /At most \*\*\d\*\*|at most \d (sessions|at once)|~3/);
 	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "spec #<n> <slug>" --no-focus/);
@@ -977,7 +1010,7 @@ test("/retro has a note mode and a user-only flush (the default, this repo or al
 	assert.match(body, /close or drop = delete the file/);
 	assert.doesNotMatch(body, /daveHylde\/Pibbi/);
 	assert.match(body, /gh label create needs-triage -R <repo>[^\n]*\|\| true/);
-	assert.match(body, /A note gets no other label: issues carry only the triage flow's labels/);
+	assert.match(body, /A note gets no other label and no Priority: issues carry only the triage flow's labels/);
 	// Public whatever the repo: no session ids, paths, secrets or another repo's private data.
 	assert.match(body, /\*\*Notes are public\.\*\* Write every note as a proper issue anyone may read, whatever the repo's visibility: never a session id, transcript, log or home path, hostname, username, token, secret, raw command line/);
 	assert.match(body, /nor another repo's private code or data/);

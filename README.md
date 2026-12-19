@@ -1095,7 +1095,8 @@ prompt template or another command already holds stays theirs, and commands are
 not listed in the system prompt, so the short form costs no context.
 
 A prompt template ships in `prompts/` only when Pibbi adds real instructions on
-top of the skill: `/implement`, `/implement-spec`, `/retro` and `/to-spec`.
+top of the skill: `/implement`, `/implement-spec`, `/retro`, `/to-spec` and
+`/triage`.
 Each keeps its skill's description; `test/prompts.test.ts` fails if one drifts.
 `/to-tickets` is Matt's skill as written.
 

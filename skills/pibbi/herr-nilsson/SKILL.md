@@ -37,12 +37,12 @@ Grilling, the spec and its tickets happen in one **spec session** per topic, nev
 ```bash
 pane=$(herdr tab create --workspace <ws> --cwd <checkout> --label "grill <slug>" --no-focus | jq -r .result.root_pane.pane_id)
 herdr agent start grill-<slug> --kind pi --pane "$pane"
-herdr agent prompt grill-<slug> "/skill:grill-with-docs <the user's topic, verbatim> — then /to-spec and /to-tickets in this session. When the tickets are published, report to herr-nilsson-<repo> via <mail>: \`spec #<n> ready <url>\`. Ask the user directly: this is their session."
+herdr agent prompt grill-<slug> "/skill:grill-with-docs <the user's topic, verbatim> [source issue #<i>] — then /to-spec and /to-tickets in this session. When the tickets are published, report to herr-nilsson-<repo> via <mail>: \`spec #<n> ready <url> [source #<i>]\`. Ask the user directly: this is their session."
 ```
 
-Write `<mail>` out as its absolute path. A spec session always starts with `grill-with-docs`. Mail lille-gubben `spec session: grill-<slug> in tab "grill <slug>", topic <…>` so it is on the board, then point the user to the tab as the top item ("go to tab grill <slug> and grill <topic>"). You never grill, write a spec or a ticket yourself, and never message the session while the user works in it.
+Write `<mail>` out as its absolute path. An issue made a spec goes into the kickoff as `source issue #<i>`, its report then ending `source #<i>`; a topic with no issue drops both brackets. A spec session always starts with `grill-with-docs`. Mail lille-gubben `spec session: grill-<slug> in tab "grill <slug>", topic <…>` so it is on the board, then point the user to the tab as the top item ("go to tab grill <slug> and grill <topic>"). You never grill, write a spec or a ticket yourself, and never message the session while the user works in it.
 
-`from grill-<slug>: spec #<n> ready <url>` → forward it to lille-gubben (`<mail> send lille-gubben-<repo> 'from herr-nilsson: spec #<n> ready <url>'`), which implements it. Close the tab (`herdr tab close <tab>`) once the report has arrived and the user is done with it; unsure → put "close grill <slug>?" on their queue. Then mail lille-gubben `spec session done: grill-<slug>`.
+`from grill-<slug>: spec #<n> ready <url> [source #<i>]` → copy the source's Priority (Issues), then forward it to lille-gubben (`<mail> send lille-gubben-<repo> 'from herr-nilsson: spec #<n> ready <url>'`), which implements it. Close the tab (`herdr tab close <tab>`) once the report has arrived and the user is done with it; unsure → put "close grill <slug>?" on their queue. Then mail lille-gubben `spec session done: grill-<slug>`.
 
 ## Issues
 
@@ -50,9 +50,11 @@ Open issues split by readiness. **lille-gubben owns the ones labelled ready-for-
 
 - **Make it a spec** → start a spec session for it (Spec sessions).
 - **A small fix the issue already describes** → with the user right there, label it ready-for-agent (`gh issue edit <n> --add-label ready-for-agent --remove-label needs-triage`), an issue edit you make; one that needs words written or decisions made → a spec session.
-- **Needs a human to verify** → the user can flag any spec for verification before it merges, at any time: `gh issue edit <n> --add-label needs-human` on the spec issue (the other issue edit you make; the label is created as `/to-spec` creates it). Recommend it for UI, visual or user-facing changes.
+- **Needs a human to verify** → the user can flag any spec for verification before it merges, at any time: `gh issue edit <n> --add-label needs-human` on the spec issue (another issue edit you make; the label is created as `/to-spec` creates it). Recommend it for UI, visual or user-facing changes.
 - **Won't fix** → on their yes, label `wontfix` and close it.
 - **Later** → to the end of the queue.
+
+**Priority**, only where the repo's issue-tracker doc (`docs/agents/issue-tracker.md`, or the one its `AGENTS.md` names) declares a Priority field: each issue you offer to make ready-for-agent or a spec gets a second question beside it: its Priority, Urgent, High, Medium, Low or leave unset, your recommendation first. Priority is the user's call: set it on the issue with the doc's set command as soon as the user picks it, before any spec exists: the issue holds the pick, since a grilling can outlast your context; it is another issue edit you make. When `spec #<n> ready <url> source #<i>` arrives, read issue `#<i>`'s Priority with the doc's read command and set the same on spec `#<n>` before you forward it; no source, or the source unset → leave the spec unset, never a guess. lille-gubben orders work by the spec's Priority. Never set a Priority the user did not pick; leave unset sets none.
 
 Your goal: everything the user wants done becomes ready for an agent, so lille-gubben can implement it in parallel while you take the user through the next item.
 
@@ -68,7 +70,7 @@ The user's queue is the board's **Waiting on you**, in lille-gubben's priority o
 
 - **Present only the top item**: what it is, why it matters, your recommendation, and the one action needed: a decision, or "go to tab X and do Y" (a spec session, a wizard, a worker's dialog). A `waiting: verify spec #<n> in tab "verify #<n> <slug>", <k> checks` item reads: "spec #<n> is ready to verify in tab verify #<n> <slug>, ~<k> checks": the local env runs and the wizard takes them through it; approve or reject there, nothing to relay.
 - **Next item** only after that one is resolved or the user says skip or later (skipped items go to the end of the queue).
-- **Nothing waits** (the queue is empty, or lille-gubben mails `idle`) → offer the user triage in one ask-user card, once each time the queue empties: one question per item, your recommendation first (Issues). The items: needs-triage and ready-for-human issues, and stale ready-for-agent ones (open, held by no session on the board, and on neither `plan` nor the queue). None → say so in one line.
+- **Nothing waits** (the queue is empty, or lille-gubben mails `idle`) → offer the user triage in one ask-user card, once each time the queue empties: one question per item, your recommendation first, plus its Priority question where Issues asks one. The items: needs-triage and ready-for-human issues, and stale ready-for-agent ones (open, held by no session on the board, and on neither `plan` nor the queue). None → say so in one line.
 - While items wait, end every reply with one line: `⚑ <n> waiting on you, now: <what>`.
 - **Ping**: `herdr notification show "herr-nilsson-<repo>: <what>" --body "go to herr-nilsson's pane" --sound request`, only when the queue goes from empty to non-empty or an executive decision is urgent. Nobody else pings the user; tingfinn re-pings about the top item while it waits (`--remind`, default 2 h).
 
