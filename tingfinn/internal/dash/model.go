@@ -27,6 +27,7 @@ var (
 	okSt     = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
 	warnSt   = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
 	doneSt   = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
+	waitSt   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("0")).Background(lipgloss.Color("3"))
 	plain    = lipgloss.NewStyle()
 )
 
@@ -50,7 +51,7 @@ type Model struct {
 
 	// RunsTrain: this dashboard runs the merge train, so quitting stops it.
 	RunsTrain bool
-	// CapacityScript is lille-gubben's capacity.sh; "" = no capacity line.
+	// CapacityScript is lille-gubben's capacity.sh; "" = no capacity card or line.
 	CapacityScript string
 	capacity       func(ctx context.Context, script string) (string, bool, error)
 	// Remind: how often to re-ping the user about the top waiting item; 0 = never.
@@ -153,7 +154,7 @@ func (m *Model) ovRebuild() {
 	if r, ok := m.selected(); ok {
 		prev = r.key
 	}
-	m.rows = m.ovRows(max(10, m.w-2))
+	m.rows = m.ovRows(max(10, m.w-2), false)
 	cur := m.cur
 	for i, r := range m.rows {
 		if r.key == prev {

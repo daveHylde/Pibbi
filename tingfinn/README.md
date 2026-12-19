@@ -23,9 +23,9 @@ and reads it back with `tingfinn snapshot`; herr-nilsson starts it; you can also
   once that one stops. After an early exit it restarts 30 s later; after its own 12 h stop it stays stopped. Killing
   the train by hand therefore only restarts it. Three refusals in a row (exit 2, such as `gh` failing) end it. Its
   output goes to `train.log` in its state dir. Quitting the dashboard stops it.
-- `--capacity <path>/capacity.sh` (lille-gubben's, beside its skill): runs it with the GitHub refresh and shows its
-  line first on the board, `capacity: <line>`, dim on `go`, red on `hold`; `snapshot` prints it as its second line.
-  Without the flag there is no capacity line.
+- `--capacity <path>/capacity.sh` (lille-gubben's, beside its skill): runs it with the GitHub refresh and shows it as
+  the dashboard's first card (see What it shows); `snapshot` prints its line as its second line, `capacity: <line>`.
+  Without the flag there is no capacity card or line.
 - `--remind <duration>` (default `2h`; `0` turns it off): while something waits on you, tingfinn re-pings you
   (`herdr notification show … --sound request`) about the **top** waiting item only, the one herr-nilsson is taking
   you through, naming herr-nilsson's pane as the place to go; at that interval since the item was raised or last
@@ -37,9 +37,11 @@ and reads it back with `tingfinn snapshot`; herr-nilsson starts it; you can also
 "$(<pibbi>/tingfinn/build.sh)" snapshot --nilsson <agent dir>/herr-nilsson/<owner_repo>.nilsson.json
 ```
 
-Loads the board once (files, herdr, GitHub, capacity) and prints it as Markdown: the same sections and lines the screen
-shows, one `##` heading per section, without colour or scrolling, then exits. Takes `--repo` and `--nilsson` like
-the screen. lille-gubben runs it at the start of every Drive pass and whenever it needs the overview.
+Loads the board once (files, herdr, GitHub, capacity) and prints it as Markdown, one `##` heading per section, without
+colour or scrolling, then exits. It keeps what the screen leaves out for agents: the capacity and `merge mode:` lines
+instead of the dashboard, each kid's issue, state, PR, ask and next step on its tab, plan steps as written, and a
+**Merge train** section (state, queue, next to land, last merged and pulled, PRs queued off the train). Takes `--repo`
+and `--nilsson` like the screen. lille-gubben runs it at the start of every Drive pass and whenever it needs the overview.
 
 ## What it shows
 
@@ -48,13 +50,26 @@ merge state, the merge train's `status.json` (from the `merge-train` skill) and 
 nilsson JSON: the merge mode, what waits on you, each worker's issue and next step, who owns each PR, and the
 plan.
 
-Under the capacity line (with `--capacity`) and the merge mode line, sections: **Waiting on you**, **Tabs**, **Open PRs**, **Plan ahead**, **Merge train**,
-**Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage` issues no kid holds. Issues that are not ready for an agent are
-herr-nilsson's to take you through; `ready-for-agent` ones are lille-gubben's.
+At the top, a dashboard of cards side by side, as many to a row as the pane holds (four at about 100 columns, two at
+60, one when narrower):
 
-- **Tabs**: each tab with its agent's herdr state as a coloured mark, in herdr's colours: `●` working (yellow),
-  `▲` blocked (red), `✔` done (cyan), `○` idle (green), `?` unknown (grey). A kid's line adds its issue, state and
-  PR, with its ask and next step below.
+- **Capacity** (with `--capacity`): the verdict, `● go` green or `▲ hold` red with its reasons, and bars for heavy
+  slots busy (`+n` waiting), CPU pressure and memory in use with the GB free; green, yellow when close, red past
+  capacity.sh's limits. A line it cannot parse shows as is.
+- **Merge mode** (with the nilsson JSON): `all` green, `safe-only` yellow, `none` red, what it means and when it was set.
+- **Merge train**: `● running` with its start-to-stop window as a bar, `■ stopped` or `○ never run`; how many are queued and
+  the next to land, the last merged and pulled, and a yellow `⚠` for each PR with auto-merge on that the train's
+  queue lacks.
+- **Work**: tabs counted by agent state, open PRs counted by their mark (below), and the steps planned.
+
+Then sections: **Waiting on you** (its heading highlighted with the count while anything waits), **Tabs**, **Open PRs**,
+**Plan ahead**, **Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage` issues no
+kid holds. Issues that are not ready for an agent are herr-nilsson's to take you through; `ready-for-agent` ones are
+lille-gubben's.
+
+- **Tabs**: one line each: its agent's herdr state as a coloured mark, in herdr's colours: `●` working (yellow),
+  `▲` blocked (red), `✔` done (cyan), `○` idle (green), `?` unknown (grey); then `[n]` and the tab's label, and
+  the kid's title dimmed. What it does next is in **Plan ahead**; the rest is in `snapshot`.
 - **Open PRs**: one line each, cut to fit, `#n title (author) · states`, led by a coloured mark for the most pressing
   state: `◌` draft, `✘` conflicts or CI failing, `✎` changes requested or open threads, `⇶` queued, `◐` CI
   running, `↓` behind main, `✔` ready, `⏸` held for verification (labelled `needs-human`: a human verifies it in a verify
@@ -62,6 +77,8 @@ herr-nilsson's to take you through; `ready-for-agent` ones are lille-gubben's.
   listing the PR, its `owners` entry, `waiting on you` (a waiting item names it), `verification` (labelled `needs-human`) or `merge train` (queued). A PR
   with none of these is **dangling**: a red `!` and `dangling: no owner` first. Nothing should dangle;
   lille-gubben adopts or raises every one.
+- **Plan ahead**: lille-gubben's steps in plain language, numbered, the parenthesised references at their end
+  (issues, tickets, `parallel with …`) dimmed.
 
 The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
 
@@ -118,9 +135,10 @@ lille-gubben, and only lille-gubben, writes `<agent dir>/herr-nilsson/<owner_rep
   session lille-gubben started for a spec has `role: "implementation"`, `issue` the spec's number, `branch` the spec
   branch and `pr` the spec PR. Its ticket subagents are its own business and not on the board. A spec session
   herr-nilsson started for a grilling (`grill-<slug>`) has `role: "spec"`, shown as
-  `spec session`. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch` when unknown (an adopted session has no `role`).
+  `spec session` in `snapshot` and `spec:` before its title on the screen. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch` when unknown (an adopted session has no `role`).
 - `owners`: who holds an open PR no worker lists (`"lille-gubben"`, a worker's name), by PR number. Optional.
-- `plan`: in the order it will run.
+- `plan`: in the order it will run, each `item` in plain language for the user with its references (issues,
+  tickets) in parentheses at the end, which the screen dims.
 
 ## Develop
 

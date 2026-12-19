@@ -47,7 +47,8 @@ func (m *Model) capacityLoad() tea.Cmd {
 	}
 }
 
-// capacityRows puts the capacity line at the top of the board, red on hold.
+// capacityRows puts the capacity line at the top of the snapshot, red on hold;
+// the screen shows the capacity card instead.
 func (m *Model) capacityRows(b *ovBuilder) {
 	switch {
 	case m.CapacityScript == "":
