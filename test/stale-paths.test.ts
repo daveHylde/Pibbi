@@ -32,6 +32,9 @@ const OTHER_REPO_SPANS = new Set([
 	"skills/pibbi/herr-nilsson/SKILL.md: docs/agents/triage-labels.md",
 	"skills/pibbi/lille-gubben/SKILL.md: docs/agents/triage-labels.md",
 	"prompts/to-spec.md: docs/agents/triage-labels.md",
+	// Where it writes the user's repo's issue-tracker doc, which may declare a Priority field.
+	"skills/pibbi/herr-nilsson/SKILL.md: docs/agents/issue-tracker.md",
+	"skills/pibbi/lille-gubben/SKILL.md: docs/agents/issue-tracker.md",
 ]);
 /** `docs/wip/` holds per-branch scratch (RESUME.md) that is deleted before merge, so it exists only mid-branch. */
 const SCRATCH = /^docs\/wip\//;
