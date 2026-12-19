@@ -111,6 +111,9 @@ and Pibbi leaves it alone.
   `lua-language-server`, `pyright-langserver`). `/pibbi doctor` reports which are
   present and installs the missing ones with your consent; nothing else depends
   on them.
+- **Optional, for `/herr-nilsson`'s work board:** Go 1.24 or newer. The first
+  `/herr-nilsson` builds `tingfinn` with it; without Go herr-nilsson and
+  lille-gubben run without tingfinn, the board.
 - **Optional, for [copy-last](#copy-last):** one clipboard tool — `wl-copy`
   (Wayland), `xclip` (X11), `termux-clipboard-set` (Termux); macOS and WSL have
   one built in. Pibbi picks whichever fits your session and never installs it.
@@ -133,9 +136,16 @@ Every piece is separately switchable, and no switch rewrites another:
 ## Request cost (slim)
 
 `extensions/slim.ts` keeps every tool installed but cuts what each request
-costs: short descriptions and rule bullets for the tools Pibbi ships, lazy tool
-groups (`chrome`, `workflow`, `jev`, `memory`) that the model declares
-with `enable_tools` when it needs them (its description lists only the lazy groups), a
+costs: short descriptions and rule bullets for the tools Pibbi ships, a lean
+default loadout (read, bash, edit, write, grep, find, ls, Agent,
+ask_user_question, task_done, verify_gate, enable_tools, memory_search,
+memory_add and the lsp tools) with every other tool in a lazy group (`chrome`, `dbg`,
+`workflow`, `jev`, `memory`, `mcp`, `todo`, `recall`, `agents`, `session`,
+`web`) that the model declares with `enable_tools` when it needs it (its
+description lists the lazy groups). A group also turns on by itself: when a
+loaded skill names one of its tools, `agents` when an Agent runs in the
+background, `recall` after compaction; /resume and /reload keep what is on.
+pi-lsp's diagnostics after an edit need no lsp tool. Then a
 300-line default for `read`, a skill index with every description whole followed by one line naming the slash-only skills
 (`disable-model-invocation`), so rules that cite `/shippediduda` resolve, bash
 output cut to head + tail with the full log on disk, rarely used todo/Agent
@@ -189,13 +199,13 @@ every run. Sections are mutated, not the whole prompt, so Pi patches only what
 changed and the prompt cache survives — and turning one rule off costs one
 section, not all of them.
 
-Exactly these ten rules ship. Nine are on by default and stay under 4 KB of
+Exactly these ten rules ship. Nine are on by default and stay under 4.5 KB of
 always-on context (`test/core-rules.test.ts`); `retro-notes` is opt-in and adds
 one line. Your own `AGENTS.md` need hold only personal rules.
 
 | Id | Section tag | Rule |
 | --- | --- | --- |
-| `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean. |
+| `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean. After a merge to main, a repo's local binary is rebuilt from the main checkout. |
 | `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; a skill's markdown question format (grilling's `❓ Q1 … ➡️`) becomes one card per question, recommended answer first; offer `grill-me`/`grill-with-docs` only when the task is unclear; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ says where the session stands and suggests the agent's next step as a command you could send (`PR merged — next /retro`), never a task for you. |
@@ -250,7 +260,7 @@ Two presets ship, and `developer` is the default.
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
 | `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all ten | icons, LSP, DAP, jev |
-| `designer` | `productivity`, `misc`, plus `catch`, `hr-nilson`, `merge-train`, `wizard`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
+| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `lille-gubben`, `merge-train`, `wizard`, `grill-with-docs`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
 
 - `/role` rotates to the next role, `/role <name>` picks one, `/role list`
   shows every role, marks the active and the default one, and lists any
@@ -754,7 +764,7 @@ workflows) get neither footer nor threshold compaction.
 
 The agent is never nudged to hand off. Handing off is for the move from
 planning to implementation: the `auto-handoff` skill does it once `/to-tickets`
-has published tickets, kicked off with `/implement` or `/implement-spec`.
+has published tickets, kicked off with `/implement-spec` (a lone ticket too).
 
 `/marathon` toggles threshold compaction off for this session, so context runs
 to the full window.
@@ -845,6 +855,23 @@ labels. Whenever the name changes to a task name or a `/name` inside herdr,
 this pane and its tab take the name as their label.
 
 Subagents, workflows and `pi -p` runs are left alone.
+
+### herr-nilsson's inbox
+
+`herdr agent prompt` types a message into the target pane's input field, so a
+message reaching `/herr-nilsson` while you write in its pane would be sent with
+your half-written text. Instead herr-nilsson and lille-gubben each claim an
+inbox (`skills/pibbi/herr-nilsson/mail.sh claim`); workers, the merge train,
+wizards, tingfinn and each other send to it with `mail.sh send`. Inside herdr,
+the `nilsson-inbox` extension checks every second for mail addressed to this
+pane and hands it to the session as one message: a new turn when idle, a
+follow-up while the agent works. Your editor is never touched. A sender whose
+target has no inbox falls back to `herdr agent prompt`.
+
+Pi refuses any prompt while it compacts, so mail waits in the mailbox until the
+compaction ends. A compaction may also drop the long skill text these sessions
+started from: after each one, a herr-nilsson or lille-gubben pane is told to
+re-read its skill and the repo's ledger before it continues.
 
 ### Pruning sessions and memory debris
 
@@ -1041,7 +1068,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
 vendored into `skills/` — 40 skills, MIT, upstream commit recorded in
 [`THIRD-PARTY.md`](THIRD-PARTY.md), with Pibbi's own skills beside them in
-`skills/pibbi/` (48 in total). Nothing is required from you: they are
+`skills/pibbi/` (49 in total). Nothing is required from you: they are
 discoverable as `/<name>` and `/skill:<name>` (and advertised to the model when
 the skill is model-invocable) as soon as the package loads.
 
@@ -1051,12 +1078,12 @@ the skill is model-invocable) as soon as the package loads.
 | `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
 | `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
-| `pibbi/` | 8 | Pibbi's own: `shippediduda`, `spec-branch`, `auto-handoff`, `catch`, `hr-nilson`, `spin-up-local`, `stop-local`, `merge-train` |
+| `pibbi/` | 9 | Pibbi's own: `shippediduda`, `spec-branch`, `auto-handoff`, `catch`, `herr-nilsson`, `lille-gubben`, `spin-up-local`, `stop-local`, `merge-train` |
 
 The everyday loop, out of the box:
 
 ```text
-/grilling → /to-spec → /to-tickets → /implement → /code-review → /retro
+/grill-with-docs → /to-spec → /to-tickets → /implement-spec → /retro
 ```
 
 Every loaded skill — Pibbi's, the repo's and your own — answers to a bare

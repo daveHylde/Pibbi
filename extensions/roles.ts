@@ -43,7 +43,6 @@ import {
 	applyFloor,
 	carryFailure,
 	defaultRole,
-	extensionEnabled,
 	higherLevel,
 	LEVELS,
 	loadRoles,
@@ -52,6 +51,7 @@ import {
 	parseRoleSessionArgs,
 	promptAllowed,
 	readStickyRole,
+	removedTools,
 	roleProblems,
 	roleSessionCarry,
 	roleSessionCommand,
@@ -72,13 +72,6 @@ import { pibbiSettings, isRecord } from "./settings-file.ts";
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SKILLS_ROOT = path.join(PACKAGE_ROOT, "skills");
 const PROMPTS_ROOT = path.join(PACKAGE_ROOT, "prompts");
-
-/** Tool patterns owned by the bundled extensions a role can turn off. */
-const TOOL_GROUPS: Array<{ extension: string; pattern: string }> = [
-	{ extension: "lsp", pattern: "lsp_*" },
-	{ extension: "dap", pattern: "dbg_*" },
-	{ extension: "jev", pattern: "jev" },
-];
 
 interface PiCommand {
 	name: string;
@@ -168,10 +161,6 @@ function isProjectFile(cwd: string, filePath: string): boolean {
 }
 
 /** Every tool pattern the role removes: its own, plus the families of extensions it turns off. */
-function removedTools(role: Role): string[] {
-	return [...role.removeTools, ...TOOL_GROUPS.filter((group) => !extensionEnabled(role, group.extension)).map((group) => group.pattern)];
-}
-
 function describe(role: Role, active?: Role, fallback?: Role): string {
 	const marks = [role.name === active?.name ? "active" : undefined, role.name === fallback?.name ? "default" : undefined].filter(Boolean);
 	const bits = [`${role.context} context`, role.thinkingLevel ? `thinking ${role.thinkingLevel}` : undefined];

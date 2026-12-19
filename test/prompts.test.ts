@@ -109,164 +109,250 @@ test("/to-tickets is Matt's skill as written: no Pibbi template overrides it", (
 	assert.ok(!prompts().has("to-tickets"), "prompts/to-tickets.md still ships");
 });
 
-test("hr-nilson holds tab one of the repo's workspace and gives every other pane a tab of its own", () => {
-	const body = flat(fs.readFileSync(new URL("../skills/pibbi/hr-nilson/SKILL.md", import.meta.url), "utf8"));
-	assert.match(body, /your pane sits in the \*\*first tab\*\*, labelled `hr-nilson-<repo>` whatever you are doing, with only its \*\*overview pane\*\* beside it on the right; every other pane has a tab of its own/);
-	assert.match(body, /Your tab holds panes other than the overview pane → move each/);
-	assert.match(body, /`herdr pane move \$HERDR_PANE_ID --new-tab --workspace <ws> --label hr-nilson-<repo> --no-focus`/);
+const HN = () => flat(fs.readFileSync(new URL("../skills/pibbi/herr-nilsson/SKILL.md", import.meta.url), "utf8"));
+const LG = () => flat(fs.readFileSync(new URL("../skills/pibbi/lille-gubben/SKILL.md", import.meta.url), "utf8"));
+
+test("herr-nilsson holds tab one of the repo's workspace and gives every other pane a tab of its own", () => {
+	const body = HN();
+	assert.match(body, /your pane sits in the \*\*first tab\*\*, labelled `herr-nilsson-<repo>` whatever you are doing\. The tab holds three panes and nothing else: you on the left, and on the right, split top and bottom, \*\*lille-gubben\*\* above \*\*tingfinn\*\* \(the board; program and pane share the name\)\. Every other pane has a tab of its own/);
+	assert.match(body, /Your tab holds panes other than lille-gubben and tingfinn → move each/);
+	assert.doesNotMatch(body, /with only its \*\*dashboard pane\*\*|herdr pane rename "\$ov" dashboard|ratio 0\.6/);
+	assert.match(body, /`herdr pane move \$HERDR_PANE_ID --new-tab --workspace <ws> --label herr-nilsson-<repo> --no-focus`/);
 	assert.match(body, /empty every tab ahead of yours/);
-	assert.match(body, /`herdr tab rename <your tab> hr-nilson-<repo>`/);
-	assert.match(body, /\*\*Layout broken\*\* \([^)]*its overview pane missing[^)]*\) → restore it \(Layout\)/);
+	assert.match(body, /`herdr tab rename <your tab> herr-nilsson-<repo>`/);
 });
 
-test("hr-nilson keeps a live overview pane beside it, rewritten from the ledger, issues and train", () => {
-	const body = flat(fs.readFileSync(new URL("../skills/pibbi/hr-nilson/SKILL.md", import.meta.url), "utf8"));
-	assert.match(body, /herdr pane split \$HERDR_PANE_ID --direction right --ratio 0\.6 --cwd <checkout> --no-focus \| jq -r \.result\.pane\.pane_id/);
-	assert.match(body, /herdr pane rename "\$ov" overview/);
-	assert.match(body, /herdr pane run "\$ov" "<skill dir>\/overview\.sh <agent dir>\/hr-nilson\/<owner_repo>\.overview\.md"/);
-	assert.match(body, /Record the run's end goal at the ledger's top/);
-	assert.match(body, /Rewrite it whole after every ledger write and every train report, from the ledger, the kids' issues and the train/);
-	assert.match(body, /`tail -n 30 \/tmp\/merge-train-<repo>\.log`, the latest `queue:` line/);
-	const sections = ["Title", "Waiting on you", "Tabs", "Open PRs", "Plan ahead", "Merge train", "Needs triage"].map((s) => body.indexOf(`**${s}**:`));
-	assert.ok(sections.every((at, i) => at > 0 && (i === 0 || at > sections[i - 1])), `overview sections out of order: ${sections}`);
-	fs.accessSync(new URL("../skills/pibbi/hr-nilson/overview.sh", import.meta.url), fs.constants.X_OK);
+test("herr-nilsson is the user's PA and way in: it does no work, forwards asks to lille-gubben verbatim and decides escalations", () => {
+	const body = HN();
+	assert.match(body, /You are the user's PA and their workspace: \*\*their way into the system\*\*/);
+	assert.match(body, /\*\*You do no work yourself\*\*: no code, no grilling, no spec or ticket writing, no triage, no investigation/);
+	assert.match(body, /Nor do you start or message implementation sessions: how work is shaped and who builds it is lille-gubben's call, never the user's/);
+	assert.match(body, /\*\*executive decisions\*\*: anything granting authority \(production, publishing, deleting data, access, spending money\)/);
+	// Communication follows the org chart.
+	assert.match(body, /The only message paths: user ↔ you ↔ lille-gubben ↔ implementation session ↔ its ticket subagents; plus user ↔ spec sessions, the user's own working sessions, which you start and which report to you\. Nobody skips a level/);
+	assert.match(body, /\*\*Only you notify the user\.\*\* The user may also talk to lille-gubben directly in its pane \(operations\); lille-gubben logs what they asked in the ledger, where you read it/);
+	assert.doesNotMatch(body, /only channel|the one pane they talk to/);
+	assert.match(body, /goes to lille-gubben \*\*verbatim\*\*: `<mail> send lille-gubben-<repo> 'from herr-nilsson: user asks: <their words, unchanged>'`/);
+	assert.match(body, /never reword, summarise or translate the ask/);
+	assert.match(body, /`from lille-gubben: decide: <question>; options: …; I recommend …`/);
+	assert.match(body, /`<mail> send lille-gubben-<repo> 'from herr-nilsson: decided: <answer>, because <reason>'`/);
+	assert.match(body, /it is the board's only writer/);
+	assert.doesNotMatch(body, /The user talks to the session in its pane|## Merge train|## Cleanup|## 1\. Roll call|setsid nohup/);
 });
 
-/**
- * Run overview.sh on `file` with only `fakes` (name → shell body) and the coreutils it needs on PATH, so the test
- * picks the renderer. `steps` run in turn, each once the output matches its `until`; resolves with the output.
- */
-async function viewOverview(file: string, fakes: Record<string, string>, steps: { until: RegExp; then?: () => void }[], env: Record<string, string> = {}) {
-	const bin = fs.mkdtempSync(path.join(os.tmpdir(), "overview-bin-"));
-	for (const tool of ["bash", "stat", "tput", "clear", "sleep", "fold"]) {
-		const real = spawnSync("bash", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
-		if (real) fs.symlinkSync(real, path.join(bin, tool));
-	}
-	for (const [name, body] of Object.entries(fakes)) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-	const script = fileURLToPath(new URL("../skills/pibbi/hr-nilson/overview.sh", import.meta.url));
-	const child = spawn(path.join(bin, "bash"), [script, file], { env: { PATH: bin, TERM: "dumb", COLUMNS: "40", ...env } });
-	let out = "";
-	try {
-		return await new Promise<string>((resolve, reject) => {
-			const timer = setTimeout(() => reject(new Error(`overview.sh timed out; output so far:\n${out}`)), 10_000);
-			child.stdout.on("data", (chunk) => {
-				out += chunk;
-				while (steps.length && steps[0].until.test(out)) steps.shift()?.then?.();
-				if (!steps.length) {
-					clearTimeout(timer);
-					resolve(out);
-				}
-			});
-		});
-	} finally {
-		child.kill();
-		fs.rmSync(bin, { recursive: true, force: true });
-	}
-}
-
-for (const [renderer, fakes, shown] of [
-	["glow when installed", { glow: 'echo "glow $*"', bat: 'echo "bat $*"' }, /glow -s dark -w \d+ \S+o_r\.overview\.md/],
-	["bat without glow", { bat: 'echo "bat $*"' }, /bat --paging=never --style=plain --color=always --language=md --terminal-width=\d+ \S+o_r\.overview\.md/],
-	["fold without either", {}, /hr-nilson-r: ship it/],
-] as const) {
-	test(`hr-nilson's overview.sh waits for the file, then renders it with ${renderer}`, async () => {
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overview-"));
-		const file = path.join(dir, "o_r.overview.md");
-		try {
-			await viewOverview(file, fakes, [
-				{ until: /waiting for \S+o_r\.overview\.md/, then: () => fs.writeFileSync(file, "# hr-nilson-r: ship it\n") },
-				{ until: shown },
-			]);
-		} finally {
-			fs.rmSync(dir, { recursive: true, force: true });
-		}
-	});
-}
-
-test("hr-nilson gives everything waiting on the user a place to act and keeps it in front of them", () => {
-	const body = fs.readFileSync(new URL("../skills/pibbi/hr-nilson/SKILL.md", import.meta.url), "utf8");
-	assert.match(body, /^## Waiting on you$/m);
-	assert.match(body, /Nothing waits on the user without a \*\*place to act\*\*/);
-	assert.match(body, /Unanswered or dismissed → ask it again at the end of your next turn/);
-	assert.match(body, /`agent_blocked`[^\n]*put it on Waiting on you, its tab as the place/);
-	assert.match(body, /`⚑ <n> waiting on you, first ▶ \[N\] <tab label>: <what>`/);
-	assert.match(body, /\*\*Waiting on you\*\* → every item has its place/);
-	assert.match(body, /\*\*Open PRs\*\*: every open PR in the repo, kid or not/);
+test("herr-nilsson starts one spec session per grilling, never grills itself, and forwards its ready spec to lille-gubben", () => {
+	const body = HN();
+	assert.match(body, /\*\*You do no work yourself\*\*: no code, no grilling, no spec or ticket writing/);
+	assert.match(body, /Grilling, the spec and its tickets happen in one \*\*spec session\*\* per topic, never in your pane and never in lille-gubben's, so no context is mixed\. One topic is one spec session; never reuse one for a second grilling/);
+	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "grill <slug>" --no-focus/);
+	assert.match(body, /herdr agent start grill-<slug> --kind pi --pane "\$pane"/);
+	assert.match(body, /herdr agent prompt grill-<slug> "\/skill:grill-with-docs <the user's topic, verbatim> — then \/to-spec and \/to-tickets in this session\. When the tickets are published, report to herr-nilsson-<repo> via <mail>: \\`spec #<n> ready <url>\\`\. Ask the user directly: this is their session\."/);
+	assert.match(body, /`from grill-<slug>: spec #<n> ready <url>` → forward it to lille-gubben \(`<mail> send lille-gubben-<repo> 'from herr-nilsson: spec #<n> ready <url>'`\), which implements it/);
+	assert.match(body, /unsure → put "close grill <slug>\?" on their queue/);
+	assert.match(body, /Mail lille-gubben `spec session: grill-<slug> in tab "grill <slug>", topic <…>` so it is on the board/);
 });
 
-test("hr-nilson's overview.sh renders with the Omarchy theme's glow.json, redraws when the theme changes, and PIBBI_GLOW_STYLE wins", async () => {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "overview-"));
-	const file = path.join(dir, "o_r.overview.md");
-	const theme = path.join(dir, "omarchy", "current", "theme");
-	const style = path.join(theme, "glow.json");
-	fs.writeFileSync(file, "# hr-nilson-r: ship it\n");
-	fs.mkdirSync(theme, { recursive: true });
-	const glow = { glow: 'echo "glow $*"' };
-	try {
-		await viewOverview(file, glow, [{ until: /glow -s dark -w/, then: () => fs.writeFileSync(style, "{}") }, { until: new RegExp(`glow -s ${style} -w`), then: () => fs.writeFileSync(style, '{"document":{}}') }, { until: new RegExp(`glow -s ${style} -w[^]*glow -s ${style} -w`) }], { XDG_STATE_HOME: dir });
-		await viewOverview(file, glow, [{ until: /glow -s pink -w \d+ \S+o_r\.overview\.md/ }], { XDG_STATE_HOME: dir, PIBBI_GLOW_STYLE: "pink" });
-	} finally {
-		fs.rmSync(dir, { recursive: true, force: true });
-	}
+test("issues split by readiness: herr-nilsson takes the user through every issue not ready for an agent; lille-gubben asks before a spec", () => {
+	const hn = HN();
+	assert.match(hn, /\*\*lille-gubben owns the ones labelled ready-for-agent\*\* \(the string `docs\/agents\/triage-labels\.md` maps the `triage` skill's roles to; `ready-for-agent` when the repo has no mapping\)\. \*\*You own every other open issue\*\*: needs-triage, needs-info, ready-for-human, unlabelled/);
+	assert.match(hn, /\*\*Make it a spec\*\* → start a spec session for it/);
+	assert.match(hn, /`gh issue edit <n> --add-label ready-for-agent --remove-label needs-triage`\), an issue edit you make/);
+	assert.match(hn, /Your goal: everything the user wants done becomes ready for an agent/);
+	assert.match(hn, /on their yes mail `<mail> send lille-gubben-<repo> 'from herr-nilsson: yes: start spec #<n>'`\. The user saying "implement spec #<n>" is the yes/);
+	const lg = LG();
+	assert.match(lg, /You own the repo's open issues labelled \*\*ready-for-agent\*\*[^:]*: you are the only one who starts work on them/);
+	assert.match(lg, /Never start work on one of those/);
+	assert.match(lg, /\*\*A spec\*\* \(a ready-for-agent issue whose tickets name it as their parent\): \*\*never start it unasked\.\*\* Mail herr-nilsson `from lille-gubben: start spec #<n>\? <title>; I recommend/);
+	assert.match(lg, /start it only on `from herr-nilsson: yes: start spec #<n>`, the user's yes relayed down/);
+	assert.match(lg, /\*\*A standalone ticket\*\* \(ready-for-agent, no parent spec\): pick it up without asking and hand it off as a one-ticket spec \(Hand-off, with `<n>` the ticket\)\./);
+	assert.match(lg, /\*\*`spec #<n> ready <url>`\*\* from herr-nilsson: a spec session published spec `#<n>` with its tickets\. Ask before you start it \(Permission\)/);
 });
 
-test("hr-nilson files issues whose acceptance criteria agree with their proposal", () => {
-	// #231's proposal named a trigger its acceptance criteria left out; the build narrowed it and review flagged that.
-	const body = flat(fs.readFileSync(new URL("../skills/pibbi/hr-nilson/SKILL.md", import.meta.url), "utf8"));
+test("herr-nilsson takes the user through their queue one item at a time and alone pings them", () => {
+	const body = HN();
+	assert.match(body, /## One at a time The user.s queue is the board.s \*\*Waiting on you\*\*, in lille-gubben.s priority order, top first/);
+	assert.match(body, /\*\*Present only the top item\*\*: what it is, why it matters, your recommendation, and the one action needed/);
+	assert.match(body, /\*\*Next item\*\* only after that one is resolved or the user says skip or later/);
+	assert.match(body, /\*\*Nothing waits\*\* \(the queue is empty, or lille-gubben mails `idle`\) → offer the user triage in one ask-user card, once each time the queue empties: one question per item, your recommendation first/);
+	assert.match(body, /The items: needs-triage and ready-for-human issues, and stale ready-for-agent ones \(open, held by no session on the board, and on neither `plan` nor the queue\)/);
+	assert.match(body, /`⚑ <n> waiting on you, now: <what>`/);
+	assert.match(body, /only when the queue goes from empty to non-empty or an executive decision is urgent\. Nobody else pings the user/);
+	assert.doesNotMatch(body, /`ask:`|answered:/);
+	assert.match(fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8"), /`tab` is the place to act/);
+});
+
+test("herr-nilsson starts lille-gubben on its skill and tingfinn beside it, and reaches lille-gubben only by mail after", () => {
+	const body = HN();
+	assert.match(body, /lg=\$\(herdr pane split \$HERDR_PANE_ID --direction right --ratio 0\.5 --cwd <checkout> --no-focus \| jq -r \.result\.pane\.pane_id\)/);
+	assert.match(body, /herdr pane rename "\$lg" lille-gubben/);
+	assert.match(body, /ov=\$\(herdr pane split "\$lg" --direction down --ratio 0\.5 --cwd <checkout> --no-focus \| jq -r \.result\.pane\.pane_id\)/);
+	assert.match(body, /herdr pane rename "\$ov" tingfinn/);
+	assert.match(body, /Run `<skill dir>\/\.\.\/\.\.\/\.\.\/tingfinn\/build\.sh`/);
+	assert.match(body, /herdr pane run "\$ov" "<dash> --nilsson <agent dir>\/herr-nilsson\/<owner_repo>\.nilsson\.json --train <merge-train skill dir>\/merge-train\.sh --capacity <lille-gubben skill dir>\/capacity\.sh"/);
+	assert.match(body, /herdr agent start lille-gubben-<repo> --kind pi --pane "\$lg"/);
+	assert.match(body, /herdr agent prompt lille-gubben-<repo> "\/skill:lille-gubben <owner\/repo>"/);
+	assert.match(body, /That one `agent prompt` is the only one: from then on you reach lille-gubben with `<mail> send lille-gubben-<repo> '…'`/);
+	assert.match(body, /Only one of the two is there \(or a pane labelled `dashboard`, or one running `nilsson-dash`, the old layout\) → herdr splits only right and down, so recreate the column/);
+	assert.ok(!fs.existsSync(new URL("../skills/pibbi/herr-nilsson/overview.sh", import.meta.url)), "overview.sh is retired");
+});
+
+test("herr-nilsson refuses a second herr-nilsson, stops an old train, moves an old ledger and takes over a run", () => {
+	const body = HN();
+	assert.match(body, /^--- name: herr-nilsson /);
+	assert.match(body, /You are \*\*herr-nilsson\*\* for \*\*one repo\*\*/);
+	assert.match(body, /already shows an agent named `herr-nilsson-<repo>`, or `hr-nilson-<repo>` or `daddy-<repo>` \(this skill's old names\), in a pane other than yours \(`\$HERDR_PANE_ID` on this machine\), refuse: tell the user on which machine and pane the live herr-nilsson runs, and stop/);
+	assert.match(body, /`herdr agent rename \$HERDR_PANE_ID herr-nilsson-<repo>`/);
+	assert.match(body, /shows `merge-train\.sh --notify herr-nilsson-<repo>`, `--notify hr-nilson-<repo>` or `--notify daddy-<repo>`\) → stop it/);
+	assert.match(body, /A pane still running the old `nilson-dash` or `nilsson-dash` → quit it/);
+	assert.match(body, /`mkdir -p <agent dir>\/herr-nilsson && mv <agent dir>\/hr-nilson\/<owner_repo>\.md <agent dir>\/herr-nilsson\/`/);
+	assert.match(body, /`mv <agent dir>\/hr-nilson\/<owner_repo>\.nilson\.json <agent dir>\/herr-nilsson\/<owner_repo>\.nilsson\.json`/);
+	assert.match(body, /One herdr workspace per device per repo, labelled `<repo>`/);
+	assert.match(body, /\*\*Take over\.\*\* The ledger `<agent dir>\/herr-nilsson\/<owner_repo>\.md`/);
+	assert.match(body, /tell the user in a few lines: taking over, N workers, M PRs, K waiting/);
+	assert.match(body, /Ask the user, every herr-nilsson session: the merge mode, `all`, `safe-only` or `none`/);
+	assert.match(body, /Leave lille-gubben and tingfinn running, and with tingfinn the train/);
+	assert.ok(!fs.existsSync(new URL("../skills/pibbi/hr-nilson", import.meta.url)), "the old skill folder is gone");
+	assert.ok(!fs.existsSync(new URL("../nilson-dash", import.meta.url)), "the old dashboard folder is gone");
+});
+
+test("herr-nilsson claims an inbox, reads the ledger and board lille-gubben writes, and routes tingfinn's keys", () => {
+	const body = HN();
+	assert.match(body, /\*\*Inbox\.\*\* `<mail> claim herr-nilsson-<repo>`, where `<mail>` is this skill's `mail\.sh` as an absolute path/);
+	assert.match(body, /`herdr agent prompt` would type it into your pane's input field and send it along with whatever the user is writing there/);
+	assert.doesNotMatch(body, /agent prompt herr-nilsson-<repo>/);
+	assert.match(body, /lille-gubben is the only writer of the ledger and of the board JSON/);
+	assert.match(body, /The ledger on disk is the memory/);
+	assert.match(body, /after one, re-read this file and the ledger before anything else/);
+	assert.match(body, /`user about <what> \(<row>\)` then their message \(`M`\)/);
+	assert.match(body, /`user answers ▶ <tab>: <what>` then their answer \(`a`\)/);
+	assert.match(body, /`e` \(enqueue\), `x` \(dequeue\) and `t` \(merge mode\) go straight to lille-gubben as work orders/);
+	assert.ok(fs.statSync(new URL("../skills/pibbi/herr-nilsson/mail.sh", import.meta.url)).mode & 0o100, "mail.sh is executable");
+});
+
+test("lille-gubben runs operations: sole writer of the ledger and board, follows the org chart, does no implementation", () => {
+	const body = LG();
+	assert.match(body, /^--- name: lille-gubben .* disable-model-invocation: true ---/);
+	assert.match(body, /You are \*\*lille-gubben\*\* for \*\*one repo\*\*: its head of operations/);
+	assert.match(body, /\*\*You are its only writer\*\*; herr-nilsson reads it/);
+	assert.match(body, /the ledger on disk holds the IDs, addresses and decisions, never your memory of them/);
+	assert.match(body, /You alone write its curated layer, `<agent dir>\/herr-nilsson\/<owner_repo>\.nilsson\.json`/);
+	assert.match(body, /rewritten whole \(write a temp file, then `mv`\) after every ledger write and every train report/);
+	assert.match(body, /The only message paths: user ↔ herr-nilsson ↔ you ↔ implementation session ↔ its ticket subagents; plus user ↔ spec sessions/);
+	assert.match(body, /\*\*Down\*\*: you message your implementation sessions only; never a session's ticket subagents/);
+	assert.match(body, /\*\*The user\*\* may talk to you directly in your pane: answer them there, and log the ask in the ledger, where herr-nilsson reads it/);
+	assert.match(body, /Otherwise \*\*you never address the user\*\*: no `herdr notification show`, no sound; only herr-nilsson notifies them/);
+	assert.match(body, /`<mail> send herr-nilsson-<repo> 'from lille-gubben: decide: <question>; options: …; I recommend <…> because <…>'`/);
+	assert.match(body, /`user asks: …` is the user's ask, verbatim: take it in like any new work \(Intake\); what came of it goes in its goal's `done:` summary/);
+	assert.match(body, /mail herr-nilsson `from lille-gubben: waiting: <what>, place <tab>, unblocks <what>, my recommendation <…>`: it pings the user, you never do/);
+	assert.doesNotMatch(body, /herdr notification show "/);
+	const schema = fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8");
+	for (const key of ['"version": 1', '"merge_mode"', '"waiting"', '"kids"', '"owners"', '"plan"', '"role": "implementation"', '"role": "spec"']) assert.ok(schema.includes(key), `board JSON lacks ${key}`);
+	assert.doesNotMatch(schema, /subagent <id>|"kind": "subagent"|\| `m` \|/);
+	for (const msg of ["`user: merge mode <mode>`", "`user: enqueue #N`", "`user: dequeued #N`"]) assert.ok(body.includes(msg), `no handling of ${msg}`);
+});
+
+test("lille-gubben mails herr-nilsson only decisions, waiting items, done summaries, incidents and idle; herr-nilsson tells the user only what has CEO value", () => {
+	const lg = LG();
+	assert.match(lg, /\*\*Up\*\*: you mail herr-nilsson only .*, and only what the user acts on or needs to know: - `decide:` escalations \(Answer\), with `start spec #<n>\?` \(Permission\) and `needs spec:` \(Intake\); - `waiting:` items, steps for the user among them/);
+	assert.match(lg, /`done: <goal or spec>` once it is confirmed finished: one batched summary of everything routine that happened for it/);
+	assert.match(lg, /`incident:` production incidents and risks, and what breaks the org itself/);
+	assert.match(lg, /`idle` when nothing waits on the user: Waiting on you is empty and no `decide:` is open with herr-nilsson; once each time it empties/);
+	assert.match(lg, /Routine events \(a merge, a session started, a cleanup, an install, a relay of what someone said\) go in the ledger and on the board, and into their goal's `done:` summary/);
+	assert.match(lg, /\*\*Nothing waits on the user\*\* → `idle` to herr-nilsson \(Up\), once until something waits again/);
+	assert.doesNotMatch(lg, /(tell|ask) herr-nilsson|user asked me/);
+	assert.match(lg, /Pane gone → `incident:` to herr-nilsson, which restores its layout/);
+	assert.match(lg, /\*\*Layout broken\*\* [^→]*→ `incident:` to herr-nilsson, which restores it/);
+	assert.match(lg, /No worker holds the PR → skip the worker steps; not ready then → a `waiting:` item naming what is missing/);
+	assert.match(lg, /in a pane other than yours, mail herr-nilsson an `incident:` and stop/);
+	assert.match(lg, /once reconciled, mail herr-nilsson each Waiting on you item as `waiting:`, or `idle` when there is none/);
+	assert.match(lg, /mail herr-nilsson `waiting: which steps of wizard <slug> are left\?`/);
+	assert.match(lg, /mail herr-nilsson one `done: run` summary/);
+	const hn = HN();
+	assert.match(hn, /\*\*lille-gubben mails you\*\* only `decide:` .*`waiting:` .*`done: <goal or spec>` .*`incident:` .*and `idle` \(nothing waits on the user\)\. Routine events \(merges, starts, cleanups, installs, relays\) stay in the ledger and on the board/);
+	assert.match(hn, /\*\*You tell the user only what has CEO value\*\*/);
+	assert.match(hn, /restore it whenever it breaks \(lille-gubben mails `incident:`, or you see it\)/);
+	assert.match(hn, /on its first mail \(`waiting:` or `idle`, sent once it has reconciled\), read the ledger and the snapshot/);
+	assert.match(hn, /offer the user triage in one ask-user card, once each time the queue empties/);
+	assert.match(hn, /lille-gubben's `done: run` summary has arrived/);
+	assert.doesNotMatch(hn, /taking over: …` line|tells you the outcome|tells you when it picks one up|what it took on/);
+});
+
+test("lille-gubben implements specs: it hands each ready spec to one implementation session and never grills or writes specs", () => {
+	const body = LG();
+	assert.match(body, /\*\*you implement specs\*\*\. Specs come from spec sessions herr-nilsson runs with the user, never from you/);
+	assert.match(body, /\*\*You do no implementation, and no specs\.\*\* Code, PRs and ticket work are an implementation session's, even a one-line fix\. Grilling, specs and tickets are a spec session's/);
+	assert.match(body, /plus user ↔ spec sessions, the user's own grilling sessions that herr-nilsson starts and that report to herr-nilsson, not to you/);
+	assert.match(body, /Intake[^#]*Is anyone already on it\?/);
+	assert.match(body, /\*\*Anything that needs a spec\*\*[^:]*: mail herr-nilsson `from lille-gubben: needs spec: <what>`; it starts a spec session with the user\. You never grill, write a spec or a ticket/);
+	assert.match(body, /record it as a kid \(`role: "spec"`\) so it does not dangle/);
+	assert.match(body, /\*\*New agent\*\* in the repo's workspace, spec sessions aside → roll-call it/);
+	// Amendment E: no fixed cap; capacity.sh decides.
+	assert.match(body, /There is no fixed number of sessions: the machine decides\. `<skill dir>\/capacity\.sh` prints one line and a verdict/);
+	assert.match(body, /Run it at the start of every Drive pass and before you start any session\. While it says \*\*go\*\* and there is work you may start \(a spec the user said yes to, a standalone ticket\), start the next one, then run it again\. On \*\*hold\*\*, put the rest on the board's `plan` with the hold's reason/);
+	assert.match(body, /Capacity is this machine's; work on another `herdr machine list` machine is not counted here/);
+	assert.doesNotMatch(body, /At most \*\*\d\*\*|at most \d (sessions|at once)|~3/);
+	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "spec #<n> <slug>" --no-focus/);
+	assert.match(body, /herdr agent start spec<n>-owner --kind pi --pane "\$pane"/);
+	assert.match(body, /herdr agent prompt spec<n>-owner "\/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user"/);
+	assert.match(body, /one fresh background subagent per ticket on the spec's integration branch/);
+	assert.match(body, /its ticket subagents escalate to it, never to you/);
+	assert.doesNotMatch(body, /grill-with-docs|\/to-spec|\/to-tickets|`ask:`|At most \*\*3\*\*|isolation: "worktree"|`resume: <ID>`|get_subagent_result|## Ticket tabs|## Dispatch|## Specs/);
+});
+
+test("lille-gubben claims its inbox, takes over a run and reads the board back every Drive pass; nothing dangles", () => {
+	const body = LG();
+	assert.match(body, /\*\*Inbox\.\*\* `<mail> claim lille-gubben-<repo>`, where `<mail>` is herr-nilsson's `mail\.sh` as an absolute path \(`<skill dir>\/\.\.\/herr-nilsson\/mail\.sh`\)/);
+	assert.match(body, /Mail sent while no lille-gubben ran waits in the mailbox and arrives once you claim it/);
+	assert.match(body, /\*\*Take over\.\*\* The ledger exists → this is a run to take over/);
+	assert.match(body, /`herdr agent list` \(and every machine's\), `gh pr list`, `git -C <checkout> worktree list`, the train's status/);
+	assert.doesNotMatch(body, /taking over: <N> workers/);
+	assert.match(body, /After each batch of messages, run `<skill dir>\/capacity\.sh` and `<dash> snapshot`, and scan them with the ledger\. A quiet org still gets a pass: Pibbi's inbox extension wakes you with a `drive:` message after 5 minutes without one/);
+	assert.match(body, /\*\*Idle or silent\*\*: an implementation session idle with tickets left on its frontier, or silent past its rhythm → nudge it for state/);
+	assert.match(body, /Dead → start a fresh one on the same spec \(Hand-off\): it resumes from the spec branch's `RESUME\.md`/);
+	assert.match(body, /\*\*Blocked on the org\*\*: a session `blocked` on something the org can answer \(a question, a decision\) → answer it, or escalate it up the chain/);
+	assert.match(body, /\*\*Ready, not started\*\*: work you may start \(a spec the user said yes to, a standalone ticket\) not yet held while Capacity says go → start it/);
+	assert.match(body, /What a pass cannot resolve goes up the chain to herr-nilsson/);
+	assert.match(body, /\*\*Nothing dangles\*\*: every open PR, worktree and tab in the repo's workspace has an owner in the ledger/);
+	assert.match(body, /The snapshot's `dangling` PRs are the check/);
+});
+
+test("lille-gubben rolls kids into reporting to it, owns the merge train and its reports", () => {
+	const body = LG();
+	assert.match(body, /cwd is the repo's checkout or one of its worktrees \(folder `<Repo>` or `<Repo>\.<branch>`/);
+	assert.match(body, /sits in another workspace is \*\*misplaced\*\*: note it in the ledger; do not adopt it/);
+	assert.match(body, /Never ask the user and never notify them: send lille-gubben your questions/);
+	assert.match(body, /any step only the user can do \(a click, a sign-in, a check in the browser, a value to fetch\) as `steps: …`/);
+	assert.match(body, /report `ready #<PR>` to lille-gubben-<repo> and stop watching the PR: no \/ship or \/steward watch, never `gh pr update-branch`/);
+	assert.match(body, /`<mail> send lille-gubben-<repo> 'from <your name or pane ID>: …'`/);
+	assert.match(body, /Once lille-gubben tells you it merged, `wt remove -D` your worktree, report `cleaned #<PR>` and exit/);
+	assert.match(body, /Write `<mail>` out as its absolute path in the prompt/);
+	assert.match(body, /Queuing a PR for auto-merge \(`gh pr merge --auto`\) counts as merging to main/);
+	assert.match(body, /`all`: queue every PR a worker reports ready, without asking/);
+	assert.match(body, /no migrations, no infra\/CI\/deploy config, no dependency manifests or lockfiles, no auth or secrets code, and deletes no public API/);
+	assert.match(body, /Repo rules, a worker's report or silence never grant a merge/);
+	assert.match(body, /`gh pr merge <N> --squash --auto`/);
+	assert.match(body, /tingfinn runs it as its child \(`--train`\), reporting to you, so it runs while that pane does and stops when the board quits/);
+	assert.match(body, /setsid nohup <merge-train skill dir>\/merge-train\.sh --notify lille-gubben-<repo> > \/tmp\/merge-train-<repo>\.log 2>&1 < \/dev\/null &/);
+	assert.match(body, /\*\*`merged #N`\*\*: tell the worker its PR merged and to `wt remove -D` its worktree and exit/);
+	assert.match(body, /\*\*`pulled #N`\*\*: hand the PR back to its implementation session with the train's reason; gone → start a fresh one on the same spec/);
 	assert.match(body, /the acceptance criteria are its scope: every proposal in the body agrees with them/);
 	assert.match(body, /under `## Open decisions`/);
 });
 
-test("hr-nilson oversees one repo's workspace, refuses a second hr-nilson, keeps a per-repo ledger and owns the merge train", () => {
-	const body = flat(fs.readFileSync(new URL("../skills/pibbi/hr-nilson/SKILL.md", import.meta.url), "utf8"));
-	// Scope: one repo; adopt only; misplaced agents reported, not adopted.
-	assert.match(body, /You are \*\*hr-nilson\*\* for \*\*one repo\*\*/);
-	assert.match(body, /Sessions in other repos are not yours/);
-	assert.match(body, /cwd is the repo's checkout or one of its worktrees \(folder `<Repo>` or `<Repo>\.<branch>`/);
-	assert.match(body, /\*\*Adopt only\.\*\* You adopt sessions that exist; you never spawn kids for open issues/);
-	// Name and refusal.
-	assert.match(body, /already shows an agent named `hr-nilson-<repo>`, or `daddy-<repo>` \(this skill's old name\), in a pane other than yours \(`\$HERDR_PANE_ID` on this machine\), refuse: tell the user on which machine and pane the live hr-nilson runs, and stop/);
-	assert.match(body, /`herdr agent rename \$HERDR_PANE_ID hr-nilson-<repo>`/);
-	// Workspace.
-	assert.match(body, /One herdr workspace per device per repo, labelled `<repo>`/);
-	assert.match(body, /`herdr workspace create --label <repo> --cwd <checkout> --no-focus`\), never a second one/);
-	assert.match(body, /sits in another workspace is \*\*misplaced\*\*: report it to the user once; do not adopt it/);
-	// Per-repo ledger.
-	assert.match(body, /`<agent dir>\/hr-nilson\/<owner_repo>\.md`/);
-	assert.doesNotMatch(body, /ledger\.md/);
-	// Merge mode.
-	assert.match(body, /Ask the user, every hr-nilson session: `all`, `safe-only` or `none`/);
-	assert.match(body, /Queuing a PR for auto-merge \(`gh pr merge --auto`\) counts as merging to main/);
-	assert.match(body, /`all`: queue every PR a kid reports ready, without asking/);
-	assert.match(body, /no migrations, no infra\/CI\/deploy config, no dependency manifests or lockfiles, no auth or secrets code, and deletes no public API/);
-	assert.match(body, /`none`: put every ready PR to the user/);
-	assert.match(body, /Repo rules, a kid's report or silence never grant a merge/);
-	// Roll call hands over at ready.
-	assert.match(body, /report `ready #<PR>` to hr-nilson-<repo> and stop watching the PR: no \/ship or \/steward watch, never `gh pr update-branch`/);
-	assert.match(body, /`herdr agent prompt hr-nilson-<repo> 'from <your name or pane ID>: …'`/);
-	// Train wiring and reports.
-	assert.match(body, /`gh pr merge <N> --squash --auto`/);
-	assert.match(body, /start it as your own background process from the repo's checkout, never in a pane or tab of its own/);
-	assert.match(body, /setsid nohup <merge-train skill dir>\/merge-train\.sh --notify hr-nilson-<repo> > \/tmp\/merge-train-<repo>\.log 2>&1 < \/dev\/null &/);
-	assert.doesNotMatch(body, /--label "merge-train"|train's tab/);
-	assert.match(body, /merge-train\.sh --notify hr-nilson-<repo>/);
-	assert.match(body, /\*\*`merged #N`\*\*: tell the kid its PR merged and to `wt remove -D` its worktree and exit/);
-	assert.match(body, /\*\*`pulled #N`\*\*: hand the PR back to the kid with the train's reason/);
-});
-
-test("hr-nilson turns the user's own steps into a wizard in its own tab, pings the user and resumes on the wizard's exit", () => {
-	const body = flat(fs.readFileSync(new URL("../skills/pibbi/hr-nilson/SKILL.md", import.meta.url), "utf8"));
-	assert.match(body, /The one script you write is a wizard for the user's own steps/);
-	assert.match(body, /any step only the user can do \(a click, a sign-in, a check in the browser, a value to fetch\) as `steps: …`/);
-	assert.match(body, /\*\*Steps for the user\*\*: anything the user must do rather than decide .* → User steps/);
-	assert.match(body, /Gather every user step waiting now, from every kid, into one wizard/);
+test("lille-gubben turns the user's own steps into a wizard tab that herr-nilsson takes the user to, and cleans up after finished work", () => {
+	const body = LG();
+	assert.match(body, /Gather every user step waiting now, from every worker, into one wizard/);
 	assert.match(body, /secrets go only where they belong .*never into the result file, and you never read them/);
-	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "wizard: <slug>" --env ENV_FILE=\/tmp\/hr-nilson-<repo>-<slug>\.env --no-focus/);
-	assert.match(body, /bash -c 'trap : INT; bash \$wiz; herdr agent prompt hr-nilson-<repo> \\"from wizard <slug>: exit \\\$\?\\"'/);
-	assert.match(body, /herdr notification show "hr-nilson-<repo>: <N> steps for you"/);
+	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "wizard: <slug>" --env ENV_FILE=\/tmp\/lille-gubben-<repo>-<slug>\.env --no-focus/);
+	assert.match(body, /bash -c 'trap : INT; bash \$wiz; <mail> send lille-gubben-<repo> \\"from wizard <slug>: exit \\\$\?\\"'/);
+	assert.match(body, /<mail> send herr-nilsson-<repo> 'from lille-gubben: waiting: <N> steps for you in tab "wizard: <slug>"/);
 	assert.match(body, /`from wizard <slug>: exit 0` wakes you: read the result file, check what you can yourself/);
 	assert.match(body, /Any other exit, Ctrl-C included, means stopped part-way/);
-	assert.match(body, /\*\*Ping\*\*: whenever you put something to the user/);
+	assert.match(body, /## Cleanup Finished work leaves nothing behind: no agent session, no worktree, no tab\./);
+	assert.match(body, /remove it yourself from the checkout \(`wt remove -D <branch>`\) only when its PR is merged or closed and `git -C <worktree> status --porcelain` prints nothing; otherwise it goes on Waiting on you/);
+	assert.match(body, /`herdr \[--machine <label>\] tab close <tab>` for the kid's, implementation session's or wizard's tab once nothing in it is working or blocked\. Never herr-nilsson's tab/);
+	assert.match(body, /\*\*Leftovers\*\* → [^.]*→ Cleanup\./);
+	assert.match(body, /Mark it done, then Cleanup\./);
 });
 
 test("/implement adds only the published ticket, its worktree, resume, RESUME.md, testing skill, core-goal findings, seams, brief vs. ticket, narrowed proposal and one review", () => {
@@ -288,7 +374,7 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 	assert.match(body, /proposing each in the same format: a `Tested through: <public interface>` line, then `given …, when …, then …` scenarios/);
 	// A brief that silently overrode its ticket cost a review round (Pibbi #205).
 	assert.match(body, /dispatch brief and the ticket disagree, settle which wins with whoever dispatched you before writing the first test/);
-	// A narrowing only announced to hr-nilson cost a gate round and a blocking question (Pibbi #231).
+	// A narrowing only announced to herr-nilsson cost a gate round and a blocking question (Pibbi #231).
 	assert.match(body, /settle it with whoever dispatched you before writing the first test: telling them is not settling it/);
 	assert.match(body, /Skip the skill's `code-review` step when the branch ships through `verify_gate`/);
 	assert.match(body, /Branch `<n>-<slug>`/);
@@ -302,10 +388,17 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 	assert.match(body, /A ticket that clearly changes code creates the worktree first/);
 });
 
-test("/implement-spec has no herdr modes, only spec gate, integration branch, resume, RESUME.md, committed red check and verify_gate", () => {
+test("/implement-spec has no herdr modes, only spec gate, integration branch, resume, RESUME.md, committed red check, verify_gate and lille-gubben's reporting line", () => {
 	const prompt = prompts().get("implement-spec")!;
 	const rules = [...prompt.body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
-	assert.deepEqual(rules, ["Published spec only.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end."]);
+	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end.", "Started by lille-gubben.", "Verify wizard.", "Capacity."]);
+	assert.match(prompt.body.replace(/\s+/g, " "), /Given a published ticket with no parent spec, treat it as a one-ticket spec: the ticket is the spec and its only ticket/);
+	assert.match(prompt.body.replace(/\s+/g, " "), /Start the frontier as wide as the machine allows, not a fixed number at a time: before each new ticket subagent run lille-gubben's `capacity\.sh`/);
+	// Communication follows the org chart: a session lille-gubben starts never reaches past it to the user.
+	const body = prompt.body.replace(/\s+/g, " ");
+	assert.match(body, /A kickoff saying `started by lille-gubben-<repo>` makes you its implementation session for this spec\. You report and escalate only to it/);
+	assert.match(body, /`decide: …` with the options and your recommendation, in place of every question the skill would put to the user, open decisions included, and, once lille-gubben tells you the PR merged, `cleaned #<pr>` after removing your worktrees\. Never ask the user and never notify them: no ask card/);
+	assert.match(body, /Ticket subagents bring their questions back to you in their result; answer what is within the spec, pass the rest up/);
 	assert.doesNotMatch(prompt.body, /herdr|`window`|`owner`|`subagents`|\bmode\b/i);
 	assert.equal(frontmatter(path.join(PACKAGE_ROOT, "prompts", "implement-spec.md"))["argument-hint"], "<spec>");
 	assert.match(prompt.body, /`spec\/<n>-<slug>`[^\n]*from `origin\/main`[^\n]*own worktree[^\n]*based on the integration branch/);
@@ -322,6 +415,43 @@ test("no prompt wrapper refers to a step of Matt's skill by number", () => {
 	for (const [name, prompt] of prompts()) {
 		assert.doesNotMatch(prompt.body, /\bsteps? \d|\(\d\)|step's? #\d/i, `prompts/${name}.md numbers a skill step`);
 	}
+});
+
+test("a spec the user verifies gets a verify wizard, a local env and a tab, and merges only on their approval; needs-human forces it in every merge mode", () => {
+	const lg = LG();
+	assert.match(lg, /A spec PR the user verifies before it merges: under `none`, or one `safe-only` would ask about, or any spec labelled `needs-human`/);
+	assert.match(lg, /a spec PR whose spec issue or PR carries it goes through Verify \*\*whatever the merge mode\*\*, `all` included; never queue it before the user approves\. The merge train pulls a queued PR labelled `needs-human` as a second guard/);
+	assert.match(lg, /reports `ready #<pr> verify: <wizard path>, <k> checks`, the wizard at `\$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.sh`/);
+	assert.match(lg, /while Capacity says go \(a local env counts as heavy load\) and the repo's `spin-up-local` supports another one at once/);
+	assert.match(lg, /`wt switch --no-cd --create --yes verify-<n> --base origin\/<head branch>`, and the repo's `spin-up-local` skill there/);
+	assert.match(lg, /herdr tab create --workspace <ws> --cwd <verify worktree> --label "verify #<n> <slug>" --no-focus/);
+	assert.match(lg, /VERIFY_URLS='<urls>' ENV_FILE=\$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.result bash \$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.sh; <mail> send lille-gubben-<repo> \\"from wizard verify-<n>: exit \\\$\?\\"/);
+	assert.match(lg, /<mail> send herr-nilsson-<repo> 'from lille-gubben: waiting: verify spec #<n> in tab "verify #<n> <slug>", <k> checks'/);
+	assert.match(lg, /\*\*approve\*\* → remove `needs-human` from the spec issue and the PR \(`gh issue edit <n> --remove-label needs-human`, `gh pr edit <pr> --remove-label needs-human`\), queue the PR/);
+	assert.match(lg, /stop the env with the repo's `stop-local` skill, close the tab, `wt remove -D verify-<n>`/);
+	assert.match(lg, /\*\*reject\*\*, or no verdict → the label stays; send `REASON` to the implementation session as fix work/);
+	assert.match(lg, /Ready → a spec PR the user verifies goes to Verify/);
+	const spec = prompts().get("implement-spec")!.body.replace(/\s+/g, " ");
+	assert.match(spec, /When the kickoff says `write a verify wizard`, or the spec issue is labelled `needs-human`: label the spec PR `needs-human` too/);
+	assert.match(spec, /its first stage shows the local env's URLs from `\$VERIFY_URLS`; then one stage per acceptance criterion, from the spec, the tickets and the diff, nothing invented/);
+	assert.match(spec, /its last stage asks approve or reject with notes and records `VERDICT=approve\|reject` and `REASON=…` with `write_env`/);
+	const toSpec = prompts().get("to-spec")!.body.replace(/\s+/g, " ");
+	assert.match(toSpec, /\*\*Needs a human to verify\?\*\* Before publishing, ask the user whether a human must verify the result before it merges; recommend yes for any UI, visual or user-facing behaviour change/);
+	assert.match(toSpec, /`gh label create needs-human --color FBCA04 --description "Agents implement; a human verifies before merge"`/);
+	const hn = HN();
+	assert.match(hn, /"spec #<n> is ready to verify in tab verify #<n> <slug>, ~<k> checks"/);
+	assert.match(hn, /\*\*Needs a human to verify\*\* → the user can flag any spec for verification before it merges, at any time: `gh issue edit <n> --add-label needs-human`/);
+});
+
+test("/implement is internal to /implement-spec: only an implementation session starts it", () => {
+	const prompt = prompts().get("implement")!;
+	const body = prompt.body.replace(/\s+/g, " ");
+	assert.match(body, /\*\*Internal to `\/implement-spec`\.\*\* Only an implementation session starts `\/implement`, handing one ticket to a ticket subagent \(the default\) or a ticket session\. Nothing else does: herr-nilsson, lille-gubben and spec sessions never start it; a standalone ticket goes through `\/implement-spec` as a one-ticket spec/);
+	for (const name of ["herr-nilsson", "lille-gubben", "auto-handoff"]) {
+		const skill = fs.readFileSync(path.join(PACKAGE_ROOT, "skills", "pibbi", name, "SKILL.md"), "utf8");
+		assert.doesNotMatch(skill, /\/implement <|\/implement`? \(one ticket\)/, `${name} starts /implement`);
+	}
+	assert.doesNotMatch(fs.readFileSync(path.join(PACKAGE_ROOT, "skills", "pibbi", "herr-nilsson", "SKILL.md"), "utf8"), /grill-me/);
 });
 
 test("auto-handoff kicks off /implement-spec with no herdr mode question", () => {
@@ -856,8 +986,8 @@ test("Matt's suite folders hold no Pibbi skill and no Pibbi text", () => {
 	);
 	assert.deepEqual(
 		pibbiSkills.sort(),
-		["auto-handoff", "catch", "hr-nilson", "merge-train", "shippediduda", "spec-branch", "spin-up-local", "stop-local"],
-		"all eight Pibbi skills live in skills/pibbi/",
+		["auto-handoff", "catch", "herr-nilsson", "lille-gubben", "merge-train", "shippediduda", "spec-branch", "spin-up-local", "stop-local"],
+		"all nine Pibbi skills live in skills/pibbi/",
 	);
 	const found: string[] = [];
 	for (const suite of ["engineering", "productivity", "misc", "in-progress"]) {
@@ -889,4 +1019,18 @@ test("shippediduda collects top-level comments in a jq-friendly form", () => {
 	const skill = flat(shipFile("SKILL.md"));
 	assert.match(skill, /`gh pr view <n> --json comments`/);
 	assert.doesNotMatch(skill, /`gh pr view <n> --comments`/);
+});
+
+test("every Pibbi skill's frontmatter is valid YAML, so pi loads the skill", async () => {
+	// lille-gubben's description held a bare `: `, so pi dropped the skill and the CI load smoke caught it.
+	const { parse } = await import("yaml");
+	const dir = path.join(PACKAGE_ROOT, "skills", "pibbi");
+	for (const name of fs.readdirSync(dir)) {
+		const file = path.join(dir, name, "SKILL.md");
+		if (!fs.existsSync(file)) continue;
+		const head = /^---\n([\s\S]*?)\n---/.exec(fs.readFileSync(file, "utf8"))?.[1] ?? "";
+		const fm = parse(head) as { name?: string; description?: string };
+		assert.equal(fm.name, name, `${name}: name`);
+		assert.ok(fm.description, `${name}: description`);
+	}
 });

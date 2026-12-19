@@ -1,0 +1,808 @@
+package dash
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
+)
+
+type fakeHerdr struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (f *fakeHerdr) run(_ context.Context, args ...string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	j := strings.Join(args, " ")
+	f.calls = append(f.calls, j)
+	switch {
+	case j == "machine list --json":
+		return []byte(`[]`), nil
+	case j == "agent list":
+		return []byte(`{"result":{"agents":[{"name":"herr-nilsson-r","tab_id":"w:t1","workspace_id":"w"},` +
+			`{"name":"kid-a","tab_id":"w:t2","workspace_id":"w"}]}}`), nil
+	case j == "tab list --workspace w":
+		return []byte(`{"result":{"tabs":[{"tab_id":"w:t1","label":"[1] herr-nilsson-r","agent_status":"idle"},` +
+			`{"tab_id":"w:t2","label":"[2] kid-a","agent_status":"working"}]}}`), nil
+	}
+	return []byte(`{}`), nil
+}
+
+func (f *fakeHerdr) has(prefix string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	openPRsJSON = `{"data":{"repository":{"pullRequests":{"nodes":[` +
+		`{"number":42,"title":"Add feature","author":{"login":"erin"},"mergeStateStatus":"BEHIND","autoMergeRequest":{"enabledAt":"x"},"reviewDecision":"APPROVED","commits":{"nodes":[]},"reviewThreads":{"nodes":[]}},` +
+		`{"number":43,"title":"Fix bug","author":{"login":"bob"},"mergeStateStatus":"BLOCKED","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},"reviewThreads":{"nodes":[{"isResolved":false}]}},` +
+		`{"number":44,"title":"Orphan","author":{"login":"carl"},"mergeStateStatus":"CLEAN","commits":{"nodes":[]},"reviewThreads":{"nodes":[]}}]}}}}`
+	nilssonJSON = `{"version":1,"repo":"o/r","end_goal":"ship the dashboard","merge_mode":{"mode":"safe-only","set_at":"2026-12-18"},
+"waiting":[{"tab":"kid-a","what":"approve the schema","unblocks":"kid-a on #5"}],
+"kids":[{"name":"kid-a","issue":5,"title":"Overview tab","state":"working","pr":43,"asks":"build it","next":"write tests"},
+ {"name":"grill-search","role":"spec","title":"Search","state":"grilling"}],
+"plan":[{"item":"actions","parallel_with":["docs"]}]}`
+)
+
+func overviewTest(t *testing.T) (*Model, *fakeRunner, *fakeHerdr) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", dir)
+	path := filepath.Join(dir, "o_r.nilsson.json")
+	if err := os.WriteFile(path, []byte(nilssonJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	td := filepath.Join(dir, "merge-train", "o_r")
+	if err := os.MkdirAll(td, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	status := fmt.Sprintf(`{"version":1,"repo":"o/r","updated_at":%q,"running":true,"pid":%d,"queue":[{"pr":42,"title":"Add feature","merge_state":"BEHIND","ci":""}],"next":42,"last_merged":{"pr":40,"at":%q}}`,
+		now, os.Getpid(), now)
+	if err := os.WriteFile(filepath.Join(td, "status.json"), []byte(status), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeRunner{canned: map[string]string{
+		"api graphql -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(first:100,states:[OPEN]": openPRsJSON,
+		"issue list --state open --label needs-triage": `[{"number":9,"title":"Untriaged thing"}]`,
+	}}
+	h := &fakeHerdr{}
+	m := New(gh.New(f, "o/r"), "o/r", path)
+	m.herdr = nilsson.Herdr{Run: h.run}
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 60})
+	drive(t, m, m.Init())
+	return m, f, h
+}
+
+func TestDashSections(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	s := screenText(m)
+	for _, want := range []string{
+		"MERGE MODE", "■ safe-only", "queues low-risk only", "set 2026-12-18",
+		"MERGE TRAIN  ● running", "⇶ 1 queued · next #42", "✔ merged #40 · now",
+		"WORK", "● 1 working  ○ 1 idle", "3 PRs ⇶1 ✘1 ✔1", "1 step planned",
+		"▶ Waiting on you · 1", "▶ [2] kid-a: approve the schema",
+		"Tabs", "○ [1] herr-nilsson-r\n", "● [2] kid-a · Overview tab\n",
+		"Open PRs", "⇶ #42 Add feature (erin) · behind main, queued",
+		"✘ #43 Fix bug (bob) · CI failing, 1 open threads",
+		"Plan ahead", "1. actions (parallel with docs)",
+		"Needs triage · herr-nilsson puts these to you", "#9 Untriaged thing",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("overview missing %q:\n%s", want, s)
+		}
+	}
+	// The tabs show no status text and no next step; the train is on the dashboard.
+	for _, gone := range []string{"ship the dashboard", "next: the train", "next: kid-a fixes CI", "· idle", "· working", "next: write tests",
+		"merge mode:", "Merge train\n", "next to land"} {
+		if strings.Contains(s, gone) {
+			t.Errorf("overview still shows %q:\n%s", gone, s)
+		}
+	}
+}
+
+func TestPRRowIsOneLine(t *testing.T) {
+	b := &ovBuilder{w: 20}
+	b.oneLine(ovRow{}, prGlyph(gh.OpenPR{}, false), "#7 a title far too long to fit (erin) · ready")
+	if l := b.rows[0].lines; len(l) != 1 || ansi.StringWidth(l[0]) > 20 {
+		t.Errorf("PR row = %q, want one line of at most 20 columns", l)
+	}
+}
+
+func TestGlyphs(t *testing.T) {
+	for status, want := range map[string]string{"working": "●", "blocked": "▲", "done": "✔", "idle": "○", "odd": "?", "": ""} {
+		if g := agentGlyph(status); g.mark != want {
+			t.Errorf("agentGlyph(%q) = %q, want %q", status, g.mark, want)
+		}
+	}
+	for _, c := range []struct {
+		p      gh.OpenPR
+		queued bool
+		want   string
+	}{
+		{gh.OpenPR{IsDraft: true, ChecksState: "fail"}, false, "◌"},
+		{gh.OpenPR{ChecksState: "fail"}, true, "✘"},
+		{gh.OpenPR{MergeState: "DIRTY"}, false, "✘"},
+		{gh.OpenPR{ReviewDecision: "CHANGES_REQUESTED"}, false, "✎"},
+		{gh.OpenPR{OpenThreads: 2}, true, "✎"},
+		{gh.OpenPR{MergeState: "BEHIND", ChecksState: "pending"}, true, "⇶"},
+		{gh.OpenPR{ChecksState: "pending"}, false, "◐"},
+		{gh.OpenPR{MergeState: "BEHIND"}, false, "↓"},
+		{gh.OpenPR{}, false, "✔"},
+		{gh.OpenPR{Labels: []string{"needs-human"}}, true, "⏸"},
+		{gh.OpenPR{Labels: []string{"Needs-Human"}, ChecksState: "fail"}, false, "✘"},
+	} {
+		if g := prGlyph(c.p, c.queued); g.mark != c.want {
+			t.Errorf("prGlyph(%+v, %v) = %q, want %q", c.p, c.queued, g.mark, c.want)
+		}
+	}
+}
+
+// selectRow moves the cursor to the first row containing text.
+func selectRow(t *testing.T, m *Model, text string) {
+	t.Helper()
+	for i, r := range m.rows {
+		if r.sel && strings.Contains(strings.Join(r.lines, " "), text) {
+			m.cur = i
+			return
+		}
+	}
+	t.Fatalf("no selectable row with %q", text)
+}
+
+func TestDashActions(t *testing.T) {
+	m, f, h := overviewTest(t)
+
+	selectRow(t, m, "[2] kid-a")
+	drive(t, m, m.ovEnter())
+	if !h.has("tab focus w:t2") {
+		t.Errorf("enter did not focus the tab: %v", h.calls)
+	}
+
+	selectRow(t, m, "#43 Fix bug")
+	key(t, m, "e")
+	if !confirming(m) {
+		t.Fatal("enqueue did not ask")
+	}
+	key(t, m, "y")
+	if !h.has("agent prompt lille-gubben-r user: enqueue #43") {
+		t.Errorf("enqueue did not reach lille-gubben: %v", h.calls)
+	}
+
+	selectRow(t, m, "#42 Add feature (erin)")
+	key(t, m, "x")
+	key(t, m, "y")
+	if f.called("pr merge 42 --disable-auto") != 1 || !h.has("agent prompt lille-gubben-r user: dequeued #42") {
+		t.Errorf("dequeue: gh %v, herdr %v", f.writes(), h.calls)
+	}
+
+	selectRow(t, m, "#42 Add feature (erin)")
+	key(t, m, "enter")
+	if f.called("browse 42") != 1 {
+		t.Errorf("enter on a PR did not open it: %v", f.calls)
+	}
+}
+
+func TestDashWithoutNilsson(t *testing.T) {
+	f := &fakeRunner{empty: true}
+	h := &fakeHerdr{}
+	m := New(gh.New(f, "o/r"), "o/r", "")
+	m.herdr = nilsson.Herdr{Run: h.run}
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	drive(t, m, m.Init())
+	s := screenText(m)
+	if strings.Contains(s, "Waiting on you") {
+		t.Errorf("nilsson section without its file:\n%s", s)
+	}
+	for _, want := range []string{"Tabs", "Open PRs", "no open PRs", "MERGE TRAIN  ○ never run"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q:\n%s", want, s)
+		}
+	}
+}
+
+func TestDashMergeMode(t *testing.T) {
+	m, _, h := overviewTest(t)
+	key(t, m, "t")
+	if _, ok := m.modal.(*pickerModal); !ok {
+		t.Fatal("t did not open the merge mode picker")
+	}
+	if s := screenText(m); !strings.Contains(s, "safe-only (current)") {
+		t.Errorf("picker does not mark the current mode:\n%s", s)
+	}
+	key(t, m, "down")
+	key(t, m, "enter")
+	if !confirming(m) {
+		t.Fatal("merge mode did not ask")
+	}
+	key(t, m, "y")
+	if !h.has("agent prompt lille-gubben-r user: merge mode none") {
+		t.Errorf("merge mode did not reach lille-gubben: %v", h.calls)
+	}
+}
+
+func TestDashAutoMergeOffTrain(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	if err := os.Remove(m.ov.trainPath); err != nil {
+		t.Fatal(err)
+	}
+	m.ovFiles(true)
+	m.ovRebuild()
+	s := screenText(m)
+	for _, want := range []string{"○ never run", "⚠ #42 queued, train not running"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("train card missing %q:\n%s", want, s)
+		}
+	}
+	selectRow(t, m, "#42 Add feature (erin)")
+	key(t, m, "x")
+	if !confirming(m) {
+		t.Error("dequeue not offered on a PR queued off the train")
+	}
+}
+
+func TestDashStoppedTrainStillMarks(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	p := m.ov.trainPath
+	if err := os.WriteFile(p, []byte(`{"version":1,"repo":"o/r","running":false,"queue":[{"pr":42,"title":"Add feature"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.ovFiles(true)
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "■ stopped") || !strings.Contains(s, "⇶ #42 Add feature") {
+		t.Errorf("stopped train lost its marks:\n%s", s)
+	}
+}
+
+func TestDashScrollReachesBothEnds(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 14})
+	m.cur = m.selectable(len(m.rows)-1, -1)
+	if s := screenText(m); !strings.Contains(s, "#9 Untriaged thing") {
+		t.Errorf("last row not in view:\n%s", s)
+	}
+	m.cur = m.selectable(0, 1)
+	if s := screenText(m); !strings.Contains(s, "MERGE MODE") {
+		t.Errorf("merge mode not in view at the first row:\n%s", s)
+	}
+}
+
+func TestDashRemoteWaitAndRepoAgent(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.ov.doc.Waiting[0].Machine = "box"
+	m.ov.doc.Repo = "o/other"
+	m.ovRebuild()
+	if got := m.nilssonAgent(); got != "herr-nilsson-other" {
+		t.Errorf("nilssonAgent = %q, want the JSON's repo", got)
+	}
+	selectRow(t, m, "approve the schema")
+	key(t, m, "enter")
+	if !strings.Contains(m.status, "on box: tab kid-a") {
+		t.Errorf("status = %q", m.status)
+	}
+}
+
+func TestDashHerdrErrorsPerMachine(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.ovSetErr("box", errors.New("box unreachable"))
+	m.ovSetTabs("", nil, nil)
+	if s := screenText(m); !strings.Contains(s, "box: box unreachable") {
+		t.Errorf("local success cleared box's error:\n%s", s)
+	}
+	m.ovSetTabs("box", nil, nil)
+	if s := screenText(m); strings.Contains(s, "box unreachable") {
+		t.Errorf("box's success kept its error:\n%s", s)
+	}
+}
+
+func TestDashLiveWaiting(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.ovSetTabs("", []nilsson.Tab{
+		{ID: "w:t2", Pos: 2, Label: "kid-a", Status: "blocked", Agents: []string{"kid-a"}}, // listed by nilsson
+		{ID: "w:t3", Pos: 3, Label: "kid-b", Status: "blocked", Agents: []string{"kid-b"}},
+		{ID: "w:t4", Pos: 4, Label: "wizard: gh-secret"},
+		{ID: "w:t5", Pos: 5, Label: "kid-c", Status: "working", Agents: []string{"kid-c"}},
+	}, nil)
+	s := screenText(m)
+	for _, want := range []string{"▶ [3] kid-b: kid-b is blocked, waits on you", "▶ [4] wizard: gh-secret: run the wizard", "▶ [2] kid-a: approve the schema"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "kid-a is blocked") || strings.Contains(s, "kid-c is") {
+		t.Errorf("listed or working tab shown as live waiting:\n%s", s)
+	}
+	selectRow(t, m, "kid-b is blocked")
+	key(t, m, "a")
+	if s := screenText(m); !strings.Contains(s, "Answer: kid-b is blocked") {
+		t.Errorf("a on a live waiting item opens no answer form:\n%s", s)
+	}
+}
+
+// claimBox makes name's mailbox, claimed by a pane, as mail.sh claim would.
+func claimBox(t *testing.T, name string) string {
+	t.Helper()
+	box := filepath.Join(nilsson.MailRoot(), name)
+	for _, d := range []string{"tmp", "new", "cur"} {
+		if err := os.MkdirAll(filepath.Join(box, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(box, "pane"), []byte("w1:p1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return box
+}
+
+// inboxHolds fails unless box holds exactly one message, want.
+func inboxHolds(t *testing.T, box, want string) {
+	t.Helper()
+	got, _ := filepath.Glob(filepath.Join(box, "new", "*.msg"))
+	if len(got) != 1 {
+		t.Fatalf("inbox %s holds %v", box, got)
+	}
+	if b, _ := os.ReadFile(got[0]); string(b) != want {
+		t.Errorf("inbox message = %q, want %q", b, want)
+	}
+}
+
+// The user talks to herr-nilsson only: M goes to herr-nilsson, and N is gone.
+// With no row selected the message goes as typed; without an inbox, through herdr.
+func TestDashMessageGoesToHerrNilssonOnly(t *testing.T) {
+	m, _, h := overviewTest(t)
+	m.cur = -1
+	key(t, m, "M")
+	key(t, m, "hi boss")
+	key(t, m, "ctrl+s")
+	if !h.has("agent prompt herr-nilsson-r hi boss") {
+		t.Errorf("M did not reach herr-nilsson: %v", h.calls)
+	}
+	m.cur = -1
+	key(t, m, "N")
+	if m.modal != nil {
+		t.Error("N still opens a message")
+	}
+	if h.has("agent prompt lille-gubben-r") {
+		t.Errorf("a user message went to lille-gubben: %v", h.calls)
+	}
+}
+
+// M names the selected row, so herr-nilsson knows which task the user asks
+// about without the user retyping it; a answers go to herr-nilsson too.
+func TestDashMessageAboutRow(t *testing.T) {
+	m, _, h := overviewTest(t)
+	selectRow(t, m, "#43 Fix bug")
+	key(t, m, "M")
+	if s := screenText(m); !strings.Contains(s, "Message herr-nilsson-r about PR #43") {
+		t.Errorf("compose title does not name the row:\n%s", s)
+	}
+	key(t, m, "why red?")
+	key(t, m, "ctrl+s")
+	if !h.has("agent prompt herr-nilsson-r user about PR #43 (✘ #43 Fix bug (bob) · CI failing, 1 open threads, owner kid-a)\n\nwhy red?") {
+		t.Errorf("M on a PR row did not send the PR's reference: %v", h.calls)
+	}
+	selectRow(t, m, "approve the schema")
+	key(t, m, "M")
+	key(t, m, "which schema?")
+	key(t, m, "ctrl+s")
+	if !h.has("agent prompt herr-nilsson-r user about waiting item ▶ kid-a (▶ [2] kid-a: approve the schema") {
+		t.Errorf("M on a waiting item did not send its reference: %v", h.calls)
+	}
+	selectRow(t, m, "approve the schema")
+	key(t, m, "a")
+	key(t, m, "yes")
+	key(t, m, "ctrl+s")
+	if !h.has("agent prompt herr-nilsson-r user answers ▶ kid-a: approve the schema\n\nyes") {
+		t.Errorf("a did not reach herr-nilsson: %v", h.calls)
+	}
+}
+
+// With inboxes claimed, M lands in herr-nilsson's and e in lille-gubben's:
+// nothing is typed into a pane where the user may be writing.
+func TestDashMessageInboxes(t *testing.T) {
+	m, _, h := overviewTest(t)
+	lg, hn := claimBox(t, "lille-gubben-r"), claimBox(t, "herr-nilsson-r")
+	m.cur = -1
+	key(t, m, "M")
+	key(t, m, "to the boss")
+	key(t, m, "ctrl+s")
+	selectRow(t, m, "#43 Fix bug")
+	key(t, m, "e")
+	key(t, m, "y")
+	if h.has("agent prompt") {
+		t.Errorf("a message was typed into a pane: %v", h.calls)
+	}
+	inboxHolds(t, lg, "user: enqueue #43")
+	inboxHolds(t, hn, "to the boss")
+}
+
+// A PR nobody in lille-gubben's JSON holds is dangling, in red; one a kid,
+// the owners map, a waiting item or the train holds names its owner.
+func TestDashDanglingPRs(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	s := screenText(m)
+	for _, want := range []string{"! #44 Orphan (carl) · dangling: no owner, ready", "#43 Fix bug (bob) · CI failing, 1 open threads, owner kid-a", "queued, owner merge train"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q:\n%s", want, s)
+		}
+	}
+	m.ov.doc.Owners = map[int]string{44: "lille-gubben"}
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "#44 Orphan (carl) · ready, owner lille-gubben") {
+		t.Errorf("owners entry not shown:\n%s", s)
+	}
+	m.ov.doc.Owners = nil
+	m.ov.doc.Waiting = append(m.ov.doc.Waiting, nilsson.Waiting{Tab: "herr-nilsson-r", What: "close #44?", PR: 44})
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "#44 Orphan (carl) · ready, owner waiting on you") {
+		t.Errorf("waiting item does not own its PR:\n%s", s)
+	}
+	m.ov.doc = nil
+	m.ovRebuild()
+	if s := screenText(m); strings.Contains(s, "dangling") {
+		t.Errorf("dangling without lille-gubben's JSON:\n%s", s)
+	}
+}
+
+// Communication follows the org chart: no key messages a worker session
+// directly, so there is no m.
+// A spec session herr-nilsson started is on the board as a kid, so it never dangles.
+func TestDashSpecSessionRow(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	if s := screenText(m); !strings.Contains(s, "? grill-search (no tab) · spec: Search") {
+		t.Errorf("spec session row missing:\n%s", s)
+	}
+}
+
+func TestDashNoDirectWorkerMessage(t *testing.T) {
+	m, _, h := overviewTest(t)
+	selectRow(t, m, "[2] kid-a")
+	key(t, m, "m")
+	if m.modal != nil || h.has("agent prompt kid-a") {
+		t.Errorf("m still messages a kid: %v", h.calls)
+	}
+	for _, a := range actions {
+		if a.key == "m" || a.key == "N" {
+			t.Errorf("key %s is back", a.key)
+		}
+	}
+}
+
+func TestSnapshot(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m2 := New(m.c, "o/r", m.ov.path)
+	m2.herdr = m.herdr
+	s := m2.Snapshot()
+	for _, want := range []string{"# tingfinn · o/r · herr-nilsson-r", "## Waiting on you", "▶ [2] kid-a: approve the schema",
+		"## Tabs", "● [2] kid-a · working", "## Open PRs", "! #44 Orphan (carl) · dangling: no owner, ready",
+		"## Merge train", "1. #42 Add feature", "## Needs triage", "#9 Untriaged thing", "## Plan ahead",
+		// What the screen leaves out, agents still read here.
+		"merge mode: safe-only (set 2026-12-18)", "● [2] kid-a · working · #5 Overview tab · working · PR #43", "build it → next: write tests",
+		"grill-search (no tab) · spec session · Search · grilling", "1. actions (parallel with docs)", "next to land: #42", "last merged: #40"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("snapshot missing %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "\x1b") {
+		t.Errorf("snapshot has escape sequences:\n%q", s)
+	}
+}
+
+// The board re-pings only about the top waiting item, every Remind, never
+// twice a minute, and never with Remind 0.
+func TestReminder(t *testing.T) {
+	var r reminder
+	t0 := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	every := 2 * time.Hour
+	if r.due("a", t0, t0.Add(time.Hour), every) {
+		t.Error("pinged before the interval")
+	}
+	if !r.due("a", t0, t0.Add(2*time.Hour), every) {
+		t.Error("no ping after the interval")
+	}
+	if r.due("a", t0, t0.Add(3*time.Hour), every) {
+		t.Error("pinged again before the next interval")
+	}
+	if !r.due("b", t0.Add(-5*time.Hour), t0.Add(2*time.Hour+2*time.Minute), every) {
+		t.Error("a new top item long waiting was not pinged")
+	}
+	if r.due("c", t0.Add(-5*time.Hour), t0.Add(2*time.Hour+2*time.Minute+30*time.Second), every) {
+		t.Error("two pings within a minute")
+	}
+	if r.due("c", time.Time{}, t0.Add(10*time.Hour), 0) || r.due("", t0, t0.Add(10*time.Hour), every) {
+		t.Error("pinged with remind off or nothing waiting")
+	}
+}
+
+func TestDashRemindsTopItemAtHerrNilssonsPane(t *testing.T) {
+	m, _, h := overviewTest(t)
+	now := time.Now()
+	m.now = func() time.Time { return now }
+	m.ov.doc.Waiting = []nilsson.Waiting{{Tab: "kid-a", What: "approve the schema", Since: now.Add(-3 * time.Hour)},
+		{Tab: "kid-b", What: "second thing", Since: now.Add(-9 * time.Hour)}}
+	drive(t, m, m.remindCmd())
+	if !h.has("notification show herr-nilsson-r: waiting on you --body approve the schema · go to herr-nilsson-r's pane --sound request") {
+		t.Errorf("no reminder about the top item: %v", h.calls)
+	}
+	drive(t, m, m.remindCmd())
+	n := 0
+	for _, c := range h.calls {
+		if strings.HasPrefix(c, "notification show") {
+			n++
+		}
+	}
+	if n != 1 || h.has("notification show herr-nilsson-r: waiting on you --body second thing") {
+		t.Errorf("reminded more than the top item once: %v", h.calls)
+	}
+	m.Remind = 0
+	now = now.Add(5 * time.Hour)
+	if m.remindCmd() != nil {
+		t.Error("reminded with remind off")
+	}
+}
+
+func TestDashHelpListsActions(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	key(t, m, "?")
+	s := screenText(m)
+	for _, a := range actions {
+		if !strings.Contains(s, a.label) {
+			t.Errorf("help lacks %q:\n%s", a.label, s)
+		}
+	}
+}
+
+// helpers
+
+type fakeRunner struct {
+	mu     sync.Mutex
+	calls  []string
+	empty  bool
+	canned map[string]string // prefix of the joined args → output
+}
+
+func (f *fakeRunner) Run(_ context.Context, args ...string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	joined := strings.Join(args, " ")
+	f.calls = append(f.calls, joined)
+	for prefix, o := range f.canned {
+		if strings.HasPrefix(joined, prefix) {
+			return []byte(o), nil
+		}
+	}
+	switch {
+	case f.empty && args[0] == "api":
+		return []byte(`{"data":{"repository":{"pullRequests":{"nodes":[]}}}}`), nil
+	case f.empty && len(args) > 1 && args[1] == "list":
+		return []byte(`[]`), nil
+	}
+	return nil, nil
+}
+
+func (f *fakeRunner) called(c string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, x := range f.calls {
+		if strings.HasPrefix(x, c) {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *fakeRunner) writes() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, c := range f.calls {
+		if !strings.Contains(c, " list ") && !strings.HasPrefix(c, "api graphql") {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// drive runs cmd and feeds the messages it returns back into m, skipping ticks.
+func drive(t *testing.T, m *Model, cmd tea.Cmd) {
+	t.Helper()
+	if cmd == nil {
+		return
+	}
+	ch := make(chan tea.Msg, 1)
+	go func() { ch <- cmd() }()
+	var msg tea.Msg
+	select {
+	case msg = <-ch:
+	case <-time.After(100 * time.Millisecond):
+		return
+	}
+	switch msg := msg.(type) {
+	case tea.BatchMsg:
+		for _, c := range msg {
+			drive(t, m, c)
+		}
+	case actionMsg, statusMsg, applyMsg:
+		_, next := m.Update(msg)
+		drive(t, m, next)
+	}
+}
+
+func key(t *testing.T, m *Model, k string) {
+	t.Helper()
+	var msg tea.KeyMsg
+	switch k {
+	case "enter":
+		msg = tea.KeyMsg{Type: tea.KeyEnter}
+	case "esc":
+		msg = tea.KeyMsg{Type: tea.KeyEsc}
+	case "ctrl+s":
+		msg = tea.KeyMsg{Type: tea.KeyCtrlS}
+	case "up":
+		msg = tea.KeyMsg{Type: tea.KeyUp}
+	case "down":
+		msg = tea.KeyMsg{Type: tea.KeyDown}
+	default:
+		msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+	}
+	_, cmd := m.Update(msg)
+	drive(t, m, cmd)
+}
+
+// screenText is the screen without colour or the pane's side borders.
+func screenText(m *Model) string {
+	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(strings.Trim(l, "│"), " ")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// confirming reports whether a y/n confirm is open.
+func confirming(m *Model) bool {
+	_, ok := m.modal.(*confirmModal)
+	return ok
+}
+
+func TestQuitStopsTheTrainOnlyAfterAConfirmWhenPRsAreQueued(t *testing.T) {
+	quits := func(m *Model, k string) bool {
+		_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
+		if cmd == nil {
+			return false
+		}
+		_, ok := cmd().(tea.QuitMsg)
+		return ok
+	}
+	m, _, _ := overviewTest(t)
+	if !quits(m, "q") {
+		t.Error("q without a train of its own should quit at once")
+	}
+	m.RunsTrain = true
+	if quits(m, "q") || !confirming(m) || !strings.Contains(screenText(m), "stop the merge train with 1 PRs queued") {
+		t.Fatalf("q with PRs queued should ask first:\n%s", screenText(m))
+	}
+	if quits(m, "n") || confirming(m) {
+		t.Error("n should cancel the quit")
+	}
+	quits(m, "q")
+	if !quits(m, "y") {
+		t.Error("y should quit")
+	}
+	m.ov.train.Running = false
+	if !quits(m, "q") {
+		t.Error("q with the train stopped should quit at once")
+	}
+	m.ov.train.Running, m.ov.train.Queue = true, nil
+	if !quits(m, "q") {
+		t.Error("q with an empty queue should quit at once")
+	}
+}
+
+// The dashboard's first card is lille-gubben's capacity, its loads as bars,
+// red on hold; the snapshot leads with its line. Without --capacity there is none.
+func TestDashCapacityLine(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	if strings.Contains(screenText(m), "CAPACITY") {
+		t.Errorf("capacity card without --capacity:\n%s", screenText(m))
+	}
+	m.CapacityScript = "cap.sh"
+	hold := false
+	m.capacity = func(_ context.Context, script string) (string, bool, error) {
+		if hold {
+			return "heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)", true, nil
+		}
+		return "heavy 0/2 busy, 0 waiting · verdict: go", false, nil
+	}
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "CAPACITY  checking…") {
+		t.Errorf("no checking capacity card:\n%s", s)
+	}
+	drive(t, m, m.ovLoad(false, true))
+	if s := screenText(m); !strings.Contains(s, "CAPACITY  ● go") || !strings.Contains(s, "heavy ░░░░░░░ 0/2") {
+		t.Errorf("no capacity card:\n%s", s)
+	}
+	hold = true
+	drive(t, m, m.ovLoad(false, true))
+	if r := ansi.Strip(strings.Join(m.rows[0].lines, "\n")); m.rows[0].key != "dash" ||
+		!strings.Contains(r, "CAPACITY  ▲ hold") || !strings.Contains(r, "heavy ███████ 2/2 +1") || !strings.Contains(r, "hold (heavy line)") {
+		t.Errorf("first row = %s, want the hold card", r)
+	}
+	m2 := New(m.c, "o/r", m.ov.path)
+	m2.herdr, m2.CapacityScript, m2.capacity = m.herdr, "cap.sh", m.capacity
+	if s := m2.Snapshot(); !strings.HasPrefix(s, "# tingfinn · o/r · herr-nilsson-r\ncapacity: heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)\n") {
+		t.Errorf("snapshot does not lead with the capacity line:\n%s", s)
+	}
+	m.capacity = func(context.Context, string) (string, bool, error) { return "", false, errors.New("boom") }
+	drive(t, m, m.ovLoad(false, true))
+	if s := screenText(m); !strings.Contains(s, "capacity: boom") {
+		t.Errorf("capacity error not shown:\n%s", s)
+	}
+}
+
+// Capacity reads capacity.sh's line and maps exit 1 to hold, any other
+// failure to an error.
+func TestCapacityRunsTheScript(t *testing.T) {
+	dir := t.TempDir()
+	script := func(body string) string {
+		p := filepath.Join(dir, fmt.Sprintf("c%d.sh", len(body)))
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	cx := context.Background()
+	if line, hold, err := Capacity(cx, script("echo 'x · verdict: go'")); line != "x · verdict: go" || hold || err != nil {
+		t.Errorf("go: %q %v %v", line, hold, err)
+	}
+	if line, hold, err := Capacity(cx, script("echo 'x · verdict: hold (mem 5G)'; exit 1")); line != "x · verdict: hold (mem 5G)" || !hold || err != nil {
+		t.Errorf("hold: %q %v %v", line, hold, err)
+	}
+	if _, _, err := Capacity(cx, script("exit 3")); err == nil {
+		t.Error("exit 3 is no error")
+	}
+}
+
+// A needs-human PR is held for verification: never dangling, never shown as
+// ready or queued.
+func TestDashNeedsHumanHeldForVerification(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.ov.prs = append(m.ov.prs, gh.OpenPR{Number: 50, Title: "Dark mode", Author: "ann", Labels: []string{"ui", "needs-human"}},
+		gh.OpenPR{Number: 51, Title: "Queued look", Author: "ann", AutoMerge: true, Labels: []string{"needs-human"}})
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 80})
+	s := screenText(m)
+	for _, want := range []string{"⏸ #50 Dark mode (ann) · held for verification, owner verification", "⏸ #51 Queued look (ann) · held for verification, owner verification"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q:\n%s", want, s)
+		}
+	}
+}
+
+func TestOpenPRsReadsLabels(t *testing.T) {
+	f := &fakeRunner{canned: map[string]string{"api graphql": `{"data":{"repository":{"pullRequests":{"nodes":[{"number":7,"title":"x","author":{"login":"a"},"mergeStateStatus":"CLEAN","commits":{"nodes":[]},"reviewThreads":{"nodes":[]},"labels":{"nodes":[{"name":"needs-human"}]}}]}}}}`}}
+	prs, err := gh.New(f, "o/r").OpenPRs(context.Background())
+	if err != nil || len(prs) != 1 || !prs[0].HasLabel("needs-human") || prs[0].HasLabel("ui") {
+		t.Errorf("OpenPRs = %+v, %v", prs, err)
+	}
+}

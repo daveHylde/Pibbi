@@ -5,6 +5,7 @@
 // ("load:never" never ends); until it ends, references only knows the queried file.
 // After `initialized` it asks for the "fake.flag" setting and logs the answer as `config <json>`;
 // it logs a pushed workspace/didChangeConfiguration as `pushed <json settings>`.
+// A pulled textDocument/diagnostic reports one error, "fake broke", on the file's first line.
 import { appendFileSync } from "node:fs";
 
 appendFileSync(process.argv[2], "start\n");
@@ -54,7 +55,9 @@ process.stdin.on("data", (chunk) => {
 				? { capabilities: { documentSymbolProvider: true, referencesProvider: true } }
 				: message.method === "textDocument/documentSymbol"
 					? []
-					: message.method === "textDocument/references"
+					: message.method === "textDocument/diagnostic"
+						? { kind: "full", items: [{ range: location(0).range, severity: 1, message: "fake broke" }] }
+						: message.method === "textDocument/references"
 						? loaded
 							? [location(0), location(1), location(2)]
 							: [location(0)]

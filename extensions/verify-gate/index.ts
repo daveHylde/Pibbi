@@ -349,11 +349,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		name: "task_done",
 		label: "Task done",
 		description:
-			"Declare the current coding task completely finished. If the task left a diff, the verify gate runs the repo's check command on it once this turn ends; reviewers run only once the whole ticket or spec is done (verify_gate at ship, or /verify). Repos can turn the gate off.",
+			"Declare the current coding task completely finished: call it once, at the end of the turn, when every requested change is made and nothing is left to ask the user; never for read-only answers, partial progress, or when stopping to ask. If the task left a diff, the verify gate runs the repo's check command on it once this turn ends (no diff: skipped); after fixing a failing check, call it again. Reviewers run only once the whole ticket or spec is done (verify_gate at ship, or /verify). Repos can turn the gate off.",
 		promptSnippet: "Declare a coding task finished (the verify gate then runs the repo's checks on any diff it left)",
-		promptGuidelines: [
-			"Call task_done once, at the end of the turn, when a coding task is fully finished: every requested change made and nothing left to ask the user. Do not call it for read-only answers, partial progress, or when stopping to ask a question. The verify gate then runs the repo's checks on whatever the task changed; with no diff it is skipped. After fixing a failing check, call it again.",
-		],
 		parameters: Type.Object({}),
 		async execute() {
 			done = true;

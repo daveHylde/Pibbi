@@ -5,6 +5,8 @@ argument-hint: "[context]"
 
 Use the `implement` skill: read its `SKILL.md` and follow it. Context: $ARGUMENTS
 
+**Internal to `/implement-spec`.** Only an implementation session starts `/implement`, handing one ticket to a ticket subagent (the default) or a ticket session. Nothing else does: herr-nilsson, lille-gubben and spec sessions never start it; a standalone ticket goes through `/implement-spec` as a one-ticket spec.
+
 Pibbi adds, the first four before the skill starts:
 
 - **Published ticket only.** Work from a published ticket (an issue or a ticket file). None → stop; tell the user to run `/to-spec` or `/to-tickets`.

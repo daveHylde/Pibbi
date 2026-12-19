@@ -1,0 +1,507 @@
+// Package dash is tingfinn's one screen: the dashboard rows, their keys and
+// the modals they open.
+package dash
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
+)
+
+var (
+	accent   = lipgloss.Color("14")
+	dim      = lipgloss.NewStyle().Faint(true)
+	bold     = lipgloss.NewStyle().Bold(true)
+	titleSt  = lipgloss.NewStyle().Bold(true).Foreground(accent)
+	selFocus = lipgloss.NewStyle().Reverse(true)
+	errSt    = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
+	okSt     = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
+	warnSt   = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
+	doneSt   = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
+	waitSt   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("0")).Background(lipgloss.Color("3"))
+	plain    = lipgloss.NewStyle()
+)
+
+// autowrapOff stops the terminal wrapping a line that fills the last column.
+const autowrapOff = "\x1b[?7l"
+
+// Model is the root bubbletea model.
+type Model struct {
+	c     *gh.Client
+	repo  string
+	herdr nilsson.Herdr
+	w, h  int
+	ov    ovState
+	rows  []ovRow
+	cur   int // index into rows of the selected row; -1 when none is selectable
+	modal modal
+
+	status    string
+	statusErr bool
+	busy      int
+
+	// RunsTrain: this dashboard runs the merge train, so quitting stops it.
+	RunsTrain bool
+	// CapacityScript is lille-gubben's capacity.sh; "" = no capacity card or line.
+	CapacityScript string
+	capacity       func(ctx context.Context, script string) (string, bool, error)
+	// Remind: how often to re-ping the user about the top waiting item; 0 = never.
+	Remind time.Duration
+	rem    reminder
+	now    func() time.Time
+}
+
+// New returns the dashboard for repo ("owner/name") reading lille-gubben's JSON
+// at path ("" = none).
+func New(c *gh.Client, repo, path string) *Model {
+	return &Model{c: c, repo: repo, herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, ov: ovState{path: path}, w: 80, h: 24, cur: -1,
+		Remind: DefaultRemind, now: time.Now, capacity: Capacity}
+}
+
+// applyMsg runs on the UI goroutine: background loads report through it.
+type applyMsg func(m *Model) tea.Cmd
+
+// actionMsg reports a finished write.
+type actionMsg struct {
+	done string
+	err  error
+}
+
+// Notice is a message that sets the status line to text.
+func Notice(text string) tea.Msg { return statusMsg{text: text} }
+
+// statusMsg sets the status line.
+type statusMsg struct {
+	text string
+	err  error
+}
+
+func ctx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 2*time.Minute)
+}
+
+// Init reads the files, starts the tick and the first live loads.
+func (m *Model) Init() tea.Cmd {
+	m.ov.trainPath = nilsson.TrainPath(m.repo)
+	m.ovFiles(true)
+	m.ovRebuild()
+	return tea.Batch(m.ovTickCmd(), m.ovLoad(true, true))
+}
+
+func (m *Model) ovTickCmd() tea.Cmd {
+	return tea.Tick(ovTick, func(time.Time) tea.Msg {
+		return applyMsg(func(m *Model) tea.Cmd { return m.ovOnTick() })
+	})
+}
+
+func (m *Model) ovOnTick() tea.Cmd {
+	m.ov.ticks++
+	m.ovFiles(false)
+	m.ovRebuild() // relative times move
+	return tea.Batch(m.ovTickCmd(), m.ovLoad(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovSlowEvery == 0), m.remindCmd())
+}
+
+// nilssonAgent is herr-nilsson's agent name, from the JSON's repo when it names one.
+func (m *Model) nilssonAgent() string {
+	return clean1(nilsson.NilssonAgent(m.docRepo()))
+}
+
+// docRepo is the repo the nilsson JSON names, else the one tingfinn was started on.
+func (m *Model) docRepo() string {
+	if m.ov.doc != nil && m.ov.doc.Repo != "" {
+		return m.ov.doc.Repo
+	}
+	return m.repo
+}
+
+// nilssonTeller is herr-nilsson's name now and a func that sends text to it (teller).
+func (m *Model) nilssonTeller() (string, func(context.Context, string) error) {
+	return m.teller(m.nilssonAgent())
+}
+
+// lilleGubbenTeller is lille-gubben's name now and a func that sends text to it (teller).
+func (m *Model) lilleGubbenTeller() (string, func(context.Context, string) error) {
+	return m.teller(clean1(nilsson.LilleGubbenAgent(m.docRepo())))
+}
+
+// teller returns agent and a func that sends text to it on this machine: into
+// its inbox when it has claimed one, so nothing is typed into the input field
+// the user may be writing in, else through herdr agent prompt. The func runs in
+// a command, off the model, so it reads nothing the UI changes.
+func (m *Model) teller(agent string) (string, func(context.Context, string) error) {
+	h := m.herdr
+	return agent, func(cx context.Context, text string) error {
+		if ok, err := nilsson.Send(agent, text); ok || err != nil {
+			return err
+		}
+		return h.Prompt(cx, "", agent, text)
+	}
+}
+
+// ovRebuild re-renders the rows for the current width, keeping the cursor on
+// the same row.
+func (m *Model) ovRebuild() {
+	prev := ""
+	if r, ok := m.selected(); ok {
+		prev = r.key
+	}
+	m.rows = m.ovRows(max(10, m.w-2), false)
+	cur := m.cur
+	for i, r := range m.rows {
+		if r.key == prev {
+			cur = i
+		}
+	}
+	m.cur = m.selectable(max(0, cur), 1)
+}
+
+// selectable returns the selectable row nearest i, searching in direction d
+// first; -1 when there is none.
+func (m *Model) selectable(i, d int) int {
+	for _, s := range []int{d, -d} {
+		for j := i; j >= 0 && j < len(m.rows); j += s {
+			if m.rows[j].sel {
+				return j
+			}
+		}
+	}
+	return -1
+}
+
+func (m *Model) selected() (ovRow, bool) {
+	if m.cur < 0 || m.cur >= len(m.rows) {
+		return ovRow{}, false
+	}
+	return m.rows[m.cur], m.rows[m.cur].sel
+}
+
+// move steps the cursor n selectable rows (negative: up), stopping at the ends.
+func (m *Model) move(n int) {
+	d := 1
+	if n < 0 {
+		d, n = -1, -n
+	}
+	for ; n > 0 && m.cur >= 0; n-- {
+		for j := m.cur + d; j >= 0 && j < len(m.rows); j += d {
+			if m.rows[j].sel {
+				m.cur = j
+				break
+			}
+		}
+	}
+}
+
+func (m *Model) setStatus(s string, isErr bool) { m.status, m.statusErr = s, isErr }
+
+// act runs a write in the background with a busy status.
+func (m *Model) act(a confirmAct) tea.Cmd {
+	m.busy++
+	m.setStatus(a.busy+"…", false)
+	return func() tea.Msg {
+		cx, cancel := ctx()
+		defer cancel()
+		return actionMsg{done: a.done, err: a.run(cx)}
+	}
+}
+
+func (m *Model) ask(a confirmAct) { m.modal = &confirmModal{a: a} }
+
+// Update handles messages.
+func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.w, m.h = msg.Width, msg.Height
+		m.ovRebuild()
+		return m, nil
+	case applyMsg:
+		return m, msg(m)
+	case actionMsg:
+		m.busy--
+		if msg.err != nil {
+			m.setStatus(oneLine(msg.err.Error()), true)
+			return m, nil
+		}
+		m.setStatus(msg.done, false)
+		return m, m.ovLoad(true, true)
+	case statusMsg:
+		if msg.err != nil {
+			m.setStatus(oneLine(msg.err.Error()), true)
+		} else {
+			m.setStatus(msg.text, false)
+		}
+		return m, nil
+	case tea.KeyMsg:
+		if msg.String() == "ctrl+c" {
+			return m, tea.Quit
+		}
+		if m.modal != nil {
+			return m, m.modal.update(m, msg)
+		}
+		return m, m.key(msg.String())
+	}
+	if m.modal != nil {
+		return m, m.modal.update(m, msg)
+	}
+	return m, nil
+}
+
+func (m *Model) key(k string) tea.Cmd {
+	page := max(1, (m.h-4)/3)
+	switch k {
+	case "q":
+		if n := m.queued(); m.RunsTrain && n > 0 {
+			m.ask(confirmAct{prompt: fmt.Sprintf("Quit and stop the merge train with %d PRs queued?", n), quit: true})
+			return nil
+		}
+		return tea.Quit
+	case "j", "down":
+		m.move(1)
+	case "k", "up":
+		m.move(-1)
+	case "ctrl+d", "pgdown":
+		m.move(page)
+	case "ctrl+u", "pgup":
+		m.move(-page)
+	case "g", "home":
+		m.cur = m.selectable(0, 1)
+	case "G", "end":
+		m.cur = m.selectable(len(m.rows)-1, -1)
+	case "enter", "l":
+		return m.ovEnter()
+	case "r":
+		m.ovFiles(true)
+		m.ovRebuild()
+		return m.ovLoad(true, true)
+	case "?":
+		m.modal = helpModal{}
+	default:
+		r, _ := m.selected()
+		for _, a := range m.actions() {
+			if a.key == k {
+				return a.run(m, r)
+			}
+		}
+	}
+	return nil
+}
+
+// ovEnter goes to the selected row's place to act: its tab (focused when on
+// this machine), else its PR or issue in the browser.
+func (m *Model) ovEnter() tea.Cmd {
+	r, ok := m.selected()
+	if !ok {
+		return nil
+	}
+	switch {
+	case r.tab != nil && r.tab.Machine != "":
+		m.setStatus(clean1(fmt.Sprintf("on %s: tab [%d] %s", r.tab.Machine, r.tab.Pos, r.tab.Label)), false)
+	case r.tab != nil:
+		h, id := m.herdr, r.tab.ID
+		return func() tea.Msg {
+			cx, cancel := ctx()
+			defer cancel()
+			if err := h.Focus(cx, id); err != nil {
+				return statusMsg{err: err}
+			}
+			return statusMsg{text: "focused " + id}
+		}
+	case r.pr != 0 || r.issue != 0:
+		c, n := m.c, r.pr
+		if n == 0 {
+			n = r.issue
+		}
+		return func() tea.Msg {
+			cx, cancel := ctx()
+			defer cancel()
+			if err := c.Browse(cx, n); err != nil {
+				return statusMsg{err: err}
+			}
+			return statusMsg{text: fmt.Sprintf("opened #%d in the browser", n)}
+		}
+	case r.wait != nil && r.wait.Machine != "":
+		m.setStatus(clean1("on "+r.wait.Machine+": tab "+r.wait.Tab), false)
+	case r.wait != nil:
+		m.setStatus(clean1("tab "+r.wait.Tab+" is not open"), true)
+	}
+	return nil
+}
+
+// View draws the screen: the rows in a pane, the status line, any modal over them.
+func (m *Model) View() string {
+	title := "tingfinn · " + m.repo
+	if m.ov.path != "" {
+		title += " · " + m.nilssonAgent()
+	}
+	h := max(3, m.h-1)
+	screen := autowrapOff + pane(title, m.lines(m.w-2, h-2), m.w, h) + "\n" + m.statusLine()
+	if m.modal != nil {
+		screen = overlay(screen, box(m.modal.view(m)), m.w, m.h)
+	}
+	return screen
+}
+
+// lines lays the rows out as lines, scrolled to keep the cursor row in view.
+func (m *Model) lines(w, h int) []string {
+	if len(m.rows) == 0 {
+		return []string{dim.Render("Nothing here.")}
+	}
+	var lines []string
+	cs, ce := 0, 0
+	first, last := m.selectable(0, 1), m.selectable(len(m.rows)-1, -1)
+	for i, r := range m.rows {
+		if i == m.cur && r.sel {
+			cs, ce = len(lines), len(lines)+len(r.lines)-1
+			for _, l := range r.lines {
+				p := ansi.Truncate(ansi.Strip(l), w, "…")
+				lines = append(lines, selFocus.Render(p+strings.Repeat(" ", max(0, w-ansi.StringWidth(p)))))
+			}
+			continue
+		}
+		lines = append(lines, r.lines...)
+	}
+	top := clamp(m.ov.top, 0, max(0, len(lines)-h))
+	if cs < top {
+		top = cs
+	}
+	if ce >= top+h {
+		top = ce - h + 1
+	}
+	switch m.cur {
+	case first:
+		top = 0 // the lines above the first item come into view
+	case last:
+		top = max(0, len(lines)-h) // so do the lines below the last
+	}
+	m.ov.top = top
+	return lines[top:min(len(lines), top+h)]
+}
+
+func (m *Model) statusLine() string {
+	var left string
+	switch {
+	case m.status != "" && m.statusErr:
+		left = errSt.Render("✗ " + m.status)
+	case m.busy > 0:
+		left = warnSt.Render("⟳ " + m.status)
+	default:
+		left = m.status
+	}
+	var hints []string
+	for _, a := range m.actions() {
+		hints = append(hints, a.key+" "+a.hint)
+	}
+	right := dim.Render(strings.Join(append(hints, "? help", "q quit"), " · "))
+	lw := ansi.StringWidth(left)
+	if lw+ansi.StringWidth(right)+2 > m.w {
+		right = ""
+	}
+	gap := max(1, m.w-lw-ansi.StringWidth(right))
+	return ansi.Truncate(left+strings.Repeat(" ", gap)+right, m.w, "…")
+}
+
+// pane draws a rounded box with the title in the top border.
+func pane(title string, lines []string, w, h int) string {
+	if w < 4 || h < 2 {
+		return ""
+	}
+	bc := lipgloss.NewStyle().Foreground(accent)
+	inner := w - 2
+	title = ansi.Truncate(clean1(title), inner, "…")
+	out := []string{bc.Render("╭") + titleSt.Render(title) + bc.Render(strings.Repeat("─", inner-ansi.StringWidth(title))+"╮")}
+	for i := 0; i < h-2; i++ {
+		l := ""
+		if i < len(lines) {
+			l = ansi.Truncate(lines[i], inner, "…")
+		}
+		out = append(out, bc.Render("│")+l+strings.Repeat(" ", max(0, inner-ansi.StringWidth(l)))+bc.Render("│"))
+	}
+	out = append(out, bc.Render("╰"+strings.Repeat("─", inner)+"╯"))
+	return strings.Join(out, "\n")
+}
+
+func box(s string) string {
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(accent).Padding(1, 2).Render(s)
+}
+
+// overlay draws fg centred over bg.
+func overlay(bg, fg string, w, h int) string {
+	lines := strings.Split(bg, "\n")
+	for len(lines) < h {
+		lines = append(lines, "")
+	}
+	fl := strings.Split(fg, "\n")
+	fw := lipgloss.Width(fg)
+	x, y := max(0, (w-fw)/2), max(0, (h-len(fl))/2)
+	for i, l := range fl {
+		if y+i >= len(lines) {
+			break
+		}
+		b := lines[y+i]
+		left := ansi.Truncate(b, x, "")
+		left += strings.Repeat(" ", max(0, x-ansi.StringWidth(left)))
+		right := ansi.TruncateLeft(b, x+fw, "")
+		lines[y+i] = left + "\x1b[0m" + l + "\x1b[0m" + right
+	}
+	return strings.Join(lines, "\n")
+}
+
+func relTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	d := time.Since(t)
+	switch {
+	case d < time.Minute:
+		return "now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	case d < 14*24*time.Hour:
+		return fmt.Sprintf("%dd", int(d.Hours()/24))
+	case d < 60*24*time.Hour:
+		return fmt.Sprintf("%dw", int(d.Hours()/24/7))
+	case d < 365*24*time.Hour:
+		return fmt.Sprintf("%dmo", int(d.Hours()/24/30))
+	}
+	return fmt.Sprintf("%dy", int(d.Hours()/24/365))
+}
+
+var htmlComment = regexp.MustCompile(`(?s)<!--.*?-->`)
+
+// clean1 strips escape sequences, HTML comments and control characters from
+// untrusted text so it cannot drive the terminal, flattened to one line.
+func clean1(s string) string {
+	s = htmlComment.ReplaceAllString(ansi.Strip(s), "")
+	s = strings.ReplaceAll(s, "\t", "    ")
+	return strings.Map(func(r rune) rune {
+		if r == '\n' {
+			return ' '
+		}
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func clamp(v, lo, hi int) int { return max(lo, min(v, hi)) }
+
+// queued is how many PRs the running train has queued.
+func (m *Model) queued() int {
+	if m.ov.train == nil || !m.ov.train.Running {
+		return 0
+	}
+	return len(m.ov.train.Queue)
+}

@@ -83,7 +83,7 @@ export default function (pi: ExtensionAPI) {
 		return ids;
 	}
 
-	/** A named herdr agent's labels are set on purpose: by its launcher (`t<t>`'s ticket tab) or by itself (`hr-nilson-<repo>`). */
+	/** A named herdr agent's labels are set on purpose: by its launcher (`t<t>`'s ticket tab) or by itself (`herr-nilsson-<repo>`). */
 	async function namedAgent(pane: string | undefined): Promise<boolean> {
 		if (!pane) return false;
 		try {

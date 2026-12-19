@@ -39,6 +39,7 @@
       "./extensions/hide-thinking.ts",
       "./extensions/last-model.ts",
       "./extensions/task-name.ts",
+      "./extensions/nilsson-inbox.ts",
       "./extensions/chrome-defaults.ts",
       "./extensions/jev.ts",
       "./extensions/review-push-guard.ts",
@@ -84,7 +85,8 @@
     "scripts",
     "CHANGELOG.md",
     "README.md",
-    "THIRD-PARTY.md"
+    "THIRD-PARTY.md",
+    "tingfinn"
   ],
   "peerDependencies": {
     "@earendil-works/pi-agent-core": "*",

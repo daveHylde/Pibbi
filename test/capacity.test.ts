@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+// lille-gubben's capacity.sh against a fake /proc, heavy dir, heavy log and cgroup.
+const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/lille-gubben/capacity.sh");
+const NOW = Date.parse("2026-12-19T12:00:00") / 1000;
+
+type Fake = { psi?: number; memKb?: number; held?: number[]; queue?: { held: number; waiting: number }; log?: string[]; slice?: number };
+
+function run(fake: Fake, env: Record<string, string> = {}) {
+	const T = fs.mkdtempSync(path.join(os.tmpdir(), "capacity-"));
+	const proc = path.join(T, "proc");
+	const heavy = path.join(T, "heavy");
+	const cg = path.join(T, "cg");
+	fs.mkdirSync(path.join(proc, "pressure"), { recursive: true });
+	fs.mkdirSync(heavy);
+	fs.mkdirSync(cg);
+	if (fake.psi !== undefined) fs.writeFileSync(path.join(proc, "pressure/cpu"), `some avg10=1.00 avg60=${fake.psi}.40 avg300=3.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n`);
+	if (fake.memKb !== undefined) fs.writeFileSync(path.join(proc, "meminfo"), `MemTotal: 65000000 kB\nMemAvailable: ${fake.memKb} kB\n`);
+	if (fake.slice !== undefined) fs.writeFileSync(path.join(cg, "memory.current"), String(fake.slice));
+	const locks: string[] = [];
+	const ino = (f: string) => {
+		fs.writeFileSync(f, "");
+		return fs.statSync(f).ino;
+	};
+	let n = 1;
+	for (const slot of [1, 2]) {
+		const i = ino(path.join(heavy, `slot.${slot}`));
+		if (fake.held?.includes(slot)) locks.push(`${n++}: FLOCK  ADVISORY  WRITE 100${slot} 00:1a:${i} 0 EOF`);
+	}
+	const q = ino(path.join(heavy, "queue"));
+	for (let h = 0; h < (fake.queue?.held ?? 0); h++) locks.push(`${n++}: FLOCK  ADVISORY  WRITE 2000 00:1a:${q} 0 EOF`);
+	for (let w = 0; w < (fake.queue?.waiting ?? 0); w++) locks.push(`${n}: -> FLOCK  ADVISORY  WRITE 300${w} 00:1a:${q} 0 EOF`);
+	locks.push(`${n + 1}: FLOCK  ADVISORY  WRITE 9 00:1a:9${q} 0 EOF`); // another inode ending in the same digits
+	fs.writeFileSync(path.join(proc, "locks"), `${locks.join("\n")}\n`);
+	const log = path.join(T, "jobs.log");
+	if (fake.log) fs.writeFileSync(log, `${fake.log.join("\n")}\n`);
+	const r = spawnSync("bash", [SCRIPT], {
+		env: { ...process.env, CAPACITY_PROC: proc, CAPACITY_HEAVY_DIR: heavy, CAPACITY_HEAVY_LOG: log, CAPACITY_CGROUP: cg, CAPACITY_NOW: String(NOW), HEAVY_SLOTS: "2", ...env },
+		encoding: "utf8",
+	});
+	fs.rmSync(T, { recursive: true, force: true });
+	return { out: r.stdout.trim(), code: r.status, err: r.stderr };
+}
+
+const job = (at: string, waited: number) => `2026-12-19 ${at} slot=1 others=0 waited=${waited}s ran=20s exit=0 cwd=/r cmd=x`;
+
+test("capacity.sh says go with one line naming every signal while the machine has headroom", () => {
+	const r = run({ psi: 12, memKb: 36700160, held: [1], log: [job("11:50:00", 0), job("11:55:00", 4)], slice: 22 * 1073741824 });
+	assert.equal(r.out, "heavy 1/2 busy, 0 waiting, recent wait 0s · cpu psi some avg60 12% · mem avail 35G · agents.slice 22G · verdict: go");
+	assert.equal(r.code, 0);
+	assert.equal(r.err, "");
+});
+
+test("capacity.sh holds while heavy jobs wait in line, naming the reason", () => {
+	const r = run({ psi: 5, memKb: 36700160, held: [1, 2], queue: { held: 1, waiting: 2 } });
+	assert.equal(r.out, "heavy 2/2 busy, 3 waiting · cpu psi some avg60 5% · mem avail 35G · verdict: hold (heavy line)");
+	assert.equal(r.code, 1);
+});
+
+test("capacity.sh holds on long recent heavy waits, CPU pressure and low memory; old log lines do not count", () => {
+	const waits = [job("11:40:00", 120), job("11:45:00", 90), job("11:50:00", 80), job("10:00:00", 0), job("11:55:00", 0)];
+	const r = run({ psi: 72, memKb: 5 * 1048576, log: waits });
+	assert.equal(r.out, "heavy 0/2 busy, 0 waiting, recent wait 80s · cpu psi some avg60 72% · mem avail 5G · verdict: hold (heavy waits 80s, cpu psi 72%, mem 5G)");
+	assert.equal(r.code, 1);
+	assert.equal(run({ log: [job("09:00:00", 500)] }).out, "heavy 0/2 busy, 0 waiting · verdict: go");
+});
+
+test("capacity.sh thresholds follow the environment", () => {
+	const r = run({ psi: 30, memKb: 20 * 1048576, log: [job("11:59:00", 20)] }, { CAPACITY_PSI_MAX: "25", CAPACITY_MEM_MIN_GB: "24", CAPACITY_WAIT_MAX_S: "10" });
+	assert.match(r.out, /verdict: hold \(heavy waits 20s, cpu psi 30%, mem 20G\)$/);
+});
+
+test("capacity.sh leaves out what it cannot read and never fails", () => {
+	const r = spawnSync("bash", [SCRIPT], { env: { ...process.env, CAPACITY_PROC: "/nonexistent", CAPACITY_HEAVY_DIR: "/nonexistent", CAPACITY_CGROUP: "/nonexistent" }, encoding: "utf8" });
+	assert.equal(r.stdout.trim(), "verdict: go");
+	assert.equal(r.status, 0);
+	assert.equal(r.stderr, "");
+	assert.ok(fs.statSync(SCRIPT).mode & 0o100, "capacity.sh is executable");
+});
