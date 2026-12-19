@@ -352,11 +352,11 @@ test("lille-gubben's wizard launches report the exit when the tab closes mid-wiz
 		.filter((line) => line.startsWith('herdr pane run "$pane" "') && line.includes("from wizard"));
 	assert.equal(launches.length, 2);
 	for (const line of launches) {
-		for (const [wizard, expected] of [["sleep 30", "exit 129"], ["exit 3", "exit 3"]]) {
+		for (const [wizard, expected] of [["touch UP; sleep 30", "exit 129"], ["exit 3", "exit 3"]]) {
 			const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pibbi-wizard-launch-"));
 			fs.mkdirSync(path.join(dir, "herr-nilsson", "o_r.wizards"), { recursive: true });
 			fs.writeFileSync(path.join(dir, "mail"), `#!/bin/bash\necho "$*" >> ${dir}/log\n`, { mode: 0o755 });
-			for (const wiz of ["wiz.sh", "herr-nilsson/o_r.wizards/verify-1.sh"]) fs.writeFileSync(path.join(dir, wiz), `${wizard}\n`);
+			for (const wiz of ["wiz.sh", "herr-nilsson/o_r.wizards/verify-1.sh"]) fs.writeFileSync(path.join(dir, wiz), `${wizard.replace("UP", `${dir}/up`)}\n`);
 			const typed = line
 				.slice('herdr pane run "$pane" '.length)
 				.replaceAll("<mail>", `${dir}/mail`)
@@ -366,7 +366,7 @@ test("lille-gubben's wizard launches report the exit when the tab closes mid-wiz
 				.replaceAll("<n>", "1")
 				.replaceAll("<urls>", "u");
 			// Expand the snippet as lille-gubben's shell does, run what herdr types into the pane, then hang the tab up.
-			const script = `wiz=${dir}/wiz.sh; PI_CODING_AGENT_DIR=${dir}; cmd=${typed}\nsetsid bash -c "$cmd" & p=$!; sleep 1; kill -HUP -- -$p 2>/dev/null; wait $p; true`;
+			const script = `wiz=${dir}/wiz.sh; PI_CODING_AGENT_DIR=${dir}; cmd=${typed}\nsetsid bash -c "$cmd" & p=$!\n# The HUP trap is set before the wizard runs, so the wizard's marker means the tab can close.\nfor i in $(seq 200); do [ -f ${dir}/up ] || ! kill -0 $p 2>/dev/null && break; sleep 0.1; done; kill -HUP -- -$p 2>/dev/null; wait $p; true`;
 			const run = spawnSync("bash", ["-c", script], { encoding: "utf8", timeout: 20_000 });
 			assert.equal(run.status, 0, run.stderr);
 			assert.match(fs.readFileSync(path.join(dir, "log"), "utf8"), new RegExp(`^send lille-gubben-r from wizard (s|verify-1): ${expected}\\n$`));
@@ -468,7 +468,8 @@ test("a spec the user verifies gets a verify wizard, a local env and a tab, and 
 	assert.match(lg, /<mail> send herr-nilsson-<repo> 'from lille-gubben: waiting: verify spec #<n> in tab "verify #<n> <slug>", <k> checks'/);
 	assert.match(lg, /\*\*approve\*\* → remove `needs-human` from the spec issue and the PR \(`gh issue edit <n> --remove-label needs-human`, `gh pr edit <pr> --remove-label needs-human`\), queue the PR/);
 	assert.match(lg, /stop the env with the repo's `stop-local` skill, close the tab, `wt remove -D verify-<n>`/);
-	assert.match(lg, /\*\*reject\*\*, or no verdict → the label stays; send `REASON` to the implementation session as fix work/);
+	assert.match(lg, /\*\*No verdict\*\* \(stopped part-way: a closed tab, Ctrl-C\) → nothing goes to the session; run step 2 again in a fresh tab, the env still up/);
+	assert.match(lg, /\*\*reject\*\* → the label stays; send `REASON` to the implementation session as fix work/);
 	assert.match(lg, /Ready → a spec PR the user verifies goes to Verify/);
 	const spec = prompts().get("implement-spec")!.body.replace(/\s+/g, " ");
 	assert.match(spec, /When the kickoff says `write a verify wizard`, or the spec issue is labelled `needs-human`: label the spec PR `needs-human` too/);

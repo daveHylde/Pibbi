@@ -185,7 +185,8 @@ herdr pane run "$pane" "VERIFY_URLS='<urls>' ENV_FILE=${PI_CODING_AGENT_DIR:-$HO
 
 3. **`from wizard verify-<n>: exit …`**: read `VERDICT` and `REASON` from `${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/<owner_repo>.wizards/verify-<n>.result`.
    - **approve** → remove `needs-human` from the spec issue and the PR (`gh issue edit <n> --remove-label needs-human`, `gh pr edit <pr> --remove-label needs-human`), queue the PR (`gh pr merge <pr> --squash --auto`; the approval is the merge-mode yes), stop the env with the repo's `stop-local` skill, close the tab, `wt remove -D verify-<n>`, delete the three files and drop the item.
-   - **reject**, or no verdict → the label stays; send `REASON` to the implementation session as fix work (`from lille-gubben: verify rejected #<pr>: <REASON>`). Its next `ready` starts a fresh round: wizard updated, env refreshed from the new head.
+   - **No verdict** (stopped part-way: a closed tab, Ctrl-C) → nothing goes to the session; run step 2 again in a fresh tab, the env still up.
+   - **reject** → the label stays; send `REASON` to the implementation session as fix work (`from lille-gubben: verify rejected #<pr>: <REASON>`). Its next `ready` starts a fresh round: wizard updated, env refreshed from the new head.
 
 **Train reports** arrive as `from merge-train (<repo>): …`:
 
