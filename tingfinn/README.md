@@ -1,8 +1,9 @@
 # tingfinn
 
-`/herr-nilsson`'s dashboard: one repo's agent sessions, open PRs, merge train and what waits on you, in one
-terminal screen beside herr-nilsson, in the pane of the same name below lille-gubben. herr-nilsson starts it; you
-can also run it by hand.
+The work board of `/herr-nilsson`'s organisation: one repo's agent sessions and subagents, open PRs and who owns
+them, merge train and what waits on you, in one terminal screen beside herr-nilsson, in the pane of the same name
+below lille-gubben. Everything the organisation does goes through it: lille-gubben, head of operations, curates it
+and reads it back with `tingfinn snapshot`; herr-nilsson starts it; you can also run it by hand.
 
 ## Run
 
@@ -16,27 +17,46 @@ can also run it by hand.
   [herdr](https://herdr.dev) at run time.
 - `--repo owner/name` picks the repo; default is the current directory's. `--nilsson` is optional: without it the
   dashboard shows only the live parts.
-- `--train <path>/merge-train.sh` makes the dashboard run the repo's merge train itself, reporting to herr-nilsson; start
+- `--train <path>/merge-train.sh` makes the dashboard run the repo's merge train itself, reporting to lille-gubben
+  (`lille-gubben-<repo>`); start
   it from the repo's checkout. The train starts with the dashboard, or, while another train holds the repo's lock,
   once that one stops. After an early exit it restarts 30 s later; after its own 12 h stop it stays stopped. Killing
   the train by hand therefore only restarts it. Three refusals in a row (exit 2, such as `gh` failing) end it. Its
   output goes to `train.log` in its state dir. Quitting the dashboard stops it.
+- `--remind <duration>` (default `2h`; `0` turns it off): while something waits on you, tingfinn re-pings you
+  (`herdr notification show … --sound request`) about the **top** waiting item only, the one herr-nilsson is taking
+  you through, naming herr-nilsson's pane as the place to go; at that interval since the item was raised or last
+  pinged, and never more than one notification a minute. A new top item starts its own interval.
+
+## Snapshot
+
+```bash
+"$(<pibbi>/tingfinn/build.sh)" snapshot --nilsson <agent dir>/herr-nilsson/<owner_repo>.nilsson.json
+```
+
+Loads the board once (files, herdr, GitHub) and prints it as Markdown: the same sections and lines the screen
+shows, one `##` heading per section, without colour or scrolling, then exits. Takes `--repo` and `--nilsson` like
+the screen. lille-gubben runs it at the start of every Drive pass and whenever it needs the overview.
 
 ## What it shows
 
 Read live: the repo's herdr tabs on every `herdr machine list` machine, every open PR with its checks, review and
 merge state, the merge train's `status.json` (from the `merge-train` skill) and the `needs-triage` issues. From the
-nilsson JSON: the merge mode, what waits on you, each kid's issue and next step, and the plan.
+nilsson JSON: the merge mode, what waits on you, each worker's issue and next step, who owns each PR, and the
+plan.
 
 Under the merge mode line, sections: **Waiting on you**, **Tabs**, **Open PRs**, **Plan ahead**, **Merge train**,
 **Needs triage**.
 
 - **Tabs**: each tab with its agent's herdr state as a coloured mark, in herdr's colours: `●` working (yellow),
   `▲` blocked (red), `✔` done (cyan), `○` idle (green), `?` unknown (grey). A kid's line adds its issue, state and
-  PR, with its ask and next step below.
+  PR, with its ask and next step below. A subagent has no tab: its line is `◆ <name> (subagent <id>)`.
 - **Open PRs**: one line each, cut to fit, `#n title (author) · states`, led by a coloured mark for the most pressing
   state: `◌` draft, `✘` conflicts or CI failing, `✎` changes requested or open threads, `⇶` queued, `◐` CI
-  running, `↓` behind main, `✔` ready.
+  running, `↓` behind main, `✔` ready. With the nilsson JSON loaded, each line ends with `owner <who>`: the worker
+  listing the PR, its `owners` entry, `waiting on you` (a waiting item names it) or `merge train` (queued). A PR
+  with none of these is **dangling**: a red `!` and `dangling: no owner` first. Nothing should dangle;
+  lille-gubben adopts or raises every one.
 
 The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
 
@@ -46,21 +66,21 @@ The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
 |---|---|
 | `j` `k` / arrows, `ctrl+d` `ctrl+u`, `g` `G` | Move |
 | `enter` / `l` | Open the row's place: its herdr tab, else its PR or issue in the browser |
-| `e` | Enqueue the PR on the merge train: sends `user: enqueue #N` to herr-nilsson |
-| `x` | Dequeue the PR: turns auto-merge off, then sends `user: dequeued #N` |
-| `a` | Answer the waiting item: sends `user answers ▶ <tab>: <what>` and your answer |
+| `e` | Enqueue the PR on the merge train: sends `user: enqueue #N` to lille-gubben |
+| `x` | Dequeue the PR: turns auto-merge off, then sends `user: dequeued #N` to lille-gubben |
+| `a` | Answer the waiting item: sends `user answers ▶ <tab>: <what>` and your answer to herr-nilsson |
 | `m` | Message the selected kid |
-| `M` | Message lille-gubben, herr-nilsson's worker, about the selected row: sends `user about <what it is> (<the row as shown>)`, then your message. It names the waiting item, PR, issue, kid or tab, so you need not retype which task you mean; with no row selected, your message goes as typed |
-| `N` | Message herr-nilsson about the selected row, the same way |
-| `t` | Set the merge mode: sends `user: merge mode <mode>` |
+| `M` | Message herr-nilsson about the selected row: sends `user about <what it is> (<the row as shown>)`, then your message. It names the waiting item, PR, issue, kid or tab, so you need not retype which task you mean; with no row selected, your message goes as typed |
+| `t` | Set the merge mode: sends `user: merge mode <mode>` to lille-gubben |
 | `r`, `?`, `q` | Refresh, help, quit; with `--train`, quitting stops the train, asking first while PRs are queued; `ctrl+c` quits without asking |
 
-Messages to herr-nilsson go to `herr-nilsson-<repo>`, and `M` to `lille-gubben-<repo>` (both lowercased), on this machine: into the receiver's inbox when it has claimed one (`mail.sh claim`, in `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/`), so nothing is typed into the input field you may be writing in, else through `herdr agent prompt`. Messages to a kid (`m`) go through `herdr agent prompt`.
+You talk to herr-nilsson only: `M` and `a` go to `herr-nilsson-<repo>`, your PA. `e`, `x` and `t` are plain work
+orders and go to `lille-gubben-<repo>` (both lowercased), which tells herr-nilsson the outcome. Both on this machine: into the receiver's inbox when it has claimed one (`mail.sh claim`, in `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/`), so nothing is typed into the input field you may be writing in, else through `herdr agent prompt`. Messages to a kid (`m`) go through `herdr agent prompt`.
 
 ## The nilsson JSON
 
-herr-nilsson writes `<agent dir>/herr-nilsson/<owner_repo>.nilsson.json` (`<owner_repo>` is `owner/repo` with `/` as `_`),
-rewritten whole (temp file, then `mv`).
+lille-gubben, and only lille-gubben, writes `<agent dir>/herr-nilsson/<owner_repo>.nilsson.json` (`<owner_repo>` is
+`owner/repo` with `/` as `_`), rewritten whole (temp file, then `mv`). herr-nilsson sends it board items by mail.
 
 ```json
 {
@@ -69,22 +89,29 @@ rewritten whole (temp file, then `mv`).
   "updated_at": "2026-12-18T10:00:00Z",
   "merge_mode": { "mode": "safe-only", "set_at": "2026-12-18" },
   "waiting": [
-    { "machine": "", "tab": "kid-a", "what": "approve the schema", "unblocks": "kid-a on #5", "since": "2026-12-18T09:00:00Z" }
+    { "machine": "", "tab": "herr-nilsson-name", "what": "approve the schema", "unblocks": "kid-a on #5",
+      "since": "2026-12-18T09:00:00Z", "pr": 43 }
   ],
   "kids": [
     { "name": "kid-a", "machine": "", "issue": 5, "title": "Dashboard", "state": "working", "pr": 43,
-      "asks": "what the issue asks", "next": "what the kid does next" }
+      "asks": "what the issue asks", "next": "what the kid does next" },
+    { "name": "t7-snapshot", "kind": "subagent", "id": "a1b2c3", "branch": "feat/snapshot", "issue": 7,
+      "title": "Snapshot", "state": "working" }
   ],
+  "owners": { "44": "lille-gubben" },
   "plan": [ { "item": "work not yet started", "parallel_with": ["what can run beside it"] } ]
 }
 ```
 
 - `version` is 1; tingfinn refuses any other. Times are RFC 3339 (`date -u +%FT%TZ`).
 - `machine`: the herdr machine label, `""` on this machine.
-- `waiting`: oldest first. `tab` is the place to act: its label without herdr's `[N] ` prefix (`herr-nilsson-<repo>`
+- `waiting`: in priority order, top first: herr-nilsson puts the top one to you, one at a time, and the reminder
+  names only it. `pr`: the PR the item holds, if any (it then owns that PR). `tab` is the place to act: its label without herdr's `[N] ` prefix (`herr-nilsson-<repo>`
   for a decision asked in herr-nilsson's tab, the kid's tab, the `you: <task>` wizard tab).
-- `kids`: one per live kid; `name` is its herdr agent name, `state` its ledger state. Omit `issue`, `pr`, `asks`,
-  `next` when unknown.
+- `kids`: one per live worker; `name` is its herdr agent name, `state` its ledger state. A subagent of
+  lille-gubben's has `kind: "subagent"`, its `id` and `branch`, and no tab. Omit `issue`, `pr`, `asks`, `next`,
+  `kind`, `id`, `branch` when unknown or not applicable.
+- `owners`: who holds an open PR no worker lists (`"lille-gubben"`, a worker's name), by PR number. Optional.
 - `plan`: in the order it will run.
 
 ## Develop

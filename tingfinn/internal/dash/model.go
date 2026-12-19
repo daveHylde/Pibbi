@@ -50,12 +50,17 @@ type Model struct {
 
 	// RunsTrain: this dashboard runs the merge train, so quitting stops it.
 	RunsTrain bool
+	// Remind: how often to re-ping the user about the top waiting item; 0 = never.
+	Remind time.Duration
+	rem    reminder
+	now    func() time.Time
 }
 
-// New returns the dashboard for repo ("owner/name") reading herr-nilsson's JSON
+// New returns the dashboard for repo ("owner/name") reading lille-gubben's JSON
 // at path ("" = none).
 func New(c *gh.Client, repo, path string) *Model {
-	return &Model{c: c, repo: repo, herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, ov: ovState{path: path}, w: 80, h: 24, cur: -1}
+	return &Model{c: c, repo: repo, herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, ov: ovState{path: path}, w: 80, h: 24, cur: -1,
+		Remind: DefaultRemind, now: time.Now}
 }
 
 // applyMsg runs on the UI goroutine: background loads report through it.
@@ -98,7 +103,7 @@ func (m *Model) ovOnTick() tea.Cmd {
 	m.ov.ticks++
 	m.ovFiles(false)
 	m.ovRebuild() // relative times move
-	return tea.Batch(m.ovTickCmd(), m.ovLoad(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovSlowEvery == 0))
+	return tea.Batch(m.ovTickCmd(), m.ovLoad(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovSlowEvery == 0), m.remindCmd())
 }
 
 // nilssonAgent is herr-nilsson's agent name, from the JSON's repo when it names one.
