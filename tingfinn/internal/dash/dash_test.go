@@ -333,65 +333,94 @@ func TestDashLiveWaiting(t *testing.T) {
 	}
 }
 
-func TestDashMessageHerrNilsson(t *testing.T) {
-	m, _, h := overviewTest(t)
-	m.cur = -1 // no row selected: the message goes as typed
-	key(t, m, "M")
-	key(t, m, "hello")
-	key(t, m, "ctrl+s")
-	if !h.has("agent prompt herr-nilsson-r hello") {
-		t.Errorf("M did not reach herr-nilsson: %v", h.calls)
-	}
-}
-
-// M names the selected row, so herr-nilsson knows which task the user asks
-// about without the user retyping it.
-func TestDashMessageHerrNilssonAboutRow(t *testing.T) {
-	m, _, h := overviewTest(t)
-	selectRow(t, m, "#43 Fix bug")
-	key(t, m, "M")
-	if s := screenText(m); !strings.Contains(s, "Message herr-nilsson-r about PR #43") {
-		t.Errorf("compose title does not name the row:\n%s", s)
-	}
-	key(t, m, "why red?")
-	key(t, m, "ctrl+s")
-	if !h.has("agent prompt herr-nilsson-r user about PR #43 (✘ #43 Fix bug (bob) · CI failing, 1 open threads)\n\nwhy red?") {
-		t.Errorf("M on a PR row did not send the PR's reference: %v", h.calls)
-	}
-	selectRow(t, m, "approve the schema")
-	key(t, m, "M")
-	key(t, m, "which schema?")
-	key(t, m, "ctrl+s")
-	if !h.has("agent prompt herr-nilsson-r user about waiting item ▶ kid-a (▶ [2] kid-a: approve the schema") {
-		t.Errorf("M on a waiting item did not send its reference: %v", h.calls)
-	}
-}
-
-// With an inbox claimed, messages to herr-nilsson land there: nothing is typed
-// into its pane, where the user may be writing.
-func TestDashMessageHerrNilssonInbox(t *testing.T) {
-	m, _, h := overviewTest(t)
-	box := filepath.Join(nilsson.MailRoot(), "herr-nilsson-r")
+// claimBox makes name's mailbox, claimed by a pane, as mail.sh claim would.
+func claimBox(t *testing.T, name string) string {
+	t.Helper()
+	box := filepath.Join(nilsson.MailRoot(), name)
 	for _, d := range []string{"tmp", "new", "cur"} {
 		if err := os.MkdirAll(filepath.Join(box, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	os.WriteFile(filepath.Join(box, "pane"), []byte("w1:p1\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(box, "pane"), []byte("w1:p1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return box
+}
+
+// inboxHolds fails unless box holds exactly one message, want.
+func inboxHolds(t *testing.T, box, want string) {
+	t.Helper()
+	got, _ := filepath.Glob(filepath.Join(box, "new", "*.msg"))
+	if len(got) != 1 {
+		t.Fatalf("inbox %s holds %v", box, got)
+	}
+	if b, _ := os.ReadFile(got[0]); string(b) != want {
+		t.Errorf("inbox message = %q, want %q", b, want)
+	}
+}
+
+// M goes to lille-gubben, herr-nilsson's worker; N to herr-nilsson. With no row
+// selected the message goes as typed; without an inbox, through herdr.
+func TestDashMessageLilleGubbenAndHerrNilsson(t *testing.T) {
+	m, _, h := overviewTest(t)
 	m.cur = -1
 	key(t, m, "M")
 	key(t, m, "hello")
 	key(t, m, "ctrl+s")
-	if h.has("agent prompt herr-nilsson-r hello") {
-		t.Errorf("M typed into herr-nilsson's pane: %v", h.calls)
+	if !h.has("agent prompt lille-gubben-r hello") {
+		t.Errorf("M did not reach lille-gubben: %v", h.calls)
 	}
-	got, _ := filepath.Glob(filepath.Join(box, "new", "*.msg"))
-	if len(got) != 1 {
-		t.Fatalf("inbox holds %v", got)
+	m.cur = -1 // the reload after M put the cursor back on a row
+	key(t, m, "N")
+	key(t, m, "hi boss")
+	key(t, m, "ctrl+s")
+	if !h.has("agent prompt herr-nilsson-r hi boss") {
+		t.Errorf("N did not reach herr-nilsson: %v", h.calls)
 	}
-	if b, _ := os.ReadFile(got[0]); string(b) != "hello" {
-		t.Errorf("inbox message = %q", b)
+}
+
+// M and N name the selected row, so the receiver knows which task the user
+// asks about without the user retyping it.
+func TestDashMessageAboutRow(t *testing.T) {
+	m, _, h := overviewTest(t)
+	selectRow(t, m, "#43 Fix bug")
+	key(t, m, "M")
+	if s := screenText(m); !strings.Contains(s, "Message lille-gubben-r about PR #43") {
+		t.Errorf("compose title does not name the row:\n%s", s)
 	}
+	key(t, m, "why red?")
+	key(t, m, "ctrl+s")
+	if !h.has("agent prompt lille-gubben-r user about PR #43 (✘ #43 Fix bug (bob) · CI failing, 1 open threads)\n\nwhy red?") {
+		t.Errorf("M on a PR row did not send the PR's reference: %v", h.calls)
+	}
+	selectRow(t, m, "approve the schema")
+	key(t, m, "N")
+	key(t, m, "which schema?")
+	key(t, m, "ctrl+s")
+	if !h.has("agent prompt herr-nilsson-r user about waiting item ▶ kid-a (▶ [2] kid-a: approve the schema") {
+		t.Errorf("N on a waiting item did not send its reference: %v", h.calls)
+	}
+}
+
+// With inboxes claimed, M and N land in them: nothing is typed into a pane
+// where the user may be writing.
+func TestDashMessageInboxes(t *testing.T) {
+	m, _, h := overviewTest(t)
+	lg, hn := claimBox(t, "lille-gubben-r"), claimBox(t, "herr-nilsson-r")
+	m.cur = -1
+	key(t, m, "M")
+	key(t, m, "to the worker")
+	key(t, m, "ctrl+s")
+	m.cur = -1
+	key(t, m, "N")
+	key(t, m, "to the boss")
+	key(t, m, "ctrl+s")
+	if h.has("agent prompt") {
+		t.Errorf("a message was typed into a pane: %v", h.calls)
+	}
+	inboxHolds(t, lg, "to the worker")
+	inboxHolds(t, hn, "to the boss")
 }
 
 func TestDashHelpListsActions(t *testing.T) {

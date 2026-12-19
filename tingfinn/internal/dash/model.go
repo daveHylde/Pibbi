@@ -103,19 +103,33 @@ func (m *Model) ovOnTick() tea.Cmd {
 
 // nilssonAgent is herr-nilsson's agent name, from the JSON's repo when it names one.
 func (m *Model) nilssonAgent() string {
-	repo := m.repo
-	if m.ov.doc != nil && m.ov.doc.Repo != "" {
-		repo = m.ov.doc.Repo
-	}
-	return clean1(nilsson.NilssonAgent(repo))
+	return clean1(nilsson.NilssonAgent(m.docRepo()))
 }
 
-// nilssonTeller is herr-nilsson's name now and a func that sends text to it on
-// this machine: into its inbox when it has claimed one, so nothing is typed into
-// the input field the user may be writing in, else through herdr agent prompt.
-// The func runs in a command, off the model, so it reads nothing the UI changes.
+// docRepo is the repo the nilsson JSON names, else the one tingfinn was started on.
+func (m *Model) docRepo() string {
+	if m.ov.doc != nil && m.ov.doc.Repo != "" {
+		return m.ov.doc.Repo
+	}
+	return m.repo
+}
+
+// nilssonTeller is herr-nilsson's name now and a func that sends text to it (teller).
 func (m *Model) nilssonTeller() (string, func(context.Context, string) error) {
-	agent, h := m.nilssonAgent(), m.herdr
+	return m.teller(m.nilssonAgent())
+}
+
+// lilleGubbenTeller is lille-gubben's name now and a func that sends text to it (teller).
+func (m *Model) lilleGubbenTeller() (string, func(context.Context, string) error) {
+	return m.teller(clean1(nilsson.LilleGubbenAgent(m.docRepo())))
+}
+
+// teller returns agent and a func that sends text to it on this machine: into
+// its inbox when it has claimed one, so nothing is typed into the input field
+// the user may be writing in, else through herdr agent prompt. The func runs in
+// a command, off the model, so it reads nothing the UI changes.
+func (m *Model) teller(agent string) (string, func(context.Context, string) error) {
+	h := m.herdr
 	return agent, func(cx context.Context, text string) error {
 		if ok, err := nilsson.Send(agent, text); ok || err != nil {
 			return err

@@ -50,11 +50,12 @@ The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
 | `x` | Dequeue the PR: turns auto-merge off, then sends `user: dequeued #N` |
 | `a` | Answer the waiting item: sends `user answers ▶ <tab>: <what>` and your answer |
 | `m` | Message the selected kid |
-| `M` | Message herr-nilsson about the selected row: sends `user about <what it is> (<the row as shown>)`, then your message. It names the waiting item, PR, issue, kid or tab, so you need not retype which task you mean; with no row selected, your message goes as typed |
+| `M` | Message lille-gubben, herr-nilsson's worker, about the selected row: sends `user about <what it is> (<the row as shown>)`, then your message. It names the waiting item, PR, issue, kid or tab, so you need not retype which task you mean; with no row selected, your message goes as typed |
+| `N` | Message herr-nilsson about the selected row, the same way |
 | `t` | Set the merge mode: sends `user: merge mode <mode>` |
 | `r`, `?`, `q` | Refresh, help, quit; with `--train`, quitting stops the train, asking first while PRs are queued; `ctrl+c` quits without asking |
 
-Messages to herr-nilsson go to `herr-nilsson-<repo>` (lowercased) on this machine: into its inbox when it has claimed one (`mail.sh claim`, in `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/`), so nothing is typed into the input field you may be writing in, else through `herdr agent prompt`. Messages to a kid (`m`) go through `herdr agent prompt`.
+Messages to herr-nilsson go to `herr-nilsson-<repo>`, and `M` to `lille-gubben-<repo>` (both lowercased), on this machine: into the receiver's inbox when it has claimed one (`mail.sh claim`, in `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/`), so nothing is typed into the input field you may be writing in, else through `herdr agent prompt`. Messages to a kid (`m`) go through `herdr agent prompt`.
 
 ## The nilsson JSON
 

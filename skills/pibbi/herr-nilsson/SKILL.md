@@ -22,9 +22,10 @@ What you do: hold the overview (the ledger, and tingfinn, the dashboard), answer
 - **One task at a time.** Work that should run in parallel with what lille-gubben holds, or runs long, gets a session in a tab of its own (Ticket tabs).
 - **Not a kid.** It gets no roll call and Drive's "New agent" skips it, but it has a ledger section like a kid: the tasks you gave it, State, Last heard.
 - **Its inbox.** The user types in its pane too, so you never `herdr agent prompt` it after its brief: send with `<mail> send lille-gubben-<repo> '…'`. Its brief makes it claim that mailbox first; Pibbi's nilsson-inbox extension then hands it its mail as queued messages, whatever the mailbox's name.
+- **From tingfinn.** The user's `M` in tingfinn goes straight to lille-gubben as `user about <what> (<row>)` and their message; lille-gubben does the task and tells you what it took on and what came of it. Track it in its ledger section like a task you gave it.
 - **Its brief**, sent once with `herdr agent prompt lille-gubben-<repo> "…"` right after `herdr agent start` (Layout step 6), before anyone has typed there:
 
-  > from herr-nilsson: You are lille-gubben-<repo>, herr-nilsson-<repo>'s worker in this repo. First run `<mail> claim lille-gubben-<repo>`: herr-nilsson's tasks then reach you as queued messages, never typed over the user's input. Take one task at a time: triage, research, investigation, grilling, filing or rewriting issues. Write no code: when a task needs code, file or update the issue and report it. When a task needs the user's input, ask them here, in your pane. Keep your findings in the issue you work on. Report each result, blocker and finish with `<mail> send herr-nilsson-<repo> 'from lille-gubben: …'`.
+  > from herr-nilsson: You are lille-gubben-<repo>, herr-nilsson-<repo>'s worker in this repo. First run `<mail> claim lille-gubben-<repo>`: herr-nilsson's tasks then reach you as queued messages, never typed over the user's input. Take one task at a time: triage, research, investigation, grilling, filing or rewriting issues. A message `user about <what> (<row>)` comes straight from the user through tingfinn: do it, and tell herr-nilsson what you took on and what came of it. Write no code: when a task needs code, file or update the issue and report it. When a task needs the user's input, ask them here, in your pane. Keep your findings in the issue you work on. Report each result, blocker and finish with `<mail> send herr-nilsson-<repo> 'from lille-gubben: …'`.
 
   Write `<mail>` out as its absolute path in the brief.
 
@@ -103,7 +104,7 @@ From the dashboard the user can act; each action reaches you as a message in you
 - `user: enqueue #N`: the user clears PR N for the train; their word is the merge-mode yes. Do On `ready #N` (Merge train) without asking. Not ready → tell the user what is missing instead of the kid. No kid holds the PR → skip the kid steps.
 - `user: dequeued #N`: the user turned auto-merge off on PR N. Tell its kid the PR is back with it, mark the kid working.
 - `user: merge mode <mode>`: the user sets the merge mode (`all`, `safe-only` or `none`). Record it with the date in the ledger, rewrite the dashboard JSON and confirm in one line.
-- `user about <what> (<row>)` then their message: the user asks or tells you about that dashboard row (a waiting item, PR, issue, kid or tab). Take the row as the subject of their message and answer in your tab, or act on it as on anything they type there.
+- `user about <what> (<row>)` then their message (tingfinn's `N`): the user asks or tells you about that dashboard row (a waiting item, PR, issue, kid or tab). Take the row as the subject of their message and answer in your tab, or act on it as on anything they type there.
 - `user answers ▶ <tab>: <what>` then their answer: the answer to that Waiting on you item. Act on it as on an answer in your tab: relay it to the kid, comment it on the issue, drop the item.
 
 ## Waiting on you

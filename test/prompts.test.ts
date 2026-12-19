@@ -133,6 +133,8 @@ test("herr-nilsson works through lille-gubben, its worker beside it: no code, no
 	assert.match(body, /By default that session is \*\*lille-gubben\*\*, beside you in your tab/);
 	assert.match(body, /- \*\*New agent\*\* in the repo's workspace, lille-gubben aside → roll-call it/);
 	assert.match(body, /lille-gubben and tingfinn are part of your tab's layout: Cleanup never ends them/);
+	assert.match(body, /The user's `M` in tingfinn goes straight to lille-gubben as `user about <what> \(<row>\)` and their message; lille-gubben does the task and tells you what it took on and what came of it/);
+	assert.match(body, /`user about <what> \(<row>\)` then their message \(tingfinn's `N`\)/);
 });
 
 test("herr-nilsson builds tingfinn and keeps it beside it as a dashboard, fed only its judgement", () => {
