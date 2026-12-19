@@ -112,8 +112,8 @@ and Pibbi leaves it alone.
   present and installs the missing ones with your consent; nothing else depends
   on them.
 - **Optional, for `/herr-nilsson`'s dashboard:** Go 1.24 or newer. The first
-  `/herr-nilsson` builds `nilsson-dash` with it; without Go herr-nilsson runs without
-  the dashboard in tingfinn, its dashboard pane.
+  `/herr-nilsson` builds `tingfinn` with it; without Go herr-nilsson runs without
+  tingfinn, its dashboard.
 - **Optional, for [copy-last](#copy-last):** one clipboard tool — `wl-copy`
   (Wayland), `xclip` (X11), `termux-clipboard-set` (Termux); macOS and WSL have
   one built in. Pibbi picks whichever fits your session and never installs it.

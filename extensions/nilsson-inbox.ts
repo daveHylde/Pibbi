@@ -3,7 +3,7 @@
  *
  * `herdr agent prompt` types a message into the target pane's input field, so a kid's report reaching herr-nilsson
  * while the user writes there would be submitted along with their half-written text. Instead, kids, the merge train,
- * wizards and the nilsson-dash dashboard drop messages into a mailbox with herr-nilsson's `mail.sh send`, which
+ * wizards and the tingfinn dashboard drop messages into a mailbox with herr-nilsson's `mail.sh send`, which
  * herr-nilsson claimed for its pane (`mail.sh claim`). Inside herdr, this extension checks every second for mailboxes
  * whose `pane` is this one, takes their messages (oldest first) and hands them to the session in one user message:
  * a new turn when idle, a follow-up when the agent is working. The editor is left alone.

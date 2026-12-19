@@ -111,7 +111,7 @@ test("/to-tickets is Matt's skill as written: no Pibbi template overrides it", (
 
 test("herr-nilsson holds tab one of the repo's workspace and gives every other pane a tab of its own", () => {
 	const body = flat(fs.readFileSync(new URL("../skills/pibbi/herr-nilsson/SKILL.md", import.meta.url), "utf8"));
-	assert.match(body, /your pane sits in the \*\*first tab\*\*, labelled `herr-nilsson-<repo>` whatever you are doing\. The tab holds three panes and nothing else: you on the left, and on the right, split top and bottom, \*\*lille-gubben\*\* \(Lille-gubben\) above \*\*tingfinn\*\* \(the dashboard pane, nilsson-dash\)\. Every other pane has a tab of its own/);
+	assert.match(body, /your pane sits in the \*\*first tab\*\*, labelled `herr-nilsson-<repo>` whatever you are doing\. The tab holds three panes and nothing else: you on the left, and on the right, split top and bottom, \*\*lille-gubben\*\* \(Lille-gubben\) above \*\*tingfinn\*\* \(the dashboard; program and pane share the name\)\. Every other pane has a tab of its own/);
 	assert.match(body, /Your tab holds panes other than lille-gubben and tingfinn → move each/);
 	assert.doesNotMatch(body, /with only its \*\*dashboard pane\*\*|herdr pane rename "\$ov" dashboard|ratio 0\.6/);
 	assert.match(body, /`herdr pane move \$HERDR_PANE_ID --new-tab --workspace <ws> --label herr-nilsson-<repo> --no-focus`/);
@@ -135,18 +135,18 @@ test("herr-nilsson works through lille-gubben, its worker beside it: no code, no
 	assert.match(body, /lille-gubben and tingfinn are part of your tab's layout: Cleanup never ends them/);
 });
 
-test("herr-nilsson builds nilsson-dash and keeps it beside it as a dashboard, fed only its judgement", () => {
+test("herr-nilsson builds tingfinn and keeps it beside it as a dashboard, fed only its judgement", () => {
 	const body = flat(fs.readFileSync(new URL("../skills/pibbi/herr-nilsson/SKILL.md", import.meta.url), "utf8"));
 	assert.match(body, /lg=\$\(herdr pane split \$HERDR_PANE_ID --direction right --ratio 0\.5 --cwd <checkout> --no-focus \| jq -r \.result\.pane\.pane_id\)/);
 	assert.match(body, /herdr pane rename "\$lg" lille-gubben/);
 	assert.match(body, /ov=\$\(herdr pane split "\$lg" --direction down --ratio 0\.5 --cwd <checkout> --no-focus \| jq -r \.result\.pane\.pane_id\)/);
 	assert.match(body, /herdr pane rename "\$ov" tingfinn/);
 	assert.match(body, /herdr pane run "\$ov" "<dash> --nilsson /);
-	assert.match(body, /Run `<skill dir>\/\.\.\/\.\.\/\.\.\/nilsson-dash\/build\.sh`/);
+	assert.match(body, /Run `<skill dir>\/\.\.\/\.\.\/\.\.\/tingfinn\/build\.sh`/);
 	assert.match(body, /herdr pane run "\$ov" "<dash> --nilsson <agent dir>\/herr-nilsson\/<owner_repo>\.nilsson\.json --train <merge-train skill dir>\/merge-train\.sh"/);
 	assert.match(body, /Record the run's end goal at the ledger's top/);
 	assert.match(body, /rewritten whole \(write a temp file, then `mv`\) after every ledger write and every train report/);
-	const schema = fs.readFileSync(new URL("../nilsson-dash/README.md", import.meta.url), "utf8");
+	const schema = fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8");
 	for (const key of ['"version": 1', '"merge_mode"', '"waiting"', '"kids"', '"plan"']) assert.ok(schema.includes(key), `dashboard JSON lacks ${key}`);
 	for (const msg of ["`user: merge mode <mode>`", "`user: enqueue #N`", "`user: dequeued #N`", "`user answers ▶ <tab>: <what>`"]) assert.ok(body.includes(msg), `no handling of ${msg}`);
 	assert.ok(!fs.existsSync(new URL("../skills/pibbi/herr-nilsson/overview.sh", import.meta.url)), "overview.sh is retired");
@@ -160,7 +160,7 @@ test("herr-nilsson gives everything waiting on the user a place to act and keeps
 	assert.match(body, /`agent_blocked`[^\n]*put it on Waiting on you, its tab as the place/);
 	assert.match(body, /`⚑ <n> waiting on you, first ▶ \[N\] <tab label>: <what>`/);
 	assert.match(body, /\*\*Waiting on you\*\* → every item has its place/);
-	assert.match(fs.readFileSync(new URL("../nilsson-dash/README.md", import.meta.url), "utf8"), /`tab` is the place to act/);
+	assert.match(fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8"), /`tab` is the place to act/);
 });
 
 test("herr-nilsson does no work itself: every task runs in another session, and it makes every call short of an executive one", () => {
@@ -213,7 +213,7 @@ test("herr-nilsson oversees one repo's workspace, refuses a second herr-nilsson,
 	assert.match(body, /`<mail> send herr-nilsson-<repo> 'from <your name or pane ID>: …'`/);
 	// Train wiring and reports.
 	assert.match(body, /`gh pr merge <N> --squash --auto`/);
-	assert.match(body, /tingfinn runs it as nilsson-dash's child \(`--train`, Layout step 6\), so it runs while that pane does and stops when the dashboard quits/);
+	assert.match(body, /tingfinn runs it as its child \(`--train`, Layout step 6\), so it runs while that pane does and stops when the dashboard quits/);
 	assert.match(body, /No dashboard \(its build failed, Start step 2\) → .*start the train as your own background process from the repo's checkout/);
 	assert.match(body, /Leave lille-gubben and tingfinn running, and with tingfinn the train/);
 	assert.doesNotMatch(body, /never in a pane or tab of its own|Leave the train running/);
@@ -228,8 +228,8 @@ test("herr-nilsson takes over from an hr-nilson: refuses beside one, restarts it
 	const body = flat(fs.readFileSync(new URL("../skills/pibbi/herr-nilsson/SKILL.md", import.meta.url), "utf8"));
 	assert.match(body, /^--- name: herr-nilsson /);
 	assert.match(body, /shows `merge-train\.sh --notify hr-nilson-<repo>` or `--notify daddy-<repo>`\) → stop it/);
-	assert.match(body, /a pane still running the old `nilson-dash` → quit it/);
-	assert.match(body, /Only one of the two is there \(or a pane labelled `dashboard`, the old layout\) → herdr splits only right and down, so recreate the column/);
+	assert.match(body, /a pane still running the old `nilson-dash` or `nilsson-dash` → quit it/);
+	assert.match(body, /Only one of the two is there \(or a pane labelled `dashboard`, or one running `nilsson-dash`, the old layout\) → herdr splits only right and down, so recreate the column/);
 	assert.match(body, /`mkdir -p <agent dir>\/herr-nilsson && mv <agent dir>\/hr-nilson\/<owner_repo>\.md <agent dir>\/herr-nilsson\/`/);
 	assert.match(body, /`mv <agent dir>\/hr-nilson\/<owner_repo>\.nilson\.json <agent dir>\/herr-nilsson\/<owner_repo>\.nilsson\.json`/);
 	assert.ok(!fs.existsSync(new URL("../skills/pibbi/hr-nilson", import.meta.url)), "the old skill folder is gone");

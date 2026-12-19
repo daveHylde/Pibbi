@@ -25,12 +25,12 @@ echo $! > /tmp/merge-train-<repo>.pid
 
 It keeps running while the queue is empty, for 12 hours (`--hours`). Check it with `kill -0 $(cat <pid file>)` and
 `tail` on the log; restart it the same way if it has stopped. Without herdr, drop `--notify` and read the log.
-herr-nilsson's dashboard (nilsson-dash `--train`) runs the train as its child instead, and stops it when it quits.
+herr-nilsson's dashboard (tingfinn `--train`) runs the train as its child instead, and stops it when it quits.
 
 ### status.json
 
 The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/state}/merge-train/<owner_repo>/`
-(atomically, via a temp file), at start, after each round and on exit. herr-nilsson's dashboard (nilsson-dash) shows it;
+(atomically, via a temp file), at start, after each round and on exit. herr-nilsson's dashboard (tingfinn) shows it;
 `jq . <state dir>/status.json` reads it too. A file saying `running` whose `pid` is gone means the train died.
 
 ```json

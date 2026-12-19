@@ -1,4 +1,4 @@
-// Package dash is nilsson-dash's one screen: the dashboard rows, their keys and
+// Package dash is tingfinn's one screen: the dashboard rows, their keys and
 // the modals they open.
 package dash
 
@@ -13,8 +13,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/daveHylde/Pibbi/nilsson-dash/internal/gh"
-	"github.com/daveHylde/Pibbi/nilsson-dash/internal/nilsson"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
 var (
@@ -314,7 +314,7 @@ func (m *Model) ovEnter() tea.Cmd {
 
 // View draws the screen: the rows in a pane, the status line, any modal over them.
 func (m *Model) View() string {
-	title := "nilsson-dash · " + m.repo
+	title := "tingfinn · " + m.repo
 	if m.ov.path != "" {
 		title += " · " + m.nilssonAgent()
 	}

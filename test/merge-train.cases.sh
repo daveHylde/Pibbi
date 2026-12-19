@@ -130,7 +130,7 @@ test_a_behind_pr_with_old_failures_is_levelled_not_pulled() {
   true
 }
 
-# status.json: the train's state for herr-nilsson's dashboard (nilsson-dash).
+# status.json: the train's state for herr-nilsson's dashboard (tingfinn).
 status() { jq -c "$1" "$T/state/merge-train/o_r/status.json"; }
 
 test_writes_status_json_in_landing_order() {

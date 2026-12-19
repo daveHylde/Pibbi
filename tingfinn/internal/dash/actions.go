@@ -18,7 +18,7 @@ type action struct {
 }
 
 // confirmAct is a write: prompt asks first, busy shows while it runs, done on
-// success. With quit, yes quits nilsson-dash instead.
+// success. With quit, yes quits tingfinn instead.
 type confirmAct struct {
 	prompt, busy, done string
 	run                func(context.Context) error

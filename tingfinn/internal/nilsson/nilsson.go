@@ -69,7 +69,7 @@ func LoadDoc(path string) (Doc, error) {
 		return d, fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
 	if d.Version != Version {
-		return d, fmt.Errorf("%s: schema version %d, nilsson-dash reads %d", filepath.Base(path), d.Version, Version)
+		return d, fmt.Errorf("%s: schema version %d, tingfinn reads %d", filepath.Base(path), d.Version, Version)
 	}
 	return d, nil
 }
@@ -136,7 +136,7 @@ func LoadTrain(path string) (t Train, ok bool, err error) {
 		return t, false, fmt.Errorf("train status.json: %w", err)
 	}
 	if t.Version != TrainVersion {
-		return t, false, fmt.Errorf("train status.json: schema version %d, nilsson-dash reads %d", t.Version, TrainVersion)
+		return t, false, fmt.Errorf("train status.json: schema version %d, tingfinn reads %d", t.Version, TrainVersion)
 	}
 	if held, known := lockHeld(filepath.Join(filepath.Dir(path), "lock")); known {
 		t.Running = held

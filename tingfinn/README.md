@@ -1,17 +1,17 @@
-# nilsson-dash
+# tingfinn
 
 `/herr-nilsson`'s dashboard: one repo's agent sessions, open PRs, merge train and what waits on you, in one
-terminal screen beside herr-nilsson, in the pane labelled tingfinn below lille-gubben. herr-nilsson starts it; you
+terminal screen beside herr-nilsson, in the pane of the same name below lille-gubben. herr-nilsson starts it; you
 can also run it by hand.
 
 ## Run
 
 ```bash
-"$(<pibbi>/nilsson-dash/build.sh)" --nilsson <agent dir>/herr-nilsson/<owner_repo>.nilsson.json
+"$(<pibbi>/tingfinn/build.sh)" --nilsson <agent dir>/herr-nilsson/<owner_repo>.nilsson.json
 ```
 
 - `<pibbi>` is this package's folder; `<agent dir>` is `$PI_CODING_AGENT_DIR`, default `~/.pi/agent`.
-- `build.sh` builds the binary into `${XDG_CACHE_HOME:-~/.cache}/nilsson-dash/` when it is missing, older than the
+- `build.sh` builds the binary into `${XDG_CACHE_HOME:-~/.cache}/tingfinn/` when it is missing, older than the
   source or built from another copy, and prints its path. Needs Go, plus `gh` (signed in) and
   [herdr](https://herdr.dev) at run time.
 - `--repo owner/name` picks the repo; default is the current directory's. `--nilsson` is optional: without it the
@@ -78,7 +78,7 @@ rewritten whole (temp file, then `mv`).
 }
 ```
 
-- `version` is 1; nilsson-dash refuses any other. Times are RFC 3339 (`date -u +%FT%TZ`).
+- `version` is 1; tingfinn refuses any other. Times are RFC 3339 (`date -u +%FT%TZ`).
 - `machine`: the herdr machine label, `""` on this machine.
 - `waiting`: oldest first. `tab` is the place to act: its label without herdr's `[N] ` prefix (`herr-nilsson-<repo>`
   for a decision asked in herr-nilsson's tab, the kid's tab, the `you: <task>` wizard tab).
