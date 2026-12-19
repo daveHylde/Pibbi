@@ -1,6 +1,6 @@
 # tingfinn
 
-The work board of `/herr-nilsson`'s organisation: one repo's agent sessions and subagents, open PRs and who owns
+The work board of `/herr-nilsson`'s organisation: one repo's agent sessions, open PRs and who owns
 them, merge train and what waits on you, in one terminal screen beside herr-nilsson, in the pane of the same name
 below lille-gubben. Everything the organisation does goes through it: lille-gubben, head of operations, curates it
 and reads it back with `tingfinn snapshot`; herr-nilsson starts it; you can also run it by hand.
@@ -46,11 +46,12 @@ nilsson JSON: the merge mode, what waits on you, each worker's issue and next st
 plan.
 
 Under the merge mode line, sections: **Waiting on you**, **Tabs**, **Open PRs**, **Plan ahead**, **Merge train**,
-**Needs triage**.
+**Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage` issues no kid holds. Issues that are not ready for an agent are
+herr-nilsson's to take you through; `ready-for-agent` ones are lille-gubben's.
 
 - **Tabs**: each tab with its agent's herdr state as a coloured mark, in herdr's colours: `●` working (yellow),
   `▲` blocked (red), `✔` done (cyan), `○` idle (green), `?` unknown (grey). A kid's line adds its issue, state and
-  PR, with its ask and next step below. A subagent has no tab: its line is `◆ <name> (subagent <id>)`.
+  PR, with its ask and next step below.
 - **Open PRs**: one line each, cut to fit, `#n title (author) · states`, led by a coloured mark for the most pressing
   state: `◌` draft, `✘` conflicts or CI failing, `✎` changes requested or open threads, `⇶` queued, `◐` CI
   running, `↓` behind main, `✔` ready. With the nilsson JSON loaded, each line ends with `owner <who>`: the worker
@@ -69,13 +70,13 @@ The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
 | `e` | Enqueue the PR on the merge train: sends `user: enqueue #N` to lille-gubben |
 | `x` | Dequeue the PR: turns auto-merge off, then sends `user: dequeued #N` to lille-gubben |
 | `a` | Answer the waiting item: sends `user answers ▶ <tab>: <what>` and your answer to herr-nilsson |
-| `m` | Message the selected kid |
 | `M` | Message herr-nilsson about the selected row: sends `user about <what it is> (<the row as shown>)`, then your message. It names the waiting item, PR, issue, kid or tab, so you need not retype which task you mean; with no row selected, your message goes as typed |
 | `t` | Set the merge mode: sends `user: merge mode <mode>` to lille-gubben |
 | `r`, `?`, `q` | Refresh, help, quit; with `--train`, quitting stops the train, asking first while PRs are queued; `ctrl+c` quits without asking |
 
-You talk to herr-nilsson only: `M` and `a` go to `herr-nilsson-<repo>`, your PA. `e`, `x` and `t` are plain work
-orders and go to `lille-gubben-<repo>` (both lowercased), which tells herr-nilsson the outcome. Both on this machine: into the receiver's inbox when it has claimed one (`mail.sh claim`, in `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/`), so nothing is typed into the input field you may be writing in, else through `herdr agent prompt`. Messages to a kid (`m`) go through `herdr agent prompt`.
+Messages follow the org chart: `M` and `a` go to `herr-nilsson-<repo>`, your PA. `e`, `x` and `t` are plain work
+orders and go to `lille-gubben-<repo>` (both lowercased), which tells herr-nilsson the outcome. No key messages an
+implementation session or any other worker directly. Both on this machine: into the receiver's inbox when it has claimed one (`mail.sh claim`, in `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/`), so nothing is typed into the input field you may be writing in, else through `herdr agent prompt`.
 
 ## The nilsson JSON
 
@@ -95,8 +96,9 @@ lille-gubben, and only lille-gubben, writes `<agent dir>/herr-nilsson/<owner_rep
   "kids": [
     { "name": "kid-a", "machine": "", "issue": 5, "title": "Dashboard", "state": "working", "pr": 43,
       "asks": "what the issue asks", "next": "what the kid does next" },
-    { "name": "t7-snapshot", "kind": "subagent", "id": "a1b2c3", "branch": "feat/snapshot", "issue": 7,
-      "title": "Snapshot", "state": "working" }
+    { "name": "spec7-owner", "role": "implementation", "branch": "spec/7-snapshot", "issue": 7, "title": "Snapshot",
+      "state": "working", "pr": 44 },
+    { "name": "grill-search", "role": "spec", "title": "Search", "state": "grilling" }
   ],
   "owners": { "44": "lille-gubben" },
   "plan": [ { "item": "work not yet started", "parallel_with": ["what can run beside it"] } ]
@@ -108,9 +110,11 @@ lille-gubben, and only lille-gubben, writes `<agent dir>/herr-nilsson/<owner_rep
 - `waiting`: in priority order, top first: herr-nilsson puts the top one to you, one at a time, and the reminder
   names only it. `pr`: the PR the item holds, if any (it then owns that PR). `tab` is the place to act: its label without herdr's `[N] ` prefix (`herr-nilsson-<repo>`
   for a decision asked in herr-nilsson's tab, the kid's tab, the `you: <task>` wizard tab).
-- `kids`: one per live worker; `name` is its herdr agent name, `state` its ledger state. A subagent of
-  lille-gubben's has `kind: "subagent"`, its `id` and `branch`, and no tab. Omit `issue`, `pr`, `asks`, `next`,
-  `kind`, `id`, `branch` when unknown or not applicable.
+- `kids`: one per live session; `name` is its herdr agent name, `state` its ledger state. An implementation
+  session lille-gubben started for a spec has `role: "implementation"`, `issue` the spec's number, `branch` the spec
+  branch and `pr` the spec PR. Its ticket subagents are its own business and not on the board. A spec session
+  herr-nilsson started for a grilling (`grill-<slug>`) has `role: "spec"`, shown as
+  `spec session`. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch` when unknown (an adopted session has no `role`).
 - `owners`: who holds an open PR no worker lists (`"lille-gubben"`, a worker's name), by PR number. Optional.
 - `plan`: in the order it will run.
 

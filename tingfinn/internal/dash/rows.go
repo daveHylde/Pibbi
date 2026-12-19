@@ -203,8 +203,8 @@ func (m *Model) ovSetErr(key string, err error) {
 	m.ov.herdrErr[key] = oneLine(err.Error())
 }
 
-// prOwner names who holds open PR n in lille-gubben's JSON: the kid or
-// subagent listing it, its owners entry, a waiting item about it, or the merge
+// prOwner names who holds open PR n in lille-gubben's JSON: the kid (an
+// implementation session) listing it, its owners entry, a waiting item about it, or the merge
 // train when it is queued. "" when nobody does: the PR dangles.
 func (m *Model) prOwner(n int, queued bool) string {
 	d := m.ov.doc
@@ -440,14 +440,6 @@ func (m *Model) ovRows(w int) []ovRow {
 				continue
 			}
 			nTabs++
-			if k.Kind == "subagent" {
-				text := k.Name + " (subagent"
-				if k.ID != "" {
-					text += " " + k.ID
-				}
-				b.iconItem(ovRow{key: "kid:" + k.Name}, glyph{"◆", warnSt}, text+") · "+kidLine(k), kidNote(k))
-				continue
-			}
 			text := k.Name + " (no tab"
 			if k.Machine != "" {
 				text += " on " + k.Machine
@@ -506,7 +498,7 @@ func (m *Model) ovRows(w int) []ovRow {
 		}
 	}
 	if len(tri) > 0 {
-		b.head("Needs triage")
+		b.head("Needs triage · herr-nilsson puts these to you")
 		for _, x := range tri {
 			b.item(ovRow{key: fmt.Sprintf("issue:%d", x.Number), issue: x.Number}, fmt.Sprintf("#%d %s", x.Number, x.Title))
 		}
@@ -628,6 +620,9 @@ func (m *Model) offTrainRows(b *ovBuilder) {
 
 func kidLine(k nilsson.Kid) string {
 	var parts []string
+	if k.Role == "spec" {
+		parts = append(parts, "spec session")
+	}
 	if k.Issue != 0 {
 		parts = append(parts, strings.TrimSpace(fmt.Sprintf("#%d %s", k.Issue, k.Title)))
 	} else if k.Title != "" {

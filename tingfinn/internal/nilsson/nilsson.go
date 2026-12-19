@@ -47,12 +47,13 @@ type Waiting struct {
 	Since    time.Time `json:"since"`
 }
 
-// Kid is one worker in the repo: a herdr agent session, or one of
-// lille-gubben's subagents.
+// Kid is one herdr agent session working in the repo: an implementation
+// session lille-gubben started for a spec, a spec session herr-nilsson started
+// for a grilling, or one lille-gubben adopted. A session's own ticket subagents
+// are its business and not on the board.
 type Kid struct {
-	Name    string `json:"name"`              // herdr agent name, or the subagent's name
-	Kind    string `json:"kind,omitempty"`    // "subagent", else a session
-	ID      string `json:"id,omitempty"`      // the subagent's ID
+	Name    string `json:"name"`              // herdr agent name
+	Role    string `json:"role,omitempty"`    // "implementation" or "spec"; "" for an adopted session
 	Branch  string `json:"branch,omitempty"`  // its branch
 	Machine string `json:"machine,omitempty"` // "" = this machine
 	Issue   int    `json:"issue,omitempty"`
