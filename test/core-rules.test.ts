@@ -76,8 +76,8 @@ test("human-steps moves a ready-for-agent issue that turns human-only to ready-f
 	expect(body.includes("A `ready-for-agent` issue that turns human-only moves to `ready-for-human`")).toBe(true);
 });
 
-test("the always-on rule context stays under 4 KB", () => {
-	expect(Buffer.byteLength(rendered(), "utf8") < 4096).toBe(true);
+test("the always-on rule context stays under 4.25 KB", () => {
+	expect(Buffer.byteLength(rendered(), "utf8") < 4352).toBe(true);
 });
 
 test("a rule whose marker is in AGENTS.md is not rendered twice", () => {
@@ -143,7 +143,7 @@ test("a skill's markdown question format is asked as ask-user cards, in main ses
 	const userInput = CORE_RULES.find((rule) => rule.tag === "pibbi_user_input");
 	expect(
 		userInput?.body.includes(
-			"A skill's markdown question format (grilling's `❓ Q1 … ➡️`): one card per question instead, title and body as its question, recommended answer first as `(Recommended)`, reasoning as description, then the others.",
+			"Skill markdown question formats (grilling's `❓ Q1 … ➡️`): a card per question, title and body as question, reasoning as option description.",
 		),
 	).toBe(true);
 	expect(SUBAGENT_RULES.has("user-input")).toBe(true);

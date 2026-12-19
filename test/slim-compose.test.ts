@@ -284,3 +284,89 @@ test("enable_tools declares a host tool group", async () => {
 	expect(result.details.names).toEqual(["x_one"]);
 	expect(active()).toContain("x_one");
 });
+
+test("each fact the rule/description dedupe moved lives once in the composed prompt", async () => {
+	const { readFileSync } = await import("node:fs");
+	const { CORE_RULES } = await import("../extensions/core-rules.ts");
+	const { QuestionParamsSchema } = await import("../vendor/rpiv-ask-user-question/tool/types.ts");
+	const { default: verifyGate } = await import("../extensions/verify-gate/index.ts");
+	const { fire, tools } = load();
+	// The upstream rule bullets slim replaces, as the tools register them.
+	const upstreamRule = (file: string, name: string) => {
+		const src = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
+		const at = src.indexOf(`name: "${name}"`);
+		return [JSON.parse(src.slice(at).match(/promptGuidelines: \[\s*("(?:[^"\\]|\\.)*")/)![1])];
+	};
+	const toolGuidelines: Record<string, string[]> = {
+		lsp_rename: upstreamRule("vendor/pi-lsp/index.ts", "lsp_rename"),
+		dbg_start: upstreamRule("vendor/pi-dap/index.ts", "dbg_start"),
+		ask_user_question: ["upstream rule"],
+		Agent: ["upstream rule"],
+		memory_add: ["upstream rule"],
+		memory_search: ["upstream rule"],
+	};
+	fire("before_agent_start", { systemPromptOptions: { toolGuidelines, selectedTools: [], skills: [] } }, ctx("/w"));
+	const named = ["ask_user_question", "Agent", "lsp_rename", "dbg_start", "memory_add", "memory_search"];
+	const { descriptions } = tools.find((t) => t.name === "enable_tools").prepareLoadout({ declared: named.map((name) => ({ name })) });
+	// task_done's description comes from verify-gate itself.
+	const registered: any[] = [];
+	const host = new Proxy({} as Record<string, unknown>, {
+		get: (_t, key) => (key === "registerTool" ? (t: any) => registered.push(t) : key === "events" ? { on: () => () => {}, emit: () => {} } : () => {}),
+	});
+	verifyGate(host as any);
+	const taskDone = registered.find((t) => t.name === "task_done");
+	// The payload slims the ask-user schema (clipped parameter descriptions) and the memory policy block.
+	const askSchema = structuredClone(QuestionParamsSchema);
+	const upstreamPolicy = "<memory-policy>\nUpstream policy.\n</memory-policy>\n\n<available-memory-tools>\n- memory_add\n</available-memory-tools>";
+	const payload = { system: upstreamPolicy, tools: [{ name: "ask_user_question", input_schema: askSchema }] };
+	fire("before_provider_request", { payload }, ctx("/w"));
+	const agentParam = readFileSync(new URL("../node_modules/@tintinweb/pi-subagents/src/index.ts", import.meta.url), "utf8").match(/description: "(A short \(3-5 word\)[^"]*)"/)![1];
+	const prompt = [
+		payload.system,
+		JSON.stringify(askSchema),
+		agentParam,
+		Object.values(descriptions).join("\n"),
+		Object.values(toolGuidelines).flat().join("\n"),
+		taskDone.description,
+		(taskDone.promptGuidelines ?? []).join("\n"),
+		CORE_RULES.map((rule) => rule.body).join("\n"),
+	].join("\n");
+	const count = (re: RegExp) => prompt.match(new RegExp(re.source, `g${re.flags}`))?.length ?? 0;
+	for (const fact of [
+		/\(Recommended\)/,
+		/what is approved/,
+		/carries nothing required/,
+		/Type something/,
+		/read-only answers, partial progress/,
+		/call it again/,
+		/find\/replace/,
+		/overloads/,
+		/hard to reproduce by reading code/,
+		/failure lessons only/,
+		/task progress|task state/,
+		/3-5 word/,
+		/codebase/i,
+		/quick, medium or very thorough/,
+		/rebuild any local binary from the main checkout/,
+	])
+		expect([fact.source, count(fact)]).toEqual([fact.source, 1]);
+	// Pinned in two places on purpose (core-rules test "every ask card is headed Q<n>"): the user-input rule and the header field.
+	expect(count(/`Q<n>`/)).toBe(2);
+	for (const name of ["ask_user_question", "Agent", "lsp_rename", "dbg_start", "memory_add", "memory_search"]) expect(toolGuidelines[name]).toEqual([]);
+});
+
+test("prototype and stop-local load slash-only and are named on the slash-only line", async () => {
+	const { loadSkillsFromDir } = await import("@earendil-works/pi-coding-agent");
+	const { fileURLToPath } = await import("node:url");
+	const { skills } = loadSkillsFromDir({ dir: fileURLToPath(new URL("../skills", import.meta.url)), source: "pibbi" });
+	const mine = skills.filter((s) => s.name === "prototype" || s.name === "stop-local");
+	expect(mine.map((s) => [s.name, s.disableModelInvocation])).toEqual([
+		["prototype", true],
+		["stop-local", true],
+	]);
+	const { fire } = load();
+	fire("before_agent_start", { systemPromptOptions: { toolGuidelines: {}, selectedTools: [], skills: mine } }, ctx("/w"));
+	const payload = { system: "<available_skills>\n</available_skills>\nEnd." };
+	fire("before_provider_request", { payload }, ctx("/w"));
+	expect(payload.system).toContain("Slash-only skills (the user runs `/name`): prototype, stop-local.\n");
+});

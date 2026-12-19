@@ -1,6 +1,7 @@
 ---
 name: stop-local
 description: "Tear down what spin-up-local started, keeping data. Use when asked to stop, tear down or shut down the local run."
+disable-model-invocation: true
 ---
 
 If the repo has its own `stop-local` skill (`.agents/skills/` or `.<harness>/skills/`), follow that instead.

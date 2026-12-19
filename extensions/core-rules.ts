@@ -82,6 +82,7 @@ export const CORE_RULES: CoreRule[] = [
 			"Change repos only in a worktree on its own branch, even a one-line fix, never the primary checkout. Read-only work: anywhere.",
 			"Use the repo's worktree tool (e.g. `wt`), never raw `git worktree`; work at the path it reports. No repo or tool: stop and ask.",
 			"A repo a loaded context file exempts (live config like dotfiles) changes as that file says.",
+			"After a merge to main, rebuild any local binary from the main checkout.",
 		].join("\n"),
 	},
 	{
@@ -101,10 +102,10 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["put anything that needs the user's input", "in the ask-user tool, batched into one call"],
 		body: [
 			"Put everything needing the user's input (questions, decisions, approvals, review requests, closing offers) in one batched ask-user call, never in prose; only the ➜ line ending a final reply is exempt.",
-			"Head cards `Q<n>`, not titles; make each self-contained: include what is approved, inline or as a preview.",
-			"A skill's markdown question format (grilling's `❓ Q1 … ➡️`): one card per question instead, title and body as its question, recommended answer first as `(Recommended)`, reasoning as description, then the others.",
-			"User's unclear task or open design decision: offer `/grill-me` (`grill-with-docs` if the repo keeps a glossary or ADRs) there.",
-			"No user present (scheduled runs, subagents, workflows): take the recommended answer, list it in the output.",
+			"Head cards `Q<n>`, not titles; recommended option first as `(Recommended)`; each self-contained (all needed to decide, incl. what is approved) in its text or previews; the message carries nothing required.",
+			"Skill markdown question formats (grilling's `❓ Q1 … ➡️`): a card per question, title and body as question, reasoning as option description.",
+			"Unclear task or open design decision: offer `/grill-me` (`grill-with-docs` if the repo keeps a glossary or ADRs) there.",
+			"No user present (scheduled runs, subagents, workflows): take the recommended answer and list it.",
 		].join("\n"),
 	},
 	{
