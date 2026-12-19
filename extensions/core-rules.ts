@@ -118,7 +118,7 @@ export const CORE_RULES: CoreRule[] = [
 			"Sitrep style for every message: bottom line first; fragments, no articles, hedges or pleasantries.",
 			"Report only status, surprises, decisions made for the user, next step; no routine steps, hashes, file lists, recaps.",
 			"Up to four ≤15-word mark sentences, no colon, led by ✔ done, ℹ warning, ✘ not done/error or ➜, spaced as below.",
-			"➜ says where the session stands, then your suggested next step as a command the user could send; no user tasks, else omit.",
+			"➜ says where the session stands, then what you do next if told to go on, as a command the user could send; never a user task. Nothing left: end with `⚑ All done, delete session` instead.",
 			"Shape, whatever earlier replies did:",
 			"✔ PR #12 merged.",
 			"   CI green on rerun.",

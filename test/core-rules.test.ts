@@ -52,8 +52,9 @@ test("general-purpose subagents only make fully specified mechanical writes", ()
 test("➜ states where the session stands and suggests the agent's next step as a command, never a task for the user", () => {
 	const body = CORE_RULES.find((rule) => rule.id === "output-style")?.body ?? "";
 	expect(body.includes("➜ next action (who does what)")).toBe(false);
-	expect(body.includes("➜ says where the session stands, then your suggested next step as a command the user could send")).toBe(true);
-	expect(body.includes("no user tasks, else omit")).toBe(true);
+	expect(body.includes("➜ says where the session stands, then what you do next if told to go on, as a command the user could send")).toBe(true);
+	expect(body.includes("Nothing left: end with `⚑ All done, delete session` instead")).toBe(true);
+	expect(body.includes("never a user task")).toBe(true);
 });
 
 test("sitrep style ships a sample reply, since compaction drops the earlier replies the model would copy", () => {
@@ -76,8 +77,8 @@ test("human-steps moves a ready-for-agent issue that turns human-only to ready-f
 	expect(body.includes("A `ready-for-agent` issue that turns human-only moves to `ready-for-human`")).toBe(true);
 });
 
-test("the always-on rule context stays under 4.25 KB", () => {
-	expect(Buffer.byteLength(rendered(), "utf8") < 4352).toBe(true);
+test("the always-on rule context stays under 4.4 KB", () => {
+	expect(Buffer.byteLength(rendered(), "utf8") < 4480).toBe(true);
 });
 
 test("a rule whose marker is in AGENTS.md is not rendered twice", () => {
