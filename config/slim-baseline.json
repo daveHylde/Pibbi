@@ -26,5 +26,6 @@
  "rules:session_search": "40c83eaac5ce1699",
  "rules:Agent": "c8b8ed1c68f4117d",
  "rules:lsp_rename": "b9ebfd5c07230f22",
- "rules:dbg_start": "5ac23f5a0f4ba3c7"
+ "rules:dbg_start": "5ac23f5a0f4ba3c7",
+ "rules:web_fetch": "b3f411f3aab56ff7"
 }
