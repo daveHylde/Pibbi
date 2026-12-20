@@ -30,7 +30,7 @@ const EXPECTED_SECTIONS: Record<string, string> = {
 	pibbi_process_waits: "Wait only on processes you started",
 	pibbi_user_input: "Put everything needing the user's input",
 	pibbi_output_style: "Sitrep style for every message",
-	pibbi_subagent_dispatch: "Dispatch subagents without a model override",
+	pibbi_subagent_dispatch: "Dispatch each subagent on the least capable tier that fits",
 	pibbi_main_thread_writes: "Main owns decisions and writes the code",
 	pibbi_one_slice: "Scope a session to one ticket or vertical slice",
 	pibbi_human_steps: "becomes a `ready-for-human` issue",

@@ -342,6 +342,16 @@ test("lille-gubben implements specs: it hands each ready spec to one implementat
 	assert.doesNotMatch(body, /grill-with-docs|\/to-spec|\/to-tickets|`ask:`|At most \*\*3\*\*|isolation: "worktree"|`resume: <ID>`|get_subagent_result|## Ticket tabs|## Dispatch|## Specs/);
 });
 
+// #326: routine work runs on a smaller model; sessions start on the standard tier when the profile sets one.
+test("lille-gubben owns the model tiers: implementation sessions start on standard, its routine work dispatches on cheap", () => {
+	const lg = LG();
+	assert.match(lg, /## Model tiers You and the sessions you start follow the `subagent-dispatch` rule's tiers\./);
+	assert.match(lg, /When that rule's tier line lists a standard tier, start each implementation session on it: `herdr agent start spec<n>-owner --kind pi --pane "\$pane" -- --model <standard tier>`; no standard tier listed → no flag\./);
+	assert.match(lg, /Your own routine work \(mail routing, status and CI checks, wizard runs\) dispatches on cheap\./);
+	const hn = HN();
+	assert.match(hn, /Start lille-gubben the same way on the standard tier \(it may run on a smaller model\): when your `subagent-dispatch` rule's tier line lists a standard tier, `herdr agent start lille-gubben-<repo> --kind pi --pane "\$lg" -- --model <standard tier>`; none listed → no flag\./);
+});
+
 test("lille-gubben claims its inbox, takes over a run and reads the board back every Drive pass; nothing dangles", () => {
 	const body = LG();
 	assert.match(body, /\*\*Inbox\.\*\* `<mail> claim lille-gubben-<repo>`, where `<mail>` is herr-nilsson's `mail\.sh` as an absolute path \(`<skill dir>\/\.\.\/herr-nilsson\/mail\.sh`\)/);
