@@ -11,12 +11,14 @@ Teardown stops processes and containers. **It never deletes what they hold.**
 
 The **state dir** is `spin-up-local`'s: `${XDG_STATE_HOME:-$HOME/.local/state}/spin-up-local/<repo>/<branch>`, for the current branch unless the user names another, or "all".
 
-For each `<svc>.pid` there:
+For each `<svc>.pid` there (`<repo>` and `<branch>` as `spin-up-local` names them):
 
 ```bash
-pgid=$(cat "$f"); kill -- -"$pgid" 2>/dev/null
-timeout 30 bash -c "while kill -0 -- -$pgid 2>/dev/null; do sleep 1; done" || kill -9 -- -"$pgid"
-rm -f "$f"
+for f in "${XDG_STATE_HOME:-$HOME/.local/state}"/spin-up-local/<repo>/<branch>/*.pid; do
+  pgid=$(cat "$f"); kill -- -"$pgid" 2>/dev/null
+  timeout 30 bash -c "while kill -0 -- -$pgid 2>/dev/null; do sleep 1; done" || kill -9 -- -"$pgid"
+  rm -f "$f"
+done
 ```
 
 Only pids in the state dir are yours. A port still held afterwards is someone else's: report it, leave it.

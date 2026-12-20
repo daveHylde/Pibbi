@@ -215,6 +215,7 @@ Steps only the user can do become a **wizard** (the `wizard` skill) in a tab of 
 wiz=/tmp/lille-gubben-<repo>-<slug>.sh
 out=$(herdr tab create --workspace <ws> --cwd <checkout> --label "wizard: <slug>" --env ENV_FILE=/tmp/lille-gubben-<repo>-<slug>.env --no-focus)
 tab=$(jq -r .result.tab.tab_id <<<"$out"); pane=$(jq -r .result.root_pane.pane_id <<<"$out")
+echo "ledger: wizard <slug> tab $tab pane $pane"
 herdr pane run "$pane" "bash -c 'r() { <mail> send lille-gubben-<repo> \"from wizard <slug>: exit \$1\" >/dev/null 2>&1; exit \$1; }; trap \"r 129\" HUP; trap : INT; bash $wiz; r \$?'"
 <mail> send herr-nilsson-<repo> 'from lille-gubben: waiting: <N> steps for you in tab "wizard: <slug>": <each step, its worker and what it unblocks>'
 ```
