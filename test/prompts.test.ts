@@ -465,10 +465,12 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 test("/implement-spec has no herdr modes, only spec gate, integration branch, resume, RESUME.md, committed red check, verify_gate and lille-gubben's reporting line", () => {
 	const prompt = prompts().get("implement-spec")!;
 	const rules = [...prompt.body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
-	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end.", "Started by lille-gubben.", "Verify wizard.", "Capacity."]);
+	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end.", "Started by lille-gubben.", "Verify wizard.", "Capacity.", "CI waits."]);
 	assert.match(prompt.body.replace(/\s+/g, " "), /Given a published ticket with no parent spec, treat it as a one-ticket spec: the ticket is the spec and its only ticket/);
 	assert.match(prompt.body.replace(/\s+/g, " "), /One ticket subagent at a time, in place of the skill's maximum concurrency: the 5-hour token quota is shared by every session on the machine\. Start the next once the running one is merged\. Before each, run lille-gubben's `capacity\.sh --ticket`/);
-	assert.match(prompt.body.replace(/\s+/g, " "), /exit 1 \(`verdict: hold`\) → wait, then check again/);
+	assert.match(prompt.body.replace(/\s+/g, " "), /exit 1 \(`verdict: hold`\) → one blocking wait in a single call, `sleep 600; <capacity\.sh> --ticket`, never rounds of check turns/);
+	// The spec PR's CI wait is a background job whose mail wakes the session (Pibbi #319).
+	assert.match(prompt.body.replace(/\s+/g, " "), /\*\*CI waits\.\*\* Wait for the spec PR's checks as `spec-branch` § 4 says: `ci-watch\.sh` in the background, then end your turn; its `ci #<pr>:` mail wakes you\. Never a sleep or watch loop across turns\./);
 	assert.doesNotMatch(prompt.body, /as wide as the machine allows/);
 	// Communication follows the org chart: a session lille-gubben starts never reaches past it to the user.
 	const body = prompt.body.replace(/\s+/g, " ");
@@ -638,16 +640,16 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /Push the fixes, in their own call, before replying or resolving/);
 	// CI waits retry GitHub reachability and keep gh's stderr visible, so a network error is never read as a result.
 	assert.match(skill, /for i in 1 2 3 4 5 6; do gh api zen >\/dev\/null && break; \[ \$i -lt 6 \] && sleep 30; done/);
-	// The watch runs detached (a long foreground call gets aborted); its stderr and exit code land in files the check-in prints.
-	assert.match(skill, /timeout 1800 gh pr checks <n> --watch --fail-fast --interval 30 >\/dev\/null 2>\/tmp\/ci-<n>\.try;[^`]*cat \/tmp\/ci-<n>\.try >>\/tmp\/ci-<n>\.err; echo \$rc >\/tmp\/ci-<n>\.exit\) >\/dev\/null 2>\/dev\/null &/);
-	// The watch starts once the PR head has a run: a watch right after a push passed on the previous head's checks (Jobbi #2673).
-	assert.match(skill, /\(head=\$\(gh pr view <n> --json headRefOid --jq \.headRefOid 2>>\/tmp\/ci-<n>\.err\) \|\| \{ echo 1 >\/tmp\/ci-<n>\.exit; exit; \}; for i in \$\(seq 18\); do \[ -n "\$\(gh run list --commit "\$head"/);
-	assert.match(skill, /cat \/tmp\/ci-<n>\.exit \/tmp\/ci-<n>\.err/);
-	assert.match(skill, /calls of at most 5 minutes/);
+	// The CI wait is one background job (ci-watch.sh) whose mail wakes the session: no model turn polls CI (Pibbi #319).
+	assert.match(skill, /`setsid nohup <skill dir>\/\.\.\/herr-nilsson\/ci-watch\.sh <n> >\/dev\/null 2>&1 &`, then end your turn: its `ci #<n>: green` or `ci #<n>: red \(exit <rc>\): <error>` mail wakes you/);
+	// Without mail delivery to this session: one blocking call, never rounds of check-ins.
+	assert.match(skill, /`env -u HERDR_PANE_ID <skill dir>\/\.\.\/herr-nilsson\/ci-watch\.sh <n> >\/dev\/null 2>&1; cat \/tmp\/ci-<n>\.exit \/tmp\/ci-<n>\.err` in one call/);
+	assert.doesNotMatch(skill + failures, /seq 30|check in|check-in|calls of at most 5 minutes/i);
 	assert.doesNotMatch(skill + failures, /gh pr checks[^`]*2>&1/);
 	assert.match(failures, /\*\*Network error\*\*[\s\S]{0,200}it is no CI result\. Rerun the reachability loop/);
 	const specBranch = flat(fs.readFileSync(new URL("../skills/pibbi/spec-branch/SKILL.md", import.meta.url), "utf8"));
-	assert.match(specBranch, /gh pr checks <spec-pr> --watch >\/dev\/null/);
+	assert.match(specBranch, /`setsid nohup <skill dir>\/\.\.\/herr-nilsson\/ci-watch\.sh <spec-pr> >\/dev\/null 2>&1 &`, then end your turn: its `ci #<spec-pr>: …` mail wakes you/);
+	assert.doesNotMatch(specBranch, /--watch/);
 	assert.match(specBranch, /`TLS handshake timeout` is GitHub unreachable, not a CI result/);
 	// Loop bounds: 3rd failed round on one cause or 6th overall is a named blocker.
 	assert.match(skill, /third failed round on one cause/);
@@ -790,48 +792,6 @@ test("shippediduda's step 7 reruns the check only when merging <default> touched
 	}
 });
 
-test("shippediduda's CI watch retries 'no checks reported' for about a minute, and nothing else (Pibbi #226)", () => {
-	const watch = shipSnippet("rm -f /tmp/ci-<n>.exit");
-	const s = scratch("ship-watch-");
-	const root = s.root;
-	try {
-		// Fake gh: a head SHA, one registered run, and `pr checks` answers from a script of exit codes.
-		s.gh(`case "$1 $2" in
-  "pr view") echo abc123 ;;
-  "run list") echo 42 ;;
-  "pr checks")
-    n=$(( $(cat "${root}/calls" 2>/dev/null || echo 0) + 1 )); echo $n >"${root}/calls"
-    answer=$(sed -n "\${n}p" "${root}/answers"); [ -n "$answer" ] || answer=$(tail -1 "${root}/answers")
-    case $answer in
-      none) echo "no checks reported on the 'x' branch" >&2; exit 1 ;;
-      fail) echo "some check failed" >&2; exit 1 ;;
-      *) exit 0 ;;
-    esac ;;
-esac`);
-		const script = `${watch.replaceAll("/tmp/ci-<n>", `${root}/ci`).replaceAll("<n>", "7")}\nwait`;
-		const once = (answers: string) => {
-			s.reset("calls", "slept");
-			fs.writeFileSync(path.join(root, "answers"), answers.split(" ").join("\n") + "\n");
-			assert.equal(sh(root, script, s.env).status, 0);
-			return { exit: s.read("ci.exit").trim(), err: s.read("ci.err"), calls: Number(s.read("calls")), slept: s.slept() };
-		};
-		// Checks register a little after the run: the watch rides it out and reports green, with no stale error.
-		const late = once("none none ok");
-		assert.deepEqual([late.exit, late.calls, late.err], ["0", 3, ""]);
-		// Never registered: gives up after 30–60 s of retries and reports gh's message.
-		const never = once("none");
-		assert.notEqual(never.exit, "0");
-		assert.match(never.err, /no checks reported/);
-		assert.ok(never.slept >= 30 && never.slept <= 60, `retried for ${never.slept}s`);
-		// A real failure is not retried.
-		const failed = once("fail ok");
-		assert.deepEqual([failed.exit, failed.calls], ["1", 1]);
-		assert.match(failed.err, /some check failed/);
-	} finally {
-		s.done();
-	}
-});
-
 test("shippediduda's reachability loop exits zero once GitHub answers and non-zero after the sixth miss", () => {
 	const loop = shipSnippet("gh api zen");
 	const s = scratch("ship-zen-");
@@ -878,24 +838,6 @@ test("shippediduda's overlap check dates the fork before a later merge of <defau
 		assert.equal(isDuplicate(before), false, "a PR merged before the fork is work the branch builds on");
 	} finally {
 		fs.rmSync(root, { recursive: true, force: true });
-	}
-});
-
-test("shippediduda's CI check-in prints the result at once, and waits at most 5 minutes for one", () => {
-	const checkIn = shipSnippet("for i in $(seq 30)");
-	const s = scratch("ship-checkin-");
-	try {
-		const script = checkIn.replaceAll("/tmp/ci-<n>", `${s.root}/ci`);
-		const once = () => {
-			s.reset("slept");
-			return [sh(s.root, script, s.env).stdout, s.slept()];
-		};
-		assert.deepEqual(once(), ["", 300], "no result: one 5-minute check-in, then the next call");
-		fs.writeFileSync(path.join(s.root, "ci.exit"), "1\n");
-		fs.writeFileSync(path.join(s.root, "ci.err"), "some check failed\n");
-		assert.deepEqual(once(), ["1\nsome check failed\n", 0], "a result prints its exit code and gh's errors at once");
-	} finally {
-		s.done();
 	}
 });
 
