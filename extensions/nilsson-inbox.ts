@@ -19,8 +19,11 @@
  * pane reads gets a reminder to re-read its skill and the ledger, delivered with the mail.
  *
  * Drive wake: lille-gubben wakes only on a message, so a quiet org would never re-check its sessions or start work
- * the machine has room for. A pane reading a lille-gubben-* mailbox that has sat idle for DRIVE_EVERY_MS (10 minutes)
- * gets a `drive:` message, so it runs a Drive pass at least that often.
+ * the machine has room for. When a pane reading a lille-gubben-* mailbox has sat idle for DRIVE_EVERY_MS (10 minutes),
+ * this extension runs lille-gubben's drive-check.sh in the background (one at a time) instead of a model turn.
+ * Unchanged (exit 1) restarts the idle clock and wakes no one, however long the org stays quiet. Any other exit wakes
+ * the pane with a `drive:` message, so it runs a Drive pass: the check's output (what changed, or its error), or, when
+ * it printed nothing (a crash, exit 127), that the drive check failed with its exit code and last stderr line.
  *
  * Handoff: an orchestrator mostly routes mail, so it should run small. Once a run settles (not after Esc, nothing
  * queued) in a pane reading a herr-nilsson-* or lille-gubben-* mailbox at ORCHESTRATOR_HANDOFF_AT (40k) context or
@@ -31,6 +34,7 @@
  * WORKER_HANDOFF_AT (130k), again after each further 10k, never forced. A session whose first settle is already past
  * its point only records the size; a new session or a compaction restarts the count.
  */
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -215,20 +219,51 @@ export function handoffDue(
 	return { text: name ? handoffPrompt(name, tokens) : workerHandoffPrompt(sender!, tokens) };
 }
 
-/** How long a lille-gubben pane may sit idle before it is woken for a Drive pass. */
+/** How long a lille-gubben pane may sit idle before its drive check runs. */
 export const DRIVE_EVERY_MS = 10 * 60_000;
 
-/** The wake message a lille-gubben pane gets after DRIVE_EVERY_MS idle. */
+/** What a drive wake asks for, after the `drive:` line naming what changed. */
 export const DRIVE_WAKE =
-	"drive: no message for 10 minutes. Run a Drive pass (lille-gubben § 3. Drive): capacity.sh, then nothing stuck, stale or idle; start what capacity allows.";
+	"Run a Drive pass (lille-gubben § 3. Drive): capacity.sh, then nothing stuck, stale or idle; start what capacity allows.";
 
-export default function (pi: ExtensionAPI, opts: { intervalMs?: number; driveEveryMs?: number; env?: NodeJS.ProcessEnv } = {}) {
+/** drive-check.sh's exit code (0 changed, 1 unchanged, 2 failed, anything else crashed), stdout and last stderr line. */
+export type DriveResult = { code: number; out: string; err?: string };
+
+/** The wake message for a drive check that did not exit 1: its stdout, else that it failed, with code and error. */
+export function driveWake({ code, out, err }: DriveResult): string {
+	const failed = `the drive check failed (exit ${code})${err ? `: ${err}` : "."}`;
+	return `drive: ${out.trim() || failed}\n\n${DRIVE_WAKE}`;
+}
+
+/** Runs the drive check for mailbox `name`. */
+export type DriveCheck = (name: string) => Promise<DriveResult>;
+
+const DRIVE_CHECK = path.join(SKILLS, "lille-gubben", "drive-check.sh");
+
+/** Runs `cmd name` in this process's cwd (the repo checkout) without blocking; a command that cannot start is code 2. */
+export function runDriveCheck(name: string, cmd: string[] = ["bash", DRIVE_CHECK]): Promise<DriveResult & { err: string }> {
+	return new Promise((resolve) => {
+		execFile(cmd[0], [...cmd.slice(1), name], { cwd: process.cwd(), timeout: 5 * 60_000 }, (e, stdout, stderr) => {
+			const err = stderr.split("\n").filter((l) => l.trim()).pop() ?? "";
+			if (!e) return resolve({ code: 0, out: stdout, err });
+			resolve(typeof e.code === "number" ? { code: e.code, out: stdout, err } : { code: 2, out: stdout, err: err || e.message });
+		});
+	});
+}
+
+export default function (
+	pi: ExtensionAPI,
+	opts: { intervalMs?: number; driveEveryMs?: number; driveCheck?: DriveCheck; env?: NodeJS.ProcessEnv } = {},
+) {
 	const env = opts.env ?? process.env;
 	const driveEvery = opts.driveEveryMs ?? DRIVE_EVERY_MS;
+	const driveCheck = opts.driveCheck ?? runDriveCheck;
 	let lastBusy = Date.now();
+	let checking = false;
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let compacting = false;
 	let reminders: string[] = [];
+	let wakes: string[] = [];
 	let watch: HandoffWatch = {};
 	const pane = env.HERDR_PANE_ID;
 	const root = mailRoot(env);
@@ -238,15 +273,25 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; driveEve
 		timer = setInterval(() => {
 			if (ctx.isIdle()) compacting = false; // a compaction that ended without its event
 			if (compacting) return;
-			const text = [...reminders, collect(root, pane)].filter(Boolean).join("\n\n");
+			const text = [...reminders, ...wakes, collect(root, pane)].filter(Boolean).join("\n\n");
 			reminders = [];
+			wakes = [];
 			if (text) pi.sendUserMessage(text, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
 			if (text || !ctx.isIdle()) {
 				lastBusy = Date.now();
-			} else if (Date.now() - lastBusy >= driveEvery && mailboxesFor(root, pane).some((dir) => path.basename(dir).startsWith("lille-gubben-"))) {
-				lastBusy = Date.now();
-				pi.sendUserMessage(DRIVE_WAKE);
+				return;
 			}
+			if (checking || Date.now() - lastBusy < driveEvery) return;
+			const box = mailboxesFor(root, pane)
+				.map((dir) => path.basename(dir))
+				.find((n) => n.startsWith("lille-gubben-"));
+			if (!box) return;
+			checking = true;
+			void driveCheck(box).then((r) => {
+				checking = false;
+				lastBusy = Date.now();
+				if (r.code !== 1) wakes.push(driveWake(r)); // delivered by the next tick, past any compaction
+			});
 		}, opts.intervalMs ?? 1000);
 		timer.unref();
 	});
