@@ -13,6 +13,7 @@ setup_train() {
 #!/bin/bash
 echo "$*" >>"$T/gh.log"
 [ "$1 $2" = "pr list" ] && [ -f "$T/gh/fail-list" ] && exit 1
+[ "$1 $2" = "run list" ] && [ -f "$T/gh/fail-runs" ] && exit 1
 q=. f=""
 args=("$@")
 for i in "${!args[@]}"; do [ "${args[$i]}" = -q ] && q=${args[$((i + 1))]}; done
@@ -226,4 +227,12 @@ test_ci_green_blocks_a_failed_run_without_rerunning_it() {
   [ "$RC" != 0 ] || fail "passed a failed head"
   grep -q 'run rerun' "$T/gh.log" && fail "reran a failed run"
   true
+}
+
+test_ci_green_exits_2_on_bad_usage_unreadable_head_or_failed_run_list() {
+  setup_train
+  PATH="$T/bin:$PATH" bash "$CI_GREEN" >/dev/null 2>&1; [ $? = 2 ] || fail "no argument did not exit 2"
+  PATH="$T/bin:$PATH" bash "$CI_GREEN" 7 >/dev/null 2>&1; [ $? = 2 ] || fail "an unreadable head did not exit 2"
+  echo '{"headRefOid":"sha7"}' >"$T/gh/view-7.json"; touch "$T/gh/fail-runs"
+  PATH="$T/bin:$PATH" bash "$CI_GREEN" 7 >/dev/null 2>&1; [ $? = 2 ] || fail "a failed run list did not exit 2"
 }
