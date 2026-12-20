@@ -110,7 +110,7 @@ In the repo's workspace `<ws>`, your pane sits in the **first tab**, labelled `h
    herdr agent prompt lille-gubben-<repo> "/skill:lille-gubben <owner/repo>"
    ```
 
-   That one `agent prompt` is the only one: from then on you reach lille-gubben with `<mail> send lille-gubben-<repo> '…'`, which its skill claims first. Only one of the two is there (or a pane labelled `dashboard`, or one running `nilsson-dash`, the old layout) → herdr splits only right and down, so recreate the column: quit tingfinn first (`herdr pane send-keys <pane> q`; the train stops with it and restarts with the new tingfinn), close the remaining pane (`herdr pane close <pane>`), then run the block above. A live lille-gubben you would close this way: tell it with `<mail> send` to finish first; the ledger carries its work over.
+   Start lille-gubben the same way on the standard tier (it may run on a smaller model): when your `subagent-dispatch` rule's tier line lists a standard tier, `herdr agent start lille-gubben-<repo> --kind pi --pane "$lg" -- --model <standard tier>`; none listed → no flag. That one `agent prompt` is the only one: from then on you reach lille-gubben with `<mail> send lille-gubben-<repo> '…'`, which its skill claims first. Only one of the two is there (or a pane labelled `dashboard`, or one running `nilsson-dash`, the old layout) → herdr splits only right and down, so recreate the column: quit tingfinn first (`herdr pane send-keys <pane> q`; the train stops with it and restarts with the new tingfinn), close the remaining pane (`herdr pane close <pane>`), then run the block above. A live lille-gubben you would close this way: tell it with `<mail> send` to finish first; the ledger carries its work over.
 
 ## The ledger and the board
 

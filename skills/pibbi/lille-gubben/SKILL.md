@@ -90,6 +90,10 @@ Where the repo's issue-tracker doc (`docs/agents/issue-tracker.md`, or the one i
 
 At most `CAPACITY_SESSIONS_MAX` (3) implementation sessions run on this machine at once, each running one ticket subagent at a time: the 5-hour token quota is shared by every session, and the machine signals do not see it. `<skill dir>/capacity.sh` prints one line and a verdict (`… · verdict: go`, or `… · verdict: hold (<reasons>)`) and exits 0 on go, 1 on hold. It counts the implementation sessions (the `herdr agent list` agents named `spec<n>-owner`) and holds at the ceiling; it also reads the `heavy` slots and line (builds and gates queue there), CPU pressure and free memory; all agents run in the user's `agents.slice`, and `heavy` already serialises the expensive part. Run it at the start of every Drive pass and before you start any session. While it says **go** and there is work you may start (a spec the user said yes to, a standalone ticket), start the next one in Priority order, then run it again. On **hold**, put the rest on the board's `plan` with the hold's reason, and start them on a later pass. The aim is a machine busy up to the ceiling with nothing stuck, stale or idle. Capacity is this machine's; work on another `herdr machine list` machine is not counted here.
 
+## Model tiers
+
+You and the sessions you start follow the `subagent-dispatch` rule's tiers. When that rule's tier line lists a standard tier, start each implementation session on it: `herdr agent start spec<n>-owner --kind pi --pane "$pane" -- --model <standard tier>`; no standard tier listed → no flag. Your own routine work (mail routing, status and CI checks, wizard runs) dispatches on cheap.
+
 ## Hand-off: one implementation session per spec
 
 Each spec you may start (Permission), and each standalone ticket as a one-ticket spec, goes to its own **implementation session**, in a tab of its own in the repo's workspace, while Capacity says go.

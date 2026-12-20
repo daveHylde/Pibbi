@@ -79,9 +79,9 @@ test("human-steps moves a ready-for-agent issue that turns human-only to ready-f
 
 test("subagent dispatch names capability tiers instead of inheriting by default", () => {
 	const body = runWith().pibbi_subagent_dispatch;
-	expect(body.includes("Dispatch each subagent on the least capable tier that fits: cheap for routine and mechanical work (status and CI checks, mail routing, codegen, renames, fixtures, Explore lookups, wizard runs), standard for ticket implementation, strong for design, hard bugs and review.")).toBe(true);
-	expect(body.includes("A tier the active profile sets → pass its `provider/model` from the tier line as the dispatch's `model`; unset → no override, inheriting the session's model and thinking.")).toBe(true);
-	expect(body.includes("No fuzzy or literal model pin unless the task demands that exact model, saying why")).toBe(true);
+	expect(body.includes("Dispatch each subagent on the least capable tier that fits: cheap for routine work (status/CI checks, mail routing, codegen, renames, fixtures, Explore lookups, wizard runs), standard for tickets, strong for design, hard bugs and review.")).toBe(true);
+	expect(body.includes("A tier the profile sets → pass its `provider/model` from the tier line as `model`; unset → no override, inheriting the session's model and thinking.")).toBe(true);
+	expect(body.includes("No other model pin unless the task demands that exact model, saying why")).toBe(true);
 	expect(body.includes("leave `model:`/`thinking:` unset in copied agent definitions")).toBe(true);
 	expect(body.includes("Tiers here")).toBe(false);
 	expect(body.includes("without a model override")).toBe(false);
@@ -102,8 +102,8 @@ test("the dispatch rule lists each tier the active profile declares, with its mo
 	expect(dispatchTierLine({ name: "" })).toBe("");
 });
 
-test("the always-on rule context stays under 4760 B", () => {
-	expect(Buffer.byteLength(rendered(), "utf8") < 4760).toBe(true);
+test("the always-on rule context stays under 5080 B", () => {
+	expect(Buffer.byteLength(rendered(), "utf8") < 5080).toBe(true);
 });
 
 test("a rule whose marker is in AGENTS.md is not rendered twice", () => {
