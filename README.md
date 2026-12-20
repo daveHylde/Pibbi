@@ -883,7 +883,8 @@ target has no inbox falls back to `herdr agent prompt`.
 
 No model turn polls. A lille-gubben pane idle for 10 minutes gets
 `skills/pibbi/lille-gubben/drive-check.sh` run in the background, and a
-`drive:` message only when the org's state changed or the check failed.
+`drive:` message only when the org's state changed, the check failed or an hour has passed (the heartbeat, so
+lille-gubben never sits passive on a session it waits on).
 herr-nilsson's rules and pauses live in a standing orders file
 (`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that lille-gubben reads each pass,
 that `capacity.sh` holds on (`- pause:`) and whose change wakes the drive check, so no

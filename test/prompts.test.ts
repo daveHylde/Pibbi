@@ -369,7 +369,7 @@ test("lille-gubben claims its inbox, takes over a run and reads the board back e
 	assert.match(body, /\*\*Take over\.\*\* The ledger exists → this is a run to take over/);
 	assert.match(body, /`herdr agent list` \(and every machine's\), `gh pr list` \(match every open PR[^)]*\), `git -C <checkout> worktree list`, the train's status/);
 	assert.doesNotMatch(body, /taking over: <N> workers/);
-	assert.match(body, /After each batch of messages, run `<skill dir>\/capacity\.sh` and `<dash> snapshot`, and scan them with the ledger sections they point to\. A quiet org still gets a pass, without a model turn when nothing moved: after 10 idle minutes Pibbi's inbox extension runs `<skill dir>\/drive-check\.sh`, and wakes you with a `drive:` message naming what changed only when the org's state changed \(open PRs, ready-for-agent issues, the repo's agents and worktrees, the capacity verdict, the standing orders file\), or the check failed; run a Drive pass then too/);
+	assert.match(body, /After each batch of messages, run `<skill dir>\/capacity\.sh` and `<dash> snapshot`, and scan them with the ledger sections they point to\. A quiet org still gets a pass, without a model turn when nothing moved in the hour: after 10 idle minutes Pibbi's inbox extension runs `<skill dir>\/drive-check\.sh`, and wakes you with a `drive:` message naming what changed only when the org's state changed \(open PRs, ready-for-agent issues, the repo's agents and worktrees, the capacity verdict, the standing orders file, or a new clock hour: the hourly heartbeat\), or the check failed; run a Drive pass then too/);
 	assert.doesNotMatch(body, /an hour passed/);
 	assert.doesNotMatch(body, /after 10 minutes without one/);
 	assert.match(body, /\*\*Context\*\* past ~40k → Pibbi's inbox extension prompts you once your run settles there: in that turn, write the ledger and hand off to a fresh lille-gubben in your pane \(`auto-handoff` skill\), the ledger its brief; still past it when that turn settles, the extension starts the handoff itself \(`\/handoff-to` the ledger\)\. An implementation session past ~130k is prompted by the same extension; one that still has not handed off → tell it to/);
@@ -1189,4 +1189,13 @@ test("every worktree an agent creates with `wt switch --create` passes --yes, so
 			assert.match(line, /wt switch --create.*--yes/, `${path.relative(PACKAGE_ROOT, file)} creates a worktree without --yes: ${line.trim()}`);
 		}
 	}
+});
+
+test("lille-gubben never goes passive while it waits on another session: it reads that session's progress and pulls known items early (#266)", () => {
+	const body = LG();
+	assert.match(body, /\*\*Waiting on another session\*\* \(an app's orchestrator that will send the next round of work included\) is work to drive, not a reason to sit idle/);
+	assert.match(body, /read its progress with `herdr agent read <session> --source recent-unwrapped --lines 120` each Drive pass/);
+	assert.match(body, /an item you already know of → file it and start its kid now, never wait for the batched message/);
+	assert.match(body, /Never end a turn with nothing armed: while any goal is open, `drive-check\.sh` wakes you on a change and on its hourly `heartbeat`, and each such pass reads the session you wait on/);
+	assert.match(body, /"Never poll" means no check loop of your own, not no watch/);
 });

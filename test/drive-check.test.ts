@@ -57,10 +57,10 @@ esac
 		if (s.agents) fs.writeFileSync(path.join(T, "agents.json"), JSON.stringify({ id: "cli:agent:list", result: { agents: s.agents.map((a) => ({ agent: "pi", pane_id: "w1:p1", ...a })) } }));
 		if (s.verdict) fs.writeFileSync(path.join(T, "verdict"), s.verdict);
 	};
-	const run = () => {
+	const run = (hour = "2026122010") => {
 		const r = spawnSync("bash", [SCRIPT, "lille-gubben-x"], {
 			cwd: repo,
-			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: path.join(T, "state"), DRIVE_CHECK_CAPACITY: capacity, CAPACITY_ORDERS: path.join(T, "orders.md") },
+			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: path.join(T, "state"), DRIVE_CHECK_CAPACITY: capacity, CAPACITY_ORDERS: path.join(T, "orders.md"), DRIVE_CHECK_HOUR: hour },
 			encoding: "utf8",
 		});
 		return { code: r.status, out: r.stdout.trim(), err: r.stderr };
@@ -166,6 +166,16 @@ test("drive-check.sh wakes when herr-nilsson's standing orders file changes, and
 	assert.equal(o.run().code, 1);
 	o.orders("- rule: no force pushes\n- pause: stop\n");
 	assert.equal(o.run().code, 0);
+});
+
+test("drive-check.sh wakes once an hour on a quiet org: the heartbeat that keeps lille-gubben from going passive (#266)", () => {
+	const o = org();
+	o.run();
+	assert.equal(o.run().code, 1);
+	const r = o.run("2026122011");
+	assert.equal(r.code, 0);
+	assert.match(r.out, /^heartbeat: clock hour 2026122010→2026122011$/);
+	assert.equal(o.run("2026122011").code, 1);
 });
 
 test("drive-check.sh is executable", () => {

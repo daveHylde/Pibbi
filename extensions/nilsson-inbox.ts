@@ -21,7 +21,7 @@
  * Drive wake: lille-gubben wakes only on a message, so a quiet org would never re-check its sessions or start work
  * the machine has room for. When a pane reading a lille-gubben-* mailbox has sat idle for DRIVE_EVERY_MS (10 minutes),
  * this extension runs lille-gubben's drive-check.sh in the background (one at a time) instead of a model turn.
- * Unchanged (exit 1) restarts the idle clock and wakes no one, however long the org stays quiet. Any other exit wakes
+ * Unchanged (exit 1) restarts the idle clock and wakes no one, until the hourly heartbeat makes the check change. Any other exit wakes
  * the pane with a `drive:` message, so it runs a Drive pass: the check's output (what changed, or its error), or, when
  * it printed nothing (a crash, exit 127), that the drive check failed with its exit code and last stderr line.
  *
