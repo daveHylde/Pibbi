@@ -795,6 +795,41 @@ test("shippediduda's step 7 push cannot run when <default> moved, and only the u
 	}
 });
 
+test("shippediduda's push gate retries a fetch that fails with 'cannot lock ref' and gives up on any other error (Pibbi #324)", () => {
+	const push = shipSnippet("merge-base --is-ancestor origin/<default> HEAD").replaceAll("<default>", "main");
+	assert.match(flat(shipFile("SKILL.md")), /fetch fails with `cannot lock ref` \(parallel sessions racing on one repo.s refs\), the gate retries it/);
+	const s = scratch("ship-lock-");
+	try {
+		const real = sh(s.root, "command -v git").stdout.trim();
+		// A git shim whose fetch fails with `$ERR` until `$FAILS` calls have been made, then runs the real git.
+		fs.writeFileSync(
+			path.join(s.root, "bin", "git"),
+			`#!/usr/bin/env bash\nif [ "$1" = fetch ]; then n=$(( $(cat "${s.root}/fetches" 2>/dev/null || echo 0) + 1 )); echo $n >"${s.root}/fetches"; if [ $n -le "$FAILS" ]; then echo "$ERR" >&2; exit 1; fi; fi\nexec ${real} "$@"\n`,
+			{ mode: 0o755 },
+		);
+		gitIn(s.root, "init -q --bare -b main origin.git");
+		gitIn(s.root, "clone -q origin.git work");
+		const work = path.join(s.root, "work");
+		gitIn(work, "commit -q --allow-empty -m base");
+		gitIn(work, "push -q origin HEAD:main");
+		gitIn(work, "checkout -q -b feature");
+		const lock = "error: cannot lock ref 'refs/remotes/origin/main': is at abc but expected def";
+		const once = (fails: number, err: string) => {
+			s.reset("fetches", "slept");
+			const r = sh(work, push, { ...s.env, FAILS: String(fails), ERR: err });
+			const pushed = sh(work, "git ls-remote --heads origin feature").stdout.trim() !== "";
+			gitIn(work, "push -q origin --delete feature || true");
+			return [r.status === 0, Number(s.read("fetches")), s.slept(), pushed];
+		};
+		assert.deepEqual(once(0, lock), [true, 1, 0, true], "[ok, fetches, seconds slept, pushed]: no failure, no wait");
+		assert.deepEqual(once(2, lock), [true, 3, 6, true], "two lock races are retried with a growing backoff");
+		assert.deepEqual(once(99, lock), [false, 4, 20, false], "four tries, then the gate fails and pushes nothing");
+		assert.deepEqual(once(99, "fatal: unable to access origin"), [false, 1, 0, false], "any other fetch error is not retried");
+	} finally {
+		s.done();
+	}
+});
+
 test("shippediduda's step 7 reruns the check only when merging <default> touched the PR's own files (Pibbi #229)", () => {
 	const merge = shipSnippet("git fetch origin <default> && git merge origin/<default>").replaceAll("<default>", "main");
 	const overlaps = shipSnippet("git diff --name-only HEAD^1 HEAD").replaceAll("<default>", "main");
