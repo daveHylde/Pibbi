@@ -1,27 +1,30 @@
 #!/usr/bin/env -S node --experimental-strip-types
 /**
- * Fails when a line this branch adds under extensions/ or scripts/ never ran in the test suite,
- * so a guard no test reaches is caught before review. `npm run check:diff` runs the tests with
- * `--experimental-test-coverage --test-reporter=lcov` and passes the lcov file:
+ * Fails when a line this branch adds under extensions/, scripts/, tingfinn/ (Go) or vendor/ never
+ * ran in the test suite, so a guard no test reaches is caught before review. `npm run check:diff`
+ * runs the tests with `--experimental-test-coverage --test-reporter=lcov` and, when Go is installed,
+ * `go test -coverprofile` in tingfinn/, and passes both files:
  *
- *   diff-coverage.ts <lcov.info>
+ *   diff-coverage.ts <lcov.info> [go.cover]
  *
+ * Without the Go profile tingfinn/ lines are not judged. A vendor/ file is judged only when the
+ * tests load it (a patch in a file no test loads cannot be told from untouched upstream code).
  * Node's coverage follows the node processes a test spawns, so a script a test runs counts too.
  * It counts blocks, so an untaken `if` body is caught; an untaken ternary arm or `&&` operand is
- * not. A changed file no test loads fails as a whole. Tests and vendored code are not judged.
+ * not (a coding-standards item). A changed file no test loads fails as a whole. Tests are not judged.
  * Opt out per line with a trailing `// coverage-ignore: <reason>` (the reason is required).
  */
-import { readFileSync } from "node:fs";
-import { relative, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 
 import { addedLines, forkPoint } from "./lib/added-lines.ts";
 
-const JUDGED = /^(extensions|scripts)\/.*\.(m?[jt]s|cjs)$/;
-const NOT_JUDGED = /\.test\.[cm]?[jt]s$|(^|\/)(vendor|dist)\//;
+const JUDGED = /^((extensions|scripts|vendor)\/.*\.(m?[jt]s|cjs)|tingfinn\/.*\.go)$/;
+const NOT_JUDGED = /\.test\.[cm]?[jt]s$|_test\.go$|^(extensions|scripts)\/(.*\/)?(vendor|dist)\//;
 const IGNORE = /\/\/\s*coverage-ignore:\s*\S/;
 
 export function diffCoverage(args: string[], cwd: string): { code: number; messages: string[] } {
-	if (args.length !== 1) return { code: 2, messages: ["Usage: diff-coverage.ts <lcov.info>"] };
+	if (args.length < 1 || args.length > 2) return { code: 2, messages: ["Usage: diff-coverage.ts <lcov.info> [go.cover]"] };
 	const fork = forkPoint(cwd);
 	if (!fork) return { code: 0, messages: [] };
 	let report: string;
@@ -31,13 +34,17 @@ export function diffCoverage(args: string[], cwd: string): { code: number; messa
 		return { code: 1, messages: [`diff-coverage: cannot read ${args[0]}; run the tests with coverage first`] };
 	}
 	const hits = parseLcov(report, fork.root);
+	const goProfile = args[1] && existsSync(args[1]) ? readFileSync(args[1], "utf8") : null;
+	if (goProfile) parseGoCover(goProfile, fork.root, hits);
 	const byFile = new Map<string, { line: number; text: string }[]>();
-	for (const { file, line, text } of addedLines(fork.root, fork.base, (f) => JUDGED.test(f) && !NOT_JUDGED.test(f)))
+	const keep = (f: string) => JUDGED.test(f) && !NOT_JUDGED.test(f) && (!f.endsWith(".go") || goProfile !== null);
+	for (const { file, line, text } of addedLines(fork.root, fork.base, keep))
 		if (text.trim() && !IGNORE.test(text)) byFile.set(file, [...(byFile.get(file) ?? []), { line, text }]);
 
 	const problems: string[] = [];
 	for (const [file, lines] of byFile) {
 		const counts = hits.get(file);
+		if (!counts && file.startsWith("vendor/")) continue;
 		if (!counts) {
 			problems.push(`${file}:${lines[0].line}: no test imports or runs this file (${lines.length} added lines)`);
 			continue;
@@ -46,7 +53,7 @@ export function diffCoverage(args: string[], cwd: string): { code: number; messa
 	}
 	if (problems.length)
 		problems.push(
-			`${problems.length} added line(s) under extensions/ or scripts/ that no test runs. Add a test that reaches each, or end the line with "// coverage-ignore: <reason>" (scripts/diff-coverage.ts).`,
+			`${problems.length} added line(s) under extensions/, scripts/, tingfinn/ or vendor/ that no test runs. Add a test that reaches each, or end the line with "// coverage-ignore: <reason>" (scripts/diff-coverage.ts).`,
 		);
 	return { code: problems.length ? 1 : 0, messages: problems };
 }
@@ -63,6 +70,22 @@ function parseLcov(report: string, root: string) {
 		}
 	}
 	return hits;
+}
+
+/**
+ * Adds a `go test -coverprofile` file (`<module>/<path>.go:<l>.<c>,<l>.<c> <stmts> <count>`) to
+ * `hits`: every line of a block takes the block's count, the highest where blocks share a line.
+ * The module path maps to tingfinn/ in the repo.
+ */
+function parseGoCover(profile: string, root: string, hits: Map<string, Map<number, number>>) {
+	const module = /^module\s+(\S+)/m.exec(readFileSync(join(root, "tingfinn/go.mod"), "utf8"))?.[1] ?? "";
+	for (const entry of profile.split("\n")) {
+		const m = /^(.+\.go):(\d+)\.\d+,(\d+)\.\d+ \d+ (\d+)$/.exec(entry);
+		if (!m || !m[1].startsWith(`${module}/`)) continue;
+		const file = `tingfinn/${m[1].slice(module.length + 1)}`;
+		const counts = hits.get(file) ?? hits.set(file, new Map()).get(file)!;
+		for (let line = Number(m[2]); line <= Number(m[3]); line++) counts.set(line, Math.max(counts.get(line) ?? 0, Number(m[4])));
+	}
 }
 
 if (import.meta.main) {
