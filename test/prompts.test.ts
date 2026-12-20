@@ -447,6 +447,8 @@ test("lille-gubben turns the user's own steps into a wizard tab that herr-nilsso
 	assert.match(body, /<mail> send herr-nilsson-<repo> 'from lille-gubben: waiting: <N> steps for you in tab "wizard: <slug>"/);
 	assert.match(body, /`from wizard <slug>: exit 0` wakes you: read the result file, check what you can yourself/);
 	assert.match(body, /Any other exit, Ctrl-C or a closed tab included, means stopped part-way/);
+	assert.match(body, /Relaunch in a fresh tab \(`herdr tab create`\), never by sending keys to a pane in a tab you did not create: the user may be working there, and your keys answer their prompt/);
+	assert.match(body, /A wizard queries observability APIs itself \(Grafana, logs, metrics\) and never asks the user to read a dashboard/);
 	assert.match(body, /## Cleanup Finished work leaves nothing behind: no agent session, no worktree, no tab\./);
 	assert.match(body, /remove it yourself from the checkout \(`wt remove -D <branch>`\) only when its PR is merged or closed and `git -C <worktree> status --porcelain` prints nothing; otherwise it goes on Waiting on you/);
 	assert.match(body, /`herdr \[--machine <label>\] tab close <tab>` for the kid's, implementation session's or wizard's tab once nothing in it is working or blocked\. Never herr-nilsson's tab/);

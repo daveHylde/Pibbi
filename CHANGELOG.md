@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- **lille-gubben no longer sends keys into a tab the user is using, and its wizards no longer ask the user to read a dashboard.** A wizard relaunch is a fresh tab (`herdr tab create`), never keys sent to a pane in a tab lille-gubben did not create, where they answered the user's prompt; wizards query Grafana and other observability APIs themselves. Simplest option: the rule is lille-gubben's skill text, with no guard in herdr or `mail.sh`. Verified by `test/prompts.test.ts` (`lille-gubben turns the user's own steps into a wizard tab …`).
 - **A message to an agent with an open question dialog is refused, not typed into the dialog.** `herdr agent prompt` to a session showing a selection dialog (`↑/↓ to navigate · enter to confirm`) answered it as free text. `mail.sh send` to a target without a mailbox now reads its screen first and, with a dialog open, sends nothing and exits 3 printing `agent_blocked`; lille-gubben sends to local kids through it (remote kids still use `agent prompt`) and never chains a throwaway `agent prompt`. Simplest option: the check lives in `mail.sh`, not in herdr, so herdr itself still reports such a pane as working. Verified by `test/nilsson-inbox.test.ts` (`mail.sh send to a pane without a mailbox refuses while its selection dialog is open, else prompts`).
 
 ### Breaking
