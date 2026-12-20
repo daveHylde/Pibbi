@@ -385,7 +385,7 @@ test("a new session or a compaction restarts the handoff watch", async () => {
 	h.stop();
 	assert.deepEqual(
 		h.sent.map((s) => s.text.slice(0, 15)),
-		["Context at ~45k", "Context at ~55k", "Context at ~66k"],
+		["Context at ~45k", "Compacted: re-r", "Context at ~55k", "Context at ~66k"],
 	);
 });
 
