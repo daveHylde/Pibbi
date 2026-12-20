@@ -344,7 +344,8 @@ test("lille-gubben claims its inbox, takes over a run and reads the board back e
 	assert.match(body, /\*\*Take over\.\*\* The ledger exists → this is a run to take over/);
 	assert.match(body, /`herdr agent list` \(and every machine's\), `gh pr list`, `git -C <checkout> worktree list`, the train's status/);
 	assert.doesNotMatch(body, /taking over: <N> workers/);
-	assert.match(body, /After each batch of messages, run `<skill dir>\/capacity\.sh` and `<dash> snapshot`, and scan them with the ledger\. A quiet org still gets a pass, without a model turn when nothing moved: after 10 idle minutes Pibbi's inbox extension runs `<skill dir>\/drive-check\.sh`, and wakes you with a `drive:` message naming what changed only when the org's state changed \(open PRs, ready-for-agent issues, the repo's agents and worktrees, the capacity verdict\), the check failed, or an hour passed without a wake; run a Drive pass then too/);
+	assert.match(body, /After each batch of messages, run `<skill dir>\/capacity\.sh` and `<dash> snapshot`, and scan them with the ledger\. A quiet org still gets a pass, without a model turn when nothing moved: after 10 idle minutes Pibbi's inbox extension runs `<skill dir>\/drive-check\.sh`, and wakes you with a `drive:` message naming what changed only when the org's state changed \(open PRs, ready-for-agent issues, the repo's agents and worktrees, the capacity verdict\), or the check failed; run a Drive pass then too/);
+	assert.doesNotMatch(body, /an hour passed/);
 	assert.doesNotMatch(body, /after 10 minutes without one/);
 	assert.match(body, /\*\*Context\*\* past ~130k → at your next natural stop \(a pass done, no reply half-sent\), write the ledger and hand off to a fresh lille-gubben in your pane \(`auto-handoff` skill\), the ledger its brief\. An implementation session past it that has not handed off → tell it to/);
 	assert.match(body, /\*\*Never poll\*\*: you wait on mail and notifications, never a check loop .* A wait you must run yourself is long, 10 minutes or more, shorter only when a deadline needs it/);
@@ -471,7 +472,7 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 	assert.match(prompt.body.replace(/\s+/g, " "), /One ticket subagent at a time, in place of the skill's maximum concurrency: the 5-hour token quota is shared by every session on the machine\. Start the next once the running one is merged\. Before each, run lille-gubben's `capacity\.sh --ticket`/);
 	assert.match(prompt.body.replace(/\s+/g, " "), /exit 1 \(`verdict: hold`\) → one blocking wait in a single call, `sleep 600; <capacity\.sh> --ticket`, never rounds of check turns/);
 	// The spec PR's CI wait is a background job whose mail wakes the session (Pibbi #319).
-	assert.match(prompt.body.replace(/\s+/g, " "), /\*\*CI waits\.\*\* Wait for the spec PR's checks as `spec-branch` § 4 says: `ci-watch\.sh` in the background, then end your turn; its `ci #<pr>:` mail wakes you\. Never a sleep or watch loop across turns\./);
+	assert.match(prompt.body.replace(/\s+/g, " "), /\*\*CI waits\.\*\* Wait for the spec PR's checks as `spec-branch` § 4 says: `ci-watch\.sh` in the background, then end your turn; its `ci #<pr>:` mail wakes you through Pibbi's nilsson-inbox extension in your herdr pane \(without it, check in with `ci-watch\.sh --wait <pr>` in calls of at most 5 minutes\)\. Never a sleep or watch loop across turns\./);
 	assert.doesNotMatch(prompt.body, /as wide as the machine allows/);
 	// Communication follows the org chart: a session lille-gubben starts never reaches past it to the user.
 	const body = prompt.body.replace(/\s+/g, " ");
@@ -642,14 +643,16 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	// CI waits retry GitHub reachability and keep gh's stderr visible, so a network error is never read as a result.
 	assert.match(skill, /for i in 1 2 3 4 5 6; do gh api zen >\/dev\/null && break; \[ \$i -lt 6 \] && sleep 30; done/);
 	// The CI wait is one background job (ci-watch.sh) whose mail wakes the session: no model turn polls CI (Pibbi #319).
-	assert.match(skill, /`setsid nohup <skill dir>\/\.\.\/herr-nilsson\/ci-watch\.sh <n> >\/dev\/null 2>&1 &`, then end your turn: its `ci #<n>: green` or `ci #<n>: red \(exit <rc>\): <error>` mail wakes you/);
-	// Without mail delivery to this session: one blocking call, never rounds of check-ins.
-	assert.match(skill, /`env -u HERDR_PANE_ID <skill dir>\/\.\.\/herr-nilsson\/ci-watch\.sh <n> >\/dev\/null 2>&1; cat \/tmp\/ci-<n>\.exit \/tmp\/ci-<n>\.err` in one call/);
-	assert.doesNotMatch(skill + failures, /seq 30|check in|check-in|calls of at most 5 minutes/i);
+	assert.match(skill, /Start it with `setsid nohup <skill dir>\/\.\.\/herr-nilsson\/ci-watch\.sh <n> >\/dev\/null 2>&1 &`\. In a herdr pane running Pibbi's nilsson-inbox extension, end your turn then: its `ci #<n>: green` or `ci #<n>: red \(exit <rc>\): <error>` mail wakes you/);
+	// Without that wake the harness aborts a call past 5 minutes, so the watch still runs detached and the session checks in.
+	assert.match(skill, /Without that extension's wake \(outside herdr, a subagent or headless run, whose pane's mail goes to its parent session, or a harness without the extension, such as one relying on `mail\.sh stop-hook`\), start it with `env -u HERDR_PANE_ID setsid nohup <skill dir>\/\.\.\/herr-nilsson\/ci-watch\.sh <n> >\/dev\/null 2>&1 &` instead, then check in with `<skill dir>\/\.\.\/herr-nilsson\/ci-watch\.sh --wait <n>` until it prints the exit code and gh's errors/);
+	assert.match(skill, /The harness may abort a call past 5 minutes, so long waits run detached and you check in, in calls of at most 5 minutes/);
+	assert.doesNotMatch(skill, /in the foreground|in one call with the longest timeout/);
 	assert.doesNotMatch(skill + failures, /gh pr checks[^`]*2>&1/);
 	assert.match(failures, /\*\*Network error\*\*[\s\S]{0,200}it is no CI result\. Rerun the reachability loop/);
 	const specBranch = flat(fs.readFileSync(new URL("../skills/pibbi/spec-branch/SKILL.md", import.meta.url), "utf8"));
-	assert.match(specBranch, /`setsid nohup <skill dir>\/\.\.\/herr-nilsson\/ci-watch\.sh <spec-pr> >\/dev\/null 2>&1 &`, then end your turn: its `ci #<spec-pr>: …` mail wakes you/);
+	assert.match(specBranch, /`setsid nohup <skill dir>\/\.\.\/herr-nilsson\/ci-watch\.sh <spec-pr> >\/dev\/null 2>&1 &`; in a herdr pane running Pibbi's nilsson-inbox extension, end your turn then: its `ci #<spec-pr>: …` mail wakes you\. Without that wake \(a subagent, outside herdr, another harness\), start it with `HERDR_PANE_ID` unset and check in with `ci-watch\.sh --wait <spec-pr>` in calls of at most 5 minutes, as `shippediduda` 8\.1 says/);
+	assert.doesNotMatch(specBranch, /foreground/);
 	assert.doesNotMatch(specBranch, /--watch/);
 	assert.match(specBranch, /`TLS handshake timeout` is GitHub unreachable, not a CI result/);
 	// Loop bounds: 3rd failed round on one cause or 6th overall is a named blocker.
