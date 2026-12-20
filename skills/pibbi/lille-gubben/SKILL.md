@@ -220,7 +220,7 @@ Without the `wizard` skill (hidden in this repo), send herr-nilsson the steps as
 
 ## 3. Drive
 
-After each batch of messages, run `<skill dir>/capacity.sh` and `<dash> snapshot`, and scan them with the ledger. A quiet org still gets a pass, without a model turn when nothing moved: after 10 idle minutes Pibbi's inbox extension runs `<skill dir>/drive-check.sh`, and wakes you with a `drive:` message naming what changed only when the org's state changed (open PRs, ready-for-agent issues, the repo's agents and worktrees, the capacity verdict), the check failed, or an hour passed without a wake; run a Drive pass then too. Nothing stuck, stale or idle:
+After each batch of messages, run `<skill dir>/capacity.sh` and `<dash> snapshot`, and scan them with the ledger. A quiet org still gets a pass, without a model turn when nothing moved: after 10 idle minutes Pibbi's inbox extension runs `<skill dir>/drive-check.sh`, and wakes you with a `drive:` message naming what changed only when the org's state changed (open PRs, ready-for-agent issues, the repo's agents and worktrees, the capacity verdict), or the check failed; run a Drive pass then too. Nothing stuck, stale or idle:
 
 - **Context** past ~130k → at your next natural stop (a pass done, no reply half-sent), write the ledger and hand off to a fresh lille-gubben in your pane (`auto-handoff` skill), the ledger its brief. An implementation session past it that has not handed off → tell it to (Hand-off).
 
