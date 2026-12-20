@@ -69,6 +69,13 @@ esac
 	};
 }
 
+/** An env that can never reach the real mail root or this session's pane: temp state, no HERDR_PANE_ID. */
+function isolated(T: string, bin: string): NodeJS.ProcessEnv {
+	const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: path.join(T, "state"), CI_WATCH_DIR: T };
+	delete env.HERDR_PANE_ID;
+	return env;
+}
+
 /** Runs `ci-watch.sh --wait 7 [secs]` against a CI_WATCH_DIR holding `files`, with a fake sleep. */
 function checkIn(files: Record<string, string>, secs?: string) {
 	const T = fs.mkdtempSync(path.join(os.tmpdir(), "ci-watch-wait-"));
@@ -76,7 +83,7 @@ function checkIn(files: Record<string, string>, secs?: string) {
 	fs.mkdirSync(bin);
 	fs.writeFileSync(path.join(bin, "sleep"), `#!/usr/bin/env bash\necho "$1" >>"${T}/slept"\n`, { mode: 0o755 });
 	for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(T, f), text);
-	const r = spawnSync("bash", [SCRIPT, "--wait", "7", ...(secs ? [secs] : [])], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CI_WATCH_DIR: T }, encoding: "utf8" });
+	const r = spawnSync("bash", [SCRIPT, "--wait", "7", ...(secs ? [secs] : [])], { env: isolated(T, bin), encoding: "utf8" });
 	const slept = fs.existsSync(path.join(T, "slept")) ? fs.readFileSync(path.join(T, "slept"), "utf8").split("\n").filter(Boolean).reduce((sum, n) => sum + Number(n), 0) : 0;
 	return { status: r.status, out: r.stdout, slept };
 }
@@ -119,6 +126,23 @@ test("ci-watch.sh --wait prints the exit code and errors at once when the watch 
 	assert.deepEqual([pending.status, pending.out], [3, ""]);
 	assert.equal(pending.slept, 270, "the default check-in stays under the harness's 5-minute call limit");
 	assert.deepEqual(checkIn({}, "30"), { status: 3, out: "", slept: 30 });
+});
+
+test("ci-watch.sh rejects a PR argument that is not a number: usage, exit 2, no gh call, no mail", () => {
+	const T = fs.mkdtempSync(path.join(os.tmpdir(), "ci-watch-arg-"));
+	const bin = path.join(T, "bin");
+	fs.mkdirSync(bin);
+	fs.writeFileSync(path.join(bin, "gh"), `#!/usr/bin/env bash\necho "$*" >>"${T}/gh-calls"\n`, { mode: 0o755 });
+	fs.writeFileSync(path.join(bin, "sleep"), "#!/usr/bin/env bash\n", { mode: 0o755 });
+	fs.writeFileSync(path.join(bin, "timeout"), "#!/usr/bin/env bash\nexit 1\n", { mode: 0o755 });
+	for (const args of [["--wat"], ["7x"], [], ["--wait", "x"], ["--wait", "7", "soon"]]) {
+		// A pane is set on purpose: a bad argument must not claim or mail even inside herdr. The state dir is a temp one.
+		const r = spawnSync("bash", [SCRIPT, ...args], { env: { ...isolated(T, bin), HERDR_PANE_ID: "w1:p3" }, encoding: "utf8" });
+		assert.equal(r.status, 2, `args ${JSON.stringify(args)}`);
+		assert.match(r.stderr, /usage: ci-watch\.sh <pr>/);
+	}
+	assert.equal(fs.existsSync(path.join(T, "gh-calls")), false);
+	assert.equal(fs.existsSync(path.join(T, "state")), false);
 });
 
 test("ci-watch.sh outside herdr writes only the exit and error files, no mailbox", () => {
