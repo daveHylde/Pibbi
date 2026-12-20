@@ -58,7 +58,7 @@ const (
 		`{"number":43,"title":"Fix bug","author":{"login":"bob"},"mergeStateStatus":"BLOCKED","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},"reviewThreads":{"nodes":[{"isResolved":false}]}},` +
 		`{"number":44,"title":"Orphan","author":{"login":"carl"},"mergeStateStatus":"CLEAN","commits":{"nodes":[]},"reviewThreads":{"nodes":[]}}]}}}}`
 	nilssonJSON = `{"version":1,"repo":"o/r","end_goal":"ship the dashboard","merge_mode":{"mode":"safe-only","set_at":"2026-12-18"},
-"waiting":[{"tab":"kid-a","what":"approve the schema","unblocks":"kid-a on #5"}],
+"waiting":[{"tab":"kid-a","what":"approve the schema","unblocks":"kid-a on #5","since":"2020-01-01T00:00:00Z","mail":"kid-a 2020-01-01 schema question"}],
 "kids":[{"name":"kid-a","issue":5,"title":"Overview tab","state":"working","pr":43,"asks":"build it","next":"write tests"},
  {"name":"grill-search","role":"spec","title":"Search","state":"grilling"}],
 "plan":[{"item":"actions","parallel_with":["docs"]}]}`
@@ -494,7 +494,7 @@ func TestSnapshot(t *testing.T) {
 	m2 := New(m.c, "o/r", m.ov.path)
 	m2.herdr = m.herdr
 	s := m2.Snapshot()
-	for _, want := range []string{"# tingfinn · o/r · herr-nilsson-r", "## Waiting on you", "▶ [2] kid-a: approve the schema",
+	for _, want := range []string{"# tingfinn · o/r · herr-nilsson-r", "## Waiting on you", "▶ [2] kid-a: approve the schema", "kid-a on #5 · waited", "from mail: kid-a 2020-01-01 schema question",
 		"## Tabs", "● [2] kid-a · working", "## Open PRs", "! #44 Orphan (carl) · dangling: no owner, ready",
 		"## Merge train", "1. #42 Add feature", "## Needs triage", "#9 Untriaged thing", "## Plan ahead",
 		// What the screen leaves out, agents still read here.

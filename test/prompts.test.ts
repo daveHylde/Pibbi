@@ -435,6 +435,13 @@ test("lille-gubben's wizard launches report the exit when the tab closes mid-wiz
 	}
 });
 
+test("the board's Waiting list follows the decisions: lille-gubben updates it the same turn, herr-nilsson counts from the snapshot", () => {
+	assert.match(LG(), /An answered or decided item leaves `waiting` in the same turn you act on it, never a later pass/);
+	assert.match(LG(), /compare its Waiting on you count with the ledger's open items and fix any drift/);
+	assert.match(LG(), /`mail`: the mail that raised the item/);
+	assert.match(HN(), /Every count you tell the user \(waiting, workers, PRs\) comes from `<dash> snapshot`, never from memory/);
+});
+
 test("lille-gubben turns the user's own steps into a wizard tab that herr-nilsson takes the user to, and cleans up after finished work", () => {
 	const body = LG();
 	assert.match(body, /Gather every user step waiting now, from every worker, into one wizard/);

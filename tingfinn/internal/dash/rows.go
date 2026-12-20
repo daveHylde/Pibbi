@@ -410,6 +410,9 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 			if !wt.Since.IsZero() {
 				note = strings.TrimPrefix(note+" · waited "+relTime(wt.Since), " · ")
 			}
+			if wt.Mail != "" {
+				note = strings.TrimPrefix(note+" · from mail: "+wt.Mail, " · ")
+			}
 			b.item(ovRow{key: fmt.Sprintf("wait:%s:%s:%s", wt.Machine, wt.Tab, wt.What), tab: t, wait: &wt},
 				"▶ "+place+": "+wt.What, note)
 		}

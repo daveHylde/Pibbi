@@ -45,6 +45,7 @@ type Waiting struct {
 	What     string    `json:"what"`
 	Unblocks string    `json:"unblocks"`
 	Since    time.Time `json:"since"`
+	Mail     string    `json:"mail,omitempty"` // the mail that raised it (sender, date, subject), so a stale row is traceable
 }
 
 // Kid is one herdr agent session working in the repo: an implementation

@@ -112,7 +112,7 @@ lille-gubben, and only lille-gubben, writes `<agent dir>/herr-nilsson/<owner_rep
   "merge_mode": { "mode": "safe-only", "set_at": "2026-12-18" },
   "waiting": [
     { "machine": "", "tab": "herr-nilsson-name", "what": "approve the schema", "unblocks": "kid-a on #5",
-      "since": "2026-12-18T09:00:00Z", "pr": 43 }
+      "since": "2026-12-18T09:00:00Z", "pr": 43, "mail": "kid-a 2026-12-18 schema question" }
   ],
   "kids": [
     { "name": "kid-a", "machine": "", "issue": 5, "title": "Dashboard", "state": "working", "pr": 43,
@@ -130,7 +130,8 @@ lille-gubben, and only lille-gubben, writes `<agent dir>/herr-nilsson/<owner_rep
 - `machine`: the herdr machine label, `""` on this machine.
 - `waiting`: in priority order, top first: herr-nilsson puts the top one to you, one at a time, and the reminder
   names only it. `pr`: the PR the item holds, if any (it then owns that PR). `tab` is the place to act: its label without herdr's `[N] ` prefix (`herr-nilsson-<repo>`
-  for a decision asked in herr-nilsson's tab, the kid's tab, the `you: <task>` wizard tab).
+  for a decision asked in herr-nilsson's tab, the kid's tab, the `you: <task>` wizard tab). `since` shows as the row's age
+  (`waited …`) and the optional `mail` (sender, date, subject of the mail that raised the item) as `from mail: …`, so a stale row stands out.
 - `kids`: one per live session; `name` is its herdr agent name, `state` its ledger state. An implementation
   session lille-gubben started for a spec has `role: "implementation"`, `issue` the spec's number, `branch` the spec
   branch and `pr` the spec PR. Its ticket subagents are its own business and not on the board. A spec session
