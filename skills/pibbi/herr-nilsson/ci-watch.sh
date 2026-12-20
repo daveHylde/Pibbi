@@ -14,8 +14,9 @@
 # then `gh pr checks <pr> --watch --fail-fast` for up to 30 minutes, retrying gh's "no checks reported" for about a
 # minute (checks register a little after their run). The exit code lands in $CI_WATCH_DIR/ci-<pr>.exit (0 is green)
 # and gh's errors in ci-<pr>.err. Inside herdr ($HERDR_PANE_ID set) it claims the mailbox ci-<pane> for this pane
-# with the sibling mail.sh and sends it one line: `ci #<pr>: green` or `ci #<pr>: red (exit <rc>): <last error>`,
-# which Pibbi's nilsson-inbox extension delivers as a user message. CI_WATCH_DIR defaults to /tmp.
+# with the sibling mail.sh and sends it one line: `ci #<pr>: green` or `ci #<pr>: red (exit <rc>)`, plus
+# `: <last error>` when gh wrote one, which Pibbi's nilsson-inbox extension delivers as a user message.
+# CI_WATCH_DIR defaults to /tmp.
 set -u
 
 usage() {
