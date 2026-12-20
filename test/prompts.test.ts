@@ -332,7 +332,7 @@ test("lille-gubben implements specs: it hands each ready spec to one implementat
 	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "spec #<n> <slug>" --no-focus/);
 	assert.match(body, /herdr agent start spec<n>-owner --kind pi --pane "\$pane"/);
 	assert.match(body, /herdr agent prompt spec<n>-owner "\/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user\. Past ~130k context, hand off to a fresh session at your next natural stop \(RESUME\.md\); a ticket subagent past it returns at its next natural stop with what is left, and a fresh one takes that over\. Review once, with verify_gate: no review subagent per ticket or per fix"/);
-	assert.match(body, /one fresh background subagent per ticket on the spec's integration branch, its one review \(`verify_gate` once every ticket is in; a later fix, a verify reject or a pulled PR included, reruns the gate, which re-reviews only a large follow-up\)/);
+	assert.match(body, /one fresh background subagent per ticket, one at a time, on the spec's integration branch, its one review \(`verify_gate` once every ticket is in; a later fix, a verify reject or a pulled PR included, reruns the gate, which re-reviews only a large follow-up\)/);
 	assert.match(body, /its ticket subagents escalate to it, never to you/);
 	assert.doesNotMatch(body, /grill-with-docs|\/to-spec|\/to-tickets|`ask:`|At most \*\*3\*\*|isolation: "worktree"|`resume: <ID>`|get_subagent_result|## Ticket tabs|## Dispatch|## Specs/);
 });
@@ -498,7 +498,7 @@ test("a spec the user verifies gets a verify wizard, a local env and a tab, and 
 	assert.match(lg, /A spec PR the user verifies before it merges: under `none`, or one `safe-only` would ask about, or any spec labelled `needs-human`/);
 	assert.match(lg, /a spec PR whose spec issue or PR carries it goes through Verify \*\*whatever the merge mode\*\*, `all` included; never queue it before the user approves\. The merge train pulls a queued PR labelled `needs-human` as a second guard/);
 	assert.match(lg, /reports `ready #<pr> verify: <wizard path>, <k> checks`, the wizard at `\$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.sh`/);
-	assert.match(lg, /while Capacity says go \(a local env counts as heavy load\) and the repo's `spin-up-local` supports another one at once/);
+	assert.match(lg, /while `<skill dir>\/capacity\.sh --ticket` says go \(a local env counts as heavy load, not as a session\) and the repo's `spin-up-local` supports another one at once/);
 	assert.match(lg, /`wt switch --no-cd --create --yes verify-<n> --base origin\/<head branch>`, and the repo's `spin-up-local` skill there/);
 	assert.match(lg, /herdr tab create --workspace <ws> --cwd <verify worktree> --label "verify #<n> <slug>" --no-focus/);
 	assert.match(lg, /VERIFY_URLS='<urls>' ENV_FILE=\$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.result bash -c '.* bash \$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.sh; r \\\$\?'/);
