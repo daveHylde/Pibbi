@@ -344,7 +344,8 @@ test("lille-gubben claims its inbox, takes over a run and reads the board back e
 	assert.match(body, /\*\*Take over\.\*\* The ledger exists → this is a run to take over/);
 	assert.match(body, /`herdr agent list` \(and every machine's\), `gh pr list`, `git -C <checkout> worktree list`, the train's status/);
 	assert.doesNotMatch(body, /taking over: <N> workers/);
-	assert.match(body, /After each batch of messages, run `<skill dir>\/capacity\.sh` and `<dash> snapshot`, and scan them with the ledger\. A quiet org still gets a pass: Pibbi's inbox extension wakes you with a `drive:` message after 10 minutes without one/);
+	assert.match(body, /After each batch of messages, run `<skill dir>\/capacity\.sh` and `<dash> snapshot`, and scan them with the ledger\. A quiet org still gets a pass, without a model turn when nothing moved: after 10 idle minutes Pibbi's inbox extension runs `<skill dir>\/drive-check\.sh`, and wakes you with a `drive:` message naming what changed only when the org's state changed \(open PRs, ready-for-agent issues, the repo's agents and worktrees, the capacity verdict\), the check failed, or an hour passed without a wake; run a Drive pass then too/);
+	assert.doesNotMatch(body, /after 10 minutes without one/);
 	assert.match(body, /\*\*Context\*\* past ~130k → at your next natural stop \(a pass done, no reply half-sent\), write the ledger and hand off to a fresh lille-gubben in your pane \(`auto-handoff` skill\), the ledger its brief\. An implementation session past it that has not handed off → tell it to/);
 	assert.match(body, /\*\*Never poll\*\*: you wait on mail and notifications, never a check loop .* A wait you must run yourself is long, 10 minutes or more, shorter only when a deadline needs it/);
 	assert.match(flat(fs.readFileSync(new URL("../skills/pibbi/auto-handoff/SKILL.md", import.meta.url), "utf8")), /past ~130k context as lille-gubben or one of its implementation sessions \(lille-gubben § Drive\)/);
