@@ -304,7 +304,7 @@ test("one drive check runs at a time, and its wake waits out a compaction", asyn
 	h.emit("session_before_compact");
 	release({ code: 0, out: "issues: #3 new" });
 	await tick();
-	assert.deepEqual(h.sent, []);
+	assert.equal(h.sent.length, 0);
 	h.emit("session_compact_failed");
 	await tick();
 	h.stop();
