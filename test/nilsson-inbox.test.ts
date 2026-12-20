@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import inbox, { DRIVE_WAKE, collect, mailRoot, mailboxesFor, roleReminder, take } from "../extensions/nilsson-inbox.ts";
+import inbox, { DRIVE_WAKE, ORCHESTRATOR_HANDOFF_AT, collect, handoffDue, handoffPrompt, mailRoot, mailboxesFor, roleReminder, take } from "../extensions/nilsson-inbox.ts";
 
 const MAIL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson/mail.sh");
 
@@ -75,7 +75,9 @@ test("mail.sh take and stop-hook hand the mail over once; claim needs a herdr pa
 	assert.equal(mail(state, ["wait", "n"]), "z\n");
 });
 
-function harness(env: NodeJS.ProcessEnv, opts: { hasUI?: boolean; idle?: boolean | (() => boolean); driveEveryMs?: number } = {}) {
+type Ctx = { hasPendingMessages?: () => boolean; sessionManager?: { getBranch: () => unknown[] }; getContextUsage?: () => { tokens: number } | undefined };
+
+function harness(env: NodeJS.ProcessEnv, opts: { hasUI?: boolean; idle?: boolean | (() => boolean); driveEveryMs?: number; ctx?: Ctx } = {}) {
 	const handlers = new Map<string, (e: unknown, ctx: unknown) => void>();
 	const sent: { text: string; options: unknown }[] = [];
 	const pi = {
@@ -84,8 +86,8 @@ function harness(env: NodeJS.ProcessEnv, opts: { hasUI?: boolean; idle?: boolean
 	};
 	inbox(pi as never, { intervalMs: 10, env, driveEveryMs: opts.driveEveryMs });
 	const idle = opts.idle;
-	const ctx = { hasUI: opts.hasUI ?? true, isIdle: typeof idle === "function" ? idle : () => idle ?? true };
-	const emit = (n: string) => handlers.get(n)!({}, ctx);
+	const ctx = { hasUI: opts.hasUI ?? true, isIdle: typeof idle === "function" ? idle : () => idle ?? true, ...opts.ctx };
+	const emit = (n: string, e: unknown = {}) => handlers.get(n)!(e, ctx);
 	return { start: () => emit("session_start"), stop: () => emit("session_shutdown"), emit, sent };
 }
 
@@ -242,4 +244,81 @@ test("an idle lille-gubben pane is woken for a Drive pass; busy panes and other 
 	await tick();
 	busy.stop();
 	assert.deepEqual(busy.sent[0], { text: DRIVE_WAKE, options: undefined });
+});
+
+test("an orchestrator past 40k context is told to write the ledger and hand off; workers and smaller contexts are not", () => {
+	assert.equal(ORCHESTRATOR_HANDOFF_AT, 40_000);
+	assert.equal(handoffDue(["lille-gubben-pibbi"], 39_999), undefined);
+	assert.equal(handoffDue(["t7", "merge-train"], 90_000), undefined);
+	assert.equal(handoffDue([], 90_000), undefined);
+	const lg = handoffDue(["kid-box", "lille-gubben-pibbi"], 41_600)!;
+	assert.equal(lg, handoffPrompt("lille-gubben-pibbi", 41_600));
+	assert.equal(
+		lg,
+		"Context at ~42k, past the orchestrator's 40k handoff point. Write the ledger now, then hand off to a fresh lille-gubben in this pane (`auto-handoff` skill, `handoff_session`) with the ledger as its brief.",
+	);
+	assert.equal(
+		handoffDue(["herr-nilsson-pibbi"], 40_000),
+		"Context at ~40k, past the orchestrator's 40k handoff point. The ledger is lille-gubben's: mail it now whatever the ledger lacks, then hand off to a fresh herr-nilsson in this pane (`auto-handoff` skill, `handoff_session`) with the ledger as its brief.",
+	);
+});
+
+test("the handoff prompt comes once per crossing, again only after another 10k without a handoff", () => {
+	assert.equal(handoffDue(["lille-gubben-x"], 49_999, 40_000), undefined);
+	assert.match(handoffDue(["lille-gubben-x"], 50_000, 40_000)!, /^Context at ~50k/);
+});
+
+/** An assistant reply whose usage reports `tokens` of context. */
+const reply = (tokens: number) => ({ type: "message", message: { role: "assistant", usage: { totalTokens: tokens } } });
+
+test("the extension prompts an idle orchestrator pane to hand off once its run settles past 40k", async () => {
+	const state = tmpState();
+	mail(state, ["claim", "lille-gubben-x"], { pane: "w1:p1" });
+	let branch: unknown[] = [reply(45_000)];
+	let pending = false;
+	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" };
+	const h = harness(env, { ctx: { hasPendingMessages: () => pending, sessionManager: { getBranch: () => branch }, getContextUsage: () => undefined } });
+	h.start();
+	h.emit("agent_settled", { aborted: true }); // Esc: the user is about to type
+	pending = true; // a queued prompt runs first
+	h.emit("agent_settled", {});
+	await tick();
+	assert.deepEqual(h.sent, []);
+	pending = false;
+	h.emit("agent_settled", {});
+	await tick();
+	h.emit("agent_settled", {}); // same crossing: no second prompt
+	branch = [reply(54_000)];
+	h.emit("agent_settled", {});
+	await tick();
+	branch = [reply(55_000)];
+	h.emit("agent_settled", {}); // another 10k grown since the last prompt
+	await tick();
+	h.emit("session_start"); // a fresh session starts counting again
+	h.emit("agent_settled", {});
+	await tick();
+	h.stop();
+	assert.deepEqual(
+		h.sent.map((s) => s.text.slice(0, 15)),
+		["Context at ~45k", "Context at ~55k", "Context at ~55k"],
+	);
+	assert.equal(h.sent[0].options, undefined);
+});
+
+test("no handoff prompt for a worker pane, a headless session, a busy one or a stale ctx; pi's estimate stands in for a report", async () => {
+	const state = tmpState();
+	mail(state, ["claim", "t7"], { pane: "w1:p1" });
+	mail(state, ["claim", "herr-nilsson-x"], { pane: "w1:p2" });
+	const ctx = (tokens: number) => ({ hasPendingMessages: () => false, sessionManager: { getBranch: () => [] }, getContextUsage: () => ({ tokens }) });
+	const worker = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { ctx: ctx(90_000) });
+	const headless = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p2" }, { hasUI: false, ctx: ctx(90_000) });
+	const outside = harness({ XDG_STATE_HOME: state }, { ctx: ctx(90_000) });
+	const busy = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p2" }, { idle: false, ctx: ctx(90_000) });
+	const stale = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p2" }, { idle: () => { throw new Error("stale ctx"); }, ctx: ctx(90_000) });
+	const empty = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p2" }, { ctx: { hasPendingMessages: () => false, sessionManager: { getBranch: () => [] }, getContextUsage: () => undefined } });
+	const nilsson = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p2" }, { ctx: ctx(61_000) });
+	for (const h of [worker, headless, outside, busy, stale, empty, nilsson]) h.emit("agent_settled", {});
+	await tick();
+	assert.deepEqual([...worker.sent, ...headless.sent, ...outside.sent, ...busy.sent, ...stale.sent, ...empty.sent], []);
+	assert.match(nilsson.sent[0].text, /^Context at ~61k[^\n]*fresh herr-nilsson/);
 });
