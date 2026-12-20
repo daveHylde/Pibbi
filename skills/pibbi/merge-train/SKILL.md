@@ -19,6 +19,30 @@ running or missing one only blocks. Run it again before declaring a PR merged-re
 Then `gh pr merge <N> --squash --auto` (the repo's merge method if it is not squash). The branch is now the train's;
 nobody else pushes to it or runs `gh pr update-branch` on it.
 
+### The ready gate
+
+Under `/herr-nilsson`, `ready-gate.sh [--yes] <N>` (beside this file, run from the repo's checkout) does step 1 and
+applies the run's merge mode, with no model: an implementation session runs it on its own PR, and tingfinn's `e` runs
+it with `--yes`, the user's override of the mode. It reads the mode from `merge_mode.mode` in the decisions file,
+`<agent dir>/herr-nilsson/<owner_repo>.decisions.json` (no file or no mode counts as `none`). It prints one line whose
+first word is the outcome, and exits with that outcome's code:
+
+| Exit | Stdout | When | Then |
+|---|---|---|---|
+| 0 | `queued #N: …` | CI green, no unresolved thread, and the mode allows it (`all`; `safe-only` with no risky path; any mode with `--yes`) | it ran `gh pr merge <N> --squash --auto`; the train has it |
+| 1 | `not-ready #N: CI: …; <k> unresolved review threads` | `ci-green.sh` fails (it names each failing, running or missing run) or a review thread is open | fix what it names, run the gate again |
+| 3 | `decide #N: …` | mode `none` (or unset), or `safe-only` and the PR touches a risky path | it mailed `herr-nilsson-<repo>` `decide: merge #N? …`; wait for the yes |
+| 4 | `verify #N: …` | `needs-human` on the PR, on its spec issue (branch `spec/<n>-…`) or on an issue it closes, whatever the mode, `--yes` included | run your verify round; nothing is queued |
+| 2 | (stderr) | bad arguments, or `gh`, the queue or the mail failed | |
+
+Readiness is checked first, so `verify` and `decide` come only for a ready PR. `safe-only`'s risky paths are built in,
+with no per-repo override: migrations (`*migrat*`), CI config (`.github/`, `.gitlab-ci.yml`, `.circleci/`,
+`.buildkite/`, Azure Pipelines, Jenkinsfile), infra and deploy (`infra/`, `*deploy*`, Terraform, Bicep, `k8s/`,
+`helm/`, `charts/`, Dockerfiles, compose files), dependency manifests and lockfiles (npm, Bun, Yarn, pnpm, Go, Cargo,
+Python, Ruby, .NET, Maven, Gradle, Composer, Nix) and auth and secrets (`*auth*`, `*secret*`, `*credential*`,
+`*password*`, `.env` files, `.pem`, `.key`). The globs are in the script's `risky`. A deleted public API is not
+detected.
+
 ## 2. Start the train
 
 One train per repo; a second start exits with "a train already runs". From the repo's checkout, in the background:
