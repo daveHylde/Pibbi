@@ -122,10 +122,20 @@ test("herr-nilsson holds tab one of the repo's workspace and gives every other p
 	assert.match(body, /`herdr tab rename <your tab> herr-nilsson-<repo>`/);
 });
 
+test("herr-nilsson researches exploratory questions in its own lane; only implementable tickets and specs reach lille-gubben", () => {
+	const body = HN();
+	assert.match(body, /## Research lane/);
+	assert.match(body, /An exploratory question \(is X worth doing, which of A or B\) is researched in your own flow, never sent to lille-gubben/);
+	assert.match(body, /Quick: one Explore or Researcher subagent of yours/);
+	assert.match(body, /Big: a research session in a tab of its own, started like a spec session \(same `herdr tab create` and `herdr agent start`, agent `research-<slug>`, label `research <slug>`\) with the prompt `\/skill:research /);
+	assert.match(body, /research result → decision card → ticket or spec → lille-gubben/);
+	assert.doesNotMatch(body, /no investigation, no issue/);
+});
+
 test("herr-nilsson is the user's PA and way in: it does no work, forwards asks to lille-gubben verbatim and decides escalations", () => {
 	const body = HN();
 	assert.match(body, /You are the user's PA and their workspace: \*\*their way into the system\*\*/);
-	assert.match(body, /\*\*You do no work yourself\*\*: no code, no grilling, no spec or ticket writing, no triage, no investigation/);
+	assert.match(body, /\*\*You do no work yourself\*\*: no code, no grilling, no spec or ticket writing, no triage, no investigation of your own/);
 	assert.match(body, /Nor do you start or message implementation sessions: how work is shaped and who builds it is lille-gubben's call, never the user's/);
 	assert.match(body, /\*\*executive decisions\*\*: anything granting authority \(production, publishing, deleting data, access, spending money\)/);
 	// Communication follows the org chart.
