@@ -322,11 +322,13 @@ test("lille-gubben implements specs: it hands each ready spec to one implementat
 	assert.match(body, /\*\*Anything that needs a spec\*\*[^:]*: mail herr-nilsson `from lille-gubben: needs spec: <what>`; it starts a spec session with the user\. You never grill, write a spec or a ticket/);
 	assert.match(body, /record it as a kid \(`role: "spec"`\) so it does not dangle/);
 	assert.match(body, /\*\*New agent\*\* in the repo's workspace, spec sessions aside → roll-call it/);
-	// Amendment E: no fixed cap; capacity.sh decides.
-	assert.match(body, /There is no fixed number of sessions: the machine decides\. `<skill dir>\/capacity\.sh` prints one line and a verdict/);
+	// #314: a hard ceiling on implementation sessions, since the machine signals do not see the shared token quota.
+	assert.match(body, /At most `CAPACITY_SESSIONS_MAX` \(3\) implementation sessions run on this machine at once, each running one ticket subagent at a time: the 5-hour token quota is shared by every session, and the machine signals do not see it\. `<skill dir>\/capacity\.sh` prints one line and a verdict/);
+	assert.match(body, /It counts the implementation sessions \(the `herdr agent list` agents named `spec<n>-owner`\) and holds at the ceiling/);
+	assert.match(body, /Name the session exactly `spec<n>-owner`: capacity\.sh counts implementation sessions by that name/);
+	assert.doesNotMatch(body, /no fixed number of sessions|the machine decides|Many spec sessions, implementation sessions and tickets run at once/);
 	assert.match(body, /Run it at the start of every Drive pass and before you start any session\. While it says \*\*go\*\* and there is work you may start \(a spec the user said yes to, a standalone ticket\), start the next one in Priority order, then run it again\. On \*\*hold\*\*, put the rest on the board's `plan` with the hold's reason/);
 	assert.match(body, /Capacity is this machine's; work on another `herdr machine list` machine is not counted here/);
-	assert.doesNotMatch(body, /At most \*\*\d\*\*|at most \d (sessions|at once)|~3/);
 	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "spec #<n> <slug>" --no-focus/);
 	assert.match(body, /herdr agent start spec<n>-owner --kind pi --pane "\$pane"/);
 	assert.match(body, /herdr agent prompt spec<n>-owner "\/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user\. Past ~130k context, hand off to a fresh session at your next natural stop \(RESUME\.md\); a ticket subagent past it returns at its next natural stop with what is left, and a fresh one takes that over\. Review once, with verify_gate: no review subagent per ticket or per fix"/);
@@ -465,7 +467,9 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 	const rules = [...prompt.body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
 	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end.", "Started by lille-gubben.", "Verify wizard.", "Capacity."]);
 	assert.match(prompt.body.replace(/\s+/g, " "), /Given a published ticket with no parent spec, treat it as a one-ticket spec: the ticket is the spec and its only ticket/);
-	assert.match(prompt.body.replace(/\s+/g, " "), /Start the frontier as wide as the machine allows, not a fixed number at a time: before each new ticket subagent run lille-gubben's `capacity\.sh`/);
+	assert.match(prompt.body.replace(/\s+/g, " "), /One ticket subagent at a time, in place of the skill's maximum concurrency: the 5-hour token quota is shared by every session on the machine\. Start the next once the running one is merged\. Before each, run lille-gubben's `capacity\.sh --ticket`/);
+	assert.match(prompt.body.replace(/\s+/g, " "), /exit 1 \(`verdict: hold`\) → wait, then check again/);
+	assert.doesNotMatch(prompt.body, /as wide as the machine allows/);
 	// Communication follows the org chart: a session lille-gubben starts never reaches past it to the user.
 	const body = prompt.body.replace(/\s+/g, " ");
 	assert.match(body, /A kickoff saying `started by lille-gubben-<repo>` makes you its implementation session for this spec\. You report and escalate only to it/);
