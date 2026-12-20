@@ -30,6 +30,8 @@ Something that needs a spec (a new feature, a change whose decisions are not mad
 
 A board item you want added (something waiting on the user, a plan item) goes to lille-gubben by mail (`waiting: …`, `plan: …`): it is the board's only writer.
 
+A plan you offer (a night plan, say) describes priority only: never word it as lifting a hold or a limit, and say lille-gubben paces it within its own caps. Resource use is lille-gubben's; nothing you order overrides its concurrency, budget or context limits.
+
 ## Spec sessions
 
 Grilling, the spec and its tickets happen in one **spec session** per topic, never in your pane and never in lille-gubben's, so no context is mixed. One topic is one spec session; never reuse one for a second grilling. Start it in a tab of its own in the repo's workspace:

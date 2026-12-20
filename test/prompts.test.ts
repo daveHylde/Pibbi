@@ -328,7 +328,7 @@ test("lille-gubben implements specs: it hands each ready spec to one implementat
 	assert.match(body, /record it as a kid \(`role: "spec"`\) so it does not dangle/);
 	assert.match(body, /\*\*New agent\*\* in the repo's workspace, spec sessions aside → roll-call it/);
 	// #314: a hard ceiling on implementation sessions, since the machine signals do not see the shared token quota.
-	assert.match(body, /At most `CAPACITY_SESSIONS_MAX` \(3\) implementation sessions run on this machine at once, each running one ticket subagent at a time: the 5-hour token quota is shared by every session, and the machine signals do not see it\. `<skill dir>\/capacity\.sh` prints one line and a verdict/);
+	assert.match(body, /At most `CAPACITY_SESSIONS_MAX` \(3\) implementation sessions run on this machine at once, each running one ticket subagent at a time: the 5-hour token quota is shared by every session, and the machine signals do not see it \(capacity\.sh reads the usage window from `usage-window\.json` instead\)\. `<skill dir>\/capacity\.sh` prints one line and a verdict/);
 	assert.match(body, /It counts the implementation sessions \(the `herdr agent list` agents named `spec<n>-owner`\) and holds at the ceiling/);
 	assert.match(body, /Name the session exactly `spec<n>-owner`: capacity\.sh counts implementation sessions by that name/);
 	assert.doesNotMatch(body, /no fixed number of sessions|the machine decides|Many spec sessions, implementation sessions and tickets run at once/);
@@ -1087,4 +1087,11 @@ test("herr-nilsson writes standing orders to a file lille-gubben reads each Driv
 	assert.match(hn, /Escalate only what lille-gubben cannot settle/);
 	assert.match(lg, /Read the standing orders `<agent dir>\/herr-nilsson\/<owner_repo>\.orders\.md` at the start of each Drive pass and obey every `- rule:` line; a `- pause:` line holds all new work, which capacity\.sh already enforces/);
 	assert.match(lg, /Batch your mail to herr-nilsson: one mail per pass, never one per event/);
+});
+
+test("an order from herr-nilsson never lifts lille-gubben's resource limits", () => {
+	const hn = HN();
+	const lg = LG();
+	assert.match(lg, /Every order from herr-nilsson, the user's included, runs within your own concurrency, budget and context limits whatever its wording: "everything by priority", a lifted hold or "no limit" order priority only, never your caps/);
+	assert.match(hn, /A plan you offer \(a night plan, say\) describes priority only: never word it as lifting a hold or a limit, and say lille-gubben paces it within its own caps/);
 });
