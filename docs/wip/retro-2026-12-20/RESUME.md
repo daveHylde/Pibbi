@@ -6,6 +6,6 @@
 - Per ticket: verify_gate on the branch (reviewers time out on big diffs; split review by ticket, never the PR); tick PR checklist; mail 'retro pibbi n/28 in (#<t>)'.
 - End: final verify_gate on whole PR, threads resolved, delete this RESUME, gh pr ready, mail 'ready #<PR>'.
 - After merge (decided A, lille-gubben reminds): cp ~/.pi/agent/settings.json{,.bak-326}; set pibbi.profile="bridge", profiles.bridge = {provider claude-bridge, model claude-opus-5-5, tiers {cheap {model claude-haiku-5-5}, standard {model claude-sonnet-5-5}}}; jq .; mail diff with 'cleaned'. Restart no sessions. Then wt remove -D retro worktree, and spec/326 worktree + 326-model-tiers.
-- Done: #316, #320, #322, #317, #326 (squashed from spec/326-everything-runs-on-opus; its PR #329 closed), #304, #267, #299, #296, #302, #305, #306, #297, #298, #318, #321, #313, #324, #325, #303, #266, #281, #309, #310.
-- Next: #307 (Low).
+- Done: #316, #320, #322, #317, #326 (squashed from spec/326-everything-runs-on-opus; its PR #329 closed), #304, #267, #299, #296, #302, #305, #306, #297, #298, #318, #321, #313, #324, #325, #303, #266, #281, #309, #310, #307.
+- Next: #308 (Low).
 - Note: brief says n/30 but lists 28 tickets; using 28 (told lille-gubben).

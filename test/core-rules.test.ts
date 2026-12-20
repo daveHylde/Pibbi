@@ -2,6 +2,7 @@
  * Core rules in a subagent: pi-subagents marks every subagent prompt with `<active_agent name="…"/>`,
  * and a subagent carries only the rules about doing the work itself, not the ones about orchestrating it.
  */
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { expect } from "./expect.ts";
 import coreRules, { CORE_RULES, disabledRuleGaps, dispatchTierLine, SUBAGENT_RULES } from "../extensions/core-rules.ts";
@@ -119,8 +120,15 @@ test("the dispatch rule lists each tier the active profile declares, with its mo
 	expect(runWith(undefined, undefined, providerless).pibbi_subagent_dispatch).toBe(shipped);
 });
 
-test("the always-on rule context stays under 5600 B", () => {
-	expect(Buffer.byteLength(rendered(), "utf8") < 5600).toBe(true);
+const RULES_LIMIT_BYTES = 5600;
+
+test(`the always-on rule context stays under ${RULES_LIMIT_BYTES} B`, () => {
+	expect(Buffer.byteLength(rendered(), "utf8") < RULES_LIMIT_BYTES).toBe(true);
+});
+
+test("the README states the same always-on byte limit as the test", () => {
+	const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+	expect(readme.includes(`stay under ${RULES_LIMIT_BYTES} B of always-on context`)).toBe(true);
 });
 
 test("a rule whose marker is in AGENTS.md is not rendered twice", () => {
