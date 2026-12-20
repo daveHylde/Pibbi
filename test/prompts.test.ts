@@ -448,6 +448,11 @@ test("Waiting on you holds only what the user can act on now, with a tab; the re
 	assert.match(LG(), /A decision for herr-nilsson has `tab` `herr-nilsson-<repo>`/);
 });
 
+test("a waiting row that needs the user at a terminal names a live tab: lille-gubben requires it, herr-nilsson checks it", () => {
+	assert.match(LG(), /needs the user at a terminal[^\n]*live tab/);
+	assert.match(HN(), /herdr tab list/);
+});
+
 test("lille-gubben turns the user's own steps into a wizard tab that herr-nilsson takes the user to, and cleans up after finished work", () => {
 	const body = LG();
 	assert.match(body, /Gather every user step waiting now, from every worker, into one wizard/);

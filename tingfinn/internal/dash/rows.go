@@ -410,6 +410,8 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 			place := wt.Tab
 			if t != nil {
 				place = fmt.Sprintf("[%d] %s", t.Pos, t.Label)
+			} else {
+				place += " (no live tab)"
 			}
 			if wt.Machine != "" {
 				place = wt.Machine + " " + place

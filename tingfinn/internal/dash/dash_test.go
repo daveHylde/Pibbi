@@ -826,3 +826,14 @@ func TestDashWaitingRowFindsRenamedTab(t *testing.T) {
 		t.Errorf("enter did not focus the renamed tab: %v", h.calls)
 	}
 }
+
+// A waiting row whose tab is not live is flagged, so a bare script path
+// with nowhere to run it stands out.
+func TestDashWaitingRowFlagsMissingTab(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.ov.doc.Waiting[0].Tab = "wizard: gone"
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "▶ wizard: gone (no live tab): approve the schema") {
+		t.Errorf("row with no live tab was not flagged:\n%s", s)
+	}
+}
