@@ -808,3 +808,21 @@ func TestOpenPRsReadsLabels(t *testing.T) {
 		t.Errorf("OpenPRs = %+v, %v", prs, err)
 	}
 }
+
+// pi renames a session's tab after its title; a waiting row still finds the
+// tab by the agent name running in it.
+func TestDashWaitingRowFindsRenamedTab(t *testing.T) {
+	m, _, h := overviewTest(t)
+	m.ov.doc.Waiting[0].Tab = "kid-a"
+	m.ov.tabs[""][1].Label = "Overview tab: build it"
+	m.ovRebuild()
+	s := screenText(m)
+	if !strings.Contains(s, "▶ [2] Overview tab: build it: approve the schema") {
+		t.Errorf("row lost its tab after the rename:\n%s", s)
+	}
+	selectRow(t, m, "approve the schema")
+	key(t, m, "enter")
+	if !h.has("tab focus w:t2") {
+		t.Errorf("enter did not focus the renamed tab: %v", h.calls)
+	}
+}

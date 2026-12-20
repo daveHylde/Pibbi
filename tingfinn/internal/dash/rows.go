@@ -345,6 +345,14 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 				return &t
 			}
 		}
+		// pi renames a tab after its session title: fall back to the agent name in it
+		for _, t := range m.ov.tabs[machine] {
+			for _, a := range t.Agents {
+				if strings.EqualFold(a, label) {
+					return &t
+				}
+			}
+		}
 		return nil
 	}
 
