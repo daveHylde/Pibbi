@@ -981,7 +981,7 @@ goes back to the agent, which must fix it (it cannot be dismissed), until 3
 rounds have failed it, then it goes to you. Only the last 1500 characters of a
 failing check's output go in the report, with the path of a log file holding
 the rest; a passing check adds nothing but its status line. Once it passes, on
-`verify_gate` and `/verify`, reviewers sized by the diff run (10-minute timeout):
+`verify_gate` and `/verify`, reviewers sized by the diff run (10-minute timeout, plus a minute per 100 changed lines, up to 30):
 
 - **Small diff** (under 50 changed lines in at most 2 code files; docs and
   lockfiles not counted): one `CombinedReviewer` covers standards and spec. It
@@ -1046,7 +1046,7 @@ the agent, cannot be dismissed, and counts toward the 3-round cap. A timeout
 branch not verified. Without the setting the stage is
 skipped silently; `task_done` and `/verify` never run it.
 
-A reviewer that times out (10 minutes) or is throttled gets one retry with a
+A reviewer that times out (its budget) or is throttled gets one retry with a
 fresh budget; if its retry fails too, or a check or prove-it-works agent times
 out or is throttled, or no check command is configured, the round ends not
 verified. Even then the round logs its findings line, each reviewer that never
@@ -1085,7 +1085,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 - `checkTimeoutMinutes`: the cap for `check` and the prove-it-works agent, in
   minutes (default 10), e.g. `25` for a check that waits behind other agents'
   runs. Read with `check`. A value that is not a positive number up to 35791
-  (Node's timer limit, about 24 days) keeps 10 and the report says so. Reviewers keep their 10 minutes.
+  (Node's timer limit, about 24 days) keeps 10 and the report says so. Reviewers have their own budget: 10 minutes plus one per 100 changed lines, up to 30.
 - `rereviewLines`: how many changed lines of non-test code since the branch's
   review make a later `verify_gate` or `/verify` round re-review that
   follow-up (default 150; `0` re-reviews any follow-up). Read with `check`, so

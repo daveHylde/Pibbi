@@ -8,7 +8,7 @@ import { expect } from "./expect.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 import { retryable } from "../extensions/verify-gate/lib.ts";
 import { execGroup } from "../extensions/group-exec.ts";
-import { branchIssue, issueFits, CHECK_TIMEOUT_MS, checkConfig, followUpLines, REREVIEW_KEY, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
+import { branchIssue, issueFits, CHECK_TIMEOUT_MS, checkConfig, followUpLines, REREVIEW_KEY, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, reviewTimeoutMs, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
 
 const tempDirs: string[] = [];
 async function tempDir(prefix: string, base = tmpdir()) {
@@ -214,6 +214,8 @@ test("a passing check leaves the verdict to the reviewers; a killed one, or none
 test("nextStep: findings go back once; a failing check loops until 3 rounds have failed it, then stops; 10-minute timeouts", () => {
 	expect(CHECK_TIMEOUT_MS).toBe(10 * 60_000);
 	expect(REVIEW_TIMEOUT_MS).toBe(10 * 60_000);
+	// A reviewer's budget grows a minute per 100 changed lines past the base 10 minutes, up to 30.
+	expect([0, 99, 100, 550, 2000, 100_000].map(reviewTimeoutMs)).toEqual([10, 10, 11, 15, 30, 30].map((m) => m * 60_000));
 	// The count is the rounds whose check (or prove-it-works) failed, this one included; review-only rounds do not count.
 	const cases: [Parameters<typeof nextStep>, string][] = [
 		[["passed", 0], "done"],
@@ -1576,7 +1578,7 @@ test("verify_gate runs the configured prove-it-works skill once, after the check
 	expect(text).toContain("passed");
 });
 
-test("the prove-it-works agent gets the check's cap, checkTimeoutMinutes included; reviewers keep 10 minutes", async () => {
+test("the prove-it-works agent gets the check's cap, checkTimeoutMinutes included; reviewers get 10 minutes for a small diff", async () => {
 	const delays: number[] = [];
 	const real = globalThis.setTimeout;
 	globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: any[]) => {
