@@ -241,9 +241,6 @@ func TestDashMergeMode(t *testing.T) {
 	if !h.has("agent prompt herr-nilsson-r user: merge mode none (set in the decisions file)") {
 		t.Errorf("merge mode note did not reach herr-nilsson: %v", h.calls)
 	}
-	if h.has("agent prompt lille-gubben-r") {
-		t.Errorf("merge mode went to lille-gubben: %v", h.calls)
-	}
 	d := readJSON(t, m.ov.decisions)
 	mm, _ := d["merge_mode"].(map[string]any)
 	if mm["mode"] != "none" || mm["set_at"] != time.Now().Format("2006-01-02") {
@@ -398,9 +395,6 @@ func TestDashDequeueTellsTheOwner(t *testing.T) {
 	key(t, m, "x")
 	key(t, m, "y")
 	inboxHolds(t, box, "user: pulled #42 off the train (auto-merge off); it is back with you")
-	if h.has("agent prompt lille-gubben-r") {
-		t.Errorf("dequeue went to lille-gubben: %v", h.calls)
-	}
 }
 
 func TestDashAutoMergeOffTrain(t *testing.T) {
@@ -544,9 +538,6 @@ func TestDashMessageGoesToHerrNilssonOnly(t *testing.T) {
 	if m.modal != nil {
 		t.Error("N still opens a message")
 	}
-	if h.has("agent prompt lille-gubben-r") {
-		t.Errorf("a user message went to lille-gubben: %v", h.calls)
-	}
 }
 
 // M names the selected row, so herr-nilsson knows which task the user asks
@@ -610,9 +601,9 @@ func TestDashDanglingPRs(t *testing.T) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
 	}
-	m.ov.doc.Owners = map[int]string{44: "lille-gubben"}
+	m.ov.doc.Owners = map[int]string{44: "spec7-owner"}
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "#44 Orphan (carl) · ready, owner lille-gubben") {
+	if s := screenText(m); !strings.Contains(s, "#44 Orphan (carl) · ready, owner spec7-owner") {
 		t.Errorf("owners entry not shown:\n%s", s)
 	}
 	m.ov.doc.Owners = nil

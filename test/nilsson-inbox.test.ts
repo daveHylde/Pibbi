@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import inbox, { type HandoffWatch, ORCHESTRATOR_HANDOFF_AT, WORKER_HANDOFF_AT, collect, handoffDue, handoffFocus, handoffPrompt, ledgerPath, mailRoot, mailboxesFor, roleReminder, take, workerHandoffPrompt } from "../extensions/nilsson-inbox.ts";
+import inbox, { type HandoffWatch, WORKER_HANDOFF_AT, collect, handoffDue, ledgerPath, mailRoot, mailboxesFor, roleReminder, take, workerHandoffPrompt } from "../extensions/nilsson-inbox.ts";
 
 const MAIL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson/mail.sh");
 
@@ -161,7 +161,6 @@ test("roleReminder names herr-nilsson's skill and the repo's ledger, only for he
 	assert.equal(roleReminder("t7", env, "/s"), undefined);
 	assert.equal(roleReminder("merge-train", env, "/s"), undefined);
 	assert.equal(roleReminder("spec12-owner", env, "/s"), undefined);
-	assert.equal(roleReminder("lille-gubben-pibbi", env, "/s"), undefined);
 	assert.equal(
 		roleReminder("herr-nilsson-pibbi", env, "/s"),
 		`Compacted: re-read \`/s/herr-nilsson/SKILL.md\` (you are herr-nilsson-pibbi) and the ledger \`${agent}/herr-nilsson/<owner_repo>.md\`, then continue.`,
@@ -178,7 +177,7 @@ test("Pi refuses prompts while it compacts: mail waits until the compaction ends
 	const state = tmpState();
 	const agent = tmpState();
 	mail(state, ["claim", "herr-nilsson-x"], { pane: "w1:p1" });
-	mail(state, ["claim", "lille-gubben-x"], { pane: "w1:p1" });
+	mail(state, ["claim", "spec12-owner"], { pane: "w1:p1" });
 	mail(state, ["claim", "kid-box"], { pane: "w1:p1" });
 	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PI_CODING_AGENT_DIR: agent };
 	const h = harness(env, { idle: false }); // isIdle() is false while Pi compacts
@@ -252,10 +251,10 @@ test("mail.sh claim takes any herdr agent name, a ci-watch box too, and refuses 
 	assert.deepEqual(fs.readdirSync(root).sort(), ["ci-wR_p1", "herr-nilsson-pibbi", "spec12-owner", "t7"]);
 });
 
-test("an idle claimed pane is never woken with a drive: message, however long it sits", async (t) => {
+test("an idle claimed pane is never woken, however long it sits: only mail starts a turn", async (t) => {
 	t.mock.timers.enable({ apis: ["setInterval", "Date"] });
 	const state = tmpState();
-	mail(state, ["claim", "lille-gubben-x"], { pane: "w1:p1" });
+	mail(state, ["claim", "herr-nilsson-x"], { pane: "w1:p1" });
 	mail(state, ["claim", "spec12-owner"], { pane: "w1:p1" });
 	const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" });
 	h.start();
@@ -288,88 +287,60 @@ test("ledgerPath finds the repo's ledger in the agent dir, else undefined", () =
 	assert.equal(ledgerPath("x", { PI_CODING_AGENT_DIR: tmpState() }), undefined);
 });
 
-test("an orchestrator past 40k is prompted to hand off, and a later settle still past it hands off itself", () => {
-	assert.equal(ORCHESTRATOR_HANDOFF_AT, 40_000);
-	const env = { PI_CODING_AGENT_DIR: agentWithLedger() };
-	const ledger = path.join(env.PI_CODING_AGENT_DIR, "herr-nilsson", "daveHylde_X.md");
+test("herr-nilsson has no handoff threshold: its pane is never prompted or handed off, however big, a quoted kickoff included", () => {
 	const w: HandoffWatch = {};
-	assert.equal(handoffDue(w, ["lille-gubben-x"], [], 39_999, env), undefined);
-	assert.deepEqual(handoffDue(w, ["kid-box", "lille-gubben-x"], [], 41_600, env), { text: handoffPrompt("lille-gubben-x", 41_600) });
-	assert.equal(
-		handoffPrompt("lille-gubben-x", 41_600),
-		`Context at ~42k, past the orchestrator's 40k handoff point. Write the ledger now, then hand off to a fresh lille-gubben in this pane (\`auto-handoff\` skill, \`handoff_session\`) with the ledger as its brief and the focus "${handoffFocus("lille-gubben-x")}". Still past it at your next settle, this pane hands off itself.`,
-	);
-	assert.match(handoffFocus("lille-gubben-x"), /^you are lille-gubben-x, started by a handoff: read `[^`]*skills\/pibbi\/lille-gubben\/SKILL\.md` and carry on from the ledger \(Start\), reading only its open part$/);
-	assert.deepEqual(handoffDue(w, ["lille-gubben-x"], [], 42_000, env), { text: `/handoff-to ${ledger} ${handoffFocus("lille-gubben-x")}`, options: { expandPromptTemplates: true } });
-	assert.equal(handoffDue(w, ["lille-gubben-x"], [], 60_000, env), undefined, "one forced handoff");
-	// herr-nilsson's brief is lille-gubben's ledger of its repo.
-	const hn: HandoffWatch = { settled: true };
-	assert.match(handoffDue(hn, ["herr-nilsson-x"], [], 40_000, env)!.text, /^Context at ~40k[^\n]*The ledger is lille-gubben's: mail it now whatever the ledger lacks, then hand off to a fresh herr-nilsson in this pane/);
-	assert.equal(handoffDue(hn, ["herr-nilsson-x"], [], 41_000, env)!.text, `/handoff-to ${ledger} ${handoffFocus("herr-nilsson-x")}`);
+	for (const tokens of [40_000, 130_000, 200_000, 400_000]) {
+		assert.equal(handoffDue(w, ["herr-nilsson-x"], [], tokens), undefined, `${tokens}`);
+		assert.equal(handoffDue(w, ["herr-nilsson-x"], [kickoff], tokens), undefined, `${tokens} with a kickoff quoted in its mail`);
+	}
 });
 
-test("without a ledger the orchestrator is prompted again after each 10k, never forced", () => {
-	const env = { PI_CODING_AGENT_DIR: tmpState() };
-	const w: HandoffWatch = { settled: true };
-	assert.match(handoffDue(w, ["lille-gubben-x"], [], 40_000, env)!.text, /^Context at ~40k/);
-	assert.equal(handoffDue(w, ["lille-gubben-x"], [], 49_999, env), undefined);
-	assert.match(handoffDue(w, ["lille-gubben-x"], [], 50_000, env)!.text, /^Context at ~50k/);
-});
-
-test("a session whose first settle is already past the point records it: the next action needs 10k growth", () => {
-	const env = { PI_CODING_AGENT_DIR: agentWithLedger() };
-	const w: HandoffWatch = {};
-	assert.equal(handoffDue(w, ["lille-gubben-x"], [], 60_000, env), undefined);
-	assert.equal(handoffDue(w, ["lille-gubben-x"], [], 69_999, env), undefined);
-	assert.match(handoffDue(w, ["lille-gubben-x"], [], 70_000, env)!.text, /^Context at ~70k/);
+test("a session whose first settle is already past the point records it: the next prompt needs 10k growth", () => {
 	const worker: HandoffWatch = {};
-	assert.equal(handoffDue(worker, [], [kickoff], 140_000, env), undefined);
-	assert.match(handoffDue(worker, [], [kickoff], 150_000, env)!.text, /^Context at ~150k/);
+	assert.equal(handoffDue(worker, [], [kickoff], 140_000), undefined);
+	assert.equal(handoffDue(worker, [], [kickoff], 149_999), undefined);
+	assert.match(handoffDue(worker, [], [kickoff], 150_000)!.text, /^Context at ~150k/);
 });
 
 test("a session that already called handoff_session is left alone", () => {
-	const env = { PI_CODING_AGENT_DIR: agentWithLedger() };
 	const done = { type: "message", message: { role: "toolResult", toolName: "handoff_session", details: { handedOff: true } } };
 	const refused = { type: "message", message: { role: "toolResult", toolName: "handoff_session", details: {} } };
-	assert.equal(handoffDue({ settled: true, prompted: true }, ["lille-gubben-x"], [done], 50_000, env), undefined);
-	assert.equal(handoffDue({ settled: true, prompted: true }, ["lille-gubben-x"], [refused], 50_000, env)!.text.startsWith("/handoff-to "), true);
+	assert.equal(handoffDue({ settled: true }, [], [kickoff, done], 150_000), undefined);
+	assert.match(handoffDue({ settled: true }, [], [kickoff, refused], 150_000)!.text, /^Context at ~150k/);
 });
 
 test("an implementation session reporting to herr-nilsson is prompted past 130k, again after each 10k, never forced; other sessions never", () => {
 	assert.equal(WORKER_HANDOFF_AT, 130_000);
-	const env = { PI_CODING_AGENT_DIR: agentWithLedger() };
 	const w: HandoffWatch = {};
 	// A successor's brief keeps the kickoff phrase; herr-nilsson's re-point of a live session says it plainly.
 	const plain = { type: "message", message: { role: "user", content: "started by herr-nilsson-x" } };
-	assert.equal(handoffDue(w, [], [kickoff], 100_000, env), undefined);
-	assert.equal(handoffDue(w, [], [kickoff], 129_999, env), undefined);
-	// The session reads its own inbox (spec5-owner): not an orchestrator mailbox, so the kickoff decides.
-	assert.deepEqual(handoffDue(w, ["spec5-owner"], [kickoff, reply(130_000)], 130_000, env), { text: workerHandoffPrompt("started by the dispatcher for herr-nilsson-x", 130_000) });
+	assert.equal(handoffDue(w, [], [kickoff], 100_000), undefined);
+	assert.equal(handoffDue(w, [], [kickoff], 129_999), undefined);
+	// The session reads its own inbox (spec5-owner): no herr-nilsson mailbox, so the kickoff decides.
+	assert.deepEqual(handoffDue(w, ["spec5-owner"], [kickoff, reply(130_000)], 130_000), { text: workerHandoffPrompt("started by the dispatcher for herr-nilsson-x", 130_000) });
 	assert.equal(
 		workerHandoffPrompt("started by the dispatcher for herr-nilsson-x", 130_000),
 		"Context at ~130k, past the implementation session's 130k handoff point. At your next natural stop, hand off to a fresh session (`auto-handoff` skill) with RESUME.md as its brief, keeping the kickoff line verbatim in the brief and `started by the dispatcher for herr-nilsson-x` in the focus.",
 	);
-	assert.equal(handoffDue(w, [], [kickoff], 139_999, env), undefined);
-	assert.match(handoffDue(w, [], [kickoff], 140_000, env)!.text, /^Context at ~140k/);
-	assert.match(handoffDue({ settled: true }, [], [plain], 140_000, env)!.text, /`started by herr-nilsson-x` in the focus/);
-	assert.equal(handoffDue({ settled: true }, [], [reply(1), { type: "model_change" }], 200_000, env), undefined);
-	assert.equal(handoffDue({ settled: true }, ["t7"], [{ type: "message", message: { role: "assistant", content: "started by herr-nilsson-x" } }], 200_000, env), undefined);
-	// herr-nilsson's own successor is "started by a handoff", never an implementation session.
-	assert.equal(handoffDue({ settled: true }, [], [{ type: "message", message: { role: "user", content: handoffFocus("herr-nilsson-x") } }], 200_000, env), undefined);
+	assert.equal(handoffDue(w, [], [kickoff], 139_999), undefined);
+	assert.match(handoffDue(w, [], [kickoff], 140_000)!.text, /^Context at ~140k/);
+	assert.match(handoffDue(w, [], [kickoff], 200_000)!.text, /^Context at ~200k/, "prompted again, never a forced /handoff-to");
+	assert.match(handoffDue({ settled: true }, [], [plain], 140_000)!.text, /`started by herr-nilsson-x` in the focus/);
+	assert.equal(handoffDue({ settled: true }, [], [reply(1), { type: "model_change" }], 200_000), undefined);
+	assert.equal(handoffDue({ settled: true }, ["t7"], [{ type: "message", message: { role: "assistant", content: "started by herr-nilsson-x" } }], 200_000), undefined);
 });
 
-test("the extension prompts an idle orchestrator pane past 40k, then hands it off itself", async () => {
+test("the extension prompts an idle implementation session past 130k once per 10k, never handing it off itself", async () => {
 	const state = tmpState();
-	const agent = agentWithLedger();
-	mail(state, ["claim", "lille-gubben-x"], { pane: "w1:p1" });
-	let branch: unknown[] = [reply(10_000)];
+	mail(state, ["claim", "spec5-owner"], { pane: "w1:p1" });
+	let branch: unknown[] = [kickoff, reply(10_000)];
 	let pending = false;
-	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PI_CODING_AGENT_DIR: agent };
+	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PI_CODING_AGENT_DIR: agentWithLedger() };
 	const h = harness(env, { ctx: { hasPendingMessages: () => pending, sessionManager: { getBranch: () => branch }, getContextUsage: () => undefined } });
 	h.start();
 	h.emit("agent_settled", {});
 	await tick();
-	branch = [reply(45_000)];
+	branch = [kickoff, reply(135_000)];
 	h.emit("agent_settled", { aborted: true }); // Esc: the user is about to type
 	pending = true; // a queued prompt runs first
 	h.emit("agent_settled", {});
@@ -378,62 +349,62 @@ test("the extension prompts an idle orchestrator pane past 40k, then hands it of
 	pending = false;
 	h.emit("agent_settled", {});
 	await tick();
-	h.emit("agent_settled", {}); // ignored: the pane hands off itself
+	h.emit("agent_settled", {}); // ignored, still under the next 10k: no forced handoff
 	await tick();
 	h.stop();
-	assert.equal(h.sent[0].text.slice(0, 15), "Context at ~45k");
-	assert.equal(h.sent[0].options, undefined);
-	assert.deepEqual(h.sent[1], { text: `/handoff-to ${path.join(agent, "herr-nilsson", "daveHylde_X.md")} ${handoffFocus("lille-gubben-x")}`, options: { expandPromptTemplates: true } });
-	assert.equal(h.sent.length, 2);
+	assert.deepEqual(h.sent, [{ text: workerHandoffPrompt("started by the dispatcher for herr-nilsson-x", 135_000), options: undefined }]);
 });
 
 test("a new session or a compaction restarts the handoff watch", async () => {
 	const state = tmpState();
-	mail(state, ["claim", "herr-nilsson-x"], { pane: "w1:p1" });
-	let branch: unknown[] = [reply(10_000)];
+	mail(state, ["claim", "spec5-owner"], { pane: "w1:p1" });
+	let branch: unknown[] = [kickoff, reply(10_000)];
 	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PI_CODING_AGENT_DIR: agentWithLedger() };
 	const h = harness(env, { ctx: { hasPendingMessages: () => false, sessionManager: { getBranch: () => branch }, getContextUsage: () => undefined } });
 	const settle = async (tokens: number) => {
-		branch = [reply(tokens)];
+		branch = [kickoff, reply(tokens)];
 		h.emit("agent_settled", {});
 		await tick();
 	};
 	h.start();
 	await settle(10_000);
-	await settle(45_000); // prompted
+	await settle(135_000); // prompted
 	h.emit("session_compact");
-	await settle(45_000); // first settle after it, past the point: recorded, neither prompted nor forced
-	await settle(55_000); // prompted
+	await settle(135_000); // first settle after it, past the point: recorded, not prompted
+	await settle(145_000); // prompted
 	h.emit("session_start");
-	await settle(56_000); // first settle of a fresh session: recorded
-	await settle(66_000); // prompted
+	await settle(146_000); // first settle of a fresh session: recorded
+	await settle(156_000); // prompted
 	h.stop();
 	assert.deepEqual(
-		h.sent.map((s) => s.text.slice(0, 15)),
-		["Context at ~45k", "Compacted: re-r", "Context at ~55k", "Context at ~66k"],
+		h.sent.map((s) => s.text.slice(0, 16)),
+		["Context at ~135k", "Context at ~145k", "Context at ~156k"],
 	);
 });
 
-test("no handoff prompt for a pane without an orchestrator or kickoff, a headless session, a busy one or a stale ctx; pi's estimate stands in for a report", async () => {
+test("no handoff prompt for a pane without a kickoff (herr-nilsson's included), a headless session, a busy one or a stale ctx; pi's estimate stands in for a report", async () => {
 	const state = tmpState();
 	mail(state, ["claim", "t7"], { pane: "w1:p1" });
 	mail(state, ["claim", "herr-nilsson-x"], { pane: "w1:p2" });
-	let tokens = 30_000;
-	const ctx = (t?: number) => ({ hasPendingMessages: () => false, sessionManager: { getBranch: () => [] }, getContextUsage: () => ({ tokens: t ?? tokens }) });
-	const other = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { ctx: ctx(200_000) });
-	const headless = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p2" }, { hasUI: false, ctx: ctx(90_000) });
-	const outside = harness({ XDG_STATE_HOME: state }, { ctx: ctx(90_000) });
-	const busy = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p2" }, { idle: false, ctx: ctx(90_000) });
-	const stale = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p2" }, { idle: () => { throw new Error("stale ctx"); }, ctx: ctx(90_000) });
-	const empty = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p2" }, { ctx: { hasPendingMessages: () => false, sessionManager: { getBranch: () => [] }, getContextUsage: () => undefined } });
-	const nilsson = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p2", PI_CODING_AGENT_DIR: tmpState() }, { ctx: ctx() });
-	for (const h of [other, headless, outside, busy, stale, empty, nilsson]) h.emit("agent_settled", {});
+	mail(state, ["claim", "spec5-owner"], { pane: "w1:p3" });
+	let tokens = 100_000;
+	const ctx = (t?: number, branch: unknown[] = [kickoff]) => ({ hasPendingMessages: () => false, sessionManager: { getBranch: () => branch }, getContextUsage: () => ({ tokens: t ?? tokens }) });
+	const other = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { ctx: ctx(200_000, []) });
+	const headless = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p3" }, { hasUI: false, ctx: ctx(200_000) });
+	const outside = harness({ XDG_STATE_HOME: state }, { ctx: ctx(200_000) });
+	const busy = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p3" }, { idle: false, ctx: ctx(200_000) });
+	const stale = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p3" }, { idle: () => { throw new Error("stale ctx"); }, ctx: ctx(200_000) });
+	const empty = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p3" }, { ctx: { hasPendingMessages: () => false, sessionManager: { getBranch: () => [kickoff] }, getContextUsage: () => undefined } });
+	const nilsson = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p2", PI_CODING_AGENT_DIR: tmpState() }, { ctx: ctx(undefined, []) });
+	const worker = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p3", PI_CODING_AGENT_DIR: tmpState() }, { ctx: ctx() });
+	const all = [other, headless, outside, busy, stale, empty, nilsson, worker];
+	for (const h of all) h.emit("agent_settled", {});
 	await tick();
-	tokens = 61_000;
-	for (const h of [other, headless, outside, busy, stale, empty, nilsson]) h.emit("agent_settled", {});
+	tokens = 131_000;
+	for (const h of all) h.emit("agent_settled", {});
 	await tick();
-	assert.deepEqual([...other.sent, ...headless.sent, ...outside.sent, ...busy.sent, ...stale.sent, ...empty.sent], []);
-	assert.match(nilsson.sent[0].text, /^Context at ~61k[^\n]*fresh herr-nilsson/);
+	assert.deepEqual([...other.sent, ...headless.sent, ...outside.sent, ...busy.sent, ...stale.sent, ...empty.sent, ...nilsson.sent], []);
+	assert.match(worker.sent[0].text, /^Context at ~131k, past the implementation session's/);
 });
 
 test("mail.sh send to a pane without a mailbox refuses while its selection dialog is open, else prompts", () => {

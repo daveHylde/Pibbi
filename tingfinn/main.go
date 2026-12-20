@@ -32,9 +32,9 @@ func main() {
 		fs.PrintDefaults()
 	}
 	repo := fs.String("repo", "", "repository as owner/name (default: the current directory's)")
-	decisions := fs.String("decisions", "", "herr-nilsson's decisions file (schema: README.md)") // coverage-ignore: main has no test; dash tests drive both paths through New
-	sessions := fs.String("sessions", "", "the dispatcher's sessions file (schema: README.md)")  // coverage-ignore: main has no test; dash tests drive both paths through New
-	script := fs.String("train", "", "merge-train.sh to run as this board's child, reporting to lille-gubben (run from the repo's checkout)")
+	decisions := fs.String("decisions", "", "herr-nilsson's decisions file (schema: README.md)")                                                                                                // coverage-ignore: main has no test; dash tests drive both paths through New
+	sessions := fs.String("sessions", "", "the dispatcher's sessions file (schema: README.md)")                                                                                                 // coverage-ignore: main has no test; dash tests drive both paths through New
+	script := fs.String("train", "", "merge-train.sh to run as this board's child, reporting each PR to its owning session, else herr-nilsson (run from the repo's checkout)")                  // coverage-ignore: main has no test
 	dispatch := fs.String("dispatch", "", "herr-nilsson's dispatch.sh to run as this board's child, starting the plan's work (needs --decisions and --sessions; run from the repo's checkout)") // coverage-ignore: main has no test
 	capacity := fs.String("capacity", "", "herr-nilsson's capacity.sh: show the machine's capacity line on the board")                                                                          // coverage-ignore: main has no test
 	remind := fs.Duration("remind", dash.DefaultRemind, "re-ping the user about the top waiting item this often; 0 = never")
@@ -90,7 +90,7 @@ func runTrain(script, repo string, p *tea.Program) func() {
 		fmt.Fprintln(os.Stderr, "tingfinn: merge train:", err)
 		return func() {}
 	}
-	cfg := train.Config{Script: script, Notify: nilsson.LilleGubbenAgent(repo), Dir: dir,
+	cfg := train.Config{Script: script, Notify: nilsson.NilssonAgent(repo), Dir: dir, // coverage-ignore: main has no test; the train resolves each PR's owner, herr-nilsson the fallback
 		Log: filepath.Join(state, "train.log"), Retry: 30 * time.Second}
 	return supervise(cfg, p) // coverage-ignore: main has no test
 }

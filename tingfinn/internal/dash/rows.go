@@ -633,8 +633,8 @@ func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
 	return out
 }
 
-// isWizardTab reports whether label is a tab lille-gubben opened for the user's
-// own steps ("wizard: <slug>" or "you: <task>").
+// isWizardTab reports whether label is a tab opened for the user's own steps
+// ("wizard: <slug>" or "you: <task>").
 func isWizardTab(label string) bool {
 	l := strings.ToLower(label)
 	return strings.HasPrefix(l, "wizard:") || strings.HasPrefix(l, "you:")

@@ -57,7 +57,7 @@ It keeps running while the queue is empty, for 12 hours (`--hours`). Check it wi
 (see the script's header), and to `--notify` only when the PR has none; without `--notify` an unowned PR's report goes
 to `herr-nilsson-<repo>`. Without herdr, read the log.
 Under `/herr-nilsson`, the work board (tingfinn `--train`) runs the train as its child instead, reporting to
-lille-gubben, and stops it when it quits.
+herr-nilsson for PRs no session owns, and stops it when it quits.
 
 ### status.json
 
@@ -75,7 +75,7 @@ The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/sta
   "started_at": "2026-12-18T08:00:00Z",
   "stops_at": "2026-12-18T20:00:00Z",
   "queue": [
-    { "pr": 42, "title": "Add feature", "merge_state": "BLOCKED", "ci": "running", "notify": "lille-gubben-r" }
+    { "pr": 42, "title": "Add feature", "merge_state": "BLOCKED", "ci": "running", "notify": "herr-nilsson-r" }
   ],
   "next": 42,
   "last_merged": { "pr": 40, "at": "2026-12-18T09:30:00Z" },

@@ -114,8 +114,8 @@ and Pibbi leaves it alone.
   present and installs the missing ones with your consent; nothing else depends
   on them.
 - **Optional, for `/herr-nilsson`'s work board:** Go 1.24 or newer. The first
-  `/herr-nilsson` builds `tingfinn` with it; without Go herr-nilsson and
-  lille-gubben run without tingfinn, the board.
+  `/herr-nilsson` builds `tingfinn` with it; without Go herr-nilsson runs without
+  tingfinn, the board, and with it the merge train and the dispatcher.
 - **Optional, for [copy-last](#copy-last):** one clipboard tool — `wl-copy`
   (Wayland), `xclip` (X11), `termux-clipboard-set` (Termux); macOS and WSL have
   one built in. Pibbi picks whichever fits your session and never installs it.
@@ -262,7 +262,7 @@ Two presets ship, and `developer` is the default.
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
 | `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all ten | icons, LSP, DAP, jev |
-| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `lille-gubben`, `merge-train`, `wizard`, `grill-with-docs`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
+| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `merge-train`, `wizard`, `grill-with-docs`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
 
 - `/role` rotates to the next role, `/role <name>` picks one, `/role list`
   shows every role, marks the active and the default one, and lists any
@@ -775,9 +775,8 @@ workflows) get neither footer nor threshold compaction.
 This extension never nudges the agent to hand off. Handing off is for the move
 from planning to implementation: the `auto-handoff` skill does it once
 `/to-tickets` has published tickets, kicked off with `/implement-spec` (a lone
-ticket too). herr-nilsson and lille-gubben, and lille-gubben's implementation
-sessions, are the exception: their inbox extension prompts them to hand off,
-past 40k and 130k (Session inboxes).
+ticket too). herr-nilsson's implementation sessions are the exception: their
+inbox extension prompts them to hand off past 130k (Session inboxes).
 
 `/marathon` toggles threshold compaction off for this session, so context runs
 to the full window.
@@ -886,9 +885,8 @@ No model turn polls, and an idle pane is never woken: only mail starts a turn.
 After a compaction, a herr-nilsson pane gets a reminder with its mail to
 re-read its skill and the ledger; other sessions get none.
 herr-nilsson's rules and pauses live in a standing orders file
-(`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that lille-gubben reads each pass
-and that `capacity.sh` holds on (`- pause:`), so no
-rule costs lille-gubben a relay turn.
+(`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that `capacity.sh`, and with
+it the dispatcher, holds on (`- pause:`), so a pause needs no mail.
 `skills/pibbi/herr-nilsson/ci-watch.sh <pr>` waits for a PR's checks in the
 background and mails the pane that started it `ci #<pr>: green` or
 `ci #<pr>: red …`; a session this extension does not wake (a subagent,
@@ -897,21 +895,16 @@ another harness) starts it with `HERDR_PANE_ID` unset and checks in with
 
 Pi refuses any prompt while it compacts, so mail waits in the mailbox until the
 compaction ends. A compaction may also drop the long skill text these sessions
-started from: after each one, a herr-nilsson or lille-gubben pane is told to
-re-read its skill and the repo's ledger before it continues.
+started from: after each one, a herr-nilsson pane is told to re-read its skill
+and the repo's ledger before it continues.
 
-An orchestrator mostly routes mail, so it should run small: once a run settles
-at 40k context or more, a herr-nilsson or lille-gubben pane is told to see the
-ledger written and hand off to a fresh session in its pane, the ledger its
-brief. Still past 40k when that turn settles, the extension starts the handoff
-itself (`/handoff-to` the ledger, with a focus naming the role); with no ledger
-yet it prompts again after each further 10k. An implementation session
-reporting to herr-nilsson (its branch holds a kickoff saying `started by the
-dispatcher for herr-nilsson-<repo>` or `started by herr-nilsson-<repo>`) is told
-past 130k to hand off at its next natural stop, again after each further 10k,
-never forced. A session whose first settle is already past
-its point only records the size, and a new session or a compaction starts the
-count again.
+herr-nilsson has no handoff point: a long run compacts, and the reminder above
+brings it back. An implementation session reporting to herr-nilsson (its branch
+holds a kickoff saying `started by the dispatcher for herr-nilsson-<repo>` or
+`started by herr-nilsson-<repo>`) is told past 130k to hand off at its next
+natural stop, again after each further 10k, never forced. A session whose first
+settle is already past its point only records the size, and a new session or a
+compaction starts the count again.
 
 ### Pruning sessions and memory debris
 
@@ -1108,7 +1101,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
 vendored into `skills/` — 40 skills, MIT, upstream commit recorded in
 [`THIRD-PARTY.md`](THIRD-PARTY.md), with Pibbi's own skills beside them in
-`skills/pibbi/` (49 in total). Nothing is required from you: they are
+`skills/pibbi/` (48 in total). Nothing is required from you: they are
 discoverable as `/<name>` and `/skill:<name>` (and advertised to the model when
 the skill is model-invocable) as soon as the package loads.
 
@@ -1118,7 +1111,7 @@ the skill is model-invocable) as soon as the package loads.
 | `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
 | `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
-| `pibbi/` | 9 | Pibbi's own: `shippediduda`, `spec-branch`, `auto-handoff`, `catch`, `herr-nilsson`, `lille-gubben`, `spin-up-local`, `stop-local`, `merge-train` |
+| `pibbi/` | 8 | Pibbi's own: `shippediduda`, `spec-branch`, `auto-handoff`, `catch`, `herr-nilsson`, `spin-up-local`, `stop-local`, `merge-train` |
 
 The everyday loop, out of the box:
 

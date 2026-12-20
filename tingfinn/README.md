@@ -1,9 +1,10 @@
 # tingfinn
 
 The work board of `/herr-nilsson`'s organisation: one repo's agent sessions, open PRs and who owns
-them, merge train and what waits on you, in one terminal screen beside herr-nilsson, in the pane of the same name
-below lille-gubben. Everything the organisation does goes through it: lille-gubben, head of operations, curates it
-and reads it back with `tingfinn snapshot`; herr-nilsson starts it; you can also run it by hand.
+them, merge train and what waits on you, in one terminal screen beside herr-nilsson, in the pane of the same name.
+Everything the organisation does goes through it: herr-nilsson starts it, writes its decisions file and reads it back
+with `tingfinn snapshot`; it runs the merge train and the dispatcher, which writes its sessions file; you can also run
+it by hand.
 
 ## Run
 
@@ -19,9 +20,8 @@ and reads it back with `tingfinn snapshot`; herr-nilsson starts it; you can also
 - `--repo owner/name` picks the repo; default is the current directory's. `--decisions` and `--sessions` (the board
   files, see The board files) are optional: without both the dashboard shows only the live parts; a file not written
   yet reads as empty.
-- `--train <path>/merge-train.sh` makes the dashboard run the repo's merge train itself, reporting to lille-gubben
-  (`lille-gubben-<repo>`); start
-  it from the repo's checkout. The train starts with the dashboard, or, while another train holds the repo's lock,
+- `--train <path>/merge-train.sh` makes the dashboard run the repo's merge train itself, reporting each PR to
+  its owning session, else to herr-nilsson (`herr-nilsson-<repo>`); start it from the repo's checkout. The train starts with the dashboard, or, while another train holds the repo's lock,
   once that one stops. After an early exit it restarts 30 s later; after its own 12 h stop it stays stopped. Killing
   the train by hand therefore only restarts it. Three refusals in a row (exit 2, such as `gh` failing) end it. Its
   output goes to `train.log` in its state dir. Quitting the dashboard stops it. `e` runs `ready-gate.sh` from beside the same script; without
@@ -52,7 +52,7 @@ Loads the board once (files, herdr, GitHub, capacity) and prints it as Markdown,
 colour or scrolling, then exits. It keeps what the screen leaves out for agents: the capacity and `merge mode:` lines
 instead of the dashboard, each kid's issue, state, PR, ask and next step on its tab, plan steps as written, and a
 **Merge train** section (state, queue, next to land, last merged and pulled, PRs queued off the train). Takes `--repo`,
-`--decisions` and `--sessions` like the screen. lille-gubben runs it at the start of every Drive pass and whenever it needs the overview.
+`--decisions` and `--sessions` like the screen. herr-nilsson runs it whenever it needs the overview.
 
 ## What it shows
 
@@ -75,8 +75,8 @@ At the top, a dashboard of cards side by side, as many to a row as the pane hold
 
 Then sections: **Waiting on you** (its heading highlighted with the count while anything waits), **Upcoming**, **Tabs**, **Open PRs**,
 **Plan ahead**, **Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage` issues no
-kid holds. Issues that are not ready for an agent are herr-nilsson's to take you through; `ready-for-agent` ones are
-lille-gubben's.
+kid holds. Issues that are not ready for an agent are herr-nilsson's to take you through; `ready-for-agent` ones go on the
+`plan`.
 
 - **Tabs**: one line each: its agent's herdr state as a coloured mark, in herdr's colours: `●` working (yellow),
   `▲` blocked (red), `✔` done (cyan), `○` idle (green), `?` unknown (grey); then `[n]` and the tab's label, and
@@ -87,7 +87,7 @@ lille-gubben's.
   wizard before it merges, and the merge train pulls it if queued). With the board files loaded, each line ends with `owner <who>`: the worker
   listing the PR, its `owners` entry, `waiting on you` (a waiting item names it), `verification` (labelled `needs-human`) or `merge train` (queued). A PR
   with none of these is **dangling**: a red `!` and `dangling: no owner` first. Nothing should dangle;
-  lille-gubben adopts or raises every one.
+  herr-nilsson raises every one with you.
 - **Plan ahead**: herr-nilsson's steps in plain language, numbered, the parenthesised references at their end
   (issues, tickets, `parallel with …`) dimmed.
 

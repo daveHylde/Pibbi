@@ -18,14 +18,11 @@
  * reminder to re-read its skill and the ledger, delivered with the mail. Other mailboxes get no reminder. An idle pane
  * is never woken: only mail starts a turn.
  *
- * Handoff: an orchestrator mostly routes mail, so it should run small. Once a run settles (not after Esc, nothing
- * queued) in a pane reading a herr-nilsson-* or lille-gubben-* mailbox at ORCHESTRATOR_HANDOFF_AT (40k) context or
- * more, the session is told to see the ledger written and hand off to a fresh one in its pane, the ledger its brief.
- * Still past it at a later settle (the prompt ignored), the extension starts the handoff itself: `/handoff-to <ledger>`
- * with a focus naming the role (prompted again after another HANDOFF_STEP, 10k, while no ledger exists). An
- * implementation session (its branch holds a kickoff naming herr-nilsson, `started by [the dispatcher for] herr-nilsson-<repo>`) is prompted past
- * WORKER_HANDOFF_AT (130k), again after each further 10k, never forced. A session whose first settle is already past
- * its point only records the size; a new session or a compaction restarts the count.
+ * Handoff: herr-nilsson has no handoff threshold: it relies on compaction and the reminder above, and a pane reading
+ * a herr-nilsson-* mailbox is never prompted. An implementation session (its branch holds a kickoff naming
+ * herr-nilsson, `started by [the dispatcher for] herr-nilsson-<repo>`) is prompted once a run settles (not after Esc,
+ * nothing queued) past WORKER_HANDOFF_AT (130k), again after each further HANDOFF_STEP (10k), never forced. A session
+ * whose first settle is already past its point only records the size; a new session or a compaction restarts the count.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -90,9 +87,6 @@ export function collect(root: string, pane: string): string | undefined {
 /** Pibbi's skills folder, beside this extension's. */
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi");
 
-/** The roles whose sessions run from a long skill and keep their state in the ledger: the handoff watch's orchestrators. */
-const ROLES = ["herr-nilsson", "lille-gubben"];
-
 /**
  * The after-compaction reminder for mailbox `name`: re-read herr-nilsson's skill and the repo's ledger. undefined for a
  * mailbox that is no herr-nilsson-<repo>. The ledger is the agent dir's herr-nilsson/<owner>_<repo>.md for that repo,
@@ -121,27 +115,11 @@ export function ledgerPath(repo: string, env: NodeJS.ProcessEnv = process.env): 
 	}
 }
 
-/** Context size at which an orchestrator (herr-nilsson, lille-gubben) is told to hand off. */
-export const ORCHESTRATOR_HANDOFF_AT = 40_000;
-
 /** Context size at which an implementation session reporting to herr-nilsson is told to hand off. */
 export const WORKER_HANDOFF_AT = 130_000;
 
 /** Growth since the last handoff prompt before the next one. */
 const HANDOFF_STEP = 10_000;
-
-/** The focus of orchestrator `name`'s successor: who it is and how it starts. */
-export function handoffFocus(name: string, skills = SKILLS): string {
-	const role = ROLES.find((r) => name.startsWith(`${r}-`))!;
-	return `you are ${name}, started by a handoff: read \`${path.join(skills, role, "SKILL.md")}\` and carry on from the ledger (Start), reading only its open part`;
-}
-
-/** The prompt telling orchestrator `name` (its mailbox) at `tokens` context to hand off. */
-export function handoffPrompt(name: string, tokens: number): string {
-	const role = ROLES.find((r) => name.startsWith(`${r}-`));
-	const ledger = role === "lille-gubben" ? "Write the ledger now" : "The ledger is lille-gubben's: mail it now whatever the ledger lacks";
-	return `Context at ~${Math.round(tokens / 1000)}k, past the orchestrator's 40k handoff point. ${ledger}, then hand off to a fresh ${role} in this pane (\`auto-handoff\` skill, \`handoff_session\`) with the ledger as its brief and the focus "${handoffFocus(name)}". Still past it at your next settle, this pane hands off itself.`;
-}
 
 /** The prompt telling an implementation session whose kickoff says `started` (`started by … herr-nilsson-<repo>`) to hand off. */
 export function workerHandoffPrompt(started: string, tokens: number): string {
@@ -169,46 +147,35 @@ const handedOff = (branch: unknown[]) =>
 	branch.some((e: any) => e?.type === "message" && e.message?.role === "toolResult" && e.message.toolName === "handoff_session" && e.message.details?.handedOff);
 
 /**
- * One session's handoff watch: whether it has settled once, the context size of its last prompt (or of a first settle
- * already past the point), whether it was prompted, whether it was handed off.
+ * One session's handoff watch: whether it has settled once, and the context size of its last prompt (or of a first
+ * settle already past the point).
  */
-export type HandoffWatch = { settled?: boolean; last?: number; prompted?: boolean; forced?: boolean };
+export type HandoffWatch = { settled?: boolean; last?: number };
 
 /**
  * What a settle at `tokens` context sends, in a pane reading mailboxes `names` whose session branch is `branch`; it
- * updates `watch`. An orchestrator (herr-nilsson-*, lille-gubben-*) past ORCHESTRATOR_HANDOFF_AT is prompted to hand
- * off; still past it at a later settle, its handoff starts as `/handoff-to <ledger> <focus>` (prompted again after
- * HANDOFF_STEP while no ledger exists). An implementation session (a kickoff naming herr-nilsson on its branch) past
- * WORKER_HANDOFF_AT is prompted, again after each HANDOFF_STEP. A session's first settle already past its point only
- * records the size, so a fresh one starting big (a long ledger read) gets HANDOFF_STEP first. undefined: nothing due.
+ * updates `watch`. An implementation session (a kickoff naming herr-nilsson on its branch) past WORKER_HANDOFF_AT is
+ * prompted, again after each HANDOFF_STEP; a herr-nilsson pane never is (no handoff threshold: compaction). A session's
+ * first settle already past its point only records the size, so a fresh one starting big gets HANDOFF_STEP first.
+ * undefined: nothing due.
  */
 export function handoffDue(
 	watch: HandoffWatch,
 	names: string[],
 	branch: unknown[],
 	tokens: number,
-	env: NodeJS.ProcessEnv = process.env,
-): { text: string; options?: { expandPromptTemplates: true } } | undefined {
-	const name = names.find((n) => ROLES.some((r) => n.startsWith(`${r}-`)));
-	const role = ROLES.find((r) => name?.startsWith(`${r}-`));
-	const sender = name ? undefined : kickoffSender(branch);
-	const point = name ? ORCHESTRATOR_HANDOFF_AT : sender ? WORKER_HANDOFF_AT : Infinity;
+): { text: string } | undefined {
+	const sender = names.some((n) => n.startsWith("herr-nilsson-")) ? undefined : kickoffSender(branch);
 	const first = !watch.settled;
 	watch.settled = true;
-	if (tokens < point || watch.forced || handedOff(branch)) return undefined;
+	if (!sender || tokens < WORKER_HANDOFF_AT || handedOff(branch)) return undefined;
 	if (first) {
 		watch.last = tokens;
 		return undefined;
 	}
-	const ledger = name && watch.prompted ? ledgerPath(name.slice(role!.length + 1), env) : undefined;
-	if (ledger) {
-		watch.forced = true;
-		return { text: `/handoff-to ${ledger} ${handoffFocus(name!)}`, options: { expandPromptTemplates: true } };
-	}
 	if (tokens < (watch.last ?? 0) + HANDOFF_STEP) return undefined;
 	watch.last = tokens;
-	watch.prompted = true;
-	return { text: name ? handoffPrompt(name, tokens) : workerHandoffPrompt(sender!, tokens) };
+	return { text: workerHandoffPrompt(sender, tokens) };
 }
 
 export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: NodeJS.ProcessEnv } = {}) {
@@ -253,8 +220,8 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 				if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
 				const branch = ctx.sessionManager.getBranch();
 				const tokens = reportedTokens(branch as never) ?? ctx.getContextUsage()?.tokens ?? 0;
-				const due = handoffDue(watch, mailboxesFor(root, pane).map((dir) => path.basename(dir)), branch, tokens, env);
-				if (due) pi.sendUserMessage(due.text, due.options);
+				const due = handoffDue(watch, mailboxesFor(root, pane).map((dir) => path.basename(dir)), branch, tokens);
+				if (due) pi.sendUserMessage(due.text);
 			} catch {} // session replaced meanwhile (handoff): its ctx is stale
 		}, 0);
 	});
