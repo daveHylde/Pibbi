@@ -124,7 +124,7 @@ herdr, any harness, any machine.
 
 - **Find kids**: `herdr agent list`, then `herdr --machine <label> agent list` for each label in `herdr machine list`, filtered to the repo's workspace and folders.
 - **Address** a kid by its live agent name, else its pane ID, plus `--machine <label>` off this machine.
-- **Send**: `herdr [--machine <label>] agent prompt <kid> "from lille-gubben: …"`, then end your turn.
+- **Send**: a local kid with `<mail> send <kid> "from lille-gubben: …"` (it refuses with `agent_blocked`, exit 3, when the kid shows an open selection dialog); a remote kid with `herdr --machine <label> agent prompt <kid> "from lille-gubben: …"`. Then end your turn. Never chain a throwaway `agent prompt` in a shell line.
 - **Replies**: a local kid answers with `<mail> send lille-gubben-<repo> 'from <name>: …'`, landing in your inbox. **Never poll**: you wait on mail and notifications, never a check loop (`sleep`, `watch`, a repeated `gh` or `agent read`). A wait you must run yourself is long, 10 minutes or more, shorter only when a deadline needs it. A remote kid can't reach you: send with `--wait --timeout <ms>` (600000 or more), then `herdr --machine <label> agent read <kid> --source recent-unwrapped --lines 120`.
 - **To herr-nilsson**: always `<mail> send herr-nilsson-<repo> 'from lille-gubben: …'`, never `herdr agent prompt`: the user types in its pane.
 - **`agent_blocked`**: the kid waits on its own dialog. Never answer it; mark it waiting on the user and put it on Waiting on you, its tab as the place.

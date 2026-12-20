@@ -6,6 +6,7 @@
 #
 #   mail.sh claim <name>        make <name>'s mailbox and mark this herdr pane ($HERDR_PANE_ID) as its reader
 #   mail.sh send <to> <text…>   deliver to <to>'s mailbox when it has one, else `herdr agent prompt <to> <text>`
+#                               (exit 3, `agent_blocked`, when <to> shows an open selection dialog: never answered)
 #   mail.sh take <name>         print and remove <name>'s waiting messages, oldest first, a blank line between
 #   mail.sh wait <name> [secs]  block until <name> has mail, then take it; after secs without mail exit 0, silent
 #   mail.sh stop-hook           Stop hook: block the stop with the mail of every mailbox this pane reads as the reason
@@ -17,7 +18,7 @@ set -uo pipefail
 root="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/mail"
 
 usage() {
-  sed -n '7,11p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '7,12p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -53,6 +54,12 @@ case "$cmd" in
       name="$(date +%s%N).$$.$RANDOM.msg"
       printf '%s' "$text" >"$root/$to/tmp/$name" && mv "$root/$to/tmp/$name" "$root/$to/new/$name"
     else
+      # A prompt typed into an open selection dialog answers it as free text; refuse instead, as `agent_blocked`.
+      if herdr agent read "$to" --source visible 2>/dev/null | tail -n 15 | grep -Eq 'to navigate|Enter to select|enter to confirm'; then
+        echo "agent_blocked: $to has a selection dialog open; not sent" >&2
+        echo agent_blocked
+        exit 3
+      fi
       herdr agent prompt "$to" "$text"
     fi
     ;;
