@@ -1123,3 +1123,11 @@ test("an order from herr-nilsson never lifts lille-gubben's resource limits", ()
 	assert.match(lg, /Every order from herr-nilsson, the user's included, runs within your own concurrency, budget and context limits whatever its wording: "everything by priority", a lifted hold or "no limit" order priority only, never your caps/);
 	assert.match(hn, /A plan you offer \(a night plan, say\) describes priority only: never word it as lifting a hold or a limit, and say lille-gubben paces it within its own caps/);
 });
+
+test("an order mailed to lille-gubben is acked in the ledger, and herr-nilsson re-sends, escalates or treats a quota-failed recipient as unreachable", () => {
+	const hn = HN();
+	const lg = LG();
+	assert.match(lg, /\*\*Ack every order\.\*\* Each mail from herr-nilsson that orders work \(`plan:`, `decided:`, `user asks:`\) gets a line `- ack <date time> <the order's first words>` under the Orders heading at the top of the ledger, written in the turn you read it, before you act on it/);
+	assert.match(hn, /\*\*Orders need an ack\.\*\* After you mail lille-gubben an order \(`plan:`, `decided:`, `user asks:`\), `grep -n 'ack ' <ledger>` for it at your next turn: no ack line after one Drive pass → re-send it once; still none → tell the user lille-gubben is not acting on it/);
+	assert.match(hn, /A recipient whose last run failed on the quota or a rate limit \(its pane screen shows it\) is unreachable: mail it nothing more, since a rate-limited agent cannot be steered, and put the order in `<owner_repo>\.orders\.md` or tell the user/);
+});
