@@ -75,6 +75,18 @@ test("mail.sh take and stop-hook hand the mail over once; claim needs a herdr pa
 	assert.equal(mail(state, ["wait", "n"]), "z\n");
 });
 
+test("mail.sh stop-hook drains every mailbox this pane reads, not only the first", () => {
+	const state = tmpState();
+	mail(state, ["claim", "a"], { pane: "w1:p1" });
+	mail(state, ["claim", "ci-w1_p1"], { pane: "w1:p1" });
+	mail(state, ["send", "a", "from a"]);
+	mail(state, ["send", "ci-w1_p1", "ci #7: green"]);
+	const out = JSON.parse(mail(state, ["stop-hook"], { pane: "w1:p1", input: "{}" }));
+	assert.equal(out.decision, "block");
+	assert.deepEqual(out.reason.split("\n\n").sort(), ["ci #7: green", "from a"]);
+	assert.equal(mail(state, ["stop-hook"], { pane: "w1:p1", input: "{}" }), "");
+});
+
 /** A drive check that always reports `prs: #1 new`, as drive-check.sh does when the org changed. */
 const changed: DriveCheck = async () => ({ code: 0, out: "prs: #1 new\n" });
 
