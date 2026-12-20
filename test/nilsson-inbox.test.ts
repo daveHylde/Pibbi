@@ -331,7 +331,7 @@ test("one drive check runs at a time, and its wake waits out a compaction", asyn
 	h.emit("session_compact_failed");
 	await tick();
 	h.stop();
-	assert.equal(h.sent[0].text, driveWake("issues: #3 new"));
+	assert.equal(h.sent[0].text, `drive: issues: #3 new\n\n${DRIVE_WAKE}`);
 });
 
 test("runDriveCheck reports the script's exit code and output; a command that cannot start counts as an error", async () => {
