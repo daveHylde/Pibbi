@@ -144,6 +144,34 @@ export function pinDrift(packageJsonPath = PACKAGE_JSON, installedRoot = join(di
 	return notes;
 }
 
+/** The commit the Pibbi install at `root` is on, or undefined when it is not a git checkout. */
+export function installHead(root = dirname(PACKAGE_JSON)): string | undefined {
+	if (!existsSync(join(root, ".git"))) return undefined;
+	try {
+		return execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+	} catch {
+		return undefined;
+	}
+}
+
+/** What a live session says when `pi update` moved the install past the commit it loaded (`loaded` is its commit at load). */
+export function staleSessionNote(loaded: string | undefined, current: string | undefined): string | undefined {
+	if (loaded === undefined || current === undefined || loaded === current) return undefined;
+	return "Pibbi was updated since this session started — restart pi: this session still runs the old extensions, rules and agent types.";
+}
+
+/** Call the returned check each turn: it notifies once, when the install at `root` has moved past the commit it was created on. */
+export function staleSessionWatch(notify: (note: string) => void, root = dirname(PACKAGE_JSON)): () => void {
+	const loaded = installHead(root);
+	let said = false;
+	return () => {
+		const note = said ? undefined : staleSessionNote(loaded, installHead(root));
+		if (note === undefined) return;
+		said = true;
+		notify(note);
+	};
+}
+
 /**
  * A git-installed Pibbi (`<agentDir>/git/…`) that is behind its upstream or carries local edits: the running
  * skills and rules are then not the merged ones. A dev checkout outside `<agentDir>/git` is never reported.

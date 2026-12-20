@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { parseHostConfig } from "../extensions/host-config.ts";
-import { applyDefaults, installStaleness, looseResources, mergeJsonFile, missingKeys, missingSettings, pinDrift, SETTINGS_DEFAULTS } from "../extensions/host-setup.ts";
+import { applyDefaults, installHead, installStaleness, staleSessionNote, staleSessionWatch, looseResources, mergeJsonFile, missingKeys, missingSettings, pinDrift, SETTINGS_DEFAULTS } from "../extensions/host-setup.ts";
 
 test("missingSettings: reports absent keys only, never a differing value", () => {
 	const missing = missingSettings({ theme: "solarized", quietStartup: true });
@@ -188,4 +188,32 @@ test("parseHostConfig: bad shapes degrade to the published defaults", () => {
 		hiddenSkillsByPath: [{ path: "~/x", skills: ["b"] }],
 		allowLooseResources: [],
 	});
+});
+
+test("staleSessionNote: a session says to restart once the install's commit moves past the one it loaded; a dev checkout or non-git root says nothing", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "pibbi-loaded-"));
+	const git = (...args: string[]) =>
+		assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir }).status, 0, args.join(" "));
+	assert.equal(installHead(dir), undefined, "not a git install");
+	git("init", "-q", "-b", "main");
+	await writeFile(join(dir, "a.md"), "one\n");
+	git("add", ".");
+	git("commit", "-q", "-m", "one");
+	const loaded = installHead(dir);
+	assert.match(loaded ?? "", /^[0-9a-f]{40}$/);
+	assert.equal(staleSessionNote(loaded, installHead(dir)), undefined, "unchanged");
+	await writeFile(join(dir, "a.md"), "two\n");
+	git("commit", "-q", "-am", "two");
+	assert.match(staleSessionNote(loaded, installHead(dir)) ?? "", /Pibbi was updated since this session started — restart pi/);
+	assert.equal(staleSessionNote(undefined, installHead(dir)), undefined, "a session that could not read its commit stays quiet");
+
+	const notes: string[] = [];
+	const check = staleSessionWatch((note) => notes.push(note), dir);
+	check();
+	assert.deepEqual(notes, [], "nothing moved since the watch began");
+	await writeFile(join(dir, "a.md"), "three\n");
+	git("commit", "-q", "-am", "three");
+	check();
+	check();
+	assert.equal(notes.length, 1, "said once, not every turn");
 });
