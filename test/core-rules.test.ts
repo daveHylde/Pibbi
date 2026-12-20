@@ -42,6 +42,14 @@ test("the rendered rule set carries the absorbed global rules", () => {
 	}
 });
 
+test("a usage-limit or rate-limit error stops the work: report the reset time, never retry", () => {
+	const body = CORE_RULES.find((rule) => rule.id === "process-waits")?.body ?? "";
+	expect(body.includes("usage-limit or rate-limit error (e.g. the 5-hour banner): stop at once")).toBe(true);
+	expect(body.includes("report the reset time")).toBe(true);
+	expect(body.includes("never retry or send \"continue\"")).toBe(true);
+	expect([...SUBAGENT_RULES].includes("process-waits")).toBe(true);
+});
+
 test("general-purpose subagents only make fully specified mechanical writes", () => {
 	const body = CORE_RULES.find((rule) => rule.id === "main-thread-writes")?.body ?? "";
 	expect(body.includes("General-purpose subagents only make small, fully specified mechanical writes")).toBe(true);
@@ -106,8 +114,8 @@ test("the dispatch rule lists each tier the active profile declares, with its mo
 	expect(runWith(undefined, undefined, providerless).pibbi_subagent_dispatch).toBe(shipped);
 });
 
-test("the always-on rule context stays under 5080 B", () => {
-	expect(Buffer.byteLength(rendered(), "utf8") < 5080).toBe(true);
+test("the always-on rule context stays under 5300 B", () => {
+	expect(Buffer.byteLength(rendered(), "utf8") < 5300).toBe(true);
 });
 
 test("a rule whose marker is in AGENTS.md is not rendered twice", () => {
