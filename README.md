@@ -868,6 +868,13 @@ pane and hands it to the session as one message: a new turn when idle, a
 follow-up while the agent works. Your editor is never touched. A sender whose
 target has no inbox falls back to `herdr agent prompt`.
 
+No model turn polls. A lille-gubben pane idle for 10 minutes gets
+`skills/pibbi/lille-gubben/drive-check.sh` run in the background, and a
+`drive:` message only when the org's state changed, the check failed or an
+hour passed without one. `skills/pibbi/herr-nilsson/ci-watch.sh <pr>` waits for
+a PR's checks in the background and mails the pane that started it
+`ci #<pr>: green` or `ci #<pr>: red …`.
+
 Pi refuses any prompt while it compacts, so mail waits in the mailbox until the
 compaction ends. A compaction may also drop the long skill text these sessions
 started from: after each one, a herr-nilsson or lille-gubben pane is told to

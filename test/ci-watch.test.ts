@@ -14,7 +14,7 @@ const SCRIPT = path.join(SKILLS, "ci-watch.sh");
  * Runs ci-watch.sh 7 once. answers: what each `gh pr checks` call does in turn (the last repeats): `none` (gh's
  * "no checks reported"), `fail`, `ok`. pane: $HERDR_PANE_ID, or none.
  */
-function run(answers: string, pane?: string) {
+function run(answers: string, pane?: string, opts: { runsAfter?: number; noHead?: boolean } = {}) {
 	const T = fs.mkdtempSync(path.join(os.tmpdir(), "ci-watch-"));
 	const bin = path.join(T, "bin");
 	fs.mkdirSync(bin);
@@ -24,8 +24,11 @@ function run(answers: string, pane?: string) {
 		path.join(bin, "gh"),
 		`#!/usr/bin/env bash
 case "$1 $2" in
-  "pr view") echo abc123 ;;
-  "run list") echo 42 ;;
+  "pr view") ${opts.noHead ? 'echo "GraphQL: Could not resolve to a PullRequest" >&2; exit 1' : "echo abc123"} ;;
+  "run list")
+    [ "$*" = "run list --commit abc123 --limit 1 --json databaseId --jq .[].databaseId" ] || { echo "bad run list: $*" >&2; exit 1; }
+    r=$(( $(cat "${T}/runs" 2>/dev/null || echo 0) + 1 )); echo $r >"${T}/runs"
+    [ $r -gt ${opts.runsAfter ?? 0} ] && echo 42 ;;
   "pr checks")
     n=$(( $(cat "${T}/calls" 2>/dev/null || echo 0) + 1 )); echo $n >"${T}/calls"
     answer=$(sed -n "\${n}p" "${T}/answers"); [ -n "$answer" ] || answer=$(tail -1 "${T}/answers")
@@ -49,7 +52,7 @@ esac
 		return fs.existsSync(dir) ? fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), "utf8")) : undefined;
 	};
 	const slept = read("slept").split("\n").filter(Boolean).reduce((sum, n) => sum + Number(n), 0);
-	return { status: r.status, exit: read("ci-7.exit").trim(), err: read("ci-7.err"), calls: Number(read("calls")), slept, box, mailRoot };
+	return { status: r.status, exit: read("ci-7.exit").trim(), err: read("ci-7.err"), calls: Number(read("calls")), runs: Number(read("runs")), slept, box, mailRoot };
 }
 
 test("ci-watch.sh in a herdr pane: green writes exit 0 and mails `ci #N: green` to the box it claimed for the pane", () => {
@@ -87,6 +90,18 @@ test("ci-watch.sh retries 'no checks reported' for about a minute, and nothing e
 	const failed = run("fail ok");
 	assert.deepEqual([failed.exit, failed.calls], ["1", 1]);
 	assert.match(failed.err, /some check failed/);
+});
+
+test("ci-watch.sh watches only once the PR head has a run, so it never reports the previous head's checks (Jobbi #2673)", () => {
+	const late = run("ok", undefined, { runsAfter: 2 });
+	assert.deepEqual([late.exit, late.runs, late.calls, late.slept], ["0", 3, 1, 20]);
+	// No run within 3 minutes: it watches anyway.
+	const none = run("ok", undefined, { runsAfter: 99 });
+	assert.deepEqual([none.exit, none.runs, none.calls, none.slept], ["0", 18, 1, 180]);
+	// No head to look up: red with gh's error, no watch.
+	const gone = run("ok", "w1:p3", { noHead: true });
+	assert.deepEqual([gone.exit, gone.calls], ["1", 0]);
+	assert.deepEqual(gone.box("ci-w1_p3"), ["ci #7: red (exit 1): GraphQL: Could not resolve to a PullRequest"]);
 });
 
 test("ci-watch.sh is executable", () => {
