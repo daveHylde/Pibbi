@@ -1,5 +1,6 @@
-// Package nilsson reads what the board shows besides GitHub: lille-gubben's
-// JSON (its judgement), a merge train's status.json and herdr's tabs and agents.
+// Package nilsson reads what the board shows besides GitHub: its two curated
+// files (herr-nilsson's decisions, the dispatcher's sessions), a merge train's
+// status.json and herdr's tabs and agents.
 package nilsson
 
 import (
@@ -13,28 +14,55 @@ import (
 	"time"
 )
 
-// Version is the nilsson JSON schema version this build reads.
+// Version is the schema version of the board files this build reads.
 const Version = 1
 
-// Doc is the board's curated layer, written by lille-gubben alone: only what it
-// knows. Everything else on the board (tabs, PRs, train, triage) is read live.
-// Schema: README.md.
+// Doc is the board's curated layer, the decisions and sessions files merged
+// (LoadBoard). Everything else on the board (tabs, PRs, train, triage) is read
+// live. Schema: README.md.
 type Doc struct {
-	Version   int       `json:"version"`
-	Repo      string    `json:"repo"`
-	UpdatedAt time.Time `json:"updated_at"`
-	MergeMode struct {
-		Mode  string `json:"mode"`
-		SetAt string `json:"set_at"`
-	} `json:"merge_mode"`
-	Waiting []Waiting `json:"waiting"`
+	Repo      string
+	Goal      string
+	MergeMode MergeMode
+	Waiting   []Waiting
 	// Upcoming is what will wait on the user but cannot be acted on yet.
-	Upcoming []Upcoming `json:"upcoming"`
-	Kids     []Kid      `json:"kids"`
-	Plan     []Plan     `json:"plan"`
-	// Owners names who holds an open PR no kid lists (a worker, "merge train",
-	// lille-gubben), by PR number.
-	Owners map[int]string `json:"owners,omitempty"`
+	Upcoming []Upcoming
+	// Kids are the sessions file's kids, then the decisions file's adopted ones.
+	Kids []Kid
+	Plan []Plan
+	// Owners names who holds an open PR no kid lists (a worker, herr-nilsson),
+	// by PR number.
+	Owners map[int]string
+}
+
+// MergeMode is which ready PRs are queued without asking the user, and when it was set.
+type MergeMode struct {
+	Mode  string `json:"mode"`
+	SetAt string `json:"set_at"`
+}
+
+// Decisions is herr-nilsson's file, written by it alone: the run's goal, the
+// merge mode, what waits on the user, the plan and the sessions it adopted.
+type Decisions struct {
+	Version   int        `json:"version"`
+	Repo      string     `json:"repo"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	Goal      string     `json:"goal,omitempty"`
+	MergeMode MergeMode  `json:"merge_mode"`
+	Waiting   []Waiting  `json:"waiting"`
+	Upcoming  []Upcoming `json:"upcoming,omitempty"`
+	Plan      []Plan     `json:"plan"`
+	Adopted   []Kid      `json:"adopted,omitempty"`
+}
+
+// Sessions is the dispatcher's file, written by it alone: the sessions it
+// started and who owns which PR.
+type Sessions struct {
+	Version   int            `json:"version"`
+	Repo      string         `json:"repo"`
+	UpdatedAt time.Time      `json:"updated_at"`
+	Kids      []Kid          `json:"kids"`
+	Owners    map[int]string `json:"owners,omitempty"`
 }
 
 // Waiting is one item waiting on the user, with the tab where it is acted on.
@@ -50,9 +78,9 @@ type Waiting struct {
 	Mail     string    `json:"mail,omitempty"` // the mail that raised it (sender, date, subject), so a stale row is traceable
 }
 
-// Kid is one herdr agent session working in the repo: an implementation
-// session lille-gubben started for a spec, a spec session herr-nilsson started
-// for a grilling, or one lille-gubben adopted. A session's own ticket subagents
+// Kid is one herdr agent session working in the repo: in the sessions file, an
+// implementation or spec session the dispatcher started; in the decisions
+// file's adopted, one herr-nilsson adopted. A session's own ticket subagents
 // are its business and not on the board.
 type Kid struct {
 	Name    string `json:"name"`              // herdr agent name
@@ -65,6 +93,9 @@ type Kid struct {
 	PR      int    `json:"pr,omitempty"`
 	Asks    string `json:"asks,omitempty"`
 	Next    string `json:"next,omitempty"`
+	Tab     string `json:"tab,omitempty"`   // its work tab's label
+	Inbox   string `json:"inbox,omitempty"` // its mail.sh inbox name
+	Adopted bool   `json:"-"`               // from the decisions file's adopted
 }
 
 // Upcoming is an item that becomes a Waiting row once it is ready: a session
@@ -80,20 +111,51 @@ type Plan struct {
 	ParallelWith []string `json:"parallel_with,omitempty"`
 }
 
-// LoadDoc reads and checks a nilsson JSON file.
-func LoadDoc(path string) (Doc, error) {
+// LoadBoard reads the decisions and sessions files and merges them into one
+// Doc. A path that is "" or names no file reads as empty.
+func LoadBoard(decisions, sessions string) (Doc, error) {
 	var d Doc
-	b, err := os.ReadFile(path)
-	if err != nil {
+	var dec Decisions
+	var ses Sessions
+	if err := loadFile(decisions, &dec, &dec.Version); err != nil {
 		return d, err
 	}
-	if err := json.Unmarshal(b, &d); err != nil {
-		return d, fmt.Errorf("%s: %w", filepath.Base(path), err)
+	if err := loadFile(sessions, &ses, &ses.Version); err != nil {
+		return d, err
 	}
-	if d.Version != Version {
-		return d, fmt.Errorf("%s: schema version %d, tingfinn reads %d", filepath.Base(path), d.Version, Version)
+	d.Repo = dec.Repo
+	if d.Repo == "" {
+		d.Repo = ses.Repo
+	}
+	d.Goal, d.MergeMode, d.Waiting, d.Upcoming, d.Plan = dec.Goal, dec.MergeMode, dec.Waiting, dec.Upcoming, dec.Plan
+	d.Kids, d.Owners = ses.Kids, ses.Owners
+	for _, k := range dec.Adopted {
+		k.Adopted = true
+		d.Kids = append(d.Kids, k)
 	}
 	return d, nil
+}
+
+// loadFile decodes the board file at path into v and checks its version; a
+// missing file leaves v empty.
+func loadFile(path string, v any, version *int) error {
+	if path == "" {
+		return nil
+	}
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		return fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	if *version != Version {
+		return fmt.Errorf("%s: schema version %d, tingfinn reads %d", filepath.Base(path), *version, Version)
+	}
+	return nil
 }
 
 // TrainVersion is the status.json schema version this build reads.

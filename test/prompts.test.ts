@@ -234,7 +234,7 @@ test("herr-nilsson starts lille-gubben on its skill and tingfinn beside it, and 
 	assert.match(body, /ov=\$\(herdr pane split "\$lg" --direction down --ratio 0\.5 --cwd <checkout> --no-focus \| jq -r \.result\.pane\.pane_id\)/);
 	assert.match(body, /herdr pane rename "\$ov" tingfinn/);
 	assert.match(body, /Run `<skill dir>\/\.\.\/\.\.\/\.\.\/tingfinn\/build\.sh`/);
-	assert.match(body, /herdr pane run "\$ov" "<dash> --nilsson <agent dir>\/herr-nilsson\/<owner_repo>\.nilsson\.json --train <merge-train skill dir>\/merge-train\.sh --capacity <lille-gubben skill dir>\/capacity\.sh"/);
+	assert.match(body, /herdr pane run "\$ov" "<dash> --decisions <agent dir>\/herr-nilsson\/<owner_repo>\.decisions\.json --sessions <agent dir>\/herr-nilsson\/<owner_repo>\.sessions\.json --train <merge-train skill dir>\/merge-train\.sh --capacity <lille-gubben skill dir>\/capacity\.sh"/);
 	assert.match(body, /herdr agent start lille-gubben-<repo> --kind pi --pane "\$lg" -- --mcp-project-servers allow/);
 	assert.match(body, /herdr agent prompt lille-gubben-<repo> "\/skill:lille-gubben <owner\/repo>"/);
 	assert.match(body, /That one `agent prompt` is the only one: from then on you reach lille-gubben with `<mail> send lille-gubben-<repo> '…'`/);
@@ -266,7 +266,7 @@ test("herr-nilsson claims an inbox, reads the ledger and board lille-gubben writ
 	assert.match(body, /\*\*Inbox\.\*\* `<mail> claim herr-nilsson-<repo>`, where `<mail>` is this skill's `mail\.sh` as an absolute path/);
 	assert.match(body, /`herdr agent prompt` would type it into your pane's input field and send it along with whatever the user is writing there/);
 	assert.doesNotMatch(body, /agent prompt herr-nilsson-<repo>/);
-	assert.match(body, /lille-gubben is the only writer of the ledger and of the board JSON/);
+	assert.match(body, /lille-gubben is the only writer of the ledger and of the two board files \(`<agent dir>\/herr-nilsson\/<owner_repo>\.decisions\.json` and `<owner_repo>\.sessions\.json`\)/);
 	assert.match(body, /The ledger on disk is the memory/);
 	assert.match(body, /after one, re-read this file and the ledger's open part before anything else/);
 	assert.match(body, /It grows long, so never read it whole: at Start or takeover read its open part, the top and every section whose State is not done or gone \(`grep -n` its section headings and `State` lines, then read those with offset\/limit\); after that, before you answer the user about the work, read only the slice it needs \(grep the item's number or name, then read with offset\/limit\)/);
@@ -284,7 +284,7 @@ test("lille-gubben runs operations: sole writer of the ledger and board, follows
 	assert.match(body, /You are \*\*lille-gubben\*\* for \*\*one repo\*\*: its head of operations/);
 	assert.match(body, /\*\*You are its only writer\*\*; herr-nilsson reads it/);
 	assert.match(body, /the ledger on disk holds the IDs, addresses and decisions, never your memory of them/);
-	assert.match(body, /You alone write its curated layer, `<agent dir>\/herr-nilsson\/<owner_repo>\.nilsson\.json`/);
+	assert.match(body, /You alone write its curated layer, two files beside the ledger, .*`<agent dir>\/herr-nilsson\/<owner_repo>\.decisions\.json` with `merge_mode`, `waiting`, `upcoming`, `plan` and `adopted` .*`<owner_repo>\.sessions\.json` with `kids`/);
 	assert.match(body, /rewritten whole \(write a temp file, then `mv`\) after every ledger write and every train report/);
 	assert.match(body, /The only message paths: user ↔ herr-nilsson ↔ you ↔ implementation session ↔ its ticket subagents; plus user ↔ spec sessions/);
 	assert.match(body, /\*\*Down\*\*: you message your implementation sessions only; never a session's ticket subagents/);
@@ -295,7 +295,9 @@ test("lille-gubben runs operations: sole writer of the ledger and board, follows
 	assert.match(body, /mail herr-nilsson `from lille-gubben: waiting: <what>, place <tab>, unblocks <what>, my recommendation <…>`: it pings the user, you never do/);
 	assert.doesNotMatch(body, /herdr notification show "/);
 	const schema = fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8");
-	for (const key of ['"version": 1', '"merge_mode"', '"waiting"', '"kids"', '"owners"', '"plan"', '"role": "implementation"', '"role": "spec"']) assert.ok(schema.includes(key), `board JSON lacks ${key}`);
+	for (const key of ['"version": 1', '"goal"', '"merge_mode"', '"waiting"', '"adopted"', '"kids"', '"owners"', '"plan"', '"tab"', '"inbox"', '"role": "implementation"', '"role": "spec"']) assert.ok(schema.includes(key), `board files lack ${key}`);
+	assert.match(schema, /\*\*The decisions file\*\* \(`<owner_repo>\.decisions\.json`\): herr-nilsson, and only herr-nilsson, writes it/);
+	assert.match(schema, /\*\*The sessions file\*\* \(`<owner_repo>\.sessions\.json`\): the dispatcher, and only the dispatcher, writes it/);
 	assert.doesNotMatch(schema, /subagent <id>|"kind": "subagent"|\| `m` \|/);
 	for (const msg of ["`user: merge mode <mode>`", "`user: enqueue #N`", "`user: dequeued #N`"]) assert.ok(body.includes(msg), `no handling of ${msg}`);
 });

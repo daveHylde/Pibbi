@@ -111,14 +111,14 @@ In the repo's workspace `<ws>`, your pane sits in the **first tab**, labelled `h
 3. **First.** herdr cannot reorder tabs and `--new-tab` appends at the end, so empty every tab ahead of yours (`herdr tab list --workspace <ws>` order). Close the tab your own `workspace create` made this session (`herdr tab close <tab>`); from any other, move each pane into a new tab of its own, keeping the label without its `[N] ` prefix (`--label <label>`). A tab closes when its last pane leaves.
 4. **Label.** `herdr tab rename <your tab> herr-nilsson-<repo>` and `herdr pane rename <your pane> herr-nilsson-<repo>`, after the agent rename. Never relabel it for the work at hand: task-name leaves a named agent's labels alone, and herdr's tab plugins keep a hand-set label, adding only the `[N] ` prefix.
 5. **One pane per tab.** Any other tab in `<ws>` with more than one pane → move all but its first pane into tabs of their own.
-6. **lille-gubben and tingfinn.** Your tab lacks the right column → split it off your pane, then split it into lille-gubben above and tingfinn below (each new pane is `.result.pane.pane_id`; ratio 0.5 halves the pane split), start tingfinn in its pane on the board JSON (`<dash>` from Start step 2; it runs the merge train, reporting to lille-gubben), and start lille-gubben on its skill:
+6. **lille-gubben and tingfinn.** Your tab lacks the right column → split it off your pane, then split it into lille-gubben above and tingfinn below (each new pane is `.result.pane.pane_id`; ratio 0.5 halves the pane split), start tingfinn in its pane on the board files (`<dash>` from Start step 2; it runs the merge train, reporting to lille-gubben), and start lille-gubben on its skill:
 
    ```bash
    lg=$(herdr pane split $HERDR_PANE_ID --direction right --ratio 0.5 --cwd <checkout> --no-focus | jq -r .result.pane.pane_id)
    herdr pane rename "$lg" lille-gubben
    ov=$(herdr pane split "$lg" --direction down --ratio 0.5 --cwd <checkout> --no-focus | jq -r .result.pane.pane_id)
    herdr pane rename "$ov" tingfinn
-   herdr pane run "$ov" "<dash> --nilsson <agent dir>/herr-nilsson/<owner_repo>.nilsson.json --train <merge-train skill dir>/merge-train.sh --capacity <lille-gubben skill dir>/capacity.sh"
+   herdr pane run "$ov" "<dash> --decisions <agent dir>/herr-nilsson/<owner_repo>.decisions.json --sessions <agent dir>/herr-nilsson/<owner_repo>.sessions.json --train <merge-train skill dir>/merge-train.sh --capacity <lille-gubben skill dir>/capacity.sh"
    herdr agent start lille-gubben-<repo> --kind pi --pane "$lg" -- --mcp-project-servers allow
    herdr agent prompt lille-gubben-<repo> "/skill:lille-gubben <owner/repo>"
    ```
@@ -127,7 +127,7 @@ In the repo's workspace `<ws>`, your pane sits in the **first tab**, labelled `h
 
 ## The ledger and the board
 
-lille-gubben is the only writer of the ledger and of the board JSON (`<agent dir>/herr-nilsson/<owner_repo>.nilsson.json`); you read them. The ledger on disk is the memory, yours too: the merge mode, the end goal, every worker with its address, issue, PR and state, every decision. It grows long, so never read it whole: at Start or takeover read its open part, the top and every section whose State is not done or gone (`grep -n` its section headings and `State` lines, then read those with offset/limit); after that, before you answer the user about the work, read only the slice it needs (grep the item's number or name, then read with offset/limit), and the board with `<dash> snapshot --nilsson <board json>`. A compaction may drop this skill's text from your context: after one, re-read this file and the ledger's open part before anything else (Pibbi's inbox extension reminds you).
+lille-gubben is the only writer of the ledger and of the two board files (`<agent dir>/herr-nilsson/<owner_repo>.decisions.json` and `<owner_repo>.sessions.json`); you read them. The ledger on disk is the memory, yours too: the merge mode, the end goal, every worker with its address, issue, PR and state, every decision. It grows long, so never read it whole: at Start or takeover read its open part, the top and every section whose State is not done or gone (`grep -n` its section headings and `State` lines, then read those with offset/limit); after that, before you answer the user about the work, read only the slice it needs (grep the item's number or name, then read with offset/limit), and the board with `<dash> snapshot --decisions <agent dir>/herr-nilsson/<owner_repo>.decisions.json --sessions <agent dir>/herr-nilsson/<owner_repo>.sessions.json`. A compaction may drop this skill's text from your context: after one, re-read this file and the ledger's open part before anything else (Pibbi's inbox extension reminds you).
 
 **Context** past ~40k → Pibbi's inbox extension prompts you once your run settles there: in that turn, mail lille-gubben whatever the ledger lacks and hand off to a fresh herr-nilsson in your pane (`auto-handoff` skill), the ledger its brief; still past it when that turn settles, the extension starts the handoff itself (`/handoff-to` the ledger). The fresh one carries on from the ledger (Start step 4).
 

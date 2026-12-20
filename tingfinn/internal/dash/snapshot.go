@@ -22,7 +22,7 @@ func (m *Model) Snapshot() string {
 	m.ovFiles(true)
 	runSync(m, m.ovLoad(true, true))
 	title := "# tingfinn · " + m.repo
-	if m.ov.path != "" {
+	if m.hasBoard() {
 		title += " · " + m.nilssonAgent()
 	}
 	out := []string{title}

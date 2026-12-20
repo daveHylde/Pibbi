@@ -32,15 +32,12 @@ func main() {
 		fs.PrintDefaults()
 	}
 	repo := fs.String("repo", "", "repository as owner/name (default: the current directory's)")
-	path := fs.String("nilsson", "", "lille-gubben's board JSON (schema: README.md)")
-	oldPath := fs.String("nilson", "", "old name of --nilsson, accepted for one release")
+	decisions := fs.String("decisions", "", "herr-nilsson's decisions file (schema: README.md)") // coverage-ignore: main has no test; dash tests drive both paths through New
+	sessions := fs.String("sessions", "", "the dispatcher's sessions file (schema: README.md)")  // coverage-ignore: main has no test; dash tests drive both paths through New
 	script := fs.String("train", "", "merge-train.sh to run as this board's child, reporting to lille-gubben (run from the repo's checkout)")
 	capacity := fs.String("capacity", "", "lille-gubben's capacity.sh: show the machine's capacity line on the board")
 	remind := fs.Duration("remind", dash.DefaultRemind, "re-ping the user about the top waiting item this often; 0 = never")
 	_ = fs.Parse(args)
-	if *path == "" {
-		*path = *oldPath
-	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	name, err := gh.New(gh.ExecRunner{}, *repo).ResolveRepo(ctx)
@@ -52,7 +49,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "tingfinn: cannot resolve repository: %v\n(run inside a GitHub repo or pass --repo owner/name)\n", err)
 		os.Exit(1)
 	}
-	m := dash.New(gh.New(gh.ExecRunner{}, name), name, *path)
+	m := dash.New(gh.New(gh.ExecRunner{}, name), name, *decisions, *sessions) // coverage-ignore: main has no test; dash tests drive both paths through New
 	m.CapacityScript = *capacity
 	if snapshot {
 		fmt.Print(m.Snapshot())

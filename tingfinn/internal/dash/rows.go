@@ -14,9 +14,10 @@ import (
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
-// The board: one repo at a glance. lille-gubben's JSON (--nilsson) gives what
-// only it knows (merge mode, waiting on you, workers' next steps, PR owners, plan);
-// everything else is read live: herdr tabs, open PRs, the merge train's
+// The board: one repo at a glance. Its two curated files give what only their
+// writers know: herr-nilsson's decisions file (--decisions: goal, merge mode,
+// waiting on you, plan, adopted sessions) and the dispatcher's sessions file
+// (--sessions: sessions, PR owners). Everything else is read live: herdr tabs, open PRs, the merge train's
 // status.json and needs-triage issues.
 
 // Refresh cadence: files are checked every tick and redraw on change; herdr
@@ -29,7 +30,8 @@ const (
 )
 
 type ovState struct {
-	path       string // nilsson JSON; "" = none
+	decisions  string // herr-nilsson's decisions file; "" = none
+	sessions   string // the dispatcher's sessions file; "" = none
 	doc        *nilsson.Doc
 	docErr     string
 	docStamp   string
@@ -69,21 +71,23 @@ type ovRow struct {
 	head    bool             // a section header
 }
 
-// ovFiles re-reads the nilsson JSON and the train's status.json when their
-// stamps changed (or always with force) and reports whether either did.
+// hasBoard reports whether tingfinn was given a board file to read.
+func (m *Model) hasBoard() bool { return m.ov.decisions != "" || m.ov.sessions != "" }
+
+// ovFiles re-reads the board files and the train's status.json when their
+// stamps changed (or always with force) and reports whether any did. A board
+// file that does not exist reads as empty.
 func (m *Model) ovFiles(force bool) bool {
 	changed := false
-	if m.ov.path != "" {
-		if s := nilsson.Stamp(m.ov.path); force || s != m.ov.docStamp {
+	if m.hasBoard() {
+		if s := nilsson.Stamp(m.ov.decisions) + "|" + nilsson.Stamp(m.ov.sessions); force || s != m.ov.docStamp {
 			m.ov.docStamp, changed = s, true
 			m.ov.doc, m.ov.docErr = nil, ""
-			if s != "" {
-				d, err := nilsson.LoadDoc(m.ov.path)
-				if err != nil {
-					m.ov.docErr = oneLine(err.Error())
-				} else {
-					m.ov.doc = &d
-				}
+			d, err := nilsson.LoadBoard(m.ov.decisions, m.ov.sessions)
+			if err != nil {
+				m.ov.docErr = oneLine(err.Error())
+			} else {
+				m.ov.doc = &d
 			}
 		}
 	}
@@ -209,7 +213,7 @@ func (m *Model) ovSetErr(key string, err error) {
 	m.ov.herdrErr[key] = oneLine(err.Error())
 }
 
-// prOwner names who holds open PR n in lille-gubben's JSON: the kid (an
+// prOwner names who holds open PR n on the board files: the kid (an
 // implementation session) listing it, its owners entry, a waiting item about it, or the merge
 // train when it is queued. "" when nobody does: the PR dangles.
 func (m *Model) prOwner(n int, queued, held bool) string {
@@ -365,13 +369,14 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 
 	// 1. Merge mode
 	switch {
-	case m.ov.path == "":
 	case m.ov.docErr != "":
 		b.line("doc-err", m.ov.docErr, errSt)
 	case d == nil:
-		b.line("doc-wait", "waiting for "+m.ov.path, dim)
 	case !snap: // on the dashboard
 	default:
+		if d.Goal != "" {
+			b.line("goal", "goal: "+d.Goal, dim)
+		}
 		mode := "merge mode: " + orDash(d.MergeMode.Mode)
 		if d.MergeMode.SetAt != "" {
 			mode += " (set " + d.MergeMode.SetAt + ")"
@@ -379,7 +384,7 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		b.line("mode", mode, dim)
 	}
 
-	// 2. Waiting on you: lille-gubben's items, top first, then what herdr shows
+	// 2. Waiting on you: the decisions file's items, top first, then what herdr shows
 	// live that it has not listed yet (blocked agents, open wizard tabs).
 	var waiting []nilsson.Waiting
 	if d != nil {
@@ -402,7 +407,7 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 				place = lw.wait.Machine + " " + place
 			}
 			b.item(ovRow{key: "live-wait:" + lw.wait.Machine + ":" + lw.tab.ID, tab: lw.tab, wait: &lw.wait, machine: lw.wait.Machine},
-				"▶ "+place+": "+lw.wait.What, "live from herdr; lille-gubben has not listed it yet")
+				"▶ "+place+": "+lw.wait.What, "live from herdr; not on the decisions file yet")
 		}
 		for i := range waiting {
 			wt := waiting[i]
@@ -700,8 +705,11 @@ func (m *Model) offTrainRows(b *ovBuilder) {
 
 func kidLine(k nilsson.Kid) string {
 	var parts []string
-	if k.Role == "spec" {
+	switch {
+	case k.Role == "spec":
 		parts = append(parts, "spec session")
+	case k.Adopted:
+		parts = append(parts, "adopted")
 	}
 	if k.Issue != 0 {
 		parts = append(parts, strings.TrimSpace(fmt.Sprintf("#%d %s", k.Issue, k.Title)))

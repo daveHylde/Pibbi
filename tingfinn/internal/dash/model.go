@@ -60,10 +60,10 @@ type Model struct {
 	now    func() time.Time
 }
 
-// New returns the dashboard for repo ("owner/name") reading lille-gubben's JSON
-// at path ("" = none).
-func New(c *gh.Client, repo, path string) *Model {
-	return &Model{c: c, repo: repo, herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, ov: ovState{path: path}, w: 80, h: 24, cur: -1,
+// New returns the dashboard for repo ("owner/name") reading herr-nilsson's
+// decisions file and the dispatcher's sessions file at those paths ("" = none).
+func New(c *gh.Client, repo, decisions, sessions string) *Model {
+	return &Model{c: c, repo: repo, herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, ov: ovState{decisions: decisions, sessions: sessions}, w: 80, h: 24, cur: -1,
 		Remind: DefaultRemind, now: time.Now, capacity: Capacity}
 }
 
@@ -115,7 +115,7 @@ func (m *Model) nilssonAgent() string {
 	return clean1(nilsson.NilssonAgent(m.docRepo()))
 }
 
-// docRepo is the repo the nilsson JSON names, else the one tingfinn was started on.
+// docRepo is the repo the board files name, else the one tingfinn was started on.
 func (m *Model) docRepo() string {
 	if m.ov.doc != nil && m.ov.doc.Repo != "" {
 		return m.ov.doc.Repo
@@ -338,7 +338,7 @@ func (m *Model) ovEnter() tea.Cmd {
 // View draws the screen: the rows in a pane, the status line, any modal over them.
 func (m *Model) View() string {
 	title := "tingfinn · " + m.repo
-	if m.ov.path != "" {
+	if m.hasBoard() {
 		title += " · " + m.nilssonAgent()
 	}
 	h := max(3, m.h-1)

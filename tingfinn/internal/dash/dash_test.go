@@ -57,22 +57,38 @@ const (
 		`{"number":42,"title":"Add feature","author":{"login":"erin"},"mergeStateStatus":"BEHIND","autoMergeRequest":{"enabledAt":"x"},"reviewDecision":"APPROVED","commits":{"nodes":[]},"reviewThreads":{"nodes":[]}},` +
 		`{"number":43,"title":"Fix bug","author":{"login":"bob"},"mergeStateStatus":"BLOCKED","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},"reviewThreads":{"nodes":[{"isResolved":false}]}},` +
 		`{"number":44,"title":"Orphan","author":{"login":"carl"},"mergeStateStatus":"CLEAN","commits":{"nodes":[]},"reviewThreads":{"nodes":[]}}]}}}}`
-	nilssonJSON = `{"version":1,"repo":"o/r","end_goal":"ship the dashboard","merge_mode":{"mode":"safe-only","set_at":"2026-12-18"},
+	// The board's curated layer: herr-nilsson's decisions file and the
+	// dispatcher's sessions file, rendered as one board.
+	decisionsJSON = `{"version":1,"repo":"o/r","goal":"ship the dashboard","merge_mode":{"mode":"safe-only","set_at":"2026-12-18"},
 "waiting":[{"tab":"kid-a","what":"approve the schema","unblocks":"kid-a on #5","since":"2020-01-01T00:00:00Z","mail":"kid-a 2020-01-01 schema question"}],
-"kids":[{"name":"kid-a","issue":5,"title":"Overview tab","state":"working","pr":43,"asks":"build it","next":"write tests"},
- {"name":"grill-search","role":"spec","title":"Search","state":"grilling"}],
 "upcoming":[{"what":"wizard: stripe keys","waits_for":"kid-a PR #43 merged"}],
-"plan":[{"item":"actions","parallel_with":["docs"]}]}`
+"plan":[{"item":"actions","parallel_with":["docs"]}],
+"adopted":[{"name":"stray-fix","title":"Hotfix login","state":"working"}]}`
+	sessionsJSON = `{"version":1,"repo":"o/r",
+"kids":[{"name":"kid-a","issue":5,"title":"Overview tab","state":"working","pr":43,"asks":"build it","next":"write tests","tab":"kid-a","inbox":"kid-a"},
+ {"name":"grill-search","role":"spec","title":"Search","state":"grilling"}]}`
 )
+
+// boardFiles writes the decisions and sessions files into dir; "" leaves one out.
+func boardFiles(t *testing.T, dir, decisions, sessions string) (string, string) {
+	t.Helper()
+	dp, sp := filepath.Join(dir, "o_r.decisions.json"), filepath.Join(dir, "o_r.sessions.json")
+	for p, body := range map[string]string{dp: decisions, sp: sessions} {
+		if body == "" {
+			continue
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dp, sp
+}
 
 func overviewTest(t *testing.T) (*Model, *fakeRunner, *fakeHerdr) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", dir)
-	path := filepath.Join(dir, "o_r.nilsson.json")
-	if err := os.WriteFile(path, []byte(nilssonJSON), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	dp, sp := boardFiles(t, dir, decisionsJSON, sessionsJSON)
 	td := filepath.Join(dir, "merge-train", "o_r")
 	if err := os.MkdirAll(td, 0o755); err != nil {
 		t.Fatal(err)
@@ -88,7 +104,7 @@ func overviewTest(t *testing.T) (*Model, *fakeRunner, *fakeHerdr) {
 		"issue list --state open --label needs-triage": `[{"number":9,"title":"Untriaged thing"}]`,
 	}}
 	h := &fakeHerdr{}
-	m := New(gh.New(f, "o/r"), "o/r", path)
+	m := New(gh.New(f, "o/r"), "o/r", dp, sp)
 	m.herdr = nilsson.Herdr{Run: h.run}
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 60})
 	drive(t, m, m.Init())
@@ -207,7 +223,7 @@ func TestDashActions(t *testing.T) {
 func TestDashWithoutNilsson(t *testing.T) {
 	f := &fakeRunner{empty: true}
 	h := &fakeHerdr{}
-	m := New(gh.New(f, "o/r"), "o/r", "")
+	m := New(gh.New(f, "o/r"), "o/r", "", "")
 	m.herdr = nilsson.Herdr{Run: h.run}
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
@@ -438,7 +454,7 @@ func TestDashMessageInboxes(t *testing.T) {
 	inboxHolds(t, hn, "to the boss")
 }
 
-// A PR nobody in lille-gubben's JSON holds is dangling, in red; one a kid,
+// A PR nobody on the board files holds is dangling, in red; one a kid,
 // the owners map, a waiting item or the train holds names its owner.
 func TestDashDanglingPRs(t *testing.T) {
 	m, _, _ := overviewTest(t)
@@ -462,7 +478,7 @@ func TestDashDanglingPRs(t *testing.T) {
 	m.ov.doc = nil
 	m.ovRebuild()
 	if s := screenText(m); strings.Contains(s, "dangling") {
-		t.Errorf("dangling without lille-gubben's JSON:\n%s", s)
+		t.Errorf("dangling without the board files:\n%s", s)
 	}
 }
 
@@ -490,9 +506,78 @@ func TestDashNoDirectWorkerMessage(t *testing.T) {
 	}
 }
 
+// reads decisions and sessions files: herr-nilsson's decisions and the
+// dispatcher's sessions render as one board.
+func TestDashReadsDecisionsAndSessionsFiles(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	s := screenText(m)
+	for _, want := range []string{
+		"▶ [2] kid-a: approve the schema", // waiting, from the decisions file
+		"1. actions (parallel with docs)", // plan, from the decisions file
+		"● [2] kid-a · Overview tab",      // a kid, from the sessions file
+		"#43 Fix bug (bob) · CI failing, 1 open threads, owner kid-a",
+		"? stray-fix (no tab) · Hotfix login", // an adopted kid, from the decisions file
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("board missing %q:\n%s", want, s)
+		}
+	}
+	snap := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
+	snap.herdr = m.herdr
+	out := snap.Snapshot()
+	for _, want := range []string{"goal: ship the dashboard", "merge mode: safe-only (set 2026-12-18)",
+		"● [2] kid-a · working · #5 Overview tab · working · PR #43",
+		"stray-fix (no tab) · adopted · Hotfix login · working", "1. actions (parallel with docs)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("snapshot missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// A missing board file renders as empty, not as an error.
+func TestDashMissingBoardFileIsEmpty(t *testing.T) {
+	for _, c := range []struct{ name, decisions, sessions, want, gone string }{
+		{"no sessions file", decisionsJSON, "", "▶ [2] kid-a: approve the schema", "Overview tab"},
+		{"no decisions file", "", sessionsJSON, "● [2] kid-a · Overview tab", "Waiting on you ·"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("XDG_STATE_HOME", dir)
+			dp, sp := boardFiles(t, dir, c.decisions, c.sessions)
+			m := New(gh.New(&fakeRunner{empty: true}, "o/r"), "o/r", dp, sp)
+			m.herdr = nilsson.Herdr{Run: (&fakeHerdr{}).run}
+			m.Update(tea.WindowSizeMsg{Width: 120, Height: 60})
+			drive(t, m, m.Init())
+			s := screenText(m)
+			if !strings.Contains(s, c.want) || strings.Contains(s, c.gone) {
+				t.Errorf("want %q without %q:\n%s", c.want, c.gone, s)
+			}
+			for _, bad := range []string{"✘", "no such file", "waiting for"} {
+				if strings.Contains(s, bad) {
+					t.Errorf("missing file shows %q:\n%s", bad, s)
+				}
+			}
+		})
+	}
+}
+
+// A board file tingfinn cannot read shows its error instead of the board.
+func TestDashBoardFileErrorShows(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", dir)
+	dp, sp := boardFiles(t, dir, decisionsJSON, `{"version":2}`)
+	m := New(gh.New(&fakeRunner{empty: true}, "o/r"), "o/r", dp, sp)
+	m.herdr = nilsson.Herdr{Run: (&fakeHerdr{}).run}
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 60})
+	drive(t, m, m.Init())
+	if s := screenText(m); !strings.Contains(s, "o_r.sessions.json: schema version 2, tingfinn reads 1") {
+		t.Errorf("board file error not shown:\n%s", s)
+	}
+}
+
 func TestSnapshot(t *testing.T) {
 	m, _, _ := overviewTest(t)
-	m2 := New(m.c, "o/r", m.ov.path)
+	m2 := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
 	m2.herdr = m.herdr
 	s := m2.Snapshot()
 	for _, want := range []string{"# tingfinn · o/r · herr-nilsson-r", "## Waiting on you", "▶ [2] kid-a: approve the schema", "kid-a on #5 · waited", "from mail: kid-a 2020-01-01 schema question",
@@ -751,7 +836,7 @@ func TestDashCapacityLine(t *testing.T) {
 		!strings.Contains(r, "CAPACITY  ▲ hold") || !strings.Contains(r, "heavy ███████ 2/2 +1") || !strings.Contains(r, "hold (heavy line)") {
 		t.Errorf("first row = %s, want the hold card", r)
 	}
-	m2 := New(m.c, "o/r", m.ov.path)
+	m2 := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
 	m2.herdr, m2.CapacityScript, m2.capacity = m.herdr, "cap.sh", m.capacity
 	if s := m2.Snapshot(); !strings.HasPrefix(s, "# tingfinn · o/r · herr-nilsson-r\ncapacity: heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)\n") {
 		t.Errorf("snapshot does not lead with the capacity line:\n%s", s)
