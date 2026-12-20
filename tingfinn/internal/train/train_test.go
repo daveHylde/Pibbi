@@ -113,3 +113,26 @@ func mustRead(t *testing.T, p string) string {
 	}
 	return string(b)
 }
+
+// The dispatcher runs under the same supervision: its own arguments after
+// --notify, and its own name in the notes.
+func TestRunsAnotherScriptWithItsArgsAndName(t *testing.T) {
+	cfg, runs := fake(t, `[ "$n" -lt 2 ] && exit 1; exit 2`)
+	cfg.Name, cfg.Args = "dispatcher", []string{"--decisions", "d.json"}
+	cfg.Notify = "herr-nilsson-r"
+	said := supervise(t, cfg)
+	if got := strings.TrimSpace(mustRead(t, runs)); !strings.HasPrefix(got, "--notify herr-nilsson-r --decisions d.json\n") {
+		t.Errorf("runs = %q", got)
+	}
+	if len(said) < 2 || said[0] != "dispatcher exited (1); restarting" || !strings.HasPrefix(said[len(said)-1], "dispatcher refused to start") {
+		t.Errorf("reports = %q", said)
+	}
+}
+
+func TestSaysWhenTheScriptCannotStart(t *testing.T) {
+	cfg, _ := fake(t, "exit 0")
+	cfg.Name, cfg.Script = "dispatcher", filepath.Join(t.TempDir(), "missing.sh")
+	if said := supervise(t, cfg); len(said) != 1 || !strings.HasPrefix(said[0], "dispatcher cannot start: ") {
+		t.Errorf("reports = %q", said)
+	}
+}

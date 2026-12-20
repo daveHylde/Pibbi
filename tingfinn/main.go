@@ -35,7 +35,8 @@ func main() {
 	decisions := fs.String("decisions", "", "herr-nilsson's decisions file (schema: README.md)") // coverage-ignore: main has no test; dash tests drive both paths through New
 	sessions := fs.String("sessions", "", "the dispatcher's sessions file (schema: README.md)")  // coverage-ignore: main has no test; dash tests drive both paths through New
 	script := fs.String("train", "", "merge-train.sh to run as this board's child, reporting to lille-gubben (run from the repo's checkout)")
-	capacity := fs.String("capacity", "", "lille-gubben's capacity.sh: show the machine's capacity line on the board")
+	dispatch := fs.String("dispatch", "", "herr-nilsson's dispatch.sh to run as this board's child, starting the plan's work (needs --decisions and --sessions; run from the repo's checkout)") // coverage-ignore: main has no test
+	capacity := fs.String("capacity", "", "herr-nilsson's capacity.sh: show the machine's capacity line on the board")                                                                          // coverage-ignore: main has no test
 	remind := fs.Duration("remind", dash.DefaultRemind, "re-ping the user about the top waiting item this often; 0 = never")
 	_ = fs.Parse(args)
 
@@ -57,12 +58,20 @@ func main() {
 	}
 	m.Remind = *remind
 	p := tea.NewProgram(m, tea.WithAltScreen())
-	stopTrain := func() {}
+	stopTrain, stopDispatch := func() {}, func() {} // coverage-ignore: main has no test
 	if *script != "" {
 		m.RunsTrain = true
 		stopTrain = runTrain(*script, name, p)
 	}
+	if *dispatch != "" { // coverage-ignore: main has no test; the supervision is train.Supervise's, tested there
+		if *decisions == "" || *sessions == "" { // coverage-ignore: main has no test
+			fmt.Fprintln(os.Stderr, "tingfinn: --dispatch needs --decisions and --sessions") // coverage-ignore: main has no test
+			os.Exit(2)                                                                       // coverage-ignore: main has no test
+		} // coverage-ignore: main has no test
+		stopDispatch = runDispatch(*dispatch, name, *decisions, *sessions, p) // coverage-ignore: main has no test
+	}
 	_, err = p.Run()
+	stopDispatch() // coverage-ignore: main has no test
 	stopTrain()
 	fmt.Print("\x1b[?7h") // the view turns line wrap off; give the terminal it back
 	if err != nil {
@@ -82,6 +91,25 @@ func runTrain(script, repo string, p *tea.Program) func() {
 	}
 	cfg := train.Config{Script: script, Notify: nilsson.LilleGubbenAgent(repo), Dir: dir,
 		Log: filepath.Join(state, "train.log"), Retry: 30 * time.Second}
+	return supervise(cfg, p) // coverage-ignore: main has no test
+}
+
+// runDispatch starts the dispatcher under the same supervision as the train,
+// reporting to herr-nilsson; the func it returns stops it and waits for it.
+func runDispatch(script, repo, decisions, sessions string, p *tea.Program) func() { // coverage-ignore: main has no test
+	dir, _ := os.Getwd()                                                                // coverage-ignore: main has no test
+	if err := os.MkdirAll(filepath.Dir(nilsson.DispatchLog(repo)), 0o755); err != nil { // coverage-ignore: main has no test
+		fmt.Fprintln(os.Stderr, "tingfinn: dispatcher:", err) // coverage-ignore: main has no test
+		return func() {}                                      // coverage-ignore: main has no test
+	}
+	return supervise(train.Config{Name: "dispatcher", Script: script, Notify: nilsson.NilssonAgent(repo), // coverage-ignore: main has no test
+		Args: []string{"--decisions", decisions, "--sessions", sessions}, Dir: dir, // coverage-ignore: main has no test
+		Log: nilsson.DispatchLog(repo), Retry: 30 * time.Second}, p) // coverage-ignore: main has no test
+}
+
+// supervise runs cfg's script until the func it returns is called, its notes
+// going to p's status line; that func stops it and waits for it.
+func supervise(cfg train.Config, p *tea.Program) func() {
 	cx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	wg.Add(1)

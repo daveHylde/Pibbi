@@ -1,0 +1,196 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+// herr-nilsson's dispatch.sh, one round at a time (--once), with herdr, gh and capacity.sh faked on PATH and the
+// real mail.sh delivering into a temp state dir, where herr-nilsson's inbox is read back.
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SCRIPT = path.resolve(HERE, "../skills/pibbi/herr-nilsson/dispatch.sh");
+const NILSSON = "herr-nilsson-x";
+
+type Agent = { name?: string; workspace_id?: string; tab_id?: string; pane_id?: string };
+type Kid = { name: string; role?: string; issue?: number; branch?: string; pr?: number; tab?: string; inbox?: string; title?: string; state: string };
+type Pr = { number: number; headRefName: string; state: "OPEN" | "MERGED" | "CLOSED" };
+
+function org() {
+	const T = fs.mkdtempSync(path.join(os.tmpdir(), "dispatch-"));
+	const bin = path.join(T, "bin");
+	const repo = path.join(T, "repo");
+	const state = path.join(T, "state");
+	const board = path.join(T, "board");
+	for (const d of [bin, repo, board, path.join(state, "herr-nilsson", "mail", NILSSON, "new"), path.join(state, "herr-nilsson", "mail", NILSSON, "tmp"), path.join(state, "herr-nilsson", "mail", NILSSON, "cur")]) fs.mkdirSync(d, { recursive: true });
+	fs.writeFileSync(path.join(state, "herr-nilsson", "mail", NILSSON, "pane"), "w1:p1\n");
+	const decisions = path.join(board, "o_x.decisions.json");
+	const sessions = path.join(board, "o_x.sessions.json");
+	const calls = path.join(T, "herdr.log");
+	fs.writeFileSync(
+		path.join(bin, "herdr"),
+		`#!/usr/bin/env bash
+case "$1 $2" in
+  "agent list") cat "${T}/agents.json" ;;
+  "workspace list") echo '{"result":{"workspaces":[{"workspace_id":"w1","label":"[1] X"},{"workspace_id":"w2","label":"other"}]}}' ;;
+  "tab list") echo '{"result":{"tabs":[{"tab_id":"w1:t1","label":"[1] herr-nilsson-x"},{"tab_id":"w1:t3","label":"[3] kid tab"},{"tab_id":"w1:t4","label":"grill search"}]}}' ;;
+  "tab create") printf '%s\\n' "$*" >>"${calls}"; echo '{"result":{"tab":{"tab_id":"w1:t9"},"root_pane":{"pane_id":"w1:p9"}}}' ;;
+  "agent start") printf '%s\\n' "$*" >>"${calls}"; [ -f "${T}/start-fail" ] && { echo "pane is not at a shell prompt" >&2; exit 1; }; true ;;
+  *) printf '%s\\n' "$*" >>"${calls}" ;;
+esac
+`,
+		{ mode: 0o755 },
+	);
+	fs.writeFileSync(path.join(bin, "gh"), `#!/usr/bin/env bash\n[ "$1 $2" = "pr list" ] && cat "${T}/prs.json"\n`, { mode: 0o755 });
+	const capacity = path.join(T, "capacity.sh");
+	fs.writeFileSync(capacity, `#!/usr/bin/env bash\nv=$(cat "${T}/verdict"); echo "sessions 0/3 · verdict: $v"; [ "$v" = go ]\n`, { mode: 0o755 });
+	const set = (s: { agents?: Agent[]; prs?: Pr[]; verdict?: string; plan?: string[]; adopted?: Kid[]; kids?: Kid[] }) => {
+		if (s.agents) fs.writeFileSync(path.join(T, "agents.json"), JSON.stringify({ result: { agents: s.agents.map((a) => ({ agent: "pi", workspace_id: "w1", tab_id: "w1:t3", pane_id: "w1:p3", ...a })) } }));
+		if (s.prs) fs.writeFileSync(path.join(T, "prs.json"), JSON.stringify(s.prs));
+		if (s.verdict) fs.writeFileSync(path.join(T, "verdict"), s.verdict);
+		if (s.plan || s.adopted)
+			fs.writeFileSync(decisions, JSON.stringify({ version: 1, repo: "o/x", merge_mode: { mode: "all", set_at: "2026-12-20" }, waiting: [], plan: (s.plan ?? []).map((item) => ({ item })), adopted: s.adopted ?? [] }));
+		if (s.kids) fs.writeFileSync(sessions, `${JSON.stringify({ version: 1, repo: "o/x", updated_at: "2026-12-20T10:00:00Z", kids: s.kids, owners: { "45": "spec7-owner" } }, null, 2)}\n`);
+	};
+	const run = (args: string[] = ["--notify", NILSSON, "--decisions", decisions, "--sessions", sessions, "--once"]) => {
+		const r = spawnSync("bash", [SCRIPT, ...args], {
+			cwd: repo,
+			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: state, DISPATCH_CAPACITY: capacity },
+			encoding: "utf8",
+		});
+		return { code: r.status, out: r.stdout, err: r.stderr };
+	};
+	const herdr = () => (fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").trim().split("\n") : []);
+	const inbox = () => {
+		const dir = path.join(state, "herr-nilsson", "mail", NILSSON, "new");
+		return fs
+			.readdirSync(dir)
+			.sort()
+			.map((f) => fs.readFileSync(path.join(dir, f), "utf8"));
+	};
+	const read = () => JSON.parse(fs.readFileSync(sessions, "utf8"));
+	set({ agents: [{ name: NILSSON, tab_id: "w1:t1", pane_id: "w1:p1" }], prs: [], verdict: "go", plan: [] });
+	return { T, repo, sessions, decisions, set, run, herdr, inbox, read, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), "") };
+}
+
+test("dispatch.sh starts the next plan item on go: a tab, the agent, the kickoff, and it lists it in the sessions file", () => {
+	const o = org();
+	o.set({ plan: ["Snapshot view (#12)", "Search (#14, parallel with #12)"] });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	const calls = o.herdr();
+	assert.equal(calls[0], `tab create --workspace w1 --cwd ${o.repo} --label spec12-owner --no-focus`);
+	assert.equal(calls[1], "agent start spec12-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
+	assert.match(calls[2], /^agent prompt spec12-owner \/implement-spec 12 — started by the dispatcher for herr-nilsson-x: /);
+	assert.match(calls[2], /mail\.sh claim spec12-owner/);
+	assert.match(calls[2], /you report to herr-nilsson-x with \/\S+\/mail\.sh send herr-nilsson-x 'from spec12-owner: …'/);
+	assert.equal(calls.length, 3, "one start a round");
+	const s = o.read();
+	assert.equal(s.version, 1);
+	assert.equal(s.repo, "o/x");
+	assert.deepEqual(s.kids, [{ name: "spec12-owner", role: "implementation", issue: 12, title: "Snapshot view", tab: "spec12-owner", inbox: "spec12-owner", state: "working" }]);
+	assert.match(s.updated_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+
+	// Next round the started item is live: it is not started again, and #14 goes next.
+	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec12-owner", tab_id: "w1:t9" }] });
+	assert.equal(o.run().code, 0);
+	assert.equal(o.herdr().filter((c) => c.startsWith("agent start")).length, 2);
+	assert.equal(o.herdr().at(-2), "agent start spec14-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
+	assert.deepEqual(
+		o.read().kids.map((k: Kid) => k.name),
+		["spec12-owner", "spec14-owner"],
+	);
+	assert.deepEqual(o.inbox(), []);
+});
+
+test("dispatch.sh holds on hold: nothing starts and the sessions file is unchanged", () => {
+	const o = org();
+	const kid = { name: "spec7-owner", role: "implementation", issue: 7, branch: "spec/7-snapshot", pr: 44, tab: "spec7-owner", inbox: "spec7-owner", state: "working" };
+	o.set({ verdict: "hold", plan: ["Search (#14)"], kids: [kid], agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec7-owner" }], prs: [{ number: 44, headRefName: "spec/7-snapshot", state: "OPEN" }] });
+	const before = fs.readFileSync(o.sessions, "utf8");
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.herdr(), []);
+	assert.equal(fs.readFileSync(o.sessions, "utf8"), before);
+});
+
+test("dispatch.sh restarts a dead session whose spec is unmerged, and drops one whose PR merged", () => {
+	const o = org();
+	o.set({
+		kids: [
+			{ name: "spec12-owner", role: "implementation", issue: 12, tab: "spec12-owner", inbox: "spec12-owner", state: "working" },
+			{ name: "spec7-owner", role: "implementation", issue: 7, pr: 44, state: "working" },
+		],
+		prs: [
+			{ number: 50, headRefName: "spec/12-snapshot-view", state: "OPEN" },
+			{ number: 44, headRefName: "spec/7-search", state: "MERGED" },
+		],
+		plan: ["Search (#7)", "Later (#20)"],
+	});
+	assert.equal(o.run().code, 0);
+	const calls = o.herdr();
+	assert.equal(calls[1], "agent start spec12-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
+	assert.match(calls[2], /^agent prompt spec12-owner \/implement-spec 12 — /);
+	assert.equal(calls.length, 3, "the restart is this round's start");
+	assert.deepEqual(o.read().kids, [{ name: "spec12-owner", role: "implementation", issue: 12, branch: "spec/12-snapshot-view", pr: 50, tab: "spec12-owner", inbox: "spec12-owner", state: "working" }]);
+	assert.deepEqual(o.read().owners, { "45": "spec7-owner" }, "owners are kept");
+	// #7's spec merged: its plan item is not started again; #20 is.
+	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec12-owner" }] });
+	o.run();
+	assert.equal(o.herdr().at(-2), "agent start spec20-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
+});
+
+test("dispatch.sh reports an agent on neither board file once across rounds", () => {
+	const o = org();
+	o.set({
+		agents: [
+			{ name: NILSSON, tab_id: "w1:t1" },
+			{ name: "kid-a", tab_id: "w1:t3" },
+			{ name: "kid-b", tab_id: "w1:t3" },
+			{ name: "spec7-owner" },
+			{ name: "elsewhere", workspace_id: "w2" },
+			{ name: "grill-search", tab_id: "w1:t4" },
+		],
+		adopted: [{ name: "kid-b", state: "working" }],
+		kids: [{ name: "spec7-owner", role: "implementation", issue: 7, state: "working" }],
+		verdict: "hold",
+	});
+	assert.equal(o.run().code, 0);
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.inbox(), ["from dispatcher: new agent kid-a in kid tab"]);
+	// A spec session herr-nilsson started is listed, not reported.
+	assert.deepEqual(o.read().kids.at(-1), { name: "grill-search", role: "spec", title: "search", tab: "grill search", state: "grilling" });
+});
+
+test("dispatch.sh mails a failed start and leaves the item on plan; the sessions file is rewritten whole", () => {
+	const o = org();
+	o.failStart();
+	o.set({ plan: ["Snapshot view (#12)"], kids: [], prs: [{ number: 44, headRefName: "spec/7-snapshot", state: "OPEN" }] });
+	const ino = fs.statSync(o.sessions).ino;
+	const decisions = fs.readFileSync(o.decisions, "utf8");
+	assert.equal(o.run().code, 0);
+	const mail = o.inbox();
+	assert.equal(mail.length, 1);
+	assert.match(mail[0], /^from dispatcher: could not start spec12-owner for #12: agent start: pane is not at a shell prompt$/);
+	assert.ok(o.herdr().includes("tab close w1:t9"), "the half-made tab is closed");
+	assert.deepEqual(o.read().kids, []);
+	assert.equal(fs.readFileSync(o.decisions, "utf8"), decisions, "the dispatcher never writes the decisions file");
+	// The sessions file was untouched (nothing changed); a later change replaces it whole by rename.
+	assert.equal(fs.statSync(o.sessions).ino, ino);
+	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "grill-x", tab_id: "w1:t4" }] });
+	o.run();
+	assert.notEqual(fs.statSync(o.sessions).ino, ino);
+	assert.deepEqual(fs.readdirSync(path.dirname(o.sessions)).sort(), ["o_x.decisions.json", "o_x.sessions.json"]);
+	assert.equal(o.inbox().length, 1, "a failed start is not retried, and mailed, every round");
+});
+
+test("dispatch.sh refuses bad arguments with exit 2, and a second dispatcher for the same orchestrator with exit 3", () => {
+	const o = org();
+	assert.equal(o.run(["--notify", NILSSON]).code, 2);
+	assert.equal(o.run(["--bogus"]).code, 2);
+	const lock = spawnSync("bash", ["-c", `mkdir -p "$(dirname "$1")"; exec 9>"$1"; flock -n 9; bash "$2" --notify ${NILSSON} --decisions "$3" --sessions "$4" --once; exit $?`, "_", path.join(o.T, "state", "herr-nilsson", "dispatch", `${NILSSON}.lock`), SCRIPT, o.decisions, o.sessions], {
+		cwd: o.repo,
+		env: { ...process.env, XDG_STATE_HOME: path.join(o.T, "state") },
+		encoding: "utf8",
+	});
+	assert.equal(lock.status, 3, lock.stderr);
+});

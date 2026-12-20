@@ -10,7 +10,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// Capacity runs lille-gubben's capacity.sh: its one line, and whether its
+// Capacity runs herr-nilsson's capacity.sh: its one line, and whether its
 // verdict is hold (exit 1). Any other failure is an error.
 func Capacity(ctx context.Context, script string) (line string, hold bool, err error) {
 	var out bytes.Buffer

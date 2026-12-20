@@ -25,7 +25,14 @@ and reads it back with `tingfinn snapshot`; herr-nilsson starts it; you can also
   once that one stops. After an early exit it restarts 30 s later; after its own 12 h stop it stays stopped. Killing
   the train by hand therefore only restarts it. Three refusals in a row (exit 2, such as `gh` failing) end it. Its
   output goes to `train.log` in its state dir. Quitting the dashboard stops it.
-- `--capacity <path>/capacity.sh` (lille-gubben's, beside its skill): runs it with the GitHub refresh and shows it as
+- `--dispatch <path>/dispatch.sh` (herr-nilsson's, beside its skill; needs `--decisions` and `--sessions`) makes the
+  dashboard run the repo's dispatcher, which starts the `plan`'s work while capacity.sh says go, restarts dead
+  implementation sessions and mails herr-nilsson (`herr-nilsson-<repo>`) failed starts and agents on neither board
+  file (see The board files). Start it from the repo's checkout: new tabs open there. It is supervised like the train
+  (restarted 30 s after an early exit, waiting while another dispatcher for the repo runs, stopped on quit); its output
+  goes to `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/dispatch/herr-nilsson-<repo>.log`. The rules are in the
+  script's header.
+- `--capacity <path>/capacity.sh` (herr-nilsson's, beside its skill): runs it with the GitHub refresh and shows it as
   the dashboard's first card (see What it shows); `snapshot` prints its line as its second line, `capacity: <line>`.
   Without the flag there is no capacity card or line.
 - `--remind <duration>` (default `2h`; `0` turns it off): while something waits on you, tingfinn re-pings you
@@ -156,7 +163,9 @@ does not exist yet reads as empty.
   (`waited …`) and the optional `mail` (sender, date, subject of the mail that raised the item) as `from mail: …`, so a stale row stands out.
 - `upcoming`: what will wait on you but cannot be acted on yet (session not built, wizard gated on other work), shown in its own **Upcoming** section after Waiting on you; `waits_for` is what it needs first. It moves to `waiting` when ready.
 - `plan`: specs or standalone tickets in the order they will run, each `item` in plain language for the user with its
-  references (issues, tickets) in parentheses at the end, which the screen dims.
+  references (issues, tickets) in parentheses at the end, which the screen dims. The dispatcher starts an item by the
+  first `#<n>` in it, the spec or ticket, once no session in the sessions file has that `issue` and no `spec/<n>-…`
+  PR has merged; an item with no `#<n>` is never started. An item stays on `plan` until herr-nilsson drops it.
 - `kids` (sessions file) and `adopted` (decisions file) list the live sessions, in one shape; the board shows the
   sessions file's first, then the adopted ones (`adopted` in `snapshot`). `name` is its herdr agent name, `tab` its
   work tab's label, `inbox` its `mail.sh` inbox name, `state` where it stands. An implementation session the
@@ -164,7 +173,9 @@ does not exist yet reads as empty.
   and `pr` the spec PR. Its ticket subagents are its own business and not on the board. A spec session started for a
   grilling (`grill-<slug>`) has `role: "spec"`, shown as `spec session` in `snapshot` and `spec:` before its title on
   the screen. An adopted session has no `role`. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch`, `tab`,
-  `inbox` when unknown.
+  `inbox` when unknown. The dispatcher adds an implementation session when it starts one (`tab` and `inbox` its name,
+  `state` `working`), fills in its `branch` and `pr` from the spec branch's PR, and drops it once its agent is gone
+  and the PR merged or closed; it lists a live `grill-<slug>` agent in the repo's workspace as a spec session.
 - `owners`: who holds an open PR no session lists (a session's name, `"herr-nilsson"`), by PR number. Optional.
 
 ## Develop

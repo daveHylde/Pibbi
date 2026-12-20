@@ -51,7 +51,7 @@ type Model struct {
 
 	// RunsTrain: this dashboard runs the merge train, so quitting stops it.
 	RunsTrain bool
-	// CapacityScript is lille-gubben's capacity.sh; "" = no capacity card or line.
+	// CapacityScript is herr-nilsson's capacity.sh; "" = no capacity card or line.
 	CapacityScript string
 	capacity       func(ctx context.Context, script string) (string, bool, error)
 	// Remind: how often to re-ping the user about the top waiting item; 0 = never.

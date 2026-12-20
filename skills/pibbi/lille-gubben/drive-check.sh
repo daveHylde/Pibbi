@@ -16,13 +16,13 @@
 #   1  unchanged, silent
 #   2  a gh, herdr or git call failed, or capacity.sh gave no verdict: the message on stdout; nothing is saved.
 #
-# Test seams: DRIVE_CHECK_HOUR fixes the clock hour; gh, herdr and git come from PATH; DRIVE_CHECK_CAPACITY names the capacity script (default: the sibling).
+# Test seams: DRIVE_CHECK_HOUR fixes the clock hour; gh, herdr and git come from PATH; DRIVE_CHECK_CAPACITY names the capacity script (default: herr-nilsson's capacity.sh).
 set -uo pipefail
 
 name=${1:?usage: drive-check.sh <name>}
 dir="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/drive"
 last=$dir/$name.last
-capacity=${DRIVE_CHECK_CAPACITY:-$(dirname "$0")/capacity.sh}
+capacity=${DRIVE_CHECK_CAPACITY:-$(dirname "$0")/../herr-nilsson/capacity.sh}
 
 # get LABEL CMD…: CMD's stdout; on failure print "drive-check: LABEL failed: <its last error line>" and return 2.
 get() {

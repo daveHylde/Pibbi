@@ -118,7 +118,7 @@ In the repo's workspace `<ws>`, your pane sits in the **first tab**, labelled `h
    herdr pane rename "$lg" lille-gubben
    ov=$(herdr pane split "$lg" --direction down --ratio 0.5 --cwd <checkout> --no-focus | jq -r .result.pane.pane_id)
    herdr pane rename "$ov" tingfinn
-   herdr pane run "$ov" "<dash> --decisions <agent dir>/herr-nilsson/<owner_repo>.decisions.json --sessions <agent dir>/herr-nilsson/<owner_repo>.sessions.json --train <merge-train skill dir>/merge-train.sh --capacity <lille-gubben skill dir>/capacity.sh"
+   herdr pane run "$ov" "<dash> --decisions <agent dir>/herr-nilsson/<owner_repo>.decisions.json --sessions <agent dir>/herr-nilsson/<owner_repo>.sessions.json --train <merge-train skill dir>/merge-train.sh --capacity <skill dir>/capacity.sh --dispatch <skill dir>/dispatch.sh"
    herdr agent start lille-gubben-<repo> --kind pi --pane "$lg" -- --mcp-project-servers allow
    herdr agent prompt lille-gubben-<repo> "/skill:lille-gubben <owner/repo>"
    ```

@@ -234,7 +234,7 @@ test("herr-nilsson starts lille-gubben on its skill and tingfinn beside it, and 
 	assert.match(body, /ov=\$\(herdr pane split "\$lg" --direction down --ratio 0\.5 --cwd <checkout> --no-focus \| jq -r \.result\.pane\.pane_id\)/);
 	assert.match(body, /herdr pane rename "\$ov" tingfinn/);
 	assert.match(body, /Run `<skill dir>\/\.\.\/\.\.\/\.\.\/tingfinn\/build\.sh`/);
-	assert.match(body, /herdr pane run "\$ov" "<dash> --decisions <agent dir>\/herr-nilsson\/<owner_repo>\.decisions\.json --sessions <agent dir>\/herr-nilsson\/<owner_repo>\.sessions\.json --train <merge-train skill dir>\/merge-train\.sh --capacity <lille-gubben skill dir>\/capacity\.sh"/);
+	assert.match(body, /herdr pane run "\$ov" "<dash> --decisions <agent dir>\/herr-nilsson\/<owner_repo>\.decisions\.json --sessions <agent dir>\/herr-nilsson\/<owner_repo>\.sessions\.json --train <merge-train skill dir>\/merge-train\.sh --capacity <skill dir>\/capacity\.sh --dispatch <skill dir>\/dispatch\.sh"/);
 	assert.match(body, /herdr agent start lille-gubben-<repo> --kind pi --pane "\$lg" -- --mcp-project-servers allow/);
 	assert.match(body, /herdr agent prompt lille-gubben-<repo> "\/skill:lille-gubben <owner\/repo>"/);
 	assert.match(body, /That one `agent prompt` is the only one: from then on you reach lille-gubben with `<mail> send lille-gubben-<repo> '…'`/);
@@ -340,7 +340,7 @@ test("lille-gubben implements specs: it hands each ready spec to one implementat
 	assert.match(body, /record it as a kid \(`role: "spec"`\) so it does not dangle/);
 	assert.match(body, /\*\*New agent\*\* in the repo's workspace, spec sessions aside → roll-call it/);
 	// #314: a hard ceiling on implementation sessions, since the machine signals do not see the shared token quota.
-	assert.match(body, /At most `CAPACITY_SESSIONS_MAX` \(3\) implementation sessions run on this machine at once, each running one ticket subagent at a time: the 5-hour token quota is shared by every session, and the machine signals do not see it \(capacity\.sh reads the usage window from `usage-window\.json` instead\)\. `<skill dir>\/capacity\.sh` prints one line and a verdict/);
+	assert.match(body, /At most `CAPACITY_SESSIONS_MAX` \(3\) implementation sessions run on this machine at once, each running one ticket subagent at a time: the 5-hour token quota is shared by every session, and the machine signals do not see it \(capacity\.sh reads the usage window from `usage-window\.json` instead\)\. herr-nilsson's `capacity\.sh` \(`<herr-nilsson skill dir>\/capacity\.sh`\) prints one line and a verdict/);
 	assert.match(body, /It counts the implementation sessions \(the `herdr agent list` agents named `spec<n>-owner`\) and holds at the ceiling/);
 	assert.match(body, /Name the session exactly `spec<n>-owner`: capacity\.sh counts implementation sessions by that name/);
 	assert.doesNotMatch(body, /no fixed number of sessions|the machine decides|Many spec sessions, implementation sessions and tickets run at once/);
@@ -371,7 +371,7 @@ test("lille-gubben claims its inbox, takes over a run and reads the board back e
 	assert.match(body, /\*\*Take over\.\*\* The ledger exists → this is a run to take over/);
 	assert.match(body, /`herdr agent list` \(and every machine's\), `gh pr list` \(match every open PR[^)]*\), `git -C <checkout> worktree list`, the train's status/);
 	assert.doesNotMatch(body, /taking over: <N> workers/);
-	assert.match(body, /After each batch of messages, run `<skill dir>\/capacity\.sh` and `<dash> snapshot`, and scan them with the ledger sections they point to\. A quiet org still gets a pass, without a model turn when nothing moved in the hour: after 10 idle minutes Pibbi's inbox extension runs `<skill dir>\/drive-check\.sh`, and wakes you with a `drive:` message naming what changed only when the org's state changed \(open PRs, ready-for-agent issues, the repo's agents and worktrees, the capacity verdict, the standing orders file, or a new clock hour: the hourly heartbeat\), or the check failed; run a Drive pass then too/);
+	assert.match(body, /After each batch of messages, run `<herr-nilsson skill dir>\/capacity\.sh` and `<dash> snapshot`, and scan them with the ledger sections they point to\. A quiet org still gets a pass, without a model turn when nothing moved in the hour: after 10 idle minutes Pibbi's inbox extension runs `<skill dir>\/drive-check\.sh`, and wakes you with a `drive:` message naming what changed only when the org's state changed \(open PRs, ready-for-agent issues, the repo's agents and worktrees, the capacity verdict, the standing orders file, or a new clock hour: the hourly heartbeat\), or the check failed; run a Drive pass then too/);
 	assert.doesNotMatch(body, /an hour passed/);
 	assert.doesNotMatch(body, /after 10 minutes without one/);
 	assert.match(body, /\*\*Context\*\* past ~40k → Pibbi's inbox extension prompts you once your run settles there: in that turn, write the ledger and hand off to a fresh lille-gubben in your pane \(`auto-handoff` skill\), the ledger its brief; still past it when that turn settles, the extension starts the handoff itself \(`\/handoff-to` the ledger\)\. An implementation session past ~130k is prompted by the same extension; one that still has not handed off → tell it to/);
@@ -530,7 +530,7 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 	const rules = [...prompt.body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
 	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end.", "Started by lille-gubben.", "Verify wizard.", "Capacity.", "CI waits."]);
 	assert.match(prompt.body.replace(/\s+/g, " "), /Given a published ticket with no parent spec, treat it as a one-ticket spec: the ticket is the spec and its only ticket/);
-	assert.match(prompt.body.replace(/\s+/g, " "), /One ticket subagent at a time, in place of the skill's maximum concurrency: the 5-hour token quota is shared by every session on the machine\. Start the next once the running one is merged\. Before each, run lille-gubben's `capacity\.sh --ticket`/);
+	assert.match(prompt.body.replace(/\s+/g, " "), /One ticket subagent at a time, in place of the skill's maximum concurrency: the 5-hour token quota is shared by every session on the machine\. Start the next once the running one is merged\. Before each, run herr-nilsson's `capacity\.sh --ticket` \(Pibbi's `skills\/pibbi\/herr-nilsson\/capacity\.sh`/);
 	assert.match(prompt.body.replace(/\s+/g, " "), /exit 1 \(`verdict: hold`\) → one blocking wait in a single call, `sleep 270; <capacity\.sh> --ticket`, a call under the harness.s 5-minute limit; repeat that call while it holds/);
 	// The spec PR's CI wait is a background job whose mail wakes the session (Pibbi #319).
 	assert.match(prompt.body.replace(/\s+/g, " "), /\*\*CI waits\.\*\* Wait for the spec PR's checks as `spec-branch` § 4 says: `ci-watch\.sh` in the background, then end your turn; its `ci #<pr>:` mail wakes you through Pibbi's nilsson-inbox extension \(without it, check in with `ci-watch\.sh --wait <pr>` in calls of at most 5 minutes\)\. Never a sleep or watch loop across turns\./);
@@ -563,7 +563,7 @@ test("a spec the user verifies gets a verify wizard, a local env and a tab, and 
 	assert.match(lg, /A spec PR the user verifies before it merges: under `none`, or one `safe-only` would ask about, or any spec labelled `needs-human`/);
 	assert.match(lg, /a spec PR whose spec issue or PR carries it goes through Verify \*\*whatever the merge mode\*\*, `all` included; never queue it before the user approves\. The merge train pulls a queued PR labelled `needs-human` as a second guard/);
 	assert.match(lg, /reports `ready #<pr> verify: <wizard path>, <k> checks`, the wizard at `\$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.sh`/);
-	assert.match(lg, /while `<skill dir>\/capacity\.sh --ticket` says go \(a local env counts as heavy load, not as a session\) and the repo's `spin-up-local` supports another one at once/);
+	assert.match(lg, /while `<herr-nilsson skill dir>\/capacity\.sh --ticket` says go \(a local env counts as heavy load, not as a session\) and the repo's `spin-up-local` supports another one at once/);
 	assert.match(lg, /`wt switch --no-cd --create --yes verify-<n> --base origin\/<head branch>`, and the repo's `spin-up-local` skill there/);
 	assert.match(lg, /herdr tab create --workspace <ws> --cwd <verify worktree> --label "verify #<n> <slug>" --no-focus/);
 	assert.match(lg, /VERIFY_URLS='<urls>' ENV_FILE=\$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.result bash -c '.* bash \$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.sh; r \\\$\?'/);

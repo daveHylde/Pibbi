@@ -105,7 +105,7 @@ fi
 cur=$(cat "$cgroup/memory.current" 2>/dev/null)
 [ -n "$cur" ] && parts+=("agents.slice $((cur / 1073741824))G")
 
-# Implementation sessions: lille-gubben names each spec<n>-owner.
+# Implementation sessions: the dispatcher names each spec<n>-owner.
 if [ -n "${CAPACITY_AGENTS:-}" ]; then
   agents=$(cat "$CAPACITY_AGENTS" 2>/dev/null)
 else

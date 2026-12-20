@@ -807,7 +807,7 @@ func TestQuitStopsTheTrainOnlyAfterAConfirmWhenPRsAreQueued(t *testing.T) {
 	}
 }
 
-// The dashboard's first card is lille-gubben's capacity, its loads as bars,
+// The dashboard's first card is herr-nilsson's capacity.sh, its loads as bars,
 // red on hold; the snapshot leads with its line. Without --capacity there is none.
 func TestDashCapacityLine(t *testing.T) {
 	m, _, _ := overviewTest(t)
