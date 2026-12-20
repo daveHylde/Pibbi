@@ -363,6 +363,32 @@ test("every session start rests on the configured profile", async () => {
 	}
 });
 
+test("a session started with an explicit --model keeps it; /pibbi profile <name> still applies", async () => {
+	const argv = process.argv;
+	try {
+		for (const flag of [["--model", "relay/small"], ["--model=relay/small"]]) {
+			process.argv = [argv[0], "pi", ...flag];
+			const host = stubHost(settings({ profile: "openai" }), { model: { provider: "openai", id: "gpt-5.4" } });
+			await host.handlers.get("session_start")?.({ reason: "startup" }, host.ctx);
+			assert.equal(host.calls.model, undefined, flag.join(" "));
+			assert.equal(host.calls.thinkingLevel, undefined, flag.join(" "));
+
+			const dir = await tempDir();
+			const previous = process.env.PI_CODING_AGENT_DIR;
+			process.env.PI_CODING_AGENT_DIR = dir;
+			try {
+				await runProfileCommand("openai", host.ctx, host.pi);
+			} finally {
+				if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+				else process.env.PI_CODING_AGENT_DIR = previous;
+			}
+			assert.deepEqual(host.calls.model, { provider: "openai", id: "gpt-5.4" });
+		}
+	} finally {
+		process.argv = argv;
+	}
+});
+
 test("a model outside the catalog or without credentials keeps the session's model", async () => {
 	const missing = stubHost(settings({ profile: "openai" }));
 	await missing.handlers.get("session_start")?.({ reason: "startup" }, missing.ctx);

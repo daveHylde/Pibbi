@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import { expect } from "./expect.ts";
-import coreRules, { CORE_RULES, disabledRuleGaps, SUBAGENT_RULES } from "../extensions/core-rules.ts";
+import coreRules, { CORE_RULES, disabledRuleGaps, dispatchTierLine, SUBAGENT_RULES } from "../extensions/core-rules.ts";
 
 function runWith(customPrompt?: string, agentsMd?: string, settings: Record<string, unknown> = {}): Record<string, string> {
 	let handler: Function | undefined;
@@ -75,6 +75,31 @@ test("main runs checks while working and leaves review to the verify gate", () =
 test("human-steps moves a ready-for-agent issue that turns human-only to ready-for-human", () => {
 	const body = runWith().pibbi_human_steps;
 	expect(body.includes("A `ready-for-agent` issue that turns human-only moves to `ready-for-human`")).toBe(true);
+});
+
+test("subagent dispatch names capability tiers instead of inheriting by default", () => {
+	const body = runWith().pibbi_subagent_dispatch;
+	expect(body.includes("Dispatch each subagent on the least capable tier that fits: cheap for routine and mechanical work (status and CI checks, mail routing, codegen, renames, fixtures, Explore lookups, wizard runs), standard for ticket implementation, strong for design, hard bugs and review.")).toBe(true);
+	expect(body.includes("A tier the active profile sets → pass its `provider/model` from the tier line as the dispatch's `model`; unset → no override, inheriting the session's model and thinking.")).toBe(true);
+	expect(body.includes("No fuzzy or literal model pin unless the task demands that exact model, saying why")).toBe(true);
+	expect(body.includes("leave `model:`/`thinking:` unset in copied agent definitions")).toBe(true);
+	expect(body.includes("Tiers here")).toBe(false);
+	expect(body.includes("without a model override")).toBe(false);
+});
+
+test("the dispatch rule lists each tier the active profile declares, with its model and thinking", () => {
+	const work = (tiers: Record<string, unknown>) => ({
+		pibbi: { profile: "work", profiles: { work: { provider: "relay", model: "big", thinkingLevel: "high", tiers } } },
+	});
+	const body = runWith(undefined, undefined, work({ cheap: { model: "small", thinkingLevel: "off" }, standard: { provider: "other", model: "mid" } })).pibbi_subagent_dispatch;
+	expect(body.endsWith("\nTiers here: cheap `relay/small` (thinking off), standard `other/mid` (thinking high).")).toBe(true);
+	expect(body.includes("strong `")).toBe(false);
+
+	// A profile with no declared tier (or only an empty one) leaves the body as shipped.
+	const shipped = runWith().pibbi_subagent_dispatch;
+	expect(runWith(undefined, undefined, work({ strong: {} })).pibbi_subagent_dispatch).toBe(shipped);
+	expect(runWith(undefined, undefined, { pibbi: { profile: "openai" } }).pibbi_subagent_dispatch).toBe(shipped);
+	expect(dispatchTierLine({ name: "" })).toBe("");
 });
 
 test("the always-on rule context stays under 4760 B", () => {
