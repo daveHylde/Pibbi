@@ -35,7 +35,7 @@ pr() { echo "{\"number\":$1,\"mergeStateStatus\":\"$2\",\"headRefOid\":\"sha$1\"
 checks() { local n=$1; shift; printf '%s\n' "$@" | jq -Rn '[inputs | {bucket: .}]' >"$T/gh/checks-$n.json"; }
 
 run_train() {
-  OUT=$(PATH="$T/bin:$PATH" XDG_STATE_HOME="$T/state" bash "$TRAIN" --once --notify overseer "$@" 2>&1)
+  OUT=$(PATH="$T/bin:$PATH" XDG_STATE_HOME="$T/state" PI_CODING_AGENT_DIR="$T/agent" bash "$TRAIN" --once --notify overseer "$@" 2>&1)
 }
 
 test_levels_the_oldest_behind_pr_when_nothing_is_in_flight() {
@@ -140,6 +140,46 @@ test_a_needs_human_pr_is_held_off_the_train_until_a_human_verifies_it() {
   grep -q 'pulled #9 from the train: it is labelled needs-human: a human verifies it first. Auto-merge is off; queue it again once approved.' "$T/herdr.log" || fail "hold not reported: $(cat "$T/herdr.log")"
   grep -qx 'pr update-branch 12' "$T/gh.log" || fail "train did not move on to #12"
   grep -q 'checks 9' "$T/gh.log" && fail "judged #9's checks"
+  true
+}
+
+# Reports go to the PR's owner: the sessions file (kids, then owners), then the decisions file's adopted, else
+# --notify, else herr-nilsson-<repo>.
+board() { mkdir -p "$T/agent/herr-nilsson"; echo "$2" >"$T/agent/herr-nilsson/o_r.$1.json"; }
+
+test_reports_go_to_the_pr_owner_on_the_board_else_the_notify_target() {
+  setup_train
+  board sessions '{"version":1,"kids":[{"name":"spec7-owner","pr":9,"inbox":"spec7-box"},{"name":"grill-x"}],"owners":{"12":"kid-b","15":"herr-nilsson"}}'
+  board decisions '{"version":1,"adopted":[{"name":"kid-a","pr":13}]}'
+  echo "[$(pr 9 DIRTY), $(pr 12 DIRTY), $(pr 13 DIRTY), $(pr 14 DIRTY), $(pr 15 DIRTY)]" >"$T/gh/prs.json"
+  mkdir -p "$T/state/merge-train/o_r"
+  echo 'from merge-train (o/r): an older line' >"$T/state/merge-train/o_r/outbox" # queued without a receiver
+  run_train
+  grep -q 'agent prompt spec7-box .*pulled #9' "$T/herdr.log" || fail "#9 not to its session's inbox: $(cat "$T/herdr.log")"
+  grep -q 'agent prompt kid-b .*pulled #12' "$T/herdr.log" || fail "#12 not to its owner: $(cat "$T/herdr.log")"
+  grep -q 'agent prompt kid-a .*pulled #13' "$T/herdr.log" || fail "#13 not to its adopted session: $(cat "$T/herdr.log")"
+  grep -q 'agent prompt overseer .*pulled #14' "$T/herdr.log" || fail "unowned #14 not to --notify: $(cat "$T/herdr.log")"
+  grep -q 'agent prompt herr-nilsson-r .*pulled #15' "$T/herdr.log" || fail "#15 owned by herr-nilsson not to herr-nilsson-r"
+  grep -q 'agent prompt overseer from merge-train (o/r): an older line' "$T/herdr.log" || fail "older outbox line not sent"
+  [ "$(grep -c 'agent prompt' "$T/herdr.log")" = 6 ] || fail "a report went twice: $(cat "$T/herdr.log")"
+}
+
+test_a_merge_lands_in_the_owner_inbox_and_an_unowned_one_goes_to_herr_nilsson() {
+  setup_train
+  board sessions '{"version":1,"kids":[{"name":"spec7-owner","pr":9}]}'
+  mkdir -p "$T/state/herr-nilsson/mail/spec7-owner/"{tmp,new,cur}
+  echo w1:p1 >"$T/state/herr-nilsson/mail/spec7-owner/pane"
+  echo "[$(pr 9 CLEAN), $(pr 12 CLEAN)]" >"$T/gh/prs.json"
+  checks 9 pass; checks 12 pass
+  run_bare() { PATH="$T/bin:$PATH" XDG_STATE_HOME="$T/state" PI_CODING_AGENT_DIR="$T/agent" bash "$TRAIN" --once >/dev/null 2>&1; }
+  run_bare
+  echo '[]' >"$T/gh/prs.json"
+  echo '{"state":"MERGED"}' >"$T/gh/view-9.json"; echo '{"state":"MERGED"}' >"$T/gh/view-12.json"
+  run_bare
+  grep -q 'from merge-train (o/r): merged #9' "$T/state/herr-nilsson/mail/spec7-owner/new/"*.msg || fail "owner's merge not in its inbox"
+  grep -q 'merged #9' "$T/herdr.log" && fail "owner's merge typed into a pane: $(cat "$T/herdr.log")"
+  grep -q 'agent prompt herr-nilsson-r .*merged #12' "$T/herdr.log" || fail "unowned merge not to herr-nilsson: $(cat "$T/herdr.log")"
+  [ -s "$T/state/merge-train/o_r/outbox" ] && fail "delivered reports kept in the outbox"
   true
 }
 

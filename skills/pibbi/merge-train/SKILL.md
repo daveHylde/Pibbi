@@ -29,7 +29,9 @@ echo $! > /tmp/merge-train-<repo>.pid
 ```
 
 It keeps running while the queue is empty, for 12 hours (`--hours`). Check it with `kill -0 $(cat <pid file>)` and
-`tail` on the log; restart it the same way if it has stopped. Without herdr, drop `--notify` and read the log.
+`tail` on the log; restart it the same way if it has stopped. Each report goes to the PR's owner on the board
+(see the script's header), and to `--notify` only when the PR has none; without `--notify` an unowned PR's report goes
+to `herr-nilsson-<repo>`. Without herdr, read the log.
 Under `/herr-nilsson`, the work board (tingfinn `--train`) runs the train as its child instead, reporting to
 lille-gubben, and stops it when it quits.
 
@@ -66,7 +68,8 @@ The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/sta
 
 ## 3. Act on its reports
 
-Reports arrive as messages `from merge-train (<repo>): …`: into your inbox when you have claimed one with herr-nilsson's `mail.sh claim`, else typed into your pane with `herdr agent prompt`. One refused while you wait on your user is resent next round.
+Reports arrive as messages `from merge-train (<repo>): …`, to the PR's owning session (the sessions file's kid or
+`owners`, then the decisions file's `adopted`), else to `--notify`, else to `herr-nilsson-<repo>`: into the receiver's inbox when it has claimed one with herr-nilsson's `mail.sh claim`, else typed into its pane with `herdr agent prompt`. One refused while the receiver waits on its user is resent next round.
 
 - **merged #N**: the work is done. Close the author's session and `wt remove` its worktree (`-D` after a squash merge).
 - **pulled #N** (auto-merge is now off, the train has moved on to the next PR): hand the PR back to its author with the
