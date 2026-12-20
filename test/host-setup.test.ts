@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -195,6 +195,9 @@ test("staleSessionNote: a session says to restart once the install's commit move
 	const git = (...args: string[]) =>
 		assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir }).status, 0, args.join(" "));
 	assert.equal(installHead(dir), undefined, "not a git install");
+	await mkdir(join(dir, ".git"));
+	assert.equal(installHead(dir), undefined, "a .git that git cannot read stays quiet");
+	await rm(join(dir, ".git"), { recursive: true });
 	git("init", "-q", "-b", "main");
 	await writeFile(join(dir, "a.md"), "one\n");
 	git("add", ".");
