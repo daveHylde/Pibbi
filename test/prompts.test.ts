@@ -148,7 +148,7 @@ test("herr-nilsson starts one spec session per grilling, never grills itself, an
 	assert.match(body, /\*\*You do no work yourself\*\*: no code, no grilling, no spec or ticket writing/);
 	assert.match(body, /Grilling, the spec and its tickets happen in one \*\*spec session\*\* per topic, never in your pane and never in lille-gubben's, so no context is mixed\. One topic is one spec session; never reuse one for a second grilling/);
 	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "grill <slug>" --no-focus/);
-	assert.match(body, /herdr agent start grill-<slug> --kind pi --pane "\$pane"/);
+	assert.match(body, /herdr agent start grill-<slug> --kind pi --pane "\$pane" -- --mcp-project-servers allow/);
 	assert.match(body, /herdr agent prompt grill-<slug> "\/skill:grill-with-docs <the user's topic, verbatim> \[source issue #<i>\] — then \/to-spec and \/to-tickets in this session\. When the tickets are published, report to herr-nilsson-<repo> via <mail>: \\`spec #<n> ready <url> \[source #<i>\]\\`\. Ask the user directly: this is their session\."/);
 	assert.match(body, /`from grill-<slug>: spec #<n> ready <url> \[source #<i>\]` → copy the source's Priority \(Issues\), then forward it to lille-gubben \(`<mail> send lille-gubben-<repo> 'from herr-nilsson: spec #<n> ready <url>'`\), which implements it/);
 	assert.match(body, /unsure → put "close grill <slug>\?" on their queue/);
@@ -225,7 +225,7 @@ test("herr-nilsson starts lille-gubben on its skill and tingfinn beside it, and 
 	assert.match(body, /herdr pane rename "\$ov" tingfinn/);
 	assert.match(body, /Run `<skill dir>\/\.\.\/\.\.\/\.\.\/tingfinn\/build\.sh`/);
 	assert.match(body, /herdr pane run "\$ov" "<dash> --nilsson <agent dir>\/herr-nilsson\/<owner_repo>\.nilsson\.json --train <merge-train skill dir>\/merge-train\.sh --capacity <lille-gubben skill dir>\/capacity\.sh"/);
-	assert.match(body, /herdr agent start lille-gubben-<repo> --kind pi --pane "\$lg"/);
+	assert.match(body, /herdr agent start lille-gubben-<repo> --kind pi --pane "\$lg" -- --mcp-project-servers allow/);
 	assert.match(body, /herdr agent prompt lille-gubben-<repo> "\/skill:lille-gubben <owner\/repo>"/);
 	assert.match(body, /That one `agent prompt` is the only one: from then on you reach lille-gubben with `<mail> send lille-gubben-<repo> '…'`/);
 	assert.match(body, /Only one of the two is there \(or a pane labelled `dashboard`, or one running `nilsson-dash`, the old layout\) → herdr splits only right and down, so recreate the column/);
@@ -335,7 +335,7 @@ test("lille-gubben implements specs: it hands each ready spec to one implementat
 	assert.match(body, /Run it at the start of every Drive pass and before you start any session\. While it says \*\*go\*\* and there is work you may start \(a spec the user said yes to, a standalone ticket\), start the next one in Priority order, then run it again\. On \*\*hold\*\*, put the rest on the board's `plan` with the hold's reason/);
 	assert.match(body, /Capacity is this machine's; work on another `herdr machine list` machine is not counted here/);
 	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "spec #<n> <slug>" --no-focus/);
-	assert.match(body, /herdr agent start spec<n>-owner --kind pi --pane "\$pane"/);
+	assert.match(body, /herdr agent start spec<n>-owner --kind pi --pane "\$pane" -- --mcp-project-servers allow/);
 	assert.match(body, /herdr agent prompt spec<n>-owner "\/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user\. Past ~130k context Pibbi's inbox extension prompts you: hand off to a fresh session at your next natural stop \(RESUME\.md\); a ticket subagent past it returns at its next natural stop with what is left, and a fresh one takes that over\. Review once, with verify_gate: no review subagent per ticket or per fix"/);
 	assert.match(body, /one fresh background subagent per ticket, one at a time, on the spec's integration branch, its one review \(`verify_gate` once every ticket is in; a later fix, a verify reject or a pulled PR included, reruns the gate, which re-reviews only a large follow-up\)/);
 	assert.match(body, /its ticket subagents escalate to it, never to you/);
@@ -346,10 +346,10 @@ test("lille-gubben implements specs: it hands each ready spec to one implementat
 test("lille-gubben owns the model tiers: implementation sessions start on standard, its routine work dispatches on cheap", () => {
 	const lg = LG();
 	assert.match(lg, /## Model tiers You and the sessions you start follow the `subagent-dispatch` rule's tiers\./);
-	assert.match(lg, /When that rule's tier line lists a standard tier, start each implementation session on it: `herdr agent start spec<n>-owner --kind pi --pane "\$pane" -- --model <standard tier>`; no standard tier listed → no flag\./);
+	assert.match(lg, /When that rule's tier line lists a standard tier, start each implementation session on it: `herdr agent start spec<n>-owner --kind pi --pane "\$pane" -- --model <standard tier> --mcp-project-servers allow`; no standard tier listed → drop `--model <standard tier>`, keep `--mcp-project-servers allow`\./);
 	assert.match(lg, /Your own routine work \(mail routing, status and CI checks, wizard runs\) dispatches on cheap\./);
 	const hn = HN();
-	assert.match(hn, /Start lille-gubben the same way on the standard tier \(it may run on a smaller model\): when your `subagent-dispatch` rule's tier line lists a standard tier, `herdr agent start lille-gubben-<repo> --kind pi --pane "\$lg" -- --model <standard tier>`; none listed → no flag\./);
+	assert.match(hn, /Start lille-gubben the same way on the standard tier \(it may run on a smaller model\): when your `subagent-dispatch` rule's tier line lists a standard tier, `herdr agent start lille-gubben-<repo> --kind pi --pane "\$lg" -- --model <standard tier> --mcp-project-servers allow`; none listed → drop `--model <standard tier>`\./);
 });
 
 test("lille-gubben claims its inbox, takes over a run and reads the board back every Drive pass; nothing dangles", () => {
@@ -357,7 +357,7 @@ test("lille-gubben claims its inbox, takes over a run and reads the board back e
 	assert.match(body, /\*\*Inbox\.\*\* `<mail> claim lille-gubben-<repo>`, where `<mail>` is herr-nilsson's `mail\.sh` as an absolute path \(`<skill dir>\/\.\.\/herr-nilsson\/mail\.sh`\)/);
 	assert.match(body, /Mail sent while no lille-gubben ran waits in the mailbox and arrives once you claim it/);
 	assert.match(body, /\*\*Take over\.\*\* The ledger exists → this is a run to take over/);
-	assert.match(body, /`herdr agent list` \(and every machine's\), `gh pr list`, `git -C <checkout> worktree list`, the train's status/);
+	assert.match(body, /`herdr agent list` \(and every machine's\), `gh pr list` \(match every open PR[^)]*\), `git -C <checkout> worktree list`, the train's status/);
 	assert.doesNotMatch(body, /taking over: <N> workers/);
 	assert.match(body, /After each batch of messages, run `<skill dir>\/capacity\.sh` and `<dash> snapshot`, and scan them with the ledger sections they point to\. A quiet org still gets a pass, without a model turn when nothing moved: after 10 idle minutes Pibbi's inbox extension runs `<skill dir>\/drive-check\.sh`, and wakes you with a `drive:` message naming what changed only when the org's state changed \(open PRs, ready-for-agent issues, the repo's agents and worktrees, the capacity verdict, the standing orders file\), or the check failed; run a Drive pass then too/);
 	assert.doesNotMatch(body, /an hour passed/);
@@ -366,6 +366,8 @@ test("lille-gubben claims its inbox, takes over a run and reads the board back e
 	assert.match(body, /It grows long, so never read it whole: at Start and at takeover read its open part, the top and every section whose State is not done or gone \(`grep -n` its section headings and `State` lines, then read those with offset\/limit\); after that, before acting on a message, read only the slice it needs \(grep the item's number or name, then read with offset\/limit\)\. Write it after every change/);
 	assert.match(body, /\*\*Take over\.\*\* The ledger exists → this is a run to take over\. Read its open part \(The ledger is your memory\) and reconcile it with what is live/);
 	assert.match(body, /After a compaction, re-read this file and the ledger's open part before anything else/);
+	assert.match(body, /`gh pr list` \(match every open PR to a ledger section whose session is live; an open PR whose session is gone or unlisted is an orphan: start a fresh implementation session on its spec, or adopt the PR, and ledger it\)/);
+	assert.match(body, /That flag lets the session start a project MCP server \(Grafana, say\) without the approval prompt that stalls an unattended pane\./);
 	assert.doesNotMatch(body, /Read it whole|whole ledger/);
 	assert.doesNotMatch(body, /Read it before acting on any message/);
 	assert.match(body, /\*\*Never poll\*\*: you wait on mail and notifications, never a check loop .* A wait you must run yourself is long, 10 minutes or more, shorter only when a deadline needs it/);

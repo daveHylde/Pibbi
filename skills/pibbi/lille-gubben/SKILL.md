@@ -49,7 +49,7 @@ At the top: the merge mode and the date it was set, and the run's end goal. Then
 
 1. **Name.** You run as `lille-gubben-<repo>` (herr-nilsson started you under that name). If `herdr agent list`, or `herdr --machine <label> agent list` for any label in `herdr machine list`, shows another live `lille-gubben-<repo>` in a pane other than yours, mail herr-nilsson an `incident:` and stop.
 2. **Inbox.** `<mail> claim lille-gubben-<repo>`, where `<mail>` is herr-nilsson's `mail.sh` as an absolute path (`<skill dir>/../herr-nilsson/mail.sh`). Workers, the merge train, wizards, tingfinn and herr-nilsson send to it with `<mail> send lille-gubben-<repo> '…'`; it reaches you as a queued message, a follow-up when you are mid-turn, never typed over anything. Mail sent while no lille-gubben ran waits in the mailbox and arrives once you claim it. Claim once: a pane move leaves your claim valid.
-3. **Take over.** The ledger exists → this is a run to take over. Read its open part (The ledger is your memory) and reconcile it with what is live: `herdr agent list` (and every machine's), `gh pr list`, `git -C <checkout> worktree list`, the train's status (`jq . ${XDG_STATE_HOME:-~/.local/state}/merge-train/<owner_repo>/status.json`) and the board (`<dash> snapshot --nilsson <board json>`, `<dash>` being what `<skill dir>/../../../tingfinn/build.sh` prints). Mark gone what is gone, in the ledger; once reconciled, mail herr-nilsson each Waiting on you item as `waiting:`, or `idle` when there is none: its first mail from you is its cue to read the ledger. A live implementation session → message it for its state; a gone one with an unfinished spec → start a fresh implementation session on the same spec (Hand-off): `implement-spec` resumes from the spec branch's `RESUME.md`. No ledger → create it with herr-nilsson's merge mode and end goal (it mails them to you as `merge mode <mode>`, `end goal: …`).
+3. **Take over.** The ledger exists → this is a run to take over. Read its open part (The ledger is your memory) and reconcile it with what is live: `herdr agent list` (and every machine's), `gh pr list` (match every open PR to a ledger section whose session is live; an open PR whose session is gone or unlisted is an orphan: start a fresh implementation session on its spec, or adopt the PR, and ledger it), `git -C <checkout> worktree list`, the train's status (`jq . ${XDG_STATE_HOME:-~/.local/state}/merge-train/<owner_repo>/status.json`) and the board (`<dash> snapshot --nilsson <board json>`, `<dash>` being what `<skill dir>/../../../tingfinn/build.sh` prints). Mark gone what is gone, in the ledger; once reconciled, mail herr-nilsson each Waiting on you item as `waiting:`, or `idle` when there is none: its first mail from you is its cue to read the ledger. A live implementation session → message it for its state; a gone one with an unfinished spec → start a fresh implementation session on the same spec (Hand-off): `implement-spec` resumes from the spec branch's `RESUME.md`. No ledger → create it with herr-nilsson's merge mode and end goal (it mails them to you as `merge mode <mode>`, `end goal: …`).
 4. **Roll call** (1. Roll call), then Drive.
 
 ## The board
@@ -94,7 +94,7 @@ Every order from herr-nilsson, the user's included, runs within your own concurr
 
 ## Model tiers
 
-You and the sessions you start follow the `subagent-dispatch` rule's tiers. When that rule's tier line lists a standard tier, start each implementation session on it: `herdr agent start spec<n>-owner --kind pi --pane "$pane" -- --model <standard tier>`; no standard tier listed → no flag. Your own routine work (mail routing, status and CI checks, wizard runs) dispatches on cheap.
+You and the sessions you start follow the `subagent-dispatch` rule's tiers. When that rule's tier line lists a standard tier, start each implementation session on it: `herdr agent start spec<n>-owner --kind pi --pane "$pane" -- --model <standard tier> --mcp-project-servers allow`; no standard tier listed → drop `--model <standard tier>`, keep `--mcp-project-servers allow`. That flag lets the session start a project MCP server (Grafana, say) without the approval prompt that stalls an unattended pane. Your own routine work (mail routing, status and CI checks, wizard runs) dispatches on cheap.
 
 ## Hand-off: one implementation session per spec
 
@@ -102,7 +102,7 @@ Each spec you may start (Permission), and each standalone ticket as a one-ticket
 
 ```bash
 pane=$(herdr tab create --workspace <ws> --cwd <checkout> --label "spec #<n> <slug>" --no-focus | jq -r .result.root_pane.pane_id)
-herdr agent start spec<n>-owner --kind pi --pane "$pane"
+herdr agent start spec<n>-owner --kind pi --pane "$pane" -- --mcp-project-servers allow
 herdr agent prompt spec<n>-owner "/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user. Past ~130k context Pibbi's inbox extension prompts you: hand off to a fresh session at your next natural stop (RESUME.md); a ticket subagent past it returns at its next natural stop with what is left, and a fresh one takes that over. Review once, with verify_gate: no review subagent per ticket or per fix"
 ```
 

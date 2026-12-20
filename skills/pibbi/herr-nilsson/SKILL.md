@@ -38,7 +38,7 @@ Grilling, the spec and its tickets happen in one **spec session** per topic, nev
 
 ```bash
 pane=$(herdr tab create --workspace <ws> --cwd <checkout> --label "grill <slug>" --no-focus | jq -r .result.root_pane.pane_id)
-herdr agent start grill-<slug> --kind pi --pane "$pane"
+herdr agent start grill-<slug> --kind pi --pane "$pane" -- --mcp-project-servers allow
 herdr agent prompt grill-<slug> "/skill:grill-with-docs <the user's topic, verbatim> [source issue #<i>] — then /to-spec and /to-tickets in this session. When the tickets are published, report to herr-nilsson-<repo> via <mail>: \`spec #<n> ready <url> [source #<i>]\`. Ask the user directly: this is their session."
 ```
 
@@ -112,11 +112,11 @@ In the repo's workspace `<ws>`, your pane sits in the **first tab**, labelled `h
    ov=$(herdr pane split "$lg" --direction down --ratio 0.5 --cwd <checkout> --no-focus | jq -r .result.pane.pane_id)
    herdr pane rename "$ov" tingfinn
    herdr pane run "$ov" "<dash> --nilsson <agent dir>/herr-nilsson/<owner_repo>.nilsson.json --train <merge-train skill dir>/merge-train.sh --capacity <lille-gubben skill dir>/capacity.sh"
-   herdr agent start lille-gubben-<repo> --kind pi --pane "$lg"
+   herdr agent start lille-gubben-<repo> --kind pi --pane "$lg" -- --mcp-project-servers allow
    herdr agent prompt lille-gubben-<repo> "/skill:lille-gubben <owner/repo>"
    ```
 
-   Start lille-gubben the same way on the standard tier (it may run on a smaller model): when your `subagent-dispatch` rule's tier line lists a standard tier, `herdr agent start lille-gubben-<repo> --kind pi --pane "$lg" -- --model <standard tier>`; none listed → no flag. That one `agent prompt` is the only one: from then on you reach lille-gubben with `<mail> send lille-gubben-<repo> '…'`, which its skill claims first. Only one of the two is there (or a pane labelled `dashboard`, or one running `nilsson-dash`, the old layout) → herdr splits only right and down, so recreate the column: quit tingfinn first (`herdr pane send-keys <pane> q`; the train stops with it and restarts with the new tingfinn), close the remaining pane (`herdr pane close <pane>`), then run the block above. A live lille-gubben you would close this way: tell it with `<mail> send` to finish first; the ledger carries its work over.
+   Start lille-gubben the same way on the standard tier (it may run on a smaller model): when your `subagent-dispatch` rule's tier line lists a standard tier, `herdr agent start lille-gubben-<repo> --kind pi --pane "$lg" -- --model <standard tier> --mcp-project-servers allow`; none listed → drop `--model <standard tier>`. That one `agent prompt` is the only one: from then on you reach lille-gubben with `<mail> send lille-gubben-<repo> '…'`, which its skill claims first. Only one of the two is there (or a pane labelled `dashboard`, or one running `nilsson-dash`, the old layout) → herdr splits only right and down, so recreate the column: quit tingfinn first (`herdr pane send-keys <pane> q`; the train stops with it and restarts with the new tingfinn), close the remaining pane (`herdr pane close <pane>`), then run the block above. A live lille-gubben you would close this way: tell it with `<mail> send` to finish first; the ledger carries its work over.
 
 ## The ledger and the board
 
