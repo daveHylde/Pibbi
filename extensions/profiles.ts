@@ -8,9 +8,12 @@
  * runs that tier's model; one on an unset tier inherits the session (the
  * `subagent-dispatch` core rule and `profile-config.ts`).
  *
- * The profile applies on every `session_start` — a fresh start, a new session, a
- * reload, a resume and a fork — so the session rests on the configured profile,
- * unless Pi was started with an explicit `--model`: a session launched on a tier
+ * The profile applies on the process's first `session_start` with reason
+ * `startup` (the CLI's own session) and on every new session, reload, resume and
+ * fork, so the session rests on the configured profile, unless Pi was started
+ * with an explicit `--model`: a session launched on a tier keeps it. A later
+ * `startup` in the same process is a subagent (pi-subagents binds the
+ * extensions again in-process) already on the model its dispatch passed, so it
  * keeps it. `/pibbi profile <name>` applies either way. Changing the model with
  * `/model` afterwards still wins for that session: the profile is a starting
  * point, not a lock.
@@ -226,8 +229,20 @@ export async function runProfileCommand(args: string, ctx: ApplyContext & { ui: 
 	return saved;
 }
 
+/**
+ * Set once the process saw its first `startup` session_start. On `globalThis`
+ * under one key: Pi loads each extension entry point as its own module copy, and
+ * each subagent binds this extension afresh.
+ */
+const STARTUP_SEEN_KEY = "pibbiProfileStartupSeen";
+
 export default function profilesExtension(pi: ProfilePi): void {
-	pi.on("session_start", async (_event, ctx) => {
+	pi.on("session_start", async (event, ctx) => {
+		if (event.reason === "startup") {
+			const holder = globalThis as { [STARTUP_SEEN_KEY]?: boolean };
+			if (holder[STARTUP_SEEN_KEY]) return;
+			holder[STARTUP_SEEN_KEY] = true;
+		}
 		if (process.argv.some((arg) => arg === "--model" || arg.startsWith("--model="))) return;
 		await applyProfile(activeProfile(pi.getSettings()), ctx, pi);
 	});

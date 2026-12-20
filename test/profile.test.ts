@@ -361,7 +361,7 @@ test("an active profile's model and thinking level land on the session", async (
 	assert.equal(settled.calls.thinkingLevel, undefined);
 });
 
-test("every session start rests on the configured profile", async () => {
+test("each kind of session start, the first startup included, rests on the configured profile", async () => {
 	for (const reason of ["startup", "new", "reload", "resume", "fork"] as const) {
 		freshProcess();
 		const host = stubHost(settings({ profile: "openai" }), { model: { provider: "openai", id: "gpt-5.4" } });

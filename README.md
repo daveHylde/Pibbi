@@ -339,7 +339,8 @@ running session and persists `pibbi.profile` in `~/.pi/agent/settings.json`, so
 the next start comes up on it (a project `.pi/settings.json` still wins inside
 that project). Every session start rests on the profile — a new session, a
 reload, a resume and a fork alike — unless Pi was started with an explicit
-`--model`, so a session launched on a tier keeps it; `/pibbi profile <name>`
+`--model`, so a session launched on a tier keeps it, and a subagent, which
+starts on its dispatch's tier, keeps that too; `/pibbi profile <name>`
 applies either way, and `/model` inside a session still wins for that session:
 a profile is a starting point, not a lock.
 
