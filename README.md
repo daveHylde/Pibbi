@@ -765,8 +765,9 @@ workflows) get neither footer nor threshold compaction.
 This extension never nudges the agent to hand off. Handing off is for the move
 from planning to implementation: the `auto-handoff` skill does it once
 `/to-tickets` has published tickets, kicked off with `/implement-spec` (a lone
-ticket too). herr-nilsson and lille-gubben are the exception: their inbox
-prompts them to hand off past 40k (herr-nilsson's inbox).
+ticket too). herr-nilsson and lille-gubben, and lille-gubben's implementation
+sessions, are the exception: their inbox extension prompts them to hand off,
+past 40k and 130k (herr-nilsson's inbox).
 
 `/marathon` toggles threshold compaction off for this session, so context runs
 to the full window.
@@ -878,7 +879,14 @@ re-read its skill and the repo's ledger before it continues.
 An orchestrator mostly routes mail, so it should run small: once a run settles
 at 40k context or more, a herr-nilsson or lille-gubben pane is told to see the
 ledger written and hand off to a fresh session in its pane, the ledger its
-brief; again after each further 10k without a handoff.
+brief. Still past 40k when that turn settles, the extension starts the handoff
+itself (`/handoff-to` the ledger, with a focus naming the role); with no ledger
+yet it prompts again after each further 10k. An implementation session
+lille-gubben started (its branch holds the `started by lille-gubben-<repo>`
+kickoff) is told past 130k to hand off at its next natural stop, again after
+each further 10k, never forced. A session whose first settle is already past
+its point only records the size, and a new session or a compaction starts the
+count again.
 
 ### Pruning sessions and memory debris
 
