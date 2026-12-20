@@ -884,6 +884,10 @@ target has no inbox falls back to `herdr agent prompt`.
 No model turn polls. A lille-gubben pane idle for 10 minutes gets
 `skills/pibbi/lille-gubben/drive-check.sh` run in the background, and a
 `drive:` message only when the org's state changed or the check failed.
+herr-nilsson's rules and pauses live in a standing orders file
+(`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that lille-gubben reads each pass,
+that `capacity.sh` holds on (`- pause:`) and whose change wakes the drive check, so no
+rule costs lille-gubben a relay turn.
 `skills/pibbi/herr-nilsson/ci-watch.sh <pr>` waits for a PR's checks in the
 background and mails the pane that started it `ci #<pr>: green` or
 `ci #<pr>: red …`; a session this extension does not wake (a subagent,

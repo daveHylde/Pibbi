@@ -6,7 +6,6 @@
 - Per ticket: verify_gate on the branch (reviewers time out on big diffs; split review by ticket, never the PR); tick PR checklist; mail 'retro pibbi n/28 in (#<t>)'.
 - End: final verify_gate on whole PR, threads resolved, delete this RESUME, gh pr ready, mail 'ready #<PR>'.
 - After merge (decided A, lille-gubben reminds): cp ~/.pi/agent/settings.json{,.bak-326}; set pibbi.profile="bridge", profiles.bridge = {provider claude-bridge, model claude-opus-5-5, tiers {cheap {model claude-haiku-5-5}, standard {model claude-sonnet-5-5}}}; jq .; mail diff with 'cleaned'. Restart no sessions. Then wt remove -D retro worktree, and spec/326 worktree + 326-model-tiers.
-- Done: #326 (squashed from spec/326-everything-runs-on-opus; its PR #329 closed).
-- #320 design (from spec320-owner WIP, spec/320-orchestrator-mail-ping-pong@34b6500, design only): herr-nilsson writes standing orders (rules, pause) to `<agent dir>/herr-nilsson/<owner_repo>.orders.md`; capacity.sh holds on a pause line (--ticket included); drive-check.sh wakes on orders change (fingerprint); lille-gubben reads orders each Drive pass, batches mail up; herr-nilsson batches decided: into one mail. Left: red tests (capacity.test.ts pause with/without --ticket via CAPACITY_ORDERS; drive-check.test.ts orders change; prompts.test.ts wording), capacity.sh, drive-check.sh, lille-gubben/herr-nilsson SKILL.md, README, CHANGELOG.
-- Next: #320.
+- Done: #320, #326 (squashed from spec/326-everything-runs-on-opus; its PR #329 closed).
+- Next: #316.
 - Note: brief says n/30 but lists 28 tickets; using 28 (told lille-gubben).

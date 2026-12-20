@@ -1078,3 +1078,13 @@ test("every Pibbi skill's frontmatter is valid YAML, so pi loads the skill", asy
 		assert.ok(fm.description, `${name}: description`);
 	}
 });
+
+test("herr-nilsson writes standing orders to a file lille-gubben reads each Drive pass, instead of relaying each rule or pause", () => {
+	const hn = HN();
+	const lg = LG();
+	assert.match(hn, /The user's rules and a pause go in `<agent dir>\/herr-nilsson\/<owner_repo>\.orders\.md`, one `- rule: …` or `- pause: …` line each, never relayed one by one in a mail/);
+	assert.match(hn, /Batch every `decided:` answer you owe into one mail, and send no mail for an acknowledgement or a status/);
+	assert.match(hn, /Escalate only what lille-gubben cannot settle/);
+	assert.match(lg, /Read the standing orders `<agent dir>\/herr-nilsson\/<owner_repo>\.orders\.md` at the start of each Drive pass and obey every `- rule:` line; a `- pause:` line holds all new work, which capacity\.sh already enforces/);
+	assert.match(lg, /Batch your mail to herr-nilsson: one mail per pass, never one per event/);
+});

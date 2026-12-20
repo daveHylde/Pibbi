@@ -64,6 +64,10 @@ Your goal: everything the user wants done becomes ready for an agent, so lille-g
 
 lille-gubben escalates with `from lille-gubben: decide: <question>; options: …; I recommend …`. Within your remit → decide, and mail back `<mail> send lille-gubben-<repo> 'from herr-nilsson: decided: <answer>, because <reason>'`. Executive → it goes on the user's queue (One at a time) with your recommendation; mail their answer back verbatim the same way.
 
+## Standing orders
+
+The user's rules and a pause go in `<agent dir>/herr-nilsson/<owner_repo>.orders.md`, one `- rule: …` or `- pause: …` line each, never relayed one by one in a mail. You are its only writer: lille-gubben reads it at each Drive pass, capacity.sh holds all new work while a `- pause:` line stands, and Pibbi's drive check wakes lille-gubben when the file changes. Resume by deleting the pause line; a rule the user withdraws, delete too. Batch every `decided:` answer you owe into one mail, and send no mail for an acknowledgement or a status. Escalate only what lille-gubben cannot settle: an answer it needs from you or the user, never a rule it can read.
+
 ## One at a time
 
 The user's queue is the board's **Waiting on you**, in lille-gubben's priority order, top first; you may reorder it (tell lille-gubben with `plan:`/`waiting:` mail). lille-gubben mails you each item it adds (`from lille-gubben: waiting: …`).

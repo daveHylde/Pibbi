@@ -5,7 +5,8 @@
 #
 # It fingerprints: the open PRs (number, head, draft, overall check state: none/pending/fail/pass), the open
 # ready-for-agent issues, the agents (`herdr agent list`: name and status) working in this checkout or one of its
-# worktrees, lille-gubben's and herr-nilsson's own sessions aside, the worktrees' branches, and capacity.sh's verdict.
+# worktrees, lille-gubben's and herr-nilsson's own sessions aside, the worktrees' branches, capacity.sh's verdict,
+# and a hash of herr-nilsson's standing orders file (CAPACITY_ORDERS, else as capacity.sh derives it).
 # It compares that with the fingerprint saved in ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/drive/<name>.last,
 # saves the new one and exits
 #   0  changed (the first run too), printing one line per section that changed, e.g.
@@ -42,6 +43,11 @@ prs=$(get "gh pr list" gh pr list --state open --limit 200 --json number,headRef
 issues=$(get "gh issue list" gh issue list --label ready-for-agent --state open --limit 200 --json number) || { echo "$issues"; exit 2; }
 agents=$(get "herdr agent list" herdr agent list) || { echo "$agents"; exit 2; }
 trees=$(get "git worktree list" git worktree list --porcelain) || { echo "$trees"; exit 2; }
+orders=${CAPACITY_ORDERS:-}
+if [ -z "$orders" ]; then
+  repo=$(git remote get-url origin 2>/dev/null | sed -E 's#^.*[:/]([^/:]+/[^/]+)$#\1#; s#\.git$##; s#/#_#')
+  orders=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo:-none}.orders.md
+fi
 verdict=$(bash "$capacity" 2>/dev/null | grep -o 'verdict: [a-z][a-z]*' | tail -n 1)
 [ -n "$verdict" ] || { echo "drive-check: capacity.sh gave no verdict"; exit 2; }
 
@@ -61,6 +67,7 @@ fp=$(
     | "agents \($n) status=\(.agent_status)"' <<<"$agents" | sort || exit 2
   awk '/^worktree / {p = substr($0, 10)} /^branch refs\/heads\// {print "worktrees " substr($0, 19)} /^detached/ {print "worktrees detached:" p}' <<<"$trees" | sort
   echo "capacity verdict ${verdict#verdict: }"
+  echo "orders file sha=$(sha256sum "$orders" 2>/dev/null | cut -c1-12 | grep . || echo none)"
 ) || { echo "drive-check: could not read the gh or herdr output"; exit 2; }
 
 mkdir -p "$dir"
@@ -89,7 +96,7 @@ changes=$(printf '%s\n' "$fp" | awk -v last="$last" '
   }
   END {
     for (i = 1; i <= m; i++) if (!(oldk[i] in now)) { split(oldk[i], f, " "); add(f[1], f[2] " gone") }
-    n = split("prs issues agents worktrees capacity", order, " ")
+    n = split("prs issues agents worktrees capacity orders", order, " ")
     for (i = 1; i <= n; i++) if (order[i] in out) print order[i] ": " out[order[i]]
   }')
 printf '%s\n' "$fp" >"$last.tmp" && mv "$last.tmp" "$last"
