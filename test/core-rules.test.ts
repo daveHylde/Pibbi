@@ -100,6 +100,10 @@ test("the dispatch rule lists each tier the active profile declares, with its mo
 	expect(runWith(undefined, undefined, work({ strong: {} })).pibbi_subagent_dispatch).toBe(shipped);
 	expect(runWith(undefined, undefined, { pibbi: { profile: "openai" } }).pibbi_subagent_dispatch).toBe(shipped);
 	expect(dispatchTierLine({ name: "" })).toBe("");
+
+	// A declared tier that resolves no provider (the profile names none) lists nothing for that tier.
+	const providerless = { pibbi: { profile: "work", profiles: { work: { model: "big", tiers: { cheap: { model: "small" } } } } } };
+	expect(runWith(undefined, undefined, providerless).pibbi_subagent_dispatch).toBe(shipped);
 });
 
 test("the always-on rule context stays under 5080 B", () => {
