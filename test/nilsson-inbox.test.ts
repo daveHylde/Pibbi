@@ -283,7 +283,7 @@ test("the extension prompts an idle orchestrator pane to hand off once its run s
 	pending = true; // a queued prompt runs first
 	h.emit("agent_settled", {});
 	await tick();
-	assert.deepEqual(h.sent, []);
+	assert.equal(h.sent.length, 0);
 	pending = false;
 	h.emit("agent_settled", {});
 	await tick();
