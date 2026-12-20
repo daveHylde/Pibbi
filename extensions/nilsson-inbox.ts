@@ -19,9 +19,13 @@
  * pane reads gets a reminder to re-read its skill and the ledger, delivered with the mail.
  *
  * Drive wake: lille-gubben wakes only on a message, so a quiet org would never re-check its sessions or start work
- * the machine has room for. A pane reading a lille-gubben-* mailbox that has sat idle for DRIVE_EVERY_MS (10 minutes)
- * gets a `drive:` message, so it runs a Drive pass at least that often.
+ * the machine has room for. When a pane reading a lille-gubben-* mailbox has sat idle for DRIVE_EVERY_MS (10 minutes),
+ * this extension runs lille-gubben's drive-check.sh in the background (one at a time) instead of a model turn: only
+ * when it reports a change (exit 0) or fails (exit 2) does the pane get a `drive:` message naming it, so it runs a
+ * Drive pass. Unchanged (exit 1) restarts the idle clock. After DRIVE_BACKSTOP_MS (an hour) without a wake, an idle
+ * pane is woken anyway, so a silent stuck org still gets seen.
  */
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -107,20 +111,51 @@ export function roleReminder(name: string, env: NodeJS.ProcessEnv = process.env,
 	return `Compacted: re-read \`${path.join(skills, role, "SKILL.md")}\` (you are ${name}) and the ledger \`${ledger}\`, then continue.`;
 }
 
-/** How long a lille-gubben pane may sit idle before it is woken for a Drive pass. */
+/** How long a lille-gubben pane may sit idle before its drive check runs. */
 export const DRIVE_EVERY_MS = 10 * 60_000;
 
-/** The wake message a lille-gubben pane gets after DRIVE_EVERY_MS idle. */
-export const DRIVE_WAKE =
-	"drive: no message for 10 minutes. Run a Drive pass (lille-gubben § 3. Drive): capacity.sh, then nothing stuck, stale or idle; start what capacity allows.";
+/** How long an idle lille-gubben pane may go without a drive wake before it gets one, changed or not. */
+export const DRIVE_BACKSTOP_MS = 60 * 60_000;
 
-export default function (pi: ExtensionAPI, opts: { intervalMs?: number; driveEveryMs?: number; env?: NodeJS.ProcessEnv } = {}) {
+/** What a drive wake asks for, after the `drive:` line naming what changed. */
+export const DRIVE_WAKE =
+	"Run a Drive pass (lille-gubben § 3. Drive): capacity.sh, then nothing stuck, stale or idle; start what capacity allows.";
+
+/** The wake message for drive-check.sh's output; none is the hourly backstop. */
+export function driveWake(changes: string): string {
+	return `drive: ${changes.trim() || "no change for an hour (backstop)."}\n\n${DRIVE_WAKE}`;
+}
+
+/** drive-check.sh's exit code and stdout for mailbox `name`: 0 changed, 1 unchanged, 2 failed. */
+export type DriveCheck = (name: string) => Promise<{ code: number; out: string }>;
+
+const DRIVE_CHECK = path.join(SKILLS, "lille-gubben", "drive-check.sh");
+
+/** Runs `cmd name` in this process's cwd (the repo checkout) without blocking; a command that cannot start is code 2. */
+export function runDriveCheck(name: string, cmd: string[] = ["bash", DRIVE_CHECK]): Promise<{ code: number; out: string }> {
+	return new Promise((resolve) => {
+		execFile(cmd[0], [...cmd.slice(1), name], { cwd: process.cwd(), timeout: 5 * 60_000 }, (err, stdout) => {
+			if (!err) return resolve({ code: 0, out: stdout });
+			resolve(typeof err.code === "number" ? { code: err.code, out: stdout } : { code: 2, out: stdout || err.message });
+		});
+	});
+}
+
+export default function (
+	pi: ExtensionAPI,
+	opts: { intervalMs?: number; driveEveryMs?: number; driveBackstopMs?: number; driveCheck?: DriveCheck; env?: NodeJS.ProcessEnv } = {},
+) {
 	const env = opts.env ?? process.env;
 	const driveEvery = opts.driveEveryMs ?? DRIVE_EVERY_MS;
+	const backstop = opts.driveBackstopMs ?? DRIVE_BACKSTOP_MS;
+	const driveCheck = opts.driveCheck ?? runDriveCheck;
 	let lastBusy = Date.now();
+	let lastWoken = Date.now();
+	let checking = false;
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let compacting = false;
 	let reminders: string[] = [];
+	let wakes: string[] = [];
 	const pane = env.HERDR_PANE_ID;
 	const root = mailRoot(env);
 	pi.on("session_start", (_e, ctx) => {
@@ -128,15 +163,26 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; driveEve
 		timer = setInterval(() => {
 			if (ctx.isIdle()) compacting = false; // a compaction that ended without its event
 			if (compacting) return;
-			const text = [...reminders, collect(root, pane)].filter(Boolean).join("\n\n");
+			const text = [...reminders, ...wakes, collect(root, pane)].filter(Boolean).join("\n\n");
 			reminders = [];
+			wakes = [];
 			if (text) pi.sendUserMessage(text, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
 			if (text || !ctx.isIdle()) {
-				lastBusy = Date.now();
-			} else if (Date.now() - lastBusy >= driveEvery && mailboxesFor(root, pane).some((dir) => path.basename(dir).startsWith("lille-gubben-"))) {
-				lastBusy = Date.now();
-				pi.sendUserMessage(DRIVE_WAKE);
+				lastBusy = lastWoken = Date.now();
+				return;
 			}
+			if (checking || Date.now() - lastBusy < driveEvery) return;
+			const box = mailboxesFor(root, pane)
+				.map((dir) => path.basename(dir))
+				.find((n) => n.startsWith("lille-gubben-"));
+			if (!box) return;
+			checking = true;
+			void driveCheck(box).then(({ code, out }) => {
+				checking = false;
+				lastBusy = Date.now();
+				if (code === 1 && Date.now() - lastWoken < backstop) return;
+				wakes.push(driveWake(code === 1 ? "" : out)); // delivered by the next tick, past any compaction
+			});
 		}, opts.intervalMs ?? 1000);
 		timer.unref();
 	});
