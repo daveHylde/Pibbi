@@ -777,7 +777,7 @@ from planning to implementation: the `auto-handoff` skill does it once
 `/to-tickets` has published tickets, kicked off with `/implement-spec` (a lone
 ticket too). herr-nilsson and lille-gubben, and lille-gubben's implementation
 sessions, are the exception: their inbox extension prompts them to hand off,
-past 40k and 130k (herr-nilsson's inbox).
+past 40k and 130k (Session inboxes).
 
 `/marathon` toggles threshold compaction off for this session, so context runs
 to the full window.
@@ -869,25 +869,25 @@ this pane and its tab take the name as their label.
 
 Subagents, workflows and `pi -p` runs are left alone.
 
-### herr-nilsson's inbox
+### Session inboxes
 
 `herdr agent prompt` types a message into the target pane's input field, so a
 message reaching `/herr-nilsson` while you write in its pane would be sent with
-your half-written text. Instead herr-nilsson and lille-gubben each claim an
-inbox (`skills/pibbi/herr-nilsson/mail.sh claim`); workers, the merge train,
-wizards, tingfinn and each other send to it with `mail.sh send`. Inside herdr,
+your half-written text. Instead any herdr agent session can claim an inbox
+under its agent name (`skills/pibbi/herr-nilsson/mail.sh claim <name>`):
+herr-nilsson, an implementation session, an adopted session. Code (the merge
+train, wizards, tingfinn) and other sessions send to it with `mail.sh send`. Inside herdr,
 the `nilsson-inbox` extension checks every second for mail addressed to this
 pane and hands it to the session as one message: a new turn when idle, a
 follow-up while the agent works. Your editor is never touched. A sender whose
 target has no inbox falls back to `herdr agent prompt`.
 
-No model turn polls. A lille-gubben pane idle for 10 minutes gets
-`skills/pibbi/lille-gubben/drive-check.sh` run in the background, and a
-`drive:` message only when the org's state changed, the check failed or an hour has passed (the heartbeat, so
-lille-gubben never sits passive on a session it waits on).
+No model turn polls, and an idle pane is never woken: only mail starts a turn.
+After a compaction, a herr-nilsson pane gets a reminder with its mail to
+re-read its skill and the ledger; other sessions get none.
 herr-nilsson's rules and pauses live in a standing orders file
-(`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that lille-gubben reads each pass,
-that `capacity.sh` holds on (`- pause:`) and whose change wakes the drive check, so no
+(`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that lille-gubben reads each pass
+and that `capacity.sh` holds on (`- pause:`), so no
 rule costs lille-gubben a relay turn.
 `skills/pibbi/herr-nilsson/ci-watch.sh <pr>` waits for a PR's checks in the
 background and mails the pane that started it `ci #<pr>: green` or

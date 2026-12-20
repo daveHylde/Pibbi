@@ -1,13 +1,12 @@
 /**
- * herr-nilsson's and lille-gubben's inboxes: mail for this pane arrives as a queued user message, never typed into the
- * editor.
+ * Any herdr agent session's inbox: mail for this pane arrives as a queued user message, never typed into the editor.
  *
- * `herdr agent prompt` types a message into the target pane's input field, so a report reaching herr-nilsson while the
- * user writes there would be submitted along with their half-written text. Instead workers, the merge train, wizards,
- * tingfinn and the two of them drop messages into a mailbox with herr-nilsson's `mail.sh send`, which the receiver
- * claimed for its pane (`mail.sh claim`). Inside herdr, this extension checks every second for mailboxes whose `pane`
- * is this one, takes their messages (oldest first) and hands them to the session in one user message: a new turn when
- * idle, a follow-up when the agent is working. The editor is left alone.
+ * `herdr agent prompt` types a message into the target pane's input field, so a report reaching a session while the
+ * user writes there would be submitted along with their half-written text. Instead code (the merge train, tingfinn,
+ * wizards), herr-nilsson and other sessions drop messages into a mailbox with herr-nilsson's `mail.sh send`, which the
+ * receiver claimed for its pane (`mail.sh claim <name>`, any herdr agent name). Inside herdr, this extension checks
+ * every second for mailboxes whose `pane` is this one, takes their messages (oldest first) and hands them to the
+ * session in one user message: a new turn when idle, a follow-up when the agent is working. The editor is left alone.
  *
  * Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` and tmp/, new/, cur/; a message
  * is taken by renaming it from new/ into cur/, so a message is never delivered twice. Headless sessions (subagents,
@@ -15,15 +14,9 @@
  *
  * Compaction: Pi refuses any prompt, follow-ups included, while it compacts, so mail stays in its mailbox from
  * `session_before_compact` until the compaction ends (or the session is idle again). A compaction may also drop the
- * long skill text an orchestrator started from, so after each one, every herr-nilsson-* or lille-gubben-* mailbox this
- * pane reads gets a reminder to re-read its skill and the ledger, delivered with the mail.
- *
- * Drive wake: lille-gubben wakes only on a message, so a quiet org would never re-check its sessions or start work
- * the machine has room for. When a pane reading a lille-gubben-* mailbox has sat idle for DRIVE_EVERY_MS (10 minutes),
- * this extension runs lille-gubben's drive-check.sh in the background (one at a time) instead of a model turn.
- * Unchanged (exit 1) restarts the idle clock and wakes no one, until the hourly heartbeat makes the check change. Any other exit wakes
- * the pane with a `drive:` message, so it runs a Drive pass: the check's output (what changed, or its error), or, when
- * it printed nothing (a crash, exit 127), that the drive check failed with its exit code and last stderr line.
+ * long skill text herr-nilsson started from, so after each one, every herr-nilsson-* mailbox this pane reads gets a
+ * reminder to re-read its skill and the ledger, delivered with the mail. Other mailboxes get no reminder. An idle pane
+ * is never woken: only mail starts a turn.
  *
  * Handoff: an orchestrator mostly routes mail, so it should run small. Once a run settles (not after Esc, nothing
  * queued) in a pane reading a herr-nilsson-* or lille-gubben-* mailbox at ORCHESTRATOR_HANDOFF_AT (40k) context or
@@ -34,7 +27,6 @@
  * WORKER_HANDOFF_AT (130k), again after each further 10k, never forced. A session whose first settle is already past
  * its point only records the size; a new session or a compaction restarts the count.
  */
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -98,17 +90,17 @@ export function collect(root: string, pane: string): string | undefined {
 /** Pibbi's skills folder, beside this extension's. */
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi");
 
-/** The roles whose sessions run from a long skill and keep their state in the ledger. */
+/** The roles whose sessions run from a long skill and keep their state in the ledger: the handoff watch's orchestrators. */
 const ROLES = ["herr-nilsson", "lille-gubben"];
 
 /**
- * The after-compaction reminder for mailbox `name`: re-read the role's skill and the repo's ledger. undefined for a
- * mailbox that is no herr-nilsson-<repo> or lille-gubben-<repo>. The ledger is the agent dir's
- * herr-nilsson/<owner>_<repo>.md for that repo, else named by its pattern.
+ * The after-compaction reminder for mailbox `name`: re-read herr-nilsson's skill and the repo's ledger. undefined for a
+ * mailbox that is no herr-nilsson-<repo>. The ledger is the agent dir's herr-nilsson/<owner>_<repo>.md for that repo,
+ * else named by its pattern.
  */
 export function roleReminder(name: string, env: NodeJS.ProcessEnv = process.env, skills = SKILLS): string | undefined {
-	const role = ROLES.find((r) => name.startsWith(`${r}-`));
-	if (!role) return undefined;
+	const role = "herr-nilsson";
+	if (!name.startsWith(`${role}-`)) return undefined;
 	const ledger = ledgerPath(name.slice(role.length + 1), env) ?? path.join(ledgerDir(env), "<owner_repo>.md");
 	return `Compacted: re-read \`${path.join(skills, role, "SKILL.md")}\` (you are ${name}) and the ledger \`${ledger}\`, then continue.`;
 }
@@ -219,51 +211,11 @@ export function handoffDue(
 	return { text: name ? handoffPrompt(name, tokens) : workerHandoffPrompt(sender!, tokens) };
 }
 
-/** How long a lille-gubben pane may sit idle before its drive check runs. */
-export const DRIVE_EVERY_MS = 10 * 60_000;
-
-/** What a drive wake asks for, after the `drive:` line naming what changed. */
-export const DRIVE_WAKE =
-	"Run a Drive pass (lille-gubben § 3. Drive): capacity.sh, then nothing stuck, stale or idle; start what capacity allows.";
-
-/** drive-check.sh's exit code (0 changed, 1 unchanged, 2 failed, anything else crashed), stdout and last stderr line. */
-export type DriveResult = { code: number; out: string; err?: string };
-
-/** The wake message for a drive check that did not exit 1: its stdout, else that it failed, with code and error. */
-export function driveWake({ code, out, err }: DriveResult): string {
-	const failed = `the drive check failed (exit ${code})${err ? `: ${err}` : "."}`;
-	return `drive: ${out.trim() || failed}\n\n${DRIVE_WAKE}`;
-}
-
-/** Runs the drive check for mailbox `name`. */
-export type DriveCheck = (name: string) => Promise<DriveResult>;
-
-const DRIVE_CHECK = path.join(SKILLS, "lille-gubben", "drive-check.sh");
-
-/** Runs `cmd name` in this process's cwd (the repo checkout) without blocking; a command that cannot start is code 2. */
-export function runDriveCheck(name: string, cmd: string[] = ["bash", DRIVE_CHECK]): Promise<DriveResult & { err: string }> {
-	return new Promise((resolve) => {
-		execFile(cmd[0], [...cmd.slice(1), name], { cwd: process.cwd(), timeout: 5 * 60_000 }, (e, stdout, stderr) => {
-			const err = stderr.split("\n").filter((l) => l.trim()).pop() ?? "";
-			if (!e) return resolve({ code: 0, out: stdout, err });
-			resolve(typeof e.code === "number" ? { code: e.code, out: stdout, err } : { code: 2, out: stdout, err: err || e.message });
-		});
-	});
-}
-
-export default function (
-	pi: ExtensionAPI,
-	opts: { intervalMs?: number; driveEveryMs?: number; driveCheck?: DriveCheck; env?: NodeJS.ProcessEnv } = {},
-) {
+export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: NodeJS.ProcessEnv } = {}) {
 	const env = opts.env ?? process.env;
-	const driveEvery = opts.driveEveryMs ?? DRIVE_EVERY_MS;
-	const driveCheck = opts.driveCheck ?? runDriveCheck;
-	let lastBusy = Date.now();
-	let checking = false;
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let compacting = false;
 	let reminders: string[] = [];
-	let wakes: string[] = [];
 	let watch: HandoffWatch = {};
 	const pane = env.HERDR_PANE_ID;
 	const root = mailRoot(env);
@@ -273,25 +225,9 @@ export default function (
 		timer = setInterval(() => {
 			if (ctx.isIdle()) compacting = false; // a compaction that ended without its event
 			if (compacting) return;
-			const text = [...reminders, ...wakes, collect(root, pane)].filter(Boolean).join("\n\n");
+			const text = [...reminders, collect(root, pane)].filter(Boolean).join("\n\n");
 			reminders = [];
-			wakes = [];
 			if (text) pi.sendUserMessage(text, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
-			if (text || !ctx.isIdle()) {
-				lastBusy = Date.now();
-				return;
-			}
-			if (checking || Date.now() - lastBusy < driveEvery) return;
-			const box = mailboxesFor(root, pane)
-				.map((dir) => path.basename(dir))
-				.find((n) => n.startsWith("lille-gubben-"));
-			if (!box) return;
-			checking = true;
-			void driveCheck(box).then((r) => {
-				checking = false;
-				lastBusy = Date.now();
-				if (r.code !== 1) wakes.push(driveWake(r)); // delivered by the next tick, past any compaction
-			});
 		}, opts.intervalMs ?? 1000);
 		timer.unref();
 	});
