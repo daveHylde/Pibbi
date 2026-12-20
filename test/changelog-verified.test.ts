@@ -86,3 +86,13 @@ test("the script prints each problem to stderr and exits 1", () => {
 	expect(result.status).toBe(1);
 	expect(result.stderr).toContain("CHANGELOG.md:7: says Verified by `test/x.test.ts`");
 });
+
+test("changelogVerified fails a blank line inside the Unreleased bullet list", () => {
+	write("CHANGELOG.md", changelog(["- **A.** Text.", "", "- **B.** Text."], ["- **Old.** Verified by `test/old.test.ts`."]));
+	expect(changelogVerified(root).messages).toEqual(["CHANGELOG.md:8: blank line inside a bullet list; delete it"]);
+});
+
+test("changelogVerified fails an Unreleased entry title that appears twice", () => {
+	write("CHANGELOG.md", changelog(["- **A.** Old text.", "- **A.** New text."], ["- **Old.** Verified by `test/old.test.ts`."]));
+	expect(changelogVerified(root).messages).toEqual(["CHANGELOG.md: [Unreleased] repeats the entry \"A.\"; keep the current one and delete the stale copy"]);
+});

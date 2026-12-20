@@ -1282,7 +1282,7 @@ Pibbi's own checks need nothing but Node 22+ and a `pi` on `PATH`:
 
 ```bash
 npm test        # unit tests: doctor probe, roles, profiles (no model calls)
-npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines and stale "Verified by" (the verify gate)
+npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines, stale "Verified by" and Unreleased changelog crumbs (the verify gate)
 npm run smoke   # package-load smoke: loads the manifest in an isolated agent
                 # dir, builds a real Pi prompt against a stub provider, and
                 # verifies the shipped rules, skills, roles, profiles, tools and
