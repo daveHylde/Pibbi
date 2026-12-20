@@ -4,8 +4,9 @@
  * Long sessions compact at 150k whatever the window (or pi's own window − reserveTokens point when
  * that is lower), with pi-vcc as the compactor (config/pi-vcc-config.json overrides pi's default).
  * Pi compacts natively only at window − reserveTokens, so this extension starts the 150k compaction
- * itself once a run settles (compacting aborts a running agent). Handing off is no longer
- * nudged: it is only for the move from planning to implementation (auto-handoff skill).
+ * itself once a run settles (compacting aborts a running agent). Handing off is not nudged
+ * here: it is for the move from planning to implementation (auto-handoff skill); orchestrators
+ * (past 40k) and lille-gubben's implementation sessions (past 130k) are told to by nilsson-inbox.
  *
  * Footer shows `Nk/<compaction point>k` (yellow ≥100k, red ≥125k), N being the context size the
  * provider (e.g. Anthropic, OpenCode) last reported; `~Nk` is pi's estimate, shown only until the

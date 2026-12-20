@@ -32,7 +32,7 @@ The only message paths: user ↔ herr-nilsson ↔ you ↔ implementation session
 
 ## The ledger is your memory
 
-`<agent dir>/herr-nilsson/<owner_repo>.md` (`$PI_CODING_AGENT_DIR`, default `~/.pi/agent`; `<owner_repo>` is `owner/repo` with `_` for `/`). **You are its only writer**; herr-nilsson reads it. Read it before acting on any message, write it after every change, then rewrite the board (The board). A compaction may drop this skill's text and any ID from your context: the ledger on disk holds the IDs, addresses and decisions, never your memory of them. After a compaction, re-read this file and the ledger before anything else (Pibbi's inbox extension reminds you).
+`<agent dir>/herr-nilsson/<owner_repo>.md` (`$PI_CODING_AGENT_DIR`, default `~/.pi/agent`; `<owner_repo>` is `owner/repo` with `_` for `/`). **You are its only writer**; herr-nilsson reads it. It grows long, so never read it whole: at Start and at takeover read its open part, the top and every section whose State is not done or gone (`grep -n` its section headings and `State` lines, then read those with offset/limit); after that, before acting on a message, read only the slice it needs (grep the item's number or name, then read with offset/limit). Write it after every change, then rewrite the board (The board). A compaction may drop this skill's text and any ID from your context: the ledger on disk holds the IDs, addresses and decisions, never your memory of them. After a compaction, re-read this file and the ledger's open part before anything else (Pibbi's inbox extension reminds you).
 
 At the top: the merge mode and the date it was set, and the run's end goal. Then one section per session:
 
@@ -49,7 +49,7 @@ At the top: the merge mode and the date it was set, and the run's end goal. Then
 
 1. **Name.** You run as `lille-gubben-<repo>` (herr-nilsson started you under that name). If `herdr agent list`, or `herdr --machine <label> agent list` for any label in `herdr machine list`, shows another live `lille-gubben-<repo>` in a pane other than yours, mail herr-nilsson an `incident:` and stop.
 2. **Inbox.** `<mail> claim lille-gubben-<repo>`, where `<mail>` is herr-nilsson's `mail.sh` as an absolute path (`<skill dir>/../herr-nilsson/mail.sh`). Workers, the merge train, wizards, tingfinn and herr-nilsson send to it with `<mail> send lille-gubben-<repo> '…'`; it reaches you as a queued message, a follow-up when you are mid-turn, never typed over anything. Mail sent while no lille-gubben ran waits in the mailbox and arrives once you claim it. Claim once: a pane move leaves your claim valid.
-3. **Take over.** The ledger exists → this is a run to take over. Read it and reconcile it with what is live: `herdr agent list` (and every machine's), `gh pr list`, `git -C <checkout> worktree list`, the train's status (`jq . ${XDG_STATE_HOME:-~/.local/state}/merge-train/<owner_repo>/status.json`) and the board (`<dash> snapshot --nilsson <board json>`, `<dash>` being what `<skill dir>/../../../tingfinn/build.sh` prints). Mark gone what is gone, in the ledger; once reconciled, mail herr-nilsson each Waiting on you item as `waiting:`, or `idle` when there is none: its first mail from you is its cue to read the ledger. A live implementation session → message it for its state; a gone one with an unfinished spec → start a fresh implementation session on the same spec (Hand-off): `implement-spec` resumes from the spec branch's `RESUME.md`. No ledger → create it with herr-nilsson's merge mode and end goal (it mails them to you as `merge mode <mode>`, `end goal: …`).
+3. **Take over.** The ledger exists → this is a run to take over. Read its open part (The ledger is your memory) and reconcile it with what is live: `herdr agent list` (and every machine's), `gh pr list`, `git -C <checkout> worktree list`, the train's status (`jq . ${XDG_STATE_HOME:-~/.local/state}/merge-train/<owner_repo>/status.json`) and the board (`<dash> snapshot --nilsson <board json>`, `<dash>` being what `<skill dir>/../../../tingfinn/build.sh` prints). Mark gone what is gone, in the ledger; once reconciled, mail herr-nilsson each Waiting on you item as `waiting:`, or `idle` when there is none: its first mail from you is its cue to read the ledger. A live implementation session → message it for its state; a gone one with an unfinished spec → start a fresh implementation session on the same spec (Hand-off): `implement-spec` resumes from the spec branch's `RESUME.md`. No ledger → create it with herr-nilsson's merge mode and end goal (it mails them to you as `merge mode <mode>`, `end goal: …`).
 4. **Roll call** (1. Roll call), then Drive.
 
 ## The board
@@ -68,7 +68,7 @@ tingfinn is the board, in the pane below yours. It reads the live parts itself: 
 
 ## Intake
 
-Is anyone already on it? Check the ledger, the board and the open PRs, issues and specs. Someone is → hand it to that session. What comes to you:
+Is anyone already on it? Check the ledger (grep it for the item), the board and the open PRs, issues and specs. Someone is → hand it to that session. What comes to you:
 
 - **`spec #<n> ready <url>`** from herr-nilsson: a spec session published spec `#<n>` with its tickets. Ask before you start it (Permission).
 - **Operations** (status, a chore, a PR to fix): a PR goes to an implementation session; status and chores you do yourself, read-only. A ticket goes by Your issues.
@@ -97,7 +97,7 @@ Each spec you may start (Permission), and each standalone ticket as a one-ticket
 ```bash
 pane=$(herdr tab create --workspace <ws> --cwd <checkout> --label "spec #<n> <slug>" --no-focus | jq -r .result.root_pane.pane_id)
 herdr agent start spec<n>-owner --kind pi --pane "$pane"
-herdr agent prompt spec<n>-owner "/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user. Past ~130k context, hand off to a fresh session at your next natural stop (RESUME.md); a ticket subagent past it returns at its next natural stop with what is left, and a fresh one takes that over. Review once, with verify_gate: no review subagent per ticket or per fix"
+herdr agent prompt spec<n>-owner "/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user. Past ~130k context Pibbi's inbox extension prompts you: hand off to a fresh session at your next natural stop (RESUME.md); a ticket subagent past it returns at its next natural stop with what is left, and a fresh one takes that over. Review once, with verify_gate: no review subagent per ticket or per fix"
 ```
 
 Name the session exactly `spec<n>-owner`: capacity.sh counts implementation sessions by that name, and one named otherwise slips past the ceiling.
@@ -137,7 +137,7 @@ Done when every live kid has a ledger section with its issue and goal.
 
 Each message is a turn; its `from …:` prefix names the sender.
 
-- **Question**: answer from the worker's issue, the ledger and the repo's docs. Reply quoting the question in a few words, answer and reason in one line, comment it on the issue (dated, signed lille-gubben), log it. A shared question gets one answer, sent to both.
+- **Question**: answer from the worker's issue, its ledger section and the repo's docs. Reply quoting the question in a few words, answer and reason in one line, comment it on the issue (dated, signed lille-gubben), log it. A shared question gets one answer, sent to both.
 - **`decide:` from an implementation session**: settle it if it is within your remit, else pass it up. **Beyond your remit** (priority between goals, a conflict you cannot settle, a trade-off within a goal): `<mail> send herr-nilsson-<repo> 'from lille-gubben: decide: <question>; options: …; I recommend <…> because <…>'`. Its answer comes back as `from herr-nilsson: decided: …`: relay it down to the session and comment it on the issue.
 - **Executive decision** (the user's): the same `decide:` mail, plus a Waiting on you item whose place is herr-nilsson's tab. Relay the answer verbatim.
 - **`stuck:`, blocker**: another session's work → put the two in touch with addresses and the exact need. A missing fact the docs do not hold → the session that needs it finds it, or you research it.
@@ -220,9 +220,9 @@ Without the `wizard` skill (hidden in this repo), send herr-nilsson the steps as
 
 ## 3. Drive
 
-After each batch of messages, run `<skill dir>/capacity.sh` and `<dash> snapshot`, and scan them with the ledger. A quiet org still gets a pass, without a model turn when nothing moved: after 10 idle minutes Pibbi's inbox extension runs `<skill dir>/drive-check.sh`, and wakes you with a `drive:` message naming what changed only when the org's state changed (open PRs, ready-for-agent issues, the repo's agents and worktrees, the capacity verdict), or the check failed; run a Drive pass then too. Nothing stuck, stale or idle:
+After each batch of messages, run `<skill dir>/capacity.sh` and `<dash> snapshot`, and scan them with the ledger sections they point to. A quiet org still gets a pass, without a model turn when nothing moved: after 10 idle minutes Pibbi's inbox extension runs `<skill dir>/drive-check.sh`, and wakes you with a `drive:` message naming what changed only when the org's state changed (open PRs, ready-for-agent issues, the repo's agents and worktrees, the capacity verdict), or the check failed; run a Drive pass then too. Nothing stuck, stale or idle:
 
-- **Context** past ~130k → at your next natural stop (a pass done, no reply half-sent), write the ledger and hand off to a fresh lille-gubben in your pane (`auto-handoff` skill), the ledger its brief. An implementation session past it that has not handed off → tell it to (Hand-off).
+- **Context** past ~40k → Pibbi's inbox extension prompts you once your run settles there: in that turn, write the ledger and hand off to a fresh lille-gubben in your pane (`auto-handoff` skill), the ledger its brief; still past it when that turn settles, the extension starts the handoff itself (`/handoff-to` the ledger). An implementation session past ~130k is prompted by the same extension; one that still has not handed off → tell it to (Hand-off).
 
 - **Nothing dangles**: every open PR, worktree and tab in the repo's workspace has an owner in the ledger: a worker, the train, a waiting item. The snapshot's `dangling` PRs are the check. An unowned one → adopt it (a PR: hand it to an implementation session, a fresh one started from its spec, branch and PR) or put it on Waiting on you for herr-nilsson to decide.
 - **Idle or silent**: an implementation session idle with tickets left on its frontier, or silent past its rhythm → nudge it for state; its ticket subagents are its to chase, so ask it about one that has gone quiet. Dead → start a fresh one on the same spec (Hand-off): it resumes from the spec branch's `RESUME.md`.
