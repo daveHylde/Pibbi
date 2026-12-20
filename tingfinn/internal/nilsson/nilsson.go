@@ -136,6 +136,37 @@ func LoadBoard(decisions, sessions string) (Doc, error) {
 	return d, nil
 }
 
+// SetMergeMode writes mode, set today, as merge_mode into the decisions file
+// at path, keeping its other fields, and stamps updated_at. A file not written
+// yet is created holding the version, repo and mode. The rewrite is whole
+// (temp file, then rename), like herr-nilsson's own.
+func SetMergeMode(path, repo, mode string, now time.Time) error {
+	if path == "" {
+		return errors.New("no decisions file: start tingfinn with --decisions")
+	}
+	f := map[string]json.RawMessage{}
+	b, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		f["version"], _ = json.Marshal(Version)
+		f["repo"], _ = json.Marshal(repo)
+	case err != nil:
+		return err
+	default:
+		if err := json.Unmarshal(b, &f); err != nil {
+			return fmt.Errorf("%s: %w", filepath.Base(path), err)
+		}
+	}
+	f["merge_mode"], _ = json.Marshal(MergeMode{Mode: mode, SetAt: now.Format("2006-01-02")})
+	f["updated_at"], _ = json.Marshal(now.UTC().Truncate(time.Second))
+	out, _ := json.MarshalIndent(f, "", "  ")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(out, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
 // loadFile decodes the board file at path into v and checks its version; a
 // missing file leaves v empty.
 func loadFile(path string, v any, version *int) error {

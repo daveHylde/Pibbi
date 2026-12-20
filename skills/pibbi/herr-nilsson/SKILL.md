@@ -127,7 +127,7 @@ In the repo's workspace `<ws>`, your pane sits in the **first tab**, labelled `h
 
 ## The ledger and the board
 
-lille-gubben is the only writer of the ledger and of the two board files (`<agent dir>/herr-nilsson/<owner_repo>.decisions.json` and `<owner_repo>.sessions.json`); you read them. The ledger on disk is the memory, yours too: the merge mode, the end goal, every worker with its address, issue, PR and state, every decision. It grows long, so never read it whole: at Start or takeover read its open part, the top and every section whose State is not done or gone (`grep -n` its section headings and `State` lines, then read those with offset/limit); after that, before you answer the user about the work, read only the slice it needs (grep the item's number or name, then read with offset/limit), and the board with `<dash> snapshot --decisions <agent dir>/herr-nilsson/<owner_repo>.decisions.json --sessions <agent dir>/herr-nilsson/<owner_repo>.sessions.json`. A compaction may drop this skill's text from your context: after one, re-read this file and the ledger's open part before anything else (Pibbi's inbox extension reminds you).
+lille-gubben is the only writer of the ledger and of the two board files (`<agent dir>/herr-nilsson/<owner_repo>.decisions.json` and `<owner_repo>.sessions.json`), except the decisions file's `merge_mode`, which tingfinn's `t` writes; you read them. The ledger on disk is the memory, yours too: the merge mode, the end goal, every worker with its address, issue, PR and state, every decision. It grows long, so never read it whole: at Start or takeover read its open part, the top and every section whose State is not done or gone (`grep -n` its section headings and `State` lines, then read those with offset/limit); after that, before you answer the user about the work, read only the slice it needs (grep the item's number or name, then read with offset/limit), and the board with `<dash> snapshot --decisions <agent dir>/herr-nilsson/<owner_repo>.decisions.json --sessions <agent dir>/herr-nilsson/<owner_repo>.sessions.json`. A compaction may drop this skill's text from your context: after one, re-read this file and the ledger's open part before anything else (Pibbi's inbox extension reminds you).
 
 **Context** past ~40k → Pibbi's inbox extension prompts you once your run settles there: in that turn, mail lille-gubben whatever the ledger lacks and hand off to a fresh herr-nilsson in your pane (`auto-handoff` skill), the ledger its brief; still past it when that turn settles, the extension starts the handoff itself (`/handoff-to` the ledger). The fresh one carries on from the ledger (Start step 4).
 
@@ -138,7 +138,9 @@ tingfinn's keys send to you what the user tells you there; each arrives in your 
 - `user about <what> (<row>)` then their message (`M`): the user asks or tells you about that board row (a waiting item, PR, issue, worker or tab). Take the row as the subject of their message and treat it as if they typed it in your pane: an ask for work goes to lille-gubben verbatim, with the row as context; a question you answer (The user's asks).
 - `user answers ▶ <tab>: <what>` then their answer (`a`): the answer to that Waiting on you item. Act on it as on an answer in your pane.
 
-`e` (enqueue), `x` (dequeue) and `t` (merge mode) go straight to lille-gubben as work orders.
+- `user: merge mode <mode> (set in the decisions file)` (`t`): tingfinn already wrote it into the decisions file, which the ready gate reads, and lille-gubben carries it over into its ledger. Nothing to relay.
+
+`e` (enqueue) runs the ready gate with `--yes`; `x` (dequeue) turns auto-merge off and tells the PR's owner. Neither mails you unless you own the PR.
 
 ## Finish
 

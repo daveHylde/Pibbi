@@ -274,7 +274,9 @@ test("herr-nilsson claims an inbox, reads the ledger and board lille-gubben writ
 	assert.match(body, /\*\*Context\*\* past ~40k → Pibbi's inbox extension prompts you once your run settles there: in that turn, mail lille-gubben whatever the ledger lacks and hand off to a fresh herr-nilsson in your pane \(`auto-handoff` skill\), the ledger its brief; still past it when that turn settles, the extension starts the handoff itself \(`\/handoff-to` the ledger\)\. The fresh one carries on from the ledger \(Start step 4\)/);
 	assert.match(body, /`user about <what> \(<row>\)` then their message \(`M`\)/);
 	assert.match(body, /`user answers ▶ <tab>: <what>` then their answer \(`a`\)/);
-	assert.match(body, /`e` \(enqueue\), `x` \(dequeue\) and `t` \(merge mode\) go straight to lille-gubben as work orders/);
+	assert.match(body, /`user: merge mode <mode> \(set in the decisions file\)` \(`t`\): tingfinn already wrote it into the decisions file, which the ready gate reads, and lille-gubben carries it over into its ledger\. Nothing to relay/);
+	assert.match(body, /`e` \(enqueue\) runs the ready gate with `--yes`; `x` \(dequeue\) turns auto-merge off and tells the PR's owner/);
+	assert.doesNotMatch(body, /go straight to lille-gubben/);
 	assert.ok(fs.statSync(new URL("../skills/pibbi/herr-nilsson/mail.sh", import.meta.url)).mode & 0o100, "mail.sh is executable");
 });
 
@@ -296,10 +298,11 @@ test("lille-gubben runs operations: sole writer of the ledger and board, follows
 	assert.doesNotMatch(body, /herdr notification show "/);
 	const schema = fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8");
 	for (const key of ['"version": 1', '"goal"', '"merge_mode"', '"waiting"', '"adopted"', '"kids"', '"owners"', '"plan"', '"tab"', '"inbox"', '"role": "implementation"', '"role": "spec"']) assert.ok(schema.includes(key), `board files lack ${key}`);
-	assert.match(schema, /\*\*The decisions file\*\* \(`<owner_repo>\.decisions\.json`\): herr-nilsson, and only herr-nilsson, writes it/);
+	assert.match(schema, /\*\*The decisions file\*\* \(`<owner_repo>\.decisions\.json`\): herr-nilsson writes it; the one exception is tingfinn's `t`,\nwhich rewrites only its `merge_mode` and `updated_at`/);
 	assert.match(schema, /\*\*The sessions file\*\* \(`<owner_repo>\.sessions\.json`\): the dispatcher, and only the dispatcher, writes it/);
 	assert.doesNotMatch(schema, /subagent <id>|"kind": "subagent"|\| `m` \|/);
-	for (const msg of ["`user: merge mode <mode>`", "`user: enqueue #N`", "`user: dequeued #N`"]) assert.ok(body.includes(msg), `no handling of ${msg}`);
+	assert.match(body, /tingfinn's `t` sets `merge_mode` in the decisions file itself: carry the file's `merge_mode` over each time you rewrite it/);
+	for (const msg of ["`user: merge mode <mode>`", "`user: enqueue #N`", "`user: dequeued #N`"]) assert.ok(!body.includes(msg), `tingfinn no longer sends ${msg}`);
 });
 
 test("lille-gubben mails herr-nilsson only decisions, waiting items, done summaries, incidents and idle; herr-nilsson tells the user only what has CEO value", () => {
@@ -313,7 +316,6 @@ test("lille-gubben mails herr-nilsson only decisions, waiting items, done summar
 	assert.doesNotMatch(lg, /(tell|ask) herr-nilsson|user asked me/);
 	assert.match(lg, /Pane gone → `incident:` to herr-nilsson, which restores its layout/);
 	assert.match(lg, /\*\*Layout broken\*\* [^→]*→ `incident:` to herr-nilsson, which restores it/);
-	assert.match(lg, /No worker holds the PR → skip the worker steps; not ready then → a `waiting:` item naming what is missing/);
 	assert.match(lg, /in a pane other than yours, mail herr-nilsson an `incident:` and stop/);
 	assert.match(lg, /once reconciled, mail herr-nilsson each Waiting on you item as `waiting:`, or `idle` when there is none/);
 	assert.match(lg, /mail herr-nilsson `waiting: which steps of wizard <slug> are left\?`/);

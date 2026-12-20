@@ -61,6 +61,7 @@ func main() {
 	stopTrain, stopDispatch := func() {}, func() {} // coverage-ignore: main has no test
 	if *script != "" {
 		m.RunsTrain = true
+		m.ReadyGate = filepath.Join(filepath.Dir(*script), "ready-gate.sh") // coverage-ignore: main has no test; dash tests set ReadyGate
 		stopTrain = runTrain(*script, name, p)
 	}
 	if *dispatch != "" { // coverage-ignore: main has no test; the supervision is train.Supervise's, tested there

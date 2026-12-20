@@ -2,6 +2,7 @@ package dash
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -196,23 +197,6 @@ func TestDashActions(t *testing.T) {
 		t.Errorf("enter did not focus the tab: %v", h.calls)
 	}
 
-	selectRow(t, m, "#43 Fix bug")
-	key(t, m, "e")
-	if !confirming(m) {
-		t.Fatal("enqueue did not ask")
-	}
-	key(t, m, "y")
-	if !h.has("agent prompt lille-gubben-r user: enqueue #43") {
-		t.Errorf("enqueue did not reach lille-gubben: %v", h.calls)
-	}
-
-	selectRow(t, m, "#42 Add feature (erin)")
-	key(t, m, "x")
-	key(t, m, "y")
-	if f.called("pr merge 42 --disable-auto") != 1 || !h.has("agent prompt lille-gubben-r user: dequeued #42") {
-		t.Errorf("dequeue: gh %v, herdr %v", f.writes(), h.calls)
-	}
-
 	selectRow(t, m, "#42 Add feature (erin)")
 	key(t, m, "enter")
 	if f.called("browse 42") != 1 {
@@ -254,8 +238,168 @@ func TestDashMergeMode(t *testing.T) {
 		t.Fatal("merge mode did not ask")
 	}
 	key(t, m, "y")
-	if !h.has("agent prompt lille-gubben-r user: merge mode none") {
-		t.Errorf("merge mode did not reach lille-gubben: %v", h.calls)
+	if !h.has("agent prompt herr-nilsson-r user: merge mode none (set in the decisions file)") {
+		t.Errorf("merge mode note did not reach herr-nilsson: %v", h.calls)
+	}
+	if h.has("agent prompt lille-gubben-r") {
+		t.Errorf("merge mode went to lille-gubben: %v", h.calls)
+	}
+	d := readJSON(t, m.ov.decisions)
+	mm, _ := d["merge_mode"].(map[string]any)
+	if mm["mode"] != "none" || mm["set_at"] != time.Now().Format("2006-01-02") {
+		t.Errorf("decisions file merge_mode = %v", d["merge_mode"])
+	}
+	if d["goal"] != "ship the dashboard" || d["version"] != float64(1) {
+		t.Errorf("decisions file lost its other fields: %v", d)
+	}
+	if m.ov.doc.MergeMode.Mode != "none" {
+		t.Errorf("board still shows merge mode %q", m.ov.doc.MergeMode.Mode)
+	}
+}
+
+// t with no decisions file yet writes one holding the mode and the repo.
+func TestDashMergeModeNewFile(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	if err := os.Remove(m.ov.decisions); err != nil {
+		t.Fatal(err)
+	}
+	m.ovFiles(true)
+	key(t, m, "t")
+	key(t, m, "enter")
+	key(t, m, "y")
+	d := readJSON(t, m.ov.decisions)
+	if mm, _ := d["merge_mode"].(map[string]any); mm["mode"] != "all" || d["repo"] != "o/r" || d["version"] != float64(1) {
+		t.Errorf("new decisions file = %v", d)
+	}
+}
+
+// t without --decisions has nowhere to write the mode and says so.
+func TestDashMergeModeNoFile(t *testing.T) {
+	m, _, h := overviewTest(t)
+	m.ov.decisions = ""
+	key(t, m, "t")
+	key(t, m, "enter")
+	key(t, m, "y")
+	if !m.statusErr || !strings.Contains(m.status, "--decisions") {
+		t.Errorf("status = %q (err %v)", m.status, m.statusErr)
+	}
+	if h.has("agent prompt herr-nilsson-r user: merge mode") {
+		t.Errorf("mode note sent though nothing was written: %v", h.calls)
+	}
+}
+
+func readJSON(t *testing.T, path string) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v map[string]any
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// fakeGate writes a ready-gate.sh that logs its arguments, prints out and
+// exits with code; it returns the script and its log.
+func fakeGate(t *testing.T, out string, code int) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	script, log := filepath.Join(dir, "ready-gate.sh"), filepath.Join(dir, "gate.log")
+	body := fmt.Sprintf("#!/bin/sh\necho \"$*\" >> %q\nprintf '%%s\\n' %q\necho oops >&2\nexit %d\n", log, out, code)
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return script, log
+}
+
+// e runs the ready gate with --yes, the user's override of the merge mode,
+// and shows its outcome; no model is asked.
+func TestDashEnqueueRunsTheGate(t *testing.T) {
+	m, _, h := overviewTest(t)
+	gate, log := fakeGate(t, "queued #43: CI green, no open threads", 0)
+	m.ReadyGate = gate
+	selectRow(t, m, "#43 Fix bug")
+	key(t, m, "e")
+	if !confirming(m) {
+		t.Fatal("enqueue did not ask")
+	}
+	key(t, m, "y")
+	if got := mustRead(t, log); got != "--yes 43\n" {
+		t.Errorf("gate ran with %q", got)
+	}
+	if m.statusErr || m.status != "queued #43: CI green, no open threads" {
+		t.Errorf("status = %q (err %v)", m.status, m.statusErr)
+	}
+	if h.has("agent prompt") {
+		t.Errorf("enqueue messaged an agent: %v", h.calls)
+	}
+
+	m.ReadyGate, _ = fakeGate(t, "not-ready #43: CI: build failing; 1 unresolved review threads", 1)
+	selectRow(t, m, "#43 Fix bug")
+	key(t, m, "e")
+	key(t, m, "y")
+	if !m.statusErr || m.status != "not-ready #43: CI: build failing; 1 unresolved review threads" {
+		t.Errorf("status = %q (err %v)", m.status, m.statusErr)
+	}
+
+	m.ReadyGate, _ = fakeGate(t, "", 2)
+	selectRow(t, m, "#43 Fix bug")
+	key(t, m, "e")
+	key(t, m, "y")
+	if !m.statusErr || !strings.Contains(m.status, "oops") {
+		t.Errorf("a failed gate shows %q (err %v)", m.status, m.statusErr)
+	}
+
+	m.ReadyGate = ""
+	selectRow(t, m, "#43 Fix bug")
+	key(t, m, "e")
+	key(t, m, "y")
+	if !m.statusErr || !strings.Contains(m.status, "--train") {
+		t.Errorf("no gate shows %q (err %v)", m.status, m.statusErr)
+	}
+}
+
+// x turns auto-merge off and tells the PR's owner it is back: the session
+// listing it (into its inbox when claimed), else herr-nilsson.
+func TestDashDequeueTellsTheOwner(t *testing.T) {
+	m, f, h := overviewTest(t)
+	selectRow(t, m, "#42 Add feature (erin)")
+	key(t, m, "x")
+	key(t, m, "y")
+	if f.called("pr merge 42 --disable-auto") != 1 || !h.has("agent prompt herr-nilsson-r user: pulled #42 off the train (auto-merge off); it is back with you") {
+		t.Errorf("unowned dequeue: gh %v, herdr %v", f.writes(), h.calls)
+	}
+
+	m.ov.doc.Owners = map[int]string{42: "worker-b"}
+	m.ovRebuild()
+	selectRow(t, m, "#42 Add feature (erin)")
+	key(t, m, "x")
+	key(t, m, "y")
+	if !h.has("agent prompt worker-b user: pulled #42") {
+		t.Errorf("owners entry not told: %v", h.calls)
+	}
+
+	m.ov.doc.Owners = nil
+	m.ov.doc.Kids[2].PR = 42 // stray-fix, adopted
+	m.ovRebuild()
+	selectRow(t, m, "#42 Add feature (erin)")
+	key(t, m, "x")
+	key(t, m, "y")
+	if !h.has("agent prompt stray-fix user: pulled #42") {
+		t.Errorf("adopted owner not told: %v", h.calls)
+	}
+
+	box := claimBox(t, "kid-a")
+	m.ov.doc.Kids[0].PR = 42
+	m.ovRebuild()
+	selectRow(t, m, "#42 Add feature (erin)")
+	key(t, m, "x")
+	key(t, m, "y")
+	inboxHolds(t, box, "user: pulled #42 off the train (auto-merge off); it is back with you")
+	if h.has("agent prompt lille-gubben-r") {
+		t.Errorf("dequeue went to lille-gubben: %v", h.calls)
 	}
 }
 
@@ -435,22 +579,24 @@ func TestDashMessageAboutRow(t *testing.T) {
 	}
 }
 
-// With inboxes claimed, M lands in herr-nilsson's and e in lille-gubben's:
-// nothing is typed into a pane where the user may be writing.
+// With inboxes claimed, M lands in herr-nilsson's and x's note in the owning
+// kid's: nothing is typed into a pane where the user may be writing.
 func TestDashMessageInboxes(t *testing.T) {
 	m, _, h := overviewTest(t)
-	lg, hn := claimBox(t, "lille-gubben-r"), claimBox(t, "herr-nilsson-r")
+	kid, hn := claimBox(t, "kid-a"), claimBox(t, "herr-nilsson-r")
 	m.cur = -1
 	key(t, m, "M")
 	key(t, m, "to the boss")
 	key(t, m, "ctrl+s")
-	selectRow(t, m, "#43 Fix bug")
-	key(t, m, "e")
+	m.ov.doc.Kids[0].PR = 42
+	m.ovRebuild()
+	selectRow(t, m, "#42 Add feature (erin)")
+	key(t, m, "x")
 	key(t, m, "y")
 	if h.has("agent prompt") {
 		t.Errorf("a message was typed into a pane: %v", h.calls)
 	}
-	inboxHolds(t, lg, "user: enqueue #43")
+	inboxHolds(t, kid, "user: pulled #42 off the train (auto-merge off); it is back with you")
 	inboxHolds(t, hn, "to the boss")
 }
 
@@ -938,5 +1084,27 @@ func TestDashFinishedSessionTabIsFlagged(t *testing.T) {
 	m.ovRebuild()
 	if s := screenText(m); !strings.Contains(s, "[2] kid-a · agent gone") {
 		t.Errorf("tab without its agent was not flagged:\n%s", s)
+	}
+}
+
+func mustRead(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// t whose note cannot reach herr-nilsson still set the mode, and says both.
+func TestDashMergeModeTellFails(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.herdr = nilsson.Herdr{Run: func(context.Context, ...string) ([]byte, error) { return nil, errors.New("herdr down") }}
+	key(t, m, "t")
+	key(t, m, "down")
+	key(t, m, "enter")
+	key(t, m, "y")
+	if !m.statusErr || !strings.Contains(m.status, "merge mode none set, but telling herr-nilsson-r failed: herdr down") {
+		t.Errorf("status = %q (err %v)", m.status, m.statusErr)
 	}
 }

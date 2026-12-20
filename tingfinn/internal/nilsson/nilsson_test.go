@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, name, body string) string {
@@ -245,5 +246,44 @@ func TestLilleGubbenAgentIsLowercase(t *testing.T) {
 func TestNilssonAgentIsLowercase(t *testing.T) {
 	if got := NilssonAgent("daveHylde/Pibbi"); got != "herr-nilsson-pibbi" {
 		t.Fatalf("NilssonAgent = %q, want herr-nilsson-pibbi (herdr names are lowercase)", got)
+	}
+}
+
+func TestSetMergeMode(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	p := filepath.Join(dir, "o_r.decisions.json")
+	if err := SetMergeMode(p, "o/r", "all", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p+"x", []byte(`{"version":1,"goal":"g","extra":[1]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetMergeMode(p+"x", "o/r", "none", now); err != nil {
+		t.Fatal(err)
+	}
+	d, err := LoadBoard(p, "")
+	if err != nil || d.Repo != "o/r" || d.MergeMode != (MergeMode{Mode: "all", SetAt: "2026-12-20"}) {
+		t.Errorf("new file: %+v, %v", d, err)
+	}
+	b, _ := os.ReadFile(p + "x")
+	for _, want := range []string{`"goal": "g"`, `"extra": [`, `"mode": "none"`, `"updated_at": "2026-12-20T10:00:00Z"`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("rewrite lacks %s:\n%s", want, b)
+		}
+	}
+	if err := SetMergeMode("", "o/r", "all", now); err == nil || !strings.Contains(err.Error(), "--decisions") {
+		t.Errorf("no path: %v", err)
+	}
+	bad := filepath.Join(dir, "bad.json")
+	_ = os.WriteFile(bad, []byte("{"), 0o644)
+	if err := SetMergeMode(bad, "o/r", "all", now); err == nil || !strings.Contains(err.Error(), "bad.json") {
+		t.Errorf("bad JSON: %v", err)
+	}
+	if err := SetMergeMode(dir, "o/r", "all", now); err == nil {
+		t.Error("a directory read as a file")
+	}
+	if err := SetMergeMode(filepath.Join(dir, "missing", "d.json"), "o/r", "all", now); err == nil {
+		t.Error("wrote into a missing directory")
 	}
 }
