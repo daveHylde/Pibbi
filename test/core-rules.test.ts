@@ -57,6 +57,11 @@ test("general-purpose subagents only make fully specified mechanical writes", ()
 	expect(body.includes("or `/implement-spec` tickets; one writer per change")).toBe(true);
 });
 
+test("a design still being shaped is finished in main first; one fresh agent builds it from the spec file, never a resumed fork (#281)", () => {
+	const body = CORE_RULES.find((rule) => rule.id === "main-thread-writes")?.body ?? "";
+	expect(body.includes("Finish a design still being shaped in main (one spec file) before building; then one fresh, non-fork agent gets only the spec path, never a resumed fork. A two-repo change: one agent builds the first repo, then ports it to the second. A mid-build requirement waits for the next batch unless it invalidates the current one.")).toBe(true);
+});
+
 test("➜ states where the session stands and suggests the agent's next step as a command, never a task for the user", () => {
 	const body = CORE_RULES.find((rule) => rule.id === "output-style")?.body ?? "";
 	expect(body.includes("➜ next action (who does what)")).toBe(false);
@@ -114,8 +119,8 @@ test("the dispatch rule lists each tier the active profile declares, with its mo
 	expect(runWith(undefined, undefined, providerless).pibbi_subagent_dispatch).toBe(shipped);
 });
 
-test("the always-on rule context stays under 5300 B", () => {
-	expect(Buffer.byteLength(rendered(), "utf8") < 5300).toBe(true);
+test("the always-on rule context stays under 5600 B", () => {
+	expect(Buffer.byteLength(rendered(), "utf8") < 5600).toBe(true);
 });
 
 test("a rule whose marker is in AGENTS.md is not rendered twice", () => {
