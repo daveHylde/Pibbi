@@ -12,6 +12,10 @@ and reported: queue it again once the human approves and the label is off.
 ## 1. Queue a PR
 
 Queue only a PR whose author has handed it over and stopped pushing: CI green, review findings fixed, no open threads.
+CI green means `ci-green.sh <N>` (beside this file) exits 0: the PR's head commit has runs and the latest run of every
+workflow completed with `success`. Mergeable state is not proof: an `UNSTABLE` PR whose runs were cancelled would
+merge before its CI ran. A cancelled run is re-run by the script (and blocks, so ask again once it finishes); a failed,
+running or missing one only blocks. Run it again before declaring a PR merged-ready.
 Then `gh pr merge <N> --squash --auto` (the repo's merge method if it is not squash). The branch is now the train's;
 nobody else pushes to it or runs `gh pr update-branch` on it.
 
