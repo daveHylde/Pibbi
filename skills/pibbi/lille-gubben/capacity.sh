@@ -24,7 +24,7 @@
 # (${XDG_STATE_HOME:-~/.local/state}/heavy/jobs.log), HEAVY_SLOTS (2), CAPACITY_CGROUP (the user's agents.slice),
 # CAPACITY_ORDERS (the orders file), CAPACITY_AGENTS (a file standing in for `herdr agent list` output), CAPACITY_NOW (epoch seconds, default now),
 # CAPACITY_USAGE (${PI_CODING_AGENT_DIR:-~/.pi/agent}/usage-window.json: {"used_percentage": 0-100, "resets_at": epoch
-# seconds}, the shape of Claude Code's statusline `rate_limits.five_hour`; a statusline script writes it, and a file
+# seconds}, the shape of a statusline `rate_limits.five_hour`; a statusline script writes it, and a file
 # whose resets_at is past is stale and ignored).
 set -u
 
