@@ -46,7 +46,7 @@ function run(fake: Fake, env: Record<string, string> = {}, args: string[] = []) 
 	const agents = path.join(T, "agents.json");
 	if (fake.agents !== undefined) fs.writeFileSync(agents, fake.agents);
 	const r = spawnSync("bash", [SCRIPT, ...args], {
-		env: { ...process.env, CAPACITY_PROC: proc, CAPACITY_HEAVY_DIR: heavy, CAPACITY_HEAVY_LOG: log, CAPACITY_CGROUP: cg, CAPACITY_AGENTS: agents, CAPACITY_NOW: String(NOW), HEAVY_SLOTS: "2", ...env },
+		env: { ...process.env, CAPACITY_PROC: proc, CAPACITY_HEAVY_DIR: heavy, CAPACITY_HEAVY_LOG: log, CAPACITY_CGROUP: cg, CAPACITY_AGENTS: agents, CAPACITY_NOW: String(NOW), CAPACITY_ORDERS: "/nonexistent/orders.md", HEAVY_SLOTS: "2", ...env },
 		encoding: "utf8",
 	});
 	fs.rmSync(T, { recursive: true, force: true });
@@ -116,4 +116,39 @@ test("capacity.sh leaves out what it cannot read and never fails", () => {
 	assert.equal(r.status, 0);
 	assert.equal(r.stderr, "");
 	assert.ok(fs.statSync(SCRIPT).mode & 0o100, "capacity.sh is executable");
+});
+
+test("capacity.sh holds on a pause line in herr-nilsson's standing orders, --ticket included; no pause line goes", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orders-"));
+	const orders = path.join(dir, "o.orders.md");
+	const env = { CAPACITY_ORDERS: orders };
+	fs.writeFileSync(orders, "- rule: no force pushes\n- pause: the user asked to stop for the night\n");
+	const held = run({ psi: 5 }, env);
+	assert.equal(held.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · verdict: hold (paused)");
+	assert.equal(held.code, 1);
+	assert.equal(run({ psi: 5 }, env, ["--ticket"]).code, 1);
+	fs.writeFileSync(orders, "- rule: no force pushes\n- note: pause is mentioned, not ordered\n");
+	assert.equal(run({ psi: 5 }, env).code, 0);
+	assert.equal(run({ psi: 5 }, env, ["--ticket"]).code, 0);
+	fs.rmSync(dir, { recursive: true });
+});
+
+test("capacity.sh holds, --ticket included, once the 5-hour usage window is within the reserve; a stale or missing file is left out", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "usage-"));
+	const usage = path.join(dir, "usage-window.json");
+	const env = { CAPACITY_USAGE: usage };
+	const write = (pct: number, resets: number) => fs.writeFileSync(usage, JSON.stringify({ used_percentage: pct, resets_at: resets }));
+	write(40, NOW + 3600);
+	assert.equal(run({ psi: 5 }, env).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · usage window 40% · verdict: go");
+	write(75, NOW + 3600);
+	const held = run({ psi: 5 }, env);
+	assert.equal(held.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · usage window 75% · verdict: hold (usage window 75%, reserve 30%)");
+	assert.equal(held.code, 1);
+	assert.equal(run({ psi: 5 }, env, ["--ticket"]).code, 1);
+	assert.equal(run({ psi: 5 }, { ...env, CAPACITY_RESERVE_PCT: "20" }).code, 0);
+	write(99, NOW - 60); // the window has reset since the file was written
+	assert.equal(run({ psi: 5 }, env).code, 0);
+	fs.rmSync(usage);
+	assert.equal(run({ psi: 5 }, env).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · verdict: go");
+	fs.rmSync(dir, { recursive: true });
 });

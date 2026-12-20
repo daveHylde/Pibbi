@@ -6,6 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 
 const root = new URL("../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), "utf8");
@@ -32,4 +33,10 @@ test("every THIRD-PARTY.md recipe re-indents package-lock.json after npm install
 			`the line after \`${lines[install]}\` re-indents the lockfile:\n${REINDENT}`,
 		);
 	}
+});
+
+test("package-lock.json is the only lockfile in the repo", () => {
+	const tracked = execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" }).split("\n");
+	const locks = tracked.filter((f) => /(^|\/)(bun\.lockb?|yarn\.lock|pnpm-lock\.yaml|npm-shrinkwrap\.json)$/.test(f));
+	assert.deepEqual(locks, [], "a second lockfile next to package-lock.json drifts from it; delete it");
 });

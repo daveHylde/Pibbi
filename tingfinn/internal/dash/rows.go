@@ -345,6 +345,14 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 				return &t
 			}
 		}
+		// pi renames a tab after its session title: fall back to the agent name in it
+		for _, t := range m.ov.tabs[machine] {
+			for _, a := range t.Agents {
+				if strings.EqualFold(a, label) {
+					return &t
+				}
+			}
+		}
 		return nil
 	}
 
@@ -402,6 +410,8 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 			place := wt.Tab
 			if t != nil {
 				place = fmt.Sprintf("[%d] %s", t.Pos, t.Label)
+			} else {
+				place += " (no live tab)"
 			}
 			if wt.Machine != "" {
 				place = wt.Machine + " " + place
@@ -410,8 +420,23 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 			if !wt.Since.IsZero() {
 				note = strings.TrimPrefix(note+" · waited "+relTime(wt.Since), " · ")
 			}
+			if wt.Mail != "" {
+				note = strings.TrimPrefix(note+" · from mail: "+wt.Mail, " · ")
+			}
 			b.item(ovRow{key: fmt.Sprintf("wait:%s:%s:%s", wt.Machine, wt.Tab, wt.What), tab: t, wait: &wt},
 				"▶ "+place+": "+wt.What, note)
+		}
+	}
+
+	// 2b. Upcoming: not actionable yet, so not Waiting.
+	if d != nil && len(d.Upcoming) > 0 {
+		b.head("Upcoming")
+		for i, u := range d.Upcoming {
+			s := u.What
+			if u.WaitsFor != "" {
+				s += " · waits for " + u.WaitsFor
+			}
+			b.line(fmt.Sprintf("upcoming:%d", i), s, plain)
 		}
 	}
 
@@ -462,6 +487,14 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 					kid = &k
 				}
 			}
+			// A tab left open after its session finished or its agent exited.
+			var stale string
+			if kid != nil && (kid.State == "gone" || kid.State == "done") {
+				stale = " · finished, close the tab"
+			} else if _, ok := kidByAgent[strings.ToLower(t.Label)]; ok && len(t.Agents) == 0 {
+				stale = " · agent gone"
+			}
+			text, place = text+stale, place+stale
 			if snap {
 				b.iconItem(r, agentGlyph(t.Status), text, note)
 			} else {
@@ -678,6 +711,7 @@ func kidLine(k nilsson.Kid) string {
 	if k.State != "" {
 		parts = append(parts, k.State)
 	}
+
 	if k.PR != 0 {
 		parts = append(parts, fmt.Sprintf("PR #%d", k.PR))
 	}

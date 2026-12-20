@@ -57,17 +57,17 @@ esac
 		if (s.agents) fs.writeFileSync(path.join(T, "agents.json"), JSON.stringify({ id: "cli:agent:list", result: { agents: s.agents.map((a) => ({ agent: "pi", pane_id: "w1:p1", ...a })) } }));
 		if (s.verdict) fs.writeFileSync(path.join(T, "verdict"), s.verdict);
 	};
-	const run = () => {
+	const run = (hour = "2026122010") => {
 		const r = spawnSync("bash", [SCRIPT, "lille-gubben-x"], {
 			cwd: repo,
-			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: path.join(T, "state"), DRIVE_CHECK_CAPACITY: capacity },
+			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: path.join(T, "state"), DRIVE_CHECK_CAPACITY: capacity, CAPACITY_ORDERS: path.join(T, "orders.md"), DRIVE_CHECK_HOUR: hour },
 			encoding: "utf8",
 		});
 		return { code: r.status, out: r.stdout.trim(), err: r.stderr };
 	};
 	set({ prs: [{ number: 12, headRefOid: "aaaaaaa111", statusCheckRollup: [running] }], issues: [5], agents: [{ name: "spec5-owner", agent_status: "working", cwd: repo }], verdict: "go" });
 	const flag = (name: string) => (on: boolean) => (on ? fs.writeFileSync(path.join(T, name), "") : fs.rmSync(path.join(T, name), { force: true }));
-	return { T, repo, git, set, run, failGh: flag("gh-fail"), failHerdr: flag("herdr-fail"), failCapacity: flag("cap-fail") };
+	return { T, repo, git, set, run, failGh: flag("gh-fail"), failHerdr: flag("herdr-fail"), failCapacity: flag("cap-fail"), orders: (text: string) => fs.writeFileSync(path.join(T, "orders.md"), text) };
 }
 
 test("drive-check.sh: the first run counts as changed, a rerun on the same state exits 1 silently", () => {
@@ -153,6 +153,29 @@ test("drive-check.sh fingerprints a detached worktree and an agent with no name 
 	assert.match(saved, /^agents w2:p9 status=working$/m);
 	assert.match(saved, new RegExp(`^worktrees detached:${path.join(o.T, "repo.probe")}$`, "m"));
 	assert.deepEqual(o.run(), { code: 1, out: "", err: "" });
+});
+
+test("drive-check.sh wakes when herr-nilsson's standing orders file changes, and only then", () => {
+	const o = org();
+	o.run();
+	assert.equal(o.run().code, 1);
+	o.orders("- rule: no force pushes\n");
+	const r = o.run();
+	assert.equal(r.code, 0);
+	assert.match(r.out, /^orders: file sha none→[0-9a-f]+$/);
+	assert.equal(o.run().code, 1);
+	o.orders("- rule: no force pushes\n- pause: stop\n");
+	assert.equal(o.run().code, 0);
+});
+
+test("drive-check.sh wakes once an hour on a quiet org: the heartbeat that keeps lille-gubben from going passive (#266)", () => {
+	const o = org();
+	o.run();
+	assert.equal(o.run().code, 1);
+	const r = o.run("2026122011");
+	assert.equal(r.code, 0);
+	assert.match(r.out, /^heartbeat: clock hour 2026122010→2026122011$/);
+	assert.equal(o.run("2026122011").code, 1);
 });
 
 test("drive-check.sh is executable", () => {

@@ -58,9 +58,10 @@ const (
 		`{"number":43,"title":"Fix bug","author":{"login":"bob"},"mergeStateStatus":"BLOCKED","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},"reviewThreads":{"nodes":[{"isResolved":false}]}},` +
 		`{"number":44,"title":"Orphan","author":{"login":"carl"},"mergeStateStatus":"CLEAN","commits":{"nodes":[]},"reviewThreads":{"nodes":[]}}]}}}}`
 	nilssonJSON = `{"version":1,"repo":"o/r","end_goal":"ship the dashboard","merge_mode":{"mode":"safe-only","set_at":"2026-12-18"},
-"waiting":[{"tab":"kid-a","what":"approve the schema","unblocks":"kid-a on #5"}],
+"waiting":[{"tab":"kid-a","what":"approve the schema","unblocks":"kid-a on #5","since":"2020-01-01T00:00:00Z","mail":"kid-a 2020-01-01 schema question"}],
 "kids":[{"name":"kid-a","issue":5,"title":"Overview tab","state":"working","pr":43,"asks":"build it","next":"write tests"},
  {"name":"grill-search","role":"spec","title":"Search","state":"grilling"}],
+"upcoming":[{"what":"wizard: stripe keys","waits_for":"kid-a PR #43 merged"}],
 "plan":[{"item":"actions","parallel_with":["docs"]}]}`
 )
 
@@ -494,7 +495,8 @@ func TestSnapshot(t *testing.T) {
 	m2 := New(m.c, "o/r", m.ov.path)
 	m2.herdr = m.herdr
 	s := m2.Snapshot()
-	for _, want := range []string{"# tingfinn · o/r · herr-nilsson-r", "## Waiting on you", "▶ [2] kid-a: approve the schema",
+	for _, want := range []string{"# tingfinn · o/r · herr-nilsson-r", "## Waiting on you", "▶ [2] kid-a: approve the schema", "kid-a on #5 · waited", "from mail: kid-a 2020-01-01 schema question",
+		"## Upcoming", "wizard: stripe keys · waits for kid-a PR #43 merged",
 		"## Tabs", "● [2] kid-a · working", "## Open PRs", "! #44 Orphan (carl) · dangling: no owner, ready",
 		"## Merge train", "1. #42 Add feature", "## Needs triage", "#9 Untriaged thing", "## Plan ahead",
 		// What the screen leaves out, agents still read here.
@@ -804,5 +806,52 @@ func TestOpenPRsReadsLabels(t *testing.T) {
 	prs, err := gh.New(f, "o/r").OpenPRs(context.Background())
 	if err != nil || len(prs) != 1 || !prs[0].HasLabel("needs-human") || prs[0].HasLabel("ui") {
 		t.Errorf("OpenPRs = %+v, %v", prs, err)
+	}
+}
+
+// pi renames a session's tab after its title; a waiting row still finds the
+// tab by the agent name running in it.
+func TestDashWaitingRowFindsRenamedTab(t *testing.T) {
+	m, _, h := overviewTest(t)
+	m.ov.doc.Waiting[0].Tab = "kid-a"
+	m.ov.tabs[""][1].Label = "Overview tab: build it"
+	m.ovRebuild()
+	s := screenText(m)
+	if !strings.Contains(s, "▶ [2] Overview tab: build it: approve the schema") {
+		t.Errorf("row lost its tab after the rename:\n%s", s)
+	}
+	selectRow(t, m, "approve the schema")
+	key(t, m, "enter")
+	if !h.has("tab focus w:t2") {
+		t.Errorf("enter did not focus the renamed tab: %v", h.calls)
+	}
+}
+
+// A waiting row whose tab is not live is flagged, so a bare script path
+// with nowhere to run it stands out.
+func TestDashWaitingRowFlagsMissingTab(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.ov.doc.Waiting[0].Tab = "wizard: gone"
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "▶ wizard: gone (no live tab): approve the schema") {
+		t.Errorf("row with no live tab was not flagged:\n%s", s)
+	}
+}
+
+// A tab left open after its session finished or its agent exited is flagged,
+// so it stands out from the live ones.
+func TestDashFinishedSessionTabIsFlagged(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.ov.doc.Kids[0].State = "done"
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "finished, close the tab") {
+		t.Errorf("finished session's tab was not flagged:\n%s", s)
+	}
+	m.ov.doc.Kids[0].State = "working"
+	m.ov.tabs[""][1].Agents = nil
+	m.ov.tabs[""][1].Label = "kid-a"
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "[2] kid-a · agent gone") {
+		t.Errorf("tab without its agent was not flagged:\n%s", s)
 	}
 }

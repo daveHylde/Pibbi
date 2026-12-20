@@ -13,6 +13,7 @@ setup_train() {
 #!/bin/bash
 echo "$*" >>"$T/gh.log"
 [ "$1 $2" = "pr list" ] && [ -f "$T/gh/fail-list" ] && exit 1
+[ "$1 $2" = "run list" ] && [ -f "$T/gh/fail-runs" ] && exit 1
 q=. f=""
 args=("$@")
 for i in "${!args[@]}"; do [ "${args[$i]}" = -q ] && q=${args[$((i + 1))]}; done
@@ -180,4 +181,58 @@ test_status_json_keeps_the_last_queue_when_the_list_fails() {
   run_train
   got=$(status '[.queue[].pr, .next, .running]')
   [ "$got" = '[11,11,false]' ] || fail "queue after a failed list: $got"
+}
+
+CI_GREEN="$(dirname "$TRAIN")/ci-green.sh"
+
+# ci-green.sh <pr>: exit 0 only when the PR's head commit has completed runs, the latest of each workflow a success.
+run_ci_green() {
+  echo '{"headRefOid":"sha7"}' >"$T/gh/view-7.json"
+  echo "$1" >"$T/gh/runs.json"
+  OUT=$(PATH="$T/bin:$PATH" bash "$CI_GREEN" 7 2>&1); RC=$?
+}
+
+test_ci_green_passes_when_the_latest_run_of_every_workflow_succeeded() {
+  setup_train
+  run_ci_green '[{"databaseId":3,"workflowName":"ci","status":"completed","conclusion":"success","createdAt":"2026-12-20T10:00:00Z"},{"databaseId":2,"workflowName":"ci","status":"completed","conclusion":"failure","createdAt":"2026-12-20T09:00:00Z"}]'
+  [ "$RC" = 0 ] || fail "blocked a green head: $OUT"
+  grep -qx 'run list --commit sha7 --json databaseId,workflowName,status,conclusion,createdAt' "$T/gh.log" || fail "did not ask for the head commit's runs: $(cat "$T/gh.log")"
+}
+
+test_ci_green_blocks_a_head_with_no_runs() {
+  setup_train
+  run_ci_green '[]'
+  [ "$RC" != 0 ] || fail "passed a head with no runs"
+  grep -q 'no CI run' <<<"$OUT" || fail "no reason given: $OUT"
+}
+
+test_ci_green_blocks_a_run_still_going() {
+  setup_train
+  run_ci_green '[{"databaseId":3,"workflowName":"ci","status":"in_progress","conclusion":null,"createdAt":"2026-12-20T10:00:00Z"}]'
+  [ "$RC" != 0 ] || fail "passed a running head"
+  grep -q 'run rerun' "$T/gh.log" && fail "reran a run that is still going"
+  true
+}
+
+test_ci_green_blocks_a_cancelled_run_and_reruns_it() {
+  setup_train
+  run_ci_green '[{"databaseId":3,"workflowName":"ci","status":"completed","conclusion":"cancelled","createdAt":"2026-12-20T10:00:00Z"}]'
+  [ "$RC" != 0 ] || fail "passed a cancelled head"
+  grep -qx 'run rerun 3' "$T/gh.log" || fail "did not rerun the cancelled run: $(cat "$T/gh.log")"
+}
+
+test_ci_green_blocks_a_failed_run_without_rerunning_it() {
+  setup_train
+  run_ci_green '[{"databaseId":3,"workflowName":"ci","status":"completed","conclusion":"failure","createdAt":"2026-12-20T10:00:00Z"}]'
+  [ "$RC" != 0 ] || fail "passed a failed head"
+  grep -q 'run rerun' "$T/gh.log" && fail "reran a failed run"
+  true
+}
+
+test_ci_green_exits_2_on_bad_usage_unreadable_head_or_failed_run_list() {
+  setup_train
+  PATH="$T/bin:$PATH" bash "$CI_GREEN" >/dev/null 2>&1; [ $? = 2 ] || fail "no argument did not exit 2"
+  PATH="$T/bin:$PATH" bash "$CI_GREEN" 7 >/dev/null 2>&1; [ $? = 2 ] || fail "an unreadable head did not exit 2"
+  echo '{"headRefOid":"sha7"}' >"$T/gh/view-7.json"; touch "$T/gh/fail-runs"
+  PATH="$T/bin:$PATH" bash "$CI_GREEN" 7 >/dev/null 2>&1; [ $? = 2 ] || fail "a failed run list did not exit 2"
 }

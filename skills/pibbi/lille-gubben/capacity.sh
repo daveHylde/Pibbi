@@ -8,8 +8,13 @@
 # 30 minutes (at most the last 10) is over CAPACITY_WAIT_MAX_S (60): gates queueing means more workers only lengthen
 # the line; CPU pressure (PSI `some` avg60) is over CAPACITY_PSI_MAX (60 %); memory available is under
 # CAPACITY_MEM_MIN_GB (8); the implementation sessions (local herdr agents named spec<n>-owner) are at or over
-# CAPACITY_SESSIONS_MAX (3): the 5-hour token quota is shared, and the machine signals do not see it. A signal it
-# cannot read is left out of the line and the verdict; it never fails.
+# CAPACITY_SESSIONS_MAX (3): the 5-hour token quota is shared, and the machine signals do not see it; the 5-hour
+# usage window is at or over 100 minus CAPACITY_RESERVE_PCT (30) used, --ticket included, so the user keeps a reserve
+# (the file is CAPACITY_USAGE, below). A signal it cannot read is left out of the line and the verdict; it never fails.
+#
+# A `- pause: <why>` line in herr-nilsson's standing orders file also holds ("paused"), --ticket included: the user
+# stopped new work. Removing the line resumes. The file is CAPACITY_ORDERS, default
+# ${PI_CODING_AGENT_DIR:-~/.pi/agent}/herr-nilsson/<owner_repo>.orders.md from the checkout's origin remote.
 #
 # --ticket: the caller is an implementation session about to start a ticket subagent, already counted: the sessions
 # part is shown but its ceiling skipped.
@@ -17,7 +22,10 @@
 # Where it reads (override for tests): CAPACITY_PROC (/proc: pressure/cpu, meminfo, locks), CAPACITY_HEAVY_DIR
 # (${XDG_RUNTIME_DIR}/heavy: slot.N and queue, flocked by `heavy`), CAPACITY_HEAVY_LOG
 # (${XDG_STATE_HOME:-~/.local/state}/heavy/jobs.log), HEAVY_SLOTS (2), CAPACITY_CGROUP (the user's agents.slice),
-# CAPACITY_AGENTS (a file standing in for `herdr agent list` output), CAPACITY_NOW (epoch seconds, default now).
+# CAPACITY_ORDERS (the orders file), CAPACITY_AGENTS (a file standing in for `herdr agent list` output), CAPACITY_NOW (epoch seconds, default now),
+# CAPACITY_USAGE (${PI_CODING_AGENT_DIR:-~/.pi/agent}/usage-window.json: {"used_percentage": 0-100, "resets_at": epoch
+# seconds}, the shape of a statusline `rate_limits.five_hour`; a statusline script writes it, and a file
+# whose resets_at is past is stale and ignored).
 set -u
 
 ticket=0
@@ -34,6 +42,8 @@ psi_max=${CAPACITY_PSI_MAX:-60}
 mem_min=${CAPACITY_MEM_MIN_GB:-8}
 wait_max=${CAPACITY_WAIT_MAX_S:-60}
 sessions_max=${CAPACITY_SESSIONS_MAX:-3}
+reserve=${CAPACITY_RESERVE_PCT:-30}
+usage=${CAPACITY_USAGE:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/usage-window.json}
 
 parts=()
 why=()
@@ -106,6 +116,21 @@ if [ -n "$k" ]; then
   parts+=("sessions $k/$sessions_max")
   [ "$ticket" = 0 ] && [ "$k" -ge "$sessions_max" ] && why+=("sessions $k/$sessions_max")
 fi
+
+# 5-hour usage window: hold while the used share is within the reserve of 100 %, tickets too.
+u=$(jq -r --argjson now "$now" 'select((.resets_at // 0) > $now) | .used_percentage // empty | floor' "$usage" 2>/dev/null)
+if [ -n "$u" ]; then
+  parts+=("usage window ${u}%")
+  [ "$u" -ge $((100 - reserve)) ] && why+=("usage window ${u}%, reserve ${reserve}%")
+fi
+
+# Standing orders: a pause line holds everything, tickets too.
+orders=${CAPACITY_ORDERS:-}
+if [ -z "$orders" ]; then
+  repo=$(git remote get-url origin 2>/dev/null | sed -E 's#^.*[:/]([^/:]+/[^/]+)$#\1#; s#\.git$##; s#/#_#')
+  [ -n "$repo" ] && orders=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/$repo.orders.md
+fi
+[ -n "$orders" ] && grep -qE '^[-*] *pause:' "$orders" 2>/dev/null && why+=("paused")
 
 out=""
 for p in "${parts[@]}"; do out+="$p · "; done

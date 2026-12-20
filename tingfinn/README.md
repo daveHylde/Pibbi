@@ -62,14 +62,14 @@ At the top, a dashboard of cards side by side, as many to a row as the pane hold
   queue lacks.
 - **Work**: tabs counted by agent state, open PRs counted by their mark (below), and the steps planned.
 
-Then sections: **Waiting on you** (its heading highlighted with the count while anything waits), **Tabs**, **Open PRs**,
+Then sections: **Waiting on you** (its heading highlighted with the count while anything waits), **Upcoming**, **Tabs**, **Open PRs**,
 **Plan ahead**, **Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage` issues no
 kid holds. Issues that are not ready for an agent are herr-nilsson's to take you through; `ready-for-agent` ones are
 lille-gubben's.
 
 - **Tabs**: one line each: its agent's herdr state as a coloured mark, in herdr's colours: `●` working (yellow),
   `▲` blocked (red), `✔` done (cyan), `○` idle (green), `?` unknown (grey); then `[n]` and the tab's label, and
-  the kid's title dimmed. What it does next is in **Plan ahead**; the rest is in `snapshot`.
+  the kid's title dimmed. A tab whose kid is `done` or `gone` reads `finished, close the tab`; one named for a kid but running no agent reads `agent gone`. What it does next is in **Plan ahead**; the rest is in `snapshot`.
 - **Open PRs**: one line each, cut to fit, `#n title (author) · states`, led by a coloured mark for the most pressing
   state: `◌` draft, `✘` conflicts or CI failing, `✎` changes requested or open threads, `⇶` queued, `◐` CI
   running, `↓` behind main, `✔` ready, `⏸` held for verification (labelled `needs-human`: a human verifies it in a verify
@@ -112,8 +112,9 @@ lille-gubben, and only lille-gubben, writes `<agent dir>/herr-nilsson/<owner_rep
   "merge_mode": { "mode": "safe-only", "set_at": "2026-12-18" },
   "waiting": [
     { "machine": "", "tab": "herr-nilsson-name", "what": "approve the schema", "unblocks": "kid-a on #5",
-      "since": "2026-12-18T09:00:00Z", "pr": 43 }
+      "since": "2026-12-18T09:00:00Z", "pr": 43, "mail": "kid-a 2026-12-18 schema question" }
   ],
+  "upcoming": [ { "what": "wizard: stripe keys", "waits_for": "kid-a PR #43 merged" } ],
   "kids": [
     { "name": "kid-a", "machine": "", "issue": 5, "title": "Dashboard", "state": "working", "pr": 43,
       "asks": "what the issue asks", "next": "what the kid does next" },
@@ -129,8 +130,10 @@ lille-gubben, and only lille-gubben, writes `<agent dir>/herr-nilsson/<owner_rep
 - `version` is 1; tingfinn refuses any other. Times are RFC 3339 (`date -u +%FT%TZ`).
 - `machine`: the herdr machine label, `""` on this machine.
 - `waiting`: in priority order, top first: herr-nilsson puts the top one to you, one at a time, and the reminder
-  names only it. `pr`: the PR the item holds, if any (it then owns that PR). `tab` is the place to act: its label without herdr's `[N] ` prefix (`herr-nilsson-<repo>`
-  for a decision asked in herr-nilsson's tab, the kid's tab, the `you: <task>` wizard tab).
+  names only it. `pr`: the PR the item holds, if any (it then owns that PR). `tab` is the place to act (a row whose tab is not live reads `(no live tab)`): its label without herdr's `[N] ` prefix, or the name of an agent running in it, which still finds the tab after pi renames it after the session title (`herr-nilsson-<repo>`
+  for a decision asked in herr-nilsson's tab, the kid's tab, the `you: <task>` wizard tab). `since` shows as the row's age
+  (`waited …`) and the optional `mail` (sender, date, subject of the mail that raised the item) as `from mail: …`, so a stale row stands out.
+- `upcoming`: what will wait on you but cannot be acted on yet (session not built, wizard gated on other work), shown in its own **Upcoming** section after Waiting on you; `waits_for` is what it needs first. It moves to `waiting` when ready.
 - `kids`: one per live session; `name` is its herdr agent name, `state` its ledger state. An implementation
   session lille-gubben started for a spec has `role: "implementation"`, `issue` the spec's number, `branch` the spec
   branch and `pr` the spec PR. Its ticket subagents are its own business and not on the board. A spec session

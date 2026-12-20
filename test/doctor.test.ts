@@ -693,8 +693,8 @@ async function withPibbi(body: (host: { agentDir: string; startup(ctx: object): 
 	let handler: ((args: string, ctx: any) => Promise<void>) | undefined;
 	const notes: string[] = [];
 	pibbiExtension({
-		on: (_event: string, h: any) => {
-			startup = h;
+		on: (event: string, h: any) => {
+			if (event === "session_start") startup = h;
 		},
 		registerCommand: (_name: string, options: any) => {
 			handler = options.handler;
@@ -803,4 +803,19 @@ test("/pibbi doctor reports a disabled core rule the global AGENTS.md lacks, and
 	} finally {
 		restore();
 	}
+});
+
+test("a turn in a session whose Pibbi install did not move says nothing", () => {
+	let turn: ((event: object, ctx: any) => void) | undefined;
+	pibbiExtension({
+		on: (event: string, h: any) => {
+			if (event === "turn_start") turn = h;
+		},
+		registerCommand: () => undefined,
+	} as any);
+	const notes: string[] = [];
+	const ui = { notify: (message: string) => notes.push(message) };
+	turn?.({}, { hasUI: false, ui });
+	turn?.({}, { hasUI: true, ui });
+	assert.deepEqual(notes, []);
 });

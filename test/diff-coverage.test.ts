@@ -78,7 +78,7 @@ test("diffCoverage still fails a coverage-ignore comment without a reason", () =
 	expect(check(lcov("extensions/old.ts", [1, 0])).code).toBe(1);
 });
 
-test("diffCoverage leaves out tests, vendored files and paths outside extensions/ and scripts/", () => {
+test("diffCoverage leaves out tests, nested vendored files and paths outside the judged folders", () => {
 	write("extensions/old.test.ts", "x();\n");
 	write("extensions/slim-lib/vendor/x.js", "x();\n");
 	write("vendor/remote-pi/dist/index.js", "x();\n");
@@ -94,7 +94,7 @@ test("diffCoverage fails closed on a missing lcov file", () => {
 });
 
 test("diffCoverage prints usage without exactly one lcov argument", () => {
-	expect(diffCoverage([], root)).toEqual({ code: 2, messages: ["Usage: diff-coverage.ts <lcov.info>"] });
+	expect(diffCoverage([], root)).toEqual({ code: 2, messages: ["Usage: diff-coverage.ts <lcov.info> [go.cover]"] });
 });
 
 test("diffCoverage reads paths right under diff.noprefix and skips a deleted file and an untracked symlink", () => {
@@ -133,4 +133,41 @@ test("the script prints each problem to stderr and exits 1", () => {
 	const result = spawnSync(process.execPath, ["--experimental-strip-types", script, "cov/lcov.info"], { cwd: root, encoding: "utf8" });
 	expect(result.status).toBe(1);
 	expect(result.stderr).toContain("extensions/old.ts:2: no test reaches this line");
+});
+
+/** A `go test -coverprofile` file for module `example.com/m`: each block is `[file, start, end, count]`. */
+function goCover(...blocks: [string, number, number, number][]) {
+	return ["mode: set", ...blocks.map(([file, start, end, count]) => `example.com/m/${file}:${start}.2,${end}.10 1 ${count}`), ""].join("\n");
+}
+
+function checkGo(report: string | null) {
+	write("cov/lcov.info", "");
+	write("tingfinn/go.mod", "module example.com/m\n");
+	if (report !== null) write("cov/go.cover", report);
+	return diffCoverage([join(root, "cov/lcov.info"), join(root, "cov/go.cover")], root);
+}
+
+test("diffCoverage judges an added tingfinn Go line from the go cover profile", () => {
+	write("tingfinn/a.go", "package a\nfunc f() {\n\treturn\n}\n");
+	const { messages } = checkGo(goCover(["a.go", 2, 2, 1], ["a.go", 3, 3, 0]));
+	expect(messages[0]).toBe("tingfinn/a.go:3: no test reaches this line: return");
+});
+
+test("diffCoverage passes a tingfinn Go line a covered block reaches", () => {
+	write("tingfinn/a.go", "package a\nfunc f() {\n\treturn\n}\n");
+	expect(checkGo(goCover(["a.go", 2, 4, 3])).code).toBe(0);
+});
+
+test("diffCoverage skips tingfinn Go when no go cover profile exists", () => {
+	write("tingfinn/a.go", "package a\nfunc f() {\n\treturn\n}\n");
+	expect(checkGo(null).code).toBe(0);
+});
+
+test("diffCoverage judges an added vendor line the tests load, not a vendor file they never load", () => {
+	write("vendor/pkg/index.js", "const a = 1;\nthrow new Error('patched');\n");
+	write("vendor/pkg/other.js", "const b = 1;\n");
+	const { code, messages } = check(lcov("vendor/pkg/index.js", [1, 0]));
+	expect(code).toBe(1);
+	expect(messages[0]).toBe("vendor/pkg/index.js:2: no test reaches this line: throw new Error('patched');");
+	expect(messages.length).toBe(2);
 });

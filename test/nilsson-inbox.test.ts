@@ -518,3 +518,27 @@ test("no handoff prompt for a pane without an orchestrator or kickoff, a headles
 	assert.deepEqual([...other.sent, ...headless.sent, ...outside.sent, ...busy.sent, ...stale.sent, ...empty.sent], []);
 	assert.match(nilsson.sent[0].text, /^Context at ~61k[^\n]*fresh herr-nilsson/);
 });
+
+test("mail.sh send to a pane without a mailbox refuses while its selection dialog is open, else prompts", () => {
+	const state = tmpState();
+	const bin = path.join(state, "bin");
+	fs.mkdirSync(bin);
+	const log = path.join(state, "herdr.log");
+	fs.writeFileSync(path.join(bin, "herdr"), `#!/bin/bash\necho "$*" >>"${log}"\n[ "$2" = read ] && cat "${state}/screen"\nexit 0\n`, { mode: 0o755 });
+	const send = () => {
+		try {
+			return { out: execFileSync("bash", [MAIL, "send", "kid", "hello"], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: state }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }), status: 0 };
+		} catch (e) {
+			const err = e as { stdout: string; status: number };
+			return { out: err.stdout, status: err.status };
+		}
+	};
+	fs.writeFileSync(path.join(state, "screen"), "Which one?\n❯ 1. A\n  2. Other\n↑/↓ to navigate · enter to confirm\n");
+	const blocked = send();
+	assert.equal(blocked.status, 3);
+	assert.match(blocked.out, /agent_blocked/);
+	assert.doesNotMatch(fs.readFileSync(log, "utf8"), /agent prompt/);
+	fs.writeFileSync(path.join(state, "screen"), "> \n");
+	assert.equal(send().status, 0);
+	assert.match(fs.readFileSync(log, "utf8"), /agent prompt kid hello/);
+});
