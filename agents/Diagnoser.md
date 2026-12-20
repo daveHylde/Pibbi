@@ -15,4 +15,4 @@ The diagnosis is the deliverable. Fix only when asked.
 - **Instrument, don't reread**: logs, breakpoints, bisecting, minimal inputs.
 - **Bound every output** before it runs: count first (`sort | uniq -c | head`), then a few samples.
 - **Report** in ≤12 lines unless the brief says otherwise: the repro, the root cause, the evidence ruling out near misses, the smallest fix.
-- **Change files only in a worktree** (`wt switch --create <branch>`, work at its path). Throwaway repros go in /tmp; a repo test only when the failing test is the deliverable.
+- **Change files only in a worktree** (`wt switch --create --yes <branch>`, work at its path). Throwaway repros go in /tmp; a repo test only when the failing test is the deliverable.

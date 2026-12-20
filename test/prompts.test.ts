@@ -1166,3 +1166,17 @@ test("an order mailed to lille-gubben is acked in the ledger, and herr-nilsson r
 	assert.match(hn, /\*\*Orders need an ack\.\*\* After you mail lille-gubben an order \(`plan:`, `decided:`, `user asks:`\), `grep -n 'ack ' <ledger>` for it at your next turn: no ack line after one Drive pass → re-send it once; still none → tell the user lille-gubben is not acting on it/);
 	assert.match(hn, /A recipient whose last run failed on the quota or a rate limit \(its pane screen shows it\) is unreachable: mail it nothing more, since a rate-limited agent cannot be steered, and put the order in `<owner_repo>\.orders\.md` or tell the user/);
 });
+
+test("every worktree an agent creates with `wt switch --create` passes --yes, so a non-interactive shell does not prompt", () => {
+	const skillsDir = path.join(PACKAGE_ROOT, "skills", "pibbi");
+	const files = [
+		...fs.readdirSync(skillsDir).map((name) => path.join(skillsDir, name, "SKILL.md")).filter((file) => fs.existsSync(file)),
+		path.join(PACKAGE_ROOT, "agents", "Diagnoser.md"),
+	];
+	for (const file of files) {
+		for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+			if (!/wt switch --create/.test(line)) continue;
+			assert.match(line, /wt switch --create.*--yes/, `${path.relative(PACKAGE_ROOT, file)} creates a worktree without --yes: ${line.trim()}`);
+		}
+	}
+});
