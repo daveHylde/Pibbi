@@ -906,9 +906,10 @@ ledger written and hand off to a fresh session in its pane, the ledger its
 brief. Still past 40k when that turn settles, the extension starts the handoff
 itself (`/handoff-to` the ledger, with a focus naming the role); with no ledger
 yet it prompts again after each further 10k. An implementation session
-lille-gubben started (its branch holds the `started by lille-gubben-<repo>`
-kickoff) is told past 130k to hand off at its next natural stop, again after
-each further 10k, never forced. A session whose first settle is already past
+reporting to herr-nilsson (its branch holds a kickoff saying `started by the
+dispatcher for herr-nilsson-<repo>` or `started by herr-nilsson-<repo>`) is told
+past 130k to hand off at its next natural stop, again after each further 10k,
+never forced. A session whose first settle is already past
 its point only records the size, and a new session or a compaction starts the
 count again.
 

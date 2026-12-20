@@ -278,8 +278,8 @@ function agentWithLedger() {
 /** An assistant reply whose usage reports `tokens` of context. */
 const reply = (tokens: number) => ({ type: "message", message: { role: "assistant", usage: { totalTokens: tokens } } });
 
-/** lille-gubben's kickoff of an implementation session, as Pi stores it. */
-const kickoff = { type: "message", message: { role: "user", content: [{ type: "text", text: "/implement-spec 5 — started by lille-gubben-x: you report to lille-gubben-x" }] } };
+/** The dispatcher's kickoff of an implementation session for herr-nilsson, as Pi stores it. */
+const kickoff = { type: "message", message: { role: "user", content: [{ type: "text", text: "/implement-spec 5 — started by the dispatcher for herr-nilsson-x: claim your inbox with /m/mail.sh claim spec5-owner; you report to herr-nilsson-x" }] } };
 
 test("ledgerPath finds the repo's ledger in the agent dir, else undefined", () => {
 	const agent = agentWithLedger();
@@ -335,23 +335,27 @@ test("a session that already called handoff_session is left alone", () => {
 	assert.equal(handoffDue({ settled: true, prompted: true }, ["lille-gubben-x"], [refused], 50_000, env)!.text.startsWith("/handoff-to "), true);
 });
 
-test("an implementation session lille-gubben started is prompted past 130k, again after each 10k, never forced; other sessions never", () => {
+test("an implementation session reporting to herr-nilsson is prompted past 130k, again after each 10k, never forced; other sessions never", () => {
 	assert.equal(WORKER_HANDOFF_AT, 130_000);
 	const env = { PI_CODING_AGENT_DIR: agentWithLedger() };
 	const w: HandoffWatch = {};
-	const plain = { type: "message", message: { role: "user", content: "started by lille-gubben-x" } };
+	// A successor's brief keeps the kickoff phrase; herr-nilsson's re-point of a live session says it plainly.
+	const plain = { type: "message", message: { role: "user", content: "started by herr-nilsson-x" } };
 	assert.equal(handoffDue(w, [], [kickoff], 100_000, env), undefined);
 	assert.equal(handoffDue(w, [], [kickoff], 129_999, env), undefined);
-	assert.deepEqual(handoffDue(w, ["t7"], [kickoff, reply(130_000)], 130_000, env), { text: workerHandoffPrompt("lille-gubben-x", 130_000) });
+	// The session reads its own inbox (spec5-owner): not an orchestrator mailbox, so the kickoff decides.
+	assert.deepEqual(handoffDue(w, ["spec5-owner"], [kickoff, reply(130_000)], 130_000, env), { text: workerHandoffPrompt("started by the dispatcher for herr-nilsson-x", 130_000) });
 	assert.equal(
-		workerHandoffPrompt("lille-gubben-x", 130_000),
-		"Context at ~130k, past the implementation session's 130k handoff point. At your next natural stop, hand off to a fresh session (`auto-handoff` skill) with RESUME.md as its brief, keeping `started by lille-gubben-x` verbatim in the brief and in the focus.",
+		workerHandoffPrompt("started by the dispatcher for herr-nilsson-x", 130_000),
+		"Context at ~130k, past the implementation session's 130k handoff point. At your next natural stop, hand off to a fresh session (`auto-handoff` skill) with RESUME.md as its brief, keeping the kickoff line verbatim in the brief and `started by the dispatcher for herr-nilsson-x` in the focus.",
 	);
 	assert.equal(handoffDue(w, [], [kickoff], 139_999, env), undefined);
 	assert.match(handoffDue(w, [], [kickoff], 140_000, env)!.text, /^Context at ~140k/);
-	assert.match(handoffDue({ settled: true }, [], [plain], 140_000, env)!.text, /keeping `started by lille-gubben-x`/);
+	assert.match(handoffDue({ settled: true }, [], [plain], 140_000, env)!.text, /`started by herr-nilsson-x` in the focus/);
 	assert.equal(handoffDue({ settled: true }, [], [reply(1), { type: "model_change" }], 200_000, env), undefined);
-	assert.equal(handoffDue({ settled: true }, ["t7"], [{ type: "message", message: { role: "assistant", content: "started by lille-gubben-x" } }], 200_000, env), undefined);
+	assert.equal(handoffDue({ settled: true }, ["t7"], [{ type: "message", message: { role: "assistant", content: "started by herr-nilsson-x" } }], 200_000, env), undefined);
+	// herr-nilsson's own successor is "started by a handoff", never an implementation session.
+	assert.equal(handoffDue({ settled: true }, [], [{ type: "message", message: { role: "user", content: handoffFocus("herr-nilsson-x") } }], 200_000, env), undefined);
 });
 
 test("the extension prompts an idle orchestrator pane past 40k, then hands it off itself", async () => {

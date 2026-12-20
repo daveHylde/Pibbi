@@ -23,7 +23,7 @@
  * more, the session is told to see the ledger written and hand off to a fresh one in its pane, the ledger its brief.
  * Still past it at a later settle (the prompt ignored), the extension starts the handoff itself: `/handoff-to <ledger>`
  * with a focus naming the role (prompted again after another HANDOFF_STEP, 10k, while no ledger exists). An
- * implementation session (its branch holds lille-gubben's kickoff, `started by lille-gubben-<repo>`) is prompted past
+ * implementation session (its branch holds a kickoff naming herr-nilsson, `started by [the dispatcher for] herr-nilsson-<repo>`) is prompted past
  * WORKER_HANDOFF_AT (130k), again after each further 10k, never forced. A session whose first settle is already past
  * its point only records the size; a new session or a compaction restarts the count.
  */
@@ -124,7 +124,7 @@ export function ledgerPath(repo: string, env: NodeJS.ProcessEnv = process.env): 
 /** Context size at which an orchestrator (herr-nilsson, lille-gubben) is told to hand off. */
 export const ORCHESTRATOR_HANDOFF_AT = 40_000;
 
-/** Context size at which an implementation session lille-gubben started is told to hand off. */
+/** Context size at which an implementation session reporting to herr-nilsson is told to hand off. */
 export const WORKER_HANDOFF_AT = 130_000;
 
 /** Growth since the last handoff prompt before the next one. */
@@ -143,9 +143,9 @@ export function handoffPrompt(name: string, tokens: number): string {
 	return `Context at ~${Math.round(tokens / 1000)}k, past the orchestrator's 40k handoff point. ${ledger}, then hand off to a fresh ${role} in this pane (\`auto-handoff\` skill, \`handoff_session\`) with the ledger as its brief and the focus "${handoffFocus(name)}". Still past it at your next settle, this pane hands off itself.`;
 }
 
-/** The prompt telling an implementation session `lille-gubben` (its kickoff's sender) started to hand off. */
-export function workerHandoffPrompt(lilleGubben: string, tokens: number): string {
-	return `Context at ~${Math.round(tokens / 1000)}k, past the implementation session's 130k handoff point. At your next natural stop, hand off to a fresh session (\`auto-handoff\` skill) with RESUME.md as its brief, keeping \`started by ${lilleGubben}\` verbatim in the brief and in the focus.`;
+/** The prompt telling an implementation session whose kickoff says `started` (`started by … herr-nilsson-<repo>`) to hand off. */
+export function workerHandoffPrompt(started: string, tokens: number): string {
+	return `Context at ~${Math.round(tokens / 1000)}k, past the implementation session's 130k handoff point. At your next natural stop, hand off to a fresh session (\`auto-handoff\` skill) with RESUME.md as its brief, keeping the kickoff line verbatim in the brief and \`${started}\` in the focus.`;
 }
 
 /** The text of a session entry's user message, else "". */
@@ -155,11 +155,11 @@ function userText(entry: any): string {
 	return typeof m.content === "string" ? m.content : m.content.map((p: { text?: string }) => p.text ?? "").join("\n");
 }
 
-/** The lille-gubben-<repo> whose kickoff (`started by lille-gubben-<repo>`) is on the branch: an implementation session. */
+/** The kickoff's `started by [the dispatcher for] herr-nilsson-<repo>` on the branch: an implementation session. */
 function kickoffSender(branch: unknown[]): string | undefined {
 	for (const entry of branch) {
-		const hit = /started by (lille-gubben-[\w.-]*\w)/.exec(userText(entry));
-		if (hit) return hit[1];
+		const hit = /started by (?:the dispatcher for )?herr-nilsson-[\w.-]*\w/.exec(userText(entry));
+		if (hit) return hit[0];
 	}
 	return undefined;
 }
@@ -178,7 +178,7 @@ export type HandoffWatch = { settled?: boolean; last?: number; prompted?: boolea
  * What a settle at `tokens` context sends, in a pane reading mailboxes `names` whose session branch is `branch`; it
  * updates `watch`. An orchestrator (herr-nilsson-*, lille-gubben-*) past ORCHESTRATOR_HANDOFF_AT is prompted to hand
  * off; still past it at a later settle, its handoff starts as `/handoff-to <ledger> <focus>` (prompted again after
- * HANDOFF_STEP while no ledger exists). An implementation session (lille-gubben's kickoff on its branch) past
+ * HANDOFF_STEP while no ledger exists). An implementation session (a kickoff naming herr-nilsson on its branch) past
  * WORKER_HANDOFF_AT is prompted, again after each HANDOFF_STEP. A session's first settle already past its point only
  * records the size, so a fresh one starting big (a long ledger read) gets HANDOFF_STEP first. undefined: nothing due.
  */
