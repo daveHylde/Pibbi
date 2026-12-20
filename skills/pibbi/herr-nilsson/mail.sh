@@ -8,7 +8,7 @@
 #   mail.sh send <to> <text…>   deliver to <to>'s mailbox when it has one, else `herdr agent prompt <to> <text>`
 #   mail.sh take <name>         print and remove <name>'s waiting messages, oldest first, a blank line between
 #   mail.sh wait <name> [secs]  block until <name> has mail, then take it; after secs without mail exit 0, silent
-#   mail.sh stop-hook           Stop hook: block the stop with this pane's mail as the reason
+#   mail.sh stop-hook           Stop hook: block the stop with the mail of every mailbox this pane reads as the reason
 #
 # Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` (the reader's pane ID) and
 # tmp/, new/, cur/: a message is written to tmp/, renamed into new/, and taken by renaming it into cur/.
@@ -72,12 +72,14 @@ case "$cmd" in
   stop-hook)
     cat >/dev/null
     [ -n "${HERDR_PANE_ID:-}" ] || exit 0
+    all=""
     for pane in "$root"/*/pane; do
       [ -f "$pane" ] && [ "$(cat "$pane")" = "$HERDR_PANE_ID" ] || continue
       msgs=$(take "$(dirname "$pane")")
-      [ -n "$msgs" ] && jq -nc --arg r "$msgs" '{decision: "block", reason: $r}'
-      exit 0
+      [ -n "$msgs" ] && all="${all:+$all$'\n\n'}$msgs"
     done
+    [ -n "$all" ] && jq -nc --arg r "$all" '{decision: "block", reason: $r}'
+    exit 0
     ;;
   *) usage ;;
 esac
