@@ -442,6 +442,12 @@ test("the board's Waiting list follows the decisions: lille-gubben updates it th
 	assert.match(HN(), /Every count you tell the user \(waiting, workers, PRs\) comes from `<dash> snapshot`, never from memory/);
 });
 
+test("Waiting on you holds only what the user can act on now, with a tab; the rest is Upcoming until ready", () => {
+	assert.match(LG(), /\*\*Waiting on you\*\* holds an item only when the user can act on it now and it has a `tab` that exists/);
+	assert.match(LG(), /Everything else goes in `upcoming` \(`what`, `waits_for`\) and becomes a `waiting` row the turn it is ready/);
+	assert.match(LG(), /A decision for herr-nilsson has `tab` `herr-nilsson-<repo>`/);
+});
+
 test("lille-gubben turns the user's own steps into a wizard tab that herr-nilsson takes the user to, and cleans up after finished work", () => {
 	const body = LG();
 	assert.match(body, /Gather every user step waiting now, from every worker, into one wizard/);

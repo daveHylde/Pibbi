@@ -418,6 +418,18 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		}
 	}
 
+	// 2b. Upcoming: not actionable yet, so not Waiting.
+	if d != nil && len(d.Upcoming) > 0 {
+		b.head("Upcoming")
+		for i, u := range d.Upcoming {
+			s := u.What
+			if u.WaitsFor != "" {
+				s += " · waits for " + u.WaitsFor
+			}
+			b.line(fmt.Sprintf("upcoming:%d", i), s, plain)
+		}
+	}
+
 	// 3. Tabs
 	b.head("Tabs")
 	errKeys := make([]string, 0, len(m.ov.herdrErr))

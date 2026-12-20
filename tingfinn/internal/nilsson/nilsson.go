@@ -28,8 +28,10 @@ type Doc struct {
 		SetAt string `json:"set_at"`
 	} `json:"merge_mode"`
 	Waiting []Waiting `json:"waiting"`
-	Kids    []Kid     `json:"kids"`
-	Plan    []Plan    `json:"plan"`
+	// Upcoming is what will wait on the user but cannot be acted on yet.
+	Upcoming []Upcoming `json:"upcoming"`
+	Kids     []Kid      `json:"kids"`
+	Plan     []Plan     `json:"plan"`
 	// Owners names who holds an open PR no kid lists (a worker, "merge train",
 	// lille-gubben), by PR number.
 	Owners map[int]string `json:"owners,omitempty"`
@@ -63,6 +65,13 @@ type Kid struct {
 	PR      int    `json:"pr,omitempty"`
 	Asks    string `json:"asks,omitempty"`
 	Next    string `json:"next,omitempty"`
+}
+
+// Upcoming is an item that becomes a Waiting row once it is ready: a session
+// not built yet, a wizard gated on other work.
+type Upcoming struct {
+	What     string `json:"what"`
+	WaitsFor string `json:"waits_for"`
 }
 
 // Plan is work not yet started, in run order.

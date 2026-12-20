@@ -62,7 +62,7 @@ At the top, a dashboard of cards side by side, as many to a row as the pane hold
   queue lacks.
 - **Work**: tabs counted by agent state, open PRs counted by their mark (below), and the steps planned.
 
-Then sections: **Waiting on you** (its heading highlighted with the count while anything waits), **Tabs**, **Open PRs**,
+Then sections: **Waiting on you** (its heading highlighted with the count while anything waits), **Upcoming**, **Tabs**, **Open PRs**,
 **Plan ahead**, **Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage` issues no
 kid holds. Issues that are not ready for an agent are herr-nilsson's to take you through; `ready-for-agent` ones are
 lille-gubben's.
@@ -114,6 +114,7 @@ lille-gubben, and only lille-gubben, writes `<agent dir>/herr-nilsson/<owner_rep
     { "machine": "", "tab": "herr-nilsson-name", "what": "approve the schema", "unblocks": "kid-a on #5",
       "since": "2026-12-18T09:00:00Z", "pr": 43, "mail": "kid-a 2026-12-18 schema question" }
   ],
+  "upcoming": [ { "what": "wizard: stripe keys", "waits_for": "kid-a PR #43 merged" } ],
   "kids": [
     { "name": "kid-a", "machine": "", "issue": 5, "title": "Dashboard", "state": "working", "pr": 43,
       "asks": "what the issue asks", "next": "what the kid does next" },
@@ -132,6 +133,7 @@ lille-gubben, and only lille-gubben, writes `<agent dir>/herr-nilsson/<owner_rep
   names only it. `pr`: the PR the item holds, if any (it then owns that PR). `tab` is the place to act: its label without herdr's `[N] ` prefix (`herr-nilsson-<repo>`
   for a decision asked in herr-nilsson's tab, the kid's tab, the `you: <task>` wizard tab). `since` shows as the row's age
   (`waited …`) and the optional `mail` (sender, date, subject of the mail that raised the item) as `from mail: …`, so a stale row stands out.
+- `upcoming`: what will wait on you but cannot be acted on yet (session not built, wizard gated on other work), shown in its own **Upcoming** section after Waiting on you; `waits_for` is what it needs first. It moves to `waiting` when ready.
 - `kids`: one per live session; `name` is its herdr agent name, `state` its ledger state. An implementation
   session lille-gubben started for a spec has `role: "implementation"`, `issue` the spec's number, `branch` the spec
   branch and `pr` the spec PR. Its ticket subagents are its own business and not on the board. A spec session
