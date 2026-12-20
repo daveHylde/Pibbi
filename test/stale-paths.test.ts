@@ -69,6 +69,16 @@ test("every backticked repo path in Pibbi's prose exists", () => {
 	expect(stalePaths(ROOT)).toEqual([]);
 });
 
+/** #342's one-time takeover of a run from the old org names the retired orchestrator, as `file: the text allowed`;
+ * drop both when the takeover goes. */
+const TAKEOVER: Record<string, RegExp> = {
+	"skills/pibbi/herr-nilsson/SKILL.md": /^ {3}- \*\*Old org\.\*\* .*$/m,
+	"skills/pibbi/herr-nilsson/takeover.sh": /[^]*/,
+};
+
+/** `text` without the takeover's allowed text in `file`. */
+const withoutTakeover = (file: string, text: string): string => (TAKEOVER[file] ? text.replace(TAKEOVER[file], "") : text);
+
 // #341: herr-nilsson is the only orchestrator. The one it replaced, and its 10-minute drive wake, survive only in
 // CHANGELOG history and old specs.
 test("no skill, prompt, role, README, doc, extension or tingfinn source names the retired orchestrator", () => {
@@ -76,8 +86,10 @@ test("no skill, prompt, role, README, doc, extension or tingfinn source names th
 		.split("\n")
 		.filter((file) => (SCANNED.test(file) || /^(roles\/.+\.md|extensions\/.+\.ts|tingfinn\/.+\.(go|md))$/.test(file)) && fs.existsSync(path.join(ROOT, file)));
 	expect(files.length > 50).toBe(true);
-	const named = files.filter((file) => /lille[-_ ]gubben|Drive pass|drive-check|`drive:/i.test(fs.readFileSync(path.join(ROOT, file), "utf8")));
+	const named = files.filter((file) => /lille[-_ ]gubben|Drive pass|drive-check|`drive:/i.test(withoutTakeover(file, fs.readFileSync(path.join(ROOT, file), "utf8"))));
 	expect(named).toEqual([]);
+	// The takeover must name it, and does, in herr-nilsson's Start only.
+	expect(files.filter((file) => /lille-gubben/.test(fs.readFileSync(path.join(ROOT, file), "utf8"))).sort()).toEqual(Object.keys(TAKEOVER).sort());
 });
 
 test("a planted backticked path to a missing file is flagged; excluded and placeholder spans are not", () => {
