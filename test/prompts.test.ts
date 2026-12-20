@@ -258,9 +258,10 @@ test("herr-nilsson claims an inbox, reads the ledger and board lille-gubben writ
 	assert.doesNotMatch(body, /agent prompt herr-nilsson-<repo>/);
 	assert.match(body, /lille-gubben is the only writer of the ledger and of the board JSON/);
 	assert.match(body, /The ledger on disk is the memory/);
-	assert.match(body, /after one, re-read this file and the ledger before anything else/);
-	assert.match(body, /Read it whole once, at Start or takeover; after that, before you answer the user about the work, read only the slice it needs \(grep the item's number or name, then read with offset\/limit\)/);
-	assert.match(body, /\*\*Context\*\* past ~40k → Pibbi's inbox extension prompts you once your run settles there: at your next natural stop \(no reply half-sent\), mail lille-gubben whatever the ledger lacks and hand off to a fresh herr-nilsson in your pane \(`auto-handoff` skill\), the ledger its brief/);
+	assert.match(body, /after one, re-read this file and the ledger's open part before anything else/);
+	assert.match(body, /It grows long, so never read it whole: at Start or takeover read its open part, the top and every section whose State is not done or gone \(`grep -n` its section headings and `State` lines, then read those with offset\/limit\); after that, before you answer the user about the work, read only the slice it needs \(grep the item's number or name, then read with offset\/limit\)/);
+	assert.doesNotMatch(body, /whole ledger|Read it whole/);
+	assert.match(body, /\*\*Context\*\* past ~40k → Pibbi's inbox extension prompts you once your run settles there: in that turn, mail lille-gubben whatever the ledger lacks and hand off to a fresh herr-nilsson in your pane \(`auto-handoff` skill\), the ledger its brief; still past it when that turn settles, the extension starts the handoff itself \(`\/handoff-to` the ledger\)\. The fresh one carries on from the ledger \(Start step 4\)/);
 	assert.match(body, /`user about <what> \(<row>\)` then their message \(`M`\)/);
 	assert.match(body, /`user answers ▶ <tab>: <what>` then their answer \(`a`\)/);
 	assert.match(body, /`e` \(enqueue\), `x` \(dequeue\) and `t` \(merge mode\) go straight to lille-gubben as work orders/);
@@ -309,7 +310,9 @@ test("lille-gubben mails herr-nilsson only decisions, waiting items, done summar
 	assert.match(hn, /\*\*lille-gubben mails you\*\* only `decide:` .*`waiting:` .*`done: <goal or spec>` .*`incident:` .*and `idle` \(nothing waits on the user\)\. Routine events \(merges, starts, cleanups, installs, relays\) stay in the ledger and on the board/);
 	assert.match(hn, /\*\*You tell the user only what has CEO value\*\*/);
 	assert.match(hn, /restore it whenever it breaks \(lille-gubben mails `incident:`, or you see it\)/);
-	assert.match(hn, /on its first mail \(`waiting:` or `idle`, sent once it has reconciled\), read the whole ledger and the snapshot/);
+	assert.match(hn, /on its first mail \(`waiting:` or `idle`, sent once it has reconciled\), read the ledger's open part \(The ledger and the board\) and the snapshot/);
+	// #315: a herr-nilsson a handoff started gets no first mail: lille-gubben sends it only on its own takeover.
+	assert.match(hn, /\*\*Started by a handoff\*\* \(your kickoff says `started by a handoff`\) → lille-gubben sends you no first mail \(it sends one only on its own takeover\): read the ledger's open part and the snapshot at once, take the merge mode and end goal from the ledger \(step 5\), and carry on without telling the user about a takeover/);
 	assert.match(hn, /offer the user triage in one ask-user card, once each time the queue empties/);
 	assert.match(hn, /lille-gubben's `done: run` summary has arrived/);
 	assert.doesNotMatch(hn, /taking over: …` line|tells you the outcome|tells you when it picks one up|what it took on/);
@@ -333,7 +336,7 @@ test("lille-gubben implements specs: it hands each ready spec to one implementat
 	assert.match(body, /Capacity is this machine's; work on another `herdr machine list` machine is not counted here/);
 	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "spec #<n> <slug>" --no-focus/);
 	assert.match(body, /herdr agent start spec<n>-owner --kind pi --pane "\$pane"/);
-	assert.match(body, /herdr agent prompt spec<n>-owner "\/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user\. Past ~130k context, hand off to a fresh session at your next natural stop \(RESUME\.md\); a ticket subagent past it returns at its next natural stop with what is left, and a fresh one takes that over\. Review once, with verify_gate: no review subagent per ticket or per fix"/);
+	assert.match(body, /herdr agent prompt spec<n>-owner "\/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user\. Past ~130k context Pibbi's inbox extension prompts you: hand off to a fresh session at your next natural stop \(RESUME\.md\); a ticket subagent past it returns at its next natural stop with what is left, and a fresh one takes that over\. Review once, with verify_gate: no review subagent per ticket or per fix"/);
 	assert.match(body, /one fresh background subagent per ticket, one at a time, on the spec's integration branch, its one review \(`verify_gate` once every ticket is in; a later fix, a verify reject or a pulled PR included, reruns the gate, which re-reviews only a large follow-up\)/);
 	assert.match(body, /its ticket subagents escalate to it, never to you/);
 	assert.doesNotMatch(body, /grill-with-docs|\/to-spec|\/to-tickets|`ask:`|At most \*\*3\*\*|isolation: "worktree"|`resume: <ID>`|get_subagent_result|## Ticket tabs|## Dispatch|## Specs/);
@@ -347,11 +350,15 @@ test("lille-gubben claims its inbox, takes over a run and reads the board back e
 	assert.match(body, /`herdr agent list` \(and every machine's\), `gh pr list`, `git -C <checkout> worktree list`, the train's status/);
 	assert.doesNotMatch(body, /taking over: <N> workers/);
 	assert.match(body, /After each batch of messages, run `<skill dir>\/capacity\.sh` and `<dash> snapshot`, and scan them with the ledger sections they point to\. A quiet org still gets a pass: Pibbi's inbox extension wakes you with a `drive:` message after 10 minutes without one/);
-	assert.match(body, /\*\*Context\*\* past ~40k → Pibbi's inbox extension prompts you once your run settles there: at your next natural stop \(a pass done, no reply half-sent\), write the ledger and hand off to a fresh lille-gubben in your pane \(`auto-handoff` skill\), the ledger its brief\. An implementation session past ~130k that has not handed off → tell it to/);
-	assert.match(body, /Read it whole at Start and at takeover; after that, before acting on a message, read only the slice it needs \(grep the item's number or name, then read with offset\/limit\)\. Write it after every change/);
+	assert.match(body, /\*\*Context\*\* past ~40k → Pibbi's inbox extension prompts you once your run settles there: in that turn, write the ledger and hand off to a fresh lille-gubben in your pane \(`auto-handoff` skill\), the ledger its brief; still past it when that turn settles, the extension starts the handoff itself \(`\/handoff-to` the ledger\)\. An implementation session past ~130k is prompted by the same extension; one that still has not handed off → tell it to/);
+	assert.match(body, /It grows long, so never read it whole: at Start and at takeover read its open part, the top and every section whose State is not done or gone \(`grep -n` its section headings and `State` lines, then read those with offset\/limit\); after that, before acting on a message, read only the slice it needs \(grep the item's number or name, then read with offset\/limit\)\. Write it after every change/);
+	assert.match(body, /\*\*Take over\.\*\* The ledger exists → this is a run to take over\. Read its open part \(The ledger is your memory\) and reconcile it with what is live/);
+	assert.match(body, /After a compaction, re-read this file and the ledger's open part before anything else/);
+	assert.doesNotMatch(body, /Read it whole|whole ledger/);
 	assert.doesNotMatch(body, /Read it before acting on any message/);
 	assert.match(body, /\*\*Never poll\*\*: you wait on mail and notifications, never a check loop .* A wait you must run yourself is long, 10 minutes or more, shorter only when a deadline needs it/);
-	assert.match(flat(fs.readFileSync(new URL("../skills/pibbi/auto-handoff/SKILL.md", import.meta.url), "utf8")), /past ~40k context as herr-nilsson or lille-gubben \(Pibbi's inbox extension prompts them\), or past ~130k as one of lille-gubben's implementation sessions \(lille-gubben § Drive\)/);
+	assert.match(flat(fs.readFileSync(new URL("../skills/pibbi/auto-handoff/SKILL.md", import.meta.url), "utf8")), /past ~40k context as herr-nilsson or lille-gubben \(Pibbi's inbox extension prompts them\), or past ~130k as one of lille-gubben's implementation sessions \(the same extension prompts them; lille-gubben § Drive\)/);
+	assert.match(flat(fs.readFileSync(new URL("../skills/pibbi/auto-handoff/SKILL.md", import.meta.url), "utf8")), /A session lille-gubben started \(its kickoff says `started by lille-gubben-<repo>`\): keep that kickoff line verbatim in the brief and start the focus with `started by lille-gubben-<repo>`, so Pibbi's inbox extension still knows the successor for one/);
 	assert.match(body, /\*\*Idle or silent\*\*: an implementation session idle with tickets left on its frontier, or silent past its rhythm → nudge it for state/);
 	assert.match(body, /Dead → start a fresh one on the same spec \(Hand-off\): it resumes from the spec branch's `RESUME\.md`/);
 	assert.match(body, /\*\*Blocked on the org\*\*: a session `blocked` on something the org can answer \(a question, a decision\) → answer it, or escalate it up the chain/);
