@@ -40,9 +40,17 @@ esac
 `,
 		{ mode: 0o755 },
 	);
-	fs.writeFileSync(path.join(bin, "herdr"), `#!/usr/bin/env bash\n[ "$1 $2" = "agent list" ] && cat "${T}/agents.json"\n`, { mode: 0o755 });
+	fs.writeFileSync(
+		path.join(bin, "herdr"),
+		`#!/usr/bin/env bash\n[ -f "${T}/herdr-fail" ] && { echo "herdr: server not running" >&2; exit 1; }\n[ "$1 $2" = "agent list" ] && cat "${T}/agents.json"\n`,
+		{ mode: 0o755 },
+	);
 	const capacity = path.join(T, "capacity.sh");
-	fs.writeFileSync(capacity, `#!/usr/bin/env bash\necho "heavy 0/2 busy, 0 waiting · verdict: $(cat "${T}/verdict")"\n`, { mode: 0o755 });
+	fs.writeFileSync(
+		capacity,
+		`#!/usr/bin/env bash\n[ -f "${T}/cap-fail" ] && { echo "heavy: command not found" >&2; exit 127; }\necho "heavy 0/2 busy, 0 waiting · verdict: $(cat "${T}/verdict")"\n`,
+		{ mode: 0o755 },
+	);
 	const set = (s: { prs?: Pr[]; issues?: number[]; agents?: Agent[]; verdict?: string }) => {
 		if (s.prs) fs.writeFileSync(path.join(T, "prs.json"), JSON.stringify(s.prs.map((p) => ({ isDraft: false, statusCheckRollup: [], ...p }))));
 		if (s.issues) fs.writeFileSync(path.join(T, "issues.json"), JSON.stringify(s.issues.map((number) => ({ number }))));
@@ -58,7 +66,8 @@ esac
 		return { code: r.status, out: r.stdout.trim(), err: r.stderr };
 	};
 	set({ prs: [{ number: 12, headRefOid: "aaaaaaa111", statusCheckRollup: [running] }], issues: [5], agents: [{ name: "spec5-owner", agent_status: "working", cwd: repo }], verdict: "go" });
-	return { T, repo, git, set, run, failGh: (on: boolean) => (on ? fs.writeFileSync(path.join(T, "gh-fail"), "") : fs.rmSync(path.join(T, "gh-fail"), { force: true })) };
+	const flag = (name: string) => (on: boolean) => (on ? fs.writeFileSync(path.join(T, name), "") : fs.rmSync(path.join(T, name), { force: true }));
+	return { T, repo, git, set, run, failGh: flag("gh-fail"), failHerdr: flag("herdr-fail"), failCapacity: flag("cap-fail") };
 }
 
 test("drive-check.sh: the first run counts as changed, a rerun on the same state exits 1 silently", () => {
@@ -112,6 +121,38 @@ test("drive-check.sh exits 2 on a failed gh call, naming it, and keeps the previ
 	assert.match(r.out, /drive-check: gh pr list failed: HTTP 502: Bad Gateway/);
 	o.failGh(false);
 	assert.equal(o.run().code, 1);
+});
+
+test("drive-check.sh exits 2 when herdr agent list fails, naming it, and keeps the previous state", () => {
+	const o = org();
+	o.run();
+	o.failHerdr(true);
+	assert.deepEqual(o.run(), { code: 2, out: "drive-check: herdr agent list failed: herdr: server not running", err: "" });
+	o.failHerdr(false);
+	assert.equal(o.run().code, 1);
+});
+
+test("drive-check.sh exits 2 when capacity.sh gives no verdict: it crashed, or printed an empty one", () => {
+	const o = org();
+	o.run();
+	o.failCapacity(true);
+	assert.deepEqual(o.run(), { code: 2, out: "drive-check: capacity.sh gave no verdict", err: "" });
+	o.failCapacity(false);
+	o.set({ verdict: " " });
+	assert.deepEqual(o.run(), { code: 2, out: "drive-check: capacity.sh gave no verdict", err: "" });
+	o.set({ verdict: "go" });
+	assert.equal(o.run().code, 1);
+});
+
+test("drive-check.sh fingerprints a detached worktree and an agent with no name (by its pane) stably", () => {
+	const o = org();
+	o.git(["worktree", "add", "-q", "--detach", path.join(o.T, "repo.probe")]);
+	o.set({ agents: [{ name: null, pane_id: "w2:p9", agent_status: "working", cwd: path.join(o.T, "repo.probe") }] });
+	assert.equal(o.run().code, 0);
+	const saved = fs.readFileSync(path.join(o.T, "state", "herr-nilsson", "drive", "lille-gubben-x.last"), "utf8");
+	assert.match(saved, /^agents w2:p9 status=working$/m);
+	assert.match(saved, new RegExp(`^worktrees detached:${path.join(o.T, "repo.probe")}$`, "m"));
+	assert.deepEqual(o.run(), { code: 1, out: "", err: "" });
 });
 
 test("drive-check.sh is executable", () => {

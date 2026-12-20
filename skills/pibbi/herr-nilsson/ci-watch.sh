@@ -1,19 +1,45 @@
 #!/bin/bash
 # ci-watch.sh: wait for a PR's checks in one background job and mail the session the result, so no model turn
-# polls CI. Start it detached and end the turn; the mail wakes the session:
+# polls CI. Start it detached and end the turn; in a pane running Pibbi's nilsson-inbox extension the mail wakes
+# the session:
 #
 #   setsid nohup <herr-nilsson skill dir>/ci-watch.sh <pr> >/dev/null 2>&1 &
+#
+# Without that wake (outside herdr, a subagent or headless run, another harness), start it the same way with
+# HERDR_PANE_ID unset and check in with `ci-watch.sh --wait <pr> [secs]`: it blocks until the exit file exists or
+# secs (default 270, under the harness's 5-minute call limit) pass, then prints the exit file and the errors and
+# exits 0, or exits 3, silent, when the watch is still running.
 #
 # It waits up to 3 minutes for a workflow run on the PR's head (else `gh pr checks` reads the old head's checks),
 # then `gh pr checks <pr> --watch --fail-fast` for up to 30 minutes, retrying gh's "no checks reported" for about a
 # minute (checks register a little after their run). The exit code lands in $CI_WATCH_DIR/ci-<pr>.exit (0 is green)
 # and gh's errors in ci-<pr>.err. Inside herdr ($HERDR_PANE_ID set) it claims the mailbox ci-<pane> for this pane
-# with the sibling mail.sh and sends it one line: `ci #<pr>: green` or `ci #<pr>: red (exit <rc>): <last error>`,
-# which Pibbi's nilsson-inbox extension (or the Stop hook) delivers as a user message. CI_WATCH_DIR defaults to /tmp.
+# with the sibling mail.sh and sends it one line: `ci #<pr>: green` or `ci #<pr>: red (exit <rc>)`, plus
+# `: <last error>` when gh wrote one, which Pibbi's nilsson-inbox extension delivers as a user message.
+# CI_WATCH_DIR defaults to /tmp.
 set -u
 
-pr=${1:?usage: ci-watch.sh <pr>}
+usage() {
+  echo "usage: ci-watch.sh <pr> | ci-watch.sh --wait <pr> [secs]" >&2
+  exit 2
+}
+
+num='^[0-9]+$'
 dir=${CI_WATCH_DIR:-/tmp}
+
+if [ "${1:-}" = --wait ]; then
+  [[ ${2:-} =~ $num ]] && [[ ${3:-270} =~ $num ]] && [ $# -le 3 ] || usage
+  for ((i = 0; i < ${3:-270}; i += 10)); do
+    [ -f "$dir/ci-$2.exit" ] && break
+    sleep $((${3:-270} - i < 10 ? ${3:-270} - i : 10))
+  done
+  [ -f "$dir/ci-$2.exit" ] || exit 3
+  cat "$dir/ci-$2.exit" "$dir/ci-$2.err" 2>/dev/null
+  exit 0
+fi
+
+[ $# -eq 1 ] && [[ $1 =~ $num ]] || usage
+pr=$1
 mail="$(dirname "$0")/mail.sh"
 exit_file=$dir/ci-$pr.exit
 err=$dir/ci-$pr.err

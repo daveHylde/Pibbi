@@ -42,7 +42,7 @@ prs=$(get "gh pr list" gh pr list --state open --limit 200 --json number,headRef
 issues=$(get "gh issue list" gh issue list --label ready-for-agent --state open --limit 200 --json number) || { echo "$issues"; exit 2; }
 agents=$(get "herdr agent list" herdr agent list) || { echo "$agents"; exit 2; }
 trees=$(get "git worktree list" git worktree list --porcelain) || { echo "$trees"; exit 2; }
-verdict=$(bash "$capacity" 2>/dev/null | grep -o 'verdict: [a-z]*' | tail -n 1)
+verdict=$(bash "$capacity" 2>/dev/null | grep -o 'verdict: [a-z][a-z]*' | tail -n 1)
 [ -n "$verdict" ] || { echo "drive-check: capacity.sh gave no verdict"; exit 2; }
 
 paths=$(awk '/^worktree / {print substr($0, 10)}' <<<"$trees" | jq -R . | jq -s .)

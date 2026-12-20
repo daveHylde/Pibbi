@@ -75,12 +75,24 @@ test("mail.sh take and stop-hook hand the mail over once; claim needs a herdr pa
 	assert.equal(mail(state, ["wait", "n"]), "z\n");
 });
 
+test("mail.sh stop-hook drains every mailbox this pane reads, not only the first", () => {
+	const state = tmpState();
+	mail(state, ["claim", "a"], { pane: "w1:p1" });
+	mail(state, ["claim", "ci-w1_p1"], { pane: "w1:p1" });
+	mail(state, ["send", "a", "from a"]);
+	mail(state, ["send", "ci-w1_p1", "ci #7: green"]);
+	const out = JSON.parse(mail(state, ["stop-hook"], { pane: "w1:p1", input: "{}" }));
+	assert.equal(out.decision, "block");
+	assert.deepEqual(out.reason.split("\n\n").sort(), ["ci #7: green", "from a"]);
+	assert.equal(mail(state, ["stop-hook"], { pane: "w1:p1", input: "{}" }), "");
+});
+
 /** A drive check that always reports `prs: #1 new`, as drive-check.sh does when the org changed. */
 const changed: DriveCheck = async () => ({ code: 0, out: "prs: #1 new\n" });
 
 function harness(
 	env: NodeJS.ProcessEnv,
-	opts: { hasUI?: boolean; idle?: boolean | (() => boolean); driveEveryMs?: number; driveBackstopMs?: number; driveCheck?: DriveCheck } = {},
+	opts: { hasUI?: boolean; idle?: boolean | (() => boolean); driveEveryMs?: number; driveCheck?: DriveCheck } = {},
 ) {
 	const handlers = new Map<string, (e: unknown, ctx: unknown) => void>();
 	const sent: { text: string; options: unknown }[] = [];
@@ -88,7 +100,7 @@ function harness(
 		on: (n: string, h: (e: unknown, ctx: unknown) => void) => handlers.set(n, h),
 		sendUserMessage: (text: string, options: unknown) => sent.push({ text, options }),
 	};
-	inbox(pi as never, { intervalMs: 10, env, driveEveryMs: opts.driveEveryMs, driveBackstopMs: opts.driveBackstopMs, driveCheck: opts.driveCheck ?? changed });
+	inbox(pi as never, { intervalMs: 10, env, driveEveryMs: opts.driveEveryMs, driveCheck: opts.driveCheck ?? changed });
 	const idle = opts.idle;
 	const ctx = { hasUI: opts.hasUI ?? true, isIdle: typeof idle === "function" ? idle : () => idle ?? true };
 	const emit = (n: string) => handlers.get(n)!({}, ctx);
@@ -237,7 +249,7 @@ test("an idle lille-gubben pane whose drive check found a change is woken for a 
 	assert.ok(lg.sent.length >= 1);
 	assert.equal(checked[0], "lille-gubben-x");
 	assert.deepEqual(lg.sent[0], { text: `drive: prs: #1 new\n\n${DRIVE_WAKE}`, options: undefined });
-	assert.equal(driveWake("prs: #1 new\n"), lg.sent[0].text);
+	assert.equal(driveWake({ code: 0, out: "prs: #1 new\n" }), lg.sent[0].text);
 	assert.match(DRIVE_WAKE, /Run a Drive pass \(lille-gubben § 3\. Drive\)/);
 	const hn = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p2" }, { driveEveryMs: 30 });
 	hn.start();
@@ -251,21 +263,30 @@ test("an idle lille-gubben pane whose drive check found a change is woken for a 
 	idle = true;
 	await tick();
 	busy.stop();
-	assert.deepEqual(busy.sent[0], { text: driveWake("prs: #1 new"), options: undefined });
+	assert.deepEqual(busy.sent[0], { text: `drive: prs: #1 new\n\n${DRIVE_WAKE}`, options: undefined });
 });
 
 const settle = () => new Promise((r) => setTimeout(r, 200));
 
-test("an unchanged org (drive check exits 1) wakes no one, and the check runs again each idle interval", async () => {
+test("an unchanged org (drive check exits 1) wakes no one, hours later too, and the check runs again each idle interval", async () => {
 	const state = tmpState();
 	mail(state, ["claim", "lille-gubben-x"], { pane: "w1:p1" });
 	let calls = 0;
-	const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { driveEveryMs: 30, driveCheck: async () => (calls++, { code: 1, out: "" }) });
-	h.start();
-	await settle();
-	h.stop();
-	assert.deepEqual(h.sent, []);
-	assert.ok(calls >= 2, `checked ${calls} times`);
+	const realNow = Date.now;
+	let skew = 0;
+	Date.now = () => realNow() + skew;
+	try {
+		const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { driveEveryMs: 30, driveCheck: async () => (calls++, { code: 1, out: "" }) });
+		h.start();
+		await settle();
+		skew = 3 * 60 * 60_000; // three hours without a wake: still nothing changed, so still no wake
+		await settle();
+		h.stop();
+		assert.deepEqual(h.sent, []);
+		assert.ok(calls >= 2, `checked ${calls} times`);
+	} finally {
+		Date.now = realNow;
+	}
 });
 
 test("a failed drive check wakes the pane with its error", async () => {
@@ -275,19 +296,21 @@ test("a failed drive check wakes the pane with its error", async () => {
 	h.start();
 	await tick();
 	h.stop();
-	assert.equal(h.sent[0].text, driveWake("drive-check: gh pr list failed: HTTP 502"));
+	assert.equal(h.sent[0].text, `drive: drive-check: gh pr list failed: HTTP 502\n\n${DRIVE_WAKE}`);
 });
 
-test("the hourly backstop wakes an idle pane even when nothing changed", async () => {
+test("a drive check that crashes with no stdout wakes the pane saying it failed, with its exit code and last error, never as a quiet org", async () => {
 	const state = tmpState();
 	mail(state, ["claim", "lille-gubben-x"], { pane: "w1:p1" });
-	const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { driveEveryMs: 20, driveBackstopMs: 100, driveCheck: async () => ({ code: 1, out: "" }) });
+	const h = harness(
+		{ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" },
+		{ driveEveryMs: 30, driveCheck: async () => ({ code: 127, out: "", err: "bash: drive-check.sh: No such file or directory" }) },
+	);
 	h.start();
-	await settle();
+	await tick();
 	h.stop();
-	assert.ok(h.sent.length >= 1);
-	assert.equal(h.sent[0].text, driveWake(""));
-	assert.match(h.sent[0].text, /^drive: no change for an hour \(backstop\)\./);
+	assert.equal(h.sent[0].text, `drive: the drive check failed (exit 127): bash: drive-check.sh: No such file or directory\n\n${DRIVE_WAKE}`);
+	assert.equal(driveWake({ code: 139, out: "\n" }), `drive: the drive check failed (exit 139).\n\n${DRIVE_WAKE}`);
 });
 
 test("one drive check runs at a time, and its wake waits out a compaction", async () => {
@@ -308,7 +331,7 @@ test("one drive check runs at a time, and its wake waits out a compaction", asyn
 	h.emit("session_compact_failed");
 	await tick();
 	h.stop();
-	assert.equal(h.sent[0].text, driveWake("issues: #3 new"));
+	assert.equal(h.sent[0].text, `drive: issues: #3 new\n\n${DRIVE_WAKE}`);
 });
 
 test("runDriveCheck reports the script's exit code and output; a command that cannot start counts as an error", async () => {
@@ -316,11 +339,15 @@ test("runDriveCheck reports the script's exit code and output; a command that ca
 	const script = path.join(dir, "check.sh");
 	fs.writeFileSync(script, 'echo "box $1"; exit "$CODE"\n');
 	process.env.CODE = "0";
-	assert.deepEqual(await runDriveCheck("lille-gubben-x", ["bash", script]), { code: 0, out: "box lille-gubben-x\n" });
+	assert.deepEqual(await runDriveCheck("lille-gubben-x", ["bash", script]), { code: 0, out: "box lille-gubben-x\n", err: "" });
 	process.env.CODE = "1";
-	assert.deepEqual(await runDriveCheck("lille-gubben-x", ["bash", script]), { code: 1, out: "box lille-gubben-x\n" });
+	assert.deepEqual(await runDriveCheck("lille-gubben-x", ["bash", script]), { code: 1, out: "box lille-gubben-x\n", err: "" });
 	delete process.env.CODE;
+	const crash = path.join(dir, "crash.sh");
+	fs.writeFileSync(crash, 'echo first >&2; echo "jq: error: bad input" >&2; echo >&2; exit 127\n');
+	assert.deepEqual(await runDriveCheck("lille-gubben-x", ["bash", crash]), { code: 127, out: "", err: "jq: error: bad input" });
 	const missing = await runDriveCheck("lille-gubben-x", [path.join(dir, "nonexistent")]);
 	assert.equal(missing.code, 2);
-	assert.match(missing.out, /ENOENT/);
+	assert.equal(missing.out, "");
+	assert.match(missing.err, /ENOENT/);
 });
