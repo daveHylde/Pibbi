@@ -54,8 +54,8 @@ At the top, a dashboard of cards side by side, as many to a row as the pane hold
 60, one when narrower):
 
 - **Capacity** (with `--capacity`): the verdict, `● go` green or `▲ hold` red with its reasons, and bars for heavy
-  slots busy (`+n` waiting), CPU pressure and memory in use with the GB free; green, yellow when close, red past
-  capacity.sh's limits. A line it cannot parse shows as is.
+  slots busy (`+n` waiting), CPU pressure, memory in use with the GB free, and implementation sessions against their
+  ceiling (`specs k/max`); green, yellow when close, red past capacity.sh's limits. A line it cannot parse shows as is.
 - **Merge mode** (with the nilsson JSON): `all` green, `safe-only` yellow, `none` red, what it means and when it was set.
 - **Merge train**: `● running` with its start-to-stop window as a bar, `■ stopped` or `○ never run`; how many are queued and
   the next to land, the last merged and pulled, and a yellow `⚠` for each PR with auto-merge on that the train's

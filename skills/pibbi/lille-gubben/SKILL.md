@@ -88,7 +88,7 @@ Where the repo's issue-tracker doc (`docs/agents/issue-tracker.md`, or the one i
 
 ## Capacity
 
-There is no fixed number of sessions: the machine decides. `<skill dir>/capacity.sh` prints one line and a verdict (`… · verdict: go`, or `… · verdict: hold (<reasons>)`) and exits 0 on go, 1 on hold. It reads the `heavy` slots and line (builds and gates queue there), CPU pressure and free memory; all agents run in the user's `agents.slice`, and `heavy` already serialises the expensive part. Run it at the start of every Drive pass and before you start any session. While it says **go** and there is work you may start (a spec the user said yes to, a standalone ticket), start the next one in Priority order, then run it again. On **hold**, put the rest on the board's `plan` with the hold's reason, and start them on a later pass. Many spec sessions, implementation sessions and tickets run at once: the aim is a busy machine with nothing stuck, stale or idle. Capacity is this machine's; work on another `herdr machine list` machine is not counted here.
+At most `CAPACITY_SESSIONS_MAX` (3) implementation sessions run on this machine at once, each running one ticket subagent at a time: the 5-hour token quota is shared by every session, and the machine signals do not see it. `<skill dir>/capacity.sh` prints one line and a verdict (`… · verdict: go`, or `… · verdict: hold (<reasons>)`) and exits 0 on go, 1 on hold. It counts the implementation sessions (the `herdr agent list` agents named `spec<n>-owner`) and holds at the ceiling; it also reads the `heavy` slots and line (builds and gates queue there), CPU pressure and free memory; all agents run in the user's `agents.slice`, and `heavy` already serialises the expensive part. Run it at the start of every Drive pass and before you start any session. While it says **go** and there is work you may start (a spec the user said yes to, a standalone ticket), start the next one in Priority order, then run it again. On **hold**, put the rest on the board's `plan` with the hold's reason, and start them on a later pass. The aim is a machine busy up to the ceiling with nothing stuck, stale or idle. Capacity is this machine's; work on another `herdr machine list` machine is not counted here.
 
 ## Hand-off: one implementation session per spec
 
@@ -99,6 +99,8 @@ pane=$(herdr tab create --workspace <ws> --cwd <checkout> --label "spec #<n> <sl
 herdr agent start spec<n>-owner --kind pi --pane "$pane"
 herdr agent prompt spec<n>-owner "/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user. Past ~130k context, hand off to a fresh session at your next natural stop (RESUME.md); a ticket subagent past it returns at its next natural stop with what is left, and a fresh one takes that over. Review once, with verify_gate: no review subagent per ticket or per fix"
 ```
+
+Name the session exactly `spec<n>-owner`: capacity.sh counts implementation sessions by that name, and one named otherwise slips past the ceiling.
 
 Append `; write a verify wizard` to the kickoff when the spec will be verified (Verify).
 

@@ -1,19 +1,27 @@
 #!/bin/bash
 # capacity.sh: does this machine have headroom for more agent work? Prints one line and a verdict, e.g.
-#   heavy 1/2 busy, 0 waiting, recent wait 0s · cpu psi some avg60 12% · mem avail 35G · agents.slice 21G · verdict: go
+#   heavy 1/2 busy, 0 waiting, recent wait 0s · cpu psi some avg60 12% · mem avail 35G · agents.slice 21G · sessions 1/3 · verdict: go
 # and exits 0 on go, 1 on hold, so `capacity.sh >/dev/null && start-more` works. A hold names its reasons:
-#   … · verdict: hold (heavy line, cpu psi 72%)
+#   … · verdict: hold (heavy line, cpu psi 72%, sessions 3/3)
 #
 # Hold when: heavy jobs wait in line for a slot now, or the median wait of the heavy jobs logged in the last
 # 30 minutes (at most the last 10) is over CAPACITY_WAIT_MAX_S (60): gates queueing means more workers only lengthen
 # the line; CPU pressure (PSI `some` avg60) is over CAPACITY_PSI_MAX (60 %); memory available is under
-# CAPACITY_MEM_MIN_GB (8). A signal it cannot read is left out of the line and the verdict; it never fails.
+# CAPACITY_MEM_MIN_GB (8); the implementation sessions (local herdr agents named spec<n>-owner) are at or over
+# CAPACITY_SESSIONS_MAX (3): the 5-hour token quota is shared, and the machine signals do not see it. A signal it
+# cannot read is left out of the line and the verdict; it never fails.
+#
+# --ticket: the caller is an implementation session about to start a ticket subagent, already counted: the sessions
+# part is shown but its ceiling skipped.
 #
 # Where it reads (override for tests): CAPACITY_PROC (/proc: pressure/cpu, meminfo, locks), CAPACITY_HEAVY_DIR
 # (${XDG_RUNTIME_DIR}/heavy: slot.N and queue, flocked by `heavy`), CAPACITY_HEAVY_LOG
 # (${XDG_STATE_HOME:-~/.local/state}/heavy/jobs.log), HEAVY_SLOTS (2), CAPACITY_CGROUP (the user's agents.slice),
-# CAPACITY_NOW (epoch seconds, default now).
+# CAPACITY_AGENTS (a file standing in for `herdr agent list` output), CAPACITY_NOW (epoch seconds, default now).
 set -u
+
+ticket=0
+[ "${1:-}" = --ticket ] && ticket=1
 
 uid=$(id -u)
 proc=${CAPACITY_PROC:-/proc}
@@ -25,6 +33,7 @@ now=${CAPACITY_NOW:-$(date +%s)}
 psi_max=${CAPACITY_PSI_MAX:-60}
 mem_min=${CAPACITY_MEM_MIN_GB:-8}
 wait_max=${CAPACITY_WAIT_MAX_S:-60}
+sessions_max=${CAPACITY_SESSIONS_MAX:-3}
 
 parts=()
 why=()
@@ -85,6 +94,18 @@ if [ -n "$kb" ]; then
 fi
 cur=$(cat "$cgroup/memory.current" 2>/dev/null)
 [ -n "$cur" ] && parts+=("agents.slice $((cur / 1073741824))G")
+
+# Implementation sessions: lille-gubben names each spec<n>-owner.
+if [ -n "${CAPACITY_AGENTS:-}" ]; then
+  agents=$(cat "$CAPACITY_AGENTS" 2>/dev/null)
+else
+  agents=$(herdr agent list 2>/dev/null)
+fi
+k=$(jq '[.result.agents[].name | strings | select(test("^spec[0-9]+-owner$"))] | length' <<<"$agents" 2>/dev/null)
+if [ -n "$k" ]; then
+  parts+=("sessions $k/$sessions_max")
+  [ "$ticket" = 0 ] && [ "$k" -ge "$sessions_max" ] && why+=("sessions $k/$sessions_max")
+fi
 
 out=""
 for p in "${parts[@]}"; do out+="$p · "; done
