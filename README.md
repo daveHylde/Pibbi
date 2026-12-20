@@ -762,9 +762,12 @@ Pi's own `window − compaction.reserveTokens` point still applies when it is
 lower, so leave `reserveTokens` at its default. Headless sessions (subagents,
 workflows) get neither footer nor threshold compaction.
 
-The agent is never nudged to hand off. Handing off is for the move from
-planning to implementation: the `auto-handoff` skill does it once `/to-tickets`
-has published tickets, kicked off with `/implement-spec` (a lone ticket too).
+This extension never nudges the agent to hand off. Handing off is for the move
+from planning to implementation: the `auto-handoff` skill does it once
+`/to-tickets` has published tickets, kicked off with `/implement-spec` (a lone
+ticket too). herr-nilsson and lille-gubben, and lille-gubben's implementation
+sessions, are the exception: their inbox extension prompts them to hand off,
+past 40k and 130k (herr-nilsson's inbox).
 
 `/marathon` toggles threshold compaction off for this session, so context runs
 to the full window.
@@ -872,6 +875,18 @@ Pi refuses any prompt while it compacts, so mail waits in the mailbox until the
 compaction ends. A compaction may also drop the long skill text these sessions
 started from: after each one, a herr-nilsson or lille-gubben pane is told to
 re-read its skill and the repo's ledger before it continues.
+
+An orchestrator mostly routes mail, so it should run small: once a run settles
+at 40k context or more, a herr-nilsson or lille-gubben pane is told to see the
+ledger written and hand off to a fresh session in its pane, the ledger its
+brief. Still past 40k when that turn settles, the extension starts the handoff
+itself (`/handoff-to` the ledger, with a focus naming the role); with no ledger
+yet it prompts again after each further 10k. An implementation session
+lille-gubben started (its branch holds the `started by lille-gubben-<repo>`
+kickoff) is told past 130k to hand off at its next natural stop, again after
+each further 10k, never forced. A session whose first settle is already past
+its point only records the size, and a new session or a compaction starts the
+count again.
 
 ### Pruning sessions and memory debris
 
