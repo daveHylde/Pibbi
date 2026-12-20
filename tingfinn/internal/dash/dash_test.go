@@ -837,3 +837,21 @@ func TestDashWaitingRowFlagsMissingTab(t *testing.T) {
 		t.Errorf("row with no live tab was not flagged:\n%s", s)
 	}
 }
+
+// A tab left open after its session finished or its agent exited is flagged,
+// so it stands out from the live ones.
+func TestDashFinishedSessionTabIsFlagged(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.ov.doc.Kids[0].State = "done"
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "finished, close the tab") {
+		t.Errorf("finished session's tab was not flagged:\n%s", s)
+	}
+	m.ov.doc.Kids[0].State = "working"
+	m.ov.tabs[""][1].Agents = nil
+	m.ov.tabs[""][1].Label = "kid-a"
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "[2] kid-a · agent gone") {
+		t.Errorf("tab without its agent was not flagged:\n%s", s)
+	}
+}

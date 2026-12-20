@@ -69,7 +69,7 @@ lille-gubben's.
 
 - **Tabs**: one line each: its agent's herdr state as a coloured mark, in herdr's colours: `●` working (yellow),
   `▲` blocked (red), `✔` done (cyan), `○` idle (green), `?` unknown (grey); then `[n]` and the tab's label, and
-  the kid's title dimmed. What it does next is in **Plan ahead**; the rest is in `snapshot`.
+  the kid's title dimmed. A tab whose kid is `done` or `gone` reads `finished, close the tab`; one named for a kid but running no agent reads `agent gone`. What it does next is in **Plan ahead**; the rest is in `snapshot`.
 - **Open PRs**: one line each, cut to fit, `#n title (author) · states`, led by a coloured mark for the most pressing
   state: `◌` draft, `✘` conflicts or CI failing, `✎` changes requested or open threads, `⇶` queued, `◐` CI
   running, `↓` behind main, `✔` ready, `⏸` held for verification (labelled `needs-human`: a human verifies it in a verify

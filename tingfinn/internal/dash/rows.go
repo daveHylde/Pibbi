@@ -487,6 +487,14 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 					kid = &k
 				}
 			}
+			// A tab left open after its session finished or its agent exited.
+			var stale string
+			if kid != nil && (kid.State == "gone" || kid.State == "done") {
+				stale = " · finished, close the tab"
+			} else if _, ok := kidByAgent[strings.ToLower(t.Label)]; ok && len(t.Agents) == 0 {
+				stale = " · agent gone"
+			}
+			text, place = text+stale, place+stale
 			if snap {
 				b.iconItem(r, agentGlyph(t.Status), text, note)
 			} else {
@@ -703,6 +711,7 @@ func kidLine(k nilsson.Kid) string {
 	if k.State != "" {
 		parts = append(parts, k.State)
 	}
+
 	if k.PR != 0 {
 		parts = append(parts, fmt.Sprintf("PR #%d", k.PR))
 	}

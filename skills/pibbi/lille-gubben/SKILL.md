@@ -230,7 +230,7 @@ Read the standing orders `<agent dir>/herr-nilsson/<owner_repo>.orders.md` at th
 
 - **Context** past ~40k → Pibbi's inbox extension prompts you once your run settles there: in that turn, write the ledger and hand off to a fresh lille-gubben in your pane (`auto-handoff` skill), the ledger its brief; still past it when that turn settles, the extension starts the handoff itself (`/handoff-to` the ledger). An implementation session past ~130k is prompted by the same extension; one that still has not handed off → tell it to (Hand-off).
 
-- **Nothing dangles**: every open PR, worktree and tab in the repo's workspace has an owner in the ledger: a worker, the train, a waiting item. The snapshot's `dangling` PRs are the check. An unowned one → adopt it (a PR: hand it to an implementation session, a fresh one started from its spec, branch and PR) or put it on Waiting on you for herr-nilsson to decide.
+- **Nothing dangles**: every open PR, worktree and tab in the repo's workspace has an owner in the ledger: a worker, the train, a waiting item. The snapshot's `dangling` PRs are the check. A tab whose agent is gone or whose worktree no longer exists is a finished session's: close it (Cleanup step 3), tingfinn marks it. An unowned PR → adopt it (a PR: hand it to an implementation session, a fresh one started from its spec, branch and PR) or put it on Waiting on you for herr-nilsson to decide.
 - **Idle or silent**: an implementation session idle with tickets left on its frontier, or silent past its rhythm → nudge it for state; its ticket subagents are its to chase, so ask it about one that has gone quiet. Dead → start a fresh one on the same spec (Hand-off): it resumes from the spec branch's `RESUME.md`.
 - **Blocked on the org**: a session `blocked` on something the org can answer (a question, a decision) → answer it, or escalate it up the chain.
 - **Ready, not started**: work you may start (a spec the user said yes to, a standalone ticket) not yet held while Capacity says go → start it.
@@ -247,7 +247,7 @@ What a pass cannot resolve goes up the chain to herr-nilsson.
 
 ## Cleanup
 
-Finished work leaves nothing behind: no agent session, no worktree, no tab. The kid's own `wt remove -D` and exit is the first try; you check it went and finish what it left. Run it for every session marked done or gone, every wizard you have read back, and at Finish.
+Finished work leaves nothing behind: no agent session, no worktree, no tab. The kid's own `wt remove -D` and exit is the first try; you check it went and finish what it left. Run it for every session marked done or gone, every wizard you have read back, and at Finish. Close the tab (step 3) in the same step that marks a session done or gone, or confirms a goal's `done:`, never at a later pass.
 
 1. **Session.** The kid's agent is still in `agent list` → prompt it once more to remove its worktree and exit. Still there at the next scan and not working or blocked → its tab goes in step 3, which ends the session.
 2. **Worktree.** On this machine, `git -C <checkout> worktree list` still shows the worker's branch → remove it yourself from the checkout (`wt remove -D <branch>`) only when its PR is merged or closed and `git -C <worktree> status --porcelain` prints nothing; otherwise it goes on Waiting on you with the path and what is uncommitted. On another machine, the kid's `cleaned #N` is the evidence; without it, put the worktree on Waiting on you with its machine.

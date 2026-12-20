@@ -453,6 +453,12 @@ test("a waiting row that needs the user at a terminal names a live tab: lille-gu
 	assert.match(HN(), /herdr tab list/);
 });
 
+test("lille-gubben closes a session's tab in the step that marks it done, and Nothing dangles names a tab whose agent or worktree is gone", () => {
+	const body = LG();
+	assert.match(body, /Close the tab \(step 3\) in the same step that marks a session done or gone/);
+	assert.match(body, /tab whose agent is gone or whose worktree no longer exists/);
+});
+
 test("lille-gubben turns the user's own steps into a wizard tab that herr-nilsson takes the user to, and cleans up after finished work", () => {
 	const body = LG();
 	assert.match(body, /Gather every user step waiting now, from every worker, into one wizard/);
