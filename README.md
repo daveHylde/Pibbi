@@ -762,9 +762,11 @@ Pi's own `window − compaction.reserveTokens` point still applies when it is
 lower, so leave `reserveTokens` at its default. Headless sessions (subagents,
 workflows) get neither footer nor threshold compaction.
 
-The agent is never nudged to hand off. Handing off is for the move from
-planning to implementation: the `auto-handoff` skill does it once `/to-tickets`
-has published tickets, kicked off with `/implement-spec` (a lone ticket too).
+This extension never nudges the agent to hand off. Handing off is for the move
+from planning to implementation: the `auto-handoff` skill does it once
+`/to-tickets` has published tickets, kicked off with `/implement-spec` (a lone
+ticket too). herr-nilsson and lille-gubben are the exception: their inbox
+prompts them to hand off past 40k (herr-nilsson's inbox).
 
 `/marathon` toggles threshold compaction off for this session, so context runs
 to the full window.
@@ -872,6 +874,11 @@ Pi refuses any prompt while it compacts, so mail waits in the mailbox until the
 compaction ends. A compaction may also drop the long skill text these sessions
 started from: after each one, a herr-nilsson or lille-gubben pane is told to
 re-read its skill and the repo's ledger before it continues.
+
+An orchestrator mostly routes mail, so it should run small: once a run settles
+at 40k context or more, a herr-nilsson or lille-gubben pane is told to see the
+ledger written and hand off to a fresh session in its pane, the ledger its
+brief; again after each further 10k without a handoff.
 
 ### Pruning sessions and memory debris
 

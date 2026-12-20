@@ -3,7 +3,7 @@ name: auto-handoff
 description: "Move work to a clean session. Use once /to-tickets has published tickets, or on 'auto-handoff' or 'start fresh'."
 ---
 
-Hand off at the move from planning to implementation: once `/to-tickets` has published, the next step is the kickoff `/implement-spec <n>`, a lone ticket included (`/implement` is internal to it). Also hand off when the user asks, after three failed attempts at one bug, or past ~130k context as lille-gubben or one of its implementation sessions (lille-gubben § Drive). Anything else compacts on its own.
+Hand off at the move from planning to implementation: once `/to-tickets` has published, the next step is the kickoff `/implement-spec <n>`, a lone ticket included (`/implement` is internal to it). Also hand off when the user asks, after three failed attempts at one bug, past ~40k context as herr-nilsson or lille-gubben (Pibbi's inbox extension prompts them), or past ~130k as one of lille-gubben's implementation sessions (lille-gubben § Drive). Anything else compacts on its own.
 
 1. **Pick the moment.** Finish the step in progress, with its check. The new session kills running subagents and workflows: wait for them (`get_subagent_result`, `wait: true`) and carry their results over, or list what was dropped.
 2. **Don't ask.** Handing off is the default. Stay only if the user said to keep going here; with no user present, name the kickoff in the output instead.

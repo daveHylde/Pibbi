@@ -21,12 +21,18 @@
  * Drive wake: lille-gubben wakes only on a message, so a quiet org would never re-check its sessions or start work
  * the machine has room for. A pane reading a lille-gubben-* mailbox that has sat idle for DRIVE_EVERY_MS (10 minutes)
  * gets a `drive:` message, so it runs a Drive pass at least that often.
+ *
+ * Handoff: an orchestrator mostly routes mail, so it should run small. Once a run settles (not after Esc, nothing
+ * queued) in a pane reading a herr-nilsson-* or lille-gubben-* mailbox at ORCHESTRATOR_HANDOFF_AT (40k) context or
+ * more, the session is told to see the ledger written and hand off to a fresh one in its pane; again only after
+ * another HANDOFF_STEP (10k) without a handoff. Workers hand off at ~130k by their prompt, not here.
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { reportedTokens } from "./context-nudge-lib.ts";
 
 /** The folder holding every mailbox. */
 export function mailRoot(env: NodeJS.ProcessEnv = process.env): string {
@@ -107,6 +113,30 @@ export function roleReminder(name: string, env: NodeJS.ProcessEnv = process.env,
 	return `Compacted: re-read \`${path.join(skills, role, "SKILL.md")}\` (you are ${name}) and the ledger \`${ledger}\`, then continue.`;
 }
 
+/** Context size at which an orchestrator (herr-nilsson, lille-gubben) is told to hand off. */
+export const ORCHESTRATOR_HANDOFF_AT = 40_000;
+
+/** Growth since the last handoff prompt before the next one. */
+const HANDOFF_STEP = 10_000;
+
+/** The prompt telling orchestrator `name` (its mailbox) at `tokens` context to hand off. */
+export function handoffPrompt(name: string, tokens: number): string {
+	const role = ROLES.find((r) => name.startsWith(`${r}-`));
+	const ledger = role === "lille-gubben" ? "Write the ledger now" : "The ledger is lille-gubben's: mail it now whatever the ledger lacks";
+	return `Context at ~${Math.round(tokens / 1000)}k, past the orchestrator's 40k handoff point. ${ledger}, then hand off to a fresh ${role} in this pane (\`auto-handoff\` skill, \`handoff_session\`) with the ledger as its brief.`;
+}
+
+/**
+ * The handoff prompt due for a pane reading mailboxes `names` at `tokens` context, last prompted at `promptedAt`;
+ * undefined when the pane holds no orchestrator mailbox, is below ORCHESTRATOR_HANDOFF_AT, or has not grown
+ * HANDOFF_STEP since the last prompt.
+ */
+export function handoffDue(names: string[], tokens: number, promptedAt?: number): string | undefined {
+	const name = names.find((n) => ROLES.some((r) => n.startsWith(`${r}-`)));
+	if (!name || tokens < ORCHESTRATOR_HANDOFF_AT || tokens < (promptedAt ?? 0) + HANDOFF_STEP) return undefined;
+	return handoffPrompt(name, tokens);
+}
+
 /** How long a lille-gubben pane may sit idle before it is woken for a Drive pass. */
 export const DRIVE_EVERY_MS = 10 * 60_000;
 
@@ -121,9 +151,11 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; driveEve
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let compacting = false;
 	let reminders: string[] = [];
+	let promptedAt: number | undefined; // context size of the last handoff prompt
 	const pane = env.HERDR_PANE_ID;
 	const root = mailRoot(env);
 	pi.on("session_start", (_e, ctx) => {
+		promptedAt = undefined;
 		if (!pane || !ctx.hasUI || timer) return;
 		timer = setInterval(() => {
 			if (ctx.isIdle()) compacting = false; // a compaction that ended without its event
@@ -152,6 +184,20 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; driveEve
 		reminders = mailboxesFor(root, pane)
 			.map((dir) => roleReminder(path.basename(dir), env))
 			.filter((r): r is string => r !== undefined);
+	});
+	// Deferred past the other settle handlers, like context-nudge's compaction: a run they start wins.
+	pi.on("agent_settled", (event, ctx) => {
+		if (event.aborted || !pane || !ctx.hasUI) return;
+		setTimeout(() => {
+			try {
+				if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
+				const tokens = reportedTokens(ctx.sessionManager.getBranch() as never) ?? ctx.getContextUsage()?.tokens ?? 0;
+				const text = handoffDue(mailboxesFor(root, pane).map((dir) => path.basename(dir)), tokens, promptedAt);
+				if (!text) return;
+				promptedAt = tokens;
+				pi.sendUserMessage(text);
+			} catch {} // session replaced meanwhile (handoff): its ctx is stale
+		}, 0);
 	});
 	pi.on("session_shutdown", () => {
 		clearInterval(timer);
