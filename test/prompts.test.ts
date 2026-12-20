@@ -470,7 +470,7 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end.", "Started by lille-gubben.", "Verify wizard.", "Capacity.", "CI waits."]);
 	assert.match(prompt.body.replace(/\s+/g, " "), /Given a published ticket with no parent spec, treat it as a one-ticket spec: the ticket is the spec and its only ticket/);
 	assert.match(prompt.body.replace(/\s+/g, " "), /One ticket subagent at a time, in place of the skill's maximum concurrency: the 5-hour token quota is shared by every session on the machine\. Start the next once the running one is merged\. Before each, run lille-gubben's `capacity\.sh --ticket`/);
-	assert.match(prompt.body.replace(/\s+/g, " "), /exit 1 \(`verdict: hold`\) → one blocking wait in a single call, `sleep 600; <capacity\.sh> --ticket`, never rounds of check turns/);
+	assert.match(prompt.body.replace(/\s+/g, " "), /exit 1 \(`verdict: hold`\) → one blocking wait in a single call, `sleep 270; <capacity\.sh> --ticket`, a call under the harness.s 5-minute limit; repeat that call while it holds/);
 	// The spec PR's CI wait is a background job whose mail wakes the session (Pibbi #319).
 	assert.match(prompt.body.replace(/\s+/g, " "), /\*\*CI waits\.\*\* Wait for the spec PR's checks as `spec-branch` § 4 says: `ci-watch\.sh` in the background, then end your turn; its `ci #<pr>:` mail wakes you through Pibbi's nilsson-inbox extension \(without it, check in with `ci-watch\.sh --wait <pr>` in calls of at most 5 minutes\)\. Never a sleep or watch loop across turns\./);
 	assert.doesNotMatch(prompt.body, /as wide as the machine allows/);
