@@ -322,15 +322,17 @@ test("lille-gubben implements specs: it hands each ready spec to one implementat
 	assert.match(body, /\*\*Anything that needs a spec\*\*[^:]*: mail herr-nilsson `from lille-gubben: needs spec: <what>`; it starts a spec session with the user\. You never grill, write a spec or a ticket/);
 	assert.match(body, /record it as a kid \(`role: "spec"`\) so it does not dangle/);
 	assert.match(body, /\*\*New agent\*\* in the repo's workspace, spec sessions aside → roll-call it/);
-	// Amendment E: no fixed cap; capacity.sh decides.
-	assert.match(body, /There is no fixed number of sessions: the machine decides\. `<skill dir>\/capacity\.sh` prints one line and a verdict/);
+	// #314: a hard ceiling on implementation sessions, since the machine signals do not see the shared token quota.
+	assert.match(body, /At most `CAPACITY_SESSIONS_MAX` \(3\) implementation sessions run on this machine at once, each running one ticket subagent at a time: the 5-hour token quota is shared by every session, and the machine signals do not see it\. `<skill dir>\/capacity\.sh` prints one line and a verdict/);
+	assert.match(body, /It counts the implementation sessions \(the `herdr agent list` agents named `spec<n>-owner`\) and holds at the ceiling/);
+	assert.match(body, /Name the session exactly `spec<n>-owner`: capacity\.sh counts implementation sessions by that name/);
+	assert.doesNotMatch(body, /no fixed number of sessions|the machine decides|Many spec sessions, implementation sessions and tickets run at once/);
 	assert.match(body, /Run it at the start of every Drive pass and before you start any session\. While it says \*\*go\*\* and there is work you may start \(a spec the user said yes to, a standalone ticket\), start the next one in Priority order, then run it again\. On \*\*hold\*\*, put the rest on the board's `plan` with the hold's reason/);
 	assert.match(body, /Capacity is this machine's; work on another `herdr machine list` machine is not counted here/);
-	assert.doesNotMatch(body, /At most \*\*\d\*\*|at most \d (sessions|at once)|~3/);
 	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "spec #<n> <slug>" --no-focus/);
 	assert.match(body, /herdr agent start spec<n>-owner --kind pi --pane "\$pane"/);
 	assert.match(body, /herdr agent prompt spec<n>-owner "\/implement-spec <n> — started by lille-gubben-<repo>: you report to lille-gubben-<repo> with <mail> send lille-gubben-<repo> 'from spec<n>-owner: …'; never ask the user\. Past ~130k context, hand off to a fresh session at your next natural stop \(RESUME\.md\); a ticket subagent past it returns at its next natural stop with what is left, and a fresh one takes that over\. Review once, with verify_gate: no review subagent per ticket or per fix"/);
-	assert.match(body, /one fresh background subagent per ticket on the spec's integration branch, its one review \(`verify_gate` once every ticket is in; a later fix, a verify reject or a pulled PR included, reruns the gate, which re-reviews only a large follow-up\)/);
+	assert.match(body, /one fresh background subagent per ticket, one at a time, on the spec's integration branch, its one review \(`verify_gate` once every ticket is in; a later fix, a verify reject or a pulled PR included, reruns the gate, which re-reviews only a large follow-up\)/);
 	assert.match(body, /its ticket subagents escalate to it, never to you/);
 	assert.doesNotMatch(body, /grill-with-docs|\/to-spec|\/to-tickets|`ask:`|At most \*\*3\*\*|isolation: "worktree"|`resume: <ID>`|get_subagent_result|## Ticket tabs|## Dispatch|## Specs/);
 });
@@ -465,7 +467,9 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 	const rules = [...prompt.body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
 	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end.", "Started by lille-gubben.", "Verify wizard.", "Capacity."]);
 	assert.match(prompt.body.replace(/\s+/g, " "), /Given a published ticket with no parent spec, treat it as a one-ticket spec: the ticket is the spec and its only ticket/);
-	assert.match(prompt.body.replace(/\s+/g, " "), /Start the frontier as wide as the machine allows, not a fixed number at a time: before each new ticket subagent run lille-gubben's `capacity\.sh`/);
+	assert.match(prompt.body.replace(/\s+/g, " "), /One ticket subagent at a time, in place of the skill's maximum concurrency: the 5-hour token quota is shared by every session on the machine\. Start the next once the running one is merged\. Before each, run lille-gubben's `capacity\.sh --ticket`/);
+	assert.match(prompt.body.replace(/\s+/g, " "), /exit 1 \(`verdict: hold`\) → wait, then check again/);
+	assert.doesNotMatch(prompt.body, /as wide as the machine allows/);
 	// Communication follows the org chart: a session lille-gubben starts never reaches past it to the user.
 	const body = prompt.body.replace(/\s+/g, " ");
 	assert.match(body, /A kickoff saying `started by lille-gubben-<repo>` makes you its implementation session for this spec\. You report and escalate only to it/);
@@ -494,7 +498,7 @@ test("a spec the user verifies gets a verify wizard, a local env and a tab, and 
 	assert.match(lg, /A spec PR the user verifies before it merges: under `none`, or one `safe-only` would ask about, or any spec labelled `needs-human`/);
 	assert.match(lg, /a spec PR whose spec issue or PR carries it goes through Verify \*\*whatever the merge mode\*\*, `all` included; never queue it before the user approves\. The merge train pulls a queued PR labelled `needs-human` as a second guard/);
 	assert.match(lg, /reports `ready #<pr> verify: <wizard path>, <k> checks`, the wizard at `\$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.sh`/);
-	assert.match(lg, /while Capacity says go \(a local env counts as heavy load\) and the repo's `spin-up-local` supports another one at once/);
+	assert.match(lg, /while `<skill dir>\/capacity\.sh --ticket` says go \(a local env counts as heavy load, not as a session\) and the repo's `spin-up-local` supports another one at once/);
 	assert.match(lg, /`wt switch --no-cd --create --yes verify-<n> --base origin\/<head branch>`, and the repo's `spin-up-local` skill there/);
 	assert.match(lg, /herdr tab create --workspace <ws> --cwd <verify worktree> --label "verify #<n> <slug>" --no-focus/);
 	assert.match(lg, /VERIFY_URLS='<urls>' ENV_FILE=\$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.result bash -c '.* bash \$\{PI_CODING_AGENT_DIR:-\$HOME\/\.pi\/agent\}\/herr-nilsson\/<owner_repo>\.wizards\/verify-<n>\.sh; r \\\$\?'/);
