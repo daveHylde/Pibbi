@@ -75,7 +75,7 @@ test("the start tool opens the wizard tab: agent left, plan view top right, I/O 
 	const start = calls[5];
 	assert.deepEqual(start.slice(0, 7), ["herdr", "agent", "start", "wizard-retire-the-wg0-vpn", "--kind", "pi", "--pane"]);
 	assert.equal(start[7], "w1:p0");
-	assert.equal(start.length, 8, "started idle: `agent start` returns only once the first turn has ended");
+	assert.deepEqual(start.slice(8), ["--", "--mcp-project-servers", "allow"], "no approval dialog to swallow the prompt; started idle: `agent start` returns only once the first turn has ended");
 	const prompt = calls.find((c) => c[2] === "prompt")!;
 	assert.ok(prompt[4].startsWith(`Read ${join(dir, "brief.md")} first.`));
 	assert.match(prompt[4], /wizard_plan/);
@@ -111,6 +111,14 @@ test("a second wizard for the same goal gets its own state directory", async () 
 	for (let i = 0; i < 2; i++) await tools.get("wizard_start").execute("id", { goal: "Same goal" }, undefined, undefined, ctx("/w"));
 	assert.ok(existsSync(join(root, "same-goal", "plan.json")));
 	assert.ok(existsSync(join(root, "same-goal-2", "plan.json")));
+});
+
+test("the agent name of a long goal, numbered too, is one herdr accepts", async () => {
+	const { tools, calls } = load();
+	for (let i = 0; i < 2; i++) await tools.get("wizard_start").execute("id", { goal: "Move the production DNS zone to Cloudflare" }, undefined, undefined, ctx("/w"));
+	const names = calls.filter((c) => c[2] === "start").map((c) => c[3]);
+	assert.equal(new Set(names).size, 2);
+	for (const name of names) assert.ok(name.length <= 32, name);
 });
 
 test("a failing herdr call closes the half-built tab and reports the error", async () => {

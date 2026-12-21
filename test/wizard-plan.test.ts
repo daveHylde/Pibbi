@@ -15,7 +15,7 @@ const approved = (): Plan => applyOp(drafted(), { op: "approve" });
 
 test("a slug is the goal in lowercase words, and the state dir is under the overridable root", () => {
 	assert.equal(slugify("Retire the  wg0 VPN!"), "retire-the-wg0-vpn");
-	assert.equal(slugify("x".repeat(80)).length, 40);
+	assert.equal(slugify("x".repeat(80)).length, 22, "wizard-<slug>-99 fits herdr's 32-character agent names");
 	assert.equal(stateDir("a", { PIBBI_WIZARD_STATE: "/tmp/w" }), "/tmp/w/a");
 	assert.match(stateDir("a", { HOME: "/h" }), /^\/h\/\.local\/state\/pibbi\/wizards\/a$/);
 });
