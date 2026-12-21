@@ -161,7 +161,7 @@ const GUIDELINES: Record<string, string[]> = {
 		"PI_* environment variables hold the current model and session details.",
 		"Read files with read (offset/limit), not cat/sed -n; bash output over 80 lines or 4KB is cut to head+tail.",
 		// web and todo are lazy, so their rules ride on always-on bash.
-		"Read web pages and URLs with web_fetch (`enable_tools web`), not curl/wget; gh for GitHub.",
+		"Read web pages, docs and URLs with web_fetch (`enable_tools web`), not curl/wget; gh for GitHub issues, PRs and API data when available.",
 		"Use todo (`enable_tools todo`) for work with 3+ steps or a user-given task list: mark a task in_progress before starting it and completed right after, never while tests fail or work is partial.",
 	],
 	jev: [],
