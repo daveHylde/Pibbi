@@ -5,15 +5,15 @@ import { test } from "node:test";
 import { spawn } from "node:child_process";
 import wizard from "../extensions/wizard/index.ts";
 import { applyOp, readPlan, writePlan } from "../extensions/wizard/plan.ts";
+import { fakeStep } from "./fake-step.ts";
 import { pty } from "./pty.ts";
 import { tmpDir } from "./sandbox.ts";
 
 type Call = string[];
 
-/** A live process that looks like step.sh running step `id` of `dir`, with the `running` file it would leave. */
+/** {@link fakeStep}, with the `running` file it would leave. */
 function fakeHelper(dir: string, id: string) {
-	const child = spawn("bash", ["-c", "sleep 30; true", "/x/step.sh", dir, id], { stdio: "ignore" });
-	child.unref();
+	const child = fakeStep(dir, id);
 	writeFileSync(join(dir, "running"), `${id} ${child.pid}\n`);
 	return child;
 }

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { applyOp, newPlan, readPlan, renderPlan, runningStep, slugify, stateDir, writePlan, type Plan, type StepInput } from "../extensions/wizard/plan.ts";
 import { watchPlan } from "../extensions/wizard/view.ts";
 import { viewCommand } from "../extensions/wizard/index.ts";
+import { fakeStep } from "./fake-step.ts";
 import { tmpDir } from "./sandbox.ts";
 
 const step = (id: string, extra: object = {}) => ({ id, title: `Step ${id}`, actor: "agent" as const, why: `why ${id}`, verify: `verify ${id}`, risk: `risk ${id}`, ...extra });
@@ -210,9 +211,8 @@ test("a live pid that is not this wizard's step helper does not count as a runni
 	// after a reboot the pid of a stale `running` file may be anyone's
 	writeFileSync(join(dir, "running"), `1 ${process.pid}\n`);
 	assert.equal(runningStep(dir), undefined);
-	const helper = (of: string) => spawn("bash", ["-c", "sleep 30; true", "/x/step.sh", of, "1"], { stdio: "ignore" });
 	for (const [of, expected] of [["/another/wizard", undefined], [dir, "1"]] as const) {
-		const child = helper(of);
+		const child = fakeStep(of, "1");
 		writeFileSync(join(dir, "running"), `1 ${child.pid}\n`);
 		assert.equal(runningStep(dir), expected);
 		child.kill();
