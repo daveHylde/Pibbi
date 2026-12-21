@@ -41,7 +41,15 @@ esac
 `,
 		{ mode: 0o755 },
 	);
-	fs.writeFileSync(path.join(bin, "gh"), `#!/usr/bin/env bash\n[ "$1 $2" = "pr list" ] && cat "${T}/prs.json"\n`, { mode: 0o755 });
+	fs.writeFileSync(path.join(bin, "gh"), `#!/usr/bin/env bash
+case "$1 $2" in
+  "pr list") cat "${T}/prs.json" ;;
+  "api repos/{owner}/{repo}/issues/"*"/dependencies/blocked_by?per_page=100") n=\${2#*/issues/}; n=\${n%%/*}
+    [ -f "${T}/blockers-fail" ] && { echo "HTTP 502" >&2; exit 1; }
+    cat "${T}/blockers-$n.json" 2>/dev/null || echo "[]" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 });
 	const capacity = path.join(T, "capacity.sh");
 	fs.writeFileSync(capacity, `#!/usr/bin/env bash\nv=$(cat "${T}/verdict"); echo "sessions 0/3 · verdict: $v"; [ "$v" = go ]\n`, { mode: 0o755 });
 	const set = (s: { agents?: Agent[]; prs?: Pr[]; verdict?: string; plan?: (string | { item: string; short?: string })[]; adopted?: Kid[]; kids?: Kid[]; owners?: Record<string, string> }) => {
@@ -70,7 +78,7 @@ esac
 	};
 	const read = () => JSON.parse(fs.readFileSync(sessions, "utf8"));
 	set({ agents: [{ name: NILSSON, tab_id: "w1:t1", pane_id: "w1:p1" }], prs: [], verdict: "go", plan: [] });
-	return { T, repo, sessions, decisions, set, run, herdr, inbox, read, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), "") };
+	return { T, repo, sessions, decisions, set, run, herdr, inbox, read, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), ""), block: (n: number, blockers: { number: number; state: string }[]) => fs.writeFileSync(path.join(T, `blockers-${n}.json`), JSON.stringify(blockers)), failBlockers: () => fs.writeFileSync(path.join(T, "blockers-fail"), "") };
 }
 
 test("dispatch.sh starts the next plan item on go: a tab labelled #<n> <short>, the agent, the kickoff, and it lists it in the sessions file", () => {
@@ -117,6 +125,38 @@ test("dispatch.sh labels a tab #<n> alone with no short or title, and skips a sh
 	fs.writeFileSync(o.decisions, JSON.stringify({ version: 1, repo: "o/x", plan: [{ item: "Odd short here (#62)", short: 3 }] }));
 	assert.equal(o.run().code, 0);
 	assert.ok(o.herdr().includes(`tab create --workspace w1 --cwd ${o.repo} --label #62 Odd short here --no-focus`), "a number short is ignored: the title's words");
+});
+
+test("dispatch.sh skips a plan item with an open blocker for the next one, and starts it once its blockers close", () => {
+	const o = org();
+	const started = () => o.herdr().filter((c) => c.startsWith("agent start")).map((c) => c.split(" ")[2]);
+	o.set({ plan: ["Blocked (#12)", "Free (#14)"] });
+	o.block(12, [{ number: 11, state: "closed" }, { number: 14, state: "open" }]);
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(started(), ["spec14-owner"]);
+
+	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec14-owner" }] });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(started(), ["spec14-owner"], "only a blocked item is left: nothing starts");
+
+	o.block(12, [{ number: 11, state: "closed" }, { number: 14, state: "closed" }]);
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(started(), ["spec14-owner", "spec12-owner"]);
+	assert.deepEqual(o.inbox(), []);
+});
+
+test("dispatch.sh starts no plan item whose blockers it cannot read, and restarts a dead session whatever blocks it", () => {
+	const o = org();
+	o.set({ plan: ["Search (#14)"] });
+	o.failBlockers();
+	const r = o.run();
+	assert.equal(r.code, 0);
+	assert.match(r.out, /blockers of #14: HTTP 502/);
+	assert.deepEqual(o.herdr(), []);
+
+	o.set({ kids: [{ name: "spec14-owner", role: "implementation", issue: 14, state: "working" }] });
+	assert.equal(o.run().code, 0);
+	assert.ok(o.herdr().some((c) => c.startsWith("agent start spec14-owner")));
 });
 
 test("dispatch.sh holds on hold: nothing starts and the sessions file is unchanged", () => {

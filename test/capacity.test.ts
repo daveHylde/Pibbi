@@ -206,7 +206,7 @@ test("capacity.sh holds on a pause line in herr-nilsson's standing orders, --tic
 	fs.rmSync(dir, { recursive: true });
 });
 
-test("capacity.sh holds, --ticket included, once the 5-hour usage window is within the reserve; a stale or missing file is left out", () => {
+test("capacity.sh holds, --ticket included, once the 5-hour usage window is within the reserve; a missing, unreadable or stale file shows as unknown", () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "usage-"));
 	const usage = path.join(dir, "usage-window.json");
 	const env = { CAPACITY_USAGE: usage };
@@ -220,8 +220,12 @@ test("capacity.sh holds, --ticket included, once the 5-hour usage window is with
 	assert.equal(run({ psi: 5 }, env, ["--ticket"]).code, 1);
 	assert.equal(run({ psi: 5 }, { ...env, CAPACITY_RESERVE_PCT: "20" }).code, 0);
 	write(99, NOW - 60); // the window has reset since the file was written
-	assert.equal(run({ psi: 5 }, env).code, 0);
+	const unknown = "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · usage window unknown · verdict: go";
+	assert.equal(run({ psi: 5 }, env).out, unknown);
+	fs.writeFileSync(usage, "not json");
+	assert.equal(run({ psi: 5 }, env).out, unknown);
 	fs.rmSync(usage);
-	assert.equal(run({ psi: 5 }, env).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · verdict: go");
+	assert.equal(run({ psi: 5 }, env).out, unknown);
+	assert.equal(run({ psi: 5 }, env).code, 0);
 	fs.rmSync(dir, { recursive: true });
 });
