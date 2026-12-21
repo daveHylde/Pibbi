@@ -187,6 +187,43 @@ test_a_merge_lands_in_the_owner_inbox_and_an_unowned_one_goes_to_herr_nilsson() 
   true
 }
 
+# The stall of 2026-12-21: spec3155-owner and spec3183-owner, live but in no owners entry and with no pr on their kid,
+# never got merged #N.
+test_a_merge_finds_its_owner_by_owners_then_kid_branch_then_the_spec_session_inbox() {
+  setup_train
+  board sessions '{"version":1,"kids":[{"name":"spec5-owner","branch":"spec/5-x"},{"name":"spec6-owner","pr":12},{"name":"spec7-owner","pr":14,"inbox":"spec7-box"}],"owners":{"12":"kid-b","14":"herr-nilsson","15":"spec7-owner"}}'
+  for box in spec31-owner spec5-owner kid-b spec7-box; do
+    mkdir -p "$T/state/herr-nilsson/mail/$box/"{tmp,new,cur}; echo w1:p1 >"$T/state/herr-nilsson/mail/$box/pane"
+  done
+  echo "[$(pr 9 CLEAN), $(pr 11 CLEAN), $(pr 12 CLEAN), $(pr 13 CLEAN), $(pr 14 CLEAN), $(pr 15 CLEAN)]" >"$T/gh/prs.json"
+  checks 9 pass; checks 11 pass; checks 12 pass; checks 13 pass; checks 14 pass; checks 15 pass
+  run_bare() { PATH="$T/bin:$PATH" XDG_STATE_HOME="$T/state" PI_CODING_AGENT_DIR="$T/agent" bash "$TRAIN" --once >/dev/null 2>&1; }
+  run_bare
+  echo '[]' >"$T/gh/prs.json"
+  echo '{"state":"MERGED","headRefName":"spec/31-thing"}' >"$T/gh/view-9.json"
+  echo '{"state":"MERGED","headRefName":"spec/5-x"}' >"$T/gh/view-11.json"
+  echo '{"state":"MERGED","headRefName":"spec/6-y"}' >"$T/gh/view-12.json"
+  echo '{"state":"MERGED","headRefName":"spec/32-none"}' >"$T/gh/view-13.json"
+  echo '{"state":"MERGED","headRefName":"spec/7-a"}' >"$T/gh/view-14.json"; echo '{"state":"MERGED","headRefName":"fix/b"}' >"$T/gh/view-15.json"
+  run_bare
+  [ "$(grep -l 'merged #1[45]' "$T/state/herr-nilsson/mail/spec7-box/new/"*.msg | wc -l)" = 2 ] ||
+    fail "#14 (owners: herr-nilsson, kid holds it) and #15 (owners: spec7-owner) not both in spec7-owner's inbox: $(cat "$T/herdr.log")"
+  grep -q 'merged #9' "$T/state/herr-nilsson/mail/spec31-owner/new/"*.msg || fail "#9 not to spec31-owner, the spec branch's session"
+  grep -q 'merged #11' "$T/state/herr-nilsson/mail/spec5-owner/new/"*.msg || fail "#11 not to the kid on its branch"
+  grep -q 'merged #12' "$T/state/herr-nilsson/mail/kid-b/new/"*.msg || fail "#12 not to its owners entry first"
+  grep -q 'agent prompt herr-nilsson-r .*merged #13' "$T/herdr.log" || fail "#13 (spec32-owner has no inbox) not to herr-nilsson: $(cat "$T/herdr.log")"
+  grep -q 'spec32-owner\|spec6-owner' "$T/herdr.log" && fail "mailed a session with no claim: $(cat "$T/herdr.log")"
+  true
+}
+
+test_a_pulled_pr_on_a_spec_branch_goes_to_its_spec_session() {
+  setup_train
+  mkdir -p "$T/state/herr-nilsson/mail/spec31-owner/"{tmp,new,cur}; echo w1:p1 >"$T/state/herr-nilsson/mail/spec31-owner/pane"
+  echo "[$(pr 9 DIRTY | jq -c '.headRefName = "spec/31-thing"')]" >"$T/gh/prs.json"
+  run_train
+  grep -q 'pulled #9' "$T/state/herr-nilsson/mail/spec31-owner/new/"*.msg || fail "pull not to spec31-owner: $(cat "$T/herdr.log" 2>/dev/null)"
+}
+
 # status.json: the train's state for the work board (tingfinn).
 status() { jq -c "$1" "$T/state/merge-train/o_r/status.json"; }
 
@@ -241,6 +278,20 @@ test_ci_green_passes_when_the_latest_run_of_every_workflow_succeeded() {
   run_ci_green '[{"databaseId":3,"workflowName":"ci","status":"completed","conclusion":"success","createdAt":"2026-12-20T10:00:00Z"},{"databaseId":2,"workflowName":"ci","status":"completed","conclusion":"failure","createdAt":"2026-12-20T09:00:00Z"}]'
   [ "$RC" = 0 ] || fail "blocked a green head: $OUT"
   grep -qx 'run list --commit sha7 --json databaseId,workflowName,status,conclusion,createdAt' "$T/gh.log" || fail "did not ask for the head commit's runs: $(cat "$T/gh.log")"
+}
+
+# A workflow_run review attaches to main's SHA; on the head it is only a skipped review_requested run.
+test_ci_green_passes_a_skipped_or_neutral_review_run_beside_a_green_ci() {
+  setup_train
+  run_ci_green '[{"databaseId":3,"workflowName":"ci","status":"completed","conclusion":"success","createdAt":"2026-12-20T10:00:00Z"},{"databaseId":4,"workflowName":"Pi PR review","status":"completed","conclusion":"skipped","createdAt":"2026-12-20T11:00:00Z"},{"databaseId":5,"workflowName":"Lint","status":"completed","conclusion":"neutral","createdAt":"2026-12-20T11:00:00Z"}]'
+  [ "$RC" = 0 ] || fail "blocked on a skipped/neutral run: $OUT"
+}
+
+test_ci_green_blocks_a_head_whose_runs_were_all_skipped() {
+  setup_train
+  run_ci_green '[{"databaseId":4,"workflowName":"Pi PR review","status":"completed","conclusion":"skipped","createdAt":"2026-12-20T11:00:00Z"}]'
+  [ "$RC" != 0 ] || fail "passed a head with only skipped runs"
+  grep -q 'no CI run' <<<"$OUT" || fail "no reason given: $OUT"
 }
 
 test_ci_green_blocks_a_head_with_no_runs() {

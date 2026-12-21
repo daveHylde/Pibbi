@@ -12,8 +12,9 @@ and reported: queue it again once the human approves and the label is off.
 ## 1. Queue a PR
 
 Queue only a PR whose author has handed it over and stopped pushing: CI green, review findings fixed, no open threads.
-CI green means `ci-green.sh <N>` (beside this file) exits 0: the PR's head commit has runs and the latest run of every
-workflow completed with `success`. Mergeable state is not proof: an `UNSTABLE` PR whose runs were cancelled would
+CI green means `ci-green.sh <N>` (beside this file) exits 0: the PR's head commit has a successful run and the latest run of every
+workflow completed with `success`, `skipped` or `neutral` (a review workflow run on `workflow_run` attaches to main's
+commit, leaving the head only a skipped `review_requested` run). Mergeable state is not proof: an `UNSTABLE` PR whose runs were cancelled would
 merge before its CI ran. A cancelled run is re-run by the script (and blocks, so ask again once it finishes); a failed,
 running or missing one only blocks. Run it again before declaring a PR merged-ready.
 Then `gh pr merge <N> --squash --auto` (the repo's merge method if it is not squash). The branch is now the train's;
@@ -92,8 +93,9 @@ The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/sta
 
 ## 3. Act on its reports
 
-Reports arrive as messages `from merge-train (<repo>): …`, to the PR's owning session (the sessions file's kid or
-`owners`, then the decisions file's `adopted`), else to `--notify`, else to `herr-nilsson-<repo>`: into the receiver's inbox (a session's `inbox`, else its `name`) when it has claimed one with herr-nilsson's `mail.sh claim`, else typed into its agent's pane (by its `name`) with `herdr agent prompt`. One refused while the receiver waits on its user is resent next round.
+Reports arrive as messages `from merge-train (<repo>): …`, to the PR's owning session (the sessions file's `owners`,
+one naming herr-nilsson only after the sessions next, then its kid listing the PR or its branch, then the decisions file's `adopted`, then a `spec/<n>-…` branch's `spec<n>-owner`
+once it has claimed its inbox), else to `--notify`, else to `herr-nilsson-<repo>`: into the receiver's inbox (a session's `inbox`, else its `name`) when it has claimed one with herr-nilsson's `mail.sh claim`, else typed into its agent's pane (by its `name`) with `herdr agent prompt`. One refused while the receiver waits on its user is resent next round.
 
 - **merged #N**: the work is done. Close the author's session and `wt remove` its worktree (`-D` after a squash merge).
 - **pulled #N** (auto-merge is now off, the train has moved on to the next PR): hand the PR back to its author with the

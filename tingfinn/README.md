@@ -69,7 +69,7 @@ At the top, a dashboard of cards side by side, as many to a row as the pane hold
 
 - **Capacity** (with `--capacity`): the verdict, `● go` green or `▲ hold` red with its reasons, and bars for heavy
   slots busy (`+n` waiting), CPU pressure, memory in use with the GB free, and implementation sessions against their
-  ceiling (`specs k/max`); green, yellow when close, red past capacity.sh's limits. A line it cannot parse shows as is.
+  ceiling (`specs k/max`; a done or idle one counts only while its spec PR is open or its issue is on `plan`); green, yellow when close, red past capacity.sh's limits. A line it cannot parse shows as is.
 - **Merge mode** (with the board files): `all` green, `safe-only` yellow, `none` red, what it means and when it was set.
 - **Merge train**: `● running` with its start-to-stop window as a bar, `■ stopped` or `○ never run`; how many are queued and
   the next to land, the last merged and pulled, and a yellow `⚠` for each PR with auto-merge on that the train's
@@ -143,7 +143,7 @@ The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
 | `r`, `?`, `q` | Refresh, help, quit; with `--train`, quitting stops the train, asking first while PRs are queued; `ctrl+c` quits without asking |
 
 No key goes through a model to act. `M`, `a` and `t`'s note go to `herr-nilsson-<repo>` (lowercased), your PA. `x`'s
-note goes to the PR's owner, found in the merge train's order: the sessions file's session with that `pr`, then
+note goes to the PR's owner: the sessions file's session with that `pr`, then
 `owners`, then an adopted session with that `pr` (into its `inbox` when it has claimed one, else prompting its `name`), else herr-nilsson. `e` sends
 nothing itself; the gate mails what it mails. Both on this machine: into the receiver's inbox when it has claimed one (`mail.sh claim`, in `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/`), so nothing is typed into the input field you may be writing in, else through `herdr agent prompt`.
 
@@ -237,10 +237,11 @@ herr-nilsson.
   grilling (`grill-<slug>`) has `role: "spec"`, shown as `spec session` in `snapshot` and `spec:` before its title on
   the screen. An adopted session has no `role`. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch`, `tab`,
   `inbox` when unknown. The dispatcher adds an implementation session when it starts one (`tab` its `#<n> <short>` label, `inbox` its
-  name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR, and drops it once its agent is gone
+  name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR (recording the PR in `owners` unless it has an entry), and drops it once its agent is gone
   and the PR merged or closed, or with no spec PR its issue is off `plan` (else it closes the old `tab` and restarts
   it, relabelled); it lists a live `grill-<slug>` agent in the repo's workspace as a spec session.
-- `owners`: who holds an open PR no session lists (a session's name, `"herr-nilsson"`), by PR number. Optional.
+- `owners`: who holds a PR (a session's name, `"herr-nilsson"`), by PR number: herr-nilsson's entries for a PR no
+  session lists, and each kid's PR the dispatcher saw, kept after the kid is dropped. Optional.
 
 ## Develop
 
