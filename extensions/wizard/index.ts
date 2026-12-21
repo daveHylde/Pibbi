@@ -37,7 +37,7 @@ const TAIL_LINES = 40;
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 const KICKOFF =
-	"You are the wizard agent: this tab is yours, and the brief is attached. Wizard mode: first draft the whole plan with wizard_plan (op set) " +
+	"You are the wizard agent: this tab is yours. Wizard mode: first draft the whole plan with wizard_plan (op set) " +
 	"and ask the user to approve it (op approve). Run nothing before the user approves. Then take the steps in order: set a step running, " +
 	"run its agent commands with wizard_run (never read pane scrollback), let the user act through wizard_run too (human: an instruction they answer " +
 	"done or fail; secret and to: a value they paste; never ask for a secret in this chat), run its verify with wizard_run, and set it done only once the verify passes. " +
@@ -77,7 +77,7 @@ export function viewCommand(planFile: string, runtime = process.execPath, bun = 
 	return `${run} ${quote(VIEW)} ${quote(planFile)}`;
 }
 
-/** Opens the wizard's tab with its three panes and starts its agent on the brief, `files` and `prompt`. */
+/** Opens the wizard's tab with its three panes and starts its agent on the brief, `files` and `prompt`; closes the tab when any of that fails. */
 async function openTab(exec: Exec, dir: string, cwd: string, prompt: string, files: string[] = []): Promise<void> {
 	const slug = basename(dir);
 	const planFile = join(dir, "plan.json");
@@ -90,7 +90,9 @@ async function openTab(exec: Exec, dir: string, cwd: string, prompt: string, fil
 		await herdr(exec, "pane", "run", plan, viewCommand(planFile));
 		const io = await split(plan, "down");
 		writeFileSync(join(dir, "panes.json"), `${JSON.stringify({ agent, plan, io, tab: tab.tab.tab_id })}\n`);
-		await herdr(exec, "agent", "start", `wizard-${slug}`, "--kind", "pi", "--pane", agent, "--", ...[join(dir, "brief.md"), ...files].map((f) => `@${f}`), prompt);
+		// `agent start` returns once the agent is idle: started with a prompt, only after its whole first turn
+		await herdr(exec, "agent", "start", `wizard-${slug}`, "--kind", "pi", "--pane", agent);
+		await herdr(exec, "agent", "prompt", `wizard-${slug}`, `Read ${[join(dir, "brief.md"), ...files].join(" and ")} first. ${prompt}`);
 	} catch (e) {
 		await exec("herdr", ["tab", "close", tab.tab.tab_id], { timeout: 10000 });
 		throw e;
@@ -110,7 +112,7 @@ async function liveTabs(exec: Exec): Promise<(slug: string) => string | undefine
 }
 
 function resumePrompt(dir: string, plan: Plan): string {
-	const lines = [KICKOFF, `You are resuming this wizard after an interruption: plan.json is attached and ${join(dir, "stage.log")} holds what ran.`];
+	const lines = [KICKOFF, `You are resuming this wizard after an interruption: plan.json is its plan and ${join(dir, "stage.log")} holds what ran.`];
 	if (!plan.approved) lines.push("The plan is still a draft: show it and ask the user to approve it (op approve), drafting it first if it is empty.");
 	else {
 		const again = plan.steps.find((s) => s.status === "running");
