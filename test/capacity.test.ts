@@ -6,13 +6,16 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-// lille-gubben's capacity.sh against a fake /proc, heavy dir, heavy log and cgroup.
-const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/lille-gubben/capacity.sh");
+// herr-nilsson's capacity.sh against a fake /proc, heavy dir, heavy log, cgroup and `herdr agent list` output.
+const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson/capacity.sh");
 const NOW = Date.parse("2026-12-19T12:00:00") / 1000;
 
-type Fake = { psi?: number; memKb?: number; held?: number[]; queue?: { held: number; waiting: number }; log?: string[]; slice?: number };
+type Fake = { psi?: number; memKb?: number; held?: number[]; queue?: { held: number; waiting: number }; log?: string[]; slice?: number; agents?: string };
 
-function run(fake: Fake, env: Record<string, string> = {}) {
+// agents: the `herdr agent list` JSON text; absent → the source is unreadable.
+const agentList = (...names: (string | null)[]) => JSON.stringify({ id: "cli:agent:list", result: { agents: names.map((name) => ({ agent: "pi", name })) } });
+
+function run(fake: Fake, env: Record<string, string> = {}, args: string[] = [], cwd?: string) {
 	const T = fs.mkdtempSync(path.join(os.tmpdir(), "capacity-"));
 	const proc = path.join(T, "proc");
 	const heavy = path.join(T, "heavy");
@@ -40,8 +43,11 @@ function run(fake: Fake, env: Record<string, string> = {}) {
 	fs.writeFileSync(path.join(proc, "locks"), `${locks.join("\n")}\n`);
 	const log = path.join(T, "jobs.log");
 	if (fake.log) fs.writeFileSync(log, `${fake.log.join("\n")}\n`);
-	const r = spawnSync("bash", [SCRIPT], {
-		env: { ...process.env, CAPACITY_PROC: proc, CAPACITY_HEAVY_DIR: heavy, CAPACITY_HEAVY_LOG: log, CAPACITY_CGROUP: cg, CAPACITY_NOW: String(NOW), HEAVY_SLOTS: "2", ...env },
+	const agents = path.join(T, "agents.json");
+	if (fake.agents !== undefined) fs.writeFileSync(agents, fake.agents);
+	const r = spawnSync("bash", [SCRIPT, ...args], {
+		cwd,
+		env: { ...process.env, CAPACITY_PROC: proc, CAPACITY_HEAVY_DIR: heavy, CAPACITY_HEAVY_LOG: log, CAPACITY_CGROUP: cg, CAPACITY_AGENTS: agents, CAPACITY_NOW: String(NOW), CAPACITY_ORDERS: "/nonexistent/orders.md", CAPACITY_DECISIONS: "/nonexistent/decisions.json", CAPACITY_USAGE: "/nonexistent/usage.json", HEAVY_SLOTS: "2", ...env },
 		encoding: "utf8",
 	});
 	fs.rmSync(T, { recursive: true, force: true });
@@ -52,23 +58,23 @@ const job = (at: string, waited: number) => `2026-12-19 ${at} slot=1 others=0 wa
 
 test("capacity.sh says go with one line naming every signal while the machine has headroom", () => {
 	const r = run({ psi: 12, memKb: 36700160, held: [1], log: [job("11:50:00", 0), job("11:55:00", 4)], slice: 22 * 1073741824 });
-	assert.equal(r.out, "heavy 1/2 busy, 0 waiting, recent wait 0s · cpu psi some avg60 12% · mem avail 35G · agents.slice 22G · verdict: go");
+	assert.equal(r.out, "heavy 1/2 busy, 0 waiting, recent wait 0s · cpu psi some avg60 12% · mem avail 35G · agents.slice 22G · usage window unknown · verdict: go");
 	assert.equal(r.code, 0);
 	assert.equal(r.err, "");
 });
 
 test("capacity.sh holds while heavy jobs wait in line, naming the reason", () => {
 	const r = run({ psi: 5, memKb: 36700160, held: [1, 2], queue: { held: 1, waiting: 2 } });
-	assert.equal(r.out, "heavy 2/2 busy, 3 waiting · cpu psi some avg60 5% · mem avail 35G · verdict: hold (heavy line)");
+	assert.equal(r.out, "heavy 2/2 busy, 3 waiting · cpu psi some avg60 5% · mem avail 35G · usage window unknown · verdict: hold (heavy line)");
 	assert.equal(r.code, 1);
 });
 
 test("capacity.sh holds on long recent heavy waits, CPU pressure and low memory; old log lines do not count", () => {
 	const waits = [job("11:40:00", 120), job("11:45:00", 90), job("11:50:00", 80), job("10:00:00", 0), job("11:55:00", 0)];
 	const r = run({ psi: 72, memKb: 5 * 1048576, log: waits });
-	assert.equal(r.out, "heavy 0/2 busy, 0 waiting, recent wait 80s · cpu psi some avg60 72% · mem avail 5G · verdict: hold (heavy waits 80s, cpu psi 72%, mem 5G)");
+	assert.equal(r.out, "heavy 0/2 busy, 0 waiting, recent wait 80s · cpu psi some avg60 72% · mem avail 5G · usage window unknown · verdict: hold (heavy waits 80s, cpu psi 72%, mem 5G)");
 	assert.equal(r.code, 1);
-	assert.equal(run({ log: [job("09:00:00", 500)] }).out, "heavy 0/2 busy, 0 waiting · verdict: go");
+	assert.equal(run({ log: [job("09:00:00", 500)] }).out, "heavy 0/2 busy, 0 waiting · usage window unknown · verdict: go");
 });
 
 test("capacity.sh thresholds follow the environment", () => {
@@ -76,10 +82,150 @@ test("capacity.sh thresholds follow the environment", () => {
 	assert.match(r.out, /verdict: hold \(heavy waits 20s, cpu psi 30%, mem 20G\)$/);
 });
 
-test("capacity.sh leaves out what it cannot read and never fails", () => {
-	const r = spawnSync("bash", [SCRIPT], { env: { ...process.env, CAPACITY_PROC: "/nonexistent", CAPACITY_HEAVY_DIR: "/nonexistent", CAPACITY_CGROUP: "/nonexistent" }, encoding: "utf8" });
-	assert.equal(r.stdout.trim(), "verdict: go");
+test("capacity.sh counts the local implementation sessions (spec<n>-owner) against CAPACITY_SESSIONS_MAX (default 10)", () => {
+	const under = run({ psi: 5, agents: agentList("spec12-owner", "herr-nilsson-r", null, "spec3-owner-old", "xspec4-owner", "spec-owner") });
+	assert.equal(under.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 1/10 · usage window unknown · verdict: go");
+	assert.equal(under.code, 0);
+	const at = run({ psi: 5, agents: agentList(...Array.from({ length: 10 }, (_, i) => `spec${i + 1}-owner`)) });
+	assert.equal(at.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 10/10 · usage window unknown · verdict: hold (sessions 10/10)");
+	assert.equal(at.code, 1);
+	const over = run({ psi: 72, agents: agentList("spec1-owner", "spec2-owner", "spec3-owner") }, { CAPACITY_SESSIONS_MAX: "2" });
+	assert.equal(over.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 72% · sessions 3/2 · usage window unknown · verdict: hold (cpu psi 72%, sessions 3/2)");
+	assert.equal(over.code, 1);
+	assert.equal(run({ agents: agentList() }).out, "heavy 0/2 busy, 0 waiting · sessions 0/10 · usage window unknown · verdict: go");
+});
+
+// The stall of 2026-12-21: 5/3 with 4 sessions finished (agent done or idle, spec merged or off plan) held all new work.
+test("capacity.sh counts a done or idle session only while its spec PR is open or its issue is on plan", () => {
+	const T = fs.mkdtempSync(path.join(os.tmpdir(), "capacity-board-"));
+	try {
+		const agents = JSON.stringify({ result: { agents: [
+			{ name: "spec1-owner", agent_status: "working" },
+			{ name: "spec2-owner", agent_status: "blocked" },
+			{ name: "spec3-owner", agent_status: "done" },
+			{ name: "spec4-owner", agent_status: "idle" },
+			{ name: "spec5-owner", agent_status: "done" },
+			{ name: "spec6-owner", agent_status: "idle" },
+		] } });
+		const prs = path.join(T, "prs.json");
+		const decisions = path.join(T, "decisions.json");
+		fs.writeFileSync(prs, JSON.stringify([{ headRefName: "spec/3-open" }, { headRefName: "fix/6-not-a-spec" }]));
+		fs.writeFileSync(decisions, JSON.stringify({ version: 1, plan: [{ item: "Search (#4, parallel with #5)" }, { item: 7 }] }));
+		const env = { CAPACITY_PRS: prs, CAPACITY_DECISIONS: decisions, CAPACITY_SESSIONS_MAX: "3" };
+		assert.equal(run({ psi: 5, agents }, env).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 4/3 · usage window unknown · verdict: hold (sessions 4/3)");
+		const finished = JSON.stringify({ result: { agents: [
+			{ name: "spec1-owner", agent_status: "working" },
+			...[5, 6, 8, 9].map((n) => ({ name: `spec${n}-owner`, agent_status: n % 2 ? "done" : "idle" })),
+		] } });
+		assert.equal(run({ psi: 5, agents: finished }, env).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 1/3 · usage window unknown · verdict: go");
+		// An unreadable PR list leaves a finished-looking session counted: it may hold an open PR.
+		assert.equal(run({ psi: 5, agents: finished }, { ...env, CAPACITY_PRS: path.join(T, "missing.json") }).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 5/3 · usage window unknown · verdict: hold (sessions 5/3)");
+	} finally {
+		fs.rmSync(T, { recursive: true, force: true });
+	}
+});
+
+test("capacity.sh reads open spec PRs from gh and the plan from the checkout's decisions file by default", () => {
+	const T = fs.mkdtempSync(path.join(os.tmpdir(), "capacity-default-"));
+	try {
+		const repo = path.join(T, "repo");
+		const bin = path.join(T, "bin");
+		const agentDir = path.join(T, "agent");
+		fs.mkdirSync(repo);
+		fs.mkdirSync(bin);
+		fs.mkdirSync(path.join(agentDir, "herr-nilsson"), { recursive: true });
+		spawnSync("git", ["init", "-q", repo]);
+		spawnSync("git", ["-C", repo, "remote", "add", "origin", "git@github.com:o/r.git"]);
+		fs.writeFileSync(path.join(agentDir, "herr-nilsson", "o_r.decisions.json"), JSON.stringify({ version: 1, plan: [{ item: "Search (#4)" }] }));
+		fs.writeFileSync(path.join(bin, "gh"), `#!/bin/bash\n[ "$*" = "pr list --state open --limit 200 --json headRefName" ] && echo '[{"headRefName":"spec/3-x"}]'\n`, { mode: 0o755 });
+		const agents = JSON.stringify({ result: { agents: [3, 4, 5].map((n) => ({ name: `spec${n}-owner`, agent_status: "done" })) } });
+		const r = run({ psi: 5, agents }, { PATH: `${bin}:${process.env.PATH}`, PI_CODING_AGENT_DIR: agentDir, CAPACITY_DECISIONS: "" }, [], repo);
+		assert.equal(r.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 2/10 · usage window unknown · verdict: go");
+	} finally {
+		fs.rmSync(T, { recursive: true, force: true });
+	}
+});
+
+// The user's cap of 5 lived only on tingfinn's command line and fell back to 3 on every restart.
+test("capacity.sh takes the session cap from the decisions file's capacity.sessions_max; the environment overrides it; neither set, 10", () => {
+	const T = fs.mkdtempSync(path.join(os.tmpdir(), "capacity-cap-"));
+	try {
+		const decisions = path.join(T, "decisions.json");
+		fs.writeFileSync(decisions, JSON.stringify({ version: 1, capacity: { sessions_max: 7 }, plan: [] }));
+		const agents = agentList("spec1-owner", "spec2-owner", "spec3-owner");
+		const r = run({ psi: 5, agents }, { CAPACITY_DECISIONS: decisions });
+		assert.equal(r.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 3/7 · usage window unknown · verdict: go");
+		assert.equal(run({ psi: 5, agents }, { CAPACITY_DECISIONS: decisions, CAPACITY_SESSIONS_MAX: "2" }).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 3/2 · usage window unknown · verdict: hold (sessions 3/2)");
+		fs.writeFileSync(decisions, JSON.stringify({ capacity: { sessions_max: 4.9 } }));
+		assert.match(run({ psi: 5, agents }, { CAPACITY_DECISIONS: decisions }).out, /sessions 3\/4 · usage window unknown · verdict: go/);
+		for (const body of ['{"version":1}', '{"capacity":{"sessions_max":"lots"}}', '{"capacity":{"sessions_max":0}}', '{"capacity":{"sessions_max":0.5}}', "not json"]) {
+			fs.writeFileSync(decisions, body);
+			assert.match(run({ psi: 5, agents }, { CAPACITY_DECISIONS: decisions }).out, /sessions 3\/10 · usage window unknown · verdict: go/, body);
+		}
+	} finally {
+		fs.rmSync(T, { recursive: true, force: true });
+	}
+});
+
+test("capacity.sh --ticket shows the sessions but skips their ceiling; other holds still count", () => {
+	const full = agentList("spec1-owner", "spec2-owner", "spec3-owner", "spec4-owner");
+	const r = run({ psi: 5, agents: full }, { CAPACITY_SESSIONS_MAX: "3" }, ["--ticket"]);
+	assert.equal(r.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 4/3 · usage window unknown · verdict: go");
+	assert.equal(r.code, 0);
+	assert.equal(run({ psi: 72, agents: full }, { CAPACITY_SESSIONS_MAX: "3" }, ["--ticket"]).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 72% · sessions 4/3 · usage window unknown · verdict: hold (cpu psi 72%)");
+});
+
+test("capacity.sh leaves out sessions when the agent list is unreadable", () => {
+	for (const agents of [undefined, "not json", '{"result":{}}']) {
+		const r = run({ psi: 5, agents });
+		assert.equal(r.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · usage window unknown · verdict: go", `agents ${agents}`);
+		assert.equal(r.err, "");
+	}
+});
+
+test("capacity.sh leaves out what it cannot read, the usage window but as unknown, and never fails", () => {
+	const r = spawnSync("bash", [SCRIPT], { env: { ...process.env, CAPACITY_PROC: "/nonexistent", CAPACITY_HEAVY_DIR: "/nonexistent", CAPACITY_CGROUP: "/nonexistent", CAPACITY_AGENTS: "/nonexistent", CAPACITY_USAGE: "/nonexistent" }, encoding: "utf8" });
+	assert.equal(r.stdout.trim(), "usage window unknown · verdict: go");
 	assert.equal(r.status, 0);
 	assert.equal(r.stderr, "");
 	assert.ok(fs.statSync(SCRIPT).mode & 0o100, "capacity.sh is executable");
+});
+
+test("capacity.sh holds on a pause line in herr-nilsson's standing orders, --ticket included; no pause line goes", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orders-"));
+	const orders = path.join(dir, "o.orders.md");
+	const env = { CAPACITY_ORDERS: orders };
+	fs.writeFileSync(orders, "- rule: no force pushes\n- pause: the user asked to stop for the night\n");
+	const held = run({ psi: 5 }, env);
+	assert.equal(held.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · usage window unknown · verdict: hold (paused)");
+	assert.equal(held.code, 1);
+	assert.equal(run({ psi: 5 }, env, ["--ticket"]).code, 1);
+	fs.writeFileSync(orders, "- rule: no force pushes\n- note: pause is mentioned, not ordered\n");
+	assert.equal(run({ psi: 5 }, env).code, 0);
+	assert.equal(run({ psi: 5 }, env, ["--ticket"]).code, 0);
+	fs.rmSync(dir, { recursive: true });
+});
+
+test("capacity.sh holds, --ticket included, once the 5-hour usage window is within the reserve; a missing, unreadable or stale file shows as unknown", () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "usage-"));
+	const usage = path.join(dir, "usage-window.json");
+	const env = { CAPACITY_USAGE: usage };
+	const write = (pct: number, resets: number) => fs.writeFileSync(usage, JSON.stringify({ used_percentage: pct, resets_at: resets }));
+	write(40, NOW + 3600);
+	assert.equal(run({ psi: 5 }, env).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · usage window 40% · verdict: go");
+	write(75, NOW + 3600);
+	const held = run({ psi: 5 }, env);
+	assert.equal(held.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · usage window 75% · verdict: hold (usage window 75%, reserve 30%)");
+	assert.equal(held.code, 1);
+	assert.equal(run({ psi: 5 }, env, ["--ticket"]).code, 1);
+	assert.equal(run({ psi: 5 }, { ...env, CAPACITY_RESERVE_PCT: "20" }).code, 0);
+	write(99, NOW - 60); // the window has reset since the file was written
+	const unknown = "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · usage window unknown · verdict: go";
+	assert.equal(run({ psi: 5 }, env).out, unknown);
+	fs.writeFileSync(usage, "not json");
+	assert.equal(run({ psi: 5 }, env).out, unknown);
+	fs.rmSync(usage);
+	assert.equal(run({ psi: 5 }, env).out, unknown);
+	assert.equal(run({ psi: 5 }, env).code, 0);
+	fs.rmSync(dir, { recursive: true });
 });

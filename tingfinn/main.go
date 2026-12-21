@@ -32,15 +32,14 @@ func main() {
 		fs.PrintDefaults()
 	}
 	repo := fs.String("repo", "", "repository as owner/name (default: the current directory's)")
-	path := fs.String("nilsson", "", "lille-gubben's board JSON (schema: README.md)")
-	oldPath := fs.String("nilson", "", "old name of --nilsson, accepted for one release")
-	script := fs.String("train", "", "merge-train.sh to run as this board's child, reporting to lille-gubben (run from the repo's checkout)")
-	capacity := fs.String("capacity", "", "lille-gubben's capacity.sh: show the machine's capacity line on the board")
+	decisions := fs.String("decisions", "", "herr-nilsson's decisions file (schema: README.md)")                                                                                                // coverage-ignore: main has no test; dash tests drive both paths through New
+	sessions := fs.String("sessions", "", "the dispatcher's sessions file (schema: README.md)")                                                                                                 // coverage-ignore: main has no test; dash tests drive both paths through New
+	script := fs.String("train", "", "merge-train.sh to run as this board's child, reporting each PR to its owning session, else herr-nilsson (run from the repo's checkout)")                  // coverage-ignore: main has no test
+	dispatch := fs.String("dispatch", "", "herr-nilsson's dispatch.sh to run as this board's child, starting the plan's work (needs --decisions and --sessions; run from the repo's checkout)") // coverage-ignore: main has no test
+	capacity := fs.String("capacity", "", "herr-nilsson's capacity.sh: show the machine's capacity line on the board")                                                                          // coverage-ignore: main has no test
+	project := fs.Int("project", 0, "the GitHub project number of the priority board (default: the repo's lowest-numbered open linked project)")                                                // coverage-ignore: main has no test
 	remind := fs.Duration("remind", dash.DefaultRemind, "re-ping the user about the top waiting item this often; 0 = never")
 	_ = fs.Parse(args)
-	if *path == "" {
-		*path = *oldPath
-	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	name, err := gh.New(gh.ExecRunner{}, *repo).ResolveRepo(ctx)
@@ -52,7 +51,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "tingfinn: cannot resolve repository: %v\n(run inside a GitHub repo or pass --repo owner/name)\n", err)
 		os.Exit(1)
 	}
-	m := dash.New(gh.New(gh.ExecRunner{}, name), name, *path)
+	c := gh.New(gh.ExecRunner{}, name)            // coverage-ignore: main has no test
+	c.Project = *project                          // coverage-ignore: main has no test
+	m := dash.New(c, name, *decisions, *sessions) // coverage-ignore: main has no test; dash tests drive both paths through New
 	m.CapacityScript = *capacity
 	if snapshot {
 		fmt.Print(m.Snapshot())
@@ -60,12 +61,22 @@ func main() {
 	}
 	m.Remind = *remind
 	p := tea.NewProgram(m, tea.WithAltScreen())
-	stopTrain := func() {}
+	stopTrain, stopDispatch := func() {}, func() {} // coverage-ignore: main has no test
 	if *script != "" {
 		m.RunsTrain = true
+		m.ReadyGate = filepath.Join(filepath.Dir(*script), "ready-gate.sh") // coverage-ignore: main has no test; dash tests set ReadyGate
 		stopTrain = runTrain(*script, name, p)
 	}
+	if *dispatch != "" { // coverage-ignore: main has no test; the supervision is train.Supervise's, tested there
+		if *decisions == "" || *sessions == "" { // coverage-ignore: main has no test
+			fmt.Fprintln(os.Stderr, "tingfinn: --dispatch needs --decisions and --sessions") // coverage-ignore: main has no test
+			os.Exit(2)                                                                       // coverage-ignore: main has no test
+		} // coverage-ignore: main has no test
+		stopDispatch = runDispatch(*dispatch, name, *decisions, *sessions, p) // coverage-ignore: main has no test
+		m.Watch = true                                                        // coverage-ignore: main has no test; watch_test.go drives the watch
+	}
 	_, err = p.Run()
+	stopDispatch() // coverage-ignore: main has no test
 	stopTrain()
 	fmt.Print("\x1b[?7h") // the view turns line wrap off; give the terminal it back
 	if err != nil {
@@ -83,8 +94,27 @@ func runTrain(script, repo string, p *tea.Program) func() {
 		fmt.Fprintln(os.Stderr, "tingfinn: merge train:", err)
 		return func() {}
 	}
-	cfg := train.Config{Script: script, Notify: nilsson.LilleGubbenAgent(repo), Dir: dir,
+	cfg := train.Config{Script: script, Notify: nilsson.NilssonAgent(repo), Dir: dir, // coverage-ignore: main has no test; the train resolves each PR's owner, herr-nilsson the fallback
 		Log: filepath.Join(state, "train.log"), Retry: 30 * time.Second}
+	return supervise(cfg, p) // coverage-ignore: main has no test
+}
+
+// runDispatch starts the dispatcher under the same supervision as the train,
+// reporting to herr-nilsson; the func it returns stops it and waits for it.
+func runDispatch(script, repo, decisions, sessions string, p *tea.Program) func() { // coverage-ignore: main has no test
+	dir, _ := os.Getwd()                                                                // coverage-ignore: main has no test
+	if err := os.MkdirAll(filepath.Dir(nilsson.DispatchLog(repo)), 0o755); err != nil { // coverage-ignore: main has no test
+		fmt.Fprintln(os.Stderr, "tingfinn: dispatcher:", err) // coverage-ignore: main has no test
+		return func() {}                                      // coverage-ignore: main has no test
+	}
+	return supervise(train.Config{Name: "dispatcher", Script: script, Notify: nilsson.NilssonAgent(repo), // coverage-ignore: main has no test
+		Args: []string{"--decisions", decisions, "--sessions", sessions}, Dir: dir, // coverage-ignore: main has no test
+		Log: nilsson.DispatchLog(repo), Retry: 30 * time.Second}, p) // coverage-ignore: main has no test
+}
+
+// supervise runs cfg's script until the func it returns is called, its notes
+// going to p's status line; that func stops it and waits for it.
+func supervise(cfg train.Config, p *tea.Program) func() { // coverage-ignore: main has no test; train.Supervise is tested
 	cx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	wg.Add(1)

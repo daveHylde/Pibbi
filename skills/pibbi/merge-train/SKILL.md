@@ -12,8 +12,37 @@ and reported: queue it again once the human approves and the label is off.
 ## 1. Queue a PR
 
 Queue only a PR whose author has handed it over and stopped pushing: CI green, review findings fixed, no open threads.
+CI green means `ci-green.sh <N>` (beside this file) exits 0: the PR's head commit has a successful run and the latest run of every
+workflow completed with `success`, `skipped` or `neutral` (a review workflow run on `workflow_run` attaches to main's
+commit, leaving the head only a skipped `review_requested` run). Mergeable state is not proof: an `UNSTABLE` PR whose runs were cancelled would
+merge before its CI ran. A cancelled run is re-run by the script (and blocks, so ask again once it finishes); a failed,
+running or missing one only blocks. Run it again before declaring a PR merged-ready.
 Then `gh pr merge <N> --squash --auto` (the repo's merge method if it is not squash). The branch is now the train's;
 nobody else pushes to it or runs `gh pr update-branch` on it.
+
+### The ready gate
+
+Under `/herr-nilsson`, `ready-gate.sh [--yes] <N>` (beside this file, run from the repo's checkout) does step 1 and
+applies the run's merge mode, with no model: an implementation session runs it on its own PR, and tingfinn's `e` runs
+it with `--yes`, the user's override of the mode. It reads the mode from `merge_mode.mode` in the decisions file,
+`<agent dir>/herr-nilsson/<owner_repo>.decisions.json` (no file or no mode counts as `none`). It prints one line whose
+first word is the outcome, and exits with that outcome's code:
+
+| Exit | Stdout | When | Then |
+|---|---|---|---|
+| 0 | `queued #N: …` | CI green, no unresolved thread, and the mode allows it (`all`; `safe-only` with no risky path; any mode with `--yes`) | it ran `gh pr merge <N> --squash --auto`; the train has it |
+| 1 | `not-ready #N: CI: …; <k> unresolved review threads` | `ci-green.sh` exits 1 (it names each failing, running or missing run) or a review thread is open | fix what it names, run the gate again |
+| 3 | `decide #N: …` | mode `none` (or unset), or `safe-only` and the PR touches a risky path | it mailed `herr-nilsson-<repo>` `decide: merge #N? …`; wait for the yes |
+| 4 | `verify #N: …` | `needs-human` on the PR, on its spec issue (branch `spec/<n>-…`) or on an issue it closes, whatever the mode, `--yes` included | run your verify round; nothing is queued |
+| 2 | (stderr) | bad arguments, or `gh` (in `ci-green.sh` too), the queue or the mail failed | |
+
+Readiness is checked first, so `verify` and `decide` come only for a ready PR. `safe-only`'s risky paths are built in,
+with no per-repo override: migrations (`*migrat*`), CI config (`.github/`, `.gitlab-ci.yml`, `.circleci/`,
+`.buildkite/`, Azure Pipelines, Jenkinsfile), infra and deploy (`infra/`, `*deploy*`, Terraform, Bicep, `k8s/`,
+`helm/`, `charts/`, Dockerfiles, compose files), dependency manifests and lockfiles (npm, Bun, Yarn, pnpm, Go, Cargo,
+Python, Ruby, .NET, Maven, Gradle, Composer, Nix) and auth and secrets (`*auth*`, `*secret*`, `*credential*`,
+`*password*`, `.env` files, `.pem`, `.key`). The globs are in the script's `risky`. A deleted public API is not
+detected.
 
 ## 2. Start the train
 
@@ -25,9 +54,11 @@ echo $! > /tmp/merge-train-<repo>.pid
 ```
 
 It keeps running while the queue is empty, for 12 hours (`--hours`). Check it with `kill -0 $(cat <pid file>)` and
-`tail` on the log; restart it the same way if it has stopped. Without herdr, drop `--notify` and read the log.
+`tail` on the log; restart it the same way if it has stopped. Each report goes to the PR's owner on the board
+(see the script's header), and to `--notify` only when the PR has none; without `--notify` an unowned PR's report goes
+to `herr-nilsson-<repo>`. Without herdr, read the log.
 Under `/herr-nilsson`, the work board (tingfinn `--train`) runs the train as its child instead, reporting to
-lille-gubben, and stops it when it quits.
+herr-nilsson for PRs no session owns, and stops it when it quits.
 
 ### status.json
 
@@ -45,7 +76,7 @@ The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/sta
   "started_at": "2026-12-18T08:00:00Z",
   "stops_at": "2026-12-18T20:00:00Z",
   "queue": [
-    { "pr": 42, "title": "Add feature", "merge_state": "BLOCKED", "ci": "running", "notify": "lille-gubben-r" }
+    { "pr": 42, "title": "Add feature", "merge_state": "BLOCKED", "ci": "running", "notify": "herr-nilsson-r" }
   ],
   "next": 42,
   "last_merged": { "pr": 40, "at": "2026-12-18T09:30:00Z" },
@@ -62,7 +93,9 @@ The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/sta
 
 ## 3. Act on its reports
 
-Reports arrive as messages `from merge-train (<repo>): …`: into your inbox when you have claimed one with herr-nilsson's `mail.sh claim`, else typed into your pane with `herdr agent prompt`. One refused while you wait on your user is resent next round.
+Reports arrive as messages `from merge-train (<repo>): …`, to the PR's owning session (the sessions file's `owners`,
+one naming herr-nilsson only after the sessions next, then its kid listing the PR or its branch, then the decisions file's `adopted`, then a `spec/<n>-…` branch's `spec<n>-owner`
+once it has claimed its inbox), else to `--notify`, else to `herr-nilsson-<repo>`: into the receiver's inbox (a session's `inbox`, else its `name`) when it has claimed one with herr-nilsson's `mail.sh claim`, else typed into its agent's pane (by its `name`) with `herdr agent prompt`. One refused while the receiver waits on its user is resent next round.
 
 - **merged #N**: the work is done. Close the author's session and `wt remove` its worktree (`-D` after a squash merge).
 - **pulled #N** (auto-merge is now off, the train has moved on to the next PR): hand the PR back to its author with the

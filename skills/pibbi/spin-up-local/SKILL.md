@@ -37,6 +37,7 @@ Check each port first: `ss -ltnp "sport = :<port>"`.
 The **state dir** is `${XDG_STATE_HOME:-$HOME/.local/state}/spin-up-local/<repo>/<branch>` (`/` → `-`). Start each service detached, in its own process group:
 
 ```bash
+checkout=$(git rev-parse --show-toplevel); state=${XDG_STATE_HOME:-$HOME/.local/state}/spin-up-local/<repo>/<branch>; mkdir -p "$state"
 cd "$checkout/<dir>" && setsid nohup <cmd> > "$state/<svc>.log" 2>&1 < /dev/null &
 echo $! > "$state/<svc>.pid"
 ```

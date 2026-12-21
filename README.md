@@ -58,8 +58,10 @@ and Pibbi leaves it alone.
   all ten rules, LSP/DAP, jev), `designer` as the second preset.
 - **Provider-agnostic**: Pibbi ships no provider of its own; profiles name
   the relays you already use, and account-bound providers stay in your own config.
-- **Subagents inherit the session**: same provider/profile, same thinking
-  level; a dispatch never pins `haiku`/`sonnet`/`opus` or a literal model.
+- **Subagents run on the least capable tier that fits**: cheap for routine
+  work, standard for tickets, strong for design, hard bugs and review; a tier
+  your profile leaves unset inherits the session, and a dispatch never pins
+  `haiku`/`sonnet`/`opus`.
 - **Sitrep output** with status marks rendered as Nerd Font icons.
 - **One transcript, owned**: an icon-led row per tool call with its
   `reasoning` phrase, framed messages in the same column, `ctrl+o` expansion
@@ -112,8 +114,8 @@ and Pibbi leaves it alone.
   present and installs the missing ones with your consent; nothing else depends
   on them.
 - **Optional, for `/herr-nilsson`'s work board:** Go 1.24 or newer. The first
-  `/herr-nilsson` builds `tingfinn` with it; without Go herr-nilsson and
-  lille-gubben run without tingfinn, the board.
+  `/herr-nilsson` builds `tingfinn` with it; without Go herr-nilsson runs without
+  tingfinn, the board, and with it the merge train and the dispatcher.
 - **Optional, for [copy-last](#copy-last):** one clipboard tool — `wl-copy`
   (Wayland), `xclip` (X11), `termux-clipboard-set` (Termux); macOS and WSL have
   one built in. Pibbi picks whichever fits your session and never installs it.
@@ -199,22 +201,22 @@ every run. Sections are mutated, not the whole prompt, so Pi patches only what
 changed and the prompt cache survives — and turning one rule off costs one
 section, not all of them.
 
-Exactly these ten rules ship. Nine are on by default and stay under 4.5 KB of
+Exactly these ten rules ship. Nine are on by default and stay under 5600 B of
 always-on context (`test/core-rules.test.ts`); `retro-notes` is opt-in and adds
 one line. Your own `AGENTS.md` need hold only personal rules.
 
 | Id | Section tag | Rule |
 | --- | --- | --- |
 | `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean. After a merge to main, a repo's local binary is rebuilt from the main checkout. |
-| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. |
+| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. On a usage-limit or rate-limit error, stop, report the reset time and never retry. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; a skill's markdown question format (grilling's `❓ Q1 … ➡️`) becomes one card per question, recommended answer first; offer `grill-me`/`grill-with-docs` only when the task is unclear; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ says where the session stands and suggests the agent's next step as a command you could send (`PR merged — next /retro`), never a task for you. |
-| `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch subagents with no model override — they inherit the session's provider, model and custom thinking level; pin a model only when the task demands that exact model. |
-| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes, open reading goes to Explore or Researcher; run the repo's checks while working; the verify gate reviews once, at ship. |
+| `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch each subagent on the least capable tier that fits — cheap for routine work, standard for tickets, strong for design, hard bugs and review; a tier the active profile sets is passed as the dispatch's model (the rule lists them), an unset one inherits the session; pin another model only when the task demands that exact model. |
+| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes, open reading goes to Explore or Researcher; a design still being shaped is finished in main first, then built once by one fresh agent given only the spec path (never a resumed fork), a two-repo change built in one repo and ported to the other, and a mid-build requirement queued for the next batch; run the repo's checks while working; the verify gate reviews once, at ship. |
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply; a `ready-for-agent` issue that turns human-only moves to `ready-for-human`. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
-| `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: when the goal is done, or before a handoff, sweep once with `/retro note`; process improvements (rules, docs, checks, tooling) go to a retro note (a `retro-note` issue), never a side PR or another issue (product bugs still get issues). Ships only with `"pibbi": { "retroNotes": true }` (agent or project settings; an old `{ "dir" }` object still counts); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
+| `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: when the goal is done, or before a handoff, sweep once with `/retro note`; process improvements (rules, docs, checks, tooling) go to a retro note (a `needs-triage` issue), never a side PR or another issue (product bugs still get issues). Ships only with `"pibbi": { "retroNotes": true }` (agent or project settings; an old `{ "dir" }` object still counts); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
 
 ### Configuring rules
 
@@ -260,7 +262,10 @@ Two presets ship, and `developer` is the default.
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
 | `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all ten | icons, LSP, DAP, jev |
-| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `lille-gubben`, `merge-train`, `wizard`, `grill-with-docs`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
+| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `merge-train`, `wizard`, `grill-with-docs`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
+
+With `designer` as your role, tingfinn's Priority board shows only the issues
+labelled `design` (see `tingfinn/README.md`).
 
 - `/role` rotates to the next role, `/role <name>` picks one, `/role list`
   shows every role, marks the active and the default one, and lists any
@@ -336,8 +341,11 @@ its dispatch tiers and every known profile; `/pibbi profile <name>` switches the
 running session and persists `pibbi.profile` in `~/.pi/agent/settings.json`, so
 the next start comes up on it (a project `.pi/settings.json` still wins inside
 that project). Every session start rests on the profile — a new session, a
-reload, a resume and a fork alike — while `/model` inside a session still wins
-for that session: a profile is a starting point, not a lock.
+reload, a resume and a fork alike — unless Pi was started with an explicit
+`--model`, so a session launched on a tier keeps it, and a subagent, which
+starts on its dispatch's tier, keeps that too; `/pibbi profile <name>`
+applies either way, and `/model` inside a session still wins for that session:
+a profile is a starting point, not a lock.
 
 Two thin relay defaults ship — a model id and a thinking level only, no keys
 and no rotation machinery:
@@ -352,10 +360,11 @@ alone. A profile whose model is not in your catalog, or whose provider has no
 credentials, leaves the session's model alone and says which profile and model
 it could not use.
 
-Subagents follow the session, so they follow the profile with no dispatch
-change. Dispatch tiers resolve through it too: `cheap`, `standard` and `strong`
+Dispatch tiers resolve through the profile: `cheap`, `standard` and `strong`
 are capability names, and a tier settings do not override inherits the profile's
-own model.
+own model. Each tier the profile declares is listed with its `provider/model`
+in the [`subagent-dispatch`](#core-rules) rule, so a dispatch on that tier
+passes it as `model`; a subagent on an undeclared tier follows the session.
 
 ### Defining and editing profiles
 
@@ -410,17 +419,21 @@ rotate on the same 429 and Pi renames the second `/opencode` to `/opencode:1`;
 
 ## Subagents
 
-Subagents inherit the main session: a dispatch passes no model override, so each
-runs on the session's provider/profile and its custom thinking level. An
-`opencode/GLM` session spawns GLM subagents; no unrelated provider quota is
-touched. Pi's default agent types already leave both fields at `inherit` — no
-`model:` and no `thinking:` frontmatter — and Pibbi ships the policy on top as
-the [`subagent-dispatch`](#core-rules) rule plus this guidance for profile tiers:
+Subagents run on the least capable tier that fits: cheap for routine and
+mechanical work (status and CI checks, mail routing, codegen, renames, fixtures,
+Explore lookups, wizard runs), standard for ticket implementation, strong for
+design, hard bugs and review. A tier the active profile declares is passed as
+the dispatch's `model` — the [`subagent-dispatch`](#core-rules) rule lists each
+declared tier with its `provider/model` — and a tier it leaves unset passes no
+model override, so the subagent runs on the session's provider/profile and its
+custom thinking level. An `opencode/GLM` session with no tiers spawns GLM
+subagents; no unrelated provider quota is touched. Pi's default agent types
+already leave both fields at `inherit` — no `model:` and no `thinking:`
+frontmatter — and Pibbi ships the policy on top as that rule plus this guidance:
 
 - Never pin provider-tier fuzzy names (`haiku`, `sonnet`, `opus`) or a literal
-  model in a dispatch. Pick the least capable tier that fits the task — cheap,
-  standard or strong — resolved through the active profile, so capability and
-  never a provider name decides the dispatch.
+  model in a dispatch beyond the tier line: capability, resolved through the
+  active profile, and never a provider name decides the dispatch.
 - Pin a model only when the task genuinely demands that exact model, and say
   why. A `provider/modelId` pin resolves through any provider with a key, which
   is how a session on one relay quietly spends another provider's quota.
@@ -456,8 +469,8 @@ this section, with the provider-agnostic inheritance defaults left to upstream.
 
 If you eject or copy an agent to customize it, leave `model:` and `thinking:`
 out of its frontmatter so it inherits — agent frontmatter wins over anything a
-dispatch passes. The session's model comes from the [active profile](#profiles),
-so switching profiles moves every subagent with it.
+dispatch passes. The session's model and its tiers come from the
+[active profile](#profiles), so switching profiles moves every subagent with it.
 
 ## Status icons
 
@@ -762,9 +775,11 @@ Pi's own `window − compaction.reserveTokens` point still applies when it is
 lower, so leave `reserveTokens` at its default. Headless sessions (subagents,
 workflows) get neither footer nor threshold compaction.
 
-The agent is never nudged to hand off. Handing off is for the move from
-planning to implementation: the `auto-handoff` skill does it once `/to-tickets`
-has published tickets, kicked off with `/implement-spec` (a lone ticket too).
+This extension never nudges the agent to hand off. Handing off is for the move
+from planning to implementation: the `auto-handoff` skill does it once
+`/to-tickets` has published tickets, kicked off with `/implement-spec` (a lone
+ticket too). herr-nilsson's implementation sessions are the exception: their
+inbox extension prompts them to hand off past 130k (Session inboxes).
 
 `/marathon` toggles threshold compaction off for this session, so context runs
 to the full window.
@@ -826,6 +841,22 @@ for instead of failing silently. The clipboard tool is spawned detached and
 left running — that is how it keeps owning the selection for your next paste —
 so Pi exits without waiting for it.
 
+## Account
+
+`/account` switches the Claude account Claude Code runs as. Each `~/.claude-pi-<name>`
+directory is one login and `~/.claude-pi` is a symlink to the one in use (the layout
+`pi-claude-profile` manages); with the claude-bridge pointed at that link, a
+switch changes the account for the whole session.
+
+| Trigger | What it does |
+| --- | --- |
+| `/account` | Pick a profile from a list showing each name and email; the active one is starred. |
+| `/account <name>` | Switch to that profile; a unique prefix works (`naia` for `naia@jobbi.no`). An unknown name lists the valid ones. |
+
+A switch repoints the link atomically, then reloads Pi (as `/reload` does) so the new
+account takes effect now. Tokens are never read: only the email in each profile's
+`.claude.json`.
+
 ## Sessions
 
 `/sessions` is a resume picker for the main sessions of the current folder.
@@ -856,22 +887,44 @@ this pane and its tab take the name as their label.
 
 Subagents, workflows and `pi -p` runs are left alone.
 
-### herr-nilsson's inbox
+### Session inboxes
 
 `herdr agent prompt` types a message into the target pane's input field, so a
 message reaching `/herr-nilsson` while you write in its pane would be sent with
-your half-written text. Instead herr-nilsson and lille-gubben each claim an
-inbox (`skills/pibbi/herr-nilsson/mail.sh claim`); workers, the merge train,
-wizards, tingfinn and each other send to it with `mail.sh send`. Inside herdr,
+your half-written text. Instead any herdr agent session can claim an inbox
+under its agent name (`skills/pibbi/herr-nilsson/mail.sh claim <name>`):
+herr-nilsson, an implementation session, an adopted session. Code (the merge
+train, wizards, tingfinn) and other sessions send to it with `mail.sh send`. Inside herdr,
 the `nilsson-inbox` extension checks every second for mail addressed to this
 pane and hands it to the session as one message: a new turn when idle, a
 follow-up while the agent works. Your editor is never touched. A sender whose
-target has no inbox falls back to `herdr agent prompt`.
+target has no inbox falls back to `herdr agent prompt`. A wizard agent claims
+`wizard-<slug>`, and its mail waits while a step runs.
+
+No model turn polls, and an idle pane is never woken: only mail starts a turn.
+After a compaction, a herr-nilsson pane gets a reminder with its mail to
+re-read its skill and the ledger; other sessions get none.
+herr-nilsson's rules and pauses live in a standing orders file
+(`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that `capacity.sh`, and with
+it the dispatcher, holds on (`- pause:`), so a pause needs no mail.
+`skills/pibbi/herr-nilsson/ci-watch.sh <pr>` waits for a PR's checks in the
+background and mails the pane that started it `ci #<pr>: green` or
+`ci #<pr>: red …`; a session this extension does not wake (a subagent,
+another harness) starts it with `HERDR_PANE_ID` unset and checks in with
+`ci-watch.sh --wait <pr>` in calls of at most 5 minutes.
 
 Pi refuses any prompt while it compacts, so mail waits in the mailbox until the
 compaction ends. A compaction may also drop the long skill text these sessions
-started from: after each one, a herr-nilsson or lille-gubben pane is told to
-re-read its skill and the repo's ledger before it continues.
+started from: after each one, a herr-nilsson pane is told to re-read its skill
+and the repo's ledger before it continues.
+
+herr-nilsson has no handoff point: a long run compacts, and the reminder above
+brings it back. An implementation session reporting to herr-nilsson (its branch
+holds a kickoff saying `started by the dispatcher for herr-nilsson-<repo>` or
+`started by herr-nilsson-<repo>`) is told past 130k to hand off at its next
+natural stop, again after each further 10k, never forced. A session whose first
+settle is already past its point only records the size, and a new session or a
+compaction starts the count again.
 
 ### Pruning sessions and memory debris
 
@@ -943,7 +996,7 @@ goes back to the agent, which must fix it (it cannot be dismissed), until 3
 rounds have failed it, then it goes to you. Only the last 1500 characters of a
 failing check's output go in the report, with the path of a log file holding
 the rest; a passing check adds nothing but its status line. Once it passes, on
-`verify_gate` and `/verify`, reviewers sized by the diff run (10-minute timeout):
+`verify_gate` and `/verify`, reviewers sized by the diff run (10-minute timeout, plus a minute per 100 changed lines, up to 30):
 
 - **Small diff** (under 50 changed lines in at most 2 code files; docs and
   lockfiles not counted): one `CombinedReviewer` covers standards and spec. It
@@ -1008,7 +1061,7 @@ the agent, cannot be dismissed, and counts toward the 3-round cap. A timeout
 branch not verified. Without the setting the stage is
 skipped silently; `task_done` and `/verify` never run it.
 
-A reviewer that times out (10 minutes) or is throttled gets one retry with a
+A reviewer that times out (its budget) or is throttled gets one retry with a
 fresh budget; if its retry fails too, or a check or prove-it-works agent times
 out or is throttled, or no check command is configured, the round ends not
 verified. Even then the round logs its findings line, each reviewer that never
@@ -1047,7 +1100,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 - `checkTimeoutMinutes`: the cap for `check` and the prove-it-works agent, in
   minutes (default 10), e.g. `25` for a check that waits behind other agents'
   runs. Read with `check`. A value that is not a positive number up to 35791
-  (Node's timer limit, about 24 days) keeps 10 and the report says so. Reviewers keep their 10 minutes.
+  (Node's timer limit, about 24 days) keeps 10 and the report says so. Reviewers have their own budget: 10 minutes plus one per 100 changed lines, up to 30.
 - `rereviewLines`: how many changed lines of non-test code since the branch's
   review make a later `verify_gate` or `/verify` round re-review that
   follow-up (default 150; `0` re-reviews any follow-up). Read with `check`, so
@@ -1068,7 +1121,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
 vendored into `skills/` — 40 skills, MIT, upstream commit recorded in
 [`THIRD-PARTY.md`](THIRD-PARTY.md), with Pibbi's own skills beside them in
-`skills/pibbi/` (49 in total). Nothing is required from you: they are
+`skills/pibbi/` (48 in total). Nothing is required from you: they are
 discoverable as `/<name>` and `/skill:<name>` (and advertised to the model when
 the skill is model-invocable) as soon as the package loads.
 
@@ -1078,7 +1131,7 @@ the skill is model-invocable) as soon as the package loads.
 | `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
 | `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
-| `pibbi/` | 9 | Pibbi's own: `shippediduda`, `spec-branch`, `auto-handoff`, `catch`, `herr-nilsson`, `lille-gubben`, `spin-up-local`, `stop-local`, `merge-train` |
+| `pibbi/` | 8 | Pibbi's own: `shippediduda`, `spec-branch`, `auto-handoff`, `catch`, `herr-nilsson`, `spin-up-local`, `stop-local`, `merge-train` |
 
 The everyday loop, out of the box:
 
@@ -1091,11 +1144,13 @@ Every loaded skill — Pibbi's, the repo's and your own — answers to a bare
 the skill's description in autocomplete, that forwards `/name args` to
 `/skill:name args`. So `/code-review` and `/skill:code-review` run the same
 instructions, and a skill the active role drops gets the same note. A name a
-prompt template or another command already holds stays theirs, and commands are
+prompt template or another command already holds stays theirs (`/wizard` opens a
+wizard tab; its skill is `/skill:wizard`), and commands are
 not listed in the system prompt, so the short form costs no context.
 
 A prompt template ships in `prompts/` only when Pibbi adds real instructions on
-top of the skill: `/implement`, `/implement-spec`, `/retro` and `/to-spec`.
+top of the skill: `/implement`, `/implement-spec`, `/retro`, `/to-spec` and
+`/triage`.
 Each keeps its skill's description; `test/prompts.test.ts` fails if one drifts.
 `/to-tickets` is Matt's skill as written.
 
@@ -1104,8 +1159,8 @@ Each keeps its skill's description; `test/prompts.test.ts` fails if one drifts.
 `/retro` is split in two; Matt's `retro` skill stays as written and gives both
 modes their candidate categories.
 
-A retro note is a GitHub issue labelled `retro-note` in the repo the session
-ran in, shared with Clibbi. With no issues to write to (outside a repo, issues
+A retro note is a GitHub issue labelled `needs-triage` (the Matt Pocock triage
+flow's label; its body starts `**Kind:**`) in the repo the session ran in, shared with Clibbi. With no issues to write to (outside a repo, issues
 off, no write access, e.g. a machine without a dotfiles repo) it is a local file,
 `~/.retro-notes/<repo folder or global>/<slug>.md`, deleted once built or dropped. It is written to be public whatever the repo's visibility: no
 session ids, local paths, hostnames, secrets, raw commands or another repo's
@@ -1147,8 +1202,9 @@ re-run alone when a spec changes or a breakdown is too coarse, and a spec often
 sits for review before its breakdown.
 
 Upstream's `deprecated/` suite is excluded on purpose: dead workflows only
-mislead the model. Matt's four suites are his snapshot byte for byte, and
-Pibbi's changes live in `skills/pibbi/`, the `prompts/` wrappers and its core
+mislead the model. Matt's four suites are his snapshot byte for byte but for the
+wizard patch [`THIRD-PARTY.md`](THIRD-PARTY.md#matt-pococks-skills) records, and
+Pibbi's other changes live in `skills/pibbi/`, the `prompts/` wrappers and its core
 rules, so upstream's maintenance cadence applies — Pibbi refreshes it on an upstream release and records the new commit
 (see [`THIRD-PARTY.md`](THIRD-PARTY.md#refreshing-the-snapshot)).
 
@@ -1242,7 +1298,7 @@ Pibbi's own checks need nothing but Node 22+ and a `pi` on `PATH`:
 
 ```bash
 npm test        # unit tests: doctor probe, roles, profiles (no model calls)
-npm run check:diff  # tests with coverage, then untested added lines and stale "Verified by" (the verify gate)
+npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines, stale "Verified by" and Unreleased changelog crumbs (the verify gate)
 npm run smoke   # package-load smoke: loads the manifest in an isolated agent
                 # dir, builds a real Pi prompt against a stub provider, and
                 # verifies the shipped rules, skills, roles, profiles, tools and

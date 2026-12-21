@@ -36,7 +36,7 @@ import {
 	REREVIEW_LINES,
 	retryable,
 	repoReport,
-	REVIEW_TIMEOUT_MS,
+	reviewTimeoutMs,
 	type Reviewer,
 	reviewersFor,
 	reviewPrompts,
@@ -115,7 +115,7 @@ const PROVER = "general-purpose";
 // `code`: any code file changed (deletions too), so the check runs. `tests`: the changed code files that still exist, the
 // check's arguments.
 // `full`: Standards + Spec forced (`/verify full` or mode full), for a re-review's reviewers too.
-type Change = { root: string; base: string; files: string[]; code: boolean; tests: string[]; reviewers: Reviewer[]; full: boolean; check: CheckConfig; state: string; head?: string; since?: string };
+type Change = { root: string; base: string; files: string[]; lines: number; code: boolean; tests: string[]; reviewers: Reviewer[]; full: boolean; check: CheckConfig; state: string; head?: string; since?: string };
 // A spent review round's reviewed state: the tree snapshot reviewed and the branch's fork point then (empty when
 // unknown: a marker line written before it kept them).
 type Reviewed = { tree: string; fork: string };
@@ -259,7 +259,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			const files = code.length > 0 ? code : changed;
 			const kept = ((await git(root, ["diff", "--name-only", "--diff-filter=d", base, state])) ?? "").split("\n").filter(Boolean);
 			const tests = kept.filter(isCode);
-			if (reviewers.length > 0) out.push({ root, base, files, code: code.length > 0, tests, reviewers, full: full || mode === "full", check: b.check ?? {}, state, head: await git(root, ["rev-parse", "HEAD"]), since: b.since });
+			if (reviewers.length > 0) out.push({ root, base, files, lines: diff.reduce((n, d) => n + d.lines, 0), code: code.length > 0, tests, reviewers, full: full || mode === "full", check: b.check ?? {}, state, head: await git(root, ["rev-parse", "HEAD"]), since: b.since });
 		}
 		return out;
 	}
@@ -510,7 +510,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 								: rereview
 									? `re-reviewed (${sized.lines} lines changed since the last review, over ${limit})`
 									: `reviewed earlier (${sized.lines} lines changed since; re-review over ${limit})`;
-					const scope = sized && rereview ? { ...c, base: sized.base, files: sized.diff.map((d) => d.file), reviewers: reviewersFor(sized.diff, c.full), rereview } : c;
+					const scope = sized && rereview ? { ...c, base: sized.base, files: sized.diff.map((d) => d.file), lines: sized.diff.reduce((n, d) => n + d.lines, 0), reviewers: reviewersFor(sized.diff, c.full), rereview } : c;
 					const reviewers = (ran && !ran.ok) || spent || fromTask ? [] : scope.reviewers;
 					// verify_gate only, every round whose check ran and passed: like the check, it re-proves the current state.
 					const skill = only && ran?.ok ? c.check.prove : undefined;
@@ -519,8 +519,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					// One retry with a fresh budget: a reviewer that timed out or was throttled gets a second chance (a refused
 					// spawn is gone for good); the retry's report is the one judged.
 					const runReviewer = async (r: Reviewer) => {
-						const text = await runAgent(r, prompts[r], c.root, REVIEW_TIMEOUT_MS);
-						return retryable(text, "FINDINGS") ? runAgent(r, prompts[r], c.root, REVIEW_TIMEOUT_MS) : text;
+						const text = await runAgent(r, prompts[r], c.root, reviewTimeoutMs(scope.lines));
+						return retryable(text, "FINDINGS") ? runAgent(r, prompts[r], c.root, reviewTimeoutMs(scope.lines)) : text;
 					};
 					const reviewing = Promise.all(reviewers.map(runReviewer));
 					const proving = skill ? runAgent(PROVER, provePrompt(skill, c), c.root, c.check.timeoutMs ?? CHECK_TIMEOUT_MS) : undefined;

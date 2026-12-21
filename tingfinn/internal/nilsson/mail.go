@@ -19,6 +19,13 @@ func MailRoot() string {
 	return filepath.Join(state, "herr-nilsson", "mail")
 }
 
+// DispatchLog is where tingfinn appends repo's ("owner/name") dispatcher
+// output: beside dispatch.sh's own state, named for the herr-nilsson it
+// reports to.
+func DispatchLog(repo string) string {
+	return filepath.Join(filepath.Dir(MailRoot()), "dispatch", NilssonAgent(repo)+".log")
+}
+
 // Send drops text into name's mailbox when name has claimed one (mail.sh claim),
 // so it reaches the agent as a queued message instead of being typed into its
 // input field. delivered is false when name has no mailbox: the caller falls

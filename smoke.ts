@@ -30,7 +30,7 @@ const EXPECTED_SECTIONS: Record<string, string> = {
 	pibbi_process_waits: "Wait only on processes you started",
 	pibbi_user_input: "Put everything needing the user's input",
 	pibbi_output_style: "Sitrep style for every message",
-	pibbi_subagent_dispatch: "Dispatch subagents without a model override",
+	pibbi_subagent_dispatch: "Dispatch each subagent on the least capable tier that fits",
 	pibbi_main_thread_writes: "Main owns decisions and writes the code",
 	pibbi_one_slice: "Scope a session to one ticket or vertical slice",
 	pibbi_human_steps: "becomes a `ready-for-human` issue",
@@ -424,11 +424,13 @@ async function checkSkills(agentDir: string, cwd: string): Promise<void> {
 	const promptPaths = new Map(prompts.map((prompt) => [prompt.name.replace(/^\//, ""), prompt.sourceInfo?.path ?? ""]));
 	// skill-commands.ts registers bare names only in the TUI; here it is enough that no other command holds one.
 	const heldElsewhere = new Set(commands.filter((command) => command.source === "extension").map((command) => command.name));
-	const clashing = vendored.filter((name) => heldElsewhere.has(name));
+	// `/wizard <goal>` is wizard mode's own command (#365); its skill, for agents, stays at /skill:wizard.
+	const HELD_ON_PURPOSE = new Set(["wizard"]);
+	const clashing = vendored.filter((name) => heldElsewhere.has(name) !== HELD_ON_PURPOSE.has(name));
 	check(
-		"no extension command holds a vendored skill's bare /<name>",
+		"no extension command but /wizard holds a vendored skill's bare /<name>",
 		clashing.length === 0,
-		clashing.length === 0 ? `${vendored.length} names free` : `held: ${clashing.join(", ")}`,
+		clashing.length === 0 ? `${vendored.length - HELD_ON_PURPOSE.size} names free` : `held by accident, or no longer held: ${clashing.join(", ")}`,
 	);
 
 	// A chain template (one naming `prompts/<step>.md` or `<step>/SKILL.md`, see test/prompts.test.ts) is backed by the skills it runs.

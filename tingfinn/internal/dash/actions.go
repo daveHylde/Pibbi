@@ -1,12 +1,19 @@
 package dash
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
 // action is a key acting on the selected row (or on none, when noRow).
@@ -22,33 +29,35 @@ type action struct {
 type confirmAct struct {
 	prompt, busy, done string
 	run                func(context.Context) error
-	quit               bool
+	// outcome, set instead of run, reports its own done text.
+	outcome func(context.Context) (string, error)
+	quit    bool
 }
 
 // mergeModeCurrent marks the current merge mode in the picker.
 const mergeModeCurrent = " (current)"
 
 var actions = []action{
-	{key: "e", hint: "enqueue", label: "Enqueue the PR on the merge train (asks lille-gubben)",
+	{key: "e", hint: "enqueue", label: "Enqueue the PR: run the ready gate with your yes (--yes)",
 		when: func(r ovRow) bool { return r.pr != 0 && !r.queued },
 		run: func(m *Model, r ovRow) tea.Cmd {
-			agent, tell := m.lilleGubbenTeller()
-			m.ask(confirmAct{prompt: fmt.Sprintf("Ask %s to queue #%d?", agent, r.pr),
-				busy: "asking " + agent, done: fmt.Sprintf("asked %s to queue #%d", agent, r.pr),
-				run: func(cx context.Context) error { return tell(cx, fmt.Sprintf("user: enqueue #%d", r.pr)) }})
+			gate := m.ReadyGate
+			m.ask(confirmAct{prompt: fmt.Sprintf("Queue #%d through the ready gate, with your yes?", r.pr),
+				busy:    fmt.Sprintf("ready gate on #%d", r.pr),
+				outcome: func(cx context.Context) (string, error) { return runGate(cx, gate, r.pr) }})
 			return nil
 		}},
-	{key: "x", hint: "dequeue", label: "Dequeue the PR (auto-merge off), then tell lille-gubben",
+	{key: "x", hint: "dequeue", label: "Dequeue the PR (auto-merge off), then tell its owner it is back",
 		when: func(r ovRow) bool { return r.pr != 0 && r.queued },
 		run: func(m *Model, r ovRow) tea.Cmd {
-			agent, tell := m.lilleGubbenTeller()
+			agent, tell := m.ownerTeller(r.pr)
 			m.ask(confirmAct{prompt: fmt.Sprintf("Pull #%d off the train (auto-merge off)?", r.pr),
 				busy: "dequeuing", done: fmt.Sprintf("dequeued #%d; told %s", r.pr, agent),
 				run: func(cx context.Context) error {
 					if err := m.c.PRDisableAutoMerge(cx, r.pr); err != nil {
 						return err
 					}
-					if err := tell(cx, fmt.Sprintf("user: dequeued #%d", r.pr)); err != nil {
+					if err := tell(cx, fmt.Sprintf("user: pulled #%d off the train (auto-merge off); it is back with you", r.pr)); err != nil {
 						return fmt.Errorf("dequeued #%d, but telling %s failed: %w", r.pr, agent, err)
 					}
 					return nil
@@ -68,9 +77,10 @@ var actions = []action{
 		}},
 	{key: "M", hint: "message herr-nilsson", label: "Message herr-nilsson about the selected row (it names the row)", noRow: true,
 		run: func(m *Model, _ ovRow) tea.Cmd { return m.messageAbout(m.nilssonTeller()) }},
-	{key: "t", hint: "merge mode", label: "Set the merge mode (tells lille-gubben)", noRow: true,
+	{key: "t", hint: "merge mode", label: "Set the merge mode (writes the decisions file, tells herr-nilsson)", noRow: true,
 		run: func(m *Model, _ ovRow) tea.Cmd {
-			agent, tell := m.lilleGubbenTeller()
+			agent, tell := m.nilssonTeller()
+			path, repo := m.ov.decisions, m.docRepo()
 			cur := ""
 			if m.ov.doc != nil {
 				cur = m.ov.doc.MergeMode.Mode
@@ -85,14 +95,42 @@ var actions = []action{
 			}
 			p.submit = func(picked string) tea.Cmd {
 				mode := strings.TrimSuffix(picked, mergeModeCurrent)
-				m.ask(confirmAct{prompt: fmt.Sprintf("Tell %s merge mode %s?", agent, mode),
-					busy: "telling " + agent, done: fmt.Sprintf("told %s merge mode %s", agent, mode),
-					run: func(cx context.Context) error { return tell(cx, "user: merge mode "+mode) }})
+				m.ask(confirmAct{prompt: fmt.Sprintf("Set merge mode %s?", mode),
+					busy: "setting merge mode", done: fmt.Sprintf("merge mode %s; told %s", mode, agent),
+					run: func(cx context.Context) error {
+						if err := nilsson.SetMergeMode(path, repo, mode, time.Now()); err != nil {
+							return err
+						}
+						if err := tell(cx, fmt.Sprintf("user: merge mode %s (set in the decisions file)", mode)); err != nil {
+							return fmt.Errorf("merge mode %s set, but telling %s failed: %w", mode, agent, err)
+						}
+						return nil
+					}})
 				return nil
 			}
 			m.modal = p
 			return nil
 		}},
+}
+
+// runGate runs the ready gate script with --yes on pr and returns its one
+// outcome line: queued is success; any other outcome is an error naming it.
+func runGate(cx context.Context, script string, pr int) (string, error) {
+	if script == "" {
+		return "", errors.New("no ready gate: start tingfinn with --train beside it")
+	}
+	var out, errb bytes.Buffer
+	cmd := exec.CommandContext(cx, script, "--yes", strconv.Itoa(pr))
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err := cmd.Run()
+	line, _, _ := strings.Cut(strings.TrimSpace(out.String()), "\n")
+	switch {
+	case err == nil:
+		return line, nil
+	case line != "":
+		return "", errors.New(line)
+	}
+	return "", fmt.Errorf("ready gate on #%d: %v: %s", pr, err, strings.TrimSpace(errb.String()))
 }
 
 // messageAbout opens a message to agent; with a row selected, the message starts
@@ -123,6 +161,8 @@ func rowRef(r ovRow) string {
 	switch {
 	case r.wait != nil:
 		what = "waiting item ▶ " + r.wait.Tab
+	case strings.HasPrefix(r.key, "upcoming:"):
+		what = "upcoming item"
 	case r.pr != 0:
 		what = fmt.Sprintf("PR #%d", r.pr)
 	case r.issue != 0:
@@ -173,7 +213,7 @@ func (helpModal) update(m *Model, msg tea.Msg) tea.Cmd {
 func (helpModal) view(*Model) string {
 	lines := []string{titleSt.Render("Keys"), "",
 		"j/k ↑↓  move · g/G  top/bottom · ctrl+d/u  page",
-		"enter/l  focus the tab in herdr, or open the PR or issue in the browser",
+		"enter/l  focus the row's tab in herdr; nothing on a row with no tab",
 		"r  reload now · q  quit (stops the merge train this dashboard runs) · ctrl+c  quit without asking", ""}
 	for _, a := range actions {
 		lines = append(lines, fmt.Sprintf("%s  %s", bold.Render(a.key), a.label))

@@ -7,8 +7,14 @@ import { isLimitError } from "../auto-continue/lib.ts";
 
 // The repo's gate mode: on (the diff's size picks the reviewers), full (on, with Standards + Spec forced) or off.
 export type Mode = "on" | "full" | "off";
-// A reviewer that never reports back within REVIEW_TIMEOUT_MS is not verified instead of wedging the gate.
+// A reviewer that never reports back within its budget is not verified instead of wedging the gate. The budget is
+// REVIEW_TIMEOUT_MS plus REVIEW_EXTRA_MS per REVIEW_LINES_STEP changed lines (every file counted), up to REVIEW_MAX_MS:
+// two 10-minute budgets ran out on large diffs.
 export const REVIEW_TIMEOUT_MS = 10 * 60_000;
+export const REVIEW_EXTRA_MS = 60_000;
+export const REVIEW_LINES_STEP = 100;
+export const REVIEW_MAX_MS = 30 * 60_000;
+export const reviewTimeoutMs = (lines: number): number => Math.min(REVIEW_MAX_MS, REVIEW_TIMEOUT_MS + Math.floor(lines / REVIEW_LINES_STEP) * REVIEW_EXTRA_MS);
 // The repo's check: still running after its cap (CHECK_TIMEOUT_MS unless `pibbi.verifyGate.checkTimeoutMinutes` sets
 // one) it is killed (not verified); a failing one goes back to the agent for fixing until CHECK_ROUNDS rounds have
 // failed it, in any mode. The prove-it-works agent gets the same cap.

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, name, body string) string {
@@ -22,14 +23,58 @@ func write(t *testing.T, name, body string) string {
 	return p
 }
 
-func TestLoadDocVersion(t *testing.T) {
-	d, err := LoadDoc(write(t, "ok.json", `{"version":1,"end_goal":"g","kids":[{"name":"k","issue":3}]}`))
-	if err != nil || len(d.Kids) != 1 || d.Kids[0].Issue != 3 {
-		t.Fatalf("LoadDoc = %+v, %v", d, err)
+func TestLoadBoard(t *testing.T) {
+	dec := write(t, "o_r.decisions.json", `{"version":1,"repo":"o/r","goal":"g","merge_mode":{"mode":"all"},"plan":[{"item":"p"}],"adopted":[{"name":"a","pr":9}],"yours":["notes"],
+"upcoming":[{"issue":3151,"also":[3152,3154],"short":"Firewall + ACL","what":"Firewall and ACL apply","waits_for":"#3117 apply","after":[{"issue":3117,"on":"apply"}],"gate":"your window","lane":"linode root"}]}`)
+	ses := write(t, "o_r.sessions.json", `{"version":1,"kids":[{"name":"k","issue":3,"tab":"k-tab","inbox":"k"}],"owners":{"8":"k"}}`)
+	d, err := LoadBoard(dec, ses)
+	if err != nil || d.Goal != "g" || d.Repo != "o/r" || d.MergeMode.Mode != "all" || len(d.Plan) != 1 || d.Owners[8] != "k" {
+		t.Fatalf("LoadBoard = %+v, %v", d, err)
 	}
-	_, err = LoadDoc(write(t, "v2.json", `{"version":2}`))
-	if err == nil || !strings.Contains(err.Error(), "schema version 2") {
+	up := []Upcoming{{Issue: 3151, Also: []int{3152, 3154}, Short: "Firewall + ACL", What: "Firewall and ACL apply", WaitsFor: "#3117 apply",
+		After: []After{{Issue: 3117, On: "apply"}}, Gate: "your window", Lane: "linode root"}}
+	if !reflect.DeepEqual(d.Yours, []string{"notes"}) {
+		t.Fatalf("yours = %q", d.Yours)
+	}
+	if !reflect.DeepEqual(d.Upcoming, up) {
+		t.Fatalf("upcoming = %+v, want %+v", d.Upcoming, up)
+	}
+	want := []Kid{{Name: "k", Issue: 3, Tab: "k-tab", Inbox: "k"}, {Name: "a", PR: 9, Adopted: true}}
+	if !reflect.DeepEqual(d.Kids, want) {
+		t.Fatalf("kids = %+v, want %+v", d.Kids, want)
+	}
+	// A missing file reads as empty.
+	none := filepath.Join(t.TempDir(), "none.json")
+	if d, err := LoadBoard(none, ses); err != nil || len(d.Kids) != 1 || d.MergeMode.Mode != "" {
+		t.Fatalf("no decisions file: %+v, %v", d, err)
+	}
+	if d, err := LoadBoard(dec, none); err != nil || len(d.Kids) != 1 || !d.Kids[0].Adopted {
+		t.Fatalf("no sessions file: %+v, %v", d, err)
+	}
+	if d, err := LoadBoard("", ""); err != nil || len(d.Kids) != 0 {
+		t.Fatalf("no files: %+v, %v", d, err)
+	}
+	_, err = LoadBoard(write(t, "v2.json", `{"version":2}`), ses)
+	if err == nil || !strings.Contains(err.Error(), "v2.json: schema version 2") {
 		t.Fatalf("wrong version err = %v", err)
+	}
+	if _, err := LoadBoard(t.TempDir(), ses); err == nil {
+		t.Fatal("a directory read as a board file")
+	}
+	_, err = LoadBoard(dec, write(t, "bad.json", `{`))
+	if err == nil || !strings.Contains(err.Error(), "bad.json") {
+		t.Fatalf("bad JSON err = %v", err)
+	}
+}
+
+// capacity.sessions_max is read floored; one that is not a positive number
+// reads as unset (0) without failing the board.
+func TestLoadBoardSessionsMax(t *testing.T) {
+	for body, want := range map[string]int{`5`: 5, `4.9`: 4, `0.5`: 0, `"5"`: 0, `-1`: 0, `null`: 0} {
+		p := write(t, "cap.json", `{"version":1,"capacity":{"sessions_max":`+body+`}}`)
+		if d, err := LoadBoard(p, ""); err != nil || d.SessionsMax != want {
+			t.Errorf("sessions_max %s: got %d, %v; want %d", body, d.SessionsMax, err, want)
+		}
 	}
 }
 
@@ -212,14 +257,90 @@ func TestMachinesAndPrompt(t *testing.T) {
 	}
 }
 
-func TestLilleGubbenAgentIsLowercase(t *testing.T) {
-	if got := LilleGubbenAgent("daveHylde/Pibbi"); got != "lille-gubben-pibbi" {
-		t.Fatalf("LilleGubbenAgent = %q, want lille-gubben-pibbi", got)
+func TestCloseTab(t *testing.T) {
+	var calls []string
+	h := fake(map[string]string{"tab close w:t9": ``}, &calls)
+	if err := h.CloseTab(context.Background(), "", "w:t9"); err != nil || len(calls) != 1 {
+		t.Fatalf("CloseTab = %v, calls %q", err, calls)
+	}
+	calls = nil
+	h = fake(map[string]string{"--machine Remote tab close r:t1": ``}, &calls)
+	if err := h.CloseTab(context.Background(), "Remote", "r:t1"); err != nil || len(calls) != 1 {
+		t.Fatalf("remote CloseTab = %v, calls %q", err, calls)
 	}
 }
 
 func TestNilssonAgentIsLowercase(t *testing.T) {
 	if got := NilssonAgent("daveHylde/Pibbi"); got != "herr-nilsson-pibbi" {
 		t.Fatalf("NilssonAgent = %q, want herr-nilsson-pibbi (herdr names are lowercase)", got)
+	}
+}
+
+func TestSetMergeMode(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	p := filepath.Join(dir, "o_r.decisions.json")
+	if err := SetMergeMode(p, "o/r", "all", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p+"x", []byte(`{"version":1,"goal":"g","extra":[1]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetMergeMode(p+"x", "o/r", "none", now); err != nil {
+		t.Fatal(err)
+	}
+	d, err := LoadBoard(p, "")
+	if err != nil || d.Repo != "o/r" || d.MergeMode != (MergeMode{Mode: "all", SetAt: "2026-12-20"}) {
+		t.Errorf("new file: %+v, %v", d, err)
+	}
+	b, _ := os.ReadFile(p + "x")
+	for _, want := range []string{`"goal": "g"`, `"extra": [`, `"mode": "none"`, `"updated_at": "2026-12-20T10:00:00Z"`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("rewrite lacks %s:\n%s", want, b)
+		}
+	}
+	if err := SetMergeMode("", "o/r", "all", now); err == nil || !strings.Contains(err.Error(), "--decisions") {
+		t.Errorf("no path: %v", err)
+	}
+	bad := filepath.Join(dir, "bad.json")
+	_ = os.WriteFile(bad, []byte("{"), 0o644)
+	if err := SetMergeMode(bad, "o/r", "all", now); err == nil || !strings.Contains(err.Error(), "bad.json") {
+		t.Errorf("bad JSON: %v", err)
+	}
+	if err := SetMergeMode(dir, "o/r", "all", now); err == nil {
+		t.Error("a directory read as a file")
+	}
+	if err := SetMergeMode(filepath.Join(dir, "missing", "d.json"), "o/r", "all", now); err == nil {
+		t.Error("wrote into a missing directory")
+	}
+}
+
+// StickyRole is Pibbi's role from <agent dir>/role-state.json; "" when the
+// file is missing or holds no role.
+func TestStickyRole(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", dir)
+	if r := StickyRole(); r != "" {
+		t.Errorf("no file: %q", r)
+	}
+	p := filepath.Join(dir, "role-state.json")
+	for body, want := range map[string]string{`{"role":"designer"}`: "designer", `{"role":3}`: "", `{`: ""} {
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if r := StickyRole(); r != want {
+			t.Errorf("%s: role %q, want %q", body, r, want)
+		}
+	}
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	t.Setenv("HOME", dir)
+	if err := os.MkdirAll(filepath.Join(dir, ".pi", "agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".pi", "agent", "role-state.json"), []byte(`{"role":"developer"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := StickyRole(); r != "developer" {
+		t.Errorf("default agent dir: role %q", r)
 	}
 }

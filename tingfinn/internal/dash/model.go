@@ -5,7 +5,10 @@ package dash
 import (
 	"context"
 	"fmt"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,6 +30,7 @@ var (
 	okSt     = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
 	warnSt   = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
 	doneSt   = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
+	waitSt   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("0")).Background(lipgloss.Color("3"))
 	plain    = lipgloss.NewStyle()
 )
 
@@ -35,7 +39,10 @@ const autowrapOff = "\x1b[?7l"
 
 // Model is the root bubbletea model.
 type Model struct {
-	c     *gh.Client
+	c *gh.Client
+	// Forge reads the priority board; New sets it to c, a Gitea backend
+	// can replace it.
+	Forge forge.Board
 	repo  string
 	herdr nilsson.Herdr
 	w, h  int
@@ -50,7 +57,14 @@ type Model struct {
 
 	// RunsTrain: this dashboard runs the merge train, so quitting stops it.
 	RunsTrain bool
-	// CapacityScript is lille-gubben's capacity.sh; "" = no capacity line.
+	// Watch: this is the board herr-nilsson starts (with the dispatcher), so
+	// it mails herr-nilsson each tab and stall transition and closes a done
+	// session's tab once its PR merged (watch.go).
+	Watch bool
+	watch watch
+	// ReadyGate is the merge-train skill's ready-gate.sh, which e runs; "" = none.
+	ReadyGate string
+	// CapacityScript is herr-nilsson's capacity.sh; "" = no capacity card or line.
 	CapacityScript string
 	capacity       func(ctx context.Context, script string) (string, bool, error)
 	// Remind: how often to re-ping the user about the top waiting item; 0 = never.
@@ -59,10 +73,10 @@ type Model struct {
 	now    func() time.Time
 }
 
-// New returns the dashboard for repo ("owner/name") reading lille-gubben's JSON
-// at path ("" = none).
-func New(c *gh.Client, repo, path string) *Model {
-	return &Model{c: c, repo: repo, herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, ov: ovState{path: path}, w: 80, h: 24, cur: -1,
+// New returns the dashboard for repo ("owner/name") reading herr-nilsson's
+// decisions file and the dispatcher's sessions file at those paths ("" = none).
+func New(c *gh.Client, repo, decisions, sessions string) *Model {
+	return &Model{c: c, Forge: c, repo: repo, herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, ov: ovState{decisions: decisions, sessions: sessions}, w: 80, h: 24, cur: -1,
 		Remind: DefaultRemind, now: time.Now, capacity: Capacity}
 }
 
@@ -106,7 +120,7 @@ func (m *Model) ovOnTick() tea.Cmd {
 	m.ov.ticks++
 	m.ovFiles(false)
 	m.ovRebuild() // relative times move
-	return tea.Batch(m.ovTickCmd(), m.ovLoad(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovSlowEvery == 0), m.remindCmd())
+	return tea.Batch(m.ovTickCmd(), m.ovLoad(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovSlowEvery == 0), m.remindCmd(), m.watchCmd())
 }
 
 // nilssonAgent is herr-nilsson's agent name, from the JSON's repo when it names one.
@@ -114,7 +128,7 @@ func (m *Model) nilssonAgent() string {
 	return clean1(nilsson.NilssonAgent(m.docRepo()))
 }
 
-// docRepo is the repo the nilsson JSON names, else the one tingfinn was started on.
+// docRepo is the repo the board files name, else the one tingfinn was started on.
 func (m *Model) docRepo() string {
 	if m.ov.doc != nil && m.ov.doc.Repo != "" {
 		return m.ov.doc.Repo
@@ -127,9 +141,31 @@ func (m *Model) nilssonTeller() (string, func(context.Context, string) error) {
 	return m.teller(m.nilssonAgent())
 }
 
-// lilleGubbenTeller is lille-gubben's name now and a func that sends text to it (teller).
-func (m *Model) lilleGubbenTeller() (string, func(context.Context, string) error) {
-	return m.teller(clean1(nilsson.LilleGubbenAgent(m.docRepo())))
+// ownerTeller is the name of whoever owns pr on the board now and a func that
+// sends text to it (teller), in the merge train's order: the sessions file's
+// session listing pr, then its owners, then an adopted session listing pr,
+// else herr-nilsson. A session's inbox is its own when it names one.
+func (m *Model) ownerTeller(pr int) (string, func(context.Context, string) error) {
+	if d := m.ov.doc; d != nil {
+		kid := func(adopted bool) (string, func(context.Context, string) error) {
+			for _, k := range d.Kids {
+				if k.Adopted == adopted && k.PR == pr && k.Name != "" {
+					return m.tellerAt(k.Machine, clean1(k.Name), clean1(k.Inbox))
+				}
+			}
+			return "", nil
+		}
+		if name, tell := kid(false); tell != nil {
+			return name, tell
+		}
+		if o := clean1(d.Owners[pr]); o != "" && o != "herr-nilsson" {
+			return m.teller(o)
+		}
+		if name, tell := kid(true); tell != nil {
+			return name, tell
+		}
+	}
+	return m.nilssonTeller()
 }
 
 // teller returns agent and a func that sends text to it on this machine: into
@@ -137,12 +173,23 @@ func (m *Model) lilleGubbenTeller() (string, func(context.Context, string) error
 // the user may be writing in, else through herdr agent prompt. The func runs in
 // a command, off the model, so it reads nothing the UI changes.
 func (m *Model) teller(agent string) (string, func(context.Context, string) error) {
+	return m.tellerAt("", agent, "")
+}
+
+// tellerAt is teller for agent on machine ("" = this one), whose inbox is
+// inbox ("" = its name). Only this machine's inboxes are reachable.
+func (m *Model) tellerAt(machine, agent, inbox string) (string, func(context.Context, string) error) {
 	h := m.herdr
+	if inbox == "" {
+		inbox = agent
+	}
 	return agent, func(cx context.Context, text string) error {
-		if ok, err := nilsson.Send(agent, text); ok || err != nil {
-			return err
+		if machine == "" {
+			if ok, err := nilsson.Send(inbox, text); ok || err != nil {
+				return err
+			}
 		}
-		return h.Prompt(cx, "", agent, text)
+		return h.Prompt(cx, machine, agent, text)
 	}
 }
 
@@ -153,7 +200,7 @@ func (m *Model) ovRebuild() {
 	if r, ok := m.selected(); ok {
 		prev = r.key
 	}
-	m.rows = m.ovRows(max(10, m.w-2))
+	m.rows = m.ovRows(max(10, m.w-2), false)
 	cur := m.cur
 	for i, r := range m.rows {
 		if r.key == prev {
@@ -208,6 +255,10 @@ func (m *Model) act(a confirmAct) tea.Cmd {
 	return func() tea.Msg {
 		cx, cancel := ctx()
 		defer cancel()
+		if a.outcome != nil {
+			done, err := a.outcome(cx)
+			return actionMsg{done: done, err: err}
+		}
 		return actionMsg{done: a.done, err: a.run(cx)}
 	}
 }
@@ -230,6 +281,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.setStatus(msg.done, false)
+		if m.ovFiles(false) { // t rewrote the decisions file
+			m.ovRebuild()
+		}
 		return m, m.ovLoad(true, true)
 	case statusMsg:
 		if msg.err != nil {
@@ -294,7 +348,7 @@ func (m *Model) key(k string) tea.Cmd {
 }
 
 // ovEnter goes to the selected row's place to act: its tab (focused when on
-// this machine), else its PR or issue in the browser.
+// this machine). A row with no session tab does nothing.
 func (m *Model) ovEnter() tea.Cmd {
 	r, ok := m.selected()
 	if !ok {
@@ -313,33 +367,37 @@ func (m *Model) ovEnter() tea.Cmd {
 			}
 			return statusMsg{text: "focused " + id}
 		}
-	case r.pr != 0 || r.issue != 0:
-		c, n := m.c, r.pr
-		if n == 0 {
-			n = r.issue
-		}
-		return func() tea.Msg {
-			cx, cancel := ctx()
-			defer cancel()
-			if err := c.Browse(cx, n); err != nil {
-				return statusMsg{err: err}
-			}
-			return statusMsg{text: fmt.Sprintf("opened #%d in the browser", n)}
-		}
 	case r.wait != nil && r.wait.Machine != "":
 		m.setStatus(clean1("on "+r.wait.Machine+": tab "+r.wait.Tab), false)
-	case r.wait != nil:
-		m.setStatus(clean1("tab "+r.wait.Tab+" is not open"), true)
 	}
 	return nil
 }
 
+// title is the header: repo, and with the board files herr-nilsson's agent
+// and the session cap capacity.sh holds to.
+func (m *Model) title() string {
+	title := "tingfinn · " + m.repo
+	if m.hasBoard() {
+		title += fmt.Sprintf(" · %s · session cap %d", m.nilssonAgent(), m.sessionCap())
+	}
+	return title
+}
+
+// sessionCap is capacity.sh's: CAPACITY_SESSIONS_MAX (tingfinn passes its
+// environment on to capacity.sh), else the decisions file's, else 10.
+func (m *Model) sessionCap() int {
+	if n, err := strconv.Atoi(os.Getenv("CAPACITY_SESSIONS_MAX")); err == nil {
+		return n
+	}
+	if d := m.ov.doc; d != nil && d.SessionsMax > 0 {
+		return d.SessionsMax
+	}
+	return 10
+}
+
 // View draws the screen: the rows in a pane, the status line, any modal over them.
 func (m *Model) View() string {
-	title := "tingfinn · " + m.repo
-	if m.ov.path != "" {
-		title += " · " + m.nilssonAgent()
-	}
+	title := m.title()
 	h := max(3, m.h-1)
 	screen := autowrapOff + pane(title, m.lines(m.w-2, h-2), m.w, h) + "\n" + m.statusLine()
 	if m.modal != nil {

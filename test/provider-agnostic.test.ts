@@ -19,11 +19,13 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SELF = "test/provider-agnostic.test.ts";
 
 /** Skills Pibbi wrote itself, all in Pibbi's own suite; every skill under the Pocock suites is his snapshot. */
-const PIBBI_SKILLS = new Set(["auto-handoff", "shippediduda", "catch", "spec-branch", "herr-nilsson", "lille-gubben", "spin-up-local", "stop-local", "merge-train"]);
+const PIBBI_SKILLS = new Set(["auto-handoff", "shippediduda", "catch", "spec-branch", "herr-nilsson", "spin-up-local", "stop-local", "merge-train"]);
 const PIBBI_SUITE = "pibbi";
 const POCOCK_SUITES = /^skills\/(engineering|productivity|misc|in-progress)\/([^/]+)/;
 /** Vendored trees that are Pibbi's own code; the rest of `vendor/` is third-party. */
 const PIBBI_VENDOR = new Set(["pi-lsp", "pi-dap"]);
+/** `/account` exists to switch Claude Code's own `~/.claude-pi-<name>` profiles, so it cannot avoid the name. */
+const CLAUDE_ACCOUNT = new Set(["extensions/claude-account.ts", "extensions/claude-account-lib.ts", "test/claude-account.test.ts", "README.md", "package.json"]);
 const HISTORY = /^(CHANGELOG\.md$|docs\/(specs|wip)\/)/;
 
 function pocockSkill(file: string): string | undefined {
@@ -32,7 +34,7 @@ function pocockSkill(file: string): string | undefined {
 }
 
 function pibbiOwned(file: string, pocockSkills: Set<string>): boolean {
-	if (file === SELF || HISTORY.test(file)) return false;
+	if (file === SELF || HISTORY.test(file) || CLAUDE_ACCOUNT.has(file)) return false;
 	if (file === "skills/LICENSE" || pocockSkill(file) !== undefined) return false;
 	const prompt = /^prompts\/([^/]+)\.md$/.exec(file);
 	if (prompt && pocockSkills.has(prompt[1])) return false;

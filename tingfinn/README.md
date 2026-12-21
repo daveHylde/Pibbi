@@ -1,31 +1,44 @@
 # tingfinn
 
 The work board of `/herr-nilsson`'s organisation: one repo's agent sessions, open PRs and who owns
-them, merge train and what waits on you, in one terminal screen beside herr-nilsson, in the pane of the same name
-below lille-gubben. Everything the organisation does goes through it: lille-gubben, head of operations, curates it
-and reads it back with `tingfinn snapshot`; herr-nilsson starts it; you can also run it by hand.
+them, merge train and what waits on you, in one terminal screen beside herr-nilsson, in the pane of the same name.
+Everything the organisation does goes through it: herr-nilsson starts it, writes its decisions file and reads it back
+with `tingfinn snapshot`; it runs the merge train and the dispatcher, which writes its sessions file; you can also run
+it by hand.
 
 ## Run
 
 ```bash
-"$(<pibbi>/tingfinn/build.sh)" --nilsson <agent dir>/herr-nilsson/<owner_repo>.nilsson.json
+"$(<pibbi>/tingfinn/build.sh)" --decisions <agent dir>/herr-nilsson/<owner_repo>.decisions.json \
+  --sessions <agent dir>/herr-nilsson/<owner_repo>.sessions.json
 ```
 
 - `<pibbi>` is this package's folder; `<agent dir>` is `$PI_CODING_AGENT_DIR`, default `~/.pi/agent`.
 - `build.sh` builds the binary into `${XDG_CACHE_HOME:-~/.cache}/tingfinn/` when it is missing, older than the
   source or built from another copy, and prints its path. Needs Go, plus `gh` (signed in) and
   [herdr](https://herdr.dev) at run time.
-- `--repo owner/name` picks the repo; default is the current directory's. `--nilsson` is optional: without it the
-  dashboard shows only the live parts.
-- `--train <path>/merge-train.sh` makes the dashboard run the repo's merge train itself, reporting to lille-gubben
-  (`lille-gubben-<repo>`); start
-  it from the repo's checkout. The train starts with the dashboard, or, while another train holds the repo's lock,
+- `--repo owner/name` picks the repo; default is the current directory's. `--decisions` and `--sessions` (the board
+  files, see The board files) are optional: without both the dashboard shows only the live parts; a file not written
+  yet reads as empty.
+- `--project <n>` picks the GitHub project that is the Priority board (see What it shows); default is the repo's
+  lowest-numbered open linked project.
+- `--train <path>/merge-train.sh` makes the dashboard run the repo's merge train itself, reporting each PR to
+  its owning session, else to herr-nilsson (`herr-nilsson-<repo>`); start it from the repo's checkout. The train starts with the dashboard, or, while another train holds the repo's lock,
   once that one stops. After an early exit it restarts 30 s later; after its own 12 h stop it stays stopped. Killing
   the train by hand therefore only restarts it. Three refusals in a row (exit 2, such as `gh` failing) end it. Its
-  output goes to `train.log` in its state dir. Quitting the dashboard stops it.
-- `--capacity <path>/capacity.sh` (lille-gubben's, beside its skill): runs it with the GitHub refresh and shows its
-  line first on the board, `capacity: <line>`, dim on `go`, red on `hold`; `snapshot` prints it as its second line.
-  Without the flag there is no capacity line.
+  output goes to `train.log` in its state dir. Quitting the dashboard stops it. `e` runs `ready-gate.sh` from beside the same script; without
+  `--train`, `e` says so and does nothing.
+- `--dispatch <path>/dispatch.sh` (herr-nilsson's, beside its skill; needs `--decisions` and `--sessions`) makes the
+  dashboard run the repo's dispatcher, which starts the `plan`'s work while capacity.sh says go, restarts dead
+  implementation sessions and mails herr-nilsson (`herr-nilsson-<repo>`) failed starts. Start it from the repo's
+  checkout: new tabs open there. It is supervised like the train (restarted 30 s after an early exit, waiting while
+  another dispatcher for the repo runs, stopped on quit); its output goes to
+  `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/dispatch/herr-nilsson-<repo>.log`. The rules are in the script's
+  header. `--dispatch` also makes this board the **watch** (see Watch): the board herr-nilsson starts owns the org's
+  live state and pushes its changes to herr-nilsson.
+- `--capacity <path>/capacity.sh` (herr-nilsson's, beside its skill): runs it with the GitHub refresh and shows it as
+  the dashboard's first card (see What it shows); `snapshot` prints its line as its second line, `capacity: <line>`.
+  Without the flag there is no capacity card or line.
 - `--remind <duration>` (default `2h`; `0` turns it off): while something waits on you, tingfinn re-pings you
   (`herdr notification show … --sound request`) about the **top** waiting item only, the one herr-nilsson is taking
   you through, naming herr-nilsson's pane as the place to go; at that interval since the item was raised or last
@@ -34,93 +47,255 @@ and reads it back with `tingfinn snapshot`; herr-nilsson starts it; you can also
 ## Snapshot
 
 ```bash
-"$(<pibbi>/tingfinn/build.sh)" snapshot --nilsson <agent dir>/herr-nilsson/<owner_repo>.nilsson.json
+"$(<pibbi>/tingfinn/build.sh)" snapshot --decisions <agent dir>/herr-nilsson/<owner_repo>.decisions.json \
+  --sessions <agent dir>/herr-nilsson/<owner_repo>.sessions.json
 ```
 
-Loads the board once (files, herdr, GitHub, capacity) and prints it as Markdown: the same sections and lines the screen
-shows, one `##` heading per section, without colour or scrolling, then exits. Takes `--repo` and `--nilsson` like
-the screen. lille-gubben runs it at the start of every Drive pass and whenever it needs the overview.
+Loads the board once (files, herdr, GitHub, capacity) and prints it as Markdown, one `##` heading per section, without
+colour or scrolling, then exits. It keeps what the screen leaves out for agents: the capacity and `merge mode:` lines
+instead of the dashboard, each kid's issue, state, PR, ask and next step on its tab, an **Open PRs** section (every
+open PR with its states and owner, marked by its most pressing state: `◌` draft, `✘` conflicts or CI failing, `✎`
+changes requested or open threads, `⏸` held for verification, `⇶` queued, `◐` CI running, `↓` behind main, `✔` ready), a **Plan ahead** section (plan steps as written) and a
+**Merge train** section (state, queue, next to land, last merged and pulled, PRs queued off the train). Takes `--repo`,
+`--decisions` and `--sessions` like the screen. herr-nilsson runs it whenever it needs the overview.
 
 ## What it shows
 
 Read live: the repo's herdr tabs on every `herdr machine list` machine, every open PR with its checks, review and
-merge state, the merge train's `status.json` (from the `merge-train` skill) and the `needs-triage` issues. From the
-nilsson JSON: the merge mode, what waits on you, each worker's issue and next step, who owns each PR, and the
-plan.
+merge state, the merge train's `status.json` (from the `merge-train` skill), the `needs-triage` issues and the
+repo's GitHub Actions runs. From the
+board files: the goal (`snapshot` only), the merge mode, what waits on you, the plan, the adopted sessions and the tabs that are yours
+(decisions file); each session's issue and next step and who owns each PR (sessions file).
 
-Under the capacity line (with `--capacity`) and the merge mode line, sections: **Waiting on you**, **Tabs**, **Open PRs**, **Plan ahead**, **Merge train**,
-**Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage` issues no kid holds. Issues that are not ready for an agent are
-herr-nilsson's to take you through; `ready-for-agent` ones are lille-gubben's.
+At the top, a dashboard of cards side by side, as many to a row as the pane holds (three at about 100 columns, two at
+60, one when narrower):
 
-- **Tabs**: each tab with its agent's herdr state as a coloured mark, in herdr's colours: `●` working (yellow),
-  `▲` blocked (red), `✔` done (cyan), `○` idle (green), `?` unknown (grey). A kid's line adds its issue, state and
-  PR, with its ask and next step below.
-- **Open PRs**: one line each, cut to fit, `#n title (author) · states`, led by a coloured mark for the most pressing
-  state: `◌` draft, `✘` conflicts or CI failing, `✎` changes requested or open threads, `⇶` queued, `◐` CI
-  running, `↓` behind main, `✔` ready, `⏸` held for verification (labelled `needs-human`: a human verifies it in a verify
-  wizard before it merges, and the merge train pulls it if queued). With the nilsson JSON loaded, each line ends with `owner <who>`: the worker
-  listing the PR, its `owners` entry, `waiting on you` (a waiting item names it), `verification` (labelled `needs-human`) or `merge train` (queued). A PR
-  with none of these is **dangling**: a red `!` and `dangling: no owner` first. Nothing should dangle;
-  lille-gubben adopts or raises every one.
+- **Capacity** (with `--capacity`): the verdict, `● go` green or `▲ hold` red with its reasons, and bars for heavy
+  slots busy (`+n` waiting), CPU pressure, memory in use with the GB free, and implementation sessions against their
+  ceiling (`specs k/max`, max the session cap; a done or idle one counts only while its spec PR is open or its issue is on `plan`); green, yellow when close, red past capacity.sh's limits. A line it cannot parse shows as is.
+- **Actions**: the repo's GitHub Actions runs worth a look, counted in its title (`✘` failing, `▲` slow, `◌` queued,
+  `●` running; `✔ quiet` when none), then up to 6 of them, `+n more` past that: failures first (newest first: a
+  `failure`, `timed_out` or `startup_failure` run under 24h old whose workflow has not run again since on the same PR,
+  else branch), then slow, queued and running runs (oldest first). Each reads its mark, how long it has run (queued:
+  waited; failed: took), when it started (queued: was queued), `queued`/`failed`, the workflow and its `#<PR>` (a
+  merge-queue run's PR from its branch), else its branch. A run is slow past twice the median of its workflow's
+  successful runs in view (at least 5m; 30m when none finished); a run queued 5m or more turns yellow. It costs one
+  REST call per GitHub refresh (`actions/runs`, the 50 newest runs: on a busy repo that is the last half hour or so)
+  and keeps the last result between refreshes; a failed call shows `✘ error` and why. GitHub only: a Gitea backend
+  would need its own runs call.
+- **Merge train**: `● running` with its start-to-stop window as a bar, `■ stopped` or `○ never run`; then, with the
+  board files, the merge mode in one row (`■ all` green, `safe-only` yellow, `none` red, and what it means); how many are queued and
+  the next to land, the last merged and pulled, and a yellow `⚠` for each PR with auto-merge on that the train's
+  queue lacks.
+
+Then sections: **Waiting on you** (its heading highlighted with the count while anything waits), the **Priority
+board**, **Off board**, **Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage`
+issues no kid holds. Issues that are not ready for an agent are herr-nilsson's to take you through; `ready-for-agent`
+ones go on the `plan`.
+
+- **Priority board**: the repo's project board, the work we agreed on, with each session, PR and wait tied to its
+  issue. The board is the repo's lowest-numbered open linked GitHub project (`--project <n>` picks another), read
+  through the `forge.Board` interface (`internal/forge`) so a Gitea backend can replace GitHub. Its open issues with
+  no parent on the board are grouped by their **Priority** issue field, `Urgent`, `High`, `Medium`, `Low`, any other
+  value, then `No priority`, each group headed `<level> · <count>`. Each issue is one line, never wrapped, in columns
+  under `progress`, `session` and `PR` headings: `#<n>` in the accent and its title bold (its `upcoming` item's
+  `short` when it has one; cut to its column); its sub-issue progress as up to 10 dots, done ones purple, and
+  `done/total` (`●●●●●●○○○○ 20/33`); its session: its agent's herdr state mark (as below), the agent name, else the
+  tab label, its tab (`[k]`, `<machine> [k]`, `no tab`), `+n` for more sessions on it; its PR and most pressing state
+  (as below); then dimmed what it waits on: `with you: <what>` (and a yellow `▶` before it) when a waiting row is
+  about it, `finished, close the tab`, `agent gone`, `idle, not in Waiting on you`, `waits on you, not in Waiting on you` or a red
+  `unaccounted: no owner` for a tab without an owner (Watch), and its `upcoming` item's gate and afters, else
+  `← <waits_for>`. A sub-issue with a session, a PR or a waiting row, or one under it with these, nests under its
+  parent with tree branches (`├─ `, `└─ `), dimmed when closed; the others only count in the dots.
+
+  A session belongs to an issue on the board through its sessions-file entry's `issue`, else the ticket its tab
+  label leads with, else an issue its PR closes (closing references: `Closes #n`), else a ticket its label or its
+  PR's title names. An issue's PR is its session's, else its kid's or waiting row's `pr`, else an open PR that closes
+  it, whose title names `#<issue>` or whose branch has a path segment that is the number or starts with `<issue>-`
+  (`agent/3097-keys`). A waiting row is about the ticket its `what` leads with, else its tab's kid's issue, else an
+  issue its PR closes. The board is read with the other GitHub data, so it refreshes with them; until it is read the
+  section says `loading…`, and a failed read keeps the last board under a red `board: <error>` line (also when no
+  project is linked). A red `PRs: <error>` line says GitHub's PRs failed to load. Enter on a line focuses its
+  session's tab; on a line with no session tab it does nothing. `e` and `x` act on its PR.
+
+  With Pibbi's `designer` role (the sticky role in `${PI_CODING_AGENT_DIR:-~/.pi/agent}/role-state.json`, which
+  `/role` sets; re-read every second) the screen's board keeps only the issues labelled `design` (any case; a
+  sub-issue's labels are read only when it is on the project itself, and an issue's first 100 labels), headed
+  `Priority board · design only`: a design sub-issue whose parent lacks the label stands as its own line under its
+  Priority, and Off board is left out. With none, the section says `no open design issues on the board`.
+  `snapshot`, herr-nilsson's view, keeps the whole board.
+- **Off board** (dim heading): the sessions tied to no board issue (adopted sessions, spec grills), then the open PRs
+  nothing above shows, in columns under a `PR` and `tab` heading: its agent's herdr state as a
+  coloured mark, in herdr's colours (`●` working yellow, `▲` blocked red, `✔` done cyan, `○` idle green, `?` unknown
+  grey); the ticket in the accent and a short title bold (a `#<n> <short>` label, else the session's `#<issue>` and
+  the first 3 words of its title, else the label; cut to its column); its PR; the tab, `[k]` or `<machine> [k]`, or
+  `no tab`; then the rest dimmed (the full title, `spec:` for a spec session, the agent name of one with no tab). A
+  tab's PR is its session's `pr`, else the open PR from its `branch`, else an open PR as for an issue above, else a PR
+  (or a ticket's PR) the tab label names. The PR column reads `#<n>` and its most pressing state: `draft`,
+  `conflict`, `CI ✗`, `changes`, `held for verify` (labelled `needs-human`: a human verifies it in a verify wizard
+  before it merges, and the merge train pulls it if queued), `queued`, `CI …`, `behind`, `CI ✓` or `ready`; `#<n>`
+  alone when it is not open, `—` with none. Done tabs (herdr `done`, or a finished session) are dimmed at the bottom.
+  A left-over PR reads its title, PR, and author and `owner <who>`: its `owners` entry, an adopted session listing it,
+  `waiting on you` (a waiting item names it), `verification` (labelled `needs-human`) or `merge train` (queued). A PR
+  with none of these is **dangling**: a red `!` and `dangling: no owner`. Nothing should dangle; herr-nilsson raises
+  every one with you. Missing when nothing is off the board.
+
+`snapshot` prints the Priority board without Off board, then **Current activity** (a line per tab and tab-less
+session, as Off board's sessions) and **Upcoming** (the `upcoming` items as a tree, see `upcoming` below, each with
+its PR; the `plan` steps the tree does not already show, and no session works on, follow as `○` roots in plan order:
+the step's ticket, its prose without the trailing references, and `plan step k`), then Open PRs and Plan ahead.
 
 The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
+
+## Watch
+
+With `--dispatch`, tingfinn owns the org's live state: every tab of the repo's workspace but herr-nilsson's own must
+have an owner and a next action, and tingfinn mails herr-nilsson (`from tingfinn: …`, into its inbox, else through
+`herdr agent prompt`) once per transition, so herr-nilsson never polls or diffs tabs itself. A tab is owned when:
+
+- a session works in it: a sessions-file or adopted session whose agent is working, or idle while its PR is open
+  (the merge train and review own the PR's next step, and the train mails the session);
+- it is a Waiting on you item: a `waiting` row names it;
+- it is yours: its label is in the decisions file's `yours`.
+
+Anything else shows on the board with a note, and goes to herr-nilsson once it outstays its grace:
+
+| Board | Grace | Mail |
+|---|---|---|
+| red `!`, `unaccounted: no owner` (no session, no Waiting row, not yours) | 2 min | `unaccounted tab "<label>"[ on <machine>]: agent <name>` (or `no agent`) |
+| `waits on you, not in Waiting on you` (a `wizard:` or `you:` tab, or a blocked agent, that no `waiting` row names) | 2 min | `tab "<label>"[ on <machine>] waits on the user (agent <name>), not in Waiting on you` (or `no agent`) |
+| `idle, not in Waiting on you` (a session idle, no open PR; never while the open PRs could not be read) | 10 min | `idle <name> in tab "<label>": no open PR, not in Waiting on you` |
+| `agent gone` (a session's tab without its agent) | 10 min | `agent gone from tab "<label>": its session is not in Waiting on you` |
+| `finished, close the tab` (its session is done or gone) | 2 min | the tab closed, on its machine, once its PR merged (its session's `pr`, else the tab's PR; an open PR, or one that could not be read, is looked up again every 2 min): a `done:` is not complete until its tab is gone. Until then `finished <name> in tab "<label>": done, its tab still open`; a close that fails mails why |
+
+A tab that leaves the state and comes back is a new transition. `incident: stalled: <k> plan items, no session working
+for 10 min` goes out once per stall: `plan` has items and no session's agent has worked for 10 minutes (your own
+tabs and unaccounted ones do not count). A mail that fails to send shows on the status line and goes again next round.
+What was told lives in memory: a restarted board tells the current ones again. A routine close goes to the status line
+only.
 
 ## Keys
 
 | Key | Does |
 |---|---|
 | `j` `k` / arrows, `ctrl+d` `ctrl+u`, `g` `G` | Move |
-| `enter` / `l` | Open the row's place: its herdr tab, else its PR or issue in the browser |
-| `e` | Enqueue the PR on the merge train: sends `user: enqueue #N` to lille-gubben |
-| `x` | Dequeue the PR: turns auto-merge off, then sends `user: dequeued #N` to lille-gubben |
+| `enter` / `l` | Focus the row's herdr tab (one on another machine: says where); a row with no session tab does nothing |
+| `e` | Enqueue the PR: runs the merge-train skill's `ready-gate.sh --yes <N>` (beside `--train`'s script), your yes overriding the merge mode, and shows its outcome line (`queued`, `not-ready` with what is missing, `verify`) |
+| `x` | Dequeue the PR: turns auto-merge off (`gh pr merge <N> --disable-auto`), then sends `user: pulled #N off the train (auto-merge off); it is back with you` to the PR's owner |
 | `a` | Answer the waiting item: sends `user answers ▶ <tab>: <what>` and your answer to herr-nilsson |
 | `M` | Message herr-nilsson about the selected row: sends `user about <what it is> (<the row as shown>)`, then your message. It names the waiting item, PR, issue, kid or tab, so you need not retype which task you mean; with no row selected, your message goes as typed |
-| `t` | Set the merge mode: sends `user: merge mode <mode>` to lille-gubben |
+| `t` | Set the merge mode: writes `merge_mode` (the mode, set today) into the decisions file, then sends `user: merge mode <mode> (set in the decisions file)` to herr-nilsson |
 | `r`, `?`, `q` | Refresh, help, quit; with `--train`, quitting stops the train, asking first while PRs are queued; `ctrl+c` quits without asking |
 
-Messages follow the org chart: `M` and `a` go to `herr-nilsson-<repo>`, your PA. `e`, `x` and `t` are plain work
-orders and go to `lille-gubben-<repo>` (both lowercased), which tells herr-nilsson the outcome. No key messages an
-implementation session or any other worker directly. Both on this machine: into the receiver's inbox when it has claimed one (`mail.sh claim`, in `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/`), so nothing is typed into the input field you may be writing in, else through `herdr agent prompt`.
+No key goes through a model to act. `M`, `a` and `t`'s note go to `herr-nilsson-<repo>` (lowercased), your PA. `x`'s
+note goes to the PR's owner: the sessions file's session with that `pr`, then
+`owners`, then an adopted session with that `pr` (into its `inbox` when it has claimed one, else prompting its `name`), else herr-nilsson. `e` sends
+nothing itself; the gate mails what it mails. Both on this machine: into the receiver's inbox when it has claimed one (`mail.sh claim`, in `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/`), so nothing is typed into the input field you may be writing in, else through `herdr agent prompt`.
 
-## The nilsson JSON
+## The board files
 
-lille-gubben, and only lille-gubben, writes `<agent dir>/herr-nilsson/<owner_repo>.nilsson.json` (`<owner_repo>` is
-`owner/repo` with `/` as `_`), rewritten whole (temp file, then `mv`). herr-nilsson sends it board items by mail.
+The board's curated layer is two files beside herr-nilsson's ledger, each with one main writer: the sessions file has
+only the dispatcher; the decisions file has herr-nilsson and, for `merge_mode` alone, tingfinn's `t`. Both rewrite it
+whole, so herr-nilsson re-reads it from disk and keeps its `merge_mode` each time it rewrites it, or a mode set with `t`
+since its last read would be lost. tingfinn reads both and shows them as one board. Both are `<agent dir>/herr-nilsson/<owner_repo>.<kind>.json`
+(`<owner_repo>` is `owner/repo` with `/` as `_`), rewritten whole by their writer (temp file, then `mv`). A file that
+does not exist yet reads as empty.
+
+**The decisions file** (`<owner_repo>.decisions.json`): herr-nilsson writes it; the one exception is tingfinn's `t`,
+which rewrites only its `merge_mode` and `updated_at` (keeping every other field as it reads them then) and tells
+herr-nilsson.
 
 ```json
 {
   "version": 1,
   "repo": "owner/name",
   "updated_at": "2026-12-18T10:00:00Z",
+  "goal": "the run's end goal",
   "merge_mode": { "mode": "safe-only", "set_at": "2026-12-18" },
+  "capacity": { "sessions_max": 5 },
   "waiting": [
-    { "machine": "", "tab": "herr-nilsson-name", "what": "approve the schema", "unblocks": "kid-a on #5",
-      "since": "2026-12-18T09:00:00Z", "pr": 43 }
+    { "machine": "", "tab": "herr-nilsson-name", "what": "approve the schema", "unblocks": "spec7-owner on #7",
+      "since": "2026-12-18T09:00:00Z", "pr": 43, "mail": "spec7-owner 2026-12-18 schema question" }
   ],
-  "kids": [
+  "upcoming": [
+    { "issue": 52, "also": [53], "short": "Stripe keys", "what": "wizard: stripe keys", "waits_for": "#7 merged",
+      "after": [ { "issue": 7, "on": "merge" } ], "gate": "your billing window", "lane": "payments" },
+    { "what": "wizard: mail DNS", "waits_for": "the registrar's support" }
+  ],
+  "plan": [ { "item": "work not yet started (#9)", "short": "Search", "parallel_with": ["what can run beside it"] } ],
+  "adopted": [
     { "name": "kid-a", "machine": "", "issue": 5, "title": "Dashboard", "state": "working", "pr": 43,
-      "asks": "what the issue asks", "next": "what the kid does next" },
-    { "name": "spec7-owner", "role": "implementation", "branch": "spec/7-snapshot", "issue": 7, "title": "Snapshot",
-      "state": "working", "pr": 44 },
-    { "name": "grill-search", "role": "spec", "title": "Search", "state": "grilling" }
+      "tab": "kid-a", "inbox": "kid-a", "asks": "what the issue asks", "next": "what the kid does next" }
   ],
-  "owners": { "44": "lille-gubben" },
-  "plan": [ { "item": "work not yet started", "parallel_with": ["what can run beside it"] } ]
+  "yours": ["notes"]
 }
 ```
 
-- `version` is 1; tingfinn refuses any other. Times are RFC 3339 (`date -u +%FT%TZ`).
+**The sessions file** (`<owner_repo>.sessions.json`): the dispatcher, and only the dispatcher, writes it.
+
+```json
+{
+  "version": 1,
+  "repo": "owner/name",
+  "updated_at": "2026-12-18T10:00:00Z",
+  "kids": [
+    { "name": "spec7-owner", "role": "implementation", "issue": 7, "branch": "spec/7-snapshot", "pr": 44,
+      "tab": "spec7-owner", "inbox": "spec7-owner", "title": "Snapshot", "state": "working" },
+    { "name": "grill-search", "role": "spec", "title": "Search", "state": "grilling" }
+  ],
+  "owners": { "45": "spec7-owner" }
+}
+```
+
+- `version` is 1 in each; tingfinn refuses any other. Times are RFC 3339 (`date -u +%FT%TZ`).
 - `machine`: the herdr machine label, `""` on this machine.
+- `goal`: the run's end goal, shown as `snapshot`'s `goal:` line.
+- `capacity` (optional): `sessions_max`, the user's cap on implementation sessions at once. herr-nilsson's
+  `capacity.sh` reads it (`CAPACITY_SESSIONS_MAX` overrides it; neither set, 10; a value that is not a positive number
+  counts as unset), and with the board files the header shows the cap in force as `session cap <n>`, on the screen
+  and on `snapshot`'s title line.
 - `waiting`: in priority order, top first: herr-nilsson puts the top one to you, one at a time, and the reminder
-  names only it. `pr`: the PR the item holds, if any (it then owns that PR). `tab` is the place to act: its label without herdr's `[N] ` prefix (`herr-nilsson-<repo>`
-  for a decision asked in herr-nilsson's tab, the kid's tab, the `you: <task>` wizard tab).
-- `kids`: one per live session; `name` is its herdr agent name, `state` its ledger state. An implementation
-  session lille-gubben started for a spec has `role: "implementation"`, `issue` the spec's number, `branch` the spec
-  branch and `pr` the spec PR. Its ticket subagents are its own business and not on the board. A spec session
-  herr-nilsson started for a grilling (`grill-<slug>`) has `role: "spec"`, shown as
-  `spec session`. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch` when unknown (an adopted session has no `role`).
-- `owners`: who holds an open PR no worker lists (`"lille-gubben"`, a worker's name), by PR number. Optional.
-- `plan`: in the order it will run.
+  names only it. `pr`: the PR the item holds, if any (it then owns that PR). `tab` is the place to act (a row whose tab is not live reads `(no live tab)`): its label without herdr's `[N] ` prefix, or the name of an agent running in it, which still finds the tab after pi renames it after the session title (`herr-nilsson-<repo>`
+  for a decision asked in herr-nilsson's tab, the kid's tab, a `wizard:<slug>` or `you: <task>` tab). `since` shows as the row's age
+  (`waited …`) and the optional `mail` (sender, date, subject of the mail that raised the item) as `from mail: …`, so a stale row stands out.
+- `upcoming`: what will wait on you but cannot be acted on yet (session not built, wizard gated on other work), shown in
+  `snapshot`'s **Upcoming** section, its count in the heading, one line per item that is cut to the pane, never
+  wrapped (on the screen, an item's `short`, gate and afters show on its issue's Priority board line): the item's tickets in the accent, its title bold, then a dimmed note. It moves to `waiting` when
+  ready. `what` (required) and `waits_for` are text; the rest is optional:
+  - `issue`: its ticket, shown as `#<issue>` (else a leading `#n` in `what`). `also`: more tickets it
+    covers, shown as `+#53`. `short`: 1-3 words shown after the ticket in place of `what`.
+  - `after`: what it waits on, each `{ "issue": <n>, "on": "merge" | "apply" }`. tingfinn sees merges but not applies,
+    so herr-nilsson keeps `after` current. The item is drawn in a tree under its first `after`: the upcoming item with
+    that `issue`, else a root line for it, `▶` the waiting row whose `what` starts with `#<n>` or whose `tab` is a kid's
+    with that `issue` (with you now), `○` the kid with that `issue` (its state and PR) or the `plan` step whose first
+    `#<n>` it is (plan step k). An item whose first `after` is none of these joins the groups below. Its note says
+    `on merge`/`on apply`, its gate, its `lane` where its parent's differs and its other `after`s.
+  - `gate`: what it waits on from you (a window, a slot). An item with a `gate` and no `after` on the board is one of
+    your slots, marked `◷` with the gate as its note.
+  - `lane`: the chain it belongs to (`linode root`).
+  - Any other item is marked `·` with `← waits_for` (else its `after`s) as its note: the text list.
+- `plan`: specs or standalone tickets in the order they will run, each `item` in plain language for the user with its
+  references (issues, tickets) in parentheses at the end, which the screen's Upcoming leaves out. The dispatcher starts an item by the
+  first `#<n>` in it, the spec or ticket, once no session in the sessions file has that `issue` and no `spec/<n>-…`
+  PR has merged and no open issue blocks it (`blocked_by`; the dispatcher log names the blockers); an item with no
+  `#<n>` is never started. An item stays on `plan` until herr-nilsson drops it.
+  `short` (optional, 1-3 words) names the session's tab, `#<n> <short>`; without it the tab takes the first 3 words of
+  the item's title.
+- `kids` (sessions file) and `adopted` (decisions file) list the live sessions, in one shape; the board shows the
+  sessions file's first, then the adopted ones (`adopted` in `snapshot`). `name` is its herdr agent name, `tab` its
+  work tab's label, `inbox` its `mail.sh` inbox name, `state` where it stands. An implementation session the
+  dispatcher started for a spec has `role: "implementation"`, `issue` the spec's number, `branch` the spec branch
+  and `pr` the spec PR. Its ticket subagents are its own business and not on the board. A spec session started for a
+  grilling (`grill-<slug>`) has `role: "spec"`, shown as `spec session` in `snapshot` and `spec:` before its title on
+  the screen. An adopted session has no `role`. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch`, `tab`,
+  `inbox` when unknown. The dispatcher adds an implementation session when it starts one (`tab` its `#<n> <short>` label, `inbox` its
+  name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR (recording the PR in `owners` unless it has an entry), and drops it once its agent is gone
+  and the PR merged or closed, or with no spec PR its issue is off `plan` (else it closes the old `tab` and restarts
+  it, relabelled); it lists a live `grill-<slug>` agent in the repo's workspace as a spec session.
+- `yours`: labels of tabs you marked your own (a shell, an editor, your own session); owned, never unaccounted
+  (Watch), matched on any machine without case. Optional.
+- `owners`: who holds a PR (a session's name, `"herr-nilsson"`), by PR number: herr-nilsson's entries for a PR no
+  session lists, and each kid's PR the dispatcher saw, kept after the kid is dropped. Optional.
 
 ## Develop
 

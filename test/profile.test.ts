@@ -34,8 +34,14 @@ import { nextSettingsContent, settingsFilePath } from "../extensions/settings-fi
 
 const tempDirs: string[] = [];
 
+/** Forget the process's first `startup` session_start, as a fresh Pi process would. */
+function freshProcess(): void {
+	delete (globalThis as Record<string, unknown>).pibbiProfileStartupSeen;
+}
+
 beforeEach(() => {
 	setSwitchedProfile(undefined);
+	freshProcess();
 });
 
 after(async () => {
@@ -345,6 +351,7 @@ test("an active profile's model and thinking level land on the session", async (
 	assert.deepEqual(host.notified, []);
 
 	// A session already running the profile's choice records no model change.
+	freshProcess();
 	const settled = stubHost(settings({ profile: "openai" }), { model: { provider: "openai", id: "gpt-5.4" } });
 	await settled.handlers.get("session_start")?.(
 		{ reason: "startup" },
@@ -354,12 +361,75 @@ test("an active profile's model and thinking level land on the session", async (
 	assert.equal(settled.calls.thinkingLevel, undefined);
 });
 
-test("every session start rests on the configured profile", async () => {
+test("each kind of session start, the first startup included, rests on the configured profile", async () => {
 	for (const reason of ["startup", "new", "reload", "resume", "fork"] as const) {
+		freshProcess();
 		const host = stubHost(settings({ profile: "openai" }), { model: { provider: "openai", id: "gpt-5.4" } });
 		await host.handlers.get("session_start")?.({ reason }, host.ctx);
 		assert.deepEqual(host.calls.model, { provider: "openai", id: "gpt-5.4" }, reason);
 		assert.equal(host.calls.thinkingLevel, "medium", reason);
+	}
+});
+
+test("only the process's first startup applies: a later startup is a subagent and keeps its tier model", async () => {
+	const main = stubHost(settings({ profile: "openai" }), { model: { provider: "openai", id: "gpt-5.4" } });
+	await main.handlers.get("session_start")?.({ reason: "startup" }, main.ctx);
+	assert.deepEqual(main.calls.model, { provider: "openai", id: "gpt-5.4" });
+
+	// pi-subagents binds the extensions again in the same process for each subagent.
+	const subagent = stubHost(settings({ profile: "openai" }), { model: { provider: "openai", id: "gpt-5.4" } });
+	await subagent.handlers.get("session_start")?.(
+		{ reason: "startup" },
+		{ ...subagent.ctx, model: { provider: "relay", id: "small" } },
+	);
+	assert.equal(subagent.calls.model, undefined);
+	assert.equal(subagent.calls.thinkingLevel, undefined);
+
+	for (const reason of ["reload", "new", "resume", "fork"] as const) {
+		const host = stubHost(settings({ profile: "openai" }), { model: { provider: "openai", id: "gpt-5.4" } });
+		await host.handlers.get("session_start")?.({ reason }, host.ctx);
+		assert.deepEqual(host.calls.model, { provider: "openai", id: "gpt-5.4" }, reason);
+	}
+});
+
+test("a startup skipped for --model still counts: a later startup in the process keeps its model", async () => {
+	const argv = process.argv;
+	try {
+		process.argv = [argv[0], "pi", "--model", "relay/small"];
+		const main = stubHost(settings({ profile: "openai" }), { model: { provider: "openai", id: "gpt-5.4" } });
+		await main.handlers.get("session_start")?.({ reason: "startup" }, main.ctx);
+		assert.equal(main.calls.model, undefined);
+	} finally {
+		process.argv = argv;
+	}
+	const subagent = stubHost(settings({ profile: "openai" }), { model: { provider: "openai", id: "gpt-5.4" } });
+	await subagent.handlers.get("session_start")?.({ reason: "startup" }, subagent.ctx);
+	assert.equal(subagent.calls.model, undefined);
+});
+
+test("a session started with an explicit --model keeps it; /pibbi profile <name> still applies", async () => {
+	const argv = process.argv;
+	try {
+		for (const flag of [["--model", "relay/small"], ["--model=relay/small"]]) {
+			process.argv = [argv[0], "pi", ...flag];
+			const host = stubHost(settings({ profile: "openai" }), { model: { provider: "openai", id: "gpt-5.4" } });
+			await host.handlers.get("session_start")?.({ reason: "startup" }, host.ctx);
+			assert.equal(host.calls.model, undefined, flag.join(" "));
+			assert.equal(host.calls.thinkingLevel, undefined, flag.join(" "));
+
+			const dir = await tempDir();
+			const previous = process.env.PI_CODING_AGENT_DIR;
+			process.env.PI_CODING_AGENT_DIR = dir;
+			try {
+				await runProfileCommand("openai", host.ctx, host.pi);
+			} finally {
+				if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+				else process.env.PI_CODING_AGENT_DIR = previous;
+			}
+			assert.deepEqual(host.calls.model, { provider: "openai", id: "gpt-5.4" });
+		}
+	} finally {
+		process.argv = argv;
 	}
 });
 
@@ -368,6 +438,8 @@ test("a model outside the catalog or without credentials keeps the session's mod
 	await missing.handlers.get("session_start")?.({ reason: "startup" }, missing.ctx);
 	assert.equal(missing.calls.model, undefined);
 	assert.match(missing.notified[0] ?? "", /Profile "openai": openai\/gpt-5\.4 is not in the model catalog/);
+
+	freshProcess();
 
 	const noAuth = stubHost(settings({ profile: "openai" }), {
 		model: { provider: "openai", id: "gpt-5.4" },
@@ -389,6 +461,8 @@ test("no profile, an unknown name and a name-less choice warn instead of applyin
 	await unknown.handlers.get("session_start")?.({ reason: "startup" }, unknown.ctx);
 	assert.match(unknown.notified[0] ?? "", /"nope" is not a known profile/);
 	assert.equal(unknown.calls.model, undefined);
+
+	freshProcess();
 
 	const empty = stubHost(settings({ profile: "work", profiles: { work: {} } }));
 	await empty.handlers.get("session_start")?.({ reason: "startup" }, empty.ctx);

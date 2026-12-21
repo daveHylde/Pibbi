@@ -2,6 +2,7 @@ package dash
 
 import (
 	"fmt"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
 	"sort"
 	"strings"
 	"time"
@@ -14,10 +15,11 @@ import (
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
-// The board: one repo at a glance. lille-gubben's JSON (--nilsson) gives what
-// only it knows (merge mode, waiting on you, workers' next steps, PR owners, plan);
-// everything else is read live: herdr tabs, open PRs, the merge train's
-// status.json and needs-triage issues.
+// The board: one repo at a glance. Its two curated files give what only their
+// writers know: herr-nilsson's decisions file (--decisions: goal, merge mode,
+// waiting on you, plan, adopted sessions) and the dispatcher's sessions file
+// (--sessions: sessions, PR owners). Everything else is read live: herdr tabs, open PRs, the merge train's
+// status.json, needs-triage issues and the GitHub Actions runs.
 
 // Refresh cadence: files are checked every tick and redraw on change; herdr
 // on this machine every ovLocalEvery ticks, other machines and GitHub every
@@ -29,7 +31,9 @@ const (
 )
 
 type ovState struct {
-	path       string // nilsson JSON; "" = none
+	decisions  string // herr-nilsson's decisions file; "" = none
+	role       string // Pibbi's sticky role; "designer" filters the screen's Priority board
+	sessions   string // the dispatcher's sessions file; "" = none
 	doc        *nilsson.Doc
 	docErr     string
 	docStamp   string
@@ -45,6 +49,11 @@ type ovState struct {
 	herdrErr map[string]string        // by machine label; "machines" = the machine list
 	prs      []gh.OpenPR
 	prsErr   string
+	prsRead  bool     // the open PRs were read once
+	runs     []gh.Run // the newest workflow runs; nil until read
+	runsErr  string
+	board    []forge.Issue // the priority board; nil until read
+	boardErr string
 	triage   []gh.TriageIssue
 	slowAt   time.Time // last GitHub/remote load started
 
@@ -69,21 +78,23 @@ type ovRow struct {
 	head    bool             // a section header
 }
 
-// ovFiles re-reads the nilsson JSON and the train's status.json when their
-// stamps changed (or always with force) and reports whether either did.
+// hasBoard reports whether tingfinn was given a board file to read.
+func (m *Model) hasBoard() bool { return m.ov.decisions != "" || m.ov.sessions != "" }
+
+// ovFiles re-reads the board files and the train's status.json when their
+// stamps changed (or always with force) and reports whether any did. A board
+// file that does not exist reads as empty.
 func (m *Model) ovFiles(force bool) bool {
 	changed := false
-	if m.ov.path != "" {
-		if s := nilsson.Stamp(m.ov.path); force || s != m.ov.docStamp {
+	if m.hasBoard() {
+		if s := nilsson.Stamp(m.ov.decisions) + "|" + nilsson.Stamp(m.ov.sessions); force || s != m.ov.docStamp {
 			m.ov.docStamp, changed = s, true
 			m.ov.doc, m.ov.docErr = nil, ""
-			if s != "" {
-				d, err := nilsson.LoadDoc(m.ov.path)
-				if err != nil {
-					m.ov.docErr = oneLine(err.Error())
-				} else {
-					m.ov.doc = &d
-				}
+			d, err := nilsson.LoadBoard(m.ov.decisions, m.ov.sessions)
+			if err != nil {
+				m.ov.docErr = oneLine(err.Error())
+			} else {
+				m.ov.doc = &d
 			}
 		}
 	}
@@ -101,6 +112,9 @@ func (m *Model) ovFiles(force bool) bool {
 		}
 		changed = changed || force || was == nil || m.ov.train == nil || was.UpdatedAt != t.UpdatedAt || was.Running != t.Running
 	}
+	if r := nilsson.StickyRole(); r != m.ov.role {
+		m.ov.role, changed = r, true
+	}
 	return changed
 }
 
@@ -108,7 +122,7 @@ func (m *Model) ovFiles(force bool) bool {
 // other machines plus GitHub (slow). A load still running is not doubled.
 func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 	var cmds []tea.Cmd
-	h, repo, c := m.herdr, m.repo, m.c
+	h, repo, c, fb := m.herdr, m.repo, m.c, m.Forge
 	if local && !m.ov.busyLocal {
 		m.ov.busyLocal = true
 		cmds = append(cmds, func() tea.Msg {
@@ -167,16 +181,34 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 			defer cancel()
 			prs, err := c.OpenPRs(cx)
 			tri, terr := c.TriageIssues(cx)
+			runs, rerr := c.WorkflowRuns(cx)
+			var board []forge.Issue
+			var berr error
+			if fb != nil {
+				board, berr = fb.PriorityBoard(cx)
+			}
 			return applyMsg(func(m *Model) tea.Cmd {
 				m.ov.busyGH = false
+				m.ov.boardErr = ""
+				if berr != nil {
+					m.ov.boardErr = oneLine(berr.Error())
+				} else if fb != nil {
+					m.ov.board = board
+				}
 				m.ov.prsErr = ""
 				if err != nil {
 					m.ov.prsErr = oneLine(err.Error())
 				} else {
-					m.ov.prs = prs
+					m.ov.prs, m.ov.prsRead = prs, true
 				}
 				if terr == nil {
 					m.ov.triage = tri
+				}
+				m.ov.runsErr = ""
+				if rerr != nil {
+					m.ov.runsErr = oneLine(rerr.Error())
+				} else {
+					m.ov.runs = runs
 				}
 				m.ovRebuild()
 				return nil
@@ -209,20 +241,31 @@ func (m *Model) ovSetErr(key string, err error) {
 	m.ov.herdrErr[key] = oneLine(err.Error())
 }
 
-// prOwner names who holds open PR n in lille-gubben's JSON: the kid (an
-// implementation session) listing it, its owners entry, a waiting item about it, or the merge
-// train when it is queued. "" when nobody does: the PR dangles.
+// prOwner names who holds open PR n on the board files, in the merge train's
+// order (as ownerTeller): the sessions file's kid listing it, its owners entry,
+// an adopted session listing it, herr-nilsson by name in owners; then a
+// waiting item about it, or the merge train when it is queued. "" when nobody
+// does: the PR dangles.
 func (m *Model) prOwner(n int, queued, held bool) string {
 	d := m.ov.doc
 	if d == nil {
 		return ""
 	}
-	for _, k := range d.Kids {
-		if k.PR == n {
-			return k.Name
+	kid := func(adopted bool) string {
+		for _, k := range d.Kids {
+			if k.Adopted == adopted && k.PR == n && k.Name != "" {
+				return k.Name
+			}
+		}
+		return ""
+	}
+	o := d.Owners[n]
+	for _, who := range []string{kid(false), o, kid(true)} {
+		if who != "" && who != "herr-nilsson" {
+			return who
 		}
 	}
-	if o := d.Owners[n]; o != "" {
+	if o != "" {
 		return o
 	}
 	for _, w := range d.Waiting {
@@ -258,11 +301,14 @@ type ovBuilder struct {
 	w    int
 }
 
-func (b *ovBuilder) head(s string) {
+func (b *ovBuilder) head(s string) { b.headSt(s, titleSt) }
+
+// headSt is a section header in st.
+func (b *ovBuilder) headSt(s string, st lipgloss.Style) {
 	if len(b.rows) > 0 {
 		b.rows = append(b.rows, ovRow{lines: []string{""}, key: "gap:" + s})
 	}
-	b.rows = append(b.rows, ovRow{lines: []string{titleSt.Render(s)}, key: "head:" + s, head: true})
+	b.rows = append(b.rows, ovRow{lines: []string{st.Render(s)}, key: "head:" + s, head: true})
 }
 
 // item adds a selectable entry: text wrapped, then each note wrapped and
@@ -319,14 +365,16 @@ func wrapLines(s string, w int, first, rest string, st lipgloss.Style) []string 
 	return out
 }
 
-func (m *Model) ovRows(w int) []ovRow {
+// ovRows builds the board at width w: for the screen, or with snap for the
+// snapshot's Markdown, which keeps the capacity and merge mode lines, each
+// kid's state, PR and next step, and the merge train section that the screen
+// shows as its dashboard.
+func (m *Model) ovRows(w int, snap bool) []ovRow {
 	b := &ovBuilder{w: w}
 	d := m.ov.doc
-	kidByAgent := map[string]nilsson.Kid{}
 	kidIssue := map[int]bool{}
 	if d != nil {
 		for _, k := range d.Kids {
-			kidByAgent[strings.ToLower(k.Name)] = k
 			if k.Issue != 0 {
 				kidIssue[k.Issue] = true
 			}
@@ -338,20 +386,34 @@ func (m *Model) ovRows(w int) []ovRow {
 				return &t
 			}
 		}
+		// pi renames a tab after its session title: fall back to the agent name in it
+		for _, t := range m.ov.tabs[machine] {
+			for _, a := range t.Agents {
+				if strings.EqualFold(a, label) {
+					return &t
+				}
+			}
+		}
 		return nil
 	}
 
-	// 0. Capacity
-	m.capacityRows(b)
+	// 0. Capacity; on the screen, the dashboard
+	if snap {
+		m.capacityRows(b)
+	} else {
+		m.dashRows(b)
+	}
 
 	// 1. Merge mode
 	switch {
-	case m.ov.path == "":
 	case m.ov.docErr != "":
 		b.line("doc-err", m.ov.docErr, errSt)
 	case d == nil:
-		b.line("doc-wait", "waiting for "+m.ov.path, dim)
+	case !snap: // on the dashboard
 	default:
+		if d.Goal != "" {
+			b.line("goal", "goal: "+d.Goal, dim)
+		}
 		mode := "merge mode: " + orDash(d.MergeMode.Mode)
 		if d.MergeMode.SetAt != "" {
 			mode += " (set " + d.MergeMode.SetAt + ")"
@@ -359,7 +421,7 @@ func (m *Model) ovRows(w int) []ovRow {
 		b.line("mode", mode, dim)
 	}
 
-	// 2. Waiting on you: lille-gubben's items, top first, then what herdr shows
+	// 2. Waiting on you: the decisions file's items, top first, then what herdr shows
 	// live that it has not listed yet (blocked agents, open wizard tabs).
 	var waiting []nilsson.Waiting
 	if d != nil {
@@ -367,7 +429,11 @@ func (m *Model) ovRows(w int) []ovRow {
 	}
 	live := m.liveWaiting(waiting)
 	if d != nil || len(live) > 0 {
-		b.head("Waiting on you")
+		if n := len(waiting) + len(live); n > 0 && !snap {
+			b.headSt(fmt.Sprintf("▶ Waiting on you · %d", n), waitSt)
+		} else {
+			b.head("Waiting on you")
+		}
 		if len(waiting) == 0 && len(live) == 0 {
 			b.line("wait-none", "nothing waits on you", okSt)
 		}
@@ -378,7 +444,7 @@ func (m *Model) ovRows(w int) []ovRow {
 				place = lw.wait.Machine + " " + place
 			}
 			b.item(ovRow{key: "live-wait:" + lw.wait.Machine + ":" + lw.tab.ID, tab: lw.tab, wait: &lw.wait, machine: lw.wait.Machine},
-				"▶ "+place+": "+lw.wait.What, "live from herdr; lille-gubben has not listed it yet")
+				"▶ "+place+": "+lw.wait.What, "live from herdr; not on the decisions file yet")
 		}
 		for i := range waiting {
 			wt := waiting[i]
@@ -386,6 +452,8 @@ func (m *Model) ovRows(w int) []ovRow {
 			place := wt.Tab
 			if t != nil {
 				place = fmt.Sprintf("[%d] %s", t.Pos, t.Label)
+			} else {
+				place += " (no live tab)"
 			}
 			if wt.Machine != "" {
 				place = wt.Machine + " " + place
@@ -394,114 +462,73 @@ func (m *Model) ovRows(w int) []ovRow {
 			if !wt.Since.IsZero() {
 				note = strings.TrimPrefix(note+" · waited "+relTime(wt.Since), " · ")
 			}
+			if wt.Mail != "" {
+				note = strings.TrimPrefix(note+" · from mail: "+wt.Mail, " · ")
+			}
 			b.item(ovRow{key: fmt.Sprintf("wait:%s:%s:%s", wt.Machine, wt.Tab, wt.What), tab: t, wait: &wt},
 				"▶ "+place+": "+wt.What, note)
 		}
 	}
 
-	// 3. Tabs
-	b.head("Tabs")
-	errKeys := make([]string, 0, len(m.ov.herdrErr))
-	for k := range m.ov.herdrErr {
-		errKeys = append(errKeys, k)
-	}
-	sort.Strings(errKeys)
-	for _, k := range errKeys {
-		e := m.ov.herdrErr[k]
-		if k != "" {
-			e = k + ": " + e
+	// 3. The priority board: each open issue with its session, PR and what it
+	// waits on; on the screen, Off board ends it with the sessions and PRs tied
+	// to no board issue. The snapshot adds Current activity and Upcoming (the
+	// plan steps and the PRs no tab has) for herr-nilsson.
+	ps := m.prSet()
+	act := m.activity(d, ps)
+	m.boardRows(b, d, ps, append([]actLine(nil), act...), snap)
+	if snap {
+		up := &ovBuilder{w: w}
+		if d != nil && (len(d.Upcoming) > 0 || len(d.Plan) > 0) {
+			up.upcomingRows(d, ps)
 		}
-		b.line("herdr-err:"+k, e, errSt)
-	}
-	machines := []string{""}
-	for mc := range m.ov.tabs {
-		if mc != "" {
-			machines = append(machines, mc)
+		m.activityRows(b, act)
+		if len(up.rows) > 0 {
+			b.rows = append(b.rows, ovRow{lines: []string{""}, key: "gap:Upcoming"})
+			b.rows = append(b.rows, up.rows...)
 		}
 	}
-	sort.Strings(machines[1:])
-	seenKid := map[string]bool{}
-	nTabs := 0
-	for _, mc := range machines {
-		for _, t := range m.ov.tabs[mc] {
-			nTabs++
-			t := t
-			text := fmt.Sprintf("[%d] %s", t.Pos, t.Label)
-			if mc != "" {
-				text = mc + " " + text
+
+	// The snapshot keeps every open PR with its owner and the plan as written.
+	if snap {
+		b.head("Open PRs")
+		switch {
+		case m.ov.prsErr != "":
+			b.line("prs-err", m.ov.prsErr, errSt)
+		case m.ov.prs == nil:
+			b.line("prs-wait", "loading…", dim)
+		case len(m.ov.prs) == 0:
+			b.line("prs-none", "no open PRs", dim)
+		}
+		for _, p := range m.ov.prs {
+			queued := ps.queued[p.Number]
+			g, states := prGlyph(p, queued), prStates(p, queued)
+			switch owner := m.prOwner(p.Number, queued, p.HasLabel(gh.NeedsHuman)); {
+			case d == nil:
+			case owner == "":
+				g, states = glyph{"!", errSt}, append([]string{"dangling: no owner"}, states...)
+			default:
+				states = append(states, "owner "+owner)
 			}
-			if t.Status != "" {
-				text += " · " + t.Status
-			}
-			r := ovRow{key: "tab:" + mc + ":" + t.ID, tab: &t, machine: mc}
-			var note string
-			for _, a := range t.Agents {
-				r.agent = a
-				if k, ok := kidByAgent[strings.ToLower(a)]; ok {
-					seenKid[strings.ToLower(a)] = true
-					text += " · " + kidLine(k)
-					note = kidNote(k)
+			b.oneLine(ovRow{key: fmt.Sprintf("pr:%d", p.Number), pr: p.Number, queued: queued}, g,
+				fmt.Sprintf("#%d %s (%s) · %s", p.Number, p.Title, p.Author, strings.Join(states, ", ")))
+		}
+		if d != nil && len(d.Plan) > 0 {
+			b.head("Plan ahead")
+			for i, p := range d.Plan {
+				s := fmt.Sprintf("%d. %s", i+1, p.Item)
+				if len(p.ParallelWith) > 0 {
+					s += " (parallel with " + strings.Join(p.ParallelWith, ", ") + ")"
 				}
+				b.line(fmt.Sprintf("plan:%d", i), s, plain)
 			}
-			b.iconItem(r, agentGlyph(t.Status), text, note)
-		}
-	}
-	if d != nil {
-		for _, k := range d.Kids {
-			if seenKid[strings.ToLower(k.Name)] {
-				continue
-			}
-			nTabs++
-			text := k.Name + " (no tab"
-			if k.Machine != "" {
-				text += " on " + k.Machine
-			}
-			b.iconItem(ovRow{key: "kid:" + k.Name, agent: k.Name, machine: k.Machine}, agentGlyph("unknown"), text+") · "+kidLine(k), kidNote(k))
-		}
-	}
-	if nTabs == 0 && len(m.ov.herdrErr) == 0 {
-		b.line("tabs-none", "no herdr workspace for this repo", dim)
-	}
-
-	// 4. Open PRs
-	b.head("Open PRs")
-	switch {
-	case m.ov.prsErr != "":
-		b.line("prs-err", m.ov.prsErr, errSt)
-	case m.ov.prs == nil:
-		b.line("prs-wait", "loading…", dim)
-	case len(m.ov.prs) == 0:
-		b.line("prs-none", "no open PRs", dim)
-	}
-	for _, p := range m.ov.prs {
-		queued := p.AutoMerge || m.onTrain(p.Number)
-		g, states := prGlyph(p, queued), prStates(p, queued)
-		held := p.HasLabel(gh.NeedsHuman)
-		switch owner := m.prOwner(p.Number, queued, held); {
-		case d == nil:
-		case owner == "":
-			g, states = glyph{"!", errSt}, append([]string{"dangling: no owner"}, states...)
-		default:
-			states = append(states, "owner "+owner)
-		}
-		b.oneLine(ovRow{key: fmt.Sprintf("pr:%d", p.Number), pr: p.Number, queued: queued}, g,
-			fmt.Sprintf("#%d %s (%s) · %s", p.Number, p.Title, p.Author, strings.Join(states, ", ")))
-	}
-
-	// 5. Plan ahead
-	if d != nil && len(d.Plan) > 0 {
-		b.head("Plan ahead")
-		for i, p := range d.Plan {
-			s := fmt.Sprintf("%d. %s", i+1, p.Item)
-			if len(p.ParallelWith) > 0 {
-				s += " (parallel with " + strings.Join(p.ParallelWith, ", ") + ")"
-			}
-			b.line(fmt.Sprintf("plan:%d", i), s, plain)
 		}
 	}
 
-	// 6. Merge train
-	m.trainRows(b)
+	// 6. Merge train; on the screen, the dashboard
+	if snap {
+		m.trainRows(b)
+	}
 
 	// 7. Needs triage
 	var tri []gh.TriageIssue
@@ -561,8 +588,8 @@ func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
 	return out
 }
 
-// isWizardTab reports whether label is a tab lille-gubben opened for the user's
-// own steps ("wizard: <slug>" or "you: <task>").
+// isWizardTab reports whether label is a tab opened for the user's own steps
+// ("wizard: <slug>" or "you: <task>").
 func isWizardTab(label string) bool {
 	l := strings.ToLower(label)
 	return strings.HasPrefix(l, "wizard:") || strings.HasPrefix(l, "you:")
@@ -633,8 +660,11 @@ func (m *Model) offTrainRows(b *ovBuilder) {
 
 func kidLine(k nilsson.Kid) string {
 	var parts []string
-	if k.Role == "spec" {
+	switch {
+	case k.Role == "spec":
 		parts = append(parts, "spec session")
+	case k.Adopted:
+		parts = append(parts, "adopted")
 	}
 	if k.Issue != 0 {
 		parts = append(parts, strings.TrimSpace(fmt.Sprintf("#%d %s", k.Issue, k.Title)))
@@ -644,6 +674,7 @@ func kidLine(k nilsson.Kid) string {
 	if k.State != "" {
 		parts = append(parts, k.State)
 	}
+
 	if k.PR != 0 {
 		parts = append(parts, fmt.Sprintf("PR #%d", k.PR))
 	}

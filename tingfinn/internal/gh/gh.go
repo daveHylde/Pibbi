@@ -39,6 +39,9 @@ func (ExecRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
 type Client struct {
 	r    Runner
 	Repo string
+	// Project is the priority board's project number; 0 = the repo's
+	// lowest-numbered open linked project, looked up once.
+	Project int
 }
 
 // New returns a Client.
@@ -76,12 +79,13 @@ type OpenPR struct {
 	ChecksState    string // pass, fail, pending or ""
 	OpenThreads    int    // unresolved review threads
 	Labels         []string
+	Closes         []int // the issues it closes on merge (closing references)
 }
 
 const openPRsQuery = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){` +
 	`pullRequests(first:100,states:[OPEN],orderBy:{field:CREATED_AT,direction:ASC}){nodes{` +
 	`number title isDraft author{login} headRefName reviewDecision mergeStateStatus autoMergeRequest{enabledAt} ` +
-	`commits(last:1){nodes{commit{statusCheckRollup{state}}}} reviewThreads(first:100){nodes{isResolved}} labels(first:20){nodes{name}}}}}}`
+	`commits(last:1){nodes{commit{statusCheckRollup{state}}}} reviewThreads(first:100){nodes{isResolved}} labels(first:20){nodes{name}} closingIssuesReferences(first:10){nodes{number}}}}}}`
 
 // NeedsHuman is the flag label for work agents implement and a human verifies
 // before it merges.
@@ -134,6 +138,11 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, error) {
 							Name string `json:"name"`
 						} `json:"nodes"`
 					} `json:"labels"`
+					ClosingIssuesReferences struct {
+						Nodes []struct {
+							Number int `json:"number"`
+						} `json:"nodes"`
+					} `json:"closingIssuesReferences"`
 				} `json:"nodes"`
 			} `json:"pullRequests"`
 		} `json:"repository"`
@@ -158,20 +167,24 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, error) {
 		for _, l := range n.Labels.Nodes {
 			p.Labels = append(p.Labels, l.Name)
 		}
+		for _, i := range n.ClosingIssuesReferences.Nodes {
+			p.Closes = append(p.Closes, i.Number)
+		}
 		out = append(out, p)
 	}
 	return out, nil
 }
 
-// graphQL runs query with the repo's owner and name as variables and decodes
-// the response's "data" object into out.
-func (c *Client) graphQL(ctx context.Context, query string, out any) error {
+// graphQL runs query with the repo's owner and name as variables, plus vars
+// (gh's -f/-F pairs), and decodes the response's "data" object into out.
+func (c *Client) graphQL(ctx context.Context, query string, out any, vars ...string) error {
 	owner, name, ok := strings.Cut(c.Repo, "/")
-	vars := []string{"-F", "owner={owner}", "-F", "name={repo}"}
+	repoVars := []string{"-F", "owner={owner}", "-F", "name={repo}"}
 	if ok {
-		vars = []string{"-f", "name=" + name, "-f", "owner=" + owner}
+		repoVars = []string{"-f", "name=" + name, "-f", "owner=" + owner}
 	}
-	b, err := c.r.Run(ctx, append([]string{"api", "graphql", "-f", "query=" + query}, vars...)...)
+	args := append([]string{"api", "graphql", "-f", "query=" + query}, repoVars...)
+	b, err := c.r.Run(ctx, append(args, vars...)...)
 	if err != nil {
 		return err
 	}
@@ -237,8 +250,8 @@ func (c *Client) PRDisableAutoMerge(ctx context.Context, n int) error {
 	return err
 }
 
-// Browse opens PR or issue n in the browser.
-func (c *Client) Browse(ctx context.Context, n int) error {
-	_, err := c.run(ctx, "browse", strconv.Itoa(n))
-	return err
+// PRState is PR n's state: OPEN, CLOSED or MERGED.
+func (c *Client) PRState(ctx context.Context, n int) (string, error) {
+	out, err := c.run(ctx, "pr", "view", strconv.Itoa(n), "--json", "state", "--jq", ".state")
+	return strings.TrimSpace(string(out)), err
 }
