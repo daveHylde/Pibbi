@@ -303,6 +303,8 @@ test("the run tool refuses the password manager and its master password, in a na
 	await call("wizard_plan", { op: "status", id: "1", status: "running" });
 	const dir = tmpDir("wizard-scripts-");
 	writeFileSync(join(dir, "read.sh"), "keepassxc-cli show db.x entry\n");
+	writeFileSync(join(dir, "read.py"), "run(['keepassxc-cli', 'show'])\n");
+	writeFileSync(join(process.env.HOME!, "read.sh"), "keepassxc-cli ls db.x\n");
 	writeFileSync(join(dir, "read"), "#!/usr/bin/env bash\nread -rsp 'KeePass master password: ' pw\n");
 	for (const params of [
 		{ command: "keepassxc-cli show db.x entry" },
@@ -312,6 +314,12 @@ test("the run tool refuses the password manager and its master password, in a na
 		{ command: `cd / && bash '${dir}/read.sh' --now` },
 		{ command: `${dir}/read` },
 		{ secret: "T", to: `bash ${dir}/read.sh` },
+		{ command: `cd ${dir} && ./read.sh` },
+		{ command: `cd '${join(dir, "..")}'; cd ${basename(dir)} && bash read.sh` },
+		{ command: `python3 ${dir}/read.py` },
+		{ command: "bash ~/read.sh" },
+		{ command: 'bash "$HOME/read.sh"' },
+		{ command: "cd ~ && bash read.sh" },
 	])
 		await assert.rejects(() => call("wizard_run", { id: "1", ...params }), /^Error: refused: .*name the entry and field/, JSON.stringify(params));
 	assert.equal(calls.some((c) => c[2] === "run"), false);

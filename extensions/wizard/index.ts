@@ -20,7 +20,7 @@
  * `/wizard list` shows the unfinished wizards. An abort at a failed step mails the caller `aborted: wizard <slug> …`.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,19 +47,34 @@ const KICKOFF =
 	"Show the log tail and your diagnosis here, then propose a fix step (id like 3a, with its added reason) with wizard_plan (op fix), which asks the user. " +
 	"Once the fix step is done, set the failed step running again and verify it.";
 
-/** The shell scripts a command names, as far as its words show: each one's path and its lines that are not comments. */
+const SCRIPT = /\.(ba|z)?sh$|\.(py|rb|pl|[cm]?[jt]s)$/;
+
+/** Whether `file` is a script: by its name, or by a `#!` line, read alone so a large data file stays unread. */
+function isScript(file: string): boolean {
+	if (!statSync(file).isFile()) return false;
+	if (SCRIPT.test(file)) return true;
+	const fd = openSync(file, "r");
+	try {
+		const head = Buffer.alloc(2);
+		readSync(fd, head);
+		return head.toString() === "#!";
+	} finally {
+		closeSync(fd);
+	}
+}
+
+/** The scripts a command names, as far as its words show, a `cd` before them followed: each one's path and its lines that are not comments. */
 function scriptsIn(command: string, cwd: string): { file: string; code: string }[] {
-	const files = command.split(/[\s'"`;|&()<>=]+/).filter(Boolean).map((word) => resolve(cwd, word.replace(/^(~|\$HOME|\$\{HOME\})(?=\/)/, homedir())));
-	return [...new Set(files)].flatMap((file) => {
-		let code: string;
+	const words = command.split(/[\s'"`;|&()<>=]+/).filter(Boolean).map((word) => word.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, homedir()));
+	const dirs = [cwd];
+	words.forEach((word, i) => words[i - 1] === "cd" && dirs.push(resolve(dirs.at(-1)!, word)));
+	const files = new Set(words.flatMap((word) => dirs.map((dir) => resolve(dir, word))));
+	return [...files].flatMap((file) => {
 		try {
-			const stat = statSync(file);
-			if (!stat.isFile() || stat.size > 1_000_000) return [];
-			code = readFileSync(file, "utf8");
+			return isScript(file) ? [{ file, code: readFileSync(file, "utf8").replace(/^\s*(#|\/\/).*$/gm, "") }] : [];
 		} catch {
-			return []; // not a file, or not one this session can read
+			return []; // no such file, or not one this session can read
 		}
-		return /\.(ba)?sh$/.test(file) || /^#!.*sh\b/.test(code) ? [{ file, code: code.replace(/^\s*#.*$/gm, "") }] : [];
 	});
 }
 
