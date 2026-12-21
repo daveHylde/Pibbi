@@ -94,6 +94,36 @@ test("capacity.sh counts the local implementation sessions (spec<n>-owner) again
 	assert.equal(run({ agents: agentList() }).out, "heavy 0/2 busy, 0 waiting · sessions 0/3 · verdict: go");
 });
 
+// The stall of 2026-12-21: 5/3 with 4 sessions finished (agent done or idle, spec merged or off plan) held all new work.
+test("capacity.sh counts a done or idle session only while its spec PR is open or its issue is on plan", () => {
+	const T = fs.mkdtempSync(path.join(os.tmpdir(), "capacity-board-"));
+	try {
+		const agents = JSON.stringify({ result: { agents: [
+			{ name: "spec1-owner", agent_status: "working" },
+			{ name: "spec2-owner", agent_status: "blocked" },
+			{ name: "spec3-owner", agent_status: "done" },
+			{ name: "spec4-owner", agent_status: "idle" },
+			{ name: "spec5-owner", agent_status: "done" },
+			{ name: "spec6-owner", agent_status: "idle" },
+		] } });
+		const prs = path.join(T, "prs.json");
+		const decisions = path.join(T, "decisions.json");
+		fs.writeFileSync(prs, JSON.stringify([{ headRefName: "spec/3-open" }, { headRefName: "fix/6-not-a-spec" }]));
+		fs.writeFileSync(decisions, JSON.stringify({ version: 1, plan: [{ item: "Search (#4, parallel with #5)" }, { item: 7 }] }));
+		const env = { CAPACITY_PRS: prs, CAPACITY_DECISIONS: decisions };
+		assert.equal(run({ psi: 5, agents }, env).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 4/3 · verdict: hold (sessions 4/3)");
+		const finished = JSON.stringify({ result: { agents: [
+			{ name: "spec1-owner", agent_status: "working" },
+			...[5, 6, 8, 9].map((n) => ({ name: `spec${n}-owner`, agent_status: n % 2 ? "done" : "idle" })),
+		] } });
+		assert.equal(run({ psi: 5, agents: finished }, env).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 1/3 · verdict: go");
+		// An unreadable PR list leaves a finished-looking session counted: it may hold an open PR.
+		assert.equal(run({ psi: 5, agents: finished }, { ...env, CAPACITY_PRS: path.join(T, "missing.json") }).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 5/3 · verdict: hold (sessions 5/3)");
+	} finally {
+		fs.rmSync(T, { recursive: true, force: true });
+	}
+});
+
 test("capacity.sh --ticket shows the sessions but skips their ceiling; other holds still count", () => {
 	const full = agentList("spec1-owner", "spec2-owner", "spec3-owner", "spec4-owner");
 	const r = run({ psi: 5, agents: full }, {}, ["--ticket"]);

@@ -72,6 +72,17 @@ test_queues_a_green_pr_under_all() {
   [ -z "$(inbox)" ] || fail "mailed herr-nilsson: $(inbox)"
 }
 
+# spec3183-owner, 2026-12-21: 'Pi PR review' runs on workflow_run against main's SHA; the head only has its skipped
+# review_requested run, which held the PR not-ready until a workflow_dispatch.
+test_queues_a_green_pr_whose_review_run_on_the_head_was_skipped() {
+  setup_gate
+  echo '[{"databaseId":1,"workflowName":"CI","status":"completed","conclusion":"success","createdAt":"2026-12-20T10:00:00Z"},
+    {"databaseId":2,"workflowName":"Pi PR review","status":"completed","conclusion":"skipped","createdAt":"2026-12-20T11:00:00Z"}]' >"$T/gh/runs.json"
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
+  queued || fail "did not queue #12: $(cat "$T/gh.log")"
+}
+
 test_asks_herr_nilsson_under_none() {
   setup_gate
   mode none
