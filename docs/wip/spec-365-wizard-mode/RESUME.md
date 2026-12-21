@@ -16,5 +16,8 @@
 ## Next step
 Draft PR #372. Merge #367 when its implementer reports, then #368 → #369 → #370 → #371 (one at a time), then verify_gate.
 
+## Decisions
+- herr-nilsson: every ticket implementer runs model `claude-bridge/claude-sonnet-5-6` (overrides standard tier).
+
 ## Open decisions
 none
