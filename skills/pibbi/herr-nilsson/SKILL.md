@@ -160,6 +160,8 @@ Everything you know lives on disk; read it, never rely on memory of it. All thre
 
 The board, both files plus herdr, GitHub and the train, is `<dash> snapshot --decisions <agent dir>/herr-nilsson/<owner_repo>.decisions.json --sessions <agent dir>/herr-nilsson/<owner_repo>.sessions.json`: read it before you answer the user about the work.
 
+Its **Priority board** is the repo's project board (the lowest-numbered open linked GitHub project; `--project` picks another): each open issue by its Priority, with the session, PR and wait tied to it; **Off board** lists sessions and PRs tied to none. The project board is the work you and the user agreed on, so nothing strays: work you plan or start is an issue on it (add it with `gh project item-add`), and something Off board you raise with the user, to add or drop. A session ties to its issue through its sessions-file `issue`, its tab's `#<n>` or its PR's closing reference (`Closes #<n>`).
+
 **Context.** You have no handoff threshold: a long run compacts. A compaction may drop this skill's text from your context: after one, re-read this file and the ledger before anything else (Pibbi's inbox extension reminds you).
 
 ## From tingfinn

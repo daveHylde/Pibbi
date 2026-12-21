@@ -2,6 +2,7 @@ package dash
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,14 +41,15 @@ func (s *prSet) open(n int) (gh.OpenPR, bool) {
 	return gh.OpenPR{}, false
 }
 
-// forIssue is the first open PR whose title names #n or whose branch has a
-// path segment that is n or starts with "n-" (agent/3097-keys); 0 when none does.
+// forIssue is the first open PR that closes #n, whose title names #n or whose
+// branch has a path segment that is n or starts with "n-" (agent/3097-keys);
+// 0 when none does.
 func (s *prSet) forIssue(n int) int {
 	if s == nil || n == 0 {
 		return 0
 	}
 	for _, p := range s.prs {
-		if hasNum(p.Title, n) || branchHas(p.HeadRefName, n) {
+		if slices.Contains(p.Closes, n) || hasNum(p.Title, n) || branchHas(p.HeadRefName, n) {
 			return p.Number
 		}
 	}
@@ -149,6 +151,7 @@ type actLine struct {
 	prSt   lipgloss.Style
 	place  string // "[3]", "Remote [1]", "no tab"
 	detail string // dimmed
+	stale  string // a tab to close: "finished, close the tab", "agent gone"
 	done   bool   // dimmed whole, at the bottom
 	snap   string // the snapshot's line and note
 	note   string
@@ -224,7 +227,7 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 			case isKid(t.Label) && len(t.Agents) == 0:
 				stale = "agent gone"
 			}
-			l.done = t.Status == "done" || stale == "finished, close the tab"
+			l.done, l.stale = t.Status == "done" || stale == "finished, close the tab", stale
 			l.detail = joinNote(stale, kidDetail(kp, l.title))
 			l.snap = fmt.Sprintf("[%d] %s", t.Pos, t.Label)
 			if mc != "" {
@@ -354,22 +357,15 @@ func tabPR(ps *prSet, label string, k *nilsson.Kid) int {
 	return 0
 }
 
-// activityRows adds Current activity: its lines laid out in columns (state
-// mark, ticket and short title; PR; tab; detail), each one line cut to the
-// pane, done ones dimmed whole; then left over, the open PRs no line on the
-// board shows. With snap, the snapshot's fuller lines instead, and no left
-// over: the snapshot keeps its Open PRs.
-func (m *Model) activityRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, lines []actLine, snap bool) {
+// activityRows adds the snapshot's Current activity: a line per tab and
+// tab-less session with its state, label, kid line and note.
+func (m *Model) activityRows(b *ovBuilder, lines []actLine) {
 	b.head("Current activity")
-	headRow := len(b.rows) - 1
 	errKeys := make([]string, 0, len(m.ov.herdrErr))
 	for k := range m.ov.herdrErr {
 		errKeys = append(errKeys, k)
 	}
 	sort.Strings(errKeys)
-	if m.ov.prsErr != "" && !snap {
-		b.line("prs-err", "PRs: "+m.ov.prsErr, errSt)
-	}
 	for _, k := range errKeys {
 		e := m.ov.herdrErr[k]
 		if k != "" {
@@ -377,35 +373,8 @@ func (m *Model) activityRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, lines []ac
 		}
 		b.line("herdr-err:"+k, e, errSt)
 	}
-	if snap {
-		for _, l := range lines {
-			b.iconItem(l.r, l.g, l.snap, l.note)
-		}
-	} else {
-		for _, p := range ps.prs {
-			if ps.shown[p.Number] {
-				continue
-			}
-			l := actLine{r: ovRow{key: fmt.Sprintf("pr:%d", p.Number), pr: p.Number, queued: ps.queued[p.Number]},
-				g: glyph{"·", dim}, title: clean1(p.Title), pr: p.Number, place: "—", done: true}
-			if _, rest, _ := splitRefs(l.title); rest != "" {
-				l.title = rest
-			}
-			l.title = strings.TrimSpace(strings.TrimSuffix(l.title, refsTail(l.title)))
-			who := ""
-			if d != nil {
-				who = m.prOwner(p.Number, ps.queued[p.Number], p.HasLabel(gh.NeedsHuman))
-				if who == "" {
-					l.g, who = glyph{"!", errSt}, "dangling: no owner"
-				} else {
-					who = "owner " + who
-				}
-			}
-			l.detail = joinNote(p.Author, who)
-			l.prText, l.prSt = ps.cell(p.Number)
-			lines = append(lines, l)
-		}
-		layoutActivity(b, headRow, lines)
+	for _, l := range lines {
+		b.iconItem(l.r, l.g, l.snap, l.note)
 	}
 	if len(lines) == 0 && len(m.ov.herdrErr) == 0 {
 		b.line("tabs-none", "no herdr workspace for this repo", dim)

@@ -20,6 +20,8 @@ it by hand.
 - `--repo owner/name` picks the repo; default is the current directory's. `--decisions` and `--sessions` (the board
   files, see The board files) are optional: without both the dashboard shows only the live parts; a file not written
   yet reads as empty.
+- `--project <n>` picks the GitHub project that is the Priority board (see What it shows); default is the repo's
+  lowest-numbered open linked project.
 - `--train <path>/merge-train.sh` makes the dashboard run the repo's merge train itself, reporting each PR to
   its owning session, else to herr-nilsson (`herr-nilsson-<repo>`); start it from the repo's checkout. The train starts with the dashboard, or, while another train holds the repo's lock,
   once that one stops. After an early exit it restarts 30 s later; after its own 12 h stop it stays stopped. Killing
@@ -76,33 +78,54 @@ At the top, a dashboard of cards side by side, as many to a row as the pane hold
   conflicts or CI failing, `✎` changes requested or open threads, `⏸` held for verification, `⇶` queued, `◐` CI
   running, `↓` behind main, `✔` ready), and the steps planned.
 
-Then sections: **Waiting on you** (its heading highlighted with the count while anything waits), **Current activity**,
-**Upcoming** (with its count, a tree of what each item waits on, then the plan), **Needs triage · herr-nilsson puts
-these to you** (herr-nilsson's input): the `needs-triage` issues no kid holds. Issues that are not ready for an agent
-are herr-nilsson's to take you through; `ready-for-agent` ones go on the `plan`.
+Then sections: **Waiting on you** (its heading highlighted with the count while anything waits), the **Priority
+board**, **Off board**, **Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage`
+issues no kid holds. Issues that are not ready for an agent are herr-nilsson's to take you through; `ready-for-agent`
+ones go on the `plan`.
 
-- **Current activity**: one line per tab of the repo's workspace (herr-nilsson's own left out), then per session with
-  no tab, never wrapped, in columns under a `PR` and `tab` heading: its agent's herdr state as a coloured mark, in
-  herdr's colours (`●` working yellow, `▲` blocked red, `✔` done cyan, `○` idle green, `?` unknown grey); the ticket
-  in the accent and a short title bold (a `#<n> <short>` label, else the session's `#<issue>` and the first 3 words of
-  its title, else the label; cut to its column); its PR; the tab, `[k]` or `<machine> [k]`, or `no tab`; then the
-  rest dimmed (the full title, `spec:` for a spec session, the agent name of one with no tab). A tab's PR is its
-  session's `pr`, else the open PR from its `branch`, else an open PR whose title names `#<issue>` or whose branch
-  has a path segment that is the number or starts with `<issue>-` (`agent/3097-keys`), else a PR (or a ticket's PR) the tab label names. The PR column reads `#<n>` and its most
-  pressing state: `draft`, `conflict`, `CI ✗`, `changes`, `held for verify` (labelled `needs-human`: a human verifies
-  it in a verify wizard before it merges, and the merge train pulls it if queued), `queued`, `CI …`, `behind`, `CI ✓`
-  or `ready`; `#<n>` alone when it is not open, `—` with none. A tab whose session is `done` or `gone` reads
-  `finished, close the tab`, one named for a session but running no agent `agent gone`; done tabs (herdr `done`, or a
-  finished session) are dimmed at the bottom. Last, dimmed, each open PR that neither a line here nor Upcoming shows:
-  its title, PR, and author and `owner <who>`: its `owners` entry, an adopted session listing it, `waiting on you` (a
-  waiting item names it), `verification` (labelled `needs-human`) or `merge train` (queued). A PR with none of these is
-  **dangling**: a red `!` and `dangling: no owner`. Nothing should dangle; herr-nilsson raises every one with you.
-  When GitHub's PRs fail to load, a red `PRs: <error>` line heads the section. Enter focuses the tab; `e` and `x`
-  act on the line's PR.
-- **Upcoming**: the `upcoming` items as a tree (see `upcoming` below), each item's PR in a `PR` column: its session's or
-  waiting row's `pr`, else an open PR naming its `#<issue>` as above, so a PR with no tab shows on the item it serves.
-  The `plan` steps the tree does not already show, and no session works on, follow the tree as `○` roots in plan
-  order: the step's ticket, its prose without the trailing references, and `plan step k` (`· parallel with …`).
+- **Priority board**: the repo's project board, the work we agreed on, with each session, PR and wait tied to its
+  issue. The board is the repo's lowest-numbered open linked GitHub project (`--project <n>` picks another), read
+  through the `forge.Board` interface (`internal/forge`) so a Gitea backend can replace GitHub. Its open issues with
+  no parent on the board are grouped by their **Priority** issue field, `Urgent`, `High`, `Medium`, `Low`, any other
+  value, then `No priority`, each group headed `<level> · <count>`. Each issue is one line, never wrapped, in columns
+  under `progress`, `session` and `PR` headings: `#<n>` in the accent and its title bold (its `upcoming` item's
+  `short` when it has one; cut to its column); its sub-issue progress as up to 10 dots, done ones purple, and
+  `done/total` (`●●●●●●○○○○ 20/33`); its session: its agent's herdr state mark (as below), the agent name, else the
+  tab label, its tab (`[k]`, `<machine> [k]`, `no tab`), `+n` for more sessions on it; its PR and most pressing state
+  (as below); then dimmed what it waits on: `with you: <what>` (and a yellow `▶` before it) when a waiting row is
+  about it, `finished, close the tab` or `agent gone` for a stale tab, and its `upcoming` item's gate and afters, else
+  `← <waits_for>`. A sub-issue with a session, a PR or a waiting row, or one under it with these, nests under its
+  parent with tree branches (`├─ `, `└─ `), dimmed when closed; the others only count in the dots.
+
+  A session belongs to an issue on the board through its sessions-file entry's `issue`, else the ticket its tab
+  label leads with, else an issue its PR closes (closing references: `Closes #n`), else a ticket its label or its
+  PR's title names. An issue's PR is its session's, else its kid's or waiting row's `pr`, else an open PR that closes
+  it, whose title names `#<issue>` or whose branch has a path segment that is the number or starts with `<issue>-`
+  (`agent/3097-keys`). A waiting row is about the ticket its `what` leads with, else its tab's kid's issue, else an
+  issue its PR closes. The board is read with the other GitHub data, so it refreshes with them; until it is read the
+  section says `loading…`, and a failed read keeps the last board under a red `board: <error>` line (also when no
+  project is linked). A red `PRs: <error>` line says GitHub's PRs failed to load. Enter on a line focuses its
+  session's tab, else opens its PR or issue in the browser; `e` and `x` act on its PR.
+- **Off board** (dim heading): the sessions tied to no board issue (adopted sessions, spec grills), then the open PRs
+  nothing above shows, in columns under a `PR` and `tab` heading: its agent's herdr state as a
+  coloured mark, in herdr's colours (`●` working yellow, `▲` blocked red, `✔` done cyan, `○` idle green, `?` unknown
+  grey); the ticket in the accent and a short title bold (a `#<n> <short>` label, else the session's `#<issue>` and
+  the first 3 words of its title, else the label; cut to its column); its PR; the tab, `[k]` or `<machine> [k]`, or
+  `no tab`; then the rest dimmed (the full title, `spec:` for a spec session, the agent name of one with no tab). A
+  tab's PR is its session's `pr`, else the open PR from its `branch`, else an open PR as for an issue above, else a PR
+  (or a ticket's PR) the tab label names. The PR column reads `#<n>` and its most pressing state: `draft`,
+  `conflict`, `CI ✗`, `changes`, `held for verify` (labelled `needs-human`: a human verifies it in a verify wizard
+  before it merges, and the merge train pulls it if queued), `queued`, `CI …`, `behind`, `CI ✓` or `ready`; `#<n>`
+  alone when it is not open, `—` with none. Done tabs (herdr `done`, or a finished session) are dimmed at the bottom.
+  A left-over PR reads its title, PR, and author and `owner <who>`: its `owners` entry, an adopted session listing it,
+  `waiting on you` (a waiting item names it), `verification` (labelled `needs-human`) or `merge train` (queued). A PR
+  with none of these is **dangling**: a red `!` and `dangling: no owner`. Nothing should dangle; herr-nilsson raises
+  every one with you. Missing when nothing is off the board.
+
+`snapshot` prints the Priority board without Off board, then **Current activity** (a line per tab and tab-less
+session, as Off board's sessions) and **Upcoming** (the `upcoming` items as a tree, see `upcoming` below, each with
+its PR; the `plan` steps the tree does not already show, and no session works on, follow as `○` roots in plan order:
+the step's ticket, its prose without the trailing references, and `plan step k`), then Open PRs and Plan ahead.
 
 The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
 
@@ -185,8 +208,8 @@ herr-nilsson.
   for a decision asked in herr-nilsson's tab, the kid's tab, the `you: <task>` wizard tab). `since` shows as the row's age
   (`waited …`) and the optional `mail` (sender, date, subject of the mail that raised the item) as `from mail: …`, so a stale row stands out.
 - `upcoming`: what will wait on you but cannot be acted on yet (session not built, wizard gated on other work), shown in
-  its own **Upcoming** section after Waiting on you, its count in the heading, one line per item that is cut to the
-  pane, never wrapped: the item's tickets in the accent, its title bold, then a dimmed note. It moves to `waiting` when
+  `snapshot`'s **Upcoming** section, its count in the heading, one line per item that is cut to the pane, never
+  wrapped (on the screen, an item's `short`, gate and afters show on its issue's Priority board line): the item's tickets in the accent, its title bold, then a dimmed note. It moves to `waiting` when
   ready. `what` (required) and `waits_for` are text; the rest is optional:
   - `issue`: its ticket, shown as `#<issue>` (else a leading `#n` in `what`); Enter opens it. `also`: more tickets it
     covers, shown as `+#53`. `short`: 1-3 words shown after the ticket in place of `what`.

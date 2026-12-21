@@ -20,12 +20,12 @@ func (f *fake) Run(_ context.Context, args ...string) ([]byte, error) {
 func TestOpenPRs(t *testing.T) {
 	f := &fake{out: `{"data":{"repository":{"pullRequests":{"nodes":[` +
 		`{"number":42,"title":"Add","author":{"login":"erin"},"mergeStateStatus":"BEHIND","autoMergeRequest":{"enabledAt":"x"},` +
-		`"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},"reviewThreads":{"nodes":[{"isResolved":false},{"isResolved":true}]}}]}}}}`}
+		`"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},"reviewThreads":{"nodes":[{"isResolved":false},{"isResolved":true}]},"closingIssuesReferences":{"nodes":[{"number":7}]}}]}}}}`}
 	prs, err := New(f, "o/r").OpenPRs(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []OpenPR{{Number: 42, Title: "Add", Author: "erin", MergeState: "BEHIND", AutoMerge: true, ChecksState: "fail", OpenThreads: 1}}
+	want := []OpenPR{{Number: 42, Title: "Add", Author: "erin", MergeState: "BEHIND", AutoMerge: true, ChecksState: "fail", OpenThreads: 1, Closes: []int{7}}}
 	if !reflect.DeepEqual(prs, want) {
 		t.Errorf("OpenPRs = %+v, want %+v", prs, want)
 	}
