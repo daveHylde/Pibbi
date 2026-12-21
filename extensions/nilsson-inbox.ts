@@ -18,6 +18,9 @@
  * reminder to re-read its skill and the ledger, delivered with the mail. Other mailboxes get no reminder. An idle pane
  * is never woken: only mail starts a turn.
  *
+ * Wizards: in a wizard agent's session (`PIBBI_WIZARD_DIR`), mail also stays in its mailbox while a step runs (see
+ * {@link wizardHolds}) and arrives between steps.
+ *
  * Handoff: herr-nilsson has no handoff threshold: it relies on compaction and the reminder above, and a pane reading
  * a herr-nilsson-* mailbox is never prompted. An implementation session (its branch holds a kickoff naming
  * herr-nilsson, `started by [the dispatcher for] herr-nilsson-<repo>`) is prompted once a run settles (not after Esc,
@@ -30,6 +33,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { reportedTokens } from "./context-nudge-lib.ts";
+import { readPlan, runningStep } from "./wizard/plan.ts";
 
 /** The folder holding every mailbox. */
 export function mailRoot(env: NodeJS.ProcessEnv = process.env): string {
@@ -82,6 +86,19 @@ export function take(dir: string): string[] {
 export function collect(root: string, pane: string): string | undefined {
 	const msgs = mailboxesFor(root, pane).flatMap(take);
 	return msgs.length ? msgs.join("\n\n") : undefined;
+}
+
+/**
+ * Whether the wizard agent of state dir `dir` must not get mail now: a step occupies its I/O shell (until the done
+ * marker, however long the agent has stopped waiting), or the agent is at work on a running step.
+ */
+export function wizardHolds(dir: string, idle: boolean): boolean {
+	if (runningStep(dir)) return true;
+	try {
+		return !idle && !!readPlan(path.join(dir, "plan.json"))?.steps.some((s) => s.status === "running");
+	} catch {
+		return false;
+	}
 }
 
 /** Pibbi's skills folder, beside this extension's. */
@@ -192,6 +209,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 		timer = setInterval(() => {
 			if (ctx.isIdle()) compacting = false; // a compaction that ended without its event
 			if (compacting) return;
+			if (env.PIBBI_WIZARD_DIR && wizardHolds(env.PIBBI_WIZARD_DIR, ctx.isIdle())) return;
 			const text = [...reminders, collect(root, pane)].filter(Boolean).join("\n\n");
 			reminders = [];
 			if (text) pi.sendUserMessage(text, ctx.isIdle() ? undefined : { deliverAs: "followUp" });

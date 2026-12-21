@@ -898,7 +898,8 @@ train, wizards, tingfinn) and other sessions send to it with `mail.sh send`. Ins
 the `nilsson-inbox` extension checks every second for mail addressed to this
 pane and hands it to the session as one message: a new turn when idle, a
 follow-up while the agent works. Your editor is never touched. A sender whose
-target has no inbox falls back to `herdr agent prompt`.
+target has no inbox falls back to `herdr agent prompt`. A wizard agent claims
+`wizard-<slug>`, and its mail waits while a step runs.
 
 No model turn polls, and an idle pane is never woken: only mail starts a turn.
 After a compaction, a herr-nilsson pane gets a reminder with its mail to
@@ -1143,7 +1144,8 @@ Every loaded skill — Pibbi's, the repo's and your own — answers to a bare
 the skill's description in autocomplete, that forwards `/name args` to
 `/skill:name args`. So `/code-review` and `/skill:code-review` run the same
 instructions, and a skill the active role drops gets the same note. A name a
-prompt template or another command already holds stays theirs, and commands are
+prompt template or another command already holds stays theirs (`/wizard` opens a
+wizard tab; its skill is `/skill:wizard`), and commands are
 not listed in the system prompt, so the short form costs no context.
 
 A prompt template ships in `prompts/` only when Pibbi adds real instructions on
@@ -1200,8 +1202,9 @@ re-run alone when a spec changes or a breakdown is too coarse, and a spec often
 sits for review before its breakdown.
 
 Upstream's `deprecated/` suite is excluded on purpose: dead workflows only
-mislead the model. Matt's four suites are his snapshot byte for byte, and
-Pibbi's changes live in `skills/pibbi/`, the `prompts/` wrappers and its core
+mislead the model. Matt's four suites are his snapshot byte for byte but for the
+wizard patch [`THIRD-PARTY.md`](THIRD-PARTY.md#matt-pococks-skills) records, and
+Pibbi's other changes live in `skills/pibbi/`, the `prompts/` wrappers and its core
 rules, so upstream's maintenance cadence applies — Pibbi refreshes it on an upstream release and records the new commit
 (see [`THIRD-PARTY.md`](THIRD-PARTY.md#refreshing-the-snapshot)).
 

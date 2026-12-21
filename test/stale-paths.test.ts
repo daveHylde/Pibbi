@@ -14,7 +14,7 @@ import { expect } from "./expect.ts";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 /** Prose scanned. Excluded by omission, each for one reason:
- * - Matt Pocock's suite folders (`skills/engineering|productivity|misc|in-progress`): verbatim upstream, not Pibbi's to edit.
+ * - Matt Pocock's suite folders (`skills/engineering|productivity|misc|in-progress`): upstream's text (THIRD-PARTY.md lists the patched files), not Pibbi's to edit.
  * - CHANGELOG.md: history; it names paths as they were when each entry shipped.
  * - `docs/specs/`, `docs/wip/`: history and scratch, not current claims.
  */
