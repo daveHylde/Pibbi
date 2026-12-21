@@ -2,9 +2,11 @@ package train
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -69,13 +71,24 @@ func TestGivesUpOnAUsageErrorAfterThreeTries(t *testing.T) {
 }
 
 func TestCancelStopsTheTrainAndItsChildren(t *testing.T) {
-	cfg, _ := fake(t, `trap 'echo exited >>`+"\"$0.trap\""+`' EXIT; sleep 30 & echo $! >"$0.sleep"; wait`)
+	// The child holds the FIFO alive open and reports in only once exec'd: a
+	// bash child signalled between fork and exec still has bash's handlers, so
+	// it ran the EXIT trap too or lost the signal.
+	cfg, _ := fake(t, `trap 'echo exited >>"$0.trap"' EXIT; sh -c 'exec 3>"$0"; echo up >&3; exec sleep 30' "$0.alive" & wait`)
+	if err := syscall.Mkfifo(cfg.Script+".alive", 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	done := make(chan struct{})
 	go func() { Supervise(cx, cfg, func(string) {}); close(done) }()
-	sleepPid := cfg.Script + ".sleep"
-	for i := 0; i < 200 && !exists(sleepPid); i++ {
-		time.Sleep(10 * time.Millisecond)
+	alive, err := os.Open(cfg.Script + ".alive") // blocks until the child opens it
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer alive.Close()
+	if _, err := io.ReadFull(alive, make([]byte, len("up\n"))); err != nil {
+		t.Fatal(err)
 	}
 	cancel()
 	select {
@@ -83,15 +96,15 @@ func TestCancelStopsTheTrainAndItsChildren(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Supervise did not return after cancel")
 	}
-	if mustRead(t, cfg.Script+".trap") != "exited\n" {
-		t.Error("the train's EXIT trap did not run")
+	if got := mustRead(t, cfg.Script+".trap"); got != "exited\n" {
+		t.Errorf("the train's EXIT trap wrote %q, want one exited", got)
 	}
-	pid := strings.TrimSpace(mustRead(t, sleepPid))
-	for i := 0; i < 100 && exists("/proc/"+pid); i++ { // reaped by init a moment later
-		time.Sleep(10 * time.Millisecond)
+	// end of file comes when the child, the only writer, is gone
+	if err := alive.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
 	}
-	if exists("/proc/" + pid) {
-		t.Errorf("the train's child %s still runs", pid)
+	if _, err := io.ReadAll(alive); err != nil {
+		t.Errorf("the train's child still runs: %v", err)
 	}
 }
 
@@ -102,8 +115,6 @@ func TestLogsToTheLogFile(t *testing.T) {
 		t.Errorf("log = %q", mustRead(t, cfg.Log))
 	}
 }
-
-func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 func mustRead(t *testing.T, p string) string {
 	t.Helper()
