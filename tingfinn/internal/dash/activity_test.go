@@ -1,6 +1,7 @@
 package dash
 
 import (
+	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
 	"strings"
 	"testing"
 
@@ -101,32 +102,35 @@ func sectionRows(rows []ovRow, head string) []ovRow {
 	return out
 }
 
-// Current activity replaces Tabs: one line a tab, never wrapped, its ticket and
-// short title, then aligned PR, tab and detail columns; herr-nilsson's own tab
-// left out, done tabs at the bottom, then the open PRs nothing else shows.
-// Upcoming follows it, with the plan steps not in its tree as roots and each
-// item's PR in a column; Open PRs and Plan ahead are gone.
+// With no issue on the priority board, every session is Off board: one line
+// a tab, never wrapped, its ticket and short title, then aligned PR, tab and
+// detail columns; herr-nilsson's own tab left out, done tabs at the bottom,
+// then the open PRs nothing else shows. The snapshot keeps Upcoming, with the
+// plan steps not in its tree as roots and each item's PR in a column; the
+// screen has no Current activity, Upcoming, Open PRs or Plan ahead.
 func TestCurrentActivity(t *testing.T) {
 	m := activityModel(t)
 	rows := m.ovRows(130, false)
-	got := section(rows, "Current activity")
+	got := section(rows, "Off board")
 	want := []string{
-		"Current activity              PR                     tab",
-		"● #3174 Gitea apply           #3210 draft            [3]         Gitea node apply wizard: tofu apply",
-		"○ #3117 KC admin apply        #3205 CI ✗             [4]         KC admin apply, staging",
-		"○ grill wizard-sessions       —                      [5]",
-		"? Search                      —                      no tab      grill-search · spec: Search",
-		"✔ #3068 Sops key              —                      [2]         finished, close the tab",
-		"✔ spec #2481 drafts PR #3090  #3090 held for verify  Remote [1]",
-		"· fix: autocomplete errors    #3092 held for verify  —           dave · owner herr-nilsson",
-		"· chore: misc                 #3300 queued           —           bob · owner merge train",
-		"! chore: stray                #3301 CI ✓             —           carl · dangling: no owner",
+		"Off board · 11                    PR                     tab",
+		"● #3174 Gitea apply               #3210 draft            [3]         Gitea node apply wizard: tofu apply",
+		"○ #3117 KC admin apply            #3205 CI ✗             [4]         KC admin apply, staging",
+		"○ grill wizard-sessions           —                      [5]",
+		"? Search                          —                      no tab      grill-search · spec: Search",
+		"✔ #3068 Sops key                  —                      [2]         finished, close the tab",
+		"✔ spec #2481 drafts PR #3090      #3090 held for verify  Remote [1]",
+		"! feat(infra): tofu sets secrets  #3052 conflict         —           dave · dangling: no owner",
+		"· fix: autocomplete errors        #3092 held for verify  —           dave · owner herr-nilsson",
+		"! feat(infra): fresh rw keys      #3098 conflict         —           dave · dangling: no owner",
+		"· chore: misc                     #3300 queued           —           bob · owner merge train",
+		"! chore: stray                    #3301 CI ✓             —           carl · dangling: no owner",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("current activity =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 
-	got = section(rows, "Upcoming")
+	got = section(m.ovRows(130, true), "Upcoming")
 	want = []string{
 		"Upcoming · 5                                         PR              ▶ with you  ○ planned/elsewhere  ◷ your slot",
 		"○ #3207 Remove and rotate credentials in .env.local                  plan step 1",
@@ -140,31 +144,31 @@ func TestCurrentActivity(t *testing.T) {
 	}
 
 	all := screenLines(rows)
-	for _, gone := range []string{"Tabs", "Open PRs", "Plan ahead", "herr-nilsson-r"} {
+	for _, gone := range []string{"Tabs", "Open PRs", "Plan ahead", "herr-nilsson-r", "Current activity", "Upcoming"} {
 		if strings.Contains(all, gone) {
 			t.Errorf("board still shows %q:\n%s", gone, all)
 		}
 	}
-	if ca, up := strings.Index(all, "Current activity"), strings.Index(all, "Upcoming ·"); ca < 0 || up < ca {
-		t.Errorf("Upcoming is not below Current activity:\n%s", all)
+	if pb, off := strings.Index(all, "Priority board"), strings.Index(all, "Off board ·"); pb < 0 || off < pb {
+		t.Errorf("Off board is not below the Priority board:\n%s", all)
 	}
 
 	// Each line acts on its tab and its PR: enter focuses the tab, e and x act on the PR.
-	act := sectionRows(rows, "Current activity")
+	act := sectionRows(rows, "Off board")
 	if r := act[0]; r.tab == nil || r.tab.ID != "w:t3" || r.pr != 3210 || r.agent != "spec3174-owner" {
 		t.Errorf("first row = %+v, want tab w:t3, PR 3210, agent spec3174-owner", r)
 	}
 	if r := act[3]; r.agent != "grill-search" || r.tab != nil {
 		t.Errorf("no-tab kid row = %+v", r)
 	}
-	if r := act[7]; r.pr != 3300 || !r.queued || r.tab != nil {
+	if r := act[9]; r.pr != 3300 || !r.queued || r.tab != nil {
 		t.Errorf("left-over PR row = %+v, want PR 3300 queued", r)
 	}
 
 	old := lipgloss.ColorProfile()
 	defer lipgloss.SetColorProfile(old)
 	lipgloss.SetColorProfile(termenv.ANSI)
-	act = sectionRows(m.ovRows(130, false), "Current activity")
+	act = sectionRows(m.ovRows(130, false), "Off board")
 	l := act[0].lines[0]
 	for _, part := range []string{titleSt.Render("#3174"), bold.Render("Gitea apply"), dim.Render("Gitea node apply wizard: tofu apply")} {
 		if !strings.Contains(l, part) {
@@ -181,7 +185,7 @@ func TestCurrentActivityNarrow(t *testing.T) {
 	m := activityModel(t)
 	m.ov.doc.Kids[0].Title = ""
 	m.ov.tabs[""][2].Label = "#3174 a short title far too long for its column"
-	got := section(m.ovRows(60, false), "Current activity")
+	got := section(m.ovRows(60, false), "Off board")
 	for _, l := range got {
 		if ansi.StringWidth(l) > 59 {
 			t.Errorf("line wider than the pane: %q", l)
@@ -192,19 +196,22 @@ func TestCurrentActivityNarrow(t *testing.T) {
 	}
 }
 
-// Before GitHub answers, a kid's PR shows as its number; with no tabs and no
-// PRs the section says so.
+// Before GitHub answers, a kid's PR shows as its number and the board says
+// it is loading; with no tabs and no PRs there is no Off board.
 func TestCurrentActivityLoadingAndEmpty(t *testing.T) {
 	m := activityModel(t)
 	m.ov.prs = nil
-	got := strings.Join(section(m.ovRows(130, false), "Current activity"), "\n")
+	got := strings.Join(section(m.ovRows(130, false), "Off board"), "\n")
 	if !strings.Contains(got, "#3205  ") || strings.Contains(got, "#3210") {
 		t.Errorf("loading PRs:\n%s", got)
 	}
-	m.ov.doc, m.ov.tabs, m.ov.prs = nil, nil, []gh.OpenPR{}
-	got = strings.Join(section(m.ovRows(130, false), "Current activity"), "\n")
-	if !strings.Contains(got, "no herdr workspace for this repo") {
-		t.Errorf("empty:\n%s", got)
+	if got := strings.Join(section(m.ovRows(130, false), "Priority board"), "\n"); !strings.Contains(got, "loading…") {
+		t.Errorf("board loading:\n%s", got)
+	}
+	m.ov.doc, m.ov.tabs, m.ov.prs, m.ov.board = nil, nil, []gh.OpenPR{}, []forge.Issue{}
+	all := screenLines(m.ovRows(130, false))
+	if strings.Contains(all, "Off board") || !strings.Contains(all, "no open issues on the board") {
+		t.Errorf("empty:\n%s", all)
 	}
 }
 
@@ -316,7 +323,7 @@ func TestCurrentActivitySelfAndMachine(t *testing.T) {
 	m := activityModel(t)
 	m.ov.tabs[""][0].Label = "renamed by pi"
 	m.ov.doc.Kids = append(m.ov.doc.Kids, nilsson.Kid{Name: "far", Machine: "Remote", Title: "Far away work", State: "working"})
-	got := strings.Join(section(m.ovRows(130, false), "Current activity"), "\n")
+	got := strings.Join(section(m.ovRows(130, false), "Off board"), "\n")
 	if strings.Contains(got, "renamed by pi") {
 		t.Errorf("herr-nilsson's own tab shown:\n%s", got)
 	}
@@ -366,7 +373,7 @@ func TestSnapshotOpenPRStates(t *testing.T) {
 func TestCurrentActivityPRError(t *testing.T) {
 	m := activityModel(t)
 	m.ov.prsErr = "gh: boom"
-	if got := strings.Join(section(m.ovRows(130, false), "Current activity"), "\n"); !strings.Contains(got, "PRs: gh: boom") {
+	if got := strings.Join(section(m.ovRows(130, false), "Priority board"), "\n"); !strings.Contains(got, "PRs: gh: boom") {
 		t.Errorf("PR error not shown:\n%s", got)
 	}
 }

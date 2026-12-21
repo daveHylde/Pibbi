@@ -58,6 +58,13 @@ const (
 		`{"number":42,"title":"Add feature","author":{"login":"erin"},"mergeStateStatus":"BEHIND","autoMergeRequest":{"enabledAt":"x"},"reviewDecision":"APPROVED","commits":{"nodes":[]},"reviewThreads":{"nodes":[]}},` +
 		`{"number":43,"title":"Fix bug","author":{"login":"bob"},"mergeStateStatus":"BLOCKED","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},"reviewThreads":{"nodes":[{"isResolved":false}]}},` +
 		`{"number":44,"title":"Orphan","author":{"login":"carl"},"mergeStateStatus":"CLEAN","commits":{"nodes":[]},"reviewThreads":{"nodes":[]}}]}}}}`
+	// The priority board: project 3, linked to o/r.
+	projectsJSON = `{"data":{"repository":{"projectsV2":{"nodes":[{"number":3,"closed":false}]}}}}`
+	boardJSON    = `{"data":{"repository":{"projectV2":{"items":{"pageInfo":{"hasNextPage":false},"nodes":[` +
+		`{"content":{"number":5,"title":"Overview tab","state":"OPEN","repository":{"nameWithOwner":"o/r"},"subIssuesSummary":{"total":3,"completed":1},` +
+		`"subIssues":{"nodes":[{"number":6,"title":"Cards","state":"CLOSED"},{"number":7,"title":"Keys","state":"OPEN"}]},"issueFieldValues":{"nodes":[{"name":"High","field":{"name":"Priority"}}]}}},` +
+		`{"content":{"number":8,"title":"Docs pass","state":"OPEN","repository":{"nameWithOwner":"o/r"},"issueFieldValues":{"nodes":[{"name":"Medium","field":{"name":"Priority"}}]}}},` +
+		`{"content":{"number":10,"title":"Someday","state":"OPEN","repository":{"nameWithOwner":"o/r"}}}]}}}}}`
 	// The board's curated layer: herr-nilsson's decisions file and the
 	// dispatcher's sessions file, rendered as one board.
 	decisionsJSON = `{"version":1,"repo":"o/r","goal":"ship the dashboard","merge_mode":{"mode":"safe-only","set_at":"2026-12-18"},
@@ -102,7 +109,9 @@ func overviewTest(t *testing.T) (*Model, *fakeRunner, *fakeHerdr) {
 	}
 	f := &fakeRunner{canned: map[string]string{
 		"api graphql -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(first:100,states:[OPEN]": openPRsJSON,
-		"issue list --state open --label needs-triage": `[{"number":9,"title":"Untriaged thing"}]`,
+		"issue list --state open --label needs-triage":                                                             `[{"number":9,"title":"Untriaged thing"}]`,
+		"api graphql -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){projectsV2(": projectsJSON,
+		"api graphql -f query=query($owner:String!,$name:String!,$number:Int!":                                     boardJSON,
 	}}
 	h := &fakeHerdr{}
 	m := New(gh.New(f, "o/r"), "o/r", dp, sp)
@@ -120,9 +129,11 @@ func TestDashSections(t *testing.T) {
 		"MERGE TRAIN  ● running", "⇶ 1 queued · next #42", "✔ merged #40 · now",
 		"WORK", "● 1 working  ○ 1 idle", "3 PRs ⇶1 ✘1 ✔1", "1 step planned",
 		"▶ Waiting on you · 1", "▶ [2] kid-a: approve the schema",
-		"Current activity   PR          tab", "● #5 Overview tab  #43 CI ✗    [2]",
-		"· Add feature      #42 queued  —       erin · owner merge train",
-		"Upcoming · 2", "○ actions              plan step 1 · parallel with docs",
+		"Priority board     progress  session      PR",
+		"High · 1", "▶ #5 Overview tab  ●○○ 1/3  ● kid-a [2]  #43 CI ✗  with you: approve the",
+		"Medium · 1", "  #8 Docs pass\n",
+		"No priority · 1", "  #10 Someday",
+		"Off board · 4   PR          tab", "· Add feature   #42 queued  —       erin · owner merge train",
 		"Needs triage · herr-nilsson puts these to you", "#9 Untriaged thing",
 	} {
 		if !strings.Contains(s, want) {
@@ -131,7 +142,8 @@ func TestDashSections(t *testing.T) {
 	}
 	// The tabs show no status text and no next step; the train is on the dashboard.
 	for _, gone := range []string{"ship the dashboard", "next: the train", "next: kid-a fixes CI", "· idle", "· working", "next: write tests",
-		"merge mode:", "Merge train\n", "next to land", "[1] herr-nilsson-r", "Tabs\n", "Open PRs", "Plan ahead"} {
+		"merge mode:", "Merge train\n", "next to land", "[1] herr-nilsson-r", "Tabs\n", "Open PRs", "Plan ahead",
+		"Current activity", "Upcoming", "#7 Keys", "Cards"} {
 		if strings.Contains(s, gone) {
 			t.Errorf("overview still shows %q:\n%s", gone, s)
 		}
@@ -215,7 +227,7 @@ func TestDashWithoutNilsson(t *testing.T) {
 	if strings.Contains(s, "Waiting on you") {
 		t.Errorf("nilsson section without its file:\n%s", s)
 	}
-	for _, want := range []string{"Current activity", "no open PRs", "MERGE TRAIN  ○ never run"} {
+	for _, want := range []string{"Priority board", "board: no open project linked to o/r", "no open PRs", "MERGE TRAIN  ○ never run"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -550,7 +562,7 @@ func TestDashMessageAboutRow(t *testing.T) {
 	}
 	key(t, m, "why red?")
 	key(t, m, "ctrl+s")
-	if !h.has("agent prompt herr-nilsson-r user about PR #43 (● #5 Overview tab #43 CI ✗ [2])\n\nwhy red?") {
+	if !h.has("agent prompt herr-nilsson-r user about PR #43 (▶ #5 Overview tab ●○○ 1/3 ● kid-a [2] #43 CI ✗ with you: approve the schema)\n\nwhy red?") {
 		t.Errorf("M on a PR row did not send the PR's reference: %v", h.calls)
 	}
 	selectRow(t, m, "approve the schema")
@@ -595,7 +607,7 @@ func TestDashMessageInboxes(t *testing.T) {
 func TestDashDanglingPRs(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	s := screenText(m)
-	for _, want := range []string{"! Orphan", "carl · dangling: no owner", "● #5 Overview tab  #43 CI ✗", "erin · owner merge train"} {
+	for _, want := range []string{"! Orphan", "carl · dangling: no owner", "● kid-a [2]  #43 CI ✗", "erin · owner merge train"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -616,7 +628,7 @@ func TestDashDanglingPRs(t *testing.T) {
 	}
 	// A session's PR sits on the session's line, not left over.
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "? Hotfix login     #44 ready") || strings.Contains(s, "carl ·") {
+	if s := screenText(m); !strings.Contains(s, "? Hotfix login  #44 ready") || strings.Contains(s, "carl ·") {
 		t.Errorf("adopted session's PR not on its line:\n%s", s)
 	}
 	m.ov.doc.Kids[2].PR = 0
@@ -637,7 +649,7 @@ func TestDashDanglingPRs(t *testing.T) {
 // A spec session herr-nilsson started is on the board as a kid, so it never dangles.
 func TestDashSpecSessionRow(t *testing.T) {
 	m, _, _ := overviewTest(t)
-	if s := screenText(m); !strings.Contains(s, "? Search           —           no tab  grill-search · spec: Search") {
+	if s := screenText(m); !strings.Contains(s, "? Search        —           no tab  grill-search · spec: Search") {
 		t.Errorf("spec session row missing:\n%s", s)
 	}
 }
@@ -662,10 +674,9 @@ func TestDashReadsDecisionsAndSessionsFiles(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	s := screenText(m)
 	for _, want := range []string{
-		"▶ [2] kid-a: approve the schema",                         // waiting, from the decisions file
-		"○ actions              plan step 1 · parallel with docs", // plan, from the decisions file
-		"● #5 Overview tab  #43 CI ✗",                             // a kid, from the sessions file
-		"? Hotfix login     —           no tab  stray-fix",        // an adopted kid, from the decisions file
+		"▶ [2] kid-a: approve the schema",                                      // waiting, from the decisions file
+		"▶ #5 Overview tab  ●○○ 1/3  ● kid-a [2]  #43 CI ✗  with you: approve", // a kid, from the sessions file, on its board issue
+		"? Hotfix login  —           no tab  stray-fix",                        // an adopted kid, from the decisions file
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("board missing %q:\n%s", want, s)
@@ -1028,7 +1039,7 @@ func TestDashNeedsHumanHeldForVerification(t *testing.T) {
 		gh.OpenPR{Number: 51, Title: "Queued look", Author: "ann", AutoMerge: true, Labels: []string{"needs-human"}})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 80})
 	s := screenText(m)
-	for _, want := range []string{"· Dark mode        #50 held for verify  —       ann · owner verification", "· Queued look      #51 held for verify  —       ann · owner verification"} {
+	for _, want := range []string{"· Dark mode     #50 held for verify  —       ann · owner verification", "· Queued look   #51 held for verify  —       ann · owner verification"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -1085,7 +1096,7 @@ func TestDashFinishedSessionTabIsFlagged(t *testing.T) {
 	m.ov.tabs[""][1].Agents = nil
 	m.ov.tabs[""][1].Label = "kid-a"
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "● #5 Overview tab  #43 CI ✗    [2]     agent gone") {
+	if s := screenText(m); !strings.Contains(s, "● kid-a [2]  #43 CI ✗  with you: approve the schema · agent gone") {
 		t.Errorf("tab without its agent was not flagged:\n%s", s)
 	}
 }

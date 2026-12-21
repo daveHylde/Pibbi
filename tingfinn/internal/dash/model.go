@@ -5,6 +5,7 @@ package dash
 import (
 	"context"
 	"fmt"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
 	"regexp"
 	"strings"
 	"time"
@@ -36,7 +37,10 @@ const autowrapOff = "\x1b[?7l"
 
 // Model is the root bubbletea model.
 type Model struct {
-	c     *gh.Client
+	c *gh.Client
+	// Forge reads the priority board; New sets it to c, a Gitea backend
+	// can replace it.
+	Forge forge.Board
 	repo  string
 	herdr nilsson.Herdr
 	w, h  int
@@ -65,7 +69,7 @@ type Model struct {
 // New returns the dashboard for repo ("owner/name") reading herr-nilsson's
 // decisions file and the dispatcher's sessions file at those paths ("" = none).
 func New(c *gh.Client, repo, decisions, sessions string) *Model {
-	return &Model{c: c, repo: repo, herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, ov: ovState{decisions: decisions, sessions: sessions}, w: 80, h: 24, cur: -1,
+	return &Model{c: c, Forge: c, repo: repo, herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, ov: ovState{decisions: decisions, sessions: sessions}, w: 80, h: 24, cur: -1,
 		Remind: DefaultRemind, now: time.Now, capacity: Capacity}
 }
 

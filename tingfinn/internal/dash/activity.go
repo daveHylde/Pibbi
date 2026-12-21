@@ -2,6 +2,7 @@ package dash
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,14 +41,15 @@ func (s *prSet) open(n int) (gh.OpenPR, bool) {
 	return gh.OpenPR{}, false
 }
 
-// forIssue is the first open PR whose title names #n or whose branch has a
-// path segment that is n or starts with "n-" (agent/3097-keys); 0 when none does.
+// forIssue is the first open PR that closes #n, whose title names #n or whose
+// branch has a path segment that is n or starts with "n-" (agent/3097-keys);
+// 0 when none does.
 func (s *prSet) forIssue(n int) int {
 	if s == nil || n == 0 {
 		return 0
 	}
 	for _, p := range s.prs {
-		if hasNum(p.Title, n) || branchHas(p.HeadRefName, n) {
+		if slices.Contains(p.Closes, n) || hasNum(p.Title, n) || branchHas(p.HeadRefName, n) {
 			return p.Number
 		}
 	}
@@ -149,6 +151,7 @@ type actLine struct {
 	prSt   lipgloss.Style
 	place  string // "[3]", "Remote [1]", "no tab"
 	detail string // dimmed
+	stale  string // a tab to close: "finished, close the tab", "agent gone"
 	done   bool   // dimmed whole, at the bottom
 	snap   string // the snapshot's line and note
 	note   string
@@ -224,7 +227,7 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 			case isKid(t.Label) && len(t.Agents) == 0:
 				stale = "agent gone"
 			}
-			l.done = t.Status == "done" || stale == "finished, close the tab"
+			l.done, l.stale = t.Status == "done" || stale == "finished, close the tab", stale
 			l.detail = joinNote(stale, kidDetail(kp, l.title))
 			l.snap = fmt.Sprintf("[%d] %s", t.Pos, t.Label)
 			if mc != "" {

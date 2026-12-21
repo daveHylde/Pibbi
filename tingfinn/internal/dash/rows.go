@@ -2,6 +2,7 @@ package dash
 
 import (
 	"fmt"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
 	"sort"
 	"strings"
 	"time"
@@ -47,6 +48,8 @@ type ovState struct {
 	herdrErr map[string]string        // by machine label; "machines" = the machine list
 	prs      []gh.OpenPR
 	prsErr   string
+	board    []forge.Issue // the priority board; nil until read
+	boardErr string
 	triage   []gh.TriageIssue
 	slowAt   time.Time // last GitHub/remote load started
 
@@ -112,7 +115,7 @@ func (m *Model) ovFiles(force bool) bool {
 // other machines plus GitHub (slow). A load still running is not doubled.
 func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 	var cmds []tea.Cmd
-	h, repo, c := m.herdr, m.repo, m.c
+	h, repo, c, fb := m.herdr, m.repo, m.c, m.Forge
 	if local && !m.ov.busyLocal {
 		m.ov.busyLocal = true
 		cmds = append(cmds, func() tea.Msg {
@@ -171,8 +174,19 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 			defer cancel()
 			prs, err := c.OpenPRs(cx)
 			tri, terr := c.TriageIssues(cx)
+			var board []forge.Issue
+			var berr error
+			if fb != nil {
+				board, berr = fb.PriorityBoard(cx)
+			}
 			return applyMsg(func(m *Model) tea.Cmd {
 				m.ov.busyGH = false
+				m.ov.boardErr = ""
+				if berr != nil {
+					m.ov.boardErr = oneLine(berr.Error())
+				} else if fb != nil {
+					m.ov.board = board
+				}
 				m.ov.prsErr = ""
 				if err != nil {
 					m.ov.prsErr = oneLine(err.Error())
@@ -442,19 +456,23 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		}
 	}
 
-	// 3. Current activity: a line per tab with its PR; 4. Upcoming: not actionable
-	// yet, so not Waiting, with the plan steps and the PRs no tab has. Upcoming is
-	// built first so Current activity can end with the PRs neither shows.
+	// 3. The priority board: each open issue with its session, PR and what it
+	// waits on; on the screen, Off board ends it with the sessions and PRs tied
+	// to no board issue. The snapshot adds Current activity and Upcoming (the
+	// plan steps and the PRs no tab has) for herr-nilsson.
 	ps := m.prSet()
 	act := m.activity(d, ps)
-	up := &ovBuilder{w: w}
-	if d != nil && (len(d.Upcoming) > 0 || len(d.Plan) > 0) {
-		up.upcomingRows(d, ps)
-	}
-	m.activityRows(b, d, ps, act, snap)
-	if len(up.rows) > 0 {
-		b.rows = append(b.rows, ovRow{lines: []string{""}, key: "gap:Upcoming"})
-		b.rows = append(b.rows, up.rows...)
+	m.boardRows(b, d, ps, append([]actLine(nil), act...), snap)
+	if snap {
+		up := &ovBuilder{w: w}
+		if d != nil && (len(d.Upcoming) > 0 || len(d.Plan) > 0) {
+			up.upcomingRows(d, ps)
+		}
+		m.activityRows(b, d, ps, act, snap)
+		if len(up.rows) > 0 {
+			b.rows = append(b.rows, ovRow{lines: []string{""}, key: "gap:Upcoming"})
+			b.rows = append(b.rows, up.rows...)
+		}
 	}
 
 	// The snapshot keeps every open PR with its owner and the plan as written.
