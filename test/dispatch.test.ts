@@ -136,7 +136,7 @@ test("dispatch.sh skips a plan item with an open blocker for the next one, and s
 	assert.deepEqual(started(), ["spec14-owner"]);
 
 	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec14-owner" }] });
-	assert.equal(o.run().code, 0);
+	assert.match(o.run().err, /#12 waits: blocked by #14\n/);
 	assert.deepEqual(started(), ["spec14-owner"], "only a blocked item is left: nothing starts");
 
 	o.block(12, [{ number: 11, state: "closed" }, { number: 14, state: "closed" }]);
@@ -151,8 +151,12 @@ test("dispatch.sh starts no plan item whose blockers it cannot read, and restart
 	o.failBlockers();
 	const r = o.run();
 	assert.equal(r.code, 0);
-	assert.match(r.err, /blockers of #14: HTTP 502/);
+	assert.match(r.err, /could not read the blockers of #14: HTTP 502/);
+	fs.rmSync(path.join(o.T, "blockers-fail"));
+	fs.writeFileSync(path.join(o.T, "blockers-14.json"), "a warning, not JSON");
+	assert.match(o.run().err, /could not read the blockers of #14: a warning/);
 	assert.deepEqual(o.herdr(), []);
+	o.failBlockers();
 
 	o.set({ kids: [{ name: "spec14-owner", role: "implementation", issue: 14, state: "working" }] });
 	assert.equal(o.run().code, 0);

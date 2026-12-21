@@ -1033,12 +1033,12 @@ func TestDashCapacityLine(t *testing.T) {
 		t.Errorf("capacity card without --capacity:\n%s", screenText(m))
 	}
 	m.CapacityScript = "cap.sh"
-	hold := false
+	hold, usage := false, "unknown"
 	m.capacity = func(_ context.Context, script string) (string, bool, error) {
 		if hold {
 			return "heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)", true, nil
 		}
-		return "heavy 0/2 busy, 0 waiting · verdict: go", false, nil
+		return "heavy 0/2 busy, 0 waiting · usage window " + usage + " · verdict: go", false, nil
 	}
 	m.ovRebuild()
 	if s := screenText(m); !strings.Contains(s, "CAPACITY  checking…") {
@@ -1047,6 +1047,14 @@ func TestDashCapacityLine(t *testing.T) {
 	drive(t, m, m.ovLoad(false, true))
 	if s := screenText(m); !strings.Contains(s, "CAPACITY  ● go") || !strings.Contains(s, "heavy ░░░░░░░ 0/2") {
 		t.Errorf("no capacity card:\n%s", s)
+	}
+	if s := screenText(m); !strings.Contains(s, "usage window unknown") {
+		t.Errorf("an unknown usage window is not shown:\n%s", s)
+	}
+	usage = "34%"
+	drive(t, m, m.ovLoad(false, true))
+	if s := screenText(m); !strings.Contains(s, "5h    ██░░░░░ 34%") {
+		t.Errorf("no usage window bar:\n%s", s)
 	}
 	hold = true
 	drive(t, m, m.ovLoad(false, true))
