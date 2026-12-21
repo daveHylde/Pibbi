@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { spawn } from "node:child_process";
 import wizard from "../extensions/wizard/index.ts";
 import { readPlan } from "../extensions/wizard/plan.ts";
 
@@ -30,6 +31,8 @@ function load(opts: { wizardDir?: string; failOn?: string } = {}) {
 			if (key === "pane current") return json({ pane: { workspace_id: "w1" } });
 			if (key === "tab create") return json({ tab: { tab_id: "w1:t9" }, root_pane: { pane_id: "w1:p0" } });
 			if (key === "pane split") return json({ pane: { pane_id: `w1:p${++pane}` } });
+			// the I/O shell: a real bash runs what the tool types into it
+			if (key === "pane run" && args[2] === "w1:p2") spawn("bash", ["-c", args[3]], { stdio: "ignore" });
 			return { code: 0, stdout: "", stderr: "" };
 		},
 	};
@@ -165,4 +168,52 @@ test("/wizard reports a failed start to the user instead of throwing", async () 
 	const notes: string[] = [];
 	await commands.get("wizard").handler("G", { ...ctx("/w"), ui: { notify: (m: string) => notes.push(m) } });
 	assert.match(notes[0], /inside herdr/);
+});
+
+async function runSession(caller = "herr-nilsson-x") {
+	const start = load();
+	await start.tools.get("wizard_start").execute("id", { goal: "Goal", caller }, undefined, undefined, ctx("/w"));
+	const wdir = join(start.root, "goal");
+	const agent = load({ wizardDir: wdir });
+	const call = (name: string, params: object) => agent.tools.get(name).execute("id", params, undefined, undefined, ctx("/w"));
+	await call("wizard_plan", { op: "set", steps: [step("1"), step("2")] });
+	await call("wizard_plan", { op: "approve" });
+	return { call, calls: agent.calls, wdir };
+}
+
+test("the run tool types the helper into the I/O shell, waits on the marker and returns the exit code and log tail", async () => {
+	const { call, calls, wdir } = await runSession();
+	await call("wizard_plan", { op: "status", id: "1", status: "running" });
+	const ok = await call("wizard_run", { id: "1", command: "echo hello" });
+	assert.match(ok.content[0].text, /exit 0/);
+	assert.match(ok.content[0].text, /hello/);
+	const typed = calls.find((c) => c[1] === "pane" && c[2] === "run")!;
+	assert.equal(typed[3], "w1:p2");
+	assert.match(typed[4], /step\.sh' '.*goal' '1' 'echo hello'$/);
+	const bad = await call("wizard_run", { id: "1", command: "echo oops >&2; exit 4" });
+	assert.match(bad.content[0].text, /exit 4/);
+	assert.match(bad.content[0].text, /oops/);
+	assert.doesNotMatch(bad.content[0].text, /hello/);
+	assert.match(readFileSync(join(wdir, "stage.log"), "utf8"), /hello[\s\S]*oops/);
+});
+
+test("the run tool refuses a step that is not running and reports a timeout without an exit code", async () => {
+	const { call } = await runSession();
+	await assert.rejects(() => call("wizard_run", { id: "1", command: "true" }), /not running/);
+	await call("wizard_plan", { op: "status", id: "1", status: "running" });
+	const slow = await call("wizard_run", { id: "1", command: "sleep 2", timeout: 0.3 });
+	assert.match(slow.content[0].text, /timed out/);
+	assert.doesNotMatch(slow.content[0].text, /exit \d/);
+});
+
+test("the done tool refuses unfinished steps; after the last one it mails the caller, then closes the tab", async () => {
+	const { call, calls, wdir } = await runSession();
+	await call("wizard_plan", { op: "status", id: "1", status: "done" });
+	await assert.rejects(() => call("wizard_done", { outcome: "ok" }), /step 2/);
+	await call("wizard_plan", { op: "status", id: "2", status: "skipped" });
+	await call("wizard_done", { outcome: "VPN retired" });
+	const tail = calls.slice(-2);
+	assert.match(tail[0].join(" "), /mail\.sh send herr-nilsson-x done: wizard goal: VPN retired\. State: .*goal$/);
+	assert.deepEqual(tail[1], ["herdr", "tab", "close", "w1:t9"]);
+	assert.ok(readFileSync(join(wdir, "caller"), "utf8").includes("herr-nilsson-x"));
 });
