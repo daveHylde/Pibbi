@@ -140,7 +140,7 @@ herr-nilsson.
       "after": [ { "issue": 7, "on": "merge" } ], "gate": "your billing window", "lane": "payments" },
     { "what": "wizard: mail DNS", "waits_for": "the registrar's support" }
   ],
-  "plan": [ { "item": "work not yet started", "parallel_with": ["what can run beside it"] } ],
+  "plan": [ { "item": "work not yet started (#9)", "short": "Search", "parallel_with": ["what can run beside it"] } ],
   "adopted": [
     { "name": "kid-a", "machine": "", "issue": 5, "title": "Dashboard", "state": "working", "pr": 43,
       "tab": "kid-a", "inbox": "kid-a", "asks": "what the issue asks", "next": "what the kid does next" }
@@ -191,6 +191,8 @@ herr-nilsson.
   references (issues, tickets) in parentheses at the end, which the screen dims. The dispatcher starts an item by the
   first `#<n>` in it, the spec or ticket, once no session in the sessions file has that `issue` and no `spec/<n>-…`
   PR has merged; an item with no `#<n>` is never started. An item stays on `plan` until herr-nilsson drops it.
+  `short` (optional, 1-3 words) names the session's tab, `#<n> <short>`; without it the tab takes the first 3 words of
+  the item's title.
 - `kids` (sessions file) and `adopted` (decisions file) list the live sessions, in one shape; the board shows the
   sessions file's first, then the adopted ones (`adopted` in `snapshot`). `name` is its herdr agent name, `tab` its
   work tab's label, `inbox` its `mail.sh` inbox name, `state` where it stands. An implementation session the
@@ -198,10 +200,10 @@ herr-nilsson.
   and `pr` the spec PR. Its ticket subagents are its own business and not on the board. A spec session started for a
   grilling (`grill-<slug>`) has `role: "spec"`, shown as `spec session` in `snapshot` and `spec:` before its title on
   the screen. An adopted session has no `role`. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch`, `tab`,
-  `inbox` when unknown. The dispatcher adds an implementation session when it starts one (`tab` and `inbox` its name,
-  `state` `working`), fills in its `branch` and `pr` from the spec branch's PR, and drops it once its agent is gone
+  `inbox` when unknown. The dispatcher adds an implementation session when it starts one (`tab` its `#<n> <short>` label, `inbox` its
+  name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR, and drops it once its agent is gone
   and the PR merged or closed, or with no spec PR its issue is off `plan` (else it closes the old `tab` and restarts
-  it); it lists a live `grill-<slug>` agent in the repo's workspace as a spec session.
+  it, relabelled); it lists a live `grill-<slug>` agent in the repo's workspace as a spec session.
 - `owners`: who holds an open PR no session lists (a session's name, `"herr-nilsson"`), by PR number. Optional.
 
 ## Develop

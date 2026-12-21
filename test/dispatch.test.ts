@@ -44,12 +44,12 @@ esac
 	fs.writeFileSync(path.join(bin, "gh"), `#!/usr/bin/env bash\n[ "$1 $2" = "pr list" ] && cat "${T}/prs.json"\n`, { mode: 0o755 });
 	const capacity = path.join(T, "capacity.sh");
 	fs.writeFileSync(capacity, `#!/usr/bin/env bash\nv=$(cat "${T}/verdict"); echo "sessions 0/3 · verdict: $v"; [ "$v" = go ]\n`, { mode: 0o755 });
-	const set = (s: { agents?: Agent[]; prs?: Pr[]; verdict?: string; plan?: string[]; adopted?: Kid[]; kids?: Kid[] }) => {
+	const set = (s: { agents?: Agent[]; prs?: Pr[]; verdict?: string; plan?: (string | { item: string; short?: string })[]; adopted?: Kid[]; kids?: Kid[] }) => {
 		if (s.agents) fs.writeFileSync(path.join(T, "agents.json"), JSON.stringify({ result: { agents: s.agents.map((a) => ({ agent: "pi", workspace_id: "w1", tab_id: "w1:t3", pane_id: "w1:p3", ...a })) } }));
 		if (s.prs) fs.writeFileSync(path.join(T, "prs.json"), JSON.stringify(s.prs));
 		if (s.verdict) fs.writeFileSync(path.join(T, "verdict"), s.verdict);
 		if (s.plan || s.adopted)
-			fs.writeFileSync(decisions, JSON.stringify({ version: 1, repo: "o/x", merge_mode: { mode: "all", set_at: "2026-12-20" }, waiting: [], plan: (s.plan ?? []).map((item) => ({ item })), adopted: s.adopted ?? [] }));
+			fs.writeFileSync(decisions, JSON.stringify({ version: 1, repo: "o/x", merge_mode: { mode: "all", set_at: "2026-12-20" }, waiting: [], plan: (s.plan ?? []).map((p) => (typeof p === "string" ? { item: p } : p)), adopted: s.adopted ?? [] }));
 		if (s.kids) fs.writeFileSync(sessions, `${JSON.stringify({ version: 1, repo: "o/x", updated_at: "2026-12-20T10:00:00Z", kids: s.kids, owners: { "45": "spec7-owner" } }, null, 2)}\n`);
 	};
 	const run = (args: string[] = ["--notify", NILSSON, "--decisions", decisions, "--sessions", sessions, "--once"]) => {
@@ -73,13 +73,13 @@ esac
 	return { T, repo, sessions, decisions, set, run, herdr, inbox, read, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), "") };
 }
 
-test("dispatch.sh starts the next plan item on go: a tab, the agent, the kickoff, and it lists it in the sessions file", () => {
+test("dispatch.sh starts the next plan item on go: a tab labelled #<n> <short>, the agent, the kickoff, and it lists it in the sessions file", () => {
 	const o = org();
-	o.set({ plan: ["Snapshot view (#12)", "Search (#14, parallel with #12)"] });
+	o.set({ plan: [{ item: "Snapshot view (#12)", short: "Snapshot" }, "Search the archive by date (#14, parallel with #12)"] });
 	const r = o.run();
 	assert.equal(r.code, 0, r.err);
 	const calls = o.herdr();
-	assert.equal(calls[0], `tab create --workspace w1 --cwd ${o.repo} --label spec12-owner --no-focus`);
+	assert.equal(calls[0], `tab create --workspace w1 --cwd ${o.repo} --label #12 Snapshot --no-focus`, "the plan item's short, the agent name unchanged");
 	assert.equal(calls[1], "agent start spec12-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
 	assert.match(calls[2], /^agent prompt spec12-owner \/implement-spec 12 — started by the dispatcher for herr-nilsson-x: /);
 	assert.match(calls[2], /mail\.sh claim spec12-owner/);
@@ -88,7 +88,7 @@ test("dispatch.sh starts the next plan item on go: a tab, the agent, the kickoff
 	const s = o.read();
 	assert.equal(s.version, 1);
 	assert.equal(s.repo, "o/x");
-	assert.deepEqual(s.kids, [{ name: "spec12-owner", role: "implementation", issue: 12, title: "Snapshot view", tab: "spec12-owner", inbox: "spec12-owner", state: "working" }]);
+	assert.deepEqual(s.kids, [{ name: "spec12-owner", role: "implementation", issue: 12, title: "Snapshot view", tab: "#12 Snapshot", inbox: "spec12-owner", state: "working" }]);
 	assert.match(s.updated_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
 
 	// Next round the started item is live: it is not started again, and #14 goes next.
@@ -96,11 +96,27 @@ test("dispatch.sh starts the next plan item on go: a tab, the agent, the kickoff
 	assert.equal(o.run().code, 0);
 	assert.equal(o.herdr().filter((c) => c.startsWith("agent start")).length, 2);
 	assert.equal(o.herdr().at(-2), "agent start spec14-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
+	assert.equal(o.herdr().at(-3), `tab create --workspace w1 --cwd ${o.repo} --label #14 Search the archive --no-focus`, "no short: the title's first 3 words");
 	assert.deepEqual(
-		o.read().kids.map((k: Kid) => k.name),
-		["spec12-owner", "spec14-owner"],
+		o.read().kids.map((k: Kid) => [k.name, k.tab]),
+		[
+			["spec12-owner", "#12 Snapshot"],
+			["spec14-owner", "#14 Search the archive"],
+		],
 	);
 	assert.deepEqual(o.inbox(), []);
+});
+
+test("dispatch.sh labels a tab #<n> alone with no short or title, and skips a short that is not a string", () => {
+	const o = org();
+	o.set({ kids: [{ name: "spec60-owner", role: "implementation", issue: 60, state: "working" }], prs: [{ number: 61, headRefName: "spec/60-x", state: "OPEN" }] });
+	assert.equal(o.run().code, 0);
+	assert.ok(o.herdr().includes(`tab create --workspace w1 --cwd ${o.repo} --label #60 --no-focus`), "no plan item, no title: the bare #<n>");
+	assert.equal(o.read().kids[0].tab, "#60");
+	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec60-owner" }] });
+	fs.writeFileSync(o.decisions, JSON.stringify({ version: 1, repo: "o/x", plan: [{ item: "Odd short here (#62)", short: 3 }] }));
+	assert.equal(o.run().code, 0);
+	assert.ok(o.herdr().includes(`tab create --workspace w1 --cwd ${o.repo} --label #62 Odd short here --no-focus`), "a number short is ignored: the title's words");
 });
 
 test("dispatch.sh holds on hold: nothing starts and the sessions file is unchanged", () => {
@@ -117,7 +133,7 @@ test("dispatch.sh restarts a dead session whose spec is unmerged, and drops one 
 	const o = org();
 	o.set({
 		kids: [
-			{ name: "spec12-owner", role: "implementation", issue: 12, tab: "spec12-owner", inbox: "spec12-owner", state: "working" },
+			{ name: "spec12-owner", role: "implementation", issue: 12, title: "Snapshot view", tab: "spec12-owner", inbox: "spec12-owner", state: "working" },
 			{ name: "spec7-owner", role: "implementation", issue: 7, pr: 44, state: "working" },
 		],
 		prs: [
@@ -129,11 +145,13 @@ test("dispatch.sh restarts a dead session whose spec is unmerged, and drops one 
 	assert.equal(o.run().code, 0);
 	const calls = o.herdr();
 	assert.equal(calls[0], "tab close w1:t5", "the dead session's old tab is closed first");
-	assert.match(calls[1], /^tab create .* --label spec12-owner /);
+	assert.match(calls[1], /^tab create .* --label #12 Snapshot view --no-focus$/, "relabelled from its title");
 	assert.equal(calls[2], "agent start spec12-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
 	assert.match(calls[3], /^agent prompt spec12-owner \/implement-spec 12 — /);
 	assert.equal(calls.length, 4, "the restart is this round's start");
-	assert.deepEqual(o.read().kids, [{ name: "spec12-owner", role: "implementation", issue: 12, branch: "spec/12-snapshot-view", pr: 50, tab: "spec12-owner", inbox: "spec12-owner", state: "working" }]);
+	assert.deepEqual(o.read().kids, [
+		{ name: "spec12-owner", role: "implementation", issue: 12, title: "Snapshot view", branch: "spec/12-snapshot-view", pr: 50, tab: "#12 Snapshot view", inbox: "spec12-owner", state: "working" },
+	]);
 	assert.deepEqual(o.read().owners, { "45": "spec7-owner" }, "owners are kept");
 	// #7's spec merged: its plan item is not started again; #20 is.
 	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec12-owner" }] });
@@ -148,7 +166,7 @@ test("dispatch.sh restarts a dead session with no spec PR only while its issue i
 			{ name: "spec30-owner", role: "implementation", issue: 30, tab: "gone-tab", state: "working" },
 			{ name: "spec31-owner", role: "implementation", issue: 31, state: "working" },
 		],
-		plan: ["Planned (#31)"],
+		plan: [{ item: "Planned (#31)", short: "" }],
 	});
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(
@@ -157,9 +175,10 @@ test("dispatch.sh restarts a dead session with no spec PR only while its issue i
 		"#31 is on plan: restarted; #30 is not: never restarted",
 	);
 	assert.ok(!o.herdr().some((c) => c.startsWith("tab close")), "no tab labelled gone-tab: nothing to close");
+	assert.ok(o.herdr().some((c) => c.endsWith("--label #31 Planned --no-focus")), "relabelled from its plan item");
 	assert.deepEqual(
-		o.read().kids.map((k: Kid) => k.name),
-		["spec31-owner"],
+		o.read().kids.map((k: Kid) => [k.name, k.tab]),
+		[["spec31-owner", "#31 Planned"]],
 		"#30 is dropped from the sessions file",
 	);
 	// herr-nilsson drops #31 from plan: the dead session is dropped too, not restarted.
