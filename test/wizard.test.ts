@@ -298,6 +298,30 @@ test("the run tool takes exactly one of command, human or secret, and a secret n
 	assert.equal(calls.some((c) => c[2] === "run"), false);
 });
 
+test("the run tool refuses the password manager and its master password, in a named script too, before anything is typed", async () => {
+	const { call, calls } = await runSession();
+	await call("wizard_plan", { op: "status", id: "1", status: "running" });
+	const dir = tmpDir("wizard-scripts-");
+	writeFileSync(join(dir, "read.sh"), "keepassxc-cli show db.x entry\n");
+	writeFileSync(join(dir, "read"), "#!/usr/bin/env bash\nread -rsp 'KeePass master password: ' pw\n");
+	for (const params of [
+		{ command: "keepassxc-cli show db.x entry" },
+		{ human: "Type your KeePass Master Password" },
+		{ secret: "MASTER_PASSWORD", to: "cat" },
+		{ secret: "T", to: "cat > ~/db.kdbx" },
+		{ command: `cd / && bash '${dir}/read.sh' --now` },
+		{ command: `${dir}/read` },
+		{ secret: "T", to: `bash ${dir}/read.sh` },
+	])
+		await assert.rejects(() => call("wizard_run", { id: "1", ...params }), /^Error: refused: .*name the entry and field/, JSON.stringify(params));
+	assert.equal(calls.some((c) => c[2] === "run"), false);
+
+	writeFileSync(join(dir, "ok.sh"), "# never runs keepassxc-cli\ntrue\n");
+	writeFileSync(join(dir, "notes.md"), "keepassxc-cli is banned\n");
+	const result = await call("wizard_run", { id: "1", command: `bash ${dir}/ok.sh && test -f ${dir}/notes.md` });
+	assert.match(result.content[0].text, /^exit 0/);
+});
+
 test("an abandoned wait leaves the step waiting, and nothing is typed into its prompt until it ends", async () => {
 	const { call, calls, wdir } = await runSession("c", () => {});
 	await call("wizard_plan", { op: "status", id: "1", status: "running" });

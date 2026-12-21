@@ -52,6 +52,8 @@ A secret goes only through `wizard_run`'s `secret` and `to`: the user pastes it 
 - The value is one line, under 4095 bytes. A key or certificate of several lines is a `command` step that reads it from the user's file into the sink.
 - The sink's output is discarded, so you learn only its exit code: verify without printing the value.
 
+A wizard never opens the password manager or asks for its master password. For a value kept there, name the exact entry and field, and have the user copy it and paste it at the prompt. `wizard_plan` and `wizard_run` refuse a step, command or shell script that contains `keepassxc-cli`, `kdbx` or "master password".
+
 ### Held by you alone
 
 The code does not check these:
@@ -59,4 +61,5 @@ The code does not check these:
 - Run the step's real verify: `wizard_run` accepts any command, and `done` needs none.
 - A step a resume marks cut off may have finished or stopped halfway: verify it before running it again.
 - After an abort, run nothing and propose nothing until the user asks.
+- The master-password check reads only the shell scripts a command names: keep the rule in whatever else a step runs.
 - Never write `plan.json` or the rest of the state directory yourself: `wizard_plan` is the only writer.

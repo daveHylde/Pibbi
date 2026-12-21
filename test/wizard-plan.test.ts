@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { applyOp, newPlan, readPlan, renderPlan, runningStep, slugify, stateDir, writePlan, type Plan } from "../extensions/wizard/plan.ts";
+import { applyOp, newPlan, readPlan, renderPlan, runningStep, slugify, stateDir, writePlan, type Plan, type StepInput } from "../extensions/wizard/plan.ts";
 import { watchPlan } from "../extensions/wizard/view.ts";
 import { viewCommand } from "../extensions/wizard/index.ts";
 import { tmpDir } from "./sandbox.ts";
@@ -18,6 +18,13 @@ test("a slug is the goal in lowercase words, and the state dir is under the over
 	assert.equal(slugify("x".repeat(80)).length, 22, "wizard-<slug>-99 fits herdr's 32-character agent names");
 	assert.equal(stateDir("a", { PIBBI_WIZARD_STATE: "/tmp/w" }), "/tmp/w/a");
 	assert.match(stateDir("a", { HOME: "/h" }), /^\/h\/\.local\/state\/pibbi\/wizards\/a$/);
+});
+
+test("no step drives the password manager or asks for its master password; saying why not is fine", () => {
+	const step = (over: Partial<StepInput>): StepInput => ({ id: "9", title: "T", actor: "you", why: "w", verify: "v", risk: "r", ...over });
+	assert.throws(() => applyOp(newPlan("g"), { op: "set", steps: [step({ title: "Type the KeePass master password" })] }), /refused: step 9's title contains "master password"/);
+	assert.throws(() => applyOp(approved(), { op: "add", after: "1", step: step({ added: "a", verify: "keepassxc-cli ls db" }) }), /refused: step 9's verify/);
+	assert.equal(applyOp(newPlan("g"), { op: "set", steps: [step({ risk: "none: keepassxc-cli is never run" })] }).steps.length, 1);
 });
 
 test("set drafts every step as pending and unapproved; the plan round-trips through its file", () => {
