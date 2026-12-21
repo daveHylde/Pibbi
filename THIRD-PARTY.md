@@ -354,8 +354,9 @@ new module they import) and `LICENSE` from the new release, and rerun
 His four maintained suites, `engineering/`, `productivity/`, `misc/` and
 `in-progress/` (40 skills), are shipped byte for byte as his tree has them at the
 commit above, but for the patch below, so
-the snapshot is consistent for every Pibbi user. Upstream's `deprecated/` suite is deliberately excluded: those workflows are dead upstream
-and would only mislead the model. The commit is on main past the release
+the snapshot is consistent for every Pibbi user. Upstream's `deprecated/` suite
+is deliberately excluded: those workflows are dead upstream and would only
+mislead the model. The commit is on main past the release
 because v1.3.2 predates skills Pibbi already shipped (`perfect-docs`,
 `software-factory`); the drift check still compares the release.
 
