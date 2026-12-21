@@ -271,8 +271,24 @@ func (bd *boardData) line(i *forge.Issue, prefix string) boardLine {
 // unset, each open top-level issue of the forge's board on one line, its
 // sub-issues with a session, PR or waiting row nested under it. Off board
 // follows: the sessions and open PRs tied to no board issue.
+//
+// With the designer role the screen (not the snapshot, herr-nilsson's view)
+// keeps only the issues labelled design and leaves Off board out.
 func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine, snap bool) {
-	b.head("Priority board")
+	board, design := m.ov.board, !snap && m.ov.role == "designer"
+	if design && board != nil {
+		board = []forge.Issue{}
+		for _, i := range m.ov.board {
+			if slices.ContainsFunc(i.Labels, func(l string) bool { return strings.EqualFold(l, "design") }) {
+				board = append(board, i)
+			}
+		}
+	}
+	if design {
+		b.head("Priority board · design only")
+	} else {
+		b.head("Priority board")
+	}
 	headRow := len(b.rows) - 1
 	if m.ov.boardErr != "" {
 		b.line("board-err", "board: "+m.ov.boardErr, errSt)
@@ -284,8 +300,8 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 		d = &nilsson.Doc{}
 	}
 	bd := &boardData{d: d, ps: ps, by: map[int]*forge.Issue{}, sess: map[int][]*actLine{}, waits: map[int]string{}, active: map[int]bool{}}
-	for i := range m.ov.board {
-		bd.by[m.ov.board[i].Number] = &m.ov.board[i]
+	for i := range board {
+		bd.by[board[i].Number] = &board[i]
 	}
 	for i := range act {
 		if n := bd.lineIssue(act[i]); n != 0 {
@@ -306,8 +322,8 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 	levels := append([]string{}, forge.Levels...)
 	known := map[string]bool{"": true}
 	var roots []*forge.Issue
-	for i := range m.ov.board {
-		is := &m.ov.board[i]
+	for i := range board {
+		is := &board[i]
 		if _, ok := bd.by[is.Parent]; !is.Open || ok {
 			continue
 		}
@@ -362,12 +378,16 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 	switch {
 	case len(lines) > 0:
 		layoutBoard(b, ps, headRow, lines, heads)
-	case m.ov.board == nil && m.ov.boardErr == "":
+	case board == nil && m.ov.boardErr == "":
 		b.line("board-wait", "loading…", dim)
-	case m.ov.board != nil:
+	case design && board != nil:
+		b.line("board-none", "no open design issues on the board", dim)
+	case board != nil:
 		b.line("board-none", "no open issues on the board", dim)
 	}
-	m.offBoardRows(b, ps, bd.off, snap)
+	if !design {
+		m.offBoardRows(b, ps, bd.off, snap)
+	}
 }
 
 // maxBoardTitle caps the issue column, so the hint keeps room on a wide pane.

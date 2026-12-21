@@ -314,3 +314,33 @@ func TestSetMergeMode(t *testing.T) {
 		t.Error("wrote into a missing directory")
 	}
 }
+
+// StickyRole is Pibbi's role from <agent dir>/role-state.json; "" when the
+// file is missing or holds no role.
+func TestStickyRole(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", dir)
+	if r := StickyRole(); r != "" {
+		t.Errorf("no file: %q", r)
+	}
+	p := filepath.Join(dir, "role-state.json")
+	for body, want := range map[string]string{`{"role":"designer"}`: "designer", `{"role":3}`: "", `{`: ""} {
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if r := StickyRole(); r != want {
+			t.Errorf("%s: role %q, want %q", body, r, want)
+		}
+	}
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	t.Setenv("HOME", dir)
+	if err := os.MkdirAll(filepath.Join(dir, ".pi", "agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".pi", "agent", "role-state.json"), []byte(`{"role":"developer"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := StickyRole(); r != "developer" {
+		t.Errorf("default agent dir: role %q", r)
+	}
+}

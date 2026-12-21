@@ -16,8 +16,23 @@ const projectsQuery = `query($owner:String!,$name:String!){repository(owner:$own
 const boardQuery = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){` +
 	`projectV2(number:$number){items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{content{... on Issue{` +
 	`number title state repository{nameWithOwner} parent{number} subIssuesSummary{total completed} ` +
-	`subIssues(first:50){nodes{number title state}} ` +
+	`labels(first:100){nodes{name}} subIssues(first:50){nodes{number title state}} ` +
 	`issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue{name field{... on IssueFieldSingleSelect{name}}}}}}}}}}}}`
+
+type labels struct {
+	Nodes []struct {
+		Name string `json:"name"`
+	} `json:"nodes"`
+}
+
+// names is the label names; nil for none.
+func (l labels) names() []string {
+	var out []string
+	for _, n := range l.Nodes {
+		out = append(out, n.Name)
+	}
+	return out
+}
 
 type boardIssue struct {
 	Number     int    `json:"number"`
@@ -33,6 +48,7 @@ type boardIssue struct {
 		Total     int `json:"total"`
 		Completed int `json:"completed"`
 	} `json:"subIssuesSummary"`
+	Labels    labels `json:"labels"`
 	SubIssues struct {
 		Nodes []struct {
 			Number int    `json:"number"`
@@ -102,7 +118,7 @@ func (c *Client) PriorityBoard(ctx context.Context) ([]forge.Issue, error) {
 				continue
 			}
 			i := forge.Issue{Number: b.Number, Title: b.Title, Open: b.State == "OPEN",
-				Done: b.SubIssuesSummary.Completed, Total: b.SubIssuesSummary.Total}
+				Done: b.SubIssuesSummary.Completed, Total: b.SubIssuesSummary.Total, Labels: b.Labels.names()}
 			if b.Parent != nil {
 				i.Parent = b.Parent.Number
 			}

@@ -3,6 +3,8 @@ package dash
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -281,5 +283,81 @@ func TestPriorityBoardFromForge(t *testing.T) {
 	drive(t, m, m.ovLoad(false, true))
 	if s := screenText(m); !strings.Contains(s, "board: forge down") || !strings.Contains(s, "#77 From another forge") {
 		t.Errorf("failed read:\n%s", s)
+	}
+}
+
+// With the designer role the screen's Priority board keeps only the issues
+// labelled design (any case): a design sub-issue under a parent without the
+// label stands as its own root, and Off board is left out. The snapshot,
+// herr-nilsson's view, keeps the whole board.
+func TestPriorityBoardDesignerSeesDesignOnly(t *testing.T) {
+	m := boardModel(t)
+	for i := range m.ov.board {
+		switch m.ov.board[i].Number {
+		case 3174, 4100:
+			m.ov.board[i].Labels = []string{"design"}
+		case 3068:
+			m.ov.board[i].Labels = []string{"bug", "Design"}
+		}
+	}
+	m.ov.role = "designer"
+	rows := m.ovRows(130, false)
+	got := strings.Join(section(rows, "Priority board"), "\n")
+	if !strings.HasPrefix(got, "Priority board · design only") {
+		t.Errorf("heading does not say the board is filtered:\n%s", got)
+	}
+	for _, want := range []string{"#3174 Gitea node apply", "#3068 Sops key", "#4100 Odd level"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("design board lacks %q:\n%s", want, got)
+		}
+	}
+	for _, gone := range []string{"#2481", "#3117", "#4000", "#4200", "#3097"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("design board shows %s:\n%s", gone, got)
+		}
+	}
+	if off := section(rows, "Off board"); len(off) != 0 {
+		t.Errorf("designer sees Off board:\n%s", strings.Join(off, "\n"))
+	}
+	snap := strings.Join(section(m.ovRows(130, true), "Priority board"), "\n")
+	if strings.Contains(snap, "design only") || !strings.Contains(snap, "#2481") || len(section(m.ovRows(130, true), "Off board")) == 0 {
+		t.Errorf("snapshot board is filtered:\n%s", snap)
+	}
+	for i := range m.ov.board {
+		m.ov.board[i].Labels = nil
+	}
+	if got := section(m.ovRows(130, false), "Priority board"); len(got) != 2 || got[1] != "no open design issues on the board" {
+		t.Errorf("design board with no design issues =\n%s", strings.Join(got, "\n"))
+	}
+	m.ov.board, m.ov.boardErr = nil, "no project linked"
+	if got := section(m.ovRows(130, false), "Priority board"); len(got) != 2 || got[1] != "board: no project linked" {
+		t.Errorf("design board never read =\n%s", strings.Join(got, "\n"))
+	}
+	m.ov.boardErr = ""
+	if got := section(m.ovRows(130, false), "Priority board"); len(got) != 2 || got[1] != "loading…" {
+		t.Errorf("design board loading =\n%s", strings.Join(got, "\n"))
+	}
+	m.ov.board = boardModel(t).ov.board
+	m.ov.role = "developer"
+	if got := strings.Join(section(m.ovRows(130, false), "Priority board"), "\n"); strings.Contains(got, "design only") || !strings.Contains(got, "#2481") {
+		t.Errorf("developer board is filtered:\n%s", got)
+	}
+}
+
+// The role is Pibbi's sticky role, read from role-state.json in the agent
+// directory on each file check.
+func TestDashReadsStickyRole(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	dir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", dir)
+	m.ovFiles(false)
+	if m.ov.role != "" {
+		t.Errorf("role without a file = %q", m.ov.role)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "role-state.json"), []byte(`{"role":"designer"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !m.ovFiles(false) || m.ov.role != "designer" {
+		t.Errorf("role = %q, want designer and a changed board", m.ov.role)
 	}
 }

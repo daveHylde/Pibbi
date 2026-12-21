@@ -108,6 +108,13 @@ ones go on the `plan`.
   section says `loading…`, and a failed read keeps the last board under a red `board: <error>` line (also when no
   project is linked). A red `PRs: <error>` line says GitHub's PRs failed to load. Enter on a line focuses its
   session's tab; on a line with no session tab it does nothing. `e` and `x` act on its PR.
+
+  With Pibbi's `designer` role (the sticky role in `${PI_CODING_AGENT_DIR:-~/.pi/agent}/role-state.json`, which
+  `/role` sets; re-read every second) the screen's board keeps only the issues labelled `design` (any case; a
+  sub-issue's labels are read only when it is on the project itself, and an issue's first 100 labels), headed
+  `Priority board · design only`: a design sub-issue whose parent lacks the label stands as its own line under its
+  Priority, and Off board is left out. With none, the section says `no open design issues on the board`.
+  `snapshot`, herr-nilsson's view, keeps the whole board.
 - **Off board** (dim heading): the sessions tied to no board issue (adopted sessions, spec grills), then the open PRs
   nothing above shows, in columns under a `PR` and `tab` heading: its agent's herdr state as a
   coloured mark, in herdr's colours (`●` working yellow, `▲` blocked red, `✔` done cyan, `○` idle green, `?` unknown
@@ -235,7 +242,7 @@ herr-nilsson.
 - `machine`: the herdr machine label, `""` on this machine.
 - `goal`: the run's end goal, shown as `snapshot`'s `goal:` line.
 - `capacity` (optional): `sessions_max`, the user's cap on implementation sessions at once. herr-nilsson's
-  `capacity.sh` reads it (`CAPACITY_SESSIONS_MAX` overrides it; neither set, 3; a value that is not a positive number
+  `capacity.sh` reads it (`CAPACITY_SESSIONS_MAX` overrides it; neither set, 5; a value that is not a positive number
   counts as unset), and with the board files the header shows the cap in force as `session cap <n>`, on the screen
   and on `snapshot`'s title line.
 - `waiting`: in priority order, top first: herr-nilsson puts the top one to you, one at a time, and the reminder

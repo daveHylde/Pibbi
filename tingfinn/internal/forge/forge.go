@@ -15,6 +15,7 @@ type Issue struct {
 	Subs     []int // its sub-issues, in the forge's order
 	Done     int   // closed sub-issues
 	Total    int   // all sub-issues
+	Labels   []string
 }
 
 // Board reads the priority board: its issues with their sub-issues. The open

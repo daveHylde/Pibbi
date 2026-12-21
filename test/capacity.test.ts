@@ -82,17 +82,17 @@ test("capacity.sh thresholds follow the environment", () => {
 	assert.match(r.out, /verdict: hold \(heavy waits 20s, cpu psi 30%, mem 20G\)$/);
 });
 
-test("capacity.sh counts the local implementation sessions (spec<n>-owner) against CAPACITY_SESSIONS_MAX", () => {
+test("capacity.sh counts the local implementation sessions (spec<n>-owner) against CAPACITY_SESSIONS_MAX (default 5)", () => {
 	const under = run({ psi: 5, agents: agentList("spec12-owner", "herr-nilsson-r", null, "spec3-owner-old", "xspec4-owner", "spec-owner") });
-	assert.equal(under.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 1/3 · verdict: go");
+	assert.equal(under.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 1/5 · verdict: go");
 	assert.equal(under.code, 0);
-	const at = run({ psi: 5, agents: agentList("spec1-owner", "spec2-owner", "spec3-owner") });
-	assert.equal(at.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 3/3 · verdict: hold (sessions 3/3)");
+	const at = run({ psi: 5, agents: agentList("spec1-owner", "spec2-owner", "spec3-owner", "spec4-owner", "spec5-owner") });
+	assert.equal(at.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 5/5 · verdict: hold (sessions 5/5)");
 	assert.equal(at.code, 1);
 	const over = run({ psi: 72, agents: agentList("spec1-owner", "spec2-owner", "spec3-owner") }, { CAPACITY_SESSIONS_MAX: "2" });
 	assert.equal(over.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 72% · sessions 3/2 · verdict: hold (cpu psi 72%, sessions 3/2)");
 	assert.equal(over.code, 1);
-	assert.equal(run({ agents: agentList() }).out, "heavy 0/2 busy, 0 waiting · sessions 0/3 · verdict: go");
+	assert.equal(run({ agents: agentList() }).out, "heavy 0/2 busy, 0 waiting · sessions 0/5 · verdict: go");
 });
 
 // The stall of 2026-12-21: 5/3 with 4 sessions finished (agent done or idle, spec merged or off plan) held all new work.
@@ -111,7 +111,7 @@ test("capacity.sh counts a done or idle session only while its spec PR is open o
 		const decisions = path.join(T, "decisions.json");
 		fs.writeFileSync(prs, JSON.stringify([{ headRefName: "spec/3-open" }, { headRefName: "fix/6-not-a-spec" }]));
 		fs.writeFileSync(decisions, JSON.stringify({ version: 1, plan: [{ item: "Search (#4, parallel with #5)" }, { item: 7 }] }));
-		const env = { CAPACITY_PRS: prs, CAPACITY_DECISIONS: decisions };
+		const env = { CAPACITY_PRS: prs, CAPACITY_DECISIONS: decisions, CAPACITY_SESSIONS_MAX: "3" };
 		assert.equal(run({ psi: 5, agents }, env).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 4/3 · verdict: hold (sessions 4/3)");
 		const finished = JSON.stringify({ result: { agents: [
 			{ name: "spec1-owner", agent_status: "working" },
@@ -140,27 +140,27 @@ test("capacity.sh reads open spec PRs from gh and the plan from the checkout's d
 		fs.writeFileSync(path.join(bin, "gh"), `#!/bin/bash\n[ "$*" = "pr list --state open --limit 200 --json headRefName" ] && echo '[{"headRefName":"spec/3-x"}]'\n`, { mode: 0o755 });
 		const agents = JSON.stringify({ result: { agents: [3, 4, 5].map((n) => ({ name: `spec${n}-owner`, agent_status: "done" })) } });
 		const r = run({ psi: 5, agents }, { PATH: `${bin}:${process.env.PATH}`, PI_CODING_AGENT_DIR: agentDir, CAPACITY_DECISIONS: "" }, [], repo);
-		assert.equal(r.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 2/3 · verdict: go");
+		assert.equal(r.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 2/5 · verdict: go");
 	} finally {
 		fs.rmSync(T, { recursive: true, force: true });
 	}
 });
 
 // The user's cap of 5 lived only on tingfinn's command line and fell back to 3 on every restart.
-test("capacity.sh takes the session cap from the decisions file's capacity.sessions_max; the environment overrides it", () => {
+test("capacity.sh takes the session cap from the decisions file's capacity.sessions_max; the environment overrides it; neither set, 5", () => {
 	const T = fs.mkdtempSync(path.join(os.tmpdir(), "capacity-cap-"));
 	try {
 		const decisions = path.join(T, "decisions.json");
-		fs.writeFileSync(decisions, JSON.stringify({ version: 1, capacity: { sessions_max: 5 }, plan: [] }));
+		fs.writeFileSync(decisions, JSON.stringify({ version: 1, capacity: { sessions_max: 7 }, plan: [] }));
 		const agents = agentList("spec1-owner", "spec2-owner", "spec3-owner");
 		const r = run({ psi: 5, agents }, { CAPACITY_DECISIONS: decisions });
-		assert.equal(r.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 3/5 · verdict: go");
+		assert.equal(r.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 3/7 · verdict: go");
 		assert.equal(run({ psi: 5, agents }, { CAPACITY_DECISIONS: decisions, CAPACITY_SESSIONS_MAX: "2" }).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 3/2 · verdict: hold (sessions 3/2)");
 		fs.writeFileSync(decisions, JSON.stringify({ capacity: { sessions_max: 4.9 } }));
 		assert.match(run({ psi: 5, agents }, { CAPACITY_DECISIONS: decisions }).out, /sessions 3\/4 · verdict: go/);
 		for (const body of ['{"version":1}', '{"capacity":{"sessions_max":"lots"}}', '{"capacity":{"sessions_max":0}}', '{"capacity":{"sessions_max":0.5}}', "not json"]) {
 			fs.writeFileSync(decisions, body);
-			assert.match(run({ psi: 5, agents }, { CAPACITY_DECISIONS: decisions }).out, /sessions 3\/3 · verdict: hold/, body);
+			assert.match(run({ psi: 5, agents }, { CAPACITY_DECISIONS: decisions }).out, /sessions 3\/5 · verdict: go/, body);
 		}
 	} finally {
 		fs.rmSync(T, { recursive: true, force: true });
@@ -169,10 +169,10 @@ test("capacity.sh takes the session cap from the decisions file's capacity.sessi
 
 test("capacity.sh --ticket shows the sessions but skips their ceiling; other holds still count", () => {
 	const full = agentList("spec1-owner", "spec2-owner", "spec3-owner", "spec4-owner");
-	const r = run({ psi: 5, agents: full }, {}, ["--ticket"]);
+	const r = run({ psi: 5, agents: full }, { CAPACITY_SESSIONS_MAX: "3" }, ["--ticket"]);
 	assert.equal(r.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 4/3 · verdict: go");
 	assert.equal(r.code, 0);
-	assert.equal(run({ psi: 72, agents: full }, {}, ["--ticket"]).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 72% · sessions 4/3 · verdict: hold (cpu psi 72%)");
+	assert.equal(run({ psi: 72, agents: full }, { CAPACITY_SESSIONS_MAX: "3" }, ["--ticket"]).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 72% · sessions 4/3 · verdict: hold (cpu psi 72%)");
 });
 
 test("capacity.sh leaves out sessions when the agent list is unreadable", () => {
