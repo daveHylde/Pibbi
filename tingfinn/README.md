@@ -251,7 +251,7 @@ herr-nilsson.
 - `machine`: the herdr machine label, `""` on this machine.
 - `goal`: the run's end goal, shown as `snapshot`'s `goal:` line.
 - `capacity` (optional): `sessions_max`, the user's cap on implementation sessions at once. herr-nilsson's
-  `capacity.sh` reads it (`CAPACITY_SESSIONS_MAX` overrides it; neither set, 5; a value that is not a positive number
+  `capacity.sh` reads it (`CAPACITY_SESSIONS_MAX` overrides it; neither set, 10; a value that is not a positive number
   counts as unset), and with the board files the header shows the cap in force as `session cap <n>`, on the screen
   and on `snapshot`'s title line.
 - `waiting`: in priority order, top first: herr-nilsson puts the top one to you, one at a time, and the reminder
@@ -277,7 +277,8 @@ herr-nilsson.
 - `plan`: specs or standalone tickets in the order they will run, each `item` in plain language for the user with its
   references (issues, tickets) in parentheses at the end, which the screen's Upcoming leaves out. The dispatcher starts an item by the
   first `#<n>` in it, the spec or ticket, once no session in the sessions file has that `issue` and no `spec/<n>-…`
-  PR has merged; an item with no `#<n>` is never started. An item stays on `plan` until herr-nilsson drops it.
+  PR has merged and no open issue blocks it (`blocked_by`; the dispatcher log names the blockers); an item with no
+  `#<n>` is never started. An item stays on `plan` until herr-nilsson drops it.
   `short` (optional, 1-3 words) names the session's tab, `#<n> <short>`; without it the tab takes the first 3 words of
   the item's title.
 - `kids` (sessions file) and `adopted` (decisions file) list the live sessions, in one shape; the board shows the
