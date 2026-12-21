@@ -44,13 +44,13 @@ esac
 	fs.writeFileSync(path.join(bin, "gh"), `#!/usr/bin/env bash\n[ "$1 $2" = "pr list" ] && cat "${T}/prs.json"\n`, { mode: 0o755 });
 	const capacity = path.join(T, "capacity.sh");
 	fs.writeFileSync(capacity, `#!/usr/bin/env bash\nv=$(cat "${T}/verdict"); echo "sessions 0/3 · verdict: $v"; [ "$v" = go ]\n`, { mode: 0o755 });
-	const set = (s: { agents?: Agent[]; prs?: Pr[]; verdict?: string; plan?: (string | { item: string; short?: string })[]; adopted?: Kid[]; kids?: Kid[] }) => {
+	const set = (s: { agents?: Agent[]; prs?: Pr[]; verdict?: string; plan?: (string | { item: string; short?: string })[]; adopted?: Kid[]; kids?: Kid[]; owners?: Record<string, string> }) => {
 		if (s.agents) fs.writeFileSync(path.join(T, "agents.json"), JSON.stringify({ result: { agents: s.agents.map((a) => ({ agent: "pi", workspace_id: "w1", tab_id: "w1:t3", pane_id: "w1:p3", ...a })) } }));
 		if (s.prs) fs.writeFileSync(path.join(T, "prs.json"), JSON.stringify(s.prs));
 		if (s.verdict) fs.writeFileSync(path.join(T, "verdict"), s.verdict);
 		if (s.plan || s.adopted)
 			fs.writeFileSync(decisions, JSON.stringify({ version: 1, repo: "o/x", merge_mode: { mode: "all", set_at: "2026-12-20" }, waiting: [], plan: (s.plan ?? []).map((p) => (typeof p === "string" ? { item: p } : p)), adopted: s.adopted ?? [] }));
-		if (s.kids) fs.writeFileSync(sessions, `${JSON.stringify({ version: 1, repo: "o/x", updated_at: "2026-12-20T10:00:00Z", kids: s.kids, owners: { "45": "spec7-owner" } }, null, 2)}\n`);
+		if (s.kids) fs.writeFileSync(sessions, `${JSON.stringify({ version: 1, repo: "o/x", updated_at: "2026-12-20T10:00:00Z", kids: s.kids, owners: s.owners ?? { "45": "spec7-owner" } }, null, 2)}\n`);
 	};
 	const run = (args: string[] = ["--notify", NILSSON, "--decisions", decisions, "--sessions", sessions, "--once"]) => {
 		const r = spawnSync("bash", [SCRIPT, ...args], {
@@ -122,7 +122,7 @@ test("dispatch.sh labels a tab #<n> alone with no short or title, and skips a sh
 test("dispatch.sh holds on hold: nothing starts and the sessions file is unchanged", () => {
 	const o = org();
 	const kid = { name: "spec7-owner", role: "implementation", issue: 7, branch: "spec/7-snapshot", pr: 44, tab: "spec7-owner", inbox: "spec7-owner", state: "working" };
-	o.set({ verdict: "hold", plan: ["Search (#14)"], kids: [kid], agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec7-owner" }], prs: [{ number: 44, headRefName: "spec/7-snapshot", state: "OPEN" }] });
+	o.set({ verdict: "hold", plan: ["Search (#14)"], kids: [kid], owners: { "44": "spec7-owner" }, agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec7-owner" }], prs: [{ number: 44, headRefName: "spec/7-snapshot", state: "OPEN" }] });
 	const before = fs.readFileSync(o.sessions, "utf8");
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(o.herdr(), []);
@@ -152,11 +152,31 @@ test("dispatch.sh restarts a dead session whose spec is unmerged, and drops one 
 	assert.deepEqual(o.read().kids, [
 		{ name: "spec12-owner", role: "implementation", issue: 12, title: "Snapshot view", branch: "spec/12-snapshot-view", pr: 50, tab: "#12 Snapshot view", inbox: "spec12-owner", state: "working" },
 	]);
-	assert.deepEqual(o.read().owners, { "45": "spec7-owner" }, "owners are kept");
+	// Each kid's PR is recorded in owners, so the train still finds who to tell "merged #N" once the kid is dropped.
+	assert.deepEqual(o.read().owners, { "45": "spec7-owner", "50": "spec12-owner", "44": "spec7-owner" }, "owners are kept, and kid PRs added");
 	// #7's spec merged: its plan item is not started again; #20 is.
 	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec12-owner" }] });
 	o.run();
 	assert.equal(o.herdr().at(-2), "agent start spec20-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
+});
+
+test("dispatch.sh records a kid's PR in owners without overriding an entry herr-nilsson set", () => {
+	const o = org();
+	o.set({
+		kids: [
+			{ name: "spec7-owner", role: "implementation", issue: 7, state: "working" },
+			{ name: "spec8-owner", role: "implementation", issue: 8, state: "working" },
+		],
+		owners: { "45": "herr-nilsson" },
+		agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec7-owner" }, { name: "spec8-owner" }],
+		prs: [
+			{ number: 44, headRefName: "spec/7-search", state: "OPEN" },
+			{ number: 45, headRefName: "spec/8-other", state: "OPEN" },
+		],
+		plan: ["Search (#7)", "Other (#8)"],
+	});
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.read().owners, { "44": "spec7-owner", "45": "herr-nilsson" });
 });
 
 test("dispatch.sh restarts a dead session with no spec PR only while its issue is on plan, and drops it once it is off", () => {
