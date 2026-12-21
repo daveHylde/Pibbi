@@ -15,8 +15,8 @@ import (
 )
 
 // The screen's own layout, apart from the snapshot's Markdown: a stats
-// dashboard of cards at the top (capacity, merge mode, merge train, work), tabs
-// Current activity's and Upcoming's lines in columns.
+// dashboard of cards at the top (capacity, merge mode, merge train, work),
+// then Current activity's and Upcoming's lines in columns.
 
 const (
 	cardMin = 22 // narrowest card; fewer columns below this

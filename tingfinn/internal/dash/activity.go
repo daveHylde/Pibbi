@@ -17,13 +17,12 @@ import (
 // issue they name, and which a section has shown. A nil set knows no PRs.
 type prSet struct {
 	prs    []gh.OpenPR
-	loaded bool         // GitHub has answered
 	queued map[int]bool // auto-merge on or in the train's queue
 	shown  map[int]bool
 }
 
 func (m *Model) prSet() *prSet {
-	s := &prSet{prs: m.ov.prs, loaded: m.ov.prs != nil, queued: map[int]bool{}, shown: map[int]bool{}}
+	s := &prSet{prs: m.ov.prs, queued: map[int]bool{}, shown: map[int]bool{}}
 	for _, p := range m.ov.prs {
 		s.queued[p.Number] = p.AutoMerge || m.onTrain(p.Number)
 	}
@@ -41,14 +40,14 @@ func (s *prSet) open(n int) (gh.OpenPR, bool) {
 	return gh.OpenPR{}, false
 }
 
-// forIssue is the first open PR whose title names #n or whose branch holds n
-// as a number of its own; 0 when none does.
+// forIssue is the first open PR whose title names #n or whose branch has a
+// path segment that is n or starts with "n-" (agent/3097-keys); 0 when none does.
 func (s *prSet) forIssue(n int) int {
 	if s == nil || n == 0 {
 		return 0
 	}
 	for _, p := range s.prs {
-		if hasNum(p.Title, n, true) || hasNum(p.HeadRefName, n, false) {
+		if hasNum(p.Title, n) || branchHas(p.HeadRefName, n) {
 			return p.Number
 		}
 	}
@@ -69,11 +68,8 @@ func (s *prSet) forBranch(branch string) int {
 }
 
 // hasNum reports whether s holds n not inside a longer number, after a # when hash.
-func hasNum(s string, n int, hash bool) bool {
-	ns := strconv.Itoa(n)
-	if hash {
-		ns = "#" + ns
-	}
+func hasNum(s string, n int) bool {
+	ns := "#" + strconv.Itoa(n)
 	isDigit := func(b byte) bool { return b >= '0' && b <= '9' }
 	for i := 0; ; {
 		j := strings.Index(s[i:], ns)
@@ -81,11 +77,22 @@ func hasNum(s string, n int, hash bool) bool {
 			return false
 		}
 		at, end := i+j, i+j+len(ns)
-		if (hash || at == 0 || !isDigit(s[at-1])) && (end == len(s) || !isDigit(s[end])) {
+		if end == len(s) || !isDigit(s[end]) {
 			return true
 		}
 		i = at + 1
 	}
+}
+
+// branchHas reports whether a path segment of branch is n or starts with "n-".
+func branchHas(branch string, n int) bool {
+	ns := strconv.Itoa(n)
+	for _, seg := range strings.Split(branch, "/") {
+		if seg == ns || strings.HasPrefix(seg, ns+"-") {
+			return true
+		}
+	}
+	return false
 }
 
 // cell is PR n as a PR column shows it, "#n" and its most pressing state in its
@@ -360,6 +367,9 @@ func (m *Model) activityRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, lines []ac
 		errKeys = append(errKeys, k)
 	}
 	sort.Strings(errKeys)
+	if m.ov.prsErr != "" && !snap {
+		b.line("prs-err", "PRs: "+m.ov.prsErr, errSt)
+	}
 	for _, k := range errKeys {
 		e := m.ov.herdrErr[k]
 		if k != "" {

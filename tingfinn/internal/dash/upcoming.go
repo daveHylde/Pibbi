@@ -154,6 +154,9 @@ func (b *ovBuilder) upcomingRows(d *nilsson.Doc, ps *prSet) {
 		}
 	}
 
+	if len(lines) == 0 {
+		return
+	}
 	avail := max(4, b.w-2)
 	col, prW := 0, 0
 	cells := make([]string, len(lines))

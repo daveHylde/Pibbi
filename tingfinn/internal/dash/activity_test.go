@@ -209,7 +209,7 @@ func TestCurrentActivityLoadingAndEmpty(t *testing.T) {
 }
 
 func TestPRCell(t *testing.T) {
-	ps := &prSet{loaded: true, queued: map[int]bool{5: true}}
+	ps := &prSet{queued: map[int]bool{5: true}}
 	for _, c := range []struct {
 		p    gh.OpenPR
 		want string
@@ -244,7 +244,7 @@ func TestPRCell(t *testing.T) {
 
 // A PR is an issue's when its title names #issue or its branch holds the number.
 func TestPRForIssue(t *testing.T) {
-	ps := &prSet{loaded: true, prs: []gh.OpenPR{
+	ps := &prSet{prs: []gh.OpenPR{
 		{Number: 10, Title: "fix: thing (#30970)", HeadRefName: "x"},
 		{Number: 11, Title: "fix: other", HeadRefName: "agent/3097-keys"},
 		{Number: 12, Title: "fix: (#3097)"},
@@ -257,6 +257,10 @@ func TestPRForIssue(t *testing.T) {
 	}
 	if got := ps.forIssue(309); got != 0 {
 		t.Errorf("forIssue(309) = %d, want none", got)
+	}
+	small := &prSet{prs: []gh.OpenPR{{Number: 30, HeadRefName: "chore/node-18-upgrade"}, {Number: 31, HeadRefName: "18"}}}
+	if got := small.forIssue(18); got != 31 {
+		t.Errorf("forIssue(18) = %d, want 31, not a number inside a branch word", got)
 	}
 }
 
@@ -273,7 +277,7 @@ func screenLines(rows []ovRow) string {
 // A tab's PR: its kid's pr, its branch's PR, one naming its issue, else a PR
 // the label names, directly or as the ticket it serves.
 func TestTabPR(t *testing.T) {
-	ps := &prSet{loaded: true, prs: []gh.OpenPR{
+	ps := &prSet{prs: []gh.OpenPR{
 		{Number: 20, HeadRefName: "feat/7-x"},
 		{Number: 21, Title: "fix: y (#8)"},
 		{Number: 22, Title: "fix: z"},
@@ -325,7 +329,7 @@ func TestCurrentActivitySelfAndMachine(t *testing.T) {
 // its ticket drops it from the prose.
 func TestUpcomingWaitingPRAndPlanRef(t *testing.T) {
 	d := &nilsson.Doc{Waiting: []nilsson.Waiting{{What: "#61 sign off", PR: 77}}}
-	if got := issuePR(d, &prSet{loaded: true}, 61); got != 77 {
+	if got := issuePR(d, &prSet{}, 61); got != 77 {
 		t.Errorf("issuePR = %d, want the waiting row's 77", got)
 	}
 	l := planRoot(0, nilsson.Plan{Item: "#62 Write the docs (#62)"}, 62)
@@ -355,5 +359,25 @@ func TestSnapshotOpenPRStates(t *testing.T) {
 	m.ov.prsErr, m.ov.prs, m.ov.doc = "", []gh.OpenPR{{Number: 5, Title: "t", Author: "a"}}, nil
 	if got := strings.Join(section(m.ovRows(130, true), "Open PRs"), "\n"); !strings.Contains(got, "#5 t (a) · ready") || strings.Contains(got, "dangling") {
 		t.Errorf("without a decisions file:\n%s", got)
+	}
+}
+
+// The live board says when GitHub's PRs failed to load.
+func TestCurrentActivityPRError(t *testing.T) {
+	m := activityModel(t)
+	m.ov.prsErr = "gh: boom"
+	if got := strings.Join(section(m.ovRows(130, false), "Current activity"), "\n"); !strings.Contains(got, "PRs: gh: boom") {
+		t.Errorf("PR error not shown:\n%s", got)
+	}
+}
+
+// A plan whose every step a session works on and no upcoming item leaves no
+// empty Upcoming heading.
+func TestUpcomingEmptyWhenPlanIsWorked(t *testing.T) {
+	m := activityModel(t)
+	m.ov.doc.Upcoming = nil
+	m.ov.doc.Plan = []nilsson.Plan{{Item: "Gitea apply (#3174)"}}
+	if got := screenLines(m.ovRows(130, false)); strings.Contains(got, "Upcoming") {
+		t.Errorf("empty Upcoming shown:\n%s", got)
 	}
 }

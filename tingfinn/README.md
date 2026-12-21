@@ -88,7 +88,7 @@ are herr-nilsson's to take you through; `ready-for-agent` ones go on the `plan`.
   its title, else the label; cut to its column); its PR; the tab, `[k]` or `<machine> [k]`, or `no tab`; then the
   rest dimmed (the full title, `spec:` for a spec session, the agent name of one with no tab). A tab's PR is its
   session's `pr`, else the open PR from its `branch`, else an open PR whose title names `#<issue>` or whose branch
-  holds the number, else a PR (or a ticket's PR) the tab label names. The PR column reads `#<n>` and its most
+  has a path segment that is the number or starts with `<issue>-` (`agent/3097-keys`), else a PR (or a ticket's PR) the tab label names. The PR column reads `#<n>` and its most
   pressing state: `draft`, `conflict`, `CI ✗`, `changes`, `held for verify` (labelled `needs-human`: a human verifies
   it in a verify wizard before it merges, and the merge train pulls it if queued), `queued`, `CI …`, `behind`, `CI ✓`
   or `ready`; `#<n>` alone when it is not open, `—` with none. A tab whose session is `done` or `gone` reads
@@ -97,7 +97,8 @@ are herr-nilsson's to take you through; `ready-for-agent` ones go on the `plan`.
   its title, PR, and author and `owner <who>`: its `owners` entry, an adopted session listing it, `waiting on you` (a
   waiting item names it), `verification` (labelled `needs-human`) or `merge train` (queued). A PR with none of these is
   **dangling**: a red `!` and `dangling: no owner`. Nothing should dangle; herr-nilsson raises every one with you.
-  Enter focuses the tab; `e` and `x` act on the line's PR.
+  When GitHub's PRs fail to load, a red `PRs: <error>` line heads the section. Enter focuses the tab; `e` and `x`
+  act on the line's PR.
 - **Upcoming**: the `upcoming` items as a tree (see `upcoming` below), each item's PR in a `PR` column: its session's or
   waiting row's `pr`, else an open PR naming its `#<issue>` as above, so a PR with no tab shows on the item it serves.
   The `plan` steps the tree does not already show, and no session works on, follow the tree as `○` roots in plan
