@@ -344,11 +344,9 @@ func wrapLines(s string, w int, first, rest string, st lipgloss.Style) []string 
 func (m *Model) ovRows(w int, snap bool) []ovRow {
 	b := &ovBuilder{w: w}
 	d := m.ov.doc
-	kidByAgent := map[string]nilsson.Kid{}
 	kidIssue := map[int]bool{}
 	if d != nil {
 		for _, k := range d.Kids {
-			kidByAgent[strings.ToLower(k.Name)] = k
 			if k.Issue != 0 {
 				kidIssue[k.Issue] = true
 			}
@@ -444,133 +442,54 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		}
 	}
 
-	// 2b. Upcoming: not actionable yet, so not Waiting.
-	if d != nil && len(d.Upcoming) > 0 {
-		b.upcomingRows(d)
+	// 3. Current activity: a line per tab with its PR; 4. Upcoming: not actionable
+	// yet, so not Waiting, with the plan steps and the PRs no tab has. Upcoming is
+	// built first so Current activity can end with the PRs neither shows.
+	ps := m.prSet()
+	act := m.activity(d, ps)
+	up := &ovBuilder{w: w}
+	if d != nil && (len(d.Upcoming) > 0 || len(d.Plan) > 0) {
+		up.upcomingRows(d, ps)
+	}
+	m.activityRows(b, d, ps, act, snap)
+	if len(up.rows) > 0 {
+		b.rows = append(b.rows, ovRow{lines: []string{""}, key: "gap:Upcoming"})
+		b.rows = append(b.rows, up.rows...)
 	}
 
-	// 3. Tabs
-	b.head("Tabs")
-	errKeys := make([]string, 0, len(m.ov.herdrErr))
-	for k := range m.ov.herdrErr {
-		errKeys = append(errKeys, k)
-	}
-	sort.Strings(errKeys)
-	for _, k := range errKeys {
-		e := m.ov.herdrErr[k]
-		if k != "" {
-			e = k + ": " + e
+	// The snapshot keeps every open PR with its owner and the plan as written.
+	if snap {
+		b.head("Open PRs")
+		switch {
+		case m.ov.prsErr != "":
+			b.line("prs-err", m.ov.prsErr, errSt)
+		case m.ov.prs == nil:
+			b.line("prs-wait", "loading…", dim)
+		case len(m.ov.prs) == 0:
+			b.line("prs-none", "no open PRs", dim)
 		}
-		b.line("herdr-err:"+k, e, errSt)
-	}
-	machines := []string{""}
-	for mc := range m.ov.tabs {
-		if mc != "" {
-			machines = append(machines, mc)
+		for _, p := range m.ov.prs {
+			queued := ps.queued[p.Number]
+			g, states := prGlyph(p, queued), prStates(p, queued)
+			switch owner := m.prOwner(p.Number, queued, p.HasLabel(gh.NeedsHuman)); {
+			case d == nil:
+			case owner == "":
+				g, states = glyph{"!", errSt}, append([]string{"dangling: no owner"}, states...)
+			default:
+				states = append(states, "owner "+owner)
+			}
+			b.oneLine(ovRow{key: fmt.Sprintf("pr:%d", p.Number), pr: p.Number, queued: queued}, g,
+				fmt.Sprintf("#%d %s (%s) · %s", p.Number, p.Title, p.Author, strings.Join(states, ", ")))
 		}
-	}
-	sort.Strings(machines[1:])
-	seenKid := map[string]bool{}
-	nTabs := 0
-	for _, mc := range machines {
-		for _, t := range m.ov.tabs[mc] {
-			nTabs++
-			t := t
-			text := fmt.Sprintf("[%d] %s", t.Pos, t.Label)
-			if mc != "" {
-				text = mc + " " + text
-			}
-			place := text
-			if t.Status != "" {
-				text += " · " + t.Status
-			}
-			r := ovRow{key: "tab:" + mc + ":" + t.ID, tab: &t, machine: mc}
-			var note string
-			var kid *nilsson.Kid
-			for _, a := range t.Agents {
-				r.agent = a
-				if k, ok := kidByAgent[strings.ToLower(a)]; ok {
-					seenKid[strings.ToLower(a)] = true
-					text += " · " + kidLine(k)
-					note = kidNote(k)
-					kid = &k
+		if d != nil && len(d.Plan) > 0 {
+			b.head("Plan ahead")
+			for i, p := range d.Plan {
+				s := fmt.Sprintf("%d. %s", i+1, p.Item)
+				if len(p.ParallelWith) > 0 {
+					s += " (parallel with " + strings.Join(p.ParallelWith, ", ") + ")"
 				}
+				b.line(fmt.Sprintf("plan:%d", i), s, plain)
 			}
-			// A tab left open after its session finished or its agent exited.
-			var stale string
-			if kid != nil && (kid.State == "gone" || kid.State == "done") {
-				stale = " · finished, close the tab"
-			} else if _, ok := kidByAgent[strings.ToLower(t.Label)]; ok && len(t.Agents) == 0 {
-				stale = " · agent gone"
-			}
-			text, place = text+stale, place+stale
-			if snap {
-				b.iconItem(r, agentGlyph(t.Status), text, note)
-			} else {
-				b.tabLine(r, agentGlyph(t.Status), place, kid)
-			}
-		}
-	}
-	if d != nil {
-		for _, k := range d.Kids {
-			if seenKid[strings.ToLower(k.Name)] {
-				continue
-			}
-			nTabs++
-			text := k.Name + " (no tab"
-			if k.Machine != "" {
-				text += " on " + k.Machine
-			}
-			r := ovRow{key: "kid:" + k.Name, agent: k.Name, machine: k.Machine}
-			if snap {
-				b.iconItem(r, agentGlyph("unknown"), text+") · "+kidLine(k), kidNote(k))
-			} else {
-				b.tabLine(r, agentGlyph("unknown"), text+")", &k)
-			}
-		}
-	}
-	if nTabs == 0 && len(m.ov.herdrErr) == 0 {
-		b.line("tabs-none", "no herdr workspace for this repo", dim)
-	}
-
-	// 4. Open PRs
-	b.head("Open PRs")
-	switch {
-	case m.ov.prsErr != "":
-		b.line("prs-err", m.ov.prsErr, errSt)
-	case m.ov.prs == nil:
-		b.line("prs-wait", "loading…", dim)
-	case len(m.ov.prs) == 0:
-		b.line("prs-none", "no open PRs", dim)
-	}
-	for _, p := range m.ov.prs {
-		queued := p.AutoMerge || m.onTrain(p.Number)
-		g, states := prGlyph(p, queued), prStates(p, queued)
-		held := p.HasLabel(gh.NeedsHuman)
-		switch owner := m.prOwner(p.Number, queued, held); {
-		case d == nil:
-		case owner == "":
-			g, states = glyph{"!", errSt}, append([]string{"dangling: no owner"}, states...)
-		default:
-			states = append(states, "owner "+owner)
-		}
-		b.oneLine(ovRow{key: fmt.Sprintf("pr:%d", p.Number), pr: p.Number, queued: queued}, g,
-			fmt.Sprintf("#%d %s (%s) · %s", p.Number, p.Title, p.Author, strings.Join(states, ", ")))
-	}
-
-	// 5. Plan ahead
-	if d != nil && len(d.Plan) > 0 {
-		b.head("Plan ahead")
-		for i, p := range d.Plan {
-			if !snap {
-				b.planLine(fmt.Sprintf("plan:%d", i), i, p)
-				continue
-			}
-			s := fmt.Sprintf("%d. %s", i+1, p.Item)
-			if len(p.ParallelWith) > 0 {
-				s += " (parallel with " + strings.Join(p.ParallelWith, ", ") + ")"
-			}
-			b.line(fmt.Sprintf("plan:%d", i), s, plain)
 		}
 	}
 

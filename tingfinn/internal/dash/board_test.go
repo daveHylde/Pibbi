@@ -176,7 +176,7 @@ func TestWorkCard(t *testing.T) {
 	m.ov.tabs = map[string][]nilsson.Tab{"": {{Pos: 1, Label: "shell"}}}
 	m.ov.prs = nil
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "no agents") || !strings.Contains(s, "PRs loading…") || !strings.Contains(s, "  [1] shell\n") {
+	if s := screenText(m); !strings.Contains(s, "no agents") || !strings.Contains(s, "PRs loading…") || !strings.Contains(s, "\n  shell ") {
 		t.Errorf("work card or plain tab:\n%s", s)
 	}
 	m.ov.prs = []gh.OpenPR{}
@@ -185,15 +185,6 @@ func TestWorkCard(t *testing.T) {
 	m.ovRebuild()
 	if s := screenText(m); !strings.Contains(s, "no open PRs") || !strings.Contains(s, "▲ 1 blocked  ✔ 1 done") || !strings.Contains(s, "2 steps planned") {
 		t.Errorf("work card:\n%s", s)
-	}
-}
-
-// A label that fills the line leaves no room for the kid's title.
-func TestTabLineLongLabel(t *testing.T) {
-	b := &ovBuilder{w: 20}
-	b.tabLine(ovRow{}, agentGlyph("working"), "[3] a label far too long for the pane", &nilsson.Kid{Title: "Search"})
-	if l := ansi.Strip(b.rows[0].lines[0]); l != "● [3] a label far t…" || strings.Contains(l, "Search") {
-		t.Errorf("tab line = %q", l)
 	}
 }
 
@@ -210,28 +201,6 @@ func TestKidDesc(t *testing.T) {
 		if got := kidDesc(c.k); got != c.want {
 			t.Errorf("kidDesc(%+v) = %q, want %q", c.k, got, c.want)
 		}
-	}
-}
-
-// A plan step keeps its prose plain and dims the references at its end, on
-// every line it wraps to.
-func TestPlanLineDimsTrailingRefs(t *testing.T) {
-	b := &ovBuilder{w: 30}
-	b.planLine("p", 1, nilsson.Plan{Item: "Back up the database every night (t2986; after #3006) (#3021)", ParallelWith: []string{"#2957"}})
-	lines := b.rows[0].lines
-	got := ansi.Strip(strings.Join(lines, "\n"))
-	if want := "2. Back up the database\n   every night (t2986; after\n   #3006) (#3021) (parallel\n   with #2957)"; got != want {
-		t.Errorf("plan line =\n%s\nwant\n%s", got, want)
-	}
-	old := lipgloss.ColorProfile()
-	defer lipgloss.SetColorProfile(old)
-	lipgloss.SetColorProfile(termenv.ANSI)
-	b = &ovBuilder{w: 30}
-	b.planLine("p", 1, nilsson.Plan{Item: "Back up the database every night (t2986; after #3006) (#3021)"})
-	lines = b.rows[0].lines
-	faint := "\x1b[2m"
-	if strings.Contains(lines[0], faint) || !strings.Contains(lines[1], faint+" (t2986") || !strings.HasPrefix(lines[1], "   every night") || !strings.HasPrefix(lines[2], "   "+faint+"#3006)") {
-		t.Errorf("refs not dimmed alone: %q", lines)
 	}
 }
 
@@ -274,7 +243,7 @@ func TestUpcomingRows(t *testing.T) {
 		{What: "#3105 legacy_login=false", WaitsFor: "a day with no sessions at all, which may take a while"},
 	}
 	b := &ovBuilder{w: 72}
-	b.upcomingRows(&nilsson.Doc{Upcoming: us})
+	b.upcomingRows(&nilsson.Doc{Upcoming: us}, nil)
 	var got []string
 	for _, r := range b.rows {
 		if len(r.lines) != 1 {
@@ -303,7 +272,7 @@ func TestUpcomingRows(t *testing.T) {
 	defer lipgloss.SetColorProfile(old)
 	lipgloss.SetColorProfile(termenv.ANSI)
 	b = &ovBuilder{w: 72}
-	b.upcomingRows(&nilsson.Doc{Upcoming: us})
+	b.upcomingRows(&nilsson.Doc{Upcoming: us}, nil)
 	l := b.rows[1].lines[0]
 	for _, part := range []string{titleSt.Render("#3174"), bold.Render("Gitea + WireGuard apply"), dim.Render("← #3068 apply")} {
 		if !strings.Contains(l, part) {
@@ -321,7 +290,7 @@ func TestUpcomingRowsEdges(t *testing.T) {
 		{What: "#12abc thing", WaitsFor: "y"},
 		{What: "#5", WaitsFor: "z"},
 		{What: "a title much longer than half the pane", WaitsFor: "w"},
-	}})
+	}}, nil)
 	var got []string
 	for _, r := range b.rows[1:] {
 		got = append(got, ansi.Strip(r.lines[0]))
