@@ -60,3 +60,11 @@ func TestWrites(t *testing.T) {
 		t.Errorf("calls = %q", f.calls)
 	}
 }
+
+func TestPRState(t *testing.T) {
+	f := &fake{out: "MERGED\n"}
+	st, err := New(f, "o/r").PRState(context.Background(), 7)
+	if err != nil || st != "MERGED" || f.calls[0] != "pr view 7 --json state --jq .state -R o/r" {
+		t.Errorf("PRState = %q, %v; calls %q", st, err, f.calls)
+	}
+}

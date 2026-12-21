@@ -24,7 +24,8 @@ The only message paths: user ↔ you ↔ sessions; plus user ↔ spec sessions, 
 
 - From sessions, only `decide:` (a question with options and a recommendation), `waiting:` (something for the user: steps in a wizard pane, a verify round), `stuck:` (blocked on something it cannot settle) and `done:` (`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …` once the user's steps are through: one summary each).
 - From spec sessions, `spec #<n> ready <url> [source #<i>]` (Spec sessions); from a research session, `research <slug> done <path>`.
-- From the dispatcher, `new agent <name> in <tab>` (Roll call) and a failed start or restart (`could not start …`).
+- From the dispatcher, a failed start or restart (`could not start …`).
+- From tingfinn, a tab's transition (Roll call): `unaccounted tab …`, `tab … waits on the user …`, `idle …`, `agent gone …`, `finished …`, and `incident: stalled …`.
 - From the ready gate, `decide: merge #N?` (a PR the merge mode does not queue unasked).
 - From the merge train, `merged #N` and `pulled #N` for a PR no session owns: its owner is you.
 - `incident:` from anyone: a production incident or risk, or something breaking the org.
@@ -91,7 +92,16 @@ Send no mail for an acknowledgement or a status. A session whose last run failed
 
 ## Roll call
 
-The dispatcher mails `new agent <name> in <tab>` once for an agent in the repo's workspace on neither board file. A `grill-<slug>` or `research-<slug>` you started → nothing to do. Any other agent → prompt it once (it has no inbox yet), the only `herdr agent prompt` you send a running session:
+tingfinn owns the org's live state: every tab of the repo's workspace has an owner and a next action, and it mails you a tab's transition once. Never poll, list or diff tabs yourself; the board shows each one (tingfinn README, Watch).
+
+- `unaccounted tab "<label>"…`: a `grill-<slug>` or `research-<slug>` you started → nothing to do. Otherwise ask the user once (One at a time): adopt it, or mark it theirs. Theirs → add its label to the decisions file's `yours`. Adopt → as below.
+- `tab "<label>" waits on the user …`: a wizard tab or a blocked agent no `waiting` row names → add it to `waiting` (One at a time).
+- `idle <name> …`: mail it what it does next, or add what it waits on to `waiting`.
+- `agent gone from tab …`: restart its work or, when it is finished, close the tab (`herdr tab close <tab>`) and drop it from `adopted`.
+- `finished <name> …`: close its tab (`herdr tab close <tab>`) once its work is merged or dropped; else mail it to finish. tingfinn already closes the tab of a session whose PR merged.
+- `incident: stalled …`: act (start the plan's next item, unblock a session) or put it in `waiting`; never leave it.
+
+To adopt an agent, prompt it once (it has no inbox yet), the only `herdr agent prompt` you send a running session:
 
 ```bash
 herdr agent prompt <name> "From herr-nilsson-<repo>: you now report to herr-nilsson-<repo>. First run <mail> claim <name>, your inbox; mail herr-nilsson only decide:, waiting:, stuck: and done: with <mail> send herr-nilsson-<repo> 'from <name>: …', and never ask or notify the user. When your PR is ready, run <merge-train skill dir>/ready-gate.sh <pr> instead of merging; the train mails you merged #N or pulled #N. Reply nothing; carry on."
@@ -155,7 +165,7 @@ In the repo's workspace `<ws>`, your pane sits in the **first tab**, labelled `h
 Everything you know lives on disk; read it, never rely on memory of it. All three files sit in `<agent dir>/herr-nilsson/`:
 
 - **The ledger** `<owner_repo>.md`, yours alone and slim: the end goal, the merge mode with the date it was set, each session's address (agent name, machine, tab, inbox) and each decision taken (who, what, why, date). No per-session state log: live state is on the board. Write it in the turn something changes. At Start or takeover read it whole; it stays short.
-- **The decisions file** `<owner_repo>.decisions.json` (schema: `tingfinn/README.md`, The board files): `goal`, `merge_mode`, `waiting`, `upcoming`, `plan` and `adopted`. **You are its only writer**, except tingfinn's `t`, which rewrites only its `merge_mode`. Rewrite it whole each time (write a temp file, then `mv`): re-read the file from disk first and keep its `merge_mode` as it stands there, never one you remember, so a mode the user set with `t` survives. An answered or decided item leaves `waiting` in the same turn. Give each `upcoming` item its `issue` and a 1-3 word `short`, `after` (`[{"issue": <n>, "on": "merge"|"apply"}]`) when it waits on a ticket, `gate` when it waits on the user (a window, a slot), and `lane` for a chain: tingfinn draws the items as a tree under what they wait on. tingfinn sees merges but not applies, so keep `after` current; an item moves to `waiting` once its `after`s are done and its `gate` is open.
+- **The decisions file** `<owner_repo>.decisions.json` (schema: `tingfinn/README.md`, The board files): `goal`, `merge_mode`, `waiting`, `upcoming`, `plan`, `adopted` and `yours` (the tabs the user marked theirs). **You are its only writer**, except tingfinn's `t`, which rewrites only its `merge_mode`. Rewrite it whole each time (write a temp file, then `mv`): re-read the file from disk first and keep its `merge_mode` as it stands there, never one you remember, so a mode the user set with `t` survives. An answered or decided item leaves `waiting` in the same turn. Give each `upcoming` item its `issue` and a 1-3 word `short`, `after` (`[{"issue": <n>, "on": "merge"|"apply"}]`) when it waits on a ticket, `gate` when it waits on the user (a window, a slot), and `lane` for a chain: tingfinn draws the items as a tree under what they wait on. tingfinn sees merges but not applies, so keep `after` current; an item moves to `waiting` once its `after`s are done and its `gate` is open.
 - **The sessions file** `<owner_repo>.sessions.json`: the implementation and spec sessions and who owns each PR. The dispatcher alone writes it; you read it.
 
 The board, both files plus herdr, GitHub and the train, is `<dash> snapshot --decisions <agent dir>/herr-nilsson/<owner_repo>.decisions.json --sessions <agent dir>/herr-nilsson/<owner_repo>.sessions.json`: read it before you answer the user about the work.

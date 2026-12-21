@@ -160,7 +160,9 @@ test("herr-nilsson is the user's PA and only orchestrator: sessions report strai
 test("herr-nilsson's mail is decide, waiting, stuck and done from sessions, plus spec reports, the dispatcher's, the gate's and unowned train reports", () => {
 	const body = HN();
 	assert.match(body, /From sessions, only `decide:` \(a question with options and a recommendation\), `waiting:` .*`stuck:` .*and `done:` \(`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …`/);
-	assert.match(body, /From the dispatcher, `new agent <name> in <tab>` \(Roll call\) and a failed start or restart/);
+	assert.match(body, /From the dispatcher, a failed start or restart/);
+	assert.match(body, /From tingfinn, a tab's transition \(Roll call\): `unaccounted tab …`, `tab … waits on the user …`, `idle …`, `agent gone …`, `finished …`, and `incident: stalled …`/);
+	assert.doesNotMatch(body, /new agent <name> in <tab>/);
 	assert.match(body, /From the ready gate, `decide: merge #N\?`/);
 	assert.match(body, /From the merge train, `merged #N` and `pulled #N` for a PR no session owns: its owner is you/);
 	assert.match(body, /`incident:` from anyone/);
@@ -283,7 +285,7 @@ test("herr-nilsson claims an inbox, keeps a slim ledger, writes the decisions fi
 	assert.match(body, /`herdr agent prompt` would type it into your pane's input field and send it along with whatever the user is writing there/);
 	assert.doesNotMatch(body, /agent prompt herr-nilsson-<repo>/);
 	assert.match(body, /\*\*The ledger\*\* `<owner_repo>\.md`, yours alone and slim: the end goal, the merge mode with the date it was set, each session's address \(agent name, machine, tab, inbox\) and each decision taken \(who, what, why, date\)\. No per-session state log: live state is on the board/);
-	assert.match(body, /\*\*The decisions file\*\* `<owner_repo>\.decisions\.json` .*: `goal`, `merge_mode`, `waiting`, `upcoming`, `plan` and `adopted`\. \*\*You are its only writer\*\*, except tingfinn's `t`, which rewrites only its `merge_mode`\. Rewrite it whole each time \(write a temp file, then `mv`\): re-read the file from disk first and keep its `merge_mode` as it stands there, never one you remember, so a mode the user set with `t` survives/);
+	assert.match(body, /\*\*The decisions file\*\* `<owner_repo>\.decisions\.json` .*: `goal`, `merge_mode`, `waiting`, `upcoming`, `plan`, `adopted` and `yours` \(the tabs the user marked theirs\)\. \*\*You are its only writer\*\*, except tingfinn's `t`, which rewrites only its `merge_mode`\. Rewrite it whole each time \(write a temp file, then `mv`\): re-read the file from disk first and keep its `merge_mode` as it stands there, never one you remember, so a mode the user set with `t` survives/);
 	assert.match(body, /Dropping it is how you cancel its session: once that session's agent is gone, the dispatcher restarts it only while its item is on `plan` or its spec PR \(`spec\/<n>-…`\) is open, and otherwise drops it from the sessions file\./);
 	assert.match(body, /\*\*The sessions file\*\* `<owner_repo>\.sessions\.json`: .* The dispatcher alone writes it; you read it/);
 	assert.match(body, /\*\*Context\.\*\* You have no handoff threshold: a long run compacts\. A compaction may drop this skill's text from your context: after one, re-read this file and the ledger before anything else \(Pibbi's inbox extension reminds you\)/);
@@ -303,9 +305,15 @@ test("herr-nilsson claims an inbox, keeps a slim ledger, writes the decisions fi
 	assert.match(handoff, /An implementation session reporting to herr-nilsson \(its kickoff says `started by the dispatcher for herr-nilsson-<repo>` or `started by herr-nilsson-<repo>`\): keep that kickoff line verbatim in the brief and start the focus with its `started by …` phrase, so Pibbi's inbox extension still knows the successor for one/);
 });
 
-test("herr-nilsson roll-calls a reported new agent once into reporting to it and records it under adopted", () => {
+test("herr-nilsson acts on tingfinn's tab transitions: asks the user once to adopt or mark yours, never polls tabs (#353)", () => {
 	const body = HN();
-	assert.match(body, /The dispatcher mails `new agent <name> in <tab>` once for an agent in the repo's workspace on neither board file\. A `grill-<slug>` or `research-<slug>` you started → nothing to do/);
+	assert.match(body, /tingfinn owns the org's live state: every tab of the repo's workspace has an owner and a next action, and it mails you a tab's transition once\. Never poll, list or diff tabs yourself/);
+	assert.match(body, /`unaccounted tab "<label>"…`: a `grill-<slug>` or `research-<slug>` you started → nothing to do\. Otherwise ask the user once \(One at a time\): adopt it, or mark it theirs\. Theirs → add its label to the decisions file's `yours`/);
+	assert.match(body, /`idle <name> …`: mail it what it does next, or add what it waits on to `waiting`/);
+	assert.match(body, /`tab "<label>" waits on the user …`: a wizard tab or a blocked agent no `waiting` row names → add it to `waiting`/);
+	assert.match(body, /`agent gone from tab …`: restart its work or, when it is finished, close the tab/);
+	assert.match(body, /`finished <name> …`: close its tab \(`herdr tab close <tab>`\) once its work is merged or dropped/);
+	assert.match(body, /`incident: stalled …`: act \(start the plan's next item, unblock a session\) or put it in `waiting`; never leave it/);
 	assert.match(body, /herdr agent prompt <name> "From herr-nilsson-<repo>: you now report to herr-nilsson-<repo>\. First run <mail> claim <name>, your inbox; mail herr-nilsson only decide:, waiting:, stuck: and done: with <mail> send herr-nilsson-<repo> 'from <name>: …', and never ask or notify the user\. When your PR is ready, run <merge-train skill dir>\/ready-gate\.sh <pr> instead of merging/);
 	assert.match(body, /Then add it to the decisions file's `adopted` \(`name`, `tab`, `inbox` its name/);
 });

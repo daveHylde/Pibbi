@@ -20,10 +20,11 @@ type prSet struct {
 	prs    []gh.OpenPR
 	queued map[int]bool // auto-merge on or in the train's queue
 	shown  map[int]bool
+	read   bool // the open PRs were read once: else no session reads as having none
 }
 
 func (m *Model) prSet() *prSet {
-	s := &prSet{prs: m.ov.prs, queued: map[int]bool{}, shown: map[int]bool{}}
+	s := &prSet{prs: m.ov.prs, queued: map[int]bool{}, shown: map[int]bool{}, read: m.ov.prs != nil || m.ov.prsRead}
 	for _, p := range m.ov.prs {
 		s.queued[p.Number] = p.AutoMerge || m.onTrain(p.Number)
 	}
@@ -39,6 +40,12 @@ func (s *prSet) open(n int) (gh.OpenPR, bool) {
 		}
 	}
 	return gh.OpenPR{}, false
+}
+
+// isOpen reports whether PR n is open.
+func (s *prSet) isOpen(n int) bool {
+	_, ok := s.open(n)
+	return ok
 }
 
 // forIssue is the first open PR that closes #n, whose title names #n or whose
@@ -151,11 +158,27 @@ type actLine struct {
 	prSt   lipgloss.Style
 	place  string // "[3]", "Remote [1]", "no tab"
 	detail string // dimmed
-	stale  string // a tab to close: "finished, close the tab", "agent gone"
+	stale  string // why its tab has no owner: "finished, close the tab", "agent gone", …
 	done   bool   // dimmed whole, at the bottom
 	snap   string // the snapshot's line and note
 	note   string
+	own    tabOwn // a tab's owner, as the watch reads it
+	kidPR  int    // the PR its session lists
+	kid    bool   // a session (sessions file or adopted) runs in its tab
 }
+
+// tabOwn is who owns a tab: every tab is a session working, a Waiting on you
+// item or the user's own, else herr-nilsson hears of it (watch.go).
+type tabOwn int
+
+const (
+	ownOK   tabOwn = iota // working, idle on its open PR, named by a Waiting row, or theirs
+	ownIdle               // a session idle with no open PR and no Waiting row
+	ownGone               // a session's tab whose agent is gone
+	ownWait               // waits on the user (a wizard tab, a blocked agent) but no Waiting row names it
+	ownDone               // a done session's tab, still open
+	ownNone               // unaccounted: no session, no Waiting row, not the user's
+)
 
 // activity is a line per tab of the repo's workspace but herr-nilsson's own,
 // then per kid with no tab, done ones last; each with the PR found for it.
@@ -188,6 +211,16 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 		return false
 	}
 	self := m.nilssonAgent()
+	owned := map[string]bool{} // machine + "\x00" + label: a Waiting row's tab
+	yours := map[string]bool{} // label: the user's own, on any machine
+	if d != nil {
+		for _, w := range d.Waiting {
+			owned[w.Machine+"\x00"+strings.ToLower(w.Tab)] = true
+		}
+		for _, y := range d.Yours {
+			yours[strings.ToLower(y)] = true
+		}
+	}
 
 	machines := []string{""}
 	for mc := range m.ov.tabs {
@@ -223,11 +256,18 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 			var stale string
 			switch {
 			case hasKid && (k.State == "gone" || k.State == "done"):
-				stale = "finished, close the tab"
+				stale, l.own, l.kidPR = "finished, close the tab", ownDone, k.PR
 			case isKid(t.Label) && len(t.Agents) == 0:
-				stale = "agent gone"
+				stale, l.own = "agent gone", ownGone
+			case owned[mc+"\x00"+strings.ToLower(t.Label)] || yours[strings.ToLower(t.Label)]:
+			case isWizardTab(t.Label) || t.Status == "blocked":
+				stale, l.own = "waits on you, not in Waiting on you", ownWait
+			case hasKid && t.Status != "working" && ps.read && !ps.isOpen(l.pr):
+				stale, l.own = "idle, not in Waiting on you", ownIdle
+			case !hasKid:
+				stale, l.own, l.g = "unaccounted: no owner", ownNone, glyph{"!", errSt}
 			}
-			l.done, l.stale = t.Status == "done" || stale == "finished, close the tab", stale
+			l.kid, l.done, l.stale = hasKid, t.Status == "done" || stale == "finished, close the tab", stale
 			l.detail = joinNote(stale, kidDetail(kp, l.title))
 			l.snap = fmt.Sprintf("[%d] %s", t.Pos, t.Label)
 			if mc != "" {

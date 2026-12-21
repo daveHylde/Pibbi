@@ -33,6 +33,9 @@ type Doc struct {
 	// Owners names who holds an open PR no kid lists (a worker, herr-nilsson),
 	// by PR number.
 	Owners map[int]string
+	// Yours are the labels of tabs the user marked their own: owned, never
+	// unaccounted.
+	Yours []string
 }
 
 // MergeMode is which ready PRs are queued without asking the user, and when it was set.
@@ -42,7 +45,7 @@ type MergeMode struct {
 }
 
 // Decisions is herr-nilsson's file: the run's goal, the merge mode, what waits
-// on the user, the plan and the sessions it adopted. herr-nilsson writes it,
+// on the user, the plan, the sessions it adopted and the tabs the user marked theirs. herr-nilsson writes it,
 // except that tingfinn's t rewrites merge_mode (SetMergeMode); herr-nilsson
 // re-reads the file and keeps merge_mode whenever it rewrites it.
 type Decisions struct {
@@ -55,6 +58,7 @@ type Decisions struct {
 	Upcoming  []Upcoming `json:"upcoming,omitempty"`
 	Plan      []Plan     `json:"plan"`
 	Adopted   []Kid      `json:"adopted,omitempty"`
+	Yours     []string   `json:"yours,omitempty"`
 }
 
 // Sessions is the dispatcher's file, written by it alone: the sessions it
@@ -144,7 +148,7 @@ func LoadBoard(decisions, sessions string) (Doc, error) {
 	if d.Repo == "" {
 		d.Repo = ses.Repo
 	}
-	d.Goal, d.MergeMode, d.Waiting, d.Upcoming, d.Plan = dec.Goal, dec.MergeMode, dec.Waiting, dec.Upcoming, dec.Plan
+	d.Goal, d.MergeMode, d.Waiting, d.Upcoming, d.Plan, d.Yours = dec.Goal, dec.MergeMode, dec.Waiting, dec.Upcoming, dec.Plan, dec.Yours
 	d.Kids, d.Owners = ses.Kids, ses.Owners
 	for _, k := range dec.Adopted {
 		k.Adopted = true

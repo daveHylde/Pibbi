@@ -50,7 +50,7 @@ func TestPriorityBoard(t *testing.T) {
 		"Urgent · 1",
 		"  #3117 Keycloak admin apply                   ○ spec3117-owner [4]              #3205 CI ✗",
 		"High · 1",
-		"  #2481 Secrets spec          ●●●●○○○○○○ 5/12  ✔ spec #2481 drafts PR #3090 Re…  #3090 held for verify",
+		"  #2481 Secrets spec          ●●●●○○○○○○ 5/12  ! spec #2481 drafts PR #3090 Re…  #3090 held for verify  unaccounted: no owner",
 		"  ├─ #3174 Gitea node apply                    ● spec3174-owner [3]              #3210 draft",
 		"  └─ #3097 rw keys                                                               #3098 conflict         your window",
 		"Medium · 1",
@@ -68,7 +68,7 @@ func TestPriorityBoard(t *testing.T) {
 	off := section(rows, "Off board")
 	wantOff := []string{
 		"Off board · 5                     PR                     tab",
-		"○ grill wizard-sessions           —                      [5]",
+		"! grill wizard-sessions           —                      [5]     unaccounted: no owner",
 		"? Search                          —                      no tab  grill-search · spec: Search",
 		"! feat(infra): tofu sets secrets  #3052 conflict         —       dave · dangling: no owner",
 		"· fix: autocomplete errors        #3092 held for verify  —       dave · owner herr-nilsson",

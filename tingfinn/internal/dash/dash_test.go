@@ -22,6 +22,7 @@ import (
 type fakeHerdr struct {
 	mu    sync.Mutex
 	calls []string
+	fail  string // a call prefix that fails
 }
 
 func (f *fakeHerdr) run(_ context.Context, args ...string) ([]byte, error) {
@@ -30,6 +31,8 @@ func (f *fakeHerdr) run(_ context.Context, args ...string) ([]byte, error) {
 	j := strings.Join(args, " ")
 	f.calls = append(f.calls, j)
 	switch {
+	case f.fail != "" && strings.HasPrefix(j, f.fail):
+		return nil, errors.New("herdr failed")
 	case j == "machine list --json":
 		return []byte(`[]`), nil
 	case j == "agent list":
