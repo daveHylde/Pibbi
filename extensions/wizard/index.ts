@@ -71,6 +71,12 @@ async function startWizard(exec: Exec, env: Env, cwd: string, goal: string, cont
 	return `Wizard tab wizard:${slug} is open. State directory: ${dir}`;
 }
 
+/** The plan pane's command. The packaged pi is a compiled bun binary: BUN_BE_BUN makes it run a script instead of starting pi. */
+export function viewCommand(planFile: string, runtime = process.execPath, bun = Boolean(process.versions.bun)): string {
+	const run = bun ? `BUN_BE_BUN=1 ${quote(runtime)}` : `${quote(runtime)} --no-warnings --experimental-strip-types`;
+	return `${run} ${quote(VIEW)} ${quote(planFile)}`;
+}
+
 /** Opens the wizard's tab with its three panes and starts its agent on the brief, `files` and `prompt`. */
 async function openTab(exec: Exec, dir: string, cwd: string, prompt: string, files: string[] = []): Promise<void> {
 	const slug = basename(dir);
@@ -81,7 +87,7 @@ async function openTab(exec: Exec, dir: string, cwd: string, prompt: string, fil
 	try {
 		const split = async (pane: string, direction: string) => (await herdr(exec, "pane", "split", pane, "--direction", direction, "--cwd", cwd, "--no-focus")).pane.pane_id;
 		const plan = await split(agent, "right");
-		await herdr(exec, "pane", "run", plan, `${quote(process.execPath)} --no-warnings --experimental-strip-types ${quote(VIEW)} ${quote(planFile)}`);
+		await herdr(exec, "pane", "run", plan, viewCommand(planFile));
 		const io = await split(plan, "down");
 		writeFileSync(join(dir, "panes.json"), `${JSON.stringify({ agent, plan, io, tab: tab.tab.tab_id })}\n`);
 		await herdr(exec, "agent", "start", `wizard-${slug}`, "--kind", "pi", "--pane", agent, "--", ...[join(dir, "brief.md"), ...files].map((f) => `@${f}`), prompt);
