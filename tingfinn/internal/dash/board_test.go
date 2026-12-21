@@ -143,6 +143,7 @@ func TestMergeModeRow(t *testing.T) {
 			t.Errorf("mode %s: missing %q:\n%s", mode, want, s)
 		}
 	}
+	m.ov.doc.MergeMode.Mode = "odd"
 	lines := m.trainCard()
 	if len(lines) < 2 || !strings.HasPrefix(ansi.Strip(lines[1]), "■ odd") {
 		t.Errorf("mode is not the train card's second row: %q", lines)
