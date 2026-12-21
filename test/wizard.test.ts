@@ -11,6 +11,8 @@ import { tmpDir } from "./sandbox.ts";
 
 type Call = string[];
 
+const SKILL = join(import.meta.dirname, "../skills/engineering/wizard/SKILL.md");
+
 /** {@link fakeStep}, with the `running` file it would leave. */
 function fakeHelper(dir: string, id: string) {
 	const child = fakeStep(dir, id);
@@ -77,7 +79,8 @@ test("the start tool opens the wizard tab: agent left, plan view top right, I/O 
 	assert.equal(start[7], "w1:p0");
 	assert.deepEqual(start.slice(8), ["--", "--mcp-project-servers", "allow"], "no approval dialog to swallow the prompt; started idle: `agent start` returns only once the first turn has ended");
 	const prompt = calls.find((c) => c[2] === "prompt")!;
-	assert.ok(prompt[4].startsWith(`Read ${join(dir, "brief.md")} first.`));
+	assert.ok(prompt[4].startsWith(`Read ${join(dir, "brief.md")} and ${SKILL} first.`));
+	assert.ok(existsSync(SKILL));
 	assert.match(prompt[4], /wizard_plan/);
 	assert.match(result.content[0].text, /wizard:retire-the-wg0-vpn/);
 	assert.match(result.content[0].text, new RegExp(dir));
@@ -548,7 +551,7 @@ test("resume rebuilds the tab from any cwd, re-verifies the last done step befor
 		["herdr tab list", "herdr agent list", "herdr pane current", "herdr tab create --workspace", "herdr pane split w1:p0", "herdr pane run w1:p1", "herdr pane split w1:p1", "herdr agent start wizard-goal", "herdr agent prompt wizard-goal"],
 	);
 	assert.deepEqual(calls[3].slice(3), ["--workspace", "w1", "--cwd", w.repo, "--label", "wizard:goal", "--env", `PIBBI_WIZARD_DIR=${w.wdir}`]);
-	assert.ok(agentPrompt(calls).startsWith(`Read ${join(w.wdir, "brief.md")} and ${w.file} first.`));
+	assert.ok(agentPrompt(calls).startsWith(`Read ${join(w.wdir, "brief.md")} and ${SKILL} and ${w.file} first.`));
 	assert.match(agentPrompt(calls), /resum[\s\S]*re-verify step 2/i);
 	assert.match(notes, /wizard:goal/);
 	assert.deepEqual(w.statuses(), ["1 done", "2 running", "3 pending"]);
