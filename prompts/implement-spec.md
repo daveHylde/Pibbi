@@ -28,7 +28,7 @@ Pibbi adds:
   2. **Wizard pane.** Split it off your tab, run the wizard there, mail herr-nilsson, then end your turn:
 
      ```bash
-     pane=$(herdr pane split $HERDR_PANE_ID --direction down --cwd <verify worktree> --no-focus | jq -r .result.pane.pane_id)
+     pane=$(herdr pane split $HERDR_PANE_ID --direction right --cwd <verify worktree> --no-focus | jq -r .result.pane.pane_id)
      herdr pane run "$pane" "VERIFY_URLS='<urls>' ENV_FILE=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/<owner_repo>.wizards/verify-<n>.result bash -c 'r() { <mail> send <your name> \"from wizard verify-<n>: exit \$1\" >/dev/null 2>&1; exit \$1; }; trap \"r 129\" HUP; trap : INT; bash ${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/<owner_repo>.wizards/verify-<n>.sh; r \$?'"
      <mail> send herr-nilsson-<repo> 'from <your name>: waiting: verify spec #<n> in tab <your tab>, <k> checks'
      ```
@@ -42,7 +42,7 @@ Pibbi adds:
   2. **Launch** it, mail herr-nilsson, then end your turn:
 
      ```bash
-     pane=$(herdr pane split $HERDR_PANE_ID --direction down --cwd <worktree> --env ENV_FILE=/tmp/<your name>-<slug>.env --no-focus | jq -r .result.pane.pane_id)
+     pane=$(herdr pane split $HERDR_PANE_ID --direction right --cwd <worktree> --env ENV_FILE=/tmp/<your name>-<slug>.env --no-focus | jq -r .result.pane.pane_id)
      herdr pane run "$pane" "bash -c 'r() { <mail> send <your name> \"from wizard <slug>: exit \$1\" >/dev/null 2>&1; exit \$1; }; trap \"r 129\" HUP; trap : INT; bash /tmp/<your name>-<slug>.sh; r \$?'"
      <mail> send herr-nilsson-<repo> 'from <your name>: waiting: <k> steps in tab <your tab>: <each step and what it unblocks>'
      ```
