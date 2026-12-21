@@ -20,12 +20,13 @@
  * `/wizard list` shows the unfinished wizards. An abort at a failed step mails the caller `aborted: wizard <slug> …`.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import { mailRoot, take } from "../nilsson-inbox.ts";
-import { applyOp, newPlan, readPlan, renderPlan, runningStep, slugify, stateDir, unansweredFailure, writePlan, type Plan, type PlanOp, type StepInput } from "./plan.ts";
+import { applyOp, newPlan, readPlan, refuseMasterPassword, renderPlan, runningStep, slugify, stateDir, unansweredFailure, writePlan, type Plan, type PlanOp, type StepInput } from "./plan.ts";
 
 type Env = Record<string, string | undefined>;
 type Exec = ExtensionAPI["exec"];
@@ -45,6 +46,37 @@ const KICKOFF =
 	"a verify that exits 0 but shows it did not work you set failed. A failed step stops the run: never retry, work around or skip it. " +
 	"Show the log tail and your diagnosis here, then propose a fix step (id like 3a, with its added reason) with wizard_plan (op fix), which asks the user. " +
 	"Once the fix step is done, set the failed step running again and verify it.";
+
+const SCRIPT = /\.(ba|z)?sh$|\.(py|rb|pl|[cm]?[jt]s)$/;
+
+/** Whether `file` is a script: by its name, or by a `#!` line, read alone so a large data file stays unread. */
+function isScript(file: string): boolean {
+	if (!statSync(file).isFile()) return false;
+	if (SCRIPT.test(file)) return true;
+	const fd = openSync(file, "r");
+	try {
+		const head = Buffer.alloc(2);
+		readSync(fd, head);
+		return head.toString() === "#!";
+	} finally {
+		closeSync(fd);
+	}
+}
+
+/** The scripts a command names, as far as its words show, a `cd` before them followed: each one's path and its lines that are not comments. */
+function scriptsIn(command: string, cwd: string): { file: string; code: string }[] {
+	const words = command.split(/[\s'"`;|&()<>=]+/).filter(Boolean).map((word) => word.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, homedir()));
+	const dirs = [cwd];
+	words.forEach((word, i) => words[i - 1] === "cd" && dirs.push(resolve(dirs.at(-1)!, word)));
+	const files = new Set(words.flatMap((word) => dirs.map((dir) => resolve(dir, word))));
+	return [...files].flatMap((file) => {
+		try {
+			return isScript(file) ? [{ file, code: readFileSync(file, "utf8").replace(/^\s*(#|\/\/).*$/gm, "") }] : [];
+		} catch {
+			return []; // no such file, or not one this session can read
+		}
+	});
+}
 
 async function herdr(exec: Exec, ...args: string[]): Promise<any> {
 	const r = await exec("herdr", args, { timeout: 30000 });
@@ -352,6 +384,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			"(`gh secret set NAME`, `pass insert -m path`) whose output is discarded, or env:<file> to set <secret>=… in a 0600 env file. " +
 			"You get only 'received <name>, <n> chars, sink exit <code>'; verify without printing the value. Never read pane scrollback. " +
 			"human and secret wait as long as the user takes. While a step is still waiting, nothing else can be run: read stage.log for its result. " +
+			"Anything that opens the password manager or asks for its master password is refused. " +
 			"A non-zero exit (a timeout is none) marks the step failed and stops the run: see wizard_plan op fix.",
 		parameters: Type.Object({
 			id: Type.String({ description: "The step id; the step must be running" }),
@@ -361,9 +394,14 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			to: Type.Optional(Type.String({ description: "secret: the sink, a command reading stdin or env:<file>" })),
 			timeout: Type.Optional(Type.Number({ description: "command: seconds to wait for it (default 300)" })),
 		}),
-		async execute(_id, params, signal) {
+		async execute(_id, params, signal, _onUpdate, ctx) {
 			const { command, human, secret, to } = params;
 			if ([command, human, secret].filter(Boolean).length !== 1 || !secret !== !to) throw new Error("give exactly one of command, human or secret (secret with its sink in to)");
+			for (const [where, value] of Object.entries({ command, human, secret, to })) {
+				if (!value) continue;
+				refuseMasterPassword(value, where);
+				if (where === "command" || where === "to") for (const { file, code } of scriptsIn(value, ctx.cwd)) refuseMasterPassword(code, file);
+			}
 			settle();
 			const plan = readPlan(planFile);
 			const failed = plan && unansweredFailure(plan);
