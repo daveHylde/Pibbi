@@ -111,15 +111,12 @@ test("only the wizard agent's own session has the plan tool", () => {
 });
 
 async function planSession() {
-	const dir = mkdtempSync(join(tmpdir(), "wizard-agent-"));
-	const s = load({ wizardDir: dir });
 	// the wizard's state dir as the start tool leaves it
 	const start = load();
 	await start.tools.get("wizard_start").execute("id", { goal: "Goal" }, undefined, undefined, ctx("/w"));
 	const wdir = join(start.root, "goal");
 	const agent = load({ wizardDir: wdir });
 	const plan = (params: object, c = ctx("/w")) => agent.tools.get("wizard_plan").execute("id", params, undefined, undefined, c);
-	void s;
 	return { plan, file: join(wdir, "plan.json") };
 }
 
