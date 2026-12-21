@@ -180,13 +180,13 @@ herr-nilsson.
   - `after`: what it waits on, each `{ "issue": <n>, "on": "merge" | "apply" }`. tingfinn sees merges but not applies,
     so herr-nilsson keeps `after` current. The item is drawn in a tree under its first `after`: the upcoming item with
     that `issue`, else a root line for it, `▶` the waiting row whose `what` starts with `#<n>` or whose `tab` is a kid's
-    with that `issue` (with you now), `○` the kid with that `issue` (its state and PR), the `plan` step whose first
-    `#<n>` it is (plan step k), or the bare `#<n>` (not on the board). Its note says `on merge`/`on apply`, its gate,
+    with that `issue` (with you now), `○` the kid with that `issue` (its state and PR) or the `plan` step whose first
+    `#<n>` it is (plan step k). An item whose first `after` is none of these joins the groups below. Its note says `on merge`/`on apply`, its gate,
     its `lane` where its parent's differs and its other `after`s.
-  - `gate`: what it waits on from you (a window, a slot). An item with a `gate` and no `after` is one of your slots,
-    marked `◷` with the gate as its note.
+  - `gate`: what it waits on from you (a window, a slot). An item with a `gate` and no `after` on the board is one of
+    your slots, marked `◷` with the gate as its note.
   - `lane`: the chain it belongs to (`linode root`).
-  - Any other item is marked `·` with `← waits_for` as its note: today's text list.
+  - Any other item is marked `·` with `← waits_for` (else its `after`s) as its note: the text list.
 
 - `plan`: specs or standalone tickets in the order they will run, each `item` in plain language for the user with its
   references (issues, tickets) in parentheses at the end, which the screen dims. The dispatcher starts an item by the

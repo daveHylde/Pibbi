@@ -46,8 +46,8 @@ func splitRefs(text string) (refs, rest string, n int) {
 // its title bold, and a dimmed note in a shared column. An item with an after
 // hangs under its first after (the tree), found by issue among the other
 // upcoming items, the waiting rows, the kids and the plan steps, each drawn
-// once as a root; then the user slots (a gate and no after, ◷); then the rest
-// (·) with what they wait for.
+// once as a root; then the user slots (a gate and no after on the board, ◷);
+// then the rest (·) with what they wait for.
 func (b *ovBuilder) upcomingRows(d *nilsson.Doc) {
 	us := d.Upcoming
 	issue := make([]int, len(us))
@@ -63,6 +63,7 @@ func (b *ovBuilder) upcomingRows(d *nilsson.Doc) {
 	}
 	kids := map[int][]int{}  // upcoming item → its children
 	roots := map[int][]int{} // outside issue → its children
+	rootLine := map[int]upLine{}
 	var rootOrder []int
 	var top []int // items with no parent on the board
 	for i, u := range us {
@@ -76,7 +77,12 @@ func (b *ovBuilder) upcomingRows(d *nilsson.Doc) {
 			continue
 		}
 		if _, seen := roots[p]; !seen {
-			rootOrder = append(rootOrder, p)
+			l, ok := upRoot(d, p)
+			if p == 0 || p == issue[i] || !ok {
+				top = append(top, i)
+				continue
+			}
+			rootOrder, rootLine[p] = append(rootOrder, p), l
 		}
 		roots[p] = append(roots[p], i)
 	}
@@ -101,7 +107,7 @@ func (b *ovBuilder) upcomingRows(d *nilsson.Doc) {
 		}
 	}
 	for _, p := range rootOrder {
-		lines = append(lines, upRoot(d, p))
+		lines = append(lines, rootLine[p])
 		walk(roots[p], "", "")
 	}
 	topItem := func(i int, g glyph, note string) {
@@ -113,12 +119,12 @@ func (b *ovBuilder) upcomingRows(d *nilsson.Doc) {
 	}
 	for _, i := range top {
 		if us[i].Gate != "" {
-			topItem(i, glyph{"◷", doneSt}, joinNote(clean1(us[i].Gate), alsoNote(us[i].Also)))
+			topItem(i, glyph{"◷", doneSt}, joinNote(clean1(us[i].Gate), afterNote("after ", us[i].After), alsoNote(us[i].Also)))
 		}
 	}
 	for _, i := range top {
 		if us[i].Gate == "" {
-			note := ""
+			note := afterNote("← ", us[i].After)
 			if wf := strings.TrimSpace(clean1(us[i].WaitsFor)); wf != "" {
 				note = "← " + wf
 			}
@@ -200,8 +206,8 @@ func firstNum(refs string) int {
 }
 
 // upRoot is the line for outside issue n that upcoming items wait on: the
-// waiting row, kid or plan step with that issue, else the bare number.
-func upRoot(d *nilsson.Doc, n int) upLine {
+// waiting row, kid or plan step with that issue; false when none has it.
+func upRoot(d *nilsson.Doc, n int) (upLine, bool) {
 	l := upLine{r: ovRow{key: fmt.Sprintf("upcoming-root:%d", n), issue: n}, refs: "#" + strconv.Itoa(n)}
 	kidTitle := func(match func(nilsson.Kid) bool) (nilsson.Kid, bool) {
 		for _, k := range d.Kids {
@@ -225,7 +231,7 @@ func upRoot(d *nilsson.Doc, n int) upLine {
 			if w.PR != 0 {
 				l.note += fmt.Sprintf(" · PR #%d", w.PR)
 			}
-			return l
+			return l, true
 		}
 	}
 	if k, ok := kidTitle(func(k nilsson.Kid) bool { return k.Issue == n }); ok {
@@ -233,17 +239,30 @@ func upRoot(d *nilsson.Doc, n int) upLine {
 		if k.PR != 0 {
 			l.note = joinNote(l.note, fmt.Sprintf("PR #%d", k.PR))
 		}
-		return l
+		return l, true
 	}
 	for i, p := range d.Plan {
 		item := clean1(p.Item)
 		if m := firstRef.FindStringSubmatch(item); m != nil && m[1] == strconv.Itoa(n) {
 			l.g, l.title, l.note = glyph{"○", dim}, strings.TrimSpace(item[:refsStart(item)]), fmt.Sprintf("plan step %d", i+1)
-			return l
+			return l, true
 		}
 	}
-	l.g, l.note = glyph{"○", dim}, "not on the board"
-	return l
+	return l, false
+}
+
+// afterNote is lead and an item's afters ("#7 merge, #8 apply"); "" with none.
+func afterNote(lead string, after []nilsson.After) string {
+	var s []string
+	for _, a := range after {
+		if a.Issue != 0 {
+			s = append(s, strings.TrimSpace(fmt.Sprintf("#%d %s", a.Issue, clean1(a.On))))
+		}
+	}
+	if len(s) == 0 {
+		return ""
+	}
+	return lead + strings.Join(s, ", ")
 }
 
 // childNote is what an item in a tree waits on: how it follows its parent,
