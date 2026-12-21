@@ -119,7 +119,7 @@ test("herr-nilsson holds tab one of the repo's workspace beside tingfinn; every 
 	assert.match(body, /`herdr pane move \$HERDR_PANE_ID --new-tab --workspace <ws> --label herr-nilsson-<repo> --no-focus`/);
 	assert.match(body, /empty every tab ahead of yours/);
 	assert.match(body, /`herdr tab rename <your tab> herr-nilsson-<repo>`/);
-	assert.match(body, /\*\*The work tab\.\*\* Every other tab is one working session's: a spec session, an implementation session, an adopted session\. Its helpers \(a local env, say\) run as panes split off that tab, never in tabs of their own/);
+	assert.match(body, /\*\*The work tab\.\*\* Every other tab but a wizard's is one working session's: a spec session, an implementation session, an adopted session\. Its helpers \(a local env, say\) run as panes split off that tab, never in tabs of their own/);
 });
 
 test("herr-nilsson researches exploratory questions in its own lane; only implementable tickets and specs reach plan", () => {
@@ -419,7 +419,7 @@ test("/implement-spec's session owns its PR: it runs the ready gate, waits on de
 	assert.match(body, /<mail> send herr-nilsson-<repo> 'from <your name>: waiting: <k> steps in tab wizard:<slug>: <each step and what it unblocks>'/);
 	assert.match(body, /mail herr-nilsson `done: wizard <slug>: <what it unblocked>`/);
 	// An aborted wizard is resumable: the session says so and leaves its tab alone.
-	assert.match(body, /`aborted: wizard <slug> at step <id>…` → the user stopped it, not finished: .*?\/wizard resume <slug>.*?never type into it, close it or start a second wizard for the same steps/);
+	assert.match(body, /`aborted: wizard <slug> at step <id>…`\*\* → the user stopped it, not finished: .*?\/wizard resume <slug>.*?never type into it, close it or start a second wizard for the same steps/);
 });
 
 test("no prompt wrapper refers to a step of Matt's skill by number", () => {

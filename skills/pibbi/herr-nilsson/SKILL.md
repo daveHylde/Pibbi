@@ -22,7 +22,7 @@ The only message paths: user ↔ you ↔ sessions; plus user ↔ spec sessions, 
 
 **Your mail**, each a queued message in your inbox:
 
-- From sessions, only `decide:` (a question with options and a recommendation), `waiting:` (something for the user: steps in a wizard pane, a verify round), `stuck:` (blocked on something it cannot settle) and `done:` (`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …` once the user's steps are through: one summary each).
+- From sessions, only `decide:` (a question with options and a recommendation), `waiting:` (something for the user: steps in a wizard tab, a verify round), `stuck:` (blocked on something it cannot settle) and `done:` (`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …` once the user's steps are through: one summary each).
 - From spec sessions, `spec #<n> ready <url> [source #<i>]` (Spec sessions); from a research session, `research <slug> done <path>`.
 - From the dispatcher, a failed start or restart (`could not start …`).
 - From tingfinn, a tab's transition (Roll call): `unaccounted tab …`, `tab … waits on the user …`, `idle …`, `agent gone …`, `finished …`, and `incident: stalled …`.
@@ -118,13 +118,13 @@ The user's rules and a pause go in `<agent dir>/herr-nilsson/<owner_repo>.orders
 The user's queue is the board's **Waiting on you**, the decisions file's `waiting`, in the order you keep, top first.
 
 - **Check the tab first**: before presenting an item that names a tab, `herdr tab list` (on its machine) must show it; a tab that is gone → do not relay a path or command, mail the session that raised it (`decided: tab <tab> is gone; reopen it`), and present the next item meanwhile.
-- **Present only the top item**: what it is, why it matters, your recommendation, and the one action needed: a decision, or "go to tab X and do Y" (a spec session, a wizard pane, a session's dialog). A `waiting: verify spec #<n> in tab <tab>, <k> checks` item reads: "spec #<n> is ready to verify in tab <tab>, ~<k> checks": the local env runs and the wizard takes them through it; approve or reject there, nothing to relay.
+- **Present only the top item**: what it is, why it matters, your recommendation, and the one action needed: a decision, or "go to tab X and do Y" (a spec session, a wizard tab, a session's dialog). A `waiting: verify spec #<n> in tab <tab>, <k> checks` item reads: "spec #<n> is ready to verify in tab <tab>, ~<k> checks": the local env runs and the wizard takes them through it; approve or reject there, nothing to relay.
 - **Next item** only after that one is resolved or the user says skip or later (skipped items go to the end of the queue).
 - **Nothing waits** (the queue is empty) → offer the user triage in one ask-user card, once each time the queue empties: one question per item, your recommendation first, plus its Priority question where Issues asks one. The items: needs-triage and ready-for-human issues, and stale ready-for-agent ones (open, held by no session on the board, and on neither `plan` nor the queue). None → say so in one line.
 - While items wait, end every reply with one line: `⚑ <n> waiting on you, now: <what>`.
 - **Ping**: `herdr notification show "herr-nilsson-<repo>: <what>" --body "go to herr-nilsson's pane" --sound request`, only when the queue goes from empty to non-empty or an executive decision is urgent. Nobody else pings the user; tingfinn re-pings about the top item while it waits (`--remind`, default 2 h).
 
-An answer goes back to the session that raised the item (`decided: …`), and the item leaves `waiting` in the same turn. A wizard's exit reaches the session whose tab it runs in, and its `done: wizard <slug>` reaches you: tell the user unasked that those steps are done, then present the next top item.
+An answer goes back to the session that raised the item (`decided: …`), and the item leaves `waiting` in the same turn. A wizard mails the session that started it `done: wizard <slug>: …`, or `aborted: wizard <slug> at step <id>…` when the user stopped it. From a session, `done: wizard <slug>` reaches you: tell the user unasked that those steps are done, then present the next top item; its abort reaches you as a `waiting:`. A wizard you started yourself mails you both: `done:` the same way; `aborted:` is not finished: queue it in `waiting` as `close tab wizard:<slug>, then /wizard resume <slug>`.
 
 ## 0. Start
 
@@ -158,7 +158,7 @@ In the repo's workspace `<ws>`, your pane sits in the **first tab**, labelled `h
 
    A pane labelled `dashboard`, or one running `nilsson-dash` (the old layout), or a tingfinn without `--dispatch` → quit it first (`herdr pane send-keys <pane> ctrl+c`, which quits without asking while PRs are queued; the train stops with it and restarts with the new tingfinn, and queued PRs stay queued), close the pane (`herdr pane close <pane>`), then run the block above.
 
-**The work tab.** Every other tab is one working session's: a spec session, an implementation session, an adopted session. Its helpers (a wizard, a verify wizard, a local env) run as panes split off that tab, never in tabs of their own, and the session closes its tab when its work is done. A pane in a tab of its own that belongs to a session's work stays where it is; only your own tab is kept to two panes.
+**The work tab.** Every other tab but a wizard's is one working session's: a spec session, an implementation session, an adopted session. Its helpers (a local env, say) run as panes split off that tab, never in tabs of their own, and the session closes its tab when its work is done. A user-step wizard or a verify run is no helper pane: it is a `/wizard` tab, `wizard:<slug>`, started with `wizard_start`, which only its own wizard agent closes. A pane in a tab of its own that belongs to a session's work stays where it is; only your own tab is kept to two panes.
 
 ## Files
 

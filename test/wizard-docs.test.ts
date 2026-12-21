@@ -57,5 +57,5 @@ test("the vendored skills patched for wizard mode are recorded, and a refresh do
 	const notes = read("THIRD-PARTY.md");
 	for (const file of ["skills/engineering/wizard/", "skills/engineering/ask-matt/SKILL.md", "skills/engineering/README.md"]) assert.ok(notes.includes(`\`${file}\``), `${file} is not in the patch notes`);
 	assert.match(notes, /^git checkout -- skills\/engineering\/wizard skills\/engineering\/ask-matt\/SKILL\.md skills\/engineering\/README\.md$/m);
-	assert.match(notes, /^rm skills\/engineering\/wizard\/template\.sh$/m);
+	assert.match(notes, /^rm -f skills\/engineering\/wizard\/template\.sh$/m);
 });
