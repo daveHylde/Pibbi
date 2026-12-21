@@ -1,16 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { tmpDir } from "./sandbox.ts";
 import inbox, { type HandoffWatch, WORKER_HANDOFF_AT, collect, handoffDue, ledgerPath, mailRoot, mailboxesFor, roleReminder, take, workerHandoffPrompt } from "../extensions/nilsson-inbox.ts";
 
 const MAIL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson/mail.sh");
 
 function tmpState() {
-	return fs.mkdtempSync(path.join(os.tmpdir(), "nilsson-inbox-"));
+	return tmpDir("nilsson-inbox-");
 }
 
 /** Run mail.sh with XDG_STATE_HOME=state and the given pane. */
@@ -453,7 +453,7 @@ test("a wizard's mail sent mid-step is delivered only after the step's done mark
 	// the agent gave up waiting (a timeout) and ended its turn: idle, the step still running
 	const { state, dir, h } = wizardInbox("running", () => true);
 	const release = path.join(dir, "release");
-	const step = spawn("bash", [STEP, dir, "1", `until [ -e '${release}' ]; do sleep 0.02; done`], { stdio: "ignore" });
+	const step = spawn("bash", [STEP, dir, "1", `while [ -d '${dir}' ] && [ ! -e '${release}' ]; do sleep 0.02; done`], { stdio: "ignore" });
 	await until(() => fs.existsSync(path.join(dir, "running")));
 	h.start();
 	mail(state, ["send", "wizard-g", "from herr-nilsson-x: fyi"]);

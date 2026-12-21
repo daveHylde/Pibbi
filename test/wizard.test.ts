@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { spawn } from "node:child_process";
 import wizard from "../extensions/wizard/index.ts";
 import { applyOp, readPlan, writePlan } from "../extensions/wizard/plan.ts";
 import { pty } from "./pty.ts";
+import { tmpDir } from "./sandbox.ts";
 
 type Call = string[];
 
@@ -23,7 +23,7 @@ function fakeHelper(dir: string, id: string) {
  * `wizardDir` makes it the wizard agent's own session (PIBBI_WIZARD_DIR set).
  */
 function load(opts: { wizardDir?: string; failOn?: string; io?: (command: string) => void; env?: Record<string, string>; root?: string; tabs?: string[]; agents?: string[] } = {}) {
-	const root = opts.root ?? mkdtempSync(join(tmpdir(), "wizard-state-"));
+	const root = opts.root ?? tmpDir("wizard-state-");
 	const calls: Call[] = [];
 	const tools = new Map<string, any>();
 	const commands = new Map<string, any>();
@@ -456,7 +456,7 @@ test("the wizard agent's session claims its inbox, and only that session with a 
 });
 
 test("done hands over mail still waiting instead of closing the tab on it, then gives up the inbox", async () => {
-	const xdg = mkdtempSync(join(tmpdir(), "wizard-mail-"));
+	const xdg = tmpDir("wizard-mail-");
 	const env = { HERDR_PANE_ID: "w1:p0", XDG_STATE_HOME: xdg };
 	const { call, calls } = await runSession("", undefined, env);
 	const box = join(xdg, "herr-nilsson", "mail", "wizard-goal");
@@ -478,7 +478,7 @@ test("done hands over mail still waiting instead of closing the tab on it, then 
 /** A wizard that crashed with its plan as `ops` left it: its state dir, and a `/wizard` caller from another cwd. */
 async function crashed(ops: object[], opts: { caller?: string; steps?: number; approve?: boolean } = {}) {
 	const start = load();
-	const repo = mkdtempSync(join(tmpdir(), "wizard-repo-"));
+	const repo = tmpDir("wizard-repo-");
 	await start.tools.get("wizard_start").execute("id", { goal: "Goal", caller: opts.caller }, undefined, undefined, ctx(repo));
 	const wdir = join(start.root, "goal");
 	const file = join(wdir, "plan.json");

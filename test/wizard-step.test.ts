@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { pty, shellQuote } from "./pty.ts";
+import { tmpDir } from "./sandbox.ts";
 
 const STEP = fileURLToPath(new URL("../extensions/wizard/step.sh", import.meta.url));
 
 /** A real bash run of the step helper against a temp state directory. */
 function run(id: string, command: string) {
-	const dir = mkdtempSync(join(tmpdir(), "wizard-step-"));
+	const dir = tmpDir("wizard-step-");
 	const r = spawnSync("bash", [STEP, dir, id, command], { encoding: "utf8" });
 	return { dir, r, log: readFileSync(join(dir, "stage.log"), "utf8") };
 }
@@ -48,7 +48,7 @@ test("a rerun clears the old marker while it runs and appends to the same log", 
 const FAKE = "FAKE-not-a-secret $HOME 'q' 0000";
 const TOKEN = "FAKE-token-not-real-0000";
 
-const tmp = () => mkdtempSync(join(tmpdir(), "wizard-step-"));
+const tmp = () => tmpDir("wizard-step-");
 
 /** The step helper on a pty, followed by the terminal's echo state. */
 function helper(dir: string, ...args: string[]) {
@@ -96,10 +96,14 @@ async function secret(dir: string, name: string, sink: string, value: string) {
 test("a secret step feeds the value to the sink's stdin and shows only name, length and exit code, even if the sink prints it back", async () => {
 	const dir = tmp();
 	const out = tmp();
-	const sink = `v=$(cat); echo "$v"; echo "$v" >&2; printf %s "$v" | sha256sum >${out}/sum; env >${out}/env; ps -ww -e -o args= >${out}/ps`;
+	// looks for the value in memory: the environment and other processes' arguments are never written anywhere
+	const sink = `v=$(cat); echo "$v"; echo "$v" >&2; printf %s "$v" | sha256sum >${out}/sum
+		seen() { case $2 in *"\${v%% *}"*) echo "$1: leaked" ;; *) echo "$1: clean" ;; esac >>${out}/seen; }
+		seen env "$(env)"; seen ps "$(ps -ww -e -o args=)"; seen control "$v"`;
 	const screen = await secret(dir, "API_TOKEN", sink, FAKE);
 	assert.equal(marker(dir, "s"), "0");
 	assert.equal(readFileSync(join(out, "sum"), "utf8"), spawnSync("sha256sum", { input: FAKE, encoding: "utf8" }).stdout);
+	assert.equal(readFileSync(join(out, "seen"), "utf8"), "env: clean\nps: clean\ncontrol: leaked\n");
 	assert.match(logOf(dir), new RegExp(`\nreceived API_TOKEN, ${FAKE.length} chars, sink exit 0\n`));
 	assert.match(screen, new RegExp(`received API_TOKEN, ${FAKE.length} chars, sink exit 0`));
 	for (const seen of [screen, everything(dir), everything(out)]) assert.doesNotMatch(seen, /FAKE-not-a-secret/);

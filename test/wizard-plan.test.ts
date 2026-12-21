@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { applyOp, newPlan, readPlan, renderPlan, runningStep, slugify, stateDir, writePlan, type Plan } from "../extensions/wizard/plan.ts";
 import { watchPlan } from "../extensions/wizard/view.ts";
 import { viewCommand } from "../extensions/wizard/index.ts";
+import { tmpDir } from "./sandbox.ts";
 
 const step = (id: string, extra: object = {}) => ({ id, title: `Step ${id}`, actor: "agent" as const, why: `why ${id}`, verify: `verify ${id}`, risk: `risk ${id}`, ...extra });
 const drafted = (): Plan => applyOp(newPlan("Retire wg0"), { op: "set", steps: [step("1", { actor: "you" }), step("2"), step("3")] });
@@ -24,7 +24,7 @@ test("set drafts every step as pending and unapproved; the plan round-trips thro
 	const plan = drafted();
 	assert.deepEqual(plan.steps.map((s) => s.status), ["pending", "pending", "pending"]);
 	assert.equal(plan.approved, undefined);
-	const file = join(mkdtempSync(join(tmpdir(), "wizard-plan-")), "plan.json");
+	const file = join(tmpDir("wizard-plan-"), "plan.json");
 	assert.equal(readPlan(file), undefined);
 	writePlan(file, plan);
 	assert.deepEqual(readPlan(file), plan);
@@ -121,7 +121,7 @@ test("render: the next pending step is current when none runs; failed, skipped a
 });
 
 test("the viewer redraws whenever the plan file changes", async () => {
-	const file = join(mkdtempSync(join(tmpdir(), "wizard-view-")), "plan.json");
+	const file = join(tmpDir("wizard-view-"), "plan.json");
 	const drawn: string[] = [];
 	const stop = watchPlan(file, (text) => drawn.push(text), 10);
 	const wait = () => new Promise((r) => setTimeout(r, 60));
@@ -143,7 +143,7 @@ test("the viewer redraws whenever the plan file changes", async () => {
 });
 
 test("the viewer command prints the plan once with --once", () => {
-	const file = join(mkdtempSync(join(tmpdir(), "wizard-view-")), "plan.json");
+	const file = join(tmpDir("wizard-view-"), "plan.json");
 	writePlan(file, drafted());
 	const view = fileURLToPath(new URL("../extensions/wizard/view.ts", import.meta.url));
 	const out = execFileSync(process.execPath, ["--no-warnings", "--experimental-strip-types", view, file, "--once"], { encoding: "utf8" });
@@ -199,7 +199,7 @@ test("a failed step with an answered fix can be skipped, and a skipped fix lets 
 });
 
 test("a live pid that is not this wizard's step helper does not count as a running step", () => {
-	const dir = mkdtempSync(join(tmpdir(), "wizard-running-"));
+	const dir = tmpDir("wizard-running-");
 	// after a reboot the pid of a stale `running` file may be anyone's
 	writeFileSync(join(dir, "running"), `1 ${process.pid}\n`);
 	assert.equal(runningStep(dir), undefined);

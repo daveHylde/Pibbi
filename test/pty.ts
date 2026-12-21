@@ -3,8 +3,8 @@ import { spawn } from "node:child_process";
 
 export const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
-export function pty(command: string) {
-	const child = spawn("script", ["-qefc", command, "/dev/null"], { stdio: ["pipe", "pipe", "pipe"] });
+export function pty(command: string, env: NodeJS.ProcessEnv = process.env) {
+	const child = spawn("script", ["-qefc", command, "/dev/null"], { stdio: ["pipe", "pipe", "pipe"], env });
 	let screen = "";
 	child.stdout.on("data", (d) => (screen += d));
 	child.stderr.on("data", (d) => (screen += d));
