@@ -47,7 +47,7 @@ function run(fake: Fake, env: Record<string, string> = {}, args: string[] = [], 
 	if (fake.agents !== undefined) fs.writeFileSync(agents, fake.agents);
 	const r = spawnSync("bash", [SCRIPT, ...args], {
 		cwd,
-		env: { ...process.env, CAPACITY_PROC: proc, CAPACITY_HEAVY_DIR: heavy, CAPACITY_HEAVY_LOG: log, CAPACITY_CGROUP: cg, CAPACITY_AGENTS: agents, CAPACITY_NOW: String(NOW), CAPACITY_ORDERS: "/nonexistent/orders.md", HEAVY_SLOTS: "2", ...env },
+		env: { ...process.env, CAPACITY_PROC: proc, CAPACITY_HEAVY_DIR: heavy, CAPACITY_HEAVY_LOG: log, CAPACITY_CGROUP: cg, CAPACITY_AGENTS: agents, CAPACITY_NOW: String(NOW), CAPACITY_ORDERS: "/nonexistent/orders.md", CAPACITY_DECISIONS: "/nonexistent/decisions.json", HEAVY_SLOTS: "2", ...env },
 		encoding: "utf8",
 	});
 	fs.rmSync(T, { recursive: true, force: true });
@@ -139,8 +139,29 @@ test("capacity.sh reads open spec PRs from gh and the plan from the checkout's d
 		fs.writeFileSync(path.join(agentDir, "herr-nilsson", "o_r.decisions.json"), JSON.stringify({ version: 1, plan: [{ item: "Search (#4)" }] }));
 		fs.writeFileSync(path.join(bin, "gh"), `#!/bin/bash\n[ "$*" = "pr list --state open --limit 200 --json headRefName" ] && echo '[{"headRefName":"spec/3-x"}]'\n`, { mode: 0o755 });
 		const agents = JSON.stringify({ result: { agents: [3, 4, 5].map((n) => ({ name: `spec${n}-owner`, agent_status: "done" })) } });
-		const r = run({ psi: 5, agents }, { PATH: `${bin}:${process.env.PATH}`, PI_CODING_AGENT_DIR: agentDir }, [], repo);
+		const r = run({ psi: 5, agents }, { PATH: `${bin}:${process.env.PATH}`, PI_CODING_AGENT_DIR: agentDir, CAPACITY_DECISIONS: "" }, [], repo);
 		assert.equal(r.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 2/3 · verdict: go");
+	} finally {
+		fs.rmSync(T, { recursive: true, force: true });
+	}
+});
+
+// The user's cap of 5 lived only on tingfinn's command line and fell back to 3 on every restart.
+test("capacity.sh takes the session cap from the decisions file's capacity.sessions_max; the environment overrides it", () => {
+	const T = fs.mkdtempSync(path.join(os.tmpdir(), "capacity-cap-"));
+	try {
+		const decisions = path.join(T, "decisions.json");
+		fs.writeFileSync(decisions, JSON.stringify({ version: 1, capacity: { sessions_max: 5 }, plan: [] }));
+		const agents = agentList("spec1-owner", "spec2-owner", "spec3-owner");
+		const r = run({ psi: 5, agents }, { CAPACITY_DECISIONS: decisions });
+		assert.equal(r.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 3/5 · verdict: go");
+		assert.equal(run({ psi: 5, agents }, { CAPACITY_DECISIONS: decisions, CAPACITY_SESSIONS_MAX: "2" }).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 3/2 · verdict: hold (sessions 3/2)");
+		fs.writeFileSync(decisions, JSON.stringify({ capacity: { sessions_max: 4.9 } }));
+		assert.match(run({ psi: 5, agents }, { CAPACITY_DECISIONS: decisions }).out, /sessions 3\/4 · verdict: go/);
+		for (const body of ['{"version":1}', '{"capacity":{"sessions_max":"lots"}}', '{"capacity":{"sessions_max":0}}', '{"capacity":{"sessions_max":0.5}}', "not json"]) {
+			fs.writeFileSync(decisions, body);
+			assert.match(run({ psi: 5, agents }, { CAPACITY_DECISIONS: decisions }).out, /sessions 3\/3 · verdict: hold/, body);
+		}
 	} finally {
 		fs.rmSync(T, { recursive: true, force: true });
 	}

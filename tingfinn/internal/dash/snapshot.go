@@ -21,11 +21,7 @@ func (m *Model) Snapshot() string {
 	m.ov.trainPath = nilsson.TrainPath(m.repo)
 	m.ovFiles(true)
 	runSync(m, m.ovLoad(true, true))
-	title := "# tingfinn · " + m.repo
-	if m.hasBoard() {
-		title += " · " + m.nilssonAgent()
-	}
-	out := []string{title}
+	out := []string{"# " + m.title()}
 	for _, r := range m.ovRows(snapshotWidth, true) {
 		switch {
 		case r.head:

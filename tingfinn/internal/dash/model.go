@@ -6,7 +6,9 @@ import (
 	"context"
 	"fmt"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -346,7 +348,7 @@ func (m *Model) key(k string) tea.Cmd {
 }
 
 // ovEnter goes to the selected row's place to act: its tab (focused when on
-// this machine), else its PR or issue in the browser.
+// this machine). A row with no session tab does nothing.
 func (m *Model) ovEnter() tea.Cmd {
 	r, ok := m.selected()
 	if !ok {
@@ -365,33 +367,37 @@ func (m *Model) ovEnter() tea.Cmd {
 			}
 			return statusMsg{text: "focused " + id}
 		}
-	case r.pr != 0 || r.issue != 0:
-		c, n := m.c, r.pr
-		if n == 0 {
-			n = r.issue
-		}
-		return func() tea.Msg {
-			cx, cancel := ctx()
-			defer cancel()
-			if err := c.Browse(cx, n); err != nil {
-				return statusMsg{err: err}
-			}
-			return statusMsg{text: fmt.Sprintf("opened #%d in the browser", n)}
-		}
 	case r.wait != nil && r.wait.Machine != "":
 		m.setStatus(clean1("on "+r.wait.Machine+": tab "+r.wait.Tab), false)
-	case r.wait != nil:
-		m.setStatus(clean1("tab "+r.wait.Tab+" is not open"), true)
 	}
 	return nil
 }
 
-// View draws the screen: the rows in a pane, the status line, any modal over them.
-func (m *Model) View() string {
+// title is the header: repo, and with the board files herr-nilsson's agent
+// and the session cap capacity.sh holds to.
+func (m *Model) title() string {
 	title := "tingfinn · " + m.repo
 	if m.hasBoard() {
-		title += " · " + m.nilssonAgent()
+		title += fmt.Sprintf(" · %s · session cap %d", m.nilssonAgent(), m.sessionCap())
 	}
+	return title
+}
+
+// sessionCap is capacity.sh's: CAPACITY_SESSIONS_MAX (tingfinn passes its
+// environment on to capacity.sh), else the decisions file's, else 3.
+func (m *Model) sessionCap() int {
+	if n, err := strconv.Atoi(os.Getenv("CAPACITY_SESSIONS_MAX")); err == nil {
+		return n
+	}
+	if d := m.ov.doc; d != nil && d.SessionsMax > 0 {
+		return d.SessionsMax
+	}
+	return 3
+}
+
+// View draws the screen: the rows in a pane, the status line, any modal over them.
+func (m *Model) View() string {
+	title := m.title()
 	h := max(3, m.h-1)
 	screen := autowrapOff + pane(title, m.lines(m.w-2, h-2), m.w, h) + "\n" + m.statusLine()
 	if m.modal != nil {

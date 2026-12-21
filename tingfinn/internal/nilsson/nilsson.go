@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,10 @@ type Doc struct {
 	Repo      string
 	Goal      string
 	MergeMode MergeMode
-	Waiting   []Waiting
+	// SessionsMax is the decisions file's capacity.sessions_max floored, 0
+	// when unset or not a positive number.
+	SessionsMax int
+	Waiting     []Waiting
 	// Upcoming is what will wait on the user but cannot be acted on yet.
 	Upcoming []Upcoming
 	// Kids are the sessions file's kids, then the decisions file's adopted ones.
@@ -54,6 +58,7 @@ type Decisions struct {
 	UpdatedAt time.Time  `json:"updated_at"`
 	Goal      string     `json:"goal,omitempty"`
 	MergeMode MergeMode  `json:"merge_mode"`
+	Capacity  Capacity   `json:"capacity"`
 	Waiting   []Waiting  `json:"waiting"`
 	Upcoming  []Upcoming `json:"upcoming,omitempty"`
 	Plan      []Plan     `json:"plan"`
@@ -126,6 +131,13 @@ type After struct {
 	On    string `json:"on,omitempty"` // "merge" or "apply"
 }
 
+// Capacity is herr-nilsson's durable capacity setting; capacity.sh reads it.
+// SessionsMax is raw so a malformed cap is ignored, as capacity.sh ignores it,
+// instead of failing the whole board.
+type Capacity struct {
+	SessionsMax json.RawMessage `json:"sessions_max"` // implementation sessions at once
+}
+
 // Plan is work not yet started, in run order.
 type Plan struct {
 	Item         string   `json:"item"`
@@ -149,6 +161,10 @@ func LoadBoard(decisions, sessions string) (Doc, error) {
 		d.Repo = ses.Repo
 	}
 	d.Goal, d.MergeMode, d.Waiting, d.Upcoming, d.Plan, d.Yours = dec.Goal, dec.MergeMode, dec.Waiting, dec.Upcoming, dec.Plan, dec.Yours
+	var n float64
+	if json.Unmarshal(dec.Capacity.SessionsMax, &n) == nil && math.Floor(n) > 0 {
+		d.SessionsMax = int(math.Floor(n))
+	}
 	d.Kids, d.Owners = ses.Kids, ses.Owners
 	for _, k := range dec.Adopted {
 		k.Adopted = true

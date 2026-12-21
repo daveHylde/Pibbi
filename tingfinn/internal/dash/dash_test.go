@@ -99,6 +99,7 @@ func overviewTest(t *testing.T) (*Model, *fakeRunner, *fakeHerdr) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", dir)
+	t.Setenv("CAPACITY_SESSIONS_MAX", "")
 	dp, sp := boardFiles(t, dir, decisionsJSON, sessionsJSON)
 	td := filepath.Join(dir, "merge-train", "o_r")
 	if err := os.MkdirAll(td, 0o755); err != nil {
@@ -211,10 +212,57 @@ func TestDashActions(t *testing.T) {
 		t.Errorf("enter did not focus the tab: %v", h.calls)
 	}
 
+	// A row with no session tab: Enter does nothing, no browser.
 	selectRow(t, m, "#42 queued")
+	m.setStatus("", false)
 	key(t, m, "enter")
-	if f.called("browse 42") != 1 {
-		t.Errorf("enter on a PR did not open it: %v", f.calls)
+	key(t, m, "l")
+	if f.called("browse") != 0 || m.status != "" {
+		t.Errorf("enter on a row with no tab acted: calls %v, status %q", f.calls, m.status)
+	}
+}
+
+// The header shows capacity.sh's session cap: CAPACITY_SESSIONS_MAX, else the
+// decisions file's capacity.sessions_max (a malformed one ignored), else 3.
+func TestDashHeaderShowsSessionCap(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	header := func() string { return strings.SplitN(screenText(m), "\n", 2)[0] }
+	if h := header(); !strings.Contains(h, "tingfinn · o/r · herr-nilsson-r · session cap 3") {
+		t.Errorf("header without a cap = %q, want the default 3", h)
+	}
+	setCap := func(v string) {
+		body := strings.Replace(decisionsJSON, `"goal":`, `"capacity":{"sessions_max":`+v+`},"goal":`, 1)
+		if err := os.WriteFile(m.ov.decisions, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		m.ovFiles(true)
+	}
+	setCap("5")
+	if h := header(); !strings.Contains(h, "session cap 5") {
+		t.Errorf("header = %q, want the file's cap 5", h)
+	}
+	m2 := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
+	m2.herdr = m.herdr
+	if s := m2.Snapshot(); !strings.HasPrefix(s, "# tingfinn · o/r · herr-nilsson-r · session cap 5\n") {
+		t.Errorf("snapshot title lacks the cap:\n%s", s)
+	}
+	t.Setenv("CAPACITY_SESSIONS_MAX", "7")
+	if h := header(); !strings.Contains(h, "session cap 7") {
+		t.Errorf("header = %q, want the environment's 7", h)
+	}
+	t.Setenv("CAPACITY_SESSIONS_MAX", "")
+	for _, bad := range []string{"0.5", `"5"`, "-2"} {
+		setCap(bad)
+		if m.ov.docErr != "" {
+			t.Errorf("cap %s failed the board: %s", bad, m.ov.docErr)
+		}
+		if h := header(); !strings.Contains(h, "session cap 3") {
+			t.Errorf("cap %s: header = %q, want the default 3", bad, h)
+		}
+	}
+	setCap("4.9")
+	if h := header(); !strings.Contains(h, "session cap 4") {
+		t.Errorf("header = %q, want 4.9 floored to 4", h)
 	}
 }
 
@@ -1001,7 +1049,7 @@ func TestDashCapacityLine(t *testing.T) {
 	}
 	m2 := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
 	m2.herdr, m2.CapacityScript, m2.capacity = m.herdr, "cap.sh", m.capacity
-	if s := m2.Snapshot(); !strings.HasPrefix(s, "# tingfinn · o/r · herr-nilsson-r\ncapacity: heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)\n") {
+	if s := m2.Snapshot(); !strings.HasPrefix(s, "# tingfinn · o/r · herr-nilsson-r · session cap 3\ncapacity: heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)\n") {
 		t.Errorf("snapshot does not lead with the capacity line:\n%s", s)
 	}
 	m.capacity = func(context.Context, string) (string, bool, error) { return "", false, errors.New("boom") }
@@ -1083,6 +1131,12 @@ func TestDashWaitingRowFlagsMissingTab(t *testing.T) {
 	m.ovRebuild()
 	if s := screenText(m); !strings.Contains(s, "▶ wizard: gone (no live tab): approve the schema") {
 		t.Errorf("row with no live tab was not flagged:\n%s", s)
+	}
+	// Enter on it does nothing: no session to go to.
+	selectRow(t, m, "approve the schema")
+	key(t, m, "enter")
+	if m.status != "" {
+		t.Errorf("enter on a row with no live tab said %q", m.status)
 	}
 }
 
