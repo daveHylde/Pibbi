@@ -10,11 +10,11 @@
 - [x] #367 step runner (merged; step.sh, stage.log, steps/<id>.done, wizard_run, wizard_done)
 - [x] #368 human-action + secret steps (merged; step.sh --human / --secret --to, <dir>/running = "<id> <pid>")
 - [x] #369 failure + mail hold (merged; plan op fix, step.fix, inbox wizard-<slug>, wizardHolds)
-- [ ] #370 resume + list — in flight, worktree ~/repos/Pibbi.370-wizard-resume-list
-- [ ] #371 skill + docs
+- [x] #370 resume + list + abort mail (merged; `aborted: wizard <slug> at step <id>…`)
+- [ ] #371 skill + docs — in flight, worktree ~/repos/Pibbi.371-wizard-skill-docs
 
 ## Next step
-Draft PR #372. Merge #370 when its implementer reports, then #371 (one at a time), then verify_gate.
+Draft PR #372. Merge #371 when its implementer reports, smoke-test wizard mode in a live herdr tab (temp PIBBI_WIZARD_STATE), then verify_gate. Edit spec #333 stories 28-29 on GitHub once the PR merges.
 - For the PR body: secret steps reject multi-line or >=4095-byte values (no PEM keys); a sink's own errors are discarded; nothing was run in a live herdr tab yet.
 
 ## Decisions
