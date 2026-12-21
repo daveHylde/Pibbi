@@ -100,11 +100,15 @@ func TestCancelStopsTheTrainAndItsChildren(t *testing.T) {
 		t.Errorf("the train's EXIT trap wrote %q, want one exited", got)
 	}
 	// end of file comes when the child, the only writer, is gone
-	if err := alive.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.ReadAll(alive); err != nil {
-		t.Errorf("the train's child still runs: %v", err)
+	gone := make(chan error, 1)
+	go func() { _, err := io.ReadAll(alive); gone <- err }()
+	select {
+	case err := <-gone:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the train's child still runs")
 	}
 }
 
