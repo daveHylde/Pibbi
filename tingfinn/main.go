@@ -110,7 +110,7 @@ func runDispatch(script, repo, decisions, sessions string, p *tea.Program) func(
 
 // supervise runs cfg's script until the func it returns is called, its notes
 // going to p's status line; that func stops it and waits for it.
-func supervise(cfg train.Config, p *tea.Program) func() {
+func supervise(cfg train.Config, p *tea.Program) func() { // coverage-ignore: main has no test; train.Supervise is tested
 	cx, cancel := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	wg.Add(1)
