@@ -9,7 +9,7 @@
 # the line; CPU pressure (PSI `some` avg60) is over CAPACITY_PSI_MAX (60 %); memory available is under
 # CAPACITY_MEM_MIN_GB (8); the unfinished implementation sessions (local herdr agents named spec<n>-owner, one whose
 # agent is done or idle only while its spec/<n>-… PR is open or #<n> is on herr-nilsson's plan) are at or over
-# CAPACITY_SESSIONS_MAX (3): the 5-hour token quota is shared, and the machine signals do not see it; the 5-hour
+# the session cap (below): the 5-hour token quota is shared, and the machine signals do not see it; the 5-hour
 # usage window is at or over 100 minus CAPACITY_RESERVE_PCT (30) used, --ticket included, so the user keeps a reserve
 # (the file is CAPACITY_USAGE, below). A signal it cannot read is left out of the line and the verdict; it never fails.
 #
@@ -29,6 +29,9 @@
 # CAPACITY_USAGE (${PI_CODING_AGENT_DIR:-~/.pi/agent}/usage-window.json: {"used_percentage": 0-100, "resets_at": epoch
 # seconds}, the shape of a statusline `rate_limits.five_hour`; a statusline script writes it, and a file
 # whose resets_at is past is stale and ignored).
+#
+# The session cap: CAPACITY_SESSIONS_MAX when set, else the decisions file's "capacity": {"sessions_max": <n>}
+# (herr-nilsson writes it when the user sets a cap, so it outlives a tingfinn restart), else 3.
 set -u
 
 ticket=0
@@ -44,7 +47,6 @@ now=${CAPACITY_NOW:-$(date +%s)}
 psi_max=${CAPACITY_PSI_MAX:-60}
 mem_min=${CAPACITY_MEM_MIN_GB:-8}
 wait_max=${CAPACITY_WAIT_MAX_S:-60}
-sessions_max=${CAPACITY_SESSIONS_MAX:-3}
 reserve=${CAPACITY_RESERVE_PCT:-30}
 usage=${CAPACITY_USAGE:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/usage-window.json}
 
@@ -110,13 +112,18 @@ cur=$(cat "$cgroup/memory.current" 2>/dev/null)
 
 # Implementation sessions: the dispatcher names each spec<n>-owner. One whose agent is done or idle counts only while
 # its spec PR (spec/<n>-…) is open or its issue is on plan: a finished session's tab must not hold new work.
+repo=$(git remote get-url origin 2>/dev/null | sed -E 's#^.*[:/]([^/:]+/[^/]+)$#\1#; s#\.git$##; s#/#_#')
+board=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/$repo
+decisions=${CAPACITY_DECISIONS:-}
+[ -n "$decisions" ] || { [ -n "$repo" ] && decisions=$board.decisions.json; }
+sessions_max=${CAPACITY_SESSIONS_MAX:-}
+[ -n "$sessions_max" ] || sessions_max=$(jq -r '.capacity.sessions_max | select(type == "number") | floor | select(. > 0)' "$decisions" 2>/dev/null)
+[ -n "$sessions_max" ] || sessions_max=3
 if [ -n "${CAPACITY_AGENTS:-}" ]; then
   agents=$(cat "$CAPACITY_AGENTS" 2>/dev/null)
 else
   agents=$(herdr agent list 2>/dev/null)
 fi
-repo=$(git remote get-url origin 2>/dev/null | sed -E 's#^.*[:/]([^/:]+/[^/]+)$#\1#; s#\.git$##; s#/#_#')
-board=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/$repo
 specs=$(jq -c '[.result.agents[] | {n: (.name | strings | capture("^spec(?<n>[0-9]+)-owner$").n), s: (.agent_status // "")}]' <<<"$agents" 2>/dev/null)
 open='null' plan='[]'
 if jq -e 'any(.[]; .s == "done" or .s == "idle")' <<<"$specs" >/dev/null 2>&1; then
@@ -127,8 +134,6 @@ if jq -e 'any(.[]; .s == "done" or .s == "idle")' <<<"$specs" >/dev/null 2>&1; t
   fi
   open=$(jq -c '[.[].headRefName | strings | capture("^spec/(?<n>[0-9]+)-").n]' <<<"$open" 2>/dev/null) || open='null'
   [ -n "$open" ] || open='null'
-  decisions=${CAPACITY_DECISIONS:-}
-  [ -n "$decisions" ] || { [ -n "$repo" ] && decisions=$board.decisions.json; }
   plan=$(jq -c '[.plan[]? | .item | strings | capture("#(?<n>[0-9]+)").n]' "$decisions" 2>/dev/null) || plan='[]'
   [ -n "$plan" ] || plan='[]'
 fi

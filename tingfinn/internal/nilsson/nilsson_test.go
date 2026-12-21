@@ -67,6 +67,17 @@ func TestLoadBoard(t *testing.T) {
 	}
 }
 
+// capacity.sessions_max is read floored; one that is not a positive number
+// reads as unset (0) without failing the board.
+func TestLoadBoardSessionsMax(t *testing.T) {
+	for body, want := range map[string]int{`5`: 5, `4.9`: 4, `0.5`: 0, `"5"`: 0, `-1`: 0, `null`: 0} {
+		p := write(t, "cap.json", `{"version":1,"capacity":{"sessions_max":`+body+`}}`)
+		if d, err := LoadBoard(p, ""); err != nil || d.SessionsMax != want {
+			t.Errorf("sessions_max %s: got %d, %v; want %d", body, d.SessionsMax, err, want)
+		}
+	}
+}
+
 func TestLoadTrain(t *testing.T) {
 	if _, ok, err := LoadTrain(filepath.Join(t.TempDir(), "none.json")); ok || err != nil {
 		t.Fatalf("missing file: ok=%v err=%v", ok, err)

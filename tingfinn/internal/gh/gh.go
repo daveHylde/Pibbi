@@ -255,9 +255,3 @@ func (c *Client) PRState(ctx context.Context, n int) (string, error) {
 	out, err := c.run(ctx, "pr", "view", strconv.Itoa(n), "--json", "state", "--jq", ".state")
 	return strings.TrimSpace(string(out)), err
 }
-
-// Browse opens PR or issue n in the browser.
-func (c *Client) Browse(ctx context.Context, n int) error {
-	_, err := c.run(ctx, "browse", strconv.Itoa(n))
-	return err
-}

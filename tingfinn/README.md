@@ -70,7 +70,7 @@ At the top, a dashboard of cards side by side, as many to a row as the pane hold
 
 - **Capacity** (with `--capacity`): the verdict, `● go` green or `▲ hold` red with its reasons, and bars for heavy
   slots busy (`+n` waiting), CPU pressure, memory in use with the GB free, and implementation sessions against their
-  ceiling (`specs k/max`; a done or idle one counts only while its spec PR is open or its issue is on `plan`); green, yellow when close, red past capacity.sh's limits. A line it cannot parse shows as is.
+  ceiling (`specs k/max`, max the session cap; a done or idle one counts only while its spec PR is open or its issue is on `plan`); green, yellow when close, red past capacity.sh's limits. A line it cannot parse shows as is.
 - **Merge mode** (with the board files): `all` green, `safe-only` yellow, `none` red, what it means and when it was set.
 - **Merge train**: `● running` with its start-to-stop window as a bar, `■ stopped` or `○ never run`; how many are queued and
   the next to land, the last merged and pulled, and a yellow `⚠` for each PR with auto-merge on that the train's
@@ -107,7 +107,7 @@ ones go on the `plan`.
   issue its PR closes. The board is read with the other GitHub data, so it refreshes with them; until it is read the
   section says `loading…`, and a failed read keeps the last board under a red `board: <error>` line (also when no
   project is linked). A red `PRs: <error>` line says GitHub's PRs failed to load. Enter on a line focuses its
-  session's tab, else opens its PR or issue in the browser; `e` and `x` act on its PR.
+  session's tab; on a line with no session tab it does nothing. `e` and `x` act on its PR.
 - **Off board** (dim heading): the sessions tied to no board issue (adopted sessions, spec grills), then the open PRs
   nothing above shows, in columns under a `PR` and `tab` heading: its agent's herdr state as a
   coloured mark, in herdr's colours (`●` working yellow, `▲` blocked red, `✔` done cyan, `○` idle green, `?` unknown
@@ -163,7 +163,7 @@ only.
 | Key | Does |
 |---|---|
 | `j` `k` / arrows, `ctrl+d` `ctrl+u`, `g` `G` | Move |
-| `enter` / `l` | Open the row's place: its herdr tab, else its PR or issue in the browser |
+| `enter` / `l` | Focus the row's herdr tab (one on another machine: says where); a row with no session tab does nothing |
 | `e` | Enqueue the PR: runs the merge-train skill's `ready-gate.sh --yes <N>` (beside `--train`'s script), your yes overriding the merge mode, and shows its outcome line (`queued`, `not-ready` with what is missing, `verify`) |
 | `x` | Dequeue the PR: turns auto-merge off (`gh pr merge <N> --disable-auto`), then sends `user: pulled #N off the train (auto-merge off); it is back with you` to the PR's owner |
 | `a` | Answer the waiting item: sends `user answers ▶ <tab>: <what>` and your answer to herr-nilsson |
@@ -196,6 +196,7 @@ herr-nilsson.
   "updated_at": "2026-12-18T10:00:00Z",
   "goal": "the run's end goal",
   "merge_mode": { "mode": "safe-only", "set_at": "2026-12-18" },
+  "capacity": { "sessions_max": 5 },
   "waiting": [
     { "machine": "", "tab": "herr-nilsson-name", "what": "approve the schema", "unblocks": "spec7-owner on #7",
       "since": "2026-12-18T09:00:00Z", "pr": 43, "mail": "spec7-owner 2026-12-18 schema question" }
@@ -233,6 +234,10 @@ herr-nilsson.
 - `version` is 1 in each; tingfinn refuses any other. Times are RFC 3339 (`date -u +%FT%TZ`).
 - `machine`: the herdr machine label, `""` on this machine.
 - `goal`: the run's end goal, shown as `snapshot`'s `goal:` line.
+- `capacity` (optional): `sessions_max`, the user's cap on implementation sessions at once. herr-nilsson's
+  `capacity.sh` reads it (`CAPACITY_SESSIONS_MAX` overrides it; neither set, 3; a value that is not a positive number
+  counts as unset), and with the board files the header shows the cap in force as `session cap <n>`, on the screen
+  and on `snapshot`'s title line.
 - `waiting`: in priority order, top first: herr-nilsson puts the top one to you, one at a time, and the reminder
   names only it. `pr`: the PR the item holds, if any (it then owns that PR). `tab` is the place to act (a row whose tab is not live reads `(no live tab)`): its label without herdr's `[N] ` prefix, or the name of an agent running in it, which still finds the tab after pi renames it after the session title (`herr-nilsson-<repo>`
   for a decision asked in herr-nilsson's tab, the kid's tab, the `you: <task>` wizard tab). `since` shows as the row's age
@@ -241,7 +246,7 @@ herr-nilsson.
   `snapshot`'s **Upcoming** section, its count in the heading, one line per item that is cut to the pane, never
   wrapped (on the screen, an item's `short`, gate and afters show on its issue's Priority board line): the item's tickets in the accent, its title bold, then a dimmed note. It moves to `waiting` when
   ready. `what` (required) and `waits_for` are text; the rest is optional:
-  - `issue`: its ticket, shown as `#<issue>` (else a leading `#n` in `what`); Enter opens it. `also`: more tickets it
+  - `issue`: its ticket, shown as `#<issue>` (else a leading `#n` in `what`). `also`: more tickets it
     covers, shown as `+#53`. `short`: 1-3 words shown after the ticket in place of `what`.
   - `after`: what it waits on, each `{ "issue": <n>, "on": "merge" | "apply" }`. tingfinn sees merges but not applies,
     so herr-nilsson keeps `after` current. The item is drawn in a tree under its first `after`: the upcoming item with
