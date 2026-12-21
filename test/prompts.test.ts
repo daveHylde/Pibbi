@@ -127,7 +127,7 @@ test("herr-nilsson researches exploratory questions in its own lane; only implem
 	assert.match(body, /## Research lane/);
 	assert.match(body, /An exploratory question \(is X worth doing, which of A or B\) is researched in your own flow, never put on `plan`/);
 	assert.match(body, /Quick: one Explore or Researcher subagent of yours/);
-	assert.match(body, /Big: a research session in a tab of its own, started like a spec session \(same `herdr tab create` and `herdr agent start`, agent `research-<slug>`, label `research <slug>`\) with the prompt `\/skill:research /);
+	assert.match(body, /Big: a research session in a tab of its own, started like a spec session \(same `herdr tab create` and `herdr agent start`, agent `research-<slug>`, label `research <slug>`, or `#<i> <short>` for a question from issue #<i>\) with the prompt `\/skill:research /);
 	assert.match(body, /research result → decision card → ticket or spec → `plan`/);
 	assert.doesNotMatch(body, /no investigation, no issue/);
 });
@@ -172,7 +172,8 @@ test("herr-nilsson starts one spec session per grilling, never grills itself, an
 	const body = HN();
 	assert.match(body, /\*\*You do no work yourself\*\*: no code, no grilling, no spec or ticket writing/);
 	assert.match(body, /Grilling, the spec and its tickets happen in one \*\*spec session\*\* per topic, never in your pane, so no context is mixed\. One topic is one spec session; never reuse one for a second grilling/);
-	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "grill <slug>" --no-focus/);
+	assert.match(body, /herdr tab create --workspace <ws> --cwd <checkout> --label "<label>" --no-focus/);
+	assert.match(body, /`<label>` is `#<i> <short>` \(1-3 words\) for an issue made a spec, else `grill <slug>`; the agent stays `grill-<slug>`/);
 	assert.match(body, /herdr agent start grill-<slug> --kind pi --pane "\$pane" -- --mcp-project-servers allow/);
 	assert.match(body, /herdr agent prompt grill-<slug> "\/skill:grill-with-docs <the user's topic, verbatim> \[source issue #<i>\] — then \/to-spec and \/to-tickets in this session\. When the tickets are published, report to herr-nilsson-<repo> via <mail>: \\`spec #<n> ready <url> \[source #<i>\]\\`\. Ask the user directly: this is their session\."/);
 	assert.match(body, /`from grill-<slug>: spec #<n> ready <url> \[source #<i>\]` → copy the source's Priority \(Issues\), then ask the user whether to start it \(Permission\)/);
@@ -182,9 +183,9 @@ test("herr-nilsson starts one spec session per grilling, never grills itself, an
 
 test("herr-nilsson asks 'start spec #n?' and appends it to plan on yes; a standalone ticket goes on plan unasked; the dispatcher starts both", () => {
 	const hn = HN();
-	assert.match(hn, /\*\*No spec starts unasked\.\*\* On `spec #<n> ready`, put `start spec #<n>\? <title>, Priority <level or unset>` to the user as a queue item with your recommendation; on their yes append it to the decisions file's `plan` \(Files\), as `<title> \(#<n>\)`, in Priority order\. The user saying "implement spec #<n>" is the yes/);
+	assert.match(hn, /\*\*No spec starts unasked\.\*\* On `spec #<n> ready`, put `start spec #<n>\? <title>, Priority <level or unset>` to the user as a queue item with your recommendation; on their yes append it to the decisions file's `plan` \(Files\), as `<title> \(#<n>\)` with a `short` of 1-3 words, in Priority order\. The user saying "implement spec #<n>" is the yes/);
 	assert.match(hn, /A \*\*standalone ticket\*\* \(ready-for-agent, no parent spec\) needs no permission: append it to `plan` as you find it/);
-	assert.match(hn, /The dispatcher starts each `plan` item by its first `#<n>` while capacity\.sh says go, as an implementation session `spec<n>-owner` in a work tab of its own; you never start an implementation session or check capacity yourself/);
+	assert.match(hn, /The dispatcher starts each `plan` item by its first `#<n>` while capacity\.sh says go, as an implementation session `spec<n>-owner` in a work tab of its own, labelled `#<n> <short>` \(the first 3 words of the title without a `short`\); you never start an implementation session or check capacity yourself/);
 	assert.match(hn, /\*\*Ready-for-agent issues are for `plan`\*\* \(the string `docs\/agents\/triage-labels\.md` maps the `triage` skill's roles to; `ready-for-agent` when the repo has no mapping\)/);
 	assert.match(hn, /\*\*You take the user through every other open issue\*\*: needs-triage, needs-info, ready-for-human, unlabelled/);
 	assert.match(hn, /\*\*Make it a spec\*\* → start a spec session for it/);
