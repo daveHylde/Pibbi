@@ -38,6 +38,7 @@
       "./extensions/slash-arg-hint.ts",
       "./extensions/hide-thinking.ts",
       "./extensions/last-model.ts",
+      "./extensions/claude-account.ts",
       "./extensions/task-name.ts",
       "./extensions/nilsson-inbox.ts",
       "./extensions/chrome-defaults.ts",

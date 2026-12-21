@@ -838,6 +838,22 @@ for instead of failing silently. The clipboard tool is spawned detached and
 left running — that is how it keeps owning the selection for your next paste —
 so Pi exits without waiting for it.
 
+## Account
+
+`/account` switches the Claude account Claude Code runs as. Each `~/.claude-pi-<name>`
+directory is one login and `~/.claude-pi` is a symlink to the one in use (the layout
+`pi-claude-profile` manages); with the claude-bridge pointed at that link, a
+switch changes the account for the whole session.
+
+| Trigger | What it does |
+| --- | --- |
+| `/account` | Pick a profile from a list showing each name and email; the active one is starred. |
+| `/account <name>` | Switch to that profile; a unique prefix works (`naia` for `naia@jobbi.no`). An unknown name lists the valid ones. |
+
+A switch repoints the link atomically, then reloads Pi (as `/reload` does) so the new
+account takes effect now. Tokens are never read: only the email in each profile's
+`.claude.json`.
+
 ## Sessions
 
 `/sessions` is a resume picker for the main sessions of the current folder.
