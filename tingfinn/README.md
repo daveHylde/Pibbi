@@ -73,7 +73,7 @@ At the top, a dashboard of cards side by side, as many to a row as the pane hold
   queue lacks.
 - **Work**: tabs counted by agent state, open PRs counted by their mark (below), and the steps planned.
 
-Then sections: **Waiting on you** (its heading highlighted with the count while anything waits), **Upcoming** (with its count, one line per item), **Tabs**, **Open PRs**,
+Then sections: **Waiting on you** (its heading highlighted with the count while anything waits), **Upcoming** (with its count, a tree of what each item waits on), **Tabs**, **Open PRs**,
 **Plan ahead**, **Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage` issues no
 kid holds. Issues that are not ready for an agent are herr-nilsson's to take you through; `ready-for-agent` ones go on the
 `plan`.
@@ -135,7 +135,11 @@ herr-nilsson.
     { "machine": "", "tab": "herr-nilsson-name", "what": "approve the schema", "unblocks": "spec7-owner on #7",
       "since": "2026-12-18T09:00:00Z", "pr": 43, "mail": "spec7-owner 2026-12-18 schema question" }
   ],
-  "upcoming": [ { "what": "wizard: stripe keys", "waits_for": "spec7-owner PR #44 merged" } ],
+  "upcoming": [
+    { "issue": 52, "also": [53], "short": "Stripe keys", "what": "wizard: stripe keys", "waits_for": "#7 merged",
+      "after": [ { "issue": 7, "on": "merge" } ], "gate": "your billing window", "lane": "payments" },
+    { "what": "wizard: mail DNS", "waits_for": "the registrar's support" }
+  ],
   "plan": [ { "item": "work not yet started", "parallel_with": ["what can run beside it"] } ],
   "adopted": [
     { "name": "kid-a", "machine": "", "issue": 5, "title": "Dashboard", "state": "working", "pr": 43,
@@ -167,7 +171,23 @@ herr-nilsson.
   names only it. `pr`: the PR the item holds, if any (it then owns that PR). `tab` is the place to act (a row whose tab is not live reads `(no live tab)`): its label without herdr's `[N] ` prefix, or the name of an agent running in it, which still finds the tab after pi renames it after the session title (`herr-nilsson-<repo>`
   for a decision asked in herr-nilsson's tab, the kid's tab, the `you: <task>` wizard tab). `since` shows as the row's age
   (`waited …`) and the optional `mail` (sender, date, subject of the mail that raised the item) as `from mail: …`, so a stale row stands out.
-- `upcoming`: what will wait on you but cannot be acted on yet (session not built, wizard gated on other work), shown in its own **Upcoming** section after Waiting on you, one line per item that is cut to the pane, never wrapped: a leading `#n` (or `#n #m`) in `what` in the accent, the rest of `what` bold, then `← waits_for` dimmed. `waits_for` is what it needs first. Enter on an item with a leading `#n` opens that issue. It moves to `waiting` when ready.
+- `upcoming`: what will wait on you but cannot be acted on yet (session not built, wizard gated on other work), shown in
+  its own **Upcoming** section after Waiting on you, its count in the heading, one line per item that is cut to the
+  pane, never wrapped: the item's tickets in the accent, its title bold, then a dimmed note. It moves to `waiting` when
+  ready. `what` (required) and `waits_for` are text; the rest is optional:
+  - `issue`: its ticket, shown as `#<issue>` (else a leading `#n` in `what`); Enter opens it. `also`: more tickets it
+    covers, shown as `+#53`. `short`: 1-3 words shown after the ticket in place of `what`.
+  - `after`: what it waits on, each `{ "issue": <n>, "on": "merge" | "apply" }`. tingfinn sees merges but not applies,
+    so herr-nilsson keeps `after` current. The item is drawn in a tree under its first `after`: the upcoming item with
+    that `issue`, else a root line for it, `▶` the waiting row whose `what` starts with `#<n>` or whose `tab` is a kid's
+    with that `issue` (with you now), `○` the kid with that `issue` (its state and PR), the `plan` step whose first
+    `#<n>` it is (plan step k), or the bare `#<n>` (not on the board). Its note says `on merge`/`on apply`, its gate,
+    its `lane` where its parent's differs and its other `after`s.
+  - `gate`: what it waits on from you (a window, a slot). An item with a `gate` and no `after` is one of your slots,
+    marked `◷` with the gate as its note.
+  - `lane`: the chain it belongs to (`linode root`).
+  - Any other item is marked `·` with `← waits_for` as its note: today's text list.
+
 - `plan`: specs or standalone tickets in the order they will run, each `item` in plain language for the user with its
   references (issues, tickets) in parentheses at the end, which the screen dims. The dispatcher starts an item by the
   first `#<n>` in it, the spec or ticket, once no session in the sessions file has that `issue` and no `spec/<n>-…`
