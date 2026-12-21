@@ -2,9 +2,10 @@
  * Core rules in a subagent: pi-subagents marks every subagent prompt with `<active_agent name="…"/>`,
  * and a subagent carries only the rules about doing the work itself, not the ones about orchestrating it.
  */
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { expect } from "./expect.ts";
-import coreRules, { CORE_RULES, disabledRuleGaps, SUBAGENT_RULES } from "../extensions/core-rules.ts";
+import coreRules, { CORE_RULES, disabledRuleGaps, dispatchTierLine, SUBAGENT_RULES } from "../extensions/core-rules.ts";
 
 function runWith(customPrompt?: string, agentsMd?: string, settings: Record<string, unknown> = {}): Record<string, string> {
 	let handler: Function | undefined;
@@ -42,11 +43,24 @@ test("the rendered rule set carries the absorbed global rules", () => {
 	}
 });
 
+test("a usage-limit or rate-limit error stops the work: report the reset time, never retry", () => {
+	const body = CORE_RULES.find((rule) => rule.id === "process-waits")?.body ?? "";
+	expect(body.includes("usage-limit or rate-limit error (e.g. the 5-hour banner): stop at once")).toBe(true);
+	expect(body.includes("report the reset time")).toBe(true);
+	expect(body.includes("never retry or send \"continue\"")).toBe(true);
+	expect([...SUBAGENT_RULES].includes("process-waits")).toBe(true);
+});
+
 test("general-purpose subagents only make fully specified mechanical writes", () => {
 	const body = CORE_RULES.find((rule) => rule.id === "main-thread-writes")?.body ?? "";
 	expect(body.includes("General-purpose subagents only make small, fully specified mechanical writes")).toBe(true);
 	expect(body.includes("open reading goes to Explore or Researcher")).toBe(true);
 	expect(body.includes("or `/implement-spec` tickets; one writer per change")).toBe(true);
+});
+
+test("a design still being shaped is finished in main first; one fresh agent builds it from the spec file, never a resumed fork (#281)", () => {
+	const body = CORE_RULES.find((rule) => rule.id === "main-thread-writes")?.body ?? "";
+	expect(body.includes("Finish a design still being shaped in main (one spec file) before building; then one fresh, non-fork agent gets only the spec path, never a resumed fork. A two-repo change: one agent builds the first repo, then ports it to the second. A mid-build requirement waits for the next batch unless it invalidates the current one.")).toBe(true);
 });
 
 test("➜ states where the session stands and suggests the agent's next step as a command, never a task for the user", () => {
@@ -77,8 +91,44 @@ test("human-steps moves a ready-for-agent issue that turns human-only to ready-f
 	expect(body.includes("A `ready-for-agent` issue that turns human-only moves to `ready-for-human`")).toBe(true);
 });
 
-test("the always-on rule context stays under 4760 B", () => {
-	expect(Buffer.byteLength(rendered(), "utf8") < 4760).toBe(true);
+test("subagent dispatch names capability tiers instead of inheriting by default", () => {
+	const body = runWith().pibbi_subagent_dispatch;
+	expect(body.includes("Dispatch each subagent on the least capable tier that fits: cheap for routine work (status/CI checks, mail routing, codegen, renames, fixtures, Explore lookups, wizard runs), standard for tickets, strong for design, hard bugs and review.")).toBe(true);
+	expect(body.includes("A tier the profile sets → pass its `provider/model` from the tier line as `model`; unset → no override, inheriting the session's model and thinking.")).toBe(true);
+	expect(body.includes("No other model pin unless the task demands that exact model, saying why")).toBe(true);
+	expect(body.includes("leave `model:`/`thinking:` unset in copied agent definitions")).toBe(true);
+	expect(body.includes("Tiers here")).toBe(false);
+	expect(body.includes("without a model override")).toBe(false);
+});
+
+test("the dispatch rule lists each tier the active profile declares, with its model and thinking", () => {
+	const work = (tiers: Record<string, unknown>) => ({
+		pibbi: { profile: "work", profiles: { work: { provider: "relay", model: "big", thinkingLevel: "high", tiers } } },
+	});
+	const body = runWith(undefined, undefined, work({ cheap: { model: "small", thinkingLevel: "off" }, standard: { provider: "other", model: "mid" } })).pibbi_subagent_dispatch;
+	expect(body.endsWith("\nTiers here: cheap `relay/small` (thinking off), standard `other/mid` (thinking high).")).toBe(true);
+	expect(body.includes("strong `")).toBe(false);
+
+	// A profile with no declared tier (or only an empty one) leaves the body as shipped.
+	const shipped = runWith().pibbi_subagent_dispatch;
+	expect(runWith(undefined, undefined, work({ strong: {} })).pibbi_subagent_dispatch).toBe(shipped);
+	expect(runWith(undefined, undefined, { pibbi: { profile: "openai" } }).pibbi_subagent_dispatch).toBe(shipped);
+	expect(dispatchTierLine({ name: "" })).toBe("");
+
+	// A declared tier that resolves no provider (the profile names none) lists nothing for that tier.
+	const providerless = { pibbi: { profile: "work", profiles: { work: { model: "big", tiers: { cheap: { model: "small" } } } } } };
+	expect(runWith(undefined, undefined, providerless).pibbi_subagent_dispatch).toBe(shipped);
+});
+
+const RULES_LIMIT_BYTES = 5600;
+
+test(`the always-on rule context stays under ${RULES_LIMIT_BYTES} B`, () => {
+	expect(Buffer.byteLength(rendered(), "utf8") < RULES_LIMIT_BYTES).toBe(true);
+});
+
+test("the README states the same always-on byte limit as the test", () => {
+	const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+	expect(readme.includes(`stay under ${RULES_LIMIT_BYTES} B of always-on context`)).toBe(true);
 });
 
 test("a rule whose marker is in AGENTS.md is not rendered twice", () => {

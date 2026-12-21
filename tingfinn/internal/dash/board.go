@@ -110,6 +110,8 @@ type capacityLine struct {
 	hasPSI                     bool
 	memGB, agentsGB            int
 	hasMem, hasAgents          bool
+	sessions, sessionsMax      int
+	hasSessions                bool
 	verdict                    string // "go" or "hold (…)"
 }
 
@@ -119,6 +121,7 @@ var (
 	capPSIRe     = regexp.MustCompile(`cpu psi some avg60 (\d+)%`)
 	capMemRe     = regexp.MustCompile(`mem avail (\d+)G`)
 	capAgentsRe  = regexp.MustCompile(`agents\.slice (\d+)G`)
+	capSessRe    = regexp.MustCompile(`sessions (\d+)/(\d+)`)
 	capVerdictRe = regexp.MustCompile(`verdict: (.*)$`)
 )
 
@@ -141,10 +144,12 @@ func parseCapacity(s string) (c capacityLine, ok bool) {
 	c.psi, c.hasPSI = num(capPSIRe, 1)
 	c.memGB, c.hasMem = num(capMemRe, 1)
 	c.agentsGB, c.hasAgents = num(capAgentsRe, 1)
+	c.sessions, c.hasSessions = num(capSessRe, 1)
+	c.sessionsMax, _ = num(capSessRe, 2)
 	if g := capVerdictRe.FindStringSubmatch(s); g != nil {
 		c.verdict = g[1]
 	}
-	return c, c.hasHeavy || c.hasPSI || c.hasMem
+	return c, c.hasHeavy || c.hasPSI || c.hasMem || c.hasSessions
 }
 
 // memTotalGB is this machine's memory in GB, 0 when unknown.
@@ -209,6 +214,10 @@ func (m *Model) capacityCard() []string {
 			lines = append(lines, fmt.Sprintf("%-6s", "mem")+st.Render(v))
 		}
 	}
+	if c.hasSessions {
+		st := level(float64(c.sessions), float64(c.sessionsMax-1), float64(c.sessionsMax))
+		lines = append(lines, meter("specs", float64(c.sessions)/float64(max(1, c.sessionsMax)), st, fmt.Sprintf("%d/%d", c.sessions, c.sessionsMax)))
+	}
 	var extra []string
 	if c.hasAgents {
 		extra = append(extra, fmt.Sprintf("agents %dG", c.agentsGB))
@@ -225,7 +234,7 @@ func (m *Model) capacityCard() []string {
 	return lines
 }
 
-// modeCard shows the merge mode in its colour and what it means; nil without the nilsson JSON.
+// modeCard shows the merge mode in its colour and what it means; nil without the board files.
 func (m *Model) modeCard() []string {
 	d := m.ov.doc
 	if d == nil {

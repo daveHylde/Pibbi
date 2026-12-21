@@ -89,6 +89,14 @@ func TestCapacityCardBars(t *testing.T) {
 	if s := screenText(m); !strings.Contains(s, "CAPACITY  ▲ hold") || !strings.Contains(s, "cpu   █████░░ 70%") || !strings.Contains(s, "hold (cpu psi 70%)") {
 		t.Errorf("hold card:\n%s", s)
 	}
+	withCapacity(t, m, "cpu psi some avg60 5% · sessions 1/3 · verdict: go", false, nil)
+	if s := screenText(m); !sameLine(s, "specs ", "1/3") {
+		t.Errorf("no implementation sessions bar:\n%s", s)
+	}
+	withCapacity(t, m, "sessions 3/3 · verdict: hold (sessions 3/3)", true, nil)
+	if s := screenText(m); !strings.Contains(s, "specs ███████ 3/3") || !strings.Contains(s, "hold (sessions 3/3)") {
+		t.Errorf("sessions at the ceiling:\n%s", s)
+	}
 	memTotalGB = func() int { return 0 }
 	withCapacity(t, m, "mem avail 3G · verdict: hold (mem 3G)", true, nil)
 	if s := screenText(m); !strings.Contains(s, "mem   3G free") {

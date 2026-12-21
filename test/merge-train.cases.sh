@@ -13,6 +13,7 @@ setup_train() {
 #!/bin/bash
 echo "$*" >>"$T/gh.log"
 [ "$1 $2" = "pr list" ] && [ -f "$T/gh/fail-list" ] && exit 1
+[ "$1 $2" = "run list" ] && [ -f "$T/gh/fail-runs" ] && exit 1
 q=. f=""
 args=("$@")
 for i in "${!args[@]}"; do [ "${args[$i]}" = -q ] && q=${args[$((i + 1))]}; done
@@ -34,7 +35,7 @@ pr() { echo "{\"number\":$1,\"mergeStateStatus\":\"$2\",\"headRefOid\":\"sha$1\"
 checks() { local n=$1; shift; printf '%s\n' "$@" | jq -Rn '[inputs | {bucket: .}]' >"$T/gh/checks-$n.json"; }
 
 run_train() {
-  OUT=$(PATH="$T/bin:$PATH" XDG_STATE_HOME="$T/state" bash "$TRAIN" --once --notify overseer "$@" 2>&1)
+  OUT=$(PATH="$T/bin:$PATH" XDG_STATE_HOME="$T/state" PI_CODING_AGENT_DIR="$T/agent" bash "$TRAIN" --once --notify overseer "$@" 2>&1)
 }
 
 test_levels_the_oldest_behind_pr_when_nothing_is_in_flight() {
@@ -142,6 +143,50 @@ test_a_needs_human_pr_is_held_off_the_train_until_a_human_verifies_it() {
   true
 }
 
+# Reports go to the PR's owner: the sessions file (kids, then owners), then the decisions file's adopted, else
+# --notify, else herr-nilsson-<repo>.
+board() { mkdir -p "$T/agent/herr-nilsson"; echo "$2" >"$T/agent/herr-nilsson/o_r.$1.json"; }
+
+test_reports_go_to_the_pr_owner_on_the_board_else_the_notify_target() {
+  setup_train
+  board sessions '{"version":1,"kids":[{"name":"spec7-owner","pr":9,"inbox":"spec7-box"},{"name":"spec8-owner","pr":16,"inbox":"spec8-box"},{"name":"grill-x"}],"owners":{"12":"kid-b","15":"herr-nilsson"}}'
+  board decisions '{"version":1,"adopted":[{"name":"kid-a","pr":13}]}'
+  mkdir -p "$T/state/herr-nilsson/mail/spec8-box/"{tmp,new,cur} # spec8-owner claimed its inbox; spec7-owner did not
+  echo w1:p8 >"$T/state/herr-nilsson/mail/spec8-box/pane"
+  echo "[$(pr 9 DIRTY), $(pr 12 DIRTY), $(pr 13 DIRTY), $(pr 14 DIRTY), $(pr 15 DIRTY), $(pr 16 DIRTY)]" >"$T/gh/prs.json"
+  mkdir -p "$T/state/merge-train/o_r"
+  echo 'from merge-train (o/r): an older line' >"$T/state/merge-train/o_r/outbox" # queued without a receiver
+  run_train
+  grep -q 'agent prompt spec7-owner .*pulled #9' "$T/herdr.log" || fail "#9 (inbox unclaimed) not prompted to its agent: $(cat "$T/herdr.log")"
+  grep -q 'pulled #16' "$T/state/herr-nilsson/mail/spec8-box/new/"*.msg || fail "#16 not in its session's claimed inbox"
+  grep -q 'pulled #16' "$T/herdr.log" && fail "#16 typed into a pane: $(cat "$T/herdr.log")"
+  grep -q 'agent prompt kid-b .*pulled #12' "$T/herdr.log" || fail "#12 not to its owner: $(cat "$T/herdr.log")"
+  grep -q 'agent prompt kid-a .*pulled #13' "$T/herdr.log" || fail "#13 not to its adopted session: $(cat "$T/herdr.log")"
+  grep -q 'agent prompt overseer .*pulled #14' "$T/herdr.log" || fail "unowned #14 not to --notify: $(cat "$T/herdr.log")"
+  grep -q 'agent prompt herr-nilsson-r .*pulled #15' "$T/herdr.log" || fail "#15 owned by herr-nilsson not to herr-nilsson-r"
+  grep -q 'agent prompt overseer from merge-train (o/r): an older line' "$T/herdr.log" || fail "older outbox line not sent"
+  [ "$(grep -c 'agent prompt' "$T/herdr.log")" = 6 ] || fail "a report went twice: $(cat "$T/herdr.log")"
+}
+
+test_a_merge_lands_in_the_owner_inbox_and_an_unowned_one_goes_to_herr_nilsson() {
+  setup_train
+  board sessions '{"version":1,"kids":[{"name":"spec7-owner","pr":9}]}'
+  mkdir -p "$T/state/herr-nilsson/mail/spec7-owner/"{tmp,new,cur}
+  echo w1:p1 >"$T/state/herr-nilsson/mail/spec7-owner/pane"
+  echo "[$(pr 9 CLEAN), $(pr 12 CLEAN)]" >"$T/gh/prs.json"
+  checks 9 pass; checks 12 pass
+  run_bare() { PATH="$T/bin:$PATH" XDG_STATE_HOME="$T/state" PI_CODING_AGENT_DIR="$T/agent" bash "$TRAIN" --once >/dev/null 2>&1; }
+  run_bare
+  echo '[]' >"$T/gh/prs.json"
+  echo '{"state":"MERGED"}' >"$T/gh/view-9.json"; echo '{"state":"MERGED"}' >"$T/gh/view-12.json"
+  run_bare
+  grep -q 'from merge-train (o/r): merged #9' "$T/state/herr-nilsson/mail/spec7-owner/new/"*.msg || fail "owner's merge not in its inbox"
+  grep -q 'merged #9' "$T/herdr.log" && fail "owner's merge typed into a pane: $(cat "$T/herdr.log")"
+  grep -q 'agent prompt herr-nilsson-r .*merged #12' "$T/herdr.log" || fail "unowned merge not to herr-nilsson: $(cat "$T/herdr.log")"
+  [ -s "$T/state/merge-train/o_r/outbox" ] && fail "delivered reports kept in the outbox"
+  true
+}
+
 # status.json: the train's state for the work board (tingfinn).
 status() { jq -c "$1" "$T/state/merge-train/o_r/status.json"; }
 
@@ -180,4 +225,58 @@ test_status_json_keeps_the_last_queue_when_the_list_fails() {
   run_train
   got=$(status '[.queue[].pr, .next, .running]')
   [ "$got" = '[11,11,false]' ] || fail "queue after a failed list: $got"
+}
+
+CI_GREEN="$(dirname "$TRAIN")/ci-green.sh"
+
+# ci-green.sh <pr>: exit 0 only when the PR's head commit has completed runs, the latest of each workflow a success.
+run_ci_green() {
+  echo '{"headRefOid":"sha7"}' >"$T/gh/view-7.json"
+  echo "$1" >"$T/gh/runs.json"
+  OUT=$(PATH="$T/bin:$PATH" bash "$CI_GREEN" 7 2>&1); RC=$?
+}
+
+test_ci_green_passes_when_the_latest_run_of_every_workflow_succeeded() {
+  setup_train
+  run_ci_green '[{"databaseId":3,"workflowName":"ci","status":"completed","conclusion":"success","createdAt":"2026-12-20T10:00:00Z"},{"databaseId":2,"workflowName":"ci","status":"completed","conclusion":"failure","createdAt":"2026-12-20T09:00:00Z"}]'
+  [ "$RC" = 0 ] || fail "blocked a green head: $OUT"
+  grep -qx 'run list --commit sha7 --json databaseId,workflowName,status,conclusion,createdAt' "$T/gh.log" || fail "did not ask for the head commit's runs: $(cat "$T/gh.log")"
+}
+
+test_ci_green_blocks_a_head_with_no_runs() {
+  setup_train
+  run_ci_green '[]'
+  [ "$RC" != 0 ] || fail "passed a head with no runs"
+  grep -q 'no CI run' <<<"$OUT" || fail "no reason given: $OUT"
+}
+
+test_ci_green_blocks_a_run_still_going() {
+  setup_train
+  run_ci_green '[{"databaseId":3,"workflowName":"ci","status":"in_progress","conclusion":null,"createdAt":"2026-12-20T10:00:00Z"}]'
+  [ "$RC" != 0 ] || fail "passed a running head"
+  grep -q 'run rerun' "$T/gh.log" && fail "reran a run that is still going"
+  true
+}
+
+test_ci_green_blocks_a_cancelled_run_and_reruns_it() {
+  setup_train
+  run_ci_green '[{"databaseId":3,"workflowName":"ci","status":"completed","conclusion":"cancelled","createdAt":"2026-12-20T10:00:00Z"}]'
+  [ "$RC" != 0 ] || fail "passed a cancelled head"
+  grep -qx 'run rerun 3' "$T/gh.log" || fail "did not rerun the cancelled run: $(cat "$T/gh.log")"
+}
+
+test_ci_green_blocks_a_failed_run_without_rerunning_it() {
+  setup_train
+  run_ci_green '[{"databaseId":3,"workflowName":"ci","status":"completed","conclusion":"failure","createdAt":"2026-12-20T10:00:00Z"}]'
+  [ "$RC" != 0 ] || fail "passed a failed head"
+  grep -q 'run rerun' "$T/gh.log" && fail "reran a failed run"
+  true
+}
+
+test_ci_green_exits_2_on_bad_usage_unreadable_head_or_failed_run_list() {
+  setup_train
+  PATH="$T/bin:$PATH" bash "$CI_GREEN" >/dev/null 2>&1; [ $? = 2 ] || fail "no argument did not exit 2"
+  PATH="$T/bin:$PATH" bash "$CI_GREEN" 7 >/dev/null 2>&1; [ $? = 2 ] || fail "an unreadable head did not exit 2"
+  echo '{"headRefOid":"sha7"}' >"$T/gh/view-7.json"; touch "$T/gh/fail-runs"
+  PATH="$T/bin:$PATH" bash "$CI_GREEN" 7 >/dev/null 2>&1; [ $? = 2 ] || fail "a failed run list did not exit 2"
 }

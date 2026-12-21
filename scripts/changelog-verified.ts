@@ -2,7 +2,8 @@
 /**
  * Fails when a CHANGELOG entry this branch adds under `## [Unreleased]` says "Verified by
  * `test/….test.ts`" but the branch leaves that test unchanged: the named test then proves
- * nothing about this change. Reviewers flagged it by hand.
+ * nothing about this change. Also fails a blank line inside an Unreleased bullet list and an
+ * Unreleased entry title that appears twice. Reviewers flagged all three by hand.
  *
  *   changelog-verified.ts
  */
@@ -10,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { addedLines, changedFiles, forkPoint } from "./lib/added-lines.ts";
+import { blankLinesBetweenBullets, entryTitles } from "./lib/changelog.ts";
 
 const VERIFIED = /Verified by (.*?)(?:\.\s|\.$|$)/;
 const TEST_PATH = /`([^`\s]+\.test\.[cm]?[jt]s)`/g;
@@ -23,6 +25,13 @@ export function changelogVerified(cwd: string): { code: number; messages: string
 	const end = next === -1 ? lines.length : next;
 	const changed = changedFiles(fork.root, fork.base);
 	const problems: string[] = [];
+	if (start > 0) {
+		const section = lines.slice(start - 1, end).join("\n");
+		for (const n of blankLinesBetweenBullets(section)) problems.push(`CHANGELOG.md:${start - 1 + n}: blank line inside a bullet list; delete it`);
+		for (const titles of entryTitles(section).values())
+			for (const t of new Set(titles.filter((x, i) => titles.indexOf(x) !== i)))
+				problems.push(`CHANGELOG.md: [Unreleased] repeats the entry "${t}"; keep the current one and delete the stale copy`);
+	}
 	for (const { line, text } of addedLines(fork.root, fork.base, (f) => f === "CHANGELOG.md")) {
 		if (start === 0 || line <= start || line > end) continue;
 		const sentence = VERIFIED.exec(text)?.[1] ?? "";

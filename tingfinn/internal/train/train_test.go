@@ -20,7 +20,7 @@ func fake(t *testing.T, body string) (cfg Config, runs string) {
 	if err := os.WriteFile(script, []byte(src), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return Config{Script: script, Notify: "lille-gubben-r", Dir: d, Log: filepath.Join(d, "train.log"), Retry: 10 * time.Millisecond}, runs
+	return Config{Script: script, Notify: "herr-nilsson-r", Dir: d, Log: filepath.Join(d, "train.log"), Retry: 10 * time.Millisecond}, runs
 }
 
 func supervise(t *testing.T, cfg Config) []string {
@@ -38,7 +38,7 @@ func supervise(t *testing.T, cfg Config) []string {
 func TestRestartsAnEarlyExitAndStopsOnItsHours(t *testing.T) {
 	cfg, runs := fake(t, `[ "$n" -lt 3 ] && exit 1; exit 0`)
 	said := supervise(t, cfg)
-	if got := strings.Count(mustRead(t, runs), "--notify lille-gubben-r"); got != 3 {
+	if got := strings.Count(mustRead(t, runs), "--notify herr-nilsson-r"); got != 3 {
 		t.Errorf("runs = %d, want 3 (two early exits restarted, then its own stop)", got)
 	}
 	if len(said) != 3 || !strings.Contains(said[0], "restarting") || !strings.Contains(said[2], "stopped") {
@@ -112,4 +112,27 @@ func mustRead(t *testing.T, p string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// The dispatcher runs under the same supervision: its own arguments after
+// --notify, and its own name in the notes.
+func TestRunsAnotherScriptWithItsArgsAndName(t *testing.T) {
+	cfg, runs := fake(t, `[ "$n" -lt 2 ] && exit 1; exit 2`)
+	cfg.Name, cfg.Args = "dispatcher", []string{"--decisions", "d.json"}
+	cfg.Notify = "herr-nilsson-r"
+	said := supervise(t, cfg)
+	if got := strings.TrimSpace(mustRead(t, runs)); !strings.HasPrefix(got, "--notify herr-nilsson-r --decisions d.json\n") {
+		t.Errorf("runs = %q", got)
+	}
+	if len(said) < 2 || said[0] != "dispatcher exited (1); restarting" || !strings.HasPrefix(said[len(said)-1], "dispatcher refused to start") {
+		t.Errorf("reports = %q", said)
+	}
+}
+
+func TestSaysWhenTheScriptCannotStart(t *testing.T) {
+	cfg, _ := fake(t, "exit 0")
+	cfg.Name, cfg.Script = "dispatcher", filepath.Join(t.TempDir(), "missing.sh")
+	if said := supervise(t, cfg); len(said) != 1 || !strings.HasPrefix(said[0], "dispatcher cannot start: ") {
+		t.Errorf("reports = %q", said)
+	}
 }

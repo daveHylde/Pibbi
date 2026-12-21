@@ -34,7 +34,7 @@ One spec branch per spec: look first with `git ls-remote --heads origin 'spec/*'
 
 ## 4. Finish the spec
 
-Every ticket landed or `wontfix` → `gh pr ready <spec-pr>`: the one notification, and where full CI runs. Watch `gh pr checks <spec-pr> --watch >/dev/null` (stdout only, so gh's errors show). A network error such as `TLS handshake timeout` is GitHub unreachable, not a CI result: wait until `gh api zen` answers (30s apart, six tries), then watch again; a third network failure in a row is a blocker. Red → `gh pr checks <spec-pr>` names the check; fix it with more commits. Report the URL. A human squash-merges.
+Every ticket landed or `wontfix` → `gh pr ready <spec-pr>`: the one notification, and where full CI runs. Wait for CI in one background job, never sleep or watch rounds across turns: `setsid nohup <skill dir>/../herr-nilsson/ci-watch.sh <spec-pr> >/dev/null 2>&1 &`; in a herdr pane running Pibbi's nilsson-inbox extension, end your turn then: its `ci #<spec-pr>: …` mail wakes you. Without that wake (a subagent, outside herdr, another harness), start it with `HERDR_PANE_ID` unset and check in with `ci-watch.sh --wait <spec-pr>` in calls of at most 5 minutes, as `shippediduda` 8.1 says. A red whose error is a network error such as `TLS handshake timeout` is GitHub unreachable, not a CI result: wait until `gh api zen` answers (30s apart, six tries), then start the watch again; a third network failure in a row is a blocker. Red → `gh pr checks <spec-pr>` names the check; fix it with more commits. Report the URL. A human squash-merges.
 
 ## Authority
 

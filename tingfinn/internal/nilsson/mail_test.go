@@ -18,6 +18,13 @@ func TestMailRoot(t *testing.T) {
 	}
 }
 
+func TestDispatchLog(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", "/s")
+	if got := DispatchLog("daveHylde/Pibbi"); got != "/s/herr-nilsson/dispatch/herr-nilsson-pibbi.log" {
+		t.Fatalf("DispatchLog = %q, want it beside dispatch.sh's own state", got)
+	}
+}
+
 func TestSend(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	if ok, err := Send("herr-nilsson-r", "hi"); ok || err != nil {

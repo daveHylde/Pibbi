@@ -26,6 +26,9 @@
  * rule subset lands in the same per-section diff (the role file's `rules:`, see
  * `role-config.ts`). Before the roles extension starts a role, nothing is narrowed.
  *
+ * The `subagent-dispatch` section gains a tier line when the active profile
+ * declares tiers (`dispatchTierLine`), so a dispatch can pass that model.
+ *
  * A subagent (pi-subagents marks its prompt with `<active_agent name="…"/>`)
  * carries only SUBAGENT_RULES: the rules about doing the work, not the ones
  * about orchestrating it, which only the main session acts on.
@@ -35,6 +38,7 @@
  * so the file typechecks without the host package installed.
  */
 
+import { activeProfile, tierChoices, type ResolvedProfile } from "./profile-config.ts";
 import { activeRole, ruleAllowed, type Role } from "./role-config.ts";
 
 interface ContextFile {
@@ -94,6 +98,7 @@ export const CORE_RULES: CoreRule[] = [
 		body: [
 			"Wait only on processes you started: capture the PID (`cmd > /tmp/x.log 2>&1 & pid=$!`), then `wait $pid`/`kill -0 $pid`; never `pgrep -f`/`pkill -f`: other sessions share the machine.",
 			"Time out every wait near the job's expected runtime; past 3× is a bug to investigate.",
+			"On a usage-limit or rate-limit error (e.g. the 5-hour banner): stop at once, report the reset time, and never retry or send \"continue\"; resume only when the user says so.",
 		].join("\n"),
 	},
 	{
@@ -130,9 +135,13 @@ export const CORE_RULES: CoreRule[] = [
 	{
 		id: "subagent-dispatch",
 		tag: "pibbi_subagent_dispatch",
-		title: "Dispatch subagents with no model override",
-		markers: ["dispatch subagents without a model override", "never pin provider-tier fuzzy names"],
-		body: "Dispatch subagents without a model override inheriting the session's provider, model and thinking; leave `model:`/`thinking:` unset in copied agent definitions. Pin one only when the task demands it, saying why.",
+		title: "Dispatch subagents on the least capable tier that fits",
+		markers: ["dispatch each subagent on the least capable tier that fits", "no other model pin unless the task demands that exact model"],
+		body: [
+			"Dispatch each subagent on the least capable tier that fits: cheap for routine work (status/CI checks, mail routing, codegen, renames, fixtures, Explore lookups, wizard runs), standard for tickets, strong for design, hard bugs and review.",
+			"A tier the profile sets → pass its `provider/model` from the tier line as `model`; unset → no override, inheriting the session's model and thinking.",
+			"No other model pin unless the task demands that exact model, saying why; leave `model:`/`thinking:` unset in copied agent definitions.",
+		].join("\n"),
 	},
 	{
 		id: "main-thread-writes",
@@ -143,6 +152,7 @@ export const CORE_RULES: CoreRule[] = [
 			"Main owns decisions and writes the code; delegate reading and waiting, inlining only one targeted check.",
 			"Codebase questions or pre-edit orientation (references, consumers, patterns, rules) → one combined Explore brief stating breadth; web and long docs → Researcher; browser → Browser; hard bug → Diagnoser. Run independent readers in parallel.",
 			"General-purpose subagents only make small, fully specified mechanical writes (codegen, renames, fixtures) or `/implement-spec` tickets; one writer per change; open reading goes to Explore or Researcher.",
+			"Finish a design still being shaped in main (one spec file) before building; then one fresh, non-fork agent gets only the spec path, never a resumed fork. A two-repo change: one agent builds the first repo, then ports it to the second. A mid-build requirement waits for the next batch unless it invalidates the current one.",
 			"Filter bulk output before reading; subagent reports ≤12 lines; verify a claim with one targeted check.",
 			"Run the repo's checks while working; the verify gate reviews once, at ship.",
 		].join("\n"),
@@ -272,6 +282,22 @@ export function disabledRuleGaps(settings: Record<string, unknown> | undefined, 
 	);
 }
 
+/**
+ * The tier line the `subagent-dispatch` rule carries: each tier the active
+ * profile declares, resolved to `provider/model` (and thinking), so a dispatch
+ * can pass it as `model`. Empty when the profile declares no tier.
+ */
+export function dispatchTierLine(resolved: ResolvedProfile): string {
+	const profile = resolved.profile;
+	if (profile === undefined) return "";
+	const entries = tierChoices(profile).flatMap(({ tier, choice }) => {
+		if (choice === undefined || Object.keys(profile.tiers[tier] ?? {}).length === 0) return [];
+		const thinking = choice.thinkingLevel === undefined ? "" : ` (thinking ${choice.thinkingLevel})`;
+		return [`${tier} \`${choice.provider}/${choice.model}\`${thinking}`];
+	});
+	return entries.length === 0 ? "" : `Tiers here: ${entries.join(", ")}.`;
+}
+
 /** Sections this run should carry: tag → body. */
 export function activeSections(
 	rule: CoreRule,
@@ -297,9 +323,12 @@ export default function coreRulesExtension(pi: PiLike): void {
 		const context = settings.dedup ? contextText(options.contextFiles) : "";
 		const subagent = typeof options.customPrompt === "string" && options.customPrompt.includes(SUBAGENT_MARKER);
 
+		const tierLine = dispatchTierLine(activeProfile(pi.getSettings()));
+
 		for (const rule of CORE_RULES) {
 			if ((!subagent || SUBAGENT_RULES.has(rule.id)) && activeSections(rule, settings, context, role)) {
-				if (options.sections[rule.tag] !== rule.body) options.sections[rule.tag] = rule.body;
+				const body = rule.id === "subagent-dispatch" && tierLine !== "" ? `${rule.body}\n${tierLine}` : rule.body;
+				if (options.sections[rule.tag] !== body) options.sections[rule.tag] = body;
 			} else if (rule.tag in options.sections) {
 				// Turning a section off must remove it, not leave a stale copy
 				// from an earlier turn or another handler in the chain.

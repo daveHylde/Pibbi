@@ -1,14 +1,15 @@
 #!/bin/bash
-# herr-nilsson's and lille-gubben's inboxes: their messages land in a mail folder, never typed into their pane.
+# Any herdr agent session's inbox: its messages land in a mail folder, never typed into its pane.
 # `herdr agent prompt` types into the target's input field, so a message arriving while the user writes there
 # would be sent along with their half-written text. The reader picks mail up without touching the editor: Pibbi's
 # nilsson-inbox extension, a harness Stop hook (stop-hook) or a background `wait`.
 #
-#   mail.sh claim <name>        make <name>'s mailbox and mark this herdr pane ($HERDR_PANE_ID) as its reader
+#   mail.sh claim <name>        make <name>'s mailbox (any herdr agent name) and mark this herdr pane as its reader
 #   mail.sh send <to> <text…>   deliver to <to>'s mailbox when it has one, else `herdr agent prompt <to> <text>`
+#                               (exit 3, `agent_blocked`, when <to> shows an open selection dialog: never answered)
 #   mail.sh take <name>         print and remove <name>'s waiting messages, oldest first, a blank line between
 #   mail.sh wait <name> [secs]  block until <name> has mail, then take it; after secs without mail exit 0, silent
-#   mail.sh stop-hook           Stop hook: block the stop with this pane's mail as the reason
+#   mail.sh stop-hook           Stop hook: block the stop with the mail of every mailbox this pane reads as the reason
 #
 # Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` (the reader's pane ID) and
 # tmp/, new/, cur/: a message is written to tmp/, renamed into new/, and taken by renaming it into cur/.
@@ -17,7 +18,7 @@ set -uo pipefail
 root="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/mail"
 
 usage() {
-  sed -n '7,11p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '7,12p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -41,6 +42,8 @@ case "$cmd" in
   claim)
     [ $# -eq 1 ] || usage
     [ -n "${HERDR_PANE_ID:-}" ] || { echo "mail.sh: HERDR_PANE_ID is not set (run inside herdr)" >&2; exit 1; }
+    # A herdr agent name ([a-z][a-z0-9_-]*), or a ci-watch box (ci-<pane ID>, its upper case kept): one plain folder.
+    [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || { echo "mail.sh: '$1' is not a valid mailbox name" >&2; exit 2; }
     mkdir -p "$root/$1/tmp" "$root/$1/new" "$root/$1/cur"
     printf '%s\n' "$HERDR_PANE_ID" >"$root/$1/pane"
     ;;
@@ -53,6 +56,12 @@ case "$cmd" in
       name="$(date +%s%N).$$.$RANDOM.msg"
       printf '%s' "$text" >"$root/$to/tmp/$name" && mv "$root/$to/tmp/$name" "$root/$to/new/$name"
     else
+      # A prompt typed into an open selection dialog answers it as free text; refuse instead, as `agent_blocked`.
+      if herdr agent read "$to" --source visible 2>/dev/null | tail -n 15 | grep -Eq 'to navigate|Enter to select|enter to confirm'; then
+        echo "agent_blocked: $to has a selection dialog open; not sent" >&2
+        echo agent_blocked
+        exit 3
+      fi
       herdr agent prompt "$to" "$text"
     fi
     ;;
@@ -72,12 +81,14 @@ case "$cmd" in
   stop-hook)
     cat >/dev/null
     [ -n "${HERDR_PANE_ID:-}" ] || exit 0
+    all=""
     for pane in "$root"/*/pane; do
       [ -f "$pane" ] && [ "$(cat "$pane")" = "$HERDR_PANE_ID" ] || continue
       msgs=$(take "$(dirname "$pane")")
-      [ -n "$msgs" ] && jq -nc --arg r "$msgs" '{decision: "block", reason: $r}'
-      exit 0
+      [ -n "$msgs" ] && all="${all:+$all$'\n\n'}$msgs"
     done
+    [ -n "$all" ] && jq -nc --arg r "$all" '{decision: "block", reason: $r}'
+    exit 0
     ;;
   *) usage ;;
 esac

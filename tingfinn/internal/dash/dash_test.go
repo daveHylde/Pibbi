@@ -2,6 +2,7 @@ package dash
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -57,21 +58,38 @@ const (
 		`{"number":42,"title":"Add feature","author":{"login":"erin"},"mergeStateStatus":"BEHIND","autoMergeRequest":{"enabledAt":"x"},"reviewDecision":"APPROVED","commits":{"nodes":[]},"reviewThreads":{"nodes":[]}},` +
 		`{"number":43,"title":"Fix bug","author":{"login":"bob"},"mergeStateStatus":"BLOCKED","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},"reviewThreads":{"nodes":[{"isResolved":false}]}},` +
 		`{"number":44,"title":"Orphan","author":{"login":"carl"},"mergeStateStatus":"CLEAN","commits":{"nodes":[]},"reviewThreads":{"nodes":[]}}]}}}}`
-	nilssonJSON = `{"version":1,"repo":"o/r","end_goal":"ship the dashboard","merge_mode":{"mode":"safe-only","set_at":"2026-12-18"},
-"waiting":[{"tab":"kid-a","what":"approve the schema","unblocks":"kid-a on #5"}],
-"kids":[{"name":"kid-a","issue":5,"title":"Overview tab","state":"working","pr":43,"asks":"build it","next":"write tests"},
- {"name":"grill-search","role":"spec","title":"Search","state":"grilling"}],
-"plan":[{"item":"actions","parallel_with":["docs"]}]}`
+	// The board's curated layer: herr-nilsson's decisions file and the
+	// dispatcher's sessions file, rendered as one board.
+	decisionsJSON = `{"version":1,"repo":"o/r","goal":"ship the dashboard","merge_mode":{"mode":"safe-only","set_at":"2026-12-18"},
+"waiting":[{"tab":"kid-a","what":"approve the schema","unblocks":"kid-a on #5","since":"2020-01-01T00:00:00Z","mail":"kid-a 2020-01-01 schema question"}],
+"upcoming":[{"what":"wizard: stripe keys","waits_for":"kid-a PR #43 merged"}],
+"plan":[{"item":"actions","parallel_with":["docs"]}],
+"adopted":[{"name":"stray-fix","title":"Hotfix login","state":"working"}]}`
+	sessionsJSON = `{"version":1,"repo":"o/r",
+"kids":[{"name":"kid-a","issue":5,"title":"Overview tab","state":"working","pr":43,"asks":"build it","next":"write tests","tab":"kid-a","inbox":"kid-a"},
+ {"name":"grill-search","role":"spec","title":"Search","state":"grilling"}]}`
 )
+
+// boardFiles writes the decisions and sessions files into dir; "" leaves one out.
+func boardFiles(t *testing.T, dir, decisions, sessions string) (string, string) {
+	t.Helper()
+	dp, sp := filepath.Join(dir, "o_r.decisions.json"), filepath.Join(dir, "o_r.sessions.json")
+	for p, body := range map[string]string{dp: decisions, sp: sessions} {
+		if body == "" {
+			continue
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dp, sp
+}
 
 func overviewTest(t *testing.T) (*Model, *fakeRunner, *fakeHerdr) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", dir)
-	path := filepath.Join(dir, "o_r.nilsson.json")
-	if err := os.WriteFile(path, []byte(nilssonJSON), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	dp, sp := boardFiles(t, dir, decisionsJSON, sessionsJSON)
 	td := filepath.Join(dir, "merge-train", "o_r")
 	if err := os.MkdirAll(td, 0o755); err != nil {
 		t.Fatal(err)
@@ -87,7 +105,7 @@ func overviewTest(t *testing.T) (*Model, *fakeRunner, *fakeHerdr) {
 		"issue list --state open --label needs-triage": `[{"number":9,"title":"Untriaged thing"}]`,
 	}}
 	h := &fakeHerdr{}
-	m := New(gh.New(f, "o/r"), "o/r", path)
+	m := New(gh.New(f, "o/r"), "o/r", dp, sp)
 	m.herdr = nilsson.Herdr{Run: h.run}
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 60})
 	drive(t, m, m.Init())
@@ -179,23 +197,6 @@ func TestDashActions(t *testing.T) {
 		t.Errorf("enter did not focus the tab: %v", h.calls)
 	}
 
-	selectRow(t, m, "#43 Fix bug")
-	key(t, m, "e")
-	if !confirming(m) {
-		t.Fatal("enqueue did not ask")
-	}
-	key(t, m, "y")
-	if !h.has("agent prompt lille-gubben-r user: enqueue #43") {
-		t.Errorf("enqueue did not reach lille-gubben: %v", h.calls)
-	}
-
-	selectRow(t, m, "#42 Add feature (erin)")
-	key(t, m, "x")
-	key(t, m, "y")
-	if f.called("pr merge 42 --disable-auto") != 1 || !h.has("agent prompt lille-gubben-r user: dequeued #42") {
-		t.Errorf("dequeue: gh %v, herdr %v", f.writes(), h.calls)
-	}
-
 	selectRow(t, m, "#42 Add feature (erin)")
 	key(t, m, "enter")
 	if f.called("browse 42") != 1 {
@@ -206,7 +207,7 @@ func TestDashActions(t *testing.T) {
 func TestDashWithoutNilsson(t *testing.T) {
 	f := &fakeRunner{empty: true}
 	h := &fakeHerdr{}
-	m := New(gh.New(f, "o/r"), "o/r", "")
+	m := New(gh.New(f, "o/r"), "o/r", "", "")
 	m.herdr = nilsson.Herdr{Run: h.run}
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
@@ -237,9 +238,163 @@ func TestDashMergeMode(t *testing.T) {
 		t.Fatal("merge mode did not ask")
 	}
 	key(t, m, "y")
-	if !h.has("agent prompt lille-gubben-r user: merge mode none") {
-		t.Errorf("merge mode did not reach lille-gubben: %v", h.calls)
+	if !h.has("agent prompt herr-nilsson-r user: merge mode none (set in the decisions file)") {
+		t.Errorf("merge mode note did not reach herr-nilsson: %v", h.calls)
 	}
+	d := readJSON(t, m.ov.decisions)
+	mm, _ := d["merge_mode"].(map[string]any)
+	if mm["mode"] != "none" || mm["set_at"] != time.Now().Format("2006-01-02") {
+		t.Errorf("decisions file merge_mode = %v", d["merge_mode"])
+	}
+	if d["goal"] != "ship the dashboard" || d["version"] != float64(1) {
+		t.Errorf("decisions file lost its other fields: %v", d)
+	}
+	if m.ov.doc.MergeMode.Mode != "none" {
+		t.Errorf("board still shows merge mode %q", m.ov.doc.MergeMode.Mode)
+	}
+}
+
+// t with no decisions file yet writes one holding the mode and the repo.
+func TestDashMergeModeNewFile(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	if err := os.Remove(m.ov.decisions); err != nil {
+		t.Fatal(err)
+	}
+	m.ovFiles(true)
+	key(t, m, "t")
+	key(t, m, "enter")
+	key(t, m, "y")
+	d := readJSON(t, m.ov.decisions)
+	if mm, _ := d["merge_mode"].(map[string]any); mm["mode"] != "all" || d["repo"] != "o/r" || d["version"] != float64(1) {
+		t.Errorf("new decisions file = %v", d)
+	}
+}
+
+// t without --decisions has nowhere to write the mode and says so.
+func TestDashMergeModeNoFile(t *testing.T) {
+	m, _, h := overviewTest(t)
+	m.ov.decisions = ""
+	key(t, m, "t")
+	key(t, m, "enter")
+	key(t, m, "y")
+	if !m.statusErr || !strings.Contains(m.status, "--decisions") {
+		t.Errorf("status = %q (err %v)", m.status, m.statusErr)
+	}
+	if h.has("agent prompt herr-nilsson-r user: merge mode") {
+		t.Errorf("mode note sent though nothing was written: %v", h.calls)
+	}
+}
+
+func readJSON(t *testing.T, path string) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v map[string]any
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// fakeGate writes a ready-gate.sh that logs its arguments, prints out and
+// exits with code; it returns the script and its log.
+func fakeGate(t *testing.T, out string, code int) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	script, log := filepath.Join(dir, "ready-gate.sh"), filepath.Join(dir, "gate.log")
+	body := fmt.Sprintf("#!/bin/sh\necho \"$*\" >> %q\nprintf '%%s\\n' %q\necho oops >&2\nexit %d\n", log, out, code)
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return script, log
+}
+
+// e runs the ready gate with --yes, the user's override of the merge mode,
+// and shows its outcome; no model is asked.
+func TestDashEnqueueRunsTheGate(t *testing.T) {
+	m, _, h := overviewTest(t)
+	gate, log := fakeGate(t, "queued #43: CI green, no open threads", 0)
+	m.ReadyGate = gate
+	selectRow(t, m, "#43 Fix bug")
+	key(t, m, "e")
+	if !confirming(m) {
+		t.Fatal("enqueue did not ask")
+	}
+	key(t, m, "y")
+	if got := mustRead(t, log); got != "--yes 43\n" {
+		t.Errorf("gate ran with %q", got)
+	}
+	if m.statusErr || m.status != "queued #43: CI green, no open threads" {
+		t.Errorf("status = %q (err %v)", m.status, m.statusErr)
+	}
+	if h.has("agent prompt") {
+		t.Errorf("enqueue messaged an agent: %v", h.calls)
+	}
+
+	m.ReadyGate, _ = fakeGate(t, "not-ready #43: CI: build failing; 1 unresolved review threads", 1)
+	selectRow(t, m, "#43 Fix bug")
+	key(t, m, "e")
+	key(t, m, "y")
+	if !m.statusErr || m.status != "not-ready #43: CI: build failing; 1 unresolved review threads" {
+		t.Errorf("status = %q (err %v)", m.status, m.statusErr)
+	}
+
+	m.ReadyGate, _ = fakeGate(t, "", 2)
+	selectRow(t, m, "#43 Fix bug")
+	key(t, m, "e")
+	key(t, m, "y")
+	if !m.statusErr || !strings.Contains(m.status, "oops") {
+		t.Errorf("a failed gate shows %q (err %v)", m.status, m.statusErr)
+	}
+
+	m.ReadyGate = ""
+	selectRow(t, m, "#43 Fix bug")
+	key(t, m, "e")
+	key(t, m, "y")
+	if !m.statusErr || !strings.Contains(m.status, "--train") {
+		t.Errorf("no gate shows %q (err %v)", m.status, m.statusErr)
+	}
+}
+
+// x turns auto-merge off and tells the PR's owner it is back: the session
+// listing it (into its inbox when claimed), else herr-nilsson.
+func TestDashDequeueTellsTheOwner(t *testing.T) {
+	m, f, h := overviewTest(t)
+	selectRow(t, m, "#42 Add feature (erin)")
+	key(t, m, "x")
+	key(t, m, "y")
+	if f.called("pr merge 42 --disable-auto") != 1 || !h.has("agent prompt herr-nilsson-r user: pulled #42 off the train (auto-merge off); it is back with you") {
+		t.Errorf("unowned dequeue: gh %v, herdr %v", f.writes(), h.calls)
+	}
+
+	m.ov.doc.Owners = map[int]string{42: "worker-b"}
+	m.ovRebuild()
+	selectRow(t, m, "#42 Add feature (erin)")
+	key(t, m, "x")
+	key(t, m, "y")
+	if !h.has("agent prompt worker-b user: pulled #42") {
+		t.Errorf("owners entry not told: %v", h.calls)
+	}
+
+	m.ov.doc.Owners = nil
+	m.ov.doc.Kids[2].PR = 42 // stray-fix, adopted
+	m.ovRebuild()
+	selectRow(t, m, "#42 Add feature (erin)")
+	key(t, m, "x")
+	key(t, m, "y")
+	if !h.has("agent prompt stray-fix user: pulled #42") {
+		t.Errorf("adopted owner not told: %v", h.calls)
+	}
+
+	box := claimBox(t, "kid-a")
+	m.ov.doc.Kids[0].PR = 42
+	m.ovRebuild()
+	selectRow(t, m, "#42 Add feature (erin)")
+	key(t, m, "x")
+	key(t, m, "y")
+	inboxHolds(t, box, "user: pulled #42 off the train (auto-merge off); it is back with you")
 }
 
 func TestDashAutoMergeOffTrain(t *testing.T) {
@@ -383,9 +538,6 @@ func TestDashMessageGoesToHerrNilssonOnly(t *testing.T) {
 	if m.modal != nil {
 		t.Error("N still opens a message")
 	}
-	if h.has("agent prompt lille-gubben-r") {
-		t.Errorf("a user message went to lille-gubben: %v", h.calls)
-	}
 }
 
 // M names the selected row, so herr-nilsson knows which task the user asks
@@ -418,26 +570,28 @@ func TestDashMessageAboutRow(t *testing.T) {
 	}
 }
 
-// With inboxes claimed, M lands in herr-nilsson's and e in lille-gubben's:
-// nothing is typed into a pane where the user may be writing.
+// With inboxes claimed, M lands in herr-nilsson's and x's note in the owning
+// kid's: nothing is typed into a pane where the user may be writing.
 func TestDashMessageInboxes(t *testing.T) {
 	m, _, h := overviewTest(t)
-	lg, hn := claimBox(t, "lille-gubben-r"), claimBox(t, "herr-nilsson-r")
+	kid, hn := claimBox(t, "kid-a"), claimBox(t, "herr-nilsson-r")
 	m.cur = -1
 	key(t, m, "M")
 	key(t, m, "to the boss")
 	key(t, m, "ctrl+s")
-	selectRow(t, m, "#43 Fix bug")
-	key(t, m, "e")
+	m.ov.doc.Kids[0].PR = 42
+	m.ovRebuild()
+	selectRow(t, m, "#42 Add feature (erin)")
+	key(t, m, "x")
 	key(t, m, "y")
 	if h.has("agent prompt") {
 		t.Errorf("a message was typed into a pane: %v", h.calls)
 	}
-	inboxHolds(t, lg, "user: enqueue #43")
+	inboxHolds(t, kid, "user: pulled #42 off the train (auto-merge off); it is back with you")
 	inboxHolds(t, hn, "to the boss")
 }
 
-// A PR nobody in lille-gubben's JSON holds is dangling, in red; one a kid,
+// A PR nobody on the board files holds is dangling, in red; one a kid,
 // the owners map, a waiting item or the train holds names its owner.
 func TestDashDanglingPRs(t *testing.T) {
 	m, _, _ := overviewTest(t)
@@ -447,12 +601,23 @@ func TestDashDanglingPRs(t *testing.T) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
 	}
-	m.ov.doc.Owners = map[int]string{44: "lille-gubben"}
+	m.ov.doc.Owners = map[int]string{44: "spec7-owner"}
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "#44 Orphan (carl) · ready, owner lille-gubben") {
+	if s := screenText(m); !strings.Contains(s, "#44 Orphan (carl) · ready, owner spec7-owner") {
 		t.Errorf("owners entry not shown:\n%s", s)
 	}
+	// The merge train's order: the owners entry comes before an adopted session listing the PR.
+	m.ov.doc.Kids[2].PR = 44 // stray-fix, adopted
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "#44 Orphan (carl) · ready, owner spec7-owner") {
+		t.Errorf("adopted session shown before the owners entry:\n%s", s)
+	}
 	m.ov.doc.Owners = nil
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "#44 Orphan (carl) · ready, owner stray-fix") {
+		t.Errorf("adopted session not shown as owner:\n%s", s)
+	}
+	m.ov.doc.Kids[2].PR = 0
 	m.ov.doc.Waiting = append(m.ov.doc.Waiting, nilsson.Waiting{Tab: "herr-nilsson-r", What: "close #44?", PR: 44})
 	m.ovRebuild()
 	if s := screenText(m); !strings.Contains(s, "#44 Orphan (carl) · ready, owner waiting on you") {
@@ -461,7 +626,7 @@ func TestDashDanglingPRs(t *testing.T) {
 	m.ov.doc = nil
 	m.ovRebuild()
 	if s := screenText(m); strings.Contains(s, "dangling") {
-		t.Errorf("dangling without lille-gubben's JSON:\n%s", s)
+		t.Errorf("dangling without the board files:\n%s", s)
 	}
 }
 
@@ -489,12 +654,82 @@ func TestDashNoDirectWorkerMessage(t *testing.T) {
 	}
 }
 
+// reads decisions and sessions files: herr-nilsson's decisions and the
+// dispatcher's sessions render as one board.
+func TestDashReadsDecisionsAndSessionsFiles(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	s := screenText(m)
+	for _, want := range []string{
+		"▶ [2] kid-a: approve the schema", // waiting, from the decisions file
+		"1. actions (parallel with docs)", // plan, from the decisions file
+		"● [2] kid-a · Overview tab",      // a kid, from the sessions file
+		"#43 Fix bug (bob) · CI failing, 1 open threads, owner kid-a",
+		"? stray-fix (no tab) · Hotfix login", // an adopted kid, from the decisions file
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("board missing %q:\n%s", want, s)
+		}
+	}
+	snap := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
+	snap.herdr = m.herdr
+	out := snap.Snapshot()
+	for _, want := range []string{"goal: ship the dashboard", "merge mode: safe-only (set 2026-12-18)",
+		"● [2] kid-a · working · #5 Overview tab · working · PR #43",
+		"stray-fix (no tab) · adopted · Hotfix login · working", "1. actions (parallel with docs)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("snapshot missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// A missing board file renders as empty, not as an error.
+func TestDashMissingBoardFileIsEmpty(t *testing.T) {
+	for _, c := range []struct{ name, decisions, sessions, want, gone string }{
+		{"no sessions file", decisionsJSON, "", "▶ [2] kid-a: approve the schema", "Overview tab"},
+		{"no decisions file", "", sessionsJSON, "● [2] kid-a · Overview tab", "Waiting on you ·"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("XDG_STATE_HOME", dir)
+			dp, sp := boardFiles(t, dir, c.decisions, c.sessions)
+			m := New(gh.New(&fakeRunner{empty: true}, "o/r"), "o/r", dp, sp)
+			m.herdr = nilsson.Herdr{Run: (&fakeHerdr{}).run}
+			m.Update(tea.WindowSizeMsg{Width: 120, Height: 60})
+			drive(t, m, m.Init())
+			s := screenText(m)
+			if !strings.Contains(s, c.want) || strings.Contains(s, c.gone) {
+				t.Errorf("want %q without %q:\n%s", c.want, c.gone, s)
+			}
+			for _, bad := range []string{"✘", "no such file", "waiting for"} {
+				if strings.Contains(s, bad) {
+					t.Errorf("missing file shows %q:\n%s", bad, s)
+				}
+			}
+		})
+	}
+}
+
+// A board file tingfinn cannot read shows its error instead of the board.
+func TestDashBoardFileErrorShows(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", dir)
+	dp, sp := boardFiles(t, dir, decisionsJSON, `{"version":2}`)
+	m := New(gh.New(&fakeRunner{empty: true}, "o/r"), "o/r", dp, sp)
+	m.herdr = nilsson.Herdr{Run: (&fakeHerdr{}).run}
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 60})
+	drive(t, m, m.Init())
+	if s := screenText(m); !strings.Contains(s, "o_r.sessions.json: schema version 2, tingfinn reads 1") {
+		t.Errorf("board file error not shown:\n%s", s)
+	}
+}
+
 func TestSnapshot(t *testing.T) {
 	m, _, _ := overviewTest(t)
-	m2 := New(m.c, "o/r", m.ov.path)
+	m2 := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
 	m2.herdr = m.herdr
 	s := m2.Snapshot()
-	for _, want := range []string{"# tingfinn · o/r · herr-nilsson-r", "## Waiting on you", "▶ [2] kid-a: approve the schema",
+	for _, want := range []string{"# tingfinn · o/r · herr-nilsson-r", "## Waiting on you", "▶ [2] kid-a: approve the schema", "kid-a on #5 · waited", "from mail: kid-a 2020-01-01 schema question",
+		"## Upcoming", "wizard: stripe keys · waits for kid-a PR #43 merged",
 		"## Tabs", "● [2] kid-a · working", "## Open PRs", "! #44 Orphan (carl) · dangling: no owner, ready",
 		"## Merge train", "1. #42 Add feature", "## Needs triage", "#9 Untriaged thing", "## Plan ahead",
 		// What the screen leaves out, agents still read here.
@@ -720,7 +955,7 @@ func TestQuitStopsTheTrainOnlyAfterAConfirmWhenPRsAreQueued(t *testing.T) {
 	}
 }
 
-// The dashboard's first card is lille-gubben's capacity, its loads as bars,
+// The dashboard's first card is herr-nilsson's capacity.sh, its loads as bars,
 // red on hold; the snapshot leads with its line. Without --capacity there is none.
 func TestDashCapacityLine(t *testing.T) {
 	m, _, _ := overviewTest(t)
@@ -749,7 +984,7 @@ func TestDashCapacityLine(t *testing.T) {
 		!strings.Contains(r, "CAPACITY  ▲ hold") || !strings.Contains(r, "heavy ███████ 2/2 +1") || !strings.Contains(r, "hold (heavy line)") {
 		t.Errorf("first row = %s, want the hold card", r)
 	}
-	m2 := New(m.c, "o/r", m.ov.path)
+	m2 := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
 	m2.herdr, m2.CapacityScript, m2.capacity = m.herdr, "cap.sh", m.capacity
 	if s := m2.Snapshot(); !strings.HasPrefix(s, "# tingfinn · o/r · herr-nilsson-r\ncapacity: heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)\n") {
 		t.Errorf("snapshot does not lead with the capacity line:\n%s", s)
@@ -804,5 +1039,74 @@ func TestOpenPRsReadsLabels(t *testing.T) {
 	prs, err := gh.New(f, "o/r").OpenPRs(context.Background())
 	if err != nil || len(prs) != 1 || !prs[0].HasLabel("needs-human") || prs[0].HasLabel("ui") {
 		t.Errorf("OpenPRs = %+v, %v", prs, err)
+	}
+}
+
+// pi renames a session's tab after its title; a waiting row still finds the
+// tab by the agent name running in it.
+func TestDashWaitingRowFindsRenamedTab(t *testing.T) {
+	m, _, h := overviewTest(t)
+	m.ov.doc.Waiting[0].Tab = "kid-a"
+	m.ov.tabs[""][1].Label = "Overview tab: build it"
+	m.ovRebuild()
+	s := screenText(m)
+	if !strings.Contains(s, "▶ [2] Overview tab: build it: approve the schema") {
+		t.Errorf("row lost its tab after the rename:\n%s", s)
+	}
+	selectRow(t, m, "approve the schema")
+	key(t, m, "enter")
+	if !h.has("tab focus w:t2") {
+		t.Errorf("enter did not focus the renamed tab: %v", h.calls)
+	}
+}
+
+// A waiting row whose tab is not live is flagged, so a bare script path
+// with nowhere to run it stands out.
+func TestDashWaitingRowFlagsMissingTab(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.ov.doc.Waiting[0].Tab = "wizard: gone"
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "▶ wizard: gone (no live tab): approve the schema") {
+		t.Errorf("row with no live tab was not flagged:\n%s", s)
+	}
+}
+
+// A tab left open after its session finished or its agent exited is flagged,
+// so it stands out from the live ones.
+func TestDashFinishedSessionTabIsFlagged(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.ov.doc.Kids[0].State = "done"
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "finished, close the tab") {
+		t.Errorf("finished session's tab was not flagged:\n%s", s)
+	}
+	m.ov.doc.Kids[0].State = "working"
+	m.ov.tabs[""][1].Agents = nil
+	m.ov.tabs[""][1].Label = "kid-a"
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "[2] kid-a · agent gone") {
+		t.Errorf("tab without its agent was not flagged:\n%s", s)
+	}
+}
+
+func mustRead(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// t whose note cannot reach herr-nilsson still set the mode, and says both.
+func TestDashMergeModeTellFails(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.herdr = nilsson.Herdr{Run: func(context.Context, ...string) ([]byte, error) { return nil, errors.New("herdr down") }}
+	key(t, m, "t")
+	key(t, m, "down")
+	key(t, m, "enter")
+	key(t, m, "y")
+	if !m.statusErr || !strings.Contains(m.status, "merge mode none set, but telling herr-nilsson-r failed: herdr down") {
+		t.Errorf("status = %q (err %v)", m.status, m.statusErr)
 	}
 }

@@ -1,0 +1,207 @@
+# Cases for test/ready-gate.test.ts: the merge-train skill's ready gate decides what happens to a ready PR.
+# Each test_ function runs in its own bash with $T a fresh temp dir and $GATE the script.
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+# A fake gh answering from fixtures in $T/gh (view-N.json, runs.json, threads.json, files-N.txt, issue-N.json),
+# applying -q/--jq as gh does, and logging every call to $T/gh.log. herr-nilsson-r's inbox is claimed, so
+# mail.sh delivers there; a fake herdr logs to $T/herdr.log.
+setup_gate() {
+  mkdir -p "$T/bin" "$T/gh" "$T/agent/herr-nilsson" "$T/state/herr-nilsson/mail/herr-nilsson-r/"{tmp,new,cur}
+  echo w1:p1 >"$T/state/herr-nilsson/mail/herr-nilsson-r/pane"
+  echo '{"nameWithOwner":"o/r"}' >"$T/gh/repo.json"
+  cat >"$T/bin/gh" <<'EOF'
+#!/bin/bash
+echo "$*" >>"$T/gh.log"
+q=. f=""
+args=("$@")
+for i in "${!args[@]}"; do case ${args[$i]} in -q | --jq) q=${args[$((i + 1))]} ;; esac; done
+case "$1 $2" in
+  "repo view") f=repo.json ;;
+  "pr view") f="view-$3.json" ;;
+  "run list") [ -f "$T/gh/fail-runs" ] && exit 1; f=runs.json ;;
+  "api graphql") f=threads.json ;;
+  "issue view") f="issue-$3.json" ;;
+  "pr diff") cat "$T/gh/files-$3.txt"; exit 0 ;;
+  "pr merge") [ -f "$T/gh/fail-merge" ] && exit 1; exit 0 ;;
+  *) exit 0 ;;
+esac
+[ -f "$T/gh/$f" ] && jq -r "$q" "$T/gh/$f"
+EOF
+  printf '#!/bin/bash\necho "$*" >>"$T/herdr.log"\n' >"$T/bin/herdr"
+  chmod +x "$T/bin/gh" "$T/bin/herdr"
+  ready_pr 12
+  mode all
+}
+
+# mode M: the decisions file's merge mode
+mode() { echo "{\"version\":1,\"merge_mode\":{\"mode\":\"$1\",\"set_at\":\"2026-12-20\"}}" >"$T/agent/herr-nilsson/o_r.decisions.json"; }
+
+# ready_pr N [branch] [label…]: PR N, CI green on its head, no unresolved thread, touching docs/a.md
+ready_pr() {
+  local n=$1 branch=${2:-spec/7-thing}
+  shift $(($# < 2 ? $# : 2))
+  jq -n --argjson n "$n" --arg b "$branch" --args '{number: $n, title: "Thing", url: "https://github.com/o/r/pull/\($n)",
+    headRefOid: "sha\($n)", headRefName: $b, labels: [$ARGS.positional[] | {name: .}], closingIssuesReferences: []}' \
+    "$@" >"$T/gh/view-$n.json"
+  echo '[{"databaseId":1,"workflowName":"CI","status":"completed","conclusion":"success","createdAt":"2026-12-20T10:00:00Z"}]' >"$T/gh/runs.json"
+  threads true true
+  echo docs/a.md >"$T/gh/files-$n.txt"
+  echo '{"labels":[]}' >"$T/gh/issue-7.json"
+}
+
+# threads RESOLVED…: the PR's review threads, true or false each
+threads() {
+  printf '%s\n' "$@" | jq -n '{data: {repository: {pullRequest: {reviewThreads: {nodes: [inputs | {isResolved: .}]}}}}}' >"$T/gh/threads.json"
+}
+
+run_gate() {
+  OUT=$(cd "$T" && PATH="$T/bin:$PATH" XDG_STATE_HOME="$T/state" PI_CODING_AGENT_DIR="$T/agent" bash "$GATE" "$@" 2>&1)
+  CODE=$?
+}
+
+inbox() { cat "$T/state/herr-nilsson/mail/herr-nilsson-r/new/"*.msg 2>/dev/null; }
+queued() { grep -qx 'pr merge 12 --squash --auto' "$T/gh.log"; }
+
+test_queues_a_green_pr_under_all() {
+  setup_gate
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
+  queued || fail "did not queue #12: $(cat "$T/gh.log")"
+  [[ $OUT == "queued #12"* ]] || fail "stdout: $OUT"
+  [ -z "$(inbox)" ] || fail "mailed herr-nilsson: $(inbox)"
+}
+
+test_asks_herr_nilsson_under_none() {
+  setup_gate
+  mode none
+  run_gate 12
+  [ "$CODE" = 3 ] || fail "exit $CODE, not decide (3): $OUT"
+  queued && fail "queued #12 under none"
+  [[ $OUT == "decide #12"* ]] || fail "stdout: $OUT"
+  inbox | grep -q '^decide: merge #12?' || fail "no decide mail: $(inbox)"
+}
+
+test_no_decisions_file_counts_as_none() {
+  setup_gate
+  rm "$T/agent/herr-nilsson/o_r.decisions.json"
+  run_gate 12
+  [ "$CODE" = 3 ] || fail "exit $CODE, not decide (3): $OUT"
+  queued && fail "queued #12 with no merge mode"
+  true
+}
+
+test_asks_for_a_risky_pr_under_safe_only() {
+  setup_gate
+  mode safe-only
+  printf '%s\n' docs/a.md db/migrations/0042_add_col.sql >"$T/gh/files-12.txt"
+  run_gate 12
+  [ "$CODE" = 3 ] || fail "exit $CODE, not decide (3): $OUT"
+  queued && fail "queued a migration under safe-only"
+  inbox | grep -q '^decide: merge #12?.*db/migrations/0042_add_col.sql' || fail "decide mail lacks the risky path: $(inbox)"
+}
+
+test_queues_a_docs_only_pr_under_safe_only() {
+  setup_gate
+  mode safe-only
+  printf '%s\n' docs/a.md README.md >"$T/gh/files-12.txt"
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
+  queued || fail "did not queue a docs-only PR"
+}
+
+test_every_built_in_risky_path_is_risky_under_safe_only() {
+  setup_gate
+  mode safe-only
+  local f
+  for f in src/Migrations/20261220_Init.cs .github/workflows/ci.yml infra/main.tf deploy/app.yaml Dockerfile \
+    package.json bun.lock go.sum src/Api/Api.csproj src/auth/login.ts config/secrets.yaml .env.production; do
+    echo "$f" >"$T/gh/files-12.txt"
+    : >"$T/gh.log"
+    run_gate 12
+    [ "$CODE" = 3 ] || fail "$f: exit $CODE, not decide (3): $OUT"
+  done
+}
+
+test_routes_needs_human_on_the_spec_to_verify_whatever_the_mode() {
+  setup_gate
+  echo '{"labels":[{"name":"needs-human"}]}' >"$T/gh/issue-7.json"
+  run_gate 12
+  [ "$CODE" = 4 ] || fail "exit $CODE, not verify (4): $OUT"
+  queued && fail "queued a needs-human PR"
+  [[ $OUT == "verify #12"* ]] || fail "stdout: $OUT"
+  [ -z "$(inbox)" ] || fail "mailed herr-nilsson: $(inbox)"
+}
+
+test_routes_needs_human_on_the_pr_or_a_closed_issue_to_verify() {
+  setup_gate
+  ready_pr 12 fix-typo needs-human
+  run_gate 12
+  [ "$CODE" = 4 ] || fail "PR label: exit $CODE, not verify (4): $OUT"
+  ready_pr 12 fix-typo
+  jq '.closingIssuesReferences = [{number: 9}]' "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"
+  echo '{"labels":[{"name":"needs-human"}]}' >"$T/gh/issue-9.json"
+  run_gate 12
+  [ "$CODE" = 4 ] || fail "closed issue's label: exit $CODE, not verify (4): $OUT"
+  queued && fail "queued a needs-human PR"
+  true
+}
+
+test_lists_what_is_missing() {
+  setup_gate
+  echo '[{"databaseId":5,"workflowName":"CI","status":"completed","conclusion":"failure","createdAt":"2026-12-20T10:00:00Z"},
+    {"databaseId":6,"workflowName":"Lint","status":"in_progress","conclusion":null,"createdAt":"2026-12-20T10:00:00Z"}]' >"$T/gh/runs.json"
+  threads true false false
+  run_gate 12
+  [ "$CODE" = 1 ] || fail "exit $CODE, not not-ready (1): $OUT"
+  queued && fail "queued a red PR"
+  [[ $OUT == "not-ready #12"* ]] || fail "stdout: $OUT"
+  [[ $OUT == *"CI 5 completed/failure"* ]] || fail "failing check not named: $OUT"
+  [[ $OUT == *"Lint 6 in_progress/-"* ]] || fail "pending check not named: $OUT"
+  [[ $OUT == *"2 unresolved review threads"* ]] || fail "thread count not named: $OUT"
+}
+
+test_yes_overrides_the_mode() {
+  setup_gate
+  mode none
+  run_gate --yes 12
+  [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
+  queued || fail "--yes did not queue #12"
+  [ -z "$(inbox)" ] || fail "mailed herr-nilsson: $(inbox)"
+}
+
+test_yes_does_not_pass_needs_human_or_a_red_pr() {
+  setup_gate
+  ready_pr 12 spec/7-thing needs-human
+  run_gate 12 --yes
+  [ "$CODE" = 4 ] || fail "needs-human: exit $CODE, not verify (4): $OUT"
+  ready_pr 12
+  threads false
+  run_gate --yes 12
+  [ "$CODE" = 1 ] || fail "open thread: exit $CODE, not not-ready (1): $OUT"
+  queued && fail "--yes queued past needs-human or a red PR"
+  true
+}
+
+test_a_failed_queue_or_bad_arguments_exit_2() {
+  setup_gate
+  touch "$T/gh/fail-merge"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "failed merge: exit $CODE, not 2: $OUT"
+  run_gate
+  [ "$CODE" = 2 ] || fail "no PR: exit $CODE, not 2: $OUT"
+  run_gate 12 --bogus
+  [ "$CODE" = 2 ] || fail "unknown flag: exit $CODE, not 2: $OUT"
+  true
+}
+
+test_gh_failing_in_ci_green_exits_2_not_not_ready() {
+  setup_gate
+  touch "$T/gh/fail-runs"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "ci-green.sh could not list runs: exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot list runs"* ]] || fail "stdout/stderr does not say why: $OUT"
+  [[ $OUT == *not-ready* ]] && fail "reported not-ready: $OUT"
+  queued && fail "queued #12"
+  true
+}
