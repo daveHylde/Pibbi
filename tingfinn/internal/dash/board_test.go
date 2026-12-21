@@ -3,6 +3,7 @@ package dash
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -36,9 +37,9 @@ func TestDashCardsCollapseOnANarrowPane(t *testing.T) {
 		apart   [2]string
 		apartOK bool
 	}{
-		{100, []string{"CAPACITY", "MERGE MODE", "MERGE TRAIN", "WORK"}, [2]string{}, false},
-		{60, []string{"CAPACITY", "MERGE MODE"}, [2]string{"MERGE MODE", "MERGE TRAIN"}, true},
-		{30, []string{"CAPACITY"}, [2]string{"CAPACITY", "MERGE MODE"}, true},
+		{100, []string{"CAPACITY", "ACTIONS", "MERGE TRAIN"}, [2]string{}, false},
+		{60, []string{"CAPACITY", "ACTIONS"}, [2]string{"ACTIONS", "MERGE TRAIN"}, true},
+		{30, []string{"CAPACITY"}, [2]string{"CAPACITY", "ACTIONS"}, true},
 	} {
 		m.Update(tea.WindowSizeMsg{Width: c.w, Height: 50})
 		v := ansi.Strip(m.View())
@@ -132,14 +133,24 @@ func TestParseCapacity(t *testing.T) {
 	}
 }
 
-func TestModeCard(t *testing.T) {
+// The merge mode is one row of the merge train card, under its title.
+func TestMergeModeRow(t *testing.T) {
 	m, _, _ := overviewTest(t)
-	for mode, want := range map[string]string{"all": "queues every ready PR", "none": "every PR comes to you", "odd": "■ odd"} {
+	for mode, want := range map[string]string{"all": "■ all · queues every ready PR", "none": "■ none · every PR comes to you", "odd": "■ odd"} {
 		m.ov.doc.MergeMode.Mode, m.ov.doc.MergeMode.SetAt = mode, ""
 		m.ovRebuild()
 		if s := screenText(m); !strings.Contains(s, want) {
 			t.Errorf("mode %s: missing %q:\n%s", mode, want, s)
 		}
+	}
+	m.ov.doc.MergeMode.Mode = "odd"
+	lines := m.trainCard()
+	if len(lines) < 2 || !strings.HasPrefix(ansi.Strip(lines[1]), "■ odd") {
+		t.Errorf("mode is not the train card's second row: %q", lines)
+	}
+	m.ov.doc = nil
+	if lines := m.trainCard(); strings.Contains(ansi.Strip(strings.Join(lines, "\n")), "■ odd") {
+		t.Errorf("mode row without the board files: %q", lines)
 	}
 }
 
@@ -171,20 +182,93 @@ func TestTrainCard(t *testing.T) {
 	}
 }
 
-func TestWorkCard(t *testing.T) {
+// A failed runs call shows on the Actions card, and the next good one clears it.
+func TestActionsLoadError(t *testing.T) {
+	m, f, _ := overviewTest(t)
+	f.fail = "api repos/o/r/actions/runs"
+	drive(t, m, m.ovLoad(false, true))
+	if s := screenText(m); !strings.Contains(s, "ACTIONS  ✘ error") || !strings.Contains(s, "gh failed") {
+		t.Errorf("runs error not shown:\n%s", s)
+	}
+	f.fail = ""
+	drive(t, m, m.ovLoad(false, true))
+	if m.ov.runsErr != "" || len(m.ov.runs) != 1 {
+		t.Errorf("good load: err %q, runs %v", m.ov.runsErr, m.ov.runs)
+	}
+}
+
+func TestPlainTabUnaccounted(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	m.ov.tabs = map[string][]nilsson.Tab{"": {{Pos: 1, Label: "shell"}}}
-	m.ov.prs = nil
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "no agents") || !strings.Contains(s, "PRs loading…") || !strings.Contains(s, "\n! shell ") || !strings.Contains(s, "unaccounted: no owner") {
-		t.Errorf("work card or plain tab:\n%s", s)
+	if s := screenText(m); !strings.Contains(s, "\n! shell ") || !strings.Contains(s, "unaccounted: no owner") {
+		t.Errorf("plain tab:\n%s", s)
 	}
-	m.ov.prs = []gh.OpenPR{}
-	m.ov.tabs[""] = append(m.ov.tabs[""], nilsson.Tab{Pos: 2, Label: "b", Status: "blocked"}, nilsson.Tab{Pos: 3, Label: "d", Status: "done"})
-	m.ov.doc.Plan = append(m.ov.doc.Plan, nilsson.Plan{Item: "more"})
+}
+
+// The Actions card lists the repo's workflow runs worth a look: failures not
+// since fixed (newest first), slow runs, queued runs, then running ones, each
+// with its duration, start time, workflow and PR or branch.
+func TestActionsCard(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	now := time.Date(2026, 12, 21, 22, 0, 0, 0, time.Local)
+	m.now = func() time.Time { return now }
+	at := func(min int) time.Time { return now.Add(time.Duration(min) * time.Minute) }
+	run := func(wf, branch string, pr int, status, concl string, created, started, updated int) gh.Run {
+		return gh.Run{Workflow: wf, Branch: branch, PR: pr, Status: status, Conclusion: concl, Created: at(created), Started: at(started), Updated: at(updated)}
+	}
+	m.ov.runs = []gh.Run{
+		run("CI", "feat/a", 42, "in_progress", "", -4, -4, -1),
+		run("Deploy", "main", 0, "queued", "", -10, -10, -10),
+		run("CI", "main", 0, "in_progress", "", -60, -60, -1),
+		run("Build", "feat/b", 0, "in_progress", "", -20, -20, -1),
+		run("Lint", "feat/y", 0, "completed", "failure", -33, -33, -30),
+		run("Lint", "feat/y", 0, "completed", "failure", -50, -50, -48),
+		run("CI", "feat/z", 0, "completed", "success", -70, -70, -60),
+		run("CI", "feat/z", 0, "completed", "failure", -90, -90, -80),
+		run("CI", "old", 0, "completed", "failure", -2000, -2000, -1990),
+		run("CI", "feat/c", 0, "completed", "cancelled", -5, -5, -4),
+	}
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "no open PRs") || !strings.Contains(s, "▲ 1 blocked  ✔ 1 done") || !strings.Contains(s, "2 steps planned") {
-		t.Errorf("work card:\n%s", s)
+	var got []string
+	for _, l := range m.actionsCard() {
+		got = append(got, ansi.Strip(l))
+	}
+	want := []string{
+		"ACTIONS  ✘1 ▲1 ◌1 ●2",
+		"✘ 3m 21:27 failed Lint feat/y",
+		"▲ 1h00m 21:00 CI main",
+		"◌ 10m 21:50 queued Deploy main",
+		"● 20m 21:40 Build feat/b",
+		"● 4m 21:56 CI #42",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("actions card =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	var many []gh.Run
+	for i := range 9 {
+		many = append(many, run("CI", fmt.Sprintf("b%d", i), 0, "queued", "", -i, -i, -i))
+	}
+	m.ov.runs = many
+	if c := m.actionsCard(); len(c) != 1+actionsMax+1 || ansi.Strip(c[len(c)-1]) != "+3 more" || ansi.Strip(c[1]) != "◌ 8m 21:52 queued CI b8" {
+		t.Errorf("overflow: %q", c)
+	}
+	m.ov.runs = []gh.Run{run("CI", "x", 0, "queued", "", 0, 0, 0)}
+	if c := m.actionsCard(); ansi.Strip(c[1]) != "◌ 0s 22:00 queued CI x" {
+		t.Errorf("just queued: %q", c)
+	}
+	m.ov.runs = []gh.Run{}
+	if c := strings.Join(m.actionsCard(), "\n"); !strings.Contains(ansi.Strip(c), "ACTIONS  ✔ quiet") || !strings.Contains(c, "nothing running or failing") {
+		t.Errorf("quiet card: %q", c)
+	}
+	m.ov.runsErr = "gh: rate limited"
+	if c := ansi.Strip(strings.Join(m.actionsCard(), "\n")); c != "ACTIONS  ✘ error\ngh: rate limited" {
+		t.Errorf("error card: %q", c)
+	}
+	m.ov.runsErr, m.ov.runs = "", nil
+	if c := ansi.Strip(strings.Join(m.actionsCard(), "\n")); c != "ACTIONS  checking…" {
+		t.Errorf("loading card: %q", c)
 	}
 }
 
