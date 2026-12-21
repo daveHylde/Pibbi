@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -34,8 +34,11 @@ test("a failing step: its exit code and stderr are in the log and the marker, an
 	assert.equal(readFileSync(join(dir, "steps", "2.done"), "utf8").trim(), "3");
 });
 
-test("no done marker exists before the step ends, and a rerun appends to the same log", () => {
-	const { dir, log } = run("3", "test ! -e steps/3.done; test ! -e \"$0\"; echo ok");
-	assert.ok(existsSync(join(dir, "steps", "3.done")));
-	assert.match(log, /exit \d+ ===/);
+test("a rerun clears the old marker while it runs and appends to the same log", () => {
+	const { dir } = run("4", "echo first");
+	const r = spawnSync("bash", [STEP, dir, "4", `cat ${dir}/steps/4.done 2>/dev/null || echo no-marker`], { encoding: "utf8" });
+	assert.match(r.stdout, /no-marker/);
+	const log = readFileSync(join(dir, "stage.log"), "utf8");
+	assert.match(log, /first/);
+	assert.equal(log.match(/=== step 4 start/g)?.length, 2);
 });
