@@ -380,7 +380,7 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 		layoutBoard(b, ps, headRow, lines, heads)
 	case board == nil && m.ov.boardErr == "":
 		b.line("board-wait", "loading…", dim)
-	case design:
+	case design && board != nil:
 		b.line("board-none", "no open design issues on the board", dim)
 	case board != nil:
 		b.line("board-none", "no open issues on the board", dim)

@@ -110,7 +110,8 @@ ones go on the `plan`.
   session's tab; on a line with no session tab it does nothing. `e` and `x` act on its PR.
 
   With Pibbi's `designer` role (the sticky role in `${PI_CODING_AGENT_DIR:-~/.pi/agent}/role-state.json`, which
-  `/role` sets; re-read every second) the screen's board keeps only the issues labelled `design` (any case), headed
+  `/role` sets; re-read every second) the screen's board keeps only the issues labelled `design` (any case; a
+  sub-issue's labels are read only when it is on the project itself, and an issue's first 100 labels), headed
   `Priority board · design only`: a design sub-issue whose parent lacks the label stands as its own line under its
   Priority, and Off board is left out. With none, the section says `no open design issues on the board`.
   `snapshot`, herr-nilsson's view, keeps the whole board.

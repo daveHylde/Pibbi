@@ -329,6 +329,15 @@ func TestPriorityBoardDesignerSeesDesignOnly(t *testing.T) {
 	if got := section(m.ovRows(130, false), "Priority board"); len(got) != 2 || got[1] != "no open design issues on the board" {
 		t.Errorf("design board with no design issues =\n%s", strings.Join(got, "\n"))
 	}
+	m.ov.board, m.ov.boardErr = nil, "no project linked"
+	if got := section(m.ovRows(130, false), "Priority board"); len(got) != 2 || got[1] != "board: no project linked" {
+		t.Errorf("design board never read =\n%s", strings.Join(got, "\n"))
+	}
+	m.ov.boardErr = ""
+	if got := section(m.ovRows(130, false), "Priority board"); len(got) != 2 || got[1] != "loading…" {
+		t.Errorf("design board loading =\n%s", strings.Join(got, "\n"))
+	}
+	m.ov.board = boardModel(t).ov.board
 	m.ov.role = "developer"
 	if got := strings.Join(section(m.ovRows(130, false), "Priority board"), "\n"); strings.Contains(got, "design only") || !strings.Contains(got, "#2481") {
 		t.Errorf("developer board is filtered:\n%s", got)
