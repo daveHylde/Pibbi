@@ -1,8 +1,8 @@
 #!/bin/bash
 # capacity.sh: does this machine have headroom for more agent work? Prints one line and a verdict, e.g.
-#   heavy 1/2 busy, 0 waiting, recent wait 0s · cpu psi some avg60 12% · mem avail 35G · agents.slice 21G · sessions 1/3 · verdict: go
+#   heavy 1/2 busy, 0 waiting, recent wait 0s · cpu psi some avg60 12% · mem avail 35G · agents.slice 21G · sessions 1/5 · verdict: go
 # and exits 0 on go, 1 on hold, so `capacity.sh >/dev/null && start-more` works. A hold names its reasons:
-#   … · verdict: hold (heavy line, cpu psi 72%, sessions 3/3)
+#   … · verdict: hold (heavy line, cpu psi 72%, sessions 5/5)
 #
 # Hold when: heavy jobs wait in line for a slot now, or the median wait of the heavy jobs logged in the last
 # 30 minutes (at most the last 10) is over CAPACITY_WAIT_MAX_S (60): gates queueing means more workers only lengthen
@@ -31,7 +31,7 @@
 # whose resets_at is past is stale and ignored).
 #
 # The session cap: CAPACITY_SESSIONS_MAX when set, else the decisions file's "capacity": {"sessions_max": <n>}
-# (herr-nilsson writes it when the user sets a cap, so it outlives a tingfinn restart), else 3.
+# (herr-nilsson writes it when the user sets a cap, so it outlives a tingfinn restart), else 5.
 set -u
 
 ticket=0
@@ -118,7 +118,7 @@ decisions=${CAPACITY_DECISIONS:-}
 [ -n "$decisions" ] || { [ -n "$repo" ] && decisions=$board.decisions.json; }
 sessions_max=${CAPACITY_SESSIONS_MAX:-}
 [ -n "$sessions_max" ] || sessions_max=$(jq -r '.capacity.sessions_max | select(type == "number") | floor | select(. > 0)' "$decisions" 2>/dev/null)
-[ -n "$sessions_max" ] || sessions_max=3
+[ -n "$sessions_max" ] || sessions_max=5
 if [ -n "${CAPACITY_AGENTS:-}" ]; then
   agents=$(cat "$CAPACITY_AGENTS" 2>/dev/null)
 else

@@ -382,6 +382,25 @@ func alive(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
+// StickyRole is Pibbi's sticky role, from role-state.json in the agent
+// directory (${PI_CODING_AGENT_DIR:-~/.pi/agent}); "" when unreadable.
+func StickyRole() string {
+	dir := os.Getenv("PI_CODING_AGENT_DIR")
+	if dir == "" {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".pi", "agent")
+	}
+	var s struct {
+		Role any `json:"role"`
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "role-state.json"))
+	if err != nil || json.Unmarshal(b, &s) != nil {
+		return ""
+	}
+	r, _ := s.Role.(string)
+	return r
+}
+
 // Stamp is a file's change stamp; "" when it does not exist.
 func Stamp(path string) string {
 	fi, err := os.Stat(path)

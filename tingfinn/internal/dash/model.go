@@ -384,7 +384,7 @@ func (m *Model) title() string {
 }
 
 // sessionCap is capacity.sh's: CAPACITY_SESSIONS_MAX (tingfinn passes its
-// environment on to capacity.sh), else the decisions file's, else 3.
+// environment on to capacity.sh), else the decisions file's, else 5.
 func (m *Model) sessionCap() int {
 	if n, err := strconv.Atoi(os.Getenv("CAPACITY_SESSIONS_MAX")); err == nil {
 		return n
@@ -392,7 +392,7 @@ func (m *Model) sessionCap() int {
 	if d := m.ov.doc; d != nil && d.SessionsMax > 0 {
 		return d.SessionsMax
 	}
-	return 3
+	return 5
 }
 
 // View draws the screen: the rows in a pane, the status line, any modal over them.

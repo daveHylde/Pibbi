@@ -32,6 +32,7 @@ const (
 
 type ovState struct {
 	decisions  string // herr-nilsson's decisions file; "" = none
+	role       string // Pibbi's sticky role; "designer" filters the screen's Priority board
 	sessions   string // the dispatcher's sessions file; "" = none
 	doc        *nilsson.Doc
 	docErr     string
@@ -108,6 +109,9 @@ func (m *Model) ovFiles(force bool) bool {
 			m.ov.train = &t
 		}
 		changed = changed || force || was == nil || m.ov.train == nil || was.UpdatedAt != t.UpdatedAt || was.Running != t.Running
+	}
+	if r := nilsson.StickyRole(); r != m.ov.role {
+		m.ov.role, changed = r, true
 	}
 	return changed
 }

@@ -100,6 +100,7 @@ func overviewTest(t *testing.T) (*Model, *fakeRunner, *fakeHerdr) {
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", dir)
 	t.Setenv("CAPACITY_SESSIONS_MAX", "")
+	t.Setenv("PI_CODING_AGENT_DIR", dir) // no role-state.json: the developer's board
 	dp, sp := boardFiles(t, dir, decisionsJSON, sessionsJSON)
 	td := filepath.Join(dir, "merge-train", "o_r")
 	if err := os.MkdirAll(td, 0o755); err != nil {
@@ -223,12 +224,12 @@ func TestDashActions(t *testing.T) {
 }
 
 // The header shows capacity.sh's session cap: CAPACITY_SESSIONS_MAX, else the
-// decisions file's capacity.sessions_max (a malformed one ignored), else 3.
+// decisions file's capacity.sessions_max (a malformed one ignored), else 5.
 func TestDashHeaderShowsSessionCap(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	header := func() string { return strings.SplitN(screenText(m), "\n", 2)[0] }
-	if h := header(); !strings.Contains(h, "tingfinn · o/r · herr-nilsson-r · session cap 3") {
-		t.Errorf("header without a cap = %q, want the default 3", h)
+	if h := header(); !strings.Contains(h, "tingfinn · o/r · herr-nilsson-r · session cap 5") {
+		t.Errorf("header without a cap = %q, want the default 5", h)
 	}
 	setCap := func(v string) {
 		body := strings.Replace(decisionsJSON, `"goal":`, `"capacity":{"sessions_max":`+v+`},"goal":`, 1)
@@ -237,13 +238,13 @@ func TestDashHeaderShowsSessionCap(t *testing.T) {
 		}
 		m.ovFiles(true)
 	}
-	setCap("5")
-	if h := header(); !strings.Contains(h, "session cap 5") {
-		t.Errorf("header = %q, want the file's cap 5", h)
+	setCap("6")
+	if h := header(); !strings.Contains(h, "session cap 6") {
+		t.Errorf("header = %q, want the file's cap 6", h)
 	}
 	m2 := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
 	m2.herdr = m.herdr
-	if s := m2.Snapshot(); !strings.HasPrefix(s, "# tingfinn · o/r · herr-nilsson-r · session cap 5\n") {
+	if s := m2.Snapshot(); !strings.HasPrefix(s, "# tingfinn · o/r · herr-nilsson-r · session cap 6\n") {
 		t.Errorf("snapshot title lacks the cap:\n%s", s)
 	}
 	t.Setenv("CAPACITY_SESSIONS_MAX", "7")
@@ -256,8 +257,8 @@ func TestDashHeaderShowsSessionCap(t *testing.T) {
 		if m.ov.docErr != "" {
 			t.Errorf("cap %s failed the board: %s", bad, m.ov.docErr)
 		}
-		if h := header(); !strings.Contains(h, "session cap 3") {
-			t.Errorf("cap %s: header = %q, want the default 3", bad, h)
+		if h := header(); !strings.Contains(h, "session cap 5") {
+			t.Errorf("cap %s: header = %q, want the default 5", bad, h)
 		}
 	}
 	setCap("4.9")
@@ -1049,7 +1050,7 @@ func TestDashCapacityLine(t *testing.T) {
 	}
 	m2 := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
 	m2.herdr, m2.CapacityScript, m2.capacity = m.herdr, "cap.sh", m.capacity
-	if s := m2.Snapshot(); !strings.HasPrefix(s, "# tingfinn · o/r · herr-nilsson-r · session cap 3\ncapacity: heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)\n") {
+	if s := m2.Snapshot(); !strings.HasPrefix(s, "# tingfinn · o/r · herr-nilsson-r · session cap 5\ncapacity: heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)\n") {
 		t.Errorf("snapshot does not lead with the capacity line:\n%s", s)
 	}
 	m.capacity = func(context.Context, string) (string, bool, error) { return "", false, errors.New("boom") }

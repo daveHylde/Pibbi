@@ -264,6 +264,9 @@ Two presets ship, and `developer` is the default.
 | `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all ten | icons, LSP, DAP, jev |
 | `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `merge-train`, `wizard`, `grill-with-docs`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
 
+With `designer` as your role, tingfinn's Priority board shows only the issues
+labelled `design` (see `tingfinn/README.md`).
+
 - `/role` rotates to the next role, `/role <name>` picks one, `/role list`
   shows every role, marks the active and the default one, and lists any
   problem in the role files.
