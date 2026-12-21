@@ -54,30 +54,39 @@ it by hand.
 Loads the board once (files, herdr, GitHub, capacity) and prints it as Markdown, one `##` heading per section, without
 colour or scrolling, then exits. It keeps what the screen leaves out for agents: the capacity and `merge mode:` lines
 instead of the dashboard, each kid's issue, state, PR, ask and next step on its tab, an **Open PRs** section (every
-open PR with its states and owner, as the Work card marks them), a **Plan ahead** section (plan steps as written) and a
+open PR with its states and owner, marked by its most pressing state: `◌` draft, `✘` conflicts or CI failing, `✎`
+changes requested or open threads, `⏸` held for verification, `⇶` queued, `◐` CI running, `↓` behind main, `✔` ready), a **Plan ahead** section (plan steps as written) and a
 **Merge train** section (state, queue, next to land, last merged and pulled, PRs queued off the train). Takes `--repo`,
 `--decisions` and `--sessions` like the screen. herr-nilsson runs it whenever it needs the overview.
 
 ## What it shows
 
 Read live: the repo's herdr tabs on every `herdr machine list` machine, every open PR with its checks, review and
-merge state, the merge train's `status.json` (from the `merge-train` skill) and the `needs-triage` issues. From the
+merge state, the merge train's `status.json` (from the `merge-train` skill), the `needs-triage` issues and the
+repo's GitHub Actions runs. From the
 board files: the goal (`snapshot` only), the merge mode, what waits on you, the plan, the adopted sessions and the tabs that are yours
 (decisions file); each session's issue and next step and who owns each PR (sessions file).
 
-At the top, a dashboard of cards side by side, as many to a row as the pane holds (four at about 100 columns, two at
+At the top, a dashboard of cards side by side, as many to a row as the pane holds (three at about 100 columns, two at
 60, one when narrower):
 
 - **Capacity** (with `--capacity`): the verdict, `● go` green or `▲ hold` red with its reasons, and bars for heavy
   slots busy (`+n` waiting), CPU pressure, memory in use with the GB free, and implementation sessions against their
   ceiling (`specs k/max`, max the session cap; a done or idle one counts only while its spec PR is open or its issue is on `plan`); green, yellow when close, red past capacity.sh's limits. A line it cannot parse shows as is.
-- **Merge mode** (with the board files): `all` green, `safe-only` yellow, `none` red, what it means and when it was set.
-- **Merge train**: `● running` with its start-to-stop window as a bar, `■ stopped` or `○ never run`; how many are queued and
+- **Actions**: the repo's GitHub Actions runs worth a look, counted in its title (`✘` failing, `▲` slow, `◌` queued,
+  `●` running; `✔ quiet` when none), then up to 6 of them, `+n more` past that: failures first (newest first: a
+  `failure`, `timed_out` or `startup_failure` run under 24h old whose workflow has not run again since on the same PR,
+  else branch), then slow, queued and running runs (oldest first). Each reads its mark, how long it has run (queued:
+  waited; failed: took), when it started (queued: was queued), `queued`/`failed`, the workflow and its `#<PR>` (a
+  merge-queue run's PR from its branch), else its branch. A run is slow past twice the median of its workflow's
+  successful runs in view (at least 5m; 30m when none finished); a run queued 5m or more turns yellow. It costs one
+  REST call per GitHub refresh (`actions/runs`, the 50 newest runs: on a busy repo that is the last half hour or so)
+  and keeps the last result between refreshes; a failed call shows `✘ error` and why. GitHub only: a Gitea backend
+  would need its own runs call.
+- **Merge train**: `● running` with its start-to-stop window as a bar, `■ stopped` or `○ never run`; then, with the
+  board files, the merge mode in one row (`■ all` green, `safe-only` yellow, `none` red, and what it means); how many are queued and
   the next to land, the last merged and pulled, and a yellow `⚠` for each PR with auto-merge on that the train's
   queue lacks.
-- **Work**: tabs counted by agent state, open PRs counted by their most pressing state's mark (`◌` draft, `✘`
-  conflicts or CI failing, `✎` changes requested or open threads, `⏸` held for verification, `⇶` queued, `◐` CI
-  running, `↓` behind main, `✔` ready), and the steps planned.
 
 Then sections: **Waiting on you** (its heading highlighted with the count while anything waits), the **Priority
 board**, **Off board**, **Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage`

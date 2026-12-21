@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,7 +16,7 @@ import (
 )
 
 // The screen's own layout, apart from the snapshot's Markdown: a stats
-// dashboard of cards at the top (capacity, merge mode, merge train, work),
+// dashboard of cards at the top (capacity, GitHub Actions, merge train),
 // then the Priority board's and Off board's lines in columns.
 
 const (
@@ -32,10 +33,7 @@ func (m *Model) dashRows(b *ovBuilder) {
 	if c := m.capacityCard(); c != nil {
 		cards = append(cards, c)
 	}
-	if c := m.modeCard(); c != nil {
-		cards = append(cards, c)
-	}
-	cards = append(cards, m.trainCard(), m.workCard())
+	cards = append(cards, m.actionsCard(), m.trainCard())
 	b.rows = append(b.rows, ovRow{key: "dash", lines: layoutCards(cards, b.w)})
 }
 
@@ -234,15 +232,14 @@ func (m *Model) capacityCard() []string {
 	return lines
 }
 
-// modeCard shows the merge mode in its colour and what it means; nil without the board files.
-func (m *Model) modeCard() []string {
+// modeRow is the merge mode in its colour and what it means; "" without the board files.
+func (m *Model) modeRow() string {
 	d := m.ov.doc
 	if d == nil {
-		return nil
+		return ""
 	}
 	mode := d.MergeMode.Mode
-	var st lipgloss.Style
-	var means string
+	st, means := dim, ""
 	switch mode {
 	case "all":
 		st, means = okSt, "queues every ready PR"
@@ -250,21 +247,16 @@ func (m *Model) modeCard() []string {
 		st, means = warnSt, "queues low-risk only"
 	case "none":
 		st, means = errSt, "every PR comes to you"
-	default:
-		st = dim
 	}
-	lines := []string{cardTitle("merge mode", ""), st.Bold(true).Render("■ " + orDash(mode))}
+	row := st.Bold(true).Render("■ " + orDash(mode))
 	if means != "" {
-		lines = append(lines, dim.Render(means))
+		row += dim.Render(" · " + means)
 	}
-	if d.MergeMode.SetAt != "" {
-		lines = append(lines, dim.Render("set "+d.MergeMode.SetAt))
-	}
-	return lines
+	return row
 }
 
-// trainCard shows the merge train: running or not, its window as a bar, its
-// queue and what it last merged and pulled.
+// trainCard shows the merge train: running or not, the merge mode, its window
+// as a bar, its queue and what it last merged and pulled.
 func (m *Model) trainCard() []string {
 	t := m.ov.train
 	var lines []string
@@ -284,6 +276,9 @@ func (m *Model) trainCard() []string {
 		}
 	default:
 		lines = []string{cardTitle("merge train", warnSt.Render("■ stopped"))}
+	}
+	if r := m.modeRow(); r != "" {
+		lines = slices.Insert(lines, 1, r)
 	}
 	if t != nil {
 		q := fmt.Sprintf("%d queued", len(t.Queue))
@@ -317,55 +312,6 @@ func (m *Model) trainCard() []string {
 		if p.AutoMerge && !m.onTrain(p.Number) {
 			lines = append(lines, warnSt.Render(fmt.Sprintf("⚠ #%d queued, %s", p.Number, why)))
 		}
-	}
-	return lines
-}
-
-// workCard counts the tabs by agent state and the open PRs by their mark.
-func (m *Model) workCard() []string {
-	lines := []string{cardTitle("work", "")}
-	counts := map[string]int{}
-	for _, tabs := range m.ov.tabs {
-		for _, t := range tabs {
-			counts[t.Status]++
-		}
-	}
-	var tabParts []string
-	for _, s := range []string{"blocked", "working", "idle", "done"} {
-		if n := counts[s]; n > 0 {
-			g := agentGlyph(s)
-			tabParts = append(tabParts, g.st.Render(fmt.Sprintf("%s %d %s", g.mark, n, s)))
-		}
-	}
-	if len(tabParts) == 0 {
-		tabParts = []string{dim.Render("no agents")}
-	}
-	lines = append(lines, strings.Join(tabParts, "  "))
-	switch {
-	case m.ov.prs == nil:
-		lines = append(lines, dim.Render("PRs loading…"))
-	case len(m.ov.prs) == 0:
-		lines = append(lines, dim.Render("no open PRs"))
-	default:
-		var order []string
-		marks := map[string]glyph{}
-		n := map[string]int{}
-		for _, p := range m.ov.prs {
-			g := prGlyph(p, p.AutoMerge || m.onTrain(p.Number))
-			if n[g.mark] == 0 {
-				order = append(order, g.mark)
-				marks[g.mark] = g
-			}
-			n[g.mark]++
-		}
-		parts := []string{fmt.Sprintf("%d PRs", len(m.ov.prs))}
-		for _, mk := range order {
-			parts = append(parts, marks[mk].st.Render(fmt.Sprintf("%s%d", mk, n[mk])))
-		}
-		lines = append(lines, strings.Join(parts, " "))
-	}
-	if d := m.ov.doc; d != nil && len(d.Plan) > 0 {
-		lines = append(lines, dim.Render(plural(len(d.Plan), "step")+" planned"))
 	}
 	return lines
 }

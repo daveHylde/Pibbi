@@ -107,6 +107,7 @@ func overviewTest(t *testing.T) (*Model, *fakeRunner, *fakeHerdr) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
+	ago3 := time.Now().Add(-3*time.Minute - 10*time.Second).UTC().Format(time.RFC3339)
 	status := fmt.Sprintf(`{"version":1,"repo":"o/r","updated_at":%q,"running":true,"pid":%d,"queue":[{"pr":42,"title":"Add feature","merge_state":"BEHIND","ci":""}],"next":42,"last_merged":{"pr":40,"at":%q}}`,
 		now, os.Getpid(), now)
 	if err := os.WriteFile(filepath.Join(td, "status.json"), []byte(status), 0o644); err != nil {
@@ -117,6 +118,8 @@ func overviewTest(t *testing.T) (*Model, *fakeRunner, *fakeHerdr) {
 		"issue list --state open --label needs-triage":                                                             `[{"number":9,"title":"Untriaged thing"}]`,
 		"api graphql -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){projectsV2(": projectsJSON,
 		"api graphql -f query=query($owner:String!,$name:String!,$number:Int!":                                     boardJSON,
+		"api repos/o/r/actions/runs": fmt.Sprintf(`{"workflow_runs":[{"id":1,"name":"CI","head_branch":"feat/a","status":"in_progress","created_at":%q,"run_started_at":%q,"updated_at":%q,"pull_requests":[{"number":42}]}]}`,
+			ago3, ago3, ago3),
 	}}
 	h := &fakeHerdr{}
 	m := New(gh.New(f, "o/r"), "o/r", dp, sp)
@@ -130,9 +133,8 @@ func TestDashSections(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	s := screenText(m)
 	for _, want := range []string{
-		"MERGE MODE", "■ safe-only", "queues low-risk only", "set 2026-12-18",
-		"MERGE TRAIN  ● running", "⇶ 1 queued · next #42", "✔ merged #40 · now",
-		"WORK", "● 1 working  ○ 1 idle", "3 PRs ⇶1 ✘1 ✔1", "1 step planned",
+		"ACTIONS  ●1", "● 3m ", " CI #42",
+		"MERGE TRAIN  ● running", "■ safe-only · queues low-risk only", "⇶ 1 queued · next #42", "✔ merged #40 · now",
 		"▶ Waiting on you · 1", "▶ [2] kid-a: approve the schema",
 		"Priority board     progress  session      PR",
 		"High · 1", "▶ #5 Overview tab  ●○○ 1/3  ● kid-a [2]  #43 CI ✗  with you: approve the",
@@ -148,7 +150,7 @@ func TestDashSections(t *testing.T) {
 	// The tabs show no status text and no next step; the train is on the dashboard.
 	for _, gone := range []string{"ship the dashboard", "next: the train", "next: kid-a fixes CI", "· idle", "· working", "next: write tests",
 		"merge mode:", "Merge train\n", "next to land", "[1] herr-nilsson-r", "Tabs\n", "Open PRs", "Plan ahead",
-		"Current activity", "Upcoming", "#7 Keys", "Cards"} {
+		"Current activity", "Upcoming", "#7 Keys", "Cards", "MERGE MODE", "WORK", "1 step planned", "set 2026-12-18"} {
 		if strings.Contains(s, gone) {
 			t.Errorf("overview still shows %q:\n%s", gone, s)
 		}
@@ -279,7 +281,7 @@ func TestDashWithoutNilsson(t *testing.T) {
 	if strings.Contains(s, "Waiting on you") {
 		t.Errorf("nilsson section without its file:\n%s", s)
 	}
-	for _, want := range []string{"Priority board", "board: no open project linked to o/r", "no open PRs", "MERGE TRAIN  ○ never run"} {
+	for _, want := range []string{"Priority board", "board: no open project linked to o/r", "ACTIONS  ✔ quiet", "MERGE TRAIN  ○ never run"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -501,7 +503,7 @@ func TestDashScrollReachesBothEnds(t *testing.T) {
 		t.Errorf("last row not in view:\n%s", s)
 	}
 	m.cur = m.selectable(0, 1)
-	if s := screenText(m); !strings.Contains(s, "MERGE MODE") {
+	if s := screenText(m); !strings.Contains(s, "■ safe-only") {
 		t.Errorf("merge mode not in view at the first row:\n%s", s)
 	}
 }
@@ -917,7 +919,7 @@ func (f *fakeRunner) writes() []string {
 	defer f.mu.Unlock()
 	var out []string
 	for _, c := range f.calls {
-		if !strings.Contains(c, " list ") && !strings.HasPrefix(c, "api graphql") {
+		if !strings.Contains(c, " list ") && !strings.HasPrefix(c, "api graphql") && !strings.HasPrefix(c, "api repos/") {
 			out = append(out, c)
 		}
 	}

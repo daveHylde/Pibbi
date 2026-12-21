@@ -19,7 +19,7 @@ import (
 // writers know: herr-nilsson's decisions file (--decisions: goal, merge mode,
 // waiting on you, plan, adopted sessions) and the dispatcher's sessions file
 // (--sessions: sessions, PR owners). Everything else is read live: herdr tabs, open PRs, the merge train's
-// status.json and needs-triage issues.
+// status.json, needs-triage issues and the GitHub Actions runs.
 
 // Refresh cadence: files are checked every tick and redraw on change; herdr
 // on this machine every ovLocalEvery ticks, other machines and GitHub every
@@ -49,7 +49,9 @@ type ovState struct {
 	herdrErr map[string]string        // by machine label; "machines" = the machine list
 	prs      []gh.OpenPR
 	prsErr   string
-	prsRead  bool          // the open PRs were read once
+	prsRead  bool     // the open PRs were read once
+	runs     []gh.Run // the newest workflow runs; nil until read
+	runsErr  string
 	board    []forge.Issue // the priority board; nil until read
 	boardErr string
 	triage   []gh.TriageIssue
@@ -179,6 +181,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 			defer cancel()
 			prs, err := c.OpenPRs(cx)
 			tri, terr := c.TriageIssues(cx)
+			runs, rerr := c.WorkflowRuns(cx)
 			var board []forge.Issue
 			var berr error
 			if fb != nil {
@@ -200,6 +203,12 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 				}
 				if terr == nil {
 					m.ov.triage = tri
+				}
+				m.ov.runsErr = ""
+				if rerr != nil {
+					m.ov.runsErr = oneLine(rerr.Error())
+				} else {
+					m.ov.runs = runs
 				}
 				m.ovRebuild()
 				return nil
