@@ -47,7 +47,7 @@ function run(fake: Fake, env: Record<string, string> = {}, args: string[] = [], 
 	if (fake.agents !== undefined) fs.writeFileSync(agents, fake.agents);
 	const r = spawnSync("bash", [SCRIPT, ...args], {
 		cwd,
-		env: { ...process.env, CAPACITY_PROC: proc, CAPACITY_HEAVY_DIR: heavy, CAPACITY_HEAVY_LOG: log, CAPACITY_CGROUP: cg, CAPACITY_AGENTS: agents, CAPACITY_NOW: String(NOW), CAPACITY_ORDERS: "/nonexistent/orders.md", CAPACITY_DECISIONS: "/nonexistent/decisions.json", HEAVY_SLOTS: "2", ...env },
+		env: { ...process.env, CAPACITY_PROC: proc, CAPACITY_HEAVY_DIR: heavy, CAPACITY_HEAVY_LOG: log, CAPACITY_CGROUP: cg, CAPACITY_AGENTS: agents, CAPACITY_NOW: String(NOW), CAPACITY_ORDERS: "/nonexistent/orders.md", CAPACITY_DECISIONS: "/nonexistent/decisions.json", CAPACITY_USAGE: "/nonexistent/usage.json", HEAVY_SLOTS: "2", ...env },
 		encoding: "utf8",
 	});
 	fs.rmSync(T, { recursive: true, force: true });
@@ -184,7 +184,7 @@ test("capacity.sh leaves out sessions when the agent list is unreadable", () => 
 });
 
 test("capacity.sh leaves out what it cannot read and never fails", () => {
-	const r = spawnSync("bash", [SCRIPT], { env: { ...process.env, CAPACITY_PROC: "/nonexistent", CAPACITY_HEAVY_DIR: "/nonexistent", CAPACITY_CGROUP: "/nonexistent", CAPACITY_AGENTS: "/nonexistent" }, encoding: "utf8" });
+	const r = spawnSync("bash", [SCRIPT], { env: { ...process.env, CAPACITY_PROC: "/nonexistent", CAPACITY_HEAVY_DIR: "/nonexistent", CAPACITY_CGROUP: "/nonexistent", CAPACITY_AGENTS: "/nonexistent", CAPACITY_USAGE: "/nonexistent" }, encoding: "utf8" });
 	assert.equal(r.stdout.trim(), "verdict: go");
 	assert.equal(r.status, 0);
 	assert.equal(r.stderr, "");
