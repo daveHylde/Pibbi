@@ -192,7 +192,7 @@ test("herr-nilsson asks 'start spec #n?' and appends it to plan on yes; a standa
 	const hn = HN();
 	assert.match(hn, /\*\*No spec starts unasked\.\*\* On `spec #<n> ready`, put `start spec #<n>\? <title>, Priority <level or unset>` to the user as a queue item with your recommendation; on their yes append it to the decisions file's `plan` \(Files\), as `<title> \(#<n>\)` with a `short` of 1-3 words, in Priority order\. The user saying "implement spec #<n>" is the yes/);
 	assert.match(hn, /A \*\*standalone ticket\*\* \(ready-for-agent, no parent spec\) needs no permission: append it to `plan` as you find it/);
-	assert.match(hn, /The dispatcher starts each `plan` item by its first `#<n>` while capacity\.sh says go, as an implementation session `spec<n>-owner` in a work tab of its own, labelled `#<n> <short>` \(the first 3 words of the title without a `short`\); you never start an implementation session or check capacity yourself/);
+	assert.match(hn, /The dispatcher starts each `plan` item by its first `#<n>` while capacity\.sh says go and no open issue blocks it \(`blocked_by`\), as an implementation session `spec<n>-owner` in a work tab of its own, labelled `#<n> <short>` \(the first 3 words of the title without a `short`\); you never start an implementation session or check capacity yourself/);
 	assert.match(hn, /\*\*Ready-for-agent issues are for `plan`\*\* \(the string `docs\/agents\/triage-labels\.md` maps the `triage` skill's roles to; `ready-for-agent` when the repo has no mapping\)/);
 	assert.match(hn, /\*\*You take the user through every other open issue\*\*: needs-triage, needs-info, ready-for-human, unlabelled/);
 	assert.match(hn, /\*\*Make it a spec\*\* → start a spec session for it/);
