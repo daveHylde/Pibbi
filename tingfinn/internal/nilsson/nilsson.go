@@ -125,7 +125,6 @@ type After struct {
 // Plan is work not yet started, in run order.
 type Plan struct {
 	Item         string   `json:"item"`
-	Short        string   `json:"short,omitempty"` // 1-3 words; the session's tab is "#<n> <short>"
 	ParallelWith []string `json:"parallel_with,omitempty"`
 }
 

@@ -107,6 +107,18 @@ test("dispatch.sh starts the next plan item on go: a tab labelled #<n> <short>, 
 	assert.deepEqual(o.inbox(), []);
 });
 
+test("dispatch.sh labels a tab #<n> alone with no short or title, and skips a short that is not a string", () => {
+	const o = org();
+	o.set({ kids: [{ name: "spec60-owner", role: "implementation", issue: 60, state: "working" }], prs: [{ number: 61, headRefName: "spec/60-x", state: "OPEN" }] });
+	assert.equal(o.run().code, 0);
+	assert.ok(o.herdr().includes(`tab create --workspace w1 --cwd ${o.repo} --label #60 --no-focus`), "no plan item, no title: the bare #<n>");
+	assert.equal(o.read().kids[0].tab, "#60");
+	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec60-owner" }] });
+	fs.writeFileSync(o.decisions, JSON.stringify({ version: 1, repo: "o/x", plan: [{ item: "Odd short here (#62)", short: 3 }] }));
+	assert.equal(o.run().code, 0);
+	assert.ok(o.herdr().includes(`tab create --workspace w1 --cwd ${o.repo} --label #62 Odd short here --no-focus`), "a number short is ignored: the title's words");
+});
+
 test("dispatch.sh holds on hold: nothing starts and the sessions file is unchanged", () => {
 	const o = org();
 	const kid = { name: "spec7-owner", role: "implementation", issue: 7, branch: "spec/7-snapshot", pr: 44, tab: "spec7-owner", inbox: "spec7-owner", state: "working" };

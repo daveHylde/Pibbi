@@ -105,7 +105,7 @@ start() { # start N WS LABEL: tab LABEL, agent and kickoff for spec N's session 
 }
 
 round() {
-  local agents ws tabs prs dec ses now recent board unknown n name kind title new
+  local agents ws tabs prs dec ses now recent board unknown n name kind title label new
   agents=$(herdr agent list 2>&1) || { say "herdr agent list: $agents"; return 1; }
   ws=$(jq -r --arg n "$notify" '[.result.agents[] | select(.name == $n) | .workspace_id][0] // empty' <<<"$agents") || return 1
   if [ -z "$ws" ]; then
