@@ -11,10 +11,10 @@
 - [x] #368 human-action + secret steps (merged; step.sh --human / --secret --to, <dir>/running = "<id> <pid>")
 - [x] #369 failure + mail hold (merged; plan op fix, step.fix, inbox wizard-<slug>, wizardHolds)
 - [x] #370 resume + list + abort mail (merged; `aborted: wizard <slug> at step <id>…`)
-- [ ] #371 skill + docs — in flight, worktree ~/repos/Pibbi.371-wizard-skill-docs
+- [x] #371 skill + docs (merged)
 
 ## Next step
-Draft PR #372. Merge #371 when its implementer reports, smoke-test wizard mode in a live herdr tab (temp PIBBI_WIZARD_STATE), then verify_gate. Edit spec #333 stories 28-29 on GitHub once the PR merges.
+Draft PR #372. Side job first: #373 (herr-nilsson's order; worktree ~/repos/Pibbi.373-dispatcher-guards, own PR, mail done: with it). Then smoke-test wizard mode in a live herdr tab (temp PIBBI_WIZARD_STATE), then verify_gate, PR body, ready gate.
 - For the PR body: secret steps reject multi-line or >=4095-byte values (no PEM keys); a sink's own errors are discarded; nothing was run in a live herdr tab yet.
 
 ## Decisions
@@ -23,3 +23,7 @@ Draft PR #372. Merge #371 when its implementer reports, smoke-test wizard mode i
 
 ## Open decisions
 none
+
+## After merge: edit spec #333 on GitHub
+28. As an implementation session that needs user steps, I want to start a wizard with `wizard_start`, giving it a goal, a brief and my agent name, so that a wizard agent plans the steps, I author no script and the user does them in a `wizard:<slug>` tab.
+29. As an implementation session, I want the wizard to mail me `done: wizard <slug>: <outcome>` when it finishes, or `aborted: wizard <slug> at step <id>` when the user stops it, so that I check and relay the result, or report what is left and that `/wizard resume <slug>` continues it.
