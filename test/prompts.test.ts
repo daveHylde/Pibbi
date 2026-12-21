@@ -192,7 +192,7 @@ test("herr-nilsson asks 'start spec #n?' and appends it to plan on yes; a standa
 	const hn = HN();
 	assert.match(hn, /\*\*No spec starts unasked\.\*\* On `spec #<n> ready`, put `start spec #<n>\? <title>, Priority <level or unset>` to the user as a queue item with your recommendation; on their yes append it to the decisions file's `plan` \(Files\), as `<title> \(#<n>\)` with a `short` of 1-3 words, in Priority order\. The user saying "implement spec #<n>" is the yes/);
 	assert.match(hn, /A \*\*standalone ticket\*\* \(ready-for-agent, no parent spec\) needs no permission: append it to `plan` as you find it/);
-	assert.match(hn, /The dispatcher starts each `plan` item by its first `#<n>` while capacity\.sh says go, as an implementation session `spec<n>-owner` in a work tab of its own, labelled `#<n> <short>` \(the first 3 words of the title without a `short`\); you never start an implementation session or check capacity yourself/);
+	assert.match(hn, /The dispatcher starts each `plan` item by its first `#<n>` while capacity\.sh says go and no open issue blocks it \(`blocked_by`\), as an implementation session `spec<n>-owner` in a work tab of its own, labelled `#<n> <short>` \(the first 3 words of the title without a `short`\); you never start an implementation session or check capacity yourself/);
 	assert.match(hn, /\*\*Ready-for-agent issues are for `plan`\*\* \(the string `docs\/agents\/triage-labels\.md` maps the `triage` skill's roles to; `ready-for-agent` when the repo has no mapping\)/);
 	assert.match(hn, /\*\*You take the user through every other open issue\*\*: needs-triage, needs-info, ready-for-human, unlabelled/);
 	assert.match(hn, /\*\*Make it a spec\*\* → start a spec session for it/);
@@ -286,7 +286,7 @@ test("herr-nilsson claims an inbox, keeps a slim ledger, writes the decisions fi
 	assert.doesNotMatch(body, /agent prompt herr-nilsson-<repo>/);
 	assert.match(body, /\*\*The ledger\*\* `<owner_repo>\.md`, yours alone and slim: the end goal, the merge mode with the date it was set, each session's address \(agent name, machine, tab, inbox\) and each decision taken \(who, what, why, date\)\. No per-session state log: live state is on the board/);
 	assert.match(body, /\*\*The decisions file\*\* `<owner_repo>\.decisions\.json` .*: `goal`, `merge_mode`, `waiting`, `upcoming`, `plan`, `adopted`, `yours` \(the tabs the user marked theirs\) and `capacity`\. \*\*You are its only writer\*\*, except tingfinn's `t`, which rewrites only its `merge_mode`\. Rewrite it whole each time \(write a temp file, then `mv`\): re-read the file from disk first and keep its `merge_mode` as it stands there, never one you remember, so a mode the user set with `t` survives/);
-	assert.match(body, /When the user sets a cap on implementation sessions, write it as `"capacity": \{"sessions_max": <n>\}` and keep it on every rewrite: capacity\.sh reads it \(default 5\) and tingfinn's header shows it, so it outlives a tingfinn restart; only the user's word sets or changes it\./);
+	assert.match(body, /When the user sets a cap on implementation sessions, write it as `"capacity": \{"sessions_max": <n>\}` and keep it on every rewrite: capacity\.sh reads it \(default 10\) and tingfinn's header shows it, so it outlives a tingfinn restart; only the user's word sets or changes it\./);
 	assert.match(body, /Dropping it is how you cancel its session: once that session's agent is gone, the dispatcher restarts it only while its item is on `plan` or its spec PR \(`spec\/<n>-…`\) is open, and otherwise drops it from the sessions file\./);
 	assert.match(body, /\*\*The sessions file\*\* `<owner_repo>\.sessions\.json`: .* The dispatcher alone writes it; you read it/);
 	assert.match(body, /\*\*Context\.\*\* You have no handoff threshold: a long run compacts\. A compaction may drop this skill's text from your context: after one, re-read this file and the ledger before anything else \(Pibbi's inbox extension reminds you\)/);
@@ -314,7 +314,7 @@ test("herr-nilsson acts on tingfinn's tab transitions: asks the user once to ado
 	assert.match(body, /`tab "<label>" waits on the user …`: a wizard tab or a blocked agent no `waiting` row names → add it to `waiting`/);
 	assert.match(body, /`agent gone from tab …`: restart its work or, when it is finished, close the tab/);
 	assert.match(body, /`finished <name> …`: close its tab \(`herdr tab close <tab>`\) once its work is merged or dropped/);
-	assert.match(body, /`incident: stalled …`: act \(start the plan's next item, unblock a session\) or put it in `waiting`; never leave it/);
+	assert.match(body, /`incident: stalled …`: act \(unblock a session, or get a plan item's open blockers worked on: the dispatcher starts no blocked item\) or put it in `waiting`; never leave it/);
 	assert.match(body, /herdr agent prompt <name> "From herr-nilsson-<repo>: you now report to herr-nilsson-<repo>\. First run <mail> claim <name>, your inbox; mail herr-nilsson only decide:, waiting:, stuck: and done: with <mail> send herr-nilsson-<repo> 'from <name>: …', and never ask or notify the user\. When your PR is ready, run <merge-train skill dir>\/ready-gate\.sh <pr> instead of merging/);
 	assert.match(body, /Then add it to the decisions file's `adopted` \(`name`, `tab`, `inbox` its name/);
 });

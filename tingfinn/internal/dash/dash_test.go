@@ -226,12 +226,12 @@ func TestDashActions(t *testing.T) {
 }
 
 // The header shows capacity.sh's session cap: CAPACITY_SESSIONS_MAX, else the
-// decisions file's capacity.sessions_max (a malformed one ignored), else 5.
+// decisions file's capacity.sessions_max (a malformed one ignored), else 10.
 func TestDashHeaderShowsSessionCap(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	header := func() string { return strings.SplitN(screenText(m), "\n", 2)[0] }
-	if h := header(); !strings.Contains(h, "tingfinn · o/r · herr-nilsson-r · session cap 5") {
-		t.Errorf("header without a cap = %q, want the default 5", h)
+	if h := header(); !strings.Contains(h, "tingfinn · o/r · herr-nilsson-r · session cap 10") {
+		t.Errorf("header without a cap = %q, want the default 10", h)
 	}
 	setCap := func(v string) {
 		body := strings.Replace(decisionsJSON, `"goal":`, `"capacity":{"sessions_max":`+v+`},"goal":`, 1)
@@ -259,8 +259,8 @@ func TestDashHeaderShowsSessionCap(t *testing.T) {
 		if m.ov.docErr != "" {
 			t.Errorf("cap %s failed the board: %s", bad, m.ov.docErr)
 		}
-		if h := header(); !strings.Contains(h, "session cap 5") {
-			t.Errorf("cap %s: header = %q, want the default 5", bad, h)
+		if h := header(); !strings.Contains(h, "session cap 10") {
+			t.Errorf("cap %s: header = %q, want the default 10", bad, h)
 		}
 	}
 	setCap("4.9")
@@ -1033,12 +1033,12 @@ func TestDashCapacityLine(t *testing.T) {
 		t.Errorf("capacity card without --capacity:\n%s", screenText(m))
 	}
 	m.CapacityScript = "cap.sh"
-	hold := false
+	hold, usage := false, "unknown"
 	m.capacity = func(_ context.Context, script string) (string, bool, error) {
 		if hold {
 			return "heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)", true, nil
 		}
-		return "heavy 0/2 busy, 0 waiting · verdict: go", false, nil
+		return "heavy 0/2 busy, 0 waiting · usage window " + usage + " · verdict: go", false, nil
 	}
 	m.ovRebuild()
 	if s := screenText(m); !strings.Contains(s, "CAPACITY  checking…") {
@@ -1048,6 +1048,14 @@ func TestDashCapacityLine(t *testing.T) {
 	if s := screenText(m); !strings.Contains(s, "CAPACITY  ● go") || !strings.Contains(s, "heavy ░░░░░░░ 0/2") {
 		t.Errorf("no capacity card:\n%s", s)
 	}
+	if s := screenText(m); !strings.Contains(s, "usage window unknown") {
+		t.Errorf("an unknown usage window is not shown:\n%s", s)
+	}
+	usage = "34%"
+	drive(t, m, m.ovLoad(false, true))
+	if s := screenText(m); !strings.Contains(s, "5h    ██░░░░░ 34%") {
+		t.Errorf("no usage window bar:\n%s", s)
+	}
 	hold = true
 	drive(t, m, m.ovLoad(false, true))
 	if r := ansi.Strip(strings.Join(m.rows[0].lines, "\n")); m.rows[0].key != "dash" ||
@@ -1056,7 +1064,7 @@ func TestDashCapacityLine(t *testing.T) {
 	}
 	m2 := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
 	m2.herdr, m2.CapacityScript, m2.capacity = m.herdr, "cap.sh", m.capacity
-	if s := m2.Snapshot(); !strings.HasPrefix(s, "# tingfinn · o/r · herr-nilsson-r · session cap 5\ncapacity: heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)\n") {
+	if s := m2.Snapshot(); !strings.HasPrefix(s, "# tingfinn · o/r · herr-nilsson-r · session cap 10\ncapacity: heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)\n") {
 		t.Errorf("snapshot does not lead with the capacity line:\n%s", s)
 	}
 	m.capacity = func(context.Context, string) (string, bool, error) { return "", false, errors.New("boom") }

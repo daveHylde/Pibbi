@@ -110,6 +110,7 @@ type capacityLine struct {
 	hasMem, hasAgents          bool
 	sessions, sessionsMax      int
 	hasSessions                bool
+	usage                      string // the 5-hour usage window: "34%" or "unknown", "" when the line has none
 	verdict                    string // "go" or "hold (…)"
 }
 
@@ -120,6 +121,7 @@ var (
 	capMemRe     = regexp.MustCompile(`mem avail (\d+)G`)
 	capAgentsRe  = regexp.MustCompile(`agents\.slice (\d+)G`)
 	capSessRe    = regexp.MustCompile(`sessions (\d+)/(\d+)`)
+	capUsageRe   = regexp.MustCompile(`usage window (\d+%|unknown) ·`)
 	capVerdictRe = regexp.MustCompile(`verdict: (.*)$`)
 )
 
@@ -144,6 +146,9 @@ func parseCapacity(s string) (c capacityLine, ok bool) {
 	c.agentsGB, c.hasAgents = num(capAgentsRe, 1)
 	c.sessions, c.hasSessions = num(capSessRe, 1)
 	c.sessionsMax, _ = num(capSessRe, 2)
+	if g := capUsageRe.FindStringSubmatch(s); g != nil {
+		c.usage = g[1]
+	}
 	if g := capVerdictRe.FindStringSubmatch(s); g != nil {
 		c.verdict = g[1]
 	}
@@ -215,6 +220,11 @@ func (m *Model) capacityCard() []string {
 	if c.hasSessions {
 		st := level(float64(c.sessions), float64(c.sessionsMax-1), float64(c.sessionsMax))
 		lines = append(lines, meter("specs", float64(c.sessions)/float64(max(1, c.sessionsMax)), st, fmt.Sprintf("%d/%d", c.sessions, c.sessionsMax)))
+	}
+	if pct, err := strconv.Atoi(strings.TrimSuffix(c.usage, "%")); err == nil {
+		lines = append(lines, meter("5h", float64(pct)/100, level(float64(pct), 50, 70), c.usage))
+	} else if c.usage != "" {
+		lines = append(lines, warnSt.Render("usage window "+c.usage))
 	}
 	var extra []string
 	if c.hasAgents {

@@ -13,7 +13,8 @@
 #     workspace (a spec session herr-nilsson started) is listed with `role: "spec"` while it lives.
 #   - At most one start, while capacity.sh says go: first an implementation session whose agent is gone and that was
 #     not dropped (its old tab, by its `tab` label, closed; then restarted under the same name; it resumes from
-#     RESUME.md), else the first `plan` item whose `#<n>` has no session and no merged `spec/<n>-…` PR. A start is a
+#     RESUME.md), else the first `plan` item whose `#<n>` has no session, no merged `spec/<n>-…` PR and no
+#     open issue blocking it (its `blocked_by` dependencies; unreadable, it waits for the next round). A start is a
 #     tab in the repo's workspace labelled `#<n> <short>` (the plan item's `short`, else the first 3 words of its title,
 #     else of the session's; the session's `tab` is set to it), `herdr agent start spec<n>-owner` in it and the kickoff
 #     prompt; the session then claims its own inbox, spec<n>-owner. A `plan` entry whose `item` is not a string is
@@ -102,8 +103,24 @@ start() { # start N WS LABEL: tab LABEL, agent and kickoff for spec N's session 
   say "started $name for #$n"
 }
 
+unblocked() { # unblocked BOARD: the first of BOARD's plan items whose issue has no open blocker; logs why it skips one
+  local item n out open
+  while read -r item; do
+    n=$(jq -r '.issue' <<<"$item")
+    if ! out=$(gh api "repos/{owner}/{repo}/issues/$n/dependencies/blocked_by?per_page=100" 2>&1) \
+      || ! open=$(jq -er '[.[] | select(.state == "open") | "#\(.number)"] | join(", ")' <<<"$out" 2>/dev/null); then
+      say "could not read the blockers of #$n: $out" >&2
+    elif [ -n "$open" ]; then
+      say "#$n waits: blocked by $open" >&2
+    else
+      printf '%s\n' "$item"
+      return
+    fi
+  done < <(jq -c '.plan[]' <<<"$1")
+}
+
 round() {
-  local agents ws tabs prs dec ses now recent board unknown n name kind title label new
+  local agents ws tabs prs dec ses now recent board unknown n name kind title label new item
   agents=$(herdr agent list 2>&1) || { say "herdr agent list: $agents"; return 1; }
   ws=$(jq -r --arg n "$notify" '[.result.agents[] | select(.name == $n) | .workspace_id][0] // empty' <<<"$agents") || return 1
   if [ -z "$ws" ]; then
@@ -162,17 +179,26 @@ round() {
         plan: ([$plan[] | .issue as $n
           | select([$kids[].issue] | index($n) | not)
           | select(specpr($n).state != "MERGED")
-          | select($n | IN($recent[]) | not)][0])
+          | select($n | IN($recent[]) | not)])
       }') || { say "could not read the board"; return 1; }
 
   # One start a round, while capacity.sh says go.
   kind='' n=''
   if n=$(jq -er '.restart.issue' <<<"$board"); then
     kind=restart label=$(jq -r '.restart.label' <<<"$board")
-  elif n=$(jq -er '.plan.issue' <<<"$board"); then
-    kind=plan title=$(jq -r '.plan.title' <<<"$board") label=$(jq -r '.plan.label' <<<"$board")
+  elif jq -e '.plan | length > 0' <<<"$board" >/dev/null; then
+    kind=plan
   fi
-  if [ -n "$kind" ] && (cd "$checkout" && "$capacity" >/dev/null 2>&1); then
+  if [ -n "$kind" ] && ! (cd "$checkout" && "$capacity" >/dev/null 2>&1); then kind=''; fi
+  if [ "$kind" = plan ]; then # the first item no open issue blocks
+    item=$(unblocked "$board")
+    if [ -n "$item" ]; then
+      n=$(jq -r '.issue' <<<"$item") title=$(jq -r '.title' <<<"$item") label=$(jq -r '.label' <<<"$item")
+    else
+      kind=''
+    fi
+  fi
+  if [ -n "$kind" ]; then
     if [ "$kind" = restart ]; then # the dead session's old tab (its sessions entry's tab, holding no live agent) goes first
       for tab in $(jq -r '.restart.oldtabs[]?' <<<"$board"); do herdr tab close "$tab" >/dev/null 2>&1; done
     fi
