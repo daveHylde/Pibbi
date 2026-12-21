@@ -478,3 +478,13 @@ test("a wizard's mail waits while its agent works on a running step, and arrives
 	h.stop();
 	assert.deepEqual(h.sent, [{ text: "later", options: { deliverAs: "followUp" } }]);
 });
+
+test("an unreadable wizard plan holds no mail back", async () => {
+	const { state, dir, h } = wizardInbox("running", () => false);
+	fs.writeFileSync(path.join(dir, "plan.json"), "{ torn");
+	h.start();
+	mail(state, ["send", "wizard-g", "still arrives"]);
+	await tick();
+	h.stop();
+	assert.equal(h.sent.length, 1);
+});
