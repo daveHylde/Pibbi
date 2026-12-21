@@ -1,6 +1,6 @@
 #!/bin/bash
 # capacity.sh: does this machine have headroom for more agent work? Prints one line and a verdict, e.g.
-#   heavy 1/2 busy, 0 waiting, recent wait 0s · cpu psi some avg60 12% · mem avail 35G · agents.slice 21G · sessions 1/5 · verdict: go
+#   heavy 1/2 busy, 0 waiting, recent wait 0s · cpu psi some avg60 12% · mem avail 35G · agents.slice 21G · sessions 1/5 · usage window 40% · verdict: go
 # and exits 0 on go, 1 on hold, so `capacity.sh >/dev/null && start-more` works. A hold names its reasons:
 #   … · verdict: hold (heavy line, cpu psi 72%, sessions 5/5)
 #
@@ -11,7 +11,8 @@
 # agent is done or idle only while its spec/<n>-… PR is open or #<n> is on herr-nilsson's plan) are at or over
 # the session cap (below): the 5-hour token quota is shared, and the machine signals do not see it; the 5-hour
 # usage window is at or over 100 minus CAPACITY_RESERVE_PCT (30) used, --ticket included, so the user keeps a reserve
-# (the file is CAPACITY_USAGE, below). A signal it cannot read is left out of the line and the verdict; it never fails.
+# (the file is CAPACITY_USAGE, below). A signal it cannot read is left out of the line and the verdict, the usage window excepted:
+# the line then says `usage window unknown`, so a dead guard shows. It never fails.
 #
 # A `- pause: <why>` line in herr-nilsson's standing orders file also holds ("paused"), --ticket included: the user
 # stopped new work. Removing the line resumes. The file is CAPACITY_ORDERS, default
@@ -27,8 +28,8 @@
 # (one for `gh pr list --state open --json headRefName`; unreadable, every session counts), CAPACITY_DECISIONS
 # (herr-nilsson's decisions file, default <owner_repo>.decisions.json beside the orders file), CAPACITY_NOW (epoch seconds, default now),
 # CAPACITY_USAGE (${PI_CODING_AGENT_DIR:-~/.pi/agent}/usage-window.json: {"used_percentage": 0-100, "resets_at": epoch
-# seconds}, the shape of a statusline `rate_limits.five_hour`; a statusline script writes it, and a file
-# whose resets_at is past is stale and ignored).
+# seconds}, the shape of a statusline `rate_limits.five_hour`; the statusline that shows the
+# window writes it; with no such file, or one whose resets_at is past, the window is unknown and holds nothing).
 #
 # The session cap: CAPACITY_SESSIONS_MAX when set, else the decisions file's "capacity": {"sessions_max": <n>}
 # (herr-nilsson writes it when the user sets a cap, so it outlives a tingfinn restart), else 5.
@@ -150,6 +151,8 @@ u=$(jq -r --argjson now "$now" 'select((.resets_at // 0) > $now) | .used_percent
 if [ -n "$u" ]; then
   parts+=("usage window ${u}%")
   [ "$u" -ge $((100 - reserve)) ] && why+=("usage window ${u}%, reserve ${reserve}%")
+else
+  parts+=("usage window unknown")
 fi
 
 # Standing orders: a pause line holds everything, tickets too.

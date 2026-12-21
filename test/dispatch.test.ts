@@ -151,7 +151,7 @@ test("dispatch.sh starts no plan item whose blockers it cannot read, and restart
 	o.failBlockers();
 	const r = o.run();
 	assert.equal(r.code, 0);
-	assert.match(r.out, /blockers of #14: HTTP 502/);
+	assert.match(r.err, /blockers of #14: HTTP 502/);
 	assert.deepEqual(o.herdr(), []);
 
 	o.set({ kids: [{ name: "spec14-owner", role: "implementation", issue: 14, state: "working" }] });
