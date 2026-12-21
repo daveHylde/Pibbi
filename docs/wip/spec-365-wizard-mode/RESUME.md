@@ -8,14 +8,14 @@
 ## Tickets
 - [x] #366 tab + plan + viewer (merged; state dir brief.md/plan.json/panes.json, applyOp gate)
 - [x] #367 step runner (merged; step.sh, stage.log, steps/<id>.done, wizard_run, wizard_done)
-- [ ] #368 human-action + secret steps — in flight, worktree ~/repos/Pibbi.368-wizard-human-secret-steps
-- [ ] #369 failure + mail hold
+- [x] #368 human-action + secret steps (merged; step.sh --human / --secret --to, <dir>/running = "<id> <pid>")
+- [ ] #369 failure + mail hold — in flight, worktree ~/repos/Pibbi.369-wizard-failure-mail-hold
 - [ ] #370 resume + list
 - [ ] #371 skill + docs
 
 ## Next step
-Draft PR #372. Merge #368 when its implementer reports, then #369 → #370 → #371 (one at a time), then verify_gate.
-- For #369: a wizard_run timeout leaves the old command running in the I/O shell; a rerun must not race it.
+Draft PR #372. Merge #369 when its implementer reports, then #370 → #371 (one at a time), then verify_gate.
+- For the PR body: secret steps reject multi-line or >=4095-byte values (no PEM keys); a sink's own errors are discarded; nothing was run in a live herdr tab yet.
 
 ## Decisions
 - herr-nilsson: every ticket implementer runs model `claude-bridge/claude-sonnet-5-6` (overrides standard tier).
