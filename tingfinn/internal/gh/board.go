@@ -61,8 +61,8 @@ func (c *Client) PriorityBoard(ctx context.Context) ([]forge.Issue, error) {
 		}
 		c.Project = n
 	}
-	var out []forge.Issue
-	at := map[int]int{} // issue → its index in out
+	out := []forge.Issue{} // read, even when empty
+	at := map[int]int{}    // issue → its index in out
 	add := func(i forge.Issue) {
 		at[i.Number] = len(out)
 		out = append(out, i)

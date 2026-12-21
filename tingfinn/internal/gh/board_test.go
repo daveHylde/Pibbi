@@ -98,6 +98,15 @@ func TestPriorityBoardErrors(t *testing.T) {
 	}
 }
 
+// A project with no issues reads as an empty board, not as not read yet.
+func TestPriorityBoardEmpty(t *testing.T) {
+	f := &byQuery{out: [][2]string{{"projectsV2(", projectsJSON}, {"projectV2(number", itemsPage("", "", false)}}}
+	got, err := New(f, "o/r").PriorityBoard(context.Background())
+	if err != nil || got == nil || len(got) != 0 {
+		t.Errorf("board = %#v, %v", got, err)
+	}
+}
+
 func TestPriorityBoardNoProject(t *testing.T) {
 	c := New(&byQuery{out: [][2]string{{"projectsV2(", `{"data":{"repository":{"projectsV2":{"nodes":[{"number":1,"closed":true}]}}}}`}}}, "o/r")
 	if _, err := c.PriorityBoard(context.Background()); err == nil || !strings.Contains(err.Error(), "no open project") {

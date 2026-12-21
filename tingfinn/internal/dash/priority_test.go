@@ -155,6 +155,30 @@ func TestPriorityBoardMoreSessionsClosedSubNarrow(t *testing.T) {
 	}
 }
 
+// A session goes Off board when its issue gets no line: closed, or a
+// sub-issue its parent does not list. A branch naming a drawn issue ties a
+// session to it when nothing else does.
+func TestPriorityBoardSessionMapping(t *testing.T) {
+	m := boardModel(t)
+	m.ov.board[5].Open = false                      // #3117 closed: its session goes Off board
+	m.ov.board[0].Subs = []int{3097}                // #3174 no longer listed under #2481
+	m.ov.doc.Kids[3].Branch = "spec/4100-odd-level" // grill-search, no tab, no issue
+	rows := m.ovRows(130, false)
+	off := strings.Join(section(rows, "Off board"), "\n")
+	for _, want := range []string{"○ #3117 KC admin apply", "● #3174 Gitea apply"} {
+		if !strings.Contains(off, want) {
+			t.Errorf("off board lacks %q:\n%s", want, off)
+		}
+	}
+	board := strings.Join(section(rows, "Priority board"), "\n")
+	if !strings.Contains(board, "#4100 Odd level") || !strings.Contains(board, "? grill-search") || strings.Contains(board, "#3117") {
+		t.Errorf("board:\n%s", board)
+	}
+	if got := branchNums("agent/3097-keys/12"); len(got) != 2 || got[0] != 3097 || got[1] != 12 {
+		t.Errorf("branchNums = %v", got)
+	}
+}
+
 // Sub-issues that loop back stop at the loop.
 func TestPriorityBoardSubIssueLoop(t *testing.T) {
 	m := activityModel(t)
@@ -197,24 +221,28 @@ func TestPriorityBoardStates(t *testing.T) {
 	if got := strings.Join(section(m.ovRows(130, false), "Priority board"), "\n"); !strings.Contains(got, "board: gh: nope") || strings.Contains(got, "loading") {
 		t.Errorf("error:\n%s", got)
 	}
+	if got := strings.Join(section(m.ovRows(130, false), "Priority board"), "\n"); strings.Contains(got, "no open issues") {
+		t.Errorf("a failed first read claims an empty board:\n%s", got)
+	}
 	m.ov.boardErr, m.ov.board = "", []forge.Issue{{Number: 1, Title: "done", Priority: "High"}}
 	if got := strings.Join(section(m.ovRows(130, false), "Priority board"), "\n"); !strings.Contains(got, "no open issues on the board") {
 		t.Errorf("empty:\n%s", got)
 	}
 }
 
-// The snapshot carries the board too, with Current activity and Upcoming
-// for herr-nilsson, and no Off board.
+// The snapshot carries the board and Off board too, then Current activity
+// and Upcoming for herr-nilsson; herdr errors show once.
 func TestPriorityBoardSnapshot(t *testing.T) {
 	m := boardModel(t)
+	m.ov.herdrErr = map[string]string{"Remote": "unreachable"}
 	all := screenLines(m.ovRows(130, true))
-	for _, want := range []string{"Priority board", "#2481 Secrets spec", "Current activity", "Upcoming ·", "Open PRs"} {
+	for _, want := range []string{"Priority board", "#2481 Secrets spec", "Off board ·", "grill wizard-sessions", "Current activity", "Upcoming ·", "Open PRs"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("snapshot lacks %q:\n%s", want, all)
 		}
 	}
-	if strings.Contains(all, "Off board") {
-		t.Errorf("snapshot has Off board:\n%s", all)
+	if strings.Count(all, "Remote: unreachable") != 1 {
+		t.Errorf("herdr error not once:\n%s", all)
 	}
 }
 

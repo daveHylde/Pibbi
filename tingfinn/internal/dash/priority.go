@@ -3,6 +3,7 @@ package dash
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -101,16 +102,56 @@ func (bd *boardData) lineIssue(l actLine) int {
 	}
 	cands = append(cands, firstNum(l.refs))
 	cands = append(cands, bd.prIssues(l.pr)...)
+	if bd.d != nil && l.r.agent != "" {
+		for _, k := range bd.d.Kids {
+			if strings.EqualFold(k.Name, l.r.agent) {
+				cands = append(cands, branchNums(k.Branch)...)
+			}
+		}
+	}
+	p, ok := bd.ps.open(l.pr)
+	if ok {
+		cands = append(cands, branchNums(p.HeadRefName)...)
+	}
 	cands = append(cands, allNums(l.title)...)
-	if p, ok := bd.ps.open(l.pr); ok {
+	if ok {
 		cands = append(cands, allNums(p.Title)...)
 	}
 	for _, n := range cands {
-		if _, ok := bd.by[n]; ok && n != 0 {
+		if bd.drawn(n, map[int]bool{}) {
 			return n
 		}
 	}
 	return 0
+}
+
+// drawn reports whether issue n gets a line when it is active: an open
+// top-level issue of the board, or a sub-issue its board parent lists, under
+// a parent that is drawn.
+func (bd *boardData) drawn(n int, seen map[int]bool) bool {
+	i := bd.by[n]
+	if i == nil || seen[n] {
+		return false
+	}
+	seen[n] = true
+	p := bd.by[i.Parent]
+	if p == nil {
+		return i.Open
+	}
+	return slices.Contains(p.Subs, n) && bd.drawn(p.Number, seen)
+}
+
+// branchNums is the issue numbers a branch names: each path segment that is
+// a number or starts with "<n>-" (spec/3097-keys).
+func branchNums(branch string) []int {
+	var out []int
+	for _, seg := range strings.Split(branch, "/") {
+		lead, _, _ := strings.Cut(seg, "-")
+		if n, err := strconv.Atoi(lead); err == nil && n > 0 {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // allNums is every #n in s, in order.
@@ -228,8 +269,8 @@ func (bd *boardData) line(i *forge.Issue, prefix string) boardLine {
 
 // boardRows adds the priority board: per Priority level, top first, then
 // unset, each open top-level issue of the forge's board on one line, its
-// sub-issues with a session, PR or waiting row nested under it. On the
-// screen, Off board follows: the sessions and open PRs tied to no board issue.
+// sub-issues with a session, PR or waiting row nested under it. Off board
+// follows: the sessions and open PRs tied to no board issue.
 func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine, snap bool) {
 	b.head("Priority board")
 	headRow := len(b.rows) - 1
@@ -323,12 +364,10 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 		layoutBoard(b, ps, headRow, lines, heads)
 	case m.ov.board == nil && m.ov.boardErr == "":
 		b.line("board-wait", "loading…", dim)
-	default:
+	case m.ov.board != nil:
 		b.line("board-none", "no open issues on the board", dim)
 	}
-	if !snap {
-		m.offBoardRows(b, d, ps, bd.off)
-	}
+	m.offBoardRows(b, ps, bd.off, snap)
 }
 
 // maxBoardTitle caps the issue column, so the hint keeps room on a wide pane.
@@ -456,7 +495,7 @@ func orSpace(s string) string {
 // offBoardRows adds Off board: the sessions tied to no board issue, then the
 // open PRs nothing above shows, with their author and owner (a red ! when
 // nobody owns one), in Current activity's columns under a dim heading.
-func (m *Model) offBoardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, lines []actLine) {
+func (m *Model) offBoardRows(b *ovBuilder, ps *prSet, lines []actLine, snap bool) {
 	for _, p := range ps.prs {
 		if ps.shown[p.Number] {
 			continue
@@ -482,7 +521,9 @@ func (m *Model) offBoardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, lines []ac
 	}
 	errKeys := make([]string, 0, len(m.ov.herdrErr))
 	for k := range m.ov.herdrErr {
-		errKeys = append(errKeys, k)
+		if !snap { // the snapshot's Current activity names them
+			errKeys = append(errKeys, k)
+		}
 	}
 	if len(lines) == 0 && len(errKeys) == 0 {
 		return

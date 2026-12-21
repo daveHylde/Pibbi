@@ -468,7 +468,7 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		if d != nil && (len(d.Upcoming) > 0 || len(d.Plan) > 0) {
 			up.upcomingRows(d, ps)
 		}
-		m.activityRows(b, d, ps, act, snap)
+		m.activityRows(b, act)
 		if len(up.rows) > 0 {
 			b.rows = append(b.rows, ovRow{lines: []string{""}, key: "gap:Upcoming"})
 			b.rows = append(b.rows, up.rows...)
