@@ -181,6 +181,21 @@ func TestTrainCard(t *testing.T) {
 	}
 }
 
+// A failed runs call shows on the Actions card, and the next good one clears it.
+func TestActionsLoadError(t *testing.T) {
+	m, f, _ := overviewTest(t)
+	f.fail = "api repos/o/r/actions/runs"
+	drive(t, m, m.ovLoad(false, true))
+	if s := screenText(m); !strings.Contains(s, "ACTIONS  ✘ error") || !strings.Contains(s, "gh failed") {
+		t.Errorf("runs error not shown:\n%s", s)
+	}
+	f.fail = ""
+	drive(t, m, m.ovLoad(false, true))
+	if m.ov.runsErr != "" || len(m.ov.runs) != 1 {
+		t.Errorf("good load: err %q, runs %v", m.ov.runsErr, m.ov.runs)
+	}
+}
+
 func TestPlainTabUnaccounted(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	m.ov.tabs = map[string][]nilsson.Tab{"": {{Pos: 1, Label: "shell"}}}

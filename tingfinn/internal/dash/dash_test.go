@@ -881,6 +881,7 @@ type fakeRunner struct {
 	calls  []string
 	empty  bool
 	canned map[string]string // prefix of the joined args → output
+	fail   string            // a prefix of the joined args that fails
 }
 
 func (f *fakeRunner) Run(_ context.Context, args ...string) ([]byte, error) {
@@ -888,6 +889,9 @@ func (f *fakeRunner) Run(_ context.Context, args ...string) ([]byte, error) {
 	defer f.mu.Unlock()
 	joined := strings.Join(args, " ")
 	f.calls = append(f.calls, joined)
+	if f.fail != "" && strings.HasPrefix(joined, f.fail) {
+		return nil, errors.New("gh failed")
+	}
 	for prefix, o := range f.canned {
 		if strings.HasPrefix(joined, prefix) {
 			return []byte(o), nil
