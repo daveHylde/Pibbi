@@ -256,7 +256,7 @@ herr-nilsson.
   and on `snapshot`'s title line.
 - `waiting`: in priority order, top first: herr-nilsson puts the top one to you, one at a time, and the reminder
   names only it. `pr`: the PR the item holds, if any (it then owns that PR). `tab` is the place to act (a row whose tab is not live reads `(no live tab)`): its label without herdr's `[N] ` prefix, or the name of an agent running in it, which still finds the tab after pi renames it after the session title (`herr-nilsson-<repo>`
-  for a decision asked in herr-nilsson's tab, the kid's tab, the `you: <task>` wizard tab). `since` shows as the row's age
+  for a decision asked in herr-nilsson's tab, the kid's tab, a `wizard:<slug>` or `you: <task>` tab). `since` shows as the row's age
   (`waited …`) and the optional `mail` (sender, date, subject of the mail that raised the item) as `from mail: …`, so a stale row stands out.
 - `upcoming`: what will wait on you but cannot be acted on yet (session not built, wizard gated on other work), shown in
   `snapshot`'s **Upcoming** section, its count in the heading, one line per item that is cut to the pane, never
