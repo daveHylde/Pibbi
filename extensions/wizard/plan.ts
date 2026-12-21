@@ -7,6 +7,10 @@
  * and `running` (the step the I/O shell is busy with, while it is). The root is `$PIBBI_WIZARD_STATE`, else
  * `~/.local/state/pibbi/wizards`. The plan file is written only through {@link applyOp}, which validates every write,
  * so the viewer can always render it.
+ *
+ * A failed step stops the plan: it stays failed until it has passed after all. {@link applyOp} lets nothing else run,
+ * finish or be skipped meanwhile; the way on is a fix step (op `fix`, which the caller applies only on the user's OK),
+ * then the failed step again.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -26,6 +30,8 @@ export interface Step {
 	status: Status;
 	/** Why a step was added after approval (a fix step, say). */
 	added?: string;
+	/** On a failed step: the id of the fix step the user OKed for it. */
+	fix?: string;
 }
 
 export interface Plan {
@@ -42,7 +48,8 @@ export type PlanOp =
 	| { op: "set"; steps: StepInput[] }
 	| { op: "approve" }
 	| { op: "status"; id: string; status: Status }
-	| { op: "add"; after: string; step: StepInput };
+	| { op: "add"; after: string; step: StepInput }
+	| { op: "fix"; after: string; step: StepInput };
 
 type Env = Record<string, string | undefined>;
 
@@ -104,6 +111,45 @@ function find(plan: Plan, id: string): number {
 	return i;
 }
 
+/** The step a helper in the I/O shell is still running (see step.sh's `running` file), if its process lives. */
+export function runningStep(dir: string): string | undefined {
+	try {
+		const [id, pid] = readFileSync(join(dir, "running"), "utf8").trim().split(" ");
+		process.kill(Number(pid), 0);
+		return id;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Whether a failed step still waits for the user's answer on a fix step (none yet, or the one OKed was skipped). */
+function unanswered(plan: Plan, step: Step): boolean {
+	return step.status === "failed" && (!step.fix || plan.steps.find((s) => s.id === step.fix)?.status === "skipped");
+}
+
+/** The first failed step the user has not yet answered on. */
+export function unansweredFailure(plan: Plan): Step | undefined {
+	return plan.steps.find((s) => unanswered(plan, s));
+}
+
+/** Throws unless `step` may go to `status` given the plan's failed steps. */
+function checkFailures(plan: Plan, step: Step, status: Status): void {
+	if (status === "failed") return;
+	const failed = plan.steps.filter((s) => s.status === "failed");
+	if (!failed.length) return;
+	const done = (id?: string) => plan.steps.find((s) => s.id === id)?.status === "done";
+	const ok =
+		step.status === "failed"
+			? (status === "running" && done(step.fix)) || (status === "skipped" && !!step.fix)
+			: step.status === "running"
+				? status !== "skipped"
+				: step.status === "pending" && status === "running" && failed.some((f) => f.fix === step.id);
+	if (ok) return;
+	const first = unansweredFailure(plan) ?? failed[0];
+	const next = unanswered(plan, first) ? "propose a fix step with op fix" : `run its fix step ${first.fix} first, then step ${first.id} again`;
+	throw new Error(`step ${first.id} failed: nothing else runs, finishes or is skipped. ${next[0].toUpperCase()}${next.slice(1)}`);
+}
+
 /** The plan after `op`, or an Error saying why the write is invalid. The input plan is never changed. */
 export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 	const steps = plan.steps.map((s) => ({ ...s }));
@@ -125,14 +171,24 @@ export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 			if (op.status !== "pending" && !plan.approved) throw new Error("the plan is not approved: no step can start or finish yet");
 			const running = steps.find((s) => s.status === "running" && s.id !== op.id);
 			if (op.status === "running" && running) throw new Error(`step ${running.id} is already running`);
+			checkFailures(plan, steps[i], op.status);
+			// a new failure needs a new answer
+			if (op.status === "failed" && steps[i].status !== "failed") delete steps[i].fix;
 			steps[i].status = op.status;
 			return { ...plan, steps };
 		}
-		case "add": {
+		case "add":
+		case "fix": {
 			const i = find(plan, op.after);
 			if (!plan.approved) throw new Error("the plan is still a draft: replace it with set");
 			if (!op.step?.added?.trim()) throw new Error("an added step needs an added reason");
-			steps.splice(i + 1, 0, checkStep(op.step, steps));
+			const failed = unansweredFailure(plan);
+			if (op.op === "add" && failed) throw new Error(`step ${failed.id} failed: propose its fix step with op fix, which asks the user`);
+			if (op.op === "fix" && steps[i].status !== "failed") throw new Error(`step ${op.after} has not failed`);
+			if (op.op === "fix" && !unanswered(plan, steps[i])) throw new Error(`step ${op.after} already has the fix step ${steps[i].fix}`);
+			const added = checkStep(op.step, steps);
+			if (op.op === "fix") steps[i].fix = added.id;
+			steps.splice(i + 1, 0, added);
 			return { ...plan, steps };
 		}
 		default:

@@ -105,16 +105,18 @@ test("render: progress, markers and the current step's why, verify and risk", ()
 
 test("render: the next pending step is current when none runs; failed, skipped and added steps are marked", () => {
 	let plan = applyOp(approved(), { op: "add", after: "1", step: step("1a", { added: "1 failed" }) });
-	plan = applyOp(plan, { op: "status", id: "1", status: "failed" });
 	plan = applyOp(plan, { op: "status", id: "2", status: "skipped" });
+	plan = applyOp(plan, { op: "status", id: "1", status: "failed" });
 	const text = renderPlan(plan);
 	assert.match(text, /✘ 1  Step 1  \[you\]/);
 	assert.match(text, /· 1a  Step 1a  \[agent\]  \(added: 1 failed\)/);
 	assert.match(text, /– 2  Step 2/);
 	assert.match(text, /Step 1a: Step 1a\n {2}why: {4}why 1a/);
-	const finished = ["1", "1a", "3"].reduce((p, id) => applyOp(p, { op: "status", id, status: "done" }), plan);
+	plan = applyOp(plan, { op: "fix", after: "1", step: step("1b", { added: "1 failed" }) });
+	const run = (p: Plan, id: string) => applyOp(applyOp(p, { op: "status", id, status: "running" }), { op: "status", id, status: "done" });
+	const finished = ["1b", "1", "1a", "3"].reduce(run, plan);
 	assert.doesNotMatch(renderPlan(finished), /why:/);
-	assert.match(renderPlan(finished), /Progress: 3\/4/);
+	assert.match(renderPlan(finished), /Progress: 4\/5/);
 });
 
 test("the viewer redraws whenever the plan file changes", async () => {
@@ -146,4 +148,51 @@ test("the viewer command prints the plan once with --once", () => {
 	const out = execFileSync(process.execPath, ["--no-warnings", "--experimental-strip-types", view, file, "--once"], { encoding: "utf8" });
 	assert.match(out, /Goal: Retire wg0/);
 	assert.equal(readFileSync(file, "utf8").includes("Retire wg0"), true);
+});
+
+const failedAt = (id: string, plan = approved()) => applyOp(applyOp(plan, { op: "status", id, status: "running" }), { op: "status", id, status: "failed" });
+const set = (plan: Plan, id: string, status: Plan["steps"][number]["status"]) => applyOp(plan, { op: "status", id, status });
+
+test("a failed step stops the plan: nothing runs, finishes or is skipped until the user has answered on a fix step", () => {
+	const plan = failedAt("2");
+	for (const [id, status] of [["3", "running"], ["3", "done"], ["3", "skipped"], ["2", "running"], ["2", "done"], ["2", "skipped"], ["2", "pending"]] as const)
+		assert.throws(() => set(plan, id, status), /step 2 failed/, `${id} ${status}`);
+	assert.throws(() => applyOp(plan, { op: "add", after: "3", step: step("3a", { added: "x" }) }), /step 2 failed.*op fix/);
+});
+
+test("a fix step goes after the failed one, which runs again only once the fix is done", () => {
+	assert.throws(() => applyOp(approved(), { op: "fix", after: "1", step: step("1a", { added: "x" }) }), /step 1 has not failed/);
+	assert.throws(() => applyOp(failedAt("2"), { op: "fix", after: "2", step: step("2a") }), /added reason/);
+	let plan = applyOp(failedAt("2"), { op: "fix", after: "2", step: step("2a", { added: "disk full" }) });
+	assert.deepEqual(plan.steps.map((s) => s.id), ["1", "2", "2a", "3"]);
+	assert.match(renderPlan(plan), /✘ 2 .*\n· 2a .*\(added: disk full\)/);
+	assert.throws(() => applyOp(plan, { op: "fix", after: "2", step: step("2b", { added: "x" }) }), /already has the fix step 2a/);
+	assert.throws(() => set(plan, "2", "running"), /step 2 failed/);
+	assert.throws(() => set(plan, "3", "running"), /step 2 failed/);
+	assert.throws(() => set(plan, "2a", "skipped"), /step 2 failed/);
+	plan = set(set(plan, "2a", "running"), "2a", "done");
+	assert.throws(() => set(plan, "2a", "running"), /step 2 failed/, "a done fix does not run again");
+	assert.throws(() => set(plan, "3", "running"), /step 2 failed/);
+	plan = set(set(plan, "2", "running"), "2", "done");
+	assert.equal(set(plan, "3", "running").steps[3].status, "running");
+});
+
+test("a failed fix step needs its own fix, and a retry that fails again needs a new one", () => {
+	let plan = applyOp(failedAt("2"), { op: "fix", after: "2", step: step("2a", { added: "a" }) });
+	plan = set(set(plan, "2a", "running"), "2a", "failed");
+	assert.throws(() => set(plan, "2", "running"), /failed/);
+	plan = applyOp(plan, { op: "fix", after: "2a", step: step("2b", { added: "b" }) });
+	for (const id of ["2b", "2a"]) plan = set(set(plan, id, "running"), id, "done");
+	plan = set(set(plan, "2", "running"), "2", "failed");
+	assert.throws(() => set(plan, "2", "running"), /step 2 failed/);
+	assert.equal(applyOp(plan, { op: "fix", after: "2", step: step("2c", { added: "c" }) }).steps.some((s) => s.id === "2c"), true);
+});
+
+test("a failed step with an answered fix can be skipped, and a skipped fix lets a new one be proposed", () => {
+	let plan = applyOp(failedAt("2"), { op: "fix", after: "2", step: step("2a", { added: "a" }) });
+	plan = set(set(plan, "2a", "running"), "2a", "failed");
+	plan = applyOp(plan, { op: "fix", after: "2a", step: step("2b", { added: "b" }) });
+	plan = set(plan, "2a", "skipped");
+	const again = applyOp(plan, { op: "fix", after: "2", step: step("2c", { added: "c" }) });
+	assert.ok(again.steps.some((s) => s.id === "2c"));
 });

@@ -3,19 +3,25 @@
  * agent in wizard mode on the left at full height, the plan view at top right and the I/O shell at bottom right.
  * The state directory (see plan.ts) holds the brief, the plan and the pane ids.
  *
- * The wizard agent's session is the one started with `PIBBI_WIZARD_DIR` set (the tab's env): only it has the
- * `wizard_plan` tool, the only writer of the plan. The user approves the plan through that tool's confirm
+ * The wizard agent's session is the one started with `PIBBI_WIZARD_DIR` set (the tab's env): only it has the wizard
+ * tools that write the plan (`wizard_plan`, and `wizard_run` marking a failure). The user approves the plan through that tool's confirm
  * dialog; until then {@link applyOp} lets no step start. It runs a step with `wizard_run` (the `step.sh` helper typed
  * into the I/O shell, logged to `stage.log`, ended by a done marker): a command, a human-action step the user answers
- * done or fail, or a secret step whose pasted value goes to its sink and never to the agent. It ends with
- * `wizard_done`, which mails the caller and closes the tab: no other session closes a wizard pane.
+ * done or fail, or a secret step whose pasted value goes to its sink and never to the agent. A non-zero exit marks the
+ * step failed, which stops the run (see plan.ts) until the user OKs, edits or aborts a fix step in a dialog; skipping
+ * a step asks the user too. It ends with `wizard_done`, which mails the caller and closes the tab: no other session
+ * closes a wizard pane.
+ *
+ * The session claims the inbox `wizard-<slug>`, its agent name, so mail reaches it through nilsson-inbox, which holds
+ * it while a step runs.
  */
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
-import { applyOp, newPlan, readPlan, renderPlan, slugify, stateDir, writePlan, type PlanOp } from "./plan.ts";
+import { mailRoot, take } from "../nilsson-inbox.ts";
+import { applyOp, newPlan, readPlan, renderPlan, runningStep, slugify, stateDir, unansweredFailure, writePlan, type Plan, type PlanOp, type StepInput } from "./plan.ts";
 
 type Env = Record<string, string | undefined>;
 type Exec = ExtensionAPI["exec"];
@@ -31,7 +37,10 @@ const KICKOFF =
 	"and ask the user to approve it (op approve). Run nothing before the user approves. Then take the steps in order: set a step running, " +
 	"run its agent commands with wizard_run (never read pane scrollback), let the user act through wizard_run too (human: an instruction they answer " +
 	"done or fail; secret and to: a value they paste; never ask for a secret in this chat), run its verify with wizard_run, and set it done only once the verify passes. " +
-	"After the last verify, call wizard_done.";
+	"After the last verify, call wizard_done. Write verify commands so that exit 0 means passed. A non-zero exit marks the step ✘ itself; " +
+	"a verify that exits 0 but shows it did not work you set failed. A failed step stops the run: never retry, work around or skip it. " +
+	"Show the log tail and your diagnosis here, then propose a fix step (id like 3a, with its added reason) with wizard_plan (op fix), which asks the user. " +
+	"Once the fix step is done, set the failed step running again and verify it.";
 
 async function herdr(exec: Exec, ...args: string[]): Promise<any> {
 	const r = await exec("herdr", args, { timeout: 30000 });
@@ -70,18 +79,47 @@ async function startWizard(exec: Exec, env: Env, cwd: string, goal: string, cont
 	return `Wizard tab wizard:${slug} is open. State directory: ${dir}`;
 }
 
-/** The step a helper in the I/O shell is still running (see step.sh's `running` file), if its process lives. */
-function runningStep(dir: string): string | undefined {
-	try {
-		const [id, pid] = readFileSync(join(dir, "running"), "utf8").trim().split(" ");
-		process.kill(Number(pid), 0);
-		return id;
-	} catch {
-		return undefined;
+const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });
+
+const EDITABLE = ["title", "actor", "why", "verify", "risk", "added"] as const;
+
+/** A step as the user edits it: one `field: value` per line; a line without a field continues the one before. */
+const toLines = (step: StepInput) => EDITABLE.map((f) => `${f}: ${step[f] ?? ""}`).join("\n");
+
+function fromLines(edited: string, step: StepInput): StepInput {
+	const fields: Record<string, string> = {};
+	let field = "";
+	for (const line of edited.split("\n")) {
+		const hit = /^(title|actor|why|verify|risk|added): ?(.*)$/.exec(line);
+		if (hit) fields[(field = hit[1])] = hit[2];
+		else if (field) fields[field] += `\n${line}`;
 	}
+	return { ...fields, id: step.id } as StepInput;
 }
 
-const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });
+/**
+ * The user's answer on a proposed fix step: the plan with it (as OKed, or as they edited it), "abort", or undefined
+ * when they dismissed the dialog. Only the user can answer: it is a dialog, like the plan's approval.
+ */
+async function askFix(ctx: ExtensionContext, planFile: string, after: string, proposed: StepInput): Promise<Plan | "abort" | undefined> {
+	let step = proposed;
+	for (;;) {
+		const plan = readPlan(planFile)!;
+		const next = applyOp(plan, { op: "fix", after, step });
+		const failed = plan.steps.find((s) => s.id === after)!;
+		const choice = await ctx.ui.select(`Step ${after}: ${failed.title} failed. Run this fix step?\n\nid: ${step.id}\n${toLines(step)}`, ["OK", "Edit", "Abort"]);
+		if (choice === "OK") return next;
+		if (choice !== "Edit") return choice === "Abort" ? "abort" : undefined;
+		const edited = await ctx.ui.editor(`Edit fix step ${step.id}`, toLines(step));
+		if (edited === undefined) continue;
+		try {
+			const candidate = fromLines(edited, step);
+			return applyOp(readPlan(planFile)!, { op: "fix", after, step: candidate });
+		} catch (e) {
+			ctx.ui.notify((e as Error).message, "error");
+		}
+	}
+}
 
 const StepFields = {
 	id: Type.String({ description: "Step id: 1, 2, 3; an added step 2a" }),
@@ -127,6 +165,21 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	const dir = env.PIBBI_WIZARD_DIR;
 	if (!dir) return;
 	const planFile = join(dir, "plan.json");
+	const slug = basename(dir);
+	const box = () => join(mailRoot(env), `wizard-${slug}`);
+
+	pi.on("session_start", async (_e, ctx) => {
+		if (env.HERDR_PANE_ID && ctx.hasUI) await pi.exec("bash", [MAIL, "claim", `wizard-${slug}`], { timeout: 10000 });
+	});
+
+	const markerOf = (id: string) => join(dir, "steps", `${id}.done`);
+	const fail = (id: string) => writePlan(planFile, applyOp(readPlan(planFile)!, { op: "status", id, status: "failed" }));
+	/** Marks a step failed whose helper ended non-zero with no wizard_run waiting for it (a timeout, say). */
+	const settle = () => {
+		const step = readPlan(planFile)?.steps.find((s) => s.status === "running");
+		if (!step || runningStep(dir) === step.id || !existsSync(markerOf(step.id))) return;
+		if (readFileSync(markerOf(step.id), "utf8").trim() !== "0") fail(step.id);
+	};
 
 	pi.registerTool({
 		name: "wizard_plan",
@@ -134,30 +187,47 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		description:
 			"The wizard's plan, shown live in the plan pane. This is the only way to change it; invalid writes are rejected. " +
 			"set: draft the whole plan (steps) before anything runs. approve: ask the user to approve it; no step can start before. " +
-			"status: set a step's status (pending, running, done, failed, skipped). add: insert a step after another once approved, with an added reason.",
+			"status: set a step's status (pending, running, done, failed, skipped; skipped asks the user). add: insert a step after another once approved, with an added reason. " +
+			"fix: after a step failed, propose the step that fixes it (after: the failed id); the user OKs, edits or aborts it. " +
+			"While a step is failed nothing else runs; once its fix step is done, set it running again.",
 		parameters: Type.Object({
-			op: Type.Union([Type.Literal("set"), Type.Literal("approve"), Type.Literal("status"), Type.Literal("add")]),
+			op: Type.Union([Type.Literal("set"), Type.Literal("approve"), Type.Literal("status"), Type.Literal("add"), Type.Literal("fix")]),
 			steps: Type.Optional(Type.Array(Type.Object({ ...StepFields, added: Type.Optional(Type.String()) }), { description: "set: all steps, in order" })),
 			id: Type.Optional(Type.String({ description: "status: the step id" })),
 			status: Type.Optional(Type.String({ description: "status: the new status" })),
-			after: Type.Optional(Type.String({ description: "add: the step id it follows" })),
-			step: Type.Optional(Type.Object(StepFields, { description: "add: the new step" })),
+			after: Type.Optional(Type.String({ description: "add: the step id it follows; fix: the failed step" })),
+			step: Type.Optional(Type.Object(StepFields, { description: "add, fix: the new step" })),
 		}),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
+			settle();
 			const plan = readPlan(planFile) ?? newPlan("");
 			const op = params as unknown as PlanOp;
-			const next = applyOp(plan, op);
+			if (op.op === "status" && runningStep(dir) === op.id) throw new Error(`step ${op.id} is still running in the I/O shell: wait for its end in stage.log`);
+			if (op.op === "fix") {
+				const answer = await askFix(ctx, planFile, op.after, op.step);
+				if (answer === "abort") return text("The user aborted. Stop here: run nothing and propose nothing further unless they ask. The tab, the state and the log stay as they are.");
+				if (!answer) return text("No answer: the fix step is not added and nothing runs. Ask the user how to go on.");
+				writePlan(planFile, answer);
+				return text(renderPlan(answer));
+			}
+			let next = applyOp(plan, op);
+			if (op.op === "status" && op.status === "skipped") {
+				const ok = await ctx.ui.confirm(`Skip wizard step ${op.id}?`, renderPlan(next));
+				if (!ok) return text(`Step ${op.id} is not skipped: the user said no.`);
+				next = applyOp(readPlan(planFile)!, op);
+			}
 			if (op.op === "approve") {
 				const ok = await ctx.ui.confirm("Approve the wizard plan?", renderPlan({ ...next, approved: undefined }));
 				if (!ok) return text("The plan is not approved. Ask the user what to change, then redraft it with op set.");
 			}
+			// an earlier run's marker must not be taken for this one's end (see settle)
+			if (op.op === "status" && op.status === "running") rmSync(markerOf(op.id), { force: true });
 			writePlan(planFile, next);
 			return text(renderPlan(next));
 		},
 	});
 
 	const panes = () => JSON.parse(readFileSync(join(dir, "panes.json"), "utf8")) as { io: string; tab: string };
-	const slug = basename(dir);
 	const logFile = join(dir, "stage.log");
 
 	pi.registerTool({
@@ -171,7 +241,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			"secret with to: the user pastes a value at a no-echo prompt and it is fed to the sink `to` on stdin, without a newline: a command " +
 			"(`gh secret set NAME`, `pass insert -m path`) whose output is discarded, or env:<file> to set <secret>=… in a 0600 env file. " +
 			"You get only 'received <name>, <n> chars, sink exit <code>'; verify without printing the value. Never read pane scrollback. " +
-			"human and secret wait as long as the user takes. While a step is still waiting, nothing else can be run: read stage.log for its result.",
+			"human and secret wait as long as the user takes. While a step is still waiting, nothing else can be run: read stage.log for its result. " +
+			"A non-zero exit (a timeout is none) marks the step failed and stops the run: see wizard_plan op fix.",
 		parameters: Type.Object({
 			id: Type.String({ description: "The step id; the step must be running" }),
 			command: Type.Optional(Type.String({ description: "The shell command to run" })),
@@ -183,11 +254,15 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		async execute(_id, params, signal) {
 			const { command, human, secret, to } = params;
 			if ([command, human, secret].filter(Boolean).length !== 1 || !secret !== !to) throw new Error("give exactly one of command, human or secret (secret with its sink in to)");
-			const found = readPlan(planFile)?.steps.find((s) => s.id === params.id);
+			settle();
+			const plan = readPlan(planFile);
+			const failed = plan && unansweredFailure(plan);
+			if (failed) throw new Error(`step ${failed.id} failed: nothing runs until the user has answered on a fix step (wizard_plan op fix)`);
+			const found = plan?.steps.find((s) => s.id === params.id);
 			if (found?.status !== "running") throw new Error(`step ${params.id} is not running: set it running with wizard_plan first`);
 			const busy = runningStep(dir);
 			if (busy) throw new Error(`step ${busy} is still running in the I/O shell: wait for its end in stage.log before running anything else`);
-			const marker = join(dir, "steps", `${params.id}.done`);
+			const marker = markerOf(params.id);
 			rmSync(marker, { force: true });
 			const from = existsSync(logFile) ? statSync(logFile).size : 0;
 			const args = command ? [command] : human ? ["--human", human] : ["--secret", secret!, "--to", to!];
@@ -205,7 +280,11 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				return text(`${why}: the step has not finished and is still in the I/O shell; its result will be in stage.log and steps/${params.id}.done\n${tail}`);
 			}
 			const report = secret && out.match(/^(received .*|secret .* not stored: .*|interrupted)$/m)?.[0];
-			return text(report || `exit ${readFileSync(marker, "utf8").trim()}\n${tail}`);
+			const code = readFileSync(marker, "utf8").trim();
+			const result = report || `exit ${code}\n${tail}`;
+			if (code === "0") return text(result);
+			fail(params.id);
+			return text(`${result}\nstep ${params.id} failed (✘). Stop: show the user the log tail and your diagnosis, then propose a fix step with wizard_plan (op fix).`);
 		},
 	});
 
@@ -216,9 +295,23 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			"Call once, after the last step's verify passed and every step is done or skipped: mails the caller `done: wizard <slug>` with the outcome " +
 			"and the state directory, then closes the wizard's tab. Only you close the wizard's panes.",
 		parameters: Type.Object({ outcome: Type.String({ description: "One line: what was achieved" }) }),
-		async execute(_id, params) {
+		async execute(_id, params, _signal, _onUpdate, ctx) {
+			settle();
 			const open = readPlan(planFile)?.steps.find((s) => s.status !== "done" && s.status !== "skipped");
 			if (open) throw new Error(`step ${open.id} is not done or skipped: finish and verify it first`);
+			// held or queued mail would die with the tab
+			if (ctx.hasPendingMessages()) return text("The tab is not closed: you have queued messages. End your turn, handle them, then call wizard_done again.");
+			const pane = join(box(), "pane");
+			if (env.HERDR_PANE_ID && existsSync(pane)) {
+				// given up first, so nothing lands after the last look: later senders find the wizard gone
+				const claim = readFileSync(pane, "utf8");
+				rmSync(pane);
+				const mail = take(box());
+				if (mail.length) {
+					writeFileSync(pane, claim);
+					return text(`The tab is not closed: this mail arrived. Handle it, then call wizard_done again.\n\n${mail.join("\n\n")}`);
+				}
+			}
 			const callerFile = join(dir, "caller");
 			const caller = existsSync(callerFile) ? readFileSync(callerFile, "utf8").trim() : "";
 			if (caller) await pi.exec("bash", [MAIL, "send", caller, `done: wizard ${slug}: ${params.outcome}. State: ${dir}`], { timeout: 30000 });
