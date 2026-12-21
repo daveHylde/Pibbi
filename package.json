@@ -44,6 +44,7 @@
       "./extensions/chrome-defaults.ts",
       "./extensions/jev.ts",
       "./extensions/review-push-guard.ts",
+      "./extensions/wizard/index.ts",
       "./vendor/pi-lsp/index.ts",
       "./vendor/pi-dap/index.ts",
       "./vendor/pi-starship/dist/index.ts",
