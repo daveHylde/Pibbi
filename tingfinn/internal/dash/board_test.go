@@ -311,3 +311,31 @@ func TestUpcomingRows(t *testing.T) {
 		}
 	}
 }
+
+// Refs stuck to text are not a ticket; an item of refs alone has no title; a
+// long title moves the arrow column no further than half the pane.
+func TestUpcomingRowsEdges(t *testing.T) {
+	b := &ovBuilder{w: 40}
+	b.upcomingRows([]nilsson.Upcoming{
+		{What: "#3174: Gitea apply", WaitsFor: "x"},
+		{What: "#12abc thing", WaitsFor: "y"},
+		{What: "#5", WaitsFor: "z"},
+		{What: "a title much longer than half the pane", WaitsFor: "w"},
+	})
+	var got []string
+	for _, r := range b.rows[1:] {
+		got = append(got, ansi.Strip(r.lines[0]))
+	}
+	want := []string{
+		" #3174: Gitea apply   ← x",
+		" #12abc thing         ← y",
+		" #5                   ← z",
+		" a title much longer than half the pan…",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("upcoming =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if b.rows[1].issue != 0 || b.rows[2].issue != 0 || b.rows[3].issue != 5 {
+		t.Errorf("issues: %d %d %d", b.rows[1].issue, b.rows[2].issue, b.rows[3].issue)
+	}
+}

@@ -500,7 +500,7 @@ func plural(n int, noun string) string {
 }
 
 // leadRefs is a leading run of ticket refs: "#3174", "#2987 #2871".
-var leadRefs = regexp.MustCompile(`^#(\d+)(?:[\s,+/]+#\d+)*`)
+var leadRefs = regexp.MustCompile(`^#(\d+)(?:[\s,+/]+#\d+)*(?:\s|$)`)
 
 // upcomingRows adds the Upcoming section: its count in the heading, then one
 // selectable line per item, never wrapped: the item's leading ticket refs in
@@ -520,7 +520,7 @@ func (b *ovBuilder) upcomingRows(us []nilsson.Upcoming) {
 		var line string
 		if m := leadRefs.FindStringSubmatch(what); m != nil {
 			r.issue, _ = strconv.Atoi(m[1])
-			line = titleSt.Render(m[0])
+			line = titleSt.Render(strings.TrimSpace(m[0]))
 			if title := strings.TrimSpace(what[len(m[0]):]); title != "" {
 				line += " " + bold.Render(title)
 			}
