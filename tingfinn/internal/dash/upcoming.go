@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
@@ -26,6 +27,7 @@ type upLine struct {
 	g      glyph  // a root's mark
 	refs   string // in the accent
 	title  string // bold
+	pr     int    // its PR, in the PR column
 	note   string // dimmed, in the note column
 }
 
@@ -43,12 +45,13 @@ func splitRefs(text string) (refs, rest string, n int) {
 
 // upcomingRows adds the Upcoming section: its count in the heading, then one
 // selectable line per item, never wrapped, its ticket refs in the accent and
-// its title bold, and a dimmed note in a shared column. An item with an after
-// hangs under its first after (the tree), found by issue among the other
-// upcoming items, the waiting rows, the kids and the plan steps, each drawn
-// once as a root; then the user slots (a gate and no after on the board, ◷);
-// then the rest (·) with what they wait for.
-func (b *ovBuilder) upcomingRows(d *nilsson.Doc) {
+// its title bold, its PR (ps finds it, and marks it shown) and a dimmed note
+// in shared columns. An item with an after hangs under its first after (the
+// tree), found by issue among the other upcoming items, the waiting rows, the
+// kids and the plan steps, each drawn once as a root; then the plan steps not
+// in the tree and no kid's, as roots in plan order; then the user slots (a
+// gate and no after on the board, ◷); then the rest (·) with what they wait for.
+func (b *ovBuilder) upcomingRows(d *nilsson.Doc, ps *prSet) {
 	us := d.Upcoming
 	issue := make([]int, len(us))
 	byIssue := map[int]int{}
@@ -77,7 +80,7 @@ func (b *ovBuilder) upcomingRows(d *nilsson.Doc) {
 			continue
 		}
 		if _, seen := roots[p]; !seen {
-			l, ok := upRoot(d, p)
+			l, ok := upRoot(d, ps, p)
 			if p == 0 || p == issue[i] || !ok {
 				top = append(top, i)
 				continue
@@ -100,6 +103,7 @@ func (b *ovBuilder) upcomingRows(d *nilsson.Doc) {
 				branch, more = "└─ ", "   "
 			}
 			l := b.upItem(us[i], i, issue[i], childNote(us[i], parentLane))
+			l.pr = issuePR(d, ps, issue[i])
 			l.prefix = indent + branch
 			lines = append(lines, l)
 			placed[i] = true
@@ -110,8 +114,20 @@ func (b *ovBuilder) upcomingRows(d *nilsson.Doc) {
 		lines = append(lines, rootLine[p])
 		walk(roots[p], "", "")
 	}
+	planRoots := 0
+	for i, p := range d.Plan {
+		n := planIssue(p)
+		if _, up := byIssue[n]; n != 0 && (up || rootLine[n].refs != "" || kidWorks(d, n)) {
+			continue
+		}
+		l := planRoot(i, p, n)
+		l.pr = issuePR(d, ps, n)
+		lines = append(lines, l)
+		planRoots++
+	}
 	topItem := func(i int, g glyph, note string) {
 		l := b.upItem(us[i], i, issue[i], note)
+		l.pr = issuePR(d, ps, issue[i])
 		l.g = g
 		lines = append(lines, l)
 		placed[i] = true
@@ -139,23 +155,35 @@ func (b *ovBuilder) upcomingRows(d *nilsson.Doc) {
 	}
 
 	avail := max(4, b.w-2)
-	col := 0
-	for _, l := range lines {
+	col, prW := 0, 0
+	cells := make([]string, len(lines))
+	sts := make([]lipgloss.Style, len(lines))
+	for i, l := range lines {
 		col = max(col, ansi.StringWidth(l.left()))
+		if l.pr != 0 {
+			cells[i], sts[i] = ps.cell(l.pr)
+			prW = max(prW, ansi.StringWidth(cells[i]))
+		}
 	}
 	col = min(col, avail/2+1)
-	head := "Upcoming · " + strconv.Itoa(len(us))
+	head := "Upcoming · " + strconv.Itoa(len(us)+planRoots)
 	b.head(head)
 	legend := false
 	for _, l := range lines {
 		legend = legend || l.g.mark != "·"
 	}
-	if legend {
+	if legend || prW > 0 {
 		h := &b.rows[len(b.rows)-1].lines[0]
-		*h += strings.Repeat(" ", max(0, col-ansi.StringWidth(head))) + "  " + dim.Render(upcomingLegend)
+		*h += strings.Repeat(" ", max(0, col-ansi.StringWidth(head)))
+		if prW > 0 {
+			*h += "  " + dim.Render("PR"+strings.Repeat(" ", prW-2))
+		}
+		if legend {
+			*h += "  " + dim.Render(upcomingLegend)
+		}
 		*h = ansi.Truncate(*h, avail+1, "…")
 	}
-	for _, l := range lines {
+	for i, l := range lines {
 		s := dim.Render(l.prefix)
 		if l.g.mark != "" {
 			s += l.g.st.Render(l.g.mark) + " "
@@ -169,8 +197,14 @@ func (b *ovBuilder) upcomingRows(d *nilsson.Doc) {
 		if l.title != "" {
 			s += bold.Render(l.title)
 		}
+		if l.note != "" || cells[i] != "" {
+			s += strings.Repeat(" ", max(0, col-ansi.StringWidth(l.left())))
+		}
+		if prW > 0 && (l.note != "" || cells[i] != "") {
+			s += "  " + sts[i].Render(cells[i]) + strings.Repeat(" ", prW-ansi.StringWidth(cells[i]))
+		}
 		if l.note != "" {
-			s += strings.Repeat(" ", max(0, col-ansi.StringWidth(l.left()))) + "  " + dim.Render(l.note)
+			s += "  " + dim.Render(l.note)
 		}
 		l.r.sel = true
 		l.r.lines = []string{ansi.Truncate(s, avail+1, "…")}
@@ -207,7 +241,7 @@ func firstNum(refs string) int {
 
 // upRoot is the line for outside issue n that upcoming items wait on: the
 // waiting row, kid or plan step with that issue; false when none has it.
-func upRoot(d *nilsson.Doc, n int) (upLine, bool) {
+func upRoot(d *nilsson.Doc, ps *prSet, n int) (upLine, bool) {
 	l := upLine{r: ovRow{key: fmt.Sprintf("upcoming-root:%d", n), issue: n}, refs: "#" + strconv.Itoa(n)}
 	kidTitle := func(match func(nilsson.Kid) bool) (nilsson.Kid, bool) {
 		for _, k := range d.Kids {
@@ -227,28 +261,83 @@ func upRoot(d *nilsson.Doc, n int) (upLine, bool) {
 			}
 		}
 		if wn == n {
-			l.g, l.title, l.note = glyph{"▶", warnSt}, rest, "with you now"
-			if w.PR != 0 {
-				l.note += fmt.Sprintf(" · PR #%d", w.PR)
+			l.g, l.title, l.note, l.pr = glyph{"▶", warnSt}, rest, "with you now", w.PR
+			if l.pr == 0 {
+				l.pr = issuePR(d, ps, n)
 			}
 			return l, true
 		}
 	}
 	if k, ok := kidTitle(func(k nilsson.Kid) bool { return k.Issue == n }); ok {
-		l.g, l.title, l.note = glyph{"○", dim}, clean1(k.Title), clean1(k.State)
-		if k.PR != 0 {
-			l.note = joinNote(l.note, fmt.Sprintf("PR #%d", k.PR))
-		}
+		l.g, l.title, l.note, l.pr = glyph{"○", dim}, clean1(k.Title), clean1(k.State), issuePR(d, ps, n)
 		return l, true
 	}
 	for i, p := range d.Plan {
-		item := clean1(p.Item)
-		if m := firstRef.FindStringSubmatch(item); m != nil && m[1] == strconv.Itoa(n) {
-			l.g, l.title, l.note = glyph{"○", dim}, strings.TrimSpace(item[:refsStart(item)]), fmt.Sprintf("plan step %d", i+1)
-			return l, true
+		if planIssue(p) == n {
+			pl := planRoot(i, p, n)
+			pl.r, pl.pr = l.r, issuePR(d, ps, n)
+			return pl, true
 		}
 	}
 	return l, false
+}
+
+// planIssue is the ticket a plan step names first, as the dispatcher reads it; 0 with none.
+func planIssue(p nilsson.Plan) int {
+	m := firstRef.FindStringSubmatch(clean1(p.Item))
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n
+}
+
+// planRoot is plan step i (ticket n) as a root line: its prose without the
+// trailing references, noted with its step number and what it runs beside.
+func planRoot(i int, p nilsson.Plan, n int) upLine {
+	item := clean1(p.Item)
+	title := strings.TrimSpace(item[:refsStart(item)])
+	if refs, rest, _ := splitRefs(title); refs != "" {
+		title = rest
+	}
+	l := upLine{r: ovRow{key: fmt.Sprintf("upcoming-plan:%d", i), issue: n}, g: glyph{"○", dim}, title: title}
+	if n != 0 {
+		l.refs = "#" + strconv.Itoa(n)
+	}
+	l.note = fmt.Sprintf("plan step %d", i+1)
+	if len(p.ParallelWith) > 0 {
+		l.note += " · parallel with " + strings.Join(p.ParallelWith, ", ")
+	}
+	return l
+}
+
+// kidWorks reports whether a kid works on issue n.
+func kidWorks(d *nilsson.Doc, n int) bool {
+	for _, k := range d.Kids {
+		if k.Issue == n {
+			return true
+		}
+	}
+	return false
+}
+
+// issuePR is issue n's PR: the one its kid or waiting row lists, else an open
+// PR naming it; 0 with none.
+func issuePR(d *nilsson.Doc, ps *prSet, n int) int {
+	if n == 0 {
+		return 0
+	}
+	for _, k := range d.Kids {
+		if k.Issue == n && k.PR != 0 {
+			return k.PR
+		}
+	}
+	for _, w := range d.Waiting {
+		if _, _, wn := splitRefs(w.What); wn == n && w.PR != 0 {
+			return w.PR
+		}
+	}
+	return ps.forIssue(n)
 }
 
 // afterNote is lead and an item's afters ("#7 merge, #8 apply"); "" with none.

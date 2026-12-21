@@ -46,10 +46,11 @@ func treeDoc() *nilsson.Doc {
 
 // Upcoming draws the items with an after as trees under what they wait on,
 // found by issue among the waiting rows, kids, plan steps and other upcoming
-// items; then the user slots (a gate, no after); then the rest as the compact list.
+// items, each root's PR in its column; then the plan steps not in the tree;
+// then the user slots (a gate, no after); then the rest as the compact list.
 func TestUpcomingTree(t *testing.T) {
 	b := &ovBuilder{w: 90}
-	b.upcomingRows(treeDoc())
+	b.upcomingRows(treeDoc(), nil)
 	var got []string
 	for _, r := range b.rows {
 		if len(r.lines) != 1 {
@@ -58,28 +59,29 @@ func TestUpcomingTree(t *testing.T) {
 		got = append(got, strings.TrimRight(ansi.Strip(r.lines[0]), " "))
 	}
 	want := []string{
-		"Upcoming · 17                     ▶ with you  ○ planned/elsewhere  ◷ your slot",
-		"▶ #3068 sops re-encrypt           with you now · PR #3169",
-		"├─ #3174 Gitea apply              on apply · linode root",
-		"│  └─ #3117 KC admin apply        on apply",
-		"│     └─ #3151 Firewall + ACL     on apply · +#3152 #3154",
-		"├─ #2971 KC clients in Tofu       on merge",
-		"│  └─ #3023 Rotate Meili/Redis    on merge + your window",
-		"└─ #3174 Gitea again              on merge · after #2971 merge",
-		"○ #2909 Identity Flux             working · PR #3200",
+		"Upcoming · 18                     PR     ▶ with you  ○ planned/elsewhere  ◷ your slot",
+		"▶ #3068 sops re-encrypt           #3169  with you now",
+		"├─ #3174 Gitea apply                     on apply · linode root",
+		"│  └─ #3117 KC admin apply               on apply",
+		"│     └─ #3151 Firewall + ACL            on apply · +#3152 #3154",
+		"├─ #2971 KC clients in Tofu              on merge",
+		"│  └─ #3023 Rotate Meili/Redis           on merge + your window",
+		"└─ #3174 Gitea again                     on merge · after #2971 merge",
+		"○ #2909 Identity Flux             #3200  working",
 		"└─ #3157 KC NetworkPolicy",
-		"○ #3158 Egress NetPol             plan step 2",
-		"└─ #3156 Default-deny             on merge",
-		"▶ #3300 approve the mail schema   with you now",
-		"└─ #3301 Mail follow-up           on merge",
-		"◷ #3125 cert-manager, Traefik     your prod window · +#3124",
-		"◷ #3105 legacy_login              a 0-session day · after #4243",
-		"· #9999 Orphan                    ← #4242 merge, #3068 apply",
-		"· #2869 One rotation path         ← secrets tickets",
-		"· #7 Self                         ← #7 merge",
+		"○ #3158 Egress NetPol                    plan step 2",
+		"└─ #3156 Default-deny                    on merge",
+		"▶ #3300 approve the mail schema          with you now",
+		"└─ #3301 Mail follow-up                  on merge",
+		"○ first                                  plan step 1",
+		"◷ #3125 cert-manager, Traefik            your prod window · +#3124",
+		"◷ #3105 legacy_login                     a 0-session day · after #4243",
+		"· #9999 Orphan                           ← #4242 merge, #3068 apply",
+		"· #2869 One rotation path                ← secrets tickets",
+		"· #7 Self                                ← #7 merge",
 		"· #2987 #2871 SOPS per namespace",
-		"· #1 A                            on merge",
-		"└─ #2 B                           on merge",
+		"· #1 A                                   on merge",
+		"└─ #2 B                                  on merge",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("upcoming =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -101,7 +103,7 @@ func TestUpcomingTree(t *testing.T) {
 	defer lipgloss.SetColorProfile(old)
 	lipgloss.SetColorProfile(termenv.ANSI)
 	b = &ovBuilder{w: 90}
-	b.upcomingRows(treeDoc())
+	b.upcomingRows(treeDoc(), nil)
 	l := b.rows[2].lines[0]
 	for _, part := range []string{dim.Render("├─ "), titleSt.Render("#3174"), bold.Render("Gitea apply"), dim.Render("on apply · linode root")} {
 		if !strings.Contains(l, part) {

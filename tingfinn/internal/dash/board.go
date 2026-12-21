@@ -16,7 +16,7 @@ import (
 
 // The screen's own layout, apart from the snapshot's Markdown: a stats
 // dashboard of cards at the top (capacity, merge mode, merge train, work), tabs
-// as one line each, and plan lines with their trailing references dimmed.
+// Current activity's and Upcoming's lines in columns.
 
 const (
 	cardMin = 22 // narrowest card; fewer columns below this
@@ -370,24 +370,6 @@ func (m *Model) workCard() []string {
 	return lines
 }
 
-// tabLine adds a tab as one line: its mark, place and label, then the kid's
-// title dimmed. The kid's state, PR and next step are the snapshot's.
-func (b *ovBuilder) tabLine(r ovRow, g glyph, place string, k *nilsson.Kid) {
-	r.sel = true
-	avail := max(4, b.w-2)
-	head := ansi.Truncate(clean1(place), avail, "…")
-	line := head
-	if desc := kidDesc(k); desc != "" && ansi.StringWidth(head)+4 < avail {
-		line += dim.Render(ansi.Truncate(" · "+clean1(desc), avail-ansi.StringWidth(head), "…"))
-	}
-	mark := " "
-	if g.mark != "" {
-		mark = g.st.Render(g.mark)
-	}
-	r.lines = []string{mark + " " + line}
-	b.rows = append(b.rows, r)
-}
-
 // kidDesc is a kid's short description: what it works on, without refs.
 func kidDesc(k *nilsson.Kid) string {
 	if k == nil {
@@ -401,23 +383,6 @@ func kidDesc(k *nilsson.Kid) string {
 		t = strings.TrimSpace("spec: " + t)
 	}
 	return t
-}
-
-// planLine adds a plan step: its number and prose, the trailing parenthesised
-// references dimmed.
-func (b *ovBuilder) planLine(key string, i int, p nilsson.Plan) {
-	item := clean1(p.Item)
-	cut := refsStart(item)
-	body, refs := strings.TrimRight(item[:cut], " "), item[cut:]
-	if len(p.ParallelWith) > 0 {
-		refs = strings.TrimSpace(refs + " (parallel with " + strings.Join(p.ParallelWith, ", ") + ")")
-	}
-	n := fmt.Sprintf("%d. ", i+1)
-	segs := []seg{{n, doneSt}, {body, plain}}
-	if refs != "" {
-		segs = append(segs, seg{" " + clean1(refs), dim})
-	}
-	b.rows = append(b.rows, ovRow{key: key, lines: wrapSegs(segs, b.w, strings.Repeat(" ", len(n)))})
 }
 
 // refsStart is where s's trailing parenthesised groups begin; len(s) when it
@@ -446,49 +411,6 @@ func refsStart(s string) int {
 		end = len(strings.TrimRight(s[:open], " "))
 	}
 	return cut
-}
-
-type seg struct {
-	text string
-	st   lipgloss.Style
-}
-
-// wrapSegs wraps the segments' text to w columns, rest indenting the lines
-// after the first, each piece keeping its segment's style on every line.
-func wrapSegs(segs []seg, w int, rest string) []string {
-	var full strings.Builder
-	var ends []int
-	for _, s := range segs {
-		full.WriteString(s.text)
-		ends = append(ends, full.Len())
-	}
-	text := full.String()
-	ww := max(4, w-len(rest))
-	var out []string
-	pos := 0
-	for i, l := range strings.Split(ansi.Wrap(text, ww, ""), "\n") {
-		at := strings.Index(text[pos:], l)
-		if at < 0 {
-			at = 0
-		}
-		start := pos + at
-		pos = start + len(l)
-		var b strings.Builder
-		if i > 0 {
-			b.WriteString(rest)
-		}
-		from := start
-		for k, e := range ends {
-			if e <= from || from >= pos {
-				continue
-			}
-			to := min(e, pos)
-			b.WriteString(segs[k].st.Render(text[from:to]))
-			from = to
-		}
-		out = append(out, b.String())
-	}
-	return out
 }
 
 // plural is n and noun, with an s unless n is 1.
