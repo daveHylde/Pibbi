@@ -90,8 +90,9 @@ async function openTab(exec: Exec, dir: string, cwd: string, prompt: string, fil
 		await herdr(exec, "pane", "run", plan, viewCommand(planFile));
 		const io = await split(plan, "down");
 		writeFileSync(join(dir, "panes.json"), `${JSON.stringify({ agent, plan, io, tab: tab.tab.tab_id })}\n`);
-		// `agent start` returns once the agent is idle: started with a prompt, only after its whole first turn
-		await herdr(exec, "agent", "start", `wizard-${slug}`, "--kind", "pi", "--pane", agent);
+		// `agent start` returns once the agent is idle: started with a prompt, only after its whole first turn.
+		// The flag keeps the MCP approval dialog of a trusted project from swallowing the prompt.
+		await herdr(exec, "agent", "start", `wizard-${slug}`, "--kind", "pi", "--pane", agent, "--", "--mcp-project-servers", "allow");
 		await herdr(exec, "agent", "prompt", `wizard-${slug}`, `Read ${[join(dir, "brief.md"), ...files].join(" and ")} first. ${prompt}`);
 	} catch (e) {
 		await exec("herdr", ["tab", "close", tab.tab.tab_id], { timeout: 10000 });

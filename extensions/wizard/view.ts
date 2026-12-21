@@ -1,5 +1,5 @@
 /**
- * The wizard's plan view, run in the top-right pane: `node view.ts <plan.json> [--once]`.
+ * The wizard's plan view, run in the top-right pane: `view.ts <plan.json> [--once]`, started by viewCommand in index.ts.
  * Read-only: it only reads the plan file and redraws when the file changes. It never prompts.
  */
 import { readFileSync } from "node:fs";

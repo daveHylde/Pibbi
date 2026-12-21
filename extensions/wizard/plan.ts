@@ -69,12 +69,13 @@ export function stateDir(slug: string, env: Env = process.env): string {
 	return join(root, slug);
 }
 
+/** At most 22 characters: herdr allows an agent name 32, and `wizard-<slug>-99` is one. */
 export function slugify(goal: string): string {
 	return goal
 		.toLowerCase()
 		.replace(/[^a-z0-9]+/g, "-")
 		.replace(/^-+|-+$/g, "")
-		.slice(0, 40)
+		.slice(0, 22)
 		.replace(/-+$/, "");
 }
 
