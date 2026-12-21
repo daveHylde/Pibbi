@@ -463,7 +463,8 @@ test("done hands over mail still waiting instead of closing the tab on it, then 
 /** A wizard that crashed with its plan as `ops` left it: its state dir, and a `/wizard` caller from another cwd. */
 async function crashed(ops: object[], opts: { caller?: string; steps?: number; approve?: boolean } = {}) {
 	const start = load();
-	await start.tools.get("wizard_start").execute("id", { goal: "Goal", caller: opts.caller }, undefined, undefined, ctx("/work/repo"));
+	const repo = mkdtempSync(join(tmpdir(), "wizard-repo-"));
+	await start.tools.get("wizard_start").execute("id", { goal: "Goal", caller: opts.caller }, undefined, undefined, ctx(repo));
 	const wdir = join(start.root, "goal");
 	const file = join(wdir, "plan.json");
 	let plan = readPlan(file)!;
@@ -486,7 +487,7 @@ async function crashed(ops: object[], opts: { caller?: string; steps?: number; a
 		return { call, set, verify, calls: session.calls };
 	};
 	const statuses = () => readPlan(file)!.steps.map((s) => `${s.id} ${s.status}`);
-	return { root: start.root, wdir, file, wizardCommand, agent, statuses };
+	return { root: start.root, repo, wdir, file, wizardCommand, agent, statuses };
 }
 
 const ran = (id: string, status = "done") => [{ op: "status", id, status: "running" }, { op: "status", id, status }];
@@ -499,7 +500,7 @@ test("resume rebuilds the tab from any cwd, re-verifies the last done step befor
 		calls.map((c) => c.slice(0, 4).join(" ")),
 		["herdr tab list", "herdr agent list", "herdr pane current", "herdr tab create --workspace", "herdr pane split w1:p0", "herdr pane run w1:p1", "herdr pane split w1:p1", "herdr agent start wizard-goal"],
 	);
-	assert.deepEqual(calls[3].slice(3), ["--workspace", "w1", "--cwd", "/work/repo", "--label", "wizard:goal", "--env", `PIBBI_WIZARD_DIR=${w.wdir}`]);
+	assert.deepEqual(calls[3].slice(3), ["--workspace", "w1", "--cwd", w.repo, "--label", "wizard:goal", "--env", `PIBBI_WIZARD_DIR=${w.wdir}`]);
 	const args = startArgs(calls).slice(9);
 	assert.deepEqual(args.slice(0, 2), [`@${join(w.wdir, "brief.md")}`, `@${w.file}`]);
 	assert.match(args[2], /resum[\s\S]*re-verify step 2/i);
@@ -607,12 +608,16 @@ test("resume of a plan still in draft runs nothing and asks for approval again",
 test("resume of a wizard whose tab is alive starts nothing and points at the tab", async () => {
 	const w = await crashed(ran("1"));
 	const before = readFileSync(w.file, "utf8");
-	for (const herdr of [{ tabs: ["wizard:goal"] }, { agents: ["wizard-goal"] }]) {
+	for (const herdr of [{ tabs: ["[3] wizard:goal"] }, { agents: ["wizard-goal"] }]) {
 		const { calls, notes } = await w.wizardCommand("resume goal", herdr);
 		assert.match(notes, /already open[\s\S]*wizard:goal/);
 		assert.equal(calls.some((c) => c[2] === "create" || c[2] === "start"), false);
 		assert.equal(readFileSync(w.file, "utf8"), before);
 	}
+	writeFileSync(w.file, before);
+	// the start directory is gone: the caller's own one is used
+	rmSync(w.repo, { recursive: true });
+	assert.equal((await w.wizardCommand("resume goal")).calls.find((c) => c[2] === "create")![6], "/elsewhere");
 	// herdr cannot say whether it lives: nothing is started
 	const { calls, notes } = await w.wizardCommand("resume goal", { failOn: "tab list" });
 	assert.match(notes, /tab list failed/);
