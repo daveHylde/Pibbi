@@ -24,7 +24,7 @@ func write(t *testing.T, name, body string) string {
 }
 
 func TestLoadBoard(t *testing.T) {
-	dec := write(t, "o_r.decisions.json", `{"version":1,"repo":"o/r","goal":"g","merge_mode":{"mode":"all"},"plan":[{"item":"p"}],"adopted":[{"name":"a","pr":9}],
+	dec := write(t, "o_r.decisions.json", `{"version":1,"repo":"o/r","goal":"g","merge_mode":{"mode":"all"},"plan":[{"item":"p"}],"adopted":[{"name":"a","pr":9}],"yours":["notes"],
 "upcoming":[{"issue":3151,"also":[3152,3154],"short":"Firewall + ACL","what":"Firewall and ACL apply","waits_for":"#3117 apply","after":[{"issue":3117,"on":"apply"}],"gate":"your window","lane":"linode root"}]}`)
 	ses := write(t, "o_r.sessions.json", `{"version":1,"kids":[{"name":"k","issue":3,"tab":"k-tab","inbox":"k"}],"owners":{"8":"k"}}`)
 	d, err := LoadBoard(dec, ses)
@@ -33,6 +33,9 @@ func TestLoadBoard(t *testing.T) {
 	}
 	up := []Upcoming{{Issue: 3151, Also: []int{3152, 3154}, Short: "Firewall + ACL", What: "Firewall and ACL apply", WaitsFor: "#3117 apply",
 		After: []After{{Issue: 3117, On: "apply"}}, Gate: "your window", Lane: "linode root"}}
+	if !reflect.DeepEqual(d.Yours, []string{"notes"}) {
+		t.Fatalf("yours = %q", d.Yours)
+	}
 	if !reflect.DeepEqual(d.Upcoming, up) {
 		t.Fatalf("upcoming = %+v, want %+v", d.Upcoming, up)
 	}
@@ -240,6 +243,19 @@ func TestMachinesAndPrompt(t *testing.T) {
 	}
 	if err := h.Prompt(context.Background(), "a", "kid", "hi there"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCloseTab(t *testing.T) {
+	var calls []string
+	h := fake(map[string]string{"tab close w:t9": ``}, &calls)
+	if err := h.CloseTab(context.Background(), "", "w:t9"); err != nil || len(calls) != 1 {
+		t.Fatalf("CloseTab = %v, calls %q", err, calls)
+	}
+	calls = nil
+	h = fake(map[string]string{"--machine Remote tab close r:t1": ``}, &calls)
+	if err := h.CloseTab(context.Background(), "Remote", "r:t1"); err != nil || len(calls) != 1 {
+		t.Fatalf("remote CloseTab = %v, calls %q", err, calls)
 	}
 }
 

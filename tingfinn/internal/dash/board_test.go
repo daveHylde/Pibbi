@@ -176,7 +176,7 @@ func TestWorkCard(t *testing.T) {
 	m.ov.tabs = map[string][]nilsson.Tab{"": {{Pos: 1, Label: "shell"}}}
 	m.ov.prs = nil
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "no agents") || !strings.Contains(s, "PRs loading…") || !strings.Contains(s, "\n  shell ") {
+	if s := screenText(m); !strings.Contains(s, "no agents") || !strings.Contains(s, "PRs loading…") || !strings.Contains(s, "\n! shell ") || !strings.Contains(s, "unaccounted: no owner") {
 		t.Errorf("work card or plain tab:\n%s", s)
 	}
 	m.ov.prs = []gh.OpenPR{}

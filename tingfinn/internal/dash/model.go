@@ -55,6 +55,11 @@ type Model struct {
 
 	// RunsTrain: this dashboard runs the merge train, so quitting stops it.
 	RunsTrain bool
+	// Watch: this is the board herr-nilsson starts (with the dispatcher), so
+	// it mails herr-nilsson each tab and stall transition and closes a done
+	// session's tab once its PR merged (watch.go).
+	Watch bool
+	watch watch
 	// ReadyGate is the merge-train skill's ready-gate.sh, which e runs; "" = none.
 	ReadyGate string
 	// CapacityScript is herr-nilsson's capacity.sh; "" = no capacity card or line.
@@ -113,7 +118,7 @@ func (m *Model) ovOnTick() tea.Cmd {
 	m.ov.ticks++
 	m.ovFiles(false)
 	m.ovRebuild() // relative times move
-	return tea.Batch(m.ovTickCmd(), m.ovLoad(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovSlowEvery == 0), m.remindCmd())
+	return tea.Batch(m.ovTickCmd(), m.ovLoad(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovSlowEvery == 0), m.remindCmd(), m.watchCmd())
 }
 
 // nilssonAgent is herr-nilsson's agent name, from the JSON's repo when it names one.

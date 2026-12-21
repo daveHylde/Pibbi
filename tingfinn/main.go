@@ -73,6 +73,7 @@ func main() {
 			os.Exit(2)                                                                       // coverage-ignore: main has no test
 		} // coverage-ignore: main has no test
 		stopDispatch = runDispatch(*dispatch, name, *decisions, *sessions, p) // coverage-ignore: main has no test
+		m.Watch = true                                                        // coverage-ignore: main has no test; watch_test.go drives the watch
 	}
 	_, err = p.Run()
 	stopDispatch() // coverage-ignore: main has no test

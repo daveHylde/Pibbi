@@ -11,8 +11,6 @@
 #     One whose agent is gone is dropped when its PR merged or closed or, with no spec PR, its issue is off `plan`
 #     (herr-nilsson cancels a session by dropping its item from `plan`); a herdr agent `grill-<slug>` in the repo's
 #     workspace (a spec session herr-nilsson started) is listed with `role: "spec"` while it lives.
-#   - An agent in the repo's workspace on neither board file (not herr-nilsson, not a kid, not adopted) is mailed to
-#     herr-nilsson as `new agent <name> in <tab>`, once while it stays.
 #   - At most one start, while capacity.sh says go: first an implementation session whose agent is gone and that was
 #     not dropped (its old tab, by its `tab` label, closed; then restarted under the same name; it resumes from
 #     RESUME.md), else the first `plan` item whose `#<n>` has no session and no merged `spec/<n>-…` PR. A start is a
@@ -25,7 +23,7 @@
 # file, then mv) only when it changed. It never writes the decisions file.
 #
 # The repo's workspace is the one <herr-nilsson agent> runs in, else the one labelled with the repo's name (the agent
-# name without `herr-nilsson-`). State (the lock, reported agents, failed starts) is in
+# name without `herr-nilsson-`). State (the lock, failed starts) is in
 # ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/dispatch/. Exit 2: bad arguments; exit 3: another dispatcher runs for
 # the same herr-nilsson. Test seams: herdr and gh come from PATH; DISPATCH_CAPACITY names the capacity script (default:
 # the sibling capacity.sh).
@@ -65,8 +63,7 @@ state="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/dispatch"
 mkdir -p "$state" || exit 2
 exec 9>"$state/$notify.lock"
 flock -n 9 || { echo "dispatch: another dispatcher runs for $notify" >&2; exit 3; }
-reported=$state/$notify.reported # agents mailed as new, one per line
-failed=$state/$notify.failed     # "<n> <epoch>" per failed start
+failed=$state/$notify.failed # "<n> <epoch>" per failed start
 checkout=$PWD
 
 say() { printf '%s dispatch: %s\n' "$(date -u +%FT%TZ)" "$*"; }
@@ -155,12 +152,9 @@ round() {
         | select([$kept[].name] | index($n) | not)
         | {name: $n, role: "spec", title: ($n | ltrimstr("grill-")), tab: ($tab[.tab_id] // ""), state: "grilling"}
         | if .tab == "" then del(.tab) else . end]) as $kids
-    | ([$kids[].name] + [($dec.adopted // [])[].name] + [$notify]) as $known
     | {
         kids: $kids,
         owned: [$seen[] | select(.pr) | {key: (.pr | tostring), value: .name}] | from_entries,
-        unknown: [$here[] | (.name // .pane_id) as $n | select($known | index($n) | not)
-          | {name: $n, tab: ($tab[.tab_id] // .tab_id)}],
         restart: ([$kids[] | select(.gone and (.issue | IN($recent[]) | not))][0]
           | if . then .label = (.issue as $n | [$plan[] | select(.issue == $n)][0].label // tablabel(.issue; null; .title))
             | .oldtabs = (.tab as $l | [$tab | to_entries[] | select(.value == $l and $l != null) | .key
@@ -170,15 +164,6 @@ round() {
           | select(specpr($n).state != "MERGED")
           | select($n | IN($recent[]) | not)][0])
       }') || { say "could not read the board"; return 1; }
-
-  # New agents: mail each once while it stays; forget those that left.
-  unknown=$(jq -r '.unknown[] | "\(.name)\t\(.tab)"' <<<"$board")
-  while IFS=$'\t' read -r name tab; do
-    [ -n "$name" ] || continue
-    grep -qxF "$name" "$reported" 2>/dev/null || tell "new agent $name in $tab"
-  done <<<"$unknown"
-  cut -f1 <<<"$unknown" | grep . >"$reported.tmp"
-  mv "$reported.tmp" "$reported"
 
   # One start a round, while capacity.sh says go.
   kind='' n=''

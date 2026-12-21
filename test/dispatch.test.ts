@@ -217,7 +217,7 @@ test("dispatch.sh skips a plan entry with no string item, and still starts the n
 	assert.deepEqual(o.read().kids.map((k: Kid) => k.title), ["Good"]);
 });
 
-test("dispatch.sh reports an agent on neither board file once across rounds", () => {
+test("dispatch.sh leaves an agent on neither board file to tingfinn, which owns the tabs: it mails nothing (#353)", () => {
 	const o = org();
 	o.set({
 		agents: [
@@ -234,7 +234,7 @@ test("dispatch.sh reports an agent on neither board file once across rounds", ()
 	});
 	assert.equal(o.run().code, 0);
 	assert.equal(o.run().code, 0);
-	assert.deepEqual(o.inbox(), ["from dispatcher: new agent kid-a in kid tab"]);
+	assert.deepEqual(o.inbox(), []);
 	// A spec session herr-nilsson started is listed, not reported.
 	assert.deepEqual(o.read().kids.at(-1), { name: "grill-search", role: "spec", title: "search", tab: "grill search", state: "grilling" });
 });

@@ -48,6 +48,7 @@ type ovState struct {
 	herdrErr map[string]string        // by machine label; "machines" = the machine list
 	prs      []gh.OpenPR
 	prsErr   string
+	prsRead  bool          // the open PRs were read once
 	board    []forge.Issue // the priority board; nil until read
 	boardErr string
 	triage   []gh.TriageIssue
@@ -191,7 +192,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 				if err != nil {
 					m.ov.prsErr = oneLine(err.Error())
 				} else {
-					m.ov.prs = prs
+					m.ov.prs, m.ov.prsRead = prs, true
 				}
 				if terr == nil {
 					m.ov.triage = tri

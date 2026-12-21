@@ -173,6 +173,16 @@ func (h Herdr) Focus(ctx context.Context, tabID string) error {
 	return err
 }
 
+// CloseTab closes a tab on machine ("" = this one).
+func (h Herdr) CloseTab(ctx context.Context, machine, tabID string) error {
+	args := []string{"tab", "close", tabID}
+	if machine != "" {
+		args = append([]string{"--machine", machine}, args...)
+	}
+	_, err := h.Run(ctx, args...)
+	return err
+}
+
 // Prompt submits text to agent on machine ("" = this one).
 func (h Herdr) Prompt(ctx context.Context, machine, agent, text string) error {
 	args := []string{"agent", "prompt", agent, text}
