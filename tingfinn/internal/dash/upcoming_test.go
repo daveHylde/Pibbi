@@ -38,7 +38,7 @@ func treeDoc() *nilsson.Doc {
 			{Issue: 3301, What: "#3300 Mail follow-up", After: after(3300, "merge")},
 			{Issue: 3105, Short: "legacy_login", Gate: "a 0-session day", After: []nilsson.After{{On: "merge"}, {Issue: 4243}}},
 			{Issue: 7, Short: "Self", After: after(7, "merge")},
-			{Issue: 3174, Short: "Gitea again", After: after(3068, "merge")},
+			{Issue: 3174, Short: "Gitea again", After: []nilsson.After{{Issue: 3068, On: "merge"}, {Issue: 2971, On: "merge"}}},
 			{Issue: 2987, What: "#2987 #2871 SOPS per namespace"},
 		},
 	}
@@ -65,7 +65,7 @@ func TestUpcomingTree(t *testing.T) {
 		"│     └─ #3151 Firewall + ACL     on apply · +#3152 #3154",
 		"├─ #2971 KC clients in Tofu       on merge",
 		"│  └─ #3023 Rotate Meili/Redis    on merge + your window",
-		"└─ #3174 Gitea again              on merge",
+		"└─ #3174 Gitea again              on merge · after #2971 merge",
 		"○ #2909 Identity Flux             working · PR #3200",
 		"└─ #3157 KC NetworkPolicy",
 		"○ #3158 Egress NetPol             plan step 2",

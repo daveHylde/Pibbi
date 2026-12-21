@@ -279,10 +279,7 @@ func childNote(u nilsson.Upcoming, parentLane string) string {
 	if u.Lane != "" && u.Lane != parentLane {
 		parts = append(parts, clean1(u.Lane))
 	}
-	for _, a := range u.After[min(1, len(u.After)):] {
-		parts = append(parts, strings.TrimSpace(fmt.Sprintf("after #%d %s", a.Issue, clean1(a.On))))
-	}
-	parts = append(parts, alsoNote(u.Also))
+	parts = append(parts, afterNote("after ", u.After[min(1, len(u.After)):]), alsoNote(u.Also))
 	return joinNote(parts...)
 }
 
