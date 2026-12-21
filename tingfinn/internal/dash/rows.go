@@ -213,20 +213,31 @@ func (m *Model) ovSetErr(key string, err error) {
 	m.ov.herdrErr[key] = oneLine(err.Error())
 }
 
-// prOwner names who holds open PR n on the board files: the kid (an
-// implementation session) listing it, its owners entry, a waiting item about it, or the merge
-// train when it is queued. "" when nobody does: the PR dangles.
+// prOwner names who holds open PR n on the board files, in the merge train's
+// order (as ownerTeller): the sessions file's kid listing it, its owners entry,
+// an adopted session listing it, herr-nilsson by name in owners; then a
+// waiting item about it, or the merge train when it is queued. "" when nobody
+// does: the PR dangles.
 func (m *Model) prOwner(n int, queued, held bool) string {
 	d := m.ov.doc
 	if d == nil {
 		return ""
 	}
-	for _, k := range d.Kids {
-		if k.PR == n {
-			return k.Name
+	kid := func(adopted bool) string {
+		for _, k := range d.Kids {
+			if k.Adopted == adopted && k.PR == n && k.Name != "" {
+				return k.Name
+			}
+		}
+		return ""
+	}
+	o := d.Owners[n]
+	for _, who := range []string{kid(false), o, kid(true)} {
+		if who != "" && who != "herr-nilsson" {
+			return who
 		}
 	}
-	if o := d.Owners[n]; o != "" {
+	if o != "" {
 		return o
 	}
 	for _, w := range d.Waiting {

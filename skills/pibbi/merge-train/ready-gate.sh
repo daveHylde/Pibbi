@@ -47,7 +47,12 @@ view=$(gh pr view "$pr" --json title,url,headRefName,labels,closingIssuesReferen
 
 # Ready: CI green (ci-green.sh's rule) and no unresolved review thread.
 missing=()
-ci=$("$here/ci-green.sh" "$pr" 2>&1) || missing+=("CI: ${ci//$'\n'/, }")
+ci=$("$here/ci-green.sh" "$pr" 2>&1)
+case $? in
+  0) ;;
+  2) echo "${ci//$'\n'/, }" >&2; exit 2 ;; # gh failed: no verdict on CI
+  *) missing+=("CI: ${ci//$'\n'/, }") ;;
+esac
 open=$(gh api graphql -F owner="${repo%/*}" -F name="${repo#*/}" -F number="$pr" -f query='
   query($owner: String!, $name: String!, $number: Int!) {
     repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes { isResolved } } } }

@@ -19,7 +19,7 @@ for i in "${!args[@]}"; do case ${args[$i]} in -q | --jq) q=${args[$((i + 1))]} 
 case "$1 $2" in
   "repo view") f=repo.json ;;
   "pr view") f="view-$3.json" ;;
-  "run list") f=runs.json ;;
+  "run list") [ -f "$T/gh/fail-runs" ] && exit 1; f=runs.json ;;
   "api graphql") f=threads.json ;;
   "issue view") f="issue-$3.json" ;;
   "pr diff") cat "$T/gh/files-$3.txt"; exit 0 ;;
@@ -192,5 +192,16 @@ test_a_failed_queue_or_bad_arguments_exit_2() {
   [ "$CODE" = 2 ] || fail "no PR: exit $CODE, not 2: $OUT"
   run_gate 12 --bogus
   [ "$CODE" = 2 ] || fail "unknown flag: exit $CODE, not 2: $OUT"
+  true
+}
+
+test_gh_failing_in_ci_green_exits_2_not_not_ready() {
+  setup_gate
+  touch "$T/gh/fail-runs"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "ci-green.sh could not list runs: exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot list runs"* ]] || fail "stdout/stderr does not say why: $OUT"
+  [[ $OUT == *not-ready* ]] && fail "reported not-ready: $OUT"
+  queued && fail "queued #12"
   true
 }

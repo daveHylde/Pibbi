@@ -11,8 +11,8 @@
 #   - is labelled needs-human: a human verifies it in a verify wizard first, then the label comes off.
 # Reports (pulled #N, merged #N) go to the PR's owner, read from the board files in
 # ${PI_CODING_AGENT_DIR:-~/.pi/agent}/herr-nilsson/<owner_repo>.{sessions,decisions}.json: the sessions file's
-# kid with that pr, then its owners, then the decisions file's adopted session with that pr (its inbox, else its
-# name); a PR with no owner goes to --notify, else to herr-nilsson-<repo>. They are sent through herr-nilsson's
+# kid with that pr, then its owners, then the decisions file's adopted session with that pr (its inbox when it has
+# claimed one, else its agent name); a PR with no owner goes to --notify, else to herr-nilsson-<repo>. They are sent through herr-nilsson's
 # mail.sh: into the receiver's inbox when it has claimed one, else through `herdr agent prompt`. One that fails
 # (agent busy with its user) is retried next round.
 # The train writes its state to status.json in the state dir at start, after each round and on exit
@@ -74,15 +74,19 @@ write_status true
 
 nilsson="herr-nilsson-${repo#*/}" nilsson=${nilsson,,}
 board="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo//\//_}"
+mailroot="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/mail"
 owner() { # owner N: the session that owns PR N on the board, else --notify, else herr-nilsson
-  local who
+  local who name box
   who=$(jq -rn --argjson pr "$1" --slurpfile s <(cat "$board.sessions.json" 2>/dev/null) \
     --slurpfile d <(cat "$board.decisions.json" 2>/dev/null) '
-    def box: .inbox // .name;
+    def box: "\(.name // "")\n\(.inbox // "")";
     first(($s[0].kids[]? | select(.pr == $pr) | box), ($s[0].owners[($pr | tostring)]? // empty),
       ($d[0].adopted[]? | select(.pr == $pr) | box)) // ""' 2>/dev/null)
-  [ "$who" = herr-nilsson ] && who=$nilsson
-  echo "${who:-${notify:-$nilsson}}"
+  { read -r name; read -r box; } <<<"$who"
+  # Its inbox when it has claimed one, else its agent name (mail.sh then prompts the agent), as tingfinn's tellerAt.
+  [ -n "${box:-}" ] && [ -f "$mailroot/$box/pane" ] && name=$box
+  [ "$name" = herr-nilsson ] && name=$nilsson
+  echo "${name:-${notify:-$nilsson}}"
 }
 
 report() { # report N TEXT: log it and queue it for PR N's owner

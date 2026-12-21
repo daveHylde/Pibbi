@@ -271,13 +271,14 @@ test("herr-nilsson refuses a second herr-nilsson, stops an old train, moves an o
 	assert.ok(!fs.existsSync(new URL("../nilson-dash", import.meta.url)), "the old dashboard folder is gone");
 });
 
-test("herr-nilsson claims an inbox, keeps a slim ledger, alone writes the decisions file, compacts instead of handing off, and routes tingfinn's keys", () => {
+test("herr-nilsson claims an inbox, keeps a slim ledger, writes the decisions file keeping `t`'s merge mode, compacts instead of handing off, and routes tingfinn's keys", () => {
 	const body = HN();
 	assert.match(body, /\*\*Inbox\.\*\* `<mail> claim herr-nilsson-<repo>`, where `<mail>` is this skill's `mail\.sh` as an absolute path/);
 	assert.match(body, /`herdr agent prompt` would type it into your pane's input field and send it along with whatever the user is writing there/);
 	assert.doesNotMatch(body, /agent prompt herr-nilsson-<repo>/);
 	assert.match(body, /\*\*The ledger\*\* `<owner_repo>\.md`, yours alone and slim: the end goal, the merge mode with the date it was set, each session's address \(agent name, machine, tab, inbox\) and each decision taken \(who, what, why, date\)\. No per-session state log: live state is on the board/);
-	assert.match(body, /\*\*The decisions file\*\* `<owner_repo>\.decisions\.json` .*: `goal`, `merge_mode`, `waiting`, `upcoming`, `plan` and `adopted`\. \*\*You are its only writer\*\*, except tingfinn's `t`, which rewrites only its `merge_mode`\. Rewrite it whole each time \(write a temp file, then `mv`\), starting from the file as it is on disk so a `merge_mode` set by `t` survives/);
+	assert.match(body, /\*\*The decisions file\*\* `<owner_repo>\.decisions\.json` .*: `goal`, `merge_mode`, `waiting`, `upcoming`, `plan` and `adopted`\. \*\*You are its only writer\*\*, except tingfinn's `t`, which rewrites only its `merge_mode`\. Rewrite it whole each time \(write a temp file, then `mv`\): re-read the file from disk first and keep its `merge_mode` as it stands there, never one you remember, so a mode the user set with `t` survives/);
+	assert.match(body, /Dropping it is how you cancel its session: once that session's agent is gone, the dispatcher restarts it only while its item is on `plan` or its spec PR \(`spec\/<n>-…`\) is open, and otherwise drops it from the sessions file\./);
 	assert.match(body, /\*\*The sessions file\*\* `<owner_repo>\.sessions\.json`: .* The dispatcher alone writes it; you read it/);
 	assert.match(body, /\*\*Context\.\*\* You have no handoff threshold: a long run compacts\. A compaction may drop this skill's text from your context: after one, re-read this file and the ledger before anything else \(Pibbi's inbox extension reminds you\)/);
 	assert.doesNotMatch(body, /past ~40k|\/handoff-to|auto-handoff/);

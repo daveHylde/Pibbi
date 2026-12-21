@@ -108,18 +108,21 @@ The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
 
 No key goes through a model to act. `M`, `a` and `t`'s note go to `herr-nilsson-<repo>` (lowercased), your PA. `x`'s
 note goes to the PR's owner, found in the merge train's order: the sessions file's session with that `pr`, then
-`owners`, then an adopted session with that `pr` (each by its `inbox`, else its `name`), else herr-nilsson. `e` sends
+`owners`, then an adopted session with that `pr` (into its `inbox` when it has claimed one, else prompting its `name`), else herr-nilsson. `e` sends
 nothing itself; the gate mails what it mails. Both on this machine: into the receiver's inbox when it has claimed one (`mail.sh claim`, in `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/`), so nothing is typed into the input field you may be writing in, else through `herdr agent prompt`.
 
 ## The board files
 
-The board's curated layer is two files beside herr-nilsson's ledger, one writer each, so no two writers ever race on
-one file. tingfinn reads both and shows them as one board. Both are `<agent dir>/herr-nilsson/<owner_repo>.<kind>.json`
+The board's curated layer is two files beside herr-nilsson's ledger, each with one main writer: the sessions file has
+only the dispatcher; the decisions file has herr-nilsson and, for `merge_mode` alone, tingfinn's `t`. Both rewrite it
+whole, so herr-nilsson re-reads it from disk and keeps its `merge_mode` each time it rewrites it, or a mode set with `t`
+since its last read would be lost. tingfinn reads both and shows them as one board. Both are `<agent dir>/herr-nilsson/<owner_repo>.<kind>.json`
 (`<owner_repo>` is `owner/repo` with `/` as `_`), rewritten whole by their writer (temp file, then `mv`). A file that
 does not exist yet reads as empty.
 
 **The decisions file** (`<owner_repo>.decisions.json`): herr-nilsson writes it; the one exception is tingfinn's `t`,
-which rewrites only its `merge_mode` and `updated_at` (keeping every other field) and tells herr-nilsson.
+which rewrites only its `merge_mode` and `updated_at` (keeping every other field as it reads them then) and tells
+herr-nilsson.
 
 ```json
 {
@@ -178,7 +181,8 @@ which rewrites only its `merge_mode` and `updated_at` (keeping every other field
   the screen. An adopted session has no `role`. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch`, `tab`,
   `inbox` when unknown. The dispatcher adds an implementation session when it starts one (`tab` and `inbox` its name,
   `state` `working`), fills in its `branch` and `pr` from the spec branch's PR, and drops it once its agent is gone
-  and the PR merged or closed; it lists a live `grill-<slug>` agent in the repo's workspace as a spec session.
+  and the PR merged or closed, or with no spec PR its issue is off `plan` (else it closes the old `tab` and restarts
+  it); it lists a live `grill-<slug>` agent in the repo's workspace as a spec session.
 - `owners`: who holds an open PR no session lists (a session's name, `"herr-nilsson"`), by PR number. Optional.
 
 ## Develop

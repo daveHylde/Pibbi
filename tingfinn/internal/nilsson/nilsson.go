@@ -41,8 +41,10 @@ type MergeMode struct {
 	SetAt string `json:"set_at"`
 }
 
-// Decisions is herr-nilsson's file, written by it alone: the run's goal, the
-// merge mode, what waits on the user, the plan and the sessions it adopted.
+// Decisions is herr-nilsson's file: the run's goal, the merge mode, what waits
+// on the user, the plan and the sessions it adopted. herr-nilsson writes it,
+// except that tingfinn's t rewrites merge_mode (SetMergeMode); herr-nilsson
+// re-reads the file and keeps merge_mode whenever it rewrites it.
 type Decisions struct {
 	Version   int        `json:"version"`
 	Repo      string     `json:"repo"`

@@ -33,7 +33,7 @@ function org() {
 case "$1 $2" in
   "agent list") cat "${T}/agents.json" ;;
   "workspace list") echo '{"result":{"workspaces":[{"workspace_id":"w1","label":"[1] X"},{"workspace_id":"w2","label":"other"}]}}' ;;
-  "tab list") echo '{"result":{"tabs":[{"tab_id":"w1:t1","label":"[1] herr-nilsson-x"},{"tab_id":"w1:t3","label":"[3] kid tab"},{"tab_id":"w1:t4","label":"grill search"}]}}' ;;
+  "tab list") echo '{"result":{"tabs":[{"tab_id":"w1:t1","label":"[1] herr-nilsson-x"},{"tab_id":"w1:t3","label":"[3] kid tab"},{"tab_id":"w1:t4","label":"grill search"},{"tab_id":"w1:t5","label":"[5] spec12-owner"}]}}' ;;
   "tab create") printf '%s\\n' "$*" >>"${calls}"; echo '{"result":{"tab":{"tab_id":"w1:t9"},"root_pane":{"pane_id":"w1:p9"}}}' ;;
   "agent start") printf '%s\\n' "$*" >>"${calls}"; [ -f "${T}/start-fail" ] && { echo "pane is not at a shell prompt" >&2; exit 1; }; true ;;
   *) printf '%s\\n' "$*" >>"${calls}" ;;
@@ -128,15 +128,54 @@ test("dispatch.sh restarts a dead session whose spec is unmerged, and drops one 
 	});
 	assert.equal(o.run().code, 0);
 	const calls = o.herdr();
-	assert.equal(calls[1], "agent start spec12-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
-	assert.match(calls[2], /^agent prompt spec12-owner \/implement-spec 12 — /);
-	assert.equal(calls.length, 3, "the restart is this round's start");
+	assert.equal(calls[0], "tab close w1:t5", "the dead session's old tab is closed first");
+	assert.match(calls[1], /^tab create .* --label spec12-owner /);
+	assert.equal(calls[2], "agent start spec12-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
+	assert.match(calls[3], /^agent prompt spec12-owner \/implement-spec 12 — /);
+	assert.equal(calls.length, 4, "the restart is this round's start");
 	assert.deepEqual(o.read().kids, [{ name: "spec12-owner", role: "implementation", issue: 12, branch: "spec/12-snapshot-view", pr: 50, tab: "spec12-owner", inbox: "spec12-owner", state: "working" }]);
 	assert.deepEqual(o.read().owners, { "45": "spec7-owner" }, "owners are kept");
 	// #7's spec merged: its plan item is not started again; #20 is.
 	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec12-owner" }] });
 	o.run();
 	assert.equal(o.herdr().at(-2), "agent start spec20-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
+});
+
+test("dispatch.sh restarts a dead session with no spec PR only while its issue is on plan, and drops it once it is off", () => {
+	const o = org();
+	o.set({
+		kids: [
+			{ name: "spec30-owner", role: "implementation", issue: 30, tab: "gone-tab", state: "working" },
+			{ name: "spec31-owner", role: "implementation", issue: 31, state: "working" },
+		],
+		plan: ["Planned (#31)"],
+	});
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(
+		o.herdr().filter((c) => c.startsWith("agent start")),
+		["agent start spec31-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow"],
+		"#31 is on plan: restarted; #30 is not: never restarted",
+	);
+	assert.ok(!o.herdr().some((c) => c.startsWith("tab close")), "no tab labelled gone-tab: nothing to close");
+	assert.deepEqual(
+		o.read().kids.map((k: Kid) => k.name),
+		["spec31-owner"],
+		"#30 is dropped from the sessions file",
+	);
+	// herr-nilsson drops #31 from plan: the dead session is dropped too, not restarted.
+	o.set({ plan: [] });
+	assert.equal(o.run().code, 0);
+	assert.equal(o.herdr().filter((c) => c.startsWith("agent start")).length, 1);
+	assert.deepEqual(o.read().kids, []);
+});
+
+test("dispatch.sh skips a plan entry with no string item, and still starts the next one", () => {
+	const o = org();
+	fs.writeFileSync(o.decisions, JSON.stringify({ version: 1, repo: "o/x", plan: ["Bare (#40)", {}, { item: 41 }, { item: null }, { item: "Good (#42)" }] }));
+	const r = o.run();
+	assert.equal(r.code, 0, r.out + r.err);
+	assert.equal(o.herdr()[1], "agent start spec42-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.title), ["Good"]);
 });
 
 test("dispatch.sh reports an agent on neither board file once across rounds", () => {

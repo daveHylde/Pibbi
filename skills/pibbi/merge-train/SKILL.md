@@ -30,10 +30,10 @@ first word is the outcome, and exits with that outcome's code:
 | Exit | Stdout | When | Then |
 |---|---|---|---|
 | 0 | `queued #N: …` | CI green, no unresolved thread, and the mode allows it (`all`; `safe-only` with no risky path; any mode with `--yes`) | it ran `gh pr merge <N> --squash --auto`; the train has it |
-| 1 | `not-ready #N: CI: …; <k> unresolved review threads` | `ci-green.sh` fails (it names each failing, running or missing run) or a review thread is open | fix what it names, run the gate again |
+| 1 | `not-ready #N: CI: …; <k> unresolved review threads` | `ci-green.sh` exits 1 (it names each failing, running or missing run) or a review thread is open | fix what it names, run the gate again |
 | 3 | `decide #N: …` | mode `none` (or unset), or `safe-only` and the PR touches a risky path | it mailed `herr-nilsson-<repo>` `decide: merge #N? …`; wait for the yes |
 | 4 | `verify #N: …` | `needs-human` on the PR, on its spec issue (branch `spec/<n>-…`) or on an issue it closes, whatever the mode, `--yes` included | run your verify round; nothing is queued |
-| 2 | (stderr) | bad arguments, or `gh`, the queue or the mail failed | |
+| 2 | (stderr) | bad arguments, or `gh` (in `ci-green.sh` too), the queue or the mail failed | |
 
 Readiness is checked first, so `verify` and `decide` come only for a ready PR. `safe-only`'s risky paths are built in,
 with no per-repo override: migrations (`*migrat*`), CI config (`.github/`, `.gitlab-ci.yml`, `.circleci/`,
@@ -93,7 +93,7 @@ The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/sta
 ## 3. Act on its reports
 
 Reports arrive as messages `from merge-train (<repo>): …`, to the PR's owning session (the sessions file's kid or
-`owners`, then the decisions file's `adopted`), else to `--notify`, else to `herr-nilsson-<repo>`: into the receiver's inbox when it has claimed one with herr-nilsson's `mail.sh claim`, else typed into its pane with `herdr agent prompt`. One refused while the receiver waits on its user is resent next round.
+`owners`, then the decisions file's `adopted`), else to `--notify`, else to `herr-nilsson-<repo>`: into the receiver's inbox (a session's `inbox`, else its `name`) when it has claimed one with herr-nilsson's `mail.sh claim`, else typed into its agent's pane (by its `name`) with `herdr agent prompt`. One refused while the receiver waits on its user is resent next round.
 
 - **merged #N**: the work is done. Close the author's session and `wt remove` its worktree (`-D` after a squash merge).
 - **pulled #N** (auto-merge is now off, the train has moved on to the next PR): hand the PR back to its author with the

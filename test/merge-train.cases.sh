@@ -149,13 +149,17 @@ board() { mkdir -p "$T/agent/herr-nilsson"; echo "$2" >"$T/agent/herr-nilsson/o_
 
 test_reports_go_to_the_pr_owner_on_the_board_else_the_notify_target() {
   setup_train
-  board sessions '{"version":1,"kids":[{"name":"spec7-owner","pr":9,"inbox":"spec7-box"},{"name":"grill-x"}],"owners":{"12":"kid-b","15":"herr-nilsson"}}'
+  board sessions '{"version":1,"kids":[{"name":"spec7-owner","pr":9,"inbox":"spec7-box"},{"name":"spec8-owner","pr":16,"inbox":"spec8-box"},{"name":"grill-x"}],"owners":{"12":"kid-b","15":"herr-nilsson"}}'
   board decisions '{"version":1,"adopted":[{"name":"kid-a","pr":13}]}'
-  echo "[$(pr 9 DIRTY), $(pr 12 DIRTY), $(pr 13 DIRTY), $(pr 14 DIRTY), $(pr 15 DIRTY)]" >"$T/gh/prs.json"
+  mkdir -p "$T/state/herr-nilsson/mail/spec8-box/"{tmp,new,cur} # spec8-owner claimed its inbox; spec7-owner did not
+  echo w1:p8 >"$T/state/herr-nilsson/mail/spec8-box/pane"
+  echo "[$(pr 9 DIRTY), $(pr 12 DIRTY), $(pr 13 DIRTY), $(pr 14 DIRTY), $(pr 15 DIRTY), $(pr 16 DIRTY)]" >"$T/gh/prs.json"
   mkdir -p "$T/state/merge-train/o_r"
   echo 'from merge-train (o/r): an older line' >"$T/state/merge-train/o_r/outbox" # queued without a receiver
   run_train
-  grep -q 'agent prompt spec7-box .*pulled #9' "$T/herdr.log" || fail "#9 not to its session's inbox: $(cat "$T/herdr.log")"
+  grep -q 'agent prompt spec7-owner .*pulled #9' "$T/herdr.log" || fail "#9 (inbox unclaimed) not prompted to its agent: $(cat "$T/herdr.log")"
+  grep -q 'pulled #16' "$T/state/herr-nilsson/mail/spec8-box/new/"*.msg || fail "#16 not in its session's claimed inbox"
+  grep -q 'pulled #16' "$T/herdr.log" && fail "#16 typed into a pane: $(cat "$T/herdr.log")"
   grep -q 'agent prompt kid-b .*pulled #12' "$T/herdr.log" || fail "#12 not to its owner: $(cat "$T/herdr.log")"
   grep -q 'agent prompt kid-a .*pulled #13' "$T/herdr.log" || fail "#13 not to its adopted session: $(cat "$T/herdr.log")"
   grep -q 'agent prompt overseer .*pulled #14' "$T/herdr.log" || fail "unowned #14 not to --notify: $(cat "$T/herdr.log")"

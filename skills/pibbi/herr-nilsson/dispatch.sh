@@ -7,14 +7,16 @@
 # Run it from the repo's checkout (new tabs open there). Each round (every --interval seconds, default 60; --once runs
 # one round and exits 0, 1 when herdr, gh or a board file could not be read):
 #   - The sessions file is brought up to date: each implementation session gets its spec branch (`spec/<n>-…`) and PR.
-#     One whose agent is gone with its PR merged or closed is dropped; a herdr agent `grill-<slug>` in the repo's
+#     One whose agent is gone is dropped when its PR merged or closed or, with no spec PR, its issue is off `plan`
+#     (herr-nilsson cancels a session by dropping its item from `plan`); a herdr agent `grill-<slug>` in the repo's
 #     workspace (a spec session herr-nilsson started) is listed with `role: "spec"` while it lives.
 #   - An agent in the repo's workspace on neither board file (not herr-nilsson, not a kid, not adopted) is mailed to
 #     herr-nilsson as `new agent <name> in <tab>`, once while it stays.
-#   - At most one start, while capacity.sh says go: first an implementation session whose agent is gone and whose spec
-#     is unmerged (restarted under the same name; it resumes from RESUME.md), else the first `plan` item whose `#<n>`
-#     has no session and no merged `spec/<n>-…` PR. A start is a tab in the repo's workspace, `herdr agent start
-#     spec<n>-owner` in it and the kickoff prompt; the session then claims its own inbox, spec<n>-owner.
+#   - At most one start, while capacity.sh says go: first an implementation session whose agent is gone and that was
+#     not dropped (its old tab, by its `tab` label, closed; then restarted under the same name; it resumes from
+#     RESUME.md), else the first `plan` item whose `#<n>` has no session and no merged `spec/<n>-…` PR. A start is a
+#     tab in the repo's workspace, `herdr agent start spec<n>-owner` in it and the kickoff prompt; the session then
+#     claims its own inbox, spec<n>-owner. A `plan` entry whose `item` is not a string is skipped.
 #   - A failed start is mailed to herr-nilsson, and the item stays on `plan`, retried after DISPATCH_RETRY_S (600).
 # It is the only writer of the sessions file (schema: tingfinn/README.md, The board files), rewritten whole (a temp
 # file, then mv) only when it changed. It never writes the decisions file.
@@ -127,14 +129,19 @@ round() {
     def bare: sub("^\\[[0-9]+\\]\\s*"; "");
     def specpr($n): [$prs[] | select(.headRefName | startswith("spec/\($n)-"))]
       | (map(select(.state == "OPEN")) + map(select(.state == "MERGED")) + map(select(.state == "CLOSED")))[0];
-    ([$agents.result.agents[] | .name // empty]) as $live
+    # A plan entry is {item: "<text> (#<n>…)"}; any other shape is skipped, not fatal to the round.
+    [($dec.plan // [])[] | select(type == "object" and (.item | type) == "string")
+      | {issue: ((.item | capture("#(?<n>[0-9]+)").n | tonumber)? // null), title: (.item | sub("\\s*\\([^()]*\\)\\s*$"; ""))}
+      | select(.issue != null)] as $plan
+    | ([$agents.result.agents[] | .name // empty]) as $live
     | [$agents.result.agents[] | select(.workspace_id == $ws)] as $here
     | ($tabs.result.tabs | map({key: .tab_id, value: (.label | bare)}) | from_entries) as $tab
     | (($ses // {}).kids // []) as $old
     | [$old[]
         | if .role == "implementation" and .issue then
             specpr(.issue) as $p | if $p then .branch = $p.headRefName | .pr = $p.number else . end
-            | .gone = (.name as $n | $live | index($n) | not) | .closed = (($p.state // "OPEN") != "OPEN")
+            | .gone = (.name as $n | $live | index($n) | not)
+            | .closed = (if $p then $p.state != "OPEN" else (.issue | IN($plan[].issue) | not) end)
           else .gone = (.name as $n | $live | index($n) | not) | .closed = true end
         | select((.gone and .closed) | not)] as $kept
     | ($kept + [$here[] | select((.name // "") | startswith("grill-")) | .name as $n
@@ -146,11 +153,10 @@ round() {
         kids: $kids,
         unknown: [$here[] | (.name // .pane_id) as $n | select($known | index($n) | not)
           | {name: $n, tab: ($tab[.tab_id] // .tab_id)}],
-        restart: ([$kids[] | select(.gone and (.issue | IN($recent[]) | not))][0]),
-        plan: ([($dec.plan // [])[]
-          | {issue: ((.item | capture("#(?<n>[0-9]+)").n | tonumber)? // null),
-             title: (.item | sub("\\s*\\([^()]*\\)\\s*$"; ""))}
-          | select(.issue != null) | .issue as $n
+        restart: ([$kids[] | select(.gone and (.issue | IN($recent[]) | not))][0]
+          | if . then .oldtabs = (.tab as $l | [$tab | to_entries[] | select(.value == $l and $l != null) | .key
+              | select(. as $id | [$here[].tab_id] | index($id) | not)]) else . end),
+        plan: ([$plan[] | .issue as $n
           | select([$kids[].issue] | index($n) | not)
           | select(specpr($n).state != "MERGED")
           | select($n | IN($recent[]) | not)][0])
@@ -173,6 +179,9 @@ round() {
     kind=plan title=$(jq -r '.plan.title' <<<"$board")
   fi
   if [ -n "$kind" ] && (cd "$checkout" && "$capacity" >/dev/null 2>&1); then
+    if [ "$kind" = restart ]; then # the dead session's old tab (its sessions entry's tab, holding no live agent) goes first
+      for tab in $(jq -r '.restart.oldtabs[]?' <<<"$board"); do herdr tab close "$tab" >/dev/null 2>&1; done
+    fi
     if start "$n" "$ws"; then
       [ "$kind" = plan ] && board=$(jq -c --argjson n "$n" --arg t "$title" '.kids += [{name: "spec\($n)-owner", role: "implementation",
         issue: $n, title: $t, tab: "spec\($n)-owner", inbox: "spec\($n)-owner", state: "working"}]' <<<"$board")
