@@ -7,14 +7,15 @@
 
 ## Tickets
 - [x] #366 tab + plan + viewer (merged; state dir brief.md/plan.json/panes.json, applyOp gate)
-- [ ] #367 step runner — in flight, worktree ~/repos/Pibbi.367-wizard-step-runner
-- [ ] #368
+- [x] #367 step runner (merged; step.sh, stage.log, steps/<id>.done, wizard_run, wizard_done)
+- [ ] #368 human-action + secret steps — in flight, worktree ~/repos/Pibbi.368-wizard-human-secret-steps
 - [ ] #369 failure + mail hold
 - [ ] #370 resume + list
 - [ ] #371 skill + docs
 
 ## Next step
-Draft PR #372. Merge #367 when its implementer reports, then #368 → #369 → #370 → #371 (one at a time), then verify_gate.
+Draft PR #372. Merge #368 when its implementer reports, then #369 → #370 → #371 (one at a time), then verify_gate.
+- For #369: a wizard_run timeout leaves the old command running in the I/O shell; a rerun must not race it.
 
 ## Decisions
 - herr-nilsson: every ticket implementer runs model `claude-bridge/claude-sonnet-5-6` (overrides standard tier).
