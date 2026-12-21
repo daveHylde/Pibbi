@@ -1,8 +1,8 @@
 #!/bin/bash
 # capacity.sh: does this machine have headroom for more agent work? Prints one line and a verdict, e.g.
-#   heavy 1/2 busy, 0 waiting, recent wait 0s · cpu psi some avg60 12% · mem avail 35G · agents.slice 21G · sessions 1/5 · usage window 40% · verdict: go
+#   heavy 1/2 busy, 0 waiting, recent wait 0s · cpu psi some avg60 12% · mem avail 35G · agents.slice 21G · sessions 1/10 · usage window 40% · verdict: go
 # and exits 0 on go, 1 on hold, so `capacity.sh >/dev/null && start-more` works. A hold names its reasons:
-#   … · verdict: hold (heavy line, cpu psi 72%, sessions 5/5)
+#   … · verdict: hold (heavy line, cpu psi 72%, sessions 10/10)
 #
 # Hold when: heavy jobs wait in line for a slot now, or the median wait of the heavy jobs logged in the last
 # 30 minutes (at most the last 10) is over CAPACITY_WAIT_MAX_S (60): gates queueing means more workers only lengthen
