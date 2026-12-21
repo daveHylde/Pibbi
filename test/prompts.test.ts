@@ -129,6 +129,8 @@ test("herr-nilsson researches exploratory questions in its own lane; only implem
 	assert.match(body, /Quick: one Explore or Researcher subagent of yours/);
 	assert.match(body, /Big: a research session in a tab of its own, started like a spec session \(same `herdr tab create` and `herdr agent start`, agent `research-<slug>`, label `research <slug>`, or `#<i> <short>` for a question from issue #<i>\) with the prompt `\/skill:research /);
 	assert.match(body, /research result → decision card → ticket or spec → `plan`/);
+	// Research sessions asked the user in their own tab and blocked (Jobbi retro 2026-12-21, #357).
+	assert.match(body, /`\/skill:research <the question, verbatim> — first run <mail> claim research-<slug>, your inbox\. Never ask the user \(no ask_user_question\): mail each open question to herr-nilsson-<repo> via <mail> as \\`decide: <the question, its options, your recommendation>\\` and wait for its \\`decided: …\\`\. Write the findings file, then report/);
 	assert.doesNotMatch(body, /no investigation, no issue/);
 });
 
@@ -148,6 +150,9 @@ test("herr-nilsson is the user's PA and only orchestrator: sessions report strai
 	assert.match(body, /A question \(why, what, status\) is answered by you, never relayed to a session: from the ledger, the board .* else through one read-only subagent of your own, its type yours to pick: Explore for code and state, Diagnoser for why something is broken or slow, Researcher for external docs/);
 	assert.match(body, /goes to that session \*\*verbatim\*\*: `<mail> send <its inbox> 'from herr-nilsson: user asks: <their words, unchanged>'`/);
 	assert.match(body, /never reword, summarise or translate the ask/);
+	// Some relays were rewritten, and herr-nilsson called the home line "office" (Jobbi retro 2026-12-21, #357).
+	assert.match(body, /Every relay of the user's words, an ask or an answer to a `decide:`, quotes them unchanged; never a paraphrase/);
+	assert.match(body, /Assert no fact you have not looked up, least of all about the user's network, machines or places \(what an IP is, whose line it is\): say what you saw and where, or ask/);
 	assert.match(body, /an ask about a session's work goes to that session verbatim, with the row as context; a question you answer \(The user's asks\)/);
 	assert.doesNotMatch(body, /The user talks to the session in its pane|## Merge train|## Cleanup|setsid nohup/);
 });
@@ -391,7 +396,9 @@ test("/implement-spec's session owns its PR: it runs the ready gate, waits on de
 	assert.match(body, /\*\*Verify round\.\*\* When the gate says `verify`, the user checks the PR before it merges, in panes split off your own tab, never in tabs of their own/);
 	assert.match(body, /\*\*User steps\.\*\* A step only the user can do .* becomes a wizard in a pane split off your own tab, never a tab of its own/);
 	assert.doesNotMatch(body, /herdr tab create/);
-	assert.equal(body.match(/pane=\$\(herdr pane split \$HERDR_PANE_ID --direction down /g)?.length, 2);
+	// The user wants helper panes beside the session, never below it (Jobbi retro 2026-12-21, #357).
+	assert.equal(body.match(/pane=\$\(herdr pane split \$HERDR_PANE_ID --direction right /g)?.length, 2);
+	assert.doesNotMatch(body, /--direction down/);
 	assert.match(body, /\*\*approve\*\* → remove `needs-human` from the spec issue and the PR .*run `<gate> --yes <pr>` \(the approval is the merge-mode yes\)/);
 	assert.match(body, /\*\*reject\*\* → the label stays; `REASON` is fix work/);
 	assert.match(body, /<mail> send herr-nilsson-<repo> 'from <your name>: waiting: verify spec #<n> in tab <your tab>, <k> checks'/);
