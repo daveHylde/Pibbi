@@ -82,17 +82,17 @@ test("capacity.sh thresholds follow the environment", () => {
 	assert.match(r.out, /verdict: hold \(heavy waits 20s, cpu psi 30%, mem 20G\)$/);
 });
 
-test("capacity.sh counts the local implementation sessions (spec<n>-owner) against CAPACITY_SESSIONS_MAX (default 5)", () => {
+test("capacity.sh counts the local implementation sessions (spec<n>-owner) against CAPACITY_SESSIONS_MAX (default 10)", () => {
 	const under = run({ psi: 5, agents: agentList("spec12-owner", "herr-nilsson-r", null, "spec3-owner-old", "xspec4-owner", "spec-owner") });
-	assert.equal(under.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 1/5 · usage window unknown · verdict: go");
+	assert.equal(under.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 1/10 · usage window unknown · verdict: go");
 	assert.equal(under.code, 0);
-	const at = run({ psi: 5, agents: agentList("spec1-owner", "spec2-owner", "spec3-owner", "spec4-owner", "spec5-owner") });
-	assert.equal(at.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 5/5 · usage window unknown · verdict: hold (sessions 5/5)");
+	const at = run({ psi: 5, agents: agentList(...Array.from({ length: 10 }, (_, i) => `spec${i + 1}-owner`)) });
+	assert.equal(at.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 10/10 · usage window unknown · verdict: hold (sessions 10/10)");
 	assert.equal(at.code, 1);
 	const over = run({ psi: 72, agents: agentList("spec1-owner", "spec2-owner", "spec3-owner") }, { CAPACITY_SESSIONS_MAX: "2" });
 	assert.equal(over.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 72% · sessions 3/2 · usage window unknown · verdict: hold (cpu psi 72%, sessions 3/2)");
 	assert.equal(over.code, 1);
-	assert.equal(run({ agents: agentList() }).out, "heavy 0/2 busy, 0 waiting · sessions 0/5 · usage window unknown · verdict: go");
+	assert.equal(run({ agents: agentList() }).out, "heavy 0/2 busy, 0 waiting · sessions 0/10 · usage window unknown · verdict: go");
 });
 
 // The stall of 2026-12-21: 5/3 with 4 sessions finished (agent done or idle, spec merged or off plan) held all new work.
@@ -140,14 +140,14 @@ test("capacity.sh reads open spec PRs from gh and the plan from the checkout's d
 		fs.writeFileSync(path.join(bin, "gh"), `#!/bin/bash\n[ "$*" = "pr list --state open --limit 200 --json headRefName" ] && echo '[{"headRefName":"spec/3-x"}]'\n`, { mode: 0o755 });
 		const agents = JSON.stringify({ result: { agents: [3, 4, 5].map((n) => ({ name: `spec${n}-owner`, agent_status: "done" })) } });
 		const r = run({ psi: 5, agents }, { PATH: `${bin}:${process.env.PATH}`, PI_CODING_AGENT_DIR: agentDir, CAPACITY_DECISIONS: "" }, [], repo);
-		assert.equal(r.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 2/5 · usage window unknown · verdict: go");
+		assert.equal(r.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 2/10 · usage window unknown · verdict: go");
 	} finally {
 		fs.rmSync(T, { recursive: true, force: true });
 	}
 });
 
 // The user's cap of 5 lived only on tingfinn's command line and fell back to 3 on every restart.
-test("capacity.sh takes the session cap from the decisions file's capacity.sessions_max; the environment overrides it; neither set, 5", () => {
+test("capacity.sh takes the session cap from the decisions file's capacity.sessions_max; the environment overrides it; neither set, 10", () => {
 	const T = fs.mkdtempSync(path.join(os.tmpdir(), "capacity-cap-"));
 	try {
 		const decisions = path.join(T, "decisions.json");
@@ -160,7 +160,7 @@ test("capacity.sh takes the session cap from the decisions file's capacity.sessi
 		assert.match(run({ psi: 5, agents }, { CAPACITY_DECISIONS: decisions }).out, /sessions 3\/4 · usage window unknown · verdict: go/);
 		for (const body of ['{"version":1}', '{"capacity":{"sessions_max":"lots"}}', '{"capacity":{"sessions_max":0}}', '{"capacity":{"sessions_max":0.5}}', "not json"]) {
 			fs.writeFileSync(decisions, body);
-			assert.match(run({ psi: 5, agents }, { CAPACITY_DECISIONS: decisions }).out, /sessions 3\/5 · usage window unknown · verdict: go/, body);
+			assert.match(run({ psi: 5, agents }, { CAPACITY_DECISIONS: decisions }).out, /sessions 3\/10 · usage window unknown · verdict: go/, body);
 		}
 	} finally {
 		fs.rmSync(T, { recursive: true, force: true });
