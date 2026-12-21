@@ -262,3 +262,80 @@ func TestBarAndPlural(t *testing.T) {
 		t.Error("plural")
 	}
 }
+
+// Upcoming is a compact list: the count in its heading, one selectable line per
+// item with its leading ticket refs and title bold, then what it waits for
+// dimmed after an arrow, cut to the pane and never wrapped.
+func TestUpcomingRows(t *testing.T) {
+	us := []nilsson.Upcoming{
+		{What: "#3174 Gitea + WireGuard apply", WaitsFor: "#3068 apply"},
+		{What: "Staging testers in KC", WaitsFor: "a wizard"},
+		{What: "#2987 #2871 SOPS per namespace"},
+		{What: "#3105 legacy_login=false", WaitsFor: "a day with no sessions at all, which may take a while"},
+	}
+	b := &ovBuilder{w: 72}
+	b.upcomingRows(us)
+	var got []string
+	for _, r := range b.rows {
+		if len(r.lines) != 1 {
+			t.Fatalf("row %q wraps: %q", r.key, r.lines)
+		}
+		got = append(got, ansi.Strip(r.lines[0]))
+	}
+	want := []string{
+		"Upcoming · 4",
+		" #3174 Gitea + WireGuard apply   ← #3068 apply",
+		" Staging testers in KC           ← a wizard",
+		" #2987 #2871 SOPS per namespace",
+		" #3105 legacy_login=false        ← a day with no sessions at all, whic…",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("upcoming =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if !b.rows[0].head || !b.rows[1].sel || b.rows[1].issue != 3174 || b.rows[2].issue != 0 || b.rows[3].issue != 2987 {
+		t.Errorf("rows: %+v", b.rows)
+	}
+	if ref := rowRef(b.rows[2]); !strings.HasPrefix(ref, "upcoming item (") {
+		t.Errorf("rowRef = %q", ref)
+	}
+
+	old := lipgloss.ColorProfile()
+	defer lipgloss.SetColorProfile(old)
+	lipgloss.SetColorProfile(termenv.ANSI)
+	b = &ovBuilder{w: 72}
+	b.upcomingRows(us)
+	l := b.rows[1].lines[0]
+	for _, part := range []string{titleSt.Render("#3174"), bold.Render("Gitea + WireGuard apply"), dim.Render("← #3068 apply")} {
+		if !strings.Contains(l, part) {
+			t.Errorf("line %q lacks %q", l, part)
+		}
+	}
+}
+
+// Refs stuck to text are not a ticket; an item of refs alone has no title; a
+// long title moves the arrow column no further than half the pane.
+func TestUpcomingRowsEdges(t *testing.T) {
+	b := &ovBuilder{w: 40}
+	b.upcomingRows([]nilsson.Upcoming{
+		{What: "#3174: Gitea apply", WaitsFor: "x"},
+		{What: "#12abc thing", WaitsFor: "y"},
+		{What: "#5", WaitsFor: "z"},
+		{What: "a title much longer than half the pane", WaitsFor: "w"},
+	})
+	var got []string
+	for _, r := range b.rows[1:] {
+		got = append(got, ansi.Strip(r.lines[0]))
+	}
+	want := []string{
+		" #3174: Gitea apply   ← x",
+		" #12abc thing         ← y",
+		" #5                   ← z",
+		" a title much longer than half the pan…",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("upcoming =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if b.rows[1].issue != 0 || b.rows[2].issue != 0 || b.rows[3].issue != 5 {
+		t.Errorf("issues: %d %d %d", b.rows[1].issue, b.rows[2].issue, b.rows[3].issue)
+	}
+}

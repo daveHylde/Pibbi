@@ -161,6 +161,8 @@ func rowRef(r ovRow) string {
 	switch {
 	case r.wait != nil:
 		what = "waiting item ▶ " + r.wait.Tab
+	case strings.HasPrefix(r.key, "upcoming:"):
+		what = "upcoming item"
 	case r.pr != 0:
 		what = fmt.Sprintf("PR #%d", r.pr)
 	case r.issue != 0:
