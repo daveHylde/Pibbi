@@ -15,7 +15,7 @@ type Fake = { psi?: number; memKb?: number; held?: number[]; queue?: { held: num
 // agents: the `herdr agent list` JSON text; absent → the source is unreadable.
 const agentList = (...names: (string | null)[]) => JSON.stringify({ id: "cli:agent:list", result: { agents: names.map((name) => ({ agent: "pi", name })) } });
 
-function run(fake: Fake, env: Record<string, string> = {}, args: string[] = []) {
+function run(fake: Fake, env: Record<string, string> = {}, args: string[] = [], cwd?: string) {
 	const T = fs.mkdtempSync(path.join(os.tmpdir(), "capacity-"));
 	const proc = path.join(T, "proc");
 	const heavy = path.join(T, "heavy");
@@ -46,6 +46,7 @@ function run(fake: Fake, env: Record<string, string> = {}, args: string[] = []) 
 	const agents = path.join(T, "agents.json");
 	if (fake.agents !== undefined) fs.writeFileSync(agents, fake.agents);
 	const r = spawnSync("bash", [SCRIPT, ...args], {
+		cwd,
 		env: { ...process.env, CAPACITY_PROC: proc, CAPACITY_HEAVY_DIR: heavy, CAPACITY_HEAVY_LOG: log, CAPACITY_CGROUP: cg, CAPACITY_AGENTS: agents, CAPACITY_NOW: String(NOW), CAPACITY_ORDERS: "/nonexistent/orders.md", HEAVY_SLOTS: "2", ...env },
 		encoding: "utf8",
 	});
@@ -119,6 +120,27 @@ test("capacity.sh counts a done or idle session only while its spec PR is open o
 		assert.equal(run({ psi: 5, agents: finished }, env).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 1/3 · verdict: go");
 		// An unreadable PR list leaves a finished-looking session counted: it may hold an open PR.
 		assert.equal(run({ psi: 5, agents: finished }, { ...env, CAPACITY_PRS: path.join(T, "missing.json") }).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 5/3 · verdict: hold (sessions 5/3)");
+	} finally {
+		fs.rmSync(T, { recursive: true, force: true });
+	}
+});
+
+test("capacity.sh reads open spec PRs from gh and the plan from the checkout's decisions file by default", () => {
+	const T = fs.mkdtempSync(path.join(os.tmpdir(), "capacity-default-"));
+	try {
+		const repo = path.join(T, "repo");
+		const bin = path.join(T, "bin");
+		const agentDir = path.join(T, "agent");
+		fs.mkdirSync(repo);
+		fs.mkdirSync(bin);
+		fs.mkdirSync(path.join(agentDir, "herr-nilsson"), { recursive: true });
+		spawnSync("git", ["init", "-q", repo]);
+		spawnSync("git", ["-C", repo, "remote", "add", "origin", "git@github.com:o/r.git"]);
+		fs.writeFileSync(path.join(agentDir, "herr-nilsson", "o_r.decisions.json"), JSON.stringify({ version: 1, plan: [{ item: "Search (#4)" }] }));
+		fs.writeFileSync(path.join(bin, "gh"), `#!/bin/bash\n[ "$*" = "pr list --state open --limit 200 --json headRefName" ] && echo '[{"headRefName":"spec/3-x"}]'\n`, { mode: 0o755 });
+		const agents = JSON.stringify({ result: { agents: [3, 4, 5].map((n) => ({ name: `spec${n}-owner`, agent_status: "done" })) } });
+		const r = run({ psi: 5, agents }, { PATH: `${bin}:${process.env.PATH}`, PI_CODING_AGENT_DIR: agentDir }, [], repo);
+		assert.equal(r.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 2/3 · verdict: go");
 	} finally {
 		fs.rmSync(T, { recursive: true, force: true });
 	}

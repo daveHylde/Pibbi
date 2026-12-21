@@ -191,12 +191,12 @@ test_a_merge_lands_in_the_owner_inbox_and_an_unowned_one_goes_to_herr_nilsson() 
 # never got merged #N.
 test_a_merge_finds_its_owner_by_owners_then_kid_branch_then_the_spec_session_inbox() {
   setup_train
-  board sessions '{"version":1,"kids":[{"name":"spec5-owner","branch":"spec/5-x"},{"name":"spec6-owner","pr":12}],"owners":{"12":"kid-b"}}'
-  for box in spec31-owner spec5-owner kid-b; do
+  board sessions '{"version":1,"kids":[{"name":"spec5-owner","branch":"spec/5-x"},{"name":"spec6-owner","pr":12},{"name":"spec7-owner","pr":14,"inbox":"spec7-box"}],"owners":{"12":"kid-b","14":"herr-nilsson","15":"spec7-owner"}}'
+  for box in spec31-owner spec5-owner kid-b spec7-box; do
     mkdir -p "$T/state/herr-nilsson/mail/$box/"{tmp,new,cur}; echo w1:p1 >"$T/state/herr-nilsson/mail/$box/pane"
   done
-  echo "[$(pr 9 CLEAN), $(pr 11 CLEAN), $(pr 12 CLEAN), $(pr 13 CLEAN)]" >"$T/gh/prs.json"
-  checks 9 pass; checks 11 pass; checks 12 pass; checks 13 pass
+  echo "[$(pr 9 CLEAN), $(pr 11 CLEAN), $(pr 12 CLEAN), $(pr 13 CLEAN), $(pr 14 CLEAN), $(pr 15 CLEAN)]" >"$T/gh/prs.json"
+  checks 9 pass; checks 11 pass; checks 12 pass; checks 13 pass; checks 14 pass; checks 15 pass
   run_bare() { PATH="$T/bin:$PATH" XDG_STATE_HOME="$T/state" PI_CODING_AGENT_DIR="$T/agent" bash "$TRAIN" --once >/dev/null 2>&1; }
   run_bare
   echo '[]' >"$T/gh/prs.json"
@@ -204,7 +204,10 @@ test_a_merge_finds_its_owner_by_owners_then_kid_branch_then_the_spec_session_inb
   echo '{"state":"MERGED","headRefName":"spec/5-x"}' >"$T/gh/view-11.json"
   echo '{"state":"MERGED","headRefName":"spec/6-y"}' >"$T/gh/view-12.json"
   echo '{"state":"MERGED","headRefName":"spec/32-none"}' >"$T/gh/view-13.json"
+  echo '{"state":"MERGED","headRefName":"spec/7-a"}' >"$T/gh/view-14.json"; echo '{"state":"MERGED","headRefName":"fix/b"}' >"$T/gh/view-15.json"
   run_bare
+  [ "$(grep -l 'merged #1[45]' "$T/state/herr-nilsson/mail/spec7-box/new/"*.msg | wc -l)" = 2 ] ||
+    fail "#14 (owners: herr-nilsson, kid holds it) and #15 (owners: spec7-owner) not both in spec7-owner's inbox: $(cat "$T/herdr.log")"
   grep -q 'merged #9' "$T/state/herr-nilsson/mail/spec31-owner/new/"*.msg || fail "#9 not to spec31-owner, the spec branch's session"
   grep -q 'merged #11' "$T/state/herr-nilsson/mail/spec5-owner/new/"*.msg || fail "#11 not to the kid on its branch"
   grep -q 'merged #12' "$T/state/herr-nilsson/mail/kid-b/new/"*.msg || fail "#12 not to its owners entry first"

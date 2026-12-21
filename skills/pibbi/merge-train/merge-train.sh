@@ -78,12 +78,14 @@ board="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo//\//_}"
 mailroot="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/mail"
 owner() { # owner N [BRANCH]: the session that owns PR N (head BRANCH) on the board, else --notify, else herr-nilsson
   local who name box spec
+  # An owners entry naming a session wins, with that kid's inbox; one naming herr-nilsson yields to a session holding the PR.
   who=$(jq -rn --argjson pr "$1" --arg branch "${2:-}" --slurpfile s <(cat "$board.sessions.json" 2>/dev/null) \
     --slurpfile d <(cat "$board.decisions.json" 2>/dev/null) '
     def box: "\(.name // "")\n\(.inbox // "")";
-    first(($s[0].owners[($pr | tostring)]? // empty),
+    ($s[0].owners[($pr | tostring)]? // "") as $o
+    | first((select($o != "" and $o != "herr-nilsson") | first(($s[0].kids[]? | select(.name == $o) | box), $o)),
       ($s[0].kids[]? | select(.pr == $pr or ($branch != "" and .branch == $branch)) | box),
-      ($d[0].adopted[]? | select(.pr == $pr) | box)) // ""' 2>/dev/null)
+      ($d[0].adopted[]? | select(.pr == $pr) | box), ($o | select(. != ""))) // ""' 2>/dev/null)
   { read -r name; read -r box; } <<<"$who"
   # Its inbox when it has claimed one, else its agent name (mail.sh then prompts the agent), as tingfinn's tellerAt.
   [ -n "${box:-}" ] && [ -f "$mailroot/$box/pane" ] && name=$box
