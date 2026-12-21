@@ -6,15 +6,15 @@
 - Tab: wE:t7P
 
 ## Tickets
-- [ ] #366 tab + plan + viewer
-- [ ] #367 step runner
+- [x] #366 tab + plan + viewer (merged; state dir brief.md/plan.json/panes.json, applyOp gate)
+- [ ] #367 step runner — in flight, worktree ~/repos/Pibbi.367-wizard-step-runner
 - [ ] #368
 - [ ] #369 failure + mail hold
 - [ ] #370 resume + list
 - [ ] #371 skill + docs
 
 ## Next step
-Dispatch #366 implementer.
+Draft PR #372. Merge #367 when its implementer reports, then #368 → #369 → #370 → #371 (one at a time), then verify_gate.
 
 ## Open decisions
 none
