@@ -51,7 +51,9 @@ type Model struct {
 
 	// RunsTrain: this dashboard runs the merge train, so quitting stops it.
 	RunsTrain bool
-	// CapacityScript is lille-gubben's capacity.sh; "" = no capacity card or line.
+	// ReadyGate is the merge-train skill's ready-gate.sh, which e runs; "" = none.
+	ReadyGate string
+	// CapacityScript is herr-nilsson's capacity.sh; "" = no capacity card or line.
 	CapacityScript string
 	capacity       func(ctx context.Context, script string) (string, bool, error)
 	// Remind: how often to re-ping the user about the top waiting item; 0 = never.
@@ -60,10 +62,10 @@ type Model struct {
 	now    func() time.Time
 }
 
-// New returns the dashboard for repo ("owner/name") reading lille-gubben's JSON
-// at path ("" = none).
-func New(c *gh.Client, repo, path string) *Model {
-	return &Model{c: c, repo: repo, herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, ov: ovState{path: path}, w: 80, h: 24, cur: -1,
+// New returns the dashboard for repo ("owner/name") reading herr-nilsson's
+// decisions file and the dispatcher's sessions file at those paths ("" = none).
+func New(c *gh.Client, repo, decisions, sessions string) *Model {
+	return &Model{c: c, repo: repo, herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, ov: ovState{decisions: decisions, sessions: sessions}, w: 80, h: 24, cur: -1,
 		Remind: DefaultRemind, now: time.Now, capacity: Capacity}
 }
 
@@ -115,7 +117,7 @@ func (m *Model) nilssonAgent() string {
 	return clean1(nilsson.NilssonAgent(m.docRepo()))
 }
 
-// docRepo is the repo the nilsson JSON names, else the one tingfinn was started on.
+// docRepo is the repo the board files name, else the one tingfinn was started on.
 func (m *Model) docRepo() string {
 	if m.ov.doc != nil && m.ov.doc.Repo != "" {
 		return m.ov.doc.Repo
@@ -128,9 +130,31 @@ func (m *Model) nilssonTeller() (string, func(context.Context, string) error) {
 	return m.teller(m.nilssonAgent())
 }
 
-// lilleGubbenTeller is lille-gubben's name now and a func that sends text to it (teller).
-func (m *Model) lilleGubbenTeller() (string, func(context.Context, string) error) {
-	return m.teller(clean1(nilsson.LilleGubbenAgent(m.docRepo())))
+// ownerTeller is the name of whoever owns pr on the board now and a func that
+// sends text to it (teller), in the merge train's order: the sessions file's
+// session listing pr, then its owners, then an adopted session listing pr,
+// else herr-nilsson. A session's inbox is its own when it names one.
+func (m *Model) ownerTeller(pr int) (string, func(context.Context, string) error) {
+	if d := m.ov.doc; d != nil {
+		kid := func(adopted bool) (string, func(context.Context, string) error) {
+			for _, k := range d.Kids {
+				if k.Adopted == adopted && k.PR == pr && k.Name != "" {
+					return m.tellerAt(k.Machine, clean1(k.Name), clean1(k.Inbox))
+				}
+			}
+			return "", nil
+		}
+		if name, tell := kid(false); tell != nil {
+			return name, tell
+		}
+		if o := clean1(d.Owners[pr]); o != "" && o != "herr-nilsson" {
+			return m.teller(o)
+		}
+		if name, tell := kid(true); tell != nil {
+			return name, tell
+		}
+	}
+	return m.nilssonTeller()
 }
 
 // teller returns agent and a func that sends text to it on this machine: into
@@ -138,12 +162,23 @@ func (m *Model) lilleGubbenTeller() (string, func(context.Context, string) error
 // the user may be writing in, else through herdr agent prompt. The func runs in
 // a command, off the model, so it reads nothing the UI changes.
 func (m *Model) teller(agent string) (string, func(context.Context, string) error) {
+	return m.tellerAt("", agent, "")
+}
+
+// tellerAt is teller for agent on machine ("" = this one), whose inbox is
+// inbox ("" = its name). Only this machine's inboxes are reachable.
+func (m *Model) tellerAt(machine, agent, inbox string) (string, func(context.Context, string) error) {
 	h := m.herdr
+	if inbox == "" {
+		inbox = agent
+	}
 	return agent, func(cx context.Context, text string) error {
-		if ok, err := nilsson.Send(agent, text); ok || err != nil {
-			return err
+		if machine == "" {
+			if ok, err := nilsson.Send(inbox, text); ok || err != nil {
+				return err
+			}
 		}
-		return h.Prompt(cx, "", agent, text)
+		return h.Prompt(cx, machine, agent, text)
 	}
 }
 
@@ -209,6 +244,10 @@ func (m *Model) act(a confirmAct) tea.Cmd {
 	return func() tea.Msg {
 		cx, cancel := ctx()
 		defer cancel()
+		if a.outcome != nil {
+			done, err := a.outcome(cx)
+			return actionMsg{done: done, err: err}
+		}
 		return actionMsg{done: a.done, err: a.run(cx)}
 	}
 }
@@ -231,6 +270,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.setStatus(msg.done, false)
+		if m.ovFiles(false) { // t rewrote the decisions file
+			m.ovRebuild()
+		}
 		return m, m.ovLoad(true, true)
 	case statusMsg:
 		if msg.err != nil {
@@ -338,7 +380,7 @@ func (m *Model) ovEnter() tea.Cmd {
 // View draws the screen: the rows in a pane, the status line, any modal over them.
 func (m *Model) View() string {
 	title := "tingfinn · " + m.repo
-	if m.ov.path != "" {
+	if m.hasBoard() {
 		title += " · " + m.nilssonAgent()
 	}
 	h := max(3, m.h-1)

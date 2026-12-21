@@ -6,8 +6,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-// lille-gubben's capacity.sh against a fake /proc, heavy dir, heavy log, cgroup and `herdr agent list` output.
-const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/lille-gubben/capacity.sh");
+// herr-nilsson's capacity.sh against a fake /proc, heavy dir, heavy log, cgroup and `herdr agent list` output.
+const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson/capacity.sh");
 const NOW = Date.parse("2026-12-19T12:00:00") / 1000;
 
 type Fake = { psi?: number; memKb?: number; held?: number[]; queue?: { held: number; waiting: number }; log?: string[]; slice?: number; agents?: string };
@@ -82,7 +82,7 @@ test("capacity.sh thresholds follow the environment", () => {
 });
 
 test("capacity.sh counts the local implementation sessions (spec<n>-owner) against CAPACITY_SESSIONS_MAX", () => {
-	const under = run({ psi: 5, agents: agentList("spec12-owner", "lille-gubben-r", null, "spec3-owner-old", "xspec4-owner", "spec-owner") });
+	const under = run({ psi: 5, agents: agentList("spec12-owner", "herr-nilsson-r", null, "spec3-owner-old", "xspec4-owner", "spec-owner") });
 	assert.equal(under.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 1/3 · verdict: go");
 	assert.equal(under.code, 0);
 	const at = run({ psi: 5, agents: agentList("spec1-owner", "spec2-owner", "spec3-owner") });

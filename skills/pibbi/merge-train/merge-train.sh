@@ -9,9 +9,12 @@
 #   - conflicts with main (DIRTY);
 #   - stays BLOCKED with no check failing or running for 3 rounds (review or threads open);
 #   - is labelled needs-human: a human verifies it in a verify wizard first, then the label comes off.
-# Reports (pulled, merged) go to --notify through herr-nilsson's mail.sh: into its inbox when it has
-# claimed one, else through `herdr agent prompt`. One that fails (agent busy with its user) is retried
-# next round. Without --notify they are only logged.
+# Reports (pulled #N, merged #N) go to the PR's owner, read from the board files in
+# ${PI_CODING_AGENT_DIR:-~/.pi/agent}/herr-nilsson/<owner_repo>.{sessions,decisions}.json: the sessions file's
+# kid with that pr, then its owners, then the decisions file's adopted session with that pr (its inbox when it has
+# claimed one, else its agent name); a PR with no owner goes to --notify, else to herr-nilsson-<repo>. They are sent through herr-nilsson's
+# mail.sh: into the receiver's inbox when it has claimed one, else through `herdr agent prompt`. One that fails
+# (agent busy with its user) is retried next round.
 # The train writes its state to status.json in the state dir at start, after each round and on exit
 # (schema in SKILL.md); the work board (tingfinn) reads it.
 set -uo pipefail
@@ -69,16 +72,34 @@ write_status() { # write_status true|false: the queue in landing order, atomical
 trap 'write_status false' EXIT
 write_status true
 
-report() {
-  log "$*"
-  [ -n "$notify" ] && printf '%s\n' "from merge-train ($repo): $*" >>"$state/outbox"
+nilsson="herr-nilsson-${repo#*/}" nilsson=${nilsson,,}
+board="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo//\//_}"
+mailroot="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/mail"
+owner() { # owner N: the session that owns PR N on the board, else --notify, else herr-nilsson
+  local who name box
+  who=$(jq -rn --argjson pr "$1" --slurpfile s <(cat "$board.sessions.json" 2>/dev/null) \
+    --slurpfile d <(cat "$board.decisions.json" 2>/dev/null) '
+    def box: "\(.name // "")\n\(.inbox // "")";
+    first(($s[0].kids[]? | select(.pr == $pr) | box), ($s[0].owners[($pr | tostring)]? // empty),
+      ($d[0].adopted[]? | select(.pr == $pr) | box)) // ""' 2>/dev/null)
+  { read -r name; read -r box; } <<<"$who"
+  # Its inbox when it has claimed one, else its agent name (mail.sh then prompts the agent), as tingfinn's tellerAt.
+  [ -n "${box:-}" ] && [ -f "$mailroot/$box/pane" ] && name=$box
+  [ "$name" = herr-nilsson ] && name=$nilsson
+  echo "${name:-${notify:-$nilsson}}"
+}
+
+report() { # report N TEXT: log it and queue it for PR N's owner
+  log "$2"
+  printf '%s\t%s\n' "$(owner "$1")" "from merge-train ($repo): $2" >>"$state/outbox"
 }
 
 flush_outbox() {
-  [ -n "$notify" ] && [ -s "$state/outbox" ] || return 0
-  local msg rest=()
-  while IFS= read -r msg; do
-    bash "$mail" send "$notify" "$msg" >/dev/null 2>&1 || rest+=("$msg")
+  [ -s "$state/outbox" ] || return 0
+  local to msg rest=()
+  while IFS=$'\t' read -r to msg; do
+    [ -n "$msg" ] || { msg=$to to=${notify:-$nilsson}; } # a line an older train queued, without its receiver
+    bash "$mail" send "$to" "$msg" >/dev/null 2>&1 || rest+=("$to"$'\t'"$msg")
   done <"$state/outbox"
   if [ ${#rest[@]} -gt 0 ]; then printf '%s\n' "${rest[@]}" >"$state/outbox"; else : >"$state/outbox"; fi
 }
@@ -88,7 +109,7 @@ pull() { # pull N REASON [UNTIL]: UNTIL ends the report's "queue it again once â
   rm -f "$state/green-blocked-$1"
   pulled[$1]=1
   last_pulled=$(jq -nc --argjson pr "$1" --arg at "$(now)" --arg reason "$2" '{pr: $pr, at: $at, reason: $reason}')
-  report "pulled #$1 from the train: $2. Auto-merge is off; queue it again once ${3:-fixed}."
+  report "$1" "pulled #$1 from the train: $2. Auto-merge is off; queue it again once ${3:-fixed}."
 }
 
 end=$((SECONDS + hours * 3600))
@@ -106,7 +127,7 @@ while :; do
     grep -q "^$n " <<<"$queued" && continue
     st=$(gh pr view "$n" --json state -q .state 2>/dev/null)
     if [ "$st" = MERGED ]; then
-      report "merged #$n."
+      report "$n" "merged #$n."
       last_merged=$(jq -nc --argjson pr "$n" --arg at "$(now)" '{pr: $pr, at: $at}')
     fi
     sed -i "/^$n\$/d" "$state/tracked"

@@ -234,7 +234,7 @@ func (m *Model) capacityCard() []string {
 	return lines
 }
 
-// modeCard shows the merge mode in its colour and what it means; nil without the nilsson JSON.
+// modeCard shows the merge mode in its colour and what it means; nil without the board files.
 func (m *Model) modeCard() []string {
 	d := m.ov.doc
 	if d == nil {

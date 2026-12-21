@@ -362,7 +362,7 @@ because v1.3.2 predates skills Pibbi already shipped (`perfect-docs`,
 Pibbi changes none of his files. Its delta lives in:
 
 - `skills/pibbi/`: Pibbi's own skills (`auto-handoff`, `catch`, `herr-nilsson`,
-  `lille-gubben`, `shippediduda`, `spec-branch`, `spin-up-local`, `stop-local`, `merge-train`) and their README.
+  `shippediduda`, `spec-branch`, `spin-up-local`, `stop-local`, `merge-train`) and their README.
 - `prompts/`: the wrappers `to-spec`, `implement`, `implement-spec`, `retro`,
   `triage` and `spec-n-ticket`, each adding Pibbi's instructions on top of his
   skill (all but `spec-n-ticket` keep its description). `retro` keeps his categories and Reference

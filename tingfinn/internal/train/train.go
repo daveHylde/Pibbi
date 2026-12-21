@@ -1,6 +1,7 @@
-// Package train runs the repo's merge train (merge-train.sh) as tingfinn's
-// child: started with the dashboard, restarted when it dies early, stopped
-// when the dashboard quits. The script keeps all the train's logic.
+// Package train runs the repo's merge train (merge-train.sh), and the same way
+// the dispatcher (dispatch.sh), as tingfinn's child: started with the
+// dashboard, restarted when it dies early, stopped when the dashboard quits.
+// The script keeps all the logic.
 package train
 
 import (
@@ -15,8 +16,10 @@ import (
 
 // Config says how to run the train.
 type Config struct {
-	Script string        // merge-train.sh
+	Name   string        // what the notes call it; "" = "merge train"
+	Script string        // merge-train.sh, or a script with its exit codes
 	Notify string        // herdr agent the train reports to
+	Args   []string      // more arguments, after --notify <Notify>
 	Dir    string        // the repo's checkout
 	Log    string        // file the train's output is appended to
 	Retry  time.Duration // wait before a restart, or before trying again while another train holds the lock
@@ -37,6 +40,10 @@ const refusals = 3
 // start; it reports each exit in one line through say. When ctx ends it stops
 // the train and its children and returns once they are gone.
 func Supervise(ctx context.Context, cfg Config, say func(string)) {
+	name := cfg.Name
+	if name == "" {
+		name = "merge train"
+	}
 	waiting, refused := false, 0
 	for {
 		code, err := run(ctx, cfg)
@@ -45,24 +52,24 @@ func Supervise(ctx context.Context, cfg Config, say func(string)) {
 		}
 		switch {
 		case err != nil:
-			say(fmt.Sprintf("merge train cannot start: %v", err))
+			say(fmt.Sprintf("%s cannot start: %v", name, err))
 			return
 		case code == exitStopped:
-			say("merge train stopped after its hours")
+			say(name + " stopped after its hours")
 			return
 		case code == exitUsage:
 			if refused++; refused == refusals {
-				say("merge train refused to start; see " + cfg.Log)
+				say(name + " refused to start; see " + cfg.Log)
 				return
 			}
 			waiting = false
 		case code == exitLocked:
 			if !waiting {
-				say("another merge train runs for this repo; taking over when it stops")
+				say("another " + name + " runs for this repo; taking over when it stops")
 			}
 			waiting, refused = true, 0
 		default:
-			say(fmt.Sprintf("merge train exited (%d); restarting", code))
+			say(fmt.Sprintf("%s exited (%d); restarting", name, code))
 			waiting, refused = false, 0
 		}
 		select {
@@ -81,7 +88,7 @@ func run(ctx context.Context, cfg Config) (code int, err error) {
 		return 0, err
 	}
 	defer log.Close()
-	cmd := exec.Command(cfg.Script, "--notify", cfg.Notify)
+	cmd := exec.Command(cfg.Script, append([]string{"--notify", cfg.Notify}, cfg.Args...)...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = cfg.Dir, log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	dieWithParent(cmd.SysProcAttr)

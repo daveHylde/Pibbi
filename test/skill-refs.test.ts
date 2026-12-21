@@ -33,11 +33,6 @@ const HANDOFFS = new Set([
 	"catch>to-tickets",
 	"herr-nilsson>triage",
 	"herr-nilsson>to-spec",
-	"lille-gubben>implement-spec",
-	"lille-gubben>pr",
-	"lille-gubben>triage",
-	"lille-gubben>spin-up-local",
-	"lille-gubben>stop-local",
 	"spec-branch>shippediduda",
 ]);
 
