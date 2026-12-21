@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { applyOp, newPlan, readPlan, renderPlan, runningStep, slugify, stateDir, writePlan, type Plan } from "../extensions/wizard/plan.ts";
 import { watchPlan } from "../extensions/wizard/view.ts";
+import { viewCommand } from "../extensions/wizard/index.ts";
 
 const step = (id: string, extra: object = {}) => ({ id, title: `Step ${id}`, actor: "agent" as const, why: `why ${id}`, verify: `verify ${id}`, risk: `risk ${id}`, ...extra });
 const drafted = (): Plan => applyOp(newPlan("Retire wg0"), { op: "set", steps: [step("1", { actor: "you" }), step("2"), step("3")] });
@@ -209,4 +210,10 @@ test("a live pid that is not this wizard's step helper does not count as a runni
 		assert.equal(runningStep(dir), expected);
 		child.kill();
 	}
+});
+
+test("the plan pane runs its view through pi's own binary, which takes no node flags, or through node", () => {
+	const pi = viewCommand("/s/it's/plan.json", "/usr/lib/pi-coding-agent/pi", true);
+	assert.match(pi, /^BUN_BE_BUN=1 '\/usr\/lib\/pi-coding-agent\/pi' '[^']+\/extensions\/wizard\/view\.ts' '\/s\/it'\\''s\/plan\.json'$/);
+	assert.match(viewCommand("/s/plan.json", "/usr/bin/node", false), /^'\/usr\/bin\/node' --no-warnings --experimental-strip-types '[^']+view\.ts' '\/s\/plan\.json'$/);
 });
