@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { spawn } from "node:child_process";
 import wizard from "../extensions/wizard/index.ts";
 import { readPlan } from "../extensions/wizard/plan.ts";
+import { pty } from "./pty.ts";
 
 type Call = string[];
 
@@ -13,7 +14,7 @@ type Call = string[];
  * The extension loaded against a stub pi whose `exec` is a fake herdr CLI, with a temp state root.
  * `wizardDir` makes it the wizard agent's own session (PIBBI_WIZARD_DIR set).
  */
-function load(opts: { wizardDir?: string; failOn?: string } = {}) {
+function load(opts: { wizardDir?: string; failOn?: string; io?: (command: string) => void } = {}) {
 	const root = mkdtempSync(join(tmpdir(), "wizard-state-"));
 	const calls: Call[] = [];
 	const tools = new Map<string, any>();
@@ -32,7 +33,10 @@ function load(opts: { wizardDir?: string; failOn?: string } = {}) {
 			if (key === "tab create") return json({ tab: { tab_id: "w1:t9" }, root_pane: { pane_id: "w1:p0" } });
 			if (key === "pane split") return json({ pane: { pane_id: `w1:p${++pane}` } });
 			// the I/O shell: a real bash runs what the tool types into it
-			if (key === "pane run" && args[2] === "w1:p2") spawn("bash", ["-c", args[3]], { stdio: "ignore" });
+			if (key === "pane run" && args[2] === "w1:p2") {
+				if (opts.io) opts.io(args[3]);
+				else spawn("bash", ["-c", args[3]], { stdio: "ignore" });
+			}
 			return { code: 0, stdout: "", stderr: "" };
 		},
 	};
@@ -170,12 +174,12 @@ test("/wizard reports a failed start to the user instead of throwing", async () 
 	assert.match(notes[0], /inside herdr/);
 });
 
-async function runSession(caller = "herr-nilsson-x") {
+async function runSession(caller = "herr-nilsson-x", io?: (command: string) => void) {
 	const start = load();
 	await start.tools.get("wizard_start").execute("id", { goal: "Goal", caller }, undefined, undefined, ctx("/w"));
 	const wdir = join(start.root, "goal");
-	const agent = load({ wizardDir: wdir });
-	const call = (name: string, params: object) => agent.tools.get(name).execute("id", params, undefined, undefined, ctx("/w"));
+	const agent = load({ wizardDir: wdir, io });
+	const call = (name: string, params: object, signal?: AbortSignal) => agent.tools.get(name).execute("id", params, signal, undefined, ctx("/w"));
 	await call("wizard_plan", { op: "set", steps: [step("1"), step("2")] });
 	await call("wizard_plan", { op: "approve" });
 	return { call, calls: agent.calls, wdir };
@@ -216,4 +220,70 @@ test("the done tool refuses unfinished steps; after the last one it mails the ca
 	assert.match(tail[0].join(" "), /mail\.sh send herr-nilsson-x done: wizard goal: VPN retired\. State: .*goal$/);
 	assert.deepEqual(tail[1], ["herdr", "tab", "close", "w1:t9"]);
 	assert.ok(readFileSync(join(wdir, "caller"), "utf8").includes("herr-nilsson-x"));
+});
+
+/** An I/O shell on a real pty: when a step shows `prompt`, the user waits `delay` ms and types `answer`. */
+function userAt(prompt: RegExp, answer: string, delay = 0) {
+	const shell = { screen: () => "" };
+	const io = (command: string) => {
+		const t = pty(command);
+		shell.screen = t.screen;
+		void t.waitFor(prompt).then(async () => {
+			await new Promise((r) => setTimeout(r, delay));
+			t.send(`${answer}\r`);
+		});
+	};
+	return { shell, io };
+}
+
+test("the run tool waits for a human-action step however long the user takes, and returns the answer", async () => {
+	const user = userAt(/done or fail: /, "fail", 600);
+	const { call, calls } = await runSession("c", user.io);
+	await call("wizard_plan", { op: "status", id: "1", status: "running" });
+	const result = await call("wizard_run", { id: "1", human: "Approve the fake OAuth flow", timeout: 0.1 });
+	assert.match(result.content[0].text, /^exit 1\n[\s\S]*answer: fail/);
+	assert.match(calls.find((c) => c[2] === "run")![4], /step\.sh' '.*goal' '1' --human 'Approve the fake OAuth flow'$/);
+});
+
+test("the run tool returns a secret step's report alone; the value is in no result, plan or state file", async () => {
+	const user = userAt(/no echo\): /, "FAKE-token-not-real-0000");
+	const { call, calls, wdir } = await runSession("c", (command) => {
+		if (command.includes("--secret")) user.io(command);
+		else spawn("bash", ["-c", command], { stdio: "ignore" });
+	});
+	await call("wizard_plan", { op: "status", id: "1", status: "running" });
+	await call("wizard_run", { id: "1", command: "echo éééééééééééééééééééééééééééééééééééééééé" });
+	const result = await call("wizard_run", { id: "1", secret: "API_TOKEN", to: "cat; cat >&2" });
+	assert.equal(result.content[0].text, "received API_TOKEN, 24 chars, sink exit 0");
+	assert.match(calls.filter((c) => c[2] === "run")[1][4], /step\.sh' '.*goal' '1' --secret 'API_TOKEN' --to 'cat; cat >&2'$/);
+	const files = readdirSync(wdir, { recursive: true, encoding: "utf8" }).filter((f) => statSync(join(wdir, f)).isFile());
+	assert.ok(files.includes("stage.log") && files.includes("plan.json"));
+	for (const f of files) assert.doesNotMatch(readFileSync(join(wdir, f), "utf8"), /FAKE-token/);
+	assert.doesNotMatch(user.shell.screen(), /FAKE-token/);
+});
+
+test("the run tool takes exactly one of command, human or secret, and a secret needs its sink", async () => {
+	const { call, calls } = await runSession();
+	await call("wizard_plan", { op: "status", id: "1", status: "running" });
+	for (const params of [{}, { command: "true", human: "x" }, { secret: "T" }, { command: "true", to: "cat" }, { human: "x", secret: "T", to: "cat" }])
+		await assert.rejects(() => call("wizard_run", { id: "1", ...params }), /one of command, human or secret/);
+	assert.equal(calls.some((c) => c[2] === "run"), false);
+});
+
+test("an abandoned wait leaves the step waiting, and nothing is typed into its prompt until it ends", async () => {
+	const { call, calls, wdir } = await runSession("c", () => {});
+	await call("wizard_plan", { op: "status", id: "1", status: "running" });
+	const abort = new AbortController();
+	setTimeout(() => abort.abort(), 100);
+	const result = await call("wizard_run", { id: "1", human: "Touch the key" }, abort.signal);
+	assert.match(result.content[0].text, /not finished/);
+	assert.doesNotMatch(result.content[0].text, /^exit/);
+	// what step.sh leaves while it waits: its step and its pid
+	writeFileSync(join(wdir, "running"), `1 ${process.pid}\n`);
+	await assert.rejects(() => call("wizard_run", { id: "1", command: "true" }), /step 1 is still running in the I\/O shell/);
+	assert.equal(calls.filter((c) => c[2] === "run").length, 1);
+	// a helper that was killed left its file behind: not running any more
+	writeFileSync(join(wdir, "running"), "1 999999999\n");
+	const after = await call("wizard_run", { id: "1", command: "true", timeout: 0.1 });
+	assert.match(after.content[0].text, /timed out/);
 });
