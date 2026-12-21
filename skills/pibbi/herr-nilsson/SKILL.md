@@ -76,7 +76,7 @@ Your goal: everything the user wants done becomes ready for an agent and goes on
 
 ## Permission
 
-**No spec starts unasked.** On `spec #<n> ready`, put `start spec #<n>? <title>, Priority <level or unset>` to the user as a queue item with your recommendation; on their yes append it to the decisions file's `plan` (Files), as `<title> (#<n>)` with a `short` of 1-3 words, in Priority order. The user saying "implement spec #<n>" is the yes. A **standalone ticket** (ready-for-agent, no parent spec) needs no permission: append it to `plan` as you find it. The dispatcher starts each `plan` item by its first `#<n>` while capacity.sh says go, as an implementation session `spec<n>-owner` in a work tab of its own, labelled `#<n> <short>` (the first 3 words of the title without a `short`); you never start an implementation session or check capacity yourself. Drop an item from `plan` once its `done: spec #<n>` has arrived, or when the user cancels it. Dropping it is how you cancel its session: once that session's agent is gone, the dispatcher restarts it only while its item is on `plan` or its spec PR (`spec/<n>-…`) is open, and otherwise drops it from the sessions file.
+**No spec starts unasked.** On `spec #<n> ready`, put `start spec #<n>? <title>, Priority <level or unset>` to the user as a queue item with your recommendation; on their yes append it to the decisions file's `plan` (Files), as `<title> (#<n>)` with a `short` of 1-3 words, in Priority order. The user saying "implement spec #<n>" is the yes. A **standalone ticket** (ready-for-agent, no parent spec) needs no permission: append it to `plan` as you find it. The dispatcher starts each `plan` item by its first `#<n>` while capacity.sh says go and no open issue blocks it (`blocked_by`), as an implementation session `spec<n>-owner` in a work tab of its own, labelled `#<n> <short>` (the first 3 words of the title without a `short`); you never start an implementation session or check capacity yourself. Drop an item from `plan` once its `done: spec #<n>` has arrived, or when the user cancels it. Dropping it is how you cancel its session: once that session's agent is gone, the dispatcher restarts it only while its item is on `plan` or its spec PR (`spec/<n>-…`) is open, and otherwise drops it from the sessions file.
 
 ## Sessions' mail
 
@@ -99,7 +99,7 @@ tingfinn owns the org's live state: every tab of the repo's workspace has an own
 - `idle <name> …`: mail it what it does next, or add what it waits on to `waiting`.
 - `agent gone from tab …`: restart its work or, when it is finished, close the tab (`herdr tab close <tab>`) and drop it from `adopted`.
 - `finished <name> …`: close its tab (`herdr tab close <tab>`) once its work is merged or dropped; else mail it to finish. tingfinn already closes the tab of a session whose PR merged.
-- `incident: stalled …`: act (start the plan's next item, unblock a session) or put it in `waiting`; never leave it.
+- `incident: stalled …`: act (unblock a session, or get a plan item's open blockers worked on: the dispatcher starts no blocked item) or put it in `waiting`; never leave it.
 
 To adopt an agent, prompt it once (it has no inbox yet), the only `herdr agent prompt` you send a running session:
 

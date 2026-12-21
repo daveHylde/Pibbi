@@ -103,13 +103,16 @@ start() { # start N WS LABEL: tab LABEL, agent and kickoff for spec N's session 
   say "started $name for #$n"
 }
 
-unblocked() { # unblocked BOARD: the first of BOARD's plan items whose issue has no open blocker; one it cannot read is skipped
-  local item n out
+unblocked() { # unblocked BOARD: the first of BOARD's plan items whose issue has no open blocker; logs why it skips one
+  local item n out open
   while read -r item; do
     n=$(jq -r '.issue' <<<"$item")
-    if ! out=$(gh api "repos/{owner}/{repo}/issues/$n/dependencies/blocked_by?per_page=100" 2>&1); then
-      say "blockers of #$n: $out" >&2
-    elif jq -e 'all(.[]; .state != "open")' <<<"$out" >/dev/null 2>&1; then
+    if ! out=$(gh api "repos/{owner}/{repo}/issues/$n/dependencies/blocked_by?per_page=100" 2>&1) \
+      || ! open=$(jq -er '[.[] | select(.state == "open") | "#\(.number)"] | join(", ")' <<<"$out" 2>/dev/null); then
+      say "could not read the blockers of #$n: $out" >&2
+    elif [ -n "$open" ]; then
+      say "#$n waits: blocked by $open" >&2
+    else
       printf '%s\n' "$item"
       return
     fi

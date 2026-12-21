@@ -277,7 +277,8 @@ herr-nilsson.
 - `plan`: specs or standalone tickets in the order they will run, each `item` in plain language for the user with its
   references (issues, tickets) in parentheses at the end, which the screen's Upcoming leaves out. The dispatcher starts an item by the
   first `#<n>` in it, the spec or ticket, once no session in the sessions file has that `issue` and no `spec/<n>-…`
-  PR has merged; an item with no `#<n>` is never started. An item stays on `plan` until herr-nilsson drops it.
+  PR has merged and no open issue blocks it (`blocked_by`; the dispatcher log names the blockers); an item with no
+  `#<n>` is never started. An item stays on `plan` until herr-nilsson drops it.
   `short` (optional, 1-3 words) names the session's tab, `#<n> <short>`; without it the tab takes the first 3 words of
   the item's title.
 - `kids` (sessions file) and `adopted` (decisions file) list the live sessions, in one shape; the board shows the
