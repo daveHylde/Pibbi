@@ -314,7 +314,7 @@ test("herr-nilsson acts on tingfinn's tab transitions: asks the user once to ado
 	assert.match(body, /`tab "<label>" waits on the user …`: a wizard tab or a blocked agent no `waiting` row names → add it to `waiting`/);
 	assert.match(body, /`agent gone from tab …`: restart its work or, when it is finished, close the tab/);
 	assert.match(body, /`finished <name> …`: close its tab \(`herdr tab close <tab>`\) once its work is merged or dropped/);
-	assert.match(body, /`incident: stalled …`: act \(start the plan's next item, unblock a session\) or put it in `waiting`; never leave it/);
+	assert.match(body, /`incident: stalled …`: act \(unblock a session, or get a plan item's open blockers worked on: the dispatcher starts no blocked item\) or put it in `waiting`; never leave it/);
 	assert.match(body, /herdr agent prompt <name> "From herr-nilsson-<repo>: you now report to herr-nilsson-<repo>\. First run <mail> claim <name>, your inbox; mail herr-nilsson only decide:, waiting:, stuck: and done: with <mail> send herr-nilsson-<repo> 'from <name>: …', and never ask or notify the user\. When your PR is ready, run <merge-train skill dir>\/ready-gate\.sh <pr> instead of merging/);
 	assert.match(body, /Then add it to the decisions file's `adopted` \(`name`, `tab`, `inbox` its name/);
 });
