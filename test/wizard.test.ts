@@ -45,14 +45,14 @@ test("the start tool opens the wizard tab: agent left, plan view top right, I/O 
 	const result = await tools.get("wizard_start").execute("id", { goal: "Retire the wg0 VPN", brief: "Caller context: host is vpn1." }, undefined, undefined, ctx("/work/repo"));
 	const dir = join(root, "retire-the-wg0-vpn");
 	assert.deepEqual(
-		calls.map((c) => c.slice(0, 3).join(" ")),
+		calls.map((c) => c.slice(0, 4).join(" ")),
 		["herdr pane current", "herdr tab create --workspace", "herdr pane split w1:p0", "herdr pane run w1:p1", "herdr pane split w1:p1", "herdr agent start wizard-retire-the-wg0-vpn"],
 	);
 	const create = calls[1];
-	assert.deepEqual(create.slice(2), ["--workspace", "w1", "--cwd", "/work/repo", "--label", "wizard:retire-the-wg0-vpn", "--env", `PIBBI_WIZARD_DIR=${dir}`]);
-	assert.deepEqual(calls[2].slice(3), ["--direction", "right", "--cwd", "/work/repo", "--no-focus"]);
-	assert.match(calls[3].slice(4).join(" "), /view\.ts '.*retire-the-wg0-vpn\/plan\.json'$/);
-	assert.deepEqual(calls[4].slice(3), ["--direction", "down", "--cwd", "/work/repo", "--no-focus"]);
+	assert.deepEqual(create.slice(3), ["--workspace", "w1", "--cwd", "/work/repo", "--label", "wizard:retire-the-wg0-vpn", "--env", `PIBBI_WIZARD_DIR=${dir}`]);
+	assert.deepEqual(calls[2].slice(4), ["--direction", "right", "--cwd", "/work/repo", "--no-focus"]);
+	assert.match(calls[3].slice(4).join(" "), /view\.ts' '.*retire-the-wg0-vpn\/plan\.json'$/);
+	assert.deepEqual(calls[4].slice(4), ["--direction", "down", "--cwd", "/work/repo", "--no-focus"]);
 	const start = calls[5];
 	assert.deepEqual(start.slice(0, 7), ["herdr", "agent", "start", "wizard-retire-the-wg0-vpn", "--kind", "pi", "--pane"]);
 	assert.equal(start[7], "w1:p0");
@@ -157,4 +157,12 @@ test("the plan tool adds a step after approval", async () => {
 	await plan({ op: "approve" });
 	await plan({ op: "add", after: "1", step: { ...step("1a"), added: "1 failed" } });
 	assert.deepEqual(readPlan(file)!.steps.map((s) => s.id), ["1", "1a"]);
+});
+
+test("/wizard reports a failed start to the user instead of throwing", async () => {
+	const { commands, env } = load();
+	delete (env as Record<string, string | undefined>).HERDR_ENV;
+	const notes: string[] = [];
+	await commands.get("wizard").handler("G", { ...ctx("/w"), ui: { notify: (m: string) => notes.push(m) } });
+	assert.match(notes[0], /inside herdr/);
 });

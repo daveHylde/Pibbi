@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`/wizard <goal>` opens a wizard tab with a plan the user approves before anything runs (#366, spec #365).** The `wizard:<slug>` tab has a fresh pi agent in wizard mode on the left, a read-only plan view at top right (goal, every step marked ✔/▶/✘/·, progress n/total, the current step's why, verify and risk) and an I/O shell at bottom right; the `wizard_start` tool starts one from an agent. State lives in `~/.local/state/pibbi/wizards/<slug>/` (`$PIBBI_WIZARD_STATE` moves the root): `brief.md`, `plan.json`, `panes.json`. Only the wizard agent's `wizard_plan` tool writes the plan and it rejects invalid writes; `approve` needs the user's yes, and no step can start before it. Verified by `test/wizard.test.ts` and `test/wizard-plan.test.ts`.
+
 ### Changed
 
 - **tingfinn's header shows the repo's GitHub Actions runs; the merge mode is a row of the merge train card; the Work card is gone.** David wants to catch a failing, slow or queued run at a glance. The Actions card lists failures not since fixed, slow runs (past twice their workflow's median), queued and running runs, each with its duration, start time, workflow and PR or branch, from one `actions/runs` REST call per GitHub refresh. The Work card's counts duplicated the Priority board. Verified by `tingfinn/internal/dash/board_test.go` and `tingfinn/internal/gh/gh_test.go`.

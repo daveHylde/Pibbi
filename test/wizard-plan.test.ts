@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { applyOp, newPlan, readPlan, renderPlan, slugify, stateDir, writePlan, type Plan } from "../extensions/wizard/plan.ts";
 import { watchPlan } from "../extensions/wizard/view.ts";
 
-const step = (id: string, extra: object = {}) => ({ id, title: `Step ${id}`, actor: "agent", why: `why ${id}`, verify: `verify ${id}`, risk: `risk ${id}`, ...extra });
+const step = (id: string, extra: object = {}) => ({ id, title: `Step ${id}`, actor: "agent" as const, why: `why ${id}`, verify: `verify ${id}`, risk: `risk ${id}`, ...extra });
 const drafted = (): Plan => applyOp(newPlan("Retire wg0"), { op: "set", steps: [step("1", { actor: "you" }), step("2"), step("3")] });
 const approved = (): Plan => applyOp(drafted(), { op: "approve" });
 
