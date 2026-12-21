@@ -32,7 +32,7 @@
 # window writes it; with no such file, or one whose resets_at is past, the window is unknown and holds nothing).
 #
 # The session cap: CAPACITY_SESSIONS_MAX when set, else the decisions file's "capacity": {"sessions_max": <n>}
-# (herr-nilsson writes it when the user sets a cap, so it outlives a tingfinn restart), else 5.
+# (herr-nilsson writes it when the user sets a cap, so it outlives a tingfinn restart), else 10.
 set -u
 
 ticket=0
@@ -119,7 +119,7 @@ decisions=${CAPACITY_DECISIONS:-}
 [ -n "$decisions" ] || { [ -n "$repo" ] && decisions=$board.decisions.json; }
 sessions_max=${CAPACITY_SESSIONS_MAX:-}
 [ -n "$sessions_max" ] || sessions_max=$(jq -r '.capacity.sessions_max | select(type == "number") | floor | select(. > 0)' "$decisions" 2>/dev/null)
-[ -n "$sessions_max" ] || sessions_max=5
+[ -n "$sessions_max" ] || sessions_max=10
 if [ -n "${CAPACITY_AGENTS:-}" ]; then
   agents=$(cat "$CAPACITY_AGENTS" 2>/dev/null)
 else

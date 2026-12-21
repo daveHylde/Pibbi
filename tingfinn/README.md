@@ -251,7 +251,7 @@ herr-nilsson.
 - `machine`: the herdr machine label, `""` on this machine.
 - `goal`: the run's end goal, shown as `snapshot`'s `goal:` line.
 - `capacity` (optional): `sessions_max`, the user's cap on implementation sessions at once. herr-nilsson's
-  `capacity.sh` reads it (`CAPACITY_SESSIONS_MAX` overrides it; neither set, 5; a value that is not a positive number
+  `capacity.sh` reads it (`CAPACITY_SESSIONS_MAX` overrides it; neither set, 10; a value that is not a positive number
   counts as unset), and with the board files the header shows the cap in force as `session cap <n>`, on the screen
   and on `snapshot`'s title line.
 - `waiting`: in priority order, top first: herr-nilsson puts the top one to you, one at a time, and the reminder

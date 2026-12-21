@@ -5,7 +5,7 @@
 ### Changed
 
 - **tingfinn's header shows the repo's GitHub Actions runs; the merge mode is a row of the merge train card; the Work card is gone.** David wants to catch a failing, slow or queued run at a glance. The Actions card lists failures not since fixed, slow runs (past twice their workflow's median), queued and running runs, each with its duration, start time, workflow and PR or branch, from one `actions/runs` REST call per GitHub refresh. The Work card's counts duplicated the Priority board. Verified by `tingfinn/internal/dash/board_test.go` and `tingfinn/internal/gh/gh_test.go`.
-- **The default session cap is 5.** capacity.sh and tingfinn's header fall back to 5, not 3, when neither `CAPACITY_SESSIONS_MAX` nor the decisions file's `capacity.sessions_max` sets one. Verified by `test/capacity.test.ts`, `test/prompts.test.ts` and `tingfinn/internal/dash/dash_test.go`.
+- **The default session cap is 10.** capacity.sh and tingfinn's header fall back to 10, not 3, when neither `CAPACITY_SESSIONS_MAX` nor the decisions file's `capacity.sessions_max` sets one. Verified by `test/capacity.test.ts`, `test/prompts.test.ts` and `tingfinn/internal/dash/dash_test.go`.
 - **With the `designer` role, tingfinn's Priority board shows only design work.** tingfinn reads Pibbi's sticky role from `role-state.json` in the agent directory; with `designer` the screen's board keeps only the issues labelled `design` (any case), headed `Priority board · design only`, and leaves Off board out. `snapshot`, herr-nilsson's view, keeps the whole board. Verified by `tingfinn/internal/dash/priority_test.go`, `tingfinn/internal/gh/board_test.go` and `tingfinn/internal/nilsson/nilsson_test.go`.
 
 ### Fixed
