@@ -5,17 +5,25 @@ import { basename, join } from "node:path";
 import { test } from "node:test";
 import { spawn } from "node:child_process";
 import wizard from "../extensions/wizard/index.ts";
-import { readPlan } from "../extensions/wizard/plan.ts";
+import { applyOp, readPlan, writePlan } from "../extensions/wizard/plan.ts";
 import { pty } from "./pty.ts";
 
 type Call = string[];
+
+/** A live process that looks like step.sh running step `id` of `dir`, with the `running` file it would leave. */
+function fakeHelper(dir: string, id: string) {
+	const child = spawn("bash", ["-c", "sleep 30; true", "/x/step.sh", dir, id], { stdio: "ignore" });
+	child.unref();
+	writeFileSync(join(dir, "running"), `${id} ${child.pid}\n`);
+	return child;
+}
 
 /**
  * The extension loaded against a stub pi whose `exec` is a fake herdr CLI, with a temp state root.
  * `wizardDir` makes it the wizard agent's own session (PIBBI_WIZARD_DIR set).
  */
-function load(opts: { wizardDir?: string; failOn?: string; io?: (command: string) => void; env?: Record<string, string> } = {}) {
-	const root = mkdtempSync(join(tmpdir(), "wizard-state-"));
+function load(opts: { wizardDir?: string; failOn?: string; io?: (command: string) => void; env?: Record<string, string>; root?: string; tabs?: string[]; agents?: string[] } = {}) {
+	const root = opts.root ?? mkdtempSync(join(tmpdir(), "wizard-state-"));
 	const calls: Call[] = [];
 	const tools = new Map<string, any>();
 	const commands = new Map<string, any>();
@@ -31,6 +39,8 @@ function load(opts: { wizardDir?: string; failOn?: string; io?: (command: string
 			const key = args.slice(0, 2).join(" ");
 			if (opts.failOn === key) return { code: 1, stdout: "", stderr: `${key} failed` };
 			const json = (result: object) => ({ code: 0, stdout: JSON.stringify({ result }), stderr: "" });
+			if (key === "tab list") return json({ tabs: (opts.tabs ?? []).map((label, i) => ({ label, tab_id: `w1:t${i}` })) });
+			if (key === "agent list") return json({ agents: (opts.agents ?? []).map((name) => ({ name })) });
 			if (key === "pane current") return json({ pane: { workspace_id: "w1" } });
 			if (key === "tab create") return json({ tab: { tab_id: "w1:t9" }, root_pane: { pane_id: "w1:p0" } });
 			if (key === "pane split") return json({ pane: { pane_id: `w1:p${++pane}` } });
@@ -282,8 +292,9 @@ test("an abandoned wait leaves the step waiting, and nothing is typed into its p
 	assert.match(result.content[0].text, /not finished/);
 	assert.doesNotMatch(result.content[0].text, /^exit/);
 	// what step.sh leaves while it waits: its step and its pid
-	writeFileSync(join(wdir, "running"), `1 ${process.pid}\n`);
+	const live = fakeHelper(wdir, "1");
 	await assert.rejects(() => call("wizard_run", { id: "1", command: "true" }), /step 1 is still running in the I\/O shell/);
+	live.kill();
 	assert.equal(calls.filter((c) => c[2] === "run").length, 1);
 	// a helper that was killed left its file behind: not running any more
 	writeFileSync(join(wdir, "running"), "1 999999999\n");
@@ -399,8 +410,9 @@ test("a timeout is not a failure; a busy step cannot be finished, and a failure 
 	await call("wizard_plan", { op: "status", id: "1", status: "running" });
 	await call("wizard_run", { id: "1", command: "false", timeout: 0.1 });
 	assert.deepEqual(statuses(), ["1 running", "2 pending"]);
-	writeFileSync(join(wdir, "running"), `1 ${process.pid}\n`);
+	const live = fakeHelper(wdir, "1");
 	await assert.rejects(() => call("wizard_plan", { op: "status", id: "1", status: "done" }), /still running in the I\/O shell/);
+	live.kill();
 	// the helper ends, unwatched
 	mkdirSync(join(wdir, "steps"), { recursive: true });
 	writeFileSync(join(wdir, "steps", "1.done"), "3\n");
@@ -446,4 +458,217 @@ test("done hands over mail still waiting instead of closing the tab on it, then 
 	await call("wizard_done", { outcome: "ok" });
 	assert.equal(closes(calls).length, 1);
 	assert.equal(existsSync(join(box, "pane")), false, "later senders learn the wizard is gone");
+});
+
+/** A wizard that crashed with its plan as `ops` left it: its state dir, and a `/wizard` caller from another cwd. */
+async function crashed(ops: object[], opts: { caller?: string; steps?: number; approve?: boolean } = {}) {
+	const start = load();
+	await start.tools.get("wizard_start").execute("id", { goal: "Goal", caller: opts.caller }, undefined, undefined, ctx("/work/repo"));
+	const wdir = join(start.root, "goal");
+	const file = join(wdir, "plan.json");
+	let plan = readPlan(file)!;
+	const steps = Array.from({ length: opts.steps ?? 3 }, (_, i) => step(`${i + 1}`));
+	const all: any[] = [{ op: "set", steps }, ...(opts.approve === false ? [] : [{ op: "approve" }]), ...ops];
+	for (const op of all) plan = applyOp(plan, op);
+	writePlan(file, plan);
+	const wizardCommand = async (args: string, herdr: Parameters<typeof load>[0] = {}) => {
+		const session = load({ ...herdr, root: start.root });
+		const notes: string[] = [];
+		await session.commands.get("wizard").handler(args, { ...ctx("/elsewhere"), ui: { notify: (m: string) => notes.push(m) } });
+		return { notes: notes.join("\n"), calls: session.calls };
+	};
+	/** The restarted wizard agent's session. */
+	const agent = () => {
+		const session = load({ wizardDir: wdir, root: start.root });
+		const call = (name: string, params: object, c: object = ctx("/w")) => session.tools.get(name).execute("id", params, undefined, undefined, c);
+		const set = (id: string, status: string) => call("wizard_plan", { op: "status", id, status });
+		const verify = (id: string, command = "true") => call("wizard_run", { id, command });
+		return { call, set, verify, calls: session.calls };
+	};
+	const statuses = () => readPlan(file)!.steps.map((s) => `${s.id} ${s.status}`);
+	return { root: start.root, wdir, file, wizardCommand, agent, statuses };
+}
+
+const ran = (id: string, status = "done") => [{ op: "status", id, status: "running" }, { op: "status", id, status }];
+const startArgs = (calls: Call[]) => calls.find((c) => c[2] === "start")!;
+
+test("resume rebuilds the tab from any cwd, re-verifies the last done step before anything else, then runs the next", async () => {
+	const w = await crashed([...ran("1"), ...ran("2")]);
+	const { calls, notes } = await w.wizardCommand("resume goal");
+	assert.deepEqual(
+		calls.map((c) => c.slice(0, 4).join(" ")),
+		["herdr tab list", "herdr agent list", "herdr pane current", "herdr tab create --workspace", "herdr pane split w1:p0", "herdr pane run w1:p1", "herdr pane split w1:p1", "herdr agent start wizard-goal"],
+	);
+	assert.deepEqual(calls[3].slice(3), ["--workspace", "w1", "--cwd", "/work/repo", "--label", "wizard:goal", "--env", `PIBBI_WIZARD_DIR=${w.wdir}`]);
+	const args = startArgs(calls).slice(9);
+	assert.deepEqual(args.slice(0, 2), [`@${join(w.wdir, "brief.md")}`, `@${w.file}`]);
+	assert.match(args[2], /resum[\s\S]*re-verify step 2/i);
+	assert.match(notes, /wizard:goal/);
+	assert.deepEqual(w.statuses(), ["1 done", "2 running", "3 pending"]);
+
+	const a = w.agent();
+	await assert.rejects(() => a.set("3", "running"), /step 2/);
+	for (const status of ["done", "skipped", "pending"]) await assert.rejects(() => a.set("2", status), /verif/);
+	await assert.rejects(() => a.set("3", "done"), /step 2/);
+	await assert.rejects(() => a.set("3", "skipped"), /step 2/);
+	await assert.rejects(() => a.verify("3"), /not running/);
+	await assert.rejects(() => a.call("wizard_run", { id: "2", secret: "T", to: "cat" }), /verif/);
+	await assert.rejects(() => a.call("wizard_done", { outcome: "ok" }), /step 2/);
+	assert.match((await a.verify("2")).content[0].text, /^exit 0/);
+	await a.set("2", "done");
+	await a.set("3", "running");
+	await a.verify("3");
+	await a.set("3", "done");
+	assert.deepEqual(w.statuses(), ["1 done", "2 done", "3 done"]);
+});
+
+test("a failed re-verify marks the step failed and takes the fix step flow", async () => {
+	const w = await crashed([...ran("1"), ...ran("2")]);
+	await w.wizardCommand("resume goal");
+	const a = w.agent();
+	assert.match((await a.verify("2", "exit 7")).content[0].text, /^exit 7[\s\S]*op fix/);
+	assert.deepEqual(w.statuses(), ["1 done", "2 failed", "3 pending"]);
+	await assert.rejects(() => a.set("3", "running"), /step 2 failed/);
+	await a.call("wizard_plan", { op: "fix", after: "2", step: { ...step("2a"), added: "gone" } }, user(["OK"]).ctx);
+	for (const id of ["2a", "2"]) {
+		await a.set(id, "running");
+		await a.verify(id);
+		await a.set(id, "done");
+	}
+	assert.deepEqual(w.statuses(), ["1 done", "2 done", "2a done", "3 pending"]);
+});
+
+test("a step left running is not taken as done or failed: after the re-verify, its own verify decides", async () => {
+	for (const marker of [undefined, "0", "130"]) {
+		const w = await crashed([...ran("1"), { op: "status", id: "2", status: "running" }]);
+		mkdirSync(join(w.wdir, "steps"), { recursive: true });
+		if (marker) writeFileSync(join(w.wdir, "steps", "2.done"), `${marker}\n`);
+		writeFileSync(join(w.wdir, "running"), `2 ${process.pid}\n`);
+		const { calls } = await w.wizardCommand("resume goal");
+		assert.match(startArgs(calls).at(-1)!, /step 2 was cut off/i);
+		assert.deepEqual(w.statuses(), ["1 running", "2 pending", "3 pending"]);
+		const a = w.agent();
+		await assert.rejects(() => a.set("2", "running"), /step 1/);
+		await a.verify("1");
+		await a.set("1", "done");
+		await assert.rejects(() => a.set("3", "running"), /step 2/);
+		await assert.rejects(() => a.set("2", "done"), /verif/);
+		await assert.rejects(() => a.set("2", "skipped"), /verif/);
+		await a.set("2", "running");
+		await assert.rejects(() => a.set("2", "done"), /verif/);
+		await a.verify("2");
+		await a.set("2", "done");
+		assert.deepEqual(w.statuses(), ["1 done", "2 done", "3 pending"]);
+	}
+});
+
+test("a crash during the re-verify: resume re-verifies the same step", async () => {
+	const w = await crashed([...ran("1"), ...ran("2")]);
+	await w.wizardCommand("resume goal");
+	await w.wizardCommand("resume goal");
+	assert.deepEqual(w.statuses(), ["1 done", "2 running", "3 pending"]);
+});
+
+test("resume of a step failed without a fix: the re-verify comes first, then the fix step dialog", async () => {
+	const w = await crashed([...ran("1"), ...ran("2", "failed")]);
+	const { calls } = await w.wizardCommand("resume goal");
+	assert.match(startArgs(calls).at(-1)!, /step 2 failed/i);
+	assert.deepEqual(w.statuses(), ["1 running", "2 failed", "3 pending"]);
+	const a = w.agent();
+	await a.verify("1");
+	await a.set("1", "done");
+	await assert.rejects(() => a.verify("2"), /step 2 failed/);
+	await assert.rejects(() => a.set("3", "running"), /step 2 failed/);
+});
+
+test("resume of a failed step with an approved fix, cut off while it ran again: it stays stopped until it passes", async () => {
+	const fix = { op: "fix", after: "2", step: { ...step("2a"), added: "x" } };
+	const w = await crashed([...ran("1"), ...ran("2", "failed"), fix, ...ran("2a"), { op: "status", id: "2", status: "running" }]);
+	await w.wizardCommand("resume goal");
+	assert.deepEqual(w.statuses(), ["1 done", "2 failed", "2a running", "3 pending"]);
+	const a = w.agent();
+	await a.verify("2a");
+	await a.set("2a", "done");
+	await assert.rejects(() => a.set("3", "running"), /step 2 failed/);
+	await a.set("2", "running");
+	await assert.rejects(() => a.set("2", "done"), /verif/);
+	await a.verify("2");
+	await a.set("2", "done");
+});
+
+test("resume of a plan still in draft runs nothing and asks for approval again", async () => {
+	const w = await crashed([], { approve: false });
+	const before = readFileSync(w.file, "utf8");
+	const { calls } = await w.wizardCommand("resume goal");
+	assert.match(startArgs(calls).at(-1)!, /draft[\s\S]*approve/i);
+	assert.equal(readFileSync(w.file, "utf8"), before);
+});
+
+test("resume of a wizard whose tab is alive starts nothing and points at the tab", async () => {
+	const w = await crashed(ran("1"));
+	const before = readFileSync(w.file, "utf8");
+	for (const herdr of [{ tabs: ["wizard:goal"] }, { agents: ["wizard-goal"] }]) {
+		const { calls, notes } = await w.wizardCommand("resume goal", herdr);
+		assert.match(notes, /already open[\s\S]*wizard:goal/);
+		assert.equal(calls.some((c) => c[2] === "create" || c[2] === "start"), false);
+		assert.equal(readFileSync(w.file, "utf8"), before);
+	}
+	// herdr cannot say whether it lives: nothing is started
+	const { calls, notes } = await w.wizardCommand("resume goal", { failOn: "tab list" });
+	assert.match(notes, /tab list failed/);
+	assert.equal(calls.some((c) => c[2] === "create"), false);
+});
+
+test("resume of an unknown, unreadable or finished wizard says so and opens nothing", async () => {
+	const w = await crashed([...ran("1")], { steps: 1 });
+	for (const slug of ["nope", "../goal"]) {
+		const { notes, calls } = await w.wizardCommand(`resume ${slug}`);
+		assert.match(notes, /no wizard/i);
+		assert.deepEqual(calls, []);
+	}
+	assert.match((await w.wizardCommand("resume")).notes, /Usage/);
+	await w.agent().call("wizard_done", { outcome: "VPN retired" });
+	const done = await w.wizardCommand("resume goal");
+	assert.match(done.notes, /finished[\s\S]*VPN retired/);
+	assert.deepEqual(done.calls, []);
+	mkdirSync(join(w.root, "torn"));
+	writeFileSync(join(w.root, "torn", "plan.json"), "{ torn");
+	assert.match((await w.wizardCommand("resume torn")).notes, /unreadable/);
+});
+
+test("list shows every unfinished wizard with goal, progress and whether its tab lives; a broken state dir does not break it", async () => {
+	const w = await crashed([...ran("1")]);
+	assert.match((await w.wizardCommand("list")).notes, /^goal {2}1\/3 {2}resumable {2}Goal$/m);
+	assert.match((await w.wizardCommand("list", { tabs: ["wizard:goal"] })).notes, /^goal {2}1\/3 {2}running {2}Goal$/m);
+	assert.match((await w.wizardCommand("list", { failOn: "tab list" })).notes, /^goal {2}1\/3 {2}unknown/m);
+	for (const [name, content] of [["torn", "{ torn"], ["odd", "{}"], ["empty", undefined]]) {
+		mkdirSync(join(w.root, name!));
+		if (content) writeFileSync(join(w.root, name!, "plan.json"), content);
+	}
+	writeFileSync(join(w.root, "stray-file"), "");
+	const { notes } = await w.wizardCommand("list");
+	assert.match(notes, /^goal {2}1\/3/m);
+	for (const name of ["torn", "odd", "empty"]) assert.match(notes, new RegExp(`^${name} {2}unreadable`, "m"));
+	assert.doesNotMatch(notes, /stray/);
+	writeFileSync(join(w.wdir, "finished"), "ok\n");
+	assert.doesNotMatch((await w.wizardCommand("list")).notes, /^goal /m);
+	for (const name of ["torn", "odd", "empty"]) rmSync(join(w.root, name), { recursive: true });
+	assert.match((await w.wizardCommand("list")).notes, /no running or resumable/i);
+});
+
+test("an abort at a failed step mails the caller it was aborted, not done; state and tab stay", async () => {
+	const w = await crashed([...ran("1", "failed")], { caller: "herr-nilsson-x" });
+	const a = w.agent();
+	await a.call("wizard_plan", { op: "fix", after: "1", step: fixStep }, user(["Abort"]).ctx);
+	const mails = a.calls.filter((c) => c.includes("send"));
+	assert.equal(mails.length, 1);
+	assert.deepEqual(mails[0].slice(2, 4), ["send", "herr-nilsson-x"]);
+	assert.match(mails[0][4], new RegExp(`^aborted: wizard goal at step 1, not finished\\b.*State: ${w.wdir}\\..*/wizard resume goal`));
+	assert.doesNotMatch(mails[0][4], /done:/);
+	assert.deepEqual(closes(a.calls), []);
+
+	const alone = await crashed([...ran("1", "failed")]);
+	const b = alone.agent();
+	await b.call("wizard_plan", { op: "fix", after: "1", step: fixStep }, user(["Abort"]).ctx);
+	assert.equal(b.calls.some((c) => c.includes("send")), false);
 });
