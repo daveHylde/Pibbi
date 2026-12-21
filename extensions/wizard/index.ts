@@ -5,9 +5,10 @@
  *
  * The wizard agent's session is the one started with `PIBBI_WIZARD_DIR` set (the tab's env): only it has the
  * `wizard_plan` tool, the only writer of the plan. The user approves the plan through that tool's confirm
- * dialog; until then {@link applyOp} lets no step start. It runs a step's commands with `wizard_run` (the `step.sh`
- * helper typed into the I/O shell, logged to `stage.log`, ended by a done marker) and ends with `wizard_done`, which
- * mails the caller and closes the tab: no other session closes a wizard pane.
+ * dialog; until then {@link applyOp} lets no step start. It runs a step with `wizard_run` (the `step.sh` helper typed
+ * into the I/O shell, logged to `stage.log`, ended by a done marker): a command, a human-action step the user answers
+ * done or fail, or a secret step whose pasted value goes to its sink and never to the agent. It ends with
+ * `wizard_done`, which mails the caller and closes the tab: no other session closes a wizard pane.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -28,7 +29,8 @@ const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const KICKOFF =
 	"You are the wizard agent: this tab is yours, and the brief is attached. Wizard mode: first draft the whole plan with wizard_plan (op set) " +
 	"and ask the user to approve it (op approve). Run nothing before the user approves. Then take the steps in order: set a step running, " +
-	"run its agent commands with wizard_run (never read pane scrollback), run its verify with wizard_run too, and set it done only once the verify passes. " +
+	"run its agent commands with wizard_run (never read pane scrollback), let the user act through wizard_run too (human: an instruction they answer " +
+	"done or fail; secret and to: a value they paste; never ask for a secret in this chat), run its verify with wizard_run, and set it done only once the verify passes. " +
 	"After the last verify, call wizard_done.";
 
 async function herdr(exec: Exec, ...args: string[]): Promise<any> {
@@ -66,6 +68,17 @@ async function startWizard(exec: Exec, env: Env, cwd: string, goal: string, cont
 		throw e;
 	}
 	return `Wizard tab wizard:${slug} is open. State directory: ${dir}`;
+}
+
+/** The step a helper in the I/O shell is still running (see step.sh's `running` file), if its process lives. */
+function runningStep(dir: string): string | undefined {
+	try {
+		const [id, pid] = readFileSync(join(dir, "running"), "utf8").trim().split(" ");
+		process.kill(Number(pid), 0);
+		return id;
+	} catch {
+		return undefined;
+	}
 }
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });
@@ -151,27 +164,48 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		name: "wizard_run",
 		label: "Wizard Run",
 		description:
-			"Run one command of a running agent step in the I/O shell through the step helper and wait for it. The full output goes to the stage log; " +
-			"you get the exit code and the log tail. Use it for a step's commands and for its verify; never read pane scrollback. " +
-			"If it times out the step is still running: call it again with a longer timeout only for a new command, or read stage.log.",
+			"Run one thing for a running step in the I/O shell through the step helper and wait for it. Give exactly one of command, human or secret. " +
+			"command: a shell command (the step's own, or its verify); the full output goes to the stage log and you get the exit code and the log tail. " +
+			"Interactive commands (gh auth login, sudo, ykman) work: the user types in the I/O shell, and what they type at a no-echo prompt is not logged. " +
+			"human: an instruction for something only the user can do; waits for their done (exit 0) or fail (exit 1). " +
+			"secret with to: the user pastes a value at a no-echo prompt and it is fed to the sink `to` on stdin, without a newline: a command " +
+			"(`gh secret set NAME`, `pass insert -m path`) whose output is discarded, or env:<file> to set <secret>=… in a 0600 env file. " +
+			"You get only 'received <name>, <n> chars, sink exit <code>'; verify without printing the value. Never read pane scrollback. " +
+			"human and secret wait as long as the user takes. While a step is still waiting, nothing else can be run: read stage.log for its result.",
 		parameters: Type.Object({
 			id: Type.String({ description: "The step id; the step must be running" }),
-			command: Type.String({ description: "The shell command to run" }),
-			timeout: Type.Optional(Type.Number({ description: "Seconds to wait for it (default 300)" })),
+			command: Type.Optional(Type.String({ description: "The shell command to run" })),
+			human: Type.Optional(Type.String({ description: "What the user must do, shown in the I/O shell" })),
+			secret: Type.Optional(Type.String({ description: "The secret's name (the variable name for an env file), never its value" })),
+			to: Type.Optional(Type.String({ description: "secret: the sink, a command reading stdin or env:<file>" })),
+			timeout: Type.Optional(Type.Number({ description: "command: seconds to wait for it (default 300)" })),
 		}),
 		async execute(_id, params, signal) {
+			const { command, human, secret, to } = params;
+			if ([command, human, secret].filter(Boolean).length !== 1 || !secret !== !to) throw new Error("give exactly one of command, human or secret (secret with its sink in to)");
 			const found = readPlan(planFile)?.steps.find((s) => s.id === params.id);
 			if (found?.status !== "running") throw new Error(`step ${params.id} is not running: set it running with wizard_plan first`);
+			const busy = runningStep(dir);
+			if (busy) throw new Error(`step ${busy} is still running in the I/O shell: wait for its end in stage.log before running anything else`);
 			const marker = join(dir, "steps", `${params.id}.done`);
 			rmSync(marker, { force: true });
 			const from = existsSync(logFile) ? statSync(logFile).size : 0;
-			await herdr(pi.exec.bind(pi), "pane", "run", panes().io, `bash ${quote(STEP)} ${quote(dir)} ${quote(params.id)} ${quote(params.command)}`);
-			const deadline = Date.now() + (params.timeout ?? 300) * 1000;
+			const args = command ? [command] : human ? ["--human", human] : ["--secret", secret!, "--to", to!];
+			const typed = args.map((a) => (a === "--human" || a === "--secret" || a === "--to" ? a : quote(a))).join(" ");
+			await herdr(pi.exec.bind(pi), "pane", "run", panes().io, `bash ${quote(STEP)} ${quote(dir)} ${quote(params.id)} ${typed}`);
+			// the user takes as long as they take: only a command times out
+			const limit = command ? (params.timeout ?? 300) : Infinity;
+			const deadline = Date.now() + limit * 1000;
 			while (!existsSync(marker) && Date.now() < deadline && !signal?.aborted) await new Promise((r) => setTimeout(r, 100));
-			const out = existsSync(logFile) ? readFileSync(logFile, "utf8").slice(from) : "";
+			// sliced as bytes: `from` is a file size
+			const out = existsSync(logFile) ? readFileSync(logFile).subarray(from).toString("utf8") : "";
 			const tail = out.split("\n").slice(-TAIL_LINES).join("\n");
-			if (!existsSync(marker)) return text(`timed out after ${params.timeout ?? 300}s: the command has not finished\n${tail}`);
-			return text(`exit ${readFileSync(marker, "utf8").trim()}\n${tail}`);
+			if (!existsSync(marker)) {
+				const why = signal?.aborted ? "stopped waiting" : `timed out after ${limit}s`;
+				return text(`${why}: the step has not finished and is still in the I/O shell; its result will be in stage.log and steps/${params.id}.done\n${tail}`);
+			}
+			const report = secret && out.match(/^(received .*|secret .* not stored: .*|interrupted)$/m)?.[0];
+			return text(report || `exit ${readFileSync(marker, "utf8").trim()}\n${tail}`);
 		},
 	});
 

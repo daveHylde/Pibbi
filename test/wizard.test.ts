@@ -246,11 +246,10 @@ test("the run tool waits for a human-action step however long the user takes, an
 });
 
 test("the run tool returns a secret step's report alone; the value is in no result, plan or state file", async () => {
-	let user = userAt(/nothing/, "");
+	const user = userAt(/no echo\): /, "FAKE-token-not-real-0000");
 	const { call, calls, wdir } = await runSession("c", (command) => {
-		if (command.includes("--secret")) user = userAt(/no echo\): /, "FAKE-token-not-real-0000");
-		else user = userAt(/nothing/, "");
-		user.io(command);
+		if (command.includes("--secret")) user.io(command);
+		else spawn("bash", ["-c", command], { stdio: "ignore" });
 	});
 	await call("wizard_plan", { op: "status", id: "1", status: "running" });
 	await call("wizard_run", { id: "1", command: "echo éééééééééééééééééééééééééééééééééééééééé" });
