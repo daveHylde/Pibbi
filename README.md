@@ -1144,7 +1144,8 @@ Every loaded skill — Pibbi's, the repo's and your own — answers to a bare
 the skill's description in autocomplete, that forwards `/name args` to
 `/skill:name args`. So `/code-review` and `/skill:code-review` run the same
 instructions, and a skill the active role drops gets the same note. A name a
-prompt template or another command already holds stays theirs, and commands are
+prompt template or another command already holds stays theirs (`/wizard` opens a
+wizard tab; its skill is `/skill:wizard`), and commands are
 not listed in the system prompt, so the short form costs no context.
 
 A prompt template ships in `prompts/` only when Pibbi adds real instructions on
