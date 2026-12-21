@@ -498,39 +498,3 @@ func plural(n int, noun string) string {
 	}
 	return fmt.Sprintf("%d %ss", n, noun)
 }
-
-// leadRefs is a leading run of ticket refs: "#3174", "#2987 #2871".
-var leadRefs = regexp.MustCompile(`^#(\d+)(?:[\s,+/]+#\d+)*(?:\s|$)`)
-
-// upcomingRows adds the Upcoming section: its count in the heading, then one
-// selectable line per item, never wrapped: the item's leading ticket refs in
-// the accent and its title bold, padded to a shared column, then what it waits
-// for dimmed after an arrow.
-func (b *ovBuilder) upcomingRows(us []nilsson.Upcoming) {
-	b.head(fmt.Sprintf("Upcoming · %d", len(us)))
-	avail := max(4, b.w-2)
-	col := 0
-	for _, u := range us {
-		col = max(col, ansi.StringWidth(clean1(u.What)))
-	}
-	col = min(col, avail/2)
-	for i, u := range us {
-		what := strings.TrimSpace(clean1(u.What))
-		r := ovRow{key: fmt.Sprintf("upcoming:%d", i), sel: true}
-		var line string
-		if m := leadRefs.FindStringSubmatch(what); m != nil {
-			r.issue, _ = strconv.Atoi(m[1])
-			line = titleSt.Render(strings.TrimSpace(m[0]))
-			if title := strings.TrimSpace(what[len(m[0]):]); title != "" {
-				line += " " + bold.Render(title)
-			}
-		} else {
-			line = bold.Render(what)
-		}
-		if wf := strings.TrimSpace(clean1(u.WaitsFor)); wf != "" {
-			line += strings.Repeat(" ", max(0, col-ansi.StringWidth(line))) + "  " + dim.Render("← "+wf)
-		}
-		r.lines = []string{" " + ansi.Truncate(line, avail, "…")}
-		b.rows = append(b.rows, r)
-	}
-}

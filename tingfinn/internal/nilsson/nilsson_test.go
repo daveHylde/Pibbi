@@ -24,11 +24,17 @@ func write(t *testing.T, name, body string) string {
 }
 
 func TestLoadBoard(t *testing.T) {
-	dec := write(t, "o_r.decisions.json", `{"version":1,"repo":"o/r","goal":"g","merge_mode":{"mode":"all"},"plan":[{"item":"p"}],"adopted":[{"name":"a","pr":9}]}`)
+	dec := write(t, "o_r.decisions.json", `{"version":1,"repo":"o/r","goal":"g","merge_mode":{"mode":"all"},"plan":[{"item":"p"}],"adopted":[{"name":"a","pr":9}],
+"upcoming":[{"issue":3151,"also":[3152,3154],"short":"Firewall + ACL","what":"Firewall and ACL apply","waits_for":"#3117 apply","after":[{"issue":3117,"on":"apply"}],"gate":"your window","lane":"linode root"}]}`)
 	ses := write(t, "o_r.sessions.json", `{"version":1,"kids":[{"name":"k","issue":3,"tab":"k-tab","inbox":"k"}],"owners":{"8":"k"}}`)
 	d, err := LoadBoard(dec, ses)
 	if err != nil || d.Goal != "g" || d.Repo != "o/r" || d.MergeMode.Mode != "all" || len(d.Plan) != 1 || d.Owners[8] != "k" {
 		t.Fatalf("LoadBoard = %+v, %v", d, err)
+	}
+	up := []Upcoming{{Issue: 3151, Also: []int{3152, 3154}, Short: "Firewall + ACL", What: "Firewall and ACL apply", WaitsFor: "#3117 apply",
+		After: []After{{Issue: 3117, On: "apply"}}, Gate: "your window", Lane: "linode root"}}
+	if !reflect.DeepEqual(d.Upcoming, up) {
+		t.Fatalf("upcoming = %+v, want %+v", d.Upcoming, up)
 	}
 	want := []Kid{{Name: "k", Issue: 3, Tab: "k-tab", Inbox: "k"}, {Name: "a", PR: 9, Adopted: true}}
 	if !reflect.DeepEqual(d.Kids, want) {

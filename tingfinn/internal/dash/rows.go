@@ -446,7 +446,7 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 
 	// 2b. Upcoming: not actionable yet, so not Waiting.
 	if d != nil && len(d.Upcoming) > 0 {
-		b.upcomingRows(d.Upcoming)
+		b.upcomingRows(d)
 	}
 
 	// 3. Tabs

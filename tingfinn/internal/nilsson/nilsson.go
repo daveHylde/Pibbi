@@ -101,10 +101,25 @@ type Kid struct {
 }
 
 // Upcoming is an item that becomes a Waiting row once it is ready: a session
-// not built yet, a wizard gated on other work.
+// not built yet, a wizard gated on other work. All but What are optional:
+// with After, the board draws it under what it waits on; What and WaitsFor
+// are the text it falls back to.
 type Upcoming struct {
-	What     string `json:"what"`
-	WaitsFor string `json:"waits_for"`
+	Issue    int     `json:"issue,omitempty"` // its ticket
+	Also     []int   `json:"also,omitempty"`  // more tickets it covers
+	Short    string  `json:"short,omitempty"` // 1-3 words, shown after #issue in place of What
+	What     string  `json:"what"`
+	WaitsFor string  `json:"waits_for"`
+	After    []After `json:"after,omitempty"` // what it waits on; the first is its parent on the board
+	Gate     string  `json:"gate,omitempty"`  // what it waits on from the user (a window, a slot)
+	Lane     string  `json:"lane,omitempty"`  // the chain it belongs to
+}
+
+// After is one thing an upcoming item waits on: issue's PR merging, or its
+// change being applied.
+type After struct {
+	Issue int    `json:"issue"`
+	On    string `json:"on,omitempty"` // "merge" or "apply"
 }
 
 // Plan is work not yet started, in run order.

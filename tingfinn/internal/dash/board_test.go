@@ -274,7 +274,7 @@ func TestUpcomingRows(t *testing.T) {
 		{What: "#3105 legacy_login=false", WaitsFor: "a day with no sessions at all, which may take a while"},
 	}
 	b := &ovBuilder{w: 72}
-	b.upcomingRows(us)
+	b.upcomingRows(&nilsson.Doc{Upcoming: us})
 	var got []string
 	for _, r := range b.rows {
 		if len(r.lines) != 1 {
@@ -284,10 +284,10 @@ func TestUpcomingRows(t *testing.T) {
 	}
 	want := []string{
 		"Upcoming · 4",
-		" #3174 Gitea + WireGuard apply   ← #3068 apply",
-		" Staging testers in KC           ← a wizard",
-		" #2987 #2871 SOPS per namespace",
-		" #3105 legacy_login=false        ← a day with no sessions at all, whic…",
+		"· #3174 Gitea + WireGuard apply   ← #3068 apply",
+		"· Staging testers in KC           ← a wizard",
+		"· #2987 #2871 SOPS per namespace",
+		"· #3105 legacy_login=false        ← a day with no sessions at all, whi…",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("upcoming =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -303,7 +303,7 @@ func TestUpcomingRows(t *testing.T) {
 	defer lipgloss.SetColorProfile(old)
 	lipgloss.SetColorProfile(termenv.ANSI)
 	b = &ovBuilder{w: 72}
-	b.upcomingRows(us)
+	b.upcomingRows(&nilsson.Doc{Upcoming: us})
 	l := b.rows[1].lines[0]
 	for _, part := range []string{titleSt.Render("#3174"), bold.Render("Gitea + WireGuard apply"), dim.Render("← #3068 apply")} {
 		if !strings.Contains(l, part) {
@@ -316,21 +316,21 @@ func TestUpcomingRows(t *testing.T) {
 // long title moves the arrow column no further than half the pane.
 func TestUpcomingRowsEdges(t *testing.T) {
 	b := &ovBuilder{w: 40}
-	b.upcomingRows([]nilsson.Upcoming{
+	b.upcomingRows(&nilsson.Doc{Upcoming: []nilsson.Upcoming{
 		{What: "#3174: Gitea apply", WaitsFor: "x"},
 		{What: "#12abc thing", WaitsFor: "y"},
 		{What: "#5", WaitsFor: "z"},
 		{What: "a title much longer than half the pane", WaitsFor: "w"},
-	})
+	}})
 	var got []string
 	for _, r := range b.rows[1:] {
 		got = append(got, ansi.Strip(r.lines[0]))
 	}
 	want := []string{
-		" #3174: Gitea apply   ← x",
-		" #12abc thing         ← y",
-		" #5                   ← z",
-		" a title much longer than half the pan…",
+		"· #3174: Gitea apply  ← x",
+		"· #12abc thing        ← y",
+		"· #5                  ← z",
+		"· a title much longer than half the pa…",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("upcoming =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

@@ -729,7 +729,7 @@ func TestSnapshot(t *testing.T) {
 	m2.herdr = m.herdr
 	s := m2.Snapshot()
 	for _, want := range []string{"# tingfinn · o/r · herr-nilsson-r", "## Waiting on you", "▶ [2] kid-a: approve the schema", "kid-a on #5 · waited", "from mail: kid-a 2020-01-01 schema question",
-		"## Upcoming · 1", " wizard: stripe keys  ← kid-a PR #43 merged",
+		"## Upcoming · 1", "· wizard: stripe keys  ← kid-a PR #43 merged",
 		"## Tabs", "● [2] kid-a · working", "## Open PRs", "! #44 Orphan (carl) · dangling: no owner, ready",
 		"## Merge train", "1. #42 Add feature", "## Needs triage", "#9 Untriaged thing", "## Plan ahead",
 		// What the screen leaves out, agents still read here.
