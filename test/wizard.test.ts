@@ -65,7 +65,7 @@ test("the start tool opens the wizard tab: agent left, plan view top right, I/O 
 	const dir = join(root, "retire-the-wg0-vpn");
 	assert.deepEqual(
 		calls.map((c) => c.slice(0, 4).join(" ")),
-		["herdr pane current", "herdr tab create --workspace", "herdr pane split w1:p0", "herdr pane run w1:p1", "herdr pane split w1:p1", "herdr agent start wizard-retire-the-wg0-vpn"],
+		["herdr pane current", "herdr tab create --workspace", "herdr pane split w1:p0", "herdr pane run w1:p1", "herdr pane split w1:p1", "herdr agent start wizard-retire-the-wg0-vpn", "herdr agent prompt wizard-retire-the-wg0-vpn"],
 	);
 	const create = calls[1];
 	assert.deepEqual(create.slice(3), ["--workspace", "w1", "--cwd", "/work/repo", "--label", "wizard:retire-the-wg0-vpn", "--env", `PIBBI_WIZARD_DIR=${dir}`]);
@@ -75,9 +75,10 @@ test("the start tool opens the wizard tab: agent left, plan view top right, I/O 
 	const start = calls[5];
 	assert.deepEqual(start.slice(0, 7), ["herdr", "agent", "start", "wizard-retire-the-wg0-vpn", "--kind", "pi", "--pane"]);
 	assert.equal(start[7], "w1:p0");
-	assert.equal(start[8], "--");
-	assert.equal(start[9], `@${join(dir, "brief.md")}`);
-	assert.match(start[10], /wizard_plan/);
+	assert.equal(start.length, 8, "started idle: `agent start` returns only once the first turn has ended");
+	const prompt = calls.find((c) => c[2] === "prompt")!;
+	assert.ok(prompt[4].startsWith(`Read ${join(dir, "brief.md")} first.`));
+	assert.match(prompt[4], /wizard_plan/);
 	assert.match(result.content[0].text, /wizard:retire-the-wg0-vpn/);
 	assert.match(result.content[0].text, new RegExp(dir));
 });
@@ -115,6 +116,12 @@ test("a second wizard for the same goal gets its own state directory", async () 
 test("a failing herdr call closes the half-built tab and reports the error", async () => {
 	const { tools, calls } = load({ failOn: "pane split" });
 	await assert.rejects(() => tools.get("wizard_start").execute("id", { goal: "G" }, undefined, undefined, ctx("/w")), /pane split failed/);
+	assert.deepEqual(calls.at(-1), ["herdr", "tab", "close", "w1:t9"]);
+});
+
+test("a wizard whose agent never gets its prompt is closed too", async () => {
+	const { tools, calls } = load({ failOn: "agent prompt" });
+	await assert.rejects(() => tools.get("wizard_start").execute("id", { goal: "G" }, undefined, undefined, ctx("/w")), /agent prompt failed/);
 	assert.deepEqual(calls.at(-1), ["herdr", "tab", "close", "w1:t9"]);
 });
 
@@ -491,19 +498,18 @@ async function crashed(ops: object[], opts: { caller?: string; steps?: number; a
 }
 
 const ran = (id: string, status = "done") => [{ op: "status", id, status: "running" }, { op: "status", id, status }];
-const startArgs = (calls: Call[]) => calls.find((c) => c[2] === "start")!;
+const agentPrompt = (calls: Call[]) => calls.find((c) => c[1] === "agent" && c[2] === "prompt")![4];
 
 test("resume rebuilds the tab from any cwd, re-verifies the last done step before anything else, then runs the next", async () => {
 	const w = await crashed([...ran("1"), ...ran("2")]);
 	const { calls, notes } = await w.wizardCommand("resume goal");
 	assert.deepEqual(
 		calls.map((c) => c.slice(0, 4).join(" ")),
-		["herdr tab list", "herdr agent list", "herdr pane current", "herdr tab create --workspace", "herdr pane split w1:p0", "herdr pane run w1:p1", "herdr pane split w1:p1", "herdr agent start wizard-goal"],
+		["herdr tab list", "herdr agent list", "herdr pane current", "herdr tab create --workspace", "herdr pane split w1:p0", "herdr pane run w1:p1", "herdr pane split w1:p1", "herdr agent start wizard-goal", "herdr agent prompt wizard-goal"],
 	);
 	assert.deepEqual(calls[3].slice(3), ["--workspace", "w1", "--cwd", w.repo, "--label", "wizard:goal", "--env", `PIBBI_WIZARD_DIR=${w.wdir}`]);
-	const args = startArgs(calls).slice(9);
-	assert.deepEqual(args.slice(0, 2), [`@${join(w.wdir, "brief.md")}`, `@${w.file}`]);
-	assert.match(args[2], /resum[\s\S]*re-verify step 2/i);
+	assert.ok(agentPrompt(calls).startsWith(`Read ${join(w.wdir, "brief.md")} and ${w.file} first.`));
+	assert.match(agentPrompt(calls), /resum[\s\S]*re-verify step 2/i);
 	assert.match(notes, /wizard:goal/);
 	assert.deepEqual(w.statuses(), ["1 done", "2 running", "3 pending"]);
 
@@ -546,7 +552,7 @@ test("a step left running is not taken as done or failed: after the re-verify, i
 		if (marker) writeFileSync(join(w.wdir, "steps", "2.done"), `${marker}\n`);
 		writeFileSync(join(w.wdir, "running"), `2 ${process.pid}\n`);
 		const { calls } = await w.wizardCommand("resume goal");
-		assert.match(startArgs(calls).at(-1)!, /step 2 was cut off/i);
+		assert.match(agentPrompt(calls), /step 2 was cut off/i);
 		assert.deepEqual(w.statuses(), ["1 running", "2 pending", "3 pending"]);
 		const a = w.agent();
 		await assert.rejects(() => a.set("2", "running"), /step 1/);
@@ -573,7 +579,7 @@ test("a crash during the re-verify: resume re-verifies the same step", async () 
 test("resume of a step failed without a fix: the re-verify comes first, then the fix step dialog", async () => {
 	const w = await crashed([...ran("1"), ...ran("2", "failed")]);
 	const { calls } = await w.wizardCommand("resume goal");
-	assert.match(startArgs(calls).at(-1)!, /step 2 failed/i);
+	assert.match(agentPrompt(calls), /step 2 failed/i);
 	assert.deepEqual(w.statuses(), ["1 running", "2 failed", "3 pending"]);
 	const a = w.agent();
 	await a.verify("1");
@@ -601,7 +607,7 @@ test("resume of a plan still in draft runs nothing and asks for approval again",
 	const w = await crashed([], { approve: false });
 	const before = readFileSync(w.file, "utf8");
 	const { calls } = await w.wizardCommand("resume goal");
-	assert.match(startArgs(calls).at(-1)!, /draft[\s\S]*approve/i);
+	assert.match(agentPrompt(calls), /draft[\s\S]*approve/i);
 	assert.equal(readFileSync(w.file, "utf8"), before);
 });
 
