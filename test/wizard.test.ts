@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { spawn } from "node:child_process";
 import wizard from "../extensions/wizard/index.ts";
@@ -14,16 +14,18 @@ type Call = string[];
  * The extension loaded against a stub pi whose `exec` is a fake herdr CLI, with a temp state root.
  * `wizardDir` makes it the wizard agent's own session (PIBBI_WIZARD_DIR set).
  */
-function load(opts: { wizardDir?: string; failOn?: string; io?: (command: string) => void } = {}) {
+function load(opts: { wizardDir?: string; failOn?: string; io?: (command: string) => void; env?: Record<string, string> } = {}) {
 	const root = mkdtempSync(join(tmpdir(), "wizard-state-"));
 	const calls: Call[] = [];
 	const tools = new Map<string, any>();
 	const commands = new Map<string, any>();
-	const env = { PIBBI_WIZARD_STATE: root, HERDR_ENV: "1", PIBBI_WIZARD_DIR: opts.wizardDir };
+	const env = { PIBBI_WIZARD_STATE: root, HERDR_ENV: "1", PIBBI_WIZARD_DIR: opts.wizardDir, ...opts.env };
+	const handlers = new Map<string, (e: unknown, ctx: unknown) => unknown>();
 	let pane = 0;
 	const pi = {
 		registerTool: (t: any) => tools.set(t.name, t),
 		registerCommand: (n: string, c: any) => commands.set(n, c),
+		on: (n: string, h: (e: unknown, ctx: unknown) => unknown) => handlers.set(n, h),
 		exec: async (cmd: string, args: string[]) => {
 			calls.push([cmd, ...args]);
 			const key = args.slice(0, 2).join(" ");
@@ -41,10 +43,10 @@ function load(opts: { wizardDir?: string; failOn?: string; io?: (command: string
 		},
 	};
 	wizard(pi as never, env);
-	return { root, calls, tools, commands, env };
+	return { root, calls, tools, commands, env, handlers };
 }
 
-const ctx = (cwd: string, confirm = async () => true) => ({ cwd, ui: { notify: () => {}, confirm } });
+const ctx = (cwd: string, confirm = async () => true, ui: object = {}) => ({ cwd, hasUI: true, hasPendingMessages: () => false, ui: { notify: () => {}, confirm, ...ui } });
 const step = (id: string) => ({ id, title: `Step ${id}`, actor: "agent", why: "w", verify: "v", risk: "r" });
 
 test("the start tool opens the wizard tab: agent left, plan view top right, I/O shell bottom right", async () => {
@@ -174,15 +176,16 @@ test("/wizard reports a failed start to the user instead of throwing", async () 
 	assert.match(notes[0], /inside herdr/);
 });
 
-async function runSession(caller = "herr-nilsson-x", io?: (command: string) => void) {
+async function runSession(caller = "herr-nilsson-x", io?: (command: string) => void, env?: Record<string, string>) {
 	const start = load();
 	await start.tools.get("wizard_start").execute("id", { goal: "Goal", caller }, undefined, undefined, ctx("/w"));
 	const wdir = join(start.root, "goal");
-	const agent = load({ wizardDir: wdir, io });
-	const call = (name: string, params: object, signal?: AbortSignal) => agent.tools.get(name).execute("id", params, signal, undefined, ctx("/w"));
+	const agent = load({ wizardDir: wdir, io, env });
+	const call = (name: string, params: object, signal?: AbortSignal, c: object = ctx("/w")) => agent.tools.get(name).execute("id", params, signal, undefined, c);
 	await call("wizard_plan", { op: "set", steps: [step("1"), step("2")] });
 	await call("wizard_plan", { op: "approve" });
-	return { call, calls: agent.calls, wdir };
+	const statuses = () => readPlan(join(wdir, "plan.json"))!.steps.map((s) => `${s.id} ${s.status}`);
+	return { call, calls: agent.calls, wdir, statuses, handlers: agent.handlers };
 }
 
 test("the run tool types the helper into the I/O shell, waits on the marker and returns the exit code and log tail", async () => {
@@ -286,4 +289,161 @@ test("an abandoned wait leaves the step waiting, and nothing is typed into its p
 	writeFileSync(join(wdir, "running"), "1 999999999\n");
 	const after = await call("wizard_run", { id: "1", command: "true", timeout: 0.1 });
 	assert.match(after.content[0].text, /timed out/);
+});
+
+/** The user's answers to the fix step dialog, in order, and what the dialogs showed. */
+function user(answers: (string | undefined)[], edit?: (prefill: string) => string | undefined) {
+	const shown: string[] = [];
+	const notes: string[] = [];
+	const ui = {
+		select: async (title: string, options: string[]) => {
+			shown.push(title);
+			assert.deepEqual(options, ["OK", "Edit", "Abort"]);
+			return answers.shift();
+		},
+		editor: async (_title: string, prefill: string) => edit?.(prefill),
+		notify: (m: string) => notes.push(m),
+	};
+	return { ctx: ctx("/w", async () => true, ui), shown, notes };
+}
+
+const fixStep = { ...step("1a"), why: "free the disk", added: "1 failed: disk full" };
+const closes = (calls: Call[]) => calls.filter((c) => c[2] === "close");
+
+async function failedSession() {
+	const session = await runSession();
+	await session.call("wizard_plan", { op: "status", id: "1", status: "running" });
+	const result = await session.call("wizard_run", { id: "1", command: "echo disk full >&2; exit 4" });
+	return { ...session, result };
+}
+
+test("a non-zero exit marks the step failed and stops the run: no pane closes and nothing else runs or finishes", async () => {
+	const { call, calls, statuses, result, wdir } = await failedSession();
+	assert.match(result.content[0].text, /^exit 4\n[\s\S]*disk full/);
+	assert.match(result.content[0].text, /step 1 failed[\s\S]*op fix/);
+	assert.deepEqual(statuses(), ["1 failed", "2 pending"]);
+	const typed = calls.filter((c) => c[2] === "run").length;
+	await assert.rejects(() => call("wizard_run", { id: "1", command: "true" }), /step 1 failed/);
+	for (const [id, status] of [["1", "running"], ["1", "done"], ["1", "skipped"], ["2", "running"], ["2", "skipped"]])
+		await assert.rejects(() => call("wizard_plan", { op: "status", id, status }), /step 1 failed/);
+	await assert.rejects(() => call("wizard_done", { outcome: "ok" }), /step 1/);
+	assert.equal(calls.filter((c) => c[2] === "run").length, typed);
+	assert.deepEqual(closes(calls), []);
+	assert.ok(existsSync(join(wdir, "stage.log")));
+});
+
+test("the user OKs the proposed fix step: it is inserted with its reason, runs, and the failed step runs again", async () => {
+	const { call, statuses, wdir } = await failedSession();
+	const u = user(["OK"]);
+	const result = await call("wizard_plan", { op: "fix", after: "1", step: fixStep }, undefined, u.ctx);
+	for (const part of [/Step 1: Step 1/, /1a/, /free the disk/, /1 failed: disk full/, /verify/, /risk/]) assert.match(u.shown[0], part);
+	assert.match(result.content[0].text, /· 1a {2}Step 1a {2}\[agent\] {2}\(added: 1 failed: disk full\)/);
+	assert.deepEqual(statuses(), ["1 failed", "1a pending", "2 pending"]);
+	assert.equal(readPlan(join(wdir, "plan.json"))!.steps[1].added, "1 failed: disk full");
+	for (const id of ["1a", "1"]) {
+		await call("wizard_plan", { op: "status", id, status: "running" });
+		assert.match((await call("wizard_run", { id, command: "true" })).content[0].text, /^exit 0/);
+		await call("wizard_plan", { op: "status", id, status: "done" });
+	}
+	assert.deepEqual(statuses(), ["1 done", "1a done", "2 pending"]);
+});
+
+test("the user edits the proposed fix step; a bad edit is refused and asked again", async () => {
+	const { call, wdir } = await failedSession();
+	const edits = ["title: Resize\nactor: robot", "title: Resize the disk\nactor: you\nwhy: more room\nverify: df -h\n  | grep ok\nrisk: reboot\nadded: user's call"];
+	const u = user(["Edit", "Edit"], (prefill) => {
+		assert.match(prefill, /^title: .*\nactor: /);
+		return edits.shift();
+	});
+	await call("wizard_plan", { op: "fix", after: "1", step: fixStep }, undefined, u.ctx);
+	assert.match(u.notes[0], /actor must be you or agent/);
+	const added = readPlan(join(wdir, "plan.json"))!.steps[1];
+	assert.deepEqual(added, { id: "1a", title: "Resize the disk", actor: "you", why: "more room", verify: "df -h\n  | grep ok", risk: "reboot", status: "pending", added: "user's call" });
+});
+
+test("abort, or a dismissed dialog, leaves the plan, state and panes as they were and nothing runs", async () => {
+	for (const answer of ["Abort", undefined]) {
+		const { call, calls, wdir, statuses } = await failedSession();
+		const before = readFileSync(join(wdir, "plan.json"), "utf8");
+		const log = readFileSync(join(wdir, "stage.log"), "utf8");
+		const u = user([answer]);
+		const result = await call("wizard_plan", { op: "fix", after: "1", step: fixStep }, undefined, u.ctx);
+		assert.match(result.content[0].text, answer ? /aborted/i : /no answer/i);
+		assert.equal(readFileSync(join(wdir, "plan.json"), "utf8"), before);
+		assert.equal(readFileSync(join(wdir, "stage.log"), "utf8"), log);
+		assert.deepEqual(statuses(), ["1 failed", "2 pending"]);
+		await assert.rejects(() => call("wizard_run", { id: "1", command: "true" }), /step 1 failed/);
+		assert.deepEqual(closes(calls), []);
+	}
+});
+
+test("an edit the user cancels goes back to the choice", async () => {
+	const { call, statuses } = await failedSession();
+	const u = user(["Edit", "Abort"], () => undefined);
+	await call("wizard_plan", { op: "fix", after: "1", step: fixStep }, undefined, u.ctx);
+	assert.equal(u.shown.length, 2);
+	assert.deepEqual(statuses(), ["1 failed", "2 pending"]);
+});
+
+test("a verify that exits 0 but shows a failure is marked failed by the agent and stops the run the same way", async () => {
+	const { call, statuses } = await runSession();
+	await call("wizard_plan", { op: "status", id: "1", status: "running" });
+	await call("wizard_run", { id: "1", command: "echo not there" });
+	await call("wizard_plan", { op: "status", id: "1", status: "failed" });
+	await assert.rejects(() => call("wizard_plan", { op: "status", id: "2", status: "running" }), /step 1 failed/);
+	assert.deepEqual(statuses(), ["1 failed", "2 pending"]);
+});
+
+test("a timeout is not a failure; a busy step cannot be finished, and a failure it ends in is marked at the next call", async () => {
+	const { call, statuses, wdir } = await runSession("c", () => {});
+	await call("wizard_plan", { op: "status", id: "1", status: "running" });
+	await call("wizard_run", { id: "1", command: "false", timeout: 0.1 });
+	assert.deepEqual(statuses(), ["1 running", "2 pending"]);
+	writeFileSync(join(wdir, "running"), `1 ${process.pid}\n`);
+	await assert.rejects(() => call("wizard_plan", { op: "status", id: "1", status: "done" }), /still running in the I\/O shell/);
+	// the helper ends, unwatched
+	mkdirSync(join(wdir, "steps"), { recursive: true });
+	writeFileSync(join(wdir, "steps", "1.done"), "3\n");
+	rmSync(join(wdir, "running"));
+	await assert.rejects(() => call("wizard_plan", { op: "status", id: "1", status: "done" }), /step 1 failed/);
+	assert.deepEqual(statuses(), ["1 failed", "2 pending"]);
+});
+
+test("skipping a step needs the user's yes", async () => {
+	const { call, statuses } = await runSession();
+	const no = await call("wizard_plan", { op: "status", id: "2", status: "skipped" }, undefined, ctx("/w", async () => false));
+	assert.match(no.content[0].text, /not skipped/);
+	assert.deepEqual(statuses(), ["1 pending", "2 pending"]);
+	await call("wizard_plan", { op: "status", id: "2", status: "skipped" });
+	assert.deepEqual(statuses(), ["1 pending", "2 skipped"]);
+});
+
+test("the wizard agent's session claims its inbox, and only that session with a UI", async () => {
+	const { handlers, calls, wdir } = await runSession("c", undefined, { HERDR_PANE_ID: "w1:p0" });
+	await handlers.get("session_start")!({}, ctx("/w"));
+	assert.match(calls.at(-1)!.join(" "), new RegExp(`mail\\.sh claim wizard-${basename(wdir)}$`));
+	const before = calls.length;
+	await handlers.get("session_start")!({}, { ...ctx("/w"), hasUI: false });
+	assert.equal(calls.length, before);
+	assert.equal(load().handlers.size, 0);
+});
+
+test("done hands over mail still waiting instead of closing the tab on it, then gives up the inbox", async () => {
+	const xdg = mkdtempSync(join(tmpdir(), "wizard-mail-"));
+	const env = { HERDR_PANE_ID: "w1:p0", XDG_STATE_HOME: xdg };
+	const { call, calls } = await runSession("", undefined, env);
+	const box = join(xdg, "herr-nilsson", "mail", "wizard-goal");
+	for (const d of ["new", "cur"]) mkdirSync(join(box, d), { recursive: true });
+	writeFileSync(join(box, "pane"), "w1:p0\n");
+	writeFileSync(join(box, "new", "1.msg"), "from herr-nilsson-x: stop, wrong host");
+	for (const id of ["1", "2"]) await call("wizard_plan", { op: "status", id, status: "done" });
+	const held = await call("wizard_done", { outcome: "ok" });
+	assert.match(held.content[0].text, /not closed[\s\S]*stop, wrong host/);
+	const queued = await call("wizard_done", { outcome: "ok" }, undefined, { ...ctx("/w"), hasPendingMessages: () => true });
+	assert.match(queued.content[0].text, /not closed/);
+	assert.deepEqual(closes(calls), []);
+	assert.ok(existsSync(join(box, "pane")));
+	await call("wizard_done", { outcome: "ok" });
+	assert.equal(closes(calls).length, 1);
+	assert.equal(existsSync(join(box, "pane")), false, "later senders learn the wizard is gone");
 });

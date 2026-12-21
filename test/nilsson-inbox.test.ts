@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import inbox, { type HandoffWatch, WORKER_HANDOFF_AT, collect, handoffDue, ledgerPath, mailRoot, mailboxesFor, roleReminder, take, workerHandoffPrompt } from "../extensions/nilsson-inbox.ts";
 
@@ -429,4 +429,52 @@ test("mail.sh send to a pane without a mailbox refuses while its selection dialo
 	fs.writeFileSync(path.join(state, "screen"), "> \n");
 	assert.equal(send().status, 0);
 	assert.match(fs.readFileSync(log, "utf8"), /agent prompt kid hello/);
+});
+
+const STEP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../extensions/wizard/step.sh");
+
+async function until(cond: () => boolean) {
+	for (let i = 0; i < 300 && !cond(); i++) await new Promise((r) => setTimeout(r, 10));
+	assert.ok(cond(), "timed out waiting");
+}
+
+/** A wizard agent's inbox: its state dir with a one-step plan, and the harness of its session. */
+function wizardInbox(status: string, idle: () => boolean) {
+	const state = tmpState();
+	const dir = tmpState();
+	fs.writeFileSync(path.join(dir, "plan.json"), JSON.stringify({ goal: "g", approved: "now", steps: [{ id: "1", status }] }));
+	mail(state, ["claim", "wizard-g"], { pane: "w1:p1" });
+	const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PIBBI_WIZARD_DIR: dir }, { idle });
+	const setStatus = (s: string) => fs.writeFileSync(path.join(dir, "plan.json"), JSON.stringify({ goal: "g", approved: "now", steps: [{ id: "1", status: s }] }));
+	return { state, dir, h, setStatus };
+}
+
+test("a wizard's mail sent mid-step is delivered only after the step's done marker, with nobody waiting on the step", async () => {
+	// the agent gave up waiting (a timeout) and ended its turn: idle, the step still running
+	const { state, dir, h } = wizardInbox("running", () => true);
+	const release = path.join(dir, "release");
+	const step = spawn("bash", [STEP, dir, "1", `until [ -e '${release}' ]; do sleep 0.02; done`], { stdio: "ignore" });
+	await until(() => fs.existsSync(path.join(dir, "running")));
+	h.start();
+	mail(state, ["send", "wizard-g", "from herr-nilsson-x: fyi"]);
+	await tick();
+	assert.deepEqual(h.sent, []);
+	fs.writeFileSync(release, "");
+	await until(() => h.sent.length > 0);
+	h.stop();
+	assert.ok(fs.existsSync(path.join(dir, "steps", "1.done")), "delivered after the marker");
+	assert.deepEqual(h.sent, [{ text: "from herr-nilsson-x: fyi", options: undefined }]);
+	step.kill();
+});
+
+test("a wizard's mail waits while its agent works on a running step, and arrives between steps", async () => {
+	const { state, h, setStatus } = wizardInbox("running", () => false);
+	h.start();
+	mail(state, ["send", "wizard-g", "later"]);
+	await tick();
+	assert.deepEqual(h.sent, []);
+	setStatus("done");
+	await tick();
+	h.stop();
+	assert.deepEqual(h.sent, [{ text: "later", options: { deliverAs: "followUp" } }]);
 });
