@@ -350,7 +350,7 @@ test("the user OKs the proposed fix step: it is inserted with its reason, runs, 
 
 test("the user edits the proposed fix step; a bad edit is refused and asked again", async () => {
 	const { call, wdir } = await failedSession();
-	const edits = ["title: Resize\nactor: robot", "title: Resize the disk\nactor: you\nwhy: more room\nverify: df -h\n  | grep ok\nrisk: reboot\nadded: user's call"];
+	const edits = ["title: Resize\nactor: robot\nwhy: w\nverify: v\nrisk: r\nadded: x", "title: Resize the disk\nactor: you\nwhy: more room\nverify: df -h\n  | grep ok\nrisk: reboot\nadded: user's call"];
 	const u = user(["Edit", "Edit"], (prefill) => {
 		assert.match(prefill, /^title: .*\nactor: /);
 		return edits.shift();

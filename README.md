@@ -898,7 +898,8 @@ train, wizards, tingfinn) and other sessions send to it with `mail.sh send`. Ins
 the `nilsson-inbox` extension checks every second for mail addressed to this
 pane and hands it to the session as one message: a new turn when idle, a
 follow-up while the agent works. Your editor is never touched. A sender whose
-target has no inbox falls back to `herdr agent prompt`.
+target has no inbox falls back to `herdr agent prompt`. A wizard agent claims
+`wizard-<slug>`, and its mail waits while a step runs.
 
 No model turn polls, and an idle pane is never woken: only mail starts a turn.
 After a compaction, a herr-nilsson pane gets a reminder with its mail to

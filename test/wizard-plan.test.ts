@@ -105,16 +105,18 @@ test("render: progress, markers and the current step's why, verify and risk", ()
 
 test("render: the next pending step is current when none runs; failed, skipped and added steps are marked", () => {
 	let plan = applyOp(approved(), { op: "add", after: "1", step: step("1a", { added: "1 failed" }) });
-	plan = applyOp(plan, { op: "status", id: "1", status: "failed" });
 	plan = applyOp(plan, { op: "status", id: "2", status: "skipped" });
+	plan = applyOp(plan, { op: "status", id: "1", status: "failed" });
 	const text = renderPlan(plan);
 	assert.match(text, /✘ 1  Step 1  \[you\]/);
 	assert.match(text, /· 1a  Step 1a  \[agent\]  \(added: 1 failed\)/);
 	assert.match(text, /– 2  Step 2/);
 	assert.match(text, /Step 1a: Step 1a\n {2}why: {4}why 1a/);
-	const finished = ["1", "1a", "3"].reduce((p, id) => applyOp(p, { op: "status", id, status: "done" }), plan);
+	plan = applyOp(plan, { op: "fix", after: "1", step: step("1b", { added: "1 failed" }) });
+	const run = (p: Plan, id: string) => applyOp(applyOp(p, { op: "status", id, status: "running" }), { op: "status", id, status: "done" });
+	const finished = ["1b", "1", "1a", "3"].reduce(run, plan);
 	assert.doesNotMatch(renderPlan(finished), /why:/);
-	assert.match(renderPlan(finished), /Progress: 3\/4/);
+	assert.match(renderPlan(finished), /Progress: 4\/5/);
 });
 
 test("the viewer redraws whenever the plan file changes", async () => {
