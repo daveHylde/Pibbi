@@ -3,17 +3,22 @@
  *
  * A wizard's state lives in `<state root>/<slug>/`: `brief.md` (what the caller handed over), `plan.json` (the
  * {@link Plan}), `panes.json` (the herdr pane ids of its tab), `caller` (the agent to mail when done, if one started it),
- * `stage.log` (every step's output or answer, see step.sh), `steps/<id>.done` (a step's exit code, what `wizard_run` waits on)
- * and `running` (the step the I/O shell is busy with, while it is). The root is `$PIBBI_WIZARD_STATE`, else
+ * `stage.log` (every step's output or answer, see step.sh), `steps/<id>.done` (a step's exit code, what `wizard_run` waits on),
+ * `running` (the step the I/O shell is busy with, while it is), `cwd` (where the tab's panes start) and `finished` (the
+ * outcome, once `wizard_done` ran). The root is `$PIBBI_WIZARD_STATE`, else
  * `~/.local/state/pibbi/wizards`. The plan file is written only through {@link applyOp}, which validates every write,
  * so the viewer can always render it.
  *
  * A failed step stops the plan: it stays failed until it has passed after all. {@link applyOp} lets nothing else run,
  * finish or be skipped meanwhile; the way on is a fix step (op `fix`, which the caller applies only on the user's OK),
  * then the failed step again.
+ *
+ * After a crash, op `resume` sets the last done step running to be verified again, and takes a step that was left running
+ * for neither done nor failed. Such a step carries `check` until it is done, which needs a passed verify (op `passed`,
+ * which `wizard_run` applies on exit 0) after the resume; while the re-verify is open nothing else runs.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 export const ACTORS = ["you", "agent"] as const;
 export const STATUSES = ["pending", "running", "done", "failed", "skipped"] as const;
@@ -32,6 +37,10 @@ export interface Step {
 	added?: string;
 	/** On a failed step: the id of the fix step the user OKed for it. */
 	fix?: string;
+	/** Set by a resume: the step must pass a verify before it is done. reverify: it was done; cut-off: it was left running. */
+	check?: "reverify" | "cut-off";
+	/** On a step with `check`: its verify has passed. */
+	passed?: boolean;
 }
 
 export interface Plan {
@@ -49,7 +58,9 @@ export type PlanOp =
 	| { op: "approve" }
 	| { op: "status"; id: string; status: Status }
 	| { op: "add"; after: string; step: StepInput }
-	| { op: "fix"; after: string; step: StepInput };
+	| { op: "fix"; after: string; step: StepInput }
+	| { op: "resume" }
+	| { op: "passed"; id: string };
 
 type Env = Record<string, string | undefined>;
 
@@ -111,12 +122,15 @@ function find(plan: Plan, id: string): number {
 	return i;
 }
 
-/** The step a helper in the I/O shell is still running (see step.sh's `running` file), if its process lives. */
+/**
+ * The step a helper in the I/O shell is still running (see step.sh's `running` file), if that helper lives: the file
+ * may be left from before a reboot, its pid anyone's by now, so the process must be step.sh on this dir and step.
+ */
 export function runningStep(dir: string): string | undefined {
 	try {
 		const [id, pid] = readFileSync(join(dir, "running"), "utf8").trim().split(" ");
-		process.kill(Number(pid), 0);
-		return id;
+		const argv = readFileSync(`/proc/${Number(pid)}/cmdline`, "utf8").split("\0");
+		return argv.some((a, i) => basename(a) === "step.sh" && argv[i + 1] === dir && argv[i + 2] === id) ? id : undefined;
 	} catch {
 		return undefined;
 	}
@@ -150,6 +164,16 @@ function checkFailures(plan: Plan, step: Step, status: Status): void {
 	throw new Error(`step ${first.id} failed: nothing else runs, finishes or is skipped. ${next[0].toUpperCase()}${next.slice(1)}`);
 }
 
+/** Throws unless `step` may go to `status` given the steps a resume left to verify. */
+function checkVerify(plan: Plan, step: Step, status: Status): void {
+	const failed = plan.steps.some((s) => s.status === "failed");
+	// the re-verify comes first; a cut-off step waits its turn, but not ahead of a failed step's fix
+	const first = plan.steps.find((s) => s.check && s.status === "running") ?? (failed ? undefined : plan.steps.find((s) => s.check));
+	if (first && first.id !== step.id) throw new Error(`step ${first.id} must pass its verify first: nothing else runs, finishes or is skipped`);
+	if (step.check && (status === "pending" || status === "skipped" || (status === "done" && !step.passed)))
+		throw new Error(`step ${step.id} must pass its verify first: set it running and run the verify with wizard_run`);
+}
+
 /** The plan after `op`, or an Error saying why the write is invalid. The input plan is never changed. */
 export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 	const steps = plan.steps.map((s) => ({ ...s }));
@@ -172,6 +196,10 @@ export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 			const running = steps.find((s) => s.status === "running" && s.id !== op.id);
 			if (op.status === "running" && running) throw new Error(`step ${running.id} is already running`);
 			checkFailures(plan, steps[i], op.status);
+			checkVerify(plan, steps[i], op.status);
+			delete steps[i].passed;
+			// a failed verify is an ordinary failure from here on
+			if (op.status === "done" || op.status === "failed") delete steps[i].check;
 			// a new failure needs a new answer
 			if (op.status === "failed" && steps[i].status !== "failed") delete steps[i].fix;
 			steps[i].status = op.status;
@@ -191,10 +219,34 @@ export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 			steps.splice(i + 1, 0, added);
 			return { ...plan, steps };
 		}
+		case "resume": {
+			for (const s of steps) {
+				// a re-verify cut off again is still the one to verify first
+				if (s.status !== "running" || s.check === "reverify") continue;
+				s.status = s.fix ? "failed" : "pending";
+				s.check = "cut-off";
+				delete s.passed;
+			}
+			let again = steps.find((s) => s.status === "running");
+			if (!again) {
+				again = steps.findLast((s) => s.status === "done");
+				if (again) Object.assign(again, { status: "running", check: "reverify" });
+			}
+			delete again?.passed;
+			return { ...plan, steps };
+		}
+		case "passed": {
+			const s = steps[find(plan, op.id)];
+			if (s.status !== "running" || !s.check) throw new Error(`step ${op.id} has no open verify`);
+			s.passed = true;
+			return { ...plan, steps };
+		}
 		default:
 			throw new Error(`unknown op "${(op as { op: string }).op}"`);
 	}
 }
+
+const CHECK = { reverify: "  (re-verifying)", "cut-off": "  (cut off: verify it first)" };
 
 const MARK: Record<Status, string> = { pending: "·", running: "▶", done: "✔", failed: "✘", skipped: "–" };
 
@@ -208,7 +260,7 @@ export function renderPlan(plan: Plan): string {
 	const lines = [`Goal: ${plan.goal}`];
 	lines.push(plan.approved ? `Progress: ${plan.steps.filter((s) => s.status === "done").length}/${plan.steps.length}` : "DRAFT: waiting for your approval. Nothing runs before it.");
 	lines.push("");
-	for (const s of plan.steps) lines.push(`${MARK[s.status]} ${s.id}  ${s.title}  [${s.actor}]${s.added ? `  (added: ${s.added})` : ""}`);
+	for (const s of plan.steps) lines.push(`${MARK[s.status]} ${s.id}  ${s.title}  [${s.actor}]${s.added ? `  (added: ${s.added})` : ""}${s.check ? CHECK[s.check] : ""}`);
 	const step = plan.approved ? current(plan) : undefined;
 	if (step) lines.push("", `Step ${step.id}: ${step.title}`, `  why:    ${step.why}`, `  verify: ${step.verify}`, `  risk:   ${step.risk}`);
 	lines.push("");
