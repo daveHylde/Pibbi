@@ -11,8 +11,8 @@
 #   - is labelled needs-human: a human verifies it in a verify wizard first, then the label comes off.
 # Reports (pulled #N, merged #N) go to the PR's owner, read from the board files in
 # ${PI_CODING_AGENT_DIR:-~/.pi/agent}/herr-nilsson/<owner_repo>.{sessions,decisions}.json: the sessions file's
-# owners entry, then its kid with that pr or the PR's head branch, then the decisions file's adopted session with that
-# pr (a kid's or adopted session's inbox when it has claimed one, else its agent name); on none, a spec/<n>-… branch's
+# owners entry (one naming herr-nilsson only after the sessions below), then its kid with that pr or the PR's head
+# branch, then the decisions file's adopted session with that pr (a kid's or adopted session's inbox when it has claimed one, else its agent name); on none, a spec/<n>-… branch's
 # spec<n>-owner when it has claimed its inbox; a PR with no owner goes to --notify, else to herr-nilsson-<repo>. They are sent through herr-nilsson's
 # mail.sh: into the receiver's inbox when it has claimed one, else through `herdr agent prompt`. One that fails
 # (agent busy with its user) is retried next round.
