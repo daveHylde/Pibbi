@@ -289,3 +289,62 @@ func TestASubagentThatStillWritesIsOwnWorkAfterAnHour(t *testing.T) {
 	write(idChild, "{}", 2*time.Minute)
 	look(true, "written two minutes ago")
 }
+
+// twoOfOneRoot reads two pi sessions under one sessions root, each with a
+// subagent that wrote its log at its own time.
+func twoOfOneRoot(t *testing.T) (root string, round Round, wrote map[string]time.Time) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root = filepath.Join(home, "sessions")
+	wrote = map[string]time.Time{}
+	var agents []string
+	for i, name := range []string{"a", "b"} {
+		parent := filepath.Join(root, "--r--", name+".jsonl")
+		child := filepath.Join(root, "--r.wt--", name+"-child.jsonl")
+		os.MkdirAll(filepath.Dir(parent), 0o755)
+		os.MkdirAll(filepath.Dir(child), 0o755)
+		os.WriteFile(parent, []byte(piSay(1, "hi")+"\n"), 0o644)
+		os.WriteFile(child, []byte(`{"type":"session","id":"x","parentSession":"`+parent+`"}`+"\n"), 0o644)
+		wrote[name] = time.Now().Add(-time.Duration(i*10+5) * time.Minute).Truncate(time.Second).UTC()
+		os.Chtimes(child, wrote[name], wrote[name])
+		agents = append(agents, agent(name, "p"+name, "working", "path", parent, home))
+	}
+	h := herd{agents: map[string]string{"": strings.Join(agents, ",")}}
+	r := Reader{Herdr: nilsson.Herdr{Run: h.run}, Shell: func(ctx context.Context, _, script, in string) ([]byte, error) { return Shell(ctx, "", script, in) }}
+	return root, r.Read(context.Background(), "o/r", []nilsson.Kid{{Name: "a"}, {Name: "b"}}, nil), wrote
+}
+
+func TestEachSessionOfARootGetsItsOwnSubagentsTime(t *testing.T) {
+	_, round, wrote := twoOfOneRoot(t)
+	for _, s := range round.Sessions {
+		if !s.Log.ChildAt.Equal(wrote[s.Name]) {
+			t.Errorf("%s: child at %v, want %v", s.Name, s.Log.ChildAt, wrote[s.Name])
+		}
+	}
+	if len(round.Sessions) != 2 {
+		t.Errorf("sessions = %+v", round.Sessions)
+	}
+}
+
+func TestASessionsRootIsScannedOnceForAllItsSessions(t *testing.T) {
+	find, err := exec.LookPath("find")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	calls := filepath.Join(bin, "calls")
+	os.WriteFile(filepath.Join(bin, "find"), []byte("#!/bin/sh\necho \"$1\" >>\""+calls+"\"\nexec \""+find+"\" \"$@\"\n"), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	root, _, _ := twoOfOneRoot(t)
+	b, _ := os.ReadFile(calls)
+	n := 0
+	for _, dir := range strings.Split(string(b), "\n") {
+		if dir == root {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("the root was scanned %d times: %q", n, b)
+	}
+}
