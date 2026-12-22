@@ -45,7 +45,7 @@ esac
 	fs.writeFileSync(path.join(bin, "gh"), `#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"${T}/gh.log"
 case "$1 $2" in
-  "pr list") cat "${T}/prs.json" ;;
+  "pr list") case "$*" in *"-R o/tools"*) cat "${T}/prs-tools.json" 2>/dev/null || echo "[]" ;; *) cat "${T}/prs.json" ;; esac ;;
   "api graphql") # the board add and the sweep first, then the Priority query
     case "$*" in
       *addProjectV2ItemById*) [ -f "${T}/add-fail" ] && grep -qw "content=I_$(cat "${T}/add-fail")" <<<"$*" && { echo "gh: was submitted too quickly" >&2; exit 1; }; echo '{}'; exit 0 ;;
@@ -53,7 +53,8 @@ case "$1 $2" in
         cat "${T}/sweep.json" 2>/dev/null || echo '{"data":{"repository":{"issueFields":{"nodes":[]},"projectsV2":{"nodes":[]},"issues":{"nodes":[]}}}}'; exit 0 ;;
     esac # the Priority query: one i<n> alias per issue, answered from priority.json (absent: no Priority field)
     [ -f "${T}/priority-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
-    p=$(cat "${T}/priority.json" 2>/dev/null || echo '{}')
+    f=priority.json; case "$*" in *"name=tools"*) f=priority-tools.json ;; esac
+    p=$(cat "${T}/$f" 2>/dev/null || echo '{}')
     out=$(jq -nc --arg q "$*" --argjson p "$p" '
       def issue($level): {issueFieldValues: {nodes: (if $level then [{}, {field: {name: "Priority"}}] else [{}] end)}};
       [$q | scan("i([0-9]+):issue")[0]] as $ns
@@ -66,7 +67,17 @@ case "$1 $2" in
   "api repos/{owner}/{repo}/issues/"*"/dependencies/blocked_by?per_page=100") n=\${2#*/issues/}; n=\${n%%/*}
     [ -f "${T}/blockers-fail" ] && { echo "HTTP 502" >&2; exit 1; }
     cat "${T}/blockers-$n.json" 2>/dev/null || echo "[]" ;;
+  "api repos/o/tools/issues/"*) n=\${2#*/issues/}; n=\${n%%/*}; cat "${T}/blockers-tools-$n.json" 2>/dev/null || echo "[]" ;;
   *) exit 1 ;;
+esac
+`, { mode: 0o755 });
+	// The automatic retro's script, faked: what \`check\` answers is retro-verdict; its other calls are logged.
+	const retro = path.join(T, "retro.sh");
+	fs.writeFileSync(retro, `#!/usr/bin/env bash
+echo "$*" >>"${T}/retro.log"
+case $1 in
+  check) cat "${T}/retro-verdict" 2>/dev/null || echo none ;;
+  repo-dir) [ -d "${T}/tools" ] && echo "${T}/tools" ;;
 esac
 `, { mode: 0o755 });
 	const capacity = path.join(T, "capacity.sh");
@@ -82,7 +93,7 @@ esac
 	const run = (args: string[] = ["--notify", NILSSON, "--decisions", decisions, "--sessions", sessions, "--once"]) => {
 		const r = spawnSync("bash", [SCRIPT, ...args], {
 			cwd: repo,
-			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: state, DISPATCH_CAPACITY: capacity, TZ: "UTC", DISPATCH_NOW: String(Date.parse(`${clock}Z`) / 1000) },
+			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: state, DISPATCH_CAPACITY: capacity, DISPATCH_RETRO: retro, TZ: "UTC", DISPATCH_NOW: String(Date.parse(`${clock}Z`) / 1000) },
 			encoding: "utf8",
 		});
 		return { code: r.status, out: r.stdout, err: r.stderr };
@@ -651,4 +662,82 @@ test("dispatch.sh mails a failed card start and tries it again later the same da
 	o.run();
 	assert.equal(cards(o), 2, "the failed attempt and the retry");
 	assert.equal(o.read().kids[0].name, CARD);
+});
+
+const retroCalls = (o: ReturnType<typeof org>, verb: string) => (fs.existsSync(path.join(o.T, "retro.log")) ? fs.readFileSync(path.join(o.T, "retro.log"), "utf8").split("\n").filter((l) => l.startsWith(`${verb} `)) : []);
+/** org() whose directory is removed when the test ends, passed or not. */
+const tidy = (t: { after: (fn: () => void) => void }) => {
+	const o = org();
+	t.after(() => fs.rmSync(o.T, { recursive: true, force: true }));
+	return o;
+};
+
+test("dispatch.sh runs the retro in the background on new friction, and only while the capacity check says go", async (t) => {
+	const o = tidy(t);
+	const state = o.decisions.replace(".decisions.json", ".retro.json");
+	o.run();
+	assert.deepEqual(retroCalls(o, "check"), [`check --state ${state}`]);
+	fs.writeFileSync(path.join(o.T, "retro-verdict"), "run");
+	o.set({ verdict: "hold" });
+	o.run();
+	o.set({ verdict: "go" });
+	o.run();
+	for (let i = 0; i < 100 && !retroCalls(o, "run").length; i++) await new Promise((done) => setTimeout(done, 50));
+	assert.deepEqual(retroCalls(o, "run"), [`run --state ${state} --checkout ${o.repo}`], "one run, none on hold");
+	assert.deepEqual(o.herdr(), [], "no tab for the models");
+});
+
+test("dispatch.sh opens one retro card session for an agreed suggestion, and none while it is open", (t) => {
+	const o = tidy(t);
+	const state = o.decisions.replace(".decisions.json", ".retro.json");
+	fs.writeFileSync(path.join(o.T, "retro-verdict"), "card");
+	o.set({ verdict: "hold" });
+	o.run();
+	assert.deepEqual(o.herdr(), []);
+	o.set({ verdict: "go" });
+	assert.equal(o.run().code, 0);
+	const calls = o.herdr();
+	assert.equal(calls[0], `tab create --workspace w1 --cwd ${o.repo} --label ask retro --no-focus`);
+	assert.match(calls[2], /^agent prompt ask-retro-x Run \S+\/mail\.sh claim ask-retro-x, your inbox\. Then read \S+\/retro-card\.md/);
+	assert.ok(calls[2].includes(state));
+	assert.deepEqual(retroCalls(o, "opened"), [`opened --state ${state}`]);
+	assert.deepEqual(o.read().kids, [{ name: "ask-retro-x", role: "ask", tab: "ask retro", title: "retro suggestion", inbox: "ask-retro-x", state: "working" }]);
+	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "ask-retro-x", tab_id: "w1:t9" }] });
+	o.run();
+	assert.equal(o.started().length, 1);
+});
+
+test("dispatch.sh starts a plan item of another repo in that repo's checkout, judged by that repo's blockers, Priority and PRs", (t) => {
+	const o = tidy(t);
+	const other = path.join(o.T, "tools");
+	o.set({ plan: ["Stale lock (#12 in o/tools)", "Snapshot (#12)"] });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.started(), [], "no checkout of o/tools yet");
+	assert.match(o.inbox().join(), /could not start spec12-tools-owner .*no checkout of o\/tools/);
+
+	fs.mkdirSync(other);
+	fs.rmSync(path.join(o.state, "herr-nilsson", "dispatch", `${NILSSON}.failed`));
+	fs.writeFileSync(path.join(o.T, "priority-tools.json"), JSON.stringify({ field: true }));
+	assert.match(o.run().err, /o\/tools#12 waits: no Priority/);
+	assert.deepEqual(o.started(), ["spec12-owner"], "the home #12 is another issue");
+
+	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec12-owner", tab_id: "w1:t9" }] });
+	fs.writeFileSync(path.join(o.T, "priority-tools.json"), JSON.stringify({ field: true, own: { "12": "High" } }));
+	fs.writeFileSync(path.join(o.T, "blockers-tools-12.json"), JSON.stringify([{ number: 3, state: "open" }]));
+	assert.match(o.run().err, /o\/tools#12 waits: blocked by #3/);
+	fs.rmSync(path.join(o.T, "blockers-tools-12.json"));
+	o.run();
+	assert.deepEqual(o.started(), ["spec12-owner", "spec12-tools-owner"]);
+	assert.ok(o.herdr().includes(`tab create --workspace w1 --cwd ${other} --label #12 Stale lock --no-focus`));
+	assert.match(o.herdr().at(-1)!, /^agent prompt spec12-tools-owner \/implement-spec 12 — .*o\/tools#12.*mail\.sh claim spec12-tools-owner/);
+	const kid = o.read().kids.find((k: Kid) => k.name === "spec12-tools-owner");
+	assert.equal(kid.repo, "o/tools");
+
+	// Its PR is that repo's: merged and the session gone, it is dropped, and never an owner entry of this repo's train.
+	fs.writeFileSync(path.join(o.T, "prs-tools.json"), JSON.stringify([{ number: 45, headRefName: "spec/12-lock", state: "MERGED" }]));
+	o.run();
+	assert.ok(!o.read().kids.some((k: Kid) => k.name === "spec12-tools-owner"));
+	assert.equal(o.read().owners?.["45"], undefined);
+	assert.equal(o.started().length, 2);
 });
