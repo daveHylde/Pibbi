@@ -11,6 +11,7 @@
 - No `pi update`, Pibbi install, or restart of another session, until herr-nilsson lifts it.
 - Ticket subagents on Sonnet 5.6 (`Implementer`).
 - Every test run, a single file too, goes through heavy, one at a time across this session and its subagents, `--test-concurrency=4`: `flock /tmp/spec499-tests.lock heavy timeout 1800 <test command>`. Only typecheck and lint run bare. (Changed 22 December: David, "we should never be overloaded".)
+- verify_gate runs the full tests outside heavy: hold one heavy slot while it runs (`heavy sleep 1800 &`, keep the PID, wait until the sleep itself runs, end it after and check the slot is free). Skip a repeat round when the full check passed through heavy on that commit: CI plus one reviewer on the changes since the last review is enough.
 - Before the ready gate: compare what verify_gate's reviewers were given with `git diff --shortstat origin/main...HEAD` (#517). No changes or a smaller diff is not a review: start the reviewers by hand on the whole diff.
 - `needs-human` was removed from the spec by herr-nilsson. The PR body must list what changes on cards and wizards, for David to read afterwards.
 
