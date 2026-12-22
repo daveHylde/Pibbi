@@ -15,6 +15,10 @@ const SENDERS: [string, string, string][] = [
 	[`${HERR}/dispatch.sh`, "Run $mail claim $retro_agent, your inbox.", "Run /a/mail.sh claim ask-retro-pibbi, your inbox. Then"],
 	[`${HERR}/work.md`, "Run <mail> claim ask-<slug>, your inbox.", "Run /a/mail.sh claim ask-x, your inbox. Why?"],
 	[`${HERR}/work.md`, "/skill:grill-with-docs <", "/skill:grill-with-docs slots — then /to-spec. When done, report to herr-nilsson-pibbi via"],
+	[`${HERR}/work.md`, "/skill:research <", "/skill:research is X worth doing?\nOr Y? — first run /a/mail.sh claim research-x, your inbox."],
+	[`${HERR}/SKILL.md`, '"bg: <step> exit $?, log <log>"', "bg: tests exit 0, log /tmp/x.log"],
+	[`${HERR}/mail.md`, "Every mail you send a session starts `from herr-nilsson: `", "from herr-nilsson: carry on"],
+	["tingfinn/internal/dash/field.go", "(board message %d from the user; answer on the board:", "why is it slow?\n\n(board message 4 from the user; answer on the board: tingfinn reply --id 4)"],
 	[`${HERR}/takeover.sh`, "From $me: $old is retired", "From herr-nilsson-pibbi: herr-nilsson is retired; from now on"],
 	[`${HERR}/mail.md`, "From herr-nilsson-<repo>: you now report", "From herr-nilsson-pibbi: you now report to it"],
 	[`${HERR}/ci-watch.sh`, 'msg="ci #$pr: green"', "ci #12: green"],
@@ -33,6 +37,6 @@ test("every sender's prompt is told apart from the user's typing", () => {
 });
 
 test("what a user types is not agent mail", () => {
-	for (const text of ["fix the bug", "from now on, use tabs", "/implement-spec 437", "Run the tests", "/skill:grill-with-docs slots", "user error in the log: why?"])
+	for (const text of ["fix the bug", "from now on, use tabs", "/implement-spec 437", "Run the tests", "/skill:grill-with-docs slots", "/skill:research slots", "bg: what is it?", "user error in the log: why?"])
 		assert.equal(isAgentMail(text), false, text);
 });
