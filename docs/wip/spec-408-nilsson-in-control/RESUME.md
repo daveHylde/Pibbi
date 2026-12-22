@@ -31,6 +31,14 @@ open in #399.
   decisions file unless herr-nilsson or David edits it.
 - One lock guards the decisions file for every writer (#410).
 
+## Open decisions
+
+- **Hold (22 December, from herr-nilsson-jobbi):** do not start #414, and do not merge PR #421 to main, until David has
+  settled two points: whether a question for him may sit in herr-nilsson's own tab (#410 allows it, as the spec says;
+  landed on this branch only), and whether a spec without a Priority he picked may start (#414 says it goes last but
+  starts). retro-nilsson mails the outcome. If it changes the spec, David's own word or the updated issues are the source.
+  #416 waits on #414.
+
 ## State
 
 - Landed: #409, #410
