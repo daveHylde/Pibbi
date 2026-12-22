@@ -17,6 +17,8 @@
 #                    (order.sh); nothing is queued, whatever the mode, and the wait is noted in the train's state dir,
 #                    where the merge train rechecks it. A later run drops the note when it queues the PR or, without
 #                    --yes, ends in another outcome; a failed run and a --yes run that does not queue keep it
+#   7 unread #N      it had to ask, and the sender's mailboxes hold unread mail (mail.sh, Unread mail): that mail follows
+#                    the outcome line and counts as delivered; nothing is queued or asked. Read it, run the gate again
 #   2                bad arguments, or gh, the queue or the mail failed, or the standing orders cannot be read
 # The merge mode is merge_mode.mode in <agent dir>/herr-nilsson/<owner_repo>.decisions.json (<agent dir> is
 # ${PI_CODING_AGENT_DIR:-~/.pi/agent}); no file or no mode reads as none. safe-only's risky paths are built in
@@ -158,8 +160,16 @@ fi
 if [ -n "$ask" ]; then
   name=$(tr '[:upper:]' '[:lower:]' <<<"${repo#*/}")
   title=$(jq -r .title <<<"$view") url=$(jq -r .url <<<"$view")
-  id=$("$mail" send "herr-nilsson-$name" "decide: merge #$pr? $title $url: CI green, 0 unresolved threads; $ask") ||
-    { echo "cannot mail herr-nilsson-$name" >&2; exit 2; }
+  id=$("$mail" send "herr-nilsson-$name" "decide: merge #$pr? $title $url: CI green, 0 unresolved threads; $ask" 2>"$errors")
+  case $? in
+    0) ;;
+    5) # not sent: what it printed is the unread mail
+      seen
+      echo "unread #$pr: unread mail came first; read it below, then run the gate again; nothing was queued or asked"
+      [ -z "$id" ] || printf '\n%s\n' "$id"
+      exit 7 ;;
+    *) cat "$errors" >&2; echo "cannot mail herr-nilsson-$name" >&2; exit 2 ;;
+  esac
   seen
   echo "decide #$pr: asked herr-nilsson-$name as ${id##*$'\n'} ($ask); wait for the yes, nothing was queued"
   exit 3
