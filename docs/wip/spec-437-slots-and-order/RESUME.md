@@ -67,3 +67,4 @@
 - When #476 is ready: `skills/pibbi/merge-train/ready-gate.sh 476` instead of merging; the train mails `merged` or `pulled`. (The repo has auto-merge off, as found on 22 December: if the gate cannot queue, mail `decide:`.)
 - David approved #445's look on 22 December: it goes to main with this spec.
 - HOLD (herr-nilsson-pibbi, 22 December): no Pibbi update, install, or restart of sessions on this machine until it mails that the hold is lifted; a prod key wizard is open in a Jobbi session. Building, tests and PRs go on.
+- #445 is merged into the spec branch (80e810b), mark fix included; check:diff green.
