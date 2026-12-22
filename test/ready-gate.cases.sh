@@ -26,7 +26,10 @@ case "$1 $2" in
   "run list") [ -f "$T/gh/fail-runs" ] && exit 1; f=runs.json ;;
   "api graphql") f=threads.json ;;
   "issue view") f="issue-$3.json" ;;
-  "pr diff") cat "$T/gh/files-$3.txt"; exit 0 ;;
+  "api --paginate")
+    n=${3#*/pulls/}
+    jq -R 'split(" ") | {filename: .[0]} + if .[1] then {previous_filename: .[1]} else {} end' "$T/gh/files-${n%%/*}.txt" | jq -s . | jq -r "$q"
+    exit ;;
   "pr merge") [ -f "$T/gh/fail-merge" ] && exit 1; exit 0 ;;
   *) exit 0 ;;
 esac
@@ -280,4 +283,70 @@ test_shows_gh_error_when_the_pr_cannot_be_read() {
   [[ $OUT == *"Could not resolve to a PullRequest"*"cannot read #12"* ]] || fail "output: $OUT"
   queued && fail "queued #12"
   true
+}
+
+# hold LINE…: herr-nilsson's standing orders, one line each
+hold() { printf '%s\n' "- rule: hold: is a word here too" "$@" >"$T/agent/herr-nilsson/o_r.orders.md"; }
+
+test_holds_a_pr_touching_a_held_path_and_prints_the_reason_whatever_the_mode() {
+  setup_gate
+  hold "- hold: infra/** k8s/** no applies before the prod release"
+  printf '%s\n' docs/a.md k8s/apps/x.yaml >"$T/gh/files-12.txt"
+  for m in all none safe-only; do
+    mode $m
+    run_gate 12
+    [ "$CODE" = 5 ] || fail "exit $CODE, not held (5) under $m: $OUT"
+    [[ $OUT == "held #12: "*"no applies before the prod release"* ]] || fail "stdout: $OUT"
+  done
+  queued && fail "queued a held PR"
+  [ -z "$(inbox)" ] || fail "mailed herr-nilsson: $(inbox)"
+}
+
+test_a_hold_leaves_other_paths_alone_and_yes_overrides_it() {
+  setup_gate
+  hold "- hold: infra/** no applies" "- hold: apps/web/ frozen for the demo"
+  echo apps/website/a.ts >"$T/gh/files-12.txt"
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "held a PR outside the paths ($CODE): $OUT"
+  echo infra/a.tf >"$T/gh/files-12.txt"
+  run_gate --yes 12
+  [ "$CODE" = 0 ] || fail "--yes did not override the hold ($CODE): $OUT"
+}
+
+test_a_holds_globs_cover_directories_any_depth_and_single_files() {
+  setup_gate
+  while read -r file globs; do
+    hold "- hold: $globs waits for David"
+    echo "$file" >"$T/gh/files-12.txt"
+    run_gate 12
+    [ "$CODE" = 5 ] || fail "'$globs' did not hold $file ($CODE): $OUT"
+  done <<'EOF'
+apps/web/src/a.ts apps/web/
+apps/web/src/a.ts apps/web
+a/deep/main.tf *.tf
+main.tf **/*.tf
+infra/main.tf infra/**/main.tf
+bun.lock docs/**, `bun.lock`
+EOF
+}
+
+test_a_hold_covers_the_old_path_of_a_renamed_file() {
+  setup_gate
+  hold "- hold: infra/** no applies"
+  echo "docs/main.tf infra/main.tf" >"$T/gh/files-12.txt"
+  run_gate 12
+  [ "$CODE" = 5 ] || fail "a file moved out of infra/ got through ($CODE): $OUT"
+}
+
+test_a_hold_it_cannot_read_a_path_from_holds_every_pr() {
+  setup_gate
+  for line in "everything until the release is out" "" "{infra,k8s}/** no applies"; do
+    hold "- hold: $line"
+    run_gate 12
+    [ "$CODE" = 5 ] || fail "'$line' let #12 through ($CODE): $OUT"
+  done
+  hold "- hold: infra/** no applies"
+  chmod 000 "$T/agent/herr-nilsson/o_r.orders.md"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "unreadable orders let #12 through ($CODE): $OUT"
 }
