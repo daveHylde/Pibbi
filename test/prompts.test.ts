@@ -332,7 +332,7 @@ test("herr-nilsson acts on tingfinn's tab and session problems: asks the user on
 	assert.match(body, /`stuck <name> …`: working with no progress/);
 	assert.match(body, /`undecided <name> …: "<question>"`: answer its `decide:` now/);
 	assert.match(body, /`unread mail for <name> …`: it does not read its inbox/);
-	assert.match(body, /`incident: stalled …`: act \(unblock a session, or get a plan item's open blockers worked on: the dispatcher starts no blocked item\) or put it in `waiting`; never leave it/);
+	assert.match(body, /`incident: stalled …`: act \(unblock a session, or get a plan item's open blockers worked on: the dispatcher starts no blocked item, nor one without a Priority\) or put it in `waiting`; never leave it/);
 	assert.match(body, /herdr agent prompt <name> "From herr-nilsson-<repo>: you now report to herr-nilsson-<repo>\. First run <mail> claim <name>, your inbox; mail herr-nilsson only decide:, waiting:, stuck: and done: with <mail> send herr-nilsson-<repo> 'from <name>: …', and never ask or notify the user\. When your PR is ready, run <merge-train skill dir>\/ready-gate\.sh <pr> instead of merging/);
 	assert.match(body, /Then add it to `adopted` \(`adopted add`: `name`, `tab`/);
 });
