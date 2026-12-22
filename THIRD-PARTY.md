@@ -368,7 +368,7 @@ mislead the model. The commit is on main past the release
 because v1.3.2 predates skills Pibbi already shipped (`perfect-docs`,
 `software-factory`); the drift check still compares the release.
 
-Four patches change his files. One for wizard mode (`extensions/wizard/`, which replaces his generated scripts):
+Five patches change his files. One for wizard mode (`extensions/wizard/`, which replaces his generated scripts):
 
 - `skills/engineering/wizard/`: `SKILL.md` and `openai.yaml` rewritten for wizard mode, `template.sh` deleted.
 - `skills/engineering/ask-matt/SKILL.md`: its `/wizard` line.
@@ -396,6 +396,12 @@ One for a leaner system prompt:
 - `skills/engineering/prototype/SKILL.md`: `disable-model-invocation: true`, so it
   runs only as `/prototype`.
 
+One for ADR numbers, since parallel specs took the same one:
+
+- `skills/engineering/domain-modeling/ADR-FORMAT.md`: § Numbering keeps the
+  number provisional until merge, renumbers when the main branch has taken it,
+  and asks a repo with ADRs to check for duplicates.
+
 The rest of Pibbi's delta lives in:
 
 - `skills/pibbi/`: Pibbi's own skills (`auto-handoff`, `catch`, `herr-nilsson`,
@@ -420,6 +426,7 @@ patched=(   # every file or folder a patch above changes
 	skills/engineering/README.md
 	skills/engineering/{ask-matt,grill-with-docs,implement,implement-spec}/SKILL.md
 	skills/engineering/{improve-codebase-architecture,prototype,retro,tdd,triage,wayfinder}/SKILL.md
+	skills/engineering/domain-modeling/ADR-FORMAT.md
 	skills/engineering/wizard
 	skills/productivity/{grill-me,handoff}/SKILL.md
 	skills/in-progress/{chief-of-staff,*-handoff,setup-ts-deep-modules}/SKILL.md
