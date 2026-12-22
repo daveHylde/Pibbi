@@ -240,3 +240,13 @@ EOF
   err=$(PATH="$T/bin:$PATH" bash "${GATE%/*}/ci-green.sh" 12 2>&1)
   grep -q 'Could not resolve to a PullRequest' <<<"$err" || fail "lost gh's error: $err"
 }
+
+test_shows_gh_error_when_the_pr_cannot_be_read() {
+  setup_gate
+  touch "$T/gh/fail-view"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"Could not resolve to a PullRequest"*"cannot read #12"* ]] || fail "output: $OUT"
+  queued && fail "queued #12"
+  true
+}
