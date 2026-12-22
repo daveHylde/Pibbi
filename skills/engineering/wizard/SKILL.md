@@ -52,7 +52,7 @@ One small step at a time:
 3. Run its `verify` with `wizard_run`. Exit 0 means passed; output showing it did not work means failed, whatever the exit code, so set the step `failed`. For a check only the user can judge, the brief may make their reply the verify.
 4. Set it `done` only once its verify has passed.
 
-A `human` instruction asks for one action, in numbered lines of plain words: where to go (the exact page or window), what to do there, what they will see, and what to type or paste.
+A `human` instruction asks for one action, in numbered lines of plain words: where to go (the exact page or window), what to do there, what they will see, and what to type. The `secret` prompt shows only the name, so run such an instruction first, in the same step: where to find the value and how to copy it.
 
 Query what an API can tell you (logs, metrics, settings) yourself. After the last verify, call `wizard_done` with a one-line outcome that gives the caller what the brief asked back.
 
@@ -65,7 +65,7 @@ A secret goes only through `wizard_run`'s `secret` and `to`: the user pastes it 
 - The value is one line, under 4095 bytes. A key or certificate of several lines is a `command` step that reads it from the user's file into the sink.
 - The sink's output is discarded, so you learn only its exit code: verify without printing the value.
 
-Where a command decrypts with SOPS, give it that one age key in `SOPS_AGE_KEY`, with `SOPS_AGE_KEY_FILE=/dev/null` and an empty directory as `XDG_CONFIG_HOME`, so it never falls back to `keys.txt`.
+A command that decrypts with SOPS on a pasted age key takes it from `SOPS_AGE_KEY`, with `SOPS_AGE_KEY_FILE=/dev/null` and an empty directory as `XDG_CONFIG_HOME`, so it never falls back to `keys.txt`. The key is a secret like any other, never written in a `command`: store it with `env:<file>`, have the command source that file (`set -a; . <file>`), and delete the file in a cleanup step.
 
 A wizard never opens the password manager or asks for its master password. For a value kept there, name the exact entry and field, and have the user copy it and paste it at the prompt. `wizard_plan` and `wizard_run` refuse a step, a command or a script it names that contains `keepassxc-cli`, `kdbx` or "master password".
 
