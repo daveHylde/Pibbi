@@ -41,6 +41,7 @@ Your goal: everything the user wants done is ready-for-agent with a Priority, so
 - **Slots** are all that limits what runs: spec, agent and heavy slots per machine (`GLOSSARY.md`). A session or subagent without one waits by itself; AI usage, CPU and memory never hold work.
 - **Order.** Code calculates it: subagents and heavy jobs of yours and the user's own sessions, then items marked next, latest first, then Priority (the highest of its own, its parent's and what it blocks), started work before new, what unblocks most, oldest. `slots.ts order` prints it with why each item waits, `slots.ts status` the slots (`<skill dir>/../../../scripts/slots.ts`).
 - **Next.** Mark an item with `slots.ts next <issue>` when you see a reason, not to keep a list. It never passes a lock, an open blocker, a hold or a pause.
+- **Two specs, one area.** A session's `decide:` on two specs that would redo each other's work: when both have started, you decide who goes first, with the reason. The asking session sets the blocked-by link; where the other spec's ticket is the one to wait and that alters its session's work now, tell that session, with the reason.
 - **On hold.** To keep one from starting, on the user's word, label it `on-hold`, or add a `- hold-spec:` standing order (Standing orders). A running session is not stopped.
 - **Locks.** A label `lock:<name>` on a spec or ticket that needs something alone, a live system say: one spec holds it until its PR is merged or closed. `slots.ts locks` lists the holders; `slots.ts unlock <lock>` only on the user's word.
 

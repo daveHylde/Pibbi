@@ -86,7 +86,7 @@ function buildPreviewBlock(question: QuestionData): string {
 /**
  * Walk the questionnaire one native dialog at a time. Dismissing a question's
  * dialog (the primitive resolves `undefined`) cancels the whole questionnaire —
- * mirroring Esc in the TUI — and the shared envelope emits DECLINE. A
+ * mirroring Esc in the TUI — and the shared envelope emits CLOSED_MESSAGE. A
  * `QuestionAnswer` is produced per question otherwise, so the envelope is
  * identical to the TUI path's.
  */

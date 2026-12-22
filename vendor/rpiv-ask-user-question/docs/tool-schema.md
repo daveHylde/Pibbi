@@ -68,7 +68,7 @@ code. The `content[0].text` string is written for the model, not for a log.
 
 ```ts
 {
-  content: [{ type: "text", text: string }], // envelope prose, or the decline message
+  content: [{ type: "text", text: string }], // envelope prose, or the closed-card message
   details: {
     answers: Array<{
       questionIndex: number,
@@ -97,11 +97,12 @@ note alone still yields the answered envelope — it counts as an answer even wh
 question is blank.
 
 Cancelling, and any result with neither answer segments nor a global note, both collapse
-to the single string `User declined to answer questions` so the model sees one canonical
+to the single string `The card was closed without an answer. This is neither a yes nor a no:
+record no decision, and do nothing that needed the answer.` so the model sees one canonical
 signal. Partial submission is allowed: the questions left blank are named in an
 `unanswered: "<question>", …` segment after the answers (before any global note), and their
 indexes are in `details.unanswered`. Both are absent when every question is answered.
-A cancelled result always reads as the decline in text; its note, if any, survives only
+A cancelled result always reads as that string in text; its note, if any, survives only
 in `details.globalNote`.
 
 ## Terminal program status
@@ -174,7 +175,7 @@ pi.events.on(ASK_USER_PROMPT_EVENT, ({ toolCallId }: AskUserPromptEventPayload) 
     ],
     globalNote: "optional, like the Submit tab's note",
   });
-  // or decline, as Esc does: { toolCallId, cancel: true }
+  // or close it unanswered, as Esc does: { toolCallId, cancel: true }
 });
 
 pi.events.on(ASK_USER_ANSWER_RESULT_EVENT, (v: AskUserAnswerResultEventPayload) => {
