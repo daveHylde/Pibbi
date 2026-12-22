@@ -12,7 +12,7 @@ Until herr-nilsson lifts it: no `pi update` or Pibbi install on this machine, an
 ## State
 
 - Done: #343 (merged into the integration branch, check green)
-- In progress: #358 (branch `358-adr-numbers`)
+- Done: #358 (merged into the integration branch, check green)
 
 ## Decisions
 
@@ -25,4 +25,4 @@ Decided: `designer` ships `domain-modeling`, since its `grill-with-docs` cannot 
 
 ## Next
 
-Merge #358, then verify_gate, rewrite the draft PR's body, CI, ready gate.
+verify_gate, delete this file, rewrite the body of PR #507, CI, ready gate.
