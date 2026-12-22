@@ -125,7 +125,7 @@
   "scripts": {
     "smoke": "node --experimental-strip-types smoke.ts",
     "test": "node --experimental-strip-types --test \"test/*.test.ts\"",
-    "check:diff": "rm -f go.cover && node --experimental-strip-types --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage.lcov --test-reporter=dot --test-reporter-destination=stdout \"test/*.test.ts\" && (! command -v go >/dev/null || (cd tingfinn && go test -coverprofile=../go.cover ./...)) && node --experimental-strip-types scripts/diff-coverage.ts coverage.lcov go.cover && node --experimental-strip-types scripts/changelog-verified.ts",
+    "check:diff": "rm -f go.cover && node --enable-source-maps --experimental-strip-types --test --experimental-test-coverage --test-reporter=lcov --test-reporter-destination=coverage.lcov --test-reporter=dot --test-reporter-destination=stdout \"test/*.test.ts\" && (! command -v go >/dev/null || (cd tingfinn && go test -coverprofile=../go.cover ./...)) && node --experimental-strip-types scripts/diff-coverage.ts coverage.lcov go.cover && node --experimental-strip-types scripts/changelog-verified.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
