@@ -731,3 +731,22 @@ test_says_so_when_it_cannot_note_the_wait() {
   run_gate 12
   [ "$CODE" = 2 ] && [[ $OUT == *"cannot note #12's wait"* ]] || fail "exit $CODE: $OUT"
 }
+
+test_shows_unread_mail_instead_of_asking() {
+  setup_gate
+  mode none
+  mkdir -p "$T/state/herr-nilsson/mail/spec7-owner/"{tmp,new,cur} "$T/state/merge-train/o_r"
+  echo w1:p7 >"$T/state/herr-nilsson/mail/spec7-owner/pane"
+  echo 'from herr-nilsson: decided q4: wait' >"$T/state/herr-nilsson/mail/spec7-owner/new/1.msg"
+  echo 'old wait' >"$T/state/merge-train/o_r/waiting-12"
+  HERDR_PANE_ID=w1:p7 run_gate 12
+  [ "$CODE" = 7 ] || fail "exit $CODE, not unread (7): $OUT"
+  [[ $OUT == "unread #12: "*"run the gate again"* ]] || fail "output: $OUT"
+  [[ $OUT == *"from herr-nilsson: decided q4: wait"* ]] || fail "unread mail not shown: $OUT"
+  queued && fail "queued #12"
+  [ -z "$(inbox)" ] || fail "mailed herr-nilsson: $(inbox)"
+  [ ! -e "$T/state/herr-nilsson/mail-ids/issued" ] || fail "recorded a question"
+  [ ! -e "$T/state/merge-train/o_r/waiting-12" ] || fail "kept the obsolete wait"
+  HERDR_PANE_ID=w1:p7 run_gate 12
+  [ "$CODE" = 3 ] || fail "exit $CODE, not decide (3) once read: $OUT"
+}

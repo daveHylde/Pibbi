@@ -39,9 +39,10 @@ first word is the outcome, and exits with that outcome's code:
 | 4 | `verify #N: … on change <change>…` | `needs-human` on the PR, on an issue it closes (read in its own repo; one elsewhere is named `issue owner/repo#n`) or on its spec issue (branch `spec/<n>-…`, looked up in the PR's repo when no closed issue has that number), or the PR is no longer the change the user approved, whatever the mode, `--yes` included | run your verify round, keeping `<change>` for `--approved`; nothing is queued |
 | 5 | `held #N: hold: <path globs> <reason>…` | the PR touches a path that a `- hold:` line in herr-nilsson's standing orders (`<owner_repo>.orders.md` beside the decisions file) names, whatever the mode or an approval, `--yes` excepted | nothing is queued, an approval is kept: it waits until the hold is lifted, then run the gate again |
 | 6 | `waiting #N: after #A (shares <files>)…`, or `(live: <system>)` | `order.sh` (beside this file) says a merge order puts it after a PR that can still land, whatever the mode or an approval, `--yes` excepted | nothing is queued, an approval is kept: end your turn; the train mails `your turn #N`, then run the gate again |
+| 7 | `unread #N: …`, the mail below it | it had to ask `decide:` while a mailbox of its pane held unread mail (herr-nilsson's `mail.sh`, Unread mail) | nothing is queued or asked, and the mail counts as delivered: read it, then run the gate again |
 | 2 | (stderr) | bad arguments, or `gh` (in `ci-green.sh` too), the queue or the mail failed, or the standing orders cannot be read | |
 
-Readiness is checked first, so `verify`, `held`, `waiting` and `decide` come only for a ready PR, in that order. `safe-only`'s risky paths are built in,
+Readiness is checked first, so `verify`, `held`, `waiting` and `decide` come only for a ready PR, in that order; `unread` comes in place of `decide`. `safe-only`'s risky paths are built in,
 with no per-repo override: migrations (`*migrat*`), CI config (`.github/`, `.gitlab-ci.yml`, `.circleci/`,
 `.buildkite/`, Azure Pipelines, Jenkinsfile), infra and deploy (`infra/`, `*deploy*`, Terraform, Bicep, `k8s/`,
 `helm/`, `charts/`, Dockerfiles, compose files), dependency manifests and lockfiles (npm, Bun, Yarn, pnpm, Go, Cargo,
@@ -70,7 +71,8 @@ It keeps running while the queue is empty, for 12 hours (`--hours`). Check it wi
 (see the script's header), and to `--notify` only when the PR has none; without `--notify` an unowned PR's report goes
 to `herr-nilsson-<repo>`. Without herdr, read the log.
 Under `/herr-nilsson`, the work board (tingfinn `--train`) runs the train as its child instead, reporting to
-herr-nilsson for PRs no session owns, and stops it when it quits.
+herr-nilsson for PRs no session owns, and stops it when it quits. `SIGUSR1` ends the train after its round, a
+merge in progress finished.
 
 ### status.json
 
@@ -106,14 +108,16 @@ The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/sta
 ## 3. Act on its reports
 
 Reports arrive as messages `from merge-train (<repo>): …`, to the PR's owning session (the sessions file's `owners`,
-one naming herr-nilsson only after the sessions next, then its kid listing the PR or its branch, then the decisions file's `adopted`, then a `spec/<n>-…` branch's `spec<n>-owner`
-once it has claimed its inbox), else to `--notify`, else to `herr-nilsson-<repo>`: into the receiver's inbox (a session's `inbox`, else its `name`) when it has claimed one with herr-nilsson's `mail.sh claim`, else typed into its agent's pane (by its `name`) with `herdr agent prompt`. One refused while the receiver waits on its user is resent next round.
+one naming herr-nilsson only after the sessions next, then its kid listing the PR or its branch, then the decisions file's `adopted`, then the first
+`spec<n>-owner` that has claimed its inbox, `<n>` being the number in the PR's branch (`<n>-…`), that issue's parent, an issue the PR closes or that one's
+parent (this repo's issues only); GitHub is asked for the last three only when the branch's own number names no such session), else to `--notify`, else to `herr-nilsson-<repo>`: into the receiver's inbox (a session's `inbox`, else its `name`) when it has claimed one with herr-nilsson's `mail.sh claim`, else typed into its agent's pane (by its `name`) with `herdr agent prompt`. One refused while the receiver waits on its user is resent next round.
 
 - **your turn #N** (a PR the gate left `waiting`; at the end of each round the train runs `order.sh` for every note,
   stopping at its first blocker, and drops the note of a merged or closed PR): nothing is left to wait for, so its owner
   runs the gate again. Told once. A check that fails is logged in the train's log, once per error; a note not checked
   for 15 minutes is no longer a wait to tingfinn.
 - **merged #N**: the work is done. Close the author's session and `wt remove` its worktree (`-D` after a squash merge).
+  A spec session's PR for one of its tickets ends only that ticket: remove its worktree; the session goes on.
 - **pulled #N** (auto-merge is now off, the train has moved on to the next PR): hand the PR back to its author with the
   reason, who owns the branch again until they report it ready and you queue it again (step 1). The reasons:
   - a check failed twice on one head commit level with main (the train already reran the failed jobs once, so a

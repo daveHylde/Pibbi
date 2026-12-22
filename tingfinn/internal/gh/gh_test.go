@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -21,9 +22,9 @@ func (f *fake) Run(_ context.Context, args ...string) ([]byte, error) {
 }
 
 func TestOpenPRs(t *testing.T) {
-	f := &fake{out: `{"data":{"repository":{"pullRequests":{"nodes":[` +
+	f := &fake{out: `{"data":{"repository":{"nameWithOwner":"o/r","pullRequests":{"nodes":[` +
 		`{"number":42,"title":"Add","author":{"login":"erin"},"mergeStateStatus":"BEHIND","autoMergeRequest":{"enabledAt":"2026-12-19T20:00:00Z"},` +
-		`"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},"reviewThreads":{"nodes":[{"isResolved":false},{"isResolved":true}]},"closingIssuesReferences":{"nodes":[{"number":7}]}}]}}}}`}
+		`"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},"reviewThreads":{"nodes":[{"isResolved":false},{"isResolved":true}]},"closingIssuesReferences":{"nodes":[{"number":7,"repository":{"nameWithOwner":"o/r"}}]}}]}}}}`}
 	prs, _, err := New(f, "o/r").OpenPRs(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +42,7 @@ func TestOpenPRs(t *testing.T) {
 // What the pull requests column needs: checks finished of all, the paths, when
 // the PR last moved, and when the last merges were.
 func TestOpenPRsProgress(t *testing.T) {
-	f := &fake{out: `{"data":{"repository":{"pullRequests":{"nodes":[{"number":2,"createdAt":"2026-12-20T08:00:00Z","closingIssuesReferences":{"nodes":[{"number":5}]},"timelineItems":{"nodes":[{"createdAt":"2026-12-20T11:00:00Z","label":{"name":"needs-human"}}]}},` +
+	f := &fake{out: `{"data":{"repository":{"nameWithOwner":"o/r","pullRequests":{"nodes":[{"number":2,"createdAt":"2026-12-20T08:00:00Z","closingIssuesReferences":{"nodes":[{"number":5,"repository":{"nameWithOwner":"o/r"}}]},"timelineItems":{"nodes":[{"createdAt":"2026-12-20T11:00:00Z","label":{"name":"needs-human"}}]}},` +
 		`{"number":1,"headRefName":"spec/6-search","createdAt":"2026-12-20T08:00:00Z",` +
 		`"commits":{"nodes":[{"commit":{"committedDate":"2026-12-20T09:00:00Z","statusCheckRollup":{"state":"PENDING","contexts":{` +
 		`"checkRunCountsByState":[{"state":"SUCCESS","count":3},{"state":"SKIPPED","count":5},{"state":"IN_PROGRESS","count":2}],"statusContextCountsByState":[{"state":"FAILURE","count":1}]}}}}]},` +
@@ -52,8 +53,8 @@ func TestOpenPRsProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prs[0].VerifyIssue != 5 || prs[1].VerifyIssue != 6 {
-		t.Errorf("issues to verify = %d, %d, want the closed #5 and the spec branch's #6", prs[0].VerifyIssue, prs[1].VerifyIssue)
+	if prs[0].VerifyIssue != "#5" || prs[1].VerifyIssue != "#6" {
+		t.Errorf("issues to verify = %q, %q, want the closed #5 and the spec branch's #6", prs[0].VerifyIssue, prs[1].VerifyIssue)
 	}
 	if prs[0].Moved.Hour() != 8 {
 		t.Errorf("a needs-human label since removed moved it: %v", prs[0].Moved)
@@ -70,6 +71,107 @@ func TestOpenPRsProgress(t *testing.T) {
 	}
 	if len(merged) != 1 || merged[0].Hour() != 7 {
 		t.Errorf("merged = %v", merged)
+	}
+}
+
+// seq answers each call with the next of its outputs; past the last it fails.
+type seq struct {
+	fake
+	outs []string
+}
+
+func (s *seq) Run(ctx context.Context, args ...string) ([]byte, error) {
+	_, _ = s.fake.Run(ctx, args...)
+	if len(s.calls) > len(s.outs) {
+		return nil, errors.New("boom")
+	}
+	return []byte(s.outs[len(s.calls)-1]), nil
+}
+
+// openPRs is o/r's answer to the PR query: these PRs, and its own #7 and #8
+// labelled needs-human.
+func openPRs(prs ...string) string {
+	return `{"data":{"repository":{"nameWithOwner":"o/r","pullRequests":{"nodes":[` + strings.Join(prs, ",") +
+		`]},"verify":{"nodes":[{"number":7},{"number":8}]}}}}`
+}
+
+// closing is a PR on branch that closes these issues, each "owner/name number".
+func closing(branch string, issues ...string) string {
+	nodes := make([]string, len(issues))
+	for i, is := range issues {
+		repo, n, _ := strings.Cut(is, " ")
+		nodes[i] = fmt.Sprintf(`{"number":%s,"id":"I_%s_%s","repository":{"nameWithOwner":%q}}`, n, repo, n, repo)
+	}
+	return fmt.Sprintf(`{"headRefName":%q,"closingIssuesReferences":{"nodes":[%s]}}`, branch, strings.Join(nodes, ","))
+}
+
+// A closing issue is read in its own repo: only o/r's numbers are matched with
+// o/r's needs-human issues, the others by their own labels.
+func TestOpenPRsIssuesElsewhere(t *testing.T) {
+	f := &seq{outs: []string{
+		openPRs(
+			closing("a", "o/x 7"),
+			closing("b", "o/x 9"),
+			closing("c", "o/x 9", "o/r 8"),
+			closing("spec/7-thing", "o/x 7"),
+			closing("spec/8-thing", "o/x 9"),
+		),
+		`{"data":{"nodes":[{"id":"I_o/x_7","labels":{"nodes":[{"name":"ui"}]}},{"id":"I_o/x_9","labels":{"nodes":[{"name":"Needs-Human"}]}}]}}`,
+	}}
+	prs, _, err := New(f, "o/r").OpenPRs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var verify []string
+	var closes [][]int
+	for _, p := range prs {
+		verify, closes = append(verify, p.VerifyIssue), append(closes, p.Closes)
+	}
+	// spec/7-thing's #7 is the one it closes in o/x; no closed issue has spec/8-thing's number, so that is o/r's.
+	if want := []string{"", "o/x#9", "#8", "", "#8"}; !reflect.DeepEqual(verify, want) {
+		t.Errorf("issues to verify = %q, want %q", verify, want)
+	}
+	if want := [][]int{nil, nil, {8}, nil, nil}; !reflect.DeepEqual(closes, want) {
+		t.Errorf("closes = %v, want only o/r's: %v", closes, want)
+	}
+	if len(f.calls) != 2 || !strings.HasSuffix(f.calls[1], " -f ids[]=I_o/x_7 -f ids[]=I_o/x_9") {
+		t.Errorf("calls = %q, want one more for each issue elsewhere once", f.calls)
+	}
+}
+
+func TestOpenPRsNoIssueElsewhereIsOneCall(t *testing.T) {
+	f := &seq{outs: []string{openPRs(closing("a", "o/r 7"))}}
+	if _, _, err := New(f, "o/r").OpenPRs(context.Background()); err != nil || len(f.calls) != 1 {
+		t.Errorf("calls = %d, err %v", len(f.calls), err)
+	}
+}
+
+// GitHub takes at most 100 ids a query.
+func TestOpenPRsIssuesElsewhereInHundreds(t *testing.T) {
+	var issues []string
+	for n := range 101 {
+		issues = append(issues, fmt.Sprintf("o/x %d", n+1))
+	}
+	none := `{"data":{"nodes":[]}}`
+	f := &seq{outs: []string{openPRs(closing("a", issues...)), none, none}}
+	if _, _, err := New(f, "o/r").OpenPRs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 3 || strings.Count(f.calls[1], "ids[]=") != 100 || strings.Count(f.calls[2], "ids[]=") != 1 {
+		t.Errorf("calls = %d", len(f.calls))
+	}
+}
+
+// A failed read of the labels elsewhere keeps the PR list: only its flags are
+// missing.
+func TestOpenPRsIssuesElsewhereError(t *testing.T) {
+	f := &seq{outs: []string{openPRs(closing("a", "o/x 7"), closing("b", "o/r 8"))}}
+	prs, _, err := New(f, "o/r").OpenPRs(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "labels of closing issues in other repos: boom") {
+		t.Errorf("err = %v", err)
+	}
+	if len(prs) != 2 || prs[0].VerifyIssue != "" || prs[1].VerifyIssue != "#8" {
+		t.Errorf("OpenPRs = %+v", prs)
 	}
 }
 

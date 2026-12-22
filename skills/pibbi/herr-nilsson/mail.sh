@@ -7,7 +7,7 @@
 #   mail.sh claim <name>        make <name>'s mailbox (any herdr agent name) and mark this herdr pane as its reader
 #   mail.sh send <to> <text…>   deliver to <to>'s mailbox when it has one, else `herdr agent prompt <to> <text>`
 #                               (exit 3, `agent_blocked`, when <to> shows an open selection dialog: never answered;
-#                               exit 4: refused, see Ids and kinds and Withdrawing)
+#                               exit 4: refused, see Ids and kinds and Withdrawing; exit 5: not sent, see Unread mail)
 #   mail.sh take <name>         print and remove <name>'s waiting messages, oldest first, a blank line between
 #   mail.sh wait <name> [secs]  block until <name> has mail, then take it; after secs without mail exit 0, silent
 #   mail.sh stop-hook           Stop hook: block the stop with the mail of every mailbox this pane reads as the reason
@@ -30,10 +30,14 @@
 # with another is left where it is. Also in mail-ids/: `passed`, lines as in `issued` for each later mail about a
 # question, and `withdrawn`, one line `<id>\t<who>\t<reason>`.
 #
+# Unread mail. `decide:`, `stuck:` and `waiting:` (with or without an id) are not sent while a mailbox the sender's pane
+# reads holds mail: it is printed on stdout and counts as delivered (exit 5); send again if the question still stands.
+# Mail from code (MAIL_FROM_CODE=1) is not held back.
+#
 # Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` (the reader's pane ID) and
 # tmp/, new/, cur/: a message is written to tmp/ and renamed into new/. `take` here renames it into cur/ and removes
 # it; the nilsson-inbox extension renames it in new/ from .msg to .seen while it hands it over and removes it once its
-# session has received it.
+# session has received it. Only a .msg is unread: `take` and `wait` leave a .seen one to the extension.
 set -uo pipefail
 
 root="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/mail"
@@ -46,7 +50,7 @@ usage() {
 take() { # take DIR: print and remove the messages in DIR/new
   local dir=$1 f base first=1
   [ -d "$dir/new" ] || return 0
-  for f in $(ls "$dir/new" 2>/dev/null | sort); do
+  for f in $(ls "$dir/new" 2>/dev/null | grep '\.msg$' | sort); do
     base=$(basename "$f")
     mv "$dir/new/$base" "$dir/cur/$base" 2>/dev/null || continue # another reader took it
     [ $first = 1 ] || printf '\n\n'
@@ -63,6 +67,18 @@ boxes() { # print the names of the mailboxes this pane reads
   for pane in "$root"/*/pane; do
     [ -f "$pane" ] && [ "$(cat "$pane")" = "$HERDR_PANE_ID" ] && basename "$(dirname "$pane")"
   done
+}
+
+unread_first() { # a question waits for its sender's unread mail: print that mail instead of sending, exit 5
+  local box got all=""
+  for box in $mine; do
+    got=$(take "$root/$box")
+    [ -z "$got" ] || all="${all:+$all$'\n\n'}$got"
+  done
+  [ -n "$all" ] || return 0
+  printf '%s\n' "$all"
+  echo "mail.sh: not sent: unread mail came first; read it, then send again if the question still stands" >&2
+  exit 5
 }
 
 refuse() { echo "mail.sh: not sent: $1" >&2; exit 4; }
@@ -213,6 +229,7 @@ case "$cmd" in
       ! grep -qxF "$to" <<<"$mine" && [[ ! $body =~ $nilssons ]]; then
       refuse "from herr-nilsson to a session go only instruction: <what>, because <reason> | decided q<n>: … | ask the user: … | user asks: … | withdraw q<n>: <reason> (each may start urgent: or incident:)"
     fi
+    [[ -n ${MAIL_FROM_CODE:-} || ! $body =~ ^(decide|stuck|waiting)(\ q[0-9]+)?: ]] || unread_first
     prefix=""
     if [[ $body =~ $asks ]]; then
       prefix=q
@@ -265,7 +282,7 @@ case "$cmd" in
   wait)
     [ $# -eq 1 ] || [ $# -eq 2 ] || usage
     end=$((SECONDS + ${2:-0}))
-    until [ -n "$(ls "$root/$1/new" 2>/dev/null)" ]; do
+    until ls "$root/$1/new" 2>/dev/null | grep -q '\.msg$'; do
       [ $# -eq 2 ] && [ "$SECONDS" -ge "$end" ] && exit 0
       sleep 1
     done

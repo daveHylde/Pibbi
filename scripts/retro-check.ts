@@ -134,7 +134,6 @@ export function problemKey(line: Line): string | null {
 /** Text that may leave this machine in a prompt or an issue: secrets, addresses and home directories masked. */
 const clean = (text: string) =>
 	maskSecrets(text)
-		.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "<address>")
 		.replace(/\/(home|Users)\/[^/\s]+/g, "~");
 
 type Dated = Line & { at: number };

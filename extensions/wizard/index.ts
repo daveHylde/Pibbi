@@ -32,7 +32,7 @@ import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import { idleSender } from "../send-when-idle.ts";
 import { ask, askFix, askRun, isYes, STOP, visible, words, type Answer, type Ask } from "./ask.ts";
-import { applyOp, checkLength, LIMITS, newPlan, readPlan, refuseMasterPassword, renderPlan, runningStep, slugify, stateDir, unansweredFailure, writePlan, type Plan, type PlanOp, type Step, type StepInput } from "./plan.ts";
+import { applyOp, checkLength, LIMITS, newPlan, readPlan, refuseMasterPassword, renderPlan, runningStep, slugify, startedAt, stateDir, unansweredFailure, writePlan, type Plan, type PlanOp, type Step, type StepInput } from "./plan.ts";
 
 type Env = Record<string, string | undefined>;
 type Exec = ExtensionAPI["exec"];
@@ -143,14 +143,6 @@ interface Owner {
 	session: string;
 }
 
-function startedAt(pid: number): string | undefined {
-	try {
-		return readFileSync(`/proc/${pid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];
-	} catch {
-		return undefined;
-	}
-}
-
 /** Clears what an earlier run of step `id` left, so that it is not taken for the next one's end. */
 function clearRun(dir: string, id: string): void {
 	rmSync(join(dir, "steps", `${id}.done`), { force: true });
@@ -239,6 +231,9 @@ const wizardDirs = (env: Env) => {
 	const slugs = existsSync(root) ? readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort() : [];
 	return slugs.map((slug) => stateDir(slug, env)).filter((dir) => !existsSync(join(dir, "finished")));
 };
+
+/** Whether this process runs an unfinished wizard. */
+export const wizardOpenHere = (env: Env = process.env): boolean => wizardDirs(env).some((dir) => ownerOf(dir)?.pid === process.pid);
 
 /** The unfinished wizards, one line each: slug, steps done, running or resumable, goal. */
 function listWizards(env: Env): string {

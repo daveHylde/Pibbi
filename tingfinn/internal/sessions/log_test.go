@@ -112,6 +112,16 @@ func TestTheReadyGatesOutcomeIsRead(t *testing.T) {
 	if l.Gate != "waiting" || l.GatePR != 12 {
 		t.Errorf("waiting = %+v", l)
 	}
+	l = read(l, piCall(11, "u", gate, ""), piResult(12, "u", "unread #12: unread mail came first; read it below\n\nfrom herr-nilsson: decided q4: wait", true))
+	if l.Gate != "unread" || l.GatePR != 12 {
+		t.Errorf("unread = %+v", l)
+	}
+	// Stopped by other mail, the gate asked nothing anew: its earlier question is still open.
+	l = read(l, piCall(13, "d", gate, ""), piResult(14, "d", "decide #12: asked herr-nilsson-r as q5 (mode none); wait for the yes, nothing was queued", true),
+		piCall(15, "v", gate, ""), piResult(16, "v", "unread #12: unread mail came first; read it below\n\nfrom herr-nilsson: decided q4: wait", true))
+	if l.Gate != "unread" || !strings.Contains(l.Decide, "merge #12?") {
+		t.Errorf("unread after decide = %+v", l)
+	}
 }
 
 func TestOwnWorkRunsUntilItReports(t *testing.T) {

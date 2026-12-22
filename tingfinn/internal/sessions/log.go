@@ -49,7 +49,7 @@ type Log struct {
 	ErrorAt  time.Time `json:"error_at"`
 	Decide   string    `json:"decide,omitempty"` // the oldest open question it mailed; "" when none
 	DecideAt time.Time `json:"decide_at"`
-	Gate     string    `json:"gate,omitempty"` // the ready gate's last outcome: queued, held, waiting, decide, verify or not-ready
+	Gate     string    `json:"gate,omitempty"` // the ready gate's last outcome: queued, held, waiting, decide, verify, unread or not-ready
 	GatePR   int       `json:"gate_pr,omitempty"`
 
 	Asked  []question           `json:"asked,omitempty"`  // its open questions, oldest first
@@ -246,7 +246,7 @@ func (l *Log) assistant(e entry) {
 var (
 	bgStarted = regexp.MustCompile(`^(?:Command running in background with ID: |Async agent launched[\s\S]*?\nagentId: )([A-Za-z0-9_-]+)`)
 	taskEnded = regexp.MustCompile(`<task-id>([^<]+)</task-id>`)
-	gateSaid  = regexp.MustCompile(`(?m)^(queued|held|waiting|decide|verify|not-ready) #(\d+): *(.*)`)
+	gateSaid  = regexp.MustCompile(`(?m)^(queued|held|waiting|decide|verify|unread|not-ready) #(\d+): *(.*)`)
 	readsMail = regexp.MustCompile(`mail\.sh["']?\s+(?:send|take|wait)\b|ready-gate\.sh`)
 	gateID    = regexp.MustCompile(`\bas (q\d+)\b`)
 	fromMail  = regexp.MustCompile(`(?m)^\s*from [^:\n]+:`)
@@ -320,6 +320,9 @@ func (l *Log) result(id, out, job string, failed bool, at time.Time) {
 	for _, m := range gateSaid.FindAllStringSubmatch(out, -1) {
 		l.Gate = m[1]
 		l.GatePR, _ = strconv.Atoi(m[2]) // digits
+		if l.Gate == "unread" {
+			continue // it stopped before asking: its question, if any, is as it was
+		}
 		// What the gate says now replaces its question; if it went on, that was answered.
 		merge := "merge #" + m[2] + "?"
 		l.Asked = slices.DeleteFunc(l.Asked, func(q question) bool { return strings.HasPrefix(q.Text, merge) })
