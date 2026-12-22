@@ -76,5 +76,5 @@ The code does not check these:
 - Run the step's real verify: `wizard_run` accepts any command, and `done` needs none.
 - A step a resume marks cut off may have finished or stopped halfway: verify it before running it again.
 - After an abort, run nothing and propose nothing until the user asks.
-- The master-password check reads the command and the scripts it names by path, not what those call or a path built from a variable: the rule holds there too.
+- The master-password check reads the command and the scripts it names by path, not what those call or a path built from a variable: the rule holds there too. It skips only lines that start with `#` or `//`: a docstring or block comment that names the password manager is refused.
 - Never write `plan.json` or the rest of the state directory yourself: `wizard_plan` is the only writer.

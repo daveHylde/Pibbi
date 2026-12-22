@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { test } from "node:test";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import wizard from "../extensions/wizard/index.ts";
 import { applyOp, readPlan, writePlan } from "../extensions/wizard/plan.ts";
 import { fakeStep } from "./fake-step.ts";
@@ -309,6 +309,10 @@ test("the run tool refuses the password manager and its master password, in a na
 	writeFileSync(join(dir, "read.py"), "run(['keepassxc-cli', 'show'])\n");
 	writeFileSync(join(process.env.HOME!, "read.sh"), "keepassxc-cli ls db.x\n");
 	writeFileSync(join(dir, "read"), "#!/usr/bin/env bash\nread -rsp 'KeePass master password: ' pw\n");
+	mkdirSync(join(dir, "my dir"));
+	writeFileSync(join(dir, "my dir", "read.sh"), "keepassxc-cli ls db.x\n");
+	writeFileSync(join(dir, "plain"), "keepassxc-cli ls db.x\n");
+	writeFileSync(join(dir, "doc.py"), '"""\nnever runs keepassxc-cli\n"""\n');
 	for (const params of [
 		{ command: "keepassxc-cli show db.x entry" },
 		{ human: "Type your KeePass Master Password" },
@@ -323,14 +327,53 @@ test("the run tool refuses the password manager and its master password, in a na
 		{ command: "bash ~/read.sh" },
 		{ command: 'bash "$HOME/read.sh"' },
 		{ command: "cd ~ && bash read.sh" },
+		{ command: `bash '${dir}/my dir/read.sh'` },
+		{ command: `bash "${dir}/my dir/read.sh"` },
+		{ command: `bash ${dir}/my\\ dir/read.sh` },
+		{ command: `cd '${dir}/my dir' && ./read.sh` },
+		{ command: `bash -c "cd ${dir} && ./read.sh"` },
+		{ command: `bash -x ${dir}/plain` },
+		{ command: `cd ${dir} && source ./plain` },
+		{ command: `. ${dir}/plain` },
+		{ command: `bash -euo pipefail ${dir}/plain` },
+		{ command: `bash +x ${dir}/plain` },
+		{ command: `X=1 env bash ${dir}/plain` },
+		{ command: `if true; then . ${dir}/plain; fi` },
+		{ command: `python3 -W ignore ${dir}/plain` },
+		{ command: `node ${dir}/plain -e` },
+		{ command: `bash >/dev/null ${dir}/plain` },
+		{ command: `cd ${dir} && bun run plain` },
+		{ command: `bash ${dir}/plain && rm ${dir}/plain` },
+		{ command: `bash -c "bash '${dir}/my dir/read.sh'"` },
+		{ command: `bash -c "cd '${dir}/my dir' && ./read.sh"` },
+		{ command: `python3 -c "run(['${dir}/read.sh'])"` },
+		{ command: `python3 ${dir}/doc.py` },
 	])
 		await assert.rejects(() => call("wizard_run", { id: "1", ...params }), /^Error: refused: .*name the entry and field/, JSON.stringify(params));
 	assert.equal(calls.some((c) => c[2] === "run"), false);
 
 	writeFileSync(join(dir, "ok.sh"), "# never runs keepassxc-cli\ntrue\n");
 	writeFileSync(join(dir, "notes.md"), "keepassxc-cli is banned\n");
-	const result = await call("wizard_run", { id: "1", command: `bash ${dir}/ok.sh && test -f ${dir}/notes.md` });
-	assert.match(result.content[0].text, /^exit 0/);
+	writeFileSync(join(dir, "locked.sh"), "true\n");
+	chmodSync(join(dir, "locked.sh"), 0);
+	execFileSync("mkfifo", [join(dir, "fifo")]); // read, it would block the session
+	for (const command of [
+		`bash ${dir}/ok.sh && test -f ${dir}/notes.md && test -f ${dir}/plain`,
+		`bash ${dir}/ok.sh ${dir}/notes.md`,
+		`bash --version; test -f ${dir}/notes.md`,
+		`cd ${dir} && find . -name notes.md`,
+		`true || grep node ${dir}/notes.md`,
+		`true || git log --grep bash -- ${dir}/notes.md`,
+		`true || python3 -m json.tool ${dir}/notes.md`,
+		`true || perl -pi -e 's/a/b/' ${dir}/notes.md`,
+		`true || node --eval 1 ${dir}/notes.md`,
+		`bash -c 'wc -l "$1"' _ ${dir}/notes.md`,
+		`true || node --version > ${dir}/notes.md`,
+		`cd ${dir} && true || bash fifo`,
+		`test -f ${dir}/locked.sh`,
+		`bash -c 'true ${"x".repeat(5000)}'`,
+	])
+		assert.match((await call("wizard_run", { id: "1", command })).content[0].text, /^exit 0/, command);
 });
 
 test("an abandoned wait leaves the step waiting, and nothing is typed into its prompt until it ends", async () => {
