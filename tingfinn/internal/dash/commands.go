@@ -427,9 +427,13 @@ func (c Commands) waitingMove(_ context.Context, a cmdArgs) (func(nilsson.Fields
 }
 
 // upcomingMatch matches the upcoming item for issue, or with no issue, what.
+// An item's text is what, or item in one written before #410.
 func upcomingMatch(issue int, what string) func(json.RawMessage) string {
 	return func(raw json.RawMessage) string {
 		u := decode[nilsson.Upcoming](raw)
+		if u.What == "" {
+			u.What = decode[struct{ Item string }](raw).Item
+		}
 		if issue != 0 && u.Issue == issue || issue == 0 && u.What == what {
 			return strconv.Quote(u.What)
 		}
