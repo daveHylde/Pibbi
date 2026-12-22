@@ -19,6 +19,7 @@
 # A PR the ready gate left waiting on a merge order (waiting-<pr> in the state dir) is checked again at the end of each
 # round with order.sh: once it has nothing left to wait for its owner is told `your turn #N`, and the note goes, as it
 # does for a merged or closed PR. Each successful check freshens the note; a failing one is logged once per error.
+# A note the ready gate removed during the check stays removed, with no report.
 # The train writes its state to status.json in the state dir at start, after each round and on exit
 # (schema in SKILL.md); the work board (tingfinn) reads it.
 set -uo pipefail
@@ -145,8 +146,8 @@ check_waits() {
         continue
       fi
       rm -f "$state/order-error-$n"
-      touch "$f"
-      [ -z "$left" ] || continue
+      touch -c "$f"
+      [ -z "$left" ] && [ -e "$f" ] || continue # the ready gate may have dropped the wait while order.sh ran
       report "$n" "your turn #$n: nothing is left to wait for; run the ready gate again." "$branch"
       told=1
     fi
