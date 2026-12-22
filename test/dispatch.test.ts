@@ -128,6 +128,14 @@ test("dispatch.sh tells a new and a restarted session to read the standing order
 	assert.match(kickoff(), first(12));
 });
 
+test("dispatch.sh takes a plan item's issue from its last (#<n>), not from an issue its title names", () => {
+	const o = org();
+	const started = () => o.herdr().filter((c) => c.startsWith("agent start")).map((c) => c.split(" ")[2]);
+	o.set({ plan: ["Follow-up to #9 without its own number", "Finish #11 after the cutover (#10) (#12, parallel with #13)"] });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(started(), ["spec12-owner"]);
+});
+
 test("dispatch.sh labels a tab #<n> alone with no short or title, and skips a short that is not a string", () => {
 	const o = org();
 	o.set({ kids: [{ name: "spec60-owner", role: "implementation", issue: 60, state: "working" }], prs: [{ number: 61, headRefName: "spec/60-x", state: "OPEN" }] });

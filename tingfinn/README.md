@@ -267,8 +267,8 @@ herr-nilsson.
   - `after`: what it waits on, each `{ "issue": <n>, "on": "merge" | "apply" }`. tingfinn sees merges but not applies,
     so herr-nilsson keeps `after` current. The item is drawn in a tree under its first `after`: the upcoming item with
     that `issue`, else a root line for it, `▶` the waiting row whose `what` starts with `#<n>` or whose `tab` is a kid's
-    with that `issue` (with you now), `○` the kid with that `issue` (its state and PR) or the `plan` step whose first
-    `#<n>` it is (plan step k). An item whose first `after` is none of these joins the groups below. Its note says
+    with that `issue` (with you now), `○` the kid with that `issue` (its state and PR) or the `plan` step whose last
+    `(#<n>)` it is (plan step k). An item whose first `after` is none of these joins the groups below. Its note says
     `on merge`/`on apply`, its gate, its `lane` where its parent's differs and its other `after`s.
   - `gate`: what it waits on from you (a window, a slot). An item with a `gate` and no `after` on the board is one of
     your slots, marked `◷` with the gate as its note.
@@ -276,9 +276,9 @@ herr-nilsson.
   - Any other item is marked `·` with `← waits_for` (else its `after`s) as its note: the text list.
 - `plan`: specs or standalone tickets in the order they will run, each `item` in plain language for the user with its
   references (issues, tickets) in parentheses at the end, which the screen's Upcoming leaves out. The dispatcher starts an item by the
-  first `#<n>` in it, the spec or ticket, once no session in the sessions file has that `issue` and no `spec/<n>-…`
+  last `(#<n>)` in it, the spec or ticket (`(#<n>, parallel with #<m>)` reads as `#<n>`), once no session in the sessions file has that `issue` and no `spec/<n>-…`
   PR has merged and no open issue blocks it (`blocked_by`; the dispatcher log names the blockers); an item with no
-  `#<n>` is never started. An item stays on `plan` until herr-nilsson drops it.
+  `(#<n>)` is never started. An item stays on `plan` until herr-nilsson drops it.
   `short` (optional, 1-3 words) names the session's tab, `#<n> <short>`; without it the tab takes the first 3 words of
   the item's title.
 - `kids` (sessions file) and `adopted` (decisions file) list the live sessions, in one shape; the board shows the

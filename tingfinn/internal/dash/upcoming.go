@@ -15,8 +15,9 @@ import (
 // leadRefs is a leading run of ticket refs: "#3174", "#2987 #2871".
 var leadRefs = regexp.MustCompile(`^#(\d+)(?:[\s,+/]+#\d+)*(?:\s|$)`)
 
-// firstRef is the first ticket ref anywhere, as the dispatcher reads a plan step.
-var firstRef = regexp.MustCompile(`#(\d+)`)
+// planRef is a ticket ref opening a parenthesis, "(#12)" or "(#12, parallel with #14)"; a plan step's last one is
+// its issue, as the dispatcher reads it.
+var planRef = regexp.MustCompile(`\(#(\d+)`)
 
 const upcomingLegend = "▶ with you  ○ planned/elsewhere  ◷ your slot"
 
@@ -285,13 +286,13 @@ func upRoot(d *nilsson.Doc, ps *prSet, n int) (upLine, bool) {
 	return l, false
 }
 
-// planIssue is the ticket a plan step names first, as the dispatcher reads it; 0 with none.
+// planIssue is a plan step's own ticket, as the dispatcher reads it; 0 with none.
 func planIssue(p nilsson.Plan) int {
-	m := firstRef.FindStringSubmatch(clean1(p.Item))
-	if m == nil {
+	ms := planRef.FindAllStringSubmatch(clean1(p.Item), -1)
+	if ms == nil {
 		return 0
 	}
-	n, _ := strconv.Atoi(m[1])
+	n, _ := strconv.Atoi(ms[len(ms)-1][1])
 	return n
 }
 
