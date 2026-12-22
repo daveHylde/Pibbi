@@ -22,4 +22,4 @@ None. #493 is not in this spec.
 ## Orders from herr-nilsson (22 Dec)
 
 - The verify gate can pass without reviewing tickets landed by fast-forward or merge (#517). Before the ready gate, compare what its reviewers were given with `git diff --shortstat origin/main...HEAD`. "No changes" or a smaller diff counts as not reviewed: start the reviewers by hand on the whole diff and fix what they find.
-- Machine load: outside `heavy`, run only the test files you change, one run at a time, with `--test-concurrency=2`; full runs only through `heavy`. Put this in every ticket subagent's brief.
+- Machine load (David: "we should never be overloaded"): every test run, a single file too, goes through `heavy`, one at a time in this session, subagents included, with `--test-concurrency=4`. Only typecheck and lint run bare. Put this in every ticket subagent's brief.
