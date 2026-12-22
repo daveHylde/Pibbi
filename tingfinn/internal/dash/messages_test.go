@@ -123,6 +123,23 @@ func TestFieldTakesTheKeys(t *testing.T) {
 
 // A message about the selected row goes into herr-nilsson's inbox with its id
 // and the reply command; it shows unanswered under the row, then his reply.
+func TestFieldShowsItsKeysWhileTyping(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	selectRow(t, m, "#43 CI ✗")
+	key(t, m, "w")
+	for _, want := range []string{"enter send · tab general · esc keep draft", "enter send · tab about the row · esc keep draft"} {
+		if s := m.statusLine(); !strings.Contains(s, want) || strings.Contains(s, "q quit") {
+			t.Errorf("status line while typing: %q, want %q", s, want)
+		}
+		key(t, m, "tab")
+	}
+	key(t, m, "esc")
+	if s := m.statusLine(); strings.Contains(s, "keep draft") {
+		t.Errorf("the field's keys stay after esc: %q", s)
+	}
+}
+
 func TestFieldMessageAboutRow(t *testing.T) {
 	m, _, h := overviewTest(t)
 	box := claimBox(t, "herr-nilsson-r")
