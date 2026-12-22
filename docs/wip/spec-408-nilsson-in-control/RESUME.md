@@ -33,9 +33,9 @@ open in #399.
 
 ## State
 
-- Landed: #409
-- In progress: #410 (worktree `Pibbi.410-board-commands`, subagent running)
-- Not started: #411, #412, #413, #414, #415, #416, #417, #418, #419 (in that order)
+- Landed: #409, #410
+- In progress: #411 (worktree `Pibbi.411-watch-every-session`, subagent running)
+- Not started: #412, #413, #414, #415, #416, #417, #418, #419 (in that order)
 
 ## Next
 
