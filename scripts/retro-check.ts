@@ -21,7 +21,7 @@ import { maskSecrets, statsFilePath } from "../extensions/usage-stats.ts";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const WINDOW = 7 * DAY;
-const GATE_ROUNDS = 3;
+const GATE_ROUNDS = 5;
 const MAX_PROBLEMS = 10;
 const RUN_TIMEOUT = 15 * 60_000;
 const PROPOSER = "sonnet-5-6";
@@ -59,6 +59,8 @@ interface State {
 	hourly: number;
 	handled: Record<string, number>;
 	running?: number;
+	/** When the last run started: at most one a day. */
+	ran?: number;
 	suggestion?: Suggestion;
 	history: { title: string; outcome: "accepted" | "refused" | "dropped" | "failed"; reason?: string; at: number; problems: Problem[] }[];
 }
@@ -66,7 +68,7 @@ interface State {
 const RUNNER =
 	/\b(bun|npm|pnpm|yarn)( run)? (test|check|typecheck|lint|build|validate)|\bnode\b[^|;&]*--test|\bgo (test|vet|build)\b|\b(vitest|jest|playwright|pytest|tsc|eslint|oxlint|biome|svelte-check)\b|\bdotnet (test|build|format)\b|\bcargo (test|build|clippy)\b|\b(make|mise run) (test|check|lint)/;
 const RED = /\b\d+ (fail|failed|failing)\b|--- FAIL|\bFAIL\b|Tests? failed|AssertionError|error TS\d+|error CS\d+/i;
-const MARKER = /error|fatal|not found|no such|denied|cannot|can't|could not|unknown|invalid|timed out|refused|unable|not allowed|requires|blocked/i;
+const MARKER = /error|fatal|not found|no such|denied|cannot|can't|could not|unknown|invalid|refused|unable|not allowed|requires|blocked/i;
 // Programs whose failure says nothing by itself: searches and tests answering no, and wrappers around any command.
 const QUIET = new Set(["for", "while", "until", "if", "cat", "sed", "head", "tail", "echo", "printf", "jq", "awk", "python3", "node", "bash", "sh", "grep", "rg", "find", "ls", "test", "[", "[[", "diff", "cmp", "pgrep", "which", "capacity.sh"]);
 const PREFIX = /^\s*(export \S+=('[^']*'|"[^"]*"|\S*)\s*(;|&&)|cd \S+\s*(;|&&)|set [-+]\S+( \S+)?\s*(;|&&)?|[A-Za-z_]\w*=('[^']*'|"[^"]*"|\$\([^)]*\)|\S*)\s*(;|&&)?|timeout \S+|heavy|sleep \S+\s*(;|&&)|echo [^;&|]*(;|&&))\s*/;
@@ -87,23 +89,21 @@ function program(command: string): string {
 const reasonOf = (error: string) => error.replace(/\s*Command exited with code \d+\s*$/, "").trim();
 const withoutPaths = (text: string, as: string) => text.replace(/(?:~|\.{1,2})?(?:[\w.-]*\/)+[\w.-]+/g, as);
 
-/** What makes two failures the same problem; null for an ordinary one (a red test, a search without matches). */
+/**
+ * What makes two failures the same problem; null for an ordinary one (a red test, a search without matches) and for
+ * one no change of ours would prevent (a timeout, another tool's service).
+ */
 export function problemKey(line: Line): string | null {
-	if (line.kind !== "tool_error" || !line.error) return null;
-	const name = line.name ?? "";
-	let reason = reasonOf(line.error);
+	if (line.kind !== "tool_error" || line.name !== "bash" || !line.error) return null;
+	const reason = reasonOf(line.error);
 	if (!reason || reason.endsWith("(no output)") || /^Command aborted|Command aborted$|Operation aborted/.test(reason)) return null;
-	let what = "";
-	if (name === "bash") {
-		const command = line.detail ?? "";
-		if (RUNNER.test(command) || RED.test(reason)) return null;
-		what = program(command);
-		if (!what || QUIET.has(what.split(" ")[0])) return null;
-	} else if (name === "edit" || name === "read" || name === "grep") return null;
-	if (/timed out/i.test(reason)) reason = "timed out";
-	else if (!MARKER.test(reason)) return null;
+	const command = line.detail ?? "";
+	if (RUNNER.test(command) || RED.test(reason)) return null;
+	const what = program(command);
+	if (!what || QUIET.has(what.split(" ")[0])) return null;
+	if (/timed out/i.test(reason) || !MARKER.test(reason)) return null;
 	const shape = withoutPaths(reason.replace(/[0-9a-f]{7,40}/g, "H"), "P").replace(/\d+/g, "N").slice(-60).trim();
-	return `${name}|${what}|${shape}`;
+	return `bash|${what}|${shape}`;
 }
 
 /** Text that may leave this machine in a prompt or an issue: secrets, addresses and home directories masked. */
@@ -148,7 +148,7 @@ function friction(state: State, now: number): Problem[] {
 	for (const [key, found] of groups) {
 		const sessions = new Set(found.map((l) => l.session)).size;
 		const gate = key.startsWith("gate|");
-		if (gate ? found.length < GATE_ROUNDS : state.handled[key] ? sessions < 2 : found.length < 2) continue;
+		if (gate ? state.handled[key] || found.length < GATE_ROUNDS : state.handled[key] ? sessions < 2 : found.length < 2) continue;
 		const last = found[found.length - 1];
 		if (gate) {
 			const texts = lines.filter((l) => l.kind === "findings" && l.session === last.session).flatMap((l) => l.findings ?? []);
@@ -156,11 +156,10 @@ function friction(state: State, now: number): Problem[] {
 			problems.push({ key, name: "gate", what: "", error: withoutPaths(clean(error), "<path>"), detail: "", count: found.length, sessions });
 			continue;
 		}
-		const name = last.name ?? "";
 		problems.push({
 			key,
-			name,
-			what: name === "bash" ? program(last.detail ?? "") : "",
+			name: "bash",
+			what: program(last.detail ?? ""),
 			error: withoutPaths(clean(reasonOf(last.error ?? "")), "<path>"),
 			detail: withoutPaths(clean(last.detail ?? ""), "<path>"),
 			count: found.length,
@@ -312,13 +311,13 @@ ${friction}`,
 }
 
 function run(file: string, state: State, checkout: string, now: number): void {
-	if (state.suggestion || (state.running && now - state.running < HOUR)) return;
+	if (state.suggestion || (state.running && now - state.running < HOUR) || now - (state.ran ?? 0) < DAY) return;
 	const problems = friction(state, now);
 	if (!problems.length) return;
 	for (const p of problems) state.handled[p.key] = now;
 	state.handled = Object.fromEntries(Object.entries(state.handled).filter(([, at]) => now - at <= WINDOW));
 	if (now - state.hourly >= HOUR) state.hourly = now;
-	state.running = now;
+	state.running = state.ran = now;
 	save(file, state);
 	const title = problems[0].error.slice(0, 80);
 	try {
@@ -401,7 +400,7 @@ function main(argv: string[]): number {
 		const card = state.suggestion;
 		if (state.running && now - state.running < HOUR) console.log("none");
 		else if (card) console.log(card.opened && now - card.opened < DAY ? "none" : "card");
-		else if (friction(state, now).length) console.log("run");
+		else if (now - (state.ran ?? 0) >= DAY && friction(state, now).length) console.log("run");
 		else {
 			if (now - state.hourly >= HOUR) save(file, { ...state, hourly: now });
 			console.log("none");
