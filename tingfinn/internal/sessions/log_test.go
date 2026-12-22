@@ -177,3 +177,19 @@ func TestWhatALogKeepsIsBounded(t *testing.T) {
 		t.Errorf("tool = %q", l.Tool)
 	}
 }
+
+// piStarted is pi's result of a call that started work in the background.
+func piStarted(min int, id, tool, text, details string) string {
+	return fmt.Sprintf(`{"type":"message","timestamp":%q,"message":{"role":"toolResult","toolCallId":%q,"toolName":%q,"isError":false,"content":[{"type":"text","text":%q}],"details":%s}}`, ts(min), id, tool, text, details)
+}
+
+func TestAWorkflowRunsUntilItReports(t *testing.T) {
+	l := read(Log{}, piStarted(1, "a", "SubagentWorkflow", "Workflow \"review-all\" started in the background.\nTask ID: wf_0a1b2c\nScript: /tmp/x/wf_0a1b2c.workflow.js\n", `{"taskId":"wf_0a1b2c"}`))
+	if !l.OwnWork(at(27)) {
+		t.Fatalf("a running workflow is no own work: %+v", l.Jobs)
+	}
+	done := `{"type":"custom_message","customType":"subagent-notification","timestamp":"` + ts(30) + `","content":"<task-notification>\n<task-id>wf_0a1b2c</task-id>"}`
+	if got := read(l, done); got.OwnWork(at(31)) {
+		t.Errorf("still running after its notification: %+v", got.Jobs)
+	}
+}
