@@ -279,7 +279,7 @@ Two presets ship, and `developer` is the default.
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
 | `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all ten | icons, LSP, DAP, jev |
-| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `merge-train`, `wizard`, `grill-with-docs`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
+| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `merge-train`, `wizard`, `grill-with-docs`, `domain-modeling`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
 
 With `designer` as your role, tingfinn's Priority board shows only the issues
 labelled `design` (see `tingfinn/README.md`).
@@ -702,7 +702,7 @@ prints the `pi remove` line.
 ## Footer
 
 [`@narumitw/pi-starship`](https://www.npmjs.com/package/@narumitw/pi-starship)
-is Pi's statusline, and Pibbi ships it: upstream 0.70.2's published tree in
+is Pi's statusline, and Pibbi ships it: upstream 0.70.5's published tree in
 [`vendor/pi-starship/`](vendor/pi-starship/) with three recorded patches (both in
 [`THIRD-PARTY.md`](THIRD-PARTY.md)). A machine that installs Pibbi renders a bar
 with **no `pi-starship.toml` at all**:
@@ -1198,9 +1198,15 @@ leading environment prefix (`export X=…;`, `env X=…`, `X=… cmd`) is left o
 `detail`; it stays when it cannot be parsed safely (such as a `$(…)` value) and
 when it is a shell variable set on its own (`d=/tmp; …`). Common secret
 shapes in both are masked with `***` before the cut and the removal, with the same list as Clibbi:
-`Bearer <x>`; the value after `…TOKEN=`, `…PASSWORD=`, `…SECRET=` or `…KEY=`
-(any case); `-p<x>` and `--password <x>`, a quoted value whole; strings starting `ghp_`, `gho_`,
-`ghs_`, `github_pat_`, `sk-` or `xox`; and the password in `user:pass@` URLs. And every verify-gate round whose reviewers
+the value after a JSON or YAML key ending in `token`, `password`, `secret` or
+`key` (any case, so `api_key`, `accessToken`, `client_secret`; quoted or bare, a
+quoted value whole, after a bare key only when a space follows the colon; of a
+YAML block value every indented line, of an unquoted value the first word);
+`Bearer <x>`; the value after `…TOKEN=`, `…PASSWORD=`,
+`…SECRET=` or `…KEY=` (any case); `-p<x>` and `--password <x>`, a quoted value
+whole; strings starting `ghp_`, `gho_`, `ghs_`, `github_pat_`, `sk-` or `xox`;
+and the password in `user:pass@` URLs. Email addresses are masked as
+`<address>`. And every verify-gate round whose reviewers
 found problems adds a `findings` line named after the repo (the origin
 remote's name, else the main worktree's folder) that lists each finding's
 reviewer and short text (the reviewer's `<file>:<line> — <short text>` line,
@@ -1378,7 +1384,7 @@ the skill is model-invocable) as soon as the package loads.
 | `engineering/` | 20 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills` |
 | `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
-| `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
+| `in-progress/` | 9 | Upstream's works in progress: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
 | `pibbi/` | 8 | Pibbi's own: `shippediduda`, `spec-branch`, `auto-handoff`, `catch`, `herr-nilsson`, `spin-up-local`, `stop-local`, `merge-train` |
 
 The everyday loop, out of the box:
@@ -1404,8 +1410,8 @@ Each keeps its skill's description; `test/prompts.test.ts` fails if one drifts.
 
 ### Retro notes
 
-`/retro` is split in two; Matt's `retro` skill stays as written and gives both
-modes their candidate categories.
+`/retro` is split in two; Matt's `retro` skill gives both modes their candidate
+categories.
 
 A retro note is a GitHub issue labelled `needs-triage` (the Matt Pocock triage
 flow's label; its body starts `**Kind:**`) in the repo the session ran in, shared with Clibbi. With no issues to write to (outside a repo, issues
@@ -1473,7 +1479,7 @@ sits for review before its breakdown.
 
 Upstream's `deprecated/` suite is excluded on purpose: dead workflows only
 mislead the model. Matt's four suites are his snapshot byte for byte but for the
-wizard patch [`THIRD-PARTY.md`](THIRD-PARTY.md#matt-pococks-skills) records, and
+patches [`THIRD-PARTY.md`](THIRD-PARTY.md#matt-pococks-skills) records, and
 Pibbi's other changes live in `skills/pibbi/`, the `prompts/` wrappers and its core
 rules, so upstream's maintenance cadence applies — Pibbi refreshes it on an upstream release and records the new commit
 (see [`THIRD-PARTY.md`](THIRD-PARTY.md#refreshing-the-snapshot)).

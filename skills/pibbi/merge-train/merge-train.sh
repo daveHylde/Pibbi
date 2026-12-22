@@ -12,8 +12,9 @@
 # Reports (pulled #N, merged #N) go to the PR's owner, read from the board files in
 # ${PI_CODING_AGENT_DIR:-~/.pi/agent}/herr-nilsson/<owner_repo>.{sessions,decisions}.json: the sessions file's
 # owners entry (one naming herr-nilsson only after the sessions below), then its kid with that pr or the PR's head
-# branch, then the decisions file's adopted session with that pr (a kid's or adopted session's inbox when it has claimed one, else its agent name); on none, a spec/<n>-… branch's
-# spec<n>-owner when it has claimed its inbox; a PR with no owner goes to --notify, else to herr-nilsson-<repo>. They are sent through herr-nilsson's
+# branch, then the decisions file's adopted session with that pr (a kid's or adopted session's inbox when it has claimed one, else its agent name); on none, the first
+# spec<n>-owner that has claimed its inbox, <n> being the number in the PR's branch (`<n>-…`), that issue's parent, an
+# issue it closes or that one's parent (this repo's issues only: pr-lib.sh, work_issues); a PR with no owner goes to --notify, else to herr-nilsson-<repo>. They are sent through herr-nilsson's
 # mail.sh: into the receiver's inbox when it has claimed one, else through `herdr agent prompt`. One that fails
 # (agent busy with its user) is retried next round.
 # A PR the ready gate left waiting on a merge order (waiting-<pr> in the state dir) is checked again at the end of each
@@ -25,6 +26,7 @@
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mail="$here/../herr-nilsson/mail.sh"
+. "$here/pr-lib.sh"
 
 # SIGUSR1 (tingfinn, to restart): end after this round; a merge in progress is finished.
 stop=0 sleeper=''
@@ -86,7 +88,7 @@ nilsson="herr-nilsson-${repo#*/}" nilsson=${nilsson,,}
 board="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo//\//_}"
 mailroot="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/mail"
 owner() { # owner N [BRANCH]: the session that owns PR N (head BRANCH) on the board, else --notify, else herr-nilsson
-  local who name box spec
+  local who name box
   # An owners entry naming a session wins, with that kid's inbox; one naming herr-nilsson yields to a session holding the PR.
   who=$(jq -rn --argjson pr "$1" --arg branch "${2:-}" --slurpfile s <(cat "$board.sessions.json" 2>/dev/null) \
     --slurpfile d <(cat "$board.decisions.json" 2>/dev/null) '
@@ -98,10 +100,18 @@ owner() { # owner N [BRANCH]: the session that owns PR N (head BRANCH) on the bo
   { read -r name; read -r box; } <<<"$who"
   # Its inbox when it has claimed one, else its agent name (mail.sh then prompts the agent), as tingfinn's tellerAt.
   [ -n "${box:-}" ] && [ -f "$mailroot/$box/pane" ] && name=$box
-  # On no board: a spec branch's implementation session, when it claimed its inbox (it lives and reads mail).
-  if [ -z "$name" ] && [[ ${2:-} =~ ^spec/([0-9]+)- ]]; then
-    spec=spec${BASH_REMATCH[1]}-owner
-    [ -f "$mailroot/$spec/pane" ] && name=$spec
+  # On no board: the implementation session of an issue the PR works on, the first that claimed its inbox (it lives and
+  # reads mail). The branch's own number first; GitHub is asked only when that one has none.
+  if [ -z "$name" ]; then
+    local issues='' n
+    [[ ${2:-} =~ (^|/)([0-9]+)- ]] && issues=${BASH_REMATCH[2]}
+    if [ -z "$issues" ] || [ ! -f "$mailroot/spec$issues-owner/pane" ]; then
+      issues=$(work_issues "$1" "${2:-}" 2>"$state/issues.err") || log "cannot look up #$1's issues: $(paste -sd ' ' "$state/issues.err")" >&2
+      issues=${issues#"$1"}
+    fi
+    for n in $issues; do
+      [ -f "$mailroot/spec$n-owner/pane" ] && { name=spec$n-owner; break; }
+    done
   fi
   [ "$name" = herr-nilsson ] && name=$nilsson
   echo "${name:-${notify:-$nilsson}}"

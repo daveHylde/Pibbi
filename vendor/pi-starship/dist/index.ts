@@ -12,17 +12,17 @@ import {
   loadStarshipConfig,
   referencesModule,
   settingsFilePath
-} from "./chunks/chunk-CJ4IYCP4.ts";
+} from "./chunks/chunk-VPJIR7EB.ts";
 import {
   execWorkspaceCommand
 } from "./chunks/chunk-IMTXPIST.ts";
-import "./chunks/chunk-IYDZ3R2T.ts";
+import "./chunks/chunk-676FCDXE.ts";
 import {
   PRIVATE_STYLE_SELECTOR
 } from "./chunks/chunk-QGB3NNTM.ts";
 import {
   createFileSystem
-} from "./chunks/chunk-Y3HXSWHJ.ts";
+} from "./chunks/chunk-CNZHZXEA.ts";
 import {
   formatVariables,
   isFillChunk,
@@ -30,7 +30,7 @@ import {
   parseStyle,
   renderChunksToAnsi,
   renderFormat
-} from "./chunks/chunk-VZKTBCT2.ts";
+} from "./chunks/chunk-6JDSY6ZP.ts";
 import {
   isSingleLineText,
   sanitizeFormatText
@@ -703,7 +703,7 @@ async function collectWorkspaceSnapshot(input) {
   };
   const modules = {};
   if (requirements.has("package")) {
-    const { collectPackage } = await import("./chunks/package-R7WENHJC.ts");
+    const { collectPackage } = await import("./chunks/package-ZS64KKOI.ts");
     if (input.signal?.aborted) return freezeSnapshot({});
     const packageValues = await collectPackage(context);
     if (input.signal?.aborted) return freezeSnapshot({});
@@ -727,35 +727,35 @@ function hasWorkspaceRequirement(requirements) {
 var COLLECTOR_GROUPS = [
   {
     modules: ["directory"],
-    load: async () => (await import("./chunks/directory-OX6BWJZA.ts")).collectDirectory
+    load: async () => (await import("./chunks/directory-R7T53K5E.ts")).collectDirectory
   },
   {
     modules: ["jj_bookmark", "jj_change", "jj_metrics", "jj_status"],
-    load: async () => (await import("./chunks/jujutsu-ZQUWVU2T.ts")).collectJujutsu
+    load: async () => (await import("./chunks/jujutsu-XLGPXVLF.ts")).collectJujutsu
   },
   {
     modules: ["memory_usage", "battery"],
-    load: async () => (await import("./chunks/system-6FWP3LP6.ts")).collectSystem
+    load: async () => (await import("./chunks/system-BK2B3CO7.ts")).collectSystem
   },
   {
     modules: ["nodejs", "python", "rust", "golang", "bun", "deno"],
-    load: async () => (await import("./chunks/languages-VAQXA3QO.ts")).collectLanguages
+    load: async () => (await import("./chunks/languages-O4EA2SFE.ts")).collectLanguages
   },
   {
     modules: ["mise", "direnv", "pixi", "conda", "nix_shell", "guix_shell"],
-    load: async () => (await import("./chunks/development-VJ7PBACM.ts")).collectDevelopment
+    load: async () => (await import("./chunks/development-B6VPIPTM.ts")).collectDevelopment
   },
   {
     modules: ["docker_context", "kubernetes", "terraform"],
-    load: async () => (await import("./chunks/deployment-WVFHNZGQ.ts")).collectDeployment
+    load: async () => (await import("./chunks/deployment-CQ53SWBH.ts")).collectDeployment
   },
   {
     modules: ["aws", "gcloud", "azure", "openstack"],
-    load: async () => (await import("./chunks/cloud-DDUWSHYI.ts")).collectCloud
+    load: async () => (await import("./chunks/cloud-VGCZFR2W.ts")).collectCloud
   },
   {
     modules: ["container", "hostname", "os", "username"],
-    load: async () => (await import("./chunks/execution-AQXJF7KK.ts")).collectExecution
+    load: async () => (await import("./chunks/execution-OA4DDM4I.ts")).collectExecution
   }
 ];
 var BUILT_IN_ONLY_MODULES = /* @__PURE__ */ new Set([
@@ -897,7 +897,7 @@ var EMPTY_TOKEN_TOTALS = summarizeFooterUsage([]);
 var starshipCommandsPromise;
 function loadStarshipCommands() {
   if (!starshipCommandsPromise) {
-    starshipCommandsPromise = import("./chunks/commands-SAPBW2Q2.ts").catch((error) => {
+    starshipCommandsPromise = import("./chunks/commands-E3SOHGFN.ts").catch((error) => {
       starshipCommandsPromise = void 0;
       throw error;
     });
@@ -916,6 +916,8 @@ function piStarship(pi, options = {}) {
   };
   let sessionGeneration = 0;
   let menuController = new AbortController();
+  let editorHandoff = {};
+  let editorOwner;
   let commandInFlight;
   let chatCleanup;
   let sessionOwner;
@@ -932,7 +934,7 @@ function piStarship(pi, options = {}) {
       const gitReachable = [...requirements.keys()].some((name) => name.startsWith("git_")) || requirements.has("directory") && (input.config.modules.directory.options.truncate_to_repo === true || Boolean(input.config.modules.directory.options.repo_root_format) || Boolean(input.config.modules.directory.styles.repo_root_style));
       if (!gitReachable) return void 0;
       try {
-        const { readGitSnapshot } = await import("./chunks/runtime-IZBR2HDG.ts");
+        const { readGitSnapshot } = await import("./chunks/runtime-IQQOBN4R.ts");
         if (signal.aborted) return void 0;
         return await readGitSnapshot(pi, input.cwd, {
           includeMetrics: requirements.has("git_metrics"),
@@ -956,7 +958,7 @@ function piStarship(pi, options = {}) {
   });
   const githubPr = new ReviewRefresh({
     async read(input, signal) {
-      const { queryGithubPr } = await import("./chunks/github-pr-GAILPAIS.ts");
+      const { queryGithubPr } = await import("./chunks/github-pr-7ACDA6O4.ts");
       if (signal.aborted) return void 0;
       return queryGithubPr(options.githubPrExec ?? execWorkspaceCommand, input.cwd, signal);
     },
@@ -1193,6 +1195,7 @@ function piStarship(pi, options = {}) {
     sessionGeneration += 1;
     commandInFlight = void 0;
     sessionOwner = ctx.sessionManager;
+    editorOwner = sessionOwner;
     previewLoaded = void 0;
     menuController.abort(new DOMException("Starship session context replaced", "AbortError"));
     menuController = new AbortController();
@@ -1202,6 +1205,10 @@ function piStarship(pi, options = {}) {
   const configPath = settingsFilePath(getAgentDir());
   const commandOptions = {
     settingsPath: configPath,
+    getExternalEditorCommand: () => pi.getSettings?.().externalEditor,
+    get editorHandoff() {
+      return editorHandoff;
+    },
     registerChatCleanup(cleanup) {
       chatCleanup = cleanup;
       return () => {
@@ -1292,6 +1299,8 @@ function piStarship(pi, options = {}) {
     }
   });
   pi.on("session_start", (_event, ctx) => {
+    editorHandoff.retired = true;
+    editorHandoff = {};
     runtime.activeTools.clear();
     runtime.isStreaming = false;
     runtime.uiPrompt = void 0;
@@ -1310,8 +1319,11 @@ function piStarship(pi, options = {}) {
     installFooter(ctx);
     refresh();
   });
-  pi.on("session_shutdown", async (_event, ctx) => {
-    if (sessionOwner !== ctx.sessionManager) return;
+  pi.on("session_shutdown", async (event, ctx) => {
+    if (editorOwner !== ctx.sessionManager) return;
+    if (event.reason === "quit") editorHandoff.retired = true;
+    const pending = editorHandoff.pending;
+    if (sessionOwner === void 0) return pending;
     sessionOwner = void 0;
     commandInFlight = void 0;
     previewLoaded = void 0;
@@ -1330,7 +1342,7 @@ function piStarship(pi, options = {}) {
     ctx.ui.setStatus("starship", void 0);
     const cleanup = chatCleanup;
     chatCleanup = void 0;
-    await cleanup?.();
+    await Promise.all([cleanup?.(), pending]);
   });
   pi.on("model_select", () => refresh());
   pi.on("thinking_level_select", (event) => {

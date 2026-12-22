@@ -254,7 +254,8 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 				m.ov.prsErr = ""
 				if err != nil {
 					m.ov.prsErr = oneLine(err.Error())
-				} else {
+				}
+				if prs != nil { // a list comes with an error when only some labels failed
 					m.ov.prs, m.ov.prsRead, m.ov.merged = prs, true, merged
 				}
 				if terr == nil {
@@ -414,7 +415,7 @@ func (m *Model) prOwner(p gh.OpenPR, ps *prSet) string {
 		}
 	}
 	switch {
-	case p.HasLabel(gh.NeedsHuman) || p.VerifyIssue != 0:
+	case p.HasLabel(gh.NeedsHuman) || p.VerifyIssue != "":
 		return "verification"
 	case ps.queued[p.Number]:
 		return "merge train"

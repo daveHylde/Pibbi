@@ -15,9 +15,10 @@ const SLOTS = path.resolve(HERE, "../scripts/slots.ts");
 const NILSSON = "herr-nilsson-x";
 
 type Agent = { name?: string; workspace_id?: string; tab_id?: string; pane_id?: string };
-type Kid = { name: string; role?: string; issue?: number; branch?: string; pr?: number; tab?: string; inbox?: string; title?: string; state: string };
+type Kid = { name: string; role?: string; repo?: string; issue?: number; branch?: string; pr?: number; tab?: string; inbox?: string; title?: string; state: string };
 // `items` and `parentItems`: the issue's (its parent's) items by project, each with its Priority on that board or null.
 type Items = Record<string, string | null>;
+type IssueRef = number | `${string}#${number}`;
 type Open = { n: number; title?: string; on?: string[]; priority?: boolean; parent?: number; parentPriority?: boolean; items?: Items; parentItems?: Items };
 // A linked project; `priority` is its Priority field's values, when it has one.
 type Project = { id: string; number?: number; closed?: boolean; priority?: string[] };
@@ -78,6 +79,9 @@ case "$1 $2" in
     case "$*" in
       *'blockedBy(first:50)'*) [ -f "${T}/work-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }; cat "${T}/work.json" ;;
       *'query:"spec/"'*) cat "${T}/branches.json" ;;
+      *'pullRequest(number:'*'closingIssuesReferences'*) # GitHub: an alias that is no issue is null, with the data and exit 1
+        [ -f "${T}/issues.json" ] || { echo "gh: HTTP 502" >&2; exit 1; }; cat "${T}/issues.json"
+        if grep -q ':null' "${T}/issues.json"; then echo "gh: Could not resolve to an Issue" >&2; exit 1; fi ;;
       *addProjectV2ItemById*) [ -f "${T}/add-fail" ] && grep -qw "content=I_$(cat "${T}/add-fail")" <<<"$*" && { echo "gh: was submitted too quickly" >&2; exit 1; }; echo '{}' ;;
       *) [ -f "${T}/sweep-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
         cat "${T}/sweep.json" 2>/dev/null || echo '{"data":{"repository":{"issueFields":{"nodes":[]},"projectsV2":{"nodes":[]},"issues":{"nodes":[]}}}}' ;;
@@ -191,7 +195,18 @@ esac
 	};
 	const pause = () => fs.writeFileSync(orders, "- pause: the user said stop\n");
 	const issue = (n: number, i: { state?: string; labels?: string[] }) => fs.writeFileSync(path.join(T, `issue-${n}.json`), JSON.stringify({ state: i.state ?? "OPEN", labels: (i.labels ?? []).map((name) => ({ name })) }));
-	return { env, at, sweep, added, ghLog, card, started, state, T, repo, sessions, decisions, set, run, herdr, inbox, read, work, machine, orders, approval, slots, specSlots, fillAgents, pause, issue, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), "") };
+	// What the lookup of PRs' issues answers: each alias (p<pr>, i<issue>) with its parent's and closed issues'
+	// numbers, `owner/name#n` for another repo's. This repo's nodes differ from its own name in case only.
+	const issuesOf = (aliases: Record<string, { parent?: IssueRef; closes?: [IssueRef, IssueRef?][] } | null>) => {
+		const issue = (ref: IssueRef, parent?: IssueRef): object => {
+			const [repo, number] = typeof ref === "number" ? ["O/X", ref] : [ref.split("#")[0], Number(ref.split("#")[1])];
+			return { number, repository: { nameWithOwner: repo }, parent: parent ? issue(parent) : null };
+		};
+		const nodes = Object.entries(aliases).map(([alias, i]) => [alias, !i ? null : alias.startsWith("p") ? { closingIssuesReferences: { nodes: (i.closes ?? []).map(([n, parent]) => issue(n, parent)) } } : issue(Number(alias.slice(1)), i.parent)]);
+		fs.writeFileSync(path.join(T, "issues.json"), JSON.stringify({ data: { repository: { nameWithOwner: "o/x", ...Object.fromEntries(nodes) } } }));
+	};
+	const lookups = () => ghLog().split("\n").filter((l) => l.includes("closingIssuesReferences(first:20)")).length;
+	return { issuesOf, lookups, env, at, sweep, added, ghLog, card, started, state, T, repo, sessions, decisions, set, run, herdr, inbox, read, work, machine, orders, approval, slots, specSlots, fillAgents, pause, issue, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), "") };
 }
 
 const live = (...names: string[]) => [{ name: NILSSON, tab_id: "w1:t1" }, ...names.map((name) => ({ name, tab_id: "w1:t9" }))];
@@ -460,6 +475,133 @@ test("dispatch.sh records a kid's PR in owners without overriding an entry herr-
 	});
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(o.read().owners, { "44": "spec7-owner", "45": "herr-nilsson" });
+});
+
+const spec = (name: string, issue: number): Kid => ({ name, role: "implementation", issue, state: "working" });
+
+test("dispatch.sh records a spec session's separate PR for one of its tickets as its own, leaving the session's spec PR and keeping it when that PR merges (#494)", () => {
+	const o = org();
+	const prs: Pr[] = [
+		{ number: 480, headRefName: "spec/484-board", state: "OPEN" },
+		{ number: 481, headRefName: "spec/484-board-follow-up", state: "OPEN" },
+		{ number: 492, headRefName: "spec/427-reload-crash", state: "OPEN" },
+	];
+	o.set({ kids: [spec("spec484-owner", 484)], owners: {}, agents: live("spec484-owner"), prs });
+	o.issuesOf({ p492: {}, i427: { parent: 484 } });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.read().owners, { "480": "spec484-owner", "481": "spec484-owner", "492": "spec484-owner" });
+	assert.equal(o.read().kids[0].pr, 480);
+	assert.equal(o.read().kids[0].branch, "spec/484-board");
+	assert.equal(o.lookups(), 1);
+	assert.match(o.ghLog(), /p492:pullRequest\(number:492\)/);
+	assert.match(o.ghLog(), /i427:issue\(number:427\)/);
+	assert.doesNotMatch(o.ghLog(), /pullRequest\(number:48[01]\)/, "a session's spec PR is not looked up");
+
+	o.set({ agents: live(), prs: [prs[0], prs[1], { ...prs[2], state: "MERGED" }] });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec484-owner"], "the ticket PR's merge ends no session");
+	assert.equal(o.read().kids[0].pr, 480);
+	assert.equal(o.lookups(), 1, "no unowned open PR, no query");
+});
+
+test("dispatch.sh matches a PR by the issue it closes, keeps an owners entry, and leaves a PR of nobody's unowned (#494)", () => {
+	const o = org();
+	o.set({
+		kids: [spec("spec484-owner", 484), { ...spec("spec900-tools-owner", 900), repo: "o/tools" }],
+		owners: { "495": "herr-nilsson" },
+		agents: live("spec484-owner", "spec900-tools-owner"),
+		prs: [
+			{ number: 493, headRefName: "fix/reload", state: "OPEN" },
+			{ number: 494, headRefName: "999-nothing", state: "OPEN" },
+			{ number: 495, headRefName: "427-taken", state: "OPEN" },
+			{ number: 496, headRefName: "900-elsewhere", state: "OPEN" },
+			{ number: 497, headRefName: "427-merged", state: "MERGED" },
+		],
+	});
+	o.issuesOf({ p493: { closes: [[427, 484]] }, p494: {}, i999: null, p496: {}, i900: {} });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.read().owners, { "493": "spec484-owner", "495": "herr-nilsson" });
+	assert.equal(o.lookups(), 1);
+	assert.doesNotMatch(o.ghLog(), /pullRequest\(number:49[57]\)/);
+});
+
+test("dispatch.sh matches no session by another repo's issue of the same number, closed or parent (#494)", () => {
+	const o = org();
+	o.set({
+		kids: [spec("spec484-owner", 484)],
+		owners: {},
+		agents: live("spec484-owner"),
+		prs: [
+			{ number: 493, headRefName: "fix/closes-foreign", state: "OPEN" },
+			{ number: 494, headRefName: "fix/foreign-parent", state: "OPEN" },
+			{ number: 495, headRefName: "427-foreign-parent", state: "OPEN" },
+			{ number: 496, headRefName: "fix/local-parent", state: "OPEN" },
+		],
+	});
+	o.issuesOf({ p493: { closes: [["o/other#484"]] }, p494: { closes: [[427, "o/other#484"]] }, p495: {}, i427: { parent: "o/other#484" }, p496: { closes: [["o/other#7", 484]] } });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.read().owners, { "496": "spec484-owner" });
+	assert.equal(o.lookups(), 1);
+	assert.match(o.ghLog(), /nodes\{number repository\{nameWithOwner\} parent\{number repository\{nameWithOwner\}\}\}/);
+	assert.match(o.ghLog(), /i427:issue\(number:427\)\{number parent\{number repository\{nameWithOwner\}\}\}/);
+});
+
+test("dispatch.sh leaves a PR an adopted session lists to that session (#494)", () => {
+	const o = org();
+	o.set({
+		kids: [spec("spec484-owner", 484)],
+		owners: {},
+		agents: live("spec484-owner"),
+		prs: [{ number: 492, headRefName: "427-reload", state: "OPEN" }],
+		adopted: [{ name: "kid-b", pr: 492, state: "working" }],
+	});
+	o.issuesOf({ p492: {}, i427: { parent: 484 } });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(o.read().owners?.["492"], undefined);
+	assert.equal(o.lookups(), 0);
+});
+
+test("dispatch.sh leaves a session's other spec PR to the adopted session listing it, but not the session's own PR (#494)", () => {
+	const o = org();
+	o.set({
+		kids: [spec("spec484-owner", 484)],
+		owners: {},
+		agents: live("spec484-owner"),
+		prs: [
+			{ number: 480, headRefName: "spec/484-board", state: "OPEN" },
+			{ number: 481, headRefName: "spec/484-follow-up", state: "OPEN" },
+		],
+		adopted: [{ name: "kid-a", pr: 480, state: "working" }, { name: "kid-b", pr: 481, state: "working" }],
+	});
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.read().owners, { "480": "spec484-owner" });
+});
+
+test("dispatch.sh looks up no PR's issues when no session of this repo could match (#494)", () => {
+	const o = org();
+	o.set({
+		kids: [{ ...spec("spec900-tools-owner", 900), repo: "o/tools" }],
+		owners: {},
+		agents: live("spec900-tools-owner"),
+		prs: [{ number: 492, headRefName: "427-reload", state: "OPEN" }],
+	});
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(o.lookups(), 0);
+});
+
+test("dispatch.sh goes on with its round when the lookup of a PR's issues fails (#494)", () => {
+	const o = org();
+	o.set({ kids: [spec("spec484-owner", 484)], owners: {}, agents: live("spec484-owner"), prs: [{ number: 492, headRefName: "427-reload", state: "OPEN" }] });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.match(r.out, /could not look up the issues of the open PRs: gh: HTTP 502/);
+	assert.equal(o.read().owners?.["492"], undefined);
 });
 
 test("dispatch.sh drops a dead session with no spec PR once its issue is closed, and holds it while the issue is on-hold or unreadable", () => {
