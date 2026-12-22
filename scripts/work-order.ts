@@ -8,8 +8,8 @@
  *   work-order.ts unnext <issue> [--repo <owner/name>]
  *
  * The repo is the checkout's origin unless named. Marks are in ${XDG_STATE_HOME:-~/.local/state}/pibbi/next.json;
- * holds and the pause are the `- hold-spec:` and `- pause:` lines of herr-nilsson's standing orders. `slots.ts` hands its
- * order, next and unnext here.
+ * holds and the pause are the `- hold-spec:` and `- pause:` lines of herr-nilsson's standing orders. Work that needs a
+ * named lock another spec holds waits (named-locks.ts). `slots.ts` hands its order, next and unnext here.
  *
  * An issue's Priority is its issue field named Priority, else the Priority field of its item on the board: the repo's
  * lowest-numbered open linked project (a user-owned repo has no issue fields). A repo with neither needs none.
@@ -26,6 +26,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { locked } from "./lock.ts";
+import { blockingHolds, heldLocks, holdText, type Lock, lockNames } from "./named-locks.ts";
 
 export type Priority = "Urgent" | "High" | "Medium" | "Low";
 const PRIORITIES: readonly Priority[] = ["Urgent", "High", "Medium", "Low"];
@@ -98,7 +99,7 @@ export function specs(repo: string, issues: Map<number, Issue>) {
 }
 
 export function orderWork(input: WorkInput): WorkOrder {
-	const { repo, priorityField, marks, holds, pause, now } = input;
+	const { repo, priorityField, marks, holds, pause, locks, now } = input;
 	const issues = new Map(input.issues.map((i) => [i.number, i]));
 	const { specParent, owner } = specs(repo, issues);
 
@@ -170,7 +171,15 @@ export function orderWork(input: WorkInput): WorkOrder {
 		const circle = circleOf.get(n);
 		if (circle) why.push(`in a dependency circle: ${circle.map((m) => `#${m}`).join(", ")}`);
 		if (priorityField && rank === NONE) why.push("no Priority");
-		// Locks (#443) add their reason here.
+		// The spec itself, else every ticket it could start: a lock on only some of them lets it build the others.
+		const own = lockNames(issue.labels);
+		const tickets = group.filter((m) => m !== n).map((m) => issues.get(m)!);
+		const all = [...own, ...tickets.flatMap((t) => lockNames(t.labels))];
+		const held = (ticket: string[]) => blockingHolds({ repo, number: n }, ticket, all, locks);
+		let taken = held(own);
+		const each = tickets.filter((t) => !t.blockedBy.length).map((t) => held([...own, ...lockNames(t.labels)]));
+		if (!taken.length && each.length && each.every((holds) => holds.length)) taken = [...new Set(each.flat())];
+		why.push(...taken.map(holdText).sort());
 		if (why.length) {
 			waiting.push({ ...item, reason: why.join("; ") });
 			continue;
@@ -416,7 +425,7 @@ export function main(args: string[]): number {
 			console.log(dropMark(marksFile(), repo, issue) ? `#${issue} of ${repo} is no longer next` : `#${issue} of ${repo} was not marked next`);
 		} else {
 			const work = readWork(repo);
-			const result = orderWork({ ...work, ...readOrders(work.repo), marks: readMarks(marksFile()), now: new Date() });
+			const result = orderWork({ ...work, ...readOrders(work.repo), marks: readMarks(marksFile()), locks: heldLocks(), now: new Date() });
 			if (json) console.log(JSON.stringify({ repo: work.repo, ...result }));
 			else print(work.repo, result);
 		}

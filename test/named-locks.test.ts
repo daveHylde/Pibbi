@@ -206,3 +206,12 @@ test("tickets says of each open ticket of a spec whether it can start or what it
 	assert.equal(run("tickets", "20", "--repo", "o/r").out, "#21 waits: lock db is held by o/r#10, lock mail is held by o/r#10\n#22 waits: lock db is held by o/r#10, lock mail is held by o/r#10\n#23 can start\n#24 waits: blocked by #23\n");
 	assert.deepEqual(JSON.parse(run("tickets", "10", "--repo", "o/r", "--json").out).map((t: { number: number; waits: string[] }) => [t.number, t.waits]), [[11, []], [12, []]]);
 });
+
+test("the order names the lock and its holder, until the holder's pull request is merged", () => {
+	const issues = { 1: { labels: ["lock:db"], priority: "Low" }, 2: { labels: ["lock:db"], priority: "Low" } };
+	const { run, set } = world({ "o/r": { issues } });
+	takeLocks("o/r", 1, at(0));
+	assert.match(run("order", "--repo", "o/r").out, /\nWaiting\n {2}#2 issue 2 — lock db is held by o\/r#1\n/);
+	set({ "o/r": { issues, prs: [{ headRefName: "spec/1-x", state: "MERGED", closedAt: at(5).toISOString() }] } });
+	assert.doesNotMatch(run("order", "--repo", "o/r").out, /Waiting/);
+});
