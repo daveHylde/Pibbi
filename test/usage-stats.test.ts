@@ -420,7 +420,9 @@ test("the first line of a YAML block value is masked", () => {
 test("every line of a YAML block value is masked, up to the next key at the margin", () => {
 	const masked = maskSecrets("private_key: |\n  -----BEGIN KEY-----\n  l1sec\n\n  l2sec\r\n\tl3sec\nuser: x");
 	assert.equal(masked, "private_key: ***\n  ***\nuser: x");
-	assert.doesNotMatch(maskSecrets("  password: |\n    l1sec\n    l2sec"), /sec/);
+	for (const start of ["  password: |", '"password": |', "'password': >-", "key: !!binary |", "key: &a !x |"]) {
+		assert.doesNotMatch(maskSecrets(`${start}\n    l1sec\n    l2sec`), /sec/, start);
+	}
 });
 
 test("a YAML key with a bare value is masked", () => {
