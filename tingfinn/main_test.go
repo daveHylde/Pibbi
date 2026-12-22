@@ -15,3 +15,15 @@ func TestDispatchArgsCarryTheShownProject(t *testing.T) {
 		t.Errorf("--project 7: %v", got)
 	}
 }
+
+func TestSlotsScriptDefaultsBesideCapacity(t *testing.T) {
+	for _, c := range []struct{ slots, capacity, want string }{
+		{"", "", ""},
+		{"/x/slots.ts", "/p/skills/pibbi/herr-nilsson/capacity.sh", "/x/slots.ts"},
+		{"", "/p/skills/pibbi/herr-nilsson/capacity.sh", "/p/scripts/slots.ts"},
+	} {
+		if got := slotsScript(c.slots, c.capacity); got != c.want {
+			t.Errorf("slotsScript(%q, %q) = %q, want %q", c.slots, c.capacity, got, c.want)
+		}
+	}
+}

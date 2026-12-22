@@ -38,9 +38,13 @@ it by hand.
   `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/dispatch/herr-nilsson-<repo>.log`. The rules are in the script's
   header. `--dispatch` also makes this board the **watch** (see Watch): the board herr-nilsson starts owns the org's
   live state and pushes its changes to herr-nilsson.
-- `--capacity <path>/capacity.sh` (herr-nilsson's, beside its skill): runs it with the GitHub refresh and shows it as
-  the dashboard's first card (see What it shows); `snapshot` prints its line as its second line, `capacity: <line>`.
-  Without the flag there is no capacity card or line.
+- `--capacity <path>/capacity.sh` (herr-nilsson's, beside its skill): runs it with the GitHub refresh. The screen
+  does not show it: `snapshot` prints its line as its second line, `capacity: <line>`, and herr-nilsson's digest reads
+  its hold.
+- `--slots <path>/slots.ts` (Pibbi's `scripts/slots.ts`): the slots card and the work order (see What it shows), by
+  running `slots.ts status --json` and `slots.ts order --json --repo <repo>` with `node` on each GitHub refresh, never
+  more often (`order` reads GitHub). Without the flag, the `scripts/slots.ts` of the Pibbi that `--capacity`'s script
+  is in; with neither there is no card and no order.
 - `--remind <duration>` (default `2h`; `0` turns reminders off): how often the board reminds you about the top
   waiting item; a red one every 15 minutes, or every `--remind` if that is shorter. See Pings.
 
@@ -68,8 +72,8 @@ file, so a restart neither repeats nor silences a reminder; without `--decisions
   --sessions <agent dir>/herr-nilsson/<owner_repo>.sessions.json
 ```
 
-Loads the board once (files, herdr, GitHub, capacity) and prints it as Markdown, one `##` heading per section, without
-colour or scrolling, then exits. It keeps what the screen leaves out for agents: the capacity and `merge mode:` lines
+Loads the board once (files, herdr, GitHub, capacity, slots and order) and prints it as Markdown, one `##` heading per section, without
+colour or scrolling, then exits. It keeps what the screen leaves out for agents: the capacity, `slots:` and `merge mode:` lines
 instead of the dashboard, each kid's issue, state, PR, ask and next step on its tab, an **Open PRs** section (every
 open PR with its states and owner, marked by its most pressing state: `◌` draft, `✘` conflicts or CI failing, `✎`
 changes requested or open threads, `⏸` held for verification, `⇶` queued, `◐` CI running, `↓` behind main, `✔` ready), a **Plan ahead** section (plan steps as written) and a
@@ -87,9 +91,10 @@ board files: the goal (`snapshot` only), the merge mode, what waits on you, the 
 At the top, a dashboard: two cards stacked on the left and the **Pull requests** column on the right; on a pane under
 about 90 columns the cards sit side by side (one to a row when very narrow) with Pull requests below them:
 
-- **Capacity** (with `--capacity`): the verdict, `● go` green or `▲ hold` red with its reasons, and bars for heavy
-  slots busy (`+n` waiting), CPU pressure, memory in use with the GB free, and implementation sessions against their
-  ceiling (`specs k/max`, max the session cap; a done or idle one counts only while its spec PR is open or its issue is on `plan`); green, yellow when close, red at capacity.sh's default limits (`specs`: at the session cap in force). A line it cannot parse shows as is.
+- **Slots** (with `--slots` or `--capacity`): used and total spec, agent and heavy slots, yellow when full, and the
+  limit on unfinished specs, as `unfinished <used>/<limit>` once the command counts them, else `unfinished limit
+  <limit>`. A command that fails or is missing is one `✘ error` line in the card; the slots it could still read and the
+  last order stay.
 - **Actions**: the repo's GitHub Actions runs worth a look, counted in its title (`✘` failing, `▲` slow, `◌` queued,
   `●` running; `✔ quiet` when none), then up to 6 of them, `+n more` past that: failures first (newest first: a
   `failure`, `timed_out` or `startup_failure` run under 24h old whose workflow has not run again since on the same PR,
@@ -149,10 +154,18 @@ ones go on the `plan`.
   dimmed `+n` for more sessions on it and what it waits on: `with you: <action>` (and a yellow `▶` before it) when a
   waiting row is about it, `not ready for you: <action>` when that row is not ready, `finished, close the tab`, `agent gone`, `idle, not in Waiting on you`, `waits on you, not in Waiting on you` or a red
   `unaccounted: no owner` for a tab without an owner (Watch), and its `upcoming` item's gate and afters, else
-  `← <waits_for>`. A sub-issue with a session, a PR or a waiting row, or one under it with these, nests under its
+  `← <waits_for>`. A sub-issue with a session, a PR, a waiting row or a place in the order, or one under it with these, nests under its
   parent with tree branches (`├─ `, `└─ `), dimmed when closed; the others only count in its progress. `i` shows a line
-  in full: the issue and title, its progress, every session's name and tab, the PR's number and state and what it waits
-  on; `M` quotes the same to herr-nilsson.
+  in full: the issue and title, its progress, every session's name and tab, the PR's number and state, what it waits
+  on and its place's reason; `M` quotes the same to herr-nilsson.
+
+  **The order** (with the slots) is on the same lines, so nothing is listed twice. A first column has each issue's
+  place, `1` first, or `–` when it waits, and the dimmed text starts with `slots.ts`'s own reason: why it stands there,
+  or what it waits for (a slot, a lock and its holder, a blocker, a hold, a missing Priority or the limit on
+  unfinished specs, as far as the command says them); on a line with `▶`, what waits on you comes first. Within a level
+  the issues stand in the order's sequence. Those marked next stand first, under **Next**, their number yellow (a
+  marked sub-issue stays under its parent). An issue of the order that is not on the project board is listed under the
+  Priority the order counts for it.
 
   A session belongs to an issue on the board through its sessions-file entry's `issue`, else the ticket its tab
   label leads with, else an issue its PR closes (closing references: `Closes #n`), else a ticket its label or its
@@ -317,6 +330,7 @@ machine whose logs cannot be read.
 | Key | Does |
 |---|---|
 | `j` `k` / arrows, `ctrl+d` `ctrl+u`, `g` `G` | Move |
+| `n` | On a line the order has whose item has not started: mark it next, so it stands first (`slots.ts next <issue> --repo <repo>`, the command herr-nilsson runs); on a marked one, take the mark off (`unnext`). A mark ends when the item starts |
 | `enter` / `l` | Focus the row's herdr tab (one on another machine: says where); a row with no session tab does nothing |
 | `e` | Enqueue the PR: runs the merge-train skill's `ready-gate.sh --yes <N>` (beside `--train`'s script), your yes overriding the merge mode and a `- hold:`, and shows its outcome line (`queued`, `not-ready` with what is missing, `verify`) |
 | `x` | Dequeue the PR: turns auto-merge off (`gh pr merge <N> --disable-auto`), then sends `user: pulled #N off the train (auto-merge off); it is back with you` to the PR's owner |
