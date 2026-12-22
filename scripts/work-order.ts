@@ -85,9 +85,8 @@ function reach(edges: Map<number, number[]>, from: number[]): Set<number> {
 
 const add = (map: Map<number, number[]>, key: number, value: number) => map.set(key, [...(map.get(key) ?? []), value]);
 
-export function orderWork(input: WorkInput): WorkOrder {
-	const { repo, priorityField, marks, holds, pause, now } = input;
-	const issues = new Map(input.issues.map((i) => [i.number, i]));
+/** Which issues are tickets of a spec: `specParent` is a ticket's spec, `owner` the issue of the repo listed for `n`. */
+export function specs(repo: string, issues: Map<number, Issue>) {
 	const specParent = ({ parent }: Issue) =>
 		parent?.open && (parent.labels.includes(READY) || (same(parent.repo, repo) && issues.get(parent.number)?.started)) ? parent : null;
 	/** The issue that is listed for `n`: its spec, else itself. */
@@ -95,6 +94,13 @@ export function orderWork(input: WorkInput): WorkOrder {
 		const spec = specParent(issues.get(n)!);
 		return spec && same(spec.repo, repo) && issues.has(spec.number) ? owner(spec.number) : n;
 	};
+	return { specParent, owner };
+}
+
+export function orderWork(input: WorkInput): WorkOrder {
+	const { repo, priorityField, marks, holds, pause, now } = input;
+	const issues = new Map(input.issues.map((i) => [i.number, i]));
+	const { specParent, owner } = specs(repo, issues);
 
 	const blocks = new Map<number, number[]>();
 	for (const issue of issues.values()) {
@@ -194,7 +200,7 @@ export function orderWork(input: WorkInput): WorkOrder {
 }
 
 /** The file's text; undefined when there is none. Any other failure throws: a mark or a pause must not go unseen. */
-function readIfThere(file: string): string | undefined {
+export function readIfThere(file: string): string | undefined {
 	try {
 		return readFileSync(file, "utf8");
 	} catch (error) {
@@ -371,7 +377,7 @@ export function readWork(repo: string): { repo: string; priorityField: boolean; 
 	return { repo: read[0].nameWithOwner, priorityField, issues };
 }
 
-function originRepo(): string {
+export function originRepo(): string {
 	const git = spawnSync("git", ["remote", "get-url", "origin"], { encoding: "utf8" });
 	const repo = /[:/]([^/:]+\/[^/]+?)(\.git)?$/.exec(git.stdout?.trim() ?? "")?.[1];
 	if (!repo) throw new Error("no origin remote here: name the repo with --repo <owner/name>");
