@@ -13,7 +13,7 @@
 
 ## Next step
 
-Verify gate on the whole diff (hold a heavy slot), fix findings, delete this file, rewrite the PR body, CI, ready gate. Draft PR: #528.
+Verify gate round 1 reviewed the whole diff at 8f97438: 12 findings, being fixed on branch `483-review-fixes` (the rollout on another machine is left to #547). Then: full check through `heavy`, one reviewer on the changes since that commit, delete this file, rewrite the PR body and post the report, CI, ready gate. Draft PR: #528.
 
 ## Open decisions
 
