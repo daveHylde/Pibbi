@@ -7,7 +7,7 @@
  * to 200 characters), which `/retro flush` reads to turn repeats into checks;
  * and a `tool_error` line carries `detail`, the first 100 characters of the
  * failing call's command (less a leading environment prefix) or input, and `error`, the last 100
- * characters of its result, both with secret shapes masked, which `/retro note`'s friction summary
+ * characters of its result, both with secret shapes and email addresses masked, which `/retro note`'s friction summary
  * (`scripts/friction-summary.ts`) groups into repeated failures.
  *
  * Kinds: `tool` (call by name), `tool_error`, `skill` (a SKILL.md read or a
@@ -41,16 +41,21 @@ const MAX_FINDING_CHARS = 200;
 /** A `tool_error` line keeps this many characters each of the failing input (`detail`) and of the end of its error (`error`). */
 const MAX_DETAIL_CHARS = 100;
 /**
- * Secret shapes masked in a `tool_error` detail, applied in order. Clibbi's list is identical:
+ * Secret shapes and email addresses masked in a `tool_error` line, applied in order; a quoted value
+ * under a `:` goes first, before another mask can eat its closing quote. Clibbi's list is identical:
  * change both together.
  */
 const SECRET_MASKS: Array<[RegExp, string]> = [
+	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)(?:\\?["'])?[ \t]*:\s*)(\\"(?:\\\\\\.|\\\\|\\[^"\\\n]|[^"\\\n])*(?:\\")?|"(?:\\[\s\S]|[^"\\])*"|"[^\n]*|'(?:''|\\.|[^'\\])*'|'[^\n]*)/gi, "$1***"],
 	[/\bBearer\s+\S+/gi, "Bearer ***"],
 	[/(\/\/[^\s:/@]+):[^\s@/]+@/g, "$1:***@"],
 	[/\b(ghp_|gho_|ghs_|github_pat_|sk-|xox)[A-Za-z0-9_-]+/g, "$1***"],
 	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)=)("[^"]*"|'[^']*'|\S+)/gi, "$1***"],
 	[/(--password)(\s+|=)("[^"]*"|'[^']*'|\S+)/gi, "$1$2***"],
 	[/(^|\s)-p("[^"]*"|'[^']*'|\S+)/g, "$1-p***"],
+	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)\\?["']\s*:\s*)[^\s"'\\{}\[\],][^\s,{}\[\]]*/gi, "$1***"],
+	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)[ \t]*:[ \t]+)(?:Bearer[ \t]+)?[^\s"'\\{}\[\]]\S*/gi, "$1***"],
+	[/[\w.+-]{1,64}@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}/g, "<address>"],
 ];
 
 /** One shell word's value the prefix parser is sure of: no command substitution, no unclosed quote. */
