@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { tmpDir } from "./sandbox.ts";
 
 // herr-nilsson's capacity.sh against a fake /proc, heavy dir, heavy log, cgroup and `herdr agent list` output.
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson/capacity.sh");
@@ -53,6 +54,16 @@ function run(fake: Fake, env: Record<string, string> = {}, args: string[] = [], 
 	fs.rmSync(T, { recursive: true, force: true });
 	return { out: r.stdout.trim(), code: r.status, err: r.stderr };
 }
+
+// The same default as `heavy`'s: 4 slots from 24 threads, else 2.
+test("capacity.sh counts heavy's default slots from the thread count when HEAVY_SLOTS is unset", () => {
+	for (const [threads, slots] of [[23, 2], [24, 4], [64, 4]]) {
+		const bin = tmpDir("capacity-nproc-");
+		fs.writeFileSync(path.join(bin, "nproc"), `#!/bin/sh\necho ${threads}\n`, { mode: 0o755 });
+		const r = run({ psi: 5 }, { HEAVY_SLOTS: "", PATH: `${bin}:${process.env.PATH}` });
+		assert.match(r.out, new RegExp(`^heavy 0/${slots} busy`), `${threads} threads`);
+	}
+});
 
 const job = (at: string, waited: number) => `2026-12-19 ${at} slot=1 others=0 waited=${waited}s ran=20s exit=0 cwd=/r cmd=x`;
 

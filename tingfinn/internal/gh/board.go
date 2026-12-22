@@ -16,7 +16,7 @@ const projectsQuery = `query($owner:String!,$name:String!){repository(owner:$own
 const boardQuery = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){` +
 	`projectV2(number:$number){items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{content{... on Issue{` +
 	`number title state repository{nameWithOwner} parent{number} subIssuesSummary{total completed} ` +
-	`labels(first:100){nodes{name}} subIssues(first:50){nodes{number title state}} ` +
+	`labels(first:100){nodes{name}} blockedBy(first:50){nodes{number state repository{nameWithOwner}}} subIssues(first:50){nodes{number title state}} ` +
 	`issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue{name field{... on IssueFieldSingleSelect{name}}}}}}}}}}}}`
 
 type labels struct {
@@ -49,6 +49,15 @@ type boardIssue struct {
 		Completed int `json:"completed"`
 	} `json:"subIssuesSummary"`
 	Labels    labels `json:"labels"`
+	BlockedBy struct {
+		Nodes []struct {
+			Number     int    `json:"number"`
+			State      string `json:"state"`
+			Repository struct {
+				NameWithOwner string `json:"nameWithOwner"`
+			} `json:"repository"`
+		} `json:"nodes"`
+	} `json:"blockedBy"`
 	SubIssues struct {
 		Nodes []struct {
 			Number int    `json:"number"`
@@ -121,6 +130,16 @@ func (c *Client) PriorityBoard(ctx context.Context) ([]forge.Issue, error) {
 				Done: b.SubIssuesSummary.Completed, Total: b.SubIssuesSummary.Total, Labels: b.Labels.names()}
 			if b.Parent != nil {
 				i.Parent = b.Parent.Number
+			}
+			for _, o := range b.BlockedBy.Nodes {
+				if o.State != "OPEN" {
+					continue
+				}
+				ref := "#" + strconv.Itoa(o.Number)
+				if o.Repository.NameWithOwner != b.Repository.NameWithOwner {
+					ref = o.Repository.NameWithOwner + ref
+				}
+				i.Blockers = append(i.Blockers, ref)
 			}
 			for _, v := range b.IssueFieldValues.Nodes {
 				if v.Field.Name == "Priority" {

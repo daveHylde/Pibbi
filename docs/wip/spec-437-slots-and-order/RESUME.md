@@ -48,3 +48,11 @@
 - The waiting line and its ranking are built once, in #440, for heavy and agents; #441 uses it.
 - GitHub fails on Jobbi when a project is asked for its Priority field by name (`projectV2.field(name:)`): list the fields. `fieldValueByName` on an item works.
 - #473 and #474 sit on #421's branch: once #421 is squashed into main, merge main in, set the base to main and run the gate on their own diff.
+- spec408-owner has #475: Priority from the project board in dispatch.sh, priority-card.md and the digest, a PR of its own after #421 and #474, built on branch 472-project-priority. Leave those files alone; never rebase or delete that branch before #475 has moved off it. #444 and #446 change the same files: check #475's state before briefing them.
+- #421's gate fixes also touch tingfinn/internal/gh/board.go: merge its branch into 472-project-priority when spec408-owner mails that they are pushed. #421's branch stays until #473 and #474 point at main.
+- Draft PR #476, based on #421's branch until that merges. Tick its ticket list when a ticket lands.
+- Mail herr-nilsson `progress: <one line>` when a ticket lands, the PR merges or the plan changes, nothing smaller. Priority, order and resources across specs come from it. David's questions open in this tab.
+- #446 also covers the line of command, the `progress:` mail and a spec session updating its own board rows (comment on the issue). It needs #410's board commands from #421.
+- Merge order (herr-nilsson, 22 December): #421, #461, #473, #474, #475, #460; #434 whenever ready. One not ready at its turn is passed. So have #473 and #474 through the gate quickly once #421 is in. This spec's PR comes after them.
+- #461 changes how mail reaches a session's input field: #441 tells David's typing from mail, so read #461 before its build.
+- Before a ticket subagent: `HEAVY_SLOTS=4 CAPACITY_RESERVE_PCT=0 capacity.sh --ticket`. Only CPU, memory or a pause stops one. A hold for the heavy line or the usage window, also a full one, does not (David never judges on AI usage). Always set Sonnet 5.6 explicitly; reviews stay on Opus.

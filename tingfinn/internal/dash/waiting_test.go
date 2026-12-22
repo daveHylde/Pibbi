@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -579,5 +580,32 @@ func TestUpcomingRootNotReady(t *testing.T) {
 	}
 	if s := m.Snapshot(); !strings.Contains(s, "not ready for you") {
 		t.Errorf("the tree does not say so:\n%s", s)
+	}
+}
+
+// With no board (a decisions file that is not JSON) herdr's rows are still
+// drawn: every key works on them, and an answer goes to herr-nilsson alone.
+func TestKeysWithoutABoard(t *testing.T) {
+	m, h := waitTest(t, 160, false)
+	if err := os.WriteFile(m.ov.decisions, []byte(`{`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.ovFiles(true)
+	m.ovRebuild()
+	if m.ov.doc != nil {
+		t.Fatal("the board still reads")
+	}
+	i := slices.IndexFunc(m.rows, func(r ovRow) bool { return r.sel && r.wait != nil })
+	if i < 0 {
+		t.Fatalf("no waiting row:\n%s", screenText(m))
+	}
+	for _, k := range []string{"i", "esc", "M", "esc", "t", "esc", "e", "n", "x", "n", "?", "esc", "enter", "w", "hi", "esc", "a"} {
+		m.cur = i
+		key(t, m, k)
+	}
+	key(t, m, "yes")
+	key(t, m, "ctrl+s")
+	if !h.has("agent prompt herr-nilsson-r user answers ▶ ") {
+		t.Errorf("herr-nilsson was not told: %v", h.calls)
 	}
 }

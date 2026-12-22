@@ -23,7 +23,7 @@
 #
 # Where it reads (override for tests): CAPACITY_PROC (/proc: pressure/cpu, meminfo, locks), CAPACITY_HEAVY_DIR
 # (/run/heavy when it exists, else ${XDG_RUNTIME_DIR}/heavy: slot.N and queue, flocked by `heavy`), CAPACITY_HEAVY_LOG
-# (${XDG_STATE_HOME:-~/.local/state}/heavy/jobs.log), HEAVY_SLOTS (2), CAPACITY_CGROUP (the user's agents.slice),
+# (${XDG_STATE_HOME:-~/.local/state}/heavy/jobs.log), HEAVY_SLOTS (as heavy: 4 from 24 threads, else 2), CAPACITY_CGROUP (the user's agents.slice),
 # CAPACITY_ORDERS (the orders file), CAPACITY_AGENTS (a file standing in for `herdr agent list` output), CAPACITY_PRS
 # (one for `gh pr list --state open --json headRefName`; unreadable, every session counts), CAPACITY_DECISIONS
 # (herr-nilsson's decisions file, default <owner_repo>.decisions.json beside the orders file), CAPACITY_NOW (epoch seconds, default now),
@@ -42,7 +42,7 @@ uid=$(id -u)
 proc=${CAPACITY_PROC:-/proc}
 hdir=${CAPACITY_HEAVY_DIR:-$([ -e /run/heavy ] && echo /run/heavy || echo "${XDG_RUNTIME_DIR:-/run/user/$uid}/heavy")}
 hlog=${CAPACITY_HEAVY_LOG:-${XDG_STATE_HOME:-$HOME/.local/state}/heavy/jobs.log}
-slots=${HEAVY_SLOTS:-2}
+slots=${HEAVY_SLOTS:-$(($(nproc) >= 24 ? 4 : 2))}
 cgroup=${CAPACITY_CGROUP:-/sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service/agents.slice}
 now=${CAPACITY_NOW:-$(date +%s)}
 psi_max=${CAPACITY_PSI_MAX:-60}
