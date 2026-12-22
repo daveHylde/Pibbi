@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Ready gate: decides what happens to a PR its author reports ready, without a model.
 #   ready-gate.sh [--yes | --approved <change>] <pr>
-# Run from the repo's checkout. --yes is the user's override of the merge mode and of a hold (tingfinn's `e`); it never passes
-# needs-human or a PR that is not ready. --approved is the user's approval in a verify round, <change> the id that round's
-# `verify` line gave: it answers the merge mode's question, never a hold, and is kept in the train's state dir. A PR that is
+# Run from the repo's checkout. --yes is the user's override of the merge mode, of a hold and of a merge order (tingfinn's `e`);
+# it never passes needs-human or a PR that is not ready. --approved is the user's approval in a verify round, <change> the id that round's
+# `verify` line gave: it answers the merge mode's question, never a hold or a merge order, and is kept in the train's state dir. A PR that is
 # another change by then, or later, gets needs-human back. One stdout line, its first word the outcome, and an exit code:
 #   0 queued #N      CI green, no unresolved thread, the mode allows it: `gh pr merge <N> --squash --auto` ran
 #   1 not-ready #N   lists the failing, pending or missing CI runs (ci-green.sh) and the unresolved thread count
@@ -13,6 +13,9 @@
 #                    <n> is looked up in the PR's repo, only when no closed issue has that number
 #   5 held #N        it touches a path a `- hold: <path globs> <reason>` line in herr-nilsson's standing orders names;
 #                    nothing is queued, whatever the mode
+#   6 waiting #N     an `- order:` line puts it after a PR that can still land and shares a file or a live system with it
+#                    (order.sh); nothing is queued, whatever the mode, and the wait is noted in the train's state dir,
+#                    where the merge train rechecks it. Any other outcome of a later run drops the note
 #   2                bad arguments, or gh, the queue or the mail failed, or the standing orders cannot be read
 # The merge mode is merge_mode.mode in <agent dir>/herr-nilsson/<owner_repo>.decisions.json (<agent dir> is
 # ${PI_CODING_AGENT_DIR:-~/.pi/agent}); no file or no mode reads as none. safe-only's risky paths are built in
@@ -21,6 +24,7 @@
 # `.`; `*` crosses `/`, and a directory covers what is in it. A hold with no such word holds every PR.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$here/pr-lib.sh"
 mail="$here/../herr-nilsson/mail.sh"
 
 usage() { echo "usage: ready-gate.sh [--yes | --approved <change>] <pr>" >&2; exit 2; }
@@ -50,23 +54,11 @@ risky() {
   esac
 }
 
-# listable: exit 2 for a PR with more files than GitHub lists, 3000; it cuts the list there without an error.
-listable() {
-  [ "$(jq -r '.changedFiles // 0' <<<"$view")" -le 3000 ] || { echo "#$pr changes more files than GitHub lists (3000)" >&2; exit 2; }
-}
-
-# files_of: the PR's paths in $files, a renamed file's old one too. Not `gh pr diff`, which fails on a very large diff.
-files_of() {
-  listable
-  files=$(gh api --paginate "repos/$repo/pulls/$pr/files?per_page=100" --jq '.[] | .filename, .previous_filename // empty') ||
-    { echo "cannot list #$pr's files" >&2; exit 2; }
-}
-
 # change_of: a hash of the PR's diff without its line numbers: new work changes it; merging the base branch does so only
 # when that touched the lines around the PR's own.
 # GitHub sends no patch for a binary or very large file, so that file's blob counts instead.
 change_of() {
-  listable
+  listable "$pr" "$(jq -r '.changedFiles // 0' <<<"$view")"
   gh api --paginate "repos/$repo/pulls/$pr/files?per_page=100" --jq '.[] | [.filename, .previous_filename, .status,
     (if .patch then [.patch | split("\n")[] | select(startswith("@@") | not)] else .sha end)] | tojson' | sha256sum | cut -c1-12
 }
@@ -95,6 +87,9 @@ held_by() {
 }
 
 repo=$(gh repo view --json nameWithOwner -q .nameWithOwner) && [ -n "$repo" ] || { echo "not a GitHub repo checkout" >&2; exit 2; }
+# This run's outcome replaces an earlier one's noted merge-order wait.
+state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
+rm -f "$state/waiting-$pr"
 # gh writes a usage hint on stderr when an agent calls `gh pr view`: its stderr is shown only when it fails.
 errors=$(mktemp) || exit 2
 trap 'rm -f "$errors"' EXIT
@@ -103,7 +98,6 @@ view=$(gh pr view "$pr" --json title,url,headRefName,labels,closingIssuesReferen
 
 # An approval outlives this run, a hold, a red check and a pull from the train. The PR no longer being the approved change
 # puts needs-human back, before anything can queue it.
-state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
 approval=$state/approved-$pr
 flagged=""
 if [ -n "$approved" ] || [ -e "$approval" ]; then
@@ -125,10 +119,7 @@ case $? in
   2) echo "${ci//$'\n'/, }" >&2; exit 2 ;; # gh failed: no verdict on CI
   *) missing+=("CI: ${ci//$'\n'/, }") ;;
 esac
-open=$(gh api graphql -F owner="${repo%/*}" -F name="${repo#*/}" -F number="$pr" -f query='
-  query($owner: String!, $name: String!, $number: Int!) {
-    repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes { isResolved } } } }
-  }' --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)] | length') || { echo "cannot read #$pr's review threads" >&2; exit 2; }
+open=$(open_threads "$pr") || exit 2
 [ "$open" = 0 ] || missing+=("$open unresolved review threads")
 if [ ${#missing[@]} -gt 0 ]; then
   msg=$(printf '%s; ' "${missing[@]}")
@@ -137,16 +128,7 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 
 # needs-human on the PR, an issue it closes or its spec issue: the user verifies it first, whatever the mode.
-# One issue a word: #n in the PR's repo, owner/repo#n elsewhere.
-issues=$(jq -r --arg repo "$repo" '[.closingIssuesReferences[] | {n: .number, repo: "\(.repository.owner.login)/\(.repository.name)"}] as $closed
-  | ($closed[] | "\(if .repo == $repo then "" else .repo end)#\(.n)"),
-    (.headRefName | capture("^spec/(?<n>[0-9]+)-").n | select(tonumber | IN($closed[].n) | not) | "#\(.)")' <<<"$view" | sort -u)
-[ -n "$flagged" ] || flagged=$(jq -r 'if any(.labels[]; .name == "needs-human") then "the PR" else empty end' <<<"$view")
-for issue in $issues; do
-  other=${issue%#*}
-  labels=$(gh issue view "${issue#*#}" ${other:+-R "$other"} --json labels -q '.labels[].name') || { echo "cannot read issue $issue" >&2; exit 2; }
-  grep -qx needs-human <<<"$labels" && flagged="${flagged:+$flagged, }issue $issue"
-done
+[ -n "$flagged" ] || flagged=$(needs_human "$view") || exit 2
 if [ -n "$flagged" ]; then
   change=$(change_of) || { echo "cannot read #$pr's change" >&2; exit 2; }
   echo "verify #$pr: needs-human on $flagged; run your verify round on change $change, nothing was queued"
@@ -157,7 +139,7 @@ board="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo//\//_}"
 decisions=$board.decisions.json
 if [ $yes = 0 ] && [ -e "$board.orders.md" ]; then
   holds=$(sed -nE 's/^[-*] *hold: */hold: /p' "$board.orders.md") || { echo "cannot read the standing orders" >&2; exit 2; }
-  [ -z "$holds" ] || files_of
+  [ -z "$holds" ] || files=$(files_of "$pr" "$(jq -r '.changedFiles // 0' <<<"$view")") || exit 2
   while read -r hold; do
     if [ -n "$hold" ] && held_by "${hold#hold:}" "$files"; then
       kept=""
@@ -167,13 +149,23 @@ if [ $yes = 0 ] && [ -e "$board.orders.md" ]; then
     fi
   done <<<"$holds"
 fi
+if [ $yes = 0 ]; then
+  wait=$("$here/order.sh" "$pr") || exit 2
+  if [ -n "$wait" ]; then
+    { mkdir -p "$state" && echo "$wait" >"$state/waiting-$pr"; } || { echo "cannot note #$pr's wait" >&2; exit 2; }
+    kept=""
+    [ -z "$approved" ] || kept="its approval is kept, "
+    echo "waiting #$pr: $wait; ${kept}nothing was queued"
+    exit 6
+  fi
+fi
 mode=$(jq -r '.merge_mode.mode // "none"' "$decisions" 2>/dev/null) || mode=none
 ask=""
 if [ $yes = 0 ] && [ -z "$approved" ]; then
   case $mode in
     all) ;;
     safe-only)
-      files_of
+      files=$(files_of "$pr" "$(jq -r '.changedFiles // 0' <<<"$view")") || exit 2
       hits=$(while read -r f; do [ -n "$f" ] && risky "$f" && echo "$f"; done <<<"$files" | paste -sd ' ')
       [ -z "$hits" ] || ask="safe-only, it touches $hits"
       ;;

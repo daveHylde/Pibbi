@@ -26,6 +26,7 @@ case "$1 $2" in
     [ -f "$T/gh/fail-view" ] && { echo "GraphQL: Could not resolve to a PullRequest" >&2; exit 1; }
     f="view-$3.json" ;;
   "run list") [ -f "$T/gh/fail-runs" ] && exit 1; f=runs.json ;;
+  "pr checks") [ -f "$T/gh/fail-checks" ] && exit 1; f="checks-$3.json" ;;
   "api graphql") f=threads.json ;;
   "issue view") f="issue-${other:+${other//\//_}-}$3.json" ;;
   "api --paginate")
@@ -58,6 +59,7 @@ ready_pr() {
   echo '[{"databaseId":1,"workflowName":"CI","status":"completed","conclusion":"success","createdAt":"2026-12-20T10:00:00Z"}]' >"$T/gh/runs.json"
   threads true true
   echo docs/a.md >"$T/gh/files-$n.txt"
+  echo '[{"bucket":"pass"}]' >"$T/gh/checks-$n.json"
   echo '{"labels":[]}' >"$T/gh/issue-7.json"
 }
 
@@ -601,4 +603,62 @@ test_a_verify_round_needs_a_change_it_can_read() {
   : >"$T/gh/fail-files"
   run_gate 12
   [ "$CODE" = 2 ] && [[ $OUT == *"cannot read #12's change"* ]] || fail "exit $CODE: $OUT"
+}
+
+# ordered: the standing orders put PR 9, open and sharing docs/a.md, before PR 12
+ordered() {
+  ready_pr 9 feat/9
+  jq '.state = "OPEN" | .isDraft = false | .mergeable = "MERGEABLE"' "$T/gh/view-9.json" >"$T/v" && mv "$T/v" "$T/gh/view-9.json"
+  printf '%s\n' '- order: #9 #12 docs' >"$T/agent/herr-nilsson/o_r.orders.md"
+}
+note() { cat "$T/state/merge-train/o_r/waiting-12" 2>/dev/null; }
+
+test_waits_for_its_turn_in_a_merge_order_and_notes_it() {
+  setup_gate
+  ordered
+  mode none
+  run_gate 12
+  [ "$CODE" = 6 ] || fail "exit $CODE, not waiting (6): $OUT"
+  [ "$OUT" = "waiting #12: after #9 (shares docs/a.md); nothing was queued" ] || fail "said: $OUT"
+  queued && fail "queued a PR before its turn"
+  [ -z "$(inbox)" ] || fail "asked before its turn: $(inbox)"
+  [ "$(note)" = "after #9 (shares docs/a.md)" ] || fail "note: $(note)"
+}
+
+test_yes_passes_a_merge_order_and_drops_the_note() {
+  setup_gate
+  ordered
+  run_gate 12
+  run_gate --yes 12
+  [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
+  queued || fail "did not queue"
+  [ -z "$(note)" ] || fail "kept the note: $(note)"
+}
+
+test_an_approval_does_not_pass_a_merge_order() {
+  setup_gate
+  ordered
+  echo docs/a.md >"$T/gh/files-12.txt"
+  run_gate 12
+  : >"$T/gh.log"
+  echo '{"labels":[{"name":"needs-human"}]}' >"$T/gh/issue-7.json"
+  run_gate 12
+  [ "$CODE" = 4 ] || fail "exit $CODE, not verify (4): $OUT"
+  [ -z "$(note)" ] || fail "a verify run kept the note"
+  local change
+  change=$(sed -nE 's/.* on change ([0-9a-f]+),.*/\1/p' <<<"$OUT")
+  echo '{"labels":[]}' >"$T/gh/issue-7.json"
+  run_gate --approved "$change" 12
+  [ "$CODE" = 6 ] || fail "exit $CODE, not waiting (6): $OUT"
+  [ "$OUT" = "waiting #12: after #9 (shares docs/a.md); its approval is kept, nothing was queued" ] || fail "said: $OUT"
+}
+
+test_a_merge_order_that_cannot_be_judged_queues_nothing() {
+  setup_gate
+  ordered
+  touch "$T/gh/fail-files"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "exit $CODE: $OUT"
+  queued && fail "queued without knowing the order"
+  true
 }

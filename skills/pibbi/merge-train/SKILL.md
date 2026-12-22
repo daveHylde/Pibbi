@@ -24,8 +24,8 @@ nobody else pushes to it or runs `gh pr update-branch` on it.
 
 Under `/herr-nilsson`, `ready-gate.sh [--yes | --approved <change>] <N>` (beside this file, run from the repo's checkout) does step 1 and
 applies the run's merge mode, with no model: an implementation session runs it on its own PR, and tingfinn's `e` runs
-it with `--yes`, the user's override of the mode and of a hold. `--approved <change>` is the user's approval in a verify round, `<change>` the id its `verify` line gave: it answers the
-mode's question but never passes a hold, and the gate keeps it, so a later plain run needs no second yes, also after
+it with `--yes`, the user's override of the mode, of a hold and of a merge order. `--approved <change>` is the user's approval in a verify round, `<change>` the id its `verify` line gave: it answers the
+mode's question but never passes a hold or a merge order, and the gate keeps it, so a later plain run needs no second yes, also after
 a pull from the train. It covers only that change: after new work on the PR the gate puts `needs-human` back and says `verify`, whatever the mode. Merging the base branch in keeps it, unless that touched the
 lines around the PR's own. It reads the mode from `merge_mode.mode` in the decisions file,
 `<agent dir>/herr-nilsson/<owner_repo>.decisions.json` (no file or no mode counts as `none`). It prints one line whose
@@ -38,15 +38,22 @@ first word is the outcome, and exits with that outcome's code:
 | 3 | `decide #N: …` | mode `none` (or unset), or `safe-only` and the PR touches a risky path | it mailed `herr-nilsson-<repo>` `decide: merge #N? …`; wait for the yes |
 | 4 | `verify #N: … on change <change>…` | `needs-human` on the PR, on an issue it closes (read in its own repo; one elsewhere is named `issue owner/repo#n`) or on its spec issue (branch `spec/<n>-…`, looked up in the PR's repo when no closed issue has that number), or the PR is no longer the change the user approved, whatever the mode, `--yes` included | run your verify round, keeping `<change>` for `--approved`; nothing is queued |
 | 5 | `held #N: hold: <path globs> <reason>…` | the PR touches a path that a `- hold:` line in herr-nilsson's standing orders (`<owner_repo>.orders.md` beside the decisions file) names, whatever the mode or an approval, `--yes` excepted | nothing is queued, an approval is kept: it waits until the hold is lifted, then run the gate again |
+| 6 | `waiting #N: after #A (shares <files>)…`, or `(live: <system>)` | `order.sh` (beside this file) says a merge order puts it after a PR that can still land, whatever the mode or an approval, `--yes` excepted | nothing is queued, an approval is kept: end your turn; the train mails `your turn #N`, then run the gate again |
 | 2 | (stderr) | bad arguments, or `gh` (in `ci-green.sh` too), the queue or the mail failed, or the standing orders cannot be read | |
 
-Readiness is checked first, so `verify`, `held` and `decide` come only for a ready PR, in that order. `safe-only`'s risky paths are built in,
+Readiness is checked first, so `verify`, `held`, `waiting` and `decide` come only for a ready PR, in that order. `safe-only`'s risky paths are built in,
 with no per-repo override: migrations (`*migrat*`), CI config (`.github/`, `.gitlab-ci.yml`, `.circleci/`,
 `.buildkite/`, Azure Pipelines, Jenkinsfile), infra and deploy (`infra/`, `*deploy*`, Terraform, Bicep, `k8s/`,
 `helm/`, `charts/`, Dockerfiles, compose files), dependency manifests and lockfiles (npm, Bun, Yarn, pnpm, Go, Cargo,
 Python, Ruby, .NET, Maven, Gradle, Composer, Nix) and auth and secrets (`*auth*`, `*secret*`, `*credential*`,
 `*password*`, `.env` files, `.pem`, `.key`). The globs are in the script's `risky`. A deleted public API is not
 detected.
+
+A **merge order** is a standing-orders line, `- order: #A #B #C <reason>`, or `- order: #A #B live: <system> <reason>`
+for PRs that change the same live system. `order.sh <N>` prints what `#N` waits for: each earlier PR of such a line that
+can land soon (open, not a draft, not `needs-human`, not conflicting, no failed check, no unresolved thread) and shares
+a file with `#N` (a renamed file's old path counts), or whose line says `live:`. Any other earlier PR is passed. The
+gate notes a wait as `waiting-<N>` in the train's state dir, and drops the note when a later run of it ends otherwise.
 
 ## 2. Start the train
 
@@ -101,6 +108,8 @@ Reports arrive as messages `from merge-train (<repo>): …`, to the PR's owning 
 one naming herr-nilsson only after the sessions next, then its kid listing the PR or its branch, then the decisions file's `adopted`, then a `spec/<n>-…` branch's `spec<n>-owner`
 once it has claimed its inbox), else to `--notify`, else to `herr-nilsson-<repo>`: into the receiver's inbox (a session's `inbox`, else its `name`) when it has claimed one with herr-nilsson's `mail.sh claim`, else typed into its agent's pane (by its `name`) with `herdr agent prompt`. One refused while the receiver waits on its user is resent next round.
 
+- **your turn #N** (a PR the gate left `waiting`; each round the train runs `order.sh` for every note, and drops the
+  note of a merged or closed PR): nothing is left to wait for, so its owner runs the gate again. Told once.
 - **merged #N**: the work is done. Close the author's session and `wt remove` its worktree (`-D` after a squash merge).
 - **pulled #N** (auto-merge is now off, the train has moved on to the next PR): hand the PR back to its author with the
   reason, who owns the branch again until they report it ready and you queue it again (step 1). The reasons:

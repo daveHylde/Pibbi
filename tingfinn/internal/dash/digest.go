@@ -553,6 +553,9 @@ func (m *Model) sessionWaits(k nilsson.Kid, s sessions.Session, seen bool, pull 
 		if forUser || byItself && !pull.warn {
 			return fmt.Sprintf("PR #%d: %s", n, waits), false
 		}
+		if after := m.prSet().noted[n]; after != "" {
+			return fmt.Sprintf("PR #%d: waits for its turn, %s", n, after), false
+		}
 		if s.Log.Gate == "held" && s.Log.GatePR == n {
 			return fmt.Sprintf("PR #%d: the ready gate held it", n), false
 		}

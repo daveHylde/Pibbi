@@ -14,7 +14,7 @@ A part of [herr-nilsson's skill](./SKILL.md): read it before you act on mail fro
 - **`merged #N`** for a PR you own: note it in the ledger. **`pulled #N`**: ask about it with the train's reason, your recommendation a ticket on `plan` that fixes it (Questions no session owns).
 - **`incident:`**: tell the user at once; what they must do goes to a card or wizard in the owning session's tab, or a new one (Questions no session owns), and onto `waiting`.
 
-Send no mail for an acknowledgement or a status. A session whose last run failed on the quota or a rate limit (its pane screen shows it) is unreachable: mail it nothing more, since a rate-limited agent cannot be steered, and put the order in `<owner_repo>.orders.md` or tell the user.
+Send no mail for an acknowledgement or a status, or to order merges: that is an `- order:` line (orders.md, Standing orders), and no session is told to wait or that it is next. A session whose last run failed on the quota or a rate limit (its pane screen shows it) is unreachable: mail it nothing more, since a rate-limited agent cannot be steered, and put the order in `<owner_repo>.orders.md` or tell the user.
 
 ## Roll call
 

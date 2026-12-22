@@ -513,6 +513,7 @@ func TestMovesThatDoNotFitComeInTheNextDigest(t *testing.T) {
 }
 
 func TestADigestSaysWhatASessionWaitsOn(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	pr := []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", ChecksState: "pass", ReviewDecision: "CHANGES_REQUESTED"}}
 	for name, c := range map[string]struct {
 		set  func(o *digestOrg, s *sessions.Session)
@@ -521,6 +522,10 @@ func TestADigestSaysWhatASessionWaitsOn(t *testing.T) {
 		"the ready gate": {func(o *digestOrg, s *sessions.Session) {
 			o.m.ov.prs, s.Log.Gate, s.Log.GatePR = pr, "held", 42
 		}, "PR #42: the ready gate held it"},
+		"a merge order": {func(o *digestOrg, s *sessions.Session) {
+			o.m.ov.prs = pr
+			note(t, o.m.docRepo(), 42, "after #9 (shares a.go)")
+		}, "PR #42: waits for its turn, after #9 (shares a.go)"},
 		"the user's own tab": {func(o *digestOrg, s *sessions.Session) { o.m.ov.doc.Yours = []string{s.Tab} }, "the user: it is their own tab"},
 		"an entry of upcoming that covers it": {func(o *digestOrg, s *sessions.Session) {
 			o.m.ov.doc.Upcoming = []nilsson.Upcoming{{Issue: 6, What: "#6 Login", Also: []int{7}, WaitsFor: "the schema"}}

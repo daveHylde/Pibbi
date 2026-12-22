@@ -2,6 +2,7 @@ package dash
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -458,4 +459,40 @@ func TestATabProblemIsKeptWhileItsMachineCannotBeRead(t *testing.T) {
 	o.m.ov.tabs["Remote"], o.m.ov.herdrErr = tabs, map[string]string{}
 	o.quiet(time.Minute, "back, and told 6 min ago")
 	o.tells(9*time.Minute, "told once before, first 15 min ago")
+}
+
+// A merge order the ready gate noted in the train's state dir is a wait that
+// ends by itself, and only for as long as the note is there.
+func TestANotedMergeOrderWaitIsLegitimateOnlyWhileTheNoteExists(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	o := newOrg(t)
+	o.m.ov.prs = []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", ChecksState: "pass"}}
+	o.round.Sessions = []sessions.Session{worker("idle", o.now)}
+	o.round.Sessions[0].Log.Gate, o.round.Sessions[0].Log.GatePR = "waiting", 42
+	path := note(t, "o/r", 42, "after #9 (shares a.go)")
+	if got := o.after(0); len(got) != 0 {
+		t.Fatalf("raised at once: %q", got)
+	}
+	if got := o.after(time.Hour); len(got) != 0 {
+		t.Fatalf("raised while the note exists: %q", got)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := o.after(time.Hour); !strings.Contains(strings.Join(got, "\n"), "idle") {
+		t.Fatalf("not raised once the note is gone: %q", got)
+	}
+}
+
+// note writes the ready gate's note of pr's merge-order wait, as the gate does.
+func note(t *testing.T, repo string, pr int, after string) string {
+	t.Helper()
+	path := filepath.Join(nilsson.TrainDir(repo), fmt.Sprintf("waiting-%d", pr))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(after+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

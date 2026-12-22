@@ -2,6 +2,8 @@ package dash
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -21,12 +23,18 @@ type prSet struct {
 	queued map[int]bool // auto-merge on or in the train's queue
 	shown  map[int]bool
 	read   bool // the open PRs were read once: else no session reads as having none
+	// noted is each open PR's merge-order wait while the ready gate's note of it is in the train's state dir.
+	noted map[int]string
 }
 
 func (m *Model) prSet() *prSet {
-	s := &prSet{prs: m.ov.prs, queued: map[int]bool{}, shown: map[int]bool{}, read: m.ov.prs != nil || m.ov.prsRead}
+	s := &prSet{prs: m.ov.prs, queued: map[int]bool{}, noted: map[int]string{}, shown: map[int]bool{}, read: m.ov.prs != nil || m.ov.prsRead}
 	for _, p := range m.ov.prs {
 		s.queued[p.Number] = p.AutoMerge || m.onTrain(p)
+		// No note reads as no wait.
+		if b, err := os.ReadFile(filepath.Join(nilsson.TrainDir(m.docRepo()), fmt.Sprintf("waiting-%d", p.Number))); err == nil {
+			s.noted[p.Number] = oneLine(strings.TrimSpace(string(b)))
+		}
 	}
 	return s
 }

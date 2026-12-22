@@ -48,7 +48,7 @@ type Log struct {
 	ErrorAt  time.Time `json:"error_at"`
 	Decide   string    `json:"decide,omitempty"` // the question it mailed; "" once answered
 	DecideAt time.Time `json:"decide_at"`
-	Gate     string    `json:"gate,omitempty"` // the ready gate's last outcome: queued, held, decide, verify or not-ready
+	Gate     string    `json:"gate,omitempty"` // the ready gate's last outcome: queued, held, waiting, decide, verify or not-ready
 	GatePR   int       `json:"gate_pr,omitempty"`
 
 	Calls  map[string]call      `json:"calls,omitempty"`  // tool calls with no result yet, by id
@@ -244,7 +244,7 @@ var (
 	sendsMail = regexp.MustCompile(`(?s)(?:mail\.sh["']?\s+send|agent\s+prompt)\s+\S+.*?\b(decide:.*)`)
 	bgStarted = regexp.MustCompile(`^(?:Command running in background with ID: |Async agent launched[\s\S]*?\nagentId: )([A-Za-z0-9_-]+)`)
 	taskEnded = regexp.MustCompile(`<task-id>([^<]+)</task-id>`)
-	gateSaid  = regexp.MustCompile(`(?m)^(queued|held|decide|verify|not-ready) #(\d+): *(.*)`)
+	gateSaid  = regexp.MustCompile(`(?m)^(queued|held|waiting|decide|verify|not-ready) #(\d+): *(.*)`)
 	answered  = regexp.MustCompile(`(?m)(?:^|\bfrom [^:\n]+: *)decided:`)
 	fromMail  = regexp.MustCompile(`(?m)^\s*from [^:\n]+:`)
 )

@@ -16,13 +16,14 @@ echo "$*" >>"$T/gh.log"
 [ "$1 $2" = "run list" ] && [ -f "$T/gh/fail-runs" ] && exit 1
 q=. f=""
 args=("$@")
-for i in "${!args[@]}"; do [ "${args[$i]}" = -q ] && q=${args[$((i + 1))]}; done
+for i in "${!args[@]}"; do case ${args[$i]} in -q | --jq) q=${args[$((i + 1))]} ;; esac; done
 case "$1 $2" in
   "repo view") f=repo.json ;;
   "pr list") f=prs.json ;;
   "pr checks") f="checks-$3.json" ;;
   "pr view") f="view-$3.json" ;;
   "run list") f=runs.json ;;
+  "api graphql") f=threads.json ;;
   *) exit 0 ;;
 esac
 [ -f "$T/gh/$f" ] && jq -r "$q" "$T/gh/$f"
@@ -366,4 +367,51 @@ test_ci_green_exits_2_on_bad_usage_unreadable_head_or_failed_run_list() {
   PATH="$T/bin:$PATH" bash "$CI_GREEN" 7 >/dev/null 2>&1; [ $? = 2 ] || fail "an unreadable head did not exit 2"
   echo '{"headRefOid":"sha7"}' >"$T/gh/view-7.json"; touch "$T/gh/fail-runs"
   PATH="$T/bin:$PATH" bash "$CI_GREEN" 7 >/dev/null 2>&1; [ $? = 2 ] || fail "a failed run list did not exit 2"
+}
+
+# waiting: the gate left PR 12 waiting for PR 9, which shares a live system with it
+waiting() {
+  setup_train
+  echo '[]' >"$T/gh/prs.json"
+  mkdir -p "$T/state/merge-train/o_r" "$T/agent/herr-nilsson"
+  echo 'after #9 (live: prod)' >"$T/state/merge-train/o_r/waiting-12"
+  echo '- order: #9 #12 live: prod' >"$T/agent/herr-nilsson/o_r.orders.md"
+  view 12 OPEN
+  view 9 OPEN
+  echo '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}' >"$T/gh/threads.json"
+  checks 9 pass
+}
+view() { echo "{\"state\":\"$2\",\"isDraft\":false,\"mergeable\":\"MERGEABLE\",\"labels\":[],\"closingIssuesReferences\":[],\"changedFiles\":1,\"headRefName\":\"feat/$1\"}" >"$T/gh/view-$1.json"; }
+noted() { [ -e "$T/state/merge-train/o_r/waiting-12" ]; }
+told() { cat "$T/herdr.log" 2>/dev/null | grep -c 'agent prompt overseer .*your turn #12: .*run the ready gate again'; }
+
+test_tells_a_waiting_pr_its_turn_once() {
+  waiting
+  run_train
+  noted || fail "dropped the note while #9 can still land"
+  [ "$(told)" = 0 ] || fail "told early: $(cat "$T/herdr.log")"
+  view 9 MERGED
+  run_train
+  noted && fail "kept the note"
+  run_train
+  [ "$(told)" = 1 ] || fail "told $(told) times: $OUT $(cat "$T/herdr.log" 2>/dev/null)"
+}
+
+test_drops_the_note_of_a_waiting_pr_that_is_no_longer_open() {
+  local st
+  for st in MERGED CLOSED; do
+    waiting
+    view 12 "$st"
+    run_train
+    noted && fail "$st: kept the note"
+    [ ! -e "$T/herdr.log" ] || fail "$st: told: $(cat "$T/herdr.log")"
+  done
+}
+
+test_keeps_a_note_it_cannot_check() {
+  waiting
+  rm "$T/gh/view-9.json"
+  run_train
+  noted || fail "dropped the note on a failed check"
+  [ ! -e "$T/herdr.log" ] || fail "told: $(cat "$T/herdr.log")"
 }

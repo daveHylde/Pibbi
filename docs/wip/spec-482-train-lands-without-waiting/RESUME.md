@@ -7,8 +7,8 @@
 ## State
 
 - Done: #387
-- In progress: #450
-- Open: #447
+- Done: #450 (fix round: an earlier PR a `- hold:` covers must be passed too, it cannot land soon)
+- In progress: #447
 
 ## Design decisions
 

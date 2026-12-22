@@ -16,10 +16,14 @@
 # spec<n>-owner when it has claimed its inbox; a PR with no owner goes to --notify, else to herr-nilsson-<repo>. They are sent through herr-nilsson's
 # mail.sh: into the receiver's inbox when it has claimed one, else through `herdr agent prompt`. One that fails
 # (agent busy with its user) is retried next round.
+# A PR the ready gate left waiting on a merge order (waiting-<pr> in the state dir) is checked again each round with
+# order.sh: once it has nothing left to wait for its owner is told `your turn #N`, and the note goes, as it does for a
+# merged or closed PR.
 # The train writes its state to status.json in the state dir at start, after each round and on exit
 # (schema in SKILL.md); the work board (tingfinn) reads it.
 set -uo pipefail
-mail="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../herr-nilsson/mail.sh"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+mail="$here/../herr-nilsson/mail.sh"
 
 notify="" interval=60 hours=12 once=0
 while [ $# -gt 0 ]; do
@@ -197,6 +201,17 @@ while :; do
   if [ "$in_flight" -eq 0 ] && [ -n "$next" ]; then
     gh pr update-branch "$next" >/dev/null 2>&1 && log "brought #$next level with main"
   fi
+  for f in "$state"/waiting-*; do
+    [ -e "$f" ] || continue
+    n=${f##*/waiting-} st="" branch=""
+    { read -r st; read -r branch; } < <(gh pr view "$n" --json state,headRefName -q '.state, (.headRefName // "")' 2>/dev/null)
+    [ -n "$st" ] || continue # gh failed: keep the note
+    if [ "$st" = OPEN ]; then
+      left=$(bash "$here/order.sh" "$n" 2>/dev/null) && [ -z "$left" ] || continue
+      report "$n" "your turn #$n: nothing is left to wait for; run the ready gate again." "$branch"
+    fi
+    rm -f "$f"
+  done
   log "queue: $(echo $queued | awk '{for(i=1;i<=NF;i+=3) printf "#%s %s ", $i, $(i+1)}')"
   flush_outbox
   write_status true
