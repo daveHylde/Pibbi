@@ -374,6 +374,8 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 	assert.match(body, /You mail herr-nilsson only `decide:`, `waiting:`, `stuck:` and `done:`, as `<mail> send herr-nilsson-<repo> 'from <your name>: …'`: `decide: …` with the options and your recommendation, in place of every question the skill would put to the user, open decisions included/);
 	assert.match(body, /Never ask the user and never notify them: no ask card/);
 	assert.match(body, /Ticket subagents bring their questions back to you in their result; answer what is within the spec, pass the rest up/);
+	// Jobbi's check:fast fails a RESUME.md with no ticket line under `## State`.
+	assert.match(body, /Where the repo's check asks for it, a `## State` section with one line per ticket, e\.g\. `- In progress: #<t> \(tests written\)`/);
 	// The ~130k handoff rule lives in the session's own prompt, not only in its kickoff.
 	assert.match(body, /Past ~130k context Pibbi's inbox extension prompts you: hand off to a fresh session at your next natural stop \(RESUME\.md its brief, the kickoff line verbatim in it\)/);
 	assert.doesNotMatch(prompt.body, /ready #|cleaned #/);

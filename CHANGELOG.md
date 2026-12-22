@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- **`/implement-spec` names the `## State` lines a repo's check can ask for in `RESUME.md`.** Jobbi's `check:fast` fails a note without them. Verified by: `test/prompts.test.ts`
 - **A plan item is started by its own issue, not by one its title mentions.** The dispatcher took the first `#<n>` in the item. It now takes the last `(#<n>)`, and so do `capacity.sh` and tingfinn's board; an item without one is not started. Verified by: `test/dispatch.test.ts`, `test/capacity.test.ts`, `tingfinn/internal/dash/upcoming_test.go`
 - **A session the dispatcher starts or restarts reads the standing orders first.** A new rule was mailed only to the sessions running then, so one started later merged an app PR against it (Jobbi PR 3321). The kickoff now names `<owner_repo>.orders.md` as the first thing to read, if it exists, and to read again before a merge is queued; `/implement-spec` says the same. Verified by: `test/dispatch.test.ts`, `test/prompts.test.ts`
 - **A branch can no longer switch off its own review.** `verify_gate` read `pibbi.verifyGate.mode` from the working tree, so a branch that set it to `off` got no check and no review. It now reads the mode as committed where the branch left the default branch, as it does the check command; a repo turns the gate off on its default branch. `task_done` still reads the working tree. Verified by: `test/verify-gate.test.ts`
