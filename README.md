@@ -1055,12 +1055,11 @@ which way it went: `re-reviewed (151 lines changed since the last review, over
 150)` or `reviewed earlier (no non-test code changed since)`. Test
 files, docs and lockfiles do not count, and neither does the default branch
 merged in or rebased onto since the review. When those changes conflict with
-the reviewed state, the reviewer also reads what the resolution did to the default
-branch's lines; if git cannot tell the two apart (a file changed on one side and deleted on the
-other), the whole branch is reviewed again. A workflow change under
-`.github/workflows/` gets both reviewers, whatever its size. A
-marker written before this, or a
-reviewed state git has pruned, only says `reviewed earlier`.
+the reviewed state, the reviewer also reads what the resolution dropped of either
+side. If git cannot show that (a file changed on one side and deleted on the
+other, a binary file), or has pruned the reviewed state, the whole branch is
+reviewed again. A workflow change under `.github/workflows/` gets both reviewers,
+whatever its size. A marker written before this only says `reviewed earlier`.
 
 **Prove it works** (`verify_gate` only): when the repo names a skill in
 `proveItWorks`, every `verify_gate` round whose check ran and passed also has

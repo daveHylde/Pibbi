@@ -70,8 +70,8 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // with the size: one CombinedReviewer, or over `pibbi.verifyGate.rereviewLines` (REREVIEW_LINES) lines reviewers sized
 // over it. Without such a change it runs the checks only; the default branch merged in or
 // rebased onto since is carried over (`carried`), not counted; where that conflicts with the reviewed state the resolution is
-// reviewed too, or the whole branch when git cannot carry it over. A marker line from before it kept the state, or a
-// reviewed tree git has since pruned, only says "reviewed earlier". A detached HEAD or
+// reviewed too, or the whole branch when git cannot carry it over or has pruned the reviewed tree. A marker line from
+// before it kept the state only says "reviewed earlier". A detached HEAD or
 // the default branch gets no marker (once per task there); `/verify` ignores the marker but still writes it, unless the
 // branch has earlier commits with unreviewed non-test code (`coversBranch`). A not verified
 // round keeps it spent once its reviewers all reported (a timed-out or refused reviewer spends none), so a repo without a
@@ -138,10 +138,10 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	const shipping = new Map<string, string | undefined>(); // repo roots with a verify_gate ship under way -> the snapshot its last round ran on
 
 	// pi.exec has no env option, so env vars go through `env`.
-	const git = async (cwd: string, args: string[], env: Record<string, string> = {}) => {
+	const git = async (cwd: string, args: string[], env: Record<string, string> = {}, ok = 0) => {
 		const vars = Object.entries(env).map(([k, v]) => `${k}=${v}`);
 		const r = await pi.exec("env", [...vars, "git", ...args], { cwd, timeout: 60_000 }).catch(() => undefined);
-		return r?.code === 0 ? r.stdout.trim() : undefined;
+		return r && r.code <= ok ? r.stdout.trim() : undefined;
 	};
 	const snap = (root: string) => snapshot((args, env) => git(root, args, env));
 	// The review marker, in the worktree's own git dir so it outlives the task and the session (a ship subagent on the
@@ -178,15 +178,16 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	};
 	// The follow-up since a spent review round: its diff from the reviewed state (carried over the default branch's
 	// changes merged in or rebased onto since) to `c.state`, and that diff's non-test code lines. undefined when the
-	// reviewed state is unknown or git no longer has its tree. `whole`: the reviewed state cannot be carried over, so it is
-	// the whole branch's diff (from the reviewed tree it would count the default branch's changes as follow-up work).
+	// reviewed state is unknown. `whole`: why there is nothing to compare with (git pruned the reviewed tree, or cannot
+	// carry it over: from the tree itself the default branch's changes would count), so it is the whole branch's diff.
 	const followUp = async (c: Change, prior: Reviewed) => {
-		if (!prior.tree || (await git(c.root, ["cat-file", "-e", prior.tree])) === undefined) return undefined;
+		if (!prior.tree) return undefined;
+		const pruned = (await git(c.root, ["cat-file", "-e", prior.tree])) === undefined;
 		const fork = await forkPoint(c.root);
 		const moves = !!prior.fork && !!fork && fork !== prior.fork;
-		const moved = moves ? await carried((args, env) => git(c.root, args, env), prior.tree, prior.fork, fork, true) : undefined;
-		const whole = moves && !moved;
-		const base = whole ? fork! : (moved ?? prior.tree);
+		const moved = moves && !pruned ? await carried((args, env, ok) => git(c.root, args, env, ok), prior.tree, prior.fork, fork, true) : undefined;
+		const whole = pruned ? "git no longer has the reviewed state" : moves && !moved ? "the default branch brought in since conflicts with the reviewed state" : undefined;
+		const base = whole ? fork || c.base : (moved ?? prior.tree);
 		const numstat = await git(c.root, ["diff", "--numstat", "-z", "--no-renames", base, c.state]);
 		if (numstat === undefined) return undefined;
 		const diff = diffStat(numstat);
@@ -553,9 +554,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 							: !rereview
 								? "reviewed earlier (no non-test code changed since)"
 								: sized.whole
-									? "re-reviewed the whole branch (the default branch brought in since conflicts with the reviewed state)"
+									? `re-reviewed the whole branch (${sized.whole})`
 									: `re-reviewed (${sized.lines} lines changed since the last review${sized.lines > limit ? `, over ${limit}` : ""})`;
-					const sizeUp = !!sized && (sized.whole || sized.lines > limit || c.full || touchesWorkflow(sized.diff));
+					const sizeUp = !!sized && (!!sized.whole || sized.lines > limit || c.full || touchesWorkflow(sized.diff));
 					const scope = sized && rereview ? { ...c, base: sized.base, files: sized.diff.map((d) => d.file), lines: sized.diff.reduce((n, d) => n + d.lines, 0), reviewers: sizeUp ? reviewersFor(sized.diff, c.full) : ["CombinedReviewer" as const], rereview: !sized.whole } : c;
 					const reviewers = (ran && !ran.ok) || spent || fromTask ? [] : scope.reviewers;
 					// verify_gate only, every round whose check ran and passed: like the check, it re-proves the current state.

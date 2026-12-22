@@ -226,7 +226,7 @@ test("nextStep: findings go back once; a failing check loops until 3 rounds have
 		[["passed", 0], "done"],
 		[["not verified", 0], "not verified"],
 		[["not verified", 3], "not verified"],
-		[["problems found", 0], "fix"], // reviewer findings: fix or dismiss, then checks only
+		[["problems found", 0], "fix"], // reviewer findings: fix (the fix is reviewed) or dismiss
 		[["problems found", 3], "fix"], // reviewers that ran after failing checks still get their one answer
 		[["problems found", 1, true], "fix"],
 		[["problems found", 2, true], "fix"],
@@ -1431,7 +1431,7 @@ test("verify_gate re-reviews only the diff since the last review and only over 1
 	expect(h.spawned.length).toBe(5);
 });
 
-test("rereviewLines sets the threshold; a later session reads the reviewed state from the branch marker; an old marker line or a pruned tree only says reviewed earlier", async () => {
+test("rereviewLines sets the threshold; a later session reads the reviewed state from the branch marker; an old marker line only says reviewed earlier", async () => {
 	const { readFile, writeFile } = await import("node:fs/promises");
 	const h = await gateHost({ ...passing, rereviewLines: 5 });
 	h.sh("git", ["checkout", "-qb", "feat"]);
@@ -1457,9 +1457,8 @@ test("rereviewLines sets the threshold; a later session reads the reviewed state
 	await h.write("a.ts", lines(60));
 	h.commit("more still");
 	const pruned = await h.verifyGate();
-	expect(pruned).toContain("Checks pass · reviewed earlier");
-	expect(pruned).not.toContain("lines changed since");
-	expect(h.spawned.length).toBe(2);
+	expect(pruned).toContain("re-reviewed the whole branch (git no longer has the reviewed state)");
+	expect(h.spawned.length).toBe(4); // both, as the branch's 61 lines ask for
 });
 
 test("main merged in after the review is not counted as follow-up work", async () => {
@@ -1505,6 +1504,7 @@ const conflicted = async (mine: string, theirs: string | undefined, resolved: st
 	const h = await gateHost(passing);
 	h.sh("git", ["checkout", "-qb", "feat"]);
 	await h.write("a.ts", mine);
+	await h.write("c.ts", "1\n"); // so the branch still has a change when the resolution takes main's a.ts
 	h.commit("change");
 	expect(await h.verifyGate()).toContain("round 1: passed");
 	h.sh("git", ["checkout", "-q", "main"]);
@@ -1522,12 +1522,13 @@ const conflicted = async (mine: string, theirs: string | undefined, resolved: st
 	return h;
 };
 
-test("main merged in with a conflict against the reviewed state is not counted; what the resolution did to main's lines is reviewed", async () => {
-	for (const [resolved, n] of [["2\nmain\n", 1], ["2\n", 2]] as const) { // both kept; main's line dropped
+test("main merged in with a conflict against the reviewed state is not counted; what the resolution dropped of either side is reviewed", async () => {
+	for (const [resolved, n] of [["2\nmain\n", 3], ["2\n", 4], ["main\n", 4]] as const) { // both kept; main's line dropped; the reviewed line dropped
 		const h = await conflicted("2\n", "main\n", resolved);
 		expect(await h.verifyGate()).toContain(`re-reviewed (${n} lines changed since the last review)`);
 		expect(h.spawned).toEqual(["CombinedReviewer"]);
 		expect(h.prompts.CombinedReviewer).not.toContain("b.ts");
+		expect(h.prompts.CombinedReviewer).toContain("judge whether the resolution lost anything of either side");
 	}
 });
 
@@ -1569,7 +1570,7 @@ test("a whole-branch re-review clears a partial round: verify_gate does not revi
 	expect(h.spawned).toEqual([]);
 });
 
-test("a pruned reviewed state is no conflict: reviewed earlier, also when main was merged in since", async () => {
+test("a pruned reviewed state: the whole branch is reviewed again, and main merged in since is not called a conflict", async () => {
 	const h = await gateHost(passing);
 	h.sh("git", ["checkout", "-qb", "feat"]);
 	await h.write("a.ts", "2\n");
@@ -1586,8 +1587,14 @@ test("a pruned reviewed state is no conflict: reviewed earlier, also when main w
 	await h.write("a.ts", "3\n");
 	h.commit("fix");
 	const out = await h.verifyGate();
-	expect(out).toContain("reviewed earlier");
+	expect(out).toContain("re-reviewed the whole branch (git no longer has the reviewed state)");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
 	expect(out).not.toContain("conflicts");
+});
+
+test("a binary file main changed too: git cannot show the resolution, so the whole branch is reviewed again", async () => {
+	const h = await conflicted("\0mine\n", "\0main\n", "\0mine\n");
+	expect(await h.verifyGate()).toContain("re-reviewed the whole branch (the default branch brought in since conflicts with the reviewed state)");
 });
 
 test("a small follow-up gets both reviewers with mode full or on a workflow change", async () => {

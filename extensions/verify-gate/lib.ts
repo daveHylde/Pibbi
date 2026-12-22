@@ -144,7 +144,8 @@ function checkCommand(cfg: any, gateFile: string | undefined): CheckConfig {
 	}
 }
 
-export type Git = (args: string[], env?: Record<string, string>) => Promise<string | undefined>;
+// git's output, or undefined when it exits above `ok` (default 0).
+export type Git = (args: string[], env?: Record<string, string>, ok?: number) => Promise<string | undefined>;
 
 // Tree id of the whole working tree (tracked edits + untracked, minus ignored), written via a
 // throwaway index so the user's real index is untouched. Copying the real index first keeps
@@ -202,12 +203,19 @@ export async function fastForwarded(git: Git, base: Base, upstream: string): Pro
 }
 
 // A reviewed `tree` of a branch that forked at `from`, carried onto its fork point `to` now (the default branch merged
-// in or rebased onto since), so the default branch's changes are not counted as follow-up work. `theirs`: where the two
-// conflict the default branch's lines win, so a diff from the result shows what the resolution did to them. undefined on
-// a conflict (with `theirs`, only one that is not about lines: a file changed here and deleted there).
-export async function carried(git: Git, tree: string, from: string, to: string, theirs = false): Promise<string | undefined> {
+// in or rebased onto since), so the default branch's changes are not counted as follow-up work. undefined on a conflict.
+// With `conflicts` the conflicting lines stay in the tree between git's conflict markers, both sides of them, so a diff
+// from it shows what the resolution dropped of either; undefined then only when a conflicted file has no markers (deleted
+// on one side, binary).
+export async function carried(git: Git, tree: string, from: string, to: string, conflicts = false): Promise<string | undefined> {
 	const commit = await git(["commit-tree", tree, "-p", from, "-m", "verify-gate reviewed"], BOT);
-	return commit && (await git(["merge-tree", "--write-tree", ...(theirs ? ["-X", "theirs"] : []), commit, to]))?.split("\n")[0];
+	if (!commit) return undefined;
+	const clean = await git(["merge-tree", "--write-tree", commit, to]);
+	if (clean || !conflicts) return clean?.split("\n")[0];
+	const [merged, ...files] = ((await git(["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", commit, to], {}, 1)) ?? "").split("\0").filter(Boolean);
+	if (!merged || files.length === 0) return undefined;
+	const marked = await git(["--literal-pathspecs", "grep", "-lzI", "-e", "^<<<<<<< ", merged, "--", ...files]);
+	return marked?.split("\0").filter(Boolean).length === files.length ? merged : undefined;
 }
 
 // Carry the base snapshot over the default branch's commits merged in on HEAD's first-parent line since `head` (e.g.
@@ -334,7 +342,7 @@ const fileList = (files: string[]): string => {
 };
 const scopeText = (s: ReviewScope) =>
 	`Repo ${s.root}. The change is \`git diff ${s.base} ${s.state}\` (two tree snapshots: before this task or its last passed review, and now; the working tree matches the second). Ignore other uncommitted changes — they predate the task. ${fileList(s.files)}` +
-	(s.rereview ? " This round re-reviews only the changes made since the branch's earlier review: judge just them, and do not report a spec item as missing that this diff leaves untouched. Report only defects worth another round, no nits: each fix is reviewed again." : "");
+	(s.rereview ? " This round re-reviews only the changes made since the branch's earlier review: judge just them, and do not report a spec item as missing that this diff leaves untouched. Report only defects worth another round, no nits: each fix is reviewed again. Conflict markers in the first tree are from merging the default branch into the reviewed state: judge whether the resolution lost anything of either side." : "");
 const FINDINGS = "List each finding on its own line as `- <file>:<line> — <short text>`, then why it matters. End with exactly one line: `FINDINGS: NONE` or `FINDINGS: <count>`.";
 const TOOLING = "Skip anything tooling enforces (type-check, lint, format, tests).";
 
