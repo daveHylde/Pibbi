@@ -35,7 +35,7 @@ test("the wizard skill says when to start a wizard, the plan and step rules, and
 	assert.match(body, /always belongs to a running session in charge of it: the one that owns the work, which runs it itself/);
 	assert.match(body, /check every assumption you can without the user/);
 	assert.match(body, /`wizard_start` with `resume: <slug>`/);
-	assert.match(body, /never with the todo tool/);
+	assert.match(body, /never with `todo`/);
 	// plan rules
 	assert.match(body, /`title`, `actor` \(`you`, the user, or `agent`\), `why`, `verify` and `risk`/);
 	assert.match(body, /approves the whole plan before anything runs/);

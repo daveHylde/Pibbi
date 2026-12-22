@@ -245,7 +245,7 @@ const TODO_STATUS = { pending: "pending", running: "in_progress", failed: "in_pr
 async function showTodos(ctx: ExtensionToolContext, slug: string, steps: Step[]): Promise<void> {
 	const todo = async (args: object): Promise<Todo[]> => {
 		const { result, isError } = await ctx.executeTool("todo", args);
-		if (isError) throw new Error("the todo tool failed");
+		if (isError) throw new Error((result.content ?? []).map((c) => (c.type === "text" ? c.text : "")).join("\n") || "the todo tool failed");
 		return ((result.details as { tasks?: Todo[] } | undefined)?.tasks ?? []).filter((t) => t.status !== "deleted" && t.metadata?.wizard === slug);
 	};
 	const want = steps
@@ -396,11 +396,25 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	const markerOf = (dir: string, id: string) => join(dir, "steps", `${id}.done`);
 	const fail = (dir: string, id: string) => writePlan(planOf(dir), applyOp(readPlan(planOf(dir))!, { op: "status", id, status: "failed" }));
 
+	/** Runs `wait`, which waits for the user, with herdr showing this session as blocked: it cannot see Pi's dialogs. */
+	const waiting = async <T>(wait: () => Promise<T>): Promise<T> => {
+		pi.events.emit("herdr:blocked", { active: true, label: "Waiting for you" });
+		try {
+			return await wait();
+		} finally {
+			pi.events.emit("herdr:blocked", { active: false });
+		}
+	};
+	const confirm = (ctx: ExtensionToolContext, title: string, message: string) => waiting(() => ctx.ui.confirm(title, message));
+
 	/** Shows the plan as todos; returns a note for the agent when that did not work, as the wizard goes on without. */
 	const sync = async (ctx: ExtensionToolContext): Promise<string> => {
 		const plan = open && readPlan(planOf(open));
 		if (!plan || !plan.approved) return "";
 		try {
+			// Pi lets a tool call only active ones, and slim keeps todo off until it is asked for
+			const active = pi.getActiveTools();
+			if (!active.includes("todo")) pi.setActiveTools([...active, "todo"]);
 			await showTodos(ctx, basename(open!), plan.steps);
 			return "";
 		} catch (e) {
@@ -480,16 +494,16 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					return text(renderPlan(answer) + (await sync(ctx)));
 				}
 				const next = applyOp(readPlan(planFile) ?? newPlan(""), op);
-				if (op.op === "status" && op.status === "skipped" && !(await ctx.ui.confirm(`Skip wizard step ${op.id}?`, renderPlan(next))))
+				if (op.op === "status" && op.status === "skipped" && !(await confirm(ctx, `Skip wizard step ${op.id}?`, renderPlan(next))))
 					return text(`Step ${op.id} is not skipped: the user said no.`);
 				if (op.op === "status" && op.status === "running") {
 					const step = next.steps.find((s) => s.id === op.id)!;
-					if (step.risky && !(await ctx.ui.confirm(`Run step ${step.id} now? ${step.title}`, `Why: ${step.why}\nRisk: ${step.risk}\nVerified by: ${step.verify}`)))
+					if (step.risky && !(await confirm(ctx, `Run step ${step.id} now? ${step.title}`, `Why: ${step.why}\nRisk: ${step.risk}\nVerified by: ${step.verify}`)))
 						return text(`Step ${op.id} does not run: the user said no. Ask them how to go on.`);
 					// an earlier run's marker must not be taken for this one's end (see settle)
 					rmSync(markerOf(dir, op.id), { force: true });
 				}
-				if (op.op === "approve" && !(await ctx.ui.confirm("Approve the wizard plan?", renderPlan({ ...next, approved: undefined }))))
+				if (op.op === "approve" && !(await confirm(ctx, "Approve the wizard plan?", renderPlan({ ...next, approved: undefined }))))
 					return text("The plan is not approved. Ask the user what to change, then redraft it with op set.");
 				writePlan(planFile, next);
 				return text(renderPlan(next) + (await sync(ctx)));
@@ -542,7 +556,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				const logFile = join(dir, "stage.log");
 				const busy = runningStep(dir);
 				if (busy) throw new Error(`step ${busy} is still running: wait for its end in ${logFile} before running anything else`);
-				if (!command && !(await ctx.ui.confirm(`Step ${id}: ${found.title}`, `${tell}\n\nYes opens a pane below for ${secret ? `pasting ${secret}` : `this command: ${interactive}`}\nIt closes itself when done.`)))
+				if (!command && !(await confirm(ctx, `Step ${id}: ${found.title}`, `${tell}\n\nYes opens a pane below for ${secret ? `pasting ${secret}` : `this command: ${interactive}`}\nIt closes itself when done.`)))
 					return text("The user said no: no pane was opened and nothing ran. Ask them how to go on.");
 
 				const marker = markerOf(dir, id);
@@ -557,14 +571,17 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				// next call refused with "still running", so past the marker the deadline no longer counts
 				let ended = false;
 				let lost = false;
-				for (let n = 1; ; n++) {
-					// asked before the marker is looked for, so a helper that ends in between is not taken for lost
-					lost = n % 10 === 0 && (await gone());
-					const marked = existsSync(marker);
-					ended = marked && runningStep(dir) !== id;
-					if (ended || lost || signal?.aborted || (!marked && Date.now() >= deadline)) break;
-					await new Promise((r) => setTimeout(r, 100));
-				}
+				const helper = async () => {
+					for (let n = 1; ; n++) {
+						// asked before the marker is looked for, so a helper that ends in between is not taken for lost
+						lost = n % 10 === 0 && (await gone());
+						const marked = existsSync(marker);
+						ended = marked && runningStep(dir) !== id;
+						if (ended || lost || signal?.aborted || (!marked && Date.now() >= deadline)) break;
+						await new Promise((r) => setTimeout(r, 100));
+					}
+				};
+				await (command ? helper() : waiting(helper));
 				// sliced as bytes: `from` is a file size
 				const out = existsSync(logFile) ? readFileSync(logFile).subarray(from).toString("utf8") : "";
 				const tail = out.split("\n").slice(-TAIL_LINES).join("\n");

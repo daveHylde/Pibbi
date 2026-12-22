@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -29,7 +30,7 @@ type Opts = { root?: string; session?: string; failOn?: string; pane?: (command:
 
 /**
  * The extension in one session: a stub pi whose `exec` is a fake herdr CLI, a temp state root, and Pi's real todo
- * reducer behind `ctx.executeTool`. `pane` gets the command typed into an opened pane.
+ * reducer behind `ctx.executeTool`, callable only while active, as in Pi. `pane` gets the command typed into an opened pane.
  */
 function load(opts: Opts = {}) {
 	const root = opts.root ?? tmpDir("wizard-state-");
@@ -39,7 +40,12 @@ function load(opts: Opts = {}) {
 	const sent: string[] = [];
 	const handlers = new Map<string, (e: unknown, ctx: unknown) => unknown>();
 	const env = { PIBBI_WIZARD_STATE: root, HERDR_PANE_ID: "w1:p0", ...opts.env };
+	let active = ["read"];
+	const blocked: boolean[] = [];
 	const pi = {
+		getActiveTools: () => active,
+		setActiveTools: (names: string[]) => (active = names),
+		events: { emit: (n: string, e: { active: boolean }) => n === "herdr:blocked" && blocked.push(e.active) },
 		registerTool: (t: any) => tools.set(t.name, t),
 		registerCommand: (n: string, c: any) => commands.set(n, c),
 		on: (n: string, h: (e: unknown, ctx: unknown) => unknown) => handlers.set(n, h),
@@ -57,7 +63,7 @@ function load(opts: Opts = {}) {
 	let state: any = { tasks: [], nextId: 1 };
 	const executeTool = async (name: string, args: any) => {
 		assert.equal(name, "todo");
-		if (opts.noTodo) return { isError: true, result: {} };
+		if (opts.noTodo || !active.includes("todo")) return { isError: true, result: { content: [{ type: "text", text: "Tool todo not found" }] } };
 		const next = applyTaskMutation(state, args.action, args);
 		assert.notEqual(next.op.kind, "error", JSON.stringify([args, next.op]));
 		state = next.state;
@@ -78,7 +84,7 @@ function load(opts: Opts = {}) {
 		return notes.join("\n");
 	};
 	const todos = () => state.tasks.filter((t: any) => t.status !== "deleted").map((t: any) => `${t.subject}: ${t.status}`);
-	return { root, calls, tools, sent, handlers, ctx, call, command, todos, executeTool, env };
+	return { root, calls, tools, sent, handlers, ctx, call, command, todos, executeTool, env, blocked, active: () => active };
 }
 
 const step = (id: string, more: object = {}) => ({ id, title: `Step ${id}`, actor: "agent", why: "w", verify: "v", risk: "r", ...more });
@@ -152,6 +158,26 @@ test("the plan is a draft until the user's yes; then its steps are the session's
 	assert.match((await s.call("wizard_plan", { op: "approve" })).content[0].text, /Progress: 0\/2/);
 	assert.ok(readPlan(file)!.approved);
 	assert.deepEqual(s.todos(), ["1 Step 1: pending", "2 Step 2: pending"]);
+});
+
+test("the todo tool is switched on for the plan, once, with the active tools kept", async () => {
+	const s = await running();
+	await s.set("1", "running");
+	assert.deepEqual(s.active(), ["read", "todo"]);
+});
+
+test("herdr shows the session as blocked while the wizard waits for the user, and only then", async () => {
+	const s = await running({ pane: (command) => spawn("bash", ["-c", command], { stdio: "ignore" }) });
+	s.blocked.length = 0;
+	const during: boolean[][] = [];
+	const ctx = s.ctx({ confirm: async () => (during.push([...s.blocked]), false) });
+	await s.set("1", "running");
+	await s.call("wizard_run", { id: "1", command: "true" });
+	assert.deepEqual(s.blocked, []);
+	await s.call("wizard_run", { id: "1", interactive: "true", tell: "Look" }, ctx);
+	assert.deepEqual([during, s.blocked], [[[true]], [true, false]]);
+	await s.call("wizard_run", { id: "1", interactive: "true", tell: "Look" });
+	assert.deepEqual(s.blocked, [true, false, true, false, true, false]);
 });
 
 test("the todos follow the plan, in its order, and leave the session's own todos alone", async () => {

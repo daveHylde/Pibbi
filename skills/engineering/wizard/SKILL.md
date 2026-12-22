@@ -38,7 +38,7 @@ A YubiKey touch or PIN authorizes one named action, in a step of its own. Its `t
 
 Before op `approve`, reread each `you` step as the user: could they do it without thinking? If not, rewrite or split it.
 
-The user approves the whole plan before anything runs (op `approve`). A step needed afterwards goes in with op `add` and an `added` reason, and you say so in the chat. The todos follow the plan: change them only through `wizard_plan`, never with the todo tool.
+The user approves the whole plan before anything runs (op `approve`). A step needed afterwards goes in with op `add` and an `added` reason, and you say so in the chat. The todos follow the plan: change them only through `wizard_plan`, never with `todo`.
 
 ### Each step
 
