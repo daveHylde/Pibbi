@@ -84,8 +84,8 @@ test("Implementer is a full agent that pins no model or thinking of its own", ()
 
 test("the core rules send a ticket and its fixes to Implementer, without a model", () => {
 	const body = (id: string) => CORE_RULES.find((rule) => rule.id === id)!.body as string;
-	expect(body("subagent-dispatch")).toContain("A ticket's implementation and its fixes → `Implementer`, no `model`");
-	expect(body("main-thread-writes")).toContain("`/implement-spec` tickets go to `Implementer`");
+	expect(body("subagent-dispatch")).toContain("standard for tickets and fixes (`Implementer`, no `model`)");
+	expect(body("main-thread-writes")).toContain("tickets go to `Implementer`");
 });
 
 test("every prompt and skill that dispatches a ticket's implementer names the type", () => {

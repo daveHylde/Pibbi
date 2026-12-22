@@ -399,7 +399,8 @@ git -C "$mp" archive HEAD \
 	tar -x -C skills --strip-components=1
 cp "$mp/LICENSE" skills/LICENSE
 git -C "$mp" diff <old commit> HEAD -- skills/engineering/wizard skills/engineering/ask-matt/SKILL.md skills/engineering/README.md skills/engineering/implement-spec/SKILL.md   # upstream's changes to the patched files: fold them in by hand
-git checkout -- skills/engineering/wizard skills/engineering/ask-matt/SKILL.md skills/engineering/README.md skills/engineering/implement-spec/SKILL.md
+git checkout -- skills/engineering/wizard skills/engineering/ask-matt/SKILL.md skills/engineering/README.md
+git checkout -- skills/engineering/implement-spec/SKILL.md
 rm -f skills/engineering/wizard/template.sh
 diff -r -x deprecated -x pibbi "$mp/skills" skills   # only LICENSE and the patched files
 npm run smoke                                  # every skill and wrapper must load
