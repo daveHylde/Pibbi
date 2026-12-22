@@ -13,7 +13,7 @@ const SCRIPT = fileURLToPath(new URL("../scripts/slots.ts", import.meta.url));
 const A = "acme/one";
 const B = "acme/two";
 
-type Spec = { number: number; priority?: Priority; started?: boolean; parent?: number; blockedBy?: number[]; labels?: string[]; lone?: boolean };
+type Spec = { number: number; priority?: Priority; started?: boolean; parent?: number; blockedBy?: number[]; labels?: string[]; lone?: boolean; ticketsClosed?: boolean };
 
 /** One machine: its own state folder, a `gh` that answers nothing, a `herdr` with a pane per spec, and checkouts. */
 function world(t: TestContext) {
@@ -47,7 +47,7 @@ function world(t: TestContext) {
 	const cacheFile = (repo: string) => join(slots, "order", `${repo.replace("/", "_")}.json`);
 	/** The repo's work as last read from GitHub; an issue with no parent is a spec, with an open ticket, unless `lone`. It stays fresh for the hour the tests' clock runs ahead. */
 	const cache = (repo: string, issues: Spec[], at = Date.now() + 3_600_000) => {
-		const tickets = issues.filter((i) => !i.parent && !i.lone).map((i): Spec => ({ number: 1000 + i.number, parent: i.number, started: false }));
+		const tickets = issues.filter((i) => !i.parent && !i.lone && !i.ticketsClosed).map((i): Spec => ({ number: 1000 + i.number, parent: i.number, started: false }));
 		const all: Issue[] = [...issues, ...tickets].map((i) => ({
 			number: i.number,
 			title: `issue ${i.number}`,
@@ -57,6 +57,7 @@ function world(t: TestContext) {
 			parent: i.parent ? { repo, number: i.parent, open: true, labels: ["ready-for-agent"], priority: null } : null,
 			blockedBy: (i.blockedBy ?? []).map((number) => ({ repo, number })),
 			started: i.started ?? false,
+			subIssues: i.ticketsClosed ? 1 : 0,
 		}));
 		writeFileSync(cacheFile(repo), JSON.stringify({ at, work: { repo, priorityField: true, issues: all } }));
 	};
@@ -327,6 +328,35 @@ test("a lone ticket the dispatcher started, in a pane named spec<n>-owner, takes
 	assert.equal(w.used(), 0, "its repo was never read, so it cannot be told");
 	assert.equal(w.waiter(2).turn().next, true);
 	assert.equal(w.used(), 1, "a spec: it has an open ticket");
+});
+
+test("work read more than 10 minutes ago still tells what is a spec", (t) => {
+	const w = world(t);
+	w.cache(A, [{ number: 1 }, { number: 2 }], Date.now() - 11 * 60_000);
+	assert.equal(w.waiter(1).turn().next, true);
+	w.agent(1);
+	assert.equal(w.used(1000), 1, "its slot does not lapse");
+	assert.equal(w.waiter(2).turn(1000).next, false, "the limit still applies");
+});
+
+test("a started lone ticket is no unfinished spec", (t) => {
+	const w = world(t);
+	w.machine({ spec: 9, unfinishedSpecs: 1 });
+	w.cache(A, [{ number: 1, lone: true, started: true, blockedBy: [3] }, { number: 2 }, { number: 3, priority: "Low" }]);
+	assert.deepEqual(status(w.env, w.at(0)).unfinishedSpecs, { used: 0, limit: 1 });
+	assert.equal(claimSpec(A, 2, w.env, w.at(0)), undefined, "under the limit");
+	assert.equal(claimSpec(A, 3, w.env, w.at(0)), "limit on unfinished specs (1 of 1)", "unblocking a lone ticket unblocks no spec");
+});
+
+test("a started spec whose tickets are all closed is still a spec, and unfinished", (t) => {
+	const w = world(t);
+	w.machine({ spec: 9 });
+	w.cache(A, [{ number: 1, ticketsClosed: true, started: true }, { number: 2, ticketsClosed: true }]);
+	assert.deepEqual(status(w.env, w.at(0)).unfinishedSpecs, { used: 1, limit: 9 });
+	w.waiter(1, { subagent: true }).turn();
+	assert.equal(w.used(), 1, "its reviewers need its slot");
+	w.waiter(2).turn();
+	assert.equal(w.used(), 1, "without a branch it is told apart only by an open ticket");
 });
 
 test("with every agent slot taken, a subagent takes no spec slot", (t) => {

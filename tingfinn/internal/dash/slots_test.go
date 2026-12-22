@@ -361,3 +361,21 @@ func TestPlaceSaysWhichSlotIsMissing(t *testing.T) {
 		}
 	}
 }
+
+// The stall report counts what noFreeSlot lets start: full spec slots hold
+// back specs, not tickets of their own.
+func TestReadyToStartNeedsOnlyTheSlotsEachItemNeeds(t *testing.T) {
+	m := boardModel(t)
+	f := &fakeSlots{order: `{"order":[{"number":10,"tickets":2,"reason":"Urgent"},{"number":11,"tickets":0,"reason":"Urgent"},{"number":12,"tickets":0,"started":true,"reason":"Urgent"}]}`}
+	for status, want := range map[string]int{
+		`{"spec":{"used":2,"total":8},"agent":{"used":3,"total":12}}`:  2,
+		`{"spec":{"used":8,"total":8},"agent":{"used":3,"total":12}}`:  1,
+		`{"spec":{"used":2,"total":8},"agent":{"used":12,"total":12}}`: 0,
+	} {
+		f.status = status
+		withSlots(t, m, f)
+		if n, known := m.readyToStart(); !known || n != want {
+			t.Errorf("%s: %d %v, want %d", status, n, known, want)
+		}
+	}
+}
