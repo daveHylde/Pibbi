@@ -81,3 +81,5 @@ David's yes (#426 demo, #416 orders): session `ask-408` in tab `ask #408` holds 
 David said yes to both (22 Dec): merge #426, use the short orders list; herr-nilsson has it live already. #421 does not wait for #434. After the merge: mail herr-nilsson and spec437-owner, and tell herr-nilsson that its ledger (130 KB, limit 8 KB) and one order line (621 bytes, limit 500) fail `pages.sh check`; `pages.sh put` fixes both.
 
 Model rule (David, 22 Dec): every ticket implementation and every fix, the final review's included, goes to a subagent with model `claude-bridge/claude-sonnet-5-6`. The owner session (Opus 5.6) holds the spec, merges and checks; it writes no ticket code itself.
+
+Right after #421 merges, not inside it: build https://github.com/daveHylde/Pibbi/issues/460 (implementers run on the profile's standard tier) as a small PR of its own on main, on Sonnet 5.6. Merged and installed: mail herr-nilsson `done:`. This file is deleted before the merge, so the issue holds the same order.
