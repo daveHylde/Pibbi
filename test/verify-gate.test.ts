@@ -3053,3 +3053,14 @@ test("a passed /verify round that launches no reviewer clears an owed verdict, s
 	await h.verify("");
 	expect(reviewedDiff(h, "CombinedReviewer")[0]).toBe(reviewedTree);
 });
+
+test("a round that passes one repo while another's check still fails closes the task not verified", async () => {
+	const h = await gateHost(passing);
+	const other = await otherRepo(h, { check: "false" });
+	await h.write("a.ts", "2\n");
+	await other.write("b.ts", "2\n");
+	await h.taskDone();
+	await h.write("a.ts", "3\n"); // the other repo is left as it failed
+	await h.taskDone();
+	expect(h.messages.at(-1)).toContain("task closed NOT VERIFIED — the checks still fail in");
+});
