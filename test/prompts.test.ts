@@ -543,6 +543,31 @@ test("spin-up-local and stop-local defer to a repo's own skill of the same name"
 	}
 });
 
+test("to-spec estimates each spec's Footprint on the cheap tier and compares it with the other open specs before publishing (#508)", () => {
+	const body = prompts().get("to-spec")!.body;
+	const footprint = /^- \*\*Footprint\.\*\*[^\n]*$/m.exec(body)?.[0] ?? "";
+	assert.match(footprint, /one read-only `Explore` subagent on the cheap tier \(Haiku\)/);
+	assert.match(footprint, /`## Footprint` section: features, GUI areas, configuration, infrastructure and likely files, those that apply/);
+	assert.match(footprint, /the one place the spec names file paths/);
+	assert.match(footprint, /A standalone ticket gets none/);
+	assert.match(footprint, /Before the editor review, compare it \(\*\*Comparing footprints\*\*\)/);
+	assert.ok(body.indexOf(footprint) < body.indexOf("**Editor review.**"), "the footprint is in the file the user reviews");
+
+	const compare = /^- \*\*Comparing footprints\.\*\*[^\n]*$/m.exec(body)?.[0] ?? "";
+	assert.match(compare, /every other open spec in the repo/);
+	assert.match(compare, /without a footprint[^.]*a started one from the files changed on its branch and its open tickets, an unstarted one from its text/);
+	assert.match(compare, /would have to redo each other's work/);
+	assert.match(compare, /blocked-by link on only the tickets that collide, once `to-tickets` has made them, with the reason in a comment/);
+	assert.match(compare, /A harmless overlap[^.]*is noted and nothing waits/);
+	assert.match(
+		compare,
+		/the one whose result the other needs; else the one already started[^;]*; else the one first in the calculated order \(`slots\.ts order`[^)]*\)[^.]*\. Both started → herr-nilsson decides, with a reason/,
+	);
+
+	// A lock holds a whole spec, so an overlap the footprint orders must not also be locked.
+	assert.match(body, /\*\*Locks\.\*\*[^\n]*A lock is only for what one spec at a time may use; other overlaps follow \*\*Comparing footprints\*\*/);
+});
+
 test("to-spec keeps the spec body out of the feed and still asks before publishing", () => {
 	const body = prompts().get("to-spec")!.body;
 	assert.match(body, /Never print the spec body/);
