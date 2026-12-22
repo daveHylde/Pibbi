@@ -43,7 +43,7 @@ checks() {
     silent|pending) exit 8 ;;
     hang) pass "$LIMIT"; exit 124 ;;
     slow) [ "$LIMIT" -ge 1700 ] || { pass "$LIMIT"; exit 124; }; pass 1700; exit 0 ;;
-    newer) HERDR_PANE_ID=$(cat "$FAKE/newerPane") LIMIT= bash "$SCRIPT" 7; exit 1 ;;
+    newer) HERDR_PANE_ID=$(cat "$FAKE/newerPane") LIMIT= bash "$SCRIPT" 7; echo "some check failed" >&2; exit 1 ;;
     *) exit 0 ;;
   esac
 }

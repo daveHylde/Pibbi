@@ -34,6 +34,21 @@ usage() {
 num='^[0-9]+$'
 dir=${CI_WATCH_DIR:-/tmp}
 
+# Each gh call is cut off after 60 s, or under --wait at its deadline (at least 5 s: by default two stay under 270 s).
+# `gh pr checks --watch` runs under its own timeout.
+wait_end=""
+gh() {
+  local n=60
+  if [ -n "$wait_end" ]; then
+    n=$((wait_end - $(now)))
+    [ "$n" -gt 5 ] || n=5
+  fi
+  timeout "$n" gh "$@" && return
+  n=$?
+  [ "$n" != 124 ] || echo "ci-watch: gh $1 $2 timed out" >&2
+  return "$n"
+}
+
 # The PR's head as pushed (tip: its branch) and as gh shows it (seen), which its checks are read from and which lags
 # a push. gh writes a usage hint on stderr when an agent calls `gh pr view`: a failure leaves gh's error in $try.
 heads() {
@@ -63,30 +78,26 @@ if [ "${1:-}" = --wait ]; then
   pr=$2 why=""
   try=$(mktemp "$dir/ci-$pr.XXXXXX") || exit 2
   trap 'rm -f "$try"' EXIT
-  # A result for an older head is a leftover: the watch for the one just pushed has yet to replace it.
+  # A result for an older head is a leftover: the watch for the one just pushed has yet to replace it. Without a head
+  # only a red one counts. The exit file is read first, as the watch writes it last.
   finished() {
+    local head
     why=""
-    [ -f "$dir/ci-$pr.exit" ] || return 1
-    [ -f "$dir/ci-$pr.head" ] || return 0
+    rc=$(cat "$dir/ci-$pr.exit" 2>/dev/null) && [ -n "$rc" ] || return 1
+    head=$(cat "$dir/ci-$pr.head" 2>/dev/null) || { [ "$rc" != 0 ]; return; }
     heads || { why=$(cat "$try"); return 1; }
-    [ "$(cat "$dir/ci-$pr.head")" = "$tip" ]
+    [ "$head" = "$tip" ] ||
+      { why="ci-watch: the result is for head $head but the branch is at $tip; start a new watch if none is running"; return 1; }
   }
-  deadline=$(($(now) + ${3:-255}))
-  # Each gh call gets what is left until the deadline, and at least 5 s: by default two stay under 270 s.
-  gh() {
-    local n=$((deadline - $(now)))
-    timeout "$((n > 5 ? n : 5))" gh "$@" && return
-    n=$?
-    [ "$n" != 124 ] || echo "ci-watch: gh $1 $2 timed out" >&2
-    return "$n"
-  }
+  wait_end=$(($(now) + ${3:-255}))
   while :; do
     finished && break
-    left=$((deadline - $(now)))
+    left=$((wait_end - $(now)))
     [ "$left" -gt 0 ] || { [ -z "$why" ] || echo "$why" >&2; exit 3; }
     sleep $((left < 10 ? left : 10))
   done
-  cat "$dir/ci-$2.exit" "$dir/ci-$2.err" 2>/dev/null
+  echo "$rc"
+  cat "$dir/ci-$pr.err" 2>/dev/null
   exit 0
 fi
 
@@ -94,10 +105,7 @@ fi
 pr=$1
 mail="$(dirname "$0")/mail.sh"
 exit_file=$dir/ci-$pr.exit
-# The newest watch of a PR owns its result files; an older one finishes without writing them or mailing.
-owner=$dir/ci-$pr.pid
-echo $$ >"$owner"
-rm -f "$exit_file" "$dir/ci-$pr.err" "$dir/ci-$pr.head"
+# Before anything of an older result is touched: a full disk must not cost it.
 err=$(mktemp "$dir/ci-$pr.XXXXXX") && try=$(mktemp "$dir/ci-$pr.XXXXXX") || exit 2
 trap 'rm -f "$err" "$try"' EXIT
 
@@ -106,6 +114,11 @@ if [ -n "${HERDR_PANE_ID:-}" ]; then
   box="ci-${HERDR_PANE_ID//[^A-Za-z0-9_-]/_}"
   bash "$mail" claim "$box" 2>>"$err" || box=""
 fi
+
+# The newest watch of a PR owns its result files; an older one leaves them alone.
+owner=$dir/ci-$pr.pid
+echo "$$ $box" >"$owner" || exit 2
+rm -f "$exit_file" "$dir/ci-$pr.err" "$dir/ci-$pr.head"
 
 # Each head gets 30 minutes of rounds: waiting for it to show up, or a look at checks still unfinished. It stays red
 # (124) until the current head's checks settle or one fails.
@@ -143,10 +156,11 @@ watch() {
       gh pr checks "$pr" >/dev/null 2>"$try"
       rc=$?
       why=$(cat "$try")
-      running=$(gh run list --commit "$head" --limit 100 --json status --jq '[.[] | select(.status != "completed")] | length' 2>>"$err")
+      running=$(gh run list --commit "$head" --limit 100 --json status --jq '[.[] | select(.status != "completed")] | length' 2>"$try")
       lookup || return 1
       if current; then
-        [ "$rc" = 0 ] || [ "$rc" = 8 ] || break
+        # 8: still pending; 124: the look timed out.
+        [ "$rc" = 0 ] || [ "$rc" = 8 ] || [ "$rc" = 124 ] || break
         [ "$rc" = 0 ] && [ "$running" = 0 ] && break
       fi
     fi
@@ -160,16 +174,22 @@ watch() {
 head=""
 watch
 rc=$?
-[ "$(cat "$owner")" = $$ ] || exit 0
-mv "$err" "$dir/ci-$pr.err"
-[ -z "$head" ] || echo "$head" >"$dir/ci-$pr.head"
-echo "$rc" >"$exit_file"
-
-[ -n "$box" ] || exit 0
 if [ "$rc" = 0 ]; then
   msg="ci #$pr: green"
 else
-  last=$(grep -v '^[[:space:]]*$' "$dir/ci-$pr.err" | tail -n 1)
+  last=$(grep -v '^[[:space:]]*$' "$err" | tail -n 1)
   msg="ci #$pr: red (exit $rc)${last:+: $last}"
 fi
-bash "$mail" send "$box" "$msg"
+
+# Each file lands whole, the exit file last.
+publish() { echo "$1" >"$try" && mv "$try" "$2"; }
+read -r pid other <"$owner"
+if [ "$pid" = $$ ]; then
+  mv "$err" "$dir/ci-$pr.err"
+  [ -z "$head" ] || publish "$head" "$dir/ci-$pr.head"
+  publish "$rc" "$exit_file"
+elif [ "$other" = "$box" ]; then
+  # The newer watch mails this box itself.
+  exit 0
+fi
+[ -z "$box" ] || bash "$mail" send "$box" "$msg"
