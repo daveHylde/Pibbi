@@ -1285,10 +1285,11 @@ spent, so a repo with no check is
 not reviewed from scratch every round. Each repo counts its own failing rounds
 toward the 3-round cap.
 
-A reviewer's **verdict** is `NONE` or a whole number after the last `FINDINGS:`
-label of its report, on the same line (markdown around it allowed). Anything
-else is none: a report cut off mid-review, an echo of the instruction
-(`FINDINGS: <count>`), a list on the lines below `Findings:`. Such a reviewer
+A reviewer's **verdict** is the last line of its report holding a `FINDINGS:`
+label, when that line holds nothing but the label and `NONE` or a whole number
+(markdown and punctuation aside). Anything else is none: a report cut off
+mid-review, an echo of the instruction (`FINDINGS: <count>`), prose such as
+`Findings: none so far`, a list on the lines below `Findings:`. Such a reviewer
 is launched once more (not one whose agent type is unknown), and if it still
 gives no verdict it is not verified: a round with no other problem ends like
 after a timeout, with no new turn, and `verify_gate` tells the agent to stop
@@ -1299,10 +1300,11 @@ once per ship; if the next reviewing `verify_gate` round again lacks a verdict,
 it is not verified, with the findings in the report, whether or not the work
 changed (a failed check or prove-it-works stage still goes back first, under
 its own 3-round cap). After such a round from `/verify`, the agent fixes the
-findings and asks you to run `/verify` again. A `task_done` round reads
-nothing, so after a missing verdict a passing one keeps the repo's base and
-the next `/verify` still reviews that work, until a round's reviewers all give
-a verdict or a `/verify` or `verify_gate` round passes.
+findings and asks you to run `/verify` again. Work still owed a verdict keeps
+its base however the task ends (a passing `task_done`, a failing check closed,
+the 3-round cap, a `/verify` with nothing new), and a passing check never marks
+it as done, so the next `/verify` still reviews it, until a round's reviewers
+all give a verdict or a `/verify` or `verify_gate` round on that repo passes.
 
 A **follow-up to the review** is reviewed too, on its own. The task and the
 marker keep the reviewed state, and a later `verify_gate` or `/verify` round

@@ -82,8 +82,8 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // the default branch gets no marker (once per task there); `/verify` ignores the marker but still writes it, unless the
 // branch has earlier commits no reviewer read (`coversBranch`). A not verified
 // round keeps it spent once its reviewers all gave a `FINDINGS:` verdict, so a repo without a
-// check does not get its whole branch reviewed again. A verdict is `NONE` or a number after the last
-// `FINDINGS:` label, on its line (`hasVerdict`). A round with a reviewer that gave none (crashed, timed out, refused, cut off)
+// check does not get its whole branch reviewed again. A verdict is `NONE` or a number alone with its
+// `FINDINGS:` label on the last line holding one (`hasVerdict`). A round with a reviewer that gave none (crashed, timed out, refused, cut off)
 // records no review and claims none, and the next verify_gate or /verify launches the reviewers again, unchanged or not. A failing check loops back until it passes
 // or CHECK_ROUNDS rounds have failed it in that repo (review-only rounds do not count; each repo counts its own), then goes to the user.
 // The legacy `quickTest` and `.pi/verify-gate.json` still serve as the check, with a deprecation note.
@@ -117,9 +117,9 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // (the published spec and tickets and the decisions posted on them), read through `gh` and bounded per issue; without
 // gh, on another branch, when issue n's title does not fit the branch's slug (`issueFits`) or when the read fails, the
 // user's requests alone.
-// The task (and its snapshots) ends when a round passes or task_done finds nothing new to check, except that task_done
-// keeps the base of a repo whose last reviewing round lacked a verdict (`silentRounds`), until a round's reviewers all
-// give one or a /verify or verify_gate round passes.
+// The task (and its snapshots) ends when a round passes or task_done finds nothing new to check. A repo whose last
+// reviewing round lacked a verdict (`silentRounds`) keeps its base whichever way the task ends, and a passed check does
+// not mark its state checked, until a round's reviewers all give a verdict or a /verify or verify_gate round on it passes.
 // Reviewer findings can be dismissed by an unchanged call (unless a reviewer gave no verdict, above); a check or prove-it-works failure cannot — closing
 // with one unresolved ends the task with a warning to the user, not a silent close. After CHECK_ROUNDS rounds with a
 // failing check the gate also ends the task and hands the failures to the user. Either way state is reset, never stuck.
@@ -148,7 +148,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	const bases = new Map<string, Base>(); // repo root -> working-tree snapshot (and HEAD) when first seen or last passed
 	const checked = new Map<string, string>(); // repo root -> snapshot the gate last ran on
 	const failing = new Set<string>(); // repo roots whose last check or prove-it-works run did not pass
-	const silentRounds = new Set<string>(); // repo roots whose last reviewing round had a reviewer without a verdict: task_done keeps their base
+	const silentRounds = new Set<string>(); // repo roots still owed a reviewer's verdict: they keep their base however the task ends
 	const sentBack = new Set<string>(); // repo roots whose ship already sent findings beside a missing verdict back to be fixed
 	const reviewed = new Map<string, Reviewed>(); // repo root -> its reviewed state, once its review round this task (ship included) is spent: later rounds review only what changed since
 	const shipping = new Map<string, string | undefined>(); // repo roots with a verify_gate ship under way -> the snapshot its last round ran on
@@ -533,12 +533,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		};
 		// verify_gate (`only`) settles just its repo; other repos' pending reviews and failures stay.
 		const endTask = () => {
-			// task_done read nothing, so it keeps the base of a repo still owed a verdict, for a later /verify
-			for (const root of only ? [only] : [...bases.keys()]) {
-				if (fromTask && silentRounds.has(root)) continue;
-				bases.delete(root);
-				silentRounds.delete(root);
-			}
+			// a repo still owed a verdict keeps its base, for a later /verify
+			for (const root of only ? [only] : [...bases.keys()]) if (!silentRounds.has(root)) bases.delete(root);
 			for (const s of [checked, failing, reviewed, shipping, sentBack, rounds, failedRounds]) only ? s.delete(only) : s.clear();
 		};
 		const failingHere = () => (only ? [...failing].filter((r) => r === only) : [...failing]);
@@ -653,14 +649,16 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 						if (!partial) await markReviewed(c.root, state);
 					}
 					if (silent) silentRounds.add(c.root);
-					else if (reviewers.length > 0) silentRounds.delete(c.root);
-					// Checkpoint: the next round reviews only what changes after this passed state, against later requests. Not a
-					// task_done round's while a reviewer's verdict is still owed: it read nothing.
-					if (j.verdict === "passed" && !(fromTask && silentRounds.has(c.root))) bases.set(c.root, { tree: c.state, head: c.head, since: branch.at(-1)?.id, check: c.check });
+					// cleared by every verdict given, or a passed /verify or verify_gate round; a task_done round read nothing
+					else if (reviewers.length > 0 || (!fromTask && j.verdict === "passed")) silentRounds.delete(c.root);
+					// Checkpoint: the next round reviews only what changes after this passed state, against later requests. Not
+					// while a reviewer's verdict is still owed (a passed task_done round read nothing).
+					if (j.verdict === "passed" && !silentRounds.has(c.root)) bases.set(c.root, { tree: c.state, head: c.head, since: branch.at(-1)?.id, check: c.check });
 					// Not verified: a later /verify checks the same state again. A review round its reviewers did complete stays
 					// spent, so without a check the later rounds review only what changed since. Without every verdict, too, an
 					// unchanged state is not done: the next call launches the reviewers again.
-					if (j.verdict === "not verified" || silent) checked.delete(c.root);
+					// Nor is a state owed a verdict done once its check passed, whatever another repo's check did.
+					if (j.verdict === "not verified" || silent || (silentRounds.has(c.root) && j.checksOk !== false)) checked.delete(c.root);
 					if (j.checksOk === true) failing.delete(c.root);
 					else if (j.checksOk === false) {
 						failing.add(c.root);

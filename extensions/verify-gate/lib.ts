@@ -266,11 +266,11 @@ const last = (t: string, label: string) => [...t.matchAll(new RegExp(`${label}:\
 // pi-subagents refused the spawn as an unknown agent type: it re-reads `agents/*.md` before each launch, but this
 // extension's reviewer names were loaded at session start, so Pibbi was updated under the session.
 export const staleAgent = (t: string) => /could not start: Unknown or disabled agent type/i.test(t);
-// A reviewer's verdict is `NONE` or a whole number after the last `FINDINGS:` label, on its line (markdown around it
-// allowed). No earlier label counts, so an echoed "`FINDINGS: NONE` or `FINDINGS: <count>`" is no verdict.
+// A reviewer's verdict: the last line holding a `FINDINGS:` label holds only that label and `NONE` or a whole number
+// (markdown and punctuation aside). No earlier line counts, so a quoted or echoed label in prose is no verdict.
 const findingsVerdict = (t: string) => {
-	const after = t.split(/findings:/i);
-	return after.length < 2 ? undefined : /^[^\w\n<]*(none|\d+)(?!\w|\.\d)/i.exec(after.at(-1)!)?.[1].toUpperCase();
+	const line = t.split("\n").findLast((l) => /findings:/i.test(l));
+	return line === undefined ? undefined : /^\W*findings:\W*(none|\d+)\W*$/i.exec(line)?.[1].toUpperCase();
 };
 // Timed out or throttled with no report at all: worth one retry with a fresh budget. A real report ends in its verdict
 // line, so one that merely mentions rate limits or timeouts is still judged on that line, and a refused spawn (a type
