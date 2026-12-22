@@ -11,12 +11,13 @@ import os from "node:os";
 import path from "node:path";
 import herrNilssonGuard from "../extensions/herr-nilsson-guard.ts";
 import { mailRoot } from "../extensions/nilsson-inbox.ts";
+import { tmpDir } from "./sandbox.ts";
 
 const PANE = "w1:p1";
 
 /** A temp world: a mail root, an agent dir with its herr-nilsson folder, a repo as cwd, and the loaded guard. */
 function world({ claim = "herr-nilsson-x" as string | null, hasUI = true } = {}) {
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "herr-nilsson-guard-"));
+	const root = tmpDir("herr-nilsson-guard-");
 	const agent = path.join(root, "agent");
 	const own = path.join(agent, "herr-nilsson");
 	const repo = path.join(root, "repo");
@@ -144,7 +145,7 @@ test("the skill's background command form outlives the shell that started it, an
 	const skill = fs.readFileSync(new URL("../skills/pibbi/herr-nilsson/SKILL.md", import.meta.url), "utf8");
 	const form = /^ *(setsid nohup bash -c .*&)$/m.exec(skill)?.[1];
 	assert.ok(form, "the skill gives the form");
-	const root = fs.mkdtempSync(path.join(os.tmpdir(), "herr-nilsson-bg-"));
+	const root = tmpDir("herr-nilsson-bg-");
 	const [log, done, mail] = [path.join(root, "log"), path.join(root, "done"), path.join(root, "mail.sh")];
 	fs.writeFileSync(mail, `#!/bin/sh\necho "$@" >'${done}'\n`, { mode: 0o755 });
 	const command = form
