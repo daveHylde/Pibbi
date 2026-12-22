@@ -65,4 +65,4 @@
 - New order from David (through herr-nilsson, 22 December): finish #437 now, all Jobbi work is paused for it; build in parallel whatever can start.
 - #444 no longer waits for #468: it calls today's session start through one function, and #468 replaces that function when it lands. Before briefing #444, check whether #475 (same files) is on main.
 - When #476 is ready: `skills/pibbi/merge-train/ready-gate.sh 476` instead of merging; the train mails `merged` or `pulled`. (The repo has auto-merge off, as found on 22 December: if the gate cannot queue, mail `decide:`.)
-- #445 may land on the spec branch before David approves its look (~/.pi/agent/herr-nilsson/board-slots-445.png); #476 may not merge before he does.
+- David approved #445's look on 22 December: it goes to main with this spec.
