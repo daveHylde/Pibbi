@@ -26,8 +26,9 @@ Under `/herr-nilsson`, `ready-gate.sh [--yes | --approved] <N>` (beside this fil
 applies the run's merge mode, with no model: an implementation session runs it on its own PR, and tingfinn's `e` runs
 it with `--yes`, the user's override of the mode and of a hold. `--approved` is the user's approval in a verify round: it answers the
 mode's question but never passes a hold, and the gate keeps it, so a later plain run needs no second yes, until the PR is
-queued or needs a new verify round. New work on the PR voids it (`decide` then says `changed since its approval`); merging
-the base branch in does not. It reads the mode from `merge_mode.mode` in the decisions file,
+queued. It covers only the change the round started on, recorded when the gate said `verify`: after new work on the PR the gate
+puts `needs-human` back and says `verify`, whatever the mode. Merging the base branch in keeps it, unless that touched the
+lines around the PR's own. It reads the mode from `merge_mode.mode` in the decisions file,
 `<agent dir>/herr-nilsson/<owner_repo>.decisions.json` (no file or no mode counts as `none`). It prints one line whose
 first word is the outcome, and exits with that outcome's code:
 
@@ -36,7 +37,7 @@ first word is the outcome, and exits with that outcome's code:
 | 0 | `queued #N: …` | CI green, no unresolved thread, and the mode allows it (`all`; `safe-only` with no risky path; any mode with `--yes` or an approval) | it ran `gh pr merge <N> --squash --auto` and told the train, which reports the merge even when it lands before the next poll |
 | 1 | `not-ready #N: CI: …; <k> unresolved review threads` | `ci-green.sh` exits 1 (it names each failing, running or missing run) or a review thread is open | fix what it names, run the gate again |
 | 3 | `decide #N: …` | mode `none` (or unset), or `safe-only` and the PR touches a risky path | it mailed `herr-nilsson-<repo>` `decide: merge #N? …`; wait for the yes |
-| 4 | `verify #N: …` | `needs-human` on the PR, on its spec issue (branch `spec/<n>-…`) or on an issue it closes, whatever the mode, `--yes` included | run your verify round; nothing is queued |
+| 4 | `verify #N: …` | `needs-human` on the PR, on its spec issue (branch `spec/<n>-…`) or on an issue it closes, or the PR is no longer the change the user approved, whatever the mode, `--yes` included | run your verify round; nothing is queued |
 | 5 | `held #N: hold: <path globs> <reason>…` | the PR touches a path that a `- hold:` line in herr-nilsson's standing orders (`<owner_repo>.orders.md` beside the decisions file) names, whatever the mode or an approval, `--yes` excepted | nothing is queued, an approval is kept: it waits until the hold is lifted, then run the gate again |
 | 2 | (stderr) | bad arguments, or `gh` (in `ci-green.sh` too), the queue or the mail failed, or the standing orders cannot be read | |
 
