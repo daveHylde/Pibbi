@@ -70,6 +70,18 @@ export function switchProfile(name: string, home: string = homedir()): void {
 	renameSync(tmp, link);
 }
 
+/**
+ * Points this process at the active profile's own directory instead of the link, so a later switch
+ * cannot move a running turn's transcript or login to the other profile. A config directory that is
+ * not one of these profiles stays as it is.
+ */
+export function pinProfile(home: string = homedir(), env: NodeJS.ProcessEnv = process.env): void {
+	const link = join(home, ".claude-pi");
+	const dir = env.CLAUDE_CONFIG_DIR;
+	const target = real(link);
+	if (target && dir && (dir === link || dir.startsWith(join(home, PREFIX)))) env.CLAUDE_CONFIG_DIR = target;
+}
+
 const label = (profile: Profile) => `${profile.active ? "* " : "  "}${profile.name}  ${profile.email ?? "not signed in"}`;
 
 export async function runAccount(args: string, ctx: AccountContext, home: string = homedir()): Promise<void> {

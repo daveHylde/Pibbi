@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import claudeAccount from "../extensions/claude-account.ts";
-import { autoSwap, listProfiles, matchProfile, runAccount, switchProfile, type AccountContext } from "../extensions/claude-account-lib.ts";
+import { autoSwap, listProfiles, matchProfile, pinProfile, runAccount, switchProfile, type AccountContext } from "../extensions/claude-account-lib.ts";
 import { tmpDir } from "./sandbox.ts";
 
 function home(names: string[], active?: string): string {
@@ -152,9 +152,32 @@ test("auto swap never leaves or picks an account that is not listed, and is off 
 	assert.equal(autoSwap(agentDir({ itf: five(100) }), h, NOW), undefined);
 	switchProfile("jobbi", h);
 	assert.equal(autoSwap(agentDir({ jobbi: five(100) }, { accounts: ["jobbi@x.no"] }), h, NOW), undefined);
-	assert.equal(autoSwap(agentDir({ jobbi: five(100) }, null), h, NOW), undefined);
+	for (const setting of [null, { atPercent: 90 }, { accounts: "jobbi@x.no" }]) assert.equal(autoSwap(agentDir({ jobbi: five(100) }, setting), h, NOW), undefined);
+	const list = agentDir({ jobbi: five(100) });
+	writeFileSync(join(list, "settings.json"), "[]");
+	assert.equal(autoSwap(list, h, NOW), undefined);
 	assert.equal(autoSwap(tmpDir("claude-account-none-"), h, NOW), undefined);
 	assert.equal(active(h), "jobbi");
+});
+
+test("an account whose usage was never fetched counts as having room", () => {
+	const h = home(["jobbi", "naia"], "jobbi");
+	const dir = agentDir({ jobbi: five(98) });
+	writeFileSync(join(dir, "tmp", "usage-claude-bridge-claude-pi-naia.json"), JSON.stringify({ fetchedAt: 0, backoffUntil: 1 }));
+	assert.equal(autoSwap(dir, h, NOW)?.name, "naia");
+});
+
+test("pinning resolves the link or an earlier pin to the active profile, and leaves any other directory", () => {
+	const h = home(["jobbi", "naia"], "jobbi");
+	const pinned = (dir?: string) => {
+		const env: NodeJS.ProcessEnv = dir ? { CLAUDE_CONFIG_DIR: dir } : {};
+		pinProfile(h, env);
+		return env.CLAUDE_CONFIG_DIR;
+	};
+	assert.equal(pinned(join(h, ".claude-pi")), join(h, ".claude-pi-jobbi"));
+	assert.equal(pinned(join(h, ".claude-pi-naia")), join(h, ".claude-pi-jobbi"));
+	assert.equal(pinned(join(h, ".claude-work")), join(h, ".claude-work"));
+	assert.equal(pinned(), undefined);
 });
 
 /** The extension on a fake Pi: `tick` is the minute check. */
@@ -169,16 +192,28 @@ function loaded(h: string, dir: string, provider = "claude-bridge") {
 	};
 	let tick = () => {};
 	let stopped = 0;
+	let idle = true;
+	const env: NodeJS.ProcessEnv = { CLAUDE_CONFIG_DIR: join(h, ".claude-pi") };
 	claudeAccount(pi as never, {
 		home: h,
 		agentDir: dir,
+		env,
 		every: (fn) => {
 			tick = fn;
 			return () => stopped++;
 		},
 	});
-	handlers.session_start({}, { ...t.ctx, model: { provider } });
-	return { ...t, emitted, tick: () => tick(), stop: () => handlers.session_shutdown({}, {}), stopped: () => stopped };
+	handlers.session_start({}, { ...t.ctx, model: { provider }, isIdle: () => idle });
+	return {
+		...t,
+		emitted,
+		dir: () => env.CLAUDE_CONFIG_DIR,
+		busy: (value: boolean) => (idle = !value),
+		prompt: () => handlers.before_agent_start({}, {}),
+		tick: () => tick(),
+		stop: () => handlers.session_shutdown({}, {}),
+		stopped: () => stopped,
+	};
 }
 const full = () => agentDir({ jobbi: { five_hour: { utilization: 98, resets_at: new Date(Date.now() + 3_600_000).toISOString() } } });
 
@@ -209,6 +244,28 @@ test("a switch made by another session is announced too, but not to a session on
 	assert.deepEqual(other.emitted, []);
 });
 
+test("a running turn stays on its account; the switch reaches the session when the turn has ended", () => {
+	const h = home(["jobbi", "naia"], "jobbi");
+	const s = loaded(h, full());
+	s.busy(true);
+	s.tick();
+	assert.equal(active(h), "naia");
+	assert.equal(s.dir(), join(h, ".claude-pi-jobbi"));
+	assert.deepEqual(s.emitted, []);
+	s.busy(false);
+	s.tick();
+	assert.equal(s.dir(), join(h, ".claude-pi-naia"));
+	assert.deepEqual(s.emitted, ["pibbi:account-switched"]);
+});
+
+test("a turn started before the next check already uses the new account", () => {
+	const h = home(["jobbi", "naia"], "jobbi");
+	const s = loaded(h, agentDir({}));
+	switchProfile("naia", h);
+	s.prompt();
+	assert.equal(s.dir(), join(h, ".claude-pi-naia"));
+});
+
 test("a broken settings file warns once instead of crashing the session", () => {
 	const dir = tmpDir("claude-account-bad-");
 	writeFileSync(join(dir, "settings.json"), "{");
@@ -225,8 +282,8 @@ test("the check runs every minute until the session ends", (t) => {
 	const h = home(["jobbi", "naia"], "jobbi");
 	const handlers: Record<string, (event: unknown, ctx: unknown) => void> = {};
 	const pi = { registerCommand: () => {}, on: (name: string, handler: never) => (handlers[name] = handler), events: { emit: () => {} } };
-	claudeAccount(pi as never, { home: h, agentDir: full() });
-	handlers.session_start({}, { ...fakeCtx().ctx, model: { provider: "claude-bridge" } });
+	claudeAccount(pi as never, { home: h, agentDir: full(), env: {} });
+	handlers.session_start({}, { ...fakeCtx().ctx, model: { provider: "claude-bridge" }, isIdle: () => true });
 	t.mock.timers.tick(59_999);
 	assert.equal(active(h), "jobbi");
 	t.mock.timers.tick(1);

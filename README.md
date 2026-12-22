@@ -871,8 +871,10 @@ from the cache files the claude-bridge footer keeps in `~/.pi/agent/tmp/`, refre
 every 5 minutes, so heavy use can still reach the limit first.
 
 An auto-swap does not reload Pi. A running turn finishes on the old account and each
-session's next turn uses the new one. A session that hit the limit and waits for its reset
-continues within a minute of the switch.
+session's next turn uses the new one, with its full history. A session that hit the limit, before
+or after the switch, continues within a minute instead of waiting for the reset. This holds for
+sessions started or reloaded with this version: an older one that is mid-turn at a switch can lose
+part of its history.
 
 ## Sessions
 
