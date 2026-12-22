@@ -90,6 +90,7 @@ type ovRow struct {
 	head    bool             // a section header
 	from    int              // the row starts at this column; left of it is another card's line
 	mark    glyph            // a waiting row's urgency, first on its line; the selection keeps its colour
+	full    [][2]string      // a board line's full text, for i
 }
 
 // hasBoard reports whether tingfinn was given a board file to read.
