@@ -462,3 +462,70 @@ func TestTheTimerTickRunsTheWatch(t *testing.T) {
 		t.Errorf("tick sent no watch mail: calls %v", h.calls)
 	}
 }
+
+// A session's stacked draft is its open PR too, though its own PR merged.
+func TestWatchCountsEveryOpenPROfAnIdleSession(t *testing.T) {
+	m, _, h, now := watchModel(t)
+	m.ov.doc.Kids[len(m.ov.doc.Kids)-1].PR = 3999 // spec3200-owner, merged
+	m.ov.prs = append(m.ov.prs, gh.OpenPR{Number: 4001, HeadRefName: "agent/3200-more", IsDraft: true})
+	drive(t, m, m.watchCmd())
+	*now = now.Add(11 * time.Minute)
+	drive(t, m, m.watchCmd())
+	for _, s := range mails(h) {
+		if strings.Contains(s, "spec3200-owner") {
+			t.Errorf("mailed a session with an open draft: %q", s)
+		}
+	}
+}
+
+func TestWatchKeepsTheTabOfADoneSessionWithAnotherPROpen(t *testing.T) {
+	m, f, h, now := watchModel(t)
+	m.ov.doc.Kids[2].PR = 3999 // spec3068-owner, done
+	f.canned["pr view 3999 --json state --jq .state"] = "MERGED\n"
+	m.ov.prs = append(m.ov.prs, gh.OpenPR{Number: 4001, HeadRefName: "agent/3068-more", IsDraft: true})
+	drive(t, m, m.watchCmd())
+	*now = now.Add(3 * time.Minute)
+	drive(t, m, m.watchCmd())
+	if h.has("tab close w:t2") {
+		t.Fatalf("closed the tab with a draft open: %v", h.calls)
+	}
+	want := `from tingfinn: finished spec3068-owner in tab "spec3068-owner": done, its tab still open: PR #4001 open (draft)`
+	if !slices.Contains(mails(h), want) {
+		t.Fatalf("mails = %q, want %q", mails(h), want)
+	}
+	// The draft merged too: the tab closes.
+	m.ov.prs = m.ov.prs[:len(m.ov.prs)-1]
+	*now = now.Add(3 * time.Minute)
+	drive(t, m, m.watchCmd())
+	if !h.has("tab close w:t2") {
+		t.Fatalf("tab not closed: %v", h.calls)
+	}
+}
+
+func TestWatchClosesNoTabWhileThePRsAreNotRead(t *testing.T) {
+	m, f, h, now := watchModel(t)
+	m.ov.doc.Kids[2].PR = 3999
+	f.canned["pr view 3999 --json state --jq .state"] = "MERGED\n"
+	m.ov.prs, m.ov.prsRead = nil, false
+	drive(t, m, m.watchCmd())
+	*now = now.Add(3 * time.Minute)
+	drive(t, m, m.watchCmd())
+	if h.has("tab close w:t2") {
+		t.Fatalf("closed a tab with the PRs unread: %v", h.calls)
+	}
+}
+
+// A session of the same name on another machine owns none of its PRs.
+func TestWatchCreditsNoPRToASessionOfTheSameNameElsewhere(t *testing.T) {
+	m, f, h, now := watchModel(t)
+	m.ov.doc.Kids[2].PR = 3999
+	f.canned["pr view 3999 --json state --jq .state"] = "MERGED\n"
+	m.ov.doc.Kids = append(m.ov.doc.Kids, nilsson.Kid{Name: "spec3068-owner", Machine: "Remote", Issue: 42, State: "working"})
+	m.ov.prs = append(m.ov.prs, gh.OpenPR{Number: 4001, HeadRefName: "agent/42-more"})
+	drive(t, m, m.watchCmd())
+	*now = now.Add(3 * time.Minute)
+	drive(t, m, m.watchCmd())
+	if !h.has("tab close w:t2") {
+		t.Fatalf("tab not closed: %v", h.calls)
+	}
+}
