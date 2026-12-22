@@ -220,7 +220,7 @@ export function readIfThere(file: string): string | undefined {
 	}
 }
 
-export const marksFile = () => join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "pibbi", "next.json");
+export const marksFile = (env = process.env) => join(env.XDG_STATE_HOME || join(homedir(), ".local/state"), "pibbi", "next.json");
 
 export function readMarks(file: string): Mark[] {
 	const text = readIfThere(file);
@@ -388,8 +388,8 @@ export function readWork(repo: string): { repo: string; priorityField: boolean; 
 	return { repo: read[0].nameWithOwner, priorityField, issues };
 }
 
-export function originRepo(): string {
-	const git = spawnSync("git", ["remote", "get-url", "origin"], { encoding: "utf8" });
+export function originRepo(cwd?: string, env = process.env): string {
+	const git = spawnSync("git", ["remote", "get-url", "origin"], { cwd, env, encoding: "utf8", timeout: 2000 });
 	const repo = /[:/]([^/:]+\/[^/]+?)(\.git)?$/.exec(git.stdout?.trim() ?? "")?.[1];
 	if (!repo) throw new Error("no origin remote here: name the repo with --repo <owner/name>");
 	return repo;

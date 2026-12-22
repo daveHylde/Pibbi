@@ -7,6 +7,7 @@
  *                                                 unfinished specs
  *   slots.ts claim <spec|agent> --pid <n> --id <s>    take a slot for the holder; exits 3 at once when none is free
  *   slots.ts release <spec|agent> --pid <n> --id <s>  give it back
+ *   slots.ts line …                               who is next for a free slot: slot-line.ts
  *   slots.ts order|next|unnext …                  the order of a repo's work and its next marks: work-order.ts
  *   slots.ts take <ticket>                        take the named locks its spec needs: all or none, exit 3 to wait
  *   slots.ts tickets <spec> [--json]              per open ticket: can start, or what it waits for
@@ -29,9 +30,12 @@ import { join } from "node:path";
 
 import { locked } from "./lock.ts";
 import { main as namedLocks } from "./named-locks.ts";
+import { lineCommand } from "./slot-line.ts";
 import { originRepo, main as workOrder } from "./work-order.ts";
 
 export { heldLocks, takeLocks, ticketStates, unlock } from "./named-locks.ts";
+
+export * from "./slot-line.ts";
 
 export interface Machine {
 	spec: number;
@@ -82,7 +86,7 @@ export function machine(env: Env = process.env): Machine {
 }
 
 /** The start time of a running process (/proc/<pid>/stat, field 22); undefined once it has ended, collected or not. */
-function startTime(pid: number): string | undefined {
+export function startTime(pid: number): string | undefined {
 	let stat: string;
 	try {
 		stat = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -93,11 +97,11 @@ function startTime(pid: number): string | undefined {
 	return state === "Z" || state === "X" ? undefined : fields[18];
 }
 
-const storeDir = (env: Env) => join(env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "slots");
+export const storeDir = (env: Env) => join(env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "slots");
 
 /**
  * Heavy's lock files that a job holds. The lock tried is shared, so two counts never take each other for a job, and it
- * is dropped at once: a waiting `heavy` that meets it looks again two seconds later.
+ * is dropped at once: `heavy` waits that moment out, or looks again two seconds later.
  */
 function busyHeavy(total: number, env: Env): number {
 	const runtime = join(env.XDG_RUNTIME_DIR || `/run/user/${process.getuid!()}`, "heavy");
@@ -177,6 +181,7 @@ export function status(env: Env = process.env): Status {
 
 function main(args: string[]): number {
 	const [command, ...rest] = args;
+	if (command === "line") return lineCommand(rest);
 	if (command === "order" || command === "next" || command === "unnext") return workOrder(args);
 	if (command === "take" || command === "tickets" || command === "locks" || command === "unlock") return namedLocks(args, originRepo);
 	if (command === "status" && (rest.length === 0 || (rest.length === 1 && rest[0] === "--json"))) {
