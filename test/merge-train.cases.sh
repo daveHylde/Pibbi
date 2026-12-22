@@ -296,7 +296,7 @@ test_a_ticket_pr_reports_to_the_session_of_its_owners_entry() {
 
 test_a_ticket_pr_on_no_board_reports_to_the_spec_session_of_its_issues_parent() {
   ticket_prs
-  echo '{"data":{"repository":{"p492":{"closingIssuesReferences":{"nodes":[]}},"p494":{"closingIssuesReferences":{"nodes":[]}},"i427":{"number":427,"parent":{"number":484}}}}}' >"$T/gh/issues.json"
+  echo '{"data":{"repository":{"nameWithOwner":"o/r","p492":{"closingIssuesReferences":{"nodes":[]}},"p494":{"closingIssuesReferences":{"nodes":[]}},"i427":{"number":427,"repository":{"nameWithOwner":"o/r"},"parent":{"number":484,"repository":{"nameWithOwner":"o/r"}}}}}}' >"$T/gh/issues.json"
   merge_the_ticket_pr
   told_spec484
 }
@@ -305,10 +305,20 @@ test_a_pr_on_no_numbered_branch_reports_to_the_session_of_the_issue_it_closes() 
   ticket_prs
   echo '[]' >"$T/gh/prs.json"
   echo '{"state":"MERGED","headRefName":"fix/reload"}' >"$T/gh/view-492.json"
-  echo '{"data":{"repository":{"p492":{"closingIssuesReferences":{"nodes":[{"number":427,"parent":{"number":484}}]}}}}}' >"$T/gh/issues.json"
+  echo '{"data":{"repository":{"nameWithOwner":"o/r","p492":{"closingIssuesReferences":{"nodes":[{"number":427,"repository":{"nameWithOwner":"o/r"},"parent":{"number":484,"repository":{"nameWithOwner":"o/r"}}}]}}}}}' >"$T/gh/issues.json"
   mkdir -p "$T/state/merge-train/o_r"; touch "$T/state/merge-train/o_r/queued-492"
   run_train
   grep -q 'merged #492' "$T/state/herr-nilsson/mail/spec484-owner/new/"*.msg || fail "not to spec484-owner: $(cat "$T/herdr.log" 2>/dev/null)"
+}
+
+test_another_repos_issue_of_the_same_number_does_not_report_to_the_session() {
+  ticket_prs
+  echo '[]' >"$T/gh/prs.json"
+  echo '{"state":"MERGED","headRefName":"fix/reload"}' >"$T/gh/view-492.json"
+  echo '{"data":{"repository":{"nameWithOwner":"o/r","p492":{"closingIssuesReferences":{"nodes":[{"number":484,"repository":{"nameWithOwner":"o/other"},"parent":null},{"number":427,"repository":{"nameWithOwner":"o/r"},"parent":{"number":484,"repository":{"nameWithOwner":"o/other"}}}]}}}}}' >"$T/gh/issues.json"
+  mkdir -p "$T/state/merge-train/o_r"; touch "$T/state/merge-train/o_r/queued-492"
+  run_train
+  grep -q 'agent prompt overseer .*merged #492' "$T/herdr.log" || fail "merge not reported to the overseer: $(cat "$T/herdr.log" 2>/dev/null)"
 }
 
 test_a_report_whose_issue_lookup_fails_still_goes_out() {
