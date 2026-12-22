@@ -1211,7 +1211,7 @@ label, so triage and agent queues skip them.
   `Seen` bumped, an open issue on the same snag gets the evidence instead,
   otherwise it opens a new note. No transcript reread, no card,
   no code, no PR, no other issue.
-- `/retro` (or `/retro flush`) is the real retro, run only by hand, over the
+- `/retro` (or `/retro flush`) is the retro you run by hand, over the
   current repo's open notes; `/retro all` runs it over every open note under
   you and your orgs. It turns repeated reviewer findings and failure-memory entries
   since the last flush into notes (the cutoff is per repo and per machine, in
@@ -1220,6 +1220,17 @@ label, so triage and agent queues skip them.
   in rounds (build, reword, drop or mark big) and builds every confirmed note:
   one PR per repo via `/shippediduda` whose `Fixes` lines close the notes on
   merge, dotfiles as one commit on `main`. Dropped notes close as not planned.
+
+With herr-nilsson's dispatcher running, a retro also starts by itself
+(`scripts/retro-check.ts`). Each round it looks, without a model, for new
+friction in the usage stats: the same `bash` error twice (red tests, searches
+without matches, aborted commands and timeouts are none), or, looked at hourly,
+five failed gate rounds in one session. At most one run a day, and only when the
+capacity check allows: Sonnet proposes a change, Opus challenges its cause, size
+and duplicates, at most two rounds, on the active profile's provider. An agreed
+suggestion reaches you as one yes or no card (`retro-card.md`); a yes makes a
+`ready-for-agent` issue in one of your repos under `~/repos`, which herr-nilsson
+puts on the plan. A no returns only when two more sessions hit the problem.
 
 Set `"pibbi": { "retroNotes": true }` to have sessions sweep their notes once,
 when the goal is done or before a handoff (the `retro-notes` core rule). Off, no rule is injected and both modes still work by

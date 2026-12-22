@@ -108,6 +108,7 @@ type Kid struct {
 	Name    string `json:"name"`              // herdr agent name
 	Role    string `json:"role,omitempty"`    // "implementation" or "spec"; "" for an adopted session
 	Branch  string `json:"branch,omitempty"`  // its branch
+	Repo    string `json:"repo,omitempty"`    // owner/name when its issue is another repo's
 	Machine string `json:"machine,omitempty"` // "" = this machine
 	Issue   int    `json:"issue,omitempty"`
 	Title   string `json:"title,omitempty"`
@@ -182,6 +183,12 @@ func LoadBoard(decisions, sessions string) (Doc, error) {
 		d.SessionsMax = int(math.Floor(n))
 	}
 	d.Kids, d.Owners = ses.Kids, ses.Owners
+	for i := range d.Kids {
+		// Another repo's numbers would name this repo's issues and PRs on the board.
+		if d.Kids[i].Repo != "" {
+			d.Kids[i].Issue, d.Kids[i].PR = 0, 0
+		}
+	}
 	for _, k := range dec.Adopted {
 		k.Adopted = true
 		d.Kids = append(d.Kids, k)
