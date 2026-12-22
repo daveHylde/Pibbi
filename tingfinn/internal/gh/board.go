@@ -14,7 +14,8 @@ const projectsQuery = `query($owner:String!,$name:String!){repository(owner:$own
 	`projectsV2(first:20,orderBy:{field:NUMBER,direction:ASC}){nodes{number closed}}}}`
 
 const boardQuery = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){` +
-	`projectV2(number:$number){items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{content{... on Issue{` +
+	`projectV2(number:$number){items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{` +
+	`fieldValueByName(name:"Priority"){... on ProjectV2ItemFieldSingleSelectValue{name}} content{... on Issue{` +
 	`number title state repository{nameWithOwner} parent{number} subIssuesSummary{total completed} ` +
 	`labels(first:100){nodes{name}} subIssues(first:50){nodes{number title state}} ` +
 	`issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue{name field{... on IssueFieldSingleSelect{name}}}}}}}}}}}}`
@@ -67,8 +68,8 @@ type boardIssue struct {
 }
 
 // PriorityBoard reads the project's issue items, in pages of 100: each of
-// this repo's issues with its Priority issue field, parent and sub-issue
-// progress, then the sub-issues not on the project, from their parents.
+// this repo's issues with its Priority (the issue field, else the project's
+// field of that name), parent and sub-issue progress, then the sub-issues not on the project, from their parents.
 func (c *Client) PriorityBoard(ctx context.Context) ([]forge.Issue, error) {
 	if c.Project == 0 {
 		n, err := c.boardProject(ctx)
@@ -95,6 +96,9 @@ func (c *Client) PriorityBoard(ctx context.Context) ([]forge.Issue, error) {
 							EndCursor   string `json:"endCursor"`
 						} `json:"pageInfo"`
 						Nodes []struct {
+							FieldValueByName *struct {
+								Name string `json:"name"`
+							} `json:"fieldValueByName"`
 							Content *boardIssue `json:"content"`
 						} `json:"nodes"`
 					} `json:"items"`
@@ -126,6 +130,9 @@ func (c *Client) PriorityBoard(ctx context.Context) ([]forge.Issue, error) {
 				if v.Field.Name == "Priority" {
 					i.Priority = v.Name
 				}
+			}
+			if v := n.FieldValueByName; i.Priority == "" && v != nil {
+				i.Priority = v.Name
 			}
 			for _, s := range b.SubIssues.Nodes {
 				i.Subs = append(i.Subs, s.Number)
