@@ -22,8 +22,8 @@ async function tempDir(prefix: string, base = tmpdir()) {
 after(() => Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true }))));
 
 test("isCode skips docs, lockfiles and .pi runtime state but keeps agent prompts", () => {
-	for (const f of ["src/a.ts", "Makefile", "agent/agents/Explore.md", "AGENTS.md", "agent/AGENTS.md", "skills/x/SKILL.md", ".pi/agents/Foo.md"]) expect(isCode(f)).toBe(true);
-	for (const f of ["README.md", "docs/guide.md", "bun.lock", "pnpm-lock.yaml", ".pi/settings.json", "skills/x/notes.md", ""]) expect(isCode(f)).toBe(false);
+	for (const f of ["src/a.ts", "Makefile", "agent/agents/Explore.md", "AGENTS.md", "agent/AGENTS.md", "skills/x/SKILL.md", ".pi/agents/Foo.md", ".pi/settings.json", ".pi/extensions/guard.ts", "pi/.pi/agent/settings.json"]) expect(isCode(f)).toBe(true);
+	for (const f of ["README.md", "docs/guide.md", "bun.lock", "pnpm-lock.yaml", ".pi/README.md", ".pi/subagent-schedules/a.json", "app/.pi/chrome-screenshots/a.png", "skills/x/notes.md", ""]) expect(isCode(f)).toBe(false);
 });
 
 const two = ["SpecReviewer", "StandardsReviewer"]; // sorted, as the harness tests compare them
@@ -33,7 +33,8 @@ test("reviewersFor: under 50 changed lines in at most 2 code files gets the comb
 	const combined = ["CombinedReviewer"];
 	const cases: [{ file: string; lines: number }[], boolean, string[]][] = [
 		[[], false, []], // no diff: gate skipped
-		[[f("pnpm-lock.yaml", 500), f(".pi/settings.json", 3)], true, []], // only lockfiles and pi runtime state
+		[[f("pnpm-lock.yaml", 500), f(".pi/tasks/a.json", 3)], true, []], // only lockfiles and pi runtime state
+		[[f(".pi/settings.json", 3)], false, combined], // committed pi config is reviewed
 		[[f("src/a.ts", 1)], false, combined],
 		[[f("src/a.ts", 30), f("src/b.ts", 19)], false, combined], // 49 lines in 2 files
 		[[f("src/a.ts", 50)], false, two],
@@ -1338,6 +1339,19 @@ test("a later round of a ship says so when the gate was turned off or cannot rea
 	const off = await ship();
 	await off.settings({ ...passing, mode: "off" });
 	expect(await off.verifyGate()).toContain("the gate is off in this repo");
+});
+
+test("a branch that changes only .pi/settings.json gets the check and a review; one with only .pi runtime files gets neither", async () => {
+	const h = await gateHost(passing);
+	h.reply = () => "FINDINGS: NONE";
+	await h.settings({ ...passing, rereviewLines: 99 });
+	h.commit("gate settings");
+	const out = await h.verifyGate();
+	expect(out).toContain("Checks pass · CombinedReviewer clean");
+	const runtime = await gateHost(passing);
+	await runtime.write(".pi/subagent-schedules/a.json", "{}\n");
+	runtime.commit("runtime");
+	expect(await runtime.verifyGate()).toContain("only lockfiles or .pi runtime state");
 });
 
 test("a branch ahead of main never reads as \"no changes\": a lockfile-only diff and a gate turned off say so", async () => {

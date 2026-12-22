@@ -23,9 +23,11 @@ export const CHECK_ROUNDS = 3;
 // The characters of a failing check's output kept in the report; the rest goes to a log file.
 export const CHECK_TAIL = 1500;
 
-// Lockfiles and pi's own per-repo runtime state (.pi/) alone start no review...
+// Lockfiles and what pi and its packages write under .pi/ at runtime alone start no review. The rest of .pi/ does:
+// repos commit extensions, prompts and the gate's own check command (settings.json) there, so a path not listed counts...
 const LOCKFILE = /\.lock$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/i;
-const IGNORED = new RegExp(`${LOCKFILE.source}|(^|\\/)\\.pi\\/`, "i");
+const PI_RUNTIME = /(^|\/)\.pi\/(agent-memory-local|chrome-screenshots|git|mcp-traces|npm|remote|remote-pi|subagent-schedules|tasks)\//;
+const IGNORED = new RegExp(`${LOCKFILE.source}|${PI_RUNTIME.source}`, "i");
 // ...docs do not count toward a diff's size or run the check, but the reviewers read them...
 const DOCS = /\.(md|mdx|txt|rst)$/i;
 // ...except agent prompts: AGENTS.md, skills, and subagent definitions are the product in config repos.
