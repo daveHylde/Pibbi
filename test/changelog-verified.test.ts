@@ -33,6 +33,12 @@ beforeEach(() => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
+function commitBase(unreleased: string[], released: string[] = []) {
+	write("CHANGELOG.md", changelog(unreleased, released));
+	git("commit", "-q", "-a", "-m", "entries");
+	git("update-ref", "refs/remotes/origin/main", "HEAD");
+}
+
 test("changelogVerified fails an added entry naming a test the branch leaves unchanged", () => {
 	write("CHANGELOG.md", changelog(["- **Fix.** Text. Verified by `test/x.test.ts`."], ["- **Old.** Verified by `test/old.test.ts`."]));
 	const result = changelogVerified(root);
@@ -87,6 +93,44 @@ test("the script prints each problem to stderr and exits 1", () => {
 	expect(result.stderr).toContain("CHANGELOG.md:7: says Verified by `test/x.test.ts`");
 });
 
+test("changelogVerified passes a corrected entry keeping a test its base version names", () => {
+	commitBase(["- **Fix.** Wrong. Verified by `test/x.test.ts`."]);
+	write("CHANGELOG.md", changelog(["- **Fix.** Right. Verified by `test/x.test.ts`."]));
+	expect(changelogVerified(root)).toEqual({ code: 0, messages: [] });
+});
+
+test("changelogVerified fails only the name a corrected entry gains for an unchanged test", () => {
+	commitBase(["- **Fix.** Verified by `test/x.test.ts`."]);
+	write("CHANGELOG.md", changelog(["- **Fix.** Verified by `test/x.test.ts` and `test/old.test.ts`."]));
+	expect(changelogVerified(root).messages).toEqual(["CHANGELOG.md:7: says Verified by `test/old.test.ts`, but this branch does not change that test"]);
+});
+
+test("changelogVerified fails a new entry naming a test only another base entry names", () => {
+	commitBase(["- **A.** Verified by `test/x.test.ts`."]);
+	write("CHANGELOG.md", changelog(["- **A.** Verified by `test/x.test.ts`.", "- **B.** Verified by `test/x.test.ts`."]));
+	expect(changelogVerified(root).messages).toEqual(["CHANGELOG.md:8: says Verified by `test/x.test.ts`, but this branch does not change that test"]);
+});
+
+test("changelogVerified matches a tagged entry's continuation lines by its title", () => {
+	commitBase(["- **Breaking:** **Fix.** Wrong.", "  Verified by `test/x.test.ts`."]);
+	write("CHANGELOG.md", changelog(["- **Breaking:** **Fix.** Right.", "  Still verified. Verified by `test/x.test.ts`."]));
+	expect(changelogVerified(root)).toEqual({ code: 0, messages: [] });
+});
+
+test("changelogVerified ignores names of a same-titled released entry", () => {
+	commitBase([], ["- **Fix.** Verified by `test/x.test.ts`."]);
+	write("CHANGELOG.md", changelog(["- **Fix.** Verified by `test/x.test.ts`."], ["- **Fix.** Verified by `test/x.test.ts`."]));
+	expect(changelogVerified(root).code).toBe(1);
+});
+
+test("changelogVerified checks every name when the base has no CHANGELOG", () => {
+	git("rm", "-q", "CHANGELOG.md");
+	git("commit", "-q", "-m", "no changelog");
+	git("update-ref", "refs/remotes/origin/main", "HEAD");
+	write("CHANGELOG.md", changelog(["- **Fix.** Verified by `test/x.test.ts`."]));
+	expect(changelogVerified(root).code).toBe(1);
+});
+
 test("changelogVerified fails a blank line inside the Unreleased bullet list", () => {
 	write("CHANGELOG.md", changelog(["- **A.** Text.", "", "- **B.** Text."], ["- **Old.** Verified by `test/old.test.ts`."]));
 	expect(changelogVerified(root).messages).toEqual(["CHANGELOG.md:8: blank line inside a bullet list; delete it"]);
@@ -95,4 +139,17 @@ test("changelogVerified fails a blank line inside the Unreleased bullet list", (
 test("changelogVerified fails an Unreleased entry title that appears twice", () => {
 	write("CHANGELOG.md", changelog(["- **A.** Old text.", "- **A.** New text."], ["- **Old.** Verified by `test/old.test.ts`."]));
 	expect(changelogVerified(root).messages).toEqual(["CHANGELOG.md: [Unreleased] repeats the entry \"A.\"; keep the current one and delete the stale copy"]);
+});
+
+test("changelogVerified fails a corrected entry keeping a test the branch deletes", () => {
+	commitBase(["- **Fix.** Wrong. Verified by `test/x.test.ts`."]);
+	write("CHANGELOG.md", changelog(["- **Fix.** Right. Verified by `test/x.test.ts`."]));
+	rmSync(join(root, "test/x.test.ts"));
+	expect(changelogVerified(root).messages).toEqual(["CHANGELOG.md:7: says Verified by `test/x.test.ts`, but this branch does not change that test"]);
+});
+
+test("changelogVerified does not share names between untitled entries", () => {
+	commitBase(["- Plain. Verified by `test/x.test.ts`."]);
+	write("CHANGELOG.md", changelog(["- Plain. Verified by `test/x.test.ts`.", "- Other. Verified by `test/x.test.ts`."]));
+	expect(changelogVerified(root).messages).toEqual(["CHANGELOG.md:8: says Verified by `test/x.test.ts`, but this branch does not change that test"]);
 });
