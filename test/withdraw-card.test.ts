@@ -11,12 +11,10 @@ import { fileURLToPath } from "node:url";
 import { createEventBus, initTheme } from "@earendil-works/pi-coding-agent";
 import { getKeybindings } from "@earendil-works/pi-tui";
 import inbox from "../extensions/nilsson-inbox.ts";
-import { compileAskCard } from "./compile-ask-card.ts";
 import { tmpDir } from "./sandbox.ts";
 import { stripJuicesharp } from "./strip-juicesharp.ts";
 
 stripJuicesharp();
-compileAskCard();
 const { registerAskUserQuestionTool } = await import("../vendor/rpiv-ask-user-question/ask-user-question.ts");
 
 initTheme("dark");

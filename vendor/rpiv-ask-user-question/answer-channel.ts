@@ -26,13 +26,18 @@ export class OpenQuestionnaire {
 		this.resolveEarly = resolve;
 	});
 
-	constructor(
-		readonly toolCallId: string,
-		readonly questions: readonly QuestionData[],
-		public host: AnswerHost,
-		/** Pibbi fork: the question's mail id (`q17`), which a withdrawal names. */
-		readonly id?: string,
-	) {}
+	readonly toolCallId: string;
+	readonly questions: readonly QuestionData[];
+	host: AnswerHost;
+	/** Pibbi fork: the question's mail id (`q17`), which a withdrawal names. */
+	readonly id?: string;
+
+	constructor(toolCallId: string, questions: readonly QuestionData[], host: AnswerHost, id?: string) {
+		this.toolCallId = toolCallId;
+		this.questions = questions;
+		this.host = host;
+		this.id = id;
+	}
 
 	/** The accepted result, once settled. */
 	get settled(): QuestionnaireResult | undefined {

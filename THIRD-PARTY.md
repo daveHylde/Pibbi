@@ -233,6 +233,9 @@ is upstream's code, untouched.
   `view/transcript.ts`): the tool takes an optional `id` (`q17`), and an answer-channel
   payload with `withdrawn` closes the open card carrying that id, dropping what was
   chosen or typed. The result and the transcript line say who withdrew it and why.
+  `view/components/submit-picker.ts`, `view/transcript.ts` and `answer-channel.ts` use
+  no parameter properties, so Node's type stripping loads them in tests and coverage
+  counts their own lines.
 
 A machine that also has the npm package installed keeps the npm card: Pi keeps
 the first registration, and packages load in settings order. `/pibbi doctor`

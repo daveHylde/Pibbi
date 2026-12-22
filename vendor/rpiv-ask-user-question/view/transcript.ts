@@ -46,7 +46,10 @@ function recordedQuestions(args: unknown): RecordedQuestion[] {
  * terminal, so no receipt branch may hand it one.
  */
 class WidthLines implements Component {
-	constructor(private readonly layout: (width: number) => string[]) {}
+	private readonly layout: (width: number) => string[];
+	constructor(layout: (width: number) => string[]) {
+		this.layout = layout;
+	}
 	render(width: number): string[] {
 		return this.layout(width).map((line) => truncateToWidth(line, width, "…"));
 	}

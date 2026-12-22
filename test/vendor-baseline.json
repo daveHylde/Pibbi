@@ -230,7 +230,7 @@
 	"vendor/pi-typesafe/dist/warden-s1-onnx-worker.js": "84bf6ab01379cd56",
 	"vendor/rpiv-ask-user-question/LICENSE": "25d0d5e4e54033f9",
 	"vendor/rpiv-ask-user-question/README.md": "5b20164a8c4bf8c7",
-	"vendor/rpiv-ask-user-question/answer-channel.ts": "afd58b81c81dcfd7",
+	"vendor/rpiv-ask-user-question/answer-channel.ts": "cb2ce5d83ec3e2eb",
 	"vendor/rpiv-ask-user-question/ask-user-question.ts": "4cbbd8481ba2c124",
 	"vendor/rpiv-ask-user-question/config.ts": "a38c4f16c00214d9",
 	"vendor/rpiv-ask-user-question/docs/configuration.md": "7448d95b78bdd2c7",
@@ -283,7 +283,7 @@
 	"vendor/rpiv-ask-user-question/view/components/preview/preview-block-renderer.ts": "7d255c6eb2e26620",
 	"vendor/rpiv-ask-user-question/view/components/preview/preview-box-renderer.ts": "a2709d438f763c06",
 	"vendor/rpiv-ask-user-question/view/components/preview/preview-pane.ts": "19ba470ef05a9e3d",
-	"vendor/rpiv-ask-user-question/view/components/submit-picker.ts": "a08b78e49397aaf5",
+	"vendor/rpiv-ask-user-question/view/components/submit-picker.ts": "2fedc2a7a0c2e149",
 	"vendor/rpiv-ask-user-question/view/components/tab-bar.ts": "b82b1714cc5ac761",
 	"vendor/rpiv-ask-user-question/view/components/wrapped-hint.ts": "7e76164d7681146a",
 	"vendor/rpiv-ask-user-question/view/components/wrapping-select.ts": "0fdf2c63d62c88bf",
@@ -295,5 +295,5 @@
 	"vendor/rpiv-ask-user-question/view/stateful-view.ts": "7569084cdabea9da",
 	"vendor/rpiv-ask-user-question/view/tab-components.ts": "861926a7a270cb16",
 	"vendor/rpiv-ask-user-question/view/tab-content-strategy.ts": "fbb11ecd0ef3ca95",
-	"vendor/rpiv-ask-user-question/view/transcript.ts": "be0e3d414ab67959"
+	"vendor/rpiv-ask-user-question/view/transcript.ts": "d01c0401019e7996"
 }
