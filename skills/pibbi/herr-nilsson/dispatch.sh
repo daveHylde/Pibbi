@@ -183,9 +183,9 @@ start() { # start NAME WS LABEL PROMPT WHAT [DIR]: tab LABEL, agent NAME and PRO
 }
 
 free_agents() { # the machine's free agent slots; 0 when they cannot be read
-  local out
-  out=$("$slots" status --json 2>&1) && jq -er '.agent | [.total - .used, 0] | max' <<<"$out" 2>/dev/null && return
-  say "could not read the slots: $out" >&2
+  local out err=$state/${notify:-list}.slots-err
+  out=$("$slots" status --json 2>"$err") && jq -er '.agent | [.total - .used, 0] | max' <<<"$out" 2>/dev/null && return
+  say "could not read the slots: $(cat "$err") $out" >&2
   echo 0
 }
 
@@ -272,7 +272,7 @@ round() {
   fi
   [ -n "$ws" ] || { say "no herdr workspace for $notify yet"; return 0; }
   tabs=$(herdr tab list --workspace "$ws" 2>&1) || { say "herdr tab list: $tabs"; return 1; }
-  prs=$(gh pr list --state all --limit 200 --json number,headRefName,state 2>&1) || { say "gh pr list: $prs"; return 1; }
+  prs=$(gh pr list --state all --limit 200 --json number,headRefName,state 2>"$state/$notify.gh-err") || { say "gh pr list: $(cat "$state/$notify.gh-err")"; return 1; }
   dec=$(jq -c 'if .version == 1 then . else error("decisions file: schema version \(.version)") end' "$decisions" 2>&1) ||
     { [ -e "$decisions" ] && { say "$dec"; return 1; }; dec='{}'; }
   [ -n "$dec" ] || dec='{}'
@@ -282,7 +282,7 @@ round() {
   # The PRs of the other repos the sessions are in.
   others='{}'
   for repo in $(jq -rn --argjson ses "${ses:-null}" --argjson dec "$dec" '[($ses // {}).kids // [] | .[].repo // empty] | unique - [$dec.repo] | .[]'); do
-    other=$(gh pr list -R "$repo" --state all --limit 200 --json number,headRefName,state 2>&1) || { say "gh pr list -R $repo: $other"; return 1; }
+    other=$(gh pr list -R "$repo" --state all --limit 200 --json number,headRefName,state 2>"$state/$notify.gh-err") || { say "gh pr list -R $repo: $(cat "$state/$notify.gh-err")"; return 1; }
     others=$(jq -c --arg r "$repo" --argjson p "$other" '.[$r] = $p' <<<"$others") || return 1
   done
 
@@ -292,11 +292,11 @@ round() {
   while read -r n repo name; do
     [ "$repo" != - ] || repo=''
     id=${repo:+$repo#}$n
-    if out=$(gh issue view "$n" ${repo:+-R "$repo"} --json state,labels 2>&1) &&
+    if out=$(gh issue view "$n" ${repo:+-R "$repo"} --json state,labels 2>"$state/$notify.gh-err") &&
       out=$(jq -er 'if .state == "CLOSED" then "closed" elif any(.labels[]; .name == "on-hold") then "held" else "open" end' <<<"$out" 2>/dev/null); then
       states=$(jq -c --arg id "$id" --arg s "$out" '.[$id] = $s' <<<"$states") || return 1
     else
-      say "could not read #$n, not restarting $name: $out"
+      say "could not read #$n, not restarting $name: $(cat "$state/$notify.gh-err") $out"
       states=$(jq -c --arg id "$id" '.[$id] = "unread"' <<<"$states") || return 1
     fi
   done < <(jq -r --argjson live "$live" '(. // {}).kids // [] | .[] | select(.role == "implementation" and .issue and (.name | IN($live[]) | not))
@@ -487,8 +487,8 @@ priority_card() { # priority_card SWEEP: today's card session, once it is time a
   ! recently_failed "$failed" | grep -qx card || return 0
   ! jq -e --arg n "$card_agent" 'any(.result.agents[]; .name == $n)' <<<"$agents" >/dev/null || return 0
   # One that inherits a Priority from what it blocks is not asked about; the order works that out.
-  inherited='[]'
-  ! read_order || inherited=$(jq -c '.prioritized' <<<"$ordered")
+  read_order || return 0 # the day stays open, so the card goes once the order can be read
+  inherited=$(jq -c '.prioritized' <<<"$ordered")
   missing=$(jq -c --argjson asked "$asked" --argjson inherited "$inherited" '[.issues[]
     | select(.unset and (.number | IN($asked[], $inherited[]) | not)) | {number, id, title, parent}]' <<<"$1")
   k=$(jq 'length' <<<"$missing")
