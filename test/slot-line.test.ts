@@ -236,6 +236,13 @@ test("first come, first served when the order or herdr cannot be read", (t) => {
 	const second = w2.job(A, "spec2-owner");
 	assert.equal(first.turn(), "next 1");
 	assert.equal(second.turn(), "wait 1 1", "nobody knows who the two work for");
+
+	const w3 = world(t);
+	specs(w3);
+	const lost = w3.job(A, "spec1-owner", w3.dir);
+	const urgent3 = w3.job(A, "spec2-owner");
+	assert.equal(lost.turn(), "next 1");
+	assert.equal(urgent3.turn(), "wait 1 1", "a spec in a folder without an origin");
 });
 
 test("a waiter that died, left or stopped asking does not hold up the line", async (t) => {
@@ -268,6 +275,34 @@ test("GitHub is read in the background, at most once a minute, and the line does
 	for (const job of jobs) job.turn();
 	w.refresh(A);
 	assert.equal(w.calls(), 2, "one read: the issues and the branches");
+});
+
+test("a marks file that cannot be read makes the line first come, first served; a mark moves a spec up", (t) => {
+	const w = world(t);
+	specs(w);
+	const marks = join(w.dir, "state", "pibbi", "next.json");
+	mkdirSync(join(w.dir, "state", "pibbi"), { recursive: true });
+	const low = w.job(A, "spec1-owner");
+	const high = w.job(B, "spec3-two-owner");
+	low.turn();
+	high.turn();
+	writeFileSync(marks, JSON.stringify({ version: 1, marks: [{ repo: A, issue: 1, at: "2026-05-01T00:00:00Z" }] }));
+	assert.equal(high.turn(), "wait 1 1", "#1 is marked next, in the other repo");
+	writeFileSync(marks, "{");
+	assert.equal(low.turn(), "next 1");
+	assert.equal(high.turn(), "wait 1 1");
+});
+
+test("a read of GitHub that another has begun is left to it", async (t) => {
+	const w = world(t);
+	w.repo(A, [{ number: 1 }]);
+	mkdirSync(join(w.dir, "state", "slots", "order"), { recursive: true });
+	const lock = `${w.cache(A)}.lock`;
+	const holder = spawn("flock", [lock, "sh", "-c", "echo held; sleep 30"], { stdio: ["ignore", "pipe", "ignore"], detached: true });
+	t.after(() => process.kill(-holder.pid!, "SIGKILL"));
+	await once(holder.stdout!, "data");
+	w.refresh(A);
+	assert.equal(w.calls(), 0);
 });
 
 test("the line command refuses what it does not know", (t) => {

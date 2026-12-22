@@ -95,7 +95,7 @@ export const storeDir = (env: Env) => join(env.XDG_STATE_HOME || join(homedir(),
 
 /**
  * Heavy's lock files that a job holds. The lock tried is shared, so two counts never take each other for a job, and it
- * is dropped at once: a waiting `heavy` that meets it looks again two seconds later.
+ * is dropped at once: `heavy` waits that moment out, or looks again two seconds later.
  */
 function busyHeavy(total: number, env: Env): number {
 	const runtime = join(env.XDG_RUNTIME_DIR || `/run/user/${process.getuid!()}`, "heavy");
