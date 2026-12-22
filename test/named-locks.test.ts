@@ -162,3 +162,47 @@ test("unlock releases one lock by hand, and locks lists what is held", () => {
 	assert.equal(run("unlock", "db").out, "lock db is not held\n");
 	assert.deepEqual(JSON.parse(run("locks", "--json").out).map((l: { lock: string }) => l.lock), ["mail"]);
 });
+
+test("a free lock goes to the first in the calculated order among those that asked in the last hour, not to who asks first", () => {
+	const spec = (priority: string, lock = "lock:db"): Ticket => ({ labels: [lock], priority });
+	// #1 holds it; Low #2 asks before Urgent #3, which is in another repo.
+	const repos: Record<string, Repo> = { "o/r": { issues: { 1: spec("Low"), 2: spec("Low") } }, "o/b": { issues: { 3: spec("Urgent") } } };
+	const { run } = world(repos);
+	takeLocks("o/r", 1, at(0));
+	assert.equal(takeLocks("o/r", 2, at(1)).taken, false);
+	assert.equal(takeLocks("o/b", 3, at(2)).taken, false);
+	assert.equal(run("unlock", "db").code, 0);
+	assert.deepEqual(takeLocks("o/r", 2, at(10)).waits, ["lock db goes first to o/b#3"]);
+	assert.equal(takeLocks("o/b", 3, at(11)).taken, true);
+	assert.equal(run("unlock", "db").code, 0);
+	// Back in line, #3 stops asking: after an hour #2 passes it.
+	takeLocks("o/r", 1, at(12));
+	takeLocks("o/b", 3, at(13));
+	takeLocks("o/r", 2, at(40));
+	run("unlock", "db");
+	assert.equal(takeLocks("o/r", 2, at(72)).taken, false);
+	assert.equal(takeLocks("o/r", 2, at(74)).taken, true);
+});
+
+test("who waits for a lock it cannot get, or never asked, keeps no free lock idle", () => {
+	const { run } = world({
+		"o/r": { issues: { 1: { labels: ["lock:db"] }, 2: { labels: ["lock:db", "lock:mail"], priority: "Urgent" }, 3: { labels: ["lock:mail"], priority: "Low" }, 4: { labels: ["lock:mail"], priority: "Urgent" } } },
+	});
+	takeLocks("o/r", 1, at(0));
+	assert.equal(takeLocks("o/r", 2, at(1)).taken, false);
+	// #2 is ahead but cannot take mail without db, and #4 never asked.
+	assert.equal(takeLocks("o/r", 3, at(2)).taken, true);
+	assert.equal(run("locks").code, 0);
+});
+
+test("tickets says of each open ticket of a spec whether it can start or what it waits for", () => {
+	const repos = two();
+	repos["o/r"].issues[24] = { spec: 20, blockedBy: [23] };
+	const { run } = world(repos);
+	const free = run("tickets", "20", "--repo", "o/r");
+	assert.equal(free.code, 0, free.err);
+	assert.equal(free.out, "#21 can start\n#22 can start\n#23 can start\n#24 waits: blocked by #23\n");
+	takeLocks("o/r", 11, at(0));
+	assert.equal(run("tickets", "20", "--repo", "o/r").out, "#21 waits: lock db is held by o/r#10, lock mail is held by o/r#10\n#22 waits: lock db is held by o/r#10, lock mail is held by o/r#10\n#23 can start\n#24 waits: blocked by #23\n");
+	assert.deepEqual(JSON.parse(run("tickets", "10", "--repo", "o/r", "--json").out).map((t: { number: number; waits: string[] }) => [t.number, t.waits]), [[11, []], [12, []]]);
+});
