@@ -146,7 +146,11 @@ ask_user_question, task_done, verify_gate, enable_tools, memory_search,
 memory_add and the lsp tools) with every other tool in a lazy group (`chrome`, `dbg`,
 `workflow`, `jev`, `memory`, `mcp`, `todo`, `recall`, `agents`, `session`,
 `web`) that the model declares with `enable_tools` when it needs it (its
-description lists the lazy groups). A group also turns on by itself: when a
+description lists the lazy groups). claude-bridge fixes its tool list for a
+whole run, so an enabled tool can be missing until the next prompt: a second
+`enable_tools` for the group, its tools unused, ends the run, and one prompt
+then says they are ready (none after Esc; a session without a UI runs on
+without the tool). A group also turns on by itself: when a
 loaded skill names one of its tools, `agents` when an Agent runs in the
 background, `recall` after compaction; /resume and /reload keep what is on.
 pi-lsp's diagnostics after an edit need no lsp tool. Then a
@@ -868,8 +872,8 @@ On the default branch (`origin/HEAD`, else `main` or `master`) sessions share
 one checkout, so each has a file of its own: the configured name plus the last
 8 characters of the session ID (`docs/wip/main/RESUME-<id>.md`). A note at the
 plain path is neither read as the session's own, overwritten nor deleted. The
-doc is left untracked, and the kickoff tells the new session to move it into
-its worktree's branch. A detached HEAD with `<branch>` in the path, or a
+doc is left untracked, and the kickoff tells the new session to move it to the
+configured path on its worktree's branch, merging it into a note already there. A detached HEAD with `<branch>` in the path, or a
 non-git directory, falls back to the temp doc.
 
 ## Copy-last

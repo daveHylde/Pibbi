@@ -10,6 +10,10 @@
  *   branch (enable_tools results, AUTO_ENABLED entries) on session_start/session_tree, so /resume and
  *   /reload keep them. pi-lsp's diagnostics after an edit hook tool results, so they need no lsp tool.
  *   `pibbi-host.json` sets the lazy set (`lazyGroups`) and adds groups for tools Pibbi does not ship (`toolGroups`).
+ * - Missing tool: claude-bridge fixes its tool list for a whole run, so an enabled tool can be missing until the next
+ *   prompt. The agent calls enable_tools for the group again; with the group's tools unused since the first call, that
+ *   ends the run, and once it settles one prompt says the tools are ready (none after Esc). A session without a UI gets
+ *   no later prompt, so there the run goes on and the result says to do without the tool.
  * - Short tool descriptions (prepareLoadout) and short rule bullets (toolGuidelines) for the tools Pibbi
  *   ships; `pibbi-host.json` `descriptions`/`guidelines` add or replace them for any other tool.
  * - read without a limit defaults to READ_DEFAULT_LIMIT lines (tool_call input mutation).
@@ -44,6 +48,7 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { readHostConfig } from "./host-config.ts";
+import { idleSender } from "./send-when-idle.ts";
 import { activeRole, matchesPattern, removedTools } from "./role-config.ts";
 import {
 	AUTO_ENABLED,
@@ -236,6 +241,11 @@ export default function (pi: ExtensionAPI) {
 	const descriptions = { ...DESCRIPTIONS, ...hostAtLoad.descriptions };
 	const guidelines = { ...GUIDELINES, ...hostAtLoad.guidelines };
 	const enabled = new Set<string>();
+	/** Groups this run's enable_tools calls enabled whose tools it has not called since. */
+	const unused = new Set<string>();
+	/** The tools of the groups asked for twice: what the prompt after the run names. */
+	const awaited = new Map<string, string[]>();
+	const send = idleSender(pi);
 	let lazyGroups = resolveLazyGroups(hostAtLoad.lazyGroups, Object.keys(GROUPS), hostGroups);
 	/** Groups enable_tools describes: the lazy set at load (a host may make some eager; those are already active). */
 	const offered = Object.keys(GROUPS).filter((group) => lazyGroups.has(group));
@@ -273,10 +283,16 @@ export default function (pi: ExtensionAPI) {
 	};
 	pi.on("session_start", restore);
 	pi.on("session_tree", restore);
+	pi.on("agent_settled", (event, ctx) => {
+		const names = [...awaited.values()].flat();
+		unused.clear();
+		awaited.clear();
+		if (!event.aborted && names.length) send(ctx, `The tools you enabled are ready: ${names.join(", ")}. Continue.`);
+	});
 	// Compaction drops history only vcc_recall can bring back.
 	pi.on("session_compact", () => autoEnable("recall"));
 
-	const enableText = `Declare a tool group for the rest of this session (usable from the next request). Groups: ${offered
+	const enableText = `Declare a tool group for the rest of this session. If one of its tools is missing, call again for the same group and write nothing after it; a prompt follows once the tools are ready. Groups: ${offered
 		.map((group) => `${group} — ${GROUPS[group].about}`)
 		.join("; ")}.`;
 	pi.registerTool({
@@ -299,13 +315,28 @@ export default function (pi: ExtensionAPI) {
 				),
 			};
 		},
-		async execute(_id, { group }) {
+		async execute(_id, { group }, _signal, _onUpdate, ctx) {
 			enabled.add(group);
 			const names = activate(group);
 			const note = GROUPS[group].note ? `\n${GROUPS[group].note}` : "";
 			const role = activeRole();
 			const none = role ? `(none: not registered, or turned off by role ${role.name})` : "(no tools registered)";
-			return { content: [{ type: "text", text: `Enabled ${group}: ${names.join(", ") || none}${note}` }], details: { names, group } };
+			const again = unused.has(group);
+			unused.add(group);
+			const wait = names.length > 0 && again && ctx.hasUI;
+			if (wait) awaited.set(group, names);
+			const missing = !names.length
+				? ""
+				: !ctx.hasUI
+					? "\nIf one is missing, it stays missing for this run: do without it and say so."
+					: wait
+						? "\nWrite nothing more: a prompt follows once they are ready."
+						: `\nIf one is missing, call enable_tools for ${group} again and write nothing after it.`;
+			return {
+				content: [{ type: "text", text: `Enabled ${group}: ${names.join(", ") || none}${note}${missing}` }],
+				details: { names, group },
+				...(wait ? { terminate: true } : {}),
+			};
 		},
 	} as Parameters<ExtensionAPI["registerTool"]>[0]);
 
@@ -434,6 +465,12 @@ export default function (pi: ExtensionAPI) {
 
 	// read without a limit gets READ_DEFAULT_LIMIT lines; read's own footer names the offset to continue from.
 	pi.on("tool_call", (event) => {
+		// A group whose tool runs is not missing.
+		for (const group of unused)
+			if (GROUPS[group].match(event.toolName)) {
+				unused.delete(group);
+				awaited.delete(group);
+			}
 		const input = event.input as { limit?: number | null };
 		if (event.toolName === "read" && input.limit == null) input.limit = READ_DEFAULT_LIMIT;
 	});

@@ -147,7 +147,7 @@ test("/resume and /reload restore auto-enabled and enable_tools groups", async (
 	first.loadout();
 	first.fire("session_compact", { reason: "threshold" });
 	first.fire("tool_result", skillRead("/p/skills/x/SKILL.md", "Use dbg_start."));
-	const enableResult = await first.tools.find((t) => t.name === "enable_tools").execute("id", { group: "mcp" });
+	const enableResult = await first.enable("mcp");
 	const branch: Entry[] = [
 		...first.entries,
 		{ type: "message", message: { role: "toolResult", toolName: "enable_tools", content: enableResult.content, details: enableResult.details } } as Entry,
@@ -166,10 +166,10 @@ test("enabling a group never brings back tools the active role turns off", async
 	setActiveRole({ name: "designer", description: "", removeTools: [], dropSections: [], context: "full", extensions: ["icons"], isDefault: false, body: "", path: "", problems: [] });
 	try {
 		// roles.ts already took the role's tools off the active set.
-		const { tools, loadout } = load([], ALL.filter((n) => !/^(dbg_|lsp_)|^jev$/.test(n)));
+		const { enable, loadout } = load([], ALL.filter((n) => !/^(dbg_|lsp_)|^jev$/.test(n)));
 		const declared = loadout('<skill name="debug" location="/p/skills/debug/SKILL.md">\nStart with dbg_start.\n</skill>');
 		expect(declared).not.toContain("dbg_start");
-		const result = await tools.find((t) => t.name === "enable_tools").execute("id", { group: "dbg" });
+		const result = await enable("dbg");
 		expect(result.details.names).toEqual([]);
 		expect(result.content[0].text).toContain("turned off by role designer");
 		expect(loadout()).not.toContain("dbg_vars");
@@ -212,7 +212,7 @@ test("a second enable_tools for an unused group ends the run, and one prompt fol
 	expect((await enable("web")).terminate).toBe(true);
 	expect(sent).toEqual([]);
 	settle();
-	expect(sent).toEqual(["The tools you enabled are ready: todo, web_fetch, web_search. Continue."]);
+	expect(sent).toEqual(["The tools you enabled are ready: todo, web_fetch, web_search, get_search_content. Continue."]);
 	settle();
 	expect(sent.length).toBe(1);
 });
