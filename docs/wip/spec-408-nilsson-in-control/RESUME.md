@@ -33,8 +33,10 @@ open in #399.
 
 ## State
 
-- Not started: #409, #410, #411, #412, #413, #414, #415, #416, #417, #418, #419 (in that order)
+- Landed: #409
+- In progress: #410 (worktree `Pibbi.410-board-commands`, subagent running)
+- Not started: #411, #412, #413, #414, #415, #416, #417, #418, #419 (in that order)
 
 ## Next
 
-Start the first ticket not done. Open the draft PR after the first one lands.
+Land the ticket in progress, then start the next.
