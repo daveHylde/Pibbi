@@ -227,7 +227,7 @@ those running in a checkout of the repo, in any workspace, on this machine and o
 | working without progress, and not judged `fine` or nudged ([The judge](#the-judge)) | 15 min | `stuck <name> …: working, but no progress for <k> min; last tool call <k> min ago: <call>; <what the judge found>` |
 | idle with its PR open | 10 min | `idle <name> …: for <k> min with PR #<n> open (<state>)` |
 | its `decide:` unanswered | 10 min | `undecided <name> …: "<question>" unanswered for <k> min` |
-| mail in its inbox unread | 5 min | `unread mail for <name> …: the oldest for <k> min` |
+| mail in its inbox unread, the session not working | 5 min | `unread mail for <name> …: the oldest for <k> min` |
 
 Progress is a new entry in its log, a commit or a change of its PR; a call that fails again the same way is none. A
 session is not stuck or idle while it waits rightly: for its PR's CI, the merge queue, a hold, a human's verification,

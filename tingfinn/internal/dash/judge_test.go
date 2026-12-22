@@ -114,7 +114,7 @@ func TestANudgeIsSentOnceAndGoesToHerrNilssonWhenItDoesNotHelp(t *testing.T) {
 		t.Errorf("sent again: %q", got)
 	}
 	o.quiet(0, "time to help")
-	o.tells(time.Minute, stuckText, "nudged it", "stop polling", "did not help", "unread mail for spec7-owner")
+	o.tells(time.Minute, stuckText, "nudged it", "stop polling", "did not help")
 	o.asked(1)
 }
 

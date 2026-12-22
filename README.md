@@ -954,11 +954,17 @@ under its agent name (`skills/pibbi/herr-nilsson/mail.sh claim <name>`):
 herr-nilsson, an implementation session, an adopted session. Code (the merge
 train, tingfinn) and other sessions send to it with `mail.sh send`. Inside herdr,
 the `nilsson-inbox` extension checks every second for mail addressed to this
-pane and hands it to the session as one message: a new turn when idle, a
-follow-up while the agent works. Your editor is never touched. A sender whose
+pane and hands it to the session as one message once the session is idle. Until
+then it waits in the mailbox, so it never lands in your editor: pi puts what it
+has queued there when you interrupt a run or press the dequeue key. Mail leaves
+the mailbox only once the session has received it, so one pi refuses, or one in
+flight when the session closes, is delivered later or by the next session. The
+messages of `/wizard` and of a bare `/name` skill command typed while pi is busy
+are held the same way. A sender whose
 target has no inbox falls back to `herdr agent prompt`.
 
-No model turn polls, and an idle pane is never woken: only mail starts a turn.
+No model turn polls: an idle pane is woken only by mail and by the reminder
+after a compaction.
 After a compaction, a herr-nilsson pane gets a reminder with its mail to
 re-read its skill, the standing orders and the ledger; other sessions get none.
 Each fits in one read. The skill is a short core that says when to read each of
@@ -989,8 +995,8 @@ with `ci-watch.sh --wait <pr>` in calls of at most 5 minutes (exit 3: no result
 for the current head yet; a line on stderr says why a result it found does not
 count).
 
-Pi refuses any prompt while it compacts, so mail waits in the mailbox until the
-compaction ends. A compaction may also drop the long skill text these sessions
+A compacting session is not idle, so mail waits for the compaction too. A
+compaction may also drop the long skill text these sessions
 started from: after each one, a herr-nilsson pane is told to re-read its skill,
 the standing orders and the repo's ledger before it continues.
 

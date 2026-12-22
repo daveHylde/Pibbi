@@ -46,7 +46,7 @@ function stubHost(commands: Command[], settings: { enableSkillCommands?: boolean
 	let idle = true;
 	let streaming = false;
 	let stale = false;
-	let settle = () => {};
+	let pending = false;
 	const pi = {
 		getSettings: () => settings,
 		getCommands: () => [
@@ -66,11 +66,11 @@ function stubHost(commands: Command[], settings: { enableSkillCommands?: boolean
 	};
 	skillCommands(pi);
 	const ctx = {
-		isIdle: () => idle,
-		get signal() {
-			return streaming ? new AbortController().signal : undefined;
+		isIdle: () => {
+			if (stale) throw new Error("This extension ctx is stale after session replacement or reload.");
+			return idle;
 		},
-		waitForIdle: () => (idle ? Promise.resolve() : new Promise<void>((resolve) => (settle = resolve))),
+		hasPendingMessages: () => pending,
 		ui: { notify: (message: string) => notified.push(message) },
 	};
 	/** Run a registered command, then let its idle wait resolve. */
@@ -78,22 +78,22 @@ function stubHost(commands: Command[], settings: { enableSkillCommands?: boolean
 		await registered.get(name)!.handler(args, ctx);
 		await new Promise((resolve) => setImmediate(resolve));
 	};
-	/** The agent is mid-run (`streaming`) or compacting. */
-	const busy = (running: boolean) => {
+	/** The agent is mid-run or compacting. */
+	const busy = () => {
 		idle = false;
-		streaming = running;
 	};
-	const goIdle = async () => {
+	/** Long enough for a held command to be sent. */
+	const wait = () => new Promise((resolve) => setTimeout(resolve, 300));
+	const goIdle = async (queued = false) => {
 		idle = true;
-		streaming = false;
-		settle();
-		await new Promise((resolve) => setImmediate(resolve));
+		pending = queued;
+		await wait();
 	};
 	const replaceSession = () => {
 		stale = true;
 	};
 	const start = (mode = "tui") => handlers.get("session_start")?.({}, { mode });
-	return { handlers, registered, sent, notified, run, busy, goIdle, start, replaceSession };
+	return { handlers, registered, sent, notified, run, busy, goIdle, wait, start, replaceSession };
 }
 
 test("every skill gets a bare command carrying its description", () => {
@@ -160,50 +160,53 @@ test("the command forwards to /skill: with its arguments", async () => {
 	await host.run("tdd", "");
 
 	assert.deepEqual(host.sent, [
-		{ text: "/skill:tdd foo bar", options: { expandPromptTemplates: true, deliverAs: "followUp" } },
-		{ text: "/skill:tdd", options: { expandPromptTemplates: true, deliverAs: "followUp" } },
+		{ text: "/skill:tdd foo bar", options: { expandPromptTemplates: true } },
+		{ text: "/skill:tdd", options: { expandPromptTemplates: true } },
 	]);
 	assert.deepEqual(host.notified, []);
 });
 
-test("a command typed mid-run joins Pi's follow-up queue at once, keeping typed order", async () => {
+test("a command typed while Pi is busy stays out of Pi's queue (the input field) until idle, and says so", async () => {
 	const host = stubHost([skill("tdd")]);
 	host.start();
-	host.busy(true);
+	host.busy();
 	await host.run("tdd", "foo");
-
-	assert.deepEqual(host.sent, [{ text: "/skill:tdd foo", options: { expandPromptTemplates: true, deliverAs: "followUp" } }]);
-	assert.deepEqual(host.notified, []);
-});
-
-test("a command typed while Pi is busy outside a run (compacting) waits for idle, and says so", async () => {
-	const host = stubHost([skill("tdd")]);
-	host.start();
-	host.busy(false);
-	await host.run("tdd", "foo");
+	await host.wait();
 
 	assert.deepEqual(host.sent, []);
 	assert.deepEqual(host.notified, ["/tdd runs once Pi is idle."]);
 
+	await host.goIdle(true); // idle, but Pi still has a message queued
+	assert.deepEqual(host.sent, []);
 	await host.goIdle();
-	assert.deepEqual(host.sent, [{ text: "/skill:tdd foo", options: { expandPromptTemplates: true, deliverAs: "followUp" } }]);
+	await host.wait();
+	assert.deepEqual(host.sent, [{ text: "/skill:tdd foo", options: { expandPromptTemplates: true } }]);
 });
 
-test("a skill waiting on compaction is dropped quietly when the session is replaced", async () => {
+test("commands typed while Pi is busy run one at a time, in typed order", async () => {
 	const host = stubHost([skill("tdd")]);
 	host.start();
-	host.busy(false);
+	host.busy();
+	await host.run("tdd", "one");
+	await host.run("tdd", "two");
+	await host.goIdle();
+	host.busy(); // the first one's run
+	const first = host.sent.map((s) => s.text);
+	await host.goIdle();
+
+	assert.equal(first[0], "/skill:tdd one");
+	assert.deepEqual(host.sent.map((s) => s.text), ["/skill:tdd one", "/skill:tdd two"]);
+});
+
+test("a waiting skill is dropped quietly when the session is replaced", async () => {
+	const host = stubHost([skill("tdd")]);
+	host.start();
+	host.busy();
 	await host.run("tdd", "foo");
 	host.replaceSession();
-	const rejections: unknown[] = [];
-	const onRejection = (reason: unknown) => rejections.push(reason);
-	process.on("unhandledRejection", onRejection);
 	await host.goIdle();
-	await new Promise((resolve) => setImmediate(resolve));
-	process.off("unhandledRejection", onRejection);
 
 	assert.deepEqual(host.sent, []);
-	assert.deepEqual(rejections, []);
 });
 
 test("a skill the active role drops gets the /skill: note instead of expanding", async () => {
