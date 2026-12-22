@@ -3,8 +3,7 @@
  */
 
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { once } from "node:events";
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -116,26 +115,6 @@ test("carryOn: a turn, running subagents or one finishing since the drain was as
 	} finally {
 		delete (globalThis as Record<symbol, unknown>)[REGISTRY];
 	}
-});
-
-test("a mark that cannot be taken at the first look is taken later, once", async () => {
-	const s = host();
-	const old = spawn("sleep", ["60"]);
-	hosts.push(() => old.kill("SIGKILL"));
-	s.mark({ pid: old.pid, carryOn: true });
-	s.fire("session_start");
-	await tick();
-	assert.deepEqual([s.sent.length, existsSync(s.file)], [0, true], "the old pi still runs");
-	writeFileSync(s.file, "{");
-	const ended = once(old, "exit");
-	old.kill("SIGKILL");
-	await ended;
-	await tick();
-	assert.equal(s.sent.length, 0);
-	s.mark({ pid: old.pid, carryOn: true });
-	await tick();
-	await tick();
-	assert.deepEqual([s.sent.map(([text]) => text), existsSync(s.file)], [[CARRY_ON], false]);
 });
 
 test("the resumed conversation takes the mark once: removed, then one message, and none for an idle or expired one", async () => {

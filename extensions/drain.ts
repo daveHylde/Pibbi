@@ -18,8 +18,6 @@ export const REFUSAL =
 	"Results of subagents already running still reach you first, and after the restart you carry on by yourself.";
 export const CARRY_ON = "Pibbi was updated and this session restarted. Carry on with what you were doing; a subagent you were refused can be started now.";
 
-const RESUME_MS = 30_000;
-
 interface Mark {
 	name: string;
 	pid: number;
@@ -35,7 +33,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	let ctx: ExtensionContext | undefined; // set only in a session with a user: a subagent is never drained
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let lastWork = 0; // when a turn or a subagent was last seen at work
-	let resumeUntil = 0; // a mark that cannot be taken yet (half read, its old pi still listed) is looked for again
+	let resumed = false;
 	const send = idleSender(pi);
 
 	const marks = (): Array<{ file: string; mark: Mark }> => {
@@ -103,10 +101,12 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 		if (!context.hasUI) return;
 		ctx = context;
 		clearInterval(timer);
-		resumeUntil ||= Date.now() + RESUME_MS;
 		timer = setInterval(() => {
 			try {
-				if (Date.now() < resumeUntil) resume();
+				if (!resumed) {
+					resumed = true;
+					resume();
+				}
 				drained();
 			} catch {} // a replaced session: its ctx is stale
 		}, opts.intervalMs ?? 250);
