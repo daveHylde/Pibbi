@@ -261,10 +261,35 @@ func TestCodeTypesIntoNoSessionTheUserIsIn(t *testing.T) {
 	}
 }
 
+func TestTheUsageWindowIsPisUnlessNamedAndOnlyOfTheLimit(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CAPACITY_USAGE", "")
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".pi", "agent")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Unix(1_800_000_000, 0)
+	for reset, want := range map[time.Time]time.Time{
+		at.Add(time.Hour):     at.Add(time.Hour),
+		at.Add(-time.Hour):    {}, // the window before
+		at.Add(6 * time.Hour): {}, // a later one
+	} {
+		body := fmt.Sprintf(`{"resets_at":%d}`, reset.Unix())
+		if err := os.WriteFile(filepath.Join(dir, "usage-window.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := windowReset(at); !got.Equal(want) {
+			t.Errorf("windowReset = %v, want %v", got, want)
+		}
+	}
+}
+
 // A claimed inbox takes the message: nothing is typed, whatever is on screen.
 func TestAFixGoesIntoTheSessionsInbox(t *testing.T) {
 	o := newOrg(t)
-	box := filepath.Join(os.Getenv("XDG_STATE_HOME"), "herr-nilsson", "mail", "spec7-owner")
+	box := filepath.Join(os.Getenv("XDG_STATE_HOME"), "herr-nilsson", "mail", "spec7-box")
 	for _, d := range []string{"tmp", "new"} {
 		if err := os.MkdirAll(filepath.Join(box, d), 0o755); err != nil {
 			t.Fatal(err)
@@ -273,7 +298,9 @@ func TestAFixGoesIntoTheSessionsInbox(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(box, "pane"), []byte("x:p1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	o.round.Sessions = []sessions.Session{limited(owned("idle", o.now), resetsAt(t, o.now.Add(time.Hour), false), o.now)}
+	s := limited(owned("idle", o.now), resetsAt(t, o.now.Add(time.Hour), false), o.now)
+	s.Kid.Inbox = "spec7-box"
+	o.round.Sessions = []sessions.Session{s}
 	o.quiet(0, "stopped")
 	if got := o.told(63*time.Minute, "spec7-owner"); len(got) != 0 {
 		t.Fatalf("typed: %q", got)
