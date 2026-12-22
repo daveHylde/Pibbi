@@ -379,3 +379,48 @@ func TestReadyToStartNeedsOnlyTheSlotsEachItemNeeds(t *testing.T) {
 		}
 	}
 }
+
+// A ready item that waits for a slot shows – for its place; those after it
+// keep the number the order gives them.
+func TestReadyItemWaitingForASlotHasNoPlaceNumber(t *testing.T) {
+	m := boardModel(t)
+	f := &fakeSlots{
+		status: `{"spec":{"used":8,"total":8},"agent":{"used":3,"total":12}}`,
+		order:  `{"order":[{"number":4200,"tickets":2,"reason":"Urgent"},{"number":4100,"tickets":0,"reason":"Urgent"}]}`,
+	}
+	withSlots(t, m, f)
+	p := m.places()
+	if p[4200].n != 0 || p[4200].rank != 0 || p[4100].n != 2 {
+		t.Errorf("places %+v %+v", p[4200], p[4100])
+	}
+	m.ovRebuild()
+	for _, r := range section(m.ovRows(160, false), "Priority board") {
+		if strings.Contains(r, "#4200") && !strings.HasPrefix(strings.TrimLeft(r, " ▶"), "–") {
+			t.Errorf("waiting for a slot: %q", r)
+		}
+	}
+}
+
+// The dispatcher claims the slot and starts the session before GitHub has a
+// branch: an item with a live session is started, so it waits for no slot and
+// is not ready to start.
+func TestItemWithALiveSessionWaitsForNoSlot(t *testing.T) {
+	m := boardModel(t)
+	f := &fakeSlots{order: `{"order":[{"number":3174,"tickets":2,"reason":"Urgent"},{"number":3068,"tickets":0,"reason":"Urgent"},{"number":4200,"tickets":2,"reason":"Urgent"}]}`}
+	f.status = `{"spec":{"used":8,"total":8},"agent":{"used":12,"total":12}}`
+	withSlots(t, m, f)
+	p := m.places()
+	for n, want := range map[int]string{3174: "Urgent", 3068: "Urgent", 4200: "no free spec slot (8/8) · no free agent slot (12/12) · Urgent"} {
+		if p[n].reason != want {
+			t.Errorf("#%d: %q, want %q", n, p[n].reason, want)
+		}
+	}
+	if p[3174].n != 1 {
+		t.Errorf("#3174 keeps its number: %+v", p[3174])
+	}
+	f.status = `{"spec":{"used":2,"total":8},"agent":{"used":3,"total":12}}`
+	withSlots(t, m, f)
+	if n, known := m.readyToStart(); !known || n != 1 {
+		t.Errorf("ready to start: %d %v, want 1", n, known)
+	}
+}

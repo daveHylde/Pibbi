@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ask, claimSpec, leave, release, releaseSpec, status } from "../scripts/slots.ts";
 import type { Issue, Priority } from "../scripts/work-order.ts";
 import { tmpDir } from "./sandbox.ts";
+import { setTimeout as sleep } from "node:timers/promises";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/slots.ts", import.meta.url));
 const A = "acme/one";
@@ -377,4 +378,24 @@ test("a subagent waiting for an agent slot holds no spec slot back from the spec
 	const r = w.run(["agent", "take", "--pid", String(w.process().pid), "--id", "a"], w.pane(2));
 	assert.equal(r.stdout.trim(), "wait 0", r.stderr);
 	assert.equal(w.waiter(1).turn().next, true, "or neither would ever run");
+});
+
+test("one slot request starts one read of old cached work, however many agents and waiters there are", async (t) => {
+	const w = world(t);
+	w.machine({ spec: 9, agent: 20 });
+	const issues = Array.from({ length: 17 }, (_, i) => ({ number: i + 1 }));
+	w.cache(A, issues);
+	for (let n = 1; n <= 11; n++) w.agent(n);
+	const waiters = Array.from({ length: 6 }, (_, i) => w.waiter(12 + i));
+	for (const waiter of waiters) waiter.turn();
+
+	w.cache(A, issues, w.at(-61).getTime());
+	const log = join(w.dir, "starts");
+	const counter = join(w.dir, "count.mjs");
+	writeFileSync(counter, `import { appendFileSync } from "node:fs";\nif (process.argv.includes("refresh")) appendFileSync(${JSON.stringify(log)}, "x");\n`);
+	w.env.NODE_OPTIONS = `--import=${counter}`;
+	waiters[0].turn();
+	for (let i = 0; i < 100 && !existsSync(log); i++) await sleep(100);
+	await sleep(3000); // for the others, were there any
+	assert.equal(readFileSync(log, "utf8").length, 1);
 });
