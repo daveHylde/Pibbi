@@ -166,6 +166,7 @@ test("dispatch.sh starts the next plan item on go: a tab labelled #<n> <short>, 
 	assert.equal(calls[0], `tab create --workspace w1 --cwd ${o.repo} --label #12 Snapshot --no-focus`, "the plan item's short, the agent name unchanged");
 	assert.equal(calls[1], "agent start spec12-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
 	assert.match(calls[2], /^agent prompt spec12-owner \/implement-spec 12 — started by the dispatcher for herr-nilsson-x: /);
+	assert.doesNotMatch(calls[2], /130k|hand off|takes that over/);
 	assert.match(calls[2], /mail\.sh claim spec12-owner/);
 	assert.match(calls[2], /you report to herr-nilsson-x with \/\S+\/mail\.sh send herr-nilsson-x 'from spec12-owner: …'/);
 	assert.match(calls[2], /a decision that is the user's you open yourself as a card \(ask_user_question\) in your own tab/);

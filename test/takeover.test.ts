@@ -145,7 +145,7 @@ test("takeover.sh retires a live old orchestrator, splits its board JSON and re-
 	const mail = path.join(SKILL, "mail.sh");
 	for (const name of ["spec7-owner", "spec12-owner"]) {
 		const text = p.find((c) => c.startsWith(`agent prompt ${name} `)) ?? "";
-		assert.match(text, /started by herr-nilsson-x/, "the inbox extension's 130k handoff matches it");
+		assert.match(text, /started by herr-nilsson-x/, "the inbox extension's after-compaction reminder matches it");
 		assert.match(text, /a decision that is the user's you open yourself as a card \(ask_user_question\) in your own tab/);
 		assert.doesNotMatch(text, /never ask or notify/);
 		assert.ok(text.includes(`${mail} claim ${name}`), text);

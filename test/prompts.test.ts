@@ -370,7 +370,8 @@ test("herr-nilsson claims an inbox, keeps a slim ledger, writes the decisions fi
 	assert.match(schema, /\*\*The sessions file\*\* \(`<owner_repo>\.sessions\.json`\): the dispatcher, and only the dispatcher, writes it/);
 	assert.doesNotMatch(schema, /subagent <id>|"kind": "subagent"|\| `m` \|/);
 	const handoff = flat(fs.readFileSync(new URL("../skills/pibbi/auto-handoff/SKILL.md", import.meta.url), "utf8"));
-	assert.match(handoff, /past ~130k context as an implementation session reporting to herr-nilsson \(Pibbi's inbox extension prompts them\)\. Anything else compacts on its own/);
+	assert.match(handoff, /after three failed attempts at one bug\. Anything else compacts on its own/);
+	assert.doesNotMatch(handoff, /130k/);
 	assert.match(handoff, /An implementation session reporting to herr-nilsson \(its kickoff says `started by the dispatcher for herr-nilsson-<repo>` or `started by herr-nilsson-<repo>`\): keep that kickoff line verbatim in the brief and start the focus with its `started by …` phrase, so Pibbi's inbox extension still knows the successor for one/);
 });
 
@@ -451,8 +452,8 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 	assert.match(body, /Ticket subagents bring their questions back to you in their result; answer what is within the spec, pass the rest up/);
 	// Jobbi's check:fast fails a RESUME.md with no ticket line under `## State`.
 	assert.match(body, /Where the repo's check asks for it, a `## State` section with one line per ticket, e\.g\. `- In progress: #<t> \(tests written\)`/);
-	// The ~130k handoff rule lives in the session's own prompt, not only in its kickoff.
-	assert.match(body, /Past ~130k context Pibbi's inbox extension prompts you: hand off to a fresh session at your next natural stop \(RESUME\.md its brief, the kickoff line verbatim in it\)/);
+	// No handoff at a context size: a long session compacts.
+	assert.doesNotMatch(body, /130k|a fresh `Implementer` takes that over/);
 	assert.doesNotMatch(prompt.body, /ready #|cleaned #/);
 	// No herdr mode question (the old `window`/`owner`/`subagents` modes); herdr appears only in the lifecycle's commands.
 	assert.doesNotMatch(prompt.body, /`window`|`owner`|`subagents`|herdr mode|\bmode question/i);
