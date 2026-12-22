@@ -10,9 +10,10 @@
 # one round and exits 0, 1 when herdr, gh or a board file could not be read):
 #   - The sessions file is brought up to date: each implementation session gets its spec branch (`spec/<n>-…`) and PR,
 #     and the PR, and every other open `spec/<n>-…` PR listed by no adopted session, goes into `owners` (an entry there
-#     already stays), so the merge train still tells it once it is dropped. So does an open PR with no entry, listed by no adopted session, that works on the session's issue: its
-#     branch's number (`<n>-…`), that issue's parent, an issue it closes or that one's parent (merge-train/pr-lib.sh, one
-#     query for all such PRs; a failed one is logged). That leaves the session's `pr` and `branch` alone.
+#     already stays), so the merge train still tells it once it is dropped. So does an open PR with no entry, listed by
+#     no adopted session, that works on the session's issue: its branch's number (`<n>-…`), that issue's parent, an issue
+#     it closes or that one's parent (merge-train/pr-lib.sh, one query for all such PRs; a failed one is logged). That
+#     leaves the session's `pr` and `branch` alone.
 #     One whose agent is gone is dropped when its PR merged or closed or, with no spec PR, its issue is closed; a herdr
 #     agent `grill-<slug>` in the repo's workspace (a spec session herr-nilsson started) is listed with `role: "spec"`
 #     while it lives.
