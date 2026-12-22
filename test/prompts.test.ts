@@ -191,7 +191,7 @@ test("herr-nilsson starts one spec session per grilling, never grills itself, an
 test("herr-nilsson asks 'start spec #n?' and appends it to plan on yes; a standalone ticket goes on plan unasked; the dispatcher starts both", () => {
 	const hn = HN();
 	assert.match(hn, /\*\*No spec starts unasked\.\*\* On `spec #<n> ready`, put `start spec #<n>\? <title>, Priority <level or unset>` to the user as a queue item with your recommendation; on their yes append it to the decisions file's `plan` \(Files\), as `<title> \(#<n>\)` with a `short` of 1-3 words, in Priority order\. The user saying "implement spec #<n>" is the yes/);
-	assert.match(hn, /A \*\*standalone ticket\*\* \(ready-for-agent, no parent spec\) needs no permission: append it to `plan` as you find it/);
+	assert.match(hn, /A \*\*standalone ticket\*\* \(ready-for-agent, no parent spec\) needs no permission: add it to `plan` as you find it, in Priority order too/);
 	assert.match(hn, /The dispatcher starts each `plan` item by its first `#<n>` while capacity\.sh says go and no open issue blocks it \(`blocked_by`\), as an implementation session `spec<n>-owner` in a work tab of its own, labelled `#<n> <short>` \(the first 3 words of the title without a `short`\); you never start an implementation session or check capacity yourself/);
 	assert.match(hn, /\*\*Ready-for-agent issues are for `plan`\*\* \(the string `docs\/agents\/triage-labels\.md` maps the `triage` skill's roles to; `ready-for-agent` when the repo has no mapping\)/);
 	assert.match(hn, /\*\*You take the user through every other open issue\*\*: needs-triage, needs-info, ready-for-human, unlabelled/);
@@ -208,7 +208,7 @@ test("herr-nilsson asks the user for a Priority when it makes an issue ready-for
 	// The pick lives on the source issue, not in herr-nilsson's context: a grilling can outlast a compaction.
 	assert.match(hn, /set it on the issue with the doc's set command as soon as the user picks it, before any spec exists: the issue holds the pick/);
 	assert.match(hn, /When `spec #<n> ready <url> source #<i>` arrives, read issue `#<i>`'s Priority with the doc's read command and set the same on spec `#<n>` before you ask to start it; no source, or the source unset → leave the spec unset, never a guess/);
-	assert.match(hn, /You order `plan` by Priority: Urgent, High, Medium, Low, then unset, oldest first within a level/);
+	assert.match(hn, /You order `plan` by Priority: Urgent, High, Medium, Low, then unset, oldest issue first within a level\. A ticket with no Priority of its own goes by its parent spec's\. Each time you add an item, read every item's Priority again and sort the whole list/);
 	assert.match(hn, /An issue made a spec goes into the kickoff as `source issue #<i>`/);
 	assert.match(hn, /Never set a Priority the user did not pick/);
 });
