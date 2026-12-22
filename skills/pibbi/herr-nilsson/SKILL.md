@@ -83,7 +83,7 @@ Everything you know lives on disk; read it, never rely on memory of it. All thes
 
 The board, both files plus herdr, GitHub and the train, is `<dash> snapshot --decisions <agent dir>/herr-nilsson/<owner_repo>.decisions.json --sessions <agent dir>/herr-nilsson/<owner_repo>.sessions.json`: read it before you answer the user about the work.
 
-**Context.** You have no handoff threshold: a long run compacts, at 80k tokens. A compaction may drop this skill's text from your context: after one, re-read this file, the standing orders and the ledger, each in one `read`, before anything else (Pibbi's inbox extension reminds you), and nothing more. A part you read before it counts as unread: read it again when you next need it.
+**Context.** You have no handoff threshold: a long run compacts, at 150k tokens like every other session. A compaction may drop this skill's text from your context: after one, re-read this file, the standing orders and the ledger, each in one `read`, before anything else (Pibbi's inbox extension reminds you), and nothing more. A part you read before it counts as unread: read it again when you next need it.
 
 ## Finish
 

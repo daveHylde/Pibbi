@@ -355,7 +355,7 @@ test("herr-nilsson claims an inbox, keeps a slim ledger, writes the decisions fi
 	for (const cmd of ["waiting add", "waiting done", "waiting move", "plan add", "plan move", "plan drop", "upcoming add", "upcoming drop", "adopted add", "adopted drop", "yours add", "yours drop", "set ["]) assert.ok(body.includes("`" + cmd), `the skill lacks ${cmd}`);
 	assert.match(HN("work"), /Dropping it is how you cancel its session: once that session's agent is gone, the dispatcher restarts it only while its item is on `plan` or its spec PR \(`spec\/<n>-…`\) is open, and otherwise drops it from the sessions file\./);
 	assert.match(HN("SKILL"), /\*\*The sessions file\*\* `<owner_repo>\.sessions\.json`: .* The dispatcher alone writes it; you read it/);
-	assert.match(HN("SKILL"), /\*\*Context\.\*\* You have no handoff threshold: a long run compacts, at 80k tokens\. A compaction may drop this skill's text from your context: after one, re-read this file, the standing orders and the ledger, each in one `read`, before anything else \(Pibbi's inbox extension reminds you\), and nothing more/);
+	assert.match(HN("SKILL"), /\*\*Context\.\*\* You have no handoff threshold: a long run compacts, at 150k tokens like every other session\. A compaction may drop this skill's text from your context: after one, re-read this file, the standing orders and the ledger, each in one `read`, before anything else \(Pibbi's inbox extension reminds you\), and nothing more/);
 	assert.doesNotMatch(body, /past ~40k|\/handoff-to|auto-handoff/);
 	assert.match(HN("mail"), /`user about <what> \(<row>\)`, then their words/);
 	assert.match(HN("mail"), /`\(board message <n> from the user; answer on the board: <command>\)`/);
