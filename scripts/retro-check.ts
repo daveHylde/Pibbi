@@ -213,7 +213,10 @@ function ownRepos(checkout: string): { repo: string; dir: string }[] {
 		const repo = `${origin[1]}/${origin[2]}`;
 		if (!found.some((f) => f.repo.toLowerCase() === repo.toLowerCase())) found.push({ repo, dir });
 	}
-	return found.sort((a, b) => a.repo.localeCompare(b.repo));
+	const home = originOf(checkout);
+	// the board's own repo first
+	const rank = (repo: string) => (repo === `${home?.[1]}/${home?.[2]}` ? 0 : 1);
+	return found.sort((a, b) => rank(a.repo) - rank(b.repo) || a.repo.localeCompare(b.repo));
 }
 
 function ask(model: string, prompt: string, checkout: string): Record<string, unknown> {
