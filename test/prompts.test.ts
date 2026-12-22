@@ -185,7 +185,7 @@ test("herr-nilsson's mail is decide, waiting, stuck and done from sessions, plus
 	assert.doesNotMatch(body, /`idle`|done: run|taking over: …` line|tells you the outcome/);
 });
 
-test("herr-nilsson starts one spec session per grilling, never grills itself, and asks the user before its spec starts", () => {
+test("herr-nilsson starts one spec session per grilling, never grills itself, and puts its spec on plan", () => {
 	const body = HN();
 	assert.match(body, /\*\*You do no work yourself\*\*: no code, no grilling, no spec or ticket writing/);
 	assert.match(body, /Grilling, the spec and its tickets happen in one \*\*spec session\*\* per topic, never in your pane, so no context is mixed\. One topic is one spec session; never reuse one for a second grilling/);
@@ -203,7 +203,7 @@ test("a grilled spec goes on plan unasked, by Priority, unless a standing order 
 	assert.match(hn, /\*\*A grilled spec starts by itself\.\*\* On `spec #<n> ready`, add it to `plan` \(`plan add`, Files\), as `<title> \(#<n>\)` with a `short` of 1-3 words, at its Priority's place \(none yet → `upcoming`, Issues\), and never ask whether to start it: the grilling was the user's yes/);
 	assert.match(hn, /To hold one spec, add `- hold-spec: #<n> <why>`/);
 	assert.match(hn, /production, money, access, deleting data, posting outside our repos \(publishing\), and changed scope/);
-	for (const old of [/starts unasked/, /start spec #<n>\?/, /ask whether to start it/, /before you ask to start it/, /starts approved work/]) assert.doesNotMatch(hn, old);
+	for (const old of [/starts unasked/, /start spec #<n>\?/, /then ask whether to start/, /once the user says yes/, /before you ask to start it/, /starts approved work/]) assert.doesNotMatch(hn, old);
 	assert.match(hn, /A \*\*standalone ticket\*\* \(ready-for-agent, no parent spec\) needs no permission: add it to `plan` as you find it, in Priority order too/);
 	assert.match(hn, /The dispatcher starts each `plan` item by its last `\(#<n>\)`, so the title may name other issues; an item without one is never started\. It does so while capacity\.sh says go, the item has a Priority \(Issues\) and no open issue blocks it \(`blocked_by`\), as an implementation session `spec<n>-owner` in a work tab of its own, labelled `#<n> <short>` \(the first 3 words of the title without a `short`\); you never start an implementation session or check capacity yourself/);
 	assert.match(hn, /\*\*Ready-for-agent issues are for `plan`\*\* \(the string `docs\/agents\/triage-labels\.md` maps the `triage` skill's roles to; `ready-for-agent` when the repo has no mapping\)/);
@@ -220,7 +220,7 @@ test("herr-nilsson never asks for a Priority itself: the dispatcher's daily card
 	assert.doesNotMatch(hn, /Priority question|a second question beside it/);
 	assert.match(hn, /`set --priority-at <HH:MM>`/);
 	assert.match(hn, /`#<n> not started: no Priority …`\*\* from the dispatcher: ask nothing and set nothing\. The user sets it, in the daily Priority card or on the board/);
-	assert.match(hn, /When `spec #<n> ready <url> source #<i>` arrives, read issue `#<i>`'s Priority with the doc's read command and set the same on spec `#<n>` before you ask to start it; no source, or the source unset → leave the spec unset, never a guess/);
+	assert.match(hn, /When `spec #<n> ready <url> source #<i>` arrives, read issue `#<i>`'s Priority with the doc's read command and set the same on spec `#<n>` before you put it on `plan`; no source, or the source unset → leave the spec unset, never a guess/);
 	assert.match(hn, /You order `plan` by Priority: Urgent, High, Medium, Low, then unset, oldest issue first within a level\. A spec's ticket the user put on `plan` by itself goes by the spec's Priority when it has none of its own\. Each time you add or drop an item, read every item's Priority again and sort the whole list/);
 	assert.match(hn, /An issue made a spec goes into the kickoff as `source issue #<i>`/);
 	assert.match(hn, /Never set a Priority the user did not pick/);

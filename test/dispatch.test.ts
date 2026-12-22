@@ -244,8 +244,9 @@ test("dispatch.sh starts no spec a `- hold-spec:` standing order names, takes th
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(started(), ["spec14-owner"], "only the first number is held, and #140 is not #14");
 	fs.rmSync(orders);
+	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec14-owner" }] });
 	assert.equal(o.run().code, 0);
-	assert.ok(started().includes("spec12-owner"));
+	assert.deepEqual(started(), ["spec14-owner", "spec12-owner"]);
 });
 
 test("dispatch.sh holds on hold: nothing starts and the sessions file is unchanged", () => {

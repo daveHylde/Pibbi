@@ -1,5 +1,5 @@
 #!/bin/bash
-# dispatch.sh: the dispatcher. Starts the approved work on herr-nilsson's `plan` while the machine has room, restarts
+# dispatch.sh: the dispatcher. Starts the work on herr-nilsson's `plan` while the machine has room, restarts
 # dead implementation sessions, adds open issues to the project board and starts the daily Priority card. No LLM:
 # tingfinn runs it as a child (`--dispatch`).
 #
@@ -25,6 +25,7 @@
 #     parent spec's (one query a round, for all items that could start); a restart needs none. Items without one are
 #     mailed to herr-nilsson once (kept in <owner_repo>.unprioritized.json beside the decisions file), and again only
 #     if they had one and lost it. A Priority it cannot read holds the item for the round, logged, not mailed.
+#   - A `- hold-spec: #<n> <why>` line in the standing orders keeps that plan item from starting; a restart is not held.
 #   - A failed start is mailed to herr-nilsson, and the item stays on `plan`, retried after DISPATCH_RETRY_S (600).
 #   - After that, the open issues (never PRs) are read in one paginated query. At most 10 a round not yet on the
 #     board tingfinn shows (--project, which tingfinn passes on, else the repo's lowest-numbered open linked project;
@@ -255,6 +256,11 @@ round() {
           | select(specpr($n).state != "MERGED")
           | select($n | IN($recent[]) | not)])
       }') || { say "could not read the board"; return 1; }
+
+  # A `- hold-spec: #<n> <why>` standing order holds that one item; the rest of the plan goes on.
+  local held
+  held=$(sed -nE 's/^[-*] *hold-spec: *#?([0-9]+)([^0-9].*)?$/\1/p' "${decisions%.decisions.json}.orders.md" 2>/dev/null | jq -sc .)
+  board=$(jq -c --argjson held "${held:-[]}" '.plan |= map(select(.issue | IN($held[]) | not))' <<<"$board")
 
   # One start a round, while capacity.sh says go.
   kind='' n=''
