@@ -1012,11 +1012,13 @@ target has no inbox falls back to `herdr agent prompt`.
 No model turn polls: an idle pane is woken only by mail and by the reminder
 after a compaction.
 After a compaction, a herr-nilsson pane gets a reminder with its mail to
-re-read its skill, the standing orders and the ledger; other sessions get none.
-Each fits in one read. The skill is a short core that says when to read each of
-the parts beside it. The ledger and the orders are at most 8 KB each, a rule at
-most 500 bytes, and a temporary rule ends in `(until YYYY-MM-DD)` or
-`(until YYYY-MM-DD, or <event>)`. `skills/pibbi/herr-nilsson/pages.sh check
+re-read its skill, the standing orders and the ledger, and an implementation
+session reporting to it gets a shorter one (below); other sessions get none.
+The skill, the orders and the ledger each fit in one read. The skill is a short
+core that says when to read each of the parts beside it. The ledger and the
+orders are at most 8 KB each, a rule at most 500 bytes, and a temporary rule
+ends in `(until YYYY-MM-DD)` or `(until YYYY-MM-DD, or <event>)`.
+`skills/pibbi/herr-nilsson/pages.sh check
 <board base>` reports what breaks a limit and each rule past its end date
 (`<board base>` is `~/.pi/agent/herr-nilsson/<owner_repo>`); it runs after each
 edit of either file and with the reminder. `pages.sh put <board base>
