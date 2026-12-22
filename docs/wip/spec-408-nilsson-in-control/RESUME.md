@@ -95,3 +95,5 @@ Order of work now:
 5. Merged and installed: mail herr-nilsson `done:` for #461 and #460, each. Then clean up the worktrees.
 
 - **#462** (narrower session, PR and progress columns; branch `462-board-columns`) is spec437-owner's own small PR on top of this branch, merged right after #421. It edits the column drawing in `tingfinn/internal/dash/priority.go`, its tests and the board part of `tingfinn/README.md`. They take the merge conflicts once #415 lands. Mail them when #415 lands here, when #421 merges, and before any other change to the board columns.
+
+- **Priority from David, 22 December:** Pibbi and flow fixes first; Pibbi checks go first in the heavy line, Jobbi's waiting checks are asked to step behind. #421, then #461, #460. #463 (rolling updates) is spec463-owner's and has started. #468 and #469 wait for this branch.
