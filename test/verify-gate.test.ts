@@ -3009,3 +3009,47 @@ for (const [ending, breakIt] of [
 		expect(reviewedDiff(h, "CombinedReviewer")[0]).toBe(base);
 	});
 }
+
+test("a task ending with a verdict owed keeps the base but reads the check again, so a renamed check does not stick", async () => {
+	const h = await gateHost({ check: "sh old.sh" }, { "old.sh": "true\n" });
+	h.reply = () => "still reading";
+	await h.write("a.ts", "2\n");
+	await h.verify("");
+	const [base] = reviewedDiff(h, "CombinedReviewer");
+	await h.remove("old.sh");
+	await h.write("new.sh", "true\n");
+	await h.settings({ check: "sh new.sh" });
+	await h.taskDone(); // the check captured for this task still runs
+	expect(h.messages.at(-1)).toContain("problems found");
+	await h.verify("");
+	expect(h.messages.at(-1)).toContain("task closed NOT VERIFIED");
+	await h.newTask();
+	h.reply = () => "FINDINGS: NONE";
+	const spawns = h.spawned.length;
+	await h.verify("");
+	expect(h.execs.at(-1)!.args.join(" ")).toContain("sh new.sh");
+	expect(h.spawned.length > spawns).toBe(true);
+	const who = h.spawned.at(-1)!;
+	expect(reviewedDiff(h, who)[0]).toBe(base);
+});
+
+test("a passed /verify round that launches no reviewer clears an owed verdict, so the base moves on", async () => {
+	const h = await gateHost(passing);
+	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	await h.write("a.ts", "2\n");
+	await h.verify("");
+	const [, reviewedTree] = reviewedDiff(h, "CombinedReviewer");
+	h.reply = () => "still reading";
+	await h.write("a.ts", "3\n");
+	await h.verify("");
+	await h.write("a.ts", "2\n"); // back to the reviewed state: nothing unread is left
+	const spawns = h.spawned.length;
+	await h.verify("");
+	expect(h.messages.at(-1)).toContain("passed");
+	expect(h.spawned.length).toBe(spawns);
+	await h.newTask();
+	h.reply = () => "FINDINGS: NONE";
+	await h.write("a.ts", "4\n");
+	await h.verify("");
+	expect(reviewedDiff(h, "CombinedReviewer")[0]).toBe(reviewedTree);
+});
