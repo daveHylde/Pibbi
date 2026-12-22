@@ -53,9 +53,19 @@ open in #399.
 ## State
 
 - Landed: #409, #410, #411, #423, #422, #424, #417, #425, #412, #426
-- In progress: #418 (worktree `Pibbi.418-automatic-retro`, subagent running)
+- Paused: #418 (worktree and local branch `Pibbi.418-automatic-retro`, committed as `wip:`, not pushed; agent 5851cd9a-1833-469)
 - Not started: #413, #414, #415, #416, #419 (in that order)
 
 ## Next
 
-Land the ticket in progress, then start the next.
+Paused by herr-nilsson on 22 December, about 14:20, for the usage window. A user timer (`spec408-resume`) prompts this session at 17:32.
+Finish what is left, no new scope, PR #421 green first. Merge #433 (temp directories) first if it is still open; it is already
+merged into this branch, so merge main in again after it lands.
+
+1. #418, left: herr-nilsson skill (retro card mails, running the `plan add` line, `in owner/name` items), README.md (still says
+   retro runs only by hand), tingfinn/README.md (kid `repo`, `retro.json`), dispatch.sh header comment, CHANGELOG, `check:diff`,
+   reword the `wip:` commit. Its replay gave about 26 runs a week *before* the three-gate-rounds rule: replay again and tighten.
+2. #426 has landed but its demo was not made: a script opening a separate build on sample state (temp dirs only), then David's
+   card. PR #421 does not merge without his yes; mail `waiting:` to herr-nilsson when the card opens.
+3. #413, then #415 (both the watcher), beside #414, #416, #419. The tests must use `tmpDir` from `test/sandbox.ts`.
+4. PR #421's failing check is `no docs/wip on main`: it stays red until this folder is deleted, the last step before the merge.
