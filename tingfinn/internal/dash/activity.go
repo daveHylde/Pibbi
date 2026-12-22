@@ -284,9 +284,12 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 			l.refs, l.title = labelTitle(t.Label, kp)
 			l.pr = tabPR(ps, t.Label, kp)
 			var stale string
+			aside, isAside := m.parked(mc, l.r.agent)
 			switch {
 			case hasKid && (k.State == "gone" || k.State == "done"):
 				stale, l.own, l.kidPR = "finished, close the tab", ownDone, k.PR
+			case isAside && t.Status != "blocked":
+				stale = "parked: " + clean1(aside.Reason)
 			case isKid(t.Label) && len(t.Agents) == 0:
 				stale, l.own = "agent gone", ownGone
 			case owned[mc+"\x00"+t.ID] || yours[strings.ToLower(t.Label)]:
@@ -336,6 +339,10 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 		l.detail = joinNote(k.Name, kidDetail(&k, l.title))
 		l.snap = k.Name + " (" + l.place + ") · " + kidLine(k)
 		l.note = kidNote(k)
+		if p, ok := m.parked(k.Machine, k.Name); ok {
+			why := "parked: " + clean1(p.Reason)
+			l.detail, l.snap = joinNote(why, l.detail), l.snap+" · "+why
+		}
 		out = append(out, l)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return !out[i].done && out[j].done })

@@ -168,6 +168,7 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.C
 			continue
 		}
 		self := strings.EqualFold(s.Name, m.nilssonAgent())
+		_, aside := m.parked(s.Machine, s.Name)
 		who := fmt.Sprintf("%s in tab %q%s", s.Who(), s.Tab, onMachine(s.Machine))
 		raise := func(kind, format string, args ...any) {
 			key, text := sessionProblem(kind, s.Key()), fmt.Sprintf(format, args...)
@@ -180,7 +181,7 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.C
 		log, tried := s.Log, ""
 		stopped := s.LogRead && log.Error != "" && o.State == "idle"
 		fixable := self || orgs(s)
-		if stopped && fixable {
+		if stopped && fixable && !aside {
 			var held bool
 			if held, tried = m.awaitReset(r, s, o, paused, cmds); held {
 				waiting = true // nobody hears of it, its unread mail neither
@@ -237,7 +238,7 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.C
 				}
 				raise("stuck", "stuck %s: working, but no progress for %d min%s%s%s", who, mins(quiet), last, log.Waits(at), said)
 			}
-		case o.State == "idle" && !asks && !self:
+		case o.State == "idle" && !asks && !self && !aside:
 			if !ps.read {
 				r.keep(sessionProblem("idle", s.Key()))
 			} else if idle := at.Sub(o.StateAt); len(todo) > 0 && idle >= idlePRAfter {

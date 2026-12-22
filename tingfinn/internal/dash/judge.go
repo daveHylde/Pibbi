@@ -110,7 +110,10 @@ func (m *Model) judged(r *round, s sessions.Session, o *watched, ps *prSet, prs 
 		return false, fmt.Sprintf("; judged fine at %s, unchanged since", clockTime(j.At))
 	case "nudge":
 		not := ""
+		_, aside := m.parked(s.Machine, s.Name)
 		switch {
+		case aside:
+			not = "it is parked"
 		case !orgs(s):
 			not = "it is not a session of the board"
 		case paused:

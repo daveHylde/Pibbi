@@ -536,6 +536,9 @@ func (m *Model) kidSession(k nilsson.Kid) (s sessions.Session, seen bool) {
 // sessionWaits is what k waits on, else why it does not move. pull is its PR.
 func (m *Model) sessionWaits(k nilsson.Kid, s sessions.Session, seen bool, pull pullLine) (why string, stuck bool) {
 	w := &m.watch
+	if p, ok := m.parked(k.Machine, k.Name); ok && (s.Log.Decide == "" || s.Status == "working") {
+		return "parked: " + clean1(p.Reason), false
+	}
 	if n := pull.p.Number; n != 0 {
 		waits := herrNilssonsView.Replace(pull.waits)
 		forUser := waits != pull.waits

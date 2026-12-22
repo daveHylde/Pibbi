@@ -1,9 +1,17 @@
 package dash
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/sessions"
 )
 
 func TestParkedAddAndDrop(t *testing.T) {
@@ -28,5 +36,156 @@ func TestParkedAddAndDrop(t *testing.T) {
 	b.ok("parked", "drop", "--name", "spec7-owner", "--machine", "laptop")
 	if raw, err := os.ReadFile(b.path); err != nil || !strings.Contains(string(raw), `"parked": []`) {
 		t.Fatalf("file: %v %s", err, raw)
+	}
+}
+
+// park puts spec7-owner aside on o's board.
+func park(o *org) {
+	o.m.ov.doc.Parked = []nilsson.Parked{{Name: "spec7-owner", Reason: "waits for Monday"}}
+}
+
+// inTab gives spec7-owner a tab of the repo's workspace, its agent running or gone.
+func inTab(o *org, status string, running bool) {
+	t := nilsson.Tab{ID: "w:t7", Pos: 7, Label: "#7 thing", Status: status}
+	if running {
+		t.Agents = []string{"spec7-owner"}
+	}
+	o.m.ov.doc.Kids[0].Tab = t.Label
+	o.m.ov.tabs[""] = []nilsson.Tab{t}
+}
+
+func TestAParkedSessionIsNotIdleAndIsSentNothing(t *testing.T) {
+	for name, prs := range map[string][]gh.OpenPR{"with an open PR": {{Number: 42, HeadRefName: "feat/7-x"}}, "with no open PR": {}} {
+		t.Run(name, func(t *testing.T) {
+			o := newOrg(t)
+			o.m.ov.prs = prs
+			park(o)
+			inTab(o, "idle", true)
+			o.round.Sessions = []sessions.Session{owned("idle", o.now)}
+			o.quiet(0, "just parked")
+			o.quiet(time.Hour, "idle on purpose")
+			o.quiet(time.Hour, "idle on purpose")
+			if got := prompted(o, "spec7-owner"); len(got) != 0 {
+				t.Fatalf("sent %q", got)
+			}
+			// Dropped, it is as before.
+			o.m.ov.doc.Parked = nil
+			o.after(0)
+			o.after(11 * time.Minute)
+			if len(prompted(o, "spec7-owner"))+len(sent(o.h)) == 0 {
+				t.Fatal("nothing happens once dropped")
+			}
+		})
+	}
+}
+
+func TestAParkedSessionIsNotWokenAfterAUsageLimitButItsStopIsMailed(t *testing.T) {
+	o := newOrg(t)
+	park(o)
+	o.round.Sessions = []sessions.Session{limited(owned("idle", o.now), resetsAt(t, o.now.Add(time.Hour), false), o.now)}
+	o.tells(0, "stopped spec7-owner", "on the error")
+	o.after(2 * time.Hour)
+	if got := prompted(o, "spec7-owner"); len(got) != 0 {
+		t.Fatalf("sent %q", got)
+	}
+}
+
+func TestAParkedSessionsQuestionUnreadMailAndStandstillAreReported(t *testing.T) {
+	o := newOrg(t)
+	park(o)
+	s := owned("idle", o.now)
+	s.Log.Decide, s.Log.DecideAt, s.Unread = "which one?", o.now, o.now
+	o.round.Sessions = []sessions.Session{s}
+	o.quiet(0, "just asked")
+	o.tells(10*time.Minute, "undecided spec7-owner", "unread mail for spec7-owner")
+
+	o = newOrg(t)
+	park(o)
+	o.round.Sessions = []sessions.Session{owned("working", o.now)}
+	o.quiet(0, "just worked")
+	o.tells(15*time.Minute, "stuck spec7-owner")
+	if got := prompted(o, "spec7-owner"); len(got) != 0 {
+		t.Fatalf("sent %q", got)
+	}
+}
+
+func TestADeadParkedSessionIsMailedOnce(t *testing.T) {
+	for name, tab := range map[string]bool{"its tab open": true, "no tab": false} {
+		t.Run(name, func(t *testing.T) {
+			o := newOrg(t)
+			park(o)
+			if tab {
+				inTab(o, "", false)
+			}
+			o.quiet(0, "just gone")
+			o.tells(10*time.Minute, "spec7-owner", "parked", "waits for Monday", "agent is gone")
+			o.quiet(time.Hour, "told once")
+			o.restart()
+			park(o)
+			if tab {
+				inTab(o, "", false)
+			}
+			o.quiet(time.Hour, "told once, also after a restart")
+		})
+	}
+}
+
+func TestAParkedSessionsWorkHoldsOffNoStall(t *testing.T) {
+	o := newOrg(t)
+	readyWork(t, o.m)
+	o.m.ov.tabs[""] = nil
+	// The order's first ready item is the parked session's.
+	o.m.ov.order = &workOrder{Order: []orderItem{{Number: 7, Title: "a"}}}
+	if n, _ := o.m.readyToStart(); n != 1 {
+		t.Fatalf("ready = %d before it is parked", n)
+	}
+	o.m.ov.doc.Kids = nil
+	park(o)
+	if n, _ := o.m.readyToStart(); n != 0 {
+		t.Fatalf("ready = %d: spec7-owner's issue is parked", n)
+	}
+	o.m.ov.doc.Kids = []nilsson.Kid{{Name: "grill-x", Issue: 7}}
+	o.m.ov.doc.Parked = []nilsson.Parked{{Name: "grill-x", Reason: "later"}}
+	if n, _ := o.m.readyToStart(); n != 0 {
+		t.Fatalf("ready = %d: grill-x's issue is parked", n)
+	}
+}
+
+func TestTheBoardShowsAParkedSessionAndItsReason(t *testing.T) {
+	o := newOrg(t)
+	park(o)
+	o.m.ov.doc.Parked = append(o.m.ov.doc.Parked, nilsson.Parked{Name: "gone-long-ago", Machine: "laptop", Reason: "after the release"})
+	inTab(o, "idle", true)
+	for _, snap := range []bool{true, false} {
+		var b strings.Builder
+		for _, r := range o.m.ovRows(160, snap) {
+			b.WriteString(ansi.Strip(strings.Join(r.lines, "\n")) + "\n")
+		}
+		for _, w := range []string{"Parked", "spec7-owner", "waits for Monday", "gone-long-ago on laptop", "after the release"} {
+			if !strings.Contains(b.String(), w) {
+				t.Errorf("snap %t: the board lacks %q:\n%s", snap, w, b.String())
+			}
+		}
+		if strings.Contains(b.String(), "idle, not in Waiting on you") {
+			t.Errorf("snap %t: parked reads as idle:\n%s", snap, b.String())
+		}
+	}
+	if why, stuck := o.m.sessionWaits(o.m.ov.doc.Kids[0], owned("idle", o.now), true, pullLine{}); stuck || why != "parked: waits for Monday" {
+		t.Errorf("digest: %q %t", why, stuck)
+	}
+}
+
+func TestAParkedSessionIsNotNudged(t *testing.T) {
+	o := newOrg(t)
+	park(o)
+	o.m.askJudge = func(context.Context, string, string) (string, error) {
+		return `{"verdict":"nudge","text":"run the tests"}`, nil
+	}
+	o.round.Sessions = []sessions.Session{owned("working", o.now)}
+	o.quiet(0, "just worked")
+	o.after(15 * time.Minute)
+	o.after(time.Minute)
+	if got := prompted(o, "spec7-owner"); len(got) != 0 {
+		t.Fatalf("sent %q", got)
 	}
 }

@@ -633,6 +633,8 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		}
 	}
 
+	b.parkedRows(d)
+
 	// The snapshot keeps every open PR with its owner.
 	if snap {
 		b.head("Open PRs")

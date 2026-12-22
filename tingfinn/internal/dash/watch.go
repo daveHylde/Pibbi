@@ -115,6 +115,7 @@ func (m *Model) judge() tea.Cmd {
 	limited := m.judgeSessions(r, d, ps, &cmds)
 	working := m.judgeTabs(r, d, ps, &cmds)
 	m.judgeWaiting(r, d)
+	m.judgeParked(r, d)
 
 	ready, known := m.readyToStart()
 	switch {
