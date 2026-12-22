@@ -23,7 +23,7 @@ function prose(): string[] {
 test("the wizard script template is deleted, and no text names it or a script wizard", () => {
 	assert.ok(!fs.existsSync(path.join(ROOT, "skills/engineering/wizard/template.sh")), "the template is still shipped");
 	// hitl-loop.template.sh is diagnosing-bugs' own loop, not a wizard
-	const stale = /(?<!hitl-loop\.)template\.sh|wizard\.sh|wizard script|bash wizard|setup wizard script|interactive bash script|wizard pane|\.wizards\b|from wizard |pane split off (your|the) (own |work )?tab[^.]*wizard|wizard in a pane/i;
+	const stale = /(?<!hitl-loop\.)template\.sh|wizard\.sh|wizard script|bash wizard|setup wizard script|interactive bash script|wizard pane|\.wizards\b|from wizard |pane split off (your|the) (own |work )?tab[^.]*wizard|wizard in a pane|wizard tab|wizard agent|tab wizard:|(aborted|failed): wizard/i;
 	const found = prose().flatMap((file) => (stale.exec(flat(file)) ? [`${file}: ${stale.exec(flat(file))![0]}`] : []));
 	assert.deepEqual(found, []);
 });
@@ -31,11 +31,13 @@ test("the wizard script template is deleted, and no text names it or a script wi
 test("the wizard skill says when to start a wizard, the plan and step rules, and what only the prompts hold", () => {
 	const body = flat("skills/engineering/wizard/SKILL.md");
 	// when and how
-	assert.match(body, /Call `wizard_start` with `goal`, `brief` and `caller`/);
-	assert.match(body, /`done: wizard <slug>: <outcome>\. State: <dir>`/);
-	assert.match(body, /`aborted: wizard <slug> at step <id>…`.*?`\/wizard resume <slug>`/);
+	assert.match(body, /Call `wizard_start` with `goal` and `brief`/);
+	assert.match(body, /always belongs to a running session in charge of it: the one that owns the work, which runs it itself/);
+	assert.match(body, /check every assumption you can without the user/);
+	assert.match(body, /`wizard_start` with `resume: <slug>`/);
+	assert.match(body, /never with the todo tool/);
 	// plan rules
-	assert.match(body, /`title`, `actor` \(`you` or `agent`\), `why`, `verify` and `risk`/);
+	assert.match(body, /`title`, `actor` \(`you`, the user, or `agent`\), `why`, `verify` and `risk`/);
 	assert.match(body, /approves the whole plan before anything runs/);
 	assert.match(body, /an `added` reason/);
 	assert.match(body, /Do every step you can yourself/);
@@ -43,12 +45,14 @@ test("the wizard skill says when to start a wizard, the plan and step rules, and
 	assert.match(body, /YubiKey touch or PIN authorizes one named action.*`title` names the command and the target.*`risk` what changes and whether it can be undone/);
 	assert.match(body, /could they do it without thinking\?/);
 	// step rules
-	assert.match(body, /`human` instruction asks for one action, in numbered lines of plain words.*`secret` prompt shows only the name, so run such an instruction first/);
+	assert.match(body, /Ask for one action, in numbered lines of plain words.*those lines go in `tell`/);
+	assert.match(body, /is `risky`: the user is asked for a yes right before it runs/);
+	assert.match(body, /Never ask for a secret in the chat, and never read the pane one is pasted in/);
 	assert.match(body, /One small step at a time/);
 	assert.match(body, /`done` only once its verify has passed/);
 	assert.match(body, /`secret` and `to`/);
 	// prompt rules the code does not enforce
-	const rules = body.slice(body.indexOf("## Held by you alone"));
+	const rules = body.slice(body.indexOf("### Held by you alone"));
 	assert.match(rules, /run the step's real verify/i);
 	assert.match(rules, /cut off/);
 	assert.match(rules, /After an abort/);

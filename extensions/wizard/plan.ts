@@ -1,13 +1,12 @@
 /**
  * Wizard mode's plan: the model, the only way to change it, and its plain-text view.
  *
- * A wizard's state lives in `<state root>/<slug>/`: `brief.md` (what the caller handed over), `plan.json` (the
- * {@link Plan}), `panes.json` (the herdr pane ids of its tab), `caller` (the agent to mail when done, if one started it),
- * `stage.log` (every step's output or answer, see step.sh), `steps/<id>.done` (a step's exit code, which `wizard_run` waits on, and then on the end of `running`),
- * `running` (the step the I/O shell is busy with, while it is), `cwd` (where the tab's panes start) and `finished` (the
- * outcome, once `wizard_done` ran). The root is `$PIBBI_WIZARD_STATE`, else
- * `~/.local/state/pibbi/wizards`. The plan file is written only through {@link applyOp}, which validates every write,
- * so the viewer can always render it.
+ * A wizard's state lives in `<state root>/<slug>/`: `brief.md` (goal and context), `plan.json` (the {@link Plan}),
+ * `cwd` (where its steps run), `owner` (the process and pane running it, while one does), `stage.log` (every step's
+ * output or answer, see step.sh), `steps/<id>.done` (a step's exit code, which `wizard_run` waits on, and then on the
+ * end of `running`), `running` (the step whose helper is at work, while it is) and `finished` (the outcome, once
+ * `wizard_done` ran). The root is `$PIBBI_WIZARD_STATE`, else `~/.local/state/pibbi/wizards`. The plan file is written
+ * only through {@link applyOp}, which validates every write. The session shows the steps as Pi's todos (index.ts).
  *
  * A failed step stops the plan: it stays failed until it has passed after all. {@link applyOp} lets nothing else run,
  * finish or be skipped meanwhile; the way on is a fix step (op `fix`, which the caller applies only on the user's OK),
@@ -32,6 +31,8 @@ export interface Step {
 	why: string;
 	verify: string;
 	risk: string;
+	/** It changes a real system or cannot be undone: the user is asked right before it runs. */
+	risky?: boolean;
 	status: Status;
 	/** Why a step was added after approval (a fix step, say). */
 	added?: string;
@@ -69,7 +70,7 @@ export function stateDir(slug: string, env: Env = process.env): string {
 	return join(root, slug);
 }
 
-/** At most 22 characters: herdr allows an agent name 32, and `wizard-<slug>-99` is one. */
+/** At most 22 characters, so it reads as a name. */
 export function slugify(goal: string): string {
 	return goal
 		.toLowerCase()
@@ -94,7 +95,7 @@ export function readPlan(file: string): Plan | undefined {
 	return JSON.parse(raw) as Plan;
 }
 
-/** Writes whole or not at all, so a watching viewer never reads a torn file. */
+/** Writes whole or not at all, so a crash never leaves a torn file. */
 export function writePlan(file: string, plan: Plan): void {
 	mkdirSync(dirname(file), { recursive: true });
 	const tmp = `${file}.tmp`;
@@ -126,6 +127,7 @@ function checkStep(input: StepInput, others: Step[]): Step {
 	if (input.status !== undefined && input.status !== "pending") throw new Error(`step ${id}: a new step starts pending`);
 	for (const field of ["title", "verify"] as const) refuseMasterPassword(text(field), `step ${id}'s ${field}`);
 	const step: Step = { id, title: text("title"), actor: input.actor, why: text("why"), verify: text("verify"), risk: text("risk"), status: "pending" };
+	if (input.risky) step.risky = true;
 	if (input.added?.trim()) step.added = input.added.trim();
 	return step;
 }
@@ -137,7 +139,7 @@ function find(plan: Plan, id: string): number {
 }
 
 /**
- * The step a helper in the I/O shell is still running (see step.sh's `running` file), if that helper lives: the file
+ * The step a helper is still running (see step.sh's `running` file), if that helper lives: the file
  * may be left from before a reboot, its pid anyone's by now, so the process must be step.sh on this dir and step.
  */
 export function runningStep(dir: string): string | undefined {
@@ -269,12 +271,12 @@ function current(plan: Plan): Step | undefined {
 	return plan.steps.find((s) => s.status === "running") ?? plan.steps.find((s) => s.status === "pending");
 }
 
-/** The plan as the plan pane shows it. */
+/** The plan as text: for the approval dialog and the agent. */
 export function renderPlan(plan: Plan): string {
 	const lines = [`Goal: ${plan.goal}`];
 	lines.push(plan.approved ? `Progress: ${plan.steps.filter((s) => s.status === "done").length}/${plan.steps.length}` : "DRAFT: waiting for your approval. Nothing runs before it.");
 	lines.push("");
-	for (const s of plan.steps) lines.push(`${MARK[s.status]} ${s.id}  ${s.title}  [${s.actor}]${s.added ? `  (added: ${s.added})` : ""}${s.check ? CHECK[s.check] : ""}`);
+	for (const s of plan.steps) lines.push(`${MARK[s.status]} ${s.id}  ${s.title}  [${s.actor}]${s.risky ? "  (asks you first)" : ""}${s.added ? `  (added: ${s.added})` : ""}${s.check ? CHECK[s.check] : ""}`);
 	const step = plan.approved ? current(plan) : undefined;
 	if (step) lines.push("", `Step ${step.id}: ${step.title}`, `  why:    ${step.why}`, `  verify: ${step.verify}`, `  risk:   ${step.risk}`);
 	lines.push("");
