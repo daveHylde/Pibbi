@@ -12,8 +12,9 @@
  * runs step.sh in place of its shell, so it closes when the step ends; the agent gets the result, never the input. The agent's own commands
  * run in the background, logged to `stage.log`.
  *
- * A step marked risky asks the user right before it runs, once: {@link question} shows the command, the target, what
- * changes and whether it can be undone, and for a pane also what to do there. A non-zero exit marks the step failed, which stops the run
+ * On a step marked risky every run asks the user first, in one question ({@link question}): the command, the target, what
+ * changes and whether it can be undone, and for a pane also what to do there. No yes is kept for later; only a command the
+ * agent marks `verify`, as it changes nothing, runs unasked. A non-zero exit marks the step failed, which stops the run
  * (see plan.ts) until the user OKs, edits or aborts a fix step in a dialog; skipping a step asks the user too.
  *
  * `owner` in the state directory names the process and session in charge. A reload keeps the wizard open; when the
@@ -148,6 +149,14 @@ function startedAt(pid: number): string | undefined {
 function clearRun(dir: string, id: string): void {
 	rmSync(join(dir, "steps", `${id}.done`), { force: true });
 	rmSync(join(dir, "running"), { force: true });
+	rmSync(join(dir, "asked"), { force: true });
+}
+
+/** The step that asked the user before a run, when nothing of it has run at all. */
+function unrunStep(dir: string): string | undefined {
+	if (!existsSync(join(dir, "asked")) || existsSync(join(dir, "running"))) return undefined;
+	const id = readFileSync(join(dir, "asked"), "utf8").trim();
+	return existsSync(join(dir, "steps", `${id}.done`)) ? undefined : id;
 }
 
 /** Who runs the wizard of `dir`, while that process lives. */
@@ -178,7 +187,7 @@ function resumePrompt(dir: string, plan: Plan): string {
 	if (!plan.approved) lines.push("The plan is still a draft: show it and ask the user to approve it (op approve), drafting it first if it is empty.");
 	else {
 		const again = plan.steps.find((s) => s.status === "running");
-		if (again) lines.push(`Do not redraft or re-approve. First re-verify step ${again.id}: it is set running; run its verify with wizard_run and set it done only once it passes. For a step of the user's that only they can judge, set it done right away: that asks them. Nothing else runs before that.`);
+		if (again) lines.push(`Do not redraft or re-approve. First re-verify step ${again.id}: it is set running; run its verify with wizard_run (verify: true) and set it done only once it passes. For a step of the user's that only they can judge, set it done right away: that asks them. Nothing else runs before that.`);
 		for (const s of plan.steps.filter((s) => s.check === "cut-off"))
 			lines.push(`Step ${s.id} was cut off: its command may have finished, failed or stopped halfway. When its turn comes, set it running and run its verify before anything else of it.`);
 		const failed = unansweredFailure(plan);
@@ -207,7 +216,7 @@ function reviveWizard(env: Env, slug: string): { dir: string; plan: Plan } {
 	if (busy) throw new Error(`Step ${busy} of wizard ${slug} is still running from before: wait for its end in ${join(dir, "stage.log")}, or close its pane, then resume again.`);
 
 	if (plan.approved) {
-		plan = applyOp(plan, { op: "resume" });
+		plan = applyOp(plan, { op: "resume", unrun: unrunStep(dir) });
 		// its earlier run's marker must not be read as this verify's end
 		const again = plan.steps.find((s) => s.status === "running");
 		if (again) clearRun(dir, again.id);
@@ -330,7 +339,7 @@ const StepFields = {
 	why: Type.String({ description: "Why this step is needed" }),
 	verify: Type.String({ description: "How you verify it worked" }),
 	risk: Type.String({ description: "What it touches or risks" }),
-	risky: Type.Optional(Type.Boolean({ description: "It changes a real system or cannot be undone: the user is asked for a yes when wizard_run runs it. Needs target and undo" })),
+	risky: Type.Optional(Type.Boolean({ description: "wizard_run changes a real system with it, or cannot undo it: the user is asked for a yes before each run of it. Not for what the user does in the open. Needs target and undo" })),
 	target: Type.Optional(Type.String({ description: "risky: what it acts on (account, cluster, root, files); the user sees it with the question" })),
 	undo: Type.Optional(Type.String({ description: "risky: whether it can be undone, and how; the user sees it with the question" })),
 	added: Type.Optional(Type.String({ description: "Why the step was added after approval" })),
@@ -550,7 +559,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				"interactive: a command the user types into (gh auth login, sudo, ykman). secret with to: the user pastes a value, which is fed to the sink `to` on stdin, without a newline: a command " +
 				"(`gh secret set NAME`, `pass insert -m path`) whose output is discarded, or env:<file> to set <secret>=… in a 0600 env file. " +
 				"Both need tell, what the user must do there: they see it and say yes in this session, then one pane opens below it and closes itself at the end. " +
-				"The first run of a risky step asks the user, showing what runs, the target, what changes and whether it can be undone, so make that run the change itself. Never ask for that yes in the chat too. " +
+				"On a risky step this asks the user first, showing what runs, the target, what changes and whether it can be undone, so never ask for that yes in the chat too. Only a command with verify: true, one that changes nothing, runs unasked. " +
 				"What is typed or shown there is in no log: you get only the exit code, or 'received <name>, <n> chars, sink exit <code>'; verify without printing the value, and never read that pane. " +
 				"What the user can do or answer in the open is asked in this session instead, not here. " +
 				"Anything that opens the password manager or asks for its master password is refused. " +
@@ -558,15 +567,16 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			parameters: Type.Object({
 				id: Type.String({ description: "The step id; the step must be running" }),
 				command: Type.Optional(Type.String({ description: "The shell command to run" })),
+				verify: Type.Optional(Type.Boolean({ description: "command: it only reads and changes nothing, as the step's verify does; never set it on anything else" })),
 				interactive: Type.Optional(Type.String({ description: "The shell command the user types into" })),
 				secret: Type.Optional(Type.String({ description: "The secret's name (the variable name for an env file), never its value" })),
 				to: Type.Optional(Type.String({ description: "secret: the sink, a command reading stdin or env:<file>" })),
-				tell: Type.Optional(Type.String({ description: "interactive, secret: what the user must do, in plain numbered lines: where to find the value, what they will be asked" })),
+				tell: Type.Optional(Type.String({ description: "interactive, secret: what the user must do once the pane is open (the question says that it opens and closes), in plain numbered lines: where to find the value, what they will be asked" })),
 				timeout: Type.Optional(Type.Number({ description: "command: seconds to wait for it (default 300)" })),
 			}),
 			async execute(_id, params, signal, _onUpdate, ctx) {
 				const dir = current();
-				const { id, command, interactive, secret, to, tell } = params;
+				const { id, command, verify, interactive, secret, to, tell } = params;
 				if ([command, interactive, secret].filter(Boolean).length !== 1 || !secret !== !to) throw new Error("give exactly one of command, interactive or secret (secret with its sink in to)");
 				if (!command && !tell?.trim()) throw new Error("tell is required: what the user must do in the pane");
 				const saved = existsSync(join(dir, "cwd")) ? readFileSync(join(dir, "cwd"), "utf8").trim() : "";
@@ -576,7 +586,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					refuseMasterPassword(value, where);
 					if (where === "command" || where === "interactive" || where === "to") for (const { file, code } of scriptsIn(value, cwd)) refuseMasterPassword(code, file);
 				}
-				if (!command && !env.HERDR_PANE_ID) throw new Error("This needs herdr, to open a pane: give the user the command to run in a terminal of their own, and ask here when it is done.");
+				if (!command && !env.HERDR_PANE_ID) throw new Error("This needs herdr, to open a pane: give the user the command to run in a terminal of their own, with its target, what it changes and whether it can be undone, and ask here when it is done.");
 				await settle(dir, ctx);
 				const plan = readPlan(planOf(dir));
 				const failed = plan && unansweredFailure(plan);
@@ -588,19 +598,19 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				const logFile = join(dir, "stage.log");
 				const busy = runningStep(dir);
 				if (busy) throw new Error(`step ${busy} is still running: wait for its end in ${logFile} before running anything else`);
-				// a pane always asks, as it takes the focus. A yes covers the rest of the run, its verify; but until a step a
-				// resume left to verify has passed, every command on it asks, and that yes is not one to run the step again
-				if (!command || (found.risky && (found.check || !found.yes))) {
+				// a pane always asks, as it takes the focus
+				if (!command || (found.risky && !verify)) {
 					const what = secret ? `Stores: ${secret}, which you paste, in: ${to}` : `Command: ${command ?? interactive}`;
-					if (!(await confirm(ctx, `${found.check ? "Verify" : "Run"} step ${id}? ${found.title}`, question(found, what, command ? undefined : tell))))
+					writeFileSync(join(dir, "asked"), `${id}\n`);
+					if (!(await confirm(ctx, `Run step ${id}? ${found.title}`, question(found, what, command ? undefined : tell))))
 						return text(`The user said no: ${command ? "" : "no pane was opened and "}nothing ran. Ask them how to go on.`);
-					if (found.risky && !found.check) writePlan(planOf(dir), applyOp(plan!, { op: "yes", id }));
 				}
 
 				const marker = markerOf(dir, id);
 				rmSync(marker, { force: true });
 				const from = existsSync(logFile) ? statSync(logFile).size : 0;
 				const args = [STEP, dir, id, ...(command ? [command] : interactive ? ["--interactive", interactive] : ["--secret", secret!, "--to", to!])];
+				rmSync(join(dir, "asked"), { force: true });
 				const gone = command ? runDetached(cwd, args) : await openPane(cwd, args);
 				// the user takes as long as they take: only a command times out
 				const limit = command ? (params.timeout ?? 300) : Infinity;

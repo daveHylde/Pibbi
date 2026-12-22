@@ -4,7 +4,8 @@
  * A wizard's state lives in `<state root>/<slug>/`: `brief.md` (goal and context), `plan.json` (the {@link Plan}),
  * `cwd` (where its steps run), `owner` (the process and pane running it, while one does), `stage.log` (every step's
  * output or answer, see step.sh), `steps/<id>.done` (a step's exit code, which `wizard_run` waits on, and then on the
- * end of `running`), `running` (the step whose helper is at work, while it is) and `finished` (the outcome, once
+ * end of `running`), `running` (the step whose helper is at work, while it is), `asked` (the step
+ * whose question to the user was the last thing that happened, nothing having run after it) and `finished` (the outcome, once
  * `wizard_done` ran). The root is `$PIBBI_WIZARD_STATE`, else `~/.local/state/pibbi/wizards`. The plan file is written
  * only through {@link applyOp}, which validates every write. The session shows the steps as Pi's todos (index.ts).
  *
@@ -13,7 +14,7 @@
  * then the failed step again.
  *
  * After a crash, op `resume` sets the last done step running to be verified again, and takes a step that was left running
- * for neither done nor failed. Such a step carries `check` until it is done, which needs a passed verify (op `passed`,
+ * for neither done nor failed, unless it had only asked the user and run nothing: that one is just pending. Such a step carries `check` until it is done, which needs a passed verify (op `passed`,
  * which `wizard_run` applies on exit 0) after the resume; while the re-verify is open nothing else runs.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -37,8 +38,6 @@ export interface Step {
 	target?: string;
 	/** On a risky step: whether it can be undone, and how. */
 	undo?: string;
-	/** On a risky step that is running: the user has said yes to this run. */
-	yes?: boolean;
 	status: Status;
 	/** Why a step was added after approval (a fix step, say). */
 	added?: string;
@@ -66,8 +65,8 @@ export type PlanOp =
 	| { op: "status"; id: string; status: Status }
 	| { op: "add"; after: string; step: StepInput }
 	| { op: "fix"; after: string; step: StepInput }
-	| { op: "resume" }
-	| { op: "yes"; id: string }
+	/** `unrun`: the step left running that never got further than its question to the user. */
+	| { op: "resume"; unrun?: string }
 	| { op: "passed"; id: string };
 
 type Env = Record<string, string | undefined>;
@@ -222,8 +221,6 @@ export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 			checkVerify(plan, steps[i], op.status);
 			if (op.status === "done" && steps[i].status !== "running") throw new Error(`step ${op.id} is not running: a step is done only after it ran and its verify passed`);
 			delete steps[i].passed;
-			// a new run needs a new yes
-			delete steps[i].yes;
 			// a failed verify is an ordinary failure from here on
 			if (op.status === "done" || op.status === "failed") delete steps[i].check;
 			// a new failure needs a new answer
@@ -247,11 +244,10 @@ export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 		}
 		case "resume": {
 			for (const s of steps) {
-				delete s.yes;
 				// a re-verify cut off again is still the one to verify first
 				if (s.status !== "running" || s.check === "reverify") continue;
 				s.status = s.fix ? "failed" : "pending";
-				s.check = "cut-off";
+				if (s.id !== op.unrun) s.check = "cut-off";
 				delete s.passed;
 			}
 			let again = steps.find((s) => s.status === "running");
@@ -260,12 +256,6 @@ export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 				if (again) Object.assign(again, { status: "running", check: "reverify" });
 			}
 			delete again?.passed;
-			return { ...plan, steps };
-		}
-		case "yes": {
-			const s = steps[find(plan, op.id)];
-			if (s.status !== "running" || !s.risky) throw new Error(`step ${op.id} is no running risky step`);
-			s.yes = true;
 			return { ...plan, steps };
 		}
 		case "passed": {

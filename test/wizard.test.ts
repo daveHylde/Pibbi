@@ -215,7 +215,7 @@ test("without the todo tool the wizard goes on and says so", async () => {
 
 const risky = { risky: true, title: "Apply prod", risk: "DNS moves", target: "the prod zone", undo: "yes, apply the old one" };
 
-test("a risky step asks the user once, right before it runs: the command, the target, what changes and whether it can be undone", async () => {
+test("a risky step asks the user before each run, its verify not: the command, the target, what changes and whether it can be undone", async () => {
 	const s = await running({}, [step("1", risky), step("2")]);
 	const shown: string[] = [];
 	const answer = (yes: boolean) => s.ctx({ confirm: async (title: string, body: string) => (shown.push(`${title}\n${body}`), yes) });
@@ -228,11 +228,10 @@ test("a risky step asks the user once, right before it runs: the command, the ta
 	assert.equal(shown[0], `Run step 1? Apply prod\nCommand: touch ${ran}\nTarget: the prod zone\nChanges: DNS moves\nCan be undone: yes, apply the old one`);
 	assert.match((await run(answer(true))).content[0].text, /^exit 0/);
 	assert.ok(existsSync(ran));
-	await run(answer(false), "true"); // its verify
-	assert.equal(shown.length, 2, "one yes covers the run and its verify");
-	await s.set("1", "running");
-	await run(answer(false));
-	assert.equal(shown.length, 3, "running it again asks again");
+	assert.match((await s.call("wizard_run", { id: "1", command: "true", verify: true }, answer(false))).content[0].text, /^exit 0/);
+	assert.equal(shown.length, 2, "its verify asks nothing");
+	await run(answer(false), "echo another change");
+	assert.match(shown[2], /Command: echo another change/, "a yes is for the command it showed");
 	await s.set("1", "done");
 	await s.set("2", "running");
 	assert.match((await run(answer(false), "true", "2")).content[0].text, /^exit 0/, "a step that is not risky asks nothing");
@@ -245,7 +244,7 @@ test("a risky step that needs a pane asks one question, with what to do in the p
 	const ctx = s.ctx({ confirm: async (title: string, body: string) => shown.push(`${title}\n${body}`) > 0 });
 	await s.set("1", "running", ctx);
 	assert.match((await s.call("wizard_run", { id: "1", interactive: "true", tell: "1. Touch the key" }, ctx)).content[0].text, /^exit 0/);
-	await s.call("wizard_run", { id: "1", command: "true" }, ctx);
+	await s.call("wizard_run", { id: "1", command: "true", verify: true }, ctx);
 	assert.equal(shown.length, 1);
 	assert.match(shown[0], /^Run step 1\? Apply prod\nCommand: true\nTarget: the prod zone\nChanges: DNS moves\nCan be undone: yes, apply the old one\n\nYes opens a pane below.*\n1\. Touch the key$/);
 });
@@ -686,24 +685,34 @@ test("after a resume, a command for a risky step the user has not said yes to as
 	assert.ok(shown.includes(run.command) && !existsSync(join(w.wdir, "ran")));
 	assert.match((await a.call("wizard_run", run, answer(true))).content[0].text, /^exit 0/);
 	assert.ok(existsSync(join(w.wdir, "ran")));
-	await a.call("wizard_run", run, answer(false));
-	assert.equal(asked, 3, "a yes to the verify is not one to run the step again");
+	await a.call("wizard_run", { id: "1", command: "true", verify: true }, answer(false));
+	assert.equal(asked, 2, "its verify asks nothing");
 });
 
-test("a risky step cut off by a crash asks again: for its verify, and for a new run", async () => {
-	const w = await crashed(ran("1", "done").concat({ op: "status", id: "2", status: "running" }));
-	const plan = readPlan(w.file)!;
-	Object.assign(plan.steps[1], risky, { yes: true });
-	writeFileSync(w.file, JSON.stringify(plan));
-	const a = await w.resume();
-	assert.equal(readPlan(w.file)!.steps[1].yes, undefined);
-	await a.verify("1");
-	await a.set("1", "done");
-	await a.set("2", "running");
-	const asked: string[] = [];
-	const ctx = a.ctx({ confirm: async (title: string) => asked.push(title) > 0 });
-	for (const command of ["true", "false"]) await a.call("wizard_run", { id: "2", command }, ctx);
-	assert.deepEqual(asked, ["Verify step 2? Apply prod", "Verify step 2? Apply prod"]);
+test("a step left at its question to the user has run nothing: a resume asks it again, with no verify first", async () => {
+	for (const [before, check] of [[[], undefined], [["true"], "cut-off"]] as const) {
+		const s = await running({}, [step("1", risky)]);
+		await s.set("1", "running");
+		for (const command of before) await s.call("wizard_run", { id: "1", command, verify: true });
+		// the user quits here: the answer never comes, or is a no
+		await s.call("wizard_run", { id: "1", command: "true" }, s.ctx({ confirm: async () => false }));
+		await s.call("wizard_plan", { op: "stop" });
+		await s.call("wizard_start", { resume: "goal" });
+		const [left] = readPlan(join(s.wdir, "plan.json"))!.steps;
+		assert.deepEqual([left.status, left.check], ["pending", check]);
+	}
+});
+
+test("a risky step saved without target and undo still asks, saying what is missing", async () => {
+	const s = await running({}, [step("1", risky)]);
+	const file = join(s.wdir, "plan.json");
+	const plan = readPlan(file)!;
+	for (const field of ["target", "undo"] as const) delete plan.steps[0][field];
+	writeFileSync(file, JSON.stringify(plan));
+	await s.set("1", "running");
+	let shown = "";
+	await s.call("wizard_run", { id: "1", command: "true" }, s.ctx({ confirm: async (_t: string, body: string) => ((shown = body), false) }));
+	assert.match(shown, /Target: Apply prod\n[\s\S]*Can be undone: not stated/);
 });
 
 test("/wizard resume takes it over in the session it is typed in", async () => {

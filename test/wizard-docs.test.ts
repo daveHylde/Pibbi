@@ -42,11 +42,11 @@ test("the wizard skill says when to start a wizard, the plan and step rules, and
 	assert.match(body, /an `added` reason/);
 	assert.match(body, /Do every step you can yourself/);
 	assert.match(body, /preflight step of yours before it.*checks every input the change needs.*fast-forwards a clean worktree that is behind main/);
-	assert.match(body, /YubiKey touch or PIN authorizes one named action.*`title` names the command and the target.*`risk` what changes and whether it can be undone/);
+	assert.match(body, /YubiKey touch or PIN authorizes one named action.*that is `risky`.*`title` names the command and the target/);
 	assert.match(body, /could they do it without thinking\?/);
 	// step rules
 	assert.match(body, /Ask for one action, in numbered lines of plain words.*those lines go in `tell`/);
-	assert.match(body, /is `risky`, with a `target`.*an `undo`.*The user is asked once, by the first `wizard_run`.*never ask for the same yes in the chat/);
+	assert.match(body, /is `risky`, with a `target`.*an `undo`.*asks the user before it runs anything of the step, in one question.*Never ask for the same yes in the chat/);
 	assert.match(body, /Never ask for a secret in the chat, and never read the pane one is pasted in/);
 	assert.match(body, /One small step at a time/);
 	assert.match(body, /`done` only once its verify has passed/);
