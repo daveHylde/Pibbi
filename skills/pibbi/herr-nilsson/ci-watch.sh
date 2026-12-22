@@ -88,7 +88,7 @@ if [ "${1:-}" = --wait ]; then
     local head
     why=""
     [ -f "$dir/ci-$pr.exit" ] || return 1
-    heads || why=$(cat "$try")
+    heads || { why=$(cat "$try"); why=${why:-ci-watch: the head lookup failed}; }
     rc=$(cat "$dir/ci-$pr.exit" 2>/dev/null) && [ -n "$rc" ] || { why=""; return 1; }
     head=$(cat "$dir/ci-$pr.head" 2>/dev/null)
     [ -f "$dir/ci-$pr.exit" ] || { why=""; return 1; }
