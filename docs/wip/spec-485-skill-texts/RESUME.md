@@ -5,6 +5,10 @@
 - Scope (herr-nilsson, 22 December 2026): build #343 and #358 only. #293 waits for David to say which rules move. The PR closes #343 and #358, never #293 or #485.
 - Owner: herdr agent `spec485-owner`, reports to `herr-nilsson-pibbi`. Standing orders: `~/.pi/agent/herr-nilsson/daveHylde_Pibbi.orders.md`.
 
+## Hard limit
+
+Until herr-nilsson lifts it: no `pi update` or Pibbi install on this machine, and no restart of any other session, also not after the PR merges. A Jobbi session holds a production key only in memory. Merging is fine.
+
 ## State
 
 - In progress: #343 (branch `343-skill-paths`, worktree `/home/david/repos/Pibbi.343-skill-paths`, tests and text committed, not merged, check red, fix round running)
