@@ -167,7 +167,7 @@ test("an account whose usage was never fetched counts as having room", () => {
 	assert.equal(autoSwap(dir, h, NOW)?.name, "naia");
 });
 
-test("pinning resolves the link or an earlier pin to the active profile, and leaves any other directory", () => {
+test("pinning resolves the link or an earlier pin to the active profile, and otherwise leaves the directory", () => {
 	const h = home(["jobbi", "naia"], "jobbi");
 	const pinned = (dir?: string) => {
 		const env: NodeJS.ProcessEnv = dir ? { CLAUDE_CONFIG_DIR: dir } : {};
@@ -178,6 +178,10 @@ test("pinning resolves the link or an earlier pin to the active profile, and lea
 	assert.equal(pinned(join(h, ".claude-pi-naia")), join(h, ".claude-pi-jobbi"));
 	assert.equal(pinned(join(h, ".claude-work")), join(h, ".claude-work"));
 	assert.equal(pinned(), undefined);
+	const bare = home(["jobbi"]);
+	const env: NodeJS.ProcessEnv = { CLAUDE_CONFIG_DIR: join(bare, ".claude-pi") };
+	pinProfile(bare, env);
+	assert.equal(env.CLAUDE_CONFIG_DIR, join(bare, ".claude-pi"), "no link: unchanged");
 });
 
 /** The extension on a fake Pi: `tick` is the minute check. */
