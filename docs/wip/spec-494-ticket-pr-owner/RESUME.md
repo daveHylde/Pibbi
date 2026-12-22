@@ -6,9 +6,9 @@
 
 ## State
 
-- In progress: #494 (implementer building it)
+- Done: #494 (merged here; full check passed through heavy before the merge of main)
 
-Next: merge the ticket branch, verify_gate, PR ("Closes #494"), CI, ready gate. Open decisions: none.
+Next: verify_gate under a heavy slot, drop this file, PR ("Closes #494"), CI, ready gate. Open decisions: none.
 
 ## Orders from herr-nilsson (2026-12-22)
 
