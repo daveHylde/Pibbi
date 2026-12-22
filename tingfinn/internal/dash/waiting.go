@@ -71,8 +71,8 @@ func waitIssue(d *nilsson.Doc, ps *prSet, w nilsson.Waiting) int {
 }
 
 // waitTab is the live tab a waiting row names, in the repo's workspace or
-// another. gone is true only when every workspace of its machine was read and
-// none has it.
+// another. gone is true only when every workspace of its machine was read since
+// the decisions file changed and none has it.
 func (m *Model) waitTab(w nilsson.Waiting) (t *nilsson.Tab, gone bool) {
 	if w.Tab == "" {
 		return nil, false
@@ -84,7 +84,7 @@ func (m *Model) waitTab(w nilsson.Waiting) (t *nilsson.Tab, gone bool) {
 	if t := nilsson.FindTab(others, w.Tab); t != nil {
 		return t, false
 	}
-	return nil, read
+	return nil, read && !m.ov.othersOld[w.Machine]
 }
 
 // waitingTabs is the live tabs waiting names, as machine + "\x00" + tab id.
@@ -350,7 +350,7 @@ func (w *waitModal) view(m *Model) string {
 		}
 	}
 	foot := "any key closes"
-	rows := max(1, m.h-6) // the title, the foot, a blank line by each and the border
+	rows := max(1, m.h-8) // the title, the foot, a blank line by each, the border and its padding
 	w.top = clamp(w.top, 0, max(0, len(body)-rows))
 	if len(body) > rows {
 		foot = fmt.Sprintf("↑↓ lines %d-%d of %d · any other key closes", w.top+1, w.top+rows, len(body))

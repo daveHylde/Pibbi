@@ -96,7 +96,7 @@ tingfinn owns the org's live state: every tab of the repo's workspace has an own
 
 - `unaccounted tab "<label>"…`: a `grill-<slug>` or `research-<slug>` you started → nothing to do. Otherwise ask the user once (One at a time): adopt it, or mark it theirs. Theirs → add its label to the decisions file's `yours`. Adopt → as below.
 - `tab "<label>" waits on the user …`: a wizard tab or a blocked agent no `waiting` row names → add it to `waiting` (One at a time).
-- `idle <name> …`: mail it what it does next, or add what it waits on to `waiting`.
+- `idle <name> …`: mail it what it does next, or add what it waits on to `waiting` when the user can act on it now, else to `upcoming`.
 - `agent gone from tab …`: restart its work or, when it is finished, close the tab (`herdr tab close <tab>`) and drop it from `adopted`.
 - `finished <name> …`: close its tab (`herdr tab close <tab>`) once its work is merged or dropped; else mail it to finish. tingfinn already closes the tab of a session whose PR merged.
 - `incident: stalled …`: act (unblock a session, or get a plan item's open blockers worked on: the dispatcher starts no blocked item) or put it in `waiting`; never leave it.

@@ -172,6 +172,24 @@ func TestWaitingTabUnknownIsNotGone(t *testing.T) {
 	}
 }
 
+// A tab opened after the other workspaces were read is not called gone until
+// they are read again.
+func TestWaitingNewItemIsNotGoneYet(t *testing.T) {
+	m, _ := waitTest(t, 160, false)
+	if err := os.WriteFile(m.ov.decisions, []byte(`{"version":1,"repo":"o/r","waiting":[{"action":"new one","tab":"wizard: new"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.ovFiles(true)
+	m.ovRebuild()
+	if s := screenText(m); !strings.Contains(s, "new one") || strings.Contains(s, "no live tab") {
+		t.Errorf("before the tabs are read again:\n%s", s)
+	}
+	drive(t, m, m.ovLoad(true, false))
+	if s := screenText(m); !strings.Contains(s, "no live tab: wizard: new") {
+		t.Errorf("after:\n%s", s)
+	}
+}
+
 func TestWaitingEnterFocusesOtherWorkspace(t *testing.T) {
 	m, h := waitTest(t, 160, false)
 	selectRow(t, m, "Answer 3 questions")
@@ -299,7 +317,7 @@ func TestWaitingFullTextScrolls(t *testing.T) {
 	selectRow(t, m, "Run the")
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 11})
 	key(t, m, "i")
-	if s := screenText(m); strings.Contains(s, "spec2969-owner") || !strings.Contains(s, "↑↓ lines 1-5 of") {
+	if s := screenText(m); strings.Contains(s, "spec2969-owner") || !strings.Contains(s, "↑↓ lines 1-3 of") || !strings.Contains(s, "╰") {
 		t.Fatalf("short pane:\n%s", s)
 	}
 	for range 30 {
@@ -311,7 +329,7 @@ func TestWaitingFullTextScrolls(t *testing.T) {
 	for range 30 {
 		key(t, m, "up")
 	}
-	if s := screenText(m); !strings.Contains(s, "lines 1-5 of") {
+	if s := screenText(m); !strings.Contains(s, "lines 1-3 of") {
 		t.Errorf("scrolled up:\n%s", s)
 	}
 	m.modal.update(m, tea.WindowSizeMsg{})

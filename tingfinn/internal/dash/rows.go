@@ -46,18 +46,19 @@ type ovState struct {
 	capLine, capErr  string // capacity.sh's line, or why it failed
 	capHold, busyCap bool
 
-	tabs     map[string][]nilsson.Tab // by machine label, "" = this machine
-	others   map[string][]nilsson.Tab // by machine label: tabs in other workspaces, read when a waiting row's tab is not in tabs
-	herdrErr map[string]string        // by machine label; "machines" = the machine list
-	prs      []gh.OpenPR
-	prsErr   string
-	prsRead  bool     // the open PRs were read once
-	runs     []gh.Run // the newest workflow runs; nil until read
-	runsErr  string
-	board    []forge.Issue // the priority board; nil until read
-	boardErr string
-	triage   []gh.TriageIssue
-	slowAt   time.Time // last GitHub/remote load started
+	tabs      map[string][]nilsson.Tab // by machine label, "" = this machine
+	others    map[string][]nilsson.Tab // by machine label: tabs in other workspaces, read when a waiting row's tab is not in tabs
+	othersOld map[string]bool          // others read before the decisions file last changed: a tab not in them may still be live
+	herdrErr  map[string]string        // by machine label; "machines" = the machine list
+	prs       []gh.OpenPR
+	prsErr    string
+	prsRead   bool     // the open PRs were read once
+	runs      []gh.Run // the newest workflow runs; nil until read
+	runsErr   string
+	board     []forge.Issue // the priority board; nil until read
+	boardErr  string
+	triage    []gh.TriageIssue
+	slowAt    time.Time // last GitHub/remote load started
 
 	ticks                         int
 	busyLocal, busyRemote, busyGH bool
@@ -93,6 +94,10 @@ func (m *Model) ovFiles(force bool) bool {
 		if s := nilsson.Stamp(m.ov.decisions) + "|" + nilsson.Stamp(m.ov.sessions); force || s != m.ov.docStamp {
 			m.ov.docStamp, changed = s, true
 			m.ov.doc, m.ov.docErr = nil, ""
+			m.ov.othersOld = map[string]bool{} // a new item's tab may be newer than the tabs read
+			for mc := range m.ov.others {
+				m.ov.othersOld[mc] = true
+			}
 			d, err := nilsson.LoadBoard(m.ov.decisions, m.ov.sessions)
 			if err != nil {
 				m.ov.docErr = oneLine(err.Error())
@@ -269,6 +274,7 @@ func (m *Model) ovSetOthers(machine string, tabs []nilsson.Tab, ok bool) {
 		m.ov.others = map[string][]nilsson.Tab{}
 	}
 	m.ov.others[machine] = tabs
+	delete(m.ov.othersOld, machine)
 }
 
 // ovSetErr records herdr's error for key (a machine label), or clears it.

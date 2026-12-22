@@ -313,7 +313,7 @@ test("herr-nilsson acts on tingfinn's tab transitions: asks the user once to ado
 	const body = HN();
 	assert.match(body, /tingfinn owns the org's live state: every tab of the repo's workspace has an owner and a next action, and it mails you a tab's transition once\. Never poll, list or diff tabs yourself/);
 	assert.match(body, /`unaccounted tab "<label>"…`: a `grill-<slug>` or `research-<slug>` you started → nothing to do\. Otherwise ask the user once \(One at a time\): adopt it, or mark it theirs\. Theirs → add its label to the decisions file's `yours`/);
-	assert.match(body, /`idle <name> …`: mail it what it does next, or add what it waits on to `waiting`/);
+	assert.match(body, /`idle <name> …`: mail it what it does next, or add what it waits on to `waiting` when the user can act on it now, else to `upcoming`/);
 	assert.match(body, /`tab "<label>" waits on the user …`: a wizard tab or a blocked agent no `waiting` row names → add it to `waiting`/);
 	assert.match(body, /`agent gone from tab …`: restart its work or, when it is finished, close the tab/);
 	assert.match(body, /`finished <name> …`: close its tab \(`herdr tab close <tab>`\) once its work is merged or dropped/);
