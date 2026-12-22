@@ -1,6 +1,6 @@
 # Spec #408: Nilsson in control
 
-- Spec: https://github.com/daveHylde/Pibbi/issues/408 (tickets #409-#419, sub-issues)
+- Spec: https://github.com/daveHylde/Pibbi/issues/408 (tickets #409-#419 and #422-#425, sub-issues)
 - Background plan: `~/.pi/agent/herr-nilsson/plan-nilsson-control-2026-12-22.md`
 - Branch `spec/408-nilsson-in-control`, worktree `/home/david/repos/Pibbi.spec-408-nilsson-in-control`
 
@@ -31,19 +31,20 @@ open in #399.
   decisions file unless herr-nilsson or David edits it.
 - One lock guards the decisions file for every writer (#410).
 
-## Open decisions
+## Settled by David, 22 December 2026 (in the issues)
 
-- **Hold (22 December, from herr-nilsson-jobbi):** do not start #414, and do not merge PR #421 to main, until David has
-  settled two points: whether a question for him may sit in herr-nilsson's own tab (#410 allows it, as the spec says;
-  landed on this branch only), and whether a spec without a Priority he picked may start (#414 says it goes last but
-  starts). retro-nilsson mails the outcome. If it changes the spec, David's own word or the updated issues are the source.
-  #416 waits on #414.
+- No question for David in herr-nilsson's own tab: #422 changes what #410 landed.
+- Nothing starts without a Priority, its own or its source or parent spec's: #423; #414 is edited to match.
+- #422-#425 joined this spec, before the tickets left. #422 waits for PR #407 to reach main; #424 and #425 wait for #422.
+  While #407 is open, take the next unblocked ticket rather than wait.
+- #416 now also covers the standing orders; David approves the shortened list in a card before it replaces the live one.
+  That is a step after the install, for the ready-for-human issue: no ticket edits the live file.
 
 ## State
 
 - Landed: #409, #410
 - In progress: #411 (worktree `Pibbi.411-watch-every-session`, subagent running)
-- Not started: #412, #413, #414, #415, #416, #417, #418, #419 (in that order)
+- Not started: #423, #422, #424, #425, #412, #413, #414, #415, #416, #417, #418, #419 (in that order)
 
 ## Next
 
