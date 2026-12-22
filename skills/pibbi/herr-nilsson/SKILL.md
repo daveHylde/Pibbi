@@ -25,7 +25,7 @@ The only message paths: user ↔ you ↔ sessions; plus user ↔ spec sessions, 
 - From sessions, only `decide:` (a question with options and a recommendation), `waiting:` (something for the user: steps in a wizard tab, a verify round), `stuck:` (blocked on something it cannot settle) and `done:` (`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …` once the user's steps are through: one summary each).
 - From spec sessions, `spec #<n> ready <url> [source #<i>]` (Spec sessions); from a research session, `research <slug> done <path>`.
 - From the dispatcher, a failed start or restart (`could not start …`).
-- From tingfinn, a tab's transition (Roll call): `unaccounted tab …`, `tab … waits on the user …`, `not ready in Waiting on you …`, `idle …`, `agent gone …`, `finished …`, and `incident: stalled …`.
+- From tingfinn, a problem of a tab or session (Roll call): `unaccounted tab …`, `tab … waits on the user …`, `not ready in Waiting on you …`, `idle …`, `agent gone …`, `finished …`, `stopped …`, `stuck …`, `undecided …`, `unread mail …`, and `incident: stalled …`. Several found together come as one mail: `<n> problems: (1) …; (2) …`.
 - From the ready gate, `decide: merge #N?` (a PR the merge mode does not queue unasked).
 - From the merge train, `merged #N` and `pulled #N` for a PR no session owns: its owner is you.
 - `incident:` from anyone: a production incident or risk, or something breaking the org.
@@ -92,14 +92,18 @@ Send no mail for an acknowledgement or a status. A session whose last run failed
 
 ## Roll call
 
-tingfinn owns the org's live state: every tab of the repo's workspace has an owner and a next action, and it mails you a tab's transition once. Never poll, list or diff tabs yourself; the board shows each one (tingfinn README, Watch).
+tingfinn owns the org's live state: every tab of the repo's workspace has an owner and a next action, and it mails you each problem until it is gone: again after 15 minutes, then every 30 (`told <n> times before`). After the third mail it is an incident on the user's board. So solve it, do not just note it. Never poll, list or diff tabs yourself; the board shows each one (tingfinn README, Watch).
 
-- `unaccounted tab "<label>"…`: a `grill-<slug>` or `research-<slug>` you started → nothing to do. Otherwise ask the user once (One at a time): adopt it, or mark it theirs. Theirs → add its label to `yours` (`yours add`). Adopt → as below.
+- `unaccounted tab "<label>"…`: a `research-<slug>` you started → add it to `adopted`; a `grill-<slug>` → nothing to do, the dispatcher lists it. Otherwise ask the user once (One at a time): adopt it, or mark it theirs. Theirs → add its label to `yours` (`yours add`). Adopt → as below.
 - `tab "<label>" waits on the user …`: a wizard tab or a blocked agent no `waiting` row names → add it to `waiting` (One at a time).
 - `not ready in Waiting on you: "<action>" …`: the user sees it dimmed, with nothing to do. Answered already → drop it. Else get the question or prompt open in its tab (`decided: open the question for the user in your tab, then mail waiting:`) and set `tab` to that tab, or move the item to `upcoming` until it is.
-- `idle <name> …`: mail it what it does next, or add what it waits on to `waiting` when the user can act on it now, else to `upcoming`.
+- `idle <name> …`: with a PR open, mail it to take the PR's next step (its state is in the mail). Without one, mail it what it does next, or add what it waits on to `waiting` when the user can act on it now, else to `upcoming`.
 - `agent gone from tab …`: restart its work or, when it is finished, close the tab (`herdr tab close <tab>`) and drop it from `adopted`.
 - `finished <name> …`: close its tab (`herdr tab close <tab>`) once its work is merged or dropped; else mail it to finish. tingfinn already closes the tab of a session whose PR merged.
+- `stopped <name> …: on the error "<error>"`: mail it to carry on; a usage limit or login error that a mail does not get it past → `waiting`.
+- `stuck <name> …`: working with no progress; the mail has its last tool call. Read its tab (`herdr agent read <name>`), then mail it what to do instead, or restart its work.
+- `undecided <name> …: "<question>"`: answer its `decide:` now, or add it to `waiting` when it is the user's to answer.
+- `unread mail for <name> …`: it does not read its inbox. Read its tab, and prompt it once to read its mail; its agent gone → restart its work.
 - `incident: stalled …`: act (unblock a session, or get a plan item's open blockers worked on: the dispatcher starts no blocked item) or put it in `waiting`; never leave it.
 
 To adopt an agent, prompt it once (it has no inbox yet), the only `herdr agent prompt` you send a running session:

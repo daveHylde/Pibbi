@@ -1,0 +1,224 @@
+package dash
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/sessions"
+)
+
+// The watch's limits for a session, starting values chosen by judgement: how
+// long it may work with no progress, sit idle with an open PR, wait for an
+// answer to its decide: and leave its mail unread.
+const (
+	stuckAfter     = 15 * time.Minute
+	idlePRAfter    = 10 * time.Minute
+	undecidedAfter = 10 * time.Minute
+	unreadAfter    = 5 * time.Minute
+)
+
+// sessionKinds are the problems a session can have, the start of their keys.
+var sessionKinds = []string{"stopped", "undecided", "stuck", "idle", "unread"}
+
+func sessionProblem(kind, session string) string { return "session\x00" + session + "\x00" + kind }
+
+// sessionMachine is the machine of the session with that key.
+func sessionMachine(key string) string {
+	mc, _, _ := strings.Cut(key, "/")
+	return mc
+}
+
+// unseen reports whether r could not list machine mc's sessions.
+func unseen(r sessions.Round, mc string) bool {
+	return r.Down[mc] != "" || mc != "" && r.Down["machines"] != ""
+}
+
+// logs is how far each session's log was read, for the next read to go on from.
+func (w *watch) logs() map[string]sessions.Log {
+	out := make(map[string]sessions.Log, len(w.sessions))
+	for key, s := range w.sessions {
+		out[key] = s.Log
+	}
+	return out
+}
+
+// observe takes in a round read at at: each session's state and progress.
+func (m *Model) observe(r sessions.Round, at time.Time) {
+	w, ps := &m.watch, m.prSet()
+	w.round, w.noLogs = r, r.NoLogs
+	seen := map[string]bool{}
+	for _, s := range r.Sessions {
+		key := s.Key()
+		seen[key] = true
+		state := s.Status
+		if state == "done" { // idle, and nobody looked at its tab yet
+			state = "idle"
+		}
+		o, known := w.sessions[key]
+		if !known {
+			o = &watched{State: state, StateAt: at, Head: s.Head}
+			w.sessions[key] = o
+		}
+		if o.State != state {
+			o.State, o.StateAt = state, at
+		}
+		o.Log = s.Log
+		if s.Log.Progress.After(o.Progress) {
+			o.Progress = s.Log.Progress
+		}
+		if s.Head != "" && s.Head != o.Head {
+			if o.Head != "" {
+				o.Progress = at
+			}
+			o.Head = s.Head
+		}
+		if mark := prMark(ps, sessionPR(ps, s)); mark != "" && mark != o.PR {
+			if o.PR != "" {
+				o.Progress = at
+			}
+			o.PR = mark
+		}
+		if o.Progress.IsZero() {
+			o.Progress = at
+		}
+		if r.NoLogs[s.Machine] == "" { // the mailboxes are read with the logs
+			o.Unread = s.Unread
+		}
+	}
+	for key := range w.sessions {
+		if !seen[key] && !unseen(r, sessionMachine(key)) {
+			delete(w.sessions, key)
+		}
+	}
+}
+
+// sessionPR is the PR s works on; 0 = none known.
+func sessionPR(ps *prSet, s sessions.Session) int {
+	if s.Kid != nil && s.Kid.PR != 0 {
+		return s.Kid.PR
+	}
+	if n := ps.forBranch(s.Branch); n != 0 {
+		return n
+	}
+	return tabPR(ps, s.Tab, s.Kid)
+}
+
+// prMark is what of PR n's state counts as progress when it changes; "" while
+// the open PRs were not read.
+func prMark(ps *prSet, n int) string {
+	if !ps.read {
+		return ""
+	}
+	p, ok := ps.open(n)
+	if !ok {
+		return "none"
+	}
+	return fmt.Sprintf("#%d %t %s %s %t %d %v", n, p.IsDraft, p.ReviewDecision, p.ChecksState, p.AutoMerge, p.OpenThreads, p.Labels)
+}
+
+// judgeSessions raises each session's problems as of the last read.
+func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet) {
+	w, at := r.w, r.w.readAt
+	parked := parkedIssues(d, ps)
+	for key := range w.sessions {
+		if mc := sessionMachine(key); unseen(w.round, mc) || w.round.NoLogs[mc] != "" {
+			for _, kind := range sessionKinds {
+				r.keep(sessionProblem(kind, key))
+			}
+		}
+	}
+	for _, s := range w.round.Sessions {
+		o := w.sessions[s.Key()]
+		if o == nil || w.round.NoLogs[s.Machine] != "" ||
+			slices.ContainsFunc(d.Yours, func(y string) bool { return strings.EqualFold(y, s.Tab) }) {
+			continue
+		}
+		self := strings.EqualFold(s.Name, m.nilssonAgent())
+		who := fmt.Sprintf("%s in tab %q%s", s.Who(), s.Tab, onMachine(s.Machine))
+		raise := func(kind, format string, args ...any) {
+			key, text := sessionProblem(kind, s.Key()), fmt.Sprintf(format, args...)
+			if self { // herr-nilsson cannot be told of its own: the board shows it
+				r.show(key, text)
+				return
+			}
+			r.raise(key, text)
+		}
+		if !s.Unread.IsZero() && at.Sub(s.Unread) >= unreadAfter {
+			raise("unread", "unread mail for %s: the oldest for %d min", who, mins(at.Sub(s.Unread)))
+		}
+		log := s.Log
+		if s.LogRead && log.Error != "" && o.State == "idle" {
+			raise("stopped", "stopped %s: on the error %q, %d min ago", who, log.Error, mins(at.Sub(log.ErrorAt)))
+			continue
+		}
+		pr := sessionPR(ps, s)
+		listed := onWaiting(d, ps, s, pr)
+		asks := s.LogRead && log.Decide != "" && !self
+		if asks && !listed && at.Sub(log.DecideAt) >= undecidedAfter {
+			raise("undecided", "undecided %s: %q unanswered for %d min", who, log.Decide, mins(at.Sub(log.DecideAt)))
+		}
+		if listed || log.OwnWork(at) || waitsRightly(ps, s, pr, parked) {
+			continue
+		}
+		switch {
+		case o.State == "working" && s.LogRead:
+			if !ps.read && m.ov.prsErr == "" { // still loading: it may wait on CI
+				r.keep(sessionProblem("stuck", s.Key()))
+			} else if quiet := at.Sub(o.Progress); quiet >= stuckAfter {
+				last := ""
+				if log.Tool != "" {
+					last = fmt.Sprintf("; last tool call %d min ago: %s", mins(at.Sub(log.ToolAt)), log.Tool)
+				}
+				raise("stuck", "stuck %s: working, but no progress for %d min%s", who, mins(quiet), last)
+			}
+		case o.State == "idle" && !asks && !self:
+			p, open := ps.open(pr)
+			if !ps.read {
+				r.keep(sessionProblem("idle", s.Key()))
+			} else if idle := at.Sub(o.StateAt); open && idle >= idlePRAfter {
+				state, _ := prCellState(p, false)
+				raise("idle", "idle %s: for %d min with PR #%d open (%s)", who, mins(idle), pr, state)
+			}
+		}
+	}
+}
+
+// waitsRightly reports whether s waits for something that comes by itself or
+// is put off: CI, the merge queue, a hold, a human's verification or an
+// upcoming item.
+func waitsRightly(ps *prSet, s sessions.Session, pr int, parked map[int]bool) bool {
+	refs, _ := labelTitle(s.Tab, s.Kid)
+	if parked[firstNum(refs)] || s.Kid != nil && parked[s.Kid.Issue] {
+		return true
+	}
+	p, open := ps.open(pr)
+	return open && (p.ChecksState == "pending" || ps.queued[pr] || p.HasLabel(gh.NeedsHuman) ||
+		s.Log.Gate == "held" && s.Log.GatePR == pr)
+}
+
+// onWaiting reports whether a Waiting on you row is about s: its tab, PR or issue.
+func onWaiting(d *nilsson.Doc, ps *prSet, s sessions.Session, pr int) bool {
+	refs, _ := labelTitle(s.Tab, s.Kid)
+	issue := firstNum(refs)
+	tab := []nilsson.Tab{{Label: s.Tab, Agents: []string{s.Name}}}
+	return slices.ContainsFunc(d.Waiting, func(w nilsson.Waiting) bool {
+		n := waitIssue(d, ps, w)
+		return w.PR != 0 && w.PR == pr || n != 0 && (n == issue || s.Kid != nil && n == s.Kid.Issue) ||
+			w.Tab != "" && w.Machine == s.Machine && nilsson.FindTab(tab, w.Tab) != nil
+	})
+}
+
+func onMachine(mc string) string {
+	if mc == "" {
+		return ""
+	}
+	return " on " + mc
+}
+
+// tabKey is the ledger's key for a tab's row in state own.
+func tabKey(row string, own tabOwn) string { return row + "\x00" + strconv.Itoa(int(own)) }

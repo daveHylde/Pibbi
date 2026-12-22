@@ -26,7 +26,9 @@ func watchModel(t *testing.T) (*Model, *fakeRunner, *fakeHerdr, *time.Time) {
 	m.ov.herdrErr = map[string]string{}
 	m.ov.doc.Kids = append(m.ov.doc.Kids, nilsson.Kid{Name: "spec3200-owner", Tab: "#3200 Idle one", Issue: 3200, State: "working"})
 	m.ov.tabs[""] = append(m.ov.tabs[""], nilsson.Tab{ID: "w:t6", Pos: 6, Label: "#3200 Idle one", Status: "idle", Agents: []string{"spec3200-owner"}})
-	m.readSessions = func(context.Context, string, []nilsson.Kid, map[string]sessions.Log) sessions.Round { return sessions.Round{} }
+	m.readSessions = func(context.Context, string, []nilsson.Kid, map[string]sessions.Log) sessions.Round {
+		return sessions.Round{}
+	}
 	now := time.Now()
 	m.now = func() time.Time { return now }
 	return m, f, h, &now

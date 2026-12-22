@@ -180,6 +180,27 @@ const (
 	ownNone               // unaccounted: no session, no Waiting row, not the user's
 )
 
+// parkedIssues is the issues with a Waiting row or an Upcoming item: their
+// session idles rightly.
+func parkedIssues(d *nilsson.Doc, ps *prSet) map[int]bool {
+	parked := map[int]bool{}
+	if d == nil {
+		return parked
+	}
+	for _, w := range d.Waiting {
+		parked[waitIssue(d, ps, w)] = true
+	}
+	for _, u := range d.Upcoming {
+		_, _, n := splitRefs(u.What)
+		parked[n], parked[u.Issue] = true, true
+		for _, n := range u.Also {
+			parked[n] = true
+		}
+	}
+	delete(parked, 0)
+	return parked
+}
+
 // activity is a line per tab of the repo's workspace but herr-nilsson's own,
 // then per kid with no tab, done ones last; each with the PR found for it.
 func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
@@ -212,21 +233,10 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 	}
 	self := m.nilssonAgent()
 	owned := map[string]bool{} // a Waiting row's tab (waitingTabs)
-	parked := map[int]bool{}   // issues with a Waiting row or an Upcoming item: their session idles rightly
+	parked := parkedIssues(d, ps)
 	yours := map[string]bool{} // label: the user's own, on any machine
 	if d != nil {
 		owned = m.waitingTabs(d.Waiting)
-		for _, w := range d.Waiting {
-			parked[waitIssue(d, ps, w)] = true
-		}
-		for _, u := range d.Upcoming {
-			_, _, n := splitRefs(u.What)
-			parked[n], parked[u.Issue] = true, true
-			for _, n := range u.Also {
-				parked[n] = true
-			}
-		}
-		delete(parked, 0)
 		for _, y := range d.Yours {
 			yours[strings.ToLower(y)] = true
 		}

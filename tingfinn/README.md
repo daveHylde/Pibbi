@@ -117,7 +117,7 @@ ones go on the `plan`.
   machine.
 
   Each of these has something open for you in its tab: a question, a dialog or a program that reads what you type.
-  An item that has not is **not ready**: dimmed at the bottom with a `○`, not counted in the heading, not pinged, and herr-nilsson is mailed once to fix it (Watch). That is an item that names no tab, whose tab no workspace
+  An item that has not is **not ready**: dimmed at the bottom with a `○`, not counted in the heading, not pinged, and herr-nilsson is mailed to fix it (Watch). That is an item that names no tab, whose tab no workspace
   of its machine has (`no live tab: <label>`), or whose tab was read and has nothing open: no pane herdr calls
   `blocked`, no pi dialog on an agent's screen, no foreground program waiting in a terminal read (Linux, this machine).
   A decision in herr-nilsson's own tab is always ready: answer it there or with `a`. What cannot be read or told apart (`sudo` asking, a script on another machine, a tab not read yet) counts as ready.
@@ -177,8 +177,8 @@ The file is re-read on change; herdr and GitHub refresh on a timer, `r` now.
 ## Watch
 
 With `--dispatch`, tingfinn owns the org's live state: every tab of the repo's workspace but herr-nilsson's own must
-have an owner and a next action, and tingfinn mails herr-nilsson (`from tingfinn: …`, into its inbox, else through
-`herdr agent prompt`) once per transition, so herr-nilsson never polls or diffs tabs itself. A tab is owned when:
+have an owner and a next action, every session must get on, and tingfinn mails herr-nilsson (`from tingfinn: …`, into its inbox, else through
+`herdr agent prompt`) each problem until it is gone, so herr-nilsson never polls or diffs tabs itself. A tab is owned when:
 
 - a session works in it: a sessions-file or adopted session whose agent is working, or idle while its PR is open
   (the merge train and review own the PR's next step, and the train mails the session);
@@ -197,13 +197,36 @@ Anything else shows on the board with a note, and goes to herr-nilsson once it o
 | `agent gone` (a session's tab without its agent) | 10 min | `agent gone from tab "<label>": its session is not in Waiting on you` |
 | `finished, close the tab` (its session is done or gone) | 2 min | the tab closed, on its machine, once its PR merged (its session's `pr`, else the tab's PR; an open PR, or one that could not be read, is looked up again every 2 min): a `done:` is not complete until its tab is gone. Until then `finished <name> in tab "<label>": done, its tab still open`; a close that fails mails why |
 
-A tab that leaves the state and comes back is a new transition. `incident: stalled: <k> plan items, no session working
-for 10 min` goes out once per stall: `plan` has items and no session's agent has worked for 10 minutes (your own
-tabs and unaccounted ones do not count). A mail that fails to send shows on the status line and goes again next round.
-What was told lives in memory: a restarted board tells the current ones again. The one exception is a Waiting on you
-item whose tab disappeared (`its tab does not exist`): that mail goes once per disappearance, also across a restart,
-remembered in `<owner_repo>.gone.json` beside the decisions file until the tab is back or the item is gone; a tab list
-that could not be read is no disappearance. A routine close goes to the status line only.
+**Every session** of the repo is read once a minute as well: those whose agent the sessions file or `adopted` names and
+those running in a checkout of the repo, in any workspace, on this machine and on every `herdr machine list` machine
+(over ssh, without a password). Its log (pi or Claude Code), branch and inbox say how it is doing:
+
+| Problem | After | Mail |
+|---|---|---|
+| its last turn ended on an error (a usage limit, a login) and it is idle | at once | `stopped <name> in tab "<label>"[ on <machine>]: on the error "<error>", <k> min ago` |
+| working without progress | 15 min | `stuck <name> …: working, but no progress for <k> min; last tool call <k> min ago: <call>` |
+| idle with its PR open | 10 min | `idle <name> …: for <k> min with PR #<n> open (<state>)` |
+| its `decide:` unanswered | 10 min | `undecided <name> …: "<question>" unanswered for <k> min` |
+| mail in its inbox unread | 5 min | `unread mail for <name> …: the oldest for <k> min` |
+
+Progress is a new entry in its log, a commit or a change of its PR; a call that fails again the same way is none. A
+session is not stuck or idle while it waits rightly: for its PR's CI, the merge queue, a hold, a human's verification,
+a subagent or background command of its own, or with its issue on `waiting` or `upcoming`. Your own tabs (`yours`) are
+never judged. herr-nilsson cannot be told of its own problems, so they show on the board at once.
+
+`incident: stalled: <k> plan items, no session working for <m> min` is a problem too: `plan` has items and no session's
+agent has worked for 10 minutes (your own tabs and unaccounted ones do not count).
+
+**Until it is gone**, herr-nilsson is told of a problem again: after 15 minutes, then every 30, with how often and since
+when (`told 2 times before, first 45 min ago`). Told three times and still there, it is an **incident**: a red line
+under `Incidents` on the board, below Waiting on you. What is found in one round goes out as one mail
+(`2 problems: (1) …; (2) …`). A problem that goes away and comes back is a new one. A mail that fails to send shows on
+the status line and goes again after a minute. A routine close goes to the status line only.
+
+Problems, their start times and each session's state are kept in `<owner_repo>.watch.json` beside the decisions file, so
+a restarted board goes on where it was. Only the `--dispatch` board writes it; another shows its incidents. A machine or
+log that cannot be read is neither a problem nor a solution: what was known of it stays, and `Incidents` names the
+machine whose logs cannot be read.
 
 ## Keys
 

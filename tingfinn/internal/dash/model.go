@@ -18,6 +18,7 @@ import (
 
 	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/sessions"
 )
 
 var (
@@ -58,10 +59,12 @@ type Model struct {
 	// RunsTrain: this dashboard runs the merge train, so quitting stops it.
 	RunsTrain bool
 	// Watch: this is the board herr-nilsson starts (with the dispatcher), so
-	// it mails herr-nilsson each tab and stall transition and closes a done
-	// session's tab once its PR merged (watch.go).
+	// it mails herr-nilsson each problem of a session, a tab or the plan until
+	// it is gone, and closes a done session's tab once its PR merged (watch.go).
 	Watch bool
 	watch watch
+	// readSessions reads every session of a repo (sessions.Reader).
+	readSessions func(cx context.Context, repo string, kids []nilsson.Kid, prev map[string]sessions.Log) sessions.Round
 	// ReadyGate is the merge-train skill's ready-gate.sh, which e runs; "" = none.
 	ReadyGate string
 	// CapacityScript is herr-nilsson's capacity.sh; "" = no capacity card or line.
@@ -75,9 +78,10 @@ type Model struct {
 }
 
 // New returns the dashboard for repo ("owner/name") reading herr-nilsson's
-// decisions file and the dispatcher's sessions file at those paths ("" = none).
-func New(c *gh.Client, repo, decisions, sessions string) *Model {
-	return &Model{c: c, Forge: c, repo: repo, herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, ov: ovState{decisions: decisions, sessions: sessions}, w: 80, h: 24, cur: -1,
+// decisions file and the dispatcher's sessions file (kids) at those paths ("" = none).
+func New(c *gh.Client, repo, decisions, kids string) *Model {
+	h := nilsson.Herdr{Run: nilsson.ExecHerdr}
+	return &Model{c: c, Forge: c, repo: repo, herdr: h, readSessions: (&sessions.Reader{Herdr: h, Shell: sessions.Shell}).Read, ov: ovState{decisions: decisions, sessions: kids}, w: 80, h: 24, cur: -1,
 		Remind: DefaultRemind, now: time.Now, capacity: Capacity}
 }
 

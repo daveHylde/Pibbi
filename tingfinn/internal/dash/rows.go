@@ -47,19 +47,20 @@ type ovState struct {
 	capLine, capErr  string // capacity.sh's line, or why it failed
 	capHold, busyCap bool
 
-	tabs      map[string][]nilsson.Tab // by machine label, "" = this machine
-	others    map[string][]nilsson.Tab // by machine label: tabs in other workspaces, read when a waiting row's tab is not in tabs
-	othersOld map[string]bool          // others read before the decisions file last changed: a tab not in them may still be live
-	herdrErr  map[string]string        // by machine label; "machines" = the machine list
-	prs       []gh.OpenPR
-	prsErr    string
-	prsRead   bool     // the open PRs were read once
-	runs      []gh.Run // the newest workflow runs; nil until read
-	runsErr   string
-	board     []forge.Issue // the priority board; nil until read
-	boardErr  string
-	triage    []gh.TriageIssue
-	slowAt    time.Time // last GitHub/remote load started
+	tabs       map[string][]nilsson.Tab // by machine label, "" = this machine
+	others     map[string][]nilsson.Tab // by machine label: tabs in other workspaces, read when a waiting row's tab is not in tabs
+	othersOld  map[string]bool          // others read before the decisions file last changed: a tab not in them may still be live
+	herdrErr   map[string]string        // by machine label; "machines" = the machine list
+	remoteRead bool                     // the machine list was read once
+	prs        []gh.OpenPR
+	prsErr     string
+	prsRead    bool     // the open PRs were read once
+	runs       []gh.Run // the newest workflow runs; nil until read
+	runsErr    string
+	board      []forge.Issue // the priority board; nil until read
+	boardErr   string
+	triage     []gh.TriageIssue
+	slowAt     time.Time // last GitHub/remote load started
 
 	ticks                         int
 	busyLocal, busyRemote, busyGH bool
@@ -186,6 +187,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 					}
 				}
 				m.ovSetErr("machines", err)
+				m.ov.remoteRead = m.ov.remoteRead || err == nil
 				for mc, tabs := range got {
 					o, ok := others[mc]
 					m.ovSetOthers(mc, o, ok, gen)
@@ -489,6 +491,9 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 	// live that it has not listed yet (blocked agents, open wizard tabs).
 	ps := m.prSet()
 	m.waitingRows(b, d, ps, snap)
+
+	// Incidents: problems herr-nilsson has not solved.
+	m.incidentRows(b)
 
 	// 3. The priority board: each open issue with its session, PR and what it
 	// waits on; on the screen, Off board ends it with the sessions and PRs tied
