@@ -35,8 +35,8 @@ open in #399.
 
 - No question for David in herr-nilsson's own tab: #422 changes what #410 landed.
 - Nothing starts without a Priority, its own or its source or parent spec's: #423; #414 is edited to match.
-- #422-#425 joined this spec, before the tickets left. #422 waits for PR #407 to reach main; #424 and #425 wait for #422.
-  While #407 is open, take the next unblocked ticket rather than wait.
+- #422-#425 joined this spec, before the tickets left. PR #407 is merged in, so #422 is free; #424 and
+  #425 wait for #422.
 - #426 (input field on the board) comes after #425. **Merge gate:** David sees it running and says yes on a card in the
   owner session's tab before PR #421 merges. Show it from a separate build with sample state, never the running tingfinn.
 - #416 now also covers the standing orders; David approves the shortened list in a card before it replaces the live one.
@@ -45,7 +45,8 @@ open in #399.
 ## State
 
 - Landed: #409, #410, #411
-- Not started: #423, #422, #424, #425, #426, #412, #413, #414, #415, #416, #417, #418, #419 (in that order)
+- In progress: #423 (worktree `Pibbi.423-priority-gate`, subagent running)
+- Not started: #422, #424, #425, #426, #412, #413, #414, #415, #416, #417, #418, #419 (in that order)
 
 ## Next
 
