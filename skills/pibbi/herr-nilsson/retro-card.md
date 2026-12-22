@@ -1,6 +1,7 @@
 # The retro card
 
-The automatic retro (`scripts/retro-check.ts`) has one suggestion two models agreed on. You put it to the user as one
+The automatic retro (`scripts/retro-check.ts`) has one suggestion: one two models agreed on, or, with `undo` true, to
+undo or rework an accepted change whose friction did not fall in the seven days after it shipped. You put it to the user as one
 yes or no card. Build nothing and file nothing before their yes. Your kickoff names the state file, the retro script,
 your inbox command and herr-nilsson.
 
@@ -14,7 +15,7 @@ Mail `<mail> send herr-nilsson-<repo> 'from ask-retro-<repo>: waiting: one retro
 with one `ask_user_question` call:
 
 - **The suggestion**, its preview the whole `body`, `repo` and title in the question. When the body says it loosens a
-  safety check or adds running cost, the question says so first. Options `Yes, build it` and `No`, your recommendation
+  safety check or adds running cost, the question says so first. For an `undo` it also gives the before and after rates. Options `Yes, build it` and `No`, your recommendation
   first and marked.
 - **Its Priority**, only when `priorities` is not empty: one option per value (at most 4, your recommendation first),
   to be read only with a yes.

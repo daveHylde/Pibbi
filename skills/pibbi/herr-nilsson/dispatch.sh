@@ -41,7 +41,8 @@
 #     `repo` in the sessions file.
 #   - The automatic retro (scripts/retro-check.ts, state in <owner_repo>.retro.json beside the decisions file): each
 #     round asks it, without a model, what is due. `run` starts it in the background while capacity.sh says go; `card`
-#     starts ask-retro-<repo> in a tab `ask retro` (retro-card.md) as that round's one start.
+#     starts ask-retro-<repo> in a tab `ask retro` (retro-card.md) as that round's one start. Before that it has the
+#     script measure each accepted change whose PR merged seven days ago (`measure`).
 # It is the only writer of the sessions file (schema: tingfinn/README.md, The board files), rewritten whole (a temp
 # file, then mv) only when it changed. It never writes the decisions file.
 #
@@ -445,8 +446,9 @@ list_ask() { # list_ask NAME TAB TITLE: a card session is listed at once, so its
     printf '%s\n' "$new" >"$sessions.tmp.$$" && mv "$sessions.tmp.$$" "$sessions" || say "could not write $sessions"
 }
 
-retro_step() { # retro_step RC: the automatic retro. The check calls no model; RC is the round's status
+retro_step() { # retro_step RC: the automatic retro. Measuring and the check call no model; RC is the round's status
   local verdict prompt
+  "$retro" measure --state "$retro_state" >/dev/null 2>"$state/$notify.retro-err" || say "retro measure: $(cat "$state/$notify.retro-err")"
   verdict=$("$retro" check --state "$retro_state" 2>"$state/$notify.retro-err") || { say "retro check: $(cat "$state/$notify.retro-err")"; return 0; }
   case $verdict in
     run)

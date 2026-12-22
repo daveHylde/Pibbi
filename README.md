@@ -1235,6 +1235,16 @@ suggestion reaches you as one yes or no card (`retro-card.md`); a yes makes a
 `ready-for-agent` issue in one of your repos under `~/repos`, which herr-nilsson
 puts on the plan. A no returns only when two more sessions hit the problem.
 
+Seven days after a merged PR closed that issue, the script counts the suggestion's
+friction again, by the same rule, in the seven days before and after the merge, and
+compares it per tool call, so a quiet week is no improvement. The result is one
+comment on the issue: helped, did not help, or too little data. Too little is a week
+with fewer than 1000 tool calls, friction seen fewer than twice in the week before,
+or statistics on this machine that do not reach back that far; it is final, since
+both weeks are past. An issue closed without a merged PR is not measured. A change
+that did not help returns on the same card as a suggestion to undo or rework it,
+once; that one is measured too, but suggests nothing further.
+
 Set `"pibbi": { "retroNotes": true }` to have sessions sweep their notes once,
 when the goal is done or before a handoff (the `retro-notes` core rule). Off, no rule is injected and both modes still work by
 hand.
