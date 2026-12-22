@@ -220,3 +220,11 @@ test("on a work branch a note that cannot be committed is not overwritten and no
 	assert.notEqual(result.details?.handedOff, true);
 	assert.match(result.content[0].text, /not overwritten.*no handoff queued/i);
 });
+
+test("on a work branch a failed commit of the new note is reported and the handoff goes on", async () => {
+	const cwd = repo("feat/x", { path: "docs/wip/<branch>/RESUME.md" });
+	chmodSync(put(cwd, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n"), 0o755);
+	const result = await callTool(cwd, { path: tempDoc("# next\n") });
+	assert.equal(result.terminate, true);
+	assert.match(result.content[0].text, /Commit of \S+RESUME\.md failed/);
+});
