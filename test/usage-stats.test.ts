@@ -373,3 +373,14 @@ test("a tool_error detail keeps what it cannot safely take for an environment pr
 	// only a command loses a prefix
 	assert.equal(errorDetail({ path: "A=1 b" }), "A=1 b");
 });
+
+test("a tool_error detail is *** when the field it takes has a secret key, as the masks cannot see the dropped key", () => {
+	for (const key of ["token", "password", "secret", "key", "apiKey", "client_secret", "accessToken", "DB_PASSWORD"])
+		assert.equal(errorDetail({ [key]: "x" }), "***", key);
+	// only the first string field counts, after any that is not a string
+	assert.equal(errorDetail({ retries: 1, password: "x" }), "***");
+	assert.equal(errorDetail({ path: "src/a.ts", password: "x" }), "src/a.ts");
+	// a key that only contains such a word is not one
+	assert.equal(errorDetail({ keyword: "x" }), "x");
+	assert.equal(errorDetail({ tokenizer: "x" }), "x");
+});

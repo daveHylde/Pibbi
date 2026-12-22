@@ -159,7 +159,8 @@ func (m *Model) readyToStart() (n int, known bool) {
 }
 
 // withOrdered is board plus the order's issues it has no card for, so that
-// each is listed where the others are.
+// each is listed where the others are. A sub-issue off the project comes
+// without its Priority: it gets the order's.
 func (m *Model) withOrdered(board []forge.Issue) []forge.Issue {
 	o := m.ov.order
 	if o == nil || m.ov.board == nil && m.ov.boardErr == "" {
@@ -167,7 +168,11 @@ func (m *Model) withOrdered(board []forge.Issue) []forge.Issue {
 	}
 	out := slices.Clone(board)
 	for _, it := range slices.Concat(o.Order, o.Waiting) {
-		if !slices.ContainsFunc(board, func(i forge.Issue) bool { return i.Number == it.Number }) {
+		at := slices.IndexFunc(board, func(i forge.Issue) bool { return i.Number == it.Number })
+		if at >= 0 && out[at].OffBoard && it.Priority != nil {
+			out[at].Priority = *it.Priority
+		}
+		if at < 0 {
 			i := forge.Issue{Number: it.Number, Title: it.Title, Open: true}
 			if it.Priority != nil {
 				i.Priority = *it.Priority

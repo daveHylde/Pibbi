@@ -6,7 +6,7 @@
 #   dispatch.sh --notify <herr-nilsson agent> --decisions <file> --sessions <file> [--project <n>] [--interval <s>] [--once]
 #   dispatch.sh --list | --approve [--sessions <file>]
 #
-# Run it from the repo's checkout (new tabs open there). Each round (every --interval seconds, default 60; --once runs
+# Run it from the repo's checkout (new tabs open there). Each round (every --interval seconds, default 300; --once runs
 # one round and exits 0, 1 when herdr, gh or a board file could not be read):
 #   - The sessions file is brought up to date: each implementation session gets its spec branch (`spec/<n>-…`) and PR,
 #     and the PR goes into `owners` (an entry there already stays), so the merge train still tells it once it is dropped.
@@ -81,7 +81,7 @@ usage() {
   exit 2
 }
 
-notify='' decisions='' sessions='' project='' interval=60 once=0 mode=
+notify='' decisions='' sessions='' project='' interval=300 once=0 mode=
 while [ $# -gt 0 ]; do
   case $1 in
     --notify | --decisions | --sessions | --project | --interval)
