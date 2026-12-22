@@ -19,6 +19,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/sessions"
 )
 
@@ -79,7 +80,7 @@ func situation(o *watched) string {
 
 // judged puts s, quiet while it works, to the judge. held: herr-nilsson is not
 // told now; else said is what the judge found, or what became of its nudge.
-func (m *Model) judged(r *round, s sessions.Session, o *watched, ps *prSet, quiet time.Duration, paused bool, cmds *[]tea.Cmd) (held bool, said string) {
+func (m *Model) judged(r *round, s sessions.Session, o *watched, ps *prSet, prs []gh.OpenPR, quiet time.Duration, paused bool, cmds *[]tea.Cmd) (held bool, said string) {
 	w, j := r.w, o.Judged
 	if j != nil && j.Nudged != nil && r.now.Sub(j.Nudged.At) < nudgeHolds {
 		if j.Nudged.Failed == "" && r.now.Sub(j.Nudged.At) < nudgeWait {
@@ -93,7 +94,7 @@ func (m *Model) judged(r *round, s sessions.Session, o *watched, ps *prSet, quie
 			return true, "" // its turn comes
 		}
 		o.Judged, w.judging = &judged{Of: of, At: r.now}, s.Key()
-		*cmds = append(*cmds, m.callJudge(s.Key(), of, judgePrompt(s, ps, quiet, r.now)))
+		*cmds = append(*cmds, m.callJudge(s.Key(), of, judgePrompt(s, prs, quiet, r.now)))
 		return true, ""
 	}
 	switch j.Verdict {
@@ -127,12 +128,11 @@ func (m *Model) judged(r *round, s sessions.Session, o *watched, ps *prSet, quie
 
 // judgePrompt is the facts and the extract. The extract's end is marked with
 // a word the log cannot know.
-func judgePrompt(s sessions.Session, ps *prSet, quiet time.Duration, now time.Time) string {
+func judgePrompt(s sessions.Session, prs []gh.OpenPR, quiet time.Duration, now time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Session %q in tab %q, branch %q, no progress for %d min.", s.Who(), s.Tab, s.Branch, mins(quiet))
-	if p, ok := ps.open(sessionPR(ps, s)); ok {
-		state, _ := prCellState(p, false)
-		fmt.Fprintf(&b, " Its PR #%d is open (%s).", p.Number, state)
+	if len(prs) > 0 {
+		fmt.Fprintf(&b, " It has %s.", prsOpen(prs))
 	}
 	end := "log-" + rand.Text()[:8]
 	fmt.Fprintf(&b, "\n\n<%s>\n", end)

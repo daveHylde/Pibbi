@@ -44,6 +44,7 @@ type problem struct {
 	Last  time.Time `json:"last"`  // and last
 
 	Closed *try `json:"closed,omitempty"` // the close of its done tab
+	Held   int  `json:"held,omitempty"`   // an open PR its done session held, to look up once none is
 }
 
 // due reports whether herr-nilsson must hear of p at now.

@@ -360,6 +360,12 @@ func TestWatchClosesARemoteDoneTabAndOneWithoutAKidPR(t *testing.T) {
 	drive(t, m, m.watchCmd())
 	*now = now.Add(3 * time.Minute)
 	drive(t, m, m.watchCmd())
+	if h.has("tab close w:t2") {
+		t.Fatalf("closed with #3998 open: %v", h.calls)
+	}
+	m.ov.prs = m.ov.prs[:len(m.ov.prs)-1] // merged: it left the open PRs
+	*now = now.Add(time.Minute)
+	drive(t, m, m.watchCmd())
 	if !h.has("tab close w:t2") || !h.has("--machine Remote tab close r:t1") {
 		t.Fatalf("calls %v", h.calls)
 	}

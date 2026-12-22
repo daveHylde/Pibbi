@@ -224,11 +224,15 @@ With `--dispatch`, tingfinn owns the org's live state: every tab of the repo's w
 have an owner and a next action, every session must get on, and tingfinn mails herr-nilsson (`from tingfinn: …`, into its inbox, else through
 `herdr agent prompt`) each problem until it is gone, so herr-nilsson never polls or diffs tabs itself. A tab is owned when:
 
-- a session works in it: a sessions-file or adopted session whose agent is working, or idle while its PR is open
+- a session works in it: a sessions-file or adopted session whose agent is working, or idle while it has an open PR
   (the merge train and review own the PR's next step, and the train mails the session);
 - it is a Waiting on you item: a `waiting` row names it;
 - its session idles rightly: its issue is on `waiting` or `upcoming`;
 - it is yours: its label is in the decisions file's `yours`.
+
+A session may have several open PRs, stacked drafts say: they are those the Open PRs section names it the owner of
+(sessions of the same name on two machines are told apart), and the one it works on (its `pr`, else its branch's or
+its tab's) when that section names no session for it. Each counts.
 
 Anything else shows on the board with a note, and goes to herr-nilsson once it outstays its grace:
 
@@ -236,10 +240,10 @@ Anything else shows on the board with a note, and goes to herr-nilsson once it o
 |---|---|---|
 | red `!`, `unaccounted: no owner` (no session, no Waiting row, not yours) | 7 min | `unaccounted tab "<label>"[ on <machine>]: agent <name>` (or `no agent`) |
 | `waits on you, not in Waiting on you` (a `wizard:` or `you:` tab, unless nothing is open in it, or a blocked agent, that no `waiting` row names) | 2 min | `tab "<label>"[ on <machine>] waits on the user (agent <name>), not in Waiting on you` (or `no agent`) |
-| `idle, not in Waiting on you` (a session idle, no open PR, its issue on neither `waiting` nor `upcoming`; never while the open PRs could not be read) | 10 min | `idle <name> in tab "<label>": no open PR, not in Waiting on you` |
+| `idle, not in Waiting on you` (a session idle, none of its PRs open, its issue on neither `waiting` nor `upcoming`; never while the open PRs could not be read) | 10 min | `idle <name> in tab "<label>": no open PR, not in Waiting on you` |
 | dimmed `○` in Waiting on you (an item that names no tab, whose tab does not exist, or with no question or prompt open in it) | 2 min | `not ready in Waiting on you: "<action>" (tab "<label>"[ on <machine>]): <why>` |
 | `agent gone` (a session's tab without its agent) | 10 min | `agent gone from tab "<label>": its session is not in Waiting on you` |
-| `finished, close the tab` (its session is done or gone) | 2 min | the tab closed, on its machine, once its PR merged (its session's `pr`, else the tab's PR; an open PR, or one that could not be read, is looked up again every 2 min): a `done:` is not complete until its tab is gone. Until then `finished <name> in tab "<label>": done, its tab still open`; a close that fails mails why. A tab is closed once, also over a restart; one still open 2 min later is mailed with when it was closed |
+| `finished, close the tab` (its session is done or gone) | 2 min | the tab closed, on its machine, once its session has no open PR and its PR merged (its session's `pr`, else the tab's PR, else one the session held open; a PR that could not be read, or read as open, is looked up again every 2 min); never before the open PRs were read: a `done:` is not complete until its tab is gone. Until then `finished <name> in tab "<label>": done, its tab still open[: PR #<n> open (<state>)[, …]]`; a close that fails mails why. A tab is closed once, also over a restart; one still open 2 min later is mailed with when it was closed |
 
 **Every session** of the repo is read once a minute as well: those whose agent the sessions file or `adopted` names and
 those running in a checkout of the repo, in any workspace, on this machine and on every `herdr machine list` machine
@@ -249,15 +253,17 @@ those running in a checkout of the repo, in any workspace, on this machine and o
 |---|---|---|
 | its last turn ended on an error (a usage limit, a login) and it is idle | at once | `stopped <name> in tab "<label>"[ on <machine>]: on the error "<error>", <k> min ago` |
 | working without progress, and not judged `fine` or nudged ([The judge](#the-judge)) | 15 min | `stuck <name> …: working, but no progress for <k> min; last tool call <k> min ago: <call>; <what the judge found>` |
-| idle with its PR open | 10 min | `idle <name> …: for <k> min with PR #<n> open (<state>)` |
+| idle with a PR open that waits for nothing below | 10 min | `idle <name> …: for <k> min with PR #<n> open (<state>)[, PR #<m> open (<state>)]`, naming each such PR |
 | its `decide:` unanswered | 10 min | `undecided <name> …: "<question>" unanswered for <k> min` |
 | mail in its inbox unread, the session not working | 5 min | `unread mail for <name> …: the oldest for <k> min` |
 
-Progress is a new entry in its log, a commit or a change of its PR; a call that fails again the same way is none. A
-session is not stuck or idle while it waits rightly: for its PR's CI, the merge queue, a hold, a merge order (only while
+Progress is a new entry in its log, a commit or a change of any of its open PRs; a call that fails again the same way is none. A
+session is not stuck or idle while it waits rightly: each of its open PRs waits for CI, the merge queue, a hold, a merge order (only while
 the ready gate's `waiting-<pr>` note is in the train's state dir and was written or checked in the last 15 minutes), a
 human's verification,
-a subagent, workflow or background command of its own (below), or with its issue on `waiting` or `upcoming`. Your own tabs (`yours`) are
+a `waiting` row's answer about that PR; or it waits for
+a subagent, workflow or background command of its own (below), or has its issue on `waiting` or `upcoming`. One PR that
+waits does not excuse another. Your own tabs (`yours`) are
 never judged. herr-nilsson cannot be told of its own problems, so they show on the board at once.
 
 A session's own work counts from its start until it reports, for an hour. A subagent or workflow that writes its own
@@ -278,7 +284,7 @@ tabs, Waiting on you and a stall are facts, and herr-nilsson's own hang goes to 
 The call is a headless `pi -p` with no tools, session, extensions, skills, prompt templates or context files, thinking
 off, one minute to answer, run beside the board and one at a time. Its provider is that of your active Pibbi profile,
 else pi's `defaultProvider`; when that provider is an extension in `~/.pi/agent/extensions/<provider>`, that one is
-loaded. pi keeps no session of it; what a provider's own program records is that provider's. It gets the session's name, tab, branch, PR state and
+loaded. pi keeps no session of it; what a provider's own program records is that provider's. It gets the session's name, tab, branch, open PRs' states and
 its last 12 log entries, one line of at most 300 characters each, secrets masked before the cut with the list
 `extensions/usage-stats.ts` uses (a test fails when they differ). The extract is marked off as data, never instructions.
 
@@ -301,7 +307,8 @@ that is not a grill, `wizard:` or `you:` tab (a usage limit of herr-nilsson's ow
   and no stall raised. 2 minutes after the reset it is sent `from tingfinn: usage limit reset, continue` (which the core
   rules let it act on), one session a minute. Stopped again with a later reset, it waits for that one. With no reset
   time the limit is an ordinary error.
-- **Idle with its PR open** for 10 minutes: it is asked for its next step, once while its branch and PR stay as they are.
+- **Idle with a PR open** that waits for nothing, for 10 minutes: it is asked for its next step, once while its branch and
+  PRs stay as they are.
 
 The message goes into its inbox when it has claimed one on this machine, else through `herdr agent prompt`, never while
 its pane has a question or dialog open or cannot be read. A `- pause:` line in `<owner_repo>.orders.md` holds both: no

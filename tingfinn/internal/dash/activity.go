@@ -31,6 +31,7 @@ type prSet struct {
 	// noted is each open PR's merge-order wait while the ready gate's note of it is in the train's state dir
 	// and fresh (noteFresh).
 	noted map[int]string
+	held  *holdings // each session's open PRs, once asked for (Model.holdings)
 }
 
 func (m *Model) prSet() *prSet {
@@ -196,8 +197,8 @@ type actLine struct {
 type tabOwn int
 
 const (
-	ownOK   tabOwn = iota // working, idle on its open PR, named by a Waiting row, its issue on Waiting or Upcoming, or theirs
-	ownIdle               // a session idle with no open PR, its issue on neither Waiting nor Upcoming
+	ownOK   tabOwn = iota // working, idle with an open PR, named by a Waiting row, its issue on Waiting or Upcoming, or theirs
+	ownIdle               // a session idle with none of its PRs open, its issue on neither Waiting nor Upcoming
 	ownGone               // a session's tab whose agent is gone
 	ownWait               // waits on the user (a wizard tab, a blocked agent) but no Waiting row names it
 	ownDone               // a done session's tab, still open
@@ -294,7 +295,7 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 				stale, l.own = "waits on you, not in Waiting on you", ownWait
 			case hasKid && t.Status != "working" && (parked[k.Issue] || parked[firstNum(l.refs)]):
 			case isWizardTab(t.Label) && t.Status != "working" && len(t.Agents) > 0 && parked[labelIssue(t.Label)]:
-			case hasKid && t.Status != "working" && ps.read && !ps.isOpen(l.pr):
+			case hasKid && t.Status != "working" && ps.read && !ps.isOpen(l.pr) && len(m.heldPRs(ps, mc, k.Name)) == 0:
 				stale, l.own = "idle, not in Waiting on you", ownIdle
 			case !hasKid && isWizardTab(t.Label) && len(t.Agents) > 0:
 				stale, l.own = "idle, not in Waiting on you", ownIdle

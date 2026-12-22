@@ -22,7 +22,7 @@ const tabGrace = 2 * time.Minute
 // records a grill session just started.
 const ownerGrace = 7 * time.Minute
 
-// idleGrace is how long a session sits idle with no open PR, its issue on
+// idleGrace is how long a session sits idle with none of its PRs open, its issue on
 // neither Waiting nor Upcoming, before herr-nilsson hears of it: a session waiting on CI or a reply idles a while.
 const idleGrace = 10 * time.Minute
 
@@ -179,7 +179,7 @@ func (m *Model) judgeTabs(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.Cmd) 
 		}
 		note := "done, its tab still open"
 		if l.own == ownDone {
-			why, wait := m.closeIfMerged(l, key, p, now, prsSeen, cmds)
+			why, wait := m.closeIfMerged(ps, l, key, p, now, prsSeen, cmds)
 			if wait {
 				continue
 			}
@@ -265,11 +265,22 @@ func notReadyText(it nilsson.Waiting, why string) string {
 // the PR up (again after tabGrace while it is not merged). wait: the tab is
 // being closed or its PR's state is not in yet, so herr-nilsson is not told; else
 // why is what kept the tab open, when known. A tab is closed once, also over a
-// restart (p.Closed).
-func (m *Model) closeIfMerged(l actLine, key string, p *problem, now time.Time, prsSeen map[int]bool, cmds *[]tea.Cmd) (why string, wait bool) {
+// restart (p.Closed). No tab is closed while its session holds an open PR
+// (prHolder), nor before the open PRs were read.
+func (m *Model) closeIfMerged(ps *prSet, l actLine, key string, p *problem, now time.Time, prsSeen map[int]bool, cmds *[]tea.Cmd) (why string, wait bool) {
 	w, pr, told := &m.watch, l.kidPR, p.Told > 0
+	if !ps.read {
+		return "", !told && m.ov.prsErr == "" // still loading
+	}
+	if held := m.heldPRs(ps, l.r.machine, l.r.agent); len(held) > 0 {
+		p.Held = held[0].Number
+		return "done, its tab still open: " + prsOpen(held), false
+	}
 	if pr == 0 {
 		pr = l.pr
+	}
+	if pr == 0 {
+		pr = p.Held // it left the open PRs: merged, or closed
 	}
 	if pr == 0 {
 		return "", false
