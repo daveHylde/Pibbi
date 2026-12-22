@@ -1,7 +1,8 @@
 /**
  * In a pane that claimed a herr-nilsson-<repo> mailbox, the main session is refused question cards, waiting on a
  * subagent, and edit/write outside the herr-nilsson folder, and its bash commands are stopped after 30 seconds. Other
- * panes, and its own subagents, are untouched. The skill's background command form outlives the shell that started it.
+ * panes, and its own subagents, are untouched. The skill's background command form outlives the shell that started it. A command that moves the focus is refused in any
+ * pane with a mailbox, its subagents too.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -184,4 +185,65 @@ test("the skill's background command form outlives the shell that started it, an
 	for (let i = 0; i < 100 && !fs.existsSync(done); i++) await new Promise((r) => setTimeout(r, 100));
 	assert.equal(fs.readFileSync(log, "utf8"), "built\n");
 	assert.equal(fs.readFileSync(done, "utf8"), `send herr-nilsson-x bg: build exit 0, log ${log}\n`);
+});
+
+const MOVES = [
+	"herdr tab focus w1:t2",
+	"herdr pane focus --direction left",
+	"herdr workspace focus w1",
+	"herdr agent focus spec1-owner",
+	"herdr plugin pane focus p1",
+	"herdr --machine laptop tab focus w1:t2",
+	"/usr/local/bin/herdr tab focus w1:t2",
+	"herdr tab create --label x --focus",
+	"herdr pane split w1:p1 --direction down --focus",
+	"herdr --machine=laptop pane move w1:p2 --new-tab --focus",
+	"cd /tmp && herdr tab focus w1:t2",
+	"ls; herdr tab focus w1:t2",
+	"ls\nherdr tab focus w1:t2",
+	"if true; then herdr tab focus w1:t2; fi",
+	"X=1 timeout 5 herdr tab focus w1:t2",
+	"id=$(herdr tab create --focus)",
+	'echo "$(herdr tab focus w1:t2)"',
+	"echo `herdr tab focus w1:t2`",
+	"bash -c 'herdr tab focus w1:t2'",
+	"ssh host herdr tab focus w1:t2",
+	"ssh host 'herdr tab focus w1:t2'",
+	"eval 'herdr tab focus w1:t2'",
+	"herdr pane run w1:p2 'herdr tab focus w1:t2'",
+	"bash <<'EOF'\nherdr tab focus w1:t2\nEOF",
+	"cat <<EOF >f\nx\nEOF\nherdr tab focus w1:t2",
+];
+const MENTIONS = [
+	"herdr tab create --label x --no-focus",
+	"herdr tab list",
+	"herdr pane get w1:p1",
+	"herdr tab focus --help",
+	"herdr agent prompt spec1-owner 'never run herdr tab focus or --focus'",
+	"grep -rn 'herdr tab focus' skills",
+	"grep -rn -- --focus .",
+	"rg 'x; herdr tab focus'",
+	"echo herdr tab focus w1:t2",
+	"git commit -m 'guard: refuse herdr tab focus'",
+	'git commit -m "refuse \\`herdr tab focus\\` and --focus"',
+	"git commit -F - <<'EOF'\nguard\n\nherdr tab focus is refused\nEOF",
+	"git commit -m \"$(cat <<'EOF'\nguard\nherdr tab focus is refused\nEOF\n)\"",
+	"ls # herdr tab focus w1:t2",
+	"echo x > herdr; cat focus",
+];
+
+test("a command that moves the focus is refused in any pane with a mailbox, its subagents too", async () => {
+	for (const claim of ["herr-nilsson-x", "spec12-owner"])
+		for (const hasUI of [true, false]) {
+			const w = world({ claim, hasUI });
+			for (const command of MOVES) assert.match(short(await w.refused("bash", { command })), /never move the user's focus.*name the tab/i, command);
+		}
+});
+
+test("a command that only mentions moving the focus passes, and a pane without a mailbox is not asked", async () => {
+	const w = world({ claim: "spec12-owner" });
+	for (const command of MENTIONS) assert.equal(await w.refused("bash", { command }), undefined, command);
+	const free = world({ claim: null });
+	free.claimAs("spec12-owner", "w1:p9"); // another pane's mailbox
+	assert.equal(await free.refused("bash", { command: "herdr tab focus w1:t2" }), undefined);
 });
