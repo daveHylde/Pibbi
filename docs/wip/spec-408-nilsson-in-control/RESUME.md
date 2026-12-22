@@ -77,3 +77,5 @@ can go).
 #416: the shortened standing orders are drafted outside the repo, in `~/.local/state/spec408/` (`orders.short.md`, `dropped.md`, `orders.before.md`). David approves them in a card; herr-nilsson, the file's only writer, applies them after #421 is installed. The live file changes often: diff it against `orders.before.md` first.
 
 David's yes (#426 demo, #416 orders): session `ask-408` in tab `ask #408` holds the card and mails spec408-owner `done:`. The demo is `~/.local/state/spec408/demo426/run.sh`, running in tab `board demo #426`; close that tab after his answer. PR #421 merges only after his yes to #426.
+
+`spec437-owner` builds #437 (slots and ordering) on top of this branch and will mail about `capacity.sh` and `dispatch.sh`. Mail it every time this branch moves (each ticket merge, the merge of main, the merge of #421). #444 and #445 wait for #408.
