@@ -907,7 +907,8 @@ re-read its skill and the ledger; other sessions get none.
 herr-nilsson's rules and pauses live in a standing orders file
 (`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that `capacity.sh`, and with
 it the dispatcher, holds on (`- pause:`), so a pause needs no mail.
-`skills/pibbi/herr-nilsson/ci-watch.sh <pr>` waits for a PR's checks in the
+`skills/pibbi/herr-nilsson/ci-watch.sh <pr>` waits for the checks of the PR's
+current head to finish, all of them, in the
 background and mails the pane that started it `ci #<pr>: green` or
 `ci #<pr>: red …`; a session this extension does not wake (a subagent,
 another harness) starts it with `HERDR_PANE_ID` unset and checks in with

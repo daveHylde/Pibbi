@@ -8,7 +8,11 @@
 # to main's commit, and the head keeps only its skipped review_requested run. A head with only those has no CI run.
 set -uo pipefail
 [ $# -eq 1 ] || { echo "usage: ci-green.sh <pr>" >&2; exit 2; }
-sha=$(gh pr view "$1" --json headRefOid -q .headRefOid) && [ -n "$sha" ] || { echo "cannot read #$1's head commit" >&2; exit 2; }
+# gh writes a usage hint on stderr when an agent calls `gh pr view`: its stderr is shown only when it fails.
+errors=$(mktemp) || exit 2
+trap 'rm -f "$errors"' EXIT
+sha=$(gh pr view "$1" --json headRefOid -q .headRefOid 2>"$errors") && [ -n "$sha" ] ||
+  { cat "$errors" >&2; echo "cannot read #$1's head commit" >&2; exit 2; }
 runs=$(gh run list --commit "$sha" --json databaseId,workflowName,status,conclusion,createdAt) || { echo "cannot list runs for $sha" >&2; exit 2; }
 latest=$(jq -c 'group_by(.workflowName) | map(max_by(.createdAt))' <<<"$runs")
 jq -e 'any(.[]; .conclusion == "success" or .status != "completed" or (.conclusion | IN("skipped", "neutral") | not))' \

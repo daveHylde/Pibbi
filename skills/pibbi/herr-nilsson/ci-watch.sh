@@ -8,14 +8,18 @@
 # Without that wake (outside herdr, a subagent or headless run, another harness), start it the same way with
 # HERDR_PANE_ID unset and check in with `ci-watch.sh --wait <pr> [secs]`: it blocks until the exit file exists or
 # secs (default 270, under the harness's 5-minute call limit) pass, then prints the exit file and the errors and
-# exits 0, or exits 3, silent, when the watch is still running.
+# exits 0, or exits 3, silent, when the watch is still running or its result is for an older head than the PR's
+# branch now has (no watch running then: start one).
 #
-# It waits up to 3 minutes for a workflow run on the PR's head (else `gh pr checks` reads the old head's checks),
-# then `gh pr checks <pr> --watch --fail-fast` for up to 30 minutes, retrying gh's "no checks reported" for about a
-# minute (checks register a little after their run). The exit code lands in $CI_WATCH_DIR/ci-<pr>.exit (0 is green)
-# and gh's errors in ci-<pr>.err. Inside herdr ($HERDR_PANE_ID set) it claims the mailbox ci-<pane> for this pane
-# with the sibling mail.sh and sends it one line: `ci #<pr>: green` or `ci #<pr>: red (exit <rc>)`, plus
-# `: <last error>` when gh wrote one, which Pibbi's nilsson-inbox extension delivers as a user message.
+# The result is for the PR's current head (its branch's, which gh's PR view can lag): it waits up to 3 minutes for
+# the PR to show that head with a workflow run on it, then `gh pr checks <pr> --watch --fail-fast`, retrying gh's
+# "no checks reported" for about a minute (checks register a little after their run). Green also needs, 10 s later,
+# every check passed and every run on the head completed; a head that moved starts over. A failed check ends it at
+# once; checks that have not settled after 30 minutes are red (exit 124). The exit code lands in
+# $CI_WATCH_DIR/ci-<pr>.exit (0 is green), the head it is for in ci-<pr>.head and gh's errors in ci-<pr>.err.
+# Inside herdr ($HERDR_PANE_ID set) it claims the mailbox ci-<pane> for this pane with the sibling mail.sh and
+# sends it one line: `ci #<pr>: green` or `ci #<pr>: red (exit <rc>)`, plus `: <last error>` when gh wrote one,
+# which Pibbi's nilsson-inbox extension delivers as a user message.
 # CI_WATCH_DIR defaults to /tmp.
 set -u
 
@@ -27,13 +31,34 @@ usage() {
 num='^[0-9]+$'
 dir=${CI_WATCH_DIR:-/tmp}
 
+# The PR's head as pushed (tip: its branch) and as gh shows it (seen), which its checks are read from and which lags
+# a push. gh writes a usage hint on stderr when an agent calls `gh pr view`: its stderr is kept only when it fails.
+heads() {
+  local view branch
+  view=$(gh pr view "$pr" --json headRefOid,headRefName,state,isCrossRepository \
+    --jq 'if .state == "OPEN" and (.isCrossRepository | not) then "\(.headRefOid) \(.headRefName)" else .headRefOid end' \
+    2>"$try") || { cat "$try" >>"$err"; return 1; }
+  read -r seen branch <<<"$view"
+  tip=$seen
+  [ -z "$branch" ] || tip=$(gh api "repos/{owner}/{repo}/git/ref/heads/$branch" --jq .object.sha 2>/dev/null) || tip=$seen
+}
+current() { [ "$tip" = "$head" ] && [ "$seen" = "$head" ]; }
+
 if [ "${1:-}" = --wait ]; then
   [[ ${2:-} =~ $num ]] && [[ ${3:-270} =~ $num ]] && [ $# -le 3 ] || usage
-  for ((i = 0; i < ${3:-270}; i += 10)); do
-    [ -f "$dir/ci-$2.exit" ] && break
-    sleep $((${3:-270} - i < 10 ? ${3:-270} - i : 10))
+  pr=$2 err=/dev/null try=$dir/ci-$2.wait
+  # A result for an older head is a leftover: the watch for the one just pushed has yet to replace it.
+  finished() {
+    [ -f "$dir/ci-$pr.exit" ] || return 1
+    [ ! -f "$dir/ci-$pr.head" ] || { heads && [ "$(cat "$dir/ci-$pr.head")" = "$tip" ]; }
+  }
+  secs=${3:-270}
+  for ((i = 0; ; i += 10)); do
+    finished && break
+    [ "$i" -lt "$secs" ] || { rm -f "$try"; exit 3; }
+    sleep $((secs - i < 10 ? secs - i : 10))
   done
-  [ -f "$dir/ci-$2.exit" ] || exit 3
+  rm -f "$try"
   cat "$dir/ci-$2.exit" "$dir/ci-$2.err" 2>/dev/null
   exit 0
 fi
@@ -44,7 +69,7 @@ mail="$(dirname "$0")/mail.sh"
 exit_file=$dir/ci-$pr.exit
 err=$dir/ci-$pr.err
 try=$dir/ci-$pr.try
-rm -f "$exit_file" "$err"
+rm -f "$exit_file" "$err" "$dir/ci-$pr.head"
 
 box=""
 if [ -n "${HERDR_PANE_ID:-}" ]; then
@@ -52,21 +77,60 @@ if [ -n "${HERDR_PANE_ID:-}" ]; then
   bash "$mail" claim "$box" 2>>"$err" || box=""
 fi
 
+# 180 rounds of at least 10 s: waiting for the head to show up, or a look at checks still unfinished. It stays red
+# (124) until the current head's checks settle or one fails.
+watch() {
+  local head="" left running why i j waited
+  why="ci-watch: the checks on the PR's current head had not settled after 30 minutes"
+  rc=124
+  heads || return 1
+  for i in $(seq 180); do
+    [ "$tip" = "$head" ] || { head=$tip; waited=0; }
+    # Up to 3 minutes for the PR to show the head and a run to register on it, else gh reads an older head's checks.
+    if [ "$waited" -lt 18 ] &&
+      ! { current && [ -n "$(gh run list --commit "$head" --limit 1 --json databaseId --jq '.[].databaseId' 2>>"$err")" ]; }; then
+      waited=$((waited + 1))
+      sleep 10
+      heads || return 1
+      continue
+    fi
+    for j in $(seq 7); do
+      left=$((1800 - SECONDS))
+      [ "$left" -gt 0 ] || break 2
+      timeout "$left" gh pr checks "$pr" --watch --fail-fast --interval 30 >/dev/null 2>"$try"
+      rc=$?
+      grep -q 'no checks reported' "$try" && [ "$j" -lt 7 ] || break
+      sleep 10
+    done
+    why=$(cat "$try")
+    heads || return 1
+    if current; then
+      [ "$rc" = 0 ] || break
+      # Checks and runs that register after the first ones passed show up here.
+      sleep 10
+      gh pr checks "$pr" >/dev/null 2>"$try"
+      rc=$?
+      why=$(cat "$try")
+      running=$(gh run list --commit "$head" --limit 100 --json status --jq '[.[] | select(.status != "completed")] | length' 2>>"$err")
+      heads || return 1
+      if current; then
+        [ "$rc" = 0 ] || [ "$rc" = 8 ] || break
+        [ "$rc" = 0 ] && [ "$running" = 0 ] && break
+      fi
+    fi
+    rc=124
+    why="ci-watch: the checks on the PR's current head had not settled after 30 minutes"
+    sleep 10
+  done
+  echo "$head" >"$dir/ci-$pr.head"
+  [ -z "$why" ] || printf '%s\n' "$why" >>"$err"
+  return "$rc"
+}
+
 rc=1
-if head=$(gh pr view "$pr" --json headRefOid --jq .headRefOid 2>>"$err"); then
-  for i in $(seq 18); do
-    [ -n "$(gh run list --commit "$head" --limit 1 --json databaseId --jq '.[].databaseId' 2>>"$err")" ] && break
-    sleep 10
-  done
-  for j in $(seq 7); do
-    timeout 1800 gh pr checks "$pr" --watch --fail-fast --interval 30 >/dev/null 2>"$try"
-    rc=$?
-    grep -q 'no checks reported' "$try" && [ "$j" -lt 7 ] || break
-    sleep 10
-  done
-  cat "$try" >>"$err"
-  rm -f "$try"
-fi
+watch
+rc=$?
+rm -f "$try"
 echo "$rc" >"$exit_file"
 
 [ -n "$box" ] || exit 0
