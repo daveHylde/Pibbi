@@ -216,7 +216,7 @@ async function runSession(caller = "herr-nilsson-x", io?: (command: string) => v
 	return { call, calls: agent.calls, wdir, statuses, handlers: agent.handlers };
 }
 
-test("the run tool types the helper into the I/O shell, waits on the marker and returns the exit code and log tail", async () => {
+test("the run tool types the helper into the I/O shell, waits for its end and returns the exit code and log tail", async () => {
 	const { call, calls, wdir } = await runSession();
 	await call("wizard_plan", { op: "status", id: "1", status: "running" });
 	const ok = await call("wizard_run", { id: "1", command: "echo hello" });
@@ -598,6 +598,9 @@ test("the run tool returns only once the step no longer counts as running, not a
 	try {
 		await call("wizard_plan", { op: "status", id: "1", status: "running" });
 		assert.match((await call("wizard_run", { id: "1", command: "true" })).content[0].text, /^exit 0/);
+		assert.equal(existsSync(join(wdir, "running")), false);
+		// a deadline that passes in the gap does not cut the wait short
+		assert.match((await call("wizard_run", { id: "1", command: "sleep 0.4", timeout: 0.7 })).content[0].text, /^exit 0/);
 		assert.equal(existsSync(join(wdir, "running")), false);
 		await call("wizard_plan", { op: "status", id: "1", status: "done" });
 	} finally {
