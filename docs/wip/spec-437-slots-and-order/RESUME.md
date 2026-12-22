@@ -66,7 +66,7 @@
 - #444 no longer waits for #468: it calls today's session start through one function, and #468 replaces that function when it lands. Before briefing #444, check whether #475 (same files) is on main.
 - When #476 is ready: `skills/pibbi/merge-train/ready-gate.sh 476` instead of merging; the train mails `merged` or `pulled`. (The repo has auto-merge off, as found on 22 December: if the gate cannot queue, mail `decide:`.)
 - David approved #445's look on 22 December: it goes to main with this spec.
-- HOLD (herr-nilsson-pibbi, 22 December): no Pibbi update, install, or restart of sessions on this machine until it mails that the hold is lifted; a prod key wizard is open in a Jobbi session. Building, tests and PRs go on.
+- The install hold is lifted (herr-nilsson-pibbi, 22 December). Still NEVER restart spec3303-owner or close tab wE:t9X (an open key wizard): any live rollout or restart test leaves them out.
 - #445 is merged into the spec branch (80e810b), mark fix included; check:diff green.
 - #444 brief, agreed with spec463-owner (#468 at f643903 on spec/463-rolling-updates, PR #471, lands with the whole of #463):
   - Leave `start()` in dispatch.sh with its signature, `start NAME WS LABEL PROMPT WHAT [DIR]`, and make every start go through it. #468 replaces exactly its body with a call to `start.sh <name> <workspace> <tab label> <prompt> [dir]`. Whoever merges second takes the conflict.
