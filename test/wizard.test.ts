@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { execFileSync, spawn } from "node:child_process";
@@ -349,6 +349,8 @@ test("the run tool refuses the password manager and its master password, in a na
 
 	writeFileSync(join(dir, "ok.sh"), "# never runs keepassxc-cli\ntrue\n");
 	writeFileSync(join(dir, "notes.md"), "keepassxc-cli is banned\n");
+	writeFileSync(join(dir, "locked.sh"), "true\n");
+	chmodSync(join(dir, "locked.sh"), 0);
 	execFileSync("mkfifo", [join(dir, "fifo")]); // read, it would block the session
 	for (const command of [
 		`bash ${dir}/ok.sh && test -f ${dir}/notes.md && test -f ${dir}/plain`,
@@ -356,6 +358,7 @@ test("the run tool refuses the password manager and its master password, in a na
 		`bash --version; test -f ${dir}/notes.md`,
 		`cd ${dir} && find . -name notes.md`,
 		`cd ${dir} && true || bash fifo`,
+		`test -f ${dir}/locked.sh`,
 		`bash -c 'true ${"x".repeat(5000)}'`,
 	])
 		assert.match((await call("wizard_run", { id: "1", command })).content[0].text, /^exit 0/, command);
