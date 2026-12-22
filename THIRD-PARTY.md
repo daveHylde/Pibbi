@@ -22,11 +22,11 @@ issue by its full GitHub URL. Run it locally with
 ## narumiruna's pi-starship
 
 - Source: <https://github.com/narumiruna/pi-extensions>, directory `packages/pi-starship`
-  (npm [`@narumitw/pi-starship`](https://www.npmjs.com/package/@narumitw/pi-starship) 0.70.2)
-- License: MIT, Copyright (c) 2026 narumiruna — full text in
+  (npm [`@narumitw/pi-starship`](https://www.npmjs.com/package/@narumitw/pi-starship) 0.70.5)
+- License: MIT, Copyright (c) 2026 なるみ (narumiruna) — full text in
   [`vendor/pi-starship/LICENSE`](vendor/pi-starship/LICENSE)
-- Vendored commit: `eec7c5c7a23f0d286f72fe75ec334e7593a023d5` (2026-12-14, upstream
-  v0.70.2, npm published 2026-12-14)
+- Vendored commit: `4eac2e97cd6c9b4e031ebdfa19a0956af119ac52` (2026-12-21, upstream
+  v0.70.5, npm published 2026-12-21)
 - Vendored into: `vendor/pi-starship/`
 
 pi-starship is the statusline: it renders Pi's footer from Starship-style TOML,
