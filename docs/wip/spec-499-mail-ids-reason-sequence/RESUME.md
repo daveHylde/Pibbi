@@ -27,10 +27,16 @@
 
 - Done: #500
 - In progress: #501 (branch `501-unread-mail-first`)
-- In progress: #502 (branch `502-withdraw-a-question`)
+- Done: #502
+- In progress: #506 (branch `506-sequence-follows-code`)
+- In progress: #493 (branch `493-open-questions-by-id`)
 - Done: #503 (always-on rules budget raised from 5600 to 6000 B; name it in the PR body)
 - Done: #508
 - Done: #509
+
+## For the fix round after the review
+
+- A withdrawal should be refused when its id was never issued, or when the sender neither asked nor passed on the question: a mistyped id now withdraws someone else's question (mail.sh `withdraw`, #502).
 
 ## Next
 
