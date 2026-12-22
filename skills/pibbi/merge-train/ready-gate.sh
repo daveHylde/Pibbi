@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Ready gate: decides what happens to a PR its author reports ready, without a model.
-#   ready-gate.sh [--yes] <pr>
+#   ready-gate.sh [--yes | --approved <change>] <pr>
 # Run from the repo's checkout. --yes is the user's override of the merge mode and of a hold (tingfinn's `e`); it never passes
-# needs-human or a PR that is not ready. One stdout line, its first word the outcome, and an exit code:
+# needs-human or a PR that is not ready. --approved is the user's approval in a verify round, <change> the id that round's
+# `verify` line gave: it answers the merge mode's question, never a hold, and is kept in the train's state dir. A PR that is
+# another change by then, or later, gets needs-human back. One stdout line, its first word the outcome, and an exit code:
 #   0 queued #N      CI green, no unresolved thread, the mode allows it: `gh pr merge <N> --squash --auto` ran
 #   1 not-ready #N   lists the failing, pending or missing CI runs (ci-green.sh) and the unresolved thread count
 #   3 decide #N      mailed herr-nilsson-<repo> `decide: merge #N? …`: mode none, or safe-only and a risky path
-#   4 verify #N      the PR, its spec issue (branch spec/<n>-…) or an issue it closes has needs-human:
+#   4 verify #N      the PR, its spec issue (branch spec/<n>-…) or an issue it closes has needs-human, or just got it back:
 #                    run the verify round; nothing is queued, whatever the mode
 #   5 held #N        it touches a path a `- hold: <path globs> <reason>` line in herr-nilsson's standing orders names;
 #                    nothing is queued, whatever the mode
@@ -20,11 +22,12 @@ set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mail="$here/../herr-nilsson/mail.sh"
 
-usage() { echo "usage: ready-gate.sh [--yes] <pr>" >&2; exit 2; }
-yes=0 pr=""
+usage() { echo "usage: ready-gate.sh [--yes | --approved <change>] <pr>" >&2; exit 2; }
+yes=0 approved="" pr=""
 while [ $# -gt 0 ]; do
   case $1 in
     --yes) yes=1 ;;
+    --approved) [[ ${2:-} =~ ^[0-9a-f]{12}$ ]] || usage; approved=$2; shift ;;
     [0-9]*) [ -z "$pr" ] || usage; pr=$1 ;;
     *) usage ;;
   esac
@@ -46,12 +49,25 @@ risky() {
   esac
 }
 
-# files_of: the PR's paths in $files, a renamed file's old one too. Not `gh pr diff`, which fails on a very large diff.
-# GitHub lists at most 3000 files, without an error past that.
-files_of() {
+# listable: exit 2 for a PR with more files than GitHub lists, 3000; it cuts the list there without an error.
+listable() {
   [ "$(jq -r '.changedFiles // 0' <<<"$view")" -le 3000 ] || { echo "#$pr changes more files than GitHub lists (3000)" >&2; exit 2; }
+}
+
+# files_of: the PR's paths in $files, a renamed file's old one too. Not `gh pr diff`, which fails on a very large diff.
+files_of() {
+  listable
   files=$(gh api --paginate "repos/$repo/pulls/$pr/files?per_page=100" --jq '.[] | .filename, .previous_filename // empty') ||
     { echo "cannot list #$pr's files" >&2; exit 2; }
+}
+
+# change_of: a hash of the PR's diff without its line numbers: new work changes it; merging the base branch does so only
+# when that touched the lines around the PR's own.
+# GitHub sends no patch for a binary or very large file, so that file's blob counts instead.
+change_of() {
+  listable
+  gh api --paginate "repos/$repo/pulls/$pr/files?per_page=100" --jq '.[] | [.filename, .previous_filename, .status,
+    (if .patch then [.patch | split("\n")[] | select(startswith("@@") | not)] else .sha end)] | tojson' | sha256sum | cut -c1-12
 }
 
 # held_by HOLD FILES: exit 0 when the hold's text (after `- hold:`) covers one of FILES, one path a line
@@ -62,8 +78,8 @@ held_by() {
     word=${word%[,:;]}
     [[ $word == */* || $word == *'*'* || $word =~ [^.]\.[^.] ]] || break
     word=${word#./} word=${word#/} word=${word%/}
-    # Braces, a list with no space and quotes would match nothing: hold rather than let a PR through.
-    [[ -n $word && $word != *[{},\;\"\']* ]] || return 0
+    # Braces, a list with no space, escapes and quotes would match nothing: hold rather than let a PR through.
+    [[ -n $word && $word != *[{},\;\\\"\']* ]] || return 0
     word=${word//\[/\\[} word=${word//\(/\\(} # `[slug]` and `(auth)` are directory names here, not patterns
     globs+=("${word//'**/'/*}")           # `**/` is any number of directories, none included
   done
@@ -83,6 +99,22 @@ errors=$(mktemp) || exit 2
 trap 'rm -f "$errors"' EXIT
 view=$(gh pr view "$pr" --json title,url,headRefName,labels,closingIssuesReferences,changedFiles 2>"$errors") ||
   { cat "$errors" >&2; echo "cannot read #$pr" >&2; exit 2; }
+
+# An approval outlives this run, a hold, a red check and a pull from the train. The PR no longer being the approved change
+# puts needs-human back, before anything can queue it.
+state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
+approval=$state/approved-$pr
+flagged=""
+if [ -n "$approved" ] || [ -e "$approval" ]; then
+  change=$(change_of) || { echo "cannot read #$pr's change" >&2; exit 2; }
+  if [ "$change" = "${approved:-$(cat "$approval")}" ]; then
+    approved=$change
+    { mkdir -p "$state" && echo "$change" >"$approval"; } || { echo "cannot record #$pr's approval" >&2; exit 2; }
+  else
+    gh pr edit "$pr" --add-label needs-human >/dev/null || { echo "cannot label #$pr needs-human" >&2; exit 2; }
+    flagged="the PR (it is not the change the user approved)"
+  fi
+fi
 
 # Ready: CI green (ci-green.sh's rule) and no unresolved review thread.
 missing=()
@@ -105,13 +137,14 @@ fi
 
 # needs-human on the PR, its spec issue or an issue it closes: the user verifies it first, whatever the mode.
 issues=$(jq -r '(.headRefName | capture("^spec/(?<n>[0-9]+)-").n // empty), .closingIssuesReferences[].number' <<<"$view" | sort -u)
-flagged=$(jq -r 'if any(.labels[]; .name == "needs-human") then "the PR" else empty end' <<<"$view")
+[ -n "$flagged" ] || flagged=$(jq -r 'if any(.labels[]; .name == "needs-human") then "the PR" else empty end' <<<"$view")
 for n in $issues; do
   labels=$(gh issue view "$n" --json labels -q '.labels[].name') || { echo "cannot read issue #$n" >&2; exit 2; }
   grep -qx needs-human <<<"$labels" && flagged="${flagged:+$flagged, }issue #$n"
 done
 if [ -n "$flagged" ]; then
-  echo "verify #$pr: needs-human on $flagged; run your verify round, nothing was queued"
+  change=$(change_of) || { echo "cannot read #$pr's change" >&2; exit 2; }
+  echo "verify #$pr: needs-human on $flagged; run your verify round on change $change, nothing was queued"
   exit 4
 fi
 
@@ -122,14 +155,16 @@ if [ $yes = 0 ] && [ -e "$board.orders.md" ]; then
   [ -z "$holds" ] || files_of
   while read -r hold; do
     if [ -n "$hold" ] && held_by "${hold#hold:}" "$files"; then
-      echo "held #$pr: $hold; nothing was queued"
+      kept=""
+      [ -z "$approved" ] || kept="its approval is kept, "
+      echo "held #$pr: $hold; ${kept}nothing was queued"
       exit 5
     fi
   done <<<"$holds"
 fi
 mode=$(jq -r '.merge_mode.mode // "none"' "$decisions" 2>/dev/null) || mode=none
 ask=""
-if [ $yes = 0 ]; then
+if [ $yes = 0 ] && [ -z "$approved" ]; then
   case $mode in
     all) ;;
     safe-only)
@@ -152,6 +187,5 @@ fi
 
 gh pr merge "$pr" --squash --auto >/dev/null || { echo "gh pr merge $pr --squash --auto failed" >&2; exit 2; }
 # A green PR can merge before the train's next poll: this marker makes the train track it, and so report the merge.
-state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
 { mkdir -p "$state" && : >"$state/queued-$pr"; } || echo "cannot tell the merge train about #$pr: its merge may go unreported" >&2
 echo "queued #$pr: auto-merge on; the merge train lands it"
