@@ -216,7 +216,7 @@ async function runSession(caller = "herr-nilsson-x", io?: (command: string) => v
 	return { call, calls: agent.calls, wdir, statuses, handlers: agent.handlers };
 }
 
-test("the run tool types the helper into the I/O shell, waits on the marker and returns the exit code and log tail", async () => {
+test("the run tool types the helper into the I/O shell, waits for its end and returns the exit code and log tail", async () => {
 	const { call, calls, wdir } = await runSession();
 	await call("wizard_plan", { op: "status", id: "1", status: "running" });
 	const ok = await call("wizard_run", { id: "1", command: "echo hello" });
@@ -586,6 +586,28 @@ test("a failed re-verify marks the step failed and takes the fix step flow", asy
 		await a.set(id, "done");
 	}
 	assert.deepEqual(w.statuses(), ["1 done", "2 done", "2a done", "3 pending"]);
+});
+
+test("the run tool returns only once the step no longer counts as running, not at its marker", async () => {
+	const { call, wdir } = await runSession();
+	const bin = tmpDir("wizard-bin-");
+	// widens the gap between step.sh's marker and the end of its `running` file, past the call's deadline
+	writeFileSync(join(bin, "rm"), '#!/bin/sh\ncase "$*" in *"/running") sleep 4 ;; esac\nPATH=${PATH#*:} exec rm "$@"\n', { mode: 0o755 });
+	const path = process.env.PATH;
+	process.env.PATH = `${bin}:${path}`;
+	try {
+		await call("wizard_plan", { op: "status", id: "1", status: "running" });
+		assert.match((await call("wizard_run", { id: "1", command: "true", timeout: 3 })).content[0].text, /^exit 0/);
+		assert.equal(existsSync(join(wdir, "running")), false);
+		// an abort in the gap: the step has not finished yet
+		const stop = new AbortController();
+		const run = call("wizard_run", { id: "1", command: "true" }, stop.signal);
+		while (!existsSync(join(wdir, "steps", "1.done"))) await new Promise((r) => setTimeout(r, 20));
+		stop.abort();
+		assert.match((await run).content[0].text, /^stopped waiting/);
+	} finally {
+		process.env.PATH = path;
+	}
 });
 
 test("a step left running is not taken as done or failed: after the re-verify, its own verify decides", async () => {
