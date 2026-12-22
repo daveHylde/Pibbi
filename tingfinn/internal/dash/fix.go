@@ -184,12 +184,7 @@ func (m *Model) paused() bool {
 func windowReset(at time.Time) time.Time {
 	path := os.Getenv("CAPACITY_USAGE")
 	if path == "" {
-		dir := os.Getenv("PI_CODING_AGENT_DIR")
-		if dir == "" {
-			home, _ := os.UserHomeDir() // none: no file
-			dir = filepath.Join(home, ".pi", "agent")
-		}
-		path = filepath.Join(dir, "usage-window.json")
+		path = filepath.Join(agentDir(), "usage-window.json")
 	}
 	var f struct {
 		ResetsAt int64 `json:"resets_at"`
@@ -202,4 +197,13 @@ func windowReset(at time.Time) time.Time {
 		return reset
 	}
 	return time.Time{}
+}
+
+// agentDir is pi's config directory.
+func agentDir() string {
+	if dir := os.Getenv("PI_CODING_AGENT_DIR"); dir != "" {
+		return dir
+	}
+	home, _ := os.UserHomeDir() // none: no files
+	return filepath.Join(home, ".pi", "agent")
 }

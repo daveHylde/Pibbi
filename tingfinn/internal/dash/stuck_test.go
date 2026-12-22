@@ -22,10 +22,16 @@ type org struct {
 	now       time.Time
 	decisions string
 	round     sessions.Round
+
+	answer    string // what the judge says
+	answerErr error
+	system    string   // and what it was told
+	prompts   []string // one per call
 }
 
 func newOrg(t *testing.T, ss ...sessions.Session) *org {
-	o := &org{t: t, now: time.Now(), decisions: filepath.Join(t.TempDir(), "o_r.decisions.json"), round: sessions.Round{Sessions: ss}}
+	o := &org{t: t, now: time.Now(), decisions: filepath.Join(t.TempDir(), "o_r.decisions.json"), round: sessions.Round{Sessions: ss},
+		answer: `{"verdict":"escalate","reason":"cannot tell"}`}
 	o.start()
 	return o
 }
@@ -36,6 +42,10 @@ func (o *org) start() {
 	*clock = o.now
 	o.m.now = func() time.Time { return o.now }
 	o.m.ov.decisions = o.decisions
+	o.m.askJudge = func(_ context.Context, system, prompt string) (string, error) {
+		o.system, o.prompts = system, append(o.prompts, prompt)
+		return o.answer, o.answerErr
+	}
 	o.m.ov.doc = &nilsson.Doc{Repo: "o/r", Kids: []nilsson.Kid{{Name: "spec7-owner", Issue: 7, Branch: "feat/7-x", State: "working"}}}
 	o.m.ov.tabs = map[string][]nilsson.Tab{"": {}}
 	o.m.ov.prs = []gh.OpenPR{}

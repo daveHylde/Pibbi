@@ -45,6 +45,8 @@ type watch struct {
 	worked  time.Time // when a session last worked or the plan was empty; zero = not since the board started
 	failed  time.Time // when a mail could not be sent; zero = the last one was
 
+	judging string // the session key the judge is asked about now; "" = none
+
 	prs map[int]prLook // a done session's open tab's PR → its state, as last looked up
 }
 

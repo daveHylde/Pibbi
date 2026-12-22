@@ -161,7 +161,7 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.C
 				continue
 			}
 		}
-		if !s.Unread.IsZero() && at.Sub(s.Unread) >= unreadAfter {
+		if !s.Unread.IsZero() && at.Sub(s.Unread) >= unreadAfter && !o.Judged.awaits(s.Unread, r.now) {
 			raise("unread", "unread mail for %s: the oldest for %d min", who, mins(at.Sub(s.Unread)))
 		}
 		if stopped {
@@ -186,7 +186,15 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.C
 				if log.Tool != "" {
 					last = fmt.Sprintf("; last tool call %d min ago: %s", mins(at.Sub(log.ToolAt)), log.Tool)
 				}
-				raise("stuck", "stuck %s: working, but no progress for %d min%s", who, mins(quiet), last)
+				said := ""
+				if !self { // his own shows on the board and bothers nobody: no call
+					var held bool
+					if held, said = m.judged(r, s, o, ps, quiet, paused, cmds); held {
+						r.keep(sessionProblem("stuck", s.Key()))
+						continue
+					}
+				}
+				raise("stuck", "stuck %s: working, but no progress for %d min%s%s", who, mins(quiet), last, said)
 			}
 		case o.State == "idle" && !asks && !self:
 			p, open := ps.open(pr)

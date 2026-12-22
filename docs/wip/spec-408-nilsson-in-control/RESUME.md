@@ -52,9 +52,8 @@ open in #399.
 
 ## State
 
-- Landed: #409, #410, #411, #423, #422, #424, #417, #425, #412, #426, #414, #418
+- Landed: #409, #410, #411, #423, #422, #424, #417, #425, #412, #426, #414, #418, #413
 - In progress: #419 (worktree `Pibbi.419-retro-measure`, subagent running)
-- In progress: #413 (worktree `Pibbi.413-haiku-judge`, subagent running)
 - Not started: #415, #416,  (in that order)
 
 ## Next

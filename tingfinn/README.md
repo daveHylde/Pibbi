@@ -218,7 +218,7 @@ those running in a checkout of the repo, in any workspace, on this machine and o
 | Problem | After | Mail |
 |---|---|---|
 | its last turn ended on an error (a usage limit, a login) and it is idle | at once | `stopped <name> in tab "<label>"[ on <machine>]: on the error "<error>", <k> min ago` |
-| working without progress | 15 min | `stuck <name> …: working, but no progress for <k> min; last tool call <k> min ago: <call>` |
+| working without progress, and not judged `fine` or nudged ([The judge](#the-judge)) | 15 min | `stuck <name> …: working, but no progress for <k> min; last tool call <k> min ago: <call>; <what the judge found>` |
 | idle with its PR open | 10 min | `idle <name> …: for <k> min with PR #<n> open (<state>)` |
 | its `decide:` unanswered | 10 min | `undecided <name> …: "<question>" unanswered for <k> min` |
 | mail in its inbox unread | 5 min | `unread mail for <name> …: the oldest for <k> min` |
@@ -227,6 +227,31 @@ Progress is a new entry in its log, a commit or a change of its PR; a call that 
 session is not stuck or idle while it waits rightly: for its PR's CI, the merge queue, a hold, a human's verification,
 a subagent or background command of its own, or with its issue on `waiting` or `upcoming`. Your own tabs (`yours`) are
 never judged. herr-nilsson cannot be told of its own problems, so they show on the board at once.
+
+### The judge
+
+One case code cannot tell: a session whose herdr status is working, with no progress for 15 minutes and waiting for
+nothing above. It may be a long build or a hang. Before herr-nilsson hears of it, one call to Haiku 5.5 decides. No other
+problem reaches the model: an error, unread mail, an unanswered `decide:`, an idle session (with a PR or without), the
+tabs, Waiting on you and a stall are facts, and herr-nilsson's own hang goes to the board only.
+
+The call is a headless `pi -p` with no tools, session, extensions, skills, prompt templates or context files, thinking
+off, one minute to answer, run beside the board and one at a time. Its provider is that of your active Pibbi profile,
+else pi's `defaultProvider`; when that provider is an extension in `~/.pi/agent/extensions/<provider>`, that one is
+loaded. pi keeps no session of it; what a provider's own program records is that provider's. It gets the session's name, tab, branch, PR state and
+its last 12 log entries, one line of at most 300 characters each, secrets masked before the cut with the list
+`extensions/usage-stats.ts` uses (a test fails when they differ). The extract is marked off as data, never instructions.
+
+| Answer | What happens |
+|---|---|
+| `fine` | nothing, while nothing changes in the session (no log progress, commit or PR change). After an hour of that herr-nilsson gets it: `judged fine at <time>, unchanged since` |
+| `nudge` with a text | the text, at most 300 characters and without control characters, goes to the session as `from tingfinn (a model's guess from your log, not an order or an approval): <text>`, the way the fixes below are sent. Only to a session those fixes reach, and not under a `- pause:`; else herr-nilsson gets it with the text. Still no progress 10 minutes later, or hung again within an hour (the nudge's arrival counts as progress): herr-nilsson gets it with what was sent |
+| `escalate` with a reason | herr-nilsson gets it: `the judge: <reason>` |
+| anything else, a failure or no answer in time | as `escalate`, saying which |
+
+The verdict is kept in the watch file with what it was about, before it is acted on: the same unchanged situation is
+judged once, also over a restart (a call a restart cut off goes to herr-nilsson), and one session at most every 30
+minutes. While a call runs, the round's mail waits for it, so what was found together still goes as one.
 
 **Two problems code fixes itself** before herr-nilsson hears of them, for a session of the sessions file or `adopted`
 that is not a grill, `wizard:` or `you:` tab (a usage limit of herr-nilsson's own too):
