@@ -73,9 +73,10 @@ func TestTheMasksAreTheUsageStatisticsOnes(t *testing.T) {
 		t.Errorf("the masks differ from usage-stats.ts:\n%q\nwant\n%q", secretMasks, want)
 	}
 	for in, out := range map[string]string{
-		"curl -H 'bearer abc' //u:pw@host":             "curl -H 'Bearer *** //u:***@host",
+		"curl -H 'bearer abc' //u:pw@host":             "curl -H 'Bearer ***' //u:***@host",
 		"API_KEY=\"a b\" mysql -ppw --password  'x y'": "API_KEY=*** mysql -p*** --password  ***",
 		"sk-abc123": "sk-***",
+		`{"a":"X_KEY=abc","token":"q r"}`: `{"a":"X_KEY=***","token":***}`,
 		`{"accessToken": "a\"b c"} {\"secret\": \"d e\"}`: `{"accessToken": ***} {\"secret\": ***}`,
 		`token: Bearer abc, api_key: ghp_x jo@example.no`: `token: *** api_key: *** <address>`,
 		`grep 'key:' f; DB_PASSWORD='hunter2' run`:        `grep 'key:' f; DB_PASSWORD=*** run`,

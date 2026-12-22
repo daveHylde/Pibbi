@@ -281,7 +281,7 @@ test("a tool_error detail is the command, else the first string field, else JSON
 
 test("a tool_error detail masks every listed secret shape, before the cut", () => {
 	const cases: Array<[string, string]> = [
-		["curl -H 'Authorization: Bearer abc.def'", "curl -H 'Authorization: Bearer ***"],
+		["curl -H 'Authorization: Bearer abc.def'", "curl -H 'Authorization: Bearer ***'"],
 		["git clone https://dave:hunter2@github.com/x/y", "git clone https://dave:***@github.com/x/y"],
 		["echo ghp_abc123", "echo ghp_***"],
 		["echo gho_abc123", "echo gho_***"],
@@ -363,6 +363,40 @@ test("a quote after a colon does not hide a later command's secret from its mask
 				const command = `grep ${before} f; ${shape(quote, value)}`;
 				assert.doesNotMatch(maskSecrets(command), /zq7|wv8/, command);
 			}
+});
+
+test("a command secret that ends a JSON string hides it and the next key's value", () => {
+	const commands = [
+		"curl -H Authorization: Bearer zq7wv8",
+		"X_KEY=zq7wv8",
+		"psql --password zq7wv8",
+		"psql --password=zq7wv8",
+		"mysql -pzq7wv8",
+		"git clone https://u:zq7wv8@host/r",
+	];
+	const escaped = (json: string) => JSON.stringify(json).slice(1, -1);
+	for (const command of commands) {
+		const compact = JSON.stringify({ headers: { a: command }, password: "q r s" });
+		const jsons = [
+			compact,
+			JSON.stringify({ a: command, password: "q r s" }),
+			JSON.stringify({ a: [command], password: "q r s" }),
+			`{"a": "${command}", "password": "q r s"}`,
+			escaped(compact),
+			escaped(escaped(compact)),
+		];
+		for (const json of jsons) assert.doesNotMatch(maskSecrets(json), /zq7|wv8|q r|r s/, json);
+	}
+});
+
+test("a command secret with a quote inside its shell word is masked whole", () => {
+	masksTo([
+		['X_KEY=abc"def"', 'X_KEY=***"'],
+		['psql --password abc"def db', "psql --password *** db"],
+		["mysql -pabc'def db", "mysql -p*** db"],
+		['Bearer "abc"', 'Bearer ***"'],
+		['curl -H "Authorization: Bearer abc"', 'curl -H "Authorization: Bearer ***"'],
+	]);
 });
 
 test("a quote right after a bare key's colon opens no value", () => {
