@@ -171,7 +171,9 @@ func checkCounts(counts []stateCount) (done, total int) {
 }
 
 // OpenPRs lists up to 100 open pull requests, oldest first, and when the last
-// merged ones (up to 100) merged.
+// merged ones (up to 100) merged. When only the read of the labels of closing
+// issues in other repos fails, both lists come back with the error, and no PR
+// is flagged from such an issue; any other error returns neither.
 func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, []time.Time, error) {
 	var data struct {
 		Repository struct {
@@ -261,7 +263,7 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, []time.Time, error) {
 	}
 	flagged, err := c.needsHuman(ctx, elsewhere)
 	if err != nil {
-		return nil, nil, err
+		err = fmt.Errorf("labels of closing issues in other repos: %w", err)
 	}
 	var merged []time.Time
 	for _, n := range data.Repository.Merged.Nodes {
@@ -324,7 +326,7 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, []time.Time, error) {
 		}
 		out = append(out, p)
 	}
-	return out, merged, nil
+	return out, merged, err
 }
 
 // needsHuman says which of the issues with these ids are labelled needs-human.
