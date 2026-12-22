@@ -19,8 +19,7 @@ const boardQuery = `query($owner:String!,$name:String!,$number:Int!,$after:Strin
 	`projectV2(number:$number){fields(first:50){nodes{... on ProjectV2SingleSelectField{name}}} items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{` +
 	`fieldValueByName(name:"Priority"){... on ProjectV2ItemFieldSingleSelectValue{name}} content{... on Issue{` +
 	`number title state repository{nameWithOwner} parent{number} subIssuesSummary{total completed} ` +
-	`labels(first:100){nodes{name}} blockedBy(first:50){nodes{number state repository{nameWithOwner}}} subIssues(first:50){nodes{number title state ` +
-	`issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue{name field{... on IssueFieldSingleSelect{name}}}}}}} ` +
+	`labels(first:100){nodes{name}} blockedBy(first:50){nodes{number state repository{nameWithOwner}}} subIssues(first:50){nodes{number title state}} ` +
 	`issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue{name field{... on IssueFieldSingleSelect{name}}}}}}}}}}}}`
 
 type labels struct {
@@ -64,10 +63,9 @@ type boardIssue struct {
 	} `json:"blockedBy"`
 	SubIssues struct {
 		Nodes []struct {
-			Number           int         `json:"number"`
-			Title            string      `json:"title"`
-			State            string      `json:"state"`
-			IssueFieldValues fieldValues `json:"issueFieldValues"`
+			Number int    `json:"number"`
+			Title  string `json:"title"`
+			State  string `json:"state"`
 		} `json:"nodes"`
 	} `json:"subIssues"`
 	IssueFieldValues fieldValues `json:"issueFieldValues"`
@@ -110,7 +108,8 @@ func (f fields) priority() bool {
 
 // PriorityBoard reads the project's issue items, in pages of 100: each of
 // this repo's issues with its Priority (the issue field, else the project's
-// field of that name), parent and sub-issue progress, then the sub-issues not on the project, from their parents.
+// field of that name), parent and sub-issue progress, then the sub-issues not on the project, from their parents
+// and without a Priority: asking for it made a page cost 54 points of GitHub's hourly 5,000.
 func (c *Client) PriorityBoard(ctx context.Context) ([]forge.Issue, error) {
 	if c.Project == 0 {
 		n, err := c.boardProject(ctx)
@@ -186,8 +185,7 @@ func (c *Client) PriorityBoard(ctx context.Context) ([]forge.Issue, error) {
 			}
 			for _, s := range b.SubIssues.Nodes {
 				i.Subs = append(i.Subs, s.Number)
-				subs = append(subs, forge.Issue{Number: s.Number, Title: s.Title, Open: s.State == "OPEN", Parent: b.Number,
-					Priority: s.IssueFieldValues.priority(), PriorityField: field})
+				subs = append(subs, forge.Issue{Number: s.Number, Title: s.Title, Open: s.State == "OPEN", Parent: b.Number, PriorityField: field})
 			}
 			add(i)
 		}

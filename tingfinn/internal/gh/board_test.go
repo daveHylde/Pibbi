@@ -148,10 +148,10 @@ func TestPriorityBoardProjectField(t *testing.T) {
 }
 
 // Every issue says whether its repo has a Priority field, on issues or on the
-// project; a sub-issue off the board keeps its issue field's Priority.
+// project; a sub-issue's own Priority is not asked for, which cost 54 points a page.
 func TestPriorityBoardNamesThePriorityField(t *testing.T) {
 	item := `{"content":{"number":1,"title":"Spec","state":"OPEN","repository":{"nameWithOwner":"o/r"},` +
-		`"subIssues":{"nodes":[{"number":2,"title":"Sub","state":"OPEN","issueFieldValues":{"nodes":[{"name":"Low","field":{"name":"Priority"}}]}}]}}}`
+		`"subIssues":{"nodes":[{"number":2,"title":"Sub","state":"OPEN"}]}}}`
 	for name, c := range map[string]struct {
 		issue, project string
 		want           bool
@@ -167,8 +167,11 @@ func TestPriorityBoardNamesThePriorityField(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(got) != 2 || got[0].PriorityField != c.want || got[1].PriorityField != c.want || got[1].Priority != "Low" {
+		if len(got) != 2 || got[0].PriorityField != c.want || got[1].PriorityField != c.want {
 			t.Errorf("%s: %+v", name, got)
+		}
+		if n := strings.Count(f.calls[1], "issueFieldValues("); n != 1 {
+			t.Errorf("issueFieldValues asked for %d times, want once, for the items only: %s", n, f.calls[1])
 		}
 		if strings.Contains(f.calls[1], "field(name:") {
 			t.Errorf("a project is asked for its fields: %s", f.calls[1])

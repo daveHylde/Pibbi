@@ -63,7 +63,7 @@ type Env = NodeJS.ProcessEnv;
 const LONG_WAIT = 600_000;
 /** A waiter that asks asks every few seconds; a silent one (stopped, or gone on to run) is passed over. */
 export const SILENT = 30_000;
-const REFRESH = 60_000;
+const REFRESH = 240_000;
 /** An order older than this counts as unreadable. */
 const TOO_OLD = 600_000;
 const SPEC_OWNER = /^spec(\d+)(?:-[\w.-]+)?-owner$/;
