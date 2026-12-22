@@ -197,19 +197,22 @@ test("a host lazyGroups list still wins over the lean default", () => {
 test("enable_tools says, in its description and its result, what to do when the tool is missing", async () => {
 	const { tools, enable } = load();
 	const { description } = tools.find((t) => t.name === "enable_tools");
-	expect(description).toContain("call again for the same group and write nothing after it");
+	expect(description).toContain("call again for the same group, then end your turn");
 	expect(description).not.toContain("next request");
 	const first = await enable("todo");
-	expect(first.content[0].text).toContain("call enable_tools for todo again and write nothing after it");
+	expect(first.content[0].text).toContain("call enable_tools for todo again, then end your turn");
 	expect(first.terminate).toBeUndefined();
 });
 
-test("a second enable_tools for an unused group ends the run, and one prompt follows once it settles", async () => {
+// Not `terminate`: claude-bridge's query then waits for the result, and the prompt joins it with the same tool list.
+test("a second enable_tools for an unused group asks the agent to end its turn, and one prompt follows", async () => {
 	const { enable, settle, sent } = load();
 	await enable("todo");
 	await enable("web");
-	expect((await enable("todo")).terminate).toBe(true);
-	expect((await enable("web")).terminate).toBe(true);
+	for (const result of [await enable("todo"), await enable("web")]) {
+		expect(result.content[0].text).toContain("End your turn now");
+		expect(result.terminate).toBeUndefined();
+	}
 	expect(sent).toEqual([]);
 	settle();
 	expect(sent).toEqual(["The tools you enabled are ready: todo, web_fetch, web_search, get_search_content. Continue."]);
@@ -217,14 +220,14 @@ test("a second enable_tools for an unused group ends the run, and one prompt fol
 	expect(sent.length).toBe(1);
 });
 
-test("a group enabled once, or one whose tool was called since, sends nothing and ends no run", async () => {
+test("a group enabled once, or one whose tool was called since, sends nothing", async () => {
 	const { fire, enable, settle, sent } = load();
 	await enable("todo");
 	settle();
 	// A new run starts the count again.
-	expect((await enable("todo")).terminate).toBeUndefined();
+	await enable("todo");
 	fire("tool_call", { toolName: "todo", input: {} });
-	expect((await enable("todo")).terminate).toBeUndefined();
+	await enable("todo");
 	settle();
 	expect(sent).toEqual([]);
 });
@@ -242,10 +245,9 @@ test("a tool that turns out to work after the second call cancels the prompt, an
 	expect(sent).toEqual([]);
 });
 
-test("without a UI the second call ends nothing, and the result says to go on without the tool", async () => {
+test("without a UI no prompt follows, and the result says to go on without the tool", async () => {
 	const { enable, settle, sent } = load();
 	for (const result of [await enable("todo", false), await enable("todo", false)]) {
-		expect(result.terminate).toBeUndefined();
 		expect(result.content[0].text).toContain("do without it and say so");
 		expect(result.content[0].text).not.toContain("again");
 	}
@@ -253,12 +255,14 @@ test("without a UI the second call ends nothing, and the result says to go on wi
 	expect(sent).toEqual([]);
 });
 
-test("a group with no tool to wait for never ends the run", async () => {
+test("a group with no tool to wait for is never waited for", async () => {
 	host({ toolGroups: { extra: { tools: ["none_*"], about: "x" } } });
 	try {
-		const { enable } = load();
+		const { enable, settle, sent } = load();
 		await enable("extra");
-		expect((await enable("extra")).terminate).toBeUndefined();
+		await enable("extra");
+		settle();
+		expect(sent).toEqual([]);
 	} finally {
 		host({});
 	}
