@@ -37,6 +37,7 @@
 - Done: #503 (always-on rules budget raised from 5600 to 6000 B; name it in the PR body)
 - Done: #508
 - Done: #509
+- In progress: #504 (worktree `Pibbi.504-withdrawal-closes-card`, Implementer building)
 
 ## For the fix round after the review
 
