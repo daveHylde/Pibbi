@@ -1,6 +1,6 @@
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { isKeyRelease, Key, matchesKey } from "@earendil-works/pi-tui";
-import { defineMenu, runLiveChoice, runMenu } from "@narumitw/pi-tui-kit";
+import { defineMenu, runEditor, runLiveChoice, runMenu } from "@narumitw/pi-tui-kit";
 import { sanitizeTerminalText } from "@narumitw/pi-tui-kit/terminal-text";
 import type { WorkflowOwner } from "./command-configuration.js";
 import type { StarshipCommandOptions } from "./commands.js";
@@ -48,7 +48,6 @@ const SAVE_CURRENT = "save-current";
 const NEW_PROFILE = "new-profile";
 class FlowEnded extends Error {}
 
-/** Profiles are independent copies. Only applyCandidate may replace active settings. */
 export async function showProfiles(
   ctx: ExtensionCommandContext,
   options: StarshipCommandOptions,
@@ -67,7 +66,6 @@ export async function showHistory(
   return browseDocuments(ctx, options, owner, applyCandidate, "history");
 }
 
-/** Reusable by reviewed preset/Gist candidates; never writes the active file. */
 export async function saveAsProfile(
   ctx: ExtensionCommandContext,
   options: StarshipCommandOptions,
@@ -332,12 +330,19 @@ async function editProfile(
     if (!repair) return original;
   }
   while (flow.current()) {
-    // Pi's editor has no signal or public dismissal API. Drain it, then reject
-    // stale completion. The owner abort listener clears the footer immediately.
-    const edited = await flow.dialog(() => ctx.ui.editor(`Edit profile: ${safe(original.name)}`, draft));
+    const edited = await flow.dialog(() =>
+      runEditor(ctx, {
+        title: `Edit profile: ${safe(original.name)}`,
+        prefill: draft,
+        externalEditorCommand: options.getExternalEditorCommand?.(),
+        handoff: options.editorHandoff,
+        signal: flow.signal,
+        isCurrent: flow.current,
+      }),
+    );
+    if (edited.kind !== "submitted") return edited.kind === "closed" && edited.reason === "back" ? original : "close";
     flow.ensure(original);
-    if (edited === undefined) return original;
-    draft = edited;
+    draft = edited.value;
     const candidate = candidateFor(options, draft);
     flow.preview(candidate.loaded);
     const action = await actionScreen(ctx, flow, {
@@ -407,16 +412,12 @@ async function applyReviewedCandidate(
     loaded,
     {
       signal: flow.signal,
-      // The shared commit policy captures the active revision before applying.
-      // A successful apply changes it; session ownership must remain valid after it.
       isCurrent: () => !flow.signal.aborted && flow.sessionCurrent(),
       isSessionCurrent: flow.sessionCurrent,
     },
     () => flow.ensure(document),
     document.name,
   );
-  // Only this operation may advance the loaded revision. Other awaits must keep
-  // the reviewed active revision; failed or cancelled applies cannot adopt it.
   if (result === "applied") flow.adoptAppliedRevision();
   flow.ensure(document);
   flow.preview(undefined);
@@ -618,9 +619,6 @@ function createFlow(ctx: ExtensionCommandContext, options: StarshipCommandOption
   const clearPreview = () => {
     if (!previewOwned) return;
     previewOwned = false;
-    // The session owner, not a captured footer snapshot, decides whether cleanup
-    // can touch the UI, even after command cancellation. Runtime lifecycle
-    // cleanup owns a replaced session.
     if (owner.isSessionCurrent?.() ?? owner.isCurrent()) {
       try {
         options.preview?.(undefined, ctx);
@@ -677,11 +675,8 @@ function createFlow(ctx: ExtensionCommandContext, options: StarshipCommandOption
     },
     async dialog<Value>(run: () => Promise<Value>): Promise<Value> {
       ensure();
-      // Native dialogs collapse Escape and Ctrl+C into one result. Observe only
-      // hard cancellation; never consume, rewrite, or forward editor content.
       const unsubscribe = ctx.ui.onTerminalInput((data) => {
         if (!isKeyRelease(data) && matchesKey(data, Key.ctrl("c"))) {
-          // Abort after native input dispatch, before its promise continuation.
           // Synchronous abort could restore focus and leak this key to Pi's editor.
           queueMicrotask(() => controller.abort());
         }
