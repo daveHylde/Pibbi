@@ -49,7 +49,7 @@ func (m *Model) remindCmd() tea.Cmd {
 	key, since, what := "", time.Time{}, ""
 	if d := m.ov.doc; d != nil && len(d.Waiting) > 0 {
 		w := d.Waiting[0]
-		key, since, what = w.Machine+"\x00"+w.Tab+"\x00"+w.What, w.Since, w.What
+		key, since, what = w.Machine+"\x00"+w.Tab+"\x00"+w.Text(), w.Since, w.Text()
 	}
 	if !m.rem.due(key, since, m.now(), m.Remind) {
 		return nil

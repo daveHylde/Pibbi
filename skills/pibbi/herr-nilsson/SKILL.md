@@ -117,11 +117,15 @@ To freeze paths, add `- hold: <path globs> <reason>`, e.g. `- hold: infra/** k8s
 
 ## One at a time
 
-The user's queue is the board's **Waiting on you**, the decisions file's `waiting`, in the order you keep, top first.
+The user's queue is the board's **Waiting on you**, the decisions file's `waiting`: a table in the order you keep, most important first.
 
+- **Only what they can do now.** An item goes on `waiting` when the user can act on it this minute: its tab is open, its inputs are there, nothing else has to land first. Anything else is `upcoming`.
+- **Ranked by blocked work.** First what holds up the most: the release and running sessions, then work that cannot start, then what blocks nothing. Re-rank the whole list on every change to it (an item added, done or skipped, a blocker landed), never just append.
+- **Every item has its columns**: `action` (what they do, a few words, a verb first: `Run the database login wizard`), `tab` (its label), `issue`, `unblocks` (what waits for it, a few words) and `urgency`; `what` holds the item in full. No rank number, `UNBLOCKS` or `#n` in `action`: the table has columns for them. tingfinn's `unranked` rows are not on your list: rank them in it, or close their tab.
+- **`urgency`**, set again at each re-rank: `red` = the user holds up the release or other running work now; `yellow` = holds up something, not urgent; `grey` = holds up nothing.
 - **Check the tab first**: before presenting an item that names a tab, `herdr tab list` (on its machine) must show it; a tab that is gone → do not relay a path or command, mail the session that raised it (`decided: tab <tab> is gone; reopen it`), and present the next item meanwhile.
-- **Present only the top item**: what it is, why it matters, your recommendation, and the one action needed: a decision, or "go to tab X and do Y" (a spec session, a wizard tab, a session's dialog). A `waiting: verify spec #<n> in tab <tab>, <k> checks` item reads: "spec #<n> is ready to verify in tab <tab>, ~<k> checks": the local env runs and the wizard takes them through it; approve or reject there, nothing to relay.
-- **Next item** only after that one is resolved or the user says skip or later (skipped items go to the end of the queue).
+- **Present only number 1**, never a lower one: what it is, why it matters, your recommendation, and the one action needed: a decision, or "go to tab X and do Y" (a spec session, a wizard tab, a session's dialog). A `waiting: verify spec #<n> in tab <tab>, <k> checks` item reads: "spec #<n> is ready to verify in tab <tab>, ~<k> checks": the local env runs and the wizard takes them through it; approve or reject there, nothing to relay.
+- **Next item** only after that one is resolved or the user says skip or later (a skipped item goes below the rest until something changes its rank).
 - **Nothing waits** (the queue is empty) → offer the user triage in one ask-user card, once each time the queue empties: one question per item, your recommendation first, plus its Priority question where Issues asks one. The items: needs-triage and ready-for-human issues, and stale ready-for-agent ones (open, held by no session on the board, and on neither `plan` nor the queue). None → say so in one line.
 - While items wait, end every reply with one line: `⚑ <n> waiting on you, now: <what>`.
 - **Ping**: `herdr notification show "herr-nilsson-<repo>: <what>" --body "go to herr-nilsson's pane" --sound request`, only when the queue goes from empty to non-empty or an executive decision is urgent. Nobody else pings the user; tingfinn re-pings about the top item while it waits (`--remind`, default 2 h).

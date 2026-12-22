@@ -1,6 +1,7 @@
 package dash
 
 import (
+	"context"
 	"fmt"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
 	"sort"
@@ -46,6 +47,7 @@ type ovState struct {
 	capHold, busyCap bool
 
 	tabs     map[string][]nilsson.Tab // by machine label, "" = this machine
+	others   map[string][]nilsson.Tab // by machine label: tabs in other workspaces, read when a waiting row's tab is not in tabs
 	herdrErr map[string]string        // by machine label; "machines" = the machine list
 	prs      []gh.OpenPR
 	prsErr   string
@@ -76,6 +78,7 @@ type ovRow struct {
 	issue   int              // issue row
 	wait    *nilsson.Waiting // waiting-on-you row
 	head    bool             // a section header
+	mark    glyph            // a waiting row's urgency, first on its line; the selection keeps its colour
 }
 
 // hasBoard reports whether tingfinn was given a board file to read.
@@ -123,14 +126,20 @@ func (m *Model) ovFiles(force bool) bool {
 func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 	var cmds []tea.Cmd
 	h, repo, c, fb := m.herdr, m.repo, m.c, m.Forge
+	var waiting []nilsson.Waiting
+	if m.ov.doc != nil {
+		waiting = m.ov.doc.Waiting
+	}
 	if local && !m.ov.busyLocal {
 		m.ov.busyLocal = true
 		cmds = append(cmds, func() tea.Msg {
 			cx, cancel := ctx()
 			defer cancel()
 			tabs, err := h.Tabs(cx, "", repo)
+			others, ok := otherTabs(cx, h, "", tabs, err, waiting)
 			return applyMsg(func(m *Model) tea.Cmd {
 				m.ov.busyLocal = false
+				m.ovSetOthers("", others, ok)
 				m.ovSetTabs("", tabs, err)
 				return nil
 			})
@@ -147,8 +156,12 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 			ms, err := h.Machines(cx)
 			got := map[string][]nilsson.Tab{}
 			errs := map[string]error{}
+			others := map[string][]nilsson.Tab{}
 			for _, mc := range ms {
 				got[mc], errs[mc] = h.Tabs(cx, mc, repo)
+				if o, ok := otherTabs(cx, h, mc, got[mc], errs[mc], waiting); ok {
+					others[mc] = o
+				}
 			}
 			return applyMsg(func(m *Model) tea.Cmd {
 				m.ov.busyRemote = false
@@ -164,6 +177,8 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 				}
 				m.ovSetErr("machines", err)
 				for mc, tabs := range got {
+					o, ok := others[mc]
+					m.ovSetOthers(mc, o, ok)
 					m.ovSetTabs(mc, tabs, errs[mc])
 				}
 				m.ovRebuild()
@@ -227,6 +242,32 @@ func (m *Model) ovSetTabs(machine string, tabs []nilsson.Tab, err error) {
 		m.ov.tabs[machine] = tabs
 	}
 	m.ovRebuild()
+}
+
+// otherTabs is machine's tabs outside the repo's workspace, read only when a
+// waiting row names a tab that is not in tabs; ok false when not read.
+func otherTabs(cx context.Context, h nilsson.Herdr, machine string, tabs []nilsson.Tab, err error, waiting []nilsson.Waiting) ([]nilsson.Tab, bool) {
+	if err != nil {
+		return nil, false
+	}
+	for _, w := range waiting {
+		if w.Machine == machine && w.Tab != "" && nilsson.FindTab(tabs, w.Tab) == nil {
+			o, err := h.OtherTabs(cx, machine, tabs)
+			return o, err == nil
+		}
+	}
+	return nil, false
+}
+
+func (m *Model) ovSetOthers(machine string, tabs []nilsson.Tab, ok bool) {
+	if !ok {
+		delete(m.ov.others, machine)
+		return
+	}
+	if m.ov.others == nil {
+		m.ov.others = map[string][]nilsson.Tab{}
+	}
+	m.ov.others[machine] = tabs
 }
 
 // ovSetErr records herdr's error for key (a machine label), or clears it.
@@ -380,22 +421,6 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 			}
 		}
 	}
-	findTab := func(machine, label string) *nilsson.Tab {
-		for _, t := range m.ov.tabs[machine] {
-			if strings.EqualFold(t.Label, label) {
-				return &t
-			}
-		}
-		// pi renames a tab after its session title: fall back to the agent name in it
-		for _, t := range m.ov.tabs[machine] {
-			for _, a := range t.Agents {
-				if strings.EqualFold(a, label) {
-					return &t
-				}
-			}
-		}
-		return nil
-	}
 
 	// 0. Capacity; on the screen, the dashboard
 	if snap {
@@ -423,58 +448,13 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 
 	// 2. Waiting on you: the decisions file's items, top first, then what herdr shows
 	// live that it has not listed yet (blocked agents, open wizard tabs).
-	var waiting []nilsson.Waiting
-	if d != nil {
-		waiting = d.Waiting
-	}
-	live := m.liveWaiting(waiting)
-	if d != nil || len(live) > 0 {
-		if n := len(waiting) + len(live); n > 0 && !snap {
-			b.headSt(fmt.Sprintf("▶ Waiting on you · %d", n), waitSt)
-		} else {
-			b.head("Waiting on you")
-		}
-		if len(waiting) == 0 && len(live) == 0 {
-			b.line("wait-none", "nothing waits on you", okSt)
-		}
-		for i := range live {
-			lw := live[i]
-			place := fmt.Sprintf("[%d] %s", lw.tab.Pos, lw.tab.Label)
-			if lw.wait.Machine != "" {
-				place = lw.wait.Machine + " " + place
-			}
-			b.item(ovRow{key: "live-wait:" + lw.wait.Machine + ":" + lw.tab.ID, tab: lw.tab, wait: &lw.wait, machine: lw.wait.Machine},
-				"▶ "+place+": "+lw.wait.What, "live from herdr; not on the decisions file yet")
-		}
-		for i := range waiting {
-			wt := waiting[i]
-			t := findTab(wt.Machine, wt.Tab)
-			place := wt.Tab
-			if t != nil {
-				place = fmt.Sprintf("[%d] %s", t.Pos, t.Label)
-			} else {
-				place += " (no live tab)"
-			}
-			if wt.Machine != "" {
-				place = wt.Machine + " " + place
-			}
-			note := wt.Unblocks
-			if !wt.Since.IsZero() {
-				note = strings.TrimPrefix(note+" · waited "+relTime(wt.Since), " · ")
-			}
-			if wt.Mail != "" {
-				note = strings.TrimPrefix(note+" · from mail: "+wt.Mail, " · ")
-			}
-			b.item(ovRow{key: fmt.Sprintf("wait:%s:%s:%s", wt.Machine, wt.Tab, wt.What), tab: t, wait: &wt},
-				"▶ "+place+": "+wt.What, note)
-		}
-	}
+	ps := m.prSet()
+	m.waitingRows(b, d, ps, snap)
 
 	// 3. The priority board: each open issue with its session, PR and what it
 	// waits on; on the screen, Off board ends it with the sessions and PRs tied
 	// to no board issue. The snapshot adds Current activity and Upcoming (the
 	// plan steps and the PRs no tab has) for herr-nilsson.
-	ps := m.prSet()
 	act := m.activity(d, ps)
 	m.boardRows(b, d, ps, append([]actLine(nil), act...), snap)
 	if snap {
@@ -554,10 +534,7 @@ type liveWait struct {
 // liveWaiting is what herdr shows waiting on the user that listed does not
 // name by tab: tabs whose agent is blocked, and open wizard tabs.
 func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
-	named := map[string]bool{}
-	for _, w := range listed {
-		named[w.Machine+"\x00"+strings.ToLower(w.Tab)] = true
-	}
+	named := m.waitingTabs(listed)
 	machines := make([]string, 0, len(m.ov.tabs))
 	for mc := range m.ov.tabs {
 		machines = append(machines, mc)
@@ -566,7 +543,7 @@ func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
 	var out []liveWait
 	for _, mc := range machines {
 		for _, t := range m.ov.tabs[mc] {
-			if named[mc+"\x00"+strings.ToLower(t.Label)] {
+			if named[mc+"\x00"+t.ID] {
 				continue
 			}
 			var what string

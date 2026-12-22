@@ -256,16 +256,8 @@ func upRoot(d *nilsson.Doc, ps *prSet, n int) (upLine, bool) {
 		return nilsson.Kid{}, false
 	}
 	for _, w := range d.Waiting {
-		_, rest, wn := splitRefs(w.What)
-		if wn == 0 {
-			if k, ok := kidTitle(func(k nilsson.Kid) bool {
-				return k.Issue != 0 && (strings.EqualFold(k.Tab, w.Tab) || strings.EqualFold(k.Name, w.Tab))
-			}); ok {
-				wn = k.Issue
-			}
-		}
-		if wn == n {
-			l.g, l.title, l.note, l.pr = glyph{"▶", warnSt}, rest, "with you now", w.PR
+		if waitIssue(d, ps, w) == n {
+			l.g, l.title, l.note, l.pr = glyph{"▶", warnSt}, waitAction(w), "with you now", w.PR
 			if l.pr == 0 {
 				l.pr = issuePR(d, ps, n)
 			}

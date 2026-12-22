@@ -88,11 +88,19 @@ At the top, a dashboard of cards side by side, as many to a row as the pane hold
   the next to land, the last merged and pulled, and a yellow `⚠` for each PR with auto-merge on that the train's
   queue lacks.
 
-Then sections: **Waiting on you** (its heading highlighted with the count while anything waits), the **Priority
+Then sections: **Waiting on you** (its heading highlighted with the count while anything waits; below), the **Priority
 board**, **Off board**, **Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage`
 issues no kid holds. Issues that are not ready for an agent are herr-nilsson's to take you through; `ready-for-agent`
 ones go on the `plan`.
 
+- **Waiting on you**: a table, one line per item, never wrapped (a cell too long is cut with `…`; `i` shows the item in
+  full), in herr-nilsson's order, most important first: its rank, the **action**, the **tab** it is done in (`[2] kid-a`;
+  `ws2 [1] docs` in another workspace; `no live tab: <label>` when no workspace of its machine has it), the **task**
+  (`#n`, else its PR) and what it **unblocks**. A row starts with a block in its urgency's colour, kept while the row is
+  selected: red = you hold up the release or other running work now, yellow = holds up something, not urgent, grey =
+  holds up nothing; not set or unknown = no block. A narrow pane drops `unblocks` first, then cuts the tab and the
+  action. What tingfinn finds itself (a wizard tab, a blocked agent no item names) follows below an `unranked` line.
+  `snapshot` lists each item in full on one line instead.
 - **Priority board**: the repo's project board, the work we agreed on, with each session, PR and wait tied to its
   issue. The board is the repo's lowest-numbered open linked GitHub project (`--project <n>` picks another), read
   through the `forge.Board` interface (`internal/forge`) so a Gitea backend can replace GitHub. Its open issues with
@@ -164,7 +172,7 @@ Anything else shows on the board with a note, and goes to herr-nilsson once it o
 |---|---|---|
 | red `!`, `unaccounted: no owner` (no session, no Waiting row, not yours) | 2 min | `unaccounted tab "<label>"[ on <machine>]: agent <name>` (or `no agent`) |
 | `waits on you, not in Waiting on you` (a `wizard:` or `you:` tab, or a blocked agent, that no `waiting` row names) | 2 min | `tab "<label>"[ on <machine>] waits on the user (agent <name>), not in Waiting on you` (or `no agent`) |
-| `idle, not in Waiting on you` (a session idle, no open PR; never while the open PRs could not be read) | 10 min | `idle <name> in tab "<label>": no open PR, not in Waiting on you` |
+| `idle, not in Waiting on you` (a session idle, no open PR, its issue on neither `waiting` nor `upcoming`; never while the open PRs could not be read) | 10 min | `idle <name> in tab "<label>": no open PR, not in Waiting on you` |
 | `agent gone` (a session's tab without its agent) | 10 min | `agent gone from tab "<label>": its session is not in Waiting on you` |
 | `finished, close the tab` (its session is done or gone) | 2 min | the tab closed, on its machine, once its PR merged (its session's `pr`, else the tab's PR; an open PR, or one that could not be read, is looked up again every 2 min): a `done:` is not complete until its tab is gone. Until then `finished <name> in tab "<label>": done, its tab still open`; a close that fails mails why |
 
@@ -183,7 +191,8 @@ only.
 | `e` | Enqueue the PR: runs the merge-train skill's `ready-gate.sh --yes <N>` (beside `--train`'s script), your yes overriding the merge mode and a `- hold:`, and shows its outcome line (`queued`, `not-ready` with what is missing, `verify`) |
 | `x` | Dequeue the PR: turns auto-merge off (`gh pr merge <N> --disable-auto`), then sends `user: pulled #N off the train (auto-merge off); it is back with you` to the PR's owner |
 | `a` | Answer the waiting item: sends `user answers ▶ <tab>: <what>` and your answer to herr-nilsson |
-| `M` | Message herr-nilsson about the selected row: sends `user about <what it is> (<the row as shown>)`, then your message. It names the waiting item, PR, issue, kid or tab, so you need not retype which task you mean; with no row selected, your message goes as typed |
+| `i` | Show the waiting item in full: action, full text, urgency and what it means, tab, task with its title, PR, what it unblocks, how long it waited, its mail; any key closes it |
+| `M` | Message herr-nilsson about the selected row: sends `user about <what it is> (<the row as shown, a waiting item in full>)`, then your message. It names the waiting item, PR, issue, kid or tab, so you need not retype which task you mean; with no row selected, your message goes as typed |
 | `t` | Set the merge mode: writes `merge_mode` (the mode, set today) into the decisions file, then sends `user: merge mode <mode> (set in the decisions file)` to herr-nilsson |
 | `r`, `?`, `q` | Refresh, help, quit; with `--train`, quitting stops the train, asking first while PRs are queued; `ctrl+c` quits without asking |
 
@@ -214,7 +223,8 @@ herr-nilsson.
   "merge_mode": { "mode": "safe-only", "set_at": "2026-12-18" },
   "capacity": { "sessions_max": 5 },
   "waiting": [
-    { "machine": "", "tab": "herr-nilsson-name", "what": "approve the schema", "unblocks": "spec7-owner on #7",
+    { "machine": "", "tab": "herr-nilsson-name", "action": "Approve the schema", "urgency": "red", "issue": 7,
+      "what": "approve the schema: one new table, no data moved", "unblocks": "spec7-owner on #7",
       "since": "2026-12-18T09:00:00Z", "pr": 43, "mail": "spec7-owner 2026-12-18 schema question" }
   ],
   "upcoming": [
@@ -255,9 +265,18 @@ herr-nilsson.
   counts as unset), and with the board files the header shows the cap in force as `session cap <n>`, on the screen
   and on `snapshot`'s title line.
 - `waiting`: in priority order, top first: herr-nilsson puts the top one to you, one at a time, and the reminder
-  names only it. `pr`: the PR the item holds, if any (it then owns that PR). `tab` is the place to act (a row whose tab is not live reads `(no live tab)`): its label without herdr's `[N] ` prefix, or the name of an agent running in it, which still finds the tab after pi renames it after the session title (`herr-nilsson-<repo>`
-  for a decision asked in herr-nilsson's tab, the kid's tab, a `wizard:<slug>` or `you: <task>` tab). `since` shows as the row's age
-  (`waited …`) and the optional `mail` (sender, date, subject of the mail that raised the item) as `from mail: …`, so a stale row stands out.
+  names only it. Only `what` or `action` is required; an item with only `what` still shows, its leading `#n` as its task.
+  - `action`: what you do, in a few words. `what`: the item in full, shown in the action column when there is no
+    `action`. `unblocks`: what waits for it.
+  - `urgency`: `red` (you hold up the release or other running work now), `yellow` (holds up something, not urgent) or
+    `grey` (holds up nothing). Anything else shows no colour.
+  - `issue`: the ticket or spec it is tied to; without it, the `#n` that `what` leads with, else its tab's session's
+    issue, else the one its PR closes. `pr`: the PR the item holds, if any (it then owns that PR).
+  - `tab`: the place to act, in any workspace: its label (a `[N] ` prefix is ignored), or the name of an agent running in
+    it, which still finds the tab after pi renames it after the session title (`herr-nilsson-<repo>` for a decision asked
+    in herr-nilsson's tab, the kid's tab, a `wizard:<slug>` or `you: <task>` tab). `machine`: the herdr machine it is on.
+  - `since`: when it was raised; the full text and `snapshot` show the age. `mail`: sender, date and subject of the mail
+    that raised it, so a stale item can be traced.
 - `upcoming`: what will wait on you but cannot be acted on yet (session not built, wizard gated on other work), shown in
   `snapshot`'s **Upcoming** section, its count in the heading, one line per item that is cut to the pane, never
   wrapped (on the screen, an item's `short`, gate and afters show on its issue's Priority board line): the item's tickets in the accent, its title bold, then a dimmed note. It moves to `waiting` when
