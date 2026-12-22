@@ -138,8 +138,8 @@ func TestDashSections(t *testing.T) {
 		"ACTIONS  ●1", "● 3m ", " CI #42",
 		"PULL REQUESTS 3  ● train · safe-only", "⇶1  ◐0  ✘1  ⏸0  ✔0 today", "1 #42 Add feature  queued  an update from main", "! #44 Orphan       ready   needs an owner", "  #43 Fix bug      fix     failed CI",
 		"▶ Waiting on you · 1", "  approve the schema  [2] kid-a #5",
-		"Priority board     progress  session      PR",
-		"High · 1", "▶ #5 Overview tab  ●○○ 1/3  ● kid-a [2]  #43 CI ✗  with you: approve the",
+		"Priority board     done  session  PR",
+		"High · 1", "▶ #5 Overview tab  1/3   ● 2 r    ✘   with you: approve the",
 		"Medium · 1", "  #8 Docs pass\n",
 		"No priority · 1", "  #10 Someday",
 		"Off board · 2   PR  tab",
@@ -384,7 +384,7 @@ func TestDashEnqueueRunsTheGate(t *testing.T) {
 	m, _, h := overviewTest(t)
 	gate, log := fakeGate(t, "queued #43: CI green, no open threads", 0)
 	m.ReadyGate = gate
-	selectRow(t, m, "#43 CI ✗")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "e")
 	if !confirming(m) {
 		t.Fatal("enqueue did not ask")
@@ -401,7 +401,7 @@ func TestDashEnqueueRunsTheGate(t *testing.T) {
 	}
 
 	m.ReadyGate, _ = fakeGate(t, "not-ready #43: CI: build failing; 1 unresolved review threads", 1)
-	selectRow(t, m, "#43 CI ✗")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "e")
 	key(t, m, "y")
 	if !m.statusErr || m.status != "not-ready #43: CI: build failing; 1 unresolved review threads" {
@@ -409,7 +409,7 @@ func TestDashEnqueueRunsTheGate(t *testing.T) {
 	}
 
 	m.ReadyGate, _ = fakeGate(t, "", 2)
-	selectRow(t, m, "#43 CI ✗")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "e")
 	key(t, m, "y")
 	if !m.statusErr || !strings.Contains(m.status, "oops") {
@@ -417,7 +417,7 @@ func TestDashEnqueueRunsTheGate(t *testing.T) {
 	}
 
 	m.ReadyGate = ""
-	selectRow(t, m, "#43 CI ✗")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "e")
 	key(t, m, "y")
 	if !m.statusErr || !strings.Contains(m.status, "--train") {
@@ -615,14 +615,14 @@ func TestDashMessageGoesToHerrNilssonOnly(t *testing.T) {
 func TestDashMessageAboutRow(t *testing.T) {
 	m, _, h := overviewTest(t)
 	hn := claimBox(t, "herr-nilsson-r")
-	selectRow(t, m, "#43 CI ✗")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "M")
 	if s := screenText(m); !strings.Contains(s, "Message herr-nilsson-r about PR #43") {
 		t.Errorf("compose title does not name the row:\n%s", s)
 	}
 	key(t, m, "why red?")
 	key(t, m, "ctrl+s")
-	if got := inbox(t, hn); !strings.HasPrefix(got, "user about PR #43 (▶ #5 Overview tab ●○○ 1/3 ● kid-a [2] #43 CI ✗ with you: approve the schema)\n\nwhy red?\n\n") {
+	if got := inbox(t, hn); !strings.HasPrefix(got, "user about PR #43 (#5 Overview tab · 1/3 · kid-a [2] · #43 CI ✗ · with you: approve the schema)\n\nwhy red?\n\n") {
 		t.Errorf("M on a PR row did not send the PR's reference: %q", got)
 	}
 	selectRow(t, m, "approve the schema")
@@ -724,7 +724,7 @@ func TestDashMessageInboxes(t *testing.T) {
 func TestDashDanglingPRs(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	s := screenText(m)
-	for _, want := range []string{"! #44 Orphan       ready   needs an owner", "● kid-a [2]  #43 CI ✗"} {
+	for _, want := range []string{"! #44 Orphan       ready   needs an owner", "● 2 r    ✘"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -791,9 +791,9 @@ func TestDashReadsDecisionsAndSessionsFiles(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	s := screenText(m)
 	for _, want := range []string{
-		"  approve the schema  [2] kid-a",                                      // waiting, from the decisions file
-		"▶ #5 Overview tab  ●○○ 1/3  ● kid-a [2]  #43 CI ✗  with you: approve", // a kid, from the sessions file, on its board issue
-		"? Hotfix login  —  no tab  stray-fix",                                 // an adopted kid, from the decisions file
+		"  approve the schema  [2] kid-a",                         // waiting, from the decisions file
+		"▶ #5 Overview tab  1/3   ● 2 r    ✘   with you: approve", // a kid, from the sessions file, on its board issue
+		"? Hotfix login  —  no tab  stray-fix",                    // an adopted kid, from the decisions file
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("board missing %q:\n%s", want, s)
@@ -1190,7 +1190,7 @@ func TestDashFinishedSessionTabIsFlagged(t *testing.T) {
 	m.ov.tabs[""][1].Agents = nil
 	m.ov.tabs[""][1].Label = "kid-a"
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "● kid-a [2]  #43 CI ✗  with you: approve the schema · agent gone") {
+	if s := screenText(m); !strings.Contains(s, "● 2 r    ✘   with you: approve the schema · agent gone") {
 		t.Errorf("tab without its agent was not flagged:\n%s", s)
 	}
 }

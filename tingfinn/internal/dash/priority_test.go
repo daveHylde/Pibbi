@@ -238,8 +238,8 @@ func TestPriorityBoardStates(t *testing.T) {
 func TestPriorityBoardSnapshot(t *testing.T) {
 	m := boardModel(t)
 	m.ov.herdrErr = map[string]string{"Remote": "unreachable"}
-	all := screenLines(m.ovRows(130, true))
-	for _, want := range []string{"Priority board", "#2481 Secrets spec", "Off board ·", "grill wizard-sessions", "Current activity", "Upcoming ·", "Open PRs"} {
+	all := screenLines(m.ovRows(400, true))
+	for _, want := range []string{"Priority board", "#2481 Secrets spec", "spec3117-owner [4] · #3205 CI ✗", "Off board ·", "grill wizard-sessions", "Current activity", "Upcoming ·", "Open PRs"} {
 		if !strings.Contains(all, want) {
 			t.Errorf("snapshot lacks %q:\n%s", want, all)
 		}

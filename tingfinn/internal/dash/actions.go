@@ -88,10 +88,14 @@ var actions = []action{
 					}})
 			})
 		}},
-	{key: "i", hint: "full text", label: "Show the waiting item in full: nothing in the table is cut there",
-		when: func(r ovRow) bool { return r.wait != nil },
+	{key: "i", hint: "full text", label: "Show the waiting item or board line in full: nothing is cut there",
+		when: func(r ovRow) bool { return r.wait != nil || r.full != nil },
 		run: func(m *Model, r ovRow) tea.Cmd {
-			m.modal = &waitModal{lines: m.waitDetail(r)}
+			if r.wait == nil {
+				m.modal = &waitModal{title: "Priority board", lines: r.full}
+			} else {
+				m.modal = &waitModal{title: "Waiting on you", lines: m.waitDetail(r)}
+			}
 			return nil
 		}},
 	{key: "M", hint: "message herr-nilsson", label: "Message herr-nilsson about the selected row, in a box for more lines", noRow: true,
@@ -175,7 +179,7 @@ func (m *Model) messageAbout() tea.Cmd {
 
 // rowRef names the row a message to herr-nilsson is about: what it is (a
 // waiting item, PR, issue, kid or tab, with its machine) and the row as shown,
-// a waiting item in full.
+// a waiting item or board line in full.
 // "" for a row that is none of these.
 func rowRef(r ovRow) string {
 	var what string
@@ -202,8 +206,15 @@ func rowRef(r ovRow) string {
 	if r.from > 0 {
 		shown = ansi.TruncateLeft(ansi.Strip(shown), r.from, "")
 	}
-	if r.wait != nil {
+	switch {
+	case r.wait != nil:
 		shown = r.wait.Text() // the table cuts it
+	case r.full != nil: // the board's cells leave names out
+		var full []string
+		for _, f := range r.full {
+			full = append(full, f[1])
+		}
+		shown = joinNote(full...)
 	}
 	return clean1(what) + " (" + oneLine(clean1(shown)) + ")"
 }
