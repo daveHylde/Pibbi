@@ -142,6 +142,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 			defer cancel()
 			tabs, err := h.Tabs(cx, "", repo)
 			others, ok := otherTabs(cx, h, "", tabs, err, waiting)
+			readPrompts(cx, h, "", tabs, others, waiting)
 			return applyMsg(func(m *Model) tea.Cmd {
 				m.ov.busyLocal = false
 				m.ovSetOthers("", others, ok)
@@ -167,6 +168,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 				if o, ok := otherTabs(cx, h, mc, got[mc], errs[mc], waiting); ok {
 					others[mc] = o
 				}
+				readPrompts(cx, h, mc, got[mc], others[mc], waiting)
 			}
 			return applyMsg(func(m *Model) tea.Cmd {
 				m.ov.busyRemote = false
@@ -263,6 +265,27 @@ func otherTabs(cx context.Context, h nilsson.Herdr, machine string, tabs []nilss
 		}
 	}
 	return nil, false
+}
+
+// readPrompts reads whether something is open for the user in machine's tabs
+// that waiting names, and in the repo's wizard tabs.
+func readPrompts(cx context.Context, h nilsson.Herdr, machine string, tabs, others []nilsson.Tab, waiting []nilsson.Waiting) {
+	want := map[string]bool{}
+	for _, t := range tabs {
+		want[t.ID] = isWizardTab(t.Label)
+	}
+	for _, w := range waiting {
+		if w.Machine != machine || w.Tab == "" {
+			continue
+		}
+		if t := nilsson.FindTab(tabs, w.Tab); t != nil {
+			want[t.ID] = true
+		} else if t := nilsson.FindTab(others, w.Tab); t != nil {
+			want[t.ID] = true
+		}
+	}
+	h.ReadPrompts(cx, machine, tabs, want)
+	h.ReadPrompts(cx, machine, others, want)
 }
 
 func (m *Model) ovSetOthers(machine string, tabs []nilsson.Tab, ok bool) {
@@ -539,7 +562,8 @@ type liveWait struct {
 }
 
 // liveWaiting is what herdr shows waiting on the user that listed does not
-// name by tab: tabs whose agent is blocked, and open wizard tabs.
+// name by tab: tabs whose agent is blocked, and wizard tabs, but for one read
+// to have nothing open.
 func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
 	named := m.waitingTabs(listed)
 	machines := make([]string, 0, len(m.ov.tabs))
@@ -555,7 +579,7 @@ func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
 			}
 			var what string
 			switch {
-			case isWizardTab(t.Label):
+			case isWizardTab(t.Label) && t.Prompt != nilsson.PromptNone:
 				what = "run the wizard"
 			case t.Status == "blocked":
 				what = "blocked, waits on you"

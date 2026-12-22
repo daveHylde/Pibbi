@@ -245,7 +245,10 @@ func (bd *boardData) line(i *forge.Issue, prefix string) boardLine {
 		l.r.pr, l.r.queued = p.Number, bd.ps.queued[p.Number]
 	}
 	if w, ok := bd.waits[i.Number]; ok {
-		l.mark, l.hint = glyph{"▶", warnSt}, joinNote("with you: "+w, l.hint)
+		if strings.HasPrefix(w, withYou) {
+			l.mark = glyph{"▶", warnSt}
+		}
+		l.hint = joinNote(w, l.hint)
 	}
 	return l
 }
@@ -295,8 +298,12 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 	}
 	for _, w := range d.Waiting {
 		if n := waitIssue(d, ps, w); n != 0 {
-			if _, ok := bd.waits[n]; !ok {
-				bd.waits[n] = waitAction(w)
+			hint := withYou + waitAction(w)
+			if m.notReady(w) != "" {
+				hint = "not ready for you: " + waitAction(w)
+			}
+			if old, ok := bd.waits[n]; !ok || !strings.HasPrefix(old, withYou) && strings.HasPrefix(hint, withYou) {
+				bd.waits[n] = hint
 			}
 		}
 	}

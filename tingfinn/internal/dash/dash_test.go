@@ -137,7 +137,7 @@ func TestDashSections(t *testing.T) {
 	for _, want := range []string{
 		"ACTIONS  ●1", "● 3m ", " CI #42",
 		"MERGE TRAIN  ● running", "■ safe-only · queues low-risk only", "⇶ 1 queued · next #42", "✔ merged #40 · now",
-		"▶ Waiting on you · 1", "#  action              tab        task  unblocks", "1  approve the schema  [2] kid-a  #5    kid-a on #5",
+		"▶ Waiting on you · 1", "  approve the schema  [2] kid-a #5",
 		"Priority board     progress  session      PR",
 		"High · 1", "▶ #5 Overview tab  ●○○ 1/3  ● kid-a [2]  #43 CI ✗  with you: approve the",
 		"Medium · 1", "  #8 Docs pass\n",
@@ -547,7 +547,7 @@ func TestDashLiveWaiting(t *testing.T) {
 		{ID: "w:t5", Pos: 5, Label: "kid-c", Status: "working", Agents: []string{"kid-c"}},
 	}, nil)
 	s := screenText(m)
-	for _, want := range []string{"1  approve the schema              [2] kid-a", "unranked: found by tingfinn", "–  kid-b is blocked, waits on you  [3] kid-b", "–  run the wizard                  [4] wizard: gh-secret"} {
+	for _, want := range []string{"  approve the schema              [2] kid-a", "  kid-b is blocked, waits on you  [3] kid-b", "  run the wizard                  [4] wizard: gh-secret"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -730,7 +730,7 @@ func TestDashReadsDecisionsAndSessionsFiles(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	s := screenText(m)
 	for _, want := range []string{
-		"1  approve the schema  [2] kid-a",                                     // waiting, from the decisions file
+		"  approve the schema  [2] kid-a",                                      // waiting, from the decisions file
 		"▶ #5 Overview tab  ●○○ 1/3  ● kid-a [2]  #43 CI ✗  with you: approve", // a kid, from the sessions file, on its board issue
 		"? Hotfix login  —           no tab  stray-fix",                        // an adopted kid, from the decisions file
 	} {
@@ -753,7 +753,7 @@ func TestDashReadsDecisionsAndSessionsFiles(t *testing.T) {
 // A missing board file renders as empty, not as an error.
 func TestDashMissingBoardFileIsEmpty(t *testing.T) {
 	for _, c := range []struct{ name, decisions, sessions, want, gone string }{
-		{"no sessions file", decisionsJSON, "", "1  approve the schema  [2] kid-a", "Overview tab"},
+		{"no sessions file", decisionsJSON, "", "  approve the schema  [2] kid-a", "Overview tab"},
 		{"no decisions file", "", sessionsJSON, "● #5 Overview tab", "Waiting on you ·"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -1137,7 +1137,7 @@ func TestDashWaitingRowFindsRenamedTab(t *testing.T) {
 	m.ov.tabs[""][1].Label = "Overview tab: build it"
 	m.ovRebuild()
 	s := screenText(m)
-	if !strings.Contains(s, "1  approve the schema  [2] Overview tab: build it") {
+	if !strings.Contains(s, "  approve the schema  [2] Overview tab: build it") {
 		t.Errorf("row lost its tab after the rename:\n%s", s)
 	}
 	selectRow(t, m, "approve the schema")
@@ -1157,7 +1157,7 @@ func TestDashWaitingRowFlagsMissingTab(t *testing.T) {
 		t.Errorf("row flagged before the other workspaces were read:\n%s", s)
 	}
 	drive(t, m, m.ovLoad(true, false))
-	if s := screenText(m); !strings.Contains(s, "1  approve the schema  no live tab: wizard: gone") {
+	if s := screenText(m); !strings.Contains(s, "○ approve the schema  no live tab: wizard: gone") {
 		t.Errorf("row with no live tab was not flagged:\n%s", s)
 	}
 	// Enter on it does nothing: no session to go to.

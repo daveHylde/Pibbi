@@ -11,9 +11,10 @@ import (
 	"strings"
 )
 
-// Herdr runs the herdr CLI; Run is swapped in tests.
+// Herdr runs the herdr CLI; Run and Wchan are swapped in tests.
 type Herdr struct {
-	Run func(ctx context.Context, args ...string) ([]byte, error)
+	Run   func(ctx context.Context, args ...string) ([]byte, error)
+	Wchan func(pid int) (string, error) // the kernel function a process sleeps in; nil = /proc
 }
 
 // ExecHerdr runs the real herdr binary.
@@ -41,6 +42,7 @@ type Tab struct {
 	// Workspace names the workspace of a tab outside the repo's ("[2] docs");
 	// "" = the repo's own.
 	Workspace string
+	Prompt    Prompt // whether it asks the user something; read only for the tabs ReadPrompts was given
 }
 
 // FindTab is the tab labelled label (any case), else the one an agent of that

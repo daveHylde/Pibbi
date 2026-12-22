@@ -161,7 +161,7 @@ test("herr-nilsson's mail is decide, waiting, stuck and done from sessions, plus
 	const body = HN();
 	assert.match(body, /From sessions, only `decide:` \(a question with options and a recommendation\), `waiting:` \(something for the user: steps in a wizard tab, a verify round\).*`stuck:` .*and `done:` \(`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …`/);
 	assert.match(body, /From the dispatcher, a failed start or restart/);
-	assert.match(body, /From tingfinn, a tab's transition \(Roll call\): `unaccounted tab …`, `tab … waits on the user …`, `idle …`, `agent gone …`, `finished …`, and `incident: stalled …`/);
+	assert.match(body, /From tingfinn, a tab's transition \(Roll call\): `unaccounted tab …`, `tab … waits on the user …`, `not ready in Waiting on you …`, `idle …`, `agent gone …`, `finished …`, and `incident: stalled …`/);
 	assert.doesNotMatch(body, /new agent <name> in <tab>/);
 	assert.match(body, /From the ready gate, `decide: merge #N\?`/);
 	assert.match(body, /From the merge train, `merged #N` and `pulled #N` for a PR no session owns: its owner is you/);
@@ -229,7 +229,8 @@ test("to-spec, its tickets and retro notes leave Priority unset", () => {
 test("herr-nilsson takes the user through their queue one item at a time and alone pings them", () => {
 	const body = HN();
 	assert.match(body, /## One at a time The user.s queue is the board.s \*\*Waiting on you\*\*, the decisions file.s `waiting`: a table in the order you keep, most important first/);
-	assert.match(body, /\*\*Only what they can do now\.\*\*/);
+	assert.match(body, /\*\*Only what they can do now\.\*\* [^\n]*List it only once the tab has that question or prompt open/);
+	assert.match(body, /`not ready in Waiting on you: "<action>" …`: the user sees it dimmed, with nothing to do\. Answered already → drop it/);
 	assert.match(body, /\*\*Ranked by blocked work\.\*\* [^\n]*Re-rank the whole list on every change to it/);
 	assert.match(body, /`red` = the user holds up the release or other running work now; `yellow` = holds up something, not urgent; `grey` = holds up nothing/);
 	assert.match(body, /\*\*Present only number 1\*\*, never a lower one: what it is, why it matters, your recommendation, and the one action needed/);

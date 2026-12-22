@@ -2,6 +2,7 @@ package dash
 
 import (
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -13,10 +14,19 @@ import (
 )
 
 // Waiting on you as a table: one line per item, never wrapped, in
-// herr-nilsson's order; what tingfinn finds itself follows, unranked.
+// herr-nilsson's order (an urgency dot, the action, the tab to do it in), then
+// what tingfinn finds itself, then dimmed the items that are not ready: those
+// with no live tab, or with nothing open for the user in it.
 
-// urgencyMark is the coloured block a waiting row starts with.
-const urgencyMark = "█"
+// urgencyMark is the coloured dot a waiting row starts with; notReadyMark
+// stands in for it on one that is not ready.
+const (
+	urgencyMark  = "●"
+	notReadyMark = "○"
+)
+
+// withYou starts the priority board's hint for an issue a ready item is about.
+const withYou = "with you: "
 
 var greySt = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 
@@ -98,10 +108,34 @@ func (m *Model) waitingTabs(waiting []nilsson.Waiting) map[string]bool {
 	return out
 }
 
+// hasTicket finds a ticket number anywhere in a tab's name.
+var hasTicket = regexp.MustCompile(`#\d`)
+
+// notReady is why the user cannot act on w now: it names no tab, its tab does
+// not exist, or nothing in it asks them anything. "" when they can, or when
+// herdr could not tell. A decision in herr-nilsson's own tab is always ready:
+// it takes the answer typed there or by the a key, and keeps no card open, which
+// would stop its other work.
+func (m *Model) notReady(w nilsson.Waiting) string {
+	if w.Tab == "" {
+		return "it names no tab"
+	}
+	t, gone := m.waitTab(w)
+	switch {
+	case gone:
+		return "its tab does not exist"
+	case t == nil || hasAgent(t.Agents, m.nilssonAgent()):
+	case t.Status != "blocked" && t.Prompt == nilsson.PromptNone:
+		return "no question or prompt is open in its tab"
+	}
+	return ""
+}
+
 // waitPlace is where a waiting row is acted on: "[2] kid-a", with the
-// workspace's number ("ws2 [1] docs") outside the repo's, after its machine.
-func waitPlace(w nilsson.Waiting, t *nilsson.Tab, gone bool) string {
-	place := orDash(w.Tab)
+// workspace's number ("ws2 [1] docs") outside the repo's, after its machine,
+// then its issue's number when the tab's name has no ticket.
+func waitPlace(w nilsson.Waiting, t *nilsson.Tab, gone bool, issue int) string {
+	place := w.Tab
 	switch {
 	case t != nil:
 		place = fmt.Sprintf("[%d] %s", t.Pos, t.Label)
@@ -109,24 +143,33 @@ func waitPlace(w nilsson.Waiting, t *nilsson.Tab, gone bool) string {
 			n, _, _ := strings.Cut(strings.TrimPrefix(t.Workspace, "["), "]")
 			place = "ws" + n + " " + place
 		}
+	case place == "":
+		place = "no tab"
 	case gone:
 		place = "no live tab: " + place
 	}
 	if w.Machine != "" {
 		place = w.Machine + " " + place
 	}
+	if issue != 0 && !hasTicket.MatchString(place) {
+		place += " #" + strconv.Itoa(issue)
+	}
 	return clean1(place)
 }
 
 // waitLine is one table row before layout.
 type waitLine struct {
-	r                                   ovRow
-	rank, action, place, task, unblocks string
+	r             ovRow
+	action, place string
+	tab           string // place without the issue's number, for the snapshot
+	issue         int
+	live          bool   // found by tingfinn, not on the decisions file
+	why           string // why it is not ready; "" = ready
 }
 
 // waitingRows adds Waiting on you: the decisions file's items in its order,
-// ranked, then what liveWaiting finds, unranked. The snapshot has each item in
-// full on its own line instead of the table.
+// then what liveWaiting finds, then the items that are not ready. The snapshot
+// has each item in full on its own line instead of the table.
 func (m *Model) waitingRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, snap bool) {
 	var waiting []nilsson.Waiting
 	if d != nil {
@@ -136,62 +179,71 @@ func (m *Model) waitingRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, snap bool) 
 	if d == nil && len(live) == 0 {
 		return
 	}
-	n := len(waiting) + len(live)
-	if n > 0 && !snap {
-		b.headSt(fmt.Sprintf("▶ Waiting on you · %d", n), waitSt)
+	line := func(key string, w nilsson.Waiting, t *nilsson.Tab, gone bool) waitLine {
+		_, mark, _ := urgency(w)
+		n := waitIssue(d, ps, w)
+		return waitLine{r: ovRow{key: key, sel: true, tab: t, machine: w.Machine, wait: &w, mark: mark},
+			action: waitAction(w), place: waitPlace(w, t, gone, n), tab: waitPlace(w, t, gone, 0), issue: n}
+	}
+	var lines, unready []waitLine
+	for _, w := range waiting {
+		t, gone := m.waitTab(w)
+		l := line(fmt.Sprintf("wait:%s:%s:%s", w.Machine, w.Tab, w.Text()), w, t, gone)
+		if l.why = m.notReady(w); l.why != "" {
+			l.r.mark = glyph{notReadyMark, dim}
+			unready = append(unready, l)
+			continue
+		}
+		lines = append(lines, l)
+	}
+	for _, lw := range live {
+		l := line("live-wait:"+lw.wait.Machine+":"+lw.tab.ID, lw.wait, lw.tab, false)
+		l.live = true
+		lines = append(lines, l)
+	}
+	ready := len(lines)
+	if ready > 0 && !snap {
+		b.headSt(fmt.Sprintf("▶ Waiting on you · %d", ready), waitSt)
 	} else {
 		b.head("Waiting on you")
 	}
-	if n == 0 {
+	if ready == 0 {
 		b.line("wait-none", "nothing waits on you", okSt)
-		return
 	}
-	line := func(key, rank string, w nilsson.Waiting, t *nilsson.Tab, gone bool) waitLine {
-		_, mark, _ := urgency(w)
-		l := waitLine{r: ovRow{key: key, sel: true, tab: t, machine: w.Machine, wait: &w, mark: mark},
-			rank: rank, action: waitAction(w), place: waitPlace(w, t, gone), unblocks: strings.TrimSpace(clean1(w.Unblocks))}
-		if i := waitIssue(d, ps, w); i != 0 {
-			l.task = "#" + strconv.Itoa(i)
-		} else if w.PR != 0 {
-			l.task = "PR #" + strconv.Itoa(w.PR)
-		}
-		return l
-	}
-	var lines []waitLine
-	for i, w := range waiting {
-		t, gone := m.waitTab(w)
-		lines = append(lines, line(fmt.Sprintf("wait:%s:%s:%s", w.Machine, w.Tab, w.Text()), strconv.Itoa(i+1), w, t, gone))
-	}
-	for _, lw := range live {
-		lines = append(lines, line("live-wait:"+lw.wait.Machine+":"+lw.tab.ID, "–", lw.wait, lw.tab, false))
-	}
+	lines = append(lines, unready...)
 	if snap {
 		for i, l := range lines {
-			l.r.lines = []string{waitSnapshot(l, i >= len(waiting))}
+			l.r.lines = []string{waitSnapshot(l, i+1)}
 			b.rows = append(b.rows, l.r)
 		}
 		return
 	}
-	layoutWaiting(b, lines, len(waiting))
+	layoutWaiting(b, lines)
 }
 
-// waitSnapshot is a waiting row in full on one line, for herr-nilsson.
-func waitSnapshot(l waitLine, unranked bool) string {
+// waitSnapshot is a waiting row in full on one line, for herr-nilsson; rank is
+// its place among the ready ones.
+func waitSnapshot(l waitLine, rank int) string {
 	w := l.r.wait
 	u, _, _ := urgency(*w)
 	if u == "" {
 		u = "not set"
 	}
-	s := l.rank + ". " + l.action
-	parts := []string{"urgency " + u, "tab " + l.place}
-	if unranked {
-		s, parts = "– "+l.action, []string{"unranked: live from herdr, not on the decisions file yet", "tab " + l.place}
+	s := fmt.Sprintf("%d. %s", rank, l.action)
+	parts := []string{"urgency " + u, "tab " + l.tab}
+	switch {
+	case l.why != "":
+		s, parts = "– "+l.action, append([]string{"NOT READY: " + l.why}, parts...)
+	case l.live:
+		s, parts = "– "+l.action, []string{"unranked: live from herdr, not on the decisions file yet", "tab " + l.tab}
 	}
-	if l.task != "" {
-		parts = append(parts, "task "+l.task)
+	if l.issue != 0 {
+		parts = append(parts, "task #"+strconv.Itoa(l.issue))
+	} else if w.PR != 0 {
+		parts = append(parts, "task PR #"+strconv.Itoa(w.PR))
 	}
-	if l.unblocks != "" {
-		parts = append(parts, "unblocks "+l.unblocks)
+	if u := strings.TrimSpace(clean1(w.Unblocks)); u != "" {
+		parts = append(parts, "unblocks "+u)
 	}
 	if !w.Since.IsZero() {
 		parts = append(parts, "waited "+relTime(w.Since))
@@ -205,69 +257,47 @@ func waitSnapshot(l waitLine, unranked bool) string {
 	return s + " · " + strings.Join(parts, " · ")
 }
 
-// minWaitBlocks is the least an unblocks column is drawn at.
-const minWaitBlocks = 8
-
-// waitWidths shares r columns (gaps between the three included) between
-// action, tab and unblocks of these natural widths. Unblocks gives way first
-// and is 0 (not drawn) when too little is left; then the tab, then the action.
-func waitWidths(r, action, tab, unblocks int) (a, t, u int) {
-	a, t = action, tab
-	if a+2+t > r {
-		t = min(t, max(r*2/5, r-2-a))
-		a = max(1, min(a, r-2-t))
+// waitWidths shares r columns (the gap between the two included) between
+// action and tab of these natural widths; the tab is cut first, never under
+// two fifths.
+func waitWidths(r, action, tab int) (a, t int) {
+	if action+2+tab <= r {
+		return action, tab
 	}
-	if left := r - a - t - 4; unblocks > 0 && left >= min(unblocks, minWaitBlocks) {
-		u = min(unblocks, left)
-	}
-	return a, t, u
+	t = min(tab, max(r*2/5, r-2-action))
+	return max(1, min(action, r-2-t)), t
 }
 
-// layoutWaiting adds the table: a line naming the columns, then the lines,
-// each cut to its columns; those from ranked on follow an "unranked" line.
-func layoutWaiting(b *ovBuilder, lines []waitLine, ranked int) {
+// layoutWaiting adds the table, each line cut to its columns; those not ready
+// are dimmed under a line that says so.
+func layoutWaiting(b *ovBuilder, lines []waitLine) {
 	cut := func(s string, w int) string {
 		s = ansi.Truncate(s, w, "…")
 		return s + strings.Repeat(" ", max(0, w-ansi.StringWidth(s)))
 	}
-	rankW, actW, tabW, taskW, blkW := 1, len("action"), len("tab"), len("task"), 0
+	actW, tabW := 0, 0
 	for _, l := range lines {
-		rankW = max(rankW, ansi.StringWidth(l.rank))
-		actW = max(actW, ansi.StringWidth(l.action))
-		tabW = max(tabW, ansi.StringWidth(l.place))
-		taskW = max(taskW, ansi.StringWidth(l.task))
-		blkW = max(blkW, ansi.StringWidth(l.unblocks))
-	}
-	if blkW > 0 {
-		blkW = max(blkW, len("unblocks"))
+		actW, tabW = max(actW, ansi.StringWidth(l.action)), max(tabW, ansi.StringWidth(l.place))
 	}
 	avail := max(4, b.w-1)
-	actW, tabW, blkW = waitWidths(avail-(2+rankW+2)-(2+taskW), actW, tabW, blkW)
-	row := func(mark glyph, rank, action, place, task, unblocks string, cell func(col int, s string) string) string {
-		s := " "
-		if mark.mark != "" {
-			s = mark.st.Render(mark.mark)
-		}
-		s += " " + cell(0, cut(rank, rankW)) + "  " + cell(1, cut(action, actW)) + "  " + cell(2, cut(place, tabW)) + "  " + cell(3, cut(task, taskW))
-		if blkW > 0 {
-			s += "  " + cell(4, cut(unblocks, blkW))
-		}
-		return ansi.Truncate(s, avail, "…")
-	}
-	head := func(_ int, s string) string { return dim.Render(s) }
-	b.rows = append(b.rows, ovRow{key: "wait-cols", lines: []string{row(glyph{}, "#", "action", "tab", "task", "unblocks", head)}})
-	sts := []lipgloss.Style{plain, bold, plain, titleSt, dim}
-	for i, l := range lines {
-		if i == ranked {
-			b.rows = append(b.rows, ovRow{key: "wait-unranked", lines: []string{
-				ansi.Truncate(dim.Render("  unranked: found by tingfinn, not on herr-nilsson's list yet"), avail, "…")}})
-		}
-		l.r.lines = []string{row(l.r.mark, l.rank, l.action, l.place, l.task, l.unblocks, func(col int, s string) string {
-			if col == 0 && l.r.mark.mark != "" {
-				return l.r.mark.st.Bold(true).Render(s)
+	actW, tabW = waitWidths(avail-2, actW, tabW)
+	told := false
+	for _, l := range lines {
+		act, tab := bold, plain
+		if l.why != "" {
+			act, tab = dim, dim
+			if !told {
+				told = true
+				b.rows = append(b.rows, ovRow{key: "wait-unready", lines: []string{
+					ansi.Truncate(dim.Render("  not ready: no live tab, or nothing open in it to answer"), avail, "…")}})
 			}
-			return sts[col].Render(s)
-		})}
+		}
+		s := " "
+		if l.r.mark.mark != "" {
+			s = l.r.mark.st.Render(l.r.mark.mark)
+		}
+		s += " " + act.Render(cut(l.action, actW)) + "  " + tab.Render(cut(l.place, tabW))
+		l.r.lines = []string{ansi.Truncate(s, avail, "…")}
 		b.rows = append(b.rows, l.r)
 	}
 }
@@ -291,7 +321,8 @@ func (m *Model) waitDetail(r ovRow) [][2]string {
 	if u, _, means := urgency(w); u != "" {
 		add("urgency", u+": "+means)
 	}
-	place := waitPlace(w, t, gone)
+	add("not ready", m.notReady(w))
+	place := waitPlace(w, t, gone, 0)
 	if t != nil && t.Workspace != "" {
 		place += " (workspace " + t.Workspace + ")"
 	}

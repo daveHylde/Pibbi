@@ -43,13 +43,18 @@ func (r *reminder) due(key string, since, now time.Time, every time.Duration) bo
 	return true
 }
 
-// remindCmd pings the user when the top waiting item is due a reminder. The
+// remindCmd pings the user when the top waiting item that is ready for them is
+// due a reminder. The
 // place to act is always herr-nilsson's pane: it puts the item to the user.
 func (m *Model) remindCmd() tea.Cmd {
 	key, since, what := "", time.Time{}, ""
-	if d := m.ov.doc; d != nil && len(d.Waiting) > 0 {
-		w := d.Waiting[0]
-		key, since, what = w.Machine+"\x00"+w.Tab+"\x00"+w.Text(), w.Since, w.Text()
+	if d := m.ov.doc; d != nil {
+		for _, w := range d.Waiting {
+			if m.notReady(w) == "" {
+				key, since, what = w.Machine+"\x00"+w.Tab+"\x00"+w.Text(), w.Since, w.Text()
+				break
+			}
+		}
 	}
 	if !m.rem.due(key, since, m.now(), m.Remind) {
 		return nil

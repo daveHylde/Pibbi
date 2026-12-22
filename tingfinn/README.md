@@ -40,7 +40,7 @@ it by hand.
   the dashboard's first card (see What it shows); `snapshot` prints its line as its second line, `capacity: <line>`.
   Without the flag there is no capacity card or line.
 - `--remind <duration>` (default `2h`; `0` turns it off): while something waits on you, tingfinn re-pings you
-  (`herdr notification show … --sound request`) about the **top** waiting item only, the one herr-nilsson is taking
+  (`herdr notification show … --sound request`) about the **top** waiting item that is ready only, the one herr-nilsson is taking
   you through, naming herr-nilsson's pane as the place to go; at that interval since the item was raised or last
   pinged, and never more than one notification a minute. A new top item starts its own interval.
 
@@ -94,13 +94,20 @@ issues no kid holds. Issues that are not ready for an agent are herr-nilsson's t
 ones go on the `plan`.
 
 - **Waiting on you**: a table, one line per item, never wrapped (a cell too long is cut with `…`; `i` shows the item in
-  full), in herr-nilsson's order, most important first: its rank, the **action**, the **tab** it is done in (`[2] kid-a`;
-  `ws2 [1] docs` in another workspace; `no live tab: <label>` when no workspace of its machine has it), the **task**
-  (`#n`, else its PR) and what it **unblocks**. A row starts with a block in its urgency's colour, kept while the row is
-  selected: red = you hold up the release or other running work now, yellow = holds up something, not urgent, grey =
-  holds up nothing; not set or unknown = no block. A narrow pane cuts, then drops `unblocks` first, then cuts the tab
-  and the action. What tingfinn finds itself (a wizard tab, a blocked agent no item names) follows below an `unranked` line.
-  `snapshot` lists each item in full on one line instead.
+  full), in herr-nilsson's order, most important first: a dot in its urgency's colour, the **action** and the **tab** it
+  is done in (`[2] kid-a`; `ws2 [1] docs` in another workspace), followed by the item's `#n` when the tab's name has no
+  ticket. The dot keeps its colour while the row is selected: red = you hold up the release or other running work now,
+  yellow = holds up something, not urgent, grey = holds up nothing; not set or unknown = no dot. What tingfinn finds
+  itself (an open wizard tab, a blocked agent no item names) follows. Enter goes to the tab, in any workspace of this
+  machine.
+
+  Each of these has something open for you in its tab: a question, a dialog or a program that reads what you type.
+  An item that has not is **not ready**: dimmed at the bottom with a `○`, not counted in the heading, not in the
+  reminder, and herr-nilsson is mailed once to fix it (Watch). That is an item that names no tab, whose tab no workspace
+  of its machine has (`no live tab: <label>`), or whose tab was read and has nothing open: no pane herdr calls
+  `blocked`, no pi dialog on an agent's screen, no foreground program waiting in a terminal read (Linux, this machine).
+  A decision in herr-nilsson's own tab is always ready: answer it there or with `a`. What cannot be read (`sudo` asking, a script on another machine, a tab not read yet) counts as ready.
+  `snapshot` lists each item in full on one line instead, one that is not ready with why.
 - **Priority board**: the repo's project board, the work we agreed on, with each session, PR and wait tied to its
   issue. The board is the repo's lowest-numbered open linked GitHub project (`--project <n>` picks another), read
   through the `forge.Board` interface (`internal/forge`) so a Gitea backend can replace GitHub. Its open issues with
@@ -111,7 +118,7 @@ ones go on the `plan`.
   `done/total` (`●●●●●●○○○○ 20/33`); its session: its agent's herdr state mark (as below), the agent name, else the
   tab label, its tab (`[k]`, `<machine> [k]`, `no tab`), `+n` for more sessions on it; its PR and most pressing state
   (as below); then dimmed what it waits on: `with you: <action>` (and a yellow `▶` before it) when a waiting row is
-  about it, `finished, close the tab`, `agent gone`, `idle, not in Waiting on you`, `waits on you, not in Waiting on you` or a red
+  about it, `not ready for you: <action>` when that row is not ready, `finished, close the tab`, `agent gone`, `idle, not in Waiting on you`, `waits on you, not in Waiting on you` or a red
   `unaccounted: no owner` for a tab without an owner (Watch), and its `upcoming` item's gate and afters, else
   `← <waits_for>`. A sub-issue with a session, a PR or a waiting row, or one under it with these, nests under its
   parent with tree branches (`├─ `, `└─ `), dimmed when closed; the others only count in the dots.
@@ -170,8 +177,9 @@ Anything else shows on the board with a note, and goes to herr-nilsson once it o
 | Board | Grace | Mail |
 |---|---|---|
 | red `!`, `unaccounted: no owner` (no session, no Waiting row, not yours) | 2 min | `unaccounted tab "<label>"[ on <machine>]: agent <name>` (or `no agent`) |
-| `waits on you, not in Waiting on you` (a `wizard:` or `you:` tab, or a blocked agent, that no `waiting` row names) | 2 min | `tab "<label>"[ on <machine>] waits on the user (agent <name>), not in Waiting on you` (or `no agent`) |
+| `waits on you, not in Waiting on you` (a `wizard:` or `you:` tab, unless nothing is open in it, or a blocked agent, that no `waiting` row names) | 2 min | `tab "<label>"[ on <machine>] waits on the user (agent <name>), not in Waiting on you` (or `no agent`) |
 | `idle, not in Waiting on you` (a session idle, no open PR, its issue on neither `waiting` nor `upcoming`; never while the open PRs could not be read) | 10 min | `idle <name> in tab "<label>": no open PR, not in Waiting on you` |
+| dimmed `○` in Waiting on you (an item that names no tab, whose tab does not exist, or with no question or prompt open in it) | 2 min | `not ready in Waiting on you: "<action>" (tab "<label>"[ on <machine>]): <why>` |
 | `agent gone` (a session's tab without its agent) | 10 min | `agent gone from tab "<label>": its session is not in Waiting on you` |
 | `finished, close the tab` (its session is done or gone) | 2 min | the tab closed, on its machine, once its PR merged (its session's `pr`, else the tab's PR; an open PR, or one that could not be read, is looked up again every 2 min): a `done:` is not complete until its tab is gone. Until then `finished <name> in tab "<label>": done, its tab still open`; a close that fails mails why |
 
@@ -264,14 +272,14 @@ herr-nilsson.
   counts as unset), and with the board files the header shows the cap in force as `session cap <n>`, on the screen
   and on `snapshot`'s title line.
 - `waiting`: in priority order, top first: herr-nilsson puts the top one to you, one at a time, and the reminder
-  names only it. Only `what` or `action` is required; an item with only `what` still shows, its leading `#n` as its task.
+  names only it. Only `what` or `action` is required; an item with only `what` still shows, its leading `#n` as its ticket.
   - `action`: what you do, in a few words. `what`: the item in full, shown in the action column when there is no
     `action`. `unblocks`: what waits for it.
   - `urgency`: `red` (you hold up the release or other running work now), `yellow` (holds up something, not urgent) or
-    `grey` (holds up nothing). Anything else shows no colour.
+    `grey` (holds up nothing). Anything else shows no dot.
   - `issue`: the ticket or spec it is tied to; without it, the `#n` that `what` leads with, else its tab's session's
     issue, else the one its PR closes. `pr`: the PR the item holds, if any (it then owns that PR).
-  - `tab`: the place to act, in any workspace: its label (a `[N] ` prefix is ignored), or the name of an agent running in
+  - `tab`: the place to act, where the question or prompt is open (without one the item is not ready), in any workspace: its label (a `[N] ` prefix is ignored), or the name of an agent running in
     it, which still finds the tab after pi renames it after the session title (`herr-nilsson-<repo>` for a decision asked
     in herr-nilsson's tab, the kid's tab, a `wizard:<slug>` or `you: <task>` tab). `machine`: the herdr machine it is on.
   - `since`: when it was raised; the full text and `snapshot` show the age. `mail`: sender, date and subject of the mail
