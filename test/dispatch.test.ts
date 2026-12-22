@@ -110,6 +110,9 @@ test("dispatch.sh starts the next plan item on go: a tab labelled #<n> <short>, 
 	assert.match(calls[2], /^agent prompt spec12-owner \/implement-spec 12 — started by the dispatcher for herr-nilsson-x: /);
 	assert.match(calls[2], /mail\.sh claim spec12-owner/);
 	assert.match(calls[2], /you report to herr-nilsson-x with \/\S+\/mail\.sh send herr-nilsson-x 'from spec12-owner: …'/);
+	assert.match(calls[2], /a decision that is the user's you open yourself as a card \(ask_user_question\) in your own tab/);
+	assert.match(calls[2], /decide: is for what herr-nilsson-x can settle/);
+	assert.doesNotMatch(calls[2], /never ask the user/);
 	assert.equal(calls.length, 3, "one start a round");
 	const s = o.read();
 	assert.equal(s.version, 1);

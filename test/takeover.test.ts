@@ -146,6 +146,8 @@ test("takeover.sh retires a live old orchestrator, splits its board JSON and re-
 	for (const name of ["spec7-owner", "spec12-owner"]) {
 		const text = p.find((c) => c.startsWith(`agent prompt ${name} `)) ?? "";
 		assert.match(text, /started by herr-nilsson-x/, "the inbox extension's 130k handoff matches it");
+		assert.match(text, /a decision that is the user's you open yourself as a card \(ask_user_question\) in your own tab/);
+		assert.doesNotMatch(text, /never ask or notify/);
 		assert.ok(text.includes(`${mail} claim ${name}`), text);
 		assert.ok(text.includes(`${mail} send ${ME} 'from ${name}: …'`), text);
 		assert.ok(text.includes(path.resolve(SKILL, "../merge-train/ready-gate.sh")), text);

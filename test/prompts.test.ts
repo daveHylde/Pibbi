@@ -130,7 +130,7 @@ test("herr-nilsson researches exploratory questions in its own lane; only implem
 	assert.match(body, /Big: a research session in a tab of its own, started like a spec session \(same `herdr tab create` and `herdr agent start`, agent `research-<slug>`, label `research <slug>`, or `#<i> <short>` for a question from issue #<i>\) with the prompt `\/skill:research /);
 	assert.match(body, /research result → decision card → ticket or spec → `plan`/);
 	// Research sessions asked the user in their own tab and blocked (Jobbi retro 2026-12-21, #357).
-	assert.match(body, /`\/skill:research <the question, verbatim> — first run <mail> claim research-<slug>, your inbox\. Never ask the user \(no ask_user_question\): mail each open question to herr-nilsson-<repo> via <mail> as \\`decide: <the question, its options, your recommendation>\\` and wait for its \\`decided: …\\`\. Write the findings file, then report/);
+	assert.match(body, /`\/skill:research <the question, verbatim> — first run <mail> claim research-<slug>, your inbox\. A question that is the user's to decide you open as a card \(ask_user_question\) in your own tab, mailing herr-nilsson-<repo> \\`waiting: …\\` first\. Mail every other open question to herr-nilsson-<repo> via <mail> as \\`decide: <the question, its options, your recommendation>\\` and wait for its \\`decided: …\\`\. Write the findings file, then report/);
 	assert.doesNotMatch(body, /no investigation, no issue/);
 });
 
@@ -144,7 +144,7 @@ test("herr-nilsson is the user's PA and only orchestrator: sessions report strai
 	assert.match(body, /\*\*Sessions\*\* decide what is within their spec/);
 	// Communication follows the org chart, with no level between herr-nilsson and the sessions.
 	assert.match(body, /The only message paths: user ↔ you ↔ sessions; plus user ↔ spec sessions, which the user works in directly\. Code sits beside the chart, not on it/);
-	assert.match(body, /\*\*Sessions never ask the user or ping them\*\*; tingfinn pings them about Waiting on you/);
+	assert.match(body, /\*\*Sessions never ping the user\*\*; a decision that is theirs a session opens as a card in its own tab and mails `waiting:`; tingfinn pings them about Waiting on you/);
 	assert.doesNotMatch(body, /only channel|the one pane they talk to|head of operations|Drive pass|drive:/);
 	// Questions are answered by herr-nilsson's own read-only subagent, never relayed (#292).
 	assert.match(body, /A question \(why, what, status\) is answered by you, never relayed to a session: from the ledger, the board .* else through one read-only subagent of your own, its type yours to pick: Explore for code and state, Diagnoser for why something is broken or slow, Researcher for external docs/);
@@ -323,7 +323,7 @@ test("herr-nilsson claims an inbox, keeps a slim ledger, writes the decisions fi
 test("herr-nilsson acts on tingfinn's tab and session problems: asks the user once to adopt or mark yours, never polls tabs (#353)", () => {
 	const body = HN();
 	assert.match(body, /tingfinn owns the org's live state: every tab of the repo's workspace has an owner and a next action, and it mails you each problem until it is gone: again after 15 minutes, then every 30 .*Never poll, list or diff tabs yourself/);
-	assert.match(body, /`unaccounted tab "<label>"…`: a `research-<slug>` you started → add it to `adopted`; a `grill-<slug>` → nothing to do, the dispatcher lists it\. Otherwise ask the user once \(One at a time\): adopt it, or mark it theirs\. Theirs → add its label to `yours` \(`yours add`\)/);
+	assert.match(body, /`unaccounted tab "<label>"…`: a `research-<slug>` you started → add it to `adopted`; a `grill-<slug>` → nothing to do, the dispatcher lists it\. Otherwise ask once \(Questions no session owns\): adopt it, or mark it theirs\. Theirs → add its label to `yours` \(`yours add`\)/);
 	assert.match(body, /`idle <name> …`: with a PR open, mail it to take the PR's next step \(its state is in the mail\)\. Without one, mail it what it does next, or add what it waits on to `waiting` when the user can act on it now, else to `upcoming`/);
 	assert.match(body, /`tab "<label>" waits on the user …`: a `you:` tab or a blocked agent no `waiting` row names → add it to `waiting`/);
 	assert.match(body, /`agent gone from tab …`: restart its work or, when it is finished, close the tab/);
@@ -333,13 +333,13 @@ test("herr-nilsson acts on tingfinn's tab and session problems: asks the user on
 	assert.match(body, /`undecided <name> …: "<question>"`: answer its `decide:` now/);
 	assert.match(body, /`unread mail for <name> …`: it does not read its inbox/);
 	assert.match(body, /`incident: stalled …`: act \(unblock a session, or get a plan item's open blockers worked on: the dispatcher starts no blocked item, nor one without a Priority\) or put it in `waiting`; never leave it/);
-	assert.match(body, /herdr agent prompt <name> "From herr-nilsson-<repo>: you now report to herr-nilsson-<repo>\. First run <mail> claim <name>, your inbox; mail herr-nilsson only decide:, waiting:, stuck: and done: with <mail> send herr-nilsson-<repo> 'from <name>: …', and never ask or notify the user\. When your PR is ready, run <merge-train skill dir>\/ready-gate\.sh <pr> instead of merging/);
+	assert.match(body, /herdr agent prompt <name> "From herr-nilsson-<repo>: you now report to herr-nilsson-<repo>\. First run <mail> claim <name>, your inbox; mail herr-nilsson only decide:, waiting:, stuck: and done: with <mail> send herr-nilsson-<repo> 'from <name>: …'; decide: is for what herr-nilsson can settle, and a decision that is the user's you open yourself as a card \(ask_user_question\) in your own tab, mailing waiting: first; never notify the user\. When your PR is ready, run <merge-train skill dir>\/ready-gate\.sh <pr> instead of merging/);
 	assert.match(body, /Then add it to `adopted` \(`adopted add`: `name`, `tab`/);
 });
 
 test("the board's Waiting list follows the decisions: herr-nilsson counts from the snapshot and checks a tab before it sends the user there", () => {
 	assert.match(HN(), /Every count you tell the user \(waiting, workers, PRs\) comes from `<dash> snapshot`, never from memory/);
-	assert.match(HN(), /\*\*Check the tab first\*\*: before presenting an item that names a tab, `herdr tab list` \(on its machine\) must show it/);
+	assert.match(HN(), /\*\*Check the tab first\*\*: before naming the tab of an item, `herdr tab list` \(on its machine\) must show it/);
 });
 
 test("/implement adds only the published ticket, its worktree, resume, RESUME.md, testing skill, core-goal findings, seams, brief vs. ticket, narrowed proposal and one review", () => {
@@ -389,8 +389,8 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 	const body = prompt.body.replace(/\s+/g, " ");
 	assert.match(body, /A kickoff naming `herr-nilsson-<repo>` as your report target \(`started by the dispatcher for herr-nilsson-<repo>`, or herr-nilsson's own\) makes you its implementation session for this spec/);
 	assert.match(body, /First read the standing orders file the kickoff names, if it exists: its rules bind you\. Then claim your inbox: `<mail> claim <your name>`, with `<mail>` the kickoff's absolute `mail\.sh` and `<your name>` your herdr agent name \(`spec<n>-owner`\)/);
-	assert.match(body, /You mail herr-nilsson only `decide:`, `waiting:`, `stuck:` and `done:`, as `<mail> send herr-nilsson-<repo> 'from <your name>: …'`: `decide: …` with the options and your recommendation, in place of every question the skill would put to the user, open decisions included/);
-	assert.match(body, /Never ask the user and never notify them, no ask card, except in a wizard you run with them/);
+	assert.match(body, /You mail herr-nilsson only `decide:`, `waiting:`, `stuck:` and `done:`, as `<mail> send herr-nilsson-<repo> 'from <your name>: …'`: `decide: …` with the options and your recommendation, in place of every question the skill would put to the user that herr-nilsson can settle, open decisions included/);
+	assert.match(body, /Never notify the user\./);
 	assert.match(body, /Ticket subagents bring their questions back to you in their result; answer what is within the spec, pass the rest up/);
 	// Jobbi's check:fast fails a RESUME.md with no ticket line under `## State`.
 	assert.match(body, /Where the repo's check asks for it, a `## State` section with one line per ticket, e\.g\. `- In progress: #<t> \(tests written\)`/);
@@ -1058,4 +1058,23 @@ test("every worktree an agent creates with `wt switch --create` passes --yes, so
 			assert.match(line, /wt switch --create.*--yes/, `${path.relative(PACKAGE_ROOT, file)} creates a worktree without --yes: ${line.trim()}`);
 		}
 	}
+});
+
+test("a question for the user opens in the tab of the session that owns the work, never herr-nilsson's (#422)", () => {
+	const body = HN();
+	assert.match(body, /\*\*No question for the user sits in your tab or your chat\.\*\*/);
+	assert.match(body, /## Questions no session owns/);
+	for (const q of ["merge mode", "end goal", "spec start", "ready-gate merge", "unknown tab", "research result"]) {
+		assert.match(body.split("## Questions no session owns")[1].split(" ## ")[0], new RegExp(q), q);
+	}
+	assert.match(body, /agent `ask-<slug>`, label `ask <slug>`/);
+	assert.match(body, /then close this tab/);
+	assert.match(body, /send it back: `from herr-nilsson: ask the user: /);
+	assert.match(body, /name only its tab/);
+	assert.doesNotMatch(body, /⚑|names your own tab|your own tab counts|Present only number 1/);
+	assert.match(body, /your own tab is refused/);
+	const spec = flat(fs.readFileSync(new URL("../prompts/implement-spec.md", import.meta.url), "utf8"));
+	assert.match(spec, /mail `waiting: <what> in tab <your tab's label>` and then open the card \(`ask_user_question`\) in your own tab/);
+	assert.match(spec, /`decide:` is for what herr-nilsson can settle/);
+	assert.doesNotMatch(spec, /Never ask the user/);
 });
