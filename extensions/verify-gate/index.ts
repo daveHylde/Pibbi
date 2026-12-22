@@ -72,7 +72,8 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // rebased onto since is carried over (`carried`), not counted; when that conflicts with the reviewed state the follow-up
 // goes unsized and the report says reviewed earlier, with that reason. A marker line from before it kept the state, or a
 // reviewed tree git has since pruned, only says "reviewed earlier". A detached HEAD or
-// the default branch gets no marker (once per task there); `/verify` ignores the marker but still writes it. A not verified
+// the default branch gets no marker (once per task there); `/verify` ignores the marker but still writes it, unless the
+// branch has earlier unreviewed commits, more than a follow-up since its last review may have (`coversBranch`). A not verified
 // round keeps it spent once its reviewers all reported (a timed-out or refused reviewer spends none), so a repo without a
 // check is reviewed once per branch. A failing check loops back until it passes
 // or CHECK_ROUNDS rounds have failed it in that repo (review-only rounds do not count; each repo counts its own), then goes to the user.
@@ -90,8 +91,9 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // (session cwd, edit/write targets, `cd` targets in bash — so `wt` worktrees count; pi's own package installs under
 // `<agent dir>/git` and `<project>/.pi/git` excepted, since `pi update` moves them), diff a
 // snapshot of the working tree (the repo's base) against one taken now. The base is taken when the repo is
-// first seen, moves to the reviewed state when the repo passes a round (checkpoint), and is carried over
-// fast-forwards and merges made since, so `git pull` / `git merge origin/main` is not reviewed as the task's work.
+// first seen, moves to the reviewed state when the repo passes a round (checkpoint), and is carried over the default
+// branch's commits fast-forwarded or merged in since, so `git pull` / `git merge origin/main` is not reviewed as the
+// task's work. Commits not on the default branch (a ticket landed on its spec branch) stay in the diff.
 // That catches uncommitted work and commits made during the task (across prompts), but not changes
 // that were already lying around before it. Failures/findings go back to the main agent, which fixes and calls
 // task_done again. A reviewer that still timed out or was throttled after its one retry, or a check that timed out,
@@ -100,7 +102,7 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // so usage stats keep the run's history. So does an agent type pi-subagents no
 // longer knows (Pibbi updated under the session), reported as "restart pi" rather than as findings.
 // The spec the SpecReviewer and CombinedReviewer judge against: the user's requests since the repo's base was taken or
-// checkpointed, plus, on a `<n>-<slug>` or `spec/<n>-<slug>` branch, issue n and its sub-issues with their comments
+// checkpointed (for verify_gate all of the session's, as it reviews the whole branch), plus, on a `<n>-<slug>` or `spec/<n>-<slug>` branch, issue n and its sub-issues with their comments
 // (the published spec and tickets and the decisions posted on them), read through `gh` and bounded per issue; without
 // gh, on another branch, when issue n's title does not fit the branch's slug (`issueFits`) or when the read fails, the
 // user's requests alone.
@@ -115,10 +117,12 @@ const PROVER = "general-purpose";
 // `code`: any code file changed (deletions too), so the check runs. `tests`: the changed code files that still exist, the
 // check's arguments.
 // `full`: Standards + Spec forced (`/verify full` or mode full), for a re-review's reviewers too.
-type Change = { root: string; base: string; files: string[]; lines: number; code: boolean; tests: string[]; reviewers: Reviewer[]; full: boolean; check: CheckConfig; state: string; head?: string; since?: string };
+type Change = { root: string; base: string; files: string[]; lines: number; code: boolean; tests: string[]; reviewers: Reviewer[]; full: boolean; check: CheckConfig; state: string; baseHead?: string; head?: string; since?: string };
 // A spent review round's reviewed state: the tree snapshot reviewed and the branch's fork point then (empty when
-// unknown: a marker line written before it kept them).
-type Reviewed = { tree: string; fork: string };
+// unknown: a marker line written before it kept them). `partial`: the branch had earlier unreviewed commits that review did not see
+// (`coversBranch`), so it is spent for the task's /verify but not for the branch: no marker, and verify_gate goes by the marker there is.
+// `branch`: where it was reviewed; it says nothing about another branch checked out in the same worktree.
+type Reviewed = { tree: string; fork: string; branch?: string; partial?: boolean };
 
 // `exec` runs the check in its own process group (tests stub it).
 export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
@@ -131,7 +135,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	const checked = new Map<string, string>(); // repo root -> snapshot the gate last ran on
 	const failing = new Set<string>(); // repo roots whose last check or prove-it-works run did not pass
 	const reviewed = new Map<string, Reviewed>(); // repo root -> its reviewed state, once its review round this task (ship included) is spent: later rounds run checks only, unless the diff since grows past the re-review threshold
-	const shipping = new Set<string>(); // repo roots with a verify_gate ship under way: its later rounds keep its base
+	const shipping = new Map<string, string | undefined>(); // repo roots with a verify_gate ship under way -> the snapshot its last round ran on
 
 	// pi.exec has no env option, so env vars go through `env`.
 	const git = async (cwd: string, args: string[], env: Record<string, string> = {}) => {
@@ -146,13 +150,14 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	const upstreamOf = async (root: string) => (await git(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])) ?? "origin/main";
 	const forkPoint = async (root: string) => (await git(root, ["merge-base", "HEAD", await upstreamOf(root)])) ?? "";
 	const marker = async (root: string) => {
-		const branch = await git(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
+		const branch = await branchOf(root);
 		const upstream = await upstreamOf(root);
 		const dir = await git(root, ["rev-parse", "--absolute-git-dir"]);
 		return branch && dir && branch !== upstream.replace(/^origin\//, "") ? { branch, file: join(dir, "pibbi-reviewed") } : undefined;
 	};
 	// Each line: `<branch>\t<reviewed tree>\t<fork point>`; an older line holds the branch alone.
 	const markerLines = async (file: string) => (await readFile(file, "utf8").catch(() => "")).split("\n").filter(Boolean);
+	const branchOf = (root: string) => git(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
 	const branchReviewed = async (root: string): Promise<Reviewed | undefined> => {
 		const m = await marker(root);
 		const line = m && (await markerLines(m.file)).findLast((l) => l.split("\t")[0] === m.branch);
@@ -165,6 +170,11 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		if (!m) return;
 		const others = (await markerLines(m.file)).filter((l) => l.split("\t")[0] !== m.branch);
 		await writeFile(m.file, [...others, `${m.branch}\t${state.tree}\t${state.fork}`, ""].join("\n")).catch(() => notify(`verify-gate: could not write ${m.file}`));
+	};
+	// Whether nothing reviewable changed between two trees; false when that is unknown (a tree missing, git failing).
+	const nothingToReview = async (root: string, from?: string, to?: string) => {
+		const numstat = from && to ? await git(root, ["diff", "--numstat", "-z", "--no-renames", from, to]) : undefined;
+		return numstat !== undefined && reviewersFor(diffStat(numstat)).length === 0;
 	};
 	// The follow-up since a spent review round: its diff from the reviewed state (carried over the default branch's
 	// changes merged in or rebased onto since) to `c.state`, and that diff's non-test code lines. undefined when the
@@ -182,11 +192,25 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		const diff = diffStat(numstat);
 		return { base, diff, lines: followUpLines(diff) };
 	};
+	// Whether the review of `c` left nothing of the branch unreviewed: before `c.base`, no reviewable change since the
+	// branch's fork point, or no more since its last recorded review than a follow-up may have. /verify sees only the task's own work, so on a branch with earlier
+	// unreviewed commits it must not spend the branch's review. True without a fork point (nothing to compare with).
+	const coversBranch = async (c: Change) => {
+		const fork = await forkPoint(c.root);
+		if (!fork) return true;
+		// what the default branch gained since the base (a rebase, a branch made off a newer main) is not the branch's work
+		const from = c.baseHead && (await git(c.root, ["merge-base", c.baseHead, fork]));
+		const base = from && from !== fork ? await carried((args, env) => git(c.root, args, env), c.base, from, fork) : c.base;
+		if (await nothingToReview(c.root, fork, base)) return true;
+		const last = await branchReviewed(c.root);
+		const since = last && base ? await followUp({ ...c, state: base }, last) : undefined;
+		return typeof since === "object" && since.lines <= (c.check.rereviewLines ?? REREVIEW_LINES);
+	};
 	// The spec reviewer's published spec: on a `<n>-<slug>` or `spec/<n>-<slug>` branch, issue n of the repo's origin
 	// and its sub-issues, with their comments (`issuesText`). Empty without gh, on any other branch, when issue n's title
 	// does not fit the branch's slug (`issueFits`), or when gh fails.
 	const issueSpec = async (root: string): Promise<string> => {
-		const branch = await git(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
+		const branch = await branchOf(root);
 		const n = branchIssue(branch);
 		if (n === undefined || branch === undefined) return "";
 		const gh = async (args: string[]) => {
@@ -246,12 +270,13 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 				continue;
 			}
 			const g = (args: string[], env?: Record<string, string>) => git(root, args, env);
-			const b = await fastForwarded(g, stored);
+			const upstream = await upstreamOf(root);
+			const b = await fastForwarded(g, stored, upstream);
 			bases.set(root, b);
 			const state = await snap(root);
 			if (!state) notify(`verify-gate: could not snapshot ${root}; skipped`);
 			if (!state || state === b.tree || checked.get(root) === state) continue;
-			const base = await mergeAdjusted(g, b.tree, b.head);
+			const base = await mergeAdjusted(g, b.tree, b.head, upstream);
 			const diff = diffStat((await git(root, ["diff", "--numstat", "-z", "--no-renames", base, state])) ?? "");
 			const changed = diff.map((d) => d.file);
 			const reviewers = reviewersFor(diff, full || mode === "full");
@@ -259,7 +284,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			const files = code.length > 0 ? code : changed;
 			const kept = ((await git(root, ["diff", "--name-only", "--diff-filter=d", base, state])) ?? "").split("\n").filter(Boolean);
 			const tests = kept.filter(isCode);
-			if (reviewers.length > 0) out.push({ root, base, files, lines: diff.reduce((n, d) => n + d.lines, 0), code: code.length > 0, tests, reviewers, full: full || mode === "full", check: b.check ?? {}, state, head: await git(root, ["rev-parse", "HEAD"]), since: b.since });
+			if (reviewers.length > 0) out.push({ root, base, files, lines: diff.reduce((n, d) => n + d.lines, 0), code: code.length > 0, tests, reviewers, full: full || mode === "full", check: b.check ?? {}, state, baseHead: b.head, head: await git(root, ["rev-parse", "HEAD"]), since: b.since });
 		}
 		return out;
 	}
@@ -410,16 +435,19 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			notify = (msg) => ctx.ui.notify(msg, "warning");
 			const root = await git(resolve(ctx.cwd, params.path), ["rev-parse", "--show-toplevel"]);
 			if (!root) return text(`verify-gate: ${params.path} is not inside a git repo.`);
-			// A ship under way that ran a round and finds nothing new (findings dismissed unchanged) reused that round's checks;
-			// a new ship finding nothing has a branch empty against its fork point.
+			// A ship under way that ran a round and finds nothing new (findings dismissed unchanged) reuses that round's checks.
 			const since = shipping.has(root) ? rounds.get(root) : undefined;
-			if (!shipping.has(root)) {
-				// A new ship: check the whole branch from its fork point. It is part of the task, so a review round /verify
-				// already spent stays spent and its round counters carry on; later rounds of the ship run the checks only.
-				const upstream = await upstreamOf(root);
-				const fork = await git(root, ["merge-base", "HEAD", upstream]);
-				const tree = fork && (await git(root, ["rev-parse", `${fork}^{tree}`]));
-				if (!tree) return text(`verify-gate: could not find where ${root} forked from ${upstream}.`);
+			// Every round covers the whole branch from its fork point as it is now (a rebase or a merge of the default branch
+			// moves it).
+			const upstream = await upstreamOf(root);
+			const fork = await git(root, ["merge-base", "HEAD", upstream]);
+			const tree = fork && (await git(root, ["rev-parse", `${fork}^{tree}`]));
+			if (!tree) return text(`verify-gate: could not find where ${root} forked from ${upstream}.`);
+			const shipped = shipping.has(root) ? bases.get(root) : undefined;
+			if (shipped) bases.set(root, { tree, head: fork, check: shipped.check });
+			else {
+				// A new ship. It is part of the task, so a review round /verify already spent stays spent and its round counters
+				// carry on; later rounds of the ship run the checks only.
 				// The check as committed at the fork point, so the branch cannot weaken it; a fork point without one falls
 				// back to the config captured at task start, else the working tree, keeping the fork point's skill if it has one.
 				const atFork = await readCheck(root, fork);
@@ -427,10 +455,21 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 				const check = fallback ? { ...fallback, ...(atFork?.prove ? { prove: atFork.prove } : {}) } : atFork;
 				bases.set(root, { tree, head: fork, check });
 				checked.delete(root);
-				shipping.add(root);
+				shipping.set(root, undefined);
 			}
-			const none = since ? `verify-gate: no new changes since round ${since}; checks reused — passed.` : "verify-gate: no changes on this branch to verify — passed.";
-			return text((await gate(ctx, false, root)) ?? none);
+			// Only the ship's own rounds count as done: a task_done round in between ran no reviewer.
+			const last = shipping.get(root);
+			if (checked.get(root) !== last) checked.delete(root);
+			const result = await gate(ctx, false, root);
+			if (result !== undefined) return text(result);
+			// Nothing ran: a pass only when nothing changed since the ship's last round, or the branch really is empty
+			// against its fork point.
+			const state = await snap(root);
+			if (since && state && state === last) return text(`verify-gate: no new changes since round ${since}; checks reused — passed.`);
+			if (state === tree) return text("verify-gate: no changes on this branch to verify — passed.");
+			if (gateSettings(await readFile(join(root, ".pi", "settings.json"), "utf8").catch(() => undefined)).mode === "off") return text("verify-gate: the gate is off in this repo (pibbi.verifyGate.mode); nothing was checked or reviewed.");
+			if (await nothingToReview(root, tree, state)) return text("verify-gate: this branch changes only lockfiles or .pi runtime state, which the gate does not check or review — passed.");
+			return text("verify-gate: NOT VERIFIED — this branch has changes, but the gate could not read its diff. Do not push or merge; stop and report this to the user.");
 		},
 	});
 
@@ -491,12 +530,16 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			const reports = await Promise.all(
 				todo.map(async (c) => {
 					checked.set(c.root, c.state);
+					if (only) shipping.set(c.root, c.state);
 					// The check runs before any reviewer; one that did not pass launches none. A spent review round, or a
 					// task_done round (review waits for the finished ticket or spec): checks only. A spent round whose follow-up
 					// since the review passed the threshold re-reviews that follow-up alone.
 					const check = await runCheck(c);
 					const ran = typeof check === "object" ? check : undefined;
-					const prior = reviewed.get(c.root) ?? (!manual && !fromTask ? await branchReviewed(c.root) : undefined);
+					const here = await branchOf(c.root);
+					const spentRound = reviewed.get(c.root);
+					const inTask = spentRound?.branch === here ? spentRound : undefined;
+					const prior = inTask && !(only && inTask.partial) ? inTask : !manual && !fromTask ? await branchReviewed(c.root) : undefined;
 					const limit = c.check.rereviewLines ?? REREVIEW_LINES;
 					const follow = prior && !fromTask && !(ran && !ran.ok) ? await followUp(c, prior) : undefined;
 					const sized = typeof follow === "object" ? follow : undefined;
@@ -537,11 +580,12 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					});
 					if (found.length > 0) pi.events.emit(USAGE_EVENT, { kind: "findings", name: await repoName(c.root), findings: found });
 					// The review round is spent once its reviewers all reported (not timed out or throttled): for the task, and
-					// through the marker for the branch.
+					// through the marker for the branch, unless it left earlier commits unreviewed (`partial`, see `coversBranch`).
 					if (reviewers.length > 0 && reviewers.every((r) => j.status[r] !== "not verified")) {
-						const state = { tree: c.state, fork: await forkPoint(c.root) };
+						const partial = prior ? !!prior.partial : !(await coversBranch(c));
+						const state = { tree: c.state, fork: await forkPoint(c.root), branch: here, partial };
 						reviewed.set(c.root, state);
-						await markReviewed(c.root, state);
+						if (!partial) await markReviewed(c.root, state);
 					}
 					// Checkpoint: the next round reviews only what changes after this passed state, against later requests.
 					if (j.verdict === "passed") bases.set(c.root, { tree: c.state, head: c.head, since: branch.at(-1)?.id, check: c.check });
@@ -558,6 +602,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 						verdict: j.verdict,
 						checkFailed: j.checksOk === false,
 						reviewedNow: reviewers.length > 0,
+						partial: !!reviewed.get(c.root)?.partial,
 						unconfigured: check === "unconfigured",
 						stale: reviewers.some((r) => j.status[r] === "not verified" && staleAgent(reports[r] ?? "")) || (j.prove === "not verified" && staleAgent(proveReport ?? "")),
 						stalled: !!ran?.killed || reviewers.some((r) => j.status[r] === "not verified" && !staleAgent(reports[r] ?? "")),
@@ -614,7 +659,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			}
 			const again = only ? "call verify_gate again" : "call task_done again";
 			const findingsNote = reports.some((r) => r.reviewedNow)
-				? ` Fix or dismiss each reviewer finding, giving the reason for a dismissal; this branch's review round is spent, so the gate re-runs only the checks unless the code changed after this review grows past ${REREVIEW_KEY}. To dismiss them all, say why and ${again} without changing anything.`
+				? ` Fix or dismiss each reviewer finding, giving the reason for a dismissal; ${reports.some((r) => r.partial) ? "this task's review round is spent (it did not see the branch's earlier unreviewed commits: verify_gate sizes them against the branch's last recorded review, or reviews the whole branch without one)" : "this branch's review round is spent"}, so the gate re-runs only the checks unless the code changed after this review grows past ${REREVIEW_KEY}. To dismiss them all, say why and ${again} without changing anything.`
 				: "";
 			const instruction = `Fix the real problems below, then ${again}.${findingsNote} A failing check or prove-it-works FAIL cannot be dismissed — fix it, or stop and tell the user why it cannot be fixed.`;
 			conclude(verdict, `${header}\n\n${instruction}\n\n${body}`, { summary: summary(header) }, true);
