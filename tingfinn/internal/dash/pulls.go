@@ -22,8 +22,9 @@ import (
 
 const (
 	pullKey      = "pull:"
-	pullsMin     = 56 // narrowest column beside the cards; below that it goes under them
-	pullsLeftMax = 36 // widest the cards beside it get
+	pullsMin     = 56      // narrowest column beside the cards; below that it goes under them
+	pullsLeftMax = 36      // widest the cards beside it get
+	heldSep      = " · ⏸ " // before a hold's reason, after what else a PR waits for
 )
 
 // pullStage is how far a PR has come. The order is the list's: closest to
@@ -123,7 +124,14 @@ func (m *Model) pullLine(p gh.OpenPR, place int) pullLine {
 			l.waits, l.warn = "conflicts with main", true
 		case p.ChecksState == "fail":
 			l.waits, l.warn = "failed CI", true
-		case verify != "": // the train pulls it
+		case p.HasLabel(gh.NeedsHuman): // the train pulls it
+			l.waits, l.warn = verify, true
+		case p.MergeState == "CLEAN" || p.MergeState == "HAS_HOOKS":
+			l.stage, l.waits = stMerging, "GitHub to merge it"
+			if p.VerifyIssue != 0 { // the train does not look at issues: nothing stops it
+				l.waits, l.warn = fmt.Sprintf("GitHub to merge it, unverified: issue #%d", p.VerifyIssue), true
+			}
+		case verify != "":
 			l.waits, l.warn = verify, true
 		case p.OpenThreads > 0:
 			l.waits, l.warn = plural(p.OpenThreads, "open thread"), true
@@ -135,8 +143,6 @@ func (m *Model) pullLine(p gh.OpenPR, place int) pullLine {
 			l.waits = "an update from main"
 		case p.ChecksState == "pending":
 			l.waits = ci
-		case p.MergeState == "CLEAN" || p.MergeState == "HAS_HOOKS":
-			l.stage, l.waits = stMerging, "GitHub to merge it"
 		case p.ChecksState == "":
 			l.waits = "checks to start"
 		case p.MergeState == "BLOCKED":
@@ -183,7 +189,7 @@ func (m *Model) pullLine(p gh.OpenPR, place int) pullLine {
 		l.waits, l.warn = "pulled: "+t.LastPulled.Reason, true
 	}
 	if l.held && l.stage != stHeld {
-		l.waits += " · held: " + hold
+		l.waits += heldSep + hold
 	}
 	if !since.IsZero() {
 		l.age = max(0, m.now().Sub(since))
@@ -331,9 +337,9 @@ func (m *Model) pullCount() string {
 
 // pullTab is the tab of the session that owns PR n: its owner's on the board
 // files, else the tab that works on it, else that of a waiting item about it.
-func (m *Model) pullTab(n int, act []actLine) (*nilsson.Tab, string) {
-	d := m.ov.doc
-	if owner := m.prOwner(n, false, false); d != nil && owner != "" {
+func (m *Model) pullTab(p gh.OpenPR, ps *prSet, act []actLine) (*nilsson.Tab, string) {
+	d, n := m.ov.doc, p.Number
+	if owner := m.prSession(p, ps); owner != "" {
 		if owner == "herr-nilsson" {
 			owner = m.nilssonAgent()
 		}
@@ -405,14 +411,13 @@ func (m *Model) pullRows(w int, ps *prSet, act []actLine) []ovRow {
 	}
 	for i := range lines {
 		l := &lines[i]
-		n, verify := l.p.Number, l.p.HasLabel(gh.NeedsHuman) || l.p.VerifyIssue != 0
-		if m.ov.doc == nil || m.prOwner(n, ps.queued[n], verify) != "" ||
-			slices.ContainsFunc(act, func(a actLine) bool { return a.kid && a.pr == n }) {
+		if m.ov.doc == nil || m.prOwner(l.p, ps) != "" ||
+			slices.ContainsFunc(act, func(a actLine) bool { return a.kid && a.pr == l.p.Number }) {
 			continue
 		}
 		l.unowned, l.waits = true, "needs an owner"
 		if l.held {
-			l.waits += " · held: " + m.pullHold(l.p)
+			l.waits += heldSep + m.pullHold(l.p)
 		}
 	}
 	markW, numW, titleW, stageW, waitW, ageW := 1, 0, 0, 0, 0, 0
@@ -470,17 +475,17 @@ func (m *Model) pullRows(w int, ps *prSet, act []actLine) []ovRow {
 		if n == slowest {
 			slow, ageSt = "⧗", warnSt.Bold(true)
 		}
-		waitText := cut(clean1(l.waits), waitW)
-		if why, hold, ok := strings.Cut(waitText, " · held: "); ok { // only what is wrong is in colour
-			waitText = waitSt.Render(why) + dim.Render(" · held: "+hold)
-		} else {
-			waitText = waitSt.Render(waitText)
+		waitText := waitSt.Render(cut(clean1(l.waits), waitW))
+		if why, hold, ok := strings.Cut(clean1(l.waits), heldSep); ok { // both stay in sight; only what is wrong is in colour
+			sepW := ansi.StringWidth(heldSep)
+			why = ansi.Truncate(why, max(waitW/2, waitW-sepW-ansi.StringWidth(hold)), "…")
+			waitText = waitSt.Render(why) + dim.Render(cut(heldSep+hold, max(0, waitW-ansi.StringWidth(why))))
 		}
 		s := markSt.Render(cut(mark, markW)) + " " + numSt.Render(cut("#"+strconv.Itoa(n), numW)) + " " +
 			titleStyle.Render(cut(title(l.p), titleW)) + "  " + stageSt.Render(cut(stageText(l), stageW)) + "  " +
 			waitText + " " + ageSt.Render(slow+strings.Repeat(" ", max(0, ageW-len(age)))+age)
 		r := ovRow{key: pullKey + strconv.Itoa(n), sel: true, pr: n, queued: ps.queued[n], lines: []string{ansi.Truncate(s, w, "…")}}
-		if r.tab, r.machine = m.pullTab(n, act); r.tab != nil && len(r.tab.Agents) > 0 {
+		if r.tab, r.machine = m.pullTab(l.p, ps, act); r.tab != nil && len(r.tab.Agents) > 0 {
 			r.agent = r.tab.Agents[len(r.tab.Agents)-1]
 		}
 		rows = append(rows, r)

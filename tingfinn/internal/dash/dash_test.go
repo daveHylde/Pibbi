@@ -675,11 +675,11 @@ func TestDashDanglingPRs(t *testing.T) {
 	}
 	// The merge train's order: the owners entry comes before an adopted session listing the PR.
 	m.ov.doc.Kids[2].PR = 44 // stray-fix, adopted
-	if got := m.prOwner(44, false, false); got != "spec7-owner" {
+	if got := m.prOwner(gh.OpenPR{Number: 44}, m.prSet()); got != "spec7-owner" {
 		t.Errorf("owner = %q, want the owners entry before the adopted session", got)
 	}
 	m.ov.doc.Owners = nil
-	if got := m.prOwner(44, false, false); got != "stray-fix" {
+	if got := m.prOwner(gh.OpenPR{Number: 44}, m.prSet()); got != "stray-fix" {
 		t.Errorf("owner = %q, want the adopted session", got)
 	}
 	// A session's PR sits on the session's line, not left over.

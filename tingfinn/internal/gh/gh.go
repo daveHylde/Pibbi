@@ -101,7 +101,7 @@ const openPRsQuery = `query($owner:String!,$name:String!){repository(owner:$owne
 	`changedFiles files(first:100){nodes{path}} ` +
 	`timelineItems(last:20,itemTypes:[READY_FOR_REVIEW_EVENT,CONVERT_TO_DRAFT_EVENT,LABELED_EVENT]){nodes{` +
 	`... on ReadyForReviewEvent{createdAt} ... on ConvertToDraftEvent{createdAt} ... on LabeledEvent{createdAt label{name}}}}}} ` +
-	`verify:issues(first:100,states:[OPEN],labels:["` + NeedsHuman + `"]){nodes{number}} ` +
+	`verify:issues(first:100,labels:["` + NeedsHuman + `"],orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number}} ` +
 	`merged:pullRequests(first:100,states:[MERGED],orderBy:{field:UPDATED_AT,direction:DESC}){nodes{mergedAt}}}}`
 
 // NeedsHuman is the flag label for work agents implement and a human verifies

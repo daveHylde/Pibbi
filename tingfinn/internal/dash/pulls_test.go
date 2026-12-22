@@ -114,6 +114,19 @@ func TestPullLineOfAQueuedPR(t *testing.T) {
 			t.Errorf("%+v at %d = %+v, want %q", c.p, c.place, l, c.want)
 		}
 	}
+	// GitHub merges what it calls mergeable, whatever its issue or threads say.
+	for state, want := range map[string]string{"CLEAN": "GitHub to merge it", "HAS_HOOKS": "GitHub to merge it, unverified: issue #7"} {
+		p := gh.OpenPR{Number: 11, AutoMerge: true, MergeState: state, OpenThreads: 1}
+		if state == "HAS_HOOKS" {
+			p.VerifyIssue = 7
+		}
+		if l := m.pullLine(p, 2); l.stage != stMerging || l.waits != want {
+			t.Errorf("%s = %+v, want %q", state, l, want)
+		}
+	}
+	if l := m.pullLine(gh.OpenPR{Number: 11, AutoMerge: true, MergeState: "CLEAN", Labels: []string{"needs-human"}}, 2); l.stage != stQueued || l.waits != "you to verify it" {
+		t.Errorf("labelled needs-human: %+v", l)
+	}
 	m.ov.train.Running = false
 	if l := m.pullLine(q, 2); l.waits != "the train: it is not running" || !l.warn {
 		t.Errorf("stopped train: %+v", l)
@@ -189,12 +202,49 @@ func TestPullRowsHeldAndOwned(t *testing.T) {
 		return ""
 	}
 	for n, want := range map[string]string{
-		"#3210": "its session to finish · held: the release",
-		"#3205": "failed CI · held: the release",
-		"#3301": "needs an owner · held: the release",
+		"#3210": "its session to finish · ⏸ the release",
+		"#3205": "failed CI · ⏸ the release",
+		"#3301": "needs an owner · ⏸ the release",
 	} {
 		if got := line(n); !strings.Contains(got, want) || strings.HasPrefix(got, "!") != (n == "#3301") {
 			t.Errorf("%s = %q, want %q", n, got, want)
+		}
+	}
+}
+
+// A session owns the PR of its branch or issue also when its tab cannot be
+// read, on the screen and in the snapshot alike.
+func TestPROwnerWithoutItsTab(t *testing.T) {
+	m := activityModel(t)
+	m.ov.prsRead, m.ov.tabs = true, nil
+	ps := m.prSet()
+	for n, want := range map[int]string{3210: "spec3174-owner", 3205: "spec3117-owner", 3301: "", 3300: "merge train", 3090: "verification"} {
+		p, _ := ps.open(n)
+		if got := m.prOwner(p, ps); got != want {
+			t.Errorf("#%d's owner = %q, want %q", n, got, want)
+		}
+	}
+	if got := m.prOwner(gh.OpenPR{Number: 1, VerifyIssue: 7}, ps); got != "verification" {
+		t.Errorf("needs-human on its issue: owner %q", got)
+	}
+	m.ov.doc.Kids = append(m.ov.doc.Kids, nilsson.Kid{Name: "stray", Issue: 2967})
+	p, _ := ps.open(3052)
+	if got := m.prOwner(p, ps); got != "stray" {
+		t.Errorf("the PR of a session's issue: owner %q", got)
+	}
+	if got := strings.Join(section(m.ovRows(130, true), "Open PRs"), "\n"); !strings.Contains(got, "owner spec3174-owner") {
+		t.Errorf("the snapshot disagrees:\n%s", got)
+	}
+}
+
+// What is wrong and why it is held both show on a narrow column.
+func TestPullHoldNarrow(t *testing.T) {
+	m, _ := pullsModel(t)
+	m.ov.prs = []gh.OpenPR{{Number: 1, Title: strings.Repeat("long ", 30), MergeState: "DIRTY"}}
+	m.ov.holds = []nilsson.Hold{{Reason: "Freeze " + strings.Repeat("why ", 30)}}
+	for _, w := range []int{56, 80, 120} {
+		if got := pullText(m, w); !strings.Contains(got, "conflict") || !strings.Contains(got, "⏸ Fre") {
+			t.Errorf("w=%d:\n%s", w, got)
 		}
 	}
 }
@@ -244,23 +294,23 @@ func TestPullTab(t *testing.T) {
 	act := m.activity(m.ov.doc, m.prSet())
 	for n, want := range map[int]string{3210: "w:t3", 3205: "w:t4", 3092: "w:t1", 3301: ""} {
 		got := ""
-		if tab, _ := m.pullTab(n, act); tab != nil {
+		if tab, _ := m.pullTab(gh.OpenPR{Number: n}, m.prSet(), act); tab != nil {
 			got = tab.ID
 		}
 		if got != want {
 			t.Errorf("#%d's tab = %q, want %q", n, got, want)
 		}
 	}
-	if tab, machine := m.pullTab(3090, act); tab == nil || tab.ID != "r:t1" || machine != "Remote" {
+	if tab, machine := m.pullTab(gh.OpenPR{Number: 3090}, m.prSet(), act); tab == nil || tab.ID != "r:t1" || machine != "Remote" {
 		t.Errorf("#3090's tab = %+v on %q, want the remote one", tab, machine)
 	}
 	// Else a waiting item about the PR leads to its tab.
 	m.ov.doc.Waiting = []nilsson.Waiting{{Action: "Look", PR: 3301, Tab: "grill wizard-sessions"}}
-	if tab, _ := m.pullTab(3301, act); tab == nil || tab.ID != "w:t5" {
+	if tab, _ := m.pullTab(gh.OpenPR{Number: 3301}, m.prSet(), act); tab == nil || tab.ID != "w:t5" {
 		t.Errorf("#3301's tab = %+v, want the waiting item's", tab)
 	}
 	m.ov.doc = nil
-	if tab, _ := m.pullTab(3301, nil); tab != nil {
+	if tab, _ := m.pullTab(gh.OpenPR{Number: 3301}, m.prSet(), nil); tab != nil {
 		t.Errorf("a tab without the board files: %+v", tab)
 	}
 }

@@ -11,7 +11,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
-	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
@@ -514,7 +513,7 @@ func (m *Model) offBoardRows(b *ovBuilder, ps *prSet, lines []actLine, snap bool
 		l.title = strings.TrimSpace(strings.TrimSuffix(l.title, refsTail(l.title)))
 		who := ""
 		if m.ov.doc != nil {
-			who = m.prOwner(p.Number, ps.queued[p.Number], p.HasLabel(gh.NeedsHuman))
+			who = m.prOwner(p, ps)
 			if who == "" {
 				l.g, who = glyph{"!", errSt}, "dangling: no owner"
 			} else {

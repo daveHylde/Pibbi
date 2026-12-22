@@ -84,7 +84,7 @@ about 90 columns the cards sit side by side (one to a row when very narrow) with
   and keeps the last result between refreshes; a failed call shows `✘ error` and why. GitHub only: a Gitea backend
   would need its own runs call.
 - **Pull requests**: every open PR, under two lines of status. The heading counts them and shows the merge train
-  (`● train` running, `■ train stopped`, `○ no train yet`) and the merge mode (`all` green, `safe-only` yellow, `none`
+  (`● train` running, `■ train stopped`, `○ no train yet`, `✘ train:` and the error when its state cannot be read) and the merge mode (`all` green, `safe-only` yellow, `none`
   red). The line below counts `⇶` queued, `◐` with CI running, `✘` with CI failed, `⏸` held and `✔` merged today (of the
   100 last merged), and names the bottleneck: `⧗ <stage> <time>`, the stage whose PRs have waited longest added up.
   Then one line per PR: its place in the train (else a red `!` when nobody owns it, else `⏸` when a hold covers it),
@@ -92,7 +92,7 @@ about 90 columns the cards sit side by side (one to a row when very narrow) with
   in the bottleneck stage. The train's queue comes first in its order, then the rest by stage, closest to merging first
   and the longest wait first within one: `merging` (queued, and GitHub can merge it now), `queued`, `ready`, `held`
   (only a hold is left), `CI <done>/<total>` (skipped checks left out), `review` (a review, open threads, or you, for
-  `needs-human` on it or its issue), `fix` (conflicts or failed CI) and `draft`. Held PRs and drafts are dimmed, and a held one always gives the reason. Holds are the `- hold:`
+  `needs-human` on it or its issue), `fix` (conflicts or failed CI) and `draft`. Held PRs and drafts are dimmed, and a held one gives the reason after its `⏸`, cut to fit. Holds are the `- hold:`
   lines of herr-nilsson's standing orders, matched as `ready-gate.sh` does; a PR of over 100 files that no line is seen to cover
   reads `maybe`. The wait counts from when it was queued, else from its last move: opened, last commit, draft or ready,
   or labelled `needs-human`; a review or a check that finishes does not restart it. Enter goes to the tab of the

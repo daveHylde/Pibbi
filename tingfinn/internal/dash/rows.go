@@ -333,42 +333,59 @@ func (m *Model) ovSetErr(key string, err error) {
 	m.ov.herdrErr[key] = oneLine(err.Error())
 }
 
-// prOwner names who holds open PR n on the board files, in the merge train's
-// order (as ownerTeller): the sessions file's kid listing it, its owners entry,
-// an adopted session listing it, herr-nilsson by name in owners; then a
-// waiting item about it, or the merge train when it is queued. "" when nobody
-// does: the PR dangles.
-func (m *Model) prOwner(n int, queued, held bool) string {
+// prSession names the session (or herr-nilsson) that owns open PR p on the
+// board files, finished or not: the sessions file's kid listing it, its owners
+// entry, an adopted session listing it, a session working on its branch or
+// issue, herr-nilsson by name in owners. "" when none does.
+func (m *Model) prSession(p gh.OpenPR, ps *prSet) string {
 	d := m.ov.doc
 	if d == nil {
 		return ""
 	}
-	kid := func(adopted bool) string {
+	kid := func(match func(nilsson.Kid) bool) string {
 		for _, k := range d.Kids {
-			if k.Adopted == adopted && k.PR == n && k.Name != "" {
+			if k.Name != "" && match(k) {
 				return k.Name
 			}
 		}
 		return ""
 	}
-	o := d.Owners[n]
-	for _, who := range []string{kid(false), o, kid(true)} {
+	o := d.Owners[p.Number]
+	for _, who := range []string{
+		kid(func(k nilsson.Kid) bool { return !k.Adopted && k.PR == p.Number }),
+		o,
+		kid(func(k nilsson.Kid) bool { return k.Adopted && k.PR == p.Number }),
+		kid(func(k nilsson.Kid) bool {
+			return k.PR == 0 && (k.Branch != "" && k.Branch == p.HeadRefName || ps.forIssue(k.Issue) == p.Number)
+		}),
+	} {
 		if who != "" && who != "herr-nilsson" {
 			return who
 		}
 	}
-	if o != "" {
-		return o
+	return o
+}
+
+// prOwner names who has open PR p: its session, else a waiting item about it,
+// the user's verification, or the merge train when it is queued. "" when
+// nobody does: the PR dangles.
+func (m *Model) prOwner(p gh.OpenPR, ps *prSet) string {
+	d := m.ov.doc
+	if d == nil {
+		return ""
+	}
+	if who := m.prSession(p, ps); who != "" {
+		return who
 	}
 	for _, w := range d.Waiting {
-		if w.PR == n {
+		if w.PR == p.Number {
 			return "waiting on you"
 		}
 	}
-	if held {
+	switch {
+	case p.HasLabel(gh.NeedsHuman) || p.VerifyIssue != 0:
 		return "verification"
-	}
-	if queued {
+	case ps.queued[p.Number]:
 		return "merge train"
 	}
 	return ""
@@ -537,7 +554,7 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		for _, p := range m.ov.prs {
 			queued := ps.queued[p.Number]
 			g, states := prGlyph(p, queued), prStates(p, queued)
-			switch owner := m.prOwner(p.Number, queued, p.HasLabel(gh.NeedsHuman)); {
+			switch owner := m.prOwner(p, ps); {
 			case d == nil:
 			case owner == "":
 				g, states = glyph{"!", errSt}, append([]string{"dangling: no owner"}, states...)
