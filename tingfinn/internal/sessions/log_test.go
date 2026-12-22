@@ -193,3 +193,20 @@ func TestAWorkflowRunsUntilItReports(t *testing.T) {
 		t.Errorf("still running after its notification: %+v", got.Jobs)
 	}
 }
+
+// A result it fetched sends no notification.
+func TestAResultTheSessionFetchedIsNotWaitedFor(t *testing.T) {
+	bg := piStarted(1, "a", "Agent", "Agent started in background.", `{"status":"background","agentId":"3e8d-1"}`)
+	fetch := func(status string) []string {
+		return []string{
+			fmt.Sprintf(`{"type":"message","timestamp":%q,"message":{"role":"assistant","stopReason":"toolUse","content":[{"type":"toolCall","id":"g","name":"get_subagent_result","arguments":{"agent_id":"3e8d-1"}}]}}`, ts(5)),
+			piResult(6, "g", "Agent: 3e8d-1\nType: Implementer | Status: "+status+" | Tool uses: 3\n", false),
+		}
+	}
+	if got := read(read(Log{}, bg), fetch("running")...); !got.OwnWork(at(7)) {
+		t.Errorf("a running one was dropped: %+v", got.Jobs)
+	}
+	if got := read(read(Log{}, bg), fetch("completed")...); len(got.Jobs) != 0 {
+		t.Errorf("a fetched one is still waited for: %+v", got.Jobs)
+	}
+}

@@ -519,3 +519,13 @@ func note(t *testing.T, repo string, pr int, after string) string {
 	}
 	return path
 }
+
+func TestAHungSubagentIsRaisedWithWhatTheSessionWaitsFor(t *testing.T) {
+	o := newOrg(t)
+	s := worker("working", o.now)
+	s.Log.Jobs = map[string]time.Time{"wf_0a1b2c": o.now, "3e8d-1": o.now}
+	s.Log.ChildAt = o.now.Add(10 * time.Minute)
+	o.round.Sessions = []sessions.Session{s}
+	o.quiet(69*time.Minute, "its subagent wrote within the hour")
+	o.tells(time.Minute, "stuck spec7-owner", "; no report from 3e8d-1 (started 70 min ago), wf_0a1b2c (started 70 min ago), its subagents silent for 60 min")
+}
