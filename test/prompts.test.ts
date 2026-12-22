@@ -656,7 +656,7 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.match(skill, /named blocker/);
 	// One review round each: the local gate runs its reviewers once, the bot is never re-dispatched by hand.
 	assert.match(skill, /\*\*Review is never a loop\*\*/);
-	assert.match(skill, /Its reviewers read the whole branch once[\s\S]{0,120}later calls rerun the checks and review only the non-test code changed since/);
+	assert.match(skill, /Its reviewers read the whole branch once[\s\S]{0,120}later calls rerun the checks and review only what changed since/);
 	assert.doesNotMatch(skill, /once per task/);
 	assert.match(skill, /no manual workflow dispatch, which forces a re-review/);
 });
