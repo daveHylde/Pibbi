@@ -29,6 +29,9 @@ func watchModel(t *testing.T) (*Model, *fakeRunner, *fakeHerdr, *time.Time) {
 	m.readSessions = func(context.Context, string, []nilsson.Kid, map[string]sessions.Log) sessions.Round {
 		return sessions.Round{}
 	}
+	m.askJudge = func(context.Context, string, string) (string, error) { // never a real pi
+		return `{"verdict":"escalate","reason":"cannot tell"}`, nil
+	}
 	now := time.Now()
 	m.now = func() time.Time { return now }
 	return m, f, h, &now
