@@ -43,7 +43,7 @@ checks() {
     silent|pending) exit 8 ;;
     hang) pass "$LIMIT"; exit 124 ;;
     slow) [ "$LIMIT" -ge 1700 ] || { pass "$LIMIT"; exit 124; }; pass 1700; exit 0 ;;
-    newer) HERDR_PANE_ID=w1:p4 LIMIT= bash "$SCRIPT" 7; exit 1 ;;
+    newer) HERDR_PANE_ID=$(cat "$FAKE/newerPane") LIMIT= bash "$SCRIPT" 7; exit 1 ;;
     *) exit 0 ;;
   esac
 }
@@ -68,7 +68,13 @@ case "$1 $2" in
       "run list --commit "*" --limit 1 --json databaseId --jq .[].databaseId")
         r=$(( $(cat "$FAKE/runs" 2>/dev/null || echo 0) + 1 )); echo $r >"$FAKE/runs"
         [ $r -gt "$(cat "$FAKE/runsAfter")" ] && echo 42 ;;
-      "run list --commit "*" --limit 100 --json status --jq "*) next running ;;
+      "run list --commit "*" --limit 100 --json status --jq "*)
+        n=$(next running)
+        case $n in
+          err) echo "HTTP 502" >&2; exit 1 ;;
+          hang) pass "$LIMIT"; exit 124 ;;
+          *) echo "$n" ;;
+        esac ;;
       *) echo "bad run list: $*" >&2; exit 1 ;;
     esac ;;
   "pr checks")
@@ -89,6 +95,9 @@ interface Opts {
 	fork?: boolean;
 	takes?: number;
 	noneTakes?: number;
+	newerPane?: string;
+	noTemp?: boolean;
+	files?: Record<string, string>;
 }
 
 /** A temp dir with fake gh, sleep, date, timeout and herdr: only sleep and gh move the fake clock `date` reads. */
@@ -128,6 +137,9 @@ function run(answers: string, pane?: string, opts: Opts = {}) {
 	if (opts.state) fs.writeFileSync(path.join(T, "state-pr"), opts.state);
 	if (opts.fork) fs.writeFileSync(path.join(T, "fork"), "true");
 	if (opts.noHead) fs.writeFileSync(path.join(T, "noHead"), "");
+	fs.writeFileSync(path.join(T, "newerPane"), opts.newerPane ?? "w1:p4");
+	if (opts.noTemp) fs.writeFileSync(path.join(bin, "mktemp"), "#!/usr/bin/env bash\necho 'No space left on device' >&2; exit 1\n", { mode: 0o755 });
+	for (const [f, text] of Object.entries(opts.files ?? {})) fs.writeFileSync(path.join(T, f), text);
 	const env: NodeJS.ProcessEnv = { ...isolated(T, bin), FAKE: T, SCRIPT };
 	if (pane) env.HERDR_PANE_ID = pane;
 	const r = spawnSync("bash", [SCRIPT, "7"], { env, encoding: "utf8" });
@@ -204,7 +216,7 @@ const brief = ({ status, out, slept }: ReturnType<typeof checkIn>) => ({ status,
 
 test("ci-watch.sh --wait prints the exit code and errors at once when the watch is done, else waits at most 5 minutes and exits 3, silent", () => {
 	assert.deepEqual(brief(checkIn({ "ci-7.exit": "1\n", "ci-7.err": "some check failed\n" })), { status: 0, out: "1\nsome check failed\n", slept: 0 });
-	assert.deepEqual(brief(checkIn({ "ci-7.exit": "0\n" })), { status: 0, out: "0\n", slept: 0 });
+	assert.deepEqual(brief(checkIn({ "ci-7.exit": "0\n", "ci-7.head": "abc123\n" })), { status: 0, out: "0\n", slept: 0 });
 	const pending = checkIn({});
 	assert.deepEqual([pending.status, pending.out, pending.errOut], [3, "", ""]);
 	assert.ok(pending.slept >= 240 && pending.slept <= 270, `the default check-in stays under the harness's 5-minute call limit: ${pending.slept}s`);
@@ -216,8 +228,13 @@ test("ci-watch.sh --wait never prints an older head's leftover result, as right 
 	// The branch has the new head; the PR may not show it yet.
 	const pushed = checkIn({ ...left, seen: "old\n", tip: "new\n" }, "30");
 	assert.deepEqual(brief(pushed), { status: 3, out: "", slept: 30 });
-	assert.equal(pushed.errOut, "");
+	assert.equal(pushed.errOut, "ci-watch: the result is for head old but the branch is at new; start a new watch if none is running\n");
 	assert.deepEqual(brief(checkIn({ ...left, seen: "old\n", tip: "old\n" })), { status: 0, out: "0\n", slept: 0 });
+});
+
+test("ci-watch.sh --wait never accepts a green result with no head: nothing says which head passed", () => {
+	const r = checkIn({ "ci-7.exit": "0\n" }, "30");
+	assert.deepEqual([r.status, r.out, r.errOut], [3, "", ""]);
 });
 
 test("ci-watch.sh --wait never accepts a result while the head lookup fails, and says why at the deadline", () => {
@@ -394,13 +411,47 @@ test("ci-watch.sh --wait counts its gh calls in the time it waits, hung ones inc
 	assert.ok(short.elapsed <= 40, `took ${short.elapsed}s`);
 });
 
-test("ci-watch.sh superseded by a newer watch of the PR writes no result and sends no mail", () => {
+test("ci-watch.sh superseded by a newer watch of the PR writes no result, and mails its own pane its own result", () => {
 	const r = run("newer ok", "w1:p3");
 	assert.deepEqual([r.status, r.exit, r.head, r.err], [0, "0", "abc123", ""]);
 	assert.deepEqual(r.box("ci-w1_p4"), ["ci #7: green"]);
-	assert.deepEqual(r.box("ci-w1_p3"), []);
+	assert.deepEqual(r.box("ci-w1_p3"), ["ci #7: red (exit 1): some check failed"]);
 	// No scratch file of either is left behind.
 	assert.deepEqual(r.files, ["ci-7.err", "ci-7.exit", "ci-7.head", "ci-7.pid"]);
+});
+
+test("ci-watch.sh superseded by a watch that mails the same box sends nothing", () => {
+	const r = run("newer ok", "w1:p3", { newerPane: "w1:p3" });
+	assert.deepEqual(r.box("ci-w1_p3"), ["ci #7: green"]);
+});
+
+test("ci-watch.sh cuts a hung gh call off after a minute, and gives up red with that as the error", () => {
+	const r = run("ok", "w1:p3", { takes: 1000 });
+	assert.deepEqual([r.exit, r.calls, r.elapsed], ["1", 0, 480]);
+	assert.deepEqual(r.box("ci-w1_p3"), ["ci #7: red (exit 1): ci-watch: gh pr view timed out"]);
+});
+
+test("ci-watch.sh never counts a hung look at the settled checks or runs as green or red", () => {
+	for (const opts of [{ snapshot: "hang ok" }, { running: "hang 0" }]) {
+		const r = run("ok", undefined, opts);
+		assert.deepEqual([r.exit, r.calls, r.err], ["0", 2, ""], JSON.stringify(opts));
+	}
+});
+
+test("ci-watch.sh goes round again when the runs cannot be listed at the settle look, never counting that as none running", () => {
+	const r = run("ok", undefined, { running: "err 0" });
+	assert.deepEqual([r.exit, r.calls], ["0", 2]);
+});
+
+test("ci-watch.sh looks at the head again after the settle, and watches one that moved meanwhile", () => {
+	const r = run("ok fail", undefined, { seen: "a a b" });
+	assert.deepEqual([r.exit, r.head, r.calls], ["1", "b", 2]);
+});
+
+test("ci-watch.sh that cannot make its scratch files leaves the previous result alone", () => {
+	const files = { "ci-7.exit": "0\n", "ci-7.head": "old\n", "ci-7.err": "earlier\n", "ci-7.pid": "1 \n" };
+	const r = run("ok", "w1:p3", { noTemp: true, files });
+	assert.deepEqual([r.status, r.exit, r.head, r.err, r.calls], [2, "0", "old", "earlier\n", 0]);
 });
 
 test("ci-watch.sh is executable", () => {
