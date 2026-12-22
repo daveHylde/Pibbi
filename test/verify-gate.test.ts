@@ -1176,10 +1176,71 @@ test("/verify on a branch with earlier unreviewed commits is spent for the task:
 	await h.newTask();
 	await h.write("a.ts", "2\n");
 	await h.verify("");
-	expect(h.messages.at(-1)).toContain("this task's review round is spent (verify_gate still reviews the whole branch");
+	expect(h.messages.at(-1)).toContain("this task's review round is spent (it did not see the branch's earlier unreviewed commits");
 	await h.write("a.ts", "3\n");
 	await h.verify("");
 	expect(h.spawned).toEqual(["CombinedReviewer"]);
+});
+
+const mainMoves = async (h: Awaited<ReturnType<typeof gateHost>>, back: string) => {
+	h.sh("git", ["checkout", "-q", "main"]);
+	await h.write("m.ts", lines(300));
+	h.commit("main moves on");
+	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	h.sh("git", ["checkout", "-q", back]);
+};
+
+test("a branch rebased onto main mid-ship, before its review: that review is of the branch alone and is recorded", async () => {
+	const h = await gateHost({ check: "test ! -e broken" });
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("broken", "");
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: problems found"); // the check fails: no review yet
+	await mainMoves(h, "feat");
+	await h.remove("broken");
+	h.commit("fix the check");
+	h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "rebase", "-q", "main"]);
+	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	expect(await h.verifyGate()).toContain("round 2: problems found");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	expect(h.prompts.CombinedReviewer).toContain(`git diff ${mainTree(h)} `);
+	await h.write("a.ts", "3\n");
+	expect(await h.verifyGate()).toContain("reviewed earlier (2 lines changed since");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+});
+
+test("/verify on a branch made off a newer main than the task's base covers the branch", async () => {
+	const h = await gateHost(passing);
+	h.sh("git", ["branch", "old"]);
+	await mainMoves(h, "old");
+	await h.taskDone();
+	await h.newTask(); // the base is taken on the older commit
+	h.sh("git", ["checkout", "-qb", "feat", "main"]);
+	await h.write("a.ts", "2\n");
+	await h.verify("");
+	h.commit("change");
+	h.spawned.length = 0;
+	expect(await h.verifyGate()).toContain("reviewed earlier (0 lines changed since");
+	expect(h.spawned).toEqual([]);
+});
+
+test("a review on a ticket branch says nothing about the spec branch checked out in the same worktree", async () => {
+	const h = await gateHost(passing);
+	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	h.sh("git", ["checkout", "-qb", "spec/1-x"]);
+	h.sh("git", ["checkout", "-qb", "ticket"]);
+	await h.write("a.ts", "2\n");
+	await h.verify("");
+	h.commit("ticket");
+	h.sh("git", ["checkout", "-q", "spec/1-x"]);
+	await h.write("b.ts", "another ticket\n");
+	h.commit("another ticket");
+	h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "ticket"]);
+	h.spawned.length = 0;
+	expect(await h.verifyGate()).toContain("problems found");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	expect(h.prompts.CombinedReviewer).toContain(`git diff ${mainTree(h)} `);
 });
 
 test("a later round of a ship says so when the gate was turned off or cannot read the tree, never \"no new changes\"", async () => {

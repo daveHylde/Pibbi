@@ -1028,7 +1028,7 @@ Each branch gets **one review round** per repo, ship included. The
 the whole branch diff from its fork point; the agent fixes or dismisses each
 finding with a reason and calls it again, and from then on only the check
 re-runs, unless the follow-up grows past the review (below). `/verify` works the same way on the task's changes, and once it has
-reviewed, the ship runs the checks only. The spent round is recorded in a
+reviewed all of the branch, the ship runs the checks only. The spent round is recorded in a
 `pibbi-reviewed` file in the worktree's git dir listing the branch (with the
 reviewed tree snapshot and fork point), so a later
 task or session on that branch (a ship agent fixing CI review comments) runs
@@ -1036,8 +1036,9 @@ the checks only too. A detached HEAD or the default branch gets no marker and
 is reviewed once per task. An explicit `/verify` ignores the marker and still
 reviews; it writes the marker only when the branch's earlier commits were
 reviewed too, since `/verify` sees just the task's own work: otherwise the
-round is spent for the task's later `/verify` only, and `verify_gate` still
-reviews the branch. A round that ends not verified keeps the review round
+round is spent for the task's later `/verify` only, and `verify_gate` goes by
+the branch's last recorded review, or reviews the whole branch without one.
+A review counts only for the branch it was made on. A round that ends not verified keeps the review round
 spent (unless a reviewer timed out or was refused), so a repo with no check is
 reviewed once per branch. Each repo counts its own failing rounds toward the
 3-round cap.
