@@ -14,7 +14,7 @@ open in #399.
 
 ## Rules for every ticket
 
-- One ticket at a time, in the order below; each branch `<n>-<slug>` starts at the integration tip and lands fast-forward
+- Two tickets at a time where they edit different files and `capacity.sh --ticket` says go, else one; each branch `<n>-<slug>` starts at the integration tip and lands fast-forward
   (no merge commit: `verify_gate` replays merge commits as default-branch merges and then sees no changes).
 - Commit the failing test before the change that makes it pass.
 - Tests at the spec's seams (its Testing Decisions), herdr, GitHub, mail, clock and models faked, state in temp dirs.
@@ -47,6 +47,7 @@ open in #399.
 - As fast as possible, straight through, no stops between tickets. Every test and the review at ship stay.
 - Scope is frozen at these 16 tickets: anything new is a separate issue outside #408. Settle questions inside the spec.
 - Prepare the #426 card as soon as #426 has landed; keep building the other tickets while it waits.
+- #412, #413, #415, #417 and #418 run beside #424-#426 as soon as their blockers allow (David, 22 December).
 - A usage limit stops the work → continue when it resets.
 
 ## State
