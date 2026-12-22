@@ -254,8 +254,16 @@ Progress is a new entry in its log, a commit or a change of its PR; a call that 
 session is not stuck or idle while it waits rightly: for its PR's CI, the merge queue, a hold, a merge order (only while
 the ready gate's `waiting-<pr>` note is in the train's state dir and was written or checked in the last 15 minutes), a
 human's verification,
-a subagent or background command of its own, or with its issue on `waiting` or `upcoming`. Your own tabs (`yours`) are
+a subagent, workflow or background command of its own (below), or with its issue on `waiting` or `upcoming`. Your own tabs (`yours`) are
 never judged. herr-nilsson cannot be told of its own problems, so they show on the board at once.
+
+A session's own work counts from its start until it reports, for an hour. A subagent or workflow that writes its own
+log keeps it counting: until an hour after the last write by any of the session's subagents, as their logs say (pi: the
+session logs beside its log that name it as `parentSession`; a log named by session ID: the ones in its `subagents`
+directory). Each round looks at the files' times and, for pi, their first line. Those logs do not say which job
+wrote them, so while one subagent writes, a hung one beside it is not seen; a nested subagent of pi keeps no log, and one
+in a single tool call for over an hour, or waiting that long for a slot, writes nothing. A `stuck` or `idle` mail names the
+work with no report, its age and for how long the subagents have been silent.
 
 ### The judge
 
