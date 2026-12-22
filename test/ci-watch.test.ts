@@ -357,6 +357,42 @@ test("ci-watch.sh takes a closed or fork PR's head from the PR view, with no bra
 	}
 });
 
+const LATE = "ci-watch: the checks on the PR's current head had not settled after 30 minutes";
+
+test("ci-watch.sh says the checks had not settled when timeout kills the watch at the limit, in .err and the mail", () => {
+	const r = run("hang", "w1:p3");
+	assert.deepEqual([r.exit, r.calls, r.err, r.elapsed], ["124", 1, `${LATE}\n`, 1800]);
+	assert.deepEqual(r.box("ci-w1_p3"), [`ci #7: red (exit 124): ${LATE}`]);
+});
+
+test("ci-watch.sh starts no further watch once the 30 minutes are up", () => {
+	const r = run("none", "w1:p3", { noneTakes: 1000 });
+	assert.deepEqual([r.exit, r.calls], ["124", 2]);
+	assert.deepEqual(r.box("ci-w1_p3"), [`ci #7: red (exit 124): ${LATE}`]);
+});
+
+test("ci-watch.sh gives a head that moved its own 30 minutes", () => {
+	// The first head's watch takes 1700 of its 1800 s; the new head's needs as long again.
+	const moved = run("slow", undefined, { seen: "a b" });
+	assert.deepEqual([moved.exit, moved.head, moved.calls], ["0", "b", 2]);
+	// Also when the old head's watch ran out of time.
+	const late = run("hang ok", undefined, { seen: "a b" });
+	assert.deepEqual([late.exit, late.head, late.err], ["0", "b", ""]);
+});
+
+test("ci-watch.sh --wait counts its gh calls in the time it waits, hung ones included", () => {
+	const left = { "ci-7.exit": "0\n", "ci-7.head": "old\n" };
+	const slow = checkIn({ ...left, takes: "4" });
+	assert.equal(slow.status, 3);
+	assert.ok(slow.elapsed <= 270, `took ${slow.elapsed}s`);
+	const hung = checkIn({ ...left, takes: "1000" });
+	assert.equal(hung.status, 3);
+	assert.ok(hung.elapsed <= 270, `took ${hung.elapsed}s`);
+	assert.match(hung.errOut, /gh pr view timed out/);
+	const short = checkIn({ ...left, takes: "4" }, "30");
+	assert.ok(short.elapsed <= 40, `took ${short.elapsed}s`);
+});
+
 test("ci-watch.sh is executable", () => {
 	assert.ok(fs.statSync(SCRIPT).mode & 0o100);
 });
