@@ -112,6 +112,10 @@ func TestTheReadyGatesOutcomeIsRead(t *testing.T) {
 	if l.Gate != "waiting" || l.GatePR != 12 {
 		t.Errorf("waiting = %+v", l)
 	}
+	l = read(l, piCall(11, "u", gate, ""), piResult(12, "u", "unread #12: unread mail came first; read it below\n\nfrom herr-nilsson: decided q4: wait", true))
+	if l.Gate != "unread" || l.GatePR != 12 {
+		t.Errorf("unread = %+v", l)
+	}
 }
 
 func TestOwnWorkRunsUntilItReports(t *testing.T) {
