@@ -12,7 +12,7 @@ func TestParkedAddAndDrop(t *testing.T) {
 	b.ok("parked", "add", "--name", "spec7-owner", "--machine", "laptop", "--reason", "the other one")
 	b.ok("parked", "add", "--name", "Spec7-Owner", "--reason", "waits for #12")
 	got := b.doc().Parked
-	if len(got) != 2 || got[0].Reason != "waits for #12" || got[0].Machine != "" || got[1].Machine != "laptop" || !got[0].Since.Equal(cmdNow) {
+	if len(got) != 2 || got[1].Reason != "waits for #12" || got[1].Machine != "" || got[0].Machine != "laptop" || !got[1].Since.Equal(cmdNow) {
 		t.Fatalf("parked = %+v", got)
 	}
 	b.refused("needs --name", "parked", "add", "--reason", "x")
