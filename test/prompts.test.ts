@@ -399,6 +399,7 @@ test("/implement-spec's session owns its PR: it runs the ready gate, waits on de
 	assert.match(body, /`not-ready` \(exit 1\) → fix what it names, then run the gate again/);
 	assert.match(body, /`decide` \(exit 3\) → it mailed herr-nilsson `decide: merge #<pr>\?`; end your turn until `decided: …` arrives\. Yes → `<gate> --yes <pr>`/);
 	assert.match(body, /`verify` \(exit 4\) → run your Verify round/);
+	assert.match(body, /`held` \(exit 5\) → the standing orders hold a path it touches\. Mail herr-nilsson `waiting: PR #<pr> is held: <reason>`/);
 	assert.match(body, /`from merge-train \(<repo>\): pulled #<pr>: <reason>` → the branch is yours again: fix the reason, wait for CI, run the gate again/);
 	assert.match(body, /`from merge-train \(<repo>\): merged #<pr>` → `wt remove -D` every worktree of the spec .*mail herr-nilsson `done: spec #<n>: <what shipped, in two lines; PR #<pr>; anything left>`, then close your work tab last, `herdr tab close <your tab>`: it ends you/);
 	// The local env sits in a pane of the session's own tab, beside it, never below it (Jobbi retro 2026-12-21, #357); a wizard has its own tab.

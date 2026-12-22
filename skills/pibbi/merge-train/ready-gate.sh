@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
 # Ready gate: decides what happens to a PR its author reports ready, without a model.
 #   ready-gate.sh [--yes] <pr>
-# Run from the repo's checkout. --yes is the user's override of the merge mode (tingfinn's `e`); it never passes
+# Run from the repo's checkout. --yes is the user's override of the merge mode and of a hold (tingfinn's `e`); it never passes
 # needs-human or a PR that is not ready. One stdout line, its first word the outcome, and an exit code:
 #   0 queued #N      CI green, no unresolved thread, the mode allows it: `gh pr merge <N> --squash --auto` ran
 #   1 not-ready #N   lists the failing, pending or missing CI runs (ci-green.sh) and the unresolved thread count
 #   3 decide #N      mailed herr-nilsson-<repo> `decide: merge #N? …`: mode none, or safe-only and a risky path
 #   4 verify #N      the PR, its spec issue (branch spec/<n>-…) or an issue it closes has needs-human:
 #                    run the verify round; nothing is queued, whatever the mode
-#   2                bad arguments, or gh, the queue or the mail failed
+#   5 held #N        it touches a path a `- hold: <path globs> <reason>` line in herr-nilsson's standing orders names;
+#                    nothing is queued, whatever the mode
+#   2                bad arguments, or gh, the queue or the mail failed, or the standing orders cannot be read
 # The merge mode is merge_mode.mode in <agent dir>/herr-nilsson/<owner_repo>.decisions.json (<agent dir> is
 # ${PI_CODING_AGENT_DIR:-~/.pi/agent}); no file or no mode reads as none. safe-only's risky paths are built in
 # (risky below); deleted public API is not detected.
+# The standing orders are <owner_repo>.orders.md beside it. A hold's globs are its leading words with a `/`, `*` or inner
+# `.`; `*` crosses `/`, and a directory covers what is in it. A hold with no such word holds every PR.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mail="$here/../herr-nilsson/mail.sh"
@@ -42,11 +46,42 @@ risky() {
   esac
 }
 
+# files_of: the PR's paths in $files, a renamed file's old one too. Not `gh pr diff`, which fails on a very large diff.
+# GitHub lists at most 3000 files, without an error past that.
+files_of() {
+  [ "$(jq -r '.changedFiles // 0' <<<"$view")" -le 3000 ] || { echo "#$pr changes more files than GitHub lists (3000)" >&2; exit 2; }
+  files=$(gh api --paginate "repos/$repo/pulls/$pr/files?per_page=100" --jq '.[] | .filename, .previous_filename // empty') ||
+    { echo "cannot list #$pr's files" >&2; exit 2; }
+}
+
+# held_by HOLD FILES: exit 0 when the hold's text (after `- hold:`) covers one of FILES, one path a line
+held_by() {
+  local words word f globs=()
+  read -ra words <<<"${1//\`/}"
+  for word in "${words[@]}"; do
+    word=${word%[,:;]}
+    [[ $word == */* || $word == *'*'* || $word =~ [^.]\.[^.] ]] || break
+    word=${word#./} word=${word#/} word=${word%/}
+    # Braces, a list with no space and quotes would match nothing: hold rather than let a PR through.
+    [[ -n $word && $word != *[{},\;\"\']* ]] || return 0
+    word=${word//\[/\\[} word=${word//\(/\\(} # `[slug]` and `(auth)` are directory names here, not patterns
+    globs+=("${word//'**/'/*}")           # `**/` is any number of directories, none included
+  done
+  [ ${#globs[@]} -gt 0 ] || return 0
+  while read -r f; do
+    for word in "${globs[@]}"; do
+      # shellcheck disable=SC2053 # globs, on purpose
+      [[ $f == $word || $f == $word/* ]] && return 0
+    done
+  done <<<"$2"
+  return 1
+}
+
 repo=$(gh repo view --json nameWithOwner -q .nameWithOwner) && [ -n "$repo" ] || { echo "not a GitHub repo checkout" >&2; exit 2; }
 # gh writes a usage hint on stderr when an agent calls `gh pr view`: its stderr is shown only when it fails.
 errors=$(mktemp) || exit 2
 trap 'rm -f "$errors"' EXIT
-view=$(gh pr view "$pr" --json title,url,headRefName,labels,closingIssuesReferences 2>"$errors") ||
+view=$(gh pr view "$pr" --json title,url,headRefName,labels,closingIssuesReferences,changedFiles 2>"$errors") ||
   { cat "$errors" >&2; echo "cannot read #$pr" >&2; exit 2; }
 
 # Ready: CI green (ci-green.sh's rule) and no unresolved review thread.
@@ -80,14 +115,25 @@ if [ -n "$flagged" ]; then
   exit 4
 fi
 
-decisions="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo//\//_}.decisions.json"
+board="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo//\//_}"
+decisions=$board.decisions.json
+if [ $yes = 0 ] && [ -e "$board.orders.md" ]; then
+  holds=$(sed -nE 's/^[-*] *hold: */hold: /p' "$board.orders.md") || { echo "cannot read the standing orders" >&2; exit 2; }
+  [ -z "$holds" ] || files_of
+  while read -r hold; do
+    if [ -n "$hold" ] && held_by "${hold#hold:}" "$files"; then
+      echo "held #$pr: $hold; nothing was queued"
+      exit 5
+    fi
+  done <<<"$holds"
+fi
 mode=$(jq -r '.merge_mode.mode // "none"' "$decisions" 2>/dev/null) || mode=none
 ask=""
 if [ $yes = 0 ]; then
   case $mode in
     all) ;;
     safe-only)
-      files=$(gh pr diff "$pr" --name-only) || { echo "cannot list #$pr's files" >&2; exit 2; }
+      files_of
       hits=$(while read -r f; do [ -n "$f" ] && risky "$f" && echo "$f"; done <<<"$files" | paste -sd ' ')
       [ -z "$hits" ] || ask="safe-only, it touches $hits"
       ;;
