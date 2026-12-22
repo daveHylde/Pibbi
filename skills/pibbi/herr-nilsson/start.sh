@@ -97,7 +97,7 @@ fail() {
 }
 
 expires=$(jq -r '.expires // 0' "$mark" 2>/dev/null)
-[ "${expires:-0}" -le "$(date +%s%3N)" ] || die "refused: $name is being restarted ($mark)"
+[ "${expires:-0}" -le "$(now_ms)" ] || die "refused: $name is being restarted ($mark)"
 agents=$(herdr agent list 2>&1) || die "herdr agent list: $agents"
 jq -e --arg n "$name" 'any(.result.agents[]; .name == $n) | not' <<<"$agents" >/dev/null || die "refused: herdr already has an agent named $name"
 

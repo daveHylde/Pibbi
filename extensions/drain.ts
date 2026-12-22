@@ -33,6 +33,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	let ctx: ExtensionContext | undefined; // set only in a session with a user: a subagent is never drained
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let lastWork = 0; // when a turn or a subagent was last seen at work
+	let owed: number | undefined; // the `since` of the drain it has to carry on after: restart.sh may overwrite what we noted
 	let resumed = false;
 	const send = idleSender(pi);
 
@@ -58,7 +59,8 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 		const found = marks().find((m) => m.mark.pid === process.pid && m.mark.sessionFile === file && Date.now() < m.mark.expires);
 		if (!found) return false;
 		const manager = (globalThis as Record<symbol, unknown>)[Symbol.for("pi-subagents:manager")] as { hasRunning(): boolean } | undefined;
-		if (!found.mark.carryOn && (refused || lastWork >= found.mark.since || !ctx.isIdle() || manager?.hasRunning())) {
+		if (refused || lastWork >= found.mark.since || !ctx.isIdle() || manager?.hasRunning()) owed = found.mark.since;
+		if (!found.mark.carryOn && owed === found.mark.since) {
 			try {
 				fs.writeFileSync(`${found.file}.pi.tmp`, `${JSON.stringify({ ...found.mark, carryOn: true })}\n`);
 				fs.renameSync(`${found.file}.pi.tmp`, found.file);

@@ -36,6 +36,8 @@ set -uo pipefail
 
 main() {
   here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  # shellcheck source=agent-checks.sh
+  source "$here/agent-checks.sh" # now_ms
   pkg=$(cd "$here/../../.." && pwd)
   state="${XDG_STATE_HOME:-$HOME/.local/state}"
   root="$state/pibbi"
@@ -141,7 +143,7 @@ wait_green() {
 # rollout.json, atomically.
 write() { # <phase> [error]
   jq -n --arg version "${version:-}" --arg phase "$1" --arg error "${2:-}" --argjson failed "$failed" --argjson sessions "$sessions" \
-    --argjson updated "$(date +%s%3N)" --arg notice "$notice" \
+    --argjson updated "$(now_ms)" --arg notice "$notice" \
     '{version: $version, phase: $phase, error: (if $error == "" then null else $error end), updated: $updated, sessions: $sessions, failed: $failed,
       notice: (if $notice == "" then null else $notice end)}' \
     >"$status.$$.tmp" && mv "$status.$$.tmp" "$status"
@@ -431,7 +433,7 @@ drain_all() {
 # time first, then idle longest.
 own_ready() {
   local state_json pane found
-  published | jq -sc --arg v "${installed:-}" --argjson before "$(($(date +%s%3N) - own_idle * 1000))" \
+  published | jq -sc --arg v "${installed:-}" --argjson before "$(($(now_ms) - own_idle * 1000))" \
     '[.[] | select((.agentSession | not) and .pane != null and .loaded != null and .loaded != $v and .safe
       and .idleSince != null and .idleSince <= $before)] | sort_by(.idleSince) | .[]' |
     while read -r state_json; do

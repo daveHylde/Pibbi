@@ -117,6 +117,21 @@ test("carryOn: a turn, running subagents or one finishing since the drain was as
 	}
 });
 
+test("carryOn that restart.sh's refresh overwrote is noted again, whatever the clock says; a later drain starts afresh", async () => {
+	const s = host();
+	s.fire("session_start");
+	const since = Date.now() + 60_000; // its clock is ahead, so no work counts as later than the drain
+	s.mark({ since });
+	s.call();
+	assert.equal(s.carryOn(), true);
+	s.mark({ since });
+	await tick();
+	assert.equal(s.carryOn(), true);
+	s.mark({ since: since + 1 });
+	await tick();
+	assert.equal(s.carryOn(), false);
+});
+
 test("the resumed conversation takes the mark once: removed, then one message, and none for an idle or expired one", async () => {
 	const s = host();
 	s.mark({ pid: gonePid(), carryOn: true });

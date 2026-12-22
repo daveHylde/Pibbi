@@ -84,7 +84,6 @@ exit_wait=${PIBBI_RESTART_WAIT:-30}
 start_wait=${PIBBI_RESTART_WAIT:-60}
 check_wait=${PIBBI_RESTART_WAIT:-15}
 
-now_ms() { date +%s%3N; }
 # shellcheck source=agent-checks.sh
 source "$(dirname "${BASH_SOURCE[0]}")/agent-checks.sh"
 pane_pi() { herdr pane process-info --pane "$pane" 2>/dev/null | jq -r '[.result.process_info.foreground_processes[] | select(.name == "pi")][0].pid // empty'; }

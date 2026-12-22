@@ -515,6 +515,15 @@ test("a restarting mark refuses a second restart until it expires, as after a cr
 	assert.deepEqual(o.files("restarting"), []);
 });
 
+test("the scripts' clock is right in the first 100 ms of a second, and none asks date for milliseconds", () => {
+	const dir = path.dirname(SCRIPT);
+	const at = (time: string) =>
+		execFileSync("bash", ["-c", 'source "$1"; unset EPOCHREALTIME; EPOCHREALTIME=$2; now_ms', "_", path.join(dir, "agent-checks.sh"), time], { encoding: "utf8" }).trim();
+	assert.equal(at("1766400000.007123"), "1766400000007");
+	assert.equal(at("1766400000,042999"), "1766400000042");
+	for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".sh"))) assert.doesNotMatch(fs.readFileSync(path.join(dir, f), "utf8"), /^[^#]*%3N/m, f);
+});
+
 test("--drain waits for the running subagent and its result, restarts, and the session carries on exactly once", async () => {
 	const o = fleet();
 	o.touch("subagent");
