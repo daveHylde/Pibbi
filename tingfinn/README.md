@@ -67,8 +67,8 @@ repo's GitHub Actions runs. From the
 board files: the goal (`snapshot` only), the merge mode, what waits on you, the plan, the adopted sessions and the tabs that are yours
 (decisions file); each session's issue and next step and who owns each PR (sessions file).
 
-At the top, a dashboard of cards side by side, as many to a row as the pane holds (three at about 100 columns, two at
-60, one when narrower):
+At the top, a dashboard: two cards stacked on the left and the **Pull requests** column on the right; on a pane under
+about 90 columns the cards sit side by side (one to a row when very narrow) with Pull requests below them:
 
 - **Capacity** (with `--capacity`): the verdict, `● go` green or `▲ hold` red with its reasons, and bars for heavy
   slots busy (`+n` waiting), CPU pressure, memory in use with the GB free, and implementation sessions against their
@@ -83,10 +83,20 @@ At the top, a dashboard of cards side by side, as many to a row as the pane hold
   REST call per GitHub refresh (`actions/runs`, the 50 newest runs: on a busy repo that is the last half hour or so)
   and keeps the last result between refreshes; a failed call shows `✘ error` and why. GitHub only: a Gitea backend
   would need its own runs call.
-- **Merge train**: `● running` with its start-to-stop window as a bar, `■ stopped` or `○ never run`; then, with the
-  board files, the merge mode in one row (`■ all` green, `safe-only` yellow, `none` red, and what it means); how many are queued and
-  the next to land, the last merged and pulled, and a yellow `⚠` for each PR with auto-merge on that the train's
-  queue lacks.
+- **Pull requests**: every open PR, under two lines of status. The heading counts them and shows the merge train
+  (`● train` running, `■ train stopped`, `○ no train yet`, `✘ train:` and the error when its state cannot be read) and the merge mode (`all` green, `safe-only` yellow, `none`
+  red). The line below counts `⇶` queued, `◐` with CI running, `✘` with CI failed, `⏸` held and `✔` merged today (of the
+  100 last merged), and names the bottleneck: `⧗ <stage> <time>`, the stage whose PRs have waited longest added up.
+  Then one line per PR: its place in the train (else a red `!` when nobody owns it, else `⏸` when a hold covers it),
+  number, short title, stage, what it waits for now, and how long it has waited; a yellow `⧗` marks the longest wait
+  in the bottleneck stage. The train's queue comes first in its order, then the rest by stage, closest to merging first
+  and the longest wait first within one: `merging` (queued, and GitHub can merge it now), `queued`, `ready`, `held`
+  (only a hold is left), `CI <done>/<total>` (skipped checks left out), `review` (a review, open threads, or you, for
+  `needs-human` on it or its issue), `fix` (conflicts or failed CI) and `draft`. Held PRs and drafts are dimmed, and a held one gives the reason after its `⏸`, cut to fit. Holds are the `- hold:`
+  lines of herr-nilsson's standing orders, matched as `ready-gate.sh` does; a PR of over 100 files that no line is seen to cover
+  reads `maybe`. The wait counts from when it was queued, else from its last move: opened, last commit, draft or ready,
+  or labelled `needs-human`; a review or a check that finishes does not restart it. Enter goes to the tab of the
+  session that owns the PR; `e` and `x` act on it as elsewhere. It is all in the one PR query per GitHub refresh.
 
 Then sections: **Waiting on you** (its heading highlighted with the count while anything waits; below), the **Priority
 board**, **Off board**, **Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage`
@@ -137,8 +147,8 @@ ones go on the `plan`.
   the project itself, and an issue's first 100 labels), headed `Priority board · design only`: a design sub-issue whose
   parent lacks the label stands as its own line under its Priority, and Off board is left out. With none, the section
   says `no open design issues on the board`. `snapshot`, herr-nilsson's view, keeps the whole board.
-- **Off board** (dim heading): the sessions tied to no board issue (adopted sessions, spec grills), then the open PRs
-  nothing above shows, in columns under a `PR` and `tab` heading: its agent's herdr state as a
+- **Off board** (dim heading): the sessions tied to no board issue (adopted sessions, spec grills), then, in `snapshot`
+  only, the open PRs nothing above shows, in columns under a `PR` and `tab` heading: its agent's herdr state as a
   coloured mark, in herdr's colours (`●` working yellow, `▲` blocked red, `✔` done cyan, `○` idle green, `?` unknown
   grey); the ticket in the accent and a short title bold (a `#<n> <short>` label, else the session's `#<issue>` and
   the first 3 words of its title, else the label; cut to its column); its PR; the tab, `[k]` or `<machine> [k]`, or
@@ -149,7 +159,9 @@ ones go on the `plan`.
   before it merges, and the merge train pulls it if queued), `queued`, `CI …`, `behind`, `CI ✓` or `ready`; `#<n>`
   alone when it is not open, `—` with none. Done tabs (herdr `done`, or a finished session) are dimmed at the bottom.
   A left-over PR reads its title, PR, and author and `owner <who>`: its `owners` entry, an adopted session listing it,
-  `waiting on you` (a waiting item names it), `verification` (labelled `needs-human`) or `merge train` (queued). A PR
+  the session whose branch it comes from, or whose issue it closes or names in its branch (stacked drafts too; in its
+  title only for a session with no PR yet), `waiting on you` (a waiting item names it), `verification` (it or its issue
+  is labelled `needs-human`) or `merge train` (queued). A PR
   with none of these is **dangling**: a red `!` and `dangling: no owner`. Nothing should dangle; herr-nilsson raises
   every one with you. Missing when nothing is off the board.
 
@@ -205,7 +217,7 @@ only.
 
 No key goes through a model to act. `M`, `a` and `t`'s note go to `herr-nilsson-<repo>` (lowercased), your PA. `x`'s
 note goes to the PR's owner: the sessions file's session with that `pr`, then
-`owners`, then an adopted session with that `pr` (into its `inbox` when it has claimed one, else prompting its `name`), else herr-nilsson. `e` sends
+`owners`, then an adopted session with that `pr` (into its `inbox` when it has claimed one, else prompting its `name`), then the unfinished session of its branch or issue, else herr-nilsson. `e` sends
 nothing itself; the gate mails what it mails. Both on this machine: into the receiver's inbox when it has claimed one (`mail.sh claim`, in `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/`), so nothing is typed into the input field you may be writing in, else through `herdr agent prompt`.
 
 ## The board files
