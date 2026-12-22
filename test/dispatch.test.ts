@@ -726,7 +726,7 @@ test("dispatch.sh starts one card session at 10:00 for the open issues without t
 	assert.match(calls[2], new RegExp(`^agent prompt ${CARD} Run \\S+/mail\\.sh claim ${CARD}, your inbox\\. `));
 	assert.match(calls[2], /read \S+\/priority-card\.md and follow it/);
 	assert.ok(calls[2].includes(o.card), "it names the file with the issues");
-	assert.match(calls[2], /2 open issues have no Priority, their own or a parent spec's\. The repo's Priority values: Now, Soon, Someday\./);
+	assert.match(calls[2], /2 open issues have no Priority: none of their own, none from a parent spec and none from work they block\. The repo's Priority values: Now, Soon, Someday\./);
 	assert.match(calls[2], /herr-nilsson-x/);
 	const data = JSON.parse(fs.readFileSync(o.card, "utf8"));
 	assert.equal(data.date, "2026-12-22");
