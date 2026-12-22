@@ -73,3 +73,5 @@ Finish what is left, no new scope, PR #421 green first.
 - Merge order (updated 22 Dec): feat/auto-account-swap, #434, then #421 with main merged in. #403 is merged. David waits for the #425 guard in #421: be fast.
 session also owns PR #401 now: keep it safe, no work on it yet. #433 is merged (its worktree `Pibbi.fix-tests-remove-temp-dirs`
 can go).
+
+#416: the shortened standing orders are drafted outside the repo, in `~/.local/state/spec408/` (`orders.short.md`, `dropped.md`, `orders.before.md`). David approves them in a card; herr-nilsson, the file's only writer, applies them after #421 is installed. The live file changes often: diff it against `orders.before.md` first.
