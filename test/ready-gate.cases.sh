@@ -3,7 +3,8 @@
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# A fake gh answering from fixtures in $T/gh (view-N.json, runs.json, threads.json, files-N.txt, issue-N.json),
+# A fake gh answering from fixtures in $T/gh (view-N.json, runs.json, threads.json, files-N.txt, issue-N.json,
+# issue-OWNER_REPO-N.json for -R OWNER/REPO),
 # applying -q/--jq as gh does, and logging every call to $T/gh.log. herr-nilsson-r's inbox is claimed, so
 # mail.sh delivers there; a fake herdr logs to $T/herdr.log.
 setup_gate() {
@@ -15,7 +16,8 @@ setup_gate() {
 echo "$*" >>"$T/gh.log"
 q=. f=""
 args=("$@")
-for i in "${!args[@]}"; do case ${args[$i]} in -q | --jq) q=${args[$((i + 1))]} ;; esac; done
+other=""
+for i in "${!args[@]}"; do case ${args[$i]} in -q | --jq) q=${args[$((i + 1))]} ;; -R) other=${args[$((i + 1))]} ;; esac; done
 case "$1 $2" in
   "repo view") f=repo.json ;;
   "pr list") f=prs.json ;;
@@ -25,7 +27,7 @@ case "$1 $2" in
     f="view-$3.json" ;;
   "run list") [ -f "$T/gh/fail-runs" ] && exit 1; f=runs.json ;;
   "api graphql") f=threads.json ;;
-  "issue view") f="issue-$3.json" ;;
+  "issue view") f="issue-${other:+${other//\//_}-}$3.json" ;;
   "api --paginate")
     [ -f "$T/gh/fail-files" ] && exit 1
     n=${3#*/pulls/}
@@ -62,6 +64,14 @@ ready_pr() {
 # threads RESOLVED…: the PR's review threads, true or false each
 threads() {
   printf '%s\n' "$@" | jq -n '{data: {repository: {pullRequest: {reviewThreads: {nodes: [inputs | {isResolved: .}]}}}}}' >"$T/gh/threads.json"
+}
+
+# closes N [owner/repo]: PR 12 closes issue N, in the shape `gh pr view --json closingIssuesReferences` returns
+closes() {
+  local repo=${2:-o/r}
+  jq --argjson n "$1" --arg o "${repo%/*}" --arg r "${repo#*/}" \
+    '.closingIssuesReferences += [{number: $n, repository: {name: $r, owner: {login: $o}}}]' "$T/gh/view-12.json" >"$T/v" &&
+    mv "$T/v" "$T/gh/view-12.json"
 }
 
 run_gate() {
@@ -159,11 +169,61 @@ test_routes_needs_human_on_the_pr_or_a_closed_issue_to_verify() {
   run_gate 12
   [ "$CODE" = 4 ] || fail "PR label: exit $CODE, not verify (4): $OUT"
   ready_pr 12 fix-typo
-  jq '.closingIssuesReferences = [{number: 9}]' "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"
+  closes 9
   echo '{"labels":[{"name":"needs-human"}]}' >"$T/gh/issue-9.json"
   run_gate 12
   [ "$CODE" = 4 ] || fail "closed issue's label: exit $CODE, not verify (4): $OUT"
   queued && fail "queued a needs-human PR"
+  true
+}
+
+# #383: the branch's spec issue is in another repo; the gate looked it up in the PR's and exited 2.
+test_reads_a_closed_issue_in_the_repo_it_is_in() {
+  setup_gate
+  closes 7 o/spec
+  echo '{"labels":[{"name":"needs-human"}]}' >"$T/gh/issue-o_spec-7.json"
+  run_gate 12
+  [ "$CODE" = 4 ] || fail "needs-human: exit $CODE, not verify (4): $OUT"
+  [[ $OUT == "verify #12: needs-human on issue o/spec#7;"* ]] || fail "stdout: $OUT"
+  queued && fail "queued a needs-human PR"
+  echo '{"labels":[]}' >"$T/gh/issue-o_spec-7.json"
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "no needs-human: exit $CODE, not queued (0): $OUT"
+  queued || fail "did not queue #12"
+}
+
+test_ignores_the_prs_repos_issue_with_the_number_of_a_closed_one_elsewhere() {
+  setup_gate
+  closes 7 o/spec
+  echo '{"labels":[]}' >"$T/gh/issue-o_spec-7.json"
+  echo '{"labels":[{"name":"needs-human"}]}' >"$T/gh/issue-7.json"
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
+  queued || fail "did not queue #12"
+}
+
+test_looks_the_branch_number_up_when_no_closing_reference_carries_it() {
+  setup_gate
+  closes 9 o/spec
+  echo '{"labels":[]}' >"$T/gh/issue-o_spec-9.json"
+  echo '{"labels":[{"name":"needs-human"}]}' >"$T/gh/issue-7.json"
+  run_gate 12
+  [ "$CODE" = 4 ] || fail "exit $CODE, not verify (4): $OUT"
+  [[ $OUT == "verify #12: needs-human on issue #7;"* ]] || fail "stdout: $OUT"
+}
+
+test_an_issue_that_cannot_be_read_exits_2_naming_it() {
+  setup_gate
+  closes 7 o/spec
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "other repo: exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot read issue o/spec#7"* ]] || fail "not named: $OUT"
+  ready_pr 12
+  rm "$T/gh/issue-7.json"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "own repo: exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot read issue #7"* ]] || fail "not named: $OUT"
+  queued && fail "queued #12"
   true
 }
 

@@ -6,8 +6,8 @@
 
 ## State
 
-- In progress: #387
-- Open: #450
+- Done: #387
+- In progress: #450
 - Open: #447
 
 ## Design decisions

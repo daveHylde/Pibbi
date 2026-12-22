@@ -8,8 +8,9 @@
 #   0 queued #N      CI green, no unresolved thread, the mode allows it: `gh pr merge <N> --squash --auto` ran
 #   1 not-ready #N   lists the failing, pending or missing CI runs (ci-green.sh) and the unresolved thread count
 #   3 decide #N      mailed herr-nilsson-<repo> `decide: merge #N? …`: mode none, or safe-only and a risky path
-#   4 verify #N      the PR, its spec issue (branch spec/<n>-…) or an issue it closes has needs-human, or just got it back:
-#                    run the verify round; nothing is queued, whatever the mode
+#   4 verify #N      the PR, an issue it closes or its spec issue (branch spec/<n>-…) has needs-human, or just got it back:
+#                    run the verify round; nothing is queued, whatever the mode. A closed issue is read in its own repo;
+#                    <n> is looked up in the PR's repo, only when no closed issue has that number
 #   5 held #N        it touches a path a `- hold: <path globs> <reason>` line in herr-nilsson's standing orders names;
 #                    nothing is queued, whatever the mode
 #   2                bad arguments, or gh, the queue or the mail failed, or the standing orders cannot be read
@@ -135,12 +136,16 @@ if [ ${#missing[@]} -gt 0 ]; then
   exit 1
 fi
 
-# needs-human on the PR, its spec issue or an issue it closes: the user verifies it first, whatever the mode.
-issues=$(jq -r '(.headRefName | capture("^spec/(?<n>[0-9]+)-").n // empty), .closingIssuesReferences[].number' <<<"$view" | sort -u)
+# needs-human on the PR, an issue it closes or its spec issue: the user verifies it first, whatever the mode.
+# One issue a word: #n in the PR's repo, owner/repo#n elsewhere.
+issues=$(jq -r --arg repo "$repo" '[.closingIssuesReferences[] | {n: .number, repo: "\(.repository.owner.login)/\(.repository.name)"}] as $closed
+  | ($closed[] | "\(if .repo == $repo then "" else .repo end)#\(.n)"),
+    (.headRefName | capture("^spec/(?<n>[0-9]+)-").n | select(tonumber | IN($closed[].n) | not) | "#\(.)")' <<<"$view" | sort -u)
 [ -n "$flagged" ] || flagged=$(jq -r 'if any(.labels[]; .name == "needs-human") then "the PR" else empty end' <<<"$view")
-for n in $issues; do
-  labels=$(gh issue view "$n" --json labels -q '.labels[].name') || { echo "cannot read issue #$n" >&2; exit 2; }
-  grep -qx needs-human <<<"$labels" && flagged="${flagged:+$flagged, }issue #$n"
+for issue in $issues; do
+  other=${issue%#*}
+  labels=$(gh issue view "${issue#*#}" ${other:+-R "$other"} --json labels -q '.labels[].name') || { echo "cannot read issue $issue" >&2; exit 2; }
+  grep -qx needs-human <<<"$labels" && flagged="${flagged:+$flagged, }issue $issue"
 done
 if [ -n "$flagged" ]; then
   change=$(change_of) || { echo "cannot read #$pr's change" >&2; exit 2; }
