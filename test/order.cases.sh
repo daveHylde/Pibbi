@@ -103,6 +103,27 @@ test_passes_an_earlier_pr_with_a_failed_check_or_an_open_thread() {
   says ''
 }
 
+test_passes_a_held_earlier_pr() {
+  setup_order
+  orders '- order: #9 #12 the schema first' '- hold: src/** wait for the audit'
+  says ''
+  orders '- order: #9 #12 live: prod-db the migration first' '* hold: `src/a.ts` wait for the audit'
+  says ''
+}
+
+test_waits_for_a_held_earlier_pr_that_is_queued() {
+  setup_order
+  orders '- order: #9 #12 the schema first' '- hold: src/** wait for the audit'
+  edit_view 9 '.autoMergeRequest = {mergeMethod: "SQUASH"}'
+  says 'after #9 (shares src/a.ts)'
+}
+
+test_a_hold_on_other_files_changes_nothing() {
+  setup_order
+  orders '- order: #9 #12 the schema first' '- hold: infra/** wait for the audit'
+  says 'after #9 (shares src/a.ts)'
+}
+
 test_exits_2_when_github_or_the_orders_cannot_be_read() {
   setup_order
   local f
