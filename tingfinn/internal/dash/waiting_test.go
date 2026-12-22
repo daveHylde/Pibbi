@@ -3,6 +3,7 @@ package dash
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 
+	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
@@ -242,5 +244,74 @@ func TestIdleSessionOnUpcomingIsNotFlagged(t *testing.T) {
 				t.Errorf("own = %v without the item, want ownIdle", l.own)
 			}
 		})
+	}
+}
+
+// Another machine's tabs outside the repo's workspace count too, a machine
+// that cannot be read says nothing, and one that is removed is forgotten.
+func TestWaitingTabOnOtherMachine(t *testing.T) {
+	m, h := waitTest(t, 160, false)
+	machines, fail := `[{"label":"box","enabled":true}]`, false
+	m.herdr.Run = func(cx context.Context, args ...string) ([]byte, error) {
+		if j := strings.Join(args, " "); j == "machine list --json" {
+			return []byte(machines), nil
+		}
+		if len(args) > 2 && args[0] == "--machine" {
+			if fail {
+				return nil, errors.New("unreachable")
+			}
+			return h.run(cx, args[2:]...)
+		}
+		return h.run(cx, args...)
+	}
+	m.ov.doc.Waiting = []nilsson.Waiting{
+		{Machine: "box", Tab: "wizard:collect-david-s-decisi", What: "far"},
+		{Machine: "box", Tab: "nowhere", What: "lost"},
+	}
+	place := func(want ...string) {
+		t.Helper()
+		m.ovRebuild()
+		s := screenText(m)
+		for _, w := range want {
+			if !strings.Contains(s, w) {
+				t.Errorf("missing %q:\n%s", w, s)
+			}
+		}
+	}
+	drive(t, m, m.ovLoad(true, true))
+	place("box ws2 [2] wizard:collect-david-s-decisi", "box no live tab: nowhere")
+	fail = true
+	drive(t, m, m.ovLoad(true, true))
+	place("box wizard:collect-david-s-decisi", "box nowhere")
+	fail = false
+	drive(t, m, m.ovLoad(true, true))
+	machines = `[]`
+	drive(t, m, m.ovLoad(true, true))
+	place("box wizard:collect-david-s-decisi", "box nowhere")
+}
+
+// An item that is only a ticket still says so; the full text names the task's
+// title and the PR, and finds the tab when the row had none.
+func TestWaitingDetailAndBareTicket(t *testing.T) {
+	m, _ := waitTest(t, 160, false)
+	if a := waitAction(nilsson.Waiting{What: "#44"}); a != "#44" {
+		t.Errorf("action = %q, want the ticket", a)
+	}
+	m.ov.board = []forge.Issue{{Number: 7, Title: "The title"}}
+	w := nilsson.Waiting{Action: "do it", Issue: 7, PR: 9, Tab: "nowhere"}
+	s := fmt.Sprint(m.waitDetail(ovRow{wait: &w}))
+	for _, want := range []string{"[task #7 The title]", "[PR #9]", "nowhere"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("detail lacks %q: %s", want, s)
+		}
+	}
+}
+
+func TestWaitingSnapshotMarksUnranked(t *testing.T) {
+	m, _ := waitTest(t, 160, false)
+	m.ov.doc.Waiting = nil
+	m.ovRebuild()
+	if s := m.Snapshot(); !strings.Contains(s, "– run the wizard · unranked: live from herdr, not on the decisions file yet · tab [3] wizard: #2969 prod PG roles") {
+		t.Errorf("snapshot:\n%s", s)
 	}
 }

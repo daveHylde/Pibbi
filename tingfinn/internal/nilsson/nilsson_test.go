@@ -344,3 +344,55 @@ func TestStickyRole(t *testing.T) {
 		t.Errorf("default agent dir: role %q", r)
 	}
 }
+
+func TestOtherTabsAndFindTab(t *testing.T) {
+	replies := map[string]string{
+		"--machine box agent list": `{"result":{"agents":[{"name":"kid","tab_id":"b1","workspace_id":"w2"},{"tab_id":"b1","workspace_id":"w2"}]}}`,
+		"--machine box workspace list": `{"result":{"workspaces":[{"workspace_id":"w1","label":"[1] r","number":1},` +
+			`{"workspace_id":"w2","label":"docs","number":2}]}}`,
+		"--machine box tab list": `{"result":{"tabs":[{"tab_id":"a1","workspace_id":"w1","label":"[1] main"},` +
+			`{"tab_id":"b0","workspace_id":"w2","label":"[1] notes"},{"tab_id":"b1","workspace_id":"w2","label":"A title","agent_status":"idle"},` +
+			`{"tab_id":"c1","workspace_id":"w9","label":"lost"}]}}`,
+	}
+	var calls []string
+	own := []Tab{{ID: "a1"}}
+	got, err := fake(replies, &calls).OtherTabs(context.Background(), "box", own)
+	want := []Tab{
+		{Machine: "box", ID: "b0", Pos: 1, Label: "notes", Workspace: "[2] docs"},
+		{Machine: "box", ID: "b1", Pos: 2, Label: "A title", Status: "idle", Agents: []string{"kid"}, Workspace: "[2] docs"},
+		{Machine: "box", ID: "c1", Pos: 1, Label: "lost", Workspace: "w9"},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("OtherTabs = %+v, %v\nwant %+v", got, err, want)
+	}
+	for label, id := range map[string]string{"NOTES": "b0", "kid": "b1", "gone": ""} {
+		f := FindTab(got, label)
+		if (f == nil) != (id == "") || f != nil && f.ID != id {
+			t.Errorf("FindTab(%q) = %+v, want %q", label, f, id)
+		}
+	}
+	// A list that cannot be read is an error, never "no tabs".
+	for k, v := range replies {
+		replies[k] = "not json"
+		if got, err := fake(replies, &calls).OtherTabs(context.Background(), "box", own); err == nil {
+			t.Errorf("%s unreadable: %+v, want an error", k, got)
+		}
+		replies[k] = v
+	}
+}
+
+func TestWaitingFields(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "decisions.json")
+	if err := os.WriteFile(p, []byte(`{"version":1,"repo":"o/r","waiting":[
+		{"action":"Sign in","urgency":"red","issue":7,"tab":"[2] kid"},{"what":"old item"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := LoadBoard(p, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := d.Waiting
+	if len(w) != 2 || w[0].Tab != "kid" || w[0].Urgency != "red" || w[0].Issue != 7 || w[0].Text() != "Sign in" || w[1].Text() != "old item" {
+		t.Errorf("waiting = %+v", w)
+	}
+}

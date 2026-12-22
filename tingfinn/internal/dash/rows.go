@@ -168,6 +168,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 				for mc := range m.ov.tabs {
 					if _, ok := got[mc]; !ok && mc != "" {
 						delete(m.ov.tabs, mc)
+						delete(m.ov.others, mc)
 					}
 				}
 				for mc := range m.ov.herdrErr {
