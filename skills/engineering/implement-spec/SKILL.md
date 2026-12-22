@@ -18,6 +18,8 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 
 **Implementer subagents** should be run in the background where possible for maximum concurrency.
 
+Dispatch every **implementer subagent**, fix rounds included, as subagent type `Implementer` with no `model`.
+
 ## Steps
 
 1. Read the spec and tickets to understand the task graph.

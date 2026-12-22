@@ -59,7 +59,7 @@ test("general-purpose subagents only make fully specified mechanical writes", ()
 	const body = CORE_RULES.find((rule) => rule.id === "main-thread-writes")?.body ?? "";
 	expect(body.includes("General-purpose subagents only make small, fully specified mechanical writes")).toBe(true);
 	expect(body.includes("open reading goes to Explore or Researcher")).toBe(true);
-	expect(body.includes("or `/implement-spec` tickets; one writer per change")).toBe(true);
+	expect(body.includes("tickets go to `Implementer`; one writer per change")).toBe(true);
 });
 
 test("a design still being shaped is finished in main first; one fresh agent builds it from the spec file, never a resumed fork (#281)", () => {
@@ -97,8 +97,8 @@ test("human-steps moves a ready-for-agent issue that turns human-only to ready-f
 
 test("subagent dispatch names capability tiers instead of inheriting by default", () => {
 	const body = runWith().pibbi_subagent_dispatch;
-	expect(body.includes("Dispatch each subagent on the least capable tier that fits: cheap for routine work (status/CI checks, mail routing, codegen, renames, fixtures, Explore lookups, wizard runs), standard for tickets, strong for design, hard bugs and review.")).toBe(true);
-	expect(body.includes("A tier the profile sets → pass its `provider/model` from the tier line as `model`; unset → no override, inheriting the session's model and thinking.")).toBe(true);
+	expect(body.includes("Dispatch each subagent on the least capable tier that fits: cheap for routine work (status/CI checks, mail routing, codegen, renames, fixtures, Explore lookups, wizard runs), standard for tickets and fixes (`Implementer`, no `model`), strong for design, hard bugs and review.")).toBe(true);
+	expect(body.includes("A tier the profile sets → pass its tier-line `provider/model` as `model`; unset → inherit the session's model and thinking.")).toBe(true);
 	expect(body.includes("No other model pin unless the task demands that exact model, saying why")).toBe(true);
 	expect(body.includes("leave `model:`/`thinking:` unset in copied agent definitions")).toBe(true);
 	expect(body.includes("Tiers here")).toBe(false);

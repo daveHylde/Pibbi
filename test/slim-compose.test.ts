@@ -98,7 +98,8 @@ test("slim drops todo's rarely used parameters and Agent's routing text from the
 	expect(item.subject.description).toBeUndefined();
 	expect(item.blockedBy.description).toBe("Cannot name an item in this batch.");
 	expect((agent.properties.subagent_type as { description?: string }).description).toBeUndefined();
-	expect(agent.properties.model.description).toMatch(/^Omit; set provider\/modelId only when/);
+	// It agrees with the subagent-dispatch rule: the tier line's model, none for Implementer (#460).
+	expect(agent.properties.model.description).toMatch(/tier line.*omit.*Implementer \(code picks it\)\.$/);
 	expect(agent.properties.schedule.description).toContain("Dies with this session");
 	expect(agent.properties.schedule.description).toContain("6-field cron");
 });
