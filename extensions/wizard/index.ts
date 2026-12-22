@@ -34,6 +34,7 @@ type Exec = ExtensionAPI["exec"];
 const VIEW = fileURLToPath(new URL("./view.ts", import.meta.url));
 const STEP = fileURLToPath(new URL("./step.sh", import.meta.url));
 const MAIL = fileURLToPath(new URL("../../skills/pibbi/herr-nilsson/mail.sh", import.meta.url));
+const SKILL = fileURLToPath(new URL("../../skills/engineering/wizard/SKILL.md", import.meta.url));
 const TAIL_LINES = 40;
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
@@ -109,7 +110,7 @@ export function viewCommand(planFile: string, runtime = process.execPath, bun = 
 	return `${run} ${quote(VIEW)} ${quote(planFile)}`;
 }
 
-/** Opens the wizard's tab with its three panes and starts its agent on the brief, `files` and `prompt`; closes the tab when any of that fails. */
+/** Opens the wizard's tab with its three panes and starts its agent on the brief, the wizard skill, `files` and `prompt`; closes the tab when any of that fails. */
 async function openTab(exec: Exec, dir: string, cwd: string, prompt: string, files: string[] = []): Promise<void> {
 	const slug = basename(dir);
 	const planFile = join(dir, "plan.json");
@@ -125,7 +126,7 @@ async function openTab(exec: Exec, dir: string, cwd: string, prompt: string, fil
 		// `agent start` returns once the agent is idle: started with a prompt, only after its whole first turn.
 		// The flag keeps the MCP approval dialog of a trusted project from swallowing the prompt.
 		await herdr(exec, "agent", "start", `wizard-${slug}`, "--kind", "pi", "--pane", agent, "--", "--mcp-project-servers", "allow");
-		await herdr(exec, "agent", "prompt", `wizard-${slug}`, `Read ${[join(dir, "brief.md"), ...files].join(" and ")} first. ${prompt}`);
+		await herdr(exec, "agent", "prompt", `wizard-${slug}`, `Read ${[join(dir, "brief.md"), SKILL, ...files].join(" and ")} first. ${prompt}`);
 	} catch (e) {
 		await exec("herdr", ["tab", "close", tab.tab.tab_id], { timeout: 10000 });
 		throw e;
