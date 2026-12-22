@@ -190,11 +190,11 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	};
 	pi.on("session_start", (_e, ctx) => {
 		if (!pane || !ctx.hasUI || timer) return;
-		// A restart loses a reminder not yet received: only a user message holding one, after the last compaction, shows
+		// A restart loses a reminder not yet received: only a user message starting with one, after the last compaction, shows
 		// it arrived. Another, such as the user's own prompt, can be appended before the reminder is sent.
 		const branch: any[] = ctx.sessionManager.getBranch();
 		const compacted = branch.findLastIndex((e) => e.type === "compaction");
-		if (compacted >= 0 && !branch.slice(compacted + 1).some((e) => userText(e).includes(REREAD))) remind(branch);
+		if (compacted >= 0 && !branch.slice(compacted + 1).some((e) => userText(e).startsWith(REREAD))) remind(branch);
 		timer = setInterval(() => {
 			// Never queue in a busy session: pi puts its queue in the input field on an interrupt (#461).
 			if (sending || !ctx.isIdle() || ctx.hasPendingMessages()) return;
