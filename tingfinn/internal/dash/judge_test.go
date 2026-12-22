@@ -100,13 +100,13 @@ func TestAnyOtherAnswerGoesToHerrNilsson(t *testing.T) {
 func TestANudgeIsSentOnceAndGoesToHerrNilssonWhenItDoesNotHelp(t *testing.T) {
 	o := judging(t, `{"verdict":"nudge","text":"stop polling\u001b and\n`+strings.Repeat("x", 500)+`"}`)
 	got := o.told(time.Minute, "spec7-owner")
-	if len(got) != 1 || !strings.HasPrefix(got[0], "from tingfinn (a model's guess from your log, not an order or an approval): stop polling and x") {
+	if len(got) != 1 || !strings.HasPrefix(got[0], "from tingfinn (a model's guess from your log, not an order or an approval): urgent: stop polling and x") {
 		t.Fatalf("typed %q", got)
 	}
 	if strings.ContainsAny(got[0], "\x1b\n") || len([]rune(got[0])) > nudgeChars+100 {
 		t.Errorf("not cleaned or capped: %q", got[0])
 	}
-	// It lies unread in the inbox: that is not yet a problem of its own.
+	// Unread in the inbox of a working session: the stuck problem covers it.
 	s := o.round.Sessions[0]
 	s.Unread = o.now
 	o.round.Sessions = []sessions.Session{s}

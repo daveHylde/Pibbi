@@ -7,19 +7,17 @@ Started by the dispatcher for herr-nilsson-pibbi. Orders: `/home/david/.pi/agent
 ## State
 
 - Done: #427 (PR #492, merged on its own at herr-nilsson's order)
-- In progress: #431 (fix round built, checks pass, not merged and not reviewed again)
-- Open: #435 (fix goes in David's copy of claude-bridge in `~/dotfiles`; notes below)
+- Done: #431 (merged here; Clibbi half: branch `431-mask-output-secrets` there, needs its own PR)
+- In progress: #435 (fix goes in David's copy of claude-bridge in `~/dotfiles`; notes below)
 - Open: #349 (the weekly workflow closes the issue itself: no `Closes`)
 
 ## Next
 
-**Paused 2026-12-22** by herr-nilsson (David: high priority first). Start and merge nothing until the mail `resume`.
+Resumed for the night run (orders: open no card for David, `decide:` to herr-nilsson-pibbi).
 
-Then:
-1. Merge `431-mask-closing-quote` (worktree `/home/david/repos/Pibbi.431-mask-closing-quote`, `87674f7`, `88fefe0`) into this branch, remove its worktree.
-2. Clibbi's half: branch `431-mask-output-secrets` (worktree `/home/david/repos/clibbi.431-mask-output-secrets`, `6e3ffe3`, `0ce90c4`). Compare its list with Pibbi's, call `verify_gate` again (round 1's findings are fixed; dismissed: SSH remotes masked as addresses, as `user@host` has an address's shape), then open its PR.
-3. #435, then #349, one at a time.
-4. Verify gate here, PR, ready gate.
+1. Clibbi PR for #431: verify gate, push, PR, merge.
+2. #435 (dotfiles) and #349 (vendor updates).
+3. Verify gate here, PR, ready gate.
 
 Known limits of #431: a JSON value holding ` -p` may swallow the next key and show its value (read from the pattern, untested); `grep 'key: ' …` is masked to the end of the line. Filed outside the spec: #495.
 

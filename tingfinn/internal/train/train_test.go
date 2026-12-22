@@ -5,7 +5,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -25,48 +27,133 @@ func fake(t *testing.T, body string) (cfg Config, runs string) {
 	return Config{Script: script, Notify: "herr-nilsson-r", Dir: d, Log: filepath.Join(d, "train.log"), Retry: 10 * time.Millisecond}, runs
 }
 
-func supervise(t *testing.T, cfg Config) []string {
-	t.Helper()
-	cx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	var said []string
-	Supervise(cx, cfg, func(s string) { said = append(said, s) })
-	if cx.Err() != nil {
-		t.Fatal("Supervise did not return")
-	}
-	return said
+// sup is a running Supervise: what it said and the down states it reported.
+type sup struct {
+	mu   sync.Mutex
+	said []string
+	down []Down
 }
 
-func TestRestartsAnEarlyExitAndStopsOnItsHours(t *testing.T) {
-	cfg, runs := fake(t, `[ "$n" -lt 3 ] && exit 1; exit 0`)
-	said := supervise(t, cfg)
-	if got := strings.Count(mustRead(t, runs), "--notify herr-nilsson-r"); got != 3 {
-		t.Errorf("runs = %d, want 3 (two early exits restarted, then its own stop)", got)
+func (s *sup) notes() []string { s.mu.Lock(); defer s.mu.Unlock(); return slices.Clone(s.said) }
+func (s *sup) downs() []Down   { s.mu.Lock(); defer s.mu.Unlock(); return slices.Clone(s.down) }
+
+// supervise runs Supervise until done, then ends its context.
+func supervise(t *testing.T, cfg Config, done func(*sup) bool) *sup {
+	t.Helper()
+	s := &sup{}
+	cfg.Down = func(d Down) { s.mu.Lock(); defer s.mu.Unlock(); s.down = append(s.down, d) }
+	cx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		Supervise(cx, cfg, func(m string) { s.mu.Lock(); defer s.mu.Unlock(); s.said = append(s.said, m) })
+	}()
+	for deadline := time.Now().Add(5 * time.Second); !done(s); time.Sleep(5 * time.Millisecond) {
+		select {
+		case <-ended:
+			t.Fatalf("Supervise gave up: %q", s.notes())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("still waiting: said %q", s.notes())
+		}
 	}
-	if len(said) != 3 || !strings.Contains(said[0], "restarting") || !strings.Contains(said[2], "stopped") {
+	cancel()
+	<-ended
+	return s
+}
+
+// ran is true once the fake has run n times.
+func ran(runs string, n int) func(*sup) bool {
+	return func(*sup) bool {
+		b, _ := os.ReadFile(runs)
+		return strings.Count(string(b), "\n") >= n
+	}
+}
+
+func count(t *testing.T, runs string) int { return strings.Count(mustRead(t, runs), "\n") }
+
+func TestRestartsAnEarlyExit(t *testing.T) {
+	cfg, runs := fake(t, `[ "$n" -lt 3 ] && exit 1; exec sleep 30`)
+	s := supervise(t, cfg, ran(runs, 3))
+	if said := s.notes(); len(said) != 2 || said[0] != "merge train exited (1); restarting" {
 		t.Errorf("reports = %q", said)
+	}
+	if d := s.downs(); len(d) != 2 || d[0].Why != "it died (exit 1)" || d[0].Since.IsZero() || d[0].Next.Before(d[0].Since) {
+		t.Errorf("down = %+v", d)
+	}
+}
+
+func TestStartsANewRunAtOnceAfterItsHours(t *testing.T) {
+	cfg, runs := fake(t, `[ "$n" -lt 3 ] && exit 0; exec sleep 30`)
+	cfg.Retry, cfg.Slow = time.Hour, time.Hour
+	s := supervise(t, cfg, ran(runs, 3))
+	if said := s.notes(); len(said) != 2 || said[0] != "merge train stopped after its hours; starting a new one" {
+		t.Errorf("reports = %q", said)
+	}
+	for _, d := range s.downs() {
+		if d != (Down{}) {
+			t.Errorf("down = %+v, want none", d)
+		}
 	}
 }
 
 func TestWaitsWhileAnotherTrainHoldsTheLock(t *testing.T) {
-	cfg, runs := fake(t, `[ "$n" -lt 3 ] && exit 3; exit 0`)
-	said := supervise(t, cfg)
-	if got := len(strings.Split(strings.TrimSpace(mustRead(t, runs)), "\n")); got != 3 {
-		t.Errorf("runs = %d, want 3", got)
+	cfg, runs := fake(t, `[ "$n" -lt 3 ] && exit 3; exec sleep 30`)
+	s := supervise(t, cfg, ran(runs, 3))
+	if said := s.notes(); len(said) != 1 || !strings.Contains(said[0], "another") {
+		t.Errorf("reports = %q, want one 'another train' note", said)
 	}
-	if len(said) != 2 || !strings.Contains(said[0], "another") {
-		t.Errorf("reports = %q, want one 'another train' note, then the stop", said)
+	for _, d := range s.downs() {
+		if d != (Down{}) {
+			t.Errorf("down = %+v, want none while another train runs", d)
+		}
 	}
 }
 
-func TestGivesUpOnAUsageErrorAfterThreeTries(t *testing.T) {
+func TestSlowsDownAfterRepeatedRefusals(t *testing.T) {
 	cfg, runs := fake(t, `exit 2`)
-	said := supervise(t, cfg)
-	if got := len(strings.Split(strings.TrimSpace(mustRead(t, runs)), "\n")); got != refusals {
-		t.Errorf("runs = %d, want %d", got, refusals)
+	cfg.Slow = time.Hour
+	s := supervise(t, cfg, func(s *sup) bool { return len(s.downs()) >= refusals })
+	time.Sleep(10 * cfg.Retry)
+	if got := count(t, runs); got != refusals {
+		t.Errorf("runs = %d, want %d and then the slow pace", got, refusals)
 	}
-	if len(said) != 1 || !strings.Contains(said[0], "train.log") {
+	if said := s.notes(); len(said) != 1 || !strings.Contains(said[0], "refused to start") || !strings.Contains(said[0], "train.log") {
 		t.Errorf("reports = %q, want one pointing at the log", said)
+	}
+	d := s.downs()
+	if first, last := d[0], d[len(d)-1]; last.Why != "it refused to start" || !last.NoRun || last.Since != first.Since || time.Until(last.Next) < 50*time.Minute {
+		t.Errorf("down = %+v", d)
+	}
+}
+
+func TestKeepsTryingARefusedTrainSayingSoOnce(t *testing.T) {
+	cfg, runs := fake(t, `exit 2`)
+	cfg.Slow = 10 * time.Millisecond
+	s := supervise(t, cfg, ran(runs, refusals+3))
+	if said := s.notes(); len(said) != 1 {
+		t.Errorf("reports = %q, want one", said)
+	}
+}
+
+func TestKeepsTryingAScriptThatCannotStart(t *testing.T) {
+	cfg, runs := fake(t, "exec sleep 30")
+	script := cfg.Script
+	cfg.Script = script + ".later"
+	cfg.Name, cfg.Retry, cfg.Slow = "dispatcher", time.Hour, 10*time.Millisecond
+	s := supervise(t, cfg, func(s *sup) bool {
+		if len(s.downs()) == 3 {
+			_ = os.Link(script, script+".later")
+		}
+		return ran(runs, 1)(s)
+	})
+	if said := s.notes(); len(said) != 1 || !strings.HasPrefix(said[0], "dispatcher cannot start: ") {
+		t.Errorf("reports = %q", said)
+	}
+	if d := s.downs(); !strings.HasPrefix(d[0].Why, "it cannot start: ") || d[len(d)-1].Since != d[0].Since {
+		t.Errorf("down = %+v", d)
 	}
 }
 
@@ -113,8 +200,11 @@ func TestCancelStopsTheTrainAndItsChildren(t *testing.T) {
 }
 
 func TestLogsToTheLogFile(t *testing.T) {
-	cfg, _ := fake(t, `echo round one; exit 0`)
-	supervise(t, cfg)
+	cfg, runs := fake(t, `echo round one; exec sleep 30`)
+	supervise(t, cfg, func(s *sup) bool {
+		b, _ := os.ReadFile(cfg.Log)
+		return ran(runs, 1)(s) && len(b) > 0
+	})
 	if !strings.Contains(mustRead(t, cfg.Log), "round one") {
 		t.Errorf("log = %q", mustRead(t, cfg.Log))
 	}
@@ -132,22 +222,14 @@ func mustRead(t *testing.T, p string) string {
 // The dispatcher runs under the same supervision: its own arguments after
 // --notify, and its own name in the notes.
 func TestRunsAnotherScriptWithItsArgsAndName(t *testing.T) {
-	cfg, runs := fake(t, `[ "$n" -lt 2 ] && exit 1; exit 2`)
+	cfg, runs := fake(t, `[ "$n" -lt 2 ] && exit 1; exec sleep 30`)
 	cfg.Name, cfg.Args = "dispatcher", []string{"--decisions", "d.json"}
 	cfg.Notify = "herr-nilsson-r"
-	said := supervise(t, cfg)
-	if got := strings.TrimSpace(mustRead(t, runs)); !strings.HasPrefix(got, "--notify herr-nilsson-r --decisions d.json\n") {
+	s := supervise(t, cfg, ran(runs, 2))
+	if got := mustRead(t, runs); !strings.HasPrefix(got, "--notify herr-nilsson-r --decisions d.json\n") {
 		t.Errorf("runs = %q", got)
 	}
-	if len(said) < 2 || said[0] != "dispatcher exited (1); restarting" || !strings.HasPrefix(said[len(said)-1], "dispatcher refused to start") {
-		t.Errorf("reports = %q", said)
-	}
-}
-
-func TestSaysWhenTheScriptCannotStart(t *testing.T) {
-	cfg, _ := fake(t, "exit 0")
-	cfg.Name, cfg.Script = "dispatcher", filepath.Join(t.TempDir(), "missing.sh")
-	if said := supervise(t, cfg); len(said) != 1 || !strings.HasPrefix(said[0], "dispatcher cannot start: ") {
+	if said := s.notes(); len(said) != 1 || said[0] != "dispatcher exited (1); restarting" {
 		t.Errorf("reports = %q", said)
 	}
 }

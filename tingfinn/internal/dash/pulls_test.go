@@ -319,7 +319,7 @@ func TestPullTab(t *testing.T) {
 // below the column, at what waits on the user.
 func TestPullSelection(t *testing.T) {
 	m, _, _ := overviewTest(t)
-	withCapacity(t, m, fullCapacity, false, nil)
+	withSlots(t, m, &fakeSlots{status: statusJSON, order: `{}`})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 60})
 	if r := m.rows[m.cur]; strings.HasPrefix(r.key, pullKey) {
 		t.Errorf("the board opens on %q", r.key)

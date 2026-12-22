@@ -3,7 +3,7 @@ name: Browser
 display_name: Browser
 description: "Drive a browser for a well-specified look-and-check task: open a URL, set a viewport, click through a flow, check text, console or network, save screenshots to files. Headless by default; the user's signed-in Chrome only when a sign-in is needed and the user is in the loop. Keeps snapshots out of the caller's context. Returns a short report with file paths, not design judgment or code changes."
 tools: read, bash, ls, ext:pi-chrome
-extensions: [pi-chrome]
+extensions: [pi-chrome, agent-slots]
 skills: false
 prompt_mode: replace
 ---

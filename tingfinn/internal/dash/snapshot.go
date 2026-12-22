@@ -14,7 +14,7 @@ const snapshotWidth = 400
 
 // Snapshot loads the board once, files, herdr and GitHub, and returns it as
 // plain Markdown, without colour, selection or scrolling: the screen's sections,
-// with the capacity and merge mode lines, each kid's state and next step and
+// with the merge mode line, each kid's state and next step and
 // the merge train section where the screen has its dashboard and short tab
 // lines. herr-nilsson reads it for the overview.
 func (m *Model) Snapshot() string {

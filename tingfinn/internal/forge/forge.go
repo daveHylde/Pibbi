@@ -22,6 +22,8 @@ type Issue struct {
 	// PriorityField says the repo has a Priority field, on its issues or on
 	// the board.
 	PriorityField bool
+	// OffBoard is a sub-issue known only from its parent, its Priority not read.
+	OffBoard bool
 }
 
 // Board reads the priority board: its issues with their sub-issues. The open

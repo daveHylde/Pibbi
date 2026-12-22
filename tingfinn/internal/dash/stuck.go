@@ -224,8 +224,8 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.C
 }
 
 // waitsRightly reports whether s waits for something that comes by itself or
-// is put off: CI, the merge queue, a hold, a human's verification or an
-// upcoming item.
+// is put off: CI, the merge queue, a hold, a merge order, a human's
+// verification or an upcoming item.
 func waitsRightly(ps *prSet, s sessions.Session, pr int, parked map[int]bool) bool {
 	refs, _ := labelTitle(s.Tab, s.Kid)
 	if parked[firstNum(refs)] || s.Kid != nil && parked[s.Kid.Issue] {
@@ -233,7 +233,7 @@ func waitsRightly(ps *prSet, s sessions.Session, pr int, parked map[int]bool) bo
 	}
 	p, open := ps.open(pr)
 	return open && (p.ChecksState == "pending" || ps.queued[pr] || p.HasLabel(gh.NeedsHuman) ||
-		s.Log.Gate == "held" && s.Log.GatePR == pr)
+		ps.noted[pr] != "" || s.Log.Gate == "held" && s.Log.GatePR == pr)
 }
 
 // onWaiting reports whether a Waiting on you row is about s: its tab, PR or issue.

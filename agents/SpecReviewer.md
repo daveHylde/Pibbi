@@ -3,7 +3,7 @@ name: SpecReviewer
 display_name: Spec Reviewer
 description: "Spec review of a change: does it do what was asked, and nothing that was not, quoting the spec line behind each finding. Pairs with StandardsReviewer. Use for reviewing a diff, branch or PR against the request or spec."
 tools: read, bash, grep, find, ls, ext:pi-lsp/lsp_diagnostics, ext:pi-lsp/lsp_definition, ext:pi-lsp/lsp_references, ext:pi-lsp/lsp_hover, ext:pi-lsp/lsp_symbols
-extensions: [pi-lsp]
+extensions: [pi-lsp, agent-slots]
 skills: false
 prompt_mode: replace
 ---

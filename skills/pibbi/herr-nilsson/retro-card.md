@@ -30,10 +30,10 @@ No user present changes nothing: never take a recommendation as their answer, an
 <retro script> answer --state <state file> --home <this checkout's owner/name> no
 ```
 
-A yes creates the `ready-for-agent` issue in `repo` and prints it with a `plan add …` command. A no closes the
+A yes creates the `ready-for-agent` issue in `repo` with the picked Priority, so it starts by itself. A no closes the
 suggestion; it returns only with new evidence. A command that fails leaves the suggestion: report its error.
 
 ## 3. Report and close
 
 Mail `<mail> send herr-nilsson-<repo> 'from ask-retro-<repo>: done: ask retro: <the answer verbatim>; <what the command printed>'`,
-the `plan add` line included, then close this tab: `herdr tab close <your tab>`.
+then close this tab: `herdr tab close <your tab>`.

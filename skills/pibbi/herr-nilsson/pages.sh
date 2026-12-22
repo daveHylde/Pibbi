@@ -43,14 +43,14 @@ end_date() {
 
 # limits KIND FILE: each limit FILE breaks
 limits() {
-  local size n=0 line name=${2##*/} end form='^[-*] *(rule|pause|hold|hold-spec):'
+  local size n=0 line name=${2##*/} end form='^[-*] *(rule|pause|hold|hold-spec|order):'
   size=$(stat -Lc %s "$2")
   [ "$size" -le $max ] || echo "$name is $size bytes, over $max"
   [ "$1" = orders ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
     [[ $line =~ [^[:space:]] ]] || continue
-    [[ $line =~ $form ]] || { echo "$name line $n: not a \`- rule:\`, \`- pause:\`, \`- hold:\` or \`- hold-spec:\` line"; continue; }
+    [[ $line =~ $form ]] || { echo "$name line $n: not a \`- rule:\`, \`- pause:\`, \`- hold:\`, \`- hold-spec:\` or \`- order:\` line"; continue; }
     [ "${BASH_REMATCH[1]}" = rule ] || continue # code reads the others as they are
     [ ${#line} -le $rule_max ] || echo "$name line $n: ${#line} bytes, over $rule_max for a rule"
     end_date "$line"

@@ -338,7 +338,7 @@ ${friction}`,
 			`Loosens a safety check: ${safety(proposal.loosens)}\nAdds running cost: ${safety(proposal.cost)}`,
 			`## Evidence\n\n${used.map(evidence).join("\n")}`,
 		].join("\n\n");
-		// The title goes into shell commands and a plan item, whose last `(#<n>)` is its issue.
+		// The title goes into shell commands.
 		const title = part("title").replace(/[`'"$\\()#]/g, "").replace(/\s+/g, " ").slice(0, 80).trim();
 		return { title, repo, body, priorities: priorityField(repo)?.options.map((o) => o.name) ?? [], problems: used, at: 0 };
 	}
@@ -402,7 +402,7 @@ function answer(file: string, state: State, verb: "yes" | "no", home: string, pr
 		}
 	}
 	const where = s.repo.toLowerCase() === home.toLowerCase() ? "" : ` in ${s.repo}`;
-	console.log(`created ${url}${set}\nplan add --item '${s.title} (#${n}${where})' --short 'retro'`);
+	console.log(`created ${url}${set}`);
 }
 
 /** The merged PR that closed the change's issue, "open" while the issue is, null when it closed without one. */

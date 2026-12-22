@@ -173,16 +173,16 @@ func (m *Model) sendFix(s sessions.Session, text string, t *try) tea.Cmd {
 
 var pauseLine = regexp.MustCompile(`(?m)^[-*] *pause:`)
 
-// paused reports whether a `- pause:` standing order holds, as capacity.sh reads it.
+// paused reports whether a `- pause:` standing order holds.
 func (m *Model) paused() bool {
 	b, err := os.ReadFile(sidePath(m.ov.decisions, ".orders.md"))
 	return err == nil && pauseLine.Match(b)
 }
 
 // windowReset is when the 5-hour window a limit at at hit resets, as the
-// usage-window file capacity.sh reads says; zero when it does not.
+// usage-window file says; zero when it does not.
 func windowReset(at time.Time) time.Time {
-	path := os.Getenv("CAPACITY_USAGE")
+	path := os.Getenv("TINGFINN_USAGE_WINDOW")
 	if path == "" {
 		path = filepath.Join(agentDir(), "usage-window.json")
 	}
