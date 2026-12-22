@@ -200,8 +200,10 @@ Anything else shows on the board with a note, and goes to herr-nilsson once it o
 A tab that leaves the state and comes back is a new transition. `incident: stalled: <k> plan items, no session working
 for 10 min` goes out once per stall: `plan` has items and no session's agent has worked for 10 minutes (your own
 tabs and unaccounted ones do not count). A mail that fails to send shows on the status line and goes again next round.
-What was told lives in memory: a restarted board tells the current ones again. A routine close goes to the status line
-only.
+What was told lives in memory: a restarted board tells the current ones again. The one exception is a Waiting on you
+item whose tab disappeared (`its tab does not exist`): that mail goes once per disappearance, also across a restart,
+remembered in `<owner_repo>.gone.json` beside the decisions file until the tab is back or the item is gone; a tab list
+that could not be read is no disappearance. A routine close goes to the status line only.
 
 ## Keys
 
@@ -224,16 +226,16 @@ nothing itself; the gate mails what it mails. Both on this machine: into the rec
 
 ## The board files
 
-The board's curated layer is two files beside herr-nilsson's ledger, each with one main writer: the sessions file has
-only the dispatcher; the decisions file has herr-nilsson and, for `merge_mode` alone, tingfinn's `t`. Both rewrite it
-whole, so herr-nilsson re-reads it from disk and keeps its `merge_mode` each time it rewrites it, or a mode set with `t`
-since its last read would be lost. tingfinn reads both and shows them as one board. Both are `<agent dir>/herr-nilsson/<owner_repo>.<kind>.json`
+The board's curated layer is two files beside herr-nilsson's ledger: the sessions file's one writer is the
+dispatcher; the decisions file is written by herr-nilsson through the board commands and, for `merge_mode` alone, by
+tingfinn's `t`. tingfinn reads both and shows them as one board. Both are `<agent dir>/herr-nilsson/<owner_repo>.<kind>.json`
 (`<owner_repo>` is `owner/repo` with `/` as `_`), rewritten whole by their writer (temp file, then `mv`). A file that
 does not exist yet reads as empty.
 
-**The decisions file** (`<owner_repo>.decisions.json`): herr-nilsson writes it; the one exception is tingfinn's `t`,
-which rewrites only its `merge_mode` and `updated_at` (keeping every other field as it reads them then) and tells
-herr-nilsson.
+**The decisions file** (`<owner_repo>.decisions.json`): herr-nilsson changes it with the board commands (below), and
+tingfinn's `t` sets its `merge_mode` and tells herr-nilsson. Every writer (they, and herr-nilsson's one-time
+`takeover.sh`) holds an `flock` on `<owner_repo>.decisions.json.lock` from its read to its write, so two at once both
+keep their changes, and keeps every field it does not change, ones tingfinn does not know included.
 
 ```json
 {
@@ -337,6 +339,26 @@ herr-nilsson.
   (Watch), matched on any machine without case. Optional.
 - `owners`: who holds a PR (a session's name, `"herr-nilsson"`), by PR number: herr-nilsson's entries for a PR no
   session lists, and each kid's PR the dispatcher saw, kept after the kid is dropped. Optional.
+
+## Board commands
+
+herr-nilsson's way to change the decisions file, whether or not the board runs (the board picks the change up from the
+file). Each takes `--decisions <file>`, and `--repo owner/name` when neither the file nor the current directory names
+one. A command that refuses changes nothing, exits 1 and says why on stderr.
+
+| Command | Does |
+|---|---|
+| `tingfinn waiting add --tab <label> --action <a>` (or `--what`), with `--urgency`, `--issue`, `--unblocks`, `--pr`, `--mail`, `--machine`, `--at <rank>` | Adds an item (at the end without `--at`), `since` now |
+| `tingfinn waiting done` · `waiting move --to <rank>` and/or `--urgency <u>` | Removes or re-ranks the one item `--tab`, `--action`, `--issue` (and `--machine`) name |
+| `tingfinn plan add --item "<title> (#<n>)"` (`--short`, `--parallel-with`, `--at`) · `plan move --issue <n> --to <k>` · `plan drop --issue <n>` | Adds (one per issue), reorders, drops a plan item |
+| `tingfinn upcoming add --what <w>` (`--issue`, `--also`, `--short`, `--waits-for`, `--after <n>:merge\|apply`, `--gate`, `--lane`) · `upcoming drop --issue <n>` or `--what <w>` | Adds or drops an upcoming item |
+| `tingfinn adopted add --name <n>` (`--tab`, `--machine`, `--issue`, `--pr`, `--title`, `--inbox`) · `adopted drop --name <n>` | Records or forgets an adopted session |
+| `tingfinn yours add` · `yours drop`, `--label <label>` | Marks a tab the user's own, or no longer |
+| `tingfinn set` (`--goal`, `--merge-mode all\|safe-only\|none`, `--sessions-max <n>`) | Sets the goal, merge mode (dated today) or session cap |
+
+`waiting add` reads herdr and refuses an item the user cannot act on: its tab must exist and have its agent blocked or
+a question or prompt open in it, or be a `wizard:` or `you:` tab; a question in herr-nilsson's own tab is allowed. When
+herdr cannot be read, or cannot tell whether something is open, it refuses.
 
 ## Develop
 
