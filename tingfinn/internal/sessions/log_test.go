@@ -213,3 +213,28 @@ func TestAResultTheSessionFetchedIsNotWaitedFor(t *testing.T) {
 		t.Errorf("a fetched one is still waited for: %+v", got.Jobs)
 	}
 }
+
+func TestWhatASessionWaitsForIsNamedWithItsSubagentsSilence(t *testing.T) {
+	if got := (Log{}).Waits(at(90)); got != "" {
+		t.Errorf("nothing started: %q", got)
+	}
+	l := read(Log{}, piStarted(1, "a", "Agent", "Agent started in background.", `{"status":"background","agentId":"3e8d-1"}`))
+	l.ChildAt = at(20)
+	want := "; no report from 3e8d-1 (started 89 min ago), its subagents silent for 70 min"
+	if got := l.Waits(at(90)); got != want {
+		t.Errorf("waits = %q, want %q", got, want)
+	}
+}
+
+// A mail must not drop a long foreground subagent that still writes.
+func TestInputKeepsAForegroundSubagentThatStillWrites(t *testing.T) {
+	l := read(Log{}, `{"type":"assistant","timestamp":"`+ts(0)+`","message":{"role":"assistant","content":[{"type":"tool_use","id":"z","name":"Task","input":{"prompt":"x"}}]}}`)
+	l.ChildAt = at(80)
+	if got := read(l, piUser(90, "from ci-watch: PR #4 green")); !got.OwnWork(at(91)) {
+		t.Errorf("dropped while it writes: %+v", got.Calls)
+	}
+	l.ChildAt = at(10)
+	if got := read(l, piUser(90, "go on")); len(got.Calls) != 0 {
+		t.Errorf("a silent one is still waited for: %+v", got.Calls)
+	}
+}
