@@ -56,17 +56,17 @@ func TestARepeatedFailingCallIsNoProgress(t *testing.T) {
 }
 
 func TestAnErrorHoldsUntilTheSessionGoesOn(t *testing.T) {
-	stop := `{"type":"message","timestamp":"` + ts(3) + `","message":{"role":"assistant","stopReason":"error","errorMessage":"Claude quota exceeded\nresets 1:30 PM","content":[]}}`
+	stop := `{"type":"message","timestamp":"` + ts(3) + `","message":{"role":"assistant","stopReason":"error","errorMessage":"Usage quota exceeded\nresets 1:30 PM","content":[]}}`
 	l := read(Log{}, piSay(1, "hello"), stop, `{"type":"custom","customType":"pibbi-task-name","timestamp":"`+ts(4)+`"}`)
-	if l.Error != "Claude quota exceeded resets 1:30 PM" || !l.ErrorAt.Equal(at(3)) || !l.Progress.Equal(at(1)) {
+	if l.Error != "Usage quota exceeded resets 1:30 PM" || !l.ErrorAt.Equal(at(3)) || !l.Progress.Equal(at(1)) {
 		t.Errorf("error = %+v", l)
 	}
 	if l = read(l, piUser(5, "go on")); l.Error != "" {
 		t.Errorf("error kept after new input: %q", l.Error)
 	}
-	claude := `{"type":"assistant","timestamp":"` + ts(3) + `","isApiErrorMessage":true,"error":"rate_limit","message":{"role":"assistant","content":[{"type":"text","text":"You've hit your weekly limit"}]}}`
-	if l := read(Log{}, claude); l.Error != "You've hit your weekly limit" {
-		t.Errorf("claude error = %+v", l)
+	idShape := `{"type":"assistant","timestamp":"` + ts(3) + `","isApiErrorMessage":true,"error":"rate_limit","message":{"role":"assistant","content":[{"type":"text","text":"You've hit your weekly limit"}]}}`
+	if l := read(Log{}, idShape); l.Error != "You've hit your weekly limit" {
+		t.Errorf("ID-shape error = %+v", l)
 	}
 }
 
@@ -117,18 +117,18 @@ func TestOwnWorkRunsUntilItReports(t *testing.T) {
 	if got := read(l, done); got.OwnWork(at(30)) {
 		t.Errorf("still running after its notification: %+v", got.Jobs)
 	}
-	// Claude Code: a background shell and agent, and the notice that ends one.
+	// ID shape: a background shell and agent, and the notice that ends one.
 	res := func(id, text string) string {
 		return fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":%q,"content":[{"type":"text","text":%q}]}]}}`, ts(2), id, text)
 	}
 	l = read(Log{}, res("x", "Command running in background with ID: buwmf8ki9. Output is being written to: /tmp/x"), res("y", "Async agent launched successfully. (internal)\nagentId: a5dd74 (internal ID)"))
 	if len(l.Jobs) != 2 {
-		t.Fatalf("claude jobs = %+v", l.Jobs)
+		t.Fatalf("ID-shape jobs = %+v", l.Jobs)
 	}
 	l = read(l, `{"type":"user","timestamp":"`+ts(3)+`","message":{"role":"user","content":"<task-notification>\n<task-id>buwmf8ki9</task-id>"}}`,
 		`{"type":"assistant","timestamp":"`+ts(4)+`","message":{"role":"assistant","content":[{"type":"tool_use","id":"z","name":"TaskStop","input":{"task_id":"a5dd74"}}]}}`)
 	if len(l.Jobs) != 0 {
-		t.Errorf("claude jobs after they ended = %+v", l.Jobs)
+		t.Errorf("ID-shape jobs after they ended = %+v", l.Jobs)
 	}
 	// A subagent it waits on in the foreground.
 	l = read(Log{}, `{"type":"assistant","timestamp":"`+ts(4)+`","message":{"role":"assistant","content":[{"type":"tool_use","id":"z","name":"Task","input":{"prompt":"x"}}]}}`)

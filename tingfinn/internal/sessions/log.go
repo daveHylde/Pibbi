@@ -79,11 +79,11 @@ func (l Log) OwnWork(now time.Time) bool {
 	return false
 }
 
-// entry is one line of a pi or Claude Code log.
+// entry is one line of a session log, in pi's shape or the other one read here (the "ID" shape: logs found by session ID).
 type entry struct {
 	Type        string          `json:"type"`
 	Timestamp   time.Time       `json:"timestamp"`
-	Content     json.RawMessage `json:"content"` // a pi custom_message's, a Claude Code queue operation's
+	Content     json.RawMessage `json:"content"` // a pi custom_message's, an ID-shape queue operation's
 	IsSidechain bool            `json:"isSidechain"`
 	IsAPIError  bool            `json:"isApiErrorMessage"`
 	Message     struct {
@@ -97,14 +97,14 @@ type entry struct {
 	} `json:"message"`
 }
 
-// block is one part of a message: text, a tool call or (Claude Code) a result.
+// block is one part of a message: text, a tool call or (ID shape) a result.
 type block struct {
 	Type      string          `json:"type"`
 	Text      string          `json:"text"`
 	ID        string          `json:"id"`
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments"` // pi
-	Input     json.RawMessage `json:"input"`     // Claude Code
+	Input     json.RawMessage `json:"input"`     // ID shape
 	ToolUseID string          `json:"tool_use_id"`
 	IsError   bool            `json:"is_error"`
 	Content   json.RawMessage `json:"content"`

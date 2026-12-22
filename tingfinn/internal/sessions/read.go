@@ -84,7 +84,7 @@ func Shell(ctx context.Context, target, script, in string) ([]byte, error) {
 const us = "\x1f"
 
 // collect reads one line per session: its number, its directory, its branch
-// ("" = the checkout's), its log (a path, or a Claude Code session ID), the log
+// ("" = the checkout's), its log (a path, or a session ID), the log
 // read last and how far. It prints per session a line with the number, the
 // checkout's origin, branch and commit, the log and where the read starts, then
 // what the log holds from there, ended by a NUL. Last come the mailboxes with
@@ -102,7 +102,7 @@ while IFS="$s" read -r n dir branch log was from; do
   case "$log" in
     ""|/*) ;;
     *) id=$log; log=
-      for f in "$HOME"/.claude*/projects/*/"$id.jsonl"; do
+      for f in "$HOME"/.[!.]*/projects/*/"$id.jsonl"; do
         if [ -f "$f" ] && { [ -z "$log" ] || [ "$f" -nt "$log" ]; }; then log=$f; fi
       done ;;
   esac
@@ -178,7 +178,7 @@ func (r *Reader) herdr(ctx context.Context, machine string, out any, args ...str
 	return nil
 }
 
-// sessionID is what a Claude Code session is called: it goes into a glob.
+// sessionID is how herdr names a session whose log has no path: it goes into a glob.
 var sessionID = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 
 // machine adds the repo's sessions on the machine labelled label to round.

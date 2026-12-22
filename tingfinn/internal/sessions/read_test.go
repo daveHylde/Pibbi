@@ -63,7 +63,7 @@ func TestReadFindsTheReposSessionsOnEveryMachine(t *testing.T) {
 	other := checkout(t, filepath.Join(home, "other"), "o/other", "main")
 	log := filepath.Join(home, "pi.jsonl")
 	os.WriteFile(log, []byte(piSay(1, "hi")+"\n"), 0o644)
-	proj := filepath.Join(home, ".claude-work", "projects", "-x")
+	proj := filepath.Join(home, ".agent-work", "projects", "-x")
 	os.MkdirAll(proj, 0o755)
 	os.WriteFile(filepath.Join(proj, "abc-1.jsonl"), []byte(`{"type":"assistant","timestamp":"`+ts(2)+`","message":{"role":"assistant","content":[{"type":"text","text":"x"}]}}`+"\n"), 0o644)
 
@@ -94,7 +94,7 @@ func TestReadFindsTheReposSessionsOnEveryMachine(t *testing.T) {
 		t.Errorf("by the sessions file = %+v", s)
 	}
 	if s := got["Remote/p9"]; !s.LogRead || !s.Log.Progress.Equal(at(2)) {
-		t.Errorf("a Claude Code session on another machine = %+v", s)
+		t.Errorf("a session named by its ID on another machine = %+v", s)
 	}
 	if strings.Join(targets, ",") != ",laptop" && strings.Join(targets, ",") != "laptop," {
 		t.Errorf("shells on %q", targets)

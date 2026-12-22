@@ -199,7 +199,7 @@ Anything else shows on the board with a note, and goes to herr-nilsson once it o
 
 **Every session** of the repo is read once a minute as well: those whose agent the sessions file or `adopted` names and
 those running in a checkout of the repo, in any workspace, on this machine and on every `herdr machine list` machine
-(over ssh, without a password). Its log (pi or Claude Code), branch and inbox say how it is doing:
+(over ssh, without a password). Its log (pi's, or one under `~/.<agent>/projects/` named by its session ID), branch and inbox say how it is doing:
 
 | Problem | After | Mail |
 |---|---|---|
