@@ -114,9 +114,8 @@ var ticketRef = regexp.MustCompile(`#\d+`)
 
 // notReady is why the user cannot act on w now: it names no tab, its tab does
 // not exist, or nothing in it asks them anything. "" when they can, or when
-// herdr could not tell. A decision in herr-nilsson's own tab is always ready:
-// it takes the answer typed there or by the a key, and keeps no card open, which
-// would stop its other work.
+// herdr could not tell. herr-nilsson's own tab never is: a question for the user
+// opens in the tab of the session that owns the work.
 func (m *Model) notReady(w nilsson.Waiting) string {
 	why, _ := m.readiness(w)
 	return why
@@ -133,7 +132,9 @@ func (m *Model) readiness(w nilsson.Waiting) (why string, known bool) {
 		return "its tab does not exist", true
 	case t == nil:
 		return "", false
-	case t.Status == "blocked" || hasAgent(t.Agents, m.nilssonAgent()):
+	case strings.EqualFold(t.Label, m.nilssonAgent()) || hasAgent(t.Agents, m.nilssonAgent()):
+		return "it is herr-nilsson's own tab: the question opens in the tab of the session that owns the work", true
+	case t.Status == "blocked":
 		return "", true
 	case t.Prompt == nilsson.PromptNone:
 		return "no question or prompt is open in its tab", true

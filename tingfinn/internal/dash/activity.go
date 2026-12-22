@@ -208,21 +208,6 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 	if d != nil {
 		kids = d.Kids
 	}
-	kidFor := func(mc string, t nilsson.Tab) (nilsson.Kid, bool) {
-		for _, a := range t.Agents {
-			for _, k := range kids {
-				if strings.EqualFold(k.Name, a) {
-					return k, true
-				}
-			}
-		}
-		for _, k := range kids {
-			if k.Tab != "" && k.Machine == mc && strings.EqualFold(k.Tab, t.Label) {
-				return k, true
-			}
-		}
-		return nilsson.Kid{}, false
-	}
 	isKid := func(name string) bool {
 		for _, k := range kids {
 			if strings.EqualFold(k.Name, name) {
@@ -265,7 +250,7 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 			if len(t.Agents) > 0 {
 				l.r.agent = t.Agents[len(t.Agents)-1]
 			}
-			k, hasKid := kidFor(mc, t)
+			k, hasKid := kidFor(kids, mc, t)
 			var kp *nilsson.Kid
 			if hasKid {
 				seen[strings.ToLower(k.Name)] = true
@@ -336,6 +321,24 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 		}
 	}
 	return out
+}
+
+// kidFor is the session in tab t on machine mc: the one an agent of t names,
+// else the one whose tab is labelled so.
+func kidFor(kids []nilsson.Kid, mc string, t nilsson.Tab) (nilsson.Kid, bool) {
+	for _, a := range t.Agents {
+		for _, k := range kids {
+			if strings.EqualFold(k.Name, a) {
+				return k, true
+			}
+		}
+	}
+	for _, k := range kids {
+		if k.Tab != "" && k.Machine == mc && strings.EqualFold(k.Tab, t.Label) {
+			return k, true
+		}
+	}
+	return nilsson.Kid{}, false
 }
 
 func hasAgent(agents []string, name string) bool {

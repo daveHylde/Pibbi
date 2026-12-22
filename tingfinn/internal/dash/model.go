@@ -146,6 +146,23 @@ func (m *Model) nilssonTeller() (string, func(context.Context, string) error) {
 	return m.teller(m.nilssonAgent())
 }
 
+// askerTeller is teller for the session in the tab the waiting item w names; nil
+// when no session on the board has that tab.
+func (m *Model) askerTeller(w nilsson.Waiting) (string, func(context.Context, string) error) {
+	if m.ov.doc == nil {
+		return "", nil
+	}
+	t, _ := m.waitTab(w)
+	if t == nil {
+		t = &nilsson.Tab{Label: w.Tab}
+	}
+	k, ok := kidFor(m.ov.doc.Kids, w.Machine, *t)
+	if !ok || k.Name == "" {
+		return "", nil
+	}
+	return m.tellerAt(k.Machine, clean1(k.Name), clean1(k.Inbox))
+}
+
 // ownerTeller is the name of whoever owns pr on the board now and a func that
 // sends text to it (teller), in the merge train's order: the sessions file's
 // session listing pr, then its owners, then an adopted session listing pr,

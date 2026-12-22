@@ -89,12 +89,12 @@ func (b *pingBoard) want(notes ...string) {
 
 var (
 	schema = nilsson.Waiting{Action: "Approve the schema", Tab: "kid-a"}
-	login  = nilsson.Waiting{Action: "Run the login wizard", Tab: "herr-nilsson-r"}
+	login  = nilsson.Waiting{Action: "Run the login wizard", Tab: "kid-a"}
 )
 
 const (
 	schemaPing = "herr-nilsson-r: waiting on you --body Approve the schema · tab [2] kid-a"
-	bothPing   = "herr-nilsson-r: 2 things wait on you --body Approve the schema · tab [2] kid-a; Run the login wizard · tab [1] herr-nilsson-r"
+	bothPing   = "herr-nilsson-r: 2 things wait on you --body Approve the schema · tab [2] kid-a; Run the login wizard · tab [2] kid-a"
 )
 
 // Spec #408: a new item gives one notification naming its action and tab, and
@@ -268,7 +268,7 @@ func TestPingItemShowsItsWait(t *testing.T) {
 	b.restart()
 	b.m.ovRebuild()
 	s := screenText(b.m)
-	for _, want := range []string{"[2] kid-a #5 3h", "[1] herr-nilsson-r 2d"} {
+	for _, want := range []string{"[2] kid-a #5 3h", "[2] kid-a #5 2d"} {
 		if !strings.Contains(strings.Join(strings.Fields(s), " "), want) {
 			t.Errorf("table misses %q:\n%s", want, s)
 		}
@@ -276,7 +276,7 @@ func TestPingItemShowsItsWait(t *testing.T) {
 	sm := New(b.m.c, "o/r", b.m.ov.decisions, b.m.ov.sessions)
 	sm.herdr = b.m.herdr
 	snap := sm.Snapshot()
-	for _, want := range []string{"tab [2] kid-a · task #5 · waited 3h", "tab [1] herr-nilsson-r · waited 2d"} {
+	for _, want := range []string{"tab [2] kid-a · task #5 · waited 3h", "tab [2] kid-a · task #5 · waited 2d"} {
 		if !strings.Contains(snap, want) {
 			t.Errorf("snapshot misses %q:\n%s", want, snap)
 		}

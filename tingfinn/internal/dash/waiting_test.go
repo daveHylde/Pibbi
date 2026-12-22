@@ -82,11 +82,11 @@ func TestWaitingTable(t *testing.T) {
 	m, _ := waitTest(t, 250, false)
 	s := screenText(m)
 	for _, want := range []string{
-		"▶ Waiting on you · 5",
+		"▶ Waiting on you · 4",
 		"● Run the database login wizard ", " [3] wizard: #2969 prod PG roles",
 		"● Sign in to staging, one yes/no ", " [2] kid-a #3317", // no ticket in the tab's name: the item's follows it
 		"● Answer 3 questions ", " ws2 [2] wizard:collect-david-s-decisi #2379", // another workspace's tab is live
-		"  Unknown urgency ", "  approve the privacy text", " [2] kid-a #3286",
+		"○ Unknown urgency ", "  approve the privacy text", " [2] kid-a #3286",
 		"not ready: no live tab", "○ close #44?", " no tab",
 	} {
 		if !strings.Contains(s, want) {
@@ -244,7 +244,7 @@ func TestWaitingSnapshotIsUncut(t *testing.T) {
 	s := m.Snapshot()
 	for _, want := range []string{
 		"1. Run the database login wizard · urgency red · tab [3] wizard: #2969 prod PG roles · task #2969 · unblocks production release and everything that waits for it · from mail: spec2969-owner · in full: Run the wizard for",
-		"4. Unknown urgency · urgency not set · ", "– close #44? · NOT READY: it names no tab · urgency not set · tab no tab · task PR #44", "must be cut on a narrow pane · urgency not set",
+		"– Unknown urgency · NOT READY: it is herr-nilsson's own tab: the question opens in the tab of the session that owns the work · ", "– close #44? · NOT READY: it names no tab · urgency not set · tab no tab · task PR #44", "must be cut on a narrow pane · urgency not set",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("snapshot missing %q:\n%s", want, s)

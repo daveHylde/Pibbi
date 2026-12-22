@@ -120,7 +120,7 @@ ones go on the `plan`.
   An item that has not is **not ready**: dimmed at the bottom with a `○`, not counted in the heading, not pinged, and herr-nilsson is mailed to fix it (Watch). That is an item that names no tab, whose tab no workspace
   of its machine has (`no live tab: <label>`), or whose tab was read and has nothing open: no pane herdr calls
   `blocked`, no pi dialog on an agent's screen, no foreground program waiting in a terminal read (Linux, this machine).
-  A decision in herr-nilsson's own tab is always ready: answer it there or with `a`. What cannot be read or told apart (`sudo` asking, a script on another machine, a tab not read yet) counts as ready.
+  An item naming herr-nilsson's own tab is never ready: a question for you opens in the tab of the session that owns the work. What cannot be read or told apart (`sudo` asking, a script on another machine, a tab not read yet) counts as ready.
   `snapshot` lists each item in full on one line instead, one that is not ready with why.
 - **Priority board**: the repo's project board, the work we agreed on, with each session, PR and wait tied to its
   issue. The board is the repo's lowest-numbered open linked GitHub project (`--project <n>` picks another), read
@@ -236,16 +236,16 @@ machine whose logs cannot be read.
 | `enter` / `l` | Focus the row's herdr tab (one on another machine: says where); a row with no session tab does nothing |
 | `e` | Enqueue the PR: runs the merge-train skill's `ready-gate.sh --yes <N>` (beside `--train`'s script), your yes overriding the merge mode and a `- hold:`, and shows its outcome line (`queued`, `not-ready` with what is missing, `verify`) |
 | `x` | Dequeue the PR: turns auto-merge off (`gh pr merge <N> --disable-auto`), then sends `user: pulled #N off the train (auto-merge off); it is back with you` to the PR's owner |
-| `a` | Answer the waiting item: sends `user answers ▶ <tab>: <what>` and your answer to herr-nilsson |
+| `a` | Answer the waiting item: sends `user answers ▶ <tab>: <what>` and your answer to the session in the item's tab, when the board has one there, and to herr-nilsson (his copy's first line then ends `(also sent to <session>)`). A card still open in that tab takes no mail: the session reads it once the card is answered or closed |
 | `i` | Show the waiting item in full: action, full text, urgency and what it means, tab, task with its title, PR, what it unblocks, how long it waited, its mail; `↑` `↓` scroll it when it is taller than the pane, any other key closes it |
 | `M` | Message herr-nilsson about the selected row: sends `user about <what it is> (<the row as shown, a waiting item in full>)`, then your message. It names the waiting item, PR, issue, kid or tab, so you need not retype which task you mean; with no row selected, your message goes as typed |
 | `t` | Set the merge mode: writes `merge_mode` (the mode, set today) into the decisions file, then sends `user: merge mode <mode> (set in the decisions file)` to herr-nilsson |
 | `r`, `?`, `q` | Refresh, help, quit; with `--train`, quitting stops the train, asking first while PRs are queued; `ctrl+c` quits without asking |
 
-No key goes through a model to act. `M`, `a` and `t`'s note go to `herr-nilsson-<repo>` (lowercased), your PA. `x`'s
+No key goes through a model to act. `M` and `t`'s note go to `herr-nilsson-<repo>` (lowercased), your PA; `a`'s answer goes to the session that asked and to it. `x`'s
 note goes to the PR's owner: the sessions file's session with that `pr`, then
 `owners`, then an adopted session with that `pr` (into its `inbox` when it has claimed one, else prompting its `name`), else herr-nilsson. `e` sends
-nothing itself; the gate mails what it mails. Both on this machine: into the receiver's inbox when it has claimed one (`mail.sh claim`, in `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/`), so nothing is typed into the input field you may be writing in, else through `herdr agent prompt`.
+nothing itself; the gate mails what it mails. Every note on this machine goes into the receiver's inbox when it has claimed one (`mail.sh claim`, in `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/`), so nothing is typed into the input field you may be writing in, else through `herdr agent prompt`.
 
 ## The board files
 
@@ -310,7 +310,7 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   `capacity.sh` reads it (`CAPACITY_SESSIONS_MAX` overrides it; neither set, 10; a value that is not a positive number
   counts as unset), and with the board files the header shows the cap in force as `session cap <n>`, on the screen
   and on `snapshot`'s title line.
-- `waiting`: in priority order, top first: herr-nilsson puts the top one to you, one at a time, and the reminder
+- `waiting`: in priority order, top first: herr-nilsson ranks them, the board shows them, and the reminder
   names only it. Only `what` or `action` is required; an item with only `what` still shows, its leading `#n` as its ticket.
   - `action`: what you do, in a few words. `what`: the item in full, shown in the action column when there is no
     `action`. `unblocks`: what waits for it.
@@ -319,8 +319,8 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   - `issue`: the ticket or spec it is tied to; without it, the `#n` that `what` leads with, else its tab's session's
     issue, else the one its PR closes. `pr`: the PR the item holds, if any (it then owns that PR).
   - `tab`: the place to act, where the question or prompt is open (without one the item is not ready), in any workspace: its label (a `[N] ` prefix is ignored), or the name of an agent running in
-    it, which still finds the tab after pi renames it after the session title (`herr-nilsson-<repo>` for a decision asked
-    in herr-nilsson's tab, the kid's tab, a `wizard:<slug>` or `you: <task>` tab). `machine`: the herdr machine it is on.
+    it, which still finds the tab after pi renames it after the session title (the kid's tab, a `wizard:<slug>` or
+    `you: <task>` tab; never herr-nilsson's own). `machine`: the herdr machine it is on.
   - `since`: when it was raised; the table, the full text and `snapshot` show the age, without it since the board
     first saw the item (Pings). `mail`: sender, date and subject of the mail
     that raised it, so a stale item can be traced.
@@ -382,7 +382,7 @@ one. A command that refuses changes nothing, exits 1 and says why on stderr.
 | `tingfinn set` (`--goal`, `--merge-mode all\|safe-only\|none`, `--sessions-max <n>`) | Sets the goal, merge mode (dated today) or session cap |
 
 `waiting add` reads herdr and refuses an item the user cannot act on: its tab must exist and have its agent blocked or
-a question or prompt open in it, or be a `wizard:` or `you:` tab; a question in herr-nilsson's own tab is allowed. When
+a question or prompt open in it, or be a `wizard:` or `you:` tab; herr-nilsson's own tab is refused. When
 herdr cannot be read, or cannot tell whether something is open, it refuses.
 
 ## Develop

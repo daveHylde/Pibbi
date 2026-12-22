@@ -110,8 +110,8 @@ func TestPriorityBoard(t *testing.T) {
 func TestPriorityBoardWaitingAndNesting(t *testing.T) {
 	m := boardModel(t)
 	m.ov.doc.Waiting = []nilsson.Waiting{
-		{Tab: "herr-nilsson-r", What: "merge it?", PR: 3301},
-		{Tab: "herr-nilsson-r", What: "#2970 rotate now?"},
+		{Tab: "you: ask", What: "merge it?", PR: 3301},
+		{Tab: "you: ask", What: "#2970 rotate now?"},
 	}
 	m.ov.board[2].Done, m.ov.board[2].Total = 0, 1
 	m.ov.board = append(m.ov.board, forge.Issue{Number: 2967, Title: "GH secrets", Priority: "Low", Open: true})

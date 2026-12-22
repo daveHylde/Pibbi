@@ -132,8 +132,8 @@ func TestASessionWaitingOnItsOwnWorkOrLegitimatelyIsNotRaised(t *testing.T) {
 		},
 		"on Waiting on you": func(o *org) {
 			pr(gh.OpenPR{})(o)
-			o.m.ov.doc.Waiting = []nilsson.Waiting{{Issue: 7, Tab: "herr-nilsson-r"}}
-			o.m.ov.tabs[""] = []nilsson.Tab{{ID: "w:t1", Label: "herr-nilsson-r", Agents: []string{"herr-nilsson-r"}}}
+			o.m.ov.doc.Waiting = []nilsson.Waiting{{Issue: 7, Tab: "you: ask"}}
+			o.m.ov.tabs[""] = []nilsson.Tab{{ID: "w:t1", Label: "you: ask", Status: "blocked"}}
 		},
 		"its subagent runs": func(o *org) {
 			pr(gh.OpenPR{})(o)

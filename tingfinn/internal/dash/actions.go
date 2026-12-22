@@ -64,15 +64,27 @@ var actions = []action{
 				}})
 			return nil
 		}},
-	{key: "a", hint: "answer", label: "Answer the waiting item (to herr-nilsson)",
+	{key: "a", hint: "answer", label: "Answer the waiting item (to the session that asked, and herr-nilsson)",
 		when: func(r ovRow) bool { return r.wait != nil },
 		run: func(m *Model, r ovRow) tea.Cmd {
 			agent, tell := m.nilssonTeller()
 			w := *r.wait
+			asker, tellAsker := m.askerTeller(w)
 			return m.compose("Answer: "+clean1(w.Text()), func(body string) tea.Cmd {
-				text := fmt.Sprintf("user answers ▶ %s: %s\n\n%s", w.Tab, w.Text(), body)
-				return m.act(confirmAct{busy: "sending answer", done: "answer sent to " + agent,
-					run: func(cx context.Context) error { return tell(cx, text) }})
+				head := fmt.Sprintf("user answers ▶ %s: %s", w.Tab, w.Text())
+				to, copied := agent, ""
+				if tellAsker != nil {
+					to, copied = asker+" and "+agent, fmt.Sprintf(" (also sent to %s)", asker)
+				}
+				return m.act(confirmAct{busy: "sending answer", done: "answer sent to " + to,
+					run: func(cx context.Context) error {
+						if tellAsker != nil {
+							if err := tellAsker(cx, head+"\n\n"+body); err != nil {
+								return err
+							}
+						}
+						return tell(cx, head+copied+"\n\n"+body)
+					}})
 			})
 		}},
 	{key: "i", hint: "full text", label: "Show the waiting item in full: nothing in the table is cut there",
