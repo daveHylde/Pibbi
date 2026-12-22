@@ -3,6 +3,7 @@ package dash
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +20,17 @@ const digestLead = "from tingfinn: digest"
 // again after every restart.
 type digestOrg struct {
 	*org
-	set func(*Model)
+	set    func(*Model)
+	stalls int
+}
+
+// stall puts a new row with no recorded wait on the board right after a look, so
+// that it stands stuck at the next one and a digest goes out.
+func (o *digestOrg) stall() {
+	o.t.Helper()
+	o.stalls++
+	o.m.ov.doc.Upcoming = append(o.m.ov.doc.Upcoming, nilsson.Upcoming{Issue: 900 + o.stalls, What: fmt.Sprintf("#%d stall", 900+o.stalls)})
+	o.none(0, "no look is due yet")
 }
 
 func newDigestOrg(t *testing.T, set func(*Model)) *digestOrg {
@@ -60,6 +71,18 @@ func (o *digestOrg) none(d time.Duration, why string) {
 	}
 }
 
+// quietly expects the next digest, sent for a stall, not to name ref as moved:
+// that no digest goes out no longer shows that nothing moved.
+func (o *digestOrg) quietly(why, ref string) {
+	o.t.Helper()
+	o.stall()
+	got := o.digest(30 * time.Minute)
+	moved, _, _ := strings.Cut(got, "Did not move")
+	if strings.Contains(moved, ref) {
+		o.t.Errorf("%s:\n%s", why, got)
+	}
+}
+
 func (o *digestOrg) digest(d time.Duration, wants ...string) string {
 	o.t.Helper()
 	got := o.digests(d)
@@ -71,6 +94,8 @@ func (o *digestOrg) digest(d time.Duration, wants ...string) string {
 			o.t.Errorf("digest lacks %q:\n%s", w, got[0])
 		}
 	}
+	// A stall has done its work once one went out.
+	o.m.ov.doc.Upcoming = slices.DeleteFunc(o.m.ov.doc.Upcoming, func(u nilsson.Upcoming) bool { return u.Issue > 900 })
 	return got[0]
 }
 
@@ -123,7 +148,49 @@ func TestNoDigestWhenNothingChangedAndNothingIsStuck(t *testing.T) {
 	}
 	// The waits show once something else sends one.
 	o.m.ov.doc.Upcoming = append(o.m.ov.doc.Upcoming, nilsson.Upcoming{Issue: 11, What: "#11 new", Gate: "Priority"})
+	o.stall()
 	o.digest(30*time.Minute, "#11 new: new on upcoming", "after #5 merge", "the user: Pick a name")
+}
+
+func TestMovementAloneIsNotMailedAndGoesWithTheNextStuckItem(t *testing.T) {
+	o := newDigestOrg(t, func(m *Model) {
+		m.ov.doc.Upcoming = []nilsson.Upcoming{{Issue: 8, What: "#8 Export", WaitsFor: "the schema"}}
+	})
+	o.none(0, "baseline")
+	sent := o.now
+	o.m.ov.doc.Upcoming = append(o.m.ov.doc.Upcoming, nilsson.Upcoming{Issue: 9, What: "#9 Import", Gate: "Priority"})
+	for range 4 {
+		o.none(30*time.Minute, "only movement")
+	}
+	// An item that is new and then stands still is stuck, moved or not.
+	o.m.ov.doc.Upcoming = append(o.m.ov.doc.Upcoming, nilsson.Upcoming{Issue: 10, What: "#10 Print"})
+	o.none(30*time.Minute, "new at this check")
+	got := o.digest(30*time.Minute, "digest since "+clockTime(sent)+"\n",
+		"- #9 Import: new on upcoming", "- #10 Print: new on upcoming", "- #10 Print (30m): nothing recorded")
+	if strings.Count(got, "digest since") != 1 {
+		t.Errorf("mail = %s", got)
+	}
+	sent = o.now
+	got = o.digest(30*time.Minute, "digest since "+clockTime(sent)+"\n", "#10 Print (1h)")
+	if strings.Contains(got, "Moved:") {
+		t.Errorf("movement told twice:\n%s", got)
+	}
+}
+
+func TestWhatLeftTheBoardInSilenceDoesNotPileUp(t *testing.T) {
+	row := func(n int) nilsson.Upcoming {
+		return nilsson.Upcoming{Issue: n, What: fmt.Sprintf("#%d x", n), Gate: "Priority"}
+	}
+	o := newDigestOrg(t, func(m *Model) { m.ov.doc.Upcoming = []nilsson.Upcoming{row(8)} })
+	o.none(0, "baseline")
+	for i := range 40 {
+		o.m.ov.doc.Upcoming = []nilsson.Upcoming{row(100 + i)}
+		o.none(12*time.Hour, "only movement")
+	}
+	// What was on the board when the last one went out, and what is on it now.
+	if n := len(o.m.watch.digest.Items); n != 2 {
+		t.Errorf("%d items kept", n)
+	}
 }
 
 func TestBeingBusyIsNotMoving(t *testing.T) {
@@ -159,11 +226,13 @@ func TestAnItemThatStaysStuckComesBackLessAndLess(t *testing.T) {
 	o.digest(30*time.Minute, "#9 Import (12h)")
 	// Between its turns a digest sent for something else still names it, in short.
 	o.m.ov.doc.Upcoming = append(o.m.ov.doc.Upcoming, nilsson.Upcoming{Issue: 11, What: "#11 new", Gate: "Priority"})
-	if got := o.digest(30*time.Minute, "Still standing, told before: #9 (12h)"); strings.Contains(got, "nothing recorded") {
+	o.stall()
+	if got := o.digest(30*time.Minute, "Still standing, told before: #9 (12h)"); strings.Contains(got, "- #9 Import (") {
 		t.Errorf("told in full before its turn:\n%s", got)
 	}
 	// Recording what it waits on ends it.
 	o.m.ov.doc.Upcoming[0].WaitsFor = "the schema"
+	o.stall()
 	o.digest(30*time.Minute, "#9 Import: now waits on ← the schema")
 	for range 4 {
 		o.none(30*time.Minute, "recorded")
@@ -231,18 +300,22 @@ func TestADigestFollowsAnItemFromUpcomingToItsPR(t *testing.T) {
 	upcoming := o.m.ov.doc.Upcoming
 	running(o, worker("working", o.now.Add(30*time.Minute)))
 	o.m.ov.doc.Upcoming = upcoming
+	o.stall()
 	if got := o.digest(30*time.Minute, "#7 Fix login: session started"); strings.Count(got, "#7") != 1 {
 		t.Errorf("one item twice:\n%s", got)
 	}
 	o.round.Sessions[0].Log.Progress = o.now.Add(30 * time.Minute)
 	o.m.ov.prs = []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", ChecksState: "pending"}}
+	o.stall()
 	o.digest(30*time.Minute, "#7 Fix login: PR #42 opened")
 	o.none(30*time.Minute, "it waits for CI")
 	o.m.ov.prs[0].ChecksState = "fail"
 	o.round.Sessions[0].Log.Progress = o.now.Add(30 * time.Minute)
+	o.stall()
 	o.digest(30*time.Minute, "#7 Fix login: PR #42 now CI ✗")
 	o.m.ov.prs = []gh.OpenPR{}
 	o.m.ov.doc.Kids, o.m.ov.doc.Upcoming, o.round = nil, nil, sessions.Round{}
+	o.stall()
 	o.digest(30*time.Minute, "#7 Fix login: off the board")
 }
 
@@ -253,6 +326,7 @@ func TestAPRThatWaitsOnTheUserIsWordedForHerrNilsson(t *testing.T) {
 	o.none(0, "baseline")
 	o.none(30*time.Minute, "a recorded wait")
 	o.m.ov.doc.Upcoming = []nilsson.Upcoming{{Issue: 11, What: "#11 new", Gate: "x"}}
+	o.stall()
 	o.digest(30*time.Minute, "PR #42: the user to verify it")
 }
 
@@ -264,6 +338,7 @@ func TestAnAnsweredWaitingItemMoved(t *testing.T) {
 	o.none(0, "baseline")
 	o.m.ov.doc.Waiting = nil
 	o.m.ov.tabs[""] = o.m.ov.tabs[""][:1]
+	o.stall()
 	o.digest(30*time.Minute, "#10 Pick a name: answered or dropped")
 }
 
@@ -277,6 +352,7 @@ func TestADigestOnlyRefersToWhatTheWatchMails(t *testing.T) {
 	}
 	o.none(30*time.Minute, "the watch mails it by itself")
 	o.m.ov.doc.Upcoming = []nilsson.Upcoming{{Issue: 11, What: "#11 new", Gate: "x"}}
+	o.stall()
 	if got := o.digest(30*time.Minute, "Mailed separately: #7 (1h, stopped)"); strings.Contains(got, "boom") {
 		t.Errorf("the alert is repeated:\n%s", got)
 	}
@@ -292,9 +368,8 @@ func TestAMachineThatCannotBeReadDidNotMove(t *testing.T) {
 	o.digest(30*time.Minute, "#7 Fix login (30m): not known: its session could not be read")
 	s.Log.Progress = o.now.Add(20 * time.Minute)
 	o.round = sessions.Round{Sessions: []sessions.Session{s}}
-	if got := o.digests(20 * time.Minute); len(got) != 0 {
-		t.Errorf("read again counts as moved: %q", got)
-	}
+	o.none(20*time.Minute, "read again")
+	o.quietly("read again counts as moved", "#7")
 }
 
 func TestADigestIsShortAndItsTextIsClean(t *testing.T) {
@@ -322,6 +397,7 @@ func TestADigestIsShortAndItsTextIsClean(t *testing.T) {
 func TestAnotherReposSessionIsOneItem(t *testing.T) {
 	o := newDigestOrg(t, nil)
 	o.none(0, "baseline")
+	o.stall() // before the session shows, so that it is first seen at the next look
 	s := worker("working", o.now.Add(30*time.Minute))
 	s.Name = "spec8-tools-owner"
 	o.set = func(m *Model) {
@@ -350,6 +426,7 @@ func TestACommitAfterALongStandstillIsNotAlsoToldAsNone(t *testing.T) {
 	}
 	o.round.Sessions[0].Head = "bbb"
 	o.round.Sessions[0].Log.Progress = o.now.Add(30 * time.Minute)
+	o.stall()
 	if got := o.digest(30*time.Minute, "#7 Fix login: new commits (at work)"); strings.Contains(got, "no commit") {
 		t.Errorf("both moved and not:\n%s", got)
 	}
@@ -379,13 +456,17 @@ func TestADigestNamesEachChangeOfAnItemsPlace(t *testing.T) {
 	doc := o.m.ov.doc
 	o.none(0, "baseline")
 	doc.Upcoming = []nilsson.Upcoming{{Issue: 9, What: "#9 Import", WaitsFor: "the schema"}}
+	o.stall()
 	o.digest(30*time.Minute, "#9 Import: new on upcoming")
 	doc.Upcoming[0].WaitsFor = ""
+	o.stall()
 	o.digest(30*time.Minute, "#9 Import: no longer waits on ← the schema")
 	doc.Upcoming[0].WaitsFor = "the schema"
 	doc.Waiting = []nilsson.Waiting{{Issue: 9, Tab: "herr-nilsson-r", Action: "Pick a name"}}
+	o.stall()
 	o.digest(30*time.Minute, "#9 Import: now with the user: Pick a name")
 	doc.Waiting = nil
+	o.stall()
 	o.digest(30*time.Minute, "#9 Import: answered or dropped")
 }
 
@@ -396,10 +477,13 @@ func TestADigestNamesASessionThatEndedAndAPRThatWent(t *testing.T) {
 	o.m.ov.prs = []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", ChecksState: "pending"}}
 	o.none(0, "baseline")
 	o.m.ov.prs[0].Labels = []string{"docs"}
+	o.stall()
 	o.digest(30*time.Minute, "#7 Fix login: PR #42 changed")
 	o.m.ov.prs = []gh.OpenPR{}
+	o.stall()
 	o.digest(30*time.Minute, "#7 Fix login: PR #42 no longer open")
 	o.m.ov.doc.Kids, o.round = nil, sessions.Round{}
+	o.stall()
 	o.digest(30*time.Minute, "#7 Fix login: session ended")
 }
 
@@ -413,20 +497,23 @@ func TestWhatIsReadForTheFirstTimeDidNotMove(t *testing.T) {
 	o.none(0, "baseline")
 	o.round.Sessions[0].Head = "aaa"
 	o.m.ov.prs, o.m.ov.prsErr = []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", ChecksState: "pending"}}, ""
-	o.none(30*time.Minute, "the commit and the PR were there before")
+	o.quietly("the commit and the PR were there before", "#7")
 	o.round.Sessions[0].Head = "bbb"
+	o.stall()
 	o.digest(30*time.Minute, "#7 Fix login: new commits")
 }
 
 func TestAnItemThatLeftIsToldAgainWhenItsDigestFailed(t *testing.T) {
 	o := newDigestOrg(t, func(m *Model) { m.ov.doc.Upcoming = []nilsson.Upcoming{{Issue: 9, What: "#9 Import", Gate: "x"}} })
 	o.none(0, "baseline")
+	seen := o.now
 	o.m.ov.doc.Upcoming = nil
+	o.stall()
 	o.h.fail = "agent prompt herr-nilsson-r"
 	o.after(30 * time.Minute)
 	o.h.fail = ""
-	o.digest(2*time.Minute, "#9 Import: off the board")
-	o.none(30*time.Minute, "told")
+	o.digest(2*time.Minute, "digest since "+clockTime(seen)+"\n", "#9 Import: off the board")
+	o.quietly("told", "#9 Import")
 }
 
 func TestMovesThatDoNotFitComeInTheNextDigest(t *testing.T) {
@@ -437,6 +524,7 @@ func TestMovesThatDoNotFitComeInTheNextDigest(t *testing.T) {
 	}
 	seen := map[int]int{}
 	for n := range 5 {
+		o.stall()
 		for _, got := range o.digests(30 * time.Minute) {
 			for i := range 80 {
 				for _, l := range strings.Split(got, "\n") {
@@ -477,6 +565,7 @@ func TestADigestSaysWhatASessionWaitsOn(t *testing.T) {
 			c.set(o, &o.round.Sessions[0])
 			o.none(0, "baseline")
 			o.m.ov.doc.Upcoming = append(o.m.ov.doc.Upcoming, nilsson.Upcoming{Issue: 11, What: "#11 new", Gate: "x"})
+			o.stall()
 			o.digest(30*time.Minute, c.want)
 		})
 	}
@@ -487,6 +576,7 @@ func TestADigestSaysAMovedSessionHasSomethingOpenForTheUser(t *testing.T) {
 	running(o, worker("blocked", o.now))
 	o.none(0, "baseline")
 	o.round.Sessions[0].Head = "bbb"
+	o.stall()
 	o.digest(30*time.Minute, "#7 Fix login: new commits (something open for the user in its tab)")
 }
 
