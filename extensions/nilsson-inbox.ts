@@ -7,7 +7,8 @@
  * receiver claimed for its pane (`mail.sh claim <name>`, any herdr agent name). Inside herdr, this extension checks
  * every second for mailboxes whose `pane` is this one, and once the session is idle with nothing queued, hands it
  * their messages (oldest first) in one user message. Mail for a busy session waits in its mailbox: pi puts what it has
- * queued in the input field on an interrupt or the dequeue key.
+ * queued in the input field on an interrupt or the dequeue key. Only a message starting `urgent:` or `incident:`
+ * (after any `from <name>: `) reaches a working session: it is added to the next tool result, which queues nothing.
  *
  * Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` and tmp/, new/, cur/. A message
  * stays in new/ until the session has received it (send-when-idle.ts) and is then removed: one refused, or in flight
@@ -82,6 +83,8 @@ export function waiting(dir: string): { file: string; text: string }[] {
 		}
 	});
 }
+
+const URGENT = /^(from [^:\n]+: )?(urgent|incident):/i;
 
 /** Pibbi's skills folder, beside this extension's. */
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi");
@@ -203,13 +206,40 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	// The handoff prompt goes through the same gate, so it cannot collide with mail in flight.
 	const prompt = idleSender(pi);
 	let sending = false;
+	// Urgent mail added to a tool result, by call id, until the session has that result.
+	const carried = new Map<string, string[]>();
+	const undelivered = () => (pane ? mailboxesFor(root, pane).flatMap(waiting).filter((m) => !unremoved.has(m.file)) : []);
+	const remove = (files: string[]) => {
+		for (const file of files) {
+			try {
+				fs.rmSync(file, { force: true });
+			} catch {
+				unremoved.add(file);
+			}
+		}
+	};
+	pi.on("tool_result", (event, ctx) => {
+		// A call made by another tool has no result of its own in the session.
+		if (!ctx.hasUI || !timer || event.parentToolCallId) return;
+		const taken = new Set([...carried.values()].flat());
+		const mail = undelivered().filter((m) => URGENT.test(m.text) && !taken.has(m.file));
+		if (!mail.length) return;
+		carried.set(event.toolCallId, mail.map((m) => m.file));
+		const text = ["Mail that arrived while you worked:", ...mail.map((m) => m.text)].join("\n\n");
+		return { content: [...event.content, { type: "text" as const, text }] };
+	});
+	pi.on("message_end", (event) => {
+		if (event.message.role !== "toolResult") return;
+		remove(carried.get(event.message.toolCallId) ?? []);
+		carried.delete(event.message.toolCallId);
+	});
 	pi.on("session_start", (_e, ctx) => {
 		watch = {};
 		if (!pane || !ctx.hasUI || timer) return;
 		timer = setInterval(() => {
 			// Never queue in a busy session: pi puts its queue in the input field on an interrupt (#461).
 			if (sending || !ctx.isIdle() || ctx.hasPendingMessages()) return;
-			const mail = mailboxesFor(root, pane).flatMap(waiting).filter((m) => !unremoved.has(m.file));
+			const mail = undelivered();
 			const due = [...reminders];
 			const text = [...due, ...mail.map((m) => m.text)].join("\n\n");
 			if (!text) return;
@@ -218,13 +248,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 				sending = false;
 				if (outcome !== "received") return;
 				reminders = reminders.filter((r) => !due.includes(r));
-				for (const { file } of mail) {
-					try {
-						fs.rmSync(file, { force: true });
-					} catch {
-						unremoved.add(file);
-					}
-				}
+				remove(mail.map((m) => m.file));
 			});
 		}, opts.intervalMs ?? 1000);
 		timer.unref();
@@ -240,6 +264,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	});
 	// Deferred past the other settle handlers, like context-nudge's compaction: a run they start wins.
 	pi.on("agent_settled", (event, ctx) => {
+		carried.clear(); // a result the run never recorded leaves its mail for the idle delivery
 		if (event.aborted || !pane || !ctx.hasUI) return;
 		setTimeout(() => {
 			try {

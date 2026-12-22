@@ -3,7 +3,8 @@
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# A fake gh answering from fixtures in $T/gh (view-N.json, runs.json, threads.json, files-N.txt, issue-N.json),
+# A fake gh answering from fixtures in $T/gh (view-N.json, runs.json, threads.json, files-N.txt, issue-N.json,
+# issue-OWNER_REPO-N.json for -R OWNER/REPO),
 # applying -q/--jq as gh does, and logging every call to $T/gh.log. herr-nilsson-r's inbox is claimed, so
 # mail.sh delivers there; a fake herdr logs to $T/herdr.log.
 setup_gate() {
@@ -15,7 +16,8 @@ setup_gate() {
 echo "$*" >>"$T/gh.log"
 q=. f=""
 args=("$@")
-for i in "${!args[@]}"; do case ${args[$i]} in -q | --jq) q=${args[$((i + 1))]} ;; esac; done
+other=""
+for i in "${!args[@]}"; do case ${args[$i]} in -q | --jq) q=${args[$((i + 1))]} ;; -R) other=${args[$((i + 1))]} ;; esac; done
 case "$1 $2" in
   "repo view") f=repo.json ;;
   "pr list") f=prs.json ;;
@@ -24,8 +26,9 @@ case "$1 $2" in
     [ -f "$T/gh/fail-view" ] && { echo "GraphQL: Could not resolve to a PullRequest" >&2; exit 1; }
     f="view-$3.json" ;;
   "run list") [ -f "$T/gh/fail-runs" ] && exit 1; f=runs.json ;;
-  "api graphql") f=threads.json ;;
-  "issue view") f="issue-$3.json" ;;
+  "pr checks") [ -f "$T/gh/fail-checks" ] && exit 1; f="checks-$3.json" ;;
+  "api graphql") [ -f "$T/gh/fail-threads" ] && exit 1; f=threads.json ;;
+  "issue view") [ -f "$T/gh/fail-issue" ] && exit 1; f="issue-${other:+${other//\//_}-}$3.json" ;;
   "api --paginate")
     [ -f "$T/gh/fail-files" ] && exit 1
     n=${3#*/pulls/}
@@ -56,12 +59,21 @@ ready_pr() {
   echo '[{"databaseId":1,"workflowName":"CI","status":"completed","conclusion":"success","createdAt":"2026-12-20T10:00:00Z"}]' >"$T/gh/runs.json"
   threads true true
   echo docs/a.md >"$T/gh/files-$n.txt"
+  echo '[{"bucket":"pass"}]' >"$T/gh/checks-$n.json"
   echo '{"labels":[]}' >"$T/gh/issue-7.json"
 }
 
 # threads RESOLVED…: the PR's review threads, true or false each
 threads() {
   printf '%s\n' "$@" | jq -n '{data: {repository: {pullRequest: {reviewThreads: {nodes: [inputs | {isResolved: .}]}}}}}' >"$T/gh/threads.json"
+}
+
+# closes N [owner/repo]: PR 12 closes issue N, in the shape `gh pr view --json closingIssuesReferences` returns
+closes() {
+  local repo=${2:-o/r}
+  jq --argjson n "$1" --arg o "${repo%/*}" --arg r "${repo#*/}" \
+    '.closingIssuesReferences += [{number: $n, repository: {name: $r, owner: {login: $o}}}]' "$T/gh/view-12.json" >"$T/v" &&
+    mv "$T/v" "$T/gh/view-12.json"
 }
 
 run_gate() {
@@ -159,11 +171,61 @@ test_routes_needs_human_on_the_pr_or_a_closed_issue_to_verify() {
   run_gate 12
   [ "$CODE" = 4 ] || fail "PR label: exit $CODE, not verify (4): $OUT"
   ready_pr 12 fix-typo
-  jq '.closingIssuesReferences = [{number: 9}]' "$T/gh/view-12.json" >"$T/v" && mv "$T/v" "$T/gh/view-12.json"
+  closes 9
   echo '{"labels":[{"name":"needs-human"}]}' >"$T/gh/issue-9.json"
   run_gate 12
   [ "$CODE" = 4 ] || fail "closed issue's label: exit $CODE, not verify (4): $OUT"
   queued && fail "queued a needs-human PR"
+  true
+}
+
+# #383: the branch's spec issue is in another repo; the gate looked it up in the PR's and exited 2.
+test_reads_a_closed_issue_in_the_repo_it_is_in() {
+  setup_gate
+  closes 7 o/spec
+  echo '{"labels":[{"name":"needs-human"}]}' >"$T/gh/issue-o_spec-7.json"
+  run_gate 12
+  [ "$CODE" = 4 ] || fail "needs-human: exit $CODE, not verify (4): $OUT"
+  [[ $OUT == "verify #12: needs-human on issue o/spec#7;"* ]] || fail "stdout: $OUT"
+  queued && fail "queued a needs-human PR"
+  echo '{"labels":[]}' >"$T/gh/issue-o_spec-7.json"
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "no needs-human: exit $CODE, not queued (0): $OUT"
+  queued || fail "did not queue #12"
+}
+
+test_ignores_the_prs_repos_issue_with_the_number_of_a_closed_one_elsewhere() {
+  setup_gate
+  closes 7 o/spec
+  echo '{"labels":[]}' >"$T/gh/issue-o_spec-7.json"
+  echo '{"labels":[{"name":"needs-human"}]}' >"$T/gh/issue-7.json"
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
+  queued || fail "did not queue #12"
+}
+
+test_looks_the_branch_number_up_when_no_closing_reference_carries_it() {
+  setup_gate
+  closes 9 o/spec
+  echo '{"labels":[]}' >"$T/gh/issue-o_spec-9.json"
+  echo '{"labels":[{"name":"needs-human"}]}' >"$T/gh/issue-7.json"
+  run_gate 12
+  [ "$CODE" = 4 ] || fail "exit $CODE, not verify (4): $OUT"
+  [[ $OUT == "verify #12: needs-human on issue #7;"* ]] || fail "stdout: $OUT"
+}
+
+test_an_issue_that_cannot_be_read_exits_2_naming_it() {
+  setup_gate
+  closes 7 o/spec
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "other repo: exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot read issue o/spec#7"* ]] || fail "not named: $OUT"
+  ready_pr 12
+  rm "$T/gh/issue-7.json"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "own repo: exit $CODE, not 2: $OUT"
+  [[ $OUT == *"cannot read issue #7"* ]] || fail "not named: $OUT"
+  queued && fail "queued #12"
   true
 }
 
@@ -541,4 +603,121 @@ test_a_verify_round_needs_a_change_it_can_read() {
   : >"$T/gh/fail-files"
   run_gate 12
   [ "$CODE" = 2 ] && [[ $OUT == *"cannot read #12's change"* ]] || fail "exit $CODE: $OUT"
+}
+
+# ordered: the standing orders put PR 9, open and sharing docs/a.md, before PR 12
+ordered() {
+  ready_pr 9 feat/9
+  jq '.state = "OPEN" | .isDraft = false | .mergeable = "MERGEABLE"' "$T/gh/view-9.json" >"$T/v" && mv "$T/v" "$T/gh/view-9.json"
+  printf '%s\n' '- order: #9 #12 docs' >"$T/agent/herr-nilsson/o_r.orders.md"
+}
+note() { cat "$T/state/merge-train/o_r/waiting-12" 2>/dev/null; }
+
+test_waits_for_its_turn_in_a_merge_order_and_notes_it() {
+  setup_gate
+  ordered
+  mode none
+  run_gate 12
+  [ "$CODE" = 6 ] || fail "exit $CODE, not waiting (6): $OUT"
+  [ "$OUT" = "waiting #12: after #9 (shares docs/a.md); nothing was queued" ] || fail "said: $OUT"
+  queued && fail "queued a PR before its turn"
+  [ -z "$(inbox)" ] || fail "asked before its turn: $(inbox)"
+  [ "$(note)" = "after #9 (shares docs/a.md)" ] || fail "note: $(note)"
+}
+
+test_yes_passes_a_merge_order_and_drops_the_note() {
+  setup_gate
+  ordered
+  run_gate 12
+  run_gate --yes 12
+  [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
+  queued || fail "did not queue"
+  [ -z "$(note)" ] || fail "kept the note: $(note)"
+}
+
+test_an_approval_does_not_pass_a_merge_order() {
+  setup_gate
+  ordered
+  echo docs/a.md >"$T/gh/files-12.txt"
+  run_gate 12
+  : >"$T/gh.log"
+  echo '{"labels":[{"name":"needs-human"}]}' >"$T/gh/issue-7.json"
+  run_gate 12
+  [ "$CODE" = 4 ] || fail "exit $CODE, not verify (4): $OUT"
+  [ -z "$(note)" ] || fail "a verify run kept the note"
+  local change
+  change=$(sed -nE 's/.* on change ([0-9a-f]+),.*/\1/p' <<<"$OUT")
+  echo '{"labels":[]}' >"$T/gh/issue-7.json"
+  run_gate --approved "$change" 12
+  [ "$CODE" = 6 ] || fail "exit $CODE, not waiting (6): $OUT"
+  [ "$OUT" = "waiting #12: after #9 (shares docs/a.md); its approval is kept, nothing was queued" ] || fail "said: $OUT"
+}
+
+test_a_merge_order_that_cannot_be_judged_queues_nothing() {
+  setup_gate
+  ordered
+  touch "$T/gh/fail-files"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "exit $CODE: $OUT"
+  queued && fail "queued without knowing the order"
+  true
+}
+
+# noted_before: a merge-order wait of #12 an earlier run noted
+noted_before() {
+  mkdir -p "$T/state/merge-train/o_r"
+  echo 'after #9 (shares docs/a.md)' >"$T/state/merge-train/o_r/waiting-12"
+}
+
+test_a_run_without_an_outcome_keeps_the_note() {
+  setup_gate
+  noted_before
+  : >"$T/gh/fail-view"
+  run_gate 12
+  [ "$CODE" = 2 ] && [ -n "$(note)" ] || fail "a failed run (exit $CODE) dropped the note"
+  rm "$T/gh/fail-view"
+  : >"$T/gh/fail-merge"
+  run_gate --yes 12
+  [ "$CODE" = 2 ] && [ -n "$(note)" ] || fail "a failed merge (exit $CODE) dropped the note"
+}
+
+test_a_yes_run_that_does_not_queue_keeps_the_note() {
+  setup_gate
+  noted_before
+  threads true false
+  run_gate --yes 12
+  [ "$CODE" = 1 ] && [ -n "$(note)" ] || fail "not-ready: exit $CODE, note '$(note)'"
+  threads true true
+  ready_pr 12 spec/7-thing needs-human
+  run_gate --yes 12
+  [ "$CODE" = 4 ] && [ -n "$(note)" ] || fail "verify: exit $CODE, note '$(note)'"
+}
+
+test_an_outcome_its_owner_saw_drops_the_note() {
+  setup_gate
+  noted_before
+  threads true false
+  run_gate 12
+  [ "$CODE" = 1 ] && [ -z "$(note)" ] || fail "not-ready: exit $CODE, note '$(note)'"
+  noted_before
+  threads true true
+  mode none
+  run_gate 12
+  [ "$CODE" = 3 ] && [ -z "$(note)" ] || fail "decide: exit $CODE, note '$(note)'"
+  noted_before
+  echo '- hold: docs/** wait' >"$T/agent/herr-nilsson/o_r.orders.md"
+  run_gate 12
+  [ "$CODE" = 5 ] && [ -z "$(note)" ] || fail "held: exit $CODE, note '$(note)'"
+  noted_before
+  ready_pr 12 spec/7-thing needs-human
+  run_gate 12
+  [ "$CODE" = 4 ] && [ -z "$(note)" ] || fail "verify: exit $CODE, note '$(note)'"
+}
+
+test_says_so_when_it_cannot_note_the_wait() {
+  setup_gate
+  ordered
+  mkdir -p "$T/state/merge-train/o_r/waiting-12"
+  run_gate 12
+  [ "$CODE" = 2 ] && [[ $OUT == *"cannot note #12's wait"* ]] || fail "exit $CODE: $OUT"
 }

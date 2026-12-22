@@ -110,7 +110,7 @@ function harness(
 	env: NodeJS.ProcessEnv,
 	opts: { hasUI?: boolean; idle?: boolean | (() => boolean); ctx?: Ctx } = {},
 ) {
-	const handlers = new Map<string, (e: unknown, ctx: unknown) => void>();
+	const handlers = new Map<string, (e: unknown, ctx: unknown) => any>();
 	const sent: { text: string; options: unknown }[] = [];
 	const pi = {
 		on: (n: string, h: (e: unknown, ctx: unknown) => void) => handlers.set(n, h),
@@ -473,4 +473,25 @@ test("mail.sh send to a pane without a mailbox refuses while its selection dialo
 	fs.writeFileSync(path.join(state, "screen"), "> \n");
 	assert.equal(send().status, 0);
 	assert.match(fs.readFileSync(log, "utf8"), /agent prompt kid hello/);
+});
+
+test("only urgent mail reaches a working session, on its next tool result, and leaves the mailbox once the session has it", async () => {
+	const state = tmpState();
+	mail(state, ["claim", "spec12-owner"], { pane: "w1:p1" });
+	const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { idle: false });
+	h.start();
+	const result = (toolCallId: string, parentToolCallId?: string) => h.emit("tool_result", { toolCallId, parentToolCallId, content: [] }) as any;
+	const waits = () => fs.readdirSync(path.join(state, "herr-nilsson/mail/spec12-owner/new")).length;
+	mail(state, ["send", "spec12-owner", "from x: later"]);
+	assert.equal(result("a"), undefined);
+	mail(state, ["send", "spec12-owner", "from x: urgent: stop"]);
+	assert.equal(result("nested", "outer"), undefined);
+	assert.deepEqual(result("b").content, [{ type: "text", text: "Mail that arrived while you worked:\n\nfrom x: urgent: stop" }]);
+	assert.equal(result("c"), undefined);
+	assert.equal(waits(), 2);
+	h.emit("message_end", { message: { role: "toolResult", toolCallId: "b" } });
+	assert.equal(waits(), 1);
+	await tick();
+	h.stop();
+	assert.deepEqual(h.sent, []);
 });

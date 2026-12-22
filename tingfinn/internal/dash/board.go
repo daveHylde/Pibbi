@@ -2,9 +2,6 @@ package dash
 
 import (
 	"fmt"
-	"os"
-	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -14,7 +11,7 @@ import (
 )
 
 // The screen's own layout, apart from the snapshot's Markdown: a stats
-// dashboard at the top (capacity, GitHub Actions, the pull requests),
+// dashboard at the top (slots, GitHub Actions, the pull requests),
 // then the Priority board's and Off board's lines in columns.
 
 const (
@@ -24,11 +21,11 @@ const (
 
 var cardGapSt = lipgloss.NewStyle().Faint(true)
 
-// dashRows adds the dashboard: the capacity and actions cards, with the pull
+// dashRows adds the dashboard: the slots and actions cards, with the pull
 // requests in a wide column to their right, or below them on a narrow pane.
 func (m *Model) dashRows(b *ovBuilder, ps *prSet, act []actLine) {
 	var cards [][]string
-	if c := m.capacityCard(); c != nil {
+	if c := m.slotsCard(); c != nil {
 		cards = append(cards, c)
 	}
 	cards = append(cards, m.actionsCard())
@@ -96,160 +93,7 @@ func bar(frac float64, n int, st lipgloss.Style) string {
 
 // meter is a labelled bar: label, bar, value.
 func meter(label string, frac float64, st lipgloss.Style, value string) string {
-	return fmt.Sprintf("%-6s", label) + bar(frac, 7, st) + " " + st.Render(value)
-}
-
-// level colours a load: green under warn, yellow under hold, red at or past it.
-func level(v, warn, hold float64) lipgloss.Style {
-	switch {
-	case v >= hold:
-		return errSt
-	case v >= warn:
-		return warnSt
-	}
-	return okSt
-}
-
-// capacityLine is capacity.sh's line, parsed; ok false when it matches none of its parts.
-type capacityLine struct {
-	busy, slots, waiting, wait int
-	hasHeavy, hasWait          bool
-	psi                        int
-	hasPSI                     bool
-	memGB, agentsGB            int
-	hasMem, hasAgents          bool
-	sessions, sessionsMax      int
-	hasSessions                bool
-	usage                      string // the 5-hour usage window: "34%" or "unknown", "" when the line has none
-	verdict                    string // "go" or "hold (…)"
-}
-
-var (
-	capHeavyRe   = regexp.MustCompile(`heavy (\d+)/(\d+) busy, (\d+) waiting`)
-	capWaitRe    = regexp.MustCompile(`recent wait (\d+)s`)
-	capPSIRe     = regexp.MustCompile(`cpu psi some avg60 (\d+)%`)
-	capMemRe     = regexp.MustCompile(`mem avail (\d+)G`)
-	capAgentsRe  = regexp.MustCompile(`agents\.slice (\d+)G`)
-	capSessRe    = regexp.MustCompile(`sessions (\d+)/(\d+)`)
-	capUsageRe   = regexp.MustCompile(`usage window (\d+%|unknown) ·`)
-	capVerdictRe = regexp.MustCompile(`verdict: (.*)$`)
-)
-
-func parseCapacity(s string) (c capacityLine, ok bool) {
-	num := func(re *regexp.Regexp, i int) (int, bool) {
-		g := re.FindStringSubmatch(s)
-		if g == nil {
-			return 0, false
-		}
-		v, _ := strconv.Atoi(g[i])
-		return v, true
-	}
-	if g := capHeavyRe.FindStringSubmatch(s); g != nil {
-		c.hasHeavy = true
-		c.busy, _ = strconv.Atoi(g[1])
-		c.slots, _ = strconv.Atoi(g[2])
-		c.waiting, _ = strconv.Atoi(g[3])
-	}
-	c.wait, c.hasWait = num(capWaitRe, 1)
-	c.psi, c.hasPSI = num(capPSIRe, 1)
-	c.memGB, c.hasMem = num(capMemRe, 1)
-	c.agentsGB, c.hasAgents = num(capAgentsRe, 1)
-	c.sessions, c.hasSessions = num(capSessRe, 1)
-	c.sessionsMax, _ = num(capSessRe, 2)
-	if g := capUsageRe.FindStringSubmatch(s); g != nil {
-		c.usage = g[1]
-	}
-	if g := capVerdictRe.FindStringSubmatch(s); g != nil {
-		c.verdict = g[1]
-	}
-	return c, c.hasHeavy || c.hasPSI || c.hasMem || c.hasSessions
-}
-
-// memTotalGB is this machine's memory in GB, 0 when unknown.
-var memTotalGB = func() int {
-	b, _ := os.ReadFile("/proc/meminfo")
-	return memTotal(string(b))
-}
-
-// memTotal is MemTotal in GB from a /proc/meminfo text, 0 when it has none.
-func memTotal(meminfo string) int {
-	for _, l := range strings.Split(meminfo, "\n") {
-		if f := strings.Fields(l); len(f) >= 2 && f[0] == "MemTotal:" {
-			kb, _ := strconv.Atoi(f[1])
-			return kb / 1048576
-		}
-	}
-	return 0
-}
-
-// capacityCard shows capacity.sh's verdict and its loads as bars; nil without --capacity.
-func (m *Model) capacityCard() []string {
-	switch {
-	case m.CapacityScript == "":
-		return nil
-	case m.ov.capErr != "":
-		return []string{cardTitle("capacity", errSt.Render("✘ error")), errSt.Render(m.ov.capErr)}
-	case m.ov.capLine == "":
-		return []string{cardTitle("capacity", dim.Render("checking…"))}
-	}
-	c, ok := parseCapacity(m.ov.capLine)
-	head := okSt.Render("● go")
-	if m.ov.capHold {
-		head = errSt.Render("▲ hold")
-	}
-	lines := []string{cardTitle("capacity", head)}
-	if !ok {
-		return append(lines, wrapLines(m.ov.capLine, cardMin, "", "", dim)...)
-	}
-	if c.hasHeavy {
-		st := okSt
-		switch {
-		case c.waiting > 0:
-			st = errSt
-		case c.busy >= c.slots:
-			st = warnSt
-		}
-		v := fmt.Sprintf("%d/%d", c.busy, c.slots)
-		if c.waiting > 0 {
-			v += fmt.Sprintf(" +%d", c.waiting)
-		}
-		lines = append(lines, meter("heavy", float64(c.busy)/float64(max(1, c.slots)), st, v))
-	}
-	if c.hasPSI {
-		lines = append(lines, meter("cpu", float64(c.psi)/100, level(float64(c.psi), 30, 60), fmt.Sprintf("%d%%", c.psi)))
-	}
-	if c.hasMem {
-		v := fmt.Sprintf("%dG free", c.memGB)
-		st := level(-float64(c.memGB), -16, -8)
-		if t := memTotalGB(); t > 0 {
-			lines = append(lines, meter("mem", float64(t-c.memGB)/float64(t), st, v))
-		} else {
-			lines = append(lines, fmt.Sprintf("%-6s", "mem")+st.Render(v))
-		}
-	}
-	if c.hasSessions {
-		st := level(float64(c.sessions), float64(c.sessionsMax-1), float64(c.sessionsMax))
-		lines = append(lines, meter("specs", float64(c.sessions)/float64(max(1, c.sessionsMax)), st, fmt.Sprintf("%d/%d", c.sessions, c.sessionsMax)))
-	}
-	if pct, err := strconv.Atoi(strings.TrimSuffix(c.usage, "%")); err == nil {
-		lines = append(lines, meter("5h", float64(pct)/100, level(float64(pct), 80, 100), c.usage))
-	} else if c.usage != "" {
-		lines = append(lines, warnSt.Render("usage window "+c.usage))
-	}
-	var extra []string
-	if c.hasAgents {
-		extra = append(extra, fmt.Sprintf("agents %dG", c.agentsGB))
-	}
-	if c.hasWait {
-		extra = append(extra, fmt.Sprintf("wait %ds", c.wait))
-	}
-	if len(extra) > 0 {
-		lines = append(lines, dim.Render(strings.Join(extra, " · ")))
-	}
-	if m.ov.capHold && strings.HasPrefix(c.verdict, "hold") {
-		lines = append(lines, errSt.Render(c.verdict))
-	}
-	return lines
+	return fmt.Sprintf("%-7s", label) + bar(frac, 7, st) + " " + st.Render(value)
 }
 
 // kidDesc is a kid's short description: what it works on, without refs.

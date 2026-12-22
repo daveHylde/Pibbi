@@ -515,6 +515,34 @@ tier. The session's model and its tiers come from the
 [active profile](#profiles), so switching profiles moves every subagent that
 pins none.
 
+## Agent slots
+
+Every working agent on the machine takes an agent slot, a main session or a
+subagent, and waits in line when none is free. An idle one holds none. The
+machine file's `agent` number says how many there are (`scripts/slots.ts
+status`); `extensions/agent-slots.ts` takes and gives them back.
+
+- A session keeps its slot while its command runs or waits for a heavy slot, and
+  gives it back when its run ends. A killed process's slots are free at once.
+- A session waiting for subagents (`Agent`, `get_subagent_result` with `wait`,
+  `verify_gate`) lends its slot to the first of them, and waits in line when it
+  goes on.
+- A turn you type never waits, also when the machine is full; one started by
+  mail, CI or a finished subagent does. Mail typed into the pane is told apart by
+  how it begins (`scripts/agent-mail.ts`). Typing a message ends a wait.
+- herr-nilsson has one reserved slot outside the number; its subagents are
+  ordinary agents.
+- One that has waited 10 minutes goes first.
+
+A waiting session says `waiting for an agent slot (3 ahead)` in its status line,
+a waiting subagent in its row. Esc stops waiting. When the slot command or its
+files cannot be used, the agent works on without a slot and says so once.
+`PIBBI_AGENT_SLOTS=off` turns the whole thing off.
+
+Not counted: a subagent run with `isolated: true` or `extensions: false`, one
+whose definition's `extensions:` list leaves out `agent-slots`, and any pi
+started with `--no-extensions`.
+
 ## Status icons
 
 Pibbi's output-style rule has the model lead each reply line with a status
@@ -949,6 +977,14 @@ this pane and its tab take the name as their label.
 
 Subagents, workflows and `pi -p` runs are left alone.
 
+### herr-nilsson's board comes back by itself
+
+When a session starts in a pane that claimed a `herr-nilsson-<repo>` inbox, as
+after a reboot, `extensions/herr-nilsson-board.ts` runs `board-up.sh`, which
+starts [tingfinn](tingfinn/README.md) beside him if it is not running, and with
+it the merge train and the dispatcher. A failure comes to his inbox in one line.
+Headless sessions are left alone.
+
 ### herr-nilsson never blocks
 
 In a pane that claimed a `herr-nilsson-<repo>` inbox,
@@ -993,9 +1029,11 @@ ledger|orders <draft>` replaces one with a shorter text, moving every line it
 drops to an archive beside it first (`<owner_repo>.archive.md`,
 `<owner_repo>.orders.archive.md`), which is searched, never read whole.
 herr-nilsson's rules and pauses live in a standing orders file
-(`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that `capacity.sh`, and with
-it the dispatcher, holds on (`- pause:`), so a pause needs no mail. A spec you
-grilled starts by itself, in Priority order; `- hold-spec: #<n> <why>` there
+(`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that the dispatcher holds
+on (`- pause:`), so a pause needs no mail. The dispatcher starts work straight from GitHub, in the calculated order,
+while this machine has free slots, once you have approved the repo's first start
+list (`dispatch.sh --list` shows it, `--approve` approves). A spec you
+grilled starts by itself; `- hold-spec: #<n> <why>` there
 holds that one. An
 issue's Priority, for the dispatcher and the daily Priority card, is its issue
 field `Priority`, else the `Priority` field of its item on the repo's project
@@ -1398,12 +1436,13 @@ With herr-nilsson's dispatcher running, a retro also starts by itself
 (`scripts/retro-check.ts`). Each round it looks, without a model, for new
 friction in the usage stats: the same `bash` error twice (red tests, searches
 without matches, aborted commands and timeouts are none), or, looked at hourly,
-five failed gate rounds in one session. At most one run a day, and only when the
-capacity check allows: Sonnet proposes a change, Opus challenges its cause, size
+five failed gate rounds in one session. At most one run a day, and only with a free
+agent slot and no pause: Sonnet proposes a change, Opus challenges its cause, size
 and duplicates, at most two rounds, on the active profile's provider. An agreed
 suggestion reaches you as one yes or no card (`retro-card.md`); a yes makes a
-`ready-for-agent` issue in one of your repos under `~/repos`, which herr-nilsson
-puts on the plan. A no returns only when two more sessions hit the problem.
+`ready-for-agent` issue in one of your repos under `~/repos`, which the
+dispatcher starts in its turn.
+A no returns only when two more sessions hit the problem.
 
 Seven days after a merged PR closed that issue, the script counts the suggestion's
 friction again, by the same rule, in the seven days before and after the merge, and

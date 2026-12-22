@@ -94,12 +94,11 @@ func TestRoundsAScriptThatEndedIsStopped(t *testing.T) {
 	}
 }
 
-func TestRoundsAfterACancelOfAScriptThatEnded(t *testing.T) {
-	cfg, _ := fake(t, "exit 0")
-	cfg.Stop = NewStop("merge train")
-	done := make(chan struct{})
-	go func() { Supervise(context.Background(), cfg, func(string) {}); close(done) }()
-	<-done
+func TestRoundsAgainAfterACancelWithNoRun(t *testing.T) {
+	cfg, runs := fake(t, "exit 3")
+	cfg.Stop, cfg.Retry = NewStop("merge train"), time.Hour
+	supervised(t, cfg)
+	waitFor(t, "the run", func() bool { return lines(runs) == 1 })
 	for range 2 {
 		cx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		if err := Rounds(cx, cfg.Stop); err != nil {

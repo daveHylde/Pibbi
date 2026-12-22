@@ -16,10 +16,15 @@
 # spec<n>-owner when it has claimed its inbox; a PR with no owner goes to --notify, else to herr-nilsson-<repo>. They are sent through herr-nilsson's
 # mail.sh: into the receiver's inbox when it has claimed one, else through `herdr agent prompt`. One that fails
 # (agent busy with its user) is retried next round.
+# A PR the ready gate left waiting on a merge order (waiting-<pr> in the state dir) is checked again at the end of each
+# round with order.sh: once it has nothing left to wait for its owner is told `your turn #N`, and the note goes, as it
+# does for a merged or closed PR. Each successful check freshens the note; a failing one is logged once per error.
+# A note the ready gate removed during the check stays removed, with no report.
 # The train writes its state to status.json in the state dir at start, after each round and on exit
 # (schema in SKILL.md); the work board (tingfinn) reads it.
 set -uo pipefail
-mail="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../herr-nilsson/mail.sh"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+mail="$here/../herr-nilsson/mail.sh"
 
 # SIGUSR1 (tingfinn, to restart): end after this round; a merge in progress is finished.
 stop=0 sleeper=''
@@ -126,6 +131,35 @@ pull() { # pull N REASON [UNTIL]: UNTIL ends the report's "queue it again once â
     "$(jq -r --argjson n "$1" '.[] | select(.number == $n) | .headRefName // empty' <<<"$prs")"
 }
 
+# check_waits: tell the owner of each noted merge-order wait that has ended. Run after the round's own work, so a slow
+# check delays none of it. A note it can check is freshened: tingfinn counts one for 15 minutes.
+check_waits() {
+  local f n st branch left error told=0
+  for f in "$state"/waiting-*; do
+    [ -e "$f" ] || continue
+    n=${f##*/waiting-} st="" branch=""
+    { read -r st; read -r branch; } < <(gh pr view "$n" --json state,headRefName -q '.state, (.headRefName // "")' 2>/dev/null)
+    [ -n "$st" ] || continue # gh failed: keep the note
+    if [ "$st" = OPEN ]; then
+      if ! left=$(MERGE_TRAIN_REPO=$repo bash "$here/order.sh" --first "$n" 2>"$state/order.err"); then
+        error=$(paste -sd ' ' "$state/order.err")
+        if [ "$error" != "$(cat "$state/order-error-$n" 2>/dev/null)" ]; then
+          echo "$error" >"$state/order-error-$n"
+          log "#$n: cannot check its merge order: $error"
+        fi
+        continue
+      fi
+      rm -f "$state/order-error-$n"
+      touch -c "$f"
+      [ -z "$left" ] && [ -e "$f" ] || continue # the ready gate may have dropped the wait while order.sh ran
+      report "$n" "your turn #$n: nothing is left to wait for; run the ready gate again." "$branch"
+      told=1
+    fi
+    rm -f "$f" "$state/order-error-$n"
+  done
+  [ $told = 0 ] || flush_outbox
+}
+
 end=$((SECONDS + hours * 3600))
 touch "$state/tracked"
 while :; do
@@ -204,6 +238,7 @@ while :; do
   log "queue: $(echo $queued | awk '{for(i=1;i<=NF;i+=3) printf "#%s %s ", $i, $(i+1)}')"
   flush_outbox
   write_status true
+  check_waits
 
   [ "$once" -eq 1 ] && exit 0
   [ $SECONDS -ge $end ] && { log "stopping after ${hours}h"; exit 0; }

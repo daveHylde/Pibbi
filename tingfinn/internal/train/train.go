@@ -1,6 +1,6 @@
 // Package train runs the repo's merge train (merge-train.sh), and the same way
 // the dispatcher (dispatch.sh), as tingfinn's child: started with the
-// dashboard, restarted when it dies early, stopped when the dashboard quits,
+// dashboard, started again whenever it ends, stopped when the dashboard quits,
 // or after its round when a restart of the board asks for it (Stop).
 // The script keeps all the logic.
 package train
@@ -26,6 +26,16 @@ type Config struct {
 	Log    string        // file the train's output is appended to
 	Retry  time.Duration // wait before a restart, or before trying again while another train holds the lock
 	Stop   *Stop         // asks the script to end after its round; nil = never asked
+	Slow   time.Duration // wait after repeated refusals or a failed start; 0 = 5 minutes
+	Down   func(Down)    // told after each run why it is down; nil = nobody asks
+}
+
+// Down is why the supervised script does not run; the zero Down says nothing:
+// it ran its hours (its status.json says so) or another one runs.
+type Down struct {
+	Why         string    // "it refused to start", "it cannot start: …", "it died (exit 1)"
+	NoRun       bool      // the latest try ran no train (refused, cannot start): status.json still says why the last one ended
+	Since, Next time.Time // since when, and when it is started again
 }
 
 // merge-train.sh's exit codes.
@@ -35,8 +45,8 @@ const (
 	exitLocked  = 3 // another train holds the repo's lock
 )
 
-// refusals is how many exit-2 runs in a row Supervise retries before giving
-// up: a gh call can fail for a moment (network, token refresh).
+// refusals is how many exit-2 runs in a row Supervise retries at Retry before
+// it slows down: a gh call can fail for a moment (network, token refresh).
 const refusals = 3
 
 // Stop asks a supervised script to end after its round (SIGUSR1 to the script
@@ -45,7 +55,6 @@ type Stop struct {
 	name             string
 	mu               sync.Mutex
 	asked, off, idle chan struct{} // closed: by Ask; by Cancel; once no run is left
-	over             bool          // Supervise returned: nothing runs again, so idle stays closed
 }
 
 // NewStop is the Stop of the script the notes call name.
@@ -72,7 +81,7 @@ func (s *Stop) Cancel() {
 	}
 	close(s.off)
 	s.asked, s.off = make(chan struct{}), make(chan struct{})
-	if closed(s.idle) && !s.over {
+	if closed(s.idle) {
 		s.idle = make(chan struct{})
 	}
 }
@@ -95,16 +104,6 @@ func (s *Stop) rest() {
 	defer s.mu.Unlock()
 	if !closed(s.idle) {
 		close(s.idle)
-	}
-}
-
-// end marks that no run is left and none will come.
-func (s *Stop) end() {
-	s.rest()
-	if s != nil {
-		s.mu.Lock()
-		s.over = true
-		s.mu.Unlock()
 	}
 }
 
@@ -137,17 +136,24 @@ func Rounds(ctx context.Context, stops ...*Stop) error {
 	return nil
 }
 
-// Supervise runs the train until ctx ends, its hours run out or it cannot
-// start; it reports each exit in one line through say. When ctx ends it stops
-// the train and its children and returns once they are gone.
+// Supervise keeps the train running until ctx ends: after its hours it starts a
+// new one at once, and one that refuses to start or cannot start is tried again
+// at the slow pace. It reports in one line through say, and each run's end
+// through cfg.Down. When ctx ends it stops the train and its children and
+// returns once they are gone.
 func Supervise(ctx context.Context, cfg Config, say func(string)) {
 	name := cfg.Name
 	if name == "" {
 		name = "merge train"
 	}
-	waiting, refused := false, 0
-	// Given up or done: nothing of it runs any more, so a Stop is met.
-	defer cfg.Stop.end()
+	// Nothing of it runs any more, so a Stop is met.
+	defer cfg.Stop.rest()
+	slow := cfg.Slow
+	if slow == 0 {
+		slow = 5 * time.Minute
+	}
+	waiting, refused, failed := false, 0, false
+	var down Down
 	for {
 		asked, off := cfg.Stop.state()
 		if asked != nil && closed(asked) {
@@ -166,33 +172,54 @@ func Supervise(ctx context.Context, cfg Config, say func(string)) {
 		if signalled {
 			continue
 		}
+		wait, why := cfg.Retry, ""
 		switch {
 		case err != nil:
-			say(fmt.Sprintf("%s cannot start: %v", name, err))
-			return
-		case code == exitStopped:
-			say(name + " stopped after its hours")
-			return
-		case code == exitUsage:
-			if refused++; refused == refusals {
-				say(name + " refused to start; see " + cfg.Log)
-				return
+			why = fmt.Sprintf("it cannot start: %v", err)
+			if !failed {
+				say(fmt.Sprintf("%s cannot start: %v; trying again every 5 minutes", name, err))
 			}
-			waiting = false
+			waiting, refused, failed, wait = false, 0, true, slow
+		case code == exitStopped:
+			say(name + " stopped after its hours; starting a new one")
+			waiting, refused, failed, wait = false, 0, false, 0
+		case code == exitUsage:
+			why = "it refused to start"
+			if refused++; refused >= refusals {
+				wait = slow
+			}
+			if refused == refusals {
+				say(name + " refused to start, trying again every 5 minutes; see " + cfg.Log)
+			}
+			waiting, failed = false, false
 		case code == exitLocked:
 			if !waiting {
 				say("another " + name + " runs for this repo; taking over when it stops")
 			}
-			waiting, refused = true, 0
+			waiting, refused, failed = true, 0, false
 		default:
+			why = fmt.Sprintf("it died (exit %d)", code)
 			say(fmt.Sprintf("%s exited (%d); restarting", name, code))
-			waiting, refused = false, 0
+			waiting, refused, failed = false, 0, false
+		}
+		if cfg.Down != nil {
+			now := time.Now()
+			// A refusal or failed start ran nothing: the outage is the one before it.
+			since := now
+			if (refused > 0 || failed) && !down.Since.IsZero() {
+				since = down.Since
+			}
+			down = Down{}
+			if why != "" {
+				down = Down{Why: why, NoRun: refused > 0 || failed, Since: since, Next: now.Add(wait)}
+			}
+			cfg.Down(down)
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-asked:
-		case <-time.After(cfg.Retry):
+		case <-time.After(wait):
 		}
 	}
 }

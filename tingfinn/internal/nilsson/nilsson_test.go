@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -28,7 +29,7 @@ func TestLoadBoard(t *testing.T) {
 "upcoming":[{"issue":3151,"also":[3152,3154],"short":"Firewall + ACL","what":"Firewall and ACL apply","waits_for":"#3117 apply","after":[{"issue":3117,"on":"apply"}],"gate":"your window","lane":"linode root"}]}`)
 	ses := write(t, "o_r.sessions.json", `{"version":1,"kids":[{"name":"k","issue":3,"tab":"k-tab","inbox":"k"}],"owners":{"8":"k"}}`)
 	d, err := LoadBoard(dec, ses)
-	if err != nil || d.Goal != "g" || d.Repo != "o/r" || d.MergeMode.Mode != "all" || len(d.Plan) != 1 || d.Owners[8] != "k" {
+	if err != nil || d.Goal != "g" || d.Repo != "o/r" || d.MergeMode.Mode != "all" || d.Owners[8] != "k" {
 		t.Fatalf("LoadBoard = %+v, %v", d, err)
 	}
 	up := []Upcoming{{Issue: 3151, Also: []int{3152, 3154}, Short: "Firewall + ACL", What: "Firewall and ACL apply", WaitsFor: "#3117 apply",
@@ -67,8 +68,6 @@ func TestLoadBoard(t *testing.T) {
 	}
 }
 
-// capacity.sessions_max is read floored; one that is not a positive number
-// reads as unset (0) without failing the board.
 // Another repo's issue and PR numbers name nothing on this repo's board.
 func TestLoadBoardDropsAnotherReposNumbers(t *testing.T) {
 	ses := write(t, "o_r.sessions.json", `{"version":1,"kids":[{"name":"k","repo":"o/tools","issue":3,"pr":4,"title":"Stale lock"}]}`)
@@ -76,15 +75,6 @@ func TestLoadBoardDropsAnotherReposNumbers(t *testing.T) {
 	want := []Kid{{Name: "k", Repo: "o/tools", Title: "Stale lock"}}
 	if err != nil || !reflect.DeepEqual(d.Kids, want) {
 		t.Fatalf("kids = %+v, %v, want %+v", d.Kids, err, want)
-	}
-}
-
-func TestLoadBoardSessionsMax(t *testing.T) {
-	for body, want := range map[string]int{`5`: 5, `4.9`: 4, `0.5`: 0, `"5"`: 0, `-1`: 0, `null`: 0} {
-		p := write(t, "cap.json", `{"version":1,"capacity":{"sessions_max":`+body+`}}`)
-		if d, err := LoadBoard(p, ""); err != nil || d.SessionsMax != want {
-			t.Errorf("sessions_max %s: got %d, %v; want %d", body, d.SessionsMax, err, want)
-		}
 	}
 }
 
@@ -130,6 +120,17 @@ func TestLoadTrainLock(t *testing.T) {
 	}
 	if tr, _, _ := LoadTrain(path); !tr.Running {
 		t.Fatal("held lock reports stopped")
+	}
+	// A killed train or a reboot leaves the file saying running, and its pid may
+	// be another process's by now: down, and known to have gone without a word.
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"version":1,"running":true,"pid":%d}`, os.Getpid())), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if tr, _, _ := LoadTrain(path); tr.Running || !tr.Left {
+		t.Fatalf("running = %v, left = %v after its train went", tr.Running, tr.Left)
 	}
 }
 
@@ -404,5 +405,14 @@ func TestWaitingFields(t *testing.T) {
 	w := d.Waiting
 	if len(w) != 2 || w[0].Tab != "kid" || w[0].Urgency != "red" || w[0].Issue != 7 || w[0].Text() != "Sign in" || w[1].Text() != "old item" {
 		t.Errorf("waiting = %+v", w)
+	}
+}
+
+func TestBootTime(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads /proc/stat")
+	}
+	if b := BootTime(); b.IsZero() || !b.Before(time.Now()) {
+		t.Errorf("boot time = %v", b)
 	}
 }

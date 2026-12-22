@@ -267,12 +267,13 @@ func waited(d time.Duration) string {
 func (m *Model) pullsHead(lines []pullLine) []string {
 	t := m.ov.train
 	state := okSt.Render("● train")
+	why, _ := m.downWhy()
 	switch {
 	case m.ov.trainErr != "":
 		state = errSt.Render("✘ train: " + m.ov.trainErr)
-	case t == nil:
+	case t == nil && why == "":
 		state = dim.Render("○ no train yet")
-	case !t.Running:
+	case t == nil || !t.Running:
 		state = warnSt.Render("■ train stopped")
 	}
 	if d := m.ov.doc; d != nil {
@@ -379,6 +380,15 @@ func (m *Model) pullRows(w int, ps *prSet, act []actLine) []ovRow {
 	}
 	for i, s := range m.pullsHead(lines) {
 		add("pulls-head:"+strconv.Itoa(i), s)
+	}
+	why, next := m.downWhy()
+	for i, s := range []string{why, next} {
+		if s == "" {
+			continue
+		}
+		for j, l := range wrapLines(s, w, "", "  ", warnSt) {
+			add(fmt.Sprintf("train-down:%d.%d", i, j), l)
+		}
 	}
 	if m.ov.holdsErr != "" {
 		add("holds-err", errSt.Render("holds: "+m.ov.holdsErr))

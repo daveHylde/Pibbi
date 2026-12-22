@@ -42,10 +42,10 @@ test("check passes missing pages and pages at the limit, and names a page one by
 
 test("check holds the standing orders to one short line per rule, whole and per line; pause and hold lines pass as they are", () => {
 	const b = board();
-	b.write(".orders.md", `- rule: ${"r".repeat(492)}\n\n- pause: until the user is back\n* hold: infra/** ${"h".repeat(600)} (until the release)\n- hold-spec: #12 waits\n`);
+	b.write(".orders.md", `- rule: ${"r".repeat(492)}\n\n- pause: until the user is back\n* hold: infra/** ${"h".repeat(600)} (until the release)\n- hold-spec: #12 waits\n- order: #9 #12 one schema\n`);
 	assert.deepEqual(b.check(), { code: 0, out: "", err: "" });
 	b.write(".orders.md", `- rule: ${"r".repeat(493)}\n  its second line\n`);
-	assert.equal(b.check().out, "o_x.orders.md line 1: 501 bytes, over 500 for a rule\no_x.orders.md line 2: not a `- rule:`, `- pause:`, `- hold:` or `- hold-spec:` line\n");
+	assert.equal(b.check().out, "o_x.orders.md line 1: 501 bytes, over 500 for a rule\no_x.orders.md line 2: not a `- rule:`, `- pause:`, `- hold:`, `- hold-spec:` or `- order:` line\n");
 	b.write(".orders.md", `- rule: ${"r".repeat(400)}\n`.repeat(21));
 	assert.equal(b.check().out, "o_x.orders.md is 8589 bytes, over 8192\n");
 });
