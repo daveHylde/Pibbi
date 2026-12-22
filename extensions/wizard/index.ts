@@ -424,11 +424,16 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			const deadline = Date.now() + limit * 1000;
 			// step.sh writes the marker just before it stops counting as running: returning in between would get the agent's
 			// next call refused with "still running", so past the marker the deadline no longer counts
-			while (!signal?.aborted && (existsSync(marker) ? runningStep(dir) === params.id : Date.now() < deadline)) await new Promise((r) => setTimeout(r, 100));
+			let ended = false;
+			for (;;) {
+				ended = existsSync(marker);
+				if (signal?.aborted || (ended ? runningStep(dir) !== params.id : Date.now() >= deadline)) break;
+				await new Promise((r) => setTimeout(r, 100));
+			}
 			// sliced as bytes: `from` is a file size
 			const out = existsSync(logFile) ? readFileSync(logFile).subarray(from).toString("utf8") : "";
 			const tail = out.split("\n").slice(-TAIL_LINES).join("\n");
-			if (!existsSync(marker)) {
+			if (!ended) {
 				const why = signal?.aborted ? "stopped waiting" : `timed out after ${limit}s`;
 				return text(`${why}: the step has not finished and is still in the I/O shell; its result will be in stage.log and steps/${params.id}.done\n${tail}`);
 			}

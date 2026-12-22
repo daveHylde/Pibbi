@@ -591,16 +591,13 @@ test("a failed re-verify marks the step failed and takes the fix step flow", asy
 test("the run tool returns only once the step no longer counts as running, not at its marker", async () => {
 	const { call, wdir } = await runSession();
 	const bin = tmpDir("wizard-bin-");
-	// widens the gap between step.sh's marker and the end of its `running` file
-	writeFileSync(join(bin, "rm"), '#!/bin/sh\ncase "$*" in *"/running") sleep 0.5 ;; esac\nPATH=${PATH#*:} exec rm "$@"\n', { mode: 0o755 });
+	// widens the gap between step.sh's marker and the end of its `running` file, past the call's deadline
+	writeFileSync(join(bin, "rm"), '#!/bin/sh\ncase "$*" in *"/running") sleep 4 ;; esac\nPATH=${PATH#*:} exec rm "$@"\n', { mode: 0o755 });
 	const path = process.env.PATH;
 	process.env.PATH = `${bin}:${path}`;
 	try {
 		await call("wizard_plan", { op: "status", id: "1", status: "running" });
-		assert.match((await call("wizard_run", { id: "1", command: "true" })).content[0].text, /^exit 0/);
-		assert.equal(existsSync(join(wdir, "running")), false);
-		// a deadline that passes in the gap does not cut the wait short
-		assert.match((await call("wizard_run", { id: "1", command: "sleep 0.4", timeout: 0.7 })).content[0].text, /^exit 0/);
+		assert.match((await call("wizard_run", { id: "1", command: "true", timeout: 3 })).content[0].text, /^exit 0/);
 		assert.equal(existsSync(join(wdir, "running")), false);
 		await call("wizard_plan", { op: "status", id: "1", status: "done" });
 	} finally {
