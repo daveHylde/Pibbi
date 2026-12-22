@@ -66,24 +66,6 @@ const everything = (dir: string): string =>
 const marker = (dir: string, id: string) => readFileSync(join(dir, "steps", `${id}.done`), "utf8").trim();
 const logOf = (dir: string) => readFileSync(join(dir, "stage.log"), "utf8");
 
-for (const [answer, code] of [["done", "0"], ["fail", "1"]] as const) {
-	test(`a human-action step shows the instruction, waits, and logs the answer ${answer}`, async () => {
-		const dir = tmp();
-		const t = helper(dir, "h", "--human", "Touch the fake key");
-		await t.waitFor(/done or fail: /);
-		assert.match(t.screen(), /Touch the fake key/);
-		assert.equal(existsSync(join(dir, "steps", "h.done")), false);
-		t.send("maybe\r");
-		await t.waitFor(/done or fail: [\s\S]*done or fail: /);
-		t.send(`${answer}\r`);
-		await t.done;
-		assert.equal(marker(dir, "h"), code);
-		assert.match(logOf(dir), new RegExp(`=== step h start .*\n\\$ --human Touch the fake key\nanswer: ${answer}\n`));
-		assert.match(logOf(dir), new RegExp(` exit ${code} ===\n$`));
-		assert.doesNotMatch(logOf(dir), /maybe/);
-	});
-}
-
 /** Runs a secret step, pasting `value` at its prompt. */
 async function secret(dir: string, name: string, sink: string, value: string) {
 	const t = helper(dir, "s", "--secret", name, "--to", sink);
@@ -108,6 +90,18 @@ test("a secret step feeds the value to the sink's stdin and shows only name, len
 	assert.match(screen, new RegExp(`received API_TOKEN, ${FAKE.length} chars, sink exit 0`));
 	for (const seen of [screen, everything(dir), everything(out)]) assert.doesNotMatch(seen, /FAKE-not-a-secret/);
 	assert.match(screen, /\necho\r?\n/);
+});
+
+test("a session that exports variables named like the helper's own does not get the value into the sink's environment", async () => {
+	const dir = tmp();
+	const out = tmp();
+	const t = pty(`bash ${[STEP, dir, "s", "--secret", "API_TOKEN", "--to", `cat >/dev/null; env >${out}/env`].map(shellQuote).join(" ")}`, { ...process.env, name: "x", value: "x" });
+	await t.waitFor(/no echo\): /);
+	t.send(`${FAKE}\r`);
+	await t.done;
+	assert.equal(marker(dir, "s"), "0");
+	assert.match(readFileSync(join(out, "env"), "utf8"), /^PATH=/m);
+	assert.doesNotMatch(readFileSync(join(out, "env"), "utf8"), /FAKE-not-a-secret/);
 });
 
 test("a failing sink's exit code is reported and nothing it printed is kept", async () => {
@@ -183,14 +177,25 @@ test("interrupting the no-echo prompt restores echo and ends the step", async ()
 	assert.doesNotMatch(t.screen() + everything(dir), /FAKE-half/);
 });
 
-test("an interactive command shows its prompt, keeps its transcript and errors in the log, and not what was typed with echo off", async () => {
+test("an interactive command has the terminal to itself: what is typed or shown there is not logged", async () => {
 	const dir = tmp();
-	const t = helper(dir, "i", "read -rs -p 'PIN: ' pin; echo; echo \"checking ${#pin} digits\"; echo 'error: bad PIN' >&2; exit 2");
-	await t.waitFor(/PIN: /);
-	t.send("FAKE-pin\r");
+	const t = helper(dir, "i", "--interactive", "read -r -p 'code: ' c; echo \"got $c\"");
+	await t.waitFor(/code: /);
+	t.send("FAKE-code\r");
+	await t.done;
+	assert.match(t.screen(), /got FAKE-code/);
+	assert.equal(marker(dir, "i"), "0");
+	assert.match(logOf(dir), /interactive: output not logged\n/);
+	assert.doesNotMatch(everything(dir), /FAKE-code/);
+});
+
+test("an interactive command that fails keeps its pane until the user has read why", async () => {
+	const dir = tmp();
+	const t = helper(dir, "i", "--interactive", "printf 'bad %s\\n' PIN; exit 2");
+	await t.waitFor(/bad PIN[\s\S]*Exit 2\. Press Enter to close this pane: /);
+	assert.equal(existsSync(join(dir, "steps", "i.done")), false);
+	t.send("\r");
 	await t.done;
 	assert.equal(marker(dir, "i"), "2");
-	assert.match(logOf(dir), /PIN: \nchecking 8 digits\nerror: bad PIN\n/);
-	assert.doesNotMatch(logOf(dir), /\r/);
-	for (const seen of [t.screen(), everything(dir)]) assert.doesNotMatch(seen, /FAKE-pin/);
+	assert.doesNotMatch(everything(dir), /bad PIN/);
 });

@@ -1,24 +1,24 @@
 #!/bin/bash
-# wizard step helper: runs one step in the wizard's I/O shell and records it in the state directory.
+# wizard step helper: runs one step of a wizard and records it in the state directory.
 #
-#   step.sh <state dir> <step id> <command>                        an agent's command
-#   step.sh <state dir> <step id> --human <instruction>            a human-action step: the user answers done or fail
-#   step.sh <state dir> <step id> --secret <name> --to <sink>      a secret step: the user pastes a value
+#   step.sh <state dir> <step id> <command>                        an agent's command, in the background
+#   step.sh <state dir> <step id> --interactive <command>          a command the user types into, in its own pane
+#   step.sh <state dir> <step id> --secret <name> --to <sink>      a value the user pastes, in its own pane
 #
 # Every step appends to <state dir>/stage.log a timestamped header and a footer carrying its exit code:
 #   === step <id> start <ISO time> ===
-#   $ <command, or the --human / --secret arguments>
+#   $ <command, or the --interactive / --secret arguments>
 #   …output…
 #   === step <id> end <ISO time> exit <code> ===
-# Last, <state dir>/steps/<id>.done is written with the exit code alone. Only
-# then is <state dir>/running removed: a finished step must never be neither running nor done. The wizard agent's
-# wizard_run tool blocks on both. While a step runs, <state dir>/running holds "<id> <pid>": wizard_run types nothing into a shell
-# that is still waiting on a step. The helper itself exits 0 whatever the step did: the code is in the log and the marker.
+# Last, <state dir>/steps/<id>.done is written with the exit code alone. Only then is <state dir>/running removed: a
+# finished step must never be neither running nor done. The session's wizard_run tool blocks on both. While a step
+# runs, <state dir>/running holds "<id> <pid>". The helper itself exits 0 whatever the step did: the code is in the
+# log and the marker. A pane it was started in with exec closes with it.
 #
-# A command runs under `script` (a pty, so stderr and colours behave as in a terminal) and its output goes to the
-# pane and the log. What the user types with echo off is in neither.
+# A command runs under `script` (a pty, so stderr and colours behave as in a terminal) and its output goes to the log.
 #
-# A human-action step exits 0 for done, 1 for fail.
+# An interactive command has the pane to itself. Nothing it shows is logged, as it may repeat what the user types.
+# When it fails, the pane stays until the user has read why and pressed Enter.
 #
 # A secret is read with echo off and fed to its sink on stdin, without a newline: it is never in an argument, the
 # environment, a temp file or the log, and the sink's output is discarded, as it may repeat the value. The sink is a
@@ -62,15 +62,11 @@ command_step() {
 	wait "$pid"
 }
 
-human_step() {
-	local answer=
-	printf '\n%s\n\n' "$1"
-	while [[ $answer != done && $answer != fail ]]; do
-		IFS= read -r -p 'When you have finished, type done or fail: ' answer || answer=fail
-	done
-	say "answer: $answer"
-	[[ $answer == done ]]
+interactive_step() {
+	bash -c "$1"
 	code=$?
+	printf 'interactive: output not logged\n' >>"$log"
+	((code == 0)) || IFS= read -r -p "Exit $code. Press Enter to close this pane: " _
 }
 
 # Sets $name=$value in the env file $1, keeping its other lines. Rewritten in place: a temp file would hold the value.
@@ -155,7 +151,7 @@ printf '\n=== step %s start %s ===\n$ %s\n' "$id" "$(date -Iseconds)" "$shown" >
 code=1
 case $# in
 3) command_step "$3" ;;
-4) human_step "$4" ;;
+4) interactive_step "$4" ;;
 *) secret_step "$4" "$6" ;;
 esac
 finish "$code"

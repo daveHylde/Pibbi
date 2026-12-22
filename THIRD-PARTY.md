@@ -360,7 +360,7 @@ mislead the model. The commit is on main past the release
 because v1.3.2 predates skills Pibbi already shipped (`perfect-docs`,
 `software-factory`); the drift check still compares the release.
 
-One patch changes his files, for wizard mode (the `extensions/wizard/` tab that replaces his generated scripts):
+One patch changes his files, for wizard mode (`extensions/wizard/`, which replaces his generated scripts):
 
 - `skills/engineering/wizard/`: `SKILL.md` and `openai.yaml` rewritten for wizard mode, `template.sh` deleted.
 - `skills/engineering/ask-matt/SKILL.md`: its `/wizard` line.
