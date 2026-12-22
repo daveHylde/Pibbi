@@ -543,6 +543,23 @@ test("dispatch.sh leaves a PR an adopted session lists to that session (#494)", 
 	assert.equal(o.lookups(), 0);
 });
 
+test("dispatch.sh leaves a session's other spec PR to the adopted session listing it, but not the session's own PR (#494)", () => {
+	const o = org();
+	o.set({
+		kids: [spec("spec484-owner", 484)],
+		owners: {},
+		agents: live("spec484-owner"),
+		prs: [
+			{ number: 480, headRefName: "spec/484-board", state: "OPEN" },
+			{ number: 481, headRefName: "spec/484-follow-up", state: "OPEN" },
+		],
+		adopted: [{ name: "kid-a", pr: 480, state: "working" }, { name: "kid-b", pr: 481, state: "working" }],
+	});
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.read().owners, { "480": "spec484-owner" });
+});
+
 test("dispatch.sh looks up no PR's issues when no session of this repo could match (#494)", () => {
 	const o = org();
 	o.set({
