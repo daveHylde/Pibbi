@@ -4,13 +4,13 @@
 # picks a session (--session, --continue, --resume, --fork…) is replaced by `--session <file>`, and prompt text is
 # dropped, so a start prompt never runs again. Never moves the focus.
 #
-#   restart.sh [--old-code] <name|pane>
+#   restart.sh [--old-code] [--unfocused] <name|pane>
 #   restart.sh --drain [--wait <seconds>] <name|pane>    wait until a busy session can be restarted (default 3600)
 #   restart.sh --drain-off <name|pane>                   call a drain off
 #
 # Refused: a session that is working or blocked, has no session file, is not in herdr, is the caller's own pane, is
 # already being restarted or, from the session itself, anything a restart would lose (running subagents, unsent editor
-# text, …; extensions/session-state.ts).
+# text, …; extensions/session-state.ts). --unfocused also refuses a focused pane, read right before the quit.
 #
 # The new pi has to be on the same session file, by its own word. Until then the session's inboxes hold their mail
 # (`restarting <pane>` in the box's pane file), and if another conversation came up they go on holding it.
@@ -38,16 +38,18 @@ set -uo pipefail
 say() { echo "restart.sh: $*" >&2; }
 die() { say "$*"; exit 1; }
 
-usage() { echo "usage: restart.sh [--old-code | --drain [--wait <seconds>] | --drain-off] <name|pane>" >&2; exit 2; }
+usage() { echo "usage: restart.sh [--unfocused] [--old-code | --drain [--wait <seconds>] | --drain-off] <name|pane>" >&2; exit 2; }
 old_code=0
 drain=0
 drain_off=0
+unfocused=0
 drain_wait=3600
 while [[ ${1:-} == --* ]]; do
   case $1 in
     --old-code) old_code=1 ;;
     --drain) drain=1 ;;
     --drain-off) drain_off=1 ;;
+    --unfocused) unfocused=1 ;;
     --wait) [[ ${2:-} =~ ^[0-9]+$ ]] || usage; drain_wait=$2; shift ;;
     *) usage ;;
   esac
@@ -245,6 +247,7 @@ while :; do
   echo "  session: $session"
   echo "  resume by hand: $resume"
 
+  [ "$unfocused" = 0 ] || agent | jq -e '.focused == false' >/dev/null || die "refused: $label is focused"
   id="$$-$RANDOM$RANDOM"
   rm -f "$answer"
   write "$request" "$(jq -nc --arg id "$id" --argjson pid "$pid" --arg session "$session" --argjson expires "$(($(now_ms) + answer_wait * 1000))" \
