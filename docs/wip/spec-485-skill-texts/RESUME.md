@@ -13,11 +13,12 @@ Until herr-nilsson lifts it: no `pi update` or Pibbi install on this machine, an
 
 - Done: #343 (merged into the integration branch, check green)
 - Done: #358 (merged into the integration branch, check green)
+- In progress: verify gate round 1, four findings, all accepted, fix round on branch `485-gate-fixes`
 
 ## Decisions
 
 - #343: patch every shipped skill that names the Skill tool, not only `grill-with-docs`; a test keeps the phrase out, so re-vendoring cannot bring it back.
-- #358: the text goes in ADR-FORMAT.md. Pibbi has no `docs/adr`, so it gets no check of its own; ADR-FORMAT tells repos that have one to add it.
+- #358: the text goes in ADR-FORMAT.md. Pibbi has had a `docs/adr` since #476, so it gets a duplicate-number test too.
 
 Night run from 22 December 2026: David away, questions go to herr-nilsson-pibbi as `decide:`, no cards.
 
