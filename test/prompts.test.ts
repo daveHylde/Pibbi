@@ -228,8 +228,11 @@ test("to-spec, its tickets and retro notes leave Priority unset", () => {
 
 test("herr-nilsson takes the user through their queue one item at a time and alone pings them", () => {
 	const body = HN();
-	assert.match(body, /## One at a time The user.s queue is the board.s \*\*Waiting on you\*\*, the decisions file.s `waiting`, in the order you keep, top first/);
-	assert.match(body, /\*\*Present only the top item\*\*: what it is, why it matters, your recommendation, and the one action needed/);
+	assert.match(body, /## One at a time The user.s queue is the board.s \*\*Waiting on you\*\*, the decisions file.s `waiting`: a table in the order you keep, most important first/);
+	assert.match(body, /\*\*Only what they can do now\.\*\*/);
+	assert.match(body, /\*\*Ranked by blocked work\.\*\* [^\n]*Re-rank the whole list on every change to it/);
+	assert.match(body, /`red` = the user holds up the release or other running work now; `yellow` = holds up something, not urgent; `grey` = holds up nothing/);
+	assert.match(body, /\*\*Present only number 1\*\*, never a lower one: what it is, why it matters, your recommendation, and the one action needed/);
 	assert.match(body, /\*\*Next item\*\* only after that one is resolved or the user says skip or later/);
 	assert.match(body, /\*\*Nothing waits\*\* \(the queue is empty\) → offer the user triage in one ask-user card, once each time the queue empties: one question per item, your recommendation first/);
 	assert.match(body, /The items: needs-triage and ready-for-human issues, and stale ready-for-agent ones \(open, held by no session on the board, and on neither `plan` nor the queue\)/);
@@ -237,7 +240,7 @@ test("herr-nilsson takes the user through their queue one item at a time and alo
 	assert.match(body, /only when the queue goes from empty to non-empty or an executive decision is urgent\. Nobody else pings the user/);
 	assert.match(body, /An answer goes back to the session that raised the item \(`decided: …`\), and the item leaves `waiting` in the same turn/);
 	assert.doesNotMatch(body, /`ask:`|answered:/);
-	assert.match(fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8"), /`tab` is the place to act/);
+	assert.match(fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8"), /`tab`: the place to act/);
 });
 
 test("herr-nilsson starts tingfinn beside it with the merge train and the dispatcher, and no other orchestrator", () => {
