@@ -72,7 +72,7 @@ At the top, a dashboard of cards side by side, as many to a row as the pane hold
 
 - **Capacity** (with `--capacity`): the verdict, `● go` green or `▲ hold` red with its reasons, and bars for heavy
   slots busy (`+n` waiting), CPU pressure, memory in use with the GB free, and implementation sessions against their
-  ceiling (`specs k/max`, max the session cap; a done or idle one counts only while its spec PR is open or its issue is on `plan`); green, yellow when close, red past capacity.sh's limits. A line it cannot parse shows as is.
+  ceiling (`specs k/max`, max the session cap; a done or idle one counts only while its spec PR is open or its issue is on `plan`); green, yellow when close, red past capacity.sh's default limits. A line it cannot parse shows as is.
 - **Actions**: the repo's GitHub Actions runs worth a look, counted in its title (`✘` failing, `▲` slow, `◌` queued,
   `●` running; `✔ quiet` when none), then up to 6 of them, `+n more` past that: failures first (newest first: a
   `failure`, `timed_out` or `startup_failure` run under 24h old whose workflow has not run again since on the same PR,
