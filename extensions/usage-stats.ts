@@ -106,11 +106,16 @@ function detailOf(input: unknown): string {
 	return oneLine(masked).slice(0, MAX_DETAIL_CHARS);
 }
 
+/** Unbroken runs this long are data, not a reason, and take the secret masks quadratic time. */
+const LONG_RUN = /[A-Za-z0-9_-]{1000,}/g;
+/** A long run as `***`, keeping the word at its end that marks what follows as a secret. */
+const shortRun = (run: string) => `***${/(?:TOKEN|PASSWORD|SECRET|KEY)$/i.exec(run.slice(-10))?.[0] ?? ""}`;
+
 /** The end of a failing result's text, where the reason usually is: masked, one-spaced, then cut. */
 export function errorReason(content: unknown): string {
 	if (!Array.isArray(content)) return "";
 	const text = content.map((c) => (typeof c?.text === "string" ? c.text : "")).join("\n");
-	return oneLine(mask(text)).slice(-MAX_DETAIL_CHARS).trim();
+	return oneLine(mask(text.replace(LONG_RUN, shortRun))).slice(-MAX_DETAIL_CHARS).trim();
 }
 
 /** The well-formed findings, capped in number and length; undefined when `data` is not a list. */

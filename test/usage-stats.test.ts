@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 
-import usageStats, { errorDetail, runStats } from "../extensions/usage-stats.ts";
+import usageStats, { errorDetail, errorReason, runStats } from "../extensions/usage-stats.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 
 const roots: string[] = [];
@@ -329,12 +329,11 @@ test("a tool_error line's error is the end of the failing result, masked before 
 	assert.equal("error" in lines[3], false);
 });
 
-test("a tool_error line's error stays quick on a long unbroken output, and still masks a secret after it", async () => {
-	const { errorReason } = await import("../extensions/usage-stats.ts");
+test("a tool_error line's error stays quick on a long unbroken output, and still masks a secret after it", () => {
 	const started = performance.now();
-	const error = errorReason([{ type: "text", text: `${"a".repeat(200_000)}_TOKEN=hunter2 failed` }]);
+	const error = errorReason([{ type: "text", text: `${"b".repeat(100_000)} ${"a".repeat(2000)}_TOKEN=hunter2 failed` }]);
 	assert.ok(performance.now() - started < 1000, "one failed call must not hold up the session");
-	assert.equal(error, "***TOKEN=*** failed");
+	assert.equal(error, "*** ***TOKEN=*** failed");
 });
 
 test("a tool_error detail leaves out a leading environment prefix", () => {
