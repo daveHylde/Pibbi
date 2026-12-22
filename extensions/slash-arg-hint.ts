@@ -95,17 +95,25 @@ const hintLine = (text: string, hints: Map<string, string>): string | undefined 
 
 export default function (pi: ExtensionAPI) {
   let unsubscribeInput: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
 
-  pi.on("session_start", (_event, ctx) => {
+  // A pending render outlives its session: on a reload it would run on a stale ctx and end pi.
+  const stop = () => {
+    clearTimeout(timer);
+    timer = undefined;
     unsubscribeInput?.();
     unsubscribeInput = undefined;
+  };
+  pi.on("session_shutdown", stop);
+
+  pi.on("session_start", (_event, ctx) => {
+    stop();
     if (!ctx.hasUI) return;
 
     // Skills hidden from autocomplete (`enableSkillCommands: false`) get no hints either.
     const commands = pi.getCommands().filter((command) => command.source !== "skill" || skillCommandsListed(pi.getSettings()));
     const hints = collectHints(ctx.cwd, commands);
     let shown: string | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
 
     const render = () => {
       timer = undefined;
