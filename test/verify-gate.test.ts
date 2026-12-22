@@ -699,13 +699,15 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		isIdle: () => true,
 		hasPendingMessages: () => false,
 		waitForIdle: async () => {},
-		sessionManager: { getBranch: () => [] },
+		sessionManager: { getBranch: () => session },
 		ui: { notify: () => {}, setStatus: () => {} },
 	};
+	const session: any[] = []; // the session's entries, as pi's getBranch gives them
 	const newTask = () => handlers.get("before_agent_start")!({ prompt: "change a.ts" }, ctx);
 	await newTask();
 	return {
 		newTask,
+		session,
 		dir,
 		spawned,
 		prompts,
@@ -1286,7 +1288,7 @@ test("a small checked-only follow-up before the task does not make its /verify p
 test("a task_done round in the middle of a ship is no ship round: the next verify_gate still reviews", async () => {
 	const h = await gateHost({ check: "test ! -e broken" });
 	const other = await otherRepo(h, { check: "false" });
-	await h.bash(`cd ${other.dir}`);
+	h.session.push({ type: "message", id: "1", message: { role: "user", content: "the ticket's request" } });
 	await other.write("b.ts", "2\n");
 	await h.write("broken", "");
 	await h.write("a.ts", "2\n");
@@ -1298,6 +1300,7 @@ test("a task_done round in the middle of a ship is no ship round: the next verif
 	expect(h.spawned).toEqual([]);
 	expect(await h.verifyGate()).not.toContain("no new changes");
 	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	expect(h.prompts.CombinedReviewer).toContain("the ticket's request"); // task_done's checkpoint does not cut it off
 });
 
 test("a later round of a ship says so when the gate was turned off or cannot read the tree, never \"no new changes\"", async () => {
