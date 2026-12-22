@@ -6,7 +6,7 @@ import {
 	type AskUserAnswerResultEventPayload,
 } from "./events.ts";
 import { resolveExternalAnswer } from "./tool/external-answer.ts";
-import type { QuestionData, QuestionnaireResult } from "./tool/types.ts";
+import type { QuestionData, QuestionnaireResult, Withdrawal } from "./tool/types.ts";
 
 /** "rpc" while the RPC dialog walker owns the prompts — those cannot be answered from outside. */
 export type AnswerHost = "tui" | "rpc";
@@ -30,6 +30,8 @@ export class OpenQuestionnaire {
 		readonly toolCallId: string,
 		readonly questions: readonly QuestionData[],
 		public host: AnswerHost,
+		/** Pibbi fork: the question's mail id (`q17`), which a withdrawal names. */
+		readonly id?: string,
 	) {}
 
 	/** The accepted result, once settled. */
@@ -53,7 +55,7 @@ export class OpenQuestionnaire {
 }
 
 export interface AnswerChannel {
-	open(toolCallId: string, questions: readonly QuestionData[], host: AnswerHost): OpenQuestionnaire;
+	open(toolCallId: string, questions: readonly QuestionData[], host: AnswerHost, id?: string): OpenQuestionnaire;
 	close(questionnaire: OpenQuestionnaire): void;
 }
 
@@ -62,7 +64,8 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 /**
  * Listen for `rpiv:ask-user:answer` and answer every attempt on `rpiv:ask-user:answer-result`.
  * Open questionnaires are keyed by tool-call id: Pi runs tool calls in parallel, so several
- * can be open at once and the emitter must name the one it answers.
+ * can be open at once and the emitter must name the one it answers. Pibbi fork: a payload with
+ * `withdrawn` closes the card carrying its question `id` instead; the verdict names its tool call.
  */
 export function registerAnswerChannel(pi: ExtensionAPI): AnswerChannel {
 	const open = new Map<string, OpenQuestionnaire>();
@@ -70,7 +73,7 @@ export function registerAnswerChannel(pi: ExtensionAPI): AnswerChannel {
 	pi.events.on(ASK_USER_ANSWER_EVENT, (data: unknown) => {
 		const payload = isRecord(data) ? data : {};
 		const requestId = typeof payload.requestId === "string" ? payload.requestId : undefined;
-		const toolCallId = typeof payload.toolCallId === "string" ? payload.toolCallId : undefined;
+		let toolCallId = typeof payload.toolCallId === "string" ? payload.toolCallId : undefined;
 		const reply = (code?: AskUserAnswerRejectCode, reason?: string) => {
 			const verdict: AskUserAnswerResultEventPayload = {
 				ok: code === undefined,
@@ -85,6 +88,18 @@ export function registerAnswerChannel(pi: ExtensionAPI): AnswerChannel {
 		if (payload.requestId !== undefined && requestId === undefined) {
 			return reply("invalid_payload", "requestId must be a string");
 		}
+		if (payload.withdrawn !== undefined) {
+			const { by, reason, mail } = (isRecord(payload.withdrawn) ? payload.withdrawn : {}) as Partial<Withdrawal>;
+			if (typeof payload.id !== "string" || typeof by !== "string" || typeof reason !== "string") {
+				return reply("invalid_payload", "a withdrawal needs id, withdrawn.by and withdrawn.reason");
+			}
+			const card = [...open.values()].find((q) => q.id === payload.id && !q.settled);
+			if (!card) return reply("not_found", `no open questionnaire for question ${payload.id}`);
+			toolCallId = card.toolCallId;
+			if (card.host === "rpc") return reply("unsupported_host", "this host shows the questions in its own dialogs");
+			card.settle({ answers: [], cancelled: true, withdrawn: { by, reason, ...(mail ? { mail } : {}) } });
+			return reply();
+		}
 		if (toolCallId === undefined) return reply("invalid_payload", "toolCallId must be a string");
 		const target = open.get(toolCallId);
 		if (!target || target.settled) return reply("not_found", `no open questionnaire for tool call ${toolCallId}`);
@@ -97,8 +112,8 @@ export function registerAnswerChannel(pi: ExtensionAPI): AnswerChannel {
 	});
 
 	return {
-		open(toolCallId, questions, host) {
-			const questionnaire = new OpenQuestionnaire(toolCallId, questions, host);
+		open(toolCallId, questions, host, id) {
+			const questionnaire = new OpenQuestionnaire(toolCallId, questions, host, id);
 			open.set(toolCallId, questionnaire);
 			return questionnaire;
 		},

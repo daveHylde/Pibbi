@@ -498,6 +498,7 @@ Usage notes:
 - The preselected first row of every question is the free-text "Type something." editor — the user can start typing immediately to answer in their own words, or press ↑/↓ to reach the authored options, or press Esc to abandon the questionnaire. Do NOT author "Other" or "Type something." labels yourself — reserved labels are rejected at runtime.
 - Use multiSelect: true when multiple answers are valid. The "Type something." free-text row is available on every question, including when options carry a \`preview\` (authored options are rows 2+).
 - If you recommend a specific option, make that the first option in the list and add "(Recommended)" at the end of the label.
+- A card asking a question that has a mail id (you were mailed \`ask the user q<n>\`, or announced it with \`waiting q<n>\`) carries that id in \`id\`, one card per id, so a withdrawal can close it.
 
 Preview feature:
 Use the optional \`preview\` field on options when presenting concrete artifacts that users need to visually compare:
@@ -536,7 +537,7 @@ export function registerAskUserQuestionTool(pi: ExtensionAPI): void {
 		const viaRpc = (ctx as { mode?: string }).mode === "rpc" && hasDialogUI(ctx.ui);
 		// Open for inbound answers before the prompt goes out: an emitter may answer
 		// straight from its prompt listener.
-		const open = answers.open(toolCallId, typed.questions, viaRpc ? "rpc" : "tui");
+		const open = answers.open(toolCallId, typed.questions, viaRpc ? "rpc" : "tui", typed.id);
 		const cancel = () => void open.settle({ answers: [], cancelled: true });
 		signal?.addEventListener("abort", cancel, { once: true });
 		try {
