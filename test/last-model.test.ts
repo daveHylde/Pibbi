@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import lastModel from "../extensions/last-model.ts";
+import { tmpDir } from "./sandbox.ts";
 
 type Handler = (event: unknown, ctx: unknown) => Promise<void>;
 
@@ -15,8 +15,8 @@ async function selectModel(source: string, mode = "tui"): Promise<void> {
 
 /** A temp HOME with real-looking settings and a temp PI_CODING_AGENT_DIR; returns both settings paths. */
 function agentDirs(t: TestContext): { homeSettings: string; agentSettings: string } {
-	const home = mkdtempSync(join(tmpdir(), "last-model-home-"));
-	const agentDir = mkdtempSync(join(tmpdir(), "last-model-agent-"));
+	const home = tmpDir("last-model-home-");
+	const agentDir = tmpDir("last-model-agent-");
 	const homeSettings = join(home, ".pi", "agent", "settings.json");
 	mkdirSync(join(home, ".pi", "agent"), { recursive: true });
 	writeFileSync(homeSettings, '{"defaultProvider":"real","defaultModel":"model"}\n');

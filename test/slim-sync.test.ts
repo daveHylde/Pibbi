@@ -5,11 +5,11 @@
  */
 import { test } from "node:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "./expect.ts";
+import { tmpDir } from "./sandbox.ts";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/slim-sync", import.meta.url));
 
@@ -50,7 +50,7 @@ function sh(cwd: string, ...args: string[]) {
 }
 
 function fixture(options: { git: boolean }) {
-	const t = mkdtempSync(join(tmpdir(), "slim-sync-"));
+	const t = tmpDir("slim-sync-");
 	const bin = join(t, "bin");
 	mkdirSync(bin);
 	for (const [name, body] of [["pi", PI_STUB], ["gh", GH_STUB], ["wt", WT_STUB]]) {

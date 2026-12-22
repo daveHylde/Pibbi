@@ -7,13 +7,13 @@
  * ledger lands in a temporary agent dir.
  */
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 
 import { parseHostConfig } from "../extensions/host-config.ts";
 import jevExtension, { DEFAULT_ENDPOINT, DEFAULT_MODEL, jevDoctorNotes, jevSetup, KEY_ENV } from "../extensions/jev.ts";
+import { tmpDir } from "./sandbox.ts";
 
 type Tool = { name: string; execute(id: string, params: unknown, signal?: AbortSignal): Promise<{ details: { answers: Record<string, unknown>; model: string } }> };
 
@@ -29,7 +29,7 @@ afterEach(() => {
 });
 
 async function host(config: unknown): Promise<string> {
-	const dir = await mkdtemp(join(tmpdir(), "pibbi-jev-"));
+	const dir = tmpDir("pibbi-jev-");
 	const file = join(dir, "pibbi-host.json");
 	await writeFile(file, JSON.stringify(config));
 	process.env.PI_PIBBI_HOST = file;

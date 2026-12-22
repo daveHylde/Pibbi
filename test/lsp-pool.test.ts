@@ -3,14 +3,14 @@
  * subagent reuses the main session's warm server instead of cold-starting its own.
  */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { expect } from "./expect.ts";
+import { tmpDir } from "./sandbox.ts";
 
 const FAKE_SERVER = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-lsp.mjs");
-const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-lsp-pool-"));
+const home = tmpDir("pi-lsp-pool-");
 const workspace = path.join(home, "ws");
 const spawnLog = path.join(home, "spawns.log");
 fs.mkdirSync(path.join(home, ".pi", "agent"), { recursive: true });
