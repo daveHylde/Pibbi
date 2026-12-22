@@ -429,6 +429,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			"Run the verify gate (the repo's check, then reviewers sized by the diff and the repo's prove-it-works skill if configured) on everything the current branch of a repo changed since it forked from the default branch, and wait for the result. Used by /shippediduda before pushing.",
 		promptSnippet: "Run the verify gate on a branch and wait for the result (/shippediduda calls it before pushing)",
 		parameters: Type.Object({ path: Type.String({ description: "Any path inside the repo/worktree being shipped" }) }),
+		// pi then runs the whole batch in order: the gate sees edits and commits sent before it, and later ones wait for it.
+		executionMode: "sequential",
 		async execute(_id, params, _signal, _onUpdate, ctx) {
 			const text = (s: string) => ({ content: [{ type: "text" as const, text: s }], details: undefined });
 			if (running) return text("verify-gate: already running; wait for it and call verify_gate again.");
