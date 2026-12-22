@@ -5,15 +5,17 @@ import { test } from "node:test";
 import { spawn } from "node:child_process";
 import wizard from "../extensions/wizard/index.ts";
 import { applyOp, readPlan, writePlan } from "../extensions/wizard/plan.ts";
+import { fakeStep } from "./fake-step.ts";
 import { pty } from "./pty.ts";
 import { tmpDir } from "./sandbox.ts";
 
 type Call = string[];
 
-/** A live process that looks like step.sh running step `id` of `dir`, with the `running` file it would leave. */
+const SKILL = join(import.meta.dirname, "../skills/engineering/wizard/SKILL.md");
+
+/** {@link fakeStep}, with the `running` file it would leave. */
 function fakeHelper(dir: string, id: string) {
-	const child = spawn("bash", ["-c", "sleep 30; true", "/x/step.sh", dir, id], { stdio: "ignore" });
-	child.unref();
+	const child = fakeStep(dir, id);
 	writeFileSync(join(dir, "running"), `${id} ${child.pid}\n`);
 	return child;
 }
@@ -77,7 +79,8 @@ test("the start tool opens the wizard tab: agent left, plan view top right, I/O 
 	assert.equal(start[7], "w1:p0");
 	assert.deepEqual(start.slice(8), ["--", "--mcp-project-servers", "allow"], "no approval dialog to swallow the prompt; started idle: `agent start` returns only once the first turn has ended");
 	const prompt = calls.find((c) => c[2] === "prompt")!;
-	assert.ok(prompt[4].startsWith(`Read ${join(dir, "brief.md")} first.`));
+	assert.ok(prompt[4].startsWith(`Read ${join(dir, "brief.md")} and ${SKILL} first.`));
+	assert.ok(existsSync(SKILL));
 	assert.match(prompt[4], /wizard_plan/);
 	assert.match(result.content[0].text, /wizard:retire-the-wg0-vpn/);
 	assert.match(result.content[0].text, new RegExp(dir));
@@ -213,7 +216,7 @@ async function runSession(caller = "herr-nilsson-x", io?: (command: string) => v
 	return { call, calls: agent.calls, wdir, statuses, handlers: agent.handlers };
 }
 
-test("the run tool types the helper into the I/O shell, waits on the marker and returns the exit code and log tail", async () => {
+test("the run tool types the helper into the I/O shell, waits for its end and returns the exit code and log tail", async () => {
 	const { call, calls, wdir } = await runSession();
 	await call("wizard_plan", { op: "status", id: "1", status: "running" });
 	const ok = await call("wizard_run", { id: "1", command: "echo hello" });
@@ -296,6 +299,38 @@ test("the run tool takes exactly one of command, human or secret, and a secret n
 	for (const params of [{}, { command: "true", human: "x" }, { secret: "T" }, { command: "true", to: "cat" }, { human: "x", secret: "T", to: "cat" }])
 		await assert.rejects(() => call("wizard_run", { id: "1", ...params }), /one of command, human or secret/);
 	assert.equal(calls.some((c) => c[2] === "run"), false);
+});
+
+test("the run tool refuses the password manager and its master password, in a named script too, before anything is typed", async () => {
+	const { call, calls } = await runSession();
+	await call("wizard_plan", { op: "status", id: "1", status: "running" });
+	const dir = tmpDir("wizard-scripts-");
+	writeFileSync(join(dir, "read.sh"), "keepassxc-cli show db.x entry\n");
+	writeFileSync(join(dir, "read.py"), "run(['keepassxc-cli', 'show'])\n");
+	writeFileSync(join(process.env.HOME!, "read.sh"), "keepassxc-cli ls db.x\n");
+	writeFileSync(join(dir, "read"), "#!/usr/bin/env bash\nread -rsp 'KeePass master password: ' pw\n");
+	for (const params of [
+		{ command: "keepassxc-cli show db.x entry" },
+		{ human: "Type your KeePass Master Password" },
+		{ secret: "MASTER_PASSWORD", to: "cat" },
+		{ secret: "T", to: "cat > ~/db.kdbx" },
+		{ command: `cd / && bash '${dir}/read.sh' --now` },
+		{ command: `${dir}/read` },
+		{ secret: "T", to: `bash ${dir}/read.sh` },
+		{ command: `cd ${dir} && ./read.sh` },
+		{ command: `cd '${join(dir, "..")}'; cd ${basename(dir)} && bash read.sh` },
+		{ command: `python3 ${dir}/read.py` },
+		{ command: "bash ~/read.sh" },
+		{ command: 'bash "$HOME/read.sh"' },
+		{ command: "cd ~ && bash read.sh" },
+	])
+		await assert.rejects(() => call("wizard_run", { id: "1", ...params }), /^Error: refused: .*name the entry and field/, JSON.stringify(params));
+	assert.equal(calls.some((c) => c[2] === "run"), false);
+
+	writeFileSync(join(dir, "ok.sh"), "# never runs keepassxc-cli\ntrue\n");
+	writeFileSync(join(dir, "notes.md"), "keepassxc-cli is banned\n");
+	const result = await call("wizard_run", { id: "1", command: `bash ${dir}/ok.sh && test -f ${dir}/notes.md` });
+	assert.match(result.content[0].text, /^exit 0/);
 });
 
 test("an abandoned wait leaves the step waiting, and nothing is typed into its prompt until it ends", async () => {
@@ -516,7 +551,7 @@ test("resume rebuilds the tab from any cwd, re-verifies the last done step befor
 		["herdr tab list", "herdr agent list", "herdr pane current", "herdr tab create --workspace", "herdr pane split w1:p0", "herdr pane run w1:p1", "herdr pane split w1:p1", "herdr agent start wizard-goal", "herdr agent prompt wizard-goal"],
 	);
 	assert.deepEqual(calls[3].slice(3), ["--workspace", "w1", "--cwd", w.repo, "--label", "wizard:goal", "--env", `PIBBI_WIZARD_DIR=${w.wdir}`]);
-	assert.ok(agentPrompt(calls).startsWith(`Read ${join(w.wdir, "brief.md")} and ${w.file} first.`));
+	assert.ok(agentPrompt(calls).startsWith(`Read ${join(w.wdir, "brief.md")} and ${SKILL} and ${w.file} first.`));
 	assert.match(agentPrompt(calls), /resum[\s\S]*re-verify step 2/i);
 	assert.match(notes, /wizard:goal/);
 	assert.deepEqual(w.statuses(), ["1 done", "2 running", "3 pending"]);
@@ -551,6 +586,28 @@ test("a failed re-verify marks the step failed and takes the fix step flow", asy
 		await a.set(id, "done");
 	}
 	assert.deepEqual(w.statuses(), ["1 done", "2 done", "2a done", "3 pending"]);
+});
+
+test("the run tool returns only once the step no longer counts as running, not at its marker", async () => {
+	const { call, wdir } = await runSession();
+	const bin = tmpDir("wizard-bin-");
+	// widens the gap between step.sh's marker and the end of its `running` file, past the call's deadline
+	writeFileSync(join(bin, "rm"), '#!/bin/sh\ncase "$*" in *"/running") sleep 4 ;; esac\nPATH=${PATH#*:} exec rm "$@"\n', { mode: 0o755 });
+	const path = process.env.PATH;
+	process.env.PATH = `${bin}:${path}`;
+	try {
+		await call("wizard_plan", { op: "status", id: "1", status: "running" });
+		assert.match((await call("wizard_run", { id: "1", command: "true", timeout: 3 })).content[0].text, /^exit 0/);
+		assert.equal(existsSync(join(wdir, "running")), false);
+		// an abort in the gap: the step has not finished yet
+		const stop = new AbortController();
+		const run = call("wizard_run", { id: "1", command: "true" }, stop.signal);
+		while (!existsSync(join(wdir, "steps", "1.done"))) await new Promise((r) => setTimeout(r, 20));
+		stop.abort();
+		assert.match((await run).content[0].text, /^stopped waiting/);
+	} finally {
+		process.env.PATH = path;
+	}
 });
 
 test("a step left running is not taken as done or failed: after the re-verify, its own verify decides", async () => {

@@ -38,7 +38,12 @@ test("the wizard skill says when to start a wizard, the plan and step rules, and
 	assert.match(body, /`title`, `actor` \(`you` or `agent`\), `why`, `verify` and `risk`/);
 	assert.match(body, /approves the whole plan before anything runs/);
 	assert.match(body, /an `added` reason/);
+	assert.match(body, /Do every step you can yourself/);
+	assert.match(body, /preflight step of yours before it.*checks every input the change needs.*fast-forwards a clean worktree that is behind main/);
+	assert.match(body, /YubiKey touch or PIN authorizes one named action.*`title` names the command and the target.*`risk` what changes and whether it can be undone/);
+	assert.match(body, /could they do it without thinking\?/);
 	// step rules
+	assert.match(body, /`human` instruction asks for one action, in numbered lines of plain words.*`secret` prompt shows only the name, so run such an instruction first/);
 	assert.match(body, /One small step at a time/);
 	assert.match(body, /`done` only once its verify has passed/);
 	assert.match(body, /`secret` and `to`/);
@@ -49,6 +54,7 @@ test("the wizard skill says when to start a wizard, the plan and step rules, and
 	assert.match(rules, /After an abort/);
 	assert.match(rules, /Never write `plan\.json`/);
 	// secret limits
+	assert.match(body, /`SOPS_AGE_KEY_FILE=\/dev\/null` and an empty directory as `XDG_CONFIG_HOME`.*never written in a `command`: store it with `env:<file>`/);
 	assert.match(body, /one line, under 4095 bytes/);
 	assert.match(body, /sink's output is discarded/);
 });

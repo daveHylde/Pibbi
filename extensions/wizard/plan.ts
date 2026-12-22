@@ -3,7 +3,7 @@
  *
  * A wizard's state lives in `<state root>/<slug>/`: `brief.md` (what the caller handed over), `plan.json` (the
  * {@link Plan}), `panes.json` (the herdr pane ids of its tab), `caller` (the agent to mail when done, if one started it),
- * `stage.log` (every step's output or answer, see step.sh), `steps/<id>.done` (a step's exit code, what `wizard_run` waits on),
+ * `stage.log` (every step's output or answer, see step.sh), `steps/<id>.done` (a step's exit code, which `wizard_run` waits on, and then on the end of `running`),
  * `running` (the step the I/O shell is busy with, while it is), `cwd` (where the tab's panes start) and `finished` (the
  * outcome, once `wizard_done` ran). The root is `$PIBBI_WIZARD_STATE`, else
  * `~/.local/state/pibbi/wizards`. The plan file is written only through {@link applyOp}, which validates every write,
@@ -102,6 +102,18 @@ export function writePlan(file: string, plan: Plan): void {
 	renameSync(tmp, file);
 }
 
+const MASTER_PASSWORD = /keepassxc-cli|master[ _-]?password|kdbx/i;
+
+/** Throws when `text`, something a wizard runs or shows, drives the password manager or asks for its master password. */
+export function refuseMasterPassword(text: string, where: string): void {
+	const hit = MASTER_PASSWORD.exec(text);
+	if (hit)
+		throw new Error(
+			`refused: ${where} contains "${hit[0]}". A wizard never opens the password manager or asks for its master password: ` +
+				"name the entry and field, and let the user paste that one value with wizard_run's secret and to",
+		);
+}
+
 function checkStep(input: StepInput, others: Step[]): Step {
 	const text = (field: "id" | "title" | "why" | "verify" | "risk") => {
 		const v = input[field];
@@ -112,6 +124,7 @@ function checkStep(input: StepInput, others: Step[]): Step {
 	if (others.some((s) => s.id === id)) throw new Error(`duplicate step id "${id}"`);
 	if (!ACTORS.includes(input.actor)) throw new Error(`step ${id}: actor must be you or agent`);
 	if (input.status !== undefined && input.status !== "pending") throw new Error(`step ${id}: a new step starts pending`);
+	for (const field of ["title", "verify"] as const) refuseMasterPassword(text(field), `step ${id}'s ${field}`);
 	const step: Step = { id, title: text("title"), actor: input.actor, why: text("why"), verify: text("verify"), risk: text("risk"), status: "pending" };
 	if (input.added?.trim()) step.added = input.added.trim();
 	return step;

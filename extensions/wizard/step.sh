@@ -10,8 +10,9 @@
 #   $ <command, or the --human / --secret arguments>
 #   …output…
 #   === step <id> end <ISO time> exit <code> ===
-# Last, <state dir>/steps/<id>.done is written with the exit code alone. The wizard agent's wizard_run tool blocks
-# on that marker. While a step runs, <state dir>/running holds "<id> <pid>": wizard_run types nothing into a shell
+# Last, <state dir>/steps/<id>.done is written with the exit code alone. Only
+# then is <state dir>/running removed: a finished step must never be neither running nor done. The wizard agent's
+# wizard_run tool blocks on both. While a step runs, <state dir>/running holds "<id> <pid>": wizard_run types nothing into a shell
 # that is still waiting on a step. The helper itself exits 0 whatever the step did: the code is in the log and the marker.
 #
 # A command runs under `script` (a pty, so stderr and colours behave as in a terminal) and its output goes to the

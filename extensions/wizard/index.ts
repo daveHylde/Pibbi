@@ -20,12 +20,13 @@
  * `/wizard list` shows the unfinished wizards. An abort at a failed step mails the caller `aborted: wizard <slug> …`.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import { mailRoot, take } from "../nilsson-inbox.ts";
-import { applyOp, newPlan, readPlan, renderPlan, runningStep, slugify, stateDir, unansweredFailure, writePlan, type Plan, type PlanOp, type StepInput } from "./plan.ts";
+import { applyOp, newPlan, readPlan, refuseMasterPassword, renderPlan, runningStep, slugify, stateDir, unansweredFailure, writePlan, type Plan, type PlanOp, type StepInput } from "./plan.ts";
 
 type Env = Record<string, string | undefined>;
 type Exec = ExtensionAPI["exec"];
@@ -33,6 +34,7 @@ type Exec = ExtensionAPI["exec"];
 const VIEW = fileURLToPath(new URL("./view.ts", import.meta.url));
 const STEP = fileURLToPath(new URL("./step.sh", import.meta.url));
 const MAIL = fileURLToPath(new URL("../../skills/pibbi/herr-nilsson/mail.sh", import.meta.url));
+const SKILL = fileURLToPath(new URL("../../skills/engineering/wizard/SKILL.md", import.meta.url));
 const TAIL_LINES = 40;
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
@@ -45,6 +47,37 @@ const KICKOFF =
 	"a verify that exits 0 but shows it did not work you set failed. A failed step stops the run: never retry, work around or skip it. " +
 	"Show the log tail and your diagnosis here, then propose a fix step (id like 3a, with its added reason) with wizard_plan (op fix), which asks the user. " +
 	"Once the fix step is done, set the failed step running again and verify it.";
+
+const SCRIPT = /\.(ba|z)?sh$|\.(py|rb|pl|[cm]?[jt]s)$/;
+
+/** Whether `file` is a script: by its name, or by a `#!` line, read alone so a large data file stays unread. */
+function isScript(file: string): boolean {
+	if (!statSync(file).isFile()) return false;
+	if (SCRIPT.test(file)) return true;
+	const fd = openSync(file, "r");
+	try {
+		const head = Buffer.alloc(2);
+		readSync(fd, head);
+		return head.toString() === "#!";
+	} finally {
+		closeSync(fd);
+	}
+}
+
+/** The scripts a command names, as far as its words show, a `cd` before them followed: each one's path and its lines that are not comments. */
+function scriptsIn(command: string, cwd: string): { file: string; code: string }[] {
+	const words = command.split(/[\s'"`;|&()<>=]+/).filter(Boolean).map((word) => word.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, homedir()));
+	const dirs = [cwd];
+	words.forEach((word, i) => words[i - 1] === "cd" && dirs.push(resolve(dirs.at(-1)!, word)));
+	const files = new Set(words.flatMap((word) => dirs.map((dir) => resolve(dir, word))));
+	return [...files].flatMap((file) => {
+		try {
+			return isScript(file) ? [{ file, code: readFileSync(file, "utf8").replace(/^\s*(#|\/\/).*$/gm, "") }] : [];
+		} catch {
+			return []; // no such file, or not one this session can read
+		}
+	});
+}
 
 async function herdr(exec: Exec, ...args: string[]): Promise<any> {
 	const r = await exec("herdr", args, { timeout: 30000 });
@@ -77,7 +110,7 @@ export function viewCommand(planFile: string, runtime = process.execPath, bun = 
 	return `${run} ${quote(VIEW)} ${quote(planFile)}`;
 }
 
-/** Opens the wizard's tab with its three panes and starts its agent on the brief, `files` and `prompt`; closes the tab when any of that fails. */
+/** Opens the wizard's tab with its three panes and starts its agent on the brief, the wizard skill, `files` and `prompt`; closes the tab when any of that fails. */
 async function openTab(exec: Exec, dir: string, cwd: string, prompt: string, files: string[] = []): Promise<void> {
 	const slug = basename(dir);
 	const planFile = join(dir, "plan.json");
@@ -93,7 +126,7 @@ async function openTab(exec: Exec, dir: string, cwd: string, prompt: string, fil
 		// `agent start` returns once the agent is idle: started with a prompt, only after its whole first turn.
 		// The flag keeps the MCP approval dialog of a trusted project from swallowing the prompt.
 		await herdr(exec, "agent", "start", `wizard-${slug}`, "--kind", "pi", "--pane", agent, "--", "--mcp-project-servers", "allow");
-		await herdr(exec, "agent", "prompt", `wizard-${slug}`, `Read ${[join(dir, "brief.md"), ...files].join(" and ")} first. ${prompt}`);
+		await herdr(exec, "agent", "prompt", `wizard-${slug}`, `Read ${[join(dir, "brief.md"), SKILL, ...files].join(" and ")} first. ${prompt}`);
 	} catch (e) {
 		await exec("herdr", ["tab", "close", tab.tab.tab_id], { timeout: 10000 });
 		throw e;
@@ -352,6 +385,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			"(`gh secret set NAME`, `pass insert -m path`) whose output is discarded, or env:<file> to set <secret>=… in a 0600 env file. " +
 			"You get only 'received <name>, <n> chars, sink exit <code>'; verify without printing the value. Never read pane scrollback. " +
 			"human and secret wait as long as the user takes. While a step is still waiting, nothing else can be run: read stage.log for its result. " +
+			"Anything that opens the password manager or asks for its master password is refused. " +
 			"A non-zero exit (a timeout is none) marks the step failed and stops the run: see wizard_plan op fix.",
 		parameters: Type.Object({
 			id: Type.String({ description: "The step id; the step must be running" }),
@@ -361,9 +395,14 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			to: Type.Optional(Type.String({ description: "secret: the sink, a command reading stdin or env:<file>" })),
 			timeout: Type.Optional(Type.Number({ description: "command: seconds to wait for it (default 300)" })),
 		}),
-		async execute(_id, params, signal) {
+		async execute(_id, params, signal, _onUpdate, ctx) {
 			const { command, human, secret, to } = params;
 			if ([command, human, secret].filter(Boolean).length !== 1 || !secret !== !to) throw new Error("give exactly one of command, human or secret (secret with its sink in to)");
+			for (const [where, value] of Object.entries({ command, human, secret, to })) {
+				if (!value) continue;
+				refuseMasterPassword(value, where);
+				if (where === "command" || where === "to") for (const { file, code } of scriptsIn(value, ctx.cwd)) refuseMasterPassword(code, file);
+			}
 			settle();
 			const plan = readPlan(planFile);
 			const failed = plan && unansweredFailure(plan);
@@ -383,11 +422,19 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			// the user takes as long as they take: only a command times out
 			const limit = command ? (params.timeout ?? 300) : Infinity;
 			const deadline = Date.now() + limit * 1000;
-			while (!existsSync(marker) && Date.now() < deadline && !signal?.aborted) await new Promise((r) => setTimeout(r, 100));
+			// step.sh writes the marker just before it stops counting as running: returning in between would get the agent's
+			// next call refused with "still running", so past the marker the deadline no longer counts
+			let ended = false;
+			for (;;) {
+				const marked = existsSync(marker);
+				ended = marked && runningStep(dir) !== params.id;
+				if (ended || signal?.aborted || (!marked && Date.now() >= deadline)) break;
+				await new Promise((r) => setTimeout(r, 100));
+			}
 			// sliced as bytes: `from` is a file size
 			const out = existsSync(logFile) ? readFileSync(logFile).subarray(from).toString("utf8") : "";
 			const tail = out.split("\n").slice(-TAIL_LINES).join("\n");
-			if (!existsSync(marker)) {
+			if (!ended) {
 				const why = signal?.aborted ? "stopped waiting" : `timed out after ${limit}s`;
 				return text(`${why}: the step has not finished and is still in the I/O shell; its result will be in stage.log and steps/${params.id}.done\n${tail}`);
 			}
