@@ -426,8 +426,9 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			// next call refused with "still running", so past the marker the deadline no longer counts
 			let ended = false;
 			for (;;) {
-				ended = existsSync(marker);
-				if (signal?.aborted || (ended ? runningStep(dir) !== params.id : Date.now() >= deadline)) break;
+				const marked = existsSync(marker);
+				ended = marked && runningStep(dir) !== params.id;
+				if (ended || signal?.aborted || (!marked && Date.now() >= deadline)) break;
 				await new Promise((r) => setTimeout(r, 100));
 			}
 			// sliced as bytes: `from` is a file size

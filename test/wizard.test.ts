@@ -599,7 +599,12 @@ test("the run tool returns only once the step no longer counts as running, not a
 		await call("wizard_plan", { op: "status", id: "1", status: "running" });
 		assert.match((await call("wizard_run", { id: "1", command: "true", timeout: 3 })).content[0].text, /^exit 0/);
 		assert.equal(existsSync(join(wdir, "running")), false);
-		await call("wizard_plan", { op: "status", id: "1", status: "done" });
+		// an abort in the gap: the step has not finished yet
+		const stop = new AbortController();
+		const run = call("wizard_run", { id: "1", command: "true" }, stop.signal);
+		while (!existsSync(join(wdir, "steps", "1.done"))) await new Promise((r) => setTimeout(r, 20));
+		stop.abort();
+		assert.match((await run).content[0].text, /^stopped waiting/);
 	} finally {
 		process.env.PATH = path;
 	}
