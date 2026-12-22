@@ -8,8 +8,8 @@
  *   work-order.ts unnext <issue> [--repo <owner/name>]
  *
  * The repo is the checkout's origin unless named. Marks are in ${XDG_STATE_HOME:-~/.local/state}/pibbi/next.json;
- * holds and the pause are the `- hold-spec:` and `- pause:` lines of herr-nilsson's standing orders. `slots.ts` hands its
- * order, next and unnext here.
+ * holds and the pause are the `- hold-spec:` and `- pause:` lines of herr-nilsson's standing orders. Work that needs a
+ * named lock another spec holds waits (named-locks.ts). `slots.ts` hands its order, next and unnext here.
  *
  * An issue's Priority is its issue field named Priority, else the Priority field of its item on the board: the repo's
  * lowest-numbered open linked project (a user-owned repo has no issue fields). A repo with neither needs none.
@@ -26,6 +26,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { locked } from "./lock.ts";
+import { blockingHolds, heldLocks, holdText, type Lock, lockNames } from "./named-locks.ts";
 
 export type Priority = "Urgent" | "High" | "Medium" | "Low";
 const PRIORITIES: readonly Priority[] = ["Urgent", "High", "Medium", "Low"];
@@ -49,7 +50,7 @@ export type Issue = {
 };
 export type Mark = { repo: string; issue: number; at: string };
 export type Hold = { issue: number; why: string };
-export type WorkInput = { repo: string; priorityField: boolean; issues: Issue[]; marks: Mark[]; holds: Hold[]; pause: string | null; now: Date };
+export type WorkInput = { repo: string; priorityField: boolean; issues: Issue[]; marks: Mark[]; holds: Hold[]; pause: string | null; locks: Lock[]; now: Date };
 export type Item = {
 	number: number;
 	title: string;
@@ -85,9 +86,8 @@ function reach(edges: Map<number, number[]>, from: number[]): Set<number> {
 
 const add = (map: Map<number, number[]>, key: number, value: number) => map.set(key, [...(map.get(key) ?? []), value]);
 
-export function orderWork(input: WorkInput): WorkOrder {
-	const { repo, priorityField, marks, holds, pause, now } = input;
-	const issues = new Map(input.issues.map((i) => [i.number, i]));
+/** Which issues are tickets of a spec: `specParent` is a ticket's spec, `owner` the issue of the repo listed for `n`. */
+export function specs(repo: string, issues: Map<number, Issue>) {
 	const specParent = ({ parent }: Issue) =>
 		parent?.open && (parent.labels.includes(READY) || (same(parent.repo, repo) && issues.get(parent.number)?.started)) ? parent : null;
 	/** The issue that is listed for `n`: its spec, else itself. */
@@ -95,6 +95,13 @@ export function orderWork(input: WorkInput): WorkOrder {
 		const spec = specParent(issues.get(n)!);
 		return spec && same(spec.repo, repo) && issues.has(spec.number) ? owner(spec.number) : n;
 	};
+	return { specParent, owner };
+}
+
+export function orderWork(input: WorkInput): WorkOrder {
+	const { repo, priorityField, marks, holds, pause, locks, now } = input;
+	const issues = new Map(input.issues.map((i) => [i.number, i]));
+	const { specParent, owner } = specs(repo, issues);
 
 	const blocks = new Map<number, number[]>();
 	for (const issue of issues.values()) {
@@ -164,7 +171,15 @@ export function orderWork(input: WorkInput): WorkOrder {
 		const circle = circleOf.get(n);
 		if (circle) why.push(`in a dependency circle: ${circle.map((m) => `#${m}`).join(", ")}`);
 		if (priorityField && rank === NONE) why.push("no Priority");
-		// Locks (#443) add their reason here.
+		// The spec itself, else every ticket it could start: a lock on only some of them lets it build the others.
+		const own = lockNames(issue.labels);
+		const tickets = group.filter((m) => m !== n).map((m) => issues.get(m)!);
+		const all = [...own, ...tickets.flatMap((t) => lockNames(t.labels))];
+		const held = (ticket: string[]) => blockingHolds({ repo, number: n }, ticket, all, locks);
+		let taken = held(own);
+		const each = tickets.filter((t) => !t.blockedBy.length).map((t) => held([...own, ...lockNames(t.labels)]));
+		if (!taken.length && each.length && each.every((holds) => holds.length)) taken = [...new Set(each.flat())];
+		why.push(...taken.map(holdText).sort());
 		if (why.length) {
 			waiting.push({ ...item, reason: why.join("; ") });
 			continue;
@@ -181,20 +196,22 @@ export function orderWork(input: WorkInput): WorkOrder {
 		order.push({ ...item, reason: place.filter(Boolean).join(" · ") });
 	}
 
-	// Next (latest mark first), Priority, started, what unblocks most, oldest.
-	const compare = (a: Item, b: Item) =>
-		Number(!!b.next) - Number(!!a.next) ||
-		(a.next && b.next ? Date.parse(b.next) - Date.parse(a.next) : 0) ||
-		rankOf(a.priority) - rankOf(b.priority) ||
-		Number(b.started) - Number(a.started) ||
-		b.unblocks - a.unblocks ||
-		Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
-		a.number - b.number;
-	return { order: order.sort(compare), waiting: waiting.sort(compare), circles };
+	return { order: order.sort(inOrder), waiting: waiting.sort(inOrder), circles };
 }
 
+export type Rank = Pick<Item, "number" | "priority" | "started" | "unblocks" | "next" | "createdAt">;
+/** Next (latest mark first), Priority, started, what unblocks most, oldest. */
+export const inOrder = (a: Rank, b: Rank) =>
+	Number(!!b.next) - Number(!!a.next) ||
+	(a.next && b.next ? Date.parse(b.next) - Date.parse(a.next) : 0) ||
+	rankOf(a.priority) - rankOf(b.priority) ||
+	Number(b.started) - Number(a.started) ||
+	b.unblocks - a.unblocks ||
+	Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
+	a.number - b.number;
+
 /** The file's text; undefined when there is none. Any other failure throws: a mark or a pause must not go unseen. */
-function readIfThere(file: string): string | undefined {
+export function readIfThere(file: string): string | undefined {
 	try {
 		return readFileSync(file, "utf8");
 	} catch (error) {
@@ -203,7 +220,7 @@ function readIfThere(file: string): string | undefined {
 	}
 }
 
-export const marksFile = () => join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "pibbi", "next.json");
+export const marksFile = (env = process.env) => join(env.XDG_STATE_HOME || join(homedir(), ".local/state"), "pibbi", "next.json");
 
 export function readMarks(file: string): Mark[] {
 	const text = readIfThere(file);
@@ -371,8 +388,8 @@ export function readWork(repo: string): { repo: string; priorityField: boolean; 
 	return { repo: read[0].nameWithOwner, priorityField, issues };
 }
 
-function originRepo(): string {
-	const git = spawnSync("git", ["remote", "get-url", "origin"], { encoding: "utf8" });
+export function originRepo(cwd?: string, env = process.env): string {
+	const git = spawnSync("git", ["remote", "get-url", "origin"], { cwd, env, encoding: "utf8", timeout: 2000 });
 	const repo = /[:/]([^/:]+\/[^/]+?)(\.git)?$/.exec(git.stdout?.trim() ?? "")?.[1];
 	if (!repo) throw new Error("no origin remote here: name the repo with --repo <owner/name>");
 	return repo;
@@ -408,7 +425,7 @@ export function main(args: string[]): number {
 			console.log(dropMark(marksFile(), repo, issue) ? `#${issue} of ${repo} is no longer next` : `#${issue} of ${repo} was not marked next`);
 		} else {
 			const work = readWork(repo);
-			const result = orderWork({ ...work, ...readOrders(work.repo), marks: readMarks(marksFile()), now: new Date() });
+			const result = orderWork({ ...work, ...readOrders(work.repo), marks: readMarks(marksFile()), locks: heldLocks(), now: new Date() });
 			if (json) console.log(JSON.stringify({ repo: work.repo, ...result }));
 			else print(work.repo, result);
 		}

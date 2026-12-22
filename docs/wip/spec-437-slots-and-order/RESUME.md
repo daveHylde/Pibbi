@@ -10,8 +10,8 @@
 
 ## Design
 
-- One command, `scripts/slots.ts`, owns the rules; `slots.ts <subcommand>`. Modules beside it hold the parts, so tickets do not overlap: `scripts/slots.ts` (CLI, machine file, slot store: #438), `scripts/work-order.ts` (the order: #439). `slots.ts order` hands over to work-order.
-- The order is a pure function of (issues, marks, holds, clock); reading GitHub is a separate thin layer. #440 to #445 use the function, none copies a rule.
+- One command, `scripts/slots.ts`, owns the rules; `slots.ts <subcommand>`. Modules beside it hold the parts, so tickets do not overlap: `scripts/slots.ts` (CLI, machine file, slot store: #438), `scripts/work-order.ts` (the order: #439), `scripts/named-locks.ts` (named locks: #443). `slots.ts order` hands over to work-order.
+- The order is a pure function of (issues, marks, holds, locks, clock); reading GitHub is a separate thin layer. #440 to #445 use the function, none copies a rule.
 - A slot record names its holder by PID and process start time (`/proc/<pid>/stat`), so a killed holder and a reused PID both free it. Every change of the store happens under one `flock`.
 - Heavy slots stay the flocks the dotfiles `heavy` script takes; the slot command only counts them and says who is next.
 - Tests use a fake folder, clock and GitHub answers, never the live state dirs, `/run/heavy` or the installed scripts.
@@ -21,11 +21,11 @@
 
 - Done: #438 (merged here)
 - Done: #439, with its follow-up (merged here)
-- In progress: #440 (worktree 440-heavy-order; the script itself in dotfiles)
-- In progress: #441 (worktree 441-agent-slots): test of the hook points on the running pi first; the build waits for #440's line
-- In progress: #443 (worktree 443-named-locks)
+- Done: #440 (merged here; the script is on dotfiles main and live)
+- In progress: #441 (worktree 441-agent-slots): hook points tested, results in 441-experiments.md on that branch; build started 22 December
+- Done: #443 (merged here)
 - Not started: #442 (after #441)
-- Waits for #408: #445. Waits for #408 and #468: #444. Then #446
+- In progress: #445 (worktree 445-board-slots); David approves a picture of the board before it merges. #444 waits for #468. Then #446
 - Built: #462, board columns, draft PR #473. David approved the picture on 22 December: merge right after #421, once green and through the verify gate
 - Built: #472, tingfinn reads the project board's Priority, draft PR #474: merge right after #421, through the verify gate. Checked live on Pibbi and Jobbi
 
@@ -48,3 +48,17 @@
 - The waiting line and its ranking are built once, in #440, for heavy and agents; #441 uses it.
 - GitHub fails on Jobbi when a project is asked for its Priority field by name (`projectV2.field(name:)`): list the fields. `fieldValueByName` on an item works.
 - #473 and #474 sit on #421's branch: once #421 is squashed into main, merge main in, set the base to main and run the gate on their own diff.
+- spec408-owner has #475: Priority from the project board in dispatch.sh, priority-card.md and the digest, a PR of its own after #421 and #474, built on branch 472-project-priority. Leave those files alone; never rebase or delete that branch before #475 has moved off it. #444 and #446 change the same files: check #475's state before briefing them.
+- #421's gate fixes also touch tingfinn/internal/gh/board.go: merge its branch into 472-project-priority when spec408-owner mails that they are pushed. #421's branch stays until #473 and #474 point at main.
+- Draft PR #476, based on #421's branch until that merges. Tick its ticket list when a ticket lands.
+- Mail herr-nilsson `progress: <one line>` when a ticket lands, the PR merges or the plan changes, nothing smaller. Priority, order and resources across specs come from it. David's questions open in this tab.
+- #446 also covers the line of command, the `progress:` mail and a spec session updating its own board rows (comment on the issue). It needs #410's board commands from #421.
+- Merge order (herr-nilsson, 22 December): #421, #461, #473, #474, #475, #460; #434 whenever ready. One not ready at its turn is passed. So have #473 and #474 through the gate quickly once #421 is in. This spec's PR comes after them.
+- #461 changes how mail reaches a session's input field: #441 tells David's typing from mail, so read #461 before its build.
+- Before a ticket subagent: `HEAVY_SLOTS=4 CAPACITY_RESERVE_PCT=0 capacity.sh --ticket`. Only CPU, memory or a pause stops one. A hold for the heavy line or the usage window, also a full one, does not (David never judges on AI usage). Always set Sonnet 5.6 explicitly; reviews stay on Opus.
+- #443 is merged (named locks). #474 passed the gate; its digest finding (digest.go says "no Priority" in a repo with only the project field) belongs to #475.
+- #474 is merged (0a3c5ae). #473 is through the gate and ready; squash-merge it once CI is green. The repo has no auto-merge.
+- #441 design, from the test: take the slot in `context` (idempotent, stops waiting on `ctx.signal`), release on `agent_settled` and `session_shutdown`, and in print/json mode also on `agent_end` (else a headless parent waiting for its children locks them out). Lend on `tool_execution_start` of a foreground Agent call or a waiting get_subagent_result. A throwing handler fails open, so catch inside. Every agents/*.md must load the extension. Typed = `source: "interactive"` in tui mode; `herdr agent prompt` looks the same, so mark agent mail where it is sent, never guess from timing.
+- #473 is merged (c3e9c8c) and installed. The new `heavy` finds no `slots.ts` in the installed Pibbi until this spec's PR merges, and is first come, first served until then: after the merge, run dotfiles' `tests/heavy/line` and watch one real line.
+- Never write over `heavy` in place: waiting jobs are still reading it. Land it through git, which makes a new file.
+- `status --json` has `unfinishedSpecs.limit` only; #442 adds `used`, which #445's card already looks for, and gives slot and limit waits as `waiting[].reason`.

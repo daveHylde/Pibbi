@@ -137,17 +137,22 @@ ones go on the `plan`.
 - **Priority board**: the repo's project board, the work we agreed on, with each session, PR and wait tied to its
   issue. The board is the repo's lowest-numbered open linked GitHub project (`--project <n>` picks another), read
   through the `forge.Board` interface (`internal/forge`) so a Gitea backend can replace GitHub. Its open issues with
-  no parent on the board are grouped by their **Priority** issue field, `Urgent`, `High`, `Medium`, `Low`, any other
-  value, then `No priority`, each group headed `<level> · <count>`. Each issue is one line, never wrapped, in columns
-  under `progress`, `session` and `PR` headings: `#<n>` in the accent and its title bold (its `upcoming` item's
-  `short` when it has one; cut to its column); its sub-issue progress as up to 10 dots, done ones purple, and
-  `done/total` (`●●●●●●○○○○ 20/33`); its session: its agent's herdr state mark (as below), the agent name, else the
-  tab label, its tab (`[k]`, `<machine> [k]`, `no tab`), `+n` for more sessions on it; its PR and most pressing state
-  (as below); then dimmed what it waits on: `with you: <action>` (and a yellow `▶` before it) when a waiting row is
-  about it, `not ready for you: <action>` when that row is not ready, `finished, close the tab`, `agent gone`, `idle, not in Waiting on you`, `waits on you, not in Waiting on you` or a red
+  no parent on the board are grouped by their **Priority**, the issue field, else the project's
+  single-select field named `Priority`: `Urgent`, `High`, `Medium`, `Low`, any other value, then `No priority`, each group headed `<level> · <count>`. Each issue is one line, never wrapped, in columns
+  under `done`, `session` and `PR` headings: `#<n>` in the accent and its title bold (its `upcoming` item's `short`
+  when it has one; cut to its column, which gets the room the other columns leave, up to 46 cells); its sub-issue
+  progress as `done/total` in purple (`20/33`); its session: its agent's herdr state mark (as below, done `✓`), its tab
+  index and its workspace cut to 5 characters (`● 12 jobbi`: the repo's name, as the board reads only the repo's
+  workspace on each machine, or for a tab on another machine the machine's label), `no tab` without one; its PR as one
+  icon: `◌` draft, `✘` conflicts or CI failing, `✎` changes requested or open threads, `⏸` held for verification, `⇶`
+  queued, `◐` CI running, `↓` behind main, `✓` CI passed, `·` no CI state known, `?` not open (or not loaded yet); then
+  dimmed `+n` for more sessions on it and what it waits on: `with you: <action>` (and a yellow `▶` before it) when a
+  waiting row is about it, `not ready for you: <action>` when that row is not ready, `finished, close the tab`, `agent gone`, `idle, not in Waiting on you`, `waits on you, not in Waiting on you` or a red
   `unaccounted: no owner` for a tab without an owner (Watch), and its `upcoming` item's gate and afters, else
   `← <waits_for>`. A sub-issue with a session, a PR or a waiting row, or one under it with these, nests under its
-  parent with tree branches (`├─ `, `└─ `), dimmed when closed; the others only count in the dots.
+  parent with tree branches (`├─ `, `└─ `), dimmed when closed; the others only count in its progress. `i` shows a line
+  in full: the issue and title, its progress, every session's name and tab, the PR's number and state and what it waits
+  on; `M` quotes the same to herr-nilsson.
 
   A session belongs to an issue on the board through its sessions-file entry's `issue`, else the ticket its tab
   label leads with, else an issue its PR closes (closing references: `Closes #n`), else a ticket its label or its
@@ -181,7 +186,8 @@ ones go on the `plan`.
   with none of these is **dangling**: a red `!` and `dangling: no owner`. Nothing should dangle; herr-nilsson raises
   every one with you. Missing when nothing is off the board.
 
-`snapshot` prints the Priority board without Off board, then **Current activity** (a line per tab and tab-less
+`snapshot` prints the Priority board without Off board, each line also naming after its columns its sessions and its
+PR with its state, then **Current activity** (a line per tab and tab-less
 session, as Off board's sessions) and **Upcoming** (the `upcoming` items as a tree, see `upcoming` below, each with
 its PR; the `plan` steps the tree does not already show, and no session works on, follow as `○` roots in plan order:
 the step's ticket, its prose without the trailing references, and `plan step k`), then Open PRs and Plan ahead.
@@ -290,7 +296,8 @@ line for each item of the board (sessions, `plan`, `upcoming`, `waiting`; one is
   or a changed wait. Being busy is not moving.
 - `Did not move`: nothing recorded says what it waits on, how long it has stood still, and why when code can tell; else
   `not known`. A session at work counts after an hour with no commit or PR change.
-- `At work or waiting`: what the rest waits on: CI, the train, a hold, a pause, capacity, the user, its `upcoming` entry.
+- `At work or waiting`: what the rest waits on: CI, the train, a `plan` item's open blocking issue (`waits on #n`, read
+  with the priority board), a hold, a pause, capacity, the user, its `upcoming` entry.
 - `Mailed separately`: a problem above, named only.
 
 None is sent when nothing moved and nothing is due under `Did not move`. An item that stays there is told in full each
@@ -313,8 +320,8 @@ machine whose logs cannot be read.
 | `enter` / `l` | Focus the row's herdr tab (one on another machine: says where); a row with no session tab does nothing |
 | `e` | Enqueue the PR: runs the merge-train skill's `ready-gate.sh --yes <N>` (beside `--train`'s script), your yes overriding the merge mode and a `- hold:`, and shows its outcome line (`queued`, `not-ready` with what is missing, `verify`) |
 | `x` | Dequeue the PR: turns auto-merge off (`gh pr merge <N> --disable-auto`), then sends `user: pulled #N off the train (auto-merge off); it is back with you` to the PR's owner |
-| `a` | Answer the waiting item: sends `user answers ▶ <tab>: <what>` and your answer to the session in the item's tab, when the board has one there, and to herr-nilsson (his copy's first line then ends `(also sent to <session>)`). A card still open in that tab takes no mail: the session reads it once the card is answered or closed |
-| `i` | Show the waiting item in full: action, full text, urgency and what it means, tab, task with its title, PR, what it unblocks, how long it waited, its mail; `↑` `↓` scroll it when it is taller than the pane, any other key closes it |
+| `a` | Answer the waiting item: sends `user answers ▶ <tab>: <what>` and your answer to the session in the item's tab, when the board has one there, and to herr-nilsson (his copy's first line then ends `(also sent to <session>)`). A card still open in that tab takes no mail: the session reads it once the card is answered or closed. A session that cannot be reached does not lose the answer: herr-nilsson's copy says it did NOT get it, and so does the status line. When only herr-nilsson cannot be reached, the status line says so. When nobody gets it, the box comes back with your text |
+| `i` | Show a Priority board line in full (above), or the waiting item: action, full text, urgency and what it means, tab, task with its title, PR, what it unblocks, how long it waited, its mail; `↑` `↓` scroll it when it is taller than the pane, any other key closes it |
 | `w` | Write to herr-nilsson in the input field (below) |
 | `M` | Message herr-nilsson about the selected row from a box that takes several lines (`ctrl+s` sends): sent and kept as the input field does it; a failed send leaves the box open |
 | `t` | Set the merge mode: writes `merge_mode` (the mode, set today) into the decisions file, then sends `user: merge mode <mode> (set in the decisions file)` to herr-nilsson |
@@ -449,7 +456,7 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   references (issues, tickets) in parentheses at the end, which the screen's Upcoming leaves out. The dispatcher starts an item by the
   last `(#<n>)` in it, the spec or ticket (`(#<n>, parallel with #<m>)` reads as `#<n>`), once no session in the sessions file has that `issue` and no `spec/<n>-…`
   PR has merged and no open issue blocks it (`blocked_by`; the dispatcher log names the blockers). Where the repo's
-  issues have a Priority field, the issue also needs one, its own or its parent spec's: without it the dispatcher
+  issues have a Priority issue field (the dispatcher does not read a project field), the issue also needs one, its own or its parent spec's: without it the dispatcher
   skips the item and mails herr-nilsson once (kept in `<owner_repo>.unprioritized.json` beside the decisions file). An
   item with no `(#<n>)` is never started. An item stays on `plan` until herr-nilsson drops it.
   `short` (optional, 1-3 words) names the session's tab, `#<n> <short>`; without it the tab takes the first 3 words of

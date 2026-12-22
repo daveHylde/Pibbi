@@ -138,8 +138,8 @@ func TestDashSections(t *testing.T) {
 		"ACTIONS  ●1", "● 3m ", " CI #42",
 		"PULL REQUESTS 3  ● train · safe-only", "⇶1  ◐0  ✘1  ⏸0  ✔0 today", "1 #42 Add feature  queued  an update from main", "! #44 Orphan       ready   needs an owner", "  #43 Fix bug      fix     failed CI",
 		"▶ Waiting on you · 1", "  approve the schema  [2] kid-a #5",
-		"Priority board     progress  session      PR",
-		"High · 1", "▶ #5 Overview tab  ●○○ 1/3  ● kid-a [2]  #43 CI ✗  with you: approve the",
+		"Priority board     done  session  PR",
+		"High · 1", "▶ #5 Overview tab  1/3   ● 2 r    ✘   with you: approve the",
 		"Medium · 1", "  #8 Docs pass\n",
 		"No priority · 1", "  #10 Someday",
 		"Off board · 2   PR  tab",
@@ -384,7 +384,7 @@ func TestDashEnqueueRunsTheGate(t *testing.T) {
 	m, _, h := overviewTest(t)
 	gate, log := fakeGate(t, "queued #43: CI green, no open threads", 0)
 	m.ReadyGate = gate
-	selectRow(t, m, "#43 CI ✗")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "e")
 	if !confirming(m) {
 		t.Fatal("enqueue did not ask")
@@ -401,7 +401,7 @@ func TestDashEnqueueRunsTheGate(t *testing.T) {
 	}
 
 	m.ReadyGate, _ = fakeGate(t, "not-ready #43: CI: build failing; 1 unresolved review threads", 1)
-	selectRow(t, m, "#43 CI ✗")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "e")
 	key(t, m, "y")
 	if !m.statusErr || m.status != "not-ready #43: CI: build failing; 1 unresolved review threads" {
@@ -409,7 +409,7 @@ func TestDashEnqueueRunsTheGate(t *testing.T) {
 	}
 
 	m.ReadyGate, _ = fakeGate(t, "", 2)
-	selectRow(t, m, "#43 CI ✗")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "e")
 	key(t, m, "y")
 	if !m.statusErr || !strings.Contains(m.status, "oops") {
@@ -417,7 +417,7 @@ func TestDashEnqueueRunsTheGate(t *testing.T) {
 	}
 
 	m.ReadyGate = ""
-	selectRow(t, m, "#43 CI ✗")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "e")
 	key(t, m, "y")
 	if !m.statusErr || !strings.Contains(m.status, "--train") {
@@ -615,14 +615,14 @@ func TestDashMessageGoesToHerrNilssonOnly(t *testing.T) {
 func TestDashMessageAboutRow(t *testing.T) {
 	m, _, h := overviewTest(t)
 	hn := claimBox(t, "herr-nilsson-r")
-	selectRow(t, m, "#43 CI ✗")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "M")
 	if s := screenText(m); !strings.Contains(s, "Message herr-nilsson-r about PR #43") {
 		t.Errorf("compose title does not name the row:\n%s", s)
 	}
 	key(t, m, "why red?")
 	key(t, m, "ctrl+s")
-	if got := inbox(t, hn); !strings.HasPrefix(got, "user about PR #43 (▶ #5 Overview tab ●○○ 1/3 ● kid-a [2] #43 CI ✗ with you: approve the schema)\n\nwhy red?\n\n") {
+	if got := inbox(t, hn); !strings.HasPrefix(got, "user about PR #43 (#5 Overview tab · 1/3 · kid-a [2] · #43 CI ✗ · with you: approve the schema)\n\nwhy red?\n\n") {
 		t.Errorf("M on a PR row did not send the PR's reference: %q", got)
 	}
 	selectRow(t, m, "approve the schema")
@@ -680,7 +680,8 @@ func TestDashAnswerInboxes(t *testing.T) {
 	}
 }
 
-// An answer the session did not get is not passed on to herr-nilsson as sent.
+// An answer the session did not get still reaches herr-nilsson, and both he and
+// the status line say the session did not get it.
 func TestDashAnswerNotDelivered(t *testing.T) {
 	m, _, h := overviewTest(t)
 	h.fail = "agent prompt kid-a"
@@ -688,11 +689,72 @@ func TestDashAnswerNotDelivered(t *testing.T) {
 	key(t, m, "a")
 	key(t, m, "yes")
 	key(t, m, "ctrl+s")
-	if h.has("agent prompt herr-nilsson-r user answers") {
-		t.Errorf("herr-nilsson was told: %v", h.calls)
+	want := "agent prompt herr-nilsson-r user answers ▶ kid-a: approve the schema (kid-a did NOT get it: herdr failed)\n\nyes"
+	if !h.has(want) {
+		t.Errorf("herr-nilsson was not told %q: %v", want, h.calls)
 	}
-	if s := screenText(m); !strings.Contains(s, "herdr failed") {
-		t.Errorf("the failure is not shown:\n%s", s)
+	if s := screenText(m); !strings.Contains(s, "kid-a did not get your answer (herdr failed); sent to herr-nilsson-r") {
+		t.Errorf("the status does not say so:\n%s", s)
+	}
+	if m.modal != nil {
+		t.Errorf("a box is open after herr-nilsson got the answer")
+	}
+}
+
+// An answer only the session got opens no box: sending again would give it twice.
+func TestDashAnswerOnlyTheAskerGot(t *testing.T) {
+	m, _, h := overviewTest(t)
+	h.fail = "agent prompt herr-nilsson-r"
+	selectRow(t, m, "approve the schema")
+	key(t, m, "a")
+	key(t, m, "yes")
+	key(t, m, "ctrl+s")
+	if s := screenText(m); !strings.Contains(s, "answer sent to kid-a; herr-nilsson-r did not get it (herdr failed)") {
+		t.Errorf("the status does not say so:\n%s", s)
+	}
+	if m.modal != nil {
+		t.Errorf("a box is open after kid-a got the answer")
+	}
+}
+
+// An answer nobody got comes back in its box, as a message M could not send does.
+func TestDashAnswerNobodyGot(t *testing.T) {
+	m, _, h := overviewTest(t)
+	h.fail = "agent prompt"
+	selectRow(t, m, "approve the schema")
+	key(t, m, "a")
+	key(t, m, "keep this text")
+	key(t, m, "ctrl+s")
+	s := screenText(m)
+	for _, want := range []string{"Answer: approve the schema", "keep this text", "herdr failed"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q:\n%s", want, s)
+		}
+	}
+	if m.busy != 0 {
+		t.Errorf("busy = %d", m.busy)
+	}
+}
+
+// Another box opened while the answer was on its way is left alone; the answer's
+// box comes back once it closed.
+func TestDashAnswerNobodyGotWaitsForTheOpenBox(t *testing.T) {
+	m, _, h := overviewTest(t)
+	h.fail = "agent prompt"
+	selectRow(t, m, "approve the schema")
+	key(t, m, "a")
+	key(t, m, "keep this text")
+	_, send := m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("M")})
+	other := m.modal
+	_, again := m.Update(send())
+	if m.modal != other {
+		t.Fatalf("the open box was replaced:\n%s", screenText(m))
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m.Update(again()) // the timer drive would skip
+	if s := screenText(m); !strings.Contains(s, "keep this text") {
+		t.Errorf("the answer is lost:\n%s", s)
 	}
 }
 
@@ -724,7 +786,7 @@ func TestDashMessageInboxes(t *testing.T) {
 func TestDashDanglingPRs(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	s := screenText(m)
-	for _, want := range []string{"! #44 Orphan       ready   needs an owner", "● kid-a [2]  #43 CI ✗"} {
+	for _, want := range []string{"! #44 Orphan       ready   needs an owner", "● 2 r    ✘"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -791,9 +853,9 @@ func TestDashReadsDecisionsAndSessionsFiles(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	s := screenText(m)
 	for _, want := range []string{
-		"  approve the schema  [2] kid-a",                                      // waiting, from the decisions file
-		"▶ #5 Overview tab  ●○○ 1/3  ● kid-a [2]  #43 CI ✗  with you: approve", // a kid, from the sessions file, on its board issue
-		"? Hotfix login  —  no tab  stray-fix",                                 // an adopted kid, from the decisions file
+		"  approve the schema  [2] kid-a",                         // waiting, from the decisions file
+		"▶ #5 Overview tab  1/3   ● 2 r    ✘   with you: approve", // a kid, from the sessions file, on its board issue
+		"? Hotfix login  —  no tab  stray-fix",                    // an adopted kid, from the decisions file
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("board missing %q:\n%s", want, s)
@@ -1190,7 +1252,7 @@ func TestDashFinishedSessionTabIsFlagged(t *testing.T) {
 	m.ov.tabs[""][1].Agents = nil
 	m.ov.tabs[""][1].Label = "kid-a"
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "● kid-a [2]  #43 CI ✗  with you: approve the schema · agent gone") {
+	if s := screenText(m); !strings.Contains(s, "● 2 r    ✘   with you: approve the schema · agent gone") {
 		t.Errorf("tab without its agent was not flagged:\n%s", s)
 	}
 }

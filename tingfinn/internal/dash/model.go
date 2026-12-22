@@ -157,6 +157,9 @@ func (m *Model) askerTeller(w nilsson.Waiting) (string, func(context.Context, st
 	if t == nil {
 		t = &nilsson.Tab{Label: w.Tab}
 	}
+	if m.ov.doc == nil {
+		return "", nil
+	}
 	k, ok := kidFor(m.ov.doc.Kids, w.Machine, *t)
 	if !ok || k.Name == "" {
 		return "", nil

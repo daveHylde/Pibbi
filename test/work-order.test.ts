@@ -27,7 +27,7 @@ const under = (number: number, over: Partial<NonNullable<Issue["parent"]>> = {})
 });
 const by = (...numbers: number[]) => numbers.map((number) => ({ repo: REPO, number }));
 
-const order = (issues: Issue[], over: Partial<WorkInput> = {}) => orderWork({ repo: REPO, priorityField: true, issues, marks: [], holds: [], pause: null, now: NOW, ...over });
+const order = (issues: Issue[], over: Partial<WorkInput> = {}) => orderWork({ repo: REPO, priorityField: true, issues, marks: [], holds: [], pause: null, locks: [], now: NOW, ...over });
 const inLine = (issues: Issue[], over: Partial<WorkInput> = {}) => order(issues, over).order.map((i) => i.number);
 
 test("a Low ticket blocking an Urgent spec stands with the Urgent work, also through another ticket", () => {
@@ -437,4 +437,38 @@ test("a mark is replaced by a later one, and dropped alone", () => {
 	assert.equal(dropMark(file, "o/r", 2), false);
 	assert.deepEqual(readMarks(file).map((m) => m.issue), [1]);
 	assert.equal(main(["bogus"]), 2);
+});
+
+const held = (lock: string, spec: number, repo = REPO) => ({ lock, repo, spec, since: day(20) });
+const db = ["ready-for-agent", "lock:db"];
+
+test("an item whose own lock another spec holds waits, naming both, and a next mark does not pass it", () => {
+	const issues = [issue(1, { priority: "Urgent", labels: db }), issue(2, { priority: "Low", labels: db }), issue(3, { priority: "Low" })];
+	const marks = [{ repo: REPO, issue: 1, at: day(21) }];
+	const result = order(issues, { marks, locks: [held("db", 2)] });
+	assert.deepEqual(result.order.map((i) => i.number), [2, 3]);
+	assert.deepEqual(result.waiting.map((i) => [i.number, i.reason]), [[1, "lock db is held by o/r#2"]]);
+	assert.deepEqual(order(issues, { locks: [held("db", 2, "o/other")] }).waiting.map((i) => i.number), [1, 2]);
+});
+
+test("a lock on only some tickets does not hold a spec back: only when all its unblocked tickets need taken locks", () => {
+	const spec = (n: number, second: Partial<Issue>) => [issue(n, { priority: "Low" }), issue(n + 1, { parent: under(n), labels: db }), issue(n + 2, { parent: under(n), ...second })];
+	const issues = [
+		...spec(10, {}),
+		...spec(20, { labels: db }),
+		// The one ticket without a lock is blocked.
+		...spec(30, { blockedBy: by(31) }),
+		// A lock on the spec itself.
+		issue(40, { priority: "Low", labels: db }),
+		issue(41, { parent: under(40) }),
+		// #53 needs no lock of db, but the spec takes mail and db at once.
+		issue(50, { priority: "Low" }),
+		issue(51, { parent: under(50), labels: ["lock:mail"] }),
+		issue(52, { parent: under(50), labels: db, blockedBy: by(51) }),
+	];
+	const result = order(issues, { locks: [held("db", 9)] });
+	assert.deepEqual(result.order.map((i) => i.number), [10]);
+	assert.deepEqual(result.waiting.map((i) => [i.number, i.reason]), [20, 30, 40, 50].map((n) => [n, "lock db is held by o/r#9"]));
+	// The holder's own tickets are not held back.
+	assert.deepEqual(order(spec(10, { labels: db }), { locks: [held("db", 10)] }).order.map((i) => i.number), [10]);
 });

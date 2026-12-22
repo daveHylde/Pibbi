@@ -46,6 +46,8 @@ func TestPriorityBoard(t *testing.T) {
 	p1 := `{"content":{"number":10,"title":"Spec","state":"OPEN","repository":{"nameWithOwner":"o/r"},"parent":null,` +
 		`"subIssuesSummary":{"total":3,"completed":1},"subIssues":{"nodes":[{"number":11,"title":"Sub a","state":"OPEN"},{"number":12,"title":"Sub b","state":"CLOSED"}]},` +
 		`"labels":{"nodes":[{"name":"design"},{"name":"bug"}]},` +
+		`"blockedBy":{"nodes":[{"number":5,"state":"OPEN","repository":{"nameWithOwner":"o/r"}},{"number":4,"state":"CLOSED","repository":{"nameWithOwner":"o/r"}},` +
+		`{"number":6,"state":"OPEN","repository":{"nameWithOwner":"o/other"}}]},` +
 		`"issueFieldValues":{"nodes":[{},{"name":"High","field":{"name":"Priority"}}]}}},` +
 		`{"content":{}},` +
 		`{"content":{"number":99,"title":"Elsewhere","state":"OPEN","repository":{"nameWithOwner":"o/other"}}}`
@@ -62,9 +64,12 @@ func TestPriorityBoard(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []forge.Issue{
-		{Number: 10, Title: "Spec", Priority: "High", Open: true, Subs: []int{11, 12}, Done: 1, Total: 3, Labels: []string{"design", "bug"}},
+		{Number: 10, Title: "Spec", Priority: "High", Open: true, Subs: []int{11, 12}, Done: 1, Total: 3, Labels: []string{"design", "bug"}, Blockers: []string{"#5", "o/other#6"}},
 		{Number: 11, Title: "Sub a", Open: true, Parent: 10},
 		{Number: 12, Title: "Sub b", Parent: 10},
+	}
+	if !strings.Contains(boardQuery, "blockedBy(first:50)") {
+		t.Error("the query asks for no blockers")
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("board =\n%+v\nwant\n%+v", got, want)
@@ -112,5 +117,32 @@ func TestPriorityBoardNoProject(t *testing.T) {
 	c := New(&byQuery{out: [][2]string{{"projectsV2(", `{"data":{"repository":{"projectsV2":{"nodes":[{"number":1,"closed":true}]}}}}`}}}, "o/r")
 	if _, err := c.PriorityBoard(context.Background()); err == nil || !strings.Contains(err.Error(), "no open project") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// An item's Priority is its issue field, else the board's own Priority field.
+func TestPriorityBoardProjectField(t *testing.T) {
+	item := func(number, project, issue string) string {
+		return `{"fieldValueByName":` + project + `,"content":{"number":` + number + `,"title":"t","state":"OPEN",` +
+			`"repository":{"nameWithOwner":"o/r"},"issueFieldValues":{"nodes":[` + issue + `]}}}`
+	}
+	items := item("1", `{"name":"Medium"}`, "") + "," +
+		item("2", `{"name":"Low"}`, `{"name":"High","field":{"name":"Priority"}}`) + "," +
+		item("3", `null`, "")
+	f := &byQuery{out: [][2]string{{"projectsV2(", projectsJSON}, {"projectV2(number", itemsPage("", items, false)}}}
+	got, err := New(f, "o/r").PriorityBoard(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []forge.Issue{
+		{Number: 1, Title: "t", Priority: "Medium", Open: true},
+		{Number: 2, Title: "t", Priority: "High", Open: true},
+		{Number: 3, Title: "t", Open: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("board =\n%+v\nwant\n%+v", got, want)
+	}
+	if !strings.Contains(f.calls[1], `fieldValueByName(name:"Priority")`) {
+		t.Errorf("query does not ask for the project field: %s", f.calls[1])
 	}
 }
