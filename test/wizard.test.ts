@@ -213,18 +213,45 @@ test("without the todo tool the wizard goes on and says so", async () => {
 	assert.deepEqual(s.statuses(), ["1 running", "2 pending"]);
 });
 
-test("a risky step asks the user right before it runs", async () => {
-	const s = await running({}, [step("1", { risky: true, title: "Apply prod", risk: "DNS moves" }), step("2")]);
+const risky = { risky: true, title: "Apply prod", risk: "DNS moves", target: "the prod zone", undo: "yes, apply the old one" };
+
+test("a risky step asks the user once, right before it runs: the command, the target, what changes and whether it can be undone", async () => {
+	const s = await running({}, [step("1", risky), step("2")]);
 	const shown: string[] = [];
 	const answer = (yes: boolean) => s.ctx({ confirm: async (title: string, body: string) => (shown.push(`${title}\n${body}`), yes) });
-	assert.match((await s.set("1", "running", answer(false))).content[0].text, /user said no/);
-	assert.match(shown[0], /Run step 1 now\? Apply prod[\s\S]*Risk: DNS moves/);
-	assert.deepEqual(s.statuses(), ["1 pending", "2 pending"]);
-	await s.set("1", "running", answer(true));
+	const ran = join(s.wdir, "ran");
+	const run = (ctx: any, command = `touch ${ran}`, id = "1") => s.call("wizard_run", { id, command }, ctx);
+	await s.set("1", "running", answer(false));
+	assert.deepEqual(shown, [], "setting it running asks nothing yet");
+	assert.match((await run(answer(false))).content[0].text, /user said no: nothing ran/);
+	assert.ok(!existsSync(ran));
+	assert.equal(shown[0], `Run step 1? Apply prod\nCommand: touch ${ran}\nTarget: the prod zone\nChanges: DNS moves\nCan be undone: yes, apply the old one`);
+	assert.match((await run(answer(true))).content[0].text, /^exit 0/);
+	assert.ok(existsSync(ran));
+	await run(answer(false), "true"); // its verify
+	assert.equal(shown.length, 2, "one yes covers the run and its verify");
+	await s.set("1", "running");
+	await run(answer(false));
+	assert.equal(shown.length, 3, "running it again asks again");
 	await s.set("1", "done");
-	await s.set("2", "running", answer(false));
-	assert.equal(shown.length, 2, "a step that is not risky asks nothing");
-	assert.deepEqual(s.statuses(), ["1 done", "2 running"]);
+	await s.set("2", "running");
+	assert.match((await run(answer(false), "true", "2")).content[0].text, /^exit 0/, "a step that is not risky asks nothing");
+	assert.equal(shown.length, 3);
+});
+
+test("a risky step that needs a pane asks one question, with what to do in the pane; its yes opens it", async () => {
+	const s = await running({ pane: (command) => spawn("bash", ["-c", command], { stdio: "ignore" }) }, [step("1", risky)]);
+	const shown: string[] = [];
+	const ctx = s.ctx({ confirm: async (title: string, body: string) => shown.push(`${title}\n${body}`) > 0 });
+	await s.set("1", "running", ctx);
+	assert.match((await s.call("wizard_run", { id: "1", interactive: "true", tell: "1. Touch the key" }, ctx)).content[0].text, /^exit 0/);
+	await s.call("wizard_run", { id: "1", command: "true" }, ctx);
+	assert.equal(shown.length, 1);
+	assert.match(shown[0], /^Run step 1\? Apply prod\nCommand: true\nTarget: the prod zone\nChanges: DNS moves\nCan be undone: yes, apply the old one\n\nYes opens a pane below.*\n1\. Touch the key$/);
+});
+
+test("a risky step needs a target and whether it can be undone", async () => {
+	for (const field of ["target", "undo"]) await assert.rejects(() => running({}, [step("1", { ...risky, [field]: " " })]), new RegExp(`${field} is required`));
 });
 
 test("the agent's own command runs in the background, in the wizard's directory: exit code and log tail come back, no pane opens", async () => {
@@ -283,7 +310,7 @@ test("a secret: after the user's yes one pane opens below the session, closes wi
 	const params = { id: "1", secret: "API_TOKEN", to: "cat; cat >&2", tell: "1. Copy the token", timeout: 0.1 };
 	const result = await s.call("wizard_run", params, s.ctx({ confirm: async (t: string, b: string) => shown.push(`${t}\n${b}`) > 0 }));
 	assert.equal(result.content[0].text, "received API_TOKEN, 24 chars, sink exit 0");
-	assert.match(shown[0], /Step 1: Step 1\n1\. Copy the token[\s\S]*pasting API_TOKEN/);
+	assert.match(shown[0], /^Run step 1\? Step 1\nStores: API_TOKEN, which you paste, in: cat; cat >&2\n[\s\S]*\n1\. Copy the token$/);
 	assert.deepEqual(s.calls[0], ["herdr", "pane", "split", "w1:p0", "--direction", "down", "--ratio", "0.6", "--cwd", "/tmp", "--focus"]);
 	assert.deepEqual(s.calls[1].slice(0, 4), ["herdr", "pane", "run", "w1:p1"]);
 	assert.match(s.calls[1][4], /^exec bash '.*step\.sh' '.*goal' '1' '--secret' 'API_TOKEN' '--to' 'cat; cat >&2'$/, "exec: the pane closes with the step");
@@ -496,7 +523,7 @@ test("the user OKs the proposed fix step: it is inserted with its reason, runs, 
 
 test("the user edits the proposed fix step; a bad edit is refused and asked again", async () => {
 	const { call, ctx, wdir } = await failedSession();
-	const edits = ["title: Resize\nactor: robot\nwhy: w\nverify: v\nrisk: r\nadded: x", "title: Resize the disk\nactor: you\nwhy: more room\nverify: df -h\n  | grep ok\nrisk: reboot\nrisky: yes\nadded: user's call"];
+	const edits = ["title: Resize\nactor: robot\nwhy: w\nverify: v\nrisk: r\nadded: x", "title: Resize the disk\nactor: you\nwhy: more room\nverify: df -h\n  | grep ok\nrisk: reboot\nrisky: yes\ntarget: disk 1\nundo: no\nadded: user's call"];
 	const u = user(["Edit", "Edit"], (prefill) => {
 		assert.match(prefill, /^title: .*\nactor: [\s\S]*\nrisky: no\n/);
 		return edits.shift();
@@ -504,7 +531,7 @@ test("the user edits the proposed fix step; a bad edit is refused and asked agai
 	await call("wizard_plan", { op: "fix", after: "1", step: fixStep }, ctx(u.ui));
 	assert.match(u.notes[0], /actor must be you or agent/);
 	const added = readPlan(join(wdir, "plan.json"))!.steps[1];
-	assert.deepEqual(added, { id: "1a", title: "Resize the disk", actor: "you", why: "more room", verify: "df -h\n  | grep ok", risk: "reboot", risky: true, status: "pending", added: "user's call" });
+	assert.deepEqual(added, { id: "1a", title: "Resize the disk", actor: "you", why: "more room", verify: "df -h\n  | grep ok", risk: "reboot", risky: true, target: "disk 1", undo: "no", status: "pending", added: "user's call" });
 });
 
 test("a dismissed fix dialog changes nothing; Abort leaves the wizard resumable, out of this session and its todos", async () => {
@@ -653,11 +680,30 @@ test("after a resume, a command for a risky step the user has not said yes to as
 	const a = await w.resume();
 	const run = { id: "1", command: `touch ${join(w.wdir, "ran")}` };
 	let shown = "";
-	const answer = (yes: boolean) => a.ctx({ confirm: async (_title: string, message: string) => ((shown = message), yes) });
+	let asked = 0;
+	const answer = (yes: boolean) => a.ctx({ confirm: async (_title: string, message: string) => (asked++, (shown = message), yes) });
 	assert.match((await a.call("wizard_run", run, answer(false))).content[0].text, /nothing ran/);
 	assert.ok(shown.includes(run.command) && !existsSync(join(w.wdir, "ran")));
 	assert.match((await a.call("wizard_run", run, answer(true))).content[0].text, /^exit 0/);
 	assert.ok(existsSync(join(w.wdir, "ran")));
+	await a.call("wizard_run", run, answer(false));
+	assert.equal(asked, 3, "a yes to the verify is not one to run the step again");
+});
+
+test("a risky step cut off by a crash asks again: for its verify, and for a new run", async () => {
+	const w = await crashed(ran("1", "done").concat({ op: "status", id: "2", status: "running" }));
+	const plan = readPlan(w.file)!;
+	Object.assign(plan.steps[1], risky, { yes: true });
+	writeFileSync(w.file, JSON.stringify(plan));
+	const a = await w.resume();
+	assert.equal(readPlan(w.file)!.steps[1].yes, undefined);
+	await a.verify("1");
+	await a.set("1", "done");
+	await a.set("2", "running");
+	const asked: string[] = [];
+	const ctx = a.ctx({ confirm: async (title: string) => asked.push(title) > 0 });
+	for (const command of ["true", "false"]) await a.call("wizard_run", { id: "2", command }, ctx);
+	assert.deepEqual(asked, ["Verify step 2? Apply prod", "Verify step 2? Apply prod"]);
 });
 
 test("/wizard resume takes it over in the session it is typed in", async () => {

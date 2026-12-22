@@ -31,8 +31,14 @@ export interface Step {
 	why: string;
 	verify: string;
 	risk: string;
-	/** It changes a real system or cannot be undone: the user is asked right before it runs. */
+	/** It changes a real system or cannot be undone: the user is asked right before it runs, and shown `target` and `undo`. */
 	risky?: boolean;
+	/** On a risky step: what it acts on (account, cluster, root, files). */
+	target?: string;
+	/** On a risky step: whether it can be undone, and how. */
+	undo?: string;
+	/** On a risky step that is running: the user has said yes to this run. */
+	yes?: boolean;
 	status: Status;
 	/** Why a step was added after approval (a fix step, say). */
 	added?: string;
@@ -61,6 +67,7 @@ export type PlanOp =
 	| { op: "add"; after: string; step: StepInput }
 	| { op: "fix"; after: string; step: StepInput }
 	| { op: "resume" }
+	| { op: "yes"; id: string }
 	| { op: "passed"; id: string };
 
 type Env = Record<string, string | undefined>;
@@ -116,7 +123,7 @@ export function refuseMasterPassword(text: string, where: string): void {
 }
 
 function checkStep(input: StepInput, others: Step[]): Step {
-	const text = (field: "id" | "title" | "why" | "verify" | "risk") => {
+	const text = (field: "id" | "title" | "why" | "verify" | "risk" | "target" | "undo") => {
 		const v = input[field];
 		if (typeof v !== "string" || !v.trim()) throw new Error(`step ${input.id ?? "?"}: ${field} is required`);
 		return v.trim();
@@ -127,7 +134,7 @@ function checkStep(input: StepInput, others: Step[]): Step {
 	if (input.status !== undefined && input.status !== "pending") throw new Error(`step ${id}: a new step starts pending`);
 	for (const field of ["title", "verify"] as const) refuseMasterPassword(text(field), `step ${id}'s ${field}`);
 	const step: Step = { id, title: text("title"), actor: input.actor, why: text("why"), verify: text("verify"), risk: text("risk"), status: "pending" };
-	if (input.risky) step.risky = true;
+	if (input.risky) Object.assign(step, { risky: true, target: text("target"), undo: text("undo") });
 	if (input.added?.trim()) step.added = input.added.trim();
 	return step;
 }
@@ -215,6 +222,8 @@ export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 			checkVerify(plan, steps[i], op.status);
 			if (op.status === "done" && steps[i].status !== "running") throw new Error(`step ${op.id} is not running: a step is done only after it ran and its verify passed`);
 			delete steps[i].passed;
+			// a new run needs a new yes
+			delete steps[i].yes;
 			// a failed verify is an ordinary failure from here on
 			if (op.status === "done" || op.status === "failed") delete steps[i].check;
 			// a new failure needs a new answer
@@ -238,6 +247,7 @@ export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 		}
 		case "resume": {
 			for (const s of steps) {
+				delete s.yes;
 				// a re-verify cut off again is still the one to verify first
 				if (s.status !== "running" || s.check === "reverify") continue;
 				s.status = s.fix ? "failed" : "pending";
@@ -250,6 +260,12 @@ export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 				if (again) Object.assign(again, { status: "running", check: "reverify" });
 			}
 			delete again?.passed;
+			return { ...plan, steps };
+		}
+		case "yes": {
+			const s = steps[find(plan, op.id)];
+			if (s.status !== "running" || !s.risky) throw new Error(`step ${op.id} is no running risky step`);
+			s.yes = true;
 			return { ...plan, steps };
 		}
 		case "passed": {

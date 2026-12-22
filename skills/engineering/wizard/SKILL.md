@@ -29,7 +29,7 @@ Draft the whole plan with `wizard_plan` (op `set`). Every step has an `id`, `tit
 
 Do every step you can yourself, by command or API: `you` is for what only the user's hands, eyes or accounts can do.
 
-A step that changes a real system (an apply, a deploy, a migration) or cannot be undone is `risky`: the user is asked for a yes right before it runs. It gets a preflight step of yours before it, which:
+A step that changes a real system (an apply, a deploy, a migration) or cannot be undone is `risky`, with a `target` (account, cluster, root or files) and an `undo` (whether it can be undone, and how). The user is asked once, by the first `wizard_run` of the step: the question shows the command, the target, what changes (`risk`), whether it can be undone and, for a pane, your `tell`. So make that first run the change itself, and never ask for the same yes in the chat. A step the user does in the open, on a dashboard say, is not `risky`: doing it is their yes, and your request in the chat names the target, the change and the undo. A risky step gets a preflight step of yours before it, which:
 
 - checks every input the change needs, so it cannot stop halfway on a missing key, profile or variable;
 - fast-forwards a clean worktree that is behind main, and stops on a dirty or diverged one.

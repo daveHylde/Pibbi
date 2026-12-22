@@ -12,7 +12,8 @@
  * runs step.sh in place of its shell, so it closes when the step ends; the agent gets the result, never the input. The agent's own commands
  * run in the background, logged to `stage.log`.
  *
- * A step marked risky asks the user right before it runs. A non-zero exit marks the step failed, which stops the run
+ * A step marked risky asks the user right before it runs, once: {@link question} shows the command, the target, what
+ * changes and whether it can be undone, and for a pane also what to do there. A non-zero exit marks the step failed, which stops the run
  * (see plan.ts) until the user OKs, edits or aborts a fix step in a dialog; skipping a step asks the user too.
  *
  * `owner` in the state directory names the process and session in charge. A reload keeps the wizard open; when the
@@ -274,7 +275,15 @@ async function showTodos(pi: ExtensionAPI, ctx: ExtensionToolContext, slug: stri
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });
 
-const EDITABLE = ["title", "actor", "why", "verify", "risk", "risky", "added"] as const;
+/** What the user is asked before `step` runs `what`: all they need for one yes, `tell` being what they do in its pane. */
+function question(step: Step, what: string, tell?: string): string {
+	const lines = [what];
+	if (step.risky) lines.push(`Target: ${step.target ?? step.title}`, `Changes: ${step.risk}`, `Can be undone: ${step.undo ?? "not stated"}`);
+	if (tell) lines.push("", "Yes opens a pane below, which closes itself when done. In it:", tell.trim());
+	return lines.join("\n");
+}
+
+const EDITABLE = ["title", "actor", "why", "verify", "risk", "risky", "target", "undo", "added"] as const;
 
 /** A step as the user edits it: one `field: value` per line; a line without a field continues the one before. */
 const toLines = (step: StepInput) => EDITABLE.map((f) => `${f}: ${f === "risky" ? (step.risky ? "yes" : "no") : (step[f] ?? "")}`).join("\n");
@@ -283,7 +292,7 @@ function fromLines(edited: string, step: StepInput): StepInput {
 	const fields: Record<string, string> = {};
 	let field = "";
 	for (const line of edited.split("\n")) {
-		const hit = /^(title|actor|why|verify|risk|risky|added): ?(.*)$/.exec(line);
+		const hit = /^(title|actor|why|verify|risk|risky|target|undo|added): ?(.*)$/.exec(line);
 		if (hit) fields[(field = hit[1])] = hit[2];
 		else if (field) fields[field] += `\n${line}`;
 	}
@@ -321,7 +330,9 @@ const StepFields = {
 	why: Type.String({ description: "Why this step is needed" }),
 	verify: Type.String({ description: "How you verify it worked" }),
 	risk: Type.String({ description: "What it touches or risks" }),
-	risky: Type.Optional(Type.Boolean({ description: "It changes a real system or cannot be undone: the user is asked for a yes when you set it running" })),
+	risky: Type.Optional(Type.Boolean({ description: "It changes a real system or cannot be undone: the user is asked for a yes when wizard_run runs it. Needs target and undo" })),
+	target: Type.Optional(Type.String({ description: "risky: what it acts on (account, cluster, root, files); the user sees it with the question" })),
+	undo: Type.Optional(Type.String({ description: "risky: whether it can be undone, and how; the user sees it with the question" })),
 	added: Type.Optional(Type.String({ description: "Why the step was added after approval" })),
 };
 
@@ -473,7 +484,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			description:
 				"The open wizard's plan, shown as the session's todos once approved. This is the only way to change it, never the todo tool; invalid writes are rejected. " +
 				"set: draft the whole plan (steps) before anything runs. approve: ask the user to approve it; no step can start before. " +
-				"status: set a step's status (pending, running, done, failed, skipped); running asks the user when the step is risky, skipped always does. " +
+				"status: set a step's status (pending, running, done, failed, skipped); skipped asks the user. " +
 				"add: insert a step after another once approved, with an added reason. " +
 				"fix: after a step failed, propose the step that fixes it (after: the failed id); the user OKs, edits or aborts it. " +
 				"While a step is failed nothing else runs; once its fix step is done, set it running again. " +
@@ -518,9 +529,6 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				if (op.op === "status" && op.status === "skipped" && !(await confirm(ctx, `Skip wizard step ${op.id}?`, renderPlan(next))))
 					return text(`Step ${op.id} is not skipped: the user said no.`);
 				if (op.op === "status" && op.status === "running") {
-					const step = next.steps.find((s) => s.id === op.id)!;
-					if (step.risky && !(await confirm(ctx, `Run step ${step.id} now? ${step.title}`, `Why: ${step.why}\nRisk: ${step.risk}\nVerified by: ${step.verify}`)))
-						return text(`Step ${op.id} does not run: the user said no. Ask them how to go on.`);
 					const busy = runningStep(dir);
 					if (busy) throw new Error(`step ${busy} is still running: wait for its end in ${join(dir, "stage.log")}`);
 					clearRun(dir, op.id);
@@ -542,6 +550,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				"interactive: a command the user types into (gh auth login, sudo, ykman). secret with to: the user pastes a value, which is fed to the sink `to` on stdin, without a newline: a command " +
 				"(`gh secret set NAME`, `pass insert -m path`) whose output is discarded, or env:<file> to set <secret>=… in a 0600 env file. " +
 				"Both need tell, what the user must do there: they see it and say yes in this session, then one pane opens below it and closes itself at the end. " +
+				"The first run of a risky step asks the user, showing what runs, the target, what changes and whether it can be undone, so make that run the change itself. Never ask for that yes in the chat too. " +
 				"What is typed or shown there is in no log: you get only the exit code, or 'received <name>, <n> chars, sink exit <code>'; verify without printing the value, and never read that pane. " +
 				"What the user can do or answer in the open is asked in this session instead, not here. " +
 				"Anything that opens the password manager or asks for its master password is refused. " +
@@ -579,11 +588,14 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				const logFile = join(dir, "stage.log");
 				const busy = runningStep(dir);
 				if (busy) throw new Error(`step ${busy} is still running: wait for its end in ${logFile} before running anything else`);
-				// a resume set this step running without the yes a risky step needs
-				if (command && found.risky && found.check === "reverify" && !(await confirm(ctx, `Run this to re-verify step ${id}? ${found.title}`, `${command}\n\nRisk of the step: ${found.risk}`)))
-					return text("The user said no: nothing ran. Ask them how to go on.");
-				if (!command && !(await confirm(ctx, `Step ${id}: ${found.title}`, `${tell}\n\nYes opens a pane below for ${secret ? `pasting ${secret}` : `this command: ${interactive}`}\nIt closes itself when done.`)))
-					return text("The user said no: no pane was opened and nothing ran. Ask them how to go on.");
+				// a pane always asks, as it takes the focus. A yes covers the rest of the run, its verify; but until a step a
+				// resume left to verify has passed, every command on it asks, and that yes is not one to run the step again
+				if (!command || (found.risky && (found.check || !found.yes))) {
+					const what = secret ? `Stores: ${secret}, which you paste, in: ${to}` : `Command: ${command ?? interactive}`;
+					if (!(await confirm(ctx, `${found.check ? "Verify" : "Run"} step ${id}? ${found.title}`, question(found, what, command ? undefined : tell))))
+						return text(`The user said no: ${command ? "" : "no pane was opened and "}nothing ran. Ask them how to go on.`);
+					if (found.risky && !found.check) writePlan(planOf(dir), applyOp(plan!, { op: "yes", id }));
+				}
 
 				const marker = markerOf(dir, id);
 				rmSync(marker, { force: true });

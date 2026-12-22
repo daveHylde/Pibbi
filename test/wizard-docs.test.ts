@@ -46,7 +46,7 @@ test("the wizard skill says when to start a wizard, the plan and step rules, and
 	assert.match(body, /could they do it without thinking\?/);
 	// step rules
 	assert.match(body, /Ask for one action, in numbered lines of plain words.*those lines go in `tell`/);
-	assert.match(body, /is `risky`: the user is asked for a yes right before it runs/);
+	assert.match(body, /is `risky`, with a `target`.*an `undo`.*The user is asked once, by the first `wizard_run`.*never ask for the same yes in the chat/);
 	assert.match(body, /Never ask for a secret in the chat, and never read the pane one is pasted in/);
 	assert.match(body, /One small step at a time/);
 	assert.match(body, /`done` only once its verify has passed/);
