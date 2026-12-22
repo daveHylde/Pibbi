@@ -178,6 +178,7 @@ func TestActionsCard(t *testing.T) {
 		run("CI", "feat/z", 0, "completed", "success", -70, -70, -60),
 		run("CI", "feat/z", 0, "completed", "failure", -90, -90, -80),
 		run("CI", "old", 0, "completed", "failure", -2000, -2000, -1990),
+		run("E2E", "main", 0, "completed", "failure", -41, -41, -38),
 		run("CI", "feat/c", 0, "completed", "cancelled", -5, -5, -4),
 	}
 	m.ovRebuild()
@@ -186,8 +187,9 @@ func TestActionsCard(t *testing.T) {
 		got = append(got, ansi.Strip(l))
 	}
 	want := []string{
-		"ACTIONS  ✘1 ▲1 ◌1 ●2",
+		"ACTIONS  ✘2 ▲1 ◌1 ●2",
 		"✘ 3m 21:27 failed Lint feat/y",
+		"✘ 3m 21:19 run on main failed: E2E",
 		"▲ 1h00m 21:00 CI main",
 		"◌ 10m 21:50 queued Deploy main",
 		"● 20m 21:40 Build feat/b",

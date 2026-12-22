@@ -16,6 +16,7 @@ import (
 
 	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/train"
 )
 
 // The board: one repo at a glance. Its two curated files give what only their
@@ -45,6 +46,7 @@ type ovState struct {
 	train      *nilsson.Train
 	trainErr   string
 	trainStamp string
+	down       train.Down     // why this board's own train does not run
 	holds      []nilsson.Hold // herr-nilsson's standing orders' hold lines
 	holdsErr   string
 	holdsStamp string
@@ -667,6 +669,55 @@ func isWizardTab(label string) bool {
 	return strings.HasPrefix(l, "wizard:") || strings.HasPrefix(l, "you:")
 }
 
+// TrainDown is the supervisor's word on why this board's train does not run;
+// the zero Down takes it back.
+func TrainDown(d train.Down) tea.Msg {
+	return applyMsg(func(m *Model) tea.Cmd {
+		m.ov.down = d
+		m.ovRebuild()
+		return nil
+	})
+}
+
+// downWhy is since when and why no train runs, and when the supervisor tries
+// again; both empty while one runs or nothing says. The supervisor's word
+// holds until a status.json written later shows another train ran since.
+func (m *Model) downWhy() (why, next string) {
+	t, d := m.ov.train, m.ov.down
+	if t != nil && t.Running {
+		return "", ""
+	}
+	if d.Why != "" && (t == nil || !t.UpdatedAt.After(d.Since)) {
+		return "down since " + m.clock(d.Since) + ": " + d.Why, "next try " + m.clock(d.Next)
+	}
+	if t == nil || t.UpdatedAt.IsZero() {
+		return "", ""
+	}
+	at, boot := t.UpdatedAt, nilsson.BootTime()
+	switch {
+	// Within a minute: the script's clocks drop fractions of a second.
+	case !t.StopsAt.IsZero() && at.After(t.StopsAt.Add(-time.Minute)):
+		why = "its hours ran out"
+	// A clean shutdown lets the train write that it stopped, just before.
+	case at.Before(boot) && (t.Left || boot.Sub(at) < 5*time.Minute):
+		why = "the machine restarted"
+	case t.Left:
+		why = "it died"
+	default:
+		why = "it was stopped"
+	}
+	return "down since " + m.clock(at) + ": " + why, ""
+}
+
+// clock is t's local time of day, with the date when it is not today's.
+func (m *Model) clock(t time.Time) string {
+	t, now := t.Local(), m.now().Local()
+	if t.YearDay() != now.YearDay() || t.Year() != now.Year() {
+		return t.Format("2 Jan 15:04")
+	}
+	return t.Format("15:04")
+}
+
 func (m *Model) trainRows(b *ovBuilder) {
 	t := m.ov.train
 	b.head("Merge train")
@@ -675,11 +726,23 @@ func (m *Model) trainRows(b *ovBuilder) {
 	case m.ov.trainErr != "":
 		b.line("train-err", m.ov.trainErr, errSt)
 		return
-	case t == nil:
-		b.line("train-none", "no merge train has run for this repo", dim)
+	}
+	why, next := m.downWhy()
+	if next != "" {
+		why += " · " + next
+	}
+	if t == nil {
+		if why != "" {
+			b.line("train-state", "stopped · "+why, warnSt)
+		} else {
+			b.line("train-none", "no merge train has run for this repo", dim)
+		}
 		return
 	}
 	state := "stopped"
+	if why != "" {
+		state += " · " + why
+	}
 	st := warnSt
 	if t.Running {
 		state, st = "running", okSt

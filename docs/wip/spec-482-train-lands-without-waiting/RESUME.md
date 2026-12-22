@@ -7,8 +7,8 @@
 ## State
 
 - Done: #387
-- Done: #450 (fix round: an earlier PR a `- hold:` covers must be passed too, it cannot land soon)
-- In progress: #447
+- In progress: #450 (landed; last fix: an earlier PR a `- hold:` covers is passed, on branch 450-held-pr-passed)
+- Done: #447
 
 ## Design decisions
 
@@ -28,3 +28,5 @@ As the ticket says: owner and repo from each closing reference; the branch numbe
 - After a reboot: a script `skills/pibbi/herr-nilsson/board-up.sh` starts tingfinn beside herr-nilsson when it is not running (what `start.md` step 5 does by hand). An extension runs it when herr-nilsson's session starts, and `start.md` uses the same script.
 - The board says since when and why a train is down (its hours, refused to start, cannot start, died or the machine restarted), and when it is tried again.
 - A red Actions run on main is worded as a run on main, apart from the train's state.
+
+Next: land that fix, merge origin/main, `verify_gate` on this worktree, fix findings in one Implementer, gate again, delete docs/wip, PR #491 ready, CI, ready gate.
