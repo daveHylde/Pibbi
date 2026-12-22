@@ -948,6 +948,22 @@ natural stop, again after each further 10k, never forced. A session whose first
 settle is already past its point only records the size, and a new session or a
 compaction starts the count again.
 
+### Restarting a session
+
+`skills/pibbi/herr-nilsson/restart.sh <name|pane>` quits pi in a herdr pane and
+starts it again on the installed Pibbi: same conversation, name, inbox, pane,
+directory and start flags (a start prompt is not run again), without moving the
+focus. It refuses a session that is working or blocked, has no session file, is
+outside herdr, is the caller's own, or is already being restarted, and succeeds
+only when the agent is back; otherwise it names what is missing and prints how
+to resume by hand. Mail sent meanwhile waits in the inbox. Running subagents and
+unsent editor text are not checked, so restart a session only when it has
+neither. The `restart-quit` extension answers the quit request and refuses when a
+turn has started meanwhile. A session on older code does not answer:
+`--old-code` presses Ctrl+D instead, which can miss a turn starting at that
+moment. While the command works, `~/.local/state/pibbi/restarting/<name>.json`
+marks the session.
+
 ### Pruning sessions and memory debris
 
 `/pibbi prune` lists what it would delete or merge under the agent dir and
