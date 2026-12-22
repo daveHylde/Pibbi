@@ -29,7 +29,7 @@ case "$1 $2" in
   "api --paginate")
     [ -f "$T/gh/fail-files" ] && exit 1
     n=${3#*/pulls/}
-    jq -R 'split(" ") | {filename: .[0]} + if .[1] then {previous_filename: .[1]} else {} end' "$T/gh/files-${n%%/*}.txt" | jq -s . | jq -r "$q"
+    jq -R --rawfile p <(cat "$T/gh/patch" 2>/dev/null) 'split(" ") | {filename: .[0], status: "modified", sha: "b1"} + if $p != "" then {patch: $p} else {} end + if .[1] then {previous_filename: .[1]} else {} end' "$T/gh/files-${n%%/*}.txt" | jq -s . | jq -r "$q"
     exit ;;
   "pr merge") [ -f "$T/gh/fail-merge" ] && exit 1; exit 0 ;;
   *) exit 0 ;;
@@ -425,4 +425,24 @@ test_an_approval_that_cannot_be_recorded_exits_2() {
   [ "$CODE" = 2 ] && [[ $OUT == *"cannot record #12's approval"* ]] || fail "exit $CODE: $OUT"
   queued && fail "queued it anyway"
   true
+}
+
+test_new_work_voids_a_kept_approval_and_merging_the_base_does_not() {
+  setup_gate
+  mode none
+  hold "- hold: docs/ frozen"
+  printf '%s\n' '@@ -1,2 +1,2 @@' ' same' '-old' '+new' >"$T/gh/patch"
+  run_gate --approved 12
+  [ "$CODE" = 5 ] || fail "exit $CODE, not 5: $OUT"
+  hold
+  printf '%s\n' '@@ -1,2 +1,2 @@' ' same' '-old' '+newer' >"$T/gh/patch"
+  run_gate 12
+  [ "$CODE" = 3 ] && [[ $OUT == *"mode none, changed since its approval"* ]] || fail "new work kept the approval ($CODE): $OUT"
+  printf '%s\n' '@@ -9,2 +9,2 @@' ' moved' '-old' '+new' >"$T/gh/patch"
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "merging the base voided the approval ($CODE): $OUT"
+  run_gate --approved 12
+  : >"$T/gh/fail-files"
+  run_gate --approved 12
+  [ "$CODE" = 2 ] || fail "approved a change it could not read ($CODE): $OUT"
 }

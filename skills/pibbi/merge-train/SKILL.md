@@ -26,7 +26,8 @@ Under `/herr-nilsson`, `ready-gate.sh [--yes | --approved] <N>` (beside this fil
 applies the run's merge mode, with no model: an implementation session runs it on its own PR, and tingfinn's `e` runs
 it with `--yes`, the user's override of the mode and of a hold. `--approved` is the user's approval in a verify round: it answers the
 mode's question but never passes a hold, and the gate keeps it, so a later plain run needs no second yes, until the PR is
-queued or needs a new verify round. It reads the mode from `merge_mode.mode` in the decisions file,
+queued or needs a new verify round. New work on the PR voids it (`decide` then says `changed since its approval`); merging
+the base branch in does not. It reads the mode from `merge_mode.mode` in the decisions file,
 `<agent dir>/herr-nilsson/<owner_repo>.decisions.json` (no file or no mode counts as `none`). It prints one line whose
 first word is the outcome, and exits with that outcome's code:
 

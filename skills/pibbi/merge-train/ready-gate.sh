@@ -3,7 +3,7 @@
 #   ready-gate.sh [--yes | --approved] <pr>
 # Run from the repo's checkout. --yes is the user's override of the merge mode and of a hold (tingfinn's `e`); it never passes
 # needs-human or a PR that is not ready. --approved is the user's approval in a verify round: it answers the merge mode's
-# question, never a hold, and is kept in the train's state dir until the PR is queued or needs a new verify round. One stdout line, its first word the outcome, and an exit code:
+# question, never a hold, and is kept in the train's state dir until the PR is queued, needs a new verify round or changes what it adds or removes. One stdout line, its first word the outcome, and an exit code:
 #   0 queued #N      CI green, no unresolved thread, the mode allows it: `gh pr merge <N> --squash --auto` ran
 #   1 not-ready #N   lists the failing, pending or missing CI runs (ci-green.sh) and the unresolved thread count
 #   3 decide #N      mailed herr-nilsson-<repo> `decide: merge #N? …`: mode none, or safe-only and a risky path
@@ -56,6 +56,13 @@ files_of() {
     { echo "cannot list #$pr's files" >&2; exit 2; }
 }
 
+# change_of: a hash of what the PR adds and removes, file by file: new work changes it, merging the base branch does not.
+# GitHub sends no patch for a binary or very large file, so that file's blob counts instead.
+change_of() {
+  gh api --paginate "repos/$repo/pulls/$pr/files?per_page=100" --jq '.[] | [.filename, .previous_filename, .status,
+    (if .patch then [.patch | split("\n")[] | select(test("^[+-]"))] else .sha end)] | tojson' | sha256sum
+}
+
 # held_by HOLD FILES: exit 0 when the hold's text (after `- hold:`) covers one of FILES, one path a line
 held_by() {
   local words word f globs=()
@@ -89,10 +96,16 @@ view=$(gh pr view "$pr" --json title,url,headRefName,labels,closingIssuesReferen
 # The approval outlives this run: a red check or a hold may keep the PR off the queue for now.
 state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
 approval=$state/approved-$pr
-if [ $approved = 1 ]; then
-  { mkdir -p "$state" && : >"$approval"; } || { echo "cannot record #$pr's approval" >&2; exit 2; }
-elif [ -e "$approval" ]; then
-  approved=1
+changed=""
+if [ $approved = 1 ] || [ -e "$approval" ]; then
+  change=$(change_of) || { echo "cannot read #$pr's change" >&2; exit 2; }
+  if [ $approved = 1 ]; then
+    { mkdir -p "$state" && echo "$change" >"$approval"; } || { echo "cannot record #$pr's approval" >&2; exit 2; }
+  elif [ "$change" = "$(cat "$approval")" ]; then
+    approved=1
+  else
+    changed=", changed since its approval"
+  fi
 fi
 
 # Ready: CI green (ci-green.sh's rule) and no unresolved review thread.
@@ -153,6 +166,7 @@ if [ $yes = 0 ] && [ $approved = 0 ]; then
       ;;
     *) ask="mode ${mode}" ;;
   esac
+  ask=${ask:+$ask$changed}
 fi
 
 if [ -n "$ask" ]; then
