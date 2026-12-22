@@ -46,16 +46,17 @@ const MAX_DETAIL_CHARS = 100;
  * go first: a `:` mask can take a shell quote for a value's opening one and eat what they look for.
  * Then a quoted value under a `:`, before the bare masks; a bare key needs whitespace before its
  * quote, as in YAML. A block value's first line goes before the bare mask eats its `|` or `>`.
- * `Bearer` leaves a closing quote that JSON punctuation ends the word on.
+ * A command shape's bare value ends at a quote that closes its shell word or JSON string: before `,`,
+ * `}`, `]`, whitespace or the end. It runs through any other quote.
  * Clibbi's list is identical: change both together.
  */
 const SECRET_MASKS: Array<[RegExp, string]> = [
-	[/\bBearer\s+(?:[^\s"']+(["'][,}\]]+(?:\s|$))|\S+)/gi, "Bearer ***$1"],
+	[/\bBearer\s+(?:[^\s"']|["']+[^\s"',}\]])+/gi, "Bearer ***"],
 	[/(\/\/[^\s:/@]+):[^\s@/]+@/g, "$1:***@"],
 	[/\b(ghp_|gho_|ghs_|github_pat_|sk-|xox)[A-Za-z0-9_-]+/g, "$1***"],
-	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)=)("[^"]*"|'[^']*'|\S+)/gi, "$1***"],
-	[/(--password)(\s+|=)("[^"]*"|'[^']*'|\S+)/gi, "$1$2***"],
-	[/(^|\s)-p("[^"]*"|'[^']*'|\S+)/g, "$1-p***"],
+	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)=)("[^"]*"|'[^']*'|(?:[^\s"']|["']+[^\s"',}\]])+)/gi, "$1***"],
+	[/(--password)(\s+|=)("[^"]*"|'[^']*'|(?:[^\s"']|["']+[^\s"',}\]])+)/gi, "$1$2***"],
+	[/(^|\s)-p("[^"]*"|'[^']*'|(?:[^\s"']|["']+[^\s"',}\]])+)/g, "$1-p***"],
 	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)(?:\\?["'][ \t]*:\s*|[ \t]*:\s+))(\\"(?:\\\\\\.|\\\\|\\[^"\\\n]|[^"\\\n])*(?:\\")?|"(?:\\[\s\S]|[^"\\])*"|"[^\n]*|'(?:''|\\.|[^'\\])*'|'[^\n]*)/gi, "$1***"],
 	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)\\?["']\s*:\s*)[^\s"'\\{}\[\],][^\s,{}\[\]]*/gi, "$1***"],
 	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)(?:\\?["'])?[ \t]*:[ \t]+[|>][+\-0-9]*(?:[ \t]+#[^\n]*)?[ \t\r]*\n\s*)\S[^\n]*/gi, "$1***"],

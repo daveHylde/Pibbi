@@ -11,12 +11,12 @@ type secretMask struct{ pattern, flags, to string }
 
 // secretMasks is usage-stats.ts's SECRET_MASKS; a test fails when they differ.
 var secretMasks = []secretMask{
-	{`\bBearer\s+(?:[^\s"']+(["'][,}\]]+(?:\s|$))|\S+)`, "gi", "Bearer ***$1"},
+	{`\bBearer\s+(?:[^\s"']|["']+[^\s"',}\]])+`, "gi", "Bearer ***"},
 	{`(\/\/[^\s:/@]+):[^\s@/]+@`, "g", "$1:***@"},
 	{`\b(ghp_|gho_|ghs_|github_pat_|sk-|xox)[A-Za-z0-9_-]+`, "g", "$1***"},
-	{`([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)=)("[^"]*"|'[^']*'|\S+)`, "gi", "$1***"},
-	{`(--password)(\s+|=)("[^"]*"|'[^']*'|\S+)`, "gi", "$1$2***"},
-	{`(^|\s)-p("[^"]*"|'[^']*'|\S+)`, "g", "$1-p***"},
+	{`([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)=)("[^"]*"|'[^']*'|(?:[^\s"']|["']+[^\s"',}\]])+)`, "gi", "$1***"},
+	{`(--password)(\s+|=)("[^"]*"|'[^']*'|(?:[^\s"']|["']+[^\s"',}\]])+)`, "gi", "$1$2***"},
+	{`(^|\s)-p("[^"]*"|'[^']*'|(?:[^\s"']|["']+[^\s"',}\]])+)`, "g", "$1-p***"},
 	{`([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)(?:\\?["'][ \t]*:\s*|[ \t]*:\s+))(\\"(?:\\\\\\.|\\\\|\\[^"\\\n]|[^"\\\n])*(?:\\")?|"(?:\\[\s\S]|[^"\\])*"|"[^\n]*|'(?:''|\\.|[^'\\])*'|'[^\n]*)`, "gi", "$1***"},
 	{`([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)\\?["']\s*:\s*)[^\s"'\\{}\[\],][^\s,{}\[\]]*`, "gi", "$1***"},
 	{`([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)(?:\\?["'])?[ \t]*:[ \t]+[|>][+\-0-9]*(?:[ \t]+#[^\n]*)?[ \t\r]*\n\s*)\S[^\n]*`, "gi", "$1***"},
