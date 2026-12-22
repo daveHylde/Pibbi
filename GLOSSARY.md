@@ -1,6 +1,6 @@
 # Pibbi
 
-How agent work is shared out on David's machines: what may run at once, and in what order.
+How agent work is shared out on David's machines: what may run at once, in what order, and what its sessions tell each other.
 
 ## Language
 
@@ -50,3 +50,15 @@ What a session does with its **agent slot** when it waits for its subagents: the
 
 **Reserved slot**:
 The **agent slot** that belongs to a herr-nilsson alone, outside the machine's number.
+
+**Instruction**:
+A mail from herr-nilsson that tells a session to do, stop or wait with something, with its reason. It may point to what comes first, but never sets it.
+_Avoid_: Order (that is the calculated sequence of all waiting work), directive
+
+**Withdraw**:
+To take back a question before it is answered, with a reason. A withdrawn question has no answer: neither a yes nor a no.
+_Avoid_: Decline, cancel
+
+**Footprint**:
+The estimate of what a spec will touch: features, GUI areas, configuration, infrastructure and likely files. It is an estimate, not a promise.
+_Avoid_: Expected areas, scope
