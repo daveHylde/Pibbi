@@ -12,7 +12,8 @@
  * order, next and unnext here.
  *
  * An issue's Priority is its issue field named Priority, else the Priority field of its item on the board: the repo's
- * lowest-numbered open linked project (a user-owned repo has no issue fields). A repo with neither needs none. Exit 1: GitHub or
+ * lowest-numbered open linked project (a user-owned repo has no issue fields). A repo with neither needs none.
+ * Exit 1: GitHub or
  * a file could not be read whole, and no order is printed (a caller falls back to first come, first served); 2: usage.
  *
  * A parent is a spec when it is open and either labelled ready-for-agent (/to-spec labels every spec so) or started
