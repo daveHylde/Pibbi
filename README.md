@@ -1160,7 +1160,7 @@ reviewed tree snapshot and fork point), so a later
 task or session on that branch (a ship agent fixing CI review comments) does the same. A detached HEAD or the default branch gets no marker and
 is reviewed once per task. An explicit `/verify` ignores the marker and still
 reviews; it writes the marker only when the branch's earlier commits were
-reviewed too (or changed no non-test code since the last review), since `/verify` sees just the task's own work: otherwise the
+reviewed too (nothing a reviewer reads changed before the task since the last review), since `/verify` sees just the task's own work: otherwise the
 round is spent for the task's later `/verify` only, and `verify_gate` goes by
 the branch's last recorded review, or reviews the whole branch without one.
 A review counts only for the branch it was made on. A round that ends not verified keeps the review round
@@ -1170,29 +1170,30 @@ not reviewed from scratch every round. Each repo counts its own failing rounds t
 
 A **follow-up to the review** is reviewed too, on its own. The task and the
 marker keep the reviewed state, and a later `verify_gate` or `/verify` round
-sizes the diff since it: when non-test code changed, one CombinedReviewer reads that follow-up diff
-alone. Over `rereviewLines` lines (150 by default) the reviewers are sized over
+reads the diff since it: whatever changed, tests and docs included, one CombinedReviewer reads that follow-up
+diff alone. Over `rereviewLines` lines (150 by default) of non-test code (test
+files and docs do not count toward it) the reviewers are sized over
 it, as for a first review. The new state becomes the reviewed one. The report says
 which way it went: `re-reviewed (151 lines changed since the last review, over
-150)`, `reviewed earlier (no non-test code changed since)` or, with nothing
-changed at all, `reviewed earlier`. Test
-files, docs and lockfiles do not count, and neither does the default branch
-merged in or rebased onto since the review. When those changes conflict with
+150)`, `re-reviewed (only tests or docs changed since the last review)` or, with
+nothing to read (no change, or only lockfiles and `.pi` runtime state),
+`reviewed earlier`. A round whose check failed claims neither. The default branch
+merged in or rebased onto since the review is not part of the follow-up: a clean
+merge needs no new review. When its changes conflict with
 the reviewed state, the reviewer also reads what the resolution dropped of either
-side. If git cannot show that (a file changed on one side and deleted on the
+side, so a hand-resolved conflict is reviewed, in tests or docs too. If git cannot show that (a file changed on one side and deleted on the
 other, a binary file), or has pruned the reviewed state, the whole branch is
 reviewed again, as it is for a marker written before it kept that state. A
 workflow change under `.github/workflows/` gets both reviewers, whatever its
-size.
+size. If git cannot read the follow-up, the round is not verified.
 
 A `verify_gate` round whose check did not fail also says **what the reviewers
 were given beside the whole branch**, both as `git diff --shortstat` counts to
 the same working-tree snapshot: `reviewers got the whole branch: …`, or
 `reviewers got …; whole branch: …; the rest was reviewed earlier`, or, when only
-tests, docs or lockfiles changed since the review, `no reviewer read …; whole
-branch: …; the rest was reviewed earlier` (still a pass). If git cannot count
-either, or cannot read the diff since the last review, the round is not
-verified.
+lockfiles or `.pi` runtime state changed since the review, `no reviewer read …;
+whole branch: …; the rest was reviewed earlier` (still a pass, as in a first
+review). If git cannot count either, the round is not verified.
 
 **Prove it works** (`verify_gate` only): when the repo names a skill in
 `proveItWorks`, every `verify_gate` round whose check ran and passed also has
@@ -1248,7 +1249,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   runs. Read with `check`. A value that is not a positive number up to 35791
   (Node's timer limit, about 24 days) keeps 10 and the report says so. Reviewers have their own budget: 10 minutes plus one per 100 changed lines, up to 30.
 - `rereviewLines`: how many changed lines of non-test code since the branch's
-  review one reviewer may read alone; over it, a later `verify_gate` or
+  review one reviewer may take alone (tests and docs beside them do not count); over it, a later `verify_gate` or
   `/verify` round sizes the reviewers over that follow-up (default 150; `0`
   always does). Read with `check`, so
   the branch cannot raise it. The default comes from the session logs to

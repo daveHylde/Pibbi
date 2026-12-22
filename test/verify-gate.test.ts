@@ -331,7 +331,6 @@ test("repoReport: the round's status line per repo, and its full text with every
 		["unconfigured", { check: "unconfigured" }, "/r: Checks not verified (none configured) · CombinedReviewer clean"],
 		["docs only", { check: undefined }, "/r: CombinedReviewer clean"],
 		["spent", { reviewers: [], reports: {}, spent: true }, "/r: Checks pass · reviewed earlier"],
-		["spent, with the reason", { reviewers: [], reports: {}, spent: true, why: "reviewed earlier (no non-test code changed since)" }, "/r: Checks pass · reviewed earlier (no non-test code changed since)"],
 		["re-reviewed", { why: "re-reviewed (200 lines changed since the last review, over 150)" }, "/r: Checks pass · CombinedReviewer clean · re-reviewed (200 lines changed since the last review, over 150)"],
 		["prove", { skill: "prove-app", proveReport: "VERDICT: PASS" }, "/r: Checks pass · CombinedReviewer clean · Prove-it-works PASS"],
 		["deprecated", { deprecated: "quickTest" }, '/r: Checks pass · CombinedReviewer clean (`quickTest` is deprecated; set pibbi.verifyGate.check in .pi/settings.json, files arrive as "$@")'],
@@ -960,7 +959,7 @@ test("/verify posts findings per reviewer, verbatim and side by side; the next t
 	expect(report).toContain("#### StandardsReviewer\nReport of StandardsReviewer.\n- a.ts:1 — StandardsReviewer finding\nFINDINGS: 1");
 	expect(report).toContain("#### SpecReviewer\nReport of SpecReviewer.\n- a.ts:1 — SpecReviewer finding\nFINDINGS: 1");
 	expect(report).toContain("dismiss");
-	expect(report).toContain("verify_gate or /verify also reviews just the non-test code changed after this review (task_done does not)");
+	expect(report).toContain("verify_gate or /verify also reviews just what changed after this review, tests and docs included (task_done does not)");
 	await h.write("a.ts", lines(61)); // the fix
 	await h.taskDone();
 	expect([...h.spawned].sort()).toEqual(two); // no second review round
@@ -1513,7 +1512,7 @@ test("verify_gate re-reviews only the diff since the last review and only over 1
 	h.commit("tests only");
 	const testsOnly = await h.verifyGate();
 	expect(testsOnly).toContain("round 3: problems found");
-	expect(testsOnly).toContain("CombinedReviewer issues · re-reviewed (only tests or docs changed since the last review) · reviewers got 1 file changed, 400 insertions(+); whole branch: 2 files changed, 1050 insertions(+), 1 deletion(-); the rest was reviewed earlier");
+	expect(testsOnly).toContain("CombinedReviewer issues · re-reviewed (only tests or docs changed since the last review) · reviewers got 1 file changed, 400 insertions(+); whole branch: 2 files changed, 1049 insertions(+), 1 deletion(-); the rest was reviewed earlier");
 	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer", "CombinedReviewer"]); // one, whatever its size
 	expect(reviewedDiff(h, "CombinedReviewer")).toEqual([fixed, headTree(h)]);
 	const unchanged = await h.verifyGate(); // that state is the reviewed one now
@@ -1548,7 +1547,7 @@ test("a docs-only follow-up gets one CombinedReviewer; a lockfile-only one passe
 	expect(await h.verifyGate()).toContain("CombinedReviewer clean · re-reviewed (only tests or docs changed since the last review)");
 	expect(h.spawned).toEqual(["CombinedReviewer"]);
 	await h.newTask();
-	expect(await h.verifyGate()).toContain("reviewed earlier · reviewers got");
+	expect(await h.verifyGate()).toContain("Checks pass · reviewed earlier\n");
 	expect(h.spawned.length).toBe(1);
 	await h.newTask();
 	await h.write("bun.lock", "l\n");
@@ -1699,6 +1698,7 @@ test("a round whose check failed does not claim an earlier review, in verify_gat
 	const out = await h.verifyGate();
 	expect(out).toContain("Checks FAIL (exit 1)");
 	expect(out).not.toContain("reviewed earlier");
+	await h.write("a.ts", "4\n");
 	await h.taskDone();
 	expect(h.messages.at(-1)).toContain("Checks FAIL (exit 1)");
 	expect(h.messages.at(-1)).not.toContain("reviewed earlier");

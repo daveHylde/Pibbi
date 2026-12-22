@@ -72,17 +72,17 @@ export const PROVE_KEY = "pibbi.verifyGate.proveItWorks";
 export const TIMEOUT_KEY = "pibbi.verifyGate.checkTimeoutMinutes";
 export const REREVIEW_KEY = "pibbi.verifyGate.rereviewLines";
 // A branch's review round is spent once reviewed; a later reviewing round re-reviews the diff since that review
-// when it changed non-test code (`followUpLines`): one reviewer up to this many lines, over it sized like a first review. Picked from pibbi-stats (session logs to
+// when it changed anything reviewable: one reviewer up to this many lines of non-test code (`followUpLines`), over it sized like a first review. Picked from pibbi-stats (session logs to
 // 2026-12-16): after 275 review rounds the main session's later edits to non-test code had median 0, p90 102, p95 177
 // lines; over 150 were about 6% of them (16 of 275).
 export const REREVIEW_LINES = 150;
 
-// Test files: their lines do not count toward a re-review. C#'s `FooTests.cs`/`FooTest.cs` by their capital T
+// Test files: their lines do not count toward the re-review threshold. C#'s `FooTests.cs`/`FooTest.cs` by their capital T
 // (case-sensitive), so `Latest.cs` or `Contest.cs` stay code.
 const TEST = /(^|\/)(tests?|__tests__)\/|\.tests?\/|[._-](test|spec)\.\w+$/i;
 const CS_TEST = /Tests?\.cs$/;
-// The changed lines of code files that are not tests: what a follow-up diff is sized by. A file git counts no lines for
-// (binary, mode change, new empty file) counts as one, so it is reviewed too. A workflow is never a test, whatever its name (`e2e-test.yml`).
+// The changed lines of code files that are not tests: what a follow-up diff is held against the threshold by. A file git counts no lines for
+// (binary, mode change, new empty file) counts as one. A workflow is never a test, whatever its name (`e2e-test.yml`).
 export const followUpLines = (diff: FileChange[]): number =>
 	diff.filter(({ file }) => isCode(file) && (WORKFLOW.test(file) || (!TEST.test(file) && !CS_TEST.test(file)))).reduce((n, c) => n + Math.max(c.lines, 1), 0);
 
@@ -368,7 +368,7 @@ export const provePrompt = (skill: string, s: ReviewScope): string =>
 
 // One repo's part of a round: `line` for the collapsed summary, `text` with a failing check's output and each report verbatim
 // under its own heading, never merged or reranked. `spent`: the review round went earlier, so this one ran checks only.
-// `why`: why this round re-reviewed, or skipped a re-review (with the follow-up's size), in place of "reviewed earlier".
+// `why`: why this round re-reviewed, in place of "reviewed earlier".
 // `coverage`: what the reviewers were given beside the whole branch, or why that is unknown.
 // `deprecated`: the legacy config key in use, named on the line too, since a passed round posts only the summary.
 export function repoReport(r: {
@@ -408,7 +408,7 @@ export const overall = (verdicts: Verdict[]): Verdict =>
 	verdicts.includes("problems found") ? "problems found" : verdicts.includes("not verified") ? "not verified" : "passed";
 
 // What follows a round: done, back to the agent to fix, stop at the round cap, or report what could not be verified.
-// Reviewer findings always go back once (a task gets one review round; later rounds review only the non-test code changed since); a failing
+// Reviewer findings always go back once (a task gets one review round; later rounds review only what changed since); a failing
 // check loops back until it passes or CHECK_ROUNDS rounds have failed it, then the gate hands over to the user.
 // `failedRounds`: the rounds whose check or prove-it-works stage failed, this one included.
 export function nextStep(verdict: Verdict, failedRounds: number, checkFailed = false): "done" | "fix" | "stop" | "not verified" {
