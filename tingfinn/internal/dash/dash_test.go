@@ -608,7 +608,9 @@ func TestDashMessageGoesToHerrNilssonOnly(t *testing.T) {
 }
 
 // M names the selected row, so herr-nilsson knows which task the user asks
-// about without the user retyping it; a answers go to herr-nilsson too.
+// about without the user retyping it. An a answer goes to the session whose tab
+// the item names, and herr-nilsson is told; to herr-nilsson alone when no
+// session has that tab.
 func TestDashMessageAboutRow(t *testing.T) {
 	m, _, h := overviewTest(t)
 	selectRow(t, m, "#43 CI ✗")
@@ -632,8 +634,43 @@ func TestDashMessageAboutRow(t *testing.T) {
 	key(t, m, "a")
 	key(t, m, "yes")
 	key(t, m, "ctrl+s")
-	if !h.has("agent prompt herr-nilsson-r user answers ▶ kid-a: approve the schema\n\nyes") {
-		t.Errorf("a did not reach herr-nilsson: %v", h.calls)
+	for _, want := range []string{
+		"agent prompt kid-a user answers ▶ kid-a: approve the schema\n\nyes",
+		"agent prompt herr-nilsson-r user answers ▶ kid-a: approve the schema (also sent to kid-a)\n\nyes",
+	} {
+		if !h.has(want) {
+			t.Errorf("a did not send %q: %v", want, h.calls)
+		}
+	}
+	if s := screenText(m); !strings.Contains(s, "answer sent to kid-a and herr-nilsson-r") {
+		t.Errorf("a does not say where it went:\n%s", s)
+	}
+	m.ov.doc.Waiting = []nilsson.Waiting{{Tab: "you: rotate keys", What: "rotate now?"}}
+	m.ovRebuild()
+	selectRow(t, m, "rotate now?")
+	key(t, m, "a")
+	key(t, m, "no")
+	key(t, m, "ctrl+s")
+	if !h.has("agent prompt herr-nilsson-r user answers ▶ you: rotate keys: rotate now?\n\nno") {
+		t.Errorf("a on a tab no session has did not reach herr-nilsson: %v", h.calls)
+	}
+}
+
+// The answer to another session's item lands in its inbox, and herr-nilsson's
+// copy in his.
+func TestDashAnswerInboxes(t *testing.T) {
+	m, _, h := overviewTest(t)
+	kid, hn := claimBox(t, "kid-a"), claimBox(t, "herr-nilsson-r")
+	selectRow(t, m, "approve the schema")
+	key(t, m, "a")
+	key(t, m, "yes")
+	key(t, m, "ctrl+s")
+	inboxHolds(t, kid, "user answers ▶ kid-a: approve the schema\n\nyes")
+	inboxHolds(t, hn, "user answers ▶ kid-a: approve the schema (also sent to kid-a)\n\nyes")
+	for _, c := range h.calls {
+		if strings.HasPrefix(c, "agent prompt") {
+			t.Errorf("typed into a pane: %s", c)
+		}
 	}
 }
 

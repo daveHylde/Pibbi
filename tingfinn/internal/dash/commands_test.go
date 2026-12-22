@@ -130,15 +130,25 @@ func TestWaitingAddRefusesWhatTheUserCannotActOn(t *testing.T) {
 	}
 }
 
+// No question for the user sits in herr-nilsson's own tab, a dialog open in it
+// or not.
+func TestWaitingAddRefusesHerrNilssonsOwnTab(t *testing.T) {
+	for _, screen := range []string{"", openDialog} {
+		b := newBoard(t, cmdHerdr{screens: map[string]string{"herr-nilsson-r": screen}})
+		b.refused("it is herr-nilsson's own tab: the question opens in the tab of the session that owns the work",
+			"waiting", "add", "--tab", "[1] herr-nilsson-r", "--action", "Answer")
+	}
+}
+
 func TestWaitingAddTakesATabWithSomethingForTheUser(t *testing.T) {
 	b := newBoard(t, cmdHerdr{})
-	// A dialog, a blocked agent, herr-nilsson's own tab and a wizard tab.
-	for i, tab := range []string{"ask", "stuck", "herr-nilsson-r", "wizard:keys"} {
+	// A dialog, a blocked agent and a wizard tab.
+	for i, tab := range []string{"ask", "stuck", "wizard:keys"} {
 		b.ok("waiting", "add", "--tab", tab, "--action", fmt.Sprintf("a%d", i))
 	}
 	b.ok("waiting", "add", "--tab", "[3] ask", "--action", "first", "--at", "1", "--urgency", "red", "--issue", "7",
 		"--unblocks", "spec7-owner", "--what", "approve the schema", "--pr", "43", "--mail", "spec7 schema")
-	if got := b.actions(); got != "first,a0,a1,a2,a3" {
+	if got := b.actions(); got != "first,a0,a1,a2" {
 		t.Fatalf("waiting = %s", got)
 	}
 	d := b.doc()

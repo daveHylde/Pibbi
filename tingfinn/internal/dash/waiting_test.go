@@ -415,14 +415,14 @@ func (p *promptTest) model(t *testing.T) (*Model, *waitTestHerdr) {
 }
 
 // An item is ready while its tab has a question, a dialog or a prompt open;
-// without one it goes dimmed to the bottom, and comes back once there is one. A
-// decision in herr-nilsson's own tab is ready though its agent is idle.
+// without one it goes dimmed to the bottom, and comes back once there is one.
+// One naming herr-nilsson's own tab is never ready: no question sits there.
 func TestWaitingReadyOnlyWithAnOpenPrompt(t *testing.T) {
 	p := &promptTest{screen: "thinking…", wchan: "do_wait", status: "working"}
 	m, _ := p.model(t)
 	s := screenText(m)
 	at := func(x string) int { return strings.Index(s, x) }
-	if !strings.Contains(s, "▶ Waiting on you · 1") || !strings.Contains(s, "  Unknown urgency") || at("not ready:") < 0 || at("○ Run the database") < at("not ready:") || at("○ Sign in") < 0 || at("○ Answer 3") < 0 {
+	if at("○ Unknown urgency") < 0 || at("not ready:") < 0 || at("○ Run the database") < at("not ready:") || at("○ Sign in") < 0 || at("○ Answer 3") < 0 {
 		t.Fatalf("nothing is open, yet:\n%s", s)
 	}
 	selectRow(t, m, "Sign in to staging")
@@ -431,12 +431,18 @@ func TestWaitingReadyOnlyWithAnOpenPrompt(t *testing.T) {
 		t.Errorf("the full text does not say why:\n%s", s)
 	}
 	key(t, m, "x")
+	selectRow(t, m, "Unknown urgency")
+	key(t, m, "i")
+	if s := screenText(m); !strings.Contains(s, "it is herr-nilsson's own tab") {
+		t.Errorf("the full text does not say why:\n%s", s)
+	}
+	key(t, m, "x")
 
 	p.screen = " → OK\n   Abort\n\n ↑↓ navigate  enter select  escape/ctrl+c cancel\n\n────\n opus\n"
 	p.wchan, p.status = "wait_woken", "blocked"
 	drive(t, m, m.ovLoad(true, false))
 	s = screenText(m)
-	for _, want := range []string{"▶ Waiting on you · 5", "● Run the database", "● Sign in", "● Answer 3"} {
+	for _, want := range []string{"▶ Waiting on you · 4", "● Run the database", "● Sign in", "● Answer 3", "○ Unknown urgency"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
