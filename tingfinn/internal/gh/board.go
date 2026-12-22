@@ -14,10 +14,13 @@ const projectsQuery = `query($owner:String!,$name:String!){repository(owner:$own
 	`projectsV2(first:20,orderBy:{field:NUMBER,direction:ASC}){nodes{number closed}}}}`
 
 const boardQuery = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){` +
-	`projectV2(number:$number){items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{` +
+	`issueFields(first:50){nodes{... on IssueFieldSingleSelect{name}}} ` +
+	// A project is never asked for one field by name, which fails on some boards: its fields are listed.
+	`projectV2(number:$number){fields(first:50){nodes{... on ProjectV2SingleSelectField{name}}} items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{` +
 	`fieldValueByName(name:"Priority"){... on ProjectV2ItemFieldSingleSelectValue{name}} content{... on Issue{` +
 	`number title state repository{nameWithOwner} parent{number} subIssuesSummary{total completed} ` +
-	`labels(first:100){nodes{name}} blockedBy(first:50){nodes{number state repository{nameWithOwner}}} subIssues(first:50){nodes{number title state}} ` +
+	`labels(first:100){nodes{name}} blockedBy(first:50){nodes{number state repository{nameWithOwner}}} subIssues(first:50){nodes{number title state ` +
+	`issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue{name field{... on IssueFieldSingleSelect{name}}}}}}} ` +
 	`issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue{name field{... on IssueFieldSingleSelect{name}}}}}}}}}}}}`
 
 type labels struct {
@@ -61,19 +64,48 @@ type boardIssue struct {
 	} `json:"blockedBy"`
 	SubIssues struct {
 		Nodes []struct {
-			Number int    `json:"number"`
-			Title  string `json:"title"`
-			State  string `json:"state"`
+			Number           int         `json:"number"`
+			Title            string      `json:"title"`
+			State            string      `json:"state"`
+			IssueFieldValues fieldValues `json:"issueFieldValues"`
 		} `json:"nodes"`
 	} `json:"subIssues"`
-	IssueFieldValues struct {
-		Nodes []struct {
-			Name  string `json:"name"`
-			Field struct {
-				Name string `json:"name"`
-			} `json:"field"`
-		} `json:"nodes"`
-	} `json:"issueFieldValues"`
+	IssueFieldValues fieldValues `json:"issueFieldValues"`
+}
+
+type fieldValues struct {
+	Nodes []struct {
+		Name  string `json:"name"`
+		Field struct {
+			Name string `json:"name"`
+		} `json:"field"`
+	} `json:"nodes"`
+}
+
+// priority is the issue field Priority's value; "" when unset.
+func (v fieldValues) priority() string {
+	for _, n := range v.Nodes {
+		if n.Field.Name == "Priority" {
+			return n.Name
+		}
+	}
+	return ""
+}
+
+// fields is a list of issue or project fields.
+type fields struct {
+	Nodes []struct {
+		Name string `json:"name"`
+	} `json:"nodes"`
+}
+
+func (f fields) priority() bool {
+	for _, n := range f.Nodes {
+		if n.Name == "Priority" {
+			return true
+		}
+	}
+	return false
 }
 
 // PriorityBoard reads the project's issue items, in pages of 100: each of
@@ -98,8 +130,10 @@ func (c *Client) PriorityBoard(ctx context.Context) ([]forge.Issue, error) {
 	for {
 		var data struct {
 			Repository struct {
-				ProjectV2 *struct {
-					Items struct {
+				IssueFields fields `json:"issueFields"`
+				ProjectV2   *struct {
+					Fields fields `json:"fields"`
+					Items  struct {
 						PageInfo struct {
 							HasNextPage bool   `json:"hasNextPage"`
 							EndCursor   string `json:"endCursor"`
@@ -125,12 +159,13 @@ func (c *Client) PriorityBoard(ctx context.Context) ([]forge.Issue, error) {
 		if p == nil {
 			return nil, errors.New("project " + strconv.Itoa(c.Project) + " not found for " + c.Repo)
 		}
+		field := data.Repository.IssueFields.priority() || p.Fields.priority()
 		for _, n := range p.Items.Nodes {
 			b := n.Content
 			if b == nil || b.Number == 0 || c.Repo != "" && b.Repository.NameWithOwner != c.Repo {
 				continue
 			}
-			i := forge.Issue{Number: b.Number, Title: b.Title, Open: b.State == "OPEN",
+			i := forge.Issue{Number: b.Number, Title: b.Title, Open: b.State == "OPEN", PriorityField: field,
 				Done: b.SubIssuesSummary.Completed, Total: b.SubIssuesSummary.Total, Labels: b.Labels.names()}
 			if b.Parent != nil {
 				i.Parent = b.Parent.Number
@@ -145,17 +180,14 @@ func (c *Client) PriorityBoard(ctx context.Context) ([]forge.Issue, error) {
 				}
 				i.Blockers = append(i.Blockers, ref)
 			}
-			for _, v := range b.IssueFieldValues.Nodes {
-				if v.Field.Name == "Priority" {
-					i.Priority = v.Name
-				}
-			}
+			i.Priority = b.IssueFieldValues.priority()
 			if v := n.FieldValueByName; i.Priority == "" && v != nil {
 				i.Priority = v.Name
 			}
 			for _, s := range b.SubIssues.Nodes {
 				i.Subs = append(i.Subs, s.Number)
-				subs = append(subs, forge.Issue{Number: s.Number, Title: s.Title, Open: s.State == "OPEN", Parent: b.Number})
+				subs = append(subs, forge.Issue{Number: s.Number, Title: s.Title, Open: s.State == "OPEN", Parent: b.Number,
+					Priority: s.IssueFieldValues.priority(), PriorityField: field})
 			}
 			add(i)
 		}

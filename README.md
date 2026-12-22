@@ -978,7 +978,10 @@ herr-nilsson's rules and pauses live in a standing orders file
 (`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that `capacity.sh`, and with
 it the dispatcher, holds on (`- pause:`), so a pause needs no mail. A spec you
 grilled starts by itself, in Priority order; `- hold-spec: #<n> <why>` there
-holds that one. The
+holds that one. An
+issue's Priority, for the dispatcher and the daily Priority card, is its issue
+field `Priority`, else the `Priority` field of its item on the repo's project
+board, so a user-owned repo, which has no issue fields, works too. The
 dispatcher tells each session it starts or restarts to read it first.
 `skills/pibbi/herr-nilsson/ci-watch.sh <pr>` waits for the checks of the PR's
 current head in the background (green only once every check and run on it has
