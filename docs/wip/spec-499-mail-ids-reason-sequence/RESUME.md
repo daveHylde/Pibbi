@@ -30,7 +30,7 @@
 ## State
 
 - Done: #500
-- In progress: #501 (branch `501-unread-mail-first`)
+- Done: #501
 - Done: #502
 - In progress: #506 (branch `506-sequence-follows-code`)
 - In progress: #493 (branch `493-open-questions-by-id`)
