@@ -454,7 +454,6 @@ func TestWaitingReadyOnlyWithAnOpenPrompt(t *testing.T) {
 // grace, and again only when it was ready in between.
 func TestWatchMailsAnItemThatIsNotReadyOnce(t *testing.T) {
 	m, _, h, now := watchModel(t)
-	m.ov.doc.Plan = nil
 	m.ov.others, m.ov.othersOld = map[string][]nilsson.Tab{"": {}, "Remote": {}}, nil
 	m.ov.doc.Waiting = []nilsson.Waiting{{Action: "Sign in", Tab: "#3200 Idle one"}, {Action: "Lost", Tab: "gone tab"}, {Action: "Bare"}, {Action: "Bare"}, {Action: "Far", Tab: "far tab", Machine: "Remote"}}
 	last := &m.ov.tabs[""][len(m.ov.tabs[""])-1]

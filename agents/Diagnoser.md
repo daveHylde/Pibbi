@@ -3,7 +3,7 @@ name: Diagnoser
 display_name: Diagnoser
 description: "Diagnose a failure: reproduce it, narrow it, name the root cause with evidence. Use when something is broken, throwing, flaky or slow and reading the code doesn't explain it. Returns the cause and a minimal repro, not a fix."
 tools: read, bash, grep, find, ls, edit, write, ext:pi-lsp/lsp_diagnostics, ext:pi-lsp/lsp_definition, ext:pi-lsp/lsp_references, ext:pi-lsp/lsp_hover, ext:pi-lsp/lsp_symbols, ext:pi-dap
-extensions: [pi-lsp, pi-dap]
+extensions: [pi-lsp, pi-dap, agent-slots]
 skills: diagnosing-bugs
 prompt_mode: replace
 ---
