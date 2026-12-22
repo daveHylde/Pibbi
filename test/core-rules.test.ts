@@ -165,10 +165,20 @@ test("the retro-notes rule ships only with pibbi.retroNotes set to true or an ol
 	expect(text.includes("flush")).toBe(false);
 });
 
+test("every session sets sequence as a link and checks what a live change deletes before it (#506)", () => {
+	const body = CORE_RULES.find((rule) => rule.id === "live-changes")?.body ?? "";
+	for (const part of [
+		"Needed sequence → at once set a blocked-by link (reason commented on it) or PR merge order (herr-nilsson's: mail `decide:`); mail only points to it.",
+		"Right before a live change, recheck blockers and locks, preview deletes and replacements (plan, diff, dry run); unnamed by ticket or instruction → stop, report. No preview → say so first.",
+	])
+		expect(body.includes(part)).toBe(true);
+	expect(SUBAGENT_RULES.has("live-changes")).toBe(true);
+});
+
 test("a subagent carries only the rules about doing the work", () => {
 	const tags = run('Parent.\n\n<active_agent name="general-purpose"/>\n\nTask.');
-	expect(tags.sort()).toEqual(["pibbi_process_waits", "pibbi_smallest_change", "pibbi_user_input", "pibbi_worktree_changes"]);
-	expect([...SUBAGENT_RULES].sort()).toEqual(["process-waits", "smallest-change", "user-input", "worktree-changes"]);
+	expect(tags.sort()).toEqual(["pibbi_live", "pibbi_process_waits", "pibbi_smallest_change", "pibbi_user_input", "pibbi_worktree_changes"]);
+	expect([...SUBAGENT_RULES].sort()).toEqual(["live-changes", "process-waits", "smallest-change", "user-input", "worktree-changes"]);
 });
 
 test("a custom system prompt without the subagent marker is the main session", () => {
