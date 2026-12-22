@@ -20,13 +20,14 @@
 ## State
 
 - Done: #438 (merged here)
-- In progress: #439 (order merged here; follow-up in the same worktree: Priority from the project board, locked mark writes)
+- Done: #439, with its follow-up (merged here)
 - In progress: #440 (worktree 440-heavy-order; the script itself in dotfiles)
-- Not started: #441 (explored: an extension can do it, see 441-findings.md; builds on #438; starts with a spike on the running pi, whose source was not readable)
-- Not started: #442, #443
+- In progress: #441 (worktree 441-agent-slots): test of the hook points on the running pi first; the build waits for #440's line
+- In progress: #443 (worktree 443-named-locks)
+- Not started: #442 (after #441)
 - Waits for #408: #445. Waits for #408 and #468: #444. Then #446
-- In progress: #462, board columns (worktree 462-board-columns): a PR of its own on #421's branch, merged right after #421. David sees a picture first (`waiting:` mail)
-- In progress: #472, tingfinn reads Priority from the project board (worktree 472-project-priority): a PR of its own on #421's branch
+- Built: #462, board columns, draft PR #473. David approved the picture on 22 December: merge right after #421, once green and through the verify gate
+- Built: #472, tingfinn reads the project board's Priority, draft PR #474: merge right after #421, through the verify gate. Checked live on Pibbi and Jobbi
 
 ## Rulings
 
@@ -45,3 +46,5 @@
 - Priority is read from the issue field, else from the item on the repo's lowest-numbered open linked project (Pibbi has only the project field). #439 does it for the order; spec408-owner is asked to do dispatch.sh. The board is private: no ids or contents in the repo.
 - A spec ticket's own Priority does not lift its spec unless it blocks work outside it (the spec, read literally). Priority does not cross repos through blockers.
 - The waiting line and its ranking are built once, in #440, for heavy and agents; #441 uses it.
+- GitHub fails on Jobbi when a project is asked for its Priority field by name (`projectV2.field(name:)`): list the fields. `fieldValueByName` on an item works.
+- #473 and #474 sit on #421's branch: once #421 is squashed into main, merge main in, set the base to main and run the gate on their own diff.
