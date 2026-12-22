@@ -57,7 +57,9 @@ now() { date +%s; }
 
 if [ "${1:-}" = --wait ]; then
   [[ ${2:-} =~ $num ]] && [[ ${3:-270} =~ $num ]] && [ $# -le 3 ] || usage
-  pr=$2 why="" try=$dir/ci-$2.wait
+  pr=$2 why=""
+  try=$(mktemp "$dir/ci-$pr.XXXXXX") || exit 2
+  trap 'rm -f "$try"' EXIT
   # A result for an older head is a leftover: the watch for the one just pushed has yet to replace it.
   finished() {
     why=""
@@ -78,10 +80,9 @@ if [ "${1:-}" = --wait ]; then
   while :; do
     finished && break
     left=$((deadline - $(now)))
-    [ "$left" -gt 0 ] || { rm -f "$try"; [ -z "$why" ] || echo "$why" >&2; exit 3; }
+    [ "$left" -gt 0 ] || { [ -z "$why" ] || echo "$why" >&2; exit 3; }
     sleep $((left < 10 ? left : 10))
   done
-  rm -f "$try"
   cat "$dir/ci-$2.exit" "$dir/ci-$2.err" 2>/dev/null
   exit 0
 fi
@@ -90,9 +91,12 @@ fi
 pr=$1
 mail="$(dirname "$0")/mail.sh"
 exit_file=$dir/ci-$pr.exit
-err=$dir/ci-$pr.err
-try=$dir/ci-$pr.try
-rm -f "$exit_file" "$err" "$dir/ci-$pr.head"
+# The newest watch of a PR owns its result files; an older one finishes without writing them or mailing.
+owner=$dir/ci-$pr.pid
+echo $$ >"$owner"
+rm -f "$exit_file" "$dir/ci-$pr.err" "$dir/ci-$pr.head"
+err=$(mktemp "$dir/ci-$pr.XXXXXX") && try=$(mktemp "$dir/ci-$pr.XXXXXX") || exit 2
+trap 'rm -f "$err" "$try"' EXIT
 
 box=""
 if [ -n "${HERDR_PANE_ID:-}" ]; then
@@ -153,7 +157,8 @@ watch() {
 head=""
 watch
 rc=$?
-rm -f "$try"
+[ "$(cat "$owner")" = $$ ] || exit 0
+mv "$err" "$dir/ci-$pr.err"
 [ -z "$head" ] || echo "$head" >"$dir/ci-$pr.head"
 echo "$rc" >"$exit_file"
 
@@ -161,7 +166,7 @@ echo "$rc" >"$exit_file"
 if [ "$rc" = 0 ]; then
   msg="ci #$pr: green"
 else
-  last=$(grep -v '^[[:space:]]*$' "$err" | tail -n 1)
+  last=$(grep -v '^[[:space:]]*$' "$dir/ci-$pr.err" | tail -n 1)
   msg="ci #$pr: red (exit $rc)${last:+: $last}"
 fi
 bash "$mail" send "$box" "$msg"
