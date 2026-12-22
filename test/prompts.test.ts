@@ -199,7 +199,7 @@ test("herr-nilsson's mail is decide, waiting, stuck, progress and done from sess
 	assert.match(HN("SKILL"), /From tingfinn, a problem of a tab or session \(Roll call\): `unaccounted tab …`, `tab … waits on the user …`, `not ready in Waiting on you …`, `idle …`, `agent gone …`, `finished …`, `stopped …`, `stuck …`, `undecided …`, `unread mail …`, and `incident: stalled …`/);
 	assert.doesNotMatch(body, /new agent <name> in <tab>/);
 	assert.match(HN("SKILL"), /From the ready gate, `decide: merge #N\?`/);
-	assert.match(HN("SKILL"), /From the merge train, `merged #N` and `pulled #N` for a PR no session owns: its owner is you/);
+	assert.match(HN("SKILL"), /From the merge train, `merged #N`, `pulled #N` and `your turn #N` for a PR no session owns: its owner is you/);
 	assert.match(HN("SKILL"), /`incident:` from anyone/);
 	assert.match(HN("SKILL"), /Routine events \(merges, starts, restarts, cleanups\) stay with the code and on the board; nobody mails them to you/);
 	assert.match(HN("SKILL"), /\*\*You tell the user only what has CEO value\*\*/);
@@ -306,10 +306,8 @@ test("herr-nilsson takes the user through their queue one item at a time and lea
 
 test("herr-nilsson starts tingfinn beside it with the merge train and the dispatcher, and no other orchestrator", () => {
 	const body = HN();
-	assert.match(HN("start"), /tf=\$\(herdr pane split \$HERDR_PANE_ID --direction right --ratio 0\.5 --cwd <checkout> --no-focus \| jq -r \.result\.pane\.pane_id\)/);
-	assert.match(HN("start"), /herdr pane rename "\$tf" tingfinn/);
+	assert.match(HN("start"), /run `<skill dir>\/board-up\.sh \$HERDR_PANE_ID` from the repo's checkout, in the background/);
 	assert.match(HN("start"), /Run `<skill dir>\/\.\.\/\.\.\/\.\.\/tingfinn\/build\.sh`/);
-	assert.match(HN("start"), /herdr pane run "\$tf" "<dash> --decisions <agent dir>\/herr-nilsson\/<owner_repo>\.decisions\.json --sessions <agent dir>\/herr-nilsson\/<owner_repo>\.sessions\.json --train <merge-train skill dir>\/merge-train\.sh --dispatch <skill dir>\/dispatch\.sh"/);
 	assert.match(HN("start"), /A pane labelled `dashboard`, or one running `nilsson-dash` \(the old layout\), or a tingfinn without `--dispatch` → quit it first/);
 	assert.doesNotMatch(body, /herdr agent start [a-z-]+-<repo>|direction down/);
 	assert.ok(!fs.existsSync(new URL("../skills/pibbi/herr-nilsson/overview.sh", import.meta.url)), "overview.sh is retired");

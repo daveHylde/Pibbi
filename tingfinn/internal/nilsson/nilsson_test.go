@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -119,6 +120,17 @@ func TestLoadTrainLock(t *testing.T) {
 	}
 	if tr, _, _ := LoadTrain(path); !tr.Running {
 		t.Fatal("held lock reports stopped")
+	}
+	// A killed train or a reboot leaves the file saying running, and its pid may
+	// be another process's by now: down, and known to have gone without a word.
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"version":1,"running":true,"pid":%d}`, os.Getpid())), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if tr, _, _ := LoadTrain(path); tr.Running || !tr.Left {
+		t.Fatalf("running = %v, left = %v after its train went", tr.Running, tr.Left)
 	}
 }
 
@@ -393,5 +405,14 @@ func TestWaitingFields(t *testing.T) {
 	w := d.Waiting
 	if len(w) != 2 || w[0].Tab != "kid" || w[0].Urgency != "red" || w[0].Issue != 7 || w[0].Text() != "Sign in" || w[1].Text() != "old item" {
 		t.Errorf("waiting = %+v", w)
+	}
+}
+
+func TestBootTime(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("reads /proc/stat")
+	}
+	if b := BootTime(); b.IsZero() || !b.Before(time.Now()) {
+		t.Errorf("boot time = %v", b)
 	}
 }

@@ -46,6 +46,7 @@
       "./extensions/jev.ts",
       "./extensions/review-push-guard.ts",
       "./extensions/herr-nilsson-guard.ts",
+      "./extensions/herr-nilsson-board.ts",
       "./extensions/wizard/index.ts",
       "./vendor/pi-lsp/index.ts",
       "./vendor/pi-dap/index.ts",

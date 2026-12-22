@@ -24,8 +24,11 @@ it by hand.
   lowest-numbered open linked project.
 - `--train <path>/merge-train.sh` makes the dashboard run the repo's merge train itself, reporting each PR to
   its owning session, else to herr-nilsson (`herr-nilsson-<repo>`); start it from the repo's checkout. The train starts with the dashboard, or, while another train holds the repo's lock,
-  once that one stops. After an early exit it restarts 30 s later; after its own 12 h stop it stays stopped. Killing
-  the train by hand therefore only restarts it. Three refusals in a row (exit 2, such as `gh` failing) end it. Its
+  once that one stops. After an early exit it restarts 30 s later, and after its own 12 h stop a new one starts
+  at once, so killing the train by hand only restarts it. A train that refuses to start (exit 2, such as `gh`
+  failing) is tried 30 s later, after three refusals in a row every 5 minutes; one that cannot start at all, every 5
+  minutes. It is never given up on. While it is down, the board says since when, why and when the next try is (see
+  Pull requests). Its
   output goes to `train.log` in its state dir. Quitting the dashboard stops it. `e` runs `ready-gate.sh` from beside the same script; without
   `--train`, `e` says so and does nothing.
 - `--dispatch <path>/dispatch.sh` (herr-nilsson's, beside its skill; needs `--decisions` and `--sessions`) makes the
@@ -98,14 +101,20 @@ about 90 columns the cards sit side by side (one to a row when very narrow) with
   `failure`, `timed_out` or `startup_failure` run under 24h old whose workflow has not run again since on the same PR,
   else branch), then slow, queued and running runs (oldest first). Each reads its mark, how long it has run (queued:
   waited; failed: took), when it started (queued: was queued), `queued`/`failed`, the workflow and its `#<PR>` (a
-  merge-queue run's PR from its branch), else its branch. A run is slow past twice the median of its workflow's
+  merge-queue run's PR from its branch), else its branch. A failed run on `main` with no PR reads `run on main
+  failed: <workflow>`, so it is not taken for the train's state. A run is slow past twice the median of its workflow's
   successful runs in view (at least 5m; 30m when none finished); a run queued 5m or more turns yellow. It costs one
   REST call per GitHub refresh (`actions/runs`, the 50 newest runs: on a busy repo that is the last half hour or so)
   and keeps the last result between refreshes; a failed call shows `✘ error` and why. GitHub only: a Gitea backend
   would need its own runs call.
 - **Pull requests**: every open PR, under two lines of status. The heading counts them and shows the merge train
   (`● train` running, `■ train stopped`, `○ no train yet`, `✘ train:` and the error when its state cannot be read) and the merge mode (`all` green, `safe-only` yellow, `none`
-  red). The line below counts `⇶` queued, `◐` with CI running, `✘` with CI failed, `⏸` held and `✔` merged today (of the
+  red). While no train runs, lines under the heading say `down since <time>: <why>` and, when this board tries
+  again, `next try <time>`: `it refused to start`, `it cannot start: …` or `it died (exit <n>)` as this board saw it,
+  else from the train's `status.json`: `its hours ran out`, `the machine restarted`, `it died` or `it was stopped`.
+  A try that ran no train keeps the time the last one ran and why it ended:
+  `down since 00:36: the machine restarted; it refused to start`.
+  The Merge train section of `snapshot` says the same. The line below counts `⇶` queued, `◐` with CI running, `✘` with CI failed, `⏸` held and `✔` merged today (of the
   100 last merged), and names the bottleneck: `⧗ <stage> <time>`, the stage whose PRs have waited longest added up.
   Then one line per PR: its place in the train (else a red `!` when nobody owns it, else `⏸` when a hold covers it),
   number, short title, stage, what it waits for now, and how long it has waited; a yellow `⧗` marks the longest wait
@@ -242,7 +251,9 @@ those running in a checkout of the repo, in any workspace, on this machine and o
 | mail in its inbox unread, the session not working | 5 min | `unread mail for <name> …: the oldest for <k> min` |
 
 Progress is a new entry in its log, a commit or a change of its PR; a call that fails again the same way is none. A
-session is not stuck or idle while it waits rightly: for its PR's CI, the merge queue, a hold, a human's verification,
+session is not stuck or idle while it waits rightly: for its PR's CI, the merge queue, a hold, a merge order (only while
+the ready gate's `waiting-<pr>` note is in the train's state dir and was written or checked in the last 15 minutes), a
+human's verification,
 a subagent or background command of its own, or with its issue on `waiting` or `upcoming`. Your own tabs (`yours`) are
 never judged. herr-nilsson cannot be told of its own problems, so they show on the board at once.
 
@@ -334,7 +345,7 @@ machine whose logs cannot be read.
 | `j` `k` / arrows, `ctrl+d` `ctrl+u`, `g` `G` | Move |
 | `n` | On a line the order has whose item has not started: mark it next, so it stands first (`slots.ts next <issue> --repo <repo>`, the command herr-nilsson runs); on a marked one, take the mark off (`unnext`). A mark ends when the item starts |
 | `enter` / `l` | Focus the row's herdr tab (one on another machine: says where); a row with no session tab does nothing |
-| `e` | Enqueue the PR: runs the merge-train skill's `ready-gate.sh --yes <N>` (beside `--train`'s script), your yes overriding the merge mode and a `- hold:`, and shows its outcome line (`queued`, `not-ready` with what is missing, `verify`) |
+| `e` | Enqueue the PR: runs the merge-train skill's `ready-gate.sh --yes <N>` (beside `--train`'s script), your yes overriding the merge mode, a `- hold:` and a merge order, and shows its outcome line (`queued`, `not-ready` with what is missing, `verify`) |
 | `x` | Dequeue the PR: turns auto-merge off (`gh pr merge <N> --disable-auto`), then sends `user: pulled #N off the train (auto-merge off); it is back with you` to the PR's owner |
 | `a` | Answer the waiting item: sends `user answers ▶ <tab>: <what>` and your answer to the session in the item's tab, when the board has one there, and to herr-nilsson (his copy's first line then ends `(also sent to <session>)`). A card still open in that tab takes no mail: the session reads it once the card is answered or closed. A session that cannot be reached does not lose the answer: herr-nilsson's copy says it did NOT get it, and so does the status line. When only herr-nilsson cannot be reached, the status line says so. When nobody gets it, the box comes back with your text |
 | `i` | Show a Priority board line in full (above), or the waiting item: action, full text, urgency and what it means, tab, task with its title, PR, what it unblocks, how long it waited, its mail; `↑` `↓` scroll it when it is taller than the pane, any other key closes it |

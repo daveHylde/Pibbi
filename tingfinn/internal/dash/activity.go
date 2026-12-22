@@ -2,10 +2,13 @@ package dash
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -14,6 +17,10 @@ import (
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
+// noteFresh is how long a merge-order note counts after its last write: the gate writes it and the train
+// freshens it each round it can check it.
+const noteFresh = 15 * time.Minute
+
 // prSet is the open PRs as the board's sections find them: by number, by an
 // issue they name, and which a section has shown. A nil set knows no PRs.
 type prSet struct {
@@ -21,12 +28,23 @@ type prSet struct {
 	queued map[int]bool // auto-merge on or in the train's queue
 	shown  map[int]bool
 	read   bool // the open PRs were read once: else no session reads as having none
+	// noted is each open PR's merge-order wait while the ready gate's note of it is in the train's state dir
+	// and fresh (noteFresh).
+	noted map[int]string
 }
 
 func (m *Model) prSet() *prSet {
-	s := &prSet{prs: m.ov.prs, queued: map[int]bool{}, shown: map[int]bool{}, read: m.ov.prs != nil || m.ov.prsRead}
+	s := &prSet{prs: m.ov.prs, queued: map[int]bool{}, noted: map[int]string{}, shown: map[int]bool{}, read: m.ov.prs != nil || m.ov.prsRead}
 	for _, p := range m.ov.prs {
 		s.queued[p.Number] = p.AutoMerge || m.onTrain(p)
+		// No note reads as no wait, and so does one the train has not been able to check for noteFresh.
+		path := filepath.Join(nilsson.TrainDir(m.docRepo()), fmt.Sprintf("waiting-%d", p.Number))
+		if info, err := os.Stat(path); err != nil || time.Since(info.ModTime()) > noteFresh {
+			continue
+		}
+		if b, err := os.ReadFile(path); err == nil {
+			s.noted[p.Number] = oneLine(strings.TrimSpace(string(b)))
+		}
 	}
 	return s
 }

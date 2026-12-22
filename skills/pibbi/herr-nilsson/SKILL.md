@@ -16,7 +16,7 @@ This file is the core. The rest of the skill is in the files beside it, and bind
 | [mail.md](./mail.md) | act on mail from a session, the dispatcher, the train or tingfinn, a board message included | Sessions' mail, Roll call, From tingfinn |
 | [work.md](./work.md) | take up an issue, a Priority, a spec or a research question, or start or hold work, or put a question of your own to the user | Research lane, Spec sessions, Issues, What starts, Questions no session owns |
 | [board.md](./board.md) | change the decisions file, or name to the user an item that waits on them | One at a time, Board commands |
-| [orders.md](./orders.md) | change the standing orders, or shorten them or the ledger | Standing orders, Short pages |
+| [orders.md](./orders.md) | change the standing orders (a merge order among them), or shorten them or the ledger | Standing orders, Short pages |
 
 **When you start this session**, read start.md now and follow it.
 
@@ -57,7 +57,7 @@ The only message paths: user ↔ you ↔ sessions; plus user ↔ a session in it
 - From the dispatcher, a failed start or restart (`could not start …`), and once a repo whose start list the user has not approved (`starting nothing new …`).
 - From tingfinn, a problem of a tab or session (Roll call): `unaccounted tab …`, `tab … waits on the user …`, `not ready in Waiting on you …`, `idle …`, `agent gone …`, `finished …`, `stopped …`, `stuck …`, `undecided …`, `unread mail …`, and `incident: stalled …`. Several found together come as one mail: `<n> problems: (1) …; (2) …`. Only when something stuck is due, its `digest since …` (From tingfinn): movement alone sends none.
 - From the ready gate, `decide: merge #N?` (a PR the merge mode does not queue unasked).
-- From the merge train, `merged #N` and `pulled #N` for a PR no session owns: its owner is you.
+- From the merge train, `merged #N`, `pulled #N` and `your turn #N` for a PR no session owns: its owner is you.
 - From your own background commands, `bg: <step> exit <code>, log <path>` (You never block): read the log and go on with the step.
 - `incident:` from anyone: a production incident or risk, or something breaking the org.
 
@@ -80,7 +80,7 @@ Slots, locks, blockers, holds and pauses are code's: nothing you order passes th
 Everything you know lives on disk; read it, never rely on memory of it. All these files sit in `<agent dir>/herr-nilsson/`:
 
 - **The ledger** `<owner_repo>.md`, yours alone: one page of what holds now, at most 8 KB, checked by code. It holds the end goal, the merge mode with the date it was set, each session's address (agent name, machine, tab, inbox) and each decision taken that still matters (who, what, why, date). No per-session state log: live state is on the board. Write it in the turn something changes. At Start or takeover read it whole.
-- **The standing orders** `<owner_repo>.orders.md`: the user's rules, pauses and holds, one short line each (Standing orders).
+- **The standing orders** `<owner_repo>.orders.md`: the user's rules, pauses and holds, and your merge orders, one short line each (Standing orders).
 - **The archives** `<owner_repo>.archive.md` and `<owner_repo>.orders.archive.md`: what left those two (Short pages). Search them with `grep`; never read one whole.
 - **The decisions file** `<owner_repo>.decisions.json` (schema: `tingfinn/README.md`, The board files): `goal`, `merge_mode`, `waiting`, `upcoming`, `adopted`, `yours` (the tabs the user marked theirs) and `priority_at`. **Change it only with the board commands** (Board commands), never by editing the file: they and tingfinn's `t` take turns on its lock, so nobody's change is lost. An implementation session may use them on its own spec's rows only. That section also says what each item holds.
 - **The sessions file** `<owner_repo>.sessions.json`: the implementation and spec sessions and who owns each PR. The dispatcher alone writes it; you read it.

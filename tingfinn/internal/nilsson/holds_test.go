@@ -35,13 +35,13 @@ func TestLoadHolds(t *testing.T) {
 // The board must show a PR as held exactly when ready-gate.sh holds it, so each
 // case is asked of the gate's own held_by too.
 func TestHoldCoversAsTheGate(t *testing.T) {
-	gate, err := os.ReadFile("../../../skills/pibbi/merge-train/ready-gate.sh")
+	gate, err := os.ReadFile("../../../skills/pibbi/merge-train/pr-lib.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
 	heldBy := regexp.MustCompile(`(?ms)^held_by\(\) \{.*?^\}`).Find(gate)
 	if heldBy == nil {
-		t.Fatal("ready-gate.sh has no held_by")
+		t.Fatal("pr-lib.sh has no held_by")
 	}
 	for _, c := range []struct {
 		hold, file string

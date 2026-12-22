@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -225,6 +227,7 @@ type Train struct {
 	Next       int       `json:"next"`
 	LastMerged *Event    `json:"last_merged"`
 	LastPulled *Event    `json:"last_pulled"`
+	Left       bool      `json:"-"` // the file says running and no train does: killed, or the machine went
 }
 
 // Car is one PR on the train, in landing order.
@@ -260,6 +263,7 @@ func TrainPath(repo string) string { return filepath.Join(TrainDir(repo), "statu
 // runs while its lock (the lock file beside status.json) is held; without a
 // lock file, while its pid is alive. Whatever the file says otherwise.
 func LoadTrain(path string) (t Train, ok bool, err error) {
+	defer func() { t.Left = t.Left && !t.Running }()
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return t, false, nil
@@ -273,6 +277,7 @@ func LoadTrain(path string) (t Train, ok bool, err error) {
 	if t.Version != TrainVersion {
 		return t, false, fmt.Errorf("train status.json: schema version %d, tingfinn reads %d", t.Version, TrainVersion)
 	}
+	t.Left = t.Running
 	if held, known := lockHeld(filepath.Join(filepath.Dir(path), "lock")); known {
 		t.Running = held
 	} else if t.Running && !alive(t.PID) {
@@ -280,6 +285,18 @@ func LoadTrain(path string) (t Train, ok bool, err error) {
 	}
 	return t, true, nil
 }
+
+// BootTime is when this machine started, zero when it cannot tell (not Linux).
+var BootTime = sync.OnceValue(func() time.Time {
+	b, _ := os.ReadFile("/proc/stat")
+	_, after, _ := strings.Cut(string(b), "\nbtime ")
+	line, _, _ := strings.Cut(after, "\n")
+	sec, err := strconv.ParseInt(line, 10, 64)
+	if err != nil { // coverage-ignore: /proc/stat on Linux always has btime
+		return time.Time{} // coverage-ignore: only without /proc/stat
+	} // coverage-ignore: only without /proc/stat
+	return time.Unix(sec, 0)
+})
 
 // lockHeld reports whether a process holds an flock on path, read from
 // /proc/locks so the probe never takes the lock itself (a probe that took it
