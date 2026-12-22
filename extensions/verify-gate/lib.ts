@@ -187,7 +187,9 @@ export async function fastForwarded(git: Git, base: Base, upstream: string): Pro
 	let landed = base.head;
 	for (let i = log.findIndex((l) => l.startsWith(`${base.head} `)) - 1; i >= 0 && log[i].endsWith(": Fast-forward"); i--) landed = log[i].split(" ")[0];
 	if (landed === base.head) return base;
-	const head = await mainPart(git, landed, upstream);
+	// only what HEAD contains: the default branch may have been pulled in this checkout before switching back
+	const held = await git(["merge-base", landed, "HEAD"]);
+	const head = held && (await mainPart(git, held, upstream));
 	if (!head || head === base.head || (await git(["merge-base", "--is-ancestor", base.head, head])) === undefined) return base;
 	const commit = await git(["commit-tree", base.tree, "-p", base.head, "-m", "verify-gate base"], BOT);
 	const tree = commit && (await git(["merge-tree", "--write-tree", commit, head]))?.split("\n")[0]; // undefined on conflict

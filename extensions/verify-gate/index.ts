@@ -135,7 +135,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	const checked = new Map<string, string>(); // repo root -> snapshot the gate last ran on
 	const failing = new Set<string>(); // repo roots whose last check or prove-it-works run did not pass
 	const reviewed = new Map<string, Reviewed>(); // repo root -> its reviewed state, once its review round this task (ship included) is spent: later rounds run checks only, unless the diff since grows past the re-review threshold
-	const shipping = new Set<string>(); // repo roots with a verify_gate ship under way: its later rounds keep its base
+	const shipping = new Map<string, string | undefined>(); // repo roots with a verify_gate ship under way -> the snapshot its last round ran on
 
 	// pi.exec has no env option, so env vars go through `env`.
 	const git = async (cwd: string, args: string[], env: Record<string, string> = {}) => {
@@ -192,8 +192,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		const diff = diffStat(numstat);
 		return { base, diff, lines: followUpLines(diff) };
 	};
-	// Whether the review of `c` left nothing of the branch unreviewed: no reviewable change before `c.base` since the
-	// branch's fork point or its last recorded review. /verify sees only the task's own work, so on a branch with earlier
+	// Whether the review of `c` left nothing of the branch unreviewed: before `c.base`, no reviewable change since the
+	// branch's fork point, or no more since its last recorded review than a follow-up may have. /verify sees only the task's own work, so on a branch with earlier
 	// unreviewed commits it must not spend the branch's review. True without a fork point (nothing to compare with).
 	const coversBranch = async (c: Change) => {
 		const fork = await forkPoint(c.root);
@@ -204,7 +204,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		if (await nothingToReview(c.root, fork, base)) return true;
 		const last = await branchReviewed(c.root);
 		const since = last && base ? await followUp({ ...c, state: base }, last) : undefined;
-		return typeof since === "object" && reviewersFor(since.diff).length === 0;
+		return typeof since === "object" && since.lines <= (c.check.rereviewLines ?? REREVIEW_LINES);
 	};
 	// The spec reviewer's published spec: on a `<n>-<slug>` or `spec/<n>-<slug>` branch, issue n of the repo's origin
 	// and its sub-issues, with their comments (`issuesText`). Empty without gh, on any other branch, when issue n's title
@@ -435,8 +435,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			notify = (msg) => ctx.ui.notify(msg, "warning");
 			const root = await git(resolve(ctx.cwd, params.path), ["rev-parse", "--show-toplevel"]);
 			if (!root) return text(`verify-gate: ${params.path} is not inside a git repo.`);
-			// A ship under way that ran a round and finds nothing new (findings dismissed unchanged) reused that round's checks;
-			// a new ship finding nothing has a branch empty against its fork point.
+			// A ship under way that ran a round and finds nothing new (findings dismissed unchanged) reuses that round's checks.
 			const since = shipping.has(root) ? rounds.get(root) : undefined;
 			// Every round covers the whole branch from its fork point as it is now (a rebase or a merge of the default branch
 			// moves it).
@@ -456,9 +455,11 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 				const check = fallback ? { ...fallback, ...(atFork?.prove ? { prove: atFork.prove } : {}) } : atFork;
 				bases.set(root, { tree, head: fork, check });
 				checked.delete(root);
-				shipping.add(root);
+				shipping.set(root, undefined);
 			}
-			const last = checked.get(root);
+			// Only the ship's own rounds count as done: a task_done round in between ran no reviewer.
+			const last = shipping.get(root);
+			if (checked.get(root) !== last) checked.delete(root);
 			const result = await gate(ctx, false, root);
 			if (result !== undefined) return text(result);
 			// Nothing ran: a pass only when nothing changed since the ship's last round, or the branch really is empty
@@ -529,6 +530,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			const reports = await Promise.all(
 				todo.map(async (c) => {
 					checked.set(c.root, c.state);
+					if (only) shipping.set(c.root, c.state);
 					// The check runs before any reviewer; one that did not pass launches none. A spent review round, or a
 					// task_done round (review waits for the finished ticket or spec): checks only. A spent round whose follow-up
 					// since the review passed the threshold re-reviews that follow-up alone.

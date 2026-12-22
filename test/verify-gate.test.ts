@@ -1243,6 +1243,63 @@ test("a review on a ticket branch says nothing about the spec branch checked out
 	expect(h.prompts.CombinedReviewer).toContain(`git diff ${mainTree(h)} `);
 });
 
+test("main pulled in the same checkout before switching back does not move the branch's base past its fork point", async () => {
+	const h = await gateHost(passing);
+	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	h.sh("git", ["checkout", "-qb", "remote", "main"]);
+	await h.write("m.ts", lines(300));
+	h.commit("main moves on");
+	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	h.sh("git", ["checkout", "-q", "main"]);
+	const fork = mainTree(h) && h.sh("git", ["rev-parse", "HEAD^{tree}"]).stdout.trim();
+	h.sh("git", ["merge", "-q", "--ff-only", "origin/main"]);
+	h.sh("git", ["checkout", "-q", "feat"]);
+	expect(await h.verifyGate()).toContain("round 1: problems found");
+	expect(h.prompts.CombinedReviewer).toContain(`git diff ${fork} `);
+	await h.write("a.ts", "3\n");
+	expect(await h.verifyGate()).toContain("reviewed earlier (2 lines changed since");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+});
+
+test("a small checked-only follow-up before the task does not make its /verify partial", async () => {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: passed");
+	await h.newTask();
+	await h.write("a.ts", "3\n");
+	h.commit("small fix");
+	expect(await h.verifyGate()).toContain("reviewed earlier (2 lines changed since");
+	await h.newTask();
+	await h.write("b.ts", lines(200));
+	await h.verify("");
+	h.commit("follow-up");
+	h.spawned.length = 0;
+	expect(await h.verifyGate()).toContain("reviewed earlier (0 lines changed since");
+	expect(h.spawned).toEqual([]);
+});
+
+test("a task_done round in the middle of a ship is no ship round: the next verify_gate still reviews", async () => {
+	const h = await gateHost({ check: "test ! -e broken" });
+	const other = await otherRepo(h, { check: "false" });
+	await h.bash(`cd ${other.dir}`);
+	await other.write("b.ts", "2\n");
+	await h.write("broken", "");
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: problems found"); // the check fails: no reviewer
+	await h.remove("broken");
+	h.commit("fix the check");
+	await h.taskDone(); // passes here, fails in the other repo: task and ship stay open
+	expect(h.spawned).toEqual([]);
+	expect(await h.verifyGate()).not.toContain("no new changes");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+});
+
 test("a later round of a ship says so when the gate was turned off or cannot read the tree, never \"no new changes\"", async () => {
 	const ship = async () => {
 		const h = await gateHost(passing);
