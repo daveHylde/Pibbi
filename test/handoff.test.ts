@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import handoff from "../extensions/handoff.ts";
 import { tmpDir } from "./sandbox.ts";
@@ -23,11 +23,36 @@ function repo(branch: string, config?: object) {
 	return dir;
 }
 
+const SESSION = "0199c0de-0000-7000-8000-00001111aaaa";
+const OTHER = "0199c0de-0000-7000-8000-00002222bbbb";
+const sessionManager = (id = SESSION) => ({ getSessionId: () => id, getSessionFile: () => "parent.jsonl" });
+
+/** A temp handoff doc holding `text`. */
+function tempDoc(text: string) {
+	const doc = join(tmpDir("handoff-"), "handoff-doc.md");
+	writeFileSync(doc, text);
+	return doc;
+}
+
+/** Writes `text` at the repo-relative `file`, creating its directory. */
+function put(cwd: string, file: string, text: string) {
+	mkdirSync(dirname(join(cwd, file)), { recursive: true });
+	writeFileSync(join(cwd, file), text);
+	return join(cwd, file);
+}
+
+/** handoff_session alone: the result, with nothing settled or kicked off. */
+async function callTool(cwd: string, params: { path?: string }, id?: string) {
+	const tools = new Map<string, any>();
+	handoff({ registerTool: (t: any) => tools.set(t.name, t), registerCommand: () => {}, on: () => {} } as any);
+	return tools.get("handoff_session").execute("id", params, undefined, undefined, { cwd, sessionManager: sessionManager(id) });
+}
+
 /**
  * Loads the extension against a stub pi; `handOff` calls handoff_session in `cwd`, settles,
  * runs the queued /handoff-to and returns the new session's kickoff message.
  */
-async function handOff(cwd: string, params: { path?: string; focus?: string }) {
+async function handOff(cwd: string, params: { path?: string; focus?: string }, id?: string) {
 	const tools = new Map<string, any>();
 	const commands = new Map<string, any>();
 	const handlers = new Map<string, () => void>();
@@ -39,7 +64,7 @@ async function handOff(cwd: string, params: { path?: string; focus?: string }) {
 		sendUserMessage: (m: string) => sent.push(m),
 	};
 	handoff(pi);
-	const ctx: any = { cwd };
+	const ctx: any = { cwd, sessionManager: sessionManager(id) };
 	const result = await tools.get("handoff_session").execute("id", params, undefined, undefined, ctx);
 	handlers.get("agent_settled")!();
 	assert.equal(sent.length, 1, "a /handoff-to is queued");
@@ -48,7 +73,7 @@ async function handOff(cwd: string, params: { path?: string; focus?: string }) {
 		cwd,
 		ui: { notify: () => {} },
 		waitForIdle: async () => {},
-		sessionManager: { getSessionFile: () => "parent.jsonl" },
+		sessionManager: sessionManager(id),
 		newSession: async (o: any) => o.withSession({ sendUserMessage: async (t: string) => kicked.push(t) }),
 	});
 	return { result, kickoff: kicked[0] };
@@ -93,7 +118,7 @@ test("on the default branch the doc is left untracked and the kickoff says so", 
 	const doc = join(tmpDir("handoff-"), "handoff-default.md");
 	writeFileSync(doc, "# resume\n");
 	const { result, kickoff } = await handOff(cwd, { path: doc, focus: "tests" });
-	const target = join(cwd, "docs/wip/main/RESUME.md");
+	const target = join(cwd, "docs/wip/main/RESUME-1111aaaa.md");
 	assert.equal(result.terminate, true);
 	assert.equal(readFileSync(target, "utf8"), "# resume\n");
 	assert.equal(git(cwd, "log", "--oneline").split("\n").length, 1, "nothing committed on main");
@@ -122,10 +147,10 @@ test("on the default branch the kickoff claims untracked only for the repo doc, 
 		return kicked[0];
 	};
 	assert.doesNotMatch(await kickoffFor(other), /untracked/, "a hand-picked other doc gets no note");
-	const target = join(cwd, "docs/wip/main/RESUME.md");
-	mkdirSync(join(cwd, "docs/wip/main"), { recursive: true });
-	writeFileSync(target, "# resume\n");
-	assert.match(await kickoffFor(target), /untracked/);
+	assert.doesNotMatch(await kickoffFor(put(cwd, "docs/wip/main/RESUME.md", "# shared\n")), /untracked/, "the shared path is no session's note");
+	assert.doesNotMatch(await kickoffFor(put(cwd, "docs/wip/main/RESUME-of-the-release.md", "# other\n")), /untracked/);
+	const target = put(cwd, "docs/wip/main/RESUME-2222bbbb.md", "# resume\n");
+	assert.match(await kickoffFor(target), /untracked/, "another session's note, run by hand");
 	git(cwd, "add", "--", target);
 	git(cwd, "commit", "-q", "-m", "committed by the old tool");
 	assert.doesNotMatch(await kickoffFor(target), /untracked/, "a doc already tracked is not called untracked");
@@ -143,11 +168,55 @@ test("the default branch is read from origin/HEAD", async () => {
 
 test("with repo config but no doc anywhere the handoff is refused", async () => {
 	const cwd = repo("main", { path: "docs/wip/<branch>/RESUME.md" });
-	const tools = new Map<string, any>();
-	handoff({ registerTool: (t: any) => tools.set(t.name, t), registerCommand: () => {}, on: () => {} } as any);
-	const result = await tools.get("handoff_session").execute("id", {}, undefined, undefined, { cwd });
+	const result = await callTool(cwd, {});
 	assert.notEqual(result.terminate, true);
 	assert.notEqual(result.details?.handedOff, true);
-	assert.match(result.content[0].text, /docs\/wip\/main\/RESUME\.md/);
+	assert.match(result.content[0].text, /docs\/wip\/main\/RESUME-1111aaaa\.md/);
 	assert.equal(existsSync(join(cwd, "docs")), false);
+});
+
+test("on the default branch a note at the shared path is not read, overwritten or deleted", async () => {
+	const cwd = repo("main", { path: "docs/wip/<branch>/RESUME.md" });
+	const shared = put(cwd, "docs/wip/main/RESUME.md", "# someone else's\n");
+	const refused = await callTool(cwd, {});
+	assert.notEqual(refused.terminate, true, "the shared note is not this session's");
+	assert.match(refused.content[0].text, /write it to \S+RESUME-1111aaaa\.md/);
+	await handOff(cwd, { path: tempDoc("# mine\n") });
+	assert.equal(readFileSync(shared, "utf8"), "# someone else's\n");
+});
+
+test("on the default branch every session keeps its own note and replaces only that", async () => {
+	const cwd = repo("main", { path: "docs/wip/<branch>/RESUME.md" });
+	const first = join(cwd, "docs/wip/main/RESUME-1111aaaa.md");
+	await handOff(cwd, { path: tempDoc("# first\n") });
+	await handOff(cwd, { path: tempDoc("# second\n") }, OTHER);
+	assert.equal(readFileSync(first, "utf8"), "# first\n");
+	assert.equal(readFileSync(join(cwd, "docs/wip/main/RESUME-2222bbbb.md"), "utf8"), "# second\n");
+	const { kickoff } = await handOff(cwd, { path: tempDoc("# first, again\n") });
+	assert.equal(readFileSync(first, "utf8"), "# first, again\n");
+	assert.match(kickoff, /RESUME-1111aaaa\.md is untracked/);
+});
+
+test("on a work branch an uncommitted note is committed before it is replaced", async () => {
+	const cwd = repo("feat/x", { path: "docs/wip/<branch>/RESUME.md" });
+	const file = "docs/wip/feat-x/RESUME.md";
+	const target = put(cwd, file, "# untracked\n");
+	await handOff(cwd, { path: tempDoc("# next\n") });
+	assert.equal(git(cwd, "show", `HEAD~1:${file}`), "# untracked");
+	writeFileSync(target, "# edited\n");
+	await handOff(cwd, { path: tempDoc("# last\n") });
+	assert.equal(git(cwd, "show", `HEAD~1:${file}`), "# edited");
+	assert.equal(git(cwd, "show", `HEAD:${file}`), "# last");
+});
+
+test("on a work branch a note that cannot be committed is not overwritten and nothing is handed off", async () => {
+	const cwd = repo("feat/x", { path: "docs/wip/<branch>/RESUME.md" });
+	const target = put(cwd, "docs/wip/feat-x/RESUME.md", "# only copy\n");
+	const hook = put(cwd, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
+	chmodSync(hook, 0o755);
+	const result = await callTool(cwd, { path: tempDoc("# next\n") });
+	assert.equal(readFileSync(target, "utf8"), "# only copy\n");
+	assert.notEqual(result.terminate, true);
+	assert.notEqual(result.details?.handedOff, true);
+	assert.match(result.content[0].text, /not overwritten.*no handoff queued/i);
 });
