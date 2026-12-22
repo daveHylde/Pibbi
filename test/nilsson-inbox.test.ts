@@ -449,6 +449,7 @@ test("a restart before the reminder was delivered sets it again, until a reminde
 	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction]), [REMINDER]);
 	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, later, compaction, answer]), [REMINDER]);
 	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, later]), [REMINDER]);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, received(`why "${REMINDER}"?`)]), [REMINDER]);
 	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, later, received(REMINDER)]), []);
 	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, received(`${REMINDER}\n\nfrom kid: one`)]), []);
 	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, received(REMINDER), compaction]), [REMINDER]);
