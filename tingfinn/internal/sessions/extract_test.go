@@ -76,6 +76,8 @@ func TestTheMasksAreTheUsageStatisticsOnes(t *testing.T) {
 		"curl -H 'bearer abc' //u:pw@host":             "curl -H 'Bearer *** //u:***@host",
 		"API_KEY=\"a b\" mysql -ppw --password  'x y'": "API_KEY=*** mysql -p*** --password  ***",
 		"sk-abc123": "sk-***",
+		`{"accessToken": "a\"b c"} {\"secret\": \"d e\"}`: `{"accessToken": ***} {\"secret\": ***}`,
+		`token: Bearer abc, api_key: ghp_x jo@example.no`: `token: *** api_key: *** <address>`,
 	} {
 		if got := Mask(in); got != out {
 			t.Errorf("Mask(%q) = %q, want %q", in, got, out)
