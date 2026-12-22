@@ -3,6 +3,8 @@ package dash
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -411,5 +413,41 @@ func TestTheTimerTickRunsTheWatch(t *testing.T) {
 	drive(t, m, m.ovOnTick())
 	if len(mails(h)) == 0 {
 		t.Errorf("tick sent no watch mail: calls %v", h.calls)
+	}
+}
+
+func TestWatchFlagsAWizardWithNoSessionInCharge(t *testing.T) {
+	m, _, h, now := watchModel(t)
+	root := t.TempDir()
+	t.Setenv("PIBBI_WIZARD_STATE", root)
+	for slug, caller := range map[string]string{"owned": "Spec3200-owner\n", "orphan": "spec1-owner\n"} {
+		if err := os.MkdirAll(filepath.Join(root, slug), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, slug, "caller"), []byte(caller), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.ov.tabs[""] = nil
+	m.ov.doc.Kids, m.ov.doc.Plan = nil, nil
+	m.ov.doc.Waiting = nil
+	for i, lb := range []string{"wizard:owned", "wizard:orphan", "wizard: script", "wizard:mine"} {
+		m.ov.tabs[""] = append(m.ov.tabs[""], nilsson.Tab{ID: "w:" + lb, Pos: i + 1, Label: lb})
+		m.ov.doc.Waiting = append(m.ov.doc.Waiting, nilsson.Waiting{Tab: lb, What: "steps"})
+	}
+	m.ov.doc.Yours = []string{"wizard:mine"}
+	m.ov.tabs[""] = append(m.ov.tabs[""], nilsson.Tab{ID: "w:o", Pos: 9, Label: "work", Agents: []string{"spec3200-owner"}})
+	m.ov.tabs["Remote"] = []nilsson.Tab{{ID: "r:1", Machine: "Remote", Label: "wizard:elsewhere"}} // its state is not on this machine
+	// A Waiting row does not make up for the missing session; the user's own tab needs none.
+	for lb, want := range map[string]tabOwn{"wizard:owned": ownOK, "wizard:orphan": ownNoCharge, "wizard: script": ownNoCharge, "wizard:mine": ownOK, "wizard:elsewhere": ownWait} {
+		if l := actFor(m, lb); l.own != want {
+			t.Errorf("%s own = %v, want %v (%s)", lb, l.own, want, l.snap)
+		}
+	}
+	drive(t, m, m.watchCmd())
+	*now = now.Add(3 * time.Minute)
+	drive(t, m, m.watchCmd())
+	if got := strings.Join(mails(h), "\n"); !strings.Contains(got, `from tingfinn: wizard tab "wizard:orphan" has no session in charge (no agent)`) || strings.Contains(got, "wizard:owned") {
+		t.Fatalf("mails = %q", got)
 	}
 }

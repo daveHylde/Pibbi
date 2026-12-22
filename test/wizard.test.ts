@@ -42,7 +42,7 @@ function load(opts: { wizardDir?: string; failOn?: string; io?: (command: string
 			if (opts.failOn === key) return { code: 1, stdout: "", stderr: `${key} failed` };
 			const json = (result: object) => ({ code: 0, stdout: JSON.stringify({ result }), stderr: "" });
 			if (key === "tab list") return json({ tabs: (opts.tabs ?? []).map((label, i) => ({ label, tab_id: `w1:t${i}` })) });
-			if (key === "agent list") return json({ agents: (opts.agents ?? []).map((name) => ({ name })) });
+			if (key === "agent list") return json({ agents: (opts.agents ?? []).map((name, i) => ({ name, pane_id: `w1:a${i}` })) });
 			if (key === "pane current") return json({ pane: { workspace_id: "w1" } });
 			if (key === "tab create") return json({ tab: { tab_id: "w1:t9" }, root_pane: { pane_id: "w1:p0" } });
 			if (key === "pane split") return json({ pane: { pane_id: `w1:p${++pane}` } });
@@ -63,7 +63,7 @@ const step = (id: string) => ({ id, title: `Step ${id}`, actor: "agent", why: "w
 
 test("the start tool opens the wizard tab: agent left, plan view top right, I/O shell bottom right", async () => {
 	const { root, calls, tools } = load();
-	const result = await tools.get("wizard_start").execute("id", { goal: "Retire the wg0 VPN", brief: "Caller context: host is vpn1." }, undefined, undefined, ctx("/work/repo"));
+	const result = await tools.get("wizard_start").execute("id", { goal: "Retire the wg0 VPN", brief: "Caller context: host is vpn1.", caller: "owner-x" }, undefined, undefined, ctx("/work/repo"));
 	const dir = join(root, "retire-the-wg0-vpn");
 	assert.deepEqual(
 		calls.map((c) => c.slice(0, 4).join(" ")),
@@ -88,7 +88,7 @@ test("the start tool opens the wizard tab: agent left, plan view top right, I/O 
 
 test("the state directory gets the brief, an empty plan and the pane ids", async () => {
 	const { root, tools } = load();
-	await tools.get("wizard_start").execute("id", { goal: "Set up CI secrets", brief: "Repo is Jobbi." }, undefined, undefined, ctx("/w"));
+	await tools.get("wizard_start").execute("id", { goal: "Set up CI secrets", brief: "Repo is Jobbi.", caller: "owner-x" }, undefined, undefined, ctx("/w"));
 	const dir = join(root, "set-up-ci-secrets");
 	const brief = readFileSync(join(dir, "brief.md"), "utf8");
 	assert.match(brief, /Goal: Set up CI secrets/);
@@ -111,14 +111,14 @@ test("/wizard <goal> starts the same wizard; without a goal it says how to use i
 
 test("a second wizard for the same goal gets its own state directory", async () => {
 	const { root, tools } = load();
-	for (let i = 0; i < 2; i++) await tools.get("wizard_start").execute("id", { goal: "Same goal" }, undefined, undefined, ctx("/w"));
+	for (let i = 0; i < 2; i++) await tools.get("wizard_start").execute("id", { goal: "Same goal", caller: "owner-x" }, undefined, undefined, ctx("/w"));
 	assert.ok(existsSync(join(root, "same-goal", "plan.json")));
 	assert.ok(existsSync(join(root, "same-goal-2", "plan.json")));
 });
 
 test("the agent name of a long goal, numbered too, is one herdr accepts", async () => {
 	const { tools, calls } = load();
-	for (let i = 0; i < 2; i++) await tools.get("wizard_start").execute("id", { goal: "Move the production DNS zone to Cloudflare" }, undefined, undefined, ctx("/w"));
+	for (let i = 0; i < 2; i++) await tools.get("wizard_start").execute("id", { goal: "Move the production DNS zone to Cloudflare", caller: "owner-x" }, undefined, undefined, ctx("/w"));
 	const names = calls.filter((c) => c[2] === "start").map((c) => c[3]);
 	assert.equal(new Set(names).size, 2);
 	for (const name of names) assert.ok(name.length <= 32, name);
@@ -126,20 +126,20 @@ test("the agent name of a long goal, numbered too, is one herdr accepts", async 
 
 test("a failing herdr call closes the half-built tab and reports the error", async () => {
 	const { tools, calls } = load({ failOn: "pane split" });
-	await assert.rejects(() => tools.get("wizard_start").execute("id", { goal: "G" }, undefined, undefined, ctx("/w")), /pane split failed/);
+	await assert.rejects(() => tools.get("wizard_start").execute("id", { goal: "G", caller: "owner-x" }, undefined, undefined, ctx("/w")), /pane split failed/);
 	assert.deepEqual(calls.at(-1), ["herdr", "tab", "close", "w1:t9"]);
 });
 
 test("a wizard whose agent never gets its prompt is closed too", async () => {
 	const { tools, calls } = load({ failOn: "agent prompt" });
-	await assert.rejects(() => tools.get("wizard_start").execute("id", { goal: "G" }, undefined, undefined, ctx("/w")), /agent prompt failed/);
+	await assert.rejects(() => tools.get("wizard_start").execute("id", { goal: "G", caller: "owner-x" }, undefined, undefined, ctx("/w")), /agent prompt failed/);
 	assert.deepEqual(calls.at(-1), ["herdr", "tab", "close", "w1:t9"]);
 });
 
 test("outside herdr there is no wizard tab to open", async () => {
 	const { tools, env } = load();
 	delete (env as Record<string, string | undefined>).HERDR_ENV;
-	await assert.rejects(() => tools.get("wizard_start").execute("id", { goal: "G" }, undefined, undefined, ctx("/w")), /inside herdr/);
+	await assert.rejects(() => tools.get("wizard_start").execute("id", { goal: "G", caller: "owner-x" }, undefined, undefined, ctx("/w")), /inside herdr/);
 });
 
 test("only the wizard agent's own session has the plan tool", () => {
@@ -150,7 +150,7 @@ test("only the wizard agent's own session has the plan tool", () => {
 async function planSession() {
 	// the wizard's state dir as the start tool leaves it
 	const start = load();
-	await start.tools.get("wizard_start").execute("id", { goal: "Goal" }, undefined, undefined, ctx("/w"));
+	await start.tools.get("wizard_start").execute("id", { goal: "Goal", caller: "owner-x" }, undefined, undefined, ctx("/w"));
 	const wdir = join(start.root, "goal");
 	const agent = load({ wizardDir: wdir });
 	const plan = (params: object, c = ctx("/w")) => agent.tools.get("wizard_plan").execute("id", params, undefined, undefined, c);
@@ -536,7 +536,7 @@ test("the wizard agent's session claims its inbox, and only that session with a 
 test("done hands over mail still waiting instead of closing the tab on it, then gives up the inbox", async () => {
 	const xdg = tmpDir("wizard-mail-");
 	const env = { HERDR_PANE_ID: "w1:p0", XDG_STATE_HOME: xdg };
-	const { call, calls } = await runSession("", undefined, env);
+	const { call, calls } = await runSession(undefined, undefined, env);
 	const box = join(xdg, "herr-nilsson", "mail", "wizard-goal");
 	for (const d of ["new", "cur"]) mkdirSync(join(box, d), { recursive: true });
 	writeFileSync(join(box, "pane"), "w1:p0\n");
@@ -557,7 +557,7 @@ test("done hands over mail still waiting instead of closing the tab on it, then 
 async function crashed(ops: object[], opts: { caller?: string; steps?: number; approve?: boolean } = {}) {
 	const start = load();
 	const repo = tmpDir("wizard-repo-");
-	await start.tools.get("wizard_start").execute("id", { goal: "Goal", caller: opts.caller }, undefined, undefined, ctx(repo));
+	await start.tools.get("wizard_start").execute("id", { goal: "Goal", caller: opts.caller ?? "owner-x" }, undefined, undefined, ctx(repo));
 	const wdir = join(start.root, "goal");
 	const file = join(wdir, "plan.json");
 	let plan = readPlan(file)!;
@@ -782,12 +782,65 @@ test("an abort at a failed step mails the caller it was aborted, not done; state
 	const mails = a.calls.filter((c) => c.includes("send"));
 	assert.equal(mails.length, 1);
 	assert.deepEqual(mails[0].slice(2, 4), ["send", "herr-nilsson-x"]);
-	assert.match(mails[0][4], new RegExp(`^aborted: wizard goal at step 1, not finished\\b.*State: ${w.wdir}\\..*/wizard resume goal`));
+	assert.match(mails[0][4], new RegExp(`^aborted: wizard goal at step 1, not finished\\b.*State: ${w.wdir}\\..*mail wizard-goal what you changed.*resume: goal`));
 	assert.doesNotMatch(mails[0][4], /done:/);
 	assert.deepEqual(closes(a.calls), []);
 
 	const alone = await crashed([...ran("1", "failed")]);
+	rmSync(join(alone.wdir, "caller")); // the user's own, from a session without a name
 	const b = alone.agent();
 	await b.call("wizard_plan", { op: "fix", after: "1", step: fixStep }, user(["Abort"]).ctx);
 	assert.equal(b.calls.some((c) => c.includes("send")), false);
+});
+
+const mailed = (calls: Call[]) => calls.filter((c) => c.includes("send")).map((c) => c.slice(c.indexOf("send") + 1).join(" "));
+
+test("a wizard needs a session in charge: wizard_start without a caller, or without exactly one of goal and resume, is refused", async () => {
+	const { tools, root } = load();
+	const start = (params: object) => tools.get("wizard_start").execute("id", params, undefined, undefined, ctx("/w"));
+	await assert.rejects(() => start({ goal: "Goal" }), /give caller/);
+	await assert.rejects(() => start({ goal: "Goal", caller: " " }), /give caller/);
+	await assert.rejects(() => start({ caller: "owner-x" }), /either goal or resume/);
+	await assert.rejects(() => start({ goal: "Goal", resume: "goal", caller: "owner-x" }), /either goal or resume/);
+	assert.deepEqual(readdirSync(root), []);
+});
+
+test("/wizard puts the session it is typed in in charge; a session without a name leaves it without one", async () => {
+	for (const [pane, caller] of [["w1:a1", "spec7-owner\n"], ["w1:a9", undefined]] as const) {
+		const s = load({ agents: ["other", "spec7-owner"], env: { HERDR_PANE_ID: pane } });
+		await s.commands.get("wizard").handler("Goal", ctx("/w"));
+		const file = join(s.root, "goal", "caller");
+		assert.equal(existsSync(file) ? readFileSync(file, "utf8") : undefined, caller);
+	}
+});
+
+test("a failed step is mailed to the session in charge once, however it failed; a passed one is not", async () => {
+	const ran = await runSession();
+	await ran.call("wizard_plan", { op: "status", id: "1", status: "running" });
+	await ran.call("wizard_run", { id: "1", command: "true" });
+	assert.deepEqual(mailed(ran.calls), []);
+	await ran.call("wizard_run", { id: "1", command: "exit 4" });
+	await ran.call("wizard_plan", { op: "status", id: "1", status: "failed" }).catch(() => {});
+	assert.equal(mailed(ran.calls).length, 1);
+	assert.match(mailed(ran.calls)[0], /^herr-nilsson-x failed: wizard goal at step 1 \(Step 1\)\. State: .*goal\..*mail wizard-goal what you changed$/);
+	const judged = await runSession();
+	await judged.call("wizard_plan", { op: "status", id: "1", status: "running" });
+	await judged.call("wizard_plan", { op: "status", id: "1", status: "failed" });
+	assert.equal(mailed(judged.calls).length, 1);
+});
+
+test("wizard_start with resume reopens a wizard whose tab is gone, and takes charge of an open one without touching its tab", async () => {
+	const w = await crashed([...ran("1", "failed")], { caller: "gone-owner" });
+	const resume = async (tabs: string[]) => {
+		const s = load({ root: w.root, tabs });
+		const result = await s.tools.get("wizard_start").execute("id", { resume: "goal", caller: "new-owner" }, undefined, undefined, ctx("/w"));
+		return { out: result.content[0].text, calls: s.calls };
+	};
+	const open = await resume(["wizard:goal"]);
+	assert.match(open.out, /in charge of it now[\s\S]*wizard-goal/);
+	assert.equal(open.calls.some((c) => c[2] === "create"), false);
+	assert.equal(readFileSync(join(w.wdir, "caller"), "utf8"), "new-owner\n");
+	const gone = await resume([]);
+	assert.match(gone.out, /open again/);
+	assert.ok(gone.calls.some((c) => c[2] === "create"));
 });

@@ -2,6 +2,8 @@ package dash
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -172,12 +174,13 @@ type actLine struct {
 type tabOwn int
 
 const (
-	ownOK   tabOwn = iota // working, idle on its open PR, named by a Waiting row, or theirs
-	ownIdle               // a session idle with no open PR and no Waiting row
-	ownGone               // a session's tab whose agent is gone
-	ownWait               // waits on the user (a wizard tab, a blocked agent) but no Waiting row names it
-	ownDone               // a done session's tab, still open
-	ownNone               // unaccounted: no session, no Waiting row, not the user's
+	ownOK       tabOwn = iota // working, idle on its open PR, named by a Waiting row, or theirs
+	ownIdle                   // a session idle with no open PR and no Waiting row
+	ownGone                   // a session's tab whose agent is gone
+	ownWait                   // waits on the user (a wizard tab, a blocked agent) but no Waiting row names it
+	ownNoCharge               // a wizard tab with no live session in charge of it
+	ownDone                   // a done session's tab, still open
+	ownNone                   // unaccounted: no session, no Waiting row, not the user's
 )
 
 // activity is a line per tab of the repo's workspace but herr-nilsson's own,
@@ -259,7 +262,10 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 				stale, l.own, l.kidPR = "finished, close the tab", ownDone, k.PR
 			case isKid(t.Label) && len(t.Agents) == 0:
 				stale, l.own = "agent gone", ownGone
-			case owned[mc+"\x00"+strings.ToLower(t.Label)] || yours[strings.ToLower(t.Label)]:
+			case yours[strings.ToLower(t.Label)]:
+			case mc == "" && isWizard(t.Label) && !m.inCharge(t.Label):
+				stale, l.own, l.g = "no session in charge", ownNoCharge, glyph{"!", errSt}
+			case owned[mc+"\x00"+strings.ToLower(t.Label)]:
 			case isWizardTab(t.Label) || t.Status == "blocked":
 				stale, l.own = "waits on you, not in Waiting on you", ownWait
 			case hasKid && t.Status != "working" && ps.read && !ps.isOpen(l.pr):
@@ -478,4 +484,34 @@ func layoutActivity(b *ovBuilder, headRow int, lines []actLine) {
 		l.r.lines = []string{ansi.Truncate(s, avail+1, "…")}
 		b.rows = append(b.rows, l.r)
 	}
+}
+
+// isWizard reports whether label is a wizard tab's ("wizard:<slug>").
+func isWizard(label string) bool {
+	return strings.HasPrefix(strings.ToLower(label), "wizard:")
+}
+
+// inCharge reports whether the wizard in the tab label has a live session in
+// charge of it: the agent its state directory's caller file names, running in a
+// tab of the workspace. A tab with no such file (a bare script) has none.
+func (m *Model) inCharge(label string) bool {
+	root := os.Getenv("PIBBI_WIZARD_STATE")
+	if root == "" {
+		home, _ := os.UserHomeDir()
+		root = filepath.Join(home, ".local", "state", "pibbi", "wizards")
+	}
+	slug := strings.TrimSpace(label[len("wizard:"):])
+	b, err := os.ReadFile(filepath.Join(root, filepath.Base(slug), "caller"))
+	caller := strings.TrimSpace(string(b))
+	if err != nil || caller == "" {
+		return false
+	}
+	for _, tabs := range m.ov.tabs {
+		for _, t := range tabs {
+			if hasAgent(t.Agents, caller) {
+				return true
+			}
+		}
+	}
+	return false
 }

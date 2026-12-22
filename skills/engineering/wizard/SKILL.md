@@ -9,16 +9,25 @@ A **wizard** is a herdr tab, `wizard:<slug>`, with an agent in wizard mode on th
 
 Start one for a procedure that needs the user's hands: a secret, a dashboard, a login, an approval, a hardware key, a check by eye. A step you can do yourself, you do yourself.
 
+## In charge of it
+
+A wizard always belongs to a running session in charge of it: the one that starts it. Never hand the user a bare script or a wizard with no session behind it.
+
+- **Before you offer it**, check every assumption you can without the user: the inputs exist, the commands run (a dry run or a read-only call), the access is there, each value has its place. Offer it only once that holds, and put what you could not check in the brief as a step of its own.
+- **While it is unfinished**, stay reachable: keep your session and your inbox. Ending or handing over, let your successor take charge first: `wizard_start` with `resume: <slug>` and its own `caller`.
+- **When a step fails**, act without being asked: the user reports nothing to you. See `failed:` below.
+
 ## Start one
 
 Read the repo first, so the brief holds facts instead of questions: env files and their examples, compose files, framework config, CI workflows (every `secrets.*` and `vars.*` reference is a value to set up).
 
-Call `wizard_start` with `goal`, `brief` and `caller`, your herdr agent name. The wizard agent knows only the brief: the steps in dependency order with what each unblocks, absolute paths, where each value goes, and what you need back. Secret values never go in it. The user can also start one with `/wizard <goal>`; `/wizard list` shows the unfinished ones.
+Call `wizard_start` with `goal`, `brief` and `caller`, your herdr agent name. The wizard agent knows only the brief: the steps in dependency order with what each unblocks, absolute paths, where each value goes, and what you need back. Secret values never go in it. The user can also start one with `/wizard <goal>`, which puts the session they typed it in in charge; `/wizard list` shows the unfinished ones.
 
-It mails `caller` when it is over:
+It mails `caller`:
 
+- `failed: wizard <slug> at step <id>…`: find the cause in `<dir>/stage.log`, fix what lies outside the wizard (the code, a setting, a missing input), check that the fix holds, then mail `wizard-<slug>` what you changed. Its agent takes the user on from there. Nothing for you to fix (a mistyped value)? Leave it to that agent.
 - `done: wizard <slug>: <outcome>. State: <dir>`: check what you can yourself; `<dir>/stage.log` holds what ran.
-- `aborted: wizard <slug> at step <id>…`: the user stopped it, not finished. `<dir>/plan.json` and the stage log show what is left. The tab stays open; once the user has closed it, their `/wizard resume <slug>` goes on from the saved plan.
+- `aborted: wizard <slug> at step <id>…`: the user stopped it, not finished. `<dir>/plan.json` and the stage log show what is left. The tab stays open: fix the cause and mail `wizard-<slug>` as above. If the tab is gone, `wizard_start` with `resume: <slug>` reopens it from the saved plan, as the user's own `/wizard resume <slug>` does.
 
 The tab is the wizard agent's and the user's: it alone closes it. Without herdr, `wizard_start` fails: give the user a numbered checklist instead.
 
@@ -56,7 +65,7 @@ A `human` instruction asks for one action, in numbered lines of plain words: whe
 
 Query what an API can tell you (logs, metrics, settings) yourself. After the last verify, call `wizard_done` with a one-line outcome that gives the caller what the brief asked back.
 
-A failed step stops the run. Show the log tail and your diagnosis in the chat, then propose a fix step (op `fix`), which the user OKs, edits or aborts. Once it is done, set the failed step `running` again and verify it.
+A failed step stops the run. Show the log tail and your diagnosis in the chat, then propose a fix step (op `fix`), which the user OKs, edits or aborts. The session in charge has been mailed the failure: when it mails you a fix it made, tell the user in one line and propose a fix step that checks it. Once it is done, set the failed step `running` again and verify it.
 
 ### Secrets
 
@@ -75,6 +84,6 @@ The code does not check these:
 
 - Run the step's real verify: `wizard_run` accepts any command, and `done` needs none.
 - A step a resume marks cut off may have finished or stopped halfway: verify it before running it again.
-- After an abort, run nothing and propose nothing until the user asks.
+- After an abort, run nothing and propose nothing until the user asks or the session in charge mails you that it fixed the cause: then propose the fix step, and still run nothing before the user's OK.
 - The master-password check reads the command and the scripts it names by path, not what those call or a path built from a variable: the rule holds there too. It skips only lines that start with `#` or `//`: a docstring or block comment that names the password manager is refused.
 - Never write `plan.json` or the rest of the state directory yourself: `wizard_plan` is the only writer.

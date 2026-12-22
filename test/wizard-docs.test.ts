@@ -34,6 +34,12 @@ test("the wizard skill says when to start a wizard, the plan and step rules, and
 	assert.match(body, /Call `wizard_start` with `goal`, `brief` and `caller`/);
 	assert.match(body, /`done: wizard <slug>: <outcome>\. State: <dir>`/);
 	assert.match(body, /`aborted: wizard <slug> at step <id>…`.*?`\/wizard resume <slug>`/);
+	// a running session is in charge of it
+	assert.match(body, /always belongs to a running session in charge of it/);
+	assert.match(body, /Before you offer it.*check every assumption you can without the user/);
+	assert.match(body, /`failed: wizard <slug> at step <id>…`.*mail `wizard-<slug>` what you changed/);
+	assert.match(flat("skills/pibbi/herr-nilsson/SKILL.md"), /Put a wizard in `waiting` only when a running session is in charge of it/);
+	assert.match(flat("prompts/implement-spec.md"), /You are in charge of it until it is done.*`failed: wizard <slug> at step <id>…`.*act on it unasked/);
 	// plan rules
 	assert.match(body, /`title`, `actor` \(`you` or `agent`\), `why`, `verify` and `risk`/);
 	assert.match(body, /approves the whole plan before anything runs/);

@@ -422,7 +422,7 @@ test("/implement-spec's session owns its PR: it runs the ready gate, waits on de
 	assert.match(body, /<mail> send herr-nilsson-<repo> 'from <your name>: waiting: <k> steps in tab wizard:<slug>: <each step and what it unblocks>'/);
 	assert.match(body, /mail herr-nilsson `done: wizard <slug>: <what it unblocked>`/);
 	// An aborted wizard is resumable: the session says so and leaves its tab alone.
-	assert.match(body, /`aborted: wizard <slug> at step <id>…`\*\* → the user stopped it, not finished: .*?\/wizard resume <slug>.*?never type into it, close it or start a second wizard for the same steps/);
+	assert.match(body, /`failed: wizard <slug> at step <id>…`\*\* or \*\*`aborted: …`\*\* \(the user stopped it, not finished\) → act on it unasked: .*?send wizard-<slug> .*?never type into it, close it or start a second wizard for the same steps/);
 });
 
 test("no prompt wrapper refers to a step of Matt's skill by number", () => {

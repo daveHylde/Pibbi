@@ -17,6 +17,9 @@
  *
  * `/wizard resume <slug>` rebuilds the tab from the state directory and starts a new wizard agent from the saved plan,
  * unless the wizard is finished or still open: the agent re-verifies the last done step first (see plan.ts's `resume`).
+ * The wizard belongs to a session in charge of it, its `caller`: the session that called `wizard_start`, or the one
+ * `/wizard <goal>` was typed in. It is mailed `failed: wizard <slug> …` when a step fails, and can reopen the wizard, or
+ * take one over whose session is gone, with `wizard_start`'s `resume`.
  * `/wizard list` shows the unfinished wizards. An abort at a failed step mails the caller `aborted: wizard <slug> …`.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -209,8 +212,11 @@ function resumePrompt(dir: string, plan: Plan): string {
 	return lines.join(" ");
 }
 
-/** Rebuilds the tab of an unfinished wizard that is not open and restarts its agent; returns what the user is told. */
-async function resumeWizard(exec: Exec, env: Env, cwd: string, slug: string): Promise<string> {
+/**
+ * Rebuilds the tab of an unfinished wizard that is not open and restarts its agent; returns what the user is told.
+ * `caller`, a session, takes charge of it, and of an open one without touching its tab.
+ */
+async function resumeWizard(exec: Exec, env: Env, cwd: string, slug: string, caller?: string): Promise<string> {
 	const dir = stateDir(slug, env);
 	const planFile = join(dir, "plan.json");
 	if (!/^[a-z0-9-]+$/.test(slug) || !existsSync(planFile)) throw new Error(`There is no wizard "${slug}": see /wizard list.`);
@@ -224,6 +230,8 @@ async function resumeWizard(exec: Exec, env: Env, cwd: string, slug: string): Pr
 	}
 	if (!env.HERDR_ENV) throw new Error("A wizard needs herdr: start pi inside herdr to open the wizard tab.");
 	const open = (await liveTabs(exec))(slug);
+	if (caller) writeFileSync(join(dir, "caller"), `${caller}\n`);
+	if (open && caller) return `Wizard ${slug} is open in tab ${open}, and you are in charge of it now. Reach its agent with mail to wizard-${slug}. State directory: ${dir}`;
 	if (open) throw new Error(`Wizard ${slug} is already open in tab ${open}: switch to it. If its agent has exited, close that tab and resume again.`);
 
 	if (plan.approved) {
@@ -237,6 +245,12 @@ async function resumeWizard(exec: Exec, env: Env, cwd: string, slug: string): Pr
 	const from = existsSync(saved) ? readFileSync(saved, "utf8").trim() : "";
 	await openTab(exec, dir, from && existsSync(from) ? from : cwd, resumePrompt(dir, plan), [planFile]);
 	return `Wizard tab wizard:${slug} is open again. State directory: ${dir}`;
+}
+
+/** This session's herdr agent name; undefined for one without a name, or when herdr does not answer. */
+async function ownName(exec: Exec, env: Env): Promise<string | undefined> {
+	const agents: { name?: string; pane_id?: string }[] = (await herdr(exec, "agent", "list").catch(() => undefined))?.agents ?? [];
+	return agents.find((a) => env.HERDR_PANE_ID && a.pane_id === env.HERDR_PANE_ID)?.name;
 }
 
 /** The unfinished wizards, one line each: slug, steps done, running or resumable, goal. */
@@ -323,7 +337,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			const resume = /^resume(?:\s+(\S+))?$/.exec(goal);
 			if (!goal || (resume && !resume[1])) return ctx.ui.notify("Usage: /wizard <goal> | list | resume <slug>", "error");
 			try {
-				const run = goal === "list" ? listWizards(pi.exec.bind(pi), env) : resume ? resumeWizard(pi.exec.bind(pi), env, ctx.cwd, resume[1]) : start(ctx.cwd, goal);
+				const run = goal === "list" ? listWizards(pi.exec.bind(pi), env) : resume ? resumeWizard(pi.exec.bind(pi), env, ctx.cwd, resume[1]) : start(ctx.cwd, goal, undefined, await ownName(pi.exec.bind(pi), env));
 				ctx.ui.notify(await run, "info");
 			} catch (e) {
 				ctx.ui.notify((e as Error).message, "error");
@@ -335,14 +349,20 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		name: "wizard_start",
 		label: "Start Wizard",
 		description:
-			"Open a wizard tab (wizard:<slug>) for a goal that needs the user's hands: a fresh pi agent in wizard mode, the plan view and an I/O shell. Put what the wizard needs to know in brief.",
+			"Open a wizard tab (wizard:<slug>) for a goal that needs the user's hands: a fresh pi agent in wizard mode, the plan view and an I/O shell. Put what the wizard needs to know in brief. " +
+			"You are in charge of it: check every assumption you can first, and act on its `failed:` mail. " +
+			"With resume instead of goal: reopen an unfinished wizard whose tab is gone, or take charge of an open one.",
 		parameters: Type.Object({
-			goal: Type.String({ description: "What the wizard should achieve" }),
+			goal: Type.Optional(Type.String({ description: "What the wizard should achieve; needed unless resume is given" })),
+			resume: Type.Optional(Type.String({ description: "The slug of an unfinished wizard to reopen or take charge of" })),
 			brief: Type.Optional(Type.String({ description: "Context for the wizard agent: what you know, what you need back" })),
-			caller: Type.Optional(Type.String({ description: "Your herdr agent name: the wizard mails you `done: wizard <slug>` there when it finishes" })),
+			caller: Type.String({ minLength: 1, description: "Your herdr agent name: you are in charge of the wizard, and it mails you there when a step fails, it is aborted or it finishes" }),
 		}),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
-			return text(await start(ctx.cwd, params.goal, params.brief, params.caller));
+			if (!params.caller?.trim()) throw new Error("give caller, your herdr agent name: a wizard belongs to a running session in charge of it");
+			if (!params.goal === !params.resume) throw new Error("give either goal or resume");
+			if (params.resume) return text(await resumeWizard(pi.exec.bind(pi), env, ctx.cwd, params.resume, params.caller));
+			return text(await start(ctx.cwd, params.goal!, params.brief, params.caller));
 		},
 	});
 
@@ -356,7 +376,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		if (env.HERDR_PANE_ID && ctx.hasUI) await pi.exec("bash", [MAIL, "claim", `wizard-${slug}`], { timeout: 10000 });
 	});
 
-	/** Mails the agent that started the wizard, if one did. */
+	/** Mails the session in charge of the wizard, if it has one. */
 	const tellCaller = async (message: string) => {
 		const file = join(dir, "caller");
 		const caller = existsSync(file) ? readFileSync(file, "utf8").trim() : "";
@@ -364,12 +384,19 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	};
 
 	const markerOf = (id: string) => join(dir, "steps", `${id}.done`);
-	const fail = (id: string) => writePlan(planFile, applyOp(readPlan(planFile)!, { op: "status", id, status: "failed" }));
+	const tellFailed = (id: string) => {
+		const title = readPlan(planFile)!.steps.find((s) => s.id === id)!.title;
+		return tellCaller(`failed: wizard ${slug} at step ${id} (${title}). State: ${dir}. Find the cause in stage.log, fix what you can outside the wizard, then mail wizard-${slug} what you changed`);
+	};
+	const fail = async (id: string) => {
+		writePlan(planFile, applyOp(readPlan(planFile)!, { op: "status", id, status: "failed" }));
+		await tellFailed(id);
+	};
 	/** Marks a step failed whose helper ended non-zero with no wizard_run waiting for it (a timeout, say). */
-	const settle = () => {
+	const settle = async () => {
 		const step = readPlan(planFile)?.steps.find((s) => s.status === "running");
 		if (!step || runningStep(dir) === step.id || !existsSync(markerOf(step.id))) return;
-		if (readFileSync(markerOf(step.id), "utf8").trim() !== "0") fail(step.id);
+		if (readFileSync(markerOf(step.id), "utf8").trim() !== "0") await fail(step.id);
 	};
 
 	pi.registerTool({
@@ -390,13 +417,13 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			step: Type.Optional(Type.Object(StepFields, { description: "add, fix: the new step" })),
 		}),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
-			settle();
+			await settle();
 			const plan = readPlan(planFile) ?? newPlan("");
 			const op = params as unknown as PlanOp;
 			if (op.op === "status" && runningStep(dir) === op.id) throw new Error(`step ${op.id} is still running in the I/O shell: wait for its end in stage.log`);
 			if (op.op === "fix") {
 				const answer = await askFix(ctx, planFile, op.after, op.step);
-				if (answer === "abort") await tellCaller(`aborted: wizard ${slug} at step ${op.after}, not finished: the user stopped it. State: ${dir}. It can be resumed: close its tab, then /wizard resume ${slug}`);
+				if (answer === "abort") await tellCaller(`aborted: wizard ${slug} at step ${op.after}, not finished: the user stopped it. State: ${dir}. Fix the cause, then mail wizard-${slug} what you changed; if its tab is gone, reopen it with wizard_start resume: ${slug}`);
 				if (answer === "abort") return text("The user aborted. Stop here: run nothing and propose nothing further unless they ask. The tab, the state and the log stay as they are.");
 				if (!answer) return text("No answer: the fix step is not added and nothing runs. Ask the user how to go on.");
 				writePlan(planFile, answer);
@@ -415,6 +442,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			// an earlier run's marker must not be taken for this one's end (see settle)
 			if (op.op === "status" && op.status === "running") rmSync(markerOf(op.id), { force: true });
 			writePlan(planFile, next);
+			if (op.op === "status" && op.status === "failed" && plan.steps.find((s) => s.id === op.id)?.status !== "failed") await tellFailed(op.id);
 			return text(renderPlan(next));
 		},
 	});
@@ -452,7 +480,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				refuseMasterPassword(value, where);
 				if (where === "command" || where === "to") for (const { file, code } of scriptsIn(value, ctx.cwd)) refuseMasterPassword(code, file);
 			}
-			settle();
+			await settle();
 			const plan = readPlan(planFile);
 			const failed = plan && unansweredFailure(plan);
 			const found = plan?.steps.find((s) => s.id === params.id);
@@ -494,7 +522,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				if (found.check) writePlan(planFile, applyOp(readPlan(planFile)!, { op: "passed", id: params.id }));
 				return text(result);
 			}
-			fail(params.id);
+			await fail(params.id);
 			return text(`${result}\nstep ${params.id} failed (✘). Stop: show the user the log tail and your diagnosis, then propose a fix step with wizard_plan (op fix).`);
 		},
 	});
@@ -507,7 +535,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			"and the state directory, then closes the wizard's tab. Only you close the wizard's panes.",
 		parameters: Type.Object({ outcome: Type.String({ description: "One line: what was achieved" }) }),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
-			settle();
+			await settle();
 			const open = readPlan(planFile)?.steps.find((s) => s.status !== "done" && s.status !== "skipped");
 			if (open) throw new Error(`step ${open.id} is not done or skipped: finish and verify it first`);
 			// held or queued mail would die with the tab

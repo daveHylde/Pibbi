@@ -102,6 +102,8 @@ func (m *Model) watchCmd() tea.Cmd {
 			text = fmt.Sprintf("agent gone from tab %q%s: its session is not in Waiting on you", t.Label, where)
 		case ownWait:
 			text = fmt.Sprintf("tab %q%s waits on the user (%s), not in Waiting on you", t.Label, where, who)
+		case ownNoCharge:
+			text = fmt.Sprintf("wizard tab %q has no session in charge (%s)", t.Label, who)
 		case ownDone:
 			text = fmt.Sprintf("finished %s in tab %q%s: done, its tab still open", l.r.agent, t.Label, where)
 		}
