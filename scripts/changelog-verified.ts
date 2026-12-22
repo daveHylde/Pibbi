@@ -3,13 +3,13 @@
  * Fails when a line this branch adds under CHANGELOG's `## [Unreleased]` says "Verified by
  * `test/….test.ts`" but the branch leaves that test unchanged: the named test then proves
  * nothing about this change. A name the entry of the same title already gave at the fork point
- * passes, so correcting an older entry keeps its true references. Also fails a blank line inside
- * an Unreleased bullet list and an Unreleased entry title that appears twice. Reviewers flagged
- * all three by hand.
+ * passes while that test file still exists, so correcting an older entry keeps its true
+ * references. Also fails a blank line inside an Unreleased bullet list and an Unreleased entry
+ * title that appears twice. Reviewers flagged all three by hand.
  *
  *   changelog-verified.ts
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { addedLines, changedFiles, fileAt, forkPoint } from "./lib/added-lines.ts";
@@ -48,7 +48,7 @@ export function changelogVerified(cwd: string): { code: number; messages: string
 	for (const { line, text } of addedLines(fork.root, fork.base, (f) => f === "CHANGELOG.md")) {
 		if (start === 0 || line <= start || line >= start + section.length) continue;
 		for (const test of namedTests(text))
-			if (!changed.has(test) && !namedBefore.has(`${titles[line - start]}\n${test}`)) problems.push(`CHANGELOG.md:${line}: says Verified by \`${test}\`, but this branch does not change that test`);
+			if (!changed.has(test) && !(namedBefore.has(`${titles[line - start]}\n${test}`) && existsSync(join(fork.root, test)))) problems.push(`CHANGELOG.md:${line}: says Verified by \`${test}\`, but this branch does not change that test`);
 	}
 	return { code: problems.length ? 1 : 0, messages: problems };
 }

@@ -147,3 +147,9 @@ test("changelogVerified fails a corrected entry keeping a test the branch delete
 	rmSync(join(root, "test/x.test.ts"));
 	expect(changelogVerified(root).messages).toEqual(["CHANGELOG.md:7: says Verified by `test/x.test.ts`, but this branch does not change that test"]);
 });
+
+test("changelogVerified does not share names between untitled entries", () => {
+	commitBase(["- Plain. Verified by `test/x.test.ts`."]);
+	write("CHANGELOG.md", changelog(["- Plain. Verified by `test/x.test.ts`.", "- Other. Verified by `test/x.test.ts`."]));
+	expect(changelogVerified(root).messages).toEqual(["CHANGELOG.md:8: says Verified by `test/x.test.ts`, but this branch does not change that test"]);
+});
