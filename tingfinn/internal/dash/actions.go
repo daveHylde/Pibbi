@@ -81,7 +81,10 @@ var actions = []action{
 						}
 						missed := tellAsker(cx, head+"\n\n"+body)
 						if missed == nil {
-							return "answer sent to " + asker + " and " + agent, tell(cx, fmt.Sprintf("%s (also sent to %s)\n\n%s", head, asker, body))
+							if err := tell(cx, fmt.Sprintf("%s (also sent to %s)\n\n%s", head, asker, body)); err != nil {
+								return fmt.Sprintf("answer sent to %s; %s did not get it (%s)", asker, agent, oneLine(err.Error())), nil
+							}
+							return "answer sent to " + asker + " and " + agent, nil
 						}
 						why := oneLine(missed.Error())
 						if err := tell(cx, fmt.Sprintf("%s (%s did NOT get it: %s)\n\n%s", head, asker, why, body)); err != nil {

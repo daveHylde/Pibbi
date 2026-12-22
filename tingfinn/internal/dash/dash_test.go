@@ -701,6 +701,22 @@ func TestDashAnswerNotDelivered(t *testing.T) {
 	}
 }
 
+// An answer only the session got opens no box: sending again would give it twice.
+func TestDashAnswerOnlyTheAskerGot(t *testing.T) {
+	m, _, h := overviewTest(t)
+	h.fail = "agent prompt herr-nilsson-r"
+	selectRow(t, m, "approve the schema")
+	key(t, m, "a")
+	key(t, m, "yes")
+	key(t, m, "ctrl+s")
+	if s := screenText(m); !strings.Contains(s, "answer sent to kid-a; herr-nilsson-r did not get it (herdr failed)") {
+		t.Errorf("the status does not say so:\n%s", s)
+	}
+	if m.modal != nil {
+		t.Errorf("a box is open after kid-a got the answer")
+	}
+}
+
 // An answer nobody got comes back in its box, as a message M could not send does.
 func TestDashAnswerNobodyGot(t *testing.T) {
 	m, _, h := overviewTest(t)
