@@ -154,13 +154,15 @@ test("every prompt and skill that dispatches a ticket's implementer names the ty
 // --- a real pi, a fake provider ------------------------------------------
 
 const AGENT_CALL = [["Agent", { ...ticket, run_in_background: false }]] as const;
-const WORKFLOW_CALL = [
-	["enable_tools", { group: "workflow" }],
+const workflowCall = (options = "") =>
 	[
-		"SubagentWorkflow",
-		{ script: 'export const meta = { name: "t", description: "t" };\nconst out = await agent("ticket", { agentType: "Implementer", label: "t" });\nreturn { out, error: agentError("t") };' },
-	],
-] as const;
+		["enable_tools", { group: "workflow" }],
+		[
+			"SubagentWorkflow",
+			{ script: `export const meta = { name: "t", description: "t" };\nconst out = await agent("ticket", { agentType: "Implementer", label: "t"${options} });\nreturn { out, error: agentError("t") };` },
+		],
+	] as const;
+const WORKFLOW_CALL = workflowCall();
 
 /**
  * Run one `pi -p` whose main model makes `calls`, a ticket dispatch without `model`; return the models each side asked
@@ -261,3 +263,8 @@ for (const [route, calls] of [["the Agent tool", AGENT_CALL], ["a SubagentWorkfl
 		expect(seen.told).toContain("fake/mi");
 	});
 }
+
+test("in a real pi, a script's explicit model is kept, also when it is the session's own", async () => {
+	const seen = await realDispatch({ standard: { model: "mid" } }, workflowCall(', model: "fake/main"'));
+	expect(models(seen)).toEqual({ main: "main", child: "main" });
+});

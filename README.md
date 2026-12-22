@@ -430,9 +430,10 @@ the dispatch's `model` — the [`subagent-dispatch`](#core-rules) rule lists eac
 declared tier with its `provider/model` — and a tier it leaves unset passes no
 model override, so the subagent runs on the session's provider/profile and its
 custom thinking level. An `opencode/GLM` session with no tiers spawns GLM
-subagents; no unrelated provider quota is touched. Pi's default agent types
-already leave both fields at `inherit` — no `model:` and no `thinking:`
-frontmatter — and Pibbi ships the policy on top as that rule plus this guidance:
+subagents; no unrelated provider quota is touched. Pibbi's
+[agent types](#the-agent-types-pibbi-ships) leave the model to the dispatch, and
+the policy is that rule plus this guidance (only `Implementer` is also enforced
+by code):
 
 - Never pin provider-tier fuzzy names (`haiku`, `sonnet`, `opus`) or a literal
   model in a dispatch beyond the tier line: capability, resolved through the
@@ -454,13 +455,18 @@ so no rule has to be remembered:
   (model and thinking), whatever model the session runs on. The profile is read
   at each dispatch, so a `/pibbi profile` switch moves the next one.
 - A profile that sets no `standard` tier leaves it on the session's model.
+- The tier's exact `provider/model` must be in the model catalog with
+  credentials. If it is not, nothing starts and the reason names the profile,
+  the tier and the model: no near match and no other provider is used.
 - An explicit `model` is kept: it is for a task that demands that exact model.
 - A resumed agent keeps the model it ran with, also after a profile switch.
-- A tier model that is not in the catalog fails the dispatch with its name.
 
-It covers the `Agent` tool. A `SubagentWorkflow` script's `agent()` does not
-pass through it and follows the session unless the script sets `model`.
-Reviewers, Diagnoser and hard bugs stay where they were.
+This holds for the `Agent` tool (a hook in `extensions/profiles.ts` sets the
+model) and for `agent()` in a `SubagentWorkflow` script. A script's spawn
+passes no hook, so Pibbi loads pi-subagents through `extensions/subagents.ts`,
+which sets the tier where every spawn starts; a script's own `effort` wins over
+the tier's thinking level. Reviewers, Diagnoser and hard bugs stay where they
+were.
 
 ### What a subagent sees
 
@@ -479,20 +485,20 @@ Subagents are specialists, so they get minimal context by default:
 A subagent is recognised by the `<active_agent name="…"/>` marker
 pi-subagents puts in its prompt.
 
-### Why this is guidance, not agent files
+### The agent types Pibbi ships
 
-Pi's package manifest carries four resource types — extensions, skills, prompt
-templates and themes. Agent definitions load from `.pi/agents/<name>.md`
-(project) or `~/.pi/agent/agents/<name>.md` (global) only, and there is no
-package `agents` resource, so Pibbi cannot ship default agent types or
-overrides for them. Writing those files into a user's agent directory would
-clobber local edits anyway. The policy therefore lands as the shipped rule plus
-this section, with the provider-agnostic inheritance defaults left to upstream.
+Pibbi's agent types are the files in `agents/`, which pi-subagents loads from
+the package (`pi.subagents.agents` in `package.json`): Explore, Diagnoser,
+Implementer, Researcher, Browser and the three reviewers. A file of the same
+name in your own agent directory or `.pi/agents/` overrides Pibbi's.
 
-If you eject or copy an agent to customize it, leave `model:` and `thinking:`
-out of its frontmatter so it inherits — agent frontmatter wins over anything a
-dispatch passes. The session's model and its tiers come from the
-[active profile](#profiles), so switching profiles moves every subagent with it.
+The tier policy for every type but `Implementer` is the shipped rule plus this
+section. If you eject or copy an agent to customize it, leave `model:` and
+`thinking:` out of its frontmatter: agent frontmatter wins over what an `Agent`
+dispatch passes, and an `Implementer` copy that pins a model leaves the standard
+tier. The session's model and its tiers come from the
+[active profile](#profiles), so switching profiles moves every subagent that
+pins none.
 
 ## Status icons
 

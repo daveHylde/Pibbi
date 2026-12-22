@@ -5,7 +5,7 @@ argument-hint: "[context]"
 
 Use the `implement` skill: read its `SKILL.md` and follow it. Context: $ARGUMENTS
 
-**Internal to `/implement-spec`.** Only an implementation session starts `/implement`, handing one ticket to a ticket subagent (the default) or a ticket session. Nothing else does: herr-nilsson, the dispatcher and spec sessions never start it; a standalone ticket goes through `/implement-spec` as a one-ticket spec. The ticket subagent is type `Implementer`, without `model`, its fix rounds too.
+**Internal to `/implement-spec`.** Only an implementation session starts `/implement`, handing one ticket to a ticket subagent (the default, type `Implementer`) or a ticket session. Nothing else does: herr-nilsson, the dispatcher and spec sessions never start it; a standalone ticket goes through `/implement-spec` as a one-ticket spec. The ticket subagent is type `Implementer`, without `model`, its fix rounds too.
 
 Pibbi adds, the first four before the skill starts:
 

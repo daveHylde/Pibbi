@@ -520,7 +520,7 @@ test("a spec the user verifies gets a verify wizard, and herr-nilsson takes the 
 test("/implement is internal to /implement-spec: only an implementation session starts it", () => {
 	const prompt = prompts().get("implement")!;
 	const body = prompt.body.replace(/\s+/g, " ");
-	assert.match(body, /\*\*Internal to `\/implement-spec`\.\*\* Only an implementation session starts `\/implement`, handing one ticket to a ticket subagent \(the default\) or a ticket session\. Nothing else does: herr-nilsson, the dispatcher and spec sessions never start it; a standalone ticket goes through `\/implement-spec` as a one-ticket spec/);
+	assert.match(body, /\*\*Internal to `\/implement-spec`\.\*\* Only an implementation session starts `\/implement`, handing one ticket to a ticket subagent \(the default, type `Implementer`\) or a ticket session\. Nothing else does: herr-nilsson, the dispatcher and spec sessions never start it; a standalone ticket goes through `\/implement-spec` as a one-ticket spec/);
 	for (const name of ["herr-nilsson", "auto-handoff"]) {
 		const skill = name === "herr-nilsson" ? HN() : fs.readFileSync(path.join(PACKAGE_ROOT, "skills", "pibbi", name, "SKILL.md"), "utf8");
 		assert.doesNotMatch(skill, /\/implement <|\/implement`? \(one ticket\)/, `${name} starts /implement`);
