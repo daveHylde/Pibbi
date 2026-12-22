@@ -167,6 +167,15 @@ export function viewCommand(planFile: string, runtime = process.execPath, bun = 
 async function openTab(exec: Exec, dir: string, cwd: string, prompt: string, files: string[] = []): Promise<void> {
 	const slug = basename(dir);
 	const planFile = join(dir, "plan.json");
+	writeFileSync(join(dir, "opening"), ""); // until its agent has started, its tab looks like one whose agent has exited
+	try {
+		await buildTab(exec, dir, slug, planFile, cwd, prompt, files);
+	} finally {
+		rmSync(join(dir, "opening"), { force: true });
+	}
+}
+
+async function buildTab(exec: Exec, dir: string, slug: string, planFile: string, cwd: string, prompt: string, files: string[]): Promise<void> {
 	const workspace = (await herdr(exec, "pane", "current")).pane.workspace_id;
 	const tab = await herdr(exec, "tab", "create", "--workspace", workspace, "--cwd", cwd, "--label", `wizard:${slug}`, "--env", `PIBBI_WIZARD_DIR=${dir}`);
 	const agent = tab.root_pane.pane_id;
@@ -253,6 +262,9 @@ async function resumeWizard(exec: Exec, env: Env, cwd: string, slug: string, cal
 		throw new Error(`Wizard ${slug}'s plan is unreadable (${(e as Error).message}): ${planFile}`);
 	}
 	if (!env.HERDR_ENV) throw new Error("A wizard needs herdr: start pi inside herdr to open the wizard tab.");
+	const opening = statSync(join(dir, "opening"), { throwIfNoEntry: false });
+	// older than any opening takes (its herdr calls time out): left by a session that died
+	if (opening && Date.now() - opening.mtimeMs < 180_000) throw new Error(`Wizard ${slug}'s tab is being opened right now: try again in a minute.`);
 	const live = await liveTabs(exec);
 	const open = live.at(slug);
 	const callerFile = join(dir, "caller");
@@ -395,7 +407,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		description:
 			"Open a wizard tab (wizard:<slug>) for a goal that needs the user's hands: a fresh pi agent in wizard mode, the plan view and an I/O shell. Put what the wizard needs to know in brief. " +
 			"You are in charge of it: check every assumption you can first, and act on its `failed:` mail. " +
-			"With resume instead of goal: reopen an unfinished wizard whose tab is gone, or take charge of an open one.",
+			"With resume instead of goal: take charge of an unfinished wizard; its tab is reopened when it is gone, and closed and replaced when its agent has exited.",
 		parameters: Type.Object({
 			goal: Type.Optional(Type.String({ description: "What the wizard should achieve; needed unless resume is given" })),
 			resume: Type.Optional(Type.String({ description: "The slug of an unfinished wizard to reopen or take charge of" })),
@@ -428,8 +440,10 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		const file = join(dir, "caller");
 		const caller = existsSync(file) ? readFileSync(file, "utf8").trim() : "";
 		const sent = caller ? await exec("bash", [MAIL, "send", caller, message], { timeout: 30000 }) : undefined;
-		if (sent?.code === 0) return "";
-		const why = sent ? `${caller} got no mail (${(sent.stderr || sent.stdout).trim() || `exit ${sent.code}`})` : "it has none";
+		// an inbox outlives its session, so a mail that was delivered may still have no reader
+		const gone = sent?.code === 0 && (await listAgents(exec).catch(() => undefined))?.every((a) => a.name !== caller);
+		if (sent?.code === 0 && !gone) return "";
+		const why = !sent ? "it has none" : gone ? `${caller} is no longer running` : `${caller} got no mail (${(sent.stderr || sent.stdout).trim() || `exit ${sent.code}`})`;
 		return `\nThe session in charge of this wizard does not know this: ${why}. Tell the user so. Unsent: ${message}`;
 	};
 
@@ -442,12 +456,14 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		writePlan(planFile, applyOp(readPlan(planFile)!, { op: "status", id, status: "failed" }));
 		return tellFailed(id);
 	};
-	/** Marks a step failed whose helper ended non-zero with no wizard_run waiting for it (a timeout, say); returns {@link tellCaller}'s note. */
-	const settle = async (): Promise<string> => {
+	/** Marks a step failed whose helper ended non-zero with no wizard_run waiting for it (a timeout, say). Stops the call with {@link tellCaller}'s note, if it has one. */
+	const settle = async (): Promise<void> => {
 		const step = readPlan(planFile)?.steps.find((s) => s.status === "running");
-		if (!step || runningStep(dir) === step.id || !existsSync(markerOf(step.id))) return "";
-		if (readFileSync(markerOf(step.id), "utf8").trim() !== "0") return fail(step.id);
-		return "";
+		if (!step || runningStep(dir) === step.id || !existsSync(markerOf(step.id))) return;
+		if (readFileSync(markerOf(step.id), "utf8").trim() !== "0") {
+			const untold = await fail(step.id);
+			if (untold) throw new Error(`step ${step.id} has failed meanwhile (see stage.log).${untold}`);
+		}
 	};
 
 	pi.registerTool({
@@ -532,12 +548,12 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				refuseMasterPassword(value, where);
 				if (where === "command" || where === "to") for (const { file, code } of scriptsIn(value, ctx.cwd)) refuseMasterPassword(code, file);
 			}
-			const untoldBefore = await settle();
+			await settle();
 			const plan = readPlan(planFile);
 			const failed = plan && unansweredFailure(plan);
 			const found = plan?.steps.find((s) => s.id === params.id);
 			// the one thing a failure does not stop: the re-verify a resume asks for first
-			if (failed && found?.check !== "reverify") throw new Error(`step ${failed.id} failed: nothing runs until the user has answered on a fix step (wizard_plan op fix)${untoldBefore}`);
+			if (failed && found?.check !== "reverify") throw new Error(`step ${failed.id} failed: nothing runs until the user has answered on a fix step (wizard_plan op fix)`);
 			if (found?.status !== "running") throw new Error(`step ${params.id} is not running: set it running with wizard_plan first`);
 			if (found.check && secret) throw new Error(`step ${params.id} must pass its verify first: run it with command or human`);
 			const busy = runningStep(dir);
@@ -579,6 +595,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		},
 	});
 
+	let doneUntold = false; // the user has been told that the session in charge did not get the `done:`
 	pi.registerTool({
 		name: "wizard_done",
 		label: "Wizard Done",
@@ -593,9 +610,9 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			// held or queued mail would die with the tab
 			if (ctx.hasPendingMessages()) return text("The tab is not closed: you have queued messages. End your turn, handle them, then call wizard_done again.");
 			const pane = join(box(), "pane");
-			if (env.HERDR_PANE_ID && existsSync(pane)) {
+			const claim = env.HERDR_PANE_ID && existsSync(pane) ? readFileSync(pane, "utf8") : undefined;
+			if (claim !== undefined) {
 				// given up first, so nothing lands after the last look: later senders find the wizard gone
-				const claim = readFileSync(pane, "utf8");
 				rmSync(pane);
 				const mail = take(box());
 				if (mail.length) {
@@ -603,10 +620,15 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					return text(`The tab is not closed: this mail arrived. Handle it, then call wizard_done again.\n\n${mail.join("\n\n")}`);
 				}
 			}
-			writeFileSync(join(dir, "finished"), `${params.outcome}\n`);
 			const untold = await tellCaller(`done: wizard ${slug}: ${params.outcome}. State: ${dir}`);
-			await pi.exec("herdr", ["tab", "close", panes().tab], { timeout: 10000 });
-			return text(`Wizard ${slug} is done and its tab is closed. State: ${dir}${untold}`);
+			if (untold && !doneUntold) {
+				doneUntold = true;
+				if (claim !== undefined) writeFileSync(pane, claim);
+				return text(`The tab is not closed.${untold}\nOnce the user has read it, call wizard_done again: it then closes the tab in any case.`);
+			}
+			writeFileSync(join(dir, "finished"), `${params.outcome}\n`);
+			await exec("herdr", ["tab", "close", panes().tab], { timeout: 10000 });
+			return text(`Wizard ${slug} is done and its tab is closed. State: ${dir}`);
 		},
 	});
 }

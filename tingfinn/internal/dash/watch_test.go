@@ -448,13 +448,18 @@ func TestWatchFlagsAWizardWithNoSessionInCharge(t *testing.T) {
 		}
 	}
 	// Nor is it offered to the user before it has one.
-	var offered []string
-	for _, w := range m.liveWaiting(nil) {
-		offered = append(offered, w.tab.Label)
+	// A board that does not watch mails nobody, so it shows it.
+	for watch, want := range map[bool]string{true: "wizard:owned,wizard:mine,wizard:elsewhere", false: "wizard:owned,wizard:orphan,wizard: script,wizard:mine,wizard:elsewhere"} {
+		m.Watch = watch
+		var offered []string
+		for _, w := range m.liveWaiting(nil) {
+			offered = append(offered, w.tab.Label)
+		}
+		if got := strings.Join(offered, ","); got != want {
+			t.Errorf("watch %v: offered = %s", watch, got)
+		}
 	}
-	if got := strings.Join(offered, ","); got != "wizard:owned,wizard:mine,wizard:elsewhere" {
-		t.Errorf("offered = %s", got)
-	}
+	m.Watch = true
 	drive(t, m, m.watchCmd())
 	*now = now.Add(3 * time.Minute)
 	drive(t, m, m.watchCmd())

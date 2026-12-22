@@ -553,9 +553,9 @@ type liveWait struct {
 }
 
 // liveWaiting is what herdr shows waiting on the user that listed does not
-// name by tab: tabs whose agent is blocked, and open wizard tabs. A wizard on this
-// machine with no session in charge is not offered: herr-nilsson gets it one
-// first (Watch). The user's own tabs need none.
+// name by tab: tabs whose agent is blocked, and open wizard tabs. On a watching
+// board a wizard on this machine with no session in charge is not offered:
+// herr-nilsson is mailed to get it one first. The user's own tabs need none.
 func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
 	named := map[string]bool{}
 	for _, w := range listed {
@@ -577,7 +577,7 @@ func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
 			}
 			var what string
 			switch {
-			case mc == "" && isWizard(t.Label) && !m.inCharge(t.Label) && !yours(t.Label):
+			case m.Watch && mc == "" && isWizard(t.Label) && !m.inCharge(t.Label) && !yours(t.Label):
 				continue
 			case isWizardTab(t.Label):
 				what = "run the wizard"

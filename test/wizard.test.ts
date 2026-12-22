@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -251,7 +251,7 @@ test("the done tool refuses unfinished steps; after the last one it mails the ca
 	await assert.rejects(() => call("wizard_done", { outcome: "ok" }), /step 2/);
 	await call("wizard_plan", { op: "status", id: "2", status: "skipped" });
 	await call("wizard_done", { outcome: "VPN retired" });
-	const tail = calls.slice(-2);
+	const tail = calls.filter((c) => c[2] !== "list").slice(-2); // the look whether the caller still runs aside
 	assert.match(tail[0].join(" "), /mail\.sh send herr-nilsson-x done: wizard goal: VPN retired\. State: .*goal$/);
 	assert.deepEqual(tail[1], ["herdr", "tab", "close", "w1:t9"]);
 	assert.ok(readFileSync(join(wdir, "caller"), "utf8").includes("herr-nilsson-x"));
@@ -849,8 +849,9 @@ test("/wizard opens nothing when no session can be put in charge", async () => {
 });
 
 test("/wizard resume leaves the wizard with its session while that one runs, else puts this one in charge", async () => {
-	for (const [agents, caller] of [[["me", "owner-x"], "owner-x"], [["me"], "me"]] as const) {
+	for (const [agents, caller, saved] of [[["me", "owner-x"], "owner-x", true], [["me"], "me", true], [["me", "owner-x"], "me", false]] as const) {
 		const w = await crashed([...ran("1")]);
+		if (!saved) rmSync(join(w.wdir, "caller")); // from before every wizard had a session in charge
 		await w.wizardCommand("resume goal", { agents: [...agents] });
 		assert.equal(readFileSync(join(w.wdir, "caller"), "utf8"), `${caller}\n`);
 	}
@@ -866,6 +867,20 @@ test("a mail the session in charge did not get is handed to the wizard agent, to
 	assert.match((await judged.call("wizard_plan", { op: "status", id: "1", status: "failed" })).content[0].text, /got no mail/);
 });
 
+test("a done: the session in charge did not get keeps the tab open once, so the user can read the outcome", async () => {
+	for (const lost of [{ mailFails: true }, { agents: ["someone-else"] }]) {
+		const w = await crashed([...ran("1")], { steps: 1 });
+		const s = load({ wizardDir: w.wdir, ...lost });
+		const done = () => s.tools.get("wizard_done").execute("id", { outcome: "verdict: approve" }, undefined, undefined, ctx("/w"));
+		assert.match((await done()).content[0].text, /not closed[\s\S]*owner-x (got no mail|is no longer running)[\s\S]*verdict: approve/);
+		assert.deepEqual(closes(s.calls), []);
+		assert.equal(existsSync(join(w.wdir, "finished")), false, "it can still be resumed");
+		await done();
+		assert.equal(closes(s.calls).length, 1);
+		assert.ok(existsSync(join(w.wdir, "finished")));
+	}
+});
+
 test("a step that failed with nobody waiting for it is mailed at the wizard agent's next call", async () => {
 	for (const next of [["wizard_plan", { op: "status", id: "2", status: "running" }], ["wizard_run", { id: "1", command: "true" }], ["wizard_done", { outcome: "ok" }]] as const) {
 		const s = await runSession();
@@ -876,6 +891,13 @@ test("a step that failed with nobody waiting for it is mailed at the wizard agen
 		await assert.rejects(() => s.call(next[0], next[1]));
 		assert.equal(mailed(s.calls).length, 1);
 		assert.match(mailed(s.calls)[0], /failed: wizard goal at step 1/);
+
+		const lost = await runSession(undefined, undefined, undefined, true);
+		await lost.call("wizard_plan", { op: "status", id: "1", status: "running" });
+		mkdirSync(join(lost.wdir, "steps"), { recursive: true });
+		writeFileSync(join(lost.wdir, "steps", "1.done"), "3\n");
+		await assert.rejects(() => lost.call(next[0], next[1]), /step 1 has failed meanwhile[\s\S]*got no mail[\s\S]*Tell the user so/);
+		assert.deepEqual(lost.statuses(), ["1 failed", "2 pending"]);
 	}
 });
 
@@ -924,4 +946,13 @@ test("wizard_start with resume reopens a wizard whose tab or agent is gone, and 
 	assert.deepEqual(replaced.calls.find((c) => c[2] === "close"), ["herdr", "tab", "close", "w1:t0"]);
 	const gone = await resume({});
 	assert.deepEqual(opened(gone.calls), ["create"]);
+	assert.equal(existsSync(join(w.wdir, "opening")), false);
+	// its tab is only just being opened: no agent yet, but not to be closed; a leftover of a dead session does not count
+	writeFileSync(join(w.wdir, "opening"), "");
+	await assert.rejects(() => resume(exited), /being opened right now/);
+	utimesSync(join(w.wdir, "opening"), 1, 1);
+	assert.deepEqual(opened((await resume(exited)).calls), ["close", "create"]);
+	// a tab that failed before panes.json was written has no agent either
+	rmSync(join(w.wdir, "panes.json"));
+	assert.deepEqual(opened((await resume(exited)).calls), ["close", "create"]);
 });
