@@ -115,6 +115,25 @@ test("dispatch.sh starts the next plan item on go: a tab labelled #<n> <short>, 
 	assert.deepEqual(o.inbox(), []);
 });
 
+test("dispatch.sh tells a new and a restarted session to read the standing orders first, when there are any", () => {
+	const o = org();
+	const orders = o.decisions.replace(".decisions.json", ".orders.md");
+	const kickoff = () => o.herdr().filter((c) => c.startsWith("agent prompt")).at(-1)!;
+	o.set({ plan: ["Snapshot view (#12)"] });
+	assert.equal(o.run().code, 0);
+	assert.match(kickoff(), /: first run \S+\/mail\.sh claim spec12-owner/);
+	assert.ok(!kickoff().includes(".orders.md"), "no orders file: not named");
+
+	fs.writeFileSync(orders, "- rule: only docs PRs merge tonight\n");
+	const first = new RegExp(`: first read the standing orders in ${orders.replaceAll(".", "\\.")}, [^;]*; then run \\S+/mail\\.sh claim `);
+	assert.equal(o.run().code, 0); // spec12-owner is not among the live agents: restarted
+	assert.match(kickoff(), first);
+	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec12-owner" }], plan: ["Search (#14)"] });
+	assert.equal(o.run().code, 0);
+	assert.match(kickoff(), /^agent prompt spec14-owner /);
+	assert.match(kickoff(), first);
+});
+
 test("dispatch.sh labels a tab #<n> alone with no short or title, and skips a short that is not a string", () => {
 	const o = org();
 	o.set({ kids: [{ name: "spec60-owner", role: "implementation", issue: 60, state: "working" }], prs: [{ number: 61, headRefName: "spec/60-x", state: "OPEN" }] });
