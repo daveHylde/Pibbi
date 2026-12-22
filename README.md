@@ -691,7 +691,7 @@ prints the `pi remove` line.
 ## Footer
 
 [`@narumitw/pi-starship`](https://www.npmjs.com/package/@narumitw/pi-starship)
-is Pi's statusline, and Pibbi ships it: upstream 0.70.2's published tree in
+is Pi's statusline, and Pibbi ships it: upstream 0.70.5's published tree in
 [`vendor/pi-starship/`](vendor/pi-starship/) with three recorded patches (both in
 [`THIRD-PARTY.md`](THIRD-PARTY.md)). A machine that installs Pibbi renders a bar
 with **no `pi-starship.toml` at all**:
@@ -1094,9 +1094,15 @@ leading environment prefix (`export X=…;`, `env X=…`, `X=… cmd`) is left o
 `detail`; it stays when it cannot be parsed safely (such as a `$(…)` value) and
 when it is a shell variable set on its own (`d=/tmp; …`). Common secret
 shapes in both are masked with `***` before the cut and the removal, with the same list as Clibbi:
-`Bearer <x>`; the value after `…TOKEN=`, `…PASSWORD=`, `…SECRET=` or `…KEY=`
-(any case); `-p<x>` and `--password <x>`, a quoted value whole; strings starting `ghp_`, `gho_`,
-`ghs_`, `github_pat_`, `sk-` or `xox`; and the password in `user:pass@` URLs. And every verify-gate round whose reviewers
+the value after a JSON or YAML key ending in `token`, `password`, `secret` or
+`key` (any case, so `api_key`, `accessToken`, `client_secret`; quoted or bare, a
+quoted value whole, after a bare key only when a space follows the colon; of a
+YAML block value every indented line, of an unquoted value the first word);
+`Bearer <x>`; the value after `…TOKEN=`, `…PASSWORD=`,
+`…SECRET=` or `…KEY=` (any case); `-p<x>` and `--password <x>`, a quoted value
+whole; strings starting `ghp_`, `gho_`, `ghs_`, `github_pat_`, `sk-` or `xox`;
+and the password in `user:pass@` URLs. Email addresses are masked as
+`<address>`. And every verify-gate round whose reviewers
 found problems adds a `findings` line named after the repo (the origin
 remote's name, else the main worktree's folder) that lists each finding's
 reviewer and short text (the reviewer's `<file>:<line> — <short text>` line,

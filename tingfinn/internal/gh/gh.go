@@ -82,11 +82,11 @@ type OpenPR struct {
 	ChecksState    string // pass, fail, pending or ""
 	OpenThreads    int    // unresolved review threads
 	Labels         []string
-	Closes         []int // the issues it closes on merge (closing references)
+	Closes         []int // the issues of the PR's own repo that it closes on merge (closing references)
 	Landed         []int // the issues on its body's ticked task-list lines: a spec PR's landed tickets
 	ChecksDone     int   // checks finished on its last commit, skipped ones left out
 	ChecksTotal    int
-	VerifyIssue    int       // an issue it closes, or its spec/<n>- branch names, labelled needs-human; 0 = none
+	VerifyIssue    string    // an issue it closes, or its spec/<n>- branch names, labelled needs-human: #n, elsewhere owner/name#n; "" = none
 	Files          []string  // the paths it changes, the first 100
 	MoreFiles      bool      // it changes more than Files has
 	QueuedAt       time.Time // auto-merge was turned on
@@ -99,12 +99,26 @@ const openPRsQuery = `query($owner:String!,$name:String!){repository(owner:$owne
 	`pullRequests(first:100,states:[OPEN],orderBy:{field:CREATED_AT,direction:ASC}){nodes{` +
 	`number title body isDraft createdAt author{login} headRefName reviewDecision mergeStateStatus autoMergeRequest{enabledAt} ` +
 	`commits(last:1){nodes{commit{committedDate statusCheckRollup{state contexts{checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}} ` +
-	`reviewThreads(first:100){nodes{isResolved}} labels(first:20){nodes{name}} closingIssuesReferences(first:10){nodes{number}} ` +
+	`reviewThreads(first:100){nodes{isResolved}} labels(first:20){nodes{name}} closingIssuesReferences(first:10){nodes{number id repository{nameWithOwner}}} ` +
 	`changedFiles files(first:100){nodes{path}} ` +
 	`timelineItems(last:20,itemTypes:[READY_FOR_REVIEW_EVENT,CONVERT_TO_DRAFT_EVENT,LABELED_EVENT]){nodes{` +
 	`... on ReadyForReviewEvent{createdAt} ... on ConvertToDraftEvent{createdAt} ... on LabeledEvent{createdAt label{name}}}}}} ` +
 	`verify:issues(first:100,labels:["` + NeedsHuman + `"],orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number}} ` +
-	`merged:pullRequests(first:100,states:[MERGED],orderBy:{field:UPDATED_AT,direction:DESC}){nodes{mergedAt}}}}`
+	`merged:pullRequests(first:100,states:[MERGED],orderBy:{field:UPDATED_AT,direction:DESC}){nodes{mergedAt}} nameWithOwner}}`
+
+// issueLabelsQuery reads the labels of closing issues in other repos. Asked for
+// under closingIssuesReferences they would raise the polled openPRsQuery from
+// about 2 to 12 GitHub points.
+const issueLabelsQuery = `query($ids:[ID!]!){nodes(ids:$ids){... on Issue{id labels(first:20){nodes{name}}}}}`
+
+// closingIssue is an issue a PR closes on merge.
+type closingIssue struct {
+	Number     int    `json:"number"`
+	ID         string `json:"id"`
+	Repository struct {
+		NameWithOwner string `json:"nameWithOwner"`
+	} `json:"repository"`
+}
 
 // tickedLine is a ticked task-list line whose text starts with an issue.
 var tickedLine = regexp.MustCompile(`(?m)^[ \t]*[-*] \[[xX]\] #(\d+)\b`)
@@ -157,11 +171,14 @@ func checkCounts(counts []stateCount) (done, total int) {
 }
 
 // OpenPRs lists up to 100 open pull requests, oldest first, and when the last
-// merged ones (up to 100) merged.
+// merged ones (up to 100) merged. When only the read of the labels of closing
+// issues in other repos fails, both lists come back with the error, and no PR
+// is flagged from such an issue; any other error returns neither.
 func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, []time.Time, error) {
 	var data struct {
 		Repository struct {
-			PullRequests struct {
+			NameWithOwner string `json:"nameWithOwner"`
+			PullRequests  struct {
 				Nodes []struct {
 					Number    int       `json:"number"`
 					Title     string    `json:"title"`
@@ -202,9 +219,7 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, []time.Time, error) {
 						} `json:"nodes"`
 					} `json:"labels"`
 					ClosingIssuesReferences struct {
-						Nodes []struct {
-							Number int `json:"number"`
-						} `json:"nodes"`
+						Nodes []closingIssue `json:"nodes"`
 					} `json:"closingIssuesReferences"`
 					ChangedFiles int `json:"changedFiles"`
 					Files        struct {
@@ -236,6 +251,19 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, []time.Time, error) {
 	}
 	if err := c.graphQL(ctx, openPRsQuery, &data); err != nil {
 		return nil, nil, err
+	}
+	repo := data.Repository.NameWithOwner
+	var elsewhere []string // ids of the closing issues in other repos
+	for _, n := range data.Repository.PullRequests.Nodes {
+		for _, i := range n.ClosingIssuesReferences.Nodes {
+			if i.Repository.NameWithOwner != repo && !slices.Contains(elsewhere, i.ID) {
+				elsewhere = append(elsewhere, i.ID)
+			}
+		}
+	}
+	flagged, err := c.needsHuman(ctx, elsewhere)
+	if err != nil {
+		err = fmt.Errorf("labels of closing issues in other repos: %w", err)
 	}
 	var merged []time.Time
 	for _, n := range data.Repository.Merged.Nodes {
@@ -274,14 +302,22 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, []time.Time, error) {
 		for _, l := range n.Labels.Nodes {
 			p.Labels = append(p.Labels, l.Name)
 		}
-		for _, i := range n.ClosingIssuesReferences.Nodes {
-			p.Closes = append(p.Closes, i.Number)
+		closing := n.ClosingIssuesReferences.Nodes
+		for _, i := range closing {
+			if i.Repository.NameWithOwner == repo {
+				p.Closes = append(p.Closes, i.Number)
+			}
 		}
+		// The branch names an issue of this repo, unless a closing issue has its number.
 		for _, i := range data.Repository.Verify.Nodes {
-			if slices.Contains(p.Closes, i.Number) || strings.HasPrefix(p.HeadRefName, fmt.Sprintf("spec/%d-", i.Number)) {
-				p.VerifyIssue = i.Number
+			if slices.Contains(p.Closes, i.Number) || strings.HasPrefix(p.HeadRefName, fmt.Sprintf("spec/%d-", i.Number)) &&
+				!slices.ContainsFunc(closing, func(c closingIssue) bool { return c.Number == i.Number }) {
+				p.VerifyIssue = fmt.Sprintf("#%d", i.Number)
 				break
 			}
+		}
+		if at := slices.IndexFunc(closing, func(i closingIssue) bool { return flagged[i.ID] }); p.VerifyIssue == "" && at >= 0 {
+			p.VerifyIssue = fmt.Sprintf("%s#%d", closing[at].Repository.NameWithOwner, closing[at].Number)
 		}
 		for _, e := range n.TimelineItems.Nodes {
 			if e.Label == nil || strings.EqualFold(e.Label.Name, NeedsHuman) && p.HasLabel(NeedsHuman) {
@@ -290,7 +326,39 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, []time.Time, error) {
 		}
 		out = append(out, p)
 	}
-	return out, merged, nil
+	return out, merged, err
+}
+
+// needsHuman says which of the issues with these ids are labelled needs-human.
+func (c *Client) needsHuman(ctx context.Context, ids []string) (map[string]bool, error) {
+	flagged := map[string]bool{}
+	for chunk := range slices.Chunk(ids, 100) {
+		var vars []string
+		for _, id := range chunk {
+			vars = append(vars, "-f", "ids[]="+id)
+		}
+		var data struct {
+			Nodes []struct {
+				ID     string `json:"id"`
+				Labels struct {
+					Nodes []struct {
+						Name string `json:"name"`
+					} `json:"nodes"`
+				} `json:"labels"`
+			} `json:"nodes"`
+		}
+		if err := c.graphQL(ctx, issueLabelsQuery, &data, vars...); err != nil {
+			return nil, err
+		}
+		for _, i := range data.Nodes {
+			for _, l := range i.Labels.Nodes {
+				if strings.EqualFold(l.Name, NeedsHuman) {
+					flagged[i.ID] = true
+				}
+			}
+		}
+	}
+	return flagged, nil
 }
 
 // graphQL runs query with the repo's owner and name as variables, plus vars

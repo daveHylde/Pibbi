@@ -99,8 +99,8 @@ func (m *Model) pullLine(p gh.OpenPR, place int) pullLine {
 	switch {
 	case p.HasLabel(gh.NeedsHuman):
 		verify = "you to verify it"
-	case p.VerifyIssue != 0:
-		verify = fmt.Sprintf("you to verify issue #%d", p.VerifyIssue)
+	case p.VerifyIssue != "":
+		verify = "you to verify issue " + p.VerifyIssue
 	}
 	ci := "CI"
 	if p.ChecksTotal > 0 {
@@ -128,8 +128,8 @@ func (m *Model) pullLine(p gh.OpenPR, place int) pullLine {
 			l.waits, l.warn = verify, true
 		case p.MergeState == "CLEAN" || p.MergeState == "HAS_HOOKS":
 			l.stage, l.waits = stMerging, "GitHub to merge it"
-			if p.VerifyIssue != 0 { // the train does not look at issues: nothing stops it
-				l.waits, l.warn = fmt.Sprintf("GitHub to merge it, unverified: issue #%d", p.VerifyIssue), true
+			if p.VerifyIssue != "" { // the train does not look at issues: nothing stops it
+				l.waits, l.warn = "GitHub to merge it, unverified: issue "+p.VerifyIssue, true
 			}
 		case verify != "":
 			l.waits, l.warn = verify, true

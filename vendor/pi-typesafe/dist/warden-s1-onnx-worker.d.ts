@@ -246,6 +246,12 @@ export interface SessionPageRecord {
 }
 export declare function loadOrtModule(ortPath?: string, stateDir?: string): Promise<OrtLike>;
 export declare function resolveOnnxThreads(explicit?: number, env?: NodeJS.ProcessEnv, cpuCount?: number): number;
+export declare function resolveOnnxProviderCandidates(params: {
+    providers?: readonly string[];
+    platform?: NodeJS.Platform;
+    env?: NodeJS.ProcessEnv;
+    hasNvidiaDevice?: boolean;
+}): string[][];
 export declare class WardenS1OnnxBackend {
     readonly ort: OrtLike;
     readonly manifest: OnnxModelManifest;
