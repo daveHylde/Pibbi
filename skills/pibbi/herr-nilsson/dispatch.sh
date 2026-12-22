@@ -75,6 +75,10 @@ retry=${DISPATCH_RETRY_S:-600}
 # SIGUSR1 (tingfinn, to restart): end after this round; a merge or a start in progress is finished.
 stop=0 sleeper=''
 trap 'stop=1; [ -z "$sleeper" ] || kill "$sleeper" 2>/dev/null' USR1
+ended() { # ended PID: a background job's own exit code; the signal above cuts a wait short, which is no failure of the job
+  while kill -0 "$1" 2>/dev/null; do wait "$1"; done
+  wait "$1"
+}
 
 usage() {
   sed -n '6,7p' "$0" | sed 's/^# \{0,1\}//' >&2
@@ -385,7 +389,7 @@ round() {
   for i in "${!pids[@]}"; do
     item=${starts[$i]}
     n=$(jq -r '.n' <<<"$item") repo=$(jq -r '.repo' <<<"$item")
-    if wait "${pids[$i]}"; then
+    if ended "${pids[$i]}"; then
       # A restart closes tabs by `tab`, so that stays the label.
       board=$(jq -c --argjson s "$item" 'if $s.kind == "new" then .kids += [{name: $s.name, role: "implementation", issue: $s.n, title: $s.title,
           tab: $s.label, inbox: $s.name, state: "working"}] else .kids |= map(if .name == $s.name then .tab = $s.label else . end) end' <<<"$board") || return 1

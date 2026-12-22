@@ -446,6 +446,25 @@ test("--drain waits for the running subagent and its result, restarts, and the s
 	assert.deepEqual([o.files("drain"), o.files("restarting"), o.files("quit")], [[], [], []]);
 });
 
+test("a drained session that did not come back carries on after the --retry that starts it, however late", async () => {
+	const o = fleet();
+	o.touch("subagent");
+	await until(() => o.published()?.safe === false);
+	const d = o.start();
+	await until(() => o.drainMark() !== undefined);
+	o.touch("start-fails");
+	o.touch("subagent-done");
+	o.touch("deliver");
+	assert.equal(await d.done, 4, d.got.err);
+	for (const f of o.files("drain")) fs.rmSync(path.join(o.state, "pibbi", "drain", f)); // expired long ago
+	assert.equal(o.run(["--retry", NAME]).code, 4);
+	fs.rmSync(path.join(o.T, "start-fails"));
+	const r = o.run(["--retry", NAME]);
+	assert.equal(r.code, 0, r.err);
+	await until(() => o.read("delivered.log") !== "");
+	assert.equal(o.read("delivered.log"), `${o.world().pid} ${CARRY_ON}\n`);
+});
+
 test("--drain restarts a session that was idle when asked, and leaves it idle", async () => {
 	const o = fleet();
 	const d = o.start();

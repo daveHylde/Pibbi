@@ -130,6 +130,20 @@ test("a session whose pane claimed a mailbox is an agent session under that name
 	assert.deepEqual([s.read().agentSession, s.read().name], [true, "worker-1"]);
 });
 
+test("the box ci-watch.sh claims makes no agent session, and never hides the real name", () => {
+	const s = session();
+	const claim = (name: string) => {
+		const box = join(s.env.XDG_STATE_HOME, "herr-nilsson", "mail", name);
+		mkdirSync(box, { recursive: true });
+		writeFileSync(join(box, "pane"), "w1:p1\n");
+		s.settle();
+	};
+	claim("ci-w1_p1");
+	assert.deepEqual([s.read().agentSession, s.read().name], [false, null]);
+	claim("herr-nilsson-x");
+	assert.deepEqual([s.read().agentSession, s.read().name], [true, "herr-nilsson-x"]);
+});
+
 test("a headless session (a subagent, `pi -p`) publishes nothing and removes nothing", () => {
 	const s = session({ hasUI: false });
 	mkdirSync(join(s.file, ".."), { recursive: true });

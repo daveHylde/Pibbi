@@ -112,7 +112,7 @@ head_of() { git -C "$pkg" rev-parse HEAD 2>/dev/null; }
 # 0 green, 1 red, 2 still running, without a run, or unreadable.
 green() {
   local runs
-  runs=$(cd "$pkg" && timeout 60 gh run list --commit "$1" --branch main --json status,conclusion 9>&-) || return 2
+  runs=$(cd "$pkg" && timeout 60 gh run list --commit "$1" --branch main --workflow smoke.yml --json status,conclusion 9>&-) || return 2
   case $(jq -r '[.[] | select(.conclusion != "cancelled" and .conclusion != "skipped")]
       | if any(.status == "completed" and .conclusion != "success") then "red"
         elif length > 0 and all(.status == "completed") then "green" else "wait" end' <<<"$runs") in

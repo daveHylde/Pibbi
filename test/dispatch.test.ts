@@ -51,6 +51,10 @@ case "$1 $2" in
   "agent start") printf '%s\\n' "$*" >>"${calls}"; [ -f "${T}/start-fail" ] && { echo "pane is not at a shell prompt" >&2; exit 1; }
     # "slow-<name>" holds the start until the start of the name in it has begun, then fails it: serial starts never get there.
     if [ -f "${T}/slow-$3" ]; then for _ in $(seq 100); do grep -q "^agent start $(cat "${T}/slow-$3") " "${calls}" && { echo "timed out waiting for a turn" >&2; exit 1; }; sleep 0.05; done; echo "the other starts did not begin" >&2; exit 1; fi
+    if [ -f "${T}/stop-now" ]; then # tingfinn asks the dispatcher, the topmost dispatch.sh above this, to stop
+      p=$$ top=''; while [ "$p" -gt 1 ]; do tr '\\0' ' ' <"/proc/$p/cmdline" | grep -q 'dispatch\\.sh' && top=$p; p=$(ps -o ppid= -p "$p" | tr -d ' '); done
+      kill -USR1 "$top" && touch "${T}/stop-sent"; sleep 0.3
+    fi
     rm -f "${T}/prompted-$3"; echo "$3" >"${T}/pane-\${7#w1:p}/name" ;;
   "agent get") name=$(cat "${T}/pane-\${3#w1:p}/name" 2>/dev/null) || exit 1 # the started agent, working once it has its prompt
     status=idle; [ -f "${T}/prompted-$name" ] && status=working
@@ -377,6 +381,18 @@ test("dispatch.sh mails a failed start, gives its spec slot back and retries it 
 	o.run();
 	assert.deepEqual(o.started(), owners(12, 12, 12), "start.sh tries the failing start twice, then the later round once");
 	assert.deepEqual(o.specSlots(), [12]);
+});
+
+test("dispatch.sh asked to stop during a start waits for it and records it as started", () => {
+	const o = org();
+	o.work([{ n: 12, tickets: [13] }]);
+	fs.writeFileSync(path.join(o.T, "stop-now"), "");
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.ok(fs.existsSync(path.join(o.T, "stop-sent")));
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), owners(12));
+	assert.deepEqual(o.specSlots(), [12]);
+	assert.deepEqual(o.inbox(), []);
 });
 
 test("dispatch.sh starts the round's sessions side by side: a slow, failing one neither blocks nor fails the others", () => {

@@ -351,7 +351,7 @@ test("a red, running or unreadable CI changes nothing, and looks share one resul
 		assert.equal(await o.look(), 0);
 	}
 	assert.equal(o.lines("gh.log").length, 4);
-	assert.match(o.lines("gh.log")[0], /^run list --commit [0-9a-f]{40} --branch main /);
+	assert.match(o.lines("gh.log")[0], /^run list --commit [0-9a-f]{40} --branch main --workflow smoke\.yml /);
 	assert.deepEqual(o.lines("pi.log"), []);
 	assert.deepEqual(o.events(), []);
 	o.commit("success");

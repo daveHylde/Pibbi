@@ -279,8 +279,10 @@ fail() {
   say "session: $session"
   say "resume by hand: $resume"
   if gone && [[ " ${flags[*]-} " != *" --api-key"* ]]; then
-    write "$root/failed/$start_name.json" "$(jq -nc --arg name "$name" --arg pane "$pane" --arg cwd "$cwd" --arg session "$session" --argjson pid "$pid" \
-      '{name: $name, pane_id: $pane, cwd: $cwd, session: $session, pid: $pid, flags: $ARGS.positional}' --args -- ${flags[@]+"${flags[@]}"})"
+    # Its drain mark expires long before the next try, so what that has to carry on is kept here.
+    [ "$drain" = 0 ] || carry_on=$(jq -r '.carryOn // false' "$drain_mark" 2>/dev/null || echo false)
+    write "$root/failed/$start_name.json" "$(jq -nc --arg name "$name" --arg pane "$pane" --arg cwd "$cwd" --arg session "$session" --argjson pid "$pid" --argjson carryOn "${carry_on:-false}" \
+      '{name: $name, pane_id: $pane, cwd: $cwd, session: $session, pid: $pid, carryOn: $carryOn, flags: $ARGS.positional}' --args -- ${flags[@]+"${flags[@]}"})"
   fi
   exit 4
 }
@@ -326,7 +328,15 @@ while [ "$retry" = 0 ]; do
   fi
   break
 done
-[ "$retry" = 0 ] || mark_session
+if [ "$retry" = 1 ]; then
+  mark_session
+  carry_on=$(jq -r '.carryOn // false' <<<"$saved")
+  if [ "$carry_on" = true ]; then
+    mkdir -p "$root/drain"
+    write "$drain_mark" "$(jq -nc --arg name "$start_name" --argjson pid "$pid" --arg session "$session" --argjson since "$since" --argjson expires "$expires" \
+      '{name: $name, pid: $pid, sessionFile: $session, since: $since, expires: $expires, carryOn: true}')" || die "cannot write $drain_mark"
+  fi
+fi
 
 wait_for "$exit_wait" gone || fail "$label did not quit (pid $pid still runs; unsent text in its editor keeps Ctrl+D from quitting)"
 shell_back() { [ -z "$(pane_pi)" ]; }

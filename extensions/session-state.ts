@@ -169,7 +169,8 @@ export default function sessionState(pi: ExtensionAPI, { env = process.env, root
 			idleSince = ctx.isIdle() ? (idleSince ?? Date.now()) : null;
 			const reasons = reasonsNow(ctx);
 			const pane = env.HERDR_PANE_ID || null;
-			const mailbox = pane ? mailboxesFor(mailRoot(env), pane)[0] : undefined;
+			// ci-watch.sh's box (ci-<pane>) is no name: any session that waits for CI gets one, David's own too.
+			const mailbox = pane ? mailboxesFor(mailRoot(env), pane).find((dir) => !path.basename(dir).startsWith("ci-")) : undefined;
 			const state: SessionState = {
 				pid: process.pid,
 				started: startedAt(process.pid)!,
