@@ -62,6 +62,10 @@ mail=$here/mail.sh
 retro=${DISPATCH_RETRO:-$here/../../../scripts/retro-check.ts}
 retry=${DISPATCH_RETRY_S:-600}
 
+# SIGUSR1 (tingfinn, to restart): end after this round; a merge or a start in progress is finished.
+stop=0 sleeper=''
+trap 'stop=1; [ -z "$sleeper" ] || kill "$sleeper" 2>/dev/null' USR1
+
 usage() {
   sed -n '6p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
@@ -483,5 +487,9 @@ if [ "$once" = 1 ]; then
 fi
 while :; do
   cycle
-  sleep "$interval"
+  [ "$stop" = 1 ] && exit 0
+  sleep "$interval" & sleeper=$!
+  wait "$sleeper"
+  [ "$stop" = 1 ] && exit 0
+  sleeper=''
 done

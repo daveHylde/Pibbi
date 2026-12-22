@@ -58,6 +58,9 @@ request`), so herdr's settings decide how it reaches you; tingfinn never changes
 - An item is the same while its machine, tab and text are; one herr-nilsson lists for a tab tingfinn already showed
   takes over its times. One that leaves the list and returns is new.
 
+A rollout that stopped on a session or on tingfinn (`pibbi/rollout.json`) is pinged once per version, naming what
+failed; all boards of a machine share that one ping (`pibbi/rollout.pinged-<version>`).
+
 The board keeps when it first saw each item and last named it in `<owner_repo>.pings.json` beside the decisions
 file, so a restart neither repeats nor silences a reminder; without `--decisions` it forgets on quit.
 
@@ -311,6 +314,20 @@ Problems, their start times and each session's state are kept in `<owner_repo>.w
 a restarted board goes on where it was. Only the `--dispatch` board writes it; another shows its incidents. A machine or
 log that cannot be read is neither a problem nor a solution: what was known of it stays, and `Incidents` names the
 machine whose logs cannot be read.
+
+## Restart and rollout
+
+`skills/pibbi/herr-nilsson/restart-board.sh [--wait <s>] [<pane>]` restarts a running tingfinn (without a pane, every
+pane labelled `tingfinn`) onto the installed Pibbi: it builds first (a failed build leaves the running one), asks it to
+quit with `${XDG_STATE_HOME:-~/.local/state}/pibbi/quit/<pid>.json` and runs the same command again in the same pane
+and directory. tingfinn answers in `<pid>.answer.json`. Unsent text in the input field, an open dialog or a running
+action holds it. Otherwise it first sends the merge train and the dispatcher `SIGUSR1`: each ends after its round, a
+merge or a start in progress finished. One that does not end within the wait (default 300s) keeps tingfinn running, and
+both start again. A tingfinn too old to answer is not restarted.
+
+A **Rollout** section, under `Incidents`, shows the live pi sessions running another Pibbi than the installed one
+(`pibbi/sessions/<pid>.json`), each with why it waits, and why a rollout stopped (`pibbi/rollout.json`). With
+neither, it is not there.
 
 ## Keys
 

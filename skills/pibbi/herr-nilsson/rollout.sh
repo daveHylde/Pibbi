@@ -11,6 +11,8 @@
 # named herr-nilsson*. First alone: a session that failed last time, else one that is safe with no mail waiting (what
 # "no session waits for it" means here), idle longest first; with none, the first to become so, and after
 # PIBBI_ROLLOUT_IDLE_WAIT (600) one busy session is drained. Once it is confirmed back, the others all drain at once.
+# Once their restarts have ended, herr-nilsson and then tingfinn (restart-board.sh) are restarted; a tingfinn too old to
+# be asked is only logged.
 #
 # A refusal (restart.sh exits 1 with the old pi still running, or the pane was closed) is left for the next look. A
 # failure (the old pi is gone, its pane is not, and restart.sh did not succeed, or the new pi publishes no state) stops
@@ -44,7 +46,8 @@ main() {
   # restart.sh refuses the caller's own pane: the session that started this is restarted like any other.
   unset HERDR_PANE_ID
 
-  failed=$(jq -c '.failed // null' "$status" 2>/dev/null) || failed=null
+  previous=$(cat "$status" 2>/dev/null)
+  failed=$(jq -c '.failed // null' <<<"$previous" 2>/dev/null) || failed=null
   [ -n "$failed" ] || failed=null
   sessions='{}'
   local failed_version installed tip before
@@ -67,10 +70,11 @@ main() {
     [ "$installed" = "$tip" ] || wait_green
   else
     version=$installed
-    [ "$installed" != "$failed_version" ] && [ -n "$(targets)" ] && green "$installed" || exit 0
+    [ "$installed" != "$failed_version" ] && still_old && green "$installed" || exit 0
     log "sessions still run older code than ${installed:0:7}"
   fi
 
+  carry
   list_unpublished
   restart_first
   restart_rest
@@ -161,6 +165,12 @@ list_unpublished() {
   done < <(herdr agent list 2>/dev/null | jq -r '.result.agents[] | select(.agent == "pi") | [.pane_id, .name // .pane_id] | @tsv')
 }
 
+# <name> <why>: a failure stops the rollout. The first one of a rollout replaces what the last one saved.
+blame() {
+  [ -n "$failures" ] || failed=$(jq -nc --arg v "$version" '{version: $v, names: []}')
+  failed=$(jq -c --arg n "$1" '.names += [$n]' <<<"$failed")
+  failures+="$1: $2"$'\n'
+}
 # <name> <pane> <old pid> <exit code> <output file>: ok, refused or failed, in $outcome and $why.
 judge() {
   local new
@@ -187,10 +197,7 @@ judge() {
     refused) mark "$1" "$2" refused "$why" ;;
     failed)
       mark "$1" "$2" failed "$why"
-      # The first failure of this rollout replaces what the last one saved.
-      [ -n "$failures" ] || failed=$(jq -nc --arg v "$version" '{version: $v, names: []}')
-      failed=$(jq -c --arg n "$1" '.names += [$n]' <<<"$failed")
-      failures+="$1: $why. $(grep '^restart.sh: resume by hand:' "$5" | sed 's/^restart.sh: //')"$'\n'
+      blame "$1" "$why. $(grep '^restart.sh: resume by hand:' "$5" | sed 's/^restart.sh: //')"
       ;;
   esac
   log "$1: $outcome${why:+: $why}"
@@ -291,10 +298,76 @@ restart_rest() {
     sleep 0.2
   done
   [ -z "$failures" ] || tell
+  restart_watchers
   if jq -e 'any(.[]; .status == "refused")' <<<"$sessions" >/dev/null; then
     write unfinished
   else
     write done
+  fi
+}
+
+# herr-nilsson and tingfinn watch the others: restarted last, once every other restart has ended, and not after a
+# failure, so they come up on code the others already run.
+nilssons() {
+  local state_json
+  published | jq -c --arg v "$installed" \
+    'select(.agentSession and .pane != null and .loaded != null and .loaded != $v and ((.name // "") | startswith("herr-nilsson")))' |
+    while read -r state_json; do
+      [ "$(pane_pi "$(jq -r .pane <<<"$state_json")")" = "$(jq -r .pid <<<"$state_json")" ] && echo "$state_json"
+    done
+}
+# A session on old code, or a tingfinn an earlier look at this commit left.
+still_old() {
+  [ -n "$(targets)$(nilssons)" ] || jq -e --arg v "$installed" \
+    '.version == $v and .phase == "unfinished" and (.sessions.tingfinn.status // "refused") == "refused"' <<<"$previous" >/dev/null 2>&1
+}
+# What an earlier look at this commit already did is kept: tingfinn is not restarted twice.
+carry() {
+  local done_before
+  done_before=$(jq -c --arg v "$version" \
+    'select(.version == $v) | .sessions | with_entries(select(.value.status == "restarted" or .value.status == "too-old"))' \
+    <<<"$previous" 2>/dev/null)
+  [ -z "$done_before" ] || sessions=$done_before
+}
+restart_watchers() {
+  local state_json name pane pid rc out="$root/rollout.$$.out"
+  # Not before the first session is confirmed back; with none to restart there is nothing to wait for.
+  jq -e 'any(.[]; .status == "restarted") or all(.[]; .status != "refused")' <<<"$sessions" >/dev/null || return 0
+  while read -r state_json; do
+    [ -n "$state_json" ] || continue
+    name=$(jq -r .name <<<"$state_json") pane=$(jq -r .pane <<<"$state_json") pid=$(jq -r .pid <<<"$state_json")
+    mark "$name" "$pane" restarting
+    write rest
+    bash "$here/restart.sh" --drain --wait "$drain_wait" "$pane" >"$out" 2>&1 </dev/null
+    rc=$?
+    judge "$name" "$pane" "$pid" "$rc" "$out"
+    rm -f "$out"
+    [ "$outcome" != failed ] || tell
+  done < <(nilssons)
+  restart_board
+}
+restart_board() {
+  local out rc why result
+  ! jq -e .tingfinn <<<"$sessions" >/dev/null || return 0
+  write rest
+  out=$(bash "$here/restart-board.sh" </dev/null 2>&1)
+  rc=$?
+  [ "$out" != "no tingfinn pane" ] || return 0
+  echo "$out"
+  why=$(sed -n 's/^restart-board.sh: //p' <<<"$out" | paste -sd';')
+  case $rc in
+    0) result=restarted why="" ;;
+    2) result=too-old ;;
+    3) result=failed ;;
+    *) result=refused ;;
+  esac
+  mark tingfinn "" "$result" "$why"
+  log "tingfinn: $result${why:+: $why}"
+  if [ "$result" = restarted ]; then
+    failed=$(jq -c 'if . == null then . else .names -= ["tingfinn"] end' <<<"$failed")
+  elif [ "$result" = failed ]; then
+    blame tingfinn "$why"
+    tell
   fi
 }
 

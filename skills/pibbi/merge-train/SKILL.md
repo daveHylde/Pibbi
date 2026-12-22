@@ -62,7 +62,8 @@ It keeps running while the queue is empty, for 12 hours (`--hours`). Check it wi
 (see the script's header), and to `--notify` only when the PR has none; without `--notify` an unowned PR's report goes
 to `herr-nilsson-<repo>`. Without herdr, read the log.
 Under `/herr-nilsson`, the work board (tingfinn `--train`) runs the train as its child instead, reporting to
-herr-nilsson for PRs no session owns, and stops it when it quits.
+herr-nilsson for PRs no session owns, and stops it when it quits. `SIGUSR1` ends the train after its round, a
+merge in progress finished.
 
 ### status.json
 

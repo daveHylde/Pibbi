@@ -1041,20 +1041,27 @@ call the drain off, and the mark of a crashed command expires.
 Off by default, read at each look.
 
 With it on, every interactive session looks for a new green `main` of the
-installed Pibbi every 5 minutes; a lock and a stamp file let one look per machine
-through, and `skills/pibbi/herr-nilsson/rollout.sh` runs the rollout as a process
-of its own. Green means every CI run on `main` for that exact commit succeeded
-(read with `gh`). It updates Pibbi alone (`pi update --extension`), waits for CI
-again if `main` moved meanwhile, and restarts agent sessions that publish old
-code. First one alone: a session that failed last time, else one that is safe
-with no mail waiting (none may be so for 10 minutes before a busy one is drained);
-when it is back, the others drain at once. herr-nilsson and your own sessions are
-left alone, and pi sessions that publish no state are only listed. A session that
-refuses or does not become safe within an hour waits for the next look. One that
-is quit and does not come back stops the rollout: the drains are called off,
-herr-nilsson's inbox gets one message, and that commit is not tried again.
-`~/.local/state/pibbi/rollout.json` holds the state, `rollout.log` beside it what
-happened.
+installed Pibbi every 5 minutes; a lock and a stamp file let one look per
+machine through, and `skills/pibbi/herr-nilsson/rollout.sh` runs the rollout as
+a process of its own. Green means every CI run on `main` for that exact commit
+succeeded (read with `gh`). It updates Pibbi alone (`pi update --extension`),
+waits for CI again if `main` moved meanwhile, and restarts agent sessions that
+publish old code. First one alone: a session that failed last time, else one
+that is safe with no mail waiting (none may be so for 10 minutes before a busy
+one is drained); when it is back, the others drain at once. Once those restarts
+have ended with no failure, herr-nilsson is restarted the same way (name, inbox
+and conversation kept), then tingfinn (`restart-board.sh`: built first, run
+again with the same arguments in the same pane once the merge train and the
+dispatcher end their round). A tingfinn too old to be asked is only reported in
+the log: restart it by hand once. Your own sessions are left alone, and pi
+sessions that publish no state are only listed. A session that refuses or does
+not become safe within an hour waits for the next look. One that is quit and
+does not come back stops the rollout: the drains are called off, herr-nilsson's
+inbox gets one message, tingfinn pings you once, and that commit is not tried
+again. A tingfinn that does not build counts as that; one that holds the restart
+back (unsent text) is tried at the next look.
+`~/.local/state/pibbi/rollout.json` holds the state, `rollout.log` beside it
+what happened.
 
 ### Pruning sessions and memory debris
 

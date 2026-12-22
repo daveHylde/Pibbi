@@ -82,8 +82,20 @@ const shown = (a) => ({ agent: "pi", pane_id: a.pane, name: a.name, cwd: a.cwd, 
 const agents = () => fs.readdirSync(F + "/world").filter((f) => f.endsWith(".json")).sort().map((f) => read(f.slice(0, -5))).filter((a) => alive(a.pid)).map(shown);
 const out = (result) => console.log(JSON.stringify({ result }));
 const paneArg = () => argv[argv.indexOf("--pane") + 1];
-if (group === "agent" && verb === "list") out({ agents: agents() });
+const boardPid = () => Number(fs.readFileSync(F + "/board.pid", "utf8"));
+if (group === "pane" && verb === "list") out({ panes: has("board.pid") ? [{ pane_id: "w9:t", label: "tingfinn" }] : [] });
+else if (group === "pane" && verb === "process-info" && paneArg() === "w9:t")
+  out({ process_info: { foreground_processes: alive(boardPid()) ? [{ name: "tingfinn", pid: boardPid() }] : [] } });
+else if (group === "pane" && verb === "run") {
+  const [cd, command] = argv[3].split(" && ");
+  const child = spawn("bash", ["-c", cd + " && exec " + command], { detached: true, stdio: "ignore" });
+  child.unref();
+  fs.appendFileSync(F + "/pids", child.pid + "\\n");
+  fs.writeFileSync(F + "/board.pid", String(child.pid));
+}
+else if (group === "agent" && verb === "list") out({ agents: agents() });
 else if (group === "agent" && verb === "get") { const a = agents().find((x) => x.pane_id === argv[2]); if (!a) process.exit(1); out({ agent: a }); }
+else if (group === "pane" && verb === "send-keys") fs.appendFileSync(F + "/keys.log", argv.slice(2).join(" ") + "\\n");
 else if (group === "pane" && verb === "get") { read(argv[2]); out({ pane: {} }); }
 else if (group === "pane" && verb === "process-info") { const a = read(paneArg()); out({ process_info: { foreground_processes: alive(a.pid) ? [{ name: "pi", pid: a.pid }] : [] } }); }
 else if (group === "agent" && verb === "start") {
@@ -100,6 +112,25 @@ else if (group === "agent" && verb === "start") {
   };
   wait();
 } else process.exit(2);
+`;
+
+// The "tingfinn" in pane w9:t: bash under tingfinn's name, answering restart-board.sh's quit request as $FAKE/board
+// says: old (does not know it), draft (unsent text), else it quits.
+const FAKE_TINGFINN = `
+echo "started tingfinn" >>"$FAKE/events.log"
+req=$XDG_STATE_HOME/pibbi/quit/$$.json
+while [ -d "$FAKE" ]; do
+  mode=$(cat "$FAKE/board")
+  if [ -f "$req" ] && [ "$mode" != old ]; then
+    id=$(jq -r .id "$req")
+    rm "$req"
+    ok=true why=
+    [ "$mode" != draft ] || ok=false why="unsent text in the board's input field"
+    jq -nc --arg id "$id" --arg why "$why" --argjson ok "$ok" '{id: $id, ok: $ok, reason: $why}' >"$XDG_STATE_HOME/pibbi/quit/$$.answer.json"
+    [ "$ok" != true ] || { echo "quit tingfinn" >>"$FAKE/events.log"; exit 0; }
+  fi
+  sleep 0.1
+done
 `;
 
 // $FAKE/ci/<sha> holds what gh answers: success, failure, running or unreadable.
@@ -142,7 +173,7 @@ interface Seat {
 }
 
 /** Sessions `seats` in panes w1:p1…, all on the first commit, started in this order. */
-async function fleet(seats: Seat[]) {
+async function fleet(seats: Seat[], tingfinn?: "new" | "old" | "draft") {
 	const T = tmpDir("rollout-");
 	fleets.push(T);
 	const dirs = { bin: `${T}/bin`, state: `${T}/state`, ci: `${T}/ci`, world: `${T}/world`, work: `${T}/work` };
@@ -157,6 +188,8 @@ async function fleet(seats: Seat[]) {
 		PI_CODING_AGENT_DIR: `${T}/agent`,
 		PIBBI_WIZARD_STATE: `${T}/wizards`,
 		PIBBI_RESTART_WAIT: "3",
+		PIBBI_BOARD_TAKE_WAIT: "2",
+		PIBBI_BOARD_SETTLE: "0.5",
 		PIBBI_ROLLOUT_STAMP_S: "0",
 		PIBBI_ROLLOUT_POLL_S: "0.2",
 		PIBBI_ROLLOUT_DRAIN_WAIT: "30",
@@ -177,7 +210,23 @@ async function fleet(seats: Seat[]) {
 	const install = `${T}/agent/git/github.com/daveHylde/Pibbi`;
 	execFileSync("git", ["clone", "--quiet", `${T}/origin.git`, install], { env });
 	fs.mkdirSync(`${install}/${SCRIPTS}`, { recursive: true });
-	for (const script of ["rollout.sh", "restart.sh", "agent-checks.sh", "mail.sh"]) fs.symlinkSync(`${REPO}/${SCRIPTS}/${script}`, `${install}/${SCRIPTS}/${script}`);
+	for (const script of ["rollout.sh", "restart.sh", "agent-checks.sh", "mail.sh", "restart-board.sh"]) fs.symlinkSync(`${REPO}/${SCRIPTS}/${script}`, `${install}/${SCRIPTS}/${script}`);
+	// The build: the binary is bash under tingfinn's name; $FAKE/broken fails it.
+	const binary = `${T}/tingfinn`;
+	fs.mkdirSync(`${install}/tingfinn`);
+	fs.writeFileSync(`${install}/tingfinn/build.sh`, `[ ! -f "${T}/broken" ] || exit 1\necho "${binary}"\n`);
+	const boardArgs = [`${T}/tingfinn.sh`, "--decisions", "a b"];
+	const boardPid = () => Number(fs.readFileSync(`${T}/board.pid`, "utf8"));
+	if (tingfinn) {
+		fs.copyFileSync(execFileSync("bash", ["-c", "command -v bash"], { encoding: "utf8" }).trim(), binary);
+		fs.chmodSync(binary, 0o755);
+		fs.writeFileSync(`${T}/tingfinn.sh`, FAKE_TINGFINN);
+		fs.writeFileSync(`${T}/board`, tingfinn);
+		const child = spawn(binary, boardArgs, { cwd: T, env, detached: true, stdio: "ignore" });
+		child.unref();
+		fs.writeFileSync(`${T}/board.pid`, String(child.pid));
+		fs.appendFileSync(`${T}/pids`, `${child.pid}\n`);
+	}
 
 	const touch = (what: string) => fs.writeFileSync(`${T}/${what}`, "");
 	const remove = (what: string) => fs.rmSync(`${T}/${what}`, { force: true });
@@ -207,6 +256,7 @@ async function fleet(seats: Seat[]) {
 		open(seat.name);
 		if (!seat.old) await until(() => state(seat.name) !== undefined, `${seat.name}'s state`);
 	}
+	if (tingfinn) await until(() => read("events.log").includes("started tingfinn"), "tingfinn");
 	remove("events.log");
 
 	/** One look, as the extension starts it (with the caller's pane in the environment). */
@@ -226,10 +276,11 @@ async function fleet(seats: Seat[]) {
 	};
 	const drains = () => (fs.existsSync(`${dirs.state}/pibbi/drain`) ? fs.readdirSync(`${dirs.state}/pibbi/drain`).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).sort() : []);
 	const free = (name: string) => remove(`busy-${paneOf(name)}`);
-	return { T, env, install, first, commit, touch, remove, read, lines, paneOf, world, state, open, look, status, statuses, events, mailed, drains, free };
+	const boardCommand = () => fs.readFileSync(`/proc/${boardPid()}/cmdline`, "utf8").split("\0").filter(Boolean);
+	return { boardPid, boardCommand, T, env, install, first, commit, touch, remove, read, lines, paneOf, world, state, open, look, status, statuses, events, mailed, drains, free };
 }
 
-test("a green main is rolled out: Pibbi alone is updated, one idle session first, then the others drain at once; others are left alone", async () => {
+test("a green main is rolled out: Pibbi alone is updated, one idle session first, then the others drain at once, herr-nilsson and tingfinn last; others are left alone", async () => {
 	const o = await fleet([
 		{ name: "spec1-owner", busy: true },
 		{ name: "spec2-owner" },
@@ -237,7 +288,8 @@ test("a green main is rolled out: Pibbi alone is updated, one idle session first
 		{ name: "herr-nilsson-x" },
 		{ name: "davids", own: true },
 		{ name: "ancient", old: true },
-	]);
+	], "new");
+	const before = { pid: o.boardPid(), command: o.boardCommand() };
 	const next = o.commit("success");
 	const done = o.look();
 	await until(() => o.drains().join() === "spec1-owner,spec3-owner", "both busy sessions to drain");
@@ -245,16 +297,24 @@ test("a green main is rolled out: Pibbi alone is updated, one idle session first
 	// Merged during the rollout: not taken by this one.
 	const later = o.commit("success");
 	o.free("spec1-owner");
+	await until(() => o.events().includes("started spec1-owner"), "spec1's restart");
+	// One still waits: herr-nilsson and tingfinn do too.
+	await tick(600);
+	assert.ok(!o.events().some((e) => /herr-nilsson|tingfinn/.test(e)), o.events().join());
 	o.free("spec3-owner");
 	assert.equal(await done, 0, o.read("state/pibbi/rollout.log"));
 	assert.deepEqual(o.lines("pi.log"), ["update --extension git:github.com/daveHylde/Pibbi --no-approve"]);
-	for (const name of ["spec1-owner", "spec2-owner", "spec3-owner"]) assert.equal(o.state(name)!.loaded, next, name);
-	for (const name of ["herr-nilsson-x", "davids"]) assert.equal(o.state(name)!.loaded, o.first, name);
-	assert.ok(!o.events().some((e) => /herr-nilsson|davids|ancient/.test(e)), o.events().join());
+	for (const name of ["spec1-owner", "spec2-owner", "spec3-owner", "herr-nilsson-x"]) assert.equal(o.state(name)!.loaded, next, name);
+	assert.equal(o.state("davids")!.loaded, o.first);
+	assert.ok(!o.events().some((e) => /davids|ancient/.test(e)), o.events().join());
+	assert.deepEqual(o.events().slice(-4), ["quit herr-nilsson-x", "started herr-nilsson-x", "quit tingfinn", "started tingfinn"]);
+	assert.notEqual(o.boardPid(), before.pid);
+	assert.ok(o.lines("keys.log").includes("w9:t ctrl+u"));
+	assert.deepEqual(o.boardCommand(), before.command);
 	assert.match(o.read("state/pibbi/rollout.log"), /publishes no state: ancient \(pane w1:p6\)/);
 	assert.equal(o.status()!.phase, "done");
 	assert.equal(o.status()!.version, next);
-	assert.deepEqual(o.statuses(), { "spec1-owner": "restarted", "spec2-owner": "restarted", "spec3-owner": "restarted", ancient: "no-state" });
+	assert.deepEqual(o.statuses(), { "spec1-owner": "restarted", "spec2-owner": "restarted", "spec3-owner": "restarted", ancient: "no-state", "herr-nilsson-x": "restarted", tingfinn: "restarted" });
 	assert.equal(o.status()!.failed, null);
 
 	// The next look takes the later merge.
@@ -380,6 +440,7 @@ test("the first failure stops the rollout, calls off drains, mails once, and the
 	const mail = o.mailed("herr-nilsson-x");
 	assert.equal(mail.length, 1);
 	assert.match(mail[0], new RegExp(`rollout of ${bad.slice(0, 7)} stopped.*spec2-owner: spec2-owner is not back\\. Missing: a ready agent.*resume by hand: cd `, "s"));
+	assert.ok(!o.events().some((e) => e.includes("herr-nilsson")), o.events().join());
 
 	// The same commit is not tried again.
 	o.remove("gh.log");
@@ -410,6 +471,70 @@ test("a first session that does not come back means no other is touched", async 
 	assert.deepEqual(o.events(), ["quit spec1-owner"]);
 	assert.deepEqual(o.drains(), []);
 	assert.deepEqual(o.statuses(), { "spec1-owner": "failed" });
+});
+
+test("herr-nilsson waits for the first session to be confirmed back", async () => {
+	const o = await fleet([{ name: "herr-nilsson-x" }, { name: "spec1-owner", busy: true }], "new");
+	const next = o.commit("success");
+	assert.equal(await o.look({ PIBBI_ROLLOUT_IDLE_WAIT: "0", PIBBI_ROLLOUT_DRAIN_WAIT: "1" }), 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.status()!.phase, "unfinished");
+	assert.deepEqual(o.events(), []);
+	o.free("spec1-owner");
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.deepEqual(o.events(), ["spec1-owner", "herr-nilsson-x", "tingfinn"].flatMap((n) => [`quit ${n}`, `started ${n}`]));
+	assert.equal(o.state("herr-nilsson-x")!.loaded, next);
+});
+
+test("a tingfinn with unsent text stays and alone is tried again at the next look", async () => {
+	const o = await fleet([{ name: "herr-nilsson-x" }, { name: "spec1-owner" }], "draft");
+	o.commit("success");
+	const pid = o.boardPid();
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.status()!.phase, "unfinished");
+	assert.match(o.status()!.sessions.tingfinn.error!, /unsent text/);
+	assert.equal(o.boardPid(), pid);
+	assert.deepEqual(o.mailed("herr-nilsson-x"), []);
+	o.remove("events.log");
+	fs.writeFileSync(`${o.T}/board`, "new");
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.deepEqual(o.events(), ["quit tingfinn", "started tingfinn"]);
+	assert.equal(o.status()!.phase, "done");
+	assert.equal(o.status()!.sessions.tingfinn.status, "restarted");
+});
+
+test("a tingfinn too old to be asked is reported, not a failure, and not tried again", async () => {
+	const o = await fleet([{ name: "herr-nilsson-x" }, { name: "spec1-owner" }], "old");
+	o.commit("success");
+	const pid = o.boardPid();
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.status()!.phase, "done");
+	assert.equal(o.status()!.sessions.tingfinn.status, "too-old");
+	assert.match(o.status()!.sessions.tingfinn.error!, /too old to be asked to quit: restart it by hand/);
+	assert.match(o.read("state/pibbi/rollout.log"), /tingfinn: too-old: .*restart it by hand/);
+	assert.equal(o.status()!.failed, null);
+	assert.deepEqual(o.mailed("herr-nilsson-x"), []);
+	assert.equal(o.boardPid(), pid);
+	o.remove("gh.log");
+	assert.equal(await o.look(), 0);
+	assert.deepEqual(o.lines("gh.log"), []);
+});
+
+test("a tingfinn that does not build stays, stops the rollout and is mailed once", async () => {
+	const o = await fleet([{ name: "herr-nilsson-x" }, { name: "spec1-owner" }], "new");
+	const bad = o.commit("success");
+	o.touch("broken");
+	const pid = o.boardPid();
+	assert.equal(await o.look(), 1, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.status()!.phase, "failed");
+	assert.deepEqual(o.status()!.failed, { version: bad, names: ["tingfinn"] });
+	assert.equal(o.boardPid(), pid);
+	assert.equal(o.mailed("herr-nilsson-x").length, 1);
+	assert.match(o.mailed("herr-nilsson-x")[0], /tingfinn: the build of tingfinn failed; the running one stays/);
+	o.remove("broken");
+	o.commit("success");
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.deepEqual(o.status()!.failed!.names, []);
+	assert.notEqual(o.boardPid(), pid);
 });
 
 test("the rollout goes on when the session that started it is restarted", async () => {

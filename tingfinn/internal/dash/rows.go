@@ -45,6 +45,7 @@ type ovState struct {
 	train      *nilsson.Train
 	trainErr   string
 	trainStamp string
+	rollout    rollout
 	holds      []nilsson.Hold // herr-nilsson's standing orders' hold lines
 	holdsErr   string
 	holdsStamp string
@@ -102,6 +103,7 @@ func (m *Model) hasBoard() bool { return m.ov.decisions != "" || m.ov.sessions !
 func (m *Model) ovFiles(force bool) bool {
 	changed := false
 	if m.hasBoard() {
+		m.ov.rollout = loadRollout() // shown at the next rebuild, at most a tick away
 		if s := nilsson.Stamp(m.ov.decisions) + "|" + nilsson.Stamp(m.ov.sessions); force || s != m.ov.docStamp {
 			m.ov.docStamp, changed = s, true
 			m.ov.docGen++
@@ -545,6 +547,9 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 
 	// Incidents: problems herr-nilsson has not solved.
 	m.incidentRows(b)
+
+	// Rollout: a stopped one, and the sessions still on old code.
+	m.rolloutRows(b)
 
 	// 3. The priority board: each open issue with its session, PR and what it
 	// waits on; on the screen, Off board ends it with the sessions and PRs tied
