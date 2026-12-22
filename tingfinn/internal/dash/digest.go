@@ -619,13 +619,17 @@ func (m *Model) sessionAlert(k nilsson.Kid, s sessions.Session) string {
 }
 
 // planWaits is what plan step n (0: another repo's, or none) waits on before
-// the dispatcher starts it. Its open blockers only the dispatcher reads.
+// the dispatcher starts it. Its open blockers come with the priority board.
 func (m *Model) planWaits(n int, other string, holds map[int]string, holdsErr error, paused bool) (why string, stuck bool) {
 	hold, held := holds[n]
 	var priority, known bool
+	var blockers []string
 	for _, i := range m.ov.board {
-		if i.Number == n && n != 0 && !i.Open && m.ov.boardErr == "" {
-			return "its issue is closed: drop it from plan", true
+		if i.Number == n && n != 0 && m.ov.boardErr == "" {
+			if !i.Open {
+				return "its issue is closed: drop it from plan", true
+			}
+			blockers = i.Blockers
 		}
 	}
 	if n != 0 {
@@ -640,6 +644,8 @@ func (m *Model) planWaits(n int, other string, holds map[int]string, holdsErr er
 		return "held: " + hold, false
 	case known && !priority:
 		return "no Priority: the dispatcher does not start it", true
+	case len(blockers) > 0:
+		return "waits on " + strings.Join(blockers, ", "), false
 	case m.ov.capHold:
 		return "capacity: " + m.ov.capLine, false
 	case n == 0:

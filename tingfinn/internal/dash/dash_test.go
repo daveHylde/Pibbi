@@ -680,7 +680,8 @@ func TestDashAnswerInboxes(t *testing.T) {
 	}
 }
 
-// An answer the session did not get is not passed on to herr-nilsson as sent.
+// An answer the session did not get still reaches herr-nilsson, and both he and
+// the status line say the session did not get it.
 func TestDashAnswerNotDelivered(t *testing.T) {
 	m, _, h := overviewTest(t)
 	h.fail = "agent prompt kid-a"
@@ -688,11 +689,72 @@ func TestDashAnswerNotDelivered(t *testing.T) {
 	key(t, m, "a")
 	key(t, m, "yes")
 	key(t, m, "ctrl+s")
-	if h.has("agent prompt herr-nilsson-r user answers") {
-		t.Errorf("herr-nilsson was told: %v", h.calls)
+	want := "agent prompt herr-nilsson-r user answers ▶ kid-a: approve the schema (kid-a did NOT get it: herdr failed)\n\nyes"
+	if !h.has(want) {
+		t.Errorf("herr-nilsson was not told %q: %v", want, h.calls)
 	}
-	if s := screenText(m); !strings.Contains(s, "herdr failed") {
-		t.Errorf("the failure is not shown:\n%s", s)
+	if s := screenText(m); !strings.Contains(s, "kid-a did not get your answer (herdr failed); sent to herr-nilsson-r") {
+		t.Errorf("the status does not say so:\n%s", s)
+	}
+	if m.modal != nil {
+		t.Errorf("a box is open after herr-nilsson got the answer")
+	}
+}
+
+// An answer only the session got opens no box: sending again would give it twice.
+func TestDashAnswerOnlyTheAskerGot(t *testing.T) {
+	m, _, h := overviewTest(t)
+	h.fail = "agent prompt herr-nilsson-r"
+	selectRow(t, m, "approve the schema")
+	key(t, m, "a")
+	key(t, m, "yes")
+	key(t, m, "ctrl+s")
+	if s := screenText(m); !strings.Contains(s, "answer sent to kid-a; herr-nilsson-r did not get it (herdr failed)") {
+		t.Errorf("the status does not say so:\n%s", s)
+	}
+	if m.modal != nil {
+		t.Errorf("a box is open after kid-a got the answer")
+	}
+}
+
+// An answer nobody got comes back in its box, as a message M could not send does.
+func TestDashAnswerNobodyGot(t *testing.T) {
+	m, _, h := overviewTest(t)
+	h.fail = "agent prompt"
+	selectRow(t, m, "approve the schema")
+	key(t, m, "a")
+	key(t, m, "keep this text")
+	key(t, m, "ctrl+s")
+	s := screenText(m)
+	for _, want := range []string{"Answer: approve the schema", "keep this text", "herdr failed"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q:\n%s", want, s)
+		}
+	}
+	if m.busy != 0 {
+		t.Errorf("busy = %d", m.busy)
+	}
+}
+
+// Another box opened while the answer was on its way is left alone; the answer's
+// box comes back once it closed.
+func TestDashAnswerNobodyGotWaitsForTheOpenBox(t *testing.T) {
+	m, _, h := overviewTest(t)
+	h.fail = "agent prompt"
+	selectRow(t, m, "approve the schema")
+	key(t, m, "a")
+	key(t, m, "keep this text")
+	_, send := m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("M")})
+	other := m.modal
+	_, again := m.Update(send())
+	if m.modal != other {
+		t.Fatalf("the open box was replaced:\n%s", screenText(m))
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m.Update(again()) // the timer drive would skip
+	if s := screenText(m); !strings.Contains(s, "keep this text") {
+		t.Errorf("the answer is lost:\n%s", s)
 	}
 }
 

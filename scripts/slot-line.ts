@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 import { locked } from "./lock.ts";
 import { machine, startTime, storeDir } from "./slots.ts";
-import { compareWork, type Item, marksFile, orderWork, originRepo, readMarks, readWork } from "./work-order.ts";
+import { inOrder, type Item, marksFile, orderWork, originRepo, readMarks, readWork } from "./work-order.ts";
 
 export type LineKind = "heavy" | "agent";
 
@@ -148,7 +148,7 @@ function standings(line: Waiter[], env: Env, now: number): Standing[] | undefine
 	const itemsOf = (repo: string, read: Work) => {
 		if (!items.has(repo)) {
 			// Holds and the pause stop starting, not the jobs of what runs: what waits keeps its place too.
-			const { order, waiting } = orderWork({ ...read, marks: readMarks(marksFile(env)), holds: [], pause: null, now: new Date(now) });
+			const { order, waiting } = orderWork({ ...read, marks: readMarks(marksFile(env)), holds: [], pause: null, locks: [], now: new Date(now) });
 			items.set(repo, [...order, ...waiting]);
 		}
 		return items.get(repo)!;
@@ -186,7 +186,7 @@ function rank(line: Waiter[], env: Env, now: number): Waiter[] {
 		const tier = !known || long ? 0 : standing === "own" ? 1 : standing === "none" ? 3 : 2;
 		return { waiter, tier, item: tier === 2 ? (standing as Item) : null };
 	});
-	place.sort((a, b) => a.tier - b.tier || (a.item && b.item ? compareWork(a.item, b.item) : 0) || a.waiter.since - b.waiter.since || a.waiter.pid - b.waiter.pid);
+	place.sort((a, b) => a.tier - b.tier || (a.item && b.item ? inOrder(a.item, b.item) : 0) || a.waiter.since - b.waiter.since || a.waiter.pid - b.waiter.pid);
 	return place.map((p) => p.waiter);
 }
 
