@@ -998,6 +998,12 @@ the repo its name carries; one that is not live holds nothing. An unreachable
 machine is warned about and skipped, and two `take`s at the same moment are not
 guarded against.
 
+At start a herr-nilsson records its peers in its ledger and runs `peers.sh hello`,
+which mails each one once that it exists. It mails a peer only what changes that
+peer's work. `peers.sh wizards` lists the sessions on this machine with a wizard
+open (exit 3 if any): the rollout holds while there is one, and a herr-nilsson
+runs it before updating Pibbi by hand.
+
 ### herr-nilsson never blocks
 
 In a pane that claimed a `herr-nilsson-<repo>` inbox,
@@ -1138,7 +1144,8 @@ machine through, and `skills/pibbi/herr-nilsson/rollout.sh` runs the rollout as
 a process of its own. Green means the `smoke` run on `main` for that exact commit
 succeeded (read with `gh`). It updates Pibbi alone (`pi update --extension`),
 waits for CI again if `main` moved meanwhile, and restarts sessions that publish
-old code. Sessions an earlier rollout quit and did not get back are
+old code. While any session on the machine, yours too, has a wizard open
+(`peers.sh wizards`), it neither updates nor restarts: it looks again next time. Sessions an earlier rollout quit and did not get back are
 started again before anything else, at most twice. Agent sessions (with a claimed inbox) come
 first. First one alone: a session that failed last time, else one that is safe with no mail waiting (none
 may be so for 10 minutes before a busy one is drained); when it is back, the

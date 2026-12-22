@@ -168,7 +168,7 @@ test("herr-nilsson is the user's PA and only orchestrator: sessions report strai
 	assert.match(HN("SKILL"), /\*\*executive decisions\*\*: anything granting authority \(production, publishing, deleting data, access, spending money\)/);
 	assert.match(HN("SKILL"), /\*\*Sessions\*\* decide what is within their spec/);
 	// Communication follows the org chart, with no level between herr-nilsson and the sessions.
-	assert.match(HN("SKILL"), /The only message paths: user ↔ you ↔ sessions; plus user ↔ a session in its own tab \(a spec session, a card, a wizard\), where the user answers it directly\. Code sits beside the chart, not on it/);
+	assert.match(HN("SKILL"), /The only message paths: user ↔ you ↔ sessions; plus user ↔ a session in its own tab \(a spec session, a card, a wizard\), where the user answers it directly; plus herr-nilsson ↔ herr-nilsson \(Peers\)\. Code sits beside the chart, not on it/);
 	assert.match(HN("SKILL"), /\*\*Sessions never ping the user\*\*; a decision that is theirs a session opens as a card in its own tab and mails `waiting:`; tingfinn pings them about Waiting on you/);
 	assert.doesNotMatch(body, /only channel|the one pane they talk to|head of operations|Drive pass|drive:/);
 	// Questions are answered by herr-nilsson's own read-only subagent, never relayed (#292).
@@ -351,7 +351,7 @@ test("herr-nilsson claims an inbox, keeps a slim ledger, writes the decisions fi
 	assert.match(HN("start"), /\*\*Inbox\.\*\* `<mail> claim herr-nilsson-<repo>`, where `<mail>` is this skill's `mail\.sh` as an absolute path/);
 	assert.match(HN("start"), /`herdr agent prompt` would type it into your pane's input field and send it along with whatever the user is writing there/);
 	assert.doesNotMatch(body, /agent prompt herr-nilsson-<repo>/);
-	assert.match(HN("SKILL"), /\*\*The ledger\*\* `<owner_repo>\.md`, yours alone: one page of what holds now, at most 8 KB, checked by code\. It holds the end goal, the merge mode with the date it was set, each session's address \(agent name, machine, tab, inbox\) and each decision taken that still matters \(who, what, why, date\)\. No per-session state log: live state is on the board/);
+	assert.match(HN("SKILL"), /\*\*The ledger\*\* `<owner_repo>\.md`, yours alone: one page of what holds now, at most 8 KB, checked by code\. It holds the end goal, the merge mode with the date it was set, each session's address \(agent name, machine, tab, inbox\), each peer's name, machine, repos and inbox, and each decision taken that still matters \(who, what, why, date\)\. No per-session state log: live state is on the board/);
 	assert.match(HN("SKILL"), /\*\*The decisions file\*\* `<owner_repo>\.decisions\.json` .*: `goal`, `merge_mode`, `waiting`, `upcoming`, `adopted`, `yours` \(the tabs the user marked theirs\) and `priority_at`\. \*\*Change it only with the board commands\*\* \(Board commands\), never by editing the file: they and tingfinn's `t` take turns on its lock, so nobody's change is lost/);
 	assert.doesNotMatch(HN(), /sessions-max|`plan[` ]|capacity/);
 	assert.doesNotMatch(HN("start"), /--capacity|`plan` commands/);
@@ -1176,4 +1176,13 @@ test("herr-nilsson, the implementation session and the wizard are told never to 
 	const wizard = flat(fs.readFileSync(path.join(PACKAGE_ROOT, "skills/engineering/wizard/SKILL.md"), "utf8"));
 	for (const text of [HN("SKILL"), prompts().get("implement-spec")!.body, wizard]) assert.match(text, /Never move the user's focus.*name the tab/);
 	assert.match(wizard, /takes the focus only when your own pane has it at that moment/);
+});
+
+test("herr-nilssons know their peers: the org chart path, the hello at start and what a peer is mailed (#480)", () => {
+	assert.match(HN("SKILL"), /The only message paths: user ↔ you ↔ sessions;.*plus herr-nilsson ↔ herr-nilsson \(Peers\)/);
+	assert.match(HN("SKILL"), /\*\*Peers\*\*.*Mail a peer only what changes its work: use of the shared machine, installs and restarts, open wizards, blockers\. No status, no acknowledgement\./);
+	assert.match(HN("SKILL"), /Before a Pibbi update by hand.*peers\.sh wizards.*ask the peers on that machine.*holds it until/);
+	assert.match(HN("SKILL"), /From a peer: `hello: …` → record it in the ledger, send no reply; whether a wizard is open → answer, and mail it again once that one closes/);
+	assert.match(HN("SKILL"), /each peer's name, machine, repos and inbox/);
+	assert.match(HN("start"), /peers\.sh list --as herr-nilsson-<repo>.*into the ledger.*peers\.sh hello --as herr-nilsson-<repo>/);
 });

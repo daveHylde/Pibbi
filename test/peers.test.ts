@@ -27,6 +27,11 @@ while [ "$1" != -- ]; do shift; done
 [ -d "$FAKE/dir-$2" ] || { echo "ssh: connect to host $2: no route" >&2; exit 255; }
 PI_CODING_AGENT_DIR="$FAKE/dir-$2" bash -c "$3"
 `;
+// The mail.sh beside peers.sh: logs one line a send; $FAKE/mail-fails-<name> refuses that one.
+const MAIL = `#!/usr/bin/env bash
+[ ! -e "$FAKE/mail-fails-$2" ] || exit 1
+printf '%s %s: %s\\n' "$1" "$2" "$3" >>"$FAKE/mail.log"
+`;
 
 type Agent = [pane: string, name?: string];
 
@@ -36,6 +41,10 @@ function world(t: TestContext) {
 	fs.mkdirSync(path.join(fake, "bin"));
 	fs.writeFileSync(path.join(fake, "bin", "herdr"), HERDR, { mode: 0o755 });
 	fs.writeFileSync(path.join(fake, "bin", "ssh"), SSH, { mode: 0o755 });
+	// peers.sh finds mail.sh beside itself.
+	fs.mkdirSync(path.join(fake, "skill"));
+	fs.symlinkSync(PEERS, path.join(fake, "skill", "peers.sh"));
+	fs.writeFileSync(path.join(fake, "skill", "mail.sh"), MAIL, { mode: 0o755 });
 	const machines: { label: string; target: string; enabled: boolean }[] = [];
 	const saveMachines = () => fs.writeFileSync(path.join(fake, "machines.json"), JSON.stringify(machines));
 	saveMachines();
@@ -59,11 +68,28 @@ function world(t: TestContext) {
 		},
 		own: (name: string) => (fs.existsSync(file("here", name)) ? fs.readFileSync(file("here", name), "utf8") : ""),
 		file,
+		/** A published session state of this test process, which lives. */
+		session(id: string, state: object | string) {
+			const dir = path.join(fake, ".local/state/pibbi/sessions");
+			fs.mkdirSync(dir, { recursive: true });
+			const started = fs.readFileSync(`/proc/${process.pid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];
+			fs.writeFileSync(path.join(dir, `${id}.json`), typeof state === "string" ? state : JSON.stringify({ pid: process.pid, started, ...state }));
+		},
+		refuseMail(name: string, refuse = true) {
+			const flag = path.join(fake, `mail-fails-${name}`);
+			refuse ? fs.writeFileSync(flag, "") : fs.rmSync(flag);
+		},
+		mails() {
+			const log = path.join(fake, "mail.log");
+			const lines = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean) : [];
+			fs.rmSync(log, { force: true });
+			return lines;
+		},
 		run(args: string[], pane = "w1:p1") {
-			const r = spawnSync("bash", [PEERS, ...args], {
+			const r = spawnSync("bash", [path.join(fake, "skill", "peers.sh"), ...args], {
 				encoding: "utf8",
 				timeout: 30_000,
-				env: { PATH: `${path.join(fake, "bin")}:${process.env.PATH}`, HOME: fake, FAKE: fake, PI_CODING_AGENT_DIR: dirOf("here"), HERDR_PANE_ID: pane },
+				env: { PATH: `${path.join(fake, "bin")}:${process.env.PATH}`, HOME: fake, FAKE: fake, PI_CODING_AGENT_DIR: dirOf("here"), HERDR_PANE_ID: pane, HOSTNAME: "tower" },
 			});
 			return { code: r.status, out: r.stdout, err: r.stderr };
 		},
@@ -170,4 +196,48 @@ test("a caller that is no herr-nilsson, a bad repo and an unknown command are re
 	assert.match(who.err, /--as herr-nilsson-<repo>/);
 	assert.equal(w.run(["take", "Pibbi", "--as", ME]).code, 2);
 	assert.equal(w.run(["frobnicate"]).code, 2);
+});
+
+const hello = (to: string, repos: string) =>
+	`send ${to}: from ${ME}: hello: ${ME} on tower, repos ${repos}, inbox ${ME}. Record it, send no reply.`;
+
+test("hello mails each live peer once that this one exists, a new one on the next run", (t) => {
+	const w = world(t);
+	w.agents("here", [["w1:p1", ME], ["w2:p1", "herr-nilsson-jobbi"], ["w3:p1", "impl-12"]]);
+	w.repos("here", ME, ["daveHylde/dotfiles"]);
+	assert.equal(w.run(["hello"]).code, 0);
+	assert.deepEqual(w.mails(), [hello("herr-nilsson-jobbi", "daveHylde/dotfiles pibbi")]);
+	assert.equal(w.run(["hello"]).code, 0);
+	assert.deepEqual(w.mails(), []);
+	w.machine("laptop", [["w9:p2", "herr-nilsson-widgets"]]);
+	assert.equal(w.run(["hello"]).code, 0);
+	assert.deepEqual(w.mails(), [hello("herr-nilsson-widgets", "daveHylde/dotfiles pibbi")]);
+});
+
+test("a peer whose hello was not sent is not told: exit 1, and the next run mails it", (t) => {
+	const w = world(t);
+	w.agents("here", [["w1:p1", ME], ["w2:p1", "herr-nilsson-jobbi"], ["w3:p1", "herr-nilsson-widgets"]]);
+	w.refuseMail("herr-nilsson-jobbi");
+	const r = w.run(["hello"]);
+	assert.equal(r.code, 1);
+	assert.match(r.err, /could not mail herr-nilsson-jobbi on here/);
+	assert.deepEqual(w.mails(), [hello("herr-nilsson-widgets", "pibbi")]);
+	w.refuseMail("herr-nilsson-jobbi", false);
+	assert.equal(w.run(["hello"]).code, 0);
+	assert.deepEqual(w.mails(), [hello("herr-nilsson-jobbi", "pibbi")]);
+});
+
+test("wizards lists the live sessions with a wizard open, exit 3; a state that cannot be read holds nothing", (t) => {
+	const w = world(t);
+	const none = w.run(["wizards"]);
+	assert.deepEqual([none.code, none.out, none.err], [0, "", ""]);
+	const wizard = { reasons: ["in a turn", "a wizard is open"] };
+	w.session("1", { name: "spec1-owner", pane: "w2:p1", ...wizard });
+	w.session("2", { name: null, pane: "w3:p1", ...wizard });
+	w.session("3", { name: "spec3-owner", pane: "w4:p1", reasons: ["could not check wizards: EACCES"] });
+	w.session("4", { name: "gone", pane: "w5:p1", started: "1", ...wizard });
+	w.session("5", "{ half writt");
+	const r = w.run(["wizards"]);
+	assert.equal(r.code, 3);
+	assert.equal(r.out, `spec1-owner, pane w2:p1\npid ${process.pid}, pane w3:p1\n`);
 });

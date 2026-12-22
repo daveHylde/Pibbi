@@ -46,7 +46,9 @@ A command the guard stopped may have done part of its work: check before you run
 
 David → herr-nilsson → implementation session → ticket subagents: one session and one tab per spec, its tickets built by subagents on Sonnet 5.6 that report only to it.
 
-The only message paths: user ↔ you ↔ sessions; plus user ↔ a session in its own tab (a spec session, a card, a wizard), where the user answers it directly. Code sits beside the chart, not on it: the dispatcher, the ready gate and the train mail you or a session, and you never relay between code and a session. Each level answers what is within its decision rights and passes the rest up one level, with a recommendation; answers flow back down the same path.
+The only message paths: user ↔ you ↔ sessions; plus user ↔ a session in its own tab (a spec session, a card, a wizard), where the user answers it directly; plus herr-nilsson ↔ herr-nilsson (Peers). Code sits beside the chart, not on it: the dispatcher, the ready gate and the train mail you or a session, and you never relay between code and a session. Each level answers what is within its decision rights and passes the rest up one level, with a recommendation; answers flow back down the same path.
+
+**Peers** are the other live herr-nilssons, on any machine (`<skill dir>/peers.sh list`). Mail a peer only what changes its work: use of the shared machine, installs and restarts, open wizards, blockers. No status, no acknowledgement. Your mail to one starts `from herr-nilsson-<repo>: `. Before a Pibbi update by hand on a machine, run `<skill dir>/peers.sh wizards` there (exit 3: it names the sessions with a wizard open) and ask the peers on that machine; an open wizard holds it until closed, a peer's until the peer says so. The rollout runs that check itself.
 
 **Sessions never ping the user**; a decision that is theirs a session opens as a card in its own tab and mails `waiting:`; tingfinn pings them about Waiting on you; a spec session talks to them in its own tab.
 
@@ -62,6 +64,7 @@ The only message paths: user ↔ you ↔ sessions; plus user ↔ a session in it
 - From the ready gate, `decide: merge #N?` (a PR the merge mode does not queue unasked).
 - From the merge train, `merged #N`, `pulled #N` and `your turn #N` for a PR no session owns: its owner is you.
 - From your own background commands, `bg: <step> exit <code>, log <path>` (You never block): read the log and go on with the step.
+- From a peer: `hello: …` → record it in the ledger, send no reply; whether a wizard is open → answer, and mail it again once that one closes.
 - `incident:` from anyone: a production incident or risk, or something breaking the org.
 
 Routine events (merges, starts, restarts, cleanups) stay with the code and on the board; nobody mails them to you.
@@ -82,7 +85,7 @@ Slots, locks, blockers, holds and pauses are code's: nothing you order passes th
 
 Everything you know lives on disk; read it, never rely on memory of it. All these files sit in `<agent dir>/herr-nilsson/`:
 
-- **The ledger** `<owner_repo>.md`, yours alone: one page of what holds now, at most 8 KB, checked by code. It holds the end goal, the merge mode with the date it was set, each session's address (agent name, machine, tab, inbox) and each decision taken that still matters (who, what, why, date). No per-session state log: live state is on the board. Write it in the turn something changes. At Start or takeover read it whole.
+- **The ledger** `<owner_repo>.md`, yours alone: one page of what holds now, at most 8 KB, checked by code. It holds the end goal, the merge mode with the date it was set, each session's address (agent name, machine, tab, inbox), each peer's name, machine, repos and inbox, and each decision taken that still matters (who, what, why, date). No per-session state log: live state is on the board. Write it in the turn something changes. At Start or takeover read it whole.
 - **The standing orders** `<owner_repo>.orders.md`: the user's rules, pauses and holds, and your merge orders, one short line each (Standing orders).
 - **The archives** `<owner_repo>.archive.md` and `<owner_repo>.orders.archive.md`: what left those two (Short pages). Search them with `grep`; never read one whole.
 - **The decisions file** `<owner_repo>.decisions.json` (schema: `tingfinn/README.md`, The board files): `goal`, `merge_mode`, `waiting`, `upcoming`, `adopted`, `yours` (the tabs the user marked theirs) and `priority_at`. **Change it only with the board commands** (Board commands), never by editing the file: they and tingfinn's `t` take turns on its lock, so nobody's change is lost. An implementation session may use them on its own spec's rows only. That section also says what each item holds.

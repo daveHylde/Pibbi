@@ -7,6 +7,9 @@
 # within PIBBI_ROLLOUT_STAMP_S (270) of the last one does nothing. Green: the smoke workflow on main succeeded for that
 # exact commit. A commit that main moved to during the update has to be green too before any restart.
 #
+# A wizard open in any session on this machine, David's own too (peers.sh wizards), holds the update and the restarts:
+# looked at before the update and again before any restart, and left for the next look. Logged once.
+#
 # Targets: live sessions that publish state (pibbi/sessions/<pid>.json), are agent sessions, run old code and are not
 # named herr-nilsson*. First alone: a session that failed last time, else one that is safe with no mail waiting (what
 # "no session waits for it" means here), idle longest first; with none, the first to become so, and after
@@ -80,7 +83,7 @@ main() {
   # A fresh one is an update at work.
   [ -z "$(find "$incomplete" -mmin -10 2>/dev/null)" ] || exit 0
   if [ "$installed" != "$tip" ] || [ -e "$incomplete" ]; then
-    [ "$tip" != "$failed_version" ] && green "$tip" || exit 0
+    [ "$tip" != "$failed_version" ] && green "$tip" && no_wizard || exit 0
     version=$tip
     write updating
     log "main is green at ${tip:0:7}: updating Pibbi from ${installed:0:7}"
@@ -92,9 +95,11 @@ main() {
     version=$installed
     [ "$installed" != "$failed_version" ] || finish done ""
     [ "$installed" = "$tip" ] || wait_green
+    # One opened meanwhile: `unfinished` makes the next look come back for the restarts.
+    no_wizard || { write unfinished; exit 0; }
   else
     version=$installed
-    [ "$installed" != "$failed_version" ] && still_old && green "$installed" || exit 0
+    [ "$installed" != "$failed_version" ] && still_old && green "$installed" && no_wizard || exit 0
     log "sessions still run older code than ${installed:0:7} or are not back"
   fi
 
@@ -113,6 +118,16 @@ main() {
 
 log() { echo "$(date -Is) $*"; }
 head_of() { git -C "$pkg" rev-parse HEAD 2>/dev/null; }
+
+# Fails while a wizard is open on this machine; a check that itself fails holds nothing.
+no_wizard() {
+  local open held="$root/rollout.held"
+  open=$(bash "$here/peers.sh" wizards)
+  [ $? = 3 ] || { rm -f "$held"; return 0; }
+  [ "$open" = "$(cat "$held" 2>/dev/null)" ] || log "held while a wizard is open: ${open//$'\n'/; }"
+  echo "$open" >"$held"
+  return 1
+}
 
 # 0 green, 1 red, 2 still running, without a run, or unreadable.
 green() {

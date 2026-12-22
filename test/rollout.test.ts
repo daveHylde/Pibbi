@@ -235,7 +235,7 @@ async function fleet(seats: Seat[], tingfinn?: "new" | "old" | "draft") {
 	const install = `${T}/agent/git/github.com/daveHylde/Pibbi`;
 	execFileSync("git", ["clone", "--quiet", `${T}/origin.git`, install], { env });
 	fs.mkdirSync(`${install}/${SCRIPTS}`, { recursive: true });
-	for (const script of ["rollout.sh", "restart.sh", "agent-checks.sh", "mail.sh", "restart-board.sh"]) fs.symlinkSync(`${REPO}/${SCRIPTS}/${script}`, `${install}/${SCRIPTS}/${script}`);
+	for (const script of ["rollout.sh", "restart.sh", "agent-checks.sh", "mail.sh", "restart-board.sh", "peers.sh"]) fs.symlinkSync(`${REPO}/${SCRIPTS}/${script}`, `${install}/${SCRIPTS}/${script}`);
 	// The build: the binary is bash under tingfinn's name; $FAKE/broken fails it.
 	const binary = `${T}/tingfinn`;
 	fs.mkdirSync(`${install}/tingfinn`);
@@ -944,4 +944,47 @@ test("a failure that reaches no herr-nilsson is a desktop notification and one n
 	for (const stop of stops) stop();
 	assert.equal(notices.length, 2);
 	assert.equal(notices[0], o.status()!.notice);
+});
+
+/** A session of David's on this machine with a wizard open, as it publishes it; this test process stands for it. */
+const wizardState = (T: string) => {
+	const file = `${T}/state/pibbi/sessions/wizard.json`;
+	const started = fs.readFileSync(`/proc/${process.pid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];
+	return { file, text: JSON.stringify({ pid: process.pid, started, pane: null, name: null, loaded: null, reasons: ["a wizard is open"] }) };
+};
+
+test("an open wizard holds the update, logged once, until it is closed", async () => {
+	const o = await fleet([{ name: "spec1-owner" }]);
+	o.commit("success");
+	const wizard = wizardState(o.T);
+	fs.writeFileSync(wizard.file, wizard.text);
+	assert.equal(await o.look(), 0);
+	assert.equal(await o.look(), 0);
+	assert.deepEqual(o.lines("pi.log"), []);
+	assert.deepEqual(o.events(), []);
+	assert.equal(o.lines("state/pibbi/rollout.log").filter((line) => line.includes("a wizard is open")).length, 1, o.read("state/pibbi/rollout.log"));
+
+	fs.rmSync(wizard.file);
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.lines("pi.log").length, 1);
+	assert.deepEqual(o.events(), ["quit spec1-owner", "started spec1-owner"]);
+});
+
+test("a wizard opened during the update holds the restarts, and the next looks too", async () => {
+	const o = await fleet([{ name: "spec1-owner" }]);
+	o.commit("success");
+	const wizard = wizardState(o.T);
+	fs.writeFileSync(`${o.T}/wizard.state`, wizard.text);
+	fs.writeFileSync(`${o.T}/during-update`, `cp ${o.T}/wizard.state ${wizard.file}\n`);
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.lines("pi.log").length, 1);
+	assert.equal(o.status()!.phase, "unfinished");
+	assert.equal(await o.look(), 0);
+	assert.deepEqual(o.events(), []);
+
+	fs.rmSync(wizard.file);
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.lines("pi.log").length, 1);
+	assert.deepEqual(o.events(), ["quit spec1-owner", "started spec1-owner"]);
+	assert.equal(o.status()!.phase, "done");
 });
