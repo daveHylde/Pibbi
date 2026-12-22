@@ -231,7 +231,7 @@ Anything else shows on the board with a note, and goes to herr-nilsson once it o
 
 | Board | Grace | Mail |
 |---|---|---|
-| red `!`, `unaccounted: no owner` (no session, no Waiting row, not yours) | 2 min | `unaccounted tab "<label>"[ on <machine>]: agent <name>` (or `no agent`) |
+| red `!`, `unaccounted: no owner` (no session, no Waiting row, not yours) | 7 min | `unaccounted tab "<label>"[ on <machine>]: agent <name>` (or `no agent`) |
 | `waits on you, not in Waiting on you` (a `wizard:` or `you:` tab, unless nothing is open in it, or a blocked agent, that no `waiting` row names) | 2 min | `tab "<label>"[ on <machine>] waits on the user (agent <name>), not in Waiting on you` (or `no agent`) |
 | `idle, not in Waiting on you` (a session idle, no open PR, its issue on neither `waiting` nor `upcoming`; never while the open PRs could not be read) | 10 min | `idle <name> in tab "<label>": no open PR, not in Waiting on you` |
 | dimmed `○` in Waiting on you (an item that names no tab, whose tab does not exist, or with no question or prompt open in it) | 2 min | `not ready in Waiting on you: "<action>" (tab "<label>"[ on <machine>]): <why>` |

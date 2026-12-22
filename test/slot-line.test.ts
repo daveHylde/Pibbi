@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type TestContext, test } from "node:test";
@@ -263,7 +263,7 @@ test("a waiter that died, left or stopped asking does not hold up the line", asy
 	assert.deepEqual(ask(question(silent), env, at(41)), { next: true, slots: 1, ahead: 0 }, "back in its old place");
 });
 
-test("GitHub is read in the background, at most once a minute, and the line does not wait for it", async (t) => {
+test("GitHub is read in the background, at most every 4 minutes, and the line does not wait for it", async (t) => {
 	const w = world(t);
 	w.repo(A, [{ number: 1, priority: "Low" }]);
 	writeFileSync(join(w.dir, "gh.sleep"), "1");
@@ -276,6 +276,13 @@ test("GitHub is read in the background, at most once a minute, and the line does
 	for (const job of jobs) job.turn();
 	w.refresh(A);
 	assert.equal(w.calls(), 2, "one read: the issues and the branches");
+	const lastTry = (seconds: number) => utimesSync(`${w.cache(A)}.try`, new Date(), new Date(Date.now() - seconds * 1000));
+	lastTry(200);
+	w.refresh(A);
+	assert.equal(w.calls(), 2, "read less than 4 minutes ago");
+	lastTry(241);
+	w.refresh(A);
+	assert.equal(w.calls(), 4, "read again");
 });
 
 test("a marks file that cannot be read makes the line first come, first served; a mark moves a spec up", (t) => {

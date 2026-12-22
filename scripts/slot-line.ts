@@ -12,7 +12,7 @@
  * a spec slot before a slot of its own line is free for it.
  *
  * The line is `${XDG_STATE_HOME:-~/.local/state}/slots/line.json`. Each repo's order is read from GitHub into
- * `slots/order/` by a process of its own, at most once a minute, so asking never waits for GitHub.
+ * `slots/order/` by a process of its own, at most every 4 minutes, so asking never waits for GitHub.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
@@ -63,7 +63,7 @@ type Env = NodeJS.ProcessEnv;
 const LONG_WAIT = 600_000;
 /** A waiter that asks asks every few seconds; a silent one (stopped, or gone on to run) is passed over. */
 export const SILENT = 30_000;
-const REFRESH = 60_000;
+const REFRESH = 240_000;
 /** An order older than this counts as unreadable. */
 const TOO_OLD = 600_000;
 const SPEC_OWNER = /^spec(\d+)(?:-[\w.-]+)?-owner$/;
@@ -113,7 +113,7 @@ export function readJson<T>(file: string): T | undefined {
 	}
 }
 
-/** True when nobody has begun a read of the repo within the last minute. */
+/** True when nobody has begun a read of the repo within REFRESH. */
 function due(file: string): boolean {
 	try {
 		return Date.now() - statSync(`${file}.try`).mtimeMs >= REFRESH;

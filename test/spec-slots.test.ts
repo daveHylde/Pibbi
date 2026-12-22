@@ -389,7 +389,7 @@ test("one slot request starts one read of old cached work, however many agents a
 	const waiters = Array.from({ length: 6 }, (_, i) => w.waiter(12 + i));
 	for (const waiter of waiters) waiter.turn();
 
-	w.cache(A, issues, w.at(-61).getTime());
+	w.cache(A, issues, w.at(-241).getTime());
 	const log = join(w.dir, "starts");
 	const counter = join(w.dir, "count.mjs");
 	writeFileSync(counter, `import { appendFileSync } from "node:fs";\nif (process.argv.includes("refresh")) appendFileSync(${JSON.stringify(log)}, "x");\n`);

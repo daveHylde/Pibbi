@@ -31,7 +31,7 @@ import (
 const (
 	ovTick       = time.Second
 	ovLocalEvery = 5
-	ovSlowEvery  = 30
+	ovSlowEvery  = 120
 )
 
 type ovState struct {

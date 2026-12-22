@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 
+	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
@@ -445,5 +446,25 @@ func TestLiveSessionNeedsAnAgentOrAnotherMachine(t *testing.T) {
 	}
 	if n, known := m.readyToStart(); !known || n != 1 {
 		t.Errorf("ready to start: %d %v, want 1", n, known)
+	}
+}
+
+// The board reads a sub-issue off the project without its Priority: it gets
+// the order's. One on the project keeps its own, also when it has none.
+func TestSubIssueOffTheProjectGetsTheOrdersPriority(t *testing.T) {
+	high := "High"
+	m := &Model{}
+	m.ov.order = &workOrder{Order: []orderItem{{Number: 2, Priority: &high}, {Number: 3, Priority: &high}, {Number: 4, Priority: &high}}}
+	board := []forge.Issue{{Number: 1, Open: true}, {Number: 2, Parent: 1, Open: true, OffBoard: true}, {Number: 3, Parent: 1, Priority: "Low", Open: true}, {Number: 4, Parent: 1, Open: true}}
+	m.ov.board = board
+	var got []string
+	for _, i := range m.withOrdered(board) {
+		got = append(got, i.Priority)
+	}
+	if want := []string{"", "High", "Low", ""}; !slices.Equal(got, want) {
+		t.Errorf("priorities = %q, want %q", got, want)
+	}
+	if board[1].Priority != "" {
+		t.Error("the board as read was changed")
 	}
 }
