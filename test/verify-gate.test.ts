@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1500,51 +1500,98 @@ test("a branch rebased onto main after the review does not count main's changes 
 	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
 });
 
-test("main merged in with a conflict against the reviewed state is not counted; the resolution and the follow-up are reviewed", async () => {
+// feat is reviewed with `mine`; then main moves on with `theirs` (undefined: deleted) in a.ts, merged in and resolved to `resolved`.
+const conflicted = async (mine: string, theirs: string | undefined, resolved: string) => {
 	const h = await gateHost(passing);
 	h.sh("git", ["checkout", "-qb", "feat"]);
-	await h.write("a.ts", "2\n");
+	await h.write("a.ts", mine);
 	h.commit("change");
 	expect(await h.verifyGate()).toContain("round 1: passed");
 	h.sh("git", ["checkout", "-q", "main"]);
-	await h.write("a.ts", "main\n");
+	if (theirs === undefined) await h.remove("a.ts");
+	else await h.write("a.ts", theirs);
 	await h.write("b.ts", lines(300));
 	h.commit("main moves on, touching a.ts too");
 	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
 	h.sh("git", ["checkout", "-q", "feat"]);
-	expect(h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]).status).not.toBe(0); // conflicts on a.ts
-	await h.write("a.ts", "2\nmain\n");
+	expect(h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]).status).not.toBe(0);
+	await h.write("a.ts", resolved);
 	h.commit("merge main");
 	await h.newTask();
-	await h.write("a.ts", "3\nmain\n");
-	h.commit("follow-up");
-	expect(await h.verifyGate()).toContain("re-reviewed (3 lines changed since the last review)"); // "2" to "3", and main's line kept
-	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
-	expect(h.prompts.CombinedReviewer).not.toContain("b.ts");
+	h.spawned.length = 0;
+	return h;
+};
+
+test("main merged in with a conflict against the reviewed state is not counted; what the resolution did to main's lines is reviewed", async () => {
+	for (const [resolved, n] of [["2\nmain\n", 1], ["2\n", 2]] as const) { // both kept; main's line dropped
+		const h = await conflicted("2\n", "main\n", resolved);
+		expect(await h.verifyGate()).toContain(`re-reviewed (${n} lines changed since the last review)`);
+		expect(h.spawned).toEqual(["CombinedReviewer"]);
+		expect(h.prompts.CombinedReviewer).not.toContain("b.ts");
+	}
 });
 
-test("a reviewed file main deleted since: the whole branch is reviewed again", async () => {
+test("a reviewed file main deleted since: the whole branch is reviewed again, by as many as its size asks for", async () => {
+	const h = await conflicted(lines(60), undefined, lines(61));
+	expect(await h.verifyGate()).toContain("re-reviewed the whole branch (the default branch brought in since conflicts with the reviewed state)");
+	expect([...h.spawned].sort()).toEqual(two);
+	expect(h.prompts.StandardsReviewer).toContain(`git diff ${h.sh("git", ["rev-parse", "origin/main"]).stdout.trim()} `);
+	expect(h.prompts.StandardsReviewer).not.toContain("re-reviews only");
+	expect(h.prompts.StandardsReviewer).not.toContain("b.ts");
+});
+
+test("a whole-branch re-review clears a partial round: verify_gate does not review the branch once more", async () => {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("before the task");
+	await h.taskDone();
+	await h.newTask();
+	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	await h.write("c.ts", "1\n");
+	h.commit("the task");
+	await h.verify("");
+	expect(h.messages.at(-1)).toContain("did not see the branch's earlier unreviewed commits");
+	h.sh("git", ["checkout", "-q", "main"]);
+	await h.remove("a.ts");
+	await h.write("b.ts", lines(9)); // other content than a.ts, or git takes it for a rename
+	h.commit("main deletes a.ts");
+	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	h.sh("git", ["checkout", "-q", "feat"]);
+	h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]);
+	await h.write("a.ts", "2\n");
+	h.commit("merge main, keeping a.ts");
+	await h.verify("");
+	expect(h.messages.at(-1)).toContain("re-reviewed the whole branch");
+	expect(h.messages.at(-1)).not.toContain("did not see the branch's earlier unreviewed commits");
+	h.spawned.length = 0;
+	expect(await h.verifyGate()).toContain("passed");
+	expect(h.spawned).toEqual([]);
+});
+
+test("a pruned reviewed state is no conflict: reviewed earlier, also when main was merged in since", async () => {
 	const h = await gateHost(passing);
 	h.sh("git", ["checkout", "-qb", "feat"]);
 	await h.write("a.ts", "2\n");
 	h.commit("change");
 	expect(await h.verifyGate()).toContain("round 1: passed");
-	h.sh("git", ["checkout", "-q", "main"]);
-	await h.remove("a.ts");
-	h.commit("main deletes a.ts");
-	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
-	h.sh("git", ["checkout", "-q", "feat"]);
+	const marker = join(h.dir, ".git", "pibbi-reviewed");
+	const tree = h.sh("git", ["rev-parse", "HEAD^{tree}"]).stdout.trim();
+	const text = readFileSync(marker, "utf8");
+	expect(text).toContain(tree);
+	writeFileSync(marker, text.replaceAll(tree, "1".repeat(40)));
+	await mainMoves(h, "feat");
 	h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]);
-	await h.write("a.ts", "3\n");
-	h.commit("merge main, keeping a.ts");
 	await h.newTask();
-	expect(await h.verifyGate()).toContain("re-reviewed the whole branch (the default branch brought in since conflicts with the reviewed state)");
-	expect(h.prompts.CombinedReviewer).toContain(`git diff ${mainTree(h)} `);
-	expect(h.prompts.CombinedReviewer).not.toContain("re-reviews only");
+	await h.write("a.ts", "3\n");
+	h.commit("fix");
+	const out = await h.verifyGate();
+	expect(out).toContain("reviewed earlier");
+	expect(out).not.toContain("conflicts");
 });
 
 test("a small follow-up gets both reviewers with mode full or on a workflow change", async () => {
-	for (const [cfg, file] of [[{ ...passing, mode: "full" }, "a.ts"], [passing, ".github/workflows/ci.yml"]] as const) {
+	for (const [cfg, file] of [[{ ...passing, mode: "full" }, "a.ts"], [passing, ".github/workflows/ci.yml"], [passing, ".github/workflows/e2e-test.yml"]] as const) {
 		const h = await gateHost(cfg);
 		await h.write("a.ts", "2\n");
 		h.commit("change");

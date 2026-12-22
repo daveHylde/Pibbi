@@ -50,8 +50,8 @@ import { cdDirs } from "../shell-cd.ts";
 import { USAGE_EVENT } from "../usage-stats.ts";
 
 // Verify/review gate. It runs automatically when the agent calls `task_done` and the task left a diff, with or
-// without a todo plan; no diff skips it silently. A task_done round runs the check only: reviewers run once, when the
-// whole ticket or spec is done (`verify_gate` at ship) or on demand (`/verify`). Every round first runs the
+// without a todo plan; no diff skips it silently. A task_done round runs the check only: reviewers run when the
+// whole ticket or spec is done (`verify_gate` at ship) or on demand (`/verify`), and then on each fix. Every round first runs the
 // repo's check command (`pibbi.verifyGate.check` in `.pi/settings.json`, captured from the working tree when the
 // repo's base is taken, and by verify_gate as committed at the branch's fork point, so the agent cannot weaken it) with the changed code files as `"$@"`. A failing
 // check goes straight back to the agent, no reviewer launched, and cannot be dismissed; only its tail goes in the
@@ -181,13 +181,12 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	// reviewed state is unknown or git no longer has its tree. `whole`: the reviewed state cannot be carried over, so it is
 	// the whole branch's diff (from the reviewed tree it would count the default branch's changes as follow-up work).
 	const followUp = async (c: Change, prior: Reviewed) => {
-		if (!prior.tree) return undefined;
+		if (!prior.tree || (await git(c.root, ["cat-file", "-e", prior.tree])) === undefined) return undefined;
 		const fork = await forkPoint(c.root);
 		const moves = !!prior.fork && !!fork && fork !== prior.fork;
 		const moved = moves ? await carried((args, env) => git(c.root, args, env), prior.tree, prior.fork, fork, true) : undefined;
 		const whole = moves && !moved;
-		const base = whole ? await git(c.root, ["rev-parse", `${fork}^{tree}`]) : (moved ?? prior.tree);
-		if (!base) return undefined;
+		const base = whole ? fork! : (moved ?? prior.tree);
 		const numstat = await git(c.root, ["diff", "--numstat", "-z", "--no-renames", base, c.state]);
 		if (numstat === undefined) return undefined;
 		const diff = diffStat(numstat);
@@ -586,7 +585,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					// The review round is spent once its reviewers all reported (not timed out or throttled): for the task, and
 					// through the marker for the branch, unless it left earlier commits unreviewed (`partial`, see `coversBranch`).
 					if (reviewers.length > 0 && reviewers.every((r) => j.status[r] !== "not verified")) {
-						const partial = prior ? !!prior.partial : !(await coversBranch(c));
+						const partial = sized?.whole ? false : prior ? !!prior.partial : !(await coversBranch(c));
 						const state = { tree: c.state, fork: await forkPoint(c.root), branch: here, partial };
 						reviewed.set(c.root, state);
 						if (!partial) await markReviewed(c.root, state);

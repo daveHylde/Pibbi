@@ -82,9 +82,9 @@ export const REREVIEW_LINES = 150;
 const TEST = /(^|\/)(tests?|__tests__)\/|\.tests?\/|[._-](test|spec)\.\w+$/i;
 const CS_TEST = /Tests?\.cs$/;
 // The changed lines of code files that are not tests: what a follow-up diff is sized by. A file git counts no lines for
-// (binary, mode change, new empty file) counts as one, so it is reviewed too.
+// (binary, mode change, new empty file) counts as one, so it is reviewed too. A workflow is never a test, whatever its name (`e2e-test.yml`).
 export const followUpLines = (diff: FileChange[]): number =>
-	diff.filter(({ file }) => isCode(file) && !TEST.test(file) && !CS_TEST.test(file)).reduce((n, c) => n + Math.max(c.lines, 1), 0);
+	diff.filter(({ file }) => isCode(file) && (WORKFLOW.test(file) || (!TEST.test(file) && !CS_TEST.test(file)))).reduce((n, c) => n + Math.max(c.lines, 1), 0);
 
 const verifyGateConfig = (json: string | undefined): any => {
 	try {
@@ -202,12 +202,12 @@ export async function fastForwarded(git: Git, base: Base, upstream: string): Pro
 }
 
 // A reviewed `tree` of a branch that forked at `from`, carried onto its fork point `to` now (the default branch merged
-// in or rebased onto since), so the default branch's changes are not counted as follow-up work. `ours`: where the two
-// conflict the reviewed lines win, so a diff from the result shows how the conflict was resolved. undefined on a conflict
-// (with `ours`, only one that is not about lines: a file changed here and deleted there).
-export async function carried(git: Git, tree: string, from: string, to: string, ours = false): Promise<string | undefined> {
+// in or rebased onto since), so the default branch's changes are not counted as follow-up work. `theirs`: where the two
+// conflict the default branch's lines win, so a diff from the result shows what the resolution did to them. undefined on
+// a conflict (with `theirs`, only one that is not about lines: a file changed here and deleted there).
+export async function carried(git: Git, tree: string, from: string, to: string, theirs = false): Promise<string | undefined> {
 	const commit = await git(["commit-tree", tree, "-p", from, "-m", "verify-gate reviewed"], BOT);
-	return commit && (await git(["merge-tree", "--write-tree", ...(ours ? ["-X", "ours"] : []), commit, to]))?.split("\n")[0];
+	return commit && (await git(["merge-tree", "--write-tree", ...(theirs ? ["-X", "theirs"] : []), commit, to]))?.split("\n")[0];
 }
 
 // Carry the base snapshot over the default branch's commits merged in on HEAD's first-parent line since `head` (e.g.
