@@ -417,3 +417,145 @@ func TestASessionThatWaitsOnTheUserByItsRoleIsNotInTheDigest(t *testing.T) {
 	o.none(0, "baseline")
 	o.none(2*time.Hour, "both are with the user")
 }
+
+func TestADigestNamesEachChangeOfAnItemsPlace(t *testing.T) {
+	o := newDigestOrg(t, nil)
+	doc := o.m.ov.doc
+	doc.Plan = []nilsson.Plan{{Item: "Import (#9)"}}
+	o.orders("- hold-spec: #9 later\n")
+	o.none(0, "baseline")
+	doc.Plan, doc.Upcoming = nil, []nilsson.Upcoming{{Issue: 9, What: "#9 Import", WaitsFor: "the schema"}}
+	o.digest(30*time.Minute, "#9 Import: now on upcoming")
+	doc.Upcoming[0].WaitsFor = ""
+	o.digest(30*time.Minute, "#9 Import: no longer waits on ← the schema")
+	doc.Upcoming[0].WaitsFor = "the schema"
+	doc.Waiting = []nilsson.Waiting{{Issue: 9, Tab: "herr-nilsson-r", Action: "Pick a name"}}
+	o.digest(30*time.Minute, "#9 Import: now with the user: Pick a name")
+	doc.Waiting = nil
+	o.digest(30*time.Minute, "#9 Import: answered or dropped")
+}
+
+func TestADigestNamesASessionThatEndedAndAPRThatWent(t *testing.T) {
+	o := newDigestOrg(t, nil)
+	running(o, worker("idle", o.now))
+	o.m.ov.doc.Upcoming = []nilsson.Upcoming{{Issue: 7, What: "#7 Fix login", WaitsFor: "the schema"}}
+	o.m.ov.prs = []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", ChecksState: "pending"}}
+	o.none(0, "baseline")
+	o.m.ov.prs[0].Labels = []string{"docs"}
+	o.digest(30*time.Minute, "#7 Fix login: PR #42 changed")
+	o.m.ov.prs = []gh.OpenPR{}
+	o.digest(30*time.Minute, "#7 Fix login: PR #42 no longer open")
+	o.m.ov.doc.Kids, o.round = nil, sessions.Round{}
+	o.digest(30*time.Minute, "#7 Fix login: session ended")
+}
+
+func TestWhatIsReadForTheFirstTimeDidNotMove(t *testing.T) {
+	o := newDigestOrg(t, nil)
+	s := worker("idle", o.now)
+	s.Head = ""
+	running(o, s)
+	o.m.ov.doc.Upcoming = []nilsson.Upcoming{{Issue: 7, What: "#7 Fix login", WaitsFor: "the schema"}}
+	o.m.ov.prs, o.m.ov.prsErr = nil, "gh failed"
+	o.none(0, "baseline")
+	o.round.Sessions[0].Head = "aaa"
+	o.m.ov.prs, o.m.ov.prsErr = []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", ChecksState: "pending"}}, ""
+	o.none(30*time.Minute, "the commit and the PR were there before")
+	o.round.Sessions[0].Head = "bbb"
+	o.digest(30*time.Minute, "#7 Fix login: new commits")
+}
+
+func TestAnItemThatLeftIsToldAgainWhenItsDigestFailed(t *testing.T) {
+	o := newDigestOrg(t, func(m *Model) { m.ov.doc.Upcoming = []nilsson.Upcoming{{Issue: 9, What: "#9 Import", Gate: "x"}} })
+	o.none(0, "baseline")
+	o.m.ov.doc.Upcoming = nil
+	o.h.fail = "agent prompt herr-nilsson-r"
+	o.after(30 * time.Minute)
+	o.h.fail = ""
+	o.digest(2*time.Minute, "#9 Import: off the board")
+	o.none(30*time.Minute, "told")
+}
+
+func TestMovesThatDoNotFitComeInTheNextDigest(t *testing.T) {
+	o := newDigestOrg(t, nil)
+	o.none(0, "baseline")
+	for i := range 80 {
+		o.m.ov.doc.Upcoming = append(o.m.ov.doc.Upcoming, nilsson.Upcoming{Issue: 100 + i, What: fmt.Sprintf("#%d %s", 100+i, strings.Repeat("long ", 12)), Gate: "x"})
+	}
+	seen := map[int]int{}
+	for n := range 5 {
+		for _, got := range o.digests(30 * time.Minute) {
+			for i := range 80 {
+				for _, l := range strings.Split(got, "\n") {
+					if strings.HasPrefix(l, fmt.Sprintf("- #%d ", 100+i)) && strings.Contains(l, "new on upcoming") {
+						seen[i]++
+					}
+				}
+			}
+			if n == 0 && !strings.Contains(got, "more left out") {
+				t.Errorf("does not say what it left out:\n%s", got)
+			}
+		}
+	}
+	for i := range 80 {
+		if seen[i] != 1 {
+			t.Errorf("#%d told as moved %d times, want once", 100+i, seen[i])
+		}
+	}
+}
+
+func TestADigestSaysWhatASessionWaitsOn(t *testing.T) {
+	pr := []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", ChecksState: "pass", ReviewDecision: "CHANGES_REQUESTED"}}
+	for name, c := range map[string]struct {
+		set  func(o *digestOrg, s *sessions.Session)
+		want string
+	}{
+		"the ready gate": {func(o *digestOrg, s *sessions.Session) {
+			o.m.ov.prs, s.Log.Gate, s.Log.GatePR = pr, "held", 42
+		}, "PR #42: the ready gate held it"},
+		"the user's own tab": {func(o *digestOrg, s *sessions.Session) { o.m.ov.doc.Yours = []string{s.Tab} }, "the user: it is their own tab"},
+		"an entry of upcoming that covers it": {func(o *digestOrg, s *sessions.Session) {
+			o.m.ov.doc.Upcoming = []nilsson.Upcoming{{Issue: 6, What: "#6 Login", Also: []int{7}, WaitsFor: "the schema"}}
+		}, "#7 Fix login: ← the schema"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := newDigestOrg(t, nil)
+			running(o, worker("idle", o.now))
+			c.set(o, &o.round.Sessions[0])
+			o.none(0, "baseline")
+			o.m.ov.doc.Upcoming = append(o.m.ov.doc.Upcoming, nilsson.Upcoming{Issue: 11, What: "#11 new", Gate: "x"})
+			o.digest(30*time.Minute, c.want)
+		})
+	}
+}
+
+func TestADigestSaysAMovedSessionHasSomethingOpenForTheUser(t *testing.T) {
+	o := newDigestOrg(t, nil)
+	running(o, worker("blocked", o.now))
+	o.none(0, "baseline")
+	o.round.Sessions[0].Head = "bbb"
+	o.digest(30*time.Minute, "#7 Fix login: new commits (something open for the user in its tab)")
+}
+
+func TestASessionOfAMachineThatStoppedAnsweringIsNotKnown(t *testing.T) {
+	for _, recorded := range []string{"", "box"} { // whether the ledger names its machine
+		o := newDigestOrg(t, nil)
+		s := worker("idle", o.now)
+		s.Machine = "box"
+		running(o, s)
+		o.m.ov.doc.Kids[0].Machine = recorded
+		o.m.ov.tabs[""] = o.m.ov.tabs[""][:1] // its tab is on the box
+		o.none(0, "baseline")
+		o.round = sessions.Round{Down: map[string]string{"box": "timeout"}}
+		o.digest(30*time.Minute, "#7 Fix login (30m): not known: its session could not be read")
+	}
+}
+
+func TestADigestDoesNotGuessFromFilesItCannotRead(t *testing.T) {
+	o := newDigestOrg(t, func(m *Model) { m.ov.doc.Plan = []nilsson.Plan{{Item: "Export (#8)"}} })
+	if err := os.Mkdir(nilsson.OrdersPath(o.decisions), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	o.m.ov.board, o.m.ov.boardErr = []forge.Issue{{Number: 8}, {Number: 1, Open: true, Priority: "High"}}, "gh failed"
+	o.none(0, "baseline")
+	o.digest(30*time.Minute, "#8 Export (30m): not known: the standing orders could not be read")
+}

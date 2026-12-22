@@ -249,9 +249,9 @@ func (it *item) due(now time.Time) bool {
 	return now.Sub(it.Since)+standSlack >= min(2*told, told+standMax)
 }
 
-// write is the digest at now, the last being at last; "" when there is nothing to tell. What it says
-// moved is compared against from here on, and what did not is noted as told;
-// what did not fit comes next time.
+// write is the digest at now, the one before it at last; "" when there is
+// nothing to tell. What it says moved is compared against from here on, and
+// what did not is noted as told; what did not fit comes next time.
 func (g *digest) write(last, now time.Time) string {
 	keys := slices.SortedFunc(maps.Keys(g.Items), func(a, b string) int {
 		x, y := g.Items[a], g.Items[b]

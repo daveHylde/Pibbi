@@ -85,4 +85,10 @@ func TestLoadSpecHolds(t *testing.T) {
 	if got, err := LoadSpecHolds(p + ".none"); err != nil || len(got) != 0 {
 		t.Errorf("no file: %v, %v", got, err)
 	}
+	if got, err := LoadSpecHolds(""); err != nil || len(got) != 0 {
+		t.Errorf("no path: %v, %v", got, err)
+	}
+	if _, err := LoadSpecHolds(filepath.Dir(p)); err == nil {
+		t.Error("an unreadable file reads as no holds")
+	}
 }
