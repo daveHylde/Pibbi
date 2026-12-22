@@ -7,13 +7,13 @@ Kickoff line, verbatim: `480 — started by the dispatcher for herr-nilsson-pibb
 
 ## State
 
-- In progress: #480 part A (mail across machines)
+- Done: #480 part A (mail across machines)
 - Done: #456 part B (peers.sh, one repo one herr-nilsson)
 - Done: #480 part C (peers told, wizard hold, org chart)
 - Done: #459 part D (never move the focus)
 
 SKILL.md is at 15.9 of 16.4 KB (test limit): trim when merging main.
-Next: merge each part in, then C, then full check through `heavy`, verify_gate (hold a heavy slot), ready gate.
+Next: full check through `heavy`, verify_gate (hold a heavy slot), delete this file, ready gate.
 #499 (PR #521) rewrites `mail.sh` and `mail.md`: keep part A's edit small. Whoever lands second merges main in.
 
 ## Design
