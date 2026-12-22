@@ -187,8 +187,9 @@ ones with a Priority are started by the dispatcher in the calculated order.
   (`agent/3097-keys`). A waiting row is about its `issue`, else the ticket its `what` leads with, else its tab's kid's
   issue, else an issue its PR closes. The board is read with the other GitHub data, so it refreshes with them; until it
   is read the section says `loading…`, and a failed read keeps the last board under a red `board: <error>` line (also
-  when no project is linked). A red `PRs: <error>` line says GitHub's PRs failed to load. Enter on a line focuses its
-  session's tab; on a line with no session tab it does nothing. `e` and `x` act on its PR. With Pibbi's `designer` role
+  when no project is linked). A red `PRs: <error>` line says GitHub's PRs failed to load, or, when the error
+  starts `labels of closing issues in other repos`, that the PRs are fresh but none is flagged for such an issue. Enter
+  on a line focuses its session's tab; on a line with no session tab it does nothing. `e` and `x` act on its PR. With Pibbi's `designer` role
   (the sticky role in `${PI_CODING_AGENT_DIR:-~/.pi/agent}/role-state.json`, which `/role` sets; re-read every second)
   the screen's board keeps only the issues labelled `design` (any case; a sub-issue's labels are read only when it is on
   the project itself, and an issue's first 100 labels), headed `Priority board · design only`: a design sub-issue whose
