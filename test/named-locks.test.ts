@@ -1,0 +1,118 @@
+/**
+ * Named locks (ticket #443), tested through the slot command and its exports: `gh` faked on PATH, the state folder a
+ * temp one, the clock an argument.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { heldLocks, takeLocks } from "../scripts/slots.ts";
+import { tmpDir } from "./sandbox.ts";
+
+const SLOTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../scripts/slots.ts");
+const PATH = process.env.PATH;
+const at = (minutes: number) => new Date(Date.parse("2026-12-22T12:00:00Z") + minutes * 60_000);
+
+type Ticket = { labels?: string[]; spec?: number; blockedBy?: number[]; priority?: string; state?: "CLOSED" };
+type Pr = { headRefName: string; state: "OPEN" | "MERGED" | "CLOSED"; closedAt?: string };
+type Repo = { issues: Record<number, Ticket>; prs?: Pr[] };
+
+const FAKE_GH = `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const world = JSON.parse(fs.readFileSync(path.join(__dirname, "world.json"), "utf8"));
+const args = process.argv.slice(2);
+if (fs.existsSync(path.join(__dirname, "fail-" + args[0]))) { console.error("gh: HTTP 502"); process.exit(1); }
+const after = (flag) => args[args.indexOf(flag) + 1];
+const list = (nodes) => ({ totalCount: nodes.length, nodes });
+if (args[0] === "pr") {
+	const head = after("--search").replace("head:", "");
+	const prs = (world[after("--repo")].prs ?? []).filter((p) => p.headRefName.startsWith(head));
+	console.log(JSON.stringify(prs.map((p) => ({ closedAt: null, isCrossRepository: false, ...p }))));
+} else if (args[0] === "issue") {
+	console.log(JSON.stringify({ state: world[after("--repo")].issues[args[2]]?.state ?? "OPEN" }));
+} else {
+	const field = (name) => args.find((a) => a.startsWith(name + "=")).slice(name.length + 1);
+	const repo = field("owner") + "/" + field("name");
+	const all = world[repo].issues;
+	const labels = (i) => list(["ready-for-agent", ...(i.labels ?? [])].map((name) => ({ name })));
+	const prio = (i) => list(i?.priority ? [{ name: i.priority, field: { name: "Priority" } }] : []);
+	if (args.join(" ").includes("refs(")) {
+		console.log(JSON.stringify([{ data: { repository: { refs: { pageInfo: { hasNextPage: false }, nodes: [] } } } }]));
+	} else {
+		const nodes = Object.entries(all).filter(([, i]) => i.state !== "CLOSED").map(([number, i]) => ({
+			number: Number(number), title: "issue " + number, createdAt: "2026-12-01T08:00:00Z", labels: labels(i), issueFieldValues: prio(i), projectItems: list([]),
+			parent: i.spec ? { number: i.spec, state: "OPEN", repository: { nameWithOwner: repo }, labels: labels(all[i.spec]), issueFieldValues: prio(all[i.spec]), projectItems: list([]) } : null,
+			blockedBy: list((i.blockedBy ?? []).map((n) => ({ number: n, state: "OPEN", repository: { nameWithOwner: repo } }))),
+		}));
+		console.log(JSON.stringify([{ data: { repository: { nameWithOwner: repo, issueFields: { nodes: [{ name: "Priority" }] }, projectsV2: list([]), issues: { pageInfo: { hasNextPage: false }, nodes } } } }]));
+	}
+}
+`;
+
+/** A machine of its own: the repos GitHub knows, and an empty state folder. */
+function world(repos: Record<string, Repo>) {
+	const dir = tmpDir("named-locks-");
+	const set = (next: Record<string, Repo>) => fs.writeFileSync(path.join(dir, "world.json"), JSON.stringify(next));
+	set(repos);
+	fs.writeFileSync(path.join(dir, "gh"), FAKE_GH, { mode: 0o755 });
+	process.env.PATH = `${dir}:${PATH}`;
+	process.env.XDG_STATE_HOME = path.join(dir, "state");
+	process.env.PI_CODING_AGENT_DIR = path.join(dir, "agent");
+	const run = (...args: string[]) => {
+		const r = spawnSync("node", ["--experimental-strip-types", SLOTS, ...args], { cwd: dir, env: process.env, encoding: "utf8" });
+		return { code: r.status, out: r.stdout, err: r.stderr };
+	};
+	const failing = (command: "pr" | "issue", on = true) =>
+		on ? fs.writeFileSync(path.join(dir, `fail-${command}`), "") : fs.rmSync(path.join(dir, `fail-${command}`));
+	return { dir, set, run, failing };
+}
+
+const holders = () => heldLocks().map((l) => `${l.lock}=${l.repo}#${l.spec}`).sort();
+
+/** Specs 10 and 20 each have two tickets, one needing `db` and one needing `mail`. */
+const two = (): Record<string, Repo> => ({
+	"o/r": {
+		issues: {
+			10: {},
+			11: { spec: 10, labels: ["lock:db"] },
+			12: { spec: 10, labels: ["lock:mail"] },
+			20: {},
+			21: { spec: 20, labels: ["lock:mail"] },
+			22: { spec: 20, labels: ["lock:db"] },
+			23: { spec: 20 },
+		},
+	},
+});
+
+test("a spec takes all the locks it still needs at once; the other gets none and is told which and who holds it", () => {
+	world(two());
+	assert.deepEqual(takeLocks("o/r", 11, at(0)), { taken: true, spec: { repo: "o/r", number: 10 }, locks: ["db", "mail"], waits: [] });
+	assert.deepEqual(takeLocks("o/r", 21, at(1)), {
+		taken: false,
+		spec: { repo: "o/r", number: 20 },
+		locks: ["db", "mail"],
+		waits: ["lock db is held by o/r#10", "lock mail is held by o/r#10"],
+	});
+	assert.deepEqual(holders(), ["db=o/r#10", "mail=o/r#10"]);
+	assert.equal(heldLocks()[0].since, at(0).toISOString());
+	// Again, and for the other ticket: it holds them already.
+	assert.equal(takeLocks("o/r", 11, at(2)).taken, true);
+	assert.equal(takeLocks("o/r", 12, at(2)).taken, true);
+	assert.equal(heldLocks()[0].since, at(0).toISOString());
+	// A ticket that needs no lock is never held back.
+	assert.deepEqual(takeLocks("o/r", 23, at(3)), { taken: true, spec: { repo: "o/r", number: 20 }, locks: [], waits: [] });
+});
+
+test("the command: take exits 0 with the locks, 3 with the holder; a lone ticket is its own spec; names are shared by all repos", () => {
+	const { run } = world({ "o/r": { issues: { 5: { labels: ["lock:db"] } } }, "o/other": { issues: { 7: { labels: ["lock:DB"] } } } });
+	const first = run("take", "5", "--repo", "o/r");
+	assert.equal(first.code, 0, first.err);
+	assert.equal(first.out, "o/r#5 holds lock db\n");
+	const second = run("take", "#7", "--repo", "o/other");
+	assert.equal(second.code, 3, second.err);
+	assert.equal(second.err, "o/other#7 waits: lock db is held by o/r#5\n");
+});
