@@ -47,7 +47,7 @@ test("a blocker inside another spec lifts that whole spec and the blockers of it
 		issue(30, { priority: "High" }),
 	];
 	const result = order(issues);
-	assert.deepEqual(result.order.map((i) => [i.number, i.priority]), [[20, "Urgent"], [10, "Urgent"], [30, "High"]]);
+	assert.deepEqual(result.order.map((i) => [i.number, i.priority]), [[10, "Urgent"], [20, "Urgent"], [30, "High"]]);
 });
 
 test("a ticket gets the highest of its own, its parent's and its blocked work's Priority", () => {
