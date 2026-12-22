@@ -370,6 +370,7 @@ test("herr-nilsson claims an inbox, keeps a slim ledger, writes the decisions fi
 	const handoff = flat(fs.readFileSync(new URL("../skills/pibbi/auto-handoff/SKILL.md", import.meta.url), "utf8"));
 	assert.match(handoff, /after three failed attempts at one bug\. Anything else compacts on its own/);
 	assert.doesNotMatch(handoff, /130k/);
+	assert.match(handoff, /No such tool: call `enable_tools` for group `session`; still missing, call it again, end your turn, and call `handoff_session` when the prompt says the tools are ready\. Only if it is missing even then, or the result says none will come: tell the user to run `\/handoff-to <path>`\./);
 	assert.match(handoff, /An implementation session reporting to herr-nilsson \(its kickoff says `started by the dispatcher for herr-nilsson-<repo>` or `started by herr-nilsson-<repo>`\): keep that kickoff line verbatim in the brief and start the focus with its `started by …` phrase, so Pibbi's inbox extension still knows the successor for one/);
 });
 
