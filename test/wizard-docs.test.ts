@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { LIMITS } from "../extensions/wizard/plan.ts";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const read = (file: string) => fs.readFileSync(path.join(ROOT, file), "utf8");
@@ -45,8 +46,8 @@ test("the wizard skill says when to start a wizard, the plan and step rules, and
 	assert.match(body, /YubiKey touch or PIN authorizes one named action.*that is `risky`.*`title` names the command and the target/);
 	assert.match(body, /could they do it without thinking\?/);
 	// step rules
-	assert.match(body, /Ask for one action, in numbered lines of plain words.*those lines go in `tell`/);
-	assert.match(body, /is `risky`, with a `target`.*an `undo`.*asks the user before it runs anything of the step, in one question.*Never ask for the same yes in the chat/);
+	assert.match(body, /Ask for one action, in numbered lines of plain words.*A pane runs one small script you write on demand for that one thing, at most 20 lines.*`tell` is the pane's first one or two lines/);
+	assert.match(body, /is `risky`, with a `target`.*an `undo`.*asks the user before it runs anything of the step, on one card.*Never ask for the same yes in the chat/);
 	assert.match(body, /Never ask for a secret in the chat, and never read the pane one is pasted in/);
 	assert.match(body, /One small step at a time/);
 	assert.match(body, /`done` only once its verify has passed/);
@@ -55,7 +56,7 @@ test("the wizard skill says when to start a wizard, the plan and step rules, and
 	const rules = body.slice(body.indexOf("### Held by you alone"));
 	assert.match(rules, /run the step's real verify/i);
 	assert.match(rules, /cut off/);
-	assert.match(rules, /After an abort/);
+	assert.match(rules, /After the user stops the wizard, run nothing/);
 	assert.match(rules, /Never write `plan\.json`/);
 	// secret limits
 	assert.match(body, /`SOPS_AGE_KEY_FILE=\/dev\/null` and an empty directory as `XDG_CONFIG_HOME`.*never written in a `command`: store it with `env:<file>`/);
@@ -68,4 +69,11 @@ test("the vendored skills patched for wizard mode are recorded, and a refresh do
 	for (const file of ["skills/engineering/wizard/", "skills/engineering/ask-matt/SKILL.md", "skills/engineering/README.md"]) assert.ok(notes.includes(`\`${file}\``), `${file} is not in the patch notes`);
 	assert.match(notes, /^git checkout -- skills\/engineering\/wizard skills\/engineering\/ask-matt\/SKILL\.md skills\/engineering\/README\.md$/m);
 	assert.match(notes, /^rm -f skills\/engineering\/wizard\/template\.sh$/m);
+});
+
+test("the wizard skill names the length limits the extension refuses at", () => {
+	const skill = read("skills/engineering/wizard/SKILL.md");
+	const { title, why, risk, added, target, undo, verify, goal, tell, secret } = LIMITS;
+	assert.ok(why === risk && risk === added && target === undo);
+	assert.ok(skill.includes(`\`title\` ${title} characters, \`why\`, \`risk\` and \`added\` ${why}, \`target\` and \`undo\` ${target}, \`verify\` ${verify}; the \`goal\` ${goal}, a pane's \`tell\` ${tell} and a \`secret\`'s name ${secret}.`));
 });

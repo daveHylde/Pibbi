@@ -3,19 +3,20 @@
  *
  * `wizard_start` (or `/wizard <goal>`) opens a wizard in this session: it makes the state directory (see plan.ts) and
  * registers the tools that work on it, `wizard_plan`, `wizard_run` and `wizard_done`, for the turn after this one. A session has one wizard at a
- * time. The user approves the plan in a dialog; until then {@link applyOp} lets no step start. From then on the steps
+ * time. The user approves the plan on a card; until then {@link applyOp} lets no step start. From then on the steps
  * show as Pi's own todos ({@link showTodos}); plan.json stays the truth, the todos follow it.
  *
- * What the user can do or answer in the open, the agent asks in the chat. Only what must stay out of the context gets a
- * pane: a value they paste (`secret`) or a command they type into (`interactive`). The user says yes in the session
- * first, so they are there when the pane takes the focus and nothing meant for it is typed into the chat. The pane
- * runs step.sh in place of its shell, so it closes when the step ends; the agent gets the result, never the input. The agent's own commands
+ * Every question of the wizard itself is the normal `ask_user_question` card (ask.ts). What the user can do or answer in
+ * the open, the agent asks in the chat. Only what must stay out of the context or needs their hands in a terminal gets a
+ * pane, for that one thing: a value they paste (`secret`) or a small script they type into or touch a key for
+ * (`interactive`). The user says yes in the session first, so they are there when the pane takes the focus and nothing
+ * meant for it is typed into the chat. The pane says what to do there and runs step.sh in place of its shell, so it closes when the step ends; the agent gets the result, never the input. The agent's own commands
  * run in the background, logged to `stage.log`.
  *
- * On a step marked risky every run asks the user first, in one question ({@link question}): the command, the target, what
- * changes and whether it can be undone, and for a pane also what to do there. No yes is kept for later; only a command the
+ * On a step marked risky every run asks the user first, in one short question ({@link askRun}): what runs, the target, what
+ * changes and whether it can be undone, with the command and the script files it names one choice away; a file that changes meanwhile stops it. No yes is kept for later; only a command the
  * agent marks `verify`, as it changes nothing, runs unasked. A non-zero exit marks the step failed, which stops the run
- * (see plan.ts) until the user OKs, edits or aborts a fix step in a dialog; skipping a step asks the user too.
+ * (see plan.ts) until the user answers on a fix step; skipping a step asks the user too.
  *
  * `owner` in the state directory names the process and session in charge. A reload keeps the wizard open; when the
  * session ends or crashes, `wizard_start` with `resume` (or `/wizard resume <slug>`) takes it over from the saved plan
@@ -29,7 +30,8 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
-import { applyOp, newPlan, readPlan, refuseMasterPassword, renderPlan, runningStep, slugify, startedAt, stateDir, unansweredFailure, writePlan, type Plan, type PlanOp, type Step, type StepInput } from "./plan.ts";
+import { ask, askFix, askRun, isYes, STOP, visible, words, type Answer, type Ask } from "./ask.ts";
+import { applyOp, checkLength, LIMITS, newPlan, readPlan, refuseMasterPassword, renderPlan, runningStep, slugify, startedAt, stateDir, unansweredFailure, writePlan, type Plan, type PlanOp, type Step, type StepInput } from "./plan.ts";
 
 type Env = Record<string, string | undefined>;
 type Exec = ExtensionAPI["exec"];
@@ -37,6 +39,9 @@ type Exec = ExtensionAPI["exec"];
 const STEP = fileURLToPath(new URL("./step.sh", import.meta.url));
 const SKILL = fileURLToPath(new URL("../../skills/engineering/wizard/SKILL.md", import.meta.url));
 const TAIL_LINES = 40;
+/** A pane runs one small script: past this it does more than one thing. */
+const SCRIPT_LINES = 20;
+const SCRIPT_CHARS = 1500;
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 const KICKOFF =
@@ -282,65 +287,19 @@ async function showTodos(pi: ExtensionAPI, ctx: ExtensionToolContext, slug: stri
 
 const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });
 
-/** What the user is asked before `step` runs `what`: all they need for one yes, `tell` being what they do in its pane. */
-function question(step: Step, what: string, tell?: string): string {
-	const lines = [what];
-	if (step.risky) lines.push(`Target: ${step.target ?? step.title}`, `Changes: ${step.risk}`, `Can be undone: ${step.undo ?? "not stated"}`);
-	if (tell) lines.push("", "Yes opens a pane below, which closes itself when done. In it:", tell.trim());
-	return lines.join("\n");
-}
-
-const EDITABLE = ["title", "actor", "why", "verify", "risk", "risky", "target", "undo", "added"] as const;
-
-/** A step as the user edits it: one `field: value` per line; a line without a field continues the one before. */
-const toLines = (step: StepInput) => EDITABLE.map((f) => `${f}: ${f === "risky" ? (step.risky ? "yes" : "no") : (step[f] ?? "")}`).join("\n");
-
-function fromLines(edited: string, step: StepInput): StepInput {
-	const fields: Record<string, string> = {};
-	let field = "";
-	for (const line of edited.split("\n")) {
-		const hit = /^(title|actor|why|verify|risk|risky|target|undo|added): ?(.*)$/.exec(line);
-		if (hit) fields[(field = hit[1])] = hit[2];
-		else if (field) fields[field] += `\n${line}`;
-	}
-	return { ...fields, risky: /^y/i.test(fields.risky?.trim() ?? ""), id: step.id } as unknown as StepInput;
-}
-
-/**
- * The user's answer on a proposed fix step: the plan with it (as OKed, or as they edited it), "abort", or undefined
- * when they dismissed the dialog. Only the user can answer: it is a dialog, like the plan's approval.
- */
-async function askFix(ctx: ExtensionContext, planFile: string, after: string, proposed: StepInput): Promise<Plan | "abort" | undefined> {
-	let step = proposed;
-	for (;;) {
-		const plan = readPlan(planFile)!;
-		const next = applyOp(plan, { op: "fix", after, step });
-		const failed = plan.steps.find((s) => s.id === after)!;
-		const choice = await ctx.ui.select(`Step ${after}: ${failed.title} failed. Run this fix step?\n\nid: ${step.id}\n${toLines(step)}`, ["OK", "Edit", "Abort"]);
-		if (choice === "OK") return next;
-		if (choice !== "Edit") return choice === "Abort" ? "abort" : undefined;
-		const edited = await ctx.ui.editor(`Edit fix step ${step.id}`, toLines(step));
-		if (edited === undefined) continue;
-		try {
-			const candidate = fromLines(edited, step);
-			return applyOp(readPlan(planFile)!, { op: "fix", after, step: candidate });
-		} catch (e) {
-			ctx.ui.notify((e as Error).message, "error");
-		}
-	}
-}
+const max = (field: keyof typeof LIMITS) => `at most ${LIMITS[field]} characters`;
 
 const StepFields = {
-	id: Type.String({ description: "Step id: 1, 2, 3; an added step 2a" }),
-	title: Type.String(),
+	id: Type.String({ description: "Step id: 1, 2, 3; an added step 2a; at most 20 letters, digits, dots, dashes or underscores" }),
+	title: Type.String({ description: `The action and its object, ${max("title")}. Each field is one short line, as the user reads it on a card; a longer one is refused` }),
 	actor: Type.Union([Type.Literal("you"), Type.Literal("agent")], { description: "you: the user acts; agent: you, the agent, act" }),
-	why: Type.String({ description: "Why this step is needed" }),
-	verify: Type.String({ description: "How you verify it worked" }),
-	risk: Type.String({ description: "What it touches or risks" }),
+	why: Type.String({ description: `Why this step is needed, ${max("why")}` }),
+	verify: Type.String({ description: `How you verify it worked, ${max("verify")}` }),
+	risk: Type.String({ description: `What it changes or risks, in one sentence, ${max("risk")}` }),
 	risky: Type.Optional(Type.Boolean({ description: "wizard_run changes a real system with it, or cannot undo it: the user is asked for a yes before each run of it. Not for what the user does in the open. Needs target and undo" })),
-	target: Type.Optional(Type.String({ description: "risky: what it acts on (account, cluster, root, files); the user sees it with the question" })),
-	undo: Type.Optional(Type.String({ description: "risky: whether it can be undone, and how; the user sees it with the question" })),
-	added: Type.Optional(Type.String({ description: "Why the step was added after approval" })),
+	target: Type.Optional(Type.String({ description: `risky: what it acts on (account, cluster, root, files), ${max("target")}` })),
+	undo: Type.Optional(Type.String({ description: `risky: whether it can be undone, and how, ${max("undo")}` })),
+	added: Type.Optional(Type.String({ description: `Why the step was added after approval, ${max("added")}` })),
 };
 
 export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
@@ -407,12 +366,13 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			"Start a wizard in this session for a goal that needs the user's hands (a secret, a login, a dashboard, an approval): you plan the steps, the user approves them, " +
 			"and you take them one at a time. Adds wizard_plan, wizard_run and wizard_done; when the result says so, they come with the next message and you end your turn first. Give goal, or resume to go on with an interrupted one.",
 		parameters: Type.Object({
-			goal: Type.Optional(Type.String({ description: "What the wizard should achieve" })),
+			goal: Type.Optional(Type.String({ description: `What the wizard should achieve, ${max("goal")}` })),
 			brief: Type.Optional(Type.String({ description: "What another session would need to know to take over after a crash; never a secret" })),
 			resume: Type.Optional(Type.String({ description: "The slug of an interrupted wizard" })),
 		}),
 		async execute(_id, { goal, brief, resume }, _signal, _onUpdate, ctx) {
 			if (!goal?.trim() === !resume?.trim()) throw new Error("give goal, or resume with a slug");
+			if (goal) checkLength(goal.trim(), "goal", "goal");
 			const had = registered;
 			const told = `${start(ctx, resume ? { resume: resume.trim() } : { goal: goal!, brief })}${await sync(ctx)}`;
 			if (had) return text(told);
@@ -430,7 +390,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	const markerOf = (dir: string, id: string) => join(dir, "steps", `${id}.done`);
 	const fail = (dir: string, id: string) => writePlan(planOf(dir), applyOp(readPlan(planOf(dir))!, { op: "status", id, status: "failed" }));
 
-	/** Runs `wait`, which waits for the user, with herdr showing this session as blocked: it cannot see Pi's dialogs. */
+	/** Runs `wait`, which waits for the user, with herdr showing this session as blocked: it cannot see that a pane needs them. */
 	const waiting = async <T>(wait: () => Promise<T>): Promise<T> => {
 		pi.events.emit("herdr:blocked", { active: true, label: "Waiting for you" });
 		try {
@@ -439,7 +399,9 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			pi.events.emit("herdr:blocked", { active: false });
 		}
 	};
-	const confirm = (ctx: ExtensionToolContext, title: string, message: string) => waiting(() => ctx.ui.confirm(title, message));
+	/** The card of one tool call; it tells herdr itself that this session is blocked. */
+	const asking = (ctx: ExtensionToolContext, call: string, signal?: AbortSignal): Ask => (question, options) => ask(pi, ctx, call, question, options, signal);
+	const askYesNo = (ask: Ask, question: string, yes: string, no: string): Promise<Answer> => ask(question, [{ label: "Yes", description: yes }, { label: "No", description: no }]);
 
 	/** Shows the plan as todos; returns a note for the agent when that did not work, as the wizard goes on without. */
 	const sync = async (ctx: ExtensionToolContext): Promise<string> => {
@@ -465,11 +427,14 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	};
 
 	/** Runs the helper in a pane below the session, in place of its shell so that the pane closes with it. */
-	const openPane = async (cwd: string, args: string[]): Promise<() => Promise<boolean>> => {
+	const openPane = async (dir: string, cwd: string, args: string[]): Promise<() => Promise<boolean>> => {
+		// herdr types the command into the pane's shell, so a script of several lines goes through a file
+		const launcher = join(dir, "pane.sh");
+		writeFileSync(launcher, `exec bash ${args.map(quote).join(" ")}\n`, { mode: 0o600 });
 		const { pane } = await herdr(exec, "pane", "split", env.HERDR_PANE_ID!, "--direction", "down", "--ratio", "0.6", "--cwd", cwd, "--focus");
 		const id: string = pane.pane_id;
 		try {
-			await herdr(exec, "pane", "run", id, `exec bash ${args.map(quote).join(" ")}`);
+			await herdr(exec, "pane", "run", id, `exec bash ${quote(launcher)}`);
 		} catch (e) {
 			await exec("herdr", ["pane", "close", id], { timeout: 10000 });
 			throw e;
@@ -497,7 +462,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				"set: draft the whole plan (steps) before anything runs. approve: ask the user to approve it; no step can start before. " +
 				"status: set a step's status (pending, running, done, failed, skipped); skipped asks the user. " +
 				"add: insert a step after another once approved, with an added reason. " +
-				"fix: after a step failed, propose the step that fixes it (after: the failed id); the user OKs, edits or aborts it. " +
+				"fix: after a step failed, propose the step that fixes it (after: the failed id); this asks the user, so do not ask first: they say yes, stop the wizard, or tell you what to change. " +
 				"While a step is failed nothing else runs; once its fix step is done, set it running again. " +
 				"stop: only when the user says so, leave the wizard unfinished; it can be resumed.",
 			parameters: Type.Object({
@@ -508,8 +473,9 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				after: Type.Optional(Type.String({ description: "add: the step id it follows; fix: the failed step" })),
 				step: Type.Optional(Type.Object(StepFields, { description: "add, fix: the new step" })),
 			}),
-			async execute(_id, params, _signal, _onUpdate, ctx) {
+			async execute(call, params, signal, _onUpdate, ctx) {
 				const dir = current();
+				const ask = asking(ctx, call, signal);
 				const planFile = planOf(dir);
 				await settle(dir, ctx);
 				const stop = async (why: string) => {
@@ -521,31 +487,39 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				const op = params as unknown as PlanOp;
 				if (op.op === "status" && runningStep(dir) === op.id) throw new Error(`step ${op.id} is still running: wait for its end in ${join(dir, "stage.log")}`);
 				if (op.op === "fix") {
-					const answer = await waiting(() => askFix(ctx, planFile, op.after, op.step));
-					if (answer === "abort") return stop(`The user stopped the wizard at step ${op.after}.`);
-					if (!answer) return text("No answer: the fix step is not added and nothing runs. Ask the user how to go on.");
-					writePlan(planFile, answer);
-					return text(renderPlan(answer) + (await sync(ctx)));
+					const next = applyOp(readPlan(planFile) ?? newPlan(""), op);
+					const step = (id: string) => next.steps.find((s) => s.id === id)!;
+					const answer = await askFix(ask, step(op.after), step(op.step.id.trim()));
+					if (answer.choice === STOP) return stop(`The user stopped the wizard at step ${op.after}${answer.said ? `, saying: "${answer.said}"` : ""}.`);
+					if (!isYes(answer)) return text(`The fix step is not added and nothing runs. ${words(answer, "No answer: ask the user how to go on.")}`);
+					writePlan(planFile, next);
+					return text(`The user accepted fix step ${op.step.id.trim()}: run it now, without asking again.\n${renderPlan(next)}${await sync(ctx)}`);
 				}
 				if (op.op === "status" && op.status === "done") {
 					// after a resume a step needs a passed verify, which for one only the user can judge is their word
 					const plan = readPlan(planFile);
 					const step = plan?.steps.find((s) => s.id === op.id);
 					if (step?.actor === "you" && step.status === "running" && step.check && !step.passed) {
-						if (!(await confirm(ctx, `Is step ${step.id} done? ${step.title}`, `Verified by: ${step.verify}`))) return text(`Step ${step.id} is not done: the user said no. Ask them what is missing.`);
+						const answer = await askYesNo(ask, `Is step ${step.id} done: ${step.title}?\n\nVerified by: ${step.verify}`, "It is done; the wizard goes on.", "Something is missing.");
+						if (!isYes(answer)) return text(`Step ${step.id} is not done. ${words(answer, "The user said no: ask them what is missing.")}`);
 						writePlan(planFile, applyOp(plan!, { op: "passed", id: step.id }));
 					}
 				}
 				const next = applyOp(readPlan(planFile) ?? newPlan(""), op);
-				if (op.op === "status" && op.status === "skipped" && !(await confirm(ctx, `Skip wizard step ${op.id}?`, renderPlan(next))))
-					return text(`Step ${op.id} is not skipped: the user said no.`);
+				if (op.op === "status" && op.status === "skipped") {
+					const step = next.steps.find((s) => s.id === op.id)!;
+					const answer = await askYesNo(ask, `Skip step ${step.id}: ${step.title}?\n\nWhy it is in the plan: ${step.why}`, "It is left out; the wizard goes on.", "It stays in the plan.");
+					if (!isYes(answer)) return text(`Step ${op.id} is not skipped. ${words(answer, "The user said no.")}`);
+				}
 				if (op.op === "status" && op.status === "running") {
 					const busy = runningStep(dir);
 					if (busy) throw new Error(`step ${busy} is still running: wait for its end in ${join(dir, "stage.log")}`);
 					clearRun(dir, op.id);
 				}
-				if (op.op === "approve" && !(await confirm(ctx, "Approve the wizard plan?", renderPlan({ ...next, approved: undefined }))))
-					return text("The plan is not approved. Ask the user what to change, then redraft it with op set.");
+				if (op.op === "approve") {
+					const answer = await askYesNo(ask, `Approve this wizard plan?\n\n${renderPlan({ ...next, approved: undefined }).trim()}`, "The first step starts. A step that asks you first still does.", "Nothing runs. Or type what to change.");
+					if (!isYes(answer)) return text(`The plan is not approved. ${words(answer, "Ask the user what to change.")} Redraft it with op set.`);
+				}
 				writePlan(planFile, next);
 				return text(renderPlan(next) + (await sync(ctx)));
 			},
@@ -558,11 +532,11 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			description:
 				"Run one thing for the open wizard's running step and wait for it. Give exactly one of command, interactive or secret. " +
 				"command: a shell command of yours (the step's own, or its verify), run in the background with no input; the full output goes to the stage log and you get the exit code and the log tail. " +
-				"interactive: a command the user types into (gh auth login, sudo, ykman). secret with to: the user pastes a value, which is fed to the sink `to` on stdin, without a newline: a command " +
+				"interactive: one small script you write for this one thing, which the user types into or touches a key for (sudo, gh auth login, ykman). secret with to: the user pastes a value, which is fed to the sink `to` on stdin, without a newline: a command " +
 				"(`gh secret set NAME`, `pass insert -m path`) whose output is discarded, or env:<file> to set <secret>=… in a 0600 env file. " +
-				"Both need tell, what the user must do there: they see it and say yes in this session, then one pane opens below it and closes itself at the end. " +
+				"Both open a pane, so use them only for what cannot be in your context or needs the user's hands in a terminal; everything else is a command. The user says yes on a card first, then the pane opens below, shows tell, runs, shows the result and closes itself. " +
 				"What is typed or shown there is in no log: you get only the exit code, or 'received <name>, <n> chars, sink exit <code>'; verify without printing the value, and never read that pane. " +
-				"On a risky step this asks the user first, showing what runs, the target, what changes and whether it can be undone, so never ask for that yes in the chat too. Only a command with verify: true, one that changes nothing, runs unasked. " +
+				"On a risky step this asks the user first, naming what runs, the target, what changes and whether it can be undone, with the command and the script files it names one choice away, so never ask for that yes in the chat too. Only a command with verify: true, one that changes nothing, runs unasked. " +
 				"What the user can do or answer in the open is asked in this session instead, not here. " +
 				"Anything that opens the password manager or asks for its master password is refused. " +
 				"A non-zero exit (a timeout is none) marks the step failed and stops the run: see wizard_plan op fix.",
@@ -570,17 +544,22 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				id: Type.String({ description: "The step id; the step must be running" }),
 				command: Type.Optional(Type.String({ description: "The shell command to run" })),
 				verify: Type.Optional(Type.Boolean({ description: "command: it only reads and changes nothing, as the step's verify does; never set it on anything else" })),
-				interactive: Type.Optional(Type.String({ description: "The shell command the user types into" })),
-				secret: Type.Optional(Type.String({ description: "The secret's name (the variable name for an env file), never its value" })),
+				interactive: Type.Optional(Type.String({ description: `A small bash script for one thing, at most ${SCRIPT_LINES} lines` })),
+				secret: Type.Optional(Type.String({ description: `The secret's name (the variable name for an env file), ${max("secret")}, never its value` })),
 				to: Type.Optional(Type.String({ description: "secret: the sink, a command reading stdin or env:<file>" })),
-				tell: Type.Optional(Type.String({ description: "interactive, secret: what the user must do once the pane is open (the question says that it opens and closes), in plain numbered lines: where to find the value, what they will be asked" })),
+				tell: Type.Optional(Type.String({ description: `interactive, secret: shown at the top of the pane: what it does, and what to type, paste or touch. One or two lines, ${max("tell")}. Where to find a value goes in the chat, before this call` })),
 				timeout: Type.Optional(Type.Number({ description: "command: seconds to wait for it (default 300)" })),
 			}),
-			async execute(_id, params, signal, _onUpdate, ctx) {
+			async execute(call, params, signal, _onUpdate, ctx) {
 				const dir = current();
 				const { id, command, verify, interactive, secret, to, tell } = params;
 				if ([command, interactive, secret].filter(Boolean).length !== 1 || !secret !== !to) throw new Error("give exactly one of command, interactive or secret (secret with its sink in to)");
 				if (!command && !tell?.trim()) throw new Error("tell is required: what the user must do in the pane");
+				const script = interactive ?? to;
+				if (script && (script.trim().split("\n").length > SCRIPT_LINES || script.length > SCRIPT_CHARS))
+					throw new Error(`the pane's script is ${script.trim().split("\n").length} lines, ${script.length} characters; at most ${SCRIPT_LINES} lines and ${SCRIPT_CHARS} characters. A pane does one thing: run what needs no hands as command, and split the rest into steps`);
+				if (!command) checkLength(tell!.trim(), "tell", "tell", 2);
+				if (secret && !new RegExp(`^[\\w./-]{1,${LIMITS.secret}}$`).test(secret)) throw new Error(`secret is a name of at most ${LIMITS.secret} letters, digits, dots, slashes, dashes or underscores: it stands in the question on the card`);
 				const saved = existsSync(join(dir, "cwd")) ? readFileSync(join(dir, "cwd"), "utf8").trim() : "";
 				const cwd = saved && existsSync(saved) ? saved : ctx.cwd;
 				for (const [where, value] of Object.entries({ command, interactive, secret, to, tell })) {
@@ -602,19 +581,22 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				if (busy) throw new Error(`step ${busy} is still running: wait for its end in ${logFile} before running anything else`);
 				// a pane always asks, as it takes the focus
 				if (!command || (found.risky && !verify)) {
-					const what = secret ? `Stores: ${secret}, which you paste, in: ${to}` : `Command: ${command ?? interactive}`;
+					const code = (command ?? interactive ?? to)!;
+					const read = () => scriptsIn(code, cwd).map(({ file }) => ({ file, code: readFileSync(file, "utf8") }));
+					const files = read();
 					writeFileSync(join(dir, "asked"), `${id}\n`);
-					if (!(await confirm(ctx, `Run step ${id}? ${found.title}`, question(found, what, command ? undefined : tell))))
-						return text(`The user said no: ${command ? "" : "no pane was opened and "}nothing ran. Ask them how to go on.`);
+					const answer = await askRun(asking(ctx, call, signal), found, { code, secret, pane: !command, files });
+					if (!isYes(answer)) return text(`${command ? "Nothing ran" : "No pane was opened and nothing ran"}. ${words(answer, "The user said no: ask them how to go on.")}`);
+					if (JSON.stringify(read()) !== JSON.stringify(files)) throw new Error("A script file it names changed while the user was asked, so their yes was for something else and nothing ran. Call this again: they are asked anew.");
 				}
 
 				const marker = markerOf(dir, id);
 				rmSync(marker, { force: true });
 				const from = existsSync(logFile) ? statSync(logFile).size : 0;
-				const args = [STEP, dir, id, ...(command ? [command] : interactive ? ["--interactive", interactive] : ["--secret", secret!, "--to", to!])];
+				const args = [STEP, dir, id, ...(command ? [command] : interactive ? ["--interactive", interactive, visible(tell!.trim())] : ["--secret", secret!, "--to", to!, visible(tell!.trim())])];
 				mkdirSync(dirname(marker), { recursive: true });
 				if (!verify || !command) writeFileSync(ranFile(dir, id), "");
-				const gone = command ? runDetached(cwd, args) : await openPane(cwd, args);
+				const gone = command ? runDetached(cwd, args) : await openPane(dir, cwd, args);
 				// the user takes as long as they take: only a command times out
 				const limit = command ? (params.timeout ?? 300) : Infinity;
 				const deadline = Date.now() + limit * 1000;
@@ -654,7 +636,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					return text(`${report}. Nothing changed and the step still runs: tell the user why, then call this again.`);
 				}
 				fail(dir, id);
-				return text(`${result}\nstep ${id} failed. Stop: show the user the log tail and your diagnosis, then propose a fix step with wizard_plan (op fix).${await sync(ctx)}`);
+				return text(`${result}\nstep ${id} failed. Stop: show the user the log tail and your diagnosis, then propose a fix step with wizard_plan (op fix), which asks them: put no question of your own before it.${await sync(ctx)}`);
 			},
 		});
 

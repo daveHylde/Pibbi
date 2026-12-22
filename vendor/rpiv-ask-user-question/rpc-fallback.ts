@@ -18,6 +18,7 @@
  * option numbers, custom text, or both separated by a semicolon.
  */
 
+import { RPC_PREVIEW_CHARS } from "./open-request.ts";
 import { displayLabel, t } from "./state/i18n-bridge.ts";
 import type { QuestionAnswer, QuestionData, QuestionnaireResult, QuestionParams } from "./tool/types.ts";
 
@@ -31,9 +32,6 @@ const MULTI_SELECT_INSTRUCTIONS =
 	'Enter the numbers of all that apply, comma-separated (e.g. "1,3"). Add "; custom answer" to include your own text, or type only custom text.';
 const CUSTOM_ANSWER_TITLE = "Type your answer:";
 const MULTI_SELECT_PLACEHOLDER = "1,3; custom answer";
-
-/** Longest preview slice folded into a select title before truncation. */
-const MAX_PREVIEW_CHARS = 600;
 
 /**
  * The dialog-primitive slice of `ExtensionUIContext` this walker needs.
@@ -79,7 +77,7 @@ function parseIndex(token: string, count: number): number | null {
 function buildPreviewBlock(question: QuestionData): string {
 	const blocks = question.options.flatMap((o, i) =>
 		o.preview && o.preview.length > 0
-			? [`--- ${i + 2}. ${o.label} preview ---\n${o.preview.slice(0, MAX_PREVIEW_CHARS)}`]
+			? [`--- ${i + 2}. ${o.label} preview ---\n${o.preview.slice(0, RPC_PREVIEW_CHARS)}`]
 			: [],
 	);
 	return blocks.length > 0 ? `\n\n${blocks.join("\n\n")}` : "";
