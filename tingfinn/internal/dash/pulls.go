@@ -470,9 +470,15 @@ func (m *Model) pullRows(w int, ps *prSet, act []actLine) []ovRow {
 		if n == slowest {
 			slow, ageSt = "⧗", warnSt.Bold(true)
 		}
+		waitText := cut(clean1(l.waits), waitW)
+		if why, hold, ok := strings.Cut(waitText, " · held: "); ok { // only what is wrong is in colour
+			waitText = waitSt.Render(why) + dim.Render(" · held: "+hold)
+		} else {
+			waitText = waitSt.Render(waitText)
+		}
 		s := markSt.Render(cut(mark, markW)) + " " + numSt.Render(cut("#"+strconv.Itoa(n), numW)) + " " +
 			titleStyle.Render(cut(title(l.p), titleW)) + "  " + stageSt.Render(cut(stageText(l), stageW)) + "  " +
-			waitSt.Render(cut(clean1(l.waits), waitW)) + " " + ageSt.Render(slow+strings.Repeat(" ", max(0, ageW-len(age)))+age)
+			waitText + " " + ageSt.Render(slow+strings.Repeat(" ", max(0, ageW-len(age)))+age)
 		r := ovRow{key: pullKey + strconv.Itoa(n), sel: true, pr: n, queued: ps.queued[n], lines: []string{ansi.Truncate(s, w, "…")}}
 		if r.tab, r.machine = m.pullTab(n, act); r.tab != nil && len(r.tab.Agents) > 0 {
 			r.agent = r.tab.Agents[len(r.tab.Agents)-1]
