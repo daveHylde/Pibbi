@@ -336,7 +336,7 @@ test("only a plain yes runs: a typed yes does, a note, other words or a dismisse
 	const run = async (reply: Reply) => (await s.call("wizard_run", { id: "1", command: `touch ${ran}` }, s.ctx(() => reply))).content[0].text;
 	assert.match(await run({ choice: "Yes", note: "but staging first" }), /^Nothing ran\. The user answered "Yes" with a note: "but staging first"/);
 	assert.match(await run({ said: "yes, but not today" }), /^Nothing ran\. The user answered: "yes, but not today"/);
-	assert.match(await run(undefined), /^Nothing ran\. The user said no/);
+	assert.match(await run(undefined), /^Nothing ran\. The card was closed without an answer\. This is neither a yes nor a no/);
 	assert.ok(!existsSync(ran));
 	assert.match(await run({ said: "Yes" }), /^exit 0/);
 });
@@ -1047,4 +1047,13 @@ test("list shows every unfinished wizard with goal, progress and whether it runs
 	assert.match(await s.command("list"), /no running or resumable/i);
 	rmSync(w.root, { recursive: true });
 	assert.match(await s.command("list"), /no running or resumable/i);
+});
+
+test("a closed wizard card is no no: the plan card left unanswered asks for no redraft", async () => {
+	const s = setup();
+	await s.call("wizard_start", { goal: "Rotate the token" });
+	const set = () => s.call("wizard_plan", { op: "set", steps: [step("1")] }, s.ctx(() => undefined));
+	const said = (await set()).content[0].text;
+	assert.match(said, /^The plan is not approved\. The card was closed without an answer\. This is neither a yes nor a no/);
+	assert.doesNotMatch(said, /Redraft|said no|what to change/);
 });

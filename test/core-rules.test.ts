@@ -211,3 +211,14 @@ test("every ask card is headed Q<n>: the user-input rule and the header field sa
 	expect(userInput?.body.includes("Head cards `Q<n>`, not titles")).toBe(true);
 	expect((QuestionSchema.properties.header as { description?: string }).description?.includes("`Q<n>` (Q1, Q2 …), never a title")).toBe(true);
 });
+
+test("the user-input rule: a closed card decides nothing, comes back when the session would stop, and stays away after two closes", () => {
+	const body = CORE_RULES.find((rule) => rule.tag === "pibbi_user_input")?.body ?? "";
+	for (const part of [
+		"A card closed without an answer is neither a yes nor a no: record no decision, do nothing that needed the answer.",
+		"Do other work first; open it again when you would otherwise stop.",
+		"What the user writes in the tab after closing it comes first; ask again only what is still open.",
+		"Closed twice in a row: do not reopen it unasked; list it as open in your reply and, when you report to herr-nilsson, mail `waiting:`.",
+	])
+		expect(body.includes(part)).toBe(true);
+});
