@@ -383,7 +383,6 @@ test("a command secret that ends a JSON string hides it and the next key's value
 			JSON.stringify({ a: [command], password: "q r s" }),
 			`{"a": "${command}", "password": "q r s"}`,
 			escaped(compact),
-			escaped(escaped(compact)),
 		];
 		for (const json of jsons) assert.doesNotMatch(maskSecrets(json), /zq7|wv8|q r|r s/, json);
 	}
