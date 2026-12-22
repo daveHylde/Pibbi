@@ -42,9 +42,9 @@ type pings struct {
 	sending bool
 }
 
-// pingsPath is the ping file beside the decisions file; "" = none, the memory
-// then lasts as long as the board.
-func pingsPath(decisions string) string {
+// sidePath is the board's own file beside the decisions file, named like it
+// with suffix; "" = none, what it holds lasting only as long as the board.
+func sidePath(decisions, suffix string) string {
 	if decisions == "" {
 		return ""
 	}
@@ -52,7 +52,7 @@ func pingsPath(decisions string) string {
 	if !ok {
 		base = strings.TrimSuffix(decisions, ".json")
 	}
-	return base + ".pings.json"
+	return base + suffix
 }
 
 type pingFile struct {
@@ -67,7 +67,7 @@ func (m *Model) loadPings() {
 		return
 	}
 	var f pingFile
-	if p := pingsPath(m.ov.decisions); p != "" {
+	if p := sidePath(m.ov.decisions, ".pings.json"); p != "" {
 		b, err := os.ReadFile(p)
 		if err == nil {
 			err = json.Unmarshal(b, &f)
@@ -85,7 +85,7 @@ func (m *Model) loadPings() {
 }
 
 func (m *Model) savePings() {
-	p := pingsPath(m.ov.decisions)
+	p := sidePath(m.ov.decisions, ".pings.json")
 	if p == "" {
 		return
 	}

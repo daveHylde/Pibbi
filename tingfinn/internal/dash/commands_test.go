@@ -43,7 +43,7 @@ func (h cmdHerdr) run(_ context.Context, args ...string) ([]byte, error) {
 			`{"tab_id":"w:wiz","label":"[5] wizard:keys","agent_status":"working"}]}}`), nil
 	case j == "tab list":
 		return []byte(`{"result":{"tabs":[]}}`), nil
-	case j == "pane list --workspace w":
+	case j == "pane list":
 		var panes []string
 		for _, id := range []string{"nils", "busy", "ask", "stuck", "wiz"} {
 			panes = append(panes, fmt.Sprintf(`{"pane_id":"p:%s","tab_id":"w:%s","agent":"pi"}`, id, id))

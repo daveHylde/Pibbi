@@ -1,6 +1,7 @@
 // Command tingfinn is a repo's work board: its agent sessions and subagents,
 // open PRs and who owns them, merge train and what waits on you, live in one
-// terminal screen; `tingfinn snapshot` prints it once.
+// terminal screen; `tingfinn snapshot` prints it once, and the board commands
+// (`tingfinn waiting add`, …) change herr-nilsson's decisions file.
 package main
 
 import (
@@ -22,13 +23,17 @@ import (
 
 func main() {
 	args := os.Args[1:]
+	if len(args) > 0 && dash.IsCommand(args[0]) { // coverage-ignore: main has no test; dash's commands_test.go runs the commands
+		runCommand(args) // coverage-ignore: main has no test
+		return           // coverage-ignore: main has no test
+	}
 	snapshot := len(args) > 0 && args[0] == "snapshot"
 	if snapshot {
 		args = args[1:]
 	}
 	fs := flag.NewFlagSet("tingfinn", flag.ExitOnError)
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "usage: tingfinn [snapshot] [flags]\n\nsnapshot prints the board once as Markdown and exits.")
+		fmt.Fprintln(fs.Output(), "usage: tingfinn [snapshot] [flags]\n       "+dash.CommandUsage+"\n\nsnapshot prints the board once as Markdown and exits.") // coverage-ignore: main has no test
 		fs.PrintDefaults()
 	}
 	repo := fs.String("repo", "", "repository as owner/name (default: the current directory's)")
@@ -83,6 +88,20 @@ func main() {
 		fmt.Fprintln(os.Stderr, "tingfinn:", err)
 		os.Exit(1)
 	}
+}
+
+// runCommand runs one board command, exiting 1 with the reason when it refuses.
+func runCommand(args []string) { // coverage-ignore: main has no test; dash's commands_test.go runs the commands
+	cx, cancel := context.WithTimeout(context.Background(), time.Minute)            // coverage-ignore: main has no test
+	defer cancel()                                                                  // coverage-ignore: main has no test
+	c := dash.Commands{Herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, Now: time.Now, // coverage-ignore: main has no test
+		Repo: func(cx context.Context) (string, error) { return gh.New(gh.ExecRunner{}, "").ResolveRepo(cx) }} // coverage-ignore: main has no test
+	out, err := c.Run(cx, args) // coverage-ignore: main has no test
+	if err != nil {             // coverage-ignore: main has no test
+		fmt.Fprintln(os.Stderr, "tingfinn:", err) // coverage-ignore: main has no test
+		os.Exit(1)                                // coverage-ignore: main has no test
+	} // coverage-ignore: main has no test
+	fmt.Println(out) // coverage-ignore: main has no test
 }
 
 // runTrain starts the merge train under supervision, its notes going to p's

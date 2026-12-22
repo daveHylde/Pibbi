@@ -1,0 +1,527 @@
+package dash
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
+)
+
+// The board commands: how herr-nilsson changes the decisions file, each change
+// made under its lock (nilsson.EditDecisions), so no writer loses another's. The
+// board, running or not, reads it from the file.
+
+// CommandUsage lists the board commands.
+const CommandUsage = `tingfinn waiting add|done|move, plan add|drop|move, upcoming add|drop,
+         adopted add|drop, yours add|drop, set  (all with --decisions <file>)`
+
+// Commands runs the board commands.
+type Commands struct {
+	Herdr nilsson.Herdr
+	// Repo is the current directory's repository, asked only when neither
+	// --repo nor the decisions file names one.
+	Repo func(context.Context) (string, error)
+	Now  func() time.Time
+}
+
+// IsCommand reports whether name is the first word of a board command.
+func IsCommand(name string) bool {
+	return slices.Contains([]string{"waiting", "plan", "upcoming", "adopted", "yours", "set"}, name)
+}
+
+// list is a repeatable flag.
+type list []string
+
+func (l *list) String() string     { return strings.Join(*l, ",") }
+func (l *list) Set(s string) error { *l = append(*l, s); return nil }
+
+// command is one board command: flags declares its own, run checks them and
+// returns the change to make to the decisions file.
+type command struct {
+	flags func(fs *flag.FlagSet, a *cmdArgs)
+	run   func(c Commands, cx context.Context, a cmdArgs) (func(nilsson.Fields) error, error)
+}
+
+// cmdArgs is every board command's flags; each declares those it takes.
+type cmdArgs struct {
+	decisions, repo                                       string
+	tab, action, what, urgency, unblocks, machine, mail   string
+	item, short, waitsFor, gate, lane, name, title, inbox string
+	label, goal, mergeMode                                string
+	issue, pr, at, to, sessionsMax                        int
+	parallelWith, also, after                             list
+}
+
+func strFlag(fs *flag.FlagSet, p *string, name string) { fs.StringVar(p, name, "", "") }
+func intFlag(fs *flag.FlagSet, p *int, name string)    { fs.IntVar(p, name, 0, "") }
+
+func itemFlags(fs *flag.FlagSet, a *cmdArgs) {
+	strFlag(fs, &a.tab, "tab")
+	strFlag(fs, &a.action, "action")
+	strFlag(fs, &a.machine, "machine")
+	intFlag(fs, &a.issue, "issue")
+}
+
+var commands = map[string]command{
+	"waiting add": {func(fs *flag.FlagSet, a *cmdArgs) {
+		itemFlags(fs, a)
+		strFlag(fs, &a.what, "what")
+		strFlag(fs, &a.urgency, "urgency")
+		strFlag(fs, &a.unblocks, "unblocks")
+		strFlag(fs, &a.mail, "mail")
+		intFlag(fs, &a.pr, "pr")
+		intFlag(fs, &a.at, "at")
+	}, Commands.waitingAdd},
+	"waiting done": {itemFlags, Commands.waitingDone},
+	"waiting move": {func(fs *flag.FlagSet, a *cmdArgs) {
+		itemFlags(fs, a)
+		intFlag(fs, &a.to, "to")
+		strFlag(fs, &a.urgency, "urgency")
+	}, Commands.waitingMove},
+	"plan add": {func(fs *flag.FlagSet, a *cmdArgs) {
+		strFlag(fs, &a.item, "item")
+		strFlag(fs, &a.short, "short")
+		fs.Var(&a.parallelWith, "parallel-with", "")
+		intFlag(fs, &a.at, "at")
+	}, Commands.planAdd},
+	"plan drop": {func(fs *flag.FlagSet, a *cmdArgs) { intFlag(fs, &a.issue, "issue") }, Commands.planDrop},
+	"plan move": {func(fs *flag.FlagSet, a *cmdArgs) {
+		intFlag(fs, &a.issue, "issue")
+		intFlag(fs, &a.to, "to")
+	}, Commands.planMove},
+	"upcoming add": {func(fs *flag.FlagSet, a *cmdArgs) {
+		strFlag(fs, &a.what, "what")
+		intFlag(fs, &a.issue, "issue")
+		fs.Var(&a.also, "also", "")
+		strFlag(fs, &a.short, "short")
+		strFlag(fs, &a.waitsFor, "waits-for")
+		fs.Var(&a.after, "after", "")
+		strFlag(fs, &a.gate, "gate")
+		strFlag(fs, &a.lane, "lane")
+	}, Commands.upcomingAdd},
+	"upcoming drop": {func(fs *flag.FlagSet, a *cmdArgs) {
+		strFlag(fs, &a.what, "what")
+		intFlag(fs, &a.issue, "issue")
+	}, Commands.upcomingDrop},
+	"adopted add": {func(fs *flag.FlagSet, a *cmdArgs) {
+		strFlag(fs, &a.name, "name")
+		strFlag(fs, &a.tab, "tab")
+		strFlag(fs, &a.machine, "machine")
+		strFlag(fs, &a.title, "title")
+		strFlag(fs, &a.inbox, "inbox")
+		intFlag(fs, &a.issue, "issue")
+		intFlag(fs, &a.pr, "pr")
+	}, Commands.adoptedAdd},
+	"adopted drop": {func(fs *flag.FlagSet, a *cmdArgs) {
+		strFlag(fs, &a.name, "name")
+		strFlag(fs, &a.machine, "machine")
+	}, Commands.adoptedDrop},
+	"yours add":  {func(fs *flag.FlagSet, a *cmdArgs) { strFlag(fs, &a.label, "label") }, Commands.yoursAdd},
+	"yours drop": {func(fs *flag.FlagSet, a *cmdArgs) { strFlag(fs, &a.label, "label") }, Commands.yoursDrop},
+	"set": {func(fs *flag.FlagSet, a *cmdArgs) {
+		strFlag(fs, &a.goal, "goal")
+		strFlag(fs, &a.mergeMode, "merge-mode")
+		intFlag(fs, &a.sessionsMax, "sessions-max")
+	}, Commands.set},
+}
+
+// Run runs the board command args name and returns the line it reports; an
+// error is why it refused, the file as it was.
+func (c Commands) Run(cx context.Context, args []string) (string, error) {
+	name, rest := args[0], args[1:]
+	if name != "set" && len(rest) > 0 {
+		name, rest = name+" "+rest[0], rest[1:]
+	}
+	cmd, ok := commands[name]
+	if !ok {
+		return "", fmt.Errorf("usage: %s", CommandUsage)
+	}
+	var a cmdArgs
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	strFlag(fs, &a.decisions, "decisions")
+	strFlag(fs, &a.repo, "repo")
+	cmd.flags(fs, &a)
+	if err := fs.Parse(rest); err != nil {
+		return "", fmt.Errorf("%s: %w", name, err)
+	}
+	if fs.NArg() > 0 {
+		return "", fmt.Errorf("%s: unexpected %q", name, fs.Arg(0))
+	}
+	if a.decisions == "" {
+		return "", fmt.Errorf("%s: needs --decisions <file>", name)
+	}
+	if a.repo == "" {
+		var err error
+		if a.repo, err = c.repoOf(cx, a.decisions); err != nil {
+			return "", err
+		}
+	}
+	edit, err := cmd.run(c, cx, a)
+	if err == nil {
+		err = nilsson.EditDecisions(a.decisions, a.repo, c.Now(), edit)
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", name, err)
+	}
+	return name + ": done", nil
+}
+
+// repoOf is the repository the decisions file names, else the current
+// directory's.
+func (c Commands) repoOf(cx context.Context, path string) (string, error) {
+	var f struct {
+		Repo string `json:"repo"`
+	}
+	if b, err := os.ReadFile(path); err == nil && json.Unmarshal(b, &f) == nil && f.Repo != "" {
+		return f.Repo, nil
+	}
+	repo, err := c.Repo(cx)
+	if err != nil || repo == "" {
+		return "", fmt.Errorf("cannot resolve the repository (pass --repo owner/name): %v", err)
+	}
+	return repo, nil
+}
+
+// items is the list at key in the decisions file.
+func items(f nilsson.Fields, key string) ([]json.RawMessage, error) {
+	out := []json.RawMessage{}
+	if f[key] != nil {
+		if err := json.Unmarshal(f[key], &out); err != nil {
+			return nil, fmt.Errorf("%s: %w", key, err)
+		}
+	}
+	return out, nil
+}
+
+// pos is the index --at or --to n (1 = first) names in a list of length l; 0
+// or one past the end is the end.
+func pos(n, l int) int {
+	if n <= 0 || n > l {
+		return l
+	}
+	return n - 1
+}
+
+// add puts v into the list at key at position at, unless an item there is the
+// same as it; names says how an item reads, "" = not the same.
+func add(key string, v any, at int, same func(json.RawMessage) string) func(nilsson.Fields) error {
+	return func(f nilsson.Fields) error {
+		l, err := items(f, key)
+		if err != nil {
+			return err
+		}
+		for _, it := range l {
+			if s := same(it); s != "" {
+				return fmt.Errorf("%s is already on %s", s, listName(key))
+			}
+		}
+		f[key] = nilsson.Raw(slices.Insert(l, pos(at, len(l)), nilsson.Raw(v)))
+		return nil
+	}
+}
+
+func listName(key string) string {
+	if key == "waiting" {
+		return "Waiting on you"
+	}
+	return key
+}
+
+// pick runs change on the list at key and the index of the one item match
+// names ("" = not it); none or several is refused.
+func pick(key string, match func(json.RawMessage) string, change func(l []json.RawMessage, i int) []json.RawMessage) func(nilsson.Fields) error {
+	return func(f nilsson.Fields) error {
+		l, err := items(f, key)
+		if err != nil {
+			return err
+		}
+		var at []int
+		var found []string
+		for i, it := range l {
+			if s := match(it); s != "" {
+				at, found = append(at, i), append(found, s)
+			}
+		}
+		switch {
+		case len(at) == 0:
+			return fmt.Errorf("no item on %s matches", listName(key))
+		case len(at) > 1:
+			return fmt.Errorf("%d items match, name one: %s", len(at), strings.Join(found, ", "))
+		}
+		f[key] = nilsson.Raw(change(l, at[0]))
+		return nil
+	}
+}
+
+func drop(l []json.RawMessage, i int) []json.RawMessage { return slices.Delete(l, i, i+1) }
+
+// moveTo moves item i to position to (1 = first; 0 = leave it).
+func moveTo(l []json.RawMessage, i, to int) []json.RawMessage {
+	if to <= 0 {
+		return l
+	}
+	it := l[i]
+	l = drop(l, i)
+	return slices.Insert(l, pos(to, len(l)), it)
+}
+
+func decode[T any](raw json.RawMessage) (v T) {
+	_ = json.Unmarshal(raw, &v) // an item of another shape matches nothing
+	return v
+}
+
+func checkUrgency(u string) error {
+	if !slices.Contains([]string{"", "red", "yellow", "grey"}, u) {
+		return fmt.Errorf("urgency is red, yellow or grey, not %q", u)
+	}
+	return nil
+}
+
+func (c Commands) waitingAdd(cx context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+	w := nilsson.Waiting{Machine: a.machine, Tab: nilsson.TabLabel(a.tab), Action: a.action, What: a.what, Urgency: a.urgency,
+		Issue: a.issue, Unblocks: a.unblocks, PR: a.pr, Mail: a.mail, Since: c.Now().UTC().Truncate(time.Second)}
+	switch {
+	case w.Tab == "":
+		return nil, errors.New("needs --tab, where the user acts")
+	case strings.TrimSpace(w.Text()) == "":
+		return nil, errors.New("needs --action or --what")
+	}
+	if err := checkUrgency(a.urgency); err != nil {
+		return nil, err
+	}
+	if err := c.actionable(cx, a.repo, w); err != nil {
+		return nil, err
+	}
+	return add("waiting", w, a.at, func(raw json.RawMessage) string {
+		o := decode[nilsson.Waiting](raw)
+		if o.Machine != w.Machine || !strings.EqualFold(nilsson.TabLabel(o.Tab), w.Tab) || o.Text() != w.Text() {
+			return ""
+		}
+		return strconv.Quote(w.Text())
+	}), nil
+}
+
+// actionable reads herdr and refuses w unless the user can act on it now: the
+// board's own readiness, a wizard tab always, and herdr must be able to tell.
+func (c Commands) actionable(cx context.Context, repo string, w nilsson.Waiting) error {
+	waiting := []nilsson.Waiting{w}
+	tabs, err := c.Herdr.Tabs(cx, w.Machine, repo)
+	if err != nil {
+		return fmt.Errorf("herdr could not be read: %w", err)
+	}
+	others, read := otherTabs(cx, c.Herdr, w.Machine, tabs, nil, waiting)
+	readPrompts(cx, c.Herdr, w.Machine, tabs, others, waiting)
+	m := &Model{repo: repo, ov: ovState{tabs: map[string][]nilsson.Tab{w.Machine: tabs}}}
+	if read {
+		m.ov.others = map[string][]nilsson.Tab{w.Machine: others}
+	}
+	why, known := m.readiness(w)
+	t, _ := m.waitTab(w)
+	switch {
+	case t != nil && isWizardTab(t.Label):
+		return nil
+	case why != "":
+		return errors.New(why)
+	case t == nil:
+		return errors.New("herdr could not be read: its tab list")
+	case !known:
+		return errors.New("herdr could not tell whether a question or prompt is open in its tab")
+	}
+	return nil
+}
+
+// waitingMatch matches the Waiting on you item a's --tab, --action, --issue and
+// --machine name.
+func waitingMatch(a cmdArgs) (func(json.RawMessage) string, error) {
+	if a.tab == "" && a.action == "" && a.issue == 0 {
+		return nil, errors.New("name the item with --tab, --action or --issue")
+	}
+	return func(raw json.RawMessage) string {
+		w := decode[nilsson.Waiting](raw)
+		_, _, n := splitRefs(w.What)
+		if w.Issue != 0 {
+			n = w.Issue
+		}
+		if a.tab != "" && !strings.EqualFold(nilsson.TabLabel(w.Tab), nilsson.TabLabel(a.tab)) ||
+			a.action != "" && !strings.EqualFold(w.Action, a.action) && !strings.EqualFold(w.What, a.action) ||
+			a.issue != 0 && n != a.issue || a.machine != "" && w.Machine != a.machine {
+			return ""
+		}
+		return fmt.Sprintf("%q (tab %q)", waitAction(w), w.Tab)
+	}, nil
+}
+
+func (c Commands) waitingDone(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+	match, err := waitingMatch(a)
+	return pick("waiting", match, drop), err
+}
+
+func (c Commands) waitingMove(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+	if a.to <= 0 && a.urgency == "" {
+		return nil, errors.New("needs --to or --urgency")
+	}
+	if err := checkUrgency(a.urgency); err != nil {
+		return nil, err
+	}
+	match, err := waitingMatch(a)
+	return pick("waiting", match, func(l []json.RawMessage, i int) []json.RawMessage {
+		if a.urgency != "" {
+			it := decode[nilsson.Fields](l[i])
+			it["urgency"] = nilsson.Raw(a.urgency)
+			l[i] = nilsson.Raw(it)
+		}
+		return moveTo(l, i, a.to)
+	}), err
+}
+
+func planMatch(issue int) func(json.RawMessage) string {
+	return func(raw json.RawMessage) string {
+		if p := decode[nilsson.Plan](raw); issue != 0 && planIssue(p) == issue {
+			return strconv.Quote(p.Item)
+		}
+		return ""
+	}
+}
+
+func (c Commands) planAdd(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+	n := planIssue(nilsson.Plan{Item: a.item})
+	if n == 0 {
+		return nil, errors.New("--item needs its issue as (#<n>): the dispatcher starts it by that")
+	}
+	same := planMatch(n)
+	return add("plan", nilsson.Plan{Item: a.item, Short: a.short, ParallelWith: a.parallelWith}, a.at, same), nil
+}
+
+func (c Commands) planDrop(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+	return pick("plan", planMatch(a.issue), drop), nil
+}
+
+func (c Commands) planMove(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+	if a.to <= 0 {
+		return nil, errors.New("needs --to")
+	}
+	return pick("plan", planMatch(a.issue), func(l []json.RawMessage, i int) []json.RawMessage { return moveTo(l, i, a.to) }), nil
+}
+
+// upcomingMatch matches the upcoming item for issue, or with no issue, what.
+func upcomingMatch(issue int, what string) func(json.RawMessage) string {
+	return func(raw json.RawMessage) string {
+		u := decode[nilsson.Upcoming](raw)
+		if issue != 0 && u.Issue == issue || issue == 0 && u.What == what {
+			return strconv.Quote(u.What)
+		}
+		return ""
+	}
+}
+
+func (c Commands) upcomingAdd(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+	if a.what == "" {
+		return nil, errors.New("needs --what")
+	}
+	u := nilsson.Upcoming{Issue: a.issue, Short: a.short, What: a.what, WaitsFor: a.waitsFor, Gate: a.gate, Lane: a.lane}
+	for _, s := range a.also {
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return nil, fmt.Errorf("--also is an issue number, not %q", s)
+		}
+		u.Also = append(u.Also, n)
+	}
+	for _, s := range a.after {
+		issue, on, _ := strings.Cut(s, ":")
+		n, err := strconv.Atoi(issue)
+		if err != nil || (on != "merge" && on != "apply") {
+			return nil, fmt.Errorf("--after is <issue>:merge or <issue>:apply, not %q", s)
+		}
+		u.After = append(u.After, nilsson.After{Issue: n, On: on})
+	}
+	return add("upcoming", u, 0, upcomingMatch(u.Issue, u.What)), nil
+}
+
+func (c Commands) upcomingDrop(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+	if a.issue == 0 && a.what == "" {
+		return nil, errors.New("name the item with --issue or --what")
+	}
+	return pick("upcoming", upcomingMatch(a.issue, a.what), drop), nil
+}
+
+func adoptedMatch(name, machine string) func(json.RawMessage) string {
+	return func(raw json.RawMessage) string {
+		if k := decode[nilsson.Kid](raw); k.Name == name && k.Machine == machine {
+			return strconv.Quote(name)
+		}
+		return ""
+	}
+}
+
+func (c Commands) adoptedAdd(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+	if a.name == "" {
+		return nil, errors.New("needs --name")
+	}
+	if a.inbox == "" {
+		a.inbox = a.name
+	}
+	k := nilsson.Kid{Name: a.name, Machine: a.machine, Tab: a.tab, Inbox: a.inbox, Issue: a.issue, PR: a.pr, Title: a.title}
+	return add("adopted", k, 0, adoptedMatch(a.name, a.machine)), nil
+}
+
+func (c Commands) adoptedDrop(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+	return pick("adopted", adoptedMatch(a.name, a.machine), drop), nil
+}
+
+func yoursMatch(label string) func(json.RawMessage) string {
+	return func(raw json.RawMessage) string {
+		if s := decode[string](raw); strings.EqualFold(s, label) {
+			return strconv.Quote(s)
+		}
+		return ""
+	}
+}
+
+func (c Commands) yoursAdd(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+	if a.label == "" {
+		return nil, errors.New("needs --label")
+	}
+	return add("yours", a.label, 0, yoursMatch(a.label)), nil
+}
+
+func (c Commands) yoursDrop(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+	return pick("yours", yoursMatch(a.label), drop), nil
+}
+
+func (c Commands) set(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+	switch {
+	case a.goal == "" && a.mergeMode == "" && a.sessionsMax <= 0:
+		return nil, errors.New("nothing to set: --goal, --merge-mode or --sessions-max")
+	case !slices.Contains([]string{"", "all", "safe-only", "none"}, a.mergeMode):
+		return nil, fmt.Errorf("merge mode is all, safe-only or none, not %q", a.mergeMode)
+	}
+	return func(f nilsson.Fields) error {
+		if a.goal != "" {
+			f["goal"] = nilsson.Raw(a.goal)
+		}
+		if a.mergeMode != "" {
+			f["merge_mode"] = nilsson.Raw(nilsson.MergeMode{Mode: a.mergeMode, SetAt: c.Now().Format("2006-01-02")})
+		}
+		if a.sessionsMax > 0 {
+			capacity := nilsson.Fields{}
+			if f["capacity"] != nil {
+				if err := json.Unmarshal(f["capacity"], &capacity); err != nil {
+					return fmt.Errorf("capacity: %w", err)
+				}
+			}
+			capacity["sessions_max"] = nilsson.Raw(a.sessionsMax)
+			f["capacity"] = nilsson.Raw(capacity)
+		}
+		return nil
+	}, nil
+}

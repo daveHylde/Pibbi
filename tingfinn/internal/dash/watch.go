@@ -7,6 +7,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
 // tabGrace is how long a tab stays unaccounted, or a done session's tab open,
@@ -24,7 +26,8 @@ const stallAfter = 10 * time.Minute
 
 // watch is what the board has told herr-nilsson: tingfinn owns the org's live
 // state and mails each transition once, so herr-nilsson never polls or diffs
-// tabs itself. It lives in memory: a restarted board tells the current ones again.
+// tabs itself. It lives in memory, so a restarted board tells the current ones
+// again, but for a waiting item's gone tab.
 type watch struct {
 	since   map[string]time.Time // a tab's row key and state → when it entered that state
 	told    map[string]bool      // the same keys, once told (a mail that fails is untold, so sent again)
@@ -32,6 +35,9 @@ type watch struct {
 	working time.Time            // when a session last worked (or plan emptied); zero = not looked yet
 	stalled bool                 // the incident for this stall went out
 	prs     map[int]prLook       // a done session's open tab's PR → its state, as last looked up
+	// gone is the waiting items whose tab's disappearance was told, kept in the
+	// gone file (gone.go) so a restarted board does not tell it again; nil until read.
+	gone map[string]bool
 }
 
 // prLook is a PR's state as looked up at a time: "" while the lookup runs,
@@ -109,9 +115,28 @@ func (m *Model) watchCmd() tea.Cmd {
 		w.told[key] = true
 		cmds = append(cmds, m.mailNilsson(text, func(w *watch) { delete(w.told, key) }))
 	}
+	m.loadGone()
+	listed := map[string]bool{} // the waiting items' keys
 	for _, it := range d.Waiting {
 		why, known := m.readiness(it)
 		key := "wait\x00" + it.Machine + "\x00" + it.Tab + "\x00" + it.Text()
+		listed[key] = true
+		goneKey := "gone\x00" + key
+		if t, gone := m.waitTab(it); gone {
+			seen[goneKey] = true
+			if _, ok := w.since[goneKey]; !ok {
+				w.since[goneKey] = now
+			}
+			if now.Sub(w.since[goneKey]) >= tabGrace && !w.gone[key] {
+				m.setGone(key, true)
+				cmds = append(cmds, m.mailNotReady(it, why, func(*watch) { m.setGone(key, false) }))
+			}
+			continue
+		} else if t != nil {
+			m.setGone(key, false)
+		} else if it.Tab != "" {
+			seen[goneKey] = true // cannot tell now
+		}
 		if !known {
 			seen[key] = true // cannot tell now: keep what was told
 			continue
@@ -129,16 +154,13 @@ func (m *Model) watchCmd() tea.Cmd {
 		if now.Sub(w.since[key]) < tabGrace || w.told[key] {
 			continue
 		}
-		where := ""
-		if it.Tab != "" {
-			where = fmt.Sprintf(" (tab %q)", it.Tab)
-			if it.Machine != "" {
-				where = fmt.Sprintf(" (tab %q on %s)", it.Tab, it.Machine)
-			}
-		}
 		w.told[key] = true
-		cmds = append(cmds, m.mailNilsson(fmt.Sprintf("not ready in Waiting on you: %q%s: %s", waitAction(it), where, why),
-			func(w *watch) { delete(w.told, key) }))
+		cmds = append(cmds, m.mailNotReady(it, why, func(w *watch) { delete(w.told, key) }))
+	}
+	for key := range w.gone {
+		if !listed[key] {
+			m.setGone(key, false)
+		}
 	}
 	for key := range w.since {
 		if !seen[key] {
@@ -164,6 +186,18 @@ func (m *Model) watchCmd() tea.Cmd {
 			func(w *watch) { w.stalled = false }))
 	}
 	return tea.Batch(cmds...)
+}
+
+// mailNotReady tells herr-nilsson why the user cannot act on it (mailNilsson).
+func (m *Model) mailNotReady(it nilsson.Waiting, why string, undo func(*watch)) tea.Cmd {
+	where := ""
+	if it.Tab != "" {
+		where = fmt.Sprintf(" (tab %q)", it.Tab)
+		if it.Machine != "" {
+			where = fmt.Sprintf(" (tab %q on %s)", it.Tab, it.Machine)
+		}
+	}
+	return m.mailNilsson(fmt.Sprintf("not ready in Waiting on you: %q%s: %s", waitAction(it), where, why), undo)
 }
 
 // closeIfMerged closes the tab of l's done session once its PR merged, looking

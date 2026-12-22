@@ -68,6 +68,8 @@ else
 fi
 ws=$(jq -r --arg me "$me" --arg old "$old" '[.result.agents[] | select(.name == $me or .name == $old) | .workspace_id][0] // empty' <<<"$agents")
 live=$(jq -c --arg ws "$ws" '[.result.agents[] | select(.workspace_id == $ws) | .name // empty]' <<<"$agents")
+# Under the lock every writer of the decisions file holds (tingfinn README, Board commands).
+exec 8>"$decisions.lock" && flock 8 || die "could not lock $decisions"
 if [ -e "$decisions" ]; then
   say "kept $decisions as it is"
 else
@@ -80,6 +82,7 @@ else
     mv "$decisions.tmp.$$" "$decisions" || die "could not write $decisions"
   say "wrote $decisions"
 fi
+exec 8>&-
 if [ -e "$sessions" ]; then
   say "kept $sessions as it is"
 else

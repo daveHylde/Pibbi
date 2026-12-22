@@ -251,8 +251,8 @@ func TestPingFileBesideDecisions(t *testing.T) {
 		"/x/board.json":         "/x/board.pings.json",
 		"":                      "",
 	} {
-		if got := pingsPath(in); got != want {
-			t.Errorf("pingsPath(%q) = %q, want %q", in, got, want)
+		if got := sidePath(in, ".pings.json"); got != want {
+			t.Errorf("sidePath(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
@@ -290,7 +290,7 @@ func TestPingItemShowsItsWait(t *testing.T) {
 // what waits is still pinged.
 func TestPingFileUnusable(t *testing.T) {
 	b := newPingBoard(t, schema)
-	if err := os.Mkdir(pingsPath(b.m.ov.decisions), 0o755); err != nil {
+	if err := os.Mkdir(sidePath(b.m.ov.decisions, ".pings.json"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	b.after(0)
