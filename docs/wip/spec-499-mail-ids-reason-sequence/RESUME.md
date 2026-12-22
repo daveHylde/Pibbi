@@ -23,7 +23,8 @@
 
 - In progress: #500 (branch `500-mail-ids-and-kinds`)
 - In progress: #503 (branch `503-closed-card-not-answered`)
-- In progress: #508 (branch `508-spec-footprint`)
+- Done: #508
+- In progress: #509 (branch `509-footprint-at-start`)
 
 ## Next
 
