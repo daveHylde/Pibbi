@@ -168,7 +168,7 @@ test("the retro-notes rule ships only with pibbi.retroNotes set to true or an ol
 test("every session sets sequence as a link and checks what a live change deletes before it (#506)", () => {
 	const body = CORE_RULES.find((rule) => rule.id === "live-changes")?.body ?? "";
 	for (const part of [
-		"Needed sequence → at once set a blocked-by link (reason commented on it) or PR merge order (herr-nilsson's: mail `decide:`); mail only points to it.",
+		"Needed sequence → at once set a blocked-by link (reason in a comment) or PR merge order; mail only points.",
 		"Right before a live change, recheck blockers and locks, preview deletes and replacements (plan, diff, dry run); unnamed by ticket or instruction → stop, report. No preview → say so first.",
 	])
 		expect(body.includes(part)).toBe(true);
