@@ -906,7 +906,8 @@ After a compaction, a herr-nilsson pane gets a reminder with its mail to
 re-read its skill and the ledger; other sessions get none.
 herr-nilsson's rules and pauses live in a standing orders file
 (`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that `capacity.sh`, and with
-it the dispatcher, holds on (`- pause:`), so a pause needs no mail.
+it the dispatcher, holds on (`- pause:`), so a pause needs no mail. The
+dispatcher tells each session it starts or restarts to read it first.
 `skills/pibbi/herr-nilsson/ci-watch.sh <pr>` waits for the checks of the PR's
 current head in the background (green only once every check and run on it has
 finished, red as soon as a check fails) and mails the pane that started it

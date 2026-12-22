@@ -111,7 +111,7 @@ Then add it to the decisions file's `adopted` (`name`, `tab`, `inbox` its name, 
 
 ## Standing orders
 
-The user's rules and a pause go in `<agent dir>/herr-nilsson/<owner_repo>.orders.md`, one `- rule: …` or `- pause: …` line each, never relayed one by one in a mail. You are its only writer: capacity.sh, and with it the dispatcher, holds all new work while a `- pause:` line stands; a rule that binds sessions you also mail to each running one once. Resume by deleting the pause line; a rule the user withdraws, delete too.
+The user's rules and a pause go in `<agent dir>/herr-nilsson/<owner_repo>.orders.md`, one `- rule: …` or `- pause: …` line each, never relayed one by one in a mail. You are its only writer: capacity.sh, and with it the dispatcher, holds all new work while a `- pause:` line stands; the dispatcher's kickoff tells each session it starts or restarts to read the file first, and a rule that binds sessions you also mail to each running one once. Resume by deleting the pause line; a rule the user withdraws, delete too.
 
 ## One at a time
 

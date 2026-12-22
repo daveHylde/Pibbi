@@ -370,7 +370,7 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 	// Communication follows the org chart: a session started for herr-nilsson never reaches past it to the user.
 	const body = prompt.body.replace(/\s+/g, " ");
 	assert.match(body, /A kickoff naming `herr-nilsson-<repo>` as your report target \(`started by the dispatcher for herr-nilsson-<repo>`, or herr-nilsson's own\) makes you its implementation session for this spec/);
-	assert.match(body, /First claim your inbox: `<mail> claim <your name>`, with `<mail>` the kickoff's absolute `mail\.sh` and `<your name>` your herdr agent name \(`spec<n>-owner`\)/);
+	assert.match(body, /First read the standing orders file the kickoff names, if it exists: its rules bind you\. Then claim your inbox: `<mail> claim <your name>`, with `<mail>` the kickoff's absolute `mail\.sh` and `<your name>` your herdr agent name \(`spec<n>-owner`\)/);
 	assert.match(body, /You mail herr-nilsson only `decide:`, `waiting:`, `stuck:` and `done:`, as `<mail> send herr-nilsson-<repo> 'from <your name>: …'`: `decide: …` with the options and your recommendation, in place of every question the skill would put to the user, open decisions included/);
 	assert.match(body, /Never ask the user and never notify them: no ask card/);
 	assert.match(body, /Ticket subagents bring their questions back to you in their result; answer what is within the spec, pass the rest up/);
@@ -392,7 +392,7 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 
 test("/implement-spec's session owns its PR: it runs the ready gate, waits on decided:, verifies, fixes a pull and cleans up after merged", () => {
 	const body = flat(prompts().get("implement-spec")!.body);
-	assert.match(body, /Once its CI is green \(CI waits\), run the ready gate from the integration worktree, `<gate> <pr>` \(Pibbi's `skills\/pibbi\/merge-train\/ready-gate\.sh`; its outcomes and exit codes are in `merge-train` § The ready gate\)/);
+	assert.match(body, /Once its CI is green \(CI waits\), read the standing orders again, then run the ready gate from the integration worktree, `<gate> <pr>` \(Pibbi's `skills\/pibbi\/merge-train\/ready-gate\.sh`; its outcomes and exit codes are in `merge-train` § The ready gate\)/);
 	assert.ok(fs.existsSync(path.join(PACKAGE_ROOT, "skills", "pibbi", "merge-train", "ready-gate.sh")), "the gate the prompt names exists");
 	assert.match(flat(fs.readFileSync(path.join(PACKAGE_ROOT, "skills", "pibbi", "merge-train", "SKILL.md"), "utf8")), /### The ready gate/);
 	assert.match(body, /`queued` \(exit 0\) → end your turn; the train reports back/);

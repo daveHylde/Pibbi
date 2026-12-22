@@ -115,6 +115,19 @@ test("dispatch.sh starts the next plan item on go: a tab labelled #<n> <short>, 
 	assert.deepEqual(o.inbox(), []);
 });
 
+test("dispatch.sh tells a new and a restarted session to read the standing orders first, naming the file before it exists too", () => {
+	const o = org();
+	const orders = o.decisions.replace(".decisions.json", ".orders.md").replaceAll(".", "\\.");
+	const kickoff = () => o.herdr().filter((c) => c.startsWith("agent prompt")).at(-1)!;
+	const first = (n: number) => new RegExp(`^agent prompt spec${n}-owner .*: first read the standing orders in ${orders} if it exists \\([^)]*\\), then run \\S+/mail\\.sh claim spec${n}-owner`);
+	o.set({ plan: ["Snapshot view (#12)"] });
+	assert.equal(o.run().code, 0);
+	assert.match(kickoff(), first(12));
+	assert.equal(o.run().code, 0); // spec12-owner is not among the live agents: restarted
+	assert.equal(o.herdr().filter((c) => c.startsWith("agent prompt spec12-owner")).length, 2);
+	assert.match(kickoff(), first(12));
+});
+
 test("dispatch.sh labels a tab #<n> alone with no short or title, and skips a short that is not a string", () => {
 	const o = org();
 	o.set({ kids: [{ name: "spec60-owner", role: "implementation", issue: 60, state: "working" }], prs: [{ number: 61, headRefName: "spec/60-x", state: "OPEN" }] });

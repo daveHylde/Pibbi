@@ -17,7 +17,8 @@
 #     open issue blocking it (its `blocked_by` dependencies; unreadable, it waits for the next round). A start is a
 #     tab in the repo's workspace labelled `#<n> <short>` (the plan item's `short`, else the first 3 words of its title,
 #     else of the session's; the session's `tab` is set to it), `herdr agent start spec<n>-owner` in it and the kickoff
-#     prompt; the session then claims its own inbox, spec<n>-owner. A `plan` entry whose `item` is not a string is
+#     prompt; the session first reads herr-nilsson's standing orders (<owner_repo>.orders.md beside the decisions file),
+#     if any, then claims its own inbox, spec<n>-owner. A `plan` entry whose `item` is not a string is
 #     skipped.
 #   - A failed start is mailed to herr-nilsson, and the item stays on `plan`, retried after DISPATCH_RETRY_S (600).
 # It is the only writer of the sessions file (schema: tingfinn/README.md, The board files), rewritten whole (a temp
@@ -74,8 +75,8 @@ tell() {
 }
 
 kickoff() { # kickoff N: the brief of spec N's implementation session
-  local name="spec$1-owner"
-  printf '%s' "/implement-spec $1 — started by the dispatcher for $notify: first run $mail claim $name, your inbox; you report to $notify with $mail send $notify 'from $name: …'; never ask the user. Past ~130k context Pibbi's inbox extension prompts you: hand off to a fresh session at your next natural stop (RESUME.md); a ticket subagent past it returns at its next natural stop with what is left, and a fresh one takes that over. Review once, with verify_gate: no review subagent per ticket or per fix"
+  local name="spec$1-owner" orders=${decisions%.decisions.json}.orders.md
+  printf '%s' "/implement-spec $1 — started by the dispatcher for $notify: first read the standing orders in $orders if it exists (its rules bind you; read it again before you queue a merge), then run $mail claim $name, your inbox; you report to $notify with $mail send $notify 'from $name: …'; never ask the user. Past ~130k context Pibbi's inbox extension prompts you: hand off to a fresh session at your next natural stop (RESUME.md); a ticket subagent past it returns at its next natural stop with what is left, and a fresh one takes that over. Review once, with verify_gate: no review subagent per ticket or per fix"
 }
 
 start() { # start N WS LABEL: tab LABEL, agent and kickoff for spec N's session in workspace WS; 0 on success, else mails why
