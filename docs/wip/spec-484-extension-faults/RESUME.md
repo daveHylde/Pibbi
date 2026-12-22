@@ -21,7 +21,8 @@ Resumed for the night run (orders: open no card for David, `decide:` to herr-nil
 
 Orders from herr-nilsson (2026-12-22, evening):
 - Before the ready gate, compare what the verify gate's reviewers were given with `git diff --shortstat origin/main...HEAD` (#517). "No changes" or a smaller diff counts as not reviewed: start the reviewers by hand on the whole diff and fix what they find.
-- Outside `heavy`, run only the test files you change, one run at a time, `--test-concurrency=2`; full runs only through `heavy`. Tell every ticket subagent.
+- Every test run, a single file too, goes through `heavy`, one at a time per session, subagents included, `--test-concurrency=2`; only typecheck and lint run bare. Tell every ticket subagent.
+- No `pi update`, no restart of another session, also not after the merge: only herr-nilsson-pibbi installs (a Jobbi session holds a production key only in memory).
 
 Known limits of #431: a JSON value holding ` -p` may swallow the next key and show its value (read from the pattern, untested); `grep 'key: ' …` is masked to the end of the line. Filed outside the spec: #495.
 
