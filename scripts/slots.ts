@@ -3,12 +3,20 @@
  * The slot command: what this machine may run at once (GLOSSARY.md). Only free slots decide; CPU, memory and AI usage
  * are never read (docs/adr/0001-slots-decide-not-machine-load.md). Extensions import the exported functions.
  *
- *   slots.ts status [--json]      used and total spec, agent and heavy slots, and the limit on unfinished specs
+ *   slots.ts status [--json]                      used and total spec, agent and heavy slots, and the limit on
+ *                                                 unfinished specs
+ *   slots.ts claim <spec|agent> --pid <n> --id <s>    take a slot for the holder; exits 3 at once when none is free
+ *   slots.ts release <spec|agent> --pid <n> --id <s>  give it back
+ *
+ * A holder is a living process and an id, so one process can hold a slot for each of its agents. The slot is free when
+ * the holder releases it or its process ends, however it ends. Claiming a slot the holder has takes no second one.
+ * The store, shared by every repo, is `${XDG_STATE_HOME:-~/.local/state}/slots/`; every change happens under its flock.
  *
  * The numbers come from the machine file, `${XDG_CONFIG_HOME:-~/.config}/slots/<hostname>.json`, or the file
  * SLOTS_MACHINE_FILE names: {"spec": 10, "agent": 24, "heavy": 3, "unfinishedSpecs": 20}. No file: DEFAULTS.
  */
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 
@@ -26,11 +34,22 @@ export interface Status {
 	unfinishedSpecs: { limit: number };
 }
 
+export type Kind = "spec" | "agent";
+
+export interface Holder {
+	pid: number;
+	id: string;
+}
+
+/** A taken slot. `start` is the process's start time, so another process that later gets the PID holds nothing. */
+type Slot = Holder & { kind: Kind; start: string };
+
 type Env = NodeJS.ProcessEnv;
 
 /** The laptop's numbers. */
 const DEFAULTS: Machine = { spec: 5, agent: 12, heavy: 2, unfinishedSpecs: 10 };
-const USAGE = "usage: slots.ts status [--json]";
+const FULL = 3;
+const USAGE = "usage: slots.ts status [--json] | claim|release <spec|agent> --pid <n> --id <s>";
 
 export function machine(env: Env = process.env): Machine {
 	const file = env.SLOTS_MACHINE_FILE || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "slots", `${hostname()}.json`);
@@ -48,11 +67,75 @@ export function machine(env: Env = process.env): Machine {
 	}
 }
 
+/** The start time of a running process (/proc/<pid>/stat, field 22); undefined once it has ended, collected or not. */
+function startTime(pid: number): string | undefined {
+	let stat: string;
+	try {
+		stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+	} catch {
+		return undefined;
+	}
+	const [state, ...fields] = stat.slice(stat.lastIndexOf(")") + 2).split(" "); // the name before ")" may hold spaces
+	return state === "Z" || state === "X" ? undefined : fields[18];
+}
+
+const storeDir = (env: Env) => join(env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "slots");
+
+/** The slots whose holder still runs. */
+function taken(env: Env): Slot[] {
+	let text: string;
+	try {
+		text = readFileSync(join(storeDir(env), "slots.json"), "utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+		throw error;
+	}
+	return (JSON.parse(text) as Slot[]).filter((slot) => startTime(slot.pid) === slot.start);
+}
+
+/** Changes the store with no other process in between: util-linux `flock` locks our open file until we close it. */
+function change<T>(env: Env, edit: (slots: Slot[]) => { slots: Slot[]; result: T }): T {
+	const dir = storeDir(env);
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const lock = openSync(join(dir, "lock"), "a");
+	try {
+		const flock = spawnSync("flock", ["-w", "30", "3"], { stdio: ["ignore", "ignore", "inherit", lock] });
+		if (flock.status !== 0) throw new Error(`could not lock ${dir}`);
+		const { slots, result } = edit(taken(env));
+		const file = join(dir, "slots.json");
+		writeFileSync(`${file}.new`, JSON.stringify(slots));
+		renameSync(`${file}.new`, file); // a reader never sees half a file
+		return result;
+	} finally {
+		closeSync(lock);
+	}
+}
+
+const same = (slot: Slot, kind: Kind, holder: Holder) => slot.kind === kind && slot.pid === holder.pid && slot.id === holder.id;
+
+/** Takes a slot for the holder; false when none is free. */
+export function claim(kind: Kind, holder: Holder, env: Env = process.env): boolean {
+	const start = startTime(holder.pid);
+	if (!start) throw new Error(`no running process ${holder.pid}`);
+	const total = machine(env)[kind];
+	return change(env, (slots) => {
+		if (slots.some((slot) => same(slot, kind, holder))) return { slots, result: true };
+		if (slots.filter((slot) => slot.kind === kind).length >= total) return { slots, result: false };
+		return { slots: [...slots, { kind, pid: holder.pid, id: holder.id, start }], result: true };
+	});
+}
+
+export function release(kind: Kind, holder: Holder, env: Env = process.env): void {
+	change(env, (slots) => ({ slots: slots.filter((slot) => !same(slot, kind, holder)), result: undefined }));
+}
+
 export function status(env: Env = process.env): Status {
 	const total = machine(env);
+	const slots = taken(env);
+	const used = (kind: Kind) => slots.filter((slot) => slot.kind === kind).length;
 	return {
-		spec: { used: 0, total: total.spec },
-		agent: { used: 0, total: total.agent },
+		spec: { used: used("spec"), total: total.spec },
+		agent: { used: used("agent"), total: total.agent },
 		heavy: { used: 0, total: total.heavy },
 		unfinishedSpecs: { limit: total.unfinishedSpecs },
 	};
@@ -69,8 +152,29 @@ function main(args: string[]): number {
 		}
 		return 0;
 	}
+	const [kind, ...flags] = rest;
+	const given = new Map([
+		[flags[0], flags[1]],
+		[flags[2], flags[3]],
+	]);
+	const holder = { pid: Number(given.get("--pid")), id: given.get("--id") ?? "" };
+	if ((command === "claim" || command === "release") && (kind === "spec" || kind === "agent") && flags.length === 4 && holder.pid > 0 && holder.id) {
+		if (command === "release") release(kind, holder);
+		else if (!claim(kind, holder)) {
+			console.error(`slots: no free ${kind} slot`);
+			return FULL;
+		}
+		return 0;
+	}
 	console.error(USAGE);
 	return 2;
 }
 
-if (import.meta.main) process.exitCode = main(process.argv.slice(2));
+if (import.meta.main) {
+	try {
+		process.exitCode = main(process.argv.slice(2));
+	} catch (error) {
+		console.error(`slots: ${(error as Error).message}`);
+		process.exitCode = 1;
+	}
+}
