@@ -8,9 +8,9 @@ Owner: herdr agent `spec356-owner`, started by the dispatcher for herr-nilsson-p
 
 ## State
 
-- In progress: #356 (second implementer started from the committed failing tests)
+- Done: #356 (merged; check:diff passed through heavy on its branch)
 - In progress: #451 (cause found, bridge fix filed as daveHylde/dotfiles#7; Pibbi part not built yet)
-- Todo: #432 (after #356)
+- In progress: #432 (implementer started, branch `432-own-handoff-note`)
 - Out of scope: #458 stays open, David has to be grilled on it; timer facts are in a comment there
 
 ## #356: where it stopped
@@ -46,4 +46,4 @@ The claude-bridge freezes its tool list when a query starts, and one query lasts
 
 ## Next
 
-Implementer finishes #356 on its branch, then #432, then #451. The PR must not close #458. Keep the nilsson-inbox.ts edit small; merge main in again after PR #471 (#463) lands.
+#432, then #451. The PR must not close #458. Keep the nilsson-inbox.ts edit small; merge main in again after PR #471 (#463) lands.
