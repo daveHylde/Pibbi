@@ -499,7 +499,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					const step = (id: string) => next.steps.find((s) => s.id === id)!;
 					const answer = await askFix(ask, step(op.after), step(op.step.id.trim()));
 					if (answer.choice === STOP) return stop(`The user stopped the wizard at step ${op.after}${answer.said ? `, saying: "${answer.said}"` : ""}.`);
-					if (!isYes(answer)) return text(`The fix step is not added and nothing runs. ${words(answer, "No answer: ask the user how to go on.")}`);
+					if (!isYes(answer)) return text(`The fix step is not added and nothing runs. ${words(answer)}`);
 					writePlan(planFile, next);
 					return text(`The user accepted fix step ${op.step.id.trim()}: run it now, without asking again.\n${renderPlan(next)}${await sync(ctx)}`);
 				}
@@ -526,7 +526,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				}
 				if (op.op === "approve") {
 					const answer = await askYesNo(ask, `Approve this wizard plan?\n\n${renderPlan({ ...next, approved: undefined }).trim()}`, "The first step starts. A step that asks you first still does.", "Nothing runs. Or type what to change.");
-					if (!isYes(answer)) return text(`The plan is not approved. ${words(answer, "Ask the user what to change.")} Redraft it with op set.`);
+					if (!isYes(answer)) return text(`The plan is not approved. ${words(answer, "Ask the user what to change.")}${answer.choice || answer.said ? " Redraft it with op set." : ""}`);
 				}
 				writePlan(planFile, next);
 				return text(renderPlan(next) + (await sync(ctx)));

@@ -1,13 +1,15 @@
 import { formatAnswerScalar } from "./format-answer.ts";
 import type { QuestionAnswer, QuestionnaireResult, QuestionParams } from "./types.ts";
 
-export const DECLINE_MESSAGE = "User declined to answer questions";
+// Pibbi fork: a closed card says nothing about what the user wants
+export const CLOSED_MESSAGE =
+	"The card was closed without an answer. This is neither a yes nor a no: record no decision, and do nothing that needed the answer.";
 export const ENVELOPE_PREFIX = "User has answered your questions:";
 export const ENVELOPE_SUFFIX = "You can now continue with the user's answers in mind.";
 
 /**
  * Map a `QuestionnaireResult` (or null/cancelled) to the LLM-facing tool envelope.
- * Pure of `(result, params)`; cancelled and "no segments" both fall to `DECLINE_MESSAGE`
+ * Pure of `(result, params)`; cancelled and "no segments" both fall to `CLOSED_MESSAGE`
  * so the model sees a single canonical "didn't answer" signal regardless of why.
  * "No segments" means no answers AND no global note — the `global note:` segment is
  * pushed before the zero-segments check, so a note-bearing submit with zero answers
@@ -18,9 +20,9 @@ export const ENVELOPE_SUFFIX = "You can now continue with the user's answers in 
  */
 export function buildQuestionnaireResponse(result: QuestionnaireResult | null | undefined, params: QuestionParams) {
 	if (!result || result.cancelled) {
-		// Decline text stays canonical even when a global note rides the cancelled result;
+		// The text stays canonical even when a global note rides the cancelled result;
 		// the note survives in `details` (like partial `answers`) for replay consumers.
-		return buildToolResult(DECLINE_MESSAGE, {
+		return buildToolResult(CLOSED_MESSAGE, {
 			answers: result?.answers ?? [],
 			cancelled: true,
 			...(result?.globalNote && result.globalNote.length > 0 ? { globalNote: result.globalNote } : {}),
@@ -35,7 +37,7 @@ export function buildQuestionnaireResponse(result: QuestionnaireResult | null | 
 	}
 	const hasGlobalNote = result.globalNote !== undefined && result.globalNote.length > 0;
 	if (segments.length === 0 && !hasGlobalNote) {
-		return buildToolResult(DECLINE_MESSAGE, { answers: result.answers, cancelled: true });
+		return buildToolResult(CLOSED_MESSAGE, { answers: result.answers, cancelled: true });
 	}
 	if (unanswered.length > 0) segments.push(buildUnansweredSegment(unanswered, params));
 	// Global note rides after the per-question segments: raw multiline echo (no

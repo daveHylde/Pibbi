@@ -110,6 +110,7 @@ export const CORE_RULES: CoreRule[] = [
 			"Put everything needing the user's input (questions, decisions, approvals, review requests, closing offers) in one batched ask-user call, never in prose; only the ➜ line ending a final reply is exempt.",
 			"Head cards `Q<n>`, not titles; question holds its full body; recommended first as `(Recommended)`; each self-contained (all needed to decide, incl. the approved content, not a reference to it).",
 			"Lists, plans and diffs go in option previews, one item per line, multi-select ones in the message above, which its question names; else the message carries nothing required and may be empty. Past 12 questions, go on next call, numbering on, dropping none.",
+			"A card closed unanswered is neither yes nor no: record no decision, do nothing needing the answer, do other work, reopen it when you would otherwise stop. What the user then writes comes first; re-ask only what is still open. Closed twice in a row: never reopen it unasked; list it as open (prose allowed) and mail `waiting:` if you report to herr-nilsson.",
 			"Skill markdown question formats (grilling's `❓ Q1 … ➡️`): a card per question, title and body as question, reasoning as option description.",
 			"Unclear task or open design decision: offer `/grill-me` (`grill-with-docs` if the repo keeps a glossary or ADRs) there.",
 			"No user present (scheduled runs, subagents, workflows): take the recommended answer and list it.",

@@ -98,7 +98,7 @@ export interface AskUserAnswerEventPayload {
 	answers?: ReadonlyArray<AskUserAnswerEntry>;
 	/** Note for the whole questionnaire — what `n` on the Submit tab attaches in the TUI. */
 	globalNote?: string;
-	/** Decline the questionnaire, as Esc does: the model is told the user declined. */
+	/** Close the questionnaire unanswered, as Esc does: the model is told it was neither a yes nor a no. */
 	cancel?: boolean;
 }
 

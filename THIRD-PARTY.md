@@ -132,7 +132,7 @@ to the first. So the only way to draw the card in Pibbi's layout is to own the
 card. Card interaction — keys, notes, collapse, custom answers, the submit tab —
 is upstream's code, untouched.
 
-### The twelve local patches
+### The thirteen local patches
 
 - **P1 — the card is a full-width band** (`presentation.ts`,
   `ask-user-question.ts`, `view/card-band.ts` new, `view/option-marker.ts`).
@@ -224,6 +224,10 @@ is upstream's code, untouched.
 - **P12 — a preview never drops a row of code** (`view/components/preview/markdown-content-cache.ts`):
   the fence rows are marked by the theme and dropped by that mark; upstream drops every
   row that starts with three backticks, which a wrapped line of code may do.
+- **P13 — a closed card is no answer, not a no** (`tool/response-envelope.ts`):
+  Esc, an outside `cancel` and a submit with nothing in it say the card was closed
+  without an answer and is neither a yes nor a no. Upstream says `User declined to
+  answer questions`, which a session recorded as the user's no.
 
 A machine that also has the npm package installed keeps the npm card: Pi keeps
 the first registration, and packages load in settings order. `/pibbi doctor`
@@ -241,7 +245,7 @@ npm pack @juicesharp/rpiv-ask-user-question@$V            # → juicesharp-rpiv-
 tar -xzf juicesharp-rpiv-ask-user-question-$V.tgz         # → package/
 rm -rf vendor/rpiv-ask-user-question                      # the whole tree, patches included
 mv package vendor/rpiv-ask-user-question                  # keep locales/, docs/, LICENSE
-# re-apply P1–P12 above by hand; open-request.ts, view/option-marker.ts and view/card-band.ts are new and keep their Pibbi headers
+# re-apply P1–P13 above by hand; open-request.ts, view/option-marker.ts and view/card-band.ts are new and keep their Pibbi headers
 npm install --no-audit --no-fund                          # its deps may have moved
 node -e 'const fs=require("fs"),f="package-lock.json";fs.writeFileSync(f,JSON.stringify(JSON.parse(fs.readFileSync(f,"utf8")),null,"\t")+"\n")'
                                                           # npm re-indents the lockfile; back to tabs

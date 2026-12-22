@@ -381,7 +381,7 @@ async function mountQuestionnaire(config: {
 
 /**
  * A TUI questionnaire ALWAYS resolves a QuestionnaireResult (cancel included), so
- * `undefined` uniquely means "host cannot render", never "user declined". RPC builds
+ * `undefined` uniquely means "host cannot render", never "the user closed it". RPC builds
  * that predate ctx.mode land here: run the dialog walker when the host has the
  * primitives; otherwise tell the model the user never saw the questions.
  */

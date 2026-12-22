@@ -4,6 +4,7 @@
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { ASK_USER_OPEN_EVENT, RPC_PREVIEW_CHARS, type AskUserOpenRequest } from "../../vendor/rpiv-ask-user-question/open-request.ts";
+import { CLOSED_MESSAGE } from "../../vendor/rpiv-ask-user-question/tool/response-envelope.ts";
 import type { Step } from "./plan.ts";
 
 interface Option {
@@ -13,7 +14,7 @@ interface Option {
 	preview?: string;
 }
 
-/** The option the user took, and what they wrote: instead of an option, or as a note on it. Both unset: dismissed. */
+/** The option the user took, and what they wrote: instead of an option, or as a note on it. Both unset: closed without an answer. */
 export interface Answer {
 	choice?: string;
 	said?: string;
@@ -54,7 +55,7 @@ export async function ask(pi: ExtensionAPI, ctx: ExtensionContext, toolCallId: s
 export const isYes = ({ choice, said }: Answer): boolean => (choice ? choice === "Yes" && !said : /^(yes|ja)[.!]?$/i.test(said?.trim() ?? ""));
 
 /** What the agent is told after an answer that is not a plain yes. */
-export const words = ({ choice, said }: Answer, otherwise: string): string => (said ? `The user answered${choice ? ` "${choice}" with a note` : ""}: "${said}". Act on that, then ask again if it is still needed.` : otherwise);
+export const words = ({ choice, said }: Answer, otherwise = ""): string => (said ? `The user answered${choice ? ` "${choice}" with a note` : ""}: "${said}". Act on that, then ask again if it is still needed.` : choice ? otherwise : CLOSED_MESSAGE);
 
 /** What `wizard_run` is about to run. */
 export interface Run {

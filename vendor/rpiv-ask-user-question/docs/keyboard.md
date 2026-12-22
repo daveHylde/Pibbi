@@ -76,7 +76,7 @@ review uses the same label.
 On the Submit tab, `n` opens the global note editor instead — one note covering the whole
 questionnaire. It lives outside every answer, so it survives tab switches and never marks
 a question as answered; it reaches the model as `global note: <text>`, and submitting with
-nothing but a global note still returns an answered result rather than a decline.
+nothing but a global note still returns an answered result rather than a card closed without an answer.
 
 Inside the editor, `Shift+Enter` inserts a newline, while `Esc` and `Enter` close it; other
 keystrokes edit the buffer, so `n` types an `n`. Pasted line breaks are preserved.
