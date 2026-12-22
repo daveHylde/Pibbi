@@ -173,6 +173,18 @@ test("roleReminder names herr-nilsson's skill, the standing orders and the repo'
 	assert.match(roleReminder("herr-nilsson-x")!, /skills\/pibbi\/herr-nilsson\/SKILL\.md/);
 });
 
+test("roleReminder says what pages.sh finds wrong with the ledger and the standing orders, and nothing when they are fine", () => {
+	const agent = tmpState();
+	const file = (name: string) => path.join(agent, "herr-nilsson", name);
+	fs.mkdirSync(file(""));
+	fs.writeFileSync(file("o_x.md"), "- a\n");
+	const remind = () => roleReminder("herr-nilsson-x", { PI_CODING_AGENT_DIR: agent })!;
+	assert.match(remind(), /then continue\.$/);
+	fs.writeFileSync(file("o_x.md"), "x".repeat(9000));
+	fs.writeFileSync(file("o_x.orders.md"), "- rule: old (until 2020-01-01)\n");
+	assert.match(remind(), /then continue\.\n\npages\.sh check [^\n]*\no_x\.md is 9000 bytes, over 8192\no_x\.orders\.md line 1 expired on 2020-01-01: - rule: old \(until 2020-01-01\)$/);
+});
+
 test("Pi refuses prompts while it compacts: mail waits until the compaction ends, then comes with herr-nilsson's reminder only", async () => {
 	const state = tmpState();
 	const agent = tmpState();

@@ -52,10 +52,8 @@ open in #399.
 
 ## State
 
-- Landed: #409, #410, #411, #423, #422, #424, #417, #425, #412, #426, #414, #418, #413, #419
+- Landed: #409, #410, #411, #423, #422, #424, #417, #425, #412, #426, #414, #418, #413, #419, #416
 - In progress: #415 (worktree `Pibbi.415-digest`, subagent running)
-- In progress: #416 (worktree `Pibbi.416-short-ledger`, subagent running). Already on the spec branch: the 80k limit and the
-  reminder naming the orders. The owner makes the #426 demo meanwhile.
 
 ## Next
 
@@ -79,3 +77,19 @@ can go).
 David's yes (#426 demo, #416 orders): session `ask-408` in tab `ask #408` holds the card and mails spec408-owner `done:`. The demo is `~/.local/state/spec408/demo426/run.sh`, running in tab `board demo #426`; close that tab after his answer. PR #421 merges only after his yes to #426.
 
 `spec437-owner` builds #437 (slots and ordering) on top of this branch and will mail about `capacity.sh` and `dispatch.sh`. Mail it every time this branch moves (each ticket merge, the merge of main, the merge of #421). #444 and #445 wait for #408.
+
+David said yes to both (22 Dec): merge #426, use the short orders list; herr-nilsson has it live already. #421 does not wait for #434. After the merge: mail herr-nilsson and spec437-owner, and tell herr-nilsson that its ledger (130 KB, limit 8 KB) and one order line (621 bytes, limit 500) fail `pages.sh check`; `pages.sh put` fixes both.
+
+Model rule (David, 22 Dec): every ticket implementation and every fix, the final review's included, goes to a subagent with model `claude-bridge/claude-sonnet-5-6`. The owner session (Opus 5.6) holds the spec, merges and checks; it writes no ticket code itself.
+
+Right after #421 merges, not inside it: build https://github.com/daveHylde/Pibbi/issues/460 (implementers run on the profile's standard tier) as a small PR of its own on main, on Sonnet 5.6. Merged and installed: mail herr-nilsson `done:`. This file is deleted before the merge, so the issue holds the same order.
+
+## Handoff, 22 December 15:10
+
+Order of work now:
+
+1. **#415** (branch `415-digest`, builder `610e30ea-8374-4ac`): rebased on #416, its last `check:diff` waits for a heavy slot (`/tmp/s408/415-check.log`). Then merge it here, check, push, mail spec437-owner that the board code and `herr-nilsson/*.md` are free.
+2. **Ship #421**: `verify_gate` alone on this worktree; compare its files and lines with `git diff --stat origin/main...HEAD` (#3309). Fixes go to Sonnet 5.6, then the gate again. PR body draft: `~/.local/state/spec408/body.md`. Delete `docs/wip/spec-408-nilsson-in-control`, take in main, mark ready, green CI, ready gate. No wait for #434. Mail herr-nilsson and spec437-owner once merged.
+3. **#461** (mail in the user's input field), BEFORE #460: worktree `Pibbi.461-inbox-never-in-editor`, builder prompt `~/.local/state/spec408/461.prompt.md`, model `claude-bridge/claude-sonnet-5-6`. Start it as soon as `CAPACITY_RESERVE_PCT=0 capacity.sh --ticket` says go, also before #421 has merged. Its PR opens on main after #421 merges (`git rebase --onto origin/main spec/408-nilsson-in-control`).
+4. **#460** (implementers run on the standard tier), own PR on main, Sonnet 5.6.
+5. Merged and installed: mail herr-nilsson `done:` for #461 and #460, each. Then clean up the worktrees.

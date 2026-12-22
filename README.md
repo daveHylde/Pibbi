@@ -862,6 +862,25 @@ A switch repoints the link atomically, then reloads Pi (as `/reload` does) so th
 account takes effect now. Tokens are never read: only the email in each profile's
 `.claude.json`.
 
+**Auto-swap near the usage limit.** List the accounts to swap between in
+`~/.pi/agent/settings.json`; without the setting it is off:
+
+```json
+{ "pibbi": { "accountSwap": { "accounts": ["me@work.no", "bot@work.no"], "atPercent": 98 } } }
+```
+
+Every minute, a session on the claude-bridge checks the active account. At `atPercent`
+(default 98) of its 5-hour or 7-day limit, it switches to the next listed account with room
+left. If none has room, it stays. Accounts not listed are never left or picked. Usage comes
+from the cache files the claude-bridge footer keeps in `~/.pi/agent/tmp/`, refreshed about
+every 5 minutes, so heavy use can still reach the limit first.
+
+An auto-swap does not reload Pi. A running turn finishes on the old account and each
+session's next turn uses the new one, with its full history. A session that hit the limit, before
+or after the switch, continues within a minute instead of waiting for the reset. This holds for
+sessions started or reloaded with this version: an older one that is mid-turn at a switch can lose
+part of its history.
+
 ## Sessions
 
 `/sessions` is a resume picker for the main sessions of the current folder.
@@ -899,8 +918,9 @@ In a pane that claimed a `herr-nilsson-<repo>` inbox,
 and `edit`/`write` outside `~/.pi/agent/herr-nilsson/`, and stops a bash command
 after 30 seconds, whatever timeout it asked for. He only orchestrates: long
 steps run in the background and mail him, other work goes to a subagent or a new
-session. Other panes and his subagents are untouched; files a bash command
-writes are not checked.
+session. After an `edit` or `write` of his ledger or standing orders, the result
+says what `pages.sh check` finds wrong with them. Other panes and his subagents
+are untouched; files a bash command writes are not checked.
 
 ### Session inboxes
 
@@ -918,6 +938,16 @@ target has no inbox falls back to `herdr agent prompt`.
 No model turn polls, and an idle pane is never woken: only mail starts a turn.
 After a compaction, a herr-nilsson pane gets a reminder with its mail to
 re-read its skill, the standing orders and the ledger; other sessions get none.
+Each fits in one read. The skill is a short core that says when to read each of
+the parts beside it. The ledger and the orders are at most 8 KB each, a rule at
+most 500 bytes, and a temporary rule ends in `(until YYYY-MM-DD)` or
+`(until YYYY-MM-DD, or <event>)`. `skills/pibbi/herr-nilsson/pages.sh check
+<board base>` reports what breaks a limit and each rule past its end date
+(`<board base>` is `~/.pi/agent/herr-nilsson/<owner_repo>`); it runs after each
+edit of either file and with the reminder. `pages.sh put <board base>
+ledger|orders <draft>` replaces one with a shorter text, moving every line it
+drops to an archive beside it first (`<owner_repo>.archive.md`,
+`<owner_repo>.orders.archive.md`), which is searched, never read whole.
 herr-nilsson's rules and pauses live in a standing orders file
 (`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that `capacity.sh`, and with
 it the dispatcher, holds on (`- pause:`), so a pause needs no mail. A spec you
