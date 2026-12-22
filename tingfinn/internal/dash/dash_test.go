@@ -670,7 +670,7 @@ func TestDashDanglingPRs(t *testing.T) {
 	}
 	m.ov.doc.Owners = map[int]string{44: "spec7-owner"}
 	m.ovRebuild()
-	if s := screenText(m); strings.Contains(s, "! #44") || !strings.Contains(s, "#44 Orphan       ready   to be queued") {
+	if s := screenText(m); strings.Contains(s, "! #44") || !strings.Contains(s, "#44 Orphan       ready   the ready gate: safe-only") {
 		t.Errorf("owners entry not shown:\n%s", s)
 	}
 	// The merge train's order: the owners entry comes before an adopted session listing the PR.
@@ -690,7 +690,7 @@ func TestDashDanglingPRs(t *testing.T) {
 	m.ov.doc.Kids[2].PR = 0
 	m.ov.doc.Waiting = append(m.ov.doc.Waiting, nilsson.Waiting{Tab: "herr-nilsson-r", What: "close #44?", PR: 44})
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "  #44 Orphan       ready   to be queued") {
+	if s := screenText(m); !strings.Contains(s, "  #44 Orphan       ready   the ready gate: safe-only") {
 		t.Errorf("waiting item does not own its PR:\n%s", s)
 	}
 	m.ov.doc = nil

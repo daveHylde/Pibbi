@@ -374,14 +374,15 @@ func (m *Model) prOwner(n int, queued, held bool) string {
 	return ""
 }
 
-// onTrain reports whether PR n is in the merge train's queue, running or not.
-func (m *Model) onTrain(n int) bool {
+// onTrain reports whether PR p is in the merge train's queue. A stopped train's
+// queue is as it was left: a PR whose auto-merge went off since is not in it.
+func (m *Model) onTrain(p gh.OpenPR) bool {
 	t := m.ov.train
-	if t == nil {
+	if t == nil || !t.Running && !p.AutoMerge {
 		return false
 	}
 	for _, c := range t.Queue {
-		if c.PR == n {
+		if c.PR == p.Number {
 			return true
 		}
 	}
@@ -682,7 +683,7 @@ func (m *Model) offTrainRows(b *ovBuilder) {
 		why = "queued, not in the train's queue"
 	}
 	for _, p := range m.ov.prs {
-		if p.AutoMerge && !m.onTrain(p.Number) {
+		if p.AutoMerge && !m.onTrain(p) {
 			b.item(ovRow{key: fmt.Sprintf("auto:%d", p.Number), pr: p.Number, queued: true},
 				fmt.Sprintf("#%d %s · %s", p.Number, p.Title, why))
 		}

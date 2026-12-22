@@ -90,9 +90,9 @@ about 90 columns the cards sit side by side (one to a row when very narrow) with
   Then one line per PR: its place in the train (else a red `!` when nobody owns it, else `⏸` when a hold covers it),
   number, short title, stage, what it waits for now, and how long it has waited; a yellow `⧗` marks the longest wait
   in the bottleneck stage. The train's queue comes first in its order, then the rest by stage, closest to merging first
-  and the longest wait first within one: `merging` (next in the train, green and up to date), `queued`, `ready`, `held`
+  and the longest wait first within one: `merging` (queued, and GitHub can merge it now), `queued`, `ready`, `held`
   (only a hold is left), `CI <done>/<total>` (skipped checks left out), `review` (a review, open threads, or you, for
-  `needs-human`), `fix` (conflicts or failed CI) and `draft`. Held PRs and drafts are dimmed. Holds are the `- hold:`
+  `needs-human` on it or its issue), `fix` (conflicts or failed CI) and `draft`. Held PRs and drafts are dimmed, and a held one always gives the reason. Holds are the `- hold:`
   lines of herr-nilsson's standing orders, matched as `ready-gate.sh` does; a PR of over 100 files that no line is seen to cover
   reads `maybe`. The wait counts from when it was queued, else from its last move: opened, last commit, draft or ready,
   or labelled `needs-human`; a review or a check that finishes does not restart it. Enter goes to the tab of the

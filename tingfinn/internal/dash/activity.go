@@ -26,7 +26,7 @@ type prSet struct {
 func (m *Model) prSet() *prSet {
 	s := &prSet{prs: m.ov.prs, queued: map[int]bool{}, shown: map[int]bool{}, read: m.ov.prs != nil || m.ov.prsRead}
 	for _, p := range m.ov.prs {
-		s.queued[p.Number] = p.AutoMerge || m.onTrain(p.Number)
+		s.queued[p.Number] = p.AutoMerge || m.onTrain(p)
 	}
 	return s
 }

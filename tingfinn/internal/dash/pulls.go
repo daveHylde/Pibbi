@@ -1,7 +1,9 @@
 package dash
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,7 +31,7 @@ const (
 type pullStage int
 
 const (
-	stMerging pullStage = iota // next to land, up to date and green
+	stMerging pullStage = iota // queued, and GitHub can merge it now
 	stQueued
 	stReady  // only queueing is left
 	stHeld   // only a hold is left
@@ -59,11 +61,13 @@ func (s pullStage) style() lipgloss.Style {
 type pullLine struct {
 	p     gh.OpenPR
 	stage pullStage
-	place int           // its place in the train's queue, 0 = not in it
-	held  bool          // a hold covers it, whatever its stage
-	waits string        // what it waits for now
-	warn  bool          // waits is something wrong
-	age   time.Duration // how long it has waited in this stage; 0 = unknown
+	place int    // its place in the train's queue, 0 = not in it
+	held  bool   // a hold covers it, whatever its stage
+	waits string // what it waits for now
+	warn  bool   // waits is something wrong
+	// unowned: nobody on the board files has it, so nobody moves it on.
+	unowned bool
+	age     time.Duration // how long it has waited in this stage; 0 = unknown
 }
 
 // pullHold is the reason of the first hold that covers p; "" when none does.
@@ -90,7 +94,13 @@ func (m *Model) pullLine(p gh.OpenPR, place int) pullLine {
 	hold := m.pullHold(p)
 	l.held = hold != ""
 	t := m.ov.train
-	running := t != nil && t.Running
+	verify := ""
+	switch {
+	case p.HasLabel(gh.NeedsHuman):
+		verify = "you to verify it"
+	case p.VerifyIssue != 0:
+		verify = fmt.Sprintf("you to verify issue #%d", p.VerifyIssue)
+	}
 	ci := "CI"
 	if p.ChecksTotal > 0 {
 		ci = fmt.Sprintf("CI %d/%d", p.ChecksDone, p.ChecksTotal)
@@ -103,7 +113,9 @@ func (m *Model) pullLine(p gh.OpenPR, place int) pullLine {
 			since = p.QueuedAt
 		}
 		switch {
-		case !running:
+		case m.ov.trainErr != "":
+			l.waits, l.warn = "the train: its state cannot be read", true
+		case t == nil || !t.Running:
 			l.waits, l.warn = "the train: it is not running", true
 		case place == 0:
 			l.waits, l.warn = "the train: not in its queue", true
@@ -111,14 +123,26 @@ func (m *Model) pullLine(p gh.OpenPR, place int) pullLine {
 			l.waits, l.warn = "conflicts with main", true
 		case p.ChecksState == "fail":
 			l.waits, l.warn = "failed CI", true
+		case verify != "": // the train pulls it
+			l.waits, l.warn = verify, true
+		case p.OpenThreads > 0:
+			l.waits, l.warn = plural(p.OpenThreads, "open thread"), true
+		case p.ReviewDecision == "CHANGES_REQUESTED":
+			l.waits, l.warn = "requested changes", true
+		case p.ReviewDecision == "REVIEW_REQUIRED":
+			l.waits, l.warn = "a review", true
 		case p.MergeState == "BEHIND":
 			l.waits = "an update from main"
 		case p.ChecksState == "pending":
 			l.waits = ci
-		case t.Next == p.Number:
+		case p.MergeState == "CLEAN" || p.MergeState == "HAS_HOOKS":
 			l.stage, l.waits = stMerging, "GitHub to merge it"
+		case p.ChecksState == "":
+			l.waits = "checks to start"
+		case p.MergeState == "BLOCKED":
+			l.waits, l.warn = "GitHub: it blocks the merge", true
 		default:
-			l.waits = "its turn"
+			l.waits = "GitHub to say if it can merge"
 		}
 	case p.IsDraft:
 		l.stage, l.waits = stDraft, "its session to finish"
@@ -135,22 +159,31 @@ func (m *Model) pullLine(p gh.OpenPR, place int) pullLine {
 		l.stage, l.waits = stReview, "requested changes"
 	case p.ChecksState == "pending":
 		l.stage, l.waits = stCI, "checks to finish"
-	case p.HasLabel(gh.NeedsHuman):
-		l.stage, l.waits = stReview, "you to verify it"
 	case p.ReviewDecision == "REVIEW_REQUIRED":
 		l.stage, l.waits = stReview, "a review"
+	case verify != "":
+		l.stage, l.waits = stReview, verify
 	case l.held:
 		l.stage, l.waits = stHeld, hold
 	default:
 		l.stage, l.waits = stReady, "to be queued"
-		if d := m.ov.doc; d != nil && d.MergeMode.Mode == "none" {
-			l.waits = "your yes: merge mode none"
+		if d := m.ov.doc; d != nil {
+			switch d.MergeMode.Mode { // as ready-gate.sh reads it
+			case "all":
+			case "safe-only":
+				l.waits = "the ready gate: safe-only"
+			default:
+				l.waits = "your yes: merge mode " + cmp.Or(d.MergeMode.Mode, "none")
+			}
 		}
 	}
 	// The train's reason for pulling it stands until it moves again.
 	if t != nil && t.LastPulled != nil && t.LastPulled.PR == p.Number && !t.LastPulled.At.Before(p.Moved) &&
 		(l.stage == stFix || l.stage == stReady) && t.LastPulled.Reason != "" {
 		l.waits, l.warn = "pulled: "+t.LastPulled.Reason, true
+	}
+	if l.held && l.stage != stHeld {
+		l.waits += " · held: " + hold
 	}
 	if !since.IsZero() {
 		l.age = max(0, m.now().Sub(since))
@@ -169,7 +202,11 @@ func (m *Model) pullLines() []pullLine {
 	}
 	var out []pullLine
 	for _, p := range m.ov.prs {
-		out = append(out, m.pullLine(p, place[p.Number]))
+		n := place[p.Number]
+		if !m.onTrain(p) {
+			n = 0
+		}
+		out = append(out, m.pullLine(p, n))
 	}
 	rank := func(l pullLine) int {
 		switch {
@@ -366,6 +403,18 @@ func (m *Model) pullRows(w int, ps *prSet, act []actLine) []ovRow {
 		}
 		return s
 	}
+	for i := range lines {
+		l := &lines[i]
+		n, verify := l.p.Number, l.p.HasLabel(gh.NeedsHuman) || l.p.VerifyIssue != 0
+		if m.ov.doc == nil || m.prOwner(n, ps.queued[n], verify) != "" ||
+			slices.ContainsFunc(act, func(a actLine) bool { return a.kid && a.pr == n }) {
+			continue
+		}
+		l.unowned, l.waits = true, "needs an owner"
+		if l.held {
+			l.waits += " · held: " + m.pullHold(l.p)
+		}
+	}
 	markW, numW, titleW, stageW, waitW, ageW := 1, 0, 0, 0, 0, 0
 	for _, l := range lines {
 		if l.place > 0 {
@@ -390,11 +439,10 @@ func (m *Model) pullRows(w int, ps *prSet, act []actLine) []ovRow {
 	for _, l := range lines {
 		n := l.p.Number
 		mark, markSt := "", dim
-		owned := m.ov.doc == nil || m.prOwner(n, ps.queued[n], l.p.HasLabel(gh.NeedsHuman)) != ""
 		switch {
 		case l.place > 0:
 			mark, markSt = strconv.Itoa(l.place), doneSt
-		case !owned:
+		case l.unowned:
 			mark, markSt = "!", errSt
 		case l.held:
 			mark = "⏸"
@@ -406,12 +454,14 @@ func (m *Model) pullRows(w int, ps *prSet, act []actLine) []ovRow {
 				waitSt = warnSt
 			}
 		}
-		if l.stage == stHeld || l.stage == stDraft {
-			numSt, titleStyle, waitSt = dim, dim, dim
+		if l.held || l.stage == stDraft {
+			numSt, titleStyle = dim, dim
+			if !l.warn {
+				waitSt = dim
+			}
 		}
-		waits := clean1(l.waits)
-		if !owned {
-			waits, waitSt = "needs an owner", errSt
+		if l.unowned {
+			waitSt = errSt
 		}
 		age, slow := "", " "
 		if l.age > 0 {
@@ -422,7 +472,7 @@ func (m *Model) pullRows(w int, ps *prSet, act []actLine) []ovRow {
 		}
 		s := markSt.Render(cut(mark, markW)) + " " + numSt.Render(cut("#"+strconv.Itoa(n), numW)) + " " +
 			titleStyle.Render(cut(title(l.p), titleW)) + "  " + stageSt.Render(cut(stageText(l), stageW)) + "  " +
-			waitSt.Render(cut(waits, waitW)) + " " + ageSt.Render(slow+strings.Repeat(" ", max(0, ageW-len(age)))+age)
+			waitSt.Render(cut(clean1(l.waits), waitW)) + " " + ageSt.Render(slow+strings.Repeat(" ", max(0, ageW-len(age)))+age)
 		r := ovRow{key: pullKey + strconv.Itoa(n), sel: true, pr: n, queued: ps.queued[n], lines: []string{ansi.Truncate(s, w, "…")}}
 		if r.tab, r.machine = m.pullTab(n, act); r.tab != nil && len(r.tab.Agents) > 0 {
 			r.agent = r.tab.Agents[len(r.tab.Agents)-1]

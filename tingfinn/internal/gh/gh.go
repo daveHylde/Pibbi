@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -83,6 +84,7 @@ type OpenPR struct {
 	Closes         []int // the issues it closes on merge (closing references)
 	ChecksDone     int   // checks finished on its last commit, skipped ones left out
 	ChecksTotal    int
+	VerifyIssue    int       // an issue it closes, or its spec/<n>- branch names, labelled needs-human; 0 = none
 	Files          []string  // the paths it changes, the first 100
 	MoreFiles      bool      // it changes more than Files has
 	QueuedAt       time.Time // auto-merge was turned on
@@ -99,6 +101,7 @@ const openPRsQuery = `query($owner:String!,$name:String!){repository(owner:$owne
 	`changedFiles files(first:100){nodes{path}} ` +
 	`timelineItems(last:20,itemTypes:[READY_FOR_REVIEW_EVENT,CONVERT_TO_DRAFT_EVENT,LABELED_EVENT]){nodes{` +
 	`... on ReadyForReviewEvent{createdAt} ... on ConvertToDraftEvent{createdAt} ... on LabeledEvent{createdAt label{name}}}}}} ` +
+	`verify:issues(first:100,states:[OPEN],labels:["` + NeedsHuman + `"]){nodes{number}} ` +
 	`merged:pullRequests(first:100,states:[MERGED],orderBy:{field:UPDATED_AT,direction:DESC}){nodes{mergedAt}}}}`
 
 // NeedsHuman is the flag label for work agents implement and a human verifies
@@ -202,6 +205,11 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, []time.Time, error) {
 					} `json:"timelineItems"`
 				} `json:"nodes"`
 			} `json:"pullRequests"`
+			Verify struct {
+				Nodes []struct {
+					Number int `json:"number"`
+				} `json:"nodes"`
+			} `json:"verify"`
 			Merged struct {
 				Nodes []struct {
 					MergedAt time.Time `json:"mergedAt"`
@@ -251,6 +259,12 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, []time.Time, error) {
 		}
 		for _, i := range n.ClosingIssuesReferences.Nodes {
 			p.Closes = append(p.Closes, i.Number)
+		}
+		for _, i := range data.Repository.Verify.Nodes {
+			if slices.Contains(p.Closes, i.Number) || strings.HasPrefix(p.HeadRefName, fmt.Sprintf("spec/%d-", i.Number)) {
+				p.VerifyIssue = i.Number
+				break
+			}
 		}
 		for _, e := range n.TimelineItems.Nodes {
 			if e.Label == nil || strings.EqualFold(e.Label.Name, NeedsHuman) && p.HasLabel(NeedsHuman) {

@@ -26,7 +26,7 @@ func pullsModel(t *testing.T) (*Model, time.Time) {
 	for n := 1; n <= 12; n++ {
 		m.ov.doc.Owners[n] = "someone"
 	}
-	m.ov.train = &nilsson.Train{Running: true, Next: 12, Queue: []nilsson.Car{{PR: 12}, {PR: 11}}}
+	m.ov.train = &nilsson.Train{Running: true, Queue: []nilsson.Car{{PR: 12}, {PR: 11}}}
 	dir := t.TempDir()
 	p := filepath.Join(dir, "o_r.orders.md")
 	if err := os.WriteFile(p, []byte("- hold: infra/** the release\n"), 0o644); err != nil {
@@ -51,7 +51,7 @@ func pullsModel(t *testing.T) (*Model, time.Time) {
 		{Number: 9, Title: "waits", Files: []string{"infra/a.tf"}, Moved: ago(6)},
 		{Number: 10, Title: "free", Files: []string{"src/a.go"}, Moved: ago(1)},
 		{Number: 11, Title: "second", AutoMerge: true, ChecksState: "pending", ChecksDone: 3, ChecksTotal: 4, QueuedAt: ago(1), Moved: ago(9)},
-		{Number: 12, Title: "first", AutoMerge: true, ChecksState: "pass", QueuedAt: ago(2)},
+		{Number: 12, Title: "first", AutoMerge: true, ChecksState: "pass", MergeState: "CLEAN", QueuedAt: ago(2)},
 	}
 	return m, now
 }
@@ -102,7 +102,13 @@ func TestPullLineOfAQueuedPR(t *testing.T) {
 		{with(func(p *gh.OpenPR) { p.ChecksState = "fail" }), 2, "failed CI", true},
 		{with(func(p *gh.OpenPR) { p.MergeState = "BEHIND" }), 2, "an update from main", false},
 		{with(func(p *gh.OpenPR) { p.ChecksState = "pending" }), 2, "CI", false},
-		{q, 2, "its turn", false},
+		{with(func(p *gh.OpenPR) { p.OpenThreads = 1; p.ChecksState = "pass" }), 2, "1 open thread", true},
+		{with(func(p *gh.OpenPR) { p.ReviewDecision = "CHANGES_REQUESTED" }), 2, "requested changes", true},
+		{with(func(p *gh.OpenPR) { p.ReviewDecision = "REVIEW_REQUIRED" }), 2, "a review", true},
+		{with(func(p *gh.OpenPR) { p.VerifyIssue = 7 }), 2, "you to verify issue #7", true},
+		{with(func(p *gh.OpenPR) { p.MergeState = "BLOCKED" }), 2, "checks to start", false},
+		{with(func(p *gh.OpenPR) { p.MergeState, p.ChecksState = "BLOCKED", "pass" }), 2, "GitHub: it blocks the merge", true},
+		{with(func(p *gh.OpenPR) { p.MergeState, p.ChecksState = "UNKNOWN", "pass" }), 2, "GitHub to say if it can merge", false},
 	} {
 		if l := m.pullLine(c.p, c.place); l.stage != stQueued || l.waits != c.want || l.warn != c.warn {
 			t.Errorf("%+v at %d = %+v, want %q", c.p, c.place, l, c.want)
@@ -112,6 +118,17 @@ func TestPullLineOfAQueuedPR(t *testing.T) {
 	if l := m.pullLine(q, 2); l.waits != "the train: it is not running" || !l.warn {
 		t.Errorf("stopped train: %+v", l)
 	}
+	// Taken off a stopped train, it leaves the queue the train left behind.
+	m.ov.prs[10].AutoMerge = false
+	if ls := m.pullLines(); ls[0].p.Number != 12 || ls[1].p.Number == 11 || m.prSet().queued[11] {
+		t.Errorf("a dequeued PR is still queued: %+v", ls[1])
+	}
+	m.ov.prs[10].AutoMerge, m.ov.train.Running = true, true
+	m.ov.trainErr = "bad json"
+	if l := m.pullLine(q, 2); l.waits != "the train: its state cannot be read" {
+		t.Errorf("unreadable train: %+v", l)
+	}
+	m.ov.trainErr = ""
 	// Auto-merge on but unknown to the train sorts after the train's queue.
 	m.ov.prs = append([]gh.OpenPR{{Number: 20, AutoMerge: true}}, m.ov.prs...)
 	if ls := m.pullLines(); ls[0].p.Number != 12 || ls[2].p.Number != 20 {
@@ -142,10 +159,55 @@ func TestPullLineReasons(t *testing.T) {
 	if l := m.pullLine(gh.OpenPR{Number: 1, Moved: now}, 0); l.waits != "to be queued" {
 		t.Errorf("pulled, then pushed to: %+v", l)
 	}
+	if l := m.pullLine(gh.OpenPR{Number: 1, MergeState: "DIRTY"}, 0); l.stage != stFix || l.waits != "pulled: CI failed twice" {
+		t.Errorf("pulled with conflicts: %+v", l)
+	}
 	m.ov.train.LastPulled = nil
-	m.ov.doc.MergeMode.Mode = "none"
-	if l := m.pullLine(gh.OpenPR{Number: 1}, 0); l.waits != "your yes: merge mode none" {
-		t.Errorf("merge mode none: %+v", l)
+	for mode, want := range map[string]string{"none": "your yes: merge mode none", "": "your yes: merge mode none", "safe-only": "the ready gate: safe-only"} {
+		m.ov.doc.MergeMode.Mode = mode
+		if l := m.pullLine(gh.OpenPR{Number: 1}, 0); l.waits != want {
+			t.Errorf("merge mode %q: %+v", mode, l)
+		}
+	}
+	if l := m.pullLine(gh.OpenPR{Number: 1, VerifyIssue: 7}, 0); l.stage != stReview || l.waits != "you to verify issue #7" {
+		t.Errorf("needs-human on its issue: %+v", l)
+	}
+}
+
+// A held PR says why whatever else it waits for, and a session that works on a
+// PR by its branch owns it.
+func TestPullRowsHeldAndOwned(t *testing.T) {
+	m := activityModel(t)
+	m.ov.prsRead, m.ov.holds = true, []nilsson.Hold{{Reason: "the release"}}
+	rows := m.pullRows(130, m.prSet(), m.activity(m.ov.doc, m.prSet()))
+	line := func(n string) string {
+		for _, r := range rows {
+			if s := ansi.Strip(strings.Join(r.lines, "")); strings.Contains(s, n) {
+				return s
+			}
+		}
+		return ""
+	}
+	for n, want := range map[string]string{
+		"#3210": "its session to finish · held: the release",
+		"#3205": "failed CI · held: the release",
+		"#3301": "needs an owner · held: the release",
+	} {
+		if got := line(n); !strings.Contains(got, want) || strings.HasPrefix(got, "!") != (n == "#3301") {
+			t.Errorf("%s = %q, want %q", n, got, want)
+		}
+	}
+}
+
+// A title keeps what is left when it is only a type or only its tickets.
+func TestPullTitles(t *testing.T) {
+	m, _ := pullsModel(t)
+	m.ov.prs = []gh.OpenPR{{Number: 1, Title: "(#77)"}, {Number: 2, Title: "Fix the login: again"}, {Number: 3, Title: "fix(auth): the login (#5)"}}
+	got := pullText(m, 90)
+	for _, want := range []string{"#1 (#77) ", "#2 Fix the login: again ", "#3 the login  "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q:\n%s", want, got)
+		}
 	}
 }
 

@@ -40,17 +40,24 @@ func TestOpenPRs(t *testing.T) {
 // What the pull requests column needs: checks finished of all, the paths, when
 // the PR last moved, and when the last merges were.
 func TestOpenPRsProgress(t *testing.T) {
-	f := &fake{out: `{"data":{"repository":{"pullRequests":{"nodes":[{"number":1,"createdAt":"2026-12-20T08:00:00Z",` +
+	f := &fake{out: `{"data":{"repository":{"pullRequests":{"nodes":[{"number":2,"createdAt":"2026-12-20T08:00:00Z","closingIssuesReferences":{"nodes":[{"number":5}]},"timelineItems":{"nodes":[{"createdAt":"2026-12-20T11:00:00Z","label":{"name":"needs-human"}}]}},` +
+		`{"number":1,"headRefName":"spec/6-search","createdAt":"2026-12-20T08:00:00Z",` +
 		`"commits":{"nodes":[{"commit":{"committedDate":"2026-12-20T09:00:00Z","statusCheckRollup":{"state":"PENDING","contexts":{` +
 		`"checkRunCountsByState":[{"state":"SUCCESS","count":3},{"state":"SKIPPED","count":5},{"state":"IN_PROGRESS","count":2}],"statusContextCountsByState":[{"state":"FAILURE","count":1}]}}}}]},` +
 		`"labels":{"nodes":[{"name":"needs-human"}]},"changedFiles":2,"files":{"nodes":[{"path":"a/b.go"}]},` +
 		`"timelineItems":{"nodes":[{"createdAt":"2026-12-20T10:00:00Z"},{"createdAt":"2026-12-20T11:00:00Z","label":{"name":"needs-human"}},{"createdAt":"2026-12-20T12:00:00Z","label":{"name":"infra"}}]}}]},` +
-		`"merged":{"nodes":[{"mergedAt":"2026-12-20T07:00:00Z"}]}}}}`}
+		`"verify":{"nodes":[{"number":4},{"number":5},{"number":6}]},"merged":{"nodes":[{"mergedAt":"2026-12-20T07:00:00Z"}]}}}}`}
 	prs, merged, err := New(f, "o/r").OpenPRs(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := prs[0]
+	if prs[0].VerifyIssue != 5 || prs[1].VerifyIssue != 6 {
+		t.Errorf("issues to verify = %d, %d, want the closed #5 and the spec branch's #6", prs[0].VerifyIssue, prs[1].VerifyIssue)
+	}
+	if prs[0].Moved.Hour() != 8 {
+		t.Errorf("a needs-human label since removed moved it: %v", prs[0].Moved)
+	}
+	p := prs[1]
 	if p.ChecksDone != 4 || p.ChecksTotal != 6 {
 		t.Errorf("checks = %d/%d, want 4/6", p.ChecksDone, p.ChecksTotal)
 	}
