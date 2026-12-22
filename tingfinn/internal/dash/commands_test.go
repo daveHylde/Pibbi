@@ -231,6 +231,13 @@ func TestPlanUpcomingAdoptedYoursAndSettings(t *testing.T) {
 	b.ok("set", "--goal", "ship it", "--merge-mode", "safe-only", "--sessions-max", "5")
 	b.refused("all, safe-only or none", "set", "--merge-mode", "maybe")
 	b.refused("nothing to set", "set")
+	b.ok("set", "--priority-at", "9:30")
+	for _, bad := range []string{"25:00", "soon"} {
+		b.refused("--priority-at is HH:MM", "set", "--priority-at", bad)
+	}
+	if raw, err := os.ReadFile(b.path); err != nil || !strings.Contains(string(raw), `"priority_at": "09:30"`) {
+		t.Fatalf("priority_at: %v %s", err, raw)
+	}
 	d := b.doc()
 	if len(d.Kids) != 0 || len(d.Upcoming) != 0 || strings.Join(d.Yours, ",") != "shell" ||
 		d.Goal != "ship it" || d.MergeMode != (nilsson.MergeMode{Mode: "safe-only", SetAt: "2026-12-22"}) || d.SessionsMax != 5 {
