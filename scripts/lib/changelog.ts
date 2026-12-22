@@ -1,10 +1,22 @@
-/** Entry titles per `## ` section: the first bold run of a top-level bullet, after a `**Breaking:**` tag. */
+/** A top-level bullet's title: its first bold run, after a `**Breaking:**` tag. */
+const entryTitle = (line: string) => line.replace(/^- \*\*Breaking:\*\* /, "- ").match(/^- \*\*(.+?)\*\*/)?.[1];
+
+/** For each line, the title of the entry it sits in: its bullet and the indented or blank lines under it. */
+export function titleOfEachLine(lines: string[]): (string | undefined)[] {
+	let title: string | undefined;
+	return lines.map((line) => {
+		if (/^\S/.test(line)) title = entryTitle(line);
+		return title;
+	});
+}
+
+/** Entry titles per `## ` section. */
 export function entryTitles(changelog: string): Map<string, string[]> {
 	const sections = new Map<string, string[]>();
 	let titles: string[] | undefined;
 	for (const line of changelog.split("\n")) {
 		if (line.startsWith("## ")) sections.set(line, (titles = []));
-		const title = line.replace(/^- \*\*Breaking:\*\* /, "- ").match(/^- \*\*(.+?)\*\*/)?.[1];
+		const title = entryTitle(line);
 		if (title && titles) titles.push(title);
 	}
 	return sections;
