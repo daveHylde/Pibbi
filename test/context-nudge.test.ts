@@ -1,18 +1,17 @@
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import contextNudge from "../extensions/context-nudge.ts";
 import { compactionPoint, piCompactionPoint, reportedTokens } from "../extensions/context-nudge-lib.ts";
-import { tmpDir } from "./sandbox.ts";
 
 /** Loads the extension against a stub pi; `settle` runs agent_settled at `tokens` and reports whether it compacted. */
-async function harness(env: NodeJS.ProcessEnv = {}) {
+async function harness() {
 	// Settings come from the real agent dir at load; point it at an empty one so a host that pins
 	// a compaction reserve (which makes the extension defer to pi) cannot leak into the test.
-	const agentDir = tmpDir("pibbi-nudge-");
+	const agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-nudge-"));
 	await fs.writeFile(path.join(agentDir, "settings.json"), "{}");
-	const footers: string[] = [];
 	const handlers = new Map<string, (e: any, ctx: any) => unknown>();
 	const pi: any = {
 		on: (name: string, fn: any) => handlers.set(name, fn),
@@ -22,7 +21,7 @@ async function harness(env: NodeJS.ProcessEnv = {}) {
 	const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	try {
-		contextNudge(pi, { env });
+		contextNudge(pi);
 	} finally {
 		process.env.PI_CODING_AGENT_DIR = prevAgentDir;
 	}
@@ -33,7 +32,7 @@ async function harness(env: NodeJS.ProcessEnv = {}) {
 			model: { provider: "anthropic", id: "model-x", contextWindow: 1_000_000 },
 			getContextUsage: () => ({ tokens, contextWindow: 1_000_000 }),
 			sessionManager: { getBranch: () => [] },
-			ui: { setStatus: (_k: string, t: string) => footers.push(t), notify: () => {}, theme: { fg: (c: string, t: string) => `${c} ${t}` } },
+			ui: { setStatus: () => {}, notify: () => {}, theme: { fg: (_c: string, t: string) => t } },
 			isIdle: () => true,
 			hasPendingMessages: () => false,
 			compact: () => {
@@ -44,17 +43,7 @@ async function harness(env: NodeJS.ProcessEnv = {}) {
 		await new Promise((r) => setTimeout(r, 0));
 		return compacted;
 	};
-	const footer = (tokens: number) => {
-		handlers.get("turn_end")!({}, {
-			hasUI: true,
-			model: { provider: "anthropic", id: "model-x", contextWindow: 1_000_000 },
-			getContextUsage: () => ({ tokens, contextWindow: 1_000_000 }),
-			sessionManager: { getBranch: () => [] },
-			ui: { setStatus: (_k: string, t: string) => footers.push(t), notify: () => {}, theme: { fg: (c: string, t: string) => `${c} ${t}` } },
-		});
-		return footers.at(-1)!;
-	};
-	return { settle, footer };
+	return { settle };
 }
 
 test("compacts at 150k on a 1M window", async () => {
@@ -120,25 +109,4 @@ test("reportedTokens takes the newest valid provider usage, stopping at compacti
 	assert.equal(reportedTokens([msg({ totalTokens: 10 }), msg({ totalTokens: 99 }, "aborted")]), 10);
 	assert.equal(reportedTokens([msg({ totalTokens: 10 }), { type: "compaction" }, user]), undefined);
 	assert.equal(reportedTokens([msg({ totalTokens: 10 }), { type: "context_edit" }]), undefined);
-});
-
-test("a pane that reads a herr-nilsson mailbox compacts at 80k; every other session keeps 150k", async () => {
-	const state = tmpDir("pibbi-nudge-mail-");
-	const mail = async (name: string, pane: string) => {
-		await fs.mkdir(path.join(state, "herr-nilsson", "mail", name), { recursive: true });
-		await fs.writeFile(path.join(state, "herr-nilsson", "mail", name, "pane"), pane);
-	};
-	await mail("spec7-owner", "w1:p2");
-	const other = await harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p2" });
-	assert.equal(await other.settle(149_000), false);
-	assert.equal(await other.settle(151_000), true);
-
-	const nilsson = await harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" });
-	assert.equal(await nilsson.settle(81_000), false, "not his pane until he claims the mailbox");
-	await mail("herr-nilsson-x", "w1:p1");
-	assert.equal(await nilsson.settle(79_000), false);
-	assert.equal(await nilsson.settle(81_000), true);
-	assert.match(nilsson.footer(79_000), /^error ~79k\/80k/);
-	assert.match(nilsson.footer(60_000), /^warning ~60k\/80k/);
-	assert.match(other.footer(79_000), /^dim ~79k\/150k/);
 });

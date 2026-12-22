@@ -772,9 +772,6 @@ shown only until the first report after a compaction).
 | 100k | yellow |
 | 125k | red |
 
-herr-nilsson's pane (it reads a `herr-nilsson-<repo>` mailbox) compacts at 80k,
-with the colours scaled to match: what it needs is in files it re-reads.
-
 The extension starts the compaction once a run settles, never mid-run.
 Pi's own `window − compaction.reserveTokens` point still applies when it is
 lower, so leave `reserveTokens` at its default. Headless sessions (subagents,
