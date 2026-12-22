@@ -2966,7 +2966,7 @@ for (const [who, run] of [
 		expect(h.messages.at(-1)).toContain("problems found");
 		const spawns = h.spawned.length;
 		await run(h);
-		expect(h.spawned.length).toBeGreaterThan(spawns);
+		expect(h.spawned.length > spawns).toBe(true);
 	});
 }
 
