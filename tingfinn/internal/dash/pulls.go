@@ -411,7 +411,7 @@ func (m *Model) pullRows(w int, ps *prSet, act []actLine) []ovRow {
 		}
 		waits := clean1(l.waits)
 		if !owned {
-			waits, waitSt = "an owner", errSt
+			waits, waitSt = "needs an owner", errSt
 		}
 		age, slow := "", " "
 		if l.age > 0 {

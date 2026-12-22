@@ -136,7 +136,7 @@ func TestDashSections(t *testing.T) {
 	s := screenText(m)
 	for _, want := range []string{
 		"ACTIONS  ●1", "● 3m ", " CI #42",
-		"PULL REQUESTS 3  ● train · safe-only", "⇶1  ◐0  ✘1  ⏸0  ✔0 today", "1 #42 Add feature  queued  an update from main", "! #44 Orphan       ready   an owner", "  #43 Fix bug      fix     failed CI",
+		"PULL REQUESTS 3  ● train · safe-only", "⇶1  ◐0  ✘1  ⏸0  ✔0 today", "1 #42 Add feature  queued  an update from main", "! #44 Orphan       ready   needs an owner", "  #43 Fix bug      fix     failed CI",
 		"▶ Waiting on you · 1", "  approve the schema  [2] kid-a #5",
 		"Priority board     progress  session      PR",
 		"High · 1", "▶ #5 Overview tab  ●○○ 1/3  ● kid-a [2]  #43 CI ✗  with you: approve the",
@@ -663,7 +663,7 @@ func TestDashMessageInboxes(t *testing.T) {
 func TestDashDanglingPRs(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	s := screenText(m)
-	for _, want := range []string{"! #44 Orphan       ready   an owner", "● kid-a [2]  #43 CI ✗"} {
+	for _, want := range []string{"! #44 Orphan       ready   needs an owner", "● kid-a [2]  #43 CI ✗"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}

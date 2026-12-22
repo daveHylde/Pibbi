@@ -218,6 +218,9 @@ func TestPullSelection(t *testing.T) {
 	m.ovRebuild()
 	selectRow(t, m, "Add feature")
 	from := m.rows[m.cur].from
+	if ref := rowRef(m.rows[m.cur]); !strings.HasPrefix(ref, "PR #42 (1 #42 Add feature") {
+		t.Errorf("a message about the PR names it %q", ref)
+	}
 	right := ansi.TruncateLeft(ansi.Strip(m.rows[m.cur].lines[0]), from, "")
 	if from == 0 || !strings.Contains(m.View(), selFocus.Render(right)) {
 		t.Errorf("the selected PR is not highlighted from column %d:\n%s", from, m.View())
