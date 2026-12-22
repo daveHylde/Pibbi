@@ -48,7 +48,10 @@ const KICKOFF =
 	"Show the log tail and your diagnosis here, then propose a fix step (id like 3a, with its added reason) with wizard_plan (op fix), which asks the user. " +
 	"Once the fix step is done, set the failed step running again and verify it.";
 
-const SCRIPT = /\.(ba|z)?sh$|\.(py|rb|pl|[cm]?[jt]s)$/;
+const SCRIPT = /\.(ba|z|fi)?sh$|\.(py|rb|pl|[cm]?[jt]s)$/;
+
+/** A command that runs the file named after it, whatever that file looks like. */
+const RUNNER = /^(.*\/)?((ba|z|fi|da|k)?sh|source|\.|python[\d.]*|node|bun|ruby|perl)$/;
 
 /** Whether `file` is a script: by its name, or by a `#!` line, read alone so a large data file stays unread. */
 function isScript(file: string): boolean {
@@ -64,15 +67,24 @@ function isScript(file: string): boolean {
 	}
 }
 
-/** The scripts a command names, as far as its words show, a `cd` before them followed: each one's path and its lines that are not comments. */
+/** The scripts a command names, as far as its words show, a `cd` before them followed: each one's path and its lines that do not start with `#` or `//`. */
 function scriptsIn(command: string, cwd: string): { file: string; code: string }[] {
-	const words = command.split(/[\s'"`;|&()<>=]+/).filter(Boolean).map((word) => word.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, homedir()));
-	const dirs = [cwd];
-	words.forEach((word, i) => words[i - 1] === "cd" && dirs.push(resolve(dirs.at(-1)!, word)));
-	const files = new Set(words.flatMap((word) => dirs.map((dir) => resolve(dir, word))));
-	return [...files].flatMap((file) => {
+	// Split at every quote, for a command inside a string (`bash -c "./x.sh"`), and as the shell does, for a path with spaces.
+	const plain = command.split(/[\s'"`;|&()<>=]+/).filter(Boolean);
+	const quoted = (command.match(/(\\.|'[^']*'|"(\\.|[^"\\])*"|[^\s'"\\`;|&()<>=])+/gs) ?? []).map((word) => word.replace(/\\(.)|['"]/gs, "$1"));
+	const files = new Map<string, boolean>(); // path -> whether the command runs it
+	for (const list of [plain, quoted]) {
+		const words = list.map((word) => word.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, homedir()));
+		const dirs = [cwd];
+		words.forEach((word, i) => words[i - 1] === "cd" && dirs.push(resolve(dirs.at(-1)!, word)));
+		words.forEach((word, i) => {
+			const run = RUNNER.test(words.slice(0, i).findLast((w) => !w.startsWith("-")) ?? "");
+			for (const dir of dirs) files.set(resolve(dir, word), run || files.get(resolve(dir, word)) === true);
+		});
+	}
+	return [...files].flatMap(([file, run]) => {
 		try {
-			return isScript(file) ? [{ file, code: readFileSync(file, "utf8").replace(/^\s*(#|\/\/).*$/gm, "") }] : [];
+			return isScript(file) || (run && statSync(file).isFile()) ? [{ file, code: readFileSync(file, "utf8").replace(/^[ \t]*(#|\/\/).*$/gm, "") }] : [];
 		} catch {
 			return []; // no such file, or not one this session can read
 		}

@@ -309,6 +309,10 @@ test("the run tool refuses the password manager and its master password, in a na
 	writeFileSync(join(dir, "read.py"), "run(['keepassxc-cli', 'show'])\n");
 	writeFileSync(join(process.env.HOME!, "read.sh"), "keepassxc-cli ls db.x\n");
 	writeFileSync(join(dir, "read"), "#!/usr/bin/env bash\nread -rsp 'KeePass master password: ' pw\n");
+	mkdirSync(join(dir, "my dir"));
+	writeFileSync(join(dir, "my dir", "read.sh"), "keepassxc-cli ls db.x\n");
+	writeFileSync(join(dir, "plain"), "keepassxc-cli ls db.x\n");
+	writeFileSync(join(dir, "doc.py"), '"""\nnever runs keepassxc-cli\n"""\n');
 	for (const params of [
 		{ command: "keepassxc-cli show db.x entry" },
 		{ human: "Type your KeePass Master Password" },
@@ -323,13 +327,22 @@ test("the run tool refuses the password manager and its master password, in a na
 		{ command: "bash ~/read.sh" },
 		{ command: 'bash "$HOME/read.sh"' },
 		{ command: "cd ~ && bash read.sh" },
+		{ command: `bash '${dir}/my dir/read.sh'` },
+		{ command: `bash "${dir}/my dir/read.sh"` },
+		{ command: `bash ${dir}/my\\ dir/read.sh` },
+		{ command: `cd '${dir}/my dir' && ./read.sh` },
+		{ command: `bash -c "cd ${dir} && ./read.sh"` },
+		{ command: `bash -x ${dir}/plain` },
+		{ command: `cd ${dir} && source ./plain` },
+		{ command: `. ${dir}/plain` },
+		{ command: `python3 ${dir}/doc.py` },
 	])
 		await assert.rejects(() => call("wizard_run", { id: "1", ...params }), /^Error: refused: .*name the entry and field/, JSON.stringify(params));
 	assert.equal(calls.some((c) => c[2] === "run"), false);
 
 	writeFileSync(join(dir, "ok.sh"), "# never runs keepassxc-cli\ntrue\n");
 	writeFileSync(join(dir, "notes.md"), "keepassxc-cli is banned\n");
-	const result = await call("wizard_run", { id: "1", command: `bash ${dir}/ok.sh && test -f ${dir}/notes.md` });
+	const result = await call("wizard_run", { id: "1", command: `bash ${dir}/ok.sh && test -f ${dir}/notes.md && test -f ${dir}/plain` });
 	assert.match(result.content[0].text, /^exit 0/);
 });
 
