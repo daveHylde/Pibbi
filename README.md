@@ -912,7 +912,9 @@ current head in the background (green only once every check and run on it has
 finished, red as soon as a check fails) and mails the pane that started it
 `ci #<pr>: green` or `ci #<pr>: red …`; a session this extension does not wake
 (a subagent, another harness) starts it with `HERDR_PANE_ID` unset and checks in
-with `ci-watch.sh --wait <pr>` in calls of at most 5 minutes.
+with `ci-watch.sh --wait <pr>` in calls of at most 5 minutes (exit 3: no result
+for the current head yet; a line on stderr says why a result it found does not
+count).
 
 Pi refuses any prompt while it compacts, so mail waits in the mailbox until the
 compaction ends. A compaction may also drop the long skill text these sessions

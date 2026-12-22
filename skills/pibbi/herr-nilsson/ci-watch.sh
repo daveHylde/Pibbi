@@ -8,18 +8,21 @@
 # Without that wake (outside herdr, a subagent or headless run, another harness), start it the same way with
 # HERDR_PANE_ID unset and check in with `ci-watch.sh --wait <pr> [secs]`: it blocks until there is a result or secs
 # pass (default 255: with its gh calls it stays under 270 s, inside the harness's 5-minute call limit), then prints
-# the exit file and the errors and exits 0, or exits 3 when the watch is still running or its result is for an older
-# head than the PR's branch now has (no watch running then: start one). Exit 3 is silent unless there is a result and
-# the head could not be looked up: then gh's error is on stderr.
+# the exit code and the errors and exits 0, or exits 3 when there is no result for the head the PR's branch now has.
+# Exit 3 is silent while the watch runs. With a result it cannot use, stderr says why: the result is for another head
+# (both are named; start a watch if none is running) or the head could not be looked up (gh's error). A green result
+# that names no head is never used.
 #
 # The result is for the PR's current head (its branch's, which gh's PR view can lag): it waits up to 3 minutes for
 # the PR to show that head with a workflow run on it, then `gh pr checks <pr> --watch --fail-fast`, retrying gh's
 # "no checks reported" for about a minute (checks register a little after their run). Green also needs, 10 s later,
 # every check passed and every run on the head completed; a head that moved starts over. A failed check ends it at
-# once; a head whose checks have not settled after 30 minutes is red (exit 124). A failed head lookup is retried for
-# about a minute, then red with gh's error. When it ends, the exit code lands in $CI_WATCH_DIR/ci-<pr>.exit (0 is
-# green), the head it is for in ci-<pr>.head and gh's errors in ci-<pr>.err. The newest watch of a PR (ci-<pr>.pid)
-# supersedes an older one, which writes none of these and sends no mail.
+# once; a head whose checks have not settled after 30 minutes is red (exit 124). Every other gh call is cut off after
+# 60 s. A failed head lookup is retried for about a minute, then red with gh's error.
+#
+# When it ends, gh's errors land in $CI_WATCH_DIR/ci-<pr>.err, the head the result is for in ci-<pr>.head and then
+# the exit code in ci-<pr>.exit (0 is green). The newest watch of a PR (ci-<pr>.pid, its PID and mailbox) owns these
+# files: an older one writes none of them, and still mails its own result unless both mail the same box.
 # Inside herdr ($HERDR_PANE_ID set) it claims the mailbox ci-<pane> for this pane with the sibling mail.sh and
 # sends it one line: `ci #<pr>: green` or `ci #<pr>: red (exit <rc>)`, plus `: <last error>` when gh wrote one,
 # which Pibbi's nilsson-inbox extension delivers as a user message.
