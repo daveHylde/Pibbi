@@ -41,6 +41,8 @@ The claude-bridge freezes its tool list when a query starts, and one query lasts
 
 - The verify gate can pass without reviewing the branch when tickets landed by fast-forward or merge (#517). Before the ready gate, compare what its reviewers were given with `git diff --shortstat origin/main...HEAD`. "No changes" or a smaller diff counts as not reviewed: start the reviewers by hand on the whole diff and fix what they find.
 - Load is high: outside `heavy`, run only the changed test files, one run at a time, with `--test-concurrency=2`. Full runs only through `heavy`. Every ticket brief says so.
+- verify_gate runs the full tests outside `heavy`: hold one heavy slot while it runs (`heavy sleep 1800 &`, keep the PID, end it after).
+- Skip a repeat gate round when the full check passed through `heavy` on that commit: CI plus one reviewer on the changes since the last review is enough.
 
 ## Next
 
