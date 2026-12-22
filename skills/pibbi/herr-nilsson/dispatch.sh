@@ -13,7 +13,7 @@
 #     workspace (a spec session herr-nilsson started) is listed with `role: "spec"` while it lives.
 #   - At most one start, while capacity.sh says go: first an implementation session whose agent is gone and that was
 #     not dropped (its old tab, by its `tab` label, closed; then restarted under the same name; it resumes from
-#     RESUME.md), else the first `plan` item whose `#<n>` has no session, no merged `spec/<n>-…` PR and no
+#     RESUME.md), else the first `plan` item whose issue (its last `(#<n>)`) has no session, no merged `spec/<n>-…` PR and no
 #     open issue blocking it (its `blocked_by` dependencies; unreadable, it waits for the next round). A start is a
 #     tab in the repo's workspace labelled `#<n> <short>` (the plan item's `short`, else the first 3 words of its title,
 #     else of the session's; the session's `tab` is set to it), `herdr agent start spec<n>-owner` in it and the kickoff
@@ -150,9 +150,10 @@ round() {
       | if . == "" then "#\($n)" else "#\($n) \(.)" end;
     def specpr($n): [$prs[] | select(.headRefName | startswith("spec/\($n)-"))]
       | (map(select(.state == "OPEN")) + map(select(.state == "MERGED")) + map(select(.state == "CLOSED")))[0];
-    # A plan entry is {item: "<text> (#<n>…)"}; any other shape is skipped, not fatal to the round.
+    # A plan entry is {item: "<text> (#<n>…)"}: its issue opens the last such parenthesis, since the text may name
+    # others. Any other shape is skipped, not fatal to the round.
     [($dec.plan // [])[] | select(type == "object" and (.item | type) == "string")
-      | {issue: ((.item | capture("#(?<n>[0-9]+)").n | tonumber)? // null), title: (.item | sub("\\s*\\([^()]*\\)\\s*$"; "")),
+      | {issue: (.item | [scan("\\(#([0-9]+)")[0] | tonumber] | last), title: (.item | sub("\\s*\\([^()]*\\)\\s*$"; "")),
          short: ((.short | strings) // null)}
       | select(.issue != null) | .label = tablabel(.issue; .short; .title)] as $plan
     | ([$agents.result.agents[] | .name // empty]) as $live

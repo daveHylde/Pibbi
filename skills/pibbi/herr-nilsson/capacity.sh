@@ -135,7 +135,7 @@ if jq -e 'any(.[]; .s == "done" or .s == "idle")' <<<"$specs" >/dev/null 2>&1; t
   fi
   open=$(jq -c '[.[].headRefName | strings | capture("^spec/(?<n>[0-9]+)-").n]' <<<"$open" 2>/dev/null) || open='null'
   [ -n "$open" ] || open='null'
-  plan=$(jq -c '[.plan[]? | .item | strings | capture("#(?<n>[0-9]+)").n]' "$decisions" 2>/dev/null) || plan='[]'
+  plan=$(jq -c '[.plan[]? | .item | strings | [scan("\\(#([0-9]+)")[0]] | last | strings]' "$decisions" 2>/dev/null) || plan='[]'
   [ -n "$plan" ] || plan='[]'
 fi
 # An unreadable PR list (open null) leaves every session counted.

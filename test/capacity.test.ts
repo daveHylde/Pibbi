@@ -110,7 +110,7 @@ test("capacity.sh counts a done or idle session only while its spec PR is open o
 		const prs = path.join(T, "prs.json");
 		const decisions = path.join(T, "decisions.json");
 		fs.writeFileSync(prs, JSON.stringify([{ headRefName: "spec/3-open" }, { headRefName: "fix/6-not-a-spec" }]));
-		fs.writeFileSync(decisions, JSON.stringify({ version: 1, plan: [{ item: "Search (#4, parallel with #5)" }, { item: 7 }] }));
+		fs.writeFileSync(decisions, JSON.stringify({ version: 1, plan: [{ item: "Search after #6 (#4, parallel with #5)" }, { item: 7 }] }));
 		const env = { CAPACITY_PRS: prs, CAPACITY_DECISIONS: decisions, CAPACITY_SESSIONS_MAX: "3" };
 		assert.equal(run({ psi: 5, agents }, env).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · sessions 4/3 · usage window unknown · verdict: hold (sessions 4/3)");
 		const finished = JSON.stringify({ result: { agents: [

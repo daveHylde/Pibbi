@@ -385,7 +385,7 @@ func tabPR(ps *prSet, label string, k *nilsson.Kid) int {
 			return n
 		}
 	}
-	for _, m := range firstRef.FindAllStringSubmatch(label, -1) {
+	for _, m := range anyRef.FindAllStringSubmatch(label, -1) {
 		n, _ := strconv.Atoi(m[1])
 		if _, ok := ps.open(n); ok {
 			return n
