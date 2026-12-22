@@ -52,10 +52,10 @@ open in #399.
 
 ## State
 
-- Landed: #409, #410, #411, #423, #422, #424, #417, #425, #412, #426, #414, #418, #413
+- Landed: #409, #410, #411, #423, #422, #424, #417, #425, #412, #426, #414, #418, #413, #419
 - In progress: #415 (worktree `Pibbi.415-digest`, subagent running)
-- In progress: #419 (worktree `Pibbi.419-retro-measure`, subagent running)
-- Not started: #416,  (in that order)
+- In progress: #416 (worktree `Pibbi.416-short-ledger`, subagent running). Already on the spec branch: the 80k limit and the
+  reminder naming the orders. The owner makes the #426 demo meanwhile.
 
 ## Next
 
