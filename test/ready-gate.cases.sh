@@ -420,7 +420,7 @@ test_an_approval_stops_at_a_hold_and_queues_once_it_is_lifted() {
 test_new_work_after_an_approval_needs_a_new_verify_round_in_every_mode() {
   setup_gate
   for m in all safe-only none; do
-    for new in ' same|+new|-old|+more' '+new| same|-old'; do
+    for new in ' same|-old|+new|+more' '-old|+new| same'; do
       mode $m
       hold "- hold: docs/ frozen"
       patch '@@ -1,2 +1,2 @@' ' same' '-old' '+new'
