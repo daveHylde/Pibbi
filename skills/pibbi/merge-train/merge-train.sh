@@ -133,7 +133,7 @@ while :; do
     rm -f "$f"
   done
   prs=$(gh pr list --state open --limit 100 --json number,title,autoMergeRequest,mergeStateStatus,headRefOid,headRefName,labels) \
-    && shown=$prs || prs='[]'
+    && listed=1 shown=$prs || { listed=0 prs='[]'; }
   queued=$(jq -r '.[] | select(.autoMergeRequest != null) | "\(.number) \(.mergeStateStatus) \(.headRefOid)"' <<<"$prs")
   held=$(jq -r '.[] | select(.autoMergeRequest != null) | select([.labels[]?.name | ascii_downcase] | index("needs-human")) | .number' <<<"$prs")
   ci=() pulled=()
@@ -147,6 +147,8 @@ while :; do
     if [ "$st" = MERGED ]; then
       report "$n" "merged #$n." "${branch:-}"
       last_merged=$(jq -nc --argjson pr "$n" --arg at "$(now)" '{pr: $pr, at: $at}')
+    elif [ "$listed" = 0 ]; then
+      continue # without the list, an open PR may still be queued
     fi
     sed -i "/^$n\$/d" "$state/tracked"
   done <"$state/tracked"

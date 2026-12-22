@@ -113,6 +113,19 @@ test_a_pr_both_seen_queued_and_marked_by_the_gate_is_reported_once() {
   [ "$(grep -c 'merged #9' "$T/herdr.log")" = 1 ] || fail "not reported once: $(cat "$T/herdr.log")"
 }
 
+test_an_open_pr_stays_tracked_when_gh_cannot_list_the_queue() {
+  setup_train
+  mkdir -p "$T/state/merge-train/o_r"
+  touch "$T/state/merge-train/o_r/queued-9" "$T/gh/fail-list"
+  echo '{"state":"OPEN"}' >"$T/gh/view-9.json"
+  run_train
+  rm "$T/gh/fail-list"
+  echo '[]' >"$T/gh/prs.json"
+  echo '{"state":"MERGED"}' >"$T/gh/view-9.json"
+  run_train
+  grep -q 'merged #9' "$T/herdr.log" || fail "merge not reported after the list failed once"
+}
+
 test_a_merge_gh_could_not_confirm_is_reported_the_next_round() {
   setup_train
   mkdir -p "$T/state/merge-train/o_r"
