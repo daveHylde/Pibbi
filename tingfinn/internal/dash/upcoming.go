@@ -117,7 +117,7 @@ func (b *ovBuilder) upcomingRows(d *nilsson.Doc, ps *prSet) {
 	}
 	planRoots := 0
 	for i, p := range d.Plan {
-		n := planIssue(p)
+		n := boardIssue(p)
 		if _, up := byIssue[n]; n != 0 && (up || rootLine[n].refs != "" || kidWorks(d, n)) {
 			continue
 		}
@@ -281,7 +281,7 @@ func (b *ovBuilder) upRoot(d *nilsson.Doc, ps *prSet, n int) (upLine, bool) {
 		return l, true
 	}
 	for i, p := range d.Plan {
-		if planIssue(p) == n {
+		if boardIssue(p) == n {
 			pl := planRoot(i, p, n)
 			pl.r, pl.pr = l.r, issuePR(d, ps, n)
 			return pl, true
@@ -290,10 +290,20 @@ func (b *ovBuilder) upRoot(d *nilsson.Doc, ps *prSet, n int) (upLine, bool) {
 	return l, false
 }
 
-// planIssue is a plan step's own ticket, as the dispatcher reads it; 0 with none, or one of another repo.
+// boardIssue is planIssue for this repo's board: 0 for another repo's step, "(#12 in o/tools)", whose number would
+// name this repo's issue.
+func boardIssue(p nilsson.Plan) int {
+	ms := planRef.FindAllStringSubmatch(clean1(p.Item), -1)
+	if ms != nil && ms[len(ms)-1][2] != "" {
+		return 0
+	}
+	return planIssue(p)
+}
+
+// planIssue is a plan step's own ticket, as the dispatcher reads it; 0 with none.
 func planIssue(p nilsson.Plan) int {
 	ms := planRef.FindAllStringSubmatch(clean1(p.Item), -1)
-	if ms == nil || ms[len(ms)-1][2] != "" {
+	if ms == nil {
 		return 0
 	}
 	n, _ := strconv.Atoi(ms[len(ms)-1][1])
