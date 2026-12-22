@@ -77,6 +77,33 @@ test("check reports an expired line from the day after its end date, and a rule 
 	]);
 });
 
+test("a merge order or hold without a reason is reported, and put says so without refusing the draft (#506)", () => {
+	const b = board();
+	const bare = [
+		"- order: #9 #12",
+		"- order: #9, #12 live: cluster",
+		"- order: #9 #12 (until 2026-12-30)",
+		"- hold: infra/** k8s/**",
+		"* hold: `infra/` **/.env (until 2026-12-30, or the release)",
+		"- hold:",
+		"- hold-spec: #12",
+	];
+	const reasoned = [
+		"- order: #9 #12 one schema",
+		"- order: #9, #12 live: cluster it deletes the pool",
+		"- hold: infra/** no applies before the release",
+		"- hold: nothing merges today",
+		"- hold-spec: #12 waits",
+		"- pause:",
+	];
+	const report = bare.map((line, i) => `o_x.orders.md line ${i + 1}: a merge order or hold without a reason: ${line}\n`).join("");
+	b.write(".orders.md", [...bare, ...reasoned].join("\n"));
+	assert.deepEqual(b.check(), { code: 1, out: report, err: "" });
+	const put = b.put("orders", [...bare, ...reasoned, ""].join("\n"));
+	assert.equal(put.code, 0, put.err);
+	assert.ok(put.out.endsWith(report), put.out);
+});
+
 test("put moves an oversized ledger to the archive with nothing lost, then the short page takes its place", () => {
 	const b = board();
 	const old = `# Ledger\n\n## Run\n- goal: ship\n\n## Decisions\n${Array.from({ length: 1500 }, (_, i) => `- decision ${i}: ${"w".repeat(80)}`).join("\n")}\n- kept`;
