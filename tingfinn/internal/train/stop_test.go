@@ -126,8 +126,14 @@ func TestAnAskAfterACancelIsNotMetByTheOneBefore(t *testing.T) {
 func TestRoundsDuringTheRetryWait(t *testing.T) {
 	cfg, runs := fake(t, "exit 3")
 	cfg.Stop, cfg.Retry = NewStop("merge train"), time.Hour
+	ended := make(chan struct{}, 1)
+	cfg.Down = func(Down) { ended <- struct{}{} }
 	supervised(t, cfg)
-	waitFor(t, "the run", func() bool { return lines(runs) == 1 })
+	<-ended
+	time.Sleep(100 * time.Millisecond) // in the wait
+	if got := lines(runs); got != 1 {
+		t.Fatalf("started %d times", got)
+	}
 	cx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := Rounds(cx, cfg.Stop); err != nil {
