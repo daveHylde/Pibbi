@@ -110,8 +110,8 @@ test_asks_herr_nilsson_under_none() {
   run_gate 12
   [ "$CODE" = 3 ] || fail "exit $CODE, not decide (3): $OUT"
   queued && fail "queued #12 under none"
-  [[ $OUT == "decide #12"* ]] || fail "stdout: $OUT"
-  inbox | grep -q '^decide: merge #12?' || fail "no decide mail: $(inbox)"
+  [[ $OUT == "decide #12: asked herr-nilsson-r as q1 "* ]] || fail "stdout: $OUT"
+  inbox | grep -q '^decide q1: merge #12?' || fail "no decide mail: $(inbox)"
 }
 
 test_no_decisions_file_counts_as_none() {
@@ -130,7 +130,7 @@ test_asks_for_a_risky_pr_under_safe_only() {
   run_gate 12
   [ "$CODE" = 3 ] || fail "exit $CODE, not decide (3): $OUT"
   queued && fail "queued a migration under safe-only"
-  inbox | grep -q '^decide: merge #12?.*db/migrations/0042_add_col.sql' || fail "decide mail lacks the risky path: $(inbox)"
+  inbox | grep -q '^decide q[0-9]*: merge #12?.*db/migrations/0042_add_col.sql' || fail "decide mail lacks the risky path: $(inbox)"
 }
 
 test_queues_a_docs_only_pr_under_safe_only() {
@@ -300,6 +300,16 @@ test_a_pr_merged_before_the_trains_first_poll_is_reported_once() {
     PATH="$T/bin:$PATH" XDG_STATE_HOME="$T/state" PI_CODING_AGENT_DIR="$T/agent" bash "$(dirname "$GATE")/merge-train.sh" --once >"$T/train.log" 2>&1
   done
   [ "$(inbox | grep -c 'merged #12')" = 1 ] || fail "merge not reported once: $(inbox) $(cat "$T/train.log")"
+}
+
+test_the_train_mails_from_herr_nilssons_own_pane_as_code_does() {
+  setup_gate
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
+  echo '[]' >"$T/gh/prs.json"
+  jq '.state = "MERGED"' "$T/gh/view-12.json" >"$T/gh/v" && mv "$T/gh/v" "$T/gh/view-12.json"
+  HERDR_PANE_ID=w1:p1 PATH="$T/bin:$PATH" XDG_STATE_HOME="$T/state" PI_CODING_AGENT_DIR="$T/agent" bash "$(dirname "$GATE")/merge-train.sh" --notify worker --once >"$T/train.log" 2>&1
+  grep -q 'agent prompt worker from merge-train (.*): merged #12' "$T/herdr.log" || fail "not told: $(cat "$T/herdr.log" "$T/train.log")"
 }
 
 test_a_marker_that_cannot_be_written_warns_but_the_pr_stays_queued() {

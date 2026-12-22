@@ -82,6 +82,9 @@ func TestADecideIsOpenUntilDecided(t *testing.T) {
 	if got := read(l, piUser(2, "from herr-nilsson: decided: A, because it is smaller")); got.Decide != "" {
 		t.Errorf("still open after decided: %q", got.Decide)
 	}
+	if got := read(l, piUser(2, "from herr-nilsson: decided q7: A, because it is smaller")); got.Decide != "" {
+		t.Errorf("still open after decided q7: %q", got.Decide)
+	}
 	// A mail that failed to send asked nothing, nor does a command that only names the word.
 	if got := read(Log{}, piCall(0, "a", send, ""), piResult(1, "a", "no", true)); got.Decide != "" {
 		t.Error("a failed send counts as asked")
