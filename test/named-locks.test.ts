@@ -116,3 +116,47 @@ test("the command: take exits 0 with the locks, 3 with the holder; a lone ticket
 	assert.equal(second.code, 3, second.err);
 	assert.equal(second.err, "o/other#7 waits: lock db is held by o/r#5\n");
 });
+
+test("a lock is held, with no session, until the spec's pull request is merged or closed; a failed read releases nothing", () => {
+	const repos = two();
+	const { set, failing } = world(repos);
+	takeLocks("o/r", 11, at(0));
+	const with_ = (prs: Pr[], state?: "CLOSED") => set({ "o/r": { prs, issues: { ...repos["o/r"].issues, 10: { state } } } });
+	// No pull request yet; one that was closed before the lock was taken; an open one, though the issue is closed.
+	assert.deepEqual(holders(), ["db=o/r#10", "mail=o/r#10"]);
+	with_([{ headRefName: "spec/10-x", state: "CLOSED", closedAt: at(-5).toISOString() }, { headRefName: "spec/100-y", state: "MERGED", closedAt: at(5).toISOString() }]);
+	assert.equal(holders().length, 2);
+	with_([{ headRefName: "spec/10-x", state: "OPEN" }], "CLOSED");
+	assert.equal(holders().length, 2);
+	// Merged, but GitHub does not answer in full.
+	with_([{ headRefName: "spec/10-x", state: "MERGED", closedAt: at(5).toISOString() }], "CLOSED");
+	for (const command of ["pr", "issue"] as const) {
+		failing(command);
+		assert.equal(holders().length, 2);
+		failing(command, false);
+	}
+	assert.deepEqual(holders(), []);
+});
+
+test("a merged or closed pull request frees the lock for the next ask, and so does a closed spec issue without one", () => {
+	const repos = two();
+	const { set } = world(repos);
+	takeLocks("o/r", 11, at(0));
+	set({ "o/r": { issues: repos["o/r"].issues, prs: [{ headRefName: "spec/10-x", state: "CLOSED", closedAt: at(5).toISOString() }] } });
+	assert.equal(takeLocks("o/r", 21, at(6)).taken, true);
+	assert.deepEqual(holders(), ["db=o/r#20", "mail=o/r#20"]);
+	set({ "o/r": { issues: { ...repos["o/r"].issues, 20: { state: "CLOSED" } } } });
+	assert.deepEqual(holders(), []);
+});
+
+test("unlock releases one lock by hand, and locks lists what is held", () => {
+	const { run } = world(two());
+	takeLocks("o/r", 11, at(0));
+	assert.equal(run("locks").out, `db held by o/r#10 since ${at(0).toISOString()}\nmail held by o/r#10 since ${at(0).toISOString()}\n`);
+	const unlocked = run("unlock", "lock:db");
+	assert.equal(unlocked.code, 0, unlocked.err);
+	assert.equal(unlocked.out, "lock db released from o/r#10\n");
+	assert.deepEqual(holders(), ["mail=o/r#10"]);
+	assert.equal(run("unlock", "db").out, "lock db is not held\n");
+	assert.deepEqual(JSON.parse(run("locks", "--json").out).map((l: { lock: string }) => l.lock), ["mail"]);
+});
