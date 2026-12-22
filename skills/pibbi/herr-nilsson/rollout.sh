@@ -93,7 +93,7 @@ main() {
   else
     version=$installed
     [ "$installed" != "$failed_version" ] && still_old && green "$installed" || exit 0
-    log "sessions still run older code than ${installed:0:7}"
+    log "sessions still run older code than ${installed:0:7} or are not back"
   fi
 
   carry
@@ -486,8 +486,10 @@ nilssons() {
       [ "$(pane_pi "$(jq -r .pane <<<"$state_json")")" = "$(jq -r .pid <<<"$state_json")" ] && echo "$state_json"
     done
 }
-# A session on old code (one of David's only when it can be restarted now), or a tingfinn an earlier look at this commit left.
+# A session on old code (one of David's only when it can be restarted now), one that was quit and is not back, or a
+# tingfinn an earlier look at this commit left.
 still_old() {
+  [ -z "$(ls "$root"/failed/*.json 2>/dev/null)" ] || return 0
   [ -n "$(targets)$(nilssons)$(own_ready)" ] || jq -e --arg v "$installed" \
     '.version == $v and .phase == "unfinished" and (.sessions.tingfinn.status // "refused") == "refused"' <<<"$previous" >/dev/null 2>&1
 }

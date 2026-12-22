@@ -525,6 +525,34 @@ test("the next green main starts the session again that the last rollout did not
 	assert.deepEqual(fs.readdirSync(`${o.T}/state/pibbi/failed`), []);
 });
 
+test("a lost session whose old pi still quits or whose pane is focused is started by a later look at the same commit", async () => {
+	const o = await fleet([{ name: "spec1-owner" }]);
+	o.commit("success");
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	o.remove("events.log");
+	// Its pi hangs in the quit: nothing published any more, but the process is there.
+	const { pid, sessionFile } = JSON.parse(JSON.stringify(o.state("spec1-owner"))) as { pid: number; sessionFile: string };
+	const lost = `${o.T}/state/pibbi/failed/spec1-owner.json`;
+	const { cwd } = o.world("spec1-owner") as unknown as { cwd: string };
+	process.kill(pid, "SIGSTOP");
+	fs.rmSync(`${o.T}/state/pibbi/sessions/${pid}.json`);
+	fs.mkdirSync(path.dirname(lost), { recursive: true });
+	fs.writeFileSync(lost, JSON.stringify({ name: "spec1-owner", pane_id: o.paneOf("spec1-owner"), cwd, session: sessionFile, pid, carryOn: false, retries: 0, flags: [] }));
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.match(o.read("state/pibbi/rollout.log"), /still quitting: spec1-owner/);
+	assert.deepEqual([o.events(), fs.existsSync(lost)], [[], true]);
+
+	process.kill(pid, "SIGKILL");
+	o.touch(`focused-${o.paneOf("spec1-owner")}`);
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.match(o.status()!.sessions["spec1-owner"].error!, /is focused/);
+	assert.deepEqual([o.events(), fs.existsSync(lost)], [[], true]);
+
+	o.remove(`focused-${o.paneOf("spec1-owner")}`);
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.deepEqual([o.events(), fs.existsSync(lost)], [["started spec1-owner"], false]);
+});
+
 test("a session that came back by hand and was closed again is not reopened", async () => {
 	const o = await fleet([{ name: "spec1-owner" }]);
 	o.commit("success");
