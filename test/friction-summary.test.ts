@@ -84,3 +84,8 @@ test("the script prints usage and exits 2 on an argument starting with -, not a 
 	expect(result.stderr).toContain("Usage: friction-summary.ts");
 	expect(result.stdout).toBe("");
 });
+
+test("a repeated failure shows the latest error it failed with", () => {
+	const jsonl = ["first", undefined, "no rule to make target"].map((error) => line("s1", "tool_error", "bash", { detail: "make", ...(error && { error }) })).join("\n");
+	expect(frictionSummary(jsonl, "s1").split("\n")).toContain("Failing 3+ times: bash 3× `make` → `no rule to make target`");
+});

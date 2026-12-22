@@ -71,7 +71,7 @@ function host() {
 	return { pi, fire, submit, emit: pi.events.emit };
 }
 
-test("fed events become one compact stats line each, with no payload content but a failing call's detail", async () => {
+test("fed events become one compact stats line each, with no payload content but a failing call's detail and error", async () => {
 	const agentDir = tempDir();
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	const child = join(agentDir, "child.jsonl");
@@ -83,7 +83,7 @@ test("fed events become one compact stats line each, with no payload content but
 	await fire("session_start", { reason: "startup" });
 	await fire("tool_call", { toolName: "read", input: { path: "/home/u/.agents/skills/tdd/SKILL.md" } });
 	await fire("tool_call", { toolName: "bash", input: { command: "echo secret-token" } });
-	await fire("tool_result", { toolName: "bash", input: { command: "false" }, content: [{ type: "text", text: "secret-output" }], isError: true });
+	await fire("tool_result", { toolName: "bash", input: { command: "false" }, content: [{ type: "text", text: "boom\n\nCommand exited with code 1" }], isError: true });
 	await fire("input", { text: "/skill:grilling secret plan", source: "interactive" });
 	await fire("input", { text: "/shippediduda secret-arg", source: "interactive" });
 	await fire("input", { text: "plain secret prompt", source: "interactive" });
@@ -110,7 +110,7 @@ test("fed events become one compact stats line each, with no payload content but
 			{ kind: "tool", name: "read" },
 			{ kind: "skill", name: "tdd" },
 			{ kind: "tool", name: "bash" },
-			{ kind: "tool_error", name: "bash", detail: "false" },
+			{ kind: "tool_error", name: "bash", detail: "false", error: "boom Command exited with code 1" },
 			{ kind: "skill", name: "grilling" },
 			{ kind: "command", name: "shippediduda" },
 			{ kind: "command", name: "pibbi" },
@@ -306,4 +306,63 @@ test("a tool_error detail masks every listed secret shape, before the cut", () =
 	assert.equal(detail, `${"x".repeat(94)} TOKEN`);
 	assert.doesNotMatch(detail, /abc/);
 	assert.equal(errorDetail({ command: "bun run test -p 8080 --filter x" }), "bun run test -p 8080 --filter x");
+});
+
+test("a tool_error line's error is the end of the failing result, masked before the cut and cut to 100 characters", async () => {
+	const agentDir = tempDir();
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	const { pi, fire } = host();
+	usageStats(pi as any);
+	await fire("session_start", {});
+	const failed = (content: unknown) => fire("tool_result", { toolName: "bash", input: { command: "export RTK_DB_PATH='/tmp/x/h.db'; make" }, content, isError: true });
+	const reason = "make: *** No rule to make target 'all'.  Stop.\n\nCommand exited with code 2";
+	await failed([{ type: "text", text: `${"noise line\n".repeat(40)}${reason}` }]);
+	// The value's name lies before the last 100 characters, its value inside them.
+	await failed([{ type: "text", text: `DB_PASSWORD="${"a".repeat(60)}\n${"b".repeat(60)}"\ndenied` }]);
+	await failed([{ type: "image", data: "x" }]);
+	await failed(undefined);
+	const lines = readFileSync(join(agentDir, "pibbi-stats.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+	assert.deepEqual(lines.map((l) => l.detail), ["make", "make", "make", "make"]);
+	assert.equal(lines[0].error, `${"noise line ".repeat(40)}${reason.replace(/\s+/g, " ")}`.slice(-100).trim());
+	assert.equal(lines[1].error, "DB_PASSWORD=*** denied");
+	assert.equal("error" in lines[2], false);
+	assert.equal("error" in lines[3], false);
+});
+
+test("a tool_error detail leaves out a leading environment prefix", () => {
+	const cases: Array<[string, string]> = [
+		["export RTK_DB_PATH='/tmp/x/history.db'; cd /repo && make", "cd /repo && make"],
+		["export KUBECONFIG=~/.kube/x.yaml\nkubectl get pods", "kubectl get pods"],
+		['export A="x y" B=$HOME/z && make', "make"],
+		["export RTK_DB_PATH='/tmp/h.db'; export KUBECONFIG=~/k; kubectl get ns", "kubectl get ns"],
+		["env CI=1 NODE_ENV=test bun test", "bun test"],
+		["CI=1 NODE_ENV='a b' \\\n  bun test", "bun test"],
+		["export CERT='line one\nline two'; deploy", "deploy"],
+		// a secret in the prefix goes with it, and the command it pushed out of view shows
+		[`export API_TOKEN=${"t".repeat(120)}; curl https://example.test`, "curl https://example.test"],
+		["export API_TOKEN=abc; echo ghp_abc123", "echo ghp_***"],
+	];
+	for (const [command, detail] of cases) assert.equal(errorDetail({ command }), detail, command);
+});
+
+test("a tool_error detail keeps what it cannot safely take for an environment prefix", () => {
+	const kept = [
+		"export TOKEN_FILE=$(mktemp); run",
+		"TAG=`git describe` make release",
+		"export A='open; run",
+		"export PATH; run",
+		"export A=1",
+		"env",
+		"env -i A=1 run",
+		"env A=1 -u B run",
+		"dir=/tmp/x; ls $dir",
+		"dir=/tmp/x\nls $dir",
+		"set -e; cd /repo",
+		"cd /repo && export A=1; run",
+	];
+	for (const command of kept) assert.equal(errorDetail({ command }), command.replace(/\s+/g, " ").replace("TOKEN_FILE=$(mktemp);", "TOKEN_FILE=*** "), command);
+	// a mask that eats a closing quote does not disturb where the prefix ends
+	assert.equal(errorDetail({ command: 'export H="Bearer abc"; echo "hi"' }), 'echo "hi"');
+	// only a command loses a prefix
+	assert.equal(errorDetail({ path: "A=1 b" }), "A=1 b");
 });
