@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -208,12 +208,16 @@ const node = (number: number, over: Node = {}): Node => ({
 	issueFieldValues: prio("Low"),
 	parent: null,
 	blockedBy: list([]),
+	projectItems: list([]),
 	...over,
 });
 const blocker = (number: number, state = "OPEN") => ({ number, state, repository: { nameWithOwner: "O/R" } });
-const issuePage = (nodes: Node[], hasNextPage = false, fields = [{}, { name: "Priority" }]) => ({
-	data: { repository: { nameWithOwner: "O/R", issueFields: { nodes: fields }, issues: { pageInfo: { hasNextPage, endCursor: "c" }, nodes } } },
+const issuePage = (nodes: Node[], hasNextPage = false, fields = [{}, { name: "Priority" }], projects: unknown = list([])) => ({
+	data: { repository: { nameWithOwner: "O/R", issueFields: { nodes: fields }, projectsV2: projects, issues: { pageInfo: { hasNextPage, endCursor: "c" }, nodes } } },
 });
+/** A project linked to the repo, and an issue's item on one; all made up. */
+const project = (id: string, closed = false, field = true) => ({ id, closed, field: field ? { name: "Priority" } : null });
+const item = (id: string, priority?: string) => ({ project: { id }, fieldValueByName: priority ? { name: priority } : null });
 const branch = (name: string, all: number, open: number) => ({ name, all: { totalCount: all }, open: { totalCount: open } });
 const branchPage = (nodes: unknown[]) => ({ data: { repository: { refs: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } });
 
@@ -237,16 +241,13 @@ case "$*" in *"refs("*) cat "${dir}/branches.json" ;; *) cat "${dir}/issues.json
 		{ mode: 0o755 },
 	);
 	const state = path.join(dir, "state");
+	const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: state, PI_CODING_AGENT_DIR: agent };
 	const run = (...args: string[]) => {
-		const r = spawnSync("node", ["--experimental-strip-types", SCRIPT, ...args], {
-			cwd: checkout,
-			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: state, PI_CODING_AGENT_DIR: agent },
-			encoding: "utf8",
-		});
+		const r = spawnSync("node", ["--experimental-strip-types", SCRIPT, ...args], { cwd: checkout, env, encoding: "utf8" });
 		return { code: r.status, out: r.stdout, err: r.stderr };
 	};
 	const orders = (text: string) => fs.writeFileSync(path.join(agent, "herr-nilsson", "O_R.orders.md"), text);
-	return { dir, state, run, orders };
+	return { dir, state, checkout, env, run, orders };
 }
 
 test("the command reads GitHub and prints the order with each reason, also with --json", () => {
@@ -325,6 +326,90 @@ test("a read from GitHub that fails or is partial exits non-zero and prints no o
 	const unreadable = fake(whole);
 	fs.mkdirSync(path.join(unreadable.dir, "agent", "herr-nilsson", "O_R.orders.md"));
 	assert.equal(unreadable.run().code, 1);
+});
+
+test("Priority comes from the issue field, else from the item on the lowest-numbered open linked project", () => {
+	const field = [{ name: "Priority" }];
+	const linked = list([project("closed", true), project("board"), project("later")]);
+	const read = (fields: { name: string }[], projects: unknown, nodes: Node[]) => {
+		const r = fake([issuePage(nodes, false, fields, projects)]).run("--json");
+		assert.equal(r.code, 0, r.err);
+		const { order, waiting } = JSON.parse(r.out);
+		return Object.fromEntries([...order, ...waiting].map((i: { number: number; priority: string | null; reason: string }) => [i.number, /no Priority/.test(i.reason) ? "none" : i.priority]));
+	};
+	const onBoard = (number: number, over: Node = {}) =>
+		node(number, { issueFieldValues: prio(), projectItems: list([item("closed", "Urgent"), item("later", "Urgent"), item("elsewhere", "Urgent"), item("board", "High")]), ...over });
+
+	assert.deepEqual(read(field, list([project("board", false, false)]), [node(1), node(2, { issueFieldValues: prio() })]), { 1: "Low", 2: "none" }, "only the issue field");
+	const parent = { number: 9, state: "CLOSED", repository: { nameWithOwner: "O/R" }, labels: labels(), issueFieldValues: prio(), projectItems: list([item("board", "Urgent")]) };
+	assert.deepEqual(
+		read([], linked, [
+			onBoard(1),
+			node(2, { issueFieldValues: prio(), projectItems: list([item("closed", "Urgent"), item("later", "Urgent")]) }),
+			node(3, { issueFieldValues: prio(), projectItems: list([item("board")]) }),
+			node(4, { issueFieldValues: prio(), parent }),
+			node(5, { issueFieldValues: prio(), blockedBy: list([blocker(6)]) }),
+			onBoard(6, { projectItems: list([]) }),
+			onBoard(5 + 2, { blockedBy: list([blocker(6)]) }),
+		]),
+		{ 1: "High", 2: "none", 3: "none", 4: "Urgent", 5: "none", 6: "High", 7: "High" },
+		"only the project field",
+	);
+	assert.deepEqual(read(field, linked, [onBoard(1, { issueFieldValues: prio("Medium") }), onBoard(2)]), { 1: "Medium", 2: "High" }, "both: the issue field wins");
+	for (const projects of [list([]), list([project("board", false, false), project("later")]), list([project("closed", true)])]) {
+		assert.deepEqual(read([], projects, [node(1, { issueFieldValues: prio() })]), { 1: null }, "no field: none needed");
+	}
+});
+
+test("a project that cannot be read is a failed read, never no Priority", () => {
+	const page = (projects: unknown, over: Node = {}) => issuePage([node(1, { issueFieldValues: prio(), ...over })], false, [], projects);
+	const linked = list([project("board")]);
+	const cases: [string, unknown, RegExp][] = [
+		["no scope", { ...page(linked), errors: [{ message: "your token has not been granted the required scopes: read:project" }] }, /read:project/],
+		["a hidden linked project", page(list([], 1)), /partial/],
+		["a null linked project", page(list([null])), /project/],
+		["a hidden item", page(linked, { projectItems: list([], 1) }), /partial/],
+		["a null item", page(linked, { projectItems: list([null]) }), /project/],
+		["a hidden project of an item", page(linked, { projectItems: list([{ project: null, fieldValueByName: null }]) }), /project/],
+		["no project answer", page(null), /could not read|project/],
+	];
+	for (const [name, answer, message] of cases) {
+		const r = fake([answer]).run("--json");
+		assert.equal(r.code, 1, name);
+		assert.equal(r.out, "", name);
+		assert.match(r.err, message, name);
+	}
+});
+
+test("a mark waits for whoever holds the marks' lock, and marks made at once are all kept", async () => {
+	const { state, checkout, env } = fake([issuePage([])]);
+	const file = path.join(state, "pibbi", "next.json");
+	fs.mkdirSync(path.dirname(file), { recursive: true });
+	const start = (...args: string[]) => {
+		const child = spawn("node", ["--experimental-strip-types", SCRIPT, ...args], { cwd: checkout, env, stdio: "ignore" });
+		return new Promise<number | null>((done) => child.on("exit", done));
+	};
+	const lock = fs.openSync(`${file}.lock`, "a");
+	assert.equal(spawnSync("flock", ["3"], { stdio: ["ignore", "ignore", "inherit", lock] }).status, 0);
+	const waiting = [start("next", "1"), start("unnext", "99")];
+	await new Promise((done) => setTimeout(done, 700));
+	assert.equal(fs.existsSync(file), false);
+	fs.closeSync(lock);
+	assert.deepEqual(await Promise.all(waiting), [0, 0]);
+	const numbers = [2, 3, 4, 5, 6, 7, 8, 9];
+	assert.deepEqual(await Promise.all(numbers.map((n) => start("next", String(n)))), numbers.map(() => 0));
+	assert.deepEqual(readMarks(file).map((m) => m.issue).sort(), [1, ...numbers]);
+});
+
+test("slots.ts hands order, next and unnext to the command, and says so in its usage", () => {
+	const { state, checkout, env } = fake([issuePage([node(1)])]);
+	const slots = (...args: string[]) => spawnSync("node", ["--experimental-strip-types", path.join(path.dirname(SCRIPT), "slots.ts"), ...args], { cwd: checkout, env, encoding: "utf8" });
+	assert.equal(slots("next", "1").status, 0);
+	assert.equal(readMarks(path.join(state, "pibbi", "next.json")).length, 1);
+	assert.match(slots("order", "--repo", "O/R").stdout, /^Order of O\/R\n 1\. #1 issue 1 — next /);
+	assert.equal(JSON.parse(slots("order", "--json").stdout).order.length, 1);
+	assert.match(slots("unnext", "1").stdout, /no longer next/);
+	assert.match(slots("bogus").stderr, /order \[--json\] \| next\|unnext <issue>/);
 });
 
 test("next and unnext store marks in the per-user file, and the order follows them", () => {
