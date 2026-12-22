@@ -281,10 +281,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			const changed = diff.map((d) => d.file);
 			const reviewers = reviewersFor(diff, full || mode === "full");
 			const code = changed.filter(isCode);
-			const files = code.length > 0 ? code : changed;
 			const kept = ((await git(root, ["diff", "--name-only", "--diff-filter=d", base, state])) ?? "").split("\n").filter(Boolean);
 			const tests = kept.filter(isCode);
-			if (reviewers.length > 0) out.push({ root, base, files, lines: diff.reduce((n, d) => n + d.lines, 0), code: code.length > 0, tests, reviewers, full: full || mode === "full", check: b.check ?? {}, state, baseHead: b.head, head: await git(root, ["rev-parse", "HEAD"]), since: b.since });
+			if (reviewers.length > 0) out.push({ root, base, files: changed, lines: diff.reduce((n, d) => n + d.lines, 0), code: code.length > 0, tests, reviewers, full: full || mode === "full", check: b.check ?? {}, state, baseHead: b.head, head: await git(root, ["rev-parse", "HEAD"]), since: b.since });
 		}
 		return out;
 	}
