@@ -82,7 +82,8 @@ function mailbox(name: string) {
 	fs.writeFileSync(path.join(box, "pane"), "w1:p1\n");
 	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PI_CODING_AGENT_DIR: state };
 	const send = (file: string, text: string) => fs.writeFileSync(path.join(box, "new", file), text);
-	return { env, send, waiting: () => fs.readdirSync(path.join(box, "new")) };
+	// A message being handed over is renamed `<name>.held-<pid>`: it still waits.
+	return { env, send, waiting: () => fs.readdirSync(path.join(box, "new")).map((f) => f.replace(/\.held-\d+$/, "")) };
 }
 
 for (const [how, options] of [["an interrupt", { abort: true }], ["the dequeue key", undefined]] as const) {

@@ -12,7 +12,8 @@
  *
  * Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` and tmp/, new/, cur/. A message
  * stays in new/ until the session has received it (send-when-idle.ts) and is then removed: one refused, or in flight
- * when the session closes, is delivered later or by the next session. Headless sessions (subagents,
+ * when the session closes, is delivered later or by the next session. While it is handed over it is held as
+ * `new/<name>.held-<pid>`, which `mail.sh take` leaves alone, so it reaches the session once. Headless sessions (subagents,
  * `pi -p`) share the pane of the session that started them and are left alone.
  *
  * Compaction: a compacting session is not idle, so mail waits for it too. A compaction may also drop the long skill
@@ -66,7 +67,43 @@ export function readsNilssonMail(env: NodeJS.ProcessEnv = process.env): boolean 
 	return !!pane && mailboxesFor(mailRoot(env), pane).some((dir) => path.basename(dir).startsWith("herr-nilsson-"));
 }
 
-/** The waiting messages of one mailbox, oldest first, left where they are; `mail.sh take` may remove one meanwhile. */
+/** The suffix of a message a reader holds while it hands it to its session: its process ID. */
+const HELD = /\.held-(\d+)$/;
+
+/** Whether another running process holds the message. */
+function heldElsewhere(file: string): boolean {
+	const pid = Number(HELD.exec(file)?.[1]);
+	if (!pid || pid === process.pid) return false;
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** Hold a message for this process by renaming it, which only one reader can: undefined when another took it first. */
+function hold(file: string): string | undefined {
+	const held = `${file.replace(HELD, "")}.held-${process.pid}`;
+	try {
+		fs.renameSync(file, held);
+		return held;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Give back a held message the session never got, so `mail.sh take` can have it; one already removed stays gone. */
+function release(file: string): void {
+	try {
+		fs.renameSync(file, file.replace(HELD, ""));
+	} catch {}
+}
+
+/**
+ * The waiting messages of one mailbox, oldest first, left where they are, without those another process holds;
+ * `mail.sh take` may remove one meanwhile.
+ */
 export function waiting(dir: string): { file: string; text: string }[] {
 	let files: string[];
 	try {
@@ -76,6 +113,7 @@ export function waiting(dir: string): { file: string; text: string }[] {
 	}
 	return files.flatMap((f) => {
 		const file = path.join(dir, "new", f);
+		if (heldElsewhere(file)) return [];
 		try {
 			return [{ file, text: fs.readFileSync(file, "utf8") }];
 		} catch {
@@ -209,6 +247,13 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	// Urgent mail added to a tool result, by call id, until the session has that result.
 	const carried = new Map<string, string[]>();
 	const undelivered = () => (pane ? mailboxesFor(root, pane).flatMap(waiting).filter((m) => !unremoved.has(m.file)) : []);
+	// Held just before the session is given them; one `mail.sh take` had first is left out.
+	const claim = (mail: { file: string; text: string }[]) =>
+		mail.flatMap((m) => {
+			const file = hold(m.file);
+			// Held already: an earlier instance's send may still be in flight, so it is not ours to give back.
+			return file ? [{ file, text: m.text, fresh: !HELD.test(m.file) }] : [];
+		});
 	const remove = (files: string[]) => {
 		for (const file of files) {
 			try {
@@ -222,7 +267,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 		// A call made by another tool has no result of its own in the session.
 		if (!ctx.hasUI || !timer || event.parentToolCallId) return;
 		const taken = new Set([...carried.values()].flat());
-		const mail = undelivered().filter((m) => URGENT.test(m.text) && !taken.has(m.file));
+		const mail = claim(undelivered().filter((m) => URGENT.test(m.text) && !taken.has(m.file)));
 		if (!mail.length) return;
 		carried.set(event.toolCallId, mail.map((m) => m.file));
 		const text = ["Mail that arrived while you worked:", ...mail.map((m) => m.text)].join("\n\n");
@@ -239,14 +284,14 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 		timer = setInterval(() => {
 			// Never queue in a busy session: pi puts its queue in the input field on an interrupt (#461).
 			if (sending || !ctx.isIdle() || ctx.hasPendingMessages()) return;
-			const mail = undelivered();
+			const mail = claim(undelivered());
 			const due = [...reminders];
 			const text = [...due, ...mail.map((m) => m.text)].join("\n\n");
 			if (!text) return;
 			sending = true;
 			send(text, undefined, (outcome) => {
 				sending = false;
-				if (outcome !== "received") return;
+				if (outcome !== "received") return mail.forEach((m) => m.fresh && release(m.file));
 				reminders = reminders.filter((r) => !due.includes(r));
 				remove(mail.map((m) => m.file));
 			});
@@ -262,7 +307,8 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	});
 	// Deferred past the other settle handlers, like context-nudge's compaction: a run they start wins.
 	pi.on("agent_settled", (event, ctx) => {
-		carried.clear(); // a result the run never recorded leaves its mail for the idle delivery
+		[...carried.values()].flat().forEach(release); // a result the run never recorded leaves its mail for the idle delivery
+		carried.clear();
 		if (event.aborted || !pane || !ctx.hasUI) return;
 		setTimeout(() => {
 			try {
