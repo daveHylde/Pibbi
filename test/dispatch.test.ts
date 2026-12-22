@@ -58,8 +58,10 @@ esac
 	fs.writeFileSync(path.join(bin, "gh"), `#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"${T}/gh.log"
 case "$1 $2" in
-  "pr list") case "$*" in *"-R o/tools"*) cat "${T}/prs-tools.json" 2>/dev/null || echo "[]" ;; *) cat "${T}/prs.json" ;; esac ;;
-  "issue view") cat "${T}/issue-$3.json" 2>/dev/null || echo '{"state":"OPEN","labels":[]}' ;;
+  "pr list") [ -f "${T}/gh-warns" ] && echo "A new release of gh is available" >&2
+    case "$*" in *"-R o/tools"*) cat "${T}/prs-tools.json" 2>/dev/null || echo "[]" ;; *) cat "${T}/prs.json" ;; esac ;;
+  "issue view") [ -f "${T}/gh-warns" ] && echo "A new release of gh is available" >&2
+    cat "${T}/issue-$3.json" 2>/dev/null || echo '{"state":"OPEN","labels":[]}' ;;
   "api graphql") # the order's two queries first, then the board add and the sweep
     # GitHub refuses a query whose braces do not pair up, so the fake does too.
     for a in "$@"; do case "$a" in query=*) grep -o '[{}]' <<<"$a" | awk '{ d += $0 == "{" ? 1 : -1 } d < 0 { bad = 1 } END { exit bad || d != 0 }' || { echo "gh: Expected one of SCHEMA" >&2; exit 1; } ;; esac; done
@@ -797,6 +799,32 @@ test("dispatch.sh holds the card like any start: until an agent slot is free", (
 	o.set({ agents: live("spec14-owner") });
 	o.run();
 	assert.deepEqual(o.started(), ["spec14-owner", CARD]);
+});
+
+test("dispatch.sh reads the slots and GitHub's JSON past a warning on stderr", () => {
+	const o = org();
+	fs.writeFileSync(path.join(o.T, "gh-warns"), "");
+	fs.writeFileSync(path.join(o.T, "machine.json"), "{ not json");
+	o.work([{ n: 12 }]);
+	o.set({ kids: [{ name: "spec30-owner", role: "implementation", issue: 30, state: "working" }] });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.started().sort(), owners(12, 30), r.out);
+});
+
+test("dispatch.sh holds the card while the order cannot be read, and the day stays open", () => {
+	const o = org();
+	o.sweep({ issues: UNSET, values: VALUES });
+	o.at("2026-12-22T10:00:00");
+	fs.writeFileSync(path.join(o.T, "work-fail"), "");
+	const r = o.run();
+	assert.match(r.out, /could not read the order: .*HTTP 502/);
+	assert.equal(cards(o), 0);
+	assert.ok(!fs.existsSync(o.card), "not counted as sent");
+	fs.rmSync(path.join(o.T, "work-fail"));
+	o.at("2026-12-22T10:01:00");
+	o.run();
+	assert.equal(cards(o), 1);
 });
 
 test("dispatch.sh mails a failed card start and tries it again later the same day", () => {
