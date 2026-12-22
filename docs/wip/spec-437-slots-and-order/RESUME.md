@@ -24,8 +24,8 @@
 - Done: #440 (merged here; the script is on dotfiles main and live)
 - In progress: #441 (worktree 441-agent-slots): hook points tested, results in 441-experiments.md on that branch; build started 22 December
 - Done: #443 (merged here)
-- Not started: #442 (after #441)
-- In progress: #445 (worktree 445-board-slots); David approves a picture of the board before it merges. #444 waits for #468. Then #446
+- In progress: #442 (worktree 442-spec-slots), beside #441, which records `who` and `subagent` on an agent slot; #442 does the rest of the spec-slot rules
+- In progress: #445 (worktree 445-board-slots); David approves a picture of the board before it merges. #444 starts when #442 has landed. Then #446
 - Built: #462, board columns, draft PR #473. David approved the picture on 22 December: merge right after #421, once green and through the verify gate
 - Built: #472, tingfinn reads the project board's Priority, draft PR #474: merge right after #421, through the verify gate. Checked live on Pibbi and Jobbi
 
@@ -51,7 +51,7 @@
 - spec408-owner has #475: Priority from the project board in dispatch.sh, priority-card.md and the digest, a PR of its own after #421 and #474, built on branch 472-project-priority. Leave those files alone; never rebase or delete that branch before #475 has moved off it. #444 and #446 change the same files: check #475's state before briefing them.
 - #421's gate fixes also touch tingfinn/internal/gh/board.go: merge its branch into 472-project-priority when spec408-owner mails that they are pushed. #421's branch stays until #473 and #474 point at main.
 - Draft PR #476, based on #421's branch until that merges. Tick its ticket list when a ticket lands.
-- Mail herr-nilsson `progress: <one line>` when a ticket lands, the PR merges or the plan changes, nothing smaller. Priority, order and resources across specs come from it. David's questions open in this tab.
+- Mail herr-nilsson only `done:` or `stuck:` (its order of 22 December, replacing `progress:` for this spec). Priority, order and resources across specs come from it. David's questions open in this tab.
 - #446 also covers the line of command, the `progress:` mail and a spec session updating its own board rows (comment on the issue). It needs #410's board commands from #421.
 - Merge order (herr-nilsson, 22 December): #421, #461, #473, #474, #475, #460; #434 whenever ready. One not ready at its turn is passed. So have #473 and #474 through the gate quickly once #421 is in. This spec's PR comes after them.
 - #461 changes how mail reaches a session's input field: #441 tells David's typing from mail, so read #461 before its build.
@@ -62,3 +62,5 @@
 - #473 is merged (c3e9c8c) and installed. The new `heavy` finds no `slots.ts` in the installed Pibbi until this spec's PR merges, and is first come, first served until then: after the merge, run dotfiles' `tests/heavy/line` and watch one real line.
 - Never write over `heavy` in place: waiting jobs are still reading it. Land it through git, which makes a new file.
 - `status --json` has `unfinishedSpecs.limit` only; #442 adds `used`, which #445's card already looks for, and gives slot and limit waits as `waiting[].reason`.
+- New order from David (through herr-nilsson, 22 December): finish #437 now, all Jobbi work is paused for it; build in parallel whatever can start.
+- #444 no longer waits for #468: it calls today's session start through one function, and #468 replaces that function when it lands. Before briefing #444, check whether #475 (same files) is on main.
