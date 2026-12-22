@@ -26,7 +26,7 @@ Zero-config: labels are the repo's business, a review bot is either a required c
 
 **Invoking `/shippediduda` is the explicit shipping request.** It authorizes the commit, push, PR, and all step 8 does to get green: fix commits, merging `<default>` in, review replies, resolving threads. `auto` adds the squash merge, closing its issues and pulling the main checkout. **No mode but `cleanup` removes the worktree**, its branch or dev servers: the user may `/retro note` first. Naming an existing PR authorizes all of this on it. Deployment, production changes and any other PR stay unauthorized.
 
-**Bound the loop** (steps 8–9). A blocker, the third failed round on one cause, or the sixth round overall stops the run as a named blocker: what was tried, the next step. Rounds are CI rounds. **Review is never a loop**: one agent review (step 4) and one review bot pass (8.1) per PR, each followed by one pass of fixes. A finding one pass can't settle is a blocker for the user: the plan was wrong earlier.
+**Bound the loop** (steps 8–9). A blocker, the third failed round on one cause, or the sixth round overall stops the run as a named blocker: what was tried, the next step. Rounds are CI rounds. **Review is never a loop**: one agent review of the whole branch (step 4) and one review bot pass (8.1) per PR, each followed by one pass of fixes. `verify_gate` also reads that fix: fix a real defect it finds there, dismiss the rest. A finding a second fix can't settle is a blocker for the user: the plan was wrong earlier.
 
 Resolve once: `<default>` from `git symbolic-ref refs/remotes/origin/HEAD`; owner and repo from `git remote get-url origin`. `<default>` itself is never shipped from.
 
@@ -55,7 +55,7 @@ Push only once the gate passes, in every mode. The repo's docs and CI say which 
 
 1. **Checks.** Tests covering the change plus affected lint and build. Fix root causes; never skip or loosen a check. Write the PR body while slow ones run.
 2. **Review.** Stage the task's paths.
-   - Where the harness provides a `verify_gate` tool (Pibbi), call it and wait. It runs checks and reviews itself. Its reviewers run once per branch, the one review round: fix every real finding (or dismiss it with a reason) and call it again; later calls rerun only the checks, unless the code changed since that review grows past the repo's `rereviewLines` (150 non-test lines by default): then the gate re-reviews just that follow-up, and its report says why it did or did not.
+   - Where the harness provides a `verify_gate` tool (Pibbi), call it and wait. It runs checks and reviews itself. Its reviewers read the whole branch once: fix every real finding (or dismiss it with a reason) and call it again; later calls rerun the checks and review only the non-test code changed since that review (one reviewer, more over the repo's `rereviewLines`, 150 by default). Its report says which.
    - Without `verify_gate`, review the staged diff for **test** (checks pass), **correctness** (logic, edge cases, lines not needed) and **spec** (repo standards, does what was asked), in parallel subagents where you have them. Fix real findings and rerun the checks they touch; record wrong ones with the reason.
 
 The gate passes when the checks are green and no real finding is open. A failure outside the task (broken `<default>`, flaky test) gets its own commit when the fix is small and clearly right; else ask before widening the PR.

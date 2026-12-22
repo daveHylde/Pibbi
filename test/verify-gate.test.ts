@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -129,6 +129,7 @@ test("checkConfig: pibbi.verifyGate.rereviewLines sets the re-review threshold; 
 test("followUpLines counts the changed lines of code files that are not tests", () => {
 	const f = (file: string, lines: number) => ({ file, lines });
 	expect(followUpLines([f("src/a.ts", 10), f("README.md", 100), f("bun.lock", 50), f("skills/x/SKILL.md", 3)])).toBe(13);
+	expect(followUpLines([f("run.sh", 0), f("test/x.test.ts", 0)])).toBe(1); // a mode change or binary has no line count
 	for (const t of ["test/a.test.ts", "src/tests/b.ts", "src/__tests__/c.ts", "src/a.spec.ts", "pkg/a_test.go", "Jobbi.Tests/FooTests.cs", "src/FooTests.cs", "src/FooTest.cs"]) expect({ t, n: followUpLines([f(t, 99)]) }).toEqual({ t, n: 0 });
 	for (const c of ["src/Latest.cs", "src/Contest.cs", "src/Attest.cs"]) expect({ c, n: followUpLines([f(c, 99)]) }).toEqual({ c, n: 99 }); // code whose name merely ends in "test"
 });
@@ -225,7 +226,7 @@ test("nextStep: findings go back once; a failing check loops until 3 rounds have
 		[["passed", 0], "done"],
 		[["not verified", 0], "not verified"],
 		[["not verified", 3], "not verified"],
-		[["problems found", 0], "fix"], // reviewer findings: fix or dismiss, then checks only
+		[["problems found", 0], "fix"], // reviewer findings: fix (the fix is reviewed) or dismiss
 		[["problems found", 3], "fix"], // reviewers that ran after failing checks still get their one answer
 		[["problems found", 1, true], "fix"],
 		[["problems found", 2, true], "fix"],
@@ -330,7 +331,7 @@ test("repoReport: the round's status line per repo, and its full text with every
 		["unconfigured", { check: "unconfigured" }, "/r: Checks not verified (none configured) · CombinedReviewer clean"],
 		["docs only", { check: undefined }, "/r: CombinedReviewer clean"],
 		["spent", { reviewers: [], reports: {}, spent: true }, "/r: Checks pass · reviewed earlier"],
-		["spent, with the reason", { reviewers: [], reports: {}, spent: true, why: "reviewed earlier (3 lines changed since; re-review over 150)" }, "/r: Checks pass · reviewed earlier (3 lines changed since; re-review over 150)"],
+		["spent, with the reason", { reviewers: [], reports: {}, spent: true, why: "reviewed earlier (no non-test code changed since)" }, "/r: Checks pass · reviewed earlier (no non-test code changed since)"],
 		["re-reviewed", { why: "re-reviewed (200 lines changed since the last review, over 150)" }, "/r: Checks pass · CombinedReviewer clean · re-reviewed (200 lines changed since the last review, over 150)"],
 		["prove", { skill: "prove-app", proveReport: "VERDICT: PASS" }, "/r: Checks pass · CombinedReviewer clean · Prove-it-works PASS"],
 		["deprecated", { deprecated: "quickTest" }, '/r: Checks pass · CombinedReviewer clean (`quickTest` is deprecated; set pibbi.verifyGate.check in .pi/settings.json, files arrive as "$@")'],
@@ -954,7 +955,7 @@ test("/verify posts findings per reviewer, verbatim and side by side; the next t
 	expect(report).toContain("#### StandardsReviewer\nReport of StandardsReviewer.\n- a.ts:1 — StandardsReviewer finding\nFINDINGS: 1");
 	expect(report).toContain("#### SpecReviewer\nReport of SpecReviewer.\n- a.ts:1 — SpecReviewer finding\nFINDINGS: 1");
 	expect(report).toContain("dismiss");
-	expect(report).toContain("only the checks");
+	expect(report).toContain("verify_gate or /verify also reviews just the non-test code changed after this review (task_done does not)");
 	await h.write("a.ts", lines(61)); // the fix
 	await h.taskDone();
 	expect([...h.spawned].sort()).toEqual(two); // no second review round
@@ -1030,7 +1031,7 @@ test("the check-failure cap counts per repo: verify_gate passing in one repo doe
 	expect(h.messages.at(-1)).toContain("stopping after 3 rounds with failing checks; over to you");
 });
 
-test("verify_gate sizes the reviewers over the whole branch diff from the fork point and reviews once", async () => {
+test("verify_gate sizes the reviewers over the whole branch diff from the fork point; the fix gets one reviewer, on the fix alone", async () => {
 	const small = await gateHost(passing);
 	await small.write("a.ts", "2\n");
 	small.commit("small");
@@ -1046,14 +1047,16 @@ test("verify_gate sizes the reviewers over the whole branch diff from the fork p
 	const text = await big.verifyGate();
 	expect([...big.spawned].sort()).toEqual(two);
 	expect(text).toContain("call verify_gate again");
+	big.reply = () => "FINDINGS: NONE";
 	await big.write("a.ts", lines(61));
 	big.commit("fix");
 	expect(await big.verifyGate()).toContain("round 2: passed");
-	expect(big.spawned.length).toBe(2); // the second call ran the checks only
+	expect(big.spawned.slice(2)).toEqual(["CombinedReviewer"]);
+	expect(big.prompts.CombinedReviewer).toContain("re-reviews only the changes made since");
 	expect(big.execs.length).toBe(2);
 });
 
-test("verify_gate reviews the whole branch from the fork point, but after /verify spent the task's review round it runs the checks only", async () => {
+test("verify_gate reviews the whole branch from the fork point, but after /verify spent the task's review round only what changed since", async () => {
 	const fresh = await gateHost(passing);
 	fresh.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
 	await fresh.write("a.ts", "2\n");
@@ -1064,10 +1067,12 @@ test("verify_gate reviews the whole branch from the fork point, but after /verif
 	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
 	await h.write("a.ts", "2\n");
 	await h.verify(""); // the task's review round is spent
+	h.reply = () => "FINDINGS: NONE";
 	await h.write("a.ts", "3\n");
 	h.commit("fix");
 	expect(await h.verifyGate()).toContain("round 2: passed");
-	expect(h.spawned).toEqual(["CombinedReviewer"]); // one review round per task, ship included
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	expect(h.prompts.CombinedReviewer).toContain("re-reviews only the changes made since");
 	expect(h.execs.length).toBe(2);
 });
 
@@ -1185,10 +1190,10 @@ test("/verify right after a recorded review covers the branch, so its round move
 	await h.write("a.ts", "3\n");
 	await h.verify("");
 	h.commit("follow-up");
-	expect(await h.verifyGate()).toContain("reviewed earlier (0 lines changed since");
+	expect(await h.verifyGate()).toContain("reviewed earlier (no non-test code changed since)");
 });
 
-test("/verify on a branch with earlier unreviewed commits is spent for the task: the next /verify runs the checks only, and the findings say so", async () => {
+test("/verify on a branch with earlier unreviewed commits is spent for the task: the next /verify reviews only what changed since, and the findings say so", async () => {
 	const h = await gateHost(passing);
 	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
 	h.sh("git", ["checkout", "-qb", "feat"]);
@@ -1201,7 +1206,8 @@ test("/verify on a branch with earlier unreviewed commits is spent for the task:
 	expect(h.messages.at(-1)).toContain("this task's review round is spent (it did not see the branch's earlier unreviewed commits");
 	await h.write("a.ts", "3\n");
 	await h.verify("");
-	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	expect(h.messages.at(-1)).toContain("re-reviewed (2 lines changed since the last review)");
 });
 
 const mainMoves = async (h: Awaited<ReturnType<typeof gateHost>>, back: string) => {
@@ -1228,8 +1234,8 @@ test("a branch rebased onto main mid-ship, before its review: that review is of 
 	expect(h.spawned).toEqual(["CombinedReviewer"]);
 	expect(h.prompts.CombinedReviewer).toContain(`git diff ${mainTree(h)} `);
 	await h.write("a.ts", "3\n");
-	expect(await h.verifyGate()).toContain("reviewed earlier (2 lines changed since");
-	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	expect(await h.verifyGate()).toContain("re-reviewed (2 lines changed since the last review)");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
 });
 
 test("/verify on a branch made off a newer main than the task's base covers the branch", async () => {
@@ -1243,7 +1249,7 @@ test("/verify on a branch made off a newer main than the task's base covers the 
 	await h.verify("");
 	h.commit("change");
 	h.spawned.length = 0;
-	expect(await h.verifyGate()).toContain("reviewed earlier (0 lines changed since");
+	expect(await h.verifyGate()).toContain("reviewed earlier (no non-test code changed since)");
 	expect(h.spawned).toEqual([]);
 });
 
@@ -1282,11 +1288,11 @@ test("main pulled in the same checkout before switching back does not move the b
 	expect(await h.verifyGate()).toContain("round 1: problems found");
 	expect(h.prompts.CombinedReviewer).toContain(`git diff ${fork} `);
 	await h.write("a.ts", "3\n");
-	expect(await h.verifyGate()).toContain("reviewed earlier (2 lines changed since");
-	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	expect(await h.verifyGate()).toContain("re-reviewed (2 lines changed since the last review)");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
 });
 
-test("a small checked-only follow-up before the task does not make its /verify partial", async () => {
+test("a small checked-only follow-up before the task keeps its /verify from passing off the branch as reviewed", async () => {
 	const h = await gateHost(passing);
 	h.sh("git", ["checkout", "-qb", "feat"]);
 	await h.write("a.ts", "2\n");
@@ -1295,14 +1301,14 @@ test("a small checked-only follow-up before the task does not make its /verify p
 	await h.newTask();
 	await h.write("a.ts", "3\n");
 	h.commit("small fix");
-	expect(await h.verifyGate()).toContain("reviewed earlier (2 lines changed since");
+	await h.taskDone(); // checks only
 	await h.newTask();
 	await h.write("b.ts", lines(200));
 	await h.verify("");
 	h.commit("follow-up");
 	h.spawned.length = 0;
-	expect(await h.verifyGate()).toContain("reviewed earlier (0 lines changed since");
-	expect(h.spawned).toEqual([]);
+	expect(await h.verifyGate()).toContain("re-reviewed (202 lines changed since the last review, over 150)");
+	expect([...h.spawned].sort()).toEqual(two);
 });
 
 test("a task_done round in the middle of a ship is no ship round: the next verify_gate still reviews", async () => {
@@ -1389,7 +1395,7 @@ test("a branch ahead of main never reads as \"no changes\": a lockfile-only diff
 // Lines sharing nothing with "2\n", so a rewrite of it counts every line.
 const xs = (n: number) => Array.from({ length: n }, (_, i) => `x${i}\n`).join("");
 
-test("verify_gate re-reviews only the diff since the last review once it passes 150 non-test code lines, and says why it did or did not", async () => {
+test("verify_gate re-reviews only the diff since the last review and only over 150 non-test code lines with more than one reviewer", async () => {
 	const h = await gateHost(passing);
 	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
 	h.sh("git", ["checkout", "-qb", "feat"]);
@@ -1401,24 +1407,31 @@ test("verify_gate re-reviews only the diff since the last review once it passes 
 	await h.write("test/a.test.ts", lines(500)); // tests do not count
 	h.commit("small follow-up");
 	const small = await h.verifyGate();
-	expect(small).toContain("round 2: passed");
-	expect(small).toContain("reviewed earlier (150 lines changed since; re-review over 150)");
-	expect(h.spawned).toEqual(["CombinedReviewer"]);
-	await h.write("a.ts", xs(150)); // now 151 since the review
+	expect(small).toContain("round 2: problems found");
+	expect(small).toContain("re-reviewed (150 lines changed since the last review)");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]); // one, however long the test files
+	expect(h.prompts.CombinedReviewer).toContain(`git diff ${reviewedTree} `);
+	await h.write("test/a.test.ts", lines(501));
+	h.commit("tests only");
+	expect(await h.verifyGate()).toContain("round 3: passed");
+	expect(h.spawned.length).toBe(2);
+	const smallTree = h.sh("git", ["rev-parse", "HEAD~1^{tree}"]).stdout.trim();
+	await h.write("a.ts", `${xs(149)}${lines(151)}`); // 151 more since that review
 	h.commit("new feature");
-	const big = await h.verifyGate(); // round 2 passed and ended the ship: a new one, its review round spent on the branch
+	const big = await h.verifyGate(); // round 3 passed and ended the ship: a new one, its review round spent on the branch
 	expect(big).toContain("round 1: problems found");
 	expect(big).toContain("re-reviewed (151 lines changed since the last review, over 150)");
-	expect([...h.spawned.slice(1)].sort()).toEqual(two); // sized over the follow-up diff alone
-	expect(h.prompts.StandardsReviewer).toContain(`git diff ${reviewedTree} `);
+	expect([...h.spawned.slice(2)].sort()).toEqual(two); // sized over the follow-up diff alone
+	expect(h.prompts.StandardsReviewer).toContain(`git diff ${smallTree} `);
 	expect(h.prompts.SpecReviewer).toContain("re-reviews only the changes made since");
-	await h.write("a.ts", `${xs(150)}fix\n`); // counted from the re-reviewed state
+	h.reply = () => "FINDINGS: NONE";
+	await h.write("a.ts", `${xs(149)}${lines(151)}fix\n`); // counted from the re-reviewed state
 	h.commit("fix");
-	expect(await h.verifyGate()).toContain("reviewed earlier (1 lines changed since; re-review over 150)");
-	expect(h.spawned.length).toBe(3);
+	expect(await h.verifyGate()).toContain("CombinedReviewer clean · re-reviewed (1 lines changed since the last review)");
+	expect(h.spawned.length).toBe(5);
 });
 
-test("rereviewLines sets the threshold; a later session reads the reviewed state from the branch marker; an old marker line or a pruned tree only says reviewed earlier", async () => {
+test("rereviewLines sets the threshold; a later session reads the reviewed state from the branch marker; an old marker line only says reviewed earlier", async () => {
 	const { readFile, writeFile } = await import("node:fs/promises");
 	const h = await gateHost({ ...passing, rereviewLines: 5 });
 	h.sh("git", ["checkout", "-qb", "feat"]);
@@ -1444,9 +1457,8 @@ test("rereviewLines sets the threshold; a later session reads the reviewed state
 	await h.write("a.ts", lines(60));
 	h.commit("more still");
 	const pruned = await h.verifyGate();
-	expect(pruned).toContain("Checks pass · reviewed earlier");
-	expect(pruned).not.toContain("lines changed since");
-	expect(h.spawned.length).toBe(2);
+	expect(pruned).toContain("re-reviewed the whole branch (git no longer has the reviewed state)");
+	expect(h.spawned.length).toBe(4); // both, as the branch's 61 lines ask for
 });
 
 test("main merged in after the review is not counted as follow-up work", async () => {
@@ -1464,8 +1476,8 @@ test("main merged in after the review is not counted as follow-up work", async (
 	await h.newTask();
 	await h.write("a.ts", "3\n");
 	h.commit("follow-up");
-	expect(await h.verifyGate()).toContain("reviewed earlier (2 lines changed since; re-review over 150)");
-	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	expect(await h.verifyGate()).toContain("re-reviewed (2 lines changed since the last review)");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
 });
 
 test("a branch rebased onto main after the review does not count main's changes as follow-up work", async () => {
@@ -1483,34 +1495,125 @@ test("a branch rebased onto main after the review does not count main's changes 
 	await h.newTask();
 	await h.write("a.ts", "3\n");
 	h.commit("follow-up");
-	expect(await h.verifyGate()).toContain("reviewed earlier (2 lines changed since; re-review over 150)");
-	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	expect(await h.verifyGate()).toContain("re-reviewed (2 lines changed since the last review)");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
 });
 
-test("main merged in with a conflict against the reviewed state is not counted: reviewed earlier, with the reason", async () => {
+// feat is reviewed with `mine`; then main moves on with `theirs` (undefined: deleted) in a.ts, merged in and resolved to `resolved`.
+const conflicted = async (mine: string, theirs: string | undefined, resolved: string) => {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", mine);
+	await h.write("c.ts", "1\n"); // so the branch still has a change when the resolution takes main's a.ts
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: passed");
+	h.sh("git", ["checkout", "-q", "main"]);
+	if (theirs === undefined) await h.remove("a.ts");
+	else await h.write("a.ts", theirs);
+	await h.write("b.ts", lines(300));
+	h.commit("main moves on, touching a.ts too");
+	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	h.sh("git", ["checkout", "-q", "feat"]);
+	expect(h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]).status).not.toBe(0);
+	await h.write("a.ts", resolved);
+	h.commit("merge main");
+	await h.newTask();
+	h.spawned.length = 0;
+	return h;
+};
+
+test("main merged in with a conflict against the reviewed state is not counted; what the resolution dropped of either side is reviewed", async () => {
+	for (const [resolved, n] of [["2\nmain\n", 3], ["2\n", 4], ["main\n", 4]] as const) { // both kept; main's line dropped; the reviewed line dropped
+		const h = await conflicted("2\n", "main\n", resolved);
+		expect(await h.verifyGate()).toContain(`re-reviewed (${n} lines changed since the last review)`);
+		expect(h.spawned).toEqual(["CombinedReviewer"]);
+		expect(h.prompts.CombinedReviewer).not.toContain("b.ts");
+		expect(h.prompts.CombinedReviewer).toContain("judge whether the resolution lost anything of either side");
+	}
+});
+
+test("a reviewed file main deleted since: the whole branch is reviewed again, by as many as its size asks for", async () => {
+	const h = await conflicted(lines(60), undefined, lines(61));
+	expect(await h.verifyGate()).toContain("re-reviewed the whole branch (the default branch brought in since conflicts with the reviewed state)");
+	expect([...h.spawned].sort()).toEqual(two);
+	expect(h.prompts.StandardsReviewer).toContain(`git diff ${h.sh("git", ["rev-parse", "origin/main"]).stdout.trim()} `);
+	expect(h.prompts.StandardsReviewer).not.toContain("re-reviews only");
+	expect(h.prompts.StandardsReviewer).not.toContain("b.ts");
+});
+
+test("a whole-branch re-review clears a partial round: verify_gate does not review the branch once more", async () => {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("before the task");
+	await h.taskDone();
+	await h.newTask();
+	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	await h.write("c.ts", "1\n");
+	h.commit("the task");
+	await h.verify("");
+	expect(h.messages.at(-1)).toContain("did not see the branch's earlier unreviewed commits");
+	h.sh("git", ["checkout", "-q", "main"]);
+	await h.remove("a.ts");
+	await h.write("b.ts", lines(9)); // other content than a.ts, or git takes it for a rename
+	h.commit("main deletes a.ts");
+	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	h.sh("git", ["checkout", "-q", "feat"]);
+	h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]);
+	await h.write("a.ts", "2\n");
+	h.commit("merge main, keeping a.ts");
+	await h.verify("");
+	expect(h.messages.at(-1)).toContain("re-reviewed the whole branch");
+	expect(h.messages.at(-1)).not.toContain("did not see the branch's earlier unreviewed commits");
+	h.spawned.length = 0;
+	expect(await h.verifyGate()).toContain("passed");
+	expect(h.spawned).toEqual([]);
+});
+
+test("a pruned reviewed state: the whole branch is reviewed again, and main merged in since is not called a conflict", async () => {
 	const h = await gateHost(passing);
 	h.sh("git", ["checkout", "-qb", "feat"]);
 	await h.write("a.ts", "2\n");
 	h.commit("change");
 	expect(await h.verifyGate()).toContain("round 1: passed");
-	h.sh("git", ["checkout", "-q", "main"]);
-	await h.write("a.ts", "main\n");
-	await h.write("b.ts", lines(300));
-	h.commit("main moves on, touching a.ts too");
-	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
-	h.sh("git", ["checkout", "-q", "feat"]);
-	expect(h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]).status).not.toBe(0); // conflicts on a.ts
-	await h.write("a.ts", "2\nmain\n");
-	h.commit("merge main");
+	const marker = join(h.dir, ".git", "pibbi-reviewed");
+	const tree = h.sh("git", ["rev-parse", "HEAD^{tree}"]).stdout.trim();
+	const text = readFileSync(marker, "utf8");
+	expect(text).toContain(tree);
+	writeFileSync(marker, text.replaceAll(tree, "1".repeat(40)));
+	await mainMoves(h, "feat");
+	h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]);
 	await h.newTask();
-	await h.write("a.ts", "3\nmain\n");
-	h.commit("follow-up");
-	const text = await h.verifyGate();
-	expect(text).toContain("Checks pass · reviewed earlier (follow-up not sized: the default branch merged in or rebased onto since conflicts with the reviewed state)");
-	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	await h.write("a.ts", "3\n");
+	h.commit("fix");
+	const out = await h.verifyGate();
+	expect(out).toContain("re-reviewed the whole branch (git no longer has the reviewed state)");
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	expect(out).not.toContain("conflicts");
 });
 
-test("verify_gate reviews a branch once: a later task on it runs the checks only; another branch and /verify still review", async () => {
+test("a binary file main changed too: git cannot show the resolution, so the whole branch is reviewed again", async () => {
+	const h = await conflicted("\0mine\n", "\0main\n", "\0mine\n");
+	expect(await h.verifyGate()).toContain("re-reviewed the whole branch (the default branch brought in since conflicts with the reviewed state)");
+});
+
+test("a small follow-up gets both reviewers with mode full or on a workflow change", async () => {
+	for (const [cfg, file] of [[{ ...passing, mode: "full" }, "a.ts"], [passing, ".github/workflows/ci.yml"], [passing, ".github/workflows/e2e-test.yml"]] as const) {
+		const h = await gateHost(cfg);
+		await h.write("a.ts", "2\n");
+		h.commit("change");
+		h.reply = () => "- a.ts:1 — bug\nFINDINGS: 1";
+		await h.verifyGate();
+		h.reply = () => "FINDINGS: NONE";
+		h.spawned.length = 0;
+		await h.write(file, "3\n");
+		h.commit("fix");
+		expect(await h.verifyGate()).toContain("round 2: passed");
+		expect([...h.spawned].sort()).toEqual(two);
+	}
+});
+
+test("verify_gate reviews a branch once: a later task on it reviews only what changed since; another branch and /verify still review", async () => {
 	const h = await gateHost(passing);
 	h.sh("git", ["checkout", "-qb", "feat"]);
 	await h.write("a.ts", "2\n");
@@ -1521,25 +1624,28 @@ test("verify_gate reviews a branch once: a later task on it runs the checks only
 	await h.write("a.ts", "3\n");
 	h.commit("ci fix");
 	expect(await h.verifyGate()).toContain("passed");
-	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	expect(h.prompts.CombinedReviewer).toContain("re-reviews only the changes made since");
 	expect(h.execs.length).toBe(2);
 	h.sh("git", ["checkout", "-qb", "other", "main"]);
 	await h.write("a.ts", "4\n");
 	h.commit("other");
 	await h.newTask();
 	expect(await h.verifyGate()).toContain("passed");
-	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer", "CombinedReviewer"]);
+	expect(h.prompts.CombinedReviewer).not.toContain("re-reviews only");
 	h.sh("git", ["checkout", "-q", "feat"]);
-	await h.newTask(); // back on feat, reviewed before "other" was: still checks only
+	await h.newTask(); // back on feat, reviewed before "other" was: still only what changed since
 	await h.write("a.ts", "5\n");
 	h.commit("another fix");
 	expect(await h.verifyGate()).toContain("passed");
-	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer", "CombinedReviewer", "CombinedReviewer"]);
+	expect(h.prompts.CombinedReviewer).toContain("re-reviews only the changes made since");
 	await h.newTask();
 	await h.write("a.ts", "6\n");
 	await h.verify("");
 	expect(h.messages.at(-1)).toContain("passed");
-	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer", "CombinedReviewer"]);
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer", "CombinedReviewer", "CombinedReviewer", "CombinedReviewer"]);
 });
 
 test("verify_gate takes the check from the fork point; absent there, the one captured at task start, else the working tree", async () => {
@@ -1727,7 +1833,7 @@ test("with no check configured the result is not verified, naming the key; /veri
 	expect(text).toContain("Do not push or merge");
 });
 
-test("a no-check repo is reviewed once per task: not verified keeps the round spent, across two repos and a re-called verify_gate", async () => {
+test("in a no-check repo a not verified round keeps the review: each later one reads only what changed since, across two repos and a re-called verify_gate", async () => {
 	const h = await gateHost();
 	const other = await otherRepo(h);
 	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
@@ -1737,11 +1843,12 @@ test("a no-check repo is reviewed once per task: not verified keeps the round sp
 		await h.verify(""); // no check configured: not verified every round
 		expect(h.messages.at(-1)).toContain("not verified");
 	}
-	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]); // round 1, one per repo
+	expect(h.spawned.length).toBe(8); // one per repo and round
+	expect(h.prompts.CombinedReviewer).toContain("re-reviews only the changes made since");
 	h.commit("change");
 	expect(await h.verifyGate()).toContain("no checks configured");
 	expect(await h.verifyGate()).toContain("no checks configured");
-	expect(h.spawned.length).toBe(2);
+	expect(h.spawned.length).toBe(8);
 });
 
 test("a reviewer type unknown after a package update asks for a restart, spending no review round", async () => {
@@ -2030,7 +2137,7 @@ test("prove-it-works FAIL loops back like a check until it passes; the passing r
 	await h.write("a.ts", "3\n");
 	h.commit("fix");
 	expect(await h.verifyGate()).toContain("round 2: passed");
-	expect(h.spawned).toEqual(["CombinedReviewer", PROVER, PROVER]); // checks-only round: no second review
+	expect([...h.spawned].sort()).toEqual([PROVER, PROVER, "CombinedReviewer", "CombinedReviewer"].sort());
 	const stuck = await gateHost(proving);
 	stuck.reply = proved("VERDICT: FAIL");
 	let last = "";
