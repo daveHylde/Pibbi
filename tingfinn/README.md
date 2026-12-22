@@ -158,10 +158,11 @@ ones with a Priority are started by the dispatcher in the calculated order.
   on and its place's reason; `M` quotes the same to herr-nilsson.
 
   **The order** (with the slots) is on the same lines, so nothing is listed twice. A first column has each issue's
-  place, `1` first, or `–` when it waits, and the dimmed text starts with `slots.ts`'s own reason: why it stands there,
+  place, `1` first, or `–` when it waits (for a full slot too; the others keep their numbers), and the dimmed text starts with `slots.ts`'s own reason: why it stands there,
   or what it waits for (a slot, a lock and its holder, a blocker, a hold, a missing Priority or the limit on
-  unfinished specs, as far as the command says them; an item in line that nobody has started also says `no free spec
-  slot (8/8)`, for a spec only, or `no free agent slot (12/12)` while that kind is full); on a line with `▶`, what waits on you comes first. Within a level
+  unfinished specs, as far as the command says them; an item in line that is not started, and has no live session of
+  its own, also says `no free spec slot (8/8)`, for a spec only, or `no free agent slot (12/12)` while that kind is
+  full); on a line with `▶`, what waits on you comes first. Within a level
   the issues stand in the order's sequence. Those marked next stand first, under **Next**, their number yellow (a
   marked sub-issue stays under its parent). An issue of the order that is not on the project board is listed under the
   Priority the order counts for it.
@@ -290,7 +291,8 @@ does not send it again.
 
 `incident: stalled: <k> items ready in the order, slots free, no session working for <m> min` is a problem too: work may
 start, a slot is free, and no session's agent has worked for 10 minutes (your own tabs and unaccounted ones do not
-count; a session waiting out a usage limit does).
+count; a session waiting out a usage limit does). Ready items are the unstarted ones without a live session of their
+own that have their slots free.
 
 **Until it is gone**, herr-nilsson is told of a problem again: after 15 minutes, then every 30, with how often and since
 when (`told 2 times before, first 45 min ago`). Told three times and still there, it is an **incident**: a red line

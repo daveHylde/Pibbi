@@ -77,11 +77,15 @@ type place struct {
 func (m *Model) places() map[int]place {
 	out := map[int]place{}
 	if o := m.ov.order; o != nil {
+		live := m.liveIssues()
 		for i, it := range slices.Concat(o.Order, o.Waiting) {
 			p := place{rank: i, next: it.Next != nil, started: it.Started, reason: clean1(it.Reason)}
 			if i < len(o.Order) {
-				p.n = i + 1
-				p.reason = m.noFreeSlot(it) + p.reason
+				full := m.noFreeSlot(it, live)
+				if full == "" {
+					p.n = i + 1
+				}
+				p.reason = full + p.reason
 			}
 			out[it.Number] = p
 		}
@@ -89,11 +93,40 @@ func (m *Model) places() map[int]place {
 	return out
 }
 
+// liveIssues is the issues with a live session of their own, as the board ties
+// them: the dispatcher starts one before GitHub has a branch that says started.
+func (m *Model) liveIssues() map[int]bool {
+	d, ps := m.ov.doc, m.prSet()
+	bd := &boardData{d: d, ps: ps, by: map[int]*forge.Issue{}}
+	for i := range m.ov.board {
+		bd.by[m.ov.board[i].Number] = &m.ov.board[i]
+	}
+	if o := m.ov.order; o != nil {
+		for _, it := range slices.Concat(o.Order, o.Waiting) {
+			if bd.by[it.Number] == nil {
+				bd.by[it.Number] = &forge.Issue{Number: it.Number, Open: true}
+			}
+		}
+	}
+	live := map[int]bool{}
+	for _, l := range m.activity(d, ps) {
+		// A tab with an agent that has not finished, or a session on another
+		// machine with no tab to see.
+		if t := l.r.tab; t != nil && len(t.Agents) > 0 && l.own != ownDone || t == nil && l.r.machine != "" && !l.done {
+			if n := bd.lineIssue(l); n != 0 {
+				live[n] = true
+			}
+		}
+	}
+	return live
+}
+
 // noFreeSlot says which full slots keep a ready item from starting: every new
-// one needs an agent slot, a spec a spec slot too.
-func (m *Model) noFreeSlot(it orderItem) string {
+// one needs an agent slot, a spec a spec slot too. One that is started, or has
+// a live session, waits for none.
+func (m *Model) noFreeSlot(it orderItem, live map[int]bool) string {
 	s := m.ov.slots
-	if s == nil || it.Started {
+	if s == nil || it.Started || live[it.Number] {
 		return ""
 	}
 	var out string
@@ -109,15 +142,16 @@ func (m *Model) noFreeSlot(it orderItem) string {
 	return out
 }
 
-// readyToStart counts the order's unstarted items that have the slots they
-// need free; known is false while the slots or the order are not read.
+// readyToStart counts the order's unstarted items without a live session that
+// have the slots they need free; known is false while the slots or the order are not read.
 func (m *Model) readyToStart() (n int, known bool) {
 	s, o := m.ov.slots, m.ov.order
 	if s == nil || o == nil {
 		return 0, false
 	}
+	live := m.liveIssues()
 	for _, it := range o.Order {
-		if !it.Started && m.noFreeSlot(it) == "" {
+		if !it.Started && !live[it.Number] && m.noFreeSlot(it, live) == "" {
 			n++
 		}
 	}

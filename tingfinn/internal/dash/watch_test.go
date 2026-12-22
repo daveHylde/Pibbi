@@ -382,7 +382,7 @@ func TestWatchRaisesAStallIncidentOncePerStall(t *testing.T) {
 	incidents := func() int {
 		n := 0
 		for _, s := range mails(h) {
-			if s == "from tingfinn: incident: stalled: 4 items ready in the order, slots free, no session working for 10 min" {
+			if s == "from tingfinn: incident: stalled: 3 items ready in the order, slots free, no session working for 10 min" {
 				n++
 			}
 		}

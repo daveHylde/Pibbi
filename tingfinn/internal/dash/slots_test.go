@@ -406,11 +406,12 @@ func TestReadyItemWaitingForASlotHasNoPlaceNumber(t *testing.T) {
 // is not ready to start.
 func TestItemWithALiveSessionWaitsForNoSlot(t *testing.T) {
 	m := boardModel(t)
-	f := &fakeSlots{order: `{"order":[{"number":3174,"tickets":2,"reason":"Urgent"},{"number":3068,"tickets":0,"reason":"Urgent"},{"number":4200,"tickets":2,"reason":"Urgent"}]}`}
+	f := &fakeSlots{order: `{"order":[{"number":3174,"tickets":2,"reason":"Urgent"},{"number":3117,"tickets":0,"reason":"Urgent"},{"number":3068,"tickets":0,"reason":"Urgent"},{"number":4200,"tickets":2,"reason":"Urgent"}]}`}
 	f.status = `{"spec":{"used":8,"total":8},"agent":{"used":12,"total":12}}`
 	withSlots(t, m, f)
 	p := m.places()
-	for n, want := range map[int]string{3174: "Urgent", 3068: "Urgent", 4200: "no free spec slot (8/8) · no free agent slot (12/12) · Urgent"} {
+	// #3068's session has finished; only its tab is still open.
+	for n, want := range map[int]string{3174: "Urgent", 3117: "Urgent", 3068: "no free agent slot (12/12) · Urgent", 4200: "no free spec slot (8/8) · no free agent slot (12/12) · Urgent"} {
 		if p[n].reason != want {
 			t.Errorf("#%d: %q, want %q", n, p[n].reason, want)
 		}
@@ -420,7 +421,7 @@ func TestItemWithALiveSessionWaitsForNoSlot(t *testing.T) {
 	}
 	f.status = `{"spec":{"used":2,"total":8},"agent":{"used":3,"total":12}}`
 	withSlots(t, m, f)
-	if n, known := m.readyToStart(); !known || n != 1 {
-		t.Errorf("ready to start: %d %v, want 1", n, known)
+	if n, known := m.readyToStart(); !known || n != 2 {
+		t.Errorf("ready to start: %d %v, want 2", n, known)
 	}
 }

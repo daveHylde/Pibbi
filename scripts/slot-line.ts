@@ -151,11 +151,15 @@ export function workOf(repo: string, env: Env, now: number): Work | undefined {
 	return cached && now - cached.at < TOO_OLD ? cached.work : undefined;
 }
 
+/** When this process last started a read, per cache file: the child's `.try` comes only once it runs. */
+const started = new Map<string, number>();
+
 /** The repo's work as last read, of any age; an old or missing one is read again in the background. */
 export function lastWork(repo: string, env: Env, now: number): { at: number; work: Work } | undefined {
 	const file = orderFile(repo, env);
 	const cached = readJson<{ at: number; work: Work }>(file);
-	if ((!cached || now - cached.at >= REFRESH) && due(file)) {
+	if ((!cached || now - cached.at >= REFRESH) && Date.now() - (started.get(file) ?? 0) >= REFRESH && due(file)) {
+		started.set(file, Date.now());
 		spawn(process.execPath, ["--experimental-strip-types", SLOTS, "line", "refresh", "--repo", repo], { env, detached: true, stdio: "ignore" }).unref();
 	}
 	return cached;
