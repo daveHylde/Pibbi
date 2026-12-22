@@ -26,7 +26,7 @@ func main() {
 	if len(args) > 0 && dash.IsCommand(args[0]) { // coverage-ignore: main has no test; dash's commands_test.go runs the commands
 		runCommand(args) // coverage-ignore: main has no test
 		return           // coverage-ignore: main has no test
-	}
+	} // coverage-ignore: main has no test
 	snapshot := len(args) > 0 && args[0] == "snapshot"
 	if snapshot {
 		args = args[1:]

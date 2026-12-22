@@ -40,7 +40,7 @@ func EditDecisions(path, repo string, now time.Time, edit func(Fields) error) er
 	defer lock.Close() // releases the lock
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return fmt.Errorf("lock %s: %w", filepath.Base(path), err) // coverage-ignore: flock on an open file does not fail
-	}
+	} // coverage-ignore: flock on an open file does not fail
 	f := Fields{}
 	b, err := os.ReadFile(path)
 	switch {
@@ -64,7 +64,7 @@ func EditDecisions(path, repo string, now time.Time, edit func(Fields) error) er
 	var out bytes.Buffer
 	if err := json.Indent(&out, Raw(f), "", "  "); err != nil {
 		return err // coverage-ignore: Raw's output is JSON
-	}
+	} // coverage-ignore: Raw's output is JSON
 	out.WriteByte('\n')
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, out.Bytes(), 0o644); err != nil {

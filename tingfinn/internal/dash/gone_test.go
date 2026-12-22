@@ -1,6 +1,7 @@
 package dash
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -96,5 +97,32 @@ func TestAFailedGoneFlagGoesAgain(t *testing.T) {
 	h.fail = ""
 	if n := count(); n != 2 {
 		t.Fatalf("after a failed send, tried %d", n)
+	}
+}
+
+func TestGoneFileIsForgottenWithItsItemAndItsFaultsShown(t *testing.T) {
+	m, _, _, now := watchModel(t)
+	m.ov.decisions = filepath.Join(t.TempDir(), "o_r.decisions.json")
+	gone := filepath.Join(filepath.Dir(m.ov.decisions), "o_r.gone.json")
+	if err := os.WriteFile(gone, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.loadGone()
+	if !strings.Contains(m.status, "gone file") {
+		t.Errorf("unreadable gone file, status %q", m.status)
+	}
+	m.status = ""
+	if err := os.Mkdir(gone+".tmp", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.setGone("k", true)
+	if !strings.Contains(m.status, "gone file") {
+		t.Errorf("unwritable gone file, status %q", m.status)
+	}
+	m.ov.doc.Waiting = nil
+	*now = now.Add(time.Minute)
+	drive(t, m, m.watchCmd())
+	if len(m.watch.gone) != 0 {
+		t.Errorf("kept without its item: %v", m.watch.gone)
 	}
 }

@@ -277,3 +277,49 @@ func TestTwoWritersAtOnceBothKeepTheirChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCommandsRefuseWhatTheyCannotRead(t *testing.T) {
+	b := newBoard(t, cmdHerdr{})
+	if err := os.WriteFile(b.path, []byte(`{"version":1,"repo":"o/r","plan":{},"capacity":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.refused("plan:", "plan", "add", "--item", "a (#1)")
+	b.refused("plan:", "plan", "drop", "--issue", "1")
+	b.refused("capacity:", "set", "--sessions-max", "3")
+	b.refused("needs --to", "plan", "move", "--issue", "1")
+	b.refused("needs --what", "upcoming", "add")
+	b.refused("--also is an issue number", "upcoming", "add", "--what", "x", "--also", "y")
+	b.refused("needs --name", "adopted", "add")
+	b.refused("needs --label", "yours", "add")
+	b.refused("no item on adopted", "adopted", "drop", "--name", "nobody")
+	b.refused("urgency is", "waiting", "move", "--action", "a", "--urgency", "blue")
+
+	fresh := newBoard(t, cmdHerdr{})
+	fresh.c.Repo = func(context.Context) (string, error) { return "", errors.New("not a repository") }
+	fresh.refused("pass --repo", "yours", "add", "--label", "x")
+}
+
+func TestWaitingAddRefusesWhenOtherWorkspacesCannotBeRead(t *testing.T) {
+	b := newBoard(t, cmdHerdr{})
+	run := b.c.Herdr.Run
+	b.c.Herdr.Run = func(cx context.Context, args ...string) ([]byte, error) {
+		if strings.Join(args, " ") == "tab list" {
+			return nil, errors.New("no herdr server")
+		}
+		return run(cx, args...)
+	}
+	b.refused("its tab list", "waiting", "add", "--tab", "elsewhere", "--action", "a")
+}
+
+func TestAnUrgencyAloneKeepsThePlaceAndADropPassesOthers(t *testing.T) {
+	b := newBoard(t, cmdHerdr{})
+	b.ok("waiting", "add", "--tab", "ask", "--action", "A")
+	b.ok("waiting", "add", "--tab", "ask", "--action", "B")
+	b.ok("waiting", "move", "--action", "B", "--urgency", "red")
+	if got := b.actions(); got != "A,B" {
+		t.Fatalf("waiting = %s", got)
+	}
+	b.ok("adopted", "add", "--name", "kid-a")
+	b.ok("adopted", "add", "--name", "kid-b")
+	b.ok("adopted", "drop", "--name", "kid-b")
+}
