@@ -142,7 +142,7 @@ func (m *Model) nilssonTeller() (string, func(context.Context, string) error) {
 }
 
 // ownerTeller is the name of whoever owns pr on the board now and a func that
-// sends text to it (teller), in the merge train's order: the sessions file's
+// sends text to it (teller), in this order: the sessions file's
 // session listing pr, then its owners, then an adopted session listing pr; then
 // the unfinished session of its branch or issue (prSession), else herr-nilsson. A session's inbox is its own when it names one.
 func (m *Model) ownerTeller(pr int) (string, func(context.Context, string) error) {
@@ -168,7 +168,7 @@ func (m *Model) ownerTeller(pr int) (string, func(context.Context, string) error
 		if p, ok := ps.open(pr); ok {
 			who := m.prSession(p, ps)
 			for _, k := range d.Kids {
-				if k.Name == who && who != "" && k.State != "done" {
+				if k.Name == who && who != "" && !finished(k) {
 					return m.tellerAt(k.Machine, clean1(k.Name), clean1(k.Inbox))
 				}
 			}

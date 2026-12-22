@@ -1,9 +1,11 @@
 package dash
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -333,6 +335,9 @@ func (m *Model) ovSetErr(key string, err error) {
 	m.ov.herdrErr[key] = oneLine(err.Error())
 }
 
+// finished reports whether session k is over: its work done or its agent gone.
+func finished(k nilsson.Kid) bool { return k.State == "done" || k.State == "gone" }
+
 // prSession names the session (or herr-nilsson) that owns open PR p on the
 // board files, finished or not: the sessions file's kid listing it, its owners
 // entry, an adopted session listing it, the session of its branch, of the issue
@@ -343,13 +348,18 @@ func (m *Model) prSession(p gh.OpenPR, ps *prSet) string {
 	if d == nil {
 		return ""
 	}
-	kid := func(match func(nilsson.Kid) bool) string {
+	kid := func(match func(nilsson.Kid) bool) string { // an unfinished one first
+		over := ""
 		for _, k := range d.Kids {
-			if k.Name != "" && match(k) {
+			if k.Name == "" || !match(k) {
+				continue
+			}
+			if !finished(k) {
 				return k.Name
 			}
+			over = cmp.Or(over, k.Name)
 		}
-		return ""
+		return over
 	}
 	o := d.Owners[p.Number]
 	for _, who := range []string{
@@ -359,7 +369,10 @@ func (m *Model) prSession(p gh.OpenPR, ps *prSet) string {
 		// Also a session with another PR on its entry: it may have more, stacked drafts say.
 		kid(func(k nilsson.Kid) bool { return k.Branch != "" && k.Branch == p.HeadRefName }),
 		kid(func(k nilsson.Kid) bool { return worksOn(p, k.Issue) }),
-		kid(func(k nilsson.Kid) bool { return k.PR == 0 && ps.forIssue(k.Issue) == p.Number }),
+		kid(func(k nilsson.Kid) bool {
+			return k.PR == 0 && ps.forBranch(k.Branch) == 0 && ps.forIssue(k.Issue) == p.Number &&
+				!slices.ContainsFunc(ps.prs, func(q gh.OpenPR) bool { return worksOn(q, k.Issue) })
+		}),
 	} {
 		if who != "" && who != "herr-nilsson" {
 			return who
