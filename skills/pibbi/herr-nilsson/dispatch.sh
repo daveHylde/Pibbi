@@ -503,7 +503,7 @@ priority_card() { # priority_card SWEEP: today's card session, once it is time a
   card_day "$(jq -c --arg d "$today" --argjson issues "$missing" --argjson asked "$asked" --argjson unread "$unread" '
     {date: $d, field, issues: $issues} + if $unread then {asked: ($asked + [$issues[].number])} else {} end' <<<"$1")" || return
   values=$(jq -r '[.field.options[].name] | join(", ")' <<<"$1")
-  prompt="Run $mail claim $card_agent, your inbox. Then read $here/priority-card.md and follow it: the daily Priority card, where $k open issues have no Priority, their own or a parent spec's. The repo's Priority values: $values. The issues and the field's ids are in $card. You report to $notify with $mail send $notify 'from $card_agent: …'. First read the standing orders in ${decisions%.decisions.json}.orders.md if it exists; its rules bind you"
+  prompt="Run $mail claim $card_agent, your inbox. Then read $here/priority-card.md and follow it: the daily Priority card, where $k open issues have no Priority: none of their own, none from a parent spec and none from work they block. The repo's Priority values: $values. The issues and the field's ids are in $card. You report to $notify with $mail send $notify 'from $card_agent: …'. First read the standing orders in ${decisions%.decisions.json}.orders.md if it exists; its rules bind you"
   if ! start "$card_agent" "$ws" "$card_tab" "$prompt" "for the Priority card"; then
     if [ -n "$last" ]; then card_day "$last"; else rm -f "$card"; fi
     remember_failure "$failed" card
