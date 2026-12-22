@@ -98,7 +98,7 @@ ones go on the `plan`.
   is done in (`[2] kid-a`; `ws2 [1] docs` in another workspace), followed by the item's `#n` when the tab's name has no
   ticket. The dot keeps its colour while the row is selected: red = you hold up the release or other running work now,
   yellow = holds up something, not urgent, grey = holds up nothing; not set or unknown = no dot. What tingfinn finds
-  itself (an open wizard tab, a blocked agent no item names) follows. Enter goes to the tab, in any workspace of this
+  itself (an open wizard tab, a blocked agent no item names) follows under `unranked`. Enter goes to the tab, in any workspace of this
   machine.
 
   Each of these has something open for you in its tab: a question, a dialog or a program that reads what you type.
@@ -106,7 +106,7 @@ ones go on the `plan`.
   reminder, and herr-nilsson is mailed once to fix it (Watch). That is an item that names no tab, whose tab no workspace
   of its machine has (`no live tab: <label>`), or whose tab was read and has nothing open: no pane herdr calls
   `blocked`, no pi dialog on an agent's screen, no foreground program waiting in a terminal read (Linux, this machine).
-  A decision in herr-nilsson's own tab is always ready: answer it there or with `a`. What cannot be read (`sudo` asking, a script on another machine, a tab not read yet) counts as ready.
+  A decision in herr-nilsson's own tab is always ready: answer it there or with `a`. What cannot be read or told apart (`sudo` asking, a script on another machine, a tab not read yet) counts as ready.
   `snapshot` lists each item in full on one line instead, one that is not ready with why.
 - **Priority board**: the repo's project board, the work we agreed on, with each session, PR and wait tied to its
   issue. The board is the repo's lowest-numbered open linked GitHub project (`--project <n>` picks another), read
@@ -293,7 +293,7 @@ herr-nilsson.
   - `after`: what it waits on, each `{ "issue": <n>, "on": "merge" | "apply" }`. tingfinn sees merges but not applies,
     so herr-nilsson keeps `after` current. The item is drawn in a tree under its first `after`: the upcoming item with
     that `issue`, else a root line for it, `▶` the waiting row about that issue (its `issue`, else as `waiting` below
-    says; with you now), `○` the kid with that `issue` (its state and PR) or the `plan` step whose last
+    says; with you now, or `○` not ready for you), `○` the kid with that `issue` (its state and PR) or the `plan` step whose last
     `(#<n>)` it is (plan step k). An item whose first `after` is none of these joins the groups below. Its note says
     `on merge`/`on apply`, its gate, its `lane` where its parent's differs and its other `after`s.
   - `gate`: what it waits on from you (a window, a slot). An item with a `gate` and no `after` on the board is one of

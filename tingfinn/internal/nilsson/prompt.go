@@ -28,9 +28,15 @@ var dialogFoot = regexp.MustCompile(`\S (select|submit) .*\S cancel\b`)
 const dialogFootLines = 8
 
 // ttyWait is where the kernel holds a process that reads a line from its
-// terminal (n_tty_read). A shell at its own prompt and a full-screen program
-// poll instead, so they do not show it.
+// terminal (n_tty_read).
 const ttyWait = "wait_woken"
+
+// polls reports a wait for any of several inputs. A line editor at its question
+// (readline, node) sleeps so, and so does a program waiting for the network, so
+// it tells nothing about a prompt.
+func polls(wchan string) bool {
+	return strings.Contains(wchan, "poll") || strings.Contains(wchan, "select")
+}
 
 // ReadPrompts sets Prompt on those of tabs, all on machine ("" = this one),
 // whose id is in want. A tab it cannot read stays PromptUnknown.
@@ -123,7 +129,7 @@ func (h Herdr) panePrompt(ctx context.Context, machine string, p herdrPane) Prom
 			wchan = procWchan
 		}
 		switch w, err := wchan(pr.PID); {
-		case err != nil:
+		case err != nil || polls(w):
 			out = PromptUnknown
 		case w == ttyWait:
 			return PromptOpen

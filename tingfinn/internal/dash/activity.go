@@ -274,6 +274,7 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 			case isWizardTab(t.Label) && t.Prompt != nilsson.PromptNone || t.Status == "blocked":
 				stale, l.own = "waits on you, not in Waiting on you", ownWait
 			case hasKid && t.Status != "working" && (parked[k.Issue] || parked[firstNum(l.refs)]):
+			case !hasKid && isWizardTab(t.Label) && parked[labelIssue(t.Label)]:
 			case hasKid && t.Status != "working" && ps.read && !ps.isOpen(l.pr):
 				stale, l.own = "idle, not in Waiting on you", ownIdle
 			case !hasKid && isWizardTab(t.Label) && len(t.Agents) > 0:
@@ -334,6 +335,12 @@ func hasAgent(agents []string, name string) bool {
 		}
 	}
 	return false
+}
+
+// labelIssue is the first ticket anywhere in a tab's label; 0 with none.
+func labelIssue(label string) int {
+	n, _ := strconv.Atoi(strings.TrimPrefix(ticketRef.FindString(label), "#"))
+	return n
 }
 
 // labelTitle is a tab's ticket refs and short title: a label that leads with

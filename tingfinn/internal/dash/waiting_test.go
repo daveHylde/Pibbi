@@ -190,6 +190,24 @@ func TestWaitingNewItemIsNotGoneYet(t *testing.T) {
 	}
 }
 
+// A load that started before the files changed does not settle a new item's tab.
+func TestWaitingLoadUnderAChangeSettlesNothing(t *testing.T) {
+	m, _ := waitTest(t, 160, false)
+	load := m.ovLoad(true, false)
+	if err := os.WriteFile(m.ov.decisions, []byte(`{"version":1,"repo":"o/r","waiting":[{"action":"new one","tab":"wizard: new"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.ovFiles(true)
+	drive(t, m, load)
+	if s := screenText(m); !strings.Contains(s, "new one") || strings.Contains(s, "no live tab") {
+		t.Errorf("after the older load:\n%s", s)
+	}
+	drive(t, m, m.ovLoad(true, false))
+	if s := screenText(m); !strings.Contains(s, "no live tab: wizard: new") {
+		t.Errorf("after a new one:\n%s", s)
+	}
+}
+
 func TestWaitingEnterFocusesOtherWorkspace(t *testing.T) {
 	m, h := waitTest(t, 160, false)
 	selectRow(t, m, "Answer 3 questions")
@@ -457,6 +475,15 @@ func TestWatchMailsAnItemThatIsNotReadyOnce(t *testing.T) {
 	if got := notReady(); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("mails = %q, want %q", got, want)
 	}
+	// A moment herdr cannot tell (the files changed, a read failed) is no change.
+	last.Prompt, m.ov.othersOld = nilsson.PromptUnknown, map[string]bool{"": true, "Remote": true}
+	notReady()
+	last.Prompt, m.ov.othersOld = nilsson.PromptNone, nil
+	notReady()
+	*now = now.Add(3 * time.Minute)
+	if got := notReady(); len(got) != len(want) {
+		t.Fatalf("told again after an unknown read: %q", got)
+	}
 	last.Prompt = nilsson.PromptOpen
 	notReady()
 	last.Prompt = nilsson.PromptNone
@@ -503,5 +530,33 @@ func TestWizardTabBetweenStepsDoesNotWait(t *testing.T) {
 		if n := len(m.liveWaiting(nil)); n != c.live {
 			t.Errorf("%s, prompt %d: %d live waits, want %d", c.status, c.prompt, n, c.live)
 		}
+	}
+}
+
+// Its issue on upcoming, a wizard tab with nothing open idles rightly.
+func TestIdleWizardOnUpcomingIsNotFlagged(t *testing.T) {
+	m, _, _, _ := watchModel(t)
+	const lb = "wizard: #2969 PG roles"
+	m.ov.tabs[""] = []nilsson.Tab{{ID: "w:t7", Pos: 7, Label: lb, Status: "idle", Agents: []string{"wizard-pg"}, Prompt: nilsson.PromptNone}}
+	if l := actFor(m, lb); l.own != ownIdle {
+		t.Errorf("own = %v without the item, want ownIdle", l.own)
+	}
+	m.ov.doc.Upcoming = []nilsson.Upcoming{{Issue: 2969, Gate: "David: run"}}
+	if l := actFor(m, lb); l.own != ownOK {
+		t.Errorf("own = %v with it, want ownOK", l.own)
+	}
+}
+
+// Upcoming says "with you now" of a ready item only.
+func TestUpcomingRootNotReady(t *testing.T) {
+	why := ""
+	b := &ovBuilder{w: 90, notReady: func(nilsson.Waiting) string { return why }}
+	d := &nilsson.Doc{Waiting: []nilsson.Waiting{{Issue: 5, Action: "approve"}}}
+	if l, ok := b.upRoot(d, nil, 5); !ok || l.note != "with you now" || l.g.mark != "▶" {
+		t.Errorf("ready: %+v", l)
+	}
+	why = "it names no tab"
+	if l, ok := b.upRoot(d, nil, 5); !ok || l.note != "not ready for you" || l.g.mark != notReadyMark {
+		t.Errorf("not ready: %+v", l)
 	}
 }

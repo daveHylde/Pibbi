@@ -110,11 +110,15 @@ func (m *Model) watchCmd() tea.Cmd {
 		cmds = append(cmds, m.mailNilsson(text, func(w *watch) { delete(w.told, key) }))
 	}
 	for _, it := range d.Waiting {
-		why := m.notReady(it)
+		why, known := m.readiness(it)
+		key := "wait\x00" + it.Machine + "\x00" + it.Tab + "\x00" + it.Text()
+		if !known {
+			seen[key] = true // cannot tell now: keep what was told
+			continue
+		}
 		if why == "" {
 			continue
 		}
-		key := "wait\x00" + it.Machine + "\x00" + it.Tab + "\x00" + it.Text()
 		if seen[key] {
 			continue
 		}

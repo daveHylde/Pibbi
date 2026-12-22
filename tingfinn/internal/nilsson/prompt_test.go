@@ -27,6 +27,8 @@ func TestReadPrompts(t *testing.T) {
 		{name: "pi's own dialog", panes: `{"pane_id":"p","tab_id":"t","agent":"pi","agent_status":"working"}`, read: piDialog, want: PromptOpen},
 		{name: "an old dialog scrolled up", panes: `{"pane_id":"p","tab_id":"t","agent":"pi"}`, read: piDialog + strings.Repeat("x\n", 9), want: PromptNone},
 		{name: "a script reads an answer", panes: `{"pane_id":"p","tab_id":"t"}`, info: proc(`{"pid":8,"argv":["bash","w.sh"]}`), wchan: "wait_woken", want: PromptOpen},
+		{name: "a line editor's question", panes: `{"pane_id":"p","tab_id":"t"}`, info: proc(`{"pid":8,"argv":["python3","w.py"]}`), wchan: "poll_schedule_timeout.constprop.0", want: PromptUnknown},
+		{name: "node's question", panes: `{"pane_id":"p","tab_id":"t"}`, info: proc(`{"pid":8,"argv":["node","w.js"]}`), wchan: "ep_poll", want: PromptUnknown},
 		{name: "a script at work", panes: `{"pane_id":"p","tab_id":"t"}`, info: proc(`{"pid":8,"argv":["bash","w.sh"]}`), wchan: "do_wait", want: PromptNone},
 		{name: "the pane's own command reads", panes: `{"pane_id":"p","tab_id":"t"}`, info: proc(`{"pid":7,"argv":["bash","-c","read x"]}`), wchan: "wait_woken", want: PromptOpen},
 		{name: "an idle shell", panes: `{"pane_id":"p","tab_id":"t"}`, info: proc(`{"pid":7,"argv":["-zsh"]}`), wchan: "wait_woken", want: PromptNone},

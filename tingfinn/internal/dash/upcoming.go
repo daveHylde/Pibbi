@@ -81,7 +81,7 @@ func (b *ovBuilder) upcomingRows(d *nilsson.Doc, ps *prSet) {
 			continue
 		}
 		if _, seen := roots[p]; !seen {
-			l, ok := upRoot(d, ps, p)
+			l, ok := b.upRoot(d, ps, p)
 			if p == 0 || p == issue[i] || !ok {
 				top = append(top, i)
 				continue
@@ -245,7 +245,7 @@ func firstNum(refs string) int {
 
 // upRoot is the line for outside issue n that upcoming items wait on: the
 // waiting row, kid or plan step with that issue; false when none has it.
-func upRoot(d *nilsson.Doc, ps *prSet, n int) (upLine, bool) {
+func (b *ovBuilder) upRoot(d *nilsson.Doc, ps *prSet, n int) (upLine, bool) {
 	l := upLine{r: ovRow{key: fmt.Sprintf("upcoming-root:%d", n), issue: n}, refs: "#" + strconv.Itoa(n)}
 	kidTitle := func(match func(nilsson.Kid) bool) (nilsson.Kid, bool) {
 		for _, k := range d.Kids {
@@ -260,6 +260,9 @@ func upRoot(d *nilsson.Doc, ps *prSet, n int) (upLine, bool) {
 			l.g, l.title, l.note, l.pr = glyph{"▶", warnSt}, waitAction(w), "with you now", w.PR
 			if l.pr == 0 {
 				l.pr = issuePR(d, ps, n)
+			}
+			if b.notReady != nil && b.notReady(w) != "" {
+				l.g, l.note = glyph{notReadyMark, dim}, "not ready for you"
 			}
 			return l, true
 		}

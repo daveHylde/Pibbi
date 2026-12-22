@@ -38,6 +38,7 @@ type ovState struct {
 	doc        *nilsson.Doc
 	docErr     string
 	docStamp   string
+	docGen     int // counts the board files' reads, so a load knows whether they changed under it
 	trainPath  string
 	train      *nilsson.Train
 	trainErr   string
@@ -93,6 +94,7 @@ func (m *Model) ovFiles(force bool) bool {
 	if m.hasBoard() {
 		if s := nilsson.Stamp(m.ov.decisions) + "|" + nilsson.Stamp(m.ov.sessions); force || s != m.ov.docStamp {
 			m.ov.docStamp, changed = s, true
+			m.ov.docGen++
 			m.ov.doc, m.ov.docErr = nil, ""
 			m.ov.othersOld = map[string]bool{} // a new item's tab may be newer than the tabs read
 			for mc := range m.ov.others {
@@ -130,7 +132,7 @@ func (m *Model) ovFiles(force bool) bool {
 // other machines plus GitHub (slow). A load still running is not doubled.
 func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 	var cmds []tea.Cmd
-	h, repo, c, fb := m.herdr, m.repo, m.c, m.Forge
+	h, repo, c, fb, gen := m.herdr, m.repo, m.c, m.Forge, m.ov.docGen
 	var waiting []nilsson.Waiting
 	if m.ov.doc != nil {
 		waiting = m.ov.doc.Waiting
@@ -145,7 +147,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 			readPrompts(cx, h, "", tabs, others, waiting)
 			return applyMsg(func(m *Model) tea.Cmd {
 				m.ov.busyLocal = false
-				m.ovSetOthers("", others, ok)
+				m.ovSetOthers("", others, ok, gen)
 				m.ovSetTabs("", tabs, err)
 				return nil
 			})
@@ -186,7 +188,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 				m.ovSetErr("machines", err)
 				for mc, tabs := range got {
 					o, ok := others[mc]
-					m.ovSetOthers(mc, o, ok)
+					m.ovSetOthers(mc, o, ok, gen)
 					m.ovSetTabs(mc, tabs, errs[mc])
 				}
 				m.ovRebuild()
@@ -288,7 +290,9 @@ func readPrompts(cx context.Context, h nilsson.Herdr, machine string, tabs, othe
 	h.ReadPrompts(cx, machine, others, want)
 }
 
-func (m *Model) ovSetOthers(machine string, tabs []nilsson.Tab, ok bool) {
+// ovSetOthers stores machine's tabs outside the repo's workspace, read by a load
+// that started at board files' read gen: old already when they were read again since.
+func (m *Model) ovSetOthers(machine string, tabs []nilsson.Tab, ok bool, gen int) {
 	if !ok {
 		delete(m.ov.others, machine)
 		return
@@ -297,6 +301,10 @@ func (m *Model) ovSetOthers(machine string, tabs []nilsson.Tab, ok bool) {
 		m.ov.others = map[string][]nilsson.Tab{}
 	}
 	m.ov.others[machine] = tabs
+	if gen != m.ov.docGen {
+		m.ov.othersOld[machine] = true // ovFiles made the map
+		return
+	}
 	delete(m.ov.othersOld, machine)
 }
 
@@ -368,8 +376,9 @@ func (m *Model) onTrain(n int) bool {
 }
 
 type ovBuilder struct {
-	rows []ovRow
-	w    int
+	rows     []ovRow
+	w        int
+	notReady func(nilsson.Waiting) string // Model.notReady; nil = every waiting row is ready
 }
 
 func (b *ovBuilder) head(s string) { b.headSt(s, titleSt) }
@@ -488,7 +497,7 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 	act := m.activity(d, ps)
 	m.boardRows(b, d, ps, append([]actLine(nil), act...), snap)
 	if snap {
-		up := &ovBuilder{w: w}
+		up := &ovBuilder{w: w, notReady: m.notReady}
 		if d != nil && (len(d.Upcoming) > 0 || len(d.Plan) > 0) {
 			up.upcomingRows(d, ps)
 		}

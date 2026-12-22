@@ -547,7 +547,7 @@ func TestDashLiveWaiting(t *testing.T) {
 		{ID: "w:t5", Pos: 5, Label: "kid-c", Status: "working", Agents: []string{"kid-c"}},
 	}, nil)
 	s := screenText(m)
-	for _, want := range []string{"  approve the schema              [2] kid-a", "  kid-b is blocked, waits on you  [3] kid-b", "  run the wizard                  [4] wizard: gh-secret"} {
+	for _, want := range []string{"  approve the schema              [2] kid-a", "unranked: found by tingfinn", "  kid-b is blocked, waits on you  [3] kid-b", "  run the wizard                  [4] wizard: gh-secret"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}

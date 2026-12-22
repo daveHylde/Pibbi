@@ -108,8 +108,8 @@ func (m *Model) waitingTabs(waiting []nilsson.Waiting) map[string]bool {
 	return out
 }
 
-// hasTicket finds a ticket number anywhere in a tab's name.
-var hasTicket = regexp.MustCompile(`#\d`)
+// ticketRef finds a ticket number anywhere in a tab's name.
+var ticketRef = regexp.MustCompile(`#\d+`)
 
 // notReady is why the user cannot act on w now: it names no tab, its tab does
 // not exist, or nothing in it asks them anything. "" when they can, or when
@@ -117,18 +117,27 @@ var hasTicket = regexp.MustCompile(`#\d`)
 // it takes the answer typed there or by the a key, and keeps no card open, which
 // would stop its other work.
 func (m *Model) notReady(w nilsson.Waiting) string {
+	why, _ := m.readiness(w)
+	return why
+}
+
+// readiness is notReady's reason, and whether herdr could tell at all.
+func (m *Model) readiness(w nilsson.Waiting) (why string, known bool) {
 	if w.Tab == "" {
-		return "it names no tab"
+		return "it names no tab", true
 	}
 	t, gone := m.waitTab(w)
 	switch {
 	case gone:
-		return "its tab does not exist"
-	case t == nil || hasAgent(t.Agents, m.nilssonAgent()):
-	case t.Status != "blocked" && t.Prompt == nilsson.PromptNone:
-		return "no question or prompt is open in its tab"
+		return "its tab does not exist", true
+	case t == nil:
+		return "", false
+	case t.Status == "blocked" || hasAgent(t.Agents, m.nilssonAgent()):
+		return "", true
+	case t.Prompt == nilsson.PromptNone:
+		return "no question or prompt is open in its tab", true
 	}
-	return ""
+	return "", t.Prompt == nilsson.PromptOpen
 }
 
 // waitPlace is where a waiting row is acted on: "[2] kid-a", with the
@@ -151,7 +160,7 @@ func waitPlace(w nilsson.Waiting, t *nilsson.Tab, gone bool, issue int) string {
 	if w.Machine != "" {
 		place = w.Machine + " " + place
 	}
-	if issue != 0 && !hasTicket.MatchString(place) {
+	if issue != 0 && !ticketRef.MatchString(place) {
 		place += " #" + strconv.Itoa(issue)
 	}
 	return clean1(place)
@@ -268,8 +277,8 @@ func waitWidths(r, action, tab int) (a, t int) {
 	return max(1, min(action, r-2-t)), t
 }
 
-// layoutWaiting adds the table, each line cut to its columns; those not ready
-// are dimmed under a line that says so.
+// layoutWaiting adds the table, each line cut to its columns; a line heads those
+// tingfinn found itself, another those not ready, which are dimmed.
 func layoutWaiting(b *ovBuilder, lines []waitLine) {
 	cut := func(s string, w int) string {
 		s = ansi.Truncate(s, w, "…")
@@ -281,8 +290,13 @@ func layoutWaiting(b *ovBuilder, lines []waitLine) {
 	}
 	avail := max(4, b.w-1)
 	actW, tabW = waitWidths(avail-2, actW, tabW)
-	told := false
+	told, toldLive := false, false
 	for _, l := range lines {
+		if l.live && !toldLive {
+			toldLive = true
+			b.rows = append(b.rows, ovRow{key: "wait-unranked", lines: []string{
+				ansi.Truncate(dim.Render("  unranked: found by tingfinn"), avail, "…")}})
+		}
 		act, tab := bold, plain
 		if l.why != "" {
 			act, tab = dim, dim
