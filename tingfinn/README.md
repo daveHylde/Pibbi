@@ -29,8 +29,9 @@ it by hand.
   output goes to `train.log` in its state dir. Quitting the dashboard stops it. `e` runs `ready-gate.sh` from beside the same script; without
   `--train`, `e` says so and does nothing.
 - `--dispatch <path>/dispatch.sh` (herr-nilsson's, beside its skill; needs `--decisions` and `--sessions`) makes the
-  dashboard run the repo's dispatcher, which starts the `plan`'s work while capacity.sh says go, restarts dead
-  implementation sessions, mails herr-nilsson (`herr-nilsson-<repo>`) failed starts and items without a Priority, adds
+  dashboard run the repo's dispatcher, which starts the work of the calculated order (`slots.ts order`)
+  while slots are free, once David has approved the repo's start list (`dispatch.sh --list`, `--approve`), restarts dead
+  implementation sessions, mails herr-nilsson (`herr-nilsson-<repo>`) failed starts, adds
   open issues missing from the Priority board (`--project` is passed on to it; never setting a Priority) and, once a
   day, starts one card session about the issues without one. Start it from the repo's
   checkout: new tabs open there. It is supervised like the train (restarted 30 s after an early exit, waiting while
@@ -467,14 +468,10 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   - `lane`: the chain it belongs to (`linode root`).
   - Any other item is marked `·` with `← waits_for` (else its `after`s) as its note: the text list.
 - `plan`: specs or standalone tickets in the order they will run, each `item` in plain language for the user with its
-  references (issues, tickets) in parentheses at the end, which the screen's Upcoming leaves out. The dispatcher starts an item by the
-  last `(#<n>)` in it, the spec or ticket (`(#<n>, parallel with #<m>)` reads as `#<n>`), once no session in the sessions file has that `issue` and no `spec/<n>-…`
-  PR has merged and no open issue blocks it (`blocked_by`; the dispatcher log names the blockers). An issue's Priority is
-  its issue field Priority, else the Priority field of its item on the board; where the repo has either field, the issue
-  also needs one, its own or its parent spec's: without it the dispatcher
-  skips the item and mails herr-nilsson once (kept in `<owner_repo>.unprioritized.json` beside the decisions file). An
-  item with no `(#<n>)` is never started. An item stays on `plan` until herr-nilsson drops it.
-  `short` (optional, 1-3 words) names the session's tab, `#<n> <short>`; without it the tab takes the first 3 words of
+  references (issues, tickets) in parentheses at the end, which the screen's Upcoming leaves out. The dispatcher does not read `plan`
+  (it starts the calculated order); the board reads an item's issue from the last `(#<n>)` in it, the spec or ticket
+  (`(#<n>, parallel with #<m>)` reads as `#<n>`). An item stays on `plan` until herr-nilsson drops it.
+  `short` (optional, 1-3 words) is its short name; a tab the dispatcher opens takes the first 3 words of
   the item's title. An item ending its
   ticket as `(#<n> in <owner/name>)` is another repo's: the board draws its text, not this repo's `#<n>`.
 - `kids` (sessions file) and `adopted` (decisions file) list the live sessions, in one shape; the board shows the
@@ -488,8 +485,8 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   the screen. An adopted session has no `role`. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch`, `tab`,
   `inbox` when unknown. The dispatcher adds an implementation session when it starts one (`tab` its `#<n> <short>` label, `inbox` its
   name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR (recording the PR in `owners` unless it has an entry), and drops it once its agent is gone
-  and the PR merged or closed, or with no spec PR its issue is off `plan` (else it closes the old `tab` and restarts
-  it, relabelled); it lists a live `grill-<slug>` agent in the repo's workspace as a spec session.
+  and the PR merged or closed, or with no spec PR its issue is closed (else it closes the old `tab` and restarts
+  it, relabelled; with no spec PR, not while the issue is `on-hold`); it lists a live `grill-<slug>` agent in the repo's workspace as a spec session.
 - `yours`: labels of tabs you marked your own (a shell, an editor, your own session); owned, never unaccounted
   (Watch), matched on any machine without case. Optional.
 - `owners`: who holds a PR (a session's name, `"herr-nilsson"`), by PR number: herr-nilsson's entries for a PR no
