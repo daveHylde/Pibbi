@@ -38,3 +38,5 @@
   - It retries once itself: never retry around it in the same round. It may be called several times a round.
   - #444's round must skip a session that carries a live restarting mark (the mark is #468's).
 - Pibbi work has raised priority (David): its checks go first in the heavy line, and this PR comes right after #421.
+- The desktop has 4 heavy slots, not the spec's 3 (dotfiles 0e435f1); #438's machine file uses 4.
+- #440: heavy reads the number of slots again while it waits. Today a waiting job keeps the number it started with, and at the head of the line it blocks everyone behind it after a change. The machine file replaces heavy's default by thread count.
