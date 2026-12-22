@@ -991,6 +991,20 @@ natural stop, again after each further 10k, never forced. A session whose first
 settle is already past its point only records the size, and a new session or a
 compaction starts the count again.
 
+### Starting a session
+
+`skills/pibbi/herr-nilsson/start.sh <name> <workspace> <tab label> <prompt> [dir]`
+is the one way the dispatcher and herr-nilsson start a session: a tab that never
+takes the focus, the pi agent in it, its first prompt. It exits 0 only once a turn
+has begun and the agent has the name. It retries the failed step once, never sends
+a prompt that may have run a second time, and closes its tab after a failure only
+when no turn can have begun. It refuses a name herdr already has or one being
+restarted.
+
+The dispatcher counts a session with an unexpired
+`~/.local/state/pibbi/restarting/<name>.json` mark as alive, so it starts no
+double while a session restarts.
+
 ### Restarting a session
 
 `skills/pibbi/herr-nilsson/restart.sh <name|pane>` quits pi in a herdr pane and

@@ -63,18 +63,9 @@ start_wait=${PIBBI_RESTART_WAIT:-60}
 check_wait=${PIBBI_RESTART_WAIT:-15}
 
 now_ms() { date +%s%3N; }
-agent() { herdr agent get "$pane" 2>/dev/null | jq -c '.result.agent // empty'; }
-field() { jq -r "$1 // empty" <<<"$2"; }
+# shellcheck source=agent-checks.sh
+source "$(dirname "${BASH_SOURCE[0]}")/agent-checks.sh"
 pane_pi() { herdr pane process-info --pane "$pane" 2>/dev/null | jq -r '[.result.process_info.foreground_processes[] | select(.name == "pi")][0].pid // empty'; }
-# wait_for <seconds> <command…>: until the command succeeds.
-wait_for() {
-  local end=$((SECONDS + $1))
-  shift
-  until "$@"; do
-    [ "$SECONDS" -ge "$end" ] && return 1
-    sleep 0.2
-  done
-}
 herdr_name() { # <agent json>: the name it has, or the one an unnamed session's marks and start use
   local name pane
   name=$(field .name "$1")
@@ -300,9 +291,9 @@ check() {
   now=$(agent)
   new_pid=$(pane_pi)
   [ -n "$new_pid" ] && [ "$new_pid" != "$pid" ] || missing+=("a new pi process in pane $pane")
-  case $(field .agent_status "${now:-null}") in idle | done | working | blocked) ;; *) missing+=("a ready agent") ;; esac
+  agent_ready "$now" "idle done working blocked" || missing+=("a ready agent")
   [ "$(field .agent_session.value "${now:-null}")" = "$session" ] || missing+=("the same session file")
-  [ "$(field .name "${now:-null}")" = "$name" ] || missing+=("the name '$name' (herdr agent rename $pane $name)")
+  has_name "$now" "$name" || missing+=("the name '$name' (herdr agent rename $pane $name)")
   [ "$(field .cwd "${now:-null}")" = "$cwd" ] || missing+=("the working directory $cwd")
   [ ${#missing[@]} -eq 0 ]
 }

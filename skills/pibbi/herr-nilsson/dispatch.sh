@@ -17,14 +17,17 @@
 #     RESUME.md), else the first `plan` item whose issue (its last `(#<n>)`) has no session, no merged `spec/<n>-…` PR, a
 #     Priority (below) and no open issue blocking it (its `blocked_by` dependencies; unreadable, it waits). A start is a
 #     tab in the repo's workspace labelled `#<n> <short>` (the plan item's `short`, else the first 3 words of its title,
-#     else of the session's; the session's `tab` is set to it), `herdr agent start spec<n>-owner` in it and the kickoff
-#     prompt; the session first reads herr-nilsson's standing orders (<owner_repo>.orders.md beside the decisions file),
-#     if any, then claims its own inbox, spec<n>-owner. A `plan` entry whose `item` is not a string is
+#     else of the session's; the session's `tab` is set to it), the agent spec<n>-owner in it and the kickoff prompt
+#     (every start goes through start.sh, which checks that a turn began and that the name is right); the session first
+#     reads herr-nilsson's standing orders (<owner_repo>.orders.md beside the decisions file), if any, then claims its
+#     own inbox, spec<n>-owner. A `plan` entry whose `item` is not a string is
 #     skipped.
 #   - In a repo whose issues have a Priority field, a plan item starts only with a Priority on its issue, else on its
 #     parent spec's (one query a round, for all items that could start); a restart needs none. Items without one are
 #     mailed to herr-nilsson once (kept in <owner_repo>.unprioritized.json beside the decisions file), and again only
 #     if they had one and lost it. A Priority it cannot read holds the item for the round, logged, not mailed.
+#   - A session with an unexpired ${XDG_STATE_HOME:-~/.local/state}/pibbi/restarting/<name>.json mark counts as
+#     alive: it is not dropped, restarted or started again, until the mark expires or is removed.
 #   - A `- hold-spec: #<n> <why>` line in the standing orders keeps that plan item from starting; a restart is not held.
 #   - A failed start is mailed to herr-nilsson, and the item stays on `plan`, retried after DISPATCH_RETRY_S (600).
 #   - After that, the open issues (never PRs) are read in one paginated query. At most 10 a round not yet on the
@@ -122,26 +125,10 @@ recently_failed() { # recently_failed FILE: the keys that failed less than DISPA
   awk -v now="$now" -v r="$retry" 'now - $2 < r {print $1}' "$1" 2>/dev/null
 }
 
-start() { # start NAME WS LABEL PROMPT WHAT [DIR]: tab LABEL, agent NAME and PROMPT in workspace WS; 0 on success, else mails why
-  local name=$1 ws=$2 label=$3 prompt=$4 what=$5 dir=${6:-$checkout} out tab pane
-  if ! out=$(herdr tab create --workspace "$ws" --cwd "$dir" --label "$label" --no-focus 2>&1); then
-    tell "could not start $name $what: tab create: $out"
-    return 1
-  fi
-  tab=$(jq -r '.result.tab.tab_id // empty' <<<"$out" 2>/dev/null)
-  pane=$(jq -r '.result.root_pane.pane_id // empty' <<<"$out" 2>/dev/null)
-  if [ -z "$pane" ]; then
-    tell "could not start $name $what: tab create gave no pane: $out"
-    return 1
-  fi
-  if ! out=$(herdr agent start "$name" --kind pi --pane "$pane" -- --mcp-project-servers allow 2>&1); then
-    herdr tab close "$tab" >/dev/null 2>&1
-    tell "could not start $name $what: agent start: $out"
-    return 1
-  fi
-  if ! out=$(herdr agent prompt "$name" "$prompt" 2>&1); then
-    herdr tab close "$tab" >/dev/null 2>&1
-    tell "could not start $name $what: kickoff prompt: $out"
+start() { # start NAME WS LABEL PROMPT WHAT [DIR]: start.sh, its tab LABEL in workspace WS; 0 on success, else mails why
+  local name=$1 ws=$2 label=$3 prompt=$4 what=$5 dir=${6:-$checkout} out
+  if ! out=$(bash "$here/start.sh" "$name" "$ws" "$label" "$prompt" "$dir" 2>&1); then
+    tell "could not start $name $what: $out"
     return 1
   fi
   say "started $name $what"
@@ -213,8 +200,12 @@ ask_priorities() { # ask_priorities PRIORITIES: mails the items newly without a 
 }
 
 round() {
-  local tabs prs dec ses recent board unknown n name kind title label new item prio repo other others dir key
+  local tabs prs dec ses recent marked board unknown n name kind title label new item prio repo other others dir key
   agents=$(herdr agent list 2>&1) || { say "herdr agent list: $agents"; return 1; }
+  # A session being restarted is alive although herdr has no agent of its name, until its mark expires.
+  marked=$(cat "${XDG_STATE_HOME:-$HOME/.local/state}"/pibbi/restarting/*.json 2>/dev/null |
+    jq -sc --argjson now "$now" '[.[] | select(.expires > $now * 1000) | {name}]')
+  agents=$(jq -c --argjson marked "${marked:-[]}" '.result.agents += $marked' <<<"$agents") || return 1
   ws=$(jq -r --arg n "$notify" '[.result.agents[] | select(.name == $n) | .workspace_id][0] // empty' <<<"$agents") || return 1
   if [ -z "$ws" ]; then
     local wl
