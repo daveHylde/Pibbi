@@ -76,6 +76,7 @@ func TestAnyOtherAnswerGoesToHerrNilsson(t *testing.T) {
 		want   string
 	}{
 		"escalate":           {answer: ` {"verdict":"escalate","reason":"it waits for a login\u001b[31m\nnow"}` + "\n", want: "the judge: it waits for a login [31m now"},
+		"block secret":       {answer: `{"verdict":"escalate","reason":"password: |\n  hunter2"}`, want: "the judge: password: *** ***"},
 		"no JSON":            {answer: "It looks fine to me.", want: "gave no valid answer"},
 		"fenced":             {answer: "```json\n{\"verdict\":\"fine\"}\n```", want: "gave no valid answer"},
 		"unknown verdict":    {answer: `{"verdict":"wait"}`, want: "gave no valid answer"},
