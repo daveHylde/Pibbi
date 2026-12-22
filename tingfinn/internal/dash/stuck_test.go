@@ -456,7 +456,7 @@ func TestATabProblemIsKeptWhileItsMachineCannotBeRead(t *testing.T) {
 	o := newOrg(t)
 	o.m.ov.tabs["Remote"] = []nilsson.Tab{{ID: "w:t9", Label: "stray", Status: "idle"}}
 	o.quiet(0, "start")
-	o.tells(3*time.Minute, `unaccounted tab "stray" on Remote`)
+	o.tells(8*time.Minute, `unaccounted tab "stray" on Remote`)
 	tabs := o.m.ov.tabs["Remote"]
 	delete(o.m.ov.tabs, "Remote")
 	o.m.ov.herdrErr = map[string]string{"Remote": "no route"}

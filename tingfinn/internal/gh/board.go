@@ -185,7 +185,7 @@ func (c *Client) PriorityBoard(ctx context.Context) ([]forge.Issue, error) {
 			}
 			for _, s := range b.SubIssues.Nodes {
 				i.Subs = append(i.Subs, s.Number)
-				subs = append(subs, forge.Issue{Number: s.Number, Title: s.Title, Open: s.State == "OPEN", Parent: b.Number, PriorityField: field})
+				subs = append(subs, forge.Issue{Number: s.Number, Title: s.Title, Open: s.State == "OPEN", Parent: b.Number, PriorityField: field, OffBoard: true})
 			}
 			add(i)
 		}

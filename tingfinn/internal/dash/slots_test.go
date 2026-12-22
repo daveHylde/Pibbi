@@ -450,12 +450,12 @@ func TestLiveSessionNeedsAnAgentOrAnotherMachine(t *testing.T) {
 }
 
 // The board reads a sub-issue off the project without its Priority: it gets
-// the order's. A card that has one, and one with no parent, keep their own.
+// the order's. One on the project keeps its own, also when it has none.
 func TestSubIssueOffTheProjectGetsTheOrdersPriority(t *testing.T) {
 	high := "High"
 	m := &Model{}
 	m.ov.order = &workOrder{Order: []orderItem{{Number: 2, Priority: &high}, {Number: 3, Priority: &high}, {Number: 4, Priority: &high}}}
-	board := []forge.Issue{{Number: 1, Open: true}, {Number: 2, Parent: 1, Open: true}, {Number: 3, Parent: 1, Priority: "Low", Open: true}, {Number: 4, Open: true}}
+	board := []forge.Issue{{Number: 1, Open: true}, {Number: 2, Parent: 1, Open: true, OffBoard: true}, {Number: 3, Parent: 1, Priority: "Low", Open: true}, {Number: 4, Parent: 1, Open: true}}
 	m.ov.board = board
 	var got []string
 	for _, i := range m.withOrdered(board) {

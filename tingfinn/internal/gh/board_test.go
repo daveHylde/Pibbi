@@ -66,7 +66,7 @@ func TestPriorityBoard(t *testing.T) {
 	want := []forge.Issue{
 		{Number: 10, Title: "Spec", Priority: "High", Open: true, Subs: []int{11, 12}, Done: 1, Total: 3, Labels: []string{"design", "bug"}, Blockers: []string{"#5", "o/other#6"}},
 		{Number: 11, Title: "Sub a", Open: true, Parent: 10},
-		{Number: 12, Title: "Sub b", Parent: 10},
+		{Number: 12, Title: "Sub b", Parent: 10, OffBoard: true},
 	}
 	if !strings.Contains(boardQuery, "blockedBy(first:50)") {
 		t.Error("the query asks for no blockers")

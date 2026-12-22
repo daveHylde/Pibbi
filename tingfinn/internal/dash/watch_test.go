@@ -130,15 +130,27 @@ func TestWatchMailsEachTransitionOnceAfterItsGrace(t *testing.T) {
 	}
 	*now = now.Add(3 * time.Minute)
 	drive(t, m, m.watchCmd())
+	done := `from tingfinn: finished spec3068-owner in tab "spec3068-owner": done, its tab still open`
+	if got := mails(h); !slices.Equal(got, []string{done}) {
+		t.Fatalf("after 3 min = %q, want %q", got, done)
+	}
+	// The dispatcher records a new grill session in its next round, up to 5 minutes later.
+	*now = now.Add(3 * time.Minute)
+	drive(t, m, m.watchCmd())
+	if got := mails(h); len(got) != 1 {
+		t.Fatalf("after 6 min = %q", got)
+	}
+	*now = now.Add(2 * time.Minute)
+	drive(t, m, m.watchCmd())
 	want := []string{
+		done,
 		`from tingfinn: unaccounted tab "grill wizard-sessions": agent grill-ws`,
-		`from tingfinn: finished spec3068-owner in tab "spec3068-owner": done, its tab still open`,
 		`from tingfinn: unaccounted tab "spec #2481 drafts PR #3090" on Remote: no agent`,
 	}
-	if got := mails(h); strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("after 3 min = %q, want %q", got, want)
+	if got := mails(h); !slices.Equal(got, want) {
+		t.Fatalf("after 8 min = %q, want %q", got, want)
 	}
-	*now = now.Add(8 * time.Minute)
+	*now = now.Add(3 * time.Minute)
 	drive(t, m, m.watchCmd())
 	got := mails(h)
 	if len(got) != 4 || got[3] != `from tingfinn: idle spec3200-owner in tab "#3200 Idle one": no open PR, not in Waiting on you` {
@@ -153,9 +165,9 @@ func TestWatchMailsEachTransitionOnceAfterItsGrace(t *testing.T) {
 	drive(t, m, m.watchCmd())
 	m.ov.doc.Waiting = nil
 	drive(t, m, m.watchCmd())
-	*now = now.Add(3 * time.Minute)
+	*now = now.Add(8 * time.Minute)
 	drive(t, m, m.watchCmd())
-	if got := mails(h); len(got) != 5 || got[4] != want[0] {
+	if got := mails(h); len(got) != 5 || got[4] != want[1] {
 		t.Fatalf("re-entry = %q", got)
 	}
 }

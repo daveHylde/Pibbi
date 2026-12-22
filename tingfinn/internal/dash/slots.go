@@ -169,7 +169,7 @@ func (m *Model) withOrdered(board []forge.Issue) []forge.Issue {
 	out := slices.Clone(board)
 	for _, it := range slices.Concat(o.Order, o.Waiting) {
 		at := slices.IndexFunc(board, func(i forge.Issue) bool { return i.Number == it.Number })
-		if at >= 0 && out[at].Parent != 0 && out[at].Priority == "" && it.Priority != nil {
+		if at >= 0 && out[at].OffBoard && it.Priority != nil {
 			out[at].Priority = *it.Priority
 		}
 		if at < 0 {
