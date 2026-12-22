@@ -1091,7 +1091,8 @@ shapes in both are masked with `***` before the cut and the removal, with the sa
 the value after a JSON or YAML key ending in `token`, `password`, `secret` or
 `key` (any case, so `api_key`, `accessToken`, `client_secret`; quoted or bare, a
 quoted value whole, after a bare key only when a space follows the colon; of a
-YAML block value the first line); `Bearer <x>`; the value after `…TOKEN=`, `…PASSWORD=`,
+YAML block value every indented line, of an unquoted value the first word);
+`Bearer <x>`; the value after `…TOKEN=`, `…PASSWORD=`,
 `…SECRET=` or `…KEY=` (any case); `-p<x>` and `--password <x>`, a quoted value
 whole; strings starting `ghp_`, `gho_`, `ghs_`, `github_pat_`, `sk-` or `xox`;
 and the password in `user:pass@` URLs. Email addresses are masked as

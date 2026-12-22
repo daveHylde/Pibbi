@@ -8,16 +8,16 @@ Started by the dispatcher for herr-nilsson-pibbi. Orders: `/home/david/.pi/agent
 
 - Done: #427 (PR #492, merged on its own at herr-nilsson's order)
 - Done: #431 (merged here; Clibbi half merged, daveHylde/Clibbi#119)
-- In progress: #435 (built and tested in temp clone `/tmp/dotfiles-435.dIT8/dotfiles`, branch `435-ephemeral-transcripts`, `a21d89c`; delta review running; when to land on dotfiles `main` asked as `decide:`)
+- In progress: #435 (built and tested in temp clone `/tmp/dotfiles-435.dIT8/dotfiles`, branch `435-ephemeral-transcripts`, `a21d89c`; reviewed clean; when to land on dotfiles `main` asked as `decide:`)
 - Done: #349 (merged here; the weekly workflow closes the issue itself: no `Closes`)
 
 ## Next
 
 Resumed for the night run (orders: open no card for David, `decide:` to herr-nilsson-pibbi).
 
-1. Clibbi PR for #431: verify gate, push, PR, merge.
-2. #435 (dotfiles) and #349 (vendor updates).
-3. Verify gate here, PR, ready gate.
+1. Clibbi's second half of #431 (whole YAML block values): worktree `/home/david/repos/clibbi.431-mask-whole-block`, needs a PR.
+2. One reviewer on the change since `verify_gate` round 1, then PR and ready gate here.
+3. Land #435 when herr-nilsson says when.
 
 Orders from herr-nilsson (2026-12-22, evening):
 - Before the ready gate, compare what the verify gate's reviewers were given with `git diff --shortstat origin/main...HEAD` (#517). "No changes" or a smaller diff counts as not reviewed: start the reviewers by hand on the whole diff and fix what they find.

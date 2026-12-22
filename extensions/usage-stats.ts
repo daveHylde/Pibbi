@@ -45,7 +45,8 @@ const MAX_DETAIL_CHARS = 100;
  * Secret shapes and email addresses masked in a `tool_error` line, applied in order. The command shapes
  * go first: a `:` mask can take a shell quote for a value's opening one and eat what they look for.
  * Then a quoted value under a `:`, before the bare masks; a bare key needs whitespace before its
- * quote, as in YAML. A block value's first line goes before the bare mask eats its `|` or `>`.
+ * quote, as in YAML. A block value goes before the bare mask eats its `|` or `>`: its
+ * first line and every indented line after it.
  * A command shape's bare value ends at a quote that closes its shell word or JSON string: before `,`,
  * `}`, `]`, whitespace or the end. It runs through any other quote.
  * Clibbi's list is identical: change both together.
@@ -59,7 +60,7 @@ const SECRET_MASKS: Array<[RegExp, string]> = [
 	[/(^|\s)-p("[^"]*"|'[^']*'|(?:[^\s"']|["']+[^\s"',}\]])+)/g, "$1-p***"],
 	[/((?:TOKEN|PASSWORD|SECRET|KEY)(?:\\?["'][ \t]*:\s*|[ \t]*:\s+))(\\"(?:\\\\\\.|\\\\|\\[^"\\\n]|[^"\\\n])*(?:\\")?|"(?:\\[\s\S]|[^"\\])*"|"[^\n]*|'(?:''|\\.|[^'\\])*'|'[^\n]*)/gi, "$1***"],
 	[/((?:TOKEN|PASSWORD|SECRET|KEY)\\?["']\s*:\s*)[^\s"'\\{}\[\],][^\s,{}\[\]]*/gi, "$1***"],
-	[/((?:TOKEN|PASSWORD|SECRET|KEY)(?:\\?["'])?[ \t]*:[ \t]+[|>][+\-0-9]*(?:[ \t]+#[^\n]*)?[ \t\r]*\n\s*)\S[^\n]*/gi, "$1***"],
+	[/((?:TOKEN|PASSWORD|SECRET|KEY)(?:\\?["'])?[ \t]*:[ \t]+[|>][+\-0-9]*(?:[ \t]+#[^\n]*)?[ \t\r]*\n\s*)\S[^\n]*(?:\n[\r\n]*[ \t][^\n]*)*/gi, "$1***"],
 	[/((?:TOKEN|PASSWORD|SECRET|KEY)[ \t]*:[ \t]+)(?:Bearer[ \t]+)?[^\s"'\\{}\[\]]\S*/gi, "$1***"],
 	[/[\w.+-]{1,64}@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}/g, "<address>"],
 ];
