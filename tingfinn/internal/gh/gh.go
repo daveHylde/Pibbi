@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Runner executes gh with the given arguments and returns stdout.
@@ -80,12 +82,27 @@ type OpenPR struct {
 	OpenThreads    int    // unresolved review threads
 	Labels         []string
 	Closes         []int // the issues it closes on merge (closing references)
+	ChecksDone     int   // checks finished on its last commit, skipped ones left out
+	ChecksTotal    int
+	VerifyIssue    int       // an issue it closes, or its spec/<n>- branch names, labelled needs-human; 0 = none
+	Files          []string  // the paths it changes, the first 100
+	MoreFiles      bool      // it changes more than Files has
+	QueuedAt       time.Time // auto-merge was turned on
+	// Moved is when it last moved: opened, its last commit, marked draft or
+	// ready for review, or labelled needs-human while it still is.
+	Moved time.Time
 }
 
 const openPRsQuery = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){` +
 	`pullRequests(first:100,states:[OPEN],orderBy:{field:CREATED_AT,direction:ASC}){nodes{` +
-	`number title isDraft author{login} headRefName reviewDecision mergeStateStatus autoMergeRequest{enabledAt} ` +
-	`commits(last:1){nodes{commit{statusCheckRollup{state}}}} reviewThreads(first:100){nodes{isResolved}} labels(first:20){nodes{name}} closingIssuesReferences(first:10){nodes{number}}}}}}`
+	`number title isDraft createdAt author{login} headRefName reviewDecision mergeStateStatus autoMergeRequest{enabledAt} ` +
+	`commits(last:1){nodes{commit{committedDate statusCheckRollup{state contexts{checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}} ` +
+	`reviewThreads(first:100){nodes{isResolved}} labels(first:20){nodes{name}} closingIssuesReferences(first:10){nodes{number}} ` +
+	`changedFiles files(first:100){nodes{path}} ` +
+	`timelineItems(last:20,itemTypes:[READY_FOR_REVIEW_EVENT,CONVERT_TO_DRAFT_EVENT,LABELED_EVENT]){nodes{` +
+	`... on ReadyForReviewEvent{createdAt} ... on ConvertToDraftEvent{createdAt} ... on LabeledEvent{createdAt label{name}}}}}} ` +
+	`verify:issues(first:100,labels:["` + NeedsHuman + `"],orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number}} ` +
+	`merged:pullRequests(first:100,states:[MERGED],orderBy:{field:UPDATED_AT,direction:DESC}){nodes{mergedAt}}}}`
 
 // NeedsHuman is the flag label for work agents implement and a human verifies
 // before it merges.
@@ -101,29 +118,58 @@ func (p OpenPR) HasLabel(name string) bool {
 	return false
 }
 
-// OpenPRs lists up to 100 open pull requests, oldest first.
-func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, error) {
+// stateCount is how many checks are in one state.
+type stateCount struct {
+	State string `json:"state"`
+	Count int    `json:"count"`
+}
+
+// checkCounts adds up the checks that finished and all of them, without the
+// skipped ones: they never run.
+func checkCounts(counts []stateCount) (done, total int) {
+	for _, c := range counts {
+		switch c.State {
+		case "SKIPPED":
+			continue
+		case "QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED", "EXPECTED":
+		default:
+			done += c.Count
+		}
+		total += c.Count
+	}
+	return done, total
+}
+
+// OpenPRs lists up to 100 open pull requests, oldest first, and when the last
+// merged ones (up to 100) merged.
+func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, []time.Time, error) {
 	var data struct {
 		Repository struct {
 			PullRequests struct {
 				Nodes []struct {
-					Number  int    `json:"number"`
-					Title   string `json:"title"`
-					IsDraft bool   `json:"isDraft"`
-					Author  struct {
+					Number    int       `json:"number"`
+					Title     string    `json:"title"`
+					IsDraft   bool      `json:"isDraft"`
+					CreatedAt time.Time `json:"createdAt"`
+					Author    struct {
 						Login string `json:"login"`
 					} `json:"author"`
 					HeadRefName      string `json:"headRefName"`
 					ReviewDecision   string `json:"reviewDecision"`
 					MergeStateStatus string `json:"mergeStateStatus"`
 					AutoMergeRequest *struct {
-						EnabledAt string `json:"enabledAt"`
+						EnabledAt time.Time `json:"enabledAt"`
 					} `json:"autoMergeRequest"`
 					Commits struct {
 						Nodes []struct {
 							Commit struct {
+								CommittedDate     time.Time `json:"committedDate"`
 								StatusCheckRollup *struct {
-									State string `json:"state"`
+									State    string `json:"state"`
+									Contexts struct {
+										Runs     []stateCount `json:"checkRunCountsByState"`
+										Statuses []stateCount `json:"statusContextCountsByState"`
+									} `json:"contexts"`
 								} `json:"statusCheckRollup"`
 							} `json:"commit"`
 						} `json:"nodes"`
@@ -143,21 +189,65 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, error) {
 							Number int `json:"number"`
 						} `json:"nodes"`
 					} `json:"closingIssuesReferences"`
+					ChangedFiles int `json:"changedFiles"`
+					Files        struct {
+						Nodes []struct {
+							Path string `json:"path"`
+						} `json:"nodes"`
+					} `json:"files"`
+					TimelineItems struct {
+						Nodes []struct {
+							CreatedAt time.Time `json:"createdAt"`
+							Label     *struct {
+								Name string `json:"name"`
+							} `json:"label"`
+						} `json:"nodes"`
+					} `json:"timelineItems"`
 				} `json:"nodes"`
 			} `json:"pullRequests"`
+			Verify struct {
+				Nodes []struct {
+					Number int `json:"number"`
+				} `json:"nodes"`
+			} `json:"verify"`
+			Merged struct {
+				Nodes []struct {
+					MergedAt time.Time `json:"mergedAt"`
+				} `json:"nodes"`
+			} `json:"merged"`
 		} `json:"repository"`
 	}
 	if err := c.graphQL(ctx, openPRsQuery, &data); err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	var merged []time.Time
+	for _, n := range data.Repository.Merged.Nodes {
+		merged = append(merged, n.MergedAt)
 	}
 	out := []OpenPR{}
 	for _, n := range data.Repository.PullRequests.Nodes {
 		p := OpenPR{
 			Number: n.Number, Title: n.Title, Author: n.Author.Login, HeadRefName: n.HeadRefName, IsDraft: n.IsDraft,
 			ReviewDecision: n.ReviewDecision, MergeState: n.MergeStateStatus, AutoMerge: n.AutoMergeRequest != nil,
+			Moved: n.CreatedAt, MoreFiles: n.ChangedFiles > len(n.Files.Nodes),
 		}
-		if cs := n.Commits.Nodes; len(cs) > 0 && cs[0].Commit.StatusCheckRollup != nil {
-			p.ChecksState = rollupState(cs[0].Commit.StatusCheckRollup.State)
+		moved := func(t time.Time) {
+			if t.After(p.Moved) {
+				p.Moved = t
+			}
+		}
+		if n.AutoMergeRequest != nil {
+			p.QueuedAt = n.AutoMergeRequest.EnabledAt
+		}
+		if cs := n.Commits.Nodes; len(cs) > 0 {
+			moved(cs[0].Commit.CommittedDate)
+			if r := cs[0].Commit.StatusCheckRollup; r != nil {
+				p.ChecksState = rollupState(r.State)
+				p.ChecksDone, p.ChecksTotal = checkCounts(append(r.Contexts.Runs, r.Contexts.Statuses...))
+			}
+		}
+		for _, f := range n.Files.Nodes {
+			p.Files = append(p.Files, f.Path)
 		}
 		for _, t := range n.ReviewThreads.Nodes {
 			if !t.IsResolved {
@@ -170,9 +260,20 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, error) {
 		for _, i := range n.ClosingIssuesReferences.Nodes {
 			p.Closes = append(p.Closes, i.Number)
 		}
+		for _, i := range data.Repository.Verify.Nodes {
+			if slices.Contains(p.Closes, i.Number) || strings.HasPrefix(p.HeadRefName, fmt.Sprintf("spec/%d-", i.Number)) {
+				p.VerifyIssue = i.Number
+				break
+			}
+		}
+		for _, e := range n.TimelineItems.Nodes {
+			if e.Label == nil || strings.EqualFold(e.Label.Name, NeedsHuman) && p.HasLabel(NeedsHuman) {
+				moved(e.CreatedAt)
+			}
+		}
 		out = append(out, p)
 	}
-	return out, nil
+	return out, merged, nil
 }
 
 // graphQL runs query with the repo's owner and name as variables, plus vars

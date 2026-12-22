@@ -4,10 +4,8 @@ import (
 	"fmt"
 	"os"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -16,7 +14,7 @@ import (
 )
 
 // The screen's own layout, apart from the snapshot's Markdown: a stats
-// dashboard of cards at the top (capacity, GitHub Actions, merge train),
+// dashboard at the top (capacity, GitHub Actions, the pull requests),
 // then the Priority board's and Off board's lines in columns.
 
 const (
@@ -26,15 +24,27 @@ const (
 
 var cardGapSt = lipgloss.NewStyle().Faint(true)
 
-// dashRows adds the dashboard: its cards in as many columns as the width holds,
-// wrapping to further rows of cards on a narrow pane.
-func (m *Model) dashRows(b *ovBuilder) {
+// dashRows adds the dashboard: the capacity and actions cards, with the pull
+// requests in a wide column to their right, or below them on a narrow pane.
+func (m *Model) dashRows(b *ovBuilder, ps *prSet, act []actLine) {
 	var cards [][]string
 	if c := m.capacityCard(); c != nil {
 		cards = append(cards, c)
 	}
-	cards = append(cards, m.actionsCard(), m.trainCard())
-	b.rows = append(b.rows, ovRow{key: "dash", lines: layoutCards(cards, b.w)})
+	cards = append(cards, m.actionsCard())
+	if left := clamp(b.w*3/10, cardMin, pullsLeftMax); b.w-left-cardGap >= pullsMin {
+		var stack []string
+		for i, c := range cards {
+			if i > 0 {
+				stack = append(stack, "")
+			}
+			stack = append(stack, c...)
+		}
+		m.pullsBeside(b, stack, left, ps, act)
+		return
+	}
+	b.rows = append(b.rows, ovRow{key: "dash", lines: append(layoutCards(cards, b.w), "")})
+	b.rows = append(b.rows, m.pullRows(b.w, ps, act)...)
 }
 
 // layoutCards lays cards side by side, n to a row, each padded to its column.
@@ -238,90 +248,6 @@ func (m *Model) capacityCard() []string {
 	}
 	if m.ov.capHold && strings.HasPrefix(c.verdict, "hold") {
 		lines = append(lines, errSt.Render(c.verdict))
-	}
-	return lines
-}
-
-// modeRow is the merge mode in its colour and what it means; "" without the board files.
-func (m *Model) modeRow() string {
-	d := m.ov.doc
-	if d == nil {
-		return ""
-	}
-	mode := d.MergeMode.Mode
-	st, means := dim, ""
-	switch mode {
-	case "all":
-		st, means = okSt, "queues every ready PR"
-	case "safe-only":
-		st, means = warnSt, "queues low-risk only"
-	case "none":
-		st, means = errSt, "every PR comes to you"
-	}
-	row := st.Bold(true).Render("■ " + orDash(mode))
-	if means != "" {
-		row += dim.Render(" · " + means)
-	}
-	return row
-}
-
-// trainCard shows the merge train: running or not, the merge mode, its window
-// as a bar, its queue and what it last merged and pulled.
-func (m *Model) trainCard() []string {
-	t := m.ov.train
-	var lines []string
-	switch {
-	case m.ov.trainErr != "":
-		lines = []string{cardTitle("merge train", errSt.Render("✘ error")), errSt.Render(m.ov.trainErr)}
-	case t == nil:
-		lines = []string{cardTitle("merge train", dim.Render("○ never run"))}
-	case t.Running:
-		lines = []string{cardTitle("merge train", okSt.Render("● running"))}
-		if !t.StartedAt.IsZero() && !t.StopsAt.IsZero() {
-			span := t.StopsAt.Sub(t.StartedAt)
-			frac := float64(m.now().Sub(t.StartedAt)) / float64(max(span, time.Second))
-			lines = append(lines, t.StartedAt.Local().Format("15:04")+" "+bar(frac, 7, doneSt)+" "+t.StopsAt.Local().Format("15:04"))
-		} else if !t.StartedAt.IsZero() {
-			lines = append(lines, dim.Render("since "+t.StartedAt.Local().Format("15:04")))
-		}
-	default:
-		lines = []string{cardTitle("merge train", warnSt.Render("■ stopped"))}
-	}
-	if r := m.modeRow(); r != "" {
-		lines = slices.Insert(lines, 1, r)
-	}
-	if t != nil {
-		q := fmt.Sprintf("%d queued", len(t.Queue))
-		st := dim
-		if len(t.Queue) > 0 {
-			st = doneSt
-		}
-		if t.Next != 0 {
-			q += fmt.Sprintf(" · next #%d", t.Next)
-		}
-		lines = append(lines, st.Render("⇶ "+q))
-		if e := t.LastMerged; e != nil {
-			lines = append(lines, okSt.Render("✔")+dim.Render(fmt.Sprintf(" merged #%d · %s", e.PR, relTime(e.At))))
-		}
-		if e := t.LastPulled; e != nil {
-			s := fmt.Sprintf(" pulled #%d · %s", e.PR, relTime(e.At))
-			if e.Reason != "" {
-				s += ": " + e.Reason
-			}
-			lines = append(lines, errSt.Render("✘")+dim.Render(clean1(s)))
-		}
-		if !t.UpdatedAt.IsZero() {
-			lines = append(lines, dim.Render("updated "+relTime(t.UpdatedAt)))
-		}
-	}
-	why := "train not running"
-	if t != nil && t.Running {
-		why = "not in its queue"
-	}
-	for _, p := range m.ov.prs {
-		if p.AutoMerge && !m.onTrain(p.Number) {
-			lines = append(lines, warnSt.Render(fmt.Sprintf("⚠ #%d queued, %s", p.Number, why)))
-		}
 	}
 	return lines
 }

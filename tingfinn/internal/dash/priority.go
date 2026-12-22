@@ -11,7 +11,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
-	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
@@ -279,9 +278,6 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 	if m.ov.boardErr != "" {
 		b.line("board-err", "board: "+m.ov.boardErr, errSt)
 	}
-	if m.ov.prsErr != "" && !snap {
-		b.line("prs-err", "PRs: "+m.ov.prsErr, errSt)
-	}
 	if d == nil {
 		d = &nilsson.Doc{}
 	}
@@ -501,12 +497,12 @@ func orSpace(s string) string {
 	return s
 }
 
-// offBoardRows adds Off board: the sessions tied to no board issue, then the
-// open PRs nothing above shows, with their author and owner (a red ! when
-// nobody owns one), in Current activity's columns under a dim heading.
+// offBoardRows adds Off board: the sessions tied to no board issue, then in
+// the snapshot the open PRs nothing above shows, with their author and owner
+// (a red ! when nobody owns one), in Current activity's columns under a dim heading.
 func (m *Model) offBoardRows(b *ovBuilder, ps *prSet, lines []actLine, snap bool) {
 	for _, p := range ps.prs {
-		if ps.shown[p.Number] {
+		if !snap || ps.shown[p.Number] { // the screen has every PR under Pull requests
 			continue
 		}
 		l := actLine{r: ovRow{key: fmt.Sprintf("pr:%d", p.Number), pr: p.Number, queued: ps.queued[p.Number]},
@@ -517,7 +513,7 @@ func (m *Model) offBoardRows(b *ovBuilder, ps *prSet, lines []actLine, snap bool
 		l.title = strings.TrimSpace(strings.TrimSuffix(l.title, refsTail(l.title)))
 		who := ""
 		if m.ov.doc != nil {
-			who = m.prOwner(p.Number, ps.queued[p.Number], p.HasLabel(gh.NeedsHuman))
+			who = m.prOwner(p, ps)
 			if who == "" {
 				l.g, who = glyph{"!", errSt}, "dangling: no owner"
 			} else {

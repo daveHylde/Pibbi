@@ -3,15 +3,15 @@
  * an early answer comes from a partial view (one reference, the definition itself).
  */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { expect } from "./expect.ts";
 import { LspClient } from "../vendor/pi-lsp/lsp-client.ts";
+import { tmpDir } from "./sandbox.ts";
 
 const FAKE_SERVER = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake-lsp.mjs");
-const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "pi-lsp-ready-"));
+const workspace = tmpDir("pi-lsp-ready-");
 const file = path.join(workspace, "a.fake");
 const other = path.join(workspace, "b.fake");
 const log = path.join(workspace, "spawns.log");

@@ -113,18 +113,13 @@ func TestCurrentActivity(t *testing.T) {
 	rows := m.ovRows(130, false)
 	got := section(rows, "Off board")
 	want := []string{
-		"Off board · 11                    PR                     tab",
-		"● #3174 Gitea apply               #3210 draft            [3]         Gitea node apply wizard: tofu apply",
-		"○ #3117 KC admin apply            #3205 CI ✗             [4]         KC admin apply, staging",
-		"! grill wizard-sessions           —                      [5]         unaccounted: no owner",
-		"? Search                          —                      no tab      grill-search · spec: Search",
-		"✔ #3068 Sops key                  —                      [2]         finished, close the tab",
-		"! spec #2481 drafts PR #3090      #3090 held for verify  Remote [1]  unaccounted: no owner",
-		"! feat(infra): tofu sets secrets  #3052 conflict         —           dave · dangling: no owner",
-		"· fix: autocomplete errors        #3092 held for verify  —           dave · owner herr-nilsson",
-		"! feat(infra): fresh rw keys      #3098 conflict         —           dave · dangling: no owner",
-		"· chore: misc                     #3300 queued           —           bob · owner merge train",
-		"! chore: stray                    #3301 CI ✓             —           carl · dangling: no owner",
+		"Off board · 6                 PR                     tab",
+		"● #3174 Gitea apply           #3210 draft            [3]         Gitea node apply wizard: tofu apply",
+		"○ #3117 KC admin apply        #3205 CI ✗             [4]         KC admin apply, staging",
+		"! grill wizard-sessions       —                      [5]         unaccounted: no owner",
+		"? Search                      —                      no tab      grill-search · spec: Search",
+		"✔ #3068 Sops key              —                      [2]         finished, close the tab",
+		"! spec #2481 drafts PR #3090  #3090 held for verify  Remote [1]  unaccounted: no owner",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("current activity =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -160,9 +155,6 @@ func TestCurrentActivity(t *testing.T) {
 	}
 	if r := act[3]; r.agent != "grill-search" || r.tab != nil {
 		t.Errorf("no-tab kid row = %+v", r)
-	}
-	if r := act[9]; r.pr != 3300 || !r.queued || r.tab != nil {
-		t.Errorf("left-over PR row = %+v, want PR 3300 queued", r)
 	}
 
 	old := lipgloss.ColorProfile()
@@ -377,7 +369,7 @@ func TestSnapshotOpenPRStates(t *testing.T) {
 func TestCurrentActivityPRError(t *testing.T) {
 	m := activityModel(t)
 	m.ov.prsErr = "gh: boom"
-	if got := strings.Join(section(m.ovRows(130, false), "Priority board"), "\n"); !strings.Contains(got, "PRs: gh: boom") {
+	if got := screenLines(m.ovRows(130, false)); strings.Count(got, "PRs: gh: boom") != 1 {
 		t.Errorf("PR error not shown:\n%s", got)
 	}
 }

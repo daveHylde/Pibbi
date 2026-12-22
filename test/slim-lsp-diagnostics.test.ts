@@ -3,13 +3,13 @@
  * edit's result: its tool_result hook does not need any lsp_* tool declared.
  */
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { expect } from "./expect.ts";
+import { tmpDir } from "./sandbox.ts";
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), "slim-lsp-diag-"));
+const home = tmpDir("slim-lsp-diag-");
 process.env.HOME = home;
 process.env.PI_CODING_AGENT_DIR = path.join(home, ".pi", "agent");
 process.env.SLIM_BASELINE = path.join(home, "slim-baseline.json");
