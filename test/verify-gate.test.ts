@@ -1323,7 +1323,7 @@ test("a task_done round in the middle of a ship is no ship round: the next verif
 	expect(h.prompts.CombinedReviewer).toContain("the ticket's request"); // task_done's checkpoint does not cut it off
 });
 
-test("a later round of a ship says so when the gate was turned off or cannot read the tree, never \"no new changes\"", async () => {
+test("a later round of a ship still reviews when the branch turns the gate off, and says so when it cannot read the tree, never \"no new changes\"", async () => {
 	const ship = async () => {
 		const h = await gateHost(passing);
 		h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
@@ -1338,7 +1338,22 @@ test("a later round of a ship says so when the gate was turned off or cannot rea
 	expect(await unreadable.verifyGate()).toContain("NOT VERIFIED");
 	const off = await ship();
 	await off.settings({ ...passing, mode: "off" });
+	expect(await off.verifyGate()).toContain("re-reviewed");
+});
+
+test("a branch cannot switch off its own verify_gate, committed or not; a gate off at the fork point stays off", async () => {
+	for (const settings of [passing, undefined]) {
+		const h = await gateHost(settings);
+		h.reply = () => "FINDINGS: NONE";
+		await h.settings({ ...passing, mode: "off" });
+		h.commit("gate off");
+		expect(await h.verifyGate()).toContain("CombinedReviewer clean");
+	}
+	const off = await gateHost({ ...passing, mode: "off" });
+	await off.settings(passing);
+	off.commit("gate on");
 	expect(await off.verifyGate()).toContain("the gate is off in this repo");
+	expect(off.order).toEqual([]);
 });
 
 test("a branch that changes only .pi/settings.json gets the check and a review; one with only .pi runtime files gets neither", async () => {

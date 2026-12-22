@@ -1124,7 +1124,9 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   re-reviews about 6% of them (16). A value that is not a whole number of 0
   or more keeps 150 and the report says so.
 - `mode`: `on` (default) or `off` (`task_done` skips the gate; `/verify`
-  still runs it). The old `light` reads as `on`, and `full` as `on` with
+  still runs it). `verify_gate` reads it as committed at the branch's fork
+  point, so a branch cannot switch off its own review: turn it off on the
+  default branch. The old `light` reads as `on`, and `full` as `on` with
   StandardsReviewer and SpecReviewer on every reviewed diff.
 - Deprecated, still honoured with a note in the report: `quickTest` (runs as
   the check, files appended) and `.pi/verify-gate.json` `{"command": "..."}`.
