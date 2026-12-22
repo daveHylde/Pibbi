@@ -1,7 +1,7 @@
 #!/bin/bash
 # dispatch.sh: the dispatcher. Starts the approved work on herr-nilsson's `plan` while the machine has room, restarts
-# dead implementation sessions, adds open issues to the project board and starts the daily Priority card. No LLM:
-# tingfinn runs it as a child (`--dispatch`).
+# dead implementation sessions, adds open issues to the project board, starts the daily Priority card and runs the
+# automatic retro. No LLM of its own: tingfinn runs it as a child (`--dispatch`).
 #
 #   dispatch.sh --notify <herr-nilsson agent> --decisions <file> --sessions <file> [--project <n>] [--interval <s>] [--once]
 #
@@ -35,6 +35,12 @@
 #     ask-priorities-<repo> in a tab `ask priorities` (priority-card.md), listed in the sessions file. It is that
 #     round's one start, needs capacity.sh's go and waits while the last card session lives; none missing, no session
 #     that day. The day and the issues are in <owner_repo>.priority-card.json beside the decisions file.
+#   - A `plan` item `(#<n> in <owner/name>)` is another repo's: its Priority, blockers and spec PR are read there, its
+#     session spec<n>-<name>-owner starts in that repo's checkout under ~/repos (none: mailed, retried) and carries
+#     `repo` in the sessions file.
+#   - The automatic retro (scripts/retro-check.ts, state in <owner_repo>.retro.json beside the decisions file): each
+#     round asks it, without a model, what is due. `run` starts it in the background while capacity.sh says go; `card`
+#     starts ask-retro-<repo> in a tab `ask retro` (retro-card.md) as that round's one start.
 # It is the only writer of the sessions file (schema: tingfinn/README.md, The board files), rewritten whole (a temp
 # file, then mv) only when it changed. It never writes the decisions file.
 #
@@ -42,7 +48,7 @@
 # name without `herr-nilsson-`). State (the lock, failed starts) is in
 # ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/dispatch/. Exit 2: bad arguments; exit 3: another dispatcher runs for
 # the same herr-nilsson. Test seams: herdr and gh come from PATH; DISPATCH_CAPACITY names the capacity script (default:
-# the sibling capacity.sh); DISPATCH_NOW is the clock, in epoch seconds.
+# the sibling capacity.sh), DISPATCH_RETRO the retro script (default: scripts/retro-check.ts); DISPATCH_NOW is the clock, in epoch seconds.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)

@@ -409,13 +409,15 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   skips the item and mails herr-nilsson once (kept in `<owner_repo>.unprioritized.json` beside the decisions file). An
   item with no `(#<n>)` is never started. An item stays on `plan` until herr-nilsson drops it.
   `short` (optional, 1-3 words) names the session's tab, `#<n> <short>`; without it the tab takes the first 3 words of
-  the item's title.
+  the item's title. An item ending its
+  ticket as `(#<n> in <owner/name>)` is another repo's: the board draws its text, not this repo's `#<n>`.
 - `kids` (sessions file) and `adopted` (decisions file) list the live sessions, in one shape; the board shows the
   sessions file's first, then the adopted ones (`adopted` in `snapshot`). `name` is its herdr agent name, `tab` its
   work tab's label, `inbox` its `mail.sh` inbox name, `state` where it stands. An implementation session the
   dispatcher started for a spec has `role: "implementation"`, `issue` the spec's number, `branch` the spec branch
   and `pr` the spec PR. Its ticket subagents are its own business and not on the board. The daily Priority card's
-  session has `role: "ask"`. A spec session started for a
+  session has `role: "ask"`, as has the automatic retro's card session. A session whose issue is another repo's has `repo`
+  (`owner/name`): the board shows no issue or PR for it. A spec session started for a
   grilling (`grill-<slug>`) has `role: "spec"`, shown as `spec session` in `snapshot` and `spec:` before its title on
   the screen. An adopted session has no `role`. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch`, `tab`,
   `inbox` when unknown. The dispatcher adds an implementation session when it starts one (`tab` its `#<n> <short>` label, `inbox` its
