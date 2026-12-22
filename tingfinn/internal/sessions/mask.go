@@ -11,12 +11,16 @@ type secretMask struct{ pattern, flags, to string }
 
 // secretMasks is usage-stats.ts's SECRET_MASKS; a test fails when they differ.
 var secretMasks = []secretMask{
+	{`([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)(?:\\?["'])?[ \t]*:\s*)(\\"(?:\\\\\\.|\\\\|\\[^"\\\n]|[^"\\\n])*(?:\\")?|"(?:\\[\s\S]|[^"\\])*"|"[^\n]*|'(?:''|\\.|[^'\\])*'|'[^\n]*)`, "gi", "$1***"},
 	{`\bBearer\s+\S+`, "gi", "Bearer ***"},
 	{`(\/\/[^\s:/@]+):[^\s@/]+@`, "g", "$1:***@"},
 	{`\b(ghp_|gho_|ghs_|github_pat_|sk-|xox)[A-Za-z0-9_-]+`, "g", "$1***"},
 	{`([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)=)("[^"]*"|'[^']*'|\S+)`, "gi", "$1***"},
 	{`(--password)(\s+|=)("[^"]*"|'[^']*'|\S+)`, "gi", "$1$2***"},
 	{`(^|\s)-p("[^"]*"|'[^']*'|\S+)`, "g", "$1-p***"},
+	{`([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)\\?["']\s*:\s*)[^\s"'\\{}\[\],][^\s,{}\[\]]*`, "gi", "$1***"},
+	{`([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)[ \t]*:[ \t]+)(?:Bearer[ \t]+)?[^\s"'\\{}\[\]]\S*`, "gi", "$1***"},
+	{`[\w.+-]{1,64}@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}`, "g", "<address>"},
 }
 
 var groupRef = regexp.MustCompile(`\$(\d)`)
@@ -33,7 +37,7 @@ var masks = func() (out []func(string) string) {
 	return out
 }()
 
-// Mask hides the secret shapes in s.
+// Mask hides the secret shapes and email addresses in s.
 func Mask(s string) string {
 	for _, m := range masks {
 		s = m(s)

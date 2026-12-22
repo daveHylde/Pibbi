@@ -377,7 +377,7 @@ test("what an existing mask already masked is not masked twice", () => {
 		["token: Bearer abc.def", "token: ***"],
 		['api_key: "sk-abc123" x', "api_key: *** x"],
 		["password: a@b.no", "password: ***"],
-		["TOKEN=*** token: ***", "TOKEN=*** token: ***"],
+		["echo TOKEN=*** token: ***", "echo TOKEN=*** token: ***"],
 		["git clone https://dave:hunter2@github.com/x/y", "git clone https://dave:***@github.com/x/y"],
 	]);
 });

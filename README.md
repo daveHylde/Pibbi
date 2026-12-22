@@ -1048,9 +1048,11 @@ leading environment prefix (`export X=…;`, `env X=…`, `X=… cmd`) is left o
 `detail`; it stays when it cannot be parsed safely (such as a `$(…)` value) and
 when it is a shell variable set on its own (`d=/tmp; …`). Common secret
 shapes in both are masked with `***` before the cut and the removal, with the same list as Clibbi:
-`Bearer <x>`; the value after `…TOKEN=`, `…PASSWORD=`, `…SECRET=` or `…KEY=`
+the value after a JSON or YAML key ending in `token`, `password`, `secret` or `key` (any case, so
+`api_key`, `accessToken`, `client_secret`; quoted or bare, a quoted value whole); `Bearer <x>`; the value after `…TOKEN=`, `…PASSWORD=`, `…SECRET=` or `…KEY=`
 (any case); `-p<x>` and `--password <x>`, a quoted value whole; strings starting `ghp_`, `gho_`,
-`ghs_`, `github_pat_`, `sk-` or `xox`; and the password in `user:pass@` URLs. And every verify-gate round whose reviewers
+`ghs_`, `github_pat_`, `sk-` or `xox`; and the password in `user:pass@` URLs.
+Email addresses are masked as `<address>`. And every verify-gate round whose reviewers
 found problems adds a `findings` line named after the repo (the origin
 remote's name, else the main worktree's folder) that lists each finding's
 reviewer and short text (the reviewer's `<file>:<line> — <short text>` line,
