@@ -2,6 +2,7 @@ package gh
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -147,5 +148,29 @@ func (failing) Run(context.Context, ...string) ([]byte, error) {
 func TestWorkflowRunsError(t *testing.T) {
 	if _, err := New(failing{}, "o/r").WorkflowRuns(context.Background()); err == nil || !strings.Contains(err.Error(), "rate limited") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// Landed is the issues a PR body's ticked task-list lines start with.
+func TestOpenPRsLanded(t *testing.T) {
+	body := "Closes #496\r\n\r\n- [x] #471 landed\r\n- [ ] #472 not yet\r\n  * [X] #473: indented\r\n" +
+		"- [x] after #474\r\n- [x] #475\r\n#476 [x]\r\n- [x] #99999999999999999999\r\n"
+	b, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fake{out: `{"data":{"repository":{"pullRequests":{"nodes":[{"number":1,"body":` + string(b) + `},{"number":2}]}}}}`}
+	prs, _, err := New(f, "o/r").OpenPRs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{471, 473, 475}; !reflect.DeepEqual(prs[0].Landed, want) {
+		t.Errorf("landed = %v, want %v", prs[0].Landed, want)
+	}
+	if prs[1].Landed != nil {
+		t.Errorf("no body, landed = %v", prs[1].Landed)
+	}
+	if !strings.Contains(f.calls[0], " body ") {
+		t.Errorf("the query does not read the body: %s", f.calls[0])
 	}
 }
