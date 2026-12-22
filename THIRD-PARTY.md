@@ -334,8 +334,10 @@ registration. Its pure half, `extensions/tool-rows-lib.ts`, *is* typechecked.
 ## Ryan Gapac's pi-typesafe
 
 - Source: <https://github.com/DevMortimer/pi-typesafe> (npm
-  [`pi-typesafe`](https://www.npmjs.com/package/pi-typesafe) 0.19.0)
+  [`pi-typesafe`](https://www.npmjs.com/package/pi-typesafe) 0.19.1)
 - License: MIT — full text in [`vendor/pi-typesafe/LICENSE`](vendor/pi-typesafe/LICENSE)
+- Vendored commit: `de89496b0806a4c2aeff4247a2749b3a89a7b2e7` (2026-12-20, upstream
+  v0.19.1, npm published 2026-12-20)
 - Vendored into: `vendor/pi-typesafe/dist/` (the library modules `extensions/jev.ts` imports —
   `client`, `schema`, `errors` — and everything they import: `attribution`, `atomic`, `auth`,
   `backends`, `batch`, `credentials`, `local-model`, `trace`, `usage`, `warden-s1-daemon`,
