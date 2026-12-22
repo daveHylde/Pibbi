@@ -18,7 +18,8 @@
 # again (restart.sh --retry), unless their conversation is open somewhere, another session has their name or their pane
 # is closed; not while their pane is focused or their old pi is still quitting. One that fails twice is not tried a third time, so it cannot stop every rollout.
 #
-# Left alone: a session started with --api-key, as the key is lost if the new pi does not start.
+# Left alone: a session started with --api-key, as the key is lost if the new pi does not start, and one parked (a
+# decisions file's `parked`), which is restarted by the first look after it is dropped from there.
 #
 # David's own sessions (no claimed inbox, in herdr, publishing state) come at any time after the first, one at a time: safe, idle for
 # PIBBI_ROLLOUT_OWN_IDLE (600) and not focused (restart.sh --unfocused reads that again right before the quit), never
@@ -179,14 +180,24 @@ published() {
     echo "$state_json"
   done
 }
+# A session parked on this machine, in any repo's decisions file, is left alone until it is dropped from parked.
+parked() { # <herdr agent name>
+  local file
+  [ -n "$1" ] || return 1
+  for file in "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"/herr-nilsson/*.decisions.json; do
+    jq -r '.parked[]? | select((.machine // "") == "") | .name' "$file" 2>/dev/null
+  done | grep -qixF -- "$1"
+}
+agent_name() { herdr agent get "$1" 2>/dev/null | jq -r '.result.agent.name // empty'; } # <pane>
 # The sessions to restart, idle longest first.
 targets() {
-  local state_json
+  local state_json pane
   published | jq -sc --arg v "$installed" \
     '[.[] | select(.agentSession and .pane != null and .loaded != null and .loaded != $v and ((.name // "") | startswith("herr-nilsson") | not))]
      | sort_by(.idleSince // infinite) | .[]' |
     while read -r state_json; do
-      [ "$(pane_pi "$(jq -r .pane <<<"$state_json")")" = "$(jq -r .pid <<<"$state_json")" ] && echo "$state_json"
+      pane=$(jq -r .pane <<<"$state_json")
+      [ "$(pane_pi "$pane")" = "$(jq -r .pid <<<"$state_json")" ] && ! parked "$(agent_name "$pane")" && echo "$state_json"
     done
 }
 list_unpublished() {
@@ -304,7 +315,7 @@ restart_failed() {
   local file live open name pane label rc out="$root/rollout.$$.out"
   live=$(herdr agent list 2>/dev/null) || return 0
   for file in "$root"/failed/*.json; do
-    [ -f "$file" ] || continue
+    [ -f "$file" ] && ! parked "$(jq -r .name "$file")" || continue
     name=$(basename "$file" .json) pane=$(jq -r .pane_id "$file")
     label=$(jq -r 'if .name == "" then .pane_id else .name end' "$file")
     open=$(published | jq -s --arg s "$(jq -r .session "$file")" 'any(.[]; .sessionFile == $s)')
@@ -440,6 +451,7 @@ own_ready() {
       pane=$(jq -r .pane <<<"$state_json")
       [ "$(pane_pi "$pane")" = "$(jq -r .pid <<<"$state_json")" ] || continue
       found=$(herdr agent get "$pane" 2>/dev/null | jq -c '.result.agent // empty')
+      ! parked "$(jq -r '.name // empty' <<<"$found")" || continue
       jq -e '.focused == false and ((.name // "") | startswith("herr-nilsson") | not)' <<<"${found:-null}" >/dev/null &&
         jq -c --arg label "$(jq -r '.name // .pane_id' <<<"$found")" '.label = $label' <<<"$state_json"
     done |
@@ -491,7 +503,10 @@ nilssons() {
 # A session on old code (one of David's only when it can be restarted now), one that was quit and is not back, or a
 # tingfinn an earlier look at this commit left.
 still_old() {
-  [ -z "$(ls "$root"/failed/*.json 2>/dev/null)" ] || return 0
+  local file
+  for file in "$root"/failed/*.json; do
+    [ -f "$file" ] && ! parked "$(jq -r .name "$file")" && return 0
+  done
   [ -n "$(targets)$(nilssons)$(own_ready)" ] || jq -e --arg v "$installed" \
     '.version == $v and .phase == "unfinished" and (.sessions.tingfinn.status // "refused") == "refused"' <<<"$previous" >/dev/null 2>&1
 }

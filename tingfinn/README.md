@@ -328,6 +328,15 @@ start, a slot is free, and no session's agent has worked for 10 minutes (your ow
 count; a session waiting out a usage limit does). Ready items are the unstarted ones without a live session of their
 own that have their slots free.
 
+#### Parked sessions
+
+A session in the decisions file's `parked` (`name`, `machine`, `reason`, `since`) is put aside on purpose, until `parked
+drop`. It gets no `idle` mail and nothing sent by itself: no question for its next step, no `continue` after a usage
+limit, no nudge from the judge. Its work is not ready work for `stalled`. The dispatcher does not restart it or start its
+issue anew, and a rollout leaves it alone; a merged or closed PR still ends it. Its `decide:`, unread mail,
+error stop and `stuck` are mailed as above, and once, after 10 minutes, that its agent is gone: `parked <name>: its agent
+is gone, …`. The board lists it under **Parked**, with the reason, also when it is in no file and no tab.
+
 **Until it is gone**, herr-nilsson is told of a problem again: after 15 minutes, then every 30, with how often and since
 when (`told 2 times before, first 45 min ago`). Told three times and still there, it is an **incident**: a red line
 under `Incidents` on the board, below Waiting on you. What is found in one round goes out as one mail
@@ -543,6 +552,7 @@ one. A command that refuses changes nothing, exits 1 and says why on stderr.
 | `tingfinn upcoming add --what <w>` (`--issue`, `--also`, `--short`, `--waits-for`, `--after <n>:merge\|apply`, `--gate`, `--lane`) · `upcoming drop --issue <n>` or `--what <w>` | Adds or drops an upcoming item |
 | `tingfinn adopted add --name <n>` (`--tab`, `--machine`, `--issue`, `--pr`, `--title`, `--inbox`) · `adopted drop --name <n>` | Records or forgets an adopted session |
 | `tingfinn yours add` · `yours drop`, `--label <label>` | Marks a tab the user's own, or no longer |
+| `tingfinn parked add --name <name> --reason <why>` · `parked drop --name <name>` (`--machine`) | [Parks](#parked-sessions) a session, or ends that |
 | `tingfinn set` (`--goal`, `--merge-mode all\|safe-only\|none`, `--priority-at <HH:MM>`) | Sets the goal, merge mode (dated today) or daily Priority card's time |
 
 `waiting add` reads herdr and refuses an item the user cannot act on: its tab must exist and have its agent blocked or
