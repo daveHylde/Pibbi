@@ -7,8 +7,8 @@ Started by the dispatcher for herr-nilsson-pibbi. Orders: `/home/david/.pi/agent
 ## State
 
 - Done: #427 (PR #492, merged on its own at herr-nilsson's order)
-- Done: #431 (merged here; Clibbi's half in worktree `/home/david/repos/clibbi.431-mask-output-secrets`, needs its own PR)
-- In progress: #435 (fix goes in David's copy of claude-bridge in `~/dotfiles`; notes below)
+- In progress: #431 fix round (a mask can start at a closing quote and leak; Pibbi worktree `Pibbi.431-mask-closing-quote`, Clibbi worktree `/home/david/repos/clibbi.431-mask-output-secrets`, which needs its own PR)
+- Open: #435 (fix goes in David's copy of claude-bridge in `~/dotfiles`; notes below)
 - Open: #349 (the weekly workflow closes the issue itself: no `Closes`)
 
 ## Next
