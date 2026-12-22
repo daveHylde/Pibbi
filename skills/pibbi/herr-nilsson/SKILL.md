@@ -116,7 +116,7 @@ tingfinn owns the org's live state: every tab of the repo's workspace has an own
 - `agent gone from tab …`: restart its work or, when it is finished, close the tab (`herdr tab close <tab>`) and drop it from `adopted`.
 - `finished <name> …`: close its tab (`herdr tab close <tab>`) once its work is merged or dropped; else mail it to finish. tingfinn already closes the tab of a session whose PR merged.
 - `stopped <name> …: on the error "<error>"`: mail it to carry on; a usage limit or login error that a mail does not get it past → `waiting`. tingfinn waits out a usage limit with a known reset and resumes the session itself: you hear of one only without that time, or when resuming did not help.
-- `stuck <name> …`: working with no progress; the mail has its last tool call. Read its tab (`herdr agent read <name>`), then mail it what to do instead, or restart its work.
+- `stuck <name> …`: working with no progress; the mail has its last tool call and what tingfinn's judge (a small model call) found, or the nudge that did not help. Read its tab (`herdr agent read <name>`), then mail it what to do instead, or restart its work.
 - `undecided <name> …: "<question>"`: answer its `decide:` now, or send it `ask the user: …` when it is the user's to answer.
 - `unread mail for <name> …`: it does not read its inbox. Read its tab, and prompt it once to read its mail; its agent gone → restart its work.
 - `incident: stalled …`: act (unblock a session, or get a plan item's open blockers worked on: the dispatcher starts no blocked item, nor one without a Priority) or put it in `waiting`; never leave it.
