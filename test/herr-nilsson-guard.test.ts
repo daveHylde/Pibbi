@@ -15,7 +15,7 @@ import { mailRoot } from "../extensions/nilsson-inbox.ts";
 const PANE = "w1:p1";
 
 /** A temp world: a mail root, an agent dir with its herr-nilsson folder, a repo as cwd, and the loaded guard. */
-function world({ claim = "herr-nilsson-x" as string | undefined, hasUI = true } = {}) {
+function world({ claim = "herr-nilsson-x" as string | null, hasUI = true } = {}) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "herr-nilsson-guard-"));
 	const agent = path.join(root, "agent");
 	const own = path.join(agent, "herr-nilsson");
@@ -113,7 +113,7 @@ test("the stopped command's result says why and what to do instead; other result
 });
 
 test("only a pane that claimed a herr-nilsson mailbox is guarded, from the claim until it is given up", async () => {
-	for (const claim of [undefined, "spec12-owner", "ask-x"]) {
+	for (const claim of [null, "spec12-owner", "ask-x"]) {
 		const w = world({ claim });
 		const { input, verdict } = await w.call("bash", { command: "sleep 100", timeout: 270 });
 		assert.equal(verdict, undefined);
@@ -122,7 +122,7 @@ test("only a pane that claimed a herr-nilsson mailbox is guarded, from the claim
 		assert.equal(await w.refused("write", { path: "code.ts" }), undefined);
 		assert.equal(await w.refused("Agent", { run_in_background: false }), undefined);
 	}
-	const w = world({ claim: undefined });
+	const w = world({ claim: null });
 	w.claimAs("herr-nilsson-x", "w1:p9");
 	assert.equal(await w.refused("ask_user_question"), undefined);
 	w.claimAs("herr-nilsson-x"); // claimed after the session started

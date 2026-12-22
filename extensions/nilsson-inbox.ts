@@ -100,7 +100,7 @@ export function roleReminder(name: string, env: NodeJS.ProcessEnv = process.env,
 }
 
 /** The agent dir's herr-nilsson folder, holding every repo's ledger. */
-function ledgerDir(env: NodeJS.ProcessEnv): string {
+export function ledgerDir(env: NodeJS.ProcessEnv): string {
 	return path.join(env.PI_CODING_AGENT_DIR || path.join(env.HOME || os.homedir(), ".pi/agent"), "herr-nilsson");
 }
 

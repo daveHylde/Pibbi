@@ -297,7 +297,7 @@ test("herr-nilsson refuses a second herr-nilsson, stops an old train, moves an o
 	assert.match(body, /`mkdir -p <agent dir>\/herr-nilsson && mv <agent dir>\/hr-nilson\/<owner_repo>\.md <agent dir>\/herr-nilsson\/`\./);
 	assert.doesNotMatch(body, /\.nilson\.json|mv [^`]*\.nilsson\.json/);
 	// #342: the one-time takeover of a run from the old org; takeover.sh itself is driven by test/takeover.test.ts.
-	assert.match(body, /\*\*Old org\.\*\* A run from before #333 \(`herdr agent list` shows `lille-gubben-<repo>`, or `<agent dir>\/herr-nilsson\/<owner_repo>\.nilsson\.json`, its single board JSON, exists\) is taken over once\. Run `<skill dir>\/takeover\.sh herr-nilsson-<repo> <agent dir>\/herr-nilsson\/<owner_repo>` \(on a fresh run it prints nothing and does nothing/);
+	assert.match(body, /\*\*Old org\.\*\* A run from before #333 \(`herdr agent list` shows `lille-gubben-<repo>`, or `<agent dir>\/herr-nilsson\/<owner_repo>\.nilsson\.json`, its single board JSON, exists\) is taken over once\. Run `<skill dir>\/takeover\.sh herr-nilsson-<repo> <agent dir>\/herr-nilsson\/<owner_repo>` in the background \(You never block\): it can take 10 minutes while lille-gubben finishes \(on a fresh run it prints nothing and does nothing\)/);
 	assert.match(body, /prompts each live implementation session once to report to you \(`started by herr-nilsson-<repo>`\), claim its inbox and run the ready gate itself/);
 	assert.match(body, /stop a background train with `--notify lille-gubben-<repo>` as under Old train; review the decisions file's `plan`/);
 	assert.match(body, /rewrite the ledger slim \(Files\) from lille-gubben's, kept as `<owner_repo>\.pre-takeover\.md`\. Layout step 5 then replaces the old tingfinn, which lacks `--dispatch`/);

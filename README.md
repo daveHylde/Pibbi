@@ -889,6 +889,16 @@ this pane and its tab take the name as their label.
 
 Subagents, workflows and `pi -p` runs are left alone.
 
+### herr-nilsson never blocks
+
+In a pane that claimed a `herr-nilsson-<repo>` inbox,
+`extensions/herr-nilsson-guard.ts` refuses question cards, waiting on a subagent
+and `edit`/`write` outside `~/.pi/agent/herr-nilsson/`, and stops a bash command
+after 30 seconds, whatever timeout it asked for. He only orchestrates: long
+steps run in the background and mail him, other work goes to a subagent or a new
+session. Other panes and his subagents are untouched; files a bash command
+writes are not checked.
+
 ### Session inboxes
 
 `herdr agent prompt` types a message into the target pane's input field, so a
