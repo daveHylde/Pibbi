@@ -47,6 +47,8 @@ type watch struct {
 
 	judging string // the session key the judge is asked about now; "" = none
 
+	digest *digest // nil until the first look at the board
+
 	prs map[int]prLook // a done session's open tab's PR → its state, as last looked up
 }
 
@@ -95,7 +97,7 @@ func (m *Model) canWatch() bool {
 // problem that is new or due again: a session's (judgeSessions), a tab that
 // turned unaccounted, idle, gone, waiting outside Waiting on you or done and
 // outstayed its grace, a Waiting on you item with nothing open for the user, and
-// a stall. It closes a done session's tab once its PR merged.
+// a stall. It closes a done session's tab once its PR merged, and sends the digest (digest.go).
 func (m *Model) judge() tea.Cmd {
 	if !m.canWatch() {
 		return nil
@@ -126,7 +128,7 @@ func (m *Model) judge() tea.Cmd {
 			delete(w.problems, key)
 		}
 	}
-	cmds = append(cmds, m.mail(r))
+	cmds = append(cmds, m.mail(r), m.digest(d, ps))
 	m.saveWatch()
 	return tea.Batch(cmds...)
 }
