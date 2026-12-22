@@ -140,3 +140,10 @@ test("changelogVerified fails an Unreleased entry title that appears twice", () 
 	write("CHANGELOG.md", changelog(["- **A.** Old text.", "- **A.** New text."], ["- **Old.** Verified by `test/old.test.ts`."]));
 	expect(changelogVerified(root).messages).toEqual(["CHANGELOG.md: [Unreleased] repeats the entry \"A.\"; keep the current one and delete the stale copy"]);
 });
+
+test("changelogVerified fails a corrected entry keeping a test the branch deletes", () => {
+	commitBase(["- **Fix.** Wrong. Verified by `test/x.test.ts`."]);
+	write("CHANGELOG.md", changelog(["- **Fix.** Right. Verified by `test/x.test.ts`."]));
+	rmSync(join(root, "test/x.test.ts"));
+	expect(changelogVerified(root).messages).toEqual(["CHANGELOG.md:7: says Verified by `test/x.test.ts`, but this branch does not change that test"]);
+});
