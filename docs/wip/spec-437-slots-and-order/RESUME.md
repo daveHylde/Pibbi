@@ -23,7 +23,7 @@
 - In progress: #439 (worktree 439-work-order)
 - Not started: #441 (explored: an extension can do it, see 441-findings.md; builds on #438; starts with a spike on the running pi, whose source was not readable)
 - Not started: #440, #442, #443
-- Waits for #408: #444, #445, then #446
+- Waits for #408: #445. Waits for #408 and #468: #444. Then #446
 - In progress: #462, board columns (worktree 462-board-columns): a PR of its own on #421's branch, merged right after #421. David sees a picture first (`waiting:` mail)
 
 ## Rulings
@@ -33,5 +33,8 @@
 - This PR waits only for #421. #434 no longer comes first.
 - `herr-nilsson/*.md` stays untouched until spec408-owner mails that #415 landed.
 - #444 overlaps #468 (spec #463, rolling updates): one shared, checked session start the dispatcher should use. No blocker; whichever lands last adapts. Check #468's state before briefing #444.
-- Proposed to spec463-owner (no answer yet): #468 owns how a session starts (start function, checks, restarting mark), #444 owns what starts and when, and calls that start once per free slot. #468 goes first.
+- Agreed with spec463-owner: #468 owns how a session starts, #444 what starts and when. #468 lands first, after #421 with #415; #444 builds on it and waits for its "pushed" mail.
+  - The start is one call: name, workspace, tab label, prompt, directory. 0 only when a turn has begun and the name is right; else non-zero, naming the failed check.
+  - It retries once itself: never retry around it in the same round. It may be called several times a round.
+  - #444's round must skip a session that carries a live restarting mark (the mark is #468's).
 - Pibbi work has raised priority (David): its checks go first in the heavy line, and this PR comes right after #421.
