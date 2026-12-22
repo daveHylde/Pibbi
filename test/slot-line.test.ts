@@ -311,3 +311,12 @@ test("the line command refuses what it does not know", (t) => {
 	assert.equal(result.status, 2);
 	assert.match(result.stderr, /usage/);
 });
+
+test("the line keeps whether a waiting agent is a subagent", (t) => {
+	const w = world(t);
+	const env = w.env;
+	ask({ kind: "agent", pid: process.pid, id: "sub", held: 1, subagent: true, cwd: w.checkout("o/r", "441-x") }, env);
+	const [waiter] = JSON.parse(readFileSync(join(env.XDG_STATE_HOME!, "slots", "line.json"), "utf8"));
+	assert.equal(waiter.subagent, true);
+	assert.deepEqual(waiter.who, { repo: "o/r", ticket: 441 });
+});

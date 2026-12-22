@@ -33,6 +33,8 @@ export interface Ask {
 	waited?: number;
 	/** Its working directory. */
 	cwd?: string;
+	/** An agent asking is a subagent. Only kept on the waiter. */
+	subagent?: boolean;
 }
 
 export interface Answer {
@@ -45,8 +47,8 @@ export interface Answer {
 }
 
 /** David's own (herr-nilsson too), or a spec, or a ticket whose parent is; null: nobody could tell. */
-type Who = "own" | { repo: string | null; spec?: number; ticket?: number } | null;
-type Waiter = { kind: LineKind; pid: number; id: string; start: string; since: number; seen: number; slots?: number; who: Who };
+export type Who = "own" | { repo: string | null; spec?: number; ticket?: number } | null;
+type Waiter = { kind: LineKind; pid: number; id: string; start: string; since: number; seen: number; slots?: number; who: Who; subagent?: boolean };
 type Work = ReturnType<typeof readWork>;
 type Env = NodeJS.ProcessEnv;
 
@@ -70,7 +72,7 @@ function repoOf(cwd: string, env: Env): string | null {
 }
 
 /** The agent in the herdr pane, else the branch of the working directory. */
-function whoFor(cwd: string, env: Env): Who {
+export function whoFor(cwd: string, env: Env): Who {
 	if (env.HERDR_PANE_ID) {
 		const herdr = run("herdr", ["agent", "list"], env);
 		try {
@@ -213,7 +215,7 @@ export function ask(question: Ask, env: Env = process.env, at: Date = new Date()
 	if (!start) throw new Error(`no running process ${pid}`);
 	const before = readJson<Waiter[]>(lineFile(env))?.find((w) => is(w, kind, pid, id) && w.start === start);
 	const who = before?.who ?? whoFor(question.cwd ?? process.cwd(), env);
-	const me: Waiter = { kind, pid, id, start, since: before?.since ?? now - (question.waited ?? 0) * 1000, seen: now, slots: question.slots, who };
+	const me: Waiter = { kind, pid, id, start, since: before?.since ?? now - (question.waited ?? 0) * 1000, seen: now, slots: question.slots, who, subagent: question.subagent };
 	const line = change(env, (all) => [...all.filter((w) => !is(w, kind, pid, id)), me]);
 
 	const total = machine(env)[kind];

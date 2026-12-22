@@ -30,7 +30,7 @@ import { join } from "node:path";
 
 import { locked } from "./lock.ts";
 import { main as namedLocks } from "./named-locks.ts";
-import { lineCommand } from "./slot-line.ts";
+import { lineCommand, type Who, whoFor } from "./slot-line.ts";
 import { originRepo, main as workOrder } from "./work-order.ts";
 
 export { heldLocks, takeLocks, ticketStates, unlock } from "./named-locks.ts";
@@ -59,7 +59,7 @@ export interface Holder {
 }
 
 /** A taken slot. `start` is the process's start time, so another process that later gets the PID holds nothing. */
-type Slot = Holder & { kind: Kind; start: string };
+type Slot = Holder & { kind: Kind; start: string; who?: Who; subagent?: boolean };
 
 type Env = NodeJS.ProcessEnv;
 
@@ -151,15 +151,17 @@ function change<T>(env: Env, edit: (slots: Slot[]) => { slots: Slot[]; result: T
 
 const same = (slot: Slot, kind: Kind, holder: Holder) => slot.kind === kind && slot.pid === holder.pid && slot.id === holder.id;
 
-/** Takes a slot for the holder; false when none is free. */
-export function claim(kind: Kind, holder: Holder, env: Env = process.env): boolean {
+/** Takes a slot for the holder; false when none is free. An agent slot records whom the agent works for. */
+export function claim(kind: Kind, holder: Holder, env: Env = process.env, { subagent = false } = {}): boolean {
 	const start = startTime(holder.pid);
 	if (!start) throw new Error(`no running process ${holder.pid}`);
 	const total = machine(env)[kind];
+	// Asked outside the lock: it runs herdr or git.
+	const record = kind === "agent" ? { who: whoFor(process.cwd(), env), subagent } : {};
 	return change(env, (slots) => {
 		if (slots.some((slot) => same(slot, kind, holder))) return { slots, result: true };
 		if (slots.filter((slot) => slot.kind === kind).length >= total) return { slots, result: false };
-		return { slots: [...slots, { kind, pid: holder.pid, id: holder.id, start }], result: true };
+		return { slots: [...slots, { kind, pid: holder.pid, id: holder.id, start, ...record }], result: true };
 	});
 }
 

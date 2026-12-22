@@ -226,3 +226,18 @@ test("a heavy lock file that cannot be read is an error, not a free slot", () =>
 	assert.match(r.stderr, /slots: .*slot\.1/);
 	assert.equal(r.status, 1);
 });
+
+test("a claimed agent slot records whom the agent works for, and whether it is a subagent", () => {
+	const m = machine(DESKTOP);
+	const stored = () => JSON.parse(readFileSync(join(m.env.XDG_STATE_HOME!, "slots", "slots.json"), "utf8"));
+	const env = { ...m.env, HERDR_PANE_ID: "" };
+	assert.ok(claim("agent", { pid: process.pid, id: "main" }, env));
+	assert.ok(claim("agent", { pid: process.pid, id: "sub" }, env, { subagent: true }));
+	assert.ok(claim("spec", { pid: process.pid, id: "spec" }, env));
+	const [main, sub, spec] = stored();
+	assert.equal(main.subagent, false);
+	assert.equal(sub.subagent, true);
+	assert.deepEqual(sub.who, main.who);
+	assert.notEqual(main.who, undefined);
+	assert.equal(spec.who, undefined);
+});
