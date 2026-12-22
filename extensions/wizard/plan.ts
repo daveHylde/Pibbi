@@ -122,6 +122,19 @@ export function refuseMasterPassword(text: string, where: string): void {
 		);
 }
 
+/** The most characters of what the user reads on a card or in a pane. */
+export const LIMITS = { goal: 120, title: 80, why: 200, verify: 300, risk: 200, target: 120, undo: 120, added: 200, tell: 200 } as const;
+
+/** Throws when `text` is too long for the user to read at a glance: over its {@link LIMITS}, or over `lines` lines. */
+export function checkLength(text: string, field: keyof typeof LIMITS, where: string, lines = 1): void {
+	const n = text.split("\n").length;
+	if (text.length <= LIMITS[field] && n <= lines) return;
+	throw new Error(
+		`${where} is ${text.length} characters on ${n} line${n === 1 ? "" : "s"}, at most ${LIMITS[field]} on ${lines} allowed: the user reads it at a glance. ` +
+			"Say it in fewer words; background goes in the chat, and what is really two things in two steps",
+	);
+}
+
 function checkStep(input: StepInput, others: Step[]): Step {
 	const text = (field: "id" | "title" | "why" | "verify" | "risk" | "target" | "undo") => {
 		const v = input[field];
@@ -136,6 +149,8 @@ function checkStep(input: StepInput, others: Step[]): Step {
 	const step: Step = { id, title: text("title"), actor: input.actor, why: text("why"), verify: text("verify"), risk: text("risk"), status: "pending" };
 	if (input.risky) Object.assign(step, { risky: true, target: text("target"), undo: text("undo") });
 	if (input.added?.trim()) step.added = input.added.trim();
+	for (const field of ["title", "why", "verify", "risk", "target", "undo", "added"] as const)
+		if (step[field]) checkLength(step[field], field, `step ${id}'s ${field}`, field === "verify" ? 5 : 1);
 	return step;
 }
 

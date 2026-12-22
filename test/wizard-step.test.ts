@@ -67,10 +67,12 @@ const marker = (dir: string, id: string) => readFileSync(join(dir, "steps", `${i
 const logOf = (dir: string) => readFileSync(join(dir, "stage.log"), "utf8");
 
 /** Runs a secret step, pasting `value` at its prompt. */
-async function secret(dir: string, name: string, sink: string, value: string) {
-	const t = helper(dir, "s", "--secret", name, "--to", sink);
+async function secret(dir: string, name: string, sink: string, value: string, tell: string[] = []) {
+	const t = helper(dir, "s", "--secret", name, "--to", sink, ...tell);
 	await t.waitFor(/no echo\): /);
 	t.send(`${value}\r`);
+	await t.waitFor(/sink exit 0|Press Enter to close this pane: /);
+	t.send("\r");
 	await t.done;
 	return t.screen();
 }
@@ -191,11 +193,22 @@ test("an interactive command has the terminal to itself: what is typed or shown 
 
 test("an interactive command that fails keeps its pane until the user has read why", async () => {
 	const dir = tmp();
-	const t = helper(dir, "i", "--interactive", "printf 'bad %s\\n' PIN; exit 2");
-	await t.waitFor(/bad PIN[\s\S]*Exit 2\. Press Enter to close this pane: /);
+	const t = helper(dir, "i", "--interactive", "printf 'bad %s\\n' PIN; exit 2", "Unlocks it. Type the PIN.");
+	await t.waitFor(/^\x1b\[H\x1b\[2JUnlocks it\. Type the PIN\.\r?\n\r?\n[\s\S]*bad PIN[\s\S]*It failed: exit 2\. Press Enter to close this pane: /);
 	assert.equal(existsSync(join(dir, "steps", "i.done")), false);
 	t.send("\r");
 	await t.done;
 	assert.equal(marker(dir, "i"), "2");
 	assert.doesNotMatch(everything(dir), /bad PIN/);
+});
+
+test("a pane shows what to do, then its result, and a close after the end is no interruption", async () => {
+	const dir = tmp();
+	const t = pty(`bash ${[STEP, dir, "i", "--interactive", "echo working", "Signs it.\nTouch \x1b[8mthe key."].map(shellQuote).join(" ")}`);
+	await t.waitFor(/Signs it\.\r?\nTouch \[8mthe key\.[\s\S]*working[\s\S]*Done\. This pane closes by itself\./);
+	for (const end = Date.now() + 5000; existsSync(join(dir, "running")) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+	t.send("\x03");
+	await t.done;
+	assert.equal(marker(dir, "i"), "0");
+	assert.doesNotMatch(logOf(dir), /interrupted|exit 130/);
 });

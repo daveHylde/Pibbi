@@ -2,8 +2,8 @@
 # wizard step helper: runs one step of a wizard and records it in the state directory.
 #
 #   step.sh <state dir> <step id> <command>                        an agent's command, in the background
-#   step.sh <state dir> <step id> --interactive <command>          a command the user types into, in its own pane
-#   step.sh <state dir> <step id> --secret <name> --to <sink>      a value the user pastes, in its own pane
+#   step.sh <state dir> <step id> --interactive <script> [tell]     a script the user types into, in its own pane
+#   step.sh <state dir> <step id> --secret <name> --to <sink> [tell]  a value the user pastes, in its own pane
 #
 # Every step appends to <state dir>/stage.log a timestamped header and a footer carrying its exit code:
 #   === step <id> start <ISO time> ===
@@ -18,7 +18,9 @@
 # A command runs under `script` (a pty, so stderr and colours behave as in a terminal) and its output goes to the log.
 #
 # An interactive command has the pane to itself. Nothing it shows is logged, as it may repeat what the user types.
-# When it fails, the pane stays until the user has read why and pressed Enter.
+#
+# A pane starts with <tell>, what to do there, and ends with the result: after a success it closes by itself a moment
+# later, after a failure once the user has read why and pressed Enter.
 #
 # A secret is read with echo off and fed to its sink on stdin, without a newline: it is never in an argument, the
 # environment, a temp file or the log, and the sink's output is discarded, as it may repeat the value. The sink is a
@@ -66,7 +68,7 @@ interactive_step() {
 	bash -c "$1"
 	code=$?
 	printf 'interactive: output not logged\n' >>"$log"
-	((code == 0)) || IFS= read -r -p "Exit $code. Press Enter to close this pane: " _
+	((code == 0)) && printf '\nDone. This pane closes by itself.\n' || printf '\nIt failed: exit %s. ' "$code"
 }
 
 # Sets $name=$value in the env file $1, keeping its other lines. Rewritten in place: a temp file would hold the value.
@@ -142,16 +144,23 @@ secret_step() {
 }
 
 trap interrupted INT TERM HUP
-case $# in
-3) shown=$3 ;;
-4) shown="$3 $4" ;;
-*) shown="$3 $4 $5 $6" ;;
+tell=
+case $#:$3 in
+3:*) shown=$3 ;;
+*:--interactive) shown="$3 $4" tell=${5-} ;;
+*) shown="$3 $4 $5 $6" tell=${7-} ;;
 esac
+# the command that opened the pane is of no use to the user; C0 characters could hide what follows
+[[ -z $tell ]] || printf '\033[H\033[2J%s\n\n' "$(tr -d '\000-\010\013-\037' <<<"$tell")"
 printf '\n=== step %s start %s ===\n$ %s\n' "$id" "$(date -Iseconds)" "$shown" >>"$log"
 code=1
-case $# in
-3) command_step "$3" ;;
-4) interactive_step "$4" ;;
+case $#:$3 in
+3:*) command_step "$3" ;;
+*:--interactive) interactive_step "$4" ;;
 *) secret_step "$4" "$6" ;;
 esac
+(($# == 3 || code == 0)) || IFS= read -r -p "Press Enter to close this pane: " _
 finish "$code"
+# the step is over: closing the pane now is no interruption
+trap - INT TERM HUP
+(($# == 3 || code)) || sleep 2

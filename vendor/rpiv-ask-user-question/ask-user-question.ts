@@ -17,6 +17,7 @@ import {
 } from "./events.ts";
 // Static import is fine — rpc-fallback pulls only types + the i18n bridge,
 // none of the ~560ms TUI render graph that QuestionnaireSession lazy-loads.
+import { ASK_USER_OPEN_EVENT, type AskUserOpenRequest } from "./open-request.ts";
 import {
 	mustYieldInlineSlot,
 	OVERLAY_PRESENTATION,
@@ -510,6 +511,46 @@ Preview content is rendered as markdown in a monospace box under its option's de
 export function registerAskUserQuestionTool(pi: ExtensionAPI): void {
 	const guidance = validateGuidanceFields(loadConfig().guidance);
 	const answers = registerAnswerChannel(pi);
+	const ask = async (toolCallId: string, params: QuestionParams, ctx: ExtensionContext) => {
+		// Line-terminator normalization runs once here, ahead of validation, so
+		// every downstream consumer — validator, TUI, RPC walker, envelope, prompt
+		// event — sees the same clean text (#192).
+		const typed = normalizeQuestionParams(params);
+		if (!ctx.hasUI) return rejectWithoutUi();
+
+		const validation = validateQuestionnaire(typed);
+		if (!validation.ok) {
+			return buildToolResult(validation.message, {
+				answers: [],
+				cancelled: true,
+				error: validation.error,
+			});
+		}
+
+		// RPC hosts (VSCode pendant, ACP clients like Zed/Paseo — issue #78):
+		// ui.custom() cannot render there, but the select/input dialog
+		// sub-protocol works. Hosts that advertise ctx.mode (pi ≥0.79) route to
+		// the sequential dialog walker up front, skipping the TUI render-graph
+		// import entirely; RPC builds that predate ctx.mode are caught by the
+		// custom()-resolved-undefined backstop below. See ./rpc-fallback.ts.
+		const viaRpc = (ctx as { mode?: string }).mode === "rpc" && hasDialogUI(ctx.ui);
+		// Open for inbound answers before the prompt goes out: an emitter may answer
+		// straight from its prompt listener.
+		const open = answers.open(toolCallId, typed.questions, viaRpc ? "rpc" : "tui");
+		try {
+			// Emit event for external listeners (e.g., notification plugins)
+			emitAskUserPromptEvent(pi, typed, toolCallId);
+			if (viaRpc) return await runRpcPath(pi, ctx.ui, typed, toolCallId);
+			return await runTuiPath(pi, ctx, typed, open);
+		} finally {
+			answers.close(open);
+		}
+	};
+	// Pibbi fork: see open-request.ts
+	pi.events.on(ASK_USER_OPEN_EVENT, (data) => {
+		const request = data as AskUserOpenRequest;
+		request.result = ask(request.toolCallId, request.params, request.ctx);
+	});
 	pi.registerTool({
 		name: ASK_USER_QUESTION_TOOL_NAME,
 		label: "Ask User Question",
@@ -526,41 +567,7 @@ export function registerAskUserQuestionTool(pi: ExtensionAPI): void {
 		renderResult: (result, { expanded }, theme, context) =>
 			renderAskResult(result, context?.args, theme, { expanded, isError: context?.isError ?? false }),
 
-		async execute(toolCallId, params, _signal, _onUpdate, ctx) {
-			// Line-terminator normalization runs once here, ahead of validation, so
-			// every downstream consumer — validator, TUI, RPC walker, envelope, prompt
-			// event — sees the same clean text (#192).
-			const typed = normalizeQuestionParams(params as unknown as QuestionParams);
-			if (!ctx.hasUI) return rejectWithoutUi();
-
-			const validation = validateQuestionnaire(typed);
-			if (!validation.ok) {
-				return buildToolResult(validation.message, {
-					answers: [],
-					cancelled: true,
-					error: validation.error,
-				});
-			}
-
-			// RPC hosts (VSCode pendant, ACP clients like Zed/Paseo — issue #78):
-			// ui.custom() cannot render there, but the select/input dialog
-			// sub-protocol works. Hosts that advertise ctx.mode (pi ≥0.79) route to
-			// the sequential dialog walker up front, skipping the TUI render-graph
-			// import entirely; RPC builds that predate ctx.mode are caught by the
-			// custom()-resolved-undefined backstop below. See ./rpc-fallback.ts.
-			const viaRpc = (ctx as { mode?: string }).mode === "rpc" && hasDialogUI(ctx.ui);
-			// Open for inbound answers before the prompt goes out: an emitter may answer
-			// straight from its prompt listener.
-			const open = answers.open(toolCallId, typed.questions, viaRpc ? "rpc" : "tui");
-			try {
-				// Emit event for external listeners (e.g., notification plugins)
-				emitAskUserPromptEvent(pi, typed, toolCallId);
-				if (viaRpc) return await runRpcPath(pi, ctx.ui, typed, toolCallId);
-				return await runTuiPath(pi, ctx, typed, open);
-			} finally {
-				answers.close(open);
-			}
-		},
+		execute: (toolCallId, params, _signal, _onUpdate, ctx) => ask(toolCallId, params as unknown as QuestionParams, ctx),
 	});
 
 	prewarmSessionGraph();
