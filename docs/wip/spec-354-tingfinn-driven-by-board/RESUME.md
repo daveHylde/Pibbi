@@ -9,7 +9,7 @@
 - In progress: #510
 - Done: #513
 - In progress: #514
-- Todo: #455
+- In progress: #455
 - Todo: #512
 - Todo: #511 (after #510)
 
