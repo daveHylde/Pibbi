@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
@@ -93,6 +94,7 @@ type boardData struct {
 	waits  map[int]string
 	active map[int]bool
 	places map[int]place
+	closed map[int]bool // closed issues of the whole board, filtered or not
 }
 
 // lineIssue is the board issue a session line works on: its kid's issue, the
@@ -240,10 +242,44 @@ func (bd *boardData) isActive(n int, seen map[int]bool) bool {
 	return v
 }
 
+// specPR is the open PR of spec n's branch, spec/<n>-….
+func (bd *boardData) specPR(n int) (gh.OpenPR, bool) {
+	for _, p := range bd.ps.prs {
+		if strings.HasPrefix(p.HeadRefName, fmt.Sprintf("spec/%d-", n)) {
+			return p, true
+		}
+	}
+	return gh.OpenPR{}, false
+}
+
+// leftOf is what is left of a spec PR whose tickets have all landed: review
+// (draft, changes requested, a review required or open threads), CI (draft or
+// not passed) and always merge.
+func leftOf(p gh.OpenPR) string {
+	var left []string
+	if p.IsDraft || p.ReviewDecision == "CHANGES_REQUESTED" || p.ReviewDecision == "REVIEW_REQUIRED" || p.OpenThreads > 0 {
+		left = append(left, "review")
+	}
+	if p.IsDraft || p.ChecksState != "pass" {
+		left = append(left, "CI")
+	}
+	return "left: " + strings.Join(append(left, "merge"), ", ")
+}
+
 // line is issue i's board line.
 func (bd *boardData) line(i *forge.Issue, prefix string) boardLine {
 	l := boardLine{r: ovRow{key: "board:" + strconv.Itoa(i.Number), issue: i.Number}, prefix: prefix, n: i.Number,
 		title: bd.title(i), whole: clean1(i.Title), open: i.Open, done: i.Done, total: i.Total, hint: bd.hint(i.Number)}
+	if p, ok := bd.specPR(i.Number); ok && i.Total > 0 {
+		for _, s := range i.Subs {
+			if !bd.closed[s] && slices.Contains(p.Landed, s) {
+				l.done++
+			}
+		}
+		if l.done = min(l.done, l.total); l.done == l.total {
+			l.hint = joinNote(leftOf(p), l.hint)
+		}
+	}
 	if p, ok := bd.places[i.Number]; ok {
 		l.at, l.r.placed, l.r.next = &p, !p.started, p.next
 	}
@@ -305,7 +341,10 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 	if d == nil {
 		d = &nilsson.Doc{}
 	}
-	bd := &boardData{d: d, ps: ps, by: map[int]*forge.Issue{}, sess: map[int][]*actLine{}, waits: map[int]string{}, active: map[int]bool{}, places: m.places()}
+	bd := &boardData{d: d, ps: ps, by: map[int]*forge.Issue{}, sess: map[int][]*actLine{}, waits: map[int]string{}, active: map[int]bool{}, places: m.places(), closed: map[int]bool{}}
+	for _, i := range m.ov.board {
+		bd.closed[i.Number] = !i.Open
+	}
 	for i := range board {
 		bd.by[board[i].Number] = &board[i]
 	}
