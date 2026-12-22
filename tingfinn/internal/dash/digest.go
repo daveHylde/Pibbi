@@ -17,7 +17,7 @@ import (
 )
 
 // The digest is the regular overview for herr-nilsson, written by code: what of
-// the board's items (sessions, plan, upcoming, waiting) moved since the last
+// the board's items (sessions, upcoming, waiting) moved since the last
 // one, what did not, and what each waits on. Moving is a change code can see;
 // being busy is not. None is sent when nothing moved and nothing is stuck.
 
@@ -62,7 +62,7 @@ const atWork = "at work"
 
 // itemState is what of an item counts as moving when it changes.
 type itemState struct {
-	List    string `json:"list,omitempty"` // "plan" or "upcoming"
+	List    string `json:"list,omitempty"` // "upcoming"
 	Session bool   `json:"session,omitempty"`
 	Asks    string `json:"asks,omitempty"` // its Waiting on you row
 	Waits   string `json:"waits,omitempty"`
@@ -359,7 +359,7 @@ func stoodFor(d time.Duration) string {
 	return fmt.Sprintf("%dh", int(d/time.Hour))
 }
 
-// items is the board's work now: a session, plan step, upcoming item and
+// items is the board's work now: a session, upcoming item and
 // Waiting on you row of one issue are one item.
 func (m *Model) items(d *nilsson.Doc, ps *prSet) map[string]*item {
 	out := map[string]*item{}
@@ -433,29 +433,6 @@ func (m *Model) items(d *nilsson.Doc, ps *prSet) map[string]*item {
 		it.alert = m.sessionAlert(k, s)
 	}
 
-	holds, holdsErr := nilsson.LoadSpecHolds(nilsson.OrdersPath(m.ov.decisions))
-	paused := m.paused()
-	for i, p := range d.Plan {
-		n, other, refs := boardIssue(p), "", ""
-		root := planRoot(i, p, n)
-		if ms := planRef.FindAllStringSubmatch(clean1(p.Item), -1); n == 0 && ms != nil {
-			last := ms[len(ms)-1]
-			other = strings.TrimPrefix(last[2], " in ") + "#" + last[1]
-			refs = other
-		}
-		it := at(n, other, refs, root.title)
-		it.Now.List = "plan"
-		if n != 0 {
-			setPR(it, issuePR(d, ps, n))
-		}
-		if it.Now.Session {
-			continue
-		}
-		it.why, it.stuck = m.planWaits(n, other, holds, holdsErr, paused)
-		if hold, ok := holds[n]; ok && n != 0 {
-			it.Now.Waits = sanitized(hold, digestWhy)
-		}
-	}
 	for i, u := range d.Upcoming {
 		_, _, n := splitRefs(u.What)
 		if u.Issue != 0 {
@@ -616,67 +593,4 @@ func (m *Model) sessionAlert(k nilsson.Kid, s sessions.Session) string {
 		}
 	}
 	return ""
-}
-
-// planWaits is what plan step n (0: another repo's, or none) waits on before
-// the dispatcher starts it. Its open blockers come with the priority board.
-func (m *Model) planWaits(n int, other string, holds map[int]string, holdsErr error, paused bool) (why string, stuck bool) {
-	hold, held := holds[n]
-	var priority, known bool
-	var blockers []string
-	for _, i := range m.ov.board {
-		if i.Number == n && n != 0 && m.ov.boardErr == "" {
-			if !i.Open {
-				return "its issue is closed: drop it from plan", true
-			}
-			blockers = i.Blockers
-		}
-	}
-	if n != 0 {
-		priority, known = m.hasPriority(n)
-	}
-	switch {
-	case n == 0 && other == "":
-		return "it names no issue, so the dispatcher cannot start it", true
-	case paused:
-		return "a pause in the standing orders", false
-	case held && n != 0:
-		return "held: " + hold, false
-	case known && !priority:
-		return "no Priority: the dispatcher does not start it", true
-	case len(blockers) > 0:
-		return "waits on " + strings.Join(blockers, ", "), false
-	case m.ov.capHold:
-		return "capacity: " + m.ov.capLine, false
-	case n == 0:
-		repo, _, _ := strings.Cut(other, "#")
-		return "not known: it is in " + repo, true
-	case holdsErr != nil:
-		return "not known: the standing orders could not be read", true
-	}
-	return "not known: no pause, hold or capacity limit; an open blocker or a failed start is in the dispatcher's log", true
-}
-
-// hasPriority reports whether issue n or its parent has a Priority, as the
-// dispatcher asks it; known is false when the board cannot tell, as in a repo
-// without the field.
-func (m *Model) hasPriority(n int) (has, known bool) {
-	if m.ov.boardErr != "" {
-		return false, false
-	}
-	var parent int
-	var found, used bool
-	prio := map[int]string{}
-	for _, i := range m.ov.board {
-		prio[i.Number] = i.Priority
-		used = used || i.PriorityField || i.Priority != ""
-		if i.Number == n {
-			found, parent = true, i.Parent
-		}
-	}
-	up, upFound := prio[parent]
-	if prio[n] != "" || up != "" {
-		return true, true
-	}
-	return false, found && used && (parent == 0 || upFound)
 }

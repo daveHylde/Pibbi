@@ -4,7 +4,7 @@ A part of [herr-nilsson's skill](./SKILL.md): read it before you change the stan
 
 ## Standing orders
 
-The user's rules and a pause go in `<agent dir>/herr-nilsson/<owner_repo>.orders.md`, one `- rule: …` or `- pause: …` line each, never relayed one by one in a mail. You are its only writer: the dispatcher (and capacity.sh) holds all new work while a `- pause:` line stands; the dispatcher's kickoff tells each session it starts or restarts to read the file first, and a rule that binds sessions you also mail to each running one once. Resume by deleting the pause line; a rule the user withdraws, delete too.
+The user's rules and a pause go in `<agent dir>/herr-nilsson/<owner_repo>.orders.md`, one `- rule: …` or `- pause: …` line each, never relayed one by one in a mail. You are its only writer: the dispatcher starts no new work while a `- pause:` line stands; the dispatcher's kickoff tells each session it starts or restarts to read the file first. Resume by deleting the pause line; a rule the user withdraws, delete too.
 
 To hold one spec, add `- hold-spec: #<n> <why>`, on the user's word: the dispatcher skips it and starts the next in the order, and a session already running is not stopped. One line per spec; delete the line to let it start. Never write it as `- hold:`, which stops PRs.
 

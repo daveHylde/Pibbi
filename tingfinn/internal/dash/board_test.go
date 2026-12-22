@@ -1,7 +1,6 @@
 package dash
 
 import (
-	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -15,15 +14,6 @@ import (
 	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
-
-const fullCapacity = "heavy 1/2 busy, 0 waiting, recent wait 4s · cpu psi some avg60 12% · mem avail 30G · agents.slice 26G · verdict: go"
-
-func withCapacity(t *testing.T, m *Model, line string, hold bool, err error) {
-	t.Helper()
-	m.CapacityScript = "cap.sh"
-	m.capacity = func(context.Context, string) (string, bool, error) { return line, hold, err }
-	drive(t, m, m.capacityLoad())
-}
 
 // The pull requests sit beside the stacked cards on a wide pane and below them
 // on a narrow one, no line wider than the pane.

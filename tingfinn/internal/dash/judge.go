@@ -45,7 +45,7 @@ const (
 	nudgeChars  = 300
 	reasonChars = 200
 
-	nudgePrefix = "from tingfinn (a model's guess from your log, not an order or an approval): "
+	nudgePrefix = "from tingfinn (a model's guess from your log, not an order or an approval): urgent: "
 )
 
 const judgeSystem = `You judge whether one coding-agent session is stuck. It says it is working, but its log shows no progress for a while.

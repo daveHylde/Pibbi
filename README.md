@@ -1324,8 +1324,9 @@ five failed gate rounds in one session. At most one run a day, and only with a f
 agent slot and no pause: Sonnet proposes a change, Opus challenges its cause, size
 and duplicates, at most two rounds, on the active profile's provider. An agreed
 suggestion reaches you as one yes or no card (`retro-card.md`); a yes makes a
-`ready-for-agent` issue in one of your repos under `~/repos`, which herr-nilsson
-puts on the plan. A no returns only when two more sessions hit the problem.
+`ready-for-agent` issue in one of your repos under `~/repos`, which the
+dispatcher starts in its turn.
+A no returns only when two more sessions hit the problem.
 
 Seven days after a merged PR closed that issue, the script counts the suggestion's
 friction again, by the same rule, in the seven days before and after the merge, and

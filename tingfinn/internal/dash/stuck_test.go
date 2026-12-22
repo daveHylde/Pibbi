@@ -206,6 +206,11 @@ func TestUnreadMailIsRaised(t *testing.T) {
 	o.round.Sessions = []sessions.Session{s}
 	o.quiet(4*time.Minute, "within the limit")
 	o.tells(time.Minute, `unread mail for spec7-owner in tab "#7 thing"`, "for 5 min")
+	// A working session holds its mail until its turn ends.
+	o = newOrg(t)
+	s.Status = "working"
+	o.round.Sessions = []sessions.Session{s}
+	o.quiet(10*time.Minute, "held until its turn ends")
 }
 
 // Mail for a working session waits in its mailbox until the run ends.

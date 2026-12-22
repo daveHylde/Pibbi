@@ -150,10 +150,10 @@ test("herr-nilsson holds tab one of the repo's workspace beside tingfinn; every 
 test("herr-nilsson researches exploratory questions in its own lane; only implementable tickets and specs reach plan", () => {
 	const body = HN();
 	assert.match(HN("work"), /## Research lane/);
-	assert.match(HN("work"), /An exploratory question \(is X worth doing, which of A or B\) is researched in your own flow, never put on `plan`/);
+	assert.match(HN("work"), /An exploratory question \(is X worth doing, which of A or B\) is researched in your own flow, never labelled ready-for-agent/);
 	assert.match(HN("work"), /Quick: one Explore or Researcher subagent of yours/);
 	assert.match(HN("work"), /Big: a research session in a tab of its own, started like a spec session \(same `herdr tab create` and `herdr agent start`, agent `research-<slug>`, label `research <slug>`, or `#<i> <short>` for a question from issue #<i>\) with the prompt `\/skill:research /);
-	assert.match(HN("work"), /research result → decision card → ticket or spec → `plan`/);
+	assert.match(HN("work"), /research result → decision card → ticket or spec → approved work/);
 	// Research sessions asked the user in their own tab and blocked (Jobbi retro 2026-12-21, #357).
 	assert.match(HN("work"), /`\/skill:research <the question, verbatim> — first run <mail> claim research-<slug>, your inbox\. A question that is the user's to decide you open as a card \(ask_user_question\) in your own tab, mailing herr-nilsson-<repo> \\`waiting: …\\` first\. Mail every other open question to herr-nilsson-<repo> via <mail> as \\`decide: <the question, its options, your recommendation>\\` and wait for its \\`decided: …\\`\. Write the findings file, then report/);
 	assert.doesNotMatch(body, /no investigation, no issue/);
@@ -162,8 +162,8 @@ test("herr-nilsson researches exploratory questions in its own lane; only implem
 test("herr-nilsson is the user's PA and only orchestrator: sessions report straight to it, code runs the operations, and it does no work", () => {
 	const body = HN();
 	assert.match(HN("SKILL"), /You are the user's PA and their workspace: \*\*their way into the system\*\*, and its only standing orchestrator/);
-	assert.match(HN("SKILL"), /\*\*spec sessions\*\* .*\*\*implementation sessions\*\* \(one spec or standalone ticket each, which the dispatcher starts in the calculated order\) and \*\*adopted sessions\*\*/);
-	assert.match(HN("SKILL"), /the \*\*dispatcher\*\* starts the work of the calculated order while slots are free, restarts dead sessions, fills the project board and asks for missing Priorities once a day, the \*\*ready gate\*\* applies the merge mode, the \*\*merge train\*\* lands PRs, and \*\*tingfinn\*\*/);
+	assert.match(HN("SKILL"), /\*\*spec sessions\*\* .*\*\*implementation sessions\*\* \(one spec or standalone ticket each, which the dispatcher starts from the work order\) and \*\*adopted sessions\*\*/);
+	assert.match(HN("SKILL"), /the \*\*dispatcher\*\* starts approved work \(What starts\), restarts dead sessions, fills the project board and asks for missing Priorities once a day, the \*\*ready gate\*\* applies the merge mode, the \*\*merge train\*\* lands PRs, and \*\*tingfinn\*\*/);
 	assert.match(HN("SKILL"), /\*\*You do no work yourself\*\*: no code, no grilling, no spec or ticket writing, no triage, no investigation of your own/);
 	assert.match(HN("SKILL"), /\*\*executive decisions\*\*: anything granting authority \(production, publishing, deleting data, access, spending money\)/);
 	assert.match(HN("SKILL"), /\*\*Sessions\*\* decide what is within their spec/);
@@ -192,9 +192,9 @@ test("herr-nilsson only orchestrates and never blocks: long steps run in the bac
 	assert.match(HN("SKILL"), /`--body-file -`/);
 });
 
-test("herr-nilsson's mail is decide, waiting, stuck and done from sessions, plus spec reports, the dispatcher's, the gate's and unowned train reports", () => {
+test("herr-nilsson's mail is decide, waiting, stuck, progress and done from sessions, plus spec reports, the dispatcher's, the gate's and unowned train reports", () => {
 	const body = HN();
-	assert.match(HN("SKILL"), /From sessions, only `decide:` \(a question you can settle, with options and a recommendation\), `waiting:` \(something for the user: a card or steps in its tab, a verify round\).*`stuck:` .*and `done:` \(`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …`/);
+	assert.match(HN("SKILL"), /From sessions, only `decide:` \(a question you can settle, with options and a recommendation\), `waiting:` \(something for the user: a card or steps in its tab, a verify round\).*`stuck:` .*`progress: <one line>` \(a ticket landed, its PR merged or its plan changed; no reply\) and `done:` \(`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …`/);
 	assert.match(HN("SKILL"), /From the dispatcher, a failed start or restart/);
 	assert.match(HN("SKILL"), /From tingfinn, a problem of a tab or session \(Roll call\): `unaccounted tab …`, `tab … waits on the user …`, `not ready in Waiting on you …`, `idle …`, `agent gone …`, `finished …`, `stopped …`, `stuck …`, `undecided …`, `unread mail …`, and `incident: stalled …`/);
 	assert.doesNotMatch(body, /new agent <name> in <tab>/);
@@ -210,7 +210,7 @@ test("herr-nilsson's mail is decide, waiting, stuck and done from sessions, plus
 	assert.doesNotMatch(body, /`idle`|done: run|taking over: …` line|tells you the outcome/);
 });
 
-test("herr-nilsson starts one spec session per grilling, never grills itself, and puts its spec on plan", () => {
+test("herr-nilsson starts one spec session per grilling, never grills itself, and lets its spec start by itself", () => {
 	const body = HN();
 	assert.match(HN("SKILL"), /\*\*You do no work yourself\*\*: no code, no grilling, no spec or ticket writing/);
 	assert.match(HN("work"), /Grilling, the spec and its tickets happen in one \*\*spec session\*\* per topic, never in your pane, so no context is mixed\. One topic is one spec session; never reuse one for a second grilling/);
@@ -218,35 +218,37 @@ test("herr-nilsson starts one spec session per grilling, never grills itself, an
 	assert.match(HN("work"), /`<label>` is `#<i> <short>` \(1-3 words\) for an issue made a spec, else `grill <slug>`; the agent stays `grill-<slug>`/);
 	assert.match(HN("work"), /herdr agent start grill-<slug> --kind pi --pane "\$pane" -- --mcp-project-servers allow/);
 	assert.match(HN("work"), /herdr agent prompt grill-<slug> "\/skill:grill-with-docs <the user's topic, verbatim> \[source issue #<i>\] — then \/to-spec and \/to-tickets in this session\. When the tickets are published, report to herr-nilsson-<repo> via <mail>: \\`spec #<n> ready <url> \[source #<i>\]\\`\. Ask the user directly: this is their session\."/);
-	assert.match(HN("work"), /`from grill-<slug>: spec #<n> ready <url> \[source #<i>\]` → copy the source's Priority \(Issues\), then put it on `plan` \(What starts\)/);
+	assert.match(HN("work"), /`from grill-<slug>: spec #<n> ready <url> \[source #<i>\]` → copy the source's Priority \(Issues\); it then starts by itself \(What starts\)/);
 	assert.match(HN("work"), /unsure → ask "close grill <slug>\?" \(Questions no session owns\)/);
 	assert.match(HN("work"), /The dispatcher lists a live `grill-<slug>` on the board as a spec session/);
 });
 
-test("a grilled spec goes on plan unasked, by Priority, unless a standing order holds it; what stays the user's is listed", () => {
+test("a grilled spec starts unasked, unless a standing order or `on-hold` keeps it; what stays the user's is listed", () => {
 	const hn = HN();
-	assert.match(HN("work"), /\*\*A grilled spec starts by itself\.\*\* The dispatcher starts work straight from GitHub, not from `plan`: every `ready-for-agent` spec and standalone ticket, in the order `slots\.ts order` calculates \(Priority, blockers\), while this machine has free slots.*Never ask whether to start one: the grilling was the user\'s yes; the one thing you ask is the approval of a repo\'s start list, once/);
+	const work = HN("work");
+	assert.match(work, /\*\*Approved work starts by itself\.\*\* An open issue is in line when it is labelled ready-for-agent, has its own or an inherited Priority \(a repo without a Priority field needs none\), is not labelled `on-hold`, has no open blocker and waits for no lock\. That is the permission to start: never ask for a yes/);
+	assert.match(work, /\*\*Slots\*\* are all that limits what runs/);
+	assert.match(work, /\*\*Order\.\*\* .*marked next, latest first.*Priority.*started work before new.*unblocks most.*oldest/);
+	assert.match(work, /\*\*Locks\.\*\* A label `lock:<name>`/);
+	assert.match(work, /`slots\.ts order`.*`slots\.ts status`/);
 	assert.match(HN("orders"), /To hold one spec, add `- hold-spec: #<n> <why>`/);
 	assert.match(HN("SKILL"), /production, money, access, deleting data, posting outside our repos \(publishing\), and changed scope/);
-	for (const old of [/starts unasked/, /start spec #<n>\?/, /then ask whether to start/, /once the user says yes/, /before you ask to start it/, /starts approved work/]) assert.doesNotMatch(hn, old);
-	assert.match(HN("work"), /on `spec #<n> ready` add the spec \(`plan add`, Files\), as `<title> \(#<n>\)`, at its Priority\'s place \(none yet → `upcoming`, Issues\), and a standalone ticket as you find it/);
-	assert.match(HN("work"), /Dropping it cancels nothing: to cancel work, hold it \(`- hold-spec:`\) before it starts; once it has a session, close its issue \(and its PR\) on the user\'s word/);
-	assert.match(HN("work"), /\*\*Ready-for-agent issues are for `plan`\*\* \(the string `docs\/agents\/triage-labels\.md` maps the `triage` skill's roles to; `ready-for-agent` when the repo has no mapping\)/);
+	for (const old of [/start spec #<n>\?/, /then ask whether to start/, /once the user says yes/, /before you ask to start it/]) assert.doesNotMatch(hn, old);
+	assert.match(HN("work"), /\*\*Ready-for-agent issues are approved work\*\* \(the string `docs\/agents\/triage-labels\.md` maps the `triage` skill's roles to; `ready-for-agent` when the repo has no mapping\)/);
 	assert.match(HN("work"), /\*\*You take the user through every other open issue\*\*, in cards \(Questions no session owns\): needs-triage, needs-info, ready-for-human, unlabelled/);
 	assert.match(HN("work"), /\*\*Make it a spec\*\* → start a spec session for it/);
-	assert.match(HN("work"), /`gh issue edit <n> --add-label ready-for-agent --remove-label needs-triage`\), an issue edit you make, and put it on `plan`/);
-	assert.match(HN("work"), /Your goal: everything the user wants done becomes ready for an agent and goes on `plan`/);
+	assert.match(HN("work"), /`gh issue edit <n> --add-label ready-for-agent --remove-label needs-triage`\), an issue edit you make/);
+	assert.match(HN("work"), /Your goal: everything the user wants done is ready-for-agent with a Priority/);
 });
 
 // A repo's issue-tracker doc may declare a Priority field and issue types (WeAreWorkadvisor/jobbi#3061).
-test("herr-nilsson never asks for a Priority itself: the dispatcher's daily card does, and it orders plan by what the user set", () => {
+test("herr-nilsson never asks for a Priority itself: the dispatcher's daily card does, and code orders by what the user set", () => {
 	const hn = HN();
 	assert.match(HN("work"), /\*\*Priority\*\*, only where the repo has a Priority field, on its issues or on its project board\. It is the user's call, and you never ask for it: the dispatcher asks once a day, in one card in a tab of its own/);
 	assert.doesNotMatch(hn, /Priority question|a second question beside it/);
 	assert.match(HN("work"), /`set --priority-at <HH:MM>`/);
-	assert.match(HN("mail"), /run `<herr-nilsson skill dir>\/dispatch\.sh --list` in the repo\'s checkout, show the user that list and ask one card: approve it\? On their yes, and only then, run `dispatch\.sh --approve`/);
-	assert.match(HN("work"), /When `spec #<n> ready <url> source #<i>` arrives, read issue `#<i>`'s Priority with the doc's read command and set the same on spec `#<n>` before you put it on `plan`; no source, or the source unset → leave the spec unset, never a guess/);
-	assert.match(HN("work"), /You order `plan` by Priority: Urgent, High, Medium, Low, then unset, oldest issue first within a level\. A spec's ticket the user put on `plan` by itself goes by the spec's Priority when it has none of its own\. Each time you add or drop an item, read every item's Priority again and sort the whole list/);
+	assert.match(HN("mail"), /run `<herr-nilsson skill dir>\/dispatch\.sh --list` in the repo's checkout \(it shows what would start\), show the user that list and ask one card: approve it\? The yes is the user's own, never yours: only after it, `dispatch\.sh --approve` there records it/);
+	assert.match(HN("work"), /When `spec #<n> ready <url> source #<i>` arrives, read issue `#<i>`'s Priority with the doc's read command and set the same on spec `#<n>`; no source, or the source unset → leave the spec unset, never a guess/);
 	assert.match(HN("work"), /An issue made a spec goes into the kickoff as `source issue #<i>`/);
 	assert.match(HN("work"), /Never set a Priority the user did not pick/);
 });
@@ -273,11 +275,8 @@ test("/triage sets the issue type a repo maps a category role to, in place of a 
 	assert.match(body, /A role without a mapped type stays a label/);
 });
 
-test("a ticket without a Priority is not put on plan, and a session that finds new work files a ticket and does not start it", () => {
+test("a ticket without a Priority is not in line, and a session that finds new work files a ticket and does not start it", () => {
 	const hn = HN();
-	assert.match(HN("work"), /\*\*Nothing starts without a Priority\*\*: put no ticket on `plan` that has none, its own or its parent spec's/);
-	assert.match(HN("work"), /A blocker, `on-hold`, a lock, a missing Priority where the repo has the field, a `- pause:` or `- hold-spec:` line \(Standing orders\) holds it/);
-	assert.match(HN("mail"), /run `<herr-nilsson skill dir>\/dispatch\.sh --list` in the repo\'s checkout, show the user that list and ask one card: approve it\? On their yes, and only then, run `dispatch\.sh --approve`/);
 	assert.match(HN("SKILL"), /New work it finds outside its spec it files as a ticket and does not start/);
 	assert.match(prompts().get("implement-spec")!.body, /\*\*New work\.\*\* [^\n]*file a ticket \(`gh issue create --label needs-triage`, no parent, no Priority\)[^\n]*do not start it/);
 });
@@ -297,7 +296,7 @@ test("herr-nilsson takes the user through their queue one item at a time and lea
 	assert.match(HN("board"), /\*\*When you mention an item, name only its tab\*\*/);
 	assert.match(HN("board"), /\*\*Next item\*\* only after that one is resolved or the user says skip or later/);
 	assert.match(HN("board"), /\*\*Nothing waits\*\* \(the queue is empty\) → take the user through the open issues that need them \(Issues\), once each time the queue empties/);
-	assert.match(HN("board"), /needs-triage, needs-info, ready-for-human and unlabelled ones, and stale ready-for-agent ones \(open, held by no session on the board, and on neither `plan` nor the queue\)/);
+	assert.match(HN("board"), /needs-triage, needs-info, ready-for-human and unlabelled ones, and stale ready-for-agent ones \(open, held by no session on the board, and not in the queue\)/);
 	assert.doesNotMatch(body, /⚑/);
 	assert.match(HN("board"), /\*\*Never ping the user\*\* \(no `herdr notification show`\): tingfinn does, when an item appears on Waiting on you and again about the top one while it waits, sooner when it is `red`\. Never change herdr.s notification settings\./);
 	assert.match(HN("board"), /The session that raised an item gets its answer directly, from its card or `a`; the item leaves `waiting` once you learn of it/);
@@ -310,7 +309,7 @@ test("herr-nilsson starts tingfinn beside it with the merge train and the dispat
 	assert.match(HN("start"), /tf=\$\(herdr pane split \$HERDR_PANE_ID --direction right --ratio 0\.5 --cwd <checkout> --no-focus \| jq -r \.result\.pane\.pane_id\)/);
 	assert.match(HN("start"), /herdr pane rename "\$tf" tingfinn/);
 	assert.match(HN("start"), /Run `<skill dir>\/\.\.\/\.\.\/\.\.\/tingfinn\/build\.sh`/);
-	assert.match(HN("start"), /herdr pane run "\$tf" "<dash> --decisions <agent dir>\/herr-nilsson\/<owner_repo>\.decisions\.json --sessions <agent dir>\/herr-nilsson\/<owner_repo>\.sessions\.json --train <merge-train skill dir>\/merge-train\.sh --capacity <skill dir>\/capacity\.sh --dispatch <skill dir>\/dispatch\.sh"/);
+	assert.match(HN("start"), /herdr pane run "\$tf" "<dash> --decisions <agent dir>\/herr-nilsson\/<owner_repo>\.decisions\.json --sessions <agent dir>\/herr-nilsson\/<owner_repo>\.sessions\.json --train <merge-train skill dir>\/merge-train\.sh --dispatch <skill dir>\/dispatch\.sh"/);
 	assert.match(HN("start"), /A pane labelled `dashboard`, or one running `nilsson-dash` \(the old layout\), or a tingfinn without `--dispatch` → quit it first/);
 	assert.doesNotMatch(body, /herdr agent start [a-z-]+-<repo>|direction down/);
 	assert.ok(!fs.existsSync(new URL("../skills/pibbi/herr-nilsson/overview.sh", import.meta.url)), "overview.sh is retired");
@@ -330,7 +329,7 @@ test("herr-nilsson refuses a second herr-nilsson, stops an old train, moves an o
 	// #342: the one-time takeover of a run from the old org; takeover.sh itself is driven by test/takeover.test.ts.
 	assert.match(HN("start"), /\*\*Old org\.\*\* A run from before #333 \(`herdr agent list` shows `lille-gubben-<repo>`, or `<agent dir>\/herr-nilsson\/<owner_repo>\.nilsson\.json`, its single board JSON, exists\) is taken over once\. Run `<skill dir>\/takeover\.sh herr-nilsson-<repo> <agent dir>\/herr-nilsson\/<owner_repo>` in the background \(You never block\): it can take 10 minutes while lille-gubben finishes \(on a fresh run it prints nothing and does nothing\)/);
 	assert.match(HN("start"), /prompts each live implementation session once to report to you \(`started by herr-nilsson-<repo>`\), claim its inbox and run the ready gate itself/);
-	assert.match(HN("start"), /stop a background train with `--notify lille-gubben-<repo>` as under Old train; review the decisions file's `plan`/);
+	assert.match(HN("start"), /stop a background train with `--notify lille-gubben-<repo>` as under Old train; read the decisions file's old "plan" list/);
 	assert.match(HN("start"), /rewrite the ledger slim \(Files\) from lille-gubben's, kept as `<owner_repo>\.pre-takeover\.md`\. Layout step 5 then replaces the old tingfinn, which lacks `--dispatch`/);
 	assert.match(HN("start"), /or a tingfinn without `--dispatch` → quit it first \(`herdr pane send-keys <pane> ctrl\+c`, which quits without asking while PRs are queued/);
 	assert.match(HN("start"), /One herdr workspace per device per repo, labelled `<repo>`/);
@@ -350,10 +349,11 @@ test("herr-nilsson claims an inbox, keeps a slim ledger, writes the decisions fi
 	assert.match(HN("start"), /`herdr agent prompt` would type it into your pane's input field and send it along with whatever the user is writing there/);
 	assert.doesNotMatch(body, /agent prompt herr-nilsson-<repo>/);
 	assert.match(HN("SKILL"), /\*\*The ledger\*\* `<owner_repo>\.md`, yours alone: one page of what holds now, at most 8 KB, checked by code\. It holds the end goal, the merge mode with the date it was set, each session's address \(agent name, machine, tab, inbox\) and each decision taken that still matters \(who, what, why, date\)\. No per-session state log: live state is on the board/);
-	assert.match(HN("SKILL"), /\*\*The decisions file\*\* `<owner_repo>\.decisions\.json` .*: `goal`, `merge_mode`, `waiting`, `upcoming`, `plan`, `adopted`, `yours` \(the tabs the user marked theirs\), `capacity` and `priority_at`\. \*\*Change it only with the board commands\*\* \(Board commands\), never by editing the file: they and tingfinn's `t` take turns on its lock, so nobody's change is lost/);
-	assert.match(HN("board"), /When the user sets a cap on implementation sessions, `set --sessions-max <n>`: capacity\.sh reads it \(default 10\) and tingfinn's header shows it, so it outlives a tingfinn restart; only the user's word sets or changes it\./);
-	for (const cmd of ["waiting add", "waiting done", "waiting move", "plan add", "plan move", "plan drop", "upcoming add", "upcoming drop", "adopted add", "adopted drop", "yours add", "yours drop", "set ["]) assert.ok(body.includes("`" + cmd), `the skill lacks ${cmd}`);
-	assert.match(HN("work"), /Dropping it cancels nothing: to cancel work, hold it \(`- hold-spec:`\) before it starts; once it has a session, close its issue \(and its PR\) on the user's word, and the dispatcher drops the session when its agent is gone/);
+	assert.match(HN("SKILL"), /\*\*The decisions file\*\* `<owner_repo>\.decisions\.json` .*: `goal`, `merge_mode`, `waiting`, `upcoming`, `adopted`, `yours` \(the tabs the user marked theirs\) and `priority_at`\. \*\*Change it only with the board commands\*\* \(Board commands\), never by editing the file: they and tingfinn's `t` take turns on its lock, so nobody's change is lost/);
+	assert.doesNotMatch(HN(), /sessions-max|`plan[` ]|capacity/);
+	assert.doesNotMatch(HN("start"), /--capacity|`plan` commands/);
+	for (const cmd of ["waiting add", "waiting done", "waiting move", "upcoming add", "upcoming drop", "adopted add", "adopted drop", "yours add", "yours drop", "set ["]) assert.ok(body.includes("`" + cmd), `the skill lacks ${cmd}`);
+	assert.match(HN("work"), /To cancel work, on the user's word: before it starts, label it `on-hold`; once it has a session, close its issue \(and PR\)/);
 	assert.match(HN("SKILL"), /\*\*The sessions file\*\* `<owner_repo>\.sessions\.json`: .* The dispatcher alone writes it; you read it/);
 	assert.match(HN("SKILL"), /\*\*Context\.\*\* You have no handoff threshold: a long run compacts, at 150k tokens like every other session\. A compaction may drop this skill's text from your context: after one, re-read this file, the standing orders and the ledger, each in one `read`, before anything else \(Pibbi's inbox extension reminds you\), and nothing more/);
 	assert.doesNotMatch(body, /past ~40k|\/handoff-to|auto-handoff/);
@@ -365,7 +365,7 @@ test("herr-nilsson claims an inbox, keeps a slim ledger, writes the decisions fi
 	assert.match(HN("mail"), /`e` \(enqueue\) runs the ready gate with `--yes`; `x` \(dequeue\) turns auto-merge off and tells the PR's owner/);
 	assert.ok(fs.statSync(new URL("../skills/pibbi/herr-nilsson/mail.sh", import.meta.url)).mode & 0o100, "mail.sh is executable");
 	const schema = fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8");
-	for (const key of ['"version": 1', '"goal"', '"merge_mode"', '"waiting"', '"adopted"', '"kids"', '"owners"', '"plan"', '"tab"', '"inbox"', '"role": "implementation"', '"role": "spec"']) assert.ok(schema.includes(key), `board files lack ${key}`);
+	for (const key of ['"version": 1', '"goal"', '"merge_mode"', '"waiting"', '"adopted"', '"kids"', '"owners"', '"tab"', '"inbox"', '"role": "implementation"', '"role": "spec"']) assert.ok(schema.includes(key), `board files lack ${key}`);
 	assert.match(schema, /\*\*The decisions file\*\* \(`<owner_repo>\.decisions\.json`\): herr-nilsson changes it with the board commands \(below\), and\ntingfinn's `t` sets its `merge_mode`/);
 	assert.match(schema, /\*\*The sessions file\*\* \(`<owner_repo>\.sessions\.json`\): the dispatcher, and only the dispatcher, writes it/);
 	assert.doesNotMatch(schema, /subagent <id>|"kind": "subagent"|\| `m` \|/);
@@ -385,12 +385,12 @@ test("herr-nilsson acts on tingfinn's tab and session problems: asks the user on
 	assert.match(HN("mail"), /`stopped <name> …: on the error "<error>"`: mail it to carry on/);
 	assert.match(HN("mail"), /`stuck <name> …`: working with no progress/);
 	assert.match(HN("mail"), /`undecided <name> …: "<question>"`: answer its `decide:` now/);
-	assert.match(HN("mail"), /`unread mail for <name> …`: it is not working, yet its mail has waited/);
-	assert.match(HN("mail"), /`incident: stalled …`: act \(unblock a session, or get a plan item's open blockers worked on: the dispatcher starts no blocked item, nor one without a Priority\) or put it in `waiting`; never leave it/);
+	assert.match(HN("mail"), /`unread mail for <name> …`: it is not working, yet its mail has waited 5 minutes.*Never type into its input field/);
+	assert.match(HN("mail"), /`incident: stalled …`: work is ready, a slot is free and nothing started/);
 	assert.match(HN("SKILL"), /its `digest since …` \(From tingfinn\)/);
 	assert.match(HN("mail"), /`digest since <time>`, is no board message: .*For each item under `Did not move`, act now .* or record who or what it waits on: `upcoming add … --waits-for\|--after\|--gate`, .*`waiting add` when it is the user's/);
 	assert.match(HN("mail"), /Only what `In short` in SKILL\.md \(You delegate; you decide\) names goes to the user; the rest you settle/);
-	assert.match(HN("mail"), /herdr agent prompt <name> "From herr-nilsson-<repo>: you now report to herr-nilsson-<repo>\. First run <mail> claim <name>, your inbox; mail herr-nilsson only decide:, waiting:, stuck: and done: with <mail> send herr-nilsson-<repo> 'from <name>: …'; decide: is for what herr-nilsson can settle, and a decision that is the user's you open yourself as a card \(ask_user_question\) in your own tab, mailing waiting: first; never notify the user\. When your PR is ready, run <merge-train skill dir>\/ready-gate\.sh <pr> instead of merging/);
+	assert.match(HN("mail"), /herdr agent prompt <name> "From herr-nilsson-<repo>: you now report to herr-nilsson-<repo>\. First run <mail> claim <name>, your inbox; mail herr-nilsson only decide:, waiting:, stuck:, done: and progress: <one line> \(a ticket landed, its PR merged or its plan changed, nothing smaller\) with <mail> send herr-nilsson-<repo> 'from <name>: …'; decide: is for what herr-nilsson can settle, and a decision that is the user's you open yourself as a card \(ask_user_question\) in your own tab, mailing waiting: first; never notify the user\. When your PR is ready, run <merge-train skill dir>\/ready-gate\.sh <pr> instead of merging/);
 	assert.match(HN("mail"), /Then add it to `adopted` \(`adopted add`: `name`, `tab`/);
 });
 
@@ -435,10 +435,9 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 test("/implement-spec has no herdr modes, only spec gate, integration branch, resume, RESUME.md, committed red check, verify_gate, named locks and herr-nilsson's reporting line", () => {
 	const prompt = prompts().get("implement-spec")!;
 	const rules = [...prompt.body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
-	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "New work.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Implementer type.", "Red check, committed.", "One review, at the end.", "Started for herr-nilsson.", "Your PR to the end.", "Verify wizard.", "Verify round.", "User steps.", "Capacity.", "Locks.", "CI waits."]);
+	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "New work.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Implementer type.", "Red check, committed.", "One review, at the end.", "Started for herr-nilsson.", "Your PR to the end.", "Verify wizard.", "Verify round.", "User steps.", "Locks.", "CI waits."]);
 	assert.match(prompt.body.replace(/\s+/g, " "), /Given a published ticket with no parent spec, treat it as a one-ticket spec: the ticket is the spec and its only ticket/);
-	assert.match(prompt.body.replace(/\s+/g, " "), /One ticket subagent at a time, in place of the skill's maximum concurrency: the 5-hour token quota is shared by every session on the machine\. Start the next once the running one is merged\. Before each, run herr-nilsson's `capacity\.sh --ticket` \(Pibbi's `skills\/pibbi\/herr-nilsson\/capacity\.sh`/);
-	assert.match(prompt.body.replace(/\s+/g, " "), /exit 1 \(`verdict: hold`\) → one blocking wait in a single call, `sleep 270; <capacity\.sh> --ticket`, a call under the harness.s 5-minute limit; repeat that call while it holds/);
+	assert.doesNotMatch(prompt.body, /capacity|one ticket subagent at a time/i);
 	// The spec PR's CI wait is a background job whose mail wakes the session (Pibbi #319).
 	assert.match(prompt.body.replace(/\s+/g, " "), /\*\*CI waits\.\*\* Wait for the spec PR's checks as `spec-branch` § 4 says: `ci-watch\.sh` in the background, then end your turn; its `ci #<pr>:` mail wakes you through Pibbi's nilsson-inbox extension \(without it, check in with `ci-watch\.sh --wait <pr>` in calls of at most 5 minutes\)\. Never a sleep or watch loop across turns\./);
 	assert.doesNotMatch(prompt.body, /as wide as the machine allows/);
@@ -446,7 +445,7 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 	const body = prompt.body.replace(/\s+/g, " ");
 	assert.match(body, /A kickoff naming `herr-nilsson-<repo>` as your report target \(`started by the dispatcher for herr-nilsson-<repo>`, or herr-nilsson's own\) makes you its implementation session for this spec/);
 	assert.match(body, /First read the standing orders file the kickoff names, if it exists: its rules bind you\. Then claim your inbox: `<mail> claim <your name>`, with `<mail>` the kickoff's absolute `mail\.sh` and `<your name>` your herdr agent name \(`spec<n>-owner`\)/);
-	assert.match(body, /You mail herr-nilsson only `decide:`, `waiting:`, `stuck:` and `done:`, as `<mail> send herr-nilsson-<repo> 'from <your name>: …'`: `decide: …` with the options and your recommendation, in place of every question the skill would put to the user that herr-nilsson can settle, open decisions included/);
+	assert.match(body, /You mail herr-nilsson only `decide:`, `waiting:`, `stuck:`, `done:` and `progress: <one line>` when a ticket lands, the PR merges or the plan changes, and nothing smaller, as `<mail> send herr-nilsson-<repo> 'from <your name>: …'`: `decide: …` with the options and your recommendation, in place of every question the skill would put to the user that herr-nilsson can settle, open decisions included/);
 	assert.match(body, /Never notify the user\./);
 	assert.match(body, /Ticket subagents bring their questions back to you in their result; answer what is within the spec, pass the rest up/);
 	// Jobbi's check:fast fails a RESUME.md with no ticket line under `## State`.
@@ -1089,21 +1088,21 @@ test("every Pibbi skill's frontmatter is valid YAML, so pi loads the skill", asy
 	}
 });
 
-test("herr-nilsson writes standing orders to a file capacity.sh holds on, instead of relaying each rule or pause", () => {
+test("herr-nilsson writes standing orders to a file the dispatcher holds on, instead of relaying each rule or pause", () => {
 	const hn = HN();
 	assert.match(HN("orders"), /The user's rules and a pause go in `<agent dir>\/herr-nilsson\/<owner_repo>\.orders\.md`, one `- rule: …` or `- pause: …` line each, never relayed one by one in a mail/);
-	assert.match(HN("orders"), /You are its only writer: the dispatcher \(and capacity\.sh\) holds all new work while a `- pause:` line stands/);
+	assert.match(HN("orders"), /You are its only writer: the dispatcher starts no new work while a `- pause:` line stands/);
 	assert.match(HN("mail"), /Batch every `decided:` you owe a session into one mail/);
 	assert.match(HN("mail"), /Send no mail for an acknowledgement or a status/);
 });
 
 test("herr-nilsson marks an item next with the command tingfinn's n runs", () => {
-	assert.match(HN("SKILL"), /To put one item first in the calculated work order, as tingfinn's `n` does: `<skill dir>\/\.\.\/\.\.\/\.\.\/scripts\/slots\.ts next <issue> --repo <owner\/name>` \(`unnext` takes the mark off\)/);
+	assert.match(HN("SKILL"), /To put one item first in the calculated work order, as tingfinn's `n` does \(only when you see a reason\): `<skill dir>\/\.\.\/\.\.\/\.\.\/scripts\/slots\.ts next <issue> --repo <owner\/name>` \(`unnext` takes the mark off\)/);
 });
 
-test("an order from herr-nilsson never lifts capacity.sh's holds, and a quota-failed session is unreachable", () => {
+test("nothing herr-nilsson orders passes a hold, and a quota-failed session is unreachable", () => {
 	const hn = HN();
-	assert.match(HN("SKILL"), /A plan you offer \(a night plan, say\) describes priority only: never word it as lifting a hold or a limit, and say the free slots pace it/);
+	assert.match(HN("SKILL"), /Slots, locks, blockers, holds and pauses are code's: nothing you order passes them/);
 	assert.match(HN("mail"), /A session whose last run failed on the quota or a rate limit \(its pane screen shows it\) is unreachable: mail it nothing more, since a rate-limited agent cannot be steered, and put the order in `<owner_repo>\.orders\.md` or tell the user/);
 });
 
@@ -1125,7 +1124,7 @@ test("a question for the user opens in the tab of the session that owns the work
 	const body = HN();
 	assert.match(HN("SKILL"), /\*\*No question for the user sits in your tab or your chat\.\*\*/);
 	assert.match(HN("work"), /## Questions no session owns/);
-	for (const q of ["merge mode", "end goal", "spec start", "ready-gate merge", "unknown tab", "research result"]) {
+	for (const q of ["merge mode", "end goal", "ready-gate merge", "unknown tab", "research result"]) {
 		assert.match(body.split("## Questions no session owns")[1].split(" ## ")[0], new RegExp(q), q);
 	}
 	assert.match(HN("work"), /agent `ask-<slug>`, label `ask <slug>`/);
@@ -1149,4 +1148,21 @@ test("specs, tickets and triage suggest named locks, and implement-spec takes th
 	const locks = /^- \*\*Locks\.\*\*[^\n]*$/m.exec(body("implement-spec"))?.[0] ?? "";
 	assert.match(locks, /slots\.ts take <ticket>[^\n]*slots\.ts tickets <spec>/);
 	assert.ok(fs.existsSync(path.join(PACKAGE_ROOT, "scripts/slots.ts")));
+});
+
+test("messages are few: a session is mailed only what it must act on, the user gets now, next and waiting on you", () => {
+	assert.match(HN("SKILL"), /David → herr-nilsson → implementation session → ticket subagents: one session and one tab per spec, its tickets built by subagents on Sonnet 5\.6 that report only to it/);
+	assert.match(HN("SKILL"), /Priority, order and resources across specs are yours/);
+	assert.match(HN("SKILL"), /Mail a session only for an answer it waits for, its turn \(`you are next`\), a changed order that alters its work now, or a real risk of losing work/);
+	assert.match(HN("SKILL"), /No reminders, praise, status, "no reply needed" or broadcasts/);
+	assert.match(HN("SKILL"), /Mail to a working session waits for its turn to end; only one starting `urgent:` or `incident:` arrives mid-work/);
+	assert.match(HN("SKILL"), /Every message to them: now, next, waiting on you; each claim with a number or a link/);
+	assert.match(HN("SKILL"), /Routine news is 1-3 lines/);
+	assert.match(HN("SKILL"), /small reads, no pane dumps, one page of state/);
+	assert.doesNotMatch(HN("orders"), /also mail to each running one/);
+	const prompt = prompts().get("implement-spec")!.body.replace(/\s+/g, " ");
+	assert.match(prompt, /`progress: <one line>` when a ticket lands, the PR merges or the plan changes, and nothing smaller/);
+	assert.match(HN("mail"), /`progress: …`\*\*: send no reply; note it for the next status/);
+	assert.match(prompt, /You may update your own spec's rows on the board.*and no others/);
+	assert.match(prompt, /mail a ticket subagent only for an answer it waits for/i);
 });

@@ -272,7 +272,7 @@ export function dropMark(file: string, repo: string, ...issues: number[]): boole
 	});
 }
 
-/** herr-nilsson's standing orders for the repo, as capacity.sh and dispatch.sh read them. */
+/** herr-nilsson's standing orders for the repo, as dispatch.sh reads them. */
 export function readOrders(repo: string): { holds: Hold[]; pause: string | null } {
 	const agent = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi/agent");
 	const text = readIfThere(join(agent, "herr-nilsson", `${repo.replace("/", "_")}.orders.md`)) ?? "";

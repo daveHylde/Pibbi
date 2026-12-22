@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -16,14 +17,10 @@ func TestDispatchArgsCarryTheShownProject(t *testing.T) {
 	}
 }
 
-func TestSlotsScriptDefaultsBesideCapacity(t *testing.T) {
-	for _, c := range []struct{ slots, capacity, want string }{
-		{"", "", ""},
-		{"/x/slots.ts", "/p/skills/pibbi/herr-nilsson/capacity.sh", "/x/slots.ts"},
-		{"", "/p/skills/pibbi/herr-nilsson/capacity.sh", "/p/scripts/slots.ts"},
-	} {
-		if got := slotsScript(c.slots, c.capacity); got != c.want {
-			t.Errorf("slotsScript(%q, %q) = %q, want %q", c.slots, c.capacity, got, c.want)
-		}
+// Without --slots the board runs the slots.ts of the Pibbi it was built from.
+func TestSlotsScriptDefaultsToTheBuildsPibbi(t *testing.T) {
+	want, err := filepath.Abs("../scripts/slots.ts")
+	if got := defaultSlots(); err != nil || got != want {
+		t.Errorf("defaultSlots() = %q, want %q (%v)", got, want, err)
 	}
 }

@@ -111,7 +111,8 @@ test("the core rules send a ticket and its fixes to Implementer, without a model
 
 /** Sentences that mention an implementer and dispatch nothing, or are covered by the type named in the same file. */
 const UNNAMED: Record<string, RegExp[]> = {
-	"prompts/implement-spec.md": [/^- \*\*Red check, committed\.\*\* Every implementer prompt/, /^Ticket subagents bring their questions back/, /^- \*\*Capacity\.\*\* One ticket subagent at a time/],
+	"prompts/implement-spec.md": [/^- \*\*Red check, committed\.\*\* Every implementer prompt/, /^Ticket subagents bring their questions back/, /^You are one session in one tab/, /^Mail a ticket subagent only/],
+	"skills/pibbi/herr-nilsson/SKILL.md": [/^David → herr-nilsson → implementation session/],
 	"prompts/spec-n-ticket.md": [/the implementer picks the lowest layer/],
 	"skills/engineering/code-review/SKILL.md": [/a subclass or implementer that ignores/],
 	// His text, unpatched: its one added sentence names the type for all of these.

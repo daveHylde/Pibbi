@@ -22,7 +22,7 @@ const tabGrace = 2 * time.Minute
 // neither Waiting nor Upcoming, before herr-nilsson hears of it: a session waiting on CI or a reply idles a while.
 const idleGrace = 10 * time.Minute
 
-// stallAfter is how long plan work may go with no session working before the
+// stallAfter is how long ready work may go with no session working before the
 // board raises `incident: stalled`.
 const stallAfter = 10 * time.Minute
 
@@ -42,7 +42,7 @@ type watch struct {
 	round   sessions.Round // the last look at every session
 	readAt  time.Time      // when it began
 	reading bool
-	worked  time.Time // when a session last worked or the plan was empty; zero = not since the board started
+	worked  time.Time // when a session last worked or nothing was ready; zero = not since the board started
 	failed  time.Time // when a mail could not be sent; zero = the last one was
 
 	judging string // the session key the judge is asked about now; "" = none
@@ -112,15 +112,19 @@ func (m *Model) judge() tea.Cmd {
 	working := m.judgeTabs(r, d, ps, &cmds)
 	m.judgeWaiting(r, d)
 
-	if working || limited || len(d.Plan) == 0 {
+	ready, known := m.readyToStart()
+	switch {
+	case working || limited || known && ready == 0:
 		w.worked = now
-	} else {
+	case !known || m.paused():
+		r.keep("stalled")
+	default:
 		p := r.begin("stalled")
 		if p.Told == 0 && !w.worked.IsZero() {
 			p.Since = w.worked
 		}
 		if idle := now.Sub(p.Since); idle >= stallAfter {
-			r.raise("stalled", fmt.Sprintf("incident: stalled: %d plan items, no session working for %d min", len(d.Plan), mins(idle)))
+			r.raise("stalled", fmt.Sprintf("incident: stalled: %d items ready in the order, slots free, no session working for %d min", ready, mins(idle)))
 		}
 	}
 	for key := range w.problems {
