@@ -1705,6 +1705,20 @@ test("a round whose check failed does not claim an earlier review, in verify_gat
 	expect(h.spawned).toEqual(["CombinedReviewer"]);
 });
 
+test("a task_done round whose check passed does not claim an earlier review: it did not look at the fix", async () => {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: problems found");
+	await h.write("a.ts", "3\n");
+	await h.taskDone();
+	expect(h.messages.at(-1)).toContain("Checks pass");
+	expect(h.messages.at(-1)).not.toContain("reviewed earlier");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+});
+
 test("main merged in after the review is not counted as follow-up work", async () => {
 	const h = await gateHost(passing);
 	h.sh("git", ["checkout", "-qb", "feat"]);
