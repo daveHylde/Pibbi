@@ -73,7 +73,7 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // goes unsized and the report says reviewed earlier, with that reason. A marker line from before it kept the state, or a
 // reviewed tree git has since pruned, only says "reviewed earlier". A detached HEAD or
 // the default branch gets no marker (once per task there); `/verify` ignores the marker but still writes it, unless the
-// branch has earlier commits never reviewed (`coversBranch`). A not verified
+// branch has earlier unreviewed commits, more than a follow-up since its last review may have (`coversBranch`). A not verified
 // round keeps it spent once its reviewers all reported (a timed-out or refused reviewer spends none), so a repo without a
 // check is reviewed once per branch. A failing check loops back until it passes
 // or CHECK_ROUNDS rounds have failed it in that repo (review-only rounds do not count; each repo counts its own), then goes to the user.
@@ -119,7 +119,7 @@ const PROVER = "general-purpose";
 // `full`: Standards + Spec forced (`/verify full` or mode full), for a re-review's reviewers too.
 type Change = { root: string; base: string; files: string[]; lines: number; code: boolean; tests: string[]; reviewers: Reviewer[]; full: boolean; check: CheckConfig; state: string; baseHead?: string; head?: string; since?: string };
 // A spent review round's reviewed state: the tree snapshot reviewed and the branch's fork point then (empty when
-// unknown: a marker line written before it kept them). `partial`: the branch had earlier commits that review did not see
+// unknown: a marker line written before it kept them). `partial`: the branch had earlier unreviewed commits that review did not see
 // (`coversBranch`), so it is spent for the task's /verify but not for the branch: no marker, and verify_gate goes by the marker there is.
 // `branch`: where it was reviewed; it says nothing about another branch checked out in the same worktree.
 type Reviewed = { tree: string; fork: string; branch?: string; partial?: boolean };
@@ -444,7 +444,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			const tree = fork && (await git(root, ["rev-parse", `${fork}^{tree}`]));
 			if (!tree) return text(`verify-gate: could not find where ${root} forked from ${upstream}.`);
 			const shipped = shipping.has(root) ? bases.get(root) : undefined;
-			if (shipped) bases.set(root, { ...shipped, tree, head: fork });
+			if (shipped) bases.set(root, { tree, head: fork, check: shipped.check });
 			else {
 				// A new ship. It is part of the task, so a review round /verify already spent stays spent and its round counters
 				// carry on; later rounds of the ship run the checks only.
@@ -580,7 +580,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					});
 					if (found.length > 0) pi.events.emit(USAGE_EVENT, { kind: "findings", name: await repoName(c.root), findings: found });
 					// The review round is spent once its reviewers all reported (not timed out or throttled): for the task, and
-					// through the marker for the branch, unless earlier commits on it were never reviewed (`partial`).
+					// through the marker for the branch, unless it left earlier commits unreviewed (`partial`, see `coversBranch`).
 					if (reviewers.length > 0 && reviewers.every((r) => j.status[r] !== "not verified")) {
 						const partial = prior ? !!prior.partial : !(await coversBranch(c));
 						const state = { tree: c.state, fork: await forkPoint(c.root), branch: here, partial };
