@@ -29,9 +29,10 @@ case "$1 $2" in
   "api --paginate")
     [ -f "$T/gh/fail-files" ] && exit 1
     n=${3#*/pulls/}
-    jq -R --rawfile p <(cat "$T/gh/patch" 2>/dev/null) 'split(" ") | {filename: .[0], status: "modified", sha: "b1"} + if $p != "" then {patch: $p} else {} end + if .[1] then {previous_filename: .[1]} else {} end' "$T/gh/files-${n%%/*}.txt" | jq -s . | jq -r "$q"
+    jq -R --arg sha "$(cat "$T/gh/sha" 2>/dev/null)" --rawfile p <(cat "$T/gh/patch" 2>/dev/null) 'split(" ") | {filename: .[0], status: "modified", sha: $sha} + if $p != "" then {patch: $p} else {} end + if .[1] then {previous_filename: .[1]} else {} end' "$T/gh/files-${n%%/*}.txt" | jq -s . | jq -r "$q"
     exit ;;
   "pr merge") [ -f "$T/gh/fail-merge" ] && exit 1; exit 0 ;;
+  "pr edit") [ -f "$T/gh/fail-edit" ] && exit 1; exit 0 ;;
   *) exit 0 ;;
 esac
 [ -f "$T/gh/$f" ] && jq -r "$q" "$T/gh/$f"
@@ -515,4 +516,29 @@ test_an_approval_it_cannot_check_or_record_exits_2() {
   done
   queued && fail "queued it anyway"
   true
+}
+
+test_a_replaced_binary_file_voids_an_approval_even_when_the_label_fails() {
+  setup_gate
+  echo b1 >"$T/gh/sha"
+  verify_round
+  run_gate --approved "$ID" 12
+  [ "$CODE" = 0 ] || fail "not queued ($CODE): $OUT"
+  echo b2 >"$T/gh/sha"
+  : >"$T/gh.log"
+  run_gate 12
+  [ "$CODE" = 4 ] && relabelled || fail "a new binary kept the approval ($CODE): $OUT"
+  : >"$T/gh/fail-edit"
+  run_gate 12
+  [ "$CODE" = 2 ] && [[ $OUT == *"cannot label #12 needs-human"* ]] || fail "exit $CODE: $OUT"
+  queued && fail "queued it anyway"
+  true
+}
+
+test_a_verify_round_needs_a_change_it_can_read() {
+  setup_gate
+  ready_pr 12 spec/7-thing needs-human
+  : >"$T/gh/fail-files"
+  run_gate 12
+  [ "$CODE" = 2 ] && [[ $OUT == *"cannot read #12's change"* ]] || fail "exit $CODE: $OUT"
 }
