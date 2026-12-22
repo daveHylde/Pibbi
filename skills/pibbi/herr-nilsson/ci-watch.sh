@@ -53,6 +53,7 @@ lookup() {
   return 1
 }
 current() { [ "$tip" = "$head" ] && [ "$seen" = "$head" ]; }
+now() { date +%s; }
 
 if [ "${1:-}" = --wait ]; then
   [[ ${2:-} =~ $num ]] && [[ ${3:-270} =~ $num ]] && [ $# -le 3 ] || usage
@@ -65,11 +66,20 @@ if [ "${1:-}" = --wait ]; then
     heads || { why=$(cat "$try"); return 1; }
     [ "$(cat "$dir/ci-$pr.head")" = "$tip" ]
   }
-  secs=${3:-270}
-  for ((i = 0; ; i += 10)); do
+  deadline=$(($(now) + ${3:-255}))
+  # Each gh call gets what is left until the deadline, and at least 5 s: by default two stay under 270 s.
+  gh() {
+    local n=$((deadline - $(now)))
+    timeout "$((n > 5 ? n : 5))" gh "$@" && return
+    n=$?
+    [ "$n" != 124 ] || echo "ci-watch: gh $1 $2 timed out" >&2
+    return "$n"
+  }
+  while :; do
     finished && break
-    [ "$i" -lt "$secs" ] || { rm -f "$try"; [ -z "$why" ] || echo "$why" >&2; exit 3; }
-    sleep $((secs - i < 10 ? secs - i : 10))
+    left=$((deadline - $(now)))
+    [ "$left" -gt 0 ] || { rm -f "$try"; [ -z "$why" ] || echo "$why" >&2; exit 3; }
+    sleep $((left < 10 ? left : 10))
   done
   rm -f "$try"
   cat "$dir/ci-$2.exit" "$dir/ci-$2.err" 2>/dev/null
@@ -90,15 +100,16 @@ if [ -n "${HERDR_PANE_ID:-}" ]; then
   bash "$mail" claim "$box" 2>>"$err" || box=""
 fi
 
-# 180 rounds of at least 10 s: waiting for the head to show up, or a look at checks still unfinished. It stays red
+# Each head gets 30 minutes of rounds: waiting for it to show up, or a look at checks still unfinished. It stays red
 # (124) until the current head's checks settle or one fails.
+late="ci-watch: the checks on the PR's current head had not settled after 30 minutes"
 watch() {
-  local left running why i j waited
-  why="ci-watch: the checks on the PR's current head had not settled after 30 minutes"
+  local deadline left running why=$late j waited
   rc=124
   lookup || return 1
-  for i in $(seq 180); do
-    [ "$tip" = "$head" ] || { head=$tip; waited=0; }
+  while :; do
+    [ "$tip" = "$head" ] || { head=$tip waited=0 deadline=$(($(now) + 1800)); }
+    [ "$(now)" -lt "$deadline" ] || break
     # Up to 3 minutes for the PR to show the head and a run to register on it, else gh reads an older head's checks.
     if [ "$waited" -lt 18 ] &&
       ! { current && [ -n "$(gh run list --commit "$head" --limit 1 --json databaseId --jq '.[].databaseId' 2>>"$err")" ]; }; then
@@ -108,14 +119,15 @@ watch() {
       continue
     fi
     for j in $(seq 7); do
-      left=$((1800 - SECONDS))
-      [ "$left" -gt 0 ] || break 2
+      left=$((deadline - $(now)))
+      [ "$left" -gt 0 ] || { rc=124 why=$late; break 2; }
       timeout "$left" gh pr checks "$pr" --watch --fail-fast --interval 30 >/dev/null 2>"$try"
       rc=$?
       grep -q 'no checks reported' "$try" && [ "$j" -lt 7 ] || break
       sleep 10
     done
     why=$(cat "$try")
+    [ "$rc" != 124 ] || why=$late
     lookup || return 1
     if current; then
       [ "$rc" = 0 ] || break
@@ -131,8 +143,7 @@ watch() {
         [ "$rc" = 0 ] && [ "$running" = 0 ] && break
       fi
     fi
-    rc=124
-    why="ci-watch: the checks on the PR's current head had not settled after 30 minutes"
+    rc=124 why=$late
     sleep 10
   done
   [ -z "$why" ] || printf '%s\n' "$why" >>"$err"
