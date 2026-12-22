@@ -24,6 +24,7 @@
  * nothing queued) past WORKER_HANDOFF_AT (130k), again after each further HANDOFF_STEP (10k), never forced. A session
  * whose first settle is already past its point only records the size; a new session or a compaction restarts the count.
  */
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -97,12 +98,24 @@ const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../sk
  * The after-compaction reminder for mailbox `name`: re-read herr-nilsson's skill, the standing orders and the repo's
  * ledger. undefined for a mailbox that is no herr-nilsson-<repo>. The ledger is the agent dir's
  * herr-nilsson/<owner>_<repo>.md for that repo, else named by its pattern; the orders are <owner>_<repo>.orders.md beside it.
+ * What pages.sh finds wrong with either (over its limit, a rule past its end date) comes with it.
  */
 export function roleReminder(name: string, env: NodeJS.ProcessEnv = process.env, skills = SKILLS): string | undefined {
 	const role = "herr-nilsson";
 	if (!name.startsWith(`${role}-`)) return undefined;
-	const ledger = ledgerPath(name.slice(role.length + 1), env) ?? path.join(ledgerDir(env), "<owner_repo>.md");
-	return `Compacted: re-read \`${path.join(skills, role, "SKILL.md")}\` (you are ${name}), the standing orders \`${ledger.replace(/\.md$/, ".orders.md")}\` and the ledger \`${ledger}\`, then continue.`;
+	const found = ledgerPath(name.slice(role.length + 1), env);
+	const ledger = found ?? path.join(ledgerDir(env), "<owner_repo>.md");
+	const problems = found && pageProblems(found.replace(/\.md$/, ""));
+	const reminder = `Compacted: re-read \`${path.join(skills, role, "SKILL.md")}\` (you are ${name}), the standing orders \`${ledger.replace(/\.md$/, ".orders.md")}\` and the ledger \`${ledger}\`, then continue.`;
+	return problems ? `${reminder}\n\n${problems}` : reminder;
+}
+
+/** What pages.sh finds wrong with the ledger and standing orders at `base` (their path without `.md`), else undefined. */
+export function pageProblems(base: string): string | undefined {
+	const run = spawnSync("bash", [path.join(SKILLS, "herr-nilsson/pages.sh"), "check", base], { encoding: "utf8", timeout: 10_000 });
+	if (run.status === 0) return undefined;
+	const found = (run.stdout || run.stderr || String(run.error ?? "no output")).trim();
+	return `pages.sh check (put it right now, herr-nilsson's orders.md, Short pages):\n${found}`;
 }
 
 /** The agent dir's herr-nilsson folder, holding every repo's ledger. */

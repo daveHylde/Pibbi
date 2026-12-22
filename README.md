@@ -899,8 +899,9 @@ In a pane that claimed a `herr-nilsson-<repo>` inbox,
 and `edit`/`write` outside `~/.pi/agent/herr-nilsson/`, and stops a bash command
 after 30 seconds, whatever timeout it asked for. He only orchestrates: long
 steps run in the background and mail him, other work goes to a subagent or a new
-session. Other panes and his subagents are untouched; files a bash command
-writes are not checked.
+session. After an `edit` or `write` of his ledger or standing orders, the result
+says what `pages.sh check` finds wrong with them. Other panes and his subagents
+are untouched; files a bash command writes are not checked.
 
 ### Session inboxes
 
@@ -918,6 +919,16 @@ target has no inbox falls back to `herdr agent prompt`.
 No model turn polls, and an idle pane is never woken: only mail starts a turn.
 After a compaction, a herr-nilsson pane gets a reminder with its mail to
 re-read its skill, the standing orders and the ledger; other sessions get none.
+Each fits in one read. The skill is a short core that says when to read each of
+the parts beside it. The ledger and the orders are at most 8 KB each, a rule at
+most 500 bytes, and a temporary rule ends in `(until YYYY-MM-DD)` or
+`(until YYYY-MM-DD, or <event>)`. `skills/pibbi/herr-nilsson/pages.sh check
+<board base>` reports what breaks a limit and each rule past its end date
+(`<board base>` is `~/.pi/agent/herr-nilsson/<owner_repo>`); it runs after each
+edit of either file and with the reminder. `pages.sh put <board base>
+ledger|orders <draft>` replaces one with a shorter text, moving every line it
+drops to an archive beside it first (`<owner_repo>.archive.md`,
+`<owner_repo>.orders.archive.md`), which is searched, never read whole.
 herr-nilsson's rules and pauses live in a standing orders file
 (`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that `capacity.sh`, and with
 it the dispatcher, holds on (`- pause:`), so a pause needs no mail. A spec you

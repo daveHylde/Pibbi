@@ -66,6 +66,28 @@ test("waiting on a subagent is refused, a resumed one too; a background one is n
 	assert.equal(await w.refused("steer_subagent", { agent_id: "a1", message: "m" }), undefined);
 });
 
+test("an edit or write of the ledger or the standing orders is told what pages.sh finds wrong with them", async () => {
+	const w = world();
+	const orders = path.join(w.own, "o_x.orders.md");
+	const after = async (file: string, isError = false) => {
+		const { toolCallId, verdict } = await w.call("edit", { path: file });
+		assert.equal(verdict, undefined);
+		return (await w.result(toolCallId, "ok", isError))?.content.map((c: { text: string }) => c.text) as string[] | undefined;
+	};
+	fs.writeFileSync(path.join(w.own, "o_x.md"), "- a\n");
+	fs.writeFileSync(orders, "- pause: release\n");
+	assert.equal(await after(orders), undefined);
+	fs.writeFileSync(path.join(w.own, "o_x.md"), "x".repeat(8193));
+	fs.appendFileSync(orders, "- rule: old (until 2020-01-01)\n");
+	for (const file of [orders, path.join(w.own, "o_x.md")]) {
+		const texts = await after(file);
+		assert.equal(texts?.[0], "ok");
+		assert.match(texts![1], /^pages\.sh check .*\no_x\.md is 8193 bytes, over 8192\no_x\.orders\.md line 2 expired on 2020-01-01/);
+	}
+	assert.equal(await after(orders, true), undefined, "a failed edit changed nothing");
+	for (const other of ["o_x.archive.md", "o_x.orders.archive.md", "tmp/o_x.md", "o_x.pre-takeover.md"]) assert.equal(await after(path.join(w.own, other)), undefined, other);
+});
+
 test("edit and write reach only the herr-nilsson folder, by the path they would really write", async () => {
 	const w = world();
 	fs.writeFileSync(path.join(w.repo, "code.ts"), "");
