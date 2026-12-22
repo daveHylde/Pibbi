@@ -37,6 +37,10 @@ func TestParkedAddAndDrop(t *testing.T) {
 	if raw, err := os.ReadFile(b.path); err != nil || !strings.Contains(string(raw), `"parked": []`) {
 		t.Fatalf("file: %v %s", err, raw)
 	}
+	if err := os.WriteFile(b.path, []byte(`{"version":1,"parked":"spec7-owner"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.refused("parked", "parked", "add", "--name", "spec7-owner", "--reason", "x")
 }
 
 // park puts spec7-owner aside on o's board.
@@ -172,6 +176,14 @@ func TestTheBoardShowsAParkedSessionAndItsReason(t *testing.T) {
 	}
 	if why, stuck := o.m.sessionWaits(o.m.ov.doc.Kids[0], owned("idle", o.now), true, pullLine{}); stuck || why != "parked: waits for Monday" {
 		t.Errorf("digest: %q %t", why, stuck)
+	}
+}
+
+func TestNothingIsParkedBeforeTheBoardIsRead(t *testing.T) {
+	o := newOrg(t)
+	o.m.ov.doc = nil
+	if _, ok := o.m.parked("", "spec7-owner"); ok || len(o.m.parkedWork()) != 0 {
+		t.Error("parked with no decisions file read")
 	}
 }
 
