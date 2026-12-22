@@ -381,7 +381,8 @@ One for the `Implementer` agent type (`agents/Implementer.md`):
 One for harnesses with no Skill tool, Pi among them: where his text says to call
 it, ours says to read and follow the named skill's `SKILL.md` by a path relative
 to the naming skill, and a dispatched subagent is given the absolute path (the two
-handoff skills ask for each suggested skill's name and absolute path):
+handoff skills ask for each suggested skill's name and absolute path, `wayfinder`'s
+map notes for each skill's relative one, since the map is shared between machines):
 
 - `skills/engineering/`: the `SKILL.md` of `grill-with-docs`, `implement`,
   `implement-spec`, `improve-codebase-architecture`, `retro`, `tdd`, `triage` and

@@ -118,5 +118,12 @@ test("each handoff skill asks for the absolute SKILL.md path of every suggested 
 	for (const file of ["productivity/handoff", "pibbi/auto-handoff", `in-progress/${inProgress[0]}`]) {
 		const line = readFileSync(path.join(SKILLS, file, "SKILL.md"), "utf8").split("\n").find((l) => /suggested skills/.test(l)) ?? "";
 		expect(line).toMatch(/absolute path of its `SKILL\.md`/);
+		if (!file.startsWith("pibbi/")) expect(line).toMatch(/the name of each skill/);
 	}
+});
+
+test("wayfinder's map notes ask for each skill's relative SKILL.md path", () => {
+	// The map is an issue other machines read, so an absolute path would be dead there.
+	const map = readFileSync(path.join(SKILLS, "engineering", "wayfinder", "SKILL.md"), "utf8");
+	expect(map).toMatch(/^<domain; skills every session should consult, each with the path of its `SKILL\.md` relative to this skill's directory;/m);
 });
