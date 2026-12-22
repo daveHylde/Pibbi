@@ -337,3 +337,27 @@ func TestOrderReasonAfterWhatWaitsOnYou(t *testing.T) {
 	}
 	t.Error("the waiting line is gone")
 }
+
+// A ready item nobody has started says which full slot it waits for; a spec
+// (it has tickets) needs a spec slot, a ticket of its own only an agent slot.
+func TestPlaceSaysWhichSlotIsMissing(t *testing.T) {
+	m := boardModel(t)
+	f := &fakeSlots{order: `{"order":[{"number":10,"tickets":2,"reason":"Urgent"},{"number":11,"tickets":0,"reason":"Urgent"},{"number":12,"tickets":2,"started":true,"reason":"Urgent"}],"waiting":[{"number":13,"tickets":2,"reason":"labelled on-hold"}]}`}
+	for _, c := range []struct {
+		status       string
+		spec, ticket string
+	}{
+		{`{"spec":{"used":8,"total":8},"agent":{"used":3,"total":12}}`, "no free spec slot (8/8) · Urgent", "Urgent"},
+		{`{"spec":{"used":2,"total":8},"agent":{"used":12,"total":12}}`, "no free agent slot (12/12) · Urgent", "no free agent slot (12/12) · Urgent"},
+		{`{"spec":{"used":8,"total":8},"agent":{"used":12,"total":12}}`, "no free spec slot (8/8) · no free agent slot (12/12) · Urgent", "no free agent slot (12/12) · Urgent"},
+	} {
+		f.status = c.status
+		withSlots(t, m, f)
+		p := m.places()
+		for n, want := range map[int]string{10: c.spec, 11: c.ticket, 12: "Urgent", 13: "labelled on-hold"} {
+			if p[n].reason != want {
+				t.Errorf("#%d with %s: %q, want %q", n, c.status, p[n].reason, want)
+			}
+		}
+	}
+}
