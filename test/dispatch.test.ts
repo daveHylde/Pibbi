@@ -719,7 +719,7 @@ test("dispatch.sh starts a plan item of another repo in that repo's checkout, ju
 	fs.mkdirSync(other);
 	fs.rmSync(path.join(o.state, "herr-nilsson", "dispatch", `${NILSSON}.failed`));
 	fs.writeFileSync(path.join(o.T, "priority-tools.json"), JSON.stringify({ field: true }));
-	assert.match(o.run().err, /o\/tools#12 waits: no Priority/);
+	assert.match(o.run().out, /o\/tools#12 waits: no Priority/);
 	assert.deepEqual(o.started(), ["spec12-owner"], "the home #12 is another issue");
 
 	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec12-owner", tab_id: "w1:t9" }] });
