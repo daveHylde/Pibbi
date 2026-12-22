@@ -254,6 +254,29 @@ bash "$1" || true`;
 	assert.deepEqual(res.stdout.match(/heavy \d\/2 busy/g), ["heavy 1/2 busy", "heavy 2/2 busy"]);
 });
 
+// The old line-by-line read of /proc/locks missed a held slot in about half the runs under this churn.
+test("capacity.sh sees held slots while other locks come and go", { skip: (!fs.existsSync("/proc/locks") || spawnSync("python3", ["--version"]).status !== 0) && "needs /proc/locks and python3" }, () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "churn-"));
+	for (const f of ["slot.1", "slot.2", "other"]) fs.writeFileSync(path.join(dir, f), "");
+	const script = `cd "$1"
+exec 8<slot.1 9<slot.2 && flock 8 && flock 9
+python3 -I -c 'import fcntl
+f = open("other")
+print("up", flush=True)
+while True: fcntl.flock(f, 2); fcntl.flock(f, 8)' 8<&- 9<&- >up & trap "kill $!" EXIT
+until [ -s up ]; do sleep 0.05; done
+for i in $(seq 40); do bash "$2" 8<&- 9<&-; done; true`;
+	try {
+		const env = { ...process.env, CAPACITY_HEAVY_DIR: dir, CAPACITY_HEAVY_LOG: "/nonexistent", CAPACITY_AGENTS: "/nonexistent", CAPACITY_ORDERS: "/nonexistent", CAPACITY_USAGE: "/nonexistent", HEAVY_SLOTS: "2" };
+		const res = spawnSync("bash", ["-c", script, "_", dir, SCRIPT], { encoding: "utf8", env, timeout: 60_000 });
+		assert.equal(res.status, 0, res.stderr);
+		const right = res.stdout.match(/heavy 2\/2 busy/g)?.length ?? 0;
+		assert.ok(right >= 35, `${right} of 40 runs saw both slots held`);
+	} finally {
+		fs.rmSync(dir, { recursive: true });
+	}
+});
+
 test("capacity.sh leaves out a heavy dir it cannot enter", { skip: process.getuid?.() === 0 && "root enters any directory" }, () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "heavy-"));
 	fs.writeFileSync(path.join(dir, "slot.1"), "");

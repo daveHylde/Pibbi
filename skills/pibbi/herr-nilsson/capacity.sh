@@ -54,8 +54,8 @@ usage=${CAPACITY_USAGE:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/usage-window.jso
 parts=()
 why=()
 
-# flocks FILE: "<held> <waiting>" flocks on FILE's inode in /proc/locks ("->" marks a waiter). The file is
-# read in one go: read line by line, it skips entries while other locks come and go.
+# flocks FILE: "<held> <waiting>" flocks on FILE's inode in /proc/locks ("->" marks a waiter). cat reads
+# the file a page at a time; bash's read would re-read it per line and often skip entries while other locks come and go.
 flocks() {
   local ino held=0 waiting=0 line
   ino=$(stat -c %i "$1" 2>/dev/null) || { echo "0 0"; return; }
