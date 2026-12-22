@@ -8,9 +8,17 @@ Started by the dispatcher for herr-nilsson-pibbi. Orders: `/home/david/.pi/agent
 
 - Done: #427 (PR #492, merged on its own at herr-nilsson's order)
 - In progress: #431 (worktree `Pibbi.431-mask-output-secrets`; Clibbi gets the same change on its own branch)
-- Open: #435 (finding out where the fix belongs)
+- Open: #435 (fix goes in David's copy of claude-bridge in `~/dotfiles`; notes below)
 - Open: #349 (the weekly workflow closes the issue itself: no `Closes`)
 
 ## Next
 
 Merge #431, then #435 and #349 one at a time; then verify gate, PR, ready gate.
+
+## #435 notes
+
+- Bridge: `~/dotfiles/pi/.pi/agent/extensions/claude-bridge/bridge` (vendored, patches listed in `PATCHES.md`; ours to patch, upstream is not). Live config: committed on dotfiles `main`, loaded by every new session, so build and test in a temp clone first.
+- `src/index.ts` deletes a transcript only when the query made no progress (line 2289) or failed to launch (2295).
+- A `--no-session` run most likely still has a session ID, so `piSessionId == null` is not the test for it: use `ctx.sessionManager.getSessionFile()` being undefined. To confirm.
+- The transcript is needed while the run lasts (resume between turns): delete at the end of the session, not on `/reload`, and only after its writer has exited.
+- tingfinn's judge needs no change, so no exemption in the provider-agnostic test.
