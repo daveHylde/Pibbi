@@ -115,9 +115,9 @@ for name in $impl; do
 done
 for name in $adopted; do
   grep -qxF "$name" "$prompted" && continue
-  herdr agent prompt "$name" "From $me: you now report to $me. First run $mail claim $name, your inbox; mail herr-nilsson only decide:, waiting:, stuck: and done: with $mail send $me 'from $name: …'; decide: is for what $me can settle, and a decision that is the user's you open yourself as a card (ask_user_question) in your own tab, mailing waiting: first; never notify the user. When your PR is ready, run $gate <pr> instead of merging; the train mails you merged #N or pulled #N. Reply nothing; carry on." >/dev/null 2>&1 ||
+  herdr agent prompt "$name" "From $me: you now report to $me. First run $mail claim $name, your inbox; mail herr-nilsson only decide:, waiting:, stuck:, done: and progress: <one line> (a ticket landed, its PR merged or its plan changed, nothing smaller) with $mail send $me 'from $name: …'; decide: is for what $me can settle, and a decision that is the user's you open yourself as a card (ask_user_question) in your own tab, mailing waiting: first; never notify the user. When your PR is ready, run $gate <pr> instead of merging; the train mails you merged #N or pulled #N. Reply nothing; carry on." >/dev/null 2>&1 ||
     { say "could not prompt $name; prompt it by hand"; continue; }
   echo "$name" >>"$prompted"
   say "re-pointed adopted session $name"
 done
-say "next: review plan in $decisions before tingfinn restarts with --dispatch"
+say "next: the dispatcher starts nothing new in this repo until the user has approved its start list: once it asks, show them dispatch.sh --list and run dispatch.sh --approve only on their yes"
