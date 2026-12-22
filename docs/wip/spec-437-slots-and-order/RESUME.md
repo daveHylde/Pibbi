@@ -25,6 +25,7 @@
 - Not started: #440, #442, #443
 - Waits for #408: #445. Waits for #408 and #468: #444. Then #446
 - In progress: #462, board columns (worktree 462-board-columns): a PR of its own on #421's branch, merged right after #421. David sees a picture first (`waiting:` mail)
+- In progress: #472, tingfinn reads Priority from the project board (worktree 472-project-priority): a PR of its own on #421's branch
 
 ## Rulings
 
@@ -40,3 +41,4 @@
 - Pibbi work has raised priority (David): its checks go first in the heavy line, and this PR comes right after #421.
 - The desktop has 4 heavy slots, not the spec's 3 (dotfiles 0e435f1); #438's machine file uses 4.
 - #440: heavy reads the number of slots again while it waits. Today a waiting job keeps the number it started with, and at the head of the line it blocks everyone behind it after a change. The machine file replaces heavy's default by thread count.
+- Priority is read from the issue field, else from the item on the repo's lowest-numbered open linked project (Pibbi has only the project field). #439 does it for the order; spec408-owner is asked to do dispatch.sh. The board is private: no ids or contents in the repo.
