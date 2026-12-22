@@ -94,6 +94,7 @@ const pane = () => world.find((a) => a.pane === argv[argv.indexOf("--pane") + 1]
 if (group === "agent" && verb === "list") out({ agents: agents() });
 else if (group === "agent" && verb === "get") { const a = agents().find((x) => x.pane_id === argv[2]); if (!a) process.exit(1); out({ agent: a }); }
 else if (group === "pane" && verb === "process-info") { const a = pane(); out({ process_info: { foreground_processes: alive(a.pid) ? [{ name: "pi", pid: a.pid }] : [] } }); }
+else if (group === "pane" && verb === "send-keys") {}
 else if (group === "agent" && verb === "send-keys") fs.writeFileSync(F + "/keys", "");
 else if (group === "agent" && verb === "rename") { delete world.find((a) => a.pane === argv[2]).name; save(); }
 else if (group === "agent" && verb === "start") {
@@ -102,7 +103,9 @@ else if (group === "agent" && verb === "start") {
     fs.appendFileSync(F + "/marks.log", f + " " + fs.readFileSync(F + "/state/pibbi/restarting/" + f, "utf8"));
   if (has("start-fails")) { console.error("agent did not become ready"); process.exit(1); }
   const args = argv.slice(argv.indexOf("--") + 1);
-  const child = spawn(F + "/bin/pi", args, { cwd: a.cwd, detached: true, stdio: ["ignore", "ignore", fs.openSync(F + "/pi.err", "a")], env: { ...process.env, HERDR_PANE_ID: a.pane } });
+  // As text typed at the prompt does: another conversation opens, and herdr still reports the one it was asked for.
+  const real = has("opens-other") ? args.map((x, i) => (args[i - 1] === "--session" ? F + "/other.jsonl" : x)) : args;
+  const child = spawn(F + "/bin/pi", real, { cwd: a.cwd, detached: true, stdio: ["ignore", "ignore", fs.openSync(F + "/pi.err", "a")], env: { ...process.env, HERDR_PANE_ID: a.pane } });
   child.unref();
   const wait = () => {
     if (!has("ready-" + child.pid)) return setTimeout(wait, 20);
@@ -323,6 +326,33 @@ test("it fails and says what is missing when the session does not come back or l
 	const l = nameless.run();
 	assert.equal(l.code, 1);
 	assert.match(l.err, new RegExp(`Missing: the name '${NAME}' \\(herdr agent rename ${PANE} ${NAME}\\); \\n`));
+});
+
+test("another conversation in the pane is a failure, whatever herdr reports, and gets none of the mail", async () => {
+	for (const oldCode of [false, true]) {
+		const o = fleet();
+		o.mail("claim", NAME);
+		fs.copyFileSync(o.session, `${o.T}/other.jsonl`);
+		o.touch("opens-other");
+		if (oldCode) o.touch("old-code");
+		o.touch("mail-on-quit");
+		const r = o.run(oldCode ? ["--old-code", NAME] : [NAME]);
+		assert.equal(r.code, 1, r.out);
+		assert.match(r.err, oldCode ? /Missing: the same session file \(not in pi's arguments\)/ : /Missing: the same session file \(pi opened .*other\.jsonl\)/);
+		assert.match(r.err, new RegExp(`resume by hand: .*mail is held until then: .*mail\\.sh claim ${NAME}`));
+		const box = path.join(o.state, "herr-nilsson/mail", NAME);
+		assert.equal(fs.readFileSync(`${box}/pane`, "utf8"), `restarting ${PANE}\n`);
+		await tick();
+		assert.equal(o.read("delivered.log"), "");
+	}
+});
+
+test("text left at the shell prompt is cleared before pi is started", () => {
+	const o = fleet();
+	assert.equal(o.run().code, 0);
+	const log = o.herdr();
+	const at = log.findIndex((l) => l.startsWith("agent start"));
+	assert.ok(at > 0 && log.slice(0, at).includes(`pane send-keys ${PANE} ctrl+u`), log.join("\n"));
 });
 
 test("a restarting mark refuses a second restart until it expires, as after a crash", () => {

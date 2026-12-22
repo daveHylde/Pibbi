@@ -12,6 +12,9 @@
 # already being restarted or, from the session itself, anything a restart would lose (running subagents, unsent editor
 # text, …; extensions/session-state.ts).
 #
+# The new pi has to be on the same session file, by its own word. Until then the session's inboxes hold their mail
+# (`restarting <pane>` in the box's pane file), and if another conversation came up they go on holding it.
+#
 # --drain writes pibbi/drain/<name>.json ({name, pid, sessionFile, since, expires, carryOn}): the session then starts
 # no new subagents (extensions/drain.ts). It is restarted once it publishes that it is safe; an open question or wizard
 # is waited for, never answered. After the restart it carries on by itself if it was busy. The mark is refreshed while
@@ -149,7 +152,8 @@ resume="cd $(printf '%q' "$cwd") && pi$(printf ' %q' ${shown[@]+"${shown[@]}"} -
 
 boxes=()
 for file in "$mail_root"/*/pane; do
-  [ -f "$file" ] && [ "$(cat "$file")" = "$pane" ] && boxes+=("$(basename "$(dirname "$file")")")
+  # "restarting <pane>" is left by a restart of this pane that did not come back.
+  [ -f "$file" ] && [[ $(cat "$file") == "$pane" || $(cat "$file") == "restarting $pane" ]] && boxes+=("$(basename "$(dirname "$file")")")
 done
 
 # herdr needs a name to start an agent; an unnamed session gets one for the start and loses it again after.
@@ -277,6 +281,12 @@ shell_back() { [ -z "$(pane_pi)" ]; }
 wait_for "$exit_wait" shell_back || fail "pane $pane did not return to its shell"
 
 start_pi() { started=$(herdr agent start "$start_name" --kind pi --pane "$pane" --timeout $((start_wait * 1000)) -- ${flags[@]+"${flags[@]}"} --session "$session" 2>&1); }
+# Until the new pi has proved to be on the same conversation, mail waits: another one in this pane must not read it.
+for box in ${boxes[@]+"${boxes[@]}"}; do
+  printf 'restarting %s\n' "$pane" >"$mail_root/$box/pane"
+done
+# Text already typed at the prompt would run in front of the start command, and herdr would still report success.
+herdr pane send-keys "$pane" ctrl+u >/dev/null 2>&1
 start_error=""
 if ! start_pi; then
   # The shell may not have shown its prompt yet. Only retry with no pi in the pane: a second start would type into it.
@@ -306,12 +316,21 @@ else
 fi
 if [ ${#missing[@]} -eq 0 ]; then
   published="$root/sessions/$(pane_pi).json"
+  # herdr reports the arguments it was asked to start with and may still hold the old pi's session, so ask the new pi.
   if wait_for "$check_wait" test -f "$published"; then
+    opened=$(jq -r .sessionFile "$published")
+    [ "$opened" = "$session" ] || missing+=("the same session file (pi opened $opened)")
     [ "$(jq -r .loaded "$published")" = "$(jq -r .installed "$published")" ] ||
       missing+=("the installed version (loaded $(jq -r .loaded "$published"), installed $(jq -r .installed "$published"))")
   else
     say "note: $label publishes no state (installed Pibbi too old?), so its version was not checked"
+    tr '\0' '\n' <"/proc/$(pane_pi)/cmdline" 2>/dev/null | grep -qxF -- "$session" || missing+=("the same session file (not in pi's arguments)")
   fi
+fi
+# Another conversation is open here: its mail stays held.
+if [[ ${missing[*]-} == *"the same session file"* ]] && [ -n "$(pane_pi)" ] && [ ${#boxes[@]} -gt 0 ]; then
+  resume+=" (mail is held until then: $mail_sh claim ${boxes[*]} in that pane)"
+  boxes=()
 fi
 for box in ${boxes[@]+"${boxes[@]}"}; do
   HERDR_PANE_ID=$pane bash "$mail_sh" claim "$box" && [ "$(cat "$mail_root/$box/pane")" = "$pane" ] || missing+=("the inbox $box (mail.sh claim $box in pane $pane)")
