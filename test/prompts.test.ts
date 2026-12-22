@@ -241,7 +241,7 @@ test("a grilled spec goes on plan unasked, by Priority, unless a standing order 
 // A repo's issue-tracker doc may declare a Priority field and issue types (WeAreWorkadvisor/jobbi#3061).
 test("herr-nilsson never asks for a Priority itself: the dispatcher's daily card does, and it orders plan by what the user set", () => {
 	const hn = HN();
-	assert.match(HN("work"), /\*\*Priority\*\*, only where the repo's issues have a Priority field\. It is the user's call, and you never ask for it: the dispatcher asks once a day, in one card in a tab of its own/);
+	assert.match(HN("work"), /\*\*Priority\*\*, only where the repo has a Priority field, on its issues or on its project board\. It is the user's call, and you never ask for it: the dispatcher asks once a day, in one card in a tab of its own/);
 	assert.doesNotMatch(hn, /Priority question|a second question beside it/);
 	assert.match(HN("work"), /`set --priority-at <HH:MM>`/);
 	assert.match(HN("mail"), /`#<n> not started: no Priority …`\*\* from the dispatcher: ask nothing and set nothing\. The user sets it, in the daily Priority card or on the board/);
@@ -260,6 +260,9 @@ test("the daily Priority card asks in cards of at most 12 questions, offers the 
 	assert.match(card, /"Leave unset" is always a choice/);
 	assert.match(card, /Set only what the user picked; every other issue stays unset and is asked again tomorrow/);
 	assert.doesNotMatch(card, /Urgent|High|Medium|\bLow\b/);
+	// A field of the project board (the card file's `field.project`) is set on the issue's item there.
+	assert.match(card, /`field.project`[^]*addProjectV2ItemById[^]*updateProjectV2ItemFieldValue/);
+	assert.match(card, /setIssueFieldValue/);
 });
 
 test("/triage sets the issue type a repo maps a category role to, in place of a category label", () => {
