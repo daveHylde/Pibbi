@@ -421,16 +421,18 @@ func TestPriorityBoardSessionCellAndTitles(t *testing.T) {
 }
 
 // i on a board line shows what its narrow cells leave out: the issue, each
-// session's name and tab, and the PR's number and state.
+// session's name (a tab without an agent: its ticket and title) and tab, and
+// the PR's number and state.
 func TestPriorityBoardFullText(t *testing.T) {
 	m := boardModel(t)
-	m.ov.tabs[""] = append(m.ov.tabs[""], nilsson.Tab{ID: "w:t6", Pos: 6, Label: "#3117 second look", Status: "working", Agents: []string{"x"}})
+	m.ov.tabs[""] = append(m.ov.tabs[""], nilsson.Tab{ID: "w:t6", Pos: 6, Label: "#3117 second look", Status: "working", Agents: []string{"x"}},
+		nilsson.Tab{ID: "w:t7", Pos: 7, Label: "#3117 by hand", Status: "working"})
 	m.w, m.h = 90, 40
 	m.ovRebuild()
 	selectRow(t, m, "#3117")
 	key(t, m, "i")
 	s := strings.Join(strings.Fields(strings.ReplaceAll(ansi.Strip(m.View()), "│", " ")), " ")
-	for _, want := range []string{"Priority board", "#3117 Keycloak admin apply", "spec3117-owner [4]", "x [6]", "#3205 CI ✗"} {
+	for _, want := range []string{"Priority board", "#3117 Keycloak admin apply", "spec3117-owner [4]", "x [6]", "#3117 by hand [7]", "#3205 CI ✗"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("full text lacks %q:\n%s", want, ansi.Strip(m.View()))
 		}
@@ -438,5 +440,25 @@ func TestPriorityBoardFullText(t *testing.T) {
 	key(t, m, "i")
 	if m.modal != nil {
 		t.Error("a key did not close the full text")
+	}
+}
+
+// The board line shows an issue's upcoming short; i and M give its full title.
+func TestPriorityBoardFullTextKeepsTheIssueTitle(t *testing.T) {
+	m := boardModel(t)
+	hn := claimBox(t, "herr-nilsson-r")
+	m.w, m.h = 90, 40
+	m.ovRebuild()
+	selectRow(t, m, "#3097 rw keys")
+	key(t, m, "i")
+	if s := ansi.Strip(m.View()); !strings.Contains(s, "#3097 Fresh rw keys") {
+		t.Errorf("full text lacks the title:\n%s", s)
+	}
+	key(t, m, "i")
+	key(t, m, "M")
+	key(t, m, "why?")
+	key(t, m, "ctrl+s")
+	if got := inbox(t, hn); !strings.Contains(got, "#3097 Fresh rw keys") {
+		t.Errorf("M lacks the title: %q", got)
 	}
 }

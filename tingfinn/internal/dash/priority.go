@@ -37,7 +37,8 @@ type boardLine struct {
 	mark   glyph  // ▶ when it waits on you
 	prefix string // tree branches, dimmed
 	n      int
-	title  string
+	title  string // as the line shows it: bd.title
+	whole  string // the forge's title, for i and M
 	open   bool
 	done   int
 	total  int
@@ -57,14 +58,10 @@ func progress(done, total int) string {
 // boardPR is open PR n's icon in the PR column, one cell wide: prGlyph's, but
 // "✓" (not "✔", which terminals draw wider) only when its CI passed and "·"
 // when no CI state is known; "?" when n is not an open PR (or not loaded yet).
-// It marks n shown.
 func boardPR(ps *prSet, n int) glyph {
 	p, ok := ps.open(n)
 	if !ok {
 		return glyph{"?", dim}
-	}
-	if ps.shown != nil {
-		ps.shown[n] = true
 	}
 	g := prGlyph(p, ps.queued[n])
 	if g.mark == "✔" {
@@ -243,7 +240,7 @@ func (bd *boardData) isActive(n int, seen map[int]bool) bool {
 // line is issue i's board line.
 func (bd *boardData) line(i *forge.Issue, prefix string) boardLine {
 	l := boardLine{r: ovRow{key: "board:" + strconv.Itoa(i.Number), issue: i.Number}, prefix: prefix, n: i.Number,
-		title: bd.title(i), open: i.Open, done: i.Done, total: i.Total, hint: bd.hint(i.Number)}
+		title: bd.title(i), whole: clean1(i.Title), open: i.Open, done: i.Done, total: i.Total, hint: bd.hint(i.Number)}
 	if ss := bd.sess[i.Number]; len(ss) > 0 {
 		l.sess = ss
 		r := ss[0].r
@@ -482,7 +479,7 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 		lead := orSpace(l.mark.mark) + " " + l.prefix + ref + " " + title
 		s := l.mark.st.Render(orSpace(l.mark.mark)) + " " + dim.Render(l.prefix) + refSt.Render(ref) + " " + titleStyle.Render(title)
 		s += strings.Repeat(" ", max(0, col-ansi.StringWidth(lead)))
-		full := [][2]string{{"task", ref + " " + l.title}}
+		full := [][2]string{{"task", ref + " " + l.whole}}
 		if progW > 0 {
 			c := progress(l.done, l.total)
 			if c != "" {
