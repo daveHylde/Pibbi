@@ -24,7 +24,7 @@ nobody else pushes to it or runs `gh pr update-branch` on it.
 
 Under `/herr-nilsson`, `ready-gate.sh [--yes] <N>` (beside this file, run from the repo's checkout) does step 1 and
 applies the run's merge mode, with no model: an implementation session runs it on its own PR, and tingfinn's `e` runs
-it with `--yes`, the user's override of the mode. It reads the mode from `merge_mode.mode` in the decisions file,
+it with `--yes`, the user's override of the mode and of a hold. It reads the mode from `merge_mode.mode` in the decisions file,
 `<agent dir>/herr-nilsson/<owner_repo>.decisions.json` (no file or no mode counts as `none`). It prints one line whose
 first word is the outcome, and exits with that outcome's code:
 
@@ -34,9 +34,10 @@ first word is the outcome, and exits with that outcome's code:
 | 1 | `not-ready #N: CI: …; <k> unresolved review threads` | `ci-green.sh` exits 1 (it names each failing, running or missing run) or a review thread is open | fix what it names, run the gate again |
 | 3 | `decide #N: …` | mode `none` (or unset), or `safe-only` and the PR touches a risky path | it mailed `herr-nilsson-<repo>` `decide: merge #N? …`; wait for the yes |
 | 4 | `verify #N: …` | `needs-human` on the PR, on its spec issue (branch `spec/<n>-…`) or on an issue it closes, whatever the mode, `--yes` included | run your verify round; nothing is queued |
-| 2 | (stderr) | bad arguments, or `gh` (in `ci-green.sh` too), the queue or the mail failed | |
+| 5 | `held #N: hold: <path globs> <reason>…` | the PR touches a path that a `- hold:` line in herr-nilsson's standing orders (`<owner_repo>.orders.md` beside the decisions file) names, whatever the mode, `--yes` excepted | nothing is queued: it waits until the hold is lifted, then run the gate again |
+| 2 | (stderr) | bad arguments, or `gh` (in `ci-green.sh` too), the queue or the mail failed, or the standing orders cannot be read | |
 
-Readiness is checked first, so `verify` and `decide` come only for a ready PR. `safe-only`'s risky paths are built in,
+Readiness is checked first, so `verify`, `held` and `decide` come only for a ready PR, in that order. `safe-only`'s risky paths are built in,
 with no per-repo override: migrations (`*migrat*`), CI config (`.github/`, `.gitlab-ci.yml`, `.circleci/`,
 `.buildkite/`, Azure Pipelines, Jenkinsfile), infra and deploy (`infra/`, `*deploy*`, Terraform, Bicep, `k8s/`,
 `helm/`, `charts/`, Dockerfiles, compose files), dependency manifests and lockfiles (npm, Bun, Yarn, pnpm, Go, Cargo,
