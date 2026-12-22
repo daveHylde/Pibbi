@@ -38,7 +38,7 @@
  * so the file typechecks without the host package installed.
  */
 
-import { activeProfile, tierChoices, type ResolvedProfile } from "./profile-config.ts";
+import { activeProfile, declaredTierChoice, DISPATCH_TIERS, type ResolvedProfile } from "./profile-config.ts";
 import { activeRole, ruleAllowed, type Role } from "./role-config.ts";
 
 interface ContextFile {
@@ -138,8 +138,8 @@ export const CORE_RULES: CoreRule[] = [
 		title: "Dispatch subagents on the least capable tier that fits",
 		markers: ["dispatch each subagent on the least capable tier that fits", "no other model pin unless the task demands that exact model"],
 		body: [
-			"Dispatch each subagent on the least capable tier that fits: cheap for routine work (status/CI checks, mail routing, codegen, renames, fixtures, Explore lookups, wizard runs), standard for tickets, strong for design, hard bugs and review.",
-			"A tier the profile sets → pass its `provider/model` from the tier line as `model`; unset → no override, inheriting the session's model and thinking.",
+			"Dispatch each subagent on the least capable tier that fits: cheap for routine work (status/CI checks, mail routing, codegen, renames, fixtures, Explore lookups, wizard runs), standard for tickets and fixes (`Implementer`, no `model`), strong for design, hard bugs and review.",
+			"A tier the profile sets → pass its tier-line `provider/model` as `model`; unset → inherit the session's model and thinking.",
 			"No other model pin unless the task demands that exact model, saying why; leave `model:`/`thinking:` unset in copied agent definitions.",
 		].join("\n"),
 	},
@@ -151,7 +151,7 @@ export const CORE_RULES: CoreRule[] = [
 		body: [
 			"Main owns decisions and writes the code; delegate reading and waiting, inlining only one targeted check.",
 			"Codebase questions or pre-edit orientation (references, consumers, patterns, rules) → one combined Explore brief stating breadth; web and long docs → Researcher; browser → Browser; hard bug → Diagnoser. Run independent readers in parallel.",
-			"General-purpose subagents only make small, fully specified mechanical writes (codegen, renames, fixtures) or `/implement-spec` tickets; one writer per change; open reading goes to Explore or Researcher.",
+			"General-purpose subagents only make small, fully specified mechanical writes; tickets go to `Implementer`; one writer per change; open reading goes to Explore or Researcher.",
 			"Finish a design still being shaped in main (one spec file) before building; then one fresh, non-fork agent gets only the spec path, never a resumed fork. A two-repo change: one agent builds the first repo, then ports it to the second. A mid-build requirement waits for the next batch unless it invalidates the current one.",
 			"Filter bulk output before reading; subagent reports ≤12 lines; verify a claim with one targeted check.",
 			"Run the repo's checks while working; the verify gate reviews at ship, then each fix made after that.",
@@ -290,8 +290,9 @@ export function disabledRuleGaps(settings: Record<string, unknown> | undefined, 
 export function dispatchTierLine(resolved: ResolvedProfile): string {
 	const profile = resolved.profile;
 	if (profile === undefined) return "";
-	const entries = tierChoices(profile).flatMap(({ tier, choice }) => {
-		if (choice === undefined || Object.keys(profile.tiers[tier] ?? {}).length === 0) return [];
+	const entries = DISPATCH_TIERS.flatMap((tier) => {
+		const choice = declaredTierChoice(profile, tier);
+		if (choice === undefined) return [];
 		const thinking = choice.thinkingLevel === undefined ? "" : ` (thinking ${choice.thinkingLevel})`;
 		return [`${tier} \`${choice.provider}/${choice.model}\`${thinking}`];
 	});

@@ -328,7 +328,7 @@ function stubHost(
 		setThinkingLevel: (level) => {
 			calls.thinkingLevel = level;
 		},
-		on: (event: "session_start", handler: (...args: any[]) => any) => {
+		on: (event: string, handler: (...args: any[]) => any) => {
 			handlers.set(event, handler);
 		},
 	};
