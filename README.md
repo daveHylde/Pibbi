@@ -1003,9 +1003,11 @@ ledger|orders <draft>` replaces one with a shorter text, moving every line it
 drops to an archive beside it first (`<owner_repo>.archive.md`,
 `<owner_repo>.orders.archive.md`), which is searched, never read whole.
 herr-nilsson's rules and pauses live in a standing orders file
-(`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that `capacity.sh`, and with
-it the dispatcher, holds on (`- pause:`), so a pause needs no mail. A spec you
-grilled starts by itself, in Priority order; `- hold-spec: #<n> <why>` there
+(`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that the dispatcher holds
+on (`- pause:`), so a pause needs no mail. The dispatcher starts work straight from GitHub, in the calculated order,
+while this machine has free slots, once you have approved the repo's first start
+list (`dispatch.sh --list` shows it, `--approve` approves). A spec you
+grilled starts by itself; `- hold-spec: #<n> <why>` there
 holds that one. An
 issue's Priority, for the dispatcher and the daily Priority card, is its issue
 field `Priority`, else the `Priority` field of its item on the repo's project
@@ -1315,8 +1317,8 @@ With herr-nilsson's dispatcher running, a retro also starts by itself
 (`scripts/retro-check.ts`). Each round it looks, without a model, for new
 friction in the usage stats: the same `bash` error twice (red tests, searches
 without matches, aborted commands and timeouts are none), or, looked at hourly,
-five failed gate rounds in one session. At most one run a day, and only when the
-capacity check allows: Sonnet proposes a change, Opus challenges its cause, size
+five failed gate rounds in one session. At most one run a day, and only with a free
+agent slot and no pause: Sonnet proposes a change, Opus challenges its cause, size
 and duplicates, at most two rounds, on the active profile's provider. An agreed
 suggestion reaches you as one yes or no card (`retro-card.md`); a yes makes a
 `ready-for-agent` issue in one of your repos under `~/repos`, which herr-nilsson

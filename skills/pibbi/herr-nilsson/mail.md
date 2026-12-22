@@ -9,7 +9,7 @@ A part of [herr-nilsson's skill](./SKILL.md): read it before you act on mail fro
 - **`stuck: …`**: answer what you can as a `decided:`; what needs the user → `ask the user: …` back to it; what needs a spec → a spec session.
 - **`done: …`**: tell the user in a few lines, unasked. Drop the item from `waiting` and, for a spec, from `plan`.
 - **`done: ask retro: …`** from the retro card (the dispatcher starts it for the automatic retro's suggestion; it mails `waiting:` first): a `plan add …` line in it is the user's yes, so run it (Files) and move the item to its Priority's place. Without one there is nothing to do.
-- **`#<n> not started: no Priority …`** from the dispatcher: ask nothing and set nothing. The user sets it, in the daily Priority card or on the board, and the next round starts it.
+- **`starting nothing new in <repo>: David has not approved its start list`** from the dispatcher: run `<herr-nilsson skill dir>/dispatch.sh --list` in the repo's checkout, show the user that list and ask one card: approve it? On their yes, and only then, run `dispatch.sh --approve` there; on a no, ask what should not start (`- hold-spec:`, or label it `on-hold`), then list again.
 - **A failed start** from the dispatcher (`could not start spec<n>-owner …`): it retries by itself; the same item failing twice → `incident:` to the user with its error.
 - **`merged #N`** for a PR you own: note it in the ledger. **`pulled #N`**: ask about it with the train's reason, your recommendation a ticket on `plan` that fixes it (Questions no session owns).
 - **`incident:`**: tell the user at once; what they must do goes to a card or wizard in the owning session's tab, or a new one (Questions no session owns), and onto `waiting`.

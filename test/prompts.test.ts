@@ -162,8 +162,8 @@ test("herr-nilsson researches exploratory questions in its own lane; only implem
 test("herr-nilsson is the user's PA and only orchestrator: sessions report straight to it, code runs the operations, and it does no work", () => {
 	const body = HN();
 	assert.match(HN("SKILL"), /You are the user's PA and their workspace: \*\*their way into the system\*\*, and its only standing orchestrator/);
-	assert.match(HN("SKILL"), /\*\*spec sessions\*\* .*\*\*implementation sessions\*\* \(one spec each, which the dispatcher starts from your `plan`\) and \*\*adopted sessions\*\*/);
-	assert.match(HN("SKILL"), /the \*\*dispatcher\*\* starts the work on `plan`, restarts dead sessions, fills the project board and asks for missing Priorities once a day, the \*\*ready gate\*\* applies the merge mode, the \*\*merge train\*\* lands PRs, and \*\*tingfinn\*\*/);
+	assert.match(HN("SKILL"), /\*\*spec sessions\*\* .*\*\*implementation sessions\*\* \(one spec or standalone ticket each, which the dispatcher starts in the calculated order\) and \*\*adopted sessions\*\*/);
+	assert.match(HN("SKILL"), /the \*\*dispatcher\*\* starts the work of the calculated order while slots are free, restarts dead sessions, fills the project board and asks for missing Priorities once a day, the \*\*ready gate\*\* applies the merge mode, the \*\*merge train\*\* lands PRs, and \*\*tingfinn\*\*/);
 	assert.match(HN("SKILL"), /\*\*You do no work yourself\*\*: no code, no grilling, no spec or ticket writing, no triage, no investigation of your own/);
 	assert.match(HN("SKILL"), /\*\*executive decisions\*\*: anything granting authority \(production, publishing, deleting data, access, spending money\)/);
 	assert.match(HN("SKILL"), /\*\*Sessions\*\* decide what is within their spec/);
@@ -225,12 +225,12 @@ test("herr-nilsson starts one spec session per grilling, never grills itself, an
 
 test("a grilled spec goes on plan unasked, by Priority, unless a standing order holds it; what stays the user's is listed", () => {
 	const hn = HN();
-	assert.match(HN("work"), /\*\*A grilled spec starts by itself\.\*\* On `spec #<n> ready`, add it to `plan` \(`plan add`, Files\), as `<title> \(#<n>\)` with a `short` of 1-3 words, at its Priority's place \(none yet → `upcoming`, Issues\), and never ask whether to start it: the grilling was the user's yes/);
+	assert.match(HN("work"), /\*\*A grilled spec starts by itself\.\*\* The dispatcher starts work straight from GitHub, not from `plan`: every `ready-for-agent` spec and standalone ticket, in the order `slots\.ts order` calculates \(Priority, blockers\), while this machine has free slots.*Never ask whether to start one: the grilling was the user\'s yes; the one thing you ask is the approval of a repo\'s start list, once/);
 	assert.match(HN("orders"), /To hold one spec, add `- hold-spec: #<n> <why>`/);
 	assert.match(HN("SKILL"), /production, money, access, deleting data, posting outside our repos \(publishing\), and changed scope/);
 	for (const old of [/starts unasked/, /start spec #<n>\?/, /then ask whether to start/, /once the user says yes/, /before you ask to start it/, /starts approved work/]) assert.doesNotMatch(hn, old);
-	assert.match(HN("work"), /A \*\*standalone ticket\*\* \(ready-for-agent, no parent spec\) needs no permission: add it to `plan` as you find it, in Priority order too/);
-	assert.match(HN("work"), /The dispatcher starts each `plan` item by its last `\(#<n>\)`, so the title may name other issues; an item without one is never started\. It does so while capacity\.sh says go, the item has a Priority \(Issues\) and no open issue blocks it \(`blocked_by`\), as an implementation session `spec<n>-owner` in a work tab of its own, labelled `#<n> <short>` \(the first 3 words of the title without a `short`\); you never start an implementation session or check capacity yourself/);
+	assert.match(HN("work"), /on `spec #<n> ready` add the spec \(`plan add`, Files\), as `<title> \(#<n>\)`, at its Priority\'s place \(none yet → `upcoming`, Issues\), and a standalone ticket as you find it/);
+	assert.match(HN("work"), /Dropping it cancels nothing: to cancel work, hold it \(`- hold-spec:`\) before it starts; once it has a session, close its issue \(and its PR\) on the user\'s word/);
 	assert.match(HN("work"), /\*\*Ready-for-agent issues are for `plan`\*\* \(the string `docs\/agents\/triage-labels\.md` maps the `triage` skill's roles to; `ready-for-agent` when the repo has no mapping\)/);
 	assert.match(HN("work"), /\*\*You take the user through every other open issue\*\*, in cards \(Questions no session owns\): needs-triage, needs-info, ready-for-human, unlabelled/);
 	assert.match(HN("work"), /\*\*Make it a spec\*\* → start a spec session for it/);
@@ -244,7 +244,7 @@ test("herr-nilsson never asks for a Priority itself: the dispatcher's daily card
 	assert.match(HN("work"), /\*\*Priority\*\*, only where the repo has a Priority field, on its issues or on its project board\. It is the user's call, and you never ask for it: the dispatcher asks once a day, in one card in a tab of its own/);
 	assert.doesNotMatch(hn, /Priority question|a second question beside it/);
 	assert.match(HN("work"), /`set --priority-at <HH:MM>`/);
-	assert.match(HN("mail"), /`#<n> not started: no Priority …`\*\* from the dispatcher: ask nothing and set nothing\. The user sets it, in the daily Priority card or on the board/);
+	assert.match(HN("mail"), /run `<herr-nilsson skill dir>\/dispatch\.sh --list` in the repo\'s checkout, show the user that list and ask one card: approve it\? On their yes, and only then, run `dispatch\.sh --approve`/);
 	assert.match(HN("work"), /When `spec #<n> ready <url> source #<i>` arrives, read issue `#<i>`'s Priority with the doc's read command and set the same on spec `#<n>` before you put it on `plan`; no source, or the source unset → leave the spec unset, never a guess/);
 	assert.match(HN("work"), /You order `plan` by Priority: Urgent, High, Medium, Low, then unset, oldest issue first within a level\. A spec's ticket the user put on `plan` by itself goes by the spec's Priority when it has none of its own\. Each time you add or drop an item, read every item's Priority again and sort the whole list/);
 	assert.match(HN("work"), /An issue made a spec goes into the kickoff as `source issue #<i>`/);
@@ -276,8 +276,8 @@ test("/triage sets the issue type a repo maps a category role to, in place of a 
 test("a ticket without a Priority is not put on plan, and a session that finds new work files a ticket and does not start it", () => {
 	const hn = HN();
 	assert.match(HN("work"), /\*\*Nothing starts without a Priority\*\*: put no ticket on `plan` that has none, its own or its parent spec's/);
-	assert.match(HN("work"), /add it to `plan` as you find it, in Priority order too, once it has a Priority where the repo's issues have the field \(Issues\)/);
-	assert.match(HN("mail"), /\*\*`#<n> not started: no Priority …`\*\* from the dispatcher: ask nothing and set nothing/);
+	assert.match(HN("work"), /A blocker, `on-hold`, a lock, a missing Priority where the repo has the field, a `- pause:` or `- hold-spec:` line \(Standing orders\) holds it/);
+	assert.match(HN("mail"), /run `<herr-nilsson skill dir>\/dispatch\.sh --list` in the repo\'s checkout, show the user that list and ask one card: approve it\? On their yes, and only then, run `dispatch\.sh --approve`/);
 	assert.match(HN("SKILL"), /New work it finds outside its spec it files as a ticket and does not start/);
 	assert.match(prompts().get("implement-spec")!.body, /\*\*New work\.\*\* [^\n]*file a ticket \(`gh issue create --label needs-triage`, no parent, no Priority\)[^\n]*do not start it/);
 });
@@ -353,7 +353,7 @@ test("herr-nilsson claims an inbox, keeps a slim ledger, writes the decisions fi
 	assert.match(HN("SKILL"), /\*\*The decisions file\*\* `<owner_repo>\.decisions\.json` .*: `goal`, `merge_mode`, `waiting`, `upcoming`, `plan`, `adopted`, `yours` \(the tabs the user marked theirs\), `capacity` and `priority_at`\. \*\*Change it only with the board commands\*\* \(Board commands\), never by editing the file: they and tingfinn's `t` take turns on its lock, so nobody's change is lost/);
 	assert.match(HN("board"), /When the user sets a cap on implementation sessions, `set --sessions-max <n>`: capacity\.sh reads it \(default 10\) and tingfinn's header shows it, so it outlives a tingfinn restart; only the user's word sets or changes it\./);
 	for (const cmd of ["waiting add", "waiting done", "waiting move", "plan add", "plan move", "plan drop", "upcoming add", "upcoming drop", "adopted add", "adopted drop", "yours add", "yours drop", "set ["]) assert.ok(body.includes("`" + cmd), `the skill lacks ${cmd}`);
-	assert.match(HN("work"), /Dropping it is how you cancel its session: once that session's agent is gone, the dispatcher restarts it only while its item is on `plan` or its spec PR \(`spec\/<n>-…`\) is open, and otherwise drops it from the sessions file\./);
+	assert.match(HN("work"), /Dropping it cancels nothing: to cancel work, hold it \(`- hold-spec:`\) before it starts; once it has a session, close its issue \(and its PR\) on the user's word, and the dispatcher drops the session when its agent is gone/);
 	assert.match(HN("SKILL"), /\*\*The sessions file\*\* `<owner_repo>\.sessions\.json`: .* The dispatcher alone writes it; you read it/);
 	assert.match(HN("SKILL"), /\*\*Context\.\*\* You have no handoff threshold: a long run compacts, at 80k tokens\. A compaction may drop this skill's text from your context: after one, re-read this file, the standing orders and the ledger, each in one `read`, before anything else \(Pibbi's inbox extension reminds you\), and nothing more/);
 	assert.doesNotMatch(body, /past ~40k|\/handoff-to|auto-handoff/);
@@ -1092,7 +1092,7 @@ test("every Pibbi skill's frontmatter is valid YAML, so pi loads the skill", asy
 test("herr-nilsson writes standing orders to a file capacity.sh holds on, instead of relaying each rule or pause", () => {
 	const hn = HN();
 	assert.match(HN("orders"), /The user's rules and a pause go in `<agent dir>\/herr-nilsson\/<owner_repo>\.orders\.md`, one `- rule: …` or `- pause: …` line each, never relayed one by one in a mail/);
-	assert.match(HN("orders"), /You are its only writer: capacity\.sh, and with it the dispatcher, holds all new work while a `- pause:` line stands/);
+	assert.match(HN("orders"), /You are its only writer: the dispatcher \(and capacity\.sh\) holds all new work while a `- pause:` line stands/);
 	assert.match(HN("mail"), /Batch every `decided:` you owe a session into one mail/);
 	assert.match(HN("mail"), /Send no mail for an acknowledgement or a status/);
 });
@@ -1103,7 +1103,7 @@ test("herr-nilsson marks an item next with the command tingfinn's n runs", () =>
 
 test("an order from herr-nilsson never lifts capacity.sh's holds, and a quota-failed session is unreachable", () => {
 	const hn = HN();
-	assert.match(HN("SKILL"), /A plan you offer \(a night plan, say\) describes priority only: never word it as lifting a hold or a limit, and say capacity\.sh paces it/);
+	assert.match(HN("SKILL"), /A plan you offer \(a night plan, say\) describes priority only: never word it as lifting a hold or a limit, and say the free slots pace it/);
 	assert.match(HN("mail"), /A session whose last run failed on the quota or a rate limit \(its pane screen shows it\) is unreachable: mail it nothing more, since a rate-limited agent cannot be steered, and put the order in `<owner_repo>\.orders\.md` or tell the user/);
 });
 

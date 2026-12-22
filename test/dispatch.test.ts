@@ -4,12 +4,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { startTime } from "../scripts/slots.ts";
 import { tmpDir } from "./sandbox.ts";
 
-// herr-nilsson's dispatch.sh, one round at a time (--once), with herdr, gh and capacity.sh faked on PATH and the
-// real mail.sh delivering into a temp state dir, where herr-nilsson's inbox is read back.
+// herr-nilsson's dispatch.sh, one round at a time (--once), with herdr and gh faked on PATH, the real slots.ts
+// (slots, order) behind it and the real mail.sh delivering into a temp state dir, where herr-nilsson's inbox is read back.
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.resolve(HERE, "../skills/pibbi/herr-nilsson/dispatch.sh");
+const SLOTS = path.resolve(HERE, "../scripts/slots.ts");
 const NILSSON = "herr-nilsson-x";
 
 type Agent = { name?: string; workspace_id?: string; tab_id?: string; pane_id?: string };
@@ -20,15 +22,20 @@ type Open = { n: number; title?: string; on?: string[]; priority?: boolean; pare
 // A linked project; `priority` is its Priority field's values, when it has one.
 type Project = { id: string; number?: number; closed?: boolean; priority?: string[] };
 type Pr = { number: number; headRefName: string; state: "OPEN" | "MERGED" | "CLOSED" };
+// An open issue as the order reads it: ready-for-agent unless `labels` says else; `tickets` are its open sub-issues.
+type Work = { n: number; title?: string; labels?: string[]; priority?: string; parent?: number; blockedBy?: number[]; tickets?: number[] };
 
 function org() {
 	const T = tmpDir("dispatch-");
 	const bin = path.join(T, "bin");
 	const repo = path.join(T, "repo");
 	const state = path.join(T, "state");
-	const board = path.join(T, "board");
-	for (const d of [bin, repo, board, path.join(state, "herr-nilsson", "mail", NILSSON, "new"), path.join(state, "herr-nilsson", "mail", NILSSON, "tmp"), path.join(state, "herr-nilsson", "mail", NILSSON, "cur")]) fs.mkdirSync(d, { recursive: true });
+	const agentDir = path.join(T, "agent");
+	const board = path.join(agentDir, "herr-nilsson");
+	const heavy = path.join(T, "heavy");
+	for (const d of [bin, repo, board, heavy, path.join(state, "slots"), path.join(state, "herr-nilsson", "dispatch"), path.join(state, "herr-nilsson", "mail", NILSSON, "new"), path.join(state, "herr-nilsson", "mail", NILSSON, "tmp"), path.join(state, "herr-nilsson", "mail", NILSSON, "cur")]) fs.mkdirSync(d, { recursive: true });
 	fs.writeFileSync(path.join(state, "herr-nilsson", "mail", NILSSON, "pane"), "w1:p1\n");
+	for (const args of [["init", "-q"], ["remote", "add", "origin", "https://github.com/o/x.git"]]) assert.equal(spawnSync("git", args, { cwd: repo }).status, 0);
 	const decisions = path.join(board, "o_x.decisions.json");
 	const sessions = path.join(board, "o_x.sessions.json");
 	const calls = path.join(T, "herdr.log");
@@ -40,7 +47,9 @@ case "$1 $2" in
   "workspace list") echo '{"result":{"workspaces":[{"workspace_id":"w1","label":"[1] X"},{"workspace_id":"w2","label":"other"}]}}' ;;
   "tab list") echo '{"result":{"tabs":[{"tab_id":"w1:t1","label":"[1] herr-nilsson-x"},{"tab_id":"w1:t3","label":"[3] kid tab"},{"tab_id":"w1:t4","label":"grill search"},{"tab_id":"w1:t5","label":"[5] spec12-owner"}]}}' ;;
   "tab create") printf '%s\\n' "$*" >>"${calls}"; echo '{"result":{"tab":{"tab_id":"w1:t9"},"root_pane":{"pane_id":"w1:p9"}}}' ;;
-  "agent start") printf '%s\\n' "$*" >>"${calls}"; [ -f "${T}/start-fail" ] && { echo "pane is not at a shell prompt" >&2; exit 1; }; true ;;
+  "agent start") printf '%s\\n' "$*" >>"${calls}"; [ -f "${T}/start-fail" ] && { echo "pane is not at a shell prompt" >&2; exit 1; }
+    # "slow-<name>" holds the start until the start of the name in it has begun, then fails it: serial starts never get there.
+    if [ -f "${T}/slow-$3" ]; then for _ in $(seq 100); do grep -q "^agent start $(cat "${T}/slow-$3") " "${calls}" && { echo "timed out waiting for a turn" >&2; exit 1; }; sleep 0.05; done; echo "the other starts did not begin" >&2; exit 1; fi; true ;;
   *) printf '%s\\n' "$*" >>"${calls}" ;;
 esac
 `,
@@ -50,36 +59,17 @@ esac
 printf '%s\\n' "$*" >>"${T}/gh.log"
 case "$1 $2" in
   "pr list") case "$*" in *"-R o/tools"*) cat "${T}/prs-tools.json" 2>/dev/null || echo "[]" ;; *) cat "${T}/prs.json" ;; esac ;;
-  "api graphql") # the board add and the sweep first, then the Priority query
+  "issue view") cat "${T}/issue-$3.json" 2>/dev/null || echo '{"state":"OPEN","labels":[]}' ;;
+  "api graphql") # the order's two queries first, then the board add and the sweep
     # GitHub refuses a query whose braces do not pair up, so the fake does too.
     for a in "$@"; do case "$a" in query=*) grep -o '[{}]' <<<"$a" | awk '{ d += $0 == "{" ? 1 : -1 } d < 0 { bad = 1 } END { exit bad || d != 0 }' || { echo "gh: Expected one of SCHEMA" >&2; exit 1; } ;; esac; done
     case "$*" in
-      *addProjectV2ItemById*) [ -f "${T}/add-fail" ] && grep -qw "content=I_$(cat "${T}/add-fail")" <<<"$*" && { echo "gh: was submitted too quickly" >&2; exit 1; }; echo '{}'; exit 0 ;;
-      *'issues(first:100'*) [ -f "${T}/sweep-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
-        cat "${T}/sweep.json" 2>/dev/null || echo '{"data":{"repository":{"issueFields":{"nodes":[]},"projectsV2":{"nodes":[]},"issues":{"nodes":[]}}}}'; exit 0 ;;
-    esac # the Priority query: one i<n> alias per issue, answered from priority.json (absent: no Priority field)
-    [ -f "${T}/priority-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
-    f=priority.json; case "$*" in *"name=tools"*) f=priority-tools.json ;; esac
-    p=$(cat "${T}/$f" 2>/dev/null || echo '{}')
-    out=$(jq -nc --arg q "$*" --argjson p "$p" '
-      def items($i): if $p.noItems then null else {pageInfo: {hasNextPage: ($p.more // false)}, nodes: [($i // {}) | to_entries[]
-        | {project: (if .key == "hidden" then null else {id: .key} end), fieldValueByName: (if .value then {name: .value} else null end)}]} end;
-      def issue($level; $on): {issueFieldValues: {nodes: (if $level then [{}, {field: {name: "Priority"}}] else [{}] end)}, projectItems: items($on)};
-      def project: {id, number, closed: (.closed // false), fields: (if .unread then null else {nodes: [{}, (if .priority then {name: "Priority"} else empty end)]} end)};
-      [$q | scan("i([0-9]+):issue")[0]] as $ns
-      | ([$ns[] | {key: "i\\(.)", value: (if . as $n | $p.missing // [] | index($n | tonumber) then null
-          else . as $n | issue($p.own[$n]; $p.items[$n]) + {parent: (if $p.parent[$n] != null then issue($p.parent[$n] | select(. != "") // null; $p.parentItems[$n]) else null end)} end)}]) as $issues
-      | {data: {repository: ({issueFields: {nodes: (if $p.field then [{name: "Priority"}, {}] else [{}] end)},
-            projectsV2: (if $p.noProjects then null else {nodes: [($p.projects // [])[] | if . == null then null else project end]} end)}
-          + (if $p.picked then {picked: ($p.picked | project)} else {} end) + ($issues | from_entries))}}
-        + (([$issues[] | select(.value == null) | {path: ["repository", .key], message: "Could not resolve to an Issue"}]
-          + [($p.errors // [])[] | {path: ["repository", "i\\(.)", "projectItems"], message: "Something went wrong"}]) | if . == [] then {} else {errors: .} end)')
-    echo "$out"
-    jq -e '.errors | not' <<<"$out" >/dev/null || { echo "gh: Could not resolve to an Issue" >&2; exit 1; } ;;
-  "api repos/{owner}/{repo}/issues/"*"/dependencies/blocked_by?per_page=100") n=\${2#*/issues/}; n=\${n%%/*}
-    [ -f "${T}/blockers-fail" ] && { echo "HTTP 502" >&2; exit 1; }
-    cat "${T}/blockers-$n.json" 2>/dev/null || echo "[]" ;;
-  "api repos/o/tools/issues/"*) n=\${2#*/issues/}; n=\${n%%/*}; cat "${T}/blockers-tools-$n.json" 2>/dev/null || echo "[]" ;;
+      *'blockedBy(first:50)'*) [ -f "${T}/work-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }; cat "${T}/work.json" ;;
+      *'query:"spec/"'*) cat "${T}/branches.json" ;;
+      *addProjectV2ItemById*) [ -f "${T}/add-fail" ] && grep -qw "content=I_$(cat "${T}/add-fail")" <<<"$*" && { echo "gh: was submitted too quickly" >&2; exit 1; }; echo '{}' ;;
+      *) [ -f "${T}/sweep-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
+        cat "${T}/sweep.json" 2>/dev/null || echo '{"data":{"repository":{"issueFields":{"nodes":[]},"projectsV2":{"nodes":[]},"issues":{"nodes":[]}}}}' ;;
+    esac ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o755 });
@@ -93,17 +83,38 @@ case $1 in
   repo-dir) [ -d "${T}/tools" ] && echo "${T}/tools" ;;
 esac
 `, { mode: 0o755 });
-	const capacity = path.join(T, "capacity.sh");
-	fs.writeFileSync(capacity, `#!/usr/bin/env bash\nv=$(cat "${T}/verdict"); echo "sessions 0/3 · verdict: $v"; [ "$v" = go ]\n`, { mode: 0o755 });
-	const set = (s: { agents?: Agent[]; prs?: Pr[]; verdict?: string; plan?: (string | { item: string; short?: string })[]; adopted?: Kid[]; kids?: Kid[]; owners?: Record<string, string> }) => {
+	const slotsFile = path.join(T, "machine.json");
+	// What this machine may run: free slots are all that decide.
+	const machine = (m: { spec?: number; agent?: number; heavy?: number; unfinishedSpecs?: number } = {}) => fs.writeFileSync(slotsFile, JSON.stringify({ spec: 5, agent: 12, heavy: 2, unfinishedSpecs: 10, ...m }));
+	const orders = path.join(board, "o_x.orders.md");
+	// The open issues and the spec branches, as the order reads them.
+	const work = (issues: Work[], { branches = [] as string[] } = {}) => {
+		const list = <T>(nodes: T[]) => ({ totalCount: nodes.length, nodes });
+		const labels = (i?: Work) => list((i?.labels ?? ["ready-for-agent"]).map((name) => ({ name })));
+		const values = (i?: Work) => list(i?.priority ? [{ name: i.priority, field: { name: "Priority" } }] : []);
+		const all: Work[] = [...issues, ...issues.flatMap((i) => (i.tickets ?? []).map((n) => ({ n, parent: i.n })))];
+		const by = new Map(all.map((i) => [i.n, i]));
+		const nodes = all.map((i) => ({
+			number: i.n,
+			title: i.title ?? `issue ${i.n}`,
+			createdAt: new Date(Date.UTC(2026, 0, 1) + i.n * 60_000).toISOString(),
+			labels: labels(i),
+			issueFieldValues: values(i),
+			projectItems: list([]),
+			parent: i.parent ? { number: i.parent, state: "OPEN", repository: { nameWithOwner: "o/x" }, labels: labels(by.get(i.parent)), issueFieldValues: values(by.get(i.parent)), projectItems: list([]) } : null,
+			blockedBy: list((i.blockedBy ?? []).map((number) => ({ number, state: "OPEN", repository: { nameWithOwner: "o/x" } }))),
+		}));
+		const page = (repository: object) => JSON.stringify([{ data: { repository } }]);
+		fs.writeFileSync(path.join(T, "work.json"), page({ nameWithOwner: "o/x", issueFields: { nodes: all.some((i) => i.priority) ? [{ name: "Priority" }] : [] }, projectsV2: list([]), issues: { pageInfo: { hasNextPage: false }, nodes } }));
+		fs.writeFileSync(path.join(T, "branches.json"), page({ refs: { pageInfo: { hasNextPage: false }, nodes: branches.map((name) => ({ name, all: { totalCount: 0 }, open: { totalCount: 0 } })) } }));
+	};
+	const set = (s: { agents?: Agent[]; prs?: Pr[]; adopted?: Kid[]; kids?: Kid[]; owners?: Record<string, string> }) => {
 		if (s.agents) fs.writeFileSync(path.join(T, "agents.json"), JSON.stringify({ result: { agents: s.agents.map((a) => ({ agent: "pi", workspace_id: "w1", tab_id: "w1:t3", pane_id: "w1:p3", ...a })) } }));
 		if (s.prs) fs.writeFileSync(path.join(T, "prs.json"), JSON.stringify(s.prs));
-		if (s.verdict) fs.writeFileSync(path.join(T, "verdict"), s.verdict);
-		if (s.plan || s.adopted)
-			fs.writeFileSync(decisions, JSON.stringify({ version: 1, repo: "o/x", merge_mode: { mode: "all", set_at: "2026-12-20" }, waiting: [], plan: (s.plan ?? []).map((p) => (typeof p === "string" ? { item: p } : p)), adopted: s.adopted ?? [] }));
+		if (s.adopted) fs.writeFileSync(decisions, JSON.stringify({ version: 1, repo: "o/x", waiting: [], plan: [], adopted: s.adopted }));
 		if (s.kids) fs.writeFileSync(sessions, `${JSON.stringify({ version: 1, repo: "o/x", updated_at: "2026-12-20T10:00:00Z", kids: s.kids, owners: s.owners ?? { "45": "spec7-owner" } }, null, 2)}\n`);
 	};
-	const env = () => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: state, DISPATCH_CAPACITY: capacity, DISPATCH_RETRO: retro, TZ: "UTC", DISPATCH_NOW: String(Date.parse(`${clock}Z`) / 1000) });
+	const env = () => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: state, XDG_CONFIG_HOME: path.join(T, "config"), PI_CODING_AGENT_DIR: agentDir, SLOTS_MACHINE_FILE: slotsFile, SLOTS_HEAVY_DIR: heavy, DISPATCH_RETRO: retro, TZ: "UTC", DISPATCH_NOW: String(Date.parse(`${clock}Z`) / 1000) });
 	const run = (args: string[] = ["--notify", NILSSON, "--decisions", decisions, "--sessions", sessions, "--once"]) => {
 		const r = spawnSync("bash", [SCRIPT, ...args], {
 			cwd: repo,
@@ -148,22 +159,39 @@ esac
 	const ghLog = () => (fs.existsSync(path.join(T, "gh.log")) ? fs.readFileSync(path.join(T, "gh.log"), "utf8") : "");
 	const added = () => [...ghLog().matchAll(/content=I_(\d+)/g)].map((m) => Number(m[1]));
 	const card = path.join(board, "o_x.priority-card.json");
-	set({ agents: [{ name: NILSSON, tab_id: "w1:t1", pane_id: "w1:p1" }], prs: [], verdict: "go", plan: [] });
-	// Every issue's Priority, for a repo that has the field: own and parent are {"<n>": "High"}, "" a parent without one.
-	const priority = (p: { field?: boolean; own?: Record<string, string>; parent?: Record<string, string>; missing?: number[]; projects?: (Project & { unread?: boolean } | null)[]; picked?: Project; items?: Record<string, Items>; parentItems?: Record<string, Items>; more?: boolean; noItems?: boolean; noProjects?: boolean; errors?: number[] }, file = "priority.json") => fs.writeFileSync(path.join(T, file), JSON.stringify({ field: true, ...p }));
-	const gh = () => (fs.existsSync(path.join(T, "gh.log")) ? fs.readFileSync(path.join(T, "gh.log"), "utf8").split("\n").filter((l) => l.startsWith("api ") && !l.includes("issues(first:100") && !l.includes("addProjectV2ItemById")) : []);
+	set({ agents: [{ name: NILSSON, tab_id: "w1:t1", pane_id: "w1:p1" }], prs: [] });
+	machine();
+	work([]);
+	// David's approval of the repo's start list, which the tests of the approval itself remove.
+	const approval = path.join(state, "herr-nilsson", "dispatch", "o_x.start-approved");
+	fs.writeFileSync(approval, "approved\n");
 	const started = () => herdr().filter((c) => c.startsWith("agent start")).map((c) => c.split(" ")[2]);
-	const asked = path.join(board, "o_x.unprioritized.json");
-	return { env, at, sweep, added, ghLog, card, priority, gh, started, asked, state, T, repo, sessions, decisions, set, run, herdr, inbox, read, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), ""), block: (n: number, blockers: { number: number; state: string }[]) => fs.writeFileSync(path.join(T, `blockers-${n}.json`), JSON.stringify(blockers)), failBlockers: () => fs.writeFileSync(path.join(T, "blockers-fail"), "") };
+	const slots = (...args: string[]) => spawnSync(process.execPath, ["--experimental-strip-types", SLOTS, ...args], { cwd: repo, env: env(), encoding: "utf8" });
+	const specSlots = () => {
+		const file = path.join(state, "slots", "specs.json");
+		return fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, "utf8")) as { spec: number }[]).map((h) => h.spec) : [];
+	};
+	// Every one of the machine's agent slots, held by this test's process.
+	const fillAgents = () => {
+		machine({ agent: 1 });
+		assert.equal(slots("claim", "agent", "--pid", String(process.pid), "--id", "full").status, 0);
+	};
+	const pause = () => fs.writeFileSync(orders, "- pause: the user said stop\n");
+	const issue = (n: number, i: { state?: string; labels?: string[] }) => fs.writeFileSync(path.join(T, `issue-${n}.json`), JSON.stringify({ state: i.state ?? "OPEN", labels: (i.labels ?? []).map((name) => ({ name })) }));
+	return { env, at, sweep, added, ghLog, card, started, state, T, repo, sessions, decisions, set, run, herdr, inbox, read, work, machine, orders, approval, slots, specSlots, fillAgents, pause, issue, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), "") };
 }
 
-test("dispatch.sh starts the next plan item on go: a tab labelled #<n> <short>, the agent, the kickoff, and it lists it in the sessions file", () => {
+const live = (...names: string[]) => [{ name: NILSSON, tab_id: "w1:t1" }, ...names.map((name) => ({ name, tab_id: "w1:t9" }))];
+const owners = (...n: number[]) => n.map((i) => `spec${i}-owner`);
+const args = (o: ReturnType<typeof org>, ...extra: string[]) => ["--notify", NILSSON, "--decisions", o.decisions, "--sessions", o.sessions, ...extra, "--once"];
+
+test("dispatch.sh starts a ready spec when a spec slot and an agent slot are free: a tab, the agent, the kickoff, a spec slot, the sessions file", () => {
 	const o = org();
-	o.set({ plan: [{ item: "Snapshot view (#12)", short: "Snapshot" }, "Search the archive by date (#14, parallel with #12)"] });
+	o.work([{ n: 12, title: "Snapshot view of the archive", tickets: [13] }]);
 	const r = o.run();
 	assert.equal(r.code, 0, r.err);
 	const calls = o.herdr();
-	assert.equal(calls[0], `tab create --workspace w1 --cwd ${o.repo} --label #12 Snapshot --no-focus`, "the plan item's short, the agent name unchanged");
+	assert.equal(calls[0], `tab create --workspace w1 --cwd ${o.repo} --label #12 Snapshot view of --no-focus`, "the title's first 3 words");
 	assert.equal(calls[1], "agent start spec12-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
 	assert.match(calls[2], /^agent prompt spec12-owner \/implement-spec 12 — started by the dispatcher for herr-nilsson-x: /);
 	assert.match(calls[2], /mail\.sh claim spec12-owner/);
@@ -171,123 +199,202 @@ test("dispatch.sh starts the next plan item on go: a tab labelled #<n> <short>, 
 	assert.match(calls[2], /a decision that is the user's you open yourself as a card \(ask_user_question\) in your own tab/);
 	assert.match(calls[2], /decide: is for what herr-nilsson-x can settle/);
 	assert.doesNotMatch(calls[2], /never ask the user/);
-	assert.equal(calls.length, 3, "one start a round");
+	assert.equal(calls.length, 3);
+	assert.deepEqual(o.specSlots(), [12]);
 	const s = o.read();
 	assert.equal(s.version, 1);
 	assert.equal(s.repo, "o/x");
-	assert.deepEqual(s.kids, [{ name: "spec12-owner", role: "implementation", issue: 12, title: "Snapshot view", tab: "#12 Snapshot", inbox: "spec12-owner", state: "working" }]);
+	assert.deepEqual(s.kids, [{ name: "spec12-owner", role: "implementation", issue: 12, title: "Snapshot view of the archive", tab: "#12 Snapshot view of", inbox: "spec12-owner", state: "working" }]);
 	assert.match(s.updated_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
 
-	// Next round the started item is live: it is not started again, and #14 goes next.
-	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec12-owner", tab_id: "w1:t9" }] });
+	o.set({ agents: live("spec12-owner") });
 	assert.equal(o.run().code, 0);
-	assert.equal(o.herdr().filter((c) => c.startsWith("agent start")).length, 2);
-	assert.equal(o.herdr().at(-2), "agent start spec14-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
-	assert.equal(o.herdr().at(-3), `tab create --workspace w1 --cwd ${o.repo} --label #14 Search the archive --no-focus`, "no short: the title's first 3 words");
-	assert.deepEqual(
-		o.read().kids.map((k: Kid) => [k.name, k.tab]),
-		[
-			["spec12-owner", "#12 Snapshot"],
-			["spec14-owner", "#14 Search the archive"],
-		],
-	);
+	assert.equal(o.herdr().length, 3, "a live one is not started again");
 	assert.deepEqual(o.inbox(), []);
+});
+
+test("dispatch.sh starts three ready specs into three free spec slots in one round, in the calculated order", () => {
+	const o = org();
+	o.machine({ spec: 3 });
+	o.work([
+		{ n: 12, priority: "Low", tickets: [13] },
+		{ n: 14, priority: "Urgent", tickets: [15] },
+		{ n: 16, priority: "High", tickets: [17] },
+		{ n: 18, priority: "Low", tickets: [19] },
+	]);
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.started().sort(), owners(12, 14, 16));
+	assert.deepEqual(o.specSlots(), [14, 16, 12], "claimed in the order's order");
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.issue), [14, 16, 12]);
+	assert.match(r.out, /o\/x#18 waits: no free spec slot/);
+});
+
+test("dispatch.sh starts no more than the free agent slots in one round, counting its own starts", () => {
+	const o = org();
+	o.machine({ agent: 3 });
+	assert.equal(o.slots("claim", "agent", "--pid", String(process.pid), "--id", "someone").status, 0);
+	o.work([{ n: 12, tickets: [13] }, { n: 14, tickets: [15] }, { n: 16 }]);
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started().sort(), owners(12, 14), "two of three slots are free");
+	assert.deepEqual(o.specSlots(), [12, 14], "no spec slot is taken for what does not start");
+});
+
+test("dispatch.sh starts nothing with no free agent slot, and no spec with no free spec slot, though a lone ticket needs none", () => {
+	const full = org();
+	full.fillAgents();
+	full.work([{ n: 12, tickets: [13] }, { n: 14 }]);
+	assert.equal(full.run().code, 0);
+	assert.deepEqual(full.herdr(), []);
+	assert.deepEqual(full.specSlots(), []);
+
+	const o = org();
+	o.machine({ spec: 1 });
+	fs.writeFileSync(path.join(o.state, "slots", "specs.json"), JSON.stringify([{ repo: "o/x", spec: 99, at: Date.now() }]));
+	o.work([{ n: 12, tickets: [13] }, { n: 14 }]);
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.match(r.out, /o\/x#12 waits: no free spec slot/);
+	assert.deepEqual(o.started(), owners(14), "#14 has no tickets: work of its own");
+	assert.deepEqual(o.specSlots(), [99]);
+});
+
+test("dispatch.sh starts a spec while a heavy job waits and every heavy slot is busy", async () => {
+	const o = org();
+	o.machine({ heavy: 1 });
+	const slot = path.join(o.T, "heavy", "slot.1");
+	fs.writeFileSync(slot, "");
+	const busy = spawn("flock", [slot, "sleep", "30"]);
+	try {
+		for (let i = 0; i < 100 && spawnSync("flock", ["-n", slot, "true"]).status === 0; i++) await new Promise((done) => setTimeout(done, 20));
+		const now = Date.now();
+		fs.writeFileSync(path.join(o.state, "slots", "line.json"), JSON.stringify([{ kind: "heavy", pid: process.pid, id: "h", start: startTime(process.pid), since: now, seen: now, who: "own" }]));
+		assert.match(o.slots("status").stdout, /heavy 1\/1/);
+		o.work([{ n: 12, tickets: [13] }]);
+		assert.equal(o.run().code, 0);
+		assert.deepEqual(o.started(), owners(12));
+	} finally {
+		busy.kill();
+	}
+});
+
+test("dispatch.sh starts a ready spec, never its ready tickets as sessions of their own", () => {
+	const o = org();
+	o.work([{ n: 12, tickets: [13, 14] }]);
+	assert.equal(o.run().code, 0);
+	o.set({ agents: live("spec12-owner") });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), owners(12));
+});
+
+test("dispatch.sh does not start an issue that waits: on-hold, blocked, held by a standing order, or without a Priority", () => {
+	const o = org();
+	o.work([
+		{ n: 12, priority: "High", labels: ["ready-for-agent", "on-hold"] },
+		{ n: 14, priority: "High", blockedBy: [12] },
+		{ n: 16, priority: "High" },
+		{ n: 18 },
+		{ n: 20, priority: "High" },
+	]);
+	fs.writeFileSync(o.orders, "- hold-spec: #16 waits for the new schema\n");
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), owners(20));
+	fs.rmSync(o.orders);
+	o.set({ agents: live("spec20-owner") });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), owners(20, 16));
+});
+
+test("dispatch.sh starts only unstarted work: not what has a spec branch, a session of that name, or a merged spec PR", () => {
+	const o = org();
+	o.work([{ n: 12 }, { n: 14 }, { n: 16 }, { n: 18 }], { branches: ["spec/12-begun"] });
+	o.set({ prs: [{ number: 40, headRefName: "spec/14-done", state: "MERGED" }], agents: live("spec16-owner") });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), owners(18));
+});
+
+test("dispatch.sh starts nothing new on a pause line, neither work, a card nor the retro, and still restarts a dead session", () => {
+	const o = org();
+	o.work([{ n: 12, tickets: [13] }, { n: 14 }]);
+	o.sweep({ issues: UNSET, values: VALUES });
+	fs.writeFileSync(path.join(o.T, "retro-verdict"), "card");
+	o.at("2026-12-22T10:00:00");
+	o.pause();
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.herdr(), []);
+	assert.deepEqual(o.specSlots(), []);
+	o.set({ kids: [{ name: "spec30-owner", role: "implementation", issue: 30, state: "working" }] });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), owners(30), "started work is not new work");
+	fs.rmSync(o.orders);
+	o.set({ agents: live("spec30-owner") });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started().sort(), [CARD, "ask-retro-x", ...owners(12, 14, 30)].sort());
+});
+
+test("dispatch.sh starts nothing whose order it cannot read, says why, and restarts a dead session all the same", () => {
+	const o = org();
+	o.work([{ n: 12 }]);
+	o.set({ kids: [{ name: "spec30-owner", role: "implementation", issue: 30, state: "working" }] });
+	fs.writeFileSync(path.join(o.T, "work-fail"), "");
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.match(r.out, /could not read the order: .*HTTP 502/);
+	assert.deepEqual(o.started(), owners(30));
+});
+
+test("dispatch.sh mails a failed start, gives its spec slot back and retries it later; the sessions file is rewritten whole", () => {
+	const o = org();
+	o.failStart();
+	o.work([{ n: 12, tickets: [13] }]);
+	o.set({ kids: [], prs: [{ number: 44, headRefName: "spec/7-snapshot", state: "OPEN" }] });
+	const ino = fs.statSync(o.sessions).ino;
+	assert.equal(o.run().code, 0);
+	const mail = o.inbox();
+	assert.equal(mail.length, 1);
+	assert.match(mail[0], /^from dispatcher: could not start spec12-owner for #12: agent start: pane is not at a shell prompt$/);
+	assert.ok(o.herdr().includes("tab close w1:t9"), "the half-made tab is closed");
+	assert.deepEqual(o.specSlots(), []);
+	assert.deepEqual(o.read().kids, []);
+	assert.ok(!fs.existsSync(o.decisions), "the dispatcher never writes the decisions file");
+	// The sessions file was untouched (nothing changed); a later change replaces it whole by rename.
+	assert.equal(fs.statSync(o.sessions).ino, ino);
+	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "grill-x", tab_id: "w1:t4" }] });
+	o.run();
+	assert.notEqual(fs.statSync(o.sessions).ino, ino);
+	assert.equal(o.inbox().length, 1, "a failed start is not retried, and mailed, every round");
+	fs.rmSync(path.join(o.T, "start-fail"));
+	o.at("2026-12-22T08:11:00");
+	o.run();
+	assert.deepEqual(o.started(), owners(12, 12));
+	assert.deepEqual(o.specSlots(), [12]);
+});
+
+test("dispatch.sh starts the round's sessions side by side: a slow, failing one neither blocks nor fails the others", () => {
+	const o = org();
+	o.work([{ n: 12, tickets: [13] }, { n: 14, tickets: [15] }]);
+	fs.writeFileSync(path.join(o.T, "slow-spec12-owner"), "spec14-owner");
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.match(o.inbox().join(), /could not start spec12-owner for #12: agent start: timed out waiting for a turn/);
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), owners(14));
+	assert.deepEqual(o.specSlots(), [14]);
 });
 
 test("dispatch.sh tells a new and a restarted session to read the standing orders first, naming the file before it exists too", () => {
 	const o = org();
-	const orders = o.decisions.replace(".decisions.json", ".orders.md").replaceAll(".", "\\.");
+	const orders = o.orders.replaceAll(".", "\\.");
 	const kickoff = () => o.herdr().filter((c) => c.startsWith("agent prompt")).at(-1)!;
-	const first = (n: number) => new RegExp(`^agent prompt spec${n}-owner .*: first read the standing orders in ${orders} if it exists \\([^)]*\\), then run \\S+/mail\\.sh claim spec${n}-owner`);
-	o.set({ plan: ["Snapshot view (#12)"] });
+	const first = new RegExp(`^agent prompt spec12-owner .*: first read the standing orders in ${orders} if it exists \\([^)]*\\), then run \\S+/mail\\.sh claim spec12-owner`);
+	o.work([{ n: 12 }]);
 	assert.equal(o.run().code, 0);
-	assert.match(kickoff(), first(12));
+	assert.match(kickoff(), first);
 	assert.equal(o.run().code, 0); // spec12-owner is not among the live agents: restarted
 	assert.equal(o.herdr().filter((c) => c.startsWith("agent prompt spec12-owner")).length, 2);
-	assert.match(kickoff(), first(12));
+	assert.match(kickoff(), first);
 });
 
-test("dispatch.sh takes a plan item's issue from its last (#<n>), not from an issue its title names", () => {
-	const o = org();
-	const started = () => o.herdr().filter((c) => c.startsWith("agent start")).map((c) => c.split(" ")[2]);
-	o.set({ plan: ["Follow-up to #9 without its own number", "Finish #11 after the cutover (#10) (#12, parallel with #13)"] });
-	assert.equal(o.run().code, 0);
-	assert.deepEqual(started(), ["spec12-owner"]);
-});
-
-test("dispatch.sh labels a tab #<n> alone with no short or title, and skips a short that is not a string", () => {
-	const o = org();
-	o.set({ kids: [{ name: "spec60-owner", role: "implementation", issue: 60, state: "working" }], prs: [{ number: 61, headRefName: "spec/60-x", state: "OPEN" }] });
-	assert.equal(o.run().code, 0);
-	assert.ok(o.herdr().includes(`tab create --workspace w1 --cwd ${o.repo} --label #60 --no-focus`), "no plan item, no title: the bare #<n>");
-	assert.equal(o.read().kids[0].tab, "#60");
-	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec60-owner" }] });
-	fs.writeFileSync(o.decisions, JSON.stringify({ version: 1, repo: "o/x", plan: [{ item: "Odd short here (#62)", short: 3 }] }));
-	assert.equal(o.run().code, 0);
-	assert.ok(o.herdr().includes(`tab create --workspace w1 --cwd ${o.repo} --label #62 Odd short here --no-focus`), "a number short is ignored: the title's words");
-});
-
-test("dispatch.sh skips a plan item with an open blocker for the next one, and starts it once its blockers close", () => {
-	const o = org();
-	const started = () => o.herdr().filter((c) => c.startsWith("agent start")).map((c) => c.split(" ")[2]);
-	o.set({ plan: ["Blocked (#12)", "Free (#14)"] });
-	o.block(12, [{ number: 11, state: "closed" }, { number: 14, state: "open" }]);
-	assert.equal(o.run().code, 0);
-	assert.deepEqual(started(), ["spec14-owner"]);
-
-	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec14-owner" }] });
-	assert.match(o.run().err, /#12 waits: blocked by #14\n/);
-	assert.deepEqual(started(), ["spec14-owner"], "only a blocked item is left: nothing starts");
-
-	o.block(12, [{ number: 11, state: "closed" }, { number: 14, state: "closed" }]);
-	assert.equal(o.run().code, 0);
-	assert.deepEqual(started(), ["spec14-owner", "spec12-owner"]);
-	assert.deepEqual(o.inbox(), []);
-});
-
-test("dispatch.sh starts no plan item whose blockers it cannot read, and restarts a dead session whatever blocks it", () => {
-	const o = org();
-	o.set({ plan: ["Search (#14)"] });
-	o.failBlockers();
-	const r = o.run();
-	assert.equal(r.code, 0);
-	assert.match(r.err, /could not read the blockers of #14: HTTP 502/);
-	fs.rmSync(path.join(o.T, "blockers-fail"));
-	fs.writeFileSync(path.join(o.T, "blockers-14.json"), "a warning, not JSON");
-	assert.match(o.run().err, /could not read the blockers of #14: a warning/);
-	assert.deepEqual(o.herdr(), []);
-	o.failBlockers();
-
-	o.set({ kids: [{ name: "spec14-owner", role: "implementation", issue: 14, state: "working" }] });
-	assert.equal(o.run().code, 0);
-	assert.ok(o.herdr().some((c) => c.startsWith("agent start spec14-owner")));
-});
-
-test("dispatch.sh starts no spec a `- hold-spec:` standing order names, takes the next one, and starts it once the line is gone", () => {
-	const o = org();
-	const orders = o.decisions.replace(".decisions.json", ".orders.md");
-	const started = () => o.herdr().filter((c) => c.startsWith("agent start ")).map((c) => c.split(" ")[2]);
-	o.set({ plan: ["Snapshot view (#12)", "Search (#14)"] });
-	fs.writeFileSync(orders, "- hold-spec: #12 waits for the new schema, see #14\n- hold-spec: #140 later\n");
-	assert.equal(o.run().code, 0);
-	assert.deepEqual(started(), ["spec14-owner"], "only the first number is held, and #140 is not #14");
-	fs.rmSync(orders);
-	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec14-owner" }] });
-	assert.equal(o.run().code, 0);
-	assert.deepEqual(started(), ["spec14-owner", "spec12-owner"]);
-});
-
-test("dispatch.sh holds on hold: nothing starts and the sessions file is unchanged", () => {
-	const o = org();
-	const kid = { name: "spec7-owner", role: "implementation", issue: 7, branch: "spec/7-snapshot", pr: 44, tab: "spec7-owner", inbox: "spec7-owner", state: "working" };
-	o.set({ verdict: "hold", plan: ["Search (#14)"], kids: [kid], owners: { "44": "spec7-owner" }, agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec7-owner" }], prs: [{ number: 44, headRefName: "spec/7-snapshot", state: "OPEN" }] });
-	const before = fs.readFileSync(o.sessions, "utf8");
-	assert.equal(o.run().code, 0);
-	assert.deepEqual(o.herdr(), []);
-	assert.equal(fs.readFileSync(o.sessions, "utf8"), before);
-});
-
-test("dispatch.sh restarts a dead session whose spec is unmerged, and drops one whose PR merged", () => {
+test("dispatch.sh restarts a dead session before new work, and drops one whose spec PR merged", () => {
 	const o = org();
 	o.set({
 		kids: [
@@ -298,24 +405,18 @@ test("dispatch.sh restarts a dead session whose spec is unmerged, and drops one 
 			{ number: 50, headRefName: "spec/12-snapshot-view", state: "OPEN" },
 			{ number: 44, headRefName: "spec/7-search", state: "MERGED" },
 		],
-		plan: ["Search (#7)", "Later (#20)"],
 	});
+	o.machine({ agent: 2 });
+	o.work([{ n: 20 }, { n: 22 }]);
 	assert.equal(o.run().code, 0);
 	const calls = o.herdr();
 	assert.equal(calls[0], "tab close w1:t5", "the dead session's old tab is closed first");
-	assert.match(calls[1], /^tab create .* --label #12 Snapshot view --no-focus$/, "relabelled from its title");
-	assert.equal(calls[2], "agent start spec12-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
-	assert.match(calls[3], /^agent prompt spec12-owner \/implement-spec 12 — /);
-	assert.equal(calls.length, 4, "the restart is this round's start");
-	assert.deepEqual(o.read().kids, [
-		{ name: "spec12-owner", role: "implementation", issue: 12, title: "Snapshot view", branch: "spec/12-snapshot-view", pr: 50, tab: "#12 Snapshot view", inbox: "spec12-owner", state: "working" },
-	]);
+	assert.deepEqual(o.started().sort(), owners(12, 20), "the restart takes one of the two free agent slots");
+	assert.ok(calls.some((c) => / --label #12 Snapshot view --no-focus$/.test(c)), "relabelled from its title");
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), owners(12, 20));
+	assert.deepEqual(o.read().kids[0], { name: "spec12-owner", role: "implementation", issue: 12, title: "Snapshot view", branch: "spec/12-snapshot-view", pr: 50, tab: "#12 Snapshot view", inbox: "spec12-owner", state: "working" });
 	// Each kid's PR is recorded in owners, so the train still finds who to tell "merged #N" once the kid is dropped.
 	assert.deepEqual(o.read().owners, { "45": "spec7-owner", "50": "spec12-owner", "44": "spec7-owner" }, "owners are kept, and kid PRs added");
-	// #7's spec merged: its plan item is not started again; #20 is.
-	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec12-owner" }] });
-	o.run();
-	assert.equal(o.herdr().at(-2), "agent start spec20-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
 });
 
 test("dispatch.sh records a kid's PR in owners without overriding an entry herr-nilsson set", () => {
@@ -326,53 +427,64 @@ test("dispatch.sh records a kid's PR in owners without overriding an entry herr-
 			{ name: "spec8-owner", role: "implementation", issue: 8, state: "working" },
 		],
 		owners: { "45": "herr-nilsson" },
-		agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec7-owner" }, { name: "spec8-owner" }],
+		agents: live("spec7-owner", "spec8-owner"),
 		prs: [
 			{ number: 44, headRefName: "spec/7-search", state: "OPEN" },
 			{ number: 45, headRefName: "spec/8-other", state: "OPEN" },
 		],
-		plan: ["Search (#7)", "Other (#8)"],
 	});
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(o.read().owners, { "44": "spec7-owner", "45": "herr-nilsson" });
 });
 
-test("dispatch.sh restarts a dead session with no spec PR only while its issue is on plan, and drops it once it is off", () => {
+test("dispatch.sh drops a dead session with no spec PR once its issue is closed, and holds it while the issue is on-hold or unreadable", () => {
 	const o = org();
 	o.set({
 		kids: [
-			{ name: "spec30-owner", role: "implementation", issue: 30, tab: "gone-tab", state: "working" },
+			{ name: "spec30-owner", role: "implementation", issue: 30, tab: "#30 Kept label", state: "working" },
 			{ name: "spec31-owner", role: "implementation", issue: 31, state: "working" },
+			{ name: "spec32-owner", role: "implementation", issue: 32, state: "working" },
+			{ name: "spec33-owner", role: "implementation", issue: 33, state: "working" },
 		],
-		plan: [{ item: "Planned (#31)", short: "" }],
 	});
+	o.issue(31, { state: "CLOSED" });
+	o.issue(32, { labels: ["ready-for-agent", "on-hold"] });
+	fs.writeFileSync(path.join(o.T, "issue-33.json"), "not JSON");
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.started(), owners(30));
+	assert.ok(o.herdr().some((c) => c.endsWith("--label #30 Kept label --no-focus")), "its own tab's label");
+	assert.match(r.out, /could not read #33, not restarting spec33-owner/);
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), owners(30, 32, 33));
+	o.issue(32, {});
+	o.set({ agents: live("spec30-owner") });
 	assert.equal(o.run().code, 0);
-	assert.deepEqual(
-		o.herdr().filter((c) => c.startsWith("agent start")),
-		["agent start spec31-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow"],
-		"#31 is on plan: restarted; #30 is not: never restarted",
-	);
-	assert.ok(!o.herdr().some((c) => c.startsWith("tab close")), "no tab labelled gone-tab: nothing to close");
-	assert.ok(o.herdr().some((c) => c.endsWith("--label #31 Planned --no-focus")), "relabelled from its plan item");
-	assert.deepEqual(
-		o.read().kids.map((k: Kid) => [k.name, k.tab]),
-		[["spec31-owner", "#31 Planned"]],
-		"#30 is dropped from the sessions file",
-	);
-	// herr-nilsson drops #31 from plan: the dead session is dropped too, not restarted.
-	o.set({ plan: [] });
-	assert.equal(o.run().code, 0);
-	assert.equal(o.herdr().filter((c) => c.startsWith("agent start")).length, 1);
-	assert.deepEqual(o.read().kids, []);
+	assert.deepEqual(o.started(), owners(30, 32), "off hold: it resumes");
+	assert.ok(o.herdr().some((c) => c.endsWith("--label #32 --no-focus")), "no label, no title: the bare #<n>");
 });
 
-test("dispatch.sh skips a plan entry with no string item, and still starts the next one", () => {
+test("dispatch.sh restarts another repo's session in that repo's checkout, judged by that repo's issue and PRs", () => {
 	const o = org();
-	fs.writeFileSync(o.decisions, JSON.stringify({ version: 1, repo: "o/x", plan: ["Bare (#40)", {}, { item: 41 }, { item: null }, { item: "Good (#42)" }] }));
-	const r = o.run();
-	assert.equal(r.code, 0, r.out + r.err);
-	assert.equal(o.herdr()[1], "agent start spec42-owner --kind pi --pane w1:p9 -- --mcp-project-servers allow");
-	assert.deepEqual(o.read().kids.map((k: Kid) => k.title), ["Good"]);
+	const other = path.join(o.T, "tools");
+	const kid = { name: "spec12-tools-owner", role: "implementation", issue: 12, repo: "o/tools", title: "Stale lock", state: "working" };
+	o.set({ kids: [kid], owners: {} });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), [], "no checkout of o/tools");
+	assert.match(o.inbox().join(), /could not start spec12-tools-owner .*no checkout of o\/tools/);
+	assert.match(o.ghLog(), /issue view 12 .*-R o\/tools|issue view 12 -R o\/tools/);
+
+	fs.mkdirSync(other);
+	fs.rmSync(path.join(o.state, "herr-nilsson", "dispatch", `${NILSSON}.failed`));
+	o.run();
+	assert.ok(o.herdr().includes(`tab create --workspace w1 --cwd ${other} --label #12 Stale lock --no-focus`));
+	assert.match(o.herdr().at(-1)!, /^agent prompt spec12-tools-owner \/implement-spec 12 — .*o\/tools#12.*mail\.sh claim spec12-tools-owner/);
+
+	// Its PR is that repo's: merged and the session gone, it is dropped, and never an owner entry of this repo's train.
+	fs.writeFileSync(path.join(o.T, "prs-tools.json"), JSON.stringify([{ number: 45, headRefName: "spec/12-lock", state: "MERGED" }]));
+	o.run();
+	assert.deepEqual(o.read().kids, []);
+	assert.equal(o.read().owners?.["45"], undefined);
+	assert.equal(o.started().length, 1);
 });
 
 test("dispatch.sh leaves an agent on neither board file to tingfinn, which owns the tabs: it mails nothing (#353)", () => {
@@ -388,7 +500,6 @@ test("dispatch.sh leaves an agent on neither board file to tingfinn, which owns 
 		],
 		adopted: [{ name: "kid-b", state: "working" }],
 		kids: [{ name: "spec7-owner", role: "implementation", issue: 7, state: "working" }],
-		verdict: "hold",
 	});
 	assert.equal(o.run().code, 0);
 	assert.equal(o.run().code, 0);
@@ -397,26 +508,55 @@ test("dispatch.sh leaves an agent on neither board file to tingfinn, which owns 
 	assert.deepEqual(o.read().kids.at(-1), { name: "grill-search", role: "spec", title: "search", tab: "grill search", state: "grilling" });
 });
 
-test("dispatch.sh mails a failed start and leaves the item on plan; the sessions file is rewritten whole", () => {
+test("dispatch.sh starts nothing new in a repo David has not approved, says so once, and still restarts a dead session", () => {
 	const o = org();
-	o.failStart();
-	o.set({ plan: ["Snapshot view (#12)"], kids: [], prs: [{ number: 44, headRefName: "spec/7-snapshot", state: "OPEN" }] });
-	const ino = fs.statSync(o.sessions).ino;
-	const decisions = fs.readFileSync(o.decisions, "utf8");
+	fs.rmSync(o.approval);
+	o.work([{ n: 12, tickets: [13] }]);
+	o.set({ kids: [{ name: "spec30-owner", role: "implementation", issue: 30, state: "working" }] });
 	assert.equal(o.run().code, 0);
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), owners(30, 30));
+	assert.deepEqual(o.specSlots(), []);
 	const mail = o.inbox();
-	assert.equal(mail.length, 1);
-	assert.match(mail[0], /^from dispatcher: could not start spec12-owner for #12: agent start: pane is not at a shell prompt$/);
-	assert.ok(o.herdr().includes("tab close w1:t9"), "the half-made tab is closed");
-	assert.deepEqual(o.read().kids, []);
-	assert.equal(fs.readFileSync(o.decisions, "utf8"), decisions, "the dispatcher never writes the decisions file");
-	// The sessions file was untouched (nothing changed); a later change replaces it whole by rename.
-	assert.equal(fs.statSync(o.sessions).ino, ino);
-	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "grill-x", tab_id: "w1:t4" }] });
-	o.run();
-	assert.notEqual(fs.statSync(o.sessions).ino, ino);
-	assert.deepEqual(fs.readdirSync(path.dirname(o.sessions)).sort(), ["o_x.decisions.json", "o_x.sessions.json"]);
-	assert.equal(o.inbox().length, 1, "a failed start is not retried, and mailed, every round");
+	assert.equal(mail.length, 1, mail.join("\n"));
+	assert.match(mail[0], /^from dispatcher: starting nothing new in o\/x: David has not approved its start list\. Show it with `\S+dispatch\.sh --list` and approve with `\S+dispatch\.sh --approve`, both in the repo's checkout/);
+});
+
+test("dispatch.sh --list prints what would start with the reason for each place and changes nothing; --approve lets it start", () => {
+	const o = org();
+	fs.rmSync(o.approval);
+	o.work([{ n: 12, title: "Snapshot", priority: "Low", tickets: [13] }, { n: 14, title: "Search", priority: "Urgent" }, { n: 16, title: "Held", priority: "Urgent", labels: ["ready-for-agent", "on-hold"] }, { n: 18, title: "Has a session", priority: "Urgent" }]);
+	o.set({ kids: [{ name: "spec18-owner", role: "implementation", issue: 18, state: "working" }] });
+	const before = fs.readFileSync(o.sessions, "utf8");
+	const listed = o.run(["--list"]);
+	assert.equal(listed.code, 0, listed.err);
+	assert.match(listed.out, /^What the dispatcher would start in o\/x.*\n 1\. #14 Search \(ticket of its own\) — Urgent · opened \d+ days ago\n 2\. #12 Snapshot \(spec, 1 open ticket\) — Low · opened \d+ days ago\nNot approved\. Approve with: \S+dispatch\.sh --approve\n$/);
+	assert.deepEqual(o.herdr(), []);
+	assert.deepEqual(o.specSlots(), []);
+	assert.deepEqual(o.inbox(), []);
+	assert.equal(fs.readFileSync(o.sessions, "utf8"), before);
+	assert.ok(!fs.existsSync(o.approval));
+
+	const approved = o.run(["--approve"]);
+	assert.equal(approved.code, 0, approved.err);
+	assert.match(approved.out, /1\. #14 Search.*\n 2\. #12 Snapshot/);
+	assert.match(approved.out, /Approved/);
+	assert.match(fs.readFileSync(o.approval, "utf8"), /#14 Search[\s\S]*#12 Snapshot/, "what was approved is kept");
+	assert.match(o.run(["--list"]).out, /Approved /);
+	o.set({ agents: live("spec18-owner") });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started().sort(), owners(12, 14));
+	assert.deepEqual(o.inbox(), []);
+});
+
+test("dispatch.sh --list and --approve approve nothing when they cannot read the order", () => {
+	const o = org();
+	fs.rmSync(o.approval);
+	fs.writeFileSync(path.join(o.T, "work-fail"), "");
+	for (const flag of ["--list", "--approve"]) assert.equal(o.run([flag]).code, 1, flag);
+	assert.ok(!fs.existsSync(o.approval));
+	fs.rmSync(path.join(o.T, "work-fail"));
+	assert.match(o.run(["--list"]).out, /nothing is ready to start/);
 });
 
 test("dispatch.sh refuses bad arguments with exit 2, and a second dispatcher for the same orchestrator with exit 3", () => {
@@ -431,187 +571,15 @@ test("dispatch.sh refuses bad arguments with exit 2, and a second dispatcher for
 	assert.equal(lock.status, 3, lock.stderr);
 });
 
-const NO_PRIORITY = (issues: string) => `from dispatcher: ${issues} not started: no Priority, its own or its parent spec's. The user sets it, in the daily Priority card or on the board, and the next round starts it`;
 const mails = (o: ReturnType<typeof org>) => o.inbox().map((m) => m.match(/from dispatcher: .*/)![0]);
 
-test("dispatch.sh starts plan items as before in a repo whose issues have no Priority field", () => {
+test("dispatch.sh's card leaves out an issue that inherits a Priority from the work it blocks", () => {
 	const o = org();
-	o.set({ plan: ["Snapshot view (#12)", "Search (#14)"] });
+	o.work([{ n: 2, labels: [] }, { n: 5, labels: [] }, { n: 8, priority: "High", blockedBy: [2] }]);
+	o.sweep({ issues: [{ n: 2 }, { n: 5 }], values: VALUES });
+	o.at("2026-12-22T10:00:00");
 	assert.equal(o.run().code, 0);
-	assert.deepEqual(o.started(), ["spec12-owner"]);
-	assert.deepEqual(o.inbox(), []);
-});
-
-test("dispatch.sh starts an issue with a Priority of its own or its parent spec's, and skips one with neither for the next", () => {
-	const o = org();
-	o.priority({ own: { "14": "Low" }, parent: { "12": "", "16": "Urgent" } });
-	o.set({ plan: ["Unset (#12)", "Own (#14)", "Parent's (#16)"] });
-	const r = o.run();
-	assert.equal(r.code, 0, r.err);
-	assert.match(r.out + r.err, /#12 waits: no Priority\n/);
-	assert.deepEqual(o.started(), ["spec14-owner"]);
-	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec14-owner" }] });
-	assert.equal(o.run().code, 0);
-	assert.deepEqual(o.started(), ["spec14-owner", "spec16-owner"]);
-});
-
-test("dispatch.sh mails herr-nilsson once per item without a Priority, across restarts, and again only once it had one and lost it", () => {
-	const o = org();
-	o.priority({});
-	o.set({ plan: ["Snapshot view (#12)", "Search (#14)"] });
-	assert.equal(o.run().code, 0);
-	assert.equal(o.run().code, 0); // a new process: what was mailed is on disk, beside the decisions file
-	assert.deepEqual(o.started(), []);
-	assert.deepEqual(mails(o), [NO_PRIORITY("#12, #14")]);
-	assert.deepEqual(JSON.parse(fs.readFileSync(o.asked, "utf8")), [12, 14]);
-
-	o.set({ plan: ["Snapshot view (#12)", "Search (#14)", "Later (#20)"] });
-	assert.equal(o.run().code, 0);
-	assert.deepEqual(mails(o), [NO_PRIORITY("#12, #14"), NO_PRIORITY("#20")], "only the new item");
-
-	// #14 gets one and starts in the next round; #12 gets one while capacity holds nothing back, then loses it.
-	o.priority({ own: { "14": "High" } });
-	assert.equal(o.run().code, 0);
-	assert.deepEqual(o.started(), ["spec14-owner"]);
-	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec14-owner" }] });
-	o.priority({ own: { "12": "High" }, missing: [20] });
-	o.block(12, [{ number: 1, state: "open" }]);
-	assert.equal(o.run().code, 0);
-	o.priority({});
-	assert.equal(o.run().code, 0);
-	assert.deepEqual(mails(o).slice(2), [NO_PRIORITY("#12")]);
-});
-
-test("dispatch.sh retries the Priority mail next round when it could not be sent", () => {
-	const o = org();
-	o.priority({});
-	o.set({ plan: ["Search (#14)"] });
-	const box = path.join(o.state, "herr-nilsson", "mail", NILSSON);
-	fs.rmdirSync(path.join(box, "tmp")); // the message cannot be written: mail.sh send fails
-	assert.match(o.run().out, /could not mail herr-nilsson-x/);
-	fs.mkdirSync(path.join(box, "tmp"));
-	assert.equal(o.run().code, 0);
-	assert.deepEqual(mails(o), [NO_PRIORITY("#14")]);
-});
-
-test("dispatch.sh starts nothing whose Priority it cannot read, says why, and mails no 'not set'", () => {
-	const o = org();
-	o.priority({ own: { "14": "High" } });
-	o.set({ plan: ["Search (#14)"] });
-	fs.writeFileSync(path.join(o.T, "priority-fail"), "");
-	const r = o.run();
-	assert.equal(r.code, 0);
-	assert.match(r.out + r.err, /could not read the Priority of the plan's issues: gh: HTTP 502/);
-	assert.deepEqual(o.started(), []);
-	assert.deepEqual(o.inbox(), []);
-	fs.rmSync(path.join(o.T, "priority-fail"));
-
-	// One issue unreadable: it alone waits.
-	o.priority({ own: { "14": "High" }, missing: [12] });
-	o.set({ plan: ["Gone (#12)", "Search (#14)"] });
-	const one = o.run();
-	assert.match(one.out + one.err, /could not read the Priority of #12: Could not resolve to an Issue/);
-	assert.deepEqual(o.started(), ["spec14-owner"]);
-	assert.deepEqual(o.inbox(), []);
-});
-
-test("dispatch.sh reads Priority in one call a round, only for items that could start, and not to restart a dead session", () => {
-	const o = org();
-	o.priority({});
-	o.set({ verdict: "hold", plan: ["Snapshot view (#12)", "Search (#14)"] });
-	o.run();
-	assert.deepEqual(o.gh(), [], "capacity holds: nothing is read");
-	o.set({ verdict: "go" });
-	o.run();
-	assert.equal(o.gh().length, 1, "one query for both, and no blockers of an item that cannot start");
-	o.set({ kids: [{ name: "spec12-owner", role: "implementation", issue: 12, state: "working" }] });
-	o.run();
-	assert.deepEqual(o.started(), ["spec12-owner"], "restarted without a Priority");
-	assert.equal(o.gh().length, 1);
-});
-
-const BOARD: Project = { id: "P_3", number: 3, priority: ["Now"] };
-
-test("dispatch.sh takes the Priority of an issue without the issue field from its item on the board, its parent's too", () => {
-	const o = org();
-	o.priority({ field: false, projects: [BOARD], parent: { "12": "", "16": "" }, items: { "12": { P_3: null }, "14": { P_3: "Now" } }, parentItems: { "16": { P_3: "Now" } } });
-	o.set({ plan: ["Unset (#12)", "Own (#14)", "Parent's (#16)"] });
-	const r = o.run();
-	assert.equal(r.code, 0, r.err);
-	assert.deepEqual(o.started(), ["spec14-owner"]);
-	assert.match(r.out + r.err, /#12 waits: no Priority\n/);
-	assert.deepEqual(mails(o), [NO_PRIORITY("#12")]);
-	o.set({ plan: ["Parent's (#16)"] });
-	o.run();
-	assert.deepEqual(o.started(), ["spec14-owner", "spec16-owner"]);
-	assert.match(o.ghLog(), /fieldValueByName\(name:"Priority"\)/);
-	assert.doesNotMatch(o.ghLog(), /field\(name:/, "a project is never asked for one field by name: its fields are listed");
-});
-
-test("dispatch.sh needs a Priority when the issue field or the board has it, and none when neither does", () => {
-	const neither = org();
-	neither.priority({ field: false, projects: [{ id: "P_3", number: 3 }] });
-	neither.set({ plan: ["Unset (#12)"] });
-	neither.run();
-	assert.deepEqual(neither.started(), ["spec12-owner"]);
-
-	// The issue field wins without a look at the board; a board without the field adds nothing.
-	const both = org();
-	both.priority({ projects: [{ id: "P_3", number: 3 }], own: { "14": "Low" } });
-	both.set({ plan: ["Unset (#12)", "Own (#14)"] });
-	both.run();
-	assert.deepEqual(both.started(), ["spec14-owner"]);
-	assert.deepEqual(mails(both), [NO_PRIORITY("#12")]);
-});
-
-test("dispatch.sh reads the lowest-numbered open linked board, else --project's, and another repo's own board", () => {
-	const o = org();
-	const projects = [{ id: "P_1", number: 1, closed: true, priority: ["Now"] }, BOARD, { id: "P_5", number: 5, priority: ["Now"] }];
-	const items = { "12": { P_1: "Now", P_3: null, P_5: "Now", P_7: "Now" } };
-	o.priority({ field: false, projects, items });
-	o.set({ plan: ["Snapshot (#12)"] });
-	o.run();
-	assert.deepEqual(o.started(), []);
-	o.priority({ field: false, projects, items, picked: { id: "P_7", number: 7, priority: ["Now"] } });
-	const args = (of: ReturnType<typeof org>) => ["--notify", NILSSON, "--decisions", of.decisions, "--sessions", of.sessions, "--project", "7", "--once"];
-	o.run(args(o));
-	assert.deepEqual(o.started(), ["spec12-owner"]);
-	assert.match(o.ghLog(), /picked:projectV2\(number:7\)/);
-
-	const other = org();
-	fs.mkdirSync(path.join(other.T, "tools"));
-	other.priority({ field: false, projects: [BOARD], picked: { id: "P_7", number: 7, priority: ["Now"] }, items: { "12": { P_9: "Now" } } }, "priority-tools.json");
-	other.set({ plan: ["Stale lock (#12 in o/tools)"] });
-	other.run(args(other));
-	assert.deepEqual(other.started(), [], "its item is not on the other repo's board P_3");
-	other.priority({ field: false, projects: [BOARD], items: { "12": { P_3: "Now" } } }, "priority-tools.json");
-	other.run(args(other));
-	assert.deepEqual(other.started(), ["spec12-tools-owner"]);
-	assert.doesNotMatch(other.ghLog().split("\n").filter((l) => l.includes("name=tools")).join("\n"), /picked:/);
-});
-
-test("dispatch.sh holds an item whose board or item it cannot read as unread, not unset", () => {
-	for (const [what, p] of [
-		["a project it cannot see", { projects: [null, BOARD] }],
-		["a board whose fields it cannot read", { projects: [{ ...BOARD, unread: true }] }],
-		["an item of a project it cannot see", { projects: [BOARD], items: { "12": { hidden: "Now" } } }],
-		["more items than were listed", { projects: [BOARD], more: true }],
-	] as const) {
-		const o = org();
-		o.priority({ field: false, ...(p as object) });
-		o.set({ plan: ["Snapshot (#12)"] });
-		const r = o.run();
-		assert.equal(r.code, 0, `${what}: ${r.err}`);
-		assert.match(r.out + r.err, /could not read the Priority of #12: /, what);
-		assert.deepEqual(o.started(), [], what);
-		assert.deepEqual(o.inbox(), [], what);
-	}
-	// A Priority the issue itself has needs no board.
-	const o = org();
-	o.priority({ projects: [null], own: { "12": "Low" } });
-	o.set({ plan: ["Snapshot (#12)"] });
-	o.run();
-	assert.deepEqual(o.started(), ["spec12-owner"]);
+	assert.deepEqual(JSON.parse(fs.readFileSync(o.card, "utf8")).issues.map((i: { number: number }) => i.number), [5]);
 });
 
 test("dispatch.sh's card covers a repo with only the project field, and names the board an answer is set on", () => {
@@ -632,29 +600,6 @@ test("dispatch.sh's card covers a repo with only the project field, and names th
 	assert.deepEqual(data.field.options.map((v: { id: string }) => v.id), ["O_Now", "O_Soon", "O_Someday"]);
 	assert.deepEqual(data.issues.map((i: { number: number }) => i.number), [2, 5], "#6 is unread, not unset");
 	assert.ok(o.herdr().some((c) => c.includes("The repo's Priority values: Now, Soon, Someday.")));
-});
-
-test("dispatch.sh reads an unanswered part of the board as unread, never as no Priority or none needed", () => {
-	const unread = (what: string, p: object, args: string[] = []) => {
-		const o = org();
-		o.priority({ field: false, ...p });
-		o.set({ plan: ["Snapshot (#12)"] });
-		const r = o.run(["--notify", NILSSON, "--decisions", o.decisions, "--sessions", o.sessions, ...args, "--once"]);
-		assert.match(r.out + r.err, /could not read the Priority of #12: /, what);
-		assert.deepEqual(o.started(), [], what);
-		assert.deepEqual(o.inbox(), [], what);
-	};
-	unread("an error on an issue GitHub still answered for", { projects: [BOARD], errors: [12] });
-	unread("--project's board is null", { projects: [BOARD] }, ["--project", "7"]);
-	unread("no list of projects", { noProjects: true });
-	unread("no list of the issue's items", { projects: [BOARD], noItems: true });
-
-	// A Priority that was read wins despite an error on its issue.
-	const o = org();
-	o.priority({ field: false, projects: [BOARD], items: { "12": { P_3: "Now" } }, errors: [12] });
-	o.set({ plan: ["Snapshot (#12)"] });
-	o.run();
-	assert.deepEqual(o.started(), ["spec12-owner"]);
 });
 
 test("dispatch.sh logs the issues the card cannot read, and leaves the day open until it has read them all", () => {
@@ -696,7 +641,7 @@ test("dispatch.sh logs unread issues once while they stay the same, not every ro
 	let out = "";
 	child.stdout.on("data", (d) => (out += d));
 	child.stderr.on("data", (d) => (out += d));
-	const rounds = () => o.ghLog().split("\n").filter((l) => l.includes("issues(first:100")).length;
+	const rounds = () => o.ghLog().split("\n").filter((l) => l.includes("issues(first:100") && l.includes("parent{number ...v}")).length;
 	try {
 		for (let i = 0; i < 200 && rounds() < 3; i++) await new Promise((done) => setTimeout(done, 50));
 	} finally {
@@ -727,7 +672,7 @@ test("dispatch.sh adds nothing in a repo with no open linked project, and uses t
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(o.added(), []);
 	o.sweep({ projects: P3, picked: "P_7", issues: [{ n: 2, on: ["P_3"] }, { n: 4, on: ["P_7"] }] });
-	assert.equal(o.run(["--notify", NILSSON, "--decisions", o.decisions, "--sessions", o.sessions, "--project", "7", "--once"]).code, 0);
+	assert.equal(o.run(args(o, "--project", "7")).code, 0);
 	assert.deepEqual(o.added(), [2]);
 	assert.match(o.ghLog(), /picked:projectV2\(number:7\)/);
 	assert.match(o.ghLog(), /-f project=P_7 /);
@@ -737,7 +682,7 @@ test("dispatch.sh logs a failed add and retries it later, and neither it nor a f
 	const o = org();
 	o.sweep({ projects: P3, issues: [{ n: 2 }, { n: 4 }] });
 	fs.writeFileSync(path.join(o.T, "add-fail"), "2");
-	o.set({ plan: ["Snapshot view (#12)"] });
+	o.work([{ n: 12 }]);
 	const r = o.run();
 	assert.equal(r.code, 0, r.err);
 	assert.match(r.out, /could not add #2 to the project board: gh: was submitted too quickly/);
@@ -753,7 +698,7 @@ test("dispatch.sh logs a failed add and retries it later, and neither it nor a f
 	assert.deepEqual(o.added(), [2, 4, 2]);
 
 	fs.writeFileSync(path.join(o.T, "sweep-fail"), "");
-	o.set({ plan: ["Snapshot view (#12)", "Search (#14)"] });
+	o.work([{ n: 12 }, { n: 14 }]);
 	const failed = o.run();
 	assert.equal(failed.code, 0);
 	assert.match(failed.out + failed.err, /could not read the open issues: gh: HTTP 502/);
@@ -813,7 +758,7 @@ test("dispatch.sh starts at most one card a day, across restarts, and none while
 test("dispatch.sh takes the card's time from the decisions file, and starts none when nothing is missing", () => {
 	const o = org();
 	o.sweep({ issues: UNSET, values: VALUES });
-	const time = (priority_at: string) => fs.writeFileSync(o.decisions, JSON.stringify({ version: 1, repo: "o/x", plan: [], priority_at }));
+	const time = (priority_at: string) => fs.writeFileSync(o.decisions, JSON.stringify({ version: 1, repo: "o/x", priority_at }));
 	time("14:30");
 	o.at("2026-12-22T14:29:00");
 	o.run();
@@ -841,17 +786,15 @@ test("dispatch.sh takes the card's time from the decisions file, and starts none
 	assert.deepEqual(none.herdr(), [], "no Priority field: no card");
 });
 
-test("dispatch.sh holds the card like any start: on a pause, and after the round's own start", () => {
+test("dispatch.sh holds the card like any start: until an agent slot is free", () => {
 	const o = org();
 	o.sweep({ issues: UNSET, values: VALUES });
 	o.at("2026-12-22T10:00:00");
-	o.set({ verdict: "hold" });
+	o.machine({ agent: 1 });
+	o.work([{ n: 14 }]);
 	o.run();
-	assert.deepEqual(o.herdr(), []);
-	o.set({ verdict: "go", kids: [{ name: "spec14-owner", role: "implementation", issue: 14, state: "working" }], plan: ["Search (#14)"] });
-	o.run();
-	assert.deepEqual(o.started(), ["spec14-owner"], "one start a round");
-	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec14-owner" }] });
+	assert.deepEqual(o.started(), ["spec14-owner"], "the round's start took the free agent slot");
+	o.set({ agents: live("spec14-owner") });
 	o.run();
 	assert.deepEqual(o.started(), ["spec14-owner", CARD]);
 });
@@ -873,19 +816,22 @@ test("dispatch.sh mails a failed card start and tries it again later the same da
 
 const retroCalls = (o: ReturnType<typeof org>, verb: string) => (fs.existsSync(path.join(o.T, "retro.log")) ? fs.readFileSync(path.join(o.T, "retro.log"), "utf8").split("\n").filter((l) => l.startsWith(`${verb} `)) : []);
 
-test("dispatch.sh runs the retro in the background on new friction, and only while the capacity check says go", async () => {
+test("dispatch.sh runs the retro in the background on new friction, and not while paused or with no free agent slot", async () => {
 	const o = org();
 	const state = o.decisions.replace(".decisions.json", ".retro.json");
 	o.run();
 	assert.deepEqual(retroCalls(o, "check"), [`check --state ${state}`]);
 	assert.deepEqual(retroCalls(o, "measure"), [`measure --state ${state}`]);
 	fs.writeFileSync(path.join(o.T, "retro-verdict"), "run");
-	o.set({ verdict: "hold" });
+	o.pause();
 	o.run();
-	o.set({ verdict: "go" });
+	o.fillAgents();
+	fs.rmSync(o.orders);
+	o.run();
+	o.machine();
 	o.run();
 	for (let i = 0; i < 100 && !retroCalls(o, "run").length; i++) await new Promise((done) => setTimeout(done, 50));
-	assert.deepEqual(retroCalls(o, "run"), [`run --state ${state} --checkout ${o.repo}`], "one run, none on hold");
+	assert.deepEqual(retroCalls(o, "run"), [`run --state ${state} --checkout ${o.repo}`], "one run, none while held");
 	assert.deepEqual(o.herdr(), [], "no tab for the models");
 });
 
@@ -902,10 +848,10 @@ test("dispatch.sh opens one retro card session for an agreed suggestion, and non
 	const o = org();
 	const state = o.decisions.replace(".decisions.json", ".retro.json");
 	fs.writeFileSync(path.join(o.T, "retro-verdict"), "card");
-	o.set({ verdict: "hold" });
+	o.pause();
 	o.run();
 	assert.deepEqual(o.herdr(), []);
-	o.set({ verdict: "go" });
+	fs.rmSync(o.orders);
 	assert.equal(o.run().code, 0);
 	const calls = o.herdr();
 	assert.equal(calls[0], `tab create --workspace w1 --cwd ${o.repo} --label ask retro --no-focus`);
@@ -918,38 +864,3 @@ test("dispatch.sh opens one retro card session for an agreed suggestion, and non
 	assert.equal(o.started().length, 1);
 });
 
-test("dispatch.sh starts a plan item of another repo in that repo's checkout, judged by that repo's blockers, Priority and PRs", () => {
-	const o = org();
-	const other = path.join(o.T, "tools");
-	o.set({ plan: ["Stale lock (#12 in o/tools)", "Snapshot (#12)"] });
-	const r = o.run();
-	assert.equal(r.code, 0, r.err);
-	assert.deepEqual(o.started(), [], "no checkout of o/tools yet");
-	assert.match(o.inbox().join(), /could not start spec12-tools-owner .*no checkout of o\/tools/);
-
-	fs.mkdirSync(other);
-	fs.rmSync(path.join(o.state, "herr-nilsson", "dispatch", `${NILSSON}.failed`));
-	fs.writeFileSync(path.join(o.T, "priority-tools.json"), JSON.stringify({ field: true }));
-	assert.match(o.run().out, /o\/tools#12 waits: no Priority/);
-	assert.deepEqual(o.started(), ["spec12-owner"], "the home #12 is another issue");
-
-	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec12-owner", tab_id: "w1:t9" }] });
-	fs.writeFileSync(path.join(o.T, "priority-tools.json"), JSON.stringify({ field: true, own: { "12": "High" } }));
-	fs.writeFileSync(path.join(o.T, "blockers-tools-12.json"), JSON.stringify([{ number: 3, state: "open" }]));
-	assert.match(o.run().err, /o\/tools#12 waits: blocked by #3/);
-	fs.rmSync(path.join(o.T, "blockers-tools-12.json"));
-	fs.writeFileSync(o.decisions.replace(".decisions.json", ".orders.md"), "- hold-spec: #12 this repo's, not the other's\n");
-	o.run();
-	assert.deepEqual(o.started(), ["spec12-owner", "spec12-tools-owner"]);
-	assert.ok(o.herdr().includes(`tab create --workspace w1 --cwd ${other} --label #12 Stale lock --no-focus`));
-	assert.match(o.herdr().at(-1)!, /^agent prompt spec12-tools-owner \/implement-spec 12 — .*o\/tools#12.*mail\.sh claim spec12-tools-owner/);
-	const kid = o.read().kids.find((k: Kid) => k.name === "spec12-tools-owner");
-	assert.equal(kid.repo, "o/tools");
-
-	// Its PR is that repo's: merged and the session gone, it is dropped, and never an owner entry of this repo's train.
-	fs.writeFileSync(path.join(o.T, "prs-tools.json"), JSON.stringify([{ number: 45, headRefName: "spec/12-lock", state: "MERGED" }]));
-	o.run();
-	assert.ok(!o.read().kids.some((k: Kid) => k.name === "spec12-tools-owner"));
-	assert.equal(o.read().owners?.["45"], undefined);
-	assert.equal(o.started().length, 2);
-});
