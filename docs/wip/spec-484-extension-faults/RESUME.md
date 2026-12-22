@@ -7,7 +7,7 @@ Started by the dispatcher for herr-nilsson-pibbi. Orders: `/home/david/.pi/agent
 ## State
 
 - Done: #427 (PR #492, merged on its own at herr-nilsson's order)
-- In progress: #431 (second fix round, bare values in compact JSON: Pibbi worktree `Pibbi.431-mask-closing-quote`, Clibbi worktree `/home/david/repos/clibbi.431-mask-output-secrets`, which needs its own PR)
+- Done: #431 (merged here; Clibbi half: `/home/david/repos/clibbi.431-mask-output-secrets`, second fix in, needs `verify_gate` and its own PR)
 - In progress: #435 (temp clone `/tmp/dotfiles-435.dIT8/dotfiles`, branch `435-ephemeral-transcripts`; review findings being fixed: 2.5 s wait, wiring test, docs. Then `verify_gate` there again, and it lands on dotfiles `main`)
 - Done: #349 (merged here; the weekly workflow closes the issue itself: no `Closes`)
 
