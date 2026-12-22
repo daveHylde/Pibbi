@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -930,10 +932,17 @@ func (f *fakeRunner) writes() []string {
 	return out
 }
 
-// drive runs cmd and feeds the messages it returns back into m, skipping ticks.
+// isTimer reports whether cmd only waits: a tea.Tick or a text cursor's blink.
+func isTimer(cmd tea.Cmd) bool {
+	name := runtime.FuncForPC(reflect.ValueOf(cmd).Pointer()).Name()
+	return strings.Contains(name, "bubbletea.Tick.") || strings.Contains(name, ".BlinkCmd.")
+}
+
+// drive runs cmd and feeds the messages it returns back into m, skipping timers.
+// Any other command gets time to finish, so a slow machine drops no message.
 func drive(t *testing.T, m *Model, cmd tea.Cmd) {
 	t.Helper()
-	if cmd == nil {
+	if cmd == nil || isTimer(cmd) {
 		return
 	}
 	ch := make(chan tea.Msg, 1)
@@ -941,8 +950,8 @@ func drive(t *testing.T, m *Model, cmd tea.Cmd) {
 	var msg tea.Msg
 	select {
 	case msg = <-ch:
-	case <-time.After(100 * time.Millisecond):
-		return
+	case <-time.After(10 * time.Second):
+		t.Fatalf("command %s did not finish", runtime.FuncForPC(reflect.ValueOf(cmd).Pointer()).Name())
 	}
 	switch msg := msg.(type) {
 	case tea.BatchMsg:
