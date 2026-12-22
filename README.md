@@ -51,11 +51,11 @@ and Pibbi leaves it alone.
 ## What Pibbi is opinionated about
 
 - **Change repositories in worktrees**, on a branch, never in the primary
-  checkout — one of ten shipped [core rules](#core-rules), each switchable.
+  checkout — one of eleven shipped [core rules](#core-rules), each switchable.
 - **Matt Pocock's engineering flow**, vendored: grill → spec → tickets →
   implement → review → retro, plus TDD, debugging and domain-modeling skills.
 - **The role decides the flow**: `developer` by default (the engineering chain,
-  all ten rules, LSP/DAP, jev), `designer` as the second preset.
+  all eleven rules, LSP/DAP, jev), `designer` as the second preset.
 - **Provider-agnostic**: Pibbi ships no provider of its own; profiles name
   the relays you already use, and account-bound providers stay in your own config.
 - **Subagents run on the least capable tier that fits**: cheap for routine
@@ -203,7 +203,7 @@ every run. Sections are mutated, not the whole prompt, so Pi patches only what
 changed and the prompt cache survives — and turning one rule off costs one
 section, not all of them.
 
-Exactly these ten rules ship. Nine are on by default and stay under 6000 B of
+Exactly these eleven rules ship. Ten are on by default and stay under 6000 B of
 always-on context (`test/core-rules.test.ts`); `retro-notes` is opt-in and adds
 one line. Your own `AGENTS.md` need hold only personal rules.
 
@@ -216,6 +216,7 @@ one line. Your own `AGENTS.md` need hold only personal rules.
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch each subagent on the least capable tier that fits — cheap for routine work, standard for tickets, strong for design, hard bugs and review; a tier the active profile sets is passed as the dispatch's model (the rule lists them), an unset one inherits the session; a ticket and its fixes go to `Implementer`, whose model code picks; pin another model only when the task demands that exact model. |
 | `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes and `Implementer` builds tickets, open reading goes to Explore or Researcher; a design still being shaped is finished in main first, then built once by one fresh agent given only the spec path (never a resumed fork), a two-repo change built in one repo and ported to the other, and a mid-build requirement queued for the next batch; run the repo's checks while working; the verify gate reviews at ship, then each fix made after that. |
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
+| `live-changes` | `pibbi_live` | A needed sequence is set at once as a blocked-by link or merge order, with its reason; mail only points to it. Right before a live change, blockers and locks are checked and its deletes previewed; anything the ticket or instruction does not name stops the session, and a missing preview is said first. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply; a `ready-for-agent` issue that turns human-only moves to `ready-for-human`. |
 | `smallest-change` | `pibbi_smallest_change` | Smallest complete change — no "for later" code; finish every caller, test and fixture it breaks; fix root causes once. |
 | `retro-notes` | `pibbi_retro_notes` | Opt-in, off by default: when the goal is done, or before a handoff, sweep once with `/retro note`; process improvements (rules, docs, checks, tooling) go to a retro note (a `needs-triage` issue), never a side PR or another issue (product bugs still get issues). Ships only with `"pibbi": { "retroNotes": true }` (agent or project settings; an old `{ "dir" }` object still counts); Clibbi injects the same line when `CLIBBI_RETRO_NOTES=1`. See [Retro notes](#retro-notes). |
@@ -263,8 +264,8 @@ Two presets ship, and `developer` is the default.
 
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
-| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all ten | icons, LSP, DAP, jev |
-| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `merge-train`, `wizard`, `grill-with-docs`, `domain-modeling`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
+| `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all eleven | icons, LSP, DAP, jev |
+| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `merge-train`, `wizard`, `grill-with-docs`, `domain-modeling`, `spec-branch`, `auto-handoff` | `user-input`, `output-style`, `live-changes` | icons |
 
 With `designer` as your role, tingfinn's Priority board shows only the issues
 labelled `design` (see `tingfinn/README.md`).
@@ -472,8 +473,8 @@ were.
 
 Subagents are specialists, so they get minimal context by default:
 
-- Core rules: only `worktree-changes`, `process-waits`, `user-input` and
-  `smallest-change`. The orchestration rules (`output-style`,
+- Core rules: only `worktree-changes`, `process-waits`, `user-input`,
+  `live-changes` and `smallest-change`. The orchestration rules (`output-style`,
   `subagent-dispatch`, `main-thread-writes`, `one-slice`, `human-steps`,
   `retro-notes`) are main's.
 - No Pi docs block and no memory policy; harness and memory questions are main's.
@@ -978,7 +979,8 @@ and `edit`/`write` outside `~/.pi/agent/herr-nilsson/`, and stops a bash command
 after 30 seconds, whatever timeout it asked for. He only orchestrates: long
 steps run in the background and mail him, other work goes to a subagent or a new
 session. After an `edit` or `write` of his ledger or standing orders, the result
-says what `pages.sh check` finds wrong with them. Other panes and his subagents
+says what `pages.sh check` finds wrong with them, a merge order or hold without a
+reason among it. Other panes and his subagents
 are untouched; files a bash command writes are not checked.
 
 ### Session inboxes
