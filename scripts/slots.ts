@@ -12,11 +12,14 @@
  * the holder releases it or its process ends, however it ends. Claiming a slot the holder has takes no second one.
  * The store, shared by every repo, is `${XDG_STATE_HOME:-~/.local/state}/slots/`; every change happens under its flock.
  *
+ * Heavy slots are not claimed here: they are the flocks dotfiles' `heavy` script takes, on `slot.<n>` in /run/heavy, or
+ * `${XDG_RUNTIME_DIR:-/run/user/<uid>}/heavy` without it (SLOTS_HEAVY_DIR names another folder). `status` counts them.
+ *
  * The numbers come from the machine file, `${XDG_CONFIG_HOME:-~/.config}/slots/<hostname>.json`, or the file
  * SLOTS_MACHINE_FILE names: {"spec": 10, "agent": 24, "heavy": 3, "unfinishedSpecs": 20}. No file: DEFAULTS.
  */
 import { spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 
@@ -81,6 +84,31 @@ function startTime(pid: number): string | undefined {
 
 const storeDir = (env: Env) => join(env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "slots");
 
+/**
+ * Heavy's lock files that a job holds. The lock tried is shared, so two counts never take each other for a job, and it
+ * is dropped at once: a waiting `heavy` that meets it looks again two seconds later.
+ */
+function busyHeavy(total: number, env: Env): number {
+	const runtime = join(env.XDG_RUNTIME_DIR || `/run/user/${process.getuid!()}`, "heavy");
+	const dir = env.SLOTS_HEAVY_DIR || (existsSync("/run/heavy") ? "/run/heavy" : runtime);
+	let busy = 0;
+	for (let n = 1; n <= total; n++) {
+		let file: number;
+		try {
+			file = openSync(join(dir, `slot.${n}`), "r");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue; // no job ever had this slot
+			throw error;
+		}
+		try {
+			if (spawnSync("flock", ["-n", "-s", "3"], { stdio: ["ignore", "ignore", "inherit", file] }).status !== 0) busy++;
+		} finally {
+			closeSync(file);
+		}
+	}
+	return busy;
+}
+
 /** The slots whose holder still runs. */
 function taken(env: Env): Slot[] {
 	let text: string;
@@ -136,7 +164,7 @@ export function status(env: Env = process.env): Status {
 	return {
 		spec: { used: used("spec"), total: total.spec },
 		agent: { used: used("agent"), total: total.agent },
-		heavy: { used: 0, total: total.heavy },
+		heavy: { used: busyHeavy(total.heavy, env), total: total.heavy },
 		unfinishedSpecs: { limit: total.unfinishedSpecs },
 	};
 }
