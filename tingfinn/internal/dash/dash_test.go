@@ -1106,50 +1106,25 @@ func TestQuitStopsTheTrainOnlyAfterAConfirmWhenPRsAreQueued(t *testing.T) {
 	}
 }
 
-// The dashboard's first card is herr-nilsson's capacity.sh, its loads as bars,
-// red on hold; the snapshot leads with its line. Without --capacity there is none.
-func TestDashCapacityLine(t *testing.T) {
+// The snapshot leads with capacity.sh's line, which the screen does not show;
+// without --capacity there is none.
+func TestSnapshotCapacityLine(t *testing.T) {
 	m, _, _ := overviewTest(t)
-	if strings.Contains(screenText(m), "CAPACITY") {
-		t.Errorf("capacity card without --capacity:\n%s", screenText(m))
-	}
 	m.CapacityScript = "cap.sh"
-	hold, usage := false, "unknown"
-	m.capacity = func(_ context.Context, script string) (string, bool, error) {
-		if hold {
-			return "heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)", true, nil
-		}
-		return "heavy 0/2 busy, 0 waiting · usage window " + usage + " · verdict: go", false, nil
-	}
-	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "CAPACITY  checking…") {
-		t.Errorf("no checking capacity card:\n%s", s)
+	m.capacity = func(context.Context, string) (string, bool, error) {
+		return "heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)", true, nil
 	}
 	drive(t, m, m.ovLoad(false, true))
-	if s := screenText(m); !strings.Contains(s, "CAPACITY  ● go") || !strings.Contains(s, "heavy ░░░░░░░ 0/2") {
-		t.Errorf("no capacity card:\n%s", s)
-	}
-	if s := screenText(m); !strings.Contains(s, "usage window unknown") {
-		t.Errorf("an unknown usage window is not shown:\n%s", s)
-	}
-	usage = "34%"
-	drive(t, m, m.ovLoad(false, true))
-	if s := screenText(m); !strings.Contains(s, "5h    ██░░░░░ 34%") {
-		t.Errorf("no usage window bar:\n%s", s)
-	}
-	hold = true
-	drive(t, m, m.ovLoad(false, true))
-	if r := screenText(m); !strings.Contains(r, "CAPACITY  ▲ hold") || !strings.Contains(r, "heavy ███████ 2/2 +1") || !strings.Contains(r, "hold (heavy line)") {
-		t.Errorf("first row = %s, want the hold card", r)
+	if s := screenText(m); strings.Contains(s, "CAPACITY") || strings.Contains(s, "verdict") {
+		t.Errorf("capacity on the screen:\n%s", s)
 	}
 	m2 := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
 	m2.herdr, m2.CapacityScript, m2.capacity = m.herdr, "cap.sh", m.capacity
 	if s := m2.Snapshot(); !strings.HasPrefix(s, "# tingfinn · o/r · herr-nilsson-r · session cap 10\ncapacity: heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)\n") {
 		t.Errorf("snapshot does not lead with the capacity line:\n%s", s)
 	}
-	m.capacity = func(context.Context, string) (string, bool, error) { return "", false, errors.New("boom") }
-	drive(t, m, m.ovLoad(false, true))
-	if s := screenText(m); !strings.Contains(s, "capacity: boom") {
+	m2.capacity = func(context.Context, string) (string, bool, error) { return "", false, errors.New("boom") }
+	if s := m2.Snapshot(); !strings.Contains(s, "capacity: boom") {
 		t.Errorf("capacity error not shown:\n%s", s)
 	}
 }
