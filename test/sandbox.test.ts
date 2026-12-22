@@ -23,7 +23,7 @@ test("a secret-like variable in the step helper's environment never reaches the 
 	const envFile = join(tmpDir("wizard-step-"), "new.env");
 	assert.equal(spawnSync("bash", [STEP, dir, "c", "true"], { env: planted() }).status, 0);
 	for (const [id, args, prompt, answer] of [
-		["h", ["--human", "Do it"], /done or fail: /, "done"],
+		["h", ["--interactive", "read -p 'code: ' c"], /code: /, "1"],
 		["s", ["--secret", "T", "--to", "cat"], /no echo\): /, "FAKE-value"],
 		["e", ["--secret", "T", "--to", `env:${envFile}`], /no echo\): /, "FAKE-value"],
 	] as const) {

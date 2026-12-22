@@ -6,6 +6,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { stripJuicesharp } from "./strip-juicesharp.ts";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { CENTER, ICON_COL, layout } from "../extensions/tool-rows-lib.ts";
 import { frameBand } from "../vendor/rpiv-ask-user-question/view/card-band.ts";
@@ -324,14 +325,7 @@ test("the question body is the whole list; its focus range spans the option's te
  * under node_modules; a load hook strips that package's types so the dialog loads here.
  */
 async function loadDialogView() {
-	const { registerHooks, stripTypeScriptTypes } = await import("node:module");
-	registerHooks({
-		load(url, context, nextLoad) {
-			if (!url.includes("/node_modules/@juicesharp/") || !url.endsWith(".ts")) return nextLoad(url, context);
-			const loaded = nextLoad(url, { ...context, format: "module" });
-			return { ...loaded, format: "module", source: stripTypeScriptTypes(String(loaded.source)) };
-		},
-	});
+	stripJuicesharp();
 	return (await import("../vendor/rpiv-ask-user-question/view/dialog-builder.ts")).DialogView;
 }
 
