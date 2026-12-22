@@ -53,8 +53,9 @@ open in #399.
 ## State
 
 - Landed: #409, #410, #411, #423, #422, #424
+- In progress: #412 (worktree `Pibbi.412-watcher-fixes-simple-cases`, subagent running)
 - In progress: #417 (worktree `Pibbi.417-readable-tool-errors`, subagent running)
-- Not started: #425, #426, #412, #413, #414, #415, #416, #418, #419 (in that order)
+- Not started: #425, #426, #413, #414, #415, #416, #418, #419 (in that order)
 
 ## Next
 
