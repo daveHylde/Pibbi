@@ -12,6 +12,8 @@ setup_train() {
   cat >"$T/bin/gh" <<'EOF'
 #!/bin/bash
 echo "$*" >>"$T/gh.log"
+# What the train had done by the time it read the noted PR.
+[ "$1 $2 $3" = "pr view 12" ] && { cp "$T/gh.log" "$T/gh-at-note.log"; cp "$T/state/merge-train/o_r/status.json" "$T/status-at-note.json" 2>/dev/null; }
 [ "$1 $2" = "pr list" ] && [ -f "$T/gh/fail-list" ] && exit 1
 [ "$1 $2" = "run list" ] && [ -f "$T/gh/fail-runs" ] && exit 1
 q=. f=""
@@ -414,4 +416,64 @@ test_keeps_a_note_it_cannot_check() {
   run_train
   noted || fail "dropped the note on a failed check"
   [ ! -e "$T/herdr.log" ] || fail "told: $(cat "$T/herdr.log")"
+}
+
+test_keeps_the_note_when_the_waiting_pr_cannot_be_read() {
+  waiting
+  view 9 MERGED
+  rm "$T/gh/view-12.json"
+  run_train
+  noted || fail "dropped the note on a failed read"
+  [ ! -e "$T/herdr.log" ] || fail "told: $(cat "$T/herdr.log")"
+}
+
+test_rechecks_noted_waits_after_the_rounds_landing_work() {
+  waiting
+  echo "[$(pr 5 BEHIND)]" >"$T/gh/prs.json"
+  run_train
+  grep -qx 'pr update-branch 5' "$T/gh-at-note.log" || fail "levelled after the notes: $(cat "$T/gh.log")"
+  [ "$(jq -c '[.queue[].pr]' "$T/status-at-note.json")" = '[5]' ] || fail "status written after the notes"
+}
+
+test_checks_a_noted_wait_cheaply() {
+  waiting
+  echo '- order: #9 #8 #12 live: prod' >"$T/agent/herr-nilsson/o_r.orders.md"
+  view 8 OPEN
+  checks 8 pass
+  run_train
+  grep -qE 'pr (view|checks) 8' "$T/gh.log" && fail "went past the first blocker: $(cat "$T/gh.log")"
+  [ "$(grep -c '^repo view' "$T/gh.log")" = 1 ] || fail "read the repo again: $(cat "$T/gh.log")"
+}
+
+cannot_check() { grep -c "#12: cannot check its merge order: .*$1" <<<"$OUT"; }
+
+test_logs_an_order_check_that_fails_once_per_error() {
+  waiting
+  rm "$T/gh/view-9.json"
+  run_train
+  [ "$(cannot_check 'cannot read #9')" = 1 ] || fail "not logged: $OUT"
+  run_train
+  [ "$(cannot_check '')" = 0 ] || fail "logged again: $OUT"
+  view 9 OPEN
+  rm "$T/gh/checks-9.json"
+  run_train
+  [ "$(cannot_check "cannot read #9's checks")" = 1 ] || fail "a new error not logged: $OUT"
+  checks 9 pass
+  run_train
+  checks_gone="$T/gh/checks-9.json"
+  rm "$checks_gone"
+  run_train
+  [ "$(cannot_check "cannot read #9's checks")" = 1 ] || fail "not logged after it had passed: $OUT"
+}
+
+test_only_a_checked_note_stays_fresh() {
+  waiting
+  local note=$T/state/merge-train/o_r/waiting-12
+  touch -d '1 hour ago' "$note"
+  rm "$T/gh/view-9.json"
+  run_train
+  [ -z "$(find "$note" -mmin -5)" ] || fail "freshened a note it could not check"
+  view 9 OPEN
+  run_train
+  [ -n "$(find "$note" -mmin -5)" ] || fail "a checked note went stale"
 }

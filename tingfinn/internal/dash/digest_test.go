@@ -526,6 +526,11 @@ func TestADigestSaysWhatASessionWaitsOn(t *testing.T) {
 			o.m.ov.prs = pr
 			note(t, o.m.docRepo(), 42, "after #9 (shares a.go)")
 		}, "PR #42: waits for its turn, after #9 (shares a.go)"},
+		"a merge order under mode none": {func(o *digestOrg, s *sessions.Session) {
+			o.m.ov.prs = []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", ChecksState: "pass"}}
+			o.m.ov.doc.MergeMode = nilsson.MergeMode{Mode: "none"}
+			note(t, o.m.docRepo(), 42, "after #9 (shares a.go)")
+		}, "PR #42: waits for its turn, after #9 (shares a.go)"},
 		"the user's own tab": {func(o *digestOrg, s *sessions.Session) { o.m.ov.doc.Yours = []string{s.Tab} }, "the user: it is their own tab"},
 		"an entry of upcoming that covers it": {func(o *digestOrg, s *sessions.Session) {
 			o.m.ov.doc.Upcoming = []nilsson.Upcoming{{Issue: 6, What: "#6 Login", Also: []int{7}, WaitsFor: "the schema"}}

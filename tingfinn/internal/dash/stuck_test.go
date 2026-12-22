@@ -484,6 +484,24 @@ func TestANotedMergeOrderWaitIsLegitimateOnlyWhileTheNoteExists(t *testing.T) {
 	}
 }
 
+// The train freshens a note each time it can check it: one nothing has checked
+// for 15 minutes is no wait that ends by itself.
+func TestANoteNothingChecksStopsBeingAWait(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	o := newOrg(t)
+	o.m.ov.prs = []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", ChecksState: "pass"}}
+	o.round.Sessions = []sessions.Session{worker("idle", o.now)}
+	path := note(t, "o/r", 42, "after #9 (shares a.go)")
+	o.after(0)
+	old := time.Now().Add(-16 * time.Minute)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if got := o.after(time.Hour); !strings.Contains(strings.Join(got, "\n"), "idle") {
+		t.Fatalf("not raised for a note 16 minutes old: %q", got)
+	}
+}
+
 // note writes the ready gate's note of pr's merge-order wait, as the gate does.
 func note(t *testing.T, repo string, pr int, after string) string {
 	t.Helper()

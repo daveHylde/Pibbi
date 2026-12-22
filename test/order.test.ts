@@ -13,7 +13,7 @@ const ORDER = path.resolve(HERE, "../skills/pibbi/merge-train/order.sh");
 const CASES = path.join(HERE, "order.cases.sh");
 const names = [...fs.readFileSync(CASES, "utf8").matchAll(/^(test_\w+)\(\) \{$/gm)].map((m) => m[1]);
 
-test("order cases are found", () => expect(names.length).toBe(14));
+test("order cases are found", () => expect(names.length).toBe(18));
 
 for (const name of names) {
 	test(name.slice(5).replaceAll("_", " "), () => {

@@ -145,3 +145,47 @@ test_a_pr_with_more_files_than_github_lists_cannot_be_judged() {
   run_order 12
   [ "$CODE" = 2 ] && [ -z "$OUT" ] || fail "exit $CODE, '$OUT'"
 }
+
+test_exits_2_on_bad_usage_or_outside_a_repo() {
+  setup_order
+  local args
+  for args in "" "x" "12 13" "--first" "--last 12"; do
+    run_order $args
+    [ "$CODE" = 2 ] && grep -q usage "$T/err" || fail "'$args': exit $CODE $(cat "$T/err")"
+  done
+  echo '{"nameWithOwner":""}' >"$T/gh/repo.json"
+  run_order 12
+  [ "$CODE" = 2 ] && grep -q 'not a GitHub repo checkout' "$T/err" || fail "no repo: exit $CODE $(cat "$T/err")"
+}
+
+test_exits_2_when_threads_or_issue_labels_cannot_be_read() {
+  setup_order
+  : >"$T/gh/fail-threads"
+  run_order 12
+  [ "$CODE" = 2 ] && [ -z "$OUT" ] && grep -q "review threads" "$T/err" || fail "threads: exit $CODE, '$OUT' $(cat "$T/err")"
+  rm "$T/gh/fail-threads"
+  : >"$T/gh/fail-issue"
+  edit_view 9 '.closingIssuesReferences = [{number: 3, repository: {name: "r", owner: {login: "o"}}}]'
+  run_order 12
+  [ "$CODE" = 2 ] && [ -z "$OUT" ] && grep -q "cannot read issue" "$T/err" || fail "labels: exit $CODE, '$OUT' $(cat "$T/err")"
+}
+
+test_first_stops_at_the_first_blocker() {
+  setup_order
+  earlier 8
+  orders '- order: #9 #8 #12'
+  says 'after #9 (shares src/a.ts), #8 (shares src/a.ts)'
+  : >"$T/gh.log"
+  run_order --first 12
+  [ "$CODE" = 0 ] && [ "$OUT" = 'after #9 (shares src/a.ts)' ] || fail "exit $CODE, '$OUT'"
+  grep -qE 'pr (view|checks) 8' "$T/gh.log" && fail "read #8: $(cat "$T/gh.log")"
+  true
+}
+
+test_passes_a_needs_human_pr_on_its_view_alone() {
+  setup_order
+  edit_view 9 '.labels = [{name: "needs-human"}]'
+  says ''
+  grep -qE 'pr checks 9|files' "$T/gh.log" && fail "read more than the view: $(cat "$T/gh.log")"
+  true
+}

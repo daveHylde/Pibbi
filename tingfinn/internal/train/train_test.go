@@ -124,7 +124,7 @@ func TestSlowsDownAfterRepeatedRefusals(t *testing.T) {
 		t.Errorf("reports = %q, want one pointing at the log", said)
 	}
 	d := s.downs()
-	if first, last := d[0], d[len(d)-1]; last.Why != "it refused to start" || last.Since != first.Since || time.Until(last.Next) < 50*time.Minute {
+	if first, last := d[0], d[len(d)-1]; last.Why != "it refused to start" || !last.NoRun || last.Since != first.Since || time.Until(last.Next) < 50*time.Minute {
 		t.Errorf("down = %+v", d)
 	}
 }

@@ -27,8 +27,8 @@ case "$1 $2" in
     f="view-$3.json" ;;
   "run list") [ -f "$T/gh/fail-runs" ] && exit 1; f=runs.json ;;
   "pr checks") [ -f "$T/gh/fail-checks" ] && exit 1; f="checks-$3.json" ;;
-  "api graphql") f=threads.json ;;
-  "issue view") f="issue-${other:+${other//\//_}-}$3.json" ;;
+  "api graphql") [ -f "$T/gh/fail-threads" ] && exit 1; f=threads.json ;;
+  "issue view") [ -f "$T/gh/fail-issue" ] && exit 1; f="issue-${other:+${other//\//_}-}$3.json" ;;
   "api --paginate")
     [ -f "$T/gh/fail-files" ] && exit 1
     n=${3#*/pulls/}
@@ -661,4 +661,63 @@ test_a_merge_order_that_cannot_be_judged_queues_nothing() {
   [ "$CODE" = 2 ] || fail "exit $CODE: $OUT"
   queued && fail "queued without knowing the order"
   true
+}
+
+# noted_before: a merge-order wait of #12 an earlier run noted
+noted_before() {
+  mkdir -p "$T/state/merge-train/o_r"
+  echo 'after #9 (shares docs/a.md)' >"$T/state/merge-train/o_r/waiting-12"
+}
+
+test_a_run_without_an_outcome_keeps_the_note() {
+  setup_gate
+  noted_before
+  : >"$T/gh/fail-view"
+  run_gate 12
+  [ "$CODE" = 2 ] && [ -n "$(note)" ] || fail "a failed run (exit $CODE) dropped the note"
+  rm "$T/gh/fail-view"
+  : >"$T/gh/fail-merge"
+  run_gate --yes 12
+  [ "$CODE" = 2 ] && [ -n "$(note)" ] || fail "a failed merge (exit $CODE) dropped the note"
+}
+
+test_a_yes_run_that_does_not_queue_keeps_the_note() {
+  setup_gate
+  noted_before
+  threads true false
+  run_gate --yes 12
+  [ "$CODE" = 1 ] && [ -n "$(note)" ] || fail "not-ready: exit $CODE, note '$(note)'"
+  threads true true
+  ready_pr 12 spec/7-thing needs-human
+  run_gate --yes 12
+  [ "$CODE" = 4 ] && [ -n "$(note)" ] || fail "verify: exit $CODE, note '$(note)'"
+}
+
+test_an_outcome_its_owner_saw_drops_the_note() {
+  setup_gate
+  noted_before
+  threads true false
+  run_gate 12
+  [ "$CODE" = 1 ] && [ -z "$(note)" ] || fail "not-ready: exit $CODE, note '$(note)'"
+  noted_before
+  threads true true
+  mode none
+  run_gate 12
+  [ "$CODE" = 3 ] && [ -z "$(note)" ] || fail "decide: exit $CODE, note '$(note)'"
+  noted_before
+  echo '- hold: docs/** wait' >"$T/agent/herr-nilsson/o_r.orders.md"
+  run_gate 12
+  [ "$CODE" = 5 ] && [ -z "$(note)" ] || fail "held: exit $CODE, note '$(note)'"
+  noted_before
+  ready_pr 12 spec/7-thing needs-human
+  run_gate 12
+  [ "$CODE" = 4 ] && [ -z "$(note)" ] || fail "verify: exit $CODE, note '$(note)'"
+}
+
+test_says_so_when_it_cannot_note_the_wait() {
+  setup_gate
+  ordered
+  mkdir -p "$T/state/merge-train/o_r/waiting-12"
+  run_gate 12
+  [ "$CODE" = 2 ] && [[ $OUT == *"cannot note #12's wait"* ]] || fail "exit $CODE: $OUT"
 }

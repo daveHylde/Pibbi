@@ -61,6 +61,12 @@ func TestSaysSinceWhenAndWhyTheTrainIsDown(t *testing.T) {
 	old := time.Date(2000, 1, 2, 3, 4, 0, 0, time.Local)
 	status(true, old, later)
 	shows("rebooted", "down since 2 Jan 03:04: the machine restarted")
+	// Its first start after a reboot runs nothing: the cause stays.
+	m.Update(TrainDown(train.Down{Why: "it refused to start", NoRun: true, Since: now, Next: now.Add(5 * time.Minute)}))
+	shows("refused after a reboot", "down since 2 Jan 03:04: the machine restarted; it refused to start", "next try "+m.clock(now.Add(5*time.Minute)))
+	status(false, now.Add(-time.Minute), later)
+	shows("refused after a stop", "down since "+m.clock(now.Add(-time.Minute))+": it refused to start")
+	m.Update(TrainDown(train.Down{}))
 	status(false, boot.Add(-time.Minute), later)
 	shows("stopped by the shutdown", "down since "+m.clock(boot.Add(-time.Minute))+": the machine restarted")
 	status(false, now, later)
