@@ -476,19 +476,21 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   sessions file's first, then the adopted ones (`adopted` in `snapshot`). `name` is its herdr agent name, `tab` its
   work tab's label, `inbox` its `mail.sh` inbox name, `state` where it stands. An implementation session the
   dispatcher started for a spec has `role: "implementation"`, `issue` the spec's number, `branch` the spec branch
-  and `pr` the spec PR. Its ticket subagents are its own business and not on the board. The daily Priority card's
+  and `pr` the spec PR (never a PR it opened for one ticket). Its ticket subagents are its own business and not on the board. The daily Priority card's
   session has `role: "ask"`, as has the automatic retro's card session. A session whose issue is another repo's has `repo`
   (`owner/name`): the board shows no issue or PR for it. A spec session started for a
   grilling (`grill-<slug>`) has `role: "spec"`, shown as `spec session` in `snapshot` and `spec:` before its title on
   the screen. An adopted session has no `role`. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch`, `tab`,
   `inbox` when unknown. The dispatcher adds an implementation session when it starts one (`tab` its `#<n> <short>` label, `inbox` its
-  name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR (recording the PR in `owners` unless it has an entry), and drops it once its agent is gone
+  name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR (recording in `owners`, unless the PR has an entry, that one, its other open `spec/<n>-…` PRs and the open PRs that work on its issue), and drops it once its agent is gone
   and the PR merged or closed, or with no spec PR its issue is closed (else it closes the old `tab` and restarts
   it, relabelled; with no spec PR, not while the issue is `on-hold`); it lists a live `grill-<slug>` agent in the repo's workspace as a spec session.
 - `yours`: labels of tabs you marked your own (a shell, an editor, your own session); owned, never unaccounted
   (Watch), matched on any machine without case. Optional.
 - `owners`: who holds a PR (a session's name, `"herr-nilsson"`), by PR number: herr-nilsson's entries for a PR no
-  session lists, and each kid's PR the dispatcher saw, kept after the kid is dropped. Optional.
+  session lists, and each kid's PR the dispatcher saw, kept after the kid is dropped. A kid's PRs are its spec PR, every
+  other open `spec/<n>-…` PR, and an open PR with no entry whose branch's number (`<n>-…`), that issue's parent, a closed
+  issue or that one's parent is the kid's `issue` (a PR for one ticket of its spec). Optional.
 
 ## Board commands
 

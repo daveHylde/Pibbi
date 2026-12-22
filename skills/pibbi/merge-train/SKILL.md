@@ -106,14 +106,16 @@ The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/sta
 ## 3. Act on its reports
 
 Reports arrive as messages `from merge-train (<repo>): …`, to the PR's owning session (the sessions file's `owners`,
-one naming herr-nilsson only after the sessions next, then its kid listing the PR or its branch, then the decisions file's `adopted`, then a `spec/<n>-…` branch's `spec<n>-owner`
-once it has claimed its inbox), else to `--notify`, else to `herr-nilsson-<repo>`: into the receiver's inbox (a session's `inbox`, else its `name`) when it has claimed one with herr-nilsson's `mail.sh claim`, else typed into its agent's pane (by its `name`) with `herdr agent prompt`. One refused while the receiver waits on its user is resent next round.
+one naming herr-nilsson only after the sessions next, then its kid listing the PR or its branch, then the decisions file's `adopted`, then the first
+`spec<n>-owner` that has claimed its inbox, `<n>` being the number in the PR's branch (`<n>-…`), that issue's parent, an issue the PR closes or that one's
+parent; GitHub is asked for the last three only when the branch's own number names no such session), else to `--notify`, else to `herr-nilsson-<repo>`: into the receiver's inbox (a session's `inbox`, else its `name`) when it has claimed one with herr-nilsson's `mail.sh claim`, else typed into its agent's pane (by its `name`) with `herdr agent prompt`. One refused while the receiver waits on its user is resent next round.
 
 - **your turn #N** (a PR the gate left `waiting`; at the end of each round the train runs `order.sh` for every note,
   stopping at its first blocker, and drops the note of a merged or closed PR): nothing is left to wait for, so its owner
   runs the gate again. Told once. A check that fails is logged in the train's log, once per error; a note not checked
   for 15 minutes is no longer a wait to tingfinn.
 - **merged #N**: the work is done. Close the author's session and `wt remove` its worktree (`-D` after a squash merge).
+  A spec session's PR for one of its tickets ends only that ticket: remove its worktree; the session goes on.
 - **pulled #N** (auto-merge is now off, the train has moved on to the next PR): hand the PR back to its author with the
   reason, who owns the branch again until they report it ready and you queue it again (step 1). The reasons:
   - a check failed twice on one head commit level with main (the train already reran the failed jobs once, so a

@@ -9,7 +9,10 @@
 # Run it from the repo's checkout (new tabs open there). Each round (every --interval seconds, default 300; --once runs
 # one round and exits 0, 1 when herdr, gh or a board file could not be read):
 #   - The sessions file is brought up to date: each implementation session gets its spec branch (`spec/<n>-…`) and PR,
-#     and the PR goes into `owners` (an entry there already stays), so the merge train still tells it once it is dropped.
+#     and the PR, and every other open `spec/<n>-…` PR, goes into `owners` (an entry there already stays), so the merge
+#     train still tells it once it is dropped. So does an open PR with no entry that works on the session's issue: its
+#     branch's number (`<n>-…`), that issue's parent, an issue it closes or that one's parent (merge-train/pr-lib.sh, one
+#     query for all such PRs; a failed one is logged). That leaves the session's `pr` and `branch` alone.
 #     One whose agent is gone is dropped when its PR merged or closed or, with no spec PR, its issue is closed; a herdr
 #     agent `grill-<slug>` in the repo's workspace (a spec session herr-nilsson started) is listed with `role: "spec"`
 #     while it lives.
@@ -68,6 +71,7 @@ mail=$here/mail.sh
 slots=$here/../../../scripts/slots.ts
 retro=${DISPATCH_RETRO:-$here/../../../scripts/retro-check.ts}
 retry=${DISPATCH_RETRY_S:-600}
+. "$here/../merge-train/pr-lib.sh"
 
 usage() {
   sed -n '6,7p' "$0" | sed 's/^# \{0,1\}//' >&2
@@ -331,12 +335,31 @@ round() {
         | if .tab == "" then del(.tab) else . end]) as $kids
     | {
         kids: $kids,
-        owned: [$seen[] | select(.pr and (.repo | not)) | {key: (.pr | tostring), value: .name}] | from_entries,
+        owned: ([$seen[] | select(.role == "implementation" and .issue and (.repo | not)) | . as $k | $prs[]
+            | select(.state == "OPEN" and (.headRefName | startswith("spec/\($k.issue)-"))) | {key: (.number | tostring), value: $k.name}]
+          + [$seen[] | select(.pr and (.repo | not)) | {key: (.pr | tostring), value: .name}]) | from_entries,
         restart: [$kids[] | select(.gone and (.held | not) and (id | IN($recent[]) | not))
           | {kind: "restart", n: .issue, repo: (.repo // ""), name, label: tablabel,
              oldtabs: (.tab as $l | [$tab | to_entries[] | select(.value == $l and $l != null) | .key
                | select(. as $id | [$here[].tab_id] | index($id) | not)])}]
       }') || { say "could not read the board"; return 1; }
+
+  # A session's PR for one ticket is on no spec branch of its own: the open PRs nobody owns are matched by their issues.
+  local unowned
+  mapfile -t unowned < <(jq -r --argjson prs "$prs" --argjson ses "${ses:-null}" '. as $b
+    | select(any(.kids[]; .role == "implementation" and .issue and (.repo | not)))
+    | $prs[] | select(.state == "OPEN") | (.number | tostring) as $n
+    | select(($b.owned | has($n)) or ($ses.owners // {} | has($n)) | not) | .number, .headRefName' <<<"$board")
+  if [ ${#unowned[@]} -gt 0 ]; then
+    if out=$(work_issues "${unowned[@]}" 2>"$state/$notify.gh-err"); then
+      board=$(jq -c --arg found "$out" '([.kids[] | select(.role == "implementation" and .issue and (.repo | not))
+          | {key: (.issue | tostring), value: .name}] | from_entries) as $by
+        | .owned += ([$found | split("\n")[] | split(" ") | .[0] as $pr | first(.[1:][] | $by[.] // empty) | {key: $pr, value: .}]
+          | from_entries)' <<<"$board") || return 1
+    else
+      say "could not look up the issues of the open PRs: $(cat "$state/$notify.gh-err")"
+    fi
+  fi
 
   # What starts this round: every dead session, then new work in the calculated order while slots are free.
   mapfile -t starts < <(jq -c '.restart[]' <<<"$board")

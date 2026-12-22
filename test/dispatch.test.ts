@@ -15,7 +15,7 @@ const SLOTS = path.resolve(HERE, "../scripts/slots.ts");
 const NILSSON = "herr-nilsson-x";
 
 type Agent = { name?: string; workspace_id?: string; tab_id?: string; pane_id?: string };
-type Kid = { name: string; role?: string; issue?: number; branch?: string; pr?: number; tab?: string; inbox?: string; title?: string; state: string };
+type Kid = { name: string; role?: string; repo?: string; issue?: number; branch?: string; pr?: number; tab?: string; inbox?: string; title?: string; state: string };
 // `items` and `parentItems`: the issue's (its parent's) items by project, each with its Priority on that board or null.
 type Items = Record<string, string | null>;
 type Open = { n: number; title?: string; on?: string[]; priority?: boolean; parent?: number; parentPriority?: boolean; items?: Items; parentItems?: Items };
@@ -69,8 +69,8 @@ case "$1 $2" in
       *'blockedBy(first:50)'*) [ -f "${T}/work-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }; cat "${T}/work.json" ;;
       *'query:"spec/"'*) cat "${T}/branches.json" ;;
       *'closingIssuesReferences(first:20){nodes{number parent'*) # GitHub: an alias that is no issue is null, with the data and exit 1
-        [ -f "\${T}/issues.json" ] || { echo "gh: HTTP 502" >&2; exit 1; }; cat "\${T}/issues.json"
-        if grep -q ':null' "\${T}/issues.json"; then echo "gh: Could not resolve to an Issue" >&2; exit 1; fi ;;
+        [ -f "${T}/issues.json" ] || { echo "gh: HTTP 502" >&2; exit 1; }; cat "${T}/issues.json"
+        if grep -q ':null' "${T}/issues.json"; then echo "gh: Could not resolve to an Issue" >&2; exit 1; fi ;;
       *addProjectV2ItemById*) [ -f "${T}/add-fail" ] && grep -qw "content=I_$(cat "${T}/add-fail")" <<<"$*" && { echo "gh: was submitted too quickly" >&2; exit 1; }; echo '{}' ;;
       *) [ -f "${T}/sweep-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
         cat "${T}/sweep.json" 2>/dev/null || echo '{"data":{"repository":{"issueFields":{"nodes":[]},"projectsV2":{"nodes":[]},"issues":{"nodes":[]}}}}' ;;
@@ -190,7 +190,7 @@ esac
 		const nodes = Object.entries(aliases).map(([alias, i]) => [alias, !i ? null : alias.startsWith("p") ? { closingIssuesReferences: { nodes: (i.closes ?? []).map(([n, parent]) => issue(n, parent)) } } : issue(Number(alias.slice(1)), i.parent)]);
 		fs.writeFileSync(path.join(T, "issues.json"), JSON.stringify({ data: { repository: Object.fromEntries(nodes) } }));
 	};
-	const lookups = () => ghLog().split("closingIssuesReferences(first:20)").length - 1;
+	const lookups = () => ghLog().split("\n").filter((l) => l.includes("closingIssuesReferences(first:20)")).length;
 	return { issuesOf, lookups, env, at, sweep, added, ghLog, card, started, state, T, repo, sessions, decisions, set, run, herdr, inbox, read, work, machine, orders, approval, slots, specSlots, fillAgents, pause, issue, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), "") };
 }
 
@@ -454,7 +454,7 @@ const spec = (name: string, issue: number): Kid => ({ name, role: "implementatio
 
 test("dispatch.sh records a spec session's separate PR for one of its tickets as its own, leaving the session's spec PR and keeping it when that PR merges (#494)", () => {
 	const o = org();
-	const prs = [
+	const prs: Pr[] = [
 		{ number: 480, headRefName: "spec/484-board", state: "OPEN" },
 		{ number: 481, headRefName: "spec/484-board-follow-up", state: "OPEN" },
 		{ number: 492, headRefName: "spec/427-reload-crash", state: "OPEN" },
