@@ -11,9 +11,10 @@
  * work of David's own, a lone ticket and a waiter nobody can name need none. Among specs that want the same free slot the
  * order decides (work-order.ts).
  *
- * A spec is an issue with an open ticket, as for the dispatcher's claim: the pane name `spec<n>-owner` and the branch
- * `spec/<n>-…` alone do not make one. That is read from the repo's cached work; while there is none (GitHub not read yet,
- * or not for 10 minutes), nothing is told to be a spec and nothing takes or keeps a spec slot.
+ * A spec is an issue with an open ticket, as for the dispatcher's claim, or a started one whose tickets are all closed
+ * (`specs` in work-order.ts): the pane name `spec<n>-owner` and the branch `spec/<n>-…` alone do not make one. That
+ * hardly ever changes, so it is read from the repo's cached work of any age; only for a repo never read is nothing told
+ * to be a spec.
  *
  * The records are `${XDG_STATE_HOME:-~/.local/state}/slots/specs.json`, changed under the store's lock.
  */
@@ -21,7 +22,7 @@ import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { locked } from "./lock.ts";
-import { itemsOf, readJson, readLine, SILENT, type Waiter, type Who, workOf } from "./slot-line.ts";
+import { itemsOf, readJson, readLine, SILENT, type Waiter, type Who, lastWork, workOf } from "./slot-line.ts";
 import { machine, startTime, storeDir, taken } from "./slots.ts";
 import { inOrder, limitText, marksFile, orderWork, originRepo, type Rank, readMarks, specs } from "./work-order.ts";
 
@@ -40,11 +41,11 @@ const needsSlot = (waiter: Waiter) => waiter.kind === "heavy" || waiter.subagent
 /** The spec the work is for; undefined for David's own, a lone ticket, and when it cannot be told. */
 function specOf(who: Who | undefined, env: Env, now: number): SpecRef | undefined {
 	if (!who || who === "own" || !who.repo) return undefined;
-	const work = workOf(who.repo, env, now);
+	const work = lastWork(who.repo, env, now)?.work;
 	if (!work) return undefined;
 	const issues = new Map(work.issues.map((i) => [i.number, i]));
-	const { specParent, hasTickets } = specs(work.repo, issues);
-	if (who.spec !== undefined) return hasTickets(who.spec) ? { repo: who.repo, number: who.spec } : undefined;
+	const { specParent, isSpec } = specs(work.repo, issues);
+	if (who.spec !== undefined) return isSpec(who.spec) ? { repo: who.repo, number: who.spec } : undefined;
 	const ticket = issues.get(who.ticket!);
 	const parent = ticket && specParent(ticket);
 	return parent ? { repo: parent.repo, number: parent.number } : undefined;
@@ -127,8 +128,8 @@ export function admit(ranked: Waiter[], me: Waiter, usable: (waiter: Waiter) => 
 export const specSlotsUsed = (env: Env = process.env, at = new Date()) => withHeld(env, at.getTime(), (held) => held.length);
 
 /**
- * The machine's unfinished specs: the started ones (a spec branch whose PR, if any, is open) in the cached work of the
- * repos it works in, and those holding a spec slot. Undefined when that cannot be known.
+ * The machine's unfinished specs: the started ones (a spec branch whose PR, if any, is open; no lone ticket) in the cached
+ * work of the repos it works in, and those holding a spec slot. Undefined when that cannot be known.
  */
 export function unfinishedSpecs(env: Env = process.env, at = new Date(), held?: Held[]): number | undefined {
 	const now = at.getTime();
@@ -145,8 +146,8 @@ export function unfinishedSpecs(env: Env = process.env, at = new Date(), held?: 
 			workOf(cached.work.repo, env, now); // reads an old one again in the background
 			if (now - cached.at >= STALE) known = false;
 			const { repo, issues } = cached.work as NonNullable<ReturnType<typeof workOf>>;
-			const { specParent } = specs(repo, new Map(issues.map((i) => [i.number, i])));
-			for (const i of issues) if (i.started && !specParent(i)) all.add(key({ repo, number: i.number }));
+			const { specParent, isSpec } = specs(repo, new Map(issues.map((i) => [i.number, i])));
+			for (const i of issues) if (i.started && !specParent(i) && isSpec(i.number)) all.add(key({ repo, number: i.number }));
 		}
 		return known ? all.size : undefined;
 	} catch {

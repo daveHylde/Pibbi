@@ -147,12 +147,18 @@ export function refresh(repo: string, env: Env = process.env): void {
 
 /** The cached work of a repo, read again in the background when it is getting old; undefined when unreadable. */
 export function workOf(repo: string, env: Env, now: number): Work | undefined {
+	const cached = lastWork(repo, env, now);
+	return cached && now - cached.at < TOO_OLD ? cached.work : undefined;
+}
+
+/** The repo's work as last read, of any age; an old or missing one is read again in the background. */
+export function lastWork(repo: string, env: Env, now: number): { at: number; work: Work } | undefined {
 	const file = orderFile(repo, env);
 	const cached = readJson<{ at: number; work: Work }>(file);
 	if ((!cached || now - cached.at >= REFRESH) && due(file)) {
 		spawn(process.execPath, ["--experimental-strip-types", SLOTS, "line", "refresh", "--repo", repo], { env, detached: true, stdio: "ignore" }).unref();
 	}
-	return cached && now - cached.at < TOO_OLD ? cached.work : undefined;
+	return cached;
 }
 
 /** What ranks a waiter beside its wait: David's own, its spec's place, or "none" when the order has no such spec. */

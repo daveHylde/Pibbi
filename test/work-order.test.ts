@@ -195,7 +195,7 @@ test("a circle that closes through a spec and its own ticket is one too", () => 
 
 test("at the limit on unfinished specs only Urgent work and work that unblocks a started spec stays in line", () => {
 	const issues = [
-		issue(1, { priority: "Low", started: true, blockedBy: by(4) }),
+		issue(1, { priority: "Low", started: true, subIssues: 1, blockedBy: by(4) }),
 		issue(2, { priority: "High" }),
 		issue(3, { priority: "Urgent" }),
 		issue(4, { priority: "Low" }),
@@ -224,6 +224,7 @@ const node = (number: number, over: Node = {}): Node => ({
 	number,
 	title: `issue ${number}`,
 	createdAt: day(1),
+	subIssuesSummary: { total: 0 },
 	labels: labels("ready-for-agent"),
 	issueFieldValues: prio("Low"),
 	parent: null,
@@ -495,7 +496,7 @@ test("a lock on only some tickets does not hold a spec back: only when all its u
 
 test("the command counts a started spec until its PR is merged or closed, and holds new specs at the limit", () => {
 	const prio = () => list([{ name: "Low", field: { name: "Priority" } }]);
-	const nodes = [1, 2, 3, 4].map((n) => node(n, { issueFieldValues: prio() }));
+	const nodes = [1, 2, 3, 4].map((n) => node(n, { issueFieldValues: prio(), subIssuesSummary: { total: 1 } }));
 	// #1 has an open PR, #2 a merged or closed one, #3 only its branch.
 	const { dir, state, env, run } = fake([issuePage(nodes)], [branchPage([branch("spec/1-a", 1, 1), branch("spec/2-b", 1, 0), branch("spec/3-c", 0, 0)])]);
 	fs.mkdirSync(path.join(dir, "config"));

@@ -44,7 +44,7 @@ if (args[0] === "pr") {
 		console.log(JSON.stringify([{ data: { repository: { refs: { pageInfo: { hasNextPage: false }, nodes: [] } } } }]));
 	} else {
 		const nodes = Object.entries(all).filter(([, i]) => i.state !== "CLOSED").map(([number, i]) => ({
-			number: Number(number), title: "issue " + number, createdAt: "2026-12-01T08:00:00Z", labels: labels(i), issueFieldValues: prio(i), projectItems: list([]),
+			number: Number(number), title: "issue " + number, createdAt: "2026-12-01T08:00:00Z", subIssuesSummary: { total: 0 }, labels: labels(i), issueFieldValues: prio(i), projectItems: list([]),
 			parent: i.spec ? { number: i.spec, state: "OPEN", repository: { nameWithOwner: repo }, labels: labels(all[i.spec]), issueFieldValues: prio(all[i.spec]), projectItems: list([]) } : null,
 			blockedBy: list((i.blockedBy ?? []).map((n) => ({ number: n, state: "OPEN", repository: { nameWithOwner: repo } }))),
 		}));

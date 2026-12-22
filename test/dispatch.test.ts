@@ -100,6 +100,7 @@ esac
 			number: i.n,
 			title: i.title ?? `issue ${i.n}`,
 			createdAt: new Date(Date.UTC(2026, 0, 1) + i.n * 60_000).toISOString(),
+			subIssuesSummary: { total: 0 },
 			labels: labels(i),
 			issueFieldValues: values(i),
 			projectItems: list([]),

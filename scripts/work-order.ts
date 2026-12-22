@@ -51,6 +51,8 @@ export type Issue = {
 	parent: (Ref & { open: boolean; labels: string[]; priority: Priority | null }) | null;
 	/** The open issues that block it, of this repo or another. */
 	blockedBy: Ref[];
+	/** Its sub-issues, open or closed. */
+	subIssues?: number;
 	/** It has a spec/<n>-… branch or PR that is neither merged nor closed. */
 	started: boolean;
 };
@@ -98,7 +100,8 @@ const add = (map: Map<number, number[]>, key: number, value: number) => map.set(
 
 /**
  * Which issues are tickets of a spec: `specParent` is a ticket's spec, `owner` the issue of the repo listed for `n`.
- * `hasTickets`: `n` has an open ticket here, the `tickets` the dispatcher claims a spec slot by.
+ * `hasTickets`: `n` has an open ticket here, the `tickets` the dispatcher claims a spec slot by. `isSpec`: that, or it
+ * is started and its tickets are closed, its PR still to merge; anything else is a lone ticket.
  */
 export function specs(repo: string, issues: Map<number, Issue>) {
 	const specParent = ({ parent }: Issue) =>
@@ -109,13 +112,14 @@ export function specs(repo: string, issues: Map<number, Issue>) {
 		return spec && same(spec.repo, repo) && issues.has(spec.number) ? owner(spec.number) : n;
 	};
 	const hasTickets = (n: number) => [...issues.keys()].some((m) => m !== n && owner(m) === n);
-	return { specParent, owner, hasTickets };
+	const isSpec = (n: number) => hasTickets(n) || (!!issues.get(n)?.started && !!issues.get(n)!.subIssues);
+	return { specParent, owner, hasTickets, isSpec };
 }
 
 export function orderWork(input: WorkInput): WorkOrder {
 	const { repo, priorityField, marks, holds, pause, locks, now, unfinished } = input;
 	const issues = new Map(input.issues.map((i) => [i.number, i]));
-	const { specParent, owner } = specs(repo, issues);
+	const { specParent, owner, isSpec } = specs(repo, issues);
 
 	const blocks = new Map<number, number[]>();
 	for (const issue of issues.values()) {
@@ -196,7 +200,7 @@ export function orderWork(input: WorkInput): WorkOrder {
 		why.push(...taken.map(holdText).sort());
 		// At the limit new work waits, unless it is Urgent or unblocks a started spec or one of its tickets.
 		if (unfinished && unfinished.used >= unfinished.limit && !issue.started && rank !== 0) {
-			const helps = [...reach(blocks, group)].some((m) => !group.includes(m) && issues.get(owner(m))!.started);
+			const helps = [...reach(blocks, group)].some((m) => !group.includes(m) && issues.get(owner(m))!.started && isSpec(owner(m)));
 			if (!helps) why.push(limitText(unfinished));
 		}
 		if (why.length) {
@@ -295,6 +299,7 @@ type IssueNode = {
 	number: number;
 	title: string;
 	createdAt: string;
+	subIssuesSummary: { total: number };
 	labels: Labels;
 	issueFieldValues: Values;
 	projectItems: ProjectItems;
@@ -313,7 +318,7 @@ const PROJECTS = 'projectsV2(first:50,orderBy:{field:NUMBER,direction:ASC}){tota
 const HEAD = "query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){";
 const ISSUES =
 	`${HEAD}nameWithOwner issueFields(first:50){nodes{... on IssueFieldSingleSelect{name}}} ${PROJECTS} ` +
-	"issues(first:100,after:$endCursor,states:OPEN){pageInfo{hasNextPage endCursor} nodes{number title createdAt " +
+	"issues(first:100,after:$endCursor,states:OPEN){pageInfo{hasNextPage endCursor} nodes{number title createdAt subIssuesSummary{total} " +
 	`${LABELS} ${VALUES} ${ITEMS} parent{number state repository{nameWithOwner} ${LABELS} ${VALUES} ${ITEMS}} ` +
 	"blockedBy(first:50){totalCount nodes{number state repository{nameWithOwner}}}}}}}";
 // refPrefix "refs/heads/spec/" would answer no associated pull requests at all.
@@ -406,6 +411,7 @@ export function readWork(repo: string): { repo: string; priorityField: boolean; 
 			blockedBy: whole(n.blockedBy)
 				.filter((b) => b.state === "OPEN")
 				.map((b) => ({ repo: b.repository.nameWithOwner, number: b.number })),
+			subIssues: n.subIssuesSummary.total,
 			started: started.has(n.number),
 		};
 	});

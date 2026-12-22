@@ -25,6 +25,7 @@ function answers(repo: string, issues: Spec[]) {
 		number: i.number,
 		title: `issue ${i.number}`,
 		createdAt: `2026-01-${String(i.number % 27 || 1).padStart(2, "0")}T00:00:00Z`,
+		subIssuesSummary: { total: 0 },
 		labels: labels(i.labels ?? ["ready-for-agent"]),
 		issueFieldValues: values(i.priority),
 		projectItems: { totalCount: 0, nodes: [] },

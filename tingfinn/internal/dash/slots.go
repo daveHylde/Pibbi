@@ -109,18 +109,15 @@ func (m *Model) noFreeSlot(it orderItem) string {
 	return out
 }
 
-// readyToStart counts the order's unstarted items while a spec slot and an
-// agent slot are free; known is false while either is not read.
+// readyToStart counts the order's unstarted items that have the slots they
+// need free; known is false while the slots or the order are not read.
 func (m *Model) readyToStart() (n int, known bool) {
 	s, o := m.ov.slots, m.ov.order
 	if s == nil || o == nil {
 		return 0, false
 	}
-	if s.Spec.Used >= s.Spec.Total || s.Agent.Used >= s.Agent.Total {
-		return 0, true
-	}
 	for _, it := range o.Order {
-		if !it.Started {
+		if !it.Started && m.noFreeSlot(it) == "" {
 			n++
 		}
 	}
