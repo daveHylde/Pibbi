@@ -6,12 +6,12 @@
 
 ## State
 
-- Done: #510
+- Done: #510 (follow-up on branch 510-one-lookup: all waited merges in one GitHub query)
 - Done: #513
 - In progress: #514
 - In progress: #455
-- Todo: #512
-- Todo: #511 (after #510)
+- In progress: #512
+- In progress: #511
 
 ## How work runs
 
