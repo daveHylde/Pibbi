@@ -103,7 +103,7 @@ retro_state=${decisions%.decisions.json}.retro.json
 retro_agent=ask-retro-${notify#herr-nilsson-}
 # An issue's Priority is its issue field named Priority, else the Priority field of its item on the board shown (the
 # rule of tingfinn/internal/gh/board.go); its parent's the same way. Fragment v fetches both.
-priority_fragment='fragment v on Issue{issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue{field{... on IssueFieldSingleSelect{name}}}}}} '
+priority_fragment='fragment v on Issue{issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue{field{... on IssueFieldSingleSelect{name}}}}} '
 priority_fragment+='projectItems(first:20){pageInfo{hasNextPage} nodes{project{id} fieldValueByName(name:"Priority"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}'
 # A project is never asked for one field by name, which fails on some boards: its fields are listed.
 board_fields='fields(first:50){nodes{... on ProjectV2SingleSelectField{id name options{id name description}}}}'
