@@ -678,13 +678,12 @@ test("the card takes Pi's editor slot; a parallel question stacks as an overlay"
 });
 
 test("given a card closed with Escape, when the session gets the result, then it says neither yes nor no", async () => {
-	const { registerAskUserQuestionTool } = await import("../vendor/rpiv-ask-user-question/ask-user-question.ts");
-	let tool: any;
-	registerAskUserQuestionTool({ on: () => {}, events: { on: () => () => {}, emit: () => {} }, registerTool: (t: unknown) => (tool = t) } as never);
+	const { runRpcQuestionnaire } = await import("../vendor/rpiv-ask-user-question/rpc-fallback.ts");
+	const { buildQuestionnaireResponse } = await import("../vendor/rpiv-ask-user-question/tool/response-envelope.ts");
 	const params = { questions: [{ question: "Merge?", header: "Q1", options: [{ label: "Yes", description: "y" }, { label: "No", description: "n" }] }] };
 	// the RPC dialog's Escape: select() resolves to nothing
-	const ctx = { hasUI: true, mode: "rpc", ui: { select: async () => undefined, input: async () => undefined } };
-	const result = await tool.execute("call", params, undefined, undefined, ctx);
+	const ui = { select: async () => undefined, input: async () => undefined };
+	const result = buildQuestionnaireResponse(await runRpcQuestionnaire(ui, params), params);
 	assert.equal(result.content[0].text, "The card was closed without an answer. This is neither a yes nor a no: record no decision, and do nothing that needed the answer.");
 	assert.equal(result.details.cancelled, true);
 });

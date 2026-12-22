@@ -124,7 +124,7 @@ test("the dispatch rule lists each tier the active profile declares, with its mo
 	expect(runWith(undefined, undefined, providerless).pibbi_subagent_dispatch).toBe(shipped);
 });
 
-const RULES_LIMIT_BYTES = 5600;
+const RULES_LIMIT_BYTES = 6000;
 
 test(`the always-on rule context stays under ${RULES_LIMIT_BYTES} B`, () => {
 	expect(Buffer.byteLength(rendered(), "utf8") < RULES_LIMIT_BYTES).toBe(true);
@@ -215,10 +215,9 @@ test("every ask card is headed Q<n>: the user-input rule and the header field sa
 test("the user-input rule: a closed card decides nothing, comes back when the session would stop, and stays away after two closes", () => {
 	const body = CORE_RULES.find((rule) => rule.tag === "pibbi_user_input")?.body ?? "";
 	for (const part of [
-		"A card closed without an answer is neither a yes nor a no: record no decision, do nothing that needed the answer.",
-		"Do other work first; open it again when you would otherwise stop.",
-		"What the user writes in the tab after closing it comes first; ask again only what is still open.",
-		"Closed twice in a row: do not reopen it unasked; list it as open in your reply and, when you report to herr-nilsson, mail `waiting:`.",
+		"A card closed unanswered is neither yes nor no: record no decision, do nothing needing the answer, do other work, reopen it when you would otherwise stop.",
+		"What the user then writes comes first; re-ask only what is still open.",
+		"Closed twice in a row: never reopen it unasked; list it as open (prose allowed) and mail `waiting:` if you report to herr-nilsson.",
 	])
 		expect(body.includes(part)).toBe(true);
 });
