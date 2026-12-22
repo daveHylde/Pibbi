@@ -221,3 +221,9 @@ test("the user-input rule: a closed card decides nothing, comes back when the se
 	])
 		expect(body.includes(part)).toBe(true);
 });
+
+test("the rules tell a session to take its mail before a live change, a delete or a deploy; a subagent is not told", () => {
+	const line = "Before a live change, delete or deploy, `take` your mail.";
+	expect(rendered().includes(line)).toBe(true);
+	expect(Object.values(runWith('Parent.\n\n<active_agent name="general-purpose"/>\n\nTask.')).join("\n").includes(line)).toBe(false);
+});
