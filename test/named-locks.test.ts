@@ -215,3 +215,12 @@ test("the order names the lock and its holder, until the holder's pull request i
 	set({ "o/r": { issues, prs: [{ headRefName: "spec/1-x", state: "MERGED", closedAt: at(5).toISOString() }] } });
 	assert.doesNotMatch(run("order", "--repo", "o/r").out, /Waiting/);
 });
+
+test("a lock command used wrong prints the usage and exits 2", () => {
+	const { run } = world({});
+	for (const args of [["take"], ["tickets", "x"], ["unlock"], ["locks", "db"], ["take", "1", "--repo", "nope"]]) {
+		const result = run(...args);
+		assert.equal(result.code, 2, args.join(" "));
+		assert.match(result.err, /^usage: slots\.ts take <ticket>/);
+	}
+});
