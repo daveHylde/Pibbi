@@ -468,7 +468,7 @@ test("a change that did not help becomes a suggestion to undo or rework it, on t
 	const s = b.read().suggestion;
 	assert.equal(s.title, "Undo or rework: Say that a branch lock is stale");
 	assert.equal(s.repo, "o/x");
-	assert.match(s.body, /^\*\*Kind:\*\* rule\n\*\*Seen:\*\* 5\n/);
+	assert.match(s.body, /^\*\*Kind:\*\* doc\n\*\*Seen:\*\* 5\n/);
 	assert.match(s.body, /#430[\s\S]*pull\/440/);
 	for (const part of ["## Cause", "## Fix", "## Risk", "## Number it should improve", "Loosens a safety check:", "Adds running cost:", "## Evidence"]) assert.ok(s.body.includes(part), part);
 	assert.equal(b.answer("yes").code, 0);
@@ -505,6 +505,8 @@ test("the undo waits while another suggestion has the card, and while its repo's
 	ship(b);
 	week(b, SHIPPED - 60, 4, 1000);
 	week(b, SHIPPED + 60, 5, 1000);
+	const second = { detail: "gh pr view", error: "error: no pull requests found Command exited with code 1", at: DUE - 61 };
+	b.record(second, second);
 	b.at(DUE - 60);
 	b.reply(suggestion({ title: "Another one" }), { agree: true });
 	b.retro();
@@ -643,7 +645,9 @@ test("the comment and the undo are masked", () => {
 	b.at(DUE);
 	b.measure();
 	assert.match(comments(b), /error: token=\*\*\*/i);
-	for (const text of [comments(b), JSON.stringify(b.read().suggestion)]) assert.doesNotMatch(text, /ghp_abc|naia@|\/home\/david/);
+	const { title, body } = b.read().suggestion;
+	assert.match(body, /error: token=\*\*\*/i);
+	for (const text of [comments(b), title, body]) assert.doesNotMatch(text, /ghp_abc|naia@|\/home\/david/);
 });
 
 test("nothing is measured before the first check or while a run has the state", () => {

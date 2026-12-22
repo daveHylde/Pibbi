@@ -5,6 +5,7 @@
 ### Added
 
 - **A spec you grilled starts by itself, in Priority order (#414, spec #408).** herr-nilsson puts it on `plan` without asking; one without a Priority still waits for yours. A new `- hold-spec: #<n> <why>` line in the standing orders holds one spec, which the dispatcher checks. The skill lists what stays yours: production, money, access, deleting data, posting outside our repos and changed scope.
+- **A retro change is measured seven days after it ships (#419, spec #408).** The dispatcher has `scripts/retro-check.ts measure` compare the friction an accepted suggestion was based on in the seven days before and after its PR merged, per tool call and without a model. The result is one comment on its issue: helped, did not help, or too little data (never counted as success). One that did not help comes back once, on the same yes or no card, as a suggestion to undo or rework it. Verified by `test/retro-check.test.ts` and `test/dispatch.test.ts`.
 - **The retro runs by itself on new friction.** The dispatcher checks without a model (the same `bash` error twice, or
   five failed gate rounds in a session; at most one run a day, when capacity allows). Sonnet proposes, Opus challenges,
   and an agreed suggestion is one yes or no card; a yes makes a `ready-for-agent` issue for the plan, which the
