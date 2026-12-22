@@ -1483,11 +1483,12 @@ test("verify_gate re-reviews only the diff since the last review and only over 1
 	await h.write("a.ts", xs(149)); // 150 lines against "2\n": at the threshold, not over
 	await h.write("test/a.test.ts", lines(500)); // tests do not count
 	h.commit("small follow-up");
+	const fixed = headTree(h);
 	const small = await h.verifyGate();
 	expect(small).toContain("round 2: problems found");
 	expect(small).toContain("re-reviewed (150 lines changed since the last review)");
 	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]); // one, however long the test files
-	expect(h.prompts.CombinedReviewer).toContain(`git diff ${reviewedTree} `);
+	expect(reviewedDiff(h, "CombinedReviewer")).toEqual([reviewedTree, fixed]); // #3309 form 3: the fix, from the reviewed state to now
 	await h.write("test/a.test.ts", lines(501));
 	h.commit("tests only");
 	const testsOnly = await h.verifyGate();
@@ -1691,6 +1692,43 @@ test("main merged in with a conflict against the reviewed state is not counted; 
 		expect(h.prompts.CombinedReviewer).not.toContain("b.ts");
 		expect(h.prompts.CombinedReviewer).toContain("judge whether the resolution lost anything of either side");
 	}
+});
+
+test("#3309 form 4: main merged in with a hand-resolved conflict in package.json is reviewed; a later clean merge of main launches no reviewer", async () => {
+	const pkg = (version: string) => `{ "version": "${version}" }\n`;
+	const h = await gateHost(passing, { "package.json": pkg("1") });
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("package.json", pkg("2"));
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: passed");
+	const reviewedState = headTree(h);
+	const mainCommits = async (f: string, s: string) => {
+		h.sh("git", ["checkout", "-q", "main"]);
+		await h.write(f, s);
+		h.commit("main moves on");
+		h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+		h.sh("git", ["checkout", "-q", "feat"]);
+		return h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]).status;
+	};
+	expect(await mainCommits("package.json", pkg("3"))).not.toBe(0);
+	await h.write("package.json", pkg("4"));
+	h.commit("merge main");
+	await h.newTask();
+	h.spawned.length = 0;
+	expect(await h.verifyGate()).toContain("CombinedReviewer clean · re-reviewed (");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	const [from, to] = reviewedDiff(h, "CombinedReviewer");
+	expect(to).toBe(headTree(h));
+	const diff = h.sh("git", ["diff", from, to]).stdout;
+	expect(from).not.toBe(reviewedState); // the reviewed state carried onto main, its conflict marked
+	for (const dropped of [pkg("2"), pkg("3")]) expect(diff).toContain(`-${dropped}`);
+	expect(diff).toContain(`+${pkg("4")}`);
+	expect(await mainCommits("m.ts", lines(300))).toBe(0);
+	await h.newTask();
+	h.spawned.length = 0;
+	const clean = await h.verifyGate();
+	expect(clean).toContain("round 1: passed");
+	expect(h.spawned).toEqual([]);
 });
 
 test("a reviewed file main deleted since: the whole branch is reviewed again, by as many as its size asks for", async () => {
