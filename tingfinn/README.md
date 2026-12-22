@@ -259,14 +259,41 @@ machine whose logs cannot be read.
 | `x` | Dequeue the PR: turns auto-merge off (`gh pr merge <N> --disable-auto`), then sends `user: pulled #N off the train (auto-merge off); it is back with you` to the PR's owner |
 | `a` | Answer the waiting item: sends `user answers ▶ <tab>: <what>` and your answer to the session in the item's tab, when the board has one there, and to herr-nilsson (his copy's first line then ends `(also sent to <session>)`). A card still open in that tab takes no mail: the session reads it once the card is answered or closed |
 | `i` | Show the waiting item in full: action, full text, urgency and what it means, tab, task with its title, PR, what it unblocks, how long it waited, its mail; `↑` `↓` scroll it when it is taller than the pane, any other key closes it |
-| `M` | Message herr-nilsson about the selected row: sends `user about <what it is> (<the row as shown, a waiting item in full>)`, then your message. It names the waiting item, PR, issue, kid or tab, so you need not retype which task you mean; with no row selected, your message goes as typed |
+| `w` | Write to herr-nilsson in the input field (below) |
+| `M` | Message herr-nilsson about the selected row from a box that takes several lines (`ctrl+s` sends): sent and kept as the input field does it; a failed send leaves the box open |
 | `t` | Set the merge mode: writes `merge_mode` (the mode, set today) into the decisions file, then sends `user: merge mode <mode> (set in the decisions file)` to herr-nilsson |
 | `r`, `?`, `q` | Refresh, help, quit; with `--train`, quitting stops the train, asking first while PRs are queued; `ctrl+c` quits without asking |
 
-No key goes through a model to act. `M` and `t`'s note go to `herr-nilsson-<repo>` (lowercased), your PA; `a`'s answer goes to the session that asked and to it. `x`'s
+No key goes through a model to act. The input field, `M` and `t`'s note go to `herr-nilsson-<repo>` (lowercased), your PA; `a`'s answer goes to the session that asked and to it. `x`'s
 note goes to the PR's owner: the sessions file's session with that `pr`, then
 `owners`, then an adopted session with that `pr` (into its `inbox` when it has claimed one, else prompting its `name`), else herr-nilsson. `e` sends
-nothing itself; the gate mails what it mails. Every note on this machine goes into the receiver's inbox when it has claimed one (`mail.sh claim`, in `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/`), so nothing is typed into the input field you may be writing in, else through `herdr agent prompt`.
+nothing itself; the gate mails what it mails. Every note on this machine goes into the receiver's inbox when it has claimed one (`mail.sh claim`, in `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/`), so nothing is typed into the input field you may be writing in, else through `herdr agent prompt`; a message from the board's own field or `M` is never prompted: without an inbox it is not sent.
+
+## Talking with herr-nilsson
+
+The input field is always on the screen, above the status line. `w` focuses it, and while it is focused no other board
+key fires (`ctrl+c` still quits). `enter` sends; `esc` leaves the field and keeps the draft. A draft begun with a row
+selected is about that row, shown before your text, and stays about it while the board refreshes (`row gone` once the
+row is no longer there); `tab` drops the row or takes it back. With no row the message is general.
+
+The message goes into herr-nilsson's inbox, never into his pane: `user about <what it is> (<the row as shown, a waiting
+item in full>)` when it has a row, naming the waiting item, PR, issue, kid or tab, so you need not retype which task you
+mean; then your words; then the command he answers with. When it cannot be sent, the text stays where you typed it and
+the status line says why.
+
+The message shows under the row it is about, else beside the field (what does not fit there is listed under `Messages`
+at the end of the board), marked `unanswered` until he replies with
+
+```
+tingfinn reply --decisions <file> --id <n> --text '<at most 1000 characters>'
+```
+
+which shows under it; a second reply to the same message replaces the first. A reply only tells: what he needs from you
+still opens as a card or wizard in a tab, on Waiting on you, where `enter` takes you. Messages and replies are kept in
+`<owner_repo>.messages.json` beside the decisions file (written under its own `.lock`, by the board and `reply`), so
+they survive a restart; an answered one leaves a day after its reply, and at most 50 are kept, answered ones going
+first. One marked `not confirmed sent` was stored when the board stopped mid-send: send it again if he does not answer.
+Without `--decisions` the message is sent and not kept.
 
 ## The board files
 

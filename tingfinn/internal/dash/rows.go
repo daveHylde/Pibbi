@@ -71,6 +71,7 @@ type ovState struct {
 // it targets. Rows without sel are headers and notes.
 type ovRow struct {
 	lines   []string
+	notes   []string // board messages about it, under it
 	sel     bool
 	key     string
 	tab     *nilsson.Tab     // place to act: enter focuses it
@@ -123,6 +124,7 @@ func (m *Model) ovFiles(force bool) bool {
 		}
 		changed = changed || force || was == nil || m.ov.train == nil || was.UpdatedAt != t.UpdatedAt || was.Running != t.Running
 	}
+	changed = m.msgFiles(force) || changed
 	if r := nilsson.StickyRole(); r != m.ov.role {
 		m.ov.role, changed = r, true
 	}

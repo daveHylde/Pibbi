@@ -217,9 +217,11 @@ Its **Priority board** is the repo's project board (the lowest-numbered open lin
 
 ## From tingfinn
 
-tingfinn's keys send to you what the user tells you there; each arrives in your inbox:
+The board is where the user talks with you. What they tell you in tingfinn arrives in your inbox:
 
-- `user about <what> (<row>)` then their message (`M`): the user asks or tells you about that board row (a waiting item, PR, issue, session or tab). Take the row as the subject of their message and treat it as if they typed it in your pane: an ask about a session's work goes to that session verbatim, with the row as context; a question you answer (The user's asks).
+- **A board message** ends `(board message <n> from the user; answer on the board: <command>)`: they wrote it in the board's input field or with `M`. Answer it on the board, not only in your pane: run that command with your answer as `--text`, one to three short sentences (put a `'` in it as `'\''`). Every board message gets one, in the turn you read it; when the answer waits on work, say what you started, and run the command again with the same number once you know (it replaces the reply). A reply never asks them for anything: what you need from them opens as a card or wizard in a tab and goes on `waiting` (Questions no session owns).
+- A board message starting `user about <what> (<row>)`, then their words: the user asks or tells you about that board row (a waiting item, PR, issue, session or tab). Take the row as the subject of their message and treat it as if they typed it in your pane: an ask about a session's work goes to that session verbatim, with the row as context; a question you answer (The user's asks).
+- A board message with no such first line is about no row: act on it as if they typed it in your pane.
 - `user answers ▶ <tab>: <what>` then their answer (`a`): the answer to that Waiting on you item. A first line ending `(also sent to <session>)`: that session has it and acts; you only update `waiting`. Else act on it as on an answer in your pane.
 - `user: merge mode <mode> (set in the decisions file)` (`t`): tingfinn already wrote it into the decisions file, which the ready gate reads. Note it with the date in the ledger; nothing to relay.
 

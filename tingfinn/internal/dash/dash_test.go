@@ -590,15 +590,16 @@ func inboxHolds(t *testing.T, box, want string) {
 }
 
 // The user talks to herr-nilsson only: M goes to herr-nilsson, and N is gone.
-// With no row selected the message goes as typed; without an inbox, through herdr.
+// With no row selected the message goes as typed, with how to reply.
 func TestDashMessageGoesToHerrNilssonOnly(t *testing.T) {
 	m, _, h := overviewTest(t)
+	hn := claimBox(t, "herr-nilsson-r")
 	m.cur = -1
 	key(t, m, "M")
 	key(t, m, "hi boss")
 	key(t, m, "ctrl+s")
-	if !h.has("agent prompt herr-nilsson-r hi boss") {
-		t.Errorf("M did not reach herr-nilsson: %v", h.calls)
+	if got := inbox(t, hn); !strings.HasPrefix(got, "hi boss\n\n(board message 1 ") || h.has("agent prompt") {
+		t.Errorf("M did not reach herr-nilsson's inbox: %q %v", got, h.calls)
 	}
 	m.cur = -1
 	key(t, m, "N")
@@ -613,6 +614,7 @@ func TestDashMessageGoesToHerrNilssonOnly(t *testing.T) {
 // session has that tab.
 func TestDashMessageAboutRow(t *testing.T) {
 	m, _, h := overviewTest(t)
+	hn := claimBox(t, "herr-nilsson-r")
 	selectRow(t, m, "#43 CI ✗")
 	key(t, m, "M")
 	if s := screenText(m); !strings.Contains(s, "Message herr-nilsson-r about PR #43") {
@@ -620,15 +622,19 @@ func TestDashMessageAboutRow(t *testing.T) {
 	}
 	key(t, m, "why red?")
 	key(t, m, "ctrl+s")
-	if !h.has("agent prompt herr-nilsson-r user about PR #43 (▶ #5 Overview tab ●○○ 1/3 ● kid-a [2] #43 CI ✗ with you: approve the schema)\n\nwhy red?") {
-		t.Errorf("M on a PR row did not send the PR's reference: %v", h.calls)
+	if got := inbox(t, hn); !strings.HasPrefix(got, "user about PR #43 (▶ #5 Overview tab ●○○ 1/3 ● kid-a [2] #43 CI ✗ with you: approve the schema)\n\nwhy red?\n\n") {
+		t.Errorf("M on a PR row did not send the PR's reference: %q", got)
 	}
 	selectRow(t, m, "approve the schema")
 	key(t, m, "M")
 	key(t, m, "which schema?")
 	key(t, m, "ctrl+s")
-	if !h.has("agent prompt herr-nilsson-r user about waiting item ▶ kid-a (approve the schema)\n\nwhich schema?") {
-		t.Errorf("M on a waiting item did not send its reference: %v", h.calls)
+	if got := inbox(t, hn); !strings.HasPrefix(got, "user about waiting item ▶ kid-a (approve the schema)\n\nwhich schema?\n\n") {
+		t.Errorf("M on a waiting item did not send its reference: %q", got)
+	}
+	// Without an inbox, a goes through herdr.
+	if err := os.RemoveAll(hn); err != nil {
+		t.Fatal(err)
 	}
 	selectRow(t, m, "approve the schema")
 	key(t, m, "a")
@@ -708,7 +714,9 @@ func TestDashMessageInboxes(t *testing.T) {
 		t.Errorf("a message was typed into a pane: %v", h.calls)
 	}
 	inboxHolds(t, kid, "user: pulled #42 off the train (auto-merge off); it is back with you")
-	inboxHolds(t, hn, "to the boss")
+	if got := inbox(t, hn); !strings.HasPrefix(got, "to the boss\n\n(board message 1 ") {
+		t.Errorf("M's inbox message = %q", got)
+	}
 }
 
 // A PR nobody on the board files holds is dangling, in red; one a kid,

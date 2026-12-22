@@ -326,7 +326,9 @@ test("herr-nilsson claims an inbox, keeps a slim ledger, writes the decisions fi
 	assert.match(body, /\*\*The sessions file\*\* `<owner_repo>\.sessions\.json`: .* The dispatcher alone writes it; you read it/);
 	assert.match(body, /\*\*Context\.\*\* You have no handoff threshold: a long run compacts\. A compaction may drop this skill's text from your context: after one, re-read this file and the ledger before anything else \(Pibbi's inbox extension reminds you\)/);
 	assert.doesNotMatch(body, /past ~40k|\/handoff-to|auto-handoff/);
-	assert.match(body, /`user about <what> \(<row>\)` then their message \(`M`\)/);
+	assert.match(body, /`user about <what> \(<row>\)`, then their words/);
+	assert.match(body, /`\(board message <n> from the user; answer on the board: <command>\)`/);
+	assert.match(body, /A reply never asks them for anything: what you need from them opens as a card or wizard in a tab/);
 	assert.match(body, /`user answers ▶ <tab>: <what>` then their answer \(`a`\)/);
 	assert.match(body, /`user: merge mode <mode> \(set in the decisions file\)` \(`t`\): tingfinn already wrote it into the decisions file, which the ready gate reads\. Note it with the date in the ledger; nothing to relay/);
 	assert.match(body, /`e` \(enqueue\) runs the ready gate with `--yes`; `x` \(dequeue\) turns auto-merge off and tells the PR's owner/);

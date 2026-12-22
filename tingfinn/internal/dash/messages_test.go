@@ -366,3 +366,123 @@ func TestFieldOverflowAndAge(t *testing.T) {
 		t.Errorf("after a day the answered one stays or an unanswered one left:\n%s", s)
 	}
 }
+
+// An empty field sends nothing, a paste lands in the focused field, and a
+// messages file that cannot be read shows and stops the send with the text kept.
+func TestFieldRefusals(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	box := claimBox(t, "herr-nilsson-r")
+	m.cur = -1
+	say(t, m, " ")
+	if s := screenText(m); !strings.Contains(s, "empty message") {
+		t.Errorf("empty message not refused:\n%s", s)
+	}
+	m.Update(struct{}{}) // any other message goes to the focused field
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(" two\nlines"), Paste: true})
+	if s := screenText(m); !strings.Contains(s, "two lines") {
+		t.Errorf("paste lost:\n%s", s)
+	}
+	path := sidePath(m.ov.decisions, ".messages.json")
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.ovFiles(false)
+	m.ovRebuild()
+	key(t, m, "enter")
+	s := screenText(m)
+	for _, want := range []string{"o_r.messages.json: unexpected end", "✗ not sent:", "two lines"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q:\n%s", want, s)
+		}
+	}
+	if got, _ := filepath.Glob(filepath.Join(box, "new", "*.msg")); len(got) != 0 {
+		t.Errorf("sent: %v", got)
+	}
+}
+
+// Without a decisions file there is nowhere to keep a message: it is sent
+// without a reply command, and a failed send still says so.
+func TestMessageWithoutDecisionsFile(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	m.ov.decisions = ""
+	m.ovFiles(true)
+	m.ovRebuild()
+	m.cur = -1
+	say(t, m, "hello")
+	if s := screenText(m); !strings.Contains(s, "claimed no inbox") {
+		t.Errorf("failed send not shown:\n%s", s)
+	}
+	box := claimBox(t, m.nilssonAgent())
+	key(t, m, "enter")
+	if got := inbox(t, box); got != "hello" {
+		t.Errorf("message = %q", got)
+	}
+}
+
+// A newest message too long to stand beside the field is cut there and listed
+// in full at the end of the board.
+func TestFieldLongReply(t *testing.T) {
+	m, _, _ := overviewTest(t)
+	claimBox(t, "herr-nilsson-r")
+	m.cur = -1
+	say(t, m, "why?")
+	m.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
+	if _, err := reply(t, m, "1", strings.Repeat("because ", 40)+"the end"); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(screenText(m), "\n")
+	if len(lines) != 10 || !strings.HasSuffix(lines[7], "…") {
+		t.Errorf("not cut beside the field:\n%s", strings.Join(lines, "\n"))
+	}
+	key(t, m, "G")
+	if s := screenText(m); !strings.Contains(s, "the end") {
+		t.Errorf("not listed in full:\n%s", s)
+	}
+}
+
+// A reply that cannot be filed says why.
+func TestReplyRefused(t *testing.T) {
+	dir := t.TempDir()
+	d := filepath.Join(dir, "o_r.decisions.json")
+	c := Commands{Now: time.Now}
+	for _, x := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--nope"}, "flag provided but not defined"},
+		{[]string{"--decisions", d, "--id", "1", "--text", "a", "b"}, `unexpected "b"`},
+		{[]string{"--id", "1", "--text", "a"}, "needs --decisions"},
+		{[]string{"--decisions", d, "--id", "1", "--text", "a"}, "unanswered: none"},
+		{[]string{"--decisions", filepath.Join(dir, "gone", "d.json"), "--id", "1", "--text", "a"}, "no such file"},
+	} {
+		if _, err := c.Run(context.Background(), append([]string{"reply"}, x.args...)); err == nil || !strings.Contains(err.Error(), x.want) {
+			t.Errorf("reply %v: %v, want %q", x.args, err, x.want)
+		}
+	}
+	if !IsCommand("reply") {
+		t.Error("reply is not a command")
+	}
+}
+
+// A message about a kid or a bare tab stays with it when its row reads
+// differently, on its own machine only.
+func TestTargetRow(t *testing.T) {
+	tab := &nilsson.Tab{Label: "kid-b"}
+	rows := []ovRow{
+		{sel: true, agent: "kid-a", lines: []string{"kid-a now idle"}},
+		{sel: true, tab: tab, lines: []string{"kid-b now done"}},
+	}
+	for _, c := range []struct {
+		t    nilsson.Target
+		want int
+	}{
+		{nilsson.Target{Ref: "kid kid-a (working)", Agent: "kid-a"}, 0},
+		{nilsson.Target{Ref: "tab [2] kid-b (working)", Tab: "kid-b"}, 1},
+		{nilsson.Target{Ref: "tab [2] kid-b on vm (working)", Tab: "kid-b", Machine: "vm"}, -1},
+		{nilsson.Target{}, -1},
+	} {
+		if got := targetRow(rows, c.t); got != c.want {
+			t.Errorf("targetRow(%+v) = %d, want %d", c.t, got, c.want)
+		}
+	}
+}

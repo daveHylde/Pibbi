@@ -1,6 +1,7 @@
 package dash
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,11 +19,12 @@ import (
 
 // The board commands: how herr-nilsson changes the decisions file, each change
 // made under its lock (nilsson.EditDecisions), so no writer loses another's. The
-// board, running or not, reads it from the file.
+// board, running or not, reads it from the file. reply is
+// the one that does not: it files an answer in the messages file (field.go).
 
 // CommandUsage lists the board commands.
 const CommandUsage = `tingfinn waiting add|done|move, plan add|drop|move, upcoming add|drop,
-         adopted add|drop, yours add|drop, set  (all with --decisions <file>)`
+         adopted add|drop, yours add|drop, set, reply  (all with --decisions <file>)`
 
 // Commands runs the board commands.
 type Commands struct {
@@ -35,7 +37,7 @@ type Commands struct {
 
 // IsCommand reports whether name is the first word of a board command.
 func IsCommand(name string) bool {
-	return slices.Contains([]string{"waiting", "plan", "upcoming", "adopted", "yours", "set"}, name)
+	return slices.Contains([]string{"waiting", "plan", "upcoming", "adopted", "yours", "set", "reply"}, name)
 }
 
 // list is a repeatable flag.
@@ -139,6 +141,9 @@ var commands = map[string]command{
 // error is why it refused, the file as it was.
 func (c Commands) Run(cx context.Context, args []string) (string, error) {
 	name, rest := args[0], args[1:]
+	if name == "reply" {
+		return c.reply(rest)
+	}
 	if name != "set" && len(rest) > 0 {
 		name, rest = name+" "+rest[0], rest[1:]
 	}
@@ -175,6 +180,54 @@ func (c Commands) Run(cx context.Context, args []string) (string, error) {
 		return "", fmt.Errorf("%s: %w", name, err)
 	}
 	return name + ": done", nil
+}
+
+// maxReply is the longest reply, in characters: the board shows a short answer.
+const maxReply = 1000
+
+// reply files herr-nilsson's answer to a board message in the messages file.
+func (c Commands) reply(args []string) (string, error) {
+	var decisions, text string
+	var id int
+	fs := flag.NewFlagSet("reply", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	strFlag(fs, &decisions, "decisions")
+	strFlag(fs, &text, "text")
+	intFlag(fs, &id, "id")
+	if err := fs.Parse(args); err != nil {
+		return "", fmt.Errorf("reply: %w", err)
+	}
+	text = oneLine(clean1(text))
+	switch n := len([]rune(text)); {
+	case fs.NArg() > 0:
+		return "", fmt.Errorf("reply: unexpected %q", fs.Arg(0))
+	case decisions == "":
+		return "", errors.New("reply: needs --decisions <file>")
+	case id <= 0:
+		return "", errors.New("reply: needs --id <board message number>")
+	case n == 0:
+		return "", errors.New("reply: needs --text")
+	case n > maxReply:
+		return "", fmt.Errorf("reply: --text is %d characters, at most %d: keep it short", n, maxReply)
+	}
+	now := c.Now()
+	err := nilsson.EditMessages(messagesPath(decisions), now, func(s *nilsson.Messages) error {
+		var open []string
+		for i, msg := range s.Items {
+			if msg.ID == id {
+				s.Items[i].Reply, s.Items[i].RepliedAt, s.Items[i].Sent = text, now.UTC(), true
+				return nil
+			}
+			if msg.Reply == "" {
+				open = append(open, strconv.Itoa(msg.ID))
+			}
+		}
+		return fmt.Errorf("no board message %d (unanswered: %s)", id, cmp.Or(strings.Join(open, ", "), "none"))
+	})
+	if err != nil {
+		return "", fmt.Errorf("reply: %w", err)
+	}
+	return "reply: done", nil
 }
 
 // repoOf is the repository the decisions file names, else the current

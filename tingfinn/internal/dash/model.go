@@ -8,6 +8,7 @@ import (
 	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -51,6 +52,7 @@ type Model struct {
 	rows  []ovRow
 	cur   int // index into rows of the selected row; -1 when none is selectable
 	modal modal
+	field field
 
 	status    string
 	statusErr bool
@@ -81,7 +83,7 @@ type Model struct {
 // decisions file and the dispatcher's sessions file (kids) at those paths ("" = none).
 func New(c *gh.Client, repo, decisions, kids string) *Model {
 	h := nilsson.Herdr{Run: nilsson.ExecHerdr}
-	return &Model{c: c, Forge: c, repo: repo, herdr: h, readSessions: (&sessions.Reader{Herdr: h, Shell: sessions.Shell}).Read, ov: ovState{decisions: decisions, sessions: kids}, w: 80, h: 24, cur: -1,
+	return &Model{c: c, Forge: c, repo: repo, herdr: h, readSessions: (&sessions.Reader{Herdr: h, Shell: sessions.Shell}).Read, ov: ovState{decisions: decisions, sessions: kids}, w: 80, h: 24, cur: -1, field: newField(),
 		Remind: DefaultRemind, now: time.Now, capacity: Capacity}
 }
 
@@ -220,6 +222,7 @@ func (m *Model) ovRebuild() {
 		prev = r.key
 	}
 	m.rows = m.ovRows(max(10, m.w-2), false)
+	m.placeMessages(max(10, m.w-2))
 	cur := m.cur
 	for i, r := range m.rows {
 		if r.key == prev {
@@ -318,10 +321,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.modal != nil {
 			return m, m.modal.update(m, msg)
 		}
+		if m.field.on {
+			return m, m.fieldUpdate(msg)
+		}
 		return m, m.key(msg.String())
 	}
 	if m.modal != nil {
 		return m, m.modal.update(m, msg)
+	}
+	if m.field.on { // a paste arrives as its own message
+		return m, m.fieldUpdate(msg)
 	}
 	return m, nil
 }
@@ -353,6 +362,8 @@ func (m *Model) key(k string) tea.Cmd {
 		m.ovFiles(true)
 		m.ovRebuild()
 		return m.ovLoad(true, true)
+	case "w":
+		return m.focusField()
 	case "?":
 		m.modal = helpModal{}
 	default:
@@ -414,11 +425,13 @@ func (m *Model) sessionCap() int {
 	return 10
 }
 
-// View draws the screen: the rows in a pane, the status line, any modal over them.
+// View draws the screen: the rows in a pane, the messages beside the field, the
+// field, the status line, any modal over them.
 func (m *Model) View() string {
 	title := m.title()
-	h := max(3, m.h-1)
-	screen := autowrapOff + pane(title, m.lines(m.w-2, h-2), m.w, h) + "\n" + m.statusLine()
+	h := max(3, m.h-2-len(m.field.beside))
+	below := append(slices.Clone(m.field.beside), m.fieldView(), m.statusLine())
+	screen := autowrapOff + pane(title, m.lines(m.w-2, h-2), m.w, h) + "\n" + strings.Join(below, "\n")
 	if m.modal != nil {
 		screen = overlay(screen, box(m.modal.view(m)), m.w, m.h)
 	}
@@ -435,7 +448,7 @@ func (m *Model) lines(w, h int) []string {
 	first, last := m.selectable(0, 1), m.selectable(len(m.rows)-1, -1)
 	for i, r := range m.rows {
 		if i == m.cur && r.sel {
-			cs, ce = len(lines), len(lines)+len(r.lines)-1
+			cs, ce = len(lines), len(lines)+len(r.lines)+len(r.notes)-1
 			for _, l := range r.lines {
 				p := ansi.Truncate(ansi.Strip(l), w, "…")
 				p += strings.Repeat(" ", max(0, w-ansi.StringWidth(p)))
@@ -445,9 +458,10 @@ func (m *Model) lines(w, h int) []string {
 				}
 				lines = append(lines, selFocus.Render(p))
 			}
+			lines = append(lines, r.notes...)
 			continue
 		}
-		lines = append(lines, r.lines...)
+		lines = append(append(lines, r.lines...), r.notes...)
 	}
 	top := clamp(m.ov.top, 0, max(0, len(lines)-h))
 	if cs < top {

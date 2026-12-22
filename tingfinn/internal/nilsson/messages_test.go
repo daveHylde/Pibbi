@@ -1,6 +1,7 @@
 package nilsson
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -61,5 +62,20 @@ func TestLoadMessages(t *testing.T) {
 		if err := EditMessages(p, time.Now(), func(*Messages) error { return nil }); err == nil {
 			t.Errorf("%s was rewritten", name)
 		}
+	}
+}
+
+// A change that fails writes nothing; a file that cannot be replaced is reported.
+func TestEditMessagesWriteFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "o_r.messages.json")
+	no := errors.New("no")
+	if err := EditMessages(path, time.Now(), func(*Messages) error { return no }); err != no || Stamp(path) != "" {
+		t.Errorf("failed change: %v, written %q", err, Stamp(path))
+	}
+	if err := os.Mkdir(path+".tmp", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := EditMessages(path, time.Now(), func(*Messages) error { return nil }); err == nil {
+		t.Error("no error")
 	}
 }
