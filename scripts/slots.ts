@@ -16,7 +16,7 @@
  * `${XDG_RUNTIME_DIR:-/run/user/<uid>}/heavy` without it (SLOTS_HEAVY_DIR names another folder). `status` counts them.
  *
  * The numbers come from the machine file, `${XDG_CONFIG_HOME:-~/.config}/slots/<hostname>.json`, or the file
- * SLOTS_MACHINE_FILE names: {"spec": 10, "agent": 24, "heavy": 3, "unfinishedSpecs": 20}. No file: DEFAULTS.
+ * SLOTS_MACHINE_FILE names: {"spec": 10, "agent": 24, "heavy": 4, "unfinishedSpecs": 20}. No file: DEFAULTS.
  */
 import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";

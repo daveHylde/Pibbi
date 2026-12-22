@@ -33,13 +33,13 @@ const numbers = (spec: number, agent: number, heavy: number, unfinishedSpecs: nu
 	unfinishedSpecs: { limit: unfinishedSpecs },
 });
 
-const DESKTOP = '{"spec": 10, "agent": 24, "heavy": 3, "unfinishedSpecs": 20}';
+const DESKTOP = '{"spec": 10, "agent": 24, "heavy": 4, "unfinishedSpecs": 20}';
 
 test("status shows the numbers of the machine file for this hostname, as text and as JSON", () => {
 	const m = machine(DESKTOP);
-	assert.deepEqual(m.status(), numbers(10, 24, 3, 20));
+	assert.deepEqual(m.status(), numbers(10, 24, 4, 20));
 	const text = m.run(["status"]);
-	assert.equal(text.stdout, "spec 0/10\nagent 0/24\nheavy 0/3\nunfinished specs: limit 20\n");
+	assert.equal(text.stdout, "spec 0/10\nagent 0/24\nheavy 0/4\nunfinished specs: limit 20\n");
 	assert.equal(text.stderr, "");
 	assert.equal(text.status, 0);
 });
@@ -54,11 +54,11 @@ test("SLOTS_MACHINE_FILE names another machine file", () => {
 	const m = machine();
 	const file = join(m.dir, "other.json");
 	writeFileSync(file, DESKTOP);
-	assert.deepEqual(m.status({ SLOTS_MACHINE_FILE: file }), numbers(10, 24, 3, 20));
+	assert.deepEqual(m.status({ SLOTS_MACHINE_FILE: file }), numbers(10, 24, 4, 20));
 });
 
 test("an invalid or unreadable machine file is named on stderr and the laptop's numbers are used", () => {
-	for (const file of ["not json", "null", '{"spec": 10}', '{"spec": "10", "agent": 24, "heavy": 3, "unfinishedSpecs": 20}', '{"spec": -1, "agent": 24, "heavy": 3, "unfinishedSpecs": 20}']) {
+	for (const file of ["not json", "null", '{"spec": 10}', '{"spec": "10", "agent": 24, "heavy": 4, "unfinishedSpecs": 20}', '{"spec": -1, "agent": 24, "heavy": 4, "unfinishedSpecs": 20}']) {
 		const m = machine(file);
 		const r = m.run(["status", "--json"]);
 		assert.match(r.stderr, /slots: .*\.json.*using 5 spec, 12 agent, 2 heavy, 10 unfinished specs/, file);
