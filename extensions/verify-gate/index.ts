@@ -59,7 +59,7 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // at all, so checks do not fill the agent's context. A timed-out one or none
 // configured leaves the round not verified (a docs-only diff runs no check and that is no gap; one whose code changes
 // are all deletions runs it with no arguments).
-// `pibbi.verifyGate.mode` is on (default; `light` reads as on) or off (task_done skips the gate, /verify still runs).
+// `pibbi.verifyGate.mode` is on (default; `light` reads as on) or off (task_done skips the gate, /verify still runs); verify_gate reads it at the branch's fork point.
 // The diff's size picks the reviewers (`reviewersFor`): under 50 changed lines in at most 2 code files, one
 // CombinedReviewer; anything larger or touching `.github/workflows/`, StandardsReviewer and SpecReviewer in parallel, their reports posted side by
 // side, unmerged. Mode `full` (read as on) and `/verify full` force the two. A branch gets one review round per repo,
@@ -230,12 +230,13 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		const common = await git(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
 		return basename(url ? url.replace(/\.git$/, "") : common ? dirname(common) : root);
 	};
+	// A file under the repo's .pi/ as it is now in the working tree or, with `rev`, as committed there.
+	const readPi = (root: string, f: string, rev?: string) => (rev ? git(root, ["show", `${rev}:.pi/${f}`]) : readFile(join(root, ".pi", f), "utf8").catch(() => undefined));
 	// The repo's check config as it is now in the working tree, taken with each new base; with `rev`, as committed
 	// there, and undefined when `rev` configures neither a check nor a prove-it-works skill.
 	const readCheck = async (root: string, rev?: string): Promise<CheckConfig | undefined> => {
-		const read = (f: string) => (rev ? git(root, ["show", `${rev}:.pi/${f}`]) : readFile(join(root, ".pi", f), "utf8").catch(() => undefined));
-		const settings = await read("settings.json");
-		const gateFile = await read("verify-gate.json");
+		const settings = await readPi(root, "settings.json", rev);
+		const gateFile = await readPi(root, "verify-gate.json", rev);
 		const cfg = checkConfig(settings, gateFile);
 		return rev && !cfg.command && !cfg.error && !cfg.prove ? undefined : cfg;
 	};
@@ -264,7 +265,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		const out: Change[] = [];
 		for (const [root, stored] of bases) {
 			if (only && root !== only) continue;
-			const mode = gateSettings(await readFile(join(root, ".pi", "settings.json"), "utf8").catch(() => undefined)).mode;
+			// verify_gate (`only`; its base is the fork point) reads the mode there, so a branch cannot switch off its own review.
+			const mode = gateSettings(await readPi(root, "settings.json", only ? stored.head : undefined)).mode;
 			if (mode === "off" && !manual) {
 				off.push(root);
 				continue;
@@ -468,7 +470,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			const state = await snap(root);
 			if (since && state && state === last) return text(`verify-gate: no new changes since round ${since}; checks reused — passed.`);
 			if (state === tree) return text("verify-gate: no changes on this branch to verify — passed.");
-			if (gateSettings(await readFile(join(root, ".pi", "settings.json"), "utf8").catch(() => undefined)).mode === "off") return text("verify-gate: the gate is off in this repo (pibbi.verifyGate.mode); nothing was checked or reviewed.");
+			if (gateSettings(await readPi(root, "settings.json", fork)).mode === "off") return text("verify-gate: the gate is off in this repo (pibbi.verifyGate.mode); nothing was checked or reviewed.");
 			if (await nothingToReview(root, tree, state)) return text("verify-gate: this branch changes only lockfiles or .pi runtime state, which the gate does not check or review — passed.");
 			return text("verify-gate: NOT VERIFIED — this branch has changes, but the gate could not read its diff. Do not push or merge; stop and report this to the user.");
 		},
