@@ -557,3 +557,9 @@ test("a tool_error detail is *** when the field it takes has a secret key, as th
 	assert.equal(errorDetail({ keyword: "x" }), "x");
 	assert.equal(errorDetail({ tokenizer: "x" }), "x");
 });
+
+test("masking a long run of letters takes no noticeable time: it runs on pi's main thread", () => {
+	const started = performance.now();
+	assert.equal(maskSecrets("a".repeat(100_000)).length, 100_000);
+	assert.ok(performance.now() - started < 2_000);
+});
