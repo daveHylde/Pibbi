@@ -8,9 +8,9 @@
  * prompt template or another extension's command already holds is left to it.
  * Commands are not listed in the system prompt, so this adds no context.
  *
- * A command typed mid-run joins Pi's follow-up queue, in typed order: a command
- * handler cannot tell Enter (steer) from Alt+Enter (follow-up). One typed while
- * Pi compacts waits for it to finish, since Pi refuses a prompt then.
+ * A command typed while Pi is busy (mid-run or compacting) waits here until it
+ * is idle, one at a time in typed order. Pi's own queue would put the expanded
+ * skill in the input field on an interrupt or the dequeue key.
  *
  * Commands register at `session_start`, where the autocomplete list picks them
  * up, and only in the TUI: a handler forwards without waiting, so one-shot
@@ -24,6 +24,8 @@
  * `/skill:` form.
  */
 
+import { idleSender } from "./send-when-idle.ts";
+
 interface Command {
 	name: string;
 	description?: string;
@@ -32,9 +34,7 @@ interface Command {
 
 interface CommandContext {
 	isIdle(): boolean;
-	/** Set only while an agent run streams. */
-	signal: AbortSignal | undefined;
-	waitForIdle(): Promise<void>;
+	hasPendingMessages(): boolean;
 	ui: { notify(message: string, level?: "info" | "warning" | "error"): void };
 }
 
@@ -46,7 +46,7 @@ export interface SkillCommandsPi {
 		name: string,
 		command: { description?: string; handler(args: string, ctx: CommandContext): Promise<void> },
 	): void;
-	sendUserMessage(text: string, options: { expandPromptTemplates: true; deliverAs: "followUp" }): void;
+	sendUserMessage(text: string, options?: { expandPromptTemplates: true }): void;
 	on(event: "session_start", handler: (event: unknown, ctx: { mode: string }) => void): void;
 	on(
 		event: "input",
@@ -83,6 +83,7 @@ function skillInput(name: string, rest: string): string {
 
 export default function skillCommands(pi: SkillCommandsPi): void {
 	const ours = new Set<string>();
+	const send = idleSender<{ expandPromptTemplates: true }>(pi);
 
 	/** Loaded skills by bare name, and the names other commands and templates hold. */
 	function scan(): { skills: Command[]; taken: Set<string> } {
@@ -108,12 +109,8 @@ export default function skillCommands(pi: SkillCommandsPi): void {
 				description: skill.description,
 				handler: async (args, ctx) => {
 					const text = skillInput(skill.name, args.trim() ? ` ${args.trim()}` : "");
-					const send = () => pi.sendUserMessage(text, { expandPromptTemplates: true, deliverAs: "followUp" });
-					if (ctx.isIdle() || ctx.signal) return send();
-					ctx.ui.notify(`/${skill.name} runs once Pi is idle.`, "info");
-					// Not awaited: the handler returns at once.
-					// A session replaced meanwhile leaves this API stale and `send` throws: drop the skill.
-					void ctx.waitForIdle().then(send).catch(() => {});
+					if (!ctx.isIdle() || ctx.hasPendingMessages()) ctx.ui.notify(`/${skill.name} runs once Pi is idle.`, "info");
+					send(ctx, text, { expandPromptTemplates: true });
 				},
 			});
 		}

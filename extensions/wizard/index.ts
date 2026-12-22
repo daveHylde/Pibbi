@@ -29,6 +29,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
+import { idleSender } from "../send-when-idle.ts";
 import { applyOp, newPlan, readPlan, refuseMasterPassword, renderPlan, runningStep, slugify, stateDir, unansweredFailure, writePlan, type Plan, type PlanOp, type Step, type StepInput } from "./plan.ts";
 
 type Env = Record<string, string | undefined>;
@@ -353,6 +354,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	/** The state directory of the wizard this session runs. */
 	let open: string | undefined;
 	let registered = false;
+	// Not Pi's queue: an interrupt would put the message in the input field.
+	const send = idleSender(pi);
 
 	const attach = (dir: string, session: string) => {
 		open = dir;
@@ -397,7 +400,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			if (!goal || (resume && !resume[1])) return ctx.ui.notify("Usage: /wizard <goal> | list | resume <slug>", "error");
 			try {
 				if (goal === "list") return ctx.ui.notify(listWizards(env), "info");
-				pi.sendUserMessage(`${resume ? "Resume" : "Start"} the wizard${resume ? "" : ` for this goal: ${goal}`}. ${start(ctx, resume ? { resume: resume[1] } : { goal })}`, { deliverAs: "followUp" });
+				send(ctx, `${resume ? "Resume" : "Start"} the wizard${resume ? "" : ` for this goal: ${goal}`}. ${start(ctx, resume ? { resume: resume[1] } : { goal })}`);
 			} catch (e) {
 				ctx.ui.notify((e as Error).message, "error");
 			}
@@ -422,7 +425,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			const told = `${start(ctx, resume ? { resume: resume.trim() } : { goal: goal!, brief })}${await sync(ctx)}`;
 			if (had) return text(told);
 			// a provider may fix the model's tools when a turn starts (David's bridge does), so the ones added just now need a turn of their own
-			pi.sendUserMessage(`Wizard ${basename(current())} is open: go on with it.`, { deliverAs: "followUp" });
+			send(ctx, `Wizard ${basename(current())} is open: go on with it.`);
 			return text(`${told}\n\nIts tools reach you with the next message, which is sent by itself: end your turn now, in one short line, and ask the user nothing.`);
 		},
 	});
