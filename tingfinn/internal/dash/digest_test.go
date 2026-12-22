@@ -126,6 +126,45 @@ func TestNoDigestWhenNothingChangedAndNothingIsStuck(t *testing.T) {
 	o.digest(30*time.Minute, "#11 new: new on upcoming", "after #5 merge", "the user: Pick a name")
 }
 
+func TestMovementAloneIsNotMailedAndGoesWithTheNextStuckItem(t *testing.T) {
+	o := newDigestOrg(t, func(m *Model) {
+		m.ov.doc.Upcoming = []nilsson.Upcoming{{Issue: 8, What: "#8 Export", WaitsFor: "the schema"}}
+	})
+	o.none(0, "baseline")
+	sent := o.now
+	o.m.ov.doc.Upcoming = append(o.m.ov.doc.Upcoming, nilsson.Upcoming{Issue: 9, What: "#9 Import", Gate: "Priority"})
+	for range 4 {
+		o.none(30*time.Minute, "only movement")
+	}
+	// An item that is new and then stands still is stuck, moved or not.
+	o.m.ov.doc.Upcoming = append(o.m.ov.doc.Upcoming, nilsson.Upcoming{Issue: 10, What: "#10 Print"})
+	o.none(30*time.Minute, "new at this check")
+	got := o.digest(30*time.Minute, "digest since "+clockTime(sent)+"\n",
+		"- #9 Import: new on upcoming", "- #10 Print: new on upcoming", "- #10 Print (30m): nothing recorded")
+	if strings.Count(got, "digest since") != 1 {
+		t.Errorf("mail = %s", got)
+	}
+	sent = o.now
+	got = o.digest(30*time.Minute, "digest since "+clockTime(sent)+"\n", "#10 Print (1h)")
+	if strings.Contains(got, "Moved:") {
+		t.Errorf("movement told twice:\n%s", got)
+	}
+}
+
+func TestWhatLeftTheBoardInSilenceDoesNotPileUp(t *testing.T) {
+	row := func(n int) nilsson.Upcoming { return nilsson.Upcoming{Issue: n, What: fmt.Sprintf("#%d x", n), Gate: "Priority"} }
+	o := newDigestOrg(t, func(m *Model) { m.ov.doc.Upcoming = []nilsson.Upcoming{row(8)} })
+	o.none(0, "baseline")
+	for i := range 40 {
+		o.m.ov.doc.Upcoming = []nilsson.Upcoming{row(100 + i)}
+		o.none(12*time.Hour, "only movement")
+	}
+	// What was on the board when the last one went out, and what is on it now.
+	if n := len(o.m.watch.digest.Items); n != 2 {
+		t.Errorf("%d items kept", n)
+	}
+}
+
 func TestBeingBusyIsNotMoving(t *testing.T) {
 	o := newDigestOrg(t, nil)
 	s := worker("working", o.now)
