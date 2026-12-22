@@ -77,6 +77,7 @@ esac
 echo "$*" >>"${T}/retro.log"
 case $1 in
   check) cat "${T}/retro-verdict" 2>/dev/null || echo none ;;
+  measure) [ ! -f "${T}/measure-fail" ] || { echo "o/x#430: HTTP 502" >&2; exit 1; } ;;
   repo-dir) [ -d "${T}/tools" ] && echo "${T}/tools" ;;
 esac
 `, { mode: 0o755 });
@@ -685,6 +686,7 @@ test("dispatch.sh runs the retro in the background on new friction, and only whi
 	const state = o.decisions.replace(".decisions.json", ".retro.json");
 	o.run();
 	assert.deepEqual(retroCalls(o, "check"), [`check --state ${state}`]);
+	assert.deepEqual(retroCalls(o, "measure"), [`measure --state ${state}`]);
 	fs.writeFileSync(path.join(o.T, "retro-verdict"), "run");
 	o.set({ verdict: "hold" });
 	o.run();
@@ -693,6 +695,15 @@ test("dispatch.sh runs the retro in the background on new friction, and only whi
 	for (let i = 0; i < 100 && !retroCalls(o, "run").length; i++) await new Promise((done) => setTimeout(done, 50));
 	assert.deepEqual(retroCalls(o, "run"), [`run --state ${state} --checkout ${o.repo}`], "one run, none on hold");
 	assert.deepEqual(o.herdr(), [], "no tab for the models");
+});
+
+test("dispatch.sh asks for the measurements before the check, and a failing one does not hold the check back", () => {
+	const o = org();
+	fs.writeFileSync(path.join(o.T, "measure-fail"), "");
+	const r = o.run();
+	assert.equal(r.code, 0);
+	assert.match(r.out, /retro measure: o\/x#430: HTTP 502/);
+	assert.match(fs.readFileSync(path.join(o.T, "retro.log"), "utf8"), /^measure [^\n]*\ncheck /m);
 });
 
 test("dispatch.sh opens one retro card session for an agreed suggestion, and none while it is open", () => {
