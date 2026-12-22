@@ -515,7 +515,15 @@ func (m *Model) statusLine() string {
 	for _, a := range m.actions() {
 		hints = append(hints, a.key+" "+a.hint)
 	}
-	right := dim.Render(strings.Join(append(hints, "? help", "q quit"), " · "))
+	hints = append(hints, "? help", "q quit")
+	if m.field.on {
+		tab := "tab general"
+		if m.field.general {
+			tab = "tab about the row"
+		}
+		hints = []string{"enter send", tab, "esc keep draft"}
+	}
+	right := dim.Render(strings.Join(hints, " · "))
 	lw := ansi.StringWidth(left)
 	if lw+ansi.StringWidth(right)+2 > m.w {
 		right = ""
