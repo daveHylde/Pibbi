@@ -7,13 +7,13 @@ Started by the dispatcher for herr-nilsson-pibbi. Orders: `/home/david/.pi/agent
 ## State
 
 - Done: #427 (PR #492, merged on its own at herr-nilsson's order)
-- In progress: #431 (worktree `Pibbi.431-mask-output-secrets`; Clibbi gets the same change on its own branch)
-- Open: #435 (fix goes in David's copy of claude-bridge in `~/dotfiles`; notes below)
+- Done: #431 (merged here; Clibbi's half in worktree `/home/david/repos/clibbi.431-mask-output-secrets`, needs its own PR)
+- In progress: #435 (fix goes in David's copy of claude-bridge in `~/dotfiles`; notes below)
 - Open: #349 (the weekly workflow closes the issue itself: no `Closes`)
 
 ## Next
 
-Merge #431, then #435 and #349 one at a time; then verify gate, PR, ready gate.
+#435, then #349; then verify gate, PR, ready gate.
 
 ## #435 notes
 
