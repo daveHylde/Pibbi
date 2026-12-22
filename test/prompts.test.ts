@@ -1030,7 +1030,7 @@ test("/retro has a note mode and a user-only flush (the default, this repo or al
 	assert.match(note, /project64=<base64 of the repo folder name> -->`[^\n]*without `project64` is global/);
 	assert.match(note, /whose `created` or `last` is today, and run `memory_search` \(target `failure`\) for each snag/);
 	assert.match(flush, /\*\*Failure memory\.\*\*[^\n]*whose `last` is after their repo's cutoff[^\n]*becomes a note/);
-	// Matt's skill supplies the lens, not the steps: it stays verbatim.
+	// Matt's skill supplies the lens, not the steps: only its pointer to writing-for-agents is patched.
 	assert.match(body, /neither mode follows its Steps/);
 });
 
@@ -1052,7 +1052,7 @@ test("Matt's suite folders hold no Pibbi skill and no Pibbi text", () => {
 			if (fs.statSync(full).isFile() && /pibbi/i.test(fs.readFileSync(full, "utf8"))) found.push(`${suite}/${file}: names Pibbi`);
 		}
 	}
-	assert.deepEqual(found, [], "Matt's folders must be his release verbatim");
+	assert.deepEqual(found, [], "Matt's folders must hold only his release and the patches THIRD-PARTY.md lists");
 });
 
 test("standards reviewers name code left without callers for deletion", () => {
