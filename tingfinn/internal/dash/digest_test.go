@@ -246,9 +246,15 @@ func TestADigestNamesWhyAPlanItemDoesNotStart(t *testing.T) {
 			m.ov.board = []forge.Issue{{Number: 8, Open: true, Parent: 1}, {Number: 1, Open: true, Priority: "High"}}
 		}},
 		"no Priority field": {item: eight, want: "not known", set: func(m *Model) { m.ov.board = []forge.Issue{{Number: 8, Open: true}} }},
-		"closed":            {item: eight, want: "its issue is closed", set: func(m *Model) { m.ov.board = []forge.Issue{{Number: 8}} }},
-		"no issue":          {item: "Export", want: "names no issue"},
-		"another repo":      {item: "Export (#8 in o/tools)", orders: "- hold-spec: #8 this repo's\n", want: "not known: it is in o/tools"},
+		"blocked": {item: eight, want: "waits on #5, o/tools#6", set: func(m *Model) {
+			m.ov.board = []forge.Issue{{Number: 8, Open: true, Blockers: []string{"#5", "o/tools#6"}}}
+		}, quiet: true},
+		"blockers not read now": {item: eight, want: "not known", set: func(m *Model) {
+			m.ov.board, m.ov.boardErr = []forge.Issue{{Number: 8, Open: true, Blockers: []string{"#5"}}}, "boom"
+		}},
+		"closed":       {item: eight, want: "its issue is closed", set: func(m *Model) { m.ov.board = []forge.Issue{{Number: 8}} }},
+		"no issue":     {item: "Export", want: "names no issue"},
+		"another repo": {item: "Export (#8 in o/tools)", orders: "- hold-spec: #8 this repo's\n", want: "not known: it is in o/tools"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := newDigestOrg(t, func(m *Model) {

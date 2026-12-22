@@ -1013,7 +1013,7 @@ test("/retro has a note mode and a user-only flush (the default, this repo or al
 	assert.match(body, /gh repo view "\$\(git remote get-url origin\)" --json nameWithOwner,hasIssuesEnabled,viewerPermission/);
 	// Only a user-invoked flush runs the real retro.
 	const flush = body.split("## Flush")[1];
-	assert.match(flush, /Run it only when the user invokes `\/retro`, `\/retro flush` or `\/retro all`; nothing runs it on its own/);
+	assert.match(flush, /Run it only when the user invokes `\/retro`, `\/retro flush` or `\/retro all`; nothing else starts it, the automatic retro on new friction \(`scripts\/retro-check\.ts`\) included/);
 	assert.match(flush, /for `all` every open note `gh search issues --label needs-triage --state open --limit 1000 --json repository,number,title,body` finds, its body starting `\*\*Kind:\*\*`, with `--owner` for you and each org in `gh org list`, plus every local note under `~\/\.retro-notes\/` \(for `flush`, its own `<folder>`'s\); every step stays inside it/);
 	// Stats are per machine, so the cutoff is; all honours a one-repo flush's newer cutoff and vice versa.
 	assert.match(flush, /Each repo's cutoff is its line `<owner\/name> <ISO-8601 UTC>` in `<agent dir>\/retro-last-flush`[^\n]*or the `all <ISO-8601 UTC>` line if later; no line means all/);

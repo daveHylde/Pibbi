@@ -46,6 +46,8 @@ func TestPriorityBoard(t *testing.T) {
 	p1 := `{"content":{"number":10,"title":"Spec","state":"OPEN","repository":{"nameWithOwner":"o/r"},"parent":null,` +
 		`"subIssuesSummary":{"total":3,"completed":1},"subIssues":{"nodes":[{"number":11,"title":"Sub a","state":"OPEN"},{"number":12,"title":"Sub b","state":"CLOSED"}]},` +
 		`"labels":{"nodes":[{"name":"design"},{"name":"bug"}]},` +
+		`"blockedBy":{"nodes":[{"number":5,"state":"OPEN","repository":{"nameWithOwner":"o/r"}},{"number":4,"state":"CLOSED","repository":{"nameWithOwner":"o/r"}},` +
+		`{"number":6,"state":"OPEN","repository":{"nameWithOwner":"o/other"}}]},` +
 		`"issueFieldValues":{"nodes":[{},{"name":"High","field":{"name":"Priority"}}]}}},` +
 		`{"content":{}},` +
 		`{"content":{"number":99,"title":"Elsewhere","state":"OPEN","repository":{"nameWithOwner":"o/other"}}}`
@@ -62,9 +64,12 @@ func TestPriorityBoard(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []forge.Issue{
-		{Number: 10, Title: "Spec", Priority: "High", Open: true, Subs: []int{11, 12}, Done: 1, Total: 3, Labels: []string{"design", "bug"}},
+		{Number: 10, Title: "Spec", Priority: "High", Open: true, Subs: []int{11, 12}, Done: 1, Total: 3, Labels: []string{"design", "bug"}, Blockers: []string{"#5", "o/other#6"}},
 		{Number: 11, Title: "Sub a", Open: true, Parent: 10},
 		{Number: 12, Title: "Sub b", Parent: 10},
+	}
+	if !strings.Contains(boardQuery, "blockedBy(first:50)") {
+		t.Error("the query asks for no blockers")
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("board =\n%+v\nwant\n%+v", got, want)

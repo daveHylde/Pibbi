@@ -16,6 +16,9 @@ type Issue struct {
 	Done     int   // closed sub-issues
 	Total    int   // all sub-issues
 	Labels   []string
+	// Blockers are the open issues it is blocked by, "#n" or "owner/name#n";
+	// nil when there are none or they are not read.
+	Blockers []string
 	// PriorityField says the repo has a Priority field, on its issues or on
 	// the board.
 	PriorityField bool

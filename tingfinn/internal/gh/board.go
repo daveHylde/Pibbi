@@ -19,7 +19,7 @@ const boardQuery = `query($owner:String!,$name:String!,$number:Int!,$after:Strin
 	`projectV2(number:$number){fields(first:50){nodes{... on ProjectV2SingleSelectField{name}}} items(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{` +
 	`fieldValueByName(name:"Priority"){... on ProjectV2ItemFieldSingleSelectValue{name}} content{... on Issue{` +
 	`number title state repository{nameWithOwner} parent{number} subIssuesSummary{total completed} ` +
-	`labels(first:100){nodes{name}} subIssues(first:50){nodes{number title state ` +
+	`labels(first:100){nodes{name}} blockedBy(first:50){nodes{number state repository{nameWithOwner}}} subIssues(first:50){nodes{number title state ` +
 	`issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue{name field{... on IssueFieldSingleSelect{name}}}}}}} ` +
 	`issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue{name field{... on IssueFieldSingleSelect{name}}}}}}}}}}}}`
 
@@ -53,6 +53,15 @@ type boardIssue struct {
 		Completed int `json:"completed"`
 	} `json:"subIssuesSummary"`
 	Labels    labels `json:"labels"`
+	BlockedBy struct {
+		Nodes []struct {
+			Number     int    `json:"number"`
+			State      string `json:"state"`
+			Repository struct {
+				NameWithOwner string `json:"nameWithOwner"`
+			} `json:"repository"`
+		} `json:"nodes"`
+	} `json:"blockedBy"`
 	SubIssues struct {
 		Nodes []struct {
 			Number           int         `json:"number"`
@@ -160,6 +169,16 @@ func (c *Client) PriorityBoard(ctx context.Context) ([]forge.Issue, error) {
 				Done: b.SubIssuesSummary.Completed, Total: b.SubIssuesSummary.Total, Labels: b.Labels.names()}
 			if b.Parent != nil {
 				i.Parent = b.Parent.Number
+			}
+			for _, o := range b.BlockedBy.Nodes {
+				if o.State != "OPEN" {
+					continue
+				}
+				ref := "#" + strconv.Itoa(o.Number)
+				if o.Repository.NameWithOwner != b.Repository.NameWithOwner {
+					ref = o.Repository.NameWithOwner + ref
+				}
+				i.Blockers = append(i.Blockers, ref)
 			}
 			i.Priority = b.IssueFieldValues.priority()
 			if v := n.FieldValueByName; i.Priority == "" && v != nil {
