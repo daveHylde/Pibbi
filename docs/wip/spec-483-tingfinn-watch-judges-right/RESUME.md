@@ -8,12 +8,12 @@
 ## State
 
 - Done: #477
-- In progress: #428 (branch `428-all-prs-of-a-session`)
+- Done: #428
 - Blocked: #457 with #489, one ticket branch (until PR #471 merges; then merge `origin/main` in first)
 
 ## Next step
 
-Land #428. Then #457 with #489 once PR #471 has merged.
+Build #457 with #489 once PR #471 has merged (herr-nilsson is asked to say when). Draft PR: #528.
 
 ## Open decisions
 
