@@ -14,7 +14,8 @@ import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "no
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { locked, machine, startTime, storeDir } from "./slots.ts";
+import { locked } from "./lock.ts";
+import { machine, startTime, storeDir } from "./slots.ts";
 import { compareWork, type Item, marksFile, orderWork, originRepo, readMarks, readWork } from "./work-order.ts";
 
 export type LineKind = "heavy" | "agent";
@@ -111,8 +112,7 @@ export function refresh(repo: string, env: Env = process.env): void {
 	const file = orderFile(repo, env);
 	mkdirSync(join(storeDir(env), "order"), { recursive: true, mode: 0o700 });
 	locked(
-		env,
-		join("order", `${repo.toLowerCase().replace("/", "_")}.lock`),
+		`${file}.lock`,
 		() => {
 			if (!due(file)) return;
 			writeFileSync(`${file}.try`, "");
@@ -120,7 +120,7 @@ export function refresh(repo: string, env: Env = process.env): void {
 			writeFileSync(`${file}.new`, JSON.stringify({ at: Date.now(), work }));
 			renameSync(`${file}.new`, file);
 		},
-		["-n"],
+		{ skip: true },
 	);
 }
 
@@ -194,12 +194,13 @@ const lineFile = (env: Env) => join(storeDir(env), "line.json");
 
 /** Changes the line with no other process in between, without the dead. */
 function change(env: Env, edit: (line: Waiter[]) => Waiter[]): Waiter[] {
-	return locked(env, "line.lock", () => {
+	mkdirSync(storeDir(env), { recursive: true, mode: 0o700 });
+	return locked(join(storeDir(env), "line.lock"), () => {
 		const line = edit((readJson<Waiter[]>(lineFile(env)) ?? []).filter((w) => startTime(w.pid) === w.start));
 		writeFileSync(`${lineFile(env)}.new`, JSON.stringify(line));
 		renameSync(`${lineFile(env)}.new`, lineFile(env));
 		return line;
-	})!;
+	});
 }
 
 const is = (waiter: Waiter, kind: LineKind, pid: number, id: string) => waiter.kind === kind && waiter.pid === pid && waiter.id === id;

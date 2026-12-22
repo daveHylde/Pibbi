@@ -27,15 +27,16 @@ function answers(repo: string, issues: Spec[]) {
 		createdAt: `2026-01-${String(i.number % 27 || 1).padStart(2, "0")}T00:00:00Z`,
 		labels: labels(i.labels ?? ["ready-for-agent"]),
 		issueFieldValues: values(i.priority),
+		projectItems: { totalCount: 0, nodes: [] },
 		parent: i.parent
-			? { number: i.parent, state: "OPEN", repository: { nameWithOwner: repo }, labels: labels(["ready-for-agent"]), issueFieldValues: values() }
+			? { number: i.parent, state: "OPEN", repository: { nameWithOwner: repo }, labels: labels(["ready-for-agent"]), issueFieldValues: values(), projectItems: { totalCount: 0, nodes: [] } }
 			: null,
 		blockedBy: { totalCount: 0, nodes: [] },
 	}));
 	const page = (inner: unknown) => [{ data: { repository: inner } }];
 	const pageInfo = { hasNextPage: false, endCursor: null };
 	return {
-		issues: page({ nameWithOwner: repo, issueFields: { nodes: [{ name: "Priority" }] }, issues: { pageInfo, nodes } }),
+		issues: page({ nameWithOwner: repo, issueFields: { nodes: [{ name: "Priority" }] }, projectsV2: { totalCount: 0, nodes: [] }, issues: { pageInfo, nodes } }),
 		branches: page({ refs: { pageInfo, nodes: [] } }),
 	};
 }
