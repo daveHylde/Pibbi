@@ -160,15 +160,26 @@ export function staleSessionNote(loaded: string | undefined, current: string | u
 	return "Pibbi was updated since this session started — restart pi: this session still runs the old extensions, rules and agent types.";
 }
 
-/** Call the returned check each turn: it notifies once, when the install at `root` has moved past the commit it was created on. */
-export function staleSessionWatch(notify: (note: string) => void, root = dirname(PACKAGE_JSON)): () => void {
-	const loaded = installHead(root);
+/**
+ * The commit this process loaded from `root` and the one installed there now; `notify` hears once when they differ.
+ * The loaded one is kept for the process's life: `/new` and a handoff run the extensions again, but keep the old code.
+ */
+export function staleSessionWatch(
+	notify: (note: string) => void,
+	root = dirname(PACKAGE_JSON),
+): () => { loaded: string | undefined; installed: string | undefined } {
+	const atLoad = ((globalThis as Record<symbol, unknown>)[Symbol.for("pibbi:loaded-head")] ??= new Map()) as Map<string, string | undefined>;
+	if (!atLoad.has(root)) atLoad.set(root, installHead(root));
+	const loaded = atLoad.get(root);
 	let said = false;
 	return () => {
-		const note = said ? undefined : staleSessionNote(loaded, installHead(root));
-		if (note === undefined) return;
-		said = true;
-		notify(note);
+		const installed = installHead(root);
+		const note = said ? undefined : staleSessionNote(loaded, installed);
+		if (note !== undefined) {
+			said = true;
+			notify(note);
+		}
+		return { loaded, installed };
 	};
 }
 

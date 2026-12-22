@@ -27,12 +27,15 @@
 #     slot is free, the round's own starts counted. A spec (it has open tickets; they are never started themselves) also
 #     takes a spec slot (`slots.ts claim spec`, given back when the start fails); a ticket of its own takes none.
 #   - A start is a tab in the repo's workspace labelled `#<n> <short>` (the first 3 words of its title; the session's
-#     `tab` is set to it), `herdr agent start spec<n>-owner` in it and the kickoff prompt; the session first reads
+#     `tab` is set to it), the agent spec<n>-owner in it and the kickoff prompt, all through start.sh, which checks that
+#     a turn began and that the name is right; the session first reads
 #     herr-nilsson's standing orders (<owner_repo>.orders.md beside the decisions file), if any, then claims its own
 #     inbox, spec<n>-owner. The round's starts run side by side. A failed one is mailed to herr-nilsson and retried
 #     after DISPATCH_RETRY_S (600).
 #   - Nothing new starts from the order until David has approved the repo's start list (below); herr-nilsson is mailed
 #     that once. The Priority card and the retro need no approval.
+#   - A session with an unexpired ${XDG_STATE_HOME:-~/.local/state}/pibbi/restarting/<name>.json mark counts as
+#     alive: it is not dropped, restarted or started again, until the mark expires or is removed.
 #   - After that, the open issues (never PRs) are read in one paginated query. At most 10 a round not yet on the
 #     board tingfinn shows (--project, which tingfinn passes on, else the repo's lowest-numbered open linked project;
 #     none, nothing is added) are added. A failed add is logged, ends the round's adding and is retried after
@@ -73,6 +76,14 @@ slots=$here/../../../scripts/slots.ts
 retro=${DISPATCH_RETRO:-$here/../../../scripts/retro-check.ts}
 retry=${DISPATCH_RETRY_S:-600}
 . "$here/../merge-train/pr-lib.sh"
+
+# SIGUSR1 (tingfinn, to restart): end after this round; a merge or a start in progress is finished.
+stop=0 sleeper=''
+trap 'stop=1; [ -z "$sleeper" ] || kill "$sleeper" 2>/dev/null' USR1
+ended() { # ended PID: a background job's own exit code; the signal above cuts a wait short, which is no failure of the job
+  while kill -0 "$1" 2>/dev/null; do wait "$1"; done
+  wait "$1"
+}
 
 usage() {
   sed -n '6,7p' "$0" | sed 's/^# \{0,1\}//' >&2
@@ -162,26 +173,10 @@ recently_failed() { # recently_failed FILE: the keys that failed less than DISPA
   awk -v now="$now" -v r="$retry" 'now - $2 < r {print $1}' "$1" 2>/dev/null
 }
 
-start() { # start NAME WS LABEL PROMPT WHAT [DIR]: tab LABEL, agent NAME and PROMPT in workspace WS; 0 on success, else mails why
-  local name=$1 ws=$2 label=$3 prompt=$4 what=$5 dir=${6:-$checkout} out tab pane
-  if ! out=$(herdr tab create --workspace "$ws" --cwd "$dir" --label "$label" --no-focus 2>&1); then
-    tell "could not start $name $what: tab create: $out"
-    return 1
-  fi
-  tab=$(jq -r '.result.tab.tab_id // empty' <<<"$out" 2>/dev/null)
-  pane=$(jq -r '.result.root_pane.pane_id // empty' <<<"$out" 2>/dev/null)
-  if [ -z "$pane" ]; then
-    tell "could not start $name $what: tab create gave no pane: $out"
-    return 1
-  fi
-  if ! out=$(herdr agent start "$name" --kind pi --pane "$pane" -- --mcp-project-servers allow 2>&1); then
-    herdr tab close "$tab" >/dev/null 2>&1
-    tell "could not start $name $what: agent start: $out"
-    return 1
-  fi
-  if ! out=$(herdr agent prompt "$name" "$prompt" 2>&1); then
-    herdr tab close "$tab" >/dev/null 2>&1
-    tell "could not start $name $what: kickoff prompt: $out"
+start() { # start NAME WS LABEL PROMPT WHAT [DIR]: start.sh, its tab LABEL in workspace WS; 0 on success, else mails why
+  local name=$1 ws=$2 label=$3 prompt=$4 what=$5 dir=${6:-$checkout} out
+  if ! out=$(bash "$here/start.sh" "$name" "$ws" "$label" "$prompt" "$dir" 2>&1); then
+    tell "could not start $name $what: $out"
     return 1
   fi
   say "started $name $what"
@@ -265,9 +260,13 @@ if [ -n "$mode" ]; then
 fi
 
 round() {
-  local tabs prs dec ses recent board n name title label new repo other others dir key id states live out
+  local tabs prs dec ses recent marked board n name title label new repo other others dir key id states live out
   local starts=() pids=() claimed i item candidates rc
   agents=$(herdr agent list 2>&1) || { say "herdr agent list: $agents"; return 1; }
+  # A session being restarted is alive although herdr has no agent of its name, until its mark expires.
+  marked=$(cat "${XDG_STATE_HOME:-$HOME/.local/state}"/pibbi/restarting/*.json 2>/dev/null |
+    jq -sc --argjson now "$now" '[.[] | select(.expires > $now * 1000) | {name}]')
+  agents=$(jq -c --argjson marked "${marked:-[]}" '.result.agents += $marked' <<<"$agents") || return 1
   ws=$(jq -r --arg n "$notify" '[.result.agents[] | select(.name == $n) | .workspace_id][0] // empty' <<<"$agents") || return 1
   if [ -z "$ws" ]; then
     local wl
@@ -416,7 +415,7 @@ round() {
   for i in "${!pids[@]}"; do
     item=${starts[$i]}
     n=$(jq -r '.n' <<<"$item") repo=$(jq -r '.repo' <<<"$item")
-    if wait "${pids[$i]}"; then
+    if ended "${pids[$i]}"; then
       # A restart closes tabs by `tab`, so that stays the label.
       board=$(jq -c --argjson s "$item" 'if $s.kind == "new" then .kids += [{name: $s.name, role: "implementation", issue: $s.n, title: $s.title,
           tab: $s.label, inbox: $s.name, state: "working"}] else .kids |= map(if .name == $s.name then .tab = $s.label else . end) end' <<<"$board") || return 1
@@ -596,5 +595,9 @@ if [ "$once" = 1 ]; then
 fi
 while :; do
   cycle
-  sleep "$interval"
+  [ "$stop" = 1 ] && exit 0
+  sleep "$interval" & sleeper=$!
+  wait "$sleeper"
+  [ "$stop" = 1 ] && exit 0
+  sleeper=''
 done
