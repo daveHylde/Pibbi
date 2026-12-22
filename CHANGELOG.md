@@ -23,6 +23,7 @@
 
 ### Fixed
 
+- **capacity.sh no longer miscounts heavy's slots while other locks change.** It read `/proc/locks` line by line, which skips entries when a lock comes or goes meanwhile, so a busy slot could show as free. It now reads the file in one go. Verified by `test/capacity.test.ts`.
 - **`/implement-spec` names the `## State` lines a repo's check can ask for in `RESUME.md`.** Jobbi's `check:fast` fails a note without them. Verified by: `test/prompts.test.ts`
 - **A plan item is started by its own issue, not by one its title mentions.** The dispatcher took the first `#<n>` in the item. It now takes the last `(#<n>)`, and so do `capacity.sh` and tingfinn's board; an item without one is not started. Verified by: `test/dispatch.test.ts`, `test/capacity.test.ts`, `tingfinn/internal/dash/upcoming_test.go`
 - **A session the dispatcher starts or restarts reads the standing orders first.** A new rule was mailed only to the sessions running then, so one started later merged an app PR against it (Jobbi PR 3321). The kickoff now names `<owner_repo>.orders.md` as the first thing to read, if it exists, and to read again before a merge is queued; `/implement-spec` says the same. Verified by: `test/dispatch.test.ts`, `test/prompts.test.ts`

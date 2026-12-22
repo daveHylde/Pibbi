@@ -54,7 +54,8 @@ usage=${CAPACITY_USAGE:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/usage-window.jso
 parts=()
 why=()
 
-# flocks FILE: "<held> <waiting>" flocks on FILE's inode in /proc/locks ("->" marks a waiter).
+# flocks FILE: "<held> <waiting>" flocks on FILE's inode in /proc/locks ("->" marks a waiter). The file is
+# read in one go: read line by line, it skips entries while other locks come and go.
 flocks() {
   local ino held=0 waiting=0 line
   ino=$(stat -c %i "$1" 2>/dev/null) || { echo "0 0"; return; }
@@ -63,7 +64,7 @@ flocks() {
       *" -> FLOCK "*":$ino "*) waiting=$((waiting + 1)) ;;
       *" FLOCK "*":$ino "*) held=$((held + 1)) ;;
     esac
-  done <"$proc/locks"
+  done <<<"$(cat "$proc/locks" 2>/dev/null)"
   echo "$held $waiting"
 }
 
