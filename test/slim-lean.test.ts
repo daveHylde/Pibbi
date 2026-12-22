@@ -51,9 +51,11 @@ function load(branch: Entry[] = [], start: string[] = ALL) {
 		getActiveTools: () => active,
 		setActiveTools: (next: string[]) => (active = next),
 		appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data }),
+		sendUserMessage: (text: string) => sent.push(text),
 	};
+	const sent: string[] = [];
 	slim(pi as any);
-	const ctx = { cwd: "/w", ui: { notify: () => {} }, sessionManager: { getBranch: () => branch } };
+	const ctx = { cwd: "/w", ui: { notify: () => {} }, sessionManager: { getBranch: () => branch }, isIdle: () => true, hasPendingMessages: () => false };
 	const fire = (event: string, payload: unknown = {}) => handlers[event]?.map((fn) => fn(payload, ctx));
 	/** One run's declared tools: before_agent_start with every active tool selected. */
 	const loadout = (prompt = "go") => {
@@ -62,7 +64,10 @@ function load(branch: Entry[] = [], start: string[] = ALL) {
 		active = [...o.selectedTools];
 		return o.selectedTools as string[];
 	};
-	return { fire, tools, entries, loadout };
+	/** An `enable_tools` call, from a session with a UI unless said otherwise. */
+	const enable = (group: string, hasUI = true) => tools.find((t) => t.name === "enable_tools").execute("id", { group }, undefined, undefined, { hasUI });
+	const settle = (aborted = false) => fire("agent_settled", { aborted });
+	return { fire, tools, entries, loadout, sent, enable, settle };
 }
 
 const skillRead = (path: string, text: string) => ({ toolName: "read", input: { path }, content: [{ type: "text", text }] });
@@ -142,7 +147,7 @@ test("/resume and /reload restore auto-enabled and enable_tools groups", async (
 	first.loadout();
 	first.fire("session_compact", { reason: "threshold" });
 	first.fire("tool_result", skillRead("/p/skills/x/SKILL.md", "Use dbg_start."));
-	const enableResult = await first.tools.find((t) => t.name === "enable_tools").execute("id", { group: "mcp" });
+	const enableResult = await first.enable("mcp");
 	const branch: Entry[] = [
 		...first.entries,
 		{ type: "message", message: { role: "toolResult", toolName: "enable_tools", content: enableResult.content, details: enableResult.details } } as Entry,
@@ -161,10 +166,10 @@ test("enabling a group never brings back tools the active role turns off", async
 	setActiveRole({ name: "designer", description: "", removeTools: [], dropSections: [], context: "full", extensions: ["icons"], isDefault: false, body: "", path: "", problems: [] });
 	try {
 		// roles.ts already took the role's tools off the active set.
-		const { tools, loadout } = load([], ALL.filter((n) => !/^(dbg_|lsp_)|^jev$/.test(n)));
+		const { enable, loadout } = load([], ALL.filter((n) => !/^(dbg_|lsp_)|^jev$/.test(n)));
 		const declared = loadout('<skill name="debug" location="/p/skills/debug/SKILL.md">\nStart with dbg_start.\n</skill>');
 		expect(declared).not.toContain("dbg_start");
-		const result = await tools.find((t) => t.name === "enable_tools").execute("id", { group: "dbg" });
+		const result = await enable("dbg");
 		expect(result.details.names).toEqual([]);
 		expect(result.content[0].text).toContain("turned off by role designer");
 		expect(loadout()).not.toContain("dbg_vars");
@@ -183,6 +188,81 @@ test("a host lazyGroups list still wins over the lean default", () => {
 		// An eager group needs no enabling, so nothing is recorded for it.
 		fire("session_compact", { reason: "threshold" });
 		expect(entries).toEqual([]);
+	} finally {
+		host({});
+	}
+});
+
+// #451: on a bridged provider a tool enabled mid-run is callable only after the next prompt.
+test("enable_tools says, in its description and its result, what to do when the tool is missing", async () => {
+	const { tools, enable } = load();
+	const { description } = tools.find((t) => t.name === "enable_tools");
+	expect(description).toContain("call again for the same group, then end your turn");
+	expect(description).not.toContain("next request");
+	const first = await enable("todo");
+	expect(first.content[0].text).toContain("call enable_tools for todo again, then end your turn");
+	expect(first.terminate).toBeUndefined();
+});
+
+// Not `terminate`: a bridged provider's query then waits for the result, and the prompt joins it with the same tool list.
+test("a second enable_tools for an unused group asks the agent to end its turn, and one prompt follows", async () => {
+	const { enable, settle, sent } = load();
+	await enable("todo");
+	await enable("web");
+	for (const result of [await enable("todo"), await enable("web")]) {
+		expect(result.content[0].text).toContain("End your turn now");
+		expect(result.terminate).toBeUndefined();
+	}
+	expect(sent).toEqual([]);
+	settle();
+	expect(sent).toEqual(["The tools you enabled are ready: todo, web_fetch, web_search, get_search_content. Continue."]);
+	settle();
+	expect(sent.length).toBe(1);
+});
+
+test("a group enabled once, or one whose tool was called since, sends nothing", async () => {
+	const { fire, enable, settle, sent } = load();
+	await enable("todo");
+	settle();
+	// A new run starts the count again.
+	await enable("todo");
+	fire("tool_call", { toolName: "todo", input: {} });
+	await enable("todo");
+	settle();
+	expect(sent).toEqual([]);
+});
+
+test("a tool that turns out to work after the second call cancels the prompt, and so does Esc", async () => {
+	const { fire, enable, settle, sent } = load();
+	await enable("todo");
+	await enable("todo");
+	fire("tool_call", { toolName: "todo", input: {} });
+	settle();
+	await enable("todo");
+	await enable("todo");
+	settle(true);
+	settle();
+	expect(sent).toEqual([]);
+});
+
+test("without a UI no prompt follows, and the result says to go on without the tool", async () => {
+	const { enable, settle, sent } = load();
+	for (const result of [await enable("todo", false), await enable("todo", false)]) {
+		expect(result.content[0].text).toContain("do without it and say so");
+		expect(result.content[0].text).not.toContain("again");
+	}
+	settle();
+	expect(sent).toEqual([]);
+});
+
+test("a group with no tool to wait for is never waited for", async () => {
+	host({ toolGroups: { extra: { tools: ["none_*"], about: "x" } } });
+	try {
+		const { enable, settle, sent } = load();
+		await enable("extra");
+		await enable("extra");
+		settle();
+		expect(sent).toEqual([]);
 	} finally {
 		host({});
 	}

@@ -26,7 +26,7 @@ const git = (cwd: string, ...args: string[]) =>
 	execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 /** The repo's handoff config with `path` resolved to an absolute file, or undefined when unset or unresolvable. */
-function repoHandoff(cwd: string): { path: string; kickoff?: string; root: string; branch: string } | undefined {
+function repoHandoff(cwd: string): { path: string; kickoff?: string; template: string; root: string; branch: string } | undefined {
 	try {
 		const root = git(cwd, "rev-parse", "--show-toplevel");
 		const cfg = JSON.parse(readFileSync(join(root, ".pi", "settings.json"), "utf8"))?.pibbi?.handoff;
@@ -34,7 +34,7 @@ function repoHandoff(cwd: string): { path: string; kickoff?: string; root: strin
 		const branch = git(cwd, "branch", "--show-current");
 		if (!branch && cfg.path.includes("<branch>")) return undefined; // detached HEAD
 		const path = resolve(root, cfg.path.replaceAll("<branch>", branch.replaceAll("/", "-")));
-		return { path, kickoff: typeof cfg.kickoff === "string" ? cfg.kickoff : undefined, root, branch };
+		return { path, kickoff: typeof cfg.kickoff === "string" ? cfg.kickoff : undefined, template: cfg.path, root, branch };
 	} catch {
 		return undefined; // not a git repo, no or unreadable settings
 	}
@@ -77,7 +77,7 @@ function untrackedNote(cwd: string, doc: string): string {
 	if (!repo || !isSessionPath(doc, repo.path) || !isDefaultBranch(repo.root, repo.branch)) return "";
 	const path = resolve(doc);
 	if (git(repo.root, "ls-files", "--", path)) return ""; // tracked already
-	return ` ${path} is untracked: ${repo.branch} is the default branch, so the handoff did not commit it. Move it into your worktree's branch and commit it there.`;
+	return ` ${path} is untracked: ${repo.branch} is the default branch, so the handoff did not commit it. Move it to ${repo.template} on your worktree's branch (slashes in its name as "-") and commit it there; merge it into a note already there, never overwrite it.`;
 }
 
 /** Handoff docs in /tmp, newest first (the handoff skill writes /tmp/handoff-<topic>.md). */

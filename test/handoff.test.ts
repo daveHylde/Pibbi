@@ -126,7 +126,7 @@ test("on the default branch the doc is left untracked and the kickoff says so", 
 	assert.match(result.content[0].text, /not committed/);
 	assert.equal(
 		kickoff,
-		`Read ${target} and continue the work it describes. ${target} is untracked: main is the default branch, so the handoff did not commit it. Move it into your worktree's branch and commit it there. Focus: tests`,
+		`Read ${target} and continue the work it describes. ${target} is untracked: main is the default branch, so the handoff did not commit it. Move it to docs/wip/<branch>/RESUME.md on your worktree's branch (slashes in its name as "-") and commit it there; merge it into a note already there, never overwrite it. Focus: tests`,
 	);
 });
 
