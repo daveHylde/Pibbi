@@ -115,6 +115,7 @@ function harness(
 	const pi = {
 		on: (n: string, h: (e: unknown, ctx: unknown) => void) => handlers.set(n, h),
 		sendUserMessage: (text: string, options: unknown) => sent.push({ text, options }),
+		events: { on: () => () => {} },
 	};
 	inbox(pi as never, { intervalMs: 10, env });
 	const idle = opts.idle;

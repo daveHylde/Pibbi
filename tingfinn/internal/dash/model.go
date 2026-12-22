@@ -58,6 +58,12 @@ type Model struct {
 
 	// RunsTrain: this dashboard runs the merge train, so quitting stops it.
 	RunsTrain bool
+	// StopRounds has the merge train and the dispatcher end after their round,
+	// or says which did not before cx ended and leaves them running;
+	// ResumeRounds starts them again. Both for a restart asked for (restart.go).
+	StopRounds   func(cx context.Context) error
+	ResumeRounds func()
+	restarting   bool
 	// Watch: this is the board herr-nilsson starts (with the dispatcher), so
 	// it mails herr-nilsson each problem of a session or a tab, and a stall, until
 	// it is gone, and closes a done session's tab once its PR merged (watch.go).
@@ -127,7 +133,7 @@ func (m *Model) ovOnTick() tea.Cmd {
 	m.ov.ticks++
 	m.ovFiles(false)
 	m.ovRebuild() // relative times move
-	return tea.Batch(m.ovTickCmd(), m.ovLoad(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovSlowEvery == 0), m.pingCmd(), m.watchCmd())
+	return tea.Batch(m.ovTickCmd(), m.ovLoad(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovSlowEvery == 0), m.pingCmd(), m.watchCmd(), m.restartCmd())
 }
 
 // nilssonAgent is herr-nilsson's agent name, from the JSON's repo when it names one.

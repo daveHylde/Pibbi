@@ -28,6 +28,10 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mail="$here/../herr-nilsson/mail.sh"
 . "$here/pr-lib.sh"
 
+# SIGUSR1 (tingfinn, to restart): end after this round; a merge in progress is finished.
+stop=0 sleeper=''
+trap 'stop=1; [ -z "$sleeper" ] || kill "$sleeper" 2>/dev/null' USR1
+
 notify="" interval=60 hours=12 once=0
 while [ $# -gt 0 ]; do
   case $1 in
@@ -248,5 +252,9 @@ while :; do
 
   [ "$once" -eq 1 ] && exit 0
   [ $SECONDS -ge $end ] && { log "stopping after ${hours}h"; exit 0; }
-  sleep "$interval"
+  [ "$stop" = 1 ] && exit 0
+  sleep "$interval" & sleeper=$!
+  wait "$sleeper"
+  [ "$stop" = 1 ] && exit 0
+  sleeper=''
 done

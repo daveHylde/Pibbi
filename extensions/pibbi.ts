@@ -32,7 +32,7 @@ import {
 	startupWarning,
 } from "./doctor.ts";
 import { disabledRuleGaps } from "./core-rules.ts";
-import { installStaleness, looseResources, pinDrift, staleSessionWatch } from "./host-setup.ts";
+import { installStaleness, looseResources, pinDrift } from "./host-setup.ts";
 import { jevDoctorNotes } from "./jev.ts";
 import { baselineDriftNotes } from "./slim-lib/lib.ts";
 import {
@@ -46,6 +46,7 @@ import {
 import { runOnboard } from "./onboard.ts";
 import { runProfileCommand } from "./profiles.ts";
 import { runPrune } from "./prune.ts";
+import { sessionNotes } from "./session-state.ts";
 import { agentDirPath } from "./settings-file.ts";
 import { runStats, statsFilePath } from "./usage-stats.ts";
 
@@ -71,7 +72,7 @@ interface CommandContext {
 interface PiLike {
 	getSettings(): Record<string, unknown>;
 	sendMessage(message: { customType: string; content: string; display: boolean }): void;
-	on?(event: "session_start" | "turn_start", handler: (event: { reason?: string }, ctx: CommandContext) => void): void;
+	on?(event: "session_start", handler: (event: { reason?: string }, ctx: CommandContext) => void): void;
 	setModel(model: unknown): Promise<boolean>;
 	setThinkingLevel(level: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"): void;
 	getAllTools?(): Array<{ name: string }>;
@@ -257,14 +258,6 @@ function ruleGaps(agentDir: string, settings: Record<string, unknown>): string[]
 }
 
 export default function pibbiExtension(pi: PiLike): void {
-	// A live session keeps the extensions it loaded: after `pi update` it says so once, on the next turn.
-	let turnUi: CommandContext["ui"] | undefined;
-	const checkStale = staleSessionWatch((note) => turnUi?.notify(note, "warning"), PACKAGE_ROOT);
-	pi.on?.("turn_start", (_event, ctx) => {
-		if (ctx.hasUI !== true) return;
-		turnUi = ctx.ui;
-		checkStale();
-	});
 	// The doctor's cheap startup check: interactive startups only, detached from the
 	// session start so it never delays it, and cached for the day under the agent dir.
 	pi.on?.("session_start", (event, ctx) => {
@@ -367,6 +360,7 @@ export default function pibbiExtension(pi: PiLike): void {
 					...units.map((unit) => `Failed unit: ${unit} — see: systemctl --user status ${unit}`),
 					...extensionErrors.map((error) => `Extension failed to load: ${error}`),
 					...piVersionNotes(piVersion),
+					...sessionNotes(),
 				],
 			});
 			pi.sendMessage({ customType: "pibbi-doctor", content: report, display: true });

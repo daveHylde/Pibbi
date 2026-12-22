@@ -648,7 +648,11 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 	const order: string[] = []; // checks and reviewer spawns, in the order they started
 	const messages: string[] = [];
 	const usage: any[] = []; // what the gate reported to usage stats
-	const bus = new Map<string, Array<(d: any) => void>>([["pibbi:usage", [(d) => usage.push(d)]]]);
+	const running: boolean[] = []; // whether a round runs, as the session state hears it
+	const bus = new Map<string, Array<(d: any) => void>>([
+		["pibbi:usage", [(d) => usage.push(d)]],
+		["pibbi:verify-gate", [(d) => running.push(d.running)]],
+	]);
 	const emit = (name: string, d: any) => {
 		for (const h of bus.get(name) ?? []) h(d);
 	};
@@ -736,6 +740,7 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 		order,
 		messages,
 		usage,
+		running,
 		sh,
 		write,
 		settings: (verifyGate: object) => write(".pi/settings.json", settingsJson(verifyGate)),
@@ -802,6 +807,7 @@ test("task_done with a diff runs the check and launches no reviewer; a pass post
 	await h.write("a.ts", "2\n");
 	await h.taskDone();
 	expect(h.order).toEqual(["check"]);
+	expect(h.running).toEqual([true, false]);
 	expect(h.spawned).toEqual([]);
 	const root = h.sh("git", ["rev-parse", "--show-toplevel"]).stdout.trim();
 	expect(h.messages).toEqual([`verify-gate round 1: passed\n  ${root}: Checks pass`]);

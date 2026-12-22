@@ -50,6 +50,9 @@ import { execGroup } from "../group-exec.ts";
 import { cdDirs } from "../shell-cd.ts";
 import { USAGE_EVENT } from "../usage-stats.ts";
 
+/** The bus event that says whether a gate round runs: `{ running }`. */
+export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
+
 // Verify/review gate. It runs automatically when the agent calls `task_done` and the task left a diff, with or
 // without a todo plan; no diff skips it silently. A task_done round runs the check only: reviewers run when the
 // whole ticket or spec is done (`verify_gate` at ship) or on demand (`/verify`), and then on each fix. Every round first runs the
@@ -506,6 +509,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	// `full` forces Standards + Spec.
 	async function gate(ctx: ExtensionContext, manual: boolean, only?: string, full = false): Promise<string | undefined> {
 		running = true;
+		pi.events.emit(VERIFY_GATE_RUNNING, { running: true });
 		let result: string | undefined;
 		const post = (content: string, details?: { summary: string }, trigger = false) => {
 			if (only) result = content;
@@ -713,6 +717,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			return result;
 		} finally {
 			running = false;
+			pi.events.emit(VERIFY_GATE_RUNNING, { running: false });
 			ctx.ui.setStatus("verify-gate", undefined);
 		}
 	}
