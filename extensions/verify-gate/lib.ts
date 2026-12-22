@@ -58,11 +58,12 @@ export function diffStat(numstat: string): FileChange[] {
 const SMALL = { lines: 50, files: 2 };
 // A few workflow lines carry secrets, permissions and failure modes the combined pass missed (Jobbi PR #2606).
 const WORKFLOW = /(^|\/)\.github\/workflows\//;
+export const touchesWorkflow = (diff: FileChange[]): boolean => diff.some(({ file }) => WORKFLOW.test(file));
 export function reviewersFor(diff: FileChange[], full = false): Reviewer[] {
 	if (!diff.some(({ file }) => isCode(file) || isDocs(file))) return [];
 	const code = diff.filter(({ file }) => isCode(file));
 	const lines = code.reduce((n, c) => n + c.lines, 0);
-	const small = lines < SMALL.lines && code.length <= SMALL.files && !code.some(({ file }) => WORKFLOW.test(file));
+	const small = lines < SMALL.lines && code.length <= SMALL.files && !touchesWorkflow(code);
 	return !full && small ? ["CombinedReviewer"] : ["StandardsReviewer", "SpecReviewer"];
 }
 
@@ -70,19 +71,20 @@ export const CHECK_KEY = "pibbi.verifyGate.check";
 export const PROVE_KEY = "pibbi.verifyGate.proveItWorks";
 export const TIMEOUT_KEY = "pibbi.verifyGate.checkTimeoutMinutes";
 export const REREVIEW_KEY = "pibbi.verifyGate.rereviewLines";
-// A branch's review round is spent once reviewed; a later reviewing round re-reviews the diff since that review only
-// when it changed more than this many lines of non-test code (`followUpLines`). Picked from pibbi-stats (session logs to
+// A branch's review round is spent once reviewed; a later reviewing round re-reviews the diff since that review
+// when it changed non-test code (`followUpLines`): one reviewer up to this many lines, over it sized like a first review. Picked from pibbi-stats (session logs to
 // 2026-12-16): after 275 review rounds the main session's later edits to non-test code had median 0, p90 102, p95 177
-// lines; over 150 re-reviews about 6% of them (16 of 275).
+// lines; over 150 were about 6% of them (16 of 275).
 export const REREVIEW_LINES = 150;
 
 // Test files: their lines do not count toward a re-review. C#'s `FooTests.cs`/`FooTest.cs` by their capital T
 // (case-sensitive), so `Latest.cs` or `Contest.cs` stay code.
 const TEST = /(^|\/)(tests?|__tests__)\/|\.tests?\/|[._-](test|spec)\.\w+$/i;
 const CS_TEST = /Tests?\.cs$/;
-// The changed lines of code files that are not tests: what a follow-up diff is sized by.
+// The changed lines of code files that are not tests: what a follow-up diff is sized by. A file git counts no lines for
+// (binary, mode change, new empty file) counts as one, so it is reviewed too. A workflow is never a test, whatever its name (`e2e-test.yml`).
 export const followUpLines = (diff: FileChange[]): number =>
-	diff.filter(({ file }) => isCode(file) && !TEST.test(file) && !CS_TEST.test(file)).reduce((n, c) => n + c.lines, 0);
+	diff.filter(({ file }) => isCode(file) && (WORKFLOW.test(file) || (!TEST.test(file) && !CS_TEST.test(file)))).reduce((n, c) => n + Math.max(c.lines, 1), 0);
 
 const verifyGateConfig = (json: string | undefined): any => {
 	try {
@@ -142,7 +144,8 @@ function checkCommand(cfg: any, gateFile: string | undefined): CheckConfig {
 	}
 }
 
-export type Git = (args: string[], env?: Record<string, string>) => Promise<string | undefined>;
+// git's output, or undefined when it exits above `ok` (default 0).
+export type Git = (args: string[], env?: Record<string, string>, ok?: number) => Promise<string | undefined>;
 
 // Tree id of the whole working tree (tracked edits + untracked, minus ignored), written via a
 // throwaway index so the user's real index is untouched. Copying the real index first keeps
@@ -200,10 +203,19 @@ export async function fastForwarded(git: Git, base: Base, upstream: string): Pro
 }
 
 // A reviewed `tree` of a branch that forked at `from`, carried onto its fork point `to` now (the default branch merged
-// in or rebased onto since), so the default branch's changes are not counted as follow-up work. undefined on conflict.
-export async function carried(git: Git, tree: string, from: string, to: string): Promise<string | undefined> {
+// in or rebased onto since), so the default branch's changes are not counted as follow-up work. undefined on a conflict.
+// With `conflicts` the conflicting lines stay in the tree between git's conflict markers, both sides of them, so a diff
+// from it shows what the resolution dropped of either; undefined then only when a conflicted file has no markers (deleted
+// on one side, binary).
+export async function carried(git: Git, tree: string, from: string, to: string, conflicts = false): Promise<string | undefined> {
 	const commit = await git(["commit-tree", tree, "-p", from, "-m", "verify-gate reviewed"], BOT);
-	return commit && (await git(["merge-tree", "--write-tree", commit, to]))?.split("\n")[0];
+	if (!commit) return undefined;
+	const clean = await git(["merge-tree", "--write-tree", commit, to]);
+	if (clean || !conflicts) return clean?.split("\n")[0];
+	const [merged, ...files] = ((await git(["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", commit, to], {}, 1)) ?? "").split("\0").filter(Boolean);
+	if (!merged || files.length === 0) return undefined;
+	const marked = await git(["--literal-pathspecs", "grep", "-lzI", "-e", "^<<<<<<< ", merged, "--", ...files]);
+	return marked?.split("\0").filter(Boolean).length === files.length ? merged : undefined;
 }
 
 // Carry the base snapshot over the default branch's commits merged in on HEAD's first-parent line since `head` (e.g.
@@ -330,7 +342,7 @@ const fileList = (files: string[]): string => {
 };
 const scopeText = (s: ReviewScope) =>
 	`Repo ${s.root}. The change is \`git diff ${s.base} ${s.state}\` (two tree snapshots: before this task or its last passed review, and now; the working tree matches the second). Ignore other uncommitted changes — they predate the task. ${fileList(s.files)}` +
-	(s.rereview ? " This round re-reviews only the changes made since the branch's earlier review: judge just them, and do not report a spec item as missing that this diff leaves untouched." : "");
+	(s.rereview ? " This round re-reviews only the changes made since the branch's earlier review: judge just them, and do not report a spec item as missing that this diff leaves untouched. Report only defects worth another round, no nits: each fix is reviewed again. Conflict markers in the first tree are from merging the default branch into the reviewed state: judge whether the resolution lost anything of either side." : "");
 const FINDINGS = "List each finding on its own line as `- <file>:<line> — <short text>`, then why it matters. End with exactly one line: `FINDINGS: NONE` or `FINDINGS: <count>`.";
 const TOOLING = "Skip anything tooling enforces (type-check, lint, format, tests).";
 
@@ -393,8 +405,7 @@ export const overall = (verdicts: Verdict[]): Verdict =>
 	verdicts.includes("problems found") ? "problems found" : verdicts.includes("not verified") ? "not verified" : "passed";
 
 // What follows a round: done, back to the agent to fix, stop at the round cap, or report what could not be verified.
-// Reviewer findings always go back once (a task gets one review round; later rounds run the checks only, or re-review a
-// follow-up past the re-review threshold); a failing
+// Reviewer findings always go back once (a task gets one review round; later rounds review only the non-test code changed since); a failing
 // check loops back until it passes or CHECK_ROUNDS rounds have failed it, then the gate hands over to the user.
 // `failedRounds`: the rounds whose check or prove-it-works stage failed, this one included.
 export function nextStep(verdict: Verdict, failedRounds: number, checkFailed = false): "done" | "fix" | "stop" | "not verified" {
