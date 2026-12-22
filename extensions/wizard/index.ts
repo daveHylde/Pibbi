@@ -50,12 +50,11 @@ const KICKOFF =
 
 const SCRIPT = /\.(ba|z|fi)?sh$|\.(py|rb|pl|[cm]?[jt]s)$/;
 
-/** A command that runs the file named after it, whatever that file looks like. */
-const RUNNER = /^(.*\/)?((ba|z|fi|da|k)?sh|source|\.|python[\d.]*|node|bun|ruby|perl)$/;
+/** A command that runs the file it is given, whatever that file looks like. */
+const RUNNER = /^(.*\/)?((ba|z|fi|da|k)?sh|source|python[\d.]*|node|bun|ruby|perl)$/;
 
-/** Whether `file` is a script: by its name, or by a `#!` line, read alone so a large data file stays unread. */
+/** Whether the regular file `file` is a script: by its name, or by a `#!` line, read alone so a large data file stays unread. */
 function isScript(file: string): boolean {
-	if (!statSync(file).isFile()) return false;
 	if (SCRIPT.test(file)) return true;
 	const fd = openSync(file, "r");
 	try {
@@ -67,26 +66,52 @@ function isScript(file: string): boolean {
 	}
 }
 
+/** The words of each simple command in `command`, quotes resolved; a quoted string is read as commands too (`bash -c "…"`). */
+function commandsIn(command: string): string[][] {
+	let words: string[] = [];
+	const commands = [words];
+	for (const [token] of command.matchAll(/(\\.|'[^']*'|"(\\.|[^"\\])*"|[^\s'"\\`;|&()<>=])+|[;|&()`\n]/gs)) {
+		if (/^[;|&()`\n]$/.test(token)) {
+			commands.push((words = []));
+			continue;
+		}
+		const word = token.replace(/\\(.)|'([^']*)'|"((\\.|[^"\\])*)"/gs, (_, escaped, single, double) => escaped ?? single ?? double.replace(/\\(.)/gs, "$1"));
+		words.push(word);
+		if (/[\s;|&()`]/.test(word)) commands.push(...commandsIn(word));
+	}
+	return commands;
+}
+
 /** The scripts a command names, as far as its words show, a `cd` before them followed: each one's path and its lines that do not start with `#` or `//`. */
 function scriptsIn(command: string, cwd: string): { file: string; code: string }[] {
-	// Split at every quote, for a command inside a string (`bash -c "./x.sh"`), and as the shell does, for a path with spaces.
-	const plain = command.split(/[\s'"`;|&()<>=]+/).filter(Boolean);
-	const quoted = (command.match(/(\\.|'[^']*'|"(\\.|[^"\\])*"|[^\s'"\\`;|&()<>=])+/gs) ?? []).map((word) => word.replace(/\\(.)|['"]/gs, "$1"));
-	const files = new Map<string, boolean>(); // path -> whether the command runs it
-	for (const list of [plain, quoted]) {
-		const words = list.map((word) => word.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, homedir()));
-		const dirs = [cwd];
-		words.forEach((word, i) => words[i - 1] === "cd" && dirs.push(resolve(dirs.at(-1)!, word)));
-		words.forEach((word, i) => {
-			const run = RUNNER.test(words.slice(0, i).findLast((w) => !w.startsWith("-")) ?? "");
-			for (const dir of dirs) files.set(resolve(dir, word), run || files.get(resolve(dir, word)) === true);
-		});
-	}
-	return [...files].flatMap(([file, run]) => {
+	const isFile = (file: string) => {
 		try {
-			return isScript(file) || (run && statSync(file).isFile()) ? [{ file, code: readFileSync(file, "utf8").replace(/^[ \t]*(#|\/\/).*$/gm, "") }] : [];
+			return statSync(file).isFile();
 		} catch {
-			return []; // no such file, or not one this session can read
+			return false; // no such file, or a word no path can be, e.g. a long string
+		}
+	};
+	const run = new Set<string>(); // files an interpreter is given
+	const named = new Set<string>();
+	// The second reading splits at every quote, for a path inside other code (`python3 -c "run(['./x.sh'])"`).
+	const flat = command.split(/[\s'"`;|&()<>=]+/).filter(Boolean);
+	for (const commands of [commandsIn(command), [flat]]) {
+		const dirs = [cwd];
+		for (const raw of commands) {
+			const words = raw.map((word) => word.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, homedir()));
+			words.forEach((word, i) => words[i - 1] === "cd" && dirs.push(resolve(dirs.at(-1)!, word)));
+			const paths = words.map((word) => dirs.map((dir) => resolve(dir, word)));
+			for (const path of paths.flat()) named.add(path);
+			// An interpreter runs the first file after it: its options, their values and a subcommand are no files.
+			const runner = words.findIndex((word, i) => RUNNER.test(word) || (word === "." && i === 0));
+			if (raw !== flat && runner >= 0) for (const path of paths.slice(runner + 1).find((tried) => tried.some(isFile)) ?? []) run.add(path);
+		}
+	}
+	return [...named].flatMap((file) => {
+		try {
+			return isFile(file) && (run.has(file) || isScript(file)) ? [{ file, code: readFileSync(file, "utf8").replace(/^[ \t]*(#|\/\/).*$/gm, "") }] : [];
+		} catch {
+			return []; // not one this session can read
 		}
 	});
 }
