@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,11 +83,11 @@ func TestWaitingTable(t *testing.T) {
 	m, _ := waitTest(t, 250, false)
 	s := screenText(m)
 	for _, want := range []string{
-		"▶ Waiting on you · 5",
+		"▶ Waiting on you · 4",
 		"● Run the database login wizard ", " [3] wizard: #2969 prod PG roles",
 		"● Sign in to staging, one yes/no ", " [2] kid-a #3317", // no ticket in the tab's name: the item's follows it
 		"● Answer 3 questions ", " ws2 [2] wizard:collect-david-s-decisi #2379", // another workspace's tab is live
-		"  Unknown urgency ", "  approve the privacy text", " [2] kid-a #3286",
+		"○ Unknown urgency ", "  approve the privacy text", " [2] kid-a #3286",
 		"not ready: no live tab", "○ close #44?", " no tab",
 	} {
 		if !strings.Contains(s, want) {
@@ -244,7 +245,7 @@ func TestWaitingSnapshotIsUncut(t *testing.T) {
 	s := m.Snapshot()
 	for _, want := range []string{
 		"1. Run the database login wizard · urgency red · tab [3] wizard: #2969 prod PG roles · task #2969 · unblocks production release and everything that waits for it · from mail: spec2969-owner · in full: Run the wizard for",
-		"4. Unknown urgency · urgency not set · ", "– close #44? · NOT READY: it names no tab · urgency not set · tab no tab · task PR #44", "must be cut on a narrow pane · urgency not set",
+		"– Unknown urgency · NOT READY: it is herr-nilsson's own tab: the question opens in the tab of the session that owns the work · ", "– close #44? · NOT READY: it names no tab · urgency not set · tab no tab · task PR #44", "must be cut on a narrow pane · urgency not set",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("snapshot missing %q:\n%s", want, s)
@@ -415,14 +416,14 @@ func (p *promptTest) model(t *testing.T) (*Model, *waitTestHerdr) {
 }
 
 // An item is ready while its tab has a question, a dialog or a prompt open;
-// without one it goes dimmed to the bottom, and comes back once there is one. A
-// decision in herr-nilsson's own tab is ready though its agent is idle.
+// without one it goes dimmed to the bottom, and comes back once there is one.
+// One naming herr-nilsson's own tab is never ready: no question sits there.
 func TestWaitingReadyOnlyWithAnOpenPrompt(t *testing.T) {
 	p := &promptTest{screen: "thinking…", wchan: "do_wait", status: "working"}
 	m, _ := p.model(t)
 	s := screenText(m)
 	at := func(x string) int { return strings.Index(s, x) }
-	if !strings.Contains(s, "▶ Waiting on you · 1") || !strings.Contains(s, "  Unknown urgency") || at("not ready:") < 0 || at("○ Run the database") < at("not ready:") || at("○ Sign in") < 0 || at("○ Answer 3") < 0 {
+	if at("○ Unknown urgency") < 0 || at("not ready:") < 0 || at("○ Run the database") < at("not ready:") || at("○ Sign in") < 0 || at("○ Answer 3") < 0 {
 		t.Fatalf("nothing is open, yet:\n%s", s)
 	}
 	selectRow(t, m, "Sign in to staging")
@@ -431,12 +432,18 @@ func TestWaitingReadyOnlyWithAnOpenPrompt(t *testing.T) {
 		t.Errorf("the full text does not say why:\n%s", s)
 	}
 	key(t, m, "x")
+	selectRow(t, m, "Unknown urgency")
+	key(t, m, "i")
+	if s := screenText(m); !strings.Contains(s, "it is herr-nilsson's own tab") {
+		t.Errorf("the full text does not say why:\n%s", s)
+	}
+	key(t, m, "x")
 
 	p.screen = " → OK\n   Abort\n\n ↑↓ navigate  enter select  escape/ctrl+c cancel\n\n────\n opus\n"
 	p.wchan, p.status = "wait_woken", "blocked"
 	drive(t, m, m.ovLoad(true, false))
 	s = screenText(m)
-	for _, want := range []string{"▶ Waiting on you · 5", "● Run the database", "● Sign in", "● Answer 3"} {
+	for _, want := range []string{"▶ Waiting on you · 4", "● Run the database", "● Sign in", "● Answer 3", "○ Unknown urgency"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -491,19 +498,6 @@ func TestWatchMailsAnItemThatIsNotReadyOnce(t *testing.T) {
 	*now = now.Add(3 * time.Minute)
 	if got := notReady(); len(got) != 5 {
 		t.Errorf("not told again after it was ready: %q", got)
-	}
-}
-
-// The reminder skips an item that is not ready.
-func TestReminderSkipsAnItemNotReady(t *testing.T) {
-	m, _, h, now := watchModel(t)
-	m.Remind = time.Hour
-	m.ov.doc.Waiting = []nilsson.Waiting{{Action: "Bare", What: "bare"}, {What: "real", Tab: "spec3117-owner"}}
-	m.remindCmd()
-	*now = now.Add(2 * time.Hour)
-	drive(t, m, m.remindCmd())
-	if !h.has("notification show herr-nilsson-r: waiting on you --body real") {
-		t.Errorf("calls = %q", h.calls)
 	}
 }
 
@@ -586,5 +580,32 @@ func TestUpcomingRootNotReady(t *testing.T) {
 	}
 	if s := m.Snapshot(); !strings.Contains(s, "not ready for you") {
 		t.Errorf("the tree does not say so:\n%s", s)
+	}
+}
+
+// With no board (a decisions file that is not JSON) herdr's rows are still
+// drawn: every key works on them, and an answer goes to herr-nilsson alone.
+func TestKeysWithoutABoard(t *testing.T) {
+	m, h := waitTest(t, 160, false)
+	if err := os.WriteFile(m.ov.decisions, []byte(`{`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.ovFiles(true)
+	m.ovRebuild()
+	if m.ov.doc != nil {
+		t.Fatal("the board still reads")
+	}
+	i := slices.IndexFunc(m.rows, func(r ovRow) bool { return r.sel && r.wait != nil })
+	if i < 0 {
+		t.Fatalf("no waiting row:\n%s", screenText(m))
+	}
+	for _, k := range []string{"i", "esc", "M", "esc", "t", "esc", "e", "n", "x", "n", "?", "esc", "enter", "w", "hi", "esc", "a"} {
+		m.cur = i
+		key(t, m, k)
+	}
+	key(t, m, "yes")
+	key(t, m, "ctrl+s")
+	if !h.has("agent prompt herr-nilsson-r user answers ▶ ") {
+		t.Errorf("herr-nilsson was not told: %v", h.calls)
 	}
 }

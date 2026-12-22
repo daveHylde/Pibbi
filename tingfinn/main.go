@@ -1,6 +1,7 @@
 // Command tingfinn is a repo's work board: its agent sessions and subagents,
 // open PRs and who owns them, merge train and what waits on you, live in one
-// terminal screen; `tingfinn snapshot` prints it once.
+// terminal screen; `tingfinn snapshot` prints it once, and the board commands
+// (`tingfinn waiting add`, …) change herr-nilsson's decisions file.
 package main
 
 import (
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -22,13 +24,17 @@ import (
 
 func main() {
 	args := os.Args[1:]
+	if len(args) > 0 && dash.IsCommand(args[0]) { // coverage-ignore: main has no test; dash's commands_test.go runs the commands
+		runCommand(args) // coverage-ignore: main has no test
+		return           // coverage-ignore: main has no test
+	} // coverage-ignore: main has no test
 	snapshot := len(args) > 0 && args[0] == "snapshot"
 	if snapshot {
 		args = args[1:]
 	}
 	fs := flag.NewFlagSet("tingfinn", flag.ExitOnError)
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "usage: tingfinn [snapshot] [flags]\n\nsnapshot prints the board once as Markdown and exits.")
+		fmt.Fprintln(fs.Output(), "usage: tingfinn [snapshot] [flags]\n       "+dash.CommandUsage+"\n\nsnapshot prints the board once as Markdown and exits.") // coverage-ignore: main has no test
 		fs.PrintDefaults()
 	}
 	repo := fs.String("repo", "", "repository as owner/name (default: the current directory's)")
@@ -38,7 +44,7 @@ func main() {
 	dispatch := fs.String("dispatch", "", "herr-nilsson's dispatch.sh to run as this board's child, starting the plan's work (needs --decisions and --sessions; run from the repo's checkout)") // coverage-ignore: main has no test
 	capacity := fs.String("capacity", "", "herr-nilsson's capacity.sh: show the machine's capacity line on the board")                                                                          // coverage-ignore: main has no test
 	project := fs.Int("project", 0, "the GitHub project number of the priority board (default: the repo's lowest-numbered open linked project)")                                                // coverage-ignore: main has no test
-	remind := fs.Duration("remind", dash.DefaultRemind, "re-ping the user about the top waiting item this often; 0 = never")
+	remind := fs.Duration("remind", dash.DefaultRemind, "remind the user about the top waiting item this often, a red one every 15m at most; 0 = no reminders")                                 // coverage-ignore: main has no test
 	_ = fs.Parse(args)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -72,8 +78,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, "tingfinn: --dispatch needs --decisions and --sessions") // coverage-ignore: main has no test
 			os.Exit(2)                                                                       // coverage-ignore: main has no test
 		} // coverage-ignore: main has no test
-		stopDispatch = runDispatch(*dispatch, name, *decisions, *sessions, p) // coverage-ignore: main has no test
-		m.Watch = true                                                        // coverage-ignore: main has no test; watch_test.go drives the watch
+		stopDispatch = runDispatch(*dispatch, name, dispatchArgs(*decisions, *sessions, *project), p) // coverage-ignore: main has no test
+		m.Watch = true                                                                                // coverage-ignore: main has no test; watch_test.go drives the watch
 	}
 	_, err = p.Run()
 	stopDispatch() // coverage-ignore: main has no test
@@ -83,6 +89,20 @@ func main() {
 		fmt.Fprintln(os.Stderr, "tingfinn:", err)
 		os.Exit(1)
 	}
+}
+
+// runCommand runs one board command, exiting 1 with the reason when it refuses.
+func runCommand(args []string) { // coverage-ignore: main has no test; dash's commands_test.go runs the commands
+	cx, cancel := context.WithTimeout(context.Background(), time.Minute)            // coverage-ignore: main has no test
+	defer cancel()                                                                  // coverage-ignore: main has no test
+	c := dash.Commands{Herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, Now: time.Now, // coverage-ignore: main has no test
+		Repo: func(cx context.Context) (string, error) { return gh.New(gh.ExecRunner{}, "").ResolveRepo(cx) }} // coverage-ignore: main has no test
+	out, err := c.Run(cx, args) // coverage-ignore: main has no test
+	if err != nil {             // coverage-ignore: main has no test
+		fmt.Fprintln(os.Stderr, "tingfinn:", err) // coverage-ignore: main has no test
+		os.Exit(1)                                // coverage-ignore: main has no test
+	} // coverage-ignore: main has no test
+	fmt.Println(out) // coverage-ignore: main has no test
 }
 
 // runTrain starts the merge train under supervision, its notes going to p's
@@ -101,15 +121,25 @@ func runTrain(script, repo string, p *tea.Program) func() {
 
 // runDispatch starts the dispatcher under the same supervision as the train,
 // reporting to herr-nilsson; the func it returns stops it and waits for it.
-func runDispatch(script, repo, decisions, sessions string, p *tea.Program) func() { // coverage-ignore: main has no test
+func runDispatch(script, repo string, args []string, p *tea.Program) func() { // coverage-ignore: main has no test
 	dir, _ := os.Getwd()                                                                // coverage-ignore: main has no test
 	if err := os.MkdirAll(filepath.Dir(nilsson.DispatchLog(repo)), 0o755); err != nil { // coverage-ignore: main has no test
 		fmt.Fprintln(os.Stderr, "tingfinn: dispatcher:", err) // coverage-ignore: main has no test
 		return func() {}                                      // coverage-ignore: main has no test
 	}
 	return supervise(train.Config{Name: "dispatcher", Script: script, Notify: nilsson.NilssonAgent(repo), // coverage-ignore: main has no test
-		Args: []string{"--decisions", decisions, "--sessions", sessions}, Dir: dir, // coverage-ignore: main has no test
+		Args: args, Dir: dir, // coverage-ignore: main has no test
 		Log: nilsson.DispatchLog(repo), Retry: 30 * time.Second}, p) // coverage-ignore: main has no test
+}
+
+// dispatchArgs are dispatch.sh's arguments: the board files, and the --project
+// this board was given, so both use the same project board.
+func dispatchArgs(decisions, sessions string, project int) []string {
+	args := []string{"--decisions", decisions, "--sessions", sessions}
+	if project != 0 {
+		args = append(args, "--project", strconv.Itoa(project))
+	}
+	return args
 }
 
 // supervise runs cfg's script until the func it returns is called, its notes

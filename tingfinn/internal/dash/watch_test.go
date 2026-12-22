@@ -3,6 +3,7 @@ package dash
 import (
 	"context"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/sessions"
 )
 
 // watchModel is activityModel watching, with a fake herdr and gh, a kid idle
@@ -24,13 +26,37 @@ func watchModel(t *testing.T) (*Model, *fakeRunner, *fakeHerdr, *time.Time) {
 	m.ov.herdrErr = map[string]string{}
 	m.ov.doc.Kids = append(m.ov.doc.Kids, nilsson.Kid{Name: "spec3200-owner", Tab: "#3200 Idle one", Issue: 3200, State: "working"})
 	m.ov.tabs[""] = append(m.ov.tabs[""], nilsson.Tab{ID: "w:t6", Pos: 6, Label: "#3200 Idle one", Status: "idle", Agents: []string{"spec3200-owner"}})
+	m.readSessions = func(context.Context, string, []nilsson.Kid, map[string]sessions.Log) sessions.Round {
+		return sessions.Round{}
+	}
+	m.askJudge = func(context.Context, string, string) (string, error) { // never a real pi
+		return `{"verdict":"escalate","reason":"cannot tell"}`, nil
+	}
 	now := time.Now()
 	m.now = func() time.Time { return now }
 	return m, f, h, &now
 }
 
-// mails is what tingfinn sent herr-nilsson-r (no inbox claimed: herdr agent prompt).
+var problemNo = regexp.MustCompile(`;? ?\(\d+\) `)
+
+// mails is what tingfinn told herr-nilsson-r, a mail with several problems as one each.
 func mails(h *fakeHerdr) []string {
+	var out []string
+	for _, s := range sent(h) {
+		parts := problemNo.Split(s, -1)
+		if len(parts) == 1 {
+			out = append(out, s)
+			continue
+		}
+		for _, p := range parts[1:] {
+			out = append(out, "from tingfinn: "+p)
+		}
+	}
+	return out
+}
+
+// sent is the mails themselves (no inbox claimed: herdr agent prompt).
+func sent(h *fakeHerdr) []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var out []string
@@ -213,6 +239,7 @@ func TestWatchRetriesAMailItCouldNotSend(t *testing.T) {
 		t.Errorf("status = %q (err %v)", m.status, m.statusErr)
 	}
 	h.fail = ""
+	*now = now.Add(time.Minute)
 	drive(t, m, m.watchCmd())
 	got := strings.Join(mails(h), "\n")
 	for _, w := range []string{`unaccounted tab "grill wizard-sessions"`, "incident: stalled"} {

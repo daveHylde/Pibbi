@@ -186,27 +186,33 @@ const (
 	ownNone               // unaccounted: no session, no Waiting row, not the user's
 )
 
+// parkedIssues is the issues with a Waiting row or an Upcoming item: their
+// session idles rightly.
+func parkedIssues(d *nilsson.Doc, ps *prSet) map[int]bool {
+	parked := map[int]bool{}
+	if d == nil {
+		return parked
+	}
+	for _, w := range d.Waiting {
+		parked[waitIssue(d, ps, w)] = true
+	}
+	for _, u := range d.Upcoming {
+		_, _, n := splitRefs(u.What)
+		parked[n], parked[u.Issue] = true, true
+		for _, n := range u.Also {
+			parked[n] = true
+		}
+	}
+	delete(parked, 0)
+	return parked
+}
+
 // activity is a line per tab of the repo's workspace but herr-nilsson's own,
 // then per kid with no tab, done ones last; each with the PR found for it.
 func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 	var kids []nilsson.Kid
 	if d != nil {
 		kids = d.Kids
-	}
-	kidFor := func(mc string, t nilsson.Tab) (nilsson.Kid, bool) {
-		for _, a := range t.Agents {
-			for _, k := range kids {
-				if strings.EqualFold(k.Name, a) {
-					return k, true
-				}
-			}
-		}
-		for _, k := range kids {
-			if k.Tab != "" && k.Machine == mc && strings.EqualFold(k.Tab, t.Label) {
-				return k, true
-			}
-		}
-		return nilsson.Kid{}, false
 	}
 	isKid := func(name string) bool {
 		for _, k := range kids {
@@ -218,21 +224,10 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 	}
 	self := m.nilssonAgent()
 	owned := map[string]bool{} // a Waiting row's tab (waitingTabs)
-	parked := map[int]bool{}   // issues with a Waiting row or an Upcoming item: their session idles rightly
+	parked := parkedIssues(d, ps)
 	yours := map[string]bool{} // label: the user's own, on any machine
 	if d != nil {
 		owned = m.waitingTabs(d.Waiting)
-		for _, w := range d.Waiting {
-			parked[waitIssue(d, ps, w)] = true
-		}
-		for _, u := range d.Upcoming {
-			_, _, n := splitRefs(u.What)
-			parked[n], parked[u.Issue] = true, true
-			for _, n := range u.Also {
-				parked[n] = true
-			}
-		}
-		delete(parked, 0)
 		for _, y := range d.Yours {
 			yours[strings.ToLower(y)] = true
 		}
@@ -261,7 +256,7 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 			if len(t.Agents) > 0 {
 				l.r.agent = t.Agents[len(t.Agents)-1]
 			}
-			k, hasKid := kidFor(mc, t)
+			k, hasKid := kidFor(kids, mc, t)
 			var kp *nilsson.Kid
 			if hasKid {
 				seen[strings.ToLower(k.Name)] = true
@@ -332,6 +327,24 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 		}
 	}
 	return out
+}
+
+// kidFor is the session in tab t on machine mc: the one an agent of t names,
+// else the one whose tab is labelled so.
+func kidFor(kids []nilsson.Kid, mc string, t nilsson.Tab) (nilsson.Kid, bool) {
+	for _, a := range t.Agents {
+		for _, k := range kids {
+			if strings.EqualFold(k.Name, a) {
+				return k, true
+			}
+		}
+	}
+	for _, k := range kids {
+		if k.Tab != "" && k.Machine == mc && strings.EqualFold(k.Tab, t.Label) {
+			return k, true
+		}
+	}
+	return nilsson.Kid{}, false
 }
 
 func hasAgent(agents []string, name string) bool {

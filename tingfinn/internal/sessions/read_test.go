@@ -1,0 +1,241 @@
+package sessions
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
+)
+
+// checkout makes a git checkout of repo in dir on branch, with one commit.
+func checkout(t *testing.T, dir, repo, branch string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", branch}, {"remote", "add", "origin", "git@github.com:" + repo + ".git"},
+		{"-c", "user.name=x", "-c", "user.email=x@example.com", "commit", "-q", "--allow-empty", "-m", "x"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	return dir
+}
+
+func agent(name, pane, status, kind, log, cwd string) string {
+	return fmt.Sprintf(`{"name":%q,"pane_id":%q,"tab_id":"t%s","workspace_id":"w9","agent_status":%q,"cwd":%q,"agent_session":{"kind":%q,"value":%q}}`, name, pane, pane, status, cwd, kind, log)
+}
+
+type herd struct {
+	agents map[string]string // by machine
+	down   string
+}
+
+func (h herd) run(_ context.Context, args ...string) ([]byte, error) {
+	mc := ""
+	if args[0] == "--machine" {
+		mc, args = args[1], args[2:]
+	}
+	if mc != "" && mc == h.down {
+		return nil, errors.New("unreachable")
+	}
+	switch strings.Join(args, " ") {
+	case "machine list --json":
+		return []byte(`[{"label":"Remote","target":"laptop","enabled":true},{"label":"Off","target":"off","enabled":false}]`), nil
+	case "agent list":
+		return []byte(`{"result":{"agents":[` + h.agents[mc] + `]}}`), nil
+	case "tab list":
+		return []byte(`{"result":{"tabs":[{"tab_id":"tp1","label":"[4] #12 Search"}]}}`), nil
+	}
+	return nil, errors.New("unexpected: " + strings.Join(args, " "))
+}
+
+func TestReadFindsTheReposSessionsOnEveryMachine(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	ours := checkout(t, filepath.Join(home, "r.12-search"), "O/R", "12-search")
+	other := checkout(t, filepath.Join(home, "other"), "o/other", "main")
+	log := filepath.Join(home, "pi.jsonl")
+	os.WriteFile(log, []byte(piSay(1, "hi")+"\n"), 0o644)
+	proj := filepath.Join(home, ".agent-work", "projects", "-x")
+	os.MkdirAll(proj, 0o755)
+	os.WriteFile(filepath.Join(proj, "abc-1.jsonl"), []byte(`{"type":"assistant","timestamp":"`+ts(2)+`","message":{"role":"assistant","content":[{"type":"text","text":"x"}]}}`+"\n"), 0o644)
+
+	h := herd{agents: map[string]string{
+		"": strings.Join([]string{agent("free", "p1", "working", "path", log, ours), agent("stranger", "p2", "idle", "path", log, other),
+			agent("spec5-owner", "p3", "idle", "", "", home), agent("herr-nilsson-r", "p4", "idle", "", "", home)}, ","),
+		"Remote": agent("", "p9", "idle", "id", "abc-1", ours),
+	}}
+	var targets []string
+	shell := func(ctx context.Context, target, script, in string) ([]byte, error) {
+		targets = append(targets, target)
+		return Shell(ctx, "", script, in) // the far machine is this one
+	}
+	r := Reader{Herdr: nilsson.Herdr{Run: h.run}, Shell: shell}
+	kids := []nilsson.Kid{{Name: "Spec5-Owner", Issue: 5}}
+	round := r.Read(context.Background(), "o/r", kids, nil)
+	got := map[string]Session{}
+	for _, s := range round.Sessions {
+		got[s.Key()] = s
+	}
+	if len(got) != 4 {
+		t.Fatalf("sessions = %+v", round.Sessions)
+	}
+	if s := got["/free"]; s.Branch != "12-search" || len(s.Head) != 40 || s.Tab != "#12 Search" || !s.LogRead || !s.Log.Progress.Equal(at(1)) {
+		t.Errorf("by checkout = %+v", s)
+	}
+	if s := got["/spec5-owner"]; s.Kid == nil || s.Kid.Issue != 5 || s.LogRead {
+		t.Errorf("by the sessions file = %+v", s)
+	}
+	if s := got["Remote/p9"]; !s.LogRead || !s.Log.Progress.Equal(at(2)) {
+		t.Errorf("a session named by its ID on another machine = %+v", s)
+	}
+	if strings.Join(targets, ",") != ",laptop" && strings.Join(targets, ",") != "laptop," {
+		t.Errorf("shells on %q", targets)
+	}
+}
+
+func TestReadSkipsALogThatDidNotChangeAndReadsOnlyATail(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	log := filepath.Join(home, "pi.jsonl")
+	os.WriteFile(log, []byte(piSay(1, strings.Repeat("x", 2*tailBytes))+"\n"+piSay(3, "hi")+"\n"), 0o644)
+	h := herd{agents: map[string]string{"": agent("a", "p1", "idle", "path", log, home)}}
+	var out []byte
+	r := Reader{Herdr: nilsson.Herdr{Run: h.run}, Shell: func(ctx context.Context, target, script, in string) (b []byte, err error) {
+		b, err = Shell(ctx, "", script, in)
+		if target == "" {
+			out = b
+		}
+		return b, err
+	}}
+	kids := []nilsson.Kid{{Name: "a"}}
+	round := r.Read(context.Background(), "o/r", kids, nil)
+	if len(out) > tailBytes+4096 {
+		t.Errorf("read %d bytes of the log", len(out))
+	}
+	s := round.Sessions[0]
+	if !s.Log.Progress.Equal(at(3)) {
+		t.Fatalf("log = %+v", s.Log)
+	}
+	round = r.Read(context.Background(), "o/r", kids, map[string]Log{s.Key(): s.Log})
+	if len(out) > 1024 || !round.Sessions[0].LogRead || !round.Sessions[0].Log.Progress.Equal(at(3)) {
+		t.Errorf("an unchanged log: read %d bytes, %+v", len(out), round.Sessions[0])
+	}
+	// A new session in the same pane starts over.
+	prev := s.Log
+	prev.Source, prev.Decide = "/gone.jsonl", "decide: x"
+	if round = r.Read(context.Background(), "o/r", kids, map[string]Log{s.Key(): prev}); round.Sessions[0].Log.Decide != "" {
+		t.Error("kept another session's decide")
+	}
+}
+
+func TestReadReportsAMachineItCannotReach(t *testing.T) {
+	h := herd{down: "Remote"}
+	round := (&Reader{Herdr: nilsson.Herdr{Run: h.run}, Shell: Shell}).Read(context.Background(), "o/r", nil, nil)
+	if round.Down[""] != "" || !strings.Contains(round.Down["Remote"], "unreachable") {
+		t.Errorf("down = %q", round.Down)
+	}
+	// herdr answers, the shell does not: the session is known, its log is not.
+	h = herd{agents: map[string]string{"Remote": agent("a", "p1", "working", "path", "/x.jsonl", "/x")}}
+	r := Reader{Herdr: nilsson.Herdr{Run: h.run}, Shell: func(_ context.Context, target, _, _ string) ([]byte, error) { return nil, errors.New("ssh: no route") }}
+	round = r.Read(context.Background(), "o/r", []nilsson.Kid{{Name: "a", Machine: "Remote"}}, nil)
+	if len(round.Sessions) != 1 || round.Sessions[0].LogRead || !strings.Contains(round.NoLogs["Remote"], "no route") {
+		t.Errorf("round = %+v", round)
+	}
+}
+
+func TestReadFindsTheOldestUnreadMail(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	box := func(name, pane string, files ...string) {
+		dir := filepath.Join(home, "state", "herr-nilsson", "mail", name)
+		if err := os.MkdirAll(filepath.Join(dir, "new"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range append([]string{"../pane"}, files...) {
+			if err := os.WriteFile(filepath.Join(dir, "new", f), []byte(pane+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	box("a", "p1", "1798000000000000000-1", "1798000060000000000-1")
+	box("ci-p1", "p1", "1797999000-1") // the pane's second box, in whole seconds
+	box("kids-box", "elsewhere", "1798000120000000000-1")
+	box("c", "p3")
+	box("d", "p4", "note")
+	var agents []string
+	var kids []nilsson.Kid
+	for i, n := range []string{"a", "b", "c", "d"} {
+		agents = append(agents, agent(n, fmt.Sprint("p", i+1), "idle", "", "", home))
+		kids = append(kids, nilsson.Kid{Name: n})
+	}
+	kids[1].Inbox = "kids-box"
+	h := herd{agents: map[string]string{"": strings.Join(agents, ",")}}
+	round := (&Reader{Herdr: nilsson.Herdr{Run: h.run}, Shell: func(ctx context.Context, _, script, in string) ([]byte, error) {
+		return Shell(ctx, "", script, in)
+	}}).Read(context.Background(), "o/r", kids, nil)
+	want := map[string]int64{"a": 1797999000, "b": 1798000120}
+	for _, s := range round.Sessions {
+		if s.Unread.IsZero() != (want[s.Name] == 0) || !s.Unread.IsZero() && s.Unread.Unix() != want[s.Name] {
+			t.Errorf("%s: unread since %v, want %d", s.Name, s.Unread, want[s.Name])
+		}
+	}
+	if len(round.Sessions) != 4 {
+		t.Errorf("sessions = %+v", round.Sessions)
+	}
+}
+
+func TestReadReportsAnswersItCannotUse(t *testing.T) {
+	kids := []nilsson.Kid{{Name: "a"}}
+	one := `{"result":{"agents":[` + agent("a", "p1", "idle", "", "", "/x") + `]}}`
+	run := func(machines, agents, tabs string) func(context.Context, ...string) ([]byte, error) {
+		return func(_ context.Context, args ...string) ([]byte, error) {
+			out := map[string]string{"machine": machines, "agent": agents, "tab": tabs}[args[0]]
+			if out == "" {
+				return nil, errors.New("herdr failed")
+			}
+			return []byte(out), nil
+		}
+	}
+	says := func(out string) func(context.Context, string, string, string) ([]byte, error) {
+		return func(context.Context, string, string, string) ([]byte, error) { return []byte(out), nil }
+	}
+	for name, c := range map[string]struct {
+		run          func(context.Context, ...string) ([]byte, error)
+		out          string
+		down, noLogs string // for "machines" or ""
+	}{
+		"no machine list": {run: run("", `{}`, `{}`), down: "herdr failed"},
+		"no JSON":         {run: run("[]", "oops", `{}`), down: "parse"},
+		"no tabs":         {run: run("[]", one, ""), down: "herdr failed"},
+		"cut short":       {run: run("[]", one, `{}`), out: "", noLogs: "cut short"},
+		"garbled":         {run: run("[]", one, `{}`), out: "x" + strings.Repeat(us, 5) + "y\n\x00", noLogs: "read the session logs"},
+	} {
+		round := (&Reader{Herdr: nilsson.Herdr{Run: c.run}, Shell: says(c.out)}).Read(context.Background(), "o/r", kids, nil)
+		if down := round.Down[""] + round.Down["machines"]; !strings.Contains(down, c.down) || (c.down == "") != (down == "") {
+			t.Errorf("%s: down = %q", name, round.Down)
+		}
+		if got := round.NoLogs[""]; !strings.Contains(got, c.noLogs) || (c.noLogs == "") != (got == "") {
+			t.Errorf("%s: no logs = %q", name, got)
+		}
+	}
+	if _, err := Shell(context.Background(), "", "echo broken >&2; exit 3", ""); err == nil || !strings.Contains(err.Error(), "broken") {
+		t.Errorf("a failing script = %v", err)
+	}
+}
+
+func TestOriginRepo(t *testing.T) {
+	for url, want := range map[string]string{"git@github.com:o/r.git": "o/r", "https://github.com/o/r/": "o/r", "": "", "x": ""} {
+		if got := originRepo(url); got != want {
+			t.Errorf("originRepo(%q) = %q, want %q", url, got, want)
+		}
+	}
+}

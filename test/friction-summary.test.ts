@@ -1,7 +1,7 @@
 /**
  * `/retro note`'s friction summary: one session's verdicts, findings, tool errors,
  * repeated failures, compactions and handoffs from a fixture stats file. Clibbi prints
- * the same format, without Findings.
+ * the same format, without Findings or errors.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -83,4 +83,9 @@ test("the script prints usage and exits 2 on an argument starting with -, not a 
 	expect(result.status).toBe(2);
 	expect(result.stderr).toContain("Usage: friction-summary.ts");
 	expect(result.stdout).toBe("");
+});
+
+test("a repeated failure shows the latest error it failed with", () => {
+	const jsonl = ["first", undefined, "no rule to make target"].map((error) => line("s1", "tool_error", "bash", { detail: "make", ...(error && { error }) })).join("\n");
+	expect(frictionSummary(jsonl, "s1").split("\n")).toContain("Failing 3+ times: bash 3× `make` → `no rule to make target`");
 });

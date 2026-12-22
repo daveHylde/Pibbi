@@ -65,25 +65,60 @@ var actions = []action{
 				}})
 			return nil
 		}},
-	{key: "a", hint: "answer", label: "Answer the waiting item (to herr-nilsson)",
+	{key: "a", hint: "answer", label: "Answer the waiting item (to the session that asked, and herr-nilsson)",
 		when: func(r ovRow) bool { return r.wait != nil },
 		run: func(m *Model, r ovRow) tea.Cmd {
 			agent, tell := m.nilssonTeller()
 			w := *r.wait
-			return m.compose("Answer: "+clean1(w.Text()), func(body string) tea.Cmd {
-				text := fmt.Sprintf("user answers ▶ %s: %s\n\n%s", w.Tab, w.Text(), body)
-				return m.act(confirmAct{busy: "sending answer", done: "answer sent to " + agent,
-					run: func(cx context.Context) error { return tell(cx, text) }})
+			asker, tellAsker := m.askerTeller(w)
+			var box *composeModal
+			cmd := m.compose("Answer: "+clean1(w.Text()), func(body string) tea.Cmd {
+				head := fmt.Sprintf("user answers ▶ %s: %s", w.Tab, w.Text())
+				send := m.act(confirmAct{busy: "sending answer",
+					outcome: func(cx context.Context) (string, error) {
+						if tellAsker == nil {
+							return "answer sent to " + agent, tell(cx, head+"\n\n"+body)
+						}
+						missed := tellAsker(cx, head+"\n\n"+body)
+						if missed == nil {
+							if err := tell(cx, fmt.Sprintf("%s (also sent to %s)\n\n%s", head, asker, body)); err != nil {
+								return fmt.Sprintf("answer sent to %s; %s did not get it (%s)", asker, agent, oneLine(err.Error())), nil
+							}
+							return "answer sent to " + asker + " and " + agent, nil
+						}
+						why := oneLine(missed.Error())
+						if err := tell(cx, fmt.Sprintf("%s (%s did NOT get it: %s)\n\n%s", head, asker, why, body)); err != nil {
+							return "", errors.Join(missed, err)
+						}
+						return fmt.Sprintf("%s did not get your answer (%s); sent to %s", asker, why, agent), nil
+					}})
+				return func() tea.Msg {
+					msg := send().(actionMsg)
+					if msg.err == nil {
+						return msg
+					}
+					return applyMsg(func(m *Model) tea.Cmd {
+						m.busy--
+						m.setStatus(oneLine(msg.err.Error()), true)
+						return m.reopen(box)
+					})
+				}
 			})
+			box = m.modal.(*composeModal)
+			return cmd
 		}},
-	{key: "i", hint: "full text", label: "Show the waiting item in full: nothing in the table is cut there",
-		when: func(r ovRow) bool { return r.wait != nil },
+	{key: "i", hint: "full text", label: "Show the waiting item or board line in full: nothing is cut there",
+		when: func(r ovRow) bool { return r.wait != nil || r.full != nil },
 		run: func(m *Model, r ovRow) tea.Cmd {
-			m.modal = &waitModal{lines: m.waitDetail(r)}
+			if r.wait == nil {
+				m.modal = &waitModal{title: "Priority board", lines: r.full}
+			} else {
+				m.modal = &waitModal{title: "Waiting on you", lines: m.waitDetail(r)}
+			}
 			return nil
 		}},
-	{key: "M", hint: "message herr-nilsson", label: "Message herr-nilsson about the selected row (it names the row)", noRow: true,
-		run: func(m *Model, _ ovRow) tea.Cmd { return m.messageAbout(m.nilssonTeller()) }},
+	{key: "M", hint: "message herr-nilsson", label: "Message herr-nilsson about the selected row, in a box for more lines", noRow: true,
+		run: func(m *Model, _ ovRow) tea.Cmd { return m.messageAbout() }},
 	{key: "t", hint: "merge mode", label: "Set the merge mode (writes the decisions file, tells herr-nilsson)", noRow: true,
 		run: func(m *Model, _ ovRow) tea.Cmd {
 			agent, tell := m.nilssonTeller()
@@ -140,29 +175,41 @@ func runGate(cx context.Context, script string, pr int) (string, error) {
 	return "", fmt.Errorf("ready gate on #%d: %v: %s", pr, err, strings.TrimSpace(errb.String()))
 }
 
-// messageAbout opens a message to agent; with a row selected, the message starts
-// with `user about <rowRef>` so agent knows which task the user means.
-func (m *Model) messageAbout(agent string, tell func(context.Context, string) error) tea.Cmd {
-	title, ref := "Message "+agent, ""
-	if r, ok := m.selected(); ok {
-		ref = rowRef(r)
+// reopen puts a box whose send failed back with its text, once no other box is open.
+func (m *Model) reopen(box modal) tea.Cmd {
+	if m.modal == nil {
+		m.modal = box
+		return nil
 	}
-	if ref != "" {
-		title += " about " + ref
-	}
-	return m.compose(title, func(body string) tea.Cmd {
-		text := body
-		if ref != "" {
-			text = "user about " + ref + "\n\n" + body
-		}
-		return m.act(confirmAct{busy: "sending", done: "sent to " + agent,
-			run: func(cx context.Context) error { return tell(cx, text) }})
+	return tea.Tick(time.Second, func(time.Time) tea.Msg {
+		return applyMsg(func(m *Model) tea.Cmd { return m.reopen(box) })
 	})
+}
+
+// messageAbout opens a box for a message to herr-nilsson about the selected
+// row, sent as the field sends it (sendBoard); a failed send leaves the box open.
+func (m *Model) messageAbout() tea.Cmd {
+	title := "Message " + m.nilssonAgent()
+	r, _ := m.selected()
+	t := target(r)
+	if t.Ref != "" {
+		title += " about " + t.Ref
+	}
+	var box *composeModal
+	cmd := m.compose(title, func(body string) tea.Cmd {
+		if err := m.sendBoard(t, body); err != nil {
+			m.modal = box
+			m.setStatus(oneLine(err.Error()), true)
+		}
+		return nil
+	})
+	box = m.modal.(*composeModal)
+	return cmd
 }
 
 // rowRef names the row a message to herr-nilsson is about: what it is (a
 // waiting item, PR, issue, kid or tab, with its machine) and the row as shown,
-// a waiting item in full.
+// a waiting item or board line in full.
 // "" for a row that is none of these.
 func rowRef(r ovRow) string {
 	var what string
@@ -189,8 +236,15 @@ func rowRef(r ovRow) string {
 	if r.from > 0 {
 		shown = ansi.TruncateLeft(ansi.Strip(shown), r.from, "")
 	}
-	if r.wait != nil {
+	switch {
+	case r.wait != nil:
 		shown = r.wait.Text() // the table cuts it
+	case r.full != nil: // the board's cells leave names out
+		var full []string
+		for _, f := range r.full {
+			full = append(full, f[1])
+		}
+		shown = joinNote(full...)
 	}
 	return clean1(what) + " (" + oneLine(clean1(shown)) + ")"
 }
@@ -229,7 +283,8 @@ func (helpModal) view(*Model) string {
 	lines := []string{titleSt.Render("Keys"), "",
 		"j/k ↑↓  move · g/G  top/bottom · ctrl+d/u  page",
 		"enter/l  focus the row's tab in herdr; nothing on a row with no tab",
-		"r  reload now · q  quit (stops the merge train this dashboard runs) · ctrl+c  quit without asking", ""}
+		"r  reload now · q  quit (stops the merge train this dashboard runs) · ctrl+c  quit without asking",
+		"w  write to herr-nilsson in the field: enter sends (about the selected row), tab drops the row, esc leaves", ""}
 	for _, a := range actions {
 		lines = append(lines, fmt.Sprintf("%s  %s", bold.Render(a.key), a.label))
 	}
