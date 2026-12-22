@@ -271,6 +271,8 @@ export const staleAgent = (t: string) => /could not start: Unknown or disabled a
 // the update removed) is gone for good — neither is retried.
 export const retryable = (t: string, label: string) => last(t, label) === undefined && (/timed out after/i.test(t) || isLimitError(t));
 const unavailable = (t: string, label: string) => retryable(t, label) || staleAgent(t);
+// A reviewer report that reached a `FINDINGS:` verdict; one without (a crash, a timeout) reviewed nothing.
+export const hasVerdict = (report: string) => last(report, "FINDINGS") !== undefined;
 
 // A reviewer report's findings as short texts, for usage stats: its top-level list items (`-`, `*` or `1.`) in the
 // requested `<file>:<line> — <short text>` form, or every top-level item when none has that form. Indented lines
@@ -283,7 +285,8 @@ export function findingsOf(report: string): string[] {
 
 // Judge the reviewers that were launched, the repo's check and the prove-it-works report. Fail closed: a reviewer
 // passes only with FINDINGS: NONE or 0, the prove-it-works agent only with an explicit VERDICT: PASS; a crash, a
-// refused spawn or a missing verdict line finds problems (the prove verdict reads UNKNOWN). A timed-out or throttled
+// refused spawn or a missing verdict line finds problems (the prove verdict reads UNKNOWN; the gate records no review
+// for a reviewer without one, `hasVerdict`). A timed-out or throttled
 // agent is `not verified`, never a pass. The check must pass too: its failure, like a prove-it-works failure, is an
 // undismissable problem; its timeout or its absence (`unconfigured`) leaves the round not verified. No check at all
 // (no code files changed) is no gap. Problems found beat not verified: there is something to fix.

@@ -2648,7 +2648,6 @@ for (const [who, run] of [
 	["/verify", async (h: Awaited<ReturnType<typeof gateHost>>) => (await h.verify(""), h.messages.at(-1)!)],
 ] as const) {
 	test(`${who}: a reviewer that ended without a FINDINGS verdict records no review, so an unchanged call launches it again`, async () => {
-		const { access } = await import("node:fs/promises");
 		const h = await gateHost(passing);
 		h.sh("git", ["checkout", "-qb", "feat"]);
 		h.reply = () => "(CombinedReviewer failed: boom)";
@@ -2663,7 +2662,7 @@ for (const [who, run] of [
 			expect(out).not.toContain("reviewers got");
 			expect(h.spawned.length).toBe(i);
 		}
-		await expect(access(join(h.dir, ".git", "pibbi-reviewed"))).rejects.toThrow();
+		expect(existsSync(join(h.dir, ".git", "pibbi-reviewed"))).toBe(false);
 		if (who === "verify_gate") {
 			h.restart();
 			const fresh = await run(h);

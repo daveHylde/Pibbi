@@ -1122,7 +1122,8 @@ runtime, such as `.pi/subagent-schedules/`, do not count; the rest of `.pi/` doe
 the gate runs the repo's check on it. No diff: skipped silently. The default
 branch's commits pulled, merged or fast-forwarded in do not count as the task's
 work; any other branch landed there does (a ticket on its spec branch), since
-nothing says it was reviewed. Reviewers run
+nothing says it was reviewed. A diff git cannot read is not skipped: the round
+is not verified. Reviewers run
 when the ticket or spec is done, on `verify_gate` (ship) or `/verify`, and again
 on the fixes made after that; never on `task_done`.
 
@@ -1170,8 +1171,11 @@ reviewed too (nothing a reviewer reads changed before the task since the last re
 round is spent for the task's later `/verify` only, and `verify_gate` goes by
 the branch's last recorded review, or reviews the whole branch without one.
 A review counts only for the branch it was made on. A round that ends not verified keeps the review round
-spent (unless a reviewer timed out or was refused), so a repo with no check is
-not reviewed from scratch every round. Each repo counts its own failing rounds toward the
+spent, so a repo with no check is
+not reviewed from scratch every round. A round in which a reviewer gave no
+`FINDINGS:` verdict (it crashed, timed out or was refused) records no review at
+all: the next `verify_gate` or `/verify` launches the reviewers again, on
+unchanged work too. Each repo counts its own failing rounds toward the
 3-round cap.
 
 A **follow-up to the review** is reviewed too, on its own. The task and the
@@ -1183,7 +1187,8 @@ it, as for a first review. The new state becomes the reviewed one. The report sa
 which way it went: `re-reviewed (151 lines changed since the last review, over
 150)`, `re-reviewed (only tests or docs changed since the last review)` or, with
 nothing to read (no change, or only lockfiles and `.pi` runtime state),
-`reviewed earlier`. A round whose check failed, or a `task_done` round, claims neither. The default branch
+`reviewed earlier`. A round whose check failed, a `task_done` round, or one with
+a reviewer that gave no verdict claims neither. The default branch
 merged in or rebased onto since the review is not part of the follow-up: a clean
 merge needs no new review. When its changes conflict with
 the reviewed state, the reviewer also reads what the resolution dropped of either
@@ -1199,7 +1204,9 @@ the same working-tree snapshot: `reviewers got the whole branch: …`, or
 `reviewers got …; whole branch: …; the rest was reviewed earlier`, or, when only
 lockfiles or `.pi` runtime state changed since the review, `no reviewer read …;
 whole branch: …; the rest was reviewed earlier` (still a pass, as in a first
-review). If git cannot count either, the round is not verified.
+review), or, with nothing new since the review, `reviewed earlier · whole
+branch: …`. A round with a reviewer that gave no verdict states neither. If git
+cannot count the diff, the round is not verified.
 
 **Prove it works** (`verify_gate` only): when the repo names a skill in
 `proveItWorks`, every `verify_gate` round whose check ran and passed also has
