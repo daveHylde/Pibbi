@@ -22,10 +22,10 @@
 - Done: #438 (merged here)
 - Done: #439, with its follow-up (merged here)
 - In progress: #440 (worktree 440-heavy-order; the script itself in dotfiles)
-- In progress: #441 (worktree 441-agent-slots): test of the hook points on the running pi first; the build waits for #440's line
-- In progress: #443 (worktree 443-named-locks)
+- In progress: #441 (worktree 441-agent-slots): hook points tested, results in 441-experiments.md on that branch; the build waits for #440's line
+- Done: #443 (merged here)
 - Not started: #442 (after #441)
-- Waits for #408: #445. Waits for #408 and #468: #444. Then #446
+- #421 (spec #408) is merged, so #445 can start. #444 waits for #468. Then #446
 - Built: #462, board columns, draft PR #473. David approved the picture on 22 December: merge right after #421, once green and through the verify gate
 - Built: #472, tingfinn reads the project board's Priority, draft PR #474: merge right after #421, through the verify gate. Checked live on Pibbi and Jobbi
 
@@ -57,3 +57,5 @@
 - #461 changes how mail reaches a session's input field: #441 tells David's typing from mail, so read #461 before its build.
 - Before a ticket subagent: `HEAVY_SLOTS=4 CAPACITY_RESERVE_PCT=0 capacity.sh --ticket`. Only CPU, memory or a pause stops one. A hold for the heavy line or the usage window, also a full one, does not (David never judges on AI usage). Always set Sonnet 5.6 explicitly; reviews stay on Opus.
 - #443 is merged (named locks). #474 passed the gate; its digest finding (digest.go says "no Priority" in a repo with only the project field) belongs to #475.
+- #474 is merged (0a3c5ae). #473 is through the gate and ready; squash-merge it once CI is green. The repo has no auto-merge.
+- #441 design, from the test: take the slot in `context` (idempotent, stops waiting on `ctx.signal`), release on `agent_settled` and `session_shutdown`, and in print/json mode also on `agent_end` (else a headless parent waiting for its children locks them out). Lend on `tool_execution_start` of a foreground Agent call or a waiting get_subagent_result. A throwing handler fails open, so catch inside. Every agents/*.md must load the extension. Typed = `source: "interactive"` in tui mode; `herdr agent prompt` looks the same, so mark agent mail where it is sent, never guess from timing.
