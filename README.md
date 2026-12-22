@@ -992,7 +992,9 @@ train, tingfinn) and other sessions send to it with `mail.sh send`, which gives
 each question (`decide:`, `stuck:`, `waiting:`, `ask the user:`) and instruction
 an id the answer names (`q17`, `i12`), sends from herr-nilsson to a session only
 fixed kinds, takes a question back on `withdraw q<n>: <reason>` (removed from unread mail,
-later answers refused), and refuses an instruction without its reason
+later answers refused), and refuses an instruction without its reason; a
+`decide:`, `stuck:` or `waiting:` from a session with unread mail is not sent,
+the mail is shown instead
 (`skills/pibbi/herr-nilsson/mail.md`, Ids and kinds). Inside herdr,
 the `nilsson-inbox` extension checks every second for mail addressed to this
 pane and hands it to the session as one message once the session is idle. Until
