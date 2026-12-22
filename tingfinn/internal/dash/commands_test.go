@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -230,6 +231,40 @@ func TestUpcomingAdoptedYoursAndSettings(t *testing.T) {
 	if len(d.Kids) != 0 || len(d.Upcoming) != 0 || strings.Join(d.Yours, ",") != "shell" ||
 		d.Goal != "ship it" || d.MergeMode != (nilsson.MergeMode{Mode: "safe-only", SetAt: "2026-12-22"}) {
 		t.Fatalf("doc = %+v", d)
+	}
+}
+
+// Entries written before #410 keep their text in "item", not "what".
+func TestUpcomingDropFindsEntriesWrittenBeforeWhat(t *testing.T) {
+	b := newBoard(t, cmdHerdr{})
+	if err := os.WriteFile(b.path, []byte(`{"version":1,"repo":"o/r","upcoming":[
+		{"item":"old bare"},
+		{"item":"old with issue","issue":7},
+		{"item":"other old","issue":8},
+		{"what":"new","item":"leftover"},
+		{"what":"new two"},
+		{"item":"kept","issue":9}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.refused(`"old with issue" is already on upcoming`, "upcoming", "add", "--what", "x", "--issue", "7")
+	b.refused(`"old bare" is already on upcoming`, "upcoming", "add", "--what", "old bare")
+	b.refused("no item on upcoming matches", "upcoming", "drop", "--what", "nothing")
+	b.refused("no item on upcoming matches", "upcoming", "drop", "--what", "leftover")
+	b.ok("upcoming", "drop", "--what", "old bare")
+	b.ok("upcoming", "drop", "--what", "old with issue")
+	b.ok("upcoming", "drop", "--issue", "8")
+	b.ok("upcoming", "drop", "--what", "new")
+	b.ok("upcoming", "drop", "--what", "new two")
+	raw, err := os.ReadFile(b.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d struct{ Upcoming []map[string]any }
+	if err := json.Unmarshal(raw, &d); err != nil {
+		t.Fatal(err)
+	}
+	if want := []map[string]any{{"item": "kept", "issue": 9.0}}; !reflect.DeepEqual(d.Upcoming, want) {
+		t.Fatalf("upcoming = %v", d.Upcoming)
 	}
 }
 

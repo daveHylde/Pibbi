@@ -153,14 +153,17 @@ ones with a Priority are started by the dispatcher in the calculated order.
   single-select field named `Priority`: `Urgent`, `High`, `Medium`, `Low`, any other value, then `No priority`, each group headed `<level> · <count>`. Each issue is one line, never wrapped, in columns
   under `done`, `session` and `PR` headings: `#<n>` in the accent and its title bold (its `upcoming` item's `short`
   when it has one; cut to its column, which gets the room the other columns leave, up to 46 cells); its sub-issue
-  progress as `done/total` in purple (`20/33`); its session: its agent's herdr state mark (as below, done `✓`), its tab
+  progress as `done/total` in purple (`20/33`; done is the closed sub-issues, plus the open ones ticked
+  (`- [x] #<t> …`) in the body of the spec's open PR, head `spec/<n>-…`); its session: its agent's herdr state mark (as below, done `✓`), its tab
   index and its workspace cut to 5 characters (`● 12 jobbi`: the repo's name, as the board reads only the repo's
   workspace on each machine, or for a tab on another machine the machine's label), `no tab` without one; its PR as one
   icon: `◌` draft, `✘` conflicts or CI failing, `✎` changes requested or open threads, `⏸` held for verification, `⇶`
   queued, `◐` CI running, `↓` behind main, `✓` CI passed, `·` no CI state known, `?` not open (or not loaded yet); then
   dimmed `+n` for more sessions on it and what it waits on: `with you: <action>` (and a yellow `▶` before it) when a
   waiting row is about it, `not ready for you: <action>` when that row is not ready, `finished, close the tab`, `agent gone`, `idle, not in Waiting on you`, `waits on you, not in Waiting on you` or a red
-  `unaccounted: no owner` for a tab without an owner (Watch), and its `upcoming` item's gate and afters, else
+  `unaccounted: no owner` for a tab without an owner (Watch); for a spec whose sub-issues are all done while its PR is
+  still open, `left:` and the stages outstanding: `review` (draft, changes requested, a review required or open
+  threads), `CI` (draft or not passed) and `merge` (always), e.g. `left: review, merge`; and its `upcoming` item's gate and afters, else
   `← <waits_for>`. A sub-issue with a session, a PR, a waiting row or a place in the order, or one under it with these, nests under its
   parent with tree branches (`├─ `, `└─ `), dimmed when closed; the others only count in its progress. `i` shows a line
   in full: the issue and title, its progress, every session's name and tab, the PR's number and state, what it waits

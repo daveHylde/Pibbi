@@ -13,7 +13,7 @@ type Issue struct {
 	Open     bool
 	Parent   int   // its parent issue; 0 for none
 	Subs     []int // its sub-issues, in the forge's order
-	Done     int   // closed sub-issues
+	Done     int   // closed sub-issues; tingfinn's board adds the ones landed on the spec branch
 	Total    int   // all sub-issues
 	Labels   []string
 	// Blockers are the open issues it is blocked by, "#n" or "owner/name#n";
