@@ -10,7 +10,7 @@
 - Night run from 22 December 2026: David away, open no card; `decide:` with a recommendation to herr-nilsson-pibbi. Merging authorized.
 - No `pi update`, Pibbi install, or restart of another session, until herr-nilsson lifts it.
 - Ticket subagents on Sonnet 5.6 (`Implementer`).
-- Outside `heavy`: only the test files you change, one run at a time, `--test-concurrency=2`. Full runs only through `heavy`.
+- Every test run, a single file too, goes through heavy, one at a time across this session and its subagents, `--test-concurrency=4`: `flock /tmp/spec499-tests.lock heavy timeout 1800 <test command>`. Only typecheck and lint run bare. (Changed 22 December: David, "we should never be overloaded".)
 - Before the ready gate: compare what verify_gate's reviewers were given with `git diff --shortstat origin/main...HEAD` (#517). No changes or a smaller diff is not a review: start the reviewers by hand on the whole diff.
 - `needs-human` was removed from the spec by herr-nilsson. The PR body must list what changes on cards and wizards, for David to read afterwards.
 
