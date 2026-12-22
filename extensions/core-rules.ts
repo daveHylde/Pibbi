@@ -154,7 +154,7 @@ export const CORE_RULES: CoreRule[] = [
 			"General-purpose subagents only make small, fully specified mechanical writes (codegen, renames, fixtures) or `/implement-spec` tickets; one writer per change; open reading goes to Explore or Researcher.",
 			"Finish a design still being shaped in main (one spec file) before building; then one fresh, non-fork agent gets only the spec path, never a resumed fork. A two-repo change: one agent builds the first repo, then ports it to the second. A mid-build requirement waits for the next batch unless it invalidates the current one.",
 			"Filter bulk output before reading; subagent reports ≤12 lines; verify a claim with one targeted check.",
-			"Run the repo's checks while working; the verify gate reviews once, at ship.",
+			"Run the repo's checks while working; the verify gate reviews at ship, then each fix made after that.",
 		].join("\n"),
 	},
 	{

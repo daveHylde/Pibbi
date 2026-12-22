@@ -69,12 +69,9 @@ func TestPriorityBoard(t *testing.T) {
 	}
 	off := section(rows, "Off board")
 	wantOff := []string{
-		"Off board · 5                     PR                     tab",
-		"! grill wizard-sessions           —                      [5]     unaccounted: no owner",
-		"? Search                          —                      no tab  grill-search · spec: Search",
-		"! feat(infra): tofu sets secrets  #3052 conflict         —       dave · dangling: no owner",
-		"· fix: autocomplete errors        #3092 held for verify  —       dave · owner herr-nilsson",
-		"· chore: misc                     #3300 queued           —       bob · owner merge train",
+		"Off board · 2            PR  tab",
+		"! grill wizard-sessions  —  [5]     unaccounted: no owner",
+		"? Search                 —  no tab  grill-search · spec: Search",
 	}
 	if strings.Join(off, "\n") != strings.Join(wantOff, "\n") {
 		t.Errorf("off board =\n%s\nwant\n%s", strings.Join(off, "\n"), strings.Join(wantOff, "\n"))

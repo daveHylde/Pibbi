@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import { expect } from "./expect.ts";
-import { isLimitError, resetAt } from "../extensions/auto-continue/lib.ts";
+import autoContinue from "../extensions/auto-continue/index.ts";
+import { ACCOUNT_SWITCHED, isLimitError, resetAt } from "../extensions/auto-continue/lib.ts";
 
 const now = Date.parse("2026-08-12T12:00:00Z");
 
@@ -17,4 +18,23 @@ test("resetAt prefers headers, then text", () => {
 	expect(resetAt(undefined, "rate_limit_error (reset after 8s)", now)).toBe(now + 8000);
 	expect(resetAt(undefined, "try again in 5 minutes", now)).toBe(now + 300_000);
 	expect(resetAt(undefined, "rate limited", now)).toBeUndefined();
+});
+
+test("a switched account resumes a session waiting for the reset at once, and only a waiting one", () => {
+	const handlers: Record<string, (event: unknown, ctx: unknown) => void> = {};
+	const bus: Record<string, () => void> = {};
+	const sent: string[] = [];
+	autoContinue({
+		on: (name: string, handler: never) => (handlers[name] = handler),
+		events: { on: (name: string, handler: never) => (bus[name] = handler) },
+		sendUserMessage: (text: string) => sent.push(text),
+	} as never);
+	const ctx = { isIdle: () => true, ui: { setStatus: () => {}, notify: () => {} } };
+	bus[ACCOUNT_SWITCHED]();
+	expect(sent.length).toBe(0);
+	handlers.agent_end({ messages: [{ role: "assistant", stopReason: "error", errorMessage: "Usage limit reached, try again in 50 minutes" }] }, ctx);
+	handlers.agent_settled({ aborted: false }, ctx);
+	bus[ACCOUNT_SWITCHED]();
+	bus[ACCOUNT_SWITCHED]();
+	expect(sent.join()).toBe("continue");
 });

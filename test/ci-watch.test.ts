@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { tmpDir } from "./sandbox.ts";
 
 // herr-nilsson's ci-watch.sh against a fake gh and sleep on PATH, a temp exit-file dir and a temp mail root.
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson");
@@ -105,7 +105,7 @@ interface Opts {
 
 /** A temp dir with fake gh, sleep, date, timeout and herdr: only sleep and gh move the fake clock `date` reads. */
 function fakes(prefix: string) {
-	const T = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+	const T = tmpDir(prefix);
 	const bin = path.join(T, "bin");
 	fs.mkdirSync(bin);
 	const tool = (name: string, body: string) => fs.writeFileSync(path.join(bin, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
@@ -292,7 +292,7 @@ test("ci-watch.sh records the head its result is for", () => {
 });
 
 test("ci-watch.sh rejects a PR argument that is not a number: usage, exit 2, no gh call, no mail", () => {
-	const T = fs.mkdtempSync(path.join(os.tmpdir(), "ci-watch-arg-"));
+	const T = tmpDir("ci-watch-arg-");
 	const bin = path.join(T, "bin");
 	fs.mkdirSync(bin);
 	fs.writeFileSync(path.join(bin, "gh"), `#!/usr/bin/env bash\necho "$*" >>"${T}/gh-calls"\n`, { mode: 0o755 });

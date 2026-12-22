@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { tmpDir } from "./sandbox.ts";
 
 // herr-nilsson's dispatch.sh, one round at a time (--once), with herdr, gh and capacity.sh faked on PATH and the
 // real mail.sh delivering into a temp state dir, where herr-nilsson's inbox is read back.
@@ -17,7 +17,7 @@ type Kid = { name: string; role?: string; issue?: number; branch?: string; pr?: 
 type Pr = { number: number; headRefName: string; state: "OPEN" | "MERGED" | "CLOSED" };
 
 function org() {
-	const T = fs.mkdtempSync(path.join(os.tmpdir(), "dispatch-"));
+	const T = tmpDir("dispatch-");
 	const bin = path.join(T, "bin");
 	const repo = path.join(T, "repo");
 	const state = path.join(T, "state");

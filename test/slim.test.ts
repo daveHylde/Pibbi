@@ -98,7 +98,8 @@ test("slimBashContent: noise-only change returns cleaned content", () => {
 test("slimBashContent: image blocks are untouched and kept after the capped text", () => {
 	const img = { type: "image", data: "abc", mimeType: "image/png" };
 	expect(slimBashContent([img, ...text("ok")], undefined, "t4")).toBeUndefined();
-	const out = slimBashContent([...text(seq(500)), img], undefined, "t5")!;
+	const out = slimBashContent([...text(seq(500)), img], undefined, `t5-${process.pid}`)!;
+	rmSync(join(tmpdir(), `pi-bash-t5-${process.pid}.log`)); // the full output it saves
 	expect(out[0].type).toBe("text");
 	expect(out[1]).toBe(img);
 });
@@ -116,7 +117,9 @@ test("slimBashContent: without a file, full output is saved to a temp file", () 
 	const out = slimBashContent(text(seq(500)), undefined, `t7-${process.pid}`)!;
 	const m = /full output: (\S+)/.exec(out[0].text as string)!;
 	expect(m[1]).toContain(`pi-bash-t7-${process.pid}.log`);
-	expect(readFileSync(m[1], "utf8").trimEnd()).toBe(seq(500));
+	const saved = readFileSync(m[1], "utf8");
+	rmSync(m[1]);
+	expect(saved.trimEnd()).toBe(seq(500));
 });
 
 const LONG = "This first sentence is comfortably longer than forty chars.";

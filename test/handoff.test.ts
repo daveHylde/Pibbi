@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import handoff from "../extensions/handoff.ts";
+import { tmpDir } from "./sandbox.ts";
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
 /** A git repo on `branch`, with `.pi/settings.json` holding `pibbi.handoff` when given. */
 function repo(branch: string, config?: object) {
-	const dir = mkdtempSync(join(tmpdir(), "pibbi-handoff-"));
+	const dir = tmpDir("pibbi-handoff-");
 	git(dir, "init", "-q", "-b", branch);
 	git(dir, "config", "user.email", "t@example.com");
 	git(dir, "config", "user.name", "t");
@@ -56,7 +56,7 @@ async function handOff(cwd: string, params: { path?: string; focus?: string }) {
 
 test("without repo config the temp doc is handed off as today", async () => {
 	const cwd = repo("main");
-	const doc = join(tmpdir(), "handoff-plain.md");
+	const doc = join(tmpDir("handoff-"), "handoff-plain.md");
 	writeFileSync(doc, "# notes\n");
 	const { result, kickoff } = await handOff(cwd, { path: doc, focus: "ship it" });
 	assert.equal(result.terminate, true);
@@ -67,7 +67,7 @@ test("without repo config the temp doc is handed off as today", async () => {
 
 test("with repo config the doc lands at the resolved path, is committed and kicked off with the repo text", async () => {
 	const cwd = repo("feat/x", { path: "docs/wip/<branch>/RESUME.md", kickoff: "Read <doc> and continue the work it describes." });
-	const doc = join(tmpdir(), "handoff-config.md");
+	const doc = join(tmpDir("handoff-"), "handoff-config.md");
 	writeFileSync(doc, "# resume\n");
 	const { result, kickoff } = await handOff(cwd, { path: doc, focus: "tests" });
 	const target = join(cwd, "docs/wip/feat-x/RESUME.md");
@@ -90,7 +90,7 @@ test("with repo config a doc already written at the resolved path needs no path 
 
 test("on the default branch the doc is left untracked and the kickoff says so", async () => {
 	const cwd = repo("main", { path: "docs/wip/<branch>/RESUME.md", kickoff: "Read <doc> and continue the work it describes." });
-	const doc = join(tmpdir(), "handoff-default.md");
+	const doc = join(tmpDir("handoff-"), "handoff-default.md");
 	writeFileSync(doc, "# resume\n");
 	const { result, kickoff } = await handOff(cwd, { path: doc, focus: "tests" });
 	const target = join(cwd, "docs/wip/main/RESUME.md");
@@ -107,7 +107,7 @@ test("on the default branch the doc is left untracked and the kickoff says so", 
 
 test("on the default branch the kickoff claims untracked only for the repo doc, and only while untracked", async () => {
 	const cwd = repo("main", { path: "docs/wip/<branch>/RESUME.md" });
-	const other = join(tmpdir(), "handoff-other.md");
+	const other = join(tmpDir("handoff-"), "handoff-other.md");
 	writeFileSync(other, "# other\n");
 	const kickoffFor = async (doc: string) => {
 		const kicked: string[] = [];

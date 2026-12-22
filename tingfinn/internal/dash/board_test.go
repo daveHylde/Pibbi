@@ -26,8 +26,8 @@ func withCapacity(t *testing.T, m *Model, line string, hold bool, err error) {
 	drive(t, m, m.capacityLoad())
 }
 
-// The dashboard's cards sit side by side on a wide pane and two to a row on a
-// narrow one, no line wider than the pane.
+// The pull requests sit beside the stacked cards on a wide pane and below them
+// on a narrow one, no line wider than the pane.
 func TestDashCardsCollapseOnANarrowPane(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	withCapacity(t, m, fullCapacity, false, nil)
@@ -37,8 +37,8 @@ func TestDashCardsCollapseOnANarrowPane(t *testing.T) {
 		apart   [2]string
 		apartOK bool
 	}{
-		{100, []string{"CAPACITY", "ACTIONS", "MERGE TRAIN"}, [2]string{}, false},
-		{60, []string{"CAPACITY", "ACTIONS"}, [2]string{"ACTIONS", "MERGE TRAIN"}, true},
+		{100, []string{"CAPACITY", "PULL REQUESTS"}, [2]string{"ACTIONS", "PULL REQUESTS"}, true},
+		{60, []string{"CAPACITY", "ACTIONS"}, [2]string{"ACTIONS", "PULL REQUESTS"}, true},
 		{30, []string{"CAPACITY"}, [2]string{"CAPACITY", "ACTIONS"}, true},
 	} {
 		m.Update(tea.WindowSizeMsg{Width: c.w, Height: 50})
@@ -130,55 +130,6 @@ func TestParseCapacity(t *testing.T) {
 	}
 	if _, ok := parseCapacity("verdict: go"); ok {
 		t.Error("a line with no loads parsed")
-	}
-}
-
-// The merge mode is one row of the merge train card, under its title.
-func TestMergeModeRow(t *testing.T) {
-	m, _, _ := overviewTest(t)
-	for mode, want := range map[string]string{"all": "■ all · queues every ready PR", "none": "■ none · every PR comes to you", "odd": "■ odd"} {
-		m.ov.doc.MergeMode.Mode, m.ov.doc.MergeMode.SetAt = mode, ""
-		m.ovRebuild()
-		if s := screenText(m); !strings.Contains(s, want) {
-			t.Errorf("mode %s: missing %q:\n%s", mode, want, s)
-		}
-	}
-	m.ov.doc.MergeMode.Mode = "odd"
-	lines := m.trainCard()
-	if len(lines) < 2 || !strings.HasPrefix(ansi.Strip(lines[1]), "■ odd") {
-		t.Errorf("mode is not the train card's second row: %q", lines)
-	}
-	m.ov.doc = nil
-	if lines := m.trainCard(); strings.Contains(ansi.Strip(strings.Join(lines, "\n")), "■ odd") {
-		t.Errorf("mode row without the board files: %q", lines)
-	}
-}
-
-func TestTrainCard(t *testing.T) {
-	m, _, _ := overviewTest(t)
-	now := time.Date(2026, 12, 19, 22, 0, 0, 0, time.Local)
-	m.now = func() time.Time { return now }
-	start, stop := now.Add(-time.Hour), now.Add(time.Hour)
-	m.ov.train = &nilsson.Train{Running: true, StartedAt: start, StopsAt: stop,
-		LastPulled: &nilsson.Event{PR: 39, At: time.Now(), Reason: "CI failing"}}
-	m.ov.prs = []gh.OpenPR{{Number: 7, Title: "Auto", AutoMerge: true}}
-	m.ovRebuild()
-	s := screenText(m)
-	for _, want := range []string{"21:00 ████░░░ 23:00", "⇶ 0 queued", "✘ pulled #39 · now: CI failing", "⚠ #7 queued, not in its queue"} {
-		if !strings.Contains(s, want) {
-			t.Errorf("train card missing %q:\n%s", want, s)
-		}
-	}
-	m.ov.train = &nilsson.Train{Running: true, StartedAt: start}
-	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "since 21:00") {
-		t.Errorf("no start time:\n%s", s)
-	}
-	m.ov.trainErr = "bad status.json"
-	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "MERGE TRAIN  ✘ error") || !strings.Contains(s, "bad status.json") ||
-		!strings.Contains(s, "⚠ #7 queued, not in its queue") {
-		t.Errorf("train error:\n%s", s)
 	}
 }
 

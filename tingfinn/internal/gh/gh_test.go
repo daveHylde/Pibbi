@@ -21,13 +21,14 @@ func (f *fake) Run(_ context.Context, args ...string) ([]byte, error) {
 
 func TestOpenPRs(t *testing.T) {
 	f := &fake{out: `{"data":{"repository":{"pullRequests":{"nodes":[` +
-		`{"number":42,"title":"Add","author":{"login":"erin"},"mergeStateStatus":"BEHIND","autoMergeRequest":{"enabledAt":"x"},` +
+		`{"number":42,"title":"Add","author":{"login":"erin"},"mergeStateStatus":"BEHIND","autoMergeRequest":{"enabledAt":"2026-12-19T20:00:00Z"},` +
 		`"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},"reviewThreads":{"nodes":[{"isResolved":false},{"isResolved":true}]},"closingIssuesReferences":{"nodes":[{"number":7}]}}]}}}}`}
-	prs, err := New(f, "o/r").OpenPRs(context.Background())
+	prs, _, err := New(f, "o/r").OpenPRs(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []OpenPR{{Number: 42, Title: "Add", Author: "erin", MergeState: "BEHIND", AutoMerge: true, ChecksState: "fail", OpenThreads: 1, Closes: []int{7}}}
+	want := []OpenPR{{Number: 42, Title: "Add", Author: "erin", MergeState: "BEHIND", AutoMerge: true, ChecksState: "fail", OpenThreads: 1, Closes: []int{7},
+		QueuedAt: time.Date(2026, 12, 19, 20, 0, 0, 0, time.UTC)}}
 	if !reflect.DeepEqual(prs, want) {
 		t.Errorf("OpenPRs = %+v, want %+v", prs, want)
 	}
@@ -36,9 +37,44 @@ func TestOpenPRs(t *testing.T) {
 	}
 }
 
+// What the pull requests column needs: checks finished of all, the paths, when
+// the PR last moved, and when the last merges were.
+func TestOpenPRsProgress(t *testing.T) {
+	f := &fake{out: `{"data":{"repository":{"pullRequests":{"nodes":[{"number":2,"createdAt":"2026-12-20T08:00:00Z","closingIssuesReferences":{"nodes":[{"number":5}]},"timelineItems":{"nodes":[{"createdAt":"2026-12-20T11:00:00Z","label":{"name":"needs-human"}}]}},` +
+		`{"number":1,"headRefName":"spec/6-search","createdAt":"2026-12-20T08:00:00Z",` +
+		`"commits":{"nodes":[{"commit":{"committedDate":"2026-12-20T09:00:00Z","statusCheckRollup":{"state":"PENDING","contexts":{` +
+		`"checkRunCountsByState":[{"state":"SUCCESS","count":3},{"state":"SKIPPED","count":5},{"state":"IN_PROGRESS","count":2}],"statusContextCountsByState":[{"state":"FAILURE","count":1}]}}}}]},` +
+		`"labels":{"nodes":[{"name":"needs-human"}]},"changedFiles":2,"files":{"nodes":[{"path":"a/b.go"}]},` +
+		`"timelineItems":{"nodes":[{"createdAt":"2026-12-20T10:00:00Z"},{"createdAt":"2026-12-20T11:00:00Z","label":{"name":"needs-human"}},{"createdAt":"2026-12-20T12:00:00Z","label":{"name":"infra"}}]}}]},` +
+		`"verify":{"nodes":[{"number":4},{"number":5},{"number":6}]},"merged":{"nodes":[{"mergedAt":"2026-12-20T07:00:00Z"}]}}}}`}
+	prs, merged, err := New(f, "o/r").OpenPRs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prs[0].VerifyIssue != 5 || prs[1].VerifyIssue != 6 {
+		t.Errorf("issues to verify = %d, %d, want the closed #5 and the spec branch's #6", prs[0].VerifyIssue, prs[1].VerifyIssue)
+	}
+	if prs[0].Moved.Hour() != 8 {
+		t.Errorf("a needs-human label since removed moved it: %v", prs[0].Moved)
+	}
+	p := prs[1]
+	if p.ChecksDone != 4 || p.ChecksTotal != 6 {
+		t.Errorf("checks = %d/%d, want 4/6", p.ChecksDone, p.ChecksTotal)
+	}
+	if !p.MoreFiles || !reflect.DeepEqual(p.Files, []string{"a/b.go"}) {
+		t.Errorf("files = %v, more %v", p.Files, p.MoreFiles)
+	}
+	if want := time.Date(2026, 12, 20, 11, 0, 0, 0, time.UTC); !p.Moved.Equal(want) {
+		t.Errorf("moved = %v, want the needs-human label's %v", p.Moved, want)
+	}
+	if len(merged) != 1 || merged[0].Hour() != 7 {
+		t.Errorf("merged = %v", merged)
+	}
+}
+
 func TestGraphQLErrors(t *testing.T) {
 	f := &fake{out: `{"errors":[{"message":"nope"}]}`}
-	if _, err := New(f, "o/r").OpenPRs(context.Background()); err == nil || !strings.Contains(err.Error(), "nope") {
+	if _, _, err := New(f, "o/r").OpenPRs(context.Background()); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Errorf("err = %v", err)
 	}
 }

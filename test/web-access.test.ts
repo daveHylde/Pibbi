@@ -3,12 +3,10 @@
  * never register (web_fetch is the one way to fetch a page), and its web_enable loader still works.
  */
 import { test } from "node:test";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect } from "./expect.ts";
+import { tmpDir } from "./sandbox.ts";
 
-process.env.PI_CODING_AGENT_DIR = mkdtempSync(join(tmpdir(), "web-access-"));
+process.env.PI_CODING_AGENT_DIR = tmpDir("web-access-");
 const { default: webAccess } = await import("../extensions/web-access.ts");
 
 function load() {
