@@ -141,16 +141,25 @@ test("a reused PID does not keep the slot of the process that had it", (t) => {
 });
 
 test("claims at the same time from different repos never share a slot", async (t) => {
-	const m = machine('{"spec": 5, "agent": 12, "heavy": 2, "unfinishedSpecs": 10}');
-	const exits = await Promise.all(
-		Array.from({ length: 20 }, async (_, i) => {
-			const repo = tmpDir("repo-");
-			const child = spawn("node", ["--experimental-strip-types", SCRIPT, ...call("claim", "spec", holder(t).pid, `s${i}`)], { cwd: repo, env: m.env, stdio: "ignore" });
-			return (await once(child, "exit"))[0] as number;
-		}),
+	const m = machine('{"spec": 30, "agent": 12, "heavy": 2, "unfinishedSpecs": 10}');
+	// Each claims 25 slots as fast as it can once all four are up, then holds them until its stdin closes.
+	const code = `const { claim } = await import(${JSON.stringify(SCRIPT)});
+		process.stdout.write("up\\n");
+		process.stdin.once("data", () => {
+			let got = 0;
+			for (let i = 0; i < 25; i++) got += claim("spec", { pid: process.pid, id: String(i) }) ? 1 : 0;
+			process.stdout.write(String(got) + "\\n");
+		});`;
+	const repos = Array.from({ length: 4 }, () =>
+		spawn("node", ["--no-warnings", "--experimental-strip-types", "--input-type=module", "-e", code], { cwd: tmpDir("repo-"), env: m.env, stdio: ["pipe", "pipe", "inherit"] }),
 	);
-	assert.deepEqual(exits.sort(), [...Array(5).fill(0), ...Array(15).fill(3)]);
-	assert.deepEqual(m.status().spec, { used: 5, total: 5 });
+	t.after(() => repos.forEach((child) => child.kill("SIGKILL")));
+	await Promise.all(repos.map((child) => once(child.stdout, "data")));
+	const answer = (child: (typeof repos)[number]) => Promise.race([once(child.stdout, "data").then(String), once(child, "exit").then(() => "died")]);
+	const got = repos.map(async (child) => Number(await answer(child)));
+	repos.forEach((child) => child.stdin.write("go"));
+	assert.equal((await Promise.all(got)).reduce((sum, n) => sum + n, 0), 30);
+	assert.deepEqual(m.status().spec, { used: 30, total: 30 });
 });
 
 test("an extension claims and releases with the exported functions", () => {
