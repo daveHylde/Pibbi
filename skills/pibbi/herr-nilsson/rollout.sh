@@ -1,0 +1,303 @@
+#!/bin/bash
+# One look for a new green main of the installed Pibbi and, if there is one, the rollout of it: `pi update` of Pibbi
+# only, then a restart (restart.sh) of each agent session still on old code. extensions/rollout.ts starts it, detached,
+# from every interactive session; no arguments.
+#
+# One per machine: an flock on ${XDG_STATE_HOME:-~/.local/state}/pibbi/rollout.lock is held until it ends, and a look
+# within PIBBI_ROLLOUT_STAMP_S (270) of the last one does nothing. Green: every CI run on main for that exact commit
+# succeeded. A commit that main moved to during the update has to be green too before any restart.
+#
+# Targets: live sessions that publish state (pibbi/sessions/<pid>.json), are agent sessions, run old code and are not
+# named herr-nilsson*. First alone: a session that failed last time, else one that is safe with no mail waiting (what
+# "no session waits for it" means here), idle longest first; with none, the first to become so, and after
+# PIBBI_ROLLOUT_IDLE_WAIT (600) one busy session is drained. Once it is confirmed back, the others all drain at once.
+#
+# A refusal (restart.sh exits 1 with the old pi still running, or the pane was closed) is left for the next look. A
+# failure (the old pi is gone, its pane is not, and restart.sh did not succeed, or the new pi publishes no state) stops
+# the rollout: drains are called off, restarts already past the quit finish, herr-nilsson is mailed once, and the commit
+# is not tried again. pibbi/rollout.json shows the state, pibbi/rollout.log what happened.
+set -uo pipefail
+
+main() {
+  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  pkg=$(cd "$here/../../.." && pwd)
+  state="${XDG_STATE_HOME:-$HOME/.local/state}"
+  root="$state/pibbi"
+  mail_root="$state/herr-nilsson/mail"
+  status="$root/rollout.json"
+  agent_git="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/git/"
+  drain_wait=${PIBBI_ROLLOUT_DRAIN_WAIT:-3600}
+  idle_wait=${PIBBI_ROLLOUT_IDLE_WAIT:-600}
+  ci_wait=${PIBBI_ROLLOUT_CI_WAIT:-3600}
+  poll=${PIBBI_ROLLOUT_POLL_S:-10}
+
+  mkdir -p "$root" || exit 1
+  exec 9>"$root/rollout.lock"
+  flock -n 9 || exit 0
+  local stamp="$root/rollout.stamp" last
+  last=$(stat -c %Y "$stamp" 2>/dev/null || echo 0)
+  [ $(($(date +%s) - last)) -ge "${PIBBI_ROLLOUT_STAMP_S:-270}" ] || exit 0
+  touch "$stamp"
+  exec >>"$root/rollout.log" 2>&1
+  # Only an installed Pibbi is updated: a checkout is somebody's work.
+  [[ $pkg == "$agent_git"* ]] || exit 0
+  # restart.sh refuses the caller's own pane: the session that started this is restarted like any other.
+  unset HERDR_PANE_ID
+
+  failed=$(jq -c '.failed // null' "$status" 2>/dev/null) || failed=null
+  [ -n "$failed" ] || failed=null
+  sessions='{}'
+  local failed_version installed tip before
+  failed_version=$(jq -r '.version // empty' <<<"$failed")
+  installed=$(head_of) || exit 0
+  tip=$(timeout 60 git -C "$pkg" ls-remote origin refs/heads/main 2>/dev/null | cut -f1)
+  [ -n "$tip" ] || exit 0
+
+  if [ "$installed" != "$tip" ]; then
+    [ "$tip" != "$failed_version" ] && green "$tip" || exit 0
+    version=$tip
+    write updating
+    log "main is green at ${tip:0:7}: updating Pibbi from ${installed:0:7}"
+    before=$installed
+    (cd "$HOME" && timeout 600 pi update --extension "git:${pkg#"$agent_git"}" --no-approve 9>&-) || finish update-failed "pi update failed"
+    installed=$(head_of)
+    [ "$installed" != "$before" ] || finish update-failed "pi update left Pibbi at ${before:0:7}"
+    version=$installed
+    [ "$installed" != "$failed_version" ] || finish done ""
+    [ "$installed" = "$tip" ] || wait_green
+  else
+    version=$installed
+    [ "$installed" != "$failed_version" ] && [ -n "$(targets)" ] && green "$installed" || exit 0
+    log "sessions still run older code than ${installed:0:7}"
+  fi
+
+  list_unpublished
+  restart_first
+  restart_rest
+}
+
+log() { echo "$(date -Is) $*"; }
+head_of() { git -C "$pkg" rev-parse HEAD 2>/dev/null; }
+
+# 0 green, 1 red, 2 still running, without a run, or unreadable.
+green() {
+  local runs
+  runs=$(cd "$pkg" && timeout 60 gh run list --commit "$1" --branch main --json status,conclusion 9>&-) || return 2
+  case $(jq -r '[.[] | select(.conclusion != "cancelled" and .conclusion != "skipped")]
+      | if any(.status == "completed" and .conclusion != "success") then "red"
+        elif length > 0 and all(.status == "completed") then "green" else "wait" end' <<<"$runs") in
+    green) return 0 ;;
+    red) return 1 ;;
+    *) return 2 ;;
+  esac
+}
+wait_green() {
+  local end=$((SECONDS + ci_wait)) rc
+  write waiting-ci
+  log "main moved during the update: waiting for CI on ${installed:0:7}"
+  while :; do
+    green "$installed"
+    rc=$?
+    [ "$rc" != 0 ] || return 0
+    [ "$rc" != 1 ] || finish ci-red "CI is red on ${installed:0:7}: no session is restarted"
+    [ "$SECONDS" -lt "$end" ] || finish ci-timeout "CI on ${installed:0:7} did not finish within ${ci_wait}s"
+    sleep "$poll"
+  done
+}
+
+# rollout.json, atomically.
+write() { # <phase> [error]
+  jq -n --arg version "${version:-}" --arg phase "$1" --arg error "${2:-}" --argjson failed "$failed" --argjson sessions "$sessions" \
+    --argjson updated "$(date +%s%3N)" \
+    '{version: $version, phase: $phase, error: (if $error == "" then null else $error end), updated: $updated, sessions: $sessions, failed: $failed}' \
+    >"$status.$$.tmp" && mv "$status.$$.tmp" "$status"
+}
+mark() { # <name> <pane> <status> [error]
+  sessions=$(jq -c --arg n "$1" --arg p "$2" --arg s "$3" --arg e "${4:-}" \
+    '.[$n] = {pane: $p, status: $s, error: (if $e == "" then null else $e end)}' <<<"$sessions")
+}
+finish() { # <phase> <error>
+  write "$1" "$2"
+  log "${2:-$1}"
+  exit 0
+}
+
+started_at() {
+  local stat
+  stat=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+  stat=${stat##*) }
+  # shellcheck disable=SC2086
+  set -- $stat
+  echo "${20}"
+}
+pane_pi() { herdr pane process-info --pane "$1" 2>/dev/null | jq -r '[.result.process_info.foreground_processes[] | select(.name == "pi")][0].pid // empty'; }
+# The state files of live processes.
+published() {
+  local file state_json pid
+  for file in "$root"/sessions/*.json; do
+    state_json=$(jq -c . "$file" 2>/dev/null) || continue
+    pid=$(jq -r .pid <<<"$state_json")
+    [ "$(started_at "$pid")" = "$(jq -r .started <<<"$state_json")" ] && echo "$state_json"
+  done
+}
+# The sessions to restart, idle longest first.
+targets() {
+  local state_json
+  published | jq -sc --arg v "$installed" \
+    '[.[] | select(.agentSession and .pane != null and .loaded != null and .loaded != $v and ((.name // "") | startswith("herr-nilsson") | not))]
+     | sort_by(.idleSince // infinite) | .[]' |
+    while read -r state_json; do
+      [ "$(pane_pi "$(jq -r .pane <<<"$state_json")")" = "$(jq -r .pid <<<"$state_json")" ] && echo "$state_json"
+    done
+}
+list_unpublished() {
+  local panes pane name
+  panes=$(published | jq -r '.pane // empty')
+  while IFS=$'\t' read -r pane name; do
+    [ -n "$pane" ] || continue
+    grep -qxF "$pane" <<<"$panes" && continue
+    log "not restarted, publishes no state: $name (pane $pane)"
+    mark "$name" "$pane" no-state
+  done < <(herdr agent list 2>/dev/null | jq -r '.result.agents[] | select(.agent == "pi") | [.pane_id, .name // .pane_id] | @tsv')
+}
+
+# <name> <pane> <old pid> <exit code> <output file>: ok, refused or failed, in $outcome and $why.
+judge() {
+  local new
+  why=$(grep '^restart.sh: ' "$5" | grep -v '^restart.sh: \(session\|resume by hand\|note\):' | tail -n 1)
+  why=${why#restart.sh: }
+  cat "$5"
+  if [ "$4" = 0 ]; then
+    new=$(pane_pi "$2")
+    if [ -n "$new" ] && [ -f "$root/sessions/$new.json" ]; then
+      outcome=ok why=""
+    else
+      outcome=failed why="the new pi publishes no state"
+    fi
+  elif kill -0 "$3" 2>/dev/null || ! herdr pane get "$2" >/dev/null 2>&1; then
+    outcome=refused
+  else
+    outcome=failed
+  fi
+  case $outcome in
+    ok)
+      mark "$1" "$2" restarted
+      failed=$(jq -c --arg n "$1" 'if . == null then . else .names -= [$n] end' <<<"$failed")
+      ;;
+    refused) mark "$1" "$2" refused "$why" ;;
+    failed)
+      mark "$1" "$2" failed "$why"
+      # The first failure of this rollout replaces what the last one saved.
+      [ -n "$failures" ] || failed=$(jq -nc --arg v "$version" '{version: $v, names: []}')
+      failed=$(jq -c --arg n "$1" '.names += [$n]' <<<"$failed")
+      failures+="$1: $why. $(grep '^restart.sh: resume by hand:' "$5" | sed 's/^restart.sh: //')"$'\n'
+      ;;
+  esac
+  log "$1: $outcome${why:+: $why}"
+}
+tell() {
+  local box
+  write failed "${failures%$'\n'}"
+  for box in "$mail_root"/herr-nilsson-*/; do
+    [ -f "$box/pane" ] || continue
+    bash "$here/mail.sh" send "$(basename "$box")" "Pibbi rollout of ${version:0:7} stopped, and this commit is not tried again. ${failures%$'\n'} Log: $root/rollout.log" ||
+      log "could not mail $(basename "$box")"
+  done
+  exit 1
+}
+
+failures=""
+restart_first() {
+  local end=$((SECONDS + idle_wait)) all pick mode name pane pid out rc refused=" "
+  while :; do
+    all=$(targets | jq -c --arg r "$refused" 'select(.pane as $p | $r | contains(" \($p) ") | not)')
+    [ -n "$all" ] || return 0
+    mode=drain
+    pick=$(jq -sc --argjson failed "$failed" '[.[] | select(.name as $n | ($failed.names // []) | index($n))][0] // empty' <<<"$all")
+    if [ -z "$pick" ]; then
+      mode=now
+      pick=$(jq -c 'select(.safe)' <<<"$all" | while read -r pick; do
+        [ -n "$(ls "$mail_root/$(jq -r .name <<<"$pick")/new" 2>/dev/null)" ] || { echo "$pick"; break; }
+      done)
+    fi
+    if [ -z "$pick" ] && [ "$SECONDS" -ge "$end" ]; then
+      mode=drain
+      pick=$(head -n 1 <<<"$all")
+    fi
+    if [ -z "$pick" ]; then
+      write first
+      sleep "$poll"
+      continue
+    fi
+    name=$(jq -r .name <<<"$pick") pane=$(jq -r .pane <<<"$pick") pid=$(jq -r .pid <<<"$pick")
+    mark "$name" "$pane" restarting
+    write first
+    log "first: $name (pane $pane)"
+    out="$root/rollout.$$.out"
+    if [ "$mode" = drain ]; then
+      bash "$here/restart.sh" --drain --wait "$drain_wait" "$pane" >"$out" 2>&1
+    else
+      bash "$here/restart.sh" "$pane" >"$out" 2>&1
+    fi
+    rc=$?
+    judge "$name" "$pane" "$pid" "$rc" "$out"
+    rm -f "$out"
+    case $outcome in
+      ok) return 0 ;;
+      failed) tell ;;
+      refused) refused+="$pane " ;;
+    esac
+  done
+}
+
+# Only drains: a restart that has marked its session is past the point of no return and finishes.
+call_off() { # <pane> <old pid>
+  local name
+  kill -0 "$2" 2>/dev/null || return 0
+  name=$(herdr agent list 2>/dev/null | jq -r --arg p "$1" '.result.agents[] | select(.pane_id == $p) | .name // empty')
+  [ -f "$root/restarting/${name:-restart-$(tr -c 'a-z0-9\n' - <<<"${1,,}")}.json" ] ||
+    bash "$here/restart.sh" --drain-off "$1" >/dev/null 2>&1
+}
+restart_rest() {
+  local state_json name pane child rc first_confirmed
+  local -A names=() panes=() olds=()
+  first_confirmed=$(jq -r '[.[] | select(.status == "restarted")] | length' <<<"$sessions")
+  # With no first session confirmed, nobody else is touched.
+  if [ "$first_confirmed" != 0 ]; then
+    while read -r state_json; do
+      [ -n "$state_json" ] || continue
+      name=$(jq -r .name <<<"$state_json") pane=$(jq -r .pane <<<"$state_json")
+      mark "$name" "$pane" restarting
+      bash "$here/restart.sh" --drain --wait "$drain_wait" "$pane" >"$root/rollout.$$.$pane.out" 2>&1 &
+      child=$!
+      names[$child]=$name panes[$child]=$pane olds[$child]=$(jq -r .pid <<<"$state_json")
+    done < <(targets)
+  fi
+  write rest
+  while [ ${#names[@]} -gt 0 ]; do
+    for child in "${!names[@]}"; do
+      if kill -0 "$child" 2>/dev/null; then
+        [ -z "$failures" ] || call_off "${panes[$child]}" "${olds[$child]}"
+        continue
+      fi
+      wait "$child"
+      rc=$?
+      pane=${panes[$child]}
+      judge "${names[$child]}" "$pane" "${olds[$child]}" "$rc" "$root/rollout.$$.$pane.out"
+      rm -f "$root/rollout.$$.$pane.out"
+      unset "names[$child]"
+      write rest
+    done
+    sleep 0.2
+  done
+  [ -z "$failures" ] || tell
+  if jq -e 'any(.[]; .status == "refused")' <<<"$sessions" >/dev/null; then
+    write unfinished
+  else
+    write done
+  fi
+}
+
+# Read whole before it runs: the update replaces this file.
+main "$@"
+exit

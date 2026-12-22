@@ -1,0 +1,465 @@
+/**
+ * The rolling update: the real rollout.sh and restart.sh in a fake install (a real git clone of a real origin),
+ * against a fake herdr, gh and pi first on PATH. A fake pi session is a real process running the real restart-quit,
+ * drain, session-state and rollout extensions on a fake host; `pi update` resets the clone to origin's main.
+ */
+
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import rollout from "../extensions/rollout.ts";
+import { tmpDir } from "./sandbox.ts";
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const EXT = `${REPO}/extensions`;
+const SCRIPTS = "skills/pibbi/herr-nilsson";
+
+// $FAKE/<what>-<pane> steers one session: busy (a turn runs), question (one is open), old (code without the state
+// files and restart extensions), start-fails, slow-start.
+const FAKE_PI = `#!/usr/bin/env node
+(async () => {
+const fs = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const F = process.env.FAKE, args = process.argv.slice(2), pane = process.env.HERDR_PANE_ID;
+const install = F + "/agent/git/github.com/daveHylde/Pibbi";
+if (args[0] === "update") {
+  fs.appendFileSync(F + "/pi.log", args.join(" ") + "\\n");
+  if (fs.existsSync(F + "/update-fails")) process.exit(1);
+  if (fs.existsSync(F + "/during-update")) execFileSync("bash", [F + "/during-update"]);
+  execFileSync("git", ["-C", install, "fetch", "--quiet"]);
+  execFileSync("git", ["-C", install, "reset", "--quiet", "--hard", "origin/main"]);
+  return;
+}
+const has = (f) => fs.existsSync(F + "/" + f + "-" + pane);
+const event = (what) => fs.appendFileSync(F + "/events.log", what + " " + pane + "\\n");
+const session = args[args.indexOf("--session") + 1];
+const handlers = [], bus = [];
+const pi = {
+  on: (n, h) => handlers.push([n, h]),
+  events: {
+    on: (n, h) => { const b = [n, h]; bus.push(b); return () => bus.splice(bus.indexOf(b), 1); },
+    emit: (n, d) => bus.filter((b) => b[0] === n).forEach((b) => b[1](d)),
+  },
+  sendUserMessage: () => {},
+};
+const ctx = {
+  hasUI: true,
+  isIdle: () => !has("busy"),
+  hasPendingMessages: () => false,
+  sessionManager: { getSessionFile: () => session },
+  ui: { notify: () => {}, getEditorText: () => "" },
+  shutdown: () => { event("quit"); setTimeout(() => process.exit(0), 100); },
+};
+if (!has("old")) {
+(await import("${EXT}/restart-quit.ts")).default(pi, { intervalMs: 20 });
+(await import("${EXT}/drain.ts")).default(pi, { intervalMs: 20 });
+(await import("${EXT}/session-state.ts")).default(pi, { pollMs: 50, root: install });
+(await import("${EXT}/rollout.ts")).default(pi, { intervalMs: 100, root: install });
+}
+handlers.filter((h) => h[0] === "session_start").forEach((h) => h[1]({}, ctx));
+let asked = false;
+setInterval(() => {
+  if (has("question") !== asked) { asked = !asked; pi.events.emit("herdr:blocked", { active: asked }); }
+}, 20);
+fs.writeFileSync(F + "/ready-" + process.pid, "");
+})();
+`;
+
+const FAKE_HERDR = `#!/usr/bin/env node
+const fs = require("node:fs");
+const { spawn } = require("node:child_process");
+const F = process.env.FAKE, has = (f) => fs.existsSync(F + "/" + f);
+const argv = process.argv.slice(2), [group, verb] = argv;
+const file = (pane) => F + "/world/" + pane + ".json";
+const read = (pane) => JSON.parse(fs.readFileSync(file(pane), "utf8"));
+const save = (a) => { fs.writeFileSync(file(a.pane) + ".tmp", JSON.stringify(a)); fs.renameSync(file(a.pane) + ".tmp", file(a.pane)); };
+const alive = (pid) => { try { return fs.readFileSync("/proc/" + pid + "/stat", "utf8").split(") ").pop()[0] !== "Z"; } catch { return false; } };
+const shown = (a) => ({ agent: "pi", pane_id: a.pane, name: a.name, cwd: a.cwd, agent_status: has("busy-" + a.pane) ? "working" : "idle",
+  agent_session: { kind: "path", value: a.session } });
+const agents = () => fs.readdirSync(F + "/world").filter((f) => f.endsWith(".json")).sort().map((f) => read(f.slice(0, -5))).filter((a) => alive(a.pid)).map(shown);
+const out = (result) => console.log(JSON.stringify({ result }));
+const paneArg = () => argv[argv.indexOf("--pane") + 1];
+if (group === "agent" && verb === "list") out({ agents: agents() });
+else if (group === "agent" && verb === "get") { const a = agents().find((x) => x.pane_id === argv[2]); if (!a) process.exit(1); out({ agent: a }); }
+else if (group === "pane" && verb === "get") { read(argv[2]); out({ pane: {} }); }
+else if (group === "pane" && verb === "process-info") { const a = read(paneArg()); out({ process_info: { foreground_processes: alive(a.pid) ? [{ name: "pi", pid: a.pid }] : [] } }); }
+else if (group === "agent" && verb === "start") {
+  const a = read(paneArg()), args = argv.slice(argv.indexOf("--") + 1);
+  if (has("start-fails-" + a.pane)) { console.error("agent did not become ready"); process.exit(1); }
+  if (has("slow-start-" + a.pane)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+  const child = spawn(F + "/bin/pi", args, { cwd: a.cwd, detached: true, stdio: ["ignore", "ignore", fs.openSync(F + "/pi.err", "a")], env: { ...process.env, HERDR_PANE_ID: a.pane } });
+  child.unref();
+  fs.appendFileSync(F + "/pids", child.pid + "\\n");
+  const wait = () => {
+    if (!has("ready-" + child.pid)) return setTimeout(wait, 20);
+    save({ ...a, pid: child.pid, name: argv[2], session: args[args.indexOf("--session") + 1] });
+    fs.appendFileSync(F + "/events.log", "started " + a.pane + "\\n");
+  };
+  wait();
+} else process.exit(2);
+`;
+
+// $FAKE/ci/<sha> holds what gh answers: success, failure, running or unreadable.
+const FAKE_GH = `#!/usr/bin/env node
+const fs = require("node:fs");
+const F = process.env.FAKE, argv = process.argv.slice(2);
+fs.appendFileSync(F + "/gh.log", argv.join(" ") + "\\n");
+let ci;
+try { ci = fs.readFileSync(F + "/ci/" + argv[argv.indexOf("--commit") + 1], "utf8"); } catch { console.log("[]"); process.exit(0); }
+if (ci === "unreadable") process.exit(1);
+console.log(JSON.stringify([ci === "running" ? { status: "in_progress", conclusion: "" } : { status: "completed", conclusion: ci }, { status: "completed", conclusion: "cancelled" }]));
+`;
+
+const fleets: string[] = [];
+const children: number[] = [];
+after(() => {
+	for (const dir of fleets) {
+		fs.rmSync(path.join(dir, "agent/settings.json"), { force: true });
+		const pids = fs.existsSync(`${dir}/pids`) ? fs.readFileSync(`${dir}/pids`, "utf8").split("\n").filter(Boolean).map(Number) : [];
+		for (const pid of pids) try { process.kill(pid, "SIGKILL"); } catch {}
+	}
+	for (const pid of children) try { process.kill(-pid, "SIGKILL"); } catch {}
+});
+
+const tick = (ms = 300) => new Promise((r) => setTimeout(r, ms));
+async function until(check: () => boolean, what = "the condition", ms = 30_000) {
+	for (const from = Date.now(); !check(); ) {
+		if (Date.now() - from > ms) assert.fail(`timed out waiting for ${what}`);
+		await tick(30);
+	}
+}
+
+interface Seat {
+	name: string;
+	/** No mailbox: one of David's own sessions. */
+	own?: boolean;
+	/** Publishes no state: code from before the state files. */
+	old?: boolean;
+	busy?: boolean;
+}
+
+/** Sessions `seats` in panes w1:p1…, all on the first commit, started in this order. */
+async function fleet(seats: Seat[]) {
+	const T = tmpDir("rollout-");
+	fleets.push(T);
+	const dirs = { bin: `${T}/bin`, state: `${T}/state`, ci: `${T}/ci`, world: `${T}/world`, work: `${T}/work` };
+	for (const dir of Object.values(dirs)) fs.mkdirSync(dir);
+	for (const [name, text] of [["pi", FAKE_PI], ["herdr", FAKE_HERDR], ["gh", FAKE_GH]]) fs.writeFileSync(`${dirs.bin}/${name}`, text, { mode: 0o755 });
+	const env: NodeJS.ProcessEnv = {
+		...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(HERDR_|PIBBI_|GIT_)/.test(key))),
+		PATH: `${dirs.bin}:${process.env.PATH}`,
+		HOME: T,
+		FAKE: T,
+		XDG_STATE_HOME: dirs.state,
+		PI_CODING_AGENT_DIR: `${T}/agent`,
+		PIBBI_WIZARD_STATE: `${T}/wizards`,
+		PIBBI_RESTART_WAIT: "3",
+		PIBBI_ROLLOUT_STAMP_S: "0",
+		PIBBI_ROLLOUT_POLL_S: "0.2",
+		PIBBI_ROLLOUT_DRAIN_WAIT: "30",
+		PIBBI_ROLLOUT_IDLE_WAIT: "30",
+	};
+	const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { env, encoding: "utf8" }).trim();
+	execFileSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", `${T}/origin.git`], { env });
+	git(dirs.work, "init", "--quiet", "--initial-branch=main");
+	git(dirs.work, "remote", "add", "origin", `${T}/origin.git`);
+	const commit = (ci?: string) => {
+		git(dirs.work, "commit", "--quiet", "--allow-empty", "-m", "next");
+		git(dirs.work, "push", "--quiet", "origin", "main");
+		const sha = git(dirs.work, "rev-parse", "HEAD");
+		if (ci) fs.writeFileSync(`${dirs.ci}/${sha}`, ci);
+		return sha;
+	};
+	const first = commit("success");
+	const install = `${T}/agent/git/github.com/daveHylde/Pibbi`;
+	execFileSync("git", ["clone", "--quiet", `${T}/origin.git`, install], { env });
+	fs.mkdirSync(`${install}/${SCRIPTS}`, { recursive: true });
+	for (const script of ["rollout.sh", "restart.sh", "agent-checks.sh", "mail.sh"]) fs.symlinkSync(`${REPO}/${SCRIPTS}/${script}`, `${install}/${SCRIPTS}/${script}`);
+
+	const touch = (what: string) => fs.writeFileSync(`${T}/${what}`, "");
+	const remove = (what: string) => fs.rmSync(`${T}/${what}`, { force: true });
+	const read = (file: string) => (fs.existsSync(`${T}/${file}`) ? fs.readFileSync(`${T}/${file}`, "utf8") : "");
+	const lines = (file: string) => read(file).split("\n").filter(Boolean);
+	const paneOf = (name: string) => `w1:p${seats.findIndex((s) => s.name === name) + 1}`;
+	const world = (name: string) => JSON.parse(read(`world/${paneOf(name)}.json`)) as { pid: number };
+	const state = (name: string) => {
+		try {
+			return JSON.parse(read(`state/pibbi/sessions/${world(name).pid}.json`)) as { loaded: string; safe: boolean };
+		} catch {
+			return undefined;
+		}
+	};
+	const open = (name: string) => {
+		const pane = paneOf(name);
+		const session = `${T}/${name}.jsonl`;
+		fs.writeFileSync(session, "");
+		if (!fs.existsSync(`${T}/world/${pane}.json`)) fs.writeFileSync(`${T}/world/${pane}.json`, JSON.stringify({ pane, name, cwd: T, pid: 0, session }));
+		execFileSync(`${dirs.bin}/herdr`, ["agent", "start", name, "--kind", "pi", "--pane", pane, "--", "--session", session], { env });
+	};
+	for (const seat of seats) {
+		const pane = paneOf(seat.name);
+		if (seat.busy) touch(`busy-${pane}`);
+		if (!seat.own) execFileSync("bash", [`${REPO}/${SCRIPTS}/mail.sh`, "claim", seat.name], { env: { ...env, HERDR_PANE_ID: pane } });
+		if (seat.old) touch(`old-${pane}`);
+		open(seat.name);
+		if (!seat.old) await until(() => state(seat.name) !== undefined, `${seat.name}'s state`);
+	}
+	remove("events.log");
+
+	/** One look, as the extension starts it (with the caller's pane in the environment). */
+	const look = (extra: NodeJS.ProcessEnv = {}) => {
+		const child = spawn("bash", [`${install}/${SCRIPTS}/rollout.sh`], { env: { ...env, HERDR_PANE_ID: paneOf(seats[0].name), ...extra }, stdio: "ignore", detached: true });
+		children.push(child.pid!);
+		return new Promise<number | null>((resolve) => child.on("close", resolve));
+	};
+	const status = () => JSON.parse(read("state/pibbi/rollout.json") || "null") as
+		| { version: string; phase: string; error: string | null; sessions: Record<string, { status: string; error: string | null }>; failed: { version: string; names: string[] } | null }
+		| null;
+	const statuses = () => Object.fromEntries(Object.entries(status()!.sessions).map(([name, s]) => [name, s.status]));
+	const events = () => lines("events.log").map((line) => line.replace(/w1:p\d+/, (pane) => seats[Number(pane.slice(4)) - 1].name));
+	const mailed = (box: string) => {
+		const dir = `${dirs.state}/herr-nilsson/mail/${box}/new`;
+		return fs.existsSync(dir) ? fs.readdirSync(dir).map((f) => fs.readFileSync(`${dir}/${f}`, "utf8")) : [];
+	};
+	const drains = () => (fs.existsSync(`${dirs.state}/pibbi/drain`) ? fs.readdirSync(`${dirs.state}/pibbi/drain`).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).sort() : []);
+	const free = (name: string) => remove(`busy-${paneOf(name)}`);
+	return { T, env, install, first, commit, touch, remove, read, lines, paneOf, world, state, open, look, status, statuses, events, mailed, drains, free };
+}
+
+test("a green main is rolled out: Pibbi alone is updated, one idle session first, then the others drain at once; others are left alone", async () => {
+	const o = await fleet([
+		{ name: "spec1-owner", busy: true },
+		{ name: "spec2-owner" },
+		{ name: "spec3-owner", busy: true },
+		{ name: "herr-nilsson-x" },
+		{ name: "davids", own: true },
+		{ name: "ancient", old: true },
+	]);
+	const next = o.commit("success");
+	const done = o.look();
+	await until(() => o.drains().join() === "spec1-owner,spec3-owner", "both busy sessions to drain");
+	assert.deepEqual(o.events(), ["quit spec2-owner", "started spec2-owner"]);
+	// Merged during the rollout: not taken by this one.
+	const later = o.commit("success");
+	o.free("spec1-owner");
+	o.free("spec3-owner");
+	assert.equal(await done, 0, o.read("state/pibbi/rollout.log"));
+	assert.deepEqual(o.lines("pi.log"), ["update --extension git:github.com/daveHylde/Pibbi --no-approve"]);
+	for (const name of ["spec1-owner", "spec2-owner", "spec3-owner"]) assert.equal(o.state(name)!.loaded, next, name);
+	for (const name of ["herr-nilsson-x", "davids"]) assert.equal(o.state(name)!.loaded, o.first, name);
+	assert.ok(!o.events().some((e) => /herr-nilsson|davids|ancient/.test(e)), o.events().join());
+	assert.match(o.read("state/pibbi/rollout.log"), /publishes no state: ancient \(pane w1:p6\)/);
+	assert.equal(o.status()!.phase, "done");
+	assert.equal(o.status()!.version, next);
+	assert.deepEqual(o.statuses(), { "spec1-owner": "restarted", "spec2-owner": "restarted", "spec3-owner": "restarted", ancient: "no-state" });
+	assert.equal(o.status()!.failed, null);
+
+	// The next look takes the later merge.
+	await o.look();
+	assert.equal(o.lines("pi.log").length, 2);
+	assert.equal(o.state("spec3-owner")!.loaded, later);
+});
+
+test("a red, running or unreadable CI changes nothing, and looks share one result through the stamp", async () => {
+	const o = await fleet([{ name: "spec1-owner" }]);
+	for (const ci of ["failure", "running", "unreadable", undefined]) {
+		o.commit(ci);
+		assert.equal(await o.look(), 0);
+	}
+	assert.equal(o.lines("gh.log").length, 4);
+	assert.match(o.lines("gh.log")[0], /^run list --commit [0-9a-f]{40} --branch main /);
+	assert.deepEqual(o.lines("pi.log"), []);
+	assert.deepEqual(o.events(), []);
+	o.commit("success");
+	await o.look({ PIBBI_ROLLOUT_STAMP_S: "270" });
+	assert.equal(o.lines("gh.log").length, 4);
+	await o.look();
+	assert.deepEqual(o.events(), ["quit spec1-owner", "started spec1-owner"]);
+});
+
+test("two looks at once make one rollout; main moving during the update holds every restart until that commit is green", async () => {
+	const o = await fleet([{ name: "spec1-owner" }]);
+	o.commit("success");
+	fs.writeFileSync(`${o.T}/moved`, "");
+	fs.writeFileSync(
+		`${o.T}/during-update`,
+		`cd ${o.T}/work && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved && git push -q origin main && git rev-parse HEAD > ${o.T}/moved && printf running > ${o.T}/ci/$(cat ${o.T}/moved)\n`,
+	);
+	const both = [o.look(), o.look()];
+	await until(() => o.status()?.phase === "waiting-ci", "the wait for CI");
+	await tick(600);
+	assert.deepEqual(o.events(), []);
+	const moved = o.read("moved").trim();
+	assert.equal(o.status()!.version, moved);
+	fs.writeFileSync(`${o.T}/ci/${moved}`, "success");
+	assert.deepEqual(await Promise.all(both), [0, 0]);
+	assert.equal(o.lines("pi.log").length, 1);
+	assert.deepEqual(o.events(), ["quit spec1-owner", "started spec1-owner"]);
+	assert.equal(o.state("spec1-owner")!.loaded, moved);
+});
+
+test("a red commit that main moved to ends the rollout", async () => {
+	const o = await fleet([{ name: "spec1-owner" }]);
+	o.commit("success");
+	fs.writeFileSync(
+		`${o.T}/during-update`,
+		`cd ${o.T}/work && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved && git push -q origin main && printf failure > ${o.T}/ci/$(git rev-parse HEAD)\n`,
+	);
+	assert.equal(await o.look(), 0);
+	assert.equal(o.status()!.phase, "ci-red");
+	await o.look();
+	assert.deepEqual(o.events(), []);
+	assert.equal(o.lines("pi.log").length, 1);
+});
+
+test("with no idle session the first to become safe goes first, alone", async () => {
+	const o = await fleet([{ name: "spec1-owner", busy: true }, { name: "spec2-owner", busy: true }]);
+	o.commit("success");
+	const done = o.look();
+	await until(() => o.status()?.phase === "first", "the wait for a first session");
+	await tick(600);
+	assert.deepEqual(o.drains(), []);
+	o.free("spec2-owner");
+	await until(() => o.drains().join() === "spec1-owner", "the other to drain");
+	assert.deepEqual(o.events(), ["quit spec2-owner", "started spec2-owner"]);
+	o.free("spec1-owner");
+	assert.equal(await done, 0);
+	assert.deepEqual(o.statuses(), { "spec1-owner": "restarted", "spec2-owner": "restarted" });
+});
+
+test("a safe session with mail waiting does not go first, and a session whose pane is closed meanwhile is no failure", async () => {
+	const o = await fleet([{ name: "herr-nilsson-x" }, { name: "spec1-owner" }, { name: "spec2-owner" }, { name: "spec3-owner", busy: true }]);
+	fs.writeFileSync(`${o.T}/state/herr-nilsson/mail/spec1-owner/new/1.msg`, "news");
+	o.commit("success");
+	const done = o.look();
+	await until(() => o.drains().includes("spec3-owner"), "spec3 to drain");
+	assert.deepEqual(o.events().slice(0, 2), ["quit spec2-owner", "started spec2-owner"]);
+	const { pid } = o.world("spec3-owner");
+	o.remove(`world/${o.paneOf("spec3-owner")}.json`);
+	process.kill(pid, "SIGKILL");
+	assert.equal(await done, 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.statuses()["spec3-owner"], "refused");
+	assert.equal(o.statuses()["spec1-owner"], "restarted");
+	assert.deepEqual(o.mailed("herr-nilsson-x"), []);
+});
+
+test("a session that is never safe is refused, not failed: no mail, and the next look takes it without another update", async () => {
+	const o = await fleet([{ name: "herr-nilsson-x" }, { name: "spec1-owner" }]);
+	o.touch(`question-${o.paneOf("spec1-owner")}`);
+	await until(() => o.state("spec1-owner")?.safe === false, "the question");
+	const next = o.commit("success");
+	assert.equal(await o.look({ PIBBI_ROLLOUT_IDLE_WAIT: "0", PIBBI_ROLLOUT_DRAIN_WAIT: "1" }), 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.status()!.phase, "unfinished");
+	assert.match(o.status()!.sessions["spec1-owner"].error!, /not safe within 1s \(a question is open\)/);
+	assert.equal(o.status()!.failed, null);
+	assert.deepEqual(o.mailed("herr-nilsson-x"), []);
+	assert.deepEqual(o.events(), []);
+	o.remove(`question-${o.paneOf("spec1-owner")}`);
+	await until(() => o.state("spec1-owner")?.safe === true, "the answer");
+	await o.look();
+	assert.equal(o.state("spec1-owner")!.loaded, next);
+	assert.equal(o.lines("pi.log").length, 1);
+	assert.equal(o.status()!.phase, "done");
+});
+
+test("the first failure stops the rollout, calls off drains, mails once, and the next green main starts with the session that failed", async () => {
+	const o = await fleet([{ name: "herr-nilsson-x" }, { name: "spec1-owner" }, { name: "spec2-owner" }, { name: "spec3-owner", busy: true }, { name: "spec4-owner" }]);
+	const bad = o.commit("success");
+	// Past its quit when spec2 fails: it is left to finish.
+	o.touch(`slow-start-${o.paneOf("spec4-owner")}`);
+	o.touch(`start-fails-${o.paneOf("spec2-owner")}`);
+	assert.equal(await o.look(), 1, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.status()!.phase, "failed");
+	assert.deepEqual(o.status()!.failed, { version: bad, names: ["spec2-owner"] });
+	assert.deepEqual(o.statuses(), { "spec1-owner": "restarted", "spec2-owner": "failed", "spec3-owner": "refused", "spec4-owner": "restarted" });
+	assert.match(o.status()!.sessions["spec3-owner"].error!, /called off/);
+	assert.deepEqual(o.drains().filter((name) => name === "spec3-owner"), []);
+	const mail = o.mailed("herr-nilsson-x");
+	assert.equal(mail.length, 1);
+	assert.match(mail[0], new RegExp(`rollout of ${bad.slice(0, 7)} stopped.*spec2-owner: spec2-owner is not back\\. Missing: a ready agent.*resume by hand: cd `, "s"));
+
+	// The same commit is not tried again.
+	o.remove("gh.log");
+	o.free("spec3-owner");
+	assert.equal(await o.look(), 0);
+	assert.deepEqual(o.lines("gh.log"), []);
+	assert.equal(o.events().filter((e) => e === "quit spec3-owner").length, 0);
+
+	// Somebody brings the failed one back (on the broken version); the fix is merged.
+	o.remove(`start-fails-${o.paneOf("spec2-owner")}`);
+	o.remove(`slow-start-${o.paneOf("spec4-owner")}`);
+	o.open("spec2-owner");
+	await until(() => o.state("spec2-owner") !== undefined, "spec2's state");
+	o.remove("events.log");
+	const fix = o.commit("success");
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.events()[0], "quit spec2-owner");
+	assert.equal(o.events()[1], "started spec2-owner");
+	for (const name of ["spec1-owner", "spec2-owner", "spec3-owner"]) assert.equal(o.state(name)!.loaded, fix, name);
+	assert.equal(o.status()!.failed!.names.length, 0);
+});
+
+test("a first session that does not come back means no other is touched", async () => {
+	const o = await fleet([{ name: "spec1-owner" }, { name: "spec2-owner", busy: true }]);
+	o.commit("success");
+	o.touch(`start-fails-${o.paneOf("spec1-owner")}`);
+	assert.equal(await o.look(), 1);
+	assert.deepEqual(o.events(), ["quit spec1-owner"]);
+	assert.deepEqual(o.drains(), []);
+	assert.deepEqual(o.statuses(), { "spec1-owner": "failed" });
+});
+
+test("the rollout goes on when the session that started it is restarted", async () => {
+	const o = await fleet([{ name: "spec1-owner" }, { name: "spec2-owner", busy: true }]);
+	const next = o.commit("success");
+	o.env.PIBBI_ROLLOUT_STAMP_S = "600";
+	fs.writeFileSync(`${o.T}/agent/settings.json`, JSON.stringify({ pibbi: { rollout: true } }));
+	await until(() => o.drains().join() === "spec2-owner", "spec1 restarted and spec2 draining");
+	assert.equal(o.state("spec1-owner")!.loaded, next);
+	o.free("spec2-owner");
+	await until(() => o.status()!.phase === "done", "the end of the rollout");
+	assert.equal(o.state("spec2-owner")!.loaded, next);
+});
+
+test("off by default: nothing is started until pibbi.rollout is true, and only from an installed Pibbi", async () => {
+	const dir = tmpDir("rollout-ext-");
+	const agent = `${dir}/agent`;
+	const root = `${agent}/git/github.com/daveHylde/Pibbi`;
+	fs.mkdirSync(`${root}/${SCRIPTS}`, { recursive: true });
+	fs.writeFileSync(`${root}/${SCRIPTS}/rollout.sh`, `echo look >>"${dir}/looks"\n`);
+	const session = (packageRoot: string) => {
+		const handlers: Record<string, (e: unknown, ctx: unknown) => void> = {};
+		rollout({ on: (name: string, h: (e: unknown, ctx: unknown) => void) => (handlers[name] = h) } as never, {
+			env: { ...process.env, PI_CODING_AGENT_DIR: agent, HOME: dir },
+			root: packageRoot,
+			intervalMs: 30,
+		});
+		handlers.session_start({}, { hasUI: true });
+		return () => handlers.session_shutdown({}, {});
+	};
+	const looks = () => (fs.existsSync(`${dir}/looks`) ? fs.readFileSync(`${dir}/looks`, "utf8").length : 0);
+	const stop = session(root);
+	await tick(200);
+	for (const settings of ["{}", '{"pibbi":{"rollout":"yes"}}']) {
+		fs.writeFileSync(`${agent}/settings.json`, settings);
+		await tick(200);
+	}
+	assert.equal(looks(), 0);
+	fs.writeFileSync(`${agent}/settings.json`, '{"pibbi":{"rollout":true}}');
+	await until(() => looks() > 0, "a look");
+	stop();
+	await tick(200);
+	const after = looks();
+	await tick(200);
+	assert.equal(looks(), after);
+
+	fs.mkdirSync(`${dir}/checkout/${SCRIPTS}`, { recursive: true });
+	fs.writeFileSync(`${dir}/checkout/${SCRIPTS}/rollout.sh`, `echo checkout >>"${dir}/looks"\n`);
+	const other = session(`${dir}/checkout`);
+	await tick(300);
+	other();
+	assert.equal(looks(), after);
+});

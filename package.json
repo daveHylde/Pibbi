@@ -16,6 +16,7 @@
     "extensions": [
       "./extensions/pibbi.ts",
       "./extensions/session-state.ts",
+      "./extensions/rollout.ts",
       "./extensions/host-setup.ts",
       "./extensions/skill-commands.ts",
       "./extensions/profiles.ts",

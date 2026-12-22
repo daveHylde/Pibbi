@@ -1032,6 +1032,30 @@ itself; an idle one stays idle. `--wait <seconds>` limits the wait (default
 3600). The wait limit, an interrupt and `restart.sh --drain-off <name|pane>`
 call the drain off, and the mark of a crashed command expires.
 
+### Rolling updates
+
+```json
+{ "pibbi": { "rollout": true } }
+```
+
+Off by default, read at each look.
+
+With it on, every interactive session looks for a new green `main` of the
+installed Pibbi every 5 minutes; a lock and a stamp file let one look per machine
+through, and `skills/pibbi/herr-nilsson/rollout.sh` runs the rollout as a process
+of its own. Green means every CI run on `main` for that exact commit succeeded
+(read with `gh`). It updates Pibbi alone (`pi update --extension`), waits for CI
+again if `main` moved meanwhile, and restarts agent sessions that publish old
+code. First one alone: a session that failed last time, else one that is safe
+with no mail waiting (none may be so for 10 minutes before a busy one is drained);
+when it is back, the others drain at once. herr-nilsson and your own sessions are
+left alone, and pi sessions that publish no state are only listed. A session that
+refuses or does not become safe within an hour waits for the next look. One that
+is quit and does not come back stops the rollout: the drains are called off,
+herr-nilsson's inbox gets one message, and that commit is not tried again.
+`~/.local/state/pibbi/rollout.json` holds the state, `rollout.log` beside it what
+happened.
+
 ### Pruning sessions and memory debris
 
 `/pibbi prune` lists what it would delete or merge under the agent dir and
