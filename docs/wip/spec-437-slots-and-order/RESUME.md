@@ -75,3 +75,5 @@
   - #469 also touches dispatch.sh, only for a clean stop after the current round.
 - #444 waits for #442 (its formal blocker). #475 is PR #479, open and ready: check if it is on main before the brief, else build on its branch.
 - #441 and #442 are merged into the spec branch. The stray copy of the #441 builder (15:20Z) only read; nothing of it landed.
+- 22 December, evening: main (#478, #479) is merged in and #476 is mergeable. Three builders run: #444 (444-dispatch-order), #446 part 1 (446-remove-capacity; part 2, deleting capacity.sh, after #444 is merged), and a fix on 441-agent-slots: since the #441 merge, test/implementer.test.ts "a SubagentWorkflow script starts no Implementer…" fails, so check:diff is red on the spec branch until that lands.
+- Then: verify_gate, David's yes to each repo's start list (#444), ready-gate.sh 476.
