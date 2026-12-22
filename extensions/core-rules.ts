@@ -96,8 +96,8 @@ export const CORE_RULES: CoreRule[] = [
 		title: "Wait only on processes you started",
 		markers: ["wait only on processes you started", "never pgrep -f or pkill -f a pattern"],
 		body: [
-			"Wait only on processes you started: capture the PID (`cmd > /tmp/x.log 2>&1 & pid=$!`), then `wait $pid`/`kill -0 $pid`; never `pgrep -f`/`pkill -f`: other sessions share the machine.",
-			"Time out every wait near the job's expected runtime; past 3× is a bug to investigate.",
+			"Wait only on processes you started: keep the PID (`cmd > /tmp/x.log 2>&1 & pid=$!`), then `wait $pid`/`kill -0 $pid`; never `pgrep -f`/`pkill -f`: the machine is shared.",
+			"Time out every wait near the job's expected runtime; past 3×, investigate.",
 			"On a usage-limit or rate-limit error (e.g. the 5-hour banner): stop at once, report the reset time, and never retry or send \"continue\"; resume only when the user, or a `from tingfinn: usage limit reset` message, says so.",
 		].join("\n"),
 	},
@@ -154,7 +154,7 @@ export const CORE_RULES: CoreRule[] = [
 			"General-purpose subagents only make small, fully specified mechanical writes (codegen, renames, fixtures) or `/implement-spec` tickets; one writer per change; open reading goes to Explore or Researcher.",
 			"Finish a design still being shaped in main (one spec file) before building; then one fresh, non-fork agent gets only the spec path, never a resumed fork. A two-repo change: one agent builds the first repo, then ports it to the second. A mid-build requirement waits for the next batch unless it invalidates the current one.",
 			"Filter bulk output before reading; subagent reports ≤12 lines; verify a claim with one targeted check.",
-			"Run the repo's checks while working; the verify gate reviews once, at ship.",
+			"Run the repo's checks while working; the verify gate reviews at ship, then each fix made after that.",
 		].join("\n"),
 	},
 	{
