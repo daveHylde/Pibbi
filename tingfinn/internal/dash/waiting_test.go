@@ -545,12 +545,26 @@ func TestIdleWizardOnUpcomingIsNotFlagged(t *testing.T) {
 	if l := actFor(m, lb); l.own != ownOK {
 		t.Errorf("own = %v with it, want ownOK", l.own)
 	}
+	m.ov.doc.Kids = append(m.ov.doc.Kids, nilsson.Kid{Name: "wizard-pg"}) // a listed session without its issue
+	if l := actFor(m, lb); l.own != ownOK {
+		t.Errorf("own = %v for a listed session, want ownOK", l.own)
+	}
+	m.ov.doc.Kids = m.ov.doc.Kids[:len(m.ov.doc.Kids)-1]
+	m.ov.tabs[""][0].Agents = nil // its agent left: nobody's tab
+	if l := actFor(m, lb); l.own != ownNone {
+		t.Errorf("own = %v without an agent, want ownNone", l.own)
+	}
 }
 
 // Upcoming says "with you now" of a ready item only.
 func TestUpcomingRootNotReady(t *testing.T) {
 	why := ""
-	b := &ovBuilder{w: 90, notReady: func(nilsson.Waiting) string { return why }}
+	b := &ovBuilder{w: 90, notReady: func(w nilsson.Waiting) string {
+		if w.Tab == "ready" {
+			return ""
+		}
+		return why
+	}}
 	d := &nilsson.Doc{Waiting: []nilsson.Waiting{{Issue: 5, Action: "approve"}}}
 	if l, ok := b.upRoot(d, nil, 5); !ok || l.note != "with you now" || l.g.mark != "▶" {
 		t.Errorf("ready: %+v", l)
@@ -558,5 +572,19 @@ func TestUpcomingRootNotReady(t *testing.T) {
 	why = "it names no tab"
 	if l, ok := b.upRoot(d, nil, 5); !ok || l.note != "not ready for you" || l.g.mark != notReadyMark {
 		t.Errorf("not ready: %+v", l)
+	}
+	d.Waiting = append(d.Waiting, nilsson.Waiting{Issue: 5, Action: "still not"}, nilsson.Waiting{Issue: 5, Action: "answer", Tab: "ready"})
+	if l, ok := b.upRoot(d, nil, 5); !ok || l.note != "with you now" || l.title != "answer" {
+		t.Errorf("a ready row after ones that are not: %+v", l)
+	}
+
+	// In the snapshot, by the board's own reading.
+	m, _ := waitTest(t, 160, false)
+	if err := os.WriteFile(m.ov.decisions, []byte(`{"version":1,"repo":"o/r","waiting":[{"action":"approve","issue":5}],`+
+		`"upcoming":[{"what":"after it","after":[{"issue":5,"on":"merge"}]}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s := m.Snapshot(); !strings.Contains(s, "not ready for you") {
+		t.Errorf("the tree does not say so:\n%s", s)
 	}
 }

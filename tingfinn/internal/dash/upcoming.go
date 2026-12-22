@@ -255,17 +255,26 @@ func (b *ovBuilder) upRoot(d *nilsson.Doc, ps *prSet, n int) (upLine, bool) {
 		}
 		return nilsson.Kid{}, false
 	}
+	found := false
 	for _, w := range d.Waiting {
 		if waitIssue(d, ps, w) == n {
+			unready := b.notReady != nil && b.notReady(w) != ""
+			if found && unready {
+				continue // the first one stands unless a ready one follows
+			}
+			found = true
 			l.g, l.title, l.note, l.pr = glyph{"▶", warnSt}, waitAction(w), "with you now", w.PR
 			if l.pr == 0 {
 				l.pr = issuePR(d, ps, n)
 			}
-			if b.notReady != nil && b.notReady(w) != "" {
-				l.g, l.note = glyph{notReadyMark, dim}, "not ready for you"
+			if !unready {
+				return l, true
 			}
-			return l, true
+			l.g, l.note = glyph{notReadyMark, dim}, "not ready for you"
 		}
+	}
+	if found {
+		return l, true
 	}
 	if k, ok := kidTitle(func(k nilsson.Kid) bool { return k.Issue == n }); ok {
 		l.g, l.title, l.note, l.pr = glyph{"○", dim}, clean1(k.Title), clean1(k.State), issuePR(d, ps, n)

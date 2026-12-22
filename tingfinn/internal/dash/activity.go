@@ -274,7 +274,7 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 			case isWizardTab(t.Label) && t.Prompt != nilsson.PromptNone || t.Status == "blocked":
 				stale, l.own = "waits on you, not in Waiting on you", ownWait
 			case hasKid && t.Status != "working" && (parked[k.Issue] || parked[firstNum(l.refs)]):
-			case !hasKid && isWizardTab(t.Label) && parked[labelIssue(t.Label)]:
+			case isWizardTab(t.Label) && t.Status != "working" && len(t.Agents) > 0 && parked[labelIssue(t.Label)]:
 			case hasKid && t.Status != "working" && ps.read && !ps.isOpen(l.pr):
 				stale, l.own = "idle, not in Waiting on you", ownIdle
 			case !hasKid && isWizardTab(t.Label) && len(t.Agents) > 0:
