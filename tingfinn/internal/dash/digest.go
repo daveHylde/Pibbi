@@ -11,7 +11,6 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/sessions"
 )
@@ -466,10 +465,9 @@ func (m *Model) items(d *nilsson.Doc, ps *prSet) map[string]*item {
 				o.why, o.stuck = note, false
 			}
 		}
-		over := m.waitOver(u)
 		switch {
-		case over && !it.Now.Session:
-			it.why, it.stuck = note+", which is closed: its wait is over", true
+		case free(u) && !it.Now.Session:
+			it.why, it.stuck = "its waits are over ("+afterNote("", u.Waits)+")", true
 		case note != "":
 			it.why, it.stuck = note, false
 		case !it.Now.Session:
@@ -500,14 +498,6 @@ func (m *Model) items(d *nilsson.Doc, ps *prSet) map[string]*item {
 		it.why = sanitized(it.why, digestWhy)
 	}
 	return out
-}
-
-// waitOver reports whether all u waits on is merges of issues the board shows closed.
-func (m *Model) waitOver(u nilsson.Upcoming) bool {
-	return u.Gate == "" && u.WaitsFor == "" && len(u.After) > 0 && m.ov.boardErr == "" &&
-		!slices.ContainsFunc(u.After, func(a nilsson.After) bool {
-			return a.On == "apply" || !slices.ContainsFunc(m.ov.board, func(i forge.Issue) bool { return i.Number == a.Issue && !i.Open })
-		})
 }
 
 // otherKid is the session of another repo's issue, as the dispatcher names it.

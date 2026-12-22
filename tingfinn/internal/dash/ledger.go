@@ -191,6 +191,15 @@ func (r *round) raise(key, text string) {
 	}
 }
 
+// once notes that key holds, as text, which herr-nilsson hears of one time.
+func (r *round) once(key, text string) {
+	p := r.begin(key)
+	p.Text = text
+	if p.Told == 0 {
+		r.due = append(r.due, key)
+	}
+}
+
 // show puts the problem key on the board at once, telling nobody.
 func (r *round) show(key, text string) {
 	p := r.begin(key)

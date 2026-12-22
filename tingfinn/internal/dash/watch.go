@@ -115,6 +115,7 @@ func (m *Model) judge() tea.Cmd {
 	limited := m.judgeSessions(r, d, ps, &cmds)
 	working := m.judgeTabs(r, d, ps, &cmds)
 	m.judgeWaiting(r, d)
+	m.judgeUpcoming(r, d)
 
 	ready, known := m.readyToStart()
 	switch {
@@ -220,6 +221,27 @@ func (m *Model) judgeTabs(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.Cmd) 
 		}
 	}
 	return working
+}
+
+// judgeUpcoming tells herr-nilsson, once, of each upcoming item whose last wait
+// is over and that has no gate. While a wait cannot be told (GitHub not read
+// yet, say after a restart), what was told stays told.
+func (m *Model) judgeUpcoming(r *round, d *nilsson.Doc) {
+	for i, u := range d.Upcoming {
+		_, _, n := splitRefs(u.What)
+		if u.Issue != 0 {
+			n = u.Issue
+		}
+		l := (*ovBuilder)(nil).upItem(u, i, n, "")
+		name := strings.TrimSpace(l.refs + " " + l.title)
+		key := "free\x00" + name
+		switch {
+		case free(u):
+			r.once(key, fmt.Sprintf("free: upcoming %s waits for nothing more (%s over)", sanitized(clean1(name), digestTitle), afterNote("", u.Waits)))
+		case slices.ContainsFunc(u.After, func(a nilsson.After) bool { _, known := m.waitDone(a); return !known }):
+			r.keep(key)
+		}
+	}
 }
 
 // tabsUnread reports whether machine mc's tabs are not known now.

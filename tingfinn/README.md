@@ -90,7 +90,8 @@ Read live: the repo's herdr tabs on every `herdr machine list` machine, every op
 merge state, the merge train's `status.json` (from the `merge-train` skill), the `needs-triage` issues and the
 repo's GitHub Actions runs. From the
 board files: the goal (`snapshot` only), the merge mode, what waits on you, what is upcoming, the adopted sessions and the tabs that are yours
-(decisions file); each session's issue and next step and who owns each PR (sessions file).
+(decisions file); each session's issue and next step and who owns each PR (sessions file); which issues are applied
+([the applied records](#the-board-files)). Which issues waited on for a merge are done is read from GitHub.
 
 At the top, a dashboard: two cards stacked on the left and the **Pull requests** column on the right; on a pane under
 about 90 columns the cards sit side by side (one to a row when very narrow) with Pull requests below them:
@@ -415,6 +416,11 @@ tingfinn's `t`. tingfinn reads both and shows them as one board. Both are `<agen
 (`<owner_repo>` is `owner/repo` with `/` as `_`), rewritten whole by their writer (temp file, then `mv`). A file that
 does not exist yet reads as empty.
 
+**The applied records** (`<owner_repo>.applied.jsonl`, beside the decisions file): one JSON object per line,
+`{"issue":7,"stage":"prod","time":"2026-12-22T12:00:00Z","source":"by hand"}`, `stage` `staging` or `prod`, `source` a
+wizard's slug or `by hand` (`applied add`). Records are only appended, each as one write, so two writers at once keep
+both without a lock.
+
 **The decisions file** (`<owner_repo>.decisions.json`): herr-nilsson changes it with the board commands (below), and
 tingfinn's `t` sets its `merge_mode` and tells herr-nilsson. Every writer (they, and herr-nilsson's one-time
 `takeover.sh`) holds an `flock` on `<owner_repo>.decisions.json.lock` from its read to its write, so two at once both
@@ -485,8 +491,11 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   ready. `what` (required) and `waits_for` are text; the rest is optional:
   - `issue`: its ticket, shown as `#<issue>` (else a leading `#n` in `what`). `also`: more tickets it
     covers, shown as `+#53`. `short`: 1-3 words shown after the ticket in place of `what`.
-  - `after`: what it waits on, each `{ "issue": <n>, "on": "merge" | "apply" }`. tingfinn sees merges but not applies,
-    so herr-nilsson keeps `after` current. The item is drawn in a tree under its first `after`: the upcoming item with
+  - `after`: what it waits on, each `{ "issue": <n>, "on": "merge" | "apply" | "apply:staging" }`. A wait that is over
+    is gone from the screen and `snapshot`, the file unchanged: `merge` once the issue is closed or a PR that closes it
+    is merged (on the Priority board or not), `apply` (prod) and `apply:staging` once that stage is in the applied
+    records (below), never because the issue closed. When the last one is over and the item has no `gate` and no
+    `waits_for`, herr-nilsson is mailed once (`free: upcoming <item> waits for nothing more (…)`). The item is drawn in a tree under its first `after`: the upcoming item with
     that `issue`, else a root line for it, `▶` the waiting row about that issue (its `issue`, else as `waiting` below
     says; with you now, or `○` not ready for you), `○` the kid with that `issue` (its state and PR). An item whose first `after` is none of these joins the groups below. Its note says
     `on merge`/`on apply`, its gate, its `lane` where its parent's differs and its other `after`s.
@@ -517,7 +526,7 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
 
 ## Board commands
 
-herr-nilsson's way to change the decisions file, whether or not the board runs (the board picks the change up from the
+herr-nilsson's way to change the decisions file and to record an apply, whether or not the board runs (the board picks the change up from the
 file). Each takes `--decisions <file>`, and `--repo owner/name` when neither the file nor the current directory names
 one. A command that refuses changes nothing, exits 1 and says why on stderr.
 
@@ -525,7 +534,8 @@ one. A command that refuses changes nothing, exits 1 and says why on stderr.
 |---|---|
 | `tingfinn waiting add --tab <label> --action <a>` (or `--what`), with `--urgency`, `--issue`, `--unblocks`, `--pr`, `--mail`, `--machine`, `--at <rank>` | Adds an item (at the end without `--at`), `since` now |
 | `tingfinn waiting done` · `waiting move --to <rank>` and/or `--urgency <u>` | Removes or re-ranks the one item `--tab`, `--action`, `--issue` (and `--machine`) name |
-| `tingfinn upcoming add --what <w>` (`--issue`, `--also`, `--short`, `--waits-for`, `--after <n>:merge\|apply`, `--gate`, `--lane`) · `upcoming drop --issue <n>` or `--what <w>` | Adds or drops an upcoming item |
+| `tingfinn upcoming add --what <w>` (`--issue`, `--also`, `--short`, `--waits-for`, `--after <n>:merge\|apply\|apply:staging`, `--gate`, `--lane`) · `upcoming drop --issue <n>` or `--what <w>` | Adds or drops an upcoming item |
+| `tingfinn applied add --issue <n> --stage staging\|prod` | Appends an applied record (below), source `by hand`; a missing or unknown stage is refused |
 | `tingfinn adopted add --name <n>` (`--tab`, `--machine`, `--issue`, `--pr`, `--title`, `--inbox`) · `adopted drop --name <n>` | Records or forgets an adopted session |
 | `tingfinn yours add` · `yours drop`, `--label <label>` | Marks a tab the user's own, or no longer |
 | `tingfinn set` (`--goal`, `--merge-mode all\|safe-only\|none`, `--priority-at <HH:MM>`) | Sets the goal, merge mode (dated today) or daily Priority card's time |

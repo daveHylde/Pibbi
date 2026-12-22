@@ -19,12 +19,13 @@ import (
 
 // The board commands: how herr-nilsson changes the decisions file, each change
 // made under its lock (nilsson.EditDecisions), so no writer loses another's. The
-// board, running or not, reads it from the file. reply is
-// the one that does not: it files an answer in the messages file (field.go).
+// board, running or not, reads it from the file. Two do not: reply files an
+// answer in the messages file (field.go), applied adds a record to the applied
+// records (applied.go).
 
 // CommandUsage lists the board commands.
 const CommandUsage = `tingfinn waiting add|done|move, upcoming add|drop,
-         adopted add|drop, yours add|drop, set, reply  (all with --decisions <file>)`
+         adopted add|drop, yours add|drop, set, reply, applied add  (all with --decisions <file>)`
 
 // Commands runs the board commands.
 type Commands struct {
@@ -37,7 +38,7 @@ type Commands struct {
 
 // IsCommand reports whether name is the first word of a board command.
 func IsCommand(name string) bool {
-	return slices.Contains([]string{"waiting", "upcoming", "adopted", "yours", "set", "reply"}, name)
+	return slices.Contains([]string{"waiting", "upcoming", "adopted", "yours", "set", "reply", "applied"}, name)
 }
 
 // list is a repeatable flag.
@@ -131,6 +132,9 @@ func (c Commands) Run(cx context.Context, args []string) (string, error) {
 	name, rest := args[0], args[1:]
 	if name == "reply" {
 		return c.reply(rest)
+	}
+	if name == "applied" {
+		return c.applied(rest)
 	}
 	if name != "set" && len(rest) > 0 {
 		name, rest = name+" "+rest[0], rest[1:]
@@ -456,8 +460,8 @@ func (c Commands) upcomingAdd(_ context.Context, a cmdArgs) (func(nilsson.Fields
 	for _, s := range a.after {
 		issue, on, _ := strings.Cut(s, ":")
 		n, err := strconv.Atoi(issue)
-		if err != nil || (on != "merge" && on != "apply") {
-			return nil, fmt.Errorf("--after is <issue>:merge or <issue>:apply, not %q", s)
+		if err != nil || !slices.Contains([]string{"merge", "apply", "apply:staging"}, on) {
+			return nil, fmt.Errorf("--after is <issue>:merge or <issue>:apply (prod), or <issue>:apply:staging, not %q", s)
 		}
 		u.After = append(u.After, nilsson.After{Issue: n, On: on})
 	}
