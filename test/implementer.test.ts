@@ -234,6 +234,8 @@ async function realDispatch(tiers: Record<string, unknown>, calls: readonly (rea
 			SLIM_SYNC_RUN: "1",
 			SLIM_BASELINE: join(agentDir, "baseline.json"),
 			...extraEnv,
+			// pi compiles the extensions itself: its offsets, merged into the suite's coverage, mark tested lines unreached.
+			NODE_V8_COVERAGE: undefined,
 		},
 		timeout: 90_000,
 		killSignal: "SIGKILL",
