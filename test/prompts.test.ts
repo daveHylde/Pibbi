@@ -568,6 +568,27 @@ test("to-spec estimates each spec's Footprint on the cheap tier and compares it 
 	assert.match(body, /\*\*Locks\.\*\*[^\n]*A lock is only for what one spec at a time may use; other overlaps follow \*\*Comparing footprints\*\*/);
 });
 
+test("a spec's session compares its footprint again at its start and before a new area (#509)", () => {
+	const body = prompts().get("implement-spec")!.body;
+	const footprint = /^- \*\*Footprint\.\*\*[^\n]*$/m.exec(body)?.[0] ?? "";
+	assert.match(footprint, /Before your first ticket[^.]*the other started specs/);
+	assert.match(footprint, /\*\*Comparing footprints\*\* in Pibbi's `prompts\/to-spec\.md`/);
+	assert.match(footprint, /set every link the section asks for that is missing/);
+	assert.match(footprint, /a spec without a `## Footprint` section gets one first/);
+	assert.match(footprint, /A lone ticket gets none and compares nothing/);
+	// Two specs that start at once must not each wait for the other.
+	assert.match(footprint, /you have not started[^.]*, nor has a spec with no ticket in flight or merged/);
+	assert.match(footprint, /Before a ticket that touches an area the section does not list[^.]*add the area[^.]*compare again/);
+	assert.match(footprint, /new files within a listed area do not count/);
+	assert.match(footprint, /No overlap, or only a harmless one → carry on and mail nobody/);
+	assert.match(footprint, /Overlap → build your other tickets first[^.]*`decide:`[^.]*recommendation/);
+
+	const work = fs.readFileSync(new URL("../skills/pibbi/herr-nilsson/work.md", import.meta.url), "utf8");
+	const rule = /^- \*\*Two specs, one area\.\*\*[^\n]*$/m.exec(work)?.[0] ?? "";
+	assert.match(rule, /both have started, you decide who goes first/);
+	assert.match(rule, /with the reason/);
+});
+
 test("to-spec keeps the spec body out of the feed and still asks before publishing", () => {
 	const body = prompts().get("to-spec")!.body;
 	assert.match(body, /Never print the spec body/);
