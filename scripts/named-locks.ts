@@ -5,6 +5,11 @@
  * A lock has room for one spec, and its name is shared by every repo on the machine. A lone ticket counts as its own
  * spec. A spec takes all the locks it still needs, over its own labels and its open tickets', at once or none.
  *
+ * Who waits: a spec that was told to wait and has asked (`take` or `tickets`) in the last 60 minutes. A free lock goes
+ * to the first of them in the calculated order (work-order.ts, by what it was at its last ask). One that cannot take its
+ * locks because another holds one of them is passed over, and so is one that stopped asking or never asked, so no lock
+ * stands idle for a spec that would not take it.
+ *
  * Who holds what is in `${XDG_STATE_HOME:-~/.local/state}/slots/locks.json`, changed only under its flock. A hold does
  * not follow a process.
  *
@@ -18,13 +23,18 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { locked } from "./lock.ts";
-import { readIfThere, readWork, specs } from "./work-order.ts";
+import { inOrder, marksFile, orderWork, type Rank, readIfThere, readMarks, readWork, specs } from "./work-order.ts";
 
 export type Spec = { repo: string; number: number };
 export type Lock = { lock: string; repo: string; spec: number; since: string };
 export type Take = { taken: boolean; spec: Spec; locks: string[]; waits: string[] };
 
-type Store = { holds: Lock[] };
+export type TicketState = { number: number; title: string; waits: string[] };
+
+/** A spec that was told to wait: the locks it lacks, when it last asked and its place in the order then. */
+type Waiter = { repo: string; spec: number; locks: string[]; at: string; rank: Rank };
+type Store = { holds: Lock[]; waiting: Waiter[] };
+const PATIENCE = 60 * 60_000;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const ofSpec = (lock: Lock, spec: Spec) => lock.spec === spec.number && same(lock.repo, spec.repo);
@@ -35,7 +45,7 @@ const stateDir = () => join(process.env.XDG_STATE_HOME || join(homedir(), ".loca
 
 function read(): Store {
 	const text = readIfThere(join(stateDir(), "locks.json"));
-	return text === undefined ? { holds: [] } : (JSON.parse(text) as Store);
+	return text === undefined ? { holds: [], waiting: [] } : (JSON.parse(text) as Store);
 }
 
 /** Changes the store with no other process in between. */
@@ -105,8 +115,8 @@ export function unlock(name: string): Lock[] {
 	}));
 }
 
-/** What the repo's open issue `ticket` needs: its own locks, and all its spec's. */
-function needs(repo: string, ticket: number) {
+/** The repo's open issues, read once, and what the spec of the open issue `of` needs. */
+function needs(repo: string, of: number, now: Date) {
 	const work = readWork(repo);
 	const issues = new Map(work.issues.map((i) => [i.number, i]));
 	const { specParent, owner } = specs(work.repo, issues);
@@ -115,39 +125,101 @@ function needs(repo: string, ticket: number) {
 		const parent = specParent(issues.get(top)!);
 		return parent ? { repo: parent.repo, number: parent.number, labels: parent.labels } : { repo: work.repo, number: top, labels: issues.get(top)!.labels };
 	};
-	if (!issues.has(ticket)) throw new Error(`#${ticket} is no open issue of ${work.repo}`);
-	const { repo: specRepo, number, labels } = specOf(ticket);
-	const tickets = work.issues.filter((i) => {
+	if (!issues.has(of)) throw new Error(`#${of} is no open issue of ${work.repo}`);
+	const { repo: specRepo, number, labels } = specOf(of);
+	const spec: Spec = { repo: specRepo, number };
+	const members = work.issues.filter((i) => {
 		const s = specOf(i.number);
-		return s.number === number && same(s.repo, specRepo);
+		return s.number === number && same(s.repo, spec.repo);
 	});
 	const own = lockNames(labels);
+	const { order, waiting } = orderWork({ ...work, marks: readMarks(marksFile()), holds: [], pause: null, locks: [], now });
+	// A spec of another repo, or one that is not listed, counts as started work without a Priority.
+	const listed = same(spec.repo, work.repo) ? [...order, ...waiting].find((i) => i.number === number) : undefined;
+	const rank: Rank = listed ?? { number, priority: null, started: true, unblocks: 0, next: null, createdAt: now.toISOString() };
 	return {
-		spec: { repo: specRepo, number },
-		ticket: [...new Set([...own, ...lockNames(issues.get(ticket)!.labels)])],
-		all: [...new Set([...own, ...tickets.flatMap((t) => lockNames(t.labels))])].sort(),
+		spec,
+		rank,
+		/** The open tickets; a lone ticket is its own. */
+		tickets: members.length > 1 ? members.filter((i) => i.number !== number || !same(spec.repo, work.repo)) : members,
+		of: (n: number) => [...new Set([...own, ...lockNames(issues.get(n)!.labels)])],
+		all: [...new Set([...own, ...members.flatMap((t) => lockNames(t.labels))])].sort(),
 	};
+}
+
+/** The holds of other specs that keep a ticket needing `ticket` from starting, its spec needing `all`. */
+export function blockingHolds(spec: Spec, ticket: string[], all: string[], holds: Lock[]): Lock[] {
+	const mine = new Set(holds.filter((h) => ofSpec(h, spec)).map((h) => h.lock));
+	if (ticket.every((lock) => mine.has(lock))) return [];
+	return holds.filter((h) => !ofSpec(h, spec) && !mine.has(h.lock) && all.includes(h.lock));
+}
+
+export const holdText = (h: Lock) => `lock ${h.lock} is held by ${h.repo}#${h.spec}`;
+
+/** What keeps `ticket`'s locks from being taken now; none means they can be. */
+function lockWaits(need: ReturnType<typeof needs>, ticket: string[], store: Store, now: Date) {
+	const { spec, all, rank } = need;
+	const mine = new Set(store.holds.filter((h) => ofSpec(h, spec)).map((h) => h.lock));
+	const missing = ticket.every((lock) => mine.has(lock)) ? [] : all.filter((lock) => !mine.has(lock));
+	const waits = blockingHolds(spec, ticket, all, store.holds).map(holdText);
+	const taken = new Set(store.holds.map((h) => h.lock));
+	for (const lock of missing.filter((l) => !taken.has(l))) {
+		const first = store.waiting
+			.filter((w) => live(w, now) && !(w.spec === spec.number && same(w.repo, spec.repo)) && inOrder(w.rank, rank) < 0)
+			// Held back by another's lock itself, it could not take this one.
+			.filter((w) => w.locks.includes(lock) && !store.holds.some((h) => w.locks.includes(h.lock) && !ofSpec(h, { repo: w.repo, number: w.spec })))
+			.sort((a, b) => inOrder(a.rank, b.rank))[0];
+		if (first) waits.push(`lock ${lock} goes first to ${first.repo}#${first.spec}`);
+	}
+	return { missing, waits: waits.sort() };
+}
+
+const live = (w: Waiter, now: Date) => now.getTime() - Date.parse(w.at) < PATIENCE;
+/** The waiters without the spec's and the lapsed ones, and the spec's own. */
+function split(store: Store, spec: Spec, now: Date) {
+	const isMine = (w: Waiter) => w.spec === spec.number && same(w.repo, spec.repo);
+	return { others: store.waiting.filter((w) => !isMine(w) && live(w, now)), mine: store.waiting.find((w) => isMine(w) && live(w, now)) };
 }
 
 /** Takes for the ticket's spec all the locks it still needs, or none. A ticket that needs none is never held back. */
 export function takeLocks(repo: string, ticket: number, now = new Date()): Take {
-	const need = needs(repo, ticket);
-	const { spec } = need;
+	const need = needs(repo, ticket, now);
+	const { spec, rank, all } = need;
+	const locks = need.of(ticket);
 	heldLocks();
 	return change<Take>((store) => {
-		const mine = new Set(store.holds.filter((h) => ofSpec(h, spec)).map((h) => h.lock));
-		if (need.ticket.every((lock) => mine.has(lock))) {
-			return { store, result: { taken: true, spec, locks: need.ticket, waits: [] } };
+		const { missing, waits } = lockWaits(need, locks, store, now);
+		const { others, mine } = split(store, spec, now);
+		const waiter = { repo: spec.repo, spec: spec.number, at: now.toISOString(), rank };
+		if (waits.length) {
+			return { store: { ...store, waiting: [...others, { ...waiter, locks: missing }] }, result: { taken: false, spec, locks: all, waits } };
 		}
-		const missing = need.all.filter((lock) => !mine.has(lock));
-		const waits = store.holds.filter((h) => missing.includes(h.lock)).map((h) => `lock ${h.lock} is held by ${h.repo}#${h.spec}`);
-		if (waits.length) return { store, result: { taken: false, spec, locks: need.all, waits: waits.sort() } };
 		const taken = missing.map((lock) => ({ lock, repo: spec.repo, spec: spec.number, since: now.toISOString() }));
-		return { store: { ...store, holds: [...store.holds, ...taken] }, result: { taken: true, spec, locks: need.all, waits: [] } };
+		// With nothing to take, an earlier wait still stands, renewed.
+		const waiting = !missing.length && mine ? [...others, { ...mine, ...waiter }] : others;
+		return { store: { holds: [...store.holds, ...taken], waiting }, result: { taken: true, spec, locks: locks.length ? all : [], waits } };
 	});
 }
 
-const USAGE = "usage: slots.ts take <ticket> [--repo <owner/name>] | locks [--json] | unlock <lock>";
+/** Of each open ticket of the spec of `issue`: what it waits for, and nothing when it can start now. Renews a wait. */
+export function ticketStates(repo: string, issue: number, now = new Date()): TicketState[] {
+	const need = needs(repo, issue, now);
+	heldLocks();
+	const store = change((current) => {
+		const { others, mine } = split(current, need.spec, now);
+		const waiting = mine ? [...others, { ...mine, at: now.toISOString(), rank: need.rank }] : others;
+		return { store: { ...current, waiting }, result: current };
+	});
+	return need.tickets
+		.map((t) => {
+			const blocked = t.blockedBy.map((b) => `${same(b.repo, repo) ? "" : b.repo}#${b.number}`).join(", ");
+			const waits = [t.labels.includes("on-hold") && "labelled on-hold", blocked && `blocked by ${blocked}`].filter((w) => !!w) as string[];
+			return { number: t.number, title: t.title, waits: [...waits, ...lockWaits(need, need.of(t.number), store, now).waits] };
+		})
+		.sort((a, b) => a.number - b.number);
+}
+
+const USAGE = "usage: slots.ts take <ticket> | tickets <spec> [--json], both with [--repo <owner/name>] | locks [--json] | unlock <lock>";
 
 /** The command; its exit code. */
 export function main(args: string[], repoHere: () => string): number {
@@ -159,6 +231,7 @@ export function main(args: string[], repoHere: () => string): number {
 	const issue = Number(/^#?([1-9]\d*)$/.exec(target ?? "")?.[1]);
 	const usable = {
 		take: issue > 0 && !json,
+		tickets: issue > 0,
 		locks: target === undefined,
 		unlock: target !== undefined && !json,
 	}[command ?? ""];
@@ -175,6 +248,12 @@ export function main(args: string[], repoHere: () => string): number {
 	if (command === "unlock") {
 		const dropped = unlock(target);
 		console.log(dropped.length ? dropped.map((h) => `lock ${h.lock} released from ${h.repo}#${h.spec}`).join("\n") : `lock ${target} is not held`);
+		return 0;
+	}
+	if (command === "tickets") {
+		const tickets = ticketStates(named ?? repoHere(), issue);
+		if (json) console.log(JSON.stringify(tickets));
+		else for (const t of tickets) console.log(`#${t.number} ${t.waits.length ? `waits: ${t.waits.join(", ")}` : "can start"}`);
 		return 0;
 	}
 	const result = takeLocks(named ?? repoHere(), issue);

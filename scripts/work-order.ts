@@ -49,7 +49,7 @@ export type Issue = {
 };
 export type Mark = { repo: string; issue: number; at: string };
 export type Hold = { issue: number; why: string };
-export type WorkInput = { repo: string; priorityField: boolean; issues: Issue[]; marks: Mark[]; holds: Hold[]; pause: string | null; now: Date };
+export type WorkInput = { repo: string; priorityField: boolean; issues: Issue[]; marks: Mark[]; holds: Hold[]; pause: string | null; locks: Lock[]; now: Date };
 export type Item = {
 	number: number;
 	title: string;
@@ -187,17 +187,19 @@ export function orderWork(input: WorkInput): WorkOrder {
 		order.push({ ...item, reason: place.filter(Boolean).join(" · ") });
 	}
 
-	// Next (latest mark first), Priority, started, what unblocks most, oldest.
-	const compare = (a: Item, b: Item) =>
-		Number(!!b.next) - Number(!!a.next) ||
-		(a.next && b.next ? Date.parse(b.next) - Date.parse(a.next) : 0) ||
-		rankOf(a.priority) - rankOf(b.priority) ||
-		Number(b.started) - Number(a.started) ||
-		b.unblocks - a.unblocks ||
-		Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
-		a.number - b.number;
-	return { order: order.sort(compare), waiting: waiting.sort(compare), circles };
+	return { order: order.sort(inOrder), waiting: waiting.sort(inOrder), circles };
 }
+
+export type Rank = Pick<Item, "number" | "priority" | "started" | "unblocks" | "next" | "createdAt">;
+/** Next (latest mark first), Priority, started, what unblocks most, oldest. */
+export const inOrder = (a: Rank, b: Rank) =>
+	Number(!!b.next) - Number(!!a.next) ||
+	(a.next && b.next ? Date.parse(b.next) - Date.parse(a.next) : 0) ||
+	rankOf(a.priority) - rankOf(b.priority) ||
+	Number(b.started) - Number(a.started) ||
+	b.unblocks - a.unblocks ||
+	Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
+	a.number - b.number;
 
 /** The file's text; undefined when there is none. Any other failure throws: a mark or a pause must not go unseen. */
 export function readIfThere(file: string): string | undefined {
