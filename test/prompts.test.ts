@@ -435,7 +435,7 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 test("/implement-spec has no herdr modes, only spec gate, integration branch, resume, RESUME.md, committed red check, verify_gate and herr-nilsson's reporting line", () => {
 	const prompt = prompts().get("implement-spec")!;
 	const rules = [...prompt.body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
-	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "New work.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end.", "Started for herr-nilsson.", "Your PR to the end.", "Verify wizard.", "Verify round.", "User steps.", "Capacity.", "CI waits."]);
+	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "New work.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Implementer type.", "Red check, committed.", "One review, at the end.", "Started for herr-nilsson.", "Your PR to the end.", "Verify wizard.", "Verify round.", "User steps.", "Capacity.", "CI waits."]);
 	assert.match(prompt.body.replace(/\s+/g, " "), /Given a published ticket with no parent spec, treat it as a one-ticket spec: the ticket is the spec and its only ticket/);
 	assert.match(prompt.body.replace(/\s+/g, " "), /One ticket subagent at a time, in place of the skill's maximum concurrency: the 5-hour token quota is shared by every session on the machine\. Start the next once the running one is merged\. Before each, run herr-nilsson's `capacity\.sh --ticket` \(Pibbi's `skills\/pibbi\/herr-nilsson\/capacity\.sh`/);
 	assert.match(prompt.body.replace(/\s+/g, " "), /exit 1 \(`verdict: hold`\) → one blocking wait in a single call, `sleep 270; <capacity\.sh> --ticket`, a call under the harness.s 5-minute limit; repeat that call while it holds/);
@@ -463,7 +463,7 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 	assert.match(prompt.body, /commit the failing check before the change[^\n]*manifests and config[^\n]*invariant test in the repo's own suite[^\n]*never a throwaway script/);
 	// verify_gate replaces Matt's code-review step, named not numbered, and its report replaces code-review's on the PR.
 	assert.match(prompt.body, /In place of the skill's `code-review` step, call `verify_gate` on the integration worktree once every ticket is merged/);
-	assert.match(prompt.body, /one fresh implementer, then call `verify_gate` again/);
+	assert.match(prompt.body, /one fresh `Implementer`, then call `verify_gate` again/);
 	assert.match(prompt.body, /[Ww]here the skill posts the code review's reports on the PR, post the gate's report instead/);
 });
 
@@ -523,7 +523,7 @@ test("a spec the user verifies gets a verify wizard, and herr-nilsson takes the 
 test("/implement is internal to /implement-spec: only an implementation session starts it", () => {
 	const prompt = prompts().get("implement")!;
 	const body = prompt.body.replace(/\s+/g, " ");
-	assert.match(body, /\*\*Internal to `\/implement-spec`\.\*\* Only an implementation session starts `\/implement`, handing one ticket to a ticket subagent \(the default\) or a ticket session\. Nothing else does: herr-nilsson, the dispatcher and spec sessions never start it; a standalone ticket goes through `\/implement-spec` as a one-ticket spec/);
+	assert.match(body, /\*\*Internal to `\/implement-spec`\.\*\* Only an implementation session starts `\/implement`, handing one ticket to a ticket subagent \(the default, type `Implementer`\) or a ticket session\. Nothing else does: herr-nilsson, the dispatcher and spec sessions never start it; a standalone ticket goes through `\/implement-spec` as a one-ticket spec/);
 	for (const name of ["herr-nilsson", "auto-handoff"]) {
 		const skill = name === "herr-nilsson" ? HN() : fs.readFileSync(path.join(PACKAGE_ROOT, "skills", "pibbi", name, "SKILL.md"), "utf8");
 		assert.doesNotMatch(skill, /\/implement <|\/implement`? \(one ticket\)/, `${name} starts /implement`);

@@ -27,8 +27,9 @@
  * Dispatch tiers (`cheap`, `standard`, `strong`) are capability names, never
  * provider names: every tier inherits the active profile's choice and diverges
  * only in the fields it declares, so an unconfigured tier always runs the
- * profile's model. Subagents then follow the session, which is why nothing here
- * touches agent definitions.
+ * profile's model. Subagents then follow the session, and nothing here touches
+ * agent definitions; `profiles.ts` puts an `Implementer` dispatch on the
+ * standard tier.
  *
  * Shipped defaults are thin: a model id and a thinking level for two common
  * relays (`opencode-go`, `openai`) — no keys, no rotation, no provider
@@ -209,6 +210,11 @@ export function tierChoice(profile: ProfileDefinition, tier: DispatchTier): Mode
 	const choice: ModelChoice = { provider, model };
 	if (level !== undefined) choice.thinkingLevel = level;
 	return choice;
+}
+
+/** A tier the profile sets itself, resolved; undefined when it sets none, so the dispatch follows the session. */
+export function declaredTierChoice(profile: ProfileDefinition, tier: DispatchTier): ModelChoice | undefined {
+	return Object.keys(profile.tiers[tier] ?? {}).length === 0 ? undefined : tierChoice(profile, tier);
 }
 
 /** Every tier in dispatch order, each with its resolved choice (undefined when the profile names no model). */
