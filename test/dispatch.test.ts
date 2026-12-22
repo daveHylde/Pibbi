@@ -715,7 +715,7 @@ test("dispatch.sh logs unread issues once while they stay the same, not every ro
 	child.stderr.on("data", (d) => (out += d));
 	const rounds = () => o.ghLog().split("\n").filter((l) => l.includes("issues(first:100") && l.includes("parent{number ...v}")).length;
 	try {
-		for (let i = 0; i < 200 && rounds() < 3; i++) await new Promise((done) => setTimeout(done, 50));
+		for (let i = 0; i < 1200 && rounds() < 3; i++) await new Promise((done) => setTimeout(done, 50)); // up to 60 s: a loaded machine takes over 10
 	} finally {
 		child.kill();
 	}
