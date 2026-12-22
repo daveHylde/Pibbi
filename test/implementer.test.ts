@@ -24,17 +24,27 @@ const PROFILES = {
 	plain: { provider: "relay", model: "big", tiers: { cheap: { model: "small" } } },
 };
 
-/** The Agent call as it runs after the extension saw it. */
-function dispatch(profile: string | undefined, input: Record<string, unknown>, toolName = "Agent"): Record<string, unknown> {
+const AVAILABLE = [
+	{ provider: "relay", id: "mid" },
+	{ provider: "openrouter", id: "vendor/mid" },
+	// Near misses a fuzzy lookup would take for a missing tier model.
+	{ provider: "openrouter", id: "mid" },
+	{ provider: "relay", id: "mid-2" },
+];
+
+/** The extension's `tool_call` answer for one call, and the call as it then runs. */
+function toolCall(profile: string | undefined, input: Record<string, unknown>, toolName = "Agent", available = AVAILABLE) {
 	const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
 	profilesExtension({
 		on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(event, handler),
 		getSettings: () => ({ pibbi: { profile, profiles: PROFILES } }),
 	} as never);
 	const call = { ...input };
-	handlers.get("tool_call")?.({ toolName, input: call }, {});
-	return call;
+	const result = handlers.get("tool_call")?.({ toolName, input: call }, { modelRegistry: { getAvailable: () => available } });
+	return { call, result: result as { block?: boolean; reason?: string } | undefined };
 }
+
+const dispatch = (profile: string | undefined, input: Record<string, unknown>, toolName?: string) => toolCall(profile, input, toolName).call;
 
 const ticket = { subagent_type: "Implementer", prompt: "ticket", description: "ticket" };
 
@@ -75,6 +85,17 @@ test("reviewers, Diagnoser and general-purpose work (hard bugs) do not move to t
 	expect(dispatch("tiered", ticket, "SubagentWorkflow")).toEqual(ticket);
 });
 
+test("a standard tier whose exact model is not available stops the dispatch, it never takes another one", () => {
+	const near = AVAILABLE.filter((model) => !(model.provider === "relay" && model.id === "mid"));
+	const { call, result } = toolCall("tiered", ticket, "Agent", near);
+	expect(call).toEqual(ticket);
+	expect(result?.block).toBe(true);
+	for (const part of ["tiered", "standard tier", "relay/mid"]) expect(result?.reason ?? "").toContain(part);
+	// Nothing to check when the profile picks no model.
+	expect(toolCall("plain", ticket, "Agent", []).result).toBe(undefined);
+	expect(toolCall("tiered", { ...ticket, model: "relay/big" }, "Agent", []).result).toBe(undefined);
+});
+
 test("Implementer is a full agent that pins no model or thinking of its own", () => {
 	const front = readFileSync(join(ROOT, "agents/Implementer.md"), "utf8").split("---")[1];
 	expect(front).toMatch(/^name: Implementer$/m);
@@ -88,27 +109,65 @@ test("the core rules send a ticket and its fixes to Implementer, without a model
 	expect(body("main-thread-writes")).toContain("tickets go to `Implementer`");
 });
 
-test("every prompt and skill that dispatches a ticket's implementer names the type", () => {
-	const dirs = ["prompts", ...["engineering", "pibbi", "productivity", "misc"].map((suite) => `skills/${suite}`)];
+/** Sentences that mention an implementer and dispatch nothing, or are covered by the type named in the same file. */
+const UNNAMED: Record<string, RegExp[]> = {
+	"prompts/implement-spec.md": [/^- \*\*Red check, committed\.\*\* Every implementer prompt/, /^Ticket subagents bring their questions back/, /^- \*\*Capacity\.\*\* One ticket subagent at a time/],
+	"prompts/spec-n-ticket.md": [/the implementer picks the lowest layer/],
+	"skills/engineering/code-review/SKILL.md": [/a subclass or implementer that ignores/],
+	// His text, unpatched: its one added sentence names the type for all of these.
+	"skills/engineering/implement-spec/SKILL.md": [
+		/^\*\*Implementer subagents\*\* should be run in the background/,
+		/^This lets \*\*implementer subagents\*\* focus/,
+		/^Use a fresh \*\*implementer subagent\*\* for each ticket/,
+		/^Each implementer subagent:/,
+		/^Once an \*\*implementer subagent\*\* completes/,
+		/kick off more \*\*implementer subagents\*\*/,
+		/in a single fresh \*\*implementer subagent\*\*/,
+		/^Clean up all \*\*implementer subagent\*\* worktrees/,
+	],
+	// Drafts about other harnesses' runners; no Pi subagent is dispatched.
+	"skills/in-progress/loop-me/SKILL.md": [/an implementer agent could build it/],
+	"skills/in-progress/software-factory/EXAMPLE-TASKS.md": [/implementer/i],
+	"skills/in-progress/software-factory/RUNNERS.md": [/a microVM for implementer runs/],
+};
+
+test("every prompt and skill that dispatches a ticket's implementer names the type, at each dispatch", () => {
+	const dirs = ["prompts", ...["engineering", "pibbi", "productivity", "misc", "in-progress"].map((suite) => `skills/${suite}`)];
 	const files = dirs.flatMap((dir) =>
 		(readdirSync(join(ROOT, dir), { recursive: true }) as string[])
 			// READMEs and ask-matt describe the skills; they dispatch nothing.
 			.filter((file) => file.endsWith(".md") && !file.endsWith("README.md") && !file.startsWith("ask-matt/"))
 			.map((file) => join(dir, file)),
 	);
-	const dispatching = files.filter((file) =>
-		/implementer (sub-?agent|prompt)|ticket subagent|fresh implementer/i.test(readFileSync(join(ROOT, file), "utf8")),
+	const mentions = files.flatMap((file) =>
+		readFileSync(join(ROOT, file), "utf8")
+			.split(/\n|(?<=[.!?:]) (?=[A-Z*])/)
+			.filter((sentence) => /implementer|ticket sub-?agent/i.test(sentence))
+			.map((sentence) => ({ file, sentence })),
 	);
 	for (const known of ["prompts/implement.md", "prompts/implement-spec.md", "skills/engineering/implement-spec/SKILL.md"])
-		expect(dispatching).toContain(known);
-	expect(dispatching.filter((file) => !readFileSync(join(ROOT, file), "utf8").includes("`Implementer`"))).toEqual([]);
+		expect(mentions.some((mention) => mention.file === known && mention.sentence.includes("`Implementer`"))).toBe(true);
+	const unnamed = mentions.filter(({ file, sentence }) => !sentence.includes("`Implementer`") && !UNNAMED[file]?.some((covered) => covered.test(sentence)));
+	expect(unnamed).toEqual([]);
 });
 
 // --- a real pi, a fake provider ------------------------------------------
 
-/** Run one `pi -p` whose main model dispatches an Implementer without `model`; return the models each side asked for. */
-async function realDispatch(tiers: Record<string, unknown>): Promise<{ main: string; child: string }> {
-	const seen = { main: "", child: "" };
+const AGENT_CALL = [["Agent", { ...ticket, run_in_background: false }]] as const;
+const WORKFLOW_CALL = [
+	["enable_tools", { group: "workflow" }],
+	[
+		"SubagentWorkflow",
+		{ script: 'export const meta = { name: "t", description: "t" };\nconst out = await agent("ticket", { agentType: "Implementer", label: "t" });\nreturn { out, error: agentError("t") };' },
+	],
+] as const;
+
+/**
+ * Run one `pi -p` whose main model makes `calls`, a ticket dispatch without `model`; return the models each side asked
+ * for and everything the main session was told.
+ */
+async function realDispatch(tiers: Record<string, unknown>, calls: readonly (readonly [string, unknown])[] = AGENT_CALL) {
+	const seen = { main: "", child: "", told: "" };
 	const server = createServer((req, res) => {
 		let raw = "";
 		req.on("data", (chunk) => (raw += chunk));
@@ -116,15 +175,17 @@ async function realDispatch(tiers: Record<string, unknown>): Promise<{ main: str
 			const body = JSON.parse(raw);
 			const child = raw.includes('<active_agent name=\\"Implementer\\"');
 			seen[child ? "child" : "main"] ||= body.model;
-			const call = !child && !body.messages.some((message: { role: string }) => message.role === "tool");
+			if (!child) seen.told = JSON.stringify(body.messages);
+			const done = body.messages.filter((message: { role: string }) => message.role === "tool").length;
+			const call = child ? undefined : calls[done];
 			const delta = call
 				? {
 						tool_calls: [
 							{
 								index: 0,
-								id: "call_1",
+								id: `call_${done + 1}`,
 								type: "function",
-								function: { name: "Agent", arguments: JSON.stringify({ ...ticket, run_in_background: false }) },
+								function: { name: call[0], arguments: JSON.stringify(call[1]) },
 							},
 						],
 					}
@@ -178,14 +239,25 @@ async function realDispatch(tiers: Record<string, unknown>): Promise<{ main: str
 	await new Promise((resolve) => pi.on("close", resolve));
 	server.closeAllConnections();
 	server.close();
-	if (!seen.child) throw new Error(`no subagent request:\n${output}`);
+	if (!seen.main) throw new Error(`no request:\n${output}`);
 	return seen;
 }
 
-test("in a real pi, an Implementer dispatched from the session's model runs on the standard tier", async () => {
-	expect(await realDispatch({ standard: { model: "mid" } })).toEqual({ main: "main", child: "mid" });
-});
+const models = ({ main, child }: { main: string; child: string }) => ({ main, child });
 
-test("in a real pi, without a standard tier the Implementer runs on the session's model", async () => {
-	expect(await realDispatch({})).toEqual({ main: "main", child: "main" });
-});
+for (const [route, calls] of [["the Agent tool", AGENT_CALL], ["a SubagentWorkflow script", WORKFLOW_CALL]] as const) {
+	test(`in a real pi, an Implementer from ${route} runs on the standard tier`, async () => {
+		expect(models(await realDispatch({ standard: { model: "mid" } }, calls))).toEqual({ main: "main", child: "mid" });
+	});
+
+	test(`in a real pi, without a standard tier an Implementer from ${route} runs on the session's model`, async () => {
+		expect(models(await realDispatch({}, calls))).toEqual({ main: "main", child: "main" });
+	});
+
+	test(`in a real pi, ${route} starts no Implementer on a model the tier does not name`, async () => {
+		const seen = await realDispatch({ standard: { model: "mi" } }, calls);
+		expect(seen.child).toBe("");
+		expect(seen.told).toContain("standard tier");
+		expect(seen.told).toContain("fake/mi");
+	});
+}
