@@ -856,15 +856,21 @@ to the full window.
 
 | Key | Meaning |
 | --- | --- |
-| `pibbi.handoff.path` | Repo-relative doc path. `<branch>` is the current branch with `/` → `-`. |
+| `pibbi.handoff.path` | Repo-relative doc path. `<branch>` is the current branch with `/` → `-`. On the default branch the file name also gets the end of the session ID. |
 | `pibbi.handoff.kickoff` | Optional first message of the new session. `<doc>` is the doc's absolute path; the focus is appended. Default: "Read the handoff document at `<doc>` and continue the work it describes." |
 
 With `path` set, `handoff_session` copies the doc there (when written
-elsewhere), commits it on the branch, and starts the new session from it. On
-the default branch (`origin/HEAD`, else `main` or `master`) it leaves the doc
-untracked, and the kickoff tells the new session to move it into its
-worktree's branch. A detached HEAD or a non-git directory falls back to the
-temp doc.
+elsewhere), commits it on the branch, and starts the new session from it. A
+note already there with uncommitted content that differs is committed first;
+if that commit fails, nothing is overwritten and no handoff is queued.
+
+On the default branch (`origin/HEAD`, else `main` or `master`) sessions share
+one checkout, so each has a file of its own: the configured name plus the last
+8 characters of the session ID (`docs/wip/main/RESUME-<id>.md`). A note at the
+plain path is neither read as the session's own, overwritten nor deleted. The
+doc is left untracked, and the kickoff tells the new session to move it into
+its worktree's branch. A detached HEAD with `<branch>` in the path, or a
+non-git directory, falls back to the temp doc.
 
 ## Copy-last
 

@@ -161,7 +161,7 @@ test("the default branch is read from origin/HEAD", async () => {
 	git(cwd, "update-ref", "refs/remotes/origin/trunk", "HEAD");
 	git(cwd, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
 	mkdirSync(join(cwd, "docs/wip/trunk"), { recursive: true });
-	writeFileSync(join(cwd, "docs/wip/trunk/RESUME.md"), "# resume\n");
+	writeFileSync(join(cwd, "docs/wip/trunk/RESUME-1111aaaa.md"), "# resume\n");
 	await handOff(cwd, {});
 	assert.equal(git(cwd, "log", "--oneline").split("\n").length, 1, "nothing committed on trunk");
 });

@@ -10,13 +10,16 @@
  * becomes the branch with `/` → `-`) and an optional `kickoff` (`<doc>` becomes the doc path).
  * The tool then copies the doc there when it was written elsewhere, commits it on the branch and
  * kicks off with that text. Without it the doc stays where it was written (temp).
- * On the default branch the doc is never committed (a commit there breaks every checkout's
- * `git pull --ff-only`): it stays untracked and the kickoff tells the new session to move it.
+ * A note at that path with uncommitted content is committed before another doc replaces it; when
+ * that commit fails nothing is overwritten and no handoff is queued.
+ * On the default branch sessions share one checkout, so each gets a file of its own: `path` plus
+ * the end of the session ID (`RESUME-<id>.md`). It is never committed (a commit there breaks every
+ * checkout's `git pull --ff-only`): it stays untracked and the kickoff tells the new session to move it.
  */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, parse, resolve } from "node:path";
 import { Type } from "typebox";
 
 const git = (cwd: string, ...args: string[]) =>
@@ -46,12 +49,35 @@ function isDefaultBranch(root: string, branch: string): boolean {
 	}
 }
 
+/** The end of the session ID: its start is a timestamp, shared by sessions started close together. */
+const sessionPath = (path: string, sessionId: string) => {
+	const { dir, name, ext } = parse(path);
+	return join(dir, `${name}-${sessionId.slice(-8)}${ext}`);
+};
+
+/** Whether `doc` is some session's own file beside the configured `path` (see sessionPath). */
+function isSessionPath(doc: string, path: string): boolean {
+	const own = parse(resolve(doc));
+	const { dir, name, ext } = parse(path);
+	return own.dir === dir && own.ext === ext && own.name.startsWith(`${name}-`) && /^[\w.-]{8}$/.test(own.name.slice(name.length + 1));
+}
+
+/** Commits `path` when its content is not committed yet. */
+function commit(root: string, path: string, branch: string) {
+	git(root, "add", "--", path);
+	if (git(root, "diff", "--cached", "--name-only", "--", path))
+		git(root, "commit", "-q", "-m", `docs: handoff notes for ${branch || "HEAD"}`, "--", path);
+}
+
+const firstLine = (error: unknown) => (error as Error).message.split("\n")[0];
+
 /** The kickoff note for a repo handoff doc left untracked on the default branch, else "". */
 function untrackedNote(cwd: string, doc: string): string {
 	const repo = repoHandoff(cwd);
-	if (!repo || resolve(doc) !== repo.path || !isDefaultBranch(repo.root, repo.branch)) return "";
-	if (git(repo.root, "ls-files", "--", repo.path)) return ""; // tracked already (committed before this guard)
-	return ` ${repo.path} is untracked: ${repo.branch} is the default branch, so the handoff did not commit it. Move it into your worktree's branch and commit it there.`;
+	if (!repo || !isSessionPath(doc, repo.path) || !isDefaultBranch(repo.root, repo.branch)) return "";
+	const path = resolve(doc);
+	if (git(repo.root, "ls-files", "--", path)) return ""; // tracked already
+	return ` ${path} is untracked: ${repo.branch} is the default branch, so the handoff did not commit it. Move it into your worktree's branch and commit it there.`;
 }
 
 /** Handoff docs in /tmp, newest first (the handoff skill writes /tmp/handoff-<topic>.md). */
@@ -103,7 +129,7 @@ export default function (pi: ExtensionAPI) {
 		name: "handoff_session",
 		label: "Handoff Session",
 		description:
-			"Replace this session with a clean one in the same window, kicked off with the handoff document (auto-handoff). Where the repo configures a handoff doc path, the doc is moved there and committed (left untracked on the default branch); path may then be omitted if it was written there.",
+			"Replace this session with a clean one in the same window, kicked off with the handoff document (auto-handoff). Where the repo configures a handoff doc path, the doc is copied there and committed; on the default branch it goes to this session's own file beside that path and stays untracked. path may then be omitted if it was written there (a refusal for a missing doc names the file).",
 		parameters: Type.Object({
 			path: Type.Optional(Type.String({ description: "Absolute path of the handoff document" })),
 			focus: Type.Optional(Type.String({ description: "What the next session should focus on" })),
@@ -113,22 +139,30 @@ export default function (pi: ExtensionAPI) {
 			let doc = params.path;
 			let note = "";
 			if (repo) {
-				if (doc && resolve(doc) !== repo.path && existsSync(doc)) {
-					mkdirSync(dirname(repo.path), { recursive: true });
-					copyFileSync(doc, repo.path);
+				const shared = isDefaultBranch(repo.root, repo.branch);
+				const target = shared ? sessionPath(repo.path, ctx.sessionManager.getSessionId()) : repo.path;
+				if (doc && resolve(doc) !== target && existsSync(doc)) {
+					if (!shared && existsSync(target) && !readFileSync(target).equals(readFileSync(doc))) {
+						try {
+							commit(repo.root, target, repo.branch);
+						} catch (error) {
+							const text = `${target} holds uncommitted notes and committing them failed, so it was not overwritten and no handoff queued: ${firstLine(error)}`;
+							return { content: [{ type: "text", text }], details: {} };
+						}
+					}
+					mkdirSync(dirname(target), { recursive: true });
+					copyFileSync(doc, target);
 				}
-				if (!existsSync(repo.path))
-					return { content: [{ type: "text", text: `No handoff doc: write it to ${repo.path} (repo config), then call again.` }], details: {} };
-				doc = repo.path;
-				if (isDefaultBranch(repo.root, repo.branch))
-					note = ` ${repo.path} was not committed: ${repo.branch} is the default branch. The new session is told to move it into its worktree's branch.`;
+				if (!existsSync(target))
+					return { content: [{ type: "text", text: `No handoff doc: write it to ${target} (repo config), then call again.` }], details: {} };
+				doc = target;
+				if (shared)
+					note = ` ${target} was not committed: ${repo.branch} is the default branch. The new session is told to move it into its worktree's branch.`;
 				else {
 					try {
-						git(repo.root, "add", "--", repo.path);
-						if (git(repo.root, "diff", "--cached", "--name-only", "--", repo.path))
-							git(repo.root, "commit", "-q", "-m", `docs: handoff notes for ${repo.branch || "HEAD"}`, "--", repo.path);
+						commit(repo.root, target, repo.branch);
 					} catch (error) {
-						note = ` Commit of ${repo.path} failed: ${(error as Error).message.split("\n")[0]}`;
+						note = ` Commit of ${target} failed: ${firstLine(error)}`;
 					}
 				}
 			}
