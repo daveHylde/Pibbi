@@ -9,7 +9,7 @@ Owner: herdr agent `spec356-owner`, started by the dispatcher for herr-nilsson-p
 ## State
 
 - In progress: #356 (second implementer started from the committed failing tests)
-- In progress: #451 (cause found; asked herr-nilsson about the bridge fix in dotfiles)
+- In progress: #451 (cause found, bridge fix filed as daveHylde/dotfiles#7; Pibbi part not built yet)
 - Todo: #432 (after #356)
 - Out of scope: #458 stays open, David has to be grilled on it; timer facts are in a comment there
 
@@ -35,6 +35,7 @@ The claude-bridge freezes its tool list when a query starts, and one query lasts
 
 - After a compaction a worker is reminded to re-read its kickoff's skill, standing orders and RESUME.md: the handoff used to do that.
 - #432: on the default branch each session's handoff note gets its own file name; on a work branch the path stays, and a note there with uncommitted content is committed before it is replaced.
+- #451, decided by herr-nilsson: Pibbi only, the bridge is not touched. `enable_tools` tells the agent to end its turn if the tool is missing. My addition, or an unattended session would just stop: when a run settles in a session with a UI (not after Esc, nothing queued) and a group enabled in that run had none of its tools called, slim.ts sends one prompt that the tools are ready. Close #451 only if a live test shows a session getting past the missing tool; else leave it open pointing at dotfiles#7.
 
 ## Next
 
