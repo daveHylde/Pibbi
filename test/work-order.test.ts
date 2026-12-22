@@ -216,7 +216,7 @@ const issuePage = (nodes: Node[], hasNextPage = false, fields = [{}, { name: "Pr
 	data: { repository: { nameWithOwner: "O/R", issueFields: { nodes: fields }, projectsV2: projects, issues: { pageInfo: { hasNextPage, endCursor: "c" }, nodes } } },
 });
 /** A project linked to the repo, and an issue's item on one; all made up. */
-const project = (id: string, closed = false, field = true) => ({ id, closed, field: field ? { name: "Priority" } : null });
+const project = (id: string, closed = false, field = true) => ({ id, closed, fields: list([{}, { name: "Status" }, ...(field ? [{ name: "Priority" }] : [])]) });
 const item = (id: string, priority?: string) => ({ project: { id }, fieldValueByName: priority ? { name: priority } : null });
 const branch = (name: string, all: number, open: number) => ({ name, all: { totalCount: all }, open: { totalCount: open } });
 const branchPage = (nodes: unknown[]) => ({ data: { repository: { refs: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } });
@@ -235,6 +235,7 @@ function fake(issues: unknown, branches: unknown = [branchPage([])]) {
 		path.join(bin, "gh"),
 		`#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"${dir}/gh.log"
+case "$*" in *'){field(name:'*|*' field(name:'*) echo "gh: Could not resolve to a Unions::ProjectV2FieldConfiguration with the name Priority" >&2; exit 1 ;; esac
 [ -f "${dir}/fail" ] && { echo "gh: HTTP 502" >&2; cat "${dir}/issues.json"; exit 1; }
 case "$*" in *"refs("*) cat "${dir}/branches.json" ;; *) cat "${dir}/issues.json" ;; esac
 `,
