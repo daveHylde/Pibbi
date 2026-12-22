@@ -29,4 +29,4 @@ As the ticket says: owner and repo from each closing reference; the branch numbe
 - The board says since when and why a train is down (its hours, refused to start, cannot start, died or the machine restarted), and when it is tried again.
 - A red Actions run on main is worded as a run on main, apart from the train's state.
 
-Next: `verify_gate` on this worktree, fix findings in one Implementer, gate again, delete docs/wip, PR #491 ready, CI, ready gate.
+Next: verify gate round 1 done (11 findings), one Implementer fixes them on branch 482-gate-fixes; land it, `verify_gate` again, delete docs/wip, PR #491 ready, CI, ready gate.
