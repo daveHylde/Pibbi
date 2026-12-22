@@ -838,16 +838,17 @@ test("a small diff gets the combined reviewer; 50 changed lines or 3 code files 
 	}
 });
 
-test("the reviewers' prompts name every changed file: docs beside code, lockfiles as needing no review", async () => {
+test("the reviewers' prompts name every changed file: docs and .pi files beside code, lockfiles as needing no review", async () => {
 	for (const n of [2, 60]) {
 		const h = await gateHost(passing);
 		await h.write("a.ts", lines(n));
 		await h.write("runbook.md", "r\n");
 		await h.write("bun.lock", "l\n");
+		await h.write(".pi/extensions/guard.ts", "g\n");
 		await h.verify("");
 		const prompts = Object.values(h.prompts);
 		expect(prompts.length).toBe(n === 2 ? 1 : 2);
-		for (const p of prompts) expect(p).toContain("Changed files: a.ts, runbook.md. Also changed, no review needed: bun.lock.");
+		for (const p of prompts) expect(p).toContain("Changed files: .pi/extensions/guard.ts, a.ts, runbook.md. Also changed, no review needed: bun.lock.");
 	}
 });
 
