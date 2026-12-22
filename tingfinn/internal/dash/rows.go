@@ -97,7 +97,7 @@ type ovRow struct {
 	wait    *nilsson.Waiting // waiting-on-you row
 	head    bool             // a section header
 	from    int              // the row starts at this column; left of it is another card's line
-	placed  bool             // a board line the order has
+	placed  bool             // a board line the order has, not started
 	next    bool             // and marked next
 	mark    glyph            // a waiting row's urgency, first on its line; the selection keeps its colour
 	full    [][2]string      // a board line's full text, for i

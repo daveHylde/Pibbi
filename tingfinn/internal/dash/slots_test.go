@@ -22,7 +22,7 @@ const (
 	orderJSON  = `{"repo":"o/r","order":[
 		{"number":4200,"title":"Unsorted","priority":null,"next":"2026-12-22T09:00:00.000Z","reason":"next · opened 1 day ago"},
 		{"number":3117,"title":"Keycloak admin apply","priority":"Urgent","next":null,"reason":"Urgent · opened 3 days ago"},
-		{"number":2481,"title":"Secrets spec","priority":"High","next":null,"reason":"High · started · unblocks 2 · opened 9 days ago"},
+		{"number":2481,"title":"Secrets spec","priority":"High","next":null,"started":true,"reason":"High · started · unblocks 2 · opened 9 days ago"},
 		{"number":3999,"title":"Untouched sub","priority":"High","next":null,"reason":"High (from #2481) · opened 2 days ago"},
 		{"number":7777,"title":"Not on the project","priority":"Low","next":null,"reason":"Low · opened 1 day ago"}],
 	"waiting":[
@@ -37,6 +37,7 @@ type fakeSlots struct {
 	status, order string
 	statusErr     error
 	orderErr      error
+	nextErr       error
 	calls         []string
 }
 
@@ -47,6 +48,8 @@ func (f *fakeSlots) run(_ context.Context, script string, args ...string) ([]byt
 		return []byte(f.status), f.statusErr
 	case "order":
 		return []byte(f.order), f.orderErr
+	case "next":
+		return nil, f.nextErr
 	}
 	return nil, nil
 }
@@ -200,6 +203,21 @@ func TestNextKey(t *testing.T) {
 		if m.status != c.done {
 			t.Errorf("status %q, want %q", m.status, c.done)
 		}
+	}
+	f.nextErr = errors.New("work-order: #3117 of o/r has started: a next mark ends when work starts")
+	selectRow(t, m, "#3117 Keycloak")
+	key(t, m, "n")
+	if m.status != f.nextErr.Error() {
+		t.Errorf("refusal shown as %q", m.status)
+	}
+	selectRow(t, m, "#2481 Secrets")
+	if s := screenText(m); strings.Contains(s, "n next") {
+		t.Errorf("next offered on a started item:\n%s", s)
+	}
+	f.calls = nil
+	key(t, m, "n")
+	if len(f.calls) != 0 {
+		t.Errorf("n on a started item ran %v", f.calls)
 	}
 	selectRow(t, m, "#3174")
 	f.calls = nil

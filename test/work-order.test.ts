@@ -472,3 +472,35 @@ test("a lock on only some tickets does not hold a spec back: only when all its u
 	// The holder's own tickets are not held back.
 	assert.deepEqual(order(spec(10, { labels: db }), { locks: [held("db", 10)] }).order.map((i) => i.number), [10]);
 });
+
+test("a mark ends when the item starts: no effect on the order, and order removes it", () => {
+	const started = order([issue(1, { priority: "Urgent" }), issue(2, { priority: "Low", started: true })], { marks: [{ repo: REPO, issue: 2, at: day(20) }] });
+	assert.deepEqual(started.order.map((i) => [i.number, i.next]), [[1, null], [2, null]]);
+	assert.doesNotMatch(started.order[1].reason, /next/);
+
+	const { state, run } = fake([issuePage([node(1), node(2), node(3)])], [branchPage([branch("spec/2-two", 0, 0)])]);
+	const file = path.join(state, "pibbi", "next.json");
+	const marked = () => readMarks(file).map((m) => `${m.repo}#${m.issue}`);
+	// #9 is not among the issues read, so its state is unknown; o/other#2 is another repo's.
+	for (const [repo, n] of [["o/r", 2], ["o/r", 3], ["o/r", 9], ["o/other", 2]] as const) addMark(file, repo, n, new Date(day(20)));
+
+	// A write that fails leaves the order printed.
+	fs.mkdirSync(`${file}.new`);
+	const failed = run();
+	assert.equal(failed.code, 0);
+	assert.match(failed.out, /Order of O\/R/);
+	assert.match(failed.err, /work-order: started marks not removed: /);
+	assert.equal(marked().length, 4);
+
+	fs.rmdirSync(`${file}.new`);
+	assert.equal(run().code, 0);
+	assert.deepEqual(marked(), ["o/r#3", "o/r#9", "o/other#2"]);
+});
+
+test("next refuses an item that has started", () => {
+	const { state, run } = fake([issuePage([node(2)])], [branchPage([branch("spec/2-two", 0, 0)])]);
+	const r = run("next", "2");
+	assert.equal(r.code, 1);
+	assert.match(r.err, /work-order: #2 of O\/R has started: a next mark ends when work starts/);
+	assert.deepEqual(readMarks(path.join(state, "pibbi", "next.json")), []);
+});

@@ -56,6 +56,7 @@ type orderItem struct {
 	Title    string
 	Priority *string
 	Next     *string // when it was marked next
+	Started  bool    // a started item takes no next mark
 	Reason   string  // why it stands there, or what it waits for
 }
 
@@ -67,6 +68,7 @@ type workOrder struct{ Order, Waiting []orderItem }
 type place struct {
 	n, rank int
 	next    bool
+	started bool
 	reason  string
 }
 
@@ -75,7 +77,7 @@ func (m *Model) places() map[int]place {
 	out := map[int]place{}
 	if o := m.ov.order; o != nil {
 		for i, it := range slices.Concat(o.Order, o.Waiting) {
-			p := place{rank: i, next: it.Next != nil, reason: clean1(it.Reason)}
+			p := place{rank: i, next: it.Next != nil, started: it.Started, reason: clean1(it.Reason)}
 			if i < len(o.Order) {
 				p.n = i + 1
 			}

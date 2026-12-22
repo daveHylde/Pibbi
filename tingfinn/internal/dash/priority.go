@@ -245,7 +245,7 @@ func (bd *boardData) line(i *forge.Issue, prefix string) boardLine {
 	l := boardLine{r: ovRow{key: "board:" + strconv.Itoa(i.Number), issue: i.Number}, prefix: prefix, n: i.Number,
 		title: bd.title(i), whole: clean1(i.Title), open: i.Open, done: i.Done, total: i.Total, hint: bd.hint(i.Number)}
 	if p, ok := bd.places[i.Number]; ok {
-		l.at, l.r.placed, l.r.next = &p, true, p.next
+		l.at, l.r.placed, l.r.next = &p, !p.started, p.next
 	}
 	if ss := bd.sess[i.Number]; len(ss) > 0 {
 		l.sess = ss
