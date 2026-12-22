@@ -82,15 +82,24 @@ if [ "${1:-}" = --wait ]; then
   try=$(mktemp "$dir/ci-$pr.XXXXXX") || exit 2
   trap 'rm -f "$try"' EXIT
   # A result for an older head is a leftover: the watch for the one just pushed has yet to replace it. Without a head
-  # only a red one counts. The exit file is read first, as the watch writes it last.
+  # only a red one counts. The files are read after the lookup, which gives a watch just started time to clear them;
+  # it clears the exit file first, so that one still there means the head read is its own.
   finished() {
     local head
     why=""
-    rc=$(cat "$dir/ci-$pr.exit" 2>/dev/null) && [ -n "$rc" ] || return 1
-    head=$(cat "$dir/ci-$pr.head" 2>/dev/null) || { [ "$rc" != 0 ]; return; }
-    heads || { why=$(cat "$try"); return 1; }
-    [ "$head" = "$tip" ] ||
-      { why="ci-watch: the result is for head $head but the branch is at $tip; start a new watch if none is running"; return 1; }
+    [ -f "$dir/ci-$pr.exit" ] || return 1
+    heads || why=$(cat "$try")
+    rc=$(cat "$dir/ci-$pr.exit" 2>/dev/null) && [ -n "$rc" ] || { why=""; return 1; }
+    head=$(cat "$dir/ci-$pr.head" 2>/dev/null)
+    [ -f "$dir/ci-$pr.exit" ] || { why=""; return 1; }
+    if [ -z "$head" ]; then
+      [ "$rc" = 0 ] || return 0
+      why="ci-watch: the green result names no head; start a new watch if none is running"
+    elif [ -z "$why" ]; then
+      [ "$head" != "$tip" ] || return 0
+      why="ci-watch: the result is for head $head but the branch is at $tip; start a new watch if none is running"
+    fi
+    return 1
   }
   wait_end=$(($(now) + ${3:-255}))
   while :; do
@@ -127,7 +136,7 @@ rm -f "$exit_file" "$dir/ci-$pr.err" "$dir/ci-$pr.head"
 # (124) until the current head's checks settle or one fails.
 late="ci-watch: the checks on the PR's current head had not settled after 30 minutes"
 watch() {
-  local deadline left running why=$late j waited
+  local deadline left running unlisted="" why=$late j waited
   rc=124
   lookup || return 1
   while :; do
@@ -159,7 +168,8 @@ watch() {
       gh pr checks "$pr" >/dev/null 2>"$try"
       rc=$?
       why=$(cat "$try")
-      running=$(gh run list --commit "$head" --limit 100 --json status --jq '[.[] | select(.status != "completed")] | length' 2>"$try")
+      running=$(gh run list --commit "$head" --limit 100 --json status --jq '[.[] | select(.status != "completed")] | length' 2>"$try") &&
+        unlisted="" || unlisted=$(cat "$try")
       lookup || return 1
       if current; then
         # 8: still pending; 124: the look timed out.
@@ -170,6 +180,7 @@ watch() {
     rc=124 why=$late
     sleep 10
   done
+  [ "$rc" != 124 ] || [ -z "$unlisted" ] || printf '%s\n' "$unlisted" >>"$err"
   [ -z "$why" ] || printf '%s\n' "$why" >>"$err"
   return "$rc"
 }
