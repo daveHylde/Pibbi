@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 
-import usageStats, { errorDetail, errorReason, runStats } from "../extensions/usage-stats.ts";
+import usageStats, { errorDetail, errorReason, maskSecrets, runStats } from "../extensions/usage-stats.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 
 const roots: string[] = [];
@@ -341,6 +341,47 @@ test("a single-quoted key and value are masked", () => {
 
 test("a quoted value that never closes is masked to the end of its line", () => {
 	assert.equal(errorReason([{ type: "text", text: 'password: "a b c\nfailed' }]), "password: *** failed");
+});
+
+test("a quote after a colon does not hide a later command's secret from its mask", () => {
+	const spaced = "zq7 wv8";
+	const shapes: Array<(quote: (text: string) => string, value: string) => string> = [
+		(quote, value) => `X_TOKEN=${quote(value)} run`,
+		(quote, value) => `psql --password ${quote(value)} db`,
+		(quote, value) => `mysql -p${quote(value)} db`,
+		(quote) => `curl -H ${quote("Bearer zq7wv8")}`,
+		(quote) => `git clone ${quote("https://u:zq7wv8@host/r")}`,
+	];
+	const quotes: Array<[(text: string) => string, string]> = [
+		[(text) => `"${text}"`, spaced],
+		[(text) => `'${text}'`, spaced],
+		[(text) => text, "zq7wv8"],
+	];
+	for (const before of ["'key:'", `"token:"`, "'key: '", `"token: "`, `'"key":'`])
+		for (const shape of shapes)
+			for (const [quote, value] of quotes) {
+				const command = `grep ${before} f; ${shape(quote, value)}`;
+				assert.doesNotMatch(maskSecrets(command), /zq7|wv8/, command);
+			}
+});
+
+test("a quote right after a bare key's colon opens no value", () => {
+	masksTo([
+		[`grep "token:" src/a.ts "b c"`, `grep "token:" src/a.ts "b c"`],
+		["grep 'key:' f.yml; DB_PASSWORD='hunter2' run", "grep 'key:' f.yml; DB_PASSWORD=*** run"],
+	]);
+});
+
+test("an unclosed single-quoted value is masked to the end of its line", () => {
+	assert.equal(errorReason([{ type: "text", text: "password: 'abc def\nfailed" }]), "password: *** failed");
+});
+
+test("the first line of a YAML block value is masked", () => {
+	for (const indicator of ["|", ">", "|-", ">+", "|2", "| # note"]) {
+		const masked = maskSecrets(`password: ${indicator}\n\n  hunter2\nuser: x`);
+		assert.doesNotMatch(masked, /hunter2/, indicator);
+		assert.match(masked, /\*\*\*\nuser: x$/, indicator);
+	}
 });
 
 test("a YAML key with a bare value is masked", () => {

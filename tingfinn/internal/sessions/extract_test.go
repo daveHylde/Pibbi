@@ -78,6 +78,8 @@ func TestTheMasksAreTheUsageStatisticsOnes(t *testing.T) {
 		"sk-abc123": "sk-***",
 		`{"accessToken": "a\"b c"} {\"secret\": \"d e\"}`: `{"accessToken": ***} {\"secret\": ***}`,
 		`token: Bearer abc, api_key: ghp_x jo@example.no`: `token: *** api_key: *** <address>`,
+		`grep 'key:' f; DB_PASSWORD='hunter2' run`:        `grep 'key:' f; DB_PASSWORD=*** run`,
+		"password: |-\n  hunter2\nuser: x":                "password: ***\n  ***\nuser: x",
 	} {
 		if got := Mask(in); got != out {
 			t.Errorf("Mask(%q) = %q, want %q", in, got, out)
