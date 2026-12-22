@@ -57,7 +57,7 @@ When the user answers a card in their own words, or with a note, that is not a y
 
 Query what an API can tell you (logs, metrics, settings) yourself. After the last verify, call `wizard_done` with a one-line outcome, then carry on with the work it unblocked.
 
-A failed step stops the run. Show the log tail and your diagnosis in the chat, then propose a fix step (op `fix`), which the user accepts, stops the wizard at, or tells you how to change. Once it is done, set the failed step `running` again, run what it still needs, and verify it. When the user wants to stop, op `stop` leaves the wizard unfinished, to be resumed later.
+A failed step stops the run. Show the log tail and your diagnosis in the chat, then propose a fix step (op `fix`): it asks the user itself, so never ask first. They accept it, stop the wizard, or tell you how to change it. Accepted, it runs without another question of yours. Once it is done, set the failed step `running` again, run what it still needs, and verify it. When the user wants to stop, op `stop` leaves the wizard unfinished, to be resumed later.
 
 ### Secrets
 

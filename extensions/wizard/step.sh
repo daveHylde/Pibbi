@@ -151,7 +151,7 @@ case $#:$3 in
 *) shown="$3 $4 $5 $6" tell=${7-} ;;
 esac
 # the command that opened the pane is of no use to the user; C0 characters could hide what follows
-[[ -z $tell ]] || printf '\033[H\033[2J%s\n\n' "$(tr -d '\000-\010\013-\037' <<<"$tell")"
+[[ -z $tell ]] || printf '\033[H\033[2J%s\n\n' "$(tr -d '\000-\010\013-\037' <<<"$tell" | fold -s -w "$(tput cols 2>/dev/null || echo 80)")"
 printf '\n=== step %s start %s ===\n$ %s\n' "$id" "$(date -Iseconds)" "$shown" >>"$log"
 code=1
 case $#:$3 in

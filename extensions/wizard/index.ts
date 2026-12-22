@@ -467,7 +467,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				"set: draft the whole plan (steps) before anything runs. approve: ask the user to approve it; no step can start before. " +
 				"status: set a step's status (pending, running, done, failed, skipped); skipped asks the user. " +
 				"add: insert a step after another once approved, with an added reason. " +
-				"fix: after a step failed, propose the step that fixes it (after: the failed id); the user says yes, stops the wizard, or tells you what to change. " +
+				"fix: after a step failed, propose the step that fixes it (after: the failed id); this asks the user, so do not ask first: they say yes, stop the wizard, or tell you what to change. " +
 				"While a step is failed nothing else runs; once its fix step is done, set it running again. " +
 				"stop: only when the user says so, leave the wizard unfinished; it can be resumed.",
 			parameters: Type.Object({
@@ -498,7 +498,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					if (answer.choice === STOP) return stop(`The user stopped the wizard at step ${op.after}${answer.said ? `, saying: "${answer.said}"` : ""}.`);
 					if (!isYes(answer)) return text(`The fix step is not added and nothing runs. ${words(answer, "No answer: ask the user how to go on.")}`);
 					writePlan(planFile, next);
-					return text(renderPlan(next) + (await sync(ctx)));
+					return text(`The user accepted fix step ${op.step.id.trim()}: run it now, without asking again.\n${renderPlan(next)}${await sync(ctx)}`);
 				}
 				if (op.op === "status" && op.status === "done") {
 					// after a resume a step needs a passed verify, which for one only the user can judge is their word
@@ -638,7 +638,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					return text(`${report}. Nothing changed and the step still runs: tell the user why, then call this again.`);
 				}
 				fail(dir, id);
-				return text(`${result}\nstep ${id} failed. Stop: show the user the log tail and your diagnosis, then propose a fix step with wizard_plan (op fix).${await sync(ctx)}`);
+				return text(`${result}\nstep ${id} failed. Stop: show the user the log tail and your diagnosis, then propose a fix step with wizard_plan (op fix), which asks them: put no question of your own before it.${await sync(ctx)}`);
 			},
 		});
 

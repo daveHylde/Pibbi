@@ -612,6 +612,7 @@ test("the user says yes to the proposed fix step: it is inserted with its reason
 	const u = user(["Yes"]);
 	const result = await call("wizard_plan", { op: "fix", after: "1", step: fixStep }, ctx(u.answer));
 	assert.deepEqual(u.shown, ["Step 1 failed: Step 1. Run this fix step?\n\n1a: Step 1a (agent)\nWhy: 1 failed: disk full\nChanges: r"]);
+	assert.match(result.content[0].text, /^The user accepted fix step 1a: run it now, without asking again/);
 	assert.match(result.content[0].text, /· 1a {2}Step 1a {2}\[agent\] {2}\(added: 1 failed: disk full\)/);
 	assert.deepEqual(statuses(), ["1 failed", "1a pending", "2 pending"]);
 	assert.equal(readPlan(join(wdir, "plan.json"))!.steps[1].added, "1 failed: disk full");
