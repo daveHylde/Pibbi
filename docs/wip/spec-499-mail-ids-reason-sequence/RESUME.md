@@ -25,7 +25,9 @@
 
 ## State
 
-- In progress: #500 (branch `500-mail-ids-and-kinds`)
+- Done: #500
+- In progress: #501 (branch `501-unread-mail-first`)
+- In progress: #502 (branch `502-withdraw-a-question`)
 - Done: #503 (always-on rules budget raised from 5600 to 6000 B; name it in the PR body)
 - Done: #508
 - Done: #509
