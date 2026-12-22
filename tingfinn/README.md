@@ -30,7 +30,7 @@ it by hand.
   `--train`, `e` says so and does nothing.
 - `--dispatch <path>/dispatch.sh` (herr-nilsson's, beside its skill; needs `--decisions` and `--sessions`) makes the
   dashboard run the repo's dispatcher, which starts the `plan`'s work while capacity.sh says go, restarts dead
-  implementation sessions and mails herr-nilsson (`herr-nilsson-<repo>`) failed starts. Start it from the repo's
+  implementation sessions and mails herr-nilsson (`herr-nilsson-<repo>`) failed starts and items without a Priority. Start it from the repo's
   checkout: new tabs open there. It is supervised like the train (restarted 30 s after an early exit, waiting while
   another dispatcher for the repo runs, stopped on quit); its output goes to
   `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/dispatch/herr-nilsson-<repo>.log`. The rules are in the script's
@@ -343,8 +343,10 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
 - `plan`: specs or standalone tickets in the order they will run, each `item` in plain language for the user with its
   references (issues, tickets) in parentheses at the end, which the screen's Upcoming leaves out. The dispatcher starts an item by the
   last `(#<n>)` in it, the spec or ticket (`(#<n>, parallel with #<m>)` reads as `#<n>`), once no session in the sessions file has that `issue` and no `spec/<n>-…`
-  PR has merged and no open issue blocks it (`blocked_by`; the dispatcher log names the blockers); an item with no
-  `(#<n>)` is never started. An item stays on `plan` until herr-nilsson drops it.
+  PR has merged and no open issue blocks it (`blocked_by`; the dispatcher log names the blockers). Where the repo's
+  issues have a Priority field, the issue also needs one, its own or its parent spec's: without it the dispatcher
+  skips the item and mails herr-nilsson once (kept in `<owner_repo>.unprioritized.json` beside the decisions file). An
+  item with no `(#<n>)` is never started. An item stays on `plan` until herr-nilsson drops it.
   `short` (optional, 1-3 words) names the session's tab, `#<n> <short>`; without it the tab takes the first 3 words of
   the item's title.
 - `kids` (sessions file) and `adopted` (decisions file) list the live sessions, in one shape; the board shows the

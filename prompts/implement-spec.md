@@ -9,6 +9,7 @@ Pibbi adds:
 
 - **Published spec only.** Work from a published spec with its tickets, or a lone ticket (below). No spec → stop; tell the user to run `/to-spec`. No tickets → `/to-tickets`.
 - **A lone ticket.** Given a published ticket with no parent spec, treat it as a one-ticket spec: the ticket is the spec and its only ticket, the integration branch is `spec/<n>-<slug>` with `<n>` the ticket's number.
+- **New work.** Work you find outside the spec and its tickets (a bug, a follow-up) → file a ticket (`gh issue create --label needs-triage`, no parent, no Priority), name it in your final report or `done:` mail, and do not start it.
 - **Integration branch.** `spec/<n>-<slug>` (spec issue number, title in kebab-case, ≤5 words) from `origin/main`, in its own worktree. Each ticket gets `<ticket-n>-<slug>` in its own worktree, based on the integration branch.
 - **Exists → resume.** Branch or worktree exists → read its `RESUME.md`, check which tickets are already merged, and pick up at the frontier. Never recreate it.
 - **RESUME.md.** Keep `docs/wip/<branch, / → ->/RESUME.md` in the integration worktree: spec link, worktree path, tickets done and in flight, next step, open decisions. Where the repo's check asks for it, a `## State` section with one line per ticket, e.g. `- In progress: #<t> (tests written)`; replace a ticket's line when its state changes, never add a second. Update it at every stop; delete it in the finishing commit.

@@ -411,10 +411,10 @@ test("dispatch.sh retries the Priority mail next round when it could not be sent
 	const o = org();
 	o.priority({});
 	o.set({ plan: ["Search (#14)"] });
-	const pane = path.join(o.state, "herr-nilsson", "mail", NILSSON, "pane");
-	fs.renameSync(pane, `${pane}.off`);
+	const box = path.join(o.state, "herr-nilsson", "mail", NILSSON);
+	fs.rmdirSync(path.join(box, "tmp")); // the message cannot be written: mail.sh send fails
 	assert.match(o.run().out, /could not mail herr-nilsson-x/);
-	fs.renameSync(`${pane}.off`, pane);
+	fs.mkdirSync(path.join(box, "tmp"));
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(mails(o), [NO_PRIORITY("#14")]);
 });

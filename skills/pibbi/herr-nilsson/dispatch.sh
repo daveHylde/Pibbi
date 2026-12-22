@@ -13,13 +13,17 @@
 #     workspace (a spec session herr-nilsson started) is listed with `role: "spec"` while it lives.
 #   - At most one start, while capacity.sh says go: first an implementation session whose agent is gone and that was
 #     not dropped (its old tab, by its `tab` label, closed; then restarted under the same name; it resumes from
-#     RESUME.md), else the first `plan` item whose issue (its last `(#<n>)`) has no session, no merged `spec/<n>-…` PR and no
-#     open issue blocking it (its `blocked_by` dependencies; unreadable, it waits for the next round). A start is a
+#     RESUME.md), else the first `plan` item whose issue (its last `(#<n>)`) has no session, no merged `spec/<n>-…` PR, a
+#     Priority (below) and no open issue blocking it (its `blocked_by` dependencies; unreadable, it waits). A start is a
 #     tab in the repo's workspace labelled `#<n> <short>` (the plan item's `short`, else the first 3 words of its title,
 #     else of the session's; the session's `tab` is set to it), `herdr agent start spec<n>-owner` in it and the kickoff
 #     prompt; the session first reads herr-nilsson's standing orders (<owner_repo>.orders.md beside the decisions file),
 #     if any, then claims its own inbox, spec<n>-owner. A `plan` entry whose `item` is not a string is
 #     skipped.
+#   - In a repo whose issues have a Priority field, a plan item starts only with a Priority on its issue, else on its
+#     parent spec's (one query a round, for all items that could start); a restart needs none. Items without one are
+#     mailed to herr-nilsson once (kept in <owner_repo>.unprioritized.json beside the decisions file), and again only
+#     if they had one and lost it. A Priority it cannot read holds the item for the round, logged, not mailed.
 #   - A failed start is mailed to herr-nilsson, and the item stays on `plan`, retried after DISPATCH_RETRY_S (600).
 # It is the only writer of the sessions file (schema: tingfinn/README.md, The board files), rewritten whole (a temp
 # file, then mv) only when it changed. It never writes the decisions file.
@@ -67,11 +71,12 @@ exec 9>"$state/$notify.lock"
 flock -n 9 || { echo "dispatch: another dispatcher runs for $notify" >&2; exit 3; }
 failed=$state/$notify.failed # "<n> <epoch>" per failed start
 checkout=$PWD
+unprioritized=${decisions%.decisions.json}.unprioritized.json # the issues mailed as having no Priority
 
 say() { printf '%s dispatch: %s\n' "$(date -u +%FT%TZ)" "$*"; }
 tell() {
   say "$*"
-  "$mail" send "$notify" "from dispatcher: $*" >/dev/null 2>&1 || say "could not mail $notify"
+  "$mail" send "$notify" "from dispatcher: $*" >/dev/null 2>&1 || { say "could not mail $notify"; return 1; }
 }
 
 kickoff() { # kickoff N: the brief of spec N's implementation session
@@ -120,8 +125,50 @@ unblocked() { # unblocked BOARD: the first of BOARD's plan items whose issue has
   done < <(jq -c '.plan[]' <<<"$1")
 }
 
+priorities() { # priorities BOARD: {"<n>": "set"|"unset"|"unread"} for BOARD's plan items, in one query; logs what it cannot read
+  local query out res
+  query=$(jq -r '"query($owner:String!,$name:String!){repository(owner:$owner,name:$name){"
+    + "issueFields(first:50){nodes{... on IssueFieldSingleSelect{name}}} "
+    + ([.plan[].issue] | unique | map("i\(.):issue(number:\(.)){...v parent{...v}}") | join(" "))
+    + "}} fragment v on Issue{issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue{field{... on IssueFieldSingleSelect{name}}}}}}"' <<<"$1") || return 1
+  # gh exits 1 on any GraphQL error, with the rest of the answer still on stdout: an issue it did answer for counts.
+  out=$(gh api graphql -F owner='{owner}' -F name='{repo}' -f query="$query" 2>"$state/$notify.gh-err")
+  if ! res=$(jq -ce --argjson board "$1" '
+    def has_priority: any(.issueFieldValues.nodes[]?; .field.name == "Priority");
+    (.errors // []) as $errors | .data.repository as $repo
+    | if ($repo.issueFields.nodes | type) != "array" or any($errors[]; (.path[1]? // "issueFields") == "issueFields") then empty else
+      any($repo.issueFields.nodes[]; .name == "Priority") as $field
+      | [$board.plan[].issue] | unique | map(. as $n | "i\($n)" as $a | {key: "\($n)", value:
+          (if $field | not then "set"
+           elif $repo[$a] == null or any($errors[]; .path[1]? == $a) then "unread"
+           elif $repo[$a] | has_priority or (.parent | . != null and has_priority) then "set"
+           else "unset" end)}) | from_entries
+    end' <<<"$out" 2>/dev/null); then
+    say "could not read the Priority of the plan's issues: $(cat "$state/$notify.gh-err") $out" >&2
+    return 1
+  fi
+  jq -r --argjson res "$res" 'def why($n): [.errors[]? | select(.path[1]? == "i\($n)") | .message] | join("; ");
+    . as $out | $res | to_entries[] | select(.value == "unread") | .key as $n | "\($n) \($out | why($n))"' <<<"$out" |
+    while read -r n why; do say "could not read the Priority of #$n: $why" >&2; done
+  printf '%s\n' "$res"
+}
+
+ask_priorities() { # ask_priorities PRIORITIES: mails the items newly without a Priority; one that got one is forgotten
+  local mailed new kept
+  mailed=$(jq -c . "$unprioritized" 2>/dev/null) || mailed='[]'
+  [ -n "$mailed" ] || mailed='[]'
+  new=$(jq -c --argjson mailed "$mailed" '[to_entries[] | select(.value == "unset") | .key | tonumber] - $mailed' <<<"$1")
+  kept=$(jq -c --argjson mailed "$mailed" '. as $p | $mailed | map(select($p["\(.)"] != "set"))' <<<"$1")
+  if [ "$new" != "[]" ] && tell "$(jq -r 'map("#\(.)") | join(", ")' <<<"$new") not started: no Priority, its own or its parent spec's. Set one and the next round starts it"; then
+    kept=$(jq -c --argjson new "$new" '. + $new' <<<"$kept")
+  fi
+  if [ "$kept" != "$mailed" ]; then
+    printf '%s\n' "$kept" >"$unprioritized.tmp.$$" && mv "$unprioritized.tmp.$$" "$unprioritized" || say "could not write $unprioritized"
+  fi
+}
+
 round() {
-  local agents ws tabs prs dec ses now recent board unknown n name kind title label new item
+  local agents ws tabs prs dec ses now recent board unknown n name kind title label new item prio
   agents=$(herdr agent list 2>&1) || { say "herdr agent list: $agents"; return 1; }
   ws=$(jq -r --arg n "$notify" '[.result.agents[] | select(.name == $n) | .workspace_id][0] // empty' <<<"$agents") || return 1
   if [ -z "$ws" ]; then
@@ -192,8 +239,13 @@ round() {
     kind=plan
   fi
   if [ -n "$kind" ] && ! (cd "$checkout" && "$capacity" >/dev/null 2>&1); then kind=''; fi
-  if [ "$kind" = plan ]; then # the first item no open issue blocks
-    item=$(unblocked "$board")
+  if [ "$kind" = plan ]; then # the first item with a Priority that no open issue blocks
+    item=''
+    if prio=$(priorities "$board"); then
+      ask_priorities "$prio"
+      jq -r 'to_entries[] | select(.value == "unset") | .key' <<<"$prio" | while read -r n; do say "#$n waits: no Priority"; done
+      item=$(unblocked "$(jq -c --argjson p "$prio" '.plan |= map(select($p["\(.issue)"] == "set"))' <<<"$board")")
+    fi
     if [ -n "$item" ]; then
       n=$(jq -r '.issue' <<<"$item") title=$(jq -r '.title' <<<"$item") label=$(jq -r '.label' <<<"$item")
     else
