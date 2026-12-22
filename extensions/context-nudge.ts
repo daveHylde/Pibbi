@@ -1,5 +1,5 @@
 /**
- * Context budget — footer gauge and compaction at 150k (80k for herr-nilsson).
+ * Context budget — footer gauge and compaction at 150k.
  *
  * Long sessions compact at 150k whatever the window (or pi's own window − reserveTokens point when
  * that is lower), with pi-vcc as the compactor (config/pi-vcc-config.json overrides pi's default).
@@ -7,8 +7,6 @@
  * itself once a run settles (compacting aborts a running agent). Handing off is not nudged
  * here: it is for the move from planning to implementation (auto-handoff skill); implementation sessions
  * reporting to herr-nilsson are told to past 130k by nilsson-inbox.
- *
- * A pane that reads a herr-nilsson-* mailbox compacts at 80k instead, its footer colours scaled to match.
  *
  * Footer shows `Nk/<compaction point>k` (yellow ≥100k, red ≥125k), N being the context size the
  * provider (e.g. Anthropic, OpenCode) last reported; `~Nk` is pi's estimate, shown only until the
@@ -22,8 +20,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { ALERT, COMPACT_AT, compactionPoint, NILSSON_COMPACT_AT, piCompactionPoint, reportedTokens, type Settings, STEP, WARN } from "./context-nudge-lib.ts";
-import { readsNilssonMail } from "./nilsson-inbox.ts";
+import { ALERT, compactionPoint, piCompactionPoint, reportedTokens, type Settings, STEP, WARN } from "./context-nudge-lib.ts";
 
 const readSettings = (): Settings => {
 	const settingsFile = join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "settings.json");
@@ -34,9 +31,7 @@ const readSettings = (): Settings => {
 	}
 };
 
-export default function (pi: ExtensionAPI, opts: { env?: NodeJS.ProcessEnv } = {}) {
-	// Read on every call: the mailbox can be claimed after the session started, and be given up.
-	const limit = () => (readsNilssonMail(opts.env) ? NILSSON_COMPACT_AT : COMPACT_AT);
+export default function (pi: ExtensionAPI) {
 	let settings = readSettings();
 	let marathon = false;
 	let compacting = false;
@@ -54,13 +49,13 @@ export default function (pi: ExtensionAPI, opts: { env?: NodeJS.ProcessEnv } = {
 		return { tokens, window, model, approx };
 	};
 
-	// Pi compacts on its own only at window − reserveTokens; below that the compaction is ours.
+	// Pi compacts on its own only at window − reserveTokens; below that the 150k compaction is ours.
 	// Started once the run settles: ctx.compact() aborts a running agent, so never mid-run.
 	const maybeCompact = (ctx: ExtensionContext) => {
 		if (!ctx.hasUI || marathon || compacting) return;
 		const { tokens, window, model } = measure(ctx);
 		if (!model || !window || tokens < failedAt + STEP) return;
-		const point = compactionPoint(settings, model, window, limit());
+		const point = compactionPoint(settings, model, window);
 		if (tokens < point || point >= piCompactionPoint(settings, model, window)) return;
 		compacting = true;
 		ctx.compact({
@@ -82,12 +77,10 @@ export default function (pi: ExtensionAPI, opts: { env?: NodeJS.ProcessEnv } = {
 	const showFooter = (ctx: ExtensionContext) => {
 		if (!ctx.hasUI) return;
 		const { tokens, window, model, approx } = measure(ctx);
-		const at = limit();
-		const point = model && window ? compactionPoint(settings, model, window, at) : undefined;
+		const point = model && window ? compactionPoint(settings, model, window) : undefined;
 		const k = Math.round(tokens / 1000);
 		const cap = marathon ? window : point;
-		const scaled = (tokens * COMPACT_AT) / at;
-		const color = scaled >= ALERT ? "error" : scaled >= WARN ? "warning" : "dim";
+		const color = tokens >= ALERT ? "error" : tokens >= WARN ? "warning" : "dim";
 		const label = `${approx}${k}k${cap ? `/${Math.round(cap / 1000)}k` : ""}${marathon ? " marathon" : ""}`;
 		ctx.ui.setStatus("ctx-budget", ctx.ui.theme.fg(color, label));
 	};

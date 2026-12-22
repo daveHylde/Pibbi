@@ -27,8 +27,8 @@ func DispatchLog(repo string) string {
 }
 
 // Send drops text into name's mailbox when name has claimed one (mail.sh claim),
-// so it reaches the agent as a queued message instead of being typed into its
-// input field. delivered is false when name has no mailbox: the caller falls
+// so it reaches the agent as a message once it is idle instead of being typed
+// into its input field. delivered is false when name has no mailbox: the caller falls
 // back to herdr agent prompt.
 func Send(name, text string) (delivered bool, err error) {
 	dir := filepath.Join(MailRoot(), name)

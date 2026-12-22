@@ -45,7 +45,7 @@ async function answerCard(user: User, { params }: AskUserOpenRequest) {
 	return { content: [], details: { answers, cancelled: !reply } } as never;
 }
 
-type Opts = { root?: string; session?: string; failOn?: string; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean; noCard?: boolean; todoError?: string };
+type Opts = { root?: string; session?: string; failOn?: string; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean; noCard?: boolean; todoError?: string; busy?: () => boolean };
 
 /**
  * The extension in one session: a stub pi whose `exec` is a fake herdr CLI, a temp state root, and Pi's real todo
@@ -98,6 +98,8 @@ function load(opts: Opts = {}) {
 		cwd,
 		user,
 		hasUI: true,
+		isIdle: () => !opts.busy?.(),
+		hasPendingMessages: () => false,
 		sessionManager: { getSessionId: () => opts.session ?? "s1" },
 		executeTool,
 		ui: { notify: () => {}, ...ui },
@@ -137,6 +139,26 @@ test("the turn that calls wizard_start cannot use the tools it adds: it ends, an
 	await s.call("wizard_plan", { op: "stop" });
 	assert.doesNotMatch((await s.call("wizard_start", { goal: "Two" })).content[0].text, /end your turn/);
 	assert.equal(s.sent.length, 1);
+});
+
+test("a message for a busy session is held until it is idle, so it never lands in the input field", async () => {
+	let busy = true;
+	const s = load({ busy: () => busy });
+	const wait = () => new Promise((resolve) => setTimeout(resolve, 300));
+	await s.call("wizard_start", { goal: "One" });
+	await wait();
+	assert.deepEqual(s.sent, []);
+	busy = false;
+	await wait();
+	assert.deepEqual(s.sent, ["Wizard one is open: go on with it."]);
+	await s.call("wizard_plan", { op: "stop" });
+	busy = true;
+	await s.command("Two");
+	await wait();
+	assert.equal(s.sent.length, 1);
+	busy = false;
+	await wait();
+	assert.match(s.sent[1], /^Start the wizard for this goal: Two\./);
 });
 
 test("wizard_start takes goal or resume, and needs a user", async () => {
