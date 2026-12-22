@@ -193,7 +193,7 @@ test("a host lazyGroups list still wins over the lean default", () => {
 	}
 });
 
-// #451: on claude-bridge a tool enabled mid-run is callable only after the next prompt.
+// #451: on a bridged provider a tool enabled mid-run is callable only after the next prompt.
 test("enable_tools says, in its description and its result, what to do when the tool is missing", async () => {
 	const { tools, enable } = load();
 	const { description } = tools.find((t) => t.name === "enable_tools");
@@ -204,7 +204,7 @@ test("enable_tools says, in its description and its result, what to do when the 
 	expect(first.terminate).toBeUndefined();
 });
 
-// Not `terminate`: claude-bridge's query then waits for the result, and the prompt joins it with the same tool list.
+// Not `terminate`: a bridged provider's query then waits for the result, and the prompt joins it with the same tool list.
 test("a second enable_tools for an unused group asks the agent to end its turn, and one prompt follows", async () => {
 	const { enable, settle, sent } = load();
 	await enable("todo");

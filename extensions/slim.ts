@@ -10,10 +10,10 @@
  *   branch (enable_tools results, AUTO_ENABLED entries) on session_start/session_tree, so /resume and
  *   /reload keep them. pi-lsp's diagnostics after an edit hook tool results, so they need no lsp tool.
  *   `pibbi-host.json` sets the lazy set (`lazyGroups`) and adds groups for tools Pibbi does not ship (`toolGroups`).
- * - Missing tool: claude-bridge fixes its tool list for a whole run, so an enabled tool can be missing until the next
+ * - Missing tool: a provider may fix its tool list for a whole run, so an enabled tool can be missing until the next
  *   prompt. The agent calls enable_tools for the group again and ends its turn; with the group's tools unused since the
  *   first call, one prompt says they are ready once the run settles (none after Esc). The turn ends by itself, not by
- *   `terminate`: that leaves the bridge's query waiting, and the prompt joins it with the same tool list. A session
+ *   `terminate`: that leaves such a provider's query waiting, and the prompt joins it with the same tool list. A session
  *   without a UI gets no later prompt, so there the result says to do without the tool.
  * - Short tool descriptions (prepareLoadout) and short rule bullets (toolGuidelines) for the tools Pibbi
  *   ships; `pibbi-host.json` `descriptions`/`guidelines` add or replace them for any other tool.
