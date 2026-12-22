@@ -51,7 +51,7 @@ detected.
 
 A **merge order** is a standing-orders line, `- order: #A #B #C <reason>`, or `- order: #A #B live: <system> <reason>`
 for PRs that change the same live system. `order.sh <N>` prints what `#N` waits for: each earlier PR of such a line that
-can land soon (open, not a draft, not `needs-human`, not conflicting, no failed check, no unresolved thread) and shares
+can land soon (open, not a draft, not `needs-human`, not conflicting, no failed check, no unresolved thread, and no `- hold:` line covering its files unless its auto-merge is on) and shares
 a file with `#N` (a renamed file's old path counts), or whose line says `live:`. Any other earlier PR is passed. The
 gate notes a wait as `waiting-<N>` in the train's state dir, and drops the note when a later run of it ends otherwise.
 

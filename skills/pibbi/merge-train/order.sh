@@ -5,7 +5,7 @@
 # (<agent dir>/herr-nilsson/<owner_repo>.orders.md) lands its PRs in that order: its leading `#n` words, commas allowed.
 # A line that names no PR orders nothing. <pr> waits for an earlier PR of a line that can land soon (open, not a draft,
 # not needs-human, not conflicting, no failed check, no unresolved review thread) and shares a file with it, or whose
-# line says `live:`. Stdout: `after #A (shares <files>), #B (live: <system>)`, empty when there is nothing to wait for.
+# line says `live:`. One a `- hold:` line covers cannot land soon either, unless it has auto-merge on. Stdout: `after #A (shares <files>), #B (live: <system>)`, empty when there is nothing to wait for.
 # Exit 2 when the orders or GitHub cannot be read.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/pr-lib.sh"
@@ -16,6 +16,7 @@ repo=$(gh repo view --json nameWithOwner -q .nameWithOwner) && [ -n "$repo" ] ||
 orders="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo//\//_}.orders.md"
 [ -e "$orders" ] || exit 0
 lines=$(sed -nE 's/^[-*] *order: *//p' "$orders") || { echo "cannot read the standing orders" >&2; exit 2; }
+holds=$(sed -nE 's/^[-*] *hold: *//p' "$orders") || { echo "cannot read the standing orders" >&2; exit 2; }
 
 # The earlier PRs of the lines naming this one, and the live system of those a `live:` line names.
 earlier=()
@@ -41,7 +42,7 @@ errors=$(mktemp) || exit 2
 trap 'rm -f "$errors"' EXIT
 # view_of N: what order.sh reads about PR N, into $view
 view_of() {
-  view=$(gh pr view "$1" --json state,isDraft,mergeable,labels,closingIssuesReferences,headRefName,changedFiles 2>"$errors") ||
+  view=$(gh pr view "$1" --json state,isDraft,mergeable,autoMergeRequest,labels,closingIssuesReferences,headRefName,changedFiles 2>"$errors") ||
     { cat "$errors" >&2; echo "cannot read #$1" >&2; exit 2; }
 }
 
@@ -63,7 +64,13 @@ for n in "${earlier[@]}"; do
     [ -n "$shared" ] || continue
     why="shares $shared"
   fi
-  # A failed check, an open thread or needs-human: it is passed.
+  # A hold (unless it is queued: the user passed the hold), a failed check, an open thread or needs-human: it is passed.
+  if [ -n "$holds" ] && jq -e '.autoMergeRequest == null' <<<"$view" >/dev/null; then
+    [ -z "${live[$n]:-}" ] || theirs=$(files_of "$n" "$(jq -r '.changedFiles // 0' <<<"$view")") || exit 2
+    while read -r hold; do
+      ! held_by "$hold" "$theirs" || continue 2
+    done <<<"$holds"
+  fi
   if ! buckets=$(gh pr checks "$n" --json bucket -q '.[].bucket' 2>"$errors"); then
     [ -n "$buckets" ] || grep -q 'no checks reported' "$errors" || { cat "$errors" >&2; echo "cannot read #$n's checks" >&2; exit 2; }
   fi
