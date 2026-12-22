@@ -36,8 +36,9 @@ say() { printf '%s\n' "$*"; printf '%s\n' "$*" >>"$log"; }
 
 finish() {
 	printf '\n=== step %s end %s exit %s ===\n' "$id" "$(date -Iseconds)" "$1" >>"$log"
-	printf '%s\n' "$1" >"$dir/steps/$id.done.tmp" && mv "$dir/steps/$id.done.tmp" "$dir/steps/$id.done"
+	# before the marker: whoever waits on it may run or set a step at once, which `running` refuses
 	rm -f "$dir/running"
+	printf '%s\n' "$1" >"$dir/steps/$id.done.tmp" && mv "$dir/steps/$id.done.tmp" "$dir/steps/$id.done"
 }
 
 interrupted() {
