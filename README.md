@@ -908,11 +908,11 @@ herr-nilsson's rules and pauses live in a standing orders file
 (`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that `capacity.sh`, and with
 it the dispatcher, holds on (`- pause:`), so a pause needs no mail.
 `skills/pibbi/herr-nilsson/ci-watch.sh <pr>` waits for the checks of the PR's
-current head to finish, all of them, in the
-background and mails the pane that started it `ci #<pr>: green` or
-`ci #<pr>: red …`; a session this extension does not wake (a subagent,
-another harness) starts it with `HERDR_PANE_ID` unset and checks in with
-`ci-watch.sh --wait <pr>` in calls of at most 5 minutes.
+current head in the background (green only once every check and run on it has
+finished, red as soon as a check fails) and mails the pane that started it
+`ci #<pr>: green` or `ci #<pr>: red …`; a session this extension does not wake
+(a subagent, another harness) starts it with `HERDR_PANE_ID` unset and checks in
+with `ci-watch.sh --wait <pr>` in calls of at most 5 minutes.
 
 Pi refuses any prompt while it compacts, so mail waits in the mailbox until the
 compaction ends. A compaction may also drop the long skill text these sessions

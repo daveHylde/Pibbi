@@ -233,7 +233,8 @@ test("ci-watch.sh --wait never accepts a result while the head lookup fails, and
 });
 
 test("ci-watch.sh --wait takes a closed or fork PR's head from the PR view, with no branch lookup", () => {
-	for (const files of [{ "state-pr": "CLOSED" }, { "state-pr": "MERGED" }, { fork: "true" }]) {
+	const unbranched: Record<string, string>[] = [{ "state-pr": "CLOSED" }, { "state-pr": "MERGED" }, { fork: "true" }];
+	for (const files of unbranched) {
 		const r = checkIn({ "ci-7.exit": "0\n", "ci-7.head": "abc123\n", tip: "err\n", ...files });
 		assert.deepEqual(brief(r), { status: 0, out: "0\n", slept: 0 }, JSON.stringify(files));
 	}
