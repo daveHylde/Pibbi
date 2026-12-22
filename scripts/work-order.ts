@@ -8,7 +8,11 @@
  *   work-order.ts unnext <issue> [--repo <owner/name>]
  *
  * The repo is the checkout's origin unless named. Marks are in ${XDG_STATE_HOME:-~/.local/state}/pibbi/next.json;
- * holds and the pause are the `- hold-spec:` and `- pause:` lines of herr-nilsson's standing orders. Exit 1: GitHub or
+ * holds and the pause are the `- hold-spec:` and `- pause:` lines of herr-nilsson's standing orders. `slots.ts` hands its
+ * order, next and unnext here.
+ *
+ * An issue's Priority is its issue field named Priority, else the Priority field of its item on the board: the repo's
+ * lowest-numbered open linked project (a user-owned repo has no issue fields). A repo with neither needs none. Exit 1: GitHub or
  * a file could not be read whole, and no order is printed (a caller falls back to first come, first served); 2: usage.
  *
  * A parent is a spec when it is open and either labelled ready-for-agent (/to-spec labels every spec so) or started
@@ -19,6 +23,8 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+
+import { locked } from "./lock.ts";
 
 export type Priority = "Urgent" | "High" | "Medium" | "Low";
 const PRIORITIES: readonly Priority[] = ["Urgent", "High", "Medium", "Low"];
@@ -206,26 +212,30 @@ export function readMarks(file: string): Mark[] {
 	return marks;
 }
 
-// Written whole through a rename, without a lock: two writers in the same instant can lose one mark.
-function writeMarks(file: string, marks: Mark[]) {
+/** Changes the marks with no other writer in between, written whole through a rename so a reader never sees half. */
+function changeMarks(file: string, edit: (marks: Mark[]) => Mark[] | undefined) {
 	mkdirSync(dirname(file), { recursive: true });
-	writeFileSync(`${file}.${process.pid}`, `${JSON.stringify({ version: 1, marks }, null, "\t")}\n`);
-	renameSync(`${file}.${process.pid}`, file);
+	return locked(`${file}.lock`, () => {
+		const marks = edit(readMarks(file));
+		if (!marks) return false;
+		writeFileSync(`${file}.new`, `${JSON.stringify({ version: 1, marks }, null, "\t")}\n`);
+		renameSync(`${file}.new`, file);
+		return true;
+	});
 }
 
 const marked = (mark: Mark, repo: string, issue: number) => mark.issue === issue && same(mark.repo, repo);
 
 export function addMark(file: string, repo: string, issue: number, at: Date) {
-	writeMarks(file, [...readMarks(file).filter((m) => !marked(m, repo, issue)), { repo, issue, at: at.toISOString() }]);
+	changeMarks(file, (marks) => [...marks.filter((m) => !marked(m, repo, issue)), { repo, issue, at: at.toISOString() }]);
 }
 
 /** False when there was no such mark. */
 export function dropMark(file: string, repo: string, issue: number): boolean {
-	const marks = readMarks(file);
-	const kept = marks.filter((m) => !marked(m, repo, issue));
-	if (kept.length === marks.length) return false;
-	writeMarks(file, kept);
-	return true;
+	return changeMarks(file, (marks) => {
+		const kept = marks.filter((m) => !marked(m, repo, issue));
+		return kept.length < marks.length ? kept : undefined;
+	});
 }
 
 /** herr-nilsson's standing orders for the repo, as capacity.sh and dispatch.sh read them. */
@@ -241,13 +251,16 @@ type List<T> = { totalCount: number; nodes: T[] };
 type Values = List<{ name?: string; field?: { name?: string } }>;
 type Labels = List<{ name: string }>;
 type Named = { nameWithOwner: string };
+type ProjectItems = List<{ project: { id: string } | null; fieldValueByName: { name?: string } | null } | null>;
+type Project = { id: string; closed: boolean; fields: List<{ name?: string }> };
 type IssueNode = {
 	number: number;
 	title: string;
 	createdAt: string;
 	labels: Labels;
 	issueFieldValues: Values;
-	parent: { number: number; state: string; repository: Named; labels: Labels; issueFieldValues: Values } | null;
+	projectItems: ProjectItems;
+	parent: { number: number; state: string; repository: Named; labels: Labels; issueFieldValues: Values; projectItems: ProjectItems } | null;
 	blockedBy: List<{ number: number; state: string; repository: Named }>;
 };
 type BranchNode = { name: string; all: { totalCount: number }; open: { totalCount: number } };
@@ -255,11 +268,15 @@ type Page<T> = { pageInfo: { hasNextPage: boolean }; nodes: T[] };
 
 const VALUES = "issueFieldValues(first:20){totalCount nodes{... on IssueFieldSingleSelectValue{name field{... on IssueFieldSingleSelect{name}}}}}";
 const LABELS = "labels(first:30){totalCount nodes{name}}";
+// A project's fields are listed: asking for one by name is an error where it is not there.
+const ITEMS =
+	'projectItems(first:10){totalCount nodes{project{id} fieldValueByName(name:"Priority"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}';
+const PROJECTS = 'projectsV2(first:50,orderBy:{field:NUMBER,direction:ASC}){totalCount nodes{id closed fields(first:50){totalCount nodes{... on ProjectV2SingleSelectField{name}}}}}';
 const HEAD = "query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){";
 const ISSUES =
-	`${HEAD}nameWithOwner issueFields(first:50){nodes{... on IssueFieldSingleSelect{name}}} ` +
+	`${HEAD}nameWithOwner issueFields(first:50){nodes{... on IssueFieldSingleSelect{name}}} ${PROJECTS} ` +
 	"issues(first:100,after:$endCursor,states:OPEN){pageInfo{hasNextPage endCursor} nodes{number title createdAt " +
-	`${LABELS} ${VALUES} parent{number state repository{nameWithOwner} ${LABELS} ${VALUES}} ` +
+	`${LABELS} ${VALUES} ${ITEMS} parent{number state repository{nameWithOwner} ${LABELS} ${VALUES} ${ITEMS}} ` +
 	"blockedBy(first:50){totalCount nodes{number state repository{nameWithOwner}}}}}}}";
 // refPrefix "refs/heads/spec/" would answer no associated pull requests at all.
 const BRANCHES =
@@ -294,17 +311,40 @@ function pages<R>(repo: string, query: string, connection: (r: R) => Page<unknow
 	}
 }
 
-const priorityOf = (values: Values) => PRIORITIES.find((p) => whole(values).some((v) => v.field?.name === "Priority" && v.name === p)) ?? null;
+/** A list of projects or project items: GitHub leaves out or nulls what the token may not see, which is no answer. */
+function visible<T>(list: List<T | null> | null): T[] {
+	const unread = () => new Error("could not read a project (does the token have the read:project scope?)");
+	if (!list) throw unread();
+	return whole(list).map((entry) => {
+		if (!entry) throw unread();
+		return entry;
+	});
+}
+
+/** The issue field named Priority, else the Priority of the issue's item on the board. */
+function priorityOf({ issueFieldValues, projectItems }: { issueFieldValues: Values; projectItems: ProjectItems }, board: string | undefined): Priority | null {
+	const own = whole(issueFieldValues).find((v) => v.field?.name === "Priority")?.name;
+	let name = own;
+	if (!own && board) {
+		const item = projectItems.nodes.find((i) => i?.project?.id === board);
+		// Without the board's item, every other one must have been seen.
+		if (!item && visible(projectItems).some((i) => !i.project)) throw new Error("could not read the project of an item");
+		name = item?.fieldValueByName?.name;
+	}
+	return PRIORITIES.find((p) => p === name) ?? null;
+}
 const names = (labels: Labels) => whole(labels).map((l) => l.name);
 
 /** The repo's open issues, in two paginated queries: the issues, and the spec branches with their pull requests. */
 export function readWork(repo: string): { repo: string; priorityField: boolean; issues: Issue[] } {
-	type Repo = { nameWithOwner: string; issueFields: { nodes: { name?: string }[] }; issues: Page<IssueNode> };
+	type Repo = { nameWithOwner: string; issueFields: { nodes: { name?: string }[] }; projectsV2: List<Project | null>; issues: Page<IssueNode> };
 	const read = pages<Repo>(repo, ISSUES, (r) => r.issues);
 	const branches = pages<{ refs: Page<BranchNode> }>(repo, BRANCHES, (r) => r.refs).flatMap((r) => r.refs.nodes);
 	const started = new Set(
 		branches.filter((b) => b.all.totalCount === 0 || b.open.totalCount > 0).map((b) => Number(/^spec\/(\d+)-/.exec(b.name)?.[1])),
 	);
+	// The board tingfinn shows: the lowest-numbered open linked project.
+	const board = visible(read[0].projectsV2).find((p) => !p.closed);
 	const issues = read.flatMap((r) => r.issues.nodes).map((n): Issue => {
 		const parent = n.parent;
 		return {
@@ -312,13 +352,13 @@ export function readWork(repo: string): { repo: string; priorityField: boolean; 
 			title: n.title,
 			createdAt: n.createdAt,
 			labels: names(n.labels),
-			priority: priorityOf(n.issueFieldValues),
+			priority: priorityOf(n, board?.id),
 			parent: parent && {
 				repo: parent.repository.nameWithOwner,
 				number: parent.number,
 				open: parent.state === "OPEN",
 				labels: names(parent.labels),
-				priority: priorityOf(parent.issueFieldValues),
+				priority: priorityOf(parent, board?.id),
 			},
 			blockedBy: whole(n.blockedBy)
 				.filter((b) => b.state === "OPEN")
@@ -326,7 +366,8 @@ export function readWork(repo: string): { repo: string; priorityField: boolean; 
 			started: started.has(n.number),
 		};
 	});
-	return { repo: read[0].nameWithOwner, priorityField: read[0].issueFields.nodes.some((f) => f.name === "Priority"), issues };
+	const priorityField = read[0].issueFields.nodes.some((f) => f.name === "Priority") || (!!board && whole(board.fields).some((f) => f.name === "Priority"));
+	return { repo: read[0].nameWithOwner, priorityField, issues };
 }
 
 function originRepo(): string {

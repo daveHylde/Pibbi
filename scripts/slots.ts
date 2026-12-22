@@ -7,6 +7,7 @@
  *                                                 unfinished specs
  *   slots.ts claim <spec|agent> --pid <n> --id <s>    take a slot for the holder; exits 3 at once when none is free
  *   slots.ts release <spec|agent> --pid <n> --id <s>  give it back
+ *   slots.ts order|next|unnext …                  the order of a repo's work and its next marks: work-order.ts
  *
  * A holder is a living process and an id, so one process can hold a slot for each of its agents. The slot is free when
  * the holder releases it or its process ends, however it ends. Claiming a slot the holder has takes no second one.
@@ -22,6 +23,9 @@ import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
+
+import { locked } from "./lock.ts";
+import { main as workOrder } from "./work-order.ts";
 
 export interface Machine {
 	spec: number;
@@ -52,7 +56,8 @@ type Env = NodeJS.ProcessEnv;
 /** The laptop's numbers. */
 const DEFAULTS: Machine = { spec: 5, agent: 12, heavy: 2, unfinishedSpecs: 10 };
 const FULL = 3;
-const USAGE = "usage: slots.ts status [--json] | claim|release <spec|agent> --pid <n> --id <s>";
+const USAGE =
+	"usage: slots.ts status [--json] | claim|release <spec|agent> --pid <n> --id <s> | order [--json] | next|unnext <issue>, these three with [--repo <owner/name>]";
 
 export function machine(env: Env = process.env): Machine {
 	const file = env.SLOTS_MACHINE_FILE || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "slots", `${hostname()}.json`);
@@ -121,22 +126,17 @@ function taken(env: Env): Slot[] {
 	return (JSON.parse(text) as Slot[]).filter((slot) => startTime(slot.pid) === slot.start);
 }
 
-/** Changes the store with no other process in between: util-linux `flock` locks our open file until we close it. */
+/** Changes the store with no other process in between. */
 function change<T>(env: Env, edit: (slots: Slot[]) => { slots: Slot[]; result: T }): T {
 	const dir = storeDir(env);
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
-	const lock = openSync(join(dir, "lock"), "a");
-	try {
-		const flock = spawnSync("flock", ["-w", "30", "3"], { stdio: ["ignore", "ignore", "inherit", lock] });
-		if (flock.status !== 0) throw new Error(`could not lock ${dir}`);
+	return locked(join(dir, "lock"), () => {
 		const { slots, result } = edit(taken(env));
 		const file = join(dir, "slots.json");
 		writeFileSync(`${file}.new`, JSON.stringify(slots));
 		renameSync(`${file}.new`, file); // a reader never sees half a file
 		return result;
-	} finally {
-		closeSync(lock);
-	}
+	});
 }
 
 const same = (slot: Slot, kind: Kind, holder: Holder) => slot.kind === kind && slot.pid === holder.pid && slot.id === holder.id;
@@ -171,6 +171,7 @@ export function status(env: Env = process.env): Status {
 
 function main(args: string[]): number {
 	const [command, ...rest] = args;
+	if (command === "order" || command === "next" || command === "unnext") return workOrder(args);
 	if (command === "status" && (rest.length === 0 || (rest.length === 1 && rest[0] === "--json"))) {
 		const s = status();
 		if (rest.length) console.log(JSON.stringify(s));
