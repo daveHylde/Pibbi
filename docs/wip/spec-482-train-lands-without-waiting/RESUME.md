@@ -7,7 +7,7 @@
 ## State
 
 - Done: #387
-- In progress: #450 (landed; last fix: an earlier PR a `- hold:` covers is passed, on branch 450-held-pr-passed)
+- Done: #450
 - Done: #447
 
 ## Design decisions
@@ -29,4 +29,4 @@ As the ticket says: owner and repo from each closing reference; the branch numbe
 - The board says since when and why a train is down (its hours, refused to start, cannot start, died or the machine restarted), and when it is tried again.
 - A red Actions run on main is worded as a run on main, apart from the train's state.
 
-Next: land that fix, merge origin/main, `verify_gate` on this worktree, fix findings in one Implementer, gate again, delete docs/wip, PR #491 ready, CI, ready gate.
+Next: `verify_gate` on this worktree, fix findings in one Implementer, gate again, delete docs/wip, PR #491 ready, CI, ready gate.
