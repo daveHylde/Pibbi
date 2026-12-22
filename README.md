@@ -1032,7 +1032,7 @@ Each branch gets **one review round** per repo, ship included. The
 `verify_gate` tool (`/shippediduda`, PR flows, the end of `/implement-spec`) reviews
 the whole branch diff from its fork point; the agent fixes or dismisses each
 finding with a reason and calls it again, and from then on the check re-runs and one reviewer reads just the fix (below). `/verify` works the same way on the task's changes, and once it has
-reviewed all of the branch, the ship runs the checks only. The spent round is recorded in a
+reviewed all of the branch, the ship reviews only what changed since. The spent round is recorded in a
 `pibbi-reviewed` file in the worktree's git dir listing the branch (with the
 reviewed tree snapshot and fork point), so a later
 task or session on that branch (a ship agent fixing CI review comments) does the same. A detached HEAD or the default branch gets no marker and
@@ -1043,7 +1043,7 @@ round is spent for the task's later `/verify` only, and `verify_gate` goes by
 the branch's last recorded review, or reviews the whole branch without one.
 A review counts only for the branch it was made on. A round that ends not verified keeps the review round
 spent (unless a reviewer timed out or was refused), so a repo with no check is
-reviewed once per branch. Each repo counts its own failing rounds toward the
+not reviewed from scratch every round. Each repo counts its own failing rounds toward the
 3-round cap.
 
 A **follow-up to the review** is reviewed too, on its own. The task and the
@@ -1054,9 +1054,11 @@ it, as for a first review. The new state becomes the reviewed one. The report sa
 which way it went: `re-reviewed (151 lines changed since the last review, over
 150)` or `reviewed earlier (no non-test code changed since)`. Test
 files, docs and lockfiles do not count, and neither does the default branch
-merged in or rebased onto since the review; when those changes conflict with
-the reviewed state, the follow-up cannot be sized apart from them, so the round
-does not re-review and says `reviewed earlier (follow-up not sized: …)`. A
+merged in or rebased onto since the review. When those changes conflict with
+the reviewed state, the reviewer also reads how the conflict was resolved; if
+git cannot tell the two apart (a file changed on one side and deleted on the
+other), the whole branch is reviewed again. A workflow change under
+`.github/workflows/` gets both reviewers, whatever its size. A
 marker written before this, or a
 reviewed state git has pruned, only says `reviewed earlier`.
 
@@ -1120,7 +1122,7 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   the branch cannot raise it. The default comes from the session logs to
   2026-12-16: after 275 review rounds, the main agent's later edits to
   non-test code had a median of 0 lines, p90 102 and p95 177; over 150
-  re-reviews about 6% of them (16). A value that is not a whole number of 0
+  were about 6% of them (16). A value that is not a whole number of 0
   or more keeps 150 and the report says so.
 - `mode`: `on` (default) or `off` (`task_done` skips the gate; `/verify`
   still runs it). `verify_gate` reads it as committed at the branch's fork

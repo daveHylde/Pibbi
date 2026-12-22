@@ -58,11 +58,12 @@ export function diffStat(numstat: string): FileChange[] {
 const SMALL = { lines: 50, files: 2 };
 // A few workflow lines carry secrets, permissions and failure modes the combined pass missed (Jobbi PR #2606).
 const WORKFLOW = /(^|\/)\.github\/workflows\//;
+export const touchesWorkflow = (diff: FileChange[]): boolean => diff.some(({ file }) => WORKFLOW.test(file));
 export function reviewersFor(diff: FileChange[], full = false): Reviewer[] {
 	if (!diff.some(({ file }) => isCode(file) || isDocs(file))) return [];
 	const code = diff.filter(({ file }) => isCode(file));
 	const lines = code.reduce((n, c) => n + c.lines, 0);
-	const small = lines < SMALL.lines && code.length <= SMALL.files && !code.some(({ file }) => WORKFLOW.test(file));
+	const small = lines < SMALL.lines && code.length <= SMALL.files && !touchesWorkflow(code);
 	return !full && small ? ["CombinedReviewer"] : ["StandardsReviewer", "SpecReviewer"];
 }
 
@@ -80,9 +81,10 @@ export const REREVIEW_LINES = 150;
 // (case-sensitive), so `Latest.cs` or `Contest.cs` stay code.
 const TEST = /(^|\/)(tests?|__tests__)\/|\.tests?\/|[._-](test|spec)\.\w+$/i;
 const CS_TEST = /Tests?\.cs$/;
-// The changed lines of code files that are not tests: what a follow-up diff is sized by.
+// The changed lines of code files that are not tests: what a follow-up diff is sized by. A file git counts no lines for
+// (binary, mode change, new empty file) counts as one, so it is reviewed too.
 export const followUpLines = (diff: FileChange[]): number =>
-	diff.filter(({ file }) => isCode(file) && !TEST.test(file) && !CS_TEST.test(file)).reduce((n, c) => n + c.lines, 0);
+	diff.filter(({ file }) => isCode(file) && !TEST.test(file) && !CS_TEST.test(file)).reduce((n, c) => n + Math.max(c.lines, 1), 0);
 
 const verifyGateConfig = (json: string | undefined): any => {
 	try {
@@ -200,10 +202,12 @@ export async function fastForwarded(git: Git, base: Base, upstream: string): Pro
 }
 
 // A reviewed `tree` of a branch that forked at `from`, carried onto its fork point `to` now (the default branch merged
-// in or rebased onto since), so the default branch's changes are not counted as follow-up work. undefined on conflict.
-export async function carried(git: Git, tree: string, from: string, to: string): Promise<string | undefined> {
+// in or rebased onto since), so the default branch's changes are not counted as follow-up work. `ours`: where the two
+// conflict the reviewed lines win, so a diff from the result shows how the conflict was resolved. undefined on a conflict
+// (with `ours`, only one that is not about lines: a file changed here and deleted there).
+export async function carried(git: Git, tree: string, from: string, to: string, ours = false): Promise<string | undefined> {
 	const commit = await git(["commit-tree", tree, "-p", from, "-m", "verify-gate reviewed"], BOT);
-	return commit && (await git(["merge-tree", "--write-tree", commit, to]))?.split("\n")[0];
+	return commit && (await git(["merge-tree", "--write-tree", ...(ours ? ["-X", "ours"] : []), commit, to]))?.split("\n")[0];
 }
 
 // Carry the base snapshot over the default branch's commits merged in on HEAD's first-parent line since `head` (e.g.
@@ -330,7 +334,7 @@ const fileList = (files: string[]): string => {
 };
 const scopeText = (s: ReviewScope) =>
 	`Repo ${s.root}. The change is \`git diff ${s.base} ${s.state}\` (two tree snapshots: before this task or its last passed review, and now; the working tree matches the second). Ignore other uncommitted changes — they predate the task. ${fileList(s.files)}` +
-	(s.rereview ? " This round re-reviews only the changes made since the branch's earlier review: judge just them, and do not report a spec item as missing that this diff leaves untouched." : "");
+	(s.rereview ? " This round re-reviews only the changes made since the branch's earlier review: judge just them, and do not report a spec item as missing that this diff leaves untouched. Report only defects worth another round, no nits: each fix is reviewed again." : "");
 const FINDINGS = "List each finding on its own line as `- <file>:<line> — <short text>`, then why it matters. End with exactly one line: `FINDINGS: NONE` or `FINDINGS: <count>`.";
 const TOOLING = "Skip anything tooling enforces (type-check, lint, format, tests).";
 

@@ -38,6 +38,7 @@ import {
 	reviewTimeoutMs,
 	type Reviewer,
 	reviewersFor,
+	touchesWorkflow,
 	reviewPrompts,
 	snapshot,
 	staleAgent,
@@ -68,8 +69,8 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // state (tree snapshot and fork point): a later reviewing round (verify_gate, /verify) whose diff since it changed non-test code re-reviews that diff alone, and the report says so
 // with the size: one CombinedReviewer, or over `pibbi.verifyGate.rereviewLines` (REREVIEW_LINES) lines reviewers sized
 // over it. Without such a change it runs the checks only; the default branch merged in or
-// rebased onto since is carried over (`carried`), not counted; when that conflicts with the reviewed state the follow-up
-// goes unsized and the report says reviewed earlier, with that reason. A marker line from before it kept the state, or a
+// rebased onto since is carried over (`carried`), not counted; where that conflicts with the reviewed state the resolution is
+// reviewed too, or the whole branch when git cannot carry it over. A marker line from before it kept the state, or a
 // reviewed tree git has since pruned, only says "reviewed earlier". A detached HEAD or
 // the default branch gets no marker (once per task there); `/verify` ignores the marker but still writes it, unless the
 // branch has earlier commits with unreviewed non-test code (`coversBranch`). A not verified
@@ -177,19 +178,20 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	};
 	// The follow-up since a spent review round: its diff from the reviewed state (carried over the default branch's
 	// changes merged in or rebased onto since) to `c.state`, and that diff's non-test code lines. undefined when the
-	// reviewed state is unknown or git no longer has its tree; "conflict" when it cannot be carried over (unsized, since
-	// diffing from the reviewed tree itself would count the default branch's changes as follow-up work).
+	// reviewed state is unknown or git no longer has its tree. `whole`: the reviewed state cannot be carried over, so it is
+	// the whole branch's diff (from the reviewed tree it would count the default branch's changes as follow-up work).
 	const followUp = async (c: Change, prior: Reviewed) => {
 		if (!prior.tree) return undefined;
 		const fork = await forkPoint(c.root);
 		const moves = !!prior.fork && !!fork && fork !== prior.fork;
-		const moved = moves ? await carried((args, env) => git(c.root, args, env), prior.tree, prior.fork, fork) : undefined;
-		if (moves && !moved) return "conflict" as const;
-		const base = moved ?? prior.tree;
+		const moved = moves ? await carried((args, env) => git(c.root, args, env), prior.tree, prior.fork, fork, true) : undefined;
+		const whole = moves && !moved;
+		const base = whole ? await git(c.root, ["rev-parse", `${fork}^{tree}`]) : (moved ?? prior.tree);
+		if (!base) return undefined;
 		const numstat = await git(c.root, ["diff", "--numstat", "-z", "--no-renames", base, c.state]);
 		if (numstat === undefined) return undefined;
 		const diff = diffStat(numstat);
-		return { base, diff, lines: followUpLines(diff) };
+		return { base, diff, lines: followUpLines(diff), whole };
 	};
 	// Whether the review of `c` left nothing of the branch unreviewed: before `c.base`, no reviewable change since the
 	// branch's fork point, or no non-test code since its last recorded review. /verify sees only the task's own work, so on a branch with earlier
@@ -203,7 +205,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		if (await nothingToReview(c.root, fork, base)) return true;
 		const last = await branchReviewed(c.root);
 		const since = last && base ? await followUp({ ...c, state: base }, last) : undefined;
-		return typeof since === "object" && since.lines === 0;
+		return since?.lines === 0;
 	};
 	// The spec reviewer's published spec: on a `<n>-<slug>` or `spec/<n>-<slug>` branch, issue n of the repo's origin
 	// and its sub-issues, with their comments (`issuesText`). Empty without gh, on any other branch, when issue n's title
@@ -543,19 +545,19 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					const inTask = spentRound?.branch === here ? spentRound : undefined;
 					const prior = inTask && !(only && inTask.partial) ? inTask : !manual && !fromTask ? await branchReviewed(c.root) : undefined;
 					const limit = c.check.rereviewLines ?? REREVIEW_LINES;
-					const follow = prior && !fromTask && !(ran && !ran.ok) ? await followUp(c, prior) : undefined;
-					const sized = typeof follow === "object" ? follow : undefined;
+					const sized = prior && !fromTask && !(ran && !ran.ok) ? await followUp(c, prior) : undefined;
 					const rereview = !!sized && sized.lines > 0;
 					const spent = !!prior && !rereview;
 					const why =
-						follow === "conflict"
-							? "reviewed earlier (follow-up not sized: the default branch merged in or rebased onto since conflicts with the reviewed state)"
-							: !sized
-								? undefined
-								: rereview
-									? `re-reviewed (${sized.lines} lines changed since the last review${sized.lines > limit ? `, over ${limit}` : ""})`
-									: "reviewed earlier (no non-test code changed since)";
-					const scope = sized && rereview ? { ...c, base: sized.base, files: sized.diff.map((d) => d.file), lines: sized.diff.reduce((n, d) => n + d.lines, 0), reviewers: sized.lines > limit || c.full ? reviewersFor(sized.diff, c.full) : ["CombinedReviewer" as const], rereview } : c;
+						!sized
+							? undefined
+							: !rereview
+								? "reviewed earlier (no non-test code changed since)"
+								: sized.whole
+									? "re-reviewed the whole branch (the default branch brought in since conflicts with the reviewed state)"
+									: `re-reviewed (${sized.lines} lines changed since the last review${sized.lines > limit ? `, over ${limit}` : ""})`;
+					const sizeUp = !!sized && (sized.whole || sized.lines > limit || c.full || touchesWorkflow(sized.diff));
+					const scope = sized && rereview ? { ...c, base: sized.base, files: sized.diff.map((d) => d.file), lines: sized.diff.reduce((n, d) => n + d.lines, 0), reviewers: sizeUp ? reviewersFor(sized.diff, c.full) : ["CombinedReviewer" as const], rereview: !sized.whole } : c;
 					const reviewers = (ran && !ran.ok) || spent || fromTask ? [] : scope.reviewers;
 					// verify_gate only, every round whose check ran and passed: like the check, it re-proves the current state.
 					const skill = only && ran?.ok ? c.check.prove : undefined;
@@ -592,7 +594,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					// Checkpoint: the next round reviews only what changes after this passed state, against later requests.
 					if (j.verdict === "passed") bases.set(c.root, { tree: c.state, head: c.head, since: branch.at(-1)?.id, check: c.check });
 					// Not verified: a later /verify checks the same state again. A review round its reviewers did complete stays
-					// spent, so a repo without a check is reviewed once per branch, not every other round.
+					// spent, so without a check the later rounds review only what changed since.
 					if (j.verdict === "not verified") checked.delete(c.root);
 					if (j.checksOk === true) failing.delete(c.root);
 					else if (j.checksOk === false) {
@@ -635,7 +637,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			}
 			if (step === "not verified") {
 				// Nothing to fix, so no turn; the unverified repos keep their base for a later /verify, which checks them again
-				// and reviews them only if their review round is not spent.
+				// and reviews what no review has read yet.
 				for (const c of todo) {
 					rounds.delete(c.root);
 					failedRounds.delete(c.root);

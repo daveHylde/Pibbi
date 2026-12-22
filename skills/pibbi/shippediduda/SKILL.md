@@ -26,7 +26,7 @@ Zero-config: labels are the repo's business, a review bot is either a required c
 
 **Invoking `/shippediduda` is the explicit shipping request.** It authorizes the commit, push, PR, and all step 8 does to get green: fix commits, merging `<default>` in, review replies, resolving threads. `auto` adds the squash merge, closing its issues and pulling the main checkout. **No mode but `cleanup` removes the worktree**, its branch or dev servers: the user may `/retro note` first. Naming an existing PR authorizes all of this on it. Deployment, production changes and any other PR stay unauthorized.
 
-**Bound the loop** (steps 8–9). A blocker, the third failed round on one cause, or the sixth round overall stops the run as a named blocker: what was tried, the next step. Rounds are CI rounds. **Review is never a loop**: one agent review (step 4) and one review bot pass (8.1) per PR, each followed by one pass of fixes. A finding one pass can't settle is a blocker for the user: the plan was wrong earlier.
+**Bound the loop** (steps 8–9). A blocker, the third failed round on one cause, or the sixth round overall stops the run as a named blocker: what was tried, the next step. Rounds are CI rounds. **Review is never a loop**: one agent review of the whole branch (step 4) and one review bot pass (8.1) per PR, each followed by one pass of fixes. `verify_gate` also reads that fix: fix a real defect it finds there, dismiss the rest. A finding a second fix can't settle is a blocker for the user: the plan was wrong earlier.
 
 Resolve once: `<default>` from `git symbolic-ref refs/remotes/origin/HEAD`; owner and repo from `git remote get-url origin`. `<default>` itself is never shipped from.
 

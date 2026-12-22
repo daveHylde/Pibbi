@@ -129,6 +129,7 @@ test("checkConfig: pibbi.verifyGate.rereviewLines sets the re-review threshold; 
 test("followUpLines counts the changed lines of code files that are not tests", () => {
 	const f = (file: string, lines: number) => ({ file, lines });
 	expect(followUpLines([f("src/a.ts", 10), f("README.md", 100), f("bun.lock", 50), f("skills/x/SKILL.md", 3)])).toBe(13);
+	expect(followUpLines([f("run.sh", 0), f("test/x.test.ts", 0)])).toBe(1); // a mode change or binary has no line count
 	for (const t of ["test/a.test.ts", "src/tests/b.ts", "src/__tests__/c.ts", "src/a.spec.ts", "pkg/a_test.go", "Jobbi.Tests/FooTests.cs", "src/FooTests.cs", "src/FooTest.cs"]) expect({ t, n: followUpLines([f(t, 99)]) }).toEqual({ t, n: 0 });
 	for (const c of ["src/Latest.cs", "src/Contest.cs", "src/Attest.cs"]) expect({ c, n: followUpLines([f(c, 99)]) }).toEqual({ c, n: 99 }); // code whose name merely ends in "test"
 });
@@ -1499,7 +1500,7 @@ test("a branch rebased onto main after the review does not count main's changes 
 	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
 });
 
-test("main merged in with a conflict against the reviewed state is not counted: reviewed earlier, with the reason", async () => {
+test("main merged in with a conflict against the reviewed state is not counted; the resolution and the follow-up are reviewed", async () => {
 	const h = await gateHost(passing);
 	h.sh("git", ["checkout", "-qb", "feat"]);
 	await h.write("a.ts", "2\n");
@@ -1517,9 +1518,45 @@ test("main merged in with a conflict against the reviewed state is not counted: 
 	await h.newTask();
 	await h.write("a.ts", "3\nmain\n");
 	h.commit("follow-up");
-	const text = await h.verifyGate();
-	expect(text).toContain("Checks pass · reviewed earlier (follow-up not sized: the default branch merged in or rebased onto since conflicts with the reviewed state)");
-	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	expect(await h.verifyGate()).toContain("re-reviewed (3 lines changed since the last review)"); // "2" to "3", and main's line kept
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	expect(h.prompts.CombinedReviewer).not.toContain("b.ts");
+});
+
+test("a reviewed file main deleted since: the whole branch is reviewed again", async () => {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: passed");
+	h.sh("git", ["checkout", "-q", "main"]);
+	await h.remove("a.ts");
+	h.commit("main deletes a.ts");
+	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	h.sh("git", ["checkout", "-q", "feat"]);
+	h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]);
+	await h.write("a.ts", "3\n");
+	h.commit("merge main, keeping a.ts");
+	await h.newTask();
+	expect(await h.verifyGate()).toContain("re-reviewed the whole branch (the default branch brought in since conflicts with the reviewed state)");
+	expect(h.prompts.CombinedReviewer).toContain(`git diff ${mainTree(h)} `);
+	expect(h.prompts.CombinedReviewer).not.toContain("re-reviews only");
+});
+
+test("a small follow-up gets both reviewers with mode full or on a workflow change", async () => {
+	for (const [cfg, file] of [[{ ...passing, mode: "full" }, "a.ts"], [passing, ".github/workflows/ci.yml"]] as const) {
+		const h = await gateHost(cfg);
+		await h.write("a.ts", "2\n");
+		h.commit("change");
+		h.reply = () => "- a.ts:1 — bug\nFINDINGS: 1";
+		await h.verifyGate();
+		h.reply = () => "FINDINGS: NONE";
+		h.spawned.length = 0;
+		await h.write(file, "3\n");
+		h.commit("fix");
+		expect(await h.verifyGate()).toContain("round 2: passed");
+		expect([...h.spawned].sort()).toEqual(two);
+	}
 });
 
 test("verify_gate reviews a branch once: a later task on it reviews only what changed since; another branch and /verify still review", async () => {
