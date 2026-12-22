@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -13,7 +13,7 @@ const SCRIPT = fileURLToPath(new URL("../scripts/slots.ts", import.meta.url));
 const A = "acme/one";
 const B = "acme/two";
 
-type Spec = { number: number; priority?: Priority; started?: boolean; parent?: number; blockedBy?: number[]; labels?: string[] };
+type Spec = { number: number; priority?: Priority; started?: boolean; parent?: number; blockedBy?: number[]; labels?: string[]; lone?: boolean };
 
 /** One machine: its own state folder, a `gh` that answers nothing, a `herdr` with a pane per spec, and checkouts. */
 function world(t: TestContext) {
@@ -38,16 +38,17 @@ function world(t: TestContext) {
 		SLOTS_HEAVY_DIR: join(dir, "heavy"),
 	};
 	delete env.HERDR_PANE_ID;
-	const machine = (numbers: { spec?: number; heavy?: number; unfinishedSpecs?: number }) =>
+	const machine = (numbers: { spec?: number; agent?: number; heavy?: number; unfinishedSpecs?: number }) =>
 		writeFileSync(env.SLOTS_MACHINE_FILE!, JSON.stringify({ spec: 1, agent: 9, heavy: 4, unfinishedSpecs: 9, ...numbers }));
 	machine({});
 	const slots = join(dir, "state", "slots");
 	mkdirSync(join(slots, "order"), { recursive: true });
 
 	const cacheFile = (repo: string) => join(slots, "order", `${repo.replace("/", "_")}.json`);
-	/** The repo's work as last read from GitHub. */
-	const cache = (repo: string, issues: Spec[], at = Date.now()) => {
-		const all: Issue[] = issues.map((i) => ({
+	/** The repo's work as last read from GitHub; an issue with no parent is a spec, with an open ticket, unless `lone`. It stays fresh for the hour the tests' clock runs ahead. */
+	const cache = (repo: string, issues: Spec[], at = Date.now() + 3_600_000) => {
+		const tickets = issues.filter((i) => !i.parent && !i.lone).map((i): Spec => ({ number: 1000 + i.number, parent: i.number, started: false }));
+		const all: Issue[] = [...issues, ...tickets].map((i) => ({
 			number: i.number,
 			title: `issue ${i.number}`,
 			labels: i.labels ?? ["ready-for-agent"],
@@ -59,6 +60,8 @@ function world(t: TestContext) {
 		}));
 		writeFileSync(cacheFile(repo), JSON.stringify({ at, work: { repo, priorityField: true, issues: all } }));
 	};
+
+	cache(A, Array.from({ length: 4 }, (_, i) => ({ number: i + 1 })));
 
 	const checkout = (repo = A, branch = "main") => {
 		const at = tmpDir("checkout-");
@@ -262,6 +265,7 @@ test("unreadable data stops no work", (t) => {
 test("status counts the started specs of every cached repo, and leaves the number out when it cannot be known", (t) => {
 	const w = world(t);
 	const unfinished = (seconds = 0) => status(w.env, w.at(seconds)).unfinishedSpecs;
+	rmSync(w.cacheFile(A));
 	assert.deepEqual(unfinished(), { limit: 9 }, "no repo read yet");
 	w.cache(A, [{ number: 1, started: true }, { number: 2 }, { number: 3, parent: 1, started: true }]);
 	w.cache(B, [{ number: 1, started: true }]);
@@ -314,7 +318,7 @@ test("claim spec and release spec take the repo and number, or the checkout's or
 
 test("a lone ticket the dispatcher started, in a pane named spec<n>-owner, takes no spec slot", (t) => {
 	const w = world(t);
-	w.cache(A, [{ number: 1 }, { number: 2 }, { number: 3, parent: 2 }]);
+	w.cache(A, [{ number: 1, lone: true }, { number: 2 }]);
 	assert.equal(w.waiter(1).turn().next, true);
 	assert.equal(w.waiter(1, { subagent: true }).turn().next, true);
 	w.agent(1);

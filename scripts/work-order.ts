@@ -96,7 +96,10 @@ function reach(edges: Map<number, number[]>, from: number[]): Set<number> {
 
 const add = (map: Map<number, number[]>, key: number, value: number) => map.set(key, [...(map.get(key) ?? []), value]);
 
-/** Which issues are tickets of a spec: `specParent` is a ticket's spec, `owner` the issue of the repo listed for `n`. */
+/**
+ * Which issues are tickets of a spec: `specParent` is a ticket's spec, `owner` the issue of the repo listed for `n`.
+ * `hasTickets`: `n` has an open ticket here, the `tickets` the dispatcher claims a spec slot by.
+ */
 export function specs(repo: string, issues: Map<number, Issue>) {
 	const specParent = ({ parent }: Issue) =>
 		parent?.open && (parent.labels.includes(READY) || (same(parent.repo, repo) && issues.get(parent.number)?.started)) ? parent : null;
@@ -105,7 +108,8 @@ export function specs(repo: string, issues: Map<number, Issue>) {
 		const spec = specParent(issues.get(n)!);
 		return spec && same(spec.repo, repo) && issues.has(spec.number) ? owner(spec.number) : n;
 	};
-	return { specParent, owner };
+	const hasTickets = (n: number) => [...issues.keys()].some((m) => m !== n && owner(m) === n);
+	return { specParent, owner, hasTickets };
 }
 
 export function orderWork(input: WorkInput): WorkOrder {

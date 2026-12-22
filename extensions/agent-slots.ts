@@ -9,7 +9,9 @@
  * - **Lend**: a session waiting for its subagents offers its slot to the first of them that needs one (the same process,
  *   found by the child's `parentSession`), from the start of an `Agent` call or a `get_subagent_result` with `wait`
  *   until the calls end. A call that returns at once (a background agent) gives it straight back. A slot no child takes
- *   within 2 seconds is released; `verify_gate` keeps its offer, for the reviewers it starts after its check.
+ *   within 2 seconds is released; `verify_gate` keeps its offer, for the reviewers it starts after its check. A child
+ *   of a spec also needs its spec's spec slot (spec-slots.ts): with none to get, it releases the lent slot and waits in
+ *   line holding nothing, so no child waits for one slot while it keeps another.
  * - **Never wait**: a turn the user typed in the TUI (agent mail typed into the pane is told apart by how it begins,
  *   scripts/agent-mail.ts), and herr-nilsson, whose slot is reserved.
  *
@@ -188,11 +190,18 @@ export default function (pi: ExtensionAPI, opts: { env?: NodeJS.ProcessEnv; poll
 				poked = false;
 				// The parent session lends to its own children only.
 				const lender = main ? undefined : [...shared.offers].find((o) => o.id && o.parent === parent);
-				if (lender) {
-					held = claimOffer(lender);
-					return;
-				}
 				asked = true;
+				if (lender) {
+					const lent = claimOffer(lender)!;
+					held = lent;
+					const spec = await Promise.race([command(["take", "--id", id, "--lent"], cwd), stopped]);
+					if (spec === "taken" && !over()) return;
+					if (held === lent) {
+						held = undefined;
+						await done(lent);
+					}
+					continue;
+				}
 				const answer = await Promise.race([command(["take", "--id", id, ...(typed ? ["--typed"] : []), ...(main ? ["--main"] : [])], cwd), stopped]);
 				if (answer === undefined || over()) return;
 				if (answer === "taken") {

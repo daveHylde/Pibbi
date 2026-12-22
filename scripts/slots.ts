@@ -8,8 +8,10 @@
  *   slots.ts claim agent --pid <n> --id <s>       take a slot for the holder; exits 3 at once when none is free
  *   slots.ts release agent --pid <n> --id <s>     give it back
  *   slots.ts claim|release spec --spec <n> …      a spec's spec slot: spec-slots.ts
- *   slots.ts agent take --pid <n> --id <s> [--typed] [--main]   one try for a working agent's slot, in line: prints
- *                                                 `taken`, `reserved` or `wait <ahead>` (extensions/agent-slots.ts)
+ *   slots.ts agent take --pid <n> --id <s> [--typed] [--main] [--lent]   one try for a working agent's slot, in line:
+ *                                                 prints `taken`, `reserved` or `wait <ahead>`; with --lent the agent
+ *                                                 slot is lent to it and only its spec's spec slot is taken
+ *                                                 (extensions/agent-slots.ts)
  *   slots.ts agent done --pid <n> --id <s>        the agent no longer works or waits: its slot and place in line go
  *   slots.ts line …                               who is next for a free slot: slot-line.ts
  *   slots.ts order|next|unnext|pause …            the order of a repo's work, its next marks and its pause: work-order.ts
@@ -79,7 +81,7 @@ const DEFAULTS: Machine = { spec: 5, agent: 12, heavy: 2, unfinishedSpecs: 10 };
 const FULL = 3;
 const RESERVED = /^herr-nilsson(-[\w.-]+)?$/;
 const USAGE =
-	"usage: slots.ts status [--json] | claim|release agent --pid <n> --id <s> | agent take|done --pid <n> --id <s> [--typed] [--main] | claim|release spec --spec <n> | order [--json] | next|unnext <issue> | pause | take <ticket> | tickets <spec> [--json] | locks [--json] | unlock <lock>, order to take with [--repo <owner/name>]";
+	"usage: slots.ts status [--json] | claim|release agent --pid <n> --id <s> | agent take|done --pid <n> --id <s> [--typed] [--main] [--lent] | claim|release spec --spec <n> | order [--json] | next|unnext <issue> | pause | take <ticket> | tickets <spec> [--json] | locks [--json] | unlock <lock>, order to take with [--repo <owner/name>]";
 
 export function machine(env: Env = process.env): Machine {
 	const file = env.SLOTS_MACHINE_FILE || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "slots", `${hostname()}.json`);
@@ -196,6 +198,8 @@ export interface TurnOptions {
 	typed?: boolean;
 	/** A session with a user interface, so not a subagent. */
 	main?: boolean;
+	/** A subagent taking over its parent's agent slot: it takes none, but needs its spec's spec slot as any subagent. */
+	lent?: boolean;
 }
 
 /** Whether this pane's herdr agent has a reserved slot; false when herdr cannot tell. */
@@ -212,17 +216,19 @@ function reserved(env: Env): boolean {
  * One try for a working agent's slot. "wait" leaves the holder in line: it tries again every few seconds until it gets
  * one, or gives up its place with `agentDone`.
  */
-export function agentTurn(holder: Holder, { typed, main }: TurnOptions = {}, env: Env = process.env, at = new Date()): Turn {
+export function agentTurn(holder: Holder, { typed, main, lent }: TurnOptions = {}, env: Env = process.env, at = new Date()): Turn {
 	if (main && reserved(env)) {
 		leave("agent", holder, env);
 		return { state: "reserved" };
 	}
-	if (!typed) {
+	if (lent) {
+		const held = taken(env).filter((slot) => slot.kind === "agent").length;
+		const { next, ahead } = ask({ kind: "agent", ...holder, held, subagent: true, lent }, env, at);
+		if (!next) return { state: "wait", ahead };
+	} else if (!typed) {
 		const slots = taken(env).filter((slot) => slot.kind === "agent");
 		if (!slots.some((slot) => same(slot, "agent", holder))) {
-			// `ask` counts as ahead only who could use a slot with `held` taken: on a full machine, nobody.
-			const held = Math.min(slots.length, machine(env).agent - 1);
-			const { next, ahead } = ask({ kind: "agent", ...holder, held, subagent: !main }, env, at);
+			const { next, ahead } = ask({ kind: "agent", ...holder, held: slots.length, subagent: !main }, env, at);
 			if (!next || !claim("agent", holder, env, { subagent: !main })) return { state: "wait", ahead };
 		}
 	} else claim("agent", holder, env, { over: true, subagent: !main });
@@ -244,6 +250,7 @@ function agentCommand([command, ...flags]: string[]): number {
 		else if (flag === "--id") holder.id = flags.shift() ?? "";
 		else if (flag === "--typed") options.typed = true;
 		else if (flag === "--main") options.main = true;
+		else if (flag === "--lent") options.lent = true;
 		else holder.id = command = "";
 	}
 	if ((command === "take" || command === "done") && holder.pid > 0 && holder.id) {

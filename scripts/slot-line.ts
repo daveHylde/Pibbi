@@ -8,7 +8,8 @@
  * whom a waiter works for cannot be read, the whole line is first come, first served.
  *
  * A subagent or a heavy job of a spec is next only if its spec holds a spec slot or can take one (spec-slots.ts). A heavy
- * job that got its slot stays in the file as running until its process ends, so its spec keeps its slot.
+ * job that got its slot stays in the file as running until its process ends, so its spec keeps its slot. No waiter takes
+ * a spec slot before a slot of its own line is free for it.
  *
  * The line is `${XDG_STATE_HOME:-~/.local/state}/slots/line.json`. Each repo's order is read from GitHub into
  * `slots/order/` by a process of its own, at most once a minute, so asking never waits for GitHub.
@@ -40,6 +41,8 @@ export interface Ask {
 	cwd?: string;
 	/** An agent asking is a subagent. Only kept on the waiter. */
 	subagent?: boolean;
+	/** A subagent with an agent slot lent to it: only its spec's spec slot is left to get. */
+	lent?: boolean;
 }
 
 export interface Answer {
@@ -242,13 +245,16 @@ export function ask(question: Ask, env: Env = process.env, at: Date = new Date()
 	const total = machine(env)[kind];
 	const slots = question.slots ?? total;
 	const ranked = rank(line.filter((w) => w.kind === kind && !w.running && now - w.seen < SILENT), env, now);
-	const usable = (w: Waiter) => (w.slots ?? total) > held;
+	// On a full machine the agent line is counted as with one slot less, so that a waiter still hears its place.
+	const counted = kind === "agent" ? Math.min(held, total - 1) : held;
+	const usable = (w: Waiter) => (w.slots ?? total) > counted;
+	const free = question.lent ? Number.POSITIVE_INFINITY : slots - held;
 	try {
-		return { slots, ...admit(ranked, me, usable, slots - held, env, now) };
+		return { slots, ...admit(ranked, me, usable, free, env, now, question.lent) };
 	} catch (error) {
 		console.error(`slots: spec slots not checked: ${(error as Error).message}`); // what cannot be read stops no work
 		const ahead = ranked.slice(0, ranked.indexOf(me)).filter(usable).length;
-		return { next: ahead < slots - held, slots, ahead };
+		return { next: ahead < free, slots, ahead };
 	}
 }
 

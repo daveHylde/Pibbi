@@ -11,6 +11,10 @@
  * work of David's own, a lone ticket and a waiter nobody can name need none. Among specs that want the same free slot the
  * order decides (work-order.ts).
  *
+ * A spec is an issue with an open ticket, as for the dispatcher's claim: the pane name `spec<n>-owner` and the branch
+ * `spec/<n>-…` alone do not make one. That is read from the repo's cached work; while there is none (GitHub not read yet,
+ * or not for 10 minutes), nothing is told to be a spec and nothing takes or keeps a spec slot.
+ *
  * The records are `${XDG_STATE_HOME:-~/.local/state}/slots/specs.json`, changed under the store's lock.
  */
 import { mkdirSync, readdirSync, renameSync, writeFileSync } from "node:fs";
@@ -36,12 +40,13 @@ const needsSlot = (waiter: Waiter) => waiter.kind === "heavy" || waiter.subagent
 /** The spec the work is for; undefined for David's own, a lone ticket, and when it cannot be told. */
 function specOf(who: Who | undefined, env: Env, now: number): SpecRef | undefined {
 	if (!who || who === "own" || !who.repo) return undefined;
-	if (who.spec !== undefined) return { repo: who.repo, number: who.spec };
 	const work = workOf(who.repo, env, now);
 	if (!work) return undefined;
 	const issues = new Map(work.issues.map((i) => [i.number, i]));
+	const { specParent, hasTickets } = specs(work.repo, issues);
+	if (who.spec !== undefined) return hasTickets(who.spec) ? { repo: who.repo, number: who.spec } : undefined;
 	const ticket = issues.get(who.ticket!);
-	const parent = ticket && specs(work.repo, issues).specParent(ticket);
+	const parent = ticket && specParent(ticket);
 	return parent ? { repo: parent.repo, number: parent.number } : undefined;
 }
 
@@ -90,13 +95,18 @@ function wanting(env: Env, now: number, held: Set<string>, counts: (waiter: Wait
 /**
  * Whether `me` is next in `ranked`, its line in order, with `free` slots of the line's kind and `usable` saying who
  * could take one. A waiter whose spec has no spec slot and cannot take one is passed over; a `me` that is next takes it.
+ * A `lent` `me` has its agent slot already.
  */
-export function admit(ranked: Waiter[], me: Waiter, usable: (waiter: Waiter) => boolean, free: number, env: Env, now: number): { next: boolean; ahead: number } {
+export function admit(ranked: Waiter[], me: Waiter, usable: (waiter: Waiter) => boolean, free: number, env: Env, now: number, lent = false): { next: boolean; ahead: number } {
 	return withHeld(env, now, (held) => {
 		const has = new Set(held.map((h) => key(ref(h))));
 		const open = Math.max(0, machine(env).spec - held.length);
-		// A waiter of this line that cannot use a slot of it takes no spec slot from another.
-		const first = wanting(env, now, has, (w) => w.kind !== me.kind || usable(w)).slice(0, open);
+		// A waiter that cannot run takes no spec slot from another: one that cannot use a slot of this line, or, when no
+		// agent slot is free, one that needs one (it would hold back the spec whose job keeps the last agent slot).
+		const full = (lent || me.kind === "heavy") && taken(env).filter((slot) => slot.kind === "agent").length >= machine(env).agent;
+		const own = (w: Waiter) => w.kind === me.kind && w.pid === me.pid && w.id === me.id;
+		const couldRun = (w: Waiter) => (lent && own(w)) || (!(full && w.kind === "agent") && (w.kind !== me.kind || usable(w)));
+		const first = wanting(env, now, has, couldRun).slice(0, open);
 		const allowed = new Set([...has, ...first.map((want) => key(want.spec))]);
 		const specFor = (w: Waiter) => (needsSlot(w) ? specOf(w.who, env, now) : undefined);
 		const blocked = (w: Waiter) => {
