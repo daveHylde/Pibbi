@@ -23,9 +23,10 @@ export const CHECK_ROUNDS = 3;
 // The characters of a failing check's output kept in the report; the rest goes to a log file.
 export const CHECK_TAIL = 1500;
 
-// Lockfiles and pi's own per-repo runtime state (.pi/) are never reviewed...
-const IGNORED = /\.lock$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$|(^|\/)\.pi\//i;
-// ...docs get only the spec review...
+// Lockfiles and pi's own per-repo runtime state (.pi/) alone start no review...
+const LOCKFILE = /\.lock$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/i;
+const IGNORED = new RegExp(`${LOCKFILE.source}|(^|\\/)\\.pi\\/`, "i");
+// ...docs do not count toward a diff's size or run the check, but the reviewers read them...
 const DOCS = /\.(md|mdx|txt|rst)$/i;
 // ...except agent prompts: AGENTS.md, skills, and subagent definitions are the product in config repos.
 const PROMPT = /(^|\/)(AGENTS|SKILL)\.md$|(^|\/)agents\/[^/]+\.md$/i;
@@ -318,8 +319,15 @@ export function describeCheck(check: CheckResult): { note: string; status?: stri
 // What a round reviews in one repo: `git diff <base> <state>` over `files`. `rereview`: the base is the branch's last
 // reviewed state, and only the follow-up work since is reviewed.
 export type ReviewScope = { root: string; base: string; state: string; files: string[]; rereview?: boolean };
+// Every changed file is named, so the list never looks smaller than the diff (Jobbi PR #3320: two runbooks were missing
+// from it, and a reviewer left them unreviewed). `.pi/` files count as changed: repos commit extensions and settings there.
+const fileList = (files: string[]): string => {
+	const locks = files.filter((f) => LOCKFILE.test(f));
+	const rest = files.filter((f) => !LOCKFILE.test(f));
+	return `Changed files: ${rest.join(", ")}.` + (locks.length > 0 ? ` Also changed, no review needed: ${locks.join(", ")}.` : "");
+};
 const scopeText = (s: ReviewScope) =>
-	`Repo ${s.root}. The change is \`git diff ${s.base} ${s.state}\` (two tree snapshots: before this task or its last passed review, and now; the working tree matches the second). Ignore other uncommitted changes — they predate the task. Changed files: ${s.files.join(", ")}.` +
+	`Repo ${s.root}. The change is \`git diff ${s.base} ${s.state}\` (two tree snapshots: before this task or its last passed review, and now; the working tree matches the second). Ignore other uncommitted changes — they predate the task. ${fileList(s.files)}` +
 	(s.rereview ? " This round re-reviews only the changes made since the branch's earlier review: judge just them, and do not report a spec item as missing that this diff leaves untouched." : "");
 const FINDINGS = "List each finding on its own line as `- <file>:<line> — <short text>`, then why it matters. End with exactly one line: `FINDINGS: NONE` or `FINDINGS: <count>`.";
 const TOOLING = "Skip anything tooling enforces (type-check, lint, format, tests).";
