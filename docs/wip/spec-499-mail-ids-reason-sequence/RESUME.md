@@ -11,6 +11,7 @@
 - No `pi update`, Pibbi install, or restart of another session, until herr-nilsson lifts it.
 - Ticket subagents on Sonnet 5.6 (`Implementer`).
 - Every test run, a single file too, goes through heavy, one at a time across this session and its subagents, `--test-concurrency=4`: `flock /tmp/spec499-tests.lock heavy timeout 1800 <test command>`. Only typecheck and lint run bare. (Changed 22 December: David, "we should never be overloaded".)
+- `bun run check:diff` takes no `--test-concurrency` and starts one test process per thread; hold it to 4 with `flock /tmp/spec499-tests.lock heavy timeout 1800 taskset -c 0-4 bun run check:diff`.
 - verify_gate runs the full tests outside heavy: hold one heavy slot while it runs (`heavy sleep 1800 &`, keep the PID, wait until the sleep itself runs, end it after and check the slot is free). Skip a repeat round when the full check passed through heavy on that commit: CI plus one reviewer on the changes since the last review is enough.
 - Before removing a ticket's worktree, end every check still running or waiting in it (by PID, its cwd is the worktree): one left behind held a heavy slot for 8 minutes.
 - The spec branch needs its own full check through heavy before the ready gate; the tickets' checks do not count for it.
