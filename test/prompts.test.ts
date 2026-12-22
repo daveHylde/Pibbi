@@ -152,7 +152,7 @@ test("herr-nilsson researches exploratory questions in its own lane; only implem
 	assert.match(HN("work"), /## Research lane/);
 	assert.match(HN("work"), /An exploratory question \(is X worth doing, which of A or B\) is researched in your own flow, never labelled ready-for-agent/);
 	assert.match(HN("work"), /Quick: one Explore or Researcher subagent of yours/);
-	assert.match(HN("work"), /Big: a research session in a tab of its own, started like a spec session \(same `herdr tab create` and `herdr agent start`, agent `research-<slug>`, label `research <slug>`, or `#<i> <short>` for a question from issue #<i>\) with the prompt `\/skill:research /);
+	assert.match(HN("work"), /Big: a research session in a tab of its own, started with `start\.sh` as a spec session is \(Spec sessions; agent `research-<slug>`, label `research <slug>`, or `#<i> <short>` for a question from issue #<i>\) with the prompt `\/skill:research /);
 	assert.match(HN("work"), /research result → decision card → ticket or spec → approved work/);
 	// Research sessions asked the user in their own tab and blocked (Jobbi retro 2026-12-21, #357).
 	assert.match(HN("work"), /`\/skill:research <the question, verbatim> — first run <mail> claim research-<slug>, your inbox\. A question that is the user's to decide you open as a card \(ask_user_question\) in your own tab, mailing herr-nilsson-<repo> \\`waiting: …\\` first\. Mail every other open question to herr-nilsson-<repo> via <mail> as \\`decide: <the question, its options, your recommendation>\\` and wait for its \\`decided: …\\`\. Write the findings file, then report/);
@@ -214,10 +214,8 @@ test("herr-nilsson starts one spec session per grilling, never grills itself, an
 	const body = HN();
 	assert.match(HN("SKILL"), /\*\*You do no work yourself\*\*: no code, no grilling, no spec or ticket writing/);
 	assert.match(HN("work"), /Grilling, the spec and its tickets happen in one \*\*spec session\*\* per topic, never in your pane, so no context is mixed\. One topic is one spec session; never reuse one for a second grilling/);
-	assert.match(HN("work"), /herdr tab create --workspace <ws> --cwd <checkout> --label "<label>" --no-focus/);
+	assert.match(HN("work"), /<skill dir>\/start\.sh grill-<slug> <ws> "<label>" "\/skill:grill-with-docs <the user's topic, verbatim> \[source issue #<i>\] — then \/to-spec and \/to-tickets in this session\. When the tickets are published, report to herr-nilsson-<repo> via <mail>: \\`spec #<n> ready <url> \[source #<i>\]\\`\. Ask the user directly: this is their session\." <checkout>/);
 	assert.match(HN("work"), /`<label>` is `#<i> <short>` \(1-3 words\) for an issue made a spec, else `grill <slug>`; the agent stays `grill-<slug>`/);
-	assert.match(HN("work"), /herdr agent start grill-<slug> --kind pi --pane "\$pane" -- --mcp-project-servers allow/);
-	assert.match(HN("work"), /herdr agent prompt grill-<slug> "\/skill:grill-with-docs <the user's topic, verbatim> \[source issue #<i>\] — then \/to-spec and \/to-tickets in this session\. When the tickets are published, report to herr-nilsson-<repo> via <mail>: \\`spec #<n> ready <url> \[source #<i>\]\\`\. Ask the user directly: this is their session\."/);
 	assert.match(HN("work"), /`from grill-<slug>: spec #<n> ready <url> \[source #<i>\]` → copy the source's Priority \(Issues\); it then starts by itself \(What starts\)/);
 	assert.match(HN("work"), /unsure → ask "close grill <slug>\?" \(Questions no session owns\)/);
 	assert.match(HN("work"), /The dispatcher lists a live `grill-<slug>` on the board as a spec session/);

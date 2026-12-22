@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 
-import usageStats, { errorDetail, errorReason, runStats } from "../extensions/usage-stats.ts";
+import usageStats, { errorDetail, errorReason, maskSecrets, runStats } from "../extensions/usage-stats.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 
 const roots: string[] = [];
@@ -281,7 +281,7 @@ test("a tool_error detail is the command, else the first string field, else JSON
 
 test("a tool_error detail masks every listed secret shape, before the cut", () => {
 	const cases: Array<[string, string]> = [
-		["curl -H 'Authorization: Bearer abc.def'", "curl -H 'Authorization: Bearer ***"],
+		["curl -H 'Authorization: Bearer abc.def'", "curl -H 'Authorization: Bearer ***'"],
 		["git clone https://dave:hunter2@github.com/x/y", "git clone https://dave:***@github.com/x/y"],
 		["echo ghp_abc123", "echo ghp_***"],
 		["echo gho_abc123", "echo gho_***"],
@@ -306,6 +306,187 @@ test("a tool_error detail masks every listed secret shape, before the cut", () =
 	assert.equal(detail, `${"x".repeat(94)} TOKEN`);
 	assert.doesNotMatch(detail, /abc/);
 	assert.equal(errorDetail({ command: "bun run test -p 8080 --filter x" }), "bun run test -p 8080 --filter x");
+});
+
+const masksTo = (cases: Array<[string, string]>) => {
+	for (const [input, masked] of cases) assert.equal(errorDetail({ command: input }), masked, input);
+};
+
+test("a JSON quoted key with a double-quoted value is masked, spaces and all", () => {
+	masksTo([
+		['{"password": "a b c", "user": "x"}', '{"password": ***, "user": "x"}'],
+		['{"token":"t1","n":1}', '{"token":***,"n":1}'],
+		['{"token": "Bearer abc.def", "n": 1}', '{"token": ***, "n": 1}'],
+	]);
+	assert.equal(errorDetail({ a: { password: "p w" } }), '{"a":{"password":***}}');
+});
+
+test("a value with escaped quotes inside is masked whole", () => {
+	masksTo([[String.raw`{"secret": "a\"b c", "n": 1}`, '{"secret": ***, "n": 1}']]);
+});
+
+test("JSON with escaped quotes, as inside another string, is masked", () => {
+	masksTo([
+		[String.raw`curl -d "{\"password\": \"a b\", \"n\": 1}"`, String.raw`curl -d "{\"password\": ***, \"n\": 1}"`],
+		[String.raw`{\"token\":\"a\\\"b c\"}`, String.raw`{\"token\":***}`],
+	]);
+});
+
+test("a single-quoted key and value are masked", () => {
+	masksTo([
+		["{'password': 'a b', 'n': 1}", "{'password': ***, 'n': 1}"],
+		["password: 'it''s secret' # x", "password: *** # x"],
+	]);
+});
+
+test("a quoted value that never closes is masked to the end of its line", () => {
+	assert.equal(errorReason([{ type: "text", text: 'password: "a b c\nfailed' }]), "password: *** failed");
+});
+
+test("a quote after a colon does not hide a later command's secret from its mask", () => {
+	const spaced = "zq7 wv8";
+	const shapes: Array<(quote: (text: string) => string, value: string) => string> = [
+		(quote, value) => `X_TOKEN=${quote(value)} run`,
+		(quote, value) => `psql --password ${quote(value)} db`,
+		(quote, value) => `mysql -p${quote(value)} db`,
+		(quote) => `curl -H ${quote("Bearer zq7wv8")}`,
+		(quote) => `git clone ${quote("https://u:zq7wv8@host/r")}`,
+	];
+	const quotes: Array<[(text: string) => string, string]> = [
+		[(text) => `"${text}"`, spaced],
+		[(text) => `'${text}'`, spaced],
+		[(text) => text, "zq7wv8"],
+	];
+	for (const before of ["'key:'", `"token:"`, "'key: '", `"token: "`, `'"key":'`])
+		for (const shape of shapes)
+			for (const [quote, value] of quotes) {
+				const command = `grep ${before} f; ${shape(quote, value)}`;
+				assert.doesNotMatch(maskSecrets(command), /zq7|wv8/, command);
+			}
+});
+
+test("a command secret that ends a JSON string hides it and the next key's value", () => {
+	const commands = [
+		"curl -H Authorization: Bearer zq7wv8",
+		"X_KEY=zq7wv8",
+		"psql --password zq7wv8",
+		"psql --password=zq7wv8",
+		"mysql -pzq7wv8",
+		"git clone https://u:zq7wv8@host/r",
+	];
+	const escaped = (json: string) => JSON.stringify(json).slice(1, -1);
+	for (const command of commands) {
+		const compact = JSON.stringify({ headers: { a: command }, password: "q r s" });
+		const jsons = [
+			compact,
+			JSON.stringify({ a: command, password: "q r s" }),
+			JSON.stringify({ a: [command], password: "q r s" }),
+			`{"a": "${command}", "password": "q r s"}`,
+			escaped(compact),
+		];
+		for (const json of jsons) assert.doesNotMatch(maskSecrets(json), /zq7|wv8|q r|r s/, json);
+	}
+});
+
+test("a command secret with a quote inside its shell word is masked whole", () => {
+	masksTo([
+		['X_KEY=abc"def"', 'X_KEY=***"'],
+		['psql --password abc"def db', "psql --password *** db"],
+		["mysql -pabc'def db", "mysql -p*** db"],
+		['Bearer "abc"', 'Bearer ***"'],
+		['curl -H "Authorization: Bearer abc"', 'curl -H "Authorization: Bearer ***"'],
+	]);
+});
+
+test("a quote right after a bare key's colon opens no value", () => {
+	masksTo([
+		[`grep "token:" src/a.ts "b c"`, `grep "token:" src/a.ts "b c"`],
+		["grep 'key:' f.yml; DB_PASSWORD='hunter2' run", "grep 'key:' f.yml; DB_PASSWORD=*** run"],
+	]);
+});
+
+test("an unclosed single-quoted value is masked to the end of its line", () => {
+	assert.equal(errorReason([{ type: "text", text: "password: 'abc def\nfailed" }]), "password: *** failed");
+});
+
+test("the first line of a YAML block value is masked", () => {
+	for (const indicator of ["|", ">", "|-", ">+", "|2", "| # note"]) {
+		const masked = maskSecrets(`password: ${indicator}\n\n  hunter2\nuser: x`);
+		assert.doesNotMatch(masked, /hunter2/, indicator);
+		assert.match(masked, /\*\*\*\nuser: x$/, indicator);
+	}
+});
+
+test("every line of a YAML block value is masked, up to the next key at the margin", () => {
+	const masked = maskSecrets("private_key: |\n  -----BEGIN KEY-----\n  l1sec\n\n  l2sec\r\n\tl3sec\nuser: x");
+	assert.equal(masked, "private_key: ***\n  ***\nuser: x");
+	for (const start of ["  password: |", '"password": |', "'password': >-", "key: !!binary |", "key: &a !x |"]) {
+		assert.doesNotMatch(maskSecrets(`${start}\n    l1sec\n    l2sec`), /sec/, start);
+	}
+});
+
+test("a YAML key with a bare value is masked", () => {
+	masksTo([
+		["token: abc123", "token: ***"],
+		["password: ab,cd} user: x", "password: *** user: x"],
+		["token: 1234", "token: ***"],
+	]);
+});
+
+test("a quoted JSON key with a bare value is masked", () => {
+	masksTo([['{"token":12345,"n":1}', '{"token":***,"n":1}']]);
+});
+
+test("compound keys are masked", () => {
+	masksTo([
+		["api_key: k1", "api_key: ***"],
+		['"accessToken": "k2"', '"accessToken": ***'],
+		["client_secret: k3", "client_secret: ***"],
+		["X-Api-Key: k4", "X-Api-Key: ***"],
+	]);
+});
+
+test("an email address is masked", () => {
+	masksTo([
+		["git config user.email jo.doe+x@mail.example.co.uk", "git config user.email <address>"],
+		['{"email": "a@b.no"}', '{"email": "<address>"}'],
+	]);
+});
+
+test("what an existing mask already masked is not masked twice", () => {
+	masksTo([
+		["token: ghp_abc123", "token: ***"],
+		["token: Bearer abc.def", "token: ***"],
+		['api_key: "sk-abc123" x', "api_key: *** x"],
+		["password: a@b.no", "password: ***"],
+		["echo TOKEN=*** token: ***", "echo TOKEN=*** token: ***"],
+		["git clone https://dave:hunter2@github.com/x/y", "git clone https://dave:***@github.com/x/y"],
+	]);
+});
+
+test("ordinary output is not masked", () => {
+	for (const text of [
+		"tokens: 1234",
+		"author: x",
+		"error: expected ';' after expression",
+		"src/a.ts:3:5 - error TS2322: Type 'string' is not assignable to type 'number'.",
+		"SyntaxError: Unexpected token: }",
+		"keys: 3, secrets: none",
+		"npm i lodash@4.17.21 @types/node@22.1.0",
+		"monkey:12: assertion failed",
+	])
+		assert.equal(errorDetail({ command: text }), text);
+});
+
+test("a JSON secret whose key lies before the last 100 characters does not leak from the error", () => {
+	const error = errorReason([{ type: "text", text: `{"password": "${"a".repeat(60)} ${"b".repeat(60)}"}\ndenied` }]);
+	assert.equal(error, '{"password": ***} denied');
+});
+
+test("a long run of address characters does not slow the masks", () => {
+	const started = performance.now();
+	errorReason([{ type: "text", text: "a.".repeat(100_000) }]);
+	assert.ok(performance.now() - started < 1000);
 });
 
 test("a tool_error line's error is the end of the failing result, masked before the cut and cut to 100 characters", async () => {
@@ -383,4 +564,10 @@ test("a tool_error detail is *** when the field it takes has a secret key, as th
 	// a key that only contains such a word is not one
 	assert.equal(errorDetail({ keyword: "x" }), "x");
 	assert.equal(errorDetail({ tokenizer: "x" }), "x");
+});
+
+test("masking a long run of letters takes no noticeable time: it runs on pi's main thread", () => {
+	const started = performance.now();
+	assert.equal(maskSecrets("a".repeat(100_000)).length, 100_000);
+	assert.ok(performance.now() - started < 2_000);
 });

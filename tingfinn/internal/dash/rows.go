@@ -46,6 +46,7 @@ type ovState struct {
 	train      *nilsson.Train
 	trainErr   string
 	trainStamp string
+	rollout    rollout
 	down       train.Down     // why this board's own train does not run
 	holds      []nilsson.Hold // herr-nilsson's standing orders' hold lines
 	holdsErr   string
@@ -111,6 +112,7 @@ func (m *Model) hasBoard() bool { return m.ov.decisions != "" || m.ov.sessions !
 func (m *Model) ovFiles(force bool) bool {
 	changed := false
 	if m.hasBoard() {
+		m.ov.rollout = loadRollout() // shown at the next rebuild, at most a tick away
 		if s := nilsson.Stamp(m.ov.decisions) + "|" + nilsson.Stamp(m.ov.sessions); force || s != m.ov.docStamp {
 			m.ov.docStamp, changed = s, true
 			m.ov.docGen++
@@ -252,7 +254,8 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 				m.ov.prsErr = ""
 				if err != nil {
 					m.ov.prsErr = oneLine(err.Error())
-				} else {
+				}
+				if prs != nil { // a list comes with an error when only some labels failed
 					m.ov.prs, m.ov.prsRead, m.ov.merged = prs, true, merged
 				}
 				if terr == nil {
@@ -412,7 +415,7 @@ func (m *Model) prOwner(p gh.OpenPR, ps *prSet) string {
 		}
 	}
 	switch {
-	case p.HasLabel(gh.NeedsHuman) || p.VerifyIssue != 0:
+	case p.HasLabel(gh.NeedsHuman) || p.VerifyIssue != "":
 		return "verification"
 	case ps.queued[p.Number]:
 		return "merge train"
@@ -554,6 +557,9 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 
 	// Incidents: problems herr-nilsson has not solved.
 	m.incidentRows(b)
+
+	// Rollout: a stopped one, and the sessions still on old code.
+	m.rolloutRows(b)
 
 	// 3. The priority board: each open issue with its session, PR and what it
 	// waits on; on the screen, Off board ends it with the sessions and PRs tied

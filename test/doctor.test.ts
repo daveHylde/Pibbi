@@ -686,12 +686,13 @@ test("extensionLoadErrors asks a separate pi process from the agent dir, never l
 });
 
 /** Loads Pibbi against a stub host with PI_CODING_AGENT_DIR set to a fresh dir; restores both after `body`. */
-async function withPibbi(body: (host: { agentDir: string; startup(ctx: object): void; doctor(): Promise<void>; notes: string[] }) => Promise<void>) {
+async function withPibbi(body: (host: { agentDir: string; startup(ctx: object): void; doctor(): Promise<void>; notes: string[]; reports: string[] }) => Promise<void>) {
 	const agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-agent-"));
 	stubDirs.push(agentDir);
 	let startup: ((event: { reason?: string }, ctx: any) => void) | undefined;
 	let handler: ((args: string, ctx: any) => Promise<void>) | undefined;
 	const notes: string[] = [];
+	const reports: string[] = [];
 	pibbiExtension({
 		on: (event: string, h: any) => {
 			if (event === "session_start") startup = h;
@@ -700,7 +701,7 @@ async function withPibbi(body: (host: { agentDir: string; startup(ctx: object): 
 			handler = options.handler;
 		},
 		exec: async () => ({ code: 0 }),
-		sendMessage: () => undefined,
+		sendMessage: (message: { content: string }) => reports.push(message.content),
 		getSettings: () => ({}),
 		setModel: async () => true,
 		setThinkingLevel: () => undefined,
@@ -712,6 +713,7 @@ async function withPibbi(body: (host: { agentDir: string; startup(ctx: object): 
 		await body({
 			agentDir,
 			notes,
+			reports,
 			startup: (ctx) => startup?.({ reason: "startup" }, { cwd: agentDir, ui, ...ctx }),
 			doctor: async () => handler?.("doctor", { hasUI: false, cwd: agentDir, ui }),
 		});
@@ -805,17 +807,27 @@ test("/pibbi doctor reports a disabled core rule the global AGENTS.md lacks, and
 	}
 });
 
-test("a turn in a session whose Pibbi install did not move says nothing", () => {
-	let turn: ((event: object, ctx: any) => void) | undefined;
-	pibbiExtension({
-		on: (event: string, h: any) => {
-			if (event === "turn_start") turn = h;
-		},
-		registerCommand: () => undefined,
-	} as any);
-	const notes: string[] = [];
-	const ui = { notify: (message: string) => notes.push(message) };
-	turn?.({}, { hasUI: false, ui });
-	turn?.({}, { hasUI: true, ui });
-	assert.deepEqual(notes, []);
+test("/pibbi doctor lists the sessions on old code", async () => {
+	const stateHome = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-state-"));
+	stubDirs.push(stateHome);
+	const sessions = path.join(stateHome, "pibbi", "sessions");
+	await fs.mkdir(sessions, { recursive: true });
+	const started = (await fs.readFile(`/proc/${process.pid}/stat`, "utf8")).split(") ").at(-1)!.split(" ")[19];
+	await fs.writeFile(
+		path.join(sessions, `${process.pid}.json`),
+		JSON.stringify({ pid: process.pid, started, pane: "w1:p2", name: "worker-1", loaded: "a".repeat(40), installed: "b".repeat(40), safe: false, reasons: ["in a turn"] }),
+	);
+	const restore = await scriptsOnPath({ systemctl: "true", pi: "true" });
+	const previous = process.env.XDG_STATE_HOME;
+	process.env.XDG_STATE_HOME = stateHome;
+	try {
+		await withPibbi(async (host) => {
+			await host.doctor();
+			assert.match(host.reports.at(-1) ?? "", /Session worker-1 \(pane w1:p2\) runs old code \(loaded aaaaaaa, installed bbbbbbb\): not safe to restart: in a turn/);
+		});
+	} finally {
+		if (previous === undefined) delete process.env.XDG_STATE_HOME;
+		else process.env.XDG_STATE_HOME = previous;
+		restore();
+	}
 });

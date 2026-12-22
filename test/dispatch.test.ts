@@ -15,9 +15,10 @@ const SLOTS = path.resolve(HERE, "../scripts/slots.ts");
 const NILSSON = "herr-nilsson-x";
 
 type Agent = { name?: string; workspace_id?: string; tab_id?: string; pane_id?: string };
-type Kid = { name: string; role?: string; issue?: number; branch?: string; pr?: number; tab?: string; inbox?: string; title?: string; state: string };
+type Kid = { name: string; role?: string; repo?: string; issue?: number; branch?: string; pr?: number; tab?: string; inbox?: string; title?: string; state: string };
 // `items` and `parentItems`: the issue's (its parent's) items by project, each with its Priority on that board or null.
 type Items = Record<string, string | null>;
+type IssueRef = number | `${string}#${number}`;
 type Open = { n: number; title?: string; on?: string[]; priority?: boolean; parent?: number; parentPriority?: boolean; items?: Items; parentItems?: Items };
 // A linked project; `priority` is its Priority field's values, when it has one.
 type Project = { id: string; number?: number; closed?: boolean; priority?: string[] };
@@ -46,10 +47,20 @@ case "$1 $2" in
   "agent list") cat "${T}/agents.json" ;;
   "workspace list") echo '{"result":{"workspaces":[{"workspace_id":"w1","label":"[1] X"},{"workspace_id":"w2","label":"other"}]}}' ;;
   "tab list") echo '{"result":{"tabs":[{"tab_id":"w1:t1","label":"[1] herr-nilsson-x"},{"tab_id":"w1:t3","label":"[3] kid tab"},{"tab_id":"w1:t4","label":"grill search"},{"tab_id":"w1:t5","label":"[5] spec12-owner"}]}}' ;;
-  "tab create") printf '%s\\n' "$*" >>"${calls}"; echo '{"result":{"tab":{"tab_id":"w1:t9"},"root_pane":{"pane_id":"w1:p9"}}}' ;;
+  "tab create") printf '%s\\n' "$*" >>"${calls}"; n=9; until mkdir "${T}/pane-$n" 2>/dev/null; do n=$((n + 1)); done # w1:t9 first
+    echo "{\\"result\\":{\\"tab\\":{\\"tab_id\\":\\"w1:t$n\\"},\\"root_pane\\":{\\"pane_id\\":\\"w1:p$n\\"}}}" ;;
   "agent start") printf '%s\\n' "$*" >>"${calls}"; [ -f "${T}/start-fail" ] && { echo "pane is not at a shell prompt" >&2; exit 1; }
     # "slow-<name>" holds the start until the start of the name in it has begun, then fails it: serial starts never get there.
-    if [ -f "${T}/slow-$3" ]; then for _ in $(seq 100); do grep -q "^agent start $(cat "${T}/slow-$3") " "${calls}" && { echo "timed out waiting for a turn" >&2; exit 1; }; sleep 0.05; done; echo "the other starts did not begin" >&2; exit 1; fi; true ;;
+    if [ -f "${T}/slow-$3" ]; then for _ in $(seq 100); do grep -q "^agent start $(cat "${T}/slow-$3") " "${calls}" && { echo "timed out waiting for a turn" >&2; exit 1; }; sleep 0.05; done; echo "the other starts did not begin" >&2; exit 1; fi
+    if [ -f "${T}/stop-now" ]; then # tingfinn asks the dispatcher, the topmost dispatch.sh above this, to stop
+      p=$$ top=''; while [ "$p" -gt 1 ]; do tr '\\0' ' ' <"/proc/$p/cmdline" | grep -q 'dispatch\\.sh' && top=$p; p=$(ps -o ppid= -p "$p" | tr -d ' '); done
+      kill -USR1 "$top" && touch "${T}/stop-sent"; sleep 0.3
+    fi
+    rm -f "${T}/prompted-$3"; echo "$3" >"${T}/pane-\${7#w1:p}/name" ;;
+  "agent get") name=$(cat "${T}/pane-\${3#w1:p}/name" 2>/dev/null) || exit 1 # the started agent, working once it has its prompt
+    status=idle; [ -f "${T}/prompted-$name" ] && status=working
+    echo "{\\"result\\":{\\"agent\\":{\\"agent\\":\\"pi\\",\\"name\\":\\"$name\\",\\"agent_status\\":\\"$status\\"}}}" ;;
+  "agent prompt") touch "${T}/prompted-$3"; printf '%s\\n' "$*" >>"${calls}" ;;
   *) printf '%s\\n' "$*" >>"${calls}" ;;
 esac
 `,
@@ -68,6 +79,9 @@ case "$1 $2" in
     case "$*" in
       *'blockedBy(first:50)'*) [ -f "${T}/work-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }; cat "${T}/work.json" ;;
       *'query:"spec/"'*) cat "${T}/branches.json" ;;
+      *'pullRequest(number:'*'closingIssuesReferences'*) # GitHub: an alias that is no issue is null, with the data and exit 1
+        [ -f "${T}/issues.json" ] || { echo "gh: HTTP 502" >&2; exit 1; }; cat "${T}/issues.json"
+        if grep -q ':null' "${T}/issues.json"; then echo "gh: Could not resolve to an Issue" >&2; exit 1; fi ;;
       *addProjectV2ItemById*) [ -f "${T}/add-fail" ] && grep -qw "content=I_$(cat "${T}/add-fail")" <<<"$*" && { echo "gh: was submitted too quickly" >&2; exit 1; }; echo '{}' ;;
       *) [ -f "${T}/sweep-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
         cat "${T}/sweep.json" 2>/dev/null || echo '{"data":{"repository":{"issueFields":{"nodes":[]},"projectsV2":{"nodes":[]},"issues":{"nodes":[]}}}}' ;;
@@ -181,7 +195,18 @@ esac
 	};
 	const pause = () => fs.writeFileSync(orders, "- pause: the user said stop\n");
 	const issue = (n: number, i: { state?: string; labels?: string[] }) => fs.writeFileSync(path.join(T, `issue-${n}.json`), JSON.stringify({ state: i.state ?? "OPEN", labels: (i.labels ?? []).map((name) => ({ name })) }));
-	return { env, at, sweep, added, ghLog, card, started, state, T, repo, sessions, decisions, set, run, herdr, inbox, read, work, machine, orders, approval, slots, specSlots, fillAgents, pause, issue, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), "") };
+	// What the lookup of PRs' issues answers: each alias (p<pr>, i<issue>) with its parent's and closed issues'
+	// numbers, `owner/name#n` for another repo's. This repo's nodes differ from its own name in case only.
+	const issuesOf = (aliases: Record<string, { parent?: IssueRef; closes?: [IssueRef, IssueRef?][] } | null>) => {
+		const issue = (ref: IssueRef, parent?: IssueRef): object => {
+			const [repo, number] = typeof ref === "number" ? ["O/X", ref] : [ref.split("#")[0], Number(ref.split("#")[1])];
+			return { number, repository: { nameWithOwner: repo }, parent: parent ? issue(parent) : null };
+		};
+		const nodes = Object.entries(aliases).map(([alias, i]) => [alias, !i ? null : alias.startsWith("p") ? { closingIssuesReferences: { nodes: (i.closes ?? []).map(([n, parent]) => issue(n, parent)) } } : issue(Number(alias.slice(1)), i.parent)]);
+		fs.writeFileSync(path.join(T, "issues.json"), JSON.stringify({ data: { repository: { nameWithOwner: "o/x", ...Object.fromEntries(nodes) } } }));
+	};
+	const lookups = () => ghLog().split("\n").filter((l) => l.includes("closingIssuesReferences(first:20)")).length;
+	return { issuesOf, lookups, env, at, sweep, added, ghLog, card, started, state, T, repo, sessions, decisions, set, run, herdr, inbox, read, work, machine, orders, approval, slots, specSlots, fillAgents, pause, issue, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), "") };
 }
 
 const live = (...names: string[]) => [{ name: NILSSON, tab_id: "w1:t1" }, ...names.map((name) => ({ name, tab_id: "w1:t9" }))];
@@ -369,8 +394,20 @@ test("dispatch.sh mails a failed start, gives its spec slot back and retries it 
 	fs.rmSync(path.join(o.T, "start-fail"));
 	o.at("2026-12-22T08:11:00");
 	o.run();
-	assert.deepEqual(o.started(), owners(12, 12));
+	assert.deepEqual(o.started(), owners(12, 12, 12), "start.sh tries the failing start twice, then the later round once");
 	assert.deepEqual(o.specSlots(), [12]);
+});
+
+test("dispatch.sh asked to stop during a start waits for it and records it as started", () => {
+	const o = org();
+	o.work([{ n: 12, tickets: [13] }]);
+	fs.writeFileSync(path.join(o.T, "stop-now"), "");
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.ok(fs.existsSync(path.join(o.T, "stop-sent")));
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), owners(12));
+	assert.deepEqual(o.specSlots(), [12]);
+	assert.deepEqual(o.inbox(), []);
 });
 
 test("dispatch.sh starts the round's sessions side by side: a slow, failing one neither blocks nor fails the others", () => {
@@ -438,6 +475,133 @@ test("dispatch.sh records a kid's PR in owners without overriding an entry herr-
 	});
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(o.read().owners, { "44": "spec7-owner", "45": "herr-nilsson" });
+});
+
+const spec = (name: string, issue: number): Kid => ({ name, role: "implementation", issue, state: "working" });
+
+test("dispatch.sh records a spec session's separate PR for one of its tickets as its own, leaving the session's spec PR and keeping it when that PR merges (#494)", () => {
+	const o = org();
+	const prs: Pr[] = [
+		{ number: 480, headRefName: "spec/484-board", state: "OPEN" },
+		{ number: 481, headRefName: "spec/484-board-follow-up", state: "OPEN" },
+		{ number: 492, headRefName: "spec/427-reload-crash", state: "OPEN" },
+	];
+	o.set({ kids: [spec("spec484-owner", 484)], owners: {}, agents: live("spec484-owner"), prs });
+	o.issuesOf({ p492: {}, i427: { parent: 484 } });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.read().owners, { "480": "spec484-owner", "481": "spec484-owner", "492": "spec484-owner" });
+	assert.equal(o.read().kids[0].pr, 480);
+	assert.equal(o.read().kids[0].branch, "spec/484-board");
+	assert.equal(o.lookups(), 1);
+	assert.match(o.ghLog(), /p492:pullRequest\(number:492\)/);
+	assert.match(o.ghLog(), /i427:issue\(number:427\)/);
+	assert.doesNotMatch(o.ghLog(), /pullRequest\(number:48[01]\)/, "a session's spec PR is not looked up");
+
+	o.set({ agents: live(), prs: [prs[0], prs[1], { ...prs[2], state: "MERGED" }] });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec484-owner"], "the ticket PR's merge ends no session");
+	assert.equal(o.read().kids[0].pr, 480);
+	assert.equal(o.lookups(), 1, "no unowned open PR, no query");
+});
+
+test("dispatch.sh matches a PR by the issue it closes, keeps an owners entry, and leaves a PR of nobody's unowned (#494)", () => {
+	const o = org();
+	o.set({
+		kids: [spec("spec484-owner", 484), { ...spec("spec900-tools-owner", 900), repo: "o/tools" }],
+		owners: { "495": "herr-nilsson" },
+		agents: live("spec484-owner", "spec900-tools-owner"),
+		prs: [
+			{ number: 493, headRefName: "fix/reload", state: "OPEN" },
+			{ number: 494, headRefName: "999-nothing", state: "OPEN" },
+			{ number: 495, headRefName: "427-taken", state: "OPEN" },
+			{ number: 496, headRefName: "900-elsewhere", state: "OPEN" },
+			{ number: 497, headRefName: "427-merged", state: "MERGED" },
+		],
+	});
+	o.issuesOf({ p493: { closes: [[427, 484]] }, p494: {}, i999: null, p496: {}, i900: {} });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.read().owners, { "493": "spec484-owner", "495": "herr-nilsson" });
+	assert.equal(o.lookups(), 1);
+	assert.doesNotMatch(o.ghLog(), /pullRequest\(number:49[57]\)/);
+});
+
+test("dispatch.sh matches no session by another repo's issue of the same number, closed or parent (#494)", () => {
+	const o = org();
+	o.set({
+		kids: [spec("spec484-owner", 484)],
+		owners: {},
+		agents: live("spec484-owner"),
+		prs: [
+			{ number: 493, headRefName: "fix/closes-foreign", state: "OPEN" },
+			{ number: 494, headRefName: "fix/foreign-parent", state: "OPEN" },
+			{ number: 495, headRefName: "427-foreign-parent", state: "OPEN" },
+			{ number: 496, headRefName: "fix/local-parent", state: "OPEN" },
+		],
+	});
+	o.issuesOf({ p493: { closes: [["o/other#484"]] }, p494: { closes: [[427, "o/other#484"]] }, p495: {}, i427: { parent: "o/other#484" }, p496: { closes: [["o/other#7", 484]] } });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.read().owners, { "496": "spec484-owner" });
+	assert.equal(o.lookups(), 1);
+	assert.match(o.ghLog(), /nodes\{number repository\{nameWithOwner\} parent\{number repository\{nameWithOwner\}\}\}/);
+	assert.match(o.ghLog(), /i427:issue\(number:427\)\{number parent\{number repository\{nameWithOwner\}\}\}/);
+});
+
+test("dispatch.sh leaves a PR an adopted session lists to that session (#494)", () => {
+	const o = org();
+	o.set({
+		kids: [spec("spec484-owner", 484)],
+		owners: {},
+		agents: live("spec484-owner"),
+		prs: [{ number: 492, headRefName: "427-reload", state: "OPEN" }],
+		adopted: [{ name: "kid-b", pr: 492, state: "working" }],
+	});
+	o.issuesOf({ p492: {}, i427: { parent: 484 } });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(o.read().owners?.["492"], undefined);
+	assert.equal(o.lookups(), 0);
+});
+
+test("dispatch.sh leaves a session's other spec PR to the adopted session listing it, but not the session's own PR (#494)", () => {
+	const o = org();
+	o.set({
+		kids: [spec("spec484-owner", 484)],
+		owners: {},
+		agents: live("spec484-owner"),
+		prs: [
+			{ number: 480, headRefName: "spec/484-board", state: "OPEN" },
+			{ number: 481, headRefName: "spec/484-follow-up", state: "OPEN" },
+		],
+		adopted: [{ name: "kid-a", pr: 480, state: "working" }, { name: "kid-b", pr: 481, state: "working" }],
+	});
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.read().owners, { "480": "spec484-owner" });
+});
+
+test("dispatch.sh looks up no PR's issues when no session of this repo could match (#494)", () => {
+	const o = org();
+	o.set({
+		kids: [{ ...spec("spec900-tools-owner", 900), repo: "o/tools" }],
+		owners: {},
+		agents: live("spec900-tools-owner"),
+		prs: [{ number: 492, headRefName: "427-reload", state: "OPEN" }],
+	});
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.equal(o.lookups(), 0);
+});
+
+test("dispatch.sh goes on with its round when the lookup of a PR's issues fails (#494)", () => {
+	const o = org();
+	o.set({ kids: [spec("spec484-owner", 484)], owners: {}, agents: live("spec484-owner"), prs: [{ number: 492, headRefName: "427-reload", state: "OPEN" }] });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.match(r.out, /could not look up the issues of the open PRs: gh: HTTP 502/);
+	assert.equal(o.read().owners?.["492"], undefined);
 });
 
 test("dispatch.sh drops a dead session with no spec PR once its issue is closed, and holds it while the issue is on-hold or unreadable", () => {
@@ -560,6 +724,46 @@ test("dispatch.sh --list and --approve approve nothing when they cannot read the
 	assert.ok(!fs.existsSync(o.approval));
 	fs.rmSync(path.join(o.T, "work-fail"));
 	assert.match(o.run(["--list"]).out, /nothing is ready to start/);
+});
+
+test("dispatch.sh counts a session with a live restart mark as alive: not dropped, restarted or started twice, until it expires", () => {
+	const o = org();
+	const mark = (name: string, expires: number) => {
+		const dir = path.join(o.state, "pibbi", "restarting");
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify({ name, expires }));
+	};
+	const now = Date.parse("2026-12-22T08:00:00Z");
+	o.set({
+		kids: [
+			{ name: "spec12-owner", role: "implementation", issue: 12, tab: "spec12-owner", state: "working" },
+			{ name: "spec7-owner", role: "implementation", issue: 7, pr: 44, state: "working" },
+			{ name: "grill-search", role: "spec", tab: "grill search", state: "grilling" },
+		],
+		prs: [{ number: 44, headRefName: "spec/7-search", state: "MERGED" }],
+	});
+	for (const name of ["spec12-owner", "spec7-owner", "grill-search"]) mark(name, now + 60_000);
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.herdr(), [], "nothing closed or started");
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec12-owner", "spec7-owner", "grill-search"], "nothing dropped");
+
+	for (const name of ["spec12-owner", "spec7-owner", "grill-search"]) mark(name, now - 1);
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), ["spec12-owner"], "restarted as before");
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec12-owner"], "the merged and the gone are dropped");
+});
+
+test("dispatch.sh starts no second card session while the last one is being restarted", () => {
+	const o = org();
+	o.at("2026-12-22T11:00:00");
+	o.sweep({ issues: [{ n: 2 }], values: VALUES });
+	fs.mkdirSync(path.join(o.state, "pibbi", "restarting"), { recursive: true });
+	fs.writeFileSync(path.join(o.state, "pibbi", "restarting", "ask-priorities-x.json"), JSON.stringify({ name: "ask-priorities-x", expires: Date.parse("2026-12-22T11:01:00Z") }));
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), []);
+	fs.rmSync(path.join(o.state, "pibbi"), { recursive: true });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), ["ask-priorities-x"]);
 });
 
 test("dispatch.sh refuses bad arguments with exit 2, and a second dispatcher for the same orchestrator with exit 3", () => {
@@ -839,7 +1043,7 @@ test("dispatch.sh mails a failed card start and tries it again later the same da
 	fs.rmSync(path.join(o.T, "start-fail"));
 	o.at("2026-12-22T10:11:00");
 	o.run();
-	assert.equal(cards(o), 2, "the failed attempt and the retry");
+	assert.equal(cards(o), 3, "the failed start, tried twice, and the later retry");
 	assert.equal(o.read().kids[0].name, CARD);
 });
 
