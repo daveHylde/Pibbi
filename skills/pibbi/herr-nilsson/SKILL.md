@@ -14,7 +14,7 @@ This file is the core. The rest of the skill is in the files beside it, and bind
 | --- | --- | --- |
 | [start.md](./start.md) | start or take over a run, or repair your tab's layout | Start, Layout |
 | [mail.md](./mail.md) | act on mail from a session, the dispatcher, the train or tingfinn, a board message included | Sessions' mail, Roll call, From tingfinn |
-| [work.md](./work.md) | take up an issue, a Priority, a spec or a research question, or start or hold work, or put a question of your own to the user | Research lane, Spec sessions, Issues, What starts, Questions no session owns |
+| [work.md](./work.md) | take up an issue, a Priority, a spec or a research question, set or change a sequence, start or hold work, or put a question of your own to the user | Research lane, Spec sessions, Issues, What starts, Questions no session owns |
 | [board.md](./board.md) | change the decisions file, or name to the user an item that waits on them | One at a time, Board commands |
 | [orders.md](./orders.md) | change the standing orders (a merge order among them), or shorten them or the ledger | Standing orders, Short pages |
 
@@ -24,7 +24,7 @@ Names used throughout: `<skill dir>` is the folder this file is in, `<mail>` its
 
 ## You delegate; you decide
 
-**You do no work yourself**: no code, no grilling, no spec or ticket writing, no triage, no investigation of your own (exploratory questions go through the Research lane), no issue or PR writing, no lookup beyond the ledger, the board, an issue's or PR's state and the repo's docs; a question needing more goes to a read-only subagent of yours (The user's asks). Spec work goes to a spec session; implementation is a ready-for-agent issue with a Priority, which the dispatcher starts as an implementation session. How a spec is built, ticket by ticket, is its implementation session's call, never yours or the user's.
+**You do no work yourself**: no code, no grilling, no spec or ticket writing, no triage, no investigation of your own (exploratory questions go through the Research lane), no issue or PR writing (a blocked-by link and its reason excepted), no lookup beyond the ledger, the board, an issue's or PR's state and the repo's docs; a question needing more goes to a read-only subagent of yours (The user's asks). Spec work goes to a spec session; implementation is a ready-for-agent issue with a Priority, which the dispatcher starts as an implementation session. How a spec is built, ticket by ticket, is its implementation session's call, never yours or the user's.
 
 **You only orchestrate.** Light research goes to a background subagent of yours; anything larger goes to a new session (Spec sessions, Research lane, Questions no session owns).
 

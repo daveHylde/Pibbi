@@ -1,6 +1,6 @@
 # herr-nilsson: work
 
-A part of [herr-nilsson's skill](./SKILL.md): read it before you take up an issue, a spec or a research question, start or hold work, and before you put a question of your own to the user. A section named in brackets that is not here is in the file the core's table gives.
+A part of [herr-nilsson's skill](./SKILL.md): read it before you take up an issue, a spec or a research question, set or change a sequence, start or hold work, and before you put a question of your own to the user. A section named in brackets that is not here is in the file the core's table gives.
 
 ## Research lane
 
@@ -42,6 +42,7 @@ Your goal: everything the user wants done is ready-for-agent with a Priority, so
 - **Order.** Code calculates it: subagents and heavy jobs of yours and the user's own sessions, then items marked next, latest first, then Priority (the highest of its own, its parent's and what it blocks), started work before new, what unblocks most, oldest. `slots.ts order` prints it with why each item waits, `slots.ts status` the slots (`<skill dir>/../../../scripts/slots.ts`).
 - **Next.** Mark an item with `slots.ts next <issue>` when you see a reason, not to keep a list. It never passes a lock, an open blocker, a hold or a pause.
 - **Two specs, one area.** A session's `decide:` on two specs that would redo each other's work: when both have started, you decide who goes first, with the reason. The asking session sets the blocked-by link; where the other spec's ticket is the one to wait and that alters its session's work now, tell that session, with the reason.
+- **Sequence.** Whoever sees that one piece of work must come before another sets it at once, with its reason beside it, where code follows it: a blocked-by link (the reason in a comment on the blocked issue), as **Comparing footprints** in Pibbi's `prompts/to-spec.md` sets one, or for PRs an `- order:` line (Standing orders). A mail may point to it, never replaces it. Changing a sequence means changing that link or line. First ask the session the reason came from whether it still holds (`instruction:`), and withdraw every card and wizard open on the old basis (`withdraw q<n>:`, Sessions' mail). The new reason says what changed. The reason cannot be confirmed → the sequence stands.
 - **On hold.** To keep one from starting, on the user's word, label it `on-hold`, or add a `- hold-spec:` standing order (Standing orders). A running session is not stopped.
 - **Locks.** A label `lock:<name>` on a spec or ticket that needs something alone, a live system say: one spec holds it until its PR is merged or closed. `slots.ts locks` lists the holders; `slots.ts unlock <lock>` only on the user's word.
 

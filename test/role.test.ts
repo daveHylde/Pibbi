@@ -227,7 +227,7 @@ test("loadRoles_NoRepoRoles_ShipsDeveloperAndDesignerPresets", async () => {
 	for (const suite of ["engineering", "productivity", "misc", "in-progress", "pibbi"]) {
 		assert.equal(skillAllowed(developer, { name: "any", suite }), true, suite);
 	}
-	for (const id of ["worktree-changes", "process-waits", "user-input", "output-style", "subagent-dispatch", "main-thread-writes", "one-slice", "human-steps", "smallest-change", "retro-notes"]) {
+	for (const id of ["worktree-changes", "process-waits", "user-input", "output-style", "subagent-dispatch", "main-thread-writes", "one-slice", "live-changes", "human-steps", "smallest-change", "retro-notes"]) {
 		assert.equal(ruleAllowed(developer, id, `pibbi_${id.replaceAll("-", "_")}`), true, id);
 	}
 	for (const id of ["icons", "lsp", "dap", "jev"]) assert.equal(extensionEnabled(developer, id), true, id);

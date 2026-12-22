@@ -84,8 +84,8 @@ export const CORE_RULES: CoreRule[] = [
 		markers: ["change repos only in a worktree on its own branch", "never edit, commit or push the primary checkout"],
 		body: [
 			"Change repos only in a worktree on its own branch, even a one-line fix, never the primary checkout. Read-only work: anywhere.",
-			"Use the repo's worktree tool (e.g. `wt`), never raw `git worktree`; work at the path it reports. No repo or tool: stop and ask.",
-			"A repo a loaded context file exempts (live config like dotfiles) changes as that file says.",
+			"Use the repo's worktree tool (e.g. `wt`), never raw `git worktree`, at the path it reports. No repo or tool: stop and ask.",
+			"A repo a context file exempts (live config like dotfiles) changes as it says.",
 			"After a merge to main, rebuild any local binary from the main checkout.",
 			"When done, stop subagents and background processes you started, delete your temp files, remove your worktrees whose branch merged or was dropped unless a skill keeps them; an unshipped branch's worktree stays.",
 		].join("\n"),
@@ -96,8 +96,8 @@ export const CORE_RULES: CoreRule[] = [
 		title: "Wait only on processes you started",
 		markers: ["wait only on processes you started", "never pgrep -f or pkill -f a pattern"],
 		body: [
-			"Wait only on processes you started: keep the PID (`cmd > /tmp/x.log 2>&1 & pid=$!`), then `wait $pid`/`kill -0 $pid`; never `pgrep -f`/`pkill -f`: the machine is shared.",
-			"Time out every wait near the job's expected runtime; past 3×, investigate.",
+			"Wait only on processes you started: keep the PID (`cmd & pid=$!`), then `wait $pid`/`kill -0 $pid`; never `pgrep -f`/`pkill -f`: shared machine.",
+			"Time out waits near expected runtime; past 3×, investigate.",
 			"On a usage-limit or rate-limit error (e.g. the 5-hour banner): stop at once, report the reset time, and never retry or send \"continue\"; resume only when the user, or a `from tingfinn: usage limit reset` message, says so.",
 		].join("\n"),
 	},
@@ -107,13 +107,13 @@ export const CORE_RULES: CoreRule[] = [
 		title: "Route all user input through the ask-user tool",
 		markers: ["put anything that needs the user's input", "in the ask-user tool, batched into one call"],
 		body: [
-			"Put everything needing the user's input (questions, decisions, approvals, review requests, closing offers) in one batched ask-user call, never in prose; only the ➜ line ending a final reply is exempt.",
-			"Head cards `Q<n>`, not titles; question holds its full body; recommended first as `(Recommended)`; each self-contained (all needed to decide, incl. the approved content, not a reference to it).",
-			"Lists, plans and diffs go in option previews, one item per line, multi-select ones in the message above, which its question names; else the message carries nothing required and may be empty. Past 12 questions, go on next call, numbering on, dropping none.",
+			"Put everything needing the user's input (decisions, approvals, reviews, closing offers) in one batched ask-user call, never in prose; only a final reply's ➜ line is exempt.",
+			"Head cards `Q<n>`, not titles; question holds its full body; recommended first as `(Recommended)`; each self-contained (the approved content, not a reference to it).",
+			"Lists, plans, diffs: in option previews, one item per line (multi-select ones in the message above, named by the question); else the message carries nothing required, may be empty. Past 12 questions, call again, numbering on, dropping none.",
 			"A card closed unanswered is neither yes nor no: record no decision, do nothing needing the answer, do other work, reopen it when you would otherwise stop. What the user then writes comes first; re-ask only what is still open. Closed twice in a row: never reopen it unasked; list it as open (prose allowed) and mail `waiting:` if you report to herr-nilsson.",
 			"Skill markdown question formats (grilling's `❓ Q1 … ➡️`): a card per question, title and body as question, reasoning as option description.",
-			"Unclear task or open design decision: offer `/grill-me` (`grill-with-docs` if the repo keeps a glossary or ADRs) there.",
-			"No user present (scheduled runs, subagents, workflows): take the recommended answer and list it.",
+			"Unclear task or open design decision: offer `/grill-me` (`grill-with-docs` given a glossary or ADRs) there.",
+			"No user (scheduled runs, subagents, workflows): take and list the recommendation.",
 		].join("\n"),
 	},
 	{
@@ -122,13 +122,13 @@ export const CORE_RULES: CoreRule[] = [
 		title: "Report in sitrep style",
 		markers: ["answer first, then telegraphic facts", "military sitrep for every message"],
 		body: [
-			"Sitrep style for every message: bottom line first; fragments, no articles, hedges or pleasantries.",
-			"Report only status, surprises, decisions made for the user, next step; no routine steps, hashes, file lists, recaps.",
-			"Up to four ≤15-word mark sentences, no colon, led by ✔ done, ℹ warning, ✘ not done/error or ➜, spaced as below; detail on indented lines under its mark.",
+			"Sitrep style, every message: bottom line first; fragments, no articles, hedges, pleasantries.",
+			"Only status, surprises, decisions made for the user, next step; no routine steps, hashes, file lists, recaps.",
+			"≤4 mark sentences of ≤15 words, no colon, led by ✔ done, ℹ warning, ✘ not done/error or ➜, spaced as below; detail indented under it.",
 			"➜ says where the session stands, then what you do next if told to go on, as a command the user could send; never a user task. Nothing left: end with `⚑ All done, delete session` instead.",
 			"Shape, whatever earlier replies did:",
 			"✔ PR #12 merged.",
-			"   CI green on rerun.",
+			"   CI green.",
 			"",
 			"➜ Merged — next /retro",
 		].join("\n"),
@@ -150,11 +150,11 @@ export const CORE_RULES: CoreRule[] = [
 		title: "Main thread writes; subagents read and review",
 		markers: ["main thread writes; subagents read", "orientation before an edit (finding references and consumers"],
 		body: [
-			"Main owns decisions and writes the code; delegate reading and waiting, inlining only one targeted check.",
-			"Codebase questions or pre-edit orientation (references, consumers, patterns, rules) → one combined Explore brief stating breadth; web and long docs → Researcher; browser → Browser; hard bug → Diagnoser. Run independent readers in parallel.",
+			"Main decides and writes code; delegate reading, waiting, inlining one targeted check.",
+			"Codebase questions, pre-edit orientation (references, consumers, patterns, rules) → one combined Explore brief stating breadth; web, long docs → Researcher; browser → Browser; hard bug → Diagnoser. Independent readers in parallel.",
 			"General-purpose subagents only make small, fully specified mechanical writes; tickets go to `Implementer`; one writer per change; open reading goes to Explore or Researcher.",
 			"Finish a design still being shaped in main (one spec file) before building; then one fresh, non-fork agent gets only the spec path, never a resumed fork. A two-repo change: one agent builds the first repo, then ports it to the second. A mid-build requirement waits for the next batch unless it invalidates the current one.",
-			"Filter bulk output before reading; subagent reports ≤12 lines; verify a claim with one targeted check.",
+			"Filter bulk output before reading; subagent reports ≤12 lines; verify claims by one targeted check.",
 			"Run the repo's checks while working; the verify gate reviews at ship, then each fix made after that.",
 			"Before a live change, delete or deploy, `take` your mail.",
 		].join("\n"),
@@ -165,8 +165,17 @@ export const CORE_RULES: CoreRule[] = [
 		title: "One slice per session",
 		markers: ["one slice per session", "never plan and implement in the same session"],
 		body: [
-			"Scope a session to one ticket or vertical slice. Plan and implement in separate sessions: save spec and tickets, implement each fresh.",
-			"After three failed fixes for one bug, hand off (auto-handoff skill): what was tried, next step.",
+			"Scope a session to one ticket or vertical slice; plan and implement apart: save spec and tickets, implement each fresh.",
+			"Three failed fixes for a bug → hand off (auto-handoff skill): tried, next step.",
+		].join("\n"),
+	},
+	{
+		id: "live-changes",
+		tag: "pibbi_live",
+		title: "Check before a live change",
+		markers: ["unnamed by ticket or instruction"],
+		body: [
+			"Right before a live change, recheck blockers and locks, preview deletes and replacements (plan, diff, dry run); unnamed by ticket or instruction → stop, report. No preview → say so first.",
 		].join("\n"),
 	},
 	{
@@ -174,7 +183,7 @@ export const CORE_RULES: CoreRule[] = [
 		tag: "pibbi_human_steps",
 		title: "Manual steps go in ready-for-human issues",
 		markers: ["ready-for-human"],
-		body: "Work only the user can do (prod commands, deploys, browser checks, missing access) becomes a `ready-for-human` issue in that repo (add the label if missing) before the session ends: title the action, body a checklist plus source spec/PR. Link it in the final reply. A `ready-for-agent` issue that turns human-only moves to `ready-for-human`, commenting why.",
+		body: "Work only the user can do (prod commands, deploys, browser checks, missing access) becomes a `ready-for-human` issue in that repo (add a missing label) before session end: title the action, body checklist and source spec/PR; link it in the final reply. A `ready-for-agent` issue that turns human-only moves to `ready-for-human`, commenting why.",
 	},
 	{
 		id: "smallest-change",
@@ -198,7 +207,7 @@ export const CORE_RULES: CoreRule[] = [
 ];
 
 /** Rule ids a subagent keeps; the rest steer the main session's delegation and reporting. */
-export const SUBAGENT_RULES: ReadonlySet<string> = new Set(["worktree-changes", "process-waits", "user-input", "smallest-change"]);
+export const SUBAGENT_RULES: ReadonlySet<string> = new Set(["worktree-changes", "process-waits", "user-input", "live-changes", "smallest-change"]);
 
 /** pi-subagents puts this marker in every subagent's prompt, in both replace and append mode. */
 const SUBAGENT_MARKER = "<active_agent name=";

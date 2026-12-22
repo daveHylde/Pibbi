@@ -17,6 +17,8 @@ Every mail you send a session starts `from herr-nilsson: `, so it does not count
 
 **Unread mail.** A `decide:`, `stuck:` or `waiting:` sent while the sender's own mailbox holds mail is not sent: `send` prints that mail, which then counts as delivered, and exits 5. Read it, and send again only if the question still stands. The ready gate does the same with its `decide:` (merge-train's skill, The ready gate).
 
+An instruction may point to a blocked-by link or merge order, never sets one (work.md, Sequence).
+
 Where two instructions conflict, the newest applies; where they do not, both do, so a new one need not name the old. A session that had done part of the old one says so (`progress:`): put that right. Each time you change an instruction, write a retro note on why the plan did not hold.
 
 - **`decide q<n>: …`**: within your remit → decide, and mail back `<mail> send <its inbox> 'from herr-nilsson: decided q<n>: <answer>, because <reason>'`. Executive → send it back: `from herr-nilsson: ask the user q<n>: <the question, your recommendation>`; the session opens the card in its tab and gets the answer directly. Batch every `decided` you owe a session into one mail, each under its own id on a line of its own. `decide q<n>: merge #N?` from the ready gate is the user's (the merge mode put it to them): the PR's owner gets `ask the user q<n>: merge #N?` and runs the gate with `--yes` on their yes; a PR no session owns → ask it yourself (Questions no session owns), and on their yes run `<merge-train skill dir>/ready-gate.sh --yes <N>`, on a no leave it.
