@@ -2,11 +2,12 @@
  * auto-continue — when a run stops on a rate/usage limit, wait for the reset and send "continue".
  *
  * Reset time comes from the 429 response headers (anthropic-ratelimit-unified-reset, retry-after)
- * or the error text. Without one it retries on a backoff. Typing anything cancels the pending resume.
+ * or the error text. Without one it retries on a backoff. A switched account resumes at once.
+ * Typing anything cancels the pending resume.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { isLimitError, resetAt } from "./lib.ts";
+import { ACCOUNT_SWITCHED, isLimitError, resetAt } from "./lib.ts";
 
 const STATUS_KEY = "auto-continue";
 const SLACK_MS = 5_000;
@@ -21,6 +22,7 @@ type Ctx = {
 
 export default function (pi: ExtensionAPI) {
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	let resume = () => {};
 	let headers: Record<string, string> | undefined;
 	let lastError: string | undefined;
 	let guesses = 0; // consecutive resumes with no known reset time
@@ -74,14 +76,18 @@ export default function (pi: ExtensionAPI) {
 		const when = new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 		ctx.ui.setStatus(STATUS_KEY, `⏸ continue @ ${when}`);
 		ctx.ui.notify(`auto-continue: ${how} at ${new Date(at).toLocaleString()}. Type anything to cancel.`, "info");
-		timer = setTimeout(() => {
-			timer = undefined;
-			ctx.ui.setStatus(STATUS_KEY, undefined);
+		resume = () => {
+			cancel(ctx);
 			if (!ctx.isIdle()) return;
 			resumes++;
 			pi.sendUserMessage(MESSAGE);
-		}, at - now);
+		};
+		timer = setTimeout(() => resume(), at - now);
 		timer.unref?.();
+	});
+
+	pi.events.on(ACCOUNT_SWITCHED, () => {
+		if (timer) resume();
 	});
 
 	// Anything the user types (or a run started elsewhere) takes over.

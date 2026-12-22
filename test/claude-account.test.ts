@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import claudeAccount from "../extensions/claude-account.ts";
-import { listProfiles, matchProfile, runAccount, switchProfile, type AccountContext } from "../extensions/claude-account-lib.ts";
+import { autoSwap, listProfiles, matchProfile, runAccount, switchProfile, type AccountContext } from "../extensions/claude-account-lib.ts";
 import { tmpDir } from "./sandbox.ts";
 
 function home(names: string[], active?: string): string {
@@ -105,9 +105,117 @@ test("choosing the active profile only says so", async () => {
 
 test("registers /account", async () => {
 	let registered: { name: string; options: { handler: (args: string, ctx: AccountContext) => unknown } } | undefined;
-	claudeAccount({ registerCommand: (name: string, options: never) => (registered = { name, options }) } as never);
+	claudeAccount({ on: () => {}, registerCommand: (name: string, options: never) => (registered = { name, options }) } as never);
 	assert.equal(registered?.name, "account");
 	const t = fakeCtx();
 	await registered?.options.handler("zzz", t.ctx);
 	assert.equal(t.notes[0][1], "error");
+});
+
+const NOW = Date.parse("2026-12-22T12:00:00Z");
+const LATER = "2026-12-22T15:00:00Z";
+const EARLIER = "2026-12-22T11:00:00Z";
+
+/** An agent directory with the swap setting and each profile's shared usage cache. */
+function agentDir(usage: Record<string, unknown>, accountSwap: unknown = { accounts: ["jobbi@x.no", "naia@x.no"] }): string {
+	const dir = tmpDir("claude-account-agent-");
+	mkdirSync(join(dir, "tmp"));
+	writeFileSync(join(dir, "settings.json"), JSON.stringify({ pibbi: { accountSwap } }));
+	for (const [name, value] of Object.entries(usage)) writeFileSync(join(dir, "tmp", `usage-claude-bridge-claude-pi-${name}.json`), JSON.stringify({ usage: value }));
+	return dir;
+}
+const five = (utilization: number, resets_at = LATER) => ({ five_hour: { utilization, resets_at } });
+const active = (h: string) => listProfiles(h).find((p) => p.active)?.name;
+
+test("auto swap leaves the account below 98% and swaps at 98%", () => {
+	const h = home(["itf", "jobbi", "naia"], "jobbi");
+	assert.equal(autoSwap(agentDir({ jobbi: five(97) }), h, NOW), undefined);
+	assert.equal(active(h), "jobbi");
+	assert.equal(autoSwap(agentDir({ jobbi: five(98) }), h, NOW)?.name, "naia");
+	assert.equal(active(h), "naia");
+});
+
+test("auto swap counts the 7-day limit and honours atPercent", () => {
+	const h = home(["jobbi", "naia"], "jobbi");
+	assert.equal(autoSwap(agentDir({ jobbi: { ...five(1), seven_day: { utilization: 99, resets_at: LATER } } }), h, NOW)?.name, "naia");
+	assert.equal(autoSwap(agentDir({ naia: five(80) }, { accounts: ["jobbi@x.no", "naia@x.no"], atPercent: 80 }), h, NOW)?.name, "jobbi");
+});
+
+test("auto swap stays when the other account is full too, until that one's window has reset", () => {
+	const h = home(["jobbi", "naia"], "jobbi");
+	assert.equal(autoSwap(agentDir({ jobbi: five(99), naia: five(98) }), h, NOW), undefined);
+	assert.equal(autoSwap(agentDir({ jobbi: five(99), naia: five(100, EARLIER) }), h, NOW)?.name, "naia");
+});
+
+test("auto swap never leaves or picks an account that is not listed, and is off without the setting", () => {
+	const h = home(["itf", "jobbi", "naia"], "itf");
+	assert.equal(autoSwap(agentDir({ itf: five(100) }), h, NOW), undefined);
+	switchProfile("jobbi", h);
+	assert.equal(autoSwap(agentDir({ jobbi: five(100) }, { accounts: ["jobbi@x.no"] }), h, NOW), undefined);
+	assert.equal(autoSwap(agentDir({ jobbi: five(100) }, null), h, NOW), undefined);
+	assert.equal(autoSwap(tmpDir("claude-account-none-"), h, NOW), undefined);
+	assert.equal(active(h), "jobbi");
+});
+
+/** The extension on a fake Pi: `tick` is the minute check. */
+function loaded(h: string, dir: string, provider = "claude-bridge") {
+	const handlers: Record<string, (event: unknown, ctx: unknown) => void> = {};
+	const emitted: string[] = [];
+	const t = fakeCtx();
+	const pi = {
+		registerCommand: () => {},
+		on: (name: string, handler: (event: unknown, ctx: unknown) => void) => (handlers[name] = handler),
+		events: { emit: (name: string) => emitted.push(name) },
+	};
+	let tick = () => {};
+	let stopped = 0;
+	claudeAccount(pi as never, {
+		home: h,
+		agentDir: dir,
+		every: (fn) => {
+			tick = fn;
+			return () => stopped++;
+		},
+	});
+	handlers.session_start({}, { ...t.ctx, model: { provider } });
+	return { ...t, emitted, tick: () => tick(), stop: () => handlers.session_shutdown({}, {}), stopped: () => stopped };
+}
+const full = () => agentDir({ jobbi: { five_hour: { utilization: 98, resets_at: new Date(Date.now() + 3_600_000).toISOString() } } });
+
+test("the minute check swaps without a reload, says so and announces the switch once", () => {
+	const h = home(["jobbi", "naia"], "jobbi");
+	const s = loaded(h, full());
+	s.tick();
+	s.tick();
+	assert.equal(active(h), "naia");
+	assert.deepEqual(s.notes, [["Claude usage limit near: switched to naia@x.no", "info"]]);
+	assert.deepEqual(s.emitted, ["pibbi:account-switched"]);
+	assert.equal(s.reloads(), 0);
+	s.stop();
+	assert.equal(s.stopped(), 1);
+});
+
+test("a switch made by another session is announced too, but not to a session on another provider", () => {
+	const h = home(["jobbi", "naia"], "jobbi");
+	const same = loaded(h, agentDir({}));
+	const other = loaded(h, full(), "other");
+	other.tick();
+	assert.equal(active(h), "jobbi");
+	switchProfile("naia", h);
+	same.tick();
+	other.tick();
+	assert.deepEqual(same.emitted, ["pibbi:account-switched"]);
+	assert.deepEqual(same.notes, []);
+	assert.deepEqual(other.emitted, []);
+});
+
+test("a broken settings file warns once instead of crashing the session", () => {
+	const dir = tmpDir("claude-account-bad-");
+	writeFileSync(join(dir, "settings.json"), "{");
+	const s = loaded(home(["jobbi"], "jobbi"), dir);
+	s.tick();
+	s.tick();
+	assert.equal(s.notes.length, 1);
+	assert.match(s.notes[0][0], /^Account auto-swap: /);
+	assert.equal(s.notes[0][1], "warning");
 });
