@@ -149,9 +149,6 @@ func (m *Model) nilssonTeller() (string, func(context.Context, string) error) {
 // askerTeller is teller for the session in the tab the waiting item w names; nil
 // when no session on the board has that tab.
 func (m *Model) askerTeller(w nilsson.Waiting) (string, func(context.Context, string) error) {
-	if m.ov.doc == nil {
-		return "", nil
-	}
 	t, _ := m.waitTab(w)
 	if t == nil {
 		t = &nilsson.Tab{Label: w.Tab}

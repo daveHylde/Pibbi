@@ -674,6 +674,22 @@ func TestDashAnswerInboxes(t *testing.T) {
 	}
 }
 
+// An answer the session did not get is not passed on to herr-nilsson as sent.
+func TestDashAnswerNotDelivered(t *testing.T) {
+	m, _, h := overviewTest(t)
+	h.fail = "agent prompt kid-a"
+	selectRow(t, m, "approve the schema")
+	key(t, m, "a")
+	key(t, m, "yes")
+	key(t, m, "ctrl+s")
+	if h.has("agent prompt herr-nilsson-r user answers") {
+		t.Errorf("herr-nilsson was told: %v", h.calls)
+	}
+	if s := screenText(m); !strings.Contains(s, "herdr failed") {
+		t.Errorf("the failure is not shown:\n%s", s)
+	}
+}
+
 // With inboxes claimed, M lands in herr-nilsson's and x's note in the owning
 // kid's: nothing is typed into a pane where the user may be writing.
 func TestDashMessageInboxes(t *testing.T) {

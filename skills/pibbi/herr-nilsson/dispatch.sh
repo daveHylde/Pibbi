@@ -81,7 +81,7 @@ tell() {
 
 kickoff() { # kickoff N: the brief of spec N's implementation session
   local name="spec$1-owner" orders=${decisions%.decisions.json}.orders.md
-  printf '%s' "/implement-spec $1 — started by the dispatcher for $notify: first read the standing orders in $orders if it exists (its rules bind you; read it again before you queue a merge), then run $mail claim $name, your inbox; you report to $notify with $mail send $notify 'from $name: …'; never ask the user. Past ~130k context Pibbi's inbox extension prompts you: hand off to a fresh session at your next natural stop (RESUME.md); a ticket subagent past it returns at its next natural stop with what is left, and a fresh one takes that over. Review once, with verify_gate: no review subagent per ticket or per fix"
+  printf '%s' "/implement-spec $1 — started by the dispatcher for $notify: first read the standing orders in $orders if it exists (its rules bind you; read it again before you queue a merge), then run $mail claim $name, your inbox; you report to $notify with $mail send $notify 'from $name: …'; decide: is for what $notify can settle, a decision that is the user's you open yourself as a card (ask_user_question) in your own tab, mailing waiting: first; never notify the user. Past ~130k context Pibbi's inbox extension prompts you: hand off to a fresh session at your next natural stop (RESUME.md); a ticket subagent past it returns at its next natural stop with what is left, and a fresh one takes that over. Review once, with verify_gate: no review subagent per ticket or per fix"
 }
 
 start() { # start N WS LABEL: tab LABEL, agent and kickoff for spec N's session in workspace WS; 0 on success, else mails why
