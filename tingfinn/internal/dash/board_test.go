@@ -392,3 +392,17 @@ func TestUpcomingRowsEdges(t *testing.T) {
 		t.Errorf("issues: %d %d %d", b.rows[1].issue, b.rows[2].issue, b.rows[3].issue)
 	}
 }
+
+// The 5h meter turns red where capacity.sh holds by default: at 100 % used, not before.
+func TestUsageMeterColour(t *testing.T) {
+	old := lipgloss.ColorProfile()
+	defer lipgloss.SetColorProfile(old)
+	lipgloss.SetColorProfile(termenv.ANSI)
+	m, _, _ := overviewTest(t)
+	for usage, st := range map[string]lipgloss.Style{"79%": okSt, "80%": warnSt, "99%": warnSt, "100%": errSt} {
+		withCapacity(t, m, "heavy 0/2 busy, 0 waiting · usage window "+usage+" · verdict: go", false, nil)
+		if card := strings.Join(m.capacityCard(), "\n"); !strings.Contains(card, st.Render(usage)) {
+			t.Errorf("5h meter at %s has the wrong colour:\n%q", usage, card)
+		}
+	}
+}

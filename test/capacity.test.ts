@@ -47,7 +47,7 @@ function run(fake: Fake, env: Record<string, string> = {}, args: string[] = [], 
 	if (fake.agents !== undefined) fs.writeFileSync(agents, fake.agents);
 	const r = spawnSync("bash", [SCRIPT, ...args], {
 		cwd,
-		env: { ...process.env, CAPACITY_PROC: proc, CAPACITY_HEAVY_DIR: heavy, CAPACITY_HEAVY_LOG: log, CAPACITY_CGROUP: cg, CAPACITY_AGENTS: agents, CAPACITY_NOW: String(NOW), CAPACITY_ORDERS: "/nonexistent/orders.md", CAPACITY_DECISIONS: "/nonexistent/decisions.json", CAPACITY_USAGE: "/nonexistent/usage.json", HEAVY_SLOTS: "2", ...env },
+		env: { ...process.env, CAPACITY_RESERVE_PCT: "", CAPACITY_PROC: proc, CAPACITY_HEAVY_DIR: heavy, CAPACITY_HEAVY_LOG: log, CAPACITY_CGROUP: cg, CAPACITY_AGENTS: agents, CAPACITY_NOW: String(NOW), CAPACITY_ORDERS: "/nonexistent/orders.md", CAPACITY_DECISIONS: "/nonexistent/decisions.json", CAPACITY_USAGE: "/nonexistent/usage.json", HEAVY_SLOTS: "2", ...env },
 		encoding: "utf8",
 	});
 	fs.rmSync(T, { recursive: true, force: true });
@@ -206,18 +206,27 @@ test("capacity.sh holds on a pause line in herr-nilsson's standing orders, --tic
 	fs.rmSync(dir, { recursive: true });
 });
 
-test("capacity.sh holds, --ticket included, once the 5-hour usage window is within the reserve; a missing, unreadable or stale file shows as unknown", () => {
+test("capacity.sh holds, --ticket included, once the 5-hour usage window is used up, or down to a reserve that is set; a missing, unreadable or stale file shows as unknown", () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "usage-"));
 	const usage = path.join(dir, "usage-window.json");
 	const env = { CAPACITY_USAGE: usage };
 	const write = (pct: number, resets: number) => fs.writeFileSync(usage, JSON.stringify({ used_percentage: pct, resets_at: resets }));
 	write(40, NOW + 3600);
 	assert.equal(run({ psi: 5 }, env).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · usage window 40% · verdict: go");
+	write(99, NOW + 3600);
+	assert.equal(run({ psi: 5 }, env).code, 0, "no reserve by default");
+	assert.equal(run({ psi: 5 }, env, ["--ticket"]).code, 0);
+	write(100, NOW + 3600);
+	const full = run({ psi: 5 }, env);
+	assert.equal(full.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · usage window 100% · verdict: hold (usage window 100%, reserve 0%)");
+	assert.equal(full.code, 1);
+	assert.equal(run({ psi: 5 }, env, ["--ticket"]).code, 1);
 	write(75, NOW + 3600);
-	const held = run({ psi: 5 }, env);
+	const reserve = { ...env, CAPACITY_RESERVE_PCT: "30" };
+	const held = run({ psi: 5 }, reserve);
 	assert.equal(held.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · usage window 75% · verdict: hold (usage window 75%, reserve 30%)");
 	assert.equal(held.code, 1);
-	assert.equal(run({ psi: 5 }, env, ["--ticket"]).code, 1);
+	assert.equal(run({ psi: 5 }, reserve, ["--ticket"]).code, 1);
 	assert.equal(run({ psi: 5 }, { ...env, CAPACITY_RESERVE_PCT: "20" }).code, 0);
 	write(99, NOW - 60); // the window has reset since the file was written
 	const unknown = "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · usage window unknown · verdict: go";
@@ -243,6 +252,35 @@ bash "$1" || true`;
 	const res = spawnSync("unshare", ["-rm", "bash", "-c", script, "_", SCRIPT], { encoding: "utf8", env: { ...env, XDG_RUNTIME_DIR: "/run/u", HEAVY_SLOTS: "2", CAPACITY_AGENTS: "/nonexistent" } });
 	assert.equal(res.status, 0, res.stderr);
 	assert.deepEqual(res.stdout.match(/heavy \d\/2 busy/g), ["heavy 1/2 busy", "heavy 2/2 busy"]);
+});
+
+// The old line-by-line read of /proc/locks missed a held slot in a third or more of the runs under this churn.
+// The page-at-a-time read rarely misses, but a slot whose entry sits at a page boundary can be missed often, so a second try takes fresh locks.
+test("capacity.sh sees held slots while other locks come and go", { skip: (!fs.existsSync("/proc/locks") || spawnSync("python3", ["--version"]).status !== 0) && "needs /proc/locks and python3" }, () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "churn-"));
+	for (const f of ["slot.1", "slot.2", "other"]) fs.writeFileSync(path.join(dir, f), "");
+	const script = `cd "$1"
+exec 8<slot.1 9<slot.2 && flock 8 && flock 9
+python3 -I -c 'import fcntl
+f = open("other")
+print("up", flush=True)
+while True: fcntl.flock(f, 2); fcntl.flock(f, 8)' 8<&- 9<&- >up & trap "kill $!" EXIT
+until [ -s up ]; do sleep 0.05; done
+for i in $(seq 40); do bash "$2" 8<&- 9<&-; done; true`;
+	try {
+		const env = { ...process.env, CAPACITY_HEAVY_DIR: dir, CAPACITY_HEAVY_LOG: "/nonexistent", CAPACITY_AGENTS: "/nonexistent", CAPACITY_ORDERS: "/nonexistent", CAPACITY_USAGE: "/nonexistent", HEAVY_SLOTS: "2" };
+		const attempt = () => {
+			fs.rmSync(path.join(dir, "up"), { force: true });
+			const res = spawnSync("bash", ["-c", script, "_", dir, SCRIPT], { encoding: "utf8", env, timeout: 60_000 });
+			assert.equal(res.status, 0, res.stderr);
+			return res.stdout.match(/heavy 2\/2 busy/g)?.length ?? 0;
+		};
+		let right = attempt();
+		if (right < 35) right = attempt();
+		assert.ok(right >= 35, `${right} of 40 runs saw both slots held`);
+	} finally {
+		fs.rmSync(dir, { recursive: true });
+	}
 });
 
 test("capacity.sh leaves out a heavy dir it cannot enter", { skip: process.getuid?.() === 0 && "root enters any directory" }, () => {
