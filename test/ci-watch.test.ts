@@ -393,6 +393,15 @@ test("ci-watch.sh --wait counts its gh calls in the time it waits, hung ones inc
 	assert.ok(short.elapsed <= 40, `took ${short.elapsed}s`);
 });
 
+test("ci-watch.sh superseded by a newer watch of the PR writes no result and sends no mail", () => {
+	const r = run("newer ok", "w1:p3");
+	assert.deepEqual([r.status, r.exit, r.head, r.err], [0, "0", "abc123", ""]);
+	assert.deepEqual(r.box("ci-w1_p4"), ["ci #7: green"]);
+	assert.deepEqual(r.box("ci-w1_p3"), []);
+	// No scratch file of either is left behind.
+	assert.deepEqual(r.files, ["ci-7.err", "ci-7.exit", "ci-7.head", "ci-7.pid"]);
+});
+
 test("ci-watch.sh is executable", () => {
 	assert.ok(fs.statSync(SCRIPT).mode & 0o100);
 });
