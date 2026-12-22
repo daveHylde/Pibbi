@@ -2,8 +2,9 @@
 /**
  * One session's friction, read from Pibbi's usage stats file (`pibbi-stats.jsonl`),
  * for `/retro note` to write notes from: gate verdicts in order, reviewer findings,
- * tool errors with the commands that failed 3+ times, compactions and handoffs.
- * Clibbi prints the same lines from its own stats file, without Findings.
+ * tool errors with the commands that failed 3+ times and their latest error,
+ * compactions and handoffs.
+ * Clibbi prints the same lines from its own stats file, without Findings or errors.
  *
  *   friction-summary.ts [session id]   (default $PI_SESSION_ID)
  */
@@ -11,7 +12,7 @@ import { readFileSync } from "node:fs";
 
 import { statsFilePath } from "../extensions/usage-stats.ts";
 
-type Line = { session?: string; kind?: string; name?: string; detail?: string; findings?: Array<{ reviewer?: string; text?: string }> };
+type Line = { session?: string; kind?: string; name?: string; detail?: string; error?: string; findings?: Array<{ reviewer?: string; text?: string }> };
 
 const MAX_FINDING_LINES = 5;
 const MAX_FINDING_CHARS = 100;
@@ -43,11 +44,13 @@ export function frictionSummary(jsonl: string, session: string): string {
 
 	const errors = new Map<string, number>();
 	const failing = new Map<string, number>();
+	const reasons = new Map<string, string>();
 	for (const l of of("tool_error")) {
 		errors.set(String(l.name), (errors.get(String(l.name)) ?? 0) + 1);
 		if (l.detail) {
 			const key = `${l.name}\0${l.detail}`;
 			failing.set(key, (failing.get(key) ?? 0) + 1);
+			if (l.error) reasons.set(key, l.error);
 		}
 	}
 	for (const [key, n] of failing) if (n < REPEATED) failing.delete(key);
@@ -58,7 +61,7 @@ export function frictionSummary(jsonl: string, session: string): string {
 		`Findings: ${findings.length > 0 ? findings.length : "none"}`,
 		...findingLines,
 		`Tool errors: ${ranked(errors)}`,
-		`Failing 3+ times: ${ranked(failing, (key, n) => `${key.split("\0")[0]} ${n}× \`${key.split("\0")[1]}\``, "; ")}`,
+		`Failing 3+ times: ${ranked(failing, (key, n) => `${key.split("\0")[0]} ${n}× \`${key.split("\0")[1]}\`${reasons.has(key) ? ` → \`${reasons.get(key)}\`` : ""}`, "; ")}`,
 		`Compactions: ${of("compaction").length}`,
 		`Handoffs: ${of("handoff").length}`,
 	].join("\n");

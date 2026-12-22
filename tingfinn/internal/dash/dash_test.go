@@ -590,15 +590,16 @@ func inboxHolds(t *testing.T, box, want string) {
 }
 
 // The user talks to herr-nilsson only: M goes to herr-nilsson, and N is gone.
-// With no row selected the message goes as typed; without an inbox, through herdr.
+// With no row selected the message goes as typed, with how to reply.
 func TestDashMessageGoesToHerrNilssonOnly(t *testing.T) {
 	m, _, h := overviewTest(t)
+	hn := claimBox(t, "herr-nilsson-r")
 	m.cur = -1
 	key(t, m, "M")
 	key(t, m, "hi boss")
 	key(t, m, "ctrl+s")
-	if !h.has("agent prompt herr-nilsson-r hi boss") {
-		t.Errorf("M did not reach herr-nilsson: %v", h.calls)
+	if got := inbox(t, hn); !strings.HasPrefix(got, "hi boss\n\n(board message 1 ") || h.has("agent prompt") {
+		t.Errorf("M did not reach herr-nilsson's inbox: %q %v", got, h.calls)
 	}
 	m.cur = -1
 	key(t, m, "N")
@@ -608,9 +609,12 @@ func TestDashMessageGoesToHerrNilssonOnly(t *testing.T) {
 }
 
 // M names the selected row, so herr-nilsson knows which task the user asks
-// about without the user retyping it; a answers go to herr-nilsson too.
+// about without the user retyping it. An a answer goes to the session whose tab
+// the item names, and herr-nilsson is told; to herr-nilsson alone when no
+// session has that tab.
 func TestDashMessageAboutRow(t *testing.T) {
 	m, _, h := overviewTest(t)
+	hn := claimBox(t, "herr-nilsson-r")
 	selectRow(t, m, "#43 CI ✗")
 	key(t, m, "M")
 	if s := screenText(m); !strings.Contains(s, "Message herr-nilsson-r about PR #43") {
@@ -618,22 +622,139 @@ func TestDashMessageAboutRow(t *testing.T) {
 	}
 	key(t, m, "why red?")
 	key(t, m, "ctrl+s")
-	if !h.has("agent prompt herr-nilsson-r user about PR #43 (▶ #5 Overview tab ●○○ 1/3 ● kid-a [2] #43 CI ✗ with you: approve the schema)\n\nwhy red?") {
-		t.Errorf("M on a PR row did not send the PR's reference: %v", h.calls)
+	if got := inbox(t, hn); !strings.HasPrefix(got, "user about PR #43 (▶ #5 Overview tab ●○○ 1/3 ● kid-a [2] #43 CI ✗ with you: approve the schema)\n\nwhy red?\n\n") {
+		t.Errorf("M on a PR row did not send the PR's reference: %q", got)
 	}
 	selectRow(t, m, "approve the schema")
 	key(t, m, "M")
 	key(t, m, "which schema?")
 	key(t, m, "ctrl+s")
-	if !h.has("agent prompt herr-nilsson-r user about waiting item ▶ kid-a (approve the schema)\n\nwhich schema?") {
-		t.Errorf("M on a waiting item did not send its reference: %v", h.calls)
+	if got := inbox(t, hn); !strings.HasPrefix(got, "user about waiting item ▶ kid-a (approve the schema)\n\nwhich schema?\n\n") {
+		t.Errorf("M on a waiting item did not send its reference: %q", got)
+	}
+	// Without an inbox, a goes through herdr.
+	if err := os.RemoveAll(hn); err != nil {
+		t.Fatal(err)
 	}
 	selectRow(t, m, "approve the schema")
 	key(t, m, "a")
 	key(t, m, "yes")
 	key(t, m, "ctrl+s")
-	if !h.has("agent prompt herr-nilsson-r user answers ▶ kid-a: approve the schema\n\nyes") {
-		t.Errorf("a did not reach herr-nilsson: %v", h.calls)
+	for _, want := range []string{
+		"agent prompt kid-a user answers ▶ kid-a: approve the schema\n\nyes",
+		"agent prompt herr-nilsson-r user answers ▶ kid-a: approve the schema (also sent to kid-a)\n\nyes",
+	} {
+		if !h.has(want) {
+			t.Errorf("a did not send %q: %v", want, h.calls)
+		}
+	}
+	if s := screenText(m); !strings.Contains(s, "answer sent to kid-a and herr-nilsson-r") {
+		t.Errorf("a does not say where it went:\n%s", s)
+	}
+	m.ov.doc.Waiting = []nilsson.Waiting{{Tab: "you: rotate keys", What: "rotate now?"}}
+	m.ovRebuild()
+	selectRow(t, m, "rotate now?")
+	key(t, m, "a")
+	key(t, m, "no")
+	key(t, m, "ctrl+s")
+	if !h.has("agent prompt herr-nilsson-r user answers ▶ you: rotate keys: rotate now?\n\nno") {
+		t.Errorf("a on a tab no session has did not reach herr-nilsson: %v", h.calls)
+	}
+}
+
+// The answer to another session's item lands in its inbox, and herr-nilsson's
+// copy in his.
+func TestDashAnswerInboxes(t *testing.T) {
+	m, _, h := overviewTest(t)
+	kid, hn := claimBox(t, "kid-a"), claimBox(t, "herr-nilsson-r")
+	selectRow(t, m, "approve the schema")
+	key(t, m, "a")
+	key(t, m, "yes")
+	key(t, m, "ctrl+s")
+	inboxHolds(t, kid, "user answers ▶ kid-a: approve the schema\n\nyes")
+	inboxHolds(t, hn, "user answers ▶ kid-a: approve the schema (also sent to kid-a)\n\nyes")
+	for _, c := range h.calls {
+		if strings.HasPrefix(c, "agent prompt") {
+			t.Errorf("typed into a pane: %s", c)
+		}
+	}
+}
+
+// An answer the session did not get still reaches herr-nilsson, and both he and
+// the status line say the session did not get it.
+func TestDashAnswerNotDelivered(t *testing.T) {
+	m, _, h := overviewTest(t)
+	h.fail = "agent prompt kid-a"
+	selectRow(t, m, "approve the schema")
+	key(t, m, "a")
+	key(t, m, "yes")
+	key(t, m, "ctrl+s")
+	want := "agent prompt herr-nilsson-r user answers ▶ kid-a: approve the schema (kid-a did NOT get it: herdr failed)\n\nyes"
+	if !h.has(want) {
+		t.Errorf("herr-nilsson was not told %q: %v", want, h.calls)
+	}
+	if s := screenText(m); !strings.Contains(s, "kid-a did not get your answer (herdr failed); sent to herr-nilsson-r") {
+		t.Errorf("the status does not say so:\n%s", s)
+	}
+	if m.modal != nil {
+		t.Errorf("a box is open after herr-nilsson got the answer")
+	}
+}
+
+// An answer only the session got opens no box: sending again would give it twice.
+func TestDashAnswerOnlyTheAskerGot(t *testing.T) {
+	m, _, h := overviewTest(t)
+	h.fail = "agent prompt herr-nilsson-r"
+	selectRow(t, m, "approve the schema")
+	key(t, m, "a")
+	key(t, m, "yes")
+	key(t, m, "ctrl+s")
+	if s := screenText(m); !strings.Contains(s, "answer sent to kid-a; herr-nilsson-r did not get it (herdr failed)") {
+		t.Errorf("the status does not say so:\n%s", s)
+	}
+	if m.modal != nil {
+		t.Errorf("a box is open after kid-a got the answer")
+	}
+}
+
+// An answer nobody got comes back in its box, as a message M could not send does.
+func TestDashAnswerNobodyGot(t *testing.T) {
+	m, _, h := overviewTest(t)
+	h.fail = "agent prompt"
+	selectRow(t, m, "approve the schema")
+	key(t, m, "a")
+	key(t, m, "keep this text")
+	key(t, m, "ctrl+s")
+	s := screenText(m)
+	for _, want := range []string{"Answer: approve the schema", "keep this text", "herdr failed"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q:\n%s", want, s)
+		}
+	}
+	if m.busy != 0 {
+		t.Errorf("busy = %d", m.busy)
+	}
+}
+
+// Another box opened while the answer was on its way is left alone; the answer's
+// box comes back once it closed.
+func TestDashAnswerNobodyGotWaitsForTheOpenBox(t *testing.T) {
+	m, _, h := overviewTest(t)
+	h.fail = "agent prompt"
+	selectRow(t, m, "approve the schema")
+	key(t, m, "a")
+	key(t, m, "keep this text")
+	_, send := m.Update(tea.KeyMsg{Type: tea.KeyCtrlS})
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("M")})
+	other := m.modal
+	_, again := m.Update(send())
+	if m.modal != other {
+		t.Fatalf("the open box was replaced:\n%s", screenText(m))
+	}
+	m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m.Update(again()) // the timer drive would skip
+	if s := screenText(m); !strings.Contains(s, "keep this text") {
+		t.Errorf("the answer is lost:\n%s", s)
 	}
 }
 
@@ -655,7 +776,9 @@ func TestDashMessageInboxes(t *testing.T) {
 		t.Errorf("a message was typed into a pane: %v", h.calls)
 	}
 	inboxHolds(t, kid, "user: pulled #42 off the train (auto-merge off); it is back with you")
-	inboxHolds(t, hn, "to the boss")
+	if got := inbox(t, hn); !strings.HasPrefix(got, "to the boss\n\n(board message 1 ") {
+		t.Errorf("M's inbox message = %q", got)
+	}
 }
 
 // A PR nobody on the board files holds is dangling, in red; one a kid,
@@ -812,59 +935,6 @@ func TestSnapshot(t *testing.T) {
 	}
 }
 
-// The board re-pings only about the top waiting item, every Remind, never
-// twice a minute, and never with Remind 0.
-func TestReminder(t *testing.T) {
-	var r reminder
-	t0 := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
-	every := 2 * time.Hour
-	if r.due("a", t0, t0.Add(time.Hour), every) {
-		t.Error("pinged before the interval")
-	}
-	if !r.due("a", t0, t0.Add(2*time.Hour), every) {
-		t.Error("no ping after the interval")
-	}
-	if r.due("a", t0, t0.Add(3*time.Hour), every) {
-		t.Error("pinged again before the next interval")
-	}
-	if !r.due("b", t0.Add(-5*time.Hour), t0.Add(2*time.Hour+2*time.Minute), every) {
-		t.Error("a new top item long waiting was not pinged")
-	}
-	if r.due("c", t0.Add(-5*time.Hour), t0.Add(2*time.Hour+2*time.Minute+30*time.Second), every) {
-		t.Error("two pings within a minute")
-	}
-	if r.due("c", time.Time{}, t0.Add(10*time.Hour), 0) || r.due("", t0, t0.Add(10*time.Hour), every) {
-		t.Error("pinged with remind off or nothing waiting")
-	}
-}
-
-func TestDashRemindsTopItemAtHerrNilssonsPane(t *testing.T) {
-	m, _, h := overviewTest(t)
-	now := time.Now()
-	m.now = func() time.Time { return now }
-	m.ov.doc.Waiting = []nilsson.Waiting{{Tab: "kid-a", What: "approve the schema", Since: now.Add(-3 * time.Hour)},
-		{Tab: "kid-b", What: "second thing", Since: now.Add(-9 * time.Hour)}}
-	drive(t, m, m.remindCmd())
-	if !h.has("notification show herr-nilsson-r: waiting on you --body approve the schema · go to herr-nilsson-r's pane --sound request") {
-		t.Errorf("no reminder about the top item: %v", h.calls)
-	}
-	drive(t, m, m.remindCmd())
-	n := 0
-	for _, c := range h.calls {
-		if strings.HasPrefix(c, "notification show") {
-			n++
-		}
-	}
-	if n != 1 || h.has("notification show herr-nilsson-r: waiting on you --body second thing") {
-		t.Errorf("reminded more than the top item once: %v", h.calls)
-	}
-	m.Remind = 0
-	now = now.Add(5 * time.Hour)
-	if m.remindCmd() != nil {
-		t.Error("reminded with remind off")
-	}
-}
-
 func TestDashHelpListsActions(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	key(t, m, "?")
@@ -972,6 +1042,8 @@ func key(t *testing.T, m *Model, k string) {
 		msg = tea.KeyMsg{Type: tea.KeyEnter}
 	case "esc":
 		msg = tea.KeyMsg{Type: tea.KeyEsc}
+	case "tab":
+		msg = tea.KeyMsg{Type: tea.KeyTab}
 	case "ctrl+s":
 		msg = tea.KeyMsg{Type: tea.KeyCtrlS}
 	case "up":

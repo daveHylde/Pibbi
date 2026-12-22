@@ -115,7 +115,9 @@ and Pibbi leaves it alone.
   on them.
 - **Optional, for `/herr-nilsson`'s work board:** Go 1.24 or newer. The first
   `/herr-nilsson` builds `tingfinn` with it; without Go herr-nilsson runs without
-  tingfinn, the board, and with it the merge train and the dispatcher.
+  tingfinn, the board, and with it the merge train and the dispatcher, which
+  also adds open issues to the repo's GitHub project and asks for missing
+  Priorities in one card a day.
 - **Optional, for [copy-last](#copy-last):** one clipboard tool — `wl-copy`
   (Wayland), `xclip` (X11), `termux-clipboard-set` (Termux); macOS and WSL have
   one built in. Pibbi picks whichever fits your session and never installs it.
@@ -208,7 +210,7 @@ one line. Your own `AGENTS.md` need hold only personal rules.
 | Id | Section tag | Rule |
 | --- | --- | --- |
 | `worktree-changes` | `pibbi_worktree_changes` | Change repos only in a worktree on its own branch, through the repo's worktree tool (e.g. `wt`); the primary checkout stays clean. After a merge to main, a repo's local binary is rebuilt from the main checkout. |
-| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. On a usage-limit or rate-limit error, stop, report the reset time and never retry. |
+| `process-waits` | `pibbi_process_waits` | Wait only on processes you started — capture the PID at launch and `wait $pid`; never `pgrep -f`/`pkill -f` a pattern, since other sessions share the machine. On a usage-limit or rate-limit error, stop, report the reset time and never retry; resume on your word or tingfinn's reset message. |
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; a skill's markdown question format (grilling's `❓ Q1 … ➡️`) becomes one card per question, recommended answer first; offer `grill-me`/`grill-with-docs` only when the task is unclear; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ says where the session stands and suggests the agent's next step as a command you could send (`PR merged — next /retro`), never a task for you. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch each subagent on the least capable tier that fits — cheap for routine work, standard for tickets, strong for design, hard bugs and review; a tier the active profile sets is passed as the dispatch's model (the rule lists them), an unset one inherits the session; pin another model only when the task demands that exact model. |
@@ -770,7 +772,10 @@ shown only until the first report after a compaction).
 | 100k | yellow |
 | 125k | red |
 
-The extension starts the 150k compaction once a run settles, never mid-run.
+herr-nilsson's pane (it reads a `herr-nilsson-<repo>` mailbox) compacts at 80k,
+with the colours scaled to match: what it needs is in files it re-reads.
+
+The extension starts the compaction once a run settles, never mid-run.
 Pi's own `window − compaction.reserveTokens` point still applies when it is
 lower, so leave `reserveTokens` at its default. Headless sessions (subagents,
 workflows) get neither footer nor threshold compaction.
@@ -906,6 +911,17 @@ this pane and its tab take the name as their label.
 
 Subagents, workflows and `pi -p` runs are left alone.
 
+### herr-nilsson never blocks
+
+In a pane that claimed a `herr-nilsson-<repo>` inbox,
+`extensions/herr-nilsson-guard.ts` refuses question cards, waiting on a subagent
+and `edit`/`write` outside `~/.pi/agent/herr-nilsson/`, and stops a bash command
+after 30 seconds, whatever timeout it asked for. He only orchestrates: long
+steps run in the background and mail him, other work goes to a subagent or a new
+session. After an `edit` or `write` of his ledger or standing orders, the result
+says what `pages.sh check` finds wrong with them. Other panes and his subagents
+are untouched; files a bash command writes are not checked.
+
 ### Session inboxes
 
 `herdr agent prompt` types a message into the target pane's input field, so a
@@ -921,10 +937,22 @@ target has no inbox falls back to `herdr agent prompt`.
 
 No model turn polls, and an idle pane is never woken: only mail starts a turn.
 After a compaction, a herr-nilsson pane gets a reminder with its mail to
-re-read its skill and the ledger; other sessions get none.
+re-read its skill, the standing orders and the ledger; other sessions get none.
+Each fits in one read. The skill is a short core that says when to read each of
+the parts beside it. The ledger and the orders are at most 8 KB each, a rule at
+most 500 bytes, and a temporary rule ends in `(until YYYY-MM-DD)` or
+`(until YYYY-MM-DD, or <event>)`. `skills/pibbi/herr-nilsson/pages.sh check
+<board base>` reports what breaks a limit and each rule past its end date
+(`<board base>` is `~/.pi/agent/herr-nilsson/<owner_repo>`); it runs after each
+edit of either file and with the reminder. `pages.sh put <board base>
+ledger|orders <draft>` replaces one with a shorter text, moving every line it
+drops to an archive beside it first (`<owner_repo>.archive.md`,
+`<owner_repo>.orders.archive.md`), which is searched, never read whole.
 herr-nilsson's rules and pauses live in a standing orders file
 (`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that `capacity.sh`, and with
-it the dispatcher, holds on (`- pause:`), so a pause needs no mail. The
+it the dispatcher, holds on (`- pause:`), so a pause needs no mail. A spec you
+grilled starts by itself, in Priority order; `- hold-spec: #<n> <why>` there
+holds that one. The
 dispatcher tells each session it starts or restarts to read it first.
 `skills/pibbi/herr-nilsson/ci-watch.sh <pr>` waits for the checks of the PR's
 current head in the background (green only once every check and run on it has
@@ -937,8 +965,8 @@ count).
 
 Pi refuses any prompt while it compacts, so mail waits in the mailbox until the
 compaction ends. A compaction may also drop the long skill text these sessions
-started from: after each one, a herr-nilsson pane is told to re-read its skill
-and the repo's ledger before it continues.
+started from: after each one, a herr-nilsson pane is told to re-read its skill,
+the standing orders and the repo's ledger before it continues.
 
 herr-nilsson has no handoff point: a long run compacts, and the reminder above
 brings it back. An implementation session reporting to herr-nilsson (its branch
@@ -979,11 +1007,15 @@ verify-gate verdicts, `task_done` outcomes (a verdict, `no diff`, or `gate off`)
 edit/write calls each finished subagent made (`subagent_writes`, with a count).
 A failed write is dropped; recording never blocks a tool call.
 
-Two exceptions to "no content". A `tool_error` line carries `detail`: the
+Two exceptions to "no content". A `tool_error` line carries `detail`, the
 first 100 characters of the failing call's command (else its first string
-input, such as a path, else the input as JSON), so `/retro note`'s friction
-summary can name a command that failed three or more times. Common secret
-shapes are masked with `***` before the cut, with the same list as Clibbi:
+input, such as a path, else the input as JSON), and `error`, the last 100
+characters of its result, where the reason usually is, so `/retro note`'s friction
+summary can name a command that failed three or more times, and why. A command's
+leading environment prefix (`export X=…;`, `env X=…`, `X=… cmd`) is left out of
+`detail`; it stays when it cannot be parsed safely (such as a `$(…)` value) and
+when it is a shell variable set on its own (`d=/tmp; …`). Common secret
+shapes in both are masked with `***` before the cut and the removal, with the same list as Clibbi:
 `Bearer <x>`; the value after `…TOKEN=`, `…PASSWORD=`, `…SECRET=` or `…KEY=`
 (any case); `-p<x>` and `--password <x>`, a quoted value whole; strings starting `ghp_`, `gho_`,
 `ghs_`, `github_pat_`, `sk-` or `xox`; and the password in `user:pass@` URLs. And every verify-gate round whose reviewers
@@ -1205,14 +1237,14 @@ label, so triage and agent queues skip them.
 - `/retro note` first prints the session's friction
   summary from the usage stats (`scripts/friction-summary.ts`, about ten lines:
   gate verdicts in order, reviewer findings, tool errors with the commands that
-  failed 3+ times, compactions, handoffs; Clibbi prints the same lines without
-  findings). It then checks Hermes' failure memory: today's `failure` entries
+  failed 3+ times and their latest error, compactions, handoffs; Clibbi prints
+  the same lines without findings or errors). It then checks Hermes' failure memory: today's `failure` entries
   for the repo and global ones, plus a `memory_search` per snag. It lists the
   repo's open notes; a matching title gets a dated evidence comment and its
   `Seen` bumped, an open issue on the same snag gets the evidence instead,
   otherwise it opens a new note. No transcript reread, no card,
   no code, no PR, no other issue.
-- `/retro` (or `/retro flush`) is the real retro, run only by hand, over the
+- `/retro` (or `/retro flush`) is the retro you run by hand, over the
   current repo's open notes; `/retro all` runs it over every open note under
   you and your orgs. It turns repeated reviewer findings and failure-memory entries
   since the last flush into notes (the cutoff is per repo and per machine, in
@@ -1221,6 +1253,27 @@ label, so triage and agent queues skip them.
   in rounds (build, reword, drop or mark big) and builds every confirmed note:
   one PR per repo via `/shippediduda` whose `Fixes` lines close the notes on
   merge, dotfiles as one commit on `main`. Dropped notes close as not planned.
+
+With herr-nilsson's dispatcher running, a retro also starts by itself
+(`scripts/retro-check.ts`). Each round it looks, without a model, for new
+friction in the usage stats: the same `bash` error twice (red tests, searches
+without matches, aborted commands and timeouts are none), or, looked at hourly,
+five failed gate rounds in one session. At most one run a day, and only when the
+capacity check allows: Sonnet proposes a change, Opus challenges its cause, size
+and duplicates, at most two rounds, on the active profile's provider. An agreed
+suggestion reaches you as one yes or no card (`retro-card.md`); a yes makes a
+`ready-for-agent` issue in one of your repos under `~/repos`, which herr-nilsson
+puts on the plan. A no returns only when two more sessions hit the problem.
+
+Seven days after a merged PR closed that issue, the script counts the suggestion's
+friction again, by the same rule, in the seven days before and after the merge, and
+compares it per tool call, so a quiet week is no improvement. The result is one
+comment on the issue: helped, did not help, or too little data. Too little is a week
+with fewer than 1000 tool calls, friction seen fewer than twice in the week before,
+or statistics on this machine that do not reach back that far; it is final, since
+both weeks are past. An issue closed without a merged PR is not measured. A change
+that did not help returns on the same card as a suggestion to undo or rework it,
+once; that one is measured too, but suggests nothing further.
 
 Set `"pibbi": { "retroNotes": true }` to have sessions sweep their notes once,
 when the goal is done or before a handoff (the `retro-notes` core rule). Off, no rule is injected and both modes still work by

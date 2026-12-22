@@ -1,5 +1,5 @@
 /**
- * Every skill a SKILL.md names (as `name` or `/name` in backticks) must be
+ * Every skill a skill's Markdown (SKILL.md and the files beside it) names (as `name` or `/name` in backticks) must be
  * shipped by each role that ships the naming skill: a role that lacks the named
  * skill sends the agent to something it cannot load.
  */
@@ -44,7 +44,9 @@ function shippedSkills(): Skill[] {
 			if (!dir.isDirectory()) continue;
 			let text: string;
 			try {
-				text = readFileSync(path.join(SKILLS, suite.name, dir.name, "SKILL.md"), "utf8");
+				const at = path.join(SKILLS, suite.name, dir.name);
+				text = readFileSync(path.join(at, "SKILL.md"), "utf8");
+				for (const part of readdirSync(at)) if (part.endsWith(".md") && part !== "SKILL.md") text += `\n${readFileSync(path.join(at, part), "utf8")}`;
 			} catch {
 				continue;
 			}

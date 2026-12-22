@@ -50,8 +50,8 @@ type MergeMode struct {
 
 // Decisions is herr-nilsson's file: the run's goal, the merge mode, what waits
 // on the user, the plan, the sessions it adopted and the tabs the user marked theirs. herr-nilsson writes it,
-// except that tingfinn's t rewrites merge_mode (SetMergeMode); herr-nilsson
-// re-reads the file and keeps merge_mode whenever it rewrites it.
+// through the board commands, and tingfinn's t writes merge_mode (SetMergeMode);
+// every writer goes through EditDecisions' lock.
 type Decisions struct {
 	Version   int        `json:"version"`
 	Repo      string     `json:"repo"`
@@ -108,6 +108,7 @@ type Kid struct {
 	Name    string `json:"name"`              // herdr agent name
 	Role    string `json:"role,omitempty"`    // "implementation" or "spec"; "" for an adopted session
 	Branch  string `json:"branch,omitempty"`  // its branch
+	Repo    string `json:"repo,omitempty"`    // owner/name when its issue is another repo's
 	Machine string `json:"machine,omitempty"` // "" = this machine
 	Issue   int    `json:"issue,omitempty"`
 	Title   string `json:"title,omitempty"`
@@ -152,6 +153,7 @@ type Capacity struct {
 // Plan is work not yet started, in run order.
 type Plan struct {
 	Item         string   `json:"item"`
+	Short        string   `json:"short,omitempty"` // 1-3 words naming its session's tab (dispatch.sh)
 	ParallelWith []string `json:"parallel_with,omitempty"`
 }
 
@@ -181,6 +183,12 @@ func LoadBoard(decisions, sessions string) (Doc, error) {
 		d.SessionsMax = int(math.Floor(n))
 	}
 	d.Kids, d.Owners = ses.Kids, ses.Owners
+	for i := range d.Kids {
+		// Another repo's numbers would name this repo's issues and PRs on the board.
+		if d.Kids[i].Repo != "" {
+			d.Kids[i].Issue, d.Kids[i].PR = 0, 0
+		}
+	}
 	for _, k := range dec.Adopted {
 		k.Adopted = true
 		d.Kids = append(d.Kids, k)
@@ -189,34 +197,19 @@ func LoadBoard(decisions, sessions string) (Doc, error) {
 }
 
 // SetMergeMode writes mode, set today, as merge_mode into the decisions file
-// at path, keeping its other fields, and stamps updated_at. A file not written
-// yet is created holding the version, repo and mode. The rewrite is whole
-// (temp file, then rename), like herr-nilsson's own.
+// at path (EditDecisions). A file not written yet is created holding the
+// version, repo and mode.
 func SetMergeMode(path, repo, mode string, now time.Time) error {
-	if path == "" {
-		return errors.New("no decisions file: start tingfinn with --decisions")
-	}
-	f := map[string]json.RawMessage{}
-	b, err := os.ReadFile(path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		f["version"], _ = json.Marshal(Version)
-		f["repo"], _ = json.Marshal(repo)
-	case err != nil:
-		return err
-	default:
-		if err := json.Unmarshal(b, &f); err != nil {
-			return fmt.Errorf("%s: %w", filepath.Base(path), err)
-		}
-	}
-	f["merge_mode"], _ = json.Marshal(MergeMode{Mode: mode, SetAt: now.Format("2006-01-02")})
-	f["updated_at"], _ = json.Marshal(now.UTC().Truncate(time.Second))
-	out, _ := json.MarshalIndent(f, "", "  ")
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(out, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return EditDecisions(path, repo, now, func(f Fields) error {
+		f["merge_mode"] = Raw(MergeMode{Mode: mode, SetAt: now.Format("2006-01-02")})
+		return nil
+	})
+}
+
+// TabLabel is a tab's label without the "[N] " herdr's tab bar shows before it.
+func TabLabel(s string) string {
+	_, label := splitLabel(s)
+	return label
 }
 
 // loadFile decodes the board file at path into v and checks its version; a

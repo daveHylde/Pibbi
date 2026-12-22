@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -134,7 +134,7 @@ test("takeover.sh retires a live old orchestrator, splits its board JSON and re-
 		{ name: "spec12-owner", role: "implementation", issue: 12, inbox: "spec12-owner", state: "working" },
 	]);
 	assert.deepEqual(s.owners, { "45": "spec7-owner" });
-	assert.deepEqual(o.files(), ["o_x.decisions.json", "o_x.md", "o_x.nilsson.json.pre-takeover", "o_x.pre-takeover.md", "o_x.sessions.json", "o_x.takeover"]);
+	assert.deepEqual(o.files(), ["o_x.decisions.json", "o_x.decisions.json.lock", "o_x.md", "o_x.nilsson.json.pre-takeover", "o_x.pre-takeover.md", "o_x.sessions.json", "o_x.takeover"]);
 
 	// 4: each live implementation session (spec9-owner is gone: the dispatcher restarts it) and adopted session, once.
 	const p = prompts(calls);
@@ -146,6 +146,8 @@ test("takeover.sh retires a live old orchestrator, splits its board JSON and re-
 	for (const name of ["spec7-owner", "spec12-owner"]) {
 		const text = p.find((c) => c.startsWith(`agent prompt ${name} `)) ?? "";
 		assert.match(text, /started by herr-nilsson-x/, "the inbox extension's 130k handoff matches it");
+		assert.match(text, /a decision that is the user's you open yourself as a card \(ask_user_question\) in your own tab/);
+		assert.doesNotMatch(text, /never ask or notify/);
 		assert.ok(text.includes(`${mail} claim ${name}`), text);
 		assert.ok(text.includes(`${mail} send ${ME} 'from ${name}: …'`), text);
 		assert.ok(text.includes(path.resolve(SKILL, "../merge-train/ready-gate.sh")), text);
@@ -186,6 +188,20 @@ test("takeover.sh splits an old board JSON left by an old orchestrator that alre
 		["spec7-owner", "spec9-owner", "grill-dns"],
 	);
 	assert.ok(!fs.existsSync(`${o.base}.nilsson.json`));
+});
+
+test("takeover.sh writes the decisions file under the lock tingfinn's writers hold", async () => {
+	const o = run_();
+	o.writeOld();
+	const [decisions, held] = [`${o.base}.decisions.json`, path.join(o.T, "held")];
+	const mine = { version: 1, repo: "o/x", goal: "written while locked" };
+	const writer = spawn("bash", ["-c", 'exec 9>"$1.lock"; flock 9; touch "$2"; sleep 1; printf %s "$3" >"$1"', "bash", decisions, held, JSON.stringify(mine)]);
+	const done = new Promise((resolve) => writer.on("close", resolve));
+	while (!fs.existsSync(held)) await new Promise((resolve) => setTimeout(resolve, 20));
+	const r = o.run(ME, o.base);
+	await done;
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.json("decisions"), mine, "takeover waited for the lock, then kept the other writer's file");
 });
 
 test("takeover.sh waits as long as --wait says, and fails without touching anything when herdr cannot list agents", () => {

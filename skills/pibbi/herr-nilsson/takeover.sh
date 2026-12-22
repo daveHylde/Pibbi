@@ -68,6 +68,8 @@ else
 fi
 ws=$(jq -r --arg me "$me" --arg old "$old" '[.result.agents[] | select(.name == $me or .name == $old) | .workspace_id][0] // empty' <<<"$agents")
 live=$(jq -c --arg ws "$ws" '[.result.agents[] | select(.workspace_id == $ws) | .name // empty]' <<<"$agents")
+# Under the lock every writer of the decisions file holds (tingfinn README, Board commands).
+exec 8>"$decisions.lock" && flock 8 || die "could not lock $decisions"
 if [ -e "$decisions" ]; then
   say "kept $decisions as it is"
 else
@@ -80,6 +82,7 @@ else
     mv "$decisions.tmp.$$" "$decisions" || die "could not write $decisions"
   say "wrote $decisions"
 fi
+exec 8>&-
 if [ -e "$sessions" ]; then
   say "kept $sessions as it is"
 else
@@ -105,14 +108,14 @@ impl=$(jq -r --argjson live "$live" '.kids[] | select(.role == "implementation")
 adopted=$(jq -r --argjson live "$live" '(.adopted // [])[] | .name | select(IN($live[]))' "$decisions")
 for name in $impl; do
   grep -qxF "$name" "$prompted" && continue
-  herdr agent prompt "$name" "From $me: $old is retired; from now on treat yourself as started by $me, your report target. First run $mail claim $name, your inbox: code and $me mail you there. Then read the bullets from **Started for herr-nilsson** on in $brief and follow them in place of every $old line in your kickoff: mail $me only decide:, waiting:, stuck: and done: with $mail send $me 'from $name: …', and never ask or notify the user. When your PR is green, run $gate <pr> yourself instead of reporting ready; the train mails you merged #N or pulled #N, and you own the PR through merge, worktree removal, closing your tab and done:. In a handoff brief, keep \`started by $me\` in place of \`started by $old\`. Reply nothing; carry on." >/dev/null 2>&1 ||
+  herdr agent prompt "$name" "From $me: $old is retired; from now on treat yourself as started by $me, your report target. First run $mail claim $name, your inbox: code and $me mail you there. Then read the bullets from **Started for herr-nilsson** on in $brief and follow them in place of every $old line in your kickoff: mail $me only decide:, waiting:, stuck: and done: with $mail send $me 'from $name: …'; decide: is for what $me can settle, and a decision that is the user's you open yourself as a card (ask_user_question) in your own tab, mailing waiting: first; never notify the user. When your PR is green, run $gate <pr> yourself instead of reporting ready; the train mails you merged #N or pulled #N, and you own the PR through merge, worktree removal, closing your tab and done:. In a handoff brief, keep \`started by $me\` in place of \`started by $old\`. Reply nothing; carry on." >/dev/null 2>&1 ||
     { say "could not prompt $name; prompt it by hand"; continue; }
   echo "$name" >>"$prompted"
   say "re-pointed implementation session $name"
 done
 for name in $adopted; do
   grep -qxF "$name" "$prompted" && continue
-  herdr agent prompt "$name" "From $me: you now report to $me. First run $mail claim $name, your inbox; mail herr-nilsson only decide:, waiting:, stuck: and done: with $mail send $me 'from $name: …', and never ask or notify the user. When your PR is ready, run $gate <pr> instead of merging; the train mails you merged #N or pulled #N. Reply nothing; carry on." >/dev/null 2>&1 ||
+  herdr agent prompt "$name" "From $me: you now report to $me. First run $mail claim $name, your inbox; mail herr-nilsson only decide:, waiting:, stuck: and done: with $mail send $me 'from $name: …'; decide: is for what $me can settle, and a decision that is the user's you open yourself as a card (ask_user_question) in your own tab, mailing waiting: first; never notify the user. When your PR is ready, run $gate <pr> instead of merging; the train mails you merged #N or pulled #N. Reply nothing; carry on." >/dev/null 2>&1 ||
     { say "could not prompt $name; prompt it by hand"; continue; }
   echo "$name" >>"$prompted"
   say "re-pointed adopted session $name"
