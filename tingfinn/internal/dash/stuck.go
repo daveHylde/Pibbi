@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/sessions"
@@ -121,10 +123,11 @@ func prMark(ps *prSet, n int) string {
 	return fmt.Sprintf("#%d %t %s %s %t %d %v", n, p.IsDraft, p.ReviewDecision, p.ChecksState, p.AutoMerge, p.OpenThreads, p.Labels)
 }
 
-// judgeSessions raises each session's problems as of the last read.
-func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet) {
+// judgeSessions raises each session's problems as of the last read, after the
+// fix code can make (fix.go). waiting: a session waits out a usage limit.
+func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.Cmd) (waiting bool) {
 	w, at := r.w, r.w.readAt
-	parked := parkedIssues(d, ps)
+	parked, paused := parkedIssues(d, ps), m.paused()
 	for key := range w.sessions {
 		if mc := sessionMachine(key); unseen(w.round, mc) || w.round.NoLogs[mc] != "" {
 			for _, kind := range sessionKinds {
@@ -148,12 +151,21 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet) {
 			}
 			r.raise(key, text)
 		}
+		log, tried := s.Log, ""
+		stopped := s.LogRead && log.Error != "" && o.State == "idle"
+		fixable := self || orgs(s)
+		if stopped && fixable {
+			var held bool
+			if held, tried = m.awaitReset(r, s, o, paused, cmds); held {
+				waiting = true // nobody hears of it, its unread mail neither
+				continue
+			}
+		}
 		if !s.Unread.IsZero() && at.Sub(s.Unread) >= unreadAfter {
 			raise("unread", "unread mail for %s: the oldest for %d min", who, mins(at.Sub(s.Unread)))
 		}
-		log := s.Log
-		if s.LogRead && log.Error != "" && o.State == "idle" {
-			raise("stopped", "stopped %s: on the error %q, %d min ago", who, log.Error, mins(at.Sub(log.ErrorAt)))
+		if stopped {
+			raise("stopped", "stopped %s: on the error %q, %d min ago%s", who, log.Error, mins(at.Sub(log.ErrorAt)), tried)
 			continue
 		}
 		pr := sessionPR(ps, s)
@@ -182,10 +194,17 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet) {
 				r.keep(sessionProblem("idle", s.Key()))
 			} else if idle := at.Sub(o.StateAt); open && idle >= idlePRAfter {
 				state, _ := prCellState(p, false)
-				raise("idle", "idle %s: for %d min with PR #%d open (%s)", who, mins(idle), pr, state)
+				if fixable && !paused {
+					var asked bool
+					if asked, tried = m.askNext(r, s, o, prMark(ps, pr), fmt.Sprintf(askMessage, mins(idle), pr, state, m.nilssonAgent()), cmds); asked {
+						continue
+					}
+				}
+				raise("idle", "idle %s: for %d min with PR #%d open (%s)%s", who, mins(idle), pr, state, tried)
 			}
 		}
 	}
+	return waiting
 }
 
 // waitsRightly reports whether s waits for something that comes by itself or

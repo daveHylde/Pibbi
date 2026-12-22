@@ -197,7 +197,7 @@ Anything else shows on the board with a note, and goes to herr-nilsson once it o
 | `idle, not in Waiting on you` (a session idle, no open PR, its issue on neither `waiting` nor `upcoming`; never while the open PRs could not be read) | 10 min | `idle <name> in tab "<label>": no open PR, not in Waiting on you` |
 | dimmed `○` in Waiting on you (an item that names no tab, whose tab does not exist, or with no question or prompt open in it) | 2 min | `not ready in Waiting on you: "<action>" (tab "<label>"[ on <machine>]): <why>` |
 | `agent gone` (a session's tab without its agent) | 10 min | `agent gone from tab "<label>": its session is not in Waiting on you` |
-| `finished, close the tab` (its session is done or gone) | 2 min | the tab closed, on its machine, once its PR merged (its session's `pr`, else the tab's PR; an open PR, or one that could not be read, is looked up again every 2 min): a `done:` is not complete until its tab is gone. Until then `finished <name> in tab "<label>": done, its tab still open`; a close that fails mails why |
+| `finished, close the tab` (its session is done or gone) | 2 min | the tab closed, on its machine, once its PR merged (its session's `pr`, else the tab's PR; an open PR, or one that could not be read, is looked up again every 2 min): a `done:` is not complete until its tab is gone. Until then `finished <name> in tab "<label>": done, its tab still open`; a close that fails mails why. A tab is closed once, also over a restart; one still open 2 min later is mailed with when it was closed |
 
 **Every session** of the repo is read once a minute as well: those whose agent the sessions file or `adopted` names and
 those running in a checkout of the repo, in any workspace, on this machine and on every `herdr machine list` machine
@@ -216,8 +216,27 @@ session is not stuck or idle while it waits rightly: for its PR's CI, the merge 
 a subagent or background command of its own, or with its issue on `waiting` or `upcoming`. Your own tabs (`yours`) are
 never judged. herr-nilsson cannot be told of its own problems, so they show on the board at once.
 
+**Two problems code fixes itself** before herr-nilsson hears of them, for a session of the sessions file or `adopted`
+that is not a grill, `wizard:` or `you:` tab (a usage limit of herr-nilsson's own too):
+
+- **A usage limit** (the last error says so, as Claude Code and Pi word it) whose reset time the error gives, or, for the
+  5-hour limit, the `usage-window.json` `capacity.sh` reads: nothing of that session is mailed, its unread mail neither,
+  and no stall raised. 2 minutes after the reset it is sent `from tingfinn: usage limit reset, continue` (which the core
+  rules let it act on), one session a minute. Stopped again with a later reset, it waits for that one. With no reset
+  time the limit is an ordinary error.
+- **Idle with its PR open** for 10 minutes: it is asked for its next step, once while its branch and PR stay as they are.
+
+The message goes into its inbox when it has claimed one on this machine, else through `herdr agent prompt`, never while
+its pane has a question or dialog open or cannot be read. A `- pause:` line in `<owner_repo>.orders.md` holds both: no
+session is resumed (nor mailed about) or asked while it stands. herr-nilsson gets the problem, with what was tried and
+when, once the fix did not help: the message could not be sent, the session still shows the limit 5 minutes later or
+hits it again with no later reset, or it is idle 10 minutes after the ask with nothing changed. Under a pause the idle
+problem goes to herr-nilsson unasked. What was tried is kept in the watch file before it is done, so a restarted board
+does not send it again.
+
 `incident: stalled: <k> plan items, no session working for <m> min` is a problem too: `plan` has items and no session's
-agent has worked for 10 minutes (your own tabs and unaccounted ones do not count).
+agent has worked for 10 minutes (your own tabs and unaccounted ones do not count; a session waiting out a usage limit
+does).
 
 **Until it is gone**, herr-nilsson is told of a problem again: after 15 minutes, then every 30, with how often and since
 when (`told 2 times before, first 45 min ago`). Told three times and still there, it is an **incident**: a red line

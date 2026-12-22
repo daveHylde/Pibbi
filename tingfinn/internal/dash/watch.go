@@ -45,8 +45,7 @@ type watch struct {
 	worked  time.Time // when a session last worked or the plan was empty; zero = not since the board started
 	failed  time.Time // when a mail could not be sent; zero = the last one was
 
-	closed map[string]string // a done tab's problem → why its close failed; "" = sent
-	prs    map[int]prLook    // a done session's open tab's PR → its state, as last looked up
+	prs map[int]prLook // a done session's open tab's PR → its state, as last looked up
 }
 
 // prLook is a PR's state as looked up at a time: "" while the lookup runs,
@@ -100,16 +99,16 @@ func (m *Model) judge() tea.Cmd {
 		return nil
 	}
 	d, ps, w, now := m.ov.doc, m.prSet(), &m.watch, m.now()
-	if w.closed == nil {
-		w.closed, w.prs = map[string]string{}, map[int]prLook{}
+	if w.prs == nil {
+		w.prs = map[int]prLook{}
 	}
 	r := &round{w: w, now: now, seen: map[string]bool{}}
 	var cmds []tea.Cmd
-	m.judgeSessions(r, d, ps)
+	limited := m.judgeSessions(r, d, ps, &cmds)
 	working := m.judgeTabs(r, d, ps, &cmds)
 	m.judgeWaiting(r, d)
 
-	if working || len(d.Plan) == 0 {
+	if working || limited || len(d.Plan) == 0 {
 		w.worked = now
 	} else {
 		p := r.begin("stalled")
@@ -123,7 +122,6 @@ func (m *Model) judge() tea.Cmd {
 	for key := range w.problems {
 		if !r.seen[key] {
 			delete(w.problems, key)
-			delete(w.closed, key)
 		}
 	}
 	cmds = append(cmds, m.mail(r))
@@ -166,7 +164,7 @@ func (m *Model) judgeTabs(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.Cmd) 
 		}
 		note := "done, its tab still open"
 		if l.own == ownDone {
-			why, wait := m.closeIfMerged(l, key, p.Told > 0, now, prsSeen, cmds)
+			why, wait := m.closeIfMerged(l, key, p, now, prsSeen, cmds)
 			if wait {
 				continue
 			}
@@ -250,10 +248,11 @@ func notReadyText(it nilsson.Waiting, why string) string {
 
 // closeIfMerged closes the tab of l's done session once its PR merged, looking
 // the PR up (again after tabGrace while it is not merged). wait: the tab is
-// closed or its PR's state is not in yet, so herr-nilsson is not told; else why
-// is what kept the tab open, when known.
-func (m *Model) closeIfMerged(l actLine, key string, told bool, now time.Time, prsSeen map[int]bool, cmds *[]tea.Cmd) (why string, wait bool) {
-	w, pr := &m.watch, l.kidPR
+// being closed or its PR's state is not in yet, so herr-nilsson is not told; else
+// why is what kept the tab open, when known. A tab is closed once, also over a
+// restart (p.Closed).
+func (m *Model) closeIfMerged(l actLine, key string, p *problem, now time.Time, prsSeen map[int]bool, cmds *[]tea.Cmd) (why string, wait bool) {
+	w, pr, told := &m.watch, l.kidPR, p.Told > 0
 	if pr == 0 {
 		pr = l.pr
 	}
@@ -270,12 +269,18 @@ func (m *Model) closeIfMerged(l actLine, key string, told bool, now time.Time, p
 	case lk.state == "":
 		return "", !told
 	case lk.state == "MERGED":
-		why, sent := w.closed[key]
-		if !sent {
-			w.closed[key] = ""
+		switch c := p.Closed; {
+		case c == nil:
+			p.Closed = &try{At: now}
 			*cmds = append(*cmds, m.closeDoneTab(l, key, pr))
+			return "", true
+		case c.Failed != "":
+			return fmt.Sprintf("done, PR #%d merged; could not close the tab: %s", pr, c.Failed), false
+		case now.Sub(c.At) < tabGrace:
+			return "", true
+		default:
+			return fmt.Sprintf("done, PR #%d merged; closed the tab at %s, it is still open", pr, clockTime(c.At)), false
 		}
-		return why, why == ""
 	}
 	return "", false
 }
@@ -308,7 +313,10 @@ func (m *Model) closeDoneTab(l actLine, key string, pr int) tea.Cmd {
 		defer cancel()
 		if err := h.CloseTab(cx, mc, id); err != nil {
 			return applyMsg(func(m *Model) tea.Cmd {
-				m.watch.closed[key] = fmt.Sprintf("done, PR #%d merged; could not close the tab: %s", pr, oneLine(err.Error()))
+				if p := m.watch.problems[key]; p != nil && p.Closed != nil {
+					p.Closed.Failed = oneLine(err.Error())
+					m.saveWatch()
+				}
 				return m.watchCmd()
 			})
 		}

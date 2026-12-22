@@ -40,6 +40,8 @@ type problem struct {
 	Told  int       `json:"told"`  // how often herr-nilsson was told
 	First time.Time `json:"first"` // when first
 	Last  time.Time `json:"last"`  // and last
+
+	Closed *try `json:"closed,omitempty"` // the close of its done tab
 }
 
 // due reports whether herr-nilsson must hear of p at now.
@@ -75,6 +77,8 @@ type watched struct {
 	PR       string       `json:"pr,omitempty"`   // its PR's state (prMark); "" = never read
 	Unread   time.Time    `json:"unread"`         // when its oldest unread mail came
 	Log      sessions.Log `json:"log"`
+	Limit    *limitWait   `json:"limit,omitempty"` // the usage limit it stopped on last
+	Asked    *asked       `json:"asked,omitempty"` // the last time it was asked for its next step
 }
 
 type watchFile struct {

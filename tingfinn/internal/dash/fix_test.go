@@ -99,7 +99,7 @@ func TestAUsageLimitIsWaitedOutAndTheSessionToldOnce(t *testing.T) {
 				t.Fatalf("told twice: %q", got)
 			}
 			// It did not help.
-			o.tells(5*time.Minute, "stopped spec7-owner", "told it at ", "to continue after the reset")
+			o.tells(5*time.Minute, "stopped spec7-owner", "told it to continue after the reset at ")
 		})
 	}
 }
@@ -116,7 +116,7 @@ func TestAResumeUnderWayAtARestartIsNotSentAgain(t *testing.T) {
 	if got := o.told(time.Minute, "spec7-owner"); len(got) != 0 {
 		t.Fatalf("sent again: %q", got)
 	}
-	o.tells(5*time.Minute, "stopped spec7-owner", "told it at ")
+	o.tells(5*time.Minute, "stopped spec7-owner", "told it to continue after the reset at ")
 }
 
 func TestALimitHitAgainWaitsForTheNewReset(t *testing.T) {
@@ -138,7 +138,7 @@ func TestALimitHitAgainWaitsForTheNewReset(t *testing.T) {
 	}
 	// Stopped again on a limit that was to have reset: telling it does not help.
 	o.round.Sessions = []sessions.Session{limited(s, again.Log.Error, again.Log.ErrorAt.Add(2*time.Hour+4*time.Minute))}
-	o.tells(time.Minute, "stopped spec7-owner", "told it at ", "it stopped on the limit again")
+	o.tells(time.Minute, "stopped spec7-owner", "told it to continue after the reset at ", "it stopped on the limit again")
 }
 
 func TestALimitWithNoResetTimeIsAnOrdinaryError(t *testing.T) {
@@ -246,7 +246,7 @@ func TestCodeTypesIntoNoSessionTheUserIsIn(t *testing.T) {
 	o := newOrg(t)
 	o.m.herdr.Run = func(cx context.Context, args ...string) ([]byte, error) {
 		if args[0] == "pane" && args[1] == "read" {
-			return []byte("Which one?\n ↑↓ to navigate · enter to select\n"), nil
+			return []byte("Which one?\n enter to select · esc to cancel\n"), nil
 		}
 		return o.h.run(cx, args...)
 	}
@@ -304,8 +304,8 @@ func TestAnIdleSessionWithAnOpenPRIsAskedOnceThenHerrNilssonTold(t *testing.T) {
 	o.quiet(time.Minute, "answering")
 	o.round.Sessions = []sessions.Session{owned("idle", o.now)}
 	o.quiet(time.Minute, "idle again")
-	o.tells(10*time.Minute, "idle spec7-owner", "asked it at ", "for its next step")
-	if got := prompted(o, "spec7-owner"); len(got) != 1 {
+	o.tells(10*time.Minute, "idle spec7-owner", "asked it for its next step at ")
+	if got := prompted(o, "spec7-owner"); len(got) != 0 {
 		t.Fatalf("asked again: %q", got)
 	}
 	// Its next step made a change: a new idle spell is asked again.

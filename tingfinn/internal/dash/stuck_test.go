@@ -364,7 +364,9 @@ func TestIdleTimeCountsFromWhenItWentIdle(t *testing.T) {
 	o.round.Sessions[0].Status = "idle"
 	o.quiet(time.Minute, "just idle")
 	o.quiet(9*time.Minute, "within the limit")
-	o.tells(time.Minute, "idle spec7-owner", "for 10 min with PR #42 open")
+	if got := o.told(time.Minute, "spec7-owner"); len(got) != 1 || !strings.Contains(got[0], "idle 10 min with PR #42 open") {
+		t.Fatalf("asked %q", got)
+	}
 }
 
 func TestSessionsKeepTheirProblemsWhileThePRsLoad(t *testing.T) {

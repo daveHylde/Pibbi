@@ -87,6 +87,12 @@ type herdrPane struct {
 	Status string `json:"agent_status"`
 }
 
+// AgentPrompt is whether the agent's pane id on machine, with herdr's status,
+// has something open for the user: text typed there now would answer it.
+func (h Herdr) AgentPrompt(ctx context.Context, machine, id, status string) Prompt {
+	return h.panePrompt(ctx, machine, herdrPane{ID: id, Agent: "agent", Status: status})
+}
+
 func (h Herdr) panePrompt(ctx context.Context, machine string, p herdrPane) Prompt {
 	if p.Status == "blocked" {
 		return PromptOpen
