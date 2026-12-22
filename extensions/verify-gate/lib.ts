@@ -172,16 +172,23 @@ const BOT = { GIT_AUTHOR_NAME: "verify-gate", GIT_AUTHOR_EMAIL: "verify-gate@loc
 // the user's requests concern it (see `conversation`), and the check command configured when the task started.
 export type Base = { tree: string; head?: string; since?: string; check?: CheckConfig };
 
-// Move the base over commits that arrived by fast-forward since it was taken (`git pull` of a merged PR,
-// `git merge --ff-only`): they were reviewed where they were made. Walks HEAD's reflog forward from the base's
-// head and stops at the first move that is not a fast-forward (own commit, rebase, reset, checkout), so the
-// task's own commits stay in the diff. Uncommitted changes in the base are carried over; a conflict keeps the base.
-export async function fastForwarded(git: Git, base: Base): Promise<Base> {
+// The default branch's part of `commit`: its fork point off `upstream` (the commit itself once `upstream` has it). Only
+// that part counts as reviewed where it was made: a ticket landed on its spec branch, or a colleague's push to a shared
+// branch, was not (Jobbi #3309). undefined without `upstream`, so nothing is skipped.
+const mainPart = (git: Git, commit: string, upstream: string) => git(["merge-base", commit, upstream]);
+
+// Move the base over the default branch's commits that arrived by fast-forward since it was taken (`git pull` of a
+// merged PR); other fast-forwarded commits (a ticket landed with `git merge --ff-only`) stay in the diff. Walks HEAD's
+// reflog forward from the base's head and stops at the first move that is not a fast-forward (own commit, rebase,
+// reset, checkout). Uncommitted changes in the base are carried over; a conflict keeps the base.
+export async function fastForwarded(git: Git, base: Base, upstream: string): Promise<Base> {
 	if (!base.head) return base;
 	const log = ((await git(["reflog", "--format=%H %gs", "HEAD"])) ?? "").split("\n").filter(Boolean);
-	let head = base.head;
-	for (let i = log.findIndex((l) => l.startsWith(`${base.head} `)) - 1; i >= 0 && log[i].endsWith(": Fast-forward"); i--) head = log[i].split(" ")[0];
-	if (head === base.head) return base;
+	let landed = base.head;
+	for (let i = log.findIndex((l) => l.startsWith(`${base.head} `)) - 1; i >= 0 && log[i].endsWith(": Fast-forward"); i--) landed = log[i].split(" ")[0];
+	if (landed === base.head) return base;
+	const head = await mainPart(git, landed, upstream);
+	if (!head || head === base.head || (await git(["merge-base", "--is-ancestor", base.head, head])) === undefined) return base;
 	const commit = await git(["commit-tree", base.tree, "-p", base.head, "-m", "verify-gate base"], BOT);
 	const tree = commit && (await git(["merge-tree", "--write-tree", commit, head]))?.split("\n")[0]; // undefined on conflict
 	return tree ? { ...base, tree, head } : base;
@@ -194,18 +201,21 @@ export async function carried(git: Git, tree: string, from: string, to: string):
 	return commit && (await git(["merge-tree", "--write-tree", commit, to]))?.split("\n")[0];
 }
 
-// Carry the base snapshot over merges made on HEAD's first-parent line since `head` (e.g. `git merge origin/main`),
-// so the merged-in changes are not reviewed as the task's own. Falls back to `base` when HEAD was rewritten
+// Carry the base snapshot over the default branch's commits merged in on HEAD's first-parent line since `head` (e.g.
+// `git merge origin/main`), so they are not reviewed as the task's own. Another branch merged in (a ticket landed with
+// `--no-ff`) stays in the diff, apart from the part of the default branch it brought along. Falls back to `base` when HEAD was rewritten
 // (head no longer an ancestor) or replaying a merge onto the base conflicts. Fast-forwards: `fastForwarded`.
-export async function mergeAdjusted(git: Git, base: string, head: string | undefined): Promise<string> {
+export async function mergeAdjusted(git: Git, base: string, head: string | undefined, upstream: string): Promise<string> {
 	if (!head || (await git(["merge-base", "--is-ancestor", head, "HEAD"])) === undefined) return base;
 	const merges = ((await git(["rev-list", "--first-parent", "--merges", "--reverse", `${head}..HEAD`])) ?? "").split("\n").filter(Boolean);
 	if (merges.length === 0) return base;
 	let commit = await git(["commit-tree", base, "-p", head, "-m", "verify-gate base"], BOT);
 	for (const m of merges) {
 		const [, , ...merged] = ((await git(["rev-list", "--parents", "-n1", m])) ?? "").split(" ");
-		for (const p of merged) {
+		for (const parent of merged) {
 			if (!commit) return base;
+			const p = await mainPart(git, parent, upstream);
+			if (!p) continue;
 			const tree = (await git(["merge-tree", "--write-tree", commit, p]))?.split("\n")[0]; // undefined on conflict
 			if (!tree) return base;
 			commit = await git(["commit-tree", tree, "-p", commit, "-p", p, "-m", "verify-gate base"], BOT);

@@ -986,7 +986,10 @@ or rewrites anything.
 
 When the agent calls `task_done` and the task left a diff (uncommitted work or
 commits made during the task; lockfiles and `.pi/` runtime files do not count),
-the gate runs the repo's check on it. No diff: skipped silently. Reviewers run
+the gate runs the repo's check on it. No diff: skipped silently. The default
+branch's commits pulled, merged or fast-forwarded in do not count as the task's
+work; any other branch landed there does (a ticket on its spec branch), since
+nothing says it was reviewed. Reviewers run
 once per ticket or spec, when it is done: on `verify_gate` (ship) or `/verify`,
 never on `task_done`.
 
@@ -1031,7 +1034,8 @@ reviewed tree snapshot and fork point), so a later
 task or session on that branch (a ship agent fixing CI review comments) runs
 the checks only too. A detached HEAD or the default branch gets no marker and
 is reviewed once per task. An explicit `/verify` ignores the marker and still
-reviews (and writes it). A round that ends not verified keeps the review round
+reviews; it writes the marker only when the branch's earlier commits were
+reviewed too, since `/verify` sees just the task's own work. A round that ends not verified keeps the review round
 spent (unless a reviewer timed out or was refused), so a repo with no check is
 reviewed once per branch. Each repo counts its own failing rounds toward the
 3-round cap.

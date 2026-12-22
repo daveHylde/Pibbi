@@ -462,7 +462,7 @@ async function repo() {
 	return { git, write, commit, diff };
 }
 
-test("mergeAdjusted drops changes merged in from another branch, keeps the task's own", async () => {
+test("mergeAdjusted drops the default branch's changes merged in, keeps the task's own", async () => {
 	const { git, write, commit, diff } = await repo();
 	await git(["checkout", "-qb", "other"]);
 	await write("theirs.ts", "x");
@@ -477,7 +477,7 @@ test("mergeAdjusted drops changes merged in from another branch, keeps the task'
 	await write("after.ts", "z");
 	const state = (await snapshot(git))!;
 	expect(await diff(base, state)).toEqual(["after.ts", "mine.ts", "theirs.ts"]);
-	const adjusted = await mergeAdjusted(git, base, head);
+	const adjusted = await mergeAdjusted(git, base, head, "main");
 	expect(await diff(adjusted, state)).toEqual(["after.ts", "mine.ts"]); // pre-task dirty.ts stays out too
 });
 
@@ -487,11 +487,11 @@ test("mergeAdjusted keeps the plain base without merges, without a head, or when
 	const head = (await git(["rev-parse", "HEAD"]))!;
 	await write("mine.ts", "y");
 	await commit("mine");
-	expect(await mergeAdjusted(git, base, head)).toBe(base);
-	expect(await mergeAdjusted(git, base, undefined)).toBe(base);
+	expect(await mergeAdjusted(git, base, head, "main")).toBe(base);
+	expect(await mergeAdjusted(git, base, undefined, "main")).toBe(base);
 	await git(["checkout", "-q", "--orphan", "fresh"]);
 	await commit("rewritten");
-	expect(await mergeAdjusted(git, base, head)).toBe(base);
+	expect(await mergeAdjusted(git, base, head, "main")).toBe(base);
 });
 
 test("mergeAdjusted falls back to the plain base when the merge conflicts with the base", async () => {
@@ -505,10 +505,10 @@ test("mergeAdjusted falls back to the plain base when the merge conflicts with t
 	const head = await git(["rev-parse", "HEAD"]);
 	await git(["checkout", "-q", "--", "shared.ts"]);
 	await git(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "other"]);
-	expect(await mergeAdjusted(git, base, head)).toBe(base);
+	expect(await mergeAdjusted(git, base, head, "main")).toBe(base);
 });
 
-test("fastForwarded moves the base over fast-forwarded commits and carries uncommitted changes", async () => {
+test("fastForwarded moves the base over the default branch's fast-forwarded commits and carries uncommitted changes", async () => {
 	const { git, write, commit, diff } = await repo();
 	await git(["checkout", "-qb", "other"]);
 	await write("theirs.ts", "x");
@@ -519,7 +519,7 @@ test("fastForwarded moves the base over fast-forwarded commits and carries uncom
 	await git(["merge", "-q", "--ff-only", "other"]); // what `git pull` of a merged PR does
 	await write("after.ts", "z");
 	const state = (await snapshot(git))!;
-	const moved = await fastForwarded(git, base);
+	const moved = await fastForwarded(git, base, "main");
 	expect(moved.head).toBe((await git(["rev-parse", "HEAD"]))!);
 	expect(await diff(moved.tree, state)).toEqual(["after.ts"]);
 });
@@ -535,14 +535,14 @@ test("fastForwarded keeps the base over the task's own commits, without a head, 
 	const dirty = { tree: (await snapshot(git))!, head };
 	await git(["checkout", "-q", "--", "shared.ts"]);
 	const clean = { tree: (await snapshot(git))!, head };
-	expect(await fastForwarded(git, clean)).toEqual(clean); // HEAD has not moved
+	expect(await fastForwarded(git, clean, "main")).toEqual(clean); // HEAD has not moved
 	await git(["merge", "-q", "--ff-only", "other"]);
-	expect(await fastForwarded(git, dirty)).toEqual(dirty);
-	expect(await fastForwarded(git, { tree: clean.tree })).toEqual({ tree: clean.tree });
+	expect(await fastForwarded(git, dirty, "main")).toEqual(dirty);
+	expect(await fastForwarded(git, { tree: clean.tree }, "main")).toEqual({ tree: clean.tree });
 	await git(["reset", "-q", "--hard", head]);
 	await write("mine.ts", "y");
 	await commit("mine"); // the task's own commit is not skipped
-	expect(await fastForwarded(git, clean)).toEqual(clean);
+	expect(await fastForwarded(git, clean, "main")).toEqual(clean);
 });
 
 test("snapshot ignores changes made before it and sees edits, new files and commits after", async () => {
@@ -1041,6 +1041,91 @@ test("verify_gate unchanged after a round says nothing is new since it; only a b
 	const empty = await gateHost(passing);
 	expect(await empty.verifyGate()).toBe("verify-gate: no changes on this branch to verify — passed.");
 	expect(empty.execs.length).toBe(0);
+});
+
+// A ticket branch landed on its spec branch, the way `land` does it, in the worktree the gate then runs on.
+const landTicket = async (h: Awaited<ReturnType<typeof gateHost>>, land: string[]) => {
+	h.sh("git", ["checkout", "-qb", "spec/1-x"]);
+	h.sh("git", ["checkout", "-qb", "ticket"]);
+	await h.write("a.ts", "2\n");
+	h.commit("ticket");
+	h.sh("git", ["checkout", "-q", "spec/1-x"]);
+	await h.newTask();
+	h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", ...land, "ticket"]);
+};
+const mainTree = (h: Awaited<ReturnType<typeof gateHost>>) => h.sh("git", ["rev-parse", "origin/main^{tree}"]).stdout.trim();
+
+for (const land of [["--ff-only"], ["--no-ff", "--no-edit"]]) {
+	test(`verify_gate reviews a ticket landed on its spec branch with ${land[0]}: the whole diff against main, not \"no changes\" or only what came after`, async () => {
+		const h = await gateHost(passing);
+		await landTicket(h, land);
+		expect(await h.verifyGate()).toContain("round 1: passed");
+		expect(h.order).toEqual(["check", "CombinedReviewer"]);
+		const leftover = await gateHost(passing);
+		await landTicket(leftover, land);
+		await leftover.write("RESUME.md", "notes\n");
+		leftover.commit("resume");
+		expect(await leftover.verifyGate()).toContain("round 1: passed");
+		const [, from, to] = leftover.prompts.CombinedReviewer.match(/git diff ([0-9a-f]{40}) ([0-9a-f]{40})/)!;
+		expect(from).toBe(mainTree(leftover));
+		expect(to).toBe(leftover.sh("git", ["rev-parse", "HEAD^{tree}"]).stdout.trim());
+		expect(leftover.execs[0].args).toContain("a.ts");
+	});
+
+	test(`main brought in by a ticket landed with ${land[0]} is not reviewed; the ticket is`, async () => {
+		const h = await gateHost(passing);
+		h.sh("git", ["checkout", "-qb", "ticket"]);
+		await h.write("a.ts", "2\n");
+		h.commit("ticket");
+		h.sh("git", ["checkout", "-q", "main"]);
+		await h.write("b.ts", lines(300));
+		h.commit("main moves on");
+		h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+		h.sh("git", ["checkout", "-qb", "spec/1-x", "HEAD~1"]);
+		h.sh("git", ["checkout", "-q", "ticket"]);
+		h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]);
+		h.sh("git", ["checkout", "-q", "spec/1-x"]);
+		await h.taskDone(); // the setup's changes: end that task, so the next base is taken here
+		h.execs.length = 0;
+		await h.newTask();
+		h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", ...land, "ticket"]);
+		await h.verify("");
+		expect(h.spawned).toEqual(["CombinedReviewer"]);
+		expect(h.execs[0].args.slice(-1)).toEqual(["a.ts"]);
+		expect(h.execs[0].args).not.toContain("b.ts");
+	});
+}
+
+test("/verify on a branch with earlier unreviewed commits does not spend the branch's review: verify_gate still reviews it whole", async () => {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("b.ts", lines(100));
+	h.commit("before the task");
+	await h.taskDone(); // checks only: that work was never reviewed
+	await h.newTask();
+	await h.write("a.ts", "2\n");
+	h.commit("the task");
+	await h.verify("");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+	expect(await h.verifyGate()).toContain("passed");
+	expect([...h.spawned.slice(1)].sort()).toEqual(two);
+	expect(h.prompts.StandardsReviewer).toContain(`git diff ${mainTree(h)} `);
+});
+
+test("a branch ahead of main never reads as \"no changes\": a lockfile-only diff and a gate turned off say so", async () => {
+	const lock = await gateHost(passing);
+	await lock.write("bun.lock", "x\n");
+	lock.commit("lock");
+	expect(await lock.verifyGate()).toContain("only lockfiles or .pi runtime state");
+	const off = await gateHost({ ...passing, mode: "off" });
+	await off.write("a.ts", "2\n");
+	off.commit("change");
+	expect(await off.verifyGate()).toContain("the gate is off in this repo");
+	expect(off.order).toEqual([]);
+	const unreadable = await gateHost(passing);
+	await unreadable.write("b.ts", "2\n");
+	unreadable.sh("chmod", ["000", "b.ts"]); // git cannot snapshot the working tree
+	expect(await unreadable.verifyGate()).toContain("NOT VERIFIED");
 });
 
 // Lines sharing nothing with "2\n", so a rewrite of it counts every line.
