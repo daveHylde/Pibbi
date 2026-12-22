@@ -98,7 +98,7 @@ ones go on the `plan`.
   is done in (`[2] kid-a`; `ws2 [1] docs` in another workspace), followed by the item's `#n` when the tab's name has no
   ticket. The dot keeps its colour while the row is selected: red = you hold up the release or other running work now,
   yellow = holds up something, not urgent, grey = holds up nothing; not set or unknown = no dot. What tingfinn finds
-  itself (an open wizard tab, a blocked agent no item names) follows under `unranked`. Enter goes to the tab, in any workspace of this
+  itself (an open `you:` tab, a blocked agent no item names) follows under `unranked`. Enter goes to the tab, in any workspace of this
   machine.
 
   Each of these has something open for you in its tab: a question, a dialog or a program that reads what you type.
