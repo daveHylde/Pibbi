@@ -12,11 +12,13 @@ To freeze paths, add `- hold: <path globs> <reason>`, e.g. `- hold: infra/** k8s
 
 To land PRs in an order, add `- order: #A #B #C <reason>`, only when they touch the same files or the same live system; for a live system, `- order: #A #B live: <system> <reason>` (`<system>` one word). PR numbers lead the line. The ready gate reads it: a later PR waits only for an earlier one that can still land (a held one only once queued) and shares a file, or on a `live:` line, and the merge train tells its owner when its turn comes. The line is the whole order: every session runs the gate as soon as its PR is green, so mail none to wait or that it is next. Delete the line once its PRs have merged.
 
+Every merge order and hold (`- order:`, `- hold:`, `- hold-spec:`) says why: a merge order or hold without one is reported by `pages.sh check`, and code still follows it. Changing a merge order follows **Sequence** in work.md.
+
 ## Short pages
 
 You reread the ledger and the standing orders after every compaction, so `<skill dir>/pages.sh` keeps both short. `<board base>` is `<agent dir>/herr-nilsson/<owner_repo>`.
 
-- **Limits**: each file at most 8192 bytes; in the orders one line per rule, each at most 500 bytes, and nothing but `- rule:`, `- pause:`, `- hold:`, `- hold-spec:` and `- order:` lines. `<skill dir>/pages.sh check <board base>` prints what is wrong. Pibbi's guard runs it after each `edit` or `write` of either file and the reminder after a compaction runs it too: put right what they print in the same turn.
+- **Limits**: each file at most 8192 bytes; in the orders one line per rule, each at most 500 bytes, and nothing but `- rule:`, `- pause:`, `- hold:`, `- hold-spec:` and `- order:` lines. `<skill dir>/pages.sh check <board base>` prints what is wrong, a merge order or hold without a reason included. Pibbi's guard runs it after each `edit` or `write` of either file and the reminder after a compaction runs it too: put right what they print in the same turn.
 - **A temporary rule has an end date**: it ends in `(until YYYY-MM-DD)` or `(until YYYY-MM-DD, or <event>)`. The check reports it from the day after; it binds until you drop it. Drop it, or ask the user for a new date when it is still needed.
 - **To add a line**, `edit` the file. **To drop or reword lines**, write the whole new text to `<agent dir>/herr-nilsson/tmp/<name>.md` and run `<skill dir>/pages.sh put <board base> ledger <draft>`, or `orders` for the orders: it moves each dropped line to the archive first (`<owner_repo>.archive.md`, `<owner_repo>.orders.archive.md`), checks that nothing is lost, then replaces the file. A ledger from before the limit goes the same way: write the page of what still holds, and `put` moves the rest.
 - **The archives** are only searched (`grep`), never read whole, and never edited.
