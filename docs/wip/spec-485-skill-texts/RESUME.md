@@ -9,6 +9,11 @@
 
 Until herr-nilsson lifts it: no `pi update` or Pibbi install on this machine, and no restart of any other session, also not after the PR merges. A Jobbi session holds a production key only in memory. Merging is fine.
 
+## Standing orders added during the run
+
+- Before the ready gate: compare what the verify gate's reviewers were given with `git diff --shortstat origin/main...HEAD` (#517). "No changes" or a smaller diff is not a review: start the reviewers by hand on the whole diff and fix what they find.
+- Outside `heavy`: only the test files you change, one run at a time, `--test-concurrency=2`. Full runs only through `heavy`. Tell ticket subagents.
+
 ## State
 
 - Done: #343 (merged into the integration branch, check green)
