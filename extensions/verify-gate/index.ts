@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, statfs, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -18,9 +18,11 @@ import {
 	conversation,
 	describeCheck,
 	diffStat,
+	type Disk,
 	fastForwarded,
 	findingsOf,
 	followUpLines,
+	fullTmp,
 	type Gate,
 	gateSettings,
 	isCode,
@@ -61,7 +63,8 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // report (CHECK_TAIL characters), the full output to a log file named there, and a passing check posts no output
 // at all, so checks do not fill the agent's context. A timed-out one or none
 // configured leaves the round not verified (a docs-only diff runs no check and that is no gap; one whose code changes
-// are all deletions runs it with no arguments).
+// are all deletions runs it with no arguments). A check that fails on a full temp directory (`fullTmp`) is not verified
+// either: the report says `NOT VERIFIED: /tmp is full`, and the round counts neither way.
 // `pibbi.verifyGate.mode` is on (default; `light` reads as on) or off (task_done skips the gate, /verify still runs); verify_gate reads it at the branch's fork point.
 // The diff's size picks the reviewers (`reviewersFor`): under 50 changed lines in at most 2 code files, one
 // CombinedReviewer; anything larger or touching `.github/workflows/`, StandardsReviewer and SpecReviewer in parallel, their reports posted side by
@@ -127,8 +130,8 @@ type Change = { root: string; base: string; files: string[]; lines: number; code
 // `branch`: where it was reviewed; it says nothing about another branch checked out in the same worktree.
 type Reviewed = { tree: string; fork: string; branch?: string; partial?: boolean };
 
-// `exec` runs the check in its own process group (tests stub it).
-export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
+// `exec` runs the check in its own process group, `disk` reads how full a file system is (tests stub both).
+export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (path: string) => Promise<Disk> = statfs) {
 	const rounds = new Map<string, number>(); // repo root -> gate rounds this task
 	const failedRounds = new Map<string, number>(); // repo root -> rounds whose check or prove-it-works stage failed there: the CHECK_ROUNDS cap counts these
 	let prompt = "";
@@ -352,6 +355,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		const r = await exec("bash", ["-c", command, "check", ...c.tests], { cwd: c.root, timeout: cap });
 		const out = `${r.stdout}\n${r.stderr}`.trim();
 		const ok = !r.killed && r.code === 0;
+		// Read right after the check, before the gate writes anything there itself.
+		const tmpFull = ok ? undefined : fullTmp(await disk(tmpdir()).catch(() => undefined), out);
 		// Failing output past the tail goes to a log file the report names; a passing check's output is never shown.
 		let tail = out;
 		if (!ok && out.length > CHECK_TAIL) {
@@ -362,7 +367,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			tail = `…${out.slice(-CHECK_TAIL)}${saved ? `\n(full output: ${log})` : ""}`;
 		}
 		const output = (r.killed ? `(killed after ${cap / 60_000} minutes)\n` : "") + tail;
-		return { command, ok, code: r.code, output, killed: r.killed };
+		return { command, ok, code: r.code, output, killed: r.killed, tmpFull };
 	}
 
 	// Collapsed: the short summary (or the content itself when it is already short). Expanded: everything the agent got.
@@ -613,7 +618,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 						partial: !!reviewed.get(c.root)?.partial,
 						unconfigured: check === "unconfigured",
 						stale: reviewers.some((r) => j.status[r] === "not verified" && staleAgent(reports[r] ?? "")) || (j.prove === "not verified" && staleAgent(proveReport ?? "")),
-						stalled: !!ran?.killed || reviewers.some((r) => j.status[r] === "not verified" && !staleAgent(reports[r] ?? "")),
+						tmpFull: ran?.tmpFull,
+						stalled: (!!ran?.killed && !ran.tmpFull) || reviewers.some((r) => j.status[r] === "not verified" && !staleAgent(reports[r] ?? "")),
 						proveMissing: j.prove === "not verified" && !staleAgent(proveReport ?? ""),
 						line,
 						text,
@@ -630,7 +636,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			// The cap goes by the repo of this round that has failed most often; each repo keeps its own count.
 			const failed = Math.max(...todo.map((c) => failedRounds.get(c.root) ?? 0));
 			const step = nextStep(verdict, failed, checkFailed);
-			if ((step === "done" || step === "not verified") && failingHere().length > 0) {
+			// A full temp directory says nothing about the code: the failures and fix rounds counted so far stay as they are.
+			const tmpFull = reports.find((r) => r.tmpFull)?.tmpFull;
+			if ((step === "done" || (step === "not verified" && !tmpFull)) && failingHere().length > 0) {
 				stillFailing(); // another repo's earlier check or prove-it-works failure is unresolved
 				return result;
 			}
@@ -644,10 +652,11 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 				// and reviews what no review has read yet.
 				for (const c of todo) {
 					rounds.delete(c.root);
-					failedRounds.delete(c.root);
+					if (!tmpFull) failedRounds.delete(c.root);
 					shipping.delete(c.root); // the ship stopped: the next verify_gate starts a new one
 				}
 				const reasons = [
+					...(tmpFull ? [`NOT VERIFIED: /tmp is full (${tmpFull}): the failed check says nothing about your code, so do not look for a fault there, and this round counts as no fix round`] : []),
 					...(reports.some((r) => r.stale) ? ["Pibbi was updated under this session; restart pi (an agent type the gate launches is unknown now)"] : []),
 					...(reports.some((r) => r.unconfigured) ? [`no checks configured (set ${CHECK_KEY} in .pi/settings.json)`] : []),
 					...(reports.some((r) => r.stalled) ? ["a check or reviewer timed out or was throttled"] : []),

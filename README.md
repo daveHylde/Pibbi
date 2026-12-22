@@ -1241,7 +1241,16 @@ and `verify_gate` alike). If it fails, no reviewer launches: the failing output
 goes back to the agent, which must fix it (it cannot be dismissed), until 3
 rounds have failed it, then it goes to you. Only the last 1500 characters of a
 failing check's output go in the report, with the path of a log file holding
-the rest; a passing check adds nothing but its status line. Once it passes, on
+the rest; a passing check adds nothing but its status line.
+
+A check that fails because the temp directory is full is no fault in the code:
+when its file system is at 98% or more of inodes or space right after a failed
+check, or the check's output says that no space is left on the device, the round
+reports `NOT VERIFIED: /tmp is full` with the used inodes and space, still shows
+the check's output, and counts as none of the 3 rounds. A passed check stays
+passed however full it is.
+
+Once the check passes, on
 `verify_gate` and `/verify`, reviewers sized by the diff run (10-minute timeout, plus a minute per 100 changed lines, up to 30):
 
 - **Small diff** (under 50 changed lines in at most 2 code files; docs and

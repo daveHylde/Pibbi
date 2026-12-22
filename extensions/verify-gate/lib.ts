@@ -17,7 +17,7 @@ export const REVIEW_MAX_MS = 30 * 60_000;
 export const reviewTimeoutMs = (lines: number): number => Math.min(REVIEW_MAX_MS, REVIEW_TIMEOUT_MS + Math.floor(lines / REVIEW_LINES_STEP) * REVIEW_EXTRA_MS);
 // The repo's check: still running after its cap (CHECK_TIMEOUT_MS unless `pibbi.verifyGate.checkTimeoutMinutes` sets
 // one) it is killed (not verified); a failing one goes back to the agent for fixing until CHECK_ROUNDS rounds have
-// failed it, in any mode. The prove-it-works agent gets the same cap.
+// failed it, in any mode, unless the temp directory was full (`fullTmp`: not verified). The prove-it-works agent gets the same cap.
 export const CHECK_TIMEOUT_MS = 10 * 60_000;
 export const CHECK_ROUNDS = 3;
 // The characters of a failing check's output kept in the report; the rest goes to a log file.
@@ -251,12 +251,30 @@ export function gateCommand(json: string | undefined): string | undefined {
 }
 
 // Result of running the repo's check; `ok` is the exit code's verdict, not a model's. `killed`: it ran past its time cap.
-export type Gate = { command: string; ok: boolean; code: number; output: string; killed?: boolean };
+// `tmpFull`: it failed because the temp directory is full (`fullTmp`), so it says nothing about the code.
+export type Gate = { command: string; ok: boolean; code: number; output: string; killed?: boolean; tmpFull?: string };
+
+// The temp directory's file system, as `statfs` gives it.
+export type Disk = { blocks: number; bfree: number; bavail: number; files: number; ffree: number };
+// From this share of its inodes or its space used, a failed check is the full temp directory's fault.
+export const TMP_FULL = 0.98;
+const NO_SPACE = /no space left on (the )?device/i;
+// Why a failed check is put down to a full temp directory: how much of it is used, when that is TMP_FULL or more of
+// either right after the check, or when the check's `output` says no space is left. Else undefined. `disk` undefined:
+// it could not be read, and the output alone tells. Space as `df` counts it; some file systems count no inodes.
+export function fullTmp(disk: Disk | undefined, output: string): string | undefined {
+	const share = (used: number, free: number) => (used + free > 0 ? used / (used + free) : 0);
+	const inodes = disk && share(disk.files - disk.ffree, disk.ffree);
+	const space = disk && share(disk.blocks - disk.bfree, disk.bavail);
+	if (!NO_SPACE.test(output) && !(inodes! >= TMP_FULL || space! >= TMP_FULL)) return undefined;
+	const percent = (n: number) => Math.floor(n * 100);
+	return disk ? `inodes ${percent(inodes!)}% used, space ${percent(space!)}% used` : "its use could not be read";
+}
 
 export type Verdict = "passed" | "problems found" | "not verified";
 
 // checksOk: false when the check or the prove-it-works stage failed (undismissable); undefined when the prove-it-works
-// stage was not verified, so an earlier failure neither clears nor sticks.
+// stage was not verified or the temp directory was full, so an earlier failure neither clears nor sticks.
 // status: per launched reviewer, `clean`/`issues` or `not verified`. prove: the prove-it-works verdict word or
 // `not verified`, when it ran.
 export type Judgement = { verdict: Verdict; checksOk?: boolean; status: Partial<Record<Reviewer, string>>; prove?: string };
@@ -285,7 +303,8 @@ export function findingsOf(report: string): string[] {
 // passes only with FINDINGS: NONE or 0, the prove-it-works agent only with an explicit VERDICT: PASS; a crash, a
 // refused spawn or a missing verdict line finds problems (the prove verdict reads UNKNOWN). A timed-out or throttled
 // agent is `not verified`, never a pass. The check must pass too: its failure, like a prove-it-works failure, is an
-// undismissable problem; its timeout or its absence (`unconfigured`) leaves the round not verified. No check at all
+// undismissable problem; its timeout, its absence (`unconfigured`) or a failure on a full temp directory leaves the
+// round not verified. No check at all
 // (no code files changed) is no gap. Problems found beat not verified: there is something to fix.
 export function judge(reports: Partial<Record<Reviewer, string>>, check?: CheckResult, proveReport?: string): Judgement {
 	const status: Partial<Record<Reviewer, string>> = {};
@@ -313,7 +332,10 @@ export function judge(reports: Partial<Record<Reviewer, string>>, check?: CheckR
 			if (prove !== "PASS") checksOk = false;
 		}
 	}
-	if (check === "unconfigured" || check?.killed) missing = true;
+	if (typeof check === "object" && check.tmpFull) {
+		missing = true;
+		checksOk = undefined;
+	} else if (check === "unconfigured" || check?.killed) missing = true;
 	else if (check && !check.ok) checksOk = false;
 	problems ||= checksOk === false;
 	return { verdict: problems ? "problems found" : missing ? "not verified" : "passed", checksOk, status, ...(prove && { prove }) };
@@ -327,6 +349,7 @@ export function describeCheck(check: CheckResult): { note: string; status?: stri
 	if (check === "unconfigured") return { note: "No checks are configured; run none.", status: "Checks not verified (none configured)" };
 	if (!check) return { note: "No tests ran; do not run any." };
 	const note = check.ok ? `The repo's checks \`${check.command}\` already ran on the changed files and passed; do not rerun them.` : `The repo's checks \`${check.command}\` did not pass.`;
+	if (check.tmpFull) return { note, status: `NOT VERIFIED: /tmp is full (${check.tmpFull})` };
 	return { note, status: `Checks ${check.killed ? "not verified (timed out)" : check.ok ? "pass" : `FAIL (exit ${check.code})`}` };
 }
 

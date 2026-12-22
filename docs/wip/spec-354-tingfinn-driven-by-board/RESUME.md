@@ -7,7 +7,7 @@
 ## State
 
 - In progress: #510
-- In progress: #513
+- Done: #513
 - In progress: #514
 - Todo: #455
 - Todo: #512
