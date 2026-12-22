@@ -55,3 +55,4 @@
 - #446 also covers the line of command, the `progress:` mail and a spec session updating its own board rows (comment on the issue). It needs #410's board commands from #421.
 - Merge order (herr-nilsson, 22 December): #421, #461, #473, #474, #475, #460; #434 whenever ready. One not ready at its turn is passed. So have #473 and #474 through the gate quickly once #421 is in. This spec's PR comes after them.
 - #461 changes how mail reaches a session's input field: #441 tells David's typing from mail, so read #461 before its build.
+- Before a ticket subagent: `HEAVY_SLOTS=4 CAPACITY_RESERVE_PCT=0 capacity.sh --ticket`. The heavy line alone never stops one; CPU, memory, a used-up usage window or a pause does. Always set Sonnet 5.6 explicitly; reviews stay on Opus.
