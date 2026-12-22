@@ -82,7 +82,7 @@ export function waiting(dir: string): { file: string; text: string }[] {
 	});
 }
 
-/** How every after-compaction reminder starts: a user message holding it shows one arrived. */
+/** How every after-compaction reminder starts: a user message starting with it shows one arrived. */
 const REREAD = "Compacted: re-read";
 
 const URGENT = /^(from [^:\n]+: )?(urgent|incident):/i;
