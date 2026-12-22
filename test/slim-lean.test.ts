@@ -4,13 +4,14 @@
  * Agent, compaction), and the enabled set survives /resume and /reload.
  */
 import { test } from "node:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "./expect.ts";
+import { tmpDir } from "./sandbox.ts";
 
-const dir = mkdtempSync(join(tmpdir(), "slim-lean-"));
+const dir = tmpDir("slim-lean-");
 process.env.PI_CODING_AGENT_DIR = dir;
+process.env.SLIM_SYNC_RUN = "1"; // its fake baseline looks like drift: never start a real slim-sync from here
 process.env.SLIM_BASELINE = join(dir, "slim-baseline.json");
 process.env.PI_PIBBI_HOST = join(dir, "pibbi-host.json");
 const host = (config: object) => writeFileSync(process.env.PI_PIBBI_HOST!, JSON.stringify(config));

@@ -8,14 +8,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 import { parseHostConfig } from "../extensions/host-config.ts";
 import { applyDefaults, installHead, installStaleness, staleSessionNote, staleSessionWatch, looseResources, mergeJsonFile, missingKeys, missingSettings, pinDrift, SETTINGS_DEFAULTS } from "../extensions/host-setup.ts";
+import { tmpDir } from "./sandbox.ts";
 
 test("missingSettings: reports absent keys only, never a differing value", () => {
 	const missing = missingSettings({ theme: "solarized", quietStartup: true });
@@ -29,12 +29,12 @@ test("SETTINGS_DEFAULTS: skill commands are on, opt-out stays the explicit value
 });
 
 test("applyDefaults: writes enableSkillCommands true only into settings that lack it", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "pibbi-skillcmds-"));
+	const dir = tmpDir("pibbi-skillcmds-");
 	await writeFile(join(dir, "settings.json"), `${JSON.stringify({ enableSkillCommands: false }, null, 2)}\n`);
 	await applyDefaults(dir);
 	const read = async (file: string) => JSON.parse(await import("node:fs/promises").then((fs) => fs.readFile(file, "utf8")));
 	assert.equal((await read(join(dir, "settings.json"))).enableSkillCommands, false, "the host's opt-out stays");
-	const fresh = await mkdtemp(join(tmpdir(), "pibbi-skillcmds-"));
+	const fresh = tmpDir("pibbi-skillcmds-");
 	await writeFile(join(fresh, "settings.json"), "{}\n"); // a missing file is Pi's to create
 	await applyDefaults(fresh);
 	assert.equal((await read(join(fresh, "settings.json"))).enableSkillCommands, true);
@@ -60,7 +60,7 @@ async function readSettings(dir: string): Promise<Record<string, unknown>> {
 }
 
 test("pibbi-setup: opting out of skill commands writes enableSkillCommands false, once", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "pibbi-wizard-"));
+	const dir = tmpDir("pibbi-wizard-");
 	// Asks in order: host config, jev, skill-commands opt-out, setup marker.
 	const run = await runWizard(dir, "n\nn\ny\nn");
 	assert.equal(run.status, 0, run.stderr + run.stdout);
@@ -69,14 +69,14 @@ test("pibbi-setup: opting out of skill commands writes enableSkillCommands false
 });
 
 test("pibbi-setup: the default keeps skill commands on and writes no settings key", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "pibbi-wizard-"));
+	const dir = tmpDir("pibbi-wizard-");
 	const run = await runWizard(dir, "n\nn\nn\nn");
 	assert.equal(run.status, 0, run.stderr + run.stdout);
 	assert.equal(existsSync(join(dir, "settings.json")), false, "the wizard writes settings only on an explicit toggle");
 });
 
 test("pibbi-setup: a host's explicit false is reported, not asked about", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "pibbi-wizard-"));
+	const dir = tmpDir("pibbi-wizard-");
 	await writeFile(join(dir, "settings.json"), `${JSON.stringify({ enableSkillCommands: false }, null, 2)}\n`);
 	// Asks in order: host config, jev, setup marker — no skill-commands ask. A third "y" would
 	// toggle skill commands off if the wizard asked, and leave the marker unmarked.
@@ -93,7 +93,7 @@ test("missingKeys: one level deep, non-objects treated as empty", () => {
 });
 
 test("mergeJsonFile: creates, then adds only the keys that are absent", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "pibbi-merge-"));
+	const dir = tmpDir("pibbi-merge-");
 	const file = join(dir, "cfg.json");
 	assert.equal(await mergeJsonFile(file, { a: 1, b: 2 }), true);
 	assert.equal(await mergeJsonFile(file, { a: 9, c: 3 }), true);
@@ -103,7 +103,7 @@ test("mergeJsonFile: creates, then adds only the keys that are absent", async ()
 });
 
 test("applyDefaults: fills settings and every policy config, leaves edited values alone", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "pibbi-defaults-"));
+	const dir = tmpDir("pibbi-defaults-");
 	await writeFile(join(dir, "settings.json"), `${JSON.stringify({ theme: "solarized", extensions: [] }, null, 2)}\n`);
 	await writeFile(join(dir, "subagents.json"), `${JSON.stringify({ maxConcurrent: 2 }, null, 2)}\n`);
 	const touched = await applyDefaults(dir);
@@ -119,7 +119,7 @@ test("applyDefaults: fills settings and every policy config, leaves edited value
 });
 
 test("pinDrift: reports an installed version that differs from an exact pin, ignores ranges", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "pibbi-pins-"));
+	const dir = tmpDir("pibbi-pins-");
 	await writeFile(join(dir, "package.json"), JSON.stringify({ dependencies: { "pkg-a": "1.2.3", "pkg-b": "^2.0.0", "pkg-c": "3.0.0" } }));
 	for (const [name, version] of [["pkg-a", "1.2.4"], ["pkg-b", "2.5.0"], ["pkg-c", "3.0.0"]])
 		await mkdir(join(dir, "node_modules", name), { recursive: true }).then(() => writeFile(join(dir, "node_modules", name, "package.json"), JSON.stringify({ version })));
@@ -129,7 +129,7 @@ test("pinDrift: reports an installed version that differs from an exact pin, ign
 });
 
 test("installStaleness: a git install behind upstream or edited is reported; a lockfile rewrite and a dev checkout are not", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "pibbi-stale-"));
+	const dir = tmpDir("pibbi-stale-");
 	const git = (cwd: string, ...args: string[]) =>
 		assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd }).status, 0, args.join(" "));
 	const upstream = join(dir, "upstream");
@@ -159,7 +159,7 @@ test("installStaleness: a git install behind upstream or edited is reported; a l
 });
 
 test("looseResources: finds local files, skips what the host vouched for and dotted entries", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "pibbi-loose-"));
+	const dir = tmpDir("pibbi-loose-");
 	for (const [kind, names] of [["extensions", ["mine.ts", "allowed.ts", ".pi"]], ["agents", ["Mine.md"]], ["prompts", ["x.md"]], ["themes", ["t.json"]]] as const) {
 		await mkdir(join(dir, kind), { recursive: true });
 		for (const name of names) await writeFile(join(dir, kind, name), "");
@@ -191,7 +191,7 @@ test("parseHostConfig: bad shapes degrade to the published defaults", () => {
 });
 
 test("staleSessionNote: a session says to restart once the install's commit moves past the one it loaded; a dev checkout or non-git root says nothing", async () => {
-	const dir = await mkdtemp(join(tmpdir(), "pibbi-loaded-"));
+	const dir = tmpDir("pibbi-loaded-");
 	const git = (...args: string[]) =>
 		assert.equal(spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: dir }).status, 0, args.join(" "));
 	assert.equal(installHead(dir), undefined, "not a git install");

@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import contextNudge from "../extensions/context-nudge.ts";
 import { compactionPoint, piCompactionPoint, reportedTokens } from "../extensions/context-nudge-lib.ts";
+import { tmpDir } from "./sandbox.ts";
 
 /** Loads the extension against a stub pi; `settle` runs agent_settled at `tokens` and reports whether it compacted. */
 async function harness() {
 	// Settings come from the real agent dir at load; point it at an empty one so a host that pins
 	// a compaction reserve (which makes the extension defer to pi) cannot leak into the test.
-	const agentDir = await fs.mkdtemp(path.join(os.tmpdir(), "pibbi-nudge-"));
+	const agentDir = tmpDir("pibbi-nudge-");
 	await fs.writeFile(path.join(agentDir, "settings.json"), "{}");
 	const handlers = new Map<string, (e: any, ctx: any) => unknown>();
 	const pi: any = {
