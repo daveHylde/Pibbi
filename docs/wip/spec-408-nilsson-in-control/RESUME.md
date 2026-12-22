@@ -69,3 +69,7 @@ merged into this branch, so merge main in again after it lands.
    card. PR #421 does not merge without his yes; mail `waiting:` to herr-nilsson when the card opens.
 3. #413, then #415 (both the watcher), beside #414, #416, #419. The tests must use `tmpDir` from `test/sandbox.ts`.
 4. PR #421's failing check is `no docs/wip on main`: it stays red until this folder is deleted, the last step before the merge.
+
+From herr-nilsson during the pause: merge order is #403, #434, then #421 with main merged in (all touch CHANGELOG.md). This
+session also owns PR #401 now: keep it safe, no work on it yet. #433 is merged (its worktree `Pibbi.fix-tests-remove-temp-dirs`
+can go).
