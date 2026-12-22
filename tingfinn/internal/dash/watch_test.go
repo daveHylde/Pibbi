@@ -418,8 +418,11 @@ func TestTheTimerTickRunsTheWatch(t *testing.T) {
 
 func TestWatchFlagsAWizardWithNoSessionInCharge(t *testing.T) {
 	m, _, h, now := watchModel(t)
-	root := t.TempDir()
-	t.Setenv("PIBBI_WIZARD_STATE", root)
+	// the default root, as extensions/wizard/plan.ts has it
+	home := t.TempDir()
+	t.Setenv("PIBBI_WIZARD_STATE", "")
+	t.Setenv("HOME", home)
+	root := filepath.Join(home, ".local", "state", "pibbi", "wizards")
 	for slug, caller := range map[string]string{"owned": "Spec3200-owner\n", "orphan": "spec1-owner\n"} {
 		if err := os.MkdirAll(filepath.Join(root, slug), 0o755); err != nil {
 			t.Fatal(err)
@@ -443,6 +446,14 @@ func TestWatchFlagsAWizardWithNoSessionInCharge(t *testing.T) {
 		if l := actFor(m, lb); l.own != want {
 			t.Errorf("%s own = %v, want %v (%s)", lb, l.own, want, l.snap)
 		}
+	}
+	// Nor is it offered to the user before it has one.
+	var offered []string
+	for _, w := range m.liveWaiting(nil) {
+		offered = append(offered, w.tab.Label)
+	}
+	if got := strings.Join(offered, ","); got != "wizard:owned,wizard:mine,wizard:elsewhere" {
+		t.Errorf("offered = %s", got)
 	}
 	drive(t, m, m.watchCmd())
 	*now = now.Add(3 * time.Minute)

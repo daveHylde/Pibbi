@@ -43,7 +43,8 @@ type prLook struct {
 }
 
 // watchCmd mails herr-nilsson each tab that turned unaccounted, idle, gone,
-// waiting outside Waiting on you or done and outstayed its grace, closes a done
+// waiting outside Waiting on you, a wizard with no session in charge or done and
+// outstayed its grace, closes a done
 // session's tab once its PR merged, and raises a stall. Only the board
 // herr-nilsson starts watches (Watch), and only while it has read this machine's tabs.
 func (m *Model) watchCmd() tea.Cmd {

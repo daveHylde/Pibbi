@@ -3,6 +3,7 @@ package dash
 import (
 	"fmt"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -552,7 +553,9 @@ type liveWait struct {
 }
 
 // liveWaiting is what herdr shows waiting on the user that listed does not
-// name by tab: tabs whose agent is blocked, and open wizard tabs.
+// name by tab: tabs whose agent is blocked, and open wizard tabs. A wizard on this
+// machine with no session in charge is not offered: herr-nilsson gets it one
+// first (Watch). The user's own tabs need none.
 func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
 	named := map[string]bool{}
 	for _, w := range listed {
@@ -563,6 +566,9 @@ func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
 		machines = append(machines, mc)
 	}
 	sort.Strings(machines)
+	yours := func(label string) bool {
+		return m.ov.doc != nil && slices.ContainsFunc(m.ov.doc.Yours, func(y string) bool { return strings.EqualFold(y, label) })
+	}
 	var out []liveWait
 	for _, mc := range machines {
 		for _, t := range m.ov.tabs[mc] {
@@ -571,6 +577,8 @@ func (m *Model) liveWaiting(listed []nilsson.Waiting) []liveWait {
 			}
 			var what string
 			switch {
+			case mc == "" && isWizard(t.Label) && !m.inCharge(t.Label) && !yours(t.Label):
+				continue
 			case isWizardTab(t.Label):
 				what = "run the wizard"
 			case t.Status == "blocked":

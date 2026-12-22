@@ -2,7 +2,8 @@
  * Wizard mode's plan: the model, the only way to change it, and its plain-text view.
  *
  * A wizard's state lives in `<state root>/<slug>/`: `brief.md` (what the caller handed over), `plan.json` (the
- * {@link Plan}), `panes.json` (the herdr pane ids of its tab), `caller` (the agent to mail when done, if one started it),
+ * {@link Plan}), `panes.json` (the herdr pane ids of its tab), `caller` (the session in charge, mailed when
+ * a step fails, it is aborted or it is done; `wizard_start`'s `resume` can replace it),
  * `stage.log` (every step's output or answer, see step.sh), `steps/<id>.done` (a step's exit code, which `wizard_run` waits on, and then on the end of `running`),
  * `running` (the step the I/O shell is busy with, while it is), `cwd` (where the tab's panes start) and `finished` (the
  * outcome, once `wizard_done` ran). The root is `$PIBBI_WIZARD_STATE`, else

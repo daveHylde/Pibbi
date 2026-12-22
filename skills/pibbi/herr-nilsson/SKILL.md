@@ -25,7 +25,7 @@ The only message paths: user ↔ you ↔ sessions; plus user ↔ spec sessions, 
 - From sessions, only `decide:` (a question with options and a recommendation), `waiting:` (something for the user: steps in a wizard tab, a verify round), `stuck:` (blocked on something it cannot settle) and `done:` (`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …` once the user's steps are through: one summary each).
 - From spec sessions, `spec #<n> ready <url> [source #<i>]` (Spec sessions); from a research session, `research <slug> done <path>`.
 - From the dispatcher, a failed start or restart (`could not start …`).
-- From tingfinn, a tab's transition (Roll call): `unaccounted tab …`, `tab … waits on the user …`, `idle …`, `agent gone …`, `finished …`, and `incident: stalled …`.
+- From tingfinn, a tab's transition (Roll call): `unaccounted tab …`, `tab … waits on the user …`, `wizard tab … has no session in charge …`, `idle …`, `agent gone …`, `finished …`, and `incident: stalled …`.
 - From the ready gate, `decide: merge #N?` (a PR the merge mode does not queue unasked).
 - From the merge train, `merged #N` and `pulled #N` for a PR no session owns: its owner is you.
 - `incident:` from anyone: a production incident or risk, or something breaking the org.

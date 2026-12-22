@@ -103,8 +103,8 @@ ones go on the `plan`.
   `done/total` (`●●●●●●○○○○ 20/33`); its session: its agent's herdr state mark (as below), the agent name, else the
   tab label, its tab (`[k]`, `<machine> [k]`, `no tab`), `+n` for more sessions on it; its PR and most pressing state
   (as below); then dimmed what it waits on: `with you: <what>` (and a yellow `▶` before it) when a waiting row is
-  about it, `finished, close the tab`, `agent gone`, `idle, not in Waiting on you`, `waits on you, not in Waiting on you` or a red
-  `unaccounted: no owner` for a tab without an owner (Watch), and its `upcoming` item's gate and afters, else
+  about it, `finished, close the tab`, `agent gone`, `idle, not in Waiting on you`, `waits on you, not in Waiting on you`, a red
+  `no session in charge` for a wizard or a red `unaccounted: no owner` for a tab without an owner (Watch), and its `upcoming` item's gate and afters, else
   `← <waits_for>`. A sub-issue with a session, a PR or a waiting row, or one under it with these, nests under its
   parent with tree branches (`├─ `, `└─ `), dimmed when closed; the others only count in the dots.
 

@@ -161,7 +161,7 @@ test("herr-nilsson's mail is decide, waiting, stuck and done from sessions, plus
 	const body = HN();
 	assert.match(body, /From sessions, only `decide:` \(a question with options and a recommendation\), `waiting:` \(something for the user: steps in a wizard tab, a verify round\).*`stuck:` .*and `done:` \(`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …`/);
 	assert.match(body, /From the dispatcher, a failed start or restart/);
-	assert.match(body, /From tingfinn, a tab's transition \(Roll call\): `unaccounted tab …`, `tab … waits on the user …`, `idle …`, `agent gone …`, `finished …`, and `incident: stalled …`/);
+	assert.match(body, /From tingfinn, a tab's transition \(Roll call\): `unaccounted tab …`, `tab … waits on the user …`, `wizard tab … has no session in charge …`, `idle …`, `agent gone …`, `finished …`, and `incident: stalled …`/);
 	assert.doesNotMatch(body, /new agent <name> in <tab>/);
 	assert.match(body, /From the ready gate, `decide: merge #N\?`/);
 	assert.match(body, /From the merge train, `merged #N` and `pulled #N` for a PR no session owns: its owner is you/);

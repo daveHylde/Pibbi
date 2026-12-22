@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { execFileSync, spawn } from "node:child_process";
 import wizard from "../extensions/wizard/index.ts";
 import { applyOp, readPlan, writePlan } from "../extensions/wizard/plan.ts";
@@ -24,12 +25,13 @@ function fakeHelper(dir: string, id: string) {
  * The extension loaded against a stub pi whose `exec` is a fake herdr CLI, with a temp state root.
  * `wizardDir` makes it the wizard agent's own session (PIBBI_WIZARD_DIR set).
  */
-function load(opts: { wizardDir?: string; failOn?: string; io?: (command: string) => void; env?: Record<string, string>; root?: string; tabs?: string[]; agents?: string[] } = {}) {
+function load(opts: { wizardDir?: string; failOn?: string; io?: (command: string) => void; env?: Record<string, string>; root?: string; tabs?: string[]; agents?: string[]; mailFails?: boolean } = {}) {
 	const root = opts.root ?? tmpDir("wizard-state-");
 	const calls: Call[] = [];
 	const tools = new Map<string, any>();
 	const commands = new Map<string, any>();
-	const env = { PIBBI_WIZARD_STATE: root, HERDR_ENV: "1", PIBBI_WIZARD_DIR: opts.wizardDir, ...opts.env };
+	// a wizard agent's own session gets no pane by default: with one it would look into the real mail root
+	const env = { PIBBI_WIZARD_STATE: root, HERDR_ENV: "1", PIBBI_WIZARD_DIR: opts.wizardDir, ...(opts.wizardDir ? {} : { HERDR_PANE_ID: "w1:a0" }), ...opts.env };
 	const handlers = new Map<string, (e: unknown, ctx: unknown) => unknown>();
 	let pane = 0;
 	const pi = {
@@ -39,10 +41,11 @@ function load(opts: { wizardDir?: string; failOn?: string; io?: (command: string
 		exec: async (cmd: string, args: string[]) => {
 			calls.push([cmd, ...args]);
 			const key = args.slice(0, 2).join(" ");
+			if (opts.mailFails && args[1] === "send") return { code: 3, stdout: "", stderr: "agent_blocked" };
 			if (opts.failOn === key) return { code: 1, stdout: "", stderr: `${key} failed` };
 			const json = (result: object) => ({ code: 0, stdout: JSON.stringify({ result }), stderr: "" });
 			if (key === "tab list") return json({ tabs: (opts.tabs ?? []).map((label, i) => ({ label, tab_id: `w1:t${i}` })) });
-			if (key === "agent list") return json({ agents: (opts.agents ?? []).map((name, i) => ({ name, pane_id: `w1:a${i}` })) });
+			if (key === "agent list") return json({ agents: (opts.agents ?? ["owner-x", "herr-nilsson-x", "c", "new-owner"]).map((name, i) => ({ name: name || undefined, pane_id: `w1:a${i}` })) });
 			if (key === "pane current") return json({ pane: { workspace_id: "w1" } });
 			if (key === "tab create") return json({ tab: { tab_id: "w1:t9" }, root_pane: { pane_id: "w1:p0" } });
 			if (key === "pane split") return json({ pane: { pane_id: `w1:p${++pane}` } });
@@ -67,8 +70,9 @@ test("the start tool opens the wizard tab: agent left, plan view top right, I/O 
 	const dir = join(root, "retire-the-wg0-vpn");
 	assert.deepEqual(
 		calls.map((c) => c.slice(0, 4).join(" ")),
-		["herdr pane current", "herdr tab create --workspace", "herdr pane split w1:p0", "herdr pane run w1:p1", "herdr pane split w1:p1", "herdr agent start wizard-retire-the-wg0-vpn", "herdr agent prompt wizard-retire-the-wg0-vpn"],
+		["herdr agent list", "herdr pane current", "herdr tab create --workspace", "herdr pane split w1:p0", "herdr pane run w1:p1", "herdr pane split w1:p1", "herdr agent start wizard-retire-the-wg0-vpn", "herdr agent prompt wizard-retire-the-wg0-vpn"],
 	);
+	calls.shift();
 	const create = calls[1];
 	assert.deepEqual(create.slice(3), ["--workspace", "w1", "--cwd", "/work/repo", "--label", "wizard:retire-the-wg0-vpn", "--env", `PIBBI_WIZARD_DIR=${dir}`]);
 	assert.deepEqual(calls[2].slice(4), ["--direction", "right", "--cwd", "/work/repo", "--no-focus"]);
@@ -204,11 +208,11 @@ test("/wizard reports a failed start to the user instead of throwing", async () 
 	assert.match(notes[0], /inside herdr/);
 });
 
-async function runSession(caller = "herr-nilsson-x", io?: (command: string) => void, env?: Record<string, string>) {
+async function runSession(caller = "herr-nilsson-x", io?: (command: string) => void, env?: Record<string, string>, mailFails = false) {
 	const start = load();
 	await start.tools.get("wizard_start").execute("id", { goal: "Goal", caller }, undefined, undefined, ctx("/w"));
 	const wdir = join(start.root, "goal");
-	const agent = load({ wizardDir: wdir, io, env });
+	const agent = load({ wizardDir: wdir, io, env, mailFails });
 	const call = (name: string, params: object, signal?: AbortSignal, c: object = ctx("/w")) => agent.tools.get(name).execute("id", params, signal, undefined, c);
 	await call("wizard_plan", { op: "set", steps: [step("1"), step("2")] });
 	await call("wizard_plan", { op: "approve" });
@@ -787,9 +791,10 @@ test("an abort at a failed step mails the caller it was aborted, not done; state
 	assert.deepEqual(closes(a.calls), []);
 
 	const alone = await crashed([...ran("1", "failed")]);
-	rmSync(join(alone.wdir, "caller")); // the user's own, from a session without a name
+	rmSync(join(alone.wdir, "caller")); // a wizard from before every one had a session in charge
 	const b = alone.agent();
-	await b.call("wizard_plan", { op: "fix", after: "1", step: fixStep }, user(["Abort"]).ctx);
+	const told = await b.call("wizard_plan", { op: "fix", after: "1", step: fixStep }, user(["Abort"]).ctx);
+	assert.match(told.content[0].text, /until the session in charge mails you that it fixed the cause[\s\S]*does not know this: it has none\. Tell the user so\. Unsent: aborted: wizard goal/);
 	assert.equal(b.calls.some((c) => c.includes("send")), false);
 });
 
@@ -805,12 +810,72 @@ test("a wizard needs a session in charge: wizard_start without a caller, or with
 	assert.deepEqual(readdirSync(root), []);
 });
 
-test("/wizard puts the session it is typed in in charge; a session without a name leaves it without one", async () => {
-	for (const [pane, caller] of [["w1:a1", "spec7-owner\n"], ["w1:a9", undefined]] as const) {
-		const s = load({ agents: ["other", "spec7-owner"], env: { HERDR_PANE_ID: pane } });
-		await s.commands.get("wizard").handler("Goal", ctx("/w"));
-		const file = join(s.root, "goal", "caller");
-		assert.equal(existsSync(file) ? readFileSync(file, "utf8") : undefined, caller);
+test("wizard_start refuses a caller herdr does not know as a running agent, for a start and a resume alike", async () => {
+	const w = await crashed([...ran("1")]);
+	for (const params of [{ goal: "Other" }, { resume: "goal" }]) {
+		const s = load({ root: w.root });
+		await assert.rejects(() => s.tools.get("wizard_start").execute("id", { ...params, caller: "typo-owner" }, undefined, undefined, ctx("/w")), /no running agent is named "typo-owner"/);
+		assert.equal(s.calls.some((c) => c[2] === "create"), false);
+	}
+	assert.deepEqual(readdirSync(w.root), ["goal"]);
+	assert.equal(readFileSync(join(w.wdir, "caller"), "utf8"), "owner-x\n");
+});
+
+test("/wizard puts the session it is typed in in charge; one without a name gets one herdr accepts", async () => {
+	for (const [agents, goal, caller] of [
+		[["other", "spec7-owner"], "Goal", "spec7-owner"],
+		[["other", ""], "Goal", "owner-goal"],
+		[["owner-goal", ""], "Goal", "owner-goal-2"],
+		[["other", ""], "Move the production DNS zone to Cloudflare", undefined],
+	] as const) {
+		const s = load({ agents: [...agents], env: { HERDR_PANE_ID: "w1:a1" } });
+		await s.commands.get("wizard").handler(goal, ctx("/w"));
+		const got = readFileSync(join(s.root, readdirSync(s.root)[0], "caller"), "utf8").trim();
+		if (caller) assert.equal(got, caller);
+		assert.match(got, /^[a-z][a-z0-9_-]{0,31}$/);
+		assert.deepEqual(s.calls.filter((c) => c[2] === "rename"), agents[1] ? [] : [["herdr", "agent", "rename", "w1:a1", got]]);
+	}
+});
+
+test("/wizard opens nothing when no session can be put in charge", async () => {
+	// an agent without a pane id is not this session, also when this one's is not set
+	for (const opts of [{ failOn: "agent list" }, { env: { HERDR_PANE_ID: "" } }, { agents: [""], failOn: "agent rename" }]) {
+		const s = load(opts);
+		const notes: string[] = [];
+		await s.commands.get("wizard").handler("Goal", { ...ctx("/w"), ui: { notify: (m: string) => notes.push(m) } });
+		assert.match(notes[0], /agent list failed|HERDR_PANE_ID|agent rename failed/);
+		assert.deepEqual(readdirSync(s.root), []);
+	}
+});
+
+test("/wizard resume leaves the wizard with its session while that one runs, else puts this one in charge", async () => {
+	for (const [agents, caller] of [[["me", "owner-x"], "owner-x"], [["me"], "me"]] as const) {
+		const w = await crashed([...ran("1")]);
+		await w.wizardCommand("resume goal", { agents: [...agents] });
+		assert.equal(readFileSync(join(w.wdir, "caller"), "utf8"), `${caller}\n`);
+	}
+});
+
+test("a mail the session in charge did not get is handed to the wizard agent, to tell the user", async () => {
+	const s = await runSession(undefined, undefined, undefined, true);
+	await s.call("wizard_plan", { op: "status", id: "1", status: "running" });
+	const failed = await s.call("wizard_run", { id: "1", command: "exit 4" });
+	assert.match(failed.content[0].text, /herr-nilsson-x got no mail \(agent_blocked\)\. Tell the user so\. Unsent: failed: wizard goal at step 1/);
+	const judged = await runSession(undefined, undefined, undefined, true);
+	await judged.call("wizard_plan", { op: "status", id: "1", status: "running" });
+	assert.match((await judged.call("wizard_plan", { op: "status", id: "1", status: "failed" })).content[0].text, /got no mail/);
+});
+
+test("a step that failed with nobody waiting for it is mailed at the wizard agent's next call", async () => {
+	for (const next of [["wizard_plan", { op: "status", id: "2", status: "running" }], ["wizard_run", { id: "1", command: "true" }], ["wizard_done", { outcome: "ok" }]] as const) {
+		const s = await runSession();
+		await s.call("wizard_plan", { op: "status", id: "1", status: "running" });
+		assert.match((await s.call("wizard_run", { id: "1", command: "sleep 0.5; exit 3", timeout: 0.1 })).content[0].text, /timed out/);
+		while (!existsSync(join(s.wdir, "steps", "1.done")) || existsSync(join(s.wdir, "running"))) await new Promise((r) => setTimeout(r, 20));
+		assert.deepEqual(mailed(s.calls), []);
+		await assert.rejects(() => s.call(next[0], next[1]));
+		assert.equal(mailed(s.calls).length, 1);
+		assert.match(mailed(s.calls)[0], /failed: wizard goal at step 1/);
 	}
 });
 
@@ -829,18 +894,34 @@ test("a failed step is mailed to the session in charge once, however it failed; 
 	assert.equal(mailed(judged.calls).length, 1);
 });
 
-test("wizard_start with resume reopens a wizard whose tab is gone, and takes charge of an open one without touching its tab", async () => {
-	const w = await crashed([...ran("1", "failed")], { caller: "gone-owner" });
-	const resume = async (tabs: string[]) => {
-		const s = load({ root: w.root, tabs });
+test("wizard_start with resume reopens a wizard whose tab or agent is gone, and takes charge of a live one without touching its tab", async () => {
+	const w = await crashed([...ran("1", "failed")], { caller: "herr-nilsson-x" });
+	const resume = async (opts: Parameters<typeof load>[0]) => {
+		const s = load({ root: w.root, ...opts });
 		const result = await s.tools.get("wizard_start").execute("id", { resume: "goal", caller: "new-owner" }, undefined, undefined, ctx("/w"));
 		return { out: result.content[0].text, calls: s.calls };
 	};
-	const open = await resume(["wizard:goal"]);
-	assert.match(open.out, /in charge of it now[\s\S]*wizard-goal/);
-	assert.equal(open.calls.some((c) => c[2] === "create"), false);
-	assert.equal(readFileSync(join(w.wdir, "caller"), "utf8"), "new-owner\n");
-	const gone = await resume([]);
-	assert.match(gone.out, /open again/);
-	assert.ok(gone.calls.some((c) => c[2] === "create"));
+	const opened = (calls: Call[]) => calls.filter((c) => c[1] === "tab" && c[2] !== "list").map((c) => c[2]);
+	// live by its name, or by its pane when it lost the name
+	writeFileSync(join(w.wdir, "panes.json"), JSON.stringify({ agent: "w1:a1", plan: "w1:a2", io: "w1:p2", tab: "w1:t0" }));
+	for (const agents of [["new-owner", "x", "y", "wizard-goal"], ["new-owner", ""]]) {
+		const live = await resume({ tabs: ["wizard:goal"], agents });
+		assert.match(live.out, /in charge of it now[\s\S]*wizard-goal/);
+		assert.deepEqual(opened(live.calls), []);
+		assert.equal(readFileSync(join(w.wdir, "caller"), "utf8"), "new-owner\n");
+	}
+	// the agent exited: its plan pane, an agent to herdr, does not count
+	writeFileSync(join(w.wdir, "panes.json"), JSON.stringify({ agent: "w1:gone", plan: "w1:a1", io: "w1:p2", tab: "w1:t0" }));
+	const exited = { tabs: ["wizard:goal"], agents: ["new-owner", ""] };
+	const step1 = spawn("bash", [fileURLToPath(new URL("../extensions/wizard/step.sh", import.meta.url)), w.wdir, "1", "sleep 1"], { stdio: "ignore" });
+	const ended = new Promise((r) => step1.on("exit", r));
+	while (!existsSync(join(w.wdir, "running"))) await new Promise((r) => setTimeout(r, 10));
+	await assert.rejects(() => resume(exited), /agent has exited, but step 1 still runs/);
+	await ended;
+	const replaced = await resume(exited);
+	assert.match(replaced.out, /open again/);
+	assert.deepEqual(opened(replaced.calls), ["close", "create"]);
+	assert.deepEqual(replaced.calls.find((c) => c[2] === "close"), ["herdr", "tab", "close", "w1:t0"]);
+	const gone = await resume({});
+	assert.deepEqual(opened(gone.calls), ["create"]);
 });

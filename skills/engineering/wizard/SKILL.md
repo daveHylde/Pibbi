@@ -21,13 +21,13 @@ A wizard always belongs to a running session in charge of it: the one that start
 
 Read the repo first, so the brief holds facts instead of questions: env files and their examples, compose files, framework config, CI workflows (every `secrets.*` and `vars.*` reference is a value to set up).
 
-Call `wizard_start` with `goal`, `brief` and `caller`, your herdr agent name. The wizard agent knows only the brief: the steps in dependency order with what each unblocks, absolute paths, where each value goes, and what you need back. Secret values never go in it. The user can also start one with `/wizard <goal>`, which puts the session they typed it in in charge; `/wizard list` shows the unfinished ones.
+Call `wizard_start` with `goal`, `brief` and `caller`, your herdr agent name. The wizard agent knows only the brief: the steps in dependency order with what each unblocks, absolute paths, where each value goes, and what you need back. Secret values never go in it. The user can also start one with `/wizard <goal>`, which puts the session they typed it in in charge (one without a herdr agent name gets `owner-<slug>`); `/wizard list` shows the unfinished ones.
 
 It mails `caller`:
 
 - `failed: wizard <slug> at step <id>…`: find the cause in `<dir>/stage.log`, fix what lies outside the wizard (the code, a setting, a missing input), check that the fix holds, then mail `wizard-<slug>` what you changed. Its agent takes the user on from there. Nothing for you to fix (a mistyped value)? Leave it to that agent.
 - `done: wizard <slug>: <outcome>. State: <dir>`: check what you can yourself; `<dir>/stage.log` holds what ran.
-- `aborted: wizard <slug> at step <id>…`: the user stopped it, not finished. `<dir>/plan.json` and the stage log show what is left. The tab stays open: fix the cause and mail `wizard-<slug>` as above. If the tab is gone, `wizard_start` with `resume: <slug>` reopens it from the saved plan, as the user's own `/wizard resume <slug>` does.
+- `aborted: wizard <slug> at step <id>…`: the user stopped it, not finished. `<dir>/plan.json` and the stage log show what is left. The tab stays open: fix the cause and mail `wizard-<slug>` as above. If the tab is gone or its agent has exited, `wizard_start` with `resume: <slug>` reopens it from the saved plan, as the user's own `/wizard resume <slug>` does.
 
 The tab is the wizard agent's and the user's: it alone closes it. Without herdr, `wizard_start` fails: give the user a numbered checklist instead.
 

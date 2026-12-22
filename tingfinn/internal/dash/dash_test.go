@@ -540,6 +540,14 @@ func TestDashHerdrErrorsPerMachine(t *testing.T) {
 
 func TestDashLiveWaiting(t *testing.T) {
 	m, _, _ := overviewTest(t)
+	root := t.TempDir()
+	t.Setenv("PIBBI_WIZARD_STATE", root)
+	if err := os.Mkdir(filepath.Join(root, "gh-secret"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "gh-secret", "caller"), []byte("kid-c\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	m.ovSetTabs("", []nilsson.Tab{
 		{ID: "w:t2", Pos: 2, Label: "kid-a", Status: "blocked", Agents: []string{"kid-a"}}, // listed by nilsson
 		{ID: "w:t3", Pos: 3, Label: "kid-b", Status: "blocked", Agents: []string{"kid-b"}},
