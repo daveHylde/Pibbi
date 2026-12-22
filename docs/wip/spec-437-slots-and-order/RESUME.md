@@ -83,3 +83,7 @@
 - Main with #481 and #486 (mail waits in the mailbox) is merged in, green. The only builder left is #446 (part 2 released: delete capacity.sh; its held mail must build on #486). The comments on #446 are part of the ticket.
 - Asked herr-nilsson-pibbi (`decide:`): David's yes to the start lists when he is back, on-hold on #355, and no `progress:` mails (built so unless told otherwise).
 - After #446: verify_gate, then `ready-gate.sh 476`.
+- Decided by herr-nilsson, 22 December (replaces the two questions above):
+  - `progress:` mails ARE built in #446, as its first comment says: a ticket lands, the PR merges, the plan changes; one line, no reply. Until #446 is installed, this session itself still mails only decide/waiting/stuck/done.
+  - Start lists: once #476 is merged and no builder runs, make the list fresh (`dispatch.sh --list` in each checkout), mail `waiting:`, then ask David with a card in this tab. Only after his yes: `dispatch.sh --approve`. #354 and #355 are to be on-hold (David has not grilled them), #480 is blocked by #463.
+  - DO NOT INSTALL #437 before the sessions for #482 and #484 have started (on the old plan at 17:32; check `herdr agent list` for spec482-owner and spec484-owner): the old plan stops with the install. Merging is fine any time.
