@@ -16,6 +16,9 @@ type Issue struct {
 	Done     int   // closed sub-issues
 	Total    int   // all sub-issues
 	Labels   []string
+	// PriorityField says the repo has a Priority field, on its issues or on
+	// the board.
+	PriorityField bool
 }
 
 // Board reads the priority board: its issues with their sub-issues. The open

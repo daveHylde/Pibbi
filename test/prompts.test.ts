@@ -241,7 +241,7 @@ test("a grilled spec goes on plan unasked, by Priority, unless a standing order 
 // A repo's issue-tracker doc may declare a Priority field and issue types (WeAreWorkadvisor/jobbi#3061).
 test("herr-nilsson never asks for a Priority itself: the dispatcher's daily card does, and it orders plan by what the user set", () => {
 	const hn = HN();
-	assert.match(HN("work"), /\*\*Priority\*\*, only where the repo's issues have a Priority field\. It is the user's call, and you never ask for it: the dispatcher asks once a day, in one card in a tab of its own/);
+	assert.match(HN("work"), /\*\*Priority\*\*, only where the repo has a Priority field, on its issues or on its project board\. It is the user's call, and you never ask for it: the dispatcher asks once a day, in one card in a tab of its own/);
 	assert.doesNotMatch(hn, /Priority question|a second question beside it/);
 	assert.match(HN("work"), /`set --priority-at <HH:MM>`/);
 	assert.match(HN("mail"), /`#<n> not started: no Priority …`\*\* from the dispatcher: ask nothing and set nothing\. The user sets it, in the daily Priority card or on the board/);

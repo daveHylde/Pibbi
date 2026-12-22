@@ -569,8 +569,8 @@ test("dispatch.sh reads the lowest-numbered open linked board, else --project's,
 	o.run();
 	assert.deepEqual(o.started(), []);
 	o.priority({ field: false, projects, items, picked: { id: "P_7", number: 7, priority: ["Now"] } });
-	const args = ["--notify", NILSSON, "--decisions", o.decisions, "--sessions", o.sessions, "--project", "7", "--once"];
-	o.run(args);
+	const args = (of: ReturnType<typeof org>) => ["--notify", NILSSON, "--decisions", of.decisions, "--sessions", of.sessions, "--project", "7", "--once"];
+	o.run(args(o));
 	assert.deepEqual(o.started(), ["spec12-owner"]);
 	assert.match(o.ghLog(), /picked:projectV2\(number:7\)/);
 
@@ -578,10 +578,10 @@ test("dispatch.sh reads the lowest-numbered open linked board, else --project's,
 	fs.mkdirSync(path.join(other.T, "tools"));
 	other.priority({ field: false, projects: [BOARD], picked: { id: "P_7", number: 7, priority: ["Now"] }, items: { "12": { P_9: "Now" } } }, "priority-tools.json");
 	other.set({ plan: ["Stale lock (#12 in o/tools)"] });
-	other.run(args);
+	other.run(args(other));
 	assert.deepEqual(other.started(), [], "its item is not on the other repo's board P_3");
 	other.priority({ field: false, projects: [BOARD], items: { "12": { P_3: "Now" } } }, "priority-tools.json");
-	other.run(args);
+	other.run(args(other));
 	assert.deepEqual(other.started(), ["spec12-tools-owner"]);
 	assert.doesNotMatch(other.ghLog().split("\n").filter((l) => l.includes("name=tools")).join("\n"), /picked:/);
 });
