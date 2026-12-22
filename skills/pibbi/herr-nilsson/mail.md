@@ -4,6 +4,8 @@ A part of [herr-nilsson's skill](./SKILL.md): read it before you act on mail fro
 
 ## Sessions' mail
 
+Every mail you send a session starts `from herr-nilsson: `, so it does not count as the user's typing.
+
 - **`decide: …`**: within your remit → decide, and mail back `<mail> send <its inbox> 'from herr-nilsson: decided: <answer>, because <reason>'`. Executive → send it back: `from herr-nilsson: ask the user: <the question, your recommendation>`; the session opens the card in its tab and gets the answer directly. Batch every `decided:` you owe a session into one mail. `decide: merge #N?` from the ready gate is the user's (the merge mode put it to them): the PR's owner gets `ask the user: merge #N?` and runs the gate with `--yes` on their yes; a PR no session owns → ask it yourself (Questions no session owns), and on their yes run `<merge-train skill dir>/ready-gate.sh --yes <N>`, on a no leave it.
 - **`waiting: …`**: once the tab it names has the card, wizard or prompt open, add it to `waiting` (Files) with the tab, the PR and the mail it names; it is the user's to act on (One at a time).
 - **`stuck: …`**: answer what you can as a `decided:`; what needs the user → `ask the user: …` back to it; what needs a spec → a spec session.
