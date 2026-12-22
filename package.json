@@ -103,7 +103,7 @@
   "dependencies": {
     "@juicesharp/rpiv-config": "^2.16.0",
     "@juicesharp/rpiv-todo": "2.16.0",
-    "@narumitw/pi-tui-kit": "^0.78.0",
+    "@narumitw/pi-tui-kit": "^0.80.0",
     "@sting8k/pi-vcc": "0.12.1",
     "@tintinweb/pi-subagents": "0.26.3",
     "@typesafe-ai/sdk": "0.7.0",
@@ -112,7 +112,7 @@
     "pi-hermes-memory": "0.11.0",
     "pi-mcp-adapter": "7.0.1",
     "pi-web-access": "0.48.0",
-    "re2js": "^2.10.0",
+    "re2js": "^2.11.0",
     "semver": "^7.8.6",
     "smol-toml": "^1.9.1",
     "yaml": "^2.9.1",
