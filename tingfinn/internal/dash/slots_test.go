@@ -425,3 +425,25 @@ func TestItemWithALiveSessionWaitsForNoSlot(t *testing.T) {
 		t.Errorf("ready to start: %d %v, want 2", n, known)
 	}
 }
+
+// A session on another machine is live though it has no tab here; a tab whose
+// agent is gone is not, so its item is still ready to start.
+func TestLiveSessionNeedsAnAgentOrAnotherMachine(t *testing.T) {
+	m := boardModel(t)
+	m.ov.doc.Kids = append(m.ov.doc.Kids, nilsson.Kid{Name: "spec4300-owner", Machine: "far", Role: "implementation", Issue: 4300})
+	f := &fakeSlots{
+		status: `{"spec":{"used":2,"total":8},"agent":{"used":3,"total":12}}`,
+		order:  `{"order":[{"number":3174,"tickets":2,"reason":"Urgent"},{"number":4300,"tickets":2,"reason":"Urgent"}]}`,
+	}
+	withSlots(t, m, f)
+	if live := m.liveIssues(); !live[3174] || !live[4300] {
+		t.Fatalf("live: %v, want #3174 and #4300", live)
+	}
+	m.ov.tabs[""][2].Agents = nil // #3174's tab, its agent gone
+	if live := m.liveIssues(); live[3174] || !live[4300] {
+		t.Errorf("live with #3174's agent gone: %v, want only #4300 of the two", live)
+	}
+	if n, known := m.readyToStart(); !known || n != 1 {
+		t.Errorf("ready to start: %d %v, want 1", n, known)
+	}
+}
