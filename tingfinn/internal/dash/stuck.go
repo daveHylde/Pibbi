@@ -161,7 +161,7 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.C
 				continue
 			}
 		}
-		if !s.Unread.IsZero() && at.Sub(s.Unread) >= unreadAfter && !o.Judged.awaits(s.Unread, r.now) {
+		if !s.Unread.IsZero() && at.Sub(s.Unread) >= unreadAfter && o.State != "working" && !o.Judged.awaits(s.Unread, r.now) {
 			raise("unread", "unread mail for %s: the oldest for %d min", who, mins(at.Sub(s.Unread)))
 		}
 		if stopped {

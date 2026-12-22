@@ -6,7 +6,9 @@
  * tingfinn), herr-nilsson and other sessions drop messages into a mailbox with herr-nilsson's `mail.sh send`, which the
  * receiver claimed for its pane (`mail.sh claim <name>`, any herdr agent name). Inside herdr, this extension checks
  * every second for mailboxes whose `pane` is this one, takes their messages (oldest first) and hands them to the
- * session in one user message: a new turn when idle, a follow-up when the agent is working. The editor is left alone.
+ * session in one user message: a new turn when idle. While the agent works, mail stays in the mailbox until its turn
+ * ends; only a message starting `urgent:` or `incident:` (after any `from <name>: `) arrives at once, as a steer. The
+ * editor is left alone.
  *
  * Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` and tmp/, new/, cur/; a message
  * is taken by renaming it from new/ into cur/, so a message is never delivered twice. Headless sessions (subagents,
@@ -63,8 +65,10 @@ export function readsNilssonMail(env: NodeJS.ProcessEnv = process.env): boolean 
 	return !!pane && mailboxesFor(mailRoot(env), pane).some((dir) => path.basename(dir).startsWith("herr-nilsson-"));
 }
 
-/** Take the waiting messages of one mailbox, oldest first; a message another reader took first is skipped. */
-export function take(dir: string): string[] {
+const URGENT = /^(from [^:\n]+: )?(urgent|incident):/i;
+
+/** Take the waiting messages of one mailbox, oldest first, all or only the urgent; a message another reader took first is skipped. */
+export function take(dir: string, urgentOnly = false): string[] {
 	let files: string[];
 	try {
 		files = fs.readdirSync(path.join(dir, "new")).sort();
@@ -75,6 +79,7 @@ export function take(dir: string): string[] {
 	for (const f of files) {
 		const cur = path.join(dir, "cur", f);
 		try {
+			if (urgentOnly && !URGENT.test(fs.readFileSync(path.join(dir, "new", f), "utf8"))) continue;
 			fs.renameSync(path.join(dir, "new", f), cur);
 		} catch {
 			continue;
@@ -86,8 +91,8 @@ export function take(dir: string): string[] {
 }
 
 /** All mail waiting for pane, as one message (blank line between messages), or undefined when there is none. */
-export function collect(root: string, pane: string): string | undefined {
-	const msgs = mailboxesFor(root, pane).flatMap(take);
+export function collect(root: string, pane: string, urgentOnly = false): string | undefined {
+	const msgs = mailboxesFor(root, pane).flatMap((dir) => take(dir, urgentOnly));
 	return msgs.length ? msgs.join("\n\n") : undefined;
 }
 
@@ -211,9 +216,12 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 		timer = setInterval(() => {
 			if (ctx.isIdle()) compacting = false; // a compaction that ended without its event
 			if (compacting) return;
-			const text = [...reminders, collect(root, pane)].filter(Boolean).join("\n\n");
+			const idle = ctx.isIdle();
+			const mail = collect(root, pane, !idle);
+			const text = [...reminders, idle ? mail : undefined].filter(Boolean).join("\n\n");
 			reminders = [];
-			if (text) pi.sendUserMessage(text, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
+			if (text) pi.sendUserMessage(text, idle ? undefined : { deliverAs: "followUp" });
+			if (mail && !idle) pi.sendUserMessage(mail, { deliverAs: "steer" });
 		}, opts.intervalMs ?? 1000);
 		timer.unref();
 	});

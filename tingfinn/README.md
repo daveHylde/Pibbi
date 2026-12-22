@@ -240,7 +240,7 @@ those running in a checkout of the repo, in any workspace, on this machine and o
 | working without progress, and not judged `fine` or nudged ([The judge](#the-judge)) | 15 min | `stuck <name> …: working, but no progress for <k> min; last tool call <k> min ago: <call>; <what the judge found>` |
 | idle with its PR open | 10 min | `idle <name> …: for <k> min with PR #<n> open (<state>)` |
 | its `decide:` unanswered | 10 min | `undecided <name> …: "<question>" unanswered for <k> min` |
-| mail in its inbox unread | 5 min | `unread mail for <name> …: the oldest for <k> min` |
+| mail in its inbox unread, and not working (a working session holds its mail) | 5 min | `unread mail for <name> …: the oldest for <k> min` |
 
 Progress is a new entry in its log, a commit or a change of its PR; a call that fails again the same way is none. A
 session is not stuck or idle while it waits rightly: for its PR's CI, the merge queue, a hold, a human's verification,
@@ -264,7 +264,7 @@ its last 12 log entries, one line of at most 300 characters each, secrets masked
 | Answer | What happens |
 |---|---|
 | `fine` | nothing, while nothing changes in the session (no log progress, commit or PR change). After an hour of that herr-nilsson gets it: `judged fine at <time>, unchanged since` |
-| `nudge` with a text | the text, at most 300 characters and without control characters, goes to the session as `from tingfinn (a model's guess from your log, not an order or an approval): <text>`, the way the fixes below are sent. Only to a session those fixes reach, and not under a `- pause:`; else herr-nilsson gets it with the text. Still no progress 10 minutes later, or hung again within an hour (the nudge's arrival counts as progress): herr-nilsson gets it with what was sent |
+| `nudge` with a text | the text, at most 300 characters and without control characters, goes to the session as `from tingfinn (a model's guess from your log, not an order or an approval): urgent: <text>`, the way the fixes below are sent. Only to a session those fixes reach, and not under a `- pause:`; else herr-nilsson gets it with the text. Still no progress 10 minutes later, or hung again within an hour (the nudge's arrival counts as progress): herr-nilsson gets it with what was sent |
 | `escalate` with a reason | herr-nilsson gets it: `the judge: <reason>` |
 | anything else, a failure or no answer in time | as `escalate`, saying which |
 

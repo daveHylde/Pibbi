@@ -108,7 +108,7 @@ function harness(
 
 const tick = () => new Promise((r) => setTimeout(r, 60));
 
-test("the extension delivers any mailbox this pane claimed as a new turn when idle and a follow-up while working", async () => {
+test("the extension delivers any mailbox this pane claimed as a new turn when idle and holds it while working", async () => {
 	const state = tmpState();
 	mail(state, ["claim", "spec12-owner"], { pane: "w1:p1" });
 	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" };
@@ -124,8 +124,30 @@ test("the extension delivers any mailbox this pane claimed as a new turn when id
 	busy.start();
 	mail(state, ["send", "spec12-owner", "later"]);
 	await tick();
+	mail(state, ["send", "spec12-owner", "and this"]);
+	await tick();
 	busy.stop();
-	assert.deepEqual(busy.sent, [{ text: "later", options: { deliverAs: "followUp" } }]);
+	assert.deepEqual(busy.sent, []);
+
+	const free = harness(env);
+	free.start();
+	await tick();
+	free.stop();
+	assert.deepEqual(free.sent, [{ text: "later\n\nand this", options: undefined }]);
+});
+
+test("while the agent works, only urgent mail arrives, and at once", async () => {
+	const state = tmpState();
+	mail(state, ["claim", "spec12-owner"], { pane: "w1:p1" });
+	mail(state, ["send", "spec12-owner", "from herr-nilsson: you are next"]);
+	mail(state, ["send", "spec12-owner", "from herr-nilsson: urgent: do not push"]);
+	mail(state, ["send", "spec12-owner", "incident: prod is down"]);
+	const busy = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { idle: false });
+	busy.start();
+	await tick();
+	busy.stop();
+	assert.deepEqual(busy.sent, [{ text: "from herr-nilsson: urgent: do not push\n\nincident: prod is down", options: { deliverAs: "steer" } }]);
+	assert.equal(fs.readdirSync(path.join(mailRoot({ XDG_STATE_HOME: state }), "spec12-owner", "new")).length, 1);
 });
 
 test("outside herdr or headless, the extension reads no mail", async () => {
@@ -192,17 +214,19 @@ test("Pi refuses prompts while it compacts: mail waits until the compaction ends
 	mail(state, ["claim", "spec12-owner"], { pane: "w1:p1" });
 	mail(state, ["claim", "kid-box"], { pane: "w1:p1" });
 	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PI_CODING_AGENT_DIR: agent };
-	const h = harness(env, { idle: false }); // isIdle() is false while Pi compacts
+	let idle = false; // isIdle() is false while Pi compacts
+	const h = harness(env, { idle: () => idle });
 	h.start();
 	h.emit("session_before_compact");
 	mail(state, ["send", "kid-box", "from t7: ready #9"]);
 	await tick();
 	assert.equal(h.sent.length, 0);
+	idle = true;
 	h.emit("session_compact");
 	await tick();
 	h.stop();
 	assert.equal(h.sent.length, 1);
-	assert.deepEqual(h.sent[0].options, { deliverAs: "followUp" });
+	assert.equal(h.sent[0].options, undefined);
 	assert.match(h.sent[0].text, /^Compacted: re-read `[^`]*herr-nilsson\/SKILL\.md` \(you are herr-nilsson-x\)[^\n]*\n\nfrom t7: ready #9$/);
 });
 
@@ -214,10 +238,10 @@ test("a failed compaction, or an idle session, lets mail through again; no remin
 	failed.start();
 	failed.emit("session_before_compact");
 	failed.emit("session_compact_failed");
-	mail(state, ["send", "herr-nilsson-x", "one"]);
+	mail(state, ["send", "herr-nilsson-x", "urgent: one"]);
 	await tick();
 	failed.stop();
-	assert.deepEqual(failed.sent, [{ text: "one", options: { deliverAs: "followUp" } }]);
+	assert.deepEqual(failed.sent, [{ text: "urgent: one", options: { deliverAs: "steer" } }]);
 
 	let idle = false;
 	const stuck = harness(env, { idle: () => idle });
