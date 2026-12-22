@@ -1,0 +1,125 @@
+// `mail.sh send` to an agent on another herdr machine. herdr and ssh are stubs: the other machine is
+// $FAKE/<target>, a home and state of its own, where ssh runs the command with the real mail.sh installed.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const MAIL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson/mail.sh");
+
+// $HOME/agents holds the live agents' names; $FAKE/machines the saved machines' labels, `<label>.internal` the target,
+// with no $FAKE/<label>.internal folder for one that cannot be reached.
+const FAKE_HERDR = `#!/bin/bash
+echo "\${HOME##*/}: $*" >>"$FAKE/herdr.log"
+agents() { [ -f "$1/agents" ] || return 1; jq -Rnc '{result: {agents: [inputs | {name: .}]}}' <"$1/agents"; }
+case "$1 $2" in
+  "agent list") agents "$HOME" ;;
+  "agent read") ;;
+  "agent prompt") echo "$3: $4" >>"$HOME/prompts.log" ;;
+  "machine list") jq -Rnc '[inputs | {label: ., target: (. + ".internal"), enabled: (. != "off")}]' <"$FAKE/machines" ;;
+  "--machine "*) agents "$FAKE/$2.internal" ;;
+esac
+`;
+
+const FAKE_SSH = `#!/bin/bash
+echo "$*" >>"$FAKE/ssh.log"
+while [ "$1" != -- ]; do shift; done
+[ -f "$FAKE/ssh-fails" ] && exit 255
+HOME="$FAKE/$2" XDG_STATE_HOME="$FAKE/$2/state" bash -c "$3"
+`;
+
+function machines(t: { after(fn: () => void): void }, agents: Record<string, string[] | null>) {
+	const T = fs.mkdtempSync(path.join(os.tmpdir(), "mail-machines-"));
+	t.after(() => fs.rmSync(T, { recursive: true, force: true }));
+	const bin = path.join(T, "bin");
+	fs.mkdirSync(bin);
+	fs.writeFileSync(path.join(bin, "herdr"), FAKE_HERDR, { mode: 0o755 });
+	fs.writeFileSync(path.join(bin, "ssh"), FAKE_SSH, { mode: 0o755 });
+	const labels = Object.keys(agents).filter((l) => l !== "here");
+	fs.writeFileSync(path.join(T, "machines"), labels.map((l) => `${l}\n`).join(""));
+	const home = (label: string) => path.join(T, label === "here" ? "here" : `${label}.internal`);
+	for (const [label, live] of Object.entries(agents)) {
+		if (!live) continue;
+		const dir = path.join(home(label), ".pi/agent/git/github.com/daveHylde/Pibbi/skills/pibbi/herr-nilsson");
+		fs.mkdirSync(dir, { recursive: true });
+		fs.symlinkSync(MAIL, path.join(dir, "mail.sh"));
+		fs.writeFileSync(path.join(home(label), "agents"), live.map((n) => `${n}\n`).join(""));
+	}
+	const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE: T, HOME: home("here"), XDG_STATE_HOME: path.join(home("here"), "state"), HERDR_PANE_ID: "w1:p1", PIBBI_MAIL_FORWARDED: "" };
+	const box = (label: string, name: string) => path.join(home(label), "state/herr-nilsson/mail", name);
+	const read = (file: string) => (fs.existsSync(path.join(T, file)) ? fs.readFileSync(path.join(T, file), "utf8") : "");
+	return {
+		T,
+		read,
+		send: (to: string, text: string) => spawnSync("bash", [MAIL, "send", to, text], { env, encoding: "utf8" }),
+		claim: (label: string, name: string) => {
+			for (const d of ["tmp", "new", "cur"]) fs.mkdirSync(path.join(box(label, name), d), { recursive: true });
+			fs.writeFileSync(path.join(box(label, name), "pane"), "w9:p9\n");
+		},
+		mail: (label: string, name: string) => {
+			const dir = path.join(box(label, name), "new");
+			return fs.existsSync(dir) ? fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), "utf8")) : [];
+		},
+	};
+}
+
+test("mail for an agent that lives on another machine gets there, past a stale mailbox here", (t) => {
+	const m = machines(t, { here: ["me"], desktop: ["kid"] });
+	m.claim("here", "kid");
+	m.claim("desktop", "kid");
+	const text = `from me: it's "quoted" $HOME \`x\`\n\nsecond`;
+	const r = m.send("kid", text);
+	assert.equal(r.status, 0, r.stderr);
+	assert.deepEqual(m.mail("desktop", "kid"), [text]);
+	assert.deepEqual(m.mail("here", "kid"), []);
+	assert.match(m.read("ssh.log"), /BatchMode=yes .*ConnectTimeout=10 -- desktop\.internal /);
+});
+
+test("without a mailbox there, the other machine prompts its agent and forwards nowhere", (t) => {
+	const m = machines(t, { here: ["me"], desktop: ["kid"] });
+	const r = m.send("kid", "from me: one");
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(m.read("desktop.internal/prompts.log"), "kid: from me: one\n");
+	assert.equal(m.read("here/prompts.log"), "");
+	assert.doesNotMatch(m.read("herdr.log"), /desktop\.internal: (machine|--machine)/);
+});
+
+test("an agent here or living nowhere gets its mail in the mailbox here, with no ssh", (t) => {
+	const m = machines(t, { here: ["kid"], desktop: ["kid"], off: ["restarting"] });
+	m.claim("here", "kid");
+	m.claim("here", "restarting");
+	assert.equal(m.send("kid", "one").status, 0);
+	assert.equal(m.send("restarting", "two").status, 0);
+	assert.deepEqual(m.mail("here", "kid"), ["one"]);
+	assert.deepEqual(m.mail("here", "restarting"), ["two"]);
+	assert.equal(m.read("ssh.log"), "");
+	assert.doesNotMatch(m.read("herdr.log"), /--machine off/);
+});
+
+test("a ci-* box is this machine's, with no look for an agent", (t) => {
+	const m = machines(t, { here: [], desktop: [] });
+	m.claim("here", "ci-w1-pA");
+	assert.equal(m.send("ci-w1-pA", "green").status, 0);
+	assert.deepEqual(m.mail("here", "ci-w1-pA"), ["green"]);
+	assert.equal(m.read("herdr.log"), "");
+});
+
+test("an unreachable machine is skipped", (t) => {
+	const m = machines(t, { here: [], laptop: null, desktop: ["kid"] });
+	m.claim("desktop", "kid");
+	assert.equal(m.send("kid", "one").status, 0);
+	assert.deepEqual(m.mail("desktop", "kid"), ["one"]);
+});
+
+test("a send the other machine does not take fails and says so, leaving nothing here", (t) => {
+	const m = machines(t, { here: [], desktop: ["kid"] });
+	m.claim("here", "kid");
+	fs.writeFileSync(path.join(m.T, "ssh-fails"), "");
+	const r = m.send("kid", "one");
+	assert.equal(r.status, 255);
+	assert.match(r.stderr, /kid on desktop: not sent/);
+	assert.deepEqual(m.mail("here", "kid"), []);
+});

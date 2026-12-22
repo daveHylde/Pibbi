@@ -284,7 +284,8 @@ mail_here() { # <message>
   for box in "$mail_root"/herr-nilsson-*/; do
     [ -f "$box/pane" ] || continue
     name=$(basename "$box")
-    if bash "$here/mail.sh" send "$name" "$1"; then
+    # Local only: mail_there does the other machines.
+    if PIBBI_MAIL_FORWARDED=1 bash "$here/mail.sh" send "$name" "$1"; then
       grep -qxF "$name" <<<"$live" && reached=0
     else
       log "could not mail $name"

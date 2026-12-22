@@ -1037,6 +1037,13 @@ messages of `/wizard` and of a bare `/name` skill command typed while pi is busy
 are held the same way. A sender whose
 target has no inbox falls back to `herdr agent prompt`.
 
+`mail.sh send` reaches other machines too: a name that is no live agent here and
+is one on an enabled `herdr machine list` machine gets the mail there, from that
+machine's installed `mail.sh` over `ssh`, past a mailbox left here by the same
+name. An agent live nowhere, as during a restart, and `ci-*` boxes keep their
+mailbox here. An unreachable machine is skipped; a remote send that fails exits
+non-zero and says so.
+
 No model turn polls: an idle pane is woken only by mail and by the reminder
 after a compaction.
 After a compaction, a herr-nilsson pane gets a reminder with its mail to

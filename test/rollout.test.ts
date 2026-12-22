@@ -903,12 +903,14 @@ test("a first own session that does not come back stops the rollout, and the fai
 	fs.mkdirSync(install, { recursive: true });
 	fs.symlinkSync(`${REPO}/skills`, `${install}/skills`);
 	execFileSync("bash", [`${REPO}/${SCRIPTS}/mail.sh`, "claim", "herr-nilsson-y"], { env: { ...o.env, XDG_STATE_HOME: `${theirs}/state`, HERDR_PANE_ID: "w9:p1" } });
+	execFileSync("bash", [`${REPO}/${SCRIPTS}/mail.sh`, "claim", "herr-nilsson-y"], { env: { ...o.env, HERDR_PANE_ID: "w0:p1" } });
 	const bad = o.commit("success");
 	o.touch(`start-fails-${o.paneOf("davids")}`);
 	assert.equal(await o.look(own), 1, o.read("state/pibbi/rollout.log"));
 	assert.deepEqual(o.events(), ["quit davids"]);
 	assert.deepEqual(o.status()!.failed, { version: bad, names: ["davids"] });
 	const box = `${theirs}/state/herr-nilsson/mail/herr-nilsson-y/new`;
+	// One mail there all the same: the mailbox left here by the same name is mailed here only.
 	const mail = fs.readdirSync(box).map((f) => fs.readFileSync(`${box}/${f}`, "utf8"));
 	assert.equal(mail.length, 1);
 	assert.match(mail[0], new RegExp(`rollout of ${bad.slice(0, 7)} stopped.*davids: davids is not back`, "s"));

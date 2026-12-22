@@ -7,6 +7,8 @@
 #   mail.sh claim <name>        make <name>'s mailbox (any herdr agent name) and mark this herdr pane as its reader
 #   mail.sh send <to> <text…>   deliver to <to>'s mailbox when it has one, else `herdr agent prompt <to> <text>`
 #                               (exit 3, `agent_blocked`, when <to> shows an open selection dialog: never answered)
+#                               <to> that is no live agent here and is one on a `herdr machine list` machine gets it
+#                               there instead, from that machine's mail.sh over ssh (a failed one exits non-zero)
 #   mail.sh take <name>         print and remove <name>'s waiting messages, oldest first, a blank line between
 #   mail.sh wait <name> [secs]  block until <name> has mail, then take it; after secs without mail exit 0, silent
 #   mail.sh stop-hook           Stop hook: block the stop with the mail of every mailbox this pane reads as the reason
@@ -19,7 +21,7 @@ set -uo pipefail
 root="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/mail"
 
 usage() {
-  sed -n '7,12p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '7,15p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -35,6 +37,27 @@ take() { # take DIR: print and remove the messages in DIR/new
     rm -f "$dir/cur/$base"
   done
   [ $first = 1 ] || printf '\n'
+}
+
+# <to> that lives on another enabled machine and not here: that machine's own mail.sh delivers it, the installed one,
+# and PIBBI_MAIL_FORWARDED keeps it from forwarding again. False when the mail is for this machine, which a ci-watch
+# box always is, and an agent live nowhere (restarting) too.
+forward() { # <to> <text>
+  local to=$1 label target dir rc
+  [ -z "${PIBBI_MAIL_FORWARDED:-}" ] && [[ $to =~ ^[a-z][a-z0-9_-]*$ && $to != ci-* ]] || return 1
+  herdr agent list 2>/dev/null | jq -e --arg n "$to" 'any(.result.agents[]; .name == $n)' >/dev/null && return 1
+  dir=$(cd "$(dirname "$0")" && pwd)
+  [[ $dir == */.pi/agent/git/* ]] && dir=${dir#*/.pi/agent/git/} || dir=github.com/daveHylde/Pibbi/skills/pibbi/herr-nilsson
+  while IFS=$'\t' read -r label target; do
+    timeout 10 herdr --machine "$label" agent list 2>/dev/null </dev/null |
+      jq -e --arg n "$to" 'any(.result.agents[]; .name == $n)' >/dev/null || continue
+    timeout 60 ssh -o BatchMode=yes -o ConnectTimeout=10 -- "$target" \
+      "PIBBI_MAIL_FORWARDED=1 bash \"\$HOME/.pi/agent/git/$dir/mail.sh\" send $to \"\$(cat)\"" <<<"$2" && return 0
+    rc=$?
+    echo "mail.sh: $to on $label: not sent (exit $rc)" >&2
+    exit "$rc"
+  done < <(herdr machine list --json 2>/dev/null | jq -r '.[] | select(.enabled) | [.label, .target] | @tsv')
+  return 1
 }
 
 cmd=${1:-}
@@ -53,7 +76,9 @@ case "$cmd" in
     to=$1
     shift
     text="$*"
-    if [ -f "$root/$to/pane" ]; then
+    if forward "$to" "$text"; then
+      :
+    elif [ -f "$root/$to/pane" ]; then
       name="$(date +%s%N).$$.$RANDOM.msg"
       printf '%s' "$text" >"$root/$to/tmp/$name" && mv "$root/$to/tmp/$name" "$root/$to/new/$name"
     else
