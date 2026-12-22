@@ -162,10 +162,16 @@ func TestOpenPRsIssuesElsewhereInHundreds(t *testing.T) {
 	}
 }
 
+// A failed read of the labels elsewhere keeps the PR list: only its flags are
+// missing.
 func TestOpenPRsIssuesElsewhereError(t *testing.T) {
-	f := &seq{outs: []string{openPRs(closing("a", "o/x 7"))}}
-	if _, _, err := New(f, "o/r").OpenPRs(context.Background()); err == nil || !strings.Contains(err.Error(), "boom") {
+	f := &seq{outs: []string{openPRs(closing("a", "o/x 7"), closing("b", "o/r 8"))}}
+	prs, _, err := New(f, "o/r").OpenPRs(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "labels of closing issues in other repos: boom") {
 		t.Errorf("err = %v", err)
+	}
+	if len(prs) != 2 || prs[0].VerifyIssue != "" || prs[1].VerifyIssue != "#8" {
+		t.Errorf("OpenPRs = %+v", prs)
 	}
 }
 
