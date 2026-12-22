@@ -64,7 +64,7 @@
 ### Fixed
 
 - **A tool enabled mid-run is reached without waiting for the user (#451).** On claude-bridge it stays missing until the
-  next prompt. A second `enable_tools` for its group now ends the run and one prompt says the tools are ready; sessions
+  next prompt. After a second `enable_tools` for its group the agent ends its turn and one prompt says the tools are ready; sessions
   without a UI are told to do without the tool. A handoff note left untracked on the default branch is now moved to the
   configured path and merged into a note there. Verified by `test/slim-lean.test.ts` and `test/handoff.test.ts`.
 - **Handoffs from the main checkout no longer overwrite each other's `RESUME.md` (#432).** Sessions on the default branch share one checkout, and `handoff_session` gave them all the same file at `pibbi.handoff.path`. Each now gets its own, the configured name plus the end of its session ID (`RESUME-<id>.md`); a note at the plain path is left alone, also by the kickoff's "move it" line. On a work branch the path stays, and a note there with uncommitted content is committed before another doc replaces it; if that commit fails nothing is overwritten and no handoff is queued. Verified by `test/handoff.test.ts`.

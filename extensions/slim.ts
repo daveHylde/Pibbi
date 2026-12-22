@@ -11,9 +11,10 @@
  *   /reload keep them. pi-lsp's diagnostics after an edit hook tool results, so they need no lsp tool.
  *   `pibbi-host.json` sets the lazy set (`lazyGroups`) and adds groups for tools Pibbi does not ship (`toolGroups`).
  * - Missing tool: claude-bridge fixes its tool list for a whole run, so an enabled tool can be missing until the next
- *   prompt. The agent calls enable_tools for the group again; with the group's tools unused since the first call, that
- *   ends the run, and once it settles one prompt says the tools are ready (none after Esc). A session without a UI gets
- *   no later prompt, so there the run goes on and the result says to do without the tool.
+ *   prompt. The agent calls enable_tools for the group again and ends its turn; with the group's tools unused since the
+ *   first call, one prompt says they are ready once the run settles (none after Esc). The turn ends by itself, not by
+ *   `terminate`: that leaves the bridge's query waiting, and the prompt joins it with the same tool list. A session
+ *   without a UI gets no later prompt, so there the result says to do without the tool.
  * - Short tool descriptions (prepareLoadout) and short rule bullets (toolGuidelines) for the tools Pibbi
  *   ships; `pibbi-host.json` `descriptions`/`guidelines` add or replace them for any other tool.
  * - read without a limit defaults to READ_DEFAULT_LIMIT lines (tool_call input mutation).
@@ -292,7 +293,7 @@ export default function (pi: ExtensionAPI) {
 	// Compaction drops history only vcc_recall can bring back.
 	pi.on("session_compact", () => autoEnable("recall"));
 
-	const enableText = `Declare a tool group for the rest of this session. If one of its tools is missing, call again for the same group and write nothing after it; a prompt follows once the tools are ready. Groups: ${offered
+	const enableText = `Declare a tool group for the rest of this session. If one of its tools is missing, call again for the same group, then end your turn; a prompt follows once the tools are ready. Groups: ${offered
 		.map((group) => `${group} — ${GROUPS[group].about}`)
 		.join("; ")}.`;
 	pi.registerTool({
@@ -330,12 +331,11 @@ export default function (pi: ExtensionAPI) {
 				: !ctx.hasUI
 					? "\nIf one is missing, it stays missing for this run: do without it and say so."
 					: wait
-						? "\nWrite nothing more: a prompt follows once they are ready."
-						: `\nIf one is missing, call enable_tools for ${group} again and write nothing after it.`;
+						? "\nEnd your turn now, with one short line and no tool call: a prompt follows once they are ready."
+						: `\nIf one is missing, call enable_tools for ${group} again, then end your turn.`;
 			return {
 				content: [{ type: "text", text: `Enabled ${group}: ${names.join(", ") || none}${note}${missing}` }],
 				details: { names, group },
-				...(wait ? { terminate: true } : {}),
 			};
 		},
 	} as Parameters<ExtensionAPI["registerTool"]>[0]);

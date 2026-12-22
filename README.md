@@ -148,8 +148,8 @@ memory_add and the lsp tools) with every other tool in a lazy group (`chrome`, `
 `web`) that the model declares with `enable_tools` when it needs it (its
 description lists the lazy groups). claude-bridge fixes its tool list for a
 whole run, so an enabled tool can be missing until the next prompt: a second
-`enable_tools` for the group, its tools unused, ends the run, and one prompt
-then says they are ready (none after Esc; a session without a UI runs on
+`enable_tools` for the group, its tools unused, has the agent end its turn, and
+one prompt then says they are ready (none after Esc; a session without a UI runs on
 without the tool). A group also turns on by itself: when a
 loaded skill names one of its tools, `agents` when an Agent runs in the
 background, `recall` after compaction; /resume and /reload keep what is on.
