@@ -25,7 +25,10 @@ case "$1 $2" in
   "pr checks") f="checks-$3.json" ;;
   "pr view") f="view-$3.json" ;;
   "run list") f=runs.json ;;
-  "api graphql") f=threads.json ;;
+  "api graphql") case "$*" in *closingIssuesReferences*) # the lookup of a PR's issues: a null alias is exit 1 with data
+      [ -f "$T/gh/issues.json" ] || { echo "gh: HTTP 502" >&2; exit 1; }
+      cat "$T/gh/issues.json"; ! grep -q ':null' "$T/gh/issues.json"; exit ;; esac
+    f=threads.json ;;
   *) exit 0 ;;
 esac
 [ -f "$T/gh/$f" ] && jq -r "$q" "$T/gh/$f"
@@ -261,6 +264,58 @@ test_a_pulled_pr_on_a_spec_branch_goes_to_its_spec_session() {
   echo "[$(pr 9 DIRTY | jq -c '.headRefName = "spec/31-thing"')]" >"$T/gh/prs.json"
   run_train
   grep -q 'pulled #9' "$T/state/herr-nilsson/mail/spec31-owner/new/"*.msg || fail "pull not to spec31-owner: $(cat "$T/herdr.log" 2>/dev/null)"
+  grep -q closingIssuesReferences "$T/gh.log" && fail "asked GitHub though the branch's number settled it"
+  true
+}
+
+# #494: a spec session's PR for one ticket. #492 and #494 are on the ticket's branch, not the spec's.
+ticket_prs() {
+  setup_train
+  mkdir -p "$T/state/herr-nilsson/mail/spec484-owner/"{tmp,new,cur}; echo w1:p1 >"$T/state/herr-nilsson/mail/spec484-owner/pane"
+  echo "[$(pr 492 CLEAN), $(pr 494 DIRTY | jq -c '.headRefName = "spec/427-other"')]" >"$T/gh/prs.json"
+  checks 492 pass
+  echo '{"state":"MERGED","headRefName":"spec/427-reload-crash"}' >"$T/gh/view-492.json"
+}
+merge_the_ticket_pr() { run_train; echo '[]' >"$T/gh/prs.json"; run_train; }
+told_spec484() {
+  for what in 'merged #492' 'pulled #494'; do
+    grep -q "$what" "$T/state/herr-nilsson/mail/spec484-owner/new/"*.msg || fail "$what not to spec484-owner: $(cat "$T/herdr.log" 2>/dev/null)"
+  done
+  [ -e "$T/herdr.log" ] && fail "also told another: $(cat "$T/herdr.log")"
+  true
+}
+
+test_a_ticket_pr_reports_to_the_session_of_its_owners_entry() {
+  ticket_prs
+  board sessions '{"version":1,"kids":[{"name":"spec484-owner","issue":484}],"owners":{"492":"spec484-owner","494":"spec484-owner"}}'
+  merge_the_ticket_pr
+  told_spec484
+  grep -q closingIssuesReferences "$T/gh.log" && fail "asked GitHub though the board named the owner"
+  true
+}
+
+test_a_ticket_pr_on_no_board_reports_to_the_spec_session_of_its_issues_parent() {
+  ticket_prs
+  echo '{"data":{"repository":{"p492":{"closingIssuesReferences":{"nodes":[]}},"p494":{"closingIssuesReferences":{"nodes":[]}},"i427":{"number":427,"parent":{"number":484}}}}}' >"$T/gh/issues.json"
+  merge_the_ticket_pr
+  told_spec484
+}
+
+test_a_pr_on_no_numbered_branch_reports_to_the_session_of_the_issue_it_closes() {
+  ticket_prs
+  echo '[]' >"$T/gh/prs.json"
+  echo '{"state":"MERGED","headRefName":"fix/reload"}' >"$T/gh/view-492.json"
+  echo '{"data":{"repository":{"p492":{"closingIssuesReferences":{"nodes":[{"number":427,"parent":{"number":484}}]}}}}}' >"$T/gh/issues.json"
+  mkdir -p "$T/state/merge-train/o_r"; touch "$T/state/merge-train/o_r/queued-492"
+  run_train
+  grep -q 'merged #492' "$T/state/herr-nilsson/mail/spec484-owner/new/"*.msg || fail "not to spec484-owner: $(cat "$T/herdr.log" 2>/dev/null)"
+}
+
+test_a_report_whose_issue_lookup_fails_still_goes_out() {
+  ticket_prs
+  merge_the_ticket_pr
+  grep -q 'agent prompt overseer .*merged #492' "$T/herdr.log" || fail "merge not reported: $(cat "$T/herdr.log")"
+  grep -q "cannot look up #492's issues: gh: HTTP 502" <<<"$OUT" || fail "failure not logged: $OUT"
 }
 
 # status.json: the train's state for the work board (tingfinn).

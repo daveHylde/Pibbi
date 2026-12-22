@@ -68,6 +68,9 @@ case "$1 $2" in
     case "$*" in
       *'blockedBy(first:50)'*) [ -f "${T}/work-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }; cat "${T}/work.json" ;;
       *'query:"spec/"'*) cat "${T}/branches.json" ;;
+      *'closingIssuesReferences(first:20){nodes{number parent'*) # GitHub: an alias that is no issue is null, with the data and exit 1
+        [ -f "\${T}/issues.json" ] || { echo "gh: HTTP 502" >&2; exit 1; }; cat "\${T}/issues.json"
+        if grep -q ':null' "\${T}/issues.json"; then echo "gh: Could not resolve to an Issue" >&2; exit 1; fi ;;
       *addProjectV2ItemById*) [ -f "${T}/add-fail" ] && grep -qw "content=I_$(cat "${T}/add-fail")" <<<"$*" && { echo "gh: was submitted too quickly" >&2; exit 1; }; echo '{}' ;;
       *) [ -f "${T}/sweep-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
         cat "${T}/sweep.json" 2>/dev/null || echo '{"data":{"repository":{"issueFields":{"nodes":[]},"projectsV2":{"nodes":[]},"issues":{"nodes":[]}}}}' ;;
@@ -181,7 +184,14 @@ esac
 	};
 	const pause = () => fs.writeFileSync(orders, "- pause: the user said stop\n");
 	const issue = (n: number, i: { state?: string; labels?: string[] }) => fs.writeFileSync(path.join(T, `issue-${n}.json`), JSON.stringify({ state: i.state ?? "OPEN", labels: (i.labels ?? []).map((name) => ({ name })) }));
-	return { env, at, sweep, added, ghLog, card, started, state, T, repo, sessions, decisions, set, run, herdr, inbox, read, work, machine, orders, approval, slots, specSlots, fillAgents, pause, issue, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), "") };
+	// What the lookup of PRs' issues answers: each alias (p<pr>, i<issue>) with its parent's and closed issues' numbers.
+	const issuesOf = (aliases: Record<string, { parent?: number; closes?: [number, number?][] } | null>) => {
+		const issue = (number: number, parent?: number) => ({ number, parent: parent ? { number: parent } : null });
+		const nodes = Object.entries(aliases).map(([alias, i]) => [alias, !i ? null : alias.startsWith("p") ? { closingIssuesReferences: { nodes: (i.closes ?? []).map(([n, parent]) => issue(n, parent)) } } : issue(Number(alias.slice(1)), i.parent)]);
+		fs.writeFileSync(path.join(T, "issues.json"), JSON.stringify({ data: { repository: Object.fromEntries(nodes) } }));
+	};
+	const lookups = () => ghLog().split("closingIssuesReferences(first:20)").length - 1;
+	return { issuesOf, lookups, env, at, sweep, added, ghLog, card, started, state, T, repo, sessions, decisions, set, run, herdr, inbox, read, work, machine, orders, approval, slots, specSlots, fillAgents, pause, issue, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), "") };
 }
 
 const live = (...names: string[]) => [{ name: NILSSON, tab_id: "w1:t1" }, ...names.map((name) => ({ name, tab_id: "w1:t9" }))];
@@ -438,6 +448,65 @@ test("dispatch.sh records a kid's PR in owners without overriding an entry herr-
 	});
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(o.read().owners, { "44": "spec7-owner", "45": "herr-nilsson" });
+});
+
+const spec = (name: string, issue: number): Kid => ({ name, role: "implementation", issue, state: "working" });
+
+test("dispatch.sh records a spec session's separate PR for one of its tickets as its own, leaving the session's spec PR and keeping it when that PR merges (#494)", () => {
+	const o = org();
+	const prs = [
+		{ number: 480, headRefName: "spec/484-board", state: "OPEN" },
+		{ number: 481, headRefName: "spec/484-board-follow-up", state: "OPEN" },
+		{ number: 492, headRefName: "spec/427-reload-crash", state: "OPEN" },
+	];
+	o.set({ kids: [spec("spec484-owner", 484)], owners: {}, agents: live("spec484-owner"), prs });
+	o.issuesOf({ p492: {}, i427: { parent: 484 } });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.read().owners, { "480": "spec484-owner", "481": "spec484-owner", "492": "spec484-owner" });
+	assert.equal(o.read().kids[0].pr, 480);
+	assert.equal(o.read().kids[0].branch, "spec/484-board");
+	assert.equal(o.lookups(), 1);
+	assert.match(o.ghLog(), /p492:pullRequest\(number:492\)/);
+	assert.match(o.ghLog(), /i427:issue\(number:427\)/);
+	assert.doesNotMatch(o.ghLog(), /pullRequest\(number:48[01]\)/, "a session's spec PR is not looked up");
+
+	o.set({ agents: live(), prs: [prs[0], prs[1], { ...prs[2], state: "MERGED" }] });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec484-owner"], "the ticket PR's merge ends no session");
+	assert.equal(o.read().kids[0].pr, 480);
+	assert.equal(o.lookups(), 1, "no unowned open PR, no query");
+});
+
+test("dispatch.sh matches a PR by the issue it closes, keeps an owners entry, and leaves a PR of nobody's unowned (#494)", () => {
+	const o = org();
+	o.set({
+		kids: [spec("spec484-owner", 484), { ...spec("spec900-tools-owner", 900), repo: "o/tools" }],
+		owners: { "495": "herr-nilsson" },
+		agents: live("spec484-owner", "spec900-tools-owner"),
+		prs: [
+			{ number: 493, headRefName: "fix/reload", state: "OPEN" },
+			{ number: 494, headRefName: "999-nothing", state: "OPEN" },
+			{ number: 495, headRefName: "427-taken", state: "OPEN" },
+			{ number: 496, headRefName: "900-elsewhere", state: "OPEN" },
+			{ number: 497, headRefName: "427-merged", state: "MERGED" },
+		],
+	});
+	o.issuesOf({ p493: { closes: [[427, 484]] }, p494: {}, i999: null, p496: {}, i900: {} });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.read().owners, { "493": "spec484-owner", "495": "herr-nilsson" });
+	assert.equal(o.lookups(), 1);
+	assert.doesNotMatch(o.ghLog(), /pullRequest\(number:49[57]\)/);
+});
+
+test("dispatch.sh goes on with its round when the lookup of a PR's issues fails (#494)", () => {
+	const o = org();
+	o.set({ kids: [spec("spec484-owner", 484)], owners: {}, agents: live("spec484-owner"), prs: [{ number: 492, headRefName: "427-reload", state: "OPEN" }] });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.match(r.out, /could not look up the issues of the open PRs: gh: HTTP 502/);
+	assert.equal(o.read().owners?.["492"], undefined);
 });
 
 test("dispatch.sh drops a dead session with no spec PR once its issue is closed, and holds it while the issue is on-hold or unreadable", () => {
