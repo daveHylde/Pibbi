@@ -214,3 +214,46 @@ func TestAParkedSessionIsNotNudged(t *testing.T) {
 		t.Fatalf("sent %q", got)
 	}
 }
+
+// Its tab is in no file: the watch knows it by having seen the session in it.
+func TestADeadParkedSessionInNoFileIsMailedOnce(t *testing.T) {
+	o := newOrg(t)
+	o.m.ov.doc.Kids = nil
+	aside := func(agents ...string) {
+		o.m.ov.doc.Parked = []nilsson.Parked{{Name: "davids", Reason: "waits for Monday"}}
+		o.m.ov.tabs[""] = []nilsson.Tab{{ID: "w:t9", Pos: 9, Label: "my chat", Status: "idle", Agents: agents}}
+	}
+	aside("davids")
+	o.quiet(0, "running")
+	aside()
+	o.quiet(time.Minute, "just gone")
+	o.tells(10*time.Minute, "parked davids", "agent is gone")
+	o.quiet(time.Hour, "told once")
+	o.restart()
+	aside()
+	o.quiet(time.Hour, "told once, also after a restart")
+	o.m.ov.doc.Parked = nil
+	o.quiet(0, "dropped")
+	o.tells(10*time.Minute, `unaccounted tab "my chat"`)
+}
+
+func TestAnOpenPromptInAParkedUsersTabIsReported(t *testing.T) {
+	o := newOrg(t)
+	park(o)
+	inTab(o, "idle", true)
+	o.m.ov.tabs[""][0].Label, o.m.ov.tabs[""][0].Prompt = "wizard: keys", nilsson.PromptOpen
+	o.round.Sessions = []sessions.Session{owned("idle", o.now)}
+	o.quiet(0, "just asked")
+	o.tells(10*time.Minute, `tab "wizard: keys" waits on the user`)
+}
+
+func TestTheDigestShowsAParkedSessionsQuestionAndThatItIsParked(t *testing.T) {
+	o := newOrg(t)
+	park(o)
+	s := owned("idle", o.now)
+	s.Log.Decide = "which one?"
+	why, stuck := o.m.sessionWaits(o.m.ov.doc.Kids[0], s, true, pullLine{})
+	if !stuck || why != `parked: waits for Monday; your answer to "which one?"` {
+		t.Errorf("digest: %q %t", why, stuck)
+	}
+}

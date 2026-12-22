@@ -599,3 +599,38 @@ func TestAPROfAnotherSessionIsNotCredited(t *testing.T) {
 	o.quiet(0, "just idle")
 	o.quiet(10*time.Minute, "not theirs")
 }
+
+func TestTheGateHoldingOnePRIsNotForgottenAtTheNext(t *testing.T) {
+	o := newOrg(t)
+	s := worker("idle", o.now)
+	s.Log.Gates = map[int]string{42: "held", 43: "queued"}
+	o.round.Sessions = []sessions.Session{s}
+	o.m.ov.prs = stacked()
+	o.m.ov.prs[0].ChecksState = "pass"
+	o.quiet(0, "just idle")
+	o.tells(10*time.Minute, `for 10 min with PR #43 open (CI ✗)`)
+	if got := sent(o.h); strings.Contains(got[len(got)-1], "#42") {
+		t.Errorf("mail about the held PR: %q", got[len(got)-1])
+	}
+}
+
+// The dispatcher writes owners for its own sessions, on this machine.
+func TestAnOwnersEntryIsNotCreditedToASameNamedSessionElsewhere(t *testing.T) {
+	o := newOrg(t)
+	o.m.ov.doc.Kids = []nilsson.Kid{{Name: "spec7-owner", Machine: "laptop"}, {Name: "spec7-owner", State: "done"}}
+	o.m.ov.doc.Owners = map[int]string{42: "spec7-owner"}
+	who, mc := o.m.prHolder(gh.OpenPR{Number: 42, HeadRefName: "other"}, o.m.prSet())
+	if who != "spec7-owner" || mc != "" {
+		t.Errorf("holder = %q on %q, want spec7-owner here", who, mc)
+	}
+}
+
+func TestTheNoOpenPRMailNamesUnreportedWork(t *testing.T) {
+	o := newOrg(t)
+	s := owned("idle", o.now)
+	s.Log.Jobs = map[string]time.Time{"wf_0a1b2c": o.now.Add(-2 * time.Hour)}
+	o.round.Sessions = []sessions.Session{s}
+	inTab(o, "idle", true)
+	o.quiet(0, "just idle")
+	o.tells(10*time.Minute, "no open PR, not in Waiting on you; no report from wf_0a1b2c (started 130 min ago)")
+}

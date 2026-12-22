@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -236,5 +237,23 @@ func TestInputKeepsAForegroundSubagentThatStillWrites(t *testing.T) {
 	l.ChildAt = at(10)
 	if got := read(l, piUser(90, "go on")); len(got.Calls) != 0 {
 		t.Errorf("a silent one is still waited for: %+v", got.Calls)
+	}
+}
+
+// A session may have several PRs open: the gate's word on one does not undo its
+// word on another. A state saved with one outcome still loads.
+func TestTheReadyGatesOutcomeIsKeptPerPR(t *testing.T) {
+	gate := "~/x/ready-gate.sh 12"
+	l := read(Log{}, piCall(0, "a", gate, ""), piResult(1, "a", "held #42: hold: infra; nothing was queued\n", true),
+		piCall(2, "b", gate, ""), piResult(3, "b", "queued #43: CI green\n", false))
+	if !l.Held(42) || l.Held(43) {
+		t.Errorf("gates = %+v", l.Gates)
+	}
+	var old Log
+	if err := json.Unmarshal([]byte(`{"gate":"held","gate_pr":42}`), &old); err != nil || !old.Held(42) || old.Held(43) {
+		t.Fatalf("old shape: %v %+v", err, old)
+	}
+	if got := read(old, piCall(0, "a", gate, ""), piResult(1, "a", "queued #42: CI green\n", false)); got.Held(42) {
+		t.Errorf("held after it was queued: %+v", got)
 	}
 }
