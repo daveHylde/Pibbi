@@ -96,9 +96,9 @@ export const CORE_RULES: CoreRule[] = [
 		title: "Wait only on processes you started",
 		markers: ["wait only on processes you started", "never pgrep -f or pkill -f a pattern"],
 		body: [
-			"Wait only on processes you started: capture the PID (`cmd > /tmp/x.log 2>&1 & pid=$!`), then `wait $pid`/`kill -0 $pid`; never `pgrep -f`/`pkill -f`: other sessions share the machine.",
-			"Time out every wait near the job's expected runtime; past 3× is a bug to investigate.",
-			"On a usage-limit or rate-limit error (e.g. the 5-hour banner): stop at once, report the reset time, and never retry or send \"continue\"; resume only when the user says so.",
+			"Wait only on processes you started: keep the PID (`cmd > /tmp/x.log 2>&1 & pid=$!`), then `wait $pid`/`kill -0 $pid`; never `pgrep -f`/`pkill -f`: the machine is shared.",
+			"Time out every wait near the job's expected runtime; past 3×, investigate.",
+			"On a usage-limit or rate-limit error (e.g. the 5-hour banner): stop at once, report the reset time, and never retry or send \"continue\"; resume only when the user, or a `from tingfinn: usage limit reset` message, says so.",
 		].join("\n"),
 	},
 	{

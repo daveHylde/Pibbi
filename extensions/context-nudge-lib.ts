@@ -9,8 +9,10 @@ export const STEP = 25_000;
 type Reserve = { reserveTokens?: number };
 export type Settings = { compaction?: Reserve & { modelOverrides?: Record<string, Reserve> } };
 
-/** Context size the extension compacts at, whatever the window. */
+/** Context size the extension compacts at, whatever the window; WARN and ALERT belong to it and scale with another limit. */
 export const COMPACT_AT = 150_000;
+/** The same for herr-nilsson: all it needs is in files it re-reads, and every turn of its long run pays for the context. */
+export const NILSSON_COMPACT_AT = 80_000;
 
 /** Token count where pi itself auto-compacts `provider/modelId`: window − reserve, resolved like pi (override → default → 16384). */
 export const piCompactionPoint = (settings: Settings, model: string, window: number) => {
@@ -18,9 +20,9 @@ export const piCompactionPoint = (settings: Settings, model: string, window: num
 	return window - (c?.modelOverrides?.[model]?.reserveTokens ?? c?.reserveTokens ?? 16_384);
 };
 
-/** Effective compaction point: 150k, or pi's own point when the window puts that lower. */
-export const compactionPoint = (settings: Settings, model: string, window: number) =>
-	Math.min(COMPACT_AT, piCompactionPoint(settings, model, window));
+/** Effective compaction point: `limit` (150k), or pi's own point when the window puts that lower. */
+export const compactionPoint = (settings: Settings, model: string, window: number, limit = COMPACT_AT) =>
+	Math.min(limit, piCompactionPoint(settings, model, window));
 
 type Usage = { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; totalTokens?: number };
 type Entry = { type: string; message?: { role?: string; stopReason?: string; usage?: Usage } };

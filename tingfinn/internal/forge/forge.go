@@ -16,6 +16,9 @@ type Issue struct {
 	Done     int   // closed sub-issues
 	Total    int   // all sub-issues
 	Labels   []string
+	// Blockers are the open issues it is blocked by, "#n" or "owner/name#n";
+	// nil when there are none or they are not read.
+	Blockers []string
 }
 
 // Board reads the priority board: its issues with their sub-issues. The open

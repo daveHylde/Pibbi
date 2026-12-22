@@ -52,20 +52,21 @@ type ovState struct {
 	capLine, capErr  string // capacity.sh's line, or why it failed
 	capHold, busyCap bool
 
-	tabs      map[string][]nilsson.Tab // by machine label, "" = this machine
-	others    map[string][]nilsson.Tab // by machine label: tabs in other workspaces, read when a waiting row's tab is not in tabs
-	othersOld map[string]bool          // others read before the decisions file last changed: a tab not in them may still be live
-	herdrErr  map[string]string        // by machine label; "machines" = the machine list
-	prs       []gh.OpenPR
-	prsErr    string
-	prsRead   bool        // the open PRs were read once
-	merged    []time.Time // when the last merged PRs merged
-	runs      []gh.Run    // the newest workflow runs; nil until read
-	runsErr   string
-	board     []forge.Issue // the priority board; nil until read
-	boardErr  string
-	triage    []gh.TriageIssue
-	slowAt    time.Time // last GitHub/remote load started
+	tabs       map[string][]nilsson.Tab // by machine label, "" = this machine
+	others     map[string][]nilsson.Tab // by machine label: tabs in other workspaces, read when a waiting row's tab is not in tabs
+	othersOld  map[string]bool          // others read before the decisions file last changed: a tab not in them may still be live
+	herdrErr   map[string]string        // by machine label; "machines" = the machine list
+	prs        []gh.OpenPR
+	prsErr     string
+	prsRead    bool        // the open PRs were read once
+	merged     []time.Time // when the last merged PRs merged
+	runs       []gh.Run    // the newest workflow runs; nil until read
+	runsErr    string
+	board      []forge.Issue // the priority board; nil until read
+	boardErr   string
+	triage     []gh.TriageIssue
+	slowAt     time.Time // last GitHub/remote load started
+	remoteRead bool      // the machine list was read once
 
 	ticks                         int
 	busyLocal, busyRemote, busyGH bool
@@ -76,6 +77,7 @@ type ovState struct {
 // it targets. Rows without sel are headers and notes.
 type ovRow struct {
 	lines   []string
+	notes   []string // board messages about it, under it
 	sel     bool
 	key     string
 	tab     *nilsson.Tab     // place to act: enter focuses it
@@ -137,6 +139,7 @@ func (m *Model) ovFiles(force bool) bool {
 		}
 		changed = changed || force || was == nil || m.ov.train == nil || was.UpdatedAt != t.UpdatedAt || was.Running != t.Running
 	}
+	changed = m.msgFiles(force) || changed
 	if r := nilsson.StickyRole(); r != m.ov.role {
 		m.ov.role, changed = r, true
 	}
@@ -201,6 +204,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 					}
 				}
 				m.ovSetErr("machines", err)
+				m.ov.remoteRead = m.ov.remoteRead || err == nil
 				for mc, tabs := range got {
 					o, ok := others[mc]
 					m.ovSetOthers(mc, o, ok, gen)
@@ -537,6 +541,9 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 	// 2. Waiting on you: the decisions file's items, top first, then what herdr shows
 	// live that it has not listed yet (blocked agents, open wizard tabs).
 	m.waitingRows(b, d, ps, snap)
+
+	// Incidents: problems herr-nilsson has not solved.
+	m.incidentRows(b)
 
 	// 3. The priority board: each open issue with its session, PR and what it
 	// waits on; on the screen, Off board ends it with the sessions and PRs tied

@@ -48,6 +48,10 @@ test("a usage-limit or rate-limit error stops the work: report the reset time, n
 	expect(body.includes("usage-limit or rate-limit error (e.g. the 5-hour banner): stop at once")).toBe(true);
 	expect(body.includes("report the reset time")).toBe(true);
 	expect(body.includes("never retry or send \"continue\"")).toBe(true);
+	// The one exception, named as the watch words it (tingfinn/internal/dash/fix.go).
+	const fix = readFileSync(new URL("../tingfinn/internal/dash/fix.go", import.meta.url), "utf8");
+	const resume = /resumeMessage = "(from tingfinn: usage limit reset), continue"/.exec(fix)?.[1];
+	expect(body.includes(`resume only when the user, or a \`${resume}\` message, says so.`)).toBe(true);
 	expect([...SUBAGENT_RULES].includes("process-waits")).toBe(true);
 });
 

@@ -29,10 +29,10 @@ const OTHER_REPO_SPANS = new Set([
 	// spin-up-local's example of where a target repo keeps its local-dev doc.
 	"skills/pibbi/spin-up-local/SKILL.md: docs/dev/local-dev.md",
 	// Where setup-matt-pocock-skills writes the user's repo's triage-label mapping.
-	"skills/pibbi/herr-nilsson/SKILL.md: docs/agents/triage-labels.md",
+	"skills/pibbi/herr-nilsson/work.md: docs/agents/triage-labels.md",
 	"prompts/to-spec.md: docs/agents/triage-labels.md",
 	// Where it writes the user's repo's issue-tracker doc, which may declare a Priority field.
-	"skills/pibbi/herr-nilsson/SKILL.md: docs/agents/issue-tracker.md",
+	"skills/pibbi/herr-nilsson/work.md: docs/agents/issue-tracker.md",
 ]);
 /** `docs/wip/` holds per-branch scratch (RESUME.md) that is deleted before merge, so it exists only mid-branch. */
 const SCRATCH = /^docs\/wip\//;
@@ -72,7 +72,7 @@ test("every backticked repo path in Pibbi's prose exists", () => {
 /** #342's one-time takeover of a run from the old org names the retired orchestrator, as `file: the text allowed`;
  * drop both when the takeover goes. */
 const TAKEOVER: Record<string, RegExp> = {
-	"skills/pibbi/herr-nilsson/SKILL.md": /^ {3}- \*\*Old org\.\*\* .*$/m,
+	"skills/pibbi/herr-nilsson/start.md": /^ {3}- \*\*Old org\.\*\* .*$/m,
 	"skills/pibbi/herr-nilsson/takeover.sh": /[^]*/,
 };
 

@@ -8,6 +8,7 @@ import (
 	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/sessions"
 )
 
 var (
@@ -50,6 +52,7 @@ type Model struct {
 	rows  []ovRow
 	cur   int // index into rows of the selected row; -1 when none is selectable
 	modal modal
+	field field
 
 	status    string
 	statusErr bool
@@ -58,26 +61,32 @@ type Model struct {
 	// RunsTrain: this dashboard runs the merge train, so quitting stops it.
 	RunsTrain bool
 	// Watch: this is the board herr-nilsson starts (with the dispatcher), so
-	// it mails herr-nilsson each tab and stall transition and closes a done
-	// session's tab once its PR merged (watch.go).
+	// it mails herr-nilsson each problem of a session, a tab or the plan until
+	// it is gone, and closes a done session's tab once its PR merged (watch.go).
 	Watch bool
 	watch watch
+	// askJudge is one call to the judge (askHaiku).
+	askJudge func(cx context.Context, system, prompt string) (string, error)
+	// readSessions reads every session of a repo (sessions.Reader).
+	readSessions func(cx context.Context, repo string, kids []nilsson.Kid, prev map[string]sessions.Log) sessions.Round
 	// ReadyGate is the merge-train skill's ready-gate.sh, which e runs; "" = none.
 	ReadyGate string
 	// CapacityScript is herr-nilsson's capacity.sh; "" = no capacity card or line.
 	CapacityScript string
 	capacity       func(ctx context.Context, script string) (string, bool, error)
-	// Remind: how often to re-ping the user about the top waiting item; 0 = never.
+	// Remind: how often to remind the user about the top waiting item that is
+	// not red; 0 = no reminders (a new item still pings).
 	Remind time.Duration
-	rem    reminder
+	pings  pings
 	now    func() time.Time
 }
 
 // New returns the dashboard for repo ("owner/name") reading herr-nilsson's
-// decisions file and the dispatcher's sessions file at those paths ("" = none).
-func New(c *gh.Client, repo, decisions, sessions string) *Model {
-	return &Model{c: c, Forge: c, repo: repo, herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, ov: ovState{decisions: decisions, sessions: sessions}, w: 80, h: 24, cur: -1,
-		Remind: DefaultRemind, now: time.Now, capacity: Capacity}
+// decisions file and the dispatcher's sessions file (kids) at those paths ("" = none).
+func New(c *gh.Client, repo, decisions, kids string) *Model {
+	h := nilsson.Herdr{Run: nilsson.ExecHerdr}
+	return &Model{c: c, Forge: c, repo: repo, herdr: h, readSessions: (&sessions.Reader{Herdr: h, Shell: sessions.Shell}).Read, ov: ovState{decisions: decisions, sessions: kids}, w: 80, h: 24, cur: -1, field: newField(),
+		Remind: DefaultRemind, now: time.Now, capacity: Capacity, askJudge: askHaiku}
 }
 
 // applyMsg runs on the UI goroutine: background loads report through it.
@@ -120,7 +129,7 @@ func (m *Model) ovOnTick() tea.Cmd {
 	m.ov.ticks++
 	m.ovFiles(false)
 	m.ovRebuild() // relative times move
-	return tea.Batch(m.ovTickCmd(), m.ovLoad(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovSlowEvery == 0), m.remindCmd(), m.watchCmd())
+	return tea.Batch(m.ovTickCmd(), m.ovLoad(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovSlowEvery == 0), m.pingCmd(), m.watchCmd())
 }
 
 // nilssonAgent is herr-nilsson's agent name, from the JSON's repo when it names one.
@@ -139,6 +148,23 @@ func (m *Model) docRepo() string {
 // nilssonTeller is herr-nilsson's name now and a func that sends text to it (teller).
 func (m *Model) nilssonTeller() (string, func(context.Context, string) error) {
 	return m.teller(m.nilssonAgent())
+}
+
+// askerTeller is teller for the session in the tab the waiting item w names; nil
+// when no session on the board has that tab.
+func (m *Model) askerTeller(w nilsson.Waiting) (string, func(context.Context, string) error) {
+	t, _ := m.waitTab(w)
+	if t == nil {
+		t = &nilsson.Tab{Label: w.Tab}
+	}
+	if m.ov.doc == nil {
+		return "", nil
+	}
+	k, ok := kidFor(m.ov.doc.Kids, w.Machine, *t)
+	if !ok || k.Name == "" {
+		return "", nil
+	}
+	return m.tellerAt(k.Machine, clean1(k.Name), clean1(k.Inbox))
 }
 
 // ownerTeller is the name of whoever owns pr on the board now and a func that
@@ -210,6 +236,7 @@ func (m *Model) ovRebuild() {
 		prev = r.key
 	}
 	m.rows = m.ovRows(max(10, m.w-2), false)
+	m.placeMessages(max(10, m.w-2))
 	cur := m.cur
 	if prev == "" { // start below the dashboard: at what waits on the user
 		for i, r := range m.rows {
@@ -316,10 +343,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.modal != nil {
 			return m, m.modal.update(m, msg)
 		}
+		if m.field.on {
+			return m, m.fieldUpdate(msg)
+		}
 		return m, m.key(msg.String())
 	}
 	if m.modal != nil {
 		return m, m.modal.update(m, msg)
+	}
+	if m.field.on { // a paste arrives as its own message
+		return m, m.fieldUpdate(msg)
 	}
 	return m, nil
 }
@@ -351,6 +384,8 @@ func (m *Model) key(k string) tea.Cmd {
 		m.ovFiles(true)
 		m.ovRebuild()
 		return m.ovLoad(true, true)
+	case "w":
+		return m.focusField()
 	case "?":
 		m.modal = helpModal{}
 	default:
@@ -412,11 +447,13 @@ func (m *Model) sessionCap() int {
 	return 10
 }
 
-// View draws the screen: the rows in a pane, the status line, any modal over them.
+// View draws the screen: the rows in a pane, the messages beside the field, the
+// field, the status line, any modal over them.
 func (m *Model) View() string {
 	title := m.title()
-	h := max(3, m.h-1)
-	screen := autowrapOff + pane(title, m.lines(m.w-2, h-2), m.w, h) + "\n" + m.statusLine()
+	h := max(3, m.h-2-len(m.field.beside))
+	below := append(slices.Clone(m.field.beside), m.fieldView(), m.statusLine())
+	screen := autowrapOff + pane(title, m.lines(m.w-2, h-2), m.w, h) + "\n" + strings.Join(below, "\n")
 	if m.modal != nil {
 		screen = overlay(screen, box(m.modal.view(m)), m.w, m.h)
 	}
@@ -433,7 +470,7 @@ func (m *Model) lines(w, h int) []string {
 	first, last := m.selectable(0, 1), m.selectable(len(m.rows)-1, -1)
 	for i, r := range m.rows {
 		if i == m.cur && r.sel {
-			cs, ce = len(lines), len(lines)+len(r.lines)-1
+			cs, ce = len(lines), len(lines)+len(r.lines)+len(r.notes)-1
 			for _, l := range r.lines {
 				if r.from > 0 {
 					lines = append(lines, ansi.Truncate(l, r.from, "")+selFocus.Render(ansi.TruncateLeft(ansi.Strip(l), r.from, "")))
@@ -447,9 +484,10 @@ func (m *Model) lines(w, h int) []string {
 				}
 				lines = append(lines, selFocus.Render(p))
 			}
+			lines = append(lines, r.notes...)
 			continue
 		}
-		lines = append(lines, r.lines...)
+		lines = append(append(lines, r.lines...), r.notes...)
 	}
 	top := clamp(m.ov.top, 0, max(0, len(lines)-h))
 	if cs < top {
@@ -482,7 +520,15 @@ func (m *Model) statusLine() string {
 	for _, a := range m.actions() {
 		hints = append(hints, a.key+" "+a.hint)
 	}
-	right := dim.Render(strings.Join(append(hints, "? help", "q quit"), " · "))
+	hints = append(hints, "? help", "q quit")
+	if m.field.on {
+		tab := "tab general"
+		if m.field.general {
+			tab = "tab about the row"
+		}
+		hints = []string{"enter send", tab, "esc keep draft"}
+	}
+	right := dim.Render(strings.Join(hints, " · "))
 	lw := ansi.StringWidth(left)
 	if lw+ansi.StringWidth(right)+2 > m.w {
 		right = ""

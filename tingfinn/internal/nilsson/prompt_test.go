@@ -154,3 +154,10 @@ func TestProcWchanTellsAReadFromWork(t *testing.T) {
 		t.Error("read another user's process")
 	}
 }
+
+func TestAgentPrompt(t *testing.T) {
+	h := Herdr{Run: func(context.Context, ...string) ([]byte, error) { return nil, errors.New("gone") }}
+	if got := h.AgentPrompt(context.Background(), "", "p", "idle"); got != PromptUnknown {
+		t.Errorf("prompt = %v for a screen that cannot be read", got)
+	}
+}
