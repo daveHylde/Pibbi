@@ -46,11 +46,11 @@ finish() {
 
 interrupted() {
 	trap '' INT TERM HUP
-	# the step itself is over and only its result still shows: closing the pane then is no interruption
-	[[ -z $ended ]] || { finish "$code"; exit 0; }
 	# the pane was closed: what the step started must stop with it
 	[[ ${1-} != HUP ]] || kill -HUP 0
 	[[ -z ${tty-} ]] || stty "$tty"
+	# the step itself is over and only its result still shows: closing the pane then is no interruption
+	[[ -z $ended ]] || { finish "$code"; exit 0; }
 	printf '\n'
 	printf '\n' >>"$log"
 	say "interrupted"
@@ -69,12 +69,20 @@ command_step() {
 	wait "$pid"
 }
 
-# bash runs a trap only once its foreground child has ended, so a step in a pane runs in the background and is waited
-# for: closing the pane ends it at once. The subshell gives the child back the signals bash ignores for a background one.
+# Waits for $1, what the pane's step runs, and takes its exit code. bash runs a trap only once its foreground child has
+# ended, so the step runs in the background, where closing the pane ends it at once; its subshell gives it back the
+# signals bash ignores there. Ctrl-C reaches the step itself, which may have to clean up: that is waited for.
+await() {
+	kid=$1
+	while again=; wait "$kid"; code=$?; [[ -n $again ]]; do :; done
+	kid=
+	[[ -z $stopped ]] || interrupted
+	ended=1
+}
+
 interactive_step() {
 	(trap - INT TERM HUP QUIT; exec bash -c "$1") <&0 &
-	wait $!
-	code=$?
+	await $!
 	printf 'interactive: output not logged\n' >>"$log"
 	((code == 0)) && printf '\nDone. This pane closes by itself.\n' || printf '\nIt failed: exit %s. ' "$code"
 }
@@ -140,11 +148,11 @@ secret_step() {
 	else
 		if [[ $sink == env:* ]]; then
 			env_sink "${sink#env:}" >/dev/null 2>&1
+			code=$?
 		else
 			printf '%s' "$value" | (trap - INT TERM HUP QUIT; exec bash -c "$sink") >/dev/null 2>&1 &
-			wait $!
+			await $!
 		fi
-		code=$?
 		say "received $name, ${#value} chars, sink exit $code"
 	fi
 	value=
@@ -152,8 +160,9 @@ secret_step() {
 	tty=
 }
 
-ended= code=1
-trap interrupted INT TERM
+ended= code=1 kid= stopped= again=
+trap '[[ -n $kid ]] || interrupted; again=1 stopped=1' INT
+trap interrupted TERM
 trap 'interrupted HUP' HUP
 tell=
 case $#:$3 in
@@ -171,6 +180,7 @@ case $#:$3 in
 esac
 ended=1
 if (($# > 3 && code)); then
+	stty sane # the step may have left the terminal raw, where Enter is none
 	# an Enter typed before now would close the pane unread
 	while IFS= read -r -t 0.1 _; do :; done
 	IFS= read -r -p "Press Enter to close this pane: " _

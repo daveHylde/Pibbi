@@ -260,3 +260,30 @@ test("a failure is kept on screen past an early Enter, and closing the pane then
 	assert.equal(marker(dir, "i"), "7");
 	assert.equal(logOf(dir).match(/ end /g)!.length, 1);
 });
+
+test("ctrl-c lets the script, or a sink, clean up before the pane closes", async () => {
+	const work = (dir: string) => `trap 'sleep 0.7; touch ${dir}/CLEAN; exit 1' INT; touch ${dir}/WORKS; sleep 5; touch ${dir}/RAN`;
+	for (const kind of ["--interactive", "--secret"]) {
+		const dir = tmp();
+		const t = kind === "--secret" ? inPane(dir, "i", kind, "T", "--to", `cat >/dev/null; ${work(dir)}`, "") : inPane(dir, "i", kind, work(dir), "");
+		if (kind === "--secret") {
+			await t.waitFor(/no echo/);
+			t.send(`${TOKEN}\r`);
+		}
+		for (const end = Date.now() + 5000; !existsSync(join(dir, "WORKS")) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+		t.send("\x03");
+		await t.done;
+		assert.ok(existsSync(join(dir, "CLEAN")), kind);
+		assert.ok(!existsSync(join(dir, "RAN")), kind);
+		assert.equal(marker(dir, "i"), "130");
+	}
+});
+
+test("a script that leaves the terminal raw still lets Enter close its pane", async () => {
+	const dir = tmp();
+	const t = inPane(dir, "i", "--interactive", "stty raw -echo; exit 4", "");
+	await t.waitFor(/Press Enter/);
+	t.send("\r");
+	await t.done;
+	assert.equal(marker(dir, "i"), "4");
+});

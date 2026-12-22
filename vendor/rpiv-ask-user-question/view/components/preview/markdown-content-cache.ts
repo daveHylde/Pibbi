@@ -6,6 +6,8 @@ import type { QuestionData } from "../../../tool/types.ts";
  * starts with backticks, as a wrapped line's may: dropping that one would hide part of what a command does.
  */
 const FENCE_ROW = "\0";
+/** Such a row, also in a list or a quote, whose marks come before it. */
+const isFenceRow = (row: string) => row.includes(FENCE_ROW) && /^[│\s\d.*+-]*\0\s*$/.test(row.replace(/\x1b\[[0-9;]*m/g, ""));
 
 /**
  * Per-question cache for rendered markdown previews. Width-keyed: switching the
@@ -56,7 +58,7 @@ export class MarkdownContentCache {
 			md = new Markdown(text, 0, 0, this.markdownTheme);
 			this.markdownCache.set(optionIndex, md);
 		}
-		return md.render(innerWidth).filter((row) => row.trimEnd() !== FENCE_ROW);
+		return md.render(innerWidth).filter((row) => !isFenceRow(row));
 	}
 
 	invalidate(): void {

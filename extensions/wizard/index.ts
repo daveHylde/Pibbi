@@ -564,7 +564,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				if (script && (script.trim().split("\n").length > SCRIPT_LINES || script.length > SCRIPT_CHARS))
 					throw new Error(`the pane's script is ${script.trim().split("\n").length} lines, ${script.length} characters; at most ${SCRIPT_LINES} lines and ${SCRIPT_CHARS} characters. A pane does one thing: run what needs no hands as command, and split the rest into steps`);
 				if (!command) checkLength(tell!.trim(), "tell", "tell", 2);
-				if (secret) checkLength(secret, "secret", "secret");
+				if (secret && !new RegExp(`^[\\w./-]{1,${LIMITS.secret}}$`).test(secret)) throw new Error(`secret is a name of at most ${LIMITS.secret} letters, digits, dots, slashes, dashes or underscores: it stands in the question on the card`);
 				const saved = existsSync(join(dir, "cwd")) ? readFileSync(join(dir, "cwd"), "utf8").trim() : "";
 				const cwd = saved && existsSync(saved) ? saved : ctx.cwd;
 				for (const [where, value] of Object.entries({ command, interactive, secret, to, tell })) {

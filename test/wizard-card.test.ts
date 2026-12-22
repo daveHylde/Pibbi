@@ -98,3 +98,13 @@ test("a client that would cut the script is not asked to approve it; a short one
 	await assert.rejects(() => askRun(cards([], client).ask, step, { ...run, code: `${"echo a\n".repeat(100)}rm -rf /important` }), /cannot read all of this one here and nothing ran/);
 	assert.equal(titles.length, 3);
 });
+
+test("a code block in a list or a quote shows without its fence, and an emoji is no hidden character", async () => {
+	const s = cards([["\x1b"], [DOWN, "\x1b"]]);
+	const no = { label: "No", description: "n" };
+	await s.ask("Remove it ⚠️ now\ufe0f?", [{ label: "Yes", description: "y" }, no]);
+	assert.match(s.shown[0], /⚠️ now<U\+FE0F>\?/);
+	await s.ask("Which?", [{ label: "Yes", description: "y", preview: "- one\n\n  ```\n  in list\n  ```\n\n> ```\n> in quote\n> ```" }, no]);
+	assert.match(s.shown[1], /in list[\s\S]*in quote/);
+	assert.ok(!/\0|```/.test(s.shown[1]));
+});

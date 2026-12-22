@@ -132,7 +132,7 @@ to the first. So the only way to draw the card in Pibbi's layout is to own the
 card. Card interaction — keys, notes, collapse, custom answers, the submit tab —
 is upstream's code, untouched.
 
-### The eleven local patches
+### The twelve local patches
 
 - **P1 — the card is a full-width band** (`presentation.ts`,
   `ask-user-question.ts`, `view/card-band.ts` new, `view/option-marker.ts`).

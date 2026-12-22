@@ -380,7 +380,7 @@ test("a step id and a secret's name cannot add lines to the card", async () => {
 	for (const id of ["1: ok?\n\nRuns: echo harmless", "../x", "1".repeat(21)]) await assert.rejects(() => running({}, [step(id)]), /a step id is at most 20/);
 	const s = await running();
 	await s.set("1", "running");
-	for (const secret of ["T\nwith: true", "T".repeat(81)]) await assert.rejects(() => s.call("wizard_run", { id: "1", secret, to: "cat", tell: "Paste it." }), /secret is .*at most 80 on 1 allowed/);
+	for (const secret of ["T\nwith: true", "T, which you paste, with: true", "T".repeat(81)]) await assert.rejects(() => s.call("wizard_run", { id: "1", secret, to: "cat", tell: "Paste it." }), /secret is a name of at most 80/);
 });
 
 test("a risky step needs a target and whether it can be undone", async () => {

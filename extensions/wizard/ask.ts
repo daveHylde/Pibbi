@@ -26,7 +26,7 @@ export const visible = (text: string) =>
 	text
 		.replace(/\r\n/g, "\n")
 		.replace(/[\0-\x08\x0b-\x1f]/g, (c) => String.fromCharCode(0x2400 + c.charCodeAt(0)))
-		.replace(/[\x7f-\x9f\u2028\u2029\p{Default_Ignorable_Code_Point}]/gu, (c) => `<U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`);
+		.replace(/(?<!\p{Extended_Pictographic}(?=\ufe0f))[\x7f-\x9f\u2028\u2029\p{Default_Ignorable_Code_Point}]/gu, (c) => `<U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`);
 
 /** Opens the card with one question. Throws when the user never saw it, or not all of it, and when `signal` stopped the call: none of these is an answer. */
 export async function ask(pi: ExtensionAPI, ctx: ExtensionContext, toolCallId: string, question: string, options: Option[], signal?: AbortSignal): Promise<Answer> {
