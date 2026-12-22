@@ -264,7 +264,7 @@ Two presets ship, and `developer` is the default.
 | Role | Skills | Rules | Extensions |
 | --- | --- | --- | --- |
 | `developer` (default) | `engineering`, `productivity`, `misc`, `in-progress`, `pibbi` | all ten | icons, LSP, DAP, jev |
-| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `merge-train`, `wizard`, `grill-with-docs`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
+| `designer` | `productivity`, `misc`, plus `catch`, `herr-nilsson`, `merge-train`, `wizard`, `grill-with-docs`, `domain-modeling`, `spec-branch`, `auto-handoff` | `user-input`, `output-style` | icons |
 
 With `designer` as your role, tingfinn's Priority board shows only the issues
 labelled `design` (see `tingfinn/README.md`).
@@ -1268,7 +1268,7 @@ the skill is model-invocable) as soon as the package loads.
 | `engineering/` | 20 | The engineering flow: `to-spec`, `to-tickets`, `implement`, `implement-spec`, `code-review`, `retro`, `tdd`, `diagnosing-bugs`, `codebase-design`, `domain-modeling`, `triage`, `research`, `pr`, `prototype`, `wizard`, `ask-matt`, `grill-with-docs`, `improve-codebase-architecture`, `wayfinder`, `setup-matt-pocock-skills` |
 | `productivity/` | 7 | Grilling and writing: `grilling`, `grill-me`, `handoff`, `teach`, `to-questionnaire`, `wait-what`, `writing-for-agents` |
 | `misc/` | 4 | Repo hygiene: `setup-pre-commit`, `scaffold-exercises`, `migrate-to-shoehorn`, plus git guardrails for another harness |
-| `in-progress/` | 9 | Upstream's works in progress, shipped as-is: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
+| `in-progress/` | 9 | Upstream's works in progress: `chief-of-staff`, a handoff to another harness, `loop-me`, `perfect-docs`, `setup-ts-deep-modules`, `software-factory`, `writing-beats`, `writing-fragments`, `writing-shape` |
 | `pibbi/` | 8 | Pibbi's own: `shippediduda`, `spec-branch`, `auto-handoff`, `catch`, `herr-nilsson`, `spin-up-local`, `stop-local`, `merge-train` |
 
 The everyday loop, out of the box:
@@ -1294,8 +1294,8 @@ Each keeps its skill's description; `test/prompts.test.ts` fails if one drifts.
 
 ### Retro notes
 
-`/retro` is split in two; Matt's `retro` skill stays as written and gives both
-modes their candidate categories.
+`/retro` is split in two; Matt's `retro` skill gives both modes their candidate
+categories.
 
 A retro note is a GitHub issue labelled `needs-triage` (the Matt Pocock triage
 flow's label; its body starts `**Kind:**`) in the repo the session ran in, shared with Clibbi. With no issues to write to (outside a repo, issues
@@ -1363,7 +1363,7 @@ sits for review before its breakdown.
 
 Upstream's `deprecated/` suite is excluded on purpose: dead workflows only
 mislead the model. Matt's four suites are his snapshot byte for byte but for the
-wizard patch [`THIRD-PARTY.md`](THIRD-PARTY.md#matt-pococks-skills) records, and
+patches [`THIRD-PARTY.md`](THIRD-PARTY.md#matt-pococks-skills) records, and
 Pibbi's other changes live in `skills/pibbi/`, the `prompts/` wrappers and its core
 rules, so upstream's maintenance cadence applies — Pibbi refreshes it on an upstream release and records the new commit
 (see [`THIRD-PARTY.md`](THIRD-PARTY.md#refreshing-the-snapshot)).
