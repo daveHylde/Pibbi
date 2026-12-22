@@ -1142,6 +1142,73 @@ for (const land of [["--ff-only"], ["--no-ff", "--no-edit"]]) {
 	});
 }
 
+// The reported sequences (Jobbi #3309): the session's cwd is the spec worktree, seen while it is at main; each ticket is
+// built on its own branch in another worktree and landed here with `git merge <land>`.
+const specWorktree = async (settings: object = passing) => {
+	const h = await gateHost(settings);
+	h.sh("git", ["checkout", "-qb", "spec/1-x"]);
+	await h.newTask();
+	return h;
+};
+const landFromWorktree = async (h: Awaited<ReturnType<typeof gateHost>>, ticket: string, files: Record<string, string>, land: string[]) => {
+	const { writeFile } = await import("node:fs/promises");
+	const dir = join(await tempDir("vg-ticket-"), "wt");
+	expect(h.sh("git", ["worktree", "add", "-q", "-b", ticket, dir, "spec/1-x"]).status).toBe(0);
+	for (const [f, s] of Object.entries(files)) await writeFile(join(dir, f), s);
+	h.sh("git", ["add", "-A"], dir);
+	h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", ticket], dir);
+	expect(h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", ...land, ticket]).status).toBe(0);
+};
+const headTree = (h: Awaited<ReturnType<typeof gateHost>>) => h.sh("git", ["rev-parse", "HEAD^{tree}"]).stdout.trim();
+const reviewedDiff = (h: Awaited<ReturnType<typeof gateHost>>, who: string) => h.prompts[who].match(/git diff ([0-9a-f]{40}) ([0-9a-f]{40})/)!.slice(1);
+
+for (const tickets of [1, 3]) {
+	for (const fresh of [false, true]) {
+		test(`#3309 no changes: ${tickets} ticket(s) from another worktree landed --ff-only on a spec branch first seen at main are reviewed whole, and a second call ${fresh ? "in a fresh session" : "in the same session"} does not say "no changes"`, async () => {
+			const h = await specWorktree();
+			for (let i = 1; i <= tickets; i++) await landFromWorktree(h, `ticket-${i}`, { [`t${i}.ts`]: `${i}\n` }, ["--ff-only"]);
+			const first = await h.verifyGate();
+			expect(first).toContain("round 1: passed");
+			expect(first).not.toContain("no changes");
+			const who = tickets > 2 ? "SpecReviewer" : "CombinedReviewer";
+			expect(reviewedDiff(h, who)).toEqual([mainTree(h), headTree(h)]);
+			if (fresh) await h.newTask();
+			const second = await h.verifyGate();
+			expect(second).toContain("passed");
+			expect(second).not.toContain("no changes");
+		});
+	}
+}
+
+for (const land of [["--ff-only"], ["--no-ff", "--no-edit"]]) {
+	for (const checkedFirst of [false, true]) {
+		test(`#3309 leftover diff: large tickets landed ${land[0]}, then a RESUME.md commit, ${checkedFirst ? "after" : "without"} a task_done round: Standards + Spec read the whole branch, and the fix is reviewed`, async () => {
+			const h = await specWorktree();
+			for (const t of ["a", "b"]) await landFromWorktree(h, `ticket-${t}`, { [`${t}1.ts`]: lines(30), [`${t}2.ts`]: lines(30), [`${t}3.ts`]: lines(30) }, land);
+			await h.write("RESUME.md", "notes\n");
+			h.commit("resume note");
+			if (checkedFirst) {
+				await h.taskDone();
+				expect(h.spawned).toEqual([]);
+				await h.newTask();
+			}
+			h.reply = () => "- a1.ts:1 — bug\nFINDINGS: 1";
+			expect(await h.verifyGate()).toContain("round 1: problems found");
+			expect([...h.spawned].sort()).toEqual(two);
+			const whole = [mainTree(h), headTree(h)];
+			expect(reviewedDiff(h, "StandardsReviewer")).toEqual(whole);
+			expect(reviewedDiff(h, "SpecReviewer")).toEqual(whole);
+			h.reply = () => "FINDINGS: NONE";
+			await h.write("a1.ts", lines(31));
+			h.commit("fix");
+			const second = await h.verifyGate();
+			expect(second).toContain("round 2: passed");
+			expect(second).toContain("re-reviewed (1 lines changed since the last review)");
+			expect(reviewedDiff(h, "CombinedReviewer")).toEqual([whole[1], headTree(h)]);
+		});
+	}
+}
+
 test("/verify on a branch with earlier unreviewed commits does not spend the branch's review: verify_gate still reviews it whole", async () => {
 	const h = await gateHost(passing);
 	h.sh("git", ["checkout", "-qb", "feat"]);
