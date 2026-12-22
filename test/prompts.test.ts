@@ -429,10 +429,10 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 	assert.match(body, /A ticket that clearly changes code creates the worktree first/);
 });
 
-test("/implement-spec has no herdr modes, only spec gate, integration branch, resume, RESUME.md, committed red check, verify_gate and herr-nilsson's reporting line", () => {
+test("/implement-spec has no herdr modes, only spec gate, integration branch, resume, RESUME.md, committed red check, verify_gate, named locks and herr-nilsson's reporting line", () => {
 	const prompt = prompts().get("implement-spec")!;
 	const rules = [...prompt.body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
-	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "New work.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end.", "Started for herr-nilsson.", "Your PR to the end.", "Verify wizard.", "Verify round.", "User steps.", "Capacity.", "CI waits."]);
+	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "New work.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Red check, committed.", "One review, at the end.", "Started for herr-nilsson.", "Your PR to the end.", "Verify wizard.", "Verify round.", "User steps.", "Capacity.", "Locks.", "CI waits."]);
 	assert.match(prompt.body.replace(/\s+/g, " "), /Given a published ticket with no parent spec, treat it as a one-ticket spec: the ticket is the spec and its only ticket/);
 	assert.match(prompt.body.replace(/\s+/g, " "), /One ticket subagent at a time, in place of the skill's maximum concurrency: the 5-hour token quota is shared by every session on the machine\. Start the next once the running one is merged\. Before each, run herr-nilsson's `capacity\.sh --ticket` \(Pibbi's `skills\/pibbi\/herr-nilsson\/capacity\.sh`/);
 	assert.match(prompt.body.replace(/\s+/g, " "), /exit 1 \(`verdict: hold`\) → one blocking wait in a single call, `sleep 270; <capacity\.sh> --ticket`, a call under the harness.s 5-minute limit; repeat that call while it holds/);
@@ -1131,4 +1131,15 @@ test("a question for the user opens in the tab of the session that owns the work
 	assert.match(spec, /mail `waiting: <what> in tab <your tab's label>` and then open the card \(`ask_user_question`\) in your own tab/);
 	assert.match(spec, /`decide:` is for what herr-nilsson can settle/);
 	assert.doesNotMatch(spec, /Never ask the user/);
+});
+
+test("specs, tickets and triage suggest named locks, and implement-spec takes them before a locked ticket (#443)", () => {
+	const body = (name: string) => prompts().get(name)!.body;
+	for (const name of ["to-spec", "triage"]) {
+		assert.match(body(name), /\*\*Locks\.\*\*[^\n]*live system[^\n]*another open spec changes[^\n]*`lock:<name>`/, name);
+	}
+	assert.match(body("to-spec"), /\*\*Locks\.\*\*[^\n]*tickets `to-tickets` writes/);
+	const locks = /^- \*\*Locks\.\*\*[^\n]*$/m.exec(body("implement-spec"))?.[0] ?? "";
+	assert.match(locks, /slots\.ts take <ticket>[^\n]*slots\.ts tickets <spec>/);
+	assert.ok(fs.existsSync(path.join(PACKAGE_ROOT, "scripts/slots.ts")));
 });
