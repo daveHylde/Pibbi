@@ -235,6 +235,19 @@ test("dispatch.sh starts no plan item whose blockers it cannot read, and restart
 	assert.ok(o.herdr().some((c) => c.startsWith("agent start spec14-owner")));
 });
 
+test("dispatch.sh starts no spec a `- hold-spec:` standing order names, takes the next one, and starts it once the line is gone", () => {
+	const o = org();
+	const orders = o.decisions.replace(".decisions.json", ".orders.md");
+	const started = () => o.herdr().filter((c) => c.startsWith("agent start ")).map((c) => c.split(" ")[2]);
+	o.set({ plan: ["Snapshot view (#12)", "Search (#14)"] });
+	fs.writeFileSync(orders, "- hold-spec: #12 waits for the new schema, see #14\n- hold-spec: #140 later\n");
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(started(), ["spec14-owner"], "only the first number is held, and #140 is not #14");
+	fs.rmSync(orders);
+	assert.equal(o.run().code, 0);
+	assert.ok(started().includes("spec12-owner"));
+});
+
 test("dispatch.sh holds on hold: nothing starts and the sessions file is unchanged", () => {
 	const o = org();
 	const kid = { name: "spec7-owner", role: "implementation", issue: 7, branch: "spec/7-snapshot", pr: 44, tab: "spec7-owner", inbox: "spec7-owner", state: "working" };

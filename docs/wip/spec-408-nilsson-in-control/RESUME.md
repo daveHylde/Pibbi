@@ -70,6 +70,6 @@ Finish what is left, no new scope, PR #421 green first.
 3. #413, then #415 (both the watcher), beside #414, #416, #419. The tests must use `tmpDir` from `test/sandbox.ts`.
 4. PR #421's failing check is `no docs/wip on main`: it stays red until this folder is deleted, the last step before the merge.
 
-From herr-nilsson during the pause: merge order is #403, #434, then #421 with main merged in (all touch CHANGELOG.md). This
+- Merge order (updated 22 Dec): feat/auto-account-swap, #434, then #421 with main merged in. #403 is merged. David waits for the #425 guard in #421: be fast.
 session also owns PR #401 now: keep it safe, no work on it yet. #433 is merged (its worktree `Pibbi.fix-tests-remove-temp-dirs`
 can go).
