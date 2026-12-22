@@ -71,22 +71,38 @@ var actions = []action{
 			agent, tell := m.nilssonTeller()
 			w := *r.wait
 			asker, tellAsker := m.askerTeller(w)
-			return m.compose("Answer: "+clean1(w.Text()), func(body string) tea.Cmd {
+			var box *composeModal
+			cmd := m.compose("Answer: "+clean1(w.Text()), func(body string) tea.Cmd {
 				head := fmt.Sprintf("user answers ▶ %s: %s", w.Tab, w.Text())
-				to, copied := agent, ""
-				if tellAsker != nil {
-					to, copied = asker+" and "+agent, fmt.Sprintf(" (also sent to %s)", asker)
-				}
-				return m.act(confirmAct{busy: "sending answer", done: "answer sent to " + to,
-					run: func(cx context.Context) error {
-						if tellAsker != nil {
-							if err := tellAsker(cx, head+"\n\n"+body); err != nil {
-								return err
-							}
+				send := m.act(confirmAct{busy: "sending answer",
+					outcome: func(cx context.Context) (string, error) {
+						if tellAsker == nil {
+							return "answer sent to " + agent, tell(cx, head+"\n\n"+body)
 						}
-						return tell(cx, head+copied+"\n\n"+body)
+						missed := tellAsker(cx, head+"\n\n"+body)
+						if missed == nil {
+							return "answer sent to " + asker + " and " + agent, tell(cx, fmt.Sprintf("%s (also sent to %s)\n\n%s", head, asker, body))
+						}
+						why := oneLine(missed.Error())
+						if err := tell(cx, fmt.Sprintf("%s (%s did NOT get it: %s)\n\n%s", head, asker, why, body)); err != nil {
+							return "", errors.Join(missed, err)
+						}
+						return fmt.Sprintf("%s did not get your answer (%s); sent to %s", asker, why, agent), nil
 					}})
+				return func() tea.Msg {
+					msg := send().(actionMsg)
+					if msg.err == nil {
+						return msg
+					}
+					return applyMsg(func(m *Model) tea.Cmd {
+						m.busy--
+						m.setStatus(oneLine(msg.err.Error()), true)
+						return m.reopen(box)
+					})
+				}
 			})
+			box = m.modal.(*composeModal)
+			return cmd
 		}},
 	{key: "i", hint: "full text", label: "Show the waiting item in full: nothing in the table is cut there",
 		when: func(r ovRow) bool { return r.wait != nil },
@@ -150,6 +166,17 @@ func runGate(cx context.Context, script string, pr int) (string, error) {
 		return "", errors.New(line)
 	}
 	return "", fmt.Errorf("ready gate on #%d: %v: %s", pr, err, strings.TrimSpace(errb.String()))
+}
+
+// reopen puts a box whose send failed back with its text, once no other box is open.
+func (m *Model) reopen(box modal) tea.Cmd {
+	if m.modal == nil {
+		m.modal = box
+		return nil
+	}
+	return tea.Tick(time.Second, func(time.Time) tea.Msg {
+		return applyMsg(func(m *Model) tea.Cmd { return m.reopen(box) })
+	})
 }
 
 // messageAbout opens a box for a message to herr-nilsson about the selected
