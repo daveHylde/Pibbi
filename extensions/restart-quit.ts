@@ -1,8 +1,8 @@
 /**
  * A clean quit for herr-nilsson's `restart.sh`: it writes `pibbi/quit/<pid>.json` under the state dir, and this
  * extension in that pi takes it (removing it, so a withdrawn request cannot be taken) and, in the same synchronous
- * step, either calls ctx.shutdown() because the session is idle with nothing queued, or answers why not in
- * `<pid>.answer.json`. A turn that started just before therefore wins. An expired request, or one for another
+ * step, either calls ctx.shutdown() because session-state's reasons against a restart are none, or answers with
+ * all of them in `<pid>.answer.json`. A turn that started just before therefore wins. An expired request, or one for another
  * process, is dropped; one for another conversation is refused. Before quitting it emits `pibbi:quitting`, on which nilsson-inbox stops
  * taking mail, so mail sent during the restart waits for the new process. Subagents share the pid and have no UI:
  * they never answer.
@@ -27,7 +27,14 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 			return; // no request, or withdrawn meanwhile
 		}
 		if (asked.pid !== process.pid || !(Date.now() < (asked.expires ?? 0))) return;
-		const reason = asked.sessionFile !== ctx.sessionManager.getSessionFile() ? "it is on another conversation than herdr reports" : !ctx.isIdle() ? "a turn is running" : ctx.hasPendingMessages() ? "messages are queued" : undefined;
+		const safety: { reasons?: string[] } = {};
+		pi.events.emit("pibbi:restart-reasons", safety);
+		const reason =
+			asked.sessionFile !== ctx.sessionManager.getSessionFile()
+				? "it is on another conversation than herdr reports"
+				: safety.reasons
+					? safety.reasons.join("; ") || undefined
+					: "it cannot tell whether a restart is safe";
 		const file = path.join(dir, `${process.pid}.answer.json`);
 		fs.writeFileSync(`${file}.tmp`, JSON.stringify({ id: asked.id, ok: !reason, reason }));
 		fs.renameSync(`${file}.tmp`, file);

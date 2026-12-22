@@ -37,6 +37,9 @@ export interface SessionState {
 	reasons: string[];
 }
 
+// A notification that has not come by now never will: pi-subagents evicts its record after ten minutes.
+const RESULT_WAIT_MS = 10 * 60_000;
+
 type Env = NodeJS.ProcessEnv;
 
 const sessionsDir = (env: Env) => path.join(env.XDG_STATE_HOME || path.join(env.HOME || os.homedir(), ".local/state"), "pibbi", "sessions");
@@ -75,8 +78,16 @@ export interface Tracked {
 	/** A question or dialog waits for the user. */
 	asking: boolean;
 	verifying: boolean;
-	workflows: number;
+	/** Ids of running workflows. */
+	workflows: Set<string>;
+	/** Subagents and workflows whose result may not have reached the session, with when each ended; dropped here once read or old. */
+	results: Map<string, number>;
 }
+
+const registry = () =>
+	(globalThis as Record<symbol, unknown>)[Symbol.for("pi-subagents:manager")] as
+		| { hasRunning(): boolean; getRecord?(id: string): { resultConsumed?: boolean } | undefined }
+		| undefined;
 
 /** Why a restart would lose something right now; empty when it is safe. A check that fails is a reason too. */
 export function restartReasons(ctx: ExtensionContext, tracked: Tracked, env: Env = process.env): string[] {
@@ -95,8 +106,15 @@ export function restartReasons(ctx: ExtensionContext, tracked: Tracked, env: Env
 	check("wizards", () => wizardOpenHere(env) && "a wizard is open");
 	check("subagents", () => {
 		// pi-subagents' registry answers for queued and running agents alike; absent, the session has none.
-		const manager = (globalThis as Record<symbol, unknown>)[Symbol.for("pi-subagents:manager")] as { hasRunning(): boolean } | undefined;
-		return (manager?.hasRunning() || tracked.workflows > 0) && "subagents are running";
+		return (registry()?.hasRunning() || tracked.workflows.size > 0) && "subagents are running";
+	});
+	check("subagent results", () => {
+		// A finished agent is no longer running, but its notification may still wait to be sent.
+		for (const [id, since] of tracked.results) {
+			const old = !tracked.workflows.has(id) && Date.now() - since >= RESULT_WAIT_MS;
+			if (old || registry()?.getRecord?.(id)?.resultConsumed) tracked.results.delete(id);
+		}
+		return tracked.results.size > 0 && "a subagent's result has not reached the session";
 	});
 	check("the verify gate", () => tracked.verifying && "the verify gate is running");
 	check("background jobs", () => dyingJobs(env).map((job) => `a background job would die: ${job}`));
@@ -140,6 +158,8 @@ export default function sessionState(pi: ExtensionAPI, { env = process.env, root
 	const asking = new Set<string>(); // the sources that hold a question open
 	const workflows = new Set<string>();
 	let verifying = false;
+	const results = new Map<string, number>();
+	const reasonsNow = (context: ExtensionContext) => restartReasons(context, { asking: asking.size > 0, verifying, workflows, results }, env);
 	const versions = staleSessionWatch((note) => ctx?.ui.notify(note, "warning"), root);
 
 	const publish = () => {
@@ -147,7 +167,7 @@ export default function sessionState(pi: ExtensionAPI, { env = process.env, root
 		try {
 			const { loaded, installed } = versions();
 			idleSince = ctx.isIdle() ? (idleSince ?? Date.now()) : null;
-			const reasons = restartReasons(ctx, { asking: asking.size > 0, verifying, workflows: workflows.size }, env);
+			const reasons = reasonsNow(ctx);
 			const pane = env.HERDR_PANE_ID || null;
 			const mailbox = pane ? mailboxesFor(mailRoot(env), pane)[0] : undefined;
 			const state: SessionState = {
@@ -178,7 +198,19 @@ export default function sessionState(pi: ExtensionAPI, { env = process.env, root
 		open ? asking.add(source) : asking.delete(source);
 		publish();
 	};
+	// A top-level agent's end; a nested or a workflow's one reports to its owner.
+	const ended = (e: unknown) => {
+		const { id, parentAgentId, workflowId } = e as { id: string; parentAgentId?: string; workflowId?: string };
+		if (!parentAgentId && !workflowId) results.set(id, Date.now());
+		publish();
+	};
 	const offs = [
+		pi.events.on("subagents:completed", ended),
+		pi.events.on("subagents:failed", ended),
+		// restart-quit asks right before it quits pi; answered at once, in the same step.
+		pi.events.on("pibbi:restart-reasons", (request) => {
+			if (ctx) (request as { reasons?: string[] }).reasons = reasonsNow(ctx);
+		}),
 		...["herdr:blocked", "rpiv:ask-user:blocked"].map((name) => pi.events.on(name, (e) => hold(name, !!(e as { active?: boolean }).active))),
 		pi.events.on(VERIFY_GATE_RUNNING, (e) => {
 			verifying = (e as { running: boolean }).running;
@@ -189,7 +221,9 @@ export default function sessionState(pi: ExtensionAPI, { env = process.env, root
 			publish();
 		}),
 		pi.events.on("subagents:workflow_settled", (e) => {
-			workflows.delete((e as { id: string }).id);
+			const { id } = e as { id: string };
+			workflows.delete(id);
+			if (results.has(id)) results.set(id, Date.now());
 			publish();
 		}),
 	];
@@ -208,6 +242,16 @@ export default function sessionState(pi: ExtensionAPI, { env = process.env, root
 		publish();
 	});
 	pi.on("agent_settled", publish);
+	pi.on("tool_result", (event) => {
+		const id = event.toolName === "SubagentWorkflow" ? (event.details as { taskId?: string } | undefined)?.taskId : undefined;
+		if (id) results.set(id, Date.now());
+	});
+	pi.on("message_start", (event) => {
+		const message = event.message as { role: string; customType?: string; details?: { id?: string; others?: { id?: string }[] } };
+		if (message.role !== "custom" || message.customType !== "subagent-notification") return;
+		for (const one of [message.details, ...(message.details?.others ?? [])]) if (one?.id) results.delete(one.id);
+		publish();
+	});
 	pi.on("session_shutdown", () => {
 		clearInterval(timer);
 		for (const off of offs) off();

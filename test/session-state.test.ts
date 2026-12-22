@@ -76,7 +76,7 @@ function session({ hasUI = true, pane = "w1:p1", pollMs = 60_000 } = {}) {
 		} as any,
 		{ env, root: install, pollMs },
 	);
-	const fire = (name: string) => handlers.get(name)?.({}, ctx);
+	const fire = (name: string, event: unknown = {}) => handlers.get(name)?.(event, ctx);
 	const file = join(env.XDG_STATE_HOME, "pibbi", "sessions", `${process.pid}.json`);
 	hosts.push(() => fire("session_shutdown"));
 	fire("session_start");
@@ -294,4 +294,60 @@ test("the doctor's lines name each session on old code and why it is not safe; n
 	s.facts.editor = "x";
 	s.settle();
 	assert.deepEqual(sessionNotes(s.env), [`${head}not safe to restart: queued messages; unsent text in the editor`]);
+});
+
+test("a finished subagent is not safe until its result reaches the session or is read", () => {
+	const s = session();
+	let consumed = false;
+	(globalThis as Record<symbol, unknown>)[REGISTRY] = { hasRunning: () => false, getRecord: (id: string) => (id.startsWith("a") ? { resultConsumed: consumed } : undefined) };
+	const waiting = ["a subagent's result has not reached the session"];
+	const notified = (details: object) => s.fire("message_start", { message: { role: "custom", customType: "subagent-notification", details } });
+	try {
+		s.emit("subagents:completed", { id: "n1", parentAgentId: "a0" });
+		s.emit("subagents:completed", { id: "w-agent", workflowId: "w1" });
+		assert.equal(s.read().safe, true, "nested and workflow agents report to their owner");
+		s.emit("subagents:completed", { id: "a1" });
+		s.emit("subagents:failed", { id: "a2" });
+		s.fire("tool_result", { toolName: "SubagentWorkflow", details: { taskId: "w1" } });
+		assert.deepEqual(s.settle(), waiting);
+		notified({ id: "a1", others: [{ id: "w1" }] });
+		assert.deepEqual(s.read().reasons, waiting);
+		notified({ id: "a2" });
+		assert.equal(s.read().safe, true);
+		s.emit("subagents:completed", { id: "a3" });
+		assert.deepEqual(s.read().reasons, waiting);
+		consumed = true; // get_subagent_result read it: no notification follows
+		assert.deepEqual(s.settle(), []);
+	} finally {
+		delete (globalThis as Record<symbol, unknown>)[REGISTRY];
+	}
+});
+
+test("a result that never arrives stops counting after ten minutes; a running workflow's clock starts when it settles", (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	const s = session();
+	const waiting = ["a subagent's result has not reached the session"];
+	const running = "subagents are running";
+	s.emit("subagents:completed", { id: "a1" });
+	t.mock.timers.tick(10 * 60_000 - 1);
+	assert.deepEqual(s.settle(), waiting);
+	t.mock.timers.tick(1);
+	assert.deepEqual(s.settle(), []);
+
+	s.emit("subagents:workflow_started", { id: "w1" });
+	s.fire("tool_result", { toolName: "SubagentWorkflow", details: { taskId: "w1" } });
+	t.mock.timers.tick(60 * 60_000);
+	assert.deepEqual(s.settle(), [running, ...waiting]);
+	s.emit("subagents:workflow_settled", { id: "w1", status: "error" });
+	t.mock.timers.tick(10 * 60_000 - 1);
+	assert.deepEqual(s.settle(), waiting);
+	t.mock.timers.tick(1);
+	assert.deepEqual(s.settle(), []);
+});
+
+test("a SubagentWorkflow call that started no run leaves nothing to wait for", () => {
+	const s = session();
+	s.fire("tool_result", { toolName: "SubagentWorkflow", isError: true, details: {} });
+	s.fire("tool_result", { toolName: "SubagentWorkflow", isError: false, details: undefined });
+	assert.deepEqual(s.settle(), []);
 });

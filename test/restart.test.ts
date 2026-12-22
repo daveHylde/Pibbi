@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { CARRY_ON } from "../extensions/drain.ts";
 import { tmpDir } from "./sandbox.ts";
 
 // herr-nilsson's restart.sh against a fake herdr and fake pi processes first on PATH. The fake pi is a real process
-// (restart.sh reads its /proc cmdline) that runs the real restart-quit and nilsson-inbox extensions on a fake host.
+// (restart.sh reads its /proc cmdline) that runs the real restart-quit, session-state, drain and nilsson-inbox
+// extensions on a fake host.
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.resolve(HERE, "../skills/pibbi/herr-nilsson/restart.sh");
 const MAIL = path.resolve(HERE, "../skills/pibbi/herr-nilsson/mail.sh");
@@ -15,8 +17,10 @@ const EXT = path.resolve(HERE, "../extensions");
 const PANE = "w1:p2";
 const NAME = "spec7-owner";
 
-// Files in $FAKE steer it: busy, queued, editor (unsent text), old-code (no restart-quit), start-fails, lose-name,
-// mail-on-quit (mail arrives while pi is shutting down).
+// Files in $FAKE steer it: busy (a turn runs), queued, editor (unsent text), old-code (none of the restart
+// extensions), no-state (no session-state after the start), stale-version, start-fails, lose-name, mail-on-quit (mail
+// arrives while pi is shutting down), question (one is open), subagent (one runs), subagent-done (it ends), deliver
+// (its result reaches the session), and call-agent (the session calls the Agent tool; the answer lands in tool.log).
 const FAKE_PI = `#!/usr/bin/env node
 (async () => {
 const fs = require("node:fs");
@@ -27,24 +31,43 @@ const session = args[args.indexOf("--session") + 1];
 const handlers = [], bus = [];
 const pi = {
   on: (n, h) => handlers.push([n, h]),
-  events: { on: (n, h) => bus.push([n, h]), emit: (n, d) => bus.filter((b) => b[0] === n).forEach((b) => b[1](d)) },
+  events: {
+    on: (n, h) => { const b = [n, h]; bus.push(b); return () => bus.splice(bus.indexOf(b), 1); },
+    emit: (n, d) => bus.filter((b) => b[0] === n).forEach((b) => b[1](d)),
+  },
   sendUserMessage: (text) => fs.appendFileSync(F + "/delivered.log", process.pid + " " + text + "\\n"),
 };
-const fire = (n) => handlers.filter((h) => h[0] === n).forEach((h) => h[1]({}, ctx));
+const fire = (n, e = {}) => handlers.filter((h) => h[0] === n).map((h) => h[1](e, ctx));
 const ctx = {
   hasUI: true,
   isIdle: () => !has("busy"),
-  hasPendingMessages: () => has("queued"),
+  // "late": messages are queued when, and only when, the session is first asked for its quit
+  hasPendingMessages: () => has("queued") || (new Error().stack.includes("restart-quit.ts") && has("late") && (fs.rmSync(F + "/late"), true)),
   sessionManager: { getSessionFile: () => session },
+  ui: { notify: () => {}, getEditorText: () => (has("editor") ? "half a sent" : "") },
   shutdown: () => {
     if (has("mail-on-quit")) execFileSync("bash", [${JSON.stringify(MAIL)}, "send", ${JSON.stringify(NAME)}, "sent mid-restart"]);
     setTimeout(() => { fire("session_shutdown"); process.exit(0); }, 300);
   },
 };
+let running = false;
+globalThis[Symbol.for("pi-subagents:manager")] = { hasRunning: () => running, getRecord: () => ({ resultConsumed: false }) };
 (await import(${JSON.stringify(`${EXT}/nilsson-inbox.ts`)})).default(pi, { intervalMs: 20 });
-if (!has("old-code")) (await import(${JSON.stringify(`${EXT}/restart-quit.ts`)})).default(pi, { intervalMs: 20 });
+if (!has("old-code")) {
+  if (has("stale-version")) globalThis[Symbol.for("pibbi:loaded-head")] = new Map([[F + "/install", "0".repeat(40)]]);
+  (await import(${JSON.stringify(`${EXT}/restart-quit.ts`)})).default(pi, { intervalMs: 20 });
+  (await import(${JSON.stringify(`${EXT}/drain.ts`)})).default(pi, { intervalMs: 20 });
+  if (!has("no-state")) (await import(${JSON.stringify(`${EXT}/session-state.ts`)})).default(pi, { pollMs: 50, root: F + "/install" });
+}
 fire("session_start");
+const take = (f) => has(f) && (fs.rmSync(F + "/" + f), true);
 setInterval(() => {
+  if (has("subagent") && !running) { running = true; fs.rmSync(F + "/subagent"); }
+  if (take("subagent-done")) { running = false; pi.events.emit("subagents:completed", { id: "a1" }); }
+  if (take("deliver")) fire("message_start", { message: { role: "custom", customType: "subagent-notification", details: { id: "a1" } } });
+  if (take("question")) pi.events.emit("herdr:blocked", { active: true });
+  if (take("answered")) pi.events.emit("herdr:blocked", { active: false });
+  if (take("call-agent")) fs.appendFileSync(F + "/tool.log", JSON.stringify(fire("tool_call", { toolName: "Agent" }).find(Boolean) ?? null) + "\\n");
   if (!has("keys")) return;
   fs.rmSync(F + "/keys");
   if (!has("editor")) process.exit(0);
@@ -108,7 +131,10 @@ function fleet(opts: { args?: (session: string) => string[]; name?: string | nul
 	const name = opts.name === null ? undefined : (opts.name ?? NAME);
 	fs.writeFileSync(path.join(T, "world.json"), JSON.stringify([{ pane: PANE, cwd: T, pid: 0 }]));
 	if (opts.oldCode) fs.writeFileSync(path.join(T, "old-code"), "");
-	const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE: T, XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PIBBI_RESTART_WAIT: "2" };
+	const install = path.join(T, "install");
+	execFileSync("git", ["init", "--quiet", install]);
+	execFileSync("git", ["-C", install, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "--allow-empty", "-m", "one"]);
+	const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE: T, XDG_STATE_HOME: state, PIBBI_WIZARD_STATE: path.join(T, "wizards"), HERDR_PANE_ID: "w1:p1", PIBBI_RESTART_WAIT: "2" };
 	execFileSync(path.join(bin, "herdr"), ["agent", "start", name ?? "x", "--kind", "pi", "--pane", PANE, "--", ...(opts.args?.(session) ?? ["--session", session])], { env });
 	const world = () => JSON.parse(fs.readFileSync(path.join(T, "world.json"), "utf8"))[0];
 	const set = (change: object) => {
@@ -131,10 +157,43 @@ function fleet(opts: { args?: (session: string) => string[]; name?: string | nul
 	const alive = (pid: number) => fs.existsSync(`/proc/${pid}`) && !fs.readFileSync(`/proc/${pid}/stat`, "utf8").includes(") Z ");
 	const files = (d: string) => (fs.existsSync(path.join(state, "pibbi", d)) ? fs.readdirSync(path.join(state, "pibbi", d)) : []);
 	const mail = (...args: string[]) => execFileSync("bash", [MAIL, ...args], { env: { ...env, HERDR_PANE_ID: PANE }, encoding: "utf8" });
-	return { T, state, session, first, env, run, read, herdr, touch, world, set, argv, alive, files, mail };
+	/** The command in the background, for a drain that waits while the test drives the session. */
+	const start = (args: string[] = ["--drain", NAME]) => {
+		const child = spawn("bash", [SCRIPT, ...args], { env, stdio: ["ignore", "pipe", "pipe"] });
+		started.push(child.pid!);
+		const got = { out: "", err: "" };
+		child.stdout.on("data", (d) => (got.out += d));
+		child.stderr.on("data", (d) => (got.err += d));
+		const done = new Promise<number | null>((resolve) => child.on("close", (code) => {
+			if (world().pid) started.push(world().pid);
+			resolve(code);
+		}));
+		return { child, got, done };
+	};
+	const callAgent = async () => {
+		const before = read("tool.log").split("\n").length;
+		touch("call-agent");
+		await until(() => read("tool.log").split("\n").length > before);
+		return JSON.parse(read("tool.log").trim().split("\n").at(-1)!) as { block: boolean; reason: string } | null;
+	};
+	const published = () => {
+		try {
+			return JSON.parse(read(`state/pibbi/sessions/${world().pid}.json`)) as { safe: boolean; reasons: string[] };
+		} catch {
+			return undefined;
+		}
+	};
+	const drainMark = () => (files("drain").includes(`${NAME}.json`) ? JSON.parse(read(`state/pibbi/drain/${NAME}.json`)) : undefined);
+	return { T, state, session, first, env, run, start, callAgent, published, drainMark, read, herdr, touch, world, set, argv, alive, files, mail };
 }
 
 const tick = (ms = 300) => new Promise((r) => setTimeout(r, ms));
+async function until(check: () => boolean, ms = 15_000) {
+	for (const from = Date.now(); !check(); ) {
+		if (Date.now() - from > ms) assert.fail("timed out waiting");
+		await tick(20);
+	}
+}
 
 test("restart.sh restarts a session on the same conversation, name, pane, directory and flags, never the prompt", () => {
 	const flags = ["--mcp-project-servers", "allow", "--approve", "--model", "a b/c", "-e", "./x y.ts", "--api-key", "sk-secret", "--plan", "--thinking=low"];
@@ -202,7 +261,7 @@ test("restart.sh refuses, with the reason, what it may not restart, and leaves i
 test("a turn or a queued message that started just before the quit wins", () => {
 	const o = fleet();
 	// herdr still says idle: only the session itself knows.
-	for (const [file, reason] of [["busy", "a turn is running"], ["queued", "messages are queued"]]) {
+	for (const [file, reason] of [["busy", "in a turn"], ["queued", "queued messages"]]) {
 		o.touch(file);
 		const r = o.run(["--old-code", NAME]);
 		assert.equal(r.code, 1);
@@ -281,4 +340,126 @@ test("a restarting mark refuses a second restart until it expires, as after a cr
 	const again = o.run();
 	assert.equal(again.code, 0, again.err);
 	assert.deepEqual(o.files("restarting"), []);
+});
+
+test("--drain waits for the running subagent and its result, restarts, and the session carries on exactly once", async () => {
+	const o = fleet();
+	o.touch("subagent");
+	await until(() => o.published()?.safe === false);
+	o.set({ status: "working" });
+	const d = o.start();
+	await until(() => o.drainMark() !== undefined);
+	assert.match((await o.callAgent())!.reason, /end your turn/);
+	await until(() => /waiting for spec7-owner: subagents are running/.test(d.got.out));
+	o.set({ status: "idle" });
+	o.touch("subagent-done");
+	await until(() => /not reached the session/.test(d.got.out));
+	assert.ok(o.alive(o.first), "a finished subagent's result is not delivered yet");
+	o.touch("deliver");
+	assert.equal(await d.done, 0, d.got.err);
+	assert.notEqual(o.world().pid, o.first);
+	await until(() => o.read("delivered.log") !== "");
+	await tick();
+	assert.equal(o.read("delivered.log"), `${o.world().pid} ${CARRY_ON}\n`);
+	assert.deepEqual([o.files("drain"), o.files("restarting"), o.files("quit")], [[], [], []]);
+});
+
+test("--drain restarts a session that was idle when asked, and leaves it idle", async () => {
+	const o = fleet();
+	const d = o.start();
+	assert.equal(await d.done, 0, d.got.err);
+	assert.notEqual(o.world().pid, o.first);
+	await tick(600);
+	assert.equal(o.read("delivered.log"), "");
+	assert.deepEqual(o.files("drain"), []);
+});
+
+test("--drain waits while a question is open, without answering it", async () => {
+	const o = fleet();
+	o.touch("question");
+	await until(() => o.published()?.safe === false);
+	o.set({ status: "blocked" });
+	const d = o.start();
+	await until(() => /a question is open/.test(d.got.out));
+	await tick(1500);
+	assert.ok(o.alive(o.first));
+	assert.ok(!o.herdr().some((c) => c.startsWith("agent send") || c.startsWith("agent prompt")));
+	o.set({ status: "idle" });
+	o.touch("answered");
+	assert.equal(await d.done, 0, d.got.err);
+});
+
+test("a drain ends on the wait limit, an interrupt or --drain-off, and subagents start as before", async () => {
+	const o = fleet();
+	o.touch("subagent");
+	await until(() => o.published()?.safe === false);
+
+	const late = o.run(["--drain", "--wait", "0", NAME]);
+	assert.equal(late.code, 1);
+	assert.match(late.err, /was not safe within 0s \(subagents are running\): the drain is called off/);
+	assert.equal(o.drainMark(), undefined);
+	assert.equal(await o.callAgent(), null);
+
+	const interrupted = o.start();
+	await until(() => o.drainMark() !== undefined);
+	assert.equal((await o.callAgent())!.block, true);
+	const first = o.drainMark().expires;
+	await until(() => o.drainMark().expires > first); // refreshed while the command waits
+	interrupted.child.kill("SIGTERM");
+	await interrupted.done;
+	assert.equal(o.drainMark(), undefined);
+	assert.equal(await o.callAgent(), null);
+
+	const off = o.start();
+	await until(() => o.drainMark() !== undefined);
+	assert.match(o.run(["--drain", NAME]).err, /already being drained/);
+	const called = o.run(["--drain-off", PANE]);
+	assert.equal(called.code, 0, called.err);
+	assert.equal(await off.done, 1);
+	assert.match(off.got.err, /was called off/);
+	assert.equal(await o.callAgent(), null);
+	assert.ok(o.alive(o.first));
+	assert.match(o.run(["--drain-off", NAME]).err, /no drain to call off/);
+});
+
+test("the command asks the session right before the quit: a plain restart refuses with every reason, a drain waits on", async () => {
+	const o = fleet();
+	o.touch("subagent");
+	o.touch("editor");
+	await until(() => o.published()?.reasons.length === 2);
+	const refused = o.run();
+	assert.equal(refused.code, 1);
+	assert.match(refused.err, /refused: spec7-owner: unsent text in the editor; subagents are running/);
+	assert.ok(o.alive(o.first));
+
+	const late = fleet();
+	late.touch("late");
+	const d = late.start();
+	assert.equal(await d.done, 0, d.got.err);
+	assert.match(d.got.out, /waiting for spec7-owner: queued messages/);
+});
+
+test("--drain refuses a session that publishes no state, and takes no other option", () => {
+	const o = fleet({ oldCode: true });
+	const r = o.run(["--drain", NAME]);
+	assert.equal(r.code, 1);
+	assert.match(r.err, /publishes no state .*cannot be drained/);
+	assert.deepEqual(o.files("drain"), []);
+	assert.equal(o.run(["--drain", "--old-code", NAME]).code, 2);
+	assert.equal(o.run(["--drain", "--wait", "soon", NAME]).code, 2);
+});
+
+test("the restarted session has to run the installed version; one too old to say so is only mentioned", () => {
+	const stale = fleet();
+	stale.touch("stale-version");
+	// The first process already runs stale code, as after an update; so does this one after the restart.
+	const r = stale.run();
+	assert.equal(r.code, 1);
+	assert.match(r.err, /Missing: the installed version \(loaded 0{40}, installed [0-9a-f]{40}\)/);
+
+	const silent = fleet();
+	silent.touch("no-state");
+	const s = silent.run();
+	assert.equal(s.code, 0, s.err);
+	assert.match(s.err, /publishes no state .*version was not checked/);
 });

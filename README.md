@@ -202,7 +202,8 @@ Each session with a user publishes `~/.local/state/pibbi/sessions/<pid>.json`
 herdr pane, whether it is an agent session (its pane claimed a mailbox), since
 when it is idle, and whether a restart would lose nothing (`safe`, with
 `reasons`). It is not safe in a turn, with queued messages, an open question or
-wizard, unsent text, running subagents or verify gate, or while a bash tool call
+wizard, unsent text, running subagents or verify gate, a finished subagent whose
+result has not reached the session (waited for at most ten minutes), or while a bash tool call
 or `!` command runs, which would die with pi; what a command left in the
 background survives. A check that fails counts as not safe. An idle session also
 notices an update within ten seconds and says to restart. A reader must match
@@ -997,14 +998,25 @@ starts it again on the installed Pibbi: same conversation, name, inbox, pane,
 directory and start flags (a start prompt is not run again), without moving the
 focus. It refuses a session that is working or blocked, has no session file, is
 outside herdr, is the caller's own, or is already being restarted, and succeeds
-only when the agent is back; otherwise it names what is missing and prints how
-to resume by hand. Mail sent meanwhile waits in the inbox. Running subagents and
-unsent editor text are not checked, so restart a session only when it has
-neither. The `restart-quit` extension answers the quit request and refuses when a
-turn has started meanwhile. A session on older code does not answer:
-`--old-code` presses Ctrl+D instead, which can miss a turn starting at that
-moment. While the command works, `~/.local/state/pibbi/restarting/<name>.json`
-marks the session.
+only when the agent is back and on the installed version; otherwise it names what
+is missing and prints how to resume by hand. An installed Pibbi too old to
+publish [session state](#session-state) is only mentioned. Mail sent meanwhile
+waits in the inbox. Right before pi quits, the `restart-quit` extension asks for
+every reason the session state knows against a restart, and refuses with all of
+them. A session on older code does not answer: `--old-code` presses Ctrl+D
+instead, which checks nothing but the herdr status and can miss a turn starting
+at that moment. While the command works,
+`~/.local/state/pibbi/restarting/<name>.json` marks the session.
+
+`restart.sh --drain <name|pane>` restarts a busy session. It writes
+`~/.local/state/pibbi/drain/<name>.json`, and the session then refuses new
+subagents and workflows, telling the model to end its turn; running subagents
+finish, with any of their own. The command waits until the session publishes that
+it is safe (an open question or wizard waits for you) and restarts it. A session
+that was in a turn, had subagents running or was refused one then carries on by
+itself; an idle one stays idle. `--wait <seconds>` limits the wait (default
+3600). The wait limit, an interrupt and `restart.sh --drain-off <name|pane>`
+call the drain off, and the mark of a crashed command expires.
 
 ### Pruning sessions and memory debris
 

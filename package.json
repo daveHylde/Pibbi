@@ -43,6 +43,7 @@
       "./extensions/task-name.ts",
       "./extensions/nilsson-inbox.ts",
       "./extensions/restart-quit.ts",
+      "./extensions/drain.ts",
       "./extensions/chrome-defaults.ts",
       "./extensions/jev.ts",
       "./extensions/review-push-guard.ts",
