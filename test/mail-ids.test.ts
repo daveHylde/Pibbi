@@ -162,3 +162,63 @@ test("a mail that could not be delivered is not recorded", () => {
 	assert.equal(r.stdout, "");
 	assert.equal(o.issued(), "");
 });
+
+test("a question with unread mail in a mailbox of the sender's pane is not sent: the mail is printed once", () => {
+	for (const text of ["from spec1-owner: decide: merge?", "stuck: no access", "urgent: waiting: a card", "waiting q17: a card", "Decide: A?"]) {
+		for (const box of ["spec1-owner", "ci-w1p2"]) {
+			const o = org();
+			o.run(OWNER, ["claim", "ci-w1p2"]);
+			o.send("", box, "from x: decided q1: yes");
+			const r = o.send(OWNER, "herr-nilsson-x", text);
+			assert.equal(r.status, 5, `${text}: ${r.stderr}`);
+			assert.equal(r.stdout, "from x: decided q1: yes\n");
+			assert.match(r.stderr, /not sent.*unread mail.*send again if the question still stands/);
+			assert.equal(o.take(box), "");
+			assert.equal(o.take("herr-nilsson-x"), "");
+			assert.equal(o.issued(), "");
+		}
+	}
+});
+
+test("every mailbox of the pane is printed, and then the question goes", () => {
+	const o = org();
+	o.run(OWNER, ["claim", "ci-w1p2"]);
+	o.send("", "spec1-owner", "one");
+	o.send("", "ci-w1p2", "ci #7: green");
+	const r = o.send(OWNER, "herr-nilsson-x", "decide: A?");
+	assert.equal(r.status, 5);
+	assert.deepEqual(r.stdout.trim().split("\n\n").sort(), ["ci #7: green", "one"]);
+	const again = o.send(OWNER, "herr-nilsson-x", "decide: A?");
+	assert.equal(again.stdout, "q1\n", again.stderr);
+});
+
+test("other kinds of mail, and mail from code, are sent with mail unread", () => {
+	const o = org();
+	o.send("", "spec1-owner", "one");
+	for (const [text, more] of [
+		["from spec1-owner: progress: half", {}],
+		["done: merged", {}],
+		["ask the user: A?", {}],
+		["withdraw q3: settled", {}],
+		["decide: merge?", { MAIL_FROM_CODE: "1" }],
+	] as const) {
+		assert.equal(o.send(OWNER, "herr-nilsson-x", text, more).status, 0, text);
+	}
+	assert.equal(o.take("spec1-owner"), "one");
+});
+
+test("mail a live process holds for its session is left to it, and counts as unread; a dead holder's is taken", () => {
+	const o = org();
+	const dir = path.join(o.T, "herr-nilsson/mail/spec1-owner/new");
+	o.send("", "spec1-owner", "held");
+	const [file] = fs.readdirSync(dir);
+	fs.renameSync(path.join(dir, file), path.join(dir, `${file}.held-${process.pid}`));
+	const r = o.send(OWNER, "herr-nilsson-x", "decide: A?");
+	assert.equal(r.status, 5, r.stderr);
+	assert.equal(r.stdout, "");
+	assert.match(r.stderr, /on its way/);
+	assert.equal(o.take("spec1-owner"), "");
+	const dead = spawnSync("true").pid;
+	fs.renameSync(path.join(dir, `${file}.held-${process.pid}`), path.join(dir, `${file}.held-${dead}`));
+	assert.equal(o.take("spec1-owner"), "held");
+});
