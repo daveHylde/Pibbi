@@ -102,3 +102,11 @@ test("every relative SKILL.md path in a skill's Markdown resolves to a file", ()
 	);
 	expect(broken).toEqual([]);
 });
+
+test("ADR numbers are provisional until merge, renumbered when taken, and checked for duplicates", () => {
+	const format = readFileSync(path.join(SKILLS, "engineering", "domain-modeling", "ADR-FORMAT.md"), "utf8");
+	const numbering = /^## Numbering\n([\s\S]*?)(?=^## )/m.exec(format)?.[1] ?? "";
+	for (const term of [/provisional/, /final only at merge/, /rebase/, /renumber/, /every reference/, /never gives way/, /check fail/, /share a number/]) {
+		expect(numbering).toMatch(term);
+	}
+});
