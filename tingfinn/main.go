@@ -115,7 +115,8 @@ func runTrain(script, repo string, p *tea.Program) func() {
 		return func() {}
 	}
 	cfg := train.Config{Script: script, Notify: nilsson.NilssonAgent(repo), Dir: dir, // coverage-ignore: main has no test; the train resolves each PR's owner, herr-nilsson the fallback
-		Log: filepath.Join(state, "train.log"), Retry: 30 * time.Second}
+		Log: filepath.Join(state, "train.log"), Retry: 30 * time.Second, // coverage-ignore: main has no test
+		Down: func(d train.Down) { p.Send(dash.TrainDown(d)) }} // coverage-ignore: main has no test
 	return supervise(cfg, p) // coverage-ignore: main has no test
 }
 

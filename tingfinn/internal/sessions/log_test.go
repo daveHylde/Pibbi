@@ -105,6 +105,10 @@ func TestTheReadyGatesOutcomeIsRead(t *testing.T) {
 	if l.Gate != "queued" || l.Decide != "" {
 		t.Errorf("queued = %+v", l)
 	}
+	l = read(l, piCall(9, "w", gate, ""), piResult(10, "w", "waiting #12: after #9 (shares a.go); nothing was queued", true))
+	if l.Gate != "waiting" || l.GatePR != 12 {
+		t.Errorf("waiting = %+v", l)
+	}
 }
 
 func TestOwnWorkRunsUntilItReports(t *testing.T) {

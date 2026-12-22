@@ -934,6 +934,14 @@ this pane and its tab take the name as their label.
 
 Subagents, workflows and `pi -p` runs are left alone.
 
+### herr-nilsson's board comes back by itself
+
+When a session starts in a pane that claimed a `herr-nilsson-<repo>` inbox, as
+after a reboot, `extensions/herr-nilsson-board.ts` runs `board-up.sh`, which
+starts [tingfinn](tingfinn/README.md) beside him if it is not running, and with
+it the merge train and the dispatcher. A failure comes to his inbox in one line.
+Headless sessions are left alone.
+
 ### herr-nilsson never blocks
 
 In a pane that claimed a `herr-nilsson-<repo>` inbox,
