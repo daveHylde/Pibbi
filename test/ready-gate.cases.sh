@@ -343,6 +343,7 @@ migrations/1.sql **/migrations/**/*.sql
 infra/a.tf docs/** /infra
 infra/a.tf infra/**:
 app/[slug]/page.tsx app/[slug]/**
+apps/web/app/(auth)/page.tsx apps/web/**/(auth)/**
 bun.lock docs/**, `bun.lock`
 EOF
 }
@@ -371,7 +372,7 @@ test_a_hold_stops_the_gate_when_the_files_cannot_all_be_listed() {
 
 test_a_hold_it_cannot_read_a_path_from_holds_every_pr() {
   setup_gate
-  for line in "everything until the release is out" "" "{infra,k8s}/** no applies" "infra/**,k8s/** no applies" '"infra/**" no applies' "/ frozen"; do
+  for line in "everything until the release is out" "" "{infra,k8s}/** no applies" "infra/**,k8s/** no applies" "infra/**;k8s/** no applies" '"infra/**" no applies' "/ frozen"; do
     hold "- hold: $line"
     run_gate 12
     [ "$CODE" = 5 ] || fail "'$line' let #12 through ($CODE): $OUT"

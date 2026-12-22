@@ -63,8 +63,8 @@ held_by() {
     [[ $word == */* || $word == *'*'* || $word =~ [^.]\.[^.] ]] || break
     word=${word#./} word=${word#/} word=${word%/}
     # Braces, a list with no space and quotes would match nothing: hold rather than let a PR through.
-    [[ -n $word && $word != *[{},\"\']* ]] || return 0
-    word=${word//\[/\\[} # `[slug]` is a directory's name here, not a character class
+    [[ -n $word && $word != *[{},\;\"\']* ]] || return 0
+    word=${word//\[/\\[} word=${word//\(/\\(} # `[slug]` and `(auth)` are directory names here, not patterns
     globs+=("${word//'**/'/*}")           # `**/` is any number of directories, none included
   done
   [ ${#globs[@]} -gt 0 ] || return 0
