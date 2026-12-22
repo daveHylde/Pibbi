@@ -152,11 +152,14 @@ function clearRun(dir: string, id: string): void {
 	rmSync(join(dir, "asked"), { force: true });
 }
 
-/** The step that asked the user before a run, when nothing of it has run at all. */
+/** Notes that something of step `id` has run, for good: unlike its exit code, no later run takes this away. */
+const ranFile = (dir: string, id: string) => join(dir, "steps", `${id}.ran`);
+
+/** The step that asked the user before a run, when nothing of it but a verify has ever run. */
 function unrunStep(dir: string): string | undefined {
-	if (!existsSync(join(dir, "asked")) || existsSync(join(dir, "running"))) return undefined;
+	if (!existsSync(join(dir, "asked"))) return undefined;
 	const id = readFileSync(join(dir, "asked"), "utf8").trim();
-	return existsSync(join(dir, "steps", `${id}.done`)) ? undefined : id;
+	return existsSync(ranFile(dir, id)) ? undefined : id;
 }
 
 /** Who runs the wizard of `dir`, while that process lives. */
@@ -189,7 +192,7 @@ function resumePrompt(dir: string, plan: Plan): string {
 		const again = plan.steps.find((s) => s.status === "running");
 		if (again) lines.push(`Do not redraft or re-approve. First re-verify step ${again.id}: it is set running; run its verify with wizard_run (verify: true) and set it done only once it passes. For a step of the user's that only they can judge, set it done right away: that asks them. Nothing else runs before that.`);
 		for (const s of plan.steps.filter((s) => s.check === "cut-off"))
-			lines.push(`Step ${s.id} was cut off: its command may have finished, failed or stopped halfway. When its turn comes, set it running and run its verify before anything else of it.`);
+			lines.push(`Step ${s.id} was cut off: its command may have finished, failed or stopped halfway. When its turn comes, set it running and run its verify (verify: true) before anything else of it.`);
 		const failed = unansweredFailure(plan);
 		if (failed) lines.push(`Step ${failed.id} failed and has no fix step: after the re-verify, show its log tail and diagnosis and propose one (op fix).`);
 		lines.push("Then continue at the first step that is not done.");
@@ -559,8 +562,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				"interactive: a command the user types into (gh auth login, sudo, ykman). secret with to: the user pastes a value, which is fed to the sink `to` on stdin, without a newline: a command " +
 				"(`gh secret set NAME`, `pass insert -m path`) whose output is discarded, or env:<file> to set <secret>=… in a 0600 env file. " +
 				"Both need tell, what the user must do there: they see it and say yes in this session, then one pane opens below it and closes itself at the end. " +
-				"On a risky step this asks the user first, showing what runs, the target, what changes and whether it can be undone, so never ask for that yes in the chat too. Only a command with verify: true, one that changes nothing, runs unasked. " +
 				"What is typed or shown there is in no log: you get only the exit code, or 'received <name>, <n> chars, sink exit <code>'; verify without printing the value, and never read that pane. " +
+				"On a risky step this asks the user first, showing what runs, the target, what changes and whether it can be undone, so never ask for that yes in the chat too. Only a command with verify: true, one that changes nothing, runs unasked. " +
 				"What the user can do or answer in the open is asked in this session instead, not here. " +
 				"Anything that opens the password manager or asks for its master password is refused. " +
 				"A non-zero exit (a timeout is none) marks the step failed and stops the run: see wizard_plan op fix.",
@@ -610,7 +613,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				rmSync(marker, { force: true });
 				const from = existsSync(logFile) ? statSync(logFile).size : 0;
 				const args = [STEP, dir, id, ...(command ? [command] : interactive ? ["--interactive", interactive] : ["--secret", secret!, "--to", to!])];
-				rmSync(join(dir, "asked"), { force: true });
+				mkdirSync(dirname(marker), { recursive: true });
+				if (!verify || !command) writeFileSync(ranFile(dir, id), "");
 				const gone = command ? runDetached(cwd, args) : await openPane(cwd, args);
 				// the user takes as long as they take: only a command times out
 				const limit = command ? (params.timeout ?? 300) : Infinity;
