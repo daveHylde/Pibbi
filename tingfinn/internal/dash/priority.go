@@ -252,15 +252,18 @@ func (bd *boardData) specPR(n int) (gh.OpenPR, bool) {
 	return gh.OpenPR{}, false
 }
 
-// leftOf is what is left of a spec PR whose tickets have all landed.
+// leftOf is what is left of a spec PR whose tickets have all landed: review
+// (draft, changes requested, a review required or open threads), CI (draft or
+// not passed) and always merge.
 func leftOf(p gh.OpenPR) string {
-	switch {
-	case p.IsDraft || p.ReviewDecision == "CHANGES_REQUESTED" || p.OpenThreads > 0:
-		return "left: review, CI, merge"
-	case p.ChecksState != "pass":
-		return "left: CI, merge"
+	var left []string
+	if p.IsDraft || p.ReviewDecision == "CHANGES_REQUESTED" || p.ReviewDecision == "REVIEW_REQUIRED" || p.OpenThreads > 0 {
+		left = append(left, "review")
 	}
-	return "left: merge"
+	if p.IsDraft || p.ChecksState != "pass" {
+		left = append(left, "CI")
+	}
+	return "left: " + strings.Join(append(left, "merge"), ", ")
 }
 
 // line is issue i's board line.

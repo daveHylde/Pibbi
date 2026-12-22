@@ -162,8 +162,8 @@ ones with a Priority are started by the dispatcher in the calculated order.
   dimmed `+n` for more sessions on it and what it waits on: `with you: <action>` (and a yellow `▶` before it) when a
   waiting row is about it, `not ready for you: <action>` when that row is not ready, `finished, close the tab`, `agent gone`, `idle, not in Waiting on you`, `waits on you, not in Waiting on you` or a red
   `unaccounted: no owner` for a tab without an owner (Watch); for a spec whose sub-issues are all done while its PR is
-  still open, what is left: `left: review, CI, merge` (draft, changes requested or open threads), `left: CI, merge` (CI
-  not passed) or `left: merge`; and its `upcoming` item's gate and afters, else
+  still open, `left:` and the stages outstanding: `review` (draft, changes requested, a review required or open
+  threads), `CI` (draft or not passed) and `merge` (always), e.g. `left: review, merge`; and its `upcoming` item's gate and afters, else
   `← <waits_for>`. A sub-issue with a session, a PR, a waiting row or a place in the order, or one under it with these, nests under its
   parent with tree branches (`├─ `, `└─ `), dimmed when closed; the others only count in its progress. `i` shows a line
   in full: the issue and title, its progress, every session's name and tab, the PR's number and state, what it waits

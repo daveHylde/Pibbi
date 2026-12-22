@@ -532,6 +532,27 @@ func TestPriorityBoardCountsLandedTickets(t *testing.T) {
 	}
 }
 
+// A lone issue has no tickets, so its spec PR says nothing is left.
+func TestPriorityBoardLoneIssueWithSpecPR(t *testing.T) {
+	m := activityModel(t)
+	m.ov.board = []forge.Issue{{Number: 49, Title: "Lone", Open: true}}
+	m.ov.prs = append(m.ov.prs, gh.OpenPR{Number: 9000, HeadRefName: "spec/49-x"})
+	if got := boardLineOf(t, m, 49); strings.Contains(got, "left:") || strings.Contains(got, "0/0") {
+		t.Errorf("line = %q, want no count and nothing left", got)
+	}
+}
+
+// A ticked ticket the forge already counts as done, but the board does not
+// show as closed, never takes done past total.
+func TestPriorityBoardDoneNeverExceedsTotal(t *testing.T) {
+	m := boardModel(t)
+	m.ov.board[0].Done, m.ov.board[0].Total = 3, 3
+	m.ov.prs = append(m.ov.prs, gh.OpenPR{Number: 9000, HeadRefName: "spec/2481-secrets", Landed: []int{3174}})
+	if got := boardLineOf(t, m, 2481); !strings.Contains(got, "3/3") || !strings.Contains(got, "left:") {
+		t.Errorf("line = %q, want 3/3 and what is left", got)
+	}
+}
+
 // Spec 49's PR is not spec 496's, nor the reverse.
 func TestPriorityBoardSpecPRByWholeNumber(t *testing.T) {
 	for _, c := range []struct{ spec, other int }{{49, 496}, {496, 49}} {

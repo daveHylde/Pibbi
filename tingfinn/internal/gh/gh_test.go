@@ -154,7 +154,7 @@ func TestWorkflowRunsError(t *testing.T) {
 // Landed is the issues a PR body's ticked task-list lines start with.
 func TestOpenPRsLanded(t *testing.T) {
 	body := "Closes #496\r\n\r\n- [x] #471 landed\r\n- [ ] #472 not yet\r\n  * [X] #473: indented\r\n" +
-		"- [x] after #474\r\n- [x] #475\r\n#476 [x]\r\n"
+		"- [x] after #474\r\n- [x] #475\r\n#476 [x]\r\n- [x] #99999999999999999999\r\n"
 	b, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
