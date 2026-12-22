@@ -870,15 +870,25 @@ test("a mail the session in charge did not get is handed to the wizard agent, to
 test("a done: the session in charge did not get keeps the tab open once, so the user can read the outcome", async () => {
 	for (const lost of [{ mailFails: true }, { agents: ["someone-else"] }]) {
 		const w = await crashed([...ran("1")], { steps: 1 });
-		const s = load({ wizardDir: w.wdir, ...lost });
+		const xdg = tmpDir("wizard-mail-");
+		const pane = join(xdg, "herr-nilsson", "mail", "wizard-goal", "pane");
+		mkdirSync(join(pane, "..", "new"), { recursive: true });
+		writeFileSync(pane, "w1:p0\n");
+		const s = load({ wizardDir: w.wdir, env: { HERDR_PANE_ID: "w1:p0", XDG_STATE_HOME: xdg }, ...lost });
 		const done = () => s.tools.get("wizard_done").execute("id", { outcome: "verdict: approve" }, undefined, undefined, ctx("/w"));
 		assert.match((await done()).content[0].text, /not closed[\s\S]*owner-x (got no mail|is no longer running)[\s\S]*verdict: approve/);
 		assert.deepEqual(closes(s.calls), []);
 		assert.equal(existsSync(join(w.wdir, "finished")), false, "it can still be resumed");
+		assert.equal(readFileSync(pane, "utf8"), "w1:p0\n", "its inbox still takes mail");
 		await done();
 		assert.equal(closes(s.calls).length, 1);
 		assert.ok(existsSync(join(w.wdir, "finished")));
 	}
+	// herdr cannot say who runs: a mail that was sent counts as delivered
+	const w = await crashed([...ran("1")], { steps: 1 });
+	const s = load({ wizardDir: w.wdir, failOn: "agent list" });
+	await s.tools.get("wizard_done").execute("id", { outcome: "ok" }, undefined, undefined, ctx("/w"));
+	assert.equal(closes(s.calls).length, 1);
 });
 
 test("a step that failed with nobody waiting for it is mailed at the wizard agent's next call", async () => {
@@ -952,6 +962,9 @@ test("wizard_start with resume reopens a wizard whose tab or agent is gone, and 
 	await assert.rejects(() => resume(exited), /being opened right now/);
 	utimesSync(join(w.wdir, "opening"), 1, 1);
 	assert.deepEqual(opened((await resume(exited)).calls), ["close", "create"]);
+	// two sessions at once: one opens it, the other is told to wait
+	const both = await Promise.allSettled([resume({}), resume({})]);
+	assert.deepEqual(both.map((r) => (r.status === "fulfilled" ? opened(r.value.calls) : /being opened right now/.test(r.reason.message))), [["create"], true]);
 	// a tab that failed before panes.json was written has no agent either
 	rmSync(join(w.wdir, "panes.json"));
 	assert.deepEqual(opened((await resume(exited)).calls), ["close", "create"]);

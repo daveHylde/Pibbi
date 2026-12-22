@@ -63,7 +63,7 @@ One small step at a time:
 
 A `human` instruction asks for one action, in numbered lines of plain words: where to go (the exact page or window), what to do there, what they will see, and what to type. The `secret` prompt shows only the name, so run such an instruction first, in the same step: where to find the value and how to copy it.
 
-Query what an API can tell you (logs, metrics, settings) yourself. After the last verify, call `wizard_done` with a one-line outcome that gives the caller what the brief asked back.
+Query what an API can tell you (logs, metrics, settings) yourself. After the last verify, call `wizard_done` with a one-line outcome that gives the caller what the brief asked back. If it says the tab is not closed, do what it says and call it again.
 
 A failed step stops the run. Show the log tail and your diagnosis in the chat, then propose a fix step (op `fix`), which the user OKs, edits or aborts. The session in charge has been mailed the failure: when it mails you a fix it made, tell the user in one line and propose a fix step that checks it. Once it is done, set the failed step `running` again and verify it.
 

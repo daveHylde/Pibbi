@@ -9,8 +9,9 @@
  * into the I/O shell, logged to `stage.log`, ended by a done marker): a command, a human-action step the user answers
  * done or fail, or a secret step whose pasted value goes to its sink and never to the agent. A non-zero exit marks the
  * step failed, which stops the run (see plan.ts) until the user OKs, edits or aborts a fix step in a dialog; skipping
- * a step asks the user too. It ends with `wizard_done`, which mails the caller and closes the tab: no other session
- * closes a wizard pane.
+ * a step asks the user too. It ends with `wizard_done`, which mails the caller and closes the tab (when
+ * that mail did not arrive, only at a second call, once the user has read the outcome): no other session closes the
+ * pane of a wizard whose agent runs.
  *
  * The session claims the inbox `wizard-<slug>`, its agent name, so mail reaches it through nilsson-inbox, which holds
  * it while a step runs.
@@ -153,7 +154,7 @@ async function startWizard(exec: Exec, env: Env, cwd: string, goal: string, cont
 	writeFileSync(join(dir, "cwd"), `${cwd}\n`);
 	writeFileSync(join(dir, "caller"), `${caller}\n`);
 
-	await openTab(exec, dir, cwd, KICKOFF);
+	await opening(dir, () => openTab(exec, dir, cwd, KICKOFF));
 	return `Wizard tab wizard:${slug} is open. State directory: ${dir}`;
 }
 
@@ -163,19 +164,32 @@ export function viewCommand(planFile: string, runtime = process.execPath, bun = 
 	return `${run} ${quote(VIEW)} ${quote(planFile)}`;
 }
 
+/**
+ * Runs `open`, which looks for the wizard's tab and may open one, for one session at a time: until its agent has
+ * started, a new tab looks like one whose agent has exited.
+ */
+async function opening<T>(dir: string, open: () => Promise<T>): Promise<T> {
+	const marker = join(dir, "opening");
+	const held = statSync(marker, { throwIfNoEntry: false });
+	// older than any opening takes (its herdr calls time out): left by a session that died
+	if (held && Date.now() - held.mtimeMs >= 180_000) rmSync(marker, { force: true });
+	try {
+		writeFileSync(marker, "", { flag: "wx" });
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+		throw new Error(`Wizard ${basename(dir)}'s tab is being opened right now: try again in a minute.`);
+	}
+	try {
+		return await open();
+	} finally {
+		rmSync(marker, { force: true });
+	}
+}
+
 /** Opens the wizard's tab with its three panes and starts its agent on the brief, the wizard skill, `files` and `prompt`; closes the tab when any of that fails. */
 async function openTab(exec: Exec, dir: string, cwd: string, prompt: string, files: string[] = []): Promise<void> {
 	const slug = basename(dir);
 	const planFile = join(dir, "plan.json");
-	writeFileSync(join(dir, "opening"), ""); // until its agent has started, its tab looks like one whose agent has exited
-	try {
-		await buildTab(exec, dir, slug, planFile, cwd, prompt, files);
-	} finally {
-		rmSync(join(dir, "opening"), { force: true });
-	}
-}
-
-async function buildTab(exec: Exec, dir: string, slug: string, planFile: string, cwd: string, prompt: string, files: string[]): Promise<void> {
 	const workspace = (await herdr(exec, "pane", "current")).pane.workspace_id;
 	const tab = await herdr(exec, "tab", "create", "--workspace", workspace, "--cwd", cwd, "--label", `wizard:${slug}`, "--env", `PIBBI_WIZARD_DIR=${dir}`);
 	const agent = tab.root_pane.pane_id;
@@ -251,8 +265,13 @@ function resumePrompt(dir: string, plan: Plan): string {
  */
 async function resumeWizard(exec: Exec, env: Env, cwd: string, slug: string, caller?: string): Promise<string> {
 	const dir = stateDir(slug, env);
+	if (!/^[a-z0-9-]+$/.test(slug) || !existsSync(join(dir, "plan.json"))) throw new Error(`There is no wizard "${slug}": see /wizard list.`);
+	return opening(dir, () => reopen(exec, env, cwd, slug, caller));
+}
+
+async function reopen(exec: Exec, env: Env, cwd: string, slug: string, caller?: string): Promise<string> {
+	const dir = stateDir(slug, env);
 	const planFile = join(dir, "plan.json");
-	if (!/^[a-z0-9-]+$/.test(slug) || !existsSync(planFile)) throw new Error(`There is no wizard "${slug}": see /wizard list.`);
 	if (existsSync(join(dir, "finished"))) throw new Error(`Wizard ${slug} is finished (${readFileSync(join(dir, "finished"), "utf8").trim()}). State: ${dir}`);
 	let plan: Plan;
 	try {
@@ -262,9 +281,6 @@ async function resumeWizard(exec: Exec, env: Env, cwd: string, slug: string, cal
 		throw new Error(`Wizard ${slug}'s plan is unreadable (${(e as Error).message}): ${planFile}`);
 	}
 	if (!env.HERDR_ENV) throw new Error("A wizard needs herdr: start pi inside herdr to open the wizard tab.");
-	const opening = statSync(join(dir, "opening"), { throwIfNoEntry: false });
-	// older than any opening takes (its herdr calls time out): left by a session that died
-	if (opening && Date.now() - opening.mtimeMs < 180_000) throw new Error(`Wizard ${slug}'s tab is being opened right now: try again in a minute.`);
 	const live = await liveTabs(exec);
 	const open = live.at(slug);
 	const callerFile = join(dir, "caller");
@@ -600,8 +616,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		name: "wizard_done",
 		label: "Wizard Done",
 		description:
-			"Call once, after the last step's verify passed and every step is done or skipped: mails the caller `done: wizard <slug>` with the outcome " +
-			"and the state directory, then closes the wizard's tab. Only you close the wizard's panes.",
+			"Call after the last step's verify passed and every step is done or skipped: mails the caller `done: wizard <slug>` with the outcome " +
+			"and the state directory, then closes the wizard's tab. When it answers that the tab is not closed, do what it says and call it again. Only you close the wizard's panes.",
 		parameters: Type.Object({ outcome: Type.String({ description: "One line: what was achieved" }) }),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
 			await settle();

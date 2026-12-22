@@ -5,7 +5,7 @@
  * {@link Plan}), `panes.json` (the herdr pane ids of its tab), `caller` (the session in charge, mailed when
  * a step fails, it is aborted or it is done; `wizard_start`'s `resume` can replace it),
  * `stage.log` (every step's output or answer, see step.sh), `steps/<id>.done` (a step's exit code, which `wizard_run` waits on, and then on the end of `running`),
- * `running` (the step the I/O shell is busy with, while it is), `cwd` (where the tab's panes start), `opening` (while its tab is being built) and `finished` (the
+ * `running` (the step the I/O shell is busy with, while it is), `cwd` (where the tab's panes start), `opening` (while a session looks for or builds its tab) and `finished` (the
  * outcome, once `wizard_done` ran). The root is `$PIBBI_WIZARD_STATE`, else
  * `~/.local/state/pibbi/wizards`. The plan file is written only through {@link applyOp}, which validates every write,
  * so the viewer can always render it.
