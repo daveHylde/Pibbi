@@ -7,7 +7,8 @@
  * to 200 characters), which `/retro flush` reads to turn repeats into checks;
  * and a `tool_error` line carries `detail`, the first 100 characters of the
  * failing call's command (less a leading environment prefix) or input, and `error`, the last 100
- * characters of its result, both with secret shapes masked, which `/retro note`'s friction summary
+ * characters of its result, both with secret shapes masked (an input field with a secret key is
+ * `***` whole), which `/retro note`'s friction summary
  * (`scripts/friction-summary.ts`) groups into repeated failures.
  *
  * Kinds: `tool` (call by name), `tool_error`, `skill` (a SKILL.md read or a
@@ -80,7 +81,8 @@ function withoutEnvPrefix(command: string): string {
 
 /**
  * A failing call's input in at most 100 characters: its `command` when a string, else its
- * first string field (path, pattern …), else the input as JSON. Secret shapes are masked first
+ * first string field (path, pattern …), else the input as JSON. A field whose key ends in token,
+ * password, secret or key (any case) gives `***`, as the key is dropped. Secret shapes are masked first
  * (`SECRET_MASKS`), then a command's leading environment prefix is left out, whitespace runs become
  * one space, then the cut. An input JSON cannot hold (circular, BigInt) gives an empty detail rather than a throw.
  */
@@ -92,10 +94,15 @@ export function errorDetail(input: unknown): string {
 	}
 }
 
+const SECRET_KEY = /(?:token|password|secret|key)$/i;
+
 function detailOf(input: unknown): string {
-	const fields = input && typeof input === "object" ? Object.values(input as Record<string, unknown>) : [];
+	const fields = input && typeof input === "object" ? Object.entries(input as Record<string, unknown>) : [];
 	const command = (input as { command?: unknown } | undefined)?.command;
-	const raw = typeof command === "string" ? command : ((fields.find((v) => typeof v === "string") as string | undefined) ?? JSON.stringify(input ?? null));
+	const field = typeof command === "string" ? undefined : fields.find(([, v]) => typeof v === "string");
+	// The key is dropped from the detail, so the masks could not see it: judge it here.
+	if (field && SECRET_KEY.test(field[0])) return "***";
+	const raw = typeof command === "string" ? command : ((field?.[1] as string | undefined) ?? JSON.stringify(input ?? null));
 	let masked = maskSecrets(raw);
 	if (typeof command === "string") {
 		// Parsed on the raw text, as a mask can eat a `;` or a quote; kept only as the end of the

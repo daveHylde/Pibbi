@@ -1049,7 +1049,9 @@ A failed write is dropped; recording never blocks a tool call.
 
 Two exceptions to "no content". A `tool_error` line carries `detail`, the
 first 100 characters of the failing call's command (else its first string
-input, such as a path, else the input as JSON), and `error`, the last 100
+input, such as a path, else the input as JSON; `***` when that input's name ends
+in token, password, secret or key, any case, as the name itself is not logged),
+and `error`, the last 100
 characters of its result, where the reason usually is, so `/retro note`'s friction
 summary can name a command that failed three or more times, and why. A command's
 leading environment prefix (`export X=…;`, `env X=…`, `X=… cmd`) is left out of
