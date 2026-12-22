@@ -52,9 +52,8 @@ open in #399.
 
 ## State
 
-- Landed: #409, #410, #411, #423, #422
+- Landed: #409, #410, #411, #423, #422, #424
 - In progress: #417 (worktree `Pibbi.417-readable-tool-errors`, subagent running)
-- In progress: #424 (worktree `Pibbi.424-priority-board`, subagent running)
 - Not started: #425, #426, #412, #413, #414, #415, #416, #418, #419 (in that order)
 
 ## Next
