@@ -42,8 +42,21 @@ esac
 		{ mode: 0o755 },
 	);
 	fs.writeFileSync(path.join(bin, "gh"), `#!/usr/bin/env bash
+printf '%s\\n' "$*" >>"${T}/gh.log"
 case "$1 $2" in
   "pr list") cat "${T}/prs.json" ;;
+  "api graphql") # the Priority query: one i<n> alias per issue, answered from priority.json (absent: no Priority field)
+    [ -f "${T}/priority-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
+    p=$(cat "${T}/priority.json" 2>/dev/null || echo '{}')
+    out=$(jq -nc --arg q "$*" --argjson p "$p" '
+      def issue($level): {issueFieldValues: {nodes: (if $level then [{}, {field: {name: "Priority"}}] else [{}] end)}};
+      [$q | scan("i([0-9]+):issue")[0]] as $ns
+      | ([$ns[] | {key: "i\\(.)", value: (if . as $n | $p.missing // [] | index($n | tonumber) then null
+          else issue($p.own[.]) + {parent: (if $p.parent[.] != null then issue($p.parent[.] | select(. != "") // null) else null end)} end)}]) as $issues
+      | {data: {repository: ({issueFields: {nodes: (if $p.field then [{name: "Priority"}, {}] else [{}] end)}} + ($issues | from_entries))}}
+        + ([$issues[] | select(.value == null) | {path: ["repository", .key], message: "Could not resolve to an Issue"}] | if . == [] then {} else {errors: .} end)')
+    echo "$out"
+    jq -e '.errors | not' <<<"$out" >/dev/null || { echo "gh: Could not resolve to an Issue" >&2; exit 1; } ;;
   "api repos/{owner}/{repo}/issues/"*"/dependencies/blocked_by?per_page=100") n=\${2#*/issues/}; n=\${n%%/*}
     [ -f "${T}/blockers-fail" ] && { echo "HTTP 502" >&2; exit 1; }
     cat "${T}/blockers-$n.json" 2>/dev/null || echo "[]" ;;
@@ -78,7 +91,12 @@ esac
 	};
 	const read = () => JSON.parse(fs.readFileSync(sessions, "utf8"));
 	set({ agents: [{ name: NILSSON, tab_id: "w1:t1", pane_id: "w1:p1" }], prs: [], verdict: "go", plan: [] });
-	return { T, repo, sessions, decisions, set, run, herdr, inbox, read, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), ""), block: (n: number, blockers: { number: number; state: string }[]) => fs.writeFileSync(path.join(T, `blockers-${n}.json`), JSON.stringify(blockers)), failBlockers: () => fs.writeFileSync(path.join(T, "blockers-fail"), "") };
+	// Every issue's Priority, for a repo that has the field: own and parent are {"<n>": "High"}, "" a parent without one.
+	const priority = (p: { own?: Record<string, string>; parent?: Record<string, string>; missing?: number[] }) => fs.writeFileSync(path.join(T, "priority.json"), JSON.stringify({ field: true, ...p }));
+	const gh = () => (fs.existsSync(path.join(T, "gh.log")) ? fs.readFileSync(path.join(T, "gh.log"), "utf8").split("\n").filter((l) => l.startsWith("api ")) : []);
+	const started = () => herdr().filter((c) => c.startsWith("agent start")).map((c) => c.split(" ")[2]);
+	const asked = path.join(board, "o_x.unprioritized.json");
+	return { priority, gh, started, asked, state, T, repo, sessions, decisions, set, run, herdr, inbox, read, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), ""), block: (n: number, blockers: { number: number; state: string }[]) => fs.writeFileSync(path.join(T, `blockers-${n}.json`), JSON.stringify(blockers)), failBlockers: () => fs.writeFileSync(path.join(T, "blockers-fail"), "") };
 }
 
 test("dispatch.sh starts the next plan item on go: a tab labelled #<n> <short>, the agent, the kickoff, and it lists it in the sessions file", () => {
@@ -336,4 +354,103 @@ test("dispatch.sh refuses bad arguments with exit 2, and a second dispatcher for
 		encoding: "utf8",
 	});
 	assert.equal(lock.status, 3, lock.stderr);
+});
+
+const NO_PRIORITY = (issues: string) => `from dispatcher: ${issues} not started: no Priority, its own or its parent spec's. Set one and the next round starts it`;
+const mails = (o: ReturnType<typeof org>) => o.inbox().map((m) => m.match(/from dispatcher: .*/)![0]);
+
+test("dispatch.sh starts plan items as before in a repo whose issues have no Priority field", () => {
+	const o = org();
+	o.set({ plan: ["Snapshot view (#12)", "Search (#14)"] });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), ["spec12-owner"]);
+	assert.deepEqual(o.inbox(), []);
+});
+
+test("dispatch.sh starts an issue with a Priority of its own or its parent spec's, and skips one with neither for the next", () => {
+	const o = org();
+	o.priority({ own: { "14": "Low" }, parent: { "12": "", "16": "Urgent" } });
+	o.set({ plan: ["Unset (#12)", "Own (#14)", "Parent's (#16)"] });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.match(r.out + r.err, /#12 waits: no Priority\n/);
+	assert.deepEqual(o.started(), ["spec14-owner"]);
+	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec14-owner" }] });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), ["spec14-owner", "spec16-owner"]);
+});
+
+test("dispatch.sh mails herr-nilsson once per item without a Priority, across restarts, and again only once it had one and lost it", () => {
+	const o = org();
+	o.priority({});
+	o.set({ plan: ["Snapshot view (#12)", "Search (#14)"] });
+	assert.equal(o.run().code, 0);
+	assert.equal(o.run().code, 0); // a new process: what was mailed is on disk, beside the decisions file
+	assert.deepEqual(o.started(), []);
+	assert.deepEqual(mails(o), [NO_PRIORITY("#12, #14")]);
+	assert.deepEqual(JSON.parse(fs.readFileSync(o.asked, "utf8")), [12, 14]);
+
+	o.set({ plan: ["Snapshot view (#12)", "Search (#14)", "Later (#20)"] });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(mails(o), [NO_PRIORITY("#12, #14"), NO_PRIORITY("#20")], "only the new item");
+
+	// #14 gets one and starts in the next round; #12 gets one while capacity holds nothing back, then loses it.
+	o.priority({ own: { "14": "High" } });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), ["spec14-owner"]);
+	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: "spec14-owner" }] });
+	o.priority({ own: { "12": "High" }, missing: [20] });
+	o.block(12, [{ number: 1, state: "open" }]);
+	assert.equal(o.run().code, 0);
+	o.priority({});
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(mails(o).slice(2), [NO_PRIORITY("#12")]);
+});
+
+test("dispatch.sh retries the Priority mail next round when it could not be sent", () => {
+	const o = org();
+	o.priority({});
+	o.set({ plan: ["Search (#14)"] });
+	const pane = path.join(o.state, "herr-nilsson", "mail", NILSSON, "pane");
+	fs.renameSync(pane, `${pane}.off`);
+	assert.match(o.run().out, /could not mail herr-nilsson-x/);
+	fs.renameSync(`${pane}.off`, pane);
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(mails(o), [NO_PRIORITY("#14")]);
+});
+
+test("dispatch.sh starts nothing whose Priority it cannot read, says why, and mails no 'not set'", () => {
+	const o = org();
+	o.priority({ own: { "14": "High" } });
+	o.set({ plan: ["Search (#14)"] });
+	fs.writeFileSync(path.join(o.T, "priority-fail"), "");
+	const r = o.run();
+	assert.equal(r.code, 0);
+	assert.match(r.out + r.err, /could not read the Priority of the plan's issues: gh: HTTP 502/);
+	assert.deepEqual(o.started(), []);
+	assert.deepEqual(o.inbox(), []);
+	fs.rmSync(path.join(o.T, "priority-fail"));
+
+	// One issue unreadable: it alone waits.
+	o.priority({ own: { "14": "High" }, missing: [12] });
+	o.set({ plan: ["Gone (#12)", "Search (#14)"] });
+	const one = o.run();
+	assert.match(one.out + one.err, /could not read the Priority of #12: Could not resolve to an Issue/);
+	assert.deepEqual(o.started(), ["spec14-owner"]);
+	assert.deepEqual(o.inbox(), []);
+});
+
+test("dispatch.sh reads Priority in one call a round, only for items that could start, and not to restart a dead session", () => {
+	const o = org();
+	o.priority({});
+	o.set({ verdict: "hold", plan: ["Snapshot view (#12)", "Search (#14)"] });
+	o.run();
+	assert.deepEqual(o.gh(), [], "capacity holds: nothing is read");
+	o.set({ verdict: "go" });
+	o.run();
+	assert.equal(o.gh().length, 1, "one query for both, and no blockers of an item that cannot start");
+	o.set({ kids: [{ name: "spec12-owner", role: "implementation", issue: 12, state: "working" }] });
+	o.run();
+	assert.deepEqual(o.started(), ["spec12-owner"], "restarted without a Priority");
+	assert.equal(o.gh().length, 1);
 });
