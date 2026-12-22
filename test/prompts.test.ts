@@ -199,7 +199,7 @@ test("herr-nilsson's mail is decide, waiting, stuck and done from sessions, plus
 	assert.match(HN("SKILL"), /From tingfinn, a problem of a tab or session \(Roll call\): `unaccounted tab …`, `tab … waits on the user …`, `not ready in Waiting on you …`, `idle …`, `agent gone …`, `finished …`, `stopped …`, `stuck …`, `undecided …`, `unread mail …`, and `incident: stalled …`/);
 	assert.doesNotMatch(body, /new agent <name> in <tab>/);
 	assert.match(HN("SKILL"), /From the ready gate, `decide: merge #N\?`/);
-	assert.match(HN("SKILL"), /From the merge train, `merged #N` and `pulled #N` for a PR no session owns: its owner is you/);
+	assert.match(HN("SKILL"), /From the merge train, `merged #N`, `pulled #N` and `your turn #N` for a PR no session owns: its owner is you/);
 	assert.match(HN("SKILL"), /`incident:` from anyone/);
 	assert.match(HN("SKILL"), /Routine events \(merges, starts, restarts, cleanups\) stay with the code and on the board; nobody mails them to you/);
 	assert.match(HN("SKILL"), /\*\*You tell the user only what has CEO value\*\*/);
