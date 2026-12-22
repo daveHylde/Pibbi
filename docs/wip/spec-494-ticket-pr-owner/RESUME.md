@@ -9,3 +9,9 @@
 - In progress: #494 (implementer building it)
 
 Next: merge the ticket branch, verify_gate, PR ("Closes #494"), CI, ready gate. Open decisions: none.
+
+## Orders from herr-nilsson (2026-12-22)
+
+- #517: the verify gate can pass without reviewing the branch. Before the ready gate, compare what its reviewers were given with `git diff --shortstat origin/main...HEAD`; "no changes" or a smaller diff is not reviewed: start the reviewers by hand on the whole diff and fix what they find.
+- Load: outside `heavy`, only the test files changed, one run at a time, `--test-concurrency=2`; full runs only through `heavy`. The implementer (impl-494) has been told.
+- verify_gate runs the full tests outside `heavy`: hold one heavy slot while it runs (`heavy sleep 1800 &`, keep the PID, wait until it has the slot, end it after). Skip a repeat round when the full check passed through `heavy` on that commit: CI plus one reviewer on the changes since the last review is enough.
