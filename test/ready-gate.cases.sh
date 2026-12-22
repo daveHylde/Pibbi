@@ -27,6 +27,7 @@ case "$1 $2" in
   "api graphql") f=threads.json ;;
   "issue view") f="issue-$3.json" ;;
   "api --paginate")
+    [ -f "$T/gh/fail-files" ] && exit 1
     n=${3#*/pulls/}
     jq -R 'split(" ") | {filename: .[0]} + if .[1] then {previous_filename: .[1]} else {} end' "$T/gh/files-${n%%/*}.txt" | jq -s . | jq -r "$q"
     exit ;;
@@ -326,6 +327,13 @@ apps/web/src/a.ts apps/web
 a/deep/main.tf *.tf
 main.tf **/*.tf
 infra/main.tf infra/**/main.tf
+migrations/1.sql **/migrations/
+infra/secrets/a infra/**/secrets/
+infra/a.tf /infra/**
+infra/a.tf ./infra/
+infra/a.tf docs/** /infra
+infra/a.tf infra/**:
+app/[slug]/page.tsx app/[slug]/**
 bun.lock docs/**, `bun.lock`
 EOF
 }
@@ -336,6 +344,20 @@ test_a_hold_covers_the_old_path_of_a_renamed_file() {
   echo "docs/main.tf infra/main.tf" >"$T/gh/files-12.txt"
   run_gate 12
   [ "$CODE" = 5 ] || fail "a file moved out of infra/ got through ($CODE): $OUT"
+}
+
+test_a_hold_stops_the_gate_when_the_files_cannot_all_be_listed() {
+  setup_gate
+  hold "- hold: infra/** no applies"
+  touch "$T/gh/fail-files"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "exit $CODE with no file list: $OUT"
+  rm "$T/gh/fail-files"
+  view=$(jq '.changedFiles = 3001' "$T/gh/view-12.json") && echo "$view" >"$T/gh/view-12.json"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "exit $CODE with a cut file list: $OUT"
+  queued && fail "queued #12"
+  true
 }
 
 test_a_hold_it_cannot_read_a_path_from_holds_every_pr() {

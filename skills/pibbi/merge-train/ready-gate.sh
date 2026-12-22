@@ -47,7 +47,9 @@ risky() {
 }
 
 # files_of: the PR's paths in $files, a renamed file's old one too. Not `gh pr diff`, which fails on a very large diff.
+# GitHub lists at most 3000 files, without an error past that.
 files_of() {
+  [ "$(jq -r '.changedFiles // 0' <<<"$view")" -le 3000 ] || { echo "#$pr changes more files than GitHub lists (3000)" >&2; exit 2; }
   files=$(gh api --paginate "repos/$repo/pulls/$pr/files?per_page=100" --jq '.[] | .filename, .previous_filename // empty') ||
     { echo "cannot list #$pr's files" >&2; exit 2; }
 }
@@ -57,16 +59,18 @@ held_by() {
   local words word f globs=()
   read -ra words <<<"${1//\`/}"
   for word in "${words[@]}"; do
-    word=${word%,}
+    word=${word%[,:;]}
     [[ $word == */* || $word == *'*'* || $word =~ [^.]\.[^.] ]] || break
     [[ $word != *[{}]* ]] || return 0 # braces are not expanded: hold rather than let a PR through
-    globs+=("${word%/}")
+    word=${word#./} word=${word#/} word=${word%/}
+    word=${word//\[/\\[} # `[slug]` is a directory's name here, not a character class
+    globs+=("$word" "${word//'**/'/}")   # `**/` also matches no directory at all
   done
   [ ${#globs[@]} -gt 0 ] || return 0
   while read -r f; do
     for word in "${globs[@]}"; do
-      # shellcheck disable=SC2053 # globs, on purpose; `**/` also matches no directory at all
-      [[ $f == $word || $f == $word/* || $f == ${word//'**/'/} ]] && return 0
+      # shellcheck disable=SC2053 # globs, on purpose
+      [[ $f == $word || $f == $word/* ]] && return 0
     done
   done <<<"$2"
   return 1
@@ -76,7 +80,7 @@ repo=$(gh repo view --json nameWithOwner -q .nameWithOwner) && [ -n "$repo" ] ||
 # gh writes a usage hint on stderr when an agent calls `gh pr view`: its stderr is shown only when it fails.
 errors=$(mktemp) || exit 2
 trap 'rm -f "$errors"' EXIT
-view=$(gh pr view "$pr" --json title,url,headRefName,labels,closingIssuesReferences 2>"$errors") ||
+view=$(gh pr view "$pr" --json title,url,headRefName,labels,closingIssuesReferences,changedFiles 2>"$errors") ||
   { cat "$errors" >&2; echo "cannot read #$pr" >&2; exit 2; }
 
 # Ready: CI green (ci-green.sh's rule) and no unresolved review thread.
