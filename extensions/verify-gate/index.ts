@@ -622,7 +622,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 						failing.add(c.root);
 						failedRounds.set(c.root, (failedRounds.get(c.root) ?? 0) + 1);
 					}
-					const { line, text } = repoReport({ root: c.root, check, reviewers, reports, judgement: j, spent: spent && !failed && !unreadable, why, coverage: covered.gap ?? covered.note, deprecated: c.check.deprecated, warning: c.check.warning, skill, proveReport });
+					const { line, text } = repoReport({ root: c.root, check, reviewers, reports, judgement: j, spent: spent && !fromTask && !failed && !unreadable, why, coverage: covered.gap ?? covered.note, deprecated: c.check.deprecated, warning: c.check.warning, skill, proveReport });
 					return {
 						verdict: j.verdict,
 						checkFailed: j.checksOk === false,

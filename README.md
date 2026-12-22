@@ -1177,7 +1177,7 @@ it, as for a first review. The new state becomes the reviewed one. The report sa
 which way it went: `re-reviewed (151 lines changed since the last review, over
 150)`, `re-reviewed (only tests or docs changed since the last review)` or, with
 nothing to read (no change, or only lockfiles and `.pi` runtime state),
-`reviewed earlier`. A round whose check failed claims neither. The default branch
+`reviewed earlier`. A round whose check failed, or a `task_done` round, claims neither. The default branch
 merged in or rebased onto since the review is not part of the follow-up: a clean
 merge needs no new review. When its changes conflict with
 the reviewed state, the reviewer also reads what the resolution dropped of either
