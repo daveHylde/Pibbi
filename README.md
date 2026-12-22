@@ -988,7 +988,8 @@ or rewrites anything.
 ## Verify gate
 
 When the agent calls `task_done` and the task left a diff (uncommitted work or
-commits made during the task; lockfiles and `.pi/` runtime files do not count),
+commits made during the task; lockfiles and what pi writes under `.pi/` at
+runtime, such as `.pi/subagent-schedules/`, do not count; the rest of `.pi/` does),
 the gate runs the repo's check on it. No diff: skipped silently. The default
 branch's commits pulled, merged or fast-forwarded in do not count as the task's
 work; any other branch landed there does (a ticket on its spec branch), since
