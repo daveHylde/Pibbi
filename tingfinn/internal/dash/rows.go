@@ -51,8 +51,13 @@ type ovState struct {
 	holdsErr   string
 	holdsStamp string
 
-	capLine, capErr  string // capacity.sh's line, or why it failed
-	capHold, busyCap bool
+	slots      *slotStatus // nil until read, or when reading failed
+	order      *workOrder  // the last order read
+	slotsErr   string
+	orderErr   string
+	busySlots  bool
+	busyOrder  bool
+	orderAgain bool // a read was asked for while one ran
 
 	tabs       map[string][]nilsson.Tab // by machine label, "" = this machine
 	others     map[string][]nilsson.Tab // by machine label: tabs in other workspaces, read when a waiting row's tab is not in tabs
@@ -91,6 +96,8 @@ type ovRow struct {
 	wait    *nilsson.Waiting // waiting-on-you row
 	head    bool             // a section header
 	from    int              // the row starts at this column; left of it is another card's line
+	placed  bool             // a board line the order has, not started
+	next    bool             // and marked next
 	mark    glyph            // a waiting row's urgency, first on its line; the selection keeps its colour
 	full    [][2]string      // a board line's full text, for i
 }
@@ -219,7 +226,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 		})
 	}
 	if slow {
-		cmds = append(cmds, m.capacityLoad())
+		cmds = append(cmds, m.slotsLoad())
 	}
 	if slow && !m.ov.busyGH {
 		m.ov.busyGH = true
@@ -499,7 +506,7 @@ func wrapLines(s string, w int, first, rest string, st lipgloss.Style) []string 
 }
 
 // ovRows builds the board at width w: for the screen, or with snap for the
-// snapshot's Markdown, which keeps the capacity and merge mode lines, each
+// snapshot's Markdown, which keeps the slots and merge mode lines, each
 // kid's state, PR and next step, and the merge train section that the screen
 // shows as its dashboard.
 func (m *Model) ovRows(w int, snap bool) []ovRow {
@@ -517,9 +524,9 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 	ps := m.prSet()
 	act := m.activity(d, ps)
 
-	// 0. Capacity; on the screen, the dashboard
+	// 0. Slots; on the screen, the dashboard
 	if snap {
-		m.capacityRows(b)
+		m.slotsRows(b)
 	} else {
 		m.dashRows(b, ps, act)
 	}
@@ -551,11 +558,11 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 	// 3. The priority board: each open issue with its session, PR and what it
 	// waits on; on the screen, Off board ends it with the sessions and PRs tied
 	// to no board issue. The snapshot adds Current activity and Upcoming (the
-	// plan steps and the PRs no tab has) for herr-nilsson.
+	// PRs no tab has) for herr-nilsson.
 	m.boardRows(b, d, ps, append([]actLine(nil), act...), snap)
 	if snap {
 		up := &ovBuilder{w: w, notReady: m.notReady}
-		if d != nil && (len(d.Upcoming) > 0 || len(d.Plan) > 0) {
+		if d != nil && (len(d.Upcoming) > 0) {
 			up.upcomingRows(d, ps)
 		}
 		m.activityRows(b, act)
@@ -565,7 +572,7 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		}
 	}
 
-	// The snapshot keeps every open PR with its owner and the plan as written.
+	// The snapshot keeps every open PR with its owner.
 	if snap {
 		b.head("Open PRs")
 		switch {
@@ -588,16 +595,6 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 			}
 			b.oneLine(ovRow{key: fmt.Sprintf("pr:%d", p.Number), pr: p.Number, queued: queued}, g,
 				fmt.Sprintf("#%d %s (%s) · %s", p.Number, p.Title, p.Author, strings.Join(states, ", ")))
-		}
-		if d != nil && len(d.Plan) > 0 {
-			b.head("Plan ahead")
-			for i, p := range d.Plan {
-				s := fmt.Sprintf("%d. %s", i+1, p.Item)
-				if len(p.ParallelWith) > 0 {
-					s += " (parallel with " + strings.Join(p.ParallelWith, ", ") + ")"
-				}
-				b.line(fmt.Sprintf("plan:%d", i), s, plain)
-			}
 		}
 	}
 

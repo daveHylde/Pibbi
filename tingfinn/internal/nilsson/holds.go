@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -18,7 +17,6 @@ type Hold struct {
 
 var (
 	holdLine = regexp.MustCompile(`^[-*] *hold: *(.*)$`)
-	specLine = regexp.MustCompile(`^[-*] *hold-spec: *#?([0-9]+)([^0-9].*)?$`)
 	innerDot = regexp.MustCompile(`[^.]\.[^.]`)
 )
 
@@ -48,33 +46,6 @@ func LoadHolds(path string) ([]Hold, error) {
 	for _, l := range strings.Split(string(b), "\n") {
 		if g := holdLine.FindStringSubmatch(strings.TrimRight(l, "\r")); g != nil {
 			out = append(out, parseHold(g[1]))
-		}
-	}
-	return out, nil
-}
-
-// LoadSpecHolds reads the `- hold-spec: #<n> <why>` lines of the standing
-// orders at path, by issue: dispatch.sh starts no plan item of this repo they
-// name. Its rule; this is the same one, for showing it.
-func LoadSpecHolds(path string) (map[int]string, error) {
-	if path == "" {
-		return nil, nil
-	}
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	out := map[int]string{}
-	for _, l := range strings.Split(string(b), "\n") {
-		if g := specLine.FindStringSubmatch(strings.TrimRight(l, "\r")); g != nil {
-			if n, err := strconv.Atoi(g[1]); err == nil {
-				if out[n] = strings.TrimSpace(g[2]); out[n] == "" {
-					out[n] = "a hold-spec in the standing orders"
-				}
-			}
 		}
 	}
 	return out, nil

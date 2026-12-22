@@ -61,7 +61,7 @@ if [ -z "$empty" ]; then
 fi
 cmd="cd $(printf '%q' "$checkout") &&"
 for a in "$dash" --decisions "$board.decisions.json" --sessions "$board.sessions.json" \
-  --train "$skill/../merge-train/merge-train.sh" --capacity "$skill/capacity.sh" --dispatch "$skill/dispatch.sh"; do
+  --train "$skill/../merge-train/merge-train.sh" --dispatch "$skill/dispatch.sh"; do
   cmd+=" $(printf '%q' "$a")"
 done
 herdr pane run "$empty" "$cmd" >/dev/null || drop "cannot start tingfinn in pane $empty"

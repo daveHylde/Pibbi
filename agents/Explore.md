@@ -2,7 +2,7 @@
 description: "Fast read-only search agent for locating code: find files by pattern, grep for symbols or keywords, answer \"where is X defined / which files reference Y\". Not for code review, doc audits, consistency checks or open-ended analysis: it reads excerpts, not whole files. Specify breadth: \"quick\", \"medium\" or \"very thorough\"."
 display_name: Explore
 tools: read, bash, grep, find, ls, ext:pi-lsp/lsp_definition, ext:pi-lsp/lsp_references, ext:pi-lsp/lsp_hover, ext:pi-lsp/lsp_symbols
-extensions: [pi-lsp]
+extensions: [pi-lsp, agent-slots]
 skills: false
 prompt_mode: replace
 ---

@@ -16,7 +16,7 @@ import (
 // activityModel is a board with herr-nilsson's own tab, tabs labelled the new
 // way (#n short) and the old way (agent name), a done tab, a remote tab, a tab
 // with no kid, a kid with no tab, and open PRs found by a kid's pr, branch,
-// issue and the tab label, PRs only an Upcoming or plan item names, and PRs
+// issue and the tab label, PRs only an Upcoming item names, and PRs
 // nothing names.
 func activityModel(t *testing.T) *Model {
 	t.Helper()
@@ -33,11 +33,6 @@ func activityModel(t *testing.T) *Model {
 			{Issue: 3097, Short: "rw keys", Gate: "your window"},
 			{Issue: 2970, Short: "OS key rotation", After: []nilsson.After{{Issue: 3097, On: "merge"}}},
 			{Issue: 2967, Short: "GH secrets", What: "#2967 GH secrets", WaitsFor: "#3097 merged"},
-		},
-		Plan: []nilsson.Plan{
-			{Item: "Remove and rotate credentials in .env.local (#3207)"},
-			{Item: "Gitea apply (#3174)"}, // its kid is on Current activity
-			{Item: "Docs pass", ParallelWith: []string{"step 1"}},
 		},
 		Owners: map[int]string{3092: "herr-nilsson"},
 	}
@@ -105,8 +100,8 @@ func sectionRows(rows []ovRow, head string) []ovRow {
 // With no issue on the priority board, every session is Off board: one line
 // a tab, never wrapped, its ticket and short title, then aligned PR, tab and
 // detail columns; herr-nilsson's own tab left out, done tabs at the bottom,
-// then the open PRs nothing else shows. The snapshot keeps Upcoming, with the
-// plan steps not in its tree as roots and each item's PR in a column; the
+// then the open PRs nothing else shows. The snapshot keeps Upcoming, with each
+// item's PR in a column; the
 // screen has no Current activity, Upcoming, Open PRs or Plan ahead.
 func TestCurrentActivity(t *testing.T) {
 	m := activityModel(t)
@@ -127,12 +122,10 @@ func TestCurrentActivity(t *testing.T) {
 
 	got = section(m.ovRows(130, true), "Upcoming")
 	want = []string{
-		"Upcoming · 5                                         PR              ▶ with you  ○ planned/elsewhere  ◷ your slot",
-		"○ #3207 Remove and rotate credentials in .env.local                  plan step 1",
-		"○ Docs pass                                                          plan step 3 · parallel with step 1",
-		"◷ #3097 rw keys                                      #3098 conflict  your window",
-		"└─ #2970 OS key rotation                                             on merge",
-		"· #2967 GH secrets                                   #3052 conflict  ← #3097 merged",
+		"Upcoming · 3              PR              ▶ with you  ○ planned/elsewhere  ◷ your slot",
+		"◷ #3097 rw keys           #3098 conflict  your window",
+		"└─ #2970 OS key rotation                  on merge",
+		"· #2967 GH secrets        #3052 conflict  ← #3097 merged",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("upcoming =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -324,9 +317,8 @@ func TestCurrentActivitySelfAndMachine(t *testing.T) {
 	}
 }
 
-// Upcoming's PR column takes a waiting row's pr; a plan step that leads with
-// its ticket drops it from the prose.
-func TestUpcomingWaitingPRAndPlanRef(t *testing.T) {
+// Upcoming's PR column takes a waiting row's pr.
+func TestUpcomingWaitingPR(t *testing.T) {
 	d := &nilsson.Doc{Waiting: []nilsson.Waiting{{What: "#61 sign off", PR: 77}}}
 	if got := issuePR(d, &prSet{}, 61); got != 77 {
 		t.Errorf("issuePR = %d, want the waiting row's 77", got)
@@ -334,10 +326,6 @@ func TestUpcomingWaitingPRAndPlanRef(t *testing.T) {
 	d.Waiting[0] = nilsson.Waiting{Action: "Sign off", Issue: 61, PR: 77}
 	if got := issuePR(d, &prSet{}, 61); got != 77 {
 		t.Errorf("issuePR = %d by the row's issue, want 77", got)
-	}
-	l := planRoot(0, nilsson.Plan{Item: "#62 Write the docs (#62)"}, 62)
-	if l.refs != "#62" || l.title != "Write the docs" {
-		t.Errorf("plan root = %q %q", l.refs, l.title)
 	}
 }
 
@@ -371,16 +359,5 @@ func TestCurrentActivityPRError(t *testing.T) {
 	m.ov.prsErr = "gh: boom"
 	if got := screenLines(m.ovRows(130, false)); strings.Count(got, "PRs: gh: boom") != 1 {
 		t.Errorf("PR error not shown:\n%s", got)
-	}
-}
-
-// A plan whose every step a session works on and no upcoming item leaves no
-// empty Upcoming heading.
-func TestUpcomingEmptyWhenPlanIsWorked(t *testing.T) {
-	m := activityModel(t)
-	m.ov.doc.Upcoming = nil
-	m.ov.doc.Plan = []nilsson.Plan{{Item: "Gitea apply (#3174)"}}
-	if got := screenLines(m.ovRows(130, false)); strings.Contains(got, "Upcoming") {
-		t.Errorf("empty Upcoming shown:\n%s", got)
 	}
 }

@@ -1,8 +1,6 @@
 package dash
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -17,29 +15,20 @@ import (
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
-const fullCapacity = "heavy 1/2 busy, 0 waiting, recent wait 4s · cpu psi some avg60 12% · mem avail 30G · agents.slice 26G · verdict: go"
-
-func withCapacity(t *testing.T, m *Model, line string, hold bool, err error) {
-	t.Helper()
-	m.CapacityScript = "cap.sh"
-	m.capacity = func(context.Context, string) (string, bool, error) { return line, hold, err }
-	drive(t, m, m.capacityLoad())
-}
-
 // The pull requests sit beside the stacked cards on a wide pane and below them
 // on a narrow one, no line wider than the pane.
 func TestDashCardsCollapseOnANarrowPane(t *testing.T) {
 	m, _, _ := overviewTest(t)
-	withCapacity(t, m, fullCapacity, false, nil)
+	withSlots(t, m, &fakeSlots{status: statusJSON, order: `{}`})
 	for _, c := range []struct {
 		w       int
 		row     []string // cards that share a line
 		apart   [2]string
 		apartOK bool
 	}{
-		{100, []string{"CAPACITY", "PULL REQUESTS"}, [2]string{"ACTIONS", "PULL REQUESTS"}, true},
-		{60, []string{"CAPACITY", "ACTIONS"}, [2]string{"ACTIONS", "PULL REQUESTS"}, true},
-		{30, []string{"CAPACITY"}, [2]string{"CAPACITY", "ACTIONS"}, true},
+		{100, []string{"SLOTS", "PULL REQUESTS"}, [2]string{"ACTIONS", "PULL REQUESTS"}, true},
+		{60, []string{"SLOTS", "ACTIONS"}, [2]string{"ACTIONS", "PULL REQUESTS"}, true},
+		{30, []string{"SLOTS"}, [2]string{"SLOTS", "ACTIONS"}, true},
 	} {
 		m.Update(tea.WindowSizeMsg{Width: c.w, Height: 50})
 		v := ansi.Strip(m.View())
@@ -68,69 +57,6 @@ func sameLine(s string, words ...string) bool {
 		}
 	}
 	return false
-}
-
-func TestCapacityCardBars(t *testing.T) {
-	old := memTotalGB
-	defer func() { memTotalGB = old }()
-	memTotalGB = func() int { return 60 }
-	m, _, _ := overviewTest(t)
-	withCapacity(t, m, fullCapacity, false, nil)
-	s := screenText(m)
-	for _, want := range []string{"CAPACITY  ● go", "heavy ████░░░ 1/2", "cpu   █░░░░░░ 12%", "mem   ████░░░ 30G free", "agents 26G · wait 4s"} {
-		if !strings.Contains(s, want) {
-			t.Errorf("capacity card missing %q:\n%s", want, s)
-		}
-	}
-	withCapacity(t, m, "heavy 2/2 busy, 0 waiting · verdict: go", false, nil)
-	if s := screenText(m); !strings.Contains(s, "heavy ███████ 2/2") {
-		t.Errorf("full heavy slots:\n%s", s)
-	}
-	withCapacity(t, m, "heavy 2/2 busy, 1 waiting · cpu psi some avg60 70% · mem avail 12G · verdict: hold (cpu psi 70%)", true, nil)
-	if s := screenText(m); !strings.Contains(s, "CAPACITY  ▲ hold") || !strings.Contains(s, "cpu   █████░░ 70%") || !strings.Contains(s, "hold (cpu psi 70%)") {
-		t.Errorf("hold card:\n%s", s)
-	}
-	withCapacity(t, m, "cpu psi some avg60 5% · sessions 1/3 · verdict: go", false, nil)
-	if s := screenText(m); !sameLine(s, "specs ", "1/3") {
-		t.Errorf("no implementation sessions bar:\n%s", s)
-	}
-	withCapacity(t, m, "sessions 3/3 · verdict: hold (sessions 3/3)", true, nil)
-	if s := screenText(m); !strings.Contains(s, "specs ███████ 3/3") || !strings.Contains(s, "hold (sessions 3/3)") {
-		t.Errorf("sessions at the ceiling:\n%s", s)
-	}
-	memTotalGB = func() int { return 0 }
-	withCapacity(t, m, "mem avail 3G · verdict: hold (mem 3G)", true, nil)
-	if s := screenText(m); !strings.Contains(s, "mem   3G free") {
-		t.Errorf("memory without its total:\n%s", s)
-	}
-	withCapacity(t, m, "something new", false, nil)
-	if s := screenText(m); !strings.Contains(s, "something new") {
-		t.Errorf("an unparsed line is not shown as is:\n%s", s)
-	}
-	withCapacity(t, m, "", false, errors.New("boom"))
-	if s := screenText(m); !strings.Contains(s, "CAPACITY  ✘ error") || !strings.Contains(s, "capacity: boom") {
-		t.Errorf("capacity error:\n%s", s)
-	}
-	if n := old(); n <= 0 {
-		t.Errorf("memTotalGB() = %d on a machine with /proc/meminfo", n)
-	}
-	if n := memTotal("MemFree: 1 kB\nMemTotal:       65011712 kB\n"); n != 62 {
-		t.Errorf("memTotal = %d, want 62", n)
-	}
-	if n := memTotal(""); n != 0 {
-		t.Errorf("memTotal of nothing = %d", n)
-	}
-}
-
-func TestParseCapacity(t *testing.T) {
-	c, ok := parseCapacity("heavy 2/2 busy, 1 waiting · cpu psi some avg60 70% · mem avail 5G · verdict: hold (cpu psi 70%, mem 5G)")
-	if !ok || c.busy != 2 || c.slots != 2 || c.waiting != 1 || c.psi != 70 || c.memGB != 5 || c.hasAgents || c.hasWait ||
-		c.verdict != "hold (cpu psi 70%, mem 5G)" {
-		t.Errorf("parseCapacity = %+v, %v", c, ok)
-	}
-	if _, ok := parseCapacity("verdict: go"); ok {
-		t.Error("a line with no loads parsed")
-	}
 }
 
 // A failed runs call shows on the Actions card, and the next good one clears it.
@@ -343,19 +269,5 @@ func TestUpcomingRowsEdges(t *testing.T) {
 	}
 	if b.rows[1].issue != 0 || b.rows[2].issue != 0 || b.rows[3].issue != 5 {
 		t.Errorf("issues: %d %d %d", b.rows[1].issue, b.rows[2].issue, b.rows[3].issue)
-	}
-}
-
-// The 5h meter turns red where capacity.sh holds by default: at 100 % used, not before.
-func TestUsageMeterColour(t *testing.T) {
-	old := lipgloss.ColorProfile()
-	defer lipgloss.SetColorProfile(old)
-	lipgloss.SetColorProfile(termenv.ANSI)
-	m, _, _ := overviewTest(t)
-	for usage, st := range map[string]lipgloss.Style{"79%": okSt, "80%": warnSt, "99%": warnSt, "100%": errSt} {
-		withCapacity(t, m, "heavy 0/2 busy, 0 waiting · usage window "+usage+" · verdict: go", false, nil)
-		if card := strings.Join(m.capacityCard(), "\n"); !strings.Contains(card, st.Render(usage)) {
-			t.Errorf("5h meter at %s has the wrong colour:\n%q", usage, card)
-		}
 	}
 }

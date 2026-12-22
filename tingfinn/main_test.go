@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -13,5 +14,13 @@ func TestDispatchArgsCarryTheShownProject(t *testing.T) {
 	}
 	if got := dispatchArgs("d", "s", 7); !slices.Equal(got, append(base, "--project", "7")) {
 		t.Errorf("--project 7: %v", got)
+	}
+}
+
+// Without --slots the board runs the slots.ts of the Pibbi it was built from.
+func TestSlotsScriptDefaultsToTheBuildsPibbi(t *testing.T) {
+	want, err := filepath.Abs("../scripts/slots.ts")
+	if got := defaultSlots(); err != nil || got != want {
+		t.Errorf("defaultSlots() = %q, want %q (%v)", got, want, err)
 	}
 }
