@@ -123,7 +123,7 @@ function detailOf(input: unknown): string {
 	return oneLine(masked).slice(0, MAX_DETAIL_CHARS);
 }
 
-/** Unbroken runs this long are data, not a reason, and take the secret masks quadratic time. */
+/** Unbroken runs this long are data, not a reason. */
 const LONG_RUN = /[A-Za-z0-9_-]{1000,}/g;
 /** A long run as `***`, keeping the word at its end that marks what follows as a secret. */
 const shortRun = (run: string) => `***${/(?:TOKEN|PASSWORD|SECRET|KEY)$/i.exec(run.slice(-10))?.[0] ?? ""}`;
