@@ -9,8 +9,8 @@ import (
 )
 
 // Hold is a `- hold: <path globs> <reason>` line of herr-nilsson's standing
-// orders: ready-gate.sh queues no PR it covers. ready-gate.sh's held_by is the
-// rule; this is the same one, for showing it.
+// orders: ready-gate.sh queues no PR it covers. held_by (the merge-train skill's
+// pr-lib.sh) is the rule; this is the same one, for showing it.
 type Hold struct {
 	Reason string
 	globs  []*regexp.Regexp // none = it covers every PR
