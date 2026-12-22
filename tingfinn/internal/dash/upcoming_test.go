@@ -118,6 +118,7 @@ func TestPlanIssueIsTheLastParenthesisedRef(t *testing.T) {
 		"Finish #11 after the cutover (#10) (#12)":            12,
 		"Search the archive by date (#14, parallel with #12)": 14,
 		"Follow-up to #9 without its own number":              0,
+		"Stale lock (#430 in o/tools)":                        0,
 	} {
 		if got := planIssue(nilsson.Plan{Item: item}); got != want {
 			t.Errorf("planIssue(%q) = %d, want %d", item, got, want)
