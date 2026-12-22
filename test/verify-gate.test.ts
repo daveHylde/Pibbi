@@ -377,7 +377,7 @@ test("gateCommand: missing file is no gate, a broken file throws", () => {
 test("reviewers pass only with FINDINGS: NONE or 0", () => {
 	expect(judge(pair("FINDINGS: 0", ok)).verdict).toBe("passed");
 	expect(judge(pair("FINDINGS: 2", ok))).toMatchObject({ verdict: "problems found", StandardsReviewer: "issues" });
-	expect(judge(pair(ok, "(SpecReviewer could not start)"))).toMatchObject({ verdict: "problems found", SpecReviewer: "issues" });
+	expect(judge(pair(ok, "(SpecReviewer could not start)"))).toMatchObject({ verdict: "not verified", SpecReviewer: "not verified" });
 });
 
 test("the last line wins over echoed instructions", () => {

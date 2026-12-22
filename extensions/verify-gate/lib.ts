@@ -266,13 +266,19 @@ const last = (t: string, label: string) => [...t.matchAll(new RegExp(`${label}:\
 // pi-subagents refused the spawn as an unknown agent type: it re-reads `agents/*.md` before each launch, but this
 // extension's reviewer names were loaded at session start, so Pibbi was updated under the session.
 export const staleAgent = (t: string) => /could not start: Unknown or disabled agent type/i.test(t);
+// A reviewer's verdict is `NONE` or a whole number after the last `FINDINGS:` label, on its line (markdown around it
+// allowed). No earlier label counts, so an echoed "`FINDINGS: NONE` or `FINDINGS: <count>`" is no verdict.
+const findingsVerdict = (t: string) => {
+	const after = t.split(/findings:/i);
+	return after.length < 2 ? undefined : /^[^\w\n<]*(none|\d+)(?!\w|\.\d)/i.exec(after.at(-1)!)?.[1].toUpperCase();
+};
 // Timed out or throttled with no report at all: worth one retry with a fresh budget. A real report ends in its verdict
 // line, so one that merely mentions rate limits or timeouts is still judged on that line, and a refused spawn (a type
 // the update removed) is gone for good — neither is retried.
-export const retryable = (t: string, label: string) => last(t, label) === undefined && (/timed out after/i.test(t) || isLimitError(t));
+export const retryable = (t: string, label: string) => (label === "FINDINGS" ? findingsVerdict(t) : last(t, label)) === undefined && (/timed out after/i.test(t) || isLimitError(t));
 const unavailable = (t: string, label: string) => retryable(t, label) || staleAgent(t);
-// A reviewer report that reached a `FINDINGS:` verdict; one without (a crash, a timeout) reviewed nothing.
-export const hasVerdict = (report: string) => last(report, "FINDINGS") !== undefined;
+// A reviewer report that reached a `FINDINGS:` verdict; one without (a crash, a timeout, cut off) reviewed nothing.
+export const hasVerdict = (report: string) => findingsVerdict(report) !== undefined;
 
 // A reviewer report's findings as short texts, for usage stats: its top-level list items (`-`, `*` or `1.`) in the
 // requested `<file>:<line> — <short text>` form, or every top-level item when none has that form. Indented lines
@@ -284,10 +290,10 @@ export function findingsOf(report: string): string[] {
 }
 
 // Judge the reviewers that were launched, the repo's check and the prove-it-works report. Fail closed: a reviewer
-// passes only with FINDINGS: NONE or 0, the prove-it-works agent only with an explicit VERDICT: PASS; a crash, a
-// refused spawn or a missing verdict line finds problems (the prove verdict reads UNKNOWN; the gate records no review
-// for a reviewer without one, `hasVerdict`). A timed-out or throttled
-// agent is `not verified`, never a pass. The check must pass too: its failure, like a prove-it-works failure, is an
+// passes only with FINDINGS: NONE or 0, the prove-it-works agent only with an explicit VERDICT: PASS. A reviewer
+// without a verdict (a crash, a refused spawn, a timeout, `hasVerdict`) is `not verified`, never a pass. A
+// prove-it-works report without one finds problems (it reads UNKNOWN), unless the agent timed out, was throttled or
+// was refused as unknown: then it is `not verified`. The check must pass too: its failure, like a prove-it-works failure, is an
 // undismissable problem; its timeout or its absence (`unconfigured`) leaves the round not verified. No check at all
 // (no code files changed) is no gap. Problems found beat not verified: there is something to fix.
 export function judge(reports: Partial<Record<Reviewer, string>>, check?: CheckResult, proveReport?: string): Judgement {
@@ -296,11 +302,11 @@ export function judge(reports: Partial<Record<Reviewer, string>>, check?: CheckR
 	let missing = false;
 	let checksOk: boolean | undefined = true;
 	for (const [who, text] of Object.entries(reports) as [Reviewer, string][]) {
-		if (unavailable(text, "FINDINGS")) {
+		if (!hasVerdict(text) || staleAgent(text)) {
 			status[who] = "not verified";
 			missing = true;
 		} else {
-			const clean = ["NONE", "0"].includes(last(text, "FINDINGS") ?? "");
+			const clean = ["NONE", "0"].includes(findingsVerdict(text)!);
 			status[who] = clean ? "clean" : "issues";
 			problems ||= !clean;
 		}

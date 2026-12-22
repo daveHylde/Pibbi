@@ -82,7 +82,8 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // the default branch gets no marker (once per task there); `/verify` ignores the marker but still writes it, unless the
 // branch has earlier commits no reviewer read (`coversBranch`). A not verified
 // round keeps it spent once its reviewers all gave a `FINDINGS:` verdict, so a repo without a
-// check does not get its whole branch reviewed again. A round with a reviewer that gave none (crashed, timed out, refused)
+// check does not get its whole branch reviewed again. A verdict is `NONE` or a number after the last
+// `FINDINGS:` label, on its line (`hasVerdict`). A round with a reviewer that gave none (crashed, timed out, refused, cut off)
 // records no review and claims none, and the next verify_gate or /verify launches the reviewers again, unchanged or not. A failing check loops back until it passes
 // or CHECK_ROUNDS rounds have failed it in that repo (review-only rounds do not count; each repo counts its own), then goes to the user.
 // The legacy `quickTest` and `.pi/verify-gate.json` still serve as the check, with a deprecation note.
@@ -104,9 +105,11 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // task's work. Commits not on the default branch (a ticket landed on its spec branch) stay in the diff.
 // That catches uncommitted work and commits made during the task (across prompts), but not changes
 // that were already lying around before it. Failures/findings go back to the main agent, which fixes and calls
-// task_done again. A reviewer that still timed out or was throttled after its one retry, or a check that timed out,
-// makes the round not verified: reported to the user, nothing to fix, and the repo stays unchecked so a later /verify
-// reviews it. Such a round still logs its findings line, each never-reporting reviewer marked with its timeout report,
+// task_done again (verify_gate again; after a /verify round with a missing verdict, the user runs /verify again, never
+// task_done). A reviewer without a verdict after its one retry, or a check that timed out, makes the round not
+// verified: reported to the user, nothing to fix, and the repo stays unchecked so a later /verify reviews it. Findings
+// beside a missing verdict go back to be fixed once per ship (`sentBack`); the next reviewing verify_gate round without
+// every verdict is not verified, findings in the report (a failed prove-it-works stage goes back first, under its cap). Such a round still logs its findings line, each never-reporting reviewer marked with its timeout report,
 // so usage stats keep the run's history. So does an agent type pi-subagents no
 // longer knows (Pibbi updated under the session), reported as "restart pi" rather than as findings.
 // The spec the SpecReviewer and CombinedReviewer judge against: the user's requests since the repo's base was taken or
@@ -114,7 +117,9 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // (the published spec and tickets and the decisions posted on them), read through `gh` and bounded per issue; without
 // gh, on another branch, when issue n's title does not fit the branch's slug (`issueFits`) or when the read fails, the
 // user's requests alone.
-// The task (and its snapshots) ends when a round passes or task_done finds nothing new to check.
+// The task (and its snapshots) ends when a round passes or task_done finds nothing new to check, except that task_done
+// keeps the base of a repo whose last reviewing round lacked a verdict (`silentRounds`), until a round's reviewers all
+// give one or a /verify or verify_gate round passes.
 // Reviewer findings can be dismissed by an unchanged call (unless a reviewer gave no verdict, above); a check or prove-it-works failure cannot — closing
 // with one unresolved ends the task with a warning to the user, not a silent close. After CHECK_ROUNDS rounds with a
 // failing check the gate also ends the task and hands the failures to the user. Either way state is reset, never stuck.
@@ -143,6 +148,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	const bases = new Map<string, Base>(); // repo root -> working-tree snapshot (and HEAD) when first seen or last passed
 	const checked = new Map<string, string>(); // repo root -> snapshot the gate last ran on
 	const failing = new Set<string>(); // repo roots whose last check or prove-it-works run did not pass
+	const silentRounds = new Set<string>(); // repo roots whose last reviewing round had a reviewer without a verdict: task_done keeps their base
+	const sentBack = new Set<string>(); // repo roots whose ship already sent findings beside a missing verdict back to be fixed
 	const reviewed = new Map<string, Reviewed>(); // repo root -> its reviewed state, once its review round this task (ship included) is spent: later rounds review only what changed since
 	const shipping = new Map<string, string | undefined>(); // repo roots with a verify_gate ship under way -> the snapshot its last round ran on
 
@@ -526,8 +533,13 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		};
 		// verify_gate (`only`) settles just its repo; other repos' pending reviews and failures stay.
 		const endTask = () => {
-			for (const m of [bases, checked]) only ? m.delete(only) : m.clear();
-			for (const s of [failing, reviewed, shipping, rounds, failedRounds]) only ? s.delete(only) : s.clear();
+			// task_done read nothing, so it keeps the base of a repo still owed a verdict, for a later /verify
+			for (const root of only ? [only] : [...bases.keys()]) {
+				if (fromTask && silentRounds.has(root)) continue;
+				bases.delete(root);
+				silentRounds.delete(root);
+			}
+			for (const s of [checked, failing, reviewed, shipping, sentBack, rounds, failedRounds]) only ? s.delete(only) : s.clear();
 		};
 		const failingHere = () => (only ? [...failing].filter((r) => r === only) : [...failing]);
 		// Shown to the user only; no turn is triggered, so the agent cannot talk its way past it.
@@ -563,7 +575,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 				todo.map(async (c) => {
 					if (c.unread) {
 						const gap = "git could not read the diff";
-						return { root: c.root, verdict: "not verified" as const, checkFailed: false, reviewedNow: false, silent: false, partial: false, gap, unconfigured: false, stale: false, stalled: false, proveMissing: false, line: `${c.root}: ${gap}`, text: `### ${c.root}\n${gap}` };
+						return { root: c.root, verdict: "not verified" as const, checkFailed: false, reviewedNow: false, silent: false, partial: false, gap, unconfigured: false, stale: false, stalled: false, noVerdict: false, proveMissing: false, line: `${c.root}: ${gap}`, text: `### ${c.root}\n${gap}` };
 					}
 					checked.set(c.root, c.state);
 					if (only) shipping.set(c.root, c.state);
@@ -598,11 +610,11 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					const skill = only && ran?.ok ? c.check.prove : undefined;
 					const issues = reviewers.length > 0 ? await issueSpec(c.root) : "";
 					const prompts = reviewPrompts(scope, prompt, conversation(branch, 6000, c.since), describeCheck(check).note, issues);
-					// One retry with a fresh budget: a reviewer that timed out or was throttled gets a second chance (a refused
-					// spawn is gone for good); the retry's report is the one judged.
+					// One retry with a fresh budget: a reviewer without a verdict (timed out and throttled ones too) gets a second
+					// chance (an unknown agent type is gone for good); the retry's report is the one judged.
 					const runReviewer = async (r: Reviewer) => {
 						const text = await runAgent(r, prompts[r], c.root, reviewTimeoutMs(scope.lines));
-						return retryable(text, "FINDINGS") ? runAgent(r, prompts[r], c.root, reviewTimeoutMs(scope.lines)) : text;
+						return !hasVerdict(text) && !staleAgent(text) ? runAgent(r, prompts[r], c.root, reviewTimeoutMs(scope.lines)) : text;
 					};
 					const reviewing = Promise.all(reviewers.map(runReviewer));
 					const proving = skill ? runAgent(PROVER, provePrompt(skill, c), c.root, c.check.timeoutMs ?? CHECK_TIMEOUT_MS) : undefined;
@@ -615,13 +627,21 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					const covered: { note?: string; gap?: string } = unreadable ? { gap: unreadable } : only && !failed ? await coverage(c, scope.base, sized, reviewers.length > 0) : {};
 					if (silent) delete covered.note;
 					if (covered.gap && j.verdict === "passed") j.verdict = "not verified";
+					// Findings beside a missing verdict go back once per ship; after that the round is not verified. A failed
+					// prove-it-works stage goes back first, under its own cap.
+					if (only && silent && reviewers.some((r) => j.status[r] === "issues")) {
+						if (sentBack.has(c.root) && j.checksOk !== false) j.verdict = "not verified";
+						sentBack.add(c.root);
+					}
 					// Every reviewer finding goes to usage stats, so /retro flush can spot repeats and propose a check for them. A
 					// reviewer that never reported marks the line with its timeout report instead, so the round keeps its history;
-					// a refused spawn (a package update) marks nothing — it is not the repo's review history.
+					// a refused spawn (a package update) marks nothing — it is not the repo's review history. A report cut off before its
+					// verdict still logs the findings it lists.
 					const found = reviewers.flatMap((r) => {
-						if (j.status[r] === "issues") return findingsOf(reports[r] ?? "").map((text) => ({ reviewer: r, text }));
-						if (j.status[r] === "not verified" && retryable(reports[r] ?? "", "FINDINGS")) return [{ reviewer: r, text: reports[r]! }];
-						return [];
+						const report = reports[r] ?? "";
+						if (j.status[r] === "clean" || staleAgent(report)) return [];
+						if (retryable(report, "FINDINGS")) return [{ reviewer: r, text: report }];
+						return findingsOf(report).map((text) => ({ reviewer: r, text }));
 					});
 					if (found.length > 0) pi.events.emit(USAGE_EVENT, { kind: "findings", name: await repoName(c.root), findings: found });
 					// The review round is spent once its reviewers all gave a verdict (none crashed, timed out or was refused): for the task, and
@@ -632,8 +652,11 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 						reviewed.set(c.root, state);
 						if (!partial) await markReviewed(c.root, state);
 					}
-					// Checkpoint: the next round reviews only what changes after this passed state, against later requests.
-					if (j.verdict === "passed") bases.set(c.root, { tree: c.state, head: c.head, since: branch.at(-1)?.id, check: c.check });
+					if (silent) silentRounds.add(c.root);
+					else if (reviewers.length > 0) silentRounds.delete(c.root);
+					// Checkpoint: the next round reviews only what changes after this passed state, against later requests. Not a
+					// task_done round's while a reviewer's verdict is still owed: it read nothing.
+					if (j.verdict === "passed" && !(fromTask && silentRounds.has(c.root))) bases.set(c.root, { tree: c.state, head: c.head, since: branch.at(-1)?.id, check: c.check });
 					// Not verified: a later /verify checks the same state again. A review round its reviewers did complete stays
 					// spent, so without a check the later rounds review only what changed since. Without every verdict, too, an
 					// unchanged state is not done: the next call launches the reviewers again.
@@ -654,7 +677,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 						gap: covered.gap,
 						unconfigured: check === "unconfigured",
 						stale: reviewers.some((r) => j.status[r] === "not verified" && staleAgent(reports[r] ?? "")) || (j.prove === "not verified" && staleAgent(proveReport ?? "")),
-						stalled: !!ran?.killed || reviewers.some((r) => j.status[r] === "not verified" && !staleAgent(reports[r] ?? "")),
+						stalled: !!ran?.killed || reviewers.some((r) => retryable(reports[r] ?? "", "FINDINGS")),
+						noVerdict: reviewers.some((r) => !hasVerdict(reports[r] ?? "") && !staleAgent(reports[r] ?? "") && !retryable(reports[r] ?? "", "FINDINGS")),
 						proveMissing: j.prove === "not verified" && !staleAgent(proveReport ?? ""),
 						line,
 						text,
@@ -687,11 +711,13 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					rounds.delete(c.root);
 					failedRounds.delete(c.root);
 					shipping.delete(c.root); // the ship stopped: the next verify_gate starts a new one
+					sentBack.delete(c.root);
 				}
 				const reasons = [
 					...(reports.some((r) => r.stale) ? ["Pibbi was updated under this session; restart pi (an agent type the gate launches is unknown now)"] : []),
 					...(reports.some((r) => r.unconfigured) ? [`no checks configured (set ${CHECK_KEY} in .pi/settings.json)`] : []),
 					...(reports.some((r) => r.stalled) ? ["a check or reviewer timed out or was throttled"] : []),
+					...(reports.some((r) => r.noVerdict) ? ["a reviewer gave no `FINDINGS:` verdict"] : []),
 					...(reports.some((r) => r.proveMissing) ? [`the prove-it-works stage (${PROVE_KEY}) timed out or was throttled`] : []),
 					...reports.flatMap((r) => r.gap ?? []),
 				];
@@ -707,8 +733,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 				conclude(verdict, `${header} — ${stop}.\n\n${body}`, { summary: summary(`${header} — ${stop}.`) });
 				return result;
 			}
-			const again = only ? "call verify_gate again" : "call task_done again";
 			const silent = reports.filter((r) => r.silent).map((r) => r.root).join(", ");
+			// task_done reads nothing, so after a /verify round without a verdict only another /verify will do.
+			const again = only ? "call verify_gate again" : manual && silent ? "ask the user to run `/verify` again" : "call task_done again";
 			const spentNote = `${reports.some((r) => r.partial) ? "this task's review round is spent (it did not see the branch's earlier unreviewed commits: verify_gate sizes them against the branch's last recorded review, or reviews the whole branch without one)" : "this branch's review round is spent"}, so later rounds re-run the checks, and verify_gate or /verify also reviews just what changed after this review, tests and docs included (task_done does not). To dismiss them all, say why and ${again} without changing anything.`;
 			const silentNote = `A reviewer gave no \`FINDINGS:\` verdict in ${silent}, so no review is recorded there: verify_gate or /verify launches its reviewers again, even on unchanged work (task_done does not).`;
 			const findingsNote = reports.some((r) => r.reviewedNow) ? ` Fix or dismiss each reviewer finding, giving the reason for a dismissal; ${silent ? silentNote : spentNote}` : "";

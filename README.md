@@ -1282,11 +1282,27 @@ round is spent for the task's later `/verify` only, and `verify_gate` goes by
 the branch's last recorded review, or reviews the whole branch without one.
 A review counts only for the branch it was made on. A round that ends not verified keeps the review round
 spent, so a repo with no check is
-not reviewed from scratch every round. A round in which a reviewer gave no
-`FINDINGS:` verdict (it crashed, timed out or was refused) records no review at
-all: the next `verify_gate` or `/verify` launches the reviewers again, on
-unchanged work too. Each repo counts its own failing rounds toward the
-3-round cap.
+not reviewed from scratch every round. Each repo counts its own failing rounds
+toward the 3-round cap.
+
+A reviewer's **verdict** is `NONE` or a whole number after the last `FINDINGS:`
+label of its report, on the same line (markdown around it allowed). Anything
+else is none: a report cut off mid-review, an echo of the instruction
+(`FINDINGS: <count>`), a list on the lines below `Findings:`. Such a reviewer
+is launched once more (not one whose agent type is unknown), and if it still
+gives no verdict it is not verified: a round with no other problem ends like
+after a timeout, with no new turn, and `verify_gate` tells the agent to stop
+and report it to you. A round with a missing verdict records no review at all:
+the next `verify_gate` or `/verify` launches the reviewers again, on unchanged
+work too. Findings another reviewer reported beside it go back to be fixed
+once per ship; if the next reviewing `verify_gate` round again lacks a verdict,
+it is not verified, with the findings in the report, whether or not the work
+changed (a failed check or prove-it-works stage still goes back first, under
+its own 3-round cap). After such a round from `/verify`, the agent fixes the
+findings and asks you to run `/verify` again. A `task_done` round reads
+nothing, so after a missing verdict a passing one keeps the repo's base and
+the next `/verify` still reviews that work, until a round's reviewers all give
+a verdict or a `/verify` or `verify_gate` round passes.
 
 A **follow-up to the review** is reviewed too, on its own. The task and the
 marker keep the reviewed state, and a later `verify_gate` or `/verify` round
@@ -1329,10 +1345,11 @@ the agent, cannot be dismissed, and counts toward the 3-round cap. A timeout
 branch not verified. Without the setting the stage is
 skipped silently; `task_done` and `/verify` never run it.
 
-A reviewer that times out (its budget) or is throttled gets one retry with a
-fresh budget; if its retry fails too, or a check or prove-it-works agent times
-out or is throttled, or no check command is configured, the round ends not
-verified. Even then the round logs its findings line, each reviewer that never
+A reviewer without a verdict, a timed-out (its budget) or throttled one
+included, gets one retry with a fresh budget; if its retry gives none either,
+or a check or prove-it-works agent times out or is throttled, or no check
+command is configured, the round ends not verified (unless there is something
+to fix, above). Even then the round logs its findings line, each reviewer that never
 reported marked with its timeout report, so `/retro flush` keeps the run's history.
 If Pibbi was updated while the session ran and an agent type the
 gate launches no longer exists, the round is not verified and asks you to
