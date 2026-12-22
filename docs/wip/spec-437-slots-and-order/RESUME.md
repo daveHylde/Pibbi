@@ -19,8 +19,8 @@
 
 ## State
 
-- In progress: #438 (worktree 438-slot-command)
-- In progress: #439 (worktree 439-work-order)
-- In progress: #441 (exploration only: can an extension hold back a subagent's start)
+- Not started: #438 (worktree 438-slot-command ready, waits for capacity go)
+- Not started: #439 (worktree 439-work-order ready, waits for capacity go)
+- Not started: #441 (explored: an extension can do it, see 441-findings.md; builds on #438; starts with a spike on the running pi, whose source was not readable)
 - Not started: #440, #442, #443
 - Waits for #408: #444, #445, then #446
