@@ -125,7 +125,8 @@ about 90 columns the cards sit side by side (one to a row when very narrow) with
   lines of herr-nilsson's standing orders, matched as `ready-gate.sh` does; a PR of over 100 files that no line is seen to cover
   reads `maybe`. The wait counts from when it was queued, else from its last move: opened, last commit, draft or ready,
   or labelled `needs-human`; a review or a check that finishes does not restart it. Enter goes to the tab of the
-  session that owns the PR; `e` and `x` act on it as elsewhere. It is all in the one PR query per GitHub refresh.
+  session that owns the PR; `e` and `x` act on it as elsewhere. It is all in the one PR query per GitHub refresh, plus one for the labels of the
+  closing issues in other repos when an open PR has any.
 
 Then sections: **Waiting on you** (its heading highlighted with the count while anything waits; below), the **Priority
 board**, **Off board**, **Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage`
