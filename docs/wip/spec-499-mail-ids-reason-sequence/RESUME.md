@@ -32,7 +32,7 @@
 - Done: #500
 - Done: #501
 - Done: #502
-- In progress: #506 (branch `506-sequence-follows-code`)
+- Done: #506. For the PR body: many always-on rules were reworded shorter to fit the new live-change rule (now just under 6000 B); the sequence rule itself sits in `/implement-spec` and herr-nilsson's skill, not in the always-on rules.
 - Done: #493. Its choices, for the PR body: tingfinn counts a sent `decide:` only to `herr-nilsson*` or a shell variable; a `decided:` without an id also closes the only open question; `stuck:` alone still raises no `undecided`.
 - Done: #503 (always-on rules budget raised from 5600 to 6000 B; name it in the PR body)
 - Done: #508
