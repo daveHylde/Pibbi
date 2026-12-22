@@ -412,7 +412,7 @@ func (m *Model) prOwner(p gh.OpenPR, ps *prSet) string {
 		}
 	}
 	switch {
-	case p.HasLabel(gh.NeedsHuman) || p.VerifyIssue != 0:
+	case p.HasLabel(gh.NeedsHuman) || p.VerifyIssue != "":
 		return "verification"
 	case ps.queued[p.Number]:
 		return "merge train"

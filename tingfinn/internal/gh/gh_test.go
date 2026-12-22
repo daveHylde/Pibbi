@@ -21,7 +21,7 @@ func (f *fake) Run(_ context.Context, args ...string) ([]byte, error) {
 }
 
 func TestOpenPRs(t *testing.T) {
-	f := &fake{out: `{"data":{"repository":{"pullRequests":{"nodes":[` +
+	f := &fake{out: `{"data":{"repository":{"nameWithOwner":"o/r","pullRequests":{"nodes":[` +
 		`{"number":42,"title":"Add","author":{"login":"erin"},"mergeStateStatus":"BEHIND","autoMergeRequest":{"enabledAt":"2026-12-19T20:00:00Z"},` +
 		`"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},"reviewThreads":{"nodes":[{"isResolved":false},{"isResolved":true}]},"closingIssuesReferences":{"nodes":[{"number":7,"repository":{"nameWithOwner":"o/r"}}]}}]}}}}`}
 	prs, _, err := New(f, "o/r").OpenPRs(context.Background())
