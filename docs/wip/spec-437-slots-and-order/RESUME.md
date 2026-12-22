@@ -66,3 +66,4 @@
 - #444 no longer waits for #468: it calls today's session start through one function, and #468 replaces that function when it lands. Before briefing #444, check whether #475 (same files) is on main.
 - When #476 is ready: `skills/pibbi/merge-train/ready-gate.sh 476` instead of merging; the train mails `merged` or `pulled`. (The repo has auto-merge off, as found on 22 December: if the gate cannot queue, mail `decide:`.)
 - David approved #445's look on 22 December: it goes to main with this spec.
+- HOLD (herr-nilsson-pibbi, 22 December): no Pibbi update, install, or restart of sessions on this machine until it mails that the hold is lifted; a prod key wizard is open in a Jobbi session. Building, tests and PRs go on.
