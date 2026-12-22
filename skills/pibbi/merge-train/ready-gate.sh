@@ -7,7 +7,7 @@
 # another change by then, or later, gets needs-human back. One stdout line, its first word the outcome, and an exit code:
 #   0 queued #N      CI green, no unresolved thread, the mode allows it: `gh pr merge <N> --squash --auto` ran
 #   1 not-ready #N   lists the failing, pending or missing CI runs (ci-green.sh) and the unresolved thread count
-#   3 decide #N      mailed herr-nilsson-<repo> `decide: merge #N? …`: mode none, or safe-only and a risky path
+#   3 decide #N      mailed herr-nilsson-<repo> `decide q<n>: merge #N? …`: mode none, or safe-only and a risky path
 #   4 verify #N      the PR, an issue it closes or its spec issue (branch spec/<n>-…) has needs-human, or just got it back:
 #                    run the verify round; nothing is queued, whatever the mode. A closed issue is read in its own repo;
 #                    <n> is looked up in the PR's repo, only when no closed issue has that number
@@ -158,10 +158,10 @@ fi
 if [ -n "$ask" ]; then
   name=$(tr '[:upper:]' '[:lower:]' <<<"${repo#*/}")
   title=$(jq -r .title <<<"$view") url=$(jq -r .url <<<"$view")
-  "$mail" send "herr-nilsson-$name" "decide: merge #$pr? $title $url: CI green, 0 unresolved threads; $ask" >/dev/null ||
+  id=$("$mail" send "herr-nilsson-$name" "decide: merge #$pr? $title $url: CI green, 0 unresolved threads; $ask") ||
     { echo "cannot mail herr-nilsson-$name" >&2; exit 2; }
   seen
-  echo "decide #$pr: asked herr-nilsson-$name ($ask); wait for the yes, nothing was queued"
+  echo "decide #$pr: asked herr-nilsson-$name as ${id##*$'\n'} ($ask); wait for the yes, nothing was queued"
   exit 3
 fi
 

@@ -101,7 +101,8 @@ test("a mail that names an id, an answer without one and other mail get no new i
 		"waiting q17: a card",
 		"from spec1-owner: progress: instruction i1 was half done",
 	]) {
-		const r = o.send(HN, "spec1-owner", text);
+		// A session says the last two.
+		const r = o.send(/^(waiting|from spec1)/.test(text) ? OWNER : HN, "spec1-owner", text);
 		assert.equal(r.status, 0, r.stderr);
 		assert.equal(r.stdout, "", text);
 		assert.equal(o.take("spec1-owner"), text);

@@ -245,7 +245,7 @@ var (
 	bgStarted = regexp.MustCompile(`^(?:Command running in background with ID: |Async agent launched[\s\S]*?\nagentId: )([A-Za-z0-9_-]+)`)
 	taskEnded = regexp.MustCompile(`<task-id>([^<]+)</task-id>`)
 	gateSaid  = regexp.MustCompile(`(?m)^(queued|held|waiting|decide|verify|not-ready) #(\d+): *(.*)`)
-	answered  = regexp.MustCompile(`(?m)(?:^|\bfrom [^:\n]+: *)decided:`)
+	answered  = regexp.MustCompile(`(?m)(?:^|\bfrom [^:\n]+: *)decided(?: q\d+)?:`)
 	fromMail  = regexp.MustCompile(`(?m)^\s*from [^:\n]+:`)
 )
 
