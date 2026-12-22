@@ -5,6 +5,10 @@
 - Owner: herdr agent `spec499-owner`, reports to `herr-nilsson-pibbi` with `/home/david/dotfiles/pi/.pi/agent/git/github.com/daveHylde/Pibbi/skills/pibbi/herr-nilsson/mail.sh send herr-nilsson-pibbi 'from spec499-owner: …'` (`decide:`, `waiting:`, `stuck:`, `done:`, `progress:` only).
 - Standing orders: `~/.pi/agent/herr-nilsson/daveHylde_Pibbi.orders.md`; read again before queueing a merge.
 
+## Kickoff (verbatim)
+
+/implement-spec 499 — started by the dispatcher for herr-nilsson-pibbi: first read the standing orders in /home/david/.pi/agent/herr-nilsson/daveHylde_Pibbi.orders.md if it exists (its rules bind you; read it again before you queue a merge), then run /home/david/dotfiles/pi/.pi/agent/git/github.com/daveHylde/Pibbi/skills/pibbi/herr-nilsson/mail.sh claim spec499-owner, your inbox; you report to herr-nilsson-pibbi with /home/david/dotfiles/pi/.pi/agent/git/github.com/daveHylde/Pibbi/skills/pibbi/herr-nilsson/mail.sh send herr-nilsson-pibbi from spec499-owner: …; decide: is for what herr-nilsson-pibbi can settle, a decision that is the user's you open yourself as a card (ask_user_question) in your own tab, mailing waiting: first; never notify the user. Past ~130k context Pibbi's inbox extension prompts you: hand off to a fresh session at your next natural stop (RESUME.md); a ticket subagent past it returns at its next natural stop with what is left, and a fresh one takes that over. Review once, with verify_gate: no review subagent per ticket or per fix
+
 ## Standing orders that shape the work
 
 - Night run from 22 December 2026: David away, open no card; `decide:` with a recommendation to herr-nilsson-pibbi. Merging authorized.
@@ -27,11 +31,19 @@
 
 - Done: #500
 - In progress: #501 (branch `501-unread-mail-first`)
-- In progress: #502 (branch `502-withdraw-a-question`)
+- Done: #502
+- In progress: #506 (branch `506-sequence-follows-code`)
+- In progress: #493 (branch `493-open-questions-by-id`)
 - Done: #503 (always-on rules budget raised from 5600 to 6000 B; name it in the PR body)
 - Done: #508
 - Done: #509
 
+## For the fix round after the review
+
+- A withdrawal should be refused when its id was never issued, or when the sender neither asked nor passed on the question: a mistyped id now withdraws someone else's question (mail.sh `withdraw`, #502).
+
 ## Next
 
-Merge each finished ticket, start the new frontier.
+1. Merge each finished ticket (`git merge --no-ff`, trailer `Ticket: #<n>`), tick it in PR #521, end its leftover runs, `wt remove -D` its worktree, mail `progress:`.
+2. Once #463 (PR #471) is on main: merge `origin/main` in, build #504, then #505. Nothing wakes this session for that (#527), so ask herr-nilsson to mail when it lands if only those two are left.
+3. Then: fix round notes above, full check through heavy, verify_gate with a held heavy slot, delete this file, rewrite the PR body (what changes on cards and wizards; rules budget 5600 → 6000 B; a herr-nilsson on old rules gets free text refused), CI, ready gate.

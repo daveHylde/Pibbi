@@ -82,8 +82,7 @@ function mailbox(name: string) {
 	fs.writeFileSync(path.join(box, "pane"), "w1:p1\n");
 	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PI_CODING_AGENT_DIR: state };
 	const send = (file: string, text: string) => fs.writeFileSync(path.join(box, "new", file), text);
-	// A message being handed over is renamed `<name>.held-<pid>`: it still waits.
-	return { env, send, waiting: () => fs.readdirSync(path.join(box, "new")).map((f) => f.replace(/\.held-\d+$/, "")) };
+	return { env, send, waiting: () => fs.readdirSync(path.join(box, "new")) };
 }
 
 for (const [how, options] of [["an interrupt", { abort: true }], ["the dequeue key", undefined]] as const) {
@@ -183,7 +182,7 @@ test("mail refused because another prompt started first is sent again, once", as
 	const s = await session(box.env, (pi) => pi.on("input", (e: any) => (slow && e.source === "extension" ? sleep(150) : undefined)));
 	box.send("1.msg", "from kid: one");
 	await sleep(50);
-	assert.deepEqual(box.waiting(), ["1.msg"], "taken before the session received it");
+	assert.deepEqual(box.waiting(), ["1.seen"], "removed before the session received it");
 	const run = s.session.prompt("user's own");
 	await sleep(200);
 	slow = false;

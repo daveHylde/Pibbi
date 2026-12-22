@@ -192,9 +192,9 @@ test("herr-nilsson only orchestrates and never blocks: long steps run in the bac
 	assert.match(HN("SKILL"), /`--body-file -`/);
 });
 
-test("herr-nilsson's mail is decide, waiting, stuck, progress and done from sessions, plus spec reports, the dispatcher's, the gate's and unowned train reports", () => {
+test("herr-nilsson's mail is decide, waiting, stuck, progress, withdraw and done from sessions, plus spec reports, the dispatcher's, the gate's and unowned train reports", () => {
 	const body = HN();
-	assert.match(HN("SKILL"), /From sessions, only `decide:` \(a question you can settle, with options and a recommendation\), `waiting:` \(something for the user: a card or steps in its tab, a verify round\).*`stuck:` .*`progress: <one line>` \(a ticket landed, its PR merged or its plan changed; no reply\) and `done:` \(`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …`/);
+	assert.match(HN("SKILL"), /From sessions, only `decide:` \(a question you can settle, with options and a recommendation\), `waiting:` \(something for the user: a card or steps in its tab, a verify round\).*`stuck:` .*`progress: <one line>` \(a ticket landed, its PR merged or its plan changed; no reply\), `withdraw q<n>:` \(a question it takes back\) and `done:` \(`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …`/);
 	assert.match(HN("SKILL"), /From the dispatcher, a failed start or restart/);
 	assert.match(HN("SKILL"), /From tingfinn, a problem of a tab or session \(Roll call\): `unaccounted tab …`, `tab … waits on the user …`, `not ready in Waiting on you …`, `idle …`, `agent gone …`, `finished …`, `stopped …`, `stuck …`, `undecided …`, `unread mail …`, and `incident: stalled …`/);
 	assert.doesNotMatch(body, /new agent <name> in <tab>/);
@@ -388,7 +388,7 @@ test("herr-nilsson acts on tingfinn's tab and session problems: asks the user on
 	assert.match(HN("SKILL"), /its `digest since …` \(From tingfinn\)/);
 	assert.match(HN("mail"), /`digest since <time>`, is no board message: .*For each item under `Did not move`, act now .* or record who or what it waits on: `upcoming add … --waits-for\|--after\|--gate`, .*`waiting add` when it is the user's/);
 	assert.match(HN("mail"), /Only what `In short` in SKILL\.md \(You delegate; you decide\) names goes to the user; the rest you settle/);
-	assert.match(HN("mail"), /herdr agent prompt <name> "From herr-nilsson-<repo>: you now report to herr-nilsson-<repo>\. First run <mail> claim <name>, your inbox; mail herr-nilsson only decide:, waiting:, stuck:, done: and progress: <one line> \(a ticket landed, its PR merged or its plan changed, nothing smaller\) with <mail> send herr-nilsson-<repo> 'from <name>: …'; where two instructions conflict the newest applies, else both, and if you had done part of the old one say so in a progress: mail; decide: is for what herr-nilsson can settle, and a decision that is the user's you open yourself as a card \(ask_user_question\) in your own tab, mailing waiting: first; never notify the user\. When your PR is ready, run <merge-train skill dir>\/ready-gate\.sh <pr> instead of merging/);
+	assert.match(HN("mail"), /herdr agent prompt <name> "From herr-nilsson-<repo>: you now report to herr-nilsson-<repo>\. First run <mail> claim <name>, your inbox; mail herr-nilsson only decide:, waiting:, stuck:, done: and progress: <one line> \(a ticket landed, its PR merged or its plan changed, nothing smaller\) with <mail> send herr-nilsson-<repo> 'from <name>: …'; where two instructions conflict the newest applies, else both, and if you had done part of the old one say so in a progress: mail; withdraw q<n>: <reason> takes back your question, and a withdrawn one has no answer, neither yes nor no; never close a question with keys sent to another pane; decide: is for what herr-nilsson can settle, and a decision that is the user's you open yourself as a card \(ask_user_question\) in your own tab, mailing waiting: first; never notify the user\. When your PR is ready, run <merge-train skill dir>\/ready-gate\.sh <pr> instead of merging/);
 	assert.match(HN("mail"), /Then add it to `adopted` \(`adopted add`: `name`, `tab`/);
 });
 
@@ -1211,4 +1211,11 @@ test("messages are few: a session is mailed only what it must act on, the user g
 	assert.match(HN("mail"), /`progress: …`\*\*: send no reply; note it for the next status/);
 	assert.match(prompt, /You may update your own spec's rows on the board.*and no others/);
 	assert.match(prompt, /mail a ticket subagent only for an answer it waits for/i);
+});
+
+test("the rules say a question is withdrawn by mail, never closed with keys sent to another session's pane (#502)", () => {
+	assert.match(HN("mail"), /Never close a question with keys sent to another session's pane .*withdraw it\./);
+	assert.match(fs.readFileSync(new URL("../prompts/implement-spec.md", import.meta.url), "utf8"), /`withdraw q17: <reason>` takes a question back, both ways.*Never close a question with keys sent to another session's pane\./);
+	for (const script of ["dispatch.sh", "takeover.sh"])
+		assert.match(fs.readFileSync(new URL(`../skills/pibbi/herr-nilsson/${script}`, import.meta.url), "utf8"), /keys sent to another pane never close one;/);
 });
