@@ -2825,6 +2825,11 @@ test("a verdict is NONE or a number after the last `FINDINGS:` label, on its lin
 		"Findings:\n1. a.ts:1 — bug",
 		"FINDINGS:\n\n2",
 		"FINDINGS: 2.5",
+		"Findings: none so far, next I will read b.ts",
+		"I will end with `FINDINGS: NONE` if nothing turns up.",
+		"I will end with `FINDINGS: NONE`",
+		"Findings: 0 so far",
+		"FINDINGS: NONE\nMy FINDINGS: line comes last",
 	];
 	for (const report of none) {
 		const h = await featHost(() => report);
@@ -2837,6 +2842,9 @@ test("a verdict is NONE or a number after the last `FINDINGS:` label, on its lin
 		["FINDINGS: NONE", "passed"],
 		["**FINDINGS:** `0`.", "passed"],
 		["findings: **none**", "passed"],
+		["**FINDINGS:** NONE", "passed"],
+		["FINDINGS: 2.", "problems found"],
+		["FINDINGS: 2 in the last round\nFINDINGS: NONE", "passed"],
 		["FINDINGS: **2**", "problems found"],
 		["- a.ts:1 — bug\nFINDINGS: 1\r\n", "problems found"],
 	]) {
@@ -2944,3 +2952,60 @@ test("a task_done round after a verify_gate round without a verdict keeps the ba
 	await h.verify("");
 	expect(h.spawned.length).toBe(spawns + 1);
 });
+
+for (const [who, run] of [
+	["verify_gate", async (h: Awaited<ReturnType<typeof gateHost>>) => void (await h.verifyGate())],
+	["/verify", async (h: Awaited<ReturnType<typeof gateHost>>) => void (await h.verify(""))],
+] as const) {
+	test(`${who} launches the reviewers a repo is still owed after a task_done round that another repo's check failed`, async () => {
+		const h = await featHost((type) => (type === "StandardsReviewer" ? "- a.ts:1 — bug\nFINDINGS: 1" : "still reading"), lines(200));
+		const other = await otherRepo(h, { check: "false" });
+		expect(await h.verifyGate()).toContain("round 1: problems found");
+		await other.write("b.ts", "2\n");
+		await h.taskDone();
+		expect(h.messages.at(-1)).toContain("problems found");
+		const spawns = h.spawned.length;
+		await run(h);
+		expect(h.spawned.length).toBeGreaterThan(spawns);
+	});
+}
+
+for (const [ending, breakIt] of [
+	[
+		"closed still failing by /verify",
+		async (h: Awaited<ReturnType<typeof gateHost>>) => {
+			await h.write("a.ts", "bad\n");
+			await h.taskDone();
+			await h.verify("");
+			expect(h.messages.at(-1)).toContain("task closed NOT VERIFIED");
+		},
+	],
+	[
+		"stopped at the 3-round cap",
+		async (h: Awaited<ReturnType<typeof gateHost>>) => {
+			for (let i = 1; i <= 3; i++) {
+				await h.write("a.ts", `bad ${i}\n`);
+				await h.taskDone();
+			}
+			expect(h.messages.at(-1)).toContain("stopping after 3 rounds");
+		},
+	],
+] as const) {
+	test(`work owed a verdict keeps its base when the task is ${ending}`, async () => {
+		const h = await gateHost({ check: "! grep -q bad a.ts" });
+		h.reply = () => "still reading";
+		await h.write("a.ts", "2\n");
+		await h.verify("");
+		const [base] = reviewedDiff(h, "CombinedReviewer");
+		await breakIt(h);
+		await h.newTask();
+		await h.write("a.ts", "3\n");
+		await h.taskDone();
+		expect(h.messages.at(-1)).toContain("passed");
+		h.reply = () => "FINDINGS: NONE";
+		const spawns = h.spawned.length;
+		await h.verify("");
+		expect(h.spawned.length).toBe(spawns + 1);
+		expect(reviewedDiff(h, "CombinedReviewer")[0]).toBe(base);
+	});
+}
