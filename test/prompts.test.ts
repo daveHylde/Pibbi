@@ -1219,3 +1219,23 @@ test("the rules say a question is withdrawn by mail, never closed with keys sent
 	for (const script of ["dispatch.sh", "takeover.sh"])
 		assert.match(fs.readFileSync(new URL(`../skills/pibbi/herr-nilsson/${script}`, import.meta.url), "utf8"), /keys sent to another pane never close one;/);
 });
+
+test("a needed sequence is a link with its reason, and live steps look at blockers and locks first (#506)", () => {
+	const body = prompts().get("implement-spec")!.body;
+	assert.match(body, /\*\*Sequence and live steps\.\*\* [^\n]*sets? it at once: a blocked-by link, as \*\*Comparing footprints\*\* sets one/);
+	assert.match(body, /An instruction may point to a link or merge order, never replaces it/);
+	assert.match(body, /Right before a step on a live system, not only when you start the ticket[^\n]*`gh issue view <ticket> --json blockedBy`[^\n]*`slots\.ts take <ticket>`/);
+});
+
+test("herr-nilsson changes a sequence only after asking where its reason came from (#506)", () => {
+	const work = HN("work");
+	assert.match(work, /\*\*Sequence\.\*\* Whoever sees that one piece of work must come before another sets it at once[^.]*with its reason beside it/);
+	assert.match(work, /ask the session the reason came from whether it still holds \(`instruction:`\)/);
+	assert.match(work, /withdraw every card and wizard open on the old basis/);
+	assert.match(work, /The new reason says what changed\./);
+	assert.match(work, /cannot be confirmed → the sequence stands\./);
+	assert.match(HN("SKILL"), /no issue or PR writing \(a blocked-by link and its reason excepted\)/);
+	assert.match(HN("SKILL"), /set or change a sequence/);
+	assert.match(HN("mail"), /may point to a blocked-by link or merge order, never sets one/);
+	assert.match(HN("orders"), /a merge order or hold without one is reported/);
+});
