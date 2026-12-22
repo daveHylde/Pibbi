@@ -56,11 +56,17 @@ func (s *prSet) forIssue(n int) int {
 		return 0
 	}
 	for _, p := range s.prs {
-		if slices.Contains(p.Closes, n) || hasNum(p.Title, n) || branchHas(p.HeadRefName, n) {
+		if worksOn(p, n) || hasNum(p.Title, n) {
 			return p.Number
 		}
 	}
 	return 0
+}
+
+// worksOn reports whether PR p closes #n or its branch names n. A title that
+// names #n is weaker: it may only mention it.
+func worksOn(p gh.OpenPR, n int) bool {
+	return n != 0 && (slices.Contains(p.Closes, n) || branchHas(p.HeadRefName, n))
 }
 
 // forBranch is the open PR from branch; 0 when none is.

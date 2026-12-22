@@ -368,3 +368,27 @@ func TestHoldsAreReadFromTheOrders(t *testing.T) {
 		t.Errorf("unreadable orders not said:\n%s", s)
 	}
 }
+
+// A session whose entry holds one PR also owns the others for its issue, but
+// not a PR that only mentions the issue in its title.
+func TestPROwnerOfStackedPRs(t *testing.T) {
+	m := &Model{}
+	m.ov.doc = &nilsson.Doc{
+		Kids:   []nilsson.Kid{{Name: "spec2969-owner", Issue: 2969, Branch: "spec/2969-roles", PR: 3284}, {Name: "no-issue", PR: 1}},
+		Owners: map[int]string{3350: "spec7-owner"},
+	}
+	m.ov.prs = []gh.OpenPR{
+		{Number: 3284, HeadRefName: "spec/2969-roles"},
+		{Number: 3343, HeadRefName: "feat/2969-end-old-login", IsDraft: true},
+		{Number: 3344, HeadRefName: "feat/2969-drop-backend-1", IsDraft: true},
+		{Number: 3345, HeadRefName: "other", Closes: []int{2969}},
+		{Number: 3350, HeadRefName: "feat/2969-taken-over"},
+		{Number: 3351, HeadRefName: "docs/notes", Title: "Notes after #2969"},
+	}
+	ps := m.prSet()
+	for i, want := range []string{"spec2969-owner", "spec2969-owner", "spec2969-owner", "spec2969-owner", "spec7-owner", ""} {
+		if got := m.prSession(m.ov.prs[i], ps); got != want {
+			t.Errorf("#%d: owner %q, want %q", m.ov.prs[i].Number, got, want)
+		}
+	}
+}

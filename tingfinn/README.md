@@ -159,6 +159,7 @@ ones go on the `plan`.
   before it merges, and the merge train pulls it if queued), `queued`, `CI …`, `behind`, `CI ✓` or `ready`; `#<n>`
   alone when it is not open, `—` with none. Done tabs (herdr `done`, or a finished session) are dimmed at the bottom.
   A left-over PR reads its title, PR, and author and `owner <who>`: its `owners` entry, an adopted session listing it,
+  a session whose branch it comes from or whose issue it closes or names in its branch (stacked drafts too),
   `waiting on you` (a waiting item names it), `verification` (labelled `needs-human`) or `merge train` (queued). A PR
   with none of these is **dangling**: a red `!` and `dangling: no owner`. Nothing should dangle; herr-nilsson raises
   every one with you. Missing when nothing is off the board.

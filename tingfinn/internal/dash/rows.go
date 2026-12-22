@@ -336,7 +336,7 @@ func (m *Model) ovSetErr(key string, err error) {
 // prSession names the session (or herr-nilsson) that owns open PR p on the
 // board files, finished or not: the sessions file's kid listing it, its owners
 // entry, an adopted session listing it, a session working on its branch or
-// issue, herr-nilsson by name in owners. "" when none does.
+// issue (also one with another PR on its entry), herr-nilsson by name in owners. "" when none does.
 func (m *Model) prSession(p gh.OpenPR, ps *prSet) string {
 	d := m.ov.doc
 	if d == nil {
@@ -358,6 +358,8 @@ func (m *Model) prSession(p gh.OpenPR, ps *prSet) string {
 		kid(func(k nilsson.Kid) bool {
 			return k.PR == 0 && (k.Branch != "" && k.Branch == p.HeadRefName || ps.forIssue(k.Issue) == p.Number)
 		}),
+		// A session may have more PRs than the one on its entry, stacked drafts say.
+		kid(func(k nilsson.Kid) bool { return worksOn(p, k.Issue) }),
 	} {
 		if who != "" && who != "herr-nilsson" {
 			return who
