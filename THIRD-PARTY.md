@@ -368,7 +368,7 @@ mislead the model. The commit is on main past the release
 because v1.3.2 predates skills Pibbi already shipped (`perfect-docs`,
 `software-factory`); the drift check still compares the release.
 
-Two patches change his files. One for wizard mode (`extensions/wizard/`, which replaces his generated scripts):
+Five patches change his files. One for wizard mode (`extensions/wizard/`, which replaces his generated scripts):
 
 - `skills/engineering/wizard/`: `SKILL.md` and `openai.yaml` rewritten for wizard mode, `template.sh` deleted.
 - `skills/engineering/ask-matt/SKILL.md`: its `/wizard` line.
@@ -377,6 +377,34 @@ Two patches change his files. One for wizard mode (`extensions/wizard/`, which r
 One for the `Implementer` agent type (`agents/Implementer.md`):
 
 - `skills/engineering/implement-spec/SKILL.md`: the line that dispatches implementer subagents as `Implementer`.
+
+One for harnesses with no Skill tool, Pi among them: where his text says to call
+it, ours says to read and follow the named skill's `SKILL.md` by a path relative
+to the naming skill, and a dispatched subagent is given the absolute path (the two
+handoff skills ask for each suggested skill's name and absolute path, `wayfinder`'s
+map notes for each skill's relative one, since the map is shared between machines):
+
+- `skills/engineering/`: the `SKILL.md` of `grill-with-docs`, `implement`,
+  `implement-spec`, `improve-codebase-architecture`, `retro`, `tdd`, `triage` and
+  `wayfinder`.
+- `skills/productivity/`: the `SKILL.md` of `grill-me` and `handoff`.
+- `skills/in-progress/`: the `SKILL.md` of the `*-handoff` skill and
+  `setup-ts-deep-modules`, and `chief-of-staff`, whose paths to the engineering
+  skills were broken.
+
+One for a leaner system prompt:
+
+- `skills/engineering/prototype/SKILL.md`: `disable-model-invocation: true`, so it
+  is left out of the skill index: the user runs `/prototype`, and `wayfinder`
+  reads its `SKILL.md`.
+- `skills/engineering/README.md`: `prototype`'s line moved from Model-invoked to
+  User-invoked.
+
+One for ADR numbers, since parallel specs took the same one:
+
+- `skills/engineering/domain-modeling/ADR-FORMAT.md`: § Numbering keeps the
+  number provisional until merge, renumbers when the main branch has taken it,
+  and asks a repo with ADRs to check for duplicates.
 
 The rest of Pibbi's delta lives in:
 
@@ -398,6 +426,15 @@ On an upstream release, re-vendor the four suites into a fresh, empty clone
 and record the new commit:
 
 ```bash
+patched=(   # every file or folder a patch above changes
+	skills/engineering/README.md
+	skills/engineering/{ask-matt,grill-with-docs,implement,implement-spec}/SKILL.md
+	skills/engineering/{improve-codebase-architecture,prototype,retro,tdd,triage,wayfinder}/SKILL.md
+	skills/engineering/domain-modeling/ADR-FORMAT.md
+	skills/engineering/wizard
+	skills/productivity/{grill-me,handoff}/SKILL.md
+	skills/in-progress/{chief-of-staff,*-handoff,setup-ts-deep-modules}/SKILL.md
+)
 mp=$(mktemp -d)/mp-skills
 git clone https://github.com/mattpocock/skills "$mp"
 git -C "$mp" rev-parse HEAD                    # → CHANGELOG entry, this file
@@ -406,18 +443,20 @@ git -C "$mp" archive HEAD \
 	skills/engineering skills/productivity skills/misc skills/in-progress |
 	tar -x -C skills --strip-components=1
 cp "$mp/LICENSE" skills/LICENSE
-git -C "$mp" diff <old commit> HEAD -- skills/engineering/wizard skills/engineering/ask-matt/SKILL.md skills/engineering/README.md skills/engineering/implement-spec/SKILL.md   # upstream's changes to the patched files: fold them in by hand
-git checkout -- skills/engineering/wizard skills/engineering/ask-matt/SKILL.md skills/engineering/README.md
-git checkout -- skills/engineering/implement-spec/SKILL.md
+git -C "$mp" diff <old commit> HEAD -- "${patched[@]}"   # upstream's changes to the patched files: fold them in by hand
+git checkout -- "${patched[@]}"
 rm -f skills/engineering/wizard/template.sh
 diff -r -x deprecated -x pibbi "$mp/skills" skills   # only LICENSE and the patched files
 npm run smoke                                  # every skill and wrapper must load
-bun run typecheck && bun run test              # wrapper descriptions, no Pibbi in his folders
+bun run typecheck && bun run test              # wrapper descriptions, no Pibbi in his folders, no Skill tool
 ```
 
 `skills/pibbi/` is untouched by the `rm -rf`. If a test flags a wrapper (a
 description that changed, a renamed skill, a step it names that is gone), fix
-the wrapper, never his file. Update the commit above and the CHANGELOG entry in
+the wrapper, never his file. `test/skill-refs.test.ts` fails on a Skill tool
+mention upstream adds or brings back, and on a `SKILL.md` path that no longer
+resolves: patch his file the same way and add it to `patched` and the list above.
+Update the commit above and the CHANGELOG entry in
 the same commit, so shipped skills never drift silently.
 
 ## Packages absorbed in Pibbi 2.0

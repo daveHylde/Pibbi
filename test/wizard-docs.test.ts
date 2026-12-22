@@ -1,5 +1,6 @@
 /** The docs match wizard mode (#371): no text sends an agent to write a standalone wizard script. */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,7 +68,12 @@ test("the wizard skill says when to start a wizard, the plan and step rules, and
 test("the vendored skills patched for wizard mode are recorded, and a refresh does not bring the template back", () => {
 	const notes = read("THIRD-PARTY.md");
 	for (const file of ["skills/engineering/wizard/", "skills/engineering/ask-matt/SKILL.md", "skills/engineering/README.md"]) assert.ok(notes.includes(`\`${file}\``), `${file} is not in the patch notes`);
-	assert.match(notes, /^git checkout -- skills\/engineering\/wizard skills\/engineering\/ask-matt\/SKILL\.md skills\/engineering\/README\.md$/m);
+	// the refresh restores what it lists in `patched`: expand the list as the shell does
+	const array = /^patched=\([^\n]*\n[\s\S]*?^\)$/m.exec(notes)?.[0];
+	assert.ok(array, "the refresh has no `patched` list");
+	const patched = execFileSync("bash", ["-c", `${array}\nprintf '%s\\n' "\${patched[@]}"`], { cwd: ROOT, encoding: "utf8" }).split("\n");
+	for (const file of ["skills/engineering/wizard", "skills/engineering/ask-matt/SKILL.md", "skills/engineering/README.md"]) assert.ok(patched.includes(file), `a refresh does not restore ${file}`);
+	assert.match(notes, /tar -x -C skills[\s\S]*^git checkout -- "\$\{patched\[@\]\}"$/m);
 	assert.match(notes, /^rm -f skills\/engineering\/wizard\/template\.sh$/m);
 });
 

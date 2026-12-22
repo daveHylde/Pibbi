@@ -456,6 +456,8 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 	assert.equal(frontmatter(path.join(PACKAGE_ROOT, "prompts", "implement-spec.md"))["argument-hint"], "<spec>");
 	assert.match(prompt.body, /`spec\/<n>-<slug>`[^\n]*from `origin\/main`[^\n]*own worktree[^\n]*based on the integration branch/);
 	assert.match(prompt.body, /check which tickets are already merged, and pick up at the frontier/);
+	// The board's `done` counts a landed ticket by its tick.
+	assert.match(prompt.body, /At each ticket's merge, tick its line \(`- \[x\] #<ticket-n> …`\) in the spec PR's body, and keep those lines when rewriting it/);
 	// Manifest and config tickets get a lasting invariant test, not a /tmp script that dies with the session.
 	assert.match(prompt.body, /commit the failing check before the change[^\n]*manifests and config[^\n]*invariant test in the repo's own suite[^\n]*never a throwaway script/);
 	// verify_gate replaces Matt's code-review step, named not numbered, and its report replaces code-review's on the PR.
@@ -1027,7 +1029,7 @@ test("/retro has a note mode and a user-only flush (the default, this repo or al
 	assert.match(note, /project64=<base64 of the repo folder name> -->`[^\n]*without `project64` is global/);
 	assert.match(note, /whose `created` or `last` is today, and run `memory_search` \(target `failure`\) for each snag/);
 	assert.match(flush, /\*\*Failure memory\.\*\*[^\n]*whose `last` is after their repo's cutoff[^\n]*becomes a note/);
-	// Matt's skill supplies the lens, not the steps: it stays verbatim.
+	// Matt's skill supplies the lens, not the steps: only its pointer to writing-for-agents is patched.
 	assert.match(body, /neither mode follows its Steps/);
 });
 
@@ -1049,7 +1051,7 @@ test("Matt's suite folders hold no Pibbi skill and no Pibbi text", () => {
 			if (fs.statSync(full).isFile() && /pibbi/i.test(fs.readFileSync(full, "utf8"))) found.push(`${suite}/${file}: names Pibbi`);
 		}
 	}
-	assert.deepEqual(found, [], "Matt's folders must be his release verbatim");
+	assert.deepEqual(found, [], "Matt's folders must hold only his release and the patches THIRD-PARTY.md lists");
 });
 
 test("standards reviewers name code left without callers for deletion", () => {

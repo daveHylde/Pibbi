@@ -27,7 +27,9 @@ The code says _what_ the app does, and stays the source of truth for it. An ADR 
 
 ## Numbering
 
-Scan `docs/adr/` for the highest existing number and increment by one.
+Take the highest existing number in that ADR directory (`docs/adr/`, or a context's own) and add one. While the plan is being grilled or specified, that number is provisional; it is final only at merge. On every rebase onto, or merge of, the main branch, look again. If another ADR there has taken the number, renumber yours to the next free one: the file name, the title if it carries the number, and every reference to it (other ADRs, glossary, code comments, spec, tickets, PR). An ADR already on the main branch never gives way.
+
+A repo with ADRs should have its normal check fail when two files in one ADR directory share a number. Where that check is missing, add it along with the ADR.
 
 ## When to offer an ADR
 
