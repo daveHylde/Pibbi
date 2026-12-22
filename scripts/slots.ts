@@ -29,7 +29,7 @@ import { locked } from "./lock.ts";
 import { main as namedLocks } from "./named-locks.ts";
 import { originRepo, main as workOrder } from "./work-order.ts";
 
-export { heldLocks, takeLocks } from "./named-locks.ts";
+export { heldLocks, takeLocks, unlock } from "./named-locks.ts";
 
 export interface Machine {
 	spec: number;
@@ -61,7 +61,7 @@ type Env = NodeJS.ProcessEnv;
 const DEFAULTS: Machine = { spec: 5, agent: 12, heavy: 2, unfinishedSpecs: 10 };
 const FULL = 3;
 const USAGE =
-	"usage: slots.ts status [--json] | claim|release <spec|agent> --pid <n> --id <s> | order [--json] | next|unnext <issue> | take <ticket>, these four with [--repo <owner/name>]";
+	"usage: slots.ts status [--json] | claim|release <spec|agent> --pid <n> --id <s> | order [--json] | next|unnext <issue> | take <ticket> | locks [--json] | unlock <lock>, order to take with [--repo <owner/name>]";
 
 export function machine(env: Env = process.env): Machine {
 	const file = env.SLOTS_MACHINE_FILE || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "slots", `${hostname()}.json`);
@@ -176,7 +176,7 @@ export function status(env: Env = process.env): Status {
 function main(args: string[]): number {
 	const [command, ...rest] = args;
 	if (command === "order" || command === "next" || command === "unnext") return workOrder(args);
-	if (command === "take") return namedLocks(args, originRepo);
+	if (command === "take" || command === "locks" || command === "unlock") return namedLocks(args, originRepo);
 	if (command === "status" && (rest.length === 0 || (rest.length === 1 && rest[0] === "--json"))) {
 		const s = status();
 		if (rest.length) console.log(JSON.stringify(s));

@@ -7,7 +7,12 @@
  *
  * Who holds what is in `${XDG_STATE_HOME:-~/.local/state}/slots/locks.json`, changed only under its flock. A hold does
  * not follow a process.
+ *
+ * A spec holds its locks until its pull request (head `spec/<n>-…`, of this repo) is merged or closed after they were
+ * taken, or its issue is closed while no such pull request is open. That is looked up on GitHub whenever the locks are
+ * read, and a read that fails releases nothing. `unlock` releases one by hand.
  */
+import { spawnSync } from "node:child_process";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -46,8 +51,58 @@ function change<T>(edit: (store: Store) => { store: Store; result: T }): T {
 	});
 }
 
+function gh<T>(args: string[]): T {
+	const run = spawnSync("gh", args, { encoding: "utf8", timeout: 60_000 });
+	if (run.status !== 0) throw new Error(run.error?.message ?? run.stderr.trim());
+	return JSON.parse(run.stdout) as T;
+}
+
+type Pr = { headRefName: string; state: string; closedAt: string | null; isCrossRepository: boolean };
+
+/** Whether the spec is over for a lock taken at `since`; throws when GitHub does not say. */
+function finished({ repo, number }: Spec, since: string): boolean {
+	const head = `spec/${number}-`;
+	const fields = "headRefName,state,closedAt,isCrossRepository";
+	const all = gh<Pr[]>(["pr", "list", "--repo", repo, "--state", "all", "--search", `head:${head}`, "--limit", "100", "--json", fields]);
+	if (all.length >= 100) throw new Error("partial: too many pull requests");
+	const own = all.filter((pr) => !pr.isCrossRepository && pr.headRefName.startsWith(head));
+	if (own.some((pr) => pr.state === "OPEN")) return false;
+	// One closed before the lock was taken is an earlier round's.
+	if (own.some((pr) => pr.closedAt && Date.parse(pr.closedAt) >= Date.parse(since))) return true;
+	return gh<{ state: string }>(["issue", "view", String(number), "--repo", repo, "--json", "state"]).state === "CLOSED";
+}
+
+/** The locks held now, those of finished specs released first. */
 export function heldLocks(): Lock[] {
-	return read().holds;
+	const holds = read().holds;
+	const over = holds.filter((hold, at) => {
+		const spec = { repo: hold.repo, number: hold.spec };
+		if (holds.findIndex((h) => ofSpec(h, spec)) !== at) return false; // one look per spec
+		const since = holds.filter((h) => ofSpec(h, spec)).map((h) => h.since).sort()[0];
+		try {
+			return finished(spec, since);
+		} catch (error) {
+			console.error(`locks: ${hold.repo}#${hold.spec} keeps its locks: ${(error as Error).message}`);
+			return false;
+		}
+	});
+	if (!over.length) return holds;
+	// A hold taken again since the look has a later time, and stays.
+	const gone = (h: Lock) =>
+		over.some((o) => ofSpec(h, { repo: o.repo, number: o.spec })) && holds.some((seen) => seen.lock === h.lock && seen.since === h.since);
+	return change((store) => {
+		const kept = store.holds.filter((h) => !gone(h));
+		return { store: { ...store, holds: kept }, result: kept };
+	});
+}
+
+/** Releases one lock by hand, whoever holds it; the holds it dropped. */
+export function unlock(name: string): Lock[] {
+	const lock = name.replace(/^lock:/i, "").toLowerCase();
+	return change((store) => ({
+		store: { ...store, holds: store.holds.filter((h) => h.lock !== lock) },
+		result: store.holds.filter((h) => h.lock === lock),
+	}));
 }
 
 /** What the repo's open issue `ticket` needs: its own locks, and all its spec's. */
@@ -78,6 +133,7 @@ function needs(repo: string, ticket: number) {
 export function takeLocks(repo: string, ticket: number, now = new Date()): Take {
 	const need = needs(repo, ticket);
 	const { spec } = need;
+	heldLocks();
 	return change<Take>((store) => {
 		const mine = new Set(store.holds.filter((h) => ofSpec(h, spec)).map((h) => h.lock));
 		if (need.ticket.every((lock) => mine.has(lock))) {
@@ -91,18 +147,35 @@ export function takeLocks(repo: string, ticket: number, now = new Date()): Take 
 	});
 }
 
-const USAGE = "usage: slots.ts take <ticket> [--repo <owner/name>]";
+const USAGE = "usage: slots.ts take <ticket> [--repo <owner/name>] | locks [--json] | unlock <lock>";
 
 /** The command; its exit code. */
 export function main(args: string[], repoHere: () => string): number {
 	const rest = [...args];
 	const at = rest.indexOf("--repo");
 	const named = at < 0 ? undefined : rest.splice(at, 2)[1];
-	const [command, target, ...extra] = rest;
+	const json = rest.includes("--json");
+	const [command, target, ...extra] = rest.filter((a) => a !== "--json");
 	const issue = Number(/^#?([1-9]\d*)$/.exec(target ?? "")?.[1]);
-	if (command !== "take" || !(issue > 0) || extra.length || (at >= 0 && !/^[\w.-]+\/[\w.-]+$/.test(named ?? ""))) {
+	const usable = {
+		take: issue > 0 && !json,
+		locks: target === undefined,
+		unlock: target !== undefined && !json,
+	}[command ?? ""];
+	if (!usable || extra.length || (at >= 0 && !/^[\w.-]+\/[\w.-]+$/.test(named ?? ""))) {
 		console.error(USAGE);
 		return 2;
+	}
+	if (command === "locks") {
+		const held = heldLocks();
+		if (json) console.log(JSON.stringify(held));
+		else for (const h of held) console.log(`${h.lock} held by ${h.repo}#${h.spec} since ${h.since}`);
+		return 0;
+	}
+	if (command === "unlock") {
+		const dropped = unlock(target);
+		console.log(dropped.length ? dropped.map((h) => `lock ${h.lock} released from ${h.repo}#${h.spec}`).join("\n") : `lock ${target} is not held`);
+		return 0;
 	}
 	const result = takeLocks(named ?? repoHere(), issue);
 	const spec = `${result.spec.repo}#${result.spec.number}`;

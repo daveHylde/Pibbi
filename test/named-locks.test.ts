@@ -128,13 +128,15 @@ test("a lock is held, with no session, until the spec's pull request is merged o
 	assert.equal(holders().length, 2);
 	with_([{ headRefName: "spec/10-x", state: "OPEN" }], "CLOSED");
 	assert.equal(holders().length, 2);
-	// Merged, but GitHub does not answer in full.
+	// Merged, but GitHub does not answer for the pull requests; then none, a closed issue, and no answer for the issue.
 	with_([{ headRefName: "spec/10-x", state: "MERGED", closedAt: at(5).toISOString() }], "CLOSED");
-	for (const command of ["pr", "issue"] as const) {
-		failing(command);
-		assert.equal(holders().length, 2);
-		failing(command, false);
-	}
+	failing("pr");
+	assert.equal(holders().length, 2);
+	failing("pr", false);
+	with_([], "CLOSED");
+	failing("issue");
+	assert.equal(holders().length, 2);
+	failing("issue", false);
 	assert.deepEqual(holders(), []);
 });
 
