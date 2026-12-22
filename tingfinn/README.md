@@ -290,7 +290,8 @@ line for each item of the board (sessions, `plan`, `upcoming`, `waiting`; one is
   or a changed wait. Being busy is not moving.
 - `Did not move`: nothing recorded says what it waits on, how long it has stood still, and why when code can tell; else
   `not known`. A session at work counts after an hour with no commit or PR change.
-- `At work or waiting`: what the rest waits on: CI, the train, a hold, a pause, capacity, the user, its `upcoming` entry.
+- `At work or waiting`: what the rest waits on: CI, the train, a `plan` item's open blocking issue (`waits on #n`, read
+  with the priority board), a hold, a pause, capacity, the user, its `upcoming` entry.
 - `Mailed separately`: a problem above, named only.
 
 None is sent when nothing moved and nothing is due under `Did not move`. An item that stays there is told in full each
@@ -313,7 +314,7 @@ machine whose logs cannot be read.
 | `enter` / `l` | Focus the row's herdr tab (one on another machine: says where); a row with no session tab does nothing |
 | `e` | Enqueue the PR: runs the merge-train skill's `ready-gate.sh --yes <N>` (beside `--train`'s script), your yes overriding the merge mode and a `- hold:`, and shows its outcome line (`queued`, `not-ready` with what is missing, `verify`) |
 | `x` | Dequeue the PR: turns auto-merge off (`gh pr merge <N> --disable-auto`), then sends `user: pulled #N off the train (auto-merge off); it is back with you` to the PR's owner |
-| `a` | Answer the waiting item: sends `user answers ▶ <tab>: <what>` and your answer to the session in the item's tab, when the board has one there, and to herr-nilsson (his copy's first line then ends `(also sent to <session>)`). A card still open in that tab takes no mail: the session reads it once the card is answered or closed |
+| `a` | Answer the waiting item: sends `user answers ▶ <tab>: <what>` and your answer to the session in the item's tab, when the board has one there, and to herr-nilsson (his copy's first line then ends `(also sent to <session>)`). A card still open in that tab takes no mail: the session reads it once the card is answered or closed. A session that cannot be reached does not lose the answer: herr-nilsson's copy says it did NOT get it, and so does the status line. When only herr-nilsson cannot be reached, the status line says so. When nobody gets it, the box comes back with your text |
 | `i` | Show the waiting item in full: action, full text, urgency and what it means, tab, task with its title, PR, what it unblocks, how long it waited, its mail; `↑` `↓` scroll it when it is taller than the pane, any other key closes it |
 | `w` | Write to herr-nilsson in the input field (below) |
 | `M` | Message herr-nilsson about the selected row from a box that takes several lines (`ctrl+s` sends): sent and kept as the input field does it; a failed send leaves the box open |
