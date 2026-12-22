@@ -20,7 +20,8 @@
  * to re-read its skill and the ledger. In any other pane, an implementation session (its branch holds a kickoff naming
  * herr-nilsson, `started by [the dispatcher for] herr-nilsson-<repo>`) gets one short reminder to re-read what its
  * kickoff names and its worktree's RESUME.md; every other session gets none. Reminders are delivered with the mail once
- * idle and kept until received. An idle pane is otherwise woken only by mail and that reminder.
+ * idle and kept until received: a session starting with no user message after its last compaction sets them again. An
+ * idle pane is otherwise woken only by mail and that reminder.
  *
  * No handoff at a context size: every session compacts (context-nudge.ts).
  */
@@ -177,8 +178,19 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 		remove(carried.get(event.message.toolCallId) ?? []);
 		carried.delete(event.message.toolCallId);
 	});
+	const remind = (branch: unknown[]) => {
+		if (!pane) return;
+		reminders = mailboxesFor(root, pane)
+			.map((dir) => roleReminder(path.basename(dir), env))
+			.filter((r): r is string => r !== undefined);
+		if (!reminders.length && isImplementation(branch)) reminders = [WORKER_REMINDER];
+	};
 	pi.on("session_start", (_e, ctx) => {
 		if (!pane || !ctx.hasUI || timer) return;
+		// A restart loses a reminder not yet received: a user message after the last compaction shows it arrived.
+		const branch: any[] = ctx.sessionManager.getBranch();
+		const compacted = branch.findLastIndex((e) => e.type === "compaction");
+		if (compacted >= 0 && !branch.slice(compacted + 1).some((e) => e.message?.role === "user")) remind(branch);
 		timer = setInterval(() => {
 			// Never queue in a busy session: pi puts its queue in the input field on an interrupt (#461).
 			if (sending || !ctx.isIdle() || ctx.hasPendingMessages()) return;
@@ -199,11 +211,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	// restart-quit is about to quit pi: mail taken now would die with it, so it waits for the next process.
 	pi.events.on("pibbi:quitting", () => clearInterval(timer));
 	pi.on("session_compact", (_e, ctx) => {
-		if (!pane || !timer) return;
-		reminders = mailboxesFor(root, pane)
-			.map((dir) => roleReminder(path.basename(dir), env))
-			.filter((r): r is string => r !== undefined);
-		if (!reminders.length && isImplementation(ctx.sessionManager.getBranch())) reminders = [WORKER_REMINDER];
+		if (timer) remind(ctx.sessionManager.getBranch());
 	});
 	pi.on("agent_settled", () => {
 		carried.clear(); // a result the run never recorded leaves its mail for the idle delivery

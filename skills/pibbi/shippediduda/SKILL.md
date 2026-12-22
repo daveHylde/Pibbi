@@ -76,7 +76,7 @@ Report what you linked, or that you found none.
 
 Conventional subject, PR reference where it fits. The body says what changed and why, not which files. One commit per coherent change; unrelated refactors go elsewhere.
 
-Shipping to `<default>` finishes the work: delete every resume or handoff doc it left under `docs/wip/` in this commit (`git ls-files docs/wip`), and the doc `handoff_session` committed at the repo's `pibbi.handoff.path`, or one a session moved into the branch from the default branch (there named `<name>-<id>`: the configured file name plus part of a session ID).
+Shipping to `<default>` finishes the work: delete every resume or handoff doc it left under `docs/wip/` in this commit (`git ls-files docs/wip`), and the doc `handoff_session` committed at the repo's `pibbi.handoff.path`, or one a session moved into the branch from the default branch.
 
 ## 7. Push and open or update the PR
 
