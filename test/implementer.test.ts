@@ -168,7 +168,7 @@ const WORKFLOW_CALL = workflowCall();
  * Run one `pi -p` whose main model makes `calls`, a ticket dispatch without `model`; return the models each side asked
  * for and everything the main session was told.
  */
-async function realDispatch(tiers: Record<string, unknown>, calls: readonly (readonly [string, unknown])[] = AGENT_CALL) {
+async function realDispatch(tiers: Record<string, unknown>, calls: readonly (readonly [string, unknown])[] = AGENT_CALL, extraEnv: NodeJS.ProcessEnv = {}) {
 	const seen = { main: "", child: "", told: "" };
 	const server = createServer((req, res) => {
 		let raw = "";
@@ -232,6 +232,7 @@ async function realDispatch(tiers: Record<string, unknown>, calls: readonly (rea
 			PI_SKIP_VERSION_CHECK: "1",
 			SLIM_SYNC_RUN: "1",
 			SLIM_BASELINE: join(agentDir, "baseline.json"),
+			...extraEnv,
 		},
 		timeout: 90_000,
 		killSignal: "SIGKILL",
@@ -267,4 +268,14 @@ for (const [route, calls] of [["the Agent tool", AGENT_CALL], ["a SubagentWorkfl
 test("in a real pi, a script's explicit model is kept, also when it is the session's own", async () => {
 	const seen = await realDispatch({ standard: { model: "mid" } }, workflowCall(', model: "fake/main"'));
 	expect(models(seen)).toEqual({ main: "main", child: "main" });
+});
+
+test("in a real pi, on a machine with one agent slot a workflow's child gets it and the session is told the result", async () => {
+	const dir = tmpDir("one-slot-");
+	const machine = join(dir, "machine.json");
+	writeFileSync(machine, JSON.stringify({ spec: 1, agent: 1, heavy: 1, unfinishedSpecs: 1 }));
+	const env = { SLOTS_MACHINE_FILE: machine, SLOTS_HEAVY_DIR: dir, XDG_STATE_HOME: join(dir, "state") };
+	const seen = await realDispatch({ standard: { model: "mid" } }, WORKFLOW_CALL, env);
+	expect(seen.child).toBe("mid");
+	expect(seen.told).toContain('Workflow \\"t\\" completed');
 });
