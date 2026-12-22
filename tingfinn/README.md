@@ -137,8 +137,8 @@ ones go on the `plan`.
 - **Priority board**: the repo's project board, the work we agreed on, with each session, PR and wait tied to its
   issue. The board is the repo's lowest-numbered open linked GitHub project (`--project <n>` picks another), read
   through the `forge.Board` interface (`internal/forge`) so a Gitea backend can replace GitHub. Its open issues with
-  no parent on the board are grouped by their **Priority** issue field, `Urgent`, `High`, `Medium`, `Low`, any other
-  value, then `No priority`, each group headed `<level> · <count>`. Each issue is one line, never wrapped, in columns
+  no parent on the board are grouped by their **Priority**, the issue field, else the project's
+  single-select field named `Priority`: `Urgent`, `High`, `Medium`, `Low`, any other value, then `No priority`, each group headed `<level> · <count>`. Each issue is one line, never wrapped, in columns
   under `done`, `session` and `PR` headings: `#<n>` in the accent and its title bold (its `upcoming` item's `short`
   when it has one; cut to its column, which gets the room the other columns leave, up to 46 cells); its sub-issue
   progress as `done/total` in purple (`20/33`); its session: its agent's herdr state mark (as below, done `✓`), its tab
@@ -456,7 +456,7 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   references (issues, tickets) in parentheses at the end, which the screen's Upcoming leaves out. The dispatcher starts an item by the
   last `(#<n>)` in it, the spec or ticket (`(#<n>, parallel with #<m>)` reads as `#<n>`), once no session in the sessions file has that `issue` and no `spec/<n>-…`
   PR has merged and no open issue blocks it (`blocked_by`; the dispatcher log names the blockers). Where the repo's
-  issues have a Priority field, the issue also needs one, its own or its parent spec's: without it the dispatcher
+  issues have a Priority issue field (the dispatcher does not read a project field), the issue also needs one, its own or its parent spec's: without it the dispatcher
   skips the item and mails herr-nilsson once (kept in `<owner_repo>.unprioritized.json` beside the decisions file). An
   item with no `(#<n>)` is never started. An item stays on `plan` until herr-nilsson drops it.
   `short` (optional, 1-3 words) names the session's tab, `#<n> <short>`; without it the tab takes the first 3 words of
