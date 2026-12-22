@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -190,4 +190,39 @@ test("a claim for a process that does not run, a heavy slot or without its flags
 		assert.match(r.stderr, /usage: slots\.ts/, args.join(" "));
 		assert.equal(r.status, 2, args.join(" "));
 	}
+});
+
+/** A heavy job in slot `n`: it holds the lock file as dotfiles' heavy does, or shared, as another counter would. */
+async function job(t: { after(fn: () => void): void }, dir: string, n: number, mode = "-x") {
+	const file = join(dir, `slot.${n}`);
+	writeFileSync(file, "");
+	const child = spawn("bash", ["-c", 'exec 9<"$1"; flock "$2" 9; echo up; exec sleep 60', "job", file, mode], { stdio: ["ignore", "pipe", "inherit"] });
+	t.after(() => child.kill("SIGKILL"));
+	await once(child.stdout, "data");
+	return child;
+}
+
+test("status counts the busy heavy slots among the machine's number, from heavy's lock files", async (t) => {
+	const m = machine(ONE);
+	const dir = m.env.SLOTS_HEAVY_DIR;
+	assert.deepEqual(m.status().heavy, { used: 0, total: 2 }, "no lock file yet");
+	const first = await job(t, dir, 1);
+	await job(t, dir, 3); // beyond the machine's 2
+	assert.deepEqual(m.status().heavy, { used: 1, total: 2 });
+	await job(t, dir, 2, "-s"); // only a count, so no job
+	assert.deepEqual(m.status().heavy, { used: 1, total: 2 });
+	first.kill("SIGKILL");
+	await once(first, "exit");
+	assert.deepEqual(m.status().heavy, { used: 0, total: 2 });
+	assert.equal(spawnSync("flock", ["-n", join(dir, "slot.1"), "true"]).status, 0, "counting keeps no lock");
+});
+
+test("a heavy lock file that cannot be read is an error, not a free slot", () => {
+	const m = machine(ONE);
+	const file = join(m.env.SLOTS_HEAVY_DIR, "slot.1");
+	writeFileSync(file, "");
+	chmodSync(file, 0);
+	const r = m.run(["status"]);
+	assert.match(r.stderr, /slots: .*slot\.1/);
+	assert.equal(r.status, 1);
 });
