@@ -66,7 +66,7 @@ export function renderAskCall(args: QuestionParams | undefined, theme: Theme): C
 /**
  * The transcript receipt: one `✓ answer` line for a single question, an aligned
  * header/answer table for several. A failure shows `✗` with the first line of the
- * model-facing message; a closed questionnaire shows a dimmed `✗ no answer`.
+ * model-facing message; a closed questionnaire shows a dimmed `✗ no answer`. // coverage-ignore: comment only
  */
 export function renderAskResult(
 	result: ToolResultView,

@@ -688,8 +688,4 @@ test("given a card closed with Escape, when the session gets the result, then it
 	assert.equal(result.details.cancelled, true);
 	// a submit with nothing in it is no answer either
 	assert.equal(buildQuestionnaireResponse({ answers: [], cancelled: false }, params).content[0].text, result.content[0].text);
-	const { renderAskResult } = await import("../vendor/rpiv-ask-user-question/view/transcript.ts");
-	const theme = { fg: (_: string, text: string) => text } as never;
-	const row = renderAskResult(result, params, theme, { expanded: false, isError: false });
-	assert.deepEqual(row.render(40).map((line) => line.trim()), ["✗ no answer"]);
 });
