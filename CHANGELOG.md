@@ -4,6 +4,7 @@
 
 ### Added
 
+- **herr-nilsson compacts at 80k instead of 150k (#416, spec #408).** Only the pane that reads a `herr-nilsson-<repo>` mailbox; its footer colours scale with the limit, and the reminder after a compaction now names the standing orders beside its skill and the ledger. Covered by `test/context-nudge.test.ts` and `test/nilsson-inbox.test.ts`.
 - **A spec you grilled starts by itself, in Priority order (#414, spec #408).** herr-nilsson puts it on `plan` without asking; one without a Priority still waits for yours. A new `- hold-spec: #<n> <why>` line in the standing orders holds one spec, which the dispatcher checks. The skill lists what stays yours: production, money, access, deleting data, posting outside our repos and changed scope.
 - **The retro runs by itself on new friction.** The dispatcher checks without a model (the same `bash` error twice, or
   five failed gate rounds in a session; at most one run a day, when capacity allows). Sonnet proposes, Opus challenges,

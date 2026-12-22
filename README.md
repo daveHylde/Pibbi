@@ -772,7 +772,10 @@ shown only until the first report after a compaction).
 | 100k | yellow |
 | 125k | red |
 
-The extension starts the 150k compaction once a run settles, never mid-run.
+herr-nilsson's pane (it reads a `herr-nilsson-<repo>` mailbox) compacts at 80k,
+with the colours scaled to match: what it needs is in files it re-reads.
+
+The extension starts the compaction once a run settles, never mid-run.
 Pi's own `window − compaction.reserveTokens` point still applies when it is
 lower, so leave `reserveTokens` at its default. Headless sessions (subagents,
 workflows) get neither footer nor threshold compaction.
@@ -914,7 +917,7 @@ target has no inbox falls back to `herdr agent prompt`.
 
 No model turn polls, and an idle pane is never woken: only mail starts a turn.
 After a compaction, a herr-nilsson pane gets a reminder with its mail to
-re-read its skill and the ledger; other sessions get none.
+re-read its skill, the standing orders and the ledger; other sessions get none.
 herr-nilsson's rules and pauses live in a standing orders file
 (`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that `capacity.sh`, and with
 it the dispatcher, holds on (`- pause:`), so a pause needs no mail. A spec you
@@ -932,8 +935,8 @@ count).
 
 Pi refuses any prompt while it compacts, so mail waits in the mailbox until the
 compaction ends. A compaction may also drop the long skill text these sessions
-started from: after each one, a herr-nilsson pane is told to re-read its skill
-and the repo's ledger before it continues.
+started from: after each one, a herr-nilsson pane is told to re-read its skill,
+the standing orders and the repo's ledger before it continues.
 
 herr-nilsson has no handoff point: a long run compacts, and the reminder above
 brings it back. An implementation session reporting to herr-nilsson (its branch

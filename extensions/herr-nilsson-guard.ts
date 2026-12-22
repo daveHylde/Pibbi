@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { ledgerDir, mailboxesFor, mailRoot } from "./nilsson-inbox.ts";
+import { ledgerDir, readsNilssonMail } from "./nilsson-inbox.ts";
 
 /** Seconds a herr-nilsson bash command may run. */
 const BASH_LIMIT = 30;
@@ -41,11 +41,10 @@ function follow(file: string, hops = 0): string {
 
 export default function herrNilssonGuard(pi: ExtensionAPI, opts: { env?: NodeJS.ProcessEnv } = {}): void {
 	const env = opts.env ?? process.env;
-	const pane = env.HERDR_PANE_ID;
 	const capped = new Set<string>();
 
 	// Read on every call: the claim can come after the session started, and be given up.
-	const isHerrNilsson = () => !!pane && mailboxesFor(mailRoot(env), pane).some((dir) => path.basename(dir).startsWith("herr-nilsson-"));
+	const isHerrNilsson = () => readsNilssonMail(env);
 
 	pi.on("tool_call", async (event, ctx) => {
 		if (!ctx.hasUI || !isHerrNilsson()) return;

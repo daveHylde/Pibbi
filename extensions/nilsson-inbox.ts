@@ -56,6 +56,12 @@ export function mailboxesFor(root: string, pane: string): string[] {
 		});
 }
 
+/** Whether this pane reads a herr-nilsson-<repo> mailbox, i.e. is herr-nilsson. */
+export function readsNilssonMail(env: NodeJS.ProcessEnv = process.env): boolean {
+	const pane = env.HERDR_PANE_ID;
+	return !!pane && mailboxesFor(mailRoot(env), pane).some((dir) => path.basename(dir).startsWith("herr-nilsson-"));
+}
+
 /** Take the waiting messages of one mailbox, oldest first; a message another reader took first is skipped. */
 export function take(dir: string): string[] {
 	let files: string[];
@@ -88,15 +94,15 @@ export function collect(root: string, pane: string): string | undefined {
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi");
 
 /**
- * The after-compaction reminder for mailbox `name`: re-read herr-nilsson's skill and the repo's ledger. undefined for a
- * mailbox that is no herr-nilsson-<repo>. The ledger is the agent dir's herr-nilsson/<owner>_<repo>.md for that repo,
- * else named by its pattern.
+ * The after-compaction reminder for mailbox `name`: re-read herr-nilsson's skill, the standing orders and the repo's
+ * ledger. undefined for a mailbox that is no herr-nilsson-<repo>. The ledger is the agent dir's
+ * herr-nilsson/<owner>_<repo>.md for that repo, else named by its pattern; the orders are <owner>_<repo>.orders.md beside it.
  */
 export function roleReminder(name: string, env: NodeJS.ProcessEnv = process.env, skills = SKILLS): string | undefined {
 	const role = "herr-nilsson";
 	if (!name.startsWith(`${role}-`)) return undefined;
 	const ledger = ledgerPath(name.slice(role.length + 1), env) ?? path.join(ledgerDir(env), "<owner_repo>.md");
-	return `Compacted: re-read \`${path.join(skills, role, "SKILL.md")}\` (you are ${name}) and the ledger \`${ledger}\`, then continue.`;
+	return `Compacted: re-read \`${path.join(skills, role, "SKILL.md")}\` (you are ${name}), the standing orders \`${ledger.replace(/\.md$/, ".orders.md")}\` and the ledger \`${ledger}\`, then continue.`;
 }
 
 /** The agent dir's herr-nilsson folder, holding every repo's ledger. */

@@ -155,7 +155,7 @@ test("mail sent while no reader ran waits in the mailbox and arrives once a new 
 	assert.equal(collect(root, "w2:p7"), "from merge-train (o/x): merged #4");
 });
 
-test("roleReminder names herr-nilsson's skill and the repo's ledger, only for herr-nilsson mailboxes", () => {
+test("roleReminder names herr-nilsson's skill, the standing orders and the repo's ledger, only for herr-nilsson mailboxes", () => {
 	const agent = tmpState();
 	const env = { PI_CODING_AGENT_DIR: agent };
 	assert.equal(roleReminder("t7", env, "/s"), undefined);
@@ -163,12 +163,12 @@ test("roleReminder names herr-nilsson's skill and the repo's ledger, only for he
 	assert.equal(roleReminder("spec12-owner", env, "/s"), undefined);
 	assert.equal(
 		roleReminder("herr-nilsson-pibbi", env, "/s"),
-		`Compacted: re-read \`/s/herr-nilsson/SKILL.md\` (you are herr-nilsson-pibbi) and the ledger \`${agent}/herr-nilsson/<owner_repo>.md\`, then continue.`,
+		`Compacted: re-read \`/s/herr-nilsson/SKILL.md\` (you are herr-nilsson-pibbi), the standing orders \`${agent}/herr-nilsson/<owner_repo>.orders.md\` and the ledger \`${agent}/herr-nilsson/<owner_repo>.md\`, then continue.`,
 	);
 	fs.mkdirSync(path.join(agent, "herr-nilsson"));
 	fs.writeFileSync(path.join(agent, "herr-nilsson", "daveHylde_Pibbi.md"), "");
 	fs.writeFileSync(path.join(agent, "herr-nilsson", "daveHylde_Pibbi.nilsson.json"), "");
-	assert.match(roleReminder("herr-nilsson-pibbi", env, "/s")!, /re-read `\/s\/herr-nilsson\/SKILL\.md` \(you are herr-nilsson-pibbi\) and the ledger `[^`]*\/herr-nilsson\/daveHylde_Pibbi\.md`/);
+	assert.match(roleReminder("herr-nilsson-pibbi", env, "/s")!, /re-read `\/s\/herr-nilsson\/SKILL\.md` \(you are herr-nilsson-pibbi\), the standing orders `[^`]*\/herr-nilsson\/daveHylde_Pibbi\.orders\.md` and the ledger `[^`]*\/herr-nilsson\/daveHylde_Pibbi\.md`/);
 	assert.match(roleReminder("herr-nilsson-x", { HOME: "/h" }, "/s")!, /ledger `\/h\/\.pi\/agent\/herr-nilsson\/<owner_repo>\.md`/);
 	assert.match(roleReminder("herr-nilsson-x")!, /skills\/pibbi\/herr-nilsson\/SKILL\.md/);
 });
