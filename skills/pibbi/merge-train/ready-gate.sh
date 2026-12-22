@@ -105,4 +105,7 @@ if [ -n "$ask" ]; then
 fi
 
 gh pr merge "$pr" --squash --auto >/dev/null || { echo "gh pr merge $pr --squash --auto failed" >&2; exit 2; }
+# A green PR can merge before the train's next poll: this marker makes the train track it, and so report the merge.
+state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
+{ mkdir -p "$state" && : >"$state/queued-$pr"; } || echo "cannot tell the merge train about #$pr: its merge may go unreported" >&2
 echo "queued #$pr: auto-merge on; the merge train lands it"

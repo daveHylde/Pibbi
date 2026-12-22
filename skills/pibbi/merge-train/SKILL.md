@@ -30,7 +30,7 @@ first word is the outcome, and exits with that outcome's code:
 
 | Exit | Stdout | When | Then |
 |---|---|---|---|
-| 0 | `queued #N: …` | CI green, no unresolved thread, and the mode allows it (`all`; `safe-only` with no risky path; any mode with `--yes`) | it ran `gh pr merge <N> --squash --auto`; the train has it |
+| 0 | `queued #N: …` | CI green, no unresolved thread, and the mode allows it (`all`; `safe-only` with no risky path; any mode with `--yes`) | it ran `gh pr merge <N> --squash --auto` and told the train, which reports the merge even when it lands before the next poll |
 | 1 | `not-ready #N: CI: …; <k> unresolved review threads` | `ci-green.sh` exits 1 (it names each failing, running or missing run) or a review thread is open | fix what it names, run the gate again |
 | 3 | `decide #N: …` | mode `none` (or unset), or `safe-only` and the PR touches a risky path | it mailed `herr-nilsson-<repo>` `decide: merge #N? …`; wait for the yes |
 | 4 | `verify #N: …` | `needs-human` on the PR, on its spec issue (branch `spec/<n>-…`) or on an issue it closes, whatever the mode, `--yes` included | run your verify round; nothing is queued |

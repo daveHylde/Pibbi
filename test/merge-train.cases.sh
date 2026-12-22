@@ -101,6 +101,42 @@ test_reports_a_merge() {
   grep -q 'agent prompt overseer .*merged #9' "$T/herdr.log" || fail "merge not reported: $(cat "$T/herdr.log")"
 }
 
+test_a_pr_both_seen_queued_and_marked_by_the_gate_is_reported_once() {
+  setup_train
+  echo "[$(pr 9 CLEAN)]" >"$T/gh/prs.json"
+  checks 9 pass
+  run_train
+  touch "$T/state/merge-train/o_r/queued-9"
+  echo '[]' >"$T/gh/prs.json"
+  echo '{"state":"MERGED"}' >"$T/gh/view-9.json"
+  run_train
+  [ "$(grep -c 'merged #9' "$T/herdr.log")" = 1 ] || fail "not reported once: $(cat "$T/herdr.log")"
+}
+
+test_an_open_pr_stays_tracked_when_gh_cannot_list_the_queue() {
+  setup_train
+  mkdir -p "$T/state/merge-train/o_r"
+  touch "$T/state/merge-train/o_r/queued-9" "$T/gh/fail-list"
+  echo '{"state":"OPEN"}' >"$T/gh/view-9.json"
+  run_train
+  rm "$T/gh/fail-list"
+  echo '[]' >"$T/gh/prs.json"
+  echo '{"state":"MERGED"}' >"$T/gh/view-9.json"
+  run_train
+  grep -q 'merged #9' "$T/herdr.log" || fail "merge not reported after the list failed once"
+}
+
+test_a_merge_gh_could_not_confirm_is_reported_the_next_round() {
+  setup_train
+  echo '[]' >"$T/gh/prs.json"
+  mkdir -p "$T/state/merge-train/o_r"
+  touch "$T/state/merge-train/o_r/queued-9"
+  run_train
+  echo '{"state":"MERGED"}' >"$T/gh/view-9.json"
+  run_train
+  grep -q 'merged #9' "$T/herdr.log" || fail "merge not reported after gh failed once"
+}
+
 test_keeps_a_report_the_busy_overseer_refused_for_the_next_round() {
   setup_train
   printf '#!/bin/bash\nexit 1\n' >"$T/bin/herdr"
