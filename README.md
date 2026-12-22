@@ -828,14 +828,14 @@ shown only until the first report after a compaction).
 
 The extension starts the compaction once a run settles, never mid-run.
 Pi's own `window − compaction.reserveTokens` point still applies when it is
-lower, so leave `reserveTokens` at its default. Headless sessions (subagents,
-workflows) get neither footer nor threshold compaction.
+lower. Headless sessions (subagents, workflows) get neither footer nor this
+extension's compaction, only Pi's own: `reserveTokens` 850000 on a 1M window
+compacts them at 150k too.
 
 This extension never nudges the agent to hand off. Handing off is for the move
 from planning to implementation: the `auto-handoff` skill does it once
 `/to-tickets` has published tickets, kicked off with `/implement-spec` (a lone
-ticket too). herr-nilsson's implementation sessions are the exception: their
-inbox extension prompts them to hand off past 130k (Session inboxes).
+ticket too). A long session compacts instead, implementation sessions included.
 
 `/marathon` toggles threshold compaction off for this session, so context runs
 to the full window.
@@ -1034,17 +1034,13 @@ for the current head yet; a line on stderr says why a result it found does not
 count).
 
 A compacting session is not idle, so mail waits for the compaction too. A
-compaction may also drop the long skill text these sessions
-started from: after each one, a herr-nilsson pane is told to re-read its skill,
-the standing orders and the repo's ledger before it continues.
-
-herr-nilsson has no handoff point: a long run compacts, and the reminder above
-brings it back. An implementation session reporting to herr-nilsson (its branch
-holds a kickoff saying `started by the dispatcher for herr-nilsson-<repo>` or
-`started by herr-nilsson-<repo>`) is told past 130k to hand off at its next
-natural stop, again after each further 10k, never forced. A session whose first
-settle is already past its point only records the size, and a new session or a
-compaction starts the count again.
+compaction may also drop the long skill or prompt text a session started from:
+after each one, a herr-nilsson pane is told to re-read its skill, the standing
+orders and the repo's ledger before it continues. An implementation session
+reporting to herr-nilsson (its branch holds a kickoff saying `started by the
+dispatcher for herr-nilsson-<repo>` or `started by herr-nilsson-<repo>`) is told
+once to re-read the skill or prompt its kickoff names, its standing orders and
+its worktree's `RESUME.md`. No session is told to hand off at a context size.
 
 ### Pruning sessions and memory debris
 

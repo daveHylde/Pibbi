@@ -15,16 +15,14 @@
  * when the session closes, is delivered later or by the next session. Headless sessions (subagents,
  * `pi -p`) share the pane of the session that started them and are left alone.
  *
- * Compaction: a compacting session is not idle, so mail waits for it too. A compaction may also drop the long skill
- * text herr-nilsson started from, so after each one, every herr-nilsson-* mailbox this pane reads gets a reminder to
- * re-read its skill and the ledger, delivered with the mail once idle and kept until received. Other mailboxes get no reminder. An idle pane
- * is otherwise woken only by mail and that reminder.
+ * Compaction: a compacting session is not idle, so mail waits for it too. A compaction may also drop the long skill or
+ * prompt text a session started from, so after each one, every herr-nilsson-* mailbox this pane reads gets a reminder
+ * to re-read its skill and the ledger. In any other pane, an implementation session (its branch holds a kickoff naming
+ * herr-nilsson, `started by [the dispatcher for] herr-nilsson-<repo>`) gets one short reminder to re-read what its
+ * kickoff names and its worktree's RESUME.md; every other session gets none. Reminders are delivered with the mail once
+ * idle and kept until received. An idle pane is otherwise woken only by mail and that reminder.
  *
- * Handoff: herr-nilsson has no handoff threshold: it relies on compaction and the reminder above, and a pane reading
- * a herr-nilsson-* mailbox is never prompted. An implementation session (its branch holds a kickoff naming
- * herr-nilsson, `started by [the dispatcher for] herr-nilsson-<repo>`) is prompted once a run settles (not after Esc,
- * nothing queued) past WORKER_HANDOFF_AT (130k), again after each further HANDOFF_STEP (10k), never forced. A session
- * whose first settle is already past its point only records the size; a new session or a compaction restarts the count.
+ * No handoff at a context size: every session compacts (context-nudge.ts).
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -32,8 +30,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { reportedTokens } from "./context-nudge-lib.ts";
-import { idleSender, trackedSend } from "./send-when-idle.ts";
+import { trackedSend } from "./send-when-idle.ts";
 
 /** The folder holding every mailbox. */
 export function mailRoot(env: NodeJS.ProcessEnv = process.env): string {
@@ -129,17 +126,6 @@ export function ledgerPath(repo: string, env: NodeJS.ProcessEnv = process.env): 
 	}
 }
 
-/** Context size at which an implementation session reporting to herr-nilsson is told to hand off. */
-export const WORKER_HANDOFF_AT = 130_000;
-
-/** Growth since the last handoff prompt before the next one. */
-const HANDOFF_STEP = 10_000;
-
-/** The prompt telling an implementation session whose kickoff says `started` (`started by … herr-nilsson-<repo>`) to hand off. */
-export function workerHandoffPrompt(started: string, tokens: number): string {
-	return `Context at ~${Math.round(tokens / 1000)}k, past the implementation session's 130k handoff point. At your next natural stop, hand off to a fresh session (\`auto-handoff\` skill) with RESUME.md as its brief, keeping the kickoff line verbatim in the brief and \`${started}\` in the focus.`;
-}
-
 /** The text of a session entry's user message, else "". */
 function userText(entry: any): string {
 	const m = entry?.type === "message" ? entry.message : undefined;
@@ -147,50 +133,11 @@ function userText(entry: any): string {
 	return typeof m.content === "string" ? m.content : m.content.map((p: { text?: string }) => p.text ?? "").join("\n");
 }
 
-/** The kickoff's `started by [the dispatcher for] herr-nilsson-<repo>` on the branch: an implementation session. */
-function kickoffSender(branch: unknown[]): string | undefined {
-	for (const entry of branch) {
-		const hit = /started by (?:the dispatcher for )?herr-nilsson-[\w.-]*\w/.exec(userText(entry));
-		if (hit) return hit[0];
-	}
-	return undefined;
-}
+const WORKER_REMINDER = "Compacted: re-read the skill or prompt your kickoff names, its standing orders and your worktree's RESUME.md, then continue.";
 
-/** Whether the branch shows a handoff_session call that queued the handoff. */
-const handedOff = (branch: unknown[]) =>
-	branch.some((e: any) => e?.type === "message" && e.message?.role === "toolResult" && e.message.toolName === "handoff_session" && e.message.details?.handedOff);
-
-/**
- * One session's handoff watch: whether it has settled once, and the context size of its last prompt (or of a first
- * settle already past the point).
- */
-export type HandoffWatch = { settled?: boolean; last?: number };
-
-/**
- * What a settle at `tokens` context sends, in a pane reading mailboxes `names` whose session branch is `branch`; it
- * updates `watch`. An implementation session (a kickoff naming herr-nilsson on its branch) past WORKER_HANDOFF_AT is
- * prompted, again after each HANDOFF_STEP; a herr-nilsson pane never is (no handoff threshold: compaction). A session's
- * first settle already past its point only records the size, so a fresh one starting big gets HANDOFF_STEP first.
- * undefined: nothing due.
- */
-export function handoffDue(
-	watch: HandoffWatch,
-	names: string[],
-	branch: unknown[],
-	tokens: number,
-): { text: string } | undefined {
-	const sender = names.some((n) => n.startsWith("herr-nilsson-")) ? undefined : kickoffSender(branch);
-	const first = !watch.settled;
-	watch.settled = true;
-	if (!sender || tokens < WORKER_HANDOFF_AT || handedOff(branch)) return undefined;
-	if (first) {
-		watch.last = tokens;
-		return undefined;
-	}
-	if (tokens < (watch.last ?? 0) + HANDOFF_STEP) return undefined;
-	watch.last = tokens;
-	return { text: workerHandoffPrompt(sender, tokens) };
-}
+/** Whether the branch holds a kickoff's `started by [the dispatcher for] herr-nilsson-<repo>`: an implementation session. */
+const isImplementation = (branch: unknown[]) =>
+	branch.some((e) => /started by (?:the dispatcher for )?herr-nilsson-[\w.-]*\w/.test(userText(e)));
 
 // Delivered but not removable: never sent again, also not by the instance a reload brings.
 const unremoved: Set<string> = ((globalThis as { [key: symbol]: unknown })[Symbol.for("pibbi.unremoved-mail")] ??= new Set<string>()) as Set<string>;
@@ -199,12 +146,9 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	const env = opts.env ?? process.env;
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let reminders: string[] = [];
-	let watch: HandoffWatch = {};
 	const pane = env.HERDR_PANE_ID;
 	const root = mailRoot(env);
 	const send = trackedSend(pi);
-	// The handoff prompt goes through the same gate, so it cannot collide with mail in flight.
-	const prompt = idleSender(pi);
 	let sending = false;
 	// Urgent mail added to a tool result, by call id, until the session has that result.
 	const carried = new Map<string, string[]>();
@@ -234,7 +178,6 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 		carried.delete(event.message.toolCallId);
 	});
 	pi.on("session_start", (_e, ctx) => {
-		watch = {};
 		if (!pane || !ctx.hasUI || timer) return;
 		timer = setInterval(() => {
 			// Never queue in a busy session: pi puts its queue in the input field on an interrupt (#461).
@@ -253,26 +196,15 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 		}, opts.intervalMs ?? 1000);
 		timer.unref();
 	});
-	pi.on("session_compact", () => {
-		watch = {};
+	pi.on("session_compact", (_e, ctx) => {
 		if (!pane || !timer) return;
 		reminders = mailboxesFor(root, pane)
 			.map((dir) => roleReminder(path.basename(dir), env))
 			.filter((r): r is string => r !== undefined);
+		if (!reminders.length && isImplementation(ctx.sessionManager.getBranch())) reminders = [WORKER_REMINDER];
 	});
-	// Deferred past the other settle handlers, like context-nudge's compaction: a run they start wins.
-	pi.on("agent_settled", (event, ctx) => {
+	pi.on("agent_settled", () => {
 		carried.clear(); // a result the run never recorded leaves its mail for the idle delivery
-		if (event.aborted || !pane || !ctx.hasUI) return;
-		setTimeout(() => {
-			try {
-				if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
-				const branch = ctx.sessionManager.getBranch();
-				const tokens = reportedTokens(branch as never) ?? ctx.getContextUsage()?.tokens ?? 0;
-				const due = handoffDue(watch, mailboxesFor(root, pane).map((dir) => path.basename(dir)), branch, tokens);
-				if (due) prompt(ctx, due.text);
-			} catch {} // session replaced meanwhile (handoff): its ctx is stale
-		}, 0);
 	});
 	pi.on("session_shutdown", () => {
 		clearInterval(timer);
