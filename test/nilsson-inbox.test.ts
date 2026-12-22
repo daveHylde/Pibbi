@@ -442,21 +442,25 @@ async function afterRestart(state: string, pane: string, branch: unknown[]) {
 const compaction = { type: "compaction", summary: "s" };
 const answer = { type: "message", message: { role: "assistant", content: [{ type: "text", text: "ok" }] } };
 const later = { type: "message", message: { role: "user", content: "go on" } };
+const received = (content: string) => ({ type: "message", message: { role: "user", content } });
 
-test("a restart before the reminder was delivered sets it again, until a user message follows the compaction", async () => {
+test("a restart before the reminder was delivered sets it again, until a reminder follows the compaction", async () => {
 	const state = tmpState();
 	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction]), [REMINDER]);
 	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, later, compaction, answer]), [REMINDER]);
-	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, later]), []);
-	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, later, compaction]), [REMINDER]);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, later]), [REMINDER]);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, later, received(REMINDER)]), []);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, received(`${REMINDER}\n\nfrom kid: one`)]), []);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, received(REMINDER), compaction]), [REMINDER]);
 	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff]), []);
 });
 
-test("a restarted herr-nilsson pane gets its reminder again only while no user message follows the compaction", async () => {
+test("a restarted herr-nilsson pane gets its reminder again only while no reminder follows the compaction", async () => {
 	const state = tmpState();
 	mail(state, ["claim", "herr-nilsson-x"], { pane: "w1:p1" });
 	const sent = await afterRestart(state, "w1:p1", [compaction]);
 	assert.equal(sent.length, 1);
 	assert.match(sent[0], /^Compacted: re-read .*you are herr-nilsson-x/);
-	assert.deepEqual(await afterRestart(state, "w1:p1", [compaction, later]), []);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [compaction, later]), sent);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [compaction, received(`${sent[0]}\n\nfrom kid: one`)]), []);
 });
