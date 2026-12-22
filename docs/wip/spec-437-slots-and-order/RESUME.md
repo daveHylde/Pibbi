@@ -50,3 +50,6 @@
 - #473 and #474 sit on #421's branch: once #421 is squashed into main, merge main in, set the base to main and run the gate on their own diff.
 - spec408-owner has #475: Priority from the project board in dispatch.sh, priority-card.md and the digest, a PR of its own after #421 and #474, built on branch 472-project-priority. Leave those files alone; never rebase or delete that branch before #475 has moved off it. #444 and #446 change the same files: check #475's state before briefing them.
 - #421's gate fixes also touch tingfinn/internal/gh/board.go: merge its branch into 472-project-priority when spec408-owner mails that they are pushed. #421's branch stays until #473 and #474 point at main.
+- Draft PR #476, based on #421's branch until that merges. Tick its ticket list when a ticket lands.
+- Mail herr-nilsson `progress: <one line>` when a ticket lands, the PR merges or the plan changes, nothing smaller. Priority, order and resources across specs come from it. David's questions open in this tab.
+- #446 also covers the line of command, the `progress:` mail and a spec session updating its own board rows (comment on the issue). It needs #410's board commands from #421.
