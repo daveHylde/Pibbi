@@ -18,7 +18,7 @@ Until herr-nilsson lifts it: no `pi update` or Pibbi install on this machine, an
 
 - Done: #343 (merged into the integration branch, check green)
 - Done: #358 (merged into the integration branch, check green)
-- In progress: verify gate round 1, four findings, all accepted, fix round on branch `485-gate-fixes`
+- In progress: verify gate round 1, four findings, all accepted; fixes committed on `485-gate-fixes` (worktree `/home/david/repos/Pibbi.485-gate-fixes`), not merged, check red
 
 ## Decisions
 
@@ -29,6 +29,14 @@ Night run from 22 December 2026: David away, questions go to herr-nilsson-pibbi 
 
 Decided: `designer` ships `domain-modeling`, since its `grill-with-docs` cannot work without it (roles/designer.md and README's role table).
 
+## Stopped here
+
+Paused on 22 December 2026 by herr-nilsson, machine overloaded. Start nothing until "resume:".
+
+- `485-gate-fixes`: typecheck clean; `check:diff` failed on "no Pibbi-owned file names Claude", because the new test in `test/skill-refs.test.ts` writes the path `in-progress/claude-handoff`. Find that folder by pattern instead. Diff-coverage and changelog steps have not run.
+- `skills/pibbi/auto-handoff/SKILL.md` also lists suggested skills without paths. Outside #343 (it never named the Skill tool); no ticket filed yet.
+- Whether gate round 1 reviewed the whole branch is not proven: its marker covers the whole diff, but what the reviewers were handed is not logged.
+
 ## Next
 
-verify_gate, delete this file, rewrite the body of PR #507, CI, ready gate.
+Fix that test, run typecheck and `heavy timeout 900 bun run check:diff`, merge `485-gate-fixes`, rerun verify_gate on PR #507's branch. If its report does not show a whole-branch review, start the reviewers by hand on the whole diff. Then delete this file, rewrite the PR body, CI, read the standing orders, ready gate.
