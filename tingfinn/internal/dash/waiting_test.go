@@ -430,8 +430,8 @@ func TestWaitingReadyOnlyWithAnOpenPrompt(t *testing.T) {
 func TestWatchMailsAnItemThatIsNotReadyOnce(t *testing.T) {
 	m, _, h, now := watchModel(t)
 	m.ov.doc.Plan = nil
-	m.ov.others, m.ov.othersOld = map[string][]nilsson.Tab{"": {}}, nil
-	m.ov.doc.Waiting = []nilsson.Waiting{{Action: "Sign in", Tab: "#3200 Idle one"}, {Action: "Lost", Tab: "gone tab"}, {Action: "Bare"}}
+	m.ov.others, m.ov.othersOld = map[string][]nilsson.Tab{"": {}, "Remote": {}}, nil
+	m.ov.doc.Waiting = []nilsson.Waiting{{Action: "Sign in", Tab: "#3200 Idle one"}, {Action: "Lost", Tab: "gone tab"}, {Action: "Bare"}, {Action: "Bare"}, {Action: "Far", Tab: "far tab", Machine: "Remote"}}
 	last := &m.ov.tabs[""][len(m.ov.tabs[""])-1]
 	last.Prompt = nilsson.PromptNone
 	notReady := func() (out []string) {
@@ -452,6 +452,7 @@ func TestWatchMailsAnItemThatIsNotReadyOnce(t *testing.T) {
 		`from tingfinn: not ready in Waiting on you: "Sign in" (tab "#3200 Idle one"): no question or prompt is open in its tab`,
 		`from tingfinn: not ready in Waiting on you: "Lost" (tab "gone tab"): its tab does not exist`,
 		`from tingfinn: not ready in Waiting on you: "Bare": it names no tab`,
+		`from tingfinn: not ready in Waiting on you: "Far" (tab "far tab" on Remote): its tab does not exist`,
 	}
 	if got := notReady(); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("mails = %q, want %q", got, want)
@@ -461,7 +462,7 @@ func TestWatchMailsAnItemThatIsNotReadyOnce(t *testing.T) {
 	last.Prompt = nilsson.PromptNone
 	notReady()
 	*now = now.Add(3 * time.Minute)
-	if got := notReady(); len(got) != 4 {
+	if got := notReady(); len(got) != 5 {
 		t.Errorf("not told again after it was ready: %q", got)
 	}
 }

@@ -35,6 +35,10 @@ func TestReadPrompts(t *testing.T) {
 		{name: "another machine's idle shell", machine: "box", panes: `{"pane_id":"p","tab_id":"t"}`, info: proc(`{"pid":7,"argv":["/usr/bin/bash"]}`), want: PromptNone},
 		{name: "one of two panes", panes: `{"pane_id":"a","tab_id":"t","agent":"pi"},{"pane_id":"p","tab_id":"t"}`, read: "x", info: proc(`{"pid":8,"argv":["ssh"]}`), wchan: "wait_woken", want: PromptOpen},
 		{name: "a pane herdr cannot read", panes: `{"pane_id":"p","tab_id":"t"}`, info: `{}`, want: PromptUnknown},
+		{name: "another machine's dialog", machine: "box", panes: `{"pane_id":"p","tab_id":"t","agent":"pi"}`, read: piDialog, want: PromptOpen},
+		{name: "a screen herdr cannot read", panes: `{"pane_id":"p","tab_id":"t","agent":"pi"}`, read: "fail", want: PromptUnknown},
+		{name: "panes herdr cannot list", panes: "fail", want: PromptUnknown},
+		{name: "a program without arguments", panes: `{"pane_id":"p","tab_id":"t"}`, info: proc(`{"pid":7,"argv":[]}`), wchan: "do_wait", want: PromptNone},
 		{name: "no panes listed", want: PromptUnknown},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -48,6 +52,8 @@ func TestReadPrompts(t *testing.T) {
 						}
 					}
 					switch {
+					case j == "pane list" && c.panes == "fail", strings.HasPrefix(j, "pane read ") && c.read == "fail":
+						return nil, errors.New("herdr failed")
 					case j == "pane list":
 						return []byte(`{"result":{"panes":[` + c.panes + `]}}`), nil
 					case strings.HasPrefix(j, "pane read "):
@@ -63,6 +69,29 @@ func TestReadPrompts(t *testing.T) {
 				t.Errorf("prompts = %v, %v, want %v and unknown", tabs[0].Prompt, tabs[1].Prompt, c.want)
 			}
 		})
+	}
+}
+
+func TestBareShell(t *testing.T) {
+	for argv, want := range map[string]bool{"": false, "bash": true, "-zsh": true, "/bin/bash -l": true, "fish --login": true, "bash -lc x": false, "bash x.sh": false, "k9s": false} {
+		if got := bareShell(strings.Fields(argv)); got != want {
+			t.Errorf("bareShell(%q) = %v", argv, got)
+		}
+	}
+}
+
+// Without a Wchan of its own, Herdr asks /proc.
+func TestReadPromptsAsksProc(t *testing.T) {
+	h := Herdr{Run: func(_ context.Context, args ...string) ([]byte, error) {
+		if args[1] == "list" {
+			return []byte(`{"result":{"panes":[{"pane_id":"p","tab_id":"t"}]}}`), nil
+		}
+		return []byte(`{"result":{"process_info":{"shell_pid":7,"foreground_processes":[{"pid":-1,"argv":["x"]}]}}}`), nil
+	}}
+	tabs := []Tab{{ID: "t"}}
+	h.ReadPrompts(context.Background(), "", tabs, map[string]bool{"t": true})
+	if tabs[0].Prompt != PromptUnknown {
+		t.Errorf("prompt = %v for a process that is gone", tabs[0].Prompt)
 	}
 }
 
@@ -114,6 +143,9 @@ func TestProcWchanTellsAReadFromWork(t *testing.T) {
 	}
 	if w := run("sleep 5; :"); w == ttyWait {
 		t.Error("a script waiting for a command looks like a prompt")
+	}
+	if _, err := procWchan(-1); err == nil {
+		t.Error("read a process that does not exist")
 	}
 	if _, err := procWchan(1); os.Getuid() != 0 && err == nil {
 		t.Error("read another user's process")
