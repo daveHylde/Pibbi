@@ -42,6 +42,13 @@ open in #399.
 - #416 now also covers the standing orders; David approves the shortened list in a card before it replaces the live one.
   That is a step after the install, for the ready-for-human issue: no ticket edits the live file.
 
+## Pace (David's main session, 22 December 2026, 13:49)
+
+- As fast as possible, straight through, no stops between tickets. Every test and the review at ship stay.
+- Scope is frozen at these 16 tickets: anything new is a separate issue outside #408. Settle questions inside the spec.
+- Prepare the #426 card as soon as #426 has landed; keep building the other tickets while it waits.
+- A usage limit stops the work → continue when it resets.
+
 ## State
 
 - Landed: #409, #410, #411, #423, #422
