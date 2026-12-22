@@ -1,0 +1,30 @@
+# Spec #499: questions and instructions keep their id, reason and sequence
+
+- Spec: https://github.com/daveHylde/Pibbi/issues/499 (tickets: its sub-issues, plus #493)
+- Integration branch `spec/499-mail-ids-reason-sequence`, worktree `/home/david/repos/Pibbi.spec-499-mail-ids-reason-sequence`
+- Owner: herdr agent `spec499-owner`, reports to `herr-nilsson-pibbi` with `/home/david/dotfiles/pi/.pi/agent/git/github.com/daveHylde/Pibbi/skills/pibbi/herr-nilsson/mail.sh send herr-nilsson-pibbi 'from spec499-owner: …'` (`decide:`, `waiting:`, `stuck:`, `done:`, `progress:` only).
+- Standing orders: `~/.pi/agent/herr-nilsson/daveHylde_Pibbi.orders.md`; read again before queueing a merge.
+
+## Standing orders that shape the work
+
+- Night run from 22 December 2026: David away, open no card; `decide:` with a recommendation to herr-nilsson-pibbi. Merging authorized.
+- No `pi update`, Pibbi install, or restart of another session, until herr-nilsson lifts it.
+- Ticket subagents on Sonnet 5.6 (`Implementer`).
+- Outside `heavy`: only the test files you change, one run at a time, `--test-concurrency=2`. Full runs only through `heavy`.
+- Before the ready gate: compare what verify_gate's reviewers were given with `git diff --shortstat origin/main...HEAD` (#517). No changes or a smaller diff is not a review: start the reviewers by hand on the whole diff.
+- `needs-human` was removed from the spec by herr-nilsson. The PR body must list what changes on cards and wizards, for David to read afterwards.
+
+## Graph
+
+#500 → #501, #502; #502 → #506; #500 + #502 → #493; #503 + #502 + #463 → #504 → #505; #508 → #509.
+#504 and #505 wait for spec #463 (PR #471) to reach main; then merge `origin/main` in first.
+
+## State
+
+- In progress: #500 (branch `500-mail-ids-and-kinds`)
+- In progress: #503 (branch `503-closed-card-not-answered`)
+- In progress: #508 (branch `508-spec-footprint`)
+
+## Next
+
+Merge each finished ticket, start the new frontier.
