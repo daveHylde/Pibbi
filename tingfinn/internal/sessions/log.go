@@ -242,7 +242,7 @@ func (l *Log) assistant(e entry) {
 
 var (
 	sendsMail = regexp.MustCompile(`(?s)(?:mail\.sh["']?\s+send|agent\s+prompt)\s+\S+.*?\b(decide:.*)`)
-	bgStarted = regexp.MustCompile(`^(?:Command running in background with ID: |Async agent launched[\s\S]*?\nagentId: )([A-Za-z0-9_-]+)`)
+	bgStarted = regexp.MustCompile(`^(?:Command running in background with ID: |Async agent launched[\s\S]*?\nagentId: |Workflow "[^\n]*" started in the background\.\nTask ID: )([A-Za-z0-9_-]+)`)
 	taskEnded = regexp.MustCompile(`<task-id>([^<]+)</task-id>`)
 	gateSaid  = regexp.MustCompile(`(?m)^(queued|held|waiting|decide|verify|not-ready) #(\d+): *(.*)`)
 	answered  = regexp.MustCompile(`(?m)(?:^|\bfrom [^:\n]+: *)decided:`)
