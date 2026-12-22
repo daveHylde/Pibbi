@@ -219,3 +219,20 @@ test("a broken settings file warns once instead of crashing the session", () => 
 	assert.match(s.notes[0][0], /^Account auto-swap: /);
 	assert.equal(s.notes[0][1], "warning");
 });
+
+test("the check runs every minute until the session ends", (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const h = home(["jobbi", "naia"], "jobbi");
+	const handlers: Record<string, (event: unknown, ctx: unknown) => void> = {};
+	const pi = { registerCommand: () => {}, on: (name: string, handler: never) => (handlers[name] = handler), events: { emit: () => {} } };
+	claudeAccount(pi as never, { home: h, agentDir: full() });
+	handlers.session_start({}, { ...fakeCtx().ctx, model: { provider: "claude-bridge" } });
+	t.mock.timers.tick(59_999);
+	assert.equal(active(h), "jobbi");
+	t.mock.timers.tick(1);
+	assert.equal(active(h), "naia");
+	handlers.session_shutdown({}, {});
+	switchProfile("jobbi", h);
+	t.mock.timers.tick(120_000);
+	assert.equal(active(h), "jobbi");
+});
