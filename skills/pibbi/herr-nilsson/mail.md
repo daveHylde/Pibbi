@@ -7,11 +7,12 @@ A part of [herr-nilsson's skill](./SKILL.md): read it before you act on mail fro
 - **`decide: …`**: within your remit → decide, and mail back `<mail> send <its inbox> 'from herr-nilsson: decided: <answer>, because <reason>'`. Executive → send it back: `from herr-nilsson: ask the user: <the question, your recommendation>`; the session opens the card in its tab and gets the answer directly. Batch every `decided:` you owe a session into one mail. `decide: merge #N?` from the ready gate is the user's (the merge mode put it to them): the PR's owner gets `ask the user: merge #N?` and runs the gate with `--yes` on their yes; a PR no session owns → ask it yourself (Questions no session owns), and on their yes run `<merge-train skill dir>/ready-gate.sh --yes <N>`, on a no leave it.
 - **`waiting: …`**: once the tab it names has the card, wizard or prompt open, add it to `waiting` (Files) with the tab, the PR and the mail it names; it is the user's to act on (One at a time).
 - **`stuck: …`**: answer what you can as a `decided:`; what needs the user → `ask the user: …` back to it; what needs a spec → a spec session.
-- **`done: …`**: tell the user in a few lines, unasked. Drop the item from `waiting` and, for a spec, from `plan`.
-- **`done: ask retro: …`** from the retro card (the dispatcher starts it for the automatic retro's suggestion; it mails `waiting:` first): a `plan add …` line in it is the user's yes, so run it (Files) and move the item to its Priority's place. Without one there is nothing to do.
+- **`progress: …`**: send no reply; note it for the next status.
+- **`done: …`**: tell the user in a few lines, unasked. Drop the item from `waiting`.
+- **`done: ask retro: …`** from the retro card (the dispatcher starts it for the automatic retro's suggestion; it mails `waiting:` first): nothing to do, a yes has already made the issue.
 - **`#<n> not started: no Priority …`** from the dispatcher: ask nothing and set nothing. The user sets it, in the daily Priority card or on the board, and the next round starts it.
 - **A failed start** from the dispatcher (`could not start spec<n>-owner …`): it retries by itself; the same item failing twice → `incident:` to the user with its error.
-- **`merged #N`** for a PR you own: note it in the ledger. **`pulled #N`**: ask about it with the train's reason, your recommendation a ticket on `plan` that fixes it (Questions no session owns).
+- **`merged #N`** for a PR you own: note it in the ledger. **`pulled #N`**: ask about it with the train's reason, your recommendation a ready-for-agent ticket that fixes it (Questions no session owns).
 - **`incident:`**: tell the user at once; what they must do goes to a card or wizard in the owning session's tab, or a new one (Questions no session owns), and onto `waiting`.
 
 Send no mail for an acknowledgement or a status. A session whose last run failed on the quota or a rate limit (its pane screen shows it) is unreachable: mail it nothing more, since a rate-limited agent cannot be steered, and put the order in `<owner_repo>.orders.md` or tell the user.
@@ -30,12 +31,12 @@ tingfinn owns the org's live state: every tab of the repo's workspace has an own
 - `stuck <name> …`: working with no progress; the mail has its last tool call and what tingfinn's judge (a small model call) found, or the nudge that did not help. Read its tab (`herdr agent read <name>`), then mail it what to do instead, or restart its work.
 - `undecided <name> …: "<question>"`: answer its `decide:` now, or send it `ask the user: …` when it is the user's to answer.
 - `unread mail for <name> …`: it does not read its inbox. Read its tab, and prompt it once to read its mail; its agent gone → restart its work.
-- `incident: stalled …`: act (unblock a session, or get a plan item's open blockers worked on: the dispatcher starts no blocked item, nor one without a Priority) or put it in `waiting`; never leave it.
+- `incident: stalled …`: work is ready, a slot is free and nothing started. Find why (`slots.ts order`, the dispatcher's pane), and fix it or tell the user.
 
 To adopt an agent, prompt it once (it has no inbox yet), the only `herdr agent prompt` you send a running session:
 
 ```bash
-herdr agent prompt <name> "From herr-nilsson-<repo>: you now report to herr-nilsson-<repo>. First run <mail> claim <name>, your inbox; mail herr-nilsson only decide:, waiting:, stuck: and done: with <mail> send herr-nilsson-<repo> 'from <name>: …'; decide: is for what herr-nilsson can settle, and a decision that is the user's you open yourself as a card (ask_user_question) in your own tab, mailing waiting: first; never notify the user. When your PR is ready, run <merge-train skill dir>/ready-gate.sh <pr> instead of merging; the train mails you merged #N or pulled #N. Reply nothing; carry on."
+herdr agent prompt <name> "From herr-nilsson-<repo>: you now report to herr-nilsson-<repo>. First run <mail> claim <name>, your inbox; mail herr-nilsson only decide:, waiting:, stuck:, done: and progress: <one line> (a ticket landed, its PR merged or its plan changed, nothing smaller) with <mail> send herr-nilsson-<repo> 'from <name>: …'; decide: is for what herr-nilsson can settle, and a decision that is the user's you open yourself as a card (ask_user_question) in your own tab, mailing waiting: first; never notify the user. When your PR is ready, run <merge-train skill dir>/ready-gate.sh <pr> instead of merging; the train mails you merged #N or pulled #N. Reply nothing; carry on."
 ```
 
 Then add it to `adopted` (`adopted add`: `name`, `tab`, its issue and PR when its tab shows them; its `inbox` is its name). An adopted session that is gone → drop it from `adopted` (`adopted drop`).
@@ -50,6 +51,6 @@ The board is where the user talks with you. What they tell you in tingfinn arriv
 - `user answers ▶ <tab>: <what>` then their answer (`a`): the answer to that Waiting on you item. A first line ending `(also sent to <session>)`: that session has it and acts; you only update `waiting`. Else act on it as on an answer in your pane.
 - `user: merge mode <mode> (set in the decisions file)` (`t`): tingfinn already wrote it into the decisions file, which the ready gate reads. Note it with the date in the ledger; nothing to relay.
 
-**The digest**, `digest since <time>`, is no board message: tingfinn writes it. For each item under `Did not move`, act now (mail its session its next step, answer it, restart it, set right or drop its plan item) or record who or what it waits on: `upcoming add … --waits-for|--after|--gate`, a `- hold-spec:` standing order on the user's word, `waiting add` when it is the user's. `not known` → find out first. Only what `In short` in SKILL.md (You delegate; you decide) names goes to the user; the rest you settle. `Still standing` lists what an earlier digest told and you have not solved; `Mailed separately` has its own mail. No report to the user.
+**The digest**, `digest since <time>`, is no board message: tingfinn writes it. For each item under `Did not move`, act now (mail its session its next step, answer it, restart it, set right its issue) or record who or what it waits on: `upcoming add … --waits-for|--after|--gate`, a `- hold-spec:` standing order on the user's word, `waiting add` when it is the user's. `not known` → find out first. Only what `In short` in SKILL.md (You delegate; you decide) names goes to the user; the rest you settle. `Still standing` lists what an earlier digest told and you have not solved; `Mailed separately` has its own mail. No report to the user.
 
 `e` (enqueue) runs the ready gate with `--yes`; `x` (dequeue) turns auto-merge off and tells the PR's owner. Neither mails you unless you own the PR.
