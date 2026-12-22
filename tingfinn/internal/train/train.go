@@ -45,6 +45,7 @@ type Stop struct {
 	name             string
 	mu               sync.Mutex
 	asked, off, idle chan struct{} // closed: by Ask; by Cancel; once no run is left
+	over             bool          // Supervise returned: nothing runs again, so idle stays closed
 }
 
 // NewStop is the Stop of the script the notes call name.
@@ -71,7 +72,7 @@ func (s *Stop) Cancel() {
 	}
 	close(s.off)
 	s.asked, s.off = make(chan struct{}), make(chan struct{})
-	if closed(s.idle) {
+	if closed(s.idle) && !s.over {
 		s.idle = make(chan struct{})
 	}
 }
@@ -94,6 +95,16 @@ func (s *Stop) rest() {
 	defer s.mu.Unlock()
 	if !closed(s.idle) {
 		close(s.idle)
+	}
+}
+
+// end marks that no run is left and none will come.
+func (s *Stop) end() {
+	s.rest()
+	if s != nil {
+		s.mu.Lock()
+		s.over = true
+		s.mu.Unlock()
 	}
 }
 
@@ -136,7 +147,7 @@ func Supervise(ctx context.Context, cfg Config, say func(string)) {
 	}
 	waiting, refused := false, 0
 	// Given up or done: nothing of it runs any more, so a Stop is met.
-	defer cfg.Stop.rest()
+	defer cfg.Stop.end()
 	for {
 		asked, off := cfg.Stop.state()
 		if asked != nil && closed(asked) {

@@ -18,11 +18,13 @@ const PANE = "w1:p2";
 const FAKE_TINGFINN = `
 root=$XDG_STATE_HOME/pibbi
 req=$root/quit/$$.json
+[ -f "$FAKE/typed" ] && [ -f "$FAKE/ends" ] && { sleep 0.5; exit 1; }
 while [ -d "$FAKE" ]; do
   mode=$(cat "$FAKE/mode" 2>/dev/null)
   if [ -f "$req" ] && [ "$mode" != old ]; then
     id=$(jq -r .id "$req")
     rm "$req"
+    [ "$mode" = crash ] && exit 1
     case $mode in
       draft) reply='false, "reason": "unsent text in the board'\\''s input field"' ;;
       *) reply=true ;;
@@ -46,6 +48,8 @@ case "$1 $2" in
     else echo '{"result":{"process_info":{"foreground_processes":[]}}}'; fi ;;
   "pane run")
     [ -f "$FAKE/dead" ] && exit 0
+    [ -f "$FAKE/no-run" ] && exit 1
+    [ -f "$FAKE/other-args" ] && set -- "$1" "$2" "$3" "$4 --extra"
     printf '%s\\n' "$4" >>"$FAKE/typed"
     cd / && setsid bash -c "\${4%% && *} && { echo \\\$BASHPID >'$FAKE/pid'; exec \${4#* && }; }" >/dev/null 2>&1 </dev/null 9>&- & ;;
 esac
@@ -152,6 +156,40 @@ test("restart-board.sh says how to start a tingfinn that does not come back", (t
 	const r = b.run();
 	assert.equal(r.code, 3);
 	assert.match(r.err, /did not come back in pane w1:p2; resume by hand: cd -- .*my\\ repo && .*tingfinn/);
+});
+
+for (const [how, code, says] of [
+	["no-run", 3, /herdr pane run failed in pane w1:p2; resume by hand: cd -- /],
+	["ends", 3, /came back in pane w1:p2 and ended again; resume by hand: cd -- /],
+	["other-args", 3, /runs with other arguments in pane w1:p2 than before/],
+] as const) {
+	test(`restart-board.sh fails when the new tingfinn is not the old one again: ${how}`, (t) => {
+		const b = board(t);
+		b.set(how);
+		const r = b.run();
+		assert.equal(r.code, code, r.err);
+		assert.match(r.err, says);
+	});
+}
+
+test("restart-board.sh starts nothing when tingfinn ends without an answer, or another restart holds the lock", async (t) => {
+	const b = board(t);
+	const lock = path.join(b.F, "../state/pibbi/restart-board.lock");
+	fs.mkdirSync(path.dirname(lock), { recursive: true });
+	const holder = spawn("flock", [lock, "-c", "echo held; exec sleep 60"], { stdio: ["ignore", "pipe", "ignore"], detached: true });
+	t.after(() => process.kill(-holder.pid!, "SIGKILL"));
+	await new Promise((r) => holder.stdout!.once("data", r));
+	const locked = b.run();
+	assert.equal(locked.code, 1);
+	assert.match(locked.err, /another restart of tingfinn runs/);
+	assert.ok(b.alive());
+
+	const c = board(t);
+	c.set("mode", "crash");
+	const r = c.run();
+	assert.equal(r.code, 1);
+	assert.match(r.err, /ended without an answer/);
+	assert.equal(c.typed(), false);
 });
 
 // A script run as tingfinn runs it (in its rounds, no --once), stopped by SIGUSR1.

@@ -447,15 +447,16 @@ test("a session that is never safe is refused, not failed: no mail, and the next
 });
 
 test("the first failure stops the rollout, calls off drains, mails once, and the next green main starts with the session that failed", async () => {
-	const o = await fleet([{ name: "herr-nilsson-x" }, { name: "spec1-owner" }, { name: "spec2-owner" }, { name: "spec3-owner", busy: true }, { name: "spec4-owner" }]);
+	const o = await fleet([{ name: "herr-nilsson-x" }, { name: "spec1-owner" }, { name: "spec2-owner" }, { name: "spec3-owner", busy: true }, { name: "spec4-owner", busy: true }]);
 	const bad = o.commit("success");
-	// Past its quit when spec2 fails: it is left to finish.
-	o.touch(`slow-start-${o.paneOf("spec4-owner")}`);
 	o.touch(`start-fails-${o.paneOf("spec2-owner")}`);
 	assert.equal(await o.look(), 1, o.read("state/pibbi/rollout.log"));
 	assert.equal(o.status()!.phase, "failed");
 	assert.deepEqual(o.status()!.failed, { version: bad, names: ["spec2-owner"] });
-	assert.deepEqual(o.statuses(), { "spec1-owner": "restarted", "spec2-owner": "failed", "spec3-owner": "refused", "spec4-owner": "restarted" });
+	assert.deepEqual(o.statuses(), { "spec1-owner": "restarted", "spec2-owner": "failed", "spec3-owner": "refused", "spec4-owner": "refused" });
+	// No tingfinn runs here to tell the user.
+	assert.match(o.read("notify.log"), /Pibbi rollout stopped.*spec2-owner is not back/s);
+	assert.match(o.status()!.notice!, /spec2-owner is not back/);
 	assert.match(o.status()!.sessions["spec3-owner"].error!, /called off/);
 	assert.deepEqual(o.drains().filter((name) => name === "spec3-owner"), []);
 	const mail = o.mailed("herr-nilsson-x");
@@ -472,7 +473,7 @@ test("the first failure stops the rollout, calls off drains, mails once, and the
 
 	// Somebody brings the failed one back (on the broken version); the fix is merged.
 	o.remove(`start-fails-${o.paneOf("spec2-owner")}`);
-	o.remove(`slow-start-${o.paneOf("spec4-owner")}`);
+	o.free("spec4-owner");
 	o.open("spec2-owner");
 	await until(() => o.state("spec2-owner") !== undefined, "spec2's state");
 	o.remove("events.log");
@@ -480,8 +481,102 @@ test("the first failure stops the rollout, calls off drains, mails once, and the
 	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
 	assert.equal(o.events()[0], "quit spec2-owner");
 	assert.equal(o.events()[1], "started spec2-owner");
-	for (const name of ["spec1-owner", "spec2-owner", "spec3-owner"]) assert.equal(o.state(name)!.loaded, fix, name);
+	for (const name of ["spec1-owner", "spec2-owner", "spec3-owner", "spec4-owner"]) assert.equal(o.state(name)!.loaded, fix, name);
 	assert.equal(o.status()!.failed!.names.length, 0);
+});
+
+test("the drained sessions quit one at a time, each once the one before is back", async () => {
+	const o = await fleet([1, 2, 3, 4].map((n) => ({ name: `spec${n}-owner` })));
+	o.touch(`slow-start-${o.paneOf("spec3-owner")}`);
+	o.commit("success");
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	const events = o.events();
+	assert.equal(events.length, 8, events.join());
+	for (let i = 0; i < 8; i += 2) assert.equal(events[i + 1], events[i].replace("quit", "started"), events.join());
+});
+
+test("the next green main starts the session again that the last rollout did not get back", async () => {
+	const o = await fleet([{ name: "spec1-owner" }, { name: "spec2-owner", busy: true }]);
+	o.commit("success");
+	o.touch(`start-fails-${o.paneOf("spec1-owner")}`);
+	assert.equal(await o.look(), 1);
+	o.remove(`start-fails-${o.paneOf("spec1-owner")}`);
+	o.free("spec2-owner");
+	o.remove("events.log");
+	const fix = o.commit("success");
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.deepEqual(o.events(), ["started spec1-owner", "quit spec2-owner", "started spec2-owner"]);
+	for (const name of ["spec1-owner", "spec2-owner"]) assert.equal(o.state(name)!.loaded, fix, name);
+	assert.deepEqual(fs.readdirSync(`${o.T}/state/pibbi/failed`), []);
+});
+
+test("an install pi left incomplete is updated again before any restart, a fresh one is left to finish", async () => {
+	const o = await fleet([{ name: "spec1-owner" }]);
+	const marker = `${path.dirname(o.install)}/.Pibbi.pi-update-incomplete`;
+	fs.writeFileSync(marker, "");
+	o.commit("success");
+	assert.equal(await o.look(), 0);
+	assert.deepEqual(o.lines("pi.log"), []);
+	const old = Date.now() / 1000 - 3600;
+	fs.utimesSync(marker, old, old);
+	// This update does not complete it either.
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.status()!.phase, "update-failed");
+	assert.deepEqual(o.events(), []);
+	fs.writeFileSync(`${o.T}/during-update`, `rm "${marker}"\n`);
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.lines("pi.log").length, 2);
+	assert.deepEqual(o.events(), ["quit spec1-owner", "started spec1-owner"]);
+});
+
+test("a failed update or a CI that never ends restarts nobody, and the next look tries again", async () => {
+	const o = await fleet([{ name: "spec1-owner" }]);
+	const next = o.commit("success");
+	o.touch("update-fails");
+	assert.equal(await o.look(), 0);
+	assert.equal(o.status()!.phase, "update-failed");
+	assert.match(o.status()!.error!, /pi update failed/);
+	o.remove("update-fails");
+	fs.writeFileSync(
+		`${o.T}/during-update`,
+		`cd ${o.T}/work && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m moved && git push -q origin main && printf running > ${o.T}/ci/$(git rev-parse HEAD)\n`,
+	);
+	assert.equal(await o.look({ PIBBI_ROLLOUT_CI_WAIT: "1" }), 0);
+	assert.equal(o.status()!.phase, "ci-timeout");
+	assert.deepEqual(o.events(), []);
+	const moved = o.status()!.version;
+	assert.notEqual(moved, next);
+	fs.writeFileSync(`${o.T}/ci/${moved}`, "success");
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.state("spec1-owner")!.loaded, moved);
+});
+
+test("a session the user quits while it drains is no failure, and the others go on", async () => {
+	const o = await fleet([{ name: "herr-nilsson-x" }, { name: "spec1-owner" }, { name: "spec2-owner", busy: true }, { name: "spec3-owner", busy: true }]);
+	const next = o.commit("success");
+	const done = o.look();
+	await until(() => o.drains().join() === "spec2-owner,spec3-owner", "both to drain");
+	process.kill(o.world("spec2-owner").pid, "SIGKILL");
+	await until(() => o.statuses()["spec2-owner"] === "refused", "spec2's refusal");
+	assert.deepEqual(o.drains(), ["spec3-owner"]);
+	o.free("spec3-owner");
+	assert.equal(await done, 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.state("spec3-owner")!.loaded, next);
+	assert.equal(o.status()!.failed, null);
+	assert.deepEqual(o.mailed("herr-nilsson-x"), []);
+});
+
+test("one of David's own is restarted while an agent session still drains", async () => {
+	const o = await fleet([{ name: "spec1-owner" }, { name: "spec2-owner", busy: true }, { name: "davids", own: true, busy: true }]);
+	const next = o.commit("success");
+	const done = o.look(own);
+	await until(() => o.drains().includes("spec2-owner"), "spec2 to drain");
+	o.free("davids");
+	await until(() => o.events().includes("started davids"), "davids' restart");
+	assert.ok(!o.events().includes("quit spec2-owner"));
+	o.free("spec2-owner");
+	assert.equal(await done, 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.state("davids")!.loaded, next);
 });
 
 test("a first session that does not come back means no other is touched", async () => {
@@ -700,7 +795,7 @@ test("with only own sessions one goes first, and focus that comes just before th
 });
 
 test("a first own session that does not come back stops the rollout, and the failure reaches herr-nilsson on another machine", async () => {
-	const o = await fleet([{ name: "davids", own: true }, { name: "other", own: true }]);
+	const o = await fleet([{ name: "davids", own: true }, { name: "other", own: true }], "new");
 	o.touch("machines");
 	const theirs = `${o.T}/desktop`;
 	const install = `${theirs}/.pi/agent/git/github.com/daveHylde/Pibbi`;

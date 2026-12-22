@@ -5,7 +5,9 @@
 # dropped, so a start prompt never runs again. Never moves the focus.
 #
 #   restart.sh [--old-code] [--unfocused] <name|pane>
-#   restart.sh --drain [--wait <seconds>] <name|pane>    wait until a busy session can be restarted (default 3600)
+#   restart.sh --drain [--wait <seconds>] [--turn <file>] <name|pane>    wait until a busy session can be restarted
+#                                                        (default 3600), and with --turn also until <file> is ours
+#   restart.sh --retry <name>                            start a session again that quit and did not come back
 #   restart.sh --drain-off <name|pane>                   call a drain off
 #
 # Refused: a session that is working or blocked, has no session file, is not in herdr, is the caller's own pane, is
@@ -30,19 +32,27 @@
 # While it works, pibbi/restarting/<name>.json marks the session ({name, pane, pid, sessionFile, since, expires},
 # epoch ms; past `expires` it counts as absent). Success only after the agent is ready again on the same session
 # file, under its name, with its inboxes claimed, a new pid, and on the installed version (loaded == installed in
-# pibbi/sessions/<pid>.json; an installed Pibbi too old to publish that is only mentioned). Otherwise: exit 1, what is
-# missing, how to resume.
+# pibbi/sessions/<pid>.json; an installed Pibbi too old to publish that is only mentioned). Otherwise: what is
+# missing, how to resume, and exit 4: pi was asked to quit and is not back. Exit 1: nothing was quit.
+#
+# --turn: of the drained sessions sharing <file>, one at a time is quit. It is created with the pane's id right before
+# the quit and stays after it, also on success: the caller removes it to let the next one go.
+#
+# After exit 4 with pi gone, pibbi/failed/<name>.json keeps what --retry needs to start it: not with an --api-key flag,
+# which is not written to disk. --retry refuses a pane that is not at a shell prompt in the session's directory.
 # PIBBI_RESTART_WAIT=<seconds> overrides each wait (quit answer 10, exit 30, start 60, checks 15).
 set -uo pipefail
 
 say() { echo "restart.sh: $*" >&2; }
 die() { say "$*"; exit 1; }
 
-usage() { echo "usage: restart.sh [--unfocused] [--old-code | --drain [--wait <seconds>] | --drain-off] <name|pane>" >&2; exit 2; }
+usage() { echo "usage: restart.sh [--unfocused] [--old-code | --drain [--wait <seconds>] [--turn <file>] | --drain-off | --retry] <name|pane>" >&2; exit 2; }
 old_code=0
 drain=0
 drain_off=0
 unfocused=0
+retry=0
+turn=""
 drain_wait=3600
 while [[ ${1:-} == --* ]]; do
   case $1 in
@@ -50,12 +60,14 @@ while [[ ${1:-} == --* ]]; do
     --drain) drain=1 ;;
     --drain-off) drain_off=1 ;;
     --unfocused) unfocused=1 ;;
+    --retry) retry=1 ;;
+    --turn) [ -n "${2:-}" ] || usage; turn=$2; shift ;;
     --wait) [[ ${2:-} =~ ^[0-9]+$ ]] || usage; drain_wait=$2; shift ;;
     *) usage ;;
   esac
   shift
 done
-[ $# -eq 1 ] && [ $((old_code + drain + drain_off)) -le 1 ] || usage
+[ $# -eq 1 ] && [ $((old_code + drain + drain_off + retry)) -le 1 ] || usage
 target=$1
 
 state="${XDG_STATE_HOME:-$HOME/.local/state}"
@@ -93,30 +105,49 @@ if [ "$drain_off" = 1 ]; then
   exit 0
 fi
 
-agents=$(herdr agent list 2>/dev/null) || die "herdr does not answer: only a session in herdr can be restarted"
-found=$(jq -c --arg t "$target" '[.result.agents[] | select(.name == $t or .pane_id == $t)][0] // empty' <<<"$agents")
-[ -n "$found" ] || die "no agent '$target' in herdr (a session outside herdr cannot be restarted)"
-[ "$(field .agent "$found")" = pi ] || die "'$target' is not a pi session"
-pane=$(field .pane_id "$found")
-name=$(field .name "$found")
-cwd=$(field .cwd "$found")
-label=${name:-$pane}
-session=$(field 'select(.agent_session.kind == "path") | .agent_session.value' "$found")
-[ "$pane" != "${HERDR_PANE_ID:-}" ] || die "$label is this command's own pane: restart it from another one"
-idle() { case $(field .agent_status "$1") in idle | done) ;; *) return 1 ;; esac; }
-[ "$drain" = 1 ] || idle "$found" || die "refused: $label is $(field .agent_status "$found")"
-[ -n "$session" ] && [ -f "$session" ] || die "refused: $label has no session file, so its conversation would be lost"
+args=()
+if [ "$retry" = 1 ]; then
+  saved=$(jq -ce . "$root/failed/$target.json" 2>/dev/null) || die "nothing to retry for '$target'"
+  found=$saved
+  pane=$(field .pane_id "$saved")
+  name=$(field .name "$saved")
+  cwd=$(field .cwd "$saved")
+  session=$(field .session "$saved")
+  pid=$(field .pid "$saved")
+  label=${name:-$pane}
+  mapfile -d '' -t args < <(jq -j '.flags[] + "\u0000"' <<<"$saved")
+  [ -f "$session" ] || die "refused: $label has no session file any more"
+  front=$(herdr pane process-info --pane "$pane" 2>/dev/null) || die "refused: pane $pane is closed"
+  jq -e 'all(.result.process_info.foreground_processes[]; .name | test("^-?(ba|z|fi|da)?sh$"))' <<<"$front" >/dev/null ||
+    die "refused: something else runs in pane $pane"
+  front=$(herdr pane get "$pane" 2>/dev/null | jq -r '.result.pane.foreground_cwd // empty')
+  [ "${front:-$cwd}" = "$cwd" ] || die "refused: pane $pane is in $front, not $cwd"
+else
+  agents=$(herdr agent list 2>/dev/null) || die "herdr does not answer: only a session in herdr can be restarted"
+  found=$(jq -c --arg t "$target" '[.result.agents[] | select(.name == $t or .pane_id == $t)][0] // empty' <<<"$agents")
+  [ -n "$found" ] || die "no agent '$target' in herdr (a session outside herdr cannot be restarted)"
+  [ "$(field .agent "$found")" = pi ] || die "'$target' is not a pi session"
+  pane=$(field .pane_id "$found")
+  name=$(field .name "$found")
+  cwd=$(field .cwd "$found")
+  label=${name:-$pane}
+  session=$(field 'select(.agent_session.kind == "path") | .agent_session.value' "$found")
+  [ "$pane" != "${HERDR_PANE_ID:-}" ] || die "$label is this command's own pane: restart it from another one"
+  idle() { case $(field .agent_status "$1") in idle | done) ;; *) return 1 ;; esac; }
+  [ "$drain" = 1 ] || idle "$found" || die "refused: $label is $(field .agent_status "$found")"
+  [ -n "$session" ] && [ -f "$session" ] || die "refused: $label has no session file, so its conversation would be lost"
 
-pid=$(pane_pi)
-[ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] || die "no pi process found in pane $pane"
-mapfile -d '' -t argv <"/proc/$pid/cmdline"
-# What follows pi itself, also when an interpreter runs it (`node …/cli.js`).
-start=-1
-for i in "${!argv[@]}"; do
-  case ${argv[i]##*/} in pi | cli.js) start=$((i + 1)); break ;; esac
-done
-[ "$start" -ge 0 ] || die "cannot read the start flags of pid $pid: ${argv[*]}"
-args=("${argv[@]:start}")
+  pid=$(pane_pi)
+  [ -n "$pid" ] && [ -r "/proc/$pid/cmdline" ] || die "no pi process found in pane $pane"
+  mapfile -d '' -t argv <"/proc/$pid/cmdline"
+  # What follows pi itself, also when an interpreter runs it (`node …/cli.js`).
+  start=-1
+  for i in "${!argv[@]}"; do
+    case ${argv[i]##*/} in pi | cli.js) start=$((i + 1)); break ;; esac
+  done
+  [ "$start" -ge 0 ] || die "cannot read the start flags of pid $pid: ${argv[*]}"
+  args=("${argv[@]:start}")
+fi
 
 # Which arguments take the next one as their value, as pi's own parser (dist/cli/args.js) reads them.
 flags=()
@@ -164,9 +195,10 @@ mark="$root/restarting/$start_name.json"
 request="$root/quit/$pid.json"
 answer="$root/quit/$pid.answer.json"
 drain_mark="$root/drain/$start_name.json"
-gone() { ! kill -0 "$pid" 2>/dev/null; }
+gone() { [ "$retry" = 1 ] || ! kill -0 "$pid" 2>/dev/null; } # a saved pid may be another process by now
 since=""
 marked=0
+turned=0
 drain_since=""
 ours() { [ "$(jq -r '.since // 0' "$drain_mark" 2>/dev/null)" = "$drain_since" ]; }
 unmark() {
@@ -175,6 +207,7 @@ unmark() {
 }
 cleanup() {
   unmark
+  [ "$turned" = 1 ] && ! gone && rm -f "$turn"
   # A drain ends here only while the old pi still runs: after a quit, the new process takes the mark and carries on.
   [ -n "$drain_since" ] && ! gone && ours && rm -f "$drain_mark"
   return 0
@@ -204,7 +237,8 @@ wait_safe() {
   local why="" now_why
   while :; do
     [ -f "$drain_mark" ] && ours || die "the drain of $label was called off"
-    gone && die "$label is gone (pid $pid)"
+    # The user quit it: nothing to carry on in a pi started later.
+    gone && { rm -f "$drain_mark"; die "$label is gone (pid $pid)"; }
     drain_write refresh $(($(now_ms) + 30000)) || die "cannot write $drain_mark"
     [ "$(jq -r .safe "$published" 2>/dev/null)" = true ] && idle "$(agent)" && return 0
     now_why=$(jq -r '.reasons | join("; ")' "$published" 2>/dev/null)
@@ -225,8 +259,7 @@ if [ "$drain" = 1 ]; then
   echo "draining $label: it starts no new subagents (call off with: restart.sh --drain-off $start_name)"
 fi
 
-while :; do
-  [ "$drain" = 0 ] || wait_safe
+mark_session() {
   if [ -f "$mark" ]; then
     [ "$(jq -r '.expires // 0' "$mark" 2>/dev/null || echo 0)" -le "$(now_ms)" ] || die "$label is already being restarted ($mark)"
     rm -f "$mark"
@@ -240,6 +273,25 @@ while :; do
   ln "$mark.$$.tmp" "$mark" 2>/dev/null || { rm -f "$mark.$$.tmp"; die "$label is already being restarted ($mark)"; }
   rm -f "$mark.$$.tmp"
   marked=1
+}
+fail() {
+  say "$1"
+  say "session: $session"
+  say "resume by hand: $resume"
+  if gone && [[ " ${flags[*]-} " != *" --api-key"* ]]; then
+    write "$root/failed/$start_name.json" "$(jq -nc --arg name "$name" --arg pane "$pane" --arg cwd "$cwd" --arg session "$session" --argjson pid "$pid" \
+      '{name: $name, pane_id: $pane, cwd: $cwd, session: $session, pid: $pid, flags: $ARGS.positional}' --args -- ${flags[@]+"${flags[@]}"})"
+  fi
+  exit 4
+}
+
+while [ "$retry" = 0 ]; do
+  [ "$drain" = 0 ] || wait_safe
+  if [ -n "$turn" ] && [ "$turned" = 0 ]; then
+    (set -C; echo "$pane" >"$turn") 2>/dev/null || { sleep 0.5; continue; }
+    turned=1
+  fi
+  mark_session
   # The mark has to outlive the restart; the session adds carryOn to it when it is asked to quit.
   [ "$drain" = 0 ] || drain_write refresh "$expires" || die "cannot write $drain_mark"
 
@@ -260,25 +312,22 @@ while :; do
       idle "$(agent)" || die "refused: $label is no longer idle"
       herdr agent send-keys "$pane" ctrl+d >/dev/null || die "cannot send keys to $pane"
     else
-      wait_for "$answer_wait" answered || die "$label took the quit request but never answered: look at pane $pane"
+      wait_for "$answer_wait" answered || fail "$label took the quit request but never answered: look at pane $pane"
     fi
   fi
   if answered && [ "$(jq -r .ok "$answer")" != true ]; then
     [ "$drain" = 1 ] || die "refused: $label: $(jq -r .reason "$answer")"
     echo "waiting for $label: $(jq -r .reason "$answer")"
     unmark
+    [ "$turned" = 0 ] || rm -f "$turn"
+    turned=0
     sleep 1
     continue
   fi
   break
 done
+[ "$retry" = 0 ] || mark_session
 
-fail() {
-  say "$1"
-  say "session: $session"
-  say "resume by hand: $resume"
-  exit 1
-}
 wait_for "$exit_wait" gone || fail "$label did not quit (pid $pid still runs; unsent text in its editor keeps Ctrl+D from quitting)"
 shell_back() { [ -z "$(pane_pi)" ]; }
 wait_for "$exit_wait" shell_back || fail "pane $pane did not return to its shell"
@@ -339,4 +388,5 @@ for box in ${boxes[@]+"${boxes[@]}"}; do
   HERDR_PANE_ID=$pane bash "$mail_sh" claim "$box" && [ "$(cat "$mail_root/$box/pane")" = "$pane" ] || missing+=("the inbox $box (mail.sh claim $box in pane $pane)")
 done
 [ ${#missing[@]} -eq 0 ] || fail "$label is not back. Missing: $(printf '%s; ' "${missing[@]}")"
+rm -f "$root/failed/$start_name.json"
 echo "restarted $label: same conversation, pane $pane, pid $(pane_pi)${boxes[0]:+, inbox ${boxes[*]}}"

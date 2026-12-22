@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
@@ -157,4 +157,15 @@ test("a mark whose process still runs, or of another conversation, is left alone
 	busy.facts.idle = true;
 	await new Promise((r) => setTimeout(r, 300));
 	assert.deepEqual(busy.sent, [[CARRY_ON, undefined]]);
+});
+
+test("a mark that cannot be removed sends no message, so none is ever sent twice", { skip: process.getuid?.() === 0 }, async () => {
+	const h = host();
+	h.mark({ pid: gonePid(), carryOn: true });
+	chmodSync(join(h.root, "pibbi", "drain"), 0o555);
+	h.fire("session_start");
+	await tick();
+	chmodSync(join(h.root, "pibbi", "drain"), 0o755);
+	assert.equal(existsSync(h.file), true);
+	assert.deepEqual(h.sent, []);
 });

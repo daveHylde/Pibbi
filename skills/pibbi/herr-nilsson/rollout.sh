@@ -10,21 +10,25 @@
 # Targets: live sessions that publish state (pibbi/sessions/<pid>.json), are agent sessions, run old code and are not
 # named herr-nilsson*. First alone: a session that failed last time, else one that is safe with no mail waiting (what
 # "no session waits for it" means here), idle longest first; with none, the first to become so, and after
-# PIBBI_ROLLOUT_IDLE_WAIT (600) one busy session is drained. Once it is confirmed back, the others all drain at once.
-# Once their restarts have ended, herr-nilsson and then tingfinn (restart-board.sh) are restarted; a tingfinn too old to
-# be asked is only logged.
+# PIBBI_ROLLOUT_IDLE_WAIT (600) one busy session is drained. Once it is confirmed back, the others all drain at once,
+# but quit one at a time (restart.sh --turn), each once the one before is confirmed back. Then herr-nilsson and last
+# tingfinn (restart-board.sh) are restarted; a tingfinn too old to be asked is only logged.
 #
-# David's own sessions (no claimed inbox, in herdr, publishing state) come after that, one at a time: safe, idle for
+# Before all of them, the sessions an earlier rollout quit and did not get back (pibbi/failed/<name>.json) are started
+# again (restart.sh --retry), unless their conversation is open somewhere or their pane is closed.
+#
+# David's own sessions (no claimed inbox, in herdr, publishing state) come at any time after the first, one at a time: safe, idle for
 # PIBBI_ROLLOUT_OWN_IDLE (600) and not focused (restart.sh --unfocused reads that again right before the quit), never
 # drained. Not before a first session is confirmed back for this version; with no agent session on old code, one of
 # them is the first, before herr-nilsson and tingfinn. One that is not ready is left for the next look, never waited for.
 #
-# A refusal (restart.sh exits 1 with the old pi still running, or the pane was closed) is left for the next look. A
-# failure (the old pi is gone, its pane is not, and restart.sh did not succeed, or the new pi publishes no state) stops
+# A refusal (restart.sh quit nothing, the old pi still runs, or the pane was closed) is left for the next look. A
+# failure (restart.sh quit the old pi, its pane is there, and the new pi is not back or publishes no state) stops
 # the rollout: drains are called off, restarts already past the quit finish, herr-nilsson is mailed once, and the commit
 # is not tried again. With no live herr-nilsson here, the mail goes over ssh to one on a `herdr machine list` machine;
-# with none reached, through `notice` in rollout.json to every live session (extensions/rollout.ts), and to a desktop
-# notification unless a tingfinn runs, which pings for a stopped rollout itself. pibbi/rollout.json shows the state, pibbi/rollout.log what happened.
+# with none reached, or no tingfinn running here (which pings for a stopped rollout), it is also shown through `notice`
+# in rollout.json in every live session (extensions/rollout.ts), without a tingfinn as a desktop notification too.
+# pibbi/rollout.json shows the state, pibbi/rollout.log what happened.
 set -uo pipefail
 
 main() {
@@ -34,6 +38,9 @@ main() {
   root="$state/pibbi"
   mail_root="$state/herr-nilsson/mail"
   status="$root/rollout.json"
+  turn="$root/rollout.turn"
+  # pi leaves this beside an install whose dependencies it did not finish; only another `pi update` completes it.
+  incomplete="$(dirname "$pkg")/.$(basename "$pkg").pi-update-incomplete"
   agent_git="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/git/"
   drain_wait=${PIBBI_ROLLOUT_DRAIN_WAIT:-3600}
   idle_wait=${PIBBI_ROLLOUT_IDLE_WAIT:-600}
@@ -65,7 +72,9 @@ main() {
   tip=$(timeout 60 git -C "$pkg" ls-remote origin refs/heads/main 2>/dev/null | cut -f1)
   [ -n "$tip" ] || exit 0
 
-  if [ "$installed" != "$tip" ]; then
+  # A fresh one is an update at work.
+  [ -z "$(find "$incomplete" -mmin -10 2>/dev/null)" ] || exit 0
+  if [ "$installed" != "$tip" ] || [ -e "$incomplete" ]; then
     [ "$tip" != "$failed_version" ] && green "$tip" || exit 0
     version=$tip
     write updating
@@ -73,7 +82,8 @@ main() {
     before=$installed
     (cd "$HOME" && timeout 600 pi update --extension "git:${pkg#"$agent_git"}" --no-approve 9>&-) || finish update-failed "pi update failed"
     installed=$(head_of)
-    [ "$installed" != "$before" ] || finish update-failed "pi update left Pibbi at ${before:0:7}"
+    [ ! -e "$incomplete" ] || finish update-failed "pi update left an incomplete install"
+    [ "$installed" != "$before" ] || [ "$before" = "$tip" ] || finish update-failed "pi update left Pibbi at ${before:0:7}"
     version=$installed
     [ "$installed" != "$failed_version" ] || finish done ""
     [ "$installed" = "$tip" ] || wait_green
@@ -86,10 +96,13 @@ main() {
   carry
   list_unpublished
   # With no agent session on old code, one of David's goes first, before herr-nilsson and tingfinn.
+  restart_failed
   [ -n "$(targets)" ] || restart_own
-  restart_first
+  stop_on_failure
+  [ "$first_back" = 1 ] || restart_first
   restart_rest
   restart_own
+  stop_on_failure
   end_rollout
 }
 
@@ -198,7 +211,7 @@ judge() {
     else
       outcome=failed why="the new pi publishes no state"
     fi
-  elif kill -0 "$3" 2>/dev/null || ! herdr pane get "$2" >/dev/null 2>&1; then
+  elif [ "$4" = 1 ] || kill -0 "$3" 2>/dev/null || ! herdr pane get "$2" >/dev/null 2>&1; then
     outcome=refused
   else
     outcome=failed
@@ -216,15 +229,19 @@ judge() {
   esac
   log "$1: $outcome${why:+: $why}"
 }
+stop_on_failure() { [ -z "$failures" ] || tell; }
 tell() {
-  local message
+  local message mailed=0 board=0
   message="Pibbi rollout of ${version:0:7} stopped on $HOSTNAME, and this commit is not tried again. ${failures%$'\n'} Log: $root/rollout.log"
   write failed "${failures%$'\n'}"
-  if ! mail_here "$message" && ! mail_there "$message"; then
-    log "no herr-nilsson reached: notifying"
+  # A herr-nilsson leaves telling the user to its board, which does not see this machine.
+  mail_here "$message" || mail_there "$message Nothing on your machine has told the user yet: pass it on." || mailed=1
+  board_runs || board=1
+  if [ "$mailed$board" != 00 ]; then
+    log "no herr-nilsson reached or no tingfinn runs: notifying"
     notice=$message
     write failed "${failures%$'\n'}"
-    board_runs || notify-send -u critical "Pibbi rollout stopped" "$message" || log "no desktop notification"
+    [ "$board" = 0 ] || notify-send -u critical "Pibbi rollout stopped" "$message" || log "no desktop notification"
   fi
   exit 1
 }
@@ -271,6 +288,34 @@ mail_there() { # <message>
 }
 
 failures=""
+first_back=0
+# The sessions an earlier rollout quit and did not get back, one at a time.
+restart_failed() {
+  local file live name pane label pid rc out="$root/rollout.$$.out"
+  live=$(herdr agent list 2>/dev/null) || return 0
+  for file in "$root"/failed/*.json; do
+    [ -f "$file" ] || continue
+    name=$(basename "$file" .json) pane=$(jq -r .pane_id "$file") pid=$(jq -r .pid "$file")
+    label=$(jq -r 'if .name == "" then .pane_id else .name end' "$file")
+    if jq -e --arg s "$(jq -r .session "$file")" 'any(.result.agents[]; .agent_session.value == $s)' <<<"$live" >/dev/null ||
+      ! herdr pane get "$pane" >/dev/null 2>&1; then
+      log "nothing to retry: $label is open again or its pane is closed"
+      rm -f "$file"
+      continue
+    fi
+    mark "$label" "$pane" restarting
+    write first
+    log "again: $label (pane $pane)"
+    bash "$here/restart.sh" --retry "$name" >"$out" 2>&1 </dev/null
+    rc=$?
+    judge "$label" "$pane" "$pid" "$rc" "$out"
+    # A pane in use holds nobody back.
+    [ "$outcome" != refused ] || sessions=$(jq -c --arg n "$label" '.[$n].own = true' <<<"$sessions")
+    rm -f "$out"
+    [ "$outcome" != ok ] || first_back=1
+    stop_on_failure
+  done
+}
 restart_first() {
   local end=$((SECONDS + idle_wait)) all pick mode name pane pid out rc refused=" "
   while :; do
@@ -323,20 +368,25 @@ call_off() { # <pane> <old pid>
     bash "$here/restart.sh" --drain-off "$1" >/dev/null 2>&1
 }
 restart_rest() {
-  local state_json name pane child rc first_confirmed
-  local -A names=() panes=() olds=()
-  first_confirmed=$(jq -r '[.[] | select(.status == "restarted")] | length' <<<"$sessions")
+  restart_own
+  stop_on_failure
   # With no first session confirmed, nobody else is touched.
-  if [ "$first_confirmed" != 0 ]; then
-    while read -r state_json; do
-      [ -n "$state_json" ] || continue
-      name=$(jq -r .name <<<"$state_json") pane=$(jq -r .pane <<<"$state_json")
-      mark "$name" "$pane" restarting
-      bash "$here/restart.sh" --drain --wait "$drain_wait" "$pane" >"$root/rollout.$$.$pane.out" 2>&1 &
-      child=$!
-      names[$child]=$name panes[$child]=$pane olds[$child]=$(jq -r .pid <<<"$state_json")
-    done < <(targets)
-  fi
+  ! jq -e 'any(.[]; .status == "restarted")' <<<"$sessions" >/dev/null || drain_all < <(targets)
+  restart_watchers
+}
+# The sessions on stdin (JSON lines) drain at once and quit one at a time; David's own take a turn between them.
+drain_all() {
+  local state_json name pane child rc own_at=$((SECONDS + 10))
+  local -A names=() panes=() olds=()
+  rm -f "$turn"
+  while read -r state_json; do
+    [ -n "$state_json" ] || continue
+    name=$(jq -r .name <<<"$state_json") pane=$(jq -r .pane <<<"$state_json")
+    mark "$name" "$pane" restarting
+    bash "$here/restart.sh" --drain --wait "$drain_wait" --turn "$turn" "$pane" >"$root/rollout.$$.$pane.out" 2>&1 &
+    child=$!
+    names[$child]=$name panes[$child]=$pane olds[$child]=$(jq -r .pid <<<"$state_json")
+  done
   write rest
   while [ ${#names[@]} -gt 0 ]; do
     for child in "${!names[@]}"; do
@@ -349,13 +399,20 @@ restart_rest() {
       pane=${panes[$child]}
       judge "${names[$child]}" "$pane" "${olds[$child]}" "$rc" "$root/rollout.$$.$pane.out"
       rm -f "$root/rollout.$$.$pane.out"
+      # After a failure the turn stays taken, so nobody else quits.
+      [ "$outcome" = failed ] || [ "$(cat "$turn" 2>/dev/null)" != "$pane" ] || rm -f "$turn"
       unset "names[$child]"
       write rest
     done
+    if [ -z "$failures" ] && [ "$SECONDS" -ge "$own_at" ] && (set -C; echo own >"$turn") 2>/dev/null; then
+      restart_own
+      own_at=$((SECONDS + 10))
+      [ -n "$failures" ] || rm -f "$turn"
+    fi
     sleep 0.2
   done
-  [ -z "$failures" ] || tell
-  restart_watchers
+  rm -f "$turn"
+  stop_on_failure
 }
 
 # David's own sessions that can be restarted right now, one JSON line each with its `label`; one that failed last
@@ -389,13 +446,13 @@ restart_own() {
     write own
     log "own session: $label (pane $pane)"
     out="$root/rollout.$$.out"
-    bash "$here/restart.sh" --unfocused "$pane" >"$out" 2>&1
+    bash "$here/restart.sh" --unfocused "$pane" >"$out" 2>&1 </dev/null
     rc=$?
     judge "$label" "$pane" "$pid" "$rc" "$out"
     # One of David's own never holds herr-nilsson and tingfinn back.
     sessions=$(jq -c --arg n "$label" '.[$n].own = true' <<<"$sessions")
     rm -f "$out"
-    [ "$outcome" != failed ] || tell
+    [ "$outcome" != failed ] || return 0
   done
 }
 
@@ -431,20 +488,9 @@ carry() {
   [ -z "$done_before" ] || sessions=$done_before
 }
 restart_watchers() {
-  local state_json name pane pid rc out="$root/rollout.$$.out"
   # Not before the first session is confirmed back; with none to restart there is nothing to wait for.
   jq -e 'any(.[]; .status == "restarted") or all(.[]; .status != "refused" or .own)' <<<"$sessions" >/dev/null || return 0
-  while read -r state_json; do
-    [ -n "$state_json" ] || continue
-    name=$(jq -r .name <<<"$state_json") pane=$(jq -r .pane <<<"$state_json") pid=$(jq -r .pid <<<"$state_json")
-    mark "$name" "$pane" restarting
-    write rest
-    bash "$here/restart.sh" --drain --wait "$drain_wait" "$pane" >"$out" 2>&1 </dev/null
-    rc=$?
-    judge "$name" "$pane" "$pid" "$rc" "$out"
-    rm -f "$out"
-    [ "$outcome" != failed ] || tell
-  done < <(nilssons)
+  drain_all < <(nilssons)
   restart_board
 }
 restart_board() {

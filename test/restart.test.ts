@@ -287,7 +287,7 @@ test("a session on older code does not answer: nothing changes, unless --old-cod
 
 	o.touch("editor");
 	const typed = o.run(["--old-code", NAME]);
-	assert.equal(typed.code, 1);
+	assert.equal(typed.code, 4);
 	assert.match(typed.err, /did not quit .*unsent text/s);
 	assert.match(typed.err, new RegExp(`resume by hand: .*--session ${o.session}`));
 	assert.ok(o.alive(o.first));
@@ -316,7 +316,7 @@ test("it fails and says what is missing when the session does not come back or l
 	const gone = fleet();
 	gone.touch("start-fails");
 	const r = gone.run();
-	assert.equal(r.code, 1);
+	assert.equal(r.code, 4);
 	assert.match(r.err, /is not back\. Missing: a ready agent \(agent did not become ready\).*a new pi process.*the same session file/);
 	assert.match(r.err, new RegExp(`session: ${gone.session}\\n.*resume by hand: cd ${gone.T} && pi --session ${gone.session}`));
 	assert.deepEqual(gone.files("restarting"), []);
@@ -324,8 +324,60 @@ test("it fails and says what is missing when the session does not come back or l
 	const nameless = fleet();
 	nameless.touch("lose-name");
 	const l = nameless.run();
-	assert.equal(l.code, 1);
+	assert.equal(l.code, 4);
 	assert.match(l.err, new RegExp(`Missing: the name '${NAME}' \\(herdr agent rename ${PANE} ${NAME}\\); \\n`));
+});
+
+test("--retry starts a session that did not come back: same conversation and flags, once, and never one with a secret", () => {
+	const o = fleet({ args: (session) => ["--model", "a b/c", "--session", session] });
+	assert.equal(o.run(["--retry", NAME]).code, 1, "nothing failed yet");
+	o.touch("start-fails");
+	assert.equal(o.run().code, 4);
+	assert.deepEqual(o.files("failed"), [`${NAME}.json`]);
+	assert.equal(o.run(["--retry", NAME]).code, 4);
+	assert.deepEqual(o.files("failed"), [`${NAME}.json`], "kept for the next try");
+	fs.rmSync(path.join(o.T, "start-fails"));
+	const r = o.run(["--retry", NAME]);
+	assert.equal(r.code, 0, r.err);
+	assert.ok(o.alive(o.world().pid));
+	assert.equal(o.world().name, NAME);
+	assert.deepEqual(o.argv(), ["--model", "a b/c", "--session", o.session]);
+	assert.deepEqual([o.files("failed"), o.files("restarting")], [[], []]);
+	const { pid } = o.world();
+	assert.equal(o.run(["--retry", NAME]).code, 1);
+	assert.equal(o.world().pid, pid);
+
+	const secret = fleet({ args: (session) => ["--api-key", "sk-secret", "--session", session] });
+	secret.touch("start-fails");
+	assert.equal(secret.run().code, 4);
+	assert.deepEqual(secret.files("failed"), []);
+});
+
+test("--retry leaves a pane alone that something else runs in", () => {
+	const o = fleet();
+	o.touch("start-fails");
+	assert.equal(o.run().code, 4);
+	fs.rmSync(path.join(o.T, "start-fails"));
+	// A pi somebody started in the pane meanwhile.
+	o.set({ pid: spawn("sleep", ["60"], { stdio: "ignore" }).pid! });
+	const r = o.run(["--retry", NAME]);
+	assert.equal(r.code, 1);
+	assert.match(r.err, /something else runs in pane/);
+	assert.ok(!o.herdr().slice(-3).some((c) => c.startsWith("agent start")));
+});
+
+test("--turn quits only once the turn is free, and keeps it after a success", async () => {
+	const o = fleet();
+	const turn = path.join(o.T, "turn");
+	fs.writeFileSync(turn, "w1:p9\n");
+	const d = o.start(["--drain", "--turn", turn, NAME]);
+	await until(() => o.drainMark() !== undefined);
+	await tick(1500);
+	assert.ok(o.alive(o.first));
+	fs.rmSync(turn);
+	assert.equal(await d.done, 0, d.got.err);
+	assert.notEqual(o.world().pid, o.first);
+	assert.equal(fs.readFileSync(turn, "utf8"), `${PANE}\n`);
 });
 
 test("another conversation in the pane is a failure, whatever herdr reports, and gets none of the mail", async () => {
@@ -337,7 +389,7 @@ test("another conversation in the pane is a failure, whatever herdr reports, and
 		if (oldCode) o.touch("old-code");
 		o.touch("mail-on-quit");
 		const r = o.run(oldCode ? ["--old-code", NAME] : [NAME]);
-		assert.equal(r.code, 1, r.out);
+		assert.equal(r.code, 4, r.out);
 		assert.match(r.err, oldCode ? /Missing: the same session file \(not in pi's arguments\)/ : /Missing: the same session file \(pi opened .*other\.jsonl\)/);
 		assert.match(r.err, new RegExp(`resume by hand: .*mail is held until then: .*mail\\.sh claim ${NAME}`));
 		const box = path.join(o.state, "herr-nilsson/mail", NAME);
@@ -484,7 +536,7 @@ test("the restarted session has to run the installed version; one too old to say
 	stale.touch("stale-version");
 	// The first process already runs stale code, as after an update; so does this one after the restart.
 	const r = stale.run();
-	assert.equal(r.code, 1);
+	assert.equal(r.code, 4);
 	assert.match(r.err, /Missing: the installed version \(loaded 0{40}, installed [0-9a-f]{40}\)/);
 
 	const silent = fleet();

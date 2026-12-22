@@ -1064,6 +1064,11 @@ itself; an idle one stays idle. `--wait <seconds>` limits the wait (default
 3600). The wait limit, an interrupt and `restart.sh --drain-off <name|pane>`
 call the drain off, and the mark of a crashed command expires.
 
+Exit code 4 means pi was asked to quit and is not back. `restart.sh --retry
+<name>` then starts it again on the same conversation and flags, from
+`~/.local/state/pibbi/failed/<name>.json`; that file is not written for a session
+started with `--api-key`.
+
 ### Rolling updates
 
 ```json
@@ -1078,10 +1083,12 @@ machine through, and `skills/pibbi/herr-nilsson/rollout.sh` runs the rollout as
 a process of its own. Green means every CI run on `main` for that exact commit
 succeeded (read with `gh`). It updates Pibbi alone (`pi update --extension`),
 waits for CI again if `main` moved meanwhile, and restarts sessions that publish
-old code. Agent sessions (with a claimed inbox) come first. First one alone: a
-session that failed last time, else one that is safe with no mail waiting (none
+old code. Sessions an earlier rollout quit and did not get back are
+started again before anything else. Agent sessions (with a claimed inbox) come
+first. First one alone: a session that failed last time, else one that is safe with no mail waiting (none
 may be so for 10 minutes before a busy one is drained); when it is back, the
-others drain at once. Once those restarts have ended with no failure,
+others drain at once but quit one at a time, each when the one before is back.
+Once those restarts have ended with no failure,
 herr-nilsson is restarted the same way (name, inbox and conversation kept), then
 tingfinn (`restart-board.sh`: built first, run again with the same arguments in
 the same pane once the merge train and the dispatcher end their round). A
@@ -1091,18 +1098,19 @@ once.
 Your own sessions (no inbox) follow once a first session is confirmed back, one
 at a time: only when safe, idle for 10 minutes and not in the focused pane. They
 are never drained and get no prompt after the restart. One that is not ready
-holds nothing back and is tried again at the next look, without a new update.
+holds nothing back and is tried again while the others drain, and at the next
+look, without a new update.
 With no agent session on old code, one of them is the first, before herr-nilsson
 and tingfinn. A session outside herdr only shows its notice to restart. pi
 sessions that publish no state are only listed.
 
-A session that refuses or does not become safe within an hour waits for the next
+A session that refuses, is quit by you or does not become safe within an hour waits for the next
 look. One that is quit and does not come back stops the rollout: the drains are
 called off, herr-nilsson's inbox gets one message, tingfinn pings you once, and
 that commit is not tried again. A tingfinn that does not build counts as that;
 one that holds the restart back (unsent text) is tried at the next look. With no
 running herr-nilsson on the machine, the message goes over `ssh` to one on a
-`herdr machine list` machine; when none is reached, each live session shows it
+`herdr machine list` machine; when none is reached, or no tingfinn runs here to ping you, each live session shows it
 once, and with no tingfinn running you also get a desktop notification
 (`notify-send`). No herr-nilsson, tingfinn or dispatcher is needed.
 `~/.local/state/pibbi/rollout.json` holds the state, `rollout.log` beside it
