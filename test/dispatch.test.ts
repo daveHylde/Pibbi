@@ -777,6 +777,20 @@ test("dispatch.sh leaves a parked session alone: not restarted, dropped or start
 	assert.deepEqual(o.started(), ["spec12-owner", "spec9-owner"], "restarted and started as before");
 });
 
+test("a session parked with a machine holds back its issue, by its name or by the entry on that machine (#457)", () => {
+	const o = org();
+	o.work([{ n: 13, title: "Snapshot" }, { n: 14, title: "Search" }, { n: 16, title: "Export" }]);
+	o.set({ adopted: [{ name: "davids", machine: "laptop", issue: 14, state: "working" }, { name: "davids", issue: 16, state: "working" }] });
+	const decided = JSON.parse(fs.readFileSync(o.decisions, "utf8"));
+	fs.writeFileSync(o.decisions, JSON.stringify({ ...decided, parked: ["spec13-owner", "davids"].map((name) => ({ name, machine: "laptop", reason: "later" })) }));
+	const r = o.run(["--list"]);
+	assert.equal(r.code, 0, r.err);
+	assert.match(r.out, /1\. #16 Export/);
+	assert.doesNotMatch(r.out, /#13|#14/);
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), owners(16));
+});
+
 test("dispatch.sh starts no second card session while the last one is being restarted", () => {
 	const o = org();
 	o.at("2026-12-22T11:00:00");
