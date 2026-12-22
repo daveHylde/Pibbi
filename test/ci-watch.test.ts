@@ -10,60 +10,159 @@ import { fileURLToPath } from "node:url";
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson");
 const SCRIPT = path.join(SKILLS, "ci-watch.sh");
 
+// What gh 2.108.0 writes on stderr after `gh pr view` of an open PR when it detects an agent (cli/cli's
+// pkg/cmd/event/shared/hint.go).
+const HINT = `hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:
+    gh event listen --resource https://github.com/o/r/pull/7 --event com.github.pull_request.review.submitted.v1,com.github.pull_request.state.changed.v1
+  - It prints the first event as a JSON line on stdout and exits; run it again to wait for the next one.
+  - Add \`--timeout\` to stop waiting after a while, for example \`--timeout 30m\`; it then exits with status 8.
+  - Events carry no details; read the pull request to see what changed.
+  - It misses changes made before it starts, so read the pull request once it is running.
+  - See \`gh event listen --help\` for other event types.`;
+
 /**
- * Runs ci-watch.sh 7 once. answers: what each `gh pr checks` call does in turn (the last repeats): `none` (gh's
- * "no checks reported"), `fail`, `silent` (fails with no error), `ok`. pane: $HERDR_PANE_ID, or none. brokenMail: the
- * mail root cannot be made, so `mail.sh claim` fails.
+ * A fake gh for ci-watch.sh in the temp dir $FAKE. Each file there lists what successive calls answer, one per line, the
+ * last repeating: `answers` (`gh pr checks --watch`), `snapshot` (`gh pr checks` without --watch), `seen` (the PR's head
+ * SHA, `err` a failed `gh pr view`, `mute` one with no error), `tip` (its branch's head, `err` a failed ref lookup), `running` (how many of the
+ * head's runs are unfinished). `restarts`: a new watch drops the old result during the head lookup. `state` and `fork` go through the script's own --jq. Each call takes `takes` seconds of
+ * the fake clock, cut off at the limit the fake timeout set.
  */
-function run(answers: string, pane?: string, opts: { runsAfter?: number; noHead?: boolean; brokenMail?: boolean } = {}) {
-	const T = fs.mkdtempSync(path.join(os.tmpdir(), "ci-watch-"));
+const GH = `#!/usr/bin/env bash
+next() {
+  n=$(( $(cat "$FAKE/$1.n" 2>/dev/null || echo 0) + 1 )); echo $n >"$FAKE/$1.n"
+  a=$(sed -n "\${n}p" "$FAKE/$1"); [ -n "$a" ] || a=$(tail -n 1 "$FAKE/$1"); echo "$a"
+}
+pass() { echo $(( $(cat "$FAKE/clock") + $1 )) >"$FAKE/clock"; }
+takes=$(cat "$FAKE/takes" 2>/dev/null || echo 0)
+if [ -n "\${LIMIT:-}" ] && [ "$takes" -gt "$LIMIT" ]; then pass "$LIMIT"; exit 124; fi
+pass "$takes"
+checks() {
+  case $1 in
+    none) pass "$(cat "$FAKE/noneTakes")"; echo "no checks reported on the 'x' branch" >&2; exit 1 ;;
+    fail) echo "some check failed" >&2; exit 1 ;;
+    silent|pending) exit 8 ;;
+    hang) pass "$LIMIT"; exit 124 ;;
+    slow) [ "$LIMIT" -ge 1700 ] || { pass "$LIMIT"; exit 124; }; pass 1700; exit 0 ;;
+    newer) HERDR_PANE_ID=$(cat "$FAKE/newerPane") LIMIT= bash "$SCRIPT" 7; echo "some check failed" >&2; exit 1 ;;
+    *) exit 0 ;;
+  esac
+}
+case "$1 $2" in
+  "pr view")
+    cat "$FAKE/hint" >&2
+    [ ! -f "$FAKE/restarts" ] || rm -f "$FAKE/ci-7.exit" "$FAKE/ci-7.head"
+    [ ! -f "$FAKE/noHead" ] || { echo "GraphQL: Could not resolve to a PullRequest" >&2; exit 1; }
+    sha=$(next seen)
+    [ "$sha" != mute ] || exit 1
+    [ "$sha" != err ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+    case "$*" in
+      *headRefName*)
+        jq -nr --arg sha "$sha" --arg state "$(cat "$FAKE/state-pr" 2>/dev/null || echo OPEN)" --argjson fork "$(cat "$FAKE/fork" 2>/dev/null || echo false)" \\
+          '{headRefOid: $sha, headRefName: "feat", state: $state, isCrossRepository: $fork}' | jq -r "\${@: -1}" ;;
+      *) echo "$sha" ;;
+    esac ;;
+  "api repos/{owner}/{repo}/git/ref/heads/feat")
+    sha=$(next tip)
+    [ "$sha" != err ] || { echo '{"message":"Not Found"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    echo "$sha" ;;
+  "run list")
+    case "$*" in
+      "run list --commit "*" --limit 1 --json databaseId --jq .[].databaseId")
+        r=$(( $(cat "$FAKE/runs" 2>/dev/null || echo 0) + 1 )); echo $r >"$FAKE/runs"
+        [ $r -gt "$(cat "$FAKE/runsAfter")" ] && echo 42 ;;
+      "run list --commit "*" --limit 100 --json status --jq "*)
+        n=$(next running)
+        case $n in
+          err) echo "HTTP 502" >&2; exit 1 ;;
+          hang) pass "$LIMIT"; exit 124 ;;
+          *) echo "$n" ;;
+        esac ;;
+      *) echo "bad run list: $*" >&2; exit 1 ;;
+    esac ;;
+  "pr checks")
+    case "$*" in *--watch*) checks "$(next answers)" ;; *) checks "$(next snapshot)" ;; esac ;;
+esac
+`;
+
+interface Opts {
+	runsAfter?: number;
+	noHead?: boolean;
+	brokenMail?: boolean;
+	hint?: boolean;
+	seen?: string;
+	tip?: string;
+	snapshot?: string;
+	running?: string;
+	state?: string;
+	fork?: boolean;
+	takes?: number;
+	noneTakes?: number;
+	newerPane?: string;
+	noTemp?: boolean;
+	noOwner?: boolean;
+	files?: Record<string, string>;
+}
+
+/** A temp dir with fake gh, sleep, date, timeout and herdr: only sleep and gh move the fake clock `date` reads. */
+function fakes(prefix: string) {
+	const T = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 	const bin = path.join(T, "bin");
 	fs.mkdirSync(bin);
+	const tool = (name: string, body: string) => fs.writeFileSync(path.join(bin, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
+	tool("sleep", `echo "$1" >>"${T}/slept"; echo $(( $(cat "${T}/clock") + $1 )) >"${T}/clock"`);
+	tool("date", `cat "${T}/clock"`);
+	tool("timeout", `LIMIT=$1; export LIMIT; shift; exec "$@"`);
+	tool("herdr", `echo "$*" >>"${T}/herdr-calls"`);
+	fs.writeFileSync(path.join(bin, "gh"), GH, { mode: 0o755 });
+	fs.writeFileSync(path.join(T, "clock"), "1000\n");
+	const read = (f: string) => (fs.existsSync(path.join(T, f)) ? fs.readFileSync(path.join(T, f), "utf8") : "");
+	const slept = () => read("slept").split("\n").filter(Boolean).reduce((sum, n) => sum + Number(n), 0);
+	const elapsed = () => Number(read("clock")) - 1000;
+	return { T, bin, read, slept, elapsed };
+}
+
+/**
+ * Runs ci-watch.sh 7 once. answers: what each `gh pr checks --watch` call does in turn (the last repeats): `none` (gh's
+ * "no checks reported"), `fail`, `silent` (fails with no error), `hang` (outlives its timeout), `slow` (green after 1700 s,
+ * if its timeout allows), `newer` (a second watch, pane w1:p4, runs to its end meanwhile; this call then fails), `ok`.
+ * opts: the other answers GH reads, space separated. pane: $HERDR_PANE_ID, or none. brokenMail: the mail root cannot be
+ * made, so `mail.sh claim` fails.
+ */
+function run(answers: string, pane?: string, opts: Opts = {}) {
+	const { T, bin, read, slept, elapsed } = fakes("ci-watch-");
 	if (opts.brokenMail) fs.writeFileSync(path.join(T, "state"), "a file, not a folder");
-	fs.writeFileSync(path.join(T, "answers"), answers.split(" ").join("\n") + "\n");
-	fs.writeFileSync(path.join(bin, "sleep"), `#!/usr/bin/env bash\necho "$1" >>"${T}/slept"\n`, { mode: 0o755 });
-	fs.writeFileSync(path.join(bin, "herdr"), `#!/usr/bin/env bash\necho "$*" >>"${T}/herdr-calls"\n`, { mode: 0o755 });
-	fs.writeFileSync(
-		path.join(bin, "gh"),
-		`#!/usr/bin/env bash
-case "$1 $2" in
-  "pr view") ${opts.noHead ? 'echo "GraphQL: Could not resolve to a PullRequest" >&2; exit 1' : "echo abc123"} ;;
-  "run list")
-    [ "$*" = "run list --commit abc123 --limit 1 --json databaseId --jq .[].databaseId" ] || { echo "bad run list: $*" >&2; exit 1; }
-    r=$(( $(cat "${T}/runs" 2>/dev/null || echo 0) + 1 )); echo $r >"${T}/runs"
-    [ $r -gt ${opts.runsAfter ?? 0} ] && echo 42 ;;
-  "pr checks")
-    n=$(( $(cat "${T}/calls" 2>/dev/null || echo 0) + 1 )); echo $n >"${T}/calls"
-    answer=$(sed -n "\${n}p" "${T}/answers"); [ -n "$answer" ] || answer=$(tail -1 "${T}/answers")
-    case $answer in
-      none) echo "no checks reported on the 'x' branch" >&2; exit 1 ;;
-      fail) echo "some check failed" >&2; exit 1 ;;
-      silent) exit 8 ;;
-      *) exit 0 ;;
-    esac ;;
-esac
-`,
-		{ mode: 0o755 },
-	);
-	const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: path.join(T, "state"), CI_WATCH_DIR: T };
-	delete env.HERDR_PANE_ID;
+	fs.writeFileSync(path.join(T, "hint"), opts.hint ? `${HINT}\n` : "");
+	const lists = { answers, snapshot: "ok", seen: "abc123", tip: opts.seen ?? "abc123", running: "0", ...opts };
+	for (const name of ["answers", "snapshot", "seen", "tip", "running"] as const) fs.writeFileSync(path.join(T, name), lists[name].split(" ").join("\n") + "\n");
+	fs.writeFileSync(path.join(T, "runsAfter"), `${opts.runsAfter ?? 0}\n`);
+	fs.writeFileSync(path.join(T, "noneTakes"), `${opts.noneTakes ?? 0}\n`);
+	fs.writeFileSync(path.join(T, "takes"), `${opts.takes ?? 0}\n`);
+	if (opts.state) fs.writeFileSync(path.join(T, "state-pr"), opts.state);
+	if (opts.fork) fs.writeFileSync(path.join(T, "fork"), "true");
+	if (opts.noHead) fs.writeFileSync(path.join(T, "noHead"), "");
+	fs.writeFileSync(path.join(T, "newerPane"), opts.newerPane ?? "w1:p4");
+	if (opts.noTemp) fs.writeFileSync(path.join(bin, "mktemp"), "#!/usr/bin/env bash\necho 'No space left on device' >&2; exit 1\n", { mode: 0o755 });
+	if (opts.noOwner) fs.mkdirSync(path.join(T, "ci-7.pid"));
+	for (const [f, text] of Object.entries(opts.files ?? {})) fs.writeFileSync(path.join(T, f), text);
+	const env: NodeJS.ProcessEnv = { ...isolated(T, bin), FAKE: T, SCRIPT };
 	if (pane) env.HERDR_PANE_ID = pane;
 	const r = spawnSync("bash", [SCRIPT, "7"], { env, encoding: "utf8" });
-	const read = (f: string) => (fs.existsSync(path.join(T, f)) ? fs.readFileSync(path.join(T, f), "utf8") : "");
 	const mailRoot = path.join(T, "state", "herr-nilsson", "mail");
 	const box = (name: string) => {
 		const dir = path.join(mailRoot, name, "new");
 		return fs.existsSync(dir) ? fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), "utf8")) : undefined;
 	};
-	const slept = read("slept").split("\n").filter(Boolean).reduce((sum, n) => sum + Number(n), 0);
 	return {
 		status: r.status,
 		exit: read("ci-7.exit").trim(),
+		head: read("ci-7.head").trim(),
 		err: read("ci-7.err"),
-		calls: Number(read("calls")),
+		calls: Number(read("answers.n")),
 		runs: Number(read("runs")),
 		herdr: read("herdr-calls"),
-		slept,
+		files: fs.readdirSync(T).filter((f) => f.startsWith("ci-7.")).sort(),
+		slept: slept(),
+		elapsed: elapsed(),
 		box,
 		mailRoot,
 	};
@@ -73,19 +172,16 @@ esac
 function isolated(T: string, bin: string): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: path.join(T, "state"), CI_WATCH_DIR: T };
 	delete env.HERDR_PANE_ID;
+	delete env.LIMIT;
 	return env;
 }
 
-/** Runs `ci-watch.sh --wait 7 [secs]` against a CI_WATCH_DIR holding `files`, with a fake sleep. */
+/** Runs `ci-watch.sh --wait 7 [secs]` against a CI_WATCH_DIR holding `files`. */
 function checkIn(files: Record<string, string>, secs?: string) {
-	const T = fs.mkdtempSync(path.join(os.tmpdir(), "ci-watch-wait-"));
-	const bin = path.join(T, "bin");
-	fs.mkdirSync(bin);
-	fs.writeFileSync(path.join(bin, "sleep"), `#!/usr/bin/env bash\necho "$1" >>"${T}/slept"\n`, { mode: 0o755 });
-	for (const [f, text] of Object.entries(files)) fs.writeFileSync(path.join(T, f), text);
-	const r = spawnSync("bash", [SCRIPT, "--wait", "7", ...(secs ? [secs] : [])], { env: isolated(T, bin), encoding: "utf8" });
-	const slept = fs.existsSync(path.join(T, "slept")) ? fs.readFileSync(path.join(T, "slept"), "utf8").split("\n").filter(Boolean).reduce((sum, n) => sum + Number(n), 0) : 0;
-	return { status: r.status, out: r.stdout, slept };
+	const { T, bin, slept, elapsed } = fakes("ci-watch-wait-");
+	for (const [f, text] of Object.entries({ hint: "", seen: "abc123\n", tip: "abc123\n", ...files })) fs.writeFileSync(path.join(T, f), text);
+	const r = spawnSync("bash", [SCRIPT, "--wait", "7", ...(secs ? [secs] : [])], { env: { ...isolated(T, bin), FAKE: T }, encoding: "utf8" });
+	return { status: r.status, out: r.stdout, errOut: r.stderr, slept: slept(), elapsed: elapsed() };
 }
 
 test("ci-watch.sh in a herdr pane: green writes exit 0 and mails `ci #N: green` to the box it claimed for the pane", () => {
@@ -119,13 +215,80 @@ test("ci-watch.sh whose mailbox claim fails still writes the exit file, and send
 	assert.equal(fs.statSync(path.join(path.dirname(r.mailRoot), "..")).isFile(), true);
 });
 
+/** The outcome of a check-in that the older tests compare whole. */
+const brief = ({ status, out, slept }: ReturnType<typeof checkIn>) => ({ status, out, slept });
+
 test("ci-watch.sh --wait prints the exit code and errors at once when the watch is done, else waits at most 5 minutes and exits 3, silent", () => {
-	assert.deepEqual(checkIn({ "ci-7.exit": "1\n", "ci-7.err": "some check failed\n" }), { status: 0, out: "1\nsome check failed\n", slept: 0 });
-	assert.deepEqual(checkIn({ "ci-7.exit": "0\n" }), { status: 0, out: "0\n", slept: 0 });
+	assert.deepEqual(brief(checkIn({ "ci-7.exit": "1\n", "ci-7.err": "some check failed\n" })), { status: 0, out: "1\nsome check failed\n", slept: 0 });
+	assert.deepEqual(brief(checkIn({ "ci-7.exit": "0\n", "ci-7.head": "abc123\n" })), { status: 0, out: "0\n", slept: 0 });
 	const pending = checkIn({});
-	assert.deepEqual([pending.status, pending.out], [3, ""]);
-	assert.equal(pending.slept, 270, "the default check-in stays under the harness's 5-minute call limit");
-	assert.deepEqual(checkIn({}, "30"), { status: 3, out: "", slept: 30 });
+	assert.deepEqual([pending.status, pending.out, pending.errOut], [3, "", ""]);
+	assert.ok(pending.slept >= 240 && pending.slept <= 270, `the default check-in stays under the harness's 5-minute call limit: ${pending.slept}s`);
+	assert.deepEqual(brief(checkIn({}, "30")), { status: 3, out: "", slept: 30 });
+});
+
+test("ci-watch.sh --wait never prints an older head's leftover result, as right after a push (Jobbi #3180)", () => {
+	const left = { "ci-7.exit": "0\n", "ci-7.head": "old\n" };
+	// The branch has the new head; the PR may not show it yet.
+	const pushed = checkIn({ ...left, seen: "old\n", tip: "new\n" }, "30");
+	assert.deepEqual(brief(pushed), { status: 3, out: "", slept: 30 });
+	assert.equal(pushed.errOut, "ci-watch: the result is for head old but the branch is at new; start a new watch if none is running\n");
+	assert.deepEqual(brief(checkIn({ ...left, seen: "old\n", tip: "old\n" })), { status: 0, out: "0\n", slept: 0 });
+});
+
+test("ci-watch.sh --wait never accepts a green result with no head: nothing says which head passed", () => {
+	const r = checkIn({ "ci-7.exit": "0\n" }, "30");
+	assert.deepEqual([r.status, r.out], [3, ""]);
+	assert.equal(r.errOut, "ci-watch: the green result names no head; start a new watch if none is running\n");
+});
+
+test("ci-watch.sh --wait drops a result a new watch clears while the head is looked up, the same head's too", () => {
+	const lefts: Record<string, string>[] = [{ "ci-7.exit": "0\n", "ci-7.head": "abc123\n" }, { "ci-7.exit": "1\n", "ci-7.head": "abc123\n" }, { "ci-7.exit": "1\n" }];
+	for (const files of lefts) {
+		const r = checkIn({ ...files, restarts: "" }, "30");
+		assert.deepEqual([r.status, r.out, r.errOut], [3, "", ""], JSON.stringify(files));
+	}
+});
+
+test("ci-watch.sh --wait prints a red with no head though the lookup fails: a failed lookup is what made it", () => {
+	assert.deepEqual(brief(checkIn({ "ci-7.exit": "1\n", seen: "err\n" })), { status: 0, out: "1\n", slept: 0 });
+});
+
+test("ci-watch.sh that cannot list the head's runs says why when its time is up, and only then", () => {
+	const r = run("ok", "w1:p3", { running: "err" });
+	assert.equal(r.exit, "124");
+	assert.match(r.err, /^HTTP 502\n.*had not settled after 30 minutes\n$/);
+	assert.equal(run("ok", undefined, { running: "err 0" }).err, "");
+});
+
+test("ci-watch.sh that cannot record itself as the owner exits 2 and keeps the old result", () => {
+	const r = run("ok", undefined, { noOwner: true, files: { "ci-7.exit": "1\n", "ci-7.head": "abc123\n" } });
+	assert.deepEqual([r.status, r.exit, r.head, r.calls], [2, "1", "abc123", 0]);
+});
+
+test("ci-watch.sh --wait never accepts a result while the head lookup fails, and says why at the deadline", () => {
+	const left = { "ci-7.exit": "0\n", "ci-7.head": "abc123\n" };
+	for (const [files, error] of [
+		[{ tip: "err\n" }, /HTTP 404/],
+		[{ seen: "err\n" }, /error connecting to api\.github\.com/],
+		[{ seen: "mute\n" }, /^ci-watch: the head lookup failed\n$/],
+	] as const) {
+		const r = checkIn({ ...left, ...files }, "30");
+		assert.deepEqual(brief(r), { status: 3, out: "", slept: 30 });
+		assert.match(r.errOut, error);
+	}
+});
+
+test("ci-watch.sh --wait takes a closed or fork PR's head from the PR view, with no branch lookup", () => {
+	const unbranched: Record<string, string>[] = [{ "state-pr": "CLOSED" }, { "state-pr": "MERGED" }, { fork: "true" }];
+	for (const files of unbranched) {
+		const r = checkIn({ "ci-7.exit": "0\n", "ci-7.head": "abc123\n", tip: "err\n", ...files });
+		assert.deepEqual(brief(r), { status: 0, out: "0\n", slept: 0 }, JSON.stringify(files));
+	}
+});
+
+test("ci-watch.sh records the head its result is for", () => {
+	assert.equal(run("ok").head, "abc123");
 });
 
 test("ci-watch.sh rejects a PR argument that is not a number: usage, exit 2, no gh call, no mail", () => {
@@ -168,14 +331,157 @@ test("ci-watch.sh retries 'no checks reported' for about a minute, and nothing e
 
 test("ci-watch.sh watches only once the PR head has a run, so it never reports the previous head's checks (Jobbi #2673)", () => {
 	const late = run("ok", undefined, { runsAfter: 2 });
-	assert.deepEqual([late.exit, late.runs, late.calls, late.slept], ["0", 3, 1, 20]);
+	assert.deepEqual([late.exit, late.runs, late.calls, late.slept], ["0", 3, 1, 30]);
 	// No run within 3 minutes: it watches anyway.
 	const none = run("ok", undefined, { runsAfter: 99 });
-	assert.deepEqual([none.exit, none.runs, none.calls, none.slept], ["0", 18, 1, 180]);
+	assert.deepEqual([none.exit, none.runs, none.calls, none.slept], ["0", 18, 1, 190]);
 	// No head to look up: red with gh's error, no watch.
 	const gone = run("ok", "w1:p3", { noHead: true });
 	assert.deepEqual([gone.exit, gone.calls], ["1", 0]);
 	assert.deepEqual(gone.box("ci-w1_p3"), ["ci #7: red (exit 1): GraphQL: Could not resolve to a PullRequest"]);
+});
+
+test("ci-watch.sh keeps gh's usage hint out of the error file and the mail, and real gh errors in (Jobbi #3180)", () => {
+	const green = run("ok", "w1:p3", { hint: true });
+	assert.deepEqual([green.exit, green.err, green.box("ci-w1_p3")], ["0", "", ["ci #7: green"]]);
+	const red = run("fail", "w1:p3", { hint: true });
+	assert.deepEqual([red.err, red.box("ci-w1_p3")], ["some check failed\n", ["ci #7: red (exit 1): some check failed"]]);
+	const gone = run("ok", "w1:p3", { hint: true, noHead: true });
+	assert.match(gone.err, /Could not resolve to a PullRequest/);
+});
+
+test("ci-watch.sh waits for the PR to show a head just pushed to its branch, so the old head's checks never count (Jobbi #3180)", () => {
+	const lag = run("ok", undefined, { seen: "old old new", tip: "new" });
+	assert.deepEqual([lag.exit, lag.calls, lag.slept], ["0", 1, 30]);
+	// The PR never catches up: the old head's green is not reported, and the time bound ends red.
+	const stuck = run("ok", "w1:p3", { seen: "old", tip: "new" });
+	assert.equal(stuck.exit, "124");
+	assert.match(stuck.box("ci-w1_p3")![0], /^ci #7: red \(exit 124\): .*not settled after 30 minutes/);
+});
+
+test("ci-watch.sh starts over when the head moves during the watch, and reports the new head's result", () => {
+	const red = run("ok fail", undefined, { seen: "a b" });
+	assert.deepEqual([red.exit, red.calls, red.err], ["1", 2, "some check failed\n"]);
+	// The old head's failure is not the new head's result.
+	const green = run("fail ok", undefined, { seen: "a b" });
+	assert.deepEqual([green.exit, green.calls, green.err], ["0", 2, ""]);
+});
+
+test("ci-watch.sh is green only once no check or run on the head is unfinished, late ones included", () => {
+	const lateCheck = run("ok", undefined, { snapshot: "pending ok" });
+	assert.deepEqual([lateCheck.exit, lateCheck.calls], ["0", 2]);
+	const lateRun = run("ok", undefined, { running: "1 0" });
+	assert.deepEqual([lateRun.exit, lateRun.calls], ["0", 2]);
+	const lateFail = run("ok", undefined, { snapshot: "fail" });
+	assert.deepEqual([lateFail.exit, lateFail.err], ["1", "some check failed\n"]);
+	const never = run("ok", undefined, { running: "1" });
+	assert.equal(never.exit, "124");
+	assert.match(never.err, /not settled after 30 minutes/);
+});
+
+test("ci-watch.sh never takes the seen head for a branch head it could not look up, and gives up red with gh's error", () => {
+	const r = run("ok", "w1:p3", { tip: "err" });
+	assert.deepEqual([r.exit, r.calls, r.head, r.slept], ["1", 0, "", 60]);
+	assert.deepEqual(r.box("ci-w1_p3"), ["ci #7: red (exit 1): gh: Not Found (HTTP 404)"]);
+});
+
+test("ci-watch.sh rides out a lookup that fails for a while, leaving no error behind", () => {
+	const early = run("ok", undefined, { tip: "err err abc123" });
+	assert.deepEqual([early.exit, early.err, early.slept], ["0", "", 30]);
+	const view = run("ok", undefined, { seen: "abc123 err abc123", tip: "abc123" });
+	assert.deepEqual([view.exit, view.err, view.calls], ["0", "", 1]);
+});
+
+test("ci-watch.sh whose lookup keeps failing mid-watch ends red with gh's error, for the head it watched", () => {
+	const r = run("ok", "w1:p3", { tip: "abc123 err" });
+	assert.deepEqual([r.exit, r.calls, r.head, r.slept], ["1", 1, "abc123", 60]);
+	assert.deepEqual(r.box("ci-w1_p3"), ["ci #7: red (exit 1): gh: Not Found (HTTP 404)"]);
+});
+
+test("ci-watch.sh takes a closed or fork PR's head from the PR view, with no branch lookup", () => {
+	for (const opts of [{ state: "CLOSED" }, { fork: true }]) {
+		const r = run("ok", undefined, { ...opts, tip: "err" });
+		assert.deepEqual([r.exit, r.head, r.err], ["0", "abc123", ""], JSON.stringify(opts));
+	}
+});
+
+const LATE = "ci-watch: the checks on the PR's current head had not settled after 30 minutes";
+
+test("ci-watch.sh says the checks had not settled when timeout kills the watch at the limit, in .err and the mail", () => {
+	const r = run("hang", "w1:p3");
+	assert.deepEqual([r.exit, r.calls, r.err, r.elapsed], ["124", 1, `${LATE}\n`, 1800]);
+	assert.deepEqual(r.box("ci-w1_p3"), [`ci #7: red (exit 124): ${LATE}`]);
+});
+
+test("ci-watch.sh starts no further watch once the 30 minutes are up", () => {
+	const r = run("none", "w1:p3", { noneTakes: 1000 });
+	assert.deepEqual([r.exit, r.calls], ["124", 2]);
+	assert.deepEqual(r.box("ci-w1_p3"), [`ci #7: red (exit 124): ${LATE}`]);
+});
+
+test("ci-watch.sh gives a head that moved its own 30 minutes", () => {
+	// The first head's watch takes 1700 of its 1800 s; the new head's needs as long again.
+	const moved = run("slow", undefined, { seen: "a b" });
+	assert.deepEqual([moved.exit, moved.head, moved.calls], ["0", "b", 2]);
+	// Also when the old head's watch ran out of time.
+	const late = run("hang ok", undefined, { seen: "a b" });
+	assert.deepEqual([late.exit, late.head, late.err], ["0", "b", ""]);
+});
+
+test("ci-watch.sh --wait counts its gh calls in the time it waits, hung ones included", () => {
+	const left = { "ci-7.exit": "0\n", "ci-7.head": "old\n" };
+	const slow = checkIn({ ...left, takes: "4" });
+	assert.equal(slow.status, 3);
+	assert.ok(slow.elapsed <= 270, `took ${slow.elapsed}s`);
+	const hung = checkIn({ ...left, takes: "1000" });
+	assert.equal(hung.status, 3);
+	assert.ok(hung.elapsed <= 270, `took ${hung.elapsed}s`);
+	assert.match(hung.errOut, /gh pr view timed out/);
+	const short = checkIn({ ...left, takes: "4" }, "30");
+	assert.ok(short.elapsed <= 40, `took ${short.elapsed}s`);
+});
+
+test("ci-watch.sh superseded by a newer watch of the PR writes no result, and mails its own pane its own result", () => {
+	const r = run("newer ok", "w1:p3");
+	assert.deepEqual([r.status, r.exit, r.head, r.err], [0, "0", "abc123", ""]);
+	assert.deepEqual(r.box("ci-w1_p4"), ["ci #7: green"]);
+	assert.deepEqual(r.box("ci-w1_p3"), ["ci #7: red (exit 1): some check failed"]);
+	// No scratch file of either is left behind.
+	assert.deepEqual(r.files, ["ci-7.err", "ci-7.exit", "ci-7.head", "ci-7.pid"]);
+});
+
+test("ci-watch.sh superseded by a watch that mails the same box sends nothing", () => {
+	const r = run("newer ok", "w1:p3", { newerPane: "w1:p3" });
+	assert.deepEqual(r.box("ci-w1_p3"), ["ci #7: green"]);
+});
+
+test("ci-watch.sh cuts a hung gh call off after a minute, and gives up red with that as the error", () => {
+	const r = run("ok", "w1:p3", { takes: 1000 });
+	assert.deepEqual([r.exit, r.calls, r.elapsed], ["1", 0, 480]);
+	assert.deepEqual(r.box("ci-w1_p3"), ["ci #7: red (exit 1): ci-watch: gh pr view timed out"]);
+});
+
+test("ci-watch.sh never counts a hung look at the settled checks or runs as green or red", () => {
+	for (const opts of [{ snapshot: "hang ok" }, { running: "hang 0" }]) {
+		const r = run("ok", undefined, opts);
+		assert.deepEqual([r.exit, r.calls, r.err], ["0", 2, ""], JSON.stringify(opts));
+	}
+});
+
+test("ci-watch.sh goes round again when the runs cannot be listed at the settle look, never counting that as none running", () => {
+	const r = run("ok", undefined, { running: "err 0" });
+	assert.deepEqual([r.exit, r.calls], ["0", 2]);
+});
+
+test("ci-watch.sh looks at the head again after the settle, and watches one that moved meanwhile", () => {
+	const r = run("ok fail", undefined, { seen: "a a b" });
+	assert.deepEqual([r.exit, r.head, r.calls], ["1", "b", 2]);
+});
+
+test("ci-watch.sh that cannot make its scratch files leaves the previous result alone", () => {
+	const files = { "ci-7.exit": "0\n", "ci-7.head": "old\n", "ci-7.err": "earlier\n", "ci-7.pid": "1 \n" };
+	const r = run("ok", "w1:p3", { noTemp: true, files });
+	assert.deepEqual([r.status, r.exit, r.head, r.err, r.calls], [2, "0", "old", "earlier\n", 0]);
 });
 
 test("ci-watch.sh is executable", () => {
