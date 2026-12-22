@@ -32,3 +32,4 @@
 - #437's builders may start while the heavy line is the only reason capacity.sh says hold; on CPU, memory or a pause they wait. Full test runs go through `heavy` (David: "Yes, do 437 now").
 - This PR waits only for #421. #434 no longer comes first.
 - `herr-nilsson/*.md` stays untouched until spec408-owner mails that #415 landed.
+- #444 overlaps #468 (spec #463, rolling updates): one shared, checked session start the dispatcher should use. No blocker; whichever lands last adapts. Check #468's state before briefing #444.
