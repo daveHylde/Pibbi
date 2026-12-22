@@ -351,3 +351,75 @@ func TestWatchFileFaultsAreShown(t *testing.T) {
 		t.Errorf("unwritable watch file, status %q", o.m.status)
 	}
 }
+
+func TestIdleTimeCountsFromWhenItWentIdle(t *testing.T) {
+	o := newOrg(t)
+	o.m.ov.doc.Kids[0].PR = 42
+	o.m.ov.prs = []gh.OpenPR{{Number: 42, HeadRefName: "elsewhere"}}
+	s := worker("working", time.Time{}) // a log with no entry yet
+	o.round.Sessions = []sessions.Session{s}
+	o.round.Sessions[0].Kid = &o.m.ov.doc.Kids[0]
+	o.quiet(0, "just started")
+	o.quiet(14*time.Minute, "its progress counts from when it was first seen")
+	o.round.Sessions[0].Status = "idle"
+	o.quiet(time.Minute, "just idle")
+	o.quiet(9*time.Minute, "within the limit")
+	o.tells(time.Minute, "idle spec7-owner", "for 10 min with PR #42 open")
+}
+
+func TestSessionsKeepTheirProblemsWhileThePRsLoad(t *testing.T) {
+	for status, prs := range map[string][]gh.OpenPR{"working": {}, "idle": {{Number: 42, HeadRefName: "feat/7-x"}}} {
+		o := newOrg(t)
+		o.m.ov.prs = prs
+		o.round.Sessions = []sessions.Session{worker(status, o.now)}
+		o.quiet(0, "start")
+		o.tells(20*time.Minute, "spec7-owner")
+		o.start() // the PRs are not read yet
+		o.m.ov.prs = nil
+		o.quiet(20*time.Minute, status+" while the PRs load")
+		o.m.ov.prs = prs
+		o.tells(time.Minute, "spec7-owner", "told once before, first 21 min ago")
+	}
+}
+
+func TestIncidentsAreListedOldestFirst(t *testing.T) {
+	o := newOrg(t)
+	o.m.loadWatch()
+	for key, since := range map[string]time.Duration{"c": 0, "b": 0, "a": time.Minute} {
+		o.m.watch.problems[key] = &problem{Since: o.now.Add(since), Text: "problem " + key, Told: incidentAfter}
+	}
+	got := strings.Join(section(o.m.ovRows(130, false), "Incidents"), "\n")
+	b, c, a := strings.Index(got, "problem b"), strings.Index(got, "problem c"), strings.Index(got, "problem a")
+	if b < 0 || b > c || c > a {
+		t.Errorf("incidents = %s", got)
+	}
+}
+
+func TestARoundIsReadOnceAtATimeAndNotJudgedWhenHerdrFails(t *testing.T) {
+	o := newOrg(t)
+	s := worker("working", o.now.Add(-time.Hour))
+	o.round.Sessions = []sessions.Session{s}
+	cmd := o.m.watchCmd() // reading
+	if o.m.watchCmd() != nil {
+		t.Error("a second read started beside the first")
+	}
+	o.m.ov.herdrErr = map[string]string{"": "herdr failed"}
+	drive(t, o.m, cmd)
+	if got := sent(o.h); len(got) != 0 {
+		t.Errorf("judged without this machine's tabs: %q", got)
+	}
+}
+
+func TestATabProblemIsKeptWhileItsMachineCannotBeRead(t *testing.T) {
+	o := newOrg(t)
+	o.m.ov.tabs["Remote"] = []nilsson.Tab{{ID: "w:t9", Label: "stray", Status: "idle"}}
+	o.quiet(0, "start")
+	o.tells(3*time.Minute, `unaccounted tab "stray" on Remote`)
+	tabs := o.m.ov.tabs["Remote"]
+	delete(o.m.ov.tabs, "Remote")
+	o.m.ov.herdrErr = map[string]string{"Remote": "no route"}
+	o.quiet(5*time.Minute, "unreachable")
+	o.m.ov.tabs["Remote"], o.m.ov.herdrErr = tabs, map[string]string{}
+	o.quiet(time.Minute, "back, and told 6 min ago")
+	o.tells(9*time.Minute, "told once before, first 15 min ago")
+}

@@ -150,3 +150,92 @@ func TestReadReportsAMachineItCannotReach(t *testing.T) {
 		t.Errorf("round = %+v", round)
 	}
 }
+
+func TestReadFindsTheOldestUnreadMail(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
+	box := func(name, pane string, files ...string) {
+		dir := filepath.Join(home, "state", "herr-nilsson", "mail", name)
+		if err := os.MkdirAll(filepath.Join(dir, "new"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range append([]string{"../pane"}, files...) {
+			if err := os.WriteFile(filepath.Join(dir, "new", f), []byte(pane+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	box("a", "p1", "1798000000000000000-1", "1798000060000000000-1")
+	box("ci-p1", "p1", "1797999000-1") // the pane's second box, in whole seconds
+	box("kids-box", "elsewhere", "1798000120000000000-1")
+	box("c", "p3")
+	box("d", "p4", "note")
+	var agents []string
+	var kids []nilsson.Kid
+	for i, n := range []string{"a", "b", "c", "d"} {
+		agents = append(agents, agent(n, fmt.Sprint("p", i+1), "idle", "", "", home))
+		kids = append(kids, nilsson.Kid{Name: n})
+	}
+	kids[1].Inbox = "kids-box"
+	h := herd{agents: map[string]string{"": strings.Join(agents, ",")}}
+	round := (&Reader{Herdr: nilsson.Herdr{Run: h.run}, Shell: func(ctx context.Context, _, script, in string) ([]byte, error) {
+		return Shell(ctx, "", script, in)
+	}}).Read(context.Background(), "o/r", kids, nil)
+	want := map[string]int64{"a": 1797999000, "b": 1798000120}
+	for _, s := range round.Sessions {
+		if s.Unread.IsZero() != (want[s.Name] == 0) || !s.Unread.IsZero() && s.Unread.Unix() != want[s.Name] {
+			t.Errorf("%s: unread since %v, want %d", s.Name, s.Unread, want[s.Name])
+		}
+	}
+	if len(round.Sessions) != 4 {
+		t.Errorf("sessions = %+v", round.Sessions)
+	}
+}
+
+func TestReadReportsAnswersItCannotUse(t *testing.T) {
+	kids := []nilsson.Kid{{Name: "a"}}
+	one := `{"result":{"agents":[` + agent("a", "p1", "idle", "", "", "/x") + `]}}`
+	run := func(machines, agents, tabs string) func(context.Context, ...string) ([]byte, error) {
+		return func(_ context.Context, args ...string) ([]byte, error) {
+			out := map[string]string{"machine": machines, "agent": agents, "tab": tabs}[args[0]]
+			if out == "" {
+				return nil, errors.New("herdr failed")
+			}
+			return []byte(out), nil
+		}
+	}
+	says := func(out string) func(context.Context, string, string, string) ([]byte, error) {
+		return func(context.Context, string, string, string) ([]byte, error) { return []byte(out), nil }
+	}
+	for name, c := range map[string]struct {
+		run          func(context.Context, ...string) ([]byte, error)
+		out          string
+		down, noLogs string // for "machines" or ""
+	}{
+		"no machine list": {run: run("", `{}`, `{}`), down: "herdr failed"},
+		"no JSON":         {run: run("[]", "oops", `{}`), down: "parse"},
+		"no tabs":         {run: run("[]", one, ""), down: "herdr failed"},
+		"cut short":       {run: run("[]", one, `{}`), out: "", noLogs: "cut short"},
+		"garbled":         {run: run("[]", one, `{}`), out: "x" + strings.Repeat(us, 5) + "y\n\x00", noLogs: "read the session logs"},
+	} {
+		round := (&Reader{Herdr: nilsson.Herdr{Run: c.run}, Shell: says(c.out)}).Read(context.Background(), "o/r", kids, nil)
+		if down := round.Down[""] + round.Down["machines"]; !strings.Contains(down, c.down) || (c.down == "") != (down == "") {
+			t.Errorf("%s: down = %q", name, round.Down)
+		}
+		if got := round.NoLogs[""]; !strings.Contains(got, c.noLogs) || (c.noLogs == "") != (got == "") {
+			t.Errorf("%s: no logs = %q", name, got)
+		}
+	}
+	if _, err := Shell(context.Background(), "", "echo broken >&2; exit 3", ""); err == nil || !strings.Contains(err.Error(), "broken") {
+		t.Errorf("a failing script = %v", err)
+	}
+}
+
+func TestOriginRepo(t *testing.T) {
+	for url, want := range map[string]string{"git@github.com:o/r.git": "o/r", "https://github.com/o/r/": "o/r", "": "", "x": ""} {
+		if got := originRepo(url); got != want {
+			t.Errorf("originRepo(%q) = %q, want %q", url, got, want)
+		}
+	}
+}

@@ -143,3 +143,33 @@ func TestATailOfNothingReadableStillCountsAsNews(t *testing.T) {
 		t.Error("claims it read an entry")
 	}
 }
+
+func TestEntriesThatAreNoOrdinaryTurn(t *testing.T) {
+	l := read(Log{}, `{"type":"assistant","isSidechain":true,"timestamp":"`+ts(4)+`","message":{"role":"assistant","content":[]}}`)
+	if !l.Progress.Equal(at(4)) {
+		t.Errorf("a subagent's entry: progress at %v", l.Progress)
+	}
+	l = read(l, `{"type":"message","timestamp":"`+ts(5)+`","message":{"role":"assistant","stopReason":"aborted","content":[]}}`,
+		`{"type":"custom_message","timestamp":"`+ts(6)+`","content":""}`)
+	if l.Error != "" || !l.Progress.Equal(at(4)) {
+		t.Errorf("an aborted turn and an empty notice = %+v", l)
+	}
+	l = read(l, `{"type":"message","timestamp":"`+ts(7)+`","message":{"role":"assistant","stopReason":"error","content":[]}}`)
+	if l.Error != "an error with no message" {
+		t.Errorf("error = %q", l.Error)
+	}
+}
+
+func TestWhatALogKeepsIsBounded(t *testing.T) {
+	var l Log
+	for i := range maxFailed + 1 {
+		id, cmd := fmt.Sprint("c", i), fmt.Sprint("try ", i)
+		l = read(l, piCall(i, id, cmd, "x"), piResult(i, id, "boom", true))
+	}
+	if len(l.Failed) != maxFailed || strings.Contains(l.Failed[0], "try 0") {
+		t.Errorf("failed calls kept = %d, first %q", len(l.Failed), l.Failed[0])
+	}
+	if l = read(l, piCall(60, "long", strings.Repeat("y", 500), "x")); len([]rune(l.Tool)) > 110 || !strings.HasSuffix(l.Tool, "…") {
+		t.Errorf("tool = %q", l.Tool)
+	}
+}
