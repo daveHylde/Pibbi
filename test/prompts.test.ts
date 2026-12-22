@@ -198,12 +198,12 @@ test("herr-nilsson's mail is decide, waiting, stuck, progress and done from sess
 	assert.match(HN("SKILL"), /From the dispatcher, a failed start or restart/);
 	assert.match(HN("SKILL"), /From tingfinn, a problem of a tab or session \(Roll call\): `unaccounted tab …`, `tab … waits on the user …`, `not ready in Waiting on you …`, `idle …`, `agent gone …`, `finished …`, `stopped …`, `stuck …`, `undecided …`, `unread mail …`, and `incident: stalled …`/);
 	assert.doesNotMatch(body, /new agent <name> in <tab>/);
-	assert.match(HN("SKILL"), /From the ready gate, `decide: merge #N\?`/);
+	assert.match(HN("SKILL"), /From the ready gate, `decide q<n>: merge #N\?`/);
 	assert.match(HN("SKILL"), /From the merge train, `merged #N`, `pulled #N` and `your turn #N` for a PR no session owns: its owner is you/);
 	assert.match(HN("SKILL"), /`incident:` from anyone/);
 	assert.match(HN("SKILL"), /Routine events \(merges, starts, restarts, cleanups\) stay with the code and on the board; nobody mails them to you/);
 	assert.match(HN("SKILL"), /\*\*You tell the user only what has CEO value\*\*/);
-	assert.match(HN("mail"), /within your remit → decide, and mail back `<mail> send <its inbox> 'from herr-nilsson: decided: <answer>, because <reason>'`/);
+	assert.match(HN("mail"), /within your remit → decide, and mail back `<mail> send <its inbox> 'from herr-nilsson: decided q<n>: <answer>, because <reason>'`/);
 	assert.match(HN("mail"), /on their yes run `<merge-train skill dir>\/ready-gate\.sh --yes <N>`/);
 	assert.match(HN("mail"), /\*\*`done: …`\*\*: tell the user in a few lines, unasked\. Drop the item from `waiting`/);
 	assert.match(HN("board"), /`done: wizard <slug>` reaches you: tell the user unasked that those steps are done/);
@@ -376,19 +376,19 @@ test("herr-nilsson acts on tingfinn's tab and session problems: asks the user on
 	const body = HN();
 	assert.match(HN("mail"), /tingfinn owns the org's live state: every tab of the repo's workspace has an owner and a next action, and it mails you each problem until it is gone: again after 15 minutes, then every 30 .*Never poll, list or diff tabs yourself/);
 	assert.match(HN("mail"), /`unaccounted tab "<label>"…`: a `research-<slug>` you started → add it to `adopted`; a `grill-<slug>` → nothing to do, the dispatcher lists it\. Otherwise ask once \(Questions no session owns\): adopt it, or mark it theirs\. Theirs → add its label to `yours` \(`yours add`\)/);
-	assert.match(HN("mail"), /`idle <name> …`: with a PR open, mail it to take the PR's next step \(its state is in the mail\)\. Without one, mail it what it does next, or add what it waits on to `waiting` when the user can act on it now, else to `upcoming`/);
+	assert.match(HN("mail"), /`idle <name> …`: with a PR open, mail it an `instruction:` to take the PR's next step \(its state is in the mail\)\. Without one, mail it what it does next, as an `instruction:`, or add what it waits on to `waiting` when the user can act on it now, else to `upcoming`/);
 	assert.match(HN("mail"), /`tab "<label>" waits on the user …`: a `you:` tab or a blocked agent no `waiting` row names → add it to `waiting`/);
 	assert.match(HN("mail"), /`agent gone from tab …`: restart its work or, when it is finished, close the tab/);
 	assert.match(HN("mail"), /`finished <name> …`: close its tab \(`herdr tab close <tab>`\) once its work is merged or dropped/);
-	assert.match(HN("mail"), /`stopped <name> …: on the error "<error>"`: mail it to carry on/);
+	assert.match(HN("mail"), /`stopped <name> …: on the error "<error>"`: mail it an `instruction:` to carry on/);
 	assert.match(HN("mail"), /`stuck <name> …`: working with no progress/);
-	assert.match(HN("mail"), /`undecided <name> …: "<question>"`: answer its `decide:` now/);
+	assert.match(HN("mail"), /`undecided <name> …: "<question>"`: answer its `decide q<n>:` now/);
 	assert.match(HN("mail"), /`unread mail for <name> …`: it is not working, yet its mail has waited 5 minutes.*Never type into its input field/);
 	assert.match(HN("mail"), /`incident: stalled …`: work is ready, a slot is free and nothing started/);
 	assert.match(HN("SKILL"), /its `digest since …` \(From tingfinn\)/);
 	assert.match(HN("mail"), /`digest since <time>`, is no board message: .*For each item under `Did not move`, act now .* or record who or what it waits on: `upcoming add … --waits-for\|--after\|--gate`, .*`waiting add` when it is the user's/);
 	assert.match(HN("mail"), /Only what `In short` in SKILL\.md \(You delegate; you decide\) names goes to the user; the rest you settle/);
-	assert.match(HN("mail"), /herdr agent prompt <name> "From herr-nilsson-<repo>: you now report to herr-nilsson-<repo>\. First run <mail> claim <name>, your inbox; mail herr-nilsson only decide:, waiting:, stuck:, done: and progress: <one line> \(a ticket landed, its PR merged or its plan changed, nothing smaller\) with <mail> send herr-nilsson-<repo> 'from <name>: …'; decide: is for what herr-nilsson can settle, and a decision that is the user's you open yourself as a card \(ask_user_question\) in your own tab, mailing waiting: first; never notify the user\. When your PR is ready, run <merge-train skill dir>\/ready-gate\.sh <pr> instead of merging/);
+	assert.match(HN("mail"), /herdr agent prompt <name> "From herr-nilsson-<repo>: you now report to herr-nilsson-<repo>\. First run <mail> claim <name>, your inbox; mail herr-nilsson only decide:, waiting:, stuck:, done: and progress: <one line> \(a ticket landed, its PR merged or its plan changed, nothing smaller\) with <mail> send herr-nilsson-<repo> 'from <name>: …'; where two instructions conflict the newest applies, else both, and if you had done part of the old one say so in a progress: mail; decide: is for what herr-nilsson can settle, and a decision that is the user's you open yourself as a card \(ask_user_question\) in your own tab, mailing waiting: first; never notify the user\. When your PR is ready, run <merge-train skill dir>\/ready-gate\.sh <pr> instead of merging/);
 	assert.match(HN("mail"), /Then add it to `adopted` \(`adopted add`: `name`, `tab`/);
 });
 
@@ -471,7 +471,7 @@ test("/implement-spec's session owns its PR: it runs the ready gate, waits on de
 	assert.match(flat(fs.readFileSync(path.join(PACKAGE_ROOT, "skills", "pibbi", "merge-train", "SKILL.md"), "utf8")), /### The ready gate/);
 	assert.match(body, /`queued` \(exit 0\) → end your turn; the train reports back/);
 	assert.match(body, /`not-ready` \(exit 1\) → fix what it names, then run the gate again/);
-	assert.match(body, /`decide` \(exit 3\) → it mailed herr-nilsson `decide: merge #<pr>\?`; end your turn until `decided: …` arrives\. Yes → `<gate> --yes <pr>`/);
+	assert.match(body, /`decide` \(exit 3\) → it mailed herr-nilsson `decide q<n>: merge #<pr>\?`; end your turn until `decided q<n>: …` arrives\. Yes → `<gate> --yes <pr>`/);
 	assert.match(body, /`verify` \(exit 4\) → run your Verify round/);
 	assert.match(body, /`held` \(exit 5\) → the standing orders hold a path it touches\. Ask the user on your card \(and `waiting:`\) whether to pass it/);
 	assert.match(body, /`from merge-train \(<repo>\): pulled #<pr>: <reason>` → the branch is yours again: fix the reason, wait for CI, run the gate again/);
@@ -1136,7 +1136,7 @@ test("herr-nilsson writes standing orders to a file the dispatcher holds on, ins
 	const hn = HN();
 	assert.match(HN("orders"), /The user's rules and a pause go in `<agent dir>\/herr-nilsson\/<owner_repo>\.orders\.md`, one `- rule: …` or `- pause: …` line each, never relayed one by one in a mail/);
 	assert.match(HN("orders"), /You are its only writer: the dispatcher starts no new work while a `- pause:` line stands/);
-	assert.match(HN("mail"), /Batch every `decided:` you owe a session into one mail/);
+	assert.match(HN("mail"), /Batch every `decided` you owe a session into one mail, each under its own id/);
 	assert.match(HN("mail"), /Send no mail for an acknowledgement or a status/);
 });
 
@@ -1173,12 +1173,12 @@ test("a question for the user opens in the tab of the session that owns the work
 	}
 	assert.match(HN("work"), /agent `ask-<slug>`, label `ask <slug>`/);
 	assert.match(HN("work"), /then close this tab/);
-	assert.match(HN("mail"), /send it back: `from herr-nilsson: ask the user: /);
+	assert.match(HN("mail"), /send it back: `from herr-nilsson: ask the user q<n>: /);
 	assert.match(HN("board"), /name only its tab/);
 	assert.doesNotMatch(body, /⚑|names your own tab|your own tab counts|Present only number 1/);
 	assert.match(HN("board"), /your own tab is refused/);
 	const spec = flat(fs.readFileSync(new URL("../prompts/implement-spec.md", import.meta.url), "utf8"));
-	assert.match(spec, /mail `waiting: <what> in tab <your tab's label>` and then open the card \(`ask_user_question`\) in your own tab/);
+	assert.match(spec, /mail `waiting q<n>: <what> in tab <your tab's label>` \(`waiting:` when it has no id yet\) and then open the card \(`ask_user_question`\) in your own tab/);
 	assert.match(spec, /`decide:` is for what herr-nilsson can settle/);
 	assert.doesNotMatch(spec, /Never ask the user/);
 });
@@ -1197,7 +1197,7 @@ test("specs, tickets and triage suggest named locks, and implement-spec takes th
 test("messages are few: a session is mailed only what it must act on, the user gets now, next and waiting on you", () => {
 	assert.match(HN("SKILL"), /David → herr-nilsson → implementation session → ticket subagents: one session and one tab per spec, its tickets built by subagents on Sonnet 5\.6 that report only to it/);
 	assert.match(HN("SKILL"), /Priority, order and resources across specs are yours/);
-	assert.match(HN("SKILL"), /Mail a session only for an answer it waits for, its turn \(`you are next`\), a changed order that alters its work now, or a real risk of losing work/);
+	assert.match(HN("SKILL"), /Mail a session only for an answer it waits for, its turn \(`instruction: you are next, because …`\), a changed order that alters its work now, or a real risk of losing work/);
 	assert.match(HN("SKILL"), /No reminders, praise, status, "no reply needed" or broadcasts/);
 	assert.match(HN("SKILL"), /Mail to a working session waits for its turn to end; only one starting `urgent:` or `incident:` arrives mid-work/);
 	assert.match(HN("SKILL"), /Every message to them: now, next, waiting on you; each claim with a number or a link/);

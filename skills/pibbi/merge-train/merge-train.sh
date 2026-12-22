@@ -113,7 +113,7 @@ flush_outbox() {
   local to msg rest=()
   while IFS=$'\t' read -r to msg; do
     [ -n "$msg" ] || { msg=$to to=${notify:-$nilsson}; } # a line an older train queued, without its receiver
-    bash "$mail" send "$to" "$msg" >/dev/null 2>&1 || rest+=("$to"$'\t'"$msg")
+    MAIL_FROM_CODE=1 bash "$mail" send "$to" "$msg" >/dev/null 2>&1 || rest+=("$to"$'\t'"$msg")
   done <"$state/outbox"
   if [ ${#rest[@]} -gt 0 ]; then printf '%s\n' "${rest[@]}" >"$state/outbox"; else : >"$state/outbox"; fi
 }

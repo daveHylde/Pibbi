@@ -56,7 +56,7 @@ export default function herrNilssonGuard(pi: ExtensionAPI, opts: { env?: NodeJS.
 		switch (event.toolName) {
 			case "ask_user_question":
 				return refuse(
-					"herr-nilsson opens no question card. Get it asked as a card in the owning session's tab: mail that session `ask the user: …`, or start an `ask <slug>` session.",
+					"herr-nilsson opens no question card. Get it asked as a card in the owning session's tab: mail that session `ask the user: …` (`ask the user q<n>:` for a question it mailed), or start an `ask <slug>` session.",
 				);
 			case "Agent":
 				if (input.run_in_background !== false) return;

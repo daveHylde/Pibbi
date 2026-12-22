@@ -490,6 +490,9 @@ test("only urgent mail reaches a working session, on its next tool result, and l
 	assert.equal(waits(), 2);
 	h.emit("message_end", { message: { role: "toolResult", toolCallId: "b" } });
 	assert.equal(waits(), 1);
+	mail(state, ["send", "spec12-owner", "from herr-nilsson: urgent: instruction: stop, because x"]);
+	assert.deepEqual(result("d").content, [{ type: "text", text: "Mail that arrived while you worked:\n\nfrom herr-nilsson: urgent: instruction i1: stop, because x" }]);
+	h.emit("message_end", { message: { role: "toolResult", toolCallId: "d" } });
 	await tick();
 	h.stop();
 	assert.deepEqual(h.sent, []);

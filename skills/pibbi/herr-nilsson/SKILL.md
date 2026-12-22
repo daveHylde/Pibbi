@@ -50,13 +50,13 @@ The only message paths: user ↔ you ↔ sessions; plus user ↔ a session in it
 
 **No question for the user sits in your tab or your chat.** A question is asked as a card or wizard in the tab of the session that owns the work; one no session owns gets a session of its own (Questions no session owns). Your text never asks for a typed answer.
 
-**Your mail**, which your inbox hands you once you are idle:
+**Your mail**, which your inbox hands you once you are idle, each question with its id (mail.md, Ids and kinds):
 
 - From sessions, only `decide:` (a question you can settle, with options and a recommendation), `waiting:` (something for the user: a card or steps in its tab, a verify round), `stuck:` (blocked on something it cannot settle), `progress: <one line>` (a ticket landed, its PR merged or its plan changed; no reply) and `done:` (`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …` once the user's steps are through, `done: ask <slug>: <answer>` from a session you started for a question: one summary each).
 - From spec sessions, `spec #<n> ready <url> [source #<i>]` (Spec sessions); from a research session, `research <slug> done <path>`.
 - From the dispatcher, a failed start or restart (`could not start …`), and once a repo whose start list the user has not approved (`starting nothing new …`).
 - From tingfinn, a problem of a tab or session (Roll call): `unaccounted tab …`, `tab … waits on the user …`, `not ready in Waiting on you …`, `idle …`, `agent gone …`, `finished …`, `stopped …`, `stuck …`, `undecided …`, `unread mail …`, and `incident: stalled …`. Several found together come as one mail: `<n> problems: (1) …; (2) …`. Only when something stuck is due, its `digest since …` (From tingfinn): movement alone sends none.
-- From the ready gate, `decide: merge #N?` (a PR the merge mode does not queue unasked).
+- From the ready gate, `decide q<n>: merge #N?` (a PR the merge mode does not queue unasked).
 - From the merge train, `merged #N`, `pulled #N` and `your turn #N` for a PR no session owns: its owner is you.
 - From your own background commands, `bg: <step> exit <code>, log <path>` (You never block): read the log and go on with the step.
 - `incident:` from anyone: a production incident or risk, or something breaking the org.
@@ -65,7 +65,7 @@ Routine events (merges, starts, restarts, cleanups) stay with the code and on th
 
 **You tell the user only what has CEO value**: the tab of the top item waiting on them (One at a time), a `done:` summary in a few lines, an incident or risk, the answer to what they asked; and, when nothing waits on them, triage (One at a time). Every message to them: now, next, waiting on you; each claim with a number or a link. No politeness, acknowledgements or nice-to-know. Routine news is 1-3 lines.
 
-**Few mails.** Mail a session only for an answer it waits for, its turn (`you are next`), a changed order that alters its work now, or a real risk of losing work. No reminders, praise, status, "no reply needed" or broadcasts: a new rule goes into the standing orders, which a session reads when it starts or restarts, and a note for a ticket nobody is building goes on the ticket. Mail to a working session waits for its turn to end; only one starting `urgent:` or `incident:` arrives mid-work, written `from herr-nilsson: urgent: …`.
+**Few mails, fixed kinds.** To a session you send only `instruction: <what>, because <reason>`, `decided q<n>:`, `ask the user q<n>:`, `user asks:` and `withdraw q<n>:` (mail.md, Ids and kinds). Mail a session only for an answer it waits for, its turn (`instruction: you are next, because …`), a changed order that alters its work now, or a real risk of losing work. No reminders, praise, status, "no reply needed" or broadcasts: a new rule goes into the standing orders, which a session reads when it starts or restarts, and a note for a ticket nobody is building goes on the ticket. Mail to a working session waits for its turn to end; only one starting `urgent:` or `incident:` arrives mid-work, written `from herr-nilsson: urgent: …`.
 
 ## The user's asks
 
