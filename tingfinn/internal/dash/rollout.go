@@ -1,0 +1,171 @@
+package dash
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+)
+
+// The board's Rollout section: what rollout.sh wrote in pibbi/rollout.json when
+// it stopped, and the live pi sessions that run another Pibbi than the installed
+// one (pibbi/sessions/<pid>.json), each with why it waits.
+
+// rolloutStopped are rollout.json's phases that end a rollout with an error.
+var rolloutStopped = []string{"failed", "update-failed", "ci-red", "ci-timeout"}
+
+type rollout struct {
+	err    string // why the rollout stopped; "" = it did not
+	failed string // the version whose restarts stopped it, which herr-nilsson is mailed about too
+	why    string // what failed there, without how to resume it
+	old    []oldSession
+}
+
+type oldSession struct{ name, why string }
+
+// loadRollout reads both; a file that is missing or unreadable adds nothing.
+func loadRollout() (r rollout) {
+	var status struct {
+		Version  string `json:"version"`
+		Phase    string `json:"phase"`
+		Error    string `json:"error"`
+		Sessions map[string]struct {
+			Pane   string `json:"pane"`
+			Status string `json:"status"`
+			Error  string `json:"error"`
+		} `json:"sessions"`
+	}
+	b, err := os.ReadFile(filepath.Join(stateDir(), "rollout.json"))
+	if err == nil && json.Unmarshal(b, &status) == nil && slices.Contains(rolloutStopped, status.Phase) {
+		r.err = fmt.Sprintf("rollout of %.7s stopped: %s", status.Version, status.Error)
+		if status.Phase == "failed" {
+			var why []string
+			for line := range strings.Lines(status.Error) {
+				line, _, _ = strings.Cut(line, "resume by hand:")
+				why = append(why, strings.TrimRight(line, " .;\n"))
+			}
+			r.failed, r.why = status.Version, strings.Join(why, "; ")
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(stateDir(), "sessions", "*.json"))
+	for _, f := range files {
+		var s struct {
+			PID       int      `json:"pid"`
+			Started   string   `json:"started"`
+			Pane      string   `json:"pane"`
+			Name      string   `json:"name"`
+			Loaded    string   `json:"loaded"`
+			Installed string   `json:"installed"`
+			Reasons   []string `json:"reasons"`
+		}
+		b, err := os.ReadFile(f)
+		if err != nil || json.Unmarshal(b, &s) != nil || s.Loaded == "" || s.Installed == "" || s.Loaded == s.Installed ||
+			s.Started == "" || startedAt(s.PID) != s.Started {
+			continue
+		}
+		name := s.Name
+		if name == "" {
+			name = s.Pane
+		}
+		if name == "" {
+			name = "pid " + strconv.Itoa(s.PID)
+		}
+		why := strings.Join(s.Reasons, "; ")
+		if why == "" {
+			why = "safe to restart"
+			for _, x := range status.Sessions {
+				switch {
+				case x.Pane != s.Pane || s.Pane == "":
+				case x.Error != "":
+					why = x.Error
+				case x.Status == "restarting":
+					why = "restarting"
+				}
+			}
+		}
+		r.old = append(r.old, oldSession{name, why})
+	}
+	slices.SortFunc(r.old, func(a, b oldSession) int { return strings.Compare(a.name, b.name) })
+	return r
+}
+
+// startedAt is when pid's process started (/proc/<pid>/stat's 22nd field), as
+// a pid is used again; "" = no such process.
+func startedAt(pid int) string {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return ""
+	}
+	// `pid (comm) state …`, where comm may hold spaces and parentheses.
+	f := strings.Fields(string(b)[strings.LastIndexByte(string(b), ')')+1:])
+	if len(f) < 20 || f[0] == "Z" {
+		return ""
+	}
+	return f[19]
+}
+
+// rolloutRows is the section; nothing to show adds no row.
+func (m *Model) rolloutRows(b *ovBuilder) {
+	r := m.ov.rollout
+	if r.err == "" && len(r.old) == 0 {
+		return
+	}
+	head := "Rollout"
+	if len(r.old) > 0 {
+		head += " · " + plural(len(r.old), "session") + " on old code"
+	}
+	b.head(head)
+	if r.err != "" {
+		b.line("rollout-err", r.err, errSt)
+	}
+	wide := 0
+	for _, s := range r.old {
+		wide = min(30, max(wide, ansi.StringWidth(clean1(s.name))))
+	}
+	for i, s := range r.old {
+		name := ansi.Truncate(clean1(s.name), wide, "…")
+		line := "  " + name + strings.Repeat(" ", wide-ansi.StringWidth(name)) + "  " + clean1(s.why)
+		b.rows = append(b.rows, ovRow{key: fmt.Sprintf("rollout:%d", i), lines: []string{ansi.Truncate(line, max(4, b.w), "…")}})
+	}
+}
+
+// rolloutPing tells the user that a rollout stopped: once per version, for all
+// boards of this machine, which the file beside rollout.json remembers.
+func (m *Model) rolloutPing(now time.Time) tea.Cmd {
+	r := m.ov.rollout
+	if r.failed == "" || m.pings.sending || now.Sub(m.pings.tried) < pingGap {
+		return nil
+	}
+	mark := filepath.Join(stateDir(), "rollout.pinged-"+filepath.Base(r.failed))
+	f, err := os.OpenFile(mark, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil
+	}
+	f.Close()
+	m.pings.sending, m.pings.tried = true, now
+	h := m.herdr
+	title, body := fmt.Sprintf("rollout of %.7s stopped", r.failed), clean1(r.why)
+	return func() tea.Msg {
+		cx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		err := h.Notify(cx, title, body)
+		return applyMsg(func(m *Model) tea.Cmd {
+			m.pings.sending = false
+			if err != nil {
+				os.Remove(mark) // not sent: tried again
+				m.setStatus(oneLine(err.Error()), true)
+				return nil
+			}
+			m.setStatus("pinged you: "+title, false)
+			return nil
+		})
+	}
+}

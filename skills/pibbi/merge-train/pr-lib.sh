@@ -1,4 +1,5 @@
-# What the ready gate and order.sh read about a PR, the same way. Sourced, not run; $repo is owner/name.
+# What the ready gate and order.sh read about a PR, the same way, and the issues a PR works on, which the merge train and
+# the dispatcher match to a session. Sourced, not run; $repo is owner/name (work_issues asks the checkout's repo).
 
 # listable PR COUNT: exit 2 for a PR with more files than GitHub lists, 3000; it cuts the list there without an error.
 listable() {
@@ -59,4 +60,26 @@ held_by() {
     done
   done <<<"$2"
   return 1
+}
+
+# work_issues PR BRANCH [PR BRANCH]...: a line `PR ISSUE...` for each PR: the number in its branch (`<n>-`) and that
+# issue's parent, then the issues it closes, each with its parent. Only this repo's issues: another's number is not ours.
+# One query. A number that is no issue answers null,
+# and gh exits 1 with the rest of the data, which counts. With no data: returns 1, gh's words on stderr.
+work_issues() {
+  local prs query out
+  prs=$(jq -cn '$ARGS.positional as $a | [range(0; $a | length; 2) as $i
+    | {pr: ($a[$i] | tonumber), n: ([$a[$i + 1] | capture("(^|/)(?<n>[0-9]{1,9})-").n | tonumber][0])}]' --args "$@")
+  query=$(jq -r '"query($owner:String!,$name:String!){repository(owner:$owner,name:$name){nameWithOwner "
+    + ([(.[] | "p\(.pr):pullRequest(number:\(.pr)){closingIssuesReferences(first:20){nodes{number repository{nameWithOwner} parent{number repository{nameWithOwner}}}}}"),
+        ([.[].n | values] | unique[] | "i\(.):issue(number:\(.)){number parent{number repository{nameWithOwner}}}")] | join(" ")) + "}}"' <<<"$prs")
+  out=$(gh api graphql -F owner='{owner}' -F name='{repo}' -f query="$query")
+  # -e: an empty answer fails too
+  jq -er --argjson prs "$prs" '.data.repository // error("no data") | . as $r
+    | def here: values | select((.repository.nameWithOwner | ascii_downcase) == ($r.nameWithOwner | ascii_downcase)) | .number;
+    $prs[] | . as $p
+    | [ ($p.n | values | $r["i\(.)"] | values | .number, (.parent | here)),
+        ($r["p\($p.pr)"].closingIssuesReferences.nodes[]? | here, (.parent | here)) ]
+    | reduce .[] as $i ([]; if index($i) then . else . + [$i] end)
+    | "\($p.pr) \(join(" "))"' <<<"$out" 2>/dev/null || return 1
 }

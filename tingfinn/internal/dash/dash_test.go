@@ -1077,6 +1077,39 @@ func TestDashNeedsHumanHeldForVerification(t *testing.T) {
 	}
 }
 
+// openPRsPrefix starts the call for the open PRs.
+const openPRsPrefix = "api graphql -f query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){pullRequests(first:100,states:[OPEN]"
+
+func TestRefreshKeepsPRsWhenLabelsElsewhereFail(t *testing.T) {
+	m, f, _ := overviewTest(t)
+	f.canned[openPRsPrefix] = `{"data":{"repository":{"nameWithOwner":"o/r","pullRequests":{"nodes":[` +
+		`{"number":50,"title":"Dark mode","closingIssuesReferences":{"nodes":[{"number":7,"id":"I_7","repository":{"nameWithOwner":"o/x"}}]}}]},` +
+		`"merged":{"nodes":[{"mergedAt":"2026-12-20T08:00:00Z"}]}}}}`
+	f.fail = "api graphql -f query=query($ids"
+	key(t, m, "r")
+	if len(m.ov.prs) != 1 || m.ov.prs[0].Number != 50 || len(m.ov.merged) != 1 {
+		t.Errorf("prs = %+v, merged = %v", m.ov.prs, m.ov.merged)
+	}
+	const want = "labels of closing issues in other repos: gh failed"
+	if got := strings.Join(section(m.ovRows(130, true), "Open PRs"), "\n"); !strings.Contains(got, want) || !strings.Contains(got, "#50 Dark mode") {
+		t.Errorf("Open PRs:\n%s", got)
+	}
+	if s := screenText(m); !strings.Contains(s, "PRs: labels of closing") || !strings.Contains(s, "#50 Dark mode") {
+		t.Errorf("screen:\n%s", s)
+	}
+}
+
+// A failed read of the PRs themselves keeps the last ones.
+func TestRefreshKeepsStalePRsWhenTheyFail(t *testing.T) {
+	m, f, _ := overviewTest(t)
+	merged := len(m.ov.merged)
+	f.fail = openPRsPrefix
+	key(t, m, "r")
+	if m.ov.prsErr != "gh failed" || len(m.ov.prs) != 3 || len(m.ov.merged) != merged {
+		t.Errorf("prsErr = %q, prs = %+v", m.ov.prsErr, m.ov.prs)
+	}
+}
+
 func TestOpenPRsReadsLabels(t *testing.T) {
 	f := &fakeRunner{canned: map[string]string{"api graphql": `{"data":{"repository":{"pullRequests":{"nodes":[{"number":7,"title":"x","author":{"login":"a"},"mergeStateStatus":"CLEAN","commits":{"nodes":[]},"reviewThreads":{"nodes":[]},"labels":{"nodes":[{"name":"needs-human"}]}}]}}}}`}}
 	prs, _, err := gh.New(f, "o/r").OpenPRs(context.Background())

@@ -63,6 +63,9 @@ request`), so herdr's settings decide how it reaches you; tingfinn never changes
 - An item is the same while its machine, tab and text are; one herr-nilsson lists for a tab tingfinn already showed
   takes over its times. One that leaves the list and returns is new.
 
+A rollout that stopped on a session or on tingfinn (`pibbi/rollout.json`) is pinged once per version, naming what
+failed; all boards of a machine share that one ping (`pibbi/rollout.pinged-<version>`).
+
 The board keeps when it first saw each item and last named it in `<owner_repo>.pings.json` beside the decisions
 file, so a restart neither repeats nor silences a reminder; without `--decisions` it forgets on quit.
 
@@ -125,7 +128,8 @@ about 90 columns the cards sit side by side (one to a row when very narrow) with
   lines of herr-nilsson's standing orders, matched as `ready-gate.sh` does; a PR of over 100 files that no line is seen to cover
   reads `maybe`. The wait counts from when it was queued, else from its last move: opened, last commit, draft or ready,
   or labelled `needs-human`; a review or a check that finishes does not restart it. Enter goes to the tab of the
-  session that owns the PR; `e` and `x` act on it as elsewhere. It is all in the one PR query per GitHub refresh.
+  session that owns the PR; `e` and `x` act on it as elsewhere. It is all in the one PR query per GitHub refresh, plus one for the labels of the
+  closing issues in other repos when an open PR has any.
 
 Then sections: **Waiting on you** (its heading highlighted with the count while anything waits; below), the **Priority
 board**, **Off board**, **Needs triage · herr-nilsson puts these to you** (herr-nilsson's input): the `needs-triage`
@@ -186,8 +190,9 @@ ones with a Priority are started by the dispatcher in the calculated order.
   (`agent/3097-keys`). A waiting row is about its `issue`, else the ticket its `what` leads with, else its tab's kid's
   issue, else an issue its PR closes. The board is read with the other GitHub data, so it refreshes with them; until it
   is read the section says `loading…`, and a failed read keeps the last board under a red `board: <error>` line (also
-  when no project is linked). A red `PRs: <error>` line says GitHub's PRs failed to load. Enter on a line focuses its
-  session's tab; on a line with no session tab it does nothing. `e` and `x` act on its PR. With Pibbi's `designer` role
+  when no project is linked). A red `PRs: <error>` line says GitHub's PRs failed to load, or, when the error
+  starts `labels of closing issues in other repos`, that the PRs are fresh but none is flagged for such an issue. Enter
+  on a line focuses its session's tab; on a line with no session tab it does nothing. `e` and `x` act on its PR. With Pibbi's `designer` role
   (the sticky role in `${PI_CODING_AGENT_DIR:-~/.pi/agent}/role-state.json`, which `/role` sets; re-read every second)
   the screen's board keeps only the issues labelled `design` (any case; a sub-issue's labels are read only when it is on
   the project itself, and an issue's first 100 labels), headed `Priority board · design only`: a design sub-issue whose
@@ -250,7 +255,7 @@ those running in a checkout of the repo, in any workspace, on this machine and o
 | its last turn ended on an error (a usage limit, a login) and it is idle | at once | `stopped <name> in tab "<label>"[ on <machine>]: on the error "<error>", <k> min ago` |
 | working without progress, and not judged `fine` or nudged ([The judge](#the-judge)) | 15 min | `stuck <name> …: working, but no progress for <k> min; last tool call <k> min ago: <call>; <what the judge found>` |
 | idle with its PR open | 10 min | `idle <name> …: for <k> min with PR #<n> open (<state>)` |
-| its `decide:` unanswered | 10 min | `undecided <name> …: "<question>" unanswered for <k> min` |
+| its oldest [open question](#open-questions) unanswered | 10 min | `undecided <name> …: "<question>" unanswered for <k> min` |
 | mail in its inbox unread, the session not working | 5 min | `unread mail for <name> …: the oldest for <k> min` |
 
 Progress is a new entry in its log, a commit or a change of its PR; a call that fails again the same way is none. A
@@ -260,11 +265,21 @@ human's verification,
 a subagent or background command of its own, or with its issue on `waiting` or `upcoming`. Your own tabs (`yours`) are
 never judged. herr-nilsson cannot be told of its own problems, so they show on the board at once.
 
+### Open questions
+
+A question is open when the session's log shows a command that sent a `decide:` to herr-nilsson (`mail.sh send` or
+`herdr agent prompt`), or the ready gate asking about a merge. It is known by the id the mail command printed. The word
+in notes, a heredoc, quoted text or another mail asks nothing, and neither does a mail that was refused or held back.
+
+`decided q<n>:`, `ask the user q<n>:` or `withdraw q<n>:` (received, or a withdrawal the session sends) closes that
+question alone; typing in the session's tab closes them all. A session on the old rules has questions without an id,
+closed by any `decided:`; a `decided:` without an id also closes the only open question.
+
 ### The judge
 
 One case code cannot tell: a session whose herdr status is working, with no progress for 15 minutes and waiting for
 nothing above. It may be a long build or a hang. Before herr-nilsson hears of it, one call to Haiku 5.5 decides. No other
-problem reaches the model: an error, unread mail, an unanswered `decide:`, an idle session (with a PR or without), the
+problem reaches the model: an error, unread mail, an unanswered question, an idle session (with a PR or without), the
 tabs, Waiting on you and a stall are facts, and herr-nilsson's own hang goes to the board only.
 
 The call is a headless `pi -p` with no tools, session, extensions, skills, prompt templates or context files, thinking
@@ -340,6 +355,20 @@ Problems, their start times and each session's state are kept in `<owner_repo>.w
 a restarted board goes on where it was. Only the `--dispatch` board writes it; another shows its incidents. A machine or
 log that cannot be read is neither a problem nor a solution: what was known of it stays, and `Incidents` names the
 machine whose logs cannot be read.
+
+## Restart and rollout
+
+`skills/pibbi/herr-nilsson/restart-board.sh [--wait <s>] [<pane>]` restarts a running tingfinn (without a pane, every
+pane labelled `tingfinn`) onto the installed Pibbi: it builds first (a failed build leaves the running one), asks it to
+quit with `${XDG_STATE_HOME:-~/.local/state}/pibbi/quit/<pid>.json` and runs the same command again in the same pane
+and directory. tingfinn answers in `<pid>.answer.json`. Unsent text in the input field, an open dialog or a running
+action holds it. Otherwise it first sends the merge train and the dispatcher `SIGUSR1`: each ends after its round, a
+merge or a start in progress finished. One that does not end within the wait (default 300s) keeps tingfinn running, and
+both start again. A tingfinn too old to answer is not restarted.
+
+A **Rollout** section, under `Incidents`, shows the live pi sessions running another Pibbi than the installed one
+(`pibbi/sessions/<pid>.json`), each with why it waits, and why a rollout stopped (`pibbi/rollout.json`). With
+neither, it is not there.
 
 ## Keys
 
@@ -479,19 +508,22 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   sessions file's first, then the adopted ones (`adopted` in `snapshot`). `name` is its herdr agent name, `tab` its
   work tab's label, `inbox` its `mail.sh` inbox name, `state` where it stands. An implementation session the
   dispatcher started for a spec has `role: "implementation"`, `issue` the spec's number, `branch` the spec branch
-  and `pr` the spec PR. Its ticket subagents are its own business and not on the board. The daily Priority card's
+  and `pr` the spec PR (never a PR it opened for one ticket). Its ticket subagents are its own business and not on the board. The daily Priority card's
   session has `role: "ask"`, as has the automatic retro's card session. A session whose issue is another repo's has `repo`
   (`owner/name`): the board shows no issue or PR for it. A spec session started for a
   grilling (`grill-<slug>`) has `role: "spec"`, shown as `spec session` in `snapshot` and `spec:` before its title on
   the screen. An adopted session has no `role`. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch`, `tab`,
   `inbox` when unknown. The dispatcher adds an implementation session when it starts one (`tab` its `#<n> <short>` label, `inbox` its
-  name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR (recording the PR in `owners` unless it has an entry), and drops it once its agent is gone
+  name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR (recording in `owners`, unless the PR has an entry, that one, and, when no `adopted` session lists them, its other open `spec/<n>-…` PRs and the open PRs that work on its issue), and drops it once its agent is gone
   and the PR merged or closed, or with no spec PR its issue is closed (else it closes the old `tab` and restarts
   it, relabelled; with no spec PR, not while the issue is `on-hold`); it lists a live `grill-<slug>` agent in the repo's workspace as a spec session.
 - `yours`: labels of tabs you marked your own (a shell, an editor, your own session); owned, never unaccounted
   (Watch), matched on any machine without case. Optional.
 - `owners`: who holds a PR (a session's name, `"herr-nilsson"`), by PR number: herr-nilsson's entries for a PR no
-  session lists, and each kid's PR the dispatcher saw, kept after the kid is dropped. Optional.
+  session lists, and each kid's PR the dispatcher saw, kept after the kid is dropped. A kid's PRs are its spec PR, every
+  other open `spec/<n>-…` PR listed by no `adopted` session, and an open PR with no entry, listed by none either, whose
+  branch's number (`<n>-…`), that issue's parent, a closed issue or that one's parent is the kid's `issue` (a PR for one
+  ticket of its spec; an issue of another repo never counts, whatever its number). Optional.
 
 ## Board commands
 

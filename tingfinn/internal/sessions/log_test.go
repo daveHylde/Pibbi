@@ -112,6 +112,16 @@ func TestTheReadyGatesOutcomeIsRead(t *testing.T) {
 	if l.Gate != "waiting" || l.GatePR != 12 {
 		t.Errorf("waiting = %+v", l)
 	}
+	l = read(l, piCall(11, "u", gate, ""), piResult(12, "u", "unread #12: unread mail came first; read it below\n\nfrom herr-nilsson: decided q4: wait", true))
+	if l.Gate != "unread" || l.GatePR != 12 {
+		t.Errorf("unread = %+v", l)
+	}
+	// Stopped by other mail, the gate asked nothing anew: its earlier question is still open.
+	l = read(l, piCall(13, "d", gate, ""), piResult(14, "d", "decide #12: asked herr-nilsson-r as q5 (mode none); wait for the yes, nothing was queued", true),
+		piCall(15, "v", gate, ""), piResult(16, "v", "unread #12: unread mail came first; read it below\n\nfrom herr-nilsson: decided q4: wait", true))
+	if l.Gate != "unread" || !strings.Contains(l.Decide, "merge #12?") {
+		t.Errorf("unread after decide = %+v", l)
+	}
 }
 
 func TestOwnWorkRunsUntilItReports(t *testing.T) {
@@ -178,5 +188,144 @@ func TestWhatALogKeepsIsBounded(t *testing.T) {
 	}
 	if l = read(l, piCall(60, "long", strings.Repeat("y", 500), "x")); len([]rune(l.Tool)) > 110 || !strings.HasSuffix(l.Tool, "…") {
 		t.Errorf("tool = %q", l.Tool)
+	}
+}
+
+// ask is a send to herr-nilsson and its result: the output ends with the id, when the mail command gave one.
+func ask(min int, call, text, out string) []string {
+	return []string{piCall(min, call, "~/x/mail.sh send herr-nilsson-r '"+text+"'", ""), piResult(min+1, call, out, false)}
+}
+
+func TestAnAnswerClosesOnlyTheQuestionItNames(t *testing.T) {
+	two := read(Log{}, append(ask(0, "a", "from spec1-owner: decide: A or B?", "q1"),
+		ask(2, "b", "from spec1-owner: decide: C or D?", "herdr: sent\nq2")...)...)
+	if !strings.Contains(two.Decide, "A or B?") || !two.DecideAt.Equal(at(1)) {
+		t.Fatalf("the oldest open one = %q", two.Decide)
+	}
+	for _, answer := range []string{
+		"from herr-nilsson: decided q1: A, because x",
+		"from herr-nilsson: ask the user q1: it is David's to settle",
+		"from herr-nilsson: urgent: withdraw q1: #3 is closed",
+		"from herr-nilsson: progress: on it\ndecided q1: A, because x",
+		"Stop hook feedback:\nfrom herr-nilsson: decided q1: A, because x",
+	} {
+		l := read(two.clone(), piUser(5, answer))
+		if !strings.Contains(l.Decide, "C or D?") || !l.DecideAt.Equal(at(3)) {
+			t.Errorf("after %q: %q", answer, l.Decide)
+		}
+		if l = read(l, piUser(6, "from herr-nilsson: decided q2: C, because y")); l.Decide != "" {
+			t.Errorf("after %q and q2's answer: %q", answer, l.Decide)
+		}
+	}
+	// The other way round, both in one mail, and an id that only starts the same.
+	if got := read(two.clone(), piUser(5, "from herr-nilsson: decided q2: C, because y")); !strings.Contains(got.Decide, "A or B?") {
+		t.Errorf("after q2's answer: %q", got.Decide)
+	}
+	if got := read(two.clone(), piUser(5, "from herr-nilsson: decided q1: A, because x\n\ndecided q2: C, because y")); got.Decide != "" {
+		t.Errorf("both answered: %q", got.Decide)
+	}
+	if got := read(two.clone(), piUser(5, "from herr-nilsson: decided q12: E, because z")); !strings.Contains(got.Decide, "A or B?") {
+		t.Errorf("q12 answered q1: %q", got.Decide)
+	}
+	// Its own withdrawal closes it, one that was refused does not.
+	withdraw := "~/x/mail.sh send herr-nilsson-r 'from spec1-owner: withdraw q1: found it'"
+	if got := read(two.clone(), piCall(5, "w", withdraw, ""), piResult(6, "w", "", false)); !strings.Contains(got.Decide, "C or D?") {
+		t.Errorf("after its own withdrawal: %q", got.Decide)
+	}
+	if got := read(two.clone(), piCall(5, "w", withdraw, ""), piResult(6, "w", "mail.sh: not sent: no", true)); !strings.Contains(got.Decide, "A or B?") {
+		t.Errorf("after a refused withdrawal: %q", got.Decide)
+	}
+	// An answer the mail command shows it, holding back the next question.
+	held := read(two.clone(), piCall(5, "c", "~/x/mail.sh send herr-nilsson-r 'decide: E?'", ""),
+		piResult(6, "c", "from herr-nilsson: decided q1: A, because x\nmail.sh: not sent: unread mail came first", true))
+	if !strings.Contains(held.Decide, "C or D?") {
+		t.Errorf("after the answer it was shown: %q", held.Decide)
+	}
+	if got := read(held, piUser(7, "from herr-nilsson: decided q2: C, because y")); got.Decide != "" {
+		t.Errorf("a held back question counts as asked: %q", got.Decide)
+	}
+	// A question passed on names its id already.
+	passed := read(Log{}, ask(0, "a", "from spec1-owner: decide q7: A or B?", "")...)
+	if got := read(passed, piUser(5, "from herr-nilsson: decided q8: x, because y"), piUser(6, "from herr-nilsson: decided q7: A, because x")); passed.Decide == "" || got.Decide != "" {
+		t.Errorf("passed on = %q, answered = %q", passed.Decide, got.Decide)
+	}
+}
+
+func TestOnlyARealSendOpensAQuestion(t *testing.T) {
+	// The shape of #493: a session writing its notes, the four kinds listed.
+	notes := "cat >notes.md <<'EOF'\n- report to `herr-nilsson-r` with `skills/pibbi/herr-nilsson/mail.sh send herr-nilsson-r 'from spec1-owner: …'` (decide:, waiting:, stuck:, done: only). Review once.\n\ndecide: later\n## State\nEOF"
+	for _, cmd := range []string{
+		notes,
+		`echo "run mail.sh send herr-nilsson-r 'decide: A?'"`,
+		"# mail.sh send herr-nilsson-r 'decide: A?'\ntrue",
+		"~/x/mail.sh send herr-nilsson-r 'from spec1-owner: done: rules say to send decide: when unsure'",
+		"~/x/mail.sh send spec2-owner 'from spec1-owner: decide: A?'",
+	} {
+		if got := read(Log{}, piCall(0, "a", cmd, ""), piResult(1, "a", "", false)); got.Decide != "" {
+			t.Errorf("%q opened %q", cmd, got.Decide)
+		}
+	}
+	for _, out := range []string{"mail.sh: not sent: unread mail came first", "mail.sh: not sent: no\ndone", "agent_blocked"} {
+		if got := read(Log{}, ask(0, "a", "decide: A?", out)...); got.Decide != "" {
+			t.Errorf("%q: counts as asked", out)
+		}
+	}
+	for _, cmd := range []string{
+		"cd /r && S=~/x\n$S/mail.sh send \"$HN\" \"from spec1-owner: decide: A?\" 2>&1",
+		"bash ~/x/mail.sh send herr-nilsson-r \\\n  from spec1-owner: urgent: decide: A?",
+		"~/x/mail.sh send herr-nilsson-r \"$(cat <<'EOF'\nfrom spec1-owner: decide: A?\nEOF\n)\"",
+		"herdr agent prompt herr-nilsson-r 'decide: A?' >/dev/null",
+		"~/x/mail.sh send herr-nilsson-r decide:\\ A?",
+		"~/x/mail.sh send herr-nilsson-r \"decide: \\\nA?\"",
+		"cat >n <<EOF\nx\nEOF\n~/x/mail.sh send herr-nilsson-r 'progress: x\ndecide: A?'",
+	} {
+		if got := read(Log{}, piCall(0, "a", cmd, ""), piResult(1, "a", "", false)); !strings.Contains(got.Decide, "A?") {
+			t.Errorf("%q opened nothing", cmd)
+		}
+	}
+	// Ids are paired with the sends that get one, in order.
+	two := "~/x/mail.sh send herr-nilsson-r 'stuck: s'; ~/x/mail.sh send herr-nilsson-r 'decide: A?'"
+	l := read(Log{}, piCall(0, "a", two, ""), piResult(1, "a", "q4\nq5", false))
+	if got := read(l, piUser(2, "from herr-nilsson: decided q4: x, because y")); got.Decide == "" {
+		t.Error("the stuck mail's answer closed the question")
+	}
+}
+
+func TestAQuestionWithoutAnIdClosesAsBefore(t *testing.T) {
+	old := read(Log{}, ask(0, "a", "from spec1-owner: decide: A?", "")...)
+	if got := read(old.clone(), piUser(2, "from herr-nilsson: decided: A, because x")); got.Decide != "" {
+		t.Errorf("still open: %q", got.Decide)
+	}
+	// A herr-nilsson on the old rules answers the only question without its id.
+	one := read(Log{}, ask(0, "a", "decide: A?", "q1")...)
+	if got := read(one, piUser(2, "from herr-nilsson: decided: A, because x")); got.Decide != "" {
+		t.Errorf("the only one, still open: %q", got.Decide)
+	}
+	// With another open it says nothing about the one that has an id.
+	both := read(old, ask(3, "b", "decide: B?", "q2")...)
+	if got := read(both, piUser(5, "from herr-nilsson: decided: A, because x")); !strings.Contains(got.Decide, "B?") {
+		t.Errorf("after the answer without id: %q", got.Decide)
+	}
+}
+
+func TestOnlySoManyOpenQuestionsAreRemembered(t *testing.T) {
+	var l Log
+	for i := range maxAsked + 1 {
+		l = read(l, ask(i, fmt.Sprint("c", i), fmt.Sprintf("decide: n%d?", i), fmt.Sprint("q", i+1))...)
+	}
+	if len(l.Asked) != maxAsked || l.Decide != "decide: n1?" {
+		t.Errorf("kept %d, the oldest %q", len(l.Asked), l.Decide)
+	}
+}
+
+func TestTheReadyGatesQuestionIsKnownByItsID(t *testing.T) {
+	l := read(Log{}, ask(0, "a", "decide: A?", "q1")...)
+	l = read(l, piCall(2, "b", "~/x/ready-gate.sh 12", ""), piResult(3, "b", "decide #12: asked herr-nilsson-r as q2 (mode none); wait for the yes, nothing was queued", true))
+	l = read(l, piUser(4, "from herr-nilsson: decided q1: A, because x"))
+	if !strings.Contains(l.Decide, "merge #12?") {
+		t.Fatalf("open = %q", l.Decide)
+	}
+	if got := read(l, piUser(5, "from herr-nilsson: decided q2: yes, because x")); got.Decide != "" {
+		t.Errorf("still open: %q", got.Decide)
 	}
 }

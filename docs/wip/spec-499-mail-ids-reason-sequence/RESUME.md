@@ -25,15 +25,15 @@
 ## Graph
 
 #500 → #501, #502; #502 → #506; #500 + #502 → #493; #503 + #502 + #463 → #504 → #505; #508 → #509.
-#504 and #505 wait for spec #463 (PR #471) to reach main; then merge `origin/main` in first.
+#463 reached main on 22 December and is merged in, so #504 can start.
 
 ## State
 
 - Done: #500
-- In progress: #501 (branch `501-unread-mail-first`)
+- Done: #501
 - Done: #502
 - In progress: #506 (branch `506-sequence-follows-code`)
-- In progress: #493 (branch `493-open-questions-by-id`)
+- Done: #493. Its choices, for the PR body: tingfinn counts a sent `decide:` only to `herr-nilsson*` or a shell variable; a `decided:` without an id also closes the only open question; `stuck:` alone still raises no `undecided`.
 - Done: #503 (always-on rules budget raised from 5600 to 6000 B; name it in the PR body)
 - Done: #508
 - Done: #509
@@ -45,5 +45,5 @@
 ## Next
 
 1. Merge each finished ticket (`git merge --no-ff`, trailer `Ticket: #<n>`), tick it in PR #521, end its leftover runs, `wt remove -D` its worktree, mail `progress:`.
-2. Once #463 (PR #471) is on main: merge `origin/main` in, build #504, then #505. Nothing wakes this session for that (#527), so ask herr-nilsson to mail when it lands if only those two are left.
+2. #463 (PR #471) is on main and merged in here (dcbc4fb): #504 can start now, then #505.
 3. Then: fix round notes above, full check through heavy, verify_gate with a held heavy slot, delete this file, rewrite the PR body (what changes on cards and wizards; rules budget 5600 → 6000 B; a herr-nilsson on old rules gets free text refused), CI, ready gate.

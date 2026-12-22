@@ -165,10 +165,9 @@ test("the retro-notes rule ships only with pibbi.retroNotes set to true or an ol
 	expect(text.includes("flush")).toBe(false);
 });
 
-test("every session sets sequence as a link and checks what a live change deletes before it (#506)", () => {
+test("every session checks what a live change deletes before it (#506)", () => {
 	const body = CORE_RULES.find((rule) => rule.id === "live-changes")?.body ?? "";
 	for (const part of [
-		"Needed sequence → at once set a blocked-by link (reason in a comment) or PR merge order; mail only points.",
 		"Right before a live change, recheck blockers and locks, preview deletes and replacements (plan, diff, dry run); unnamed by ticket or instruction → stop, report. No preview → say so first.",
 	])
 		expect(body.includes(part)).toBe(true);
@@ -230,4 +229,10 @@ test("the user-input rule: a closed card decides nothing, comes back when the se
 		"Closed twice in a row: never reopen it unasked; list it as open (prose allowed) and mail `waiting:` if you report to herr-nilsson.",
 	])
 		expect(body.includes(part)).toBe(true);
+});
+
+test("the rules tell a session to take its mail before a live change, a delete or a deploy; a subagent is not told", () => {
+	const line = "Before a live change, delete or deploy, `take` your mail.";
+	expect(rendered().includes(line)).toBe(true);
+	expect(Object.values(runWith('Parent.\n\n<active_agent name="general-purpose"/>\n\nTask.')).join("\n").includes(line)).toBe(false);
 });
