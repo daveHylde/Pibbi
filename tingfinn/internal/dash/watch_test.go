@@ -140,7 +140,7 @@ func TestWatchMailsEachTransitionOnceAfterItsGrace(t *testing.T) {
 	if got := mails(h); len(got) != 1 {
 		t.Fatalf("after 6 min = %q", got)
 	}
-	*now = now.Add(2 * time.Minute)
+	*now = now.Add(time.Minute)
 	drive(t, m, m.watchCmd())
 	want := []string{
 		done,
@@ -148,13 +148,13 @@ func TestWatchMailsEachTransitionOnceAfterItsGrace(t *testing.T) {
 		`from tingfinn: unaccounted tab "spec #2481 drafts PR #3090" on Remote: no agent`,
 	}
 	if got := mails(h); !slices.Equal(got, want) {
-		t.Fatalf("after 8 min = %q, want %q", got, want)
+		t.Fatalf("after 7 min = %q, want %q", got, want)
 	}
 	*now = now.Add(3 * time.Minute)
 	drive(t, m, m.watchCmd())
 	got := mails(h)
 	if len(got) != 4 || got[3] != `from tingfinn: idle spec3200-owner in tab "#3200 Idle one": no open PR, not in Waiting on you` {
-		t.Fatalf("after 11 min = %q", got)
+		t.Fatalf("after 10 min = %q", got)
 	}
 	drive(t, m, m.watchCmd())
 	if len(mails(h)) != 4 {
@@ -165,7 +165,7 @@ func TestWatchMailsEachTransitionOnceAfterItsGrace(t *testing.T) {
 	drive(t, m, m.watchCmd())
 	m.ov.doc.Waiting = nil
 	drive(t, m, m.watchCmd())
-	*now = now.Add(8 * time.Minute)
+	*now = now.Add(7 * time.Minute)
 	drive(t, m, m.watchCmd())
 	if got := mails(h); len(got) != 5 || got[4] != want[1] {
 		t.Fatalf("re-entry = %q", got)
