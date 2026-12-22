@@ -197,7 +197,7 @@ export function buildPlan(
 		deps: "run `/pibbi doctor` — it probes language servers and debuggers and asks before each install.",
 		compaction: compactionPinned(options.settings)
 			? "reserve pinned — pi compacts mid-run on its own; nothing to do."
-			: "to compact mid-run at ~150k, set compaction.reserveTokens to contextWindow − 150000 in settings.json (850000 on 1M-window models), or per model under compaction.modelOverrides.",
+			: 'to compact mid-run at ~150k, set compaction.modelOverrides["provider/modelId"].reserveTokens to contextWindow − 150000 in settings.json (850000 on a 1M-window model).',
 	};
 }
 

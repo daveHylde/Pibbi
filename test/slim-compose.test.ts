@@ -291,7 +291,7 @@ test("a skill index slim cannot extend warns as drift instead of losing the slas
 test("enable_tools declares a host tool group", async () => {
 	const { tools, active } = load();
 	const enable = tools.find((t) => t.name === "enable_tools");
-	const result = await enable.execute("id", { group: "extra" });
+	const result = await enable.execute("id", { group: "extra" }, undefined, undefined, { hasUI: true });
 	expect(result.details.names).toEqual(["x_one"]);
 	expect(active()).toContain("x_one");
 });

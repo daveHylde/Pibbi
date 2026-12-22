@@ -133,7 +133,8 @@ test("a duplicate pi-starship install is surfaced in the statusline step", () =>
 
 test("the compaction step suggests a reserve when none is pinned", () => {
 	const plan = buildPlan(detection(), {});
-	assert.match(plan.compaction, /compaction\.reserveTokens/);
+	assert.match(plan.compaction, /compaction\.modelOverrides\["provider\/modelId"\]\.reserveTokens/);
+	assert.doesNotMatch(plan.compaction, /compaction\.reserveTokens/);
 	assert.match(plan.compaction, /150000/);
 });
 
