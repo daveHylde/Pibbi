@@ -485,14 +485,14 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   grilling (`grill-<slug>`) has `role: "spec"`, shown as `spec session` in `snapshot` and `spec:` before its title on
   the screen. An adopted session has no `role`. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch`, `tab`,
   `inbox` when unknown. The dispatcher adds an implementation session when it starts one (`tab` its `#<n> <short>` label, `inbox` its
-  name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR (recording in `owners`, unless the PR has an entry, that one, its other open `spec/<n>-…` PRs and the open PRs that work on its issue), and drops it once its agent is gone
+  name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR (recording in `owners`, unless the PR has an entry, that one, its other open `spec/<n>-…` PRs no `adopted` session lists and the open PRs that work on its issue), and drops it once its agent is gone
   and the PR merged or closed, or with no spec PR its issue is closed (else it closes the old `tab` and restarts
   it, relabelled; with no spec PR, not while the issue is `on-hold`); it lists a live `grill-<slug>` agent in the repo's workspace as a spec session.
 - `yours`: labels of tabs you marked your own (a shell, an editor, your own session); owned, never unaccounted
   (Watch), matched on any machine without case. Optional.
 - `owners`: who holds a PR (a session's name, `"herr-nilsson"`), by PR number: herr-nilsson's entries for a PR no
   session lists, and each kid's PR the dispatcher saw, kept after the kid is dropped. A kid's PRs are its spec PR, every
-  other open `spec/<n>-…` PR, and an open PR with no entry, listed by no `adopted` session, whose branch's number
+  other open `spec/<n>-…` PR listed by no `adopted` session, and an open PR with no entry, listed by none either, whose branch's number
   (`<n>-…`), that issue's parent, a closed issue or that one's parent is the kid's `issue` (a PR for one ticket of its
   spec; an issue of another repo never counts, whatever its number). Optional.
 
