@@ -12,7 +12,8 @@
  *
  * Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` and tmp/, new/, cur/. A message
  * stays in new/ until the session has received it (send-when-idle.ts) and is then removed: one refused, or in flight
- * when the session closes, is delivered later or by the next session. Headless sessions (subagents,
+ * when the session closes, is delivered later or by the next session. While in flight it is named `.seen`, not `.msg`,
+ * so a withdrawal cannot cut it (mail.sh, Withdrawing); a refused one gets its name back. Headless sessions (subagents,
  * `pi -p`) share the pane of the session that started them and are left alone.
  *
  * Compaction: a compacting session is not idle, so mail waits for it too. A compaction may also drop the long skill
@@ -82,6 +83,35 @@ export function waiting(dir: string): { file: string; text: string }[] {
 			return [];
 		}
 	});
+}
+
+/**
+ * Take a waiting message for delivery: rename it to `.seen`, so a withdrawal (mail.sh, which cuts only `.msg` files)
+ * cannot remove it any more and is sent after it instead. None when another reader or a withdrawal holds it. `fresh`:
+ * this call renamed it, so only its caller may give it back (after a reload the old instance may still hold it).
+ */
+function claim(mail: { file: string; text: string }): { file: string; text: string; fresh?: boolean }[] {
+	const file = mail.file.replace(/\.msg$/, ".seen");
+	try {
+		fs.renameSync(mail.file, file);
+	} catch (e) {
+		return (e as NodeJS.ErrnoException).code === "ENOENT" ? [] : [mail];
+	}
+	try {
+		return [{ file, text: fs.readFileSync(file, "utf8"), fresh: file !== mail.file }];
+	} catch {
+		return [];
+	}
+}
+
+/** Give back messages the session did not receive: unread again, so a withdrawal can remove them. */
+function unclaim(mail: { file: string; fresh?: boolean }[]) {
+	for (const { file, fresh } of mail) {
+		if (!fresh) continue;
+		try {
+			fs.renameSync(file, file.replace(/\.seen$/, ".msg"));
+		} catch {} // taken or gone meanwhile
+	}
 }
 
 const URGENT = /^(from [^:\n]+: )?(urgent|incident):/i;
@@ -207,7 +237,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	const prompt = idleSender(pi);
 	let sending = false;
 	// Urgent mail added to a tool result, by call id, until the session has that result.
-	const carried = new Map<string, string[]>();
+	const carried = new Map<string, { file: string; fresh?: boolean }[]>();
 	const undelivered = () => (pane ? mailboxesFor(root, pane).flatMap(waiting).filter((m) => !unremoved.has(m.file)) : []);
 	const remove = (files: string[]) => {
 		for (const file of files) {
@@ -221,16 +251,16 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	pi.on("tool_result", (event, ctx) => {
 		// A call made by another tool has no result of its own in the session.
 		if (!ctx.hasUI || !timer || event.parentToolCallId) return;
-		const taken = new Set([...carried.values()].flat());
-		const mail = undelivered().filter((m) => URGENT.test(m.text) && !taken.has(m.file));
+		const taken = new Set([...carried.values()].flat().map((m) => m.file));
+		const mail = undelivered().filter((m) => URGENT.test(m.text) && !taken.has(m.file)).flatMap(claim);
 		if (!mail.length) return;
-		carried.set(event.toolCallId, mail.map((m) => m.file));
+		carried.set(event.toolCallId, mail);
 		const text = ["Mail that arrived while you worked:", ...mail.map((m) => m.text)].join("\n\n");
 		return { content: [...event.content, { type: "text" as const, text }] };
 	});
 	pi.on("message_end", (event) => {
 		if (event.message.role !== "toolResult") return;
-		remove(carried.get(event.message.toolCallId) ?? []);
+		remove((carried.get(event.message.toolCallId) ?? []).map((m) => m.file));
 		carried.delete(event.message.toolCallId);
 	});
 	pi.on("session_start", (_e, ctx) => {
@@ -239,14 +269,14 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 		timer = setInterval(() => {
 			// Never queue in a busy session: pi puts its queue in the input field on an interrupt (#461).
 			if (sending || !ctx.isIdle() || ctx.hasPendingMessages()) return;
-			const mail = undelivered();
+			const mail = undelivered().flatMap(claim);
 			const due = [...reminders];
 			const text = [...due, ...mail.map((m) => m.text)].join("\n\n");
 			if (!text) return;
 			sending = true;
 			send(text, undefined, (outcome) => {
 				sending = false;
-				if (outcome !== "received") return;
+				if (outcome !== "received") return unclaim(mail);
 				reminders = reminders.filter((r) => !due.includes(r));
 				remove(mail.map((m) => m.file));
 			});
@@ -262,6 +292,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	});
 	// Deferred past the other settle handlers, like context-nudge's compaction: a run they start wins.
 	pi.on("agent_settled", (event, ctx) => {
+		unclaim([...carried.values()].flat());
 		carried.clear(); // a result the run never recorded leaves its mail for the idle delivery
 		if (event.aborted || !pane || !ctx.hasUI) return;
 		setTimeout(() => {

@@ -182,7 +182,7 @@ test("mail refused because another prompt started first is sent again, once", as
 	const s = await session(box.env, (pi) => pi.on("input", (e: any) => (slow && e.source === "extension" ? sleep(150) : undefined)));
 	box.send("1.msg", "from kid: one");
 	await sleep(50);
-	assert.deepEqual(box.waiting(), ["1.msg"], "taken before the session received it");
+	assert.deepEqual(box.waiting(), ["1.seen"], "removed before the session received it");
 	const run = s.session.prompt("user's own");
 	await sleep(200);
 	slow = false;

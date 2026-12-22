@@ -497,3 +497,46 @@ test("only urgent mail reaches a working session, on its next tool result, and l
 	h.stop();
 	assert.deepEqual(h.sent, []);
 });
+
+test("a question in flight to the session when it is withdrawn is followed by the withdrawal; a refused one is removed", async () => {
+	const state = tmpState();
+	mail(state, ["claim", "spec12-owner"], { pane: "w1:p1" });
+	const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { idle: false });
+	h.start();
+	const result = (toolCallId: string) => h.emit("tool_result", { toolCallId, content: [] }) as any;
+	const take = () => mail(state, ["take", "spec12-owner"]);
+	mail(state, ["send", "spec12-owner", "from x: urgent: decide: A?"]);
+	result("a"); // the session is being handed the question
+	mail(state, ["send", "spec12-owner", "from x: withdraw q1: found it"]);
+	h.emit("message_end", { message: { role: "toolResult", toolCallId: "a" } });
+	assert.equal(take(), "from x: withdraw q1: found it\n");
+	mail(state, ["send", "spec12-owner", "from x: urgent: decide: B?"]);
+	result("b");
+	h.emit("agent_settled", {}); // the run never recorded that result: the question is unread again
+	mail(state, ["send", "spec12-owner", "from x: withdraw q2: found it"]);
+	h.stop();
+	assert.equal(take(), "");
+});
+
+test("a mail a withdrawal holds is left alone; one that cannot be renamed, or is gone once renamed, does no harm", async (t) => {
+	const state = tmpState();
+	mail(state, ["claim", "n"], { pane: "w1:p1" });
+	mail(state, ["send", "n", "from kid: one"]);
+	const rename = fs.renameSync;
+	const deliver = async (fake: (from: string, to: string) => void) => {
+		t.mock.method(fs, "renameSync", fake as never);
+		const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" });
+		h.start();
+		await tick();
+		h.stop();
+		t.mock.restoreAll();
+		return h.sent.map((m) => m.text);
+	};
+	const fail = (code: string) => () => {
+		throw Object.assign(new Error(code), { code });
+	};
+	assert.deepEqual(await deliver(fail("ENOENT")), []);
+	assert.deepEqual(await deliver(fail("EACCES")), ["from kid: one"]);
+	mail(state, ["send", "n", "from kid: two"]);
+	assert.deepEqual(await deliver((from, to) => (rename(from, to), fs.rmSync(to))), []);
+});
