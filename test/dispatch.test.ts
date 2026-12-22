@@ -753,6 +753,29 @@ test("dispatch.sh counts a session with a live restart mark as alive: not droppe
 	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec12-owner"], "the merged and the gone are dropped");
 });
 
+test("dispatch.sh leaves a parked session alone: not restarted, dropped or started anew, until it is dropped from parked (#457)", () => {
+	const o = org();
+	const park = (names: string[]) => fs.writeFileSync(o.decisions, JSON.stringify({ version: 1, repo: "o/x", waiting: [], plan: [],
+		parked: [...names.map((name) => ({ name, reason: "later", since: "2026-12-22T08:00:00Z" })), { name: "spec13-owner", machine: "laptop", reason: "later" }] }));
+	o.set({
+		kids: [
+			{ name: "spec12-owner", role: "implementation", issue: 12, tab: "#12 x", state: "working" },
+			{ name: "spec7-owner", role: "implementation", issue: 7, pr: 44, state: "working" },
+			{ name: "grill-search", role: "spec", tab: "grill search", state: "grilling" },
+		],
+		prs: [{ number: 44, headRefName: "spec/7-search", state: "MERGED" }],
+	});
+	o.work([{ n: 9, priority: "High" }]);
+	park(["spec9-owner", "spec12-owner", "spec7-owner", "grill-search"]);
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.herdr(), [], "nothing closed or started");
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec12-owner", "grill-search"], "only the merged one is dropped");
+
+	park([]);
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), ["spec12-owner", "spec9-owner"], "restarted and started as before");
+});
+
 test("dispatch.sh starts no second card session while the last one is being restarted", () => {
 	const o = org();
 	o.at("2026-12-22T11:00:00");

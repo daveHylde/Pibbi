@@ -352,6 +352,25 @@ test("a green main is rolled out: Pibbi alone is updated, one idle session first
 	assert.equal(o.state("spec3-owner")!.loaded, later);
 });
 
+test("a rollout leaves a parked session alone and still finishes; dropped from parked, the next look takes it (#457)", async () => {
+	const o = await fleet([{ name: "spec1-owner" }, { name: "spec2-owner" }, { name: "davids", own: true }]);
+	const park = (names: string[]) => {
+		fs.mkdirSync(`${o.T}/agent/herr-nilsson`, { recursive: true });
+		fs.writeFileSync(`${o.T}/agent/herr-nilsson/o_x.decisions.json`, JSON.stringify({ version: 1, parked: names.map((name) => ({ name, reason: "later" })) }));
+	};
+	park(["spec1-owner", "davids"]);
+	const next = o.commit("success");
+	assert.equal(await o.look(own), 0, o.read("state/pibbi/rollout.log"));
+	assert.deepEqual(o.events(), ["quit spec2-owner", "started spec2-owner"]);
+	assert.deepEqual(o.drains(), []);
+	assert.equal(o.status()!.phase, "done");
+
+	park([]);
+	assert.equal(await o.look(own), 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.state("spec1-owner")!.loaded, next);
+	assert.equal(o.state("davids")!.loaded, next);
+});
+
 test("a red, running or unreadable CI changes nothing, and looks share one result through the stamp", async () => {
 	const o = await fleet([{ name: "spec1-owner" }]);
 	for (const ci of ["failure", "running", "unreadable", undefined]) {
