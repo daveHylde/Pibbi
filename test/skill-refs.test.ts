@@ -110,3 +110,12 @@ test("ADR numbers are provisional until merge, renumbered when taken, and checke
 		expect(numbering).toMatch(term);
 	}
 });
+
+test("each handoff skill asks for the absolute SKILL.md path of every suggested skill", () => {
+	// Slash-only skills are not in the next agent's skill index, so a name alone gives it no way there.
+	for (const file of ["productivity/handoff", "in-progress/claude-handoff"]) {
+		const line = readFileSync(path.join(SKILLS, file, "SKILL.md"), "utf8").split("\n").find((l) => l.includes('"suggested skills"')) ?? "";
+		expect(line).toMatch(/name/);
+		expect(line).toMatch(/absolute path of its `SKILL\.md`/);
+	}
+});
