@@ -202,6 +202,14 @@ func (m *Model) ovRebuild() {
 	}
 	m.rows = m.ovRows(max(10, m.w-2), false)
 	cur := m.cur
+	if prev == "" { // start below the dashboard: at what waits on the user
+		for i, r := range m.rows {
+			if r.sel && !strings.HasPrefix(r.key, pullKey) {
+				cur = i
+				break
+			}
+		}
+	}
 	for i, r := range m.rows {
 		if r.key == prev {
 			cur = i
@@ -418,6 +426,10 @@ func (m *Model) lines(w, h int) []string {
 		if i == m.cur && r.sel {
 			cs, ce = len(lines), len(lines)+len(r.lines)-1
 			for _, l := range r.lines {
+				if r.from > 0 {
+					lines = append(lines, ansi.Truncate(l, r.from, "")+selFocus.Render(ansi.TruncateLeft(ansi.Strip(l), r.from, "")))
+					continue
+				}
 				p := ansi.Truncate(ansi.Strip(l), w, "…")
 				p += strings.Repeat(" ", max(0, w-ansi.StringWidth(p)))
 				if rest, ok := strings.CutPrefix(p, r.mark.mark); ok && r.mark.mark != "" {

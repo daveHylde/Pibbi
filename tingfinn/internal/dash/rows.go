@@ -43,6 +43,9 @@ type ovState struct {
 	train      *nilsson.Train
 	trainErr   string
 	trainStamp string
+	holds      []nilsson.Hold // herr-nilsson's standing orders' hold lines
+	holdsErr   string
+	holdsStamp string
 
 	capLine, capErr  string // capacity.sh's line, or why it failed
 	capHold, busyCap bool
@@ -53,8 +56,9 @@ type ovState struct {
 	herdrErr  map[string]string        // by machine label; "machines" = the machine list
 	prs       []gh.OpenPR
 	prsErr    string
-	prsRead   bool     // the open PRs were read once
-	runs      []gh.Run // the newest workflow runs; nil until read
+	prsRead   bool        // the open PRs were read once
+	merged    []time.Time // when the last merged PRs merged
+	runs      []gh.Run    // the newest workflow runs; nil until read
 	runsErr   string
 	board     []forge.Issue // the priority board; nil until read
 	boardErr  string
@@ -80,6 +84,7 @@ type ovRow struct {
 	issue   int              // issue row
 	wait    *nilsson.Waiting // waiting-on-you row
 	head    bool             // a section header
+	from    int              // the row starts at this column; left of it is another card's line
 	mark    glyph            // a waiting row's urgency, first on its line; the selection keeps its colour
 }
 
@@ -106,6 +111,14 @@ func (m *Model) ovFiles(force bool) bool {
 			} else {
 				m.ov.doc = &d
 			}
+		}
+	}
+	if p := nilsson.OrdersPath(m.ov.decisions); force || nilsson.Stamp(p) != m.ov.holdsStamp {
+		m.ov.holdsStamp, changed = nilsson.Stamp(p), true
+		holds, err := nilsson.LoadHolds(p)
+		m.ov.holds, m.ov.holdsErr = holds, ""
+		if err != nil {
+			m.ov.holdsErr = oneLine(err.Error())
 		}
 	}
 	if s := nilsson.Stamp(m.ov.trainPath); force || s != m.ov.trainStamp || m.ov.train != nil && m.ov.train.Running {
@@ -204,7 +217,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 		cmds = append(cmds, func() tea.Msg {
 			cx, cancel := ctx()
 			defer cancel()
-			prs, err := c.OpenPRs(cx)
+			prs, merged, err := c.OpenPRs(cx)
 			tri, terr := c.TriageIssues(cx)
 			runs, rerr := c.WorkflowRuns(cx)
 			var board []forge.Issue
@@ -224,7 +237,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 				if err != nil {
 					m.ov.prsErr = oneLine(err.Error())
 				} else {
-					m.ov.prs, m.ov.prsRead = prs, true
+					m.ov.prs, m.ov.prsRead, m.ov.merged = prs, true, merged
 				}
 				if terr == nil {
 					m.ov.triage = tri
@@ -461,11 +474,14 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		}
 	}
 
+	ps := m.prSet()
+	act := m.activity(d, ps)
+
 	// 0. Capacity; on the screen, the dashboard
 	if snap {
 		m.capacityRows(b)
 	} else {
-		m.dashRows(b)
+		m.dashRows(b, ps, act)
 	}
 
 	// 1. Merge mode
@@ -487,14 +503,12 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 
 	// 2. Waiting on you: the decisions file's items, top first, then what herdr shows
 	// live that it has not listed yet (blocked agents, open wizard tabs).
-	ps := m.prSet()
 	m.waitingRows(b, d, ps, snap)
 
 	// 3. The priority board: each open issue with its session, PR and what it
 	// waits on; on the screen, Off board ends it with the sessions and PRs tied
 	// to no board issue. The snapshot adds Current activity and Upcoming (the
 	// plan steps and the PRs no tab has) for herr-nilsson.
-	act := m.activity(d, ps)
 	m.boardRows(b, d, ps, append([]actLine(nil), act...), snap)
 	if snap {
 		up := &ovBuilder{w: w, notReady: m.notReady}
