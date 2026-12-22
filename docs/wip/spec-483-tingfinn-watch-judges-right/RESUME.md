@@ -9,11 +9,11 @@
 
 - Done: #477
 - Done: #428
-- In progress: #457 with #489 (branch `457-park-a-session`; design in the comment on #457)
+- Done: #457 with #489
 
 ## Next step
 
-Land #457 with #489, then verify gate, PR body, CI, ready gate. Draft PR: #528.
+Verify gate on the whole diff (hold a heavy slot), fix findings, delete this file, rewrite the PR body, CI, ready gate. Draft PR: #528.
 
 ## Open decisions
 
