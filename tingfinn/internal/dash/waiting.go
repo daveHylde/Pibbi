@@ -14,7 +14,8 @@ import (
 )
 
 // Waiting on you as a table: one line per item, never wrapped, in
-// herr-nilsson's order (an urgency dot, the action, the tab to do it in), then
+// herr-nilsson's order (an urgency dot, the action, the tab to do it in, how
+// long it has waited), then
 // what tingfinn finds itself, then dimmed the items that are not ready: those
 // with no live tab, or with nothing open for the user in it.
 
@@ -191,6 +192,11 @@ func (m *Model) waitingRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, snap bool) 
 	line := func(key string, w nilsson.Waiting, t *nilsson.Tab, gone bool) waitLine {
 		_, mark, _ := urgency(w)
 		n := waitIssue(d, ps, w)
+		if strings.HasPrefix(key, "live-wait:") {
+			w.Since = m.waitSince(w, liveKey(w.Machine, t))
+		} else {
+			w.Since = m.waitSince(w, pingKey(w))
+		}
 		return waitLine{r: ovRow{key: key, sel: true, tab: t, machine: w.Machine, wait: &w, mark: mark},
 			action: waitAction(w), place: waitPlace(w, t, gone, n), tab: waitPlace(w, t, gone, 0), issue: n}
 	}
@@ -284,12 +290,17 @@ func layoutWaiting(b *ovBuilder, lines []waitLine) {
 		s = ansi.Truncate(s, w, "…")
 		return s + strings.Repeat(" ", max(0, w-ansi.StringWidth(s)))
 	}
-	actW, tabW := 0, 0
+	actW, tabW, ageW := 0, 0, 0
 	for _, l := range lines {
 		actW, tabW = max(actW, ansi.StringWidth(l.action)), max(tabW, ansi.StringWidth(l.place))
+		ageW = max(ageW, len(relTime(l.r.wait.Since)))
 	}
 	avail := max(4, b.w-1)
-	actW, tabW = waitWidths(avail-2, actW, tabW)
+	room := avail - 2
+	if ageW > 0 {
+		room -= ageW + 2
+	}
+	actW, tabW = waitWidths(room, actW, tabW)
 	told, toldLive := false, false
 	for _, l := range lines {
 		if l.live && !toldLive {
@@ -311,6 +322,9 @@ func layoutWaiting(b *ovBuilder, lines []waitLine) {
 			s = l.r.mark.st.Render(l.r.mark.mark)
 		}
 		s += " " + act.Render(cut(l.action, actW)) + "  " + tab.Render(cut(l.place, tabW))
+		if age := relTime(l.r.wait.Since); age != "" {
+			s += "  " + dim.Render(age)
+		}
 		l.r.lines = []string{ansi.Truncate(s, avail, "…")}
 		b.rows = append(b.rows, l.r)
 	}

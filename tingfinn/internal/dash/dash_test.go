@@ -812,59 +812,6 @@ func TestSnapshot(t *testing.T) {
 	}
 }
 
-// The board re-pings only about the top waiting item, every Remind, never
-// twice a minute, and never with Remind 0.
-func TestReminder(t *testing.T) {
-	var r reminder
-	t0 := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
-	every := 2 * time.Hour
-	if r.due("a", t0, t0.Add(time.Hour), every) {
-		t.Error("pinged before the interval")
-	}
-	if !r.due("a", t0, t0.Add(2*time.Hour), every) {
-		t.Error("no ping after the interval")
-	}
-	if r.due("a", t0, t0.Add(3*time.Hour), every) {
-		t.Error("pinged again before the next interval")
-	}
-	if !r.due("b", t0.Add(-5*time.Hour), t0.Add(2*time.Hour+2*time.Minute), every) {
-		t.Error("a new top item long waiting was not pinged")
-	}
-	if r.due("c", t0.Add(-5*time.Hour), t0.Add(2*time.Hour+2*time.Minute+30*time.Second), every) {
-		t.Error("two pings within a minute")
-	}
-	if r.due("c", time.Time{}, t0.Add(10*time.Hour), 0) || r.due("", t0, t0.Add(10*time.Hour), every) {
-		t.Error("pinged with remind off or nothing waiting")
-	}
-}
-
-func TestDashRemindsTopItemAtHerrNilssonsPane(t *testing.T) {
-	m, _, h := overviewTest(t)
-	now := time.Now()
-	m.now = func() time.Time { return now }
-	m.ov.doc.Waiting = []nilsson.Waiting{{Tab: "kid-a", What: "approve the schema", Since: now.Add(-3 * time.Hour)},
-		{Tab: "kid-b", What: "second thing", Since: now.Add(-9 * time.Hour)}}
-	drive(t, m, m.remindCmd())
-	if !h.has("notification show herr-nilsson-r: waiting on you --body approve the schema · go to herr-nilsson-r's pane --sound request") {
-		t.Errorf("no reminder about the top item: %v", h.calls)
-	}
-	drive(t, m, m.remindCmd())
-	n := 0
-	for _, c := range h.calls {
-		if strings.HasPrefix(c, "notification show") {
-			n++
-		}
-	}
-	if n != 1 || h.has("notification show herr-nilsson-r: waiting on you --body second thing") {
-		t.Errorf("reminded more than the top item once: %v", h.calls)
-	}
-	m.Remind = 0
-	now = now.Add(5 * time.Hour)
-	if m.remindCmd() != nil {
-		t.Error("reminded with remind off")
-	}
-}
-
 func TestDashHelpListsActions(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	key(t, m, "?")

@@ -67,9 +67,10 @@ type Model struct {
 	// CapacityScript is herr-nilsson's capacity.sh; "" = no capacity card or line.
 	CapacityScript string
 	capacity       func(ctx context.Context, script string) (string, bool, error)
-	// Remind: how often to re-ping the user about the top waiting item; 0 = never.
+	// Remind: how often to remind the user about the top waiting item that is
+	// not red; 0 = no reminders (a new item still pings).
 	Remind time.Duration
-	rem    reminder
+	pings  pings
 	now    func() time.Time
 }
 
@@ -120,7 +121,7 @@ func (m *Model) ovOnTick() tea.Cmd {
 	m.ov.ticks++
 	m.ovFiles(false)
 	m.ovRebuild() // relative times move
-	return tea.Batch(m.ovTickCmd(), m.ovLoad(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovSlowEvery == 0), m.remindCmd(), m.watchCmd())
+	return tea.Batch(m.ovTickCmd(), m.ovLoad(m.ov.ticks%ovLocalEvery == 0, m.ov.ticks%ovSlowEvery == 0), m.pingCmd(), m.watchCmd())
 }
 
 // nilssonAgent is herr-nilsson's agent name, from the JSON's repo when it names one.

@@ -494,19 +494,6 @@ func TestWatchMailsAnItemThatIsNotReadyOnce(t *testing.T) {
 	}
 }
 
-// The reminder skips an item that is not ready.
-func TestReminderSkipsAnItemNotReady(t *testing.T) {
-	m, _, h, now := watchModel(t)
-	m.Remind = time.Hour
-	m.ov.doc.Waiting = []nilsson.Waiting{{Action: "Bare", What: "bare"}, {What: "real", Tab: "spec3117-owner"}}
-	m.remindCmd()
-	*now = now.Add(2 * time.Hour)
-	drive(t, m, m.remindCmd())
-	if !h.has("notification show herr-nilsson-r: waiting on you --body real") {
-		t.Errorf("calls = %q", h.calls)
-	}
-}
-
 // A wizard tab no item names waits on the user only while something is open.
 func TestWizardTabBetweenStepsDoesNotWait(t *testing.T) {
 	m, _, _, _ := watchModel(t)

@@ -238,7 +238,7 @@ func TestPingUnrankedThenListedIsOnePing(t *testing.T) {
 	b.m.ov.tabs[""][1].Status = "blocked"
 	b.after(0)
 	b.after(2 * time.Minute)
-	b.want("herr-nilsson-r: waiting on you --body blocked, waits on you · tab [2] kid-a")
+	b.want("herr-nilsson-r: waiting on you --body kid-a is blocked, waits on you · tab [2] kid-a")
 	b.list(schema)
 	b.after(3 * time.Minute)
 	b.want()
@@ -268,7 +268,7 @@ func TestPingItemShowsItsWait(t *testing.T) {
 	b.restart()
 	b.m.ovRebuild()
 	s := screenText(b.m)
-	for _, want := range []string{"[2] kid-a 3h", "[1] herr-nilsson-r 2d"} {
+	for _, want := range []string{"[2] kid-a #5 3h", "[1] herr-nilsson-r 2d"} {
 		if !strings.Contains(strings.Join(strings.Fields(s), " "), want) {
 			t.Errorf("table misses %q:\n%s", want, s)
 		}
@@ -276,7 +276,7 @@ func TestPingItemShowsItsWait(t *testing.T) {
 	sm := New(b.m.c, "o/r", b.m.ov.decisions, b.m.ov.sessions)
 	sm.herdr = b.m.herdr
 	snap := sm.Snapshot()
-	for _, want := range []string{"tab [2] kid-a · waited 3h", "tab [1] herr-nilsson-r · waited 2d"} {
+	for _, want := range []string{"tab [2] kid-a · task #5 · waited 3h", "tab [1] herr-nilsson-r · waited 2d"} {
 		if !strings.Contains(snap, want) {
 			t.Errorf("snapshot misses %q:\n%s", want, snap)
 		}
@@ -284,4 +284,55 @@ func TestPingItemShowsItsWait(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(filepath.Dir(b.m.ov.decisions), "o_r.pings.json")); err != nil {
 		t.Errorf("no ping file beside the decisions file: %v", err)
 	}
+}
+
+// A ping file that cannot be read or written is told on the status line, and
+// what waits is still pinged.
+func TestPingFileUnusable(t *testing.T) {
+	b := newPingBoard(t, schema)
+	if err := os.Mkdir(pingsPath(b.m.ov.decisions), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b.after(0)
+	if !strings.Contains(b.m.status, "ping file: ") {
+		t.Errorf("status after a failed write = %q", b.m.status)
+	}
+	b.after(2 * time.Minute)
+	b.want(schemaPing)
+	b.restart()
+	b.m.status = ""
+	b.m.pings = pings{}
+	b.after(0)
+	if !strings.Contains(b.m.status, "ping file: ") {
+		t.Errorf("status after a failed read = %q", b.m.status)
+	}
+}
+
+// Without a decisions file there is no ping file: the memory lasts as long as
+// the board.
+func TestPingWithoutDecisionsFile(t *testing.T) {
+	b := newPingBoard(t)
+	b.m.ov.decisions = ""
+	b.m.ovFiles(true)
+	b.m.ov.tabs[""][1].Status = "blocked"
+	b.after(0)
+	b.after(2 * time.Minute)
+	b.want("herr-nilsson-r: waiting on you --body kid-a is blocked, waits on you · tab [2] kid-a")
+	b.after(time.Minute)
+	b.want()
+}
+
+// A restart does not forget what waits on a machine whose tabs are not read yet.
+func TestPingUnreadMachineIsKept(t *testing.T) {
+	b := newPingBoard(t)
+	far := []nilsson.Tab{{ID: "b:t1", Pos: 1, Label: "far", Status: "blocked"}}
+	b.m.ov.tabs["box"] = far
+	b.after(0)
+	b.after(2 * time.Minute)
+	b.want("herr-nilsson-r: waiting on you --body blocked, waits on you · tab box [1] far")
+	b.restart()
+	b.after(time.Minute)
+	b.m.ov.tabs["box"] = far
+	b.after(3 * time.Minute)
+	b.want()
 }

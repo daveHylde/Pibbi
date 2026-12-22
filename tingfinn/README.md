@@ -39,10 +39,25 @@ it by hand.
 - `--capacity <path>/capacity.sh` (herr-nilsson's, beside its skill): runs it with the GitHub refresh and shows it as
   the dashboard's first card (see What it shows); `snapshot` prints its line as its second line, `capacity: <line>`.
   Without the flag there is no capacity card or line.
-- `--remind <duration>` (default `2h`; `0` turns it off): while something waits on you, tingfinn re-pings you
-  (`herdr notification show … --sound request`) about the **top** waiting item that is ready only, the one herr-nilsson is taking
-  you through, naming herr-nilsson's pane as the place to go; at that interval since the item was raised or last
-  pinged, and never more than one notification a minute. A new top item starts its own interval.
+- `--remind <duration>` (default `2h`; `0` turns reminders off): how often the board reminds you about the top
+  waiting item; a red one every 15 minutes, or every `--remind` if that is shorter. See Pings.
+
+## Pings
+
+The board tells you what waits on you through herdr's own notification (`herdr notification show … --sound
+request`), so herdr's settings decide how it reaches you; tingfinn never changes them.
+
+- An item that becomes ready on **Waiting on you**, one tingfinn found itself too, is pinged, naming its action and
+  tab. The board holds it 2 minutes, so items arriving within them share one notification; on a first start, what
+  already waits shares one too.
+- While something waits, it reminds you about the **top** ready item only (the first in the table), every 2 hours since
+  the last notification that named it, a red one every 15 minutes (`--remind`).
+- Never more than one notification a minute. One herdr refused is not counted as sent and is tried again.
+- An item is the same while its machine, tab and text are; one herr-nilsson lists for a tab tingfinn already showed
+  takes over its times. One that leaves the list and returns is new.
+
+The board keeps when it first saw each item and last named it in `<owner_repo>.pings.json` beside the decisions
+file, so a restart neither repeats nor silences a reminder; without `--decisions` it forgets on quit.
 
 ## Snapshot
 
@@ -96,14 +111,13 @@ ones go on the `plan`.
 - **Waiting on you**: a table, one line per item, never wrapped (a cell too long is cut with `…`; `i` shows the item in
   full), in herr-nilsson's order, most important first: a dot in its urgency's colour, the **action** and the **tab** it
   is done in (`[2] kid-a`; `ws2 [1] docs` in another workspace), followed by the item's `#n` when the tab's name has no
-  ticket. The dot keeps its colour while the row is selected: red = you hold up the release or other running work now,
+  ticket, then how long it has waited (`3h`): since herr-nilsson's `since`, else since the board first saw it. The dot keeps its colour while the row is selected: red = you hold up the release or other running work now,
   yellow = holds up something, not urgent, grey = holds up nothing; not set or unknown = no dot. What tingfinn finds
   itself (an open wizard tab, a blocked agent no item names) follows under `unranked`. Enter goes to the tab, in any workspace of this
   machine.
 
   Each of these has something open for you in its tab: a question, a dialog or a program that reads what you type.
-  An item that has not is **not ready**: dimmed at the bottom with a `○`, not counted in the heading, not in the
-  reminder, and herr-nilsson is mailed once to fix it (Watch). That is an item that names no tab, whose tab no workspace
+  An item that has not is **not ready**: dimmed at the bottom with a `○`, not counted in the heading, not pinged, and herr-nilsson is mailed once to fix it (Watch). That is an item that names no tab, whose tab no workspace
   of its machine has (`no live tab: <label>`), or whose tab was read and has nothing open: no pane herdr calls
   `blocked`, no pi dialog on an agent's screen, no foreground program waiting in a terminal read (Linux, this machine).
   A decision in herr-nilsson's own tab is always ready: answer it there or with `a`. What cannot be read or told apart (`sudo` asking, a script on another machine, a tab not read yet) counts as ready.
@@ -282,7 +296,8 @@ herr-nilsson.
   - `tab`: the place to act, where the question or prompt is open (without one the item is not ready), in any workspace: its label (a `[N] ` prefix is ignored), or the name of an agent running in
     it, which still finds the tab after pi renames it after the session title (`herr-nilsson-<repo>` for a decision asked
     in herr-nilsson's tab, the kid's tab, a `wizard:<slug>` or `you: <task>` tab). `machine`: the herdr machine it is on.
-  - `since`: when it was raised; the full text and `snapshot` show the age. `mail`: sender, date and subject of the mail
+  - `since`: when it was raised; the table, the full text and `snapshot` show the age, without it since the board
+    first saw the item (Pings). `mail`: sender, date and subject of the mail
     that raised it, so a stale item can be traced.
 - `upcoming`: what will wait on you but cannot be acted on yet (session not built, wizard gated on other work), shown in
   `snapshot`'s **Upcoming** section, its count in the heading, one line per item that is cut to the pane, never
