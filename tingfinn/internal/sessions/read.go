@@ -86,13 +86,17 @@ const us = "\x1f"
 // collect reads one line per session: its number, its directory, its branch
 // ("" = the checkout's), its log (a path, or a session ID), the log
 // read last and how far. It prints per session a line with the number, the
-// checkout's origin, branch and commit, the log and where the read starts, then
-// what the log holds from there, ended by a NUL. Last come the mailboxes with
+// checkout's origin, branch and commit, the log, where the read starts and when
+// a subagent of it last wrote within the hour (Unix seconds; pi: a log beside it
+// naming it as parentSession, the ID shape: one in its subagents directory),
+// then what the log holds from there, ended by a NUL. Last come the mailboxes with
 // unread mail: "mail", the name, its reader's pane and its oldest message. It
 // goes to other machines inside single quotes, so it holds none; and no "\\".
 var collect = `
 max=` + strconv.Itoa(tailBytes) + `
 s=$(printf "\037")
+q=$(printf "\042")
+written() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
 while IFS="$s" read -r n dir branch log was from; do
   origin= head=
   if [ -n "$dir" ] && origin=$(git -C "$dir" remote get-url origin 2>/dev/null); then
@@ -111,7 +115,16 @@ while IFS="$s" read -r n dir branch log was from; do
   [ "$log" = "$was" ] && [ "$from" -le "$size" ] || from=0
   [ "$((size - from))" -le "$max" ] || from=$((size - max))
   [ "$size" -ge 0 ] || from=-1
-  printf "%s$s%s$s%s$s%s$s%s$s%s\n" "$n" "$origin" "$branch" "$head" "$log" "$from"
+  child=
+  if [ "$size" -ge 0 ]; then
+    child=$({
+      find "${log%/*/*}" -mindepth 2 -maxdepth 2 -name "*.jsonl" -mmin -61 | while IFS= read -r f; do
+        head -n 1 "$f" | grep -qF "${q}parentSession${q}:${q}$log${q}" && written "$f"
+      done
+      find "${log%.jsonl}/subagents" -name "*.jsonl" -mmin -61 | while IFS= read -r f; do written "$f"; done
+    } 2>/dev/null | sort -n | tail -n 1)
+  fi
+  printf "%s$s%s$s%s$s%s$s%s$s%s$s%s\n" "$n" "$origin" "$branch" "$head" "$log" "$from" "$child"
   if [ "$size" -gt "$from" ] && [ "$from" -ge 0 ]; then
     tail -c "+$((from + 1))" "$log" | head -c "$((size - from))"
   fi
@@ -263,7 +276,7 @@ func parse(out []byte, all []Session) (map[int]string, error) {
 		head, rest, ok := bytes.Cut(out, []byte("\n"))
 		f := strings.Split(string(head), us)
 		body, rest, ended := bytes.Cut(rest, []byte{0})
-		if !ok || !ended || len(f) != 6 {
+		if !ok || !ended || len(f) != 7 {
 			return origins, errors.New("read the session logs: the answer was cut short")
 		}
 		out = rest
@@ -283,6 +296,9 @@ func parse(out []byte, all []Session) (map[int]string, error) {
 		}
 		// A line still being written is left for the next round.
 		whole := bytes.LastIndexByte(body, '\n') + 1
+		if sec, err := strconv.ParseInt(f[6], 10, 64); err == nil && time.Unix(sec, 0).After(s.Log.ChildAt) {
+			s.Log.ChildAt = time.Unix(sec, 0).UTC()
+		}
 		s.Log.Read(body[:whole])
 		s.Log.Offset = from + int64(whole)
 	}

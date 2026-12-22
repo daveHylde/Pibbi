@@ -15,9 +15,10 @@ import (
 	"unicode/utf8"
 )
 
-// ownWorkMax is how long a session's subagent or background command counts as
-// its own running work; after that it may well hang, so the session is watched
-// as if it had none.
+// ownWorkMax is how long a session's subagent, workflow or background command
+// counts as its own running work after it was started or one of the session's
+// subagents last wrote to its log; after that it may well hang, so the session
+// is watched as if it had none.
 const ownWorkMax = time.Hour
 
 const (
@@ -55,6 +56,9 @@ type Log struct {
 	Jobs   map[string]time.Time `json:"jobs,omitempty"`   // background subagents and commands with no end yet, by id
 	Failed []string             `json:"failed,omitempty"` // calls whose last result was a failure, oldest first
 	Recent []Note               `json:"recent,omitempty"` // the last entries in short, oldest first
+	// ChildAt is when a subagent of the session, a workflow's too, last wrote
+	// to its own log.
+	ChildAt time.Time `json:"child_at"`
 }
 
 // call is a tool call waiting for its result.
@@ -73,16 +77,25 @@ func (l Log) clone() Log {
 	return l
 }
 
-// OwnWork reports whether the session waits at now for a subagent or background
-// command of its own.
+// alive is when work started at at last showed life. A log does not say which
+// job wrote it, so one running subagent keeps all of the session's alive.
+func (l Log) alive(at time.Time) time.Time {
+	if l.ChildAt.After(at) {
+		return l.ChildAt
+	}
+	return at
+}
+
+// OwnWork reports whether the session waits at now for a subagent, workflow or
+// background command of its own.
 func (l Log) OwnWork(now time.Time) bool {
 	for _, at := range l.Jobs {
-		if now.Sub(at) < ownWorkMax {
+		if now.Sub(l.alive(at)) < ownWorkMax {
 			return true
 		}
 	}
 	for _, c := range l.Calls {
-		if c.Agent && now.Sub(c.At) < ownWorkMax {
+		if c.Agent && now.Sub(l.alive(c.At)) < ownWorkMax {
 			return true
 		}
 	}
@@ -337,7 +350,13 @@ func (l *Log) input(s string, at time.Time, prompt bool) {
 	l.progress(at)
 	l.note(at, "got", s, false)
 	// A call that never got a result, its process killed, is not waited for.
-	maps.DeleteFunc(l.Calls, func(_ string, c call) bool { return at.Sub(c.At) > ownWorkMax })
+	maps.DeleteFunc(l.Calls, func(_ string, c call) bool {
+		last := c.At
+		if c.Agent {
+			last = l.alive(last)
+		}
+		return at.Sub(last) > ownWorkMax
+	})
 	for _, m := range taskEnded.FindAllStringSubmatch(s, -1) {
 		delete(l.Jobs, strings.TrimSpace(m[1]))
 	}
