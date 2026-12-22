@@ -105,7 +105,8 @@ func TestPullLineOfAQueuedPR(t *testing.T) {
 		{with(func(p *gh.OpenPR) { p.OpenThreads = 1; p.ChecksState = "pass" }), 2, "1 open thread", true},
 		{with(func(p *gh.OpenPR) { p.ReviewDecision = "CHANGES_REQUESTED" }), 2, "requested changes", true},
 		{with(func(p *gh.OpenPR) { p.ReviewDecision = "REVIEW_REQUIRED" }), 2, "a review", true},
-		{with(func(p *gh.OpenPR) { p.VerifyIssue = 7 }), 2, "you to verify issue #7", true},
+		{with(func(p *gh.OpenPR) { p.VerifyIssue = "#7" }), 2, "you to verify issue #7", true},
+		{with(func(p *gh.OpenPR) { p.VerifyIssue = "o/spec#7" }), 2, "you to verify issue o/spec#7", true},
 		{with(func(p *gh.OpenPR) { p.MergeState = "BLOCKED" }), 2, "checks to start", false},
 		{with(func(p *gh.OpenPR) { p.MergeState, p.ChecksState = "BLOCKED", "pass" }), 2, "GitHub: it blocks the merge", true},
 		{with(func(p *gh.OpenPR) { p.MergeState, p.ChecksState = "UNKNOWN", "pass" }), 2, "GitHub to say if it can merge", false},
@@ -118,11 +119,14 @@ func TestPullLineOfAQueuedPR(t *testing.T) {
 	for state, want := range map[string]string{"CLEAN": "GitHub to merge it", "HAS_HOOKS": "GitHub to merge it, unverified: issue #7"} {
 		p := gh.OpenPR{Number: 11, AutoMerge: true, MergeState: state, OpenThreads: 1}
 		if state == "HAS_HOOKS" {
-			p.VerifyIssue = 7
+			p.VerifyIssue = "#7"
 		}
 		if l := m.pullLine(p, 2); l.stage != stMerging || l.waits != want {
 			t.Errorf("%s = %+v, want %q", state, l, want)
 		}
+	}
+	if l := m.pullLine(gh.OpenPR{Number: 11, AutoMerge: true, MergeState: "CLEAN", VerifyIssue: "o/spec#7"}, 2); l.waits != "GitHub to merge it, unverified: issue o/spec#7" {
+		t.Errorf("merging past an issue elsewhere: %+v", l)
 	}
 	if l := m.pullLine(gh.OpenPR{Number: 11, AutoMerge: true, MergeState: "CLEAN", Labels: []string{"needs-human"}}, 2); l.stage != stQueued || l.waits != "you to verify it" {
 		t.Errorf("labelled needs-human: %+v", l)
@@ -182,7 +186,7 @@ func TestPullLineReasons(t *testing.T) {
 			t.Errorf("merge mode %q: %+v", mode, l)
 		}
 	}
-	if l := m.pullLine(gh.OpenPR{Number: 1, VerifyIssue: 7}, 0); l.stage != stReview || l.waits != "you to verify issue #7" {
+	if l := m.pullLine(gh.OpenPR{Number: 1, VerifyIssue: "#7"}, 0); l.stage != stReview || l.waits != "you to verify issue #7" {
 		t.Errorf("needs-human on its issue: %+v", l)
 	}
 }
@@ -224,7 +228,7 @@ func TestPROwnerWithoutItsTab(t *testing.T) {
 			t.Errorf("#%d's owner = %q, want %q", n, got, want)
 		}
 	}
-	if got := m.prOwner(gh.OpenPR{Number: 1, VerifyIssue: 7}, ps); got != "verification" {
+	if got := m.prOwner(gh.OpenPR{Number: 1, VerifyIssue: "#7"}, ps); got != "verification" {
 		t.Errorf("needs-human on its issue: owner %q", got)
 	}
 	m.ov.doc.Kids = append(m.ov.doc.Kids, nilsson.Kid{Name: "stray", Issue: 2967})
