@@ -353,18 +353,22 @@ new module they import) and `LICENSE` from the new release, and rerun
 
 His four maintained suites, `engineering/`, `productivity/`, `misc/` and
 `in-progress/` (40 skills), are shipped byte for byte as his tree has them at the
-commit above, but for the patch below, so
+commit above, but for the patches below, so
 the snapshot is consistent for every Pibbi user. Upstream's `deprecated/` suite
 is deliberately excluded: those workflows are dead upstream and would only
 mislead the model. The commit is on main past the release
 because v1.3.2 predates skills Pibbi already shipped (`perfect-docs`,
 `software-factory`); the drift check still compares the release.
 
-One patch changes his files, for wizard mode (`extensions/wizard/`, which replaces his generated scripts):
+Two patches change his files. One for wizard mode (`extensions/wizard/`, which replaces his generated scripts):
 
 - `skills/engineering/wizard/`: `SKILL.md` and `openai.yaml` rewritten for wizard mode, `template.sh` deleted.
 - `skills/engineering/ask-matt/SKILL.md`: its `/wizard` line.
 - `skills/engineering/README.md`: its wizard line.
+
+One for the `Implementer` agent type (`agents/Implementer.md`):
+
+- `skills/engineering/implement-spec/SKILL.md`: the line that dispatches implementer subagents as `Implementer`.
 
 The rest of Pibbi's delta lives in:
 
@@ -394,8 +398,8 @@ git -C "$mp" archive HEAD \
 	skills/engineering skills/productivity skills/misc skills/in-progress |
 	tar -x -C skills --strip-components=1
 cp "$mp/LICENSE" skills/LICENSE
-git -C "$mp" diff <old commit> HEAD -- skills/engineering/wizard skills/engineering/ask-matt/SKILL.md skills/engineering/README.md   # upstream's changes to the patched files: fold them in by hand
-git checkout -- skills/engineering/wizard skills/engineering/ask-matt/SKILL.md skills/engineering/README.md
+git -C "$mp" diff <old commit> HEAD -- skills/engineering/wizard skills/engineering/ask-matt/SKILL.md skills/engineering/README.md skills/engineering/implement-spec/SKILL.md   # upstream's changes to the patched files: fold them in by hand
+git checkout -- skills/engineering/wizard skills/engineering/ask-matt/SKILL.md skills/engineering/README.md skills/engineering/implement-spec/SKILL.md
 rm -f skills/engineering/wizard/template.sh
 diff -r -x deprecated -x pibbi "$mp/skills" skills   # only LICENSE and the patched files
 npm run smoke                                  # every skill and wrapper must load

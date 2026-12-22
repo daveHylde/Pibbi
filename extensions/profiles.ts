@@ -8,6 +8,13 @@
  * runs that tier's model; one on an unset tier inherits the session (the
  * `subagent-dispatch` core rule and `profile-config.ts`).
  *
+ * A ticket's implementer is the exception: code, not the rule, picks its model.
+ * An `Implementer` dispatch without `model` gets the active profile's standard
+ * tier (model and thinking), read at each dispatch, so a fresh fix round follows
+ * a `/pibbi profile` switch. A profile that sets no standard tier leaves it on
+ * the session's model. An explicit `model` stays, and a resumed agent keeps the
+ * model it ran with.
+ *
  * The profile applies on the process's first `session_start` with reason
  * `startup` (the CLI's own session) and on every new session, reload, resume and
  * fork, so the session rests on the configured profile, unless Pi was started
@@ -30,6 +37,7 @@
 
 import {
 	activeProfile,
+	declaredTierChoice,
 	profileChoice,
 	profileDefinitions,
 	setSwitchedProfile,
@@ -78,6 +86,7 @@ export interface ProfileCommandApi extends ProfileApplyApi {
 /** The host surface this extension registers. */
 export interface ProfilePi extends ProfileCommandApi {
 	on(event: "session_start", handler: (event: { reason?: string }, ctx: ApplyContext) => void | Promise<void>): void;
+	on(event: "tool_call", handler: (event: { toolName: string; input: unknown }) => void): void;
 }
 
 export interface ApplyResult {
@@ -236,7 +245,27 @@ export async function runProfileCommand(args: string, ctx: ApplyContext & { ui: 
  */
 const STARTUP_SEEN_KEY = "pibbiProfileStartupSeen";
 
+/** The Agent call's arguments this extension reads and fills. */
+interface AgentCall {
+	subagent_type?: string;
+	model?: string;
+	thinking?: string;
+	resume?: string;
+}
+
 export default function profilesExtension(pi: ProfilePi): void {
+	// agents/Implementer.md pins no model, so what is set here is what the agent runs on.
+	pi.on("tool_call", (event) => {
+		if (event.toolName !== "Agent") return;
+		const call = event.input as AgentCall;
+		if (call.subagent_type?.toLowerCase() !== "implementer" || call.model || call.resume) return;
+		const { profile } = activeProfile(pi.getSettings());
+		const tier = profile && declaredTierChoice(profile, "standard");
+		if (!tier) return;
+		call.model = `${tier.provider}/${tier.model}`;
+		if (tier.thinkingLevel !== undefined) call.thinking ||= tier.thinkingLevel;
+	});
+
 	pi.on("session_start", async (event, ctx) => {
 		if (event.reason === "startup") {
 			const holder = globalThis as { [STARTUP_SEEN_KEY]?: boolean };

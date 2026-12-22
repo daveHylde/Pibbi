@@ -460,7 +460,7 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 	assert.match(prompt.body, /commit the failing check before the change[^\n]*manifests and config[^\n]*invariant test in the repo's own suite[^\n]*never a throwaway script/);
 	// verify_gate replaces Matt's code-review step, named not numbered, and its report replaces code-review's on the PR.
 	assert.match(prompt.body, /In place of the skill's `code-review` step, call `verify_gate` on the integration worktree once every ticket is merged/);
-	assert.match(prompt.body, /one fresh implementer, then call `verify_gate` again/);
+	assert.match(prompt.body, /one fresh `Implementer`, then call `verify_gate` again/);
 	assert.match(prompt.body, /[Ww]here the skill posts the code review's reports on the PR, post the gate's report instead/);
 });
 
