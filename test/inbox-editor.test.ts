@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
-import { DefaultResourceLoader, InteractiveMode, SessionManager, SettingsManager, createAgentSession } from "@earendil-works/pi-coding-agent";
+import { AgentSession, DefaultResourceLoader, InteractiveMode, SessionManager, SettingsManager, createAgentSession } from "@earendil-works/pi-coding-agent";
 import { tmpDir } from "./sandbox.ts";
 import inbox, { mailRoot } from "../extensions/nilsson-inbox.ts";
-import { idleSender } from "../extensions/send-when-idle.ts";
+import { idleSender, trackedSend } from "../extensions/send-when-idle.ts";
 
 const tick = () => new Promise((r) => setTimeout(r, 60));
 
@@ -217,12 +217,109 @@ test("mail stays in its mailbox while agent_settled handlers run, and arrives af
 
 test("a session closed before it received the mail leaves it for the next one", async () => {
 	const box = mailbox("spec12-owner");
-	const s = await session(box.env, slowInput);
+	// Another extension's slow shutdown: the send resolves before pi disposes the session.
+	const s = await session(box.env, (pi) => (slowInput(pi), pi.on("session_shutdown", () => sleep(400))));
 	box.send("1.msg", "from kid: one");
 	await sleep(50);
 	await s.close();
-	await sleep(200);
+	await drain(s); // pi runs the prompt on in the closed session, which answers it
 	assert.deepEqual(box.waiting(), ["1.msg"]);
+});
+
+test("mail in flight across a reload reaches the same session once", async () => {
+	const box = mailbox("spec12-owner");
+	const s = await session(box.env, slowInput);
+	box.send("1.msg", "from kid: one");
+	await sleep(50);
+	await s.session.reload();
+	await drain(s);
+	await s.close();
+	assert.deepEqual(mailTexts(s), ["from kid: one"]);
+	assert.deepEqual(box.waiting(), []);
+});
+
+test("a session closed after a reload, with mail sent before it still in flight, leaves the mail", async () => {
+	const box = mailbox("spec12-owner");
+	const s = await session(box.env, slowInput);
+	box.send("1.msg", "from kid: one");
+	await sleep(50);
+	await s.session.reload();
+	await s.close();
+	await drain(s);
+	assert.deepEqual(box.waiting(), ["1.msg"]);
+});
+
+test("two senders at once while an input handler runs: the second waits, and pi refuses neither", async () => {
+	const box = mailbox("spec12-owner");
+	const inputs: string[] = [];
+	const errors: string[] = [];
+	let ctx: any;
+	let send!: (text: string) => void;
+	const s = await session(box.env, (pi) => {
+		pi.on("input", (e: any) => (inputs.push(e.text), sleep(150)));
+		const held = idleSender(pi, 10);
+		send = (text) => held(ctx, text);
+		pi.on("session_start", (_e: unknown, c: unknown) => (ctx = c));
+	});
+	s.session.extensionRunner.onError((e) => errors.push(e.error));
+	box.send("1.msg", "from kid: one");
+	await sleep(50);
+	send("held");
+	await sleep(300);
+	await drain(s);
+	await s.close();
+	assert.deepEqual(errors, []);
+	assert.deepEqual(inputs, ["from kid: one", "held"]);
+	assert.deepEqual(s.userTexts(), ["from kid: one", "held"]);
+});
+
+test("a message another extension sends from inside our run is pi's to handle, not held back as ours", async () => {
+	const box = mailbox("spec12-owner");
+	let sent = false;
+	const s = await session(box.env, (pi) =>
+		pi.on("before_agent_start", () => {
+			if (sent) return;
+			sent = true;
+			pi.sendUserMessage("nested", { deliverAs: "followUp" });
+		}),
+	);
+	box.send("1.msg", "from kid: one");
+	await drain(s);
+	await s.close();
+	assert.deepEqual(s.userTexts(), ["from kid: one", "nested"]);
+	assert.deepEqual(box.waiting(), []);
+});
+
+test("after each refusal the next send waits twice as long, at most 60 s, until one is received", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"] });
+	let refuse = true;
+	let prompts = 0;
+	const fake = { isIdle: true, pendingMessageCount: 0, prompt: async () => (prompts++, refuse ? Promise.reject(new Error("no API key")) : undefined) };
+	const send = trackedSend({
+		on() {},
+		sendUserMessage: (text: string) => void (AgentSession.prototype as any).sendUserMessage.call(fake, text).catch(() => {}),
+	});
+	const outcomes: string[] = [];
+	const attempt = async () => {
+		send("x", undefined, (o) => outcomes.push(o));
+		await new Promise((r) => setImmediate(r));
+		return outcomes.at(-1);
+	};
+	assert.equal(await attempt(), "rejected");
+	for (const wait of [100, 200, 400, 800, 1600, 3200, 6400, 12_800, 25_600, 51_200, 60_000, 60_000]) {
+		t.mock.timers.tick(wait - 1);
+		assert.equal(await attempt(), "busy", `before ${wait} ms`);
+		t.mock.timers.tick(1);
+		assert.equal(await attempt(), "rejected", `after ${wait} ms`);
+	}
+	assert.equal(prompts, 13);
+	refuse = false;
+	t.mock.timers.tick(60_000);
+	assert.equal(await attempt(), "received");
+	refuse = true;
+	assert.equal(await attempt(), "rejected");
+	t.mock.timers.tick(100);
+	assert.equal(await attempt(), "rejected", "the delay starts over");
 });
 
 test("mail an input handler rewrites is delivered once", async () => {

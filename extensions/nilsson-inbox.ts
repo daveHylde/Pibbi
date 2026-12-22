@@ -189,6 +189,9 @@ export function handoffDue(
 	return { text: workerHandoffPrompt(sender, tokens) };
 }
 
+// Delivered but not removable: never sent again, also not by the instance a reload brings.
+const unremoved: Set<string> = ((globalThis as { [key: symbol]: unknown })[Symbol.for("pibbi.unremoved-mail")] ??= new Set<string>()) as Set<string>;
+
 export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: NodeJS.ProcessEnv } = {}) {
 	const env = opts.env ?? process.env;
 	let timer: ReturnType<typeof setInterval> | undefined;
@@ -206,7 +209,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 		timer = setInterval(() => {
 			// Never queue in a busy session: pi puts its queue in the input field on an interrupt (#461).
 			if (sending || !ctx.isIdle() || ctx.hasPendingMessages()) return;
-			const mail = mailboxesFor(root, pane).flatMap(waiting);
+			const mail = mailboxesFor(root, pane).flatMap(waiting).filter((m) => !unremoved.has(m.file));
 			const due = [...reminders];
 			const text = [...due, ...mail.map((m) => m.text)].join("\n\n");
 			if (!text) return;
@@ -214,8 +217,14 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 			send(text, undefined, (outcome) => {
 				sending = false;
 				if (outcome !== "received") return;
-				for (const { file } of mail) fs.rmSync(file, { force: true });
 				reminders = reminders.filter((r) => !due.includes(r));
+				for (const { file } of mail) {
+					try {
+						fs.rmSync(file, { force: true });
+					} catch {
+						unremoved.add(file);
+					}
+				}
 			});
 		}, opts.intervalMs ?? 1000);
 		timer.unref();

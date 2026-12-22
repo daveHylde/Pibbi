@@ -56,6 +56,23 @@ test("a message another reader removed after the listing is skipped", () => {
 	assert.deepEqual(waiting(dir).map((m) => m.text), ["b"]);
 });
 
+test("mail that cannot be removed once delivered is not sent again, and the reminder is cleared all the same", async (t) => {
+	const state = tmpState();
+	mail(state, ["claim", "herr-nilsson-x"], { pane: "w1:p1" });
+	const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PI_CODING_AGENT_DIR: tmpState() });
+	t.mock.method(fs, "rmSync", () => {
+		throw new Error("EACCES");
+	});
+	h.start();
+	h.emit("session_compact");
+	mail(state, ["send", "herr-nilsson-x", "from kid: one"]);
+	await tick();
+	h.stop();
+	t.mock.restoreAll();
+	assert.equal(h.sent.length, 1);
+	assert.match(h.sent[0].text, /^Compacted: [\s\S]*from kid: one$/);
+});
+
 test("mail.sh take and stop-hook hand the mail over once; claim needs a herdr pane", () => {
 	const state = tmpState();
 	assert.throws(() => mail(state, ["claim", "n"]), /HERDR_PANE_ID is not set/);
@@ -277,7 +294,7 @@ test("mail.sh claim takes any herdr agent name, a ci-watch box too, and refuses 
 	assert.deepEqual(fs.readdirSync(root).sort(), ["ci-wR_p1", "herr-nilsson-pibbi", "spec12-owner", "t7"]);
 });
 
-test("an idle claimed pane is never woken, however long it sits: only mail starts a turn", async (t) => {
+test("an idle claimed pane is never woken, however long it sits: only mail and a compaction's reminder start a turn", async (t) => {
 	t.mock.timers.enable({ apis: ["setInterval", "Date"] });
 	const state = tmpState();
 	mail(state, ["claim", "herr-nilsson-x"], { pane: "w1:p1" });

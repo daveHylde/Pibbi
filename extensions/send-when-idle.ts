@@ -7,6 +7,9 @@
  * Pi tells an extension neither, so `AgentSession.prototype.sendUserMessage` is wrapped: it sees the settling session
  * and the send's promise. AsyncLocalStorage ties the user message that starts (`message_start`) to our send, whatever
  * `input` handlers did to its text. Each session has one of our sends in flight at most.
+ *
+ * Pi runs a prompt on in a closed session, so a closed one acknowledges nothing. `session_shutdown` tells the sending
+ * extension before pi disposes; the wrapped `dispose` covers a sender a reload replaced, which hears no later shutdown.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { AgentSession } from "@earendil-works/pi-coding-agent";
@@ -16,6 +19,7 @@ export type Outcome = "received" | "busy" | "rejected";
 
 interface Attempt {
 	taken: boolean;
+	session?: object;
 	release(): void;
 	done(outcome: Outcome): void;
 }
@@ -23,15 +27,22 @@ interface Attempt {
 interface Shared {
 	attempts: AsyncLocalStorage<Attempt>;
 	inFlight: WeakSet<object>;
+	disposed: WeakSet<object>;
 }
 
 // pi loads every extension as its own module instance, so what they share lives on globalThis.
 const shared: Shared = ((globalThis as { [key: symbol]: unknown })[Symbol.for("pibbi.send")] ??= {
 	attempts: new AsyncLocalStorage<Attempt>(),
 	inFlight: new WeakSet<object>(),
+	disposed: new WeakSet<object>(),
 }) as Shared;
 
 const proto = AgentSession.prototype as any;
+proto.__pibbiDispose ??= proto.dispose;
+proto.dispose = function (): void {
+	shared.disposed.add(this);
+	return proto.__pibbiDispose.call(this);
+};
 proto.__pibbiSendUserMessage ??= proto.sendUserMessage;
 proto.sendUserMessage = function (content: unknown, options: unknown): Promise<void> {
 	const attempt = shared.attempts.getStore();
@@ -43,6 +54,7 @@ proto.sendUserMessage = function (content: unknown, options: unknown): Promise<v
 		return Promise.resolve();
 	}
 	shared.inFlight.add(this);
+	attempt.session = this;
 	attempt.release = () => shared.inFlight.delete(this);
 	const sent: Promise<void> = proto.__pibbiSendUserMessage.call(this, content, options);
 	// Resolved with no user message: an `input` handler took it, and sending it again would only repeat that.
@@ -58,6 +70,7 @@ const BACKOFF_MAX_MS = 60_000;
 
 interface SendingPi<O> {
 	on(event: "message_start", handler: (event: { message: { role: string } }) => void): unknown;
+	on(event: "session_shutdown", handler: (event: { reason: string }) => void): unknown;
 	sendUserMessage(text: string, options?: O): void;
 }
 
@@ -68,6 +81,11 @@ interface SendingPi<O> {
 export function trackedSend<O>(pi: SendingPi<O>) {
 	let refusals = 0;
 	let retryAt = 0;
+	let closed = false;
+	// A reload keeps the session, so what is in flight still counts.
+	pi.on("session_shutdown", (event) => {
+		if (event.reason !== "reload") closed = true;
+	});
 	pi.on("message_start", (event) => {
 		if (event.message.role === "user") shared.attempts.getStore()?.done("received");
 	});
@@ -81,6 +99,7 @@ export function trackedSend<O>(pi: SendingPi<O>) {
 				if (settled || !this.taken) return;
 				settled = true;
 				this.release();
+				if (closed || (this.session && shared.disposed.has(this.session))) outcome = "busy";
 				if (outcome === "received") refusals = 0;
 				if (outcome === "rejected") retryAt = Date.now() + Math.min(BACKOFF_MAX_MS, BACKOFF_MS * 2 ** refusals++);
 				done(outcome);

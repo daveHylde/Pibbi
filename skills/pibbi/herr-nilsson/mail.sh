@@ -12,7 +12,8 @@
 #   mail.sh stop-hook           Stop hook: block the stop with the mail of every mailbox this pane reads as the reason
 #
 # Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` (the reader's pane ID) and
-# tmp/, new/, cur/: a message is written to tmp/, renamed into new/, and taken by renaming it into cur/.
+# tmp/, new/, cur/: a message is written to tmp/ and renamed into new/. `take` here renames it into cur/ and removes
+# it; the nilsson-inbox extension removes it from new/ once its session has received it.
 set -uo pipefail
 
 root="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/mail"
