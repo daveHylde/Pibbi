@@ -86,7 +86,7 @@ function load(opts: Opts = {}) {
 		return notes.join("\n");
 	};
 	const todos = () => state.tasks.filter((t: any) => t.status !== "deleted").map((t: any) => `${t.subject}: ${t.status}`);
-	return { root, calls, tools, sent, handlers, ctx, call, command, todos, executeTool, env, blocked, active: () => active };
+	return { root, calls, tools, sent, handlers, ctx, call, command, todos, executeTool, env, blocked, active: () => active, drop: (name: string) => (active = active.filter((n) => n !== name)) };
 }
 
 const step = (id: string, more: object = {}) => ({ id, title: `Step ${id}`, actor: "agent", why: "w", verify: "v", risk: "r", ...more });
@@ -199,6 +199,8 @@ test("the todos follow the plan, in its order, and leave the session's own todos
 	await s.set("1a", "running");
 	await s.call("wizard_run", { id: "1a", command: "exit 3" });
 	assert.equal(s.todos()[2], "1a Step 1a (failed): in_progress");
+	// "stop" comes as a new message, at which slim has dropped the tool again
+	s.drop("todo");
 	await s.call("wizard_plan", { op: "stop" });
 	assert.deepEqual(s.todos(), ["mine: pending"]);
 });
@@ -426,6 +428,9 @@ test("an abandoned wait leaves the step at its pane, and nothing else runs until
 	setTimeout(() => abort.abort(), 100);
 	const result = await s.call("wizard_run", { id: "1", interactive: "ykman info", tell: "Touch the key" }, s.ctx(), abort.signal);
 	assert.match(result.content[0].text, /^stopped waiting: the step has not finished and still runs in its pane/);
+	const other = fakeHelper(s.wdir, "2");
+	await assert.rejects(() => s.set("1", "running"), /step 2 is still running/);
+	other.kill();
 	const live = fakeHelper(s.wdir, "1");
 	await assert.rejects(() => s.call("wizard_run", { id: "1", command: "true" }), /step 1 is still running/);
 	live.kill();

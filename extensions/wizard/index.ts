@@ -177,7 +177,7 @@ function resumePrompt(dir: string, plan: Plan): string {
 	if (!plan.approved) lines.push("The plan is still a draft: show it and ask the user to approve it (op approve), drafting it first if it is empty.");
 	else {
 		const again = plan.steps.find((s) => s.status === "running");
-		if (again) lines.push(`Do not redraft or re-approve. First re-verify step ${again.id}: it is set running; run its verify with wizard_run and set it done only once it passes. If only the user can judge it, set it done right away: that asks them. Nothing else runs before that.`);
+		if (again) lines.push(`Do not redraft or re-approve. First re-verify step ${again.id}: it is set running; run its verify with wizard_run and set it done only once it passes. For a step of the user's that only they can judge, set it done right away: that asks them. Nothing else runs before that.`);
 		for (const s of plan.steps.filter((s) => s.check === "cut-off"))
 			lines.push(`Step ${s.id} was cut off: its command may have finished, failed or stopped halfway. When its turn comes, set it running and run its verify before anything else of it.`);
 		const failed = unansweredFailure(plan);
@@ -248,7 +248,10 @@ const TODO_STATUS = { pending: "pending", running: "in_progress", failed: "in_pr
  * Makes Pi's todos show `steps` (skipped ones left out) as the todos of wizard `slug`, leaving other todos alone. The
  * todo tool cannot reorder, nor take a completed todo back: then the wizard's todos are made anew.
  */
-async function showTodos(ctx: ExtensionToolContext, slug: string, steps: Step[]): Promise<void> {
+async function showTodos(pi: ExtensionAPI, ctx: ExtensionToolContext, slug: string, steps: Step[]): Promise<void> {
+	// Pi lets a tool call only active ones, and slim keeps todo off until it is asked for, dropping it again each turn
+	const active = pi.getActiveTools();
+	if (!active.includes("todo")) pi.setActiveTools([...active, "todo"]);
 	const todo = async (args: object): Promise<Todo[]> => {
 		const { result, isError } = await ctx.executeTool("todo", args);
 		if (isError) throw new Error((result.content ?? []).map((c) => (c.type === "text" ? c.text : "")).join("\n") || "the todo tool failed");
@@ -421,10 +424,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		const plan = open && readPlan(planOf(open));
 		if (!plan || !plan.approved) return "";
 		try {
-			// Pi lets a tool call only active ones, and slim keeps todo off until it is asked for
-			const active = pi.getActiveTools();
-			if (!active.includes("todo")) pi.setActiveTools([...active, "todo"]);
-			await showTodos(ctx, basename(open!), plan.steps);
+			await showTodos(pi, ctx, basename(open!), plan.steps);
 			return "";
 		} catch (e) {
 			return `\n(The steps are not shown as todos: ${(e as Error).message}. Show the user the plan in the chat instead.)`;
@@ -437,7 +437,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		if (!step || runningStep(dir) === step.id) return;
 		const marker = markerOf(dir, step.id);
 		// step.sh removes `running` when it ends, after the marker: without a marker, one left behind means it was killed
-		if (existsSync(marker) ? readFileSync(marker, "utf8").trim() === "0" : !existsSync(join(dir, "running"))) return;
+		if (existsSync(marker) ? readFileSync(marker, "utf8").trim() === "0" : !existsSync(join(dir, "running")) || runningStep(dir)) return;
 		fail(dir, step.id);
 		await sync(ctx);
 	};
@@ -491,7 +491,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				const planFile = planOf(dir);
 				await settle(dir, ctx);
 				const stop = async (why: string) => {
-					await showTodos(ctx, basename(dir), []).catch(() => {});
+					await showTodos(pi, ctx, basename(dir), []).catch(() => {});
 					release();
 					return text(`${why} Wizard ${basename(dir)} is not finished. Run nothing and propose nothing further unless they ask. State: ${dir}. wizard_start with resume "${basename(dir)}" goes on with it.`);
 				};
@@ -521,6 +521,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					const step = next.steps.find((s) => s.id === op.id)!;
 					if (step.risky && !(await confirm(ctx, `Run step ${step.id} now? ${step.title}`, `Why: ${step.why}\nRisk: ${step.risk}\nVerified by: ${step.verify}`)))
 						return text(`Step ${op.id} does not run: the user said no. Ask them how to go on.`);
+					const busy = runningStep(dir);
+					if (busy) throw new Error(`step ${busy} is still running: wait for its end in ${join(dir, "stage.log")}`);
 					clearRun(dir, op.id);
 				}
 				if (op.op === "approve" && !(await confirm(ctx, "Approve the wizard plan?", renderPlan({ ...next, approved: undefined }))))

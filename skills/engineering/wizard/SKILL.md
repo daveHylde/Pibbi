@@ -46,7 +46,7 @@ One small step at a time:
 
 1. Set it `running`.
 2. Do it: your own commands with `wizard_run`'s `command`; what the user does or answers in the open, asked in the chat, ending your turn; what must not enter the chat, with `secret` and `to` or `interactive`.
-3. Run its `verify` with `wizard_run`. Exit 0 means passed; output showing it did not work means failed, whatever the exit code, so set the step `failed`. For a check only the user can judge, their reply is the verify; right after a resume, setting it `done` asks them.
+3. Run its `verify` with `wizard_run`. Exit 0 means passed; output showing it did not work means failed, whatever the exit code, so set the step `failed`. For a check only the user can judge, their reply is the verify; right after a resume, setting a `you` step `done` asks them.
 4. Set it `done` only once its verify has passed.
 
 Ask for one action, in numbered lines of plain words: where to go (the exact page or window), what to do there, what they will see, and what to answer. For a pane, those lines go in `tell`: the user reads them in this session, says yes, and the pane opens with the focus. For a secret, they name where to find the value and how to copy it.
