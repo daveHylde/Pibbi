@@ -1,3 +1,6 @@
+/** Event: the session's provider account changed, so a wait for the old one's limit is over. */
+export const ACCOUNT_SWITCHED = "pibbi:account-switched";
+
 /** Errors worth waiting out. Billing/credit problems never fix themselves. */
 export function isLimitError(msg: string): boolean {
 	if (/insufficient|billing|balance|credit|payment|expired|invalid.*(key|token)/i.test(msg)) return false;

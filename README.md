@@ -857,6 +857,25 @@ A switch repoints the link atomically, then reloads Pi (as `/reload` does) so th
 account takes effect now. Tokens are never read: only the email in each profile's
 `.claude.json`.
 
+**Auto-swap near the usage limit.** List the accounts to swap between in
+`~/.pi/agent/settings.json`; without the setting it is off:
+
+```json
+{ "pibbi": { "accountSwap": { "accounts": ["me@work.no", "bot@work.no"], "atPercent": 98 } } }
+```
+
+Every minute, a session on the claude-bridge checks the active account. At `atPercent`
+(default 98) of its 5-hour or 7-day limit, it switches to the next listed account with room
+left. If none has room, it stays. Accounts not listed are never left or picked. Usage comes
+from the cache files the claude-bridge footer keeps in `~/.pi/agent/tmp/`, refreshed about
+every 5 minutes, so heavy use can still reach the limit first.
+
+An auto-swap does not reload Pi. A running turn finishes on the old account and each
+session's next turn uses the new one, with its full history. A session that hit the limit, before
+or after the switch, continues within a minute instead of waiting for the reset. This holds for
+sessions started or reloaded with this version: an older one that is mid-turn at a switch can lose
+part of its history.
+
 ## Sessions
 
 `/sessions` is a resume picker for the main sessions of the current folder.
