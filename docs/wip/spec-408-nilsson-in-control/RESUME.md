@@ -79,3 +79,5 @@ David's yes (#426 demo, #416 orders): session `ask-408` in tab `ask #408` holds 
 `spec437-owner` builds #437 (slots and ordering) on top of this branch and will mail about `capacity.sh` and `dispatch.sh`. Mail it every time this branch moves (each ticket merge, the merge of main, the merge of #421). #444 and #445 wait for #408.
 
 David said yes to both (22 Dec): merge #426, use the short orders list; herr-nilsson has it live already. #421 does not wait for #434. After the merge: mail herr-nilsson and spec437-owner, and tell herr-nilsson that its ledger (130 KB, limit 8 KB) and one order line (621 bytes, limit 500) fail `pages.sh check`; `pages.sh put` fixes both.
+
+Model rule (David, 22 Dec): every ticket implementation and every fix, the final review's included, goes to a subagent with model `claude-bridge/claude-sonnet-5-6`. The owner session (Opus 5.6) holds the spec, merges and checks; it writes no ticket code itself.
