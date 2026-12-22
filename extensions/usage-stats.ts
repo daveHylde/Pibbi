@@ -7,8 +7,8 @@
  * to 200 characters), which `/retro flush` reads to turn repeats into checks;
  * and a `tool_error` line carries `detail`, the first 100 characters of the
  * failing call's command (less a leading environment prefix) or input, and `error`, the last 100
- * characters of its result, both with secret shapes masked (an input field with a secret key is
- * `***` whole), which `/retro note`'s friction summary
+ * characters of its result, both with secret shapes and email addresses masked (an input field
+ * with a secret key is `***` whole), which `/retro note`'s friction summary
  * (`scripts/friction-summary.ts`) groups into repeated failures.
  *
  * Kinds: `tool` (call by name), `tool_error`, `skill` (a SKILL.md read or a
@@ -42,16 +42,27 @@ const MAX_FINDING_CHARS = 200;
 /** A `tool_error` line keeps this many characters each of the failing input (`detail`) and of the end of its error (`error`). */
 const MAX_DETAIL_CHARS = 100;
 /**
- * Secret shapes masked in a `tool_error` detail, applied in order. Clibbi's list is identical:
- * change both together.
+ * Secret shapes and email addresses masked in a `tool_error` line, applied in order. The command shapes
+ * go first: a `:` mask can take a shell quote for a value's opening one and eat what they look for.
+ * Then a quoted value under a `:`, before the bare masks; a bare key needs whitespace before its
+ * quote, as in YAML. A block value goes before the bare mask eats its `|` or `>`: its
+ * first line and every indented line after it.
+ * A command shape's bare value ends at a quote that closes its shell word or JSON string: before `,`,
+ * `}`, `]`, whitespace or the end. It runs through any other quote.
+ * Clibbi's list is identical: change both together.
  */
 const SECRET_MASKS: Array<[RegExp, string]> = [
-	[/\bBearer\s+\S+/gi, "Bearer ***"],
+	[/\bBearer\s+(?:[^\s"']|["']+[^\s"',}\]])+/gi, "Bearer ***"],
 	[/(\/\/[^\s:/@]+):[^\s@/]+@/g, "$1:***@"],
 	[/\b(ghp_|gho_|ghs_|github_pat_|sk-|xox)[A-Za-z0-9_-]+/g, "$1***"],
-	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)=)("[^"]*"|'[^']*'|\S+)/gi, "$1***"],
-	[/(--password)(\s+|=)("[^"]*"|'[^']*'|\S+)/gi, "$1$2***"],
-	[/(^|\s)-p("[^"]*"|'[^']*'|\S+)/g, "$1-p***"],
+	[/((?:TOKEN|PASSWORD|SECRET|KEY)=)("[^"]*"|'[^']*'|(?:[^\s"']|["']+[^\s"',}\]])+)/gi, "$1***"],
+	[/(--password)(\s+|=)("[^"]*"|'[^']*'|(?:[^\s"']|["']+[^\s"',}\]])+)/gi, "$1$2***"],
+	[/(^|\s)-p("[^"]*"|'[^']*'|(?:[^\s"']|["']+[^\s"',}\]])+)/g, "$1-p***"],
+	[/((?:TOKEN|PASSWORD|SECRET|KEY)(?:\\?["'][ \t]*:\s*|[ \t]*:\s+))(\\"(?:\\\\\\.|\\\\|\\[^"\\\n]|[^"\\\n])*(?:\\")?|"(?:\\[\s\S]|[^"\\])*"|"[^\n]*|'(?:''|\\.|[^'\\])*'|'[^\n]*)/gi, "$1***"],
+	[/((?:TOKEN|PASSWORD|SECRET|KEY)(?:\\?["'])?[ \t]*:[ \t]+(?:[!&]\S*[ \t]+){0,2}[|>][+\-0-9]*(?:[ \t]+#[^\n]*)?[ \t\r]*\n\s*)\S[^\n]*(?:\n[\r\n]*[ \t][^\n]*)*/gi, "$1***"],
+	[/((?:TOKEN|PASSWORD|SECRET|KEY)\\?["']\s*:\s*)[^\s"'\\{}\[\],][^\s,{}\[\]]*/gi, "$1***"],
+	[/((?:TOKEN|PASSWORD|SECRET|KEY)[ \t]*:[ \t]+)(?:Bearer[ \t]+)?[^\s"'\\{}\[\]]\S*/gi, "$1***"],
+	[/[\w.+-]{1,64}@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}/g, "<address>"],
 ];
 
 /** One shell word's value the prefix parser is sure of: no command substitution, no unclosed quote. */
@@ -113,7 +124,7 @@ function detailOf(input: unknown): string {
 	return oneLine(masked).slice(0, MAX_DETAIL_CHARS);
 }
 
-/** Unbroken runs this long are data, not a reason, and take the secret masks quadratic time. */
+/** Unbroken runs this long are data, not a reason. */
 const LONG_RUN = /[A-Za-z0-9_-]{1000,}/g;
 /** A long run as `***`, keeping the word at its end that marks what follows as a secret. */
 const shortRun = (run: string) => `***${/(?:TOKEN|PASSWORD|SECRET|KEY)$/i.exec(run.slice(-10))?.[0] ?? ""}`;
