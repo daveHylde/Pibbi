@@ -517,3 +517,26 @@ test("a question in flight to the session when it is withdrawn is followed by th
 	h.stop();
 	assert.equal(take(), "");
 });
+
+test("a mail a withdrawal holds is left alone; one that cannot be renamed, or is gone once renamed, does no harm", async (t) => {
+	const state = tmpState();
+	mail(state, ["claim", "n"], { pane: "w1:p1" });
+	mail(state, ["send", "n", "from kid: one"]);
+	const rename = fs.renameSync;
+	const deliver = async (fake: (from: string, to: string) => void) => {
+		t.mock.method(fs, "renameSync", fake as never);
+		const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" });
+		h.start();
+		await tick();
+		h.stop();
+		t.mock.restoreAll();
+		return h.sent.map((m) => m.text);
+	};
+	const fail = (code: string) => () => {
+		throw Object.assign(new Error(code), { code });
+	};
+	assert.deepEqual(await deliver(fail("ENOENT")), []);
+	assert.deepEqual(await deliver(fail("EACCES")), ["from kid: one"]);
+	mail(state, ["send", "n", "from kid: two"]);
+	assert.deepEqual(await deliver((from, to) => (rename(from, to), fs.rmSync(to))), []);
+});

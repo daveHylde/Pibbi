@@ -94,7 +94,7 @@ test("a mail that names an id, an answer without one and other mail get no new i
 	for (const text of [
 		"from herr-nilsson: decided q17: A, because it is smaller",
 		"from herr-nilsson: ask the user q17: A or B?",
-		"from herr-nilsson: withdraw q17: #3 settles it",
+		"from herr-nilsson: withdraw q18: #3 settles it",
 		"from herr-nilsson: decided: A, because it is smaller",
 		"from herr-nilsson: user asks: why?",
 		"from herr-nilsson: incident: decided q17: stop",
