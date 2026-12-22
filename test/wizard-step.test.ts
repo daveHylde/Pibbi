@@ -35,17 +35,6 @@ test("a failing step: its exit code and stderr are in the log and the marker, an
 	assert.equal(readFileSync(join(dir, "steps", "2.done"), "utf8").trim(), "3");
 });
 
-test("the step no longer counts as running once its done marker appears", () => {
-	const dir = tmpDir("wizard-step-");
-	const bin = tmpDir("wizard-bin-");
-	// `mv` puts the marker in place: note what `running` says at that moment
-	writeFileSync(join(bin, "mv"), `#!/bin/sh\n[ -e ${shellQuote(join(dir, "running"))} ] && echo STILL-RUNNING\nexec ${"$"}(PATH=${"$"}{PATH#*:} command -v mv) "$@"\n`, { mode: 0o755 });
-	const r = spawnSync("bash", [STEP, dir, "5", "echo hello"], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
-	assert.doesNotMatch(r.stdout, /STILL-RUNNING/);
-	assert.equal(readFileSync(join(dir, "steps", "5.done"), "utf8").trim(), "0");
-	assert.equal(existsSync(join(dir, "running")), false);
-});
-
 test("a rerun clears the old marker while it runs and appends to the same log", () => {
 	const { dir } = run("4", "echo first");
 	const r = spawnSync("bash", [STEP, dir, "4", `cat ${dir}/steps/4.done 2>/dev/null || echo no-marker`], { encoding: "utf8" });

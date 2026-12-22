@@ -588,6 +588,23 @@ test("a failed re-verify marks the step failed and takes the fix step flow", asy
 	assert.deepEqual(w.statuses(), ["1 done", "2 done", "2a done", "3 pending"]);
 });
 
+test("the run tool returns only once the step no longer counts as running, not at its marker", async () => {
+	const { call, wdir } = await runSession();
+	const bin = tmpDir("wizard-bin-");
+	// widens the gap between step.sh's marker and the end of its `running` file
+	writeFileSync(join(bin, "rm"), '#!/bin/sh\ncase "$*" in *"/running") sleep 0.5 ;; esac\nPATH=${PATH#*:} exec rm "$@"\n', { mode: 0o755 });
+	const path = process.env.PATH;
+	process.env.PATH = `${bin}:${path}`;
+	try {
+		await call("wizard_plan", { op: "status", id: "1", status: "running" });
+		assert.match((await call("wizard_run", { id: "1", command: "true" })).content[0].text, /^exit 0/);
+		assert.equal(existsSync(join(wdir, "running")), false);
+		await call("wizard_plan", { op: "status", id: "1", status: "done" });
+	} finally {
+		process.env.PATH = path;
+	}
+});
+
 test("a step left running is not taken as done or failed: after the re-verify, its own verify decides", async () => {
 	for (const marker of [undefined, "0", "130"]) {
 		const w = await crashed([...ran("1"), { op: "status", id: "2", status: "running" }]);
