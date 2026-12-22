@@ -119,3 +119,30 @@ func TestPriorityBoardNoProject(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// An item's Priority is its issue field, else the board's own Priority field.
+func TestPriorityBoardProjectField(t *testing.T) {
+	item := func(number, project, issue string) string {
+		return `{"fieldValueByName":` + project + `,"content":{"number":` + number + `,"title":"t","state":"OPEN",` +
+			`"repository":{"nameWithOwner":"o/r"},"issueFieldValues":{"nodes":[` + issue + `]}}}`
+	}
+	items := item("1", `{"name":"Medium"}`, "") + "," +
+		item("2", `{"name":"Low"}`, `{"name":"High","field":{"name":"Priority"}}`) + "," +
+		item("3", `null`, "")
+	f := &byQuery{out: [][2]string{{"projectsV2(", projectsJSON}, {"projectV2(number", itemsPage("", items, false)}}}
+	got, err := New(f, "o/r").PriorityBoard(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []forge.Issue{
+		{Number: 1, Title: "t", Priority: "Medium", Open: true},
+		{Number: 2, Title: "t", Priority: "High", Open: true},
+		{Number: 3, Title: "t", Open: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("board =\n%+v\nwant\n%+v", got, want)
+	}
+	if !strings.Contains(f.calls[1], `fieldValueByName(name:"Priority")`) {
+		t.Errorf("query does not ask for the project field: %s", f.calls[1])
+	}
+}

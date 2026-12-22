@@ -92,7 +92,7 @@ func TestFieldAlwaysVisible(t *testing.T) {
 // While typing no board key fires; Esc keeps the draft.
 func TestFieldTakesTheKeys(t *testing.T) {
 	m, _, h := overviewTest(t)
-	selectRow(t, m, "#43 CI ✗")
+	selectRow(t, m, "#5 Overview tab")
 	cur, calls := m.cur, len(h.calls)
 	key(t, m, "w")
 	for _, k := range []string{"q", "M", "t", "a", "j", "G", "r", "?", "x"} {
@@ -126,7 +126,7 @@ func TestFieldTakesTheKeys(t *testing.T) {
 func TestFieldShowsItsKeysWhileTyping(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	selectRow(t, m, "#43 CI ✗")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "w")
 	for _, want := range []string{"enter send · tab general · esc keep draft", "enter send · tab about the row · esc keep draft"} {
 		if s := m.statusLine(); !strings.Contains(s, want) || strings.Contains(s, "q quit") {
@@ -143,7 +143,7 @@ func TestFieldShowsItsKeysWhileTyping(t *testing.T) {
 func TestFieldMessageAboutRow(t *testing.T) {
 	m, _, h := overviewTest(t)
 	box := claimBox(t, "herr-nilsson-r")
-	selectRow(t, m, "#43 CI ✗")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "w")
 	if s := screenText(m); !strings.Contains(s, "› about PR #43") {
 		t.Errorf("the field does not show the row:\n%s", s)
@@ -151,7 +151,7 @@ func TestFieldMessageAboutRow(t *testing.T) {
 	key(t, m, "why red?")
 	key(t, m, "enter")
 	got := inbox(t, box)
-	if !strings.HasPrefix(got, "user about PR #43 (▶ #5 Overview tab ●○○ 1/3 ● kid-a [2] #43 CI ✗ with you: approve the schema)\n\nwhy red?\n\n") {
+	if !strings.HasPrefix(got, "user about PR #43 (#5 Overview tab · 1/3 · kid-a [2] · #43 CI ✗ · with you: approve the schema)\n\nwhy red?\n\n") {
 		t.Errorf("message = %q", got)
 	}
 	for _, want := range []string{"board message 1", " reply --decisions '" + m.ov.decisions + "' --id 1 --text '"} {
@@ -189,7 +189,7 @@ func TestFieldMessageAboutRow(t *testing.T) {
 func TestFieldGeneralMessage(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	box := claimBox(t, "herr-nilsson-r")
-	selectRow(t, m, "#43 CI ✗")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "w")
 	key(t, m, "tab")
 	if s := screenText(m); !strings.Contains(s, "› general") {
@@ -275,7 +275,7 @@ func TestFieldFailedSend(t *testing.T) {
 // text stays in the box.
 func TestMessageKeyIsTheSamePath(t *testing.T) {
 	m, _, _ := overviewTest(t)
-	selectRow(t, m, "#43 CI ✗")
+	selectRow(t, m, "#5 Overview tab")
 	key(t, m, "M")
 	key(t, m, "why red?")
 	key(t, m, "ctrl+s")

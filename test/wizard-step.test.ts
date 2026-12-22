@@ -67,10 +67,12 @@ const marker = (dir: string, id: string) => readFileSync(join(dir, "steps", `${i
 const logOf = (dir: string) => readFileSync(join(dir, "stage.log"), "utf8");
 
 /** Runs a secret step, pasting `value` at its prompt. */
-async function secret(dir: string, name: string, sink: string, value: string) {
-	const t = helper(dir, "s", "--secret", name, "--to", sink);
+async function secret(dir: string, name: string, sink: string, value: string, tell: string[] = []) {
+	const t = helper(dir, "s", "--secret", name, "--to", sink, ...tell);
 	await t.waitFor(/no echo\): /);
 	t.send(`${value}\r`);
+	await t.waitFor(/sink exit 0|Press Enter to close this pane: /);
+	t.send("\r");
 	await t.done;
 	return t.screen();
 }
@@ -191,11 +193,97 @@ test("an interactive command has the terminal to itself: what is typed or shown 
 
 test("an interactive command that fails keeps its pane until the user has read why", async () => {
 	const dir = tmp();
-	const t = helper(dir, "i", "--interactive", "printf 'bad %s\\n' PIN; exit 2");
-	await t.waitFor(/bad PIN[\s\S]*Exit 2\. Press Enter to close this pane: /);
+	const t = helper(dir, "i", "--interactive", "printf 'bad %s\\n' PIN; exit 2", "Unlocks it. Type the PIN.");
+	await t.waitFor(/^\x1b\[H\x1b\[2JUnlocks it\. Type the PIN\.\r?\n\r?\n[\s\S]*bad PIN[\s\S]*It failed: exit 2\. Press Enter to close this pane: /);
 	assert.equal(existsSync(join(dir, "steps", "i.done")), false);
 	t.send("\r");
 	await t.done;
 	assert.equal(marker(dir, "i"), "2");
 	assert.doesNotMatch(everything(dir), /bad PIN/);
+});
+
+test("a pane shows what to do, then its result, and a close after the end is no interruption", async () => {
+	const dir = tmp();
+	const t = pty(`bash ${[STEP, dir, "i", "--interactive", "echo working", "Signs it.\nTouch \x1b[8mthe key."].map(shellQuote).join(" ")}`);
+	await t.waitFor(/Signs it\.\r?\nTouch \[8mthe key\.[\s\S]*working[\s\S]*Done\. This pane closes by itself\./);
+	for (const end = Date.now() + 5000; existsSync(join(dir, "running")) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+	t.send("\x03");
+	await t.done;
+	assert.equal(marker(dir, "i"), "0");
+	assert.doesNotMatch(logOf(dir), /interrupted|exit 130/);
+});
+
+/** The step helper as herdr's pane has it: the terminal's session leader. */
+const inPane = (dir: string, ...args: string[]) => pty(`exec bash ${[STEP, dir, ...args].map(shellQuote).join(" ")}`);
+
+const settled = async (dir: string) => {
+	for (const end = Date.now() + 5000; existsSync(join(dir, "running")) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+};
+
+test("closing the pane stops the script, and a sink, at once and records an interruption", async () => {
+	for (const args of [["--interactive", "echo at work; sleep 1; touch RAN", ""], ["--secret", "T", "--to", "cat >/dev/null; touch WORKS; sleep 1; touch RAN", ""]]) {
+		const dir = tmp();
+		const t = inPane(dir, "i", ...args.map((a) => a.replace(/(RAN|WORKS)/g, `${dir}/$1`)));
+		if (args[0] === "--secret") {
+			await t.waitFor(/no echo/);
+			t.send(`${TOKEN}\r`);
+			for (const end = Date.now() + 5000; !existsSync(join(dir, "WORKS")) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+		} else await t.waitFor(/at work/);
+		t.kill();
+		await settled(dir);
+		assert.equal(marker(dir, "i"), "130");
+		await new Promise((r) => setTimeout(r, 1300));
+		assert.ok(!existsSync(join(dir, "RAN")), args[0]);
+	}
+});
+
+test("ctrl-c stops the script, which reads what is typed until then", async () => {
+	const dir = tmp();
+	const t = inPane(dir, "i", "--interactive", `read -r a; echo "got $a"; sleep 5; touch ${dir}/RAN`, "");
+	t.send("word\r");
+	await t.waitFor(/got word/);
+	t.send("\x03");
+	await t.done;
+	assert.equal(marker(dir, "i"), "130");
+	assert.ok(!existsSync(join(dir, "RAN")));
+});
+
+test("a failure is kept on screen past an early Enter, and closing the pane then keeps the step's own exit code", async () => {
+	const dir = tmp();
+	const t = inPane(dir, "i", "--interactive", "echo at work; sleep 0.5; exit 7", "");
+	await t.waitFor(/at work/);
+	t.send("\r");
+	await t.waitFor(/exit 7\. Press Enter/);
+	assert.ok(existsSync(join(dir, "running")), "it waits for an Enter of its own");
+	t.kill();
+	await settled(dir);
+	assert.equal(marker(dir, "i"), "7");
+	assert.equal(logOf(dir).match(/ end /g)!.length, 1);
+});
+
+test("ctrl-c lets the script, or a sink, clean up before the pane closes", async () => {
+	const work = (dir: string) => `trap 'sleep 0.7; touch ${dir}/CLEAN; exit 1' INT; touch ${dir}/WORKS; sleep 5; touch ${dir}/RAN`;
+	for (const kind of ["--interactive", "--secret"]) {
+		const dir = tmp();
+		const t = kind === "--secret" ? inPane(dir, "i", kind, "T", "--to", `cat >/dev/null; ${work(dir)}`, "") : inPane(dir, "i", kind, work(dir), "");
+		if (kind === "--secret") {
+			await t.waitFor(/no echo/);
+			t.send(`${TOKEN}\r`);
+		}
+		for (const end = Date.now() + 5000; !existsSync(join(dir, "WORKS")) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+		t.send("\x03");
+		await t.done;
+		assert.ok(existsSync(join(dir, "CLEAN")), kind);
+		assert.ok(!existsSync(join(dir, "RAN")), kind);
+		assert.equal(marker(dir, "i"), "130");
+	}
+});
+
+test("a script that leaves the terminal raw still lets Enter close its pane", async () => {
+	const dir = tmp();
+	const t = inPane(dir, "i", "--interactive", "stty raw -echo; exit 4", "");
+	await t.waitFor(/Press Enter/);
+	t.send("\r");
+	await t.done;
+	assert.equal(marker(dir, "i"), "4");
 });
