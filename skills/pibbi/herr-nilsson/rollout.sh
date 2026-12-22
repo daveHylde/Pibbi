@@ -4,8 +4,8 @@
 # from every interactive session; no arguments.
 #
 # One per machine: an flock on ${XDG_STATE_HOME:-~/.local/state}/pibbi/rollout.lock is held until it ends, and a look
-# within PIBBI_ROLLOUT_STAMP_S (270) of the last one does nothing. Green: every CI run on main for that exact commit
-# succeeded. A commit that main moved to during the update has to be green too before any restart.
+# within PIBBI_ROLLOUT_STAMP_S (270) of the last one does nothing. Green: the smoke workflow on main succeeded for that
+# exact commit. A commit that main moved to during the update has to be green too before any restart.
 #
 # Targets: live sessions that publish state (pibbi/sessions/<pid>.json), are agent sessions, run old code and are not
 # named herr-nilsson*. First alone: a session that failed last time, else one that is safe with no mail waiting (what
@@ -15,15 +15,18 @@
 # tingfinn (restart-board.sh) are restarted; a tingfinn too old to be asked is only logged.
 #
 # Before all of them, the sessions an earlier rollout quit and did not get back (pibbi/failed/<name>.json) are started
-# again (restart.sh --retry), unless their conversation is open somewhere or their pane is closed.
+# again (restart.sh --retry), unless their conversation is open somewhere, another session has their name or their pane
+# is closed. One that fails twice is not tried a third time, so it cannot stop every rollout.
+#
+# Left alone: a session started with --api-key, as the key is lost if the new pi does not start.
 #
 # David's own sessions (no claimed inbox, in herdr, publishing state) come at any time after the first, one at a time: safe, idle for
 # PIBBI_ROLLOUT_OWN_IDLE (600) and not focused (restart.sh --unfocused reads that again right before the quit), never
 # drained. Not before a first session is confirmed back for this version; with no agent session on old code, one of
 # them is the first, before herr-nilsson and tingfinn. One that is not ready is left for the next look, never waited for.
 #
-# A refusal (restart.sh quit nothing, the old pi still runs, or the pane was closed) is left for the next look. A
-# failure (restart.sh quit the old pi, its pane is there, and the new pi is not back or publishes no state) stops
+# A refusal (restart.sh quit nothing, or the pane was closed) is left for the next look. A
+# failure (the old pi accepted the quit, its pane is there, and the new pi is not back or publishes no state) stops
 # the rollout: drains are called off, restarts already past the quit finish, herr-nilsson is mailed once, and the commit
 # is not tried again. With no live herr-nilsson here, the mail goes over ssh to one on a `herdr machine list` machine;
 # with none reached, or no tingfinn running here (which pings for a stopped rollout), it is also shown through `notice`
@@ -168,7 +171,10 @@ published() {
   for file in "$root"/sessions/*.json; do
     state_json=$(jq -c . "$file" 2>/dev/null) || continue
     pid=$(jq -r .pid <<<"$state_json")
-    [ "$(started_at "$pid")" = "$(jq -r .started <<<"$state_json")" ] && echo "$state_json"
+    [ "$(started_at "$pid")" = "$(jq -r .started <<<"$state_json")" ] || continue
+    # Not carried on by a failed start, as it is never written to disk.
+    tr '\0' '\n' <"/proc/$pid/cmdline" 2>/dev/null | grep '^--api-key' >/dev/null && state_json=$(jq -c '.loaded = null' <<<"$state_json")
+    echo "$state_json"
   done
 }
 # The sessions to restart, idle longest first.
@@ -198,20 +204,20 @@ blame() {
   failed=$(jq -c --arg n "$1" '.names += [$n]' <<<"$failed")
   failures+="$1: $2"$'\n'
 }
-# <name> <pane> <old pid> <exit code> <output file>: ok, refused or failed, in $outcome and $why.
+# <name> <pane> <exit code> <output file>: ok, refused or failed, in $outcome and $why.
 judge() {
   local new
-  why=$(grep '^restart.sh: ' "$5" | grep -v '^restart.sh: \(session\|resume by hand\|note\):' | tail -n 1)
+  why=$(grep '^restart.sh: ' "$4" | grep -v '^restart.sh: \(session\|resume by hand\|note\):' | tail -n 1)
   why=${why#restart.sh: }
-  cat "$5"
-  if [ "$4" = 0 ]; then
+  cat "$4"
+  if [ "$3" = 0 ]; then
     new=$(pane_pi "$2")
     if [ -n "$new" ] && [ -f "$root/sessions/$new.json" ]; then
       outcome=ok why=""
     else
       outcome=failed why="the new pi publishes no state"
     fi
-  elif [ "$4" = 1 ] || kill -0 "$3" 2>/dev/null || ! herdr pane get "$2" >/dev/null 2>&1; then
+  elif [ "$3" = 1 ] || ! herdr pane get "$2" >/dev/null 2>&1; then
     outcome=refused
   else
     outcome=failed
@@ -224,7 +230,7 @@ judge() {
     refused) mark "$1" "$2" refused "$why" ;;
     failed)
       mark "$1" "$2" failed "$why"
-      blame "$1" "$why. $(grep '^restart.sh: resume by hand:' "$5" | sed 's/^restart.sh: //')"
+      blame "$1" "$why. $(grep '^restart.sh: resume by hand:' "$4" | sed 's/^restart.sh: //')"
       ;;
   esac
   log "$1: $outcome${why:+: $why}"
@@ -291,24 +297,27 @@ failures=""
 first_back=0
 # The sessions an earlier rollout quit and did not get back, one at a time.
 restart_failed() {
-  local file live name pane label pid rc out="$root/rollout.$$.out"
+  local file live name pane label rc out="$root/rollout.$$.out"
   live=$(herdr agent list 2>/dev/null) || return 0
   for file in "$root"/failed/*.json; do
     [ -f "$file" ] || continue
-    name=$(basename "$file" .json) pane=$(jq -r .pane_id "$file") pid=$(jq -r .pid "$file")
+    name=$(basename "$file" .json) pane=$(jq -r .pane_id "$file")
     label=$(jq -r 'if .name == "" then .pane_id else .name end' "$file")
-    if jq -e --arg s "$(jq -r .session "$file")" 'any(.result.agents[]; .agent_session.value == $s)' <<<"$live" >/dev/null ||
+    if jq -e --arg s "$(jq -r .session "$file")" --arg n "$(jq -r .name "$file")" \
+      'any(.result.agents[]; .agent_session.value == $s or ($n != "" and .name == $n))' <<<"$live" >/dev/null ||
+      published | jq -se --arg s "$(jq -r .session "$file")" 'any(.[]; .sessionFile == $s)' >/dev/null ||
       ! herdr pane get "$pane" >/dev/null 2>&1; then
-      log "nothing to retry: $label is open again or its pane is closed"
+      log "nothing to retry: $label is open again, its name is taken or its pane is closed"
       rm -f "$file"
       continue
     fi
     mark "$label" "$pane" restarting
     write first
     log "again: $label (pane $pane)"
-    bash "$here/restart.sh" --retry "$name" >"$out" 2>&1 </dev/null
+    bash "$here/restart.sh" --retry "$name" >"$out" 2>&1 </dev/null 9>&-
     rc=$?
-    judge "$label" "$pane" "$pid" "$rc" "$out"
+    judge "$label" "$pane" "$rc" "$out"
+    [ "$outcome" != failed ] || [ "$(jq '.retries // 0' "$file" 2>/dev/null || echo 0)" -lt 2 ] || rm -f "$file"
     # A pane in use holds nobody back.
     [ "$outcome" != refused ] || sessions=$(jq -c --arg n "$label" '.[$n].own = true' <<<"$sessions")
     rm -f "$out"
@@ -317,7 +326,7 @@ restart_failed() {
   done
 }
 restart_first() {
-  local end=$((SECONDS + idle_wait)) all pick mode name pane pid out rc refused=" "
+  local end=$((SECONDS + idle_wait)) all pick mode name pane out rc refused=" "
   while :; do
     all=$(targets | jq -c --arg r "$refused" 'select(.pane as $p | $r | contains(" \($p) ") | not)')
     [ -n "$all" ] || return 0
@@ -338,18 +347,18 @@ restart_first() {
       sleep "$poll"
       continue
     fi
-    name=$(jq -r .name <<<"$pick") pane=$(jq -r .pane <<<"$pick") pid=$(jq -r .pid <<<"$pick")
+    name=$(jq -r .name <<<"$pick") pane=$(jq -r .pane <<<"$pick")
     mark "$name" "$pane" restarting
     write first
     log "first: $name (pane $pane)"
     out="$root/rollout.$$.out"
     if [ "$mode" = drain ]; then
-      bash "$here/restart.sh" --drain --wait "$drain_wait" "$pane" >"$out" 2>&1
+      bash "$here/restart.sh" --drain --wait "$drain_wait" "$pane" >"$out" 2>&1 9>&-
     else
-      bash "$here/restart.sh" "$pane" >"$out" 2>&1
+      bash "$here/restart.sh" "$pane" >"$out" 2>&1 9>&-
     fi
     rc=$?
-    judge "$name" "$pane" "$pid" "$rc" "$out"
+    judge "$name" "$pane" "$rc" "$out"
     rm -f "$out"
     case $outcome in
       ok) return 0 ;;
@@ -383,7 +392,7 @@ drain_all() {
     [ -n "$state_json" ] || continue
     name=$(jq -r .name <<<"$state_json") pane=$(jq -r .pane <<<"$state_json")
     mark "$name" "$pane" restarting
-    bash "$here/restart.sh" --drain --wait "$drain_wait" --turn "$turn" "$pane" >"$root/rollout.$$.$pane.out" 2>&1 &
+    bash "$here/restart.sh" --drain --wait "$drain_wait" --turn "$turn" "$pane" >"$root/rollout.$$.$pane.out" 2>&1 9>&- &
     child=$!
     names[$child]=$name panes[$child]=$pane olds[$child]=$(jq -r .pid <<<"$state_json")
   done
@@ -397,7 +406,7 @@ drain_all() {
       wait "$child"
       rc=$?
       pane=${panes[$child]}
-      judge "${names[$child]}" "$pane" "${olds[$child]}" "$rc" "$root/rollout.$$.$pane.out"
+      judge "${names[$child]}" "$pane" "$rc" "$root/rollout.$$.$pane.out"
       rm -f "$root/rollout.$$.$pane.out"
       # After a failure the turn stays taken, so nobody else quits.
       [ "$outcome" = failed ] || [ "$(cat "$turn" 2>/dev/null)" != "$pane" ] || rm -f "$turn"
@@ -434,21 +443,21 @@ own_ready() {
 own_tried=" "
 # One at a time, so the first is alone. Never drained, so never carried on either.
 restart_own() {
-  local pick label pane pid out rc
+  local pick label pane out rc
   # Not before a first session is confirmed back; with no agent session on old code, one of these is it.
   jq -e 'any(.[]; .status == "restarted")' <<<"$sessions" >/dev/null || [ -z "$(targets)" ] || return 0
   while :; do
     pick=$(own_ready | jq -c --arg t "$own_tried" 'select(.pane as $p | $t | contains(" \($p) ") | not)' | head -n 1)
     [ -n "$pick" ] || return 0
-    label=$(jq -r .label <<<"$pick") pane=$(jq -r .pane <<<"$pick") pid=$(jq -r .pid <<<"$pick")
+    label=$(jq -r .label <<<"$pick") pane=$(jq -r .pane <<<"$pick")
     own_tried+="$pane "
     mark "$label" "$pane" restarting
     write own
     log "own session: $label (pane $pane)"
     out="$root/rollout.$$.out"
-    bash "$here/restart.sh" --unfocused "$pane" >"$out" 2>&1 </dev/null
+    bash "$here/restart.sh" --unfocused "$pane" >"$out" 2>&1 </dev/null 9>&-
     rc=$?
-    judge "$label" "$pane" "$pid" "$rc" "$out"
+    judge "$label" "$pane" "$rc" "$out"
     # One of David's own never holds herr-nilsson and tingfinn back.
     sessions=$(jq -c --arg n "$label" '.[$n].own = true' <<<"$sessions")
     rm -f "$out"

@@ -95,14 +95,14 @@ func (s *Stop) state() (asked, off chan struct{}) {
 	return s.asked, s.off
 }
 
-// rest marks that no run is left.
-func (s *Stop) rest() {
+// rest marks that no run is left for asked; an ask taken back meanwhile is not met.
+func (s *Stop) rest(asked chan struct{}) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !closed(s.idle) {
+	if s.asked == asked && !closed(s.idle) {
 		close(s.idle)
 	}
 }
@@ -147,7 +147,10 @@ func Supervise(ctx context.Context, cfg Config, say func(string)) {
 		name = "merge train"
 	}
 	// Nothing of it runs any more, so a Stop is met.
-	defer cfg.Stop.rest()
+	defer func() {
+		asked, _ := cfg.Stop.state()
+		cfg.Stop.rest(asked)
+	}()
 	slow := cfg.Slow
 	if slow == 0 {
 		slow = 5 * time.Minute
@@ -157,7 +160,7 @@ func Supervise(ctx context.Context, cfg Config, say func(string)) {
 	for {
 		asked, off := cfg.Stop.state()
 		if asked != nil && closed(asked) {
-			cfg.Stop.rest()
+			cfg.Stop.rest(asked)
 			select {
 			case <-ctx.Done():
 				return
@@ -253,7 +256,7 @@ func run(ctx context.Context, cfg Config, asked <-chan struct{}) (code int, sign
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 			select {
 			case err = <-done:
-			case <-time.After(10 * time.Second):
+			case <-time.After(10 * time.Second): // coverage-ignore: only a script that ignores SIGTERM for 10 s
 				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // coverage-ignore: only after 10 s
 				err = <-done                                        // coverage-ignore: only after 10 s
 			}

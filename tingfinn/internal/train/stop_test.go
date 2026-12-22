@@ -109,6 +109,20 @@ func TestRoundsAgainAfterACancelWithNoRun(t *testing.T) {
 	}
 }
 
+func TestAnAskAfterACancelIsNotMetByTheOneBefore(t *testing.T) {
+	s := NewStop("merge train")
+	s.Ask()
+	before, _ := s.state()
+	s.Cancel()
+	idle := s.Ask()
+	if s.rest(before); closed(s.idle) {
+		t.Fatal("met by the end of the round before the cancel")
+	}
+	now, _ := s.state()
+	s.rest(now)
+	<-idle
+}
+
 func TestRoundsDuringTheRetryWait(t *testing.T) {
 	cfg, runs := fake(t, "exit 3")
 	cfg.Stop, cfg.Retry = NewStop("merge train"), time.Hour

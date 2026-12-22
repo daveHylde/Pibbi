@@ -199,7 +199,7 @@ maintainer checklist is [`docs/RELEASE.md`](docs/RELEASE.md).
 
 Each session with a user publishes `~/.local/state/pibbi/sessions/<pid>.json`
 (`$XDG_STATE_HOME` if set): the Pibbi commit it loaded and the one installed, its
-herdr pane, whether it is an agent session (its pane claimed a mailbox), since
+herdr pane, whether it is an agent session (its pane claimed a mailbox other than a `ci-` one), since
 when it is idle, and whether a restart would lose nothing (`safe`, with
 `reasons`). It is not safe in a turn, with queued messages, an open question or
 wizard, unsent text, running subagents or verify gate, a finished subagent whose
@@ -1118,11 +1118,11 @@ Off by default, read at each look.
 With it on, every interactive session looks for a new green `main` of the
 installed Pibbi every 5 minutes; a lock and a stamp file let one look per
 machine through, and `skills/pibbi/herr-nilsson/rollout.sh` runs the rollout as
-a process of its own. Green means every CI run on `main` for that exact commit
+a process of its own. Green means the `smoke` run on `main` for that exact commit
 succeeded (read with `gh`). It updates Pibbi alone (`pi update --extension`),
 waits for CI again if `main` moved meanwhile, and restarts sessions that publish
 old code. Sessions an earlier rollout quit and did not get back are
-started again before anything else. Agent sessions (with a claimed inbox) come
+started again before anything else, at most twice. Agent sessions (with a claimed inbox) come
 first. First one alone: a session that failed last time, else one that is safe with no mail waiting (none
 may be so for 10 minutes before a busy one is drained); when it is back, the
 others drain at once but quit one at a time, each when the one before is back.
@@ -1140,7 +1140,9 @@ holds nothing back and is tried again while the others drain, and at the next
 look, without a new update.
 With no agent session on old code, one of them is the first, before herr-nilsson
 and tingfinn. A session outside herdr only shows its notice to restart. pi
-sessions that publish no state are only listed.
+sessions that publish no state are only listed. One started with `--api-key` is
+left alone. A key given only in the environment (`SOME_API_KEY=… pi`) is not seen
+and is lost in the restart: restart such a session yourself.
 
 A session that refuses, is quit by you or does not become safe within an hour waits for the next
 look. One that is quit and does not come back stops the rollout: the drains are

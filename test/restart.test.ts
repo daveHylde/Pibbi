@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { after, test } from "node:test";
+import { afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { CARRY_ON } from "../extensions/drain.ts";
 import { tmpDir } from "./sandbox.ts";
@@ -20,7 +20,7 @@ const NAME = "spec7-owner";
 // Files in $FAKE steer it: busy (a turn runs), queued, editor (unsent text), old-code (none of the restart
 // extensions), no-state (no session-state after the start), stale-version, start-fails, lose-name, mail-on-quit (mail
 // arrives while pi is shutting down), question (one is open), subagent (one runs), subagent-done (it ends), deliver
-// (its result reaches the session), and call-agent (the session calls the Agent tool; the answer lands in tool.log).
+// (its result reaches the session), handoff (it goes on to another conversation), slow-exit (pi takes 5 s to quit), and call-agent (the session calls the Agent tool; the answer lands in tool.log).
 const FAKE_PI = `#!/usr/bin/env node
 (async () => {
 const fs = require("node:fs");
@@ -43,11 +43,11 @@ const ctx = {
   isIdle: () => !has("busy"),
   // "late": messages are queued when, and only when, the session is first asked for its quit
   hasPendingMessages: () => has("queued") || (new Error().stack.includes("restart-quit.ts") && has("late") && (fs.rmSync(F + "/late"), true)),
-  sessionManager: { getSessionFile: () => session },
+  sessionManager: { getSessionFile: () => (has("handoff") ? F + "/other.jsonl" : session) },
   ui: { notify: () => {}, getEditorText: () => (has("editor") ? "half a sent" : "") },
   shutdown: () => {
     if (has("mail-on-quit")) execFileSync("bash", [${JSON.stringify(MAIL)}, "send", ${JSON.stringify(NAME)}, "sent mid-restart"]);
-    setTimeout(() => { fire("session_shutdown"); process.exit(0); }, 300);
+    setTimeout(() => { fire("session_shutdown"); process.exit(0); }, has("slow-exit") ? 5000 : 300);
   },
 };
 let running = false;
@@ -60,6 +60,7 @@ if (!has("old-code")) {
   if (!has("no-state")) (await import(${JSON.stringify(`${EXT}/session-state.ts`)})).default(pi, { pollMs: 50, root: F + "/install" });
 }
 fire("session_start");
+setInterval(() => { try { process.kill(Number(process.env.TEST_PID), 0); } catch { process.exit(0); } }, 1000); // a killed test run cleans nothing up
 const take = (f) => has(f) && (fs.rmSync(F + "/" + f), true);
 setInterval(() => {
   if (has("subagent") && !running) { running = true; fs.rmSync(F + "/subagent"); }
@@ -118,8 +119,9 @@ else if (group === "agent" && verb === "start") {
 `;
 
 const started: number[] = [];
-after(() => {
-	for (const pid of started) try { process.kill(pid, "SIGKILL"); } catch {}
+// After each test: what it left running would slow down every later one.
+afterEach(() => {
+	for (const pid of started.splice(0)) try { process.kill(pid, "SIGKILL"); } catch {}
 });
 
 function fleet(opts: { args?: (session: string) => string[]; name?: string | null; oldCode?: boolean } = {}) {
@@ -137,7 +139,7 @@ function fleet(opts: { args?: (session: string) => string[]; name?: string | nul
 	const install = path.join(T, "install");
 	execFileSync("git", ["init", "--quiet", install]);
 	execFileSync("git", ["-C", install, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "--allow-empty", "-m", "one"]);
-	const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE: T, XDG_STATE_HOME: state, PIBBI_WIZARD_STATE: path.join(T, "wizards"), HERDR_PANE_ID: "w1:p1", PIBBI_RESTART_WAIT: "2" };
+	const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE: T, TEST_PID: String(process.pid), XDG_STATE_HOME: state, PIBBI_WIZARD_STATE: path.join(T, "wizards"), HERDR_PANE_ID: "w1:p1", PIBBI_RESTART_WAIT: "2" };
 	execFileSync(path.join(bin, "herdr"), ["agent", "start", name ?? "x", "--kind", "pi", "--pane", PANE, "--", ...(opts.args?.(session) ?? ["--session", session])], { env });
 	const world = () => JSON.parse(fs.readFileSync(path.join(T, "world.json"), "utf8"))[0];
 	const set = (change: object) => {
@@ -167,10 +169,14 @@ function fleet(opts: { args?: (session: string) => string[]; name?: string | nul
 		const got = { out: "", err: "" };
 		child.stdout.on("data", (d) => (got.out += d));
 		child.stderr.on("data", (d) => (got.err += d));
-		const done = new Promise<number | null>((resolve) => child.on("close", (code) => {
-			if (world().pid) started.push(world().pid);
-			resolve(code);
-		}));
+		const done = new Promise<number | null>((resolve, reject) => {
+			const late = setTimeout(() => reject(new Error(`restart.sh did not end:\n${got.out}${got.err}`)), 120_000);
+			child.on("close", (code) => {
+				clearTimeout(late);
+				if (world().pid) started.push(world().pid);
+				resolve(code);
+			});
+		});
 		return { child, got, done };
 	};
 	const callAgent = async () => {
@@ -271,7 +277,7 @@ test("a turn or a queued message that started just before the quit wins", () => 
 		assert.match(r.err, new RegExp(`refused: ${NAME}: ${reason}`));
 		assert.ok(o.alive(o.first));
 		assert.ok(!o.herdr().some((c) => c.startsWith("agent send-keys") || c.startsWith("agent start " + NAME + " --kind pi --pane " + PANE + " --timeout")));
-		assert.deepEqual([o.files("restarting"), o.files("quit")], [[], []]);
+		assert.deepEqual([o.files("restarting"), o.files("quit"), o.files("failed")], [[], [], []]);
 		fs.rmSync(path.join(o.T, file));
 	}
 });
@@ -360,6 +366,7 @@ test("--retry leaves a pane alone that something else runs in", () => {
 	fs.rmSync(path.join(o.T, "start-fails"));
 	// A pi somebody started in the pane meanwhile.
 	o.set({ pid: spawn("sleep", ["60"], { stdio: "ignore" }).pid! });
+	started.push(o.world().pid);
 	const r = o.run(["--retry", NAME]);
 	assert.equal(r.code, 1);
 	assert.match(r.err, /something else runs in pane/);
@@ -378,6 +385,65 @@ test("--turn quits only once the turn is free, and keeps it after a success", as
 	assert.equal(await d.done, 0, d.got.err);
 	assert.notEqual(o.world().pid, o.first);
 	assert.equal(fs.readFileSync(turn, "utf8"), `${PANE}\n`);
+});
+
+test("a drain ends when it waits too long for its turn, its session goes on to another conversation or its caller is gone", async () => {
+	const o = fleet();
+	const turn = path.join(o.T, "turn");
+	fs.writeFileSync(turn, "w1:p9\n");
+	const late = o.run(["--drain", "--wait", "1", "--turn", turn, NAME]);
+	assert.equal(late.code, 1);
+	assert.match(late.err, /was not safe within 1s \(another session has the turn\)/);
+	assert.equal(o.drainMark(), undefined);
+
+	const caller = spawn("bash", ["-c", 'bash "$@" & wait', "caller", SCRIPT, "--drain", "--turn", turn, NAME], { env: o.env, stdio: "ignore" });
+	await until(() => o.drainMark() !== undefined);
+	caller.kill("SIGKILL");
+	await until(() => o.drainMark() === undefined);
+
+	const d = o.start(["--drain", "--turn", turn, NAME]);
+	await until(() => o.drainMark() !== undefined);
+	o.touch("handoff");
+	assert.equal(await d.done, 1);
+	assert.match(d.got.err, /went on to another conversation/);
+	assert.equal(o.drainMark(), undefined);
+	assert.ok(o.alive(o.first));
+	assert.equal(fs.readFileSync(turn, "utf8"), "w1:p9\n");
+	assert.deepEqual(o.files("failed"), []);
+});
+
+test("a session that quits only after the command gave up, or whose command is killed, can still be started with --retry", async () => {
+	for (const killed of [false, true]) {
+		const o = fleet();
+		o.touch("slow-exit");
+		const d = o.start([NAME]);
+		if (killed) {
+			await until(() => o.files("quit").includes(`${o.first}.answer.json`));
+			d.child.kill("SIGKILL");
+			await d.done;
+			for (const f of o.files("restarting")) fs.rmSync(path.join(o.state, "pibbi/restarting", f)); // expired
+		} else assert.equal(await d.done, 4, d.got.err);
+		await until(() => !o.alive(o.first));
+		assert.deepEqual(o.files("failed"), [`${NAME}.json`]);
+		const r = o.run(["--retry", NAME]);
+		assert.equal(r.code, 0, r.err);
+		assert.deepEqual(o.files("failed"), []);
+	}
+});
+
+test("--retry never opens a conversation that is open in another pi, in herdr or not", () => {
+	const o = fleet();
+	o.touch("start-fails");
+	assert.equal(o.run().code, 4);
+	fs.rmSync(path.join(o.T, "start-fails"));
+	const started = fs.readFileSync(`/proc/${process.pid}/stat`, "utf8").split(") ").pop()!.split(" ")[19];
+	const file = path.join(o.state, "pibbi/sessions/other.json");
+	fs.writeFileSync(file, JSON.stringify({ pid: process.pid, started, sessionFile: o.session }));
+	const r = o.run(["--retry", NAME]);
+	assert.equal(r.code, 1);
+	assert.match(r.err, new RegExp(`the conversation of ${NAME} is open in pid ${process.pid}`));
+	fs.writeFileSync(file, JSON.stringify({ pid: process.pid, started: "1", sessionFile: o.session }));
+	assert.equal(o.run(["--retry", NAME]).code, 0, "a dead pi's file whose pid is used again");
 });
 
 test("another conversation in the pane is a failure, whatever herdr reports, and gets none of the mail", async () => {

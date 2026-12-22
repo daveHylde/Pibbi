@@ -19,7 +19,7 @@ const FAKE_TINGFINN = `
 root=$XDG_STATE_HOME/pibbi
 req=$root/quit/$$.json
 [ -f "$FAKE/typed" ] && [ -f "$FAKE/ends" ] && { sleep 0.5; exit 1; }
-while [ -d "$FAKE" ]; do
+while [ -d "$FAKE" ] && kill -0 "$TEST_PID" 2>/dev/null; do
   mode=$(cat "$FAKE/mode" 2>/dev/null)
   if [ -f "$req" ] && [ "$mode" != old ]; then
     id=$(jq -r .id "$req")
@@ -66,7 +66,7 @@ function board(t: TestContext) {
 	const cwd = path.join(T, "my repo");
 	for (const d of [path.join(T, "bin"), F, cwd, path.join(T, "cache/tingfinn")]) fs.mkdirSync(d, { recursive: true });
 	for (const [name, body] of Object.entries({ herdr: FAKE_HERDR, go: FAKE_GO })) fs.writeFileSync(path.join(T, "bin", name), body, { mode: 0o755 });
-	const env = { ...process.env, FAKE: F, XDG_STATE_HOME: path.join(T, "state"), XDG_CACHE_HOME: path.join(T, "cache"), PATH: `${path.join(T, "bin")}:${process.env.PATH}`, PIBBI_BOARD_TAKE_WAIT: "2", PIBBI_BOARD_START_WAIT: "3", PIBBI_BOARD_SETTLE: "1" };
+	const env = { ...process.env, FAKE: F, TEST_PID: String(process.pid), XDG_STATE_HOME: path.join(T, "state"), XDG_CACHE_HOME: path.join(T, "cache"), PATH: `${path.join(T, "bin")}:${process.env.PATH}`, PIBBI_BOARD_TAKE_WAIT: "2", PIBBI_BOARD_START_WAIT: "3", PIBBI_BOARD_SETTLE: "1" };
 	// The running tingfinn was built from this checkout.
 	const bin = path.join(T, "cache/tingfinn/tingfinn");
 	execFileSync("bash", [path.resolve(HERE, "../tingfinn/build.sh")], { env });

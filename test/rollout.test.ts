@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { after, test } from "node:test";
+import { afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import rollout from "../extensions/rollout.ts";
 import { tmpDir } from "./sandbox.ts";
@@ -64,6 +64,7 @@ if (!has("old")) {
 }
 handlers.filter((h) => h[0] === "session_start").forEach((h) => h[1]({}, ctx));
 let asked = false;
+setInterval(() => { try { process.kill(Number(process.env.TEST_PID), 0); } catch { process.exit(0); } }, 1000); // a killed test run cleans nothing up
 setInterval(() => {
   if (has("question") !== asked) { asked = !asked; pi.events.emit("herdr:blocked", { active: asked }); }
 }, 20);
@@ -125,7 +126,7 @@ else if (group === "agent" && verb === "start") {
 const FAKE_TINGFINN = `
 echo "started tingfinn" >>"$FAKE/events.log"
 req=$XDG_STATE_HOME/pibbi/quit/$$.json
-while [ -d "$FAKE" ]; do
+while kill -0 "$TEST_PID" 2>/dev/null; do
   mode=$(cat "$FAKE/board")
   if [ -f "$req" ] && [ "$mode" != old ]; then
     id=$(jq -r .id "$req")
@@ -164,13 +165,14 @@ echo "$*" >>"$FAKE/notify.log"
 
 const fleets: string[] = [];
 const children: number[] = [];
-after(() => {
-	for (const dir of fleets) {
+// After each test: what it left running would slow down every later one.
+afterEach(() => {
+	for (const dir of fleets.splice(0)) {
 		fs.rmSync(path.join(dir, "agent/settings.json"), { force: true });
 		const pids = fs.existsSync(`${dir}/pids`) ? fs.readFileSync(`${dir}/pids`, "utf8").split("\n").filter(Boolean).map(Number) : [];
 		for (const pid of pids) try { process.kill(pid, "SIGKILL"); } catch {}
 	}
-	for (const pid of children) try { process.kill(-pid, "SIGKILL"); } catch {}
+	for (const pid of children.splice(0)) try { process.kill(-pid, "SIGKILL"); } catch {}
 });
 
 const tick = (ms = 300) => new Promise((r) => setTimeout(r, ms));
@@ -190,6 +192,8 @@ interface Seat {
 	busy?: boolean;
 	/** Outside herdr. */
 	outside?: boolean;
+	/** Started with --api-key. */
+	key?: boolean;
 }
 
 /** Sessions `seats` in panes w1:p1…, all on the first commit, started in this order. */
@@ -204,10 +208,11 @@ async function fleet(seats: Seat[], tingfinn?: "new" | "old" | "draft") {
 		PATH: `${dirs.bin}:${process.env.PATH}`,
 		HOME: T,
 		FAKE: T,
+		TEST_PID: String(process.pid),
 		XDG_STATE_HOME: dirs.state,
 		PI_CODING_AGENT_DIR: `${T}/agent`,
 		PIBBI_WIZARD_STATE: `${T}/wizards`,
-		PIBBI_RESTART_WAIT: "3",
+		PIBBI_RESTART_WAIT: "10",
 		PIBBI_BOARD_TAKE_WAIT: "2",
 		PIBBI_BOARD_SETTLE: "0.5",
 		PIBBI_ROLLOUT_STAMP_S: "0",
@@ -266,7 +271,7 @@ async function fleet(seats: Seat[], tingfinn?: "new" | "old" | "draft") {
 		const session = `${T}/${name}.jsonl`;
 		fs.writeFileSync(session, "");
 		if (!fs.existsSync(`${T}/world/${pane}.json`)) fs.writeFileSync(`${T}/world/${pane}.json`, JSON.stringify({ pane, name, cwd: T, pid: 0, session }));
-		execFileSync(`${dirs.bin}/herdr`, ["agent", "start", name, "--kind", "pi", "--pane", pane, "--", "--session", session], { env });
+		execFileSync(`${dirs.bin}/herdr`, ["agent", "start", name, "--kind", "pi", "--pane", pane, "--", ...(seats.find((s) => s.name === name)?.key ? ["--api-key", "sk"] : []), "--session", session], { env });
 	};
 	for (const seat of seats) {
 		const pane = paneOf(seat.name);
@@ -284,7 +289,10 @@ async function fleet(seats: Seat[], tingfinn?: "new" | "old" | "draft") {
 	const look = (extra: NodeJS.ProcessEnv = {}) => {
 		const child = spawn("bash", [`${install}/${SCRIPTS}/rollout.sh`], { env: { ...env, HERDR_PANE_ID: paneOf(seats[0].name), ...extra }, stdio: "ignore", detached: true });
 		children.push(child.pid!);
-		return new Promise<number | null>((resolve) => child.on("close", resolve));
+		return new Promise<number | null>((resolve, reject) => {
+			const late = setTimeout(() => reject(new Error(`the look did not end:\n${read("state/pibbi/rollout.log")}`)), 180_000);
+			child.on("close", (code) => (clearTimeout(late), resolve(code)));
+		});
 	};
 	const status = () => JSON.parse(read("state/pibbi/rollout.json") || "null") as
 		| { version: string; phase: string; error: string | null; notice: string | null; sessions: Record<string, { status: string; error: string | null }>; failed: { version: string; names: string[] } | null }
@@ -508,6 +516,25 @@ test("the next green main starts the session again that the last rollout did not
 	assert.deepEqual(o.events(), ["started spec1-owner", "quit spec2-owner", "started spec2-owner"]);
 	for (const name of ["spec1-owner", "spec2-owner"]) assert.equal(o.state(name)!.loaded, fix, name);
 	assert.deepEqual(fs.readdirSync(`${o.T}/state/pibbi/failed`), []);
+});
+
+test("a session that fails twice more, or whose name is taken, stops no later rollout; one started with a key is left alone", async () => {
+	const o = await fleet([{ name: "spec1-owner" }, { name: "spec2-owner", busy: true }, { name: "keyed", key: true }]);
+	o.touch(`start-fails-${o.paneOf("spec1-owner")}`);
+	for (let i = 0; i < 3; i++) {
+		assert.equal(fs.existsSync(`${o.T}/state/pibbi/failed/spec1-owner.json`), i > 0);
+		o.commit("success");
+		assert.equal(await o.look(), 1, o.read("state/pibbi/rollout.log"));
+	}
+	assert.equal(fs.existsSync(`${o.T}/state/pibbi/failed/spec1-owner.json`), false);
+	// Kept again, but another session took the name.
+	fs.writeFileSync(`${o.T}/state/pibbi/failed/spec2-owner.json`, JSON.stringify({ name: "spec2-owner", pane_id: o.paneOf("spec1-owner"), session: "/gone.jsonl" }));
+	o.free("spec2-owner");
+	const last = o.commit("success");
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.match(o.read("state/pibbi/rollout.log"), /nothing to retry: spec2-owner/);
+	assert.equal(o.state("spec2-owner")!.loaded, last);
+	assert.equal(o.state("keyed")!.loaded, o.first);
 });
 
 test("an install pi left incomplete is updated again before any restart, a fresh one is left to finish", async () => {

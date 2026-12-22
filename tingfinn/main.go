@@ -123,12 +123,12 @@ func runCommand(args []string) { // coverage-ignore: main has no test; dash's co
 
 // runTrain starts the merge train under supervision, its notes going to p's
 // status line; the func it returns stops the train and waits for it.
-func runTrain(script, repo string, p *tea.Program, stop *train.Stop) func() {
+func runTrain(script, repo string, p *tea.Program, stop *train.Stop) func() { // coverage-ignore: main has no test; train.Supervise is tested
 	dir, _ := os.Getwd()
 	state := nilsson.TrainDir(repo)
 	if err := os.MkdirAll(state, 0o755); err != nil {
+		// Supervised all the same: it says it cannot start, tries again, and answers its Stop.
 		fmt.Fprintln(os.Stderr, "tingfinn: merge train:", err)
-		return func() {}
 	}
 	cfg := train.Config{Script: script, Notify: nilsson.NilssonAgent(repo), Dir: dir, // coverage-ignore: main has no test; the train resolves each PR's owner, herr-nilsson the fallback
 		Log: filepath.Join(state, "train.log"), Retry: 30 * time.Second, Stop: stop, // coverage-ignore: main has no test
@@ -142,7 +142,6 @@ func runDispatch(script, repo string, args []string, p *tea.Program, stop *train
 	dir, _ := os.Getwd()                                                                // coverage-ignore: main has no test
 	if err := os.MkdirAll(filepath.Dir(nilsson.DispatchLog(repo)), 0o755); err != nil { // coverage-ignore: main has no test
 		fmt.Fprintln(os.Stderr, "tingfinn: dispatcher:", err) // coverage-ignore: main has no test
-		return func() {}                                      // coverage-ignore: main has no test
 	}
 	return supervise(train.Config{Name: "dispatcher", Script: script, Notify: nilsson.NilssonAgent(repo), // coverage-ignore: main has no test
 		Args: args, Dir: dir, // coverage-ignore: main has no test

@@ -36,10 +36,12 @@
 # missing, how to resume, and exit 4: pi was asked to quit and is not back. Exit 1: nothing was quit.
 #
 # --turn: of the drained sessions sharing <file>, one at a time is quit. It is created with the pane's id right before
-# the quit and stays after it, also on success: the caller removes it to let the next one go.
+# the quit and stays after it, also on success: the caller removes it to let the next one go. With the caller gone, a
+# drain that has not quit its session yet is called off.
 #
-# After exit 4 with pi gone, pibbi/failed/<name>.json keeps what --retry needs to start it: not with an --api-key flag,
-# which is not written to disk. --retry refuses a pane that is not at a shell prompt in the session's directory.
+# From just before the quit until the session is back, pibbi/failed/<name>.json keeps what --retry needs to start it, so
+# it is there after exit 4 and after a crash of this command: not with an --api-key flag, which is not written to disk.
+# --retry refuses a pane that is not at a shell prompt in the session's directory, and a conversation open elsewhere.
 # PIBBI_RESTART_WAIT=<seconds> overrides each wait (quit answer 10, exit 30, start 60, checks 15).
 set -uo pipefail
 
@@ -117,6 +119,11 @@ if [ "$retry" = 1 ]; then
   label=${name:-$pane}
   mapfile -d '' -t args < <(jq -j '.flags[] + "\u0000"' <<<"$saved")
   [ -f "$session" ] || die "refused: $label has no session file any more"
+  for file in "$root"/sessions/*.json; do
+    other=$(jq -r --arg s "$session" 'select(.sessionFile == $s) | "\(.pid) \(.started)"' "$file" 2>/dev/null)
+    [ -z "$other" ] || [ "$(sed 's/.*) //' "/proc/${other% *}/stat" 2>/dev/null | cut -d' ' -f20)" != "${other#* }" ] ||
+      die "refused: the conversation of $label is open in pid ${other% *}"
+  done
   front=$(herdr pane process-info --pane "$pane" 2>/dev/null) || die "refused: pane $pane is closed"
   jq -e 'all(.result.process_info.foreground_processes[]; .name | test("^-?(ba|z|fi|da)?sh$"))' <<<"$front" >/dev/null ||
     die "refused: something else runs in pane $pane"
@@ -199,13 +206,20 @@ gone() { [ "$retry" = 1 ] || ! kill -0 "$pid" 2>/dev/null; } # a saved pid may b
 since=""
 marked=0
 turned=0
+kept=0
+quitting=0
+retries=0
+failed_file="$root/failed/$start_name.json"
 drain_since=""
 ours() { [ "$(jq -r '.since // 0' "$drain_mark" 2>/dev/null)" = "$drain_since" ]; }
 unmark() {
   [ "$marked" = 1 ] && rm -f "$mark" "$request" "$answer"
   marked=0
 }
+# The quit was accepted, or may have been: the request is taken and not refused.
+accepted() { [ "$quitting" = 1 ] || { [ ! -f "$request" ] && [ "$(jq -r .ok "$answer" 2>/dev/null)" != false ]; }; }
 cleanup() {
+  if [ "$kept" = 1 ] && ! gone && ! accepted; then rm -f "$failed_file"; fi
   unmark
   [ "$turned" = 1 ] && ! gone && rm -f "$turn"
   # A drain ends here only while the old pi still runs: after a quit, the new process takes the mark and carries on.
@@ -215,7 +229,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
-restart_budget=$((answer_wait + exit_wait + 2 * start_wait + check_wait + 30))
+restart_budget=$((2 * (answer_wait + exit_wait + start_wait + check_wait) + 30)) # each wait can run twice
 
 # <exclusive|refresh> <expires>: this command's drain mark. A refresh keeps what the session wrote in it.
 drain_write() {
@@ -232,17 +246,22 @@ drain_write() {
   fi
 }
 published="$root/sessions/$pid.json"
+in_time() { [ "$SECONDS" -lt "$drain_end" ] || die "$label was not safe within ${drain_wait}s ($1): the drain is called off"; }
 # Until the session publishes that it is safe and herdr shows it at rest. The mark expires 30 s after the last refresh.
 wait_safe() {
-  local why="" now_why
+  local why="" now_why opened
   while :; do
     [ -f "$drain_mark" ] && ours || die "the drain of $label was called off"
     # The user quit it: nothing to carry on in a pi started later.
     gone && { rm -f "$drain_mark"; die "$label is gone (pid $pid)"; }
+    [ -z "$turn" ] || kill -0 "$PPID" 2>/dev/null || die "the caller is gone: the drain of $label is called off"
+    # After a handoff or /new every quit request would be refused.
+    opened=$(jq -r '.sessionFile // empty' "$published" 2>/dev/null)
+    [ "${opened:-$session}" = "$session" ] || die "refused: $label went on to another conversation"
     drain_write refresh $(($(now_ms) + 30000)) || die "cannot write $drain_mark"
     [ "$(jq -r .safe "$published" 2>/dev/null)" = true ] && idle "$(agent)" && return 0
     now_why=$(jq -r '.reasons | join("; ")' "$published" 2>/dev/null)
-    [ "$SECONDS" -lt "$drain_end" ] || die "$label was not safe within ${drain_wait}s ($now_why): the drain is called off"
+    in_time "$now_why"
     [ "$now_why" = "$why" ] || { why=$now_why; echo "waiting for $label: ${why:-herdr does not show it idle}"; }
     sleep 1
   done
@@ -278,19 +297,22 @@ fail() {
   say "$1"
   say "session: $session"
   say "resume by hand: $resume"
-  if gone && [[ " ${flags[*]-} " != *" --api-key"* ]]; then
+  keep
+  exit 4
+}
+keep() { # what --retry needs
+  if [[ " ${flags[*]-} " != *" --api-key"* ]]; then
     # Its drain mark expires long before the next try, so what that has to carry on is kept here.
     [ "$drain" = 0 ] || carry_on=$(jq -r '.carryOn // false' "$drain_mark" 2>/dev/null || echo false)
-    write "$root/failed/$start_name.json" "$(jq -nc --arg name "$name" --arg pane "$pane" --arg cwd "$cwd" --arg session "$session" --argjson pid "$pid" --argjson carryOn "${carry_on:-false}" \
-      '{name: $name, pane_id: $pane, cwd: $cwd, session: $session, pid: $pid, carryOn: $carryOn, flags: $ARGS.positional}' --args -- ${flags[@]+"${flags[@]}"})"
+    write "$failed_file" "$(jq -nc --arg name "$name" --arg pane "$pane" --arg cwd "$cwd" --arg session "$session" --argjson pid "$pid" --argjson carryOn "${carry_on:-false}" --argjson retries "$retries" \
+      '{name: $name, pane_id: $pane, cwd: $cwd, session: $session, pid: $pid, carryOn: $carryOn, retries: $retries, flags: $ARGS.positional}' --args -- ${flags[@]+"${flags[@]}"})" && kept=1
   fi
-  exit 4
 }
 
 while [ "$retry" = 0 ]; do
   [ "$drain" = 0 ] || wait_safe
   if [ -n "$turn" ] && [ "$turned" = 0 ]; then
-    (set -C; echo "$pane" >"$turn") 2>/dev/null || { sleep 0.5; continue; }
+    (set -C; echo "$pane" >"$turn") 2>/dev/null || { in_time "another session has the turn"; sleep 0.5; continue; }
     turned=1
   fi
   mark_session
@@ -304,32 +326,44 @@ while [ "$retry" = 0 ]; do
   [ "$unfocused" = 0 ] || agent | jq -e '.focused == false' >/dev/null || die "refused: $label is focused"
   id="$$-$RANDOM$RANDOM"
   rm -f "$answer"
+  keep
   write "$request" "$(jq -nc --arg id "$id" --argjson pid "$pid" --arg session "$session" --argjson expires "$(($(now_ms) + answer_wait * 1000))" \
     '{id: $id, pid: $pid, sessionFile: $session, expires: $expires}')" || die "cannot write $request"
   answered() { [ "$(jq -r '.id // empty' "$answer" 2>/dev/null)" = "$id" ]; }
   if ! wait_for "$answer_wait" answered; then
     # Removing the request withdraws it. If it is already gone, the session took it and its answer is on the way.
     if rm "$request" 2>/dev/null; then
+      rm -f "$failed_file"
+      kept=0
       [ "$old_code" = 1 ] || die "$label did not answer the quit request (older code?): nothing was changed. --old-code quits it by keys."
       idle "$(agent)" || die "refused: $label is no longer idle"
       herdr agent send-keys "$pane" ctrl+d >/dev/null || die "cannot send keys to $pane"
+      quitting=1
+      keep
     else
+      quitting=1
       wait_for "$answer_wait" answered || fail "$label took the quit request but never answered: look at pane $pane"
     fi
   fi
   if answered && [ "$(jq -r .ok "$answer")" != true ]; then
     [ "$drain" = 1 ] || die "refused: $label: $(jq -r .reason "$answer")"
-    echo "waiting for $label: $(jq -r .reason "$answer")"
+    refusal=$(jq -r .reason "$answer")
+    echo "waiting for $label: $refusal"
     unmark
     [ "$turned" = 0 ] || rm -f "$turn"
     turned=0
+    [ "$kept" = 0 ] || rm -f "$failed_file"
+    kept=0
+    in_time "$refusal"
     sleep 1
     continue
   fi
+  quitting=1
   break
 done
 if [ "$retry" = 1 ]; then
   mark_session
+  retries=$(jq '(.retries // 0) + 1' <<<"$saved")
   carry_on=$(jq -r '.carryOn // false' <<<"$saved")
   if [ "$carry_on" = true ]; then
     mkdir -p "$root/drain"
@@ -398,5 +432,5 @@ for box in ${boxes[@]+"${boxes[@]}"}; do
   HERDR_PANE_ID=$pane bash "$mail_sh" claim "$box" && [ "$(cat "$mail_root/$box/pane")" = "$pane" ] || missing+=("the inbox $box (mail.sh claim $box in pane $pane)")
 done
 [ ${#missing[@]} -eq 0 ] || fail "$label is not back. Missing: $(printf '%s; ' "${missing[@]}")"
-rm -f "$root/failed/$start_name.json"
+rm -f "$failed_file"
 echo "restarted $label: same conversation, pane $pane, pid $(pane_pi)${boxes[0]:+, inbox ${boxes[*]}}"
