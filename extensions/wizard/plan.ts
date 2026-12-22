@@ -145,6 +145,15 @@ function find(plan: Plan, id: string): number {
 	return i;
 }
 
+/** The start time of `pid`, which tells it from a later process of the same number; undefined when it does not run. */
+export function startedAt(pid: number): string | undefined {
+	try {
+		return readFileSync(`/proc/${pid}/stat`, "utf8").split(") ").at(-1)!.split(" ")[19];
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * The step a helper is still running (see step.sh's `running` file), if that helper lives: the file
  * may be left from before a reboot, its pid anyone's by now, so the process must be step.sh on this dir and step.

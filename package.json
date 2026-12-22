@@ -15,6 +15,7 @@
     "image": "https://raw.githubusercontent.com/daveHylde/Pibbi/main/assets/preview.png",
     "extensions": [
       "./extensions/pibbi.ts",
+      "./extensions/session-state.ts",
       "./extensions/host-setup.ts",
       "./extensions/skill-commands.ts",
       "./extensions/profiles.ts",

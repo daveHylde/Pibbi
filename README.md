@@ -193,6 +193,20 @@ checkout and leaves your settings, roles, profiles and rule toggles as they are.
 Releases bump the version and add the changelog entry in the same commit — the
 maintainer checklist is [`docs/RELEASE.md`](docs/RELEASE.md).
 
+### Session state
+
+Each session with a user publishes `~/.local/state/pibbi/sessions/<pid>.json`
+(`$XDG_STATE_HOME` if set): the Pibbi commit it loaded and the one installed, its
+herdr pane, whether it is an agent session (its pane claimed a mailbox), since
+when it is idle, and whether a restart would lose nothing (`safe`, with
+`reasons`). It is not safe in a turn, with queued messages, an open question or
+wizard, unsent text, running subagents or verify gate, or while a bash tool call
+or `!` command runs, which would die with pi; what a command left in the
+background survives. A check that fails counts as not safe. An idle session also
+notices an update within ten seconds and says to restart. A reader must match
+the file's `started` against the process's start time, so a crashed session's
+file is not taken for a live one. `/pibbi doctor` lists the sessions on old code.
+
 ## Core rules
 
 Pi packages cannot ship an `AGENTS.md`, so Pibbi's rules ship as an extension
