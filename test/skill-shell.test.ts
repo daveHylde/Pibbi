@@ -14,7 +14,7 @@ function skillFiles(dir: string): string[] {
 	return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
 		const full = path.join(dir, entry.name);
 		if (entry.isDirectory()) return skillFiles(full);
-		return entry.name === "SKILL.md" ? [full] : [];
+		return entry.name.endsWith(".md") ? [full] : [];
 	});
 }
 

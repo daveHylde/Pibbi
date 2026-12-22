@@ -52,10 +52,8 @@ open in #399.
 
 ## State
 
-- Landed: #409, #410, #411, #423, #422, #424, #417, #425, #412, #426, #414, #418, #413, #419
+- Landed: #409, #410, #411, #423, #422, #424, #417, #425, #412, #426, #414, #418, #413, #419, #416
 - In progress: #415 (worktree `Pibbi.415-digest`, subagent running)
-- In progress: #416 (worktree `Pibbi.416-short-ledger`, subagent running). Already on the spec branch: the 80k limit and the
-  reminder naming the orders. The owner makes the #426 demo meanwhile.
 
 ## Next
 
@@ -79,3 +77,5 @@ can go).
 David's yes (#426 demo, #416 orders): session `ask-408` in tab `ask #408` holds the card and mails spec408-owner `done:`. The demo is `~/.local/state/spec408/demo426/run.sh`, running in tab `board demo #426`; close that tab after his answer. PR #421 merges only after his yes to #426.
 
 `spec437-owner` builds #437 (slots and ordering) on top of this branch and will mail about `capacity.sh` and `dispatch.sh`. Mail it every time this branch moves (each ticket merge, the merge of main, the merge of #421). #444 and #445 wait for #408.
+
+David said yes to both (22 Dec): merge #426, use the short orders list; herr-nilsson has it live already. #421 does not wait for #434. After the merge: mail herr-nilsson and spec437-owner, and tell herr-nilsson that its ledger (130 KB, limit 8 KB) and one order line (621 bytes, limit 500) fail `pages.sh check`; `pages.sh put` fixes both.
