@@ -315,7 +315,14 @@ test("herr-nilsson refuses a second herr-nilsson, stops an old train, moves an o
 	const body = HN();
 	assert.match(HN("SKILL"), /^--- name: herr-nilsson /);
 	assert.match(HN("SKILL"), /You are \*\*herr-nilsson\*\* for \*\*one repo\*\*/);
-	assert.match(HN("start"), /already shows an agent named `herr-nilsson-<repo>`, or `hr-nilson-<repo>` or `daddy-<repo>` \(this skill's old names\), in a pane other than yours \(`\$HERDR_PANE_ID` on this machine\), refuse: tell the user on which machine and pane the live herr-nilsson runs, and stop/);
+	assert.match(HN("SKILL"), /take on another only once `<skill dir>\/peers\.sh take <owner\/name> --as herr-nilsson-<repo>` exits 0/);
+	assert.match(HN("SKILL"), /`peers\.sh drop` it \(same arguments\) when you give it up/);
+	assert.match(HN("SKILL"), /Sessions in repos you do not hold are not yours/);
+	// #456: which herr-nilsson has which repo is peers.sh's to say, old names included, before the rename.
+	assert.match(HN("start"), /run `<skill dir>\/peers\.sh take <owner\/name> --as herr-nilsson-<repo>`/);
+	assert.match(HN("start"), /exit 3 → refuse: tell the user on which machine and pane the herr-nilsson it names runs, and stop/i);
+	assert.match(HN("start"), /`take` each again; one that exits 3 → `drop` it/);
+	assert.doesNotMatch(HN("start"), /already shows an agent named/);
 	assert.match(HN("start"), /`herdr agent rename \$HERDR_PANE_ID herr-nilsson-<repo>`/);
 	assert.match(HN("start"), /shows `merge-train\.sh --notify herr-nilsson-<repo>`, `--notify hr-nilson-<repo>` or `--notify daddy-<repo>`\) → stop it/);
 	assert.match(HN("start"), /A pane still running the old `nilson-dash` or `nilsson-dash` → quit it/);

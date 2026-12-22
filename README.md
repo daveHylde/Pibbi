@@ -985,6 +985,19 @@ starts [tingfinn](tingfinn/README.md) beside him if it is not running, and with
 it the merge train and the dispatcher. A failure comes to his inbox in one line.
 Headless sessions are left alone.
 
+### One herr-nilsson per repo
+
+`skills/pibbi/herr-nilsson/peers.sh take <owner/name>` records that the
+herr-nilsson asking has a repo, and `drop` gives it up; `list [--json]` shows
+every other live herr-nilsson with its machine, pane, inbox and repos. Each keeps
+its list in `~/.pi/agent/herr-nilsson/<its agent name>.repos` on its own machine.
+`take` checks this machine and every enabled `herdr machine list` one (another
+machine's file is read over `ssh`) and exits 3, naming the holder, when a live
+one has the repo or runs under the same name. A live herr-nilsson always holds
+the repo its name carries; one that is not live holds nothing. An unreachable
+machine is warned about and skipped, and two `take`s at the same moment are not
+guarded against.
+
 ### herr-nilsson never blocks
 
 In a pane that claimed a `herr-nilsson-<repo>` inbox,
