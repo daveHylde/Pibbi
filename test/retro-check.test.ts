@@ -330,7 +330,7 @@ test("given a rejected suggestion and no new evidence, when the retro runs, then
 	assert.match(b.calls().at(-2)!.at(-1)!, /refused: Say that a branch lock is stale/, "the models hear what was refused");
 });
 
-test("a yes makes a ready-for-agent issue with the picked Priority and prints the plan item, naming another repo", () => {
+test("a yes makes a ready-for-agent issue with the picked Priority, in another repo too", () => {
 	const b = box();
 	fs.writeFileSync(path.join(b.T, "fields.json"), JSON.stringify({ data: { repository: { issueFields: { nodes: [{}, { id: "F1", name: "Priority", options: [{ id: "O_h", name: "High" }, { id: "O_l", name: "Low" }] }] } } } }));
 	twice(b);
@@ -344,7 +344,7 @@ test("a yes makes a ready-for-agent issue with the picked Priority and prints th
 	assert.doesNotMatch(b.gh(), /issue create/);
 	const r = b.answer("yes", "--priority", "High");
 	assert.equal(r.code, 0, r.err);
-	assert.match(r.out, /^created https:\/\/github\.com\/o\/x\/issues\/430, Priority High\nplan add --item 'Say that a branch lock is stale \(#430 in o\/tools\)' --short 'retro'$/);
+	assert.match(r.out, /^created https:\/\/github\.com\/o\/x\/issues\/430, Priority High$/);
 	assert.match(b.gh(), /issue create -R o\/tools --title Say that a branch lock is stale --label ready-for-agent --body-file -/);
 	assert.match(b.gh(), /option=O_h/);
 	assert.match(fs.readFileSync(path.join(b.T, "issue-body"), "utf8"), /^\*\*Kind:\*\* doc/);
@@ -363,7 +363,7 @@ test("a yes in a repo without the field needs no Priority; a create that fails k
 	assert.ok(b.read().suggestion);
 	fs.rmSync(path.join(b.T, "create-fail"));
 	const r = b.answer("yes");
-	assert.match(r.out, /^created \S+\nplan add --item 'Say that a branch lock is stale \(#430\)' --short 'retro'$/);
+	assert.match(r.out, /^created \S+$/);
 
 	const c = box();
 	fs.writeFileSync(path.join(c.T, "fields.json"), JSON.stringify({ data: { repository: { issueFields: { nodes: [{ id: "F1", name: "Priority", options: [{ id: "O_h", name: "High" }] }] } } } }));

@@ -101,7 +101,11 @@ func (m *Model) actionsCard() []string {
 		switch r.Status {
 		case "completed":
 			if !seen[k] && failed(r) && now.Sub(r.Updated) < failedWithin {
-				fail = append(fail, item{r, "✘", errSt, "failed ", r.Updated.Sub(r.Started), r.Started})
+				word := "failed "
+				if r.PR == 0 && r.Branch == "main" { // said as a run on main: not the merge train's state
+					word = "run on main failed: "
+				}
+				fail = append(fail, item{r, "✘", errSt, word, r.Updated.Sub(r.Started), r.Started})
 			}
 			seen[k] = true
 		case "in_progress":
@@ -142,8 +146,12 @@ func (m *Model) actionsCard() []string {
 	lines := []string{cardTitle("actions", strings.Join(counts, " "))}
 	all := slices.Concat(fail, slow, queued, running)
 	for _, it := range all[:min(len(all), actionsMax)] {
+		what := it.r.Workflow + " " + runRef(it.r)
+		if it.word == "run on main failed: " {
+			what = it.r.Workflow
+		}
 		lines = append(lines, it.st.Render(it.mark+" "+dur(it.d))+dim.Render(" "+it.start.Local().Format("15:04")+" "+it.word)+
-			clean1(it.r.Workflow+" "+runRef(it.r)))
+			clean1(what))
 	}
 	if n := len(all) - actionsMax; n > 0 {
 		lines = append(lines, dim.Render(fmt.Sprintf("+%d more", n)))
