@@ -229,3 +229,31 @@ test("capacity.sh holds, --ticket included, once the 5-hour usage window is with
 	assert.equal(run({ psi: 5 }, env).code, 0);
 	fs.rmSync(dir, { recursive: true });
 });
+
+// A user namespace gives the script its own /run, so the machine's real /run/heavy never matters.
+const noUserns = spawnSync("unshare", ["-rm", "true"]).status !== 0;
+test("capacity.sh reads heavy's slots in /run/heavy when it exists, else in the per-user runtime dir", { skip: noUserns && "no user namespaces" }, () => {
+	const script = `set -e
+mount -t tmpfs t /run
+mkdir -p /run/u/heavy && touch /run/u/heavy/slot.1 && exec 8</run/u/heavy/slot.1 && flock 8
+bash "$1" || true
+mkdir /run/heavy && touch /run/heavy/slot.1 /run/heavy/slot.2 && exec 9</run/heavy/slot.1 7</run/heavy/slot.2 && flock 9 && flock 7
+bash "$1" || true`;
+	const { CAPACITY_HEAVY_DIR: _, ...env } = process.env;
+	const res = spawnSync("unshare", ["-rm", "bash", "-c", script, "_", SCRIPT], { encoding: "utf8", env: { ...env, XDG_RUNTIME_DIR: "/run/u", HEAVY_SLOTS: "2", CAPACITY_AGENTS: "/nonexistent" } });
+	assert.equal(res.status, 0, res.stderr);
+	assert.deepEqual(res.stdout.match(/heavy \d\/2 busy/g), ["heavy 1/2 busy", "heavy 2/2 busy"]);
+});
+
+test("capacity.sh leaves out a heavy dir it cannot enter", { skip: process.getuid?.() === 0 && "root enters any directory" }, () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "heavy-"));
+	fs.writeFileSync(path.join(dir, "slot.1"), "");
+	fs.chmodSync(dir, 0);
+	try {
+		const { out } = run({}, { CAPACITY_HEAVY_DIR: dir });
+		assert.doesNotMatch(out, /heavy/);
+	} finally {
+		fs.chmodSync(dir, 0o700);
+		fs.rmSync(dir, { recursive: true });
+	}
+});
