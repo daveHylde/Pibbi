@@ -5,7 +5,8 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpDir } from "./sandbox.ts";
-import inbox, { type HandoffWatch, WORKER_HANDOFF_AT, handoffDue, ledgerPath, mailRoot, mailboxesFor, roleReminder, waiting, workerHandoffPrompt } from "../extensions/nilsson-inbox.ts";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import inbox, { ledgerPath, mailRoot, mailboxesFor, roleReminder, waiting } from "../extensions/nilsson-inbox.ts";
 
 const MAIL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson/mail.sh");
 
@@ -102,7 +103,7 @@ test("mail.sh stop-hook drains every mailbox this pane reads, not only the first
 	assert.equal(mail(state, ["stop-hook"], { pane: "w1:p1", input: "{}" }), "");
 });
 
-type Ctx = { hasPendingMessages?: () => boolean; sessionManager?: { getBranch: () => unknown[] }; getContextUsage?: () => { tokens: number } | undefined };
+type Ctx = { hasPendingMessages?: () => boolean; sessionManager?: { getBranch: () => unknown[] } };
 
 /** What the mailboxes `pane` reads hold, as one message. */
 const collect = (root: string, pane: string) => mailboxesFor(root, pane).flatMap(waiting).map((m) => m.text).join("\n\n") || undefined;
@@ -120,8 +121,8 @@ function harness(
 	};
 	inbox(pi as never, { intervalMs: 10, env });
 	const idle = opts.idle;
-	const ctx = { hasUI: opts.hasUI ?? true, isIdle: typeof idle === "function" ? idle : () => idle ?? true, hasPendingMessages: () => false, ...opts.ctx };
-	const emit = (n: string, e: unknown = {}) => handlers.get(n)!(e, ctx);
+	const ctx = { hasUI: opts.hasUI ?? true, isIdle: typeof idle === "function" ? idle : () => idle ?? true, hasPendingMessages: () => false, sessionManager: { getBranch: (): unknown[] => [] }, ...opts.ctx };
+	const emit = (n: string, e: unknown = {}) => handlers.get(n)?.(e, ctx);
 	return { start: () => emit("session_start"), stop: () => emit("session_shutdown"), emit, sent };
 }
 
@@ -319,9 +320,6 @@ function agentWithLedger() {
 	return agent;
 }
 
-/** An assistant reply whose usage reports `tokens` of context. */
-const reply = (tokens: number) => ({ type: "message", message: { role: "assistant", usage: { totalTokens: tokens } } });
-
 /** The dispatcher's kickoff of an implementation session for herr-nilsson, as Pi stores it. */
 const kickoff = { type: "message", message: { role: "user", content: [{ type: "text", text: "/implement-spec 5 — started by the dispatcher for herr-nilsson-x: claim your inbox with /m/mail.sh claim spec5-owner; you report to herr-nilsson-x" }] } };
 
@@ -332,124 +330,59 @@ test("ledgerPath finds the repo's ledger in the agent dir, else undefined", () =
 	assert.equal(ledgerPath("x", { PI_CODING_AGENT_DIR: tmpState() }), undefined);
 });
 
-test("herr-nilsson has no handoff threshold: its pane is never prompted or handed off, however big, a quoted kickoff included", () => {
-	const w: HandoffWatch = {};
-	for (const tokens of [40_000, 130_000, 200_000, 400_000]) {
-		assert.equal(handoffDue(w, ["herr-nilsson-x"], [], tokens), undefined, `${tokens}`);
-		assert.equal(handoffDue(w, ["herr-nilsson-x"], [kickoff], tokens), undefined, `${tokens} with a kickoff quoted in its mail`);
-	}
-});
+const REMINDER = "Compacted: re-read the skill or prompt your kickoff names, its standing orders and your worktree's RESUME.md, then continue.";
 
-test("a session whose first settle is already past the point records it: the next prompt needs 10k growth", () => {
-	const worker: HandoffWatch = {};
-	assert.equal(handoffDue(worker, [], [kickoff], 140_000), undefined);
-	assert.equal(handoffDue(worker, [], [kickoff], 149_999), undefined);
-	assert.match(handoffDue(worker, [], [kickoff], 150_000)!.text, /^Context at ~150k/);
-});
-
-test("a session that already called handoff_session is left alone", () => {
-	const done = { type: "message", message: { role: "toolResult", toolName: "handoff_session", details: { handedOff: true } } };
-	const refused = { type: "message", message: { role: "toolResult", toolName: "handoff_session", details: {} } };
-	assert.equal(handoffDue({ settled: true }, [], [kickoff, done], 150_000), undefined);
-	assert.match(handoffDue({ settled: true }, [], [kickoff, refused], 150_000)!.text, /^Context at ~150k/);
-});
-
-test("an implementation session reporting to herr-nilsson is prompted past 130k, again after each 10k, never forced; other sessions never", () => {
-	assert.equal(WORKER_HANDOFF_AT, 130_000);
-	const w: HandoffWatch = {};
-	// A successor's brief keeps the kickoff phrase; herr-nilsson's re-point of a live session says it plainly.
-	const plain = { type: "message", message: { role: "user", content: "started by herr-nilsson-x" } };
-	assert.equal(handoffDue(w, [], [kickoff], 100_000), undefined);
-	assert.equal(handoffDue(w, [], [kickoff], 129_999), undefined);
-	// The session reads its own inbox (spec5-owner): no herr-nilsson mailbox, so the kickoff decides.
-	assert.deepEqual(handoffDue(w, ["spec5-owner"], [kickoff, reply(130_000)], 130_000), { text: workerHandoffPrompt("started by the dispatcher for herr-nilsson-x", 130_000) });
-	assert.equal(
-		workerHandoffPrompt("started by the dispatcher for herr-nilsson-x", 130_000),
-		"Context at ~130k, past the implementation session's 130k handoff point. At your next natural stop, hand off to a fresh session (`auto-handoff` skill) with RESUME.md as its brief, keeping the kickoff line verbatim in the brief and `started by the dispatcher for herr-nilsson-x` in the focus.",
-	);
-	assert.equal(handoffDue(w, [], [kickoff], 139_999), undefined);
-	assert.match(handoffDue(w, [], [kickoff], 140_000)!.text, /^Context at ~140k/);
-	assert.match(handoffDue(w, [], [kickoff], 200_000)!.text, /^Context at ~200k/, "prompted again, never a forced /handoff-to");
-	assert.match(handoffDue({ settled: true }, [], [plain], 140_000)!.text, /`started by herr-nilsson-x` in the focus/);
-	assert.equal(handoffDue({ settled: true }, [], [reply(1), { type: "model_change" }], 200_000), undefined);
-	assert.equal(handoffDue({ settled: true }, ["t7"], [{ type: "message", message: { role: "assistant", content: "started by herr-nilsson-x" } }], 200_000), undefined);
-});
-
-test("the extension prompts an idle implementation session past 130k once per 10k, never handing it off itself", async () => {
-	const state = tmpState();
-	mail(state, ["claim", "spec5-owner"], { pane: "w1:p1" });
-	let branch: unknown[] = [kickoff, reply(10_000)];
-	let pending = false;
-	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PI_CODING_AGENT_DIR: agentWithLedger() };
-	const h = harness(env, { ctx: { hasPendingMessages: () => pending, sessionManager: { getBranch: () => branch }, getContextUsage: () => undefined } });
+/** What a session_compact in `pane` sends, on the given session branch. */
+async function afterCompaction(state: string, pane: string, branch: unknown[]) {
+	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: pane, PI_CODING_AGENT_DIR: agentWithLedger() };
+	const h = harness(env, { ctx: { sessionManager: { getBranch: () => branch } } });
 	h.start();
-	h.emit("agent_settled", {});
-	await tick();
-	branch = [kickoff, reply(135_000)];
-	h.emit("agent_settled", { aborted: true }); // Esc: the user is about to type
-	pending = true; // a queued prompt runs first
-	h.emit("agent_settled", {});
-	await tick();
-	assert.equal(h.sent.length, 0);
-	pending = false;
-	h.emit("agent_settled", {});
-	await tick();
-	h.emit("agent_settled", {}); // ignored, still under the next 10k: no forced handoff
+	h.emit("session_compact");
 	await tick();
 	h.stop();
-	assert.deepEqual(h.sent, [{ text: workerHandoffPrompt("started by the dispatcher for herr-nilsson-x", 135_000), options: undefined }]);
-});
+	return h.sent.map((s) => s.text);
+}
 
-test("a new session or a compaction restarts the handoff watch", async () => {
+test("after a compaction an implementation session is reminded once, its kickoff still found on the branch", async () => {
 	const state = tmpState();
 	mail(state, ["claim", "spec5-owner"], { pane: "w1:p1" });
+	const session = SessionManager.inMemory(state);
+	session.appendMessage(kickoff.message as never);
+	const kept = session.appendMessage({ role: "user", content: "later work", timestamp: 0 });
+	session.appendCompaction("summary", kept, 150_000);
+	assert.deepEqual(await afterCompaction(state, "w1:p1", session.getBranch()), [REMINDER]);
+	// herr-nilsson's re-point of a live session says it plainly, and a session not yet claiming an inbox counts too.
+	const plain = { type: "message", message: { role: "user", content: "started by herr-nilsson-x" } };
+	assert.deepEqual(await afterCompaction(state, "w1:p2", [plain]), [REMINDER]);
+});
+
+test("after a compaction a session without a kickoff gets no reminder, and a herr-nilsson pane only its own", async () => {
+	const state = tmpState();
+	mail(state, ["claim", "herr-nilsson-x"], { pane: "w1:p1" });
+	mail(state, ["claim", "t7"], { pane: "w1:p2" });
+	const [own, ...more] = await afterCompaction(state, "w1:p1", [kickoff]); // a kickoff quoted in its mail
+	assert.match(own, /^Compacted: re-read `[^`]*herr-nilsson\/SKILL\.md`/);
+	assert.doesNotMatch(own, /your kickoff names/);
+	assert.deepEqual(more, []);
+	const quoted = { type: "message", message: { role: "assistant", content: "started by herr-nilsson-x" } };
+	assert.deepEqual(await afterCompaction(state, "w1:p2", [quoted]), []);
+});
+
+test("a settled implementation session is never prompted to hand off, however big", async () => {
+	const state = tmpState();
+	mail(state, ["claim", "spec5-owner"], { pane: "w1:p1" });
+	const reply = (tokens: number) => ({ type: "message", message: { role: "assistant", usage: { totalTokens: tokens } } });
 	let branch: unknown[] = [kickoff, reply(10_000)];
-	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PI_CODING_AGENT_DIR: agentWithLedger() };
-	const h = harness(env, { ctx: { hasPendingMessages: () => false, sessionManager: { getBranch: () => branch }, getContextUsage: () => undefined } });
-	const settle = async (tokens: number) => {
+	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" };
+	const h = harness(env, { ctx: { sessionManager: { getBranch: () => branch } } });
+	h.start();
+	for (const tokens of [10_000, 135_000, 200_000]) {
 		branch = [kickoff, reply(tokens)];
 		h.emit("agent_settled", {});
 		await tick();
-	};
-	h.start();
-	await settle(10_000);
-	await settle(135_000); // prompted
-	h.emit("session_compact");
-	await settle(135_000); // first settle after it, past the point: recorded, not prompted
-	await settle(145_000); // prompted
-	h.emit("session_start");
-	await settle(146_000); // first settle of a fresh session: recorded
-	await settle(156_000); // prompted
+	}
 	h.stop();
-	assert.deepEqual(
-		h.sent.map((s) => s.text.slice(0, 16)),
-		["Context at ~135k", "Context at ~145k", "Context at ~156k"],
-	);
-});
-
-test("no handoff prompt for a pane without a kickoff (herr-nilsson's included), a headless session, a busy one or a stale ctx; pi's estimate stands in for a report", async () => {
-	const state = tmpState();
-	mail(state, ["claim", "t7"], { pane: "w1:p1" });
-	mail(state, ["claim", "herr-nilsson-x"], { pane: "w1:p2" });
-	mail(state, ["claim", "spec5-owner"], { pane: "w1:p3" });
-	let tokens = 100_000;
-	const ctx = (t?: number, branch: unknown[] = [kickoff]) => ({ hasPendingMessages: () => false, sessionManager: { getBranch: () => branch }, getContextUsage: () => ({ tokens: t ?? tokens }) });
-	const other = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { ctx: ctx(200_000, []) });
-	const headless = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p3" }, { hasUI: false, ctx: ctx(200_000) });
-	const outside = harness({ XDG_STATE_HOME: state }, { ctx: ctx(200_000) });
-	const busy = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p3" }, { idle: false, ctx: ctx(200_000) });
-	const stale = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p3" }, { idle: () => { throw new Error("stale ctx"); }, ctx: ctx(200_000) });
-	const empty = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p3" }, { ctx: { hasPendingMessages: () => false, sessionManager: { getBranch: () => [kickoff] }, getContextUsage: () => undefined } });
-	const nilsson = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p2", PI_CODING_AGENT_DIR: tmpState() }, { ctx: ctx(undefined, []) });
-	const worker = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p3", PI_CODING_AGENT_DIR: tmpState() }, { ctx: ctx() });
-	const all = [other, headless, outside, busy, stale, empty, nilsson, worker];
-	for (const h of all) h.emit("agent_settled", {});
-	await tick();
-	tokens = 131_000;
-	for (const h of all) h.emit("agent_settled", {});
-	await tick();
-	assert.deepEqual([...other.sent, ...headless.sent, ...outside.sent, ...busy.sent, ...stale.sent, ...empty.sent, ...nilsson.sent], []);
-	assert.match(worker.sent[0].text, /^Context at ~131k, past the implementation session's/);
+	assert.deepEqual(h.sent, []);
 });
 
 test("mail.sh send to a pane without a mailbox refuses while its selection dialog is open, else prompts", () => {
@@ -495,4 +428,41 @@ test("only urgent mail reaches a working session, on its next tool result, and l
 	await tick();
 	h.stop();
 	assert.deepEqual(h.sent, []);
+});
+
+/** What a restarted session sends at session_start, on the given session branch. */
+async function afterRestart(state: string, pane: string, branch: unknown[]) {
+	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: pane, PI_CODING_AGENT_DIR: agentWithLedger() };
+	const h = harness(env, { ctx: { sessionManager: { getBranch: () => branch } } });
+	h.start();
+	await tick();
+	h.stop();
+	return h.sent.map((s) => s.text);
+}
+
+const compaction = { type: "compaction", summary: "s" };
+const answer = { type: "message", message: { role: "assistant", content: [{ type: "text", text: "ok" }] } };
+const later = { type: "message", message: { role: "user", content: "go on" } };
+const received = (content: string) => ({ type: "message", message: { role: "user", content } });
+
+test("a restart before the reminder was delivered sets it again, until a reminder follows the compaction", async () => {
+	const state = tmpState();
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction]), [REMINDER]);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, later, compaction, answer]), [REMINDER]);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, later]), [REMINDER]);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, received(`why "${REMINDER}"?`)]), [REMINDER]);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, later, received(REMINDER)]), []);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, received(`${REMINDER}\n\nfrom kid: one`)]), []);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, received(REMINDER), compaction]), [REMINDER]);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff]), []);
+});
+
+test("a restarted herr-nilsson pane gets its reminder again only while no reminder follows the compaction", async () => {
+	const state = tmpState();
+	mail(state, ["claim", "herr-nilsson-x"], { pane: "w1:p1" });
+	const sent = await afterRestart(state, "w1:p1", [compaction]);
+	assert.equal(sent.length, 1);
+	assert.match(sent[0], /^Compacted: re-read .*you are herr-nilsson-x/);
+	assert.equal((await afterRestart(state, "w1:p1", [compaction, later])).length, 1);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [compaction, received(`${sent[0]}\n\nfrom kid: one`)]), []);
 });

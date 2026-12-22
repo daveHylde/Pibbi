@@ -5,12 +5,12 @@
  * that is lower), with pi-vcc as the compactor (config/pi-vcc-config.json overrides pi's default).
  * Pi compacts natively only at window − reserveTokens, so this extension starts the 150k compaction
  * itself once a run settles (compacting aborts a running agent). Handing off is not nudged
- * here: it is for the move from planning to implementation (auto-handoff skill); implementation sessions
- * reporting to herr-nilsson are told to past 130k by nilsson-inbox.
+ * at any context size: it is for the move from planning to implementation (auto-handoff skill).
  *
  * Footer shows `Nk/<compaction point>k` (yellow ≥100k, red ≥125k), N being the context size the
  * provider (e.g. Anthropic, OpenCode) last reported; `~Nk` is pi's estimate, shown only until the
- * first report after a compaction. Headless sessions (subagents, workflows) get neither.
+ * first report after a compaction. Headless sessions (subagents, workflows) get neither footer nor this threshold
+ * compaction, only pi's own.
  *
  * `/marathon` (user only — commands are not callable by the model) skips the threshold compaction
  * for this session, so context runs to the full window (overflow compaction still happens). Footer

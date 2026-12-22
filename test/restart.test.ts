@@ -43,7 +43,7 @@ const ctx = {
   isIdle: () => !has("busy"),
   // "late": messages are queued when, and only when, the session is first asked for its quit
   hasPendingMessages: () => has("queued") || (new Error().stack.includes("restart-quit.ts") && has("late") && (fs.rmSync(F + "/late"), true)),
-  sessionManager: { getSessionFile: () => (has("handoff") ? F + "/other.jsonl" : session) },
+  sessionManager: { getSessionFile: () => (has("handoff") ? F + "/other.jsonl" : session), getBranch: () => [] },
   ui: { notify: () => {}, getEditorText: () => (has("editor") ? "half a sent" : "") },
   shutdown: () => {
     if (has("mail-on-quit")) execFileSync("bash", [${JSON.stringify(MAIL)}, "send", ${JSON.stringify(NAME)}, "sent mid-restart"]);

@@ -146,7 +146,11 @@ ask_user_question, task_done, verify_gate, enable_tools, memory_search,
 memory_add and the lsp tools) with every other tool in a lazy group (`chrome`, `dbg`,
 `workflow`, `jev`, `memory`, `mcp`, `todo`, `recall`, `agents`, `session`,
 `web`) that the model declares with `enable_tools` when it needs it (its
-description lists the lazy groups). A group also turns on by itself: when a
+description lists the lazy groups). claude-bridge fixes its tool list for a
+whole run, so an enabled tool can be missing until the next prompt: a second
+`enable_tools` for the group, its tools unused, has the agent end its turn, and
+one prompt then says they are ready (none after Esc; a session without a UI runs on
+without the tool). A group also turns on by itself: when a
 loaded skill names one of its tools, `agents` when an Agent runs in the
 background, `recall` after compaction; /resume and /reload keep what is on.
 pi-lsp's diagnostics after an edit need no lsp tool. Then a
@@ -843,14 +847,16 @@ shown only until the first report after a compaction).
 
 The extension starts the compaction once a run settles, never mid-run.
 Pi's own `window − compaction.reserveTokens` point still applies when it is
-lower, so leave `reserveTokens` at its default. Headless sessions (subagents,
-workflows) get neither footer nor threshold compaction.
+lower. Headless sessions (subagents, workflows) get neither footer nor this
+extension's compaction, only Pi's own. To compact them at 150k too, set
+`reserveTokens` 850000 for each 1M model under `compaction.modelOverrides`,
+keyed by `provider/modelId`, never globally: on a 200k model the context would
+always be past the point.
 
 This extension never nudges the agent to hand off. Handing off is for the move
 from planning to implementation: the `auto-handoff` skill does it once
 `/to-tickets` has published tickets, kicked off with `/implement-spec` (a lone
-ticket too). herr-nilsson's implementation sessions are the exception: their
-inbox extension prompts them to hand off past 130k (Session inboxes).
+ticket too). A long session compacts instead, implementation sessions included.
 
 `/marathon` toggles threshold compaction off for this session, so context runs
 to the full window.
@@ -871,15 +877,21 @@ to the full window.
 
 | Key | Meaning |
 | --- | --- |
-| `pibbi.handoff.path` | Repo-relative doc path. `<branch>` is the current branch with `/` → `-`. |
+| `pibbi.handoff.path` | Repo-relative doc path. `<branch>` is the current branch with `/` → `-`. On the default branch the file name also gets the end of the session ID. |
 | `pibbi.handoff.kickoff` | Optional first message of the new session. `<doc>` is the doc's absolute path; the focus is appended. Default: "Read the handoff document at `<doc>` and continue the work it describes." |
 
 With `path` set, `handoff_session` copies the doc there (when written
-elsewhere), commits it on the branch, and starts the new session from it. On
-the default branch (`origin/HEAD`, else `main` or `master`) it leaves the doc
-untracked, and the kickoff tells the new session to move it into its
-worktree's branch. A detached HEAD or a non-git directory falls back to the
-temp doc.
+elsewhere), commits it on the branch, and starts the new session from it. A
+note already there with uncommitted content that differs is committed first;
+if that commit fails, nothing is overwritten and no handoff is queued.
+
+On the default branch (`origin/HEAD`, else `main` or `master`) sessions share
+one checkout, so each has a file of its own: the configured name plus the last
+8 characters of the session ID (`docs/wip/main/RESUME-<id>.md`). A note at the
+plain path is neither read as the session's own, overwritten nor deleted. The
+doc is left untracked, and the kickoff tells the new session to move it to the
+configured path on its worktree's branch, merging it into a note already there. A detached HEAD with `<branch>` in the path, or a
+non-git directory, falls back to the temp doc.
 
 ## Copy-last
 
@@ -1047,11 +1059,13 @@ non-zero and says so.
 No model turn polls: an idle pane is woken only by mail and by the reminder
 after a compaction.
 After a compaction, a herr-nilsson pane gets a reminder with its mail to
-re-read its skill, the standing orders and the ledger; other sessions get none.
-Each fits in one read. The skill is a short core that says when to read each of
-the parts beside it. The ledger and the orders are at most 8 KB each, a rule at
-most 500 bytes, and a temporary rule ends in `(until YYYY-MM-DD)` or
-`(until YYYY-MM-DD, or <event>)`. `skills/pibbi/herr-nilsson/pages.sh check
+re-read its skill, the standing orders and the ledger, and an implementation
+session reporting to it gets a shorter one (below); other sessions get none.
+The skill, the orders and the ledger each fit in one read. The skill is a short
+core that says when to read each of the parts beside it. The ledger and the
+orders are at most 8 KB each, a rule at most 500 bytes, and a temporary rule
+ends in `(until YYYY-MM-DD)` or `(until YYYY-MM-DD, or <event>)`.
+`skills/pibbi/herr-nilsson/pages.sh check
 <board base>` reports what breaks a limit and each rule past its end date
 (`<board base>` is `~/.pi/agent/herr-nilsson/<owner_repo>`); it runs after each
 edit of either file and with the reminder. `pages.sh put <board base>
@@ -1079,17 +1093,16 @@ for the current head yet; a line on stderr says why a result it found does not
 count).
 
 A compacting session is not idle, so mail waits for the compaction too. A
-compaction may also drop the long skill text these sessions
-started from: after each one, a herr-nilsson pane is told to re-read its skill,
-the standing orders and the repo's ledger before it continues.
-
-herr-nilsson has no handoff point: a long run compacts, and the reminder above
-brings it back. An implementation session reporting to herr-nilsson (its branch
-holds a kickoff saying `started by the dispatcher for herr-nilsson-<repo>` or
-`started by herr-nilsson-<repo>`) is told past 130k to hand off at its next
-natural stop, again after each further 10k, never forced. A session whose first
-settle is already past its point only records the size, and a new session or a
-compaction starts the count again.
+compaction may also drop the long skill or prompt text a session started from:
+after each one, a herr-nilsson pane is told to re-read its skill, the standing
+orders and the repo's ledger before it continues. An implementation session
+reporting to herr-nilsson (its branch holds a kickoff saying `started by the
+dispatcher for herr-nilsson-<repo>` or `started by herr-nilsson-<repo>`) is told
+once to re-read the skill or prompt its kickoff names, its standing orders and
+its worktree's `RESUME.md`. A reminder not yet received survives a restart: a
+session starting with no reminder received since its last compaction sets it
+again.
+No session is told to hand off at a context size.
 
 ### Starting a session
 
