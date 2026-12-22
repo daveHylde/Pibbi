@@ -196,6 +196,8 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 		}, opts.intervalMs ?? 1000);
 		timer.unref();
 	});
+	// restart-quit is about to quit pi: mail taken now would die with it, so it waits for the next process.
+	pi.events.on("pibbi:quitting", () => clearInterval(timer));
 	pi.on("session_compact", (_e, ctx) => {
 		if (!pane || !timer) return;
 		reminders = mailboxesFor(root, pane)

@@ -47,10 +47,20 @@ case "$1 $2" in
   "agent list") cat "${T}/agents.json" ;;
   "workspace list") echo '{"result":{"workspaces":[{"workspace_id":"w1","label":"[1] X"},{"workspace_id":"w2","label":"other"}]}}' ;;
   "tab list") echo '{"result":{"tabs":[{"tab_id":"w1:t1","label":"[1] herr-nilsson-x"},{"tab_id":"w1:t3","label":"[3] kid tab"},{"tab_id":"w1:t4","label":"grill search"},{"tab_id":"w1:t5","label":"[5] spec12-owner"}]}}' ;;
-  "tab create") printf '%s\\n' "$*" >>"${calls}"; echo '{"result":{"tab":{"tab_id":"w1:t9"},"root_pane":{"pane_id":"w1:p9"}}}' ;;
+  "tab create") printf '%s\\n' "$*" >>"${calls}"; n=9; until mkdir "${T}/pane-$n" 2>/dev/null; do n=$((n + 1)); done # w1:t9 first
+    echo "{\\"result\\":{\\"tab\\":{\\"tab_id\\":\\"w1:t$n\\"},\\"root_pane\\":{\\"pane_id\\":\\"w1:p$n\\"}}}" ;;
   "agent start") printf '%s\\n' "$*" >>"${calls}"; [ -f "${T}/start-fail" ] && { echo "pane is not at a shell prompt" >&2; exit 1; }
     # "slow-<name>" holds the start until the start of the name in it has begun, then fails it: serial starts never get there.
-    if [ -f "${T}/slow-$3" ]; then for _ in $(seq 100); do grep -q "^agent start $(cat "${T}/slow-$3") " "${calls}" && { echo "timed out waiting for a turn" >&2; exit 1; }; sleep 0.05; done; echo "the other starts did not begin" >&2; exit 1; fi; true ;;
+    if [ -f "${T}/slow-$3" ]; then for _ in $(seq 100); do grep -q "^agent start $(cat "${T}/slow-$3") " "${calls}" && { echo "timed out waiting for a turn" >&2; exit 1; }; sleep 0.05; done; echo "the other starts did not begin" >&2; exit 1; fi
+    if [ -f "${T}/stop-now" ]; then # tingfinn asks the dispatcher, the topmost dispatch.sh above this, to stop
+      p=$$ top=''; while [ "$p" -gt 1 ]; do tr '\\0' ' ' <"/proc/$p/cmdline" | grep -q 'dispatch\\.sh' && top=$p; p=$(ps -o ppid= -p "$p" | tr -d ' '); done
+      kill -USR1 "$top" && touch "${T}/stop-sent"; sleep 0.3
+    fi
+    rm -f "${T}/prompted-$3"; echo "$3" >"${T}/pane-\${7#w1:p}/name" ;;
+  "agent get") name=$(cat "${T}/pane-\${3#w1:p}/name" 2>/dev/null) || exit 1 # the started agent, working once it has its prompt
+    status=idle; [ -f "${T}/prompted-$name" ] && status=working
+    echo "{\\"result\\":{\\"agent\\":{\\"agent\\":\\"pi\\",\\"name\\":\\"$name\\",\\"agent_status\\":\\"$status\\"}}}" ;;
+  "agent prompt") touch "${T}/prompted-$3"; printf '%s\\n' "$*" >>"${calls}" ;;
   *) printf '%s\\n' "$*" >>"${calls}" ;;
 esac
 `,
@@ -385,8 +395,20 @@ test("dispatch.sh mails a failed start, gives its spec slot back and retries it 
 	fs.rmSync(path.join(o.T, "start-fail"));
 	o.at("2026-12-22T08:11:00");
 	o.run();
-	assert.deepEqual(o.started(), owners(12, 12));
+	assert.deepEqual(o.started(), owners(12, 12, 12), "start.sh tries the failing start twice, then the later round once");
 	assert.deepEqual(o.specSlots(), [12]);
+});
+
+test("dispatch.sh asked to stop during a start waits for it and records it as started", () => {
+	const o = org();
+	o.work([{ n: 12, tickets: [13] }]);
+	fs.writeFileSync(path.join(o.T, "stop-now"), "");
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.ok(fs.existsSync(path.join(o.T, "stop-sent")));
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), owners(12));
+	assert.deepEqual(o.specSlots(), [12]);
+	assert.deepEqual(o.inbox(), []);
 });
 
 test("dispatch.sh starts the round's sessions side by side: a slow, failing one neither blocks nor fails the others", () => {
@@ -705,6 +727,46 @@ test("dispatch.sh --list and --approve approve nothing when they cannot read the
 	assert.match(o.run(["--list"]).out, /nothing is ready to start/);
 });
 
+test("dispatch.sh counts a session with a live restart mark as alive: not dropped, restarted or started twice, until it expires", () => {
+	const o = org();
+	const mark = (name: string, expires: number) => {
+		const dir = path.join(o.state, "pibbi", "restarting");
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, `${name}.json`), JSON.stringify({ name, expires }));
+	};
+	const now = Date.parse("2026-12-22T08:00:00Z");
+	o.set({
+		kids: [
+			{ name: "spec12-owner", role: "implementation", issue: 12, tab: "spec12-owner", state: "working" },
+			{ name: "spec7-owner", role: "implementation", issue: 7, pr: 44, state: "working" },
+			{ name: "grill-search", role: "spec", tab: "grill search", state: "grilling" },
+		],
+		prs: [{ number: 44, headRefName: "spec/7-search", state: "MERGED" }],
+	});
+	for (const name of ["spec12-owner", "spec7-owner", "grill-search"]) mark(name, now + 60_000);
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.herdr(), [], "nothing closed or started");
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec12-owner", "spec7-owner", "grill-search"], "nothing dropped");
+
+	for (const name of ["spec12-owner", "spec7-owner", "grill-search"]) mark(name, now - 1);
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), ["spec12-owner"], "restarted as before");
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), ["spec12-owner"], "the merged and the gone are dropped");
+});
+
+test("dispatch.sh starts no second card session while the last one is being restarted", () => {
+	const o = org();
+	o.at("2026-12-22T11:00:00");
+	o.sweep({ issues: [{ n: 2 }], values: VALUES });
+	fs.mkdirSync(path.join(o.state, "pibbi", "restarting"), { recursive: true });
+	fs.writeFileSync(path.join(o.state, "pibbi", "restarting", "ask-priorities-x.json"), JSON.stringify({ name: "ask-priorities-x", expires: Date.parse("2026-12-22T11:01:00Z") }));
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), []);
+	fs.rmSync(path.join(o.state, "pibbi"), { recursive: true });
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), ["ask-priorities-x"]);
+});
+
 test("dispatch.sh refuses bad arguments with exit 2, and a second dispatcher for the same orchestrator with exit 3", () => {
 	const o = org();
 	assert.equal(o.run(["--notify", NILSSON]).code, 2);
@@ -982,7 +1044,7 @@ test("dispatch.sh mails a failed card start and tries it again later the same da
 	fs.rmSync(path.join(o.T, "start-fail"));
 	o.at("2026-12-22T10:11:00");
 	o.run();
-	assert.equal(cards(o), 2, "the failed attempt and the retry");
+	assert.equal(cards(o), 3, "the failed start, tried twice, and the later retry");
 	assert.equal(o.read().kids[0].name, CARD);
 });
 

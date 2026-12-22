@@ -207,6 +207,9 @@ func (m *Model) trackPings(entries []pingEntry, now time.Time) {
 // about the top item, sooner when it is red. A notification counts as sent only
 // once herdr took it.
 func (m *Model) pingCmd() tea.Cmd {
+	if cmd := m.rolloutPing(m.now()); cmd != nil {
+		return cmd
+	}
 	// Without this machine's tabs or the files, what waits is not known.
 	if _, read := m.ov.tabs[""]; !read || m.ov.docErr != "" {
 		return nil
