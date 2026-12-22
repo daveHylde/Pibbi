@@ -33,7 +33,7 @@
 - Done: #501
 - Done: #502
 - In progress: #506 (branch `506-sequence-follows-code`)
-- In progress: #493 (branch `493-open-questions-by-id`)
+- Done: #493. Its choices, for the PR body: tingfinn counts a sent `decide:` only to `herr-nilsson*` or a shell variable; a `decided:` without an id also closes the only open question; `stuck:` alone still raises no `undecided`.
 - Done: #503 (always-on rules budget raised from 5600 to 6000 B; name it in the PR body)
 - Done: #508
 - Done: #509
