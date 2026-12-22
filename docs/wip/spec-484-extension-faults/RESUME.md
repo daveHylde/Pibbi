@@ -7,9 +7,9 @@ Started by the dispatcher for herr-nilsson-pibbi. Orders: `/home/david/.pi/agent
 ## State
 
 - Done: #427 (PR #492, merged on its own at herr-nilsson's order)
-- Done: #431 (merged here; Clibbi half: branch `431-mask-output-secrets` there, needs its own PR)
-- In progress: #435 (fix goes in David's copy of claude-bridge in `~/dotfiles`; notes below)
-- Open: #349 (the weekly workflow closes the issue itself: no `Closes`)
+- In progress: #431 (second fix round, bare values in compact JSON: Pibbi worktree `Pibbi.431-mask-closing-quote`, Clibbi worktree `/home/david/repos/clibbi.431-mask-output-secrets`, which needs its own PR)
+- In progress: #435 (temp clone `/tmp/dotfiles-435.dIT8/dotfiles`, branch `435-ephemeral-transcripts`; lands on dotfiles `main`)
+- In progress: #349 (worktree `Pibbi.349-vendor-drift`; the weekly workflow closes the issue itself: no `Closes`)
 
 ## Next
 
