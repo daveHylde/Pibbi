@@ -69,7 +69,7 @@ flocks() {
 
 # Heavy: slots held, jobs in line (the head of the line holds the queue lock while it polls the slots, the rest wait
 # on it), and the recent median wait from heavy's log.
-if [ -d "$hdir" ] && [ -r "$proc/locks" ]; then
+if [ -x "$hdir" ] && [ -r "$proc/locks" ]; then
   busy=0
   for i in $(seq 1 "$slots"); do
     read -r held _ < <(flocks "$hdir/slot.$i")
