@@ -78,6 +78,16 @@ function reach(edges: Map<number, number[]>, from: number[]): Set<number> {
 
 const add = (map: Map<number, number[]>, key: number, value: number) => map.set(key, [...(map.get(key) ?? []), value]);
 
+/** Next (latest mark first), Priority, started, what unblocks most, oldest. */
+export const compareWork = (a: Item, b: Item) =>
+	Number(!!b.next) - Number(!!a.next) ||
+	(a.next && b.next ? Date.parse(b.next) - Date.parse(a.next) : 0) ||
+	rankOf(a.priority) - rankOf(b.priority) ||
+	Number(b.started) - Number(a.started) ||
+	b.unblocks - a.unblocks ||
+	Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
+	a.number - b.number;
+
 export function orderWork(input: WorkInput): WorkOrder {
 	const { repo, priorityField, marks, holds, pause, now } = input;
 	const issues = new Map(input.issues.map((i) => [i.number, i]));
@@ -174,16 +184,7 @@ export function orderWork(input: WorkInput): WorkOrder {
 		order.push({ ...item, reason: place.filter(Boolean).join(" · ") });
 	}
 
-	// Next (latest mark first), Priority, started, what unblocks most, oldest.
-	const compare = (a: Item, b: Item) =>
-		Number(!!b.next) - Number(!!a.next) ||
-		(a.next && b.next ? Date.parse(b.next) - Date.parse(a.next) : 0) ||
-		rankOf(a.priority) - rankOf(b.priority) ||
-		Number(b.started) - Number(a.started) ||
-		b.unblocks - a.unblocks ||
-		Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
-		a.number - b.number;
-	return { order: order.sort(compare), waiting: waiting.sort(compare), circles };
+	return { order: order.sort(compareWork), waiting: waiting.sort(compareWork), circles };
 }
 
 /** The file's text; undefined when there is none. Any other failure throws: a mark or a pause must not go unseen. */
@@ -196,7 +197,7 @@ function readIfThere(file: string): string | undefined {
 	}
 }
 
-export const marksFile = () => join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "pibbi", "next.json");
+export const marksFile = (env = process.env) => join(env.XDG_STATE_HOME || join(homedir(), ".local/state"), "pibbi", "next.json");
 
 export function readMarks(file: string): Mark[] {
 	const text = readIfThere(file);
@@ -329,8 +330,8 @@ export function readWork(repo: string): { repo: string; priorityField: boolean; 
 	return { repo: read[0].nameWithOwner, priorityField: read[0].issueFields.nodes.some((f) => f.name === "Priority"), issues };
 }
 
-function originRepo(): string {
-	const git = spawnSync("git", ["remote", "get-url", "origin"], { encoding: "utf8" });
+export function originRepo(cwd?: string, env = process.env): string {
+	const git = spawnSync("git", ["remote", "get-url", "origin"], { cwd, env, encoding: "utf8", timeout: 2000 });
 	const repo = /[:/]([^/:]+\/[^/]+?)(\.git)?$/.exec(git.stdout?.trim() ?? "")?.[1];
 	if (!repo) throw new Error("no origin remote here: name the repo with --repo <owner/name>");
 	return repo;
