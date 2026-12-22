@@ -32,30 +32,43 @@ num='^[0-9]+$'
 dir=${CI_WATCH_DIR:-/tmp}
 
 # The PR's head as pushed (tip: its branch) and as gh shows it (seen), which its checks are read from and which lags
-# a push. gh writes a usage hint on stderr when an agent calls `gh pr view`: its stderr is kept only when it fails.
+# a push. gh writes a usage hint on stderr when an agent calls `gh pr view`: a failure leaves gh's error in $try.
 heads() {
   local view branch
   view=$(gh pr view "$pr" --json headRefOid,headRefName,state,isCrossRepository \
     --jq 'if .state == "OPEN" and (.isCrossRepository | not) then "\(.headRefOid) \(.headRefName)" else .headRefOid end' \
-    2>"$try") || { cat "$try" >>"$err"; return 1; }
+    2>"$try") || return 1
   read -r seen branch <<<"$view"
   tip=$seen
-  [ -z "$branch" ] || tip=$(gh api "repos/{owner}/{repo}/git/ref/heads/$branch" --jq .object.sha 2>/dev/null) || tip=$seen
+  [ -z "$branch" ] || tip=$(gh api "repos/{owner}/{repo}/git/ref/heads/$branch" --jq .object.sha 2>"$try")
+}
+# heads, retried 10 s apart for about a minute.
+lookup() {
+  local k
+  for k in $(seq 7); do
+    heads && return
+    [ "$k" = 7 ] || sleep 10
+  done
+  cat "$try" >>"$err"
+  return 1
 }
 current() { [ "$tip" = "$head" ] && [ "$seen" = "$head" ]; }
 
 if [ "${1:-}" = --wait ]; then
   [[ ${2:-} =~ $num ]] && [[ ${3:-270} =~ $num ]] && [ $# -le 3 ] || usage
-  pr=$2 err=/dev/null try=$dir/ci-$2.wait
+  pr=$2 why="" try=$dir/ci-$2.wait
   # A result for an older head is a leftover: the watch for the one just pushed has yet to replace it.
   finished() {
+    why=""
     [ -f "$dir/ci-$pr.exit" ] || return 1
-    [ ! -f "$dir/ci-$pr.head" ] || { heads && [ "$(cat "$dir/ci-$pr.head")" = "$tip" ]; }
+    [ -f "$dir/ci-$pr.head" ] || return 0
+    heads || { why=$(cat "$try"); return 1; }
+    [ "$(cat "$dir/ci-$pr.head")" = "$tip" ]
   }
   secs=${3:-270}
   for ((i = 0; ; i += 10)); do
     finished && break
-    [ "$i" -lt "$secs" ] || { rm -f "$try"; exit 3; }
+    [ "$i" -lt "$secs" ] || { rm -f "$try"; [ -z "$why" ] || echo "$why" >&2; exit 3; }
     sleep $((secs - i < 10 ? secs - i : 10))
   done
   rm -f "$try"
@@ -80,10 +93,10 @@ fi
 # 180 rounds of at least 10 s: waiting for the head to show up, or a look at checks still unfinished. It stays red
 # (124) until the current head's checks settle or one fails.
 watch() {
-  local head="" left running why i j waited
+  local left running why i j waited
   why="ci-watch: the checks on the PR's current head had not settled after 30 minutes"
   rc=124
-  heads || return 1
+  lookup || return 1
   for i in $(seq 180); do
     [ "$tip" = "$head" ] || { head=$tip; waited=0; }
     # Up to 3 minutes for the PR to show the head and a run to register on it, else gh reads an older head's checks.
@@ -91,7 +104,7 @@ watch() {
       ! { current && [ -n "$(gh run list --commit "$head" --limit 1 --json databaseId --jq '.[].databaseId' 2>>"$err")" ]; }; then
       waited=$((waited + 1))
       sleep 10
-      heads || return 1
+      lookup || return 1
       continue
     fi
     for j in $(seq 7); do
@@ -103,7 +116,7 @@ watch() {
       sleep 10
     done
     why=$(cat "$try")
-    heads || return 1
+    lookup || return 1
     if current; then
       [ "$rc" = 0 ] || break
       # Checks and runs that register after the first ones passed show up here.
@@ -112,7 +125,7 @@ watch() {
       rc=$?
       why=$(cat "$try")
       running=$(gh run list --commit "$head" --limit 100 --json status --jq '[.[] | select(.status != "completed")] | length' 2>>"$err")
-      heads || return 1
+      lookup || return 1
       if current; then
         [ "$rc" = 0 ] || [ "$rc" = 8 ] || break
         [ "$rc" = 0 ] && [ "$running" = 0 ] && break
@@ -122,15 +135,15 @@ watch() {
     why="ci-watch: the checks on the PR's current head had not settled after 30 minutes"
     sleep 10
   done
-  echo "$head" >"$dir/ci-$pr.head"
   [ -z "$why" ] || printf '%s\n' "$why" >>"$err"
   return "$rc"
 }
 
-rc=1
+head=""
 watch
 rc=$?
 rm -f "$try"
+[ -z "$head" ] || echo "$head" >"$dir/ci-$pr.head"
 echo "$rc" >"$exit_file"
 
 [ -n "$box" ] || exit 0
