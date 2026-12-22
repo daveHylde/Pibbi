@@ -299,8 +299,9 @@ the status line and goes again after a minute. A routine close goes to the statu
 
 ### The digest
 
-Every 30 minutes the board mails herr-nilsson one overview, written by code: `from tingfinn: digest since <time>`, with a
-line for each item of the board (sessions, `upcoming`, `waiting`; one issue is one item):
+Every 30 minutes the board looks, and mails herr-nilsson one overview when something stuck is due: written by code,
+`from tingfinn: digest since <time>` (when the last one was sent), with a line for each item of the board (sessions,
+`upcoming`, `waiting`; one issue is one item):
 
 - `Moved`: a commit, a PR's state, a session started or ended, an item added, moved to another list, answered or dropped,
   or a changed wait. Being busy is not moving.
@@ -309,7 +310,9 @@ line for each item of the board (sessions, `upcoming`, `waiting`; one issue is o
 - `At work or waiting`: what the rest waits on: CI, the train, a hold, a pause, the user, its `upcoming` entry.
 - `Mailed separately`: a problem above, named only.
 
-None is sent when nothing moved and nothing is due under `Did not move`. An item that stays there is told in full each
+Movement alone sends none: the next one lists every item that differs from what was last told (one that came and went in
+between, or changed back, is not listed). An item new to the board or just changed counts as `Did not move` once it has
+stood so since the look before. An item that stays there is told in full each
 time its standstill doubled (30 min, 1 h, 2 h, 4 h), then every 4 hours; a digest sent in between names it under `Still
 standing`. A digest has at most about 3,500 characters and says how many items it left out; those come next time. It waits
 while herr-nilsson is not running or the PRs are not read yet. What it compares against is in the watch file.

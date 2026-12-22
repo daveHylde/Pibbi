@@ -16,10 +16,11 @@ import (
 	"github.com/daveHylde/Pibbi/tingfinn/internal/sessions"
 )
 
-// The digest is the regular overview for herr-nilsson, written by code: what of
-// the board's items (sessions, upcoming, waiting) moved since the last
-// one, what did not, and what each waits on. Moving is a change code can see;
-// being busy is not. None is sent when nothing moved and nothing is stuck.
+// The digest is the overview for herr-nilsson, written by code: what of the
+// board's items (sessions, upcoming, waiting) moved since the last one sent,
+// what did not, and what each waits on. Moving is a change code can see; being
+// busy is not. One is sent only when something stuck is due to be told:
+// movement alone waits for it.
 
 const (
 	digestEvery = 30 * time.Minute
@@ -39,7 +40,8 @@ const (
 
 // digest is what the next digest compares against, kept in the watch file.
 type digest struct {
-	At    time.Time        `json:"at"`    // the last one, or when it was found needless
+	At    time.Time        `json:"at"`    // the last look: one was sent, or none was due
+	Sent  time.Time        `json:"sent"`  // the last one sent, else the first look
 	Items map[string]*item `json:"items"` // by itemKey
 }
 
@@ -140,6 +142,9 @@ func (m *Model) digest(d *nilsson.Doc, ps *prSet) tea.Cmd {
 		w.digest = &digest{At: now}
 	}
 	g := w.digest
+	if g.Sent.IsZero() {
+		g.Sent = g.At
+	}
 	if g.Items == nil {
 		g.Items = map[string]*item{}
 	}
@@ -154,7 +159,7 @@ func (m *Model) digest(d *nilsson.Doc, ps *prSet) tea.Cmd {
 		return nil
 	}
 
-	was, items := g.At, map[string]item{}
+	was, sent, items := g.At, g.Sent, map[string]item{}
 	for key, it := range g.Items {
 		items[key] = *it
 	}
@@ -163,6 +168,7 @@ func (m *Model) digest(d *nilsson.Doc, ps *prSet) tea.Cmd {
 	if text == "" {
 		return nil
 	}
+	g.Sent = now
 	_, tell := m.nilssonTeller()
 	return func() tea.Msg {
 		cx, cancel := ctx()
@@ -173,7 +179,7 @@ func (m *Model) digest(d *nilsson.Doc, ps *prSet) tea.Cmd {
 		}
 		return applyMsg(func(m *Model) tea.Cmd {
 			w := &m.watch
-			w.failed, w.digest.At = m.now(), was
+			w.failed, w.digest.At, w.digest.Sent = m.now(), was, sent
 			for key, old := range items {
 				if it := w.digest.Items[key]; it != nil {
 					it.Was, it.Told = old.Was, old.Told
@@ -249,9 +255,10 @@ func (it *item) due(now time.Time) bool {
 	return now.Sub(it.Since)+standSlack >= min(2*told, told+standMax)
 }
 
-// write is the digest at now, the one before it at last; "" when there is
-// nothing to tell. What it says moved is compared against from here on, and
-// what did not is noted as told; what did not fit comes next time.
+// write is the digest at now, the look before it at last; "" when nothing stuck
+// is due, and what moved is then kept for the next one. What it says moved is
+// compared against from here on, and what did not is noted as told; what did
+// not fit comes next time.
 func (g *digest) write(last, now time.Time) string {
 	keys := slices.SortedFunc(maps.Keys(g.Items), func(a, b string) int {
 		x, y := g.Items[a], g.Items[b]
@@ -280,21 +287,27 @@ func (g *digest) write(last, now time.Time) string {
 	}
 	var movers, rest []string
 	due := false
+	var still []string // not changed since the last look, moved or not
 	for _, key := range keys {
 		it := g.Items[key]
-		if it.Now.changes(it.Was) != "" {
+		moving := it.Now.changes(it.Was) != ""
+		if moving {
 			movers = append(movers, key)
-			continue
+			if !it.stuck || it.alert != "" || it.Since.After(last) {
+				continue
+			}
+		} else {
+			it.Was = it.Now
+			rest = append(rest, key)
 		}
-		it.Was = it.Now
-		rest = append(rest, key)
+		still = append(still, key)
 		due = due || it.stuck && it.alert == "" && it.due(now)
 	}
-	if len(movers) == 0 && !due {
+	if !due {
 		return ""
 	}
 	// The stuck ones get their room first.
-	for _, key := range rest {
+	for _, key := range still {
 		it := g.Items[key]
 		stood := stoodFor(now.Sub(it.Since))
 		switch {
@@ -312,7 +325,7 @@ func (g *digest) write(last, now time.Time) string {
 		it := g.Items[key]
 		change := it.Now.changes(it.Was)
 		line := "- " + it.Name + ": " + change
-		if it.why != "" && !strings.Contains(change, strings.TrimPrefix(it.why, "the user: ")) {
+		if it.why != "" && !slices.Contains(still, key) && !strings.Contains(change, strings.TrimPrefix(it.why, "the user: ")) {
 			line += " (" + it.why + ")"
 		}
 		if !fit(&moved, line) {
@@ -330,7 +343,7 @@ func (g *digest) write(last, now time.Time) string {
 		}
 	}
 
-	lines := []string{"from tingfinn: digest since " + clockTime(last)}
+	lines := []string{"from tingfinn: digest since " + clockTime(g.Sent)}
 	section := func(head string, list []string) {
 		if len(list) > 0 {
 			lines = append(append(lines, head), list...)
