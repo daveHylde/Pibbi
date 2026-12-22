@@ -86,7 +86,7 @@ export interface ProfileCommandApi extends ProfileApplyApi {
 /** The host surface this extension registers. */
 export interface ProfilePi extends ProfileCommandApi {
 	on(event: "session_start", handler: (event: { reason?: string }, ctx: ApplyContext) => void | Promise<void>): void;
-	on(event: "tool_call", handler: (event: { toolName: string; input: unknown }) => void): void;
+	on(event: "tool_call", handler: (event: { toolName: string; input: unknown }) => void): void; // coverage-ignore: type only
 }
 
 export interface ApplyResult {
