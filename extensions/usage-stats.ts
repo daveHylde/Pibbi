@@ -107,7 +107,7 @@ function detailOf(input: unknown): string {
 }
 
 /** The end of a failing result's text, where the reason usually is: masked, one-spaced, then cut. */
-function errorReason(content: unknown): string {
+export function errorReason(content: unknown): string {
 	if (!Array.isArray(content)) return "";
 	const text = content.map((c) => (typeof c?.text === "string" ? c.text : "")).join("\n");
 	return oneLine(mask(text)).slice(-MAX_DETAIL_CHARS).trim();

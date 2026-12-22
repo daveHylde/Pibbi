@@ -329,6 +329,14 @@ test("a tool_error line's error is the end of the failing result, masked before 
 	assert.equal("error" in lines[3], false);
 });
 
+test("a tool_error line's error stays quick on a long unbroken output, and still masks a secret after it", async () => {
+	const { errorReason } = await import("../extensions/usage-stats.ts");
+	const started = performance.now();
+	const error = errorReason([{ type: "text", text: `${"a".repeat(200_000)}_TOKEN=hunter2 failed` }]);
+	assert.ok(performance.now() - started < 1000, "one failed call must not hold up the session");
+	assert.equal(error, "***TOKEN=*** failed");
+});
+
 test("a tool_error detail leaves out a leading environment prefix", () => {
 	const cases: Array<[string, string]> = [
 		["export RTK_DB_PATH='/tmp/x/history.db'; cd /repo && make", "cd /repo && make"],
