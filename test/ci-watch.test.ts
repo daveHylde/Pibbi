@@ -23,7 +23,7 @@ const HINT = `hint: if you need to wait for this pull request to be reviewed, me
 /**
  * A fake gh for ci-watch.sh in the temp dir $FAKE. Each file there lists what successive calls answer, one per line, the
  * last repeating: `answers` (`gh pr checks --watch`), `snapshot` (`gh pr checks` without --watch), `seen` (the PR's head
- * SHA, `err` a failed `gh pr view`), `tip` (its branch's head, `err` a failed ref lookup), `running` (how many of the
+ * SHA, `err` a failed `gh pr view`, `mute` one with no error), `tip` (its branch's head, `err` a failed ref lookup), `running` (how many of the
  * head's runs are unfinished). `restarts`: a new watch drops the old result during the head lookup. `state` and `fork` go through the script's own --jq. Each call takes `takes` seconds of
  * the fake clock, cut off at the limit the fake timeout set.
  */
@@ -53,6 +53,7 @@ case "$1 $2" in
     [ ! -f "$FAKE/restarts" ] || rm -f "$FAKE/ci-7.exit" "$FAKE/ci-7.head"
     [ ! -f "$FAKE/noHead" ] || { echo "GraphQL: Could not resolve to a PullRequest" >&2; exit 1; }
     sha=$(next seen)
+    [ "$sha" != mute ] || exit 1
     [ "$sha" != err ] || { echo "error connecting to api.github.com" >&2; exit 1; }
     case "$*" in
       *headRefName*)
@@ -242,7 +243,8 @@ test("ci-watch.sh --wait never accepts a green result with no head: nothing says
 });
 
 test("ci-watch.sh --wait drops a result a new watch clears while the head is looked up, the same head's too", () => {
-	for (const files of [{ "ci-7.exit": "0\n", "ci-7.head": "abc123\n" }, { "ci-7.exit": "1\n", "ci-7.head": "abc123\n" }, { "ci-7.exit": "1\n" }]) {
+	const lefts: Record<string, string>[] = [{ "ci-7.exit": "0\n", "ci-7.head": "abc123\n" }, { "ci-7.exit": "1\n", "ci-7.head": "abc123\n" }, { "ci-7.exit": "1\n" }];
+	for (const files of lefts) {
 		const r = checkIn({ ...files, restarts: "" }, "30");
 		assert.deepEqual([r.status, r.out, r.errOut], [3, "", ""], JSON.stringify(files));
 	}
@@ -269,6 +271,7 @@ test("ci-watch.sh --wait never accepts a result while the head lookup fails, and
 	for (const [files, error] of [
 		[{ tip: "err\n" }, /HTTP 404/],
 		[{ seen: "err\n" }, /error connecting to api\.github\.com/],
+		[{ seen: "mute\n" }, /^ci-watch: the head lookup failed\n$/],
 	] as const) {
 		const r = checkIn({ ...left, ...files }, "30");
 		assert.deepEqual(brief(r), { status: 3, out: "", slept: 30 });
