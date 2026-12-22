@@ -1114,7 +1114,6 @@ var nixShellModule = developmentModule({
   format: "via [$symbol$state( \\($name\\))]($style) ",
   symbol: "\uF313 ",
   style: "bold blue",
-  // No unknown_msg: unknown shells require unsupported heuristic discovery from PATH.
   options: {
     pure_msg: { kind: "string", default: "pure" },
     impure_msg: { kind: "string", default: "impure" }
@@ -1168,7 +1167,6 @@ var directoryModule = defineModule({
     home_symbol: { kind: "string", default: "~" },
     use_os_path_sep: { kind: "boolean", default: true },
     use_logical_path: { kind: "boolean", default: true },
-    // Empty is an inheritance sentinel, not an implicit second active format.
     repo_root_format: { kind: "string", default: "", allowEmpty: true },
     read_only: { kind: "string", default: "\u{1F512}", allowEmpty: true },
     substitutions: { kind: "substitutions", default: {} }
@@ -1496,16 +1494,12 @@ var gitBranchModule = defineModule({
     disabled: false
   },
   options: {
-    // Starship uses i64::MAX as its effective no-truncation default. Zero is the
-    // equivalent stable TOML representation in pi-starship's bounded integer schema.
     truncation_length: { kind: "integer", default: 0, minimum: 0, maximum: 1e6 },
     truncation_symbol: { kind: "string", default: "\u2026" },
     only_attached: { kind: "boolean", default: false },
-    // Pi formats historically expose both remote fields even for equal branches.
     always_show_remote: { kind: "boolean", default: true },
     ignore_branches: { kind: "string-array", default: [] },
     ignore_remotes: { kind: "string-array", default: [] },
-    // The existing status collector does not expose bare repositories.
     ignore_bare_repo: { kind: "boolean", default: true }
   },
   values: ({ runtime, options }) => {
@@ -2028,7 +2022,6 @@ function languageModule(definition) {
       disabled: false
     },
     ...definition.requirementStyle ? {
-      // Opt in to requirement styling without changing existing output or symbol-only work.
       styleDefaults: { not_capable_style: "none" },
       fallbackStyle: true,
       resolveStyleVariables: ({ runtime, style, styles }) => ({
@@ -2317,7 +2310,6 @@ function formatClockTime(now, options) {
     "%P": period.toLowerCase(),
     "%R": `${hours}:${minutes}`,
     "%T": `${hours}:${minutes}:${seconds}`,
-    // Jiff's %r uses an unpadded 12-hour value.
     "%r": `${hour12}:${minutes}:${seconds} ${period}`,
     "%Y": parts.year.toString().padStart(4, "0"),
     "%m": pad(parts.month),
@@ -2526,7 +2518,6 @@ var MODULE_IMPLEMENTATIONS = [
   timeModule,
   turnModule,
   fillModule,
-  // Keep arbitrary third-party statuses after the native modules.
   extensionStatusModule
 ];
 var MODULE_DESCRIPTIONS = {
