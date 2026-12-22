@@ -6,8 +6,9 @@
 - Next: merge `490-verify-issue-repo`, draft PR (`Closes #490`), `verify_gate`, CI, ready gate
 - Open decisions: none
 - Order (herr-nilsson): the verify gate can pass without reviewing (#517). Before the ready gate, compare what its reviewers got with `git diff --shortstat origin/main...HEAD`; "no changes" or a smaller diff: start the reviewers by hand on the whole diff and fix their findings
-- Order (herr-nilsson): outside `heavy` only the changed test files, one run at a time, `--test-concurrency=2`; full runs only through `heavy`
+- Order: every test run, a single file too, goes through `heavy`, one at a time, `--test-concurrency=4`; only typecheck and lint run bare
+- Paused by herr-nilsson (machine overload): start nothing until its `resume:` mail
 
 ## State
 
-- In progress: #490 (implementer in `490-verify-issue-repo`)
+- In progress: #490 (built and checked on `490-verify-issue-repo`, not merged yet)
