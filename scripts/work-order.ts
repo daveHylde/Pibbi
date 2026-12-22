@@ -7,6 +7,7 @@
  *   work-order.ts [order] [--repo <owner/name>] [--json]
  *   work-order.ts next <issue> [--repo <owner/name>]        puts it first until it starts; refused once started
  *   work-order.ts unnext <issue> [--repo <owner/name>]
+ *   work-order.ts pause [--repo <owner/name>]               "paused: <why>" under a pause line, else nothing; reads no GitHub
  *
  * The repo is the checkout's origin unless named. Marks are in ${XDG_STATE_HOME:-~/.local/state}/pibbi/next.json;
  * holds and the pause are the `- hold-spec:` and `- pause:` lines of herr-nilsson's standing orders. Work that needs a
@@ -62,6 +63,8 @@ export type Item = {
 	/** The counted Priority; null without one, or in a repo without the field. */
 	priority: Priority | null;
 	started: boolean;
+	/** How many open tickets a spec has here; 0 for work of its own. */
+	tickets: number;
 	/** How many open issues it unblocks, directly or through others. */
 	unblocks: number;
 	/** When it was marked next. */
@@ -70,7 +73,8 @@ export type Item = {
 	/** In line: why it stands there. Waiting: what it waits for. */
 	reason: string;
 };
-export type WorkOrder = { order: Item[]; waiting: Item[]; circles: number[][] };
+/** `prioritized`: every open issue with a counted Priority, its own or an inherited one. */
+export type WorkOrder = { order: Item[]; waiting: Item[]; circles: number[][]; prioritized: number[] };
 
 export const limitText = ({ used, limit }: { used: number; limit: number }) => `limit on unfinished specs (${used} of ${limit})`;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -166,7 +170,7 @@ export function orderWork(input: WorkInput): WorkOrder {
 		const unblocks = [...reach(blocks, group)].filter((m) => !group.includes(m)).length;
 		const next = issue.started ? null : (marks.find((m) => m.issue === n && same(m.repo, repo))?.at ?? null);
 		const priority = priorityField ? (PRIORITIES[rank] ?? null) : null;
-		const item = { number: n, title: issue.title, priority, started: issue.started, unblocks, next, createdAt: issue.createdAt };
+		const item = { number: n, title: issue.title, priority, started: issue.started, tickets: group.filter((m) => m !== n).length, unblocks, next, createdAt: issue.createdAt };
 
 		const why: string[] = [];
 		if (pause !== null) why.push(`paused: ${pause}`);
@@ -207,7 +211,8 @@ export function orderWork(input: WorkInput): WorkOrder {
 		order.push({ ...item, reason: place.filter(Boolean).join(" · ") });
 	}
 
-	return { order: order.sort(inOrder), waiting: waiting.sort(inOrder), circles };
+	const prioritized = [...counted].filter(([, c]) => c.rank < NONE).map(([n]) => n);
+	return { order: order.sort(inOrder), waiting: waiting.sort(inOrder), circles, prioritized };
 }
 
 export type Rank = Pick<Item, "number" | "priority" | "started" | "unblocks" | "next" | "createdAt">;
@@ -427,14 +432,17 @@ export function main(args: string[]): number {
 	const json = rest.includes("--json");
 	const [command = "order", target, ...extra] = rest.filter((a) => a !== "--json");
 	const issue = Number(/^#?([1-9]\d*)$/.exec(target ?? "")?.[1]);
-	const usable = command === "order" ? target === undefined : (command === "next" || command === "unnext") && issue > 0 && !json;
+	const usable = command === "order" ? target === undefined : command === "pause" ? target === undefined && !json : (command === "next" || command === "unnext") && issue > 0 && !json;
 	if (!usable || extra.length || (at >= 0 && !/^[\w.-]+\/[\w.-]+$/.test(named ?? ""))) {
-		console.error("usage: work-order.ts [order] [--json] | next <issue> | unnext <issue>, each with [--repo <owner/name>]");
+		console.error("usage: work-order.ts [order] [--json] | next <issue> | unnext <issue> | pause, each with [--repo <owner/name>]");
 		return 2;
 	}
 	try {
 		const repo = named ?? originRepo();
-		if (command === "next") {
+		if (command === "pause") {
+			const { pause } = readOrders(repo);
+			if (pause !== null) console.log(`paused: ${pause}`);
+		} else if (command === "next") {
 			if (readStarted(repo).has(issue)) throw new Error(`#${issue} of ${repo} has started: a next mark ends when work starts`);
 			addMark(marksFile(), repo, issue, new Date());
 			console.log(`#${issue} of ${repo} is next`);

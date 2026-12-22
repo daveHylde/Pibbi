@@ -467,7 +467,7 @@ test("dispatch.sh restarts another repo's session in that repo's checkout, judge
 	const o = org();
 	const other = path.join(o.T, "tools");
 	const kid = { name: "spec12-tools-owner", role: "implementation", issue: 12, repo: "o/tools", title: "Stale lock", state: "working" };
-	o.set({ kids: [kid] });
+	o.set({ kids: [kid], owners: {} });
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(o.started(), [], "no checkout of o/tools");
 	assert.match(o.inbox().join(), /could not start spec12-tools-owner .*no checkout of o\/tools/);

@@ -1,74 +1,80 @@
 #!/bin/bash
-# dispatch.sh: the dispatcher. Starts the work on herr-nilsson's `plan` while the machine has room, restarts
+# dispatch.sh: the dispatcher. Starts the work of the calculated order while this machine has free slots, restarts
 # dead implementation sessions, adds open issues to the project board, starts the daily Priority card and runs the
 # automatic retro. No LLM of its own: tingfinn runs it as a child (`--dispatch`).
 #
 #   dispatch.sh --notify <herr-nilsson agent> --decisions <file> --sessions <file> [--project <n>] [--interval <s>] [--once]
+#   dispatch.sh --list | --approve [--sessions <file>]
 #
 # Run it from the repo's checkout (new tabs open there). Each round (every --interval seconds, default 60; --once runs
 # one round and exits 0, 1 when herdr, gh or a board file could not be read):
 #   - The sessions file is brought up to date: each implementation session gets its spec branch (`spec/<n>-…`) and PR,
 #     and the PR goes into `owners` (an entry there already stays), so the merge train still tells it once it is dropped.
-#     One whose agent is gone is dropped when its PR merged or closed or, with no spec PR, its issue is off `plan`
-#     (herr-nilsson cancels a session by dropping its item from `plan`); a herdr agent `grill-<slug>` in the repo's
-#     workspace (a spec session herr-nilsson started) is listed with `role: "spec"` while it lives.
-#   - At most one start, while capacity.sh says go: first an implementation session whose agent is gone and that was
-#     not dropped (its old tab, by its `tab` label, closed; then restarted under the same name; it resumes from
-#     RESUME.md), else the first `plan` item whose issue (its last `(#<n>)`) has no session, no merged `spec/<n>-…` PR, a
-#     Priority (below) and no open issue blocking it (its `blocked_by` dependencies; unreadable, it waits). A start is a
-#     tab in the repo's workspace labelled `#<n> <short>` (the plan item's `short`, else the first 3 words of its title,
-#     else of the session's; the session's `tab` is set to it), `herdr agent start spec<n>-owner` in it and the kickoff
-#     prompt; the session first reads herr-nilsson's standing orders (<owner_repo>.orders.md beside the decisions file),
-#     if any, then claims its own inbox, spec<n>-owner. A `plan` entry whose `item` is not a string is
-#     skipped.
-#   - An issue's Priority is its issue field Priority, else the Priority field of its item on the board (below). In a repo
-#     with either field, a plan item starts only with a Priority on its issue, else on its parent spec's (one query a
-#     round, for all items that could start); a restart needs none. Items without one are
-#     mailed to herr-nilsson once (kept in <owner_repo>.unprioritized.json beside the decisions file), and again only
-#     if they had one and lost it. A Priority it cannot read (the board or the item on it too) is
-#     not unset: it holds the item for the round, logged, not mailed.
-#   - A `- hold-spec: #<n> <why>` line in the standing orders keeps that plan item from starting; a restart is not held.
-#   - A failed start is mailed to herr-nilsson, and the item stays on `plan`, retried after DISPATCH_RETRY_S (600).
+#     One whose agent is gone is dropped when its PR merged or closed or, with no spec PR, its issue is closed; a herdr
+#     agent `grill-<slug>` in the repo's workspace (a spec session herr-nilsson started) is listed with `role: "spec"`
+#     while it lives.
+#   - Restarts come first: each implementation session whose agent is gone and that was not dropped is restarted under
+#     the same name (its old tab, by its `tab` label, closed first; it resumes from RESUME.md), whatever the slots,
+#     pause or approval say: its work has started. One with no spec PR whose issue is labelled on-hold, or cannot be
+#     read, is kept and waits.
+#   - Then new work, all of it that has a slot: `slots.ts order` says what may start and in which order (Priority,
+#     blockers, on-hold, locks, pause and hold-spec lines, the limit on unfinished specs: its rules, none here). Of that,
+#     each unstarted issue with no session, no agent spec<n>-owner and no merged `spec/<n>-…` PR starts while an agent
+#     slot is free, the round's own starts counted. A spec (it has open tickets; they are never started themselves) also
+#     takes a spec slot (`slots.ts claim spec`, given back when the start fails); a ticket of its own takes none.
+#   - A start is a tab in the repo's workspace labelled `#<n> <short>` (the first 3 words of its title; the session's
+#     `tab` is set to it), `herdr agent start spec<n>-owner` in it and the kickoff prompt; the session first reads
+#     herr-nilsson's standing orders (<owner_repo>.orders.md beside the decisions file), if any, then claims its own
+#     inbox, spec<n>-owner. The round's starts run side by side. A failed one is mailed to herr-nilsson and retried
+#     after DISPATCH_RETRY_S (600).
+#   - Nothing new starts from the order until David has approved the repo's start list (below); herr-nilsson is mailed
+#     that once. The Priority card and the retro need no approval.
 #   - After that, the open issues (never PRs) are read in one paginated query. At most 10 a round not yet on the
 #     board tingfinn shows (--project, which tingfinn passes on, else the repo's lowest-numbered open linked project;
 #     none, nothing is added) are added. A failed add is logged, ends the round's adding and is retried after
 #     DISPATCH_RETRY_S. No Priority is ever set.
 #   - Once a day, from the decisions file's `priority_at` (HH:MM local; unset or unreadable, 10:00) on, in a repo with
-#     a Priority field (on its issues or its board): the open issues without their own or their parent's Priority go to one card session,
-#     ask-priorities-<repo> in a tab `ask priorities` (priority-card.md), listed in the sessions file. It is that
-#     round's one start, needs capacity.sh's go and waits while the last card session lives; none missing, no session
-#     that day. An issue whose Priority it cannot read is logged and keeps the day open: the card goes out for the
-#     others, and a later one that day for those it then reads as missing. The day and the issues are in
+#     a Priority field (on its issues or its board): the open issues without their own or an inherited Priority (the
+#     parent's, or that of what they block) go to one card session, ask-priorities-<repo> in a tab `ask priorities`
+#     (priority-card.md), listed in the sessions file. It needs a free agent slot and no pause line, and waits while the
+#     last card session lives; none missing, no session that day. An issue's Priority is its issue field Priority, else
+#     the Priority field of its item on the board; one it cannot read is logged and keeps the day open: the card goes
+#     out for the others, and a later one that day for those it then reads as missing. The day and the issues are in
 #     <owner_repo>.priority-card.json beside the decisions file.
-#   - A `plan` item `(#<n> in <owner/name>)` is another repo's: its Priority (on that repo's own board, not --project's), blockers and
-#     spec PR are read there, its session spec<n>-<name>-owner starts in that repo's checkout under ~/repos (none: mailed, retried) and carries
-#     `repo` in the sessions file.
+#   - A session of another repo (`repo` in the sessions file) has its issue and spec PR read there and restarts in that
+#     repo's checkout under ~/repos (none: mailed, retried). New work of another repo is its own dispatcher's.
 #   - The automatic retro (scripts/retro-check.ts, state in <owner_repo>.retro.json beside the decisions file): each
-#     round asks it, without a model, what is due. `run` starts it in the background while capacity.sh says go; `card`
-#     starts ask-retro-<repo> in a tab `ask retro` (retro-card.md) as that round's one start. Before that it has the
-#     script measure each accepted change whose PR merged seven days ago (`measure`).
+#     round asks it, without a model, what is due. `run` starts it in the background with a free agent slot and no
+#     pause; `card` starts ask-retro-<repo> in a tab `ask retro` (retro-card.md) on the same terms. Before that it has
+#     the script measure each accepted change whose PR merged seven days ago (`measure`).
 # It is the only writer of the sessions file (schema: tingfinn/README.md, The board files), rewritten whole (a temp
 # file, then mv) only when it changed. It never writes the decisions file.
 #
+# The start list and its approval, both run in the repo's checkout:
+#   dispatch.sh --list      prints what would start now, in order, with the reason for each place; starts nothing
+#   dispatch.sh --approve   prints it and records David's approval of the repo, kept in <owner_repo>.start-approved
+#                           in the state folder with the list he approved; deleting that file takes it back
+# Only David decides to approve. Both exit 1 when the list cannot be read, --approve also under a pause line.
+#
 # The repo's workspace is the one <herr-nilsson agent> runs in, else the one labelled with the repo's name (the agent
-# name without `herr-nilsson-`). State (the lock, failed starts) is in
+# name without `herr-nilsson-`). State (the lock, failed starts, approvals) is in
 # ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/dispatch/. Exit 2: bad arguments; exit 3: another dispatcher runs for
-# the same herr-nilsson. Test seams: herdr and gh come from PATH; DISPATCH_CAPACITY names the capacity script (default:
-# the sibling capacity.sh), DISPATCH_RETRO the retro script (default: scripts/retro-check.ts); DISPATCH_NOW is the clock, in epoch seconds.
+# the same herr-nilsson. Test seams: herdr and gh come from PATH; DISPATCH_RETRO names the retro script (default:
+# scripts/retro-check.ts); DISPATCH_NOW is the clock, in epoch seconds.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-capacity=${DISPATCH_CAPACITY:-$here/capacity.sh}
 mail=$here/mail.sh
+slots=$here/../../../scripts/slots.ts
 retro=${DISPATCH_RETRO:-$here/../../../scripts/retro-check.ts}
 retry=${DISPATCH_RETRY_S:-600}
 
 usage() {
-  sed -n '6p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '6,7p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
-notify='' decisions='' sessions='' project='' interval=60 once=0
+notify='' decisions='' sessions='' project='' interval=60 once=0 mode=
 while [ $# -gt 0 ]; do
   case $1 in
     --notify | --decisions | --sessions | --project | --interval)
@@ -83,20 +89,22 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     --once) once=1 && shift ;;
+    --list | --approve) mode=${1#--} && shift ;;
     *) usage ;;
   esac
 done
-[ -n "$notify" ] && [ -n "$decisions" ] && [ -n "$sessions" ] || usage
+[ -n "$mode" ] || { [ -n "$notify" ] && [ -n "$decisions" ] && [ -n "$sessions" ]; } || usage
 [[ $interval =~ ^[1-9][0-9]*$ ]] || usage
 [[ $project =~ ^([1-9][0-9]*)?$ ]] || usage
 
 state="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/dispatch"
 mkdir -p "$state" || exit 2
-exec 9>"$state/$notify.lock"
-flock -n 9 || { echo "dispatch: another dispatcher runs for $notify" >&2; exit 3; }
+if [ -z "$mode" ]; then
+  exec 9>"$state/$notify.lock"
+  flock -n 9 || { echo "dispatch: another dispatcher runs for $notify" >&2; exit 3; }
+fi
 failed=$state/$notify.failed # "<n> <epoch>" per failed start
 checkout=$PWD
-unprioritized=${decisions%.decisions.json}.unprioritized.json # the issues mailed as having no Priority
 addfailed=$state/$notify.add-failed # "<n> <epoch>" per failed add to the project board
 card=${decisions%.decisions.json}.priority-card.json # the day of the last Priority card, and its issues
 card_agent=ask-priorities-${notify#herr-nilsson-}
@@ -174,78 +182,86 @@ start() { # start NAME WS LABEL PROMPT WHAT [DIR]: tab LABEL, agent NAME and PRO
   say "started $name $what"
 }
 
-unblocked() { # unblocked BOARD: the first of BOARD's plan items whose issue has no open blocker; logs why it skips one
-  local item n repo base out open what
-  while read -r item; do
-    n=$(jq -r '.issue' <<<"$item") repo=$(jq -r '.repo // empty' <<<"$item")
-    what=$repo#$n base=$repo
-    [ -n "$base" ] || base='{owner}/{repo}'
-    if ! out=$(gh api "repos/$base/issues/$n/dependencies/blocked_by?per_page=100" 2>&1) \
-      || ! open=$(jq -er '[.[] | select(.state == "open") | "#\(.number)"] | join(", ")' <<<"$out" 2>/dev/null); then
-      say "could not read the blockers of $what: $out" >&2
-    elif [ -n "$open" ]; then
-      say "$what waits: blocked by $open" >&2
-    else
-      printf '%s\n' "$item"
-      return
-    fi
-  done < <(jq -c '.plan[]' <<<"$1")
+free_agents() { # the machine's free agent slots; 0 when they cannot be read
+  local out
+  out=$("$slots" status --json 2>&1) && jq -er '.agent | [.total - .used, 0] | max' <<<"$out" 2>/dev/null && return
+  say "could not read the slots: $out" >&2
+  echo 0
 }
 
-priorities() { # priorities BOARD [REPO]: {"<n>": "set"|"unset"|"unread"} for BOARD's plan items of this repo, or of REPO
-  # (keys "<REPO>#<n>"), in one query; logs what it cannot read
-  local query out res repo=${2:-} owner='{owner}' name='{repo}' board picked=$project
-  [ -z "$repo" ] || owner=${repo%/*} name=${repo#*/} picked='' # --project is this repo's
-  board=$(jq -c --arg r "$repo" '.plan |= map(select((.repo // "") == $r))' <<<"$1")
-  query=$(jq -r --arg fields "$board_fields" --arg picked "$picked" '"query($owner:String!,$name:String!){repository(owner:$owner,name:$name){"
-    + "issueFields(first:50){nodes{... on IssueFieldSingleSelect{name}}} "
-    + "projectsV2(first:20,orderBy:{field:NUMBER,direction:ASC}){nodes{id number closed \($fields)}} "
-    + (if $picked == "" then "" else "picked:projectV2(number:\($picked)){id \($fields)} " end)
-    + ([.plan[].issue] | unique | map("i\(.):issue(number:\(.)){...v parent{...v}}") | join(" "))
-    + "}} "' <<<"$board")$priority_fragment || return 1
-  # gh exits 1 on any GraphQL error, with the rest of the answer still on stdout: an issue it did answer for counts.
-  out=$(gh api graphql -F owner="$owner" -F name="$name" -f query="$query" 2>"$state/$notify.gh-err")
-  if ! res=$(jq -ce --argjson board "$board" --arg repo_id "${repo:+$repo#}" --arg picked "$picked" "$priority_jq"'
-    (.errors // []) as $errors | .data.repository as $repo
-    | if ($repo.issueFields.nodes | type) != "array" or any($errors[]; (.path[1]? // "issueFields") == "issueFields") then empty else
-      any($repo.issueFields.nodes[]; .name == "Priority") as $field
-      | ($repo | board($picked)) as $b
-      | [$board.plan[].issue] | unique | map(. as $n | "i\($n)" as $a | {key: "\($repo_id)\($n)", value:
-          (if ($field | not) and $b == null then "set"
-           elif $repo[$a] == null then "unread"
-           else ($repo[$a] | priority($b)) as $p
-             | if $p != "set" and any($errors[]; .path[1]? == $a) then "unread" else $p end
-           end)}) | from_entries
-    end' <<<"$out" 2>/dev/null); then
-    say "could not read the Priority of the plan's issues: $(cat "$state/$notify.gh-err") $out" >&2
+may_start() { # a session outside the order (a card, the retro): no pause line, and a free agent slot
+  local paused
+  paused=$(cd "$checkout" && "$slots" pause 2>&1) || { say "could not read the pause: $paused"; return 1; }
+  [ -z "$paused" ] || return 1
+  [ -n "$free" ] || free=$(free_agents)
+  [ "$free" -gt 0 ]
+}
+
+read_order() { # sets ordered to `slots.ts order --json` of this repo, read once a round
+  local out
+  [ -z "$ordered" ] || return 0
+  [ "$order_failed" = 0 ] || return 1
+  if out=$(cd "$checkout" && "$slots" order --json 2>"$state/${notify:-list}.order-err") && jq -e '.order' <<<"$out" >/dev/null 2>&1; then
+    ordered=$out
+  else
+    order_failed=1
+    say "could not read the order: $(cat "$state/${notify:-list}.order-err")"
     return 1
   fi
-  jq -r --argjson res "$res" 'def why($n): [.errors[]? | select(.path[1]? == "i\($n)") | .message] | join("; ")
-      | if . == "" then "the project board, or the issue\u0027s item on it, could not be read" else . end;
-    . as $out | $res | to_entries[] | select(.value == "unread") | .key as $k | "\($k) \($out | why($k | sub(".*#"; "")))"' <<<"$out" |
-    while read -r n why; do
-      case $n in *'#'*) ;; *) n="#$n" ;; esac
-      say "could not read the Priority of $n: $why" >&2
-    done
-  printf '%s\n' "$res"
 }
 
-ask_priorities() { # ask_priorities PRIORITIES: mails the items newly without a Priority; one that got one is forgotten
-  local mailed new kept
-  mailed=$(jq -c . "$unprioritized" 2>/dev/null) || mailed='[]'
-  [ -n "$mailed" ] || mailed='[]'
-  new=$(jq -c --argjson mailed "$mailed" '[to_entries[] | select(.value == "unset") | .key | tonumber? // .] - $mailed' <<<"$1")
-  kept=$(jq -c --argjson mailed "$mailed" '. as $p | $mailed | map(select($p["\(.)"] != "set"))' <<<"$1")
-  if [ "$new" != "[]" ] && tell "$(jq -r 'map(if type == "number" then "#\(.)" else . end) | join(", ")' <<<"$new") not started: no Priority, its own or its parent spec's. The user sets it, in the daily Priority card or on the board, and the next round starts it"; then
-    kept=$(jq -c --argjson new "$new" '. + $new' <<<"$kept")
-  fi
-  if [ "$kept" != "$mailed" ]; then
-    printf '%s\n' "$kept" >"$unprioritized.tmp.$$" && mv "$unprioritized.tmp.$$" "$unprioritized" || say "could not write $unprioritized"
-  fi
+# Of the order, what has no session yet: unstarted, not listed, no live agent of its name, no merged spec PR.
+candidates() { # candidates SESSIONS LIVE PRS: the order's items the dispatcher would start, as an array
+  jq -c --argjson ses "$1" --argjson live "$2" --argjson prs "$3" '
+    [($ses // {}).kids // [] | .[] | select(.role == "implementation" and (.repo | not)) | .issue] as $listed
+    | [.order[] | select(.started | not) | . as $i
+       | select($i.number | IN($listed[]) | not)
+       | select("spec\($i.number)-owner" | IN($live[]) | not)
+       | select(any($prs[]; .state == "MERGED" and (.headRefName | startswith("spec/\($i.number)-"))) | not)]' <<<"$ordered"
 }
+
+approval_file() { printf '%s/%s.start-approved' "$state" "${1/\//_}"; } # approval_file OWNER/REPO
+
+start_list() { # start_list list|approve: the start list of the checkout's repo, and David's approval of it
+  local paused repo ses='null' live='[]' prs out file text
+  paused=$(cd "$checkout" && "$slots" pause) || return 1
+  read_order || return 1
+  repo=$(jq -r '.repo' <<<"$ordered")
+  [ -n "$sessions" ] || sessions=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo/\//_}.sessions.json
+  [ ! -e "$sessions" ] || ses=$(jq -c . "$sessions") || return 1
+  out=$(herdr agent list 2>/dev/null) && live=$(jq -c '[.result.agents[] | .name // empty]' <<<"$out" 2>/dev/null) || live='[]'
+  prs=$(cd "$checkout" && gh pr list --state all --limit 200 --json number,headRefName,state) || return 1
+  text=$(candidates "$ses" "$live" "$prs" | jq -r --arg repo "$repo" '
+    if length == 0 then "nothing is ready to start in \($repo)"
+    else "What the dispatcher would start in \($repo), in this order, as agent slots (and for a spec, spec slots) are free:",
+      (to_entries[] | .value as $i
+       | " \(.key + 1). #\($i.number) \($i.title) (\(if $i.tickets > 0 then "spec, \($i.tickets) open ticket\(if $i.tickets > 1 then "s" else "" end)"
+         else "ticket of its own" end)) — \($i.reason)")
+    end') || return 1
+  printf '%s\n' "$text"
+  [ -z "$paused" ] || echo "The repo is $paused (standing orders): the order lists nothing while it is."
+  file=$(approval_file "$repo")
+  if [ "$1" = list ]; then
+    if [ -e "$file" ]; then echo "$(head -n 1 "$file"), kept in $file"; else echo "Not approved. Approve with: $here/dispatch.sh --approve"; fi
+    return 0
+  fi
+  if [ -n "$paused" ]; then
+    echo "dispatch: not approved: remove the pause line to see the list first" >&2
+    return 1
+  fi
+  printf 'Approved %s\n%s\n' "$(date -u +%FT%TZ)" "$text" >"$file" || return 1
+  echo "Approved: the dispatcher starts work in $repo from its next round. To take it back, delete $file"
+}
+
+if [ -n "$mode" ]; then
+  ordered='' order_failed=0
+  start_list "$mode"
+  exit
+fi
 
 round() {
-  local tabs prs dec ses recent board unknown n name kind title label new item prio repo other others dir key
+  local tabs prs dec ses recent board n name title label new repo other others dir key id states live out
+  local starts=() pids=() claimed i item candidates rc
   agents=$(herdr agent list 2>&1) || { say "herdr agent list: $agents"; return 1; }
   ws=$(jq -r --arg n "$notify" '[.result.agents[] | select(.name == $n) | .workspace_id][0] // empty' <<<"$agents") || return 1
   if [ -z "$ws" ]; then
@@ -263,43 +279,51 @@ round() {
   ses=$(jq -c 'if .version == 1 then . else error("sessions file: schema version \(.version)") end' "$sessions" 2>&1) ||
     { [ -e "$sessions" ] && { say "$ses"; return 1; }; ses=''; }
   recent=$(recently_failed "$failed" | jq -R . | jq -sc .)
-  # The PRs of the other repos the plan's items `(#<n> in <owner/name>)` and sessions are in.
+  # The PRs of the other repos the sessions are in.
   others='{}'
-  for repo in $(jq -rn --argjson dec "$dec" --argjson ses "${ses:-null}" '
-    [(($dec.plan // [])[] | objects | .item | strings | scan("\\(#[0-9]+ in ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)")[0]),
-     (($ses // {}).kids // [] | .[].repo // empty)] | unique - [$dec.repo] | .[]'); do
+  for repo in $(jq -rn --argjson ses "${ses:-null}" --argjson dec "$dec" '[($ses // {}).kids // [] | .[].repo // empty] | unique - [$dec.repo] | .[]'); do
     other=$(gh pr list -R "$repo" --state all --limit 200 --json number,headRefName,state 2>&1) || { say "gh pr list -R $repo: $other"; return 1; }
     others=$(jq -c --arg r "$repo" --argjson p "$other" '.[$r] = $p' <<<"$others") || return 1
   done
 
-  # The board as this round sees it: the kids brought up to date, who is unknown, and the one start it may make.
-  board=$(jq -n -c --argjson agents "$agents" --argjson tabs "$tabs" --argjson prs "$prs" --argjson dec "$dec" \
-    --argjson ses "${ses:-null}" --argjson recent "$recent" --argjson others "$others" --arg ws "$ws" --arg notify "$notify" '
+  # The issues of the dead implementation sessions: a closed one ends its session, an on-hold one keeps it waiting.
+  live=$(jq -c '[.result.agents[] | .name // empty]' <<<"$agents") || return 1
+  states='{}'
+  while read -r n repo name; do
+    [ "$repo" != - ] || repo=''
+    id=${repo:+$repo#}$n
+    if out=$(gh issue view "$n" ${repo:+-R "$repo"} --json state,labels 2>&1) &&
+      out=$(jq -er 'if .state == "CLOSED" then "closed" elif any(.labels[]; .name == "on-hold") then "held" else "open" end' <<<"$out" 2>/dev/null); then
+      states=$(jq -c --arg id "$id" --arg s "$out" '.[$id] = $s' <<<"$states") || return 1
+    else
+      say "could not read #$n, not restarting $name: $out"
+      states=$(jq -c --arg id "$id" '.[$id] = "unread"' <<<"$states") || return 1
+    fi
+  done < <(jq -r --argjson live "$live" '(. // {}).kids // [] | .[] | select(.role == "implementation" and .issue and (.name | IN($live[]) | not))
+      | "\(.issue) \(.repo // "-") \(.name)"' <<<"${ses:-null}")
+
+  # The board as this round sees it: the kids brought up to date, and the dead ones to restart.
+  board=$(jq -n -c --argjson agents "$agents" --argjson tabs "$tabs" --argjson prs "$prs" --argjson live "$live" --argjson states "$states" \
+    --argjson ses "${ses:-null}" --argjson recent "$recent" --argjson others "$others" --arg ws "$ws" '
     def bare: sub("^\\[[0-9]+\\]\\s*"; "");
-    # A session tab label: "#<n> <short>", else the first 3 words of the title.
-    def tablabel($n; $short; $title): ($short // "" | if . == "" then ($title // "" | [splits("\\s+") | select(. != "")][:3] | join(" ")) else . end)
-      | if . == "" then "#\($n)" else "#\($n) \(.)" end;
+    # A session tab label: the one it has, else "#<n>" and the first 3 words of the title.
+    def tablabel: .issue as $n | if (.tab // "" | test("^#\($n)( |$)")) then .tab
+      else ([(.title // "") | splits("\\s+") | select(. != "")][:3] | join(" ")) as $short | if $short == "" then "#\($n)" else "#\($n) \($short)" end end;
     # An issue of this repo, or of another one.
     def id: if .repo then "\(.repo)#\(.issue)" else "\(.issue)" end;
     def specpr($n; $repo): [(if $repo then $others[$repo] // [] else $prs end)[] | select(.headRefName | startswith("spec/\($n)-"))]
       | (map(select(.state == "OPEN")) + map(select(.state == "MERGED")) + map(select(.state == "CLOSED")))[0];
-    # A plan entry is {item: "<text> (#<n>…)"}: its issue opens the last such parenthesis, since the text may name
-    # others. Any other shape is skipped, not fatal to the round.
-    [($dec.plan // [])[] | select(type == "object" and (.item | type) == "string")
-      | ([.item | scan("\\(#([0-9]+)(?: in ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+))?")] | last) as $ref | select($ref)
-      | {issue: ($ref[0] | tonumber), repo: (if $ref[1] == $dec.repo then null else $ref[1] end), title: (.item | sub("\\s*\\([^()]*\\)\\s*$"; "")),
-         short: ((.short | strings) // null)}
-      | .label = tablabel(.issue; .short; .title)] as $plan
-    | ([$agents.result.agents[] | .name // empty]) as $live
-    | [$agents.result.agents[] | select(.workspace_id == $ws)] as $here
+    [$agents.result.agents[] | select(.workspace_id == $ws)] as $here
     | ($tabs.result.tabs | map({key: .tab_id, value: (.label | bare)}) | from_entries) as $tab
     | (($ses // {}).kids // []) as $old
     | [$old[]
         | if .role == "implementation" and .issue then
             specpr(.issue; .repo) as $p | if $p then .branch = $p.headRefName | .pr = $p.number else . end
-            | .gone = (.name as $n | $live | index($n) | not)
-            | .closed = (if $p then $p.state != "OPEN" else (id | IN($plan[] | id) | not) end)
-          else .gone = (.name as $n | $live | index($n) | not) | .closed = true end] as $seen
+            | .gone = (.name | IN($live[]) | not)
+            | $states[id] as $state
+            | .closed = (if $p then $p.state != "OPEN" else $state == "closed" end)
+            | .held = ($state == "unread" or ($state == "held" and ($p | not)))
+          else .gone = (.name | IN($live[]) | not) | .closed = true end] as $seen
     | [$seen[] | select((.gone and .closed) | not)] as $kept
     | ($kept + [$here[] | select((.name // "") | startswith("grill-")) | .name as $n
         | select([$kept[].name] | index($n) | not)
@@ -308,83 +332,79 @@ round() {
     | {
         kids: $kids,
         owned: [$seen[] | select(.pr and (.repo | not)) | {key: (.pr | tostring), value: .name}] | from_entries,
-        restart: ([$kids[] | select(.gone and (id | IN($recent[]) | not))][0]
-          | if . then .label = (id as $n | [$plan[] | select(id == $n)][0].label // tablabel(.issue; null; .title))
-            | .oldtabs = (.tab as $l | [$tab | to_entries[] | select(.value == $l and $l != null) | .key
-              | select(. as $id | [$here[].tab_id] | index($id) | not)]) else . end),
-        plan: ([$plan[] | id as $n
-          | select([$kids[] | id] | index($n) | not)
-          | select(specpr(.issue; .repo).state != "MERGED")
-          | select($n | IN($recent[]) | not)])
+        restart: [$kids[] | select(.gone and (.held | not) and (id | IN($recent[]) | not))
+          | {kind: "restart", n: .issue, repo: (.repo // ""), name, label: tablabel,
+             oldtabs: (.tab as $l | [$tab | to_entries[] | select(.value == $l and $l != null) | .key
+               | select(. as $id | [$here[].tab_id] | index($id) | not)])}]
       }') || { say "could not read the board"; return 1; }
 
-  # A `- hold-spec: #<n> <why>` standing order holds that one item of this repo; the rest of the plan goes on.
-  local held
-  held=$(sed -nE 's/^[-*] *hold-spec: *#?([0-9]+)([^0-9].*)?$/\1/p' "${decisions%.decisions.json}.orders.md" 2>/dev/null | jq -sc .)
-  board=$(jq -c --argjson held "${held:-[]}" '.plan |= map(select((.repo // "") != "" or (.issue | IN($held[]) | not)))' <<<"$board")
-
-  # One start a round, while capacity.sh says go.
-  kind='' n=''
-  if n=$(jq -er '.restart.issue' <<<"$board"); then
-    kind=restart label=$(jq -r '.restart.label' <<<"$board")
-  elif jq -e '.plan | length > 0' <<<"$board" >/dev/null; then
-    kind=plan
-  fi
-  if [ -n "$kind" ] && ! (cd "$checkout" && "$capacity" >/dev/null 2>&1); then kind=''; fi
-  if [ "$kind" = plan ]; then # the first item with a Priority that no open issue blocks
-    item='' prio='{}'
-    for repo in $(jq -r '[.plan[] | .repo // "."] | unique[]' <<<"$board"); do # "." is this repo
-      other=$(priorities "$board" "${repo#.}") || continue
-      prio=$(jq -c --argjson more "$other" '. + $more' <<<"$prio")
-    done
-    if [ "$prio" != '{}' ]; then
-      ask_priorities "$prio"
-      jq -r 'to_entries[] | select(.value == "unset") | .key | if contains("#") then . else "#\(.)" end' <<<"$prio" | while read -r n; do say "$n waits: no Priority"; done
-      item=$(unblocked "$(jq -c --argjson p "$prio" '.plan |= map(select($p[if .repo then "\(.repo)#\(.issue)" else "\(.issue)" end] == "set"))' <<<"$board")")
-    fi
-    if [ -n "$item" ]; then
-      n=$(jq -r '.issue' <<<"$item") title=$(jq -r '.title' <<<"$item") label=$(jq -r '.label' <<<"$item")
-      repo=$(jq -r '.repo // empty' <<<"$item")
-      name=spec$n-owner
-      if [ -n "$repo" ]; then
-        other=${repo#*/} other=${other,,}
-        name=spec$n-${other//[^a-z0-9-]/-}-owner
+  # What starts this round: every dead session, then new work in the calculated order while slots are free.
+  mapfile -t starts < <(jq -c '.restart[]' <<<"$board")
+  free=$(free_agents)
+  free=$((free - ${#starts[@]}))
+  if [ "$free" -gt 0 ] && read_order; then
+    repo=$(jq -r '.repo' <<<"$ordered")
+    candidates=$(candidates "${ses:-null}" "$live" "$prs" | jq -c --argjson recent "$recent" '[.[] | select(.number | tostring | IN($recent[]) | not)]') || return 1
+    if [ "$candidates" = '[]' ]; then
+      :
+    elif [ ! -e "$(approval_file "$repo")" ]; then
+      if [ ! -e "$state/$notify.unapproved" ]; then
+        tell "starting nothing new in $repo: David has not approved its start list. Show it with \`$here/dispatch.sh --list\` and approve with \`$here/dispatch.sh --approve\`, both in the repo's checkout" &&
+          : >"$state/$notify.unapproved"
       fi
     else
-      kind=''
+      rm -f "$state/$notify.unapproved"
+      while [ "$free" -gt 0 ] && read -r item; do
+        n=$(jq -r '.number' <<<"$item")
+        claimed=''
+        if [ "$(jq -r '.tickets' <<<"$item")" -gt 0 ]; then
+          out=$(cd "$checkout" && "$slots" claim spec --spec "$n" --repo "$repo" 2>&1)
+          rc=$?
+          if [ "$rc" != 0 ]; then
+            if [ "$rc" = 3 ]; then say "${out#slots: }"; else say "could not take a spec slot for $repo#$n: $out"; fi
+            continue
+          fi
+          claimed=$repo
+        fi
+        starts+=("$(jq -c --arg claimed "$claimed" '.number as $n | ([.title | splits("\\s+") | select(. != "")][:3] | join(" ")) as $short
+          | {kind: "new", n: $n, repo: "", name: "spec\($n)-owner", title, claimed: $claimed, label: (if $short == "" then "#\($n)" else "#\($n) \($short)" end)}' <<<"$item")")
+        free=$((free - 1))
+      done < <(jq -c '.[]' <<<"$candidates")
     fi
-  elif [ "$kind" = restart ]; then
-    name=$(jq -r '.restart.name' <<<"$board") repo=$(jq -r '.restart.repo // empty' <<<"$board")
   fi
-  if [ -n "$kind" ]; then
-    key=${repo:+$repo#}$n dir=$checkout
+
+  # The starts run side by side: a start may take minutes, and one that is slow or fails holds up no other.
+  for i in "${!starts[@]}"; do
+    item=${starts[$i]}
+    n=$(jq -r '.n' <<<"$item") name=$(jq -r '.name' <<<"$item") repo=$(jq -r '.repo' <<<"$item") dir=$checkout
     if [ -n "$repo" ] && ! dir=$("$retro" repo-dir --checkout "$checkout" --repo "$repo"); then
       tell "could not start $name for $repo#$n: no checkout of $repo under ~/repos"
-      remember_failure "$failed" "$key"
-      kind=''
+      remember_failure "$failed" "$repo#$n"
+      continue
     fi
-  fi
-  if [ -n "$kind" ]; then
-    if [ "$kind" = restart ]; then # the dead session's old tab (its sessions entry's tab, holding no live agent) goes first
-      for tab in $(jq -r '.restart.oldtabs[]?' <<<"$board"); do herdr tab close "$tab" >/dev/null 2>&1; done
-    fi
-    started=1
-    if start "$name" "$ws" "$label" "$(kickoff "$n" "$name" "$repo")" "for ${repo:-}#$n" "$dir"; then
-      if [ "$kind" = plan ]; then
-        board=$(jq -c --argjson n "$n" --arg name "$name" --arg repo "$repo" --arg t "$title" --arg l "$label" '.kids += [{name: $name, role: "implementation",
-          issue: $n, title: $t, tab: $l, inbox: $name, state: "working"} + if $repo == "" then {} else {repo: $repo} end]' <<<"$board")
-      else # restart closes tabs by `tab`, so it stays the label
-        board=$(jq -c --arg name "$name" --arg l "$label" '.kids |= map(if .name == $name then .tab = $l else . end)' <<<"$board")
-      fi
+    # the dead session's old tab (its sessions entry's tab, holding no live agent) goes first
+    for other in $(jq -r '.oldtabs[]?' <<<"$item"); do herdr tab close "$other" >/dev/null 2>&1; done
+    start "$name" "$ws" "$(jq -r '.label' <<<"$item")" "$(kickoff "$n" "$name" "$repo")" "for ${repo:-}#$n" "$dir" 9>&- &
+    pids[i]=$!
+  done
+  for i in "${!pids[@]}"; do
+    item=${starts[$i]}
+    n=$(jq -r '.n' <<<"$item") repo=$(jq -r '.repo' <<<"$item")
+    if wait "${pids[$i]}"; then
+      # A restart closes tabs by `tab`, so that stays the label.
+      board=$(jq -c --argjson s "$item" 'if $s.kind == "new" then .kids += [{name: $s.name, role: "implementation", issue: $s.n, title: $s.title,
+          tab: $s.label, inbox: $s.name, state: "working"}] else .kids |= map(if .name == $s.name then .tab = $s.label else . end) end' <<<"$board") || return 1
     else
-      remember_failure "$failed" "$key"
+      remember_failure "$failed" "${repo:+$repo#}$n"
+      claimed=$(jq -r '.claimed // empty' <<<"$item")
+      [ -z "$claimed" ] || "$slots" release spec --spec "$n" --repo "$claimed" || say "could not give back the spec slot of $claimed#$n"
     fi
-  fi
+  done
 
   # The sessions file, rewritten whole and only when it changed.
-  new=$(jq -c --argjson ses "${ses:-null}" --argjson dec "$dec" --arg at "$(date -u +%FT%TZ)" '
-    ($ses // {version: 1, repo: ($dec.repo // "")}) as $s | .owned as $owned
-    | $s + {version: 1, updated_at: $at, kids: [.kids[] | del(.gone, .closed)]}
+  new=$(jq -c --argjson ses "${ses:-null}" --argjson dec "$dec" --arg repo "$(jq -r '.repo // empty' <<<"${ordered:-null}")" --arg at "$(date -u +%FT%TZ)" '
+    ($ses // {version: 1, repo: ($dec.repo // $repo)}) as $s | .owned as $owned
+    | $s + {version: 1, updated_at: $at, kids: [.kids[] | del(.gone, .closed, .held)]}
     # Each kid PR seen goes into owners (an entry already there wins), so the train finds who to tell once the kid is dropped.
     | if $owned == {} then . else .owners = $owned + ($s.owners // {}) end' <<<"$board") || return 1
   if [ -z "$ses" ] && [ "$(jq -c '.kids' <<<"$new")" = "[]" ]; then
@@ -452,8 +472,8 @@ log_unread() { # log_unread SWEEP: logs the issues whose Priority it could not r
 
 priority_card() { # priority_card SWEEP: today's card session, once it is time and nothing holds it. A day with an unread
   # issue stays open: the card file then has `asked`, the issues already put to the user that day.
-  local at today last asked unread missing k values prompt
-  [ "$started" = 0 ] && [ -n "$ws" ] || return 0
+  local at today last asked unread missing k values prompt inherited
+  [ -n "$ws" ] || return 0
   jq -e '.field != null' <<<"$1" >/dev/null || return 0
   at=$(jq -r '.priority_at // empty' "$decisions" 2>/dev/null)
   [[ $at =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || at=10:00
@@ -466,7 +486,11 @@ priority_card() { # priority_card SWEEP: today's card session, once it is time a
   fi
   ! recently_failed "$failed" | grep -qx card || return 0
   ! jq -e --arg n "$card_agent" 'any(.result.agents[]; .name == $n)' <<<"$agents" >/dev/null || return 0
-  missing=$(jq -c --argjson asked "$asked" '[.issues[] | select(.unset and (.number | IN($asked[]) | not)) | {number, id, title, parent}]' <<<"$1")
+  # One that inherits a Priority from what it blocks is not asked about; the order works that out.
+  inherited='[]'
+  ! read_order || inherited=$(jq -c '.prioritized' <<<"$ordered")
+  missing=$(jq -c --argjson asked "$asked" --argjson inherited "$inherited" '[.issues[]
+    | select(.unset and (.number | IN($asked[], $inherited[]) | not)) | {number, id, title, parent}]' <<<"$1")
   k=$(jq 'length' <<<"$missing")
   unread=$(jq 'any(.issues[]; .unread)' <<<"$1")
   if [ "$k" = 0 ]; then
@@ -474,7 +498,7 @@ priority_card() { # priority_card SWEEP: today's card session, once it is time a
     card_day "$(jq -nc --arg d "$today" '{date: $d}')"
     return
   fi
-  (cd "$checkout" && "$capacity" >/dev/null 2>&1) || return 0
+  may_start || return 0
   # Written before the start, so a dispatcher that dies in it cannot start a second card.
   card_day "$(jq -c --arg d "$today" --argjson issues "$missing" --argjson asked "$asked" --argjson unread "$unread" '
     {date: $d, field, issues: $issues} + if $unread then {asked: ($asked + [$issues[].number])} else {} end' <<<"$1")" || return
@@ -485,7 +509,7 @@ priority_card() { # priority_card SWEEP: today's card session, once it is time a
     remember_failure "$failed" card
     return
   fi
-  started=1
+  free=$((free - 1))
   list_ask "$card_agent" "$card_tab" priorities
 }
 
@@ -504,21 +528,21 @@ retro_step() { # retro_step RC: the automatic retro. Measuring and the check cal
   verdict=$("$retro" check --state "$retro_state" 2>"$state/$notify.retro-err") || { say "retro check: $(cat "$state/$notify.retro-err")"; return 0; }
   case $verdict in
     run)
-      (cd "$checkout" && "$capacity" >/dev/null 2>&1) || return 0
+      may_start || return 0
       # In the background, without the lock: the models take minutes, and the script runs one at a time.
       "$retro" run --state "$retro_state" --checkout "$checkout" </dev/null >>"$state/$notify.retro.log" 2>&1 9>&- &
       ;;
     card)
-      [ "$1" = 0 ] && [ -n "$ws" ] && [ "$started" = 0 ] || return 0
+      [ "$1" = 0 ] && [ -n "$ws" ] || return 0
       ! recently_failed "$failed" | grep -qx retro || return 0
       ! jq -e --arg n "$retro_agent" 'any(.result.agents[]; .name == $n)' <<<"$agents" >/dev/null || return 0
-      (cd "$checkout" && "$capacity" >/dev/null 2>&1) || return 0
+      may_start || return 0
       prompt="Run $mail claim $retro_agent, your inbox. Then read $here/retro-card.md and follow it: the automatic retro has one suggestion for the user, in $retro_state. The retro script is $retro. You report to $notify with $mail send $notify 'from $retro_agent: …'. First read the standing orders in ${decisions%.decisions.json}.orders.md if it exists; its rules bind you"
       if ! start "$retro_agent" "$ws" 'ask retro' "$prompt" "for the retro card"; then
         remember_failure "$failed" retro
         return 0
       fi
-      started=1
+      free=$((free - 1))
       "$retro" opened --state "$retro_state"
       list_ask "$retro_agent" 'ask retro' 'retro suggestion'
       ;;
@@ -528,7 +552,7 @@ retro_step() { # retro_step RC: the automatic retro. Measuring and the check cal
 unread_logged='' # what log_unread last logged
 cycle() { # one round, then the board and the card, which the round never depends on
   local rc swept
-  agents='' ws='' started=0 now=${DISPATCH_NOW:-$(date +%s)}
+  agents='' ws='' free='' ordered='' order_failed=0 now=${DISPATCH_NOW:-$(date +%s)}
   round
   rc=$?
   if swept=$(sweep); then
