@@ -68,7 +68,7 @@ const ENV_PREFIX = new RegExp(
 type Finding = { reviewer: string; text: string };
 type StatsLine = { ts: string; session: string; kind: string; name: string; count?: number; findings?: Finding[]; detail?: string; error?: string };
 
-const mask = (text: string) => SECRET_MASKS.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), text);
+export const maskSecrets = (text: string) => SECRET_MASKS.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), text);
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /** `command` after its leading environment prefixes; all of it when nothing would be left. */
@@ -96,11 +96,11 @@ function detailOf(input: unknown): string {
 	const fields = input && typeof input === "object" ? Object.values(input as Record<string, unknown>) : [];
 	const command = (input as { command?: unknown } | undefined)?.command;
 	const raw = typeof command === "string" ? command : ((fields.find((v) => typeof v === "string") as string | undefined) ?? JSON.stringify(input ?? null));
-	let masked = mask(raw);
+	let masked = maskSecrets(raw);
 	if (typeof command === "string") {
 		// Parsed on the raw text, as a mask can eat a `;` or a quote; kept only as the end of the
 		// masked whole, so the removal never unmasks anything.
-		const rest = mask(withoutEnvPrefix(raw));
+		const rest = maskSecrets(withoutEnvPrefix(raw));
 		if (masked.endsWith(rest)) masked = rest;
 	}
 	return oneLine(masked).slice(0, MAX_DETAIL_CHARS);
@@ -115,7 +115,7 @@ const shortRun = (run: string) => `***${/(?:TOKEN|PASSWORD|SECRET|KEY)$/i.exec(r
 export function errorReason(content: unknown): string {
 	if (!Array.isArray(content)) return "";
 	const text = content.map((c) => (typeof c?.text === "string" ? c.text : "")).join("\n");
-	return oneLine(mask(text.replace(LONG_RUN, shortRun))).slice(-MAX_DETAIL_CHARS).trim();
+	return oneLine(maskSecrets(text.replace(LONG_RUN, shortRun))).slice(-MAX_DETAIL_CHARS).trim();
 }
 
 /** The well-formed findings, capped in number and length; undefined when `data` is not a list. */

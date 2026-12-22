@@ -100,7 +100,10 @@ esac
 	const retro = () => run("run", "--state", state, "--checkout", repo);
 	const answer = (...args: string[]) => run("answer", "--state", state, "--home", "o/x", ...args);
 	const read = () => JSON.parse(fs.readFileSync(state, "utf8"));
-	const reply = (...texts: (string | object)[]) => texts.forEach((t, i) => fs.writeFileSync(path.join(replies, String(i + 1)), typeof t === "string" ? t : JSON.stringify(t)));
+	const reply = (...texts: (string | object)[]) => {
+		const made = calls().length;
+		texts.forEach((t, i) => fs.writeFileSync(path.join(replies, String(made + i + 1)), typeof t === "string" ? t : JSON.stringify(t)));
+	};
 	const calls = () =>
 		fs
 			.readdirSync(T)
