@@ -87,29 +87,29 @@ function holder(t: { after(fn: () => void): void }): ChildProcess & { pid: numbe
 }
 
 const call = (command: "claim" | "release", kind: string, pid: number, id = "main") => [command, kind, "--pid", String(pid), "--id", id];
-const ONE = '{"spec": 1, "agent": 2, "heavy": 2, "unfinishedSpecs": 10}';
+const ONE = '{"spec": 1, "agent": 1, "heavy": 2, "unfinishedSpecs": 10}';
 
 test("a claim takes a slot until it is released; with none free it exits 3 at once", (t) => {
 	const m = machine(ONE);
 	const a = holder(t);
 	const b = holder(t);
-	assert.equal(m.run(call("claim", "spec", a.pid)).status, 0);
-	assert.deepEqual(m.status().spec, { used: 1, total: 1 });
-	assert.deepEqual(m.status().agent, { used: 0, total: 2 });
+	assert.equal(m.run(call("claim", "agent", a.pid)).status, 0);
+	assert.deepEqual(m.status().agent, { used: 1, total: 1 });
+	assert.deepEqual(m.status().spec, { used: 0, total: 1 });
 
-	const full = m.run(call("claim", "spec", b.pid));
+	const full = m.run(call("claim", "agent", b.pid));
 	assert.equal(full.status, 3);
-	assert.match(full.stderr, /no free spec slot/);
-	assert.equal(m.run(call("claim", "spec", a.pid)).status, 0, "the holder's own claim again");
-	assert.deepEqual(m.status().spec, { used: 1, total: 1 });
+	assert.match(full.stderr, /no free agent slot/);
+	assert.equal(m.run(call("claim", "agent", a.pid)).status, 0, "the holder's own claim again");
+	assert.deepEqual(m.status().agent, { used: 1, total: 1 });
 
-	assert.equal(m.run(call("release", "spec", a.pid)).status, 0);
-	assert.equal(m.run(call("release", "spec", a.pid)).status, 0, "releasing what is not held");
-	assert.equal(m.run(call("claim", "spec", b.pid)).status, 0);
+	assert.equal(m.run(call("release", "agent", a.pid)).status, 0);
+	assert.equal(m.run(call("release", "agent", a.pid)).status, 0, "releasing what is not held");
+	assert.equal(m.run(call("claim", "agent", b.pid)).status, 0);
 });
 
 test("one process holds a slot for each holder id", (t) => {
-	const m = machine(ONE);
+	const m = machine('{"spec": 1, "agent": 2, "heavy": 2, "unfinishedSpecs": 10}');
 	const a = holder(t);
 	assert.equal(m.run(call("claim", "agent", a.pid, "main")).status, 0);
 	assert.equal(m.run(call("claim", "agent", a.pid, "subagent-1")).status, 0);
@@ -122,32 +122,32 @@ test("a killed holder's slot is free, also before its parent has collected it", 
 	const m = machine(ONE);
 	const a = holder(t);
 	const b = holder(t);
-	m.run(call("claim", "spec", a.pid));
+	m.run(call("claim", "agent", a.pid));
 	a.kill("SIGKILL"); // no event loop turn before the next calls, so `a` is still a zombie
-	assert.deepEqual(m.status().spec, { used: 0, total: 1 });
-	assert.equal(m.run(call("claim", "spec", b.pid)).status, 0);
+	assert.deepEqual(m.status().agent, { used: 0, total: 1 });
+	assert.equal(m.run(call("claim", "agent", b.pid)).status, 0);
 });
 
 test("a reused PID does not keep the slot of the process that had it", (t) => {
 	const m = machine(ONE);
 	const a = holder(t);
-	m.run(call("claim", "spec", a.pid));
+	m.run(call("claim", "agent", a.pid));
 	const store = join(m.env.XDG_STATE_HOME, "slots", "slots.json");
 	const records = JSON.parse(readFileSync(store, "utf8"));
 	records[0].start = "1"; // as if an earlier process with this PID had claimed it
 	writeFileSync(store, JSON.stringify(records));
-	assert.deepEqual(m.status().spec, { used: 0, total: 1 });
-	assert.equal(m.run(call("claim", "spec", holder(t).pid)).status, 0);
+	assert.deepEqual(m.status().agent, { used: 0, total: 1 });
+	assert.equal(m.run(call("claim", "agent", holder(t).pid)).status, 0);
 });
 
 test("claims at the same time from different repos never share a slot", async (t) => {
-	const m = machine('{"spec": 30, "agent": 12, "heavy": 2, "unfinishedSpecs": 10}');
+	const m = machine('{"spec": 12, "agent": 30, "heavy": 2, "unfinishedSpecs": 10}');
 	// Each claims 25 slots as fast as it can once all four are up, then holds them until its stdin closes.
 	const code = `const { claim } = await import(${JSON.stringify(SCRIPT)});
 		process.stdout.write("up\\n");
 		process.stdin.once("data", () => {
 			let got = 0;
-			for (let i = 0; i < 25; i++) got += claim("spec", { pid: process.pid, id: String(i) }) ? 1 : 0;
+			for (let i = 0; i < 25; i++) got += claim("agent", { pid: process.pid, id: String(i) }) ? 1 : 0;
 			process.stdout.write(String(got) + "\\n");
 		});`;
 	const repos = Array.from({ length: 4 }, () =>
@@ -159,32 +159,33 @@ test("claims at the same time from different repos never share a slot", async (t
 	const got = repos.map(async (child) => Number(await answer(child)));
 	repos.forEach((child) => child.stdin.write("go"));
 	assert.equal((await Promise.all(got)).reduce((sum, n) => sum + n, 0), 30);
-	assert.deepEqual(m.status().spec, { used: 30, total: 30 });
+	assert.deepEqual(m.status().agent, { used: 30, total: 30 });
 });
 
 test("an extension claims and releases with the exported functions", () => {
 	const m = machine(ONE);
 	const me = { pid: process.pid, id: "main" };
-	assert.equal(claim("spec", me, m.env), true);
-	assert.equal(claim("spec", { ...me, id: "other" }, m.env), false);
-	assert.equal(status(m.env).spec.used, 1);
-	release("spec", me, m.env);
-	assert.equal(status(m.env).spec.used, 0);
+	assert.equal(claim("agent", me, m.env), true);
+	assert.equal(claim("agent", { ...me, id: "other" }, m.env), false);
+	assert.equal(status(m.env).agent.used, 1);
+	release("agent", me, m.env);
+	assert.equal(status(m.env).agent.used, 0);
 });
 
 test("a claim for a process that does not run, a heavy slot or without its flags is refused", (t) => {
 	const m = machine(ONE);
 	const gone = spawnSync("true").pid;
-	const dead = m.run(call("claim", "spec", gone));
+	const dead = m.run(call("claim", "agent", gone));
 	assert.equal(dead.status, 1);
 	assert.match(dead.stderr, new RegExp(`slots: no running process ${gone}`));
 	const { pid } = holder(t);
 	for (const args of [
 		call("claim", "heavy", pid), // heavy slots are the flocks the heavy script takes
-		["claim", "spec", "--pid", String(pid)],
-		["claim", "spec", "--id", "main"],
-		["release", "spec", "--pid", "x", "--id", "main"],
-		["claim", "spec", "--pid", String(pid), "--id", "main", "--wait"],
+		["claim", "agent", "--pid", String(pid)],
+		["claim", "agent", "--id", "main"],
+		["release", "agent", "--pid", "x", "--id", "main"],
+		["claim", "agent", "--pid", String(pid), "--id", "main", "--wait"],
+		["claim", "spec", "--pid", String(pid), "--id", "main"], // a spec slot is the spec's, not a process's
 	]) {
 		const r = m.run(args);
 		assert.match(r.stderr, /usage: slots\.ts/, args.join(" "));
@@ -233,11 +234,9 @@ test("a claimed agent slot records whom the agent works for, and whether it is a
 	const env = { ...m.env, HERDR_PANE_ID: "" };
 	assert.ok(claim("agent", { pid: process.pid, id: "main" }, env));
 	assert.ok(claim("agent", { pid: process.pid, id: "sub" }, env, { subagent: true }));
-	assert.ok(claim("spec", { pid: process.pid, id: "spec" }, env));
-	const [main, sub, spec] = stored();
+	const [main, sub] = stored();
 	assert.equal(main.subagent, false);
 	assert.equal(sub.subagent, true);
 	assert.deepEqual(sub.who, main.who);
 	assert.notEqual(main.who, undefined);
-	assert.equal(spec.who, undefined);
 });

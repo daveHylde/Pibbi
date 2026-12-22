@@ -9,7 +9,8 @@
  *
  * The repo is the checkout's origin unless named. Marks are in ${XDG_STATE_HOME:-~/.local/state}/pibbi/next.json;
  * holds and the pause are the `- hold-spec:` and `- pause:` lines of herr-nilsson's standing orders. Work that needs a
- * named lock another spec holds waits (named-locks.ts). `slots.ts` hands its order, next and unnext here.
+ * named lock another spec holds waits (named-locks.ts). `slots.ts` hands its order, next and unnext here. At the limit on
+ * unfinished specs (spec-slots.ts) new work waits, unless it is Urgent or unblocks a started spec.
  *
  * An issue's Priority is its issue field named Priority, else the Priority field of its item on the board: the repo's
  * lowest-numbered open linked project (a user-owned repo has no issue fields). A repo with neither needs none.
@@ -27,6 +28,9 @@ import { dirname, join } from "node:path";
 
 import { locked } from "./lock.ts";
 import { blockingHolds, heldLocks, holdText, type Lock, lockNames } from "./named-locks.ts";
+import { remember } from "./slot-line.ts";
+import { machine } from "./slots.ts";
+import { unfinishedSpecs } from "./spec-slots.ts";
 
 export type Priority = "Urgent" | "High" | "Medium" | "Low";
 const PRIORITIES: readonly Priority[] = ["Urgent", "High", "Medium", "Low"];
@@ -50,7 +54,7 @@ export type Issue = {
 };
 export type Mark = { repo: string; issue: number; at: string };
 export type Hold = { issue: number; why: string };
-export type WorkInput = { repo: string; priorityField: boolean; issues: Issue[]; marks: Mark[]; holds: Hold[]; pause: string | null; locks: Lock[]; now: Date };
+export type WorkInput = { repo: string; priorityField: boolean; issues: Issue[]; marks: Mark[]; holds: Hold[]; pause: string | null; locks: Lock[]; now: Date; unfinished?: { used: number; limit: number } };
 export type Item = {
 	number: number;
 	title: string;
@@ -67,6 +71,7 @@ export type Item = {
 };
 export type WorkOrder = { order: Item[]; waiting: Item[]; circles: number[][] };
 
+export const limitText = ({ used, limit }: { used: number; limit: number }) => `limit on unfinished specs (${used} of ${limit})`;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const rankOf = (priority: Priority | null) => (priority ? PRIORITIES.indexOf(priority) : NONE);
 
@@ -99,7 +104,7 @@ export function specs(repo: string, issues: Map<number, Issue>) {
 }
 
 export function orderWork(input: WorkInput): WorkOrder {
-	const { repo, priorityField, marks, holds, pause, locks, now } = input;
+	const { repo, priorityField, marks, holds, pause, locks, now, unfinished } = input;
 	const issues = new Map(input.issues.map((i) => [i.number, i]));
 	const { specParent, owner } = specs(repo, issues);
 
@@ -180,6 +185,11 @@ export function orderWork(input: WorkInput): WorkOrder {
 		const each = tickets.filter((t) => !t.blockedBy.length).map((t) => held([...own, ...lockNames(t.labels)]));
 		if (!taken.length && each.length && each.every((holds) => holds.length)) taken = [...new Set(each.flat())];
 		why.push(...taken.map(holdText).sort());
+		// At the limit new work waits, unless it is Urgent or unblocks a started spec or one of its tickets.
+		if (unfinished && unfinished.used >= unfinished.limit && !issue.started && rank !== 0) {
+			const helps = [...reach(blocks, group)].some((m) => !group.includes(m) && issues.get(owner(m))!.started);
+			if (!helps) why.push(limitText(unfinished));
+		}
 		if (why.length) {
 			waiting.push({ ...item, reason: why.join("; ") });
 			continue;
@@ -425,7 +435,14 @@ export function main(args: string[]): number {
 			console.log(dropMark(marksFile(), repo, issue) ? `#${issue} of ${repo} is no longer next` : `#${issue} of ${repo} was not marked next`);
 		} else {
 			const work = readWork(repo);
-			const result = orderWork({ ...work, ...readOrders(work.repo), marks: readMarks(marksFile()), locks: heldLocks(), now: new Date() });
+			try {
+				remember(work);
+			} catch (error) {
+				console.error(`work-order: the work is not cached: ${(error as Error).message}`);
+			}
+			const used = unfinishedSpecs();
+			const unfinished = used === undefined ? undefined : { used, limit: machine().unfinishedSpecs };
+			const result = orderWork({ ...work, ...readOrders(work.repo), marks: readMarks(marksFile()), locks: heldLocks(), now: new Date(), unfinished });
 			if (json) console.log(JSON.stringify({ repo: work.repo, ...result }));
 			else print(work.repo, result);
 		}

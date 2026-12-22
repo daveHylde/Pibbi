@@ -10,7 +10,7 @@
 
 ## Design
 
-- One command, `scripts/slots.ts`, owns the rules; `slots.ts <subcommand>`. Modules beside it hold the parts, so tickets do not overlap: `scripts/slots.ts` (CLI, machine file, slot store: #438), `scripts/work-order.ts` (the order: #439), `scripts/named-locks.ts` (named locks: #443). `slots.ts order` hands over to work-order.
+- One command, `scripts/slots.ts`, owns the rules; `slots.ts <subcommand>`. Modules beside it hold the parts, so tickets do not overlap: `scripts/slots.ts` (CLI, machine file, slot store: #438), `scripts/work-order.ts` (the order: #439), `scripts/named-locks.ts` (named locks: #443), `scripts/spec-slots.ts` (spec slots and the count of unfinished specs: #442; a spec slot belongs to the spec, not a process). `slots.ts order` hands over to work-order.
 - The order is a pure function of (issues, marks, holds, locks, clock); reading GitHub is a separate thin layer. #440 to #445 use the function, none copies a rule.
 - A slot record names its holder by PID and process start time (`/proc/<pid>/stat`), so a killed holder and a reused PID both free it. Every change of the store happens under one `flock`.
 - Heavy slots stay the flocks the dotfiles `heavy` script takes; the slot command only counts them and says who is next.

@@ -70,7 +70,7 @@ case "$*" in *"refs("*) cat "${github}/$o.$n.branches" ;; *) cat "${github}/$o.$
 		SLOTS_MACHINE_FILE: join(dir, "machine.json"),
 	};
 	delete env.HERDR_PANE_ID;
-	const machine = (heavy: number) => writeFileSync(env.SLOTS_MACHINE_FILE!, JSON.stringify({ spec: 1, agent: 1, heavy, unfinishedSpecs: 1 }));
+	const machine = (heavy: number, spec = 9) => writeFileSync(env.SLOTS_MACHINE_FILE!, JSON.stringify({ spec, agent: 1, heavy, unfinishedSpecs: 1 }));
 	machine(1);
 
 	const checkout = (repo: string, branch = "main") => {
