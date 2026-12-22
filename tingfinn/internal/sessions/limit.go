@@ -12,7 +12,7 @@ import (
 const Window = 5*time.Hour + 10*time.Minute
 
 var (
-	// limitSaid is a usage limit as Claude Code and Pi log it; a bare API rate
+	// limitSaid is a usage limit as the agents and Pi log it; a bare API rate
 	// limit, which says no reset, is none.
 	limitSaid = regexp.MustCompile(`(?i)\b(?:hit your [a-z0-9 -]*limit|rate limit \((?:five_hour|seven_day[a-z_]*)\))`)
 	shortSaid = regexp.MustCompile(`(?i)\b(?:5-hour|five_hour|session limit)`)

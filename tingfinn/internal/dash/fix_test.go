@@ -24,7 +24,7 @@ func owned(status string, at time.Time) sessions.Session {
 	return s
 }
 
-// resetsAt is how Claude Code (or, with pi, Pi) words a 5-hour limit that resets at.
+// resetsAt is how the agent (or, with pi, Pi) words a 5-hour limit that resets at.
 func resetsAt(t *testing.T, at time.Time, pi bool) string {
 	t.Helper()
 	oslo, err := time.LoadLocation("Europe/Oslo")
@@ -34,7 +34,7 @@ func resetsAt(t *testing.T, at time.Time, pi bool) string {
 	clock := at.In(oslo).Format("3:04pm")
 	msg := "You've hit your 5-hour limit · resets " + clock + " (Europe/Oslo)"
 	if pi {
-		return "Claude quota exceeded — rate limit (five_hour) — resets " + at.In(oslo).Format("3:04:05 PM") + ": " + msg
+		return "quota exceeded — rate limit (five_hour) — resets " + at.In(oslo).Format("3:04:05 PM") + ": " + msg
 	}
 	return msg
 }

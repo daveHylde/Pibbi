@@ -219,7 +219,7 @@ never judged. herr-nilsson cannot be told of its own problems, so they show on t
 **Two problems code fixes itself** before herr-nilsson hears of them, for a session of the sessions file or `adopted`
 that is not a grill, `wizard:` or `you:` tab (a usage limit of herr-nilsson's own too):
 
-- **A usage limit** (the last error says so, as Claude Code and Pi word it) whose reset time the error gives, or, for the
+- **A usage limit** (the last error says so, as the agents and Pi word it) whose reset time the error gives, or, for the
   5-hour limit, the `usage-window.json` `capacity.sh` reads: nothing of that session is mailed, its unread mail neither,
   and no stall raised. 2 minutes after the reset it is sent `from tingfinn: usage limit reset, continue` (which the core
   rules let it act on), one session a minute. Stopped again with a later reset, it waits for that one. With no reset
