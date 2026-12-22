@@ -461,6 +461,6 @@ test("a restarted herr-nilsson pane gets its reminder again only while no remind
 	const sent = await afterRestart(state, "w1:p1", [compaction]);
 	assert.equal(sent.length, 1);
 	assert.match(sent[0], /^Compacted: re-read .*you are herr-nilsson-x/);
-	assert.deepEqual(await afterRestart(state, "w1:p1", [compaction, later]), sent);
+	assert.equal((await afterRestart(state, "w1:p1", [compaction, later])).length, 1);
 	assert.deepEqual(await afterRestart(state, "w1:p1", [compaction, received(`${sent[0]}\n\nfrom kid: one`)]), []);
 });

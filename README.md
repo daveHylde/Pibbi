@@ -1070,7 +1070,8 @@ reporting to herr-nilsson (its branch holds a kickoff saying `started by the
 dispatcher for herr-nilsson-<repo>` or `started by herr-nilsson-<repo>`) is told
 once to re-read the skill or prompt its kickoff names, its standing orders and
 its worktree's `RESUME.md`. A reminder not yet received survives a restart: a
-session starting with no user message after its last compaction sets it again.
+session starting with no reminder received since its last compaction sets it
+again.
 No session is told to hand off at a context size.
 
 ### Starting a session

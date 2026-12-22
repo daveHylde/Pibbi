@@ -20,7 +20,7 @@
  * to re-read its skill and the ledger. In any other pane, an implementation session (its branch holds a kickoff naming
  * herr-nilsson, `started by [the dispatcher for] herr-nilsson-<repo>`) gets one short reminder to re-read what its
  * kickoff names and its worktree's RESUME.md; every other session gets none. Reminders are delivered with the mail once
- * idle and kept until received: a session starting with no user message after its last compaction sets them again. An
+ * idle and kept until received: a session starting with no reminder received since its last compaction sets them again. An
  * idle pane is otherwise woken only by mail and that reminder.
  *
  * No handoff at a context size: every session compacts (context-nudge.ts).
@@ -82,6 +82,9 @@ export function waiting(dir: string): { file: string; text: string }[] {
 	});
 }
 
+/** How every after-compaction reminder starts: a user message holding it shows one arrived. */
+const REREAD = "Compacted: re-read";
+
 const URGENT = /^(from [^:\n]+: )?(urgent|incident):/i;
 
 /** Pibbi's skills folder, beside this extension's. */
@@ -99,7 +102,7 @@ export function roleReminder(name: string, env: NodeJS.ProcessEnv = process.env,
 	const found = ledgerPath(name.slice(role.length + 1), env);
 	const ledger = found ?? path.join(ledgerDir(env), "<owner_repo>.md");
 	const problems = found && pageProblems(found.replace(/\.md$/, ""));
-	const reminder = `Compacted: re-read \`${path.join(skills, role, "SKILL.md")}\` (you are ${name}), the standing orders \`${ledger.replace(/\.md$/, ".orders.md")}\` and the ledger \`${ledger}\`, then continue.`;
+	const reminder = `${REREAD} \`${path.join(skills, role, "SKILL.md")}\` (you are ${name}), the standing orders \`${ledger.replace(/\.md$/, ".orders.md")}\` and the ledger \`${ledger}\`, then continue.`;
 	return problems ? `${reminder}\n\n${problems}` : reminder;
 }
 
@@ -134,7 +137,7 @@ function userText(entry: any): string {
 	return typeof m.content === "string" ? m.content : m.content.map((p: { text?: string }) => p.text ?? "").join("\n");
 }
 
-const WORKER_REMINDER = "Compacted: re-read the skill or prompt your kickoff names, its standing orders and your worktree's RESUME.md, then continue.";
+const WORKER_REMINDER = `${REREAD} the skill or prompt your kickoff names, its standing orders and your worktree's RESUME.md, then continue.`;
 
 /** Whether the branch holds a kickoff's `started by [the dispatcher for] herr-nilsson-<repo>`: an implementation session. */
 const isImplementation = (branch: unknown[]) =>
@@ -187,10 +190,11 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	};
 	pi.on("session_start", (_e, ctx) => {
 		if (!pane || !ctx.hasUI || timer) return;
-		// A restart loses a reminder not yet received: a user message after the last compaction shows it arrived.
+		// A restart loses a reminder not yet received: only a user message holding one, after the last compaction, shows
+		// it arrived. Another, such as the user's own prompt, can be appended before the reminder is sent.
 		const branch: any[] = ctx.sessionManager.getBranch();
 		const compacted = branch.findLastIndex((e) => e.type === "compaction");
-		if (compacted >= 0 && !branch.slice(compacted + 1).some((e) => e.message?.role === "user")) remind(branch);
+		if (compacted >= 0 && !branch.slice(compacted + 1).some((e) => userText(e).includes(REREAD))) remind(branch);
 		timer = setInterval(() => {
 			// Never queue in a busy session: pi puts its queue in the input field on an interrupt (#461).
 			if (sending || !ctx.isIdle() || ctx.hasPendingMessages()) return;
