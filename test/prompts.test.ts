@@ -154,7 +154,17 @@ test("herr-nilsson is the user's PA and only orchestrator: sessions report strai
 	assert.match(body, /Every relay of the user's words, an ask or an answer to a `decide:`, quotes them unchanged; never a paraphrase/);
 	assert.match(body, /Assert no fact you have not looked up, least of all about the user's network, machines or places \(what an IP is, whose line it is\): say what you saw and where, or ask/);
 	assert.match(body, /an ask about a session's work goes to that session verbatim, with the row as context; a question you answer \(The user's asks\)/);
-	assert.doesNotMatch(body, /The user talks to the session in its pane|## Merge train|## Cleanup|setsid nohup/);
+	assert.doesNotMatch(body, /The user talks to the session in its pane|## Merge train|## Cleanup|nohup[^`]*merge-train\.sh/);
+});
+
+test("herr-nilsson only orchestrates and never blocks: long steps run in the background and mail him", () => {
+	const body = HN();
+	assert.match(body, /\*\*You only orchestrate\.\*\* Light research goes to a background subagent of yours; anything larger goes to a new session/);
+	assert.match(body, /\*\*You never block\.\*\* .*refuses question cards, waiting on a subagent, and `edit`\/`write` outside `<agent dir>\/herr-nilsson\/`, and stops a bash command after 30 seconds/);
+	assert.match(body, /Run `<skill dir>\/takeover\.sh herr-nilsson-<repo> <agent dir>\/herr-nilsson\/<owner_repo>` in the background \(You never block\)/);
+	assert.match(body, /Run `<skill dir>\/\.\.\/\.\.\/\.\.\/tingfinn\/build\.sh` in the background \(You never block\)/);
+	assert.match(body, /`bg: <step> exit <code>, log <path>`/);
+	assert.match(body, /`--body-file -`/);
 });
 
 test("herr-nilsson's mail is decide, waiting, stuck and done from sessions, plus spec reports, the dispatcher's, the gate's and unowned train reports", () => {
