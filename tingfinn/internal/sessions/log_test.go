@@ -265,6 +265,8 @@ func TestOnlyARealSendOpensAQuestion(t *testing.T) {
 		"bash ~/x/mail.sh send herr-nilsson-r \\\n  from spec1-owner: urgent: decide: A?",
 		"~/x/mail.sh send herr-nilsson-r \"$(cat <<'EOF'\nfrom spec1-owner: decide: A?\nEOF\n)\"",
 		"herdr agent prompt herr-nilsson-r 'decide: A?' >/dev/null",
+		"~/x/mail.sh send herr-nilsson-r decide:\\ A?",
+		"~/x/mail.sh send herr-nilsson-r \"decide: \\\nA?\"",
 		"cat >n <<EOF\nx\nEOF\n~/x/mail.sh send herr-nilsson-r 'progress: x\ndecide: A?'",
 	} {
 		if got := read(Log{}, piCall(0, "a", cmd, ""), piResult(1, "a", "", false)); !strings.Contains(got.Decide, "A?") {
@@ -293,6 +295,16 @@ func TestAQuestionWithoutAnIdClosesAsBefore(t *testing.T) {
 	both := read(old, ask(3, "b", "decide: B?", "q2")...)
 	if got := read(both, piUser(5, "from herr-nilsson: decided: A, because x")); !strings.Contains(got.Decide, "B?") {
 		t.Errorf("after the answer without id: %q", got.Decide)
+	}
+}
+
+func TestOnlySoManyOpenQuestionsAreRemembered(t *testing.T) {
+	var l Log
+	for i := range maxAsked + 1 {
+		l = read(l, ask(i, fmt.Sprint("c", i), fmt.Sprintf("decide: n%d?", i), fmt.Sprint("q", i+1))...)
+	}
+	if len(l.Asked) != maxAsked || l.Decide != "decide: n1?" {
+		t.Errorf("kept %d, the oldest %q", len(l.Asked), l.Decide)
 	}
 }
 
