@@ -497,3 +497,23 @@ test("only urgent mail reaches a working session, on its next tool result, and l
 	h.stop();
 	assert.deepEqual(h.sent, []);
 });
+
+test("a question in flight to the session when it is withdrawn is followed by the withdrawal; a refused one is removed", async () => {
+	const state = tmpState();
+	mail(state, ["claim", "spec12-owner"], { pane: "w1:p1" });
+	const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { idle: false });
+	h.start();
+	const result = (toolCallId: string) => h.emit("tool_result", { toolCallId, content: [] }) as any;
+	const take = () => mail(state, ["take", "spec12-owner"]);
+	mail(state, ["send", "spec12-owner", "from x: urgent: decide: A?"]);
+	result("a"); // the session is being handed the question
+	mail(state, ["send", "spec12-owner", "from x: withdraw q1: found it"]);
+	h.emit("message_end", { message: { role: "toolResult", toolCallId: "a" } });
+	assert.equal(take(), "from x: withdraw q1: found it\n");
+	mail(state, ["send", "spec12-owner", "from x: urgent: decide: B?"]);
+	result("b");
+	h.emit("agent_settled", {}); // the run never recorded that result: the question is unread again
+	mail(state, ["send", "spec12-owner", "from x: withdraw q2: found it"]);
+	h.stop();
+	assert.equal(take(), "");
+});
