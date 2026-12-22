@@ -23,7 +23,7 @@ import (
 // the one that does not: it files an answer in the messages file (field.go).
 
 // CommandUsage lists the board commands.
-const CommandUsage = `tingfinn waiting add|done|move, plan add|drop|move, upcoming add|drop,
+const CommandUsage = `tingfinn waiting add|done|move, upcoming add|drop,
          adopted add|drop, yours add|drop, set, reply  (all with --decisions <file>)`
 
 // Commands runs the board commands.
@@ -37,7 +37,7 @@ type Commands struct {
 
 // IsCommand reports whether name is the first word of a board command.
 func IsCommand(name string) bool {
-	return slices.Contains([]string{"waiting", "plan", "upcoming", "adopted", "yours", "set", "reply"}, name)
+	return slices.Contains([]string{"waiting", "upcoming", "adopted", "yours", "set", "reply"}, name)
 }
 
 // list is a repeatable flag.
@@ -89,17 +89,6 @@ var commands = map[string]command{
 		intFlag(fs, &a.to, "to")
 		strFlag(fs, &a.urgency, "urgency")
 	}, Commands.waitingMove},
-	"plan add": {func(fs *flag.FlagSet, a *cmdArgs) {
-		strFlag(fs, &a.item, "item")
-		strFlag(fs, &a.short, "short")
-		fs.Var(&a.parallelWith, "parallel-with", "")
-		intFlag(fs, &a.at, "at")
-	}, Commands.planAdd},
-	"plan drop": {func(fs *flag.FlagSet, a *cmdArgs) { intFlag(fs, &a.issue, "issue") }, Commands.planDrop},
-	"plan move": {func(fs *flag.FlagSet, a *cmdArgs) {
-		intFlag(fs, &a.issue, "issue")
-		intFlag(fs, &a.to, "to")
-	}, Commands.planMove},
 	"upcoming add": {func(fs *flag.FlagSet, a *cmdArgs) {
 		strFlag(fs, &a.what, "what")
 		intFlag(fs, &a.issue, "issue")
@@ -132,7 +121,6 @@ var commands = map[string]command{
 	"set": {func(fs *flag.FlagSet, a *cmdArgs) {
 		strFlag(fs, &a.goal, "goal")
 		strFlag(fs, &a.mergeMode, "merge-mode")
-		intFlag(fs, &a.sessionsMax, "sessions-max")
 		strFlag(fs, &a.priorityAt, "priority-at")
 	}, Commands.set},
 }
@@ -438,35 +426,6 @@ func (c Commands) waitingMove(_ context.Context, a cmdArgs) (func(nilsson.Fields
 	}), err
 }
 
-func planMatch(issue int) func(json.RawMessage) string {
-	return func(raw json.RawMessage) string {
-		if p := decode[nilsson.Plan](raw); issue != 0 && planIssue(p) == issue {
-			return strconv.Quote(p.Item)
-		}
-		return ""
-	}
-}
-
-func (c Commands) planAdd(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
-	n := planIssue(nilsson.Plan{Item: a.item})
-	if n == 0 {
-		return nil, errors.New("--item needs its issue as (#<n>): the dispatcher starts it by that")
-	}
-	same := planMatch(n)
-	return add("plan", nilsson.Plan{Item: a.item, Short: a.short, ParallelWith: a.parallelWith}, a.at, same), nil
-}
-
-func (c Commands) planDrop(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
-	return pick("plan", planMatch(a.issue), drop), nil
-}
-
-func (c Commands) planMove(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
-	if a.to <= 0 {
-		return nil, errors.New("needs --to")
-	}
-	return pick("plan", planMatch(a.issue), func(l []json.RawMessage, i int) []json.RawMessage { return moveTo(l, i, a.to) }), nil
-}
-
 // upcomingMatch matches the upcoming item for issue, or with no issue, what.
 func upcomingMatch(issue int, what string) func(json.RawMessage) string {
 	return func(raw json.RawMessage) string {
@@ -554,8 +513,8 @@ func (c Commands) yoursDrop(_ context.Context, a cmdArgs) (func(nilsson.Fields) 
 
 func (c Commands) set(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
 	switch {
-	case a.goal == "" && a.mergeMode == "" && a.sessionsMax <= 0 && a.priorityAt == "":
-		return nil, errors.New("nothing to set: --goal, --merge-mode, --sessions-max or --priority-at")
+	case a.goal == "" && a.mergeMode == "" && a.priorityAt == "":
+		return nil, errors.New("nothing to set: --goal, --merge-mode or --priority-at")
 	case !slices.Contains([]string{"", "all", "safe-only", "none"}, a.mergeMode):
 		return nil, fmt.Errorf("merge mode is all, safe-only or none, not %q", a.mergeMode)
 	}
@@ -576,16 +535,6 @@ func (c Commands) set(_ context.Context, a cmdArgs) (func(nilsson.Fields) error,
 		}
 		if a.mergeMode != "" {
 			f["merge_mode"] = nilsson.Raw(nilsson.MergeMode{Mode: a.mergeMode, SetAt: c.Now().Format("2006-01-02")})
-		}
-		if a.sessionsMax > 0 {
-			capacity := nilsson.Fields{}
-			if f["capacity"] != nil {
-				if err := json.Unmarshal(f["capacity"], &capacity); err != nil {
-					return fmt.Errorf("capacity: %w", err)
-				}
-			}
-			capacity["sessions_max"] = nilsson.Raw(a.sessionsMax)
-			f["capacity"] = nilsson.Raw(capacity)
 		}
 		return nil
 	}, nil

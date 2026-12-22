@@ -446,6 +446,7 @@ func TestPriorityBoardFullText(t *testing.T) {
 // The board line shows an issue's upcoming short; i and M give its full title.
 func TestPriorityBoardFullTextKeepsTheIssueTitle(t *testing.T) {
 	m := boardModel(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	hn := claimBox(t, "herr-nilsson-r")
 	m.w, m.h = 90, 40
 	m.ovRebuild()

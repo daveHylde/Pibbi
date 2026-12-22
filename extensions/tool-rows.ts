@@ -89,6 +89,7 @@ import {
 	startOf,
 	statLine,
 } from "./tool-rows-lib.ts";
+import { waitOrActivity as agentRight } from "./agent-slots.ts"; // coverage-ignore: tool-rows.ts runs only inside pi
 import { withCwdFallback } from "./cwd-fallback-lib.ts";
 
 // Replies and user messages render in the shared icon column + center (lib.ts `frame`). Patch the
@@ -473,7 +474,7 @@ toolProto.render = function (width: number): string[] {
 				const time = gutterText(start, elapsedMs, muted);
 				return totals ? [`${time}  ${muted(agentStats(totals.tokens, totals.toolUses))}`, time] : time;
 			},
-			right: agentId ? () => muted(shared.activity.get(agentId) ?? "") : undefined,
+			right: agentRight(this, agentId, (id) => agentRecord(id)?.session?.sessionId, (id) => muted(shared.activity.get(id) ?? ""), muted), // coverage-ignore: tool-rows.ts runs only inside pi; the row was read in a real one
 		},
 	);
 	const lines = ["", ...rows.render(width)];
