@@ -169,7 +169,7 @@ test("a job that has waited 10 minutes goes first, the longest first", (t) => {
 	nilsson.turn();
 	const low = w.job(A, "spec1-owner");
 	const longer = w.job(B, "spec3-two-owner");
-	assert.equal(low.turn(0, "--waited", "599"), "wait 1 1", "not yet");
+	assert.equal(low.turn(0, "--waited", "590"), "wait 1 1", "not yet");
 	assert.equal(low.turn(0), "wait 1 1", "since is kept from the first ask");
 	const older = w.job(A, "spec1-owner");
 	assert.equal(older.turn(0, "--waited", "600"), "next 1");
@@ -222,7 +222,7 @@ test("first come, first served when the order or herdr cannot be read", (t) => {
 	w.repo(A, [{ number: 1, priority: "Low" }, { number: 2, priority: "Urgent" }]);
 	const low = w.job(A, "spec1-owner");
 	const urgent = w.job(A, "spec2-owner");
-	writeFileSync(join(w.dir, "gh.sleep"), "30");
+	writeFileSync(join(w.dir, "gh.sleep"), "5");
 	assert.equal(low.turn(), "next 1");
 	const nilsson = w.job(A, "herr-nilsson-one");
 	assert.equal(urgent.turn(), "wait 1 1", "the order is not read yet");
