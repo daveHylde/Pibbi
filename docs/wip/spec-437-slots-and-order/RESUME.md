@@ -19,10 +19,11 @@
 
 ## State
 
-- In progress: #438 (worktree 438-slot-command)
-- In progress: #439 (worktree 439-work-order)
+- Done: #438 (merged here)
+- In progress: #439 (order merged here; follow-up in the same worktree: Priority from the project board, locked mark writes)
+- In progress: #440 (worktree 440-heavy-order; the script itself in dotfiles)
 - Not started: #441 (explored: an extension can do it, see 441-findings.md; builds on #438; starts with a spike on the running pi, whose source was not readable)
-- Not started: #440, #442, #443
+- Not started: #442, #443
 - Waits for #408: #445. Waits for #408 and #468: #444. Then #446
 - In progress: #462, board columns (worktree 462-board-columns): a PR of its own on #421's branch, merged right after #421. David sees a picture first (`waiting:` mail)
 - In progress: #472, tingfinn reads Priority from the project board (worktree 472-project-priority): a PR of its own on #421's branch
@@ -42,3 +43,5 @@
 - The desktop has 4 heavy slots, not the spec's 3 (dotfiles 0e435f1); #438's machine file uses 4.
 - #440: heavy reads the number of slots again while it waits. Today a waiting job keeps the number it started with, and at the head of the line it blocks everyone behind it after a change. The machine file replaces heavy's default by thread count.
 - Priority is read from the issue field, else from the item on the repo's lowest-numbered open linked project (Pibbi has only the project field). #439 does it for the order; spec408-owner is asked to do dispatch.sh. The board is private: no ids or contents in the repo.
+- A spec ticket's own Priority does not lift its spec unless it blocks work outside it (the spec, read literally). Priority does not cross repos through blockers.
+- The waiting line and its ranking are built once, in #440, for heavy and agents; #441 uses it.
