@@ -37,7 +37,9 @@
 #     a Priority field (on its issues or its board): the open issues without their own or their parent's Priority go to one card session,
 #     ask-priorities-<repo> in a tab `ask priorities` (priority-card.md), listed in the sessions file. It is that
 #     round's one start, needs capacity.sh's go and waits while the last card session lives; none missing, no session
-#     that day. The day and the issues are in <owner_repo>.priority-card.json beside the decisions file.
+#     that day. An issue whose Priority it cannot read is logged and keeps the day open: the card goes out for the
+#     others, and a later one that day for those it then reads as missing. The day and the issues are in
+#     <owner_repo>.priority-card.json beside the decisions file.
 #   - A `plan` item `(#<n> in <owner/name>)` is another repo's: its Priority (on that repo's own board, not --project's), blockers and
 #     spec PR are read there, its session spec<n>-<name>-owner starts in that repo's checkout under ~/repos (none: mailed, retried) and carries
 #     `repo` in the sessions file.
@@ -394,7 +396,7 @@ round() {
 }
 
 # {board: the project's id or null, field: the Priority field (the issue field, else the board's, then with its
-# `project`) or null, issues: [every open issue]}
+# `project`) or null, issues: [every open issue, with `unset` or `unread` true for such a Priority]}
 sweep() {
   local query out picked=''
   [ -n "$project" ] && picked=" picked:projectV2(number:$project){id $board_fields}"
@@ -411,9 +413,9 @@ sweep() {
       | ($r | board($picked)) as $b
       | {board: $board,
          field: ([$r.issueFields.nodes[] | select(.name == "Priority")][0] // ([$b | objects | {project: .id} + board_field][0])),
-         issues: [.[].data.repository.issues.nodes[] | {number, id, title, parent: .parent.number,
+         issues: [.[].data.repository.issues.nodes[] | priority($b) as $p | {number, id, title, parent: .parent.number,
            on: any(.projectItems.nodes[]; .project.id == $board),
-           unset: (priority($b) == "unset")}]}' <<<"$out" 2>/dev/null; then
+           unset: ($p == "unset"), unread: ($p == "unread")}]}' <<<"$out" 2>/dev/null; then
     say "could not read the open issues: $(cat "$state/$notify.gh-err") $out" >&2
     return 1
   fi
@@ -439,8 +441,18 @@ card_day() { # card_day JSON: replaces the card file
   printf '%s\n' "$1" >"$card.tmp.$$" && mv "$card.tmp.$$" "$card" || { say "could not write $card"; return 1; }
 }
 
-priority_card() { # priority_card SWEEP: today's card session, once it is time and nothing holds it
-  local at today last missing k values prompt new
+log_unread() { # log_unread SWEEP: logs the issues whose Priority it could not read, again only when they change
+  local which
+  which=$(jq -r '[.issues[] | select(.unread) | "#\(.number)"] | join(", ")' <<<"$1")
+  if [ -n "$which" ] && [ "$which" != "$unread_logged" ]; then
+    say "could not read the Priority of $which: the project board, or the issue's item on it, could not be read" >&2
+  fi
+  unread_logged=$which
+}
+
+priority_card() { # priority_card SWEEP: today's card session, once it is time and nothing holds it. A day with an unread
+  # issue stays open: the card file then has `asked`, the issues already put to the user that day.
+  local at today last asked unread missing k values prompt
   [ "$started" = 0 ] && [ -n "$ws" ] || return 0
   jq -e '.field != null' <<<"$1" >/dev/null || return 0
   at=$(jq -r '.priority_at // empty' "$decisions" 2>/dev/null)
@@ -448,18 +460,24 @@ priority_card() { # priority_card SWEEP: today's card session, once it is time a
   today=$(date -d "@$now" +%F)
   [[ $(date -d "@$now" +%H:%M) < $at ]] && return 0
   last=$(cat "$card" 2>/dev/null)
-  [ "$(jq -r '.date // empty' <<<"$last" 2>/dev/null)" != "$today" ] || return 0
+  asked='[]'
+  if [ "$(jq -r '.date // empty' <<<"$last" 2>/dev/null)" = "$today" ]; then
+    asked=$(jq -ce '.asked | arrays' <<<"$last" 2>/dev/null) || return 0
+  fi
   ! recently_failed "$failed" | grep -qx card || return 0
   ! jq -e --arg n "$card_agent" 'any(.result.agents[]; .name == $n)' <<<"$agents" >/dev/null || return 0
-  missing=$(jq -c '[.issues[] | select(.unset) | {number, id, title, parent}]' <<<"$1")
+  missing=$(jq -c --argjson asked "$asked" '[.issues[] | select(.unset and (.number | IN($asked[]) | not)) | {number, id, title, parent}]' <<<"$1")
   k=$(jq 'length' <<<"$missing")
+  unread=$(jq 'any(.issues[]; .unread)' <<<"$1")
   if [ "$k" = 0 ]; then
+    [ "$unread" = false ] || return 0
     card_day "$(jq -nc --arg d "$today" '{date: $d}')"
     return
   fi
   (cd "$checkout" && "$capacity" >/dev/null 2>&1) || return 0
   # Written before the start, so a dispatcher that dies in it cannot start a second card.
-  card_day "$(jq -c --arg d "$today" --argjson issues "$missing" '{date: $d, field, issues: $issues}' <<<"$1")" || return
+  card_day "$(jq -c --arg d "$today" --argjson issues "$missing" --argjson asked "$asked" --argjson unread "$unread" '
+    {date: $d, field, issues: $issues} + if $unread then {asked: ($asked + [$issues[].number])} else {} end' <<<"$1")" || return
   values=$(jq -r '[.field.options[].name] | join(", ")' <<<"$1")
   prompt="Run $mail claim $card_agent, your inbox. Then read $here/priority-card.md and follow it: the daily Priority card, where $k open issues have no Priority, their own or a parent spec's. The repo's Priority values: $values. The issues and the field's ids are in $card. You report to $notify with $mail send $notify 'from $card_agent: …'. First read the standing orders in ${decisions%.decisions.json}.orders.md if it exists; its rules bind you"
   if ! start "$card_agent" "$ws" "$card_tab" "$prompt" "for the Priority card"; then
@@ -507,12 +525,14 @@ retro_step() { # retro_step RC: the automatic retro. Measuring and the check cal
   esac
 }
 
+unread_logged='' # what log_unread last logged
 cycle() { # one round, then the board and the card, which the round never depends on
   local rc swept
   agents='' ws='' started=0 now=${DISPATCH_NOW:-$(date +%s)}
   round
   rc=$?
   if swept=$(sweep); then
+    log_unread "$swept"
     add_to_board "$swept"
     [ "$rc" != 0 ] || priority_card "$swept"
   fi
