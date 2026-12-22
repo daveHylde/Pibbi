@@ -415,7 +415,7 @@ test("/implement-spec's session owns its PR: it runs the ready gate, waits on de
 	assert.match(body, /Run no `wizard_run` human step and set no step failed: both start the fix flow, and a check that does not match is a reason to reject/);
 	assert.match(body, /The last step asks the user to approve or reject with notes\. Call `wizard_done` with the outcome `verdict: approve` or `verdict: reject: <their notes, on one line>`/);
 	assert.match(body, /`done: wizard <slug>: <outcome>\. State: <dir>`/);
-	assert.match(body, /`verdict: approve` → remove `needs-human` from the spec issue and the PR .*?run `<gate> --approved <pr>` \(the approval is the merge-mode yes, not a yes past a hold; on `held` the gate keeps it, so the PR needs no second verify round unless you change it; on `verify` the PR is not what they checked: start a fresh round, skip the rest\)/);
+	assert.match(body, /`verdict: approve` → remove `needs-human` from the spec issue and the PR .*?run `<gate> --approved <change> <pr>` with the round's own id \(the approval is the merge-mode yes, not a yes past a hold; the gate keeps it, .*?The gate says `verify` instead → the PR is not what they checked: keep the brief, stop the env and remove its worktree the same way, then start a fresh round from the new head/);
 	assert.match(body, /`verdict: reject: <reason>` → the label stays; the reason is fix work/);
 	assert.match(body, /\*\*No verdict\*\* \(an outcome that names neither, `aborted: wizard <slug> at step <id>…`, /);
 	assert.match(body, /<mail> send herr-nilsson-<repo> 'from <your name>: waiting: verify spec #<n> in tab wizard:<slug>, <k> checks'/);

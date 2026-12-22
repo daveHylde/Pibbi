@@ -383,11 +383,12 @@ test_a_hold_it_cannot_read_a_path_from_holds_every_pr() {
   [ "$CODE" = 2 ] || fail "unreadable orders let #12 through ($CODE): $OUT"
 }
 
-# verify_round: the gate starts PR 12's verify round and the user approves: needs-human goes on, then off
+# verify_round: PR 12's verify round, its change in $ID, up to the user's approval: needs-human goes on, then off
 verify_round() {
   jq '.labels = [{name: "needs-human"}]' "$T/gh/view-12.json" >"$T/v" && cp "$T/v" "$T/gh/view-12.json"
   run_gate 12
-  [ "$CODE" = 4 ] || fail "no verify round ($CODE): $OUT"
+  [ "$CODE" = 4 ] && [[ $OUT =~ on\ change\ ([0-9a-f]{12}), ]] || fail "no verify round ($CODE): $OUT"
+  ID=${BASH_REMATCH[1]}
   unlabel
 }
 unlabel() { jq '.labels = []' "$T/gh/view-12.json" >"$T/v" && cp "$T/v" "$T/gh/view-12.json"; }
@@ -401,7 +402,7 @@ test_an_approval_stops_at_a_hold_and_queues_once_it_is_lifted() {
   verify_round
   for m in none safe-only; do
     mode $m
-    run_gate --approved 12
+    run_gate --approved "$ID" 12
     [ "$CODE" = 5 ] || fail "an approval passed a hold under $m ($CODE): $OUT"
     [[ $OUT == "held #12: hold: infra/** no applies; its approval is kept, "* ]] || fail "stdout: $OUT"
   done
@@ -412,9 +413,6 @@ test_an_approval_stops_at_a_hold_and_queues_once_it_is_lifted() {
   run_gate 12
   [ "$CODE" = 0 ] && queued || fail "not queued once the hold was lifted ($CODE): $OUT"
   [ -z "$(inbox)" ] || fail "asked again: $(inbox)"
-  mode none
-  run_gate 12
-  [ "$CODE" = 3 ] || fail "the approval outlived the queue ($CODE): $OUT"
 }
 
 test_new_work_after_an_approval_needs_a_new_verify_round_in_every_mode() {
@@ -425,7 +423,7 @@ test_new_work_after_an_approval_needs_a_new_verify_round_in_every_mode() {
       hold "- hold: docs/ frozen"
       patch '@@ -1,2 +1,2 @@' ' same' '-old' '+new'
       verify_round
-      run_gate --approved 12
+      run_gate --approved "$ID" 12
       [ "$CODE" = 5 ] || fail "exit $CODE, not 5: $OUT"
       hold
       IFS='|' read -ra lines <<<"$new"
@@ -449,17 +447,42 @@ test_an_approval_covers_what_the_round_started_on_not_what_was_pushed_since() {
   patch '@@ -1 +1 @@' '+a'
   verify_round
   patch '@@ -1 +1 @@' '+b'
-  run_gate --approved 12
+  run_gate --approved "$ID" 12
   [ "$CODE" = 4 ] && relabelled || fail "approved work pushed during the round ($CODE): $OUT"
-  [[ $OUT == *"not the change the user verified"* ]] || fail "stdout: $OUT"
+  [[ $OUT == *"not the change the user approved"* ]] || fail "stdout: $OUT"
   queued && fail "queued it"
   true
 }
 
-test_an_approval_with_no_verify_round_starts_one() {
+test_a_gate_run_during_the_round_does_not_move_its_approval_to_new_work() {
   setup_gate
-  run_gate --approved 12
-  [ "$CODE" = 4 ] && relabelled || fail "exit $CODE, not 4: $OUT"
+  patch '@@ -1 +1 @@' '+a'
+  verify_round
+  old=$ID
+  patch '@@ -1 +1 @@' '+b'
+  verify_round
+  run_gate --approved "$old" 12
+  [ "$CODE" = 4 ] && relabelled || fail "an approval of the old change passed ($CODE): $OUT"
+  unlabel
+  run_gate --approved "$ID" 12
+  [ "$CODE" = 0 ] || fail "the new round's approval did not queue it ($CODE): $OUT"
+}
+
+test_new_work_after_a_pull_from_the_train_needs_a_new_verify_round() {
+  setup_gate
+  patch '@@ -1 +1 @@' '+a'
+  verify_round
+  run_gate --approved "$ID" 12
+  [ "$CODE" = 0 ] || fail "not queued ($CODE): $OUT"
+  mode none
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "asked again for an approved change ($CODE): $OUT"
+  mode all
+  patch '@@ -1 +1 @@' '+b'
+  for by in "" --yes; do
+    run_gate $by 12
+    [ "$CODE" = 4 ] && relabelled || fail "queued a fix the user never saw, $by ($CODE): $OUT"
+  done
 }
 
 test_an_approval_survives_a_red_check_and_merging_the_base() {
@@ -468,7 +491,7 @@ test_an_approval_survives_a_red_check_and_merging_the_base() {
   patch '@@ -1,2 +1,2 @@' ' same' '-old' '+new'
   verify_round
   threads false
-  run_gate --approved 12
+  run_gate --approved "$ID" 12
   [ "$CODE" = 1 ] || fail "exit $CODE, not 1: $OUT"
   threads true
   patch '@@ -9,2 +9,2 @@ moved' ' same' '-old' '+new'
@@ -480,17 +503,16 @@ test_an_approval_it_cannot_check_or_record_exits_2() {
   setup_gate
   verify_round
   : >"$T/gh/fail-files"
-  run_gate --approved 12
+  run_gate --approved "$ID" 12
   [ "$CODE" = 2 ] || fail "approved a change it could not read ($CODE): $OUT"
   rm "$T/gh/fail-files"
-  mkdir "$T/state/merge-train/o_r/approved-12"
-  run_gate --approved 12
+  mkdir -p "$T/state/merge-train/o_r/approved-12"
+  run_gate --approved "$ID" 12
   [ "$CODE" = 2 ] && [[ $OUT == *"cannot record #12's approval"* ]] || fail "exit $CODE: $OUT"
-  rm -r "$T/state/merge-train/o_r"
-  : >"$T/state/merge-train/o_r"
-  ready_pr 12 spec/7-thing needs-human
-  run_gate 12
-  [ "$CODE" = 2 ] && [[ $OUT == *"cannot record what #12's verify round checks"* ]] || fail "exit $CODE: $OUT"
+  for id in "" 12 xyz; do
+    run_gate --approved $id 12
+    [ "$CODE" = 2 ] || fail "took '$id' for a change ($CODE): $OUT"
+  done
   queued && fail "queued it anyway"
   true
 }
