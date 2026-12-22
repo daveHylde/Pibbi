@@ -7,7 +7,7 @@
 
 ## State
 
-- In progress: #477 (branch `477-own-work-is-progress`)
+- In progress: #477 (branch `477-own-work-is-progress`, unpushed: built and checked; last fix: scan for subagent logs once per round, not once per session)
 - Next: #428 (after #477)
 - Blocked: #457 with #489, one ticket branch (until PR #471 merges; then merge `origin/main` in first)
 
