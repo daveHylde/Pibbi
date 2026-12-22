@@ -333,9 +333,13 @@ own that have their slots free.
 A session in the decisions file's `parked` (`name`, `machine`, `reason`, `since`) is put aside on purpose, until `parked
 drop`. It gets no `idle` mail and nothing sent by itself: no question for its next step, no `continue` after a usage
 limit, no nudge from the judge. Its work is not ready work for `stalled`. The dispatcher does not restart it or start its
-issue anew, and a rollout leaves it alone; a merged or closed PR still ends it. Its `decide:`, unread mail,
-error stop and `stuck` are mailed as above, and once, after 10 minutes, that its agent is gone: `parked <name>: its agent
-is gone, …`. The board lists it under **Parked**, with the reason, also when it is in no file and no tab.
+issue anew, neither the one its name gives (`spec<n>-owner`) nor its entry's, and `dispatch.sh --list` leaves that out
+too; a merged or closed PR still ends it. A rollout leaves it alone when it was parked without `--machine`: a rollout on
+another machine does not see one parked with `--machine` ([#547](https://github.com/daveHylde/Pibbi/issues/547)). Its
+`decide:`, an open prompt in its tab, unread mail, error stop and `stuck` are mailed as above, and once, after 10
+minutes, that its agent is gone: `parked <name>: its agent is gone, …`. Its tab, still open, is then not mailed as
+unaccounted, also with the session in no file, if the watch saw it there. The board lists it under **Parked**, with the
+reason, also when it is in no file and no tab.
 
 **Until it is gone**, herr-nilsson is told of a problem again: after 15 minutes, then every 30, with how often and since
 when (`told 2 times before, first 45 min ago`). Told three times and still there, it is an **incident**: a red line

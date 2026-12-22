@@ -34,8 +34,9 @@
 #     after DISPATCH_RETRY_S (600).
 #   - Nothing new starts from the order until David has approved the repo's start list (below); herr-nilsson is mailed
 #     that once. The Priority card and the retro need no approval.
-#   - A session in the decisions file's `parked` is not restarted, its issue is not started anew, and it is not dropped
-#     for being gone; a merged or closed PR or issue still ends an implementation session.
+#   - A session in the decisions file's `parked` is not restarted, its issue (by the name spec<n>-owner or its entry's) is
+#     not started anew or listed by --list, and it is not dropped for being gone; a merged or closed PR or issue still
+#     ends an implementation session.
 #   - A session with an unexpired ${XDG_STATE_HOME:-~/.local/state}/pibbi/restarting/<name>.json mark counts as
 #     alive: it is not dropped, restarted or started again, until the mark expires or is removed.
 #   - After that, the open issues (never PRs) are read in one paginated query. At most 10 a round not yet on the

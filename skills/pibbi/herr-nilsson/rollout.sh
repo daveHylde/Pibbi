@@ -19,7 +19,8 @@
 # is closed; not while their pane is focused or their old pi is still quitting. One that fails twice is not tried a third time, so it cannot stop every rollout.
 #
 # Left alone: a session started with --api-key, as the key is lost if the new pi does not start, and one parked (a
-# decisions file's `parked`), which is restarted by the first look after it is dropped from there.
+# decisions file's `parked` on this machine, with no `machine`; one parked from elsewhere with `--machine` is not seen
+# here, #547), which is restarted by the first look after it is dropped from there.
 #
 # David's own sessions (no claimed inbox, in herdr, publishing state) come at any time after the first, one at a time: safe, idle for
 # PIBBI_ROLLOUT_OWN_IDLE (600) and not focused (restart.sh --unfocused reads that again right before the quit), never
@@ -180,7 +181,7 @@ published() {
     echo "$state_json"
   done
 }
-# A session parked on this machine, in any repo's decisions file, is left alone until it is dropped from parked.
+# A session parked with no `machine` in any repo's decisions file here is left alone until it is dropped from parked.
 parked() { # <herdr agent name>
   local file
   [ -n "$1" ] || return 1
