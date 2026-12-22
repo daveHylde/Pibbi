@@ -21,11 +21,11 @@
 
 - Done: #438 (merged here)
 - Done: #439, with its follow-up (merged here)
-- In progress: #440 (worktree 440-heavy-order; the script itself in dotfiles)
-- In progress: #441 (worktree 441-agent-slots): hook points tested, results in 441-experiments.md on that branch; the build waits for #440's line
+- Done: #440 (merged here; the script is on dotfiles main and live)
+- In progress: #441 (worktree 441-agent-slots): hook points tested, results in 441-experiments.md on that branch; build started 22 December
 - Done: #443 (merged here)
 - Not started: #442 (after #441)
-- #421 (spec #408) is merged, so #445 can start. #444 waits for #468. Then #446
+- In progress: #445 (worktree 445-board-slots); David approves a picture of the board before it merges. #444 waits for #468. Then #446
 - Built: #462, board columns, draft PR #473. David approved the picture on 22 December: merge right after #421, once green and through the verify gate
 - Built: #472, tingfinn reads the project board's Priority, draft PR #474: merge right after #421, through the verify gate. Checked live on Pibbi and Jobbi
 
@@ -59,3 +59,6 @@
 - #443 is merged (named locks). #474 passed the gate; its digest finding (digest.go says "no Priority" in a repo with only the project field) belongs to #475.
 - #474 is merged (0a3c5ae). #473 is through the gate and ready; squash-merge it once CI is green. The repo has no auto-merge.
 - #441 design, from the test: take the slot in `context` (idempotent, stops waiting on `ctx.signal`), release on `agent_settled` and `session_shutdown`, and in print/json mode also on `agent_end` (else a headless parent waiting for its children locks them out). Lend on `tool_execution_start` of a foreground Agent call or a waiting get_subagent_result. A throwing handler fails open, so catch inside. Every agents/*.md must load the extension. Typed = `source: "interactive"` in tui mode; `herdr agent prompt` looks the same, so mark agent mail where it is sent, never guess from timing.
+- #473 is merged (c3e9c8c) and installed. The new `heavy` finds no `slots.ts` in the installed Pibbi until this spec's PR merges, and is first come, first served until then: after the merge, run dotfiles' `tests/heavy/line` and watch one real line.
+- Never write over `heavy` in place: waiting jobs are still reading it. Land it through git, which makes a new file.
+- `status --json` has `unfinishedSpecs.limit` only; #442 adds `used`, which #445's card already looks for, and gives slot and limit waits as `waiting[].reason`.
