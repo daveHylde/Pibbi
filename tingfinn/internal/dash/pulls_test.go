@@ -374,7 +374,8 @@ func TestHoldsAreReadFromTheOrders(t *testing.T) {
 func TestPROwnerOfStackedPRs(t *testing.T) {
 	m := &Model{}
 	m.ov.doc = &nilsson.Doc{
-		Kids:   []nilsson.Kid{{Name: "spec2969-owner", Issue: 2969, Branch: "spec/2969-roles", PR: 3284}, {Name: "no-issue", PR: 1}},
+		Kids: []nilsson.Kid{{Name: "spec2969-owner", Issue: 2969, Branch: "spec/2969-roles", PR: 3284}, {Name: "no-issue", PR: 1},
+			{Name: "spec3000-owner", Issue: 3000}, {Name: "by-branch", Branch: "sweep/names", PR: 2}},
 		Owners: map[int]string{3350: "spec7-owner"},
 	}
 	m.ov.prs = []gh.OpenPR{
@@ -384,11 +385,26 @@ func TestPROwnerOfStackedPRs(t *testing.T) {
 		{Number: 3345, HeadRefName: "other", Closes: []int{2969}},
 		{Number: 3350, HeadRefName: "feat/2969-taken-over"},
 		{Number: 3351, HeadRefName: "docs/notes", Title: "Notes after #2969"},
+		{Number: 3352, HeadRefName: "feat/2969-last", Title: "The last, before #3000"},
+		{Number: 3353, HeadRefName: "sweep/names"},
+		{Number: 3354, HeadRefName: "fix/0-day"},
 	}
 	ps := m.prSet()
-	for i, want := range []string{"spec2969-owner", "spec2969-owner", "spec2969-owner", "spec2969-owner", "spec7-owner", ""} {
+	for i, want := range []string{"spec2969-owner", "spec2969-owner", "spec2969-owner", "spec2969-owner", "spec7-owner", "", "spec2969-owner", "by-branch", ""} {
 		if got := m.prSession(m.ov.prs[i], ps); got != want {
 			t.Errorf("#%d: owner %q, want %q", m.ov.prs[i].Number, got, want)
+		}
+	}
+}
+
+// x tells the session the board names as owner, unless it is finished.
+func TestOwnerTellerOfStackedPR(t *testing.T) {
+	m := &Model{repo: "o/r"}
+	m.ov.prs = []gh.OpenPR{{Number: 3343, HeadRefName: "feat/2969-end-old-login"}}
+	for state, want := range map[string]string{"working": "spec2969-owner", "done": m.nilssonAgent()} {
+		m.ov.doc = &nilsson.Doc{Kids: []nilsson.Kid{{Name: "spec2969-owner", Issue: 2969, PR: 3284, State: state}}}
+		if got, _ := m.ownerTeller(3343); got != want {
+			t.Errorf("%s: tells %q, want %q", state, got, want)
 		}
 	}
 }

@@ -159,8 +159,9 @@ ones go on the `plan`.
   before it merges, and the merge train pulls it if queued), `queued`, `CI …`, `behind`, `CI ✓` or `ready`; `#<n>`
   alone when it is not open, `—` with none. Done tabs (herdr `done`, or a finished session) are dimmed at the bottom.
   A left-over PR reads its title, PR, and author and `owner <who>`: its `owners` entry, an adopted session listing it,
-  a session whose branch it comes from or whose issue it closes or names in its branch (stacked drafts too),
-  `waiting on you` (a waiting item names it), `verification` (labelled `needs-human`) or `merge train` (queued). A PR
+  the session whose branch it comes from, or whose issue it closes or names in its branch (stacked drafts too; in its
+  title only for a session with no PR yet), `waiting on you` (a waiting item names it), `verification` (it or its issue
+  is labelled `needs-human`) or `merge train` (queued). A PR
   with none of these is **dangling**: a red `!` and `dangling: no owner`. Nothing should dangle; herr-nilsson raises
   every one with you. Missing when nothing is off the board.
 
@@ -216,7 +217,7 @@ only.
 
 No key goes through a model to act. `M`, `a` and `t`'s note go to `herr-nilsson-<repo>` (lowercased), your PA. `x`'s
 note goes to the PR's owner: the sessions file's session with that `pr`, then
-`owners`, then an adopted session with that `pr` (into its `inbox` when it has claimed one, else prompting its `name`), else herr-nilsson. `e` sends
+`owners`, then an adopted session with that `pr` (into its `inbox` when it has claimed one, else prompting its `name`), then the unfinished session of its branch or issue, else herr-nilsson. `e` sends
 nothing itself; the gate mails what it mails. Both on this machine: into the receiver's inbox when it has claimed one (`mail.sh claim`, in `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/`), so nothing is typed into the input field you may be writing in, else through `herdr agent prompt`.
 
 ## The board files
