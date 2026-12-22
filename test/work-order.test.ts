@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { type Issue, orderWork, type WorkInput } from "../scripts/work-order.ts";
+import { addMark, dropMark, type Issue, main, orderWork, readMarks, type WorkInput } from "../scripts/work-order.ts";
+import { tmpDir } from "./sandbox.ts";
 
 const REPO = "o/r";
 const NOW = new Date("2026-12-22T12:00:00Z");
@@ -186,4 +191,164 @@ test("a circle that closes through a spec and its own ticket is one too", () => 
 	const result = order(issues);
 	assert.deepEqual(result.circles, [[10, 11, 20]]);
 	assert.deepEqual(result.order, []);
+});
+
+// The command: `gh` faked on PATH, answering in the shape GitHub does; marks and standing orders in a temp home.
+const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../scripts/work-order.ts");
+
+const list = <T>(nodes: T[], totalCount = nodes.length) => ({ totalCount, nodes });
+const labels = (...names: string[]) => list(names.map((name) => ({ name })));
+const prio = (name?: string) => list(name ? [{}, { name, field: { name: "Priority" } }] : [{}]);
+type Node = Record<string, unknown>;
+const node = (number: number, over: Node = {}): Node => ({
+	number,
+	title: `issue ${number}`,
+	createdAt: day(1),
+	labels: labels("ready-for-agent"),
+	issueFieldValues: prio("Low"),
+	parent: null,
+	blockedBy: list([]),
+	...over,
+});
+const blocker = (number: number, state = "OPEN") => ({ number, state, repository: { nameWithOwner: "O/R" } });
+const issuePage = (nodes: Node[], hasNextPage = false, fields = [{}, { name: "Priority" }]) => ({
+	data: { repository: { nameWithOwner: "O/R", issueFields: { nodes: fields }, issues: { pageInfo: { hasNextPage, endCursor: "c" }, nodes } } },
+});
+const branch = (name: string, all: number, open: number) => ({ name, all: { totalCount: all }, open: { totalCount: open } });
+const branchPage = (nodes: unknown[]) => ({ data: { repository: { refs: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } });
+
+function fake(issues: unknown, branches: unknown = [branchPage([])]) {
+	const dir = tmpDir("work-order-");
+	const bin = path.join(dir, "bin");
+	const checkout = path.join(dir, "checkout");
+	const agent = path.join(dir, "agent");
+	for (const d of [bin, checkout, path.join(agent, "herr-nilsson")]) fs.mkdirSync(d, { recursive: true });
+	spawnSync("git", ["init", "-q"], { cwd: checkout });
+	spawnSync("git", ["remote", "add", "origin", "git@github.com:O/R.git"], { cwd: checkout });
+	fs.writeFileSync(path.join(dir, "issues.json"), JSON.stringify(issues));
+	fs.writeFileSync(path.join(dir, "branches.json"), JSON.stringify(branches));
+	fs.writeFileSync(
+		path.join(bin, "gh"),
+		`#!/usr/bin/env bash
+printf '%s\\n' "$*" >>"${dir}/gh.log"
+[ -f "${dir}/fail" ] && { echo "gh: HTTP 502" >&2; cat "${dir}/issues.json"; exit 1; }
+case "$*" in *"refs("*) cat "${dir}/branches.json" ;; *) cat "${dir}/issues.json" ;; esac
+`,
+		{ mode: 0o755 },
+	);
+	const state = path.join(dir, "state");
+	const run = (...args: string[]) => {
+		const r = spawnSync("node", ["--experimental-strip-types", SCRIPT, ...args], {
+			cwd: checkout,
+			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: state, PI_CODING_AGENT_DIR: agent },
+			encoding: "utf8",
+		});
+		return { code: r.status, out: r.stdout, err: r.stderr };
+	};
+	const orders = (text: string) => fs.writeFileSync(path.join(agent, "herr-nilsson", "O_R.orders.md"), text);
+	return { dir, state, run, orders };
+}
+
+test("the command reads GitHub and prints the order with each reason, also with --json", () => {
+	const { dir, run, orders } = fake(
+		[
+			issuePage(
+				[
+					node(1, { issueFieldValues: prio("High") }),
+					node(2),
+					node(3, { issueFieldValues: prio("Urgent"), blockedBy: list([blocker(2), blocker(8, "CLOSED")]) }),
+				],
+				true,
+			),
+			issuePage([
+				node(4, { issueFieldValues: prio(), parent: { number: 5, state: "OPEN", repository: { nameWithOwner: "O/R" }, labels: labels(), issueFieldValues: prio() } }),
+				node(5, { labels: labels("needs-info"), issueFieldValues: prio("Medium") }),
+				node(6, { labels: labels("ready-for-agent", "on-hold") }),
+				node(7, { createdAt: day(2) }),
+				node(9, { createdAt: day(3) }),
+			]),
+		],
+		// #5 is started through its open PR's branch, so #4 is its ticket; #7's branch has no PR yet; #9's PR was merged.
+		[branchPage([branch("spec/5-five", 2, 1), branch("spec/7-seven", 0, 0), branch("spec/9-nine", 1, 0), branch("spec/notes", 0, 0)])],
+	);
+	orders("- rule: x\n- hold-spec: #1 waits for David\n");
+	const json = run("--json");
+	assert.equal(json.code, 0, json.err);
+	const result = JSON.parse(json.out);
+	assert.equal(result.repo, "O/R");
+	assert.deepEqual(result.order.map((i: { number: number }) => i.number), [2, 7, 9]);
+	assert.deepEqual(result.waiting.map((i: { number: number; reason: string }) => [i.number, i.reason]), [
+		[3, "blocked by #2"],
+		[1, "held by the standing orders: waits for David"],
+		[6, "labelled on-hold"],
+	]);
+	const text = run("order", "--repo", "O/R");
+	assert.equal(text.code, 0, text.err);
+	assert.match(text.out, /^Order of O\/R\n 1\. #2 issue 2 — Urgent \(from #3\) · unblocks 1 · opened /);
+	assert.match(text.out, /\nWaiting\n {2}#3 issue 3 — blocked by #2\n/);
+	const log = fs.readFileSync(path.join(dir, "gh.log"), "utf8");
+	assert.match(log, /--paginate --slurp/);
+	assert.doesNotMatch(log, /mutation/);
+});
+
+test("a repo without the field needs none, a pause line holds all, and circles are printed", () => {
+	const nodes = [node(1, { issueFieldValues: prio(), blockedBy: list([blocker(2)]) }), node(2, { issueFieldValues: prio(), blockedBy: list([blocker(1)]) }), node(3, { issueFieldValues: prio() })];
+	const { run, orders } = fake([issuePage(nodes, false, [])]);
+	const free = run();
+	assert.equal(free.code, 0, free.err);
+	assert.match(free.out, / 1\. #3 /);
+	assert.match(free.out, /\nDependency circles\n {2}#1, #2\n/);
+	orders("- pause: moving\n");
+	assert.match(run().out, /#3 issue 3 — paused: moving\n/);
+});
+
+test("a read from GitHub that fails or is partial exits non-zero and prints no order", () => {
+	const whole = [issuePage([node(1)])];
+	const failed = fake(whole);
+	fs.writeFileSync(path.join(failed.dir, "fail"), "");
+	const cases: [string, ReturnType<typeof fake>, RegExp][] = [
+		["gh fails", failed, /HTTP 502/],
+		["errors beside data", fake([{ ...issuePage([node(1)]), errors: [{ message: "timed out" }] }]), /timed out/],
+		["a page missing", fake([issuePage([node(1)], true)]), /partial/],
+		["a list cut short", fake([issuePage([node(1, { blockedBy: list([], 60) })])]), /partial/],
+		["no data", fake([{ data: { repository: null } }]), /could not read/],
+		["not JSON", fake("x"), /could not read/],
+		["branches unread", fake(whole, [{ data: {} }]), /could not read/],
+	];
+	for (const [name, f, message] of cases) {
+		const r = f.run("--json");
+		assert.equal(r.code, 1, name);
+		assert.equal(r.out, "", name);
+		assert.match(r.err, message, name);
+	}
+	// Standing orders that are there but cannot be read might hold a pause.
+	const unreadable = fake(whole);
+	fs.mkdirSync(path.join(unreadable.dir, "agent", "herr-nilsson", "O_R.orders.md"));
+	assert.equal(unreadable.run().code, 1);
+});
+
+test("next and unnext store marks in the per-user file, and the order follows them", () => {
+	const { state, run } = fake([issuePage([node(1), node(2, { createdAt: day(2) })])]);
+	const file = path.join(state, "pibbi", "next.json");
+	assert.equal(run("next", "#2").code, 0);
+	assert.deepEqual(readMarks(file).map((m) => [m.repo, m.issue]), [["O/R", 2]]);
+	assert.match(run().out, / 1\. #2 .*next \(marked /);
+	assert.equal(run("unnext", "2", "--repo", "o/r").code, 0);
+	assert.deepEqual(readMarks(file), []);
+	assert.match(run("unnext", "2").out, /was not marked/);
+	for (const args of [["next"], ["next", "x"], ["order", "1"], ["bogus"], ["--repo"], ["--repo", "nope"]]) assert.equal(run(...args).code, 2, args.join(" "));
+	fs.writeFileSync(file, "{}");
+	assert.equal(run().code, 1);
+});
+
+test("a mark is replaced by a later one, and dropped alone", () => {
+	const file = path.join(tmpDir("marks-"), "next.json");
+	addMark(file, "o/r", 1, new Date("2026-12-22T01:00:00Z"));
+	addMark(file, "o/r", 2, new Date("2026-12-22T02:00:00Z"));
+	addMark(file, "O/R", 1, new Date("2026-12-22T03:00:00Z"));
+	assert.deepEqual(readMarks(file).map((m) => [m.issue, m.at]), [[2, "2026-12-22T02:00:00.000Z"], [1, "2026-12-22T03:00:00.000Z"]]);
+	assert.equal(dropMark(file, "o/r", 2), true);
+	assert.equal(dropMark(file, "o/r", 2), false);
+	assert.deepEqual(readMarks(file).map((m) => m.issue), [1]);
+	assert.equal(main(["bogus"]), 2);
 });
