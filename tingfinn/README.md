@@ -492,8 +492,9 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   (Watch), matched on any machine without case. Optional.
 - `owners`: who holds a PR (a session's name, `"herr-nilsson"`), by PR number: herr-nilsson's entries for a PR no
   session lists, and each kid's PR the dispatcher saw, kept after the kid is dropped. A kid's PRs are its spec PR, every
-  other open `spec/<n>-…` PR, and an open PR with no entry whose branch's number (`<n>-…`), that issue's parent, a closed
-  issue or that one's parent is the kid's `issue` (a PR for one ticket of its spec). Optional.
+  other open `spec/<n>-…` PR, and an open PR with no entry, listed by no `adopted` session, whose branch's number
+  (`<n>-…`), that issue's parent, a closed issue or that one's parent is the kid's `issue` (a PR for one ticket of its
+  spec; an issue of another repo never counts, whatever its number). Optional.
 
 ## Board commands
 

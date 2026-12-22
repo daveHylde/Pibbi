@@ -14,7 +14,7 @@
 # owners entry (one naming herr-nilsson only after the sessions below), then its kid with that pr or the PR's head
 # branch, then the decisions file's adopted session with that pr (a kid's or adopted session's inbox when it has claimed one, else its agent name); on none, the first
 # spec<n>-owner that has claimed its inbox, <n> being the number in the PR's branch (`<n>-…`), that issue's parent, an
-# issue it closes or that one's parent (pr-lib.sh, work_issues); a PR with no owner goes to --notify, else to herr-nilsson-<repo>. They are sent through herr-nilsson's
+# issue it closes or that one's parent (this repo's issues only: pr-lib.sh, work_issues); a PR with no owner goes to --notify, else to herr-nilsson-<repo>. They are sent through herr-nilsson's
 # mail.sh: into the receiver's inbox when it has claimed one, else through `herdr agent prompt`. One that fails
 # (agent busy with its user) is retried next round.
 # A PR the ready gate left waiting on a merge order (waiting-<pr> in the state dir) is checked again at the end of each

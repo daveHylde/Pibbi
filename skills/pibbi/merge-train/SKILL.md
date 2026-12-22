@@ -108,7 +108,7 @@ The train writes `status.json` in its state dir, `${XDG_STATE_HOME:-~/.local/sta
 Reports arrive as messages `from merge-train (<repo>): …`, to the PR's owning session (the sessions file's `owners`,
 one naming herr-nilsson only after the sessions next, then its kid listing the PR or its branch, then the decisions file's `adopted`, then the first
 `spec<n>-owner` that has claimed its inbox, `<n>` being the number in the PR's branch (`<n>-…`), that issue's parent, an issue the PR closes or that one's
-parent; GitHub is asked for the last three only when the branch's own number names no such session), else to `--notify`, else to `herr-nilsson-<repo>`: into the receiver's inbox (a session's `inbox`, else its `name`) when it has claimed one with herr-nilsson's `mail.sh claim`, else typed into its agent's pane (by its `name`) with `herdr agent prompt`. One refused while the receiver waits on its user is resent next round.
+parent (this repo's issues only); GitHub is asked for the last three only when the branch's own number names no such session), else to `--notify`, else to `herr-nilsson-<repo>`: into the receiver's inbox (a session's `inbox`, else its `name`) when it has claimed one with herr-nilsson's `mail.sh claim`, else typed into its agent's pane (by its `name`) with `herdr agent prompt`. One refused while the receiver waits on its user is resent next round.
 
 - **your turn #N** (a PR the gate left `waiting`; at the end of each round the train runs `order.sh` for every note,
   stopping at its first blocker, and drops the note of a merged or closed PR): nothing is left to wait for, so its owner

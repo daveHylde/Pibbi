@@ -523,7 +523,8 @@ test("dispatch.sh matches no session by another repo's issue of the same number,
 	assert.equal(r.code, 0, r.err);
 	assert.deepEqual(o.read().owners, { "496": "spec484-owner" });
 	assert.equal(o.lookups(), 1);
-	assert.equal(o.ghLog().match(/repository\{nameWithOwner\}/g)?.length, 6, "asked of each closed issue and parent");
+	assert.match(o.ghLog(), /nodes\{number repository\{nameWithOwner\} parent\{number repository\{nameWithOwner\}\}\}/);
+	assert.match(o.ghLog(), /i427:issue\(number:427\)\{number parent\{number repository\{nameWithOwner\}\}\}/);
 });
 
 test("dispatch.sh leaves a PR an adopted session lists to that session (#494)", () => {
