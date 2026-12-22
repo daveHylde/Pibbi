@@ -33,3 +33,5 @@
 - This PR waits only for #421. #434 no longer comes first.
 - `herr-nilsson/*.md` stays untouched until spec408-owner mails that #415 landed.
 - #444 overlaps #468 (spec #463, rolling updates): one shared, checked session start the dispatcher should use. No blocker; whichever lands last adapts. Check #468's state before briefing #444.
+- Proposed to spec463-owner (no answer yet): #468 owns how a session starts (start function, checks, restarting mark), #444 owns what starts and when, and calls that start once per free slot. #468 goes first.
+- Pibbi work has raised priority (David): its checks go first in the heavy line, and this PR comes right after #421.
