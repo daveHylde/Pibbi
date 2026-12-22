@@ -287,8 +287,10 @@ export default function (pi: ExtensionAPI, opts: { env?: NodeJS.ProcessEnv; poll
 		if (back) held = back;
 	});
 
-	pi.on("agent_end", async () => {
-		if (headless) await release();
+	pi.on("agent_end", () => {
+		// Not awaited: a background workflow that finishes during a slow `agent_end` is never told to the model
+		// (pi-subagents' `agent_before_settle` drops it once nothing runs).
+		if (headless) void release();
 	});
 
 	pi.on("agent_settled", async () => {
@@ -299,5 +301,6 @@ export default function (pi: ExtensionAPI, opts: { env?: NodeJS.ProcessEnv; poll
 	pi.on("session_shutdown", async () => {
 		dead = true;
 		await release();
+		await queue;
 	});
 }

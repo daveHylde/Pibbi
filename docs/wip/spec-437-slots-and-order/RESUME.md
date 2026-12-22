@@ -75,3 +75,15 @@
   - #469 also touches dispatch.sh, only for a clean stop after the current round.
 - #444 waits for #442 (its formal blocker). #475 is PR #479, open and ready: check if it is on main before the brief, else build on its branch.
 - #441 and #442 are merged into the spec branch. The stray copy of the #441 builder (15:20Z) only read; nothing of it landed.
+- 22 December, evening: main (#478, #479) is merged in and #476 is mergeable. Three builders run: #444 (444-dispatch-order), #446 part 1 (446-remove-capacity; part 2, deleting capacity.sh, after #444 is merged), and a fix on 441-agent-slots: since the #441 merge, test/implementer.test.ts "a SubagentWorkflow script starts no Implementer…" fails, so check:diff is red on the spec branch until that lands.
+- Then: verify_gate, David's yes to each repo's start list (#444), ready-gate.sh 476.
+- 22 December: David is away 1-2 hours and herr-nilsson is in charge. Send `decide:` to it; open a card only for production, money, access, deleting data or changed scope. Finish what is in flight and commit often: a stall on the AI limit before 17:30 is expected, go on after it. The spec says David himself approves each repo's start list (#444): mail that as `decide:` and say so.
+- The implementer.test.ts failure is fixed (4a48cf0, merged): the spec branch is green. Loose ends, not of this spec: pi-subagents can drop the notice of a workflow that ends just before `agent_before_settle`; tingfinn TestLoadTrainLock failed once under load.
+- #444 is merged into the spec branch, check:diff green. A repo's new work starts only after `dispatch.sh --approve` in its checkout: that is David's own yes (spec #437), never run it without it. `dispatch.sh --list` shows the list and starts nothing. #446 part 2 can go: its branch conflicts with this one in tingfinn/main.go.
+- Main with #481 and #486 (mail waits in the mailbox) is merged in, green. The only builder left is #446 (part 2 released: delete capacity.sh; its held mail must build on #486). The comments on #446 are part of the ticket.
+- Asked herr-nilsson-pibbi (`decide:`): David's yes to the start lists when he is back, on-hold on #355, and no `progress:` mails (built so unless told otherwise).
+- After #446: verify_gate, then `ready-gate.sh 476`.
+- Decided by herr-nilsson, 22 December (replaces the two questions above):
+  - `progress:` mails ARE built in #446, as its first comment says: a ticket lands, the PR merges, the plan changes; one line, no reply. Until #446 is installed, this session itself still mails only decide/waiting/stuck/done.
+  - Start lists: once #476 is merged and no builder runs, make the list fresh (`dispatch.sh --list` in each checkout), mail `waiting:`, then ask David with a card in this tab. Only after his yes: `dispatch.sh --approve`. #354 and #355 are to be on-hold (David has not grilled them), #480 is blocked by #463.
+  - DO NOT INSTALL #437 before the sessions for #482 and #484 have started (on the old plan at 17:32; check `herdr agent list` for spec482-owner and spec484-owner): the old plan stops with the install. Merging is fine any time.

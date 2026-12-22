@@ -10,7 +10,7 @@ A part of [herr-nilsson's skill](./SKILL.md): read it before you act on mail fro
 - **`progress: …`**: send no reply; note it for the next status.
 - **`done: …`**: tell the user in a few lines, unasked. Drop the item from `waiting`.
 - **`done: ask retro: …`** from the retro card (the dispatcher starts it for the automatic retro's suggestion; it mails `waiting:` first): nothing to do, a yes has already made the issue.
-- **`#<n> not started: no Priority …`** from the dispatcher: ask nothing and set nothing. The user sets it, in the daily Priority card or on the board, and the next round starts it.
+- **`starting nothing new in <repo>: David has not approved its start list`** from the dispatcher: run `<herr-nilsson skill dir>/dispatch.sh --list` in the repo's checkout (it shows what would start), show the user that list and ask one card: approve it? The yes is the user's own, never yours: only after it, `dispatch.sh --approve` there records it; on a no, ask what should not start (`- hold-spec:`, or label it `on-hold`), then list again.
 - **A failed start** from the dispatcher (`could not start spec<n>-owner …`): it retries by itself; the same item failing twice → `incident:` to the user with its error.
 - **`merged #N`** for a PR you own: note it in the ledger. **`pulled #N`**: ask about it with the train's reason, your recommendation a ready-for-agent ticket that fixes it (Questions no session owns).
 - **`incident:`**: tell the user at once; what they must do goes to a card or wizard in the owning session's tab, or a new one (Questions no session owns), and onto `waiting`.
@@ -30,7 +30,7 @@ tingfinn owns the org's live state: every tab of the repo's workspace has an own
 - `stopped <name> …: on the error "<error>"`: mail it to carry on; a usage limit or login error that a mail does not get it past → `waiting`. tingfinn waits out a usage limit with a known reset and resumes the session itself: you hear of one only without that time, or when resuming did not help.
 - `stuck <name> …`: working with no progress; the mail has its last tool call and what tingfinn's judge (a small model call) found, or the nudge that did not help. Read its tab (`herdr agent read <name>`), then mail it what to do instead, or restart its work.
 - `undecided <name> …: "<question>"`: answer its `decide:` now, or send it `ask the user: …` when it is the user's to answer.
-- `unread mail for <name> …`: it does not read its inbox. Read its tab, and prompt it once to read its mail; its agent gone → restart its work.
+- `unread mail for <name> …`: it is not working, yet its mail has waited 5 minutes. The mail stays and arrives by itself once the session can take it, so read its tab (`herdr agent read <name>`) for what holds it (a dialog, a login, a hung session) and clear that, or put it in `waiting` when only the user can; its agent gone or hung → restart its work. Never type into its input field (`herdr agent prompt`).
 - `incident: stalled …`: work is ready, a slot is free and nothing started. Find why (`slots.ts order`, the dispatcher's pane), and fix it or tell the user.
 
 To adopt an agent, prompt it once (it has no inbox yet), the only `herdr agent prompt` you send a running session:

@@ -16,7 +16,7 @@ import (
 
 // The watch's limits for a session, starting values chosen by judgement: how
 // long it may work with no progress, sit idle with an open PR, wait for an
-// answer to its decide: and leave its mail unread.
+// answer to its decide: and, not working, leave its mail unread.
 const (
 	stuckAfter     = 15 * time.Minute
 	idlePRAfter    = 10 * time.Minute
@@ -68,6 +68,9 @@ func (m *Model) observe(r sessions.Round, at time.Time) {
 		}
 		if o.State != state {
 			o.State, o.StateAt = state, at
+		}
+		if state == "working" {
+			o.Worked = at
 		}
 		o.Log = s.Log
 		if s.Log.Progress.After(o.Progress) {
@@ -161,7 +164,12 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.C
 				continue
 			}
 		}
-		if !s.Unread.IsZero() && at.Sub(s.Unread) >= unreadAfter && o.State != "working" && !o.Judged.awaits(s.Unread, r.now) {
+		// A working session takes its mail when its run ends: the limit runs from when it could have read it.
+		since := s.Unread
+		if o.Worked.After(since) {
+			since = o.Worked
+		}
+		if !s.Unread.IsZero() && o.State != "working" && at.Sub(since) >= unreadAfter && !o.Judged.awaits(s.Unread, r.now) {
 			raise("unread", "unread mail for %s: the oldest for %d min", who, mins(at.Sub(s.Unread)))
 		}
 		if stopped {

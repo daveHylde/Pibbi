@@ -253,6 +253,16 @@ test("a headless parent with background children does not lock them out", async 
 	await childWait.promise;
 });
 
+test("a headless session releases on agent_end without making pi wait for it", async (t) => {
+	const w = world(t, 1);
+	const s = w.session({ mode: "print" });
+	await s.request().promise;
+	assert.equal(s.handlers.get("agent_end")!({}, s.ctx), undefined);
+	await until("the slot is free", () => w.used() === 0);
+	await s.request().promise;
+	assert.equal(w.used(), 1);
+});
+
 test("herr-nilsson never waits, its slot is outside the number, and its subagents are ordinary agents", async (t) => {
 	const w = world(t, 1);
 	const other = w.session();

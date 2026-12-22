@@ -39,13 +39,13 @@ func main() {
 		fs.PrintDefaults()
 	}
 	repo := fs.String("repo", "", "repository as owner/name (default: the current directory's)")
-	decisions := fs.String("decisions", "", "herr-nilsson's decisions file (schema: README.md)")                                                                                           // coverage-ignore: main has no test; dash tests drive both paths through New
-	sessions := fs.String("sessions", "", "the dispatcher's sessions file (schema: README.md)")                                                                                            // coverage-ignore: main has no test; dash tests drive both paths through New
-	script := fs.String("train", "", "merge-train.sh to run as this board's child, reporting each PR to its owning session, else herr-nilsson (run from the repo's checkout)")             // coverage-ignore: main has no test
-	dispatch := fs.String("dispatch", "", "herr-nilsson's dispatch.sh to run as this board's child, starting ready work (needs --decisions and --sessions; run from the repo's checkout)") // coverage-ignore: main has no test
-	slots := fs.String("slots", defaultSlots(), "Pibbi's scripts/slots.ts: show the slots and the work order; \"\" for none")                                                              // coverage-ignore: main has no test
-	project := fs.Int("project", 0, "the GitHub project number of the priority board (default: the repo's lowest-numbered open linked project)")                                           // coverage-ignore: main has no test
-	remind := fs.Duration("remind", dash.DefaultRemind, "remind the user about the top waiting item this often, a red one every 15m at most; 0 = no reminders")                            // coverage-ignore: main has no test
+	decisions := fs.String("decisions", "", "herr-nilsson's decisions file (schema: README.md)")                                                                                                            // coverage-ignore: main has no test; dash tests drive both paths through New
+	sessions := fs.String("sessions", "", "the dispatcher's sessions file (schema: README.md)")                                                                                                             // coverage-ignore: main has no test; dash tests drive both paths through New
+	script := fs.String("train", "", "merge-train.sh to run as this board's child, reporting each PR to its owning session, else herr-nilsson (run from the repo's checkout)")                              // coverage-ignore: main has no test
+	dispatch := fs.String("dispatch", "", "herr-nilsson's dispatch.sh to run as this board's child, starting the calculated order's work (needs --decisions and --sessions; run from the repo's checkout)") // coverage-ignore: main has no test
+	slots := fs.String("slots", defaultSlots(), "Pibbi's scripts/slots.ts: show the slots and the work order; \"\" for none")                                                                               // coverage-ignore: main has no test
+	project := fs.Int("project", 0, "the GitHub project number of the priority board (default: the repo's lowest-numbered open linked project)")                                                            // coverage-ignore: main has no test
+	remind := fs.Duration("remind", dash.DefaultRemind, "remind the user about the top waiting item this often, a red one every 15m at most; 0 = no reminders")                                             // coverage-ignore: main has no test
 	_ = fs.Parse(args)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

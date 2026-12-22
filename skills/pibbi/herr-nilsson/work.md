@@ -36,7 +36,7 @@ Your goal: everything the user wants done is ready-for-agent with a Priority, so
 
 ## What starts
 
-**Approved work starts by itself.** An open issue is in line when it is labelled ready-for-agent, has its own or an inherited Priority (a repo without a Priority field needs none), is not labelled `on-hold`, has no open blocker and waits for no lock. That is the permission to start: never ask for a yes, for a grilled spec neither. The dispatcher fills every free slot with it as `spec<n>-owner`, in a work tab of its own; you never start an implementation session. A spec's tickets are never started by themselves: its session builds them.
+**Approved work starts by itself.** An open issue is in line when it is labelled ready-for-agent, has its own or an inherited Priority (a repo without a Priority field needs none), is not labelled `on-hold`, has no open blocker and waits for no lock. That is the permission to start: never ask for a yes, for a grilled spec neither; the one yes is the approval of a repo's start list, once (mail.md). The dispatcher fills every free slot with it as `spec<n>-owner`, in a work tab of its own; you never start an implementation session. A spec's tickets are never started by themselves: its session builds them. Work of another repo is that repo's dispatcher's.
 
 - **Slots** are all that limits what runs: spec, agent and heavy slots per machine (`GLOSSARY.md`). A session or subagent without one waits by itself; AI usage, CPU and memory never hold work.
 - **Order.** Code calculates it: subagents and heavy jobs of yours and the user's own sessions, then items marked next, latest first, then Priority (the highest of its own, its parent's and what it blocks), started work before new, what unblocks most, oldest. `slots.ts order` prints it with why each item waits, `slots.ts status` the slots (`<skill dir>/../../../scripts/slots.ts`).
@@ -44,7 +44,7 @@ Your goal: everything the user wants done is ready-for-agent with a Priority, so
 - **On hold.** To keep one from starting, on the user's word, label it `on-hold`, or add a `- hold-spec:` standing order (Standing orders). A running session is not stopped.
 - **Locks.** A label `lock:<name>` on a spec or ticket that needs something alone, a live system say: one spec holds it until its PR is merged or closed. `slots.ts locks` lists the holders; `slots.ts unlock <lock>` only on the user's word.
 
-To cancel its session, close its issue on the user's word: once the agent is gone, the dispatcher drops it unless its spec PR (`spec/<n>-…`) is open.
+To cancel work, on the user's word: before it starts, label it `on-hold`; once it has a session, close its issue (and PR). The dispatcher drops the session when its agent is gone.
 
 ## Questions no session owns
 
