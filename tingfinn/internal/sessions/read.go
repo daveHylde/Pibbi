@@ -88,7 +88,8 @@ const us = "\x1f"
 // read last and how far. It prints per session a line with the number, the
 // checkout's origin, branch and commit, the log, where the read starts and when
 // a subagent of it last wrote within the hour (Unix seconds; pi: a log beside it
-// naming it as parentSession, the ID shape: one in its subagents directory),
+// naming it as parentSession, its sessions root scanned once for all of them;
+// the ID shape: one in its subagents directory),
 // then what the log holds from there, ended by a NUL. Last come the mailboxes with
 // unread mail: "mail", the name, its reader's pane and its oldest message. It
 // goes to other machines inside single quotes, so it holds none; and no "\\".
@@ -96,7 +97,9 @@ var collect = `
 max=` + strconv.Itoa(tailBytes) + `
 s=$(printf "\037")
 q=$(printf "\042")
-written() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
+if stat -c %Y / >/dev/null 2>&1; then opt=-c at=%Y name=%n; else opt=-f at=%m name=%N; fi
+key=${q}parentSession${q}:${q}
+scanned=$s subs=
 while IFS="$s" read -r n dir branch log was from; do
   origin= head=
   if [ -n "$dir" ] && origin=$(git -C "$dir" remote get-url origin 2>/dev/null); then
@@ -117,12 +120,24 @@ while IFS="$s" read -r n dir branch log was from; do
   [ "$size" -ge 0 ] || from=-1
   child=
   if [ "$size" -ge 0 ]; then
-    child=$({
-      find "${log%/*/*}" -mindepth 2 -maxdepth 2 -name "*.jsonl" -mmin -61 | while IFS= read -r f; do
-        head -n 1 "$f" | grep -qF "${q}parentSession${q}:${q}$log${q}" && written "$f"
-      done
-      find "${log%.jsonl}/subagents" -name "*.jsonl" -mmin -61 | while IFS= read -r f; do written "$f"; done
-    } 2>/dev/null | sort -n | tail -n 1)
+    root=${log%/*/*}
+    case $scanned in
+      *"$s$root$s"*) ;;
+      *) scanned=$scanned$root$s
+        found=$(find "$root" -mindepth 2 -maxdepth 2 -name "*.jsonl" -mmin -61 -exec stat "$opt" "$at $name" {} + 2>/dev/null)
+        while read -r t f; do
+          l=
+          [ -n "$f" ] && IFS= read -r l 2>/dev/null <"$f"
+          case $l in *"$key"*) l=${l#*"$key"}; subs="$subs$t$s${l%%"$q"*}
+" ;; esac
+        done <<<"$found" ;;
+    esac
+    while IFS="$s" read -r t p; do
+      [ "$p" = "$log" ] && [ "$t" -gt "${child:-0}" ] && child=$t
+    done <<<"$subs"
+    for t in $(find "${log%.jsonl}/subagents" -name "*.jsonl" -mmin -61 -exec stat "$opt" "$at" {} + 2>/dev/null); do
+      [ "$t" -gt "${child:-0}" ] && child=$t
+    done
   fi
   printf "%s$s%s$s%s$s%s$s%s$s%s$s%s\n" "$n" "$origin" "$branch" "$head" "$log" "$from" "$child"
   if [ "$size" -gt "$from" ] && [ "$from" -ge 0 ]; then
