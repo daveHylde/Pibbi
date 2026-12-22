@@ -125,6 +125,13 @@ pull() { # pull N REASON [UNTIL]: UNTIL ends the report's "queue it again once â
 end=$((SECONDS + hours * 3600))
 touch "$state/tracked"
 while :; do
+  # PRs the ready gate queued. Taken before the list below, which then shows each one queued unless it already merged.
+  for f in "$state"/queued-*; do
+    [ -e "$f" ] || continue
+    n=${f##*/queued-}
+    grep -qx "$n" "$state/tracked" || echo "$n" >>"$state/tracked"
+    rm -f "$f"
+  done
   prs=$(gh pr list --state open --limit 100 --json number,title,autoMergeRequest,mergeStateStatus,headRefOid,headRefName,labels) \
     && shown=$prs || prs='[]'
   queued=$(jq -r '.[] | select(.autoMergeRequest != null) | "\(.number) \(.mergeStateStatus) \(.headRefOid)"' <<<"$prs")
@@ -136,7 +143,8 @@ while :; do
     [ -z "$n" ] && continue
     grep -q "^$n " <<<"$queued" && continue
     { read -r st; read -r branch; } < <(gh pr view "$n" --json state,headRefName -q '.state, (.headRefName // "")' 2>/dev/null)
-    if [ "${st:-}" = MERGED ]; then
+    [ -n "${st:-}" ] || continue # gh failed: ask again next round
+    if [ "$st" = MERGED ]; then
       report "$n" "merged #$n." "${branch:-}"
       last_merged=$(jq -nc --argjson pr "$n" --arg at "$(now)" '{pr: $pr, at: $at}')
     fi

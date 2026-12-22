@@ -18,6 +18,7 @@ args=("$@")
 for i in "${!args[@]}"; do case ${args[$i]} in -q | --jq) q=${args[$((i + 1))]} ;; esac; done
 case "$1 $2" in
   "repo view") f=repo.json ;;
+  "pr list") f=prs.json ;;
   "pr view") f="view-$3.json" ;;
   "run list") [ -f "$T/gh/fail-runs" ] && exit 1; f=runs.json ;;
   "api graphql") f=threads.json ;;
@@ -214,5 +215,35 @@ test_gh_failing_in_ci_green_exits_2_not_not_ready() {
   [[ $OUT == *"cannot list runs"* ]] || fail "stdout/stderr does not say why: $OUT"
   [[ $OUT == *not-ready* ]] && fail "reported not-ready: $OUT"
   queued && fail "queued #12"
+  true
+}
+
+# Jobbi PRs 3311 and 3313, 2026-12-22: already green, they merged seconds after the gate queued them, before the
+# train's next poll, and their owners never got merged #N.
+test_a_pr_merged_before_the_trains_first_poll_is_reported_once() {
+  setup_gate
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
+  echo '[]' >"$T/gh/prs.json"
+  jq '.state = "MERGED"' "$T/gh/view-12.json" >"$T/gh/v" && mv "$T/gh/v" "$T/gh/view-12.json"
+  for _ in 1 2; do
+    PATH="$T/bin:$PATH" XDG_STATE_HOME="$T/state" PI_CODING_AGENT_DIR="$T/agent" bash "$(dirname "$GATE")/merge-train.sh" --once >"$T/train.log" 2>&1
+  done
+  [ "$(inbox | grep -c 'merged #12')" = 1 ] || fail "merge not reported once: $(inbox) $(cat "$T/train.log")"
+}
+
+test_a_marker_that_cannot_be_written_warns_but_the_pr_stays_queued() {
+  setup_gate
+  touch "$T/state/merge-train"
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
+  [[ $OUT == *"its merge may go unreported"*"queued #12"* ]] || fail "no warning: $OUT"
+}
+
+test_a_pr_that_is_not_queued_leaves_no_marker() {
+  setup_gate
+  mode none
+  run_gate 12
+  [ -e "$T/state/merge-train/o_r/queued-12" ] && fail "marker left for a PR that was not queued"
   true
 }
