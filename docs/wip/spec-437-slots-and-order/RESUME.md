@@ -62,3 +62,4 @@
 - #473 is merged (c3e9c8c) and installed. The new `heavy` finds no `slots.ts` in the installed Pibbi until this spec's PR merges, and is first come, first served until then: after the merge, run dotfiles' `tests/heavy/line` and watch one real line.
 - Never write over `heavy` in place: waiting jobs are still reading it. Land it through git, which makes a new file.
 - `status --json` has `unfinishedSpecs.limit` only; #442 adds `used`, which #445's card already looks for, and gives slot and limit waits as `waiting[].reason`.
+- Do NOT update the Pibbi install on this machine (`pi update --extensions`) until pibbi-wizard-mode mails that #434 is installed: David is in the Keycloak import wizard (#2971). Merging to main is fine.
