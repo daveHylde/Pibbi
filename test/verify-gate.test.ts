@@ -1529,8 +1529,8 @@ test("rereviewLines sets the threshold; a later session reads the reviewed state
 	await h.write("a.ts", lines(50));
 	h.commit("more");
 	const text = await h.verifyGate();
-	expect(text).toContain("re-reviewed the whole branch (the last review kept no reviewed state) · reviewers got the whole branch: 1 file changed, 50 insertions(+), 1 deletion(-)");
-	expect(reviewedDiff(h, "SpecReviewer")).toEqual([mainTree(h), headTree(h)]);
+	expect(text).toContain("re-reviewed the whole branch (the last review kept no reviewed state) · reviewers got the whole branch: 1 file changed, 49 insertions(+)");
+	expect(reviewedDiff(h, "CombinedReviewer")).toEqual([h.sh("git", ["rev-parse", "origin/main"]).stdout.trim(), headTree(h)]);
 	expect((await readFile(markerFile, "utf8")).split("\t")[1]).toBe(headTree(h));
 	await h.newTask();
 	await writeFile(markerFile, `feat\t${"0".repeat(40)}\t\n`); // a reviewed tree git has since pruned
@@ -1538,7 +1538,7 @@ test("rereviewLines sets the threshold; a later session reads the reviewed state
 	h.commit("more still");
 	const pruned = await h.verifyGate();
 	expect(pruned).toContain("re-reviewed the whole branch (git no longer has the reviewed state)");
-	expect(h.spawned.length).toBe(6); // both again, as the branch's 61 lines ask for
+	expect(h.spawned.length).toBe(5); // both, as the branch's 61 lines ask for
 });
 
 // feat's reviewed work is a.ts; the default branch is then merged in, before the first review and again after it.

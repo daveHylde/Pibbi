@@ -1174,14 +1174,25 @@ sizes the diff since it: when non-test code changed, one CombinedReviewer reads 
 alone. Over `rereviewLines` lines (150 by default) the reviewers are sized over
 it, as for a first review. The new state becomes the reviewed one. The report says
 which way it went: `re-reviewed (151 lines changed since the last review, over
-150)` or `reviewed earlier (no non-test code changed since)`. Test
+150)`, `reviewed earlier (no non-test code changed since)` or, with nothing
+changed at all, `reviewed earlier`. Test
 files, docs and lockfiles do not count, and neither does the default branch
 merged in or rebased onto since the review. When those changes conflict with
 the reviewed state, the reviewer also reads what the resolution dropped of either
 side. If git cannot show that (a file changed on one side and deleted on the
 other, a binary file), or has pruned the reviewed state, the whole branch is
-reviewed again. A workflow change under `.github/workflows/` gets both reviewers,
-whatever its size. A marker written before this only says `reviewed earlier`.
+reviewed again, as it is for a marker written before it kept that state. A
+workflow change under `.github/workflows/` gets both reviewers, whatever its
+size.
+
+A `verify_gate` round whose check did not fail also says **what the reviewers
+were given beside the whole branch**, both as `git diff --shortstat` counts to
+the same working-tree snapshot: `reviewers got the whole branch: …`, or
+`reviewers got …; whole branch: …; the rest was reviewed earlier`, or, when only
+tests, docs or lockfiles changed since the review, `no reviewer read …; whole
+branch: …; the rest was reviewed earlier` (still a pass). If git cannot count
+either, or cannot read the diff since the last review, the round is not
+verified.
 
 **Prove it works** (`verify_gate` only): when the repo names a skill in
 `proveItWorks`, every `verify_gate` round whose check ran and passed also has

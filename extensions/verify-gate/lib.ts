@@ -369,6 +369,7 @@ export const provePrompt = (skill: string, s: ReviewScope): string =>
 // One repo's part of a round: `line` for the collapsed summary, `text` with a failing check's output and each report verbatim
 // under its own heading, never merged or reranked. `spent`: the review round went earlier, so this one ran checks only.
 // `why`: why this round re-reviewed, or skipped a re-review (with the follow-up's size), in place of "reviewed earlier".
+// `coverage`: what the reviewers were given beside the whole branch, or why that is unknown.
 // `deprecated`: the legacy config key in use, named on the line too, since a passed round posts only the summary.
 export function repoReport(r: {
 	root: string;
@@ -378,6 +379,7 @@ export function repoReport(r: {
 	judgement: Judgement;
 	spent: boolean;
 	why?: string;
+	coverage?: string;
 	deprecated?: string;
 	warning?: string;
 	skill?: string;
@@ -389,6 +391,7 @@ export function repoReport(r: {
 		...r.reviewers.map((who) => `${who} ${r.judgement.status[who]}`),
 		...(r.judgement.prove ? [`Prove-it-works ${r.judgement.prove}`] : []),
 		...(r.why ? [r.why] : r.spent ? ["reviewed earlier"] : []),
+		...(r.coverage ? [r.coverage] : []),
 	].join(" · ");
 	const notes =
 		(r.deprecated ? ` (\`${r.deprecated}\` is deprecated; set ${CHECK_KEY} in .pi/settings.json, files arrive as "$@")` : "") +
