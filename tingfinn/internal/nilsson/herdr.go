@@ -11,9 +11,10 @@ import (
 	"strings"
 )
 
-// Herdr runs the herdr CLI; Run is swapped in tests.
+// Herdr runs the herdr CLI; Run and Wchan are swapped in tests.
 type Herdr struct {
-	Run func(ctx context.Context, args ...string) ([]byte, error)
+	Run   func(ctx context.Context, args ...string) ([]byte, error)
+	Wchan func(pid int) (string, error) // the kernel function a process sleeps in; nil = /proc
 }
 
 // ExecHerdr runs the real herdr binary.
@@ -30,7 +31,7 @@ func ExecHerdr(ctx context.Context, args ...string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// Tab is one herdr tab in the repo's workspace.
+// Tab is one herdr tab, in the repo's workspace unless Workspace is set.
 type Tab struct {
 	Machine string // "" = this machine
 	ID      string // herdr tab id, for tab focus
@@ -38,6 +39,28 @@ type Tab struct {
 	Label   string // label without the "[N] " prefix
 	Status  string // agent_status: working, idle, done, …
 	Agents  []string
+	// Workspace names the workspace of a tab outside the repo's ("[2] docs");
+	// "" = the repo's own.
+	Workspace string
+	Prompt    Prompt // whether it asks the user something; read only for the tabs ReadPrompts was given
+}
+
+// FindTab is the tab labelled label (any case), else the one an agent of that
+// name runs in: pi renames a tab after its session title. nil when none is.
+func FindTab(tabs []Tab, label string) *Tab {
+	for _, t := range tabs {
+		if strings.EqualFold(t.Label, label) {
+			return &t
+		}
+	}
+	for _, t := range tabs {
+		for _, a := range t.Agents {
+			if strings.EqualFold(a, label) {
+				return &t
+			}
+		}
+	}
+	return nil
 }
 
 // NilssonAgent is the agent name herr-nilsson runs under for repo ("owner/name"),
@@ -157,6 +180,79 @@ func (h Herdr) Tabs(ctx context.Context, machine, repo string) ([]Tab, error) {
 			pos = i + 1
 		}
 		tab := Tab{Machine: machine, ID: t.ID, Pos: pos, Label: label, Status: t.Status}
+		for _, a := range al.Result.Agents {
+			if a.TabID == t.ID && a.Name != "" {
+				tab.Agents = append(tab.Agents, a.Name)
+			}
+		}
+		out = append(out, tab)
+	}
+	return out, nil
+}
+
+// OtherTabs lists the tabs of machine ("" = this one) that are not in own, the
+// repo's workspace: a tab the user acts in may sit in another workspace.
+func (h Herdr) OtherTabs(ctx context.Context, machine string, own []Tab) ([]Tab, error) {
+	var al struct {
+		Result struct {
+			Agents []herdrAgent `json:"agents"`
+		} `json:"result"`
+	}
+	var wl struct {
+		Result struct {
+			Workspaces []struct {
+				ID     string `json:"workspace_id"`
+				Label  string `json:"label"`
+				Number int    `json:"number"`
+			} `json:"workspaces"`
+		} `json:"result"`
+	}
+	var tl struct {
+		Result struct {
+			Tabs []struct {
+				ID          string `json:"tab_id"`
+				WorkspaceID string `json:"workspace_id"`
+				Label       string `json:"label"`
+				Status      string `json:"agent_status"`
+			} `json:"tabs"`
+		} `json:"result"`
+	}
+	if err := h.run(ctx, machine, &al, "agent", "list"); err != nil {
+		return nil, err
+	}
+	if err := h.run(ctx, machine, &wl, "workspace", "list"); err != nil {
+		return nil, err
+	}
+	if err := h.run(ctx, machine, &tl, "tab", "list"); err != nil {
+		return nil, err
+	}
+	names := map[string]string{}
+	for _, w := range wl.Result.Workspaces {
+		n, label := splitLabel(w.Label)
+		if n == 0 {
+			n = w.Number
+		}
+		names[w.ID] = fmt.Sprintf("[%d] %s", n, label)
+	}
+	ours := map[string]bool{}
+	for _, t := range own {
+		ours[t.ID] = true
+	}
+	nth := map[string]int{} // tabs seen per workspace
+	var out []Tab
+	for _, t := range tl.Result.Tabs {
+		nth[t.WorkspaceID]++
+		if ours[t.ID] {
+			continue
+		}
+		pos, label := splitLabel(t.Label)
+		if pos == 0 {
+			pos = nth[t.WorkspaceID]
+		}
+		tab := Tab{Machine: machine, ID: t.ID, Pos: pos, Label: label, Status: t.Status, Workspace: names[t.WorkspaceID]}
+		if tab.Workspace == "" {
+			tab.Workspace = t.WorkspaceID
+		}
 		for _, a := range al.Result.Agents {
 			if a.TabID == t.ID && a.Name != "" {
 				tab.Agents = append(tab.Agents, a.Name)

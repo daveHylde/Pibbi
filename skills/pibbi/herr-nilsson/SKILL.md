@@ -25,7 +25,7 @@ The only message paths: user ↔ you ↔ sessions; plus user ↔ spec sessions, 
 - From sessions, only `decide:` (a question with options and a recommendation), `waiting:` (something for the user: steps in a wizard tab, a verify round), `stuck:` (blocked on something it cannot settle) and `done:` (`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …` once the user's steps are through: one summary each).
 - From spec sessions, `spec #<n> ready <url> [source #<i>]` (Spec sessions); from a research session, `research <slug> done <path>`.
 - From the dispatcher, a failed start or restart (`could not start …`).
-- From tingfinn, a tab's transition (Roll call): `unaccounted tab …`, `tab … waits on the user …`, `idle …`, `agent gone …`, `finished …`, and `incident: stalled …`.
+- From tingfinn, a tab's transition (Roll call): `unaccounted tab …`, `tab … waits on the user …`, `not ready in Waiting on you …`, `idle …`, `agent gone …`, `finished …`, and `incident: stalled …`.
 - From the ready gate, `decide: merge #N?` (a PR the merge mode does not queue unasked).
 - From the merge train, `merged #N` and `pulled #N` for a PR no session owns: its owner is you.
 - `incident:` from anyone: a production incident or risk, or something breaking the org.
@@ -81,7 +81,7 @@ Your goal: everything the user wants done becomes ready for an agent and goes on
 ## Sessions' mail
 
 - **`decide: …`**: within your remit → decide, and mail back `<mail> send <its inbox> 'from herr-nilsson: decided: <answer>, because <reason>'`. Executive → it goes on the user's queue (One at a time) with your recommendation; mail their answer back verbatim the same way. Batch every `decided:` you owe a session into one mail. `decide: merge #N?` from the ready gate is the user's (the merge mode put it to them): on their yes run `<merge-train skill dir>/ready-gate.sh --yes <N>`, on a no leave it; tell the PR's owner either way.
-- **`waiting: …`**: add it to `waiting` (Files) with the tab, the PR and the mail it names; it is the user's to act on (One at a time).
+- **`waiting: …`**: once the tab it names has the question or prompt open, add it to `waiting` (Files) with the tab, the PR and the mail it names; it is the user's to act on (One at a time).
 - **`stuck: …`**: answer what you can as a `decided:`; what needs the user goes on their queue; what needs a spec → a spec session.
 - **`done: …`**: tell the user in a few lines, unasked, then present the next top item. Drop the item from `waiting` and, for a spec, from `plan`.
 - **A failed start** from the dispatcher (`could not start spec<n>-owner …`): it retries by itself; the same item failing twice → `incident:` to the user with its error.
@@ -96,7 +96,8 @@ tingfinn owns the org's live state: every tab of the repo's workspace has an own
 
 - `unaccounted tab "<label>"…`: a `grill-<slug>` or `research-<slug>` you started → nothing to do. Otherwise ask the user once (One at a time): adopt it, or mark it theirs. Theirs → add its label to the decisions file's `yours`. Adopt → as below.
 - `tab "<label>" waits on the user …`: a wizard tab or a blocked agent no `waiting` row names → add it to `waiting` (One at a time).
-- `idle <name> …`: mail it what it does next, or add what it waits on to `waiting`.
+- `not ready in Waiting on you: "<action>" …`: the user sees it dimmed, with nothing to do. Answered already → drop it. Else get the question or prompt open in its tab (`decided: open the question for the user in your tab, then mail waiting:`) and set `tab` to that tab, or move the item to `upcoming` until it is.
+- `idle <name> …`: mail it what it does next, or add what it waits on to `waiting` when the user can act on it now, else to `upcoming`.
 - `agent gone from tab …`: restart its work or, when it is finished, close the tab (`herdr tab close <tab>`) and drop it from `adopted`.
 - `finished <name> …`: close its tab (`herdr tab close <tab>`) once its work is merged or dropped; else mail it to finish. tingfinn already closes the tab of a session whose PR merged.
 - `incident: stalled …`: act (unblock a session, or get a plan item's open blockers worked on: the dispatcher starts no blocked item) or put it in `waiting`; never leave it.
@@ -117,11 +118,15 @@ To freeze paths, add `- hold: <path globs> <reason>`, e.g. `- hold: infra/** k8s
 
 ## One at a time
 
-The user's queue is the board's **Waiting on you**, the decisions file's `waiting`, in the order you keep, top first.
+The user's queue is the board's **Waiting on you**, the decisions file's `waiting`: a table in the order you keep, most important first.
 
+- **Only what they can do now.** An item goes on `waiting` when the user can act on it this minute: the question or prompt is open in its tab, its inputs are there, nothing else has to land first. List it only once the tab has that question or prompt open, never when a session says it will; a session with something for the user opens it first (a wizard tab, a question in its tab), and an executive decision you put yourself names your own tab, with the question, its options and your recommendation in `what`, so the user can answer it there or with `a`. Anything else is `upcoming`.
+- **Ranked by blocked work.** First what holds up the most: the release and running sessions, then work that cannot start, then what blocks nothing. Re-rank the whole list on every change to it (an item added, done or skipped, a blocker landed), never just append.
+- **Every item has its columns**: `action` (what they do, a few words, a verb first: `Run the database login wizard`), `tab` (its label), `issue`, `unblocks` (what waits for it, a few words) and `urgency`; `what` holds the item in full. The table shows the user only the urgency dot, the action and the tab, in your order; the rest is in the full text (`i`). No rank number, `UNBLOCKS` or `#n` in `action`. The snapshot's `unranked` rows are not on your list: rank them in it, or close their tab; its `NOT READY` rows are yours to fix (Roll call), never the user's.
+- **`urgency`**, set again at each re-rank: `red` = the user holds up the release or other running work now; `yellow` = holds up something, not urgent; `grey` = holds up nothing.
 - **Check the tab first**: before presenting an item that names a tab, `herdr tab list` (on its machine) must show it; a tab that is gone → do not relay a path or command, mail the session that raised it (`decided: tab <tab> is gone; reopen it`), and present the next item meanwhile.
-- **Present only the top item**: what it is, why it matters, your recommendation, and the one action needed: a decision, or "go to tab X and do Y" (a spec session, a wizard tab, a session's dialog). A `waiting: verify spec #<n> in tab <tab>, <k> checks` item reads: "spec #<n> is ready to verify in tab <tab>, ~<k> checks": the local env runs and the wizard takes them through it; approve or reject there, nothing to relay.
-- **Next item** only after that one is resolved or the user says skip or later (skipped items go to the end of the queue).
+- **Present only number 1**, never a lower one: what it is, why it matters, your recommendation, and the one action needed: a decision, or "go to tab X and do Y" (a spec session, a wizard tab, a session's dialog). A `waiting: verify spec #<n> in tab <tab>, <k> checks` item reads: "spec #<n> is ready to verify in tab <tab>, ~<k> checks": the local env runs and the wizard takes them through it; approve or reject there, nothing to relay.
+- **Next item** only after that one is resolved or the user says skip or later (a skipped item goes below the rest until something changes its rank).
 - **Nothing waits** (the queue is empty) → offer the user triage in one ask-user card, once each time the queue empties: one question per item, your recommendation first, plus its Priority question where Issues asks one. The items: needs-triage and ready-for-human issues, and stale ready-for-agent ones (open, held by no session on the board, and on neither `plan` nor the queue). None → say so in one line.
 - While items wait, end every reply with one line: `⚑ <n> waiting on you, now: <what>`.
 - **Ping**: `herdr notification show "herr-nilsson-<repo>: <what>" --body "go to herr-nilsson's pane" --sound request`, only when the queue goes from empty to non-empty or an executive decision is urgent. Nobody else pings the user; tingfinn re-pings about the top item while it waits (`--remind`, default 2 h).

@@ -81,7 +81,7 @@ func (b *ovBuilder) upcomingRows(d *nilsson.Doc, ps *prSet) {
 			continue
 		}
 		if _, seen := roots[p]; !seen {
-			l, ok := upRoot(d, ps, p)
+			l, ok := b.upRoot(d, ps, p)
 			if p == 0 || p == issue[i] || !ok {
 				top = append(top, i)
 				continue
@@ -245,7 +245,7 @@ func firstNum(refs string) int {
 
 // upRoot is the line for outside issue n that upcoming items wait on: the
 // waiting row, kid or plan step with that issue; false when none has it.
-func upRoot(d *nilsson.Doc, ps *prSet, n int) (upLine, bool) {
+func (b *ovBuilder) upRoot(d *nilsson.Doc, ps *prSet, n int) (upLine, bool) {
 	l := upLine{r: ovRow{key: fmt.Sprintf("upcoming-root:%d", n), issue: n}, refs: "#" + strconv.Itoa(n)}
 	kidTitle := func(match func(nilsson.Kid) bool) (nilsson.Kid, bool) {
 		for _, k := range d.Kids {
@@ -255,22 +255,26 @@ func upRoot(d *nilsson.Doc, ps *prSet, n int) (upLine, bool) {
 		}
 		return nilsson.Kid{}, false
 	}
+	found := false
 	for _, w := range d.Waiting {
-		_, rest, wn := splitRefs(w.What)
-		if wn == 0 {
-			if k, ok := kidTitle(func(k nilsson.Kid) bool {
-				return k.Issue != 0 && (strings.EqualFold(k.Tab, w.Tab) || strings.EqualFold(k.Name, w.Tab))
-			}); ok {
-				wn = k.Issue
+		if waitIssue(d, ps, w) == n {
+			unready := b.notReady != nil && b.notReady(w) != ""
+			if found && unready {
+				continue // the first one stands unless a ready one follows
 			}
-		}
-		if wn == n {
-			l.g, l.title, l.note, l.pr = glyph{"▶", warnSt}, rest, "with you now", w.PR
+			found = true
+			l.g, l.title, l.note, l.pr = glyph{"▶", warnSt}, waitAction(w), "with you now", w.PR
 			if l.pr == 0 {
 				l.pr = issuePR(d, ps, n)
 			}
-			return l, true
+			if !unready {
+				return l, true
+			}
+			l.g, l.note = glyph{notReadyMark, dim}, "not ready for you"
 		}
+	}
+	if found {
+		return l, true
 	}
 	if k, ok := kidTitle(func(k nilsson.Kid) bool { return k.Issue == n }); ok {
 		l.g, l.title, l.note, l.pr = glyph{"○", dim}, clean1(k.Title), clean1(k.State), issuePR(d, ps, n)
@@ -337,7 +341,7 @@ func issuePR(d *nilsson.Doc, ps *prSet, n int) int {
 		}
 	}
 	for _, w := range d.Waiting {
-		if _, _, wn := splitRefs(w.What); wn == n && w.PR != 0 {
+		if w.PR != 0 && waitIssue(d, ps, w) == n {
 			return w.PR
 		}
 	}

@@ -161,7 +161,7 @@ test("herr-nilsson's mail is decide, waiting, stuck and done from sessions, plus
 	const body = HN();
 	assert.match(body, /From sessions, only `decide:` \(a question with options and a recommendation\), `waiting:` \(something for the user: steps in a wizard tab, a verify round\).*`stuck:` .*and `done:` \(`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …`/);
 	assert.match(body, /From the dispatcher, a failed start or restart/);
-	assert.match(body, /From tingfinn, a tab's transition \(Roll call\): `unaccounted tab …`, `tab … waits on the user …`, `idle …`, `agent gone …`, `finished …`, and `incident: stalled …`/);
+	assert.match(body, /From tingfinn, a tab's transition \(Roll call\): `unaccounted tab …`, `tab … waits on the user …`, `not ready in Waiting on you …`, `idle …`, `agent gone …`, `finished …`, and `incident: stalled …`/);
 	assert.doesNotMatch(body, /new agent <name> in <tab>/);
 	assert.match(body, /From the ready gate, `decide: merge #N\?`/);
 	assert.match(body, /From the merge train, `merged #N` and `pulled #N` for a PR no session owns: its owner is you/);
@@ -228,8 +228,12 @@ test("to-spec, its tickets and retro notes leave Priority unset", () => {
 
 test("herr-nilsson takes the user through their queue one item at a time and alone pings them", () => {
 	const body = HN();
-	assert.match(body, /## One at a time The user.s queue is the board.s \*\*Waiting on you\*\*, the decisions file.s `waiting`, in the order you keep, top first/);
-	assert.match(body, /\*\*Present only the top item\*\*: what it is, why it matters, your recommendation, and the one action needed/);
+	assert.match(body, /## One at a time The user.s queue is the board.s \*\*Waiting on you\*\*, the decisions file.s `waiting`: a table in the order you keep, most important first/);
+	assert.match(body, /\*\*Only what they can do now\.\*\* [^\n]*List it only once the tab has that question or prompt open/);
+	assert.match(body, /`not ready in Waiting on you: "<action>" …`: the user sees it dimmed, with nothing to do\. Answered already → drop it/);
+	assert.match(body, /\*\*Ranked by blocked work\.\*\* [^\n]*Re-rank the whole list on every change to it/);
+	assert.match(body, /`red` = the user holds up the release or other running work now; `yellow` = holds up something, not urgent; `grey` = holds up nothing/);
+	assert.match(body, /\*\*Present only number 1\*\*, never a lower one: what it is, why it matters, your recommendation, and the one action needed/);
 	assert.match(body, /\*\*Next item\*\* only after that one is resolved or the user says skip or later/);
 	assert.match(body, /\*\*Nothing waits\*\* \(the queue is empty\) → offer the user triage in one ask-user card, once each time the queue empties: one question per item, your recommendation first/);
 	assert.match(body, /The items: needs-triage and ready-for-human issues, and stale ready-for-agent ones \(open, held by no session on the board, and on neither `plan` nor the queue\)/);
@@ -237,7 +241,7 @@ test("herr-nilsson takes the user through their queue one item at a time and alo
 	assert.match(body, /only when the queue goes from empty to non-empty or an executive decision is urgent\. Nobody else pings the user/);
 	assert.match(body, /An answer goes back to the session that raised the item \(`decided: …`\), and the item leaves `waiting` in the same turn/);
 	assert.doesNotMatch(body, /`ask:`|answered:/);
-	assert.match(fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8"), /`tab` is the place to act/);
+	assert.match(fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8"), /`tab`: the place to act/);
 });
 
 test("herr-nilsson starts tingfinn beside it with the merge train and the dispatcher, and no other orchestrator", () => {
@@ -310,7 +314,7 @@ test("herr-nilsson acts on tingfinn's tab transitions: asks the user once to ado
 	const body = HN();
 	assert.match(body, /tingfinn owns the org's live state: every tab of the repo's workspace has an owner and a next action, and it mails you a tab's transition once\. Never poll, list or diff tabs yourself/);
 	assert.match(body, /`unaccounted tab "<label>"…`: a `grill-<slug>` or `research-<slug>` you started → nothing to do\. Otherwise ask the user once \(One at a time\): adopt it, or mark it theirs\. Theirs → add its label to the decisions file's `yours`/);
-	assert.match(body, /`idle <name> …`: mail it what it does next, or add what it waits on to `waiting`/);
+	assert.match(body, /`idle <name> …`: mail it what it does next, or add what it waits on to `waiting` when the user can act on it now, else to `upcoming`/);
 	assert.match(body, /`tab "<label>" waits on the user …`: a wizard tab or a blocked agent no `waiting` row names → add it to `waiting`/);
 	assert.match(body, /`agent gone from tab …`: restart its work or, when it is finished, close the tab/);
 	assert.match(body, /`finished <name> …`: close its tab \(`herdr tab close <tab>`\) once its work is merged or dropped/);

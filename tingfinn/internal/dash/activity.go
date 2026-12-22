@@ -172,8 +172,8 @@ type actLine struct {
 type tabOwn int
 
 const (
-	ownOK   tabOwn = iota // working, idle on its open PR, named by a Waiting row, or theirs
-	ownIdle               // a session idle with no open PR and no Waiting row
+	ownOK   tabOwn = iota // working, idle on its open PR, named by a Waiting row, its issue on Waiting or Upcoming, or theirs
+	ownIdle               // a session idle with no open PR, its issue on neither Waiting nor Upcoming
 	ownGone               // a session's tab whose agent is gone
 	ownWait               // waits on the user (a wizard tab, a blocked agent) but no Waiting row names it
 	ownDone               // a done session's tab, still open
@@ -211,12 +211,22 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 		return false
 	}
 	self := m.nilssonAgent()
-	owned := map[string]bool{} // machine + "\x00" + label: a Waiting row's tab
+	owned := map[string]bool{} // a Waiting row's tab (waitingTabs)
+	parked := map[int]bool{}   // issues with a Waiting row or an Upcoming item: their session idles rightly
 	yours := map[string]bool{} // label: the user's own, on any machine
 	if d != nil {
+		owned = m.waitingTabs(d.Waiting)
 		for _, w := range d.Waiting {
-			owned[w.Machine+"\x00"+strings.ToLower(w.Tab)] = true
+			parked[waitIssue(d, ps, w)] = true
 		}
+		for _, u := range d.Upcoming {
+			_, _, n := splitRefs(u.What)
+			parked[n], parked[u.Issue] = true, true
+			for _, n := range u.Also {
+				parked[n] = true
+			}
+		}
+		delete(parked, 0)
 		for _, y := range d.Yours {
 			yours[strings.ToLower(y)] = true
 		}
@@ -259,10 +269,15 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 				stale, l.own, l.kidPR = "finished, close the tab", ownDone, k.PR
 			case isKid(t.Label) && len(t.Agents) == 0:
 				stale, l.own = "agent gone", ownGone
-			case owned[mc+"\x00"+strings.ToLower(t.Label)] || yours[strings.ToLower(t.Label)]:
-			case isWizardTab(t.Label) || t.Status == "blocked":
+			case owned[mc+"\x00"+t.ID] || yours[strings.ToLower(t.Label)]:
+			case isWizardTab(t.Label) && t.Prompt == nilsson.PromptNone && t.Status == "working": // between two of the user's steps
+			case isWizardTab(t.Label) && t.Prompt != nilsson.PromptNone || t.Status == "blocked":
 				stale, l.own = "waits on you, not in Waiting on you", ownWait
+			case hasKid && t.Status != "working" && (parked[k.Issue] || parked[firstNum(l.refs)]):
+			case isWizardTab(t.Label) && t.Status != "working" && len(t.Agents) > 0 && parked[labelIssue(t.Label)]:
 			case hasKid && t.Status != "working" && ps.read && !ps.isOpen(l.pr):
+				stale, l.own = "idle, not in Waiting on you", ownIdle
+			case !hasKid && isWizardTab(t.Label) && len(t.Agents) > 0:
 				stale, l.own = "idle, not in Waiting on you", ownIdle
 			case !hasKid:
 				stale, l.own, l.g = "unaccounted: no owner", ownNone, glyph{"!", errSt}
@@ -320,6 +335,12 @@ func hasAgent(agents []string, name string) bool {
 		}
 	}
 	return false
+}
+
+// labelIssue is the first ticket anywhere in a tab's label; 0 with none.
+func labelIssue(label string) int {
+	n, _ := strconv.Atoi(strings.TrimPrefix(ticketRef.FindString(label), "#"))
+	return n
 }
 
 // labelTitle is a tab's ticket refs and short title: a label that leads with

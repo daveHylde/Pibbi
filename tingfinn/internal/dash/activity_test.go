@@ -339,6 +339,10 @@ func TestUpcomingWaitingPRAndPlanRef(t *testing.T) {
 	if got := issuePR(d, &prSet{}, 61); got != 77 {
 		t.Errorf("issuePR = %d, want the waiting row's 77", got)
 	}
+	d.Waiting[0] = nilsson.Waiting{Action: "Sign off", Issue: 61, PR: 77}
+	if got := issuePR(d, &prSet{}, 61); got != 77 {
+		t.Errorf("issuePR = %d by the row's issue, want 77", got)
+	}
 	l := planRoot(0, nilsson.Plan{Item: "#62 Write the docs (#62)"}, 62)
 	if l.refs != "#62" || l.title != "Write the docs" {
 		t.Errorf("plan root = %q %q", l.refs, l.title)

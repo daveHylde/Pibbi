@@ -69,11 +69,17 @@ var actions = []action{
 		run: func(m *Model, r ovRow) tea.Cmd {
 			agent, tell := m.nilssonTeller()
 			w := *r.wait
-			return m.compose("Answer: "+clean1(w.What), func(body string) tea.Cmd {
-				text := fmt.Sprintf("user answers ▶ %s: %s\n\n%s", w.Tab, w.What, body)
+			return m.compose("Answer: "+clean1(w.Text()), func(body string) tea.Cmd {
+				text := fmt.Sprintf("user answers ▶ %s: %s\n\n%s", w.Tab, w.Text(), body)
 				return m.act(confirmAct{busy: "sending answer", done: "answer sent to " + agent,
 					run: func(cx context.Context) error { return tell(cx, text) }})
 			})
+		}},
+	{key: "i", hint: "full text", label: "Show the waiting item in full: nothing in the table is cut there",
+		when: func(r ovRow) bool { return r.wait != nil },
+		run: func(m *Model, r ovRow) tea.Cmd {
+			m.modal = &waitModal{lines: m.waitDetail(r)}
+			return nil
 		}},
 	{key: "M", hint: "message herr-nilsson", label: "Message herr-nilsson about the selected row (it names the row)", noRow: true,
 		run: func(m *Model, _ ovRow) tea.Cmd { return m.messageAbout(m.nilssonTeller()) }},
@@ -154,7 +160,8 @@ func (m *Model) messageAbout(agent string, tell func(context.Context, string) er
 }
 
 // rowRef names the row a message to herr-nilsson is about: what it is (a
-// waiting item, PR, issue, kid or tab, with its machine) and the row as shown.
+// waiting item, PR, issue, kid or tab, with its machine) and the row as shown,
+// a waiting item in full.
 // "" for a row that is none of these.
 func rowRef(r ovRow) string {
 	var what string
@@ -177,7 +184,11 @@ func rowRef(r ovRow) string {
 	if r.machine != "" {
 		what += " on " + r.machine
 	}
-	return clean1(what) + " (" + oneLine(clean1(strings.Join(r.lines, " "))) + ")"
+	shown := strings.Join(r.lines, " ")
+	if r.wait != nil {
+		shown = r.wait.Text() // the table cuts it
+	}
+	return clean1(what) + " (" + oneLine(clean1(shown)) + ")"
 }
 
 // actions lists the keys that apply to the selected row, plus the row-less ones.

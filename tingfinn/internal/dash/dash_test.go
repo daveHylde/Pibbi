@@ -137,7 +137,7 @@ func TestDashSections(t *testing.T) {
 	for _, want := range []string{
 		"ACTIONS  ●1", "● 3m ", " CI #42",
 		"MERGE TRAIN  ● running", "■ safe-only · queues low-risk only", "⇶ 1 queued · next #42", "✔ merged #40 · now",
-		"▶ Waiting on you · 1", "▶ [2] kid-a: approve the schema",
+		"▶ Waiting on you · 1", "  approve the schema  [2] kid-a #5",
 		"Priority board     progress  session      PR",
 		"High · 1", "▶ #5 Overview tab  ●○○ 1/3  ● kid-a [2]  #43 CI ✗  with you: approve the",
 		"Medium · 1", "  #8 Docs pass\n",
@@ -547,7 +547,7 @@ func TestDashLiveWaiting(t *testing.T) {
 		{ID: "w:t5", Pos: 5, Label: "kid-c", Status: "working", Agents: []string{"kid-c"}},
 	}, nil)
 	s := screenText(m)
-	for _, want := range []string{"▶ [3] kid-b: kid-b is blocked, waits on you", "▶ [4] wizard: gh-secret: run the wizard", "▶ [2] kid-a: approve the schema"} {
+	for _, want := range []string{"  approve the schema              [2] kid-a", "unranked: found by tingfinn", "  kid-b is blocked, waits on you  [3] kid-b", "  run the wizard                  [4] wizard: gh-secret"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -625,7 +625,7 @@ func TestDashMessageAboutRow(t *testing.T) {
 	key(t, m, "M")
 	key(t, m, "which schema?")
 	key(t, m, "ctrl+s")
-	if !h.has("agent prompt herr-nilsson-r user about waiting item ▶ kid-a (▶ [2] kid-a: approve the schema") {
+	if !h.has("agent prompt herr-nilsson-r user about waiting item ▶ kid-a (approve the schema)\n\nwhich schema?") {
 		t.Errorf("M on a waiting item did not send its reference: %v", h.calls)
 	}
 	selectRow(t, m, "approve the schema")
@@ -730,7 +730,7 @@ func TestDashReadsDecisionsAndSessionsFiles(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	s := screenText(m)
 	for _, want := range []string{
-		"▶ [2] kid-a: approve the schema",                                      // waiting, from the decisions file
+		"  approve the schema  [2] kid-a",                                      // waiting, from the decisions file
 		"▶ #5 Overview tab  ●○○ 1/3  ● kid-a [2]  #43 CI ✗  with you: approve", // a kid, from the sessions file, on its board issue
 		"? Hotfix login  —           no tab  stray-fix",                        // an adopted kid, from the decisions file
 	} {
@@ -753,7 +753,7 @@ func TestDashReadsDecisionsAndSessionsFiles(t *testing.T) {
 // A missing board file renders as empty, not as an error.
 func TestDashMissingBoardFileIsEmpty(t *testing.T) {
 	for _, c := range []struct{ name, decisions, sessions, want, gone string }{
-		{"no sessions file", decisionsJSON, "", "▶ [2] kid-a: approve the schema", "Overview tab"},
+		{"no sessions file", decisionsJSON, "", "  approve the schema  [2] kid-a", "Overview tab"},
 		{"no decisions file", "", sessionsJSON, "● #5 Overview tab", "Waiting on you ·"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -796,7 +796,7 @@ func TestSnapshot(t *testing.T) {
 	m2 := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
 	m2.herdr = m.herdr
 	s := m2.Snapshot()
-	for _, want := range []string{"# tingfinn · o/r · herr-nilsson-r", "## Waiting on you", "▶ [2] kid-a: approve the schema", "kid-a on #5 · waited", "from mail: kid-a 2020-01-01 schema question",
+	for _, want := range []string{"# tingfinn · o/r · herr-nilsson-r", "## Waiting on you", "1. approve the schema · urgency not set · tab [2] kid-a · task #5 · unblocks kid-a on #5 · waited", "from mail: kid-a 2020-01-01 schema question",
 		"## Upcoming · 2", "· wizard: stripe keys  ← kid-a PR #43 merged",
 		"## Current activity", "● [2] kid-a · working", "## Open PRs", "! #44 Orphan (carl) · dangling: no owner, ready",
 		"## Merge train", "1. #42 Add feature", "## Needs triage", "#9 Untriaged thing", "## Plan ahead",
@@ -1137,7 +1137,7 @@ func TestDashWaitingRowFindsRenamedTab(t *testing.T) {
 	m.ov.tabs[""][1].Label = "Overview tab: build it"
 	m.ovRebuild()
 	s := screenText(m)
-	if !strings.Contains(s, "▶ [2] Overview tab: build it: approve the schema") {
+	if !strings.Contains(s, "  approve the schema  [2] Overview tab: build it") {
 		t.Errorf("row lost its tab after the rename:\n%s", s)
 	}
 	selectRow(t, m, "approve the schema")
@@ -1153,7 +1153,11 @@ func TestDashWaitingRowFlagsMissingTab(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	m.ov.doc.Waiting[0].Tab = "wizard: gone"
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "▶ wizard: gone (no live tab): approve the schema") {
+	if s := screenText(m); strings.Contains(s, "no live tab") {
+		t.Errorf("row flagged before the other workspaces were read:\n%s", s)
+	}
+	drive(t, m, m.ovLoad(true, false))
+	if s := screenText(m); !strings.Contains(s, "○ approve the schema  no live tab: wizard: gone") {
 		t.Errorf("row with no live tab was not flagged:\n%s", s)
 	}
 	// Enter on it does nothing: no session to go to.
