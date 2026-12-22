@@ -56,3 +56,4 @@
 - Merge order (herr-nilsson, 22 December): #421, #461, #473, #474, #475, #460; #434 whenever ready. One not ready at its turn is passed. So have #473 and #474 through the gate quickly once #421 is in. This spec's PR comes after them.
 - #461 changes how mail reaches a session's input field: #441 tells David's typing from mail, so read #461 before its build.
 - Before a ticket subagent: `HEAVY_SLOTS=4 CAPACITY_RESERVE_PCT=0 capacity.sh --ticket`. Only CPU, memory or a pause stops one. A hold for the heavy line or the usage window, also a full one, does not (David never judges on AI usage). Always set Sonnet 5.6 explicitly; reviews stay on Opus.
+- #443 is merged (named locks). #474 passed the gate; its digest finding (digest.go says "no Priority" in a repo with only the project field) belongs to #475.
