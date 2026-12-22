@@ -22,10 +22,12 @@
 #     reads herr-nilsson's standing orders (<owner_repo>.orders.md beside the decisions file), if any, then claims its
 #     own inbox, spec<n>-owner. A `plan` entry whose `item` is not a string is
 #     skipped.
-#   - In a repo whose issues have a Priority field, a plan item starts only with a Priority on its issue, else on its
-#     parent spec's (one query a round, for all items that could start); a restart needs none. Items without one are
+#   - An issue's Priority is its issue field Priority, else the Priority field of its item on the board (below). In a repo
+#     with either field, a plan item starts only with a Priority on its issue, else on its parent spec's (one query a
+#     round, for all items that could start); a restart needs none. Items without one are
 #     mailed to herr-nilsson once (kept in <owner_repo>.unprioritized.json beside the decisions file), and again only
-#     if they had one and lost it. A Priority it cannot read holds the item for the round, logged, not mailed.
+#     if they had one and lost it. A Priority it cannot read (the board or the item on it too) is
+#     not unset: it holds the item for the round, logged, not mailed.
 #   - A session with an unexpired ${XDG_STATE_HOME:-~/.local/state}/pibbi/restarting/<name>.json mark counts as
 #     alive: it is not dropped, restarted or started again, until the mark expires or is removed.
 #   - A `- hold-spec: #<n> <why>` line in the standing orders keeps that plan item from starting; a restart is not held.
@@ -35,12 +37,14 @@
 #     none, nothing is added) are added. A failed add is logged, ends the round's adding and is retried after
 #     DISPATCH_RETRY_S. No Priority is ever set.
 #   - Once a day, from the decisions file's `priority_at` (HH:MM local; unset or unreadable, 10:00) on, in a repo with
-#     a Priority field: the open issues without their own or their parent's Priority go to one card session,
+#     a Priority field (on its issues or its board): the open issues without their own or their parent's Priority go to one card session,
 #     ask-priorities-<repo> in a tab `ask priorities` (priority-card.md), listed in the sessions file. It is that
 #     round's one start, needs capacity.sh's go and waits while the last card session lives; none missing, no session
-#     that day. The day and the issues are in <owner_repo>.priority-card.json beside the decisions file.
-#   - A `plan` item `(#<n> in <owner/name>)` is another repo's: its Priority, blockers and spec PR are read there, its
-#     session spec<n>-<name>-owner starts in that repo's checkout under ~/repos (none: mailed, retried) and carries
+#     that day. An issue whose Priority it cannot read is logged and keeps the day open: the card goes out for the
+#     others, and a later one that day for those it then reads as missing. The day and the issues are in
+#     <owner_repo>.priority-card.json beside the decisions file.
+#   - A `plan` item `(#<n> in <owner/name>)` is another repo's: its Priority (on that repo's own board, not --project's), blockers and
+#     spec PR are read there, its session spec<n>-<name>-owner starts in that repo's checkout under ~/repos (none: mailed, retried) and carries
 #     `repo` in the sessions file.
 #   - The automatic retro (scripts/retro-check.ts, state in <owner_repo>.retro.json beside the decisions file): each
 #     round asks it, without a model, what is due. `run` starts it in the background while capacity.sh says go; `card`
@@ -106,9 +110,32 @@ card_agent=ask-priorities-${notify#herr-nilsson-}
 card_tab='ask priorities'
 retro_state=${decisions%.decisions.json}.retro.json
 retro_agent=ask-retro-${notify#herr-nilsson-}
-# How an issue's Priority is read: its own values, else its parent's, both fetched with fragment v.
-priority_fragment='fragment v on Issue{issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue{field{... on IssueFieldSingleSelect{name}}}}}}'
-has_priority='def has_priority: any(.issueFieldValues.nodes[]?; .field.name == "Priority");'
+# An issue's Priority is its issue field named Priority, else the Priority field of its item on the board shown (the
+# rule of tingfinn/internal/gh/board.go); its parent's the same way. Fragment v fetches both.
+priority_fragment='fragment v on Issue{issueFieldValues(first:20){nodes{... on IssueFieldSingleSelectValue{field{... on IssueFieldSingleSelect{name}}}}} '
+priority_fragment+='projectItems(first:20){pageInfo{hasNextPage} nodes{project{id} fieldValueByName(name:"Priority"){... on ProjectV2ItemFieldSingleSelectValue{name}}}}}'
+# A project is never asked for one field by name, which fails on some boards: its fields are listed.
+board_fields='fields(first:50){nodes{... on ProjectV2SingleSelectField{id name options{id name description}}}}'
+# board($picked) on a repository: the board shown (--project, else the lowest-numbered open linked one) when it has
+# the field, null when there is none or it has not, "unread" when that cannot be told. priority($b) on an issue: "set",
+# "unset" or "unread".
+priority_jq='def board_field: .fields.nodes[]? | select(.name == "Priority");
+def board($picked):
+  (if $picked != "" then .picked // "unread"
+   elif (.projectsV2.nodes | type) != "array" or any(.projectsV2.nodes[]; . == null) then "unread"
+   else [.projectsV2.nodes[] | select(.closed | not)][0] end)
+  | if type != "object" then . elif (.fields.nodes | type) != "array" then "unread" elif any(board_field; true) then . else null end;
+def item_priority($b):
+  if any(.issueFieldValues.nodes[]?; .field.name == "Priority") then "set"
+  elif $b == null then "unset"
+  elif $b == "unread" then "unread"
+  else .projectItems as $items | [$items.nodes[]? | select(.project.id == $b.id)][0] as $item
+    | if $item then (if $item.fieldValueByName.name then "set" else "unset" end)
+      elif ($items.nodes | type) != "array" or any($items.nodes[]; .project == null) or $items.pageInfo.hasNextPage then "unread"
+      else "unset" end
+  end;
+def priority($b): [(., (.parent // empty)) | item_priority($b)]
+  | if index("set") then "set" elif index("unread") then "unread" else "unset" end;'
 
 
 say() { printf '%s dispatch: %s\n' "$(date -u +%FT%TZ)" "$*"; }
@@ -158,29 +185,34 @@ unblocked() { # unblocked BOARD: the first of BOARD's plan items whose issue has
 
 priorities() { # priorities BOARD [REPO]: {"<n>": "set"|"unset"|"unread"} for BOARD's plan items of this repo, or of REPO
   # (keys "<REPO>#<n>"), in one query; logs what it cannot read
-  local query out res repo=${2:-} owner='{owner}' name='{repo}' board
-  [ -z "$repo" ] || owner=${repo%/*} name=${repo#*/}
+  local query out res repo=${2:-} owner='{owner}' name='{repo}' board picked=$project
+  [ -z "$repo" ] || owner=${repo%/*} name=${repo#*/} picked='' # --project is this repo's
   board=$(jq -c --arg r "$repo" '.plan |= map(select((.repo // "") == $r))' <<<"$1")
-  query=$(jq -r '"query($owner:String!,$name:String!){repository(owner:$owner,name:$name){"
+  query=$(jq -r --arg fields "$board_fields" --arg picked "$picked" '"query($owner:String!,$name:String!){repository(owner:$owner,name:$name){"
     + "issueFields(first:50){nodes{... on IssueFieldSingleSelect{name}}} "
+    + "projectsV2(first:20,orderBy:{field:NUMBER,direction:ASC}){nodes{id number closed \($fields)}} "
+    + (if $picked == "" then "" else "picked:projectV2(number:\($picked)){id \($fields)} " end)
     + ([.plan[].issue] | unique | map("i\(.):issue(number:\(.)){...v parent{...v}}") | join(" "))
     + "}} "' <<<"$board")$priority_fragment || return 1
   # gh exits 1 on any GraphQL error, with the rest of the answer still on stdout: an issue it did answer for counts.
   out=$(gh api graphql -F owner="$owner" -F name="$name" -f query="$query" 2>"$state/$notify.gh-err")
-  if ! res=$(jq -ce --argjson board "$board" --arg repo_id "${repo:+$repo#}" "$has_priority"'
+  if ! res=$(jq -ce --argjson board "$board" --arg repo_id "${repo:+$repo#}" --arg picked "$picked" "$priority_jq"'
     (.errors // []) as $errors | .data.repository as $repo
     | if ($repo.issueFields.nodes | type) != "array" or any($errors[]; (.path[1]? // "issueFields") == "issueFields") then empty else
       any($repo.issueFields.nodes[]; .name == "Priority") as $field
+      | ($repo | board($picked)) as $b
       | [$board.plan[].issue] | unique | map(. as $n | "i\($n)" as $a | {key: "\($repo_id)\($n)", value:
-          (if $field | not then "set"
-           elif $repo[$a] == null or any($errors[]; .path[1]? == $a) then "unread"
-           elif $repo[$a] | has_priority or (.parent | . != null and has_priority) then "set"
-           else "unset" end)}) | from_entries
+          (if ($field | not) and $b == null then "set"
+           elif $repo[$a] == null then "unread"
+           else ($repo[$a] | priority($b)) as $p
+             | if $p != "set" and any($errors[]; .path[1]? == $a) then "unread" else $p end
+           end)}) | from_entries
     end' <<<"$out" 2>/dev/null); then
     say "could not read the Priority of the plan's issues: $(cat "$state/$notify.gh-err") $out" >&2
     return 1
   fi
-  jq -r --argjson res "$res" 'def why($n): [.errors[]? | select(.path[1]? == "i\($n)") | .message] | join("; ");
+  jq -r --argjson res "$res" 'def why($n): [.errors[]? | select(.path[1]? == "i\($n)") | .message] | join("; ")
+      | if . == "" then "the project board, or the issue\u0027s item on it, could not be read" else . end;
     . as $out | $res | to_entries[] | select(.value == "unread") | .key as $k | "\($k) \($out | why($k | sub(".*#"; "")))"' <<<"$out" |
     while read -r n why; do
       case $n in *'#'*) ;; *) n="#$n" ;; esac
@@ -358,23 +390,27 @@ round() {
   fi
 }
 
-sweep() { # {board: the project's id or null, field: the Priority field or null, issues: [every open issue]}
+# {board: the project's id or null, field: the Priority field (the issue field, else the board's, then with its
+# `project`) or null, issues: [every open issue, with `unset` or `unread` true for such a Priority]}
+sweep() {
   local query out picked=''
-  [ -n "$project" ] && picked=" picked:projectV2(number:$project){id}"
+  [ -n "$project" ] && picked=" picked:projectV2(number:$project){id $board_fields}"
   query='query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){'
   query+='issueFields(first:50){nodes{... on IssueFieldSingleSelect{id name options{id name description}}}} '
-  query+="projectsV2(first:20,orderBy:{field:NUMBER,direction:ASC}){nodes{id number closed}}$picked "
+  query+="projectsV2(first:20,orderBy:{field:NUMBER,direction:ASC}){nodes{id number closed $board_fields}}$picked "
   query+='issues(first:100,after:$endCursor,states:OPEN){pageInfo{hasNextPage endCursor} nodes{id number title '
-  query+='projectItems(first:20){nodes{project{id}}} ...v parent{number ...v}}}}} '$priority_fragment
+  query+='...v parent{number ...v}}}}} '$priority_fragment
   if ! out=$(gh api graphql --paginate -F owner='{owner}' -F name='{repo}' -f query="$query" 2>"$state/$notify.gh-err") ||
-    ! jq -ces --arg picked "$project" "$has_priority"'
+    ! jq -ces --arg picked "$project" "$priority_jq"'
       .[0].data.repository as $r
       # The board tingfinn shows (tingfinn/internal/gh/board.go): --project, else the lowest-numbered open linked one.
       | (if $picked != "" then $r.picked.id else [$r.projectsV2.nodes[] | select(.closed | not)][0].id end) as $board
-      | {board: $board, field: ([$r.issueFields.nodes[] | select(.name == "Priority")][0]),
-         issues: [.[].data.repository.issues.nodes[] | {number, id, title, parent: .parent.number,
+      | ($r | board($picked)) as $b
+      | {board: $board,
+         field: ([$r.issueFields.nodes[] | select(.name == "Priority")][0] // ([$b | objects | {project: .id} + board_field][0])),
+         issues: [.[].data.repository.issues.nodes[] | priority($b) as $p | {number, id, title, parent: .parent.number,
            on: any(.projectItems.nodes[]; .project.id == $board),
-           set: (has_priority or (.parent | . != null and has_priority))}]}' <<<"$out" 2>/dev/null; then
+           unset: ($p == "unset"), unread: ($p == "unread")}]}' <<<"$out" 2>/dev/null; then
     say "could not read the open issues: $(cat "$state/$notify.gh-err") $out" >&2
     return 1
   fi
@@ -400,8 +436,18 @@ card_day() { # card_day JSON: replaces the card file
   printf '%s\n' "$1" >"$card.tmp.$$" && mv "$card.tmp.$$" "$card" || { say "could not write $card"; return 1; }
 }
 
-priority_card() { # priority_card SWEEP: today's card session, once it is time and nothing holds it
-  local at today last missing k values prompt new
+log_unread() { # log_unread SWEEP: logs the issues whose Priority it could not read, again only when they change
+  local which
+  which=$(jq -r '[.issues[] | select(.unread) | "#\(.number)"] | join(", ")' <<<"$1")
+  if [ -n "$which" ] && [ "$which" != "$unread_logged" ]; then
+    say "could not read the Priority of $which: the project board, or the issue's item on it, could not be read" >&2
+  fi
+  unread_logged=$which
+}
+
+priority_card() { # priority_card SWEEP: today's card session, once it is time and nothing holds it. A day with an unread
+  # issue stays open: the card file then has `asked`, the issues already put to the user that day.
+  local at today last asked unread missing k values prompt
   [ "$started" = 0 ] && [ -n "$ws" ] || return 0
   jq -e '.field != null' <<<"$1" >/dev/null || return 0
   at=$(jq -r '.priority_at // empty' "$decisions" 2>/dev/null)
@@ -409,18 +455,24 @@ priority_card() { # priority_card SWEEP: today's card session, once it is time a
   today=$(date -d "@$now" +%F)
   [[ $(date -d "@$now" +%H:%M) < $at ]] && return 0
   last=$(cat "$card" 2>/dev/null)
-  [ "$(jq -r '.date // empty' <<<"$last" 2>/dev/null)" != "$today" ] || return 0
+  asked='[]'
+  if [ "$(jq -r '.date // empty' <<<"$last" 2>/dev/null)" = "$today" ]; then
+    asked=$(jq -ce '.asked | arrays' <<<"$last" 2>/dev/null) || return 0
+  fi
   ! recently_failed "$failed" | grep -qx card || return 0
   ! jq -e --arg n "$card_agent" 'any(.result.agents[]; .name == $n)' <<<"$agents" >/dev/null || return 0
-  missing=$(jq -c '[.issues[] | select(.set | not) | {number, id, title, parent}]' <<<"$1")
+  missing=$(jq -c --argjson asked "$asked" '[.issues[] | select(.unset and (.number | IN($asked[]) | not)) | {number, id, title, parent}]' <<<"$1")
   k=$(jq 'length' <<<"$missing")
+  unread=$(jq 'any(.issues[]; .unread)' <<<"$1")
   if [ "$k" = 0 ]; then
+    [ "$unread" = false ] || return 0
     card_day "$(jq -nc --arg d "$today" '{date: $d}')"
     return
   fi
   (cd "$checkout" && "$capacity" >/dev/null 2>&1) || return 0
   # Written before the start, so a dispatcher that dies in it cannot start a second card.
-  card_day "$(jq -c --arg d "$today" --argjson issues "$missing" '{date: $d, field, issues: $issues}' <<<"$1")" || return
+  card_day "$(jq -c --arg d "$today" --argjson issues "$missing" --argjson asked "$asked" --argjson unread "$unread" '
+    {date: $d, field, issues: $issues} + if $unread then {asked: ($asked + [$issues[].number])} else {} end' <<<"$1")" || return
   values=$(jq -r '[.field.options[].name] | join(", ")' <<<"$1")
   prompt="Run $mail claim $card_agent, your inbox. Then read $here/priority-card.md and follow it: the daily Priority card, where $k open issues have no Priority, their own or a parent spec's. The repo's Priority values: $values. The issues and the field's ids are in $card. You report to $notify with $mail send $notify 'from $card_agent: …'. First read the standing orders in ${decisions%.decisions.json}.orders.md if it exists; its rules bind you"
   if ! start "$card_agent" "$ws" "$card_tab" "$prompt" "for the Priority card"; then
@@ -468,12 +520,14 @@ retro_step() { # retro_step RC: the automatic retro. Measuring and the check cal
   esac
 }
 
+unread_logged='' # what log_unread last logged
 cycle() { # one round, then the board and the card, which the round never depends on
   local rc swept
   agents='' ws='' started=0 now=${DISPATCH_NOW:-$(date +%s)}
   round
   rc=$?
   if swept=$(sweep); then
+    log_unread "$swept"
     add_to_board "$swept"
     [ "$rc" != 0 ] || priority_card "$swept"
   fi

@@ -239,6 +239,9 @@ func TestADigestNamesWhyAPlanItemDoesNotStart(t *testing.T) {
 		"no Priority": {item: eight, want: "no Priority", set: func(m *Model) {
 			m.ov.board = []forge.Issue{{Number: 8, Open: true}, {Number: 1, Open: true, Priority: "High"}}
 		}},
+		"no Priority set yet": {item: eight, want: "no Priority", set: func(m *Model) {
+			m.ov.board = []forge.Issue{{Number: 8, Open: true, PriorityField: true}}
+		}},
 		"its parent's Priority": {item: eight, want: "not known", set: func(m *Model) {
 			m.ov.board = []forge.Issue{{Number: 8, Open: true, Parent: 1}, {Number: 1, Open: true, Priority: "High"}}
 		}},

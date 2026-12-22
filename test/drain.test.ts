@@ -38,7 +38,7 @@ function host({ hasUI = true, root = tmpDir("drain-") } = {}) {
 		} as any,
 		{ env: { XDG_STATE_HOME: root }, intervalMs: 10 },
 	);
-	const ctx = { hasUI, isIdle: () => facts.idle, sessionManager: { getSessionFile: () => SESSION } };
+	const ctx = { hasUI, isIdle: () => facts.idle, hasPendingMessages: () => false, sessionManager: { getSessionFile: () => SESSION } };
 	const fire = (name: string, event: unknown = {}) => handlers.get(name)?.(event, ctx);
 	hosts.push(() => fire("session_shutdown"));
 	const file = join(dir, "owner.json");
@@ -139,7 +139,7 @@ test("the resumed conversation takes the mark once: removed, then one message, a
 	}
 });
 
-test("a mark whose process still runs, or of another conversation, is left alone; a busy session gets it as follow-up", async () => {
+test("a mark whose process still runs, or of another conversation, is left alone; a busy session gets it once idle", async () => {
 	for (const change of [{ pid: 1 }, { pid: gonePid(), sessionFile: "/other.jsonl" }]) {
 		const s = host();
 		s.mark({ carryOn: true, ...change });
@@ -153,5 +153,8 @@ test("a mark whose process still runs, or of another conversation, is left alone
 	busy.mark({ pid: gonePid(), carryOn: true });
 	busy.fire("session_start");
 	await tick();
-	assert.deepEqual(busy.sent, [[CARRY_ON, { deliverAs: "followUp" }]]);
+	assert.deepEqual(busy.sent, [], "nothing is queued in a busy session");
+	busy.facts.idle = true;
+	await new Promise((r) => setTimeout(r, 300));
+	assert.deepEqual(busy.sent, [[CARRY_ON, undefined]]);
 });

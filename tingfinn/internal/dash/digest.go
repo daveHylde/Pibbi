@@ -669,7 +669,7 @@ func (m *Model) hasPriority(n int) (has, known bool) {
 	prio := map[int]string{}
 	for _, i := range m.ov.board {
 		prio[i.Number] = i.Priority
-		used = used || i.Priority != ""
+		used = used || i.PriorityField || i.Priority != ""
 		if i.Number == n {
 			found, parent = true, i.Parent
 		}

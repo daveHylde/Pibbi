@@ -19,6 +19,9 @@ type Issue struct {
 	// Blockers are the open issues it is blocked by, "#n" or "owner/name#n";
 	// nil when there are none or they are not read.
 	Blockers []string
+	// PriorityField says the repo has a Priority field, on its issues or on
+	// the board.
+	PriorityField bool
 }
 
 // Board reads the priority board: its issues with their sub-issues. The open

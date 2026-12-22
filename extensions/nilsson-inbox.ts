@@ -1,22 +1,23 @@
 /**
- * Any herdr agent session's inbox: mail for this pane arrives as a queued user message, never typed into the editor.
+ * Any herdr agent session's inbox: mail for this pane arrives as a user message, never in the input field.
  *
  * `herdr agent prompt` types a message into the target pane's input field, so a report reaching a session while the
  * user writes there would be submitted along with their half-written text. Instead code (the merge train,
  * tingfinn), herr-nilsson and other sessions drop messages into a mailbox with herr-nilsson's `mail.sh send`, which the
  * receiver claimed for its pane (`mail.sh claim <name>`, any herdr agent name). Inside herdr, this extension checks
- * every second for mailboxes whose `pane` is this one, takes their messages (oldest first) and hands them to the
- * session in one user message: a new turn when idle, a follow-up when the agent is working. The editor is left alone.
+ * every second for mailboxes whose `pane` is this one, and once the session is idle with nothing queued, hands it
+ * their messages (oldest first) in one user message. Mail for a busy session waits in its mailbox: pi puts what it has
+ * queued in the input field on an interrupt or the dequeue key.
  *
- * Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` and tmp/, new/, cur/; a message
- * is taken by renaming it from new/ into cur/, so a message is never delivered twice. Headless sessions (subagents,
+ * Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` and tmp/, new/, cur/. A message
+ * stays in new/ until the session has received it (send-when-idle.ts) and is then removed: one refused, or in flight
+ * when the session closes, is delivered later or by the next session. Headless sessions (subagents,
  * `pi -p`) share the pane of the session that started them and are left alone.
  *
- * Compaction: Pi refuses any prompt, follow-ups included, while it compacts, so mail stays in its mailbox from
- * `session_before_compact` until the compaction ends (or the session is idle again). A compaction may also drop the
- * long skill text herr-nilsson started from, so after each one, every herr-nilsson-* mailbox this pane reads gets a
- * reminder to re-read its skill and the ledger, delivered with the mail. Other mailboxes get no reminder. An idle pane
- * is never woken: only mail starts a turn.
+ * Compaction: a compacting session is not idle, so mail waits for it too. A compaction may also drop the long skill
+ * text herr-nilsson started from, so after each one, every herr-nilsson-* mailbox this pane reads gets a reminder to
+ * re-read its skill and the ledger, delivered with the mail once idle and kept until received. Other mailboxes get no reminder. An idle pane
+ * is otherwise woken only by mail and that reminder.
  *
  * Handoff: herr-nilsson has no handoff threshold: it relies on compaction and the reminder above, and a pane reading
  * a herr-nilsson-* mailbox is never prompted. An implementation session (its branch holds a kickoff naming
@@ -31,6 +32,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { reportedTokens } from "./context-nudge-lib.ts";
+import { idleSender, trackedSend } from "./send-when-idle.ts";
 
 /** The folder holding every mailbox. */
 export function mailRoot(env: NodeJS.ProcessEnv = process.env): string {
@@ -63,32 +65,22 @@ export function readsNilssonMail(env: NodeJS.ProcessEnv = process.env): boolean 
 	return !!pane && mailboxesFor(mailRoot(env), pane).some((dir) => path.basename(dir).startsWith("herr-nilsson-"));
 }
 
-/** Take the waiting messages of one mailbox, oldest first; a message another reader took first is skipped. */
-export function take(dir: string): string[] {
+/** The waiting messages of one mailbox, oldest first, left where they are; `mail.sh take` may remove one meanwhile. */
+export function waiting(dir: string): { file: string; text: string }[] {
 	let files: string[];
 	try {
 		files = fs.readdirSync(path.join(dir, "new")).sort();
 	} catch {
 		return [];
 	}
-	const out: string[] = [];
-	for (const f of files) {
-		const cur = path.join(dir, "cur", f);
+	return files.flatMap((f) => {
+		const file = path.join(dir, "new", f);
 		try {
-			fs.renameSync(path.join(dir, "new", f), cur);
+			return [{ file, text: fs.readFileSync(file, "utf8") }];
 		} catch {
-			continue;
+			return [];
 		}
-		out.push(fs.readFileSync(cur, "utf8"));
-		fs.rmSync(cur, { force: true });
-	}
-	return out;
-}
-
-/** All mail waiting for pane, as one message (blank line between messages), or undefined when there is none. */
-export function collect(root: string, pane: string): string | undefined {
-	const msgs = mailboxesFor(root, pane).flatMap(take);
-	return msgs.length ? msgs.join("\n\n") : undefined;
+	});
 }
 
 /** Pibbi's skills folder, beside this extension's. */
@@ -197,36 +189,49 @@ export function handoffDue(
 	return { text: workerHandoffPrompt(sender, tokens) };
 }
 
+// Delivered but not removable: never sent again, also not by the instance a reload brings.
+const unremoved: Set<string> = ((globalThis as { [key: symbol]: unknown })[Symbol.for("pibbi.unremoved-mail")] ??= new Set<string>()) as Set<string>;
+
 export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: NodeJS.ProcessEnv } = {}) {
 	const env = opts.env ?? process.env;
 	let timer: ReturnType<typeof setInterval> | undefined;
-	let compacting = false;
 	let reminders: string[] = [];
 	let watch: HandoffWatch = {};
 	const pane = env.HERDR_PANE_ID;
 	const root = mailRoot(env);
+	const send = trackedSend(pi);
+	// The handoff prompt goes through the same gate, so it cannot collide with mail in flight.
+	const prompt = idleSender(pi);
+	let sending = false;
 	pi.on("session_start", (_e, ctx) => {
 		watch = {};
 		if (!pane || !ctx.hasUI || timer) return;
 		timer = setInterval(() => {
-			if (ctx.isIdle()) compacting = false; // a compaction that ended without its event
-			if (compacting) return;
-			const text = [...reminders, collect(root, pane)].filter(Boolean).join("\n\n");
-			reminders = [];
-			if (text) pi.sendUserMessage(text, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
+			// Never queue in a busy session: pi puts its queue in the input field on an interrupt (#461).
+			if (sending || !ctx.isIdle() || ctx.hasPendingMessages()) return;
+			const mail = mailboxesFor(root, pane).flatMap(waiting).filter((m) => !unremoved.has(m.file));
+			const due = [...reminders];
+			const text = [...due, ...mail.map((m) => m.text)].join("\n\n");
+			if (!text) return;
+			sending = true;
+			send(text, undefined, (outcome) => {
+				sending = false;
+				if (outcome !== "received") return;
+				reminders = reminders.filter((r) => !due.includes(r));
+				for (const { file } of mail) {
+					try {
+						fs.rmSync(file, { force: true });
+					} catch {
+						unremoved.add(file);
+					}
+				}
+			});
 		}, opts.intervalMs ?? 1000);
 		timer.unref();
 	});
 	// restart-quit is about to quit pi: mail taken now would die with it, so it waits for the next process.
 	pi.events.on("pibbi:quitting", () => clearInterval(timer));
-	pi.on("session_before_compact", () => {
-		compacting = true;
-	});
-	pi.on("session_compact_failed", () => {
-		compacting = false;
-	});
 	pi.on("session_compact", () => {
-		compacting = false;
 		watch = {};
 		if (!pane || !timer) return;
 		reminders = mailboxesFor(root, pane)
@@ -242,7 +247,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 				const branch = ctx.sessionManager.getBranch();
 				const tokens = reportedTokens(branch as never) ?? ctx.getContextUsage()?.tokens ?? 0;
 				const due = handoffDue(watch, mailboxesFor(root, pane).map((dir) => path.basename(dir)), branch, tokens);
-				if (due) pi.sendUserMessage(due.text);
+				if (due) prompt(ctx, due.text);
 			} catch {} // session replaced meanwhile (handoff): its ctx is stale
 		}, 0);
 	});

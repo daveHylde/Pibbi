@@ -74,6 +74,7 @@ func mins(d time.Duration) int { return int(d / time.Minute) }
 type watched struct {
 	State    string       `json:"state"` // herdr's status, done read as idle
 	StateAt  time.Time    `json:"state_at"`
+	Worked   time.Time    `json:"worked"`         // when it was last seen working
 	Progress time.Time    `json:"progress"`       // the last log entry, commit or PR change
 	Head     string       `json:"head,omitempty"` // its branch's commit
 	PR       string       `json:"pr,omitempty"`   // its PR's state (prMark); "" = never read

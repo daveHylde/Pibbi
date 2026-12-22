@@ -4,12 +4,13 @@
  * mark names this process, the session starts no new subagent or workflow: the call is refused with what to do.
  * Subagents run without a UI, so theirs are not refused. `carryOn` is set here when the session was in a turn, had
  * subagents running or was refused one, when or after the drain was asked. The process that resumes the conversation
- * after the restart takes the mark and, if it says so, sends one message to carry on.
+ * after the restart takes the mark and, if it says so, sends one message to carry on, once idle.
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { idleSender } from "./send-when-idle.ts";
 import { startedAt } from "./wizard/plan.ts";
 
 export const REFUSAL =
@@ -33,6 +34,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let lastWork = 0; // when a turn or a subagent was last seen at work
 	let resumed = false;
+	const send = idleSender(pi);
 
 	const marks = (): Array<{ file: string; mark: Mark }> => {
 		try {
@@ -75,7 +77,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 			} catch {
 				continue;
 			}
-			if (mark.carryOn && Date.now() < mark.expires) pi.sendUserMessage(CARRY_ON, ctx!.isIdle() ? undefined : { deliverAs: "followUp" });
+			if (mark.carryOn && Date.now() < mark.expires) send(ctx!, CARRY_ON);
 		}
 	};
 

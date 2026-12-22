@@ -208,6 +208,21 @@ func TestUnreadMailIsRaised(t *testing.T) {
 	o.tells(time.Minute, `unread mail for spec7-owner in tab "#7 thing"`, "for 5 min")
 }
 
+// Mail for a working session waits in its mailbox until the run ends.
+func TestUnreadMailOfAWorkingSessionIsNotRaised(t *testing.T) {
+	o := newOrg(t)
+	s := worker("working", o.now)
+	s.Unread = o.now
+	o.round.Sessions = []sessions.Session{s}
+	o.quiet(0, "start")
+	o.quiet(12*time.Minute, "unread")
+
+	o.round.Sessions[0].Status = "idle"
+	o.quiet(time.Minute, "just stopped working")
+	o.quiet(3*time.Minute, "could not read it for 5 min yet")
+	o.tells(time.Minute, `unread mail for spec7-owner`, "for 17 min")
+}
+
 func TestAnErrorIsRaisedAtOnce(t *testing.T) {
 	o := newOrg(t)
 	s := worker("done", o.now)
