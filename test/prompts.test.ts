@@ -430,10 +430,10 @@ test("/implement adds only the published ticket, its worktree, resume, RESUME.md
 	assert.match(body, /A ticket that clearly changes code creates the worktree first/);
 });
 
-test("/implement-spec has no herdr modes, only spec gate, integration branch, resume, RESUME.md, committed red check, verify_gate, named locks and herr-nilsson's reporting line", () => {
+test("/implement-spec has no herdr modes, only spec gate, integration branch, resume, RESUME.md, footprint, committed red check, verify_gate, named locks and herr-nilsson's reporting line", () => {
 	const prompt = prompts().get("implement-spec")!;
 	const rules = [...prompt.body.matchAll(/^- \*\*([^*]+)\*\*/gm)].map((match) => match[1]);
-	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "New work.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Implementer type.", "Red check, committed.", "One review, at the end.", "Started for herr-nilsson.", "Your PR to the end.", "Verify wizard.", "Verify round.", "User steps.", "Locks.", "CI waits."]);
+	assert.deepEqual(rules, ["Published spec only.", "A lone ticket.", "New work.", "Integration branch.", "Exists → resume.", "RESUME.md.", "Footprint.", "Implementer type.", "Red check, committed.", "One review, at the end.", "Started for herr-nilsson.", "Your PR to the end.", "Verify wizard.", "Verify round.", "User steps.", "Locks.", "CI waits."]);
 	assert.match(prompt.body.replace(/\s+/g, " "), /Given a published ticket with no parent spec, treat it as a one-ticket spec: the ticket is the spec and its only ticket/);
 	assert.doesNotMatch(prompt.body, /capacity|one ticket subagent at a time/i);
 	// The spec PR's CI wait is a background job whose mail wakes the session (Pibbi #319).
@@ -566,6 +566,27 @@ test("to-spec estimates each spec's Footprint on the cheap tier and compares it 
 
 	// A lock holds a whole spec, so an overlap the footprint orders must not also be locked.
 	assert.match(body, /\*\*Locks\.\*\*[^\n]*A lock is only for what one spec at a time may use; other overlaps follow \*\*Comparing footprints\*\*/);
+});
+
+test("a spec's session compares its footprint again at its start and before a new area (#509)", () => {
+	const body = prompts().get("implement-spec")!.body;
+	const footprint = /^- \*\*Footprint\.\*\*[^\n]*$/m.exec(body)?.[0] ?? "";
+	assert.match(footprint, /Before your first ticket[^.]*the other started specs/);
+	assert.match(footprint, /\*\*Comparing footprints\*\* in Pibbi's `prompts\/to-spec\.md`/);
+	assert.match(footprint, /set every link the section asks for that is missing/);
+	assert.match(footprint, /a spec without a `## Footprint` section gets one first/);
+	assert.match(footprint, /A lone ticket gets none and compares nothing/);
+	// Two specs that start at once must not each wait for the other.
+	assert.match(footprint, /you have not started[^.]*, nor has a spec with no ticket in flight or merged/);
+	assert.match(footprint, /Before a ticket that touches an area the section does not list[^.]*add the area[^.]*compare again/);
+	assert.match(footprint, /new files within a listed area do not count/);
+	assert.match(footprint, /No overlap, or only a harmless one → carry on and mail nobody/);
+	assert.match(footprint, /Overlap → build your other tickets first[^.]*`decide:`[^.]*recommendation/);
+
+	const work = fs.readFileSync(new URL("../skills/pibbi/herr-nilsson/work.md", import.meta.url), "utf8");
+	const rule = /^- \*\*Two specs, one area\.\*\*[^\n]*$/m.exec(work)?.[0] ?? "";
+	assert.match(rule, /both have started, you decide who goes first/);
+	assert.match(rule, /with the reason/);
 });
 
 test("to-spec keeps the spec body out of the feed and still asks before publishing", () => {

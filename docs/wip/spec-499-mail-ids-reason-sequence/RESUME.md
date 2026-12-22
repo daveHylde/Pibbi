@@ -12,6 +12,8 @@
 - Ticket subagents on Sonnet 5.6 (`Implementer`).
 - Every test run, a single file too, goes through heavy, one at a time across this session and its subagents, `--test-concurrency=4`: `flock /tmp/spec499-tests.lock heavy timeout 1800 <test command>`. Only typecheck and lint run bare. (Changed 22 December: David, "we should never be overloaded".)
 - verify_gate runs the full tests outside heavy: hold one heavy slot while it runs (`heavy sleep 1800 &`, keep the PID, wait until the sleep itself runs, end it after and check the slot is free). Skip a repeat round when the full check passed through heavy on that commit: CI plus one reviewer on the changes since the last review is enough.
+- Before removing a ticket's worktree, end every check still running or waiting in it (by PID, its cwd is the worktree): one left behind held a heavy slot for 8 minutes.
+- The spec branch needs its own full check through heavy before the ready gate; the tickets' checks do not count for it.
 - Before the ready gate: compare what verify_gate's reviewers were given with `git diff --shortstat origin/main...HEAD` (#517). No changes or a smaller diff is not a review: start the reviewers by hand on the whole diff.
 - `needs-human` was removed from the spec by herr-nilsson. The PR body must list what changes on cards and wizards, for David to read afterwards.
 
@@ -25,7 +27,7 @@
 - In progress: #500 (branch `500-mail-ids-and-kinds`)
 - In progress: #503 (branch `503-closed-card-not-answered`)
 - Done: #508
-- In progress: #509 (branch `509-footprint-at-start`)
+- Done: #509
 
 ## Next
 
