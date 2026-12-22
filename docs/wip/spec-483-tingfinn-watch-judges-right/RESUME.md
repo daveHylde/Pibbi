@@ -7,13 +7,13 @@
 
 ## State
 
-- In progress: #477 (branch `477-own-work-is-progress`, unpushed: built and checked; last fix: scan for subagent logs once per round, not once per session)
-- Next: #428 (after #477)
+- Done: #477
+- In progress: #428 (branch `428-all-prs-of-a-session`)
 - Blocked: #457 with #489, one ticket branch (until PR #471 merges; then merge `origin/main` in first)
 
 ## Next step
 
-Land #477, open the draft PR closing 483, 477, 428, 457 and 489, then build #428.
+Land #428. Then #457 with #489 once PR #471 has merged.
 
 ## Open decisions
 
