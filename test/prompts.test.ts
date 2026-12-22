@@ -1132,3 +1132,14 @@ test("a question for the user opens in the tab of the session that owns the work
 	assert.match(spec, /`decide:` is for what herr-nilsson can settle/);
 	assert.doesNotMatch(spec, /Never ask the user/);
 });
+
+test("specs, tickets and triage suggest named locks, and implement-spec takes them before a locked ticket (#443)", () => {
+	const body = (name: string) => prompts().get(name)!.body;
+	for (const name of ["to-spec", "triage"]) {
+		assert.match(body(name), /\*\*Locks\.\*\*[^\n]*live system[^\n]*another open spec changes[^\n]*`lock:<name>`/, name);
+	}
+	assert.match(body("to-spec"), /\*\*Locks\.\*\*[^\n]*tickets `to-tickets` writes/);
+	const locks = /^- \*\*Locks\.\*\*[^\n]*$/m.exec(body("implement-spec"))?.[0] ?? "";
+	assert.match(locks, /slots\.ts take <ticket>[^\n]*slots\.ts tickets <spec>/);
+	assert.ok(fs.existsSync(path.join(PACKAGE_ROOT, "scripts/slots.ts")));
+});
