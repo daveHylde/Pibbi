@@ -484,8 +484,11 @@ func TestPriorityBoardAllLandedSaysWhatIsLeft(t *testing.T) {
 		left string
 	}{
 		{gh.OpenPR{IsDraft: true, ChecksState: "pass"}, "left: review, CI, merge"},
-		{gh.OpenPR{ReviewDecision: "CHANGES_REQUESTED", ChecksState: "pass"}, "left: review, CI, merge"},
-		{gh.OpenPR{OpenThreads: 1, ChecksState: "pass"}, "left: review, CI, merge"},
+		{gh.OpenPR{ReviewDecision: "CHANGES_REQUESTED", ChecksState: "pass"}, "left: review, merge"},
+		{gh.OpenPR{OpenThreads: 1, ChecksState: "pass"}, "left: review, merge"},
+		{gh.OpenPR{ReviewDecision: "REVIEW_REQUIRED", ChecksState: "pass"}, "left: review, merge"},
+		{gh.OpenPR{ReviewDecision: "REVIEW_REQUIRED", ChecksState: "pending"}, "left: review, CI, merge"},
+		{gh.OpenPR{ReviewDecision: "APPROVED", ChecksState: "pass"}, "left: merge"},
 		{gh.OpenPR{ChecksState: "pending"}, "left: CI, merge"},
 		{gh.OpenPR{ChecksState: "fail"}, "left: CI, merge"},
 		{gh.OpenPR{}, "left: CI, merge"},
