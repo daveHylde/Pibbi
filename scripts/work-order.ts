@@ -1,10 +1,11 @@
 #!/usr/bin/env -S node --experimental-strip-types
 /**
  * The order of all of a repo's work (spec #437, ticket #439): `orderWork` calculates it, `readWork` and `readOrders` get
- * it the facts, and run as a command it prints it. It only reads GitHub and starts nothing.
+ * it the facts, and run as a command it prints it. It only reads GitHub and starts nothing; `order` also removes
+ * the marks of started items.
  *
  *   work-order.ts [order] [--repo <owner/name>] [--json]
- *   work-order.ts next <issue> [--repo <owner/name>]        puts it first until it starts
+ *   work-order.ts next <issue> [--repo <owner/name>]        puts it first until it starts; refused once started
  *   work-order.ts unnext <issue> [--repo <owner/name>]
  *
  * The repo is the checkout's origin unless named. Marks are in ${XDG_STATE_HOME:-~/.local/state}/pibbi/next.json;
@@ -163,7 +164,7 @@ export function orderWork(input: WorkInput): WorkOrder {
 		const { rank, from } = counted.get(n)!;
 		const group = members.get(n)!;
 		const unblocks = [...reach(blocks, group)].filter((m) => !group.includes(m)).length;
-		const next = marks.find((m) => m.issue === n && same(m.repo, repo))?.at ?? null;
+		const next = issue.started ? null : (marks.find((m) => m.issue === n && same(m.repo, repo))?.at ?? null);
 		const priority = priorityField ? (PRIORITIES[rank] ?? null) : null;
 		const item = { number: n, title: issue.title, priority, started: issue.started, unblocks, next, createdAt: issue.createdAt };
 
@@ -259,9 +260,9 @@ export function addMark(file: string, repo: string, issue: number, at: Date) {
 }
 
 /** False when there was no such mark. */
-export function dropMark(file: string, repo: string, issue: number): boolean {
+export function dropMark(file: string, repo: string, ...issues: number[]): boolean {
 	return changeMarks(file, (marks) => {
-		const kept = marks.filter((m) => !marked(m, repo, issue));
+		const kept = marks.filter((m) => !issues.some((issue) => marked(m, repo, issue)));
 		return kept.length < marks.length ? kept : undefined;
 	});
 }
@@ -363,14 +364,19 @@ function priorityOf({ issueFieldValues, projectItems }: { issueFieldValues: Valu
 }
 const names = (labels: Labels) => whole(labels).map((l) => l.name);
 
+/** The issues a spec/<n>-… branch shows as started. */
+function readStarted(repo: string): Set<number> {
+	const branches = pages<{ refs: Page<BranchNode> }>(repo, BRANCHES, (r) => r.refs).flatMap((r) => r.refs.nodes);
+	return new Set(
+		branches.filter((b) => b.all.totalCount === 0 || b.open.totalCount > 0).map((b) => Number(/^spec\/(\d+)-/.exec(b.name)?.[1])),
+	);
+}
+
 /** The repo's open issues, in two paginated queries: the issues, and the spec branches with their pull requests. */
 export function readWork(repo: string): { repo: string; priorityField: boolean; issues: Issue[] } {
 	type Repo = { nameWithOwner: string; issueFields: { nodes: { name?: string }[] }; projectsV2: List<Project | null>; issues: Page<IssueNode> };
 	const read = pages<Repo>(repo, ISSUES, (r) => r.issues);
-	const branches = pages<{ refs: Page<BranchNode> }>(repo, BRANCHES, (r) => r.refs).flatMap((r) => r.refs.nodes);
-	const started = new Set(
-		branches.filter((b) => b.all.totalCount === 0 || b.open.totalCount > 0).map((b) => Number(/^spec\/(\d+)-/.exec(b.name)?.[1])),
-	);
+	const started = readStarted(repo);
 	// The board tingfinn shows: the lowest-numbered open linked project.
 	const board = visible(read[0].projectsV2).find((p) => !p.closed);
 	const issues = read.flatMap((r) => r.issues.nodes).map((n): Issue => {
@@ -429,6 +435,7 @@ export function main(args: string[]): number {
 	try {
 		const repo = named ?? originRepo();
 		if (command === "next") {
+			if (readStarted(repo).has(issue)) throw new Error(`#${issue} of ${repo} has started: a next mark ends when work starts`);
 			addMark(marksFile(), repo, issue, new Date());
 			console.log(`#${issue} of ${repo} is next`);
 		} else if (command === "unnext") {
@@ -439,6 +446,12 @@ export function main(args: string[]): number {
 				remember(work);
 			} catch (error) {
 				console.error(`work-order: the work is not cached: ${(error as Error).message}`);
+			}
+			const started = work.issues.filter((i) => i.started).map((i) => i.number);
+			try {
+				if (started.length) dropMark(marksFile(), work.repo, ...started);
+			} catch (error) {
+				console.error(`work-order: started marks not removed: ${(error as Error).message}`);
 			}
 			const used = unfinishedSpecs();
 			const unfinished = used === undefined ? undefined : { used, limit: machine().unfinishedSpecs };

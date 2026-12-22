@@ -71,9 +71,12 @@ type Model struct {
 	readSessions func(cx context.Context, repo string, kids []nilsson.Kid, prev map[string]sessions.Log) sessions.Round
 	// ReadyGate is the merge-train skill's ready-gate.sh, which e runs; "" = none.
 	ReadyGate string
-	// CapacityScript is herr-nilsson's capacity.sh; "" = no capacity card or line.
+	// CapacityScript is herr-nilsson's capacity.sh; "" = no capacity line.
 	CapacityScript string
 	capacity       func(ctx context.Context, script string) (string, bool, error)
+	// SlotsScript is Pibbi's scripts/slots.ts; "" = no slots card and no order.
+	SlotsScript string
+	slots       func(ctx context.Context, script string, args ...string) ([]byte, error)
 	// Remind: how often to remind the user about the top waiting item that is
 	// not red; 0 = no reminders (a new item still pings).
 	Remind time.Duration
@@ -86,7 +89,7 @@ type Model struct {
 func New(c *gh.Client, repo, decisions, kids string) *Model {
 	h := nilsson.Herdr{Run: nilsson.ExecHerdr}
 	return &Model{c: c, Forge: c, repo: repo, herdr: h, readSessions: (&sessions.Reader{Herdr: h, Shell: sessions.Shell}).Read, ov: ovState{decisions: decisions, sessions: kids}, w: 80, h: 24, cur: -1, field: newField(),
-		Remind: DefaultRemind, now: time.Now, capacity: Capacity, askJudge: askHaiku}
+		Remind: DefaultRemind, now: time.Now, capacity: Capacity, slots: Slots, askJudge: askHaiku}
 }
 
 // applyMsg runs on the UI goroutine: background loads report through it.

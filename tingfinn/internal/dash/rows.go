@@ -52,6 +52,14 @@ type ovState struct {
 	capLine, capErr  string // capacity.sh's line, or why it failed
 	capHold, busyCap bool
 
+	slots      *slotStatus // nil until read, or when reading failed
+	order      *workOrder  // the last order read
+	slotsErr   string
+	orderErr   string
+	busySlots  bool
+	busyOrder  bool
+	orderAgain bool // a read was asked for while one ran
+
 	tabs       map[string][]nilsson.Tab // by machine label, "" = this machine
 	others     map[string][]nilsson.Tab // by machine label: tabs in other workspaces, read when a waiting row's tab is not in tabs
 	othersOld  map[string]bool          // others read before the decisions file last changed: a tab not in them may still be live
@@ -89,6 +97,8 @@ type ovRow struct {
 	wait    *nilsson.Waiting // waiting-on-you row
 	head    bool             // a section header
 	from    int              // the row starts at this column; left of it is another card's line
+	placed  bool             // a board line the order has, not started
+	next    bool             // and marked next
 	mark    glyph            // a waiting row's urgency, first on its line; the selection keeps its colour
 	full    [][2]string      // a board line's full text, for i
 }
@@ -217,7 +227,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 		})
 	}
 	if slow {
-		cmds = append(cmds, m.capacityLoad())
+		cmds = append(cmds, m.capacityLoad(), m.slotsLoad())
 	}
 	if slow && !m.ov.busyGH {
 		m.ov.busyGH = true
@@ -515,9 +525,10 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 	ps := m.prSet()
 	act := m.activity(d, ps)
 
-	// 0. Capacity; on the screen, the dashboard
+	// 0. Capacity and slots; on the screen, the dashboard
 	if snap {
 		m.capacityRows(b)
+		m.slotsRows(b)
 	} else {
 		m.dashRows(b, ps, act)
 	}

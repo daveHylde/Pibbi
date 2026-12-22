@@ -39,6 +39,12 @@ type confirmAct struct {
 const mergeModeCurrent = " (current)"
 
 var actions = []action{
+	{key: "n", hint: "next", label: "Put the item first in the order (next)",
+		when: func(r ovRow) bool { return r.placed && !r.next },
+		run:  func(m *Model, r ovRow) tea.Cmd { return m.markNext("next", r.issue) }},
+	{key: "n", hint: "unnext", label: "Take the next mark off",
+		when: func(r ovRow) bool { return r.placed && r.next },
+		run:  func(m *Model, r ovRow) tea.Cmd { return m.markNext("unnext", r.issue) }},
 	{key: "e", hint: "enqueue", label: "Enqueue the PR: run the ready gate with your yes (--yes)",
 		when: func(r ovRow) bool { return r.pr != 0 && !r.queued },
 		run: func(m *Model, r ovRow) tea.Cmd {

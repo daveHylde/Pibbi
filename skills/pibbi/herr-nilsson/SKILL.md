@@ -37,7 +37,7 @@ setsid nohup bash -c '{ <command>; } >"<log>" 2>&1; "<mail>" send herr-nilsson-<
 A command the guard stopped may have done part of its work: check before you run it again.
 
 - **The user** (the CEO) makes only **executive decisions**: anything granting authority (production, publishing, deleting data, access, spending money) or changing scope, behaviour or risk beyond a goal; and the merge mode, as a standing order. In short: production, money, access, deleting data, posting outside our repos (publishing), and changed scope. A question inside a grilled spec is none of these: you settle it.
-- **You** decide what sessions escalate: priority between goals, conflicts, trade-offs within a goal. Decide what you can settle; do not hand the user a call you can make. You keep the user's goals and the order of `plan`.
+- **You** decide what sessions escalate: priority between goals, conflicts, trade-offs within a goal. Decide what you can settle; do not hand the user a call you can make. You keep the user's goals and the order of `plan`. To put one item first in the calculated work order, as tingfinn's `n` does: `<skill dir>/../../../scripts/slots.ts next <issue> --repo <owner/name>` (`unnext` takes the mark off).
 - **Sessions** decide what is within their spec: an implementation session builds it one ticket per subagent, runs the ready gate on its PR and owns the PR through merge and cleanup. New work it finds outside its spec it files as a ticket and does not start.
 
 ## The org chart

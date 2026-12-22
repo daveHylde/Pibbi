@@ -1094,6 +1094,10 @@ test("herr-nilsson writes standing orders to a file capacity.sh holds on, instea
 	assert.match(HN("mail"), /Send no mail for an acknowledgement or a status/);
 });
 
+test("herr-nilsson marks an item next with the command tingfinn's n runs", () => {
+	assert.match(HN("SKILL"), /To put one item first in the calculated work order, as tingfinn's `n` does: `<skill dir>\/\.\.\/\.\.\/\.\.\/scripts\/slots\.ts next <issue> --repo <owner\/name>` \(`unnext` takes the mark off\)/);
+});
+
 test("an order from herr-nilsson never lifts capacity.sh's holds, and a quota-failed session is unreachable", () => {
 	const hn = HN();
 	assert.match(HN("SKILL"), /A plan you offer \(a night plan, say\) describes priority only: never word it as lifting a hold or a limit, and say capacity\.sh paces it/);

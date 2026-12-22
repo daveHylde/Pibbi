@@ -51,7 +51,7 @@
 - spec408-owner has #475: Priority from the project board in dispatch.sh, priority-card.md and the digest, a PR of its own after #421 and #474, built on branch 472-project-priority. Leave those files alone; never rebase or delete that branch before #475 has moved off it. #444 and #446 change the same files: check #475's state before briefing them.
 - #421's gate fixes also touch tingfinn/internal/gh/board.go: merge its branch into 472-project-priority when spec408-owner mails that they are pushed. #421's branch stays until #473 and #474 point at main.
 - Draft PR #476, based on #421's branch until that merges. Tick its ticket list when a ticket lands.
-- Mail herr-nilsson only `done:` or `stuck:` (its order of 22 December, replacing `progress:` for this spec). Priority, order and resources across specs come from it. David's questions open in this tab.
+- Report to herr-nilsson-pibbi (not herr-nilsson-jobbi), only `decide:`, `waiting:`, `stuck:` and `done:`. A decision of David's: mail `waiting:`, then a card in this tab. Priority, order and resources across specs come from it. David's questions open in this tab.
 - #446 also covers the line of command, the `progress:` mail and a spec session updating its own board rows (comment on the issue). It needs #410's board commands from #421.
 - Merge order (herr-nilsson, 22 December): #421, #461, #473, #474, #475, #460; #434 whenever ready. One not ready at its turn is passed. So have #473 and #474 through the gate quickly once #421 is in. This spec's PR comes after them.
 - #461 changes how mail reaches a session's input field: #441 tells David's typing from mail, so read #461 before its build.
@@ -64,3 +64,13 @@
 - `status --json` has `unfinishedSpecs.limit` only; #442 adds `used`, which #445's card already looks for, and gives slot and limit waits as `waiting[].reason`.
 - New order from David (through herr-nilsson, 22 December): finish #437 now, all Jobbi work is paused for it; build in parallel whatever can start.
 - #444 no longer waits for #468: it calls today's session start through one function, and #468 replaces that function when it lands. Before briefing #444, check whether #475 (same files) is on main.
+- When #476 is ready: `skills/pibbi/merge-train/ready-gate.sh 476` instead of merging; the train mails `merged` or `pulled`. (The repo has auto-merge off, as found on 22 December: if the gate cannot queue, mail `decide:`.)
+- David approved #445's look on 22 December: it goes to main with this spec.
+- The install hold is lifted (herr-nilsson-pibbi, 22 December). Still NEVER restart spec3303-owner or close tab wE:t9X (an open key wizard): any live rollout or restart test leaves them out.
+- #445 is merged into the spec branch (80e810b), mark fix included; check:diff green.
+- #444 brief, agreed with spec463-owner (#468 at f643903 on spec/463-rolling-updates, PR #471, lands with the whole of #463):
+  - Leave `start()` in dispatch.sh with its signature, `start NAME WS LABEL PROMPT WHAT [DIR]`, and make every start go through it. #468 replaces exactly its body with a call to `start.sh <name> <workspace> <tab label> <prompt> [dir]`. Whoever merges second takes the conflict.
+  - `start.sh` exits 0 only when a turn has begun under the right name, retries once itself, and can take minutes: a round that fills several slots must start different names in parallel, and count each result.
+  - Do not build the restart mark in #444: #468 adds marked names to the herdr agent list in `round()`, so they count as alive. Keep every alive check on that one list. (Mark: `${XDG_STATE_HOME:-~/.local/state}/pibbi/restarting/<name>.json`, epoch ms, live while `expires` > now; an unnamed session is `restart-<pane>`.)
+  - #469 also touches dispatch.sh, only for a clean stop after the current round.
+- #444 waits for #442 (its formal blocker). #475 is PR #479, open and ready: check if it is on main before the brief, else build on its branch.
