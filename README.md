@@ -1582,7 +1582,7 @@ a manual `/pibbi doctor` refreshes it, so a problem you fixed stops warning.
 Pibbi's own checks need nothing but Node 22+ and a `pi` on `PATH`:
 
 ```bash
-npm test        # unit tests: doctor probe, roles, profiles (no model calls)
+npm test        # unit tests: doctor probe, roles, profiles (no model calls), in a temp directory of their own
 npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines, stale "Verified by" and Unreleased changelog crumbs (the verify gate)
 npm run smoke   # package-load smoke: loads the manifest in an isolated agent
                 # dir, builds a real Pi prompt against a stub provider, and
@@ -1590,6 +1590,11 @@ npm run smoke   # package-load smoke: loads the manifest in an isolated agent
                 # the update path — no model involved
 npm run typecheck
 ```
+
+`npm test` and `check:diff` run through `scripts/own-tmp.ts`: a test that leaves
+something in the temp directory fails the run, which names it. The run's
+directory is removed afterwards, and what a killed run left goes with the next
+run, once none of its processes is alive.
 
 The smoke is the release gate and the upstream-tracking guard: CI runs it on
 every push and once a day against both the pinned Pi release and `latest`, so an
