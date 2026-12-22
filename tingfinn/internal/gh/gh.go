@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -82,6 +83,7 @@ type OpenPR struct {
 	OpenThreads    int    // unresolved review threads
 	Labels         []string
 	Closes         []int // the issues of the PR's own repo that it closes on merge (closing references)
+	Landed         []int // the issues on its body's ticked task-list lines: a spec PR's landed tickets
 	ChecksDone     int   // checks finished on its last commit, skipped ones left out
 	ChecksTotal    int
 	VerifyIssue    string    // an issue it closes, or its spec/<n>- branch names, labelled needs-human: #n, elsewhere owner/name#n; "" = none
@@ -95,7 +97,7 @@ type OpenPR struct {
 
 const openPRsQuery = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){` +
 	`pullRequests(first:100,states:[OPEN],orderBy:{field:CREATED_AT,direction:ASC}){nodes{` +
-	`number title isDraft createdAt author{login} headRefName reviewDecision mergeStateStatus autoMergeRequest{enabledAt} ` +
+	`number title body isDraft createdAt author{login} headRefName reviewDecision mergeStateStatus autoMergeRequest{enabledAt} ` +
 	`commits(last:1){nodes{commit{committedDate statusCheckRollup{state contexts{checkRunCountsByState{state count} statusContextCountsByState{state count}}}}}} ` +
 	`reviewThreads(first:100){nodes{isResolved}} labels(first:20){nodes{name}} closingIssuesReferences(first:10){nodes{number id repository{nameWithOwner}}} ` +
 	`changedFiles files(first:100){nodes{path}} ` +
@@ -116,6 +118,20 @@ type closingIssue struct {
 	Repository struct {
 		NameWithOwner string `json:"nameWithOwner"`
 	} `json:"repository"`
+}
+
+// tickedLine is a ticked task-list line whose text starts with an issue.
+var tickedLine = regexp.MustCompile(`(?m)^[ \t]*[-*] \[[xX]\] #(\d+)\b`)
+
+// landed is the issues on body's ticked task-list lines; nil for none.
+func landed(body string) []int {
+	var out []int
+	for _, m := range tickedLine.FindAllStringSubmatch(body, -1) {
+		if n, err := strconv.Atoi(m[1]); err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // NeedsHuman is the flag label for work agents implement and a human verifies
@@ -164,6 +180,7 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, []time.Time, error) {
 				Nodes []struct {
 					Number    int       `json:"number"`
 					Title     string    `json:"title"`
+					Body      string    `json:"body"`
 					IsDraft   bool      `json:"isDraft"`
 					CreatedAt time.Time `json:"createdAt"`
 					Author    struct {
@@ -255,7 +272,7 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, []time.Time, error) {
 		p := OpenPR{
 			Number: n.Number, Title: n.Title, Author: n.Author.Login, HeadRefName: n.HeadRefName, IsDraft: n.IsDraft,
 			ReviewDecision: n.ReviewDecision, MergeState: n.MergeStateStatus, AutoMerge: n.AutoMergeRequest != nil,
-			Moved: n.CreatedAt, MoreFiles: n.ChangedFiles > len(n.Files.Nodes),
+			Moved: n.CreatedAt, MoreFiles: n.ChangedFiles > len(n.Files.Nodes), Landed: landed(n.Body),
 		}
 		moved := func(t time.Time) {
 			if t.After(p.Moved) {
