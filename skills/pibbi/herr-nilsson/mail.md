@@ -50,4 +50,6 @@ The board is where the user talks with you. What they tell you in tingfinn arriv
 - `user answers ▶ <tab>: <what>` then their answer (`a`): the answer to that Waiting on you item. A first line ending `(also sent to <session>)`: that session has it and acts; you only update `waiting`. Else act on it as on an answer in your pane.
 - `user: merge mode <mode> (set in the decisions file)` (`t`): tingfinn already wrote it into the decisions file, which the ready gate reads. Note it with the date in the ledger; nothing to relay.
 
+**The digest**, `digest since <time>`, is no board message: tingfinn writes it. For each item under `Did not move`, act now (mail its session its next step, answer it, restart it, set right or drop its plan item) or record who or what it waits on: `upcoming add … --waits-for|--after|--gate`, a `- hold-spec:` standing order on the user's word, `waiting add` when it is the user's. `not known` → find out first. Only what `In short` in SKILL.md (You delegate; you decide) names goes to the user; the rest you settle. `Still standing` lists what an earlier digest told and you have not solved; `Mailed separately` has its own mail. No report to the user.
+
 `e` (enqueue) runs the ready gate with `--yes`; `x` (dequeue) turns auto-merge off and tells the PR's owner. Neither mails you unless you own the PR.

@@ -361,3 +361,59 @@ func TestADigestIsShortAndItsTextIsClean(t *testing.T) {
 		t.Errorf("the ones left out do not follow:\n%s", next)
 	}
 }
+
+func TestAnotherReposSessionIsTheItemItsPlanStepWas(t *testing.T) {
+	o := newDigestOrg(t, func(m *Model) { m.ov.doc.Plan = []nilsson.Plan{{Item: "Export (#8 in o/tools)"}} })
+	o.none(0, "baseline")
+	s := worker("working", o.now.Add(30*time.Minute))
+	s.Name = "spec8-tools-owner"
+	o.set = func(m *Model) {
+		m.ov.doc.Kids = []nilsson.Kid{{Name: s.Name, Repo: "o/tools", Title: "Export", State: "working"}}
+		m.ov.doc.Plan = nil
+		m.ov.tabs[""] = append(m.ov.tabs[""], nilsson.Tab{ID: "w:t2", Label: s.Tab, Status: "working", Agents: []string{s.Name}})
+	}
+	o.fill()
+	o.round = sessions.Round{Sessions: []sessions.Session{s}}
+	o.digest(30*time.Minute, "- o/tools#8 Export: session started (at work)")
+	for i := range 2 {
+		o.round.Sessions[0].Log.Progress = o.now.Add(30 * time.Minute)
+		if i == 0 {
+			o.none(30*time.Minute, "at work for half an hour")
+		}
+	}
+	o.digest(30*time.Minute, "o/tools#8 Export (1h): at work, no commit or PR change")
+}
+
+func TestACommitAfterALongStandstillIsNotAlsoToldAsNone(t *testing.T) {
+	o := newDigestOrg(t, nil)
+	running(o, worker("working", o.now))
+	o.none(0, "baseline")
+	for range 4 {
+		o.round.Sessions[0].Log.Progress = o.now.Add(29 * time.Minute)
+		o.digests(29 * time.Minute)
+	}
+	o.round.Sessions[0].Head = "bbb"
+	o.round.Sessions[0].Log.Progress = o.now.Add(30 * time.Minute)
+	if got := o.digest(30*time.Minute, "#7 Fix login: new commits (at work)"); strings.Contains(got, "no commit") {
+		t.Errorf("both moved and not:\n%s", got)
+	}
+}
+
+func TestAnUpcomingItemWhoseWaitIsOverDidNotMove(t *testing.T) {
+	o := newDigestOrg(t, func(m *Model) {
+		m.ov.doc.Upcoming = []nilsson.Upcoming{{Issue: 9, What: "#9 Import", After: []nilsson.After{{Issue: 5, On: "merge"}}}}
+		m.ov.board = []forge.Issue{{Number: 5, Open: true}, {Number: 9, Open: true}}
+	})
+	o.none(0, "baseline")
+	o.none(30*time.Minute, "a recorded wait")
+	o.m.ov.board[0].Open = false
+	o.digest(30*time.Minute, "#9 Import (1h): after #5 merge, which is closed")
+}
+
+func TestASessionThatWaitsOnTheUserByItsRoleIsNotInTheDigest(t *testing.T) {
+	o := newDigestOrg(t, func(m *Model) {
+		m.ov.doc.Kids = []nilsson.Kid{{Name: "grill-x", Role: "spec", State: "working"}, {Name: "ask-retro-r", Role: "ask", State: "working"}}
+	})
+	o.none(0, "baseline")
+	o.none(2*time.Hour, "both are with the user")
+}

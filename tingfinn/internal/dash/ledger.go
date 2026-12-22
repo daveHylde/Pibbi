@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,7 +20,8 @@ import (
 
 // The watch file, beside the decisions file, is the watch's memory: each
 // problem with when it began and how often herr-nilsson was told, and each
-// session with its state and progress. A restarted board goes on from it.
+// session with its state and progress, and what the last digest compared
+// against. A restarted board goes on from it.
 
 const (
 	// firstAgain and thenAgain are how long after telling herr-nilsson of a
@@ -86,6 +88,7 @@ type watchFile struct {
 	Version  int                 `json:"version"`
 	Problems map[string]*problem `json:"problems"`
 	Sessions map[string]*watched `json:"sessions"`
+	Digest   *digest             `json:"digest,omitempty"`
 	NoLogs   map[string]string   `json:"no_logs,omitempty"` // machine → why its session logs could not be read
 }
 
@@ -115,6 +118,10 @@ func (m *Model) loadWatch() {
 		}
 	}
 	w.problems, w.sessions, w.noLogs = map[string]*problem{}, map[string]*watched{}, f.NoLogs
+	w.digest = f.Digest
+	if w.digest != nil {
+		maps.DeleteFunc(w.digest.Items, func(_ string, it *item) bool { return it == nil })
+	}
 	for k, v := range f.Problems {
 		if v != nil {
 			w.problems[k] = v
@@ -133,7 +140,7 @@ func (m *Model) saveWatch() {
 	if p == "" {
 		return
 	}
-	b, err := json.Marshal(watchFile{Version: 1, Problems: w.problems, Sessions: w.sessions, NoLogs: w.noLogs})
+	b, err := json.Marshal(watchFile{Version: 1, Problems: w.problems, Sessions: w.sessions, Digest: w.digest, NoLogs: w.noLogs})
 	if err == nil {
 		if bytes.Equal(b, w.saved) {
 			return
