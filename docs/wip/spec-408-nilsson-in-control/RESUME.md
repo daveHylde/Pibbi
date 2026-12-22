@@ -1,6 +1,6 @@
 # Spec #408: Nilsson in control
 
-- Spec: https://github.com/daveHylde/Pibbi/issues/408 (tickets #409-#419 and #422-#425, sub-issues)
+- Spec: https://github.com/daveHylde/Pibbi/issues/408 (tickets #409-#419 and #422-#426, sub-issues)
 - Background plan: `~/.pi/agent/herr-nilsson/plan-nilsson-control-2026-12-22.md`
 - Branch `spec/408-nilsson-in-control`, worktree `/home/david/repos/Pibbi.spec-408-nilsson-in-control`
 
@@ -37,6 +37,8 @@ open in #399.
 - Nothing starts without a Priority, its own or its source or parent spec's: #423; #414 is edited to match.
 - #422-#425 joined this spec, before the tickets left. #422 waits for PR #407 to reach main; #424 and #425 wait for #422.
   While #407 is open, take the next unblocked ticket rather than wait.
+- #426 (input field on the board) comes after #425. **Merge gate:** David sees it running and says yes on a card in the
+  owner session's tab before PR #421 merges. Show it from a separate build with sample state, never the running tingfinn.
 - #416 now also covers the standing orders; David approves the shortened list in a card before it replaces the live one.
   That is a step after the install, for the ready-for-human issue: no ticket edits the live file.
 
@@ -44,7 +46,7 @@ open in #399.
 
 - Landed: #409, #410
 - In progress: #411 (worktree `Pibbi.411-watch-every-session`, subagent running)
-- Not started: #423, #422, #424, #425, #412, #413, #414, #415, #416, #417, #418, #419 (in that order)
+- Not started: #423, #422, #424, #425, #426, #412, #413, #414, #415, #416, #417, #418, #419 (in that order)
 
 ## Next
 
