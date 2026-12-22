@@ -208,7 +208,7 @@ test("herr-nilsson asks the user for a Priority when it makes an issue ready-for
 	// The pick lives on the source issue, not in herr-nilsson's context: a grilling can outlast a compaction.
 	assert.match(hn, /set it on the issue with the doc's set command as soon as the user picks it, before any spec exists: the issue holds the pick/);
 	assert.match(hn, /When `spec #<n> ready <url> source #<i>` arrives, read issue `#<i>`'s Priority with the doc's read command and set the same on spec `#<n>` before you ask to start it; no source, or the source unset → leave the spec unset, never a guess/);
-	assert.match(hn, /You order `plan` by Priority: Urgent, High, Medium, Low, then unset, oldest issue first within a level\. A ticket with no Priority of its own goes by its parent spec's\. Each time you add an item, read every item's Priority again and sort the whole list/);
+	assert.match(hn, /You order `plan` by Priority: Urgent, High, Medium, Low, then unset, oldest issue first within a level\. A spec's ticket the user put on `plan` by itself goes by the spec's Priority when it has none of its own\. Each time you add or drop an item, read every item's Priority again and sort the whole list/);
 	assert.match(hn, /An issue made a spec goes into the kickoff as `source issue #<i>`/);
 	assert.match(hn, /Never set a Priority the user did not pick/);
 });
