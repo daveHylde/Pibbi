@@ -4,17 +4,17 @@
  * the stalled key, and a set home key that is free keeps the turn.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createOpencodeGoRotationExtension } from "../vendor/pi-opencode-go-rotation/dist/index.js";
+import { tmpDir } from "./sandbox.ts";
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 
 /** Runs one opencode-go request that stalls, against keys k1..k3. */
 async function stall(config: { activeKeyIndex: number; homeKeyIndex?: number }) {
-	const path = join(mkdtempSync(join(tmpdir(), "oc-rot-")), "opencode-keys.json");
+	const path = join(tmpDir("oc-rot-"), "opencode-keys.json");
 	const keys = ["k1", "k2", "k3"].map((name) => ({ name, key: `sk-${name}` }));
 	writeFileSync(path, JSON.stringify({ keys, cooldowns: {}, quotaBlockedUntil: {}, ...config }));
 	process.env.PI_OPENCODE_ROTATION_CONFIG = path;

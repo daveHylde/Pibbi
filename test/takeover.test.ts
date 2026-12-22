@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { tmpDir } from "./sandbox.ts";
 
 // herr-nilsson's takeover.sh, the one-time move of a live run off the old org (#342), with herdr faked on PATH and the
 // real mail.sh delivering into a temp state dir, where the old orchestrator's inbox is read back.
@@ -38,7 +38,7 @@ const OLD_BOARD = {
 };
 
 function run_() {
-	const T = fs.mkdtempSync(path.join(os.tmpdir(), "takeover-"));
+	const T = tmpDir("takeover-");
 	const bin = path.join(T, "bin");
 	const state = path.join(T, "state");
 	const board = path.join(T, "board");

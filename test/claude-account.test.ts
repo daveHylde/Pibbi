@@ -1,15 +1,15 @@
 /** `/account`: profile listing, prefix matching, the atomic switch and the command flow, on a temp home. */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import claudeAccount from "../extensions/claude-account.ts";
 import { listProfiles, matchProfile, runAccount, switchProfile, type AccountContext } from "../extensions/claude-account-lib.ts";
+import { tmpDir } from "./sandbox.ts";
 
 function home(names: string[], active?: string): string {
-	const dir = mkdtempSync(join(tmpdir(), "claude-account-"));
+	const dir = tmpDir("claude-account-");
 	for (const name of names) {
 		mkdirSync(join(dir, `.claude-pi-${name}`));
 		if (name !== "blank") writeFileSync(join(dir, `.claude-pi-${name}`, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: `${name}@x.no` } }));

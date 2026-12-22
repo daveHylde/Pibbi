@@ -5,12 +5,13 @@
  */
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "./expect.ts";
 import reviewPushGuard, { reviewDir, reviewWriteAt, unpushedReason } from "../extensions/review-push-guard.ts";
 import { cdDirs } from "../extensions/shell-cd.ts";
+import { tmpDir } from "./sandbox.ts";
 
 const RESOLVE = `gh api graphql -f query='mutation($id:ID!){ resolveReviewThread(input:{threadId:$id}){ thread{ isResolved } } }' -F id=T1`;
 const REPLY = "gh api repos/o/r/pulls/12/comments/345/replies -f body=done";
@@ -21,7 +22,7 @@ function sh(dir: string, ...args: string[]) {
 
 /** A clone of a bare remote with one pushed commit on branch `work`. */
 function pushedClone(): string {
-	const root = mkdtempSync(join(tmpdir(), "review-push-guard-"));
+	const root = tmpDir("review-push-guard-");
 	const remote = join(root, "remote.git");
 	const clone = join(root, "clone");
 	execFileSync("git", ["init", "-q", "--bare", remote]);
@@ -110,5 +111,5 @@ test("a pushed branch, a detached HEAD, a non-repo, a non-review command and a n
 
 	sh(clone, "switch", "-q", "--detach");
 	expect(await guard(RESOLVE, clone)).toBe(undefined);
-	expect(await guard(RESOLVE, mkdtempSync(join(tmpdir(), "review-push-guard-norepo-")))).toBe(undefined);
+	expect(await guard(RESOLVE, tmpDir("review-push-guard-norepo-"))).toBe(undefined);
 });

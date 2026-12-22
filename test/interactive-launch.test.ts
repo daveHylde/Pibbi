@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInteractive } from "./interactive-launch.ts";
+import { tmpDir } from "./sandbox.ts";
 
 /** Whether a process with this pid still exists (zombies included). */
 function alive(pid: number): boolean {
@@ -19,7 +19,7 @@ function alive(pid: number): boolean {
 // running saves its settings again later, over whatever the caller wrote in the meantime: the smoke's
 // rewound changelog version, so the next launch drew no "Extension Updates" block.
 test("runInteractive returns only once the launched program is gone", async (t) => {
-	const dir = mkdtempSync(join(tmpdir(), "interactive-launch-"));
+	const dir = tmpDir("interactive-launch-");
 	const pidFile = join(dir, "pi.pid");
 	// A stand-in Pi that ignores the hangup a closing pty sends, as a Pi saving its settings on the way out outlives it.
 	const fakePi = join(dir, "pi");
