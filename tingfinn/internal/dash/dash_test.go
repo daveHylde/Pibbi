@@ -101,7 +101,6 @@ func overviewTest(t *testing.T) (*Model, *fakeRunner, *fakeHerdr) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", dir)
-	t.Setenv("CAPACITY_SESSIONS_MAX", "")
 	t.Setenv("PI_CODING_AGENT_DIR", dir) // no role-state.json: the developer's board
 	dp, sp := boardFiles(t, dir, decisionsJSON, sessionsJSON)
 	td := filepath.Join(dir, "merge-train", "o_r")
@@ -224,50 +223,6 @@ func TestDashActions(t *testing.T) {
 	key(t, m, "l")
 	if f.called("browse") != 0 || m.status != "" {
 		t.Errorf("enter on a row with no tab acted: calls %v, status %q", f.calls, m.status)
-	}
-}
-
-// The header shows capacity.sh's session cap: CAPACITY_SESSIONS_MAX, else the
-// decisions file's capacity.sessions_max (a malformed one ignored), else 10.
-func TestDashHeaderShowsSessionCap(t *testing.T) {
-	m, _, _ := overviewTest(t)
-	header := func() string { return strings.SplitN(screenText(m), "\n", 2)[0] }
-	if h := header(); !strings.Contains(h, "tingfinn · o/r · herr-nilsson-r · session cap 10") {
-		t.Errorf("header without a cap = %q, want the default 10", h)
-	}
-	setCap := func(v string) {
-		body := strings.Replace(decisionsJSON, `"goal":`, `"capacity":{"sessions_max":`+v+`},"goal":`, 1)
-		if err := os.WriteFile(m.ov.decisions, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		m.ovFiles(true)
-	}
-	setCap("6")
-	if h := header(); !strings.Contains(h, "session cap 6") {
-		t.Errorf("header = %q, want the file's cap 6", h)
-	}
-	m2 := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
-	m2.herdr = m.herdr
-	if s := m2.Snapshot(); !strings.HasPrefix(s, "# tingfinn · o/r · herr-nilsson-r · session cap 6\n") {
-		t.Errorf("snapshot title lacks the cap:\n%s", s)
-	}
-	t.Setenv("CAPACITY_SESSIONS_MAX", "7")
-	if h := header(); !strings.Contains(h, "session cap 7") {
-		t.Errorf("header = %q, want the environment's 7", h)
-	}
-	t.Setenv("CAPACITY_SESSIONS_MAX", "")
-	for _, bad := range []string{"0.5", `"5"`, "-2"} {
-		setCap(bad)
-		if m.ov.docErr != "" {
-			t.Errorf("cap %s failed the board: %s", bad, m.ov.docErr)
-		}
-		if h := header(); !strings.Contains(h, "session cap 10") {
-			t.Errorf("cap %s: header = %q, want the default 10", bad, h)
-		}
-	}
-	setCap("4.9")
-	if h := header(); !strings.Contains(h, "session cap 4") {
-		t.Errorf("header = %q, want 4.9 floored to 4", h)
 	}
 }
 
@@ -866,10 +821,13 @@ func TestDashReadsDecisionsAndSessionsFiles(t *testing.T) {
 	out := snap.Snapshot()
 	for _, want := range []string{"goal: ship the dashboard", "merge mode: safe-only (set 2026-12-18)",
 		"● [2] kid-a · working · #5 Overview tab · working · PR #43",
-		"stray-fix (no tab) · adopted · Hotfix login · working", "1. actions (parallel with docs)"} {
+		"stray-fix (no tab) · adopted · Hotfix login · working"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("snapshot missing %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "parallel with docs") {
+		t.Errorf("the file's old plan is shown:\n%s", out)
 	}
 }
 
@@ -920,12 +878,12 @@ func TestSnapshot(t *testing.T) {
 	m2.herdr = m.herdr
 	s := m2.Snapshot()
 	for _, want := range []string{"# tingfinn · o/r · herr-nilsson-r", "## Waiting on you", "1. approve the schema · urgency not set · tab [2] kid-a · task #5 · unblocks kid-a on #5 · waited", "from mail: kid-a 2020-01-01 schema question",
-		"## Upcoming · 2", "· wizard: stripe keys  ← kid-a PR #43 merged",
+		"## Upcoming · 1", "· wizard: stripe keys  ← kid-a PR #43 merged",
 		"## Current activity", "● [2] kid-a · working", "## Open PRs", "! #44 Orphan (carl) · dangling: no owner, ready",
-		"## Merge train", "1. #42 Add feature", "## Needs triage", "#9 Untriaged thing", "## Plan ahead",
+		"## Merge train", "1. #42 Add feature", "## Needs triage", "#9 Untriaged thing",
 		// What the screen leaves out, agents still read here.
 		"merge mode: safe-only (set 2026-12-18)", "● [2] kid-a · working · #5 Overview tab · working · PR #43", "build it → next: write tests",
-		"grill-search (no tab) · spec session · Search · grilling", "1. actions (parallel with docs)", "next to land: #42", "last merged: #40"} {
+		"grill-search (no tab) · spec session · Search · grilling", "next to land: #42", "last merged: #40"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("snapshot missing %q:\n%s", want, s)
 		}
@@ -1106,79 +1064,6 @@ func TestQuitStopsTheTrainOnlyAfterAConfirmWhenPRsAreQueued(t *testing.T) {
 	}
 }
 
-// The dashboard's first card is herr-nilsson's capacity.sh, its loads as bars,
-// red on hold; the snapshot leads with its line. Without --capacity there is none.
-func TestDashCapacityLine(t *testing.T) {
-	m, _, _ := overviewTest(t)
-	if strings.Contains(screenText(m), "CAPACITY") {
-		t.Errorf("capacity card without --capacity:\n%s", screenText(m))
-	}
-	m.CapacityScript = "cap.sh"
-	hold, usage := false, "unknown"
-	m.capacity = func(_ context.Context, script string) (string, bool, error) {
-		if hold {
-			return "heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)", true, nil
-		}
-		return "heavy 0/2 busy, 0 waiting · usage window " + usage + " · verdict: go", false, nil
-	}
-	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "CAPACITY  checking…") {
-		t.Errorf("no checking capacity card:\n%s", s)
-	}
-	drive(t, m, m.ovLoad(false, true))
-	if s := screenText(m); !strings.Contains(s, "CAPACITY  ● go") || !strings.Contains(s, "heavy ░░░░░░░ 0/2") {
-		t.Errorf("no capacity card:\n%s", s)
-	}
-	if s := screenText(m); !strings.Contains(s, "usage window unknown") {
-		t.Errorf("an unknown usage window is not shown:\n%s", s)
-	}
-	usage = "34%"
-	drive(t, m, m.ovLoad(false, true))
-	if s := screenText(m); !strings.Contains(s, "5h    ██░░░░░ 34%") {
-		t.Errorf("no usage window bar:\n%s", s)
-	}
-	hold = true
-	drive(t, m, m.ovLoad(false, true))
-	if r := screenText(m); !strings.Contains(r, "CAPACITY  ▲ hold") || !strings.Contains(r, "heavy ███████ 2/2 +1") || !strings.Contains(r, "hold (heavy line)") {
-		t.Errorf("first row = %s, want the hold card", r)
-	}
-	m2 := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
-	m2.herdr, m2.CapacityScript, m2.capacity = m.herdr, "cap.sh", m.capacity
-	if s := m2.Snapshot(); !strings.HasPrefix(s, "# tingfinn · o/r · herr-nilsson-r · session cap 10\ncapacity: heavy 2/2 busy, 1 waiting · verdict: hold (heavy line)\n") {
-		t.Errorf("snapshot does not lead with the capacity line:\n%s", s)
-	}
-	m.capacity = func(context.Context, string) (string, bool, error) { return "", false, errors.New("boom") }
-	drive(t, m, m.ovLoad(false, true))
-	if s := screenText(m); !strings.Contains(s, "capacity: boom") {
-		t.Errorf("capacity error not shown:\n%s", s)
-	}
-}
-
-// Capacity reads capacity.sh's line and maps exit 1 to hold, any other
-// failure to an error.
-func TestCapacityRunsTheScript(t *testing.T) {
-	dir := t.TempDir()
-	script := func(body string) string {
-		p := filepath.Join(dir, fmt.Sprintf("c%d.sh", len(body)))
-		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	cx := context.Background()
-	if line, hold, err := Capacity(cx, script("echo 'x · verdict: go'")); line != "x · verdict: go" || hold || err != nil {
-		t.Errorf("go: %q %v %v", line, hold, err)
-	}
-	if line, hold, err := Capacity(cx, script("echo 'x · verdict: hold (mem 5G)'; exit 1")); line != "x · verdict: hold (mem 5G)" || !hold || err != nil {
-		t.Errorf("hold: %q %v %v", line, hold, err)
-	}
-	if _, _, err := Capacity(cx, script("exit 3")); err == nil {
-		t.Error("exit 3 is no error")
-	}
-}
-
-// A needs-human PR is held for verification: never dangling, never shown as
-// ready or queued.
 func TestDashNeedsHumanHeldForVerification(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	m.ov.prs = append(m.ov.prs, gh.OpenPR{Number: 50, Title: "Dark mode", Author: "ann", Labels: []string{"ui", "needs-human"}},

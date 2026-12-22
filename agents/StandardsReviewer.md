@@ -3,7 +3,7 @@ name: StandardsReviewer
 display_name: Standards Reviewer
 description: "Standards review of a diff: is the logic right, is anything unsafe or unhandled, do the callers still fit, does it follow the repo's coding standards; skips what tooling enforces. Pairs with SpecReviewer. Use for reviewing a diff, commit or branch. Not for whole-repo audits, architecture or concurrency analysis."
 tools: read, bash, grep, find, ls, ext:pi-lsp/lsp_diagnostics, ext:pi-lsp/lsp_definition, ext:pi-lsp/lsp_references, ext:pi-lsp/lsp_hover, ext:pi-lsp/lsp_symbols
-extensions: [pi-lsp]
+extensions: [pi-lsp, agent-slots]
 skills: false
 prompt_mode: replace
 ---

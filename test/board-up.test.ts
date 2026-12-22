@@ -81,7 +81,7 @@ test("board-up.sh splits a tingfinn pane beside herr-nilsson and starts it on th
 	const herr = path.join(s.T, "agent/herr-nilsson/o_r");
 	assert.equal(
 		run,
-		`pane run w1:p9 cd ${s.checkout} && ${s.T}/tingfinn --decisions ${herr}.decisions.json --sessions ${herr}.sessions.json --train ${s.skill}/../merge-train/merge-train.sh --capacity ${s.skill}/capacity.sh --dispatch ${s.skill}/dispatch.sh`,
+		`pane run w1:p9 cd ${s.checkout} && ${s.T}/tingfinn --decisions ${herr}.decisions.json --sessions ${herr}.sessions.json --train ${s.skill}/../merge-train/merge-train.sh --dispatch ${s.skill}/dispatch.sh`,
 	);
 	assert.deepEqual(rest, []);
 	assert.deepEqual(s.run(), { code: 0, err: "" });

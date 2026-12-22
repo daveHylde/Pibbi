@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -27,15 +26,11 @@ type Doc struct {
 	Repo      string
 	Goal      string
 	MergeMode MergeMode
-	// SessionsMax is the decisions file's capacity.sessions_max floored, 0
-	// when unset or not a positive number.
-	SessionsMax int
-	Waiting     []Waiting
+	Waiting   []Waiting
 	// Upcoming is what will wait on the user but cannot be acted on yet.
 	Upcoming []Upcoming
 	// Kids are the sessions file's kids, then the decisions file's adopted ones.
 	Kids []Kid
-	Plan []Plan
 	// Owners names who holds an open PR no kid lists (a worker, herr-nilsson),
 	// by PR number.
 	Owners map[int]string
@@ -51,7 +46,7 @@ type MergeMode struct {
 }
 
 // Decisions is herr-nilsson's file: the run's goal, the merge mode, what waits
-// on the user, the plan, the sessions it adopted and the tabs the user marked theirs. herr-nilsson writes it,
+// on the user, the sessions it adopted and the tabs the user marked theirs. herr-nilsson writes it,
 // through the board commands, and tingfinn's t writes merge_mode (SetMergeMode);
 // every writer goes through EditDecisions' lock.
 type Decisions struct {
@@ -60,10 +55,8 @@ type Decisions struct {
 	UpdatedAt time.Time  `json:"updated_at"`
 	Goal      string     `json:"goal,omitempty"`
 	MergeMode MergeMode  `json:"merge_mode"`
-	Capacity  Capacity   `json:"capacity"`
 	Waiting   []Waiting  `json:"waiting"`
 	Upcoming  []Upcoming `json:"upcoming,omitempty"`
-	Plan      []Plan     `json:"plan"`
 	Adopted   []Kid      `json:"adopted,omitempty"`
 	Yours     []string   `json:"yours,omitempty"`
 }
@@ -145,20 +138,6 @@ type After struct {
 	On    string `json:"on,omitempty"` // "merge" or "apply"
 }
 
-// Capacity is herr-nilsson's durable capacity setting; capacity.sh reads it.
-// SessionsMax is raw so a malformed cap is ignored, as capacity.sh ignores it,
-// instead of failing the whole board.
-type Capacity struct {
-	SessionsMax json.RawMessage `json:"sessions_max"` // implementation sessions at once
-}
-
-// Plan is work not yet started, in run order.
-type Plan struct {
-	Item         string   `json:"item"`
-	Short        string   `json:"short,omitempty"` // 1-3 words naming its session's tab (dispatch.sh)
-	ParallelWith []string `json:"parallel_with,omitempty"`
-}
-
 // LoadBoard reads the decisions and sessions files and merges them into one
 // Doc. A path that is "" or names no file reads as empty.
 func LoadBoard(decisions, sessions string) (Doc, error) {
@@ -179,11 +158,7 @@ func LoadBoard(decisions, sessions string) (Doc, error) {
 		// A label copied from herdr's tab bar carries its position.
 		_, dec.Waiting[i].Tab = splitLabel(dec.Waiting[i].Tab)
 	}
-	d.Goal, d.MergeMode, d.Waiting, d.Upcoming, d.Plan, d.Yours = dec.Goal, dec.MergeMode, dec.Waiting, dec.Upcoming, dec.Plan, dec.Yours
-	var n float64
-	if json.Unmarshal(dec.Capacity.SessionsMax, &n) == nil && math.Floor(n) > 0 {
-		d.SessionsMax = int(math.Floor(n))
-	}
+	d.Goal, d.MergeMode, d.Waiting, d.Upcoming, d.Yours = dec.Goal, dec.MergeMode, dec.Waiting, dec.Upcoming, dec.Yours
 	d.Kids, d.Owners = ses.Kids, ses.Owners
 	for i := range d.Kids {
 		// Another repo's numbers would name this repo's issues and PRs on the board.
