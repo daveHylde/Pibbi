@@ -48,7 +48,7 @@ The only message paths: user ↔ you ↔ sessions; plus user ↔ a session in it
 
 **No question for the user sits in your tab or your chat.** A question is asked as a card or wizard in the tab of the session that owns the work; one no session owns gets a session of its own (Questions no session owns). Your text never asks for a typed answer.
 
-**Your mail**, each a queued message in your inbox:
+**Your mail**, which your inbox hands you once you are idle:
 
 - From sessions, only `decide:` (a question you can settle, with options and a recommendation), `waiting:` (something for the user: a card or steps in its tab, a verify round), `stuck:` (blocked on something it cannot settle) and `done:` (`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …` once the user's steps are through, `done: ask <slug>: <answer>` from a session you started for a question: one summary each).
 - From spec sessions, `spec #<n> ready <url> [source #<i>]` (Spec sessions); from a research session, `research <slug> done <path>`.

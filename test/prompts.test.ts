@@ -382,7 +382,7 @@ test("herr-nilsson acts on tingfinn's tab and session problems: asks the user on
 	assert.match(HN("mail"), /`stopped <name> …: on the error "<error>"`: mail it to carry on/);
 	assert.match(HN("mail"), /`stuck <name> …`: working with no progress/);
 	assert.match(HN("mail"), /`undecided <name> …: "<question>"`: answer its `decide:` now/);
-	assert.match(HN("mail"), /`unread mail for <name> …`: it does not read its inbox/);
+	assert.match(HN("mail"), /`unread mail for <name> …`: it is not working, yet its mail has waited/);
 	assert.match(HN("mail"), /`incident: stalled …`: act \(unblock a session, or get a plan item's open blockers worked on: the dispatcher starts no blocked item, nor one without a Priority\) or put it in `waiting`; never leave it/);
 	assert.match(HN("SKILL"), /its `digest since …` \(From tingfinn\)/);
 	assert.match(HN("mail"), /`digest since <time>`, is no board message: .*For each item under `Did not move`, act now .* or record who or what it waits on: `upcoming add … --waits-for\|--after\|--gate`, .*`waiting add` when it is the user's/);

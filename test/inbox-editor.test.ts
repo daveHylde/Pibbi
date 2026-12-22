@@ -7,6 +7,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { DefaultResourceLoader, InteractiveMode, SessionManager, SettingsManager, createAgentSession } from "@earendil-works/pi-coding-agent";
 import { tmpDir } from "./sandbox.ts";
 import inbox, { mailRoot } from "../extensions/nilsson-inbox.ts";
+import { idleSender } from "../extensions/send-when-idle.ts";
 
 const tick = () => new Promise((r) => setTimeout(r, 60));
 
@@ -139,3 +140,133 @@ for (const outcome of ["ends", "fails"]) {
 		assert.match(got[0], outcome === "fails" ? /^from kid: one$/ : /^Compacted: re-read [\s\S]*\n\nfrom kid: one$/);
 	});
 }
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Lets every run the session starts finish, for `ms`. */
+async function drain(s: { replies: (() => void)[] }, ms = 600) {
+	for (let waited = 0; waited < ms; waited += 20) {
+		s.replies.splice(0).forEach((reply) => reply());
+		await sleep(20);
+	}
+}
+
+const slowInput = (pi: any) => pi.on("input", () => sleep(150));
+const mailTexts = (s: { userTexts(): string[] }) => s.userTexts().filter((t) => t.includes("from kid"));
+
+test("held messages survive pi's input handlers: each arrives, once", async () => {
+	const box = mailbox("spec12-owner");
+	let send!: (text: string) => void;
+	let ctx: any;
+	const s = await session(box.env, (pi) => {
+		slowInput(pi);
+		const held = idleSender(pi, 10);
+		send = (text) => held(ctx, text);
+		pi.on("session_start", (_e: unknown, c: unknown) => (ctx = c));
+	});
+	const run = s.session.prompt("work");
+	await sleep(250);
+	send("held one");
+	send("held two");
+	s.replies.shift()!();
+	await run;
+	await sleep(300); // both sends are through the handlers before any reply
+	await drain(s, 1000);
+	await s.close();
+	assert.deepEqual(s.userTexts(), ["work", "held one", "held two"]);
+});
+
+test("mail refused because another prompt started first is sent again, once", async () => {
+	const box = mailbox("spec12-owner");
+	let slow = true;
+	const s = await session(box.env, (pi) => pi.on("input", (e: any) => (slow && e.source === "extension" ? sleep(150) : undefined)));
+	box.send("1.msg", "from kid: one");
+	await sleep(50);
+	assert.deepEqual(box.waiting(), ["1.msg"], "taken before the session received it");
+	const run = s.session.prompt("user's own");
+	await sleep(200);
+	slow = false;
+	s.replies.shift()!();
+	await run;
+	await drain(s);
+	await s.close();
+	assert.deepEqual(mailTexts(s), ["from kid: one"]);
+	assert.deepEqual(box.waiting(), []);
+});
+
+test("mail stays in its mailbox while agent_settled handlers run, and arrives after them as one message", async () => {
+	const box = mailbox("spec12-owner");
+	let finish: (() => void) | undefined;
+	const s = await session(box.env, (pi) => pi.on("agent_settled", () => (finish ? undefined : new Promise<void>((r) => (finish = r)))));
+	const run = s.session.prompt("work");
+	await tick();
+	s.replies.shift()!();
+	await tick();
+	box.send("1.msg", "from kid: one");
+	await tick();
+	box.send("2.msg", "from kid: two");
+	await tick();
+	assert.deepEqual(box.waiting(), ["1.msg", "2.msg"]);
+	finish!();
+	await run;
+	await drain(s);
+	await s.close();
+	assert.deepEqual(mailTexts(s), ["from kid: one\n\nfrom kid: two"]);
+	assert.deepEqual(box.waiting(), []);
+});
+
+test("a session closed before it received the mail leaves it for the next one", async () => {
+	const box = mailbox("spec12-owner");
+	const s = await session(box.env, slowInput);
+	box.send("1.msg", "from kid: one");
+	await sleep(50);
+	await s.close();
+	await sleep(200);
+	assert.deepEqual(box.waiting(), ["1.msg"]);
+});
+
+test("mail an input handler rewrites is delivered once", async () => {
+	const box = mailbox("spec12-owner");
+	const s = await session(box.env, (pi) => pi.on("input", () => ({ action: "transform", text: "rewritten" })));
+	box.send("1.msg", "from kid: one");
+	await drain(s);
+	await s.close();
+	assert.deepEqual(s.userTexts(), ["rewritten"]);
+	assert.deepEqual(box.waiting(), []);
+});
+
+test("a compaction between send and receipt repeats no mail, and its reminder arrives once, after it", async () => {
+	const box = mailbox("herr-nilsson-x");
+	let compacted = false;
+	let s!: Awaited<ReturnType<typeof session>>;
+	s = await session(box.env, (pi) =>
+		pi.on("before_agent_start", async () => {
+			if (compacted) return;
+			compacted = true;
+			await s.session.extensionRunner.emit({ type: "session_compact" } as never);
+			await sleep(100);
+		}),
+	);
+	box.send("1.msg", "from kid: one");
+	await drain(s);
+	await s.close();
+	assert.equal(s.userTexts().length, 2);
+	assert.equal(s.userTexts()[0], "from kid: one");
+	assert.match(s.userTexts()[1], /^Compacted: re-read /);
+});
+
+test("a refused compaction reminder is sent again", async () => {
+	const box = mailbox("herr-nilsson-x");
+	let slow = true;
+	const s = await session(box.env, (pi) => pi.on("input", (e: any) => (slow && e.source === "extension" ? sleep(150) : undefined)));
+	await s.session.extensionRunner.emit({ type: "session_compact" } as never);
+	await sleep(50);
+	const run = s.session.prompt("user's own");
+	await sleep(200);
+	slow = false;
+	s.replies.shift()!();
+	await run;
+	await drain(s);
+	await s.close();
+	assert.equal(s.userTexts().filter((t) => t.startsWith("Compacted:")).length, 1);
+});

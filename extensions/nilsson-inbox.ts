@@ -5,18 +5,19 @@
  * user writes there would be submitted along with their half-written text. Instead code (the merge train,
  * tingfinn), herr-nilsson and other sessions drop messages into a mailbox with herr-nilsson's `mail.sh send`, which the
  * receiver claimed for its pane (`mail.sh claim <name>`, any herdr agent name). Inside herdr, this extension checks
- * every second for mailboxes whose `pane` is this one, and once the session is idle with nothing queued, takes their
- * messages (oldest first) and hands them to it in one user message. Mail for a busy session waits in its mailbox:
- * pi puts what it has queued in the input field on an interrupt or the dequeue key.
+ * every second for mailboxes whose `pane` is this one, and once the session is idle with nothing queued, hands it
+ * their messages (oldest first) in one user message. Mail for a busy session waits in its mailbox: pi puts what it has
+ * queued in the input field on an interrupt or the dequeue key.
  *
- * Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` and tmp/, new/, cur/; a message
- * is taken by renaming it from new/ into cur/, so a message is never delivered twice. Headless sessions (subagents,
+ * Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` and tmp/, new/, cur/. A message
+ * stays in new/ until the session has received it (send-when-idle.ts) and is then removed: one refused, or in flight
+ * when the session closes, is delivered later or by the next session. Headless sessions (subagents,
  * `pi -p`) share the pane of the session that started them and are left alone.
  *
  * Compaction: a compacting session is not idle, so mail waits for it too. A compaction may also drop the long skill
  * text herr-nilsson started from, so after each one, every herr-nilsson-* mailbox this pane reads gets a reminder to
- * re-read its skill and the ledger, delivered with the mail once idle. Other mailboxes get no reminder. An idle pane
- * is otherwise never woken: only mail starts a turn.
+ * re-read its skill and the ledger, delivered with the mail once idle and kept until received. Other mailboxes get no reminder. An idle pane
+ * is otherwise woken only by mail and that reminder.
  *
  * Handoff: herr-nilsson has no handoff threshold: it relies on compaction and the reminder above, and a pane reading
  * a herr-nilsson-* mailbox is never prompted. An implementation session (its branch holds a kickoff naming
@@ -31,6 +32,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { reportedTokens } from "./context-nudge-lib.ts";
+import { idleSender, trackedSend } from "./send-when-idle.ts";
 
 /** The folder holding every mailbox. */
 export function mailRoot(env: NodeJS.ProcessEnv = process.env): string {
@@ -63,32 +65,22 @@ export function readsNilssonMail(env: NodeJS.ProcessEnv = process.env): boolean 
 	return !!pane && mailboxesFor(mailRoot(env), pane).some((dir) => path.basename(dir).startsWith("herr-nilsson-"));
 }
 
-/** Take the waiting messages of one mailbox, oldest first; a message another reader took first is skipped. */
-export function take(dir: string): string[] {
+/** The waiting messages of one mailbox, oldest first, left where they are; `mail.sh take` may remove one meanwhile. */
+export function waiting(dir: string): { file: string; text: string }[] {
 	let files: string[];
 	try {
 		files = fs.readdirSync(path.join(dir, "new")).sort();
 	} catch {
 		return [];
 	}
-	const out: string[] = [];
-	for (const f of files) {
-		const cur = path.join(dir, "cur", f);
+	return files.flatMap((f) => {
+		const file = path.join(dir, "new", f);
 		try {
-			fs.renameSync(path.join(dir, "new", f), cur);
+			return [{ file, text: fs.readFileSync(file, "utf8") }];
 		} catch {
-			continue;
+			return [];
 		}
-		out.push(fs.readFileSync(cur, "utf8"));
-		fs.rmSync(cur, { force: true });
-	}
-	return out;
-}
-
-/** All mail waiting for pane, as one message (blank line between messages), or undefined when there is none. */
-export function collect(root: string, pane: string): string | undefined {
-	const msgs = mailboxesFor(root, pane).flatMap(take);
-	return msgs.length ? msgs.join("\n\n") : undefined;
+	});
 }
 
 /** Pibbi's skills folder, beside this extension's. */
@@ -204,15 +196,27 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 	let watch: HandoffWatch = {};
 	const pane = env.HERDR_PANE_ID;
 	const root = mailRoot(env);
+	const send = trackedSend(pi);
+	// The handoff prompt goes through the same gate, so it cannot collide with mail in flight.
+	const prompt = idleSender(pi);
+	let sending = false;
 	pi.on("session_start", (_e, ctx) => {
 		watch = {};
 		if (!pane || !ctx.hasUI || timer) return;
 		timer = setInterval(() => {
 			// Never queue in a busy session: pi puts its queue in the input field on an interrupt (#461).
-			if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
-			const text = [...reminders, collect(root, pane)].filter(Boolean).join("\n\n");
-			reminders = [];
-			if (text) pi.sendUserMessage(text);
+			if (sending || !ctx.isIdle() || ctx.hasPendingMessages()) return;
+			const mail = mailboxesFor(root, pane).flatMap(waiting);
+			const due = [...reminders];
+			const text = [...due, ...mail.map((m) => m.text)].join("\n\n");
+			if (!text) return;
+			sending = true;
+			send(text, undefined, (outcome) => {
+				sending = false;
+				if (outcome !== "received") return;
+				for (const { file } of mail) fs.rmSync(file, { force: true });
+				reminders = reminders.filter((r) => !due.includes(r));
+			});
 		}, opts.intervalMs ?? 1000);
 		timer.unref();
 	});
@@ -232,7 +236,7 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 				const branch = ctx.sessionManager.getBranch();
 				const tokens = reportedTokens(branch as never) ?? ctx.getContextUsage()?.tokens ?? 0;
 				const due = handoffDue(watch, mailboxesFor(root, pane).map((dir) => path.basename(dir)), branch, tokens);
-				if (due) pi.sendUserMessage(due.text);
+				if (due) prompt(ctx, due.text);
 			} catch {} // session replaced meanwhile (handoff): its ctx is stale
 		}, 0);
 	});

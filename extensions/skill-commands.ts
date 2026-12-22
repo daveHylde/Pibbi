@@ -48,6 +48,7 @@ export interface SkillCommandsPi {
 	): void;
 	sendUserMessage(text: string, options?: { expandPromptTemplates: true }): void;
 	on(event: "session_start", handler: (event: unknown, ctx: { mode: string }) => void): void;
+	on(event: "message_start", handler: (event: { message: { role: string } }) => void): void;
 	on(
 		event: "input",
 		handler: (event: { text: string; source?: string }) => { action: "transform"; text: string } | undefined,

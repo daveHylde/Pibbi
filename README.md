@@ -933,12 +933,15 @@ train, tingfinn) and other sessions send to it with `mail.sh send`. Inside herdr
 the `nilsson-inbox` extension checks every second for mail addressed to this
 pane and hands it to the session as one message once the session is idle. Until
 then it waits in the mailbox, so it never lands in your editor: pi puts what it
-has queued there when you interrupt a run or press the dequeue key. The messages
-of `/wizard` and of a bare `/name` skill command typed while pi is busy are held
-the same way. A sender whose
+has queued there when you interrupt a run or press the dequeue key. Mail leaves
+the mailbox only once the session has received it, so one pi refuses, or one in
+flight when the session closes, is delivered later or by the next session. The
+messages of `/wizard` and of a bare `/name` skill command typed while pi is busy
+are held the same way. A sender whose
 target has no inbox falls back to `herdr agent prompt`.
 
-No model turn polls, and an idle pane is never woken: only mail starts a turn.
+No model turn polls: an idle pane is woken only by mail and by the reminder
+after a compaction.
 After a compaction, a herr-nilsson pane gets a reminder with its mail to
 re-read its skill, the standing orders and the ledger; other sessions get none.
 Each fits in one read. The skill is a short core that says when to read each of

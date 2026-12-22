@@ -5,7 +5,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tmpDir } from "./sandbox.ts";
-import inbox, { type HandoffWatch, WORKER_HANDOFF_AT, collect, handoffDue, ledgerPath, mailRoot, mailboxesFor, roleReminder, take, workerHandoffPrompt } from "../extensions/nilsson-inbox.ts";
+import inbox, { type HandoffWatch, WORKER_HANDOFF_AT, handoffDue, ledgerPath, mailRoot, mailboxesFor, roleReminder, waiting, workerHandoffPrompt } from "../extensions/nilsson-inbox.ts";
 
 const MAIL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson/mail.sh");
 
@@ -27,7 +27,7 @@ test("mailRoot follows XDG_STATE_HOME, else ~/.local/state", () => {
 	assert.equal(mailRoot({ HOME: "/h" }), "/h/.local/state/herr-nilsson/mail");
 });
 
-test("mail.sh send lands in the claimed mailbox and the extension takes it once, oldest first", () => {
+test("mail.sh send lands in the claimed mailbox and the inbox reads it oldest first", () => {
 	const state = tmpState();
 	mail(state, ["claim", "herr-nilsson-x"], { pane: "w1:p3" });
 	mail(state, ["send", "herr-nilsson-x", "from kid: one"]);
@@ -36,27 +36,24 @@ test("mail.sh send lands in the claimed mailbox and the extension takes it once,
 	assert.deepEqual(mailboxesFor(root, "w1:p3"), [path.join(root, "herr-nilsson-x")]);
 	assert.deepEqual(mailboxesFor(root, "w1:p4"), []);
 	assert.equal(collect(root, "w1:p3"), "from kid: one\n\nfrom kid: two");
-	assert.equal(collect(root, "w1:p3"), undefined);
-	assert.deepEqual(fs.readdirSync(path.join(root, "herr-nilsson-x", "cur")), []);
+	assert.equal(mail(state, ["take", "herr-nilsson-x"]), "from kid: one\n\nfrom kid: two\n");
 });
 
-test("no mail root, no mailbox, no new/ folder: nothing to take", () => {
+test("no mail root, no mailbox, no new/ folder: nothing to read", () => {
 	assert.deepEqual(mailboxesFor("/nonexistent/mail", "w1:p1"), []);
-	assert.deepEqual(take("/nonexistent/mail/x"), []);
+	assert.deepEqual(waiting("/nonexistent/mail/x"), []);
 	const state = tmpState();
 	const root = mailRoot({ XDG_STATE_HOME: state });
 	fs.mkdirSync(path.join(root, "nopane"), { recursive: true });
 	assert.equal(collect(root, "w1:p1"), undefined);
 });
 
-test("a message another reader took first is skipped", () => {
-	const state = tmpState();
-	mail(state, ["claim", "n"], { pane: "w1:p1" });
-	const dir = path.join(mailRoot({ XDG_STATE_HOME: state }), "n");
-	fs.writeFileSync(path.join(dir, "new", "1.msg"), "a");
+test("a message another reader removed after the listing is skipped", () => {
+	const dir = tmpState();
+	fs.mkdirSync(path.join(dir, "new"));
+	fs.symlinkSync(path.join(dir, "taken"), path.join(dir, "new", "1.msg"));
 	fs.writeFileSync(path.join(dir, "new", "2.msg"), "b");
-	fs.rmSync(path.join(dir, "cur"), { recursive: true }); // the rename into cur/ fails, as when another reader won
-	assert.deepEqual(take(dir), []);
+	assert.deepEqual(waiting(dir).map((m) => m.text), ["b"]);
 });
 
 test("mail.sh take and stop-hook hand the mail over once; claim needs a herdr pane", () => {
@@ -88,6 +85,9 @@ test("mail.sh stop-hook drains every mailbox this pane reads, not only the first
 });
 
 type Ctx = { hasPendingMessages?: () => boolean; sessionManager?: { getBranch: () => unknown[] }; getContextUsage?: () => { tokens: number } | undefined };
+
+/** What the mailboxes `pane` reads hold, as one message. */
+const collect = (root: string, pane: string) => mailboxesFor(root, pane).flatMap(waiting).map((m) => m.text).join("\n\n") || undefined;
 
 function harness(
 	env: NodeJS.ProcessEnv,
