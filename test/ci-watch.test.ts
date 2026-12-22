@@ -24,7 +24,7 @@ const HINT = `hint: if you need to wait for this pull request to be reviewed, me
  * A fake gh for ci-watch.sh in the temp dir $FAKE. Each file there lists what successive calls answer, one per line, the
  * last repeating: `answers` (`gh pr checks --watch`), `snapshot` (`gh pr checks` without --watch), `seen` (the PR's head
  * SHA, `err` a failed `gh pr view`), `tip` (its branch's head, `err` a failed ref lookup), `running` (how many of the
- * head's runs are unfinished). `state` and `fork` go through the script's own --jq. Each call takes `takes` seconds of
+ * head's runs are unfinished). `restarts`: a new watch drops the old result during the head lookup. `state` and `fork` go through the script's own --jq. Each call takes `takes` seconds of
  * the fake clock, cut off at the limit the fake timeout set.
  */
 const GH = `#!/usr/bin/env bash
@@ -50,6 +50,7 @@ checks() {
 case "$1 $2" in
   "pr view")
     cat "$FAKE/hint" >&2
+    [ ! -f "$FAKE/restarts" ] || rm -f "$FAKE/ci-7.exit" "$FAKE/ci-7.head"
     [ ! -f "$FAKE/noHead" ] || { echo "GraphQL: Could not resolve to a PullRequest" >&2; exit 1; }
     sha=$(next seen)
     [ "$sha" != err ] || { echo "error connecting to api.github.com" >&2; exit 1; }
@@ -97,6 +98,7 @@ interface Opts {
 	noneTakes?: number;
 	newerPane?: string;
 	noTemp?: boolean;
+	noOwner?: boolean;
 	files?: Record<string, string>;
 }
 
@@ -139,6 +141,7 @@ function run(answers: string, pane?: string, opts: Opts = {}) {
 	if (opts.noHead) fs.writeFileSync(path.join(T, "noHead"), "");
 	fs.writeFileSync(path.join(T, "newerPane"), opts.newerPane ?? "w1:p4");
 	if (opts.noTemp) fs.writeFileSync(path.join(bin, "mktemp"), "#!/usr/bin/env bash\necho 'No space left on device' >&2; exit 1\n", { mode: 0o755 });
+	if (opts.noOwner) fs.mkdirSync(path.join(T, "ci-7.pid"));
 	for (const [f, text] of Object.entries(opts.files ?? {})) fs.writeFileSync(path.join(T, f), text);
 	const env: NodeJS.ProcessEnv = { ...isolated(T, bin), FAKE: T, SCRIPT };
 	if (pane) env.HERDR_PANE_ID = pane;
@@ -234,7 +237,31 @@ test("ci-watch.sh --wait never prints an older head's leftover result, as right 
 
 test("ci-watch.sh --wait never accepts a green result with no head: nothing says which head passed", () => {
 	const r = checkIn({ "ci-7.exit": "0\n" }, "30");
-	assert.deepEqual([r.status, r.out, r.errOut], [3, "", ""]);
+	assert.deepEqual([r.status, r.out], [3, ""]);
+	assert.equal(r.errOut, "ci-watch: the green result names no head; start a new watch if none is running\n");
+});
+
+test("ci-watch.sh --wait drops a result a new watch clears while the head is looked up, the same head's too", () => {
+	for (const files of [{ "ci-7.exit": "0\n", "ci-7.head": "abc123\n" }, { "ci-7.exit": "1\n", "ci-7.head": "abc123\n" }, { "ci-7.exit": "1\n" }]) {
+		const r = checkIn({ ...files, restarts: "" }, "30");
+		assert.deepEqual([r.status, r.out, r.errOut], [3, "", ""], JSON.stringify(files));
+	}
+});
+
+test("ci-watch.sh --wait prints a red with no head though the lookup fails: a failed lookup is what made it", () => {
+	assert.deepEqual(brief(checkIn({ "ci-7.exit": "1\n", seen: "err\n" })), { status: 0, out: "1\n", slept: 0 });
+});
+
+test("ci-watch.sh that cannot list the head's runs says why when its time is up, and only then", () => {
+	const r = run("ok", "w1:p3", { running: "err" });
+	assert.equal(r.exit, "124");
+	assert.match(r.err, /^HTTP 502\n.*had not settled after 30 minutes\n$/);
+	assert.equal(run("ok", undefined, { running: "err 0" }).err, "");
+});
+
+test("ci-watch.sh that cannot record itself as the owner exits 2 and keeps the old result", () => {
+	const r = run("ok", undefined, { noOwner: true, files: { "ci-7.exit": "1\n", "ci-7.head": "abc123\n" } });
+	assert.deepEqual([r.status, r.exit, r.head, r.calls], [2, "1", "abc123", 0]);
 });
 
 test("ci-watch.sh --wait never accepts a result while the head lookup fails, and says why at the deadline", () => {
