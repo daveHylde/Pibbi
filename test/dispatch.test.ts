@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -62,17 +62,18 @@ case "$1 $2" in
     f=priority.json; case "$*" in *"name=tools"*) f=priority-tools.json ;; esac
     p=$(cat "${T}/$f" 2>/dev/null || echo '{}')
     out=$(jq -nc --arg q "$*" --argjson p "$p" '
-      def items($i): {pageInfo: {hasNextPage: ($p.more // false)}, nodes: [($i // {}) | to_entries[]
-        | {project: (if .key == "hidden" then null else {id: .key} end), fieldValueByName: (if .value then {name: .value} else null end)}]};
+      def items($i): if $p.noItems then null else {pageInfo: {hasNextPage: ($p.more // false)}, nodes: [($i // {}) | to_entries[]
+        | {project: (if .key == "hidden" then null else {id: .key} end), fieldValueByName: (if .value then {name: .value} else null end)}]} end;
       def issue($level; $on): {issueFieldValues: {nodes: (if $level then [{}, {field: {name: "Priority"}}] else [{}] end)}, projectItems: items($on)};
       def project: {id, number, closed: (.closed // false), fields: (if .unread then null else {nodes: [{}, (if .priority then {name: "Priority"} else empty end)]} end)};
       [$q | scan("i([0-9]+):issue")[0]] as $ns
       | ([$ns[] | {key: "i\\(.)", value: (if . as $n | $p.missing // [] | index($n | tonumber) then null
           else . as $n | issue($p.own[$n]; $p.items[$n]) + {parent: (if $p.parent[$n] != null then issue($p.parent[$n] | select(. != "") // null; $p.parentItems[$n]) else null end)} end)}]) as $issues
       | {data: {repository: ({issueFields: {nodes: (if $p.field then [{name: "Priority"}, {}] else [{}] end)},
-            projectsV2: {nodes: [($p.projects // [])[] | if . == null then null else project end]}}
+            projectsV2: (if $p.noProjects then null else {nodes: [($p.projects // [])[] | if . == null then null else project end]} end)}
           + (if $p.picked then {picked: ($p.picked | project)} else {} end) + ($issues | from_entries))}}
-        + ([$issues[] | select(.value == null) | {path: ["repository", .key], message: "Could not resolve to an Issue"}] | if . == [] then {} else {errors: .} end)')
+        + (([$issues[] | select(.value == null) | {path: ["repository", .key], message: "Could not resolve to an Issue"}]
+          + [($p.errors // [])[] | {path: ["repository", "i\\(.)", "projectItems"], message: "Something went wrong"}]) | if . == [] then {} else {errors: .} end)')
     echo "$out"
     jq -e '.errors | not' <<<"$out" >/dev/null || { echo "gh: Could not resolve to an Issue" >&2; exit 1; } ;;
   "api repos/{owner}/{repo}/issues/"*"/dependencies/blocked_by?per_page=100") n=\${2#*/issues/}; n=\${n%%/*}
@@ -102,10 +103,11 @@ esac
 			fs.writeFileSync(decisions, JSON.stringify({ version: 1, repo: "o/x", merge_mode: { mode: "all", set_at: "2026-12-20" }, waiting: [], plan: (s.plan ?? []).map((p) => (typeof p === "string" ? { item: p } : p)), adopted: s.adopted ?? [] }));
 		if (s.kids) fs.writeFileSync(sessions, `${JSON.stringify({ version: 1, repo: "o/x", updated_at: "2026-12-20T10:00:00Z", kids: s.kids, owners: s.owners ?? { "45": "spec7-owner" } }, null, 2)}\n`);
 	};
+	const env = () => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: state, DISPATCH_CAPACITY: capacity, DISPATCH_RETRO: retro, TZ: "UTC", DISPATCH_NOW: String(Date.parse(`${clock}Z`) / 1000) });
 	const run = (args: string[] = ["--notify", NILSSON, "--decisions", decisions, "--sessions", sessions, "--once"]) => {
 		const r = spawnSync("bash", [SCRIPT, ...args], {
 			cwd: repo,
-			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: state, DISPATCH_CAPACITY: capacity, DISPATCH_RETRO: retro, TZ: "UTC", DISPATCH_NOW: String(Date.parse(`${clock}Z`) / 1000) },
+			env: env(),
 			encoding: "utf8",
 		});
 		return { code: r.status, out: r.stdout, err: r.stderr };
@@ -148,11 +150,11 @@ esac
 	const card = path.join(board, "o_x.priority-card.json");
 	set({ agents: [{ name: NILSSON, tab_id: "w1:t1", pane_id: "w1:p1" }], prs: [], verdict: "go", plan: [] });
 	// Every issue's Priority, for a repo that has the field: own and parent are {"<n>": "High"}, "" a parent without one.
-	const priority = (p: { field?: boolean; own?: Record<string, string>; parent?: Record<string, string>; missing?: number[]; projects?: (Project & { unread?: boolean } | null)[]; picked?: Project; items?: Record<string, Items>; parentItems?: Record<string, Items>; more?: boolean }, file = "priority.json") => fs.writeFileSync(path.join(T, file), JSON.stringify({ field: true, ...p }));
+	const priority = (p: { field?: boolean; own?: Record<string, string>; parent?: Record<string, string>; missing?: number[]; projects?: (Project & { unread?: boolean } | null)[]; picked?: Project; items?: Record<string, Items>; parentItems?: Record<string, Items>; more?: boolean; noItems?: boolean; noProjects?: boolean; errors?: number[] }, file = "priority.json") => fs.writeFileSync(path.join(T, file), JSON.stringify({ field: true, ...p }));
 	const gh = () => (fs.existsSync(path.join(T, "gh.log")) ? fs.readFileSync(path.join(T, "gh.log"), "utf8").split("\n").filter((l) => l.startsWith("api ") && !l.includes("issues(first:100") && !l.includes("addProjectV2ItemById")) : []);
 	const started = () => herdr().filter((c) => c.startsWith("agent start")).map((c) => c.split(" ")[2]);
 	const asked = path.join(board, "o_x.unprioritized.json");
-	return { at, sweep, added, ghLog, card, priority, gh, started, asked, state, T, repo, sessions, decisions, set, run, herdr, inbox, read, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), ""), block: (n: number, blockers: { number: number; state: string }[]) => fs.writeFileSync(path.join(T, `blockers-${n}.json`), JSON.stringify(blockers)), failBlockers: () => fs.writeFileSync(path.join(T, "blockers-fail"), "") };
+	return { env, at, sweep, added, ghLog, card, priority, gh, started, asked, state, T, repo, sessions, decisions, set, run, herdr, inbox, read, failStart: () => fs.writeFileSync(path.join(T, "start-fail"), ""), block: (n: number, blockers: { number: number; state: string }[]) => fs.writeFileSync(path.join(T, `blockers-${n}.json`), JSON.stringify(blockers)), failBlockers: () => fs.writeFileSync(path.join(T, "blockers-fail"), "") };
 }
 
 test("dispatch.sh starts the next plan item on go: a tab labelled #<n> <short>, the agent, the kickoff, and it lists it in the sessions file", () => {
@@ -630,6 +632,78 @@ test("dispatch.sh's card covers a repo with only the project field, and names th
 	assert.deepEqual(data.field.options.map((v: { id: string }) => v.id), ["O_Now", "O_Soon", "O_Someday"]);
 	assert.deepEqual(data.issues.map((i: { number: number }) => i.number), [2, 5], "#6 is unread, not unset");
 	assert.ok(o.herdr().some((c) => c.includes("The repo's Priority values: Now, Soon, Someday.")));
+});
+
+test("dispatch.sh reads an unanswered part of the board as unread, never as no Priority or none needed", () => {
+	const unread = (what: string, p: object, args: string[] = []) => {
+		const o = org();
+		o.priority({ field: false, ...p });
+		o.set({ plan: ["Snapshot (#12)"] });
+		const r = o.run(["--notify", NILSSON, "--decisions", o.decisions, "--sessions", o.sessions, ...args, "--once"]);
+		assert.match(r.out + r.err, /could not read the Priority of #12: /, what);
+		assert.deepEqual(o.started(), [], what);
+		assert.deepEqual(o.inbox(), [], what);
+	};
+	unread("an error on an issue GitHub still answered for", { projects: [BOARD], errors: [12] });
+	unread("--project's board is null", { projects: [BOARD] }, ["--project", "7"]);
+	unread("no list of projects", { noProjects: true });
+	unread("no list of the issue's items", { projects: [BOARD], noItems: true });
+
+	// A Priority that was read wins despite an error on its issue.
+	const o = org();
+	o.priority({ field: false, projects: [BOARD], items: { "12": { P_3: "Now" } }, errors: [12] });
+	o.set({ plan: ["Snapshot (#12)"] });
+	o.run();
+	assert.deepEqual(o.started(), ["spec12-owner"]);
+});
+
+test("dispatch.sh logs the issues the card cannot read, and leaves the day open until it has read them all", () => {
+	const o = org();
+	const projects = [{ id: "P_3", number: 3, priority: VALUES }];
+	const two = { n: 2, title: "Two", items: { P_3: null } };
+	const hidden = { n: 6, items: { hidden: "Now" } };
+	const asked = () => JSON.parse(fs.readFileSync(o.card, "utf8")).issues.map((i: { number: number }) => i.number);
+	const said = (r: { out: string; err: string }) => r.out + r.err;
+	const idle = () => o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }] });
+	o.at("2026-12-22T10:00:00");
+	o.sweep({ projects, issues: [hidden] });
+	assert.match(said(o.run()), /could not read the Priority of #6: /);
+	assert.equal(cards(o), 0);
+	assert.ok(!fs.existsSync(o.card), "the day is not marked done");
+
+	o.sweep({ projects, issues: [two, hidden] });
+	o.run();
+	assert.equal(cards(o), 1, "a card for the one known to be unset");
+	assert.deepEqual(asked(), [2]);
+	idle();
+	o.run();
+	assert.equal(cards(o), 1, "not asked again the same day");
+
+	o.sweep({ projects, issues: [two, { n: 6, items: { P_3: null } }] });
+	o.run();
+	assert.equal(cards(o), 2, "the one that could be read now");
+	assert.deepEqual(asked(), [6]);
+	idle();
+	o.sweep({ projects, issues: [two, { n: 6, items: { P_3: null } }, { n: 7, items: { P_3: null } }] });
+	o.run();
+	assert.equal(cards(o), 2, "all read by then: the day was done");
+});
+
+test("dispatch.sh logs unread issues once while they stay the same, not every round", async () => {
+	const o = org();
+	o.sweep({ projects: [{ id: "P_3", number: 3, priority: VALUES }], issues: [{ n: 6, items: { hidden: "Now" } }] });
+	const child = spawn("bash", [SCRIPT, "--notify", NILSSON, "--decisions", o.decisions, "--sessions", o.sessions, "--interval", "1"], { cwd: o.repo, env: o.env() });
+	let out = "";
+	child.stdout.on("data", (d) => (out += d));
+	child.stderr.on("data", (d) => (out += d));
+	const rounds = () => o.ghLog().split("\n").filter((l) => l.includes("issues(first:100")).length;
+	try {
+		for (let i = 0; i < 200 && rounds() < 3; i++) await new Promise((done) => setTimeout(done, 50));
+	} finally {
+		child.kill();
+	}
+	assert.ok(rounds() >= 3);
+	assert.equal(out.match(/could not read the Priority of #6: /g)?.length, 1);
 });
 
 const P3 = [{ id: "P_3", number: 3 }, { id: "P_5", number: 5 }];
