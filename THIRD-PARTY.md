@@ -368,7 +368,7 @@ mislead the model. The commit is on main past the release
 because v1.3.2 predates skills Pibbi already shipped (`perfect-docs`,
 `software-factory`); the drift check still compares the release.
 
-Three patches change his files. One for wizard mode (`extensions/wizard/`, which replaces his generated scripts):
+Four patches change his files. One for wizard mode (`extensions/wizard/`, which replaces his generated scripts):
 
 - `skills/engineering/wizard/`: `SKILL.md` and `openai.yaml` rewritten for wizard mode, `template.sh` deleted.
 - `skills/engineering/ask-matt/SKILL.md`: its `/wizard` line.
@@ -387,9 +387,14 @@ subagent is given the absolute path:
   `implement-spec`, `improve-codebase-architecture`, `retro`, `tdd`, `triage` and
   `wayfinder`.
 - `skills/productivity/`: the `SKILL.md` of `grill-me` and `handoff`.
-- `skills/in-progress/`: the `SKILL.md` of `claude-handoff` and
+- `skills/in-progress/`: the `SKILL.md` of the `*-handoff` skill and
   `setup-ts-deep-modules`, and `chief-of-staff`, whose paths to the engineering
   skills were broken.
+
+One for a leaner system prompt:
+
+- `skills/engineering/prototype/SKILL.md`: `disable-model-invocation: true`, so it
+  runs only as `/prototype`.
 
 The rest of Pibbi's delta lives in:
 
@@ -414,10 +419,10 @@ and record the new commit:
 patched=(   # every file or folder a patch above changes
 	skills/engineering/README.md
 	skills/engineering/{ask-matt,grill-with-docs,implement,implement-spec}/SKILL.md
-	skills/engineering/{improve-codebase-architecture,retro,tdd,triage,wayfinder}/SKILL.md
+	skills/engineering/{improve-codebase-architecture,prototype,retro,tdd,triage,wayfinder}/SKILL.md
 	skills/engineering/wizard
 	skills/productivity/{grill-me,handoff}/SKILL.md
-	skills/in-progress/{chief-of-staff,claude-handoff,setup-ts-deep-modules}/SKILL.md
+	skills/in-progress/{chief-of-staff,*-handoff,setup-ts-deep-modules}/SKILL.md
 )
 mp=$(mktemp -d)/mp-skills
 git clone https://github.com/mattpocock/skills "$mp"
