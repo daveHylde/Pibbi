@@ -41,19 +41,23 @@ const MAX_FINDING_CHARS = 200;
 /** A `tool_error` line keeps this many characters each of the failing input (`detail`) and of the end of its error (`error`). */
 const MAX_DETAIL_CHARS = 100;
 /**
- * Secret shapes and email addresses masked in a `tool_error` line, applied in order; a quoted value
- * under a `:` goes first, before another mask can eat its closing quote. Clibbi's list is identical:
- * change both together.
+ * Secret shapes and email addresses masked in a `tool_error` line, applied in order. The command shapes
+ * go first: a `:` mask can take a shell quote for a value's opening one and eat what they look for.
+ * Then a quoted value under a `:`, before the bare masks; a bare key needs whitespace before its
+ * quote, as in YAML. A block value's first line goes before the bare mask eats its `|` or `>`.
+ * `Bearer` leaves a closing quote that JSON punctuation ends the word on.
+ * Clibbi's list is identical: change both together.
  */
 const SECRET_MASKS: Array<[RegExp, string]> = [
-	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)(?:\\?["'])?[ \t]*:\s*)(\\"(?:\\\\\\.|\\\\|\\[^"\\\n]|[^"\\\n])*(?:\\")?|"(?:\\[\s\S]|[^"\\])*"|"[^\n]*|'(?:''|\\.|[^'\\])*'|'[^\n]*)/gi, "$1***"],
-	[/\bBearer\s+\S+/gi, "Bearer ***"],
+	[/\bBearer\s+(?:[^\s"']+(["'][,}\]]+(?:\s|$))|\S+)/gi, "Bearer ***$1"],
 	[/(\/\/[^\s:/@]+):[^\s@/]+@/g, "$1:***@"],
 	[/\b(ghp_|gho_|ghs_|github_pat_|sk-|xox)[A-Za-z0-9_-]+/g, "$1***"],
 	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)=)("[^"]*"|'[^']*'|\S+)/gi, "$1***"],
 	[/(--password)(\s+|=)("[^"]*"|'[^']*'|\S+)/gi, "$1$2***"],
 	[/(^|\s)-p("[^"]*"|'[^']*'|\S+)/g, "$1-p***"],
+	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)(?:\\?["'][ \t]*:\s*|[ \t]*:\s+))(\\"(?:\\\\\\.|\\\\|\\[^"\\\n]|[^"\\\n])*(?:\\")?|"(?:\\[\s\S]|[^"\\])*"|"[^\n]*|'(?:''|\\.|[^'\\])*'|'[^\n]*)/gi, "$1***"],
 	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)\\?["']\s*:\s*)[^\s"'\\{}\[\],][^\s,{}\[\]]*/gi, "$1***"],
+	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)(?:\\?["'])?[ \t]*:[ \t]+[|>][+\-0-9]*(?:[ \t]+#[^\n]*)?[ \t\r]*\n\s*)\S[^\n]*/gi, "$1***"],
 	[/([A-Za-z0-9_-]*(?:TOKEN|PASSWORD|SECRET|KEY)[ \t]*:[ \t]+)(?:Bearer[ \t]+)?[^\s"'\\{}\[\]]\S*/gi, "$1***"],
 	[/[\w.+-]{1,64}@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}/g, "<address>"],
 ];
