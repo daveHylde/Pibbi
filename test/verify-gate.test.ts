@@ -1342,11 +1342,12 @@ test("a later round of a ship still reviews when the branch turns the gate off, 
 });
 
 test("a branch cannot switch off its own verify_gate, committed or not; a gate off at the fork point stays off", async () => {
-	for (const settings of [passing, undefined]) {
+	// The settings at the fork point (none: the gate is on), and whether the branch commits its `off`.
+	for (const [settings, commit] of [[passing, true], [passing, false], [undefined, true]] as const) {
 		const h = await gateHost(settings);
 		h.reply = () => "FINDINGS: NONE";
 		await h.settings({ ...passing, mode: "off" });
-		h.commit("gate off");
+		if (commit) h.commit("gate off");
 		expect(await h.verifyGate()).toContain("CombinedReviewer clean");
 	}
 	const off = await gateHost({ ...passing, mode: "off" });
