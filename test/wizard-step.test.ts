@@ -92,6 +92,18 @@ test("a secret step feeds the value to the sink's stdin and shows only name, len
 	assert.match(screen, /\necho\r?\n/);
 });
 
+test("a session that exports variables named like the helper's own does not get the value into the sink's environment", async () => {
+	const dir = tmp();
+	const out = tmp();
+	const t = pty(`bash ${[STEP, dir, "s", "--secret", "API_TOKEN", "--to", `cat >/dev/null; env >${out}/env`].map(shellQuote).join(" ")}`, { ...process.env, name: "x", value: "x" });
+	await t.waitFor(/no echo\): /);
+	t.send(`${FAKE}\r`);
+	await t.done;
+	assert.equal(marker(dir, "s"), "0");
+	assert.match(readFileSync(join(out, "env"), "utf8"), /^PATH=/m);
+	assert.doesNotMatch(readFileSync(join(out, "env"), "utf8"), /FAKE-not-a-secret/);
+});
+
 test("a failing sink's exit code is reported and nothing it printed is kept", async () => {
 	const dir = tmp();
 	const screen = await secret(dir, "gh-token", "cat >&2; exit 7", TOKEN);

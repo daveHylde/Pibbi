@@ -88,6 +88,8 @@ test("render: a draft shows every step and that it awaits approval", () => {
 
 test("render: progress, markers and the current step's why, verify and risk", () => {
 	let plan = approved();
+	assert.throws(() => applyOp(plan, { op: "status", id: "1", status: "done" }), /step 1 is not running/);
+	plan = applyOp(plan, { op: "status", id: "1", status: "running" });
 	plan = applyOp(plan, { op: "status", id: "1", status: "done" });
 	plan = applyOp(plan, { op: "status", id: "2", status: "running" });
 	assert.equal(

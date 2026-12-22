@@ -26,7 +26,7 @@ function fakeHelper(dir: string, id: string) {
 	return child;
 }
 
-type Opts = { root?: string; session?: string; failOn?: string; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean };
+type Opts = { root?: string; session?: string; failOn?: string; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean; todoError?: string };
 
 /**
  * The extension in one session: a stub pi whose `exec` is a fake herdr CLI, a temp state root, and Pi's real todo
@@ -64,6 +64,8 @@ function load(opts: Opts = {}) {
 	const executeTool = async (name: string, args: any) => {
 		assert.equal(name, "todo");
 		if (opts.noTodo || !active.includes("todo")) return { isError: true, result: { content: [{ type: "text", text: "Tool todo not found" }] } };
+		// the real tool reports a change it rejects as a result, not as an error
+		if (opts.todoError) return { isError: false, result: { details: { ...state, error: opts.todoError } } };
 		const next = applyTaskMutation(state, args.action, args);
 		assert.notEqual(next.op.kind, "error", JSON.stringify([args, next.op]));
 		state = next.state;
@@ -180,6 +182,11 @@ test("herdr shows the session as blocked while the wizard waits for the user, an
 	assert.deepEqual(s.blocked, [true, false, true, false, true, false]);
 });
 
+test("the wizard's tools run one after another, however many calls one turn makes", async () => {
+	const s = await running();
+	assert.deepEqual([...s.tools.values()].map((t) => [t.name, t.executionMode]), ["wizard_start", "wizard_plan", "wizard_run", "wizard_done"].map((n) => [n, "sequential"]));
+});
+
 test("the todos follow the plan, in its order, and leave the session's own todos alone", async () => {
 	const s = await running();
 	await s.executeTool("todo", { action: "create", subject: "mine" });
@@ -197,6 +204,8 @@ test("the todos follow the plan, in its order, and leave the session's own todos
 });
 
 test("without the todo tool the wizard goes on and says so", async () => {
+	const rejected = await running({ todoError: "no such task" });
+	assert.match((await rejected.set("1", "running")).content[0].text, /not shown as todos: no such task/);
 	const s = await running({ noTodo: true });
 	assert.match((await s.set("1", "running")).content[0].text, /not shown as todos/);
 	assert.deepEqual(s.statuses(), ["1 running", "2 pending"]);
@@ -321,6 +330,10 @@ test("a pane that cannot start its command is closed; one the user closes ends t
 	await closed.set("1", "running");
 	assert.match((await closed.call("wizard_run", params)).content[0].text, /pane was closed before the step ended[\s\S]*op fix/);
 	assert.deepEqual(closed.statuses(), ["1 failed", "2 pending"]);
+	// herdr does not answer, but the helper lives: the step goes on
+	const deaf = await running({ failOn: "pane get", pane: (command) => spawn("bash", ["-c", command], { stdio: "ignore" }) });
+	await deaf.set("1", "running");
+	assert.match((await deaf.call("wizard_run", { ...params, interactive: "sleep 1.5" })).content[0].text, /^exit 0/);
 });
 
 test("wizard_run takes exactly one of command, interactive or secret, and a secret needs its sink", async () => {
@@ -416,9 +429,14 @@ test("an abandoned wait leaves the step at its pane, and nothing else runs until
 	const live = fakeHelper(s.wdir, "1");
 	await assert.rejects(() => s.call("wizard_run", { id: "1", command: "true" }), /step 1 is still running/);
 	live.kill();
-	// a helper that was killed left its file behind: not running any more
+	// a helper that was killed left its file behind and no exit code: how far it got is unknown
 	writeFileSync(join(s.wdir, "running"), "1 999999999\n");
-	assert.match((await s.call("wizard_run", { id: "1", command: "true" })).content[0].text, /^exit 0/);
+	await assert.rejects(() => s.set("1", "done"), /step 1 failed/);
+	assert.deepEqual(s.statuses(), ["1 failed", "2 pending"]);
+	// once fixed it runs afresh: what the killed run left does not fail it again
+	await s.call("wizard_plan", { op: "fix", after: "1", step: fixStep }, s.ctx(user(["OK"]).ui));
+	for (const [id, status] of [["1a", "running"], ["1a", "done"], ["1", "running"], ["1", "done"]]) await s.set(id, status);
+	assert.deepEqual(s.statuses(), ["1 done", "1a done", "2 pending"]);
 });
 
 /** The user's answers to the fix step dialog, in order, and what the dialogs showed. */
@@ -526,7 +544,7 @@ test("skipping a step needs the user's yes, and takes it off the todos", async (
 
 test("wizard_done refuses unfinished steps; then it records the outcome, and the session can start another", async () => {
 	const s = await running();
-	await s.set("1", "done");
+	for (const status of ["running", "done"]) await s.set("1", status);
 	await assert.rejects(() => s.call("wizard_done", { outcome: "ok" }), /step 2/);
 	await s.set("2", "skipped");
 	assert.match((await s.call("wizard_done", { outcome: "VPN retired" })).content[0].text, /goal is done: VPN retired/);
@@ -604,6 +622,37 @@ test("another session resumes a crashed wizard: it re-verifies the last done ste
 	await a.verify("3");
 	await a.set("3", "done");
 	assert.deepEqual(w.statuses(), ["1 done", "2 done", "3 done"]);
+});
+
+test("after a resume, setting a step of the user's done asks them, as only they can judge it; an agent's step needs its verify", async () => {
+	const w = await crashed(ran("1"));
+	const plan = readPlan(w.file)!;
+	plan.steps[0].actor = "you";
+	writeFileSync(w.file, JSON.stringify(plan));
+	const a = await w.resume();
+	const asked: string[] = [];
+	const answer = (yes: boolean) => a.ctx({ confirm: async (title: string) => (asked.push(title), yes) });
+	const done = { op: "status", id: "1", status: "done" };
+	assert.match((await a.call("wizard_plan", done, answer(false))).content[0].text, /not done: the user said no/);
+	assert.equal(w.statuses()[0], "1 running");
+	await a.call("wizard_plan", done, answer(true));
+	assert.equal(w.statuses()[0], "1 done");
+	assert.deepEqual(asked, ["Is step 1 done? Step 1", "Is step 1 done? Step 1"]);
+});
+
+test("after a resume, a command for a risky step the user has not said yes to asks first, showing the command", async () => {
+	const w = await crashed(ran("1"));
+	const plan = readPlan(w.file)!;
+	plan.steps[0].risky = true;
+	writeFileSync(w.file, JSON.stringify(plan));
+	const a = await w.resume();
+	const run = { id: "1", command: `touch ${join(w.wdir, "ran")}` };
+	let shown = "";
+	const answer = (yes: boolean) => a.ctx({ confirm: async (_title: string, message: string) => ((shown = message), yes) });
+	assert.match((await a.call("wizard_run", run, answer(false))).content[0].text, /nothing ran/);
+	assert.ok(shown.includes(run.command) && !existsSync(join(w.wdir, "ran")));
+	assert.match((await a.call("wizard_run", run, answer(true))).content[0].text, /^exit 0/);
+	assert.ok(existsSync(join(w.wdir, "ran")));
 });
 
 test("/wizard resume takes it over in the session it is typed in", async () => {

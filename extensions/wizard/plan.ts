@@ -213,6 +213,7 @@ export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 			if (op.status === "running" && running) throw new Error(`step ${running.id} is already running`);
 			checkFailures(plan, steps[i], op.status);
 			checkVerify(plan, steps[i], op.status);
+			if (op.status === "done" && steps[i].status !== "running") throw new Error(`step ${op.id} is not running: a step is done only after it ran and its verify passed`);
 			delete steps[i].passed;
 			// a failed verify is an ordinary failure from here on
 			if (op.status === "done" || op.status === "failed") delete steps[i].check;
