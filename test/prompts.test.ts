@@ -456,6 +456,8 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 	assert.equal(frontmatter(path.join(PACKAGE_ROOT, "prompts", "implement-spec.md"))["argument-hint"], "<spec>");
 	assert.match(prompt.body, /`spec\/<n>-<slug>`[^\n]*from `origin\/main`[^\n]*own worktree[^\n]*based on the integration branch/);
 	assert.match(prompt.body, /check which tickets are already merged, and pick up at the frontier/);
+	// The board's `done` counts a landed ticket by its tick.
+	assert.match(prompt.body, /At each ticket's merge, tick its line \(`- \[x\] #<ticket-n> …`\) in the spec PR's body/);
 	// Manifest and config tickets get a lasting invariant test, not a /tmp script that dies with the session.
 	assert.match(prompt.body, /commit the failing check before the change[^\n]*manifests and config[^\n]*invariant test in the repo's own suite[^\n]*never a throwaway script/);
 	// verify_gate replaces Matt's code-review step, named not numbered, and its report replaces code-review's on the PR.

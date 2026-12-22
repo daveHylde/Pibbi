@@ -463,3 +463,99 @@ func TestPriorityBoardFullTextKeepsTheIssueTitle(t *testing.T) {
 		t.Errorf("M lacks the title: %q", got)
 	}
 }
+
+// boardLineOf is issue n's line on m's Priority board.
+func boardLineOf(t *testing.T, m *Model, n int) string {
+	t.Helper()
+	for _, r := range sectionRows(m.ovRows(400, false), "Priority board") {
+		if r.issue == n {
+			return ansi.Strip(r.lines[0])
+		}
+	}
+	t.Fatalf("no line for #%d", n)
+	return ""
+}
+
+// A spec whose tickets are all landed on its branch and all still open counts
+// them as done and says what is left of its PR.
+func TestPriorityBoardAllLandedSaysWhatIsLeft(t *testing.T) {
+	for _, c := range []struct {
+		pr   gh.OpenPR
+		left string
+	}{
+		{gh.OpenPR{IsDraft: true, ChecksState: "pass"}, "left: review, CI, merge"},
+		{gh.OpenPR{ReviewDecision: "CHANGES_REQUESTED", ChecksState: "pass"}, "left: review, CI, merge"},
+		{gh.OpenPR{OpenThreads: 1, ChecksState: "pass"}, "left: review, CI, merge"},
+		{gh.OpenPR{ChecksState: "pending"}, "left: CI, merge"},
+		{gh.OpenPR{ChecksState: "fail"}, "left: CI, merge"},
+		{gh.OpenPR{}, "left: CI, merge"},
+		{gh.OpenPR{ChecksState: "pass"}, "left: merge"},
+	} {
+		m := boardModel(t)
+		m.ov.board[0].Done, m.ov.board[0].Total = 0, 3
+		m.ov.doc.Upcoming = append(m.ov.doc.Upcoming, nilsson.Upcoming{Issue: 2481, WaitsFor: "a key"})
+		p := c.pr
+		p.Number, p.HeadRefName, p.Landed = 9000, "spec/2481-secrets", []int{3174, 3097, 3999}
+		m.ov.prs = append(m.ov.prs, p)
+		got := boardLineOf(t, m, 2481)
+		if !strings.Contains(got, "3/3") || !strings.Contains(got, c.left+" · ← a key") {
+			t.Errorf("%+v: line = %q, want 3/3 and %q before what is upcoming", c.pr, got, c.left)
+		}
+	}
+}
+
+// Only the spec PR's ticked open sub-issues add to the closed ones.
+func TestPriorityBoardCountsLandedTickets(t *testing.T) {
+	for _, c := range []struct {
+		name, head, want string
+		closed           bool // #3174
+		landed           []int
+	}{
+		{name: "part landed", head: "spec/2481-secrets", landed: []int{3174}, want: "1/3"},
+		{name: "closed and ticked", head: "spec/2481-secrets", closed: true, landed: []int{3174, 3097}, want: "2/3"},
+		{name: "not a sub-issue", head: "spec/2481-secrets", landed: []int{3117, 2970}, want: "0/3"},
+		{name: "unrelated PR", head: "agent/2481-secrets", landed: []int{3174, 3097, 3999}, want: "0/3"},
+	} {
+		m := boardModel(t)
+		m.ov.board[0].Done, m.ov.board[0].Total = 0, 3
+		if c.closed {
+			m.ov.board[0].Done, m.ov.board[1].Open = 1, false
+		}
+		m.ov.prs = append(m.ov.prs, gh.OpenPR{Number: 9000, HeadRefName: c.head, Landed: c.landed})
+		got := boardLineOf(t, m, 2481)
+		if !strings.Contains(got, c.want) || strings.Contains(got, "left:") {
+			t.Errorf("%s: line = %q, want %s and nothing left", c.name, got, c.want)
+		}
+	}
+}
+
+// Spec 49's PR is not spec 496's, nor the reverse.
+func TestPriorityBoardSpecPRByWholeNumber(t *testing.T) {
+	for _, c := range []struct{ spec, other int }{{49, 496}, {496, 49}} {
+		m := activityModel(t)
+		m.ov.board = []forge.Issue{
+			{Number: 49, Title: "Short", Open: true, Subs: []int{1}, Total: 1},
+			{Number: 496, Title: "Long", Open: true, Subs: []int{2}, Total: 1},
+			{Number: 1, Title: "a", Open: true, Parent: 49},
+			{Number: 2, Title: "b", Open: true, Parent: 496},
+		}
+		m.ov.prs = append(m.ov.prs, gh.OpenPR{Number: 9000, HeadRefName: "spec/" + strconv.Itoa(c.spec) + "-x", Landed: []int{1, 2}})
+		if got := boardLineOf(t, m, c.spec); !strings.Contains(got, "1/1") {
+			t.Errorf("own spec #%d: %q", c.spec, got)
+		}
+		if got := boardLineOf(t, m, c.other); !strings.Contains(got, "0/1") || strings.Contains(got, "left:") {
+			t.Errorf("#%d takes #%d's PR: %q", c.other, c.spec, got)
+		}
+	}
+}
+
+// The designer's filtered board counts landed tickets without the design label.
+func TestPriorityBoardDesignerCountsLandedTickets(t *testing.T) {
+	m := boardModel(t)
+	m.ov.role = "designer"
+	m.ov.board[0].Done, m.ov.board[0].Total, m.ov.board[0].Labels = 0, 3, []string{"design"}
+	m.ov.prs = append(m.ov.prs, gh.OpenPR{Number: 9000, HeadRefName: "spec/2481-secrets", Landed: []int{3174}})
+	if got := boardLineOf(t, m, 2481); !strings.Contains(got, "1/3") {
+		t.Errorf("line = %q", got)
+	}
+}
