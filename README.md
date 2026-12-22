@@ -1302,8 +1302,8 @@ changed (a failed check or prove-it-works stage still goes back first, under
 its own 3-round cap). After such a round from `/verify`, the agent fixes the
 findings and asks you to run `/verify` again. Work still owed a verdict keeps
 its base however the task ends (a passing `task_done`, a failing check closed,
-the 3-round cap, a `/verify` with nothing new), and a passing check never marks
-it as done, so the next `/verify` still reviews it, until a round's reviewers
+the 3-round cap, a `/verify` with nothing new; its check command is then read
+again, as for a new task), and a passing check never marks it as done, so the next `/verify` still reviews it, until a round's reviewers
 all give a verdict or a `/verify` or `verify_gate` round on that repo passes.
 
 A **follow-up to the review** is reviewed too, on its own. The task and the

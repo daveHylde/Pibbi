@@ -118,8 +118,9 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // gh, on another branch, when issue n's title does not fit the branch's slug (`issueFits`) or when the read fails, the
 // user's requests alone.
 // The task (and its snapshots) ends when a round passes or task_done finds nothing new to check. A repo whose last
-// reviewing round lacked a verdict (`silentRounds`) keeps its base whichever way the task ends, and a passed check does
-// not mark its state checked, until a round's reviewers all give a verdict or a /verify or verify_gate round on it passes.
+// reviewing round lacked a verdict (`silentRounds`) keeps its base whichever way the task ends (its check is read again
+// then, as for a new base), and a passed check does not mark its state checked, until a round's reviewers all give a
+// verdict or a /verify or verify_gate round on it passes.
 // Reviewer findings can be dismissed by an unchanged call (unless a reviewer gave no verdict, above); a check or prove-it-works failure cannot — closing
 // with one unresolved ends the task with a warning to the user, not a silent close. After CHECK_ROUNDS rounds with a
 // failing check the gate also ends the task and hands the failures to the user. Either way state is reset, never stuck.
@@ -532,16 +533,21 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			post(content, details, trigger);
 		};
 		// verify_gate (`only`) settles just its repo; other repos' pending reviews and failures stay.
-		const endTask = () => {
-			// a repo still owed a verdict keeps its base, for a later /verify
-			for (const root of only ? [only] : [...bases.keys()]) if (!silentRounds.has(root)) bases.delete(root);
+		const endTask = async () => {
+			// A repo still owed a verdict keeps its base, for a later /verify, but reads its check again as a new base would:
+			// one outdated by the work (a script renamed) would fail every later round and launch no reviewer.
+			for (const root of only ? [only] : [...bases.keys()]) {
+				const base = bases.get(root);
+				if (base && silentRounds.has(root)) bases.set(root, { ...base, check: await readCheck(root) });
+				else bases.delete(root);
+			}
 			for (const s of [checked, failing, reviewed, shipping, sentBack, rounds, failedRounds]) only ? s.delete(only) : s.clear();
 		};
 		const failingHere = () => (only ? [...failing].filter((r) => r === only) : [...failing]);
 		// Shown to the user only; no turn is triggered, so the agent cannot talk its way past it.
-		const stillFailing = () => {
+		const stillFailing = async () => {
 			const repos = failingHere().join(", ");
-			endTask();
+			await endTask();
 			conclude(
 				"problems found",
 				only
@@ -554,11 +560,11 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			const todo = await changes(manual, only, full, off);
 			if (todo.length === 0) {
 				if (manual) ctx.ui.notify("verify-gate: no unverified changes", "info");
-				if (failingHere().length > 0) stillFailing();
+				if (failingHere().length > 0) await stillFailing();
 				else {
 					if (fromTask) usage("task_done", off.length > 0 ? "gate off" : "no diff");
 					// A repo with the gate off keeps its base, so a later `/verify` reviews the task's work.
-					if (off.length === 0) endTask();
+					if (off.length === 0) await endTask();
 				}
 				return result;
 			}
@@ -694,11 +700,11 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			const failed = Math.max(...todo.map((c) => failedRounds.get(c.root) ?? 0));
 			const step = nextStep(verdict, failed, checkFailed);
 			if ((step === "done" || step === "not verified") && failingHere().length > 0) {
-				stillFailing(); // another repo's earlier check or prove-it-works failure is unresolved
+				await stillFailing(); // another repo's earlier check or prove-it-works failure is unresolved
 				return result;
 			}
 			if (step === "done") {
-				endTask();
+				await endTask();
 				conclude(verdict, only ? `${summary(header)}\nPassed: go ahead and push.` : summary(header));
 				return result;
 			}
@@ -726,7 +732,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			}
 			if (step === "stop") {
 				const after = `stopping after ${failed} rounds with failing checks`;
-				endTask(); // handing over: the user decides; a later task starts fresh
+				await endTask(); // handing over: the user decides; a later task starts fresh
 				const stop = only ? `${after}; do not push or merge, stop and report the failing checks to the user as a blocker` : `${after}; over to you`;
 				conclude(verdict, `${header} — ${stop}.\n\n${body}`, { summary: summary(`${header} — ${stop}.`) });
 				return result;
