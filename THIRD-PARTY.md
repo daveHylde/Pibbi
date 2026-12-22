@@ -380,8 +380,8 @@ One for the `Implementer` agent type (`agents/Implementer.md`):
 
 One for harnesses with no Skill tool, Pi among them: where his text says to call
 it, ours says to read and follow the named skill's `SKILL.md` by a path relative
-to the naming skill (the two handoff skills name no tool), and a dispatched
-subagent is given the absolute path:
+to the naming skill, and a dispatched subagent is given the absolute path (the two
+handoff skills ask for each suggested skill's name and absolute path):
 
 - `skills/engineering/`: the `SKILL.md` of `grill-with-docs`, `implement`,
   `implement-spec`, `improve-codebase-architecture`, `retro`, `tdd`, `triage` and
@@ -394,7 +394,10 @@ subagent is given the absolute path:
 One for a leaner system prompt:
 
 - `skills/engineering/prototype/SKILL.md`: `disable-model-invocation: true`, so it
-  runs only as `/prototype`.
+  is left out of the skill index: the user runs `/prototype`, and `wayfinder`
+  reads its `SKILL.md`.
+- `skills/engineering/README.md`: `prototype`'s line moved from Model-invoked to
+  User-invoked.
 
 One for ADR numbers, since parallel specs took the same one:
 
