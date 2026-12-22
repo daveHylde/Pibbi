@@ -6,16 +6,26 @@
 #   setsid nohup <herr-nilsson skill dir>/ci-watch.sh <pr> >/dev/null 2>&1 &
 #
 # Without that wake (outside herdr, a subagent or headless run, another harness), start it the same way with
-# HERDR_PANE_ID unset and check in with `ci-watch.sh --wait <pr> [secs]`: it blocks until the exit file exists or
-# secs (default 270, under the harness's 5-minute call limit) pass, then prints the exit file and the errors and
-# exits 0, or exits 3, silent, when the watch is still running.
+# HERDR_PANE_ID unset and check in with `ci-watch.sh --wait <pr> [secs]`: it blocks until there is a result or secs
+# pass (default 255: with its gh calls it stays under 270 s, inside the harness's 5-minute call limit), then prints
+# the exit code and the errors and exits 0, or exits 3 when there is no result for the head the PR's branch now has.
+# Exit 3 is silent while the watch runs. With a result it cannot use, stderr says why: the result is for another head
+# (both are named; start a watch if none is running) or the head could not be looked up (gh's error). A green result
+# that names no head is never used.
 #
-# It waits up to 3 minutes for a workflow run on the PR's head (else `gh pr checks` reads the old head's checks),
-# then `gh pr checks <pr> --watch --fail-fast` for up to 30 minutes, retrying gh's "no checks reported" for about a
-# minute (checks register a little after their run). The exit code lands in $CI_WATCH_DIR/ci-<pr>.exit (0 is green)
-# and gh's errors in ci-<pr>.err. Inside herdr ($HERDR_PANE_ID set) it claims the mailbox ci-<pane> for this pane
-# with the sibling mail.sh and sends it one line: `ci #<pr>: green` or `ci #<pr>: red (exit <rc>)`, plus
-# `: <last error>` when gh wrote one, which Pibbi's nilsson-inbox extension delivers as a user message.
+# The result is for the PR's current head (its branch's, which gh's PR view can lag): it waits up to 3 minutes for
+# the PR to show that head with a workflow run on it, then `gh pr checks <pr> --watch --fail-fast`, retrying gh's
+# "no checks reported" for about a minute (checks register a little after their run). Green also needs, 10 s later,
+# every check passed and every run on the head completed; a head that moved starts over. A failed check ends it at
+# once; a head whose checks have not settled after 30 minutes is red (exit 124). Every other gh call is cut off after
+# 60 s. A failed head lookup is retried for about a minute, then red with gh's error.
+#
+# When it ends, gh's errors land in $CI_WATCH_DIR/ci-<pr>.err, the head the result is for in ci-<pr>.head and then
+# the exit code in ci-<pr>.exit (0 is green). The newest watch of a PR (ci-<pr>.pid, its PID and mailbox) owns these
+# files: an older one writes none of them, and still mails its own result unless both mail the same box.
+# Inside herdr ($HERDR_PANE_ID set) it claims the mailbox ci-<pane> for this pane with the sibling mail.sh and
+# sends it one line: `ci #<pr>: green` or `ci #<pr>: red (exit <rc>)`, plus `: <last error>` when gh wrote one,
+# which Pibbi's nilsson-inbox extension delivers as a user message.
 # CI_WATCH_DIR defaults to /tmp.
 set -u
 
@@ -27,14 +37,79 @@ usage() {
 num='^[0-9]+$'
 dir=${CI_WATCH_DIR:-/tmp}
 
+# Each gh call is cut off after 60 s, or under --wait at its deadline (at least 5 s: by default two stay under 270 s).
+# `gh pr checks --watch` runs under its own timeout.
+wait_end=""
+gh() {
+  local n=60
+  if [ -n "$wait_end" ]; then
+    n=$((wait_end - $(now)))
+    [ "$n" -gt 5 ] || n=5
+  fi
+  timeout "$n" gh "$@" && return
+  n=$?
+  [ "$n" != 124 ] || echo "ci-watch: gh $1 $2 timed out" >&2
+  return "$n"
+}
+
+# The PR's head as pushed (tip: its branch) and as gh shows it (seen), which its checks are read from and which lags
+# a push. gh writes a usage hint on stderr when an agent calls `gh pr view`: a failure leaves gh's error in $try.
+heads() {
+  local view branch
+  view=$(gh pr view "$pr" --json headRefOid,headRefName,state,isCrossRepository \
+    --jq 'if .state == "OPEN" and (.isCrossRepository | not) then "\(.headRefOid) \(.headRefName)" else .headRefOid end' \
+    2>"$try") || return 1
+  read -r seen branch <<<"$view"
+  tip=$seen
+  [ -z "$branch" ] || tip=$(gh api "repos/{owner}/{repo}/git/ref/heads/$branch" --jq .object.sha 2>"$try")
+}
+# heads, retried 10 s apart for about a minute.
+lookup() {
+  local k
+  for k in $(seq 7); do
+    heads && return
+    [ "$k" = 7 ] || sleep 10
+  done
+  cat "$try" >>"$err"
+  return 1
+}
+current() { [ "$tip" = "$head" ] && [ "$seen" = "$head" ]; }
+now() { date +%s; }
+
 if [ "${1:-}" = --wait ]; then
   [[ ${2:-} =~ $num ]] && [[ ${3:-270} =~ $num ]] && [ $# -le 3 ] || usage
-  for ((i = 0; i < ${3:-270}; i += 10)); do
-    [ -f "$dir/ci-$2.exit" ] && break
-    sleep $((${3:-270} - i < 10 ? ${3:-270} - i : 10))
+  pr=$2 why=""
+  try=$(mktemp "$dir/ci-$pr.XXXXXX") || exit 2
+  trap 'rm -f "$try"' EXIT
+  # A result for an older head is a leftover: the watch for the one just pushed has yet to replace it. Without a head
+  # only a red one counts. The files are read after the lookup, which gives a watch just started time to clear them;
+  # it clears the exit file first, so that one still there means the head read is its own.
+  finished() {
+    local head
+    why=""
+    [ -f "$dir/ci-$pr.exit" ] || return 1
+    heads || { why=$(cat "$try"); why=${why:-ci-watch: the head lookup failed}; }
+    rc=$(cat "$dir/ci-$pr.exit" 2>/dev/null) && [ -n "$rc" ] || { why=""; return 1; }
+    head=$(cat "$dir/ci-$pr.head" 2>/dev/null)
+    [ -f "$dir/ci-$pr.exit" ] || { why=""; return 1; }
+    if [ -z "$head" ]; then
+      [ "$rc" = 0 ] || return 0
+      why="ci-watch: the green result names no head; start a new watch if none is running"
+    elif [ -z "$why" ]; then
+      [ "$head" != "$tip" ] || return 0
+      why="ci-watch: the result is for head $head but the branch is at $tip; start a new watch if none is running"
+    fi
+    return 1
+  }
+  wait_end=$(($(now) + ${3:-255}))
+  while :; do
+    finished && break
+    left=$((wait_end - $(now)))
+    [ "$left" -gt 0 ] || { [ -z "$why" ] || echo "$why" >&2; exit 3; }
+    sleep $((left < 10 ? left : 10))
   done
-  [ -f "$dir/ci-$2.exit" ] || exit 3
-  cat "$dir/ci-$2.exit" "$dir/ci-$2.err" 2>/dev/null
+  echo "$rc"
+  cat "$dir/ci-$pr.err" 2>/dev/null
   exit 0
 fi
 
@@ -42,9 +117,9 @@ fi
 pr=$1
 mail="$(dirname "$0")/mail.sh"
 exit_file=$dir/ci-$pr.exit
-err=$dir/ci-$pr.err
-try=$dir/ci-$pr.try
-rm -f "$exit_file" "$err"
+# Before anything of an older result is touched: a full disk must not cost it.
+err=$(mktemp "$dir/ci-$pr.XXXXXX") && try=$(mktemp "$dir/ci-$pr.XXXXXX") || exit 2
+trap 'rm -f "$err" "$try"' EXIT
 
 box=""
 if [ -n "${HERDR_PANE_ID:-}" ]; then
@@ -52,28 +127,83 @@ if [ -n "${HERDR_PANE_ID:-}" ]; then
   bash "$mail" claim "$box" 2>>"$err" || box=""
 fi
 
-rc=1
-if head=$(gh pr view "$pr" --json headRefOid --jq .headRefOid 2>>"$err"); then
-  for i in $(seq 18); do
-    [ -n "$(gh run list --commit "$head" --limit 1 --json databaseId --jq '.[].databaseId' 2>>"$err")" ] && break
-    sleep 10
-  done
-  for j in $(seq 7); do
-    timeout 1800 gh pr checks "$pr" --watch --fail-fast --interval 30 >/dev/null 2>"$try"
-    rc=$?
-    grep -q 'no checks reported' "$try" && [ "$j" -lt 7 ] || break
-    sleep 10
-  done
-  cat "$try" >>"$err"
-  rm -f "$try"
-fi
-echo "$rc" >"$exit_file"
+# The newest watch of a PR owns its result files; an older one leaves them alone.
+owner=$dir/ci-$pr.pid
+echo "$$ $box" >"$owner" || exit 2
+rm -f "$exit_file" "$dir/ci-$pr.err" "$dir/ci-$pr.head"
 
-[ -n "$box" ] || exit 0
+# Each head gets 30 minutes of rounds: waiting for it to show up, or a look at checks still unfinished. It stays red
+# (124) until the current head's checks settle or one fails.
+late="ci-watch: the checks on the PR's current head had not settled after 30 minutes"
+watch() {
+  local deadline left running unlisted="" why=$late j waited
+  rc=124
+  lookup || return 1
+  while :; do
+    [ "$tip" = "$head" ] || { head=$tip waited=0 deadline=$(($(now) + 1800)); }
+    [ "$(now)" -lt "$deadline" ] || break
+    # Up to 3 minutes for the PR to show the head and a run to register on it, else gh reads an older head's checks.
+    if [ "$waited" -lt 18 ] &&
+      ! { current && [ -n "$(gh run list --commit "$head" --limit 1 --json databaseId --jq '.[].databaseId' 2>>"$err")" ]; }; then
+      waited=$((waited + 1))
+      sleep 10
+      lookup || return 1
+      continue
+    fi
+    for j in $(seq 7); do
+      left=$((deadline - $(now)))
+      [ "$left" -gt 0 ] || { rc=124 why=$late; break 2; }
+      timeout "$left" gh pr checks "$pr" --watch --fail-fast --interval 30 >/dev/null 2>"$try"
+      rc=$?
+      grep -q 'no checks reported' "$try" && [ "$j" -lt 7 ] || break
+      sleep 10
+    done
+    why=$(cat "$try")
+    [ "$rc" != 124 ] || why=$late
+    lookup || return 1
+    if current; then
+      [ "$rc" = 0 ] || break
+      # Checks and runs that register after the first ones passed show up here.
+      sleep 10
+      gh pr checks "$pr" >/dev/null 2>"$try"
+      rc=$?
+      why=$(cat "$try")
+      running=$(gh run list --commit "$head" --limit 100 --json status --jq '[.[] | select(.status != "completed")] | length' 2>"$try") &&
+        unlisted="" || unlisted=$(cat "$try")
+      lookup || return 1
+      if current; then
+        # 8: still pending; 124: the look timed out.
+        [ "$rc" = 0 ] || [ "$rc" = 8 ] || [ "$rc" = 124 ] || break
+        [ "$rc" = 0 ] && [ "$running" = 0 ] && break
+      fi
+    fi
+    rc=124 why=$late
+    sleep 10
+  done
+  [ "$rc" != 124 ] || [ -z "$unlisted" ] || printf '%s\n' "$unlisted" >>"$err"
+  [ -z "$why" ] || printf '%s\n' "$why" >>"$err"
+  return "$rc"
+}
+
+head=""
+watch
+rc=$?
 if [ "$rc" = 0 ]; then
   msg="ci #$pr: green"
 else
   last=$(grep -v '^[[:space:]]*$' "$err" | tail -n 1)
   msg="ci #$pr: red (exit $rc)${last:+: $last}"
 fi
-bash "$mail" send "$box" "$msg"
+
+# Each file lands whole, the exit file last.
+publish() { echo "$1" >"$try" && mv "$try" "$2"; }
+read -r pid other <"$owner"
+if [ "$pid" = $$ ]; then
+  mv "$err" "$dir/ci-$pr.err"
+  [ -z "$head" ] || publish "$head" "$dir/ci-$pr.head"
+  publish "$rc" "$exit_file"
+elif [ "$other" = "$box" ]; then
+  # The newer watch mails this box itself.
+  exit 0
+fi
+[ -z "$box" ] || bash "$mail" send "$box" "$msg"

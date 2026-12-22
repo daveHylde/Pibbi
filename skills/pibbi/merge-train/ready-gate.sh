@@ -43,7 +43,11 @@ risky() {
 }
 
 repo=$(gh repo view --json nameWithOwner -q .nameWithOwner) && [ -n "$repo" ] || { echo "not a GitHub repo checkout" >&2; exit 2; }
-view=$(gh pr view "$pr" --json title,url,headRefName,labels,closingIssuesReferences) || { echo "cannot read #$pr" >&2; exit 2; }
+# gh writes a usage hint on stderr when an agent calls `gh pr view`: its stderr is shown only when it fails.
+errors=$(mktemp) || exit 2
+trap 'rm -f "$errors"' EXIT
+view=$(gh pr view "$pr" --json title,url,headRefName,labels,closingIssuesReferences 2>"$errors") ||
+  { cat "$errors" >&2; echo "cannot read #$pr" >&2; exit 2; }
 
 # Ready: CI green (ci-green.sh's rule) and no unresolved review thread.
 missing=()

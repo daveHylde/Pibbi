@@ -19,7 +19,10 @@ for i in "${!args[@]}"; do case ${args[$i]} in -q | --jq) q=${args[$((i + 1))]} 
 case "$1 $2" in
   "repo view") f=repo.json ;;
   "pr list") f=prs.json ;;
-  "pr view") f="view-$3.json" ;;
+  "pr view")
+    [ -f "$T/gh/hint" ] && cat "$T/gh/hint" >&2
+    [ -f "$T/gh/fail-view" ] && { echo "GraphQL: Could not resolve to a PullRequest" >&2; exit 1; }
+    f="view-$3.json" ;;
   "run list") [ -f "$T/gh/fail-runs" ] && exit 1; f=runs.json ;;
   "api graphql") f=threads.json ;;
   "issue view") f="issue-$3.json" ;;
@@ -245,5 +248,36 @@ test_a_pr_that_is_not_queued_leaves_no_marker() {
   mode none
   run_gate 12
   [ -e "$T/state/merge-train/o_r/queued-12" ] && fail "marker left for a PR that was not queued"
+  true
+}
+
+test_ghs_usage_hint_stays_out_of_the_not_ready_message_and_real_errors_stay_in() {
+  setup_gate
+  cat >"$T/gh/hint" <<'EOF'
+hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:
+    gh event listen --resource https://github.com/o/r/pull/12 --event com.github.pull_request.review.submitted.v1,com.github.pull_request.state.changed.v1
+  - It prints the first event as a JSON line on stdout and exits; run it again to wait for the next one.
+  - Add `--timeout` to stop waiting after a while, for example `--timeout 30m`; it then exits with status 8.
+  - Events carry no details; read the pull request to see what changed.
+  - It misses changes made before it starts, so read the pull request once it is running.
+  - See `gh event listen --help` for other event types.
+EOF
+  echo '[{"databaseId":1,"workflowName":"CI","status":"in_progress","conclusion":null,"createdAt":"2026-12-20T10:00:00Z"}]' >"$T/gh/runs.json"
+  run_gate 12
+  [ "$CODE" = 1 ] || fail "exit $CODE: $OUT"
+  grep -q '^not-ready #12: CI: ' <<<"$OUT" || fail "no CI line: $OUT"
+  grep -q 'gh event\|hint:' <<<"$OUT" && fail "the hint reached the message: $OUT"
+  : >"$T/gh/fail-view"
+  err=$(PATH="$T/bin:$PATH" bash "${GATE%/*}/ci-green.sh" 12 2>&1)
+  grep -q 'Could not resolve to a PullRequest' <<<"$err" || fail "lost gh's error: $err"
+}
+
+test_shows_gh_error_when_the_pr_cannot_be_read() {
+  setup_gate
+  touch "$T/gh/fail-view"
+  run_gate 12
+  [ "$CODE" = 2 ] || fail "exit $CODE, not 2: $OUT"
+  [[ $OUT == *"Could not resolve to a PullRequest"*"cannot read #12"* ]] || fail "output: $OUT"
+  queued && fail "queued #12"
   true
 }
