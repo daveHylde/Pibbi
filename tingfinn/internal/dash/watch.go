@@ -14,8 +14,8 @@ import (
 // just started, and for a done session to close its own tab.
 const tabGrace = 2 * time.Minute
 
-// idleGrace is how long a session sits idle with no open PR and no Waiting row
-// before herr-nilsson hears of it: a session waiting on CI or a reply idles a while.
+// idleGrace is how long a session sits idle with no open PR, its issue on
+// neither Waiting nor Upcoming, before herr-nilsson hears of it: a session waiting on CI or a reply idles a while.
 const idleGrace = 10 * time.Minute
 
 // stallAfter is how long plan work may go with no session working before the
@@ -43,7 +43,8 @@ type prLook struct {
 }
 
 // watchCmd mails herr-nilsson each tab that turned unaccounted, idle, gone,
-// waiting outside Waiting on you or done and outstayed its grace, closes a done
+// waiting outside Waiting on you or done and outstayed its grace, and each
+// Waiting on you item that has nothing open for the user, closes a done
 // session's tab once its PR merged, and raises a stall. Only the board
 // herr-nilsson starts watches (Watch), and only while it has read this machine's tabs.
 func (m *Model) watchCmd() tea.Cmd {
@@ -107,6 +108,37 @@ func (m *Model) watchCmd() tea.Cmd {
 		}
 		w.told[key] = true
 		cmds = append(cmds, m.mailNilsson(text, func(w *watch) { delete(w.told, key) }))
+	}
+	for _, it := range d.Waiting {
+		why, known := m.readiness(it)
+		key := "wait\x00" + it.Machine + "\x00" + it.Tab + "\x00" + it.Text()
+		if !known {
+			seen[key] = true // cannot tell now: keep what was told
+			continue
+		}
+		if why == "" {
+			continue
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if _, ok := w.since[key]; !ok {
+			w.since[key] = now
+		}
+		if now.Sub(w.since[key]) < tabGrace || w.told[key] {
+			continue
+		}
+		where := ""
+		if it.Tab != "" {
+			where = fmt.Sprintf(" (tab %q)", it.Tab)
+			if it.Machine != "" {
+				where = fmt.Sprintf(" (tab %q on %s)", it.Tab, it.Machine)
+			}
+		}
+		w.told[key] = true
+		cmds = append(cmds, m.mailNilsson(fmt.Sprintf("not ready in Waiting on you: %q%s: %s", waitAction(it), where, why),
+			func(w *watch) { delete(w.told, key) }))
 	}
 	for key := range w.since {
 		if !seen[key] {

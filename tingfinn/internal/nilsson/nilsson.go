@@ -83,10 +83,21 @@ type Waiting struct {
 	PR       int       `json:"pr,omitempty"`      // the PR it holds, if any
 	Machine  string    `json:"machine,omitempty"` // herdr machine label; "" = this machine
 	Tab      string    `json:"tab"`               // tab label, without herdr's "[N] " prefix
-	What     string    `json:"what"`
+	What     string    `json:"what"`              // the item in full
+	Action   string    `json:"action,omitempty"`  // what the user does, in a few words; "" = What
+	Urgency  string    `json:"urgency,omitempty"` // "red", "yellow" or "grey" (README.md); anything else = not set
+	Issue    int       `json:"issue,omitempty"`   // the ticket or spec it is tied to
 	Unblocks string    `json:"unblocks"`
 	Since    time.Time `json:"since"`
 	Mail     string    `json:"mail,omitempty"` // the mail that raised it (sender, date, subject), so a stale row is traceable
+}
+
+// Text is the item in full: What, else Action.
+func (w Waiting) Text() string {
+	if strings.TrimSpace(w.What) == "" {
+		return w.Action
+	}
+	return w.What
 }
 
 // Kid is one herdr agent session working in the repo: in the sessions file, an
@@ -159,6 +170,10 @@ func LoadBoard(decisions, sessions string) (Doc, error) {
 	d.Repo = dec.Repo
 	if d.Repo == "" {
 		d.Repo = ses.Repo
+	}
+	for i := range dec.Waiting {
+		// A label copied from herdr's tab bar carries its position.
+		_, dec.Waiting[i].Tab = splitLabel(dec.Waiting[i].Tab)
 	}
 	d.Goal, d.MergeMode, d.Waiting, d.Upcoming, d.Plan, d.Yours = dec.Goal, dec.MergeMode, dec.Waiting, dec.Upcoming, dec.Plan, dec.Yours
 	var n float64

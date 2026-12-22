@@ -894,12 +894,11 @@ message reaching `/herr-nilsson` while you write in its pane would be sent with
 your half-written text. Instead any herdr agent session can claim an inbox
 under its agent name (`skills/pibbi/herr-nilsson/mail.sh claim <name>`):
 herr-nilsson, an implementation session, an adopted session. Code (the merge
-train, wizards, tingfinn) and other sessions send to it with `mail.sh send`. Inside herdr,
+train, tingfinn) and other sessions send to it with `mail.sh send`. Inside herdr,
 the `nilsson-inbox` extension checks every second for mail addressed to this
 pane and hands it to the session as one message: a new turn when idle, a
 follow-up while the agent works. Your editor is never touched. A sender whose
-target has no inbox falls back to `herdr agent prompt`. A wizard agent claims
-`wizard-<slug>`, and its mail waits while a step runs.
+target has no inbox falls back to `herdr agent prompt`.
 
 No model turn polls, and an idle pane is never woken: only mail starts a turn.
 After a compaction, a herr-nilsson pane gets a reminder with its mail to
@@ -1160,8 +1159,8 @@ Every loaded skill — Pibbi's, the repo's and your own — answers to a bare
 the skill's description in autocomplete, that forwards `/name args` to
 `/skill:name args`. So `/code-review` and `/skill:code-review` run the same
 instructions, and a skill the active role drops gets the same note. A name a
-prompt template or another command already holds stays theirs (`/wizard` opens a
-wizard tab; its skill is `/skill:wizard`), and commands are
+prompt template or another command already holds stays theirs (`/wizard` starts a
+wizard in the session; its skill is `/skill:wizard`), and commands are
 not listed in the system prompt, so the short form costs no context.
 
 A prompt template ships in `prompts/` only when Pibbi adds real instructions on

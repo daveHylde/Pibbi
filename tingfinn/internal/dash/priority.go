@@ -175,23 +175,6 @@ func (bd *boardData) prIssues(n int) []int {
 	return nil
 }
 
-// waitIssue is the issue a waiting row is about: the ticket its what leads
-// with, its kid's issue (by the row's tab), else the first issue its PR closes.
-func (bd *boardData) waitIssue(w nilsson.Waiting) int {
-	if _, _, n := splitRefs(w.What); n != 0 {
-		return n
-	}
-	for _, k := range bd.d.Kids {
-		if k.Issue != 0 && (strings.EqualFold(k.Tab, w.Tab) || strings.EqualFold(k.Name, w.Tab)) {
-			return k.Issue
-		}
-	}
-	if is := bd.prIssues(w.PR); len(is) > 0 {
-		return is[0]
-	}
-	return 0
-}
-
 // title is an issue's title on the board: its upcoming item's short, else
 // the forge's.
 func (bd *boardData) title(i *forge.Issue) string {
@@ -262,7 +245,10 @@ func (bd *boardData) line(i *forge.Issue, prefix string) boardLine {
 		l.r.pr, l.r.queued = p.Number, bd.ps.queued[p.Number]
 	}
 	if w, ok := bd.waits[i.Number]; ok {
-		l.mark, l.hint = glyph{"▶", warnSt}, joinNote("with you: "+w, l.hint)
+		if strings.HasPrefix(w, withYou) {
+			l.mark = glyph{"▶", warnSt}
+		}
+		l.hint = joinNote(w, l.hint)
 	}
 	return l
 }
@@ -311,10 +297,13 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 		}
 	}
 	for _, w := range d.Waiting {
-		if n := bd.waitIssue(w); n != 0 {
-			if _, ok := bd.waits[n]; !ok {
-				_, rest, _ := splitRefs(w.What)
-				bd.waits[n] = clean1(rest)
+		if n := waitIssue(d, ps, w); n != 0 {
+			hint := withYou + waitAction(w)
+			if m.notReady(w) != "" {
+				hint = "not ready for you: " + waitAction(w)
+			}
+			if old, ok := bd.waits[n]; !ok || !strings.HasPrefix(old, withYou) && strings.HasPrefix(hint, withYou) {
+				bd.waits[n] = hint
 			}
 		}
 	}

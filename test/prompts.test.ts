@@ -119,7 +119,7 @@ test("herr-nilsson holds tab one of the repo's workspace beside tingfinn; every 
 	assert.match(body, /`herdr pane move \$HERDR_PANE_ID --new-tab --workspace <ws> --label herr-nilsson-<repo> --no-focus`/);
 	assert.match(body, /empty every tab ahead of yours/);
 	assert.match(body, /`herdr tab rename <your tab> herr-nilsson-<repo>`/);
-	assert.match(body, /\*\*The work tab\.\*\* Every other tab but a wizard's is one working session's: a spec session, an implementation session, an adopted session\. Its helpers \(a local env, say\) run as panes split off that tab, never in tabs of their own/);
+	assert.match(body, /\*\*The work tab\.\*\* Every other tab is one working session's: a spec session, an implementation session, an adopted session\. Its helpers \(a local env, say\) run as panes split off that tab, never in tabs of their own/);
 });
 
 test("herr-nilsson researches exploratory questions in its own lane; only implementable tickets and specs reach plan", () => {
@@ -159,9 +159,9 @@ test("herr-nilsson is the user's PA and only orchestrator: sessions report strai
 
 test("herr-nilsson's mail is decide, waiting, stuck and done from sessions, plus spec reports, the dispatcher's, the gate's and unowned train reports", () => {
 	const body = HN();
-	assert.match(body, /From sessions, only `decide:` \(a question with options and a recommendation\), `waiting:` \(something for the user: steps in a wizard tab, a verify round\).*`stuck:` .*and `done:` \(`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …`/);
+	assert.match(body, /From sessions, only `decide:` \(a question with options and a recommendation\), `waiting:` \(something for the user: steps in its tab, a verify round\).*`stuck:` .*and `done:` \(`done: spec #<n>: …` once its PR merged and its tab closed, `done: wizard <slug>: …`/);
 	assert.match(body, /From the dispatcher, a failed start or restart/);
-	assert.match(body, /From tingfinn, a tab's transition \(Roll call\): `unaccounted tab …`, `tab … waits on the user …`, `idle …`, `agent gone …`, `finished …`, and `incident: stalled …`/);
+	assert.match(body, /From tingfinn, a tab's transition \(Roll call\): `unaccounted tab …`, `tab … waits on the user …`, `not ready in Waiting on you …`, `idle …`, `agent gone …`, `finished …`, and `incident: stalled …`/);
 	assert.doesNotMatch(body, /new agent <name> in <tab>/);
 	assert.match(body, /From the ready gate, `decide: merge #N\?`/);
 	assert.match(body, /From the merge train, `merged #N` and `pulled #N` for a PR no session owns: its owner is you/);
@@ -228,8 +228,12 @@ test("to-spec, its tickets and retro notes leave Priority unset", () => {
 
 test("herr-nilsson takes the user through their queue one item at a time and alone pings them", () => {
 	const body = HN();
-	assert.match(body, /## One at a time The user.s queue is the board.s \*\*Waiting on you\*\*, the decisions file.s `waiting`, in the order you keep, top first/);
-	assert.match(body, /\*\*Present only the top item\*\*: what it is, why it matters, your recommendation, and the one action needed/);
+	assert.match(body, /## One at a time The user.s queue is the board.s \*\*Waiting on you\*\*, the decisions file.s `waiting`: a table in the order you keep, most important first/);
+	assert.match(body, /\*\*Only what they can do now\.\*\* [^\n]*List it only once the tab has that question or prompt open/);
+	assert.match(body, /`not ready in Waiting on you: "<action>" …`: the user sees it dimmed, with nothing to do\. Answered already → drop it/);
+	assert.match(body, /\*\*Ranked by blocked work\.\*\* [^\n]*Re-rank the whole list on every change to it/);
+	assert.match(body, /`red` = the user holds up the release or other running work now; `yellow` = holds up something, not urgent; `grey` = holds up nothing/);
+	assert.match(body, /\*\*Present only number 1\*\*, never a lower one: what it is, why it matters, your recommendation, and the one action needed/);
 	assert.match(body, /\*\*Next item\*\* only after that one is resolved or the user says skip or later/);
 	assert.match(body, /\*\*Nothing waits\*\* \(the queue is empty\) → offer the user triage in one ask-user card, once each time the queue empties: one question per item, your recommendation first/);
 	assert.match(body, /The items: needs-triage and ready-for-human issues, and stale ready-for-agent ones \(open, held by no session on the board, and on neither `plan` nor the queue\)/);
@@ -237,7 +241,7 @@ test("herr-nilsson takes the user through their queue one item at a time and alo
 	assert.match(body, /only when the queue goes from empty to non-empty or an executive decision is urgent\. Nobody else pings the user/);
 	assert.match(body, /An answer goes back to the session that raised the item \(`decided: …`\), and the item leaves `waiting` in the same turn/);
 	assert.doesNotMatch(body, /`ask:`|answered:/);
-	assert.match(fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8"), /`tab` is the place to act/);
+	assert.match(fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8"), /`tab`: the place to act/);
 });
 
 test("herr-nilsson starts tingfinn beside it with the merge train and the dispatcher, and no other orchestrator", () => {
@@ -310,8 +314,8 @@ test("herr-nilsson acts on tingfinn's tab transitions: asks the user once to ado
 	const body = HN();
 	assert.match(body, /tingfinn owns the org's live state: every tab of the repo's workspace has an owner and a next action, and it mails you a tab's transition once\. Never poll, list or diff tabs yourself/);
 	assert.match(body, /`unaccounted tab "<label>"…`: a `grill-<slug>` or `research-<slug>` you started → nothing to do\. Otherwise ask the user once \(One at a time\): adopt it, or mark it theirs\. Theirs → add its label to the decisions file's `yours`/);
-	assert.match(body, /`idle <name> …`: mail it what it does next, or add what it waits on to `waiting`/);
-	assert.match(body, /`tab "<label>" waits on the user …`: a wizard tab or a blocked agent no `waiting` row names → add it to `waiting`/);
+	assert.match(body, /`idle <name> …`: mail it what it does next, or add what it waits on to `waiting` when the user can act on it now, else to `upcoming`/);
+	assert.match(body, /`tab "<label>" waits on the user …`: a `you:` tab or a blocked agent no `waiting` row names → add it to `waiting`/);
 	assert.match(body, /`agent gone from tab …`: restart its work or, when it is finished, close the tab/);
 	assert.match(body, /`finished <name> …`: close its tab \(`herdr tab close <tab>`\) once its work is merged or dropped/);
 	assert.match(body, /`incident: stalled …`: act \(unblock a session, or get a plan item's open blockers worked on: the dispatcher starts no blocked item\) or put it in `waiting`; never leave it/);
@@ -372,7 +376,7 @@ test("/implement-spec has no herdr modes, only spec gate, integration branch, re
 	assert.match(body, /A kickoff naming `herr-nilsson-<repo>` as your report target \(`started by the dispatcher for herr-nilsson-<repo>`, or herr-nilsson's own\) makes you its implementation session for this spec/);
 	assert.match(body, /First read the standing orders file the kickoff names, if it exists: its rules bind you\. Then claim your inbox: `<mail> claim <your name>`, with `<mail>` the kickoff's absolute `mail\.sh` and `<your name>` your herdr agent name \(`spec<n>-owner`\)/);
 	assert.match(body, /You mail herr-nilsson only `decide:`, `waiting:`, `stuck:` and `done:`, as `<mail> send herr-nilsson-<repo> 'from <your name>: …'`: `decide: …` with the options and your recommendation, in place of every question the skill would put to the user, open decisions included/);
-	assert.match(body, /Never ask the user and never notify them: no ask card/);
+	assert.match(body, /Never ask the user and never notify them, no ask card, except in a wizard you run with them/);
 	assert.match(body, /Ticket subagents bring their questions back to you in their result; answer what is within the spec, pass the rest up/);
 	// Jobbi's check:fast fails a RESUME.md with no ticket line under `## State`.
 	assert.match(body, /Where the repo's check asks for it, a `## State` section with one line per ticket, e\.g\. `- In progress: #<t> \(tests written\)`/);
@@ -404,25 +408,26 @@ test("/implement-spec's session owns its PR: it runs the ready gate, waits on de
 	assert.match(body, /`held` \(exit 5\) → the standing orders hold a path it touches\. Mail herr-nilsson `waiting: PR #<pr> is held: <reason>`/);
 	assert.match(body, /`from merge-train \(<repo>\): pulled #<pr>: <reason>` → the branch is yours again: fix the reason, wait for CI, run the gate again/);
 	assert.match(body, /`from merge-train \(<repo>\): merged #<pr>` → `wt remove -D` every worktree of the spec .*mail herr-nilsson `done: spec #<n>: <what shipped, in two lines; PR #<pr>; anything left>`, then close your work tab last, `herdr tab close <your tab>`: it ends you/);
-	// The local env sits in a pane of the session's own tab, beside it, never below it (Jobbi retro 2026-12-21, #357); a wizard has its own tab.
-	assert.match(body, /\*\*Verify round\.\*\* When the gate says `verify`, the user checks the PR before it merges: its local env in panes split off your own tab, never in tabs of their own, its checks in the wizard's tab/);
-	assert.match(body, /\*\*User steps\.\*\* A step only the user can do .*? becomes a wizard in a tab of its own, which `wizard_start` opens/);
+	// The local env sits in a pane of the session's own tab, beside it, never below it (Jobbi retro 2026-12-21, #357); a wizard runs in the session (#406).
+	assert.match(body, /\*\*Verify round\.\*\* When the gate says `verify`, the user checks the PR before it merges: its local env in panes split off your own tab, never in tabs of their own, its checks in a wizard you run in your own session/);
+	assert.match(body, /\*\*User steps\.\*\* A step only the user can do .*? becomes a wizard you run with them in your own session/);
 	assert.doesNotMatch(body, /herdr tab create|herdr pane run|from wizard |exit 129|\.wizards|write_env|bash -n/);
 	assert.match(body, /herdr pane split \$HERDR_PANE_ID --direction right /);
 	assert.doesNotMatch(body, /--direction down/);
-	// What the verify wizard is asked for, and how its verdict comes back: wizard_done's outcome, in the done: mail.
-	assert.match(body, /Call `wizard_start` with goal `verify spec <n>`, .*?, caller `<your name>`/);
-	assert.match(body, /Run no `wizard_run` human step and set no step failed: both start the fix flow, and a check that does not match is a reason to reject/);
+	// The verify wizard's goal, and its verdict: wizard_done's outcome.
+	assert.match(body, /Call `wizard_start` with goal `verify spec <n>` and the brief file's text plus the URLs/);
+	assert.match(body, /Set no step failed: that starts the fix flow, and a check that does not match is a reason to reject/);
 	assert.match(body, /The last step asks the user to approve or reject with notes\. Call `wizard_done` with the outcome `verdict: approve` or `verdict: reject: <their notes, on one line>`/);
-	assert.match(body, /`done: wizard <slug>: <outcome>\. State: <dir>`/);
 	assert.match(body, /`verdict: approve` → remove `needs-human` from the spec issue and the PR .*?run `<gate> --approved <change> <pr>` with the round's own id \(the approval is the merge-mode yes, not a yes past a hold; the gate keeps it, .*?exit 2 → fix the error it prints and run the same command again before anything else\).*?The gate says `verify` instead → the PR is not what they checked: keep the brief, stop the env and remove its worktree the same way, then start a fresh round from the new head/);
 	assert.match(body, /`verdict: reject: <reason>` → the label stays; the reason is fix work/);
-	assert.match(body, /\*\*No verdict\*\* \(an outcome that names neither, `aborted: wizard <slug> at step <id>…`, /);
-	assert.match(body, /<mail> send herr-nilsson-<repo> 'from <your name>: waiting: verify spec #<n> in tab wizard:<slug>, <k> checks'/);
-	assert.match(body, /<mail> send herr-nilsson-<repo> 'from <your name>: waiting: <k> steps in tab wizard:<slug>: <each step and what it unblocks>'/);
+	assert.match(body, /\*\*No verdict\*\* \(the user stopped it\) → the env stays up/);
+	assert.match(body, /<mail> send herr-nilsson-<repo> 'from <your name>: waiting: verify spec #<n> in tab <your tab's label>, <k> checks'/);
+	assert.match(body, /<mail> send herr-nilsson-<repo> 'from <your name>: waiting: <k> steps in tab <your tab's label>: <each step and what it unblocks>'/);
 	assert.match(body, /mail herr-nilsson `done: wizard <slug>: <what it unblocked>`/);
-	// An aborted wizard is resumable: the session says so and leaves its tab alone.
-	assert.match(body, /`aborted: wizard <slug> at step <id>…`\*\* → the user stopped it, not finished: .*?\/wizard resume <slug>.*?never type into it, close it or start a second wizard for the same steps/);
+	// The session in charge acts on a failure unasked, and a stopped or orphaned wizard goes on from its saved plan (#402).
+	assert.match(body, /You are in charge of it until it is done: first check every assumption you can without the user .*?Never hand them a bare script/);
+	assert.match(body, /\*\*A step fails\*\* → act on it unasked/);
+	assert.match(body, /\*\*The user stops it\*\*, not finished → .*?`wizard_start` with `resume: <slug>`.*?\*\*Taking over from a session that ended\*\*/);
 });
 
 test("no prompt wrapper refers to a step of Matt's skill by number", () => {
@@ -431,7 +436,7 @@ test("no prompt wrapper refers to a step of Matt's skill by number", () => {
 	}
 });
 
-test("a spec the user verifies gets a verify wizard, and herr-nilsson takes the user to its tab; any spec can be flagged needs-human", () => {
+test("a spec the user verifies gets a verify wizard, and herr-nilsson takes the user to the session's tab; any spec can be flagged needs-human", () => {
 	const spec = prompts().get("implement-spec")!.body.replace(/\s+/g, " ");
 	assert.match(spec, /When the kickoff says `write a verify wizard`, or the spec issue is labelled `needs-human`: label the spec PR `needs-human` too/);
 	assert.match(spec, /one step per acceptance criterion, from the spec, the tickets and the diff, nothing invented: .*?visual checks first/);

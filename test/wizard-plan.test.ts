@@ -3,10 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { applyOp, newPlan, readPlan, renderPlan, runningStep, slugify, stateDir, writePlan, type Plan, type StepInput } from "../extensions/wizard/plan.ts";
-import { watchPlan } from "../extensions/wizard/view.ts";
-import { viewCommand } from "../extensions/wizard/index.ts";
 import { fakeStep } from "./fake-step.ts";
 import { tmpDir } from "./sandbox.ts";
 
@@ -91,6 +88,8 @@ test("render: a draft shows every step and that it awaits approval", () => {
 
 test("render: progress, markers and the current step's why, verify and risk", () => {
 	let plan = approved();
+	assert.throws(() => applyOp(plan, { op: "status", id: "1", status: "done" }), /step 1 is not running/);
+	plan = applyOp(plan, { op: "status", id: "1", status: "running" });
 	plan = applyOp(plan, { op: "status", id: "1", status: "done" });
 	plan = applyOp(plan, { op: "status", id: "2", status: "running" });
 	assert.equal(
@@ -126,37 +125,6 @@ test("render: the next pending step is current when none runs; failed, skipped a
 	const finished = ["1b", "1", "1a", "3"].reduce(run, plan);
 	assert.doesNotMatch(renderPlan(finished), /why:/);
 	assert.match(renderPlan(finished), /Progress: 4\/5/);
-});
-
-test("the viewer redraws whenever the plan file changes", async () => {
-	const file = join(tmpDir("wizard-view-"), "plan.json");
-	const drawn: string[] = [];
-	const stop = watchPlan(file, (text) => drawn.push(text), 10);
-	const wait = () => new Promise((r) => setTimeout(r, 60));
-	await wait();
-	assert.match(drawn.at(-1)!, /Waiting for the wizard agent/);
-	writePlan(file, drafted());
-	await wait();
-	assert.match(drawn.at(-1)!, /DRAFT/);
-	const count = drawn.length;
-	await wait();
-	assert.equal(drawn.length, count, "an unchanged plan is not redrawn");
-	writePlan(file, approved());
-	await wait();
-	assert.match(drawn.at(-1)!, /Progress: 0\/3/);
-	writeFileSync(file, "{ torn");
-	await wait();
-	assert.match(drawn.at(-1)!, /Progress: 0\/3/, "an unreadable plan keeps the last view");
-	stop();
-});
-
-test("the viewer command prints the plan once with --once", () => {
-	const file = join(tmpDir("wizard-view-"), "plan.json");
-	writePlan(file, drafted());
-	const view = fileURLToPath(new URL("../extensions/wizard/view.ts", import.meta.url));
-	const out = execFileSync(process.execPath, ["--no-warnings", "--experimental-strip-types", view, file, "--once"], { encoding: "utf8" });
-	assert.match(out, /Goal: Retire wg0/);
-	assert.equal(readFileSync(file, "utf8").includes("Retire wg0"), true);
 });
 
 const failedAt = (id: string, plan = approved()) => applyOp(applyOp(plan, { op: "status", id, status: "running" }), { op: "status", id, status: "failed" });
@@ -217,10 +185,4 @@ test("a live pid that is not this wizard's step helper does not count as a runni
 		assert.equal(runningStep(dir), expected);
 		child.kill();
 	}
-});
-
-test("the plan pane runs its view through pi's own binary, which takes no node flags, or through node", () => {
-	const pi = viewCommand("/s/it's/plan.json", "/usr/lib/pi-coding-agent/pi", true);
-	assert.match(pi, /^BUN_BE_BUN=1 '\/usr\/lib\/pi-coding-agent\/pi' '[^']+\/extensions\/wizard\/view\.ts' '\/s\/it'\\''s\/plan\.json'$/);
-	assert.match(viewCommand("/s/plan.json", "/usr/bin/node", false), /^'\/usr\/bin\/node' --no-warnings --experimental-strip-types '[^']+view\.ts' '\/s\/plan\.json'$/);
 });
