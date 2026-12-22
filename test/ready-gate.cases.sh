@@ -382,3 +382,47 @@ test_a_hold_it_cannot_read_a_path_from_holds_every_pr() {
   run_gate 12
   [ "$CODE" = 2 ] || fail "unreadable orders let #12 through ($CODE): $OUT"
 }
+
+test_an_approval_stops_at_a_hold_and_queues_once_it_is_lifted() {
+  setup_gate
+  hold "- hold: infra/** no applies"
+  echo infra/a.tf >"$T/gh/files-12.txt"
+  for m in none safe-only; do
+    mode $m
+    run_gate --approved 12
+    [ "$CODE" = 5 ] || fail "an approval passed a hold under $m ($CODE): $OUT"
+    [[ $OUT == "held #12: hold: infra/** no applies; its approval is kept, "* ]] || fail "stdout: $OUT"
+  done
+  queued && fail "queued a held PR"
+  run_gate 12
+  [ "$CODE" = 5 ] || fail "a kept approval passed a hold ($CODE): $OUT"
+  hold
+  run_gate 12
+  [ "$CODE" = 0 ] && queued || fail "not queued once the hold was lifted ($CODE): $OUT"
+  [ -z "$(inbox)" ] || fail "asked again: $(inbox)"
+  run_gate 12
+  [ "$CODE" = 3 ] || fail "the approval outlived the queue ($CODE): $OUT"
+}
+
+test_an_approval_waits_for_a_red_pr_and_ends_with_a_new_verify_round() {
+  setup_gate
+  mode none
+  threads false
+  run_gate --approved 12
+  [ "$CODE" = 1 ] || fail "exit $CODE, not 1: $OUT"
+  ready_pr 12 spec/7-thing needs-human
+  run_gate 12
+  [ "$CODE" = 4 ] || fail "an approval passed needs-human ($CODE): $OUT"
+  ready_pr 12
+  run_gate 12
+  [ "$CODE" = 3 ] || fail "the old approval survived a new verify round ($CODE): $OUT"
+}
+
+test_an_approval_that_cannot_be_recorded_exits_2() {
+  setup_gate
+  : >"$T/state/merge-train"
+  run_gate --approved 12
+  [ "$CODE" = 2 ] && [[ $OUT == *"cannot record #12's approval"* ]] || fail "exit $CODE: $OUT"
+  queued && fail "queued it anyway"
+  true
+}

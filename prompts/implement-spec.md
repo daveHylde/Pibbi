@@ -38,7 +38,7 @@ Pibbi adds:
      ```
 
   3. **`done: wizard <slug>: <outcome>. State: <dir>`** in your inbox:
-     - `verdict: approve` → remove `needs-human` from the spec issue and the PR (`gh issue edit <n> --remove-label needs-human`, `gh pr edit <pr> --remove-label needs-human`), run `<gate> --yes <pr>` (the approval is the merge-mode yes), stop the env with the repo's `stop-local` skill and close its pane, `wt remove -D verify-<n>`, delete the brief file, and mail herr-nilsson `done: verify spec #<n>: approved`.
+     - `verdict: approve` → remove `needs-human` from the spec issue and the PR (`gh issue edit <n> --remove-label needs-human`, `gh pr edit <pr> --remove-label needs-human`), run `<gate> --approved <pr>` (the approval is the merge-mode yes, not a yes past a hold; on `held` the gate keeps it, so the PR needs no second verify round), stop the env with the repo's `stop-local` skill and close its pane, `wt remove -D verify-<n>`, delete the brief file, and mail herr-nilsson `done: verify spec #<n>: approved`.
      - `verdict: reject: <reason>` → the label stays; the reason is fix work: mail herr-nilsson `done: verify spec #<n>: rejected, fixing: <reason>`, fix, update the brief, and run the gate again: its `verify` starts a fresh round, the env refreshed from the new head.
      - **No verdict** (an outcome that names neither, `aborted: wizard <slug> at step <id>…`, or herr-nilsson's `decided: tab wizard:<slug> is gone`) → the Wizard tab again, a fresh one, the env still up.
 - **User steps.** A step only the user can do (a secret, a dashboard setting, an approval) becomes a wizard in a tab of its own, which `wizard_start` opens:

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Ready gate: decides what happens to a PR its author reports ready, without a model.
-#   ready-gate.sh [--yes] <pr>
+#   ready-gate.sh [--yes | --approved] <pr>
 # Run from the repo's checkout. --yes is the user's override of the merge mode and of a hold (tingfinn's `e`); it never passes
-# needs-human or a PR that is not ready. One stdout line, its first word the outcome, and an exit code:
+# needs-human or a PR that is not ready. --approved is the user's approval in a verify round: it answers the merge mode's
+# question, never a hold, and is kept in the train's state dir until the PR is queued or needs a new verify round. One stdout line, its first word the outcome, and an exit code:
 #   0 queued #N      CI green, no unresolved thread, the mode allows it: `gh pr merge <N> --squash --auto` ran
 #   1 not-ready #N   lists the failing, pending or missing CI runs (ci-green.sh) and the unresolved thread count
 #   3 decide #N      mailed herr-nilsson-<repo> `decide: merge #N? …`: mode none, or safe-only and a risky path
@@ -20,11 +21,12 @@ set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mail="$here/../herr-nilsson/mail.sh"
 
-usage() { echo "usage: ready-gate.sh [--yes] <pr>" >&2; exit 2; }
-yes=0 pr=""
+usage() { echo "usage: ready-gate.sh [--yes | --approved] <pr>" >&2; exit 2; }
+yes=0 approved=0 pr=""
 while [ $# -gt 0 ]; do
   case $1 in
     --yes) yes=1 ;;
+    --approved) approved=1 ;;
     [0-9]*) [ -z "$pr" ] || usage; pr=$1 ;;
     *) usage ;;
   esac
@@ -84,6 +86,15 @@ trap 'rm -f "$errors"' EXIT
 view=$(gh pr view "$pr" --json title,url,headRefName,labels,closingIssuesReferences,changedFiles 2>"$errors") ||
   { cat "$errors" >&2; echo "cannot read #$pr" >&2; exit 2; }
 
+# The approval outlives this run: a red check or a hold may keep the PR off the queue for now.
+state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
+approval=$state/approved-$pr
+if [ $approved = 1 ]; then
+  { mkdir -p "$state" && : >"$approval"; } || { echo "cannot record #$pr's approval" >&2; exit 2; }
+elif [ -e "$approval" ]; then
+  approved=1
+fi
+
 # Ready: CI green (ci-green.sh's rule) and no unresolved review thread.
 missing=()
 ci=$("$here/ci-green.sh" "$pr" 2>&1)
@@ -111,6 +122,7 @@ for n in $issues; do
   grep -qx needs-human <<<"$labels" && flagged="${flagged:+$flagged, }issue #$n"
 done
 if [ -n "$flagged" ]; then
+  rm -f "$approval"
   echo "verify #$pr: needs-human on $flagged; run your verify round, nothing was queued"
   exit 4
 fi
@@ -122,14 +134,16 @@ if [ $yes = 0 ] && [ -e "$board.orders.md" ]; then
   [ -z "$holds" ] || files_of
   while read -r hold; do
     if [ -n "$hold" ] && held_by "${hold#hold:}" "$files"; then
-      echo "held #$pr: $hold; nothing was queued"
+      kept=""
+      [ $approved = 0 ] || kept="its approval is kept, "
+      echo "held #$pr: $hold; ${kept}nothing was queued"
       exit 5
     fi
   done <<<"$holds"
 fi
 mode=$(jq -r '.merge_mode.mode // "none"' "$decisions" 2>/dev/null) || mode=none
 ask=""
-if [ $yes = 0 ]; then
+if [ $yes = 0 ] && [ $approved = 0 ]; then
   case $mode in
     all) ;;
     safe-only)
@@ -152,6 +166,6 @@ fi
 
 gh pr merge "$pr" --squash --auto >/dev/null || { echo "gh pr merge $pr --squash --auto failed" >&2; exit 2; }
 # A green PR can merge before the train's next poll: this marker makes the train track it, and so report the merge.
-state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
 { mkdir -p "$state" && : >"$state/queued-$pr"; } || echo "cannot tell the merge train about #$pr: its merge may go unreported" >&2
+rm -f "$approval"
 echo "queued #$pr: auto-merge on; the merge train lands it"
