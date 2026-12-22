@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -309,8 +310,9 @@ func TestWaitingDetailAndBareTicket(t *testing.T) {
 
 func TestWaitingSnapshotMarksUnranked(t *testing.T) {
 	m, _ := waitTest(t, 160, false)
-	m.ov.doc.Waiting = nil
-	m.ovRebuild()
+	if err := os.WriteFile(m.ov.decisions, []byte(`{"version":1,"repo":"o/r"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if s := m.Snapshot(); !strings.Contains(s, "– run the wizard · unranked: live from herdr, not on the decisions file yet · tab [3] wizard: #2969 prod PG roles") {
 		t.Errorf("snapshot:\n%s", s)
 	}
