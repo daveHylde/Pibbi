@@ -1,0 +1,354 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { addMark, dropMark, type Issue, main, orderWork, readMarks, type WorkInput } from "../scripts/work-order.ts";
+import { tmpDir } from "./sandbox.ts";
+
+const REPO = "o/r";
+const NOW = new Date("2026-12-22T12:00:00Z");
+const day = (d: number) => `2026-12-${String(d).padStart(2, "0")}T08:00:00Z`;
+
+/** An open issue of o/r, ready for an agent, opened on 1 December unless said otherwise. */
+function issue(number: number, over: Partial<Issue> = {}): Issue {
+	return { number, title: `issue ${number}`, labels: ["ready-for-agent"], createdAt: day(1), priority: null, parent: null, blockedBy: [], started: false, ...over };
+}
+/** The parent field of a ticket under the open, ready-for-agent spec `number`. */
+const under = (number: number, over: Partial<NonNullable<Issue["parent"]>> = {}): Issue["parent"] => ({
+	repo: REPO,
+	number,
+	open: true,
+	labels: ["ready-for-agent"],
+	priority: null,
+	...over,
+});
+const by = (...numbers: number[]) => numbers.map((number) => ({ repo: REPO, number }));
+
+const order = (issues: Issue[], over: Partial<WorkInput> = {}) => orderWork({ repo: REPO, priorityField: true, issues, marks: [], holds: [], pause: null, now: NOW, ...over });
+const inLine = (issues: Issue[], over: Partial<WorkInput> = {}) => order(issues, over).order.map((i) => i.number);
+
+test("a Low ticket blocking an Urgent spec stands with the Urgent work, also through another ticket", () => {
+	const issues = [
+		issue(1, { priority: "High" }),
+		issue(2, { priority: "Low" }),
+		issue(3, { priority: "Low", blockedBy: by(2) }),
+		issue(4, { priority: "Urgent", blockedBy: by(3) }),
+	];
+	const result = order(issues);
+	assert.deepEqual(result.order.map((i) => [i.number, i.priority]), [[2, "Urgent"], [1, "High"]]);
+	assert.match(result.order[0].reason, /^Urgent \(from #4\)/);
+});
+
+test("a blocker inside another spec lifts that whole spec and the blockers of its other tickets", () => {
+	const issues = [
+		issue(1, { priority: "Urgent", blockedBy: by(11) }),
+		issue(10, { priority: "Low" }),
+		issue(11, { parent: under(10) }),
+		issue(12, { parent: under(10), blockedBy: by(20) }),
+		issue(20, { priority: "Low" }),
+		issue(30, { priority: "High" }),
+	];
+	const result = order(issues);
+	assert.deepEqual(result.order.map((i) => [i.number, i.priority]), [[10, "Urgent"], [20, "Urgent"], [30, "High"]]);
+});
+
+test("a ticket gets the highest of its own, its parent's and its blocked work's Priority", () => {
+	// Tickets under a parent that is no spec (not ready, not started), so each is listed itself.
+	const umbrella = (priority: Issue["priority"]) => under(9, { labels: ["needs-triage"], priority });
+	const issues = [
+		issue(9, { labels: ["needs-triage"], priority: "High" }),
+		issue(1, { priority: "Low", parent: umbrella("High") }),
+		issue(2, { priority: "Urgent", parent: umbrella("High") }),
+		issue(3, { priority: "Low", parent: umbrella("High") }),
+		issue(4, { priority: "Urgent", blockedBy: by(3) }),
+		// A closed parent still hands down its Priority.
+		issue(5, { parent: under(99, { open: false, priority: "Medium" }) }),
+	];
+	const result = order(issues);
+	assert.deepEqual(Object.fromEntries(result.order.map((i) => [i.number, i.priority])), { 1: "High", 2: "Urgent", 3: "Urgent", 5: "Medium" });
+});
+
+test("a ticket whose parent is a spec is not listed by itself; a parent that is no spec hides nothing", () => {
+	const issues = [
+		issue(10, { priority: "High" }),
+		issue(11, { parent: under(10) }),
+		issue(12, { parent: under(10), labels: ["ready-for-agent", "on-hold"] }),
+		// Started, so still a spec without the label.
+		issue(20, { labels: ["needs-info"], priority: "High", started: true }),
+		issue(21, { parent: under(20, { labels: ["needs-info"] }), priority: "High" }),
+		issue(30, { labels: ["needs-triage"] }),
+		issue(31, { parent: under(30, { labels: ["needs-triage"] }), priority: "Low" }),
+		// A ticket of another repo's spec belongs to that spec.
+		issue(40, { parent: { repo: "o/other", number: 1, open: true, labels: ["ready-for-agent"], priority: "Urgent" } }),
+	];
+	const result = order(issues);
+	assert.deepEqual(result.order.map((i) => i.number), [10, 31]);
+	assert.deepEqual(result.waiting, []);
+});
+
+test("within a Priority: started before new, then what unblocks most, then oldest", () => {
+	const issues = [
+		issue(1, { priority: "High", createdAt: day(2) }),
+		issue(2, { priority: "High", createdAt: day(1) }),
+		issue(3, { priority: "High", createdAt: day(5) }),
+		issue(4, { priority: "High", createdAt: day(9), started: true }),
+		// #3 unblocks two, the second through the first; neither is ready for an agent.
+		issue(5, { labels: [], blockedBy: by(3) }),
+		issue(6, { labels: [], blockedBy: by(5) }),
+	];
+	const result = order(issues);
+	assert.deepEqual(result.order.map((i) => i.number), [4, 3, 2, 1]);
+	assert.equal(result.order[0].reason, "High · started · opened 13 days ago");
+	assert.equal(result.order[1].reason, "High · unblocks 2 · opened 17 days ago");
+});
+
+test("a spec unblocks what its tickets unblock, not its own tickets", () => {
+	const issues = [
+		issue(10, { priority: "Low", createdAt: day(5) }),
+		issue(11, { parent: under(10) }),
+		issue(12, { parent: under(10), blockedBy: by(11) }),
+		issue(13, { labels: [], blockedBy: by(12) }),
+		issue(2, { priority: "Low", createdAt: day(1) }),
+	];
+	const result = order(issues);
+	assert.deepEqual(result.order.map((i) => [i.number, i.unblocks]), [[10, 1], [2, 0]]);
+});
+
+test("labelled on-hold, blocked, held, paused or without a Priority: waiting, with the reason", () => {
+	const issues = [
+		issue(1, { priority: "Low", labels: ["ready-for-agent", "on-hold"] }),
+		issue(2, { priority: "Low", blockedBy: [...by(9), { repo: "o/other", number: 3 }] }),
+		issue(3),
+		issue(4, { priority: "Low" }),
+		issue(5, { priority: "Low" }),
+		issue(6, { labels: ["needs-triage"] }),
+		issue(9, { labels: ["ready-for-human"] }),
+	];
+	const holds = [{ issue: 4, why: "not before January" }];
+	const result = order(issues, { holds });
+	assert.deepEqual(result.order.map((i) => i.number), [5]);
+	assert.deepEqual(Object.fromEntries(result.waiting.map((i) => [i.number, i.reason])), {
+		1: "labelled on-hold",
+		2: "blocked by #9, o/other#3",
+		3: "no Priority",
+		4: "held by the standing orders: not before January",
+	});
+
+	const paused = order(issues, { holds, pause: "moving house" });
+	assert.deepEqual(paused.order, []);
+	assert.equal(paused.waiting.find((i) => i.number === 5)?.reason, "paused: moving house");
+	assert.equal(paused.waiting.find((i) => i.number === 3)?.reason, "paused: moving house; no Priority");
+});
+
+test("a repo without a Priority field needs no Priority", () => {
+	const result = order([issue(2, { createdAt: day(3) }), issue(1, { createdAt: day(2) })], { priorityField: false });
+	assert.deepEqual(result.order.map((i) => [i.number, i.priority, i.reason]), [
+		[1, null, "opened 20 days ago"],
+		[2, null, "opened 19 days ago"],
+	]);
+});
+
+test("an item marked next stands first, the latest mark first, and never passes a blocker, hold or pause", () => {
+	const issues = [
+		issue(1, { priority: "Urgent" }),
+		issue(2, { priority: "Low" }),
+		issue(3, { priority: "Low" }),
+		issue(4, { priority: "Low", blockedBy: by(1) }),
+		issue(5, { priority: "Low", labels: ["ready-for-agent", "on-hold"] }),
+		issue(6, { priority: "Low" }),
+	];
+	const mark = (n: number, hour: number, repo = REPO) => ({ repo, issue: n, at: `2026-12-22T0${hour}:00:00Z` });
+	const marks = [mark(2, 1), mark(3, 2), mark(4, 3), mark(5, 4), mark(6, 5), mark(1, 6, "o/other")];
+	const result = order(issues, { marks, holds: [{ issue: 6, why: "no" }] });
+	assert.deepEqual(result.order.map((i) => i.number), [3, 2, 1]);
+	assert.match(result.order[0].reason, /^next \(marked 2026-12-22T02:00:00Z\) · Low/);
+	// The mark lifts nothing: #1 is Urgent by itself, and #4 stays waiting.
+	assert.deepEqual(result.waiting.map((i) => i.number), [6, 5, 4]);
+	assert.deepEqual(order(issues, { marks, pause: "x" }).order, []);
+});
+
+test("dependencies in a circle are named, their items wait, and the rest is ordered", () => {
+	const issues = [
+		issue(1, { priority: "Low", blockedBy: by(3) }),
+		issue(2, { priority: "Urgent", blockedBy: by(1) }),
+		issue(3, { priority: "Low", blockedBy: by(2) }),
+		issue(4, { priority: "Low" }),
+		issue(5, { priority: "Low", blockedBy: by(1) }),
+	];
+	const result = order(issues);
+	assert.deepEqual(result.circles, [[1, 2, 3]]);
+	assert.deepEqual(result.order.map((i) => i.number), [4]);
+	assert.equal(result.waiting.find((i) => i.number === 1)?.reason, "blocked by #3; in a dependency circle: #1, #2, #3");
+	assert.equal(result.waiting.find((i) => i.number === 5)?.reason, "blocked by #1");
+});
+
+test("a circle that closes through a spec and its own ticket is one too", () => {
+	// Ticket 11 is built by spec 10, which waits for 20, which waits for 11.
+	const issues = [issue(10, { priority: "Low", blockedBy: by(20) }), issue(11, { parent: under(10) }), issue(20, { priority: "Low", blockedBy: by(11) })];
+	const result = order(issues);
+	assert.deepEqual(result.circles, [[10, 11, 20]]);
+	assert.deepEqual(result.order, []);
+});
+
+// The command: `gh` faked on PATH, answering in the shape GitHub does; marks and standing orders in a temp home.
+const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../scripts/work-order.ts");
+
+const list = <T>(nodes: T[], totalCount = nodes.length) => ({ totalCount, nodes });
+const labels = (...names: string[]) => list(names.map((name) => ({ name })));
+const prio = (name?: string) => list(name ? [{}, { name, field: { name: "Priority" } }] : [{}]);
+type Node = Record<string, unknown>;
+const node = (number: number, over: Node = {}): Node => ({
+	number,
+	title: `issue ${number}`,
+	createdAt: day(1),
+	labels: labels("ready-for-agent"),
+	issueFieldValues: prio("Low"),
+	parent: null,
+	blockedBy: list([]),
+	...over,
+});
+const blocker = (number: number, state = "OPEN") => ({ number, state, repository: { nameWithOwner: "O/R" } });
+const issuePage = (nodes: Node[], hasNextPage = false, fields = [{}, { name: "Priority" }]) => ({
+	data: { repository: { nameWithOwner: "O/R", issueFields: { nodes: fields }, issues: { pageInfo: { hasNextPage, endCursor: "c" }, nodes } } },
+});
+const branch = (name: string, all: number, open: number) => ({ name, all: { totalCount: all }, open: { totalCount: open } });
+const branchPage = (nodes: unknown[]) => ({ data: { repository: { refs: { pageInfo: { hasNextPage: false, endCursor: null }, nodes } } } });
+
+function fake(issues: unknown, branches: unknown = [branchPage([])]) {
+	const dir = tmpDir("work-order-");
+	const bin = path.join(dir, "bin");
+	const checkout = path.join(dir, "checkout");
+	const agent = path.join(dir, "agent");
+	for (const d of [bin, checkout, path.join(agent, "herr-nilsson")]) fs.mkdirSync(d, { recursive: true });
+	spawnSync("git", ["init", "-q"], { cwd: checkout });
+	spawnSync("git", ["remote", "add", "origin", "git@github.com:O/R.git"], { cwd: checkout });
+	fs.writeFileSync(path.join(dir, "issues.json"), JSON.stringify(issues));
+	fs.writeFileSync(path.join(dir, "branches.json"), JSON.stringify(branches));
+	fs.writeFileSync(
+		path.join(bin, "gh"),
+		`#!/usr/bin/env bash
+printf '%s\\n' "$*" >>"${dir}/gh.log"
+[ -f "${dir}/fail" ] && { echo "gh: HTTP 502" >&2; cat "${dir}/issues.json"; exit 1; }
+case "$*" in *"refs("*) cat "${dir}/branches.json" ;; *) cat "${dir}/issues.json" ;; esac
+`,
+		{ mode: 0o755 },
+	);
+	const state = path.join(dir, "state");
+	const run = (...args: string[]) => {
+		const r = spawnSync("node", ["--experimental-strip-types", SCRIPT, ...args], {
+			cwd: checkout,
+			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: state, PI_CODING_AGENT_DIR: agent },
+			encoding: "utf8",
+		});
+		return { code: r.status, out: r.stdout, err: r.stderr };
+	};
+	const orders = (text: string) => fs.writeFileSync(path.join(agent, "herr-nilsson", "O_R.orders.md"), text);
+	return { dir, state, run, orders };
+}
+
+test("the command reads GitHub and prints the order with each reason, also with --json", () => {
+	const { dir, run, orders } = fake(
+		[
+			issuePage(
+				[
+					node(1, { issueFieldValues: prio("High") }),
+					node(2),
+					node(3, { issueFieldValues: prio("Urgent"), blockedBy: list([blocker(2), blocker(8, "CLOSED")]) }),
+				],
+				true,
+			),
+			issuePage([
+				node(4, { issueFieldValues: prio(), parent: { number: 5, state: "OPEN", repository: { nameWithOwner: "O/R" }, labels: labels(), issueFieldValues: prio() } }),
+				node(5, { labels: labels("needs-info"), issueFieldValues: prio("Medium") }),
+				node(6, { labels: labels("ready-for-agent", "on-hold") }),
+				node(7, { createdAt: day(2) }),
+				node(9, { createdAt: day(3) }),
+			]),
+		],
+		// #5 is started through its open PR's branch, so #4 is its ticket; #7's branch has no PR yet; #9's PR was merged.
+		[branchPage([branch("spec/5-five", 2, 1), branch("spec/7-seven", 0, 0), branch("spec/9-nine", 1, 0), branch("spec/notes", 0, 0)])],
+	);
+	orders("- rule: x\n- hold-spec: #1 waits for David\n");
+	const json = run("--json");
+	assert.equal(json.code, 0, json.err);
+	const result = JSON.parse(json.out);
+	assert.equal(result.repo, "O/R");
+	assert.deepEqual(result.order.map((i: { number: number }) => i.number), [2, 7, 9]);
+	assert.deepEqual(result.waiting.map((i: { number: number; reason: string }) => [i.number, i.reason]), [
+		[3, "blocked by #2"],
+		[1, "held by the standing orders: waits for David"],
+		[6, "labelled on-hold"],
+	]);
+	const text = run("order", "--repo", "O/R");
+	assert.equal(text.code, 0, text.err);
+	assert.match(text.out, /^Order of O\/R\n 1\. #2 issue 2 — Urgent \(from #3\) · unblocks 1 · opened /);
+	assert.match(text.out, /\nWaiting\n {2}#3 issue 3 — blocked by #2\n/);
+	const log = fs.readFileSync(path.join(dir, "gh.log"), "utf8");
+	assert.match(log, /--paginate --slurp/);
+	assert.doesNotMatch(log, /mutation/);
+});
+
+test("a repo without the field needs none, a pause line holds all, and circles are printed", () => {
+	const nodes = [node(1, { issueFieldValues: prio(), blockedBy: list([blocker(2)]) }), node(2, { issueFieldValues: prio(), blockedBy: list([blocker(1)]) }), node(3, { issueFieldValues: prio() })];
+	const { run, orders } = fake([issuePage(nodes, false, [])]);
+	const free = run();
+	assert.equal(free.code, 0, free.err);
+	assert.match(free.out, / 1\. #3 /);
+	assert.match(free.out, /\nDependency circles\n {2}#1, #2\n/);
+	orders("- pause: moving\n");
+	assert.match(run().out, /#3 issue 3 — paused: moving\n/);
+});
+
+test("a read from GitHub that fails or is partial exits non-zero and prints no order", () => {
+	const whole = [issuePage([node(1)])];
+	const failed = fake(whole);
+	fs.writeFileSync(path.join(failed.dir, "fail"), "");
+	const cases: [string, ReturnType<typeof fake>, RegExp][] = [
+		["gh fails", failed, /HTTP 502/],
+		["errors beside data", fake([{ ...issuePage([node(1)]), errors: [{ message: "timed out" }] }]), /timed out/],
+		["a page missing", fake([issuePage([node(1)], true)]), /partial/],
+		["a list cut short", fake([issuePage([node(1, { blockedBy: list([], 60) })])]), /partial/],
+		["no data", fake([{ data: { repository: null } }]), /could not read/],
+		["not JSON", fake("x"), /could not read/],
+		["branches unread", fake(whole, [{ data: {} }]), /could not read/],
+	];
+	for (const [name, f, message] of cases) {
+		const r = f.run("--json");
+		assert.equal(r.code, 1, name);
+		assert.equal(r.out, "", name);
+		assert.match(r.err, message, name);
+	}
+	// Standing orders that are there but cannot be read might hold a pause.
+	const unreadable = fake(whole);
+	fs.mkdirSync(path.join(unreadable.dir, "agent", "herr-nilsson", "O_R.orders.md"));
+	assert.equal(unreadable.run().code, 1);
+});
+
+test("next and unnext store marks in the per-user file, and the order follows them", () => {
+	const { state, run } = fake([issuePage([node(1), node(2, { createdAt: day(2) })])]);
+	const file = path.join(state, "pibbi", "next.json");
+	assert.equal(run("next", "#2").code, 0);
+	assert.deepEqual(readMarks(file).map((m) => [m.repo, m.issue]), [["O/R", 2]]);
+	assert.match(run().out, / 1\. #2 .*next \(marked /);
+	assert.equal(run("unnext", "2", "--repo", "o/r").code, 0);
+	assert.deepEqual(readMarks(file), []);
+	assert.match(run("unnext", "2").out, /was not marked/);
+	for (const args of [["next"], ["next", "x"], ["order", "1"], ["bogus"], ["--repo"], ["--repo", "nope"]]) assert.equal(run(...args).code, 2, args.join(" "));
+	fs.writeFileSync(file, "{}");
+	assert.equal(run().code, 1);
+});
+
+test("a mark is replaced by a later one, and dropped alone", () => {
+	const file = path.join(tmpDir("marks-"), "next.json");
+	addMark(file, "o/r", 1, new Date("2026-12-22T01:00:00Z"));
+	addMark(file, "o/r", 2, new Date("2026-12-22T02:00:00Z"));
+	addMark(file, "O/R", 1, new Date("2026-12-22T03:00:00Z"));
+	assert.deepEqual(readMarks(file).map((m) => [m.issue, m.at]), [[2, "2026-12-22T02:00:00.000Z"], [1, "2026-12-22T03:00:00.000Z"]]);
+	assert.equal(dropMark(file, "o/r", 2), true);
+	assert.equal(dropMark(file, "o/r", 2), false);
+	assert.deepEqual(readMarks(file).map((m) => m.issue), [1]);
+	assert.equal(main(["bogus"]), 2);
+});

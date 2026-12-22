@@ -1,0 +1,380 @@
+#!/usr/bin/env -S node --experimental-strip-types
+/**
+ * The order of all of a repo's work (spec #437, ticket #439): `orderWork` calculates it, `readWork` and `readOrders` get
+ * it the facts, and run as a command it prints it. It only reads GitHub and starts nothing.
+ *
+ *   work-order.ts [order] [--repo <owner/name>] [--json]
+ *   work-order.ts next <issue> [--repo <owner/name>]        puts it first until it starts
+ *   work-order.ts unnext <issue> [--repo <owner/name>]
+ *
+ * The repo is the checkout's origin unless named. Marks are in ${XDG_STATE_HOME:-~/.local/state}/pibbi/next.json;
+ * holds and the pause are the `- hold-spec:` and `- pause:` lines of herr-nilsson's standing orders. Exit 1: GitHub or
+ * a file could not be read whole, and no order is printed (a caller falls back to first come, first served); 2: usage.
+ *
+ * A parent is a spec when it is open and either labelled ready-for-agent (/to-spec labels every spec so) or started
+ * (it has a spec/<n>-… branch, as /spec-branch names them). A ticket under a spec is never listed: the spec is, and its
+ * session builds it. Any other parent (an umbrella, a wayfinder map, a closed issue) only hands down its Priority.
+ */
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+
+export type Priority = "Urgent" | "High" | "Medium" | "Low";
+const PRIORITIES: readonly Priority[] = ["Urgent", "High", "Medium", "Low"];
+const NONE = PRIORITIES.length;
+const DAY = 86_400_000;
+const READY = "ready-for-agent";
+
+export type Ref = { repo: string; number: number };
+/** An open issue of the repo. */
+export type Issue = {
+	number: number;
+	title: string;
+	labels: string[];
+	createdAt: string;
+	priority: Priority | null;
+	parent: (Ref & { open: boolean; labels: string[]; priority: Priority | null }) | null;
+	/** The open issues that block it, of this repo or another. */
+	blockedBy: Ref[];
+	/** It has a spec/<n>-… branch or PR that is neither merged nor closed. */
+	started: boolean;
+};
+export type Mark = { repo: string; issue: number; at: string };
+export type Hold = { issue: number; why: string };
+export type WorkInput = { repo: string; priorityField: boolean; issues: Issue[]; marks: Mark[]; holds: Hold[]; pause: string | null; now: Date };
+export type Item = {
+	number: number;
+	title: string;
+	/** The counted Priority; null without one, or in a repo without the field. */
+	priority: Priority | null;
+	started: boolean;
+	/** How many open issues it unblocks, directly or through others. */
+	unblocks: number;
+	/** When it was marked next. */
+	next: string | null;
+	createdAt: string;
+	/** In line: why it stands there. Waiting: what it waits for. */
+	reason: string;
+};
+export type WorkOrder = { order: Item[]; waiting: Item[]; circles: number[][] };
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const rankOf = (priority: Priority | null) => (priority ? PRIORITIES.indexOf(priority) : NONE);
+
+/** Everything `edges` leads to from `from`, `from` itself only through a circle. */
+function reach(edges: Map<number, number[]>, from: number[]): Set<number> {
+	const seen = new Set<number>();
+	const queue = [...from];
+	for (let i = 0; i < queue.length; i++) {
+		for (const to of edges.get(queue[i]) ?? []) {
+			if (seen.has(to)) continue;
+			seen.add(to);
+			queue.push(to);
+		}
+	}
+	return seen;
+}
+
+const add = (map: Map<number, number[]>, key: number, value: number) => map.set(key, [...(map.get(key) ?? []), value]);
+
+export function orderWork(input: WorkInput): WorkOrder {
+	const { repo, priorityField, marks, holds, pause, now } = input;
+	const issues = new Map(input.issues.map((i) => [i.number, i]));
+	const specParent = ({ parent }: Issue) =>
+		parent?.open && (parent.labels.includes(READY) || (same(parent.repo, repo) && issues.get(parent.number)?.started)) ? parent : null;
+	/** The issue that is listed for `n`: its spec, else itself. */
+	const owner = (n: number): number => {
+		const spec = specParent(issues.get(n)!);
+		return spec && same(spec.repo, repo) && issues.has(spec.number) ? owner(spec.number) : n;
+	};
+
+	const blocks = new Map<number, number[]>();
+	for (const issue of issues.values()) {
+		for (const b of issue.blockedBy) if (same(b.repo, repo) && issues.has(b.number)) add(blocks, b.number, issue.number);
+	}
+	const members = new Map<number, number[]>();
+	for (const n of issues.keys()) add(members, owner(n), n);
+	// A ticket also waits for its spec to start, so a circle can close through the two.
+	const waitsFor = new Map(blocks);
+	for (const n of issues.keys()) if (owner(n) !== n) add(waitsFor, owner(n), n);
+
+	// The counted Priority, raised until nothing changes: it only ever rises, so circles end too.
+	type Counted = { rank: number; from: number };
+	const counted = new Map<number, Counted>([...issues.values()].map((i) => [i.number, { rank: rankOf(i.priority), from: i.number }]));
+	for (let changed = true; changed; ) {
+		changed = false;
+		for (const issue of issues.values()) {
+			const n = issue.number;
+			const { parent } = issue;
+			const inherited: Counted[] = [];
+			if (parent) {
+				const here = same(parent.repo, repo) ? counted.get(parent.number) : undefined;
+				inherited.push(here ?? { rank: rankOf(parent.priority), from: parent.number });
+			}
+			// Its own blocked work, and for a spec what its tickets block outside it.
+			for (const m of members.get(n) ?? [n]) {
+				for (const y of blocks.get(m) ?? []) if (m === n || owner(y) !== n) inherited.push(counted.get(y)!);
+			}
+			for (const c of inherited) {
+				if (c.rank < counted.get(n)!.rank) {
+					counted.set(n, c);
+					changed = true;
+				}
+			}
+		}
+	}
+
+	const circles: number[][] = [];
+	const circleOf = new Map<number, number[]>();
+	const reached = new Map([...issues.keys()].map((n) => [n, reach(waitsFor, [n])]));
+	for (const n of [...issues.keys()].sort((a, b) => a - b)) {
+		if (circleOf.has(n) || !reached.get(n)!.has(n)) continue;
+		const circle = [...reached.get(n)!].filter((m) => reached.get(m)!.has(n)).sort((a, b) => a - b);
+		circles.push(circle);
+		for (const m of circle) circleOf.set(m, circle);
+	}
+
+	const order: Item[] = [];
+	const waiting: Item[] = [];
+	for (const issue of issues.values()) {
+		const n = issue.number;
+		// A ticket of a spec, here or in another repo, is that spec's session's work.
+		if (specParent(issue) || !issue.labels.includes(READY)) continue;
+		const { rank, from } = counted.get(n)!;
+		const group = members.get(n)!;
+		const unblocks = [...reach(blocks, group)].filter((m) => !group.includes(m)).length;
+		const next = marks.find((m) => m.issue === n && same(m.repo, repo))?.at ?? null;
+		const priority = priorityField ? (PRIORITIES[rank] ?? null) : null;
+		const item = { number: n, title: issue.title, priority, started: issue.started, unblocks, next, createdAt: issue.createdAt };
+
+		const why: string[] = [];
+		if (pause !== null) why.push(`paused: ${pause}`);
+		const hold = holds.find((h) => h.issue === n);
+		if (hold) why.push(`held by the standing orders: ${hold.why}`);
+		if (issue.labels.includes("on-hold")) why.push("labelled on-hold");
+		if (issue.blockedBy.length) why.push(`blocked by ${issue.blockedBy.map((b) => `${same(b.repo, repo) ? "" : b.repo}#${b.number}`).join(", ")}`);
+		const circle = circleOf.get(n);
+		if (circle) why.push(`in a dependency circle: ${circle.map((m) => `#${m}`).join(", ")}`);
+		if (priorityField && rank === NONE) why.push("no Priority");
+		// Locks (#443) add their reason here.
+		if (why.length) {
+			waiting.push({ ...item, reason: why.join("; ") });
+			continue;
+		}
+
+		const days = Math.floor((now.getTime() - Date.parse(issue.createdAt)) / DAY);
+		const place = [
+			next && `next (marked ${next})`,
+			priority && (from === n ? priority : `${priority} (from #${from})`),
+			issue.started && "started",
+			unblocks && `unblocks ${unblocks}`,
+			`opened ${days} day${days === 1 ? "" : "s"} ago`,
+		];
+		order.push({ ...item, reason: place.filter(Boolean).join(" · ") });
+	}
+
+	// Next (latest mark first), Priority, started, what unblocks most, oldest.
+	const compare = (a: Item, b: Item) =>
+		Number(!!b.next) - Number(!!a.next) ||
+		(a.next && b.next ? Date.parse(b.next) - Date.parse(a.next) : 0) ||
+		rankOf(a.priority) - rankOf(b.priority) ||
+		Number(b.started) - Number(a.started) ||
+		b.unblocks - a.unblocks ||
+		Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
+		a.number - b.number;
+	return { order: order.sort(compare), waiting: waiting.sort(compare), circles };
+}
+
+/** The file's text; undefined when there is none. Any other failure throws: a mark or a pause must not go unseen. */
+function readIfThere(file: string): string | undefined {
+	try {
+		return readFileSync(file, "utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		throw error;
+	}
+}
+
+export const marksFile = () => join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "pibbi", "next.json");
+
+export function readMarks(file: string): Mark[] {
+	const text = readIfThere(file);
+	if (text === undefined) return [];
+	const { marks } = JSON.parse(text) as { marks?: Mark[] };
+	if (!Array.isArray(marks)) throw new Error(`${file} holds no marks`);
+	return marks;
+}
+
+// Written whole through a rename, without a lock: two writers in the same instant can lose one mark.
+function writeMarks(file: string, marks: Mark[]) {
+	mkdirSync(dirname(file), { recursive: true });
+	writeFileSync(`${file}.${process.pid}`, `${JSON.stringify({ version: 1, marks }, null, "\t")}\n`);
+	renameSync(`${file}.${process.pid}`, file);
+}
+
+const marked = (mark: Mark, repo: string, issue: number) => mark.issue === issue && same(mark.repo, repo);
+
+export function addMark(file: string, repo: string, issue: number, at: Date) {
+	writeMarks(file, [...readMarks(file).filter((m) => !marked(m, repo, issue)), { repo, issue, at: at.toISOString() }]);
+}
+
+/** False when there was no such mark. */
+export function dropMark(file: string, repo: string, issue: number): boolean {
+	const marks = readMarks(file);
+	const kept = marks.filter((m) => !marked(m, repo, issue));
+	if (kept.length === marks.length) return false;
+	writeMarks(file, kept);
+	return true;
+}
+
+/** herr-nilsson's standing orders for the repo, as capacity.sh and dispatch.sh read them. */
+export function readOrders(repo: string): { holds: Hold[]; pause: string | null } {
+	const agent = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi/agent");
+	const text = readIfThere(join(agent, "herr-nilsson", `${repo.replace("/", "_")}.orders.md`)) ?? "";
+	const holds = [...text.matchAll(/^[-*] *hold-spec: *#?(\d+)(?!\d)(.*)$/gm)].map((m) => ({ issue: Number(m[1]), why: m[2].trim() }));
+	const pause = /^[-*] *pause:(.*)$/m.exec(text);
+	return { holds, pause: pause ? pause[1].trim() : null };
+}
+
+type List<T> = { totalCount: number; nodes: T[] };
+type Values = List<{ name?: string; field?: { name?: string } }>;
+type Labels = List<{ name: string }>;
+type Named = { nameWithOwner: string };
+type IssueNode = {
+	number: number;
+	title: string;
+	createdAt: string;
+	labels: Labels;
+	issueFieldValues: Values;
+	parent: { number: number; state: string; repository: Named; labels: Labels; issueFieldValues: Values } | null;
+	blockedBy: List<{ number: number; state: string; repository: Named }>;
+};
+type BranchNode = { name: string; all: { totalCount: number }; open: { totalCount: number } };
+type Page<T> = { pageInfo: { hasNextPage: boolean }; nodes: T[] };
+
+const VALUES = "issueFieldValues(first:20){totalCount nodes{... on IssueFieldSingleSelectValue{name field{... on IssueFieldSingleSelect{name}}}}}";
+const LABELS = "labels(first:30){totalCount nodes{name}}";
+const HEAD = "query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){";
+const ISSUES =
+	`${HEAD}nameWithOwner issueFields(first:50){nodes{... on IssueFieldSingleSelect{name}}} ` +
+	"issues(first:100,after:$endCursor,states:OPEN){pageInfo{hasNextPage endCursor} nodes{number title createdAt " +
+	`${LABELS} ${VALUES} parent{number state repository{nameWithOwner} ${LABELS} ${VALUES}} ` +
+	"blockedBy(first:50){totalCount nodes{number state repository{nameWithOwner}}}}}}}";
+// refPrefix "refs/heads/spec/" would answer no associated pull requests at all.
+const BRANCHES =
+	`${HEAD}refs(refPrefix:"refs/heads/",query:"spec/",first:100,after:$endCursor){pageInfo{hasNextPage endCursor} ` +
+	"nodes{name all:associatedPullRequests{totalCount} open:associatedPullRequests(states:OPEN){totalCount}}}}}";
+
+const partial = (what: string) => new Error(`partial answer from GitHub: ${what}`);
+function whole<T>(list: List<T>): T[] {
+	if (list.totalCount > list.nodes.length) throw partial(`${list.nodes.length} of ${list.totalCount} in a list`);
+	return list.nodes;
+}
+
+/** Every page's repository object, or a throw. */
+function pages<R>(repo: string, query: string, connection: (r: R) => Page<unknown>): R[] {
+	const [owner, name] = repo.split("/");
+	const gh = spawnSync("gh", ["api", "graphql", "--paginate", "--slurp", "-F", `owner=${owner}`, "-F", `name=${name}`, "-f", `query=${query}`], {
+		encoding: "utf8",
+		maxBuffer: 64 * 1024 * 1024,
+		timeout: 120_000,
+	});
+	const failed = (why: string) => new Error(`could not read ${repo} from GitHub: ${why}`);
+	if (gh.status !== 0) throw failed(gh.error?.message ?? gh.stderr.trim());
+	try {
+		const answers = JSON.parse(gh.stdout) as { data?: { repository: R }; errors?: { message: string }[] }[];
+		const errors = answers.flatMap((a) => a.errors ?? []);
+		if (errors.length) throw new Error(errors.map((e) => e.message).join("; "));
+		const repos = answers.map((a) => a.data!.repository);
+		if (connection(repos.at(-1)!).pageInfo.hasNextPage) throw new Error("partial: a page is missing");
+		return repos;
+	} catch (error) {
+		throw failed((error as Error).message);
+	}
+}
+
+const priorityOf = (values: Values) => PRIORITIES.find((p) => whole(values).some((v) => v.field?.name === "Priority" && v.name === p)) ?? null;
+const names = (labels: Labels) => whole(labels).map((l) => l.name);
+
+/** The repo's open issues, in two paginated queries: the issues, and the spec branches with their pull requests. */
+export function readWork(repo: string): { repo: string; priorityField: boolean; issues: Issue[] } {
+	type Repo = { nameWithOwner: string; issueFields: { nodes: { name?: string }[] }; issues: Page<IssueNode> };
+	const read = pages<Repo>(repo, ISSUES, (r) => r.issues);
+	const branches = pages<{ refs: Page<BranchNode> }>(repo, BRANCHES, (r) => r.refs).flatMap((r) => r.refs.nodes);
+	const started = new Set(
+		branches.filter((b) => b.all.totalCount === 0 || b.open.totalCount > 0).map((b) => Number(/^spec\/(\d+)-/.exec(b.name)?.[1])),
+	);
+	const issues = read.flatMap((r) => r.issues.nodes).map((n): Issue => {
+		const parent = n.parent;
+		return {
+			number: n.number,
+			title: n.title,
+			createdAt: n.createdAt,
+			labels: names(n.labels),
+			priority: priorityOf(n.issueFieldValues),
+			parent: parent && {
+				repo: parent.repository.nameWithOwner,
+				number: parent.number,
+				open: parent.state === "OPEN",
+				labels: names(parent.labels),
+				priority: priorityOf(parent.issueFieldValues),
+			},
+			blockedBy: whole(n.blockedBy)
+				.filter((b) => b.state === "OPEN")
+				.map((b) => ({ repo: b.repository.nameWithOwner, number: b.number })),
+			started: started.has(n.number),
+		};
+	});
+	return { repo: read[0].nameWithOwner, priorityField: read[0].issueFields.nodes.some((f) => f.name === "Priority"), issues };
+}
+
+function originRepo(): string {
+	const git = spawnSync("git", ["remote", "get-url", "origin"], { encoding: "utf8" });
+	const repo = /[:/]([^/:]+\/[^/]+?)(\.git)?$/.exec(git.stdout?.trim() ?? "")?.[1];
+	if (!repo) throw new Error("no origin remote here: name the repo with --repo <owner/name>");
+	return repo;
+}
+
+function print(repo: string, { order, waiting, circles }: WorkOrder) {
+	const line = (i: Item) => `#${i.number} ${i.title} — ${i.reason}`;
+	const out = [`Order of ${repo}`, ...order.map((i, at) => `${String(at + 1).padStart(2)}. ${line(i)}`)];
+	if (waiting.length) out.push("Waiting", ...waiting.map((i) => `  ${line(i)}`));
+	if (circles.length) out.push("Dependency circles", ...circles.map((c) => `  ${c.map((n) => `#${n}`).join(", ")}`));
+	console.log(out.join("\n"));
+}
+
+/** The command; its exit code. */
+export function main(args: string[]): number {
+	const rest = [...args];
+	const at = rest.indexOf("--repo");
+	const named = at < 0 ? undefined : rest.splice(at, 2)[1];
+	const json = rest.includes("--json");
+	const [command = "order", target, ...extra] = rest.filter((a) => a !== "--json");
+	const issue = Number(/^#?([1-9]\d*)$/.exec(target ?? "")?.[1]);
+	const usable = command === "order" ? target === undefined : (command === "next" || command === "unnext") && issue > 0 && !json;
+	if (!usable || extra.length || (at >= 0 && !/^[\w.-]+\/[\w.-]+$/.test(named ?? ""))) {
+		console.error("usage: work-order.ts [order] [--json] | next <issue> | unnext <issue>, each with [--repo <owner/name>]");
+		return 2;
+	}
+	try {
+		const repo = named ?? originRepo();
+		if (command === "next") {
+			addMark(marksFile(), repo, issue, new Date());
+			console.log(`#${issue} of ${repo} is next`);
+		} else if (command === "unnext") {
+			console.log(dropMark(marksFile(), repo, issue) ? `#${issue} of ${repo} is no longer next` : `#${issue} of ${repo} was not marked next`);
+		} else {
+			const work = readWork(repo);
+			const result = orderWork({ ...work, ...readOrders(work.repo), marks: readMarks(marksFile()), now: new Date() });
+			if (json) console.log(JSON.stringify({ repo: work.repo, ...result }));
+			else print(work.repo, result);
+		}
+		return 0;
+	} catch (error) {
+		console.error(`work-order: ${(error as Error).message}`);
+		return 1;
+	}
+}
+
+if (import.meta.main) process.exitCode = main(process.argv.slice(2));
