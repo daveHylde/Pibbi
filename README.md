@@ -195,6 +195,21 @@ checkout and leaves your settings, roles, profiles and rule toggles as they are.
 Releases bump the version and add the changelog entry in the same commit — the
 maintainer checklist is [`docs/RELEASE.md`](docs/RELEASE.md).
 
+### Session state
+
+Each session with a user publishes `~/.local/state/pibbi/sessions/<pid>.json`
+(`$XDG_STATE_HOME` if set): the Pibbi commit it loaded and the one installed, its
+herdr pane, whether it is an agent session (its pane claimed a mailbox other than a `ci-` one), since
+when it is idle, and whether a restart would lose nothing (`safe`, with
+`reasons`). It is not safe in a turn, with queued messages, an open question or
+wizard, unsent text, running subagents or verify gate, a finished subagent whose
+result has not reached the session (waited for at most ten minutes), or while a bash tool call
+or `!` command runs, which would die with pi; what a command left in the
+background survives. A check that fails counts as not safe. An idle session also
+notices an update within ten seconds and says to restart. A reader must match
+the file's `started` against the process's start time, so a crashed session's
+file is not taken for a live one. `/pibbi doctor` lists the sessions on old code.
+
 ## Core rules
 
 Pi packages cannot ship an `AGENTS.md`, so Pibbi's rules ship as an extension
@@ -687,7 +702,7 @@ prints the `pi remove` line.
 ## Footer
 
 [`@narumitw/pi-starship`](https://www.npmjs.com/package/@narumitw/pi-starship)
-is Pi's statusline, and Pibbi ships it: upstream 0.70.2's published tree in
+is Pi's statusline, and Pibbi ships it: upstream 0.70.5's published tree in
 [`vendor/pi-starship/`](vendor/pi-starship/) with three recorded patches (both in
 [`THIRD-PARTY.md`](THIRD-PARTY.md)). A machine that installs Pibbi renders a bar
 with **no `pi-starship.toml` at all**:
@@ -1046,6 +1061,101 @@ natural stop, again after each further 10k, never forced. A session whose first
 settle is already past its point only records the size, and a new session or a
 compaction starts the count again.
 
+### Starting a session
+
+`skills/pibbi/herr-nilsson/start.sh <name> <workspace> <tab label> <prompt> [dir]`
+is the one way the dispatcher and herr-nilsson start a session: a tab that never
+takes the focus, the pi agent in it, its first prompt. It exits 0 only once a turn
+has begun and the agent has the name. It retries the failed step once, never sends
+a prompt that may have run a second time, and closes its tab after a failure only
+when no turn can have begun. It refuses a name herdr already has or one being
+restarted.
+
+The dispatcher counts a session with an unexpired
+`~/.local/state/pibbi/restarting/<name>.json` mark as alive, so it starts no
+double while a session restarts.
+
+### Restarting a session
+
+`skills/pibbi/herr-nilsson/restart.sh <name|pane>` quits pi in a herdr pane and
+starts it again on the installed Pibbi: same conversation, name, inbox, pane,
+directory and start flags (a start prompt is not run again), without moving the
+focus. It refuses a session that is working or blocked, has no session file, is
+outside herdr, is the caller's own, or is already being restarted, and succeeds
+only when the agent is back and on the installed version; otherwise it names what
+is missing and prints how to resume by hand. An installed Pibbi too old to
+publish [session state](#session-state) is only mentioned. Mail sent meanwhile
+waits in the inbox. Right before pi quits, the `restart-quit` extension asks for
+every reason the session state knows against a restart, and refuses with all of
+them. A session on older code does not answer: `--old-code` presses Ctrl+D
+instead, which checks nothing but the herdr status and can miss a turn starting
+at that moment. While the command works,
+`~/.local/state/pibbi/restarting/<name>.json` marks the session.
+
+`restart.sh --drain <name|pane>` restarts a busy session. It writes
+`~/.local/state/pibbi/drain/<name>.json`, and the session then refuses new
+subagents and workflows, telling the model to end its turn; running subagents
+finish, with any of their own. The command waits until the session publishes that
+it is safe (an open question or wizard waits for you) and restarts it. A session
+that was in a turn, had subagents running or was refused one then carries on by
+itself; an idle one stays idle. `--wait <seconds>` limits the wait (default
+3600). The wait limit, an interrupt and `restart.sh --drain-off <name|pane>`
+call the drain off, and the mark of a crashed command expires.
+
+Exit code 4 means pi was asked to quit and is not back. `restart.sh --retry
+<name>` then starts it again on the same conversation and flags, from
+`~/.local/state/pibbi/failed/<name>.json`; that file is not written for a session
+started with `--api-key`.
+
+### Rolling updates
+
+```json
+{ "pibbi": { "rollout": true } }
+```
+
+Off by default, read at each look.
+
+With it on, every interactive session looks for a new green `main` of the
+installed Pibbi every 5 minutes; a lock and a stamp file let one look per
+machine through, and `skills/pibbi/herr-nilsson/rollout.sh` runs the rollout as
+a process of its own. Green means the `smoke` run on `main` for that exact commit
+succeeded (read with `gh`). It updates Pibbi alone (`pi update --extension`),
+waits for CI again if `main` moved meanwhile, and restarts sessions that publish
+old code. Sessions an earlier rollout quit and did not get back are
+started again before anything else, at most twice. Agent sessions (with a claimed inbox) come
+first. First one alone: a session that failed last time, else one that is safe with no mail waiting (none
+may be so for 10 minutes before a busy one is drained); when it is back, the
+others drain at once but quit one at a time, each when the one before is back.
+Once those restarts have ended with no failure,
+herr-nilsson is restarted the same way (name, inbox and conversation kept), then
+tingfinn (`restart-board.sh`: built first, run again with the same arguments in
+the same pane once the merge train and the dispatcher end their round). A
+tingfinn too old to be asked is only reported in the log: restart it by hand
+once.
+
+Your own sessions (no inbox) follow once a first session is confirmed back, one
+at a time: only when safe, idle for 10 minutes and not in the focused pane. They
+are never drained and get no prompt after the restart. One that is not ready
+holds nothing back and is tried again while the others drain, and at the next
+look, without a new update.
+With no agent session on old code, one of them is the first, before herr-nilsson
+and tingfinn. A session outside herdr only shows its notice to restart. pi
+sessions that publish no state are only listed. One started with `--api-key` is
+left alone. A key given only in the environment (`SOME_API_KEY=… pi`) is not seen
+and is lost in the restart: restart such a session yourself.
+
+A session that refuses, is quit by you or does not become safe within an hour waits for the next
+look. One that is quit and does not come back stops the rollout: the drains are
+called off, herr-nilsson's inbox gets one message, tingfinn pings you once, and
+that commit is not tried again. A tingfinn that does not build counts as that;
+one that holds the restart back (unsent text) is tried at the next look. With no
+running herr-nilsson on the machine, the message goes over `ssh` to one on a
+`herdr machine list` machine; when none is reached, or no tingfinn runs here to ping you, each live session shows it
+once, and with no tingfinn running you also get a desktop notification
+(`notify-send`). No herr-nilsson, tingfinn or dispatcher is needed.
+`~/.local/state/pibbi/rollout.json` holds the state, `rollout.log` beside it
+what happened.
+
 ### Pruning sessions and memory debris
 
 `/pibbi prune` lists what it would delete or merge under the agent dir and
@@ -1088,9 +1198,15 @@ leading environment prefix (`export X=…;`, `env X=…`, `X=… cmd`) is left o
 `detail`; it stays when it cannot be parsed safely (such as a `$(…)` value) and
 when it is a shell variable set on its own (`d=/tmp; …`). Common secret
 shapes in both are masked with `***` before the cut and the removal, with the same list as Clibbi:
-`Bearer <x>`; the value after `…TOKEN=`, `…PASSWORD=`, `…SECRET=` or `…KEY=`
-(any case); `-p<x>` and `--password <x>`, a quoted value whole; strings starting `ghp_`, `gho_`,
-`ghs_`, `github_pat_`, `sk-` or `xox`; and the password in `user:pass@` URLs. And every verify-gate round whose reviewers
+the value after a JSON or YAML key ending in `token`, `password`, `secret` or
+`key` (any case, so `api_key`, `accessToken`, `client_secret`; quoted or bare, a
+quoted value whole, after a bare key only when a space follows the colon; of a
+YAML block value every indented line, of an unquoted value the first word);
+`Bearer <x>`; the value after `…TOKEN=`, `…PASSWORD=`,
+`…SECRET=` or `…KEY=` (any case); `-p<x>` and `--password <x>`, a quoted value
+whole; strings starting `ghp_`, `gho_`, `ghs_`, `github_pat_`, `sk-` or `xox`;
+and the password in `user:pass@` URLs. Email addresses are masked as
+`<address>`. And every verify-gate round whose reviewers
 found problems adds a `findings` line named after the repo (the origin
 remote's name, else the main worktree's folder) that lists each finding's
 reviewer and short text (the reviewer's `<file>:<line> — <short text>` line,

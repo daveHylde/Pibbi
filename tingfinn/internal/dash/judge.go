@@ -194,12 +194,13 @@ func verdictOf(out string, err error) (verdict, text string) {
 // sanitized is a model's text made safe to send on: one line of at most n
 // characters, without control or formatting characters, secrets masked.
 func sanitized(s string, n int) string {
+	// Masked while the lines still stand, for a YAML block value, and again once cleaned.
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return ' '
 		}
 		return r
-	}, s)
+	}, sessions.Mask(s))
 	r := []rune(sessions.Mask(strings.Join(strings.Fields(s), " ")))
 	if len(r) > n {
 		return string(r[:n-1]) + "…"

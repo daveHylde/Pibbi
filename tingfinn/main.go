@@ -69,19 +69,28 @@ func main() {
 	m.Remind = *remind
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	stopTrain, stopDispatch := func() {}, func() {} // coverage-ignore: main has no test
+	var rounds []*train.Stop                        // coverage-ignore: main has no test
 	if *script != "" {
 		m.RunsTrain = true
 		m.ReadyGate = filepath.Join(filepath.Dir(*script), "ready-gate.sh") // coverage-ignore: main has no test; dash tests set ReadyGate
-		stopTrain = runTrain(*script, name, p)
+		rounds = append(rounds, train.NewStop("merge train"))               // coverage-ignore: main has no test
+		stopTrain = runTrain(*script, name, p, rounds[len(rounds)-1])       // coverage-ignore: main has no test
 	}
 	if *dispatch != "" { // coverage-ignore: main has no test; the supervision is train.Supervise's, tested there
 		if *decisions == "" || *sessions == "" { // coverage-ignore: main has no test
 			fmt.Fprintln(os.Stderr, "tingfinn: --dispatch needs --decisions and --sessions") // coverage-ignore: main has no test
 			os.Exit(2)                                                                       // coverage-ignore: main has no test
 		} // coverage-ignore: main has no test
-		stopDispatch = runDispatch(*dispatch, name, dispatchArgs(*decisions, *sessions, *project), p) // coverage-ignore: main has no test
-		m.Watch = true                                                                                // coverage-ignore: main has no test; watch_test.go drives the watch
+		rounds = append(rounds, train.NewStop("dispatcher"))                                                                 // coverage-ignore: main has no test
+		stopDispatch = runDispatch(*dispatch, name, dispatchArgs(*decisions, *sessions, *project), p, rounds[len(rounds)-1]) // coverage-ignore: main has no test
+		m.Watch = true                                                                                                       // coverage-ignore: main has no test; watch_test.go drives the watch
 	}
+	m.StopRounds = func(cx context.Context) error { return train.Rounds(cx, rounds...) } // coverage-ignore: main has no test; train.Rounds is tested
+	m.ResumeRounds = func() {                                                            // coverage-ignore: main has no test
+		for _, r := range rounds { // coverage-ignore: main has no test
+			r.Cancel() // coverage-ignore: main has no test
+		} // coverage-ignore: main has no test
+	} // coverage-ignore: main has no test
 	_, err = p.Run()
 	stopDispatch() // coverage-ignore: main has no test
 	stopTrain()
@@ -114,30 +123,22 @@ func runCommand(args []string) { // coverage-ignore: main has no test; dash's co
 
 // runTrain starts the merge train under supervision, its notes going to p's
 // status line; the func it returns stops the train and waits for it.
-func runTrain(script, repo string, p *tea.Program) func() {
+func runTrain(script, repo string, p *tea.Program, stop *train.Stop) func() { // coverage-ignore: main has no test; train.Supervise is tested
 	dir, _ := os.Getwd()
 	state := nilsson.TrainDir(repo)
-	if err := os.MkdirAll(state, 0o755); err != nil {
-		fmt.Fprintln(os.Stderr, "tingfinn: merge train:", err)
-		return func() {}
-	}
 	cfg := train.Config{Script: script, Notify: nilsson.NilssonAgent(repo), Dir: dir, // coverage-ignore: main has no test; the train resolves each PR's owner, herr-nilsson the fallback
-		Log: filepath.Join(state, "train.log"), Retry: 30 * time.Second, // coverage-ignore: main has no test
+		Log: filepath.Join(state, "train.log"), Retry: 30 * time.Second, Stop: stop, // coverage-ignore: main has no test
 		Down: func(d train.Down) { p.Send(dash.TrainDown(d)) }} // coverage-ignore: main has no test
 	return supervise(cfg, p) // coverage-ignore: main has no test
 }
 
 // runDispatch starts the dispatcher under the same supervision as the train,
 // reporting to herr-nilsson; the func it returns stops it and waits for it.
-func runDispatch(script, repo string, args []string, p *tea.Program) func() { // coverage-ignore: main has no test
-	dir, _ := os.Getwd()                                                                // coverage-ignore: main has no test
-	if err := os.MkdirAll(filepath.Dir(nilsson.DispatchLog(repo)), 0o755); err != nil { // coverage-ignore: main has no test
-		fmt.Fprintln(os.Stderr, "tingfinn: dispatcher:", err) // coverage-ignore: main has no test
-		return func() {}                                      // coverage-ignore: main has no test
-	}
+func runDispatch(script, repo string, args []string, p *tea.Program, stop *train.Stop) func() { // coverage-ignore: main has no test
+	dir, _ := os.Getwd()                                                                                  // coverage-ignore: main has no test
 	return supervise(train.Config{Name: "dispatcher", Script: script, Notify: nilsson.NilssonAgent(repo), // coverage-ignore: main has no test
 		Args: args, Dir: dir, // coverage-ignore: main has no test
-		Log: nilsson.DispatchLog(repo), Retry: 30 * time.Second}, p) // coverage-ignore: main has no test
+		Log: nilsson.DispatchLog(repo), Retry: 30 * time.Second, Stop: stop}, p) // coverage-ignore: main has no test
 }
 
 // dispatchArgs are dispatch.sh's arguments: the board files, and the --project
