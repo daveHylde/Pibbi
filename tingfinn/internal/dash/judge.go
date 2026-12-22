@@ -28,7 +28,7 @@ import (
 // once, also across a restart.
 
 const (
-	judgeModel = "claude-haiku-5-5"
+	judgeModel = "haiku-5-5"
 	// judgeTimeout is how long a call may take.
 	judgeTimeout = time.Minute
 	// judgeEvery is the least time between two calls about one session.
@@ -221,9 +221,7 @@ func askHaiku(cx context.Context, system, prompt string) (string, error) {
 	}
 	cmd := exec.CommandContext(cx, "pi", append(args, "--model", judgeModel)...)
 	cmd.Dir = os.TempDir()
-	// No herdr pane: the call is no session of the board's tab. And Claude Code,
-	// behind a Claude provider, keeps no transcript of it.
-	cmd.Env = append(os.Environ(), "HERDR_PANE_ID=", "CLAUDE_CODE_SKIP_PROMPT_HISTORY=1")
+	cmd.Env = append(os.Environ(), "HERDR_PANE_ID=") // the call is no session of the board's tab
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) } // its children too
 	cmd.WaitDelay = time.Second

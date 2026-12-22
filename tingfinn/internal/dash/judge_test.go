@@ -237,7 +237,7 @@ func TestTheJudgeIsAHeadlessModelCallWithNothingLoaded(t *testing.T) {
 	write(filepath.Join(dir, "pi"), `#!/bin/sh
 printf '%s\n' "$@" >"$FAKE_DIR/args"
 cat >"$FAKE_DIR/stdin"
-echo "pane=$HERDR_PANE_ID keep=$CLAUDE_CODE_SKIP_PROMPT_HISTORY" >"$FAKE_DIR/env"
+echo "pane=$HERDR_PANE_ID" >"$FAKE_DIR/env"
 [ -z "$FAKE_FAIL" ] || { echo "no key" >&2; exit 1; }
 [ -z "$FAKE_SLEEP" ] || sleep "$FAKE_SLEEP"
 echo '{"verdict":"fine"}'
@@ -258,12 +258,12 @@ echo '{"verdict":"fine"}'
 	args := "\n" + read("args")
 	for _, want := range []string{"-p", "--no-session", "--no-tools", "--no-extensions", "--no-mcp", "--no-skills",
 		"--no-prompt-templates", "--no-context-files", "--no-approve", "--system-prompt\nthe rules", "--thinking\noff",
-		"--provider\nbridge", "--model\nclaude-haiku-5-5", "-e\n" + filepath.Join(agent, "extensions", "bridge")} {
+		"--provider\nbridge", "--model\nhaiku-5-5", "-e\n" + filepath.Join(agent, "extensions", "bridge")} {
 		if !strings.Contains(args, "\n"+want+"\n") {
 			t.Errorf("args lack %q: %s", want, args)
 		}
 	}
-	if read("stdin") != "the extract" || read("env") != "pane= keep=1\n" {
+	if read("stdin") != "the extract" || read("env") != "pane=\n" {
 		t.Errorf("stdin %q, env %q", read("stdin"), read("env"))
 	}
 	// A provider that is no extension of the user's is loaded by pi itself.

@@ -238,7 +238,7 @@ tabs, Waiting on you and a stall are facts, and herr-nilsson's own hang goes to 
 The call is a headless `pi -p` with no tools, session, extensions, skills, prompt templates or context files, thinking
 off, one minute to answer, run beside the board and one at a time. Its provider is that of your active Pibbi profile,
 else pi's `defaultProvider`; when that provider is an extension in `~/.pi/agent/extensions/<provider>`, that one is
-loaded. Behind a Claude provider, Claude Code keeps no transcript. It gets the session's name, tab, branch, PR state and
+loaded. pi keeps no session of it; what a provider's own program records is that provider's. It gets the session's name, tab, branch, PR state and
 its last 12 log entries, one line of at most 300 characters each, secrets masked before the cut with the list
 `extensions/usage-stats.ts` uses (a test fails when they differ). The extract is marked off as data, never instructions.
 
