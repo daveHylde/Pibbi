@@ -314,6 +314,13 @@ test_a_hold_leaves_other_paths_alone_and_yes_overrides_it() {
   [ "$CODE" = 0 ] || fail "--yes did not override the hold ($CODE): $OUT"
 }
 
+test_standing_orders_with_no_hold_line_hold_nothing() {
+  setup_gate
+  hold
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "exit $CODE: $OUT"
+}
+
 test_a_holds_globs_cover_directories_any_depth_and_single_files() {
   setup_gate
   while read -r file globs; do
@@ -331,6 +338,8 @@ migrations/1.sql **/migrations/
 infra/secrets/a infra/**/secrets/
 infra/a.tf /infra/**
 infra/a.tf ./infra/
+apps/db/migrations/1.sql **/migrations/**/*.sql
+migrations/1.sql **/migrations/**/*.sql
 infra/a.tf docs/** /infra
 infra/a.tf infra/**:
 app/[slug]/page.tsx app/[slug]/**
@@ -362,7 +371,7 @@ test_a_hold_stops_the_gate_when_the_files_cannot_all_be_listed() {
 
 test_a_hold_it_cannot_read_a_path_from_holds_every_pr() {
   setup_gate
-  for line in "everything until the release is out" "" "{infra,k8s}/** no applies"; do
+  for line in "everything until the release is out" "" "{infra,k8s}/** no applies" "infra/**,k8s/** no applies" '"infra/**" no applies' "/ frozen"; do
     hold "- hold: $line"
     run_gate 12
     [ "$CODE" = 5 ] || fail "'$line' let #12 through ($CODE): $OUT"

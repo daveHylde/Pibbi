@@ -61,10 +61,11 @@ held_by() {
   for word in "${words[@]}"; do
     word=${word%[,:;]}
     [[ $word == */* || $word == *'*'* || $word =~ [^.]\.[^.] ]] || break
-    [[ $word != *[{}]* ]] || return 0 # braces are not expanded: hold rather than let a PR through
     word=${word#./} word=${word#/} word=${word%/}
+    # Braces, a list with no space and quotes would match nothing: hold rather than let a PR through.
+    [[ -n $word && $word != *[{},\"\']* ]] || return 0
     word=${word//\[/\\[} # `[slug]` is a directory's name here, not a character class
-    globs+=("$word" "${word//'**/'/}")   # `**/` also matches no directory at all
+    globs+=("${word//'**/'/*}")           # `**/` is any number of directories, none included
   done
   [ ${#globs[@]} -gt 0 ] || return 0
   while read -r f; do
