@@ -14,8 +14,8 @@ import (
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
-// dotSt is the sub-issue progress dots' colour, GitHub's purple.
-var dotSt = lipgloss.NewStyle().Foreground(lipgloss.Color("#8957e5"))
+// progSt is the sub-issue progress count's colour, GitHub's purple.
+var progSt = lipgloss.NewStyle().Foreground(lipgloss.Color("#8957e5"))
 
 // levelSt is a Priority level's heading style.
 func levelSt(level string) lipgloss.Style {
@@ -37,41 +37,48 @@ type boardLine struct {
 	mark   glyph  // ▶ when it waits on you
 	prefix string // tree branches, dimmed
 	n      int
-	title  string
+	title  string // as the line shows it: bd.title
+	whole  string // the forge's title, for i and M
 	open   bool
 	done   int
 	total  int
-	sess   *actLine // its first session
-	more   int      // its further sessions
+	sess   []*actLine // its sessions; the column shows the first
 	pr     int
 	hint   string // dimmed: what it waits on
 }
 
-// dotBar is sub-issue progress as at most 10 dots, filled ones done, then
-// "done/total"; count is "" without sub-issues. A started issue shows at
-// least one filled dot, an unfinished one at least one open dot.
-func dotBar(done, total int) (filled, open int, count string) {
+// progress is sub-issue progress as "done/total"; "" without sub-issues.
+func progress(done, total int) string {
 	if total <= 0 {
-		return 0, 0, ""
-	}
-	w := min(total, 10)
-	filled = (done*w + total/2) / total
-	if done > 0 && filled == 0 {
-		filled = 1
-	}
-	if done < total && filled == w {
-		filled = w - 1
-	}
-	return filled, w - filled, fmt.Sprintf("%d/%d", done, total)
-}
-
-// dotText is dotBar as plain text: "●●●○○ 20/33".
-func dotText(done, total int) string {
-	f, o, c := dotBar(done, total)
-	if c == "" {
 		return ""
 	}
-	return strings.Repeat("●", f) + strings.Repeat("○", o) + " " + c
+	return fmt.Sprintf("%d/%d", done, total)
+}
+
+// boardPR is open PR n's icon in the PR column, one cell wide: prGlyph's, but
+// "✓" (not "✔", which terminals draw wider) only when its CI passed and "·"
+// when no CI state is known; "?" when n is not an open PR (or not loaded yet).
+func boardPR(ps *prSet, n int) glyph {
+	p, ok := ps.open(n)
+	if !ok {
+		return glyph{"?", dim}
+	}
+	g := prGlyph(p, ps.queued[n])
+	if g.mark == "✔" {
+		if p.ChecksState != "pass" {
+			return glyph{"·", dim}
+		}
+		g.mark = "✓"
+	}
+	return g
+}
+
+// sessLabel is a session's name: its agent's, else its tab's ticket and title.
+func sessLabel(s *actLine) string {
+	if s.r.agent != "" {
+		return s.r.agent
+	}
+	return strings.TrimSpace(s.refs + " " + s.title)
 }
 
 // boardData is what the board ties to each issue: its sessions, a waiting
@@ -211,7 +218,7 @@ func upcomingNote(u nilsson.Upcoming) string {
 
 // isActive reports whether issue n, or a sub-issue under it, has a session,
 // a PR or a waiting row: such a sub-issue is drawn nested; the rest only
-// count in its parent's dots.
+// count in its parent's progress.
 func (bd *boardData) isActive(n int, seen map[int]bool) bool {
 	if v, ok := bd.active[n]; ok {
 		return v
@@ -233,9 +240,9 @@ func (bd *boardData) isActive(n int, seen map[int]bool) bool {
 // line is issue i's board line.
 func (bd *boardData) line(i *forge.Issue, prefix string) boardLine {
 	l := boardLine{r: ovRow{key: "board:" + strconv.Itoa(i.Number), issue: i.Number}, prefix: prefix, n: i.Number,
-		title: bd.title(i), open: i.Open, done: i.Done, total: i.Total, hint: bd.hint(i.Number)}
+		title: bd.title(i), whole: clean1(i.Title), open: i.Open, done: i.Done, total: i.Total, hint: bd.hint(i.Number)}
 	if ss := bd.sess[i.Number]; len(ss) > 0 {
-		l.sess, l.more = ss[0], len(ss)-1
+		l.sess = ss
 		r := ss[0].r
 		l.r.tab, l.r.agent, l.r.machine = r.tab, r.agent, r.machine
 		l.pr = ss[0].pr
@@ -368,7 +375,8 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 	}
 	switch {
 	case len(lines) > 0:
-		layoutBoard(b, ps, headRow, lines, heads)
+		_, repo, _ := strings.Cut(m.docRepo(), "/")
+		layoutBoard(b, ps, clean1(repo), headRow, lines, heads, snap)
 	case board == nil && m.ov.boardErr == "":
 		b.line("board-wait", "loading…", dim)
 	case design && board != nil:
@@ -393,41 +401,49 @@ type boardHead struct {
 
 // layoutBoard adds the board's lines in aligned columns (issue and title;
 // progress; session; PR; hint), each one line cut to the pane, a level
-// heading before each group, and names the columns on the heading row.
-func layoutBoard(b *ovBuilder, ps *prSet, headRow int, lines []boardLine, heads []boardHead) {
+// heading before each group, and names the columns on the heading row. repo
+// names this machine's workspace in the session column. The snapshot, read by
+// herr-nilsson, also writes out the session names and the PR after the columns.
+func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boardLine, heads []boardHead, snap bool) {
 	avail := max(4, b.w-2)
 	pad := func(s string, w int) string { return s + strings.Repeat(" ", max(0, w-ansi.StringWidth(s))) }
 	left := func(l boardLine) string {
 		return orSpace(l.mark.mark) + " " + l.prefix + "#" + strconv.Itoa(l.n) + " " + l.title
 	}
-	sessText := func(l boardLine) string {
-		if l.sess == nil {
-			return ""
+	posW := 0
+	for _, l := range lines {
+		if l.sess != nil && l.sess[0].r.tab != nil {
+			posW = max(posW, len(strconv.Itoa(l.sess[0].r.tab.Pos)))
 		}
-		s := l.sess
-		label := s.r.agent
-		if label == "" {
-			label = strings.TrimSpace(s.refs + " " + s.title)
-		}
-		t := orSpace(s.g.mark) + " " + label + " " + s.place
-		if l.more > 0 {
-			t += " +" + strconv.Itoa(l.more)
-		}
-		return t
 	}
-	cells := make([]string, len(lines))
-	sts := make([]lipgloss.Style, len(lines))
+	// sessText is the session cell after its state mark: the tab index and the
+	// workspace (a remote tab: its machine, as the board reads only the repo's
+	// workspace on each) cut to 5 characters.
+	sessText := func(l boardLine) string {
+		t := l.sess[0].r.tab
+		if t == nil {
+			return "no tab"
+		}
+		ws := repo
+		if t.Machine != "" {
+			ws = clean1(t.Machine)
+		}
+		return fmt.Sprintf("%*d %s", posW, t.Pos, ansi.Truncate(ws, 5, ""))
+	}
+	prs := make([]glyph, len(lines))
 	col, progW, sessW, prW := 0, 0, 0, 0
 	for i, l := range lines {
 		if l.pr != 0 {
-			cells[i], sts[i] = ps.cell(l.pr)
+			prs[i], prW = boardPR(ps, l.pr), len("PR")
 		}
 		col = max(col, ansi.StringWidth(left(l)))
-		progW = max(progW, ansi.StringWidth(dotText(l.done, l.total)))
-		sessW = max(sessW, ansi.StringWidth(sessText(l)))
-		prW = max(prW, ansi.StringWidth(cells[i]))
+		if c := progress(l.done, l.total); c != "" {
+			progW = max(progW, len(c), len("done"))
+		}
+		if l.sess != nil {
+			sessW = max(sessW, 2+ansi.StringWidth(sessText(l)), len("session"))
+		}
 	}
-	sessW = min(sessW, 32)
 	fixed := 0
 	for _, w := range []int{progW, sessW, prW} {
 		if w > 0 {
@@ -440,7 +456,7 @@ func layoutBoard(b *ovBuilder, ps *prSet, headRow int, lines []boardLine, heads 
 	for _, c := range []struct {
 		name string
 		w    int
-	}{{"progress", progW}, {"session", sessW}, {"PR", prW}} {
+	}{{"done", progW}, {"session", sessW}, {"PR", prW}} {
 		if c.w > 0 {
 			hs += "  " + dim.Render(pad(c.name, c.w))
 		}
@@ -463,34 +479,58 @@ func layoutBoard(b *ovBuilder, ps *prSet, headRow int, lines []boardLine, heads 
 		lead := orSpace(l.mark.mark) + " " + l.prefix + ref + " " + title
 		s := l.mark.st.Render(orSpace(l.mark.mark)) + " " + dim.Render(l.prefix) + refSt.Render(ref) + " " + titleStyle.Render(title)
 		s += strings.Repeat(" ", max(0, col-ansi.StringWidth(lead)))
+		full := [][2]string{{"task", ref + " " + l.whole}}
 		if progW > 0 {
-			f, o, c := dotBar(l.done, l.total)
-			bar := ""
+			c := progress(l.done, l.total)
 			if c != "" {
-				bar = dotSt.Render(strings.Repeat("●", f)) + dim.Render(strings.Repeat("○", o)+" "+c)
+				full = append(full, [2]string{"done", c})
+				s += "  " + progSt.Render(c)
+			} else {
+				s += "  "
 			}
-			s += "  " + bar + strings.Repeat(" ", max(0, progW-ansi.StringWidth(dotText(l.done, l.total))))
+			s += strings.Repeat(" ", progW-len(c))
 		}
 		if sessW > 0 {
-			st := ansi.Truncate(sessText(l), sessW, "…")
-			w := ansi.StringWidth(st)
+			cell := ""
 			if l.sess != nil {
-				g := l.sess.g.st
-				if l.sess.done {
-					g = dim
+				g := l.sess[0].g
+				if g.mark == "✔" { // terminals draw it wider than its cell
+					g.mark = "✓"
 				}
-				mark, rest, _ := strings.Cut(st, " ")
-				st = g.Render(mark) + " " + rest
+				if l.sess[0].done {
+					g.st = dim
+				}
+				cell = g.st.Render(orSpace(g.mark)) + " " + sessText(l)
 			}
-			s += "  " + st + strings.Repeat(" ", max(0, sessW-w))
+			s += "  " + pad(cell, sessW)
 		}
 		if prW > 0 {
-			s += "  " + sts[i].Render(pad(cells[i], prW))
+			s += "  " + prs[i].st.Render(orSpace(prs[i].mark)) + strings.Repeat(" ", prW-1)
 		}
-		if l.hint != "" {
-			s += "  " + dim.Render(l.hint)
+		var names []string // what the narrow cells leave out
+		for _, a := range l.sess {
+			names = append(names, clean1(sessLabel(a)+" "+a.place))
+			full = append(full, [2]string{"session", names[len(names)-1]})
 		}
-		l.r.sel = true
+		if l.pr != 0 {
+			pr, _ := ps.cell(l.pr)
+			names = append(names, pr)
+			full = append(full, [2]string{"PR", pr})
+		}
+		hint := l.hint
+		if hint != "" {
+			full = append(full, [2]string{"waits", hint})
+		}
+		switch {
+		case snap:
+			hint = joinNote(append(names, hint)...)
+		case len(l.sess) > 1:
+			hint = joinNote("+"+strconv.Itoa(len(l.sess)-1), hint)
+		}
+		if hint != "" {
+			s += "  " + dim.Render(hint)
+		}
+		l.r.sel, l.r.full = true, full
 		l.r.lines = []string{ansi.Truncate(strings.TrimRight(s, " "), avail+1, "…")}
 		b.rows = append(b.rows, l.r)
 	}
