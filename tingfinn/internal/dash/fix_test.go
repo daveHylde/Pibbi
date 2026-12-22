@@ -148,7 +148,7 @@ func TestALimitWithNoResetTimeIsAnOrdinaryError(t *testing.T) {
 		`429 {"error":{"type":"rate_limit_error"}}`,
 		"You've hit your 5-hour limit · resets 2am (Nowhere/Land)",
 	} {
-		t.Setenv("CAPACITY_USAGE", filepath.Join(t.TempDir(), "none"))
+		t.Setenv("TINGFINN_USAGE_WINDOW", filepath.Join(t.TempDir(), "none"))
 		o := newOrg(t)
 		o.round.Sessions = []sessions.Session{limited(owned("idle", o.now), msg, o.now)}
 		o.tells(0, "stopped spec7-owner")
@@ -165,7 +165,7 @@ func TestTheUsageWindowGivesAMissingResetTime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("CAPACITY_USAGE", usage)
+	t.Setenv("TINGFINN_USAGE_WINDOW", usage)
 	write(o.now.Add(time.Hour))
 	o.round.Sessions = []sessions.Session{limited(owned("idle", o.now), "You've hit your 5-hour limit", o.now)}
 	o.quiet(0, "the window says when")
@@ -263,7 +263,7 @@ func TestCodeTypesIntoNoSessionTheUserIsIn(t *testing.T) {
 
 func TestTheUsageWindowIsPisUnlessNamedAndOnlyOfTheLimit(t *testing.T) {
 	home := t.TempDir()
-	t.Setenv("CAPACITY_USAGE", "")
+	t.Setenv("TINGFINN_USAGE_WINDOW", "")
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	t.Setenv("HOME", home)
 	dir := filepath.Join(home, ".pi", "agent")

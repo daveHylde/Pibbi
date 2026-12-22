@@ -504,7 +504,7 @@ func wrapLines(s string, w int, first, rest string, st lipgloss.Style) []string 
 }
 
 // ovRows builds the board at width w: for the screen, or with snap for the
-// snapshot's Markdown, which keeps the capacity and merge mode lines, each
+// snapshot's Markdown, which keeps the slots and merge mode lines, each
 // kid's state, PR and next step, and the merge train section that the screen
 // shows as its dashboard.
 func (m *Model) ovRows(w int, snap bool) []ovRow {
@@ -522,7 +522,7 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 	ps := m.prSet()
 	act := m.activity(d, ps)
 
-	// 0. Capacity and slots; on the screen, the dashboard
+	// 0. Slots; on the screen, the dashboard
 	if snap {
 		m.slotsRows(b)
 	} else {

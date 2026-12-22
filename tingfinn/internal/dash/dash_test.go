@@ -101,7 +101,6 @@ func overviewTest(t *testing.T) (*Model, *fakeRunner, *fakeHerdr) {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", dir)
-	t.Setenv("CAPACITY_SESSIONS_MAX", "")
 	t.Setenv("PI_CODING_AGENT_DIR", dir) // no role-state.json: the developer's board
 	dp, sp := boardFiles(t, dir, decisionsJSON, sessionsJSON)
 	td := filepath.Join(dir, "merge-train", "o_r")

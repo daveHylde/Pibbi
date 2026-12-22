@@ -182,7 +182,7 @@ func (m *Model) paused() bool {
 // windowReset is when the 5-hour window a limit at at hit resets, as the
 // usage-window file says; zero when it does not.
 func windowReset(at time.Time) time.Time {
-	path := os.Getenv("CAPACITY_USAGE")
+	path := os.Getenv("TINGFINN_USAGE_WINDOW")
 	if path == "" {
 		path = filepath.Join(agentDir(), "usage-window.json")
 	}

@@ -287,7 +287,7 @@ func TestTwoWritersAtOnceBothKeepTheirChanges(t *testing.T) {
 
 func TestCommandsRefuseWhatTheyCannotRead(t *testing.T) {
 	b := newBoard(t, cmdHerdr{})
-	if err := os.WriteFile(b.path, []byte(`{"version":1,"repo":"o/r","upcoming":{},"plan":{},"capacity":[]}`), 0o644); err != nil {
+	if err := os.WriteFile(b.path, []byte(`{"version":1,"repo":"o/r","upcoming":{}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	b.refused("upcoming:", "upcoming", "add", "--what", "a")
