@@ -87,11 +87,12 @@ type watched struct {
 }
 
 type watchFile struct {
-	Version  int                 `json:"version"`
-	Problems map[string]*problem `json:"problems"`
-	Sessions map[string]*watched `json:"sessions"`
-	Digest   *digest             `json:"digest,omitempty"`
-	NoLogs   map[string]string   `json:"no_logs,omitempty"` // machine → why its session logs could not be read
+	Version    int                 `json:"version"`
+	Problems   map[string]*problem `json:"problems"`
+	Sessions   map[string]*watched `json:"sessions"`
+	Digest     *digest             `json:"digest,omitempty"`
+	NoLogs     map[string]string   `json:"no_logs,omitempty"` // machine → why its session logs could not be read
+	ParkedTabs map[string]string   `json:"parked_tabs,omitempty"`
 }
 
 func (m *Model) watchPath() string { return sidePath(m.ov.decisions, ".watch.json") }
@@ -120,6 +121,7 @@ func (m *Model) loadWatch() {
 		}
 	}
 	w.problems, w.sessions, w.noLogs = map[string]*problem{}, map[string]*watched{}, f.NoLogs
+	w.parkedTabs = f.ParkedTabs
 	w.digest = f.Digest
 	if w.digest != nil {
 		maps.DeleteFunc(w.digest.Items, func(_ string, it *item) bool { return it == nil })
@@ -142,7 +144,7 @@ func (m *Model) saveWatch() {
 	if p == "" {
 		return
 	}
-	b, err := json.Marshal(watchFile{Version: 1, Problems: w.problems, Sessions: w.sessions, Digest: w.digest, NoLogs: w.noLogs})
+	b, err := json.Marshal(watchFile{Version: 1, Problems: w.problems, Sessions: w.sessions, Digest: w.digest, NoLogs: w.noLogs, ParkedTabs: w.parkedTabs})
 	if err == nil {
 		if bytes.Equal(b, w.saved) {
 			return

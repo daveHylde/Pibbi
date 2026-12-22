@@ -80,7 +80,7 @@ func situation(o *watched) string {
 
 // judged puts s, quiet while it works, to the judge. held: herr-nilsson is not
 // told now; else said is what the judge found, or what became of its nudge.
-func (m *Model) judged(r *round, s sessions.Session, o *watched, ps *prSet, prs []gh.OpenPR, quiet time.Duration, paused bool, cmds *[]tea.Cmd) (held bool, said string) {
+func (m *Model) judged(r *round, s sessions.Session, o *watched, prs []gh.OpenPR, quiet time.Duration, paused bool, cmds *[]tea.Cmd) (held bool, said string) {
 	w, j := r.w, o.Judged
 	if j != nil && j.Nudged != nil && r.now.Sub(j.Nudged.At) < nudgeHolds {
 		if j.Nudged.Failed == "" && r.now.Sub(j.Nudged.At) < nudgeWait {

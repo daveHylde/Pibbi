@@ -18,6 +18,25 @@ func (m *Model) parked(machine, name string) (nilsson.Parked, bool) {
 	return m.ov.doc.ParkedSession(machine, name)
 }
 
+// parkedIn is the parked session the watch last saw in tab t on machine mc,
+// whose agent is gone from it; "" with none.
+func (m *Model) parkedIn(mc string, t nilsson.Tab) string {
+	if m.ov.doc == nil {
+		return ""
+	}
+	for _, p := range m.ov.doc.Parked {
+		if p.Machine == mc && m.watch.parkedTabs[parkedKey(p)] == tabMark(t) {
+			return p.Name
+		}
+	}
+	return ""
+}
+
+func parkedKey(p nilsson.Parked) string { return p.Machine + "\x00" + strings.ToLower(p.Name) }
+
+// tabMark tells a tab from one that took over its id.
+func tabMark(t nilsson.Tab) string { return t.ID + "\x00" + t.Label }
+
 // ownerName is a spec session of this repo, as the dispatcher names it.
 var ownerName = regexp.MustCompile(`(?i)^spec(\d+)-owner$`)
 
@@ -42,10 +61,21 @@ func (m *Model) parkedWork() map[int]bool {
 }
 
 // judgeParked tells herr-nilsson once of a parked session that is gone: nothing
-// else does, as nothing restarts it.
+// else does, as nothing restarts it. It keeps the tab each was seen in, which
+// is all that names one in no file once its agent is gone.
 func (m *Model) judgeParked(r *round, d *nilsson.Doc) {
+	tabs := map[string]string{}
+	defer func() { r.w.parkedTabs = tabs }()
 	for _, p := range d.Parked {
-		key := "parked\x00" + p.Machine + "\x00" + strings.ToLower(p.Name)
+		if mark := r.w.parkedTabs[parkedKey(p)]; mark != "" {
+			tabs[parkedKey(p)] = mark
+		}
+		for _, t := range m.ov.tabs[p.Machine] {
+			if hasAgent(t.Agents, p.Name) {
+				tabs[parkedKey(p)] = tabMark(t)
+			}
+		}
+		key := "parked\x00" + parkedKey(p)
 		if unseen(r.w.round, p.Machine) || m.tabsUnread(p.Machine) {
 			r.keep(key)
 			continue

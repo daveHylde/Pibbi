@@ -536,8 +536,12 @@ func (m *Model) kidSession(k nilsson.Kid) (s sessions.Session, seen bool) {
 // sessionWaits is what k waits on, else why it does not move. pull is its PR.
 func (m *Model) sessionWaits(k nilsson.Kid, s sessions.Session, seen bool, pull pullLine) (why string, stuck bool) {
 	w := &m.watch
-	if p, ok := m.parked(k.Machine, k.Name); ok && (s.Log.Decide == "" || s.Status == "working") {
-		return "parked: " + clean1(p.Reason), false
+	if p, ok := m.parked(k.Machine, k.Name); ok {
+		why = "parked: " + clean1(p.Reason)
+		if s.Log.Decide == "" || s.Status == "working" {
+			return why, false
+		}
+		return why + "; your answer to " + strconv.Quote(s.Log.Decide), true
 	}
 	if n := pull.p.Number; n != 0 {
 		waits := herrNilssonsView.Replace(pull.waits)
@@ -550,7 +554,7 @@ func (m *Model) sessionWaits(k nilsson.Kid, s sessions.Session, seen bool, pull 
 		if forUser || byItself && !pull.warn {
 			return fmt.Sprintf("PR #%d: %s", n, waits), false
 		}
-		if s.Log.Gate == "held" && s.Log.GatePR == n {
+		if s.Log.Held(n) {
 			return fmt.Sprintf("PR #%d: the ready gate held it", n), false
 		}
 	}

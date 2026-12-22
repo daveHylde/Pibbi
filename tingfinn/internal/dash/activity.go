@@ -283,12 +283,16 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 			}
 			l.refs, l.title = labelTitle(t.Label, kp)
 			l.pr = tabPR(ps, t.Label, kp)
+			if !hasKid && len(t.Agents) == 0 {
+				l.r.agent = m.parkedIn(mc, t)
+			}
 			var stale string
 			aside, isAside := m.parked(mc, l.r.agent)
 			switch {
 			case hasKid && (k.State == "gone" || k.State == "done"):
 				stale, l.own, l.kidPR = "finished, close the tab", ownDone, k.PR
-			case isAside && t.Status != "blocked":
+			// An open question is reported: a blocked tab, or a prompt in the user's.
+			case isAside && t.Status != "blocked" && !(isWizardTab(t.Label) && t.Prompt == nilsson.PromptOpen):
 				stale = "parked: " + clean1(aside.Reason)
 			case isKid(t.Label) && len(t.Agents) == 0:
 				stale, l.own = "agent gone", ownGone

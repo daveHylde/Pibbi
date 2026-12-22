@@ -95,19 +95,19 @@ func TestADecideIsOpenUntilDecided(t *testing.T) {
 func TestTheReadyGatesOutcomeIsRead(t *testing.T) {
 	gate := "~/x/ready-gate.sh 12"
 	l := read(Log{}, piCall(0, "a", gate, ""), piResult(1, "a", "held #12: hold: infra; nothing was queued\n", true))
-	if l.Gate != "held" || l.GatePR != 12 {
+	if !l.Held(12) {
 		t.Errorf("held = %+v", l)
 	}
 	l = read(l, piCall(2, "b", gate, ""), piResult(3, "b", "decide #12: asked herr-nilsson-r (mode none); wait for the yes, nothing was queued", true))
-	if l.Gate != "decide" || !strings.Contains(l.Decide, "merge #12?") {
+	if l.Gates[12] != "decide" || !strings.Contains(l.Decide, "merge #12?") {
 		t.Errorf("decide = %+v", l)
 	}
 	l = read(l, piCall(4, "c", gate+" --yes", ""), piResult(5, "c", "queued #12: auto-merge on; the merge train lands it", false))
-	if l.Gate != "queued" || l.Decide != "" {
+	if l.Gates[12] != "queued" || l.Decide != "" {
 		t.Errorf("queued = %+v", l)
 	}
 	l = read(l, piCall(9, "w", gate, ""), piResult(10, "w", "waiting #12: after #9 (shares a.go); nothing was queued", true))
-	if l.Gate != "waiting" || l.GatePR != 12 {
+	if l.Gates[12] != "waiting" {
 		t.Errorf("waiting = %+v", l)
 	}
 }

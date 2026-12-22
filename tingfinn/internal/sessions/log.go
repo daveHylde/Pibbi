@@ -50,8 +50,12 @@ type Log struct {
 	ErrorAt  time.Time `json:"error_at"`
 	Decide   string    `json:"decide,omitempty"` // the question it mailed; "" once answered
 	DecideAt time.Time `json:"decide_at"`
-	Gate     string    `json:"gate,omitempty"` // the ready gate's last outcome: queued, held, waiting, decide, verify or not-ready
-	GatePR   int       `json:"gate_pr,omitempty"`
+	// Gates is the ready gate's last outcome for each PR: queued, held,
+	// waiting, decide, verify or not-ready.
+	Gates map[int]string `json:"gates,omitempty"`
+	// Gate and GatePR are the one outcome in a state saved before Gates.
+	Gate   string `json:"gate,omitempty"`
+	GatePR int    `json:"gate_pr,omitempty"`
 
 	Calls  map[string]call      `json:"calls,omitempty"`  // tool calls with no result yet, by id
 	Jobs   map[string]time.Time `json:"jobs,omitempty"`   // background subagents and commands with no end yet, by id
@@ -74,8 +78,16 @@ type call struct {
 // clone is l sharing nothing with it: Read runs off the board's goroutine.
 func (l Log) clone() Log {
 	l.Calls, l.Jobs, l.Failed = maps.Clone(l.Calls), maps.Clone(l.Jobs), slices.Clone(l.Failed)
-	l.Recent = slices.Clone(l.Recent)
+	l.Recent, l.Gates = slices.Clone(l.Recent), maps.Clone(l.Gates)
 	return l
+}
+
+// Held reports whether the ready gate's last outcome for pr was that it held it.
+func (l Log) Held(pr int) bool {
+	if g, ok := l.Gates[pr]; ok {
+		return g == "held"
+	}
+	return l.Gate == "held" && l.GatePR == pr
 }
 
 // alive is when work started at at last showed life. A log does not say which
@@ -362,10 +374,13 @@ func (l *Log) result(id, out, job string, failed bool, at time.Time) {
 		return
 	}
 	for _, m := range gateSaid.FindAllStringSubmatch(out, -1) {
-		l.Gate = m[1]
-		l.GatePR, _ = strconv.Atoi(m[2]) // digits
+		n, _ := strconv.Atoi(m[2]) // digits
+		if l.Gates == nil {
+			l.Gates = map[int]string{}
+		}
+		l.Gates[n] = m[1]
 		switch {
-		case l.Gate == "decide":
+		case m[1] == "decide":
 			l.Decide, l.DecideAt = short("merge #"+m[2]+"? "+m[3]), at
 		case strings.HasPrefix(l.Decide, "merge #"+m[2]+"?"):
 			l.Decide = "" // the gate went on: it was answered

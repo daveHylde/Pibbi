@@ -40,8 +40,10 @@ type watch struct {
 	problems map[string]*problem // nil until read
 	sessions map[string]*watched // by session key
 	noLogs   map[string]string
-	saved    []byte // the watch file as last written
-	stamp    string // and as last read, on a board that does not watch
+	// parkedTabs is the tab each parked session was last seen in (judgeParked).
+	parkedTabs map[string]string
+	saved      []byte // the watch file as last written
+	stamp      string // and as last read, on a board that does not watch
 
 	round   sessions.Round // the last look at every session
 	readAt  time.Time      // when it began
@@ -147,12 +149,14 @@ func (m *Model) judge() tea.Cmd {
 func (m *Model) judgeTabs(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.Cmd) (working bool) {
 	w, now := r.w, r.now
 	busy, told := map[string]bool{}, map[string]bool{} // by session key
+	waits := map[string]string{}
 	for _, s := range w.round.Sessions {
 		if s.Name == "" {
 			continue
 		}
 		busy[s.Key()] = s.Log.OwnWork(now)
 		told[s.Key()] = s.Status != "working" && (s.Log.Error != "" || s.Log.Decide != "")
+		waits[s.Key()] = s.Log.Waits(now)
 		working = working || s.Kid != nil && (s.Status == "working" || busy[s.Key()])
 	}
 	prsSeen := map[int]bool{}
@@ -196,7 +200,7 @@ func (m *Model) judgeTabs(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.Cmd) 
 		case ownNone:
 			r.raise(key, fmt.Sprintf("unaccounted tab %q%s: %s", t.Label, where, who))
 		case ownIdle:
-			r.raise(key, fmt.Sprintf("idle %s in tab %q%s: no open PR, not in Waiting on you", l.r.agent, t.Label, where))
+			r.raise(key, fmt.Sprintf("idle %s in tab %q%s: no open PR, not in Waiting on you%s", l.r.agent, t.Label, where, waits[session]))
 		case ownGone:
 			r.raise(key, fmt.Sprintf("agent gone from tab %q%s: its session is not in Waiting on you", t.Label, where))
 		case ownWait:

@@ -231,7 +231,7 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.C
 				said := ""
 				if !self { // his own shows on the board and bothers nobody: no call
 					var held bool
-					if held, said = m.judged(r, s, o, ps, prs, quiet, paused, cmds); held {
+					if held, said = m.judged(r, s, o, prs, quiet, paused, cmds); held {
 						r.keep(sessionProblem("stuck", s.Key()))
 						continue
 					}
@@ -265,7 +265,7 @@ func waitsRightly(ps *prSet, s sessions.Session, pr int, parked map[int]bool) bo
 	}
 	p, open := ps.open(pr)
 	return open && (p.ChecksState == "pending" || ps.queued[pr] || p.HasLabel(gh.NeedsHuman) ||
-		ps.noted[pr] != "" || s.Log.Gate == "held" && s.Log.GatePR == pr)
+		ps.noted[pr] != "" || s.Log.Held(pr))
 }
 
 // onWaiting reports whether a Waiting on you row is about s: its tab, PR or issue.

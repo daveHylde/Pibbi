@@ -367,7 +367,9 @@ func (m *Model) prSession(p gh.OpenPR, ps *prSet) string {
 // listing it, its owners entry, an adopted session listing it, the session of
 // its branch, of the issue it closes or its branch names, or, for a session
 // with no PR yet, of the issue its title names; else herr-nilsson by name in
-// owners. An owners entry's machine is its kid's, else this one.
+// owners. An owners entry's machine is this one when a kid of that name is
+// here, finished or not (the dispatcher writes owners for its own sessions),
+// else its kid's.
 func (m *Model) prHolder(p gh.OpenPR, ps *prSet) (who, machine string) {
 	d := m.ov.doc
 	if d == nil {
@@ -388,7 +390,10 @@ func (m *Model) prHolder(p gh.OpenPR, ps *prSet) (who, machine string) {
 		return over
 	}
 	o := nilsson.Kid{Name: d.Owners[p.Number]}
-	o.Machine = kid(func(k nilsson.Kid) bool { return strings.EqualFold(k.Name, o.Name) }).Machine
+	named := func(k nilsson.Kid) bool { return strings.EqualFold(k.Name, o.Name) }
+	if !slices.ContainsFunc(d.Kids, func(k nilsson.Kid) bool { return named(k) && k.Machine == "" }) {
+		o.Machine = kid(named).Machine
+	}
 	for _, k := range []nilsson.Kid{
 		kid(func(k nilsson.Kid) bool { return !k.Adopted && k.PR == p.Number }),
 		o,
