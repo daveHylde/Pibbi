@@ -34,9 +34,9 @@
 #     after DISPATCH_RETRY_S (600).
 #   - Nothing new starts from the order until David has approved the repo's start list (below); herr-nilsson is mailed
 #     that once. The Priority card and the retro need no approval.
-#   - A session in the decisions file's `parked` is not restarted, its issue (by the name spec<n>-owner or its entry's) is
-#     not started anew or listed by --list, and it is not dropped for being gone; a merged or closed PR or issue still
-#     ends an implementation session.
+#   - A session in the decisions file's `parked` is not restarted or dropped for being gone; a merged or closed PR or
+#     issue still ends an implementation session. Its issue is not started anew or listed by --list, whatever its
+#     `machine`: the issue of its name (spec<n>-owner) and of its entry (same name and machine).
 #   - A session with an unexpired ${XDG_STATE_HOME:-~/.local/state}/pibbi/restarting/<name>.json mark counts as
 #     alive: it is not dropped, restarted or started again, until the mark expires or is removed.
 #   - After that, the open issues (never PRs) are read in one paginated query. At most 10 a round not yet on the
@@ -214,16 +214,17 @@ read_order() { # sets ordered to `slots.ts order --json` of this repo, read once
 }
 
 # Of the order, what has no session yet: unstarted, not listed, no live agent of its name, no merged spec PR, and not
-# parked: the decisions file's `parked` holds back the issue of its name (spec<n>-owner) and of its entry.
+# parked: the decisions file's `parked` holds back the issue of its name (spec<n>-owner, on any machine) and of its
+# entry of this repo (same name and machine), as tingfinn's parkedWork does.
 candidates() { # candidates SESSIONS LIVE PRS DECISIONS: the order's items the dispatcher would start, as an array
   jq -c --argjson ses "$1" --argjson live "$2" --argjson prs "$3" --argjson dec "$4" '
     [($ses // {}).kids // [] | .[] | select(.role == "implementation" and (.repo | not)) | .issue] as $listed
-    | [($dec // {}).parked[]? | select((.machine // "") == "") | .name | ascii_downcase] as $parked
-    | [(($ses // {}).kids // [])[], ($dec // {}).adopted[]?
-       | select((.machine // "") == "" and (.repo | not) and (.name // "" | ascii_downcase | IN($parked[]))) | .issue] as $aside
+    | def session: [(.name // "" | ascii_downcase), .machine // ""];
+      [($dec // {}).parked[]? | session] as $parked
+    | [(($ses // {}).kids // [])[], ($dec // {}).adopted[]? | select((.repo | not) and (session | IN($parked[]))) | .issue] as $aside
     | [.order[] | select(.started | not) | . as $i
        | select($i.number | IN($listed[], $aside[]) | not)
-       | select("spec\($i.number)-owner" | IN($live[], $parked[]) | not)
+       | select("spec\($i.number)-owner" | IN($live[], $parked[][0]) | not)
        | select(any($prs[]; .state == "MERGED" and (.headRefName | startswith("spec/\($i.number)-"))) | not)]' <<<"$ordered"
 }
 

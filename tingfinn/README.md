@@ -333,8 +333,8 @@ own that have their slots free.
 A session in the decisions file's `parked` (`name`, `machine`, `reason`, `since`) is put aside on purpose, until `parked
 drop`. It gets no `idle` mail and nothing sent by itself: no question for its next step, no `continue` after a usage
 limit, no nudge from the judge. Its work is not ready work for `stalled`. The dispatcher does not restart it or start its
-issue anew, neither the one its name gives (`spec<n>-owner`) nor its entry's, and `dispatch.sh --list` leaves that out
-too; a merged or closed PR still ends it. A rollout leaves it alone when it was parked without `--machine`: a rollout on
+issue anew, whatever its `machine`: neither the one its name gives (`spec<n>-owner`) nor its entry's (same name and
+machine), and `dispatch.sh --list` leaves that out too; a merged or closed PR still ends it. A rollout leaves it alone when it was parked without `--machine`: a rollout on
 another machine does not see one parked with `--machine` ([#547](https://github.com/daveHylde/Pibbi/issues/547)). Its
 `decide:`, an open prompt in its tab, unread mail, error stop and `stuck` are mailed as above, and once, after 10
 minutes, that its agent is gone: `parked <name>: its agent is gone, …`. Its tab, still open, is then not mailed as
