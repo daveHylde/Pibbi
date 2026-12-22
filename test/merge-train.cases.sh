@@ -128,6 +128,7 @@ test_an_open_pr_stays_tracked_when_gh_cannot_list_the_queue() {
 
 test_a_merge_gh_could_not_confirm_is_reported_the_next_round() {
   setup_train
+  echo '[]' >"$T/gh/prs.json"
   mkdir -p "$T/state/merge-train/o_r"
   touch "$T/state/merge-train/o_r/queued-9"
   run_train
