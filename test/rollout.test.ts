@@ -371,6 +371,25 @@ test("a rollout leaves a parked session alone and still finishes; dropped from p
 	assert.equal(o.state("davids")!.loaded, next);
 });
 
+test("a parked session an earlier rollout did not get back is neither retried nor a reason for a new rollout (#457)", async () => {
+	const o = await fleet([{ name: "spec1-owner" }]);
+	fs.mkdirSync(`${o.T}/agent/herr-nilsson`, { recursive: true });
+	fs.writeFileSync(`${o.T}/agent/herr-nilsson/o_x.decisions.json`, JSON.stringify({ version: 1, parked: [{ name: "spec9-owner", reason: "later" }] }));
+	const lost = `${o.T}/state/pibbi/failed/spec9-owner.json`;
+	fs.mkdirSync(`${o.T}/state/pibbi/failed`, { recursive: true });
+	fs.writeFileSync(lost, JSON.stringify({ name: "spec9-owner", pane_id: "w1:p9", session: "/gone.jsonl", pid: 999999 }));
+
+	// Nothing else is on old code: the parked one starts no rollout of the installed main.
+	assert.equal(await o.look(), 0);
+	assert.equal(o.status(), null);
+
+	o.commit("success");
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.status()!.phase, "done");
+	assert.ok(!o.read("state/pibbi/rollout.log").includes("spec9-owner"), o.read("state/pibbi/rollout.log"));
+	assert.ok(fs.existsSync(lost));
+});
+
 test("a red, running or unreadable CI changes nothing, and looks share one result through the stamp", async () => {
 	const o = await fleet([{ name: "spec1-owner" }]);
 	for (const ci of ["failure", "running", "unreadable", undefined]) {

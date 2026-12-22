@@ -1120,3 +1120,20 @@ test("dispatch.sh opens one retro card session for an agreed suggestion, and non
 	assert.equal(o.started().length, 1);
 });
 
+
+test("a parked session holds back its issue by its entry, whatever its name, also in --list and --approve (#457)", () => {
+	const o = org();
+	fs.rmSync(o.approval);
+	o.work([{ n: 12, title: "Snapshot" }, { n: 14, title: "Search" }, { n: 16, title: "Export" }]);
+	o.set({ adopted: [{ name: "davids", issue: 12, state: "working" }] });
+	const decided = JSON.parse(fs.readFileSync(o.decisions, "utf8"));
+	fs.writeFileSync(o.decisions, JSON.stringify({ ...decided, parked: ["davids", "spec14-owner"].map((name) => ({ name, reason: "later" })) }));
+	for (const flag of ["--list", "--approve"]) {
+		const r = o.run([flag]);
+		assert.equal(r.code, 0, r.err);
+		assert.match(r.out, /1\. #16 Export/, flag);
+		assert.doesNotMatch(r.out, /#12|#14/, flag);
+	}
+	assert.equal(o.run().code, 0);
+	assert.deepEqual(o.started(), owners(16));
+});
