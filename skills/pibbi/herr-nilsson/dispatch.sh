@@ -212,28 +212,34 @@ read_order() { # sets ordered to `slots.ts order --json` of this repo, read once
   fi
 }
 
-# Of the order, what has no session yet: unstarted, not listed, no live agent of its name, no merged spec PR.
-candidates() { # candidates SESSIONS LIVE PRS: the order's items the dispatcher would start, as an array
-  jq -c --argjson ses "$1" --argjson live "$2" --argjson prs "$3" '
+# Of the order, what has no session yet: unstarted, not listed, no live agent of its name, no merged spec PR, and not
+# parked: the decisions file's `parked` holds back the issue of its name (spec<n>-owner) and of its entry.
+candidates() { # candidates SESSIONS LIVE PRS DECISIONS: the order's items the dispatcher would start, as an array
+  jq -c --argjson ses "$1" --argjson live "$2" --argjson prs "$3" --argjson dec "$4" '
     [($ses // {}).kids // [] | .[] | select(.role == "implementation" and (.repo | not)) | .issue] as $listed
+    | [($dec // {}).parked[]? | select((.machine // "") == "") | .name | ascii_downcase] as $parked
+    | [(($ses // {}).kids // [])[], ($dec // {}).adopted[]?
+       | select((.machine // "") == "" and (.repo | not) and (.name // "" | ascii_downcase | IN($parked[]))) | .issue] as $aside
     | [.order[] | select(.started | not) | . as $i
-       | select($i.number | IN($listed[]) | not)
-       | select("spec\($i.number)-owner" | IN($live[]) | not)
+       | select($i.number | IN($listed[], $aside[]) | not)
+       | select("spec\($i.number)-owner" | IN($live[], $parked[]) | not)
        | select(any($prs[]; .state == "MERGED" and (.headRefName | startswith("spec/\($i.number)-"))) | not)]' <<<"$ordered"
 }
 
 approval_file() { printf '%s/%s.start-approved' "$state" "${1/\//_}"; } # approval_file OWNER/REPO
 
 start_list() { # start_list list|approve: the start list of the checkout's repo, and David's approval of it
-  local paused repo ses='null' live='[]' prs out file text
+  local paused repo ses='null' dec='null' live='[]' prs out file text
   paused=$(cd "$checkout" && "$slots" pause) || return 1
   read_order || return 1
   repo=$(jq -r '.repo' <<<"$ordered")
   [ -n "$sessions" ] || sessions=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo/\//_}.sessions.json
   [ ! -e "$sessions" ] || ses=$(jq -c . "$sessions") || return 1
+  [ -n "$decisions" ] || decisions=${sessions%.sessions.json}.decisions.json
+  [ ! -e "$decisions" ] || dec=$(jq -c . "$decisions") || return 1
   out=$(herdr agent list 2>/dev/null) && live=$(jq -c '[.result.agents[] | .name // empty]' <<<"$out" 2>/dev/null) || live='[]'
   prs=$(cd "$checkout" && gh pr list --state all --limit 200 --json number,headRefName,state) || return 1
-  text=$(candidates "$ses" "$live" "$prs" | jq -r --arg repo "$repo" '
+  text=$(candidates "$ses" "$live" "$prs" "$dec" | jq -r --arg repo "$repo" '
     if length == 0 then "nothing is ready to start in \($repo)"
     else "What the dispatcher would start in \($repo), in this order, as agent slots (and for a spec, spec slots) are free:",
       (to_entries[] | .value as $i
@@ -263,7 +269,7 @@ fi
 
 round() {
   local tabs prs dec ses recent marked board n name title label new repo other others dir key id states live out
-  local starts=() pids=() claimed taken i item candidates rc
+  local starts=() pids=() claimed i item candidates rc
   agents=$(herdr agent list 2>&1) || { say "herdr agent list: $agents"; return 1; }
   # A session being restarted is alive although herdr has no agent of its name, until its mark expires.
   marked=$(cat "${XDG_STATE_HOME:-$HOME/.local/state}"/pibbi/restarting/*.json 2>/dev/null |
@@ -375,9 +381,7 @@ round() {
   free=$((free - ${#starts[@]}))
   if [ "$free" -gt 0 ] && read_order; then
     repo=$(jq -r '.repo' <<<"$ordered")
-    # A parked session's issue is not started anew: its name counts as taken.
-    taken=$(jq -c --argjson dec "$dec" '. + [$dec.parked[]? | select((.machine // "") == "") | .name | ascii_downcase]' <<<"$live") || return 1
-    candidates=$(candidates "${ses:-null}" "$taken" "$prs" | jq -c --argjson recent "$recent" '[.[] | select(.number | tostring | IN($recent[]) | not)]') || return 1
+    candidates=$(candidates "${ses:-null}" "$live" "$prs" "$dec" | jq -c --argjson recent "$recent" '[.[] | select(.number | tostring | IN($recent[]) | not)]') || return 1
     if [ "$candidates" = '[]' ]; then
       :
     elif [ ! -e "$(approval_file "$repo")" ]; then
