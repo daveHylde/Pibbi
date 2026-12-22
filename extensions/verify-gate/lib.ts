@@ -70,10 +70,10 @@ export const CHECK_KEY = "pibbi.verifyGate.check";
 export const PROVE_KEY = "pibbi.verifyGate.proveItWorks";
 export const TIMEOUT_KEY = "pibbi.verifyGate.checkTimeoutMinutes";
 export const REREVIEW_KEY = "pibbi.verifyGate.rereviewLines";
-// A branch's review round is spent once reviewed; a later reviewing round re-reviews the diff since that review only
-// when it changed more than this many lines of non-test code (`followUpLines`). Picked from pibbi-stats (session logs to
+// A branch's review round is spent once reviewed; a later reviewing round re-reviews the diff since that review
+// when it changed non-test code (`followUpLines`): one reviewer up to this many lines, over it sized like a first review. Picked from pibbi-stats (session logs to
 // 2026-12-16): after 275 review rounds the main session's later edits to non-test code had median 0, p90 102, p95 177
-// lines; over 150 re-reviews about 6% of them (16 of 275).
+// lines; over 150 were about 6% of them (16 of 275).
 export const REREVIEW_LINES = 150;
 
 // Test files: their lines do not count toward a re-review. C#'s `FooTests.cs`/`FooTest.cs` by their capital T
@@ -393,8 +393,7 @@ export const overall = (verdicts: Verdict[]): Verdict =>
 	verdicts.includes("problems found") ? "problems found" : verdicts.includes("not verified") ? "not verified" : "passed";
 
 // What follows a round: done, back to the agent to fix, stop at the round cap, or report what could not be verified.
-// Reviewer findings always go back once (a task gets one review round; later rounds run the checks only, or re-review a
-// follow-up past the re-review threshold); a failing
+// Reviewer findings always go back once (a task gets one review round; later rounds review only the non-test code changed since); a failing
 // check loops back until it passes or CHECK_ROUNDS rounds have failed it, then the gate hands over to the user.
 // `failedRounds`: the rounds whose check or prove-it-works stage failed, this one included.
 export function nextStep(verdict: Verdict, failedRounds: number, checkFailed = false): "done" | "fix" | "stop" | "not verified" {

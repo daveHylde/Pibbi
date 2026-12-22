@@ -32,7 +32,6 @@ import {
 	overall,
 	PROVE_KEY,
 	provePrompt,
-	REREVIEW_KEY,
 	REREVIEW_LINES,
 	retryable,
 	repoReport,
@@ -63,19 +62,19 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // The diff's size picks the reviewers (`reviewersFor`): under 50 changed lines in at most 2 code files, one
 // CombinedReviewer; anything larger or touching `.github/workflows/`, StandardsReviewer and SpecReviewer in parallel, their reports posted side by
 // side, unmerged. Mode `full` (read as on) and `/verify full` force the two. A branch gets one review round per repo,
-// ship included: main fixes or dismisses the findings, and later rounds run the checks only (but see re-review below). The task keeps it in
+// ship included: main fixes or dismisses the findings, and later rounds review only what changed since (below). The task keeps it in
 // `reviewed`; the branch keeps it in a `pibbi-reviewed` file in the worktree's git dir (one line per reviewed branch), so a later
-// task or session (a ship agent fixing CI review comments) on that branch runs the checks only too. Both keep the reviewed
-// state (tree snapshot and fork point): a later reviewing round (verify_gate, /verify) whose diff since it changed more
-// than `pibbi.verifyGate.rereviewLines` (REREVIEW_LINES) lines of non-test code re-reviews that diff alone, reviewers
-// sized over it, and the report says why it re-reviewed or skipped (with the size); the default branch merged in or
+// task or session (a ship agent fixing CI review comments) on that branch does the same. Both keep the reviewed
+// state (tree snapshot and fork point): a later reviewing round (verify_gate, /verify) whose diff since it changed non-test code re-reviews that diff alone, and the report says so
+// with the size: one CombinedReviewer, or over `pibbi.verifyGate.rereviewLines` (REREVIEW_LINES) lines reviewers sized
+// over it. Without such a change it runs the checks only; the default branch merged in or
 // rebased onto since is carried over (`carried`), not counted; when that conflicts with the reviewed state the follow-up
 // goes unsized and the report says reviewed earlier, with that reason. A marker line from before it kept the state, or a
 // reviewed tree git has since pruned, only says "reviewed earlier". A detached HEAD or
 // the default branch gets no marker (once per task there); `/verify` ignores the marker but still writes it, unless the
-// branch has earlier unreviewed commits, more than a follow-up since its last review may have (`coversBranch`). A not verified
+// branch has earlier commits with unreviewed non-test code (`coversBranch`). A not verified
 // round keeps it spent once its reviewers all reported (a timed-out or refused reviewer spends none), so a repo without a
-// check is reviewed once per branch. A failing check loops back until it passes
+// check does not get its whole branch reviewed again. A failing check loops back until it passes
 // or CHECK_ROUNDS rounds have failed it in that repo (review-only rounds do not count; each repo counts its own), then goes to the user.
 // The legacy `quickTest` and `.pi/verify-gate.json` still serve as the check, with a deprecation note.
 // Prove it works: `pibbi.verifyGate.proveItWorks` names a skill (captured with the check). On verify_gate only, once
@@ -87,7 +86,7 @@ import { USAGE_EVENT } from "../usage-stats.ts";
 // repo, which /retro flush reads to propose checks for repeats. /shippediduda calls the blocking `verify_gate` tool before pushing: it
 // reviews the whole branch (from its fork point off the default branch, sized over that diff) in the given repo and returns the findings as
 // the tool result, so the agent fixes and calls it again inside the same turn. A ship (`shipping`) is part of the task: it
-// reviews only if neither /verify nor an earlier ship has spent the branch's review round, and its later rounds run the checks only (or re-review a large follow-up). For every git repo touched during the task
+// reviews only if neither /verify nor an earlier ship has spent the branch's review round, and its later rounds review only what changed since. For every git repo touched during the task
 // (session cwd, edit/write targets, `cd` targets in bash — so `wt` worktrees count; pi's own package installs under
 // `<agent dir>/git` and `<project>/.pi/git` excepted, since `pi update` moves them), diff a
 // snapshot of the working tree (the repo's base) against one taken now. The base is taken when the repo is
@@ -134,7 +133,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 	const bases = new Map<string, Base>(); // repo root -> working-tree snapshot (and HEAD) when first seen or last passed
 	const checked = new Map<string, string>(); // repo root -> snapshot the gate last ran on
 	const failing = new Set<string>(); // repo roots whose last check or prove-it-works run did not pass
-	const reviewed = new Map<string, Reviewed>(); // repo root -> its reviewed state, once its review round this task (ship included) is spent: later rounds run checks only, unless the diff since grows past the re-review threshold
+	const reviewed = new Map<string, Reviewed>(); // repo root -> its reviewed state, once its review round this task (ship included) is spent: later rounds review only what changed since
 	const shipping = new Map<string, string | undefined>(); // repo roots with a verify_gate ship under way -> the snapshot its last round ran on
 
 	// pi.exec has no env option, so env vars go through `env`.
@@ -193,7 +192,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		return { base, diff, lines: followUpLines(diff) };
 	};
 	// Whether the review of `c` left nothing of the branch unreviewed: before `c.base`, no reviewable change since the
-	// branch's fork point, or no more since its last recorded review than a follow-up may have. /verify sees only the task's own work, so on a branch with earlier
+	// branch's fork point, or no non-test code since its last recorded review. /verify sees only the task's own work, so on a branch with earlier
 	// unreviewed commits it must not spend the branch's review. True without a fork point (nothing to compare with).
 	const coversBranch = async (c: Change) => {
 		const fork = await forkPoint(c.root);
@@ -204,7 +203,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 		if (await nothingToReview(c.root, fork, base)) return true;
 		const last = await branchReviewed(c.root);
 		const since = last && base ? await followUp({ ...c, state: base }, last) : undefined;
-		return typeof since === "object" && since.lines <= (c.check.rereviewLines ?? REREVIEW_LINES);
+		return typeof since === "object" && since.lines === 0;
 	};
 	// The spec reviewer's published spec: on a `<n>-<slug>` or `spec/<n>-<slug>` branch, issue n of the repo's origin
 	// and its sub-issues, with their comments (`issuesText`). Empty without gh, on any other branch, when issue n's title
@@ -450,7 +449,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			if (shipped) bases.set(root, { tree, head: fork, check: shipped.check });
 			else {
 				// A new ship. It is part of the task, so a review round /verify already spent stays spent and its round counters
-				// carry on; later rounds of the ship run the checks only.
+				// carry on; later rounds of the ship review only what changed since.
 				// The check as committed at the fork point, so the branch cannot weaken it; a fork point without one falls
 				// back to the config captured at task start, else the working tree, keeping the fork point's skill if it has one.
 				const atFork = await readCheck(root, fork);
@@ -535,8 +534,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					checked.set(c.root, c.state);
 					if (only) shipping.set(c.root, c.state);
 					// The check runs before any reviewer; one that did not pass launches none. A spent review round, or a
-					// task_done round (review waits for the finished ticket or spec): checks only. A spent round whose follow-up
-					// since the review passed the threshold re-reviews that follow-up alone.
+					// task_done round (review waits for the finished ticket or spec): checks only. A spent round with a follow-up
+					// since the review re-reviews that follow-up alone: one reviewer up to the threshold, over it as many as its size asks for.
 					const check = await runCheck(c);
 					const ran = typeof check === "object" ? check : undefined;
 					const here = await branchOf(c.root);
@@ -546,7 +545,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 					const limit = c.check.rereviewLines ?? REREVIEW_LINES;
 					const follow = prior && !fromTask && !(ran && !ran.ok) ? await followUp(c, prior) : undefined;
 					const sized = typeof follow === "object" ? follow : undefined;
-					const rereview = !!sized && sized.lines > limit;
+					const rereview = !!sized && sized.lines > 0;
 					const spent = !!prior && !rereview;
 					const why =
 						follow === "conflict"
@@ -554,9 +553,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 							: !sized
 								? undefined
 								: rereview
-									? `re-reviewed (${sized.lines} lines changed since the last review, over ${limit})`
-									: `reviewed earlier (${sized.lines} lines changed since; re-review over ${limit})`;
-					const scope = sized && rereview ? { ...c, base: sized.base, files: sized.diff.map((d) => d.file), lines: sized.diff.reduce((n, d) => n + d.lines, 0), reviewers: reviewersFor(sized.diff, c.full), rereview } : c;
+									? `re-reviewed (${sized.lines} lines changed since the last review${sized.lines > limit ? `, over ${limit}` : ""})`
+									: "reviewed earlier (no non-test code changed since)";
+					const scope = sized && rereview ? { ...c, base: sized.base, files: sized.diff.map((d) => d.file), lines: sized.diff.reduce((n, d) => n + d.lines, 0), reviewers: sized.lines > limit || c.full ? reviewersFor(sized.diff, c.full) : ["CombinedReviewer" as const], rereview } : c;
 					const reviewers = (ran && !ran.ok) || spent || fromTask ? [] : scope.reviewers;
 					// verify_gate only, every round whose check ran and passed: like the check, it re-proves the current state.
 					const skill = only && ran?.ok ? c.check.prove : undefined;
@@ -662,7 +661,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup) {
 			}
 			const again = only ? "call verify_gate again" : "call task_done again";
 			const findingsNote = reports.some((r) => r.reviewedNow)
-				? ` Fix or dismiss each reviewer finding, giving the reason for a dismissal; ${reports.some((r) => r.partial) ? "this task's review round is spent (it did not see the branch's earlier unreviewed commits: verify_gate sizes them against the branch's last recorded review, or reviews the whole branch without one)" : "this branch's review round is spent"}, so the gate re-runs only the checks unless the code changed after this review grows past ${REREVIEW_KEY}. To dismiss them all, say why and ${again} without changing anything.`
+				? ` Fix or dismiss each reviewer finding, giving the reason for a dismissal; ${reports.some((r) => r.partial) ? "this task's review round is spent (it did not see the branch's earlier unreviewed commits: verify_gate sizes them against the branch's last recorded review, or reviews the whole branch without one)" : "this branch's review round is spent"}, so later rounds re-run the checks, and verify_gate or /verify also reviews just the non-test code changed after this review (task_done does not). To dismiss them all, say why and ${again} without changing anything.`
 				: "";
 			const instruction = `Fix the real problems below, then ${again}.${findingsNote} A failing check or prove-it-works FAIL cannot be dismissed — fix it, or stop and tell the user why it cannot be fixed.`;
 			conclude(verdict, `${header}\n\n${instruction}\n\n${body}`, { summary: summary(header) }, true);
