@@ -163,6 +163,65 @@ test("a mail that could not be delivered is not recorded", () => {
 	assert.equal(o.issued(), "");
 });
 
+test("a question with unread mail in a mailbox of the sender's pane is not sent: the mail is printed once", () => {
+	for (const text of ["from spec1-owner: decide: merge?", "stuck: no access", "urgent: waiting: a card", "waiting q17: a card", "Decide: A?"]) {
+		for (const box of ["spec1-owner", "ci-w1p2"]) {
+			const o = org();
+			o.run(OWNER, ["claim", "ci-w1p2"]);
+			o.send("", box, "from x: decided q1: yes");
+			const r = o.send(OWNER, "herr-nilsson-x", text);
+			assert.equal(r.status, 5, `${text}: ${r.stderr}`);
+			assert.equal(r.stdout, "from x: decided q1: yes\n");
+			assert.match(r.stderr, /not sent.*unread mail.*send again if the question still stands/);
+			assert.equal(o.take(box), "");
+			assert.equal(o.take("herr-nilsson-x"), "");
+			assert.equal(o.issued(), "");
+		}
+	}
+});
+
+test("every mailbox of the pane is printed, and then the question goes", () => {
+	const o = org();
+	o.run(OWNER, ["claim", "ci-w1p2"]);
+	o.send("", "spec1-owner", "one");
+	o.send("", "ci-w1p2", "ci #7: green");
+	const r = o.send(OWNER, "herr-nilsson-x", "decide: A?");
+	assert.equal(r.status, 5);
+	assert.deepEqual(r.stdout.trim().split("\n\n").sort(), ["ci #7: green", "one"]);
+	const again = o.send(OWNER, "herr-nilsson-x", "decide: A?");
+	assert.equal(again.stdout, "q1\n", again.stderr);
+});
+
+test("other kinds of mail, and mail from code, are sent with mail unread", () => {
+	const o = org();
+	o.send("", "spec1-owner", "one");
+	for (const [text, more] of [
+		["from spec1-owner: progress: half", {}],
+		["done: merged", {}],
+		["ask the user: A?", {}],
+		["withdraw q3: settled", {}],
+		["decide: merge?", { MAIL_FROM_CODE: "1" }],
+	] as const) {
+		assert.equal(o.send(OWNER, "herr-nilsson-x", text, more).status, 0, text);
+	}
+	assert.equal(o.take("spec1-owner"), "one");
+});
+
+test("a mail the inbox extension is handing over is not unread: not printed, not removed, and holds no question back", () => {
+	const o = org();
+	const dir = path.join(o.T, "herr-nilsson/mail/spec1-owner/new");
+	o.send("", "spec1-owner", "seen");
+	const [file] = fs.readdirSync(dir);
+	const seen = file.replace(/\.msg$/, ".seen");
+	fs.renameSync(path.join(dir, file), path.join(dir, seen));
+	const r = o.send(OWNER, "herr-nilsson-x", "decide: A?");
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(r.stdout, "q1\n");
+	assert.equal(o.take("spec1-owner"), "");
+	assert.equal(o.run("", ["wait", "spec1-owner", "1"]).stdout, "");
+	assert.deepEqual(fs.readdirSync(dir), [seen]);
+});
+
 test("a withdrawal without a question's id or a reason is refused and nothing is delivered", () => {
 	const o = org();
 	for (const [pane, to, text] of [

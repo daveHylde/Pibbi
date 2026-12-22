@@ -156,6 +156,7 @@ export const CORE_RULES: CoreRule[] = [
 			"Finish a design still being shaped in main (one spec file) before building; then one fresh, non-fork agent gets only the spec path, never a resumed fork. A two-repo change: one agent builds the first repo, then ports it to the second. A mid-build requirement waits for the next batch unless it invalidates the current one.",
 			"Filter bulk output before reading; subagent reports ≤12 lines; verify a claim with one targeted check.",
 			"Run the repo's checks while working; the verify gate reviews at ship, then each fix made after that.",
+			"Before a live change, delete or deploy, `take` your mail.",
 		].join("\n"),
 	},
 	{

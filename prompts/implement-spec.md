@@ -22,6 +22,7 @@ Pibbi adds:
   - `queued` (exit 0) → end your turn; the train reports back.
   - `not-ready` (exit 1) → fix what it names, then run the gate again.
   - `decide` (exit 3) → it mailed herr-nilsson `decide q<n>: merge #<pr>?`; end your turn until `decided q<n>: …` arrives. Yes → `<gate> --yes <pr>`; anything else → do as it says. `ask the user q<n>: merge #<pr>?` → ask it on your card, and do the same with their answer.
+  - `unread` (exit 7) → it had to ask, but your mail was unread: it is printed below the outcome. Act on it, then run the gate again.
   - `verify` (exit 4) → run your Verify round.
   - `held` (exit 5) → the standing orders hold a path it touches. Ask the user on your card (and `waiting:`) whether to pass it: yes → `<gate> --yes <pr>`; else end your turn, and once herr-nilsson mails that the hold is lifted, run the gate again. Never `--yes` past a hold on your own.
   - `waiting` (exit 6) → a merge order puts a PR ahead of yours; end your turn. `from merge-train (<repo>): your turn #<pr>: …` → run the gate again.

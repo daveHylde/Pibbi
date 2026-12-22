@@ -540,3 +540,29 @@ test("a mail a withdrawal holds is left alone; one that cannot be renamed, or is
 	mail(state, ["send", "n", "from kid: two"]);
 	assert.deepEqual(await deliver((from, to) => (rename(from, to), fs.rmSync(to))), []);
 });
+
+test("urgent mail reaches the session once, whichever takes it first: the tool result or mail.sh take", async () => {
+	const state = tmpState();
+	mail(state, ["claim", "spec12-owner"], { pane: "w1:p1" });
+	const h = harness({ XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" }, { idle: false });
+	h.start();
+	const result = (toolCallId: string) => h.emit("tool_result", { toolCallId, content: [] }) as any;
+	const take = () => mail(state, ["take", "spec12-owner"]);
+
+	mail(state, ["send", "spec12-owner", "from x: urgent: one"]);
+	assert.match(result("a").content[0].text, /urgent: one$/);
+	assert.equal(take(), "", "taken again while the result is on its way");
+	h.emit("message_end", { message: { role: "toolResult", toolCallId: "a" } });
+	assert.equal(take(), "");
+
+	mail(state, ["send", "spec12-owner", "from x: urgent: two"]);
+	assert.equal(take(), "from x: urgent: two\n");
+	assert.equal(result("b"), undefined);
+
+	// A result the run never recorded gives its mail back.
+	mail(state, ["send", "spec12-owner", "from x: urgent: three"]);
+	result("c");
+	h.emit("agent_settled", { aborted: true });
+	assert.equal(take(), "from x: urgent: three\n");
+	h.stop();
+});
