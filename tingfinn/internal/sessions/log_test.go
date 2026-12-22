@@ -139,6 +139,9 @@ func TestOwnWorkRunsUntilItReports(t *testing.T) {
 	if !l.OwnWork(at(30)) {
 		t.Error("a foreground subagent is no own work")
 	}
+	if got := l.Waits(at(94)); got != "; no report from a subagent call (started 90 min ago)" {
+		t.Errorf("waits = %q", got)
+	}
 }
 
 func TestATailOfNothingReadableStillCountsAsNews(t *testing.T) {

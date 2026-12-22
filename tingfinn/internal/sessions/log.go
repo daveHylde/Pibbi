@@ -6,6 +6,7 @@ package sessions
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -100,6 +101,33 @@ func (l Log) OwnWork(now time.Time) bool {
 		}
 	}
 	return false
+}
+
+// Waits says, for a mail about the session, which work it started has not
+// reported at now; "" = none.
+func (l Log) Waits(now time.Time) string {
+	var waits []string
+	silent := false // a subagent wrote since one of them started, and then stopped
+	add := func(what string, at time.Time) {
+		waits = append(waits, fmt.Sprintf("%s (started %d min ago)", what, int(now.Sub(at).Minutes())))
+		silent = silent || l.ChildAt.After(at)
+	}
+	for _, id := range slices.Sorted(maps.Keys(l.Jobs)) {
+		add(id, l.Jobs[id])
+	}
+	for _, id := range slices.Sorted(maps.Keys(l.Calls)) {
+		if c := l.Calls[id]; c.Agent {
+			add("a subagent call", c.At)
+		}
+	}
+	if len(waits) == 0 {
+		return ""
+	}
+	out := "; no report from " + strings.Join(waits, ", ")
+	if silent {
+		out += fmt.Sprintf(", its subagents silent for %d min", int(now.Sub(l.ChildAt).Minutes()))
+	}
+	return out
 }
 
 // entry is one line of a session log, in pi's shape or the other one read here (the "ID" shape: logs found by session ID).
@@ -260,6 +288,7 @@ var (
 	gateSaid  = regexp.MustCompile(`(?m)^(queued|held|waiting|decide|verify|not-ready) #(\d+): *(.*)`)
 	answered  = regexp.MustCompile(`(?m)(?:^|\bfrom [^:\n]+: *)decided:`)
 	fromMail  = regexp.MustCompile(`(?m)^\s*from [^:\n]+:`)
+	fetched   = regexp.MustCompile(`^Agent: (\S+)\nType: [^\n]*\| Status: (\w+)`) // get_subagent_result
 )
 
 func newCall(name string, args map[string]any, at time.Time) call {
@@ -315,6 +344,10 @@ func (l *Log) result(id, out, job string, failed bool, at time.Time) {
 	}
 	if m := bgStarted.FindStringSubmatch(out); m != nil {
 		job = m[1]
+	}
+	// A result fetched this way sends no notification.
+	if f := fetched.FindStringSubmatch(out); f != nil && strings.HasPrefix(c.Sig, "get_subagent_result ") && f[2] != "running" && f[2] != "queued" {
+		delete(l.Jobs, f[1])
 	}
 	if job != "" {
 		if l.Jobs == nil {

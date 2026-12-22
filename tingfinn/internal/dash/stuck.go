@@ -202,7 +202,7 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.C
 						continue
 					}
 				}
-				raise("stuck", "stuck %s: working, but no progress for %d min%s%s", who, mins(quiet), last, said)
+				raise("stuck", "stuck %s: working, but no progress for %d min%s%s%s", who, mins(quiet), last, log.Waits(at), said)
 			}
 		case o.State == "idle" && !asks && !self:
 			p, open := ps.open(pr)
@@ -216,7 +216,7 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.C
 						continue
 					}
 				}
-				raise("idle", "idle %s: for %d min with PR #%d open (%s)%s", who, mins(idle), pr, state, tried)
+				raise("idle", "idle %s: for %d min with PR #%d open (%s)%s%s", who, mins(idle), pr, state, log.Waits(at), tried)
 			}
 		}
 	}
