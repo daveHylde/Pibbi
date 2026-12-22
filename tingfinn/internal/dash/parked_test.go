@@ -175,6 +175,19 @@ func TestTheBoardShowsAParkedSessionAndItsReason(t *testing.T) {
 	}
 }
 
+func TestADeadParkedSessionOnAnUnreadMachineIsNotReportedGone(t *testing.T) {
+	o := newOrg(t)
+	o.m.ov.doc.Parked = []nilsson.Parked{{Name: "spec7-owner", Machine: "laptop", Reason: "later"}}
+	o.m.watch.problems = map[string]*problem{}
+	for _, at := range []time.Duration{0, time.Hour} {
+		r := &round{w: &o.m.watch, now: o.now.Add(at), seen: map[string]bool{}}
+		o.m.judgeParked(r, o.m.ov.doc)
+		if len(r.due) != 0 {
+			t.Errorf("due = %v", r.due)
+		}
+	}
+}
+
 func TestAParkedSessionIsNotNudged(t *testing.T) {
 	o := newOrg(t)
 	park(o)
