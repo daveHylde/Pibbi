@@ -22,6 +22,7 @@ Resumed for the night run (orders: open no card for David, `decide:` to herr-nil
 Orders from herr-nilsson (2026-12-22, evening):
 - Before the ready gate, compare what the verify gate's reviewers were given with `git diff --shortstat origin/main...HEAD` (#517). "No changes" or a smaller diff counts as not reviewed: start the reviewers by hand on the whole diff and fix what they find.
 - Every test run, a single file too, goes through `heavy`, one at a time per session, subagents included, `--test-concurrency=2`; only typecheck and lint run bare. Tell every ticket subagent.
+- `verify_gate` runs the full tests outside `heavy`: hold one slot while it runs (`heavy sleep 1800 &`, keep the PID, end it after). Skip a repeat round when the full check passed through `heavy` on that commit: CI plus one reviewer on the changes since the last review is enough.
 - No `pi update`, no restart of another session, also not after the merge: only herr-nilsson-pibbi installs (a Jobbi session holds a production key only in memory).
 
 Known limits of #431: a JSON value holding ` -p` may swallow the next key and show its value (read from the pattern, untested); `grep 'key: ' …` is masked to the end of the line. Filed outside the spec: #495.
