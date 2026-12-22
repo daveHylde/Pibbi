@@ -108,6 +108,15 @@ test("wizard_start opens the wizard in this session: its state is saved, its too
 	await assert.rejects(() => s.call("wizard_start", { goal: "Another" }), /set-up-ci-secrets is open in this session/);
 });
 
+test("the turn that calls wizard_start cannot use the tools it adds: it ends, and one message starts the next; a later wizard needs none", async () => {
+	const s = load();
+	assert.match((await s.call("wizard_start", { goal: "One" })).content[0].text, /end your turn now/);
+	assert.deepEqual(s.sent, ["Wizard one is open: go on with it."]);
+	await s.call("wizard_plan", { op: "stop" });
+	assert.doesNotMatch((await s.call("wizard_start", { goal: "Two" })).content[0].text, /end your turn/);
+	assert.equal(s.sent.length, 1);
+});
+
 test("wizard_start takes goal or resume, and needs a user", async () => {
 	const s = load();
 	for (const params of [{}, { goal: "a", resume: "b" }, { goal: " " }]) await assert.rejects(() => s.call("wizard_start", params), /give goal, or resume/);
@@ -698,7 +707,7 @@ test("a step quit at its question to the user is asked again by a resume; with a
 		["only a verify ran", undefined, (s) => s.call("wizard_run", { id: "1", command: "true", verify: true })],
 		["a command ran", "cut-off", (s) => s.call("wizard_run", { id: "1", command: "true" })],
 		["a command ran, then the step was set running again", "cut-off", async (s) => (await s.call("wizard_run", { id: "1", command: "true" }), s.set("1", "running"))],
-		["a command ran, then no pane could open", "cut-off", async (s) => (await s.call("wizard_run", { id: "1", command: "true" }), assert.rejects(() => s.call("wizard_run", params)))],
+		["a pane was asked for, though it could not open", "cut-off", (s) => assert.rejects(() => s.call("wizard_run", { ...params, verify: true }))],
 	];
 	for (const [name, check, before] of cases) {
 		const s = await running({ pane: () => assert.fail("no pane") }, [step("1", risky)]);

@@ -5,7 +5,7 @@
  * `cwd` (where its steps run), `owner` (the process and pane running it, while one does), `stage.log` (every step's
  * output or answer, see step.sh), `steps/<id>.done` (a step's exit code, which `wizard_run` waits on, and then on the
  * end of `running`), `running` (the step whose helper is at work, while it is), `asked` (the running step,
- * once it has asked the user before a run), `steps/<id>.ran` (something of the step other than a verify has run) and `finished` (the outcome, once
+ * once it has asked the user before a run), `steps/<id>.ran` (something of the step other than a verify was launched) and `finished` (the outcome, once
  * `wizard_done` ran). The root is `$PIBBI_WIZARD_STATE`, else `~/.local/state/pibbi/wizards`. The plan file is written
  * only through {@link applyOp}, which validates every write. The session shows the steps as Pi's todos (index.ts).
  *
@@ -16,7 +16,7 @@
  * After a crash, op `resume` sets the last done step running to be verified again, and takes a step that was left running
  * for neither done nor failed. Both carry `check` until they are done, which needs a passed verify (op `passed`, which
  * `wizard_run` applies on exit 0) after the resume; while the re-verify is open nothing else runs. A step that had only
- * asked the user and run nothing (`unrun`) goes back to what it was, with no `check`.
+ * asked the user, with nothing but a verify run (`unrun`), goes back to what it was and gets no `check`.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";

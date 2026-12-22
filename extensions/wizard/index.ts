@@ -2,7 +2,7 @@
  * Wizard mode: steps only the user can take, run by the session that owns the work, one at a time.
  *
  * `wizard_start` (or `/wizard <goal>`) opens a wizard in this session: it makes the state directory (see plan.ts) and
- * registers the tools that work on it, `wizard_plan`, `wizard_run` and `wizard_done`. A session has one wizard at a
+ * registers the tools that work on it, `wizard_plan`, `wizard_run` and `wizard_done`, for the turn after this one. A session has one wizard at a
  * time. The user approves the plan in a dialog; until then {@link applyOp} lets no step start. From then on the steps
  * show as Pi's own todos ({@link showTodos}); plan.json stays the truth, the todos follow it.
  *
@@ -152,7 +152,7 @@ function clearRun(dir: string, id: string): void {
 	rmSync(join(dir, "asked"), { force: true });
 }
 
-/** Notes that something of step `id` has run, for good: unlike its exit code, no later run takes this away. */
+/** Notes that something of step `id` was launched, for good, whatever came of it: unlike its exit code, no later run takes this away. */
 const ranFile = (dir: string, id: string) => join(dir, "steps", `${id}.ran`);
 
 /** The step that asked the user before a run, when nothing of it but a verify has ever run. */
@@ -410,7 +410,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		label: "Start Wizard",
 		description:
 			"Start a wizard in this session for a goal that needs the user's hands (a secret, a login, a dashboard, an approval): you plan the steps, the user approves them, " +
-			"and you take them one at a time. Adds wizard_plan, wizard_run and wizard_done. Give goal, or resume to go on with an interrupted one.",
+			"and you take them one at a time. Adds wizard_plan, wizard_run and wizard_done; when the result says so, they come with the next message and you end your turn first. Give goal, or resume to go on with an interrupted one.",
 		parameters: Type.Object({
 			goal: Type.Optional(Type.String({ description: "What the wizard should achieve" })),
 			brief: Type.Optional(Type.String({ description: "What another session would need to know to take over after a crash; never a secret" })),
@@ -418,8 +418,12 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		}),
 		async execute(_id, { goal, brief, resume }, _signal, _onUpdate, ctx) {
 			if (!goal?.trim() === !resume?.trim()) throw new Error("give goal, or resume with a slug");
-			const told = start(ctx, resume ? { resume: resume.trim() } : { goal: goal!, brief });
-			return text(`${told}${await sync(ctx)}`);
+			const had = registered;
+			const told = `${start(ctx, resume ? { resume: resume.trim() } : { goal: goal!, brief })}${await sync(ctx)}`;
+			if (had) return text(told);
+			// a provider may fix the model's tools when a turn starts (David's bridge does), so the ones added just now need a turn of their own
+			pi.sendUserMessage(`Wizard ${basename(current())} is open: go on with it.`, { deliverAs: "followUp" });
+			return text(`${told}\n\nIts tools reach you with the next message, which is sent by itself: end your turn now, in one short line, and ask the user nothing.`);
 		},
 	});
 

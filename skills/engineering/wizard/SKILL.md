@@ -21,7 +21,7 @@ A wizard always belongs to a running session in charge of it: the one that owns 
 
 Read the repo first, so the plan holds facts instead of questions: env files and their examples, compose files, framework config, CI workflows (every `secrets.*` and `vars.*` reference is a value to set up).
 
-Call `wizard_start` with `goal` and `brief`: what a session taking over after a crash would need, never a secret value. It adds `wizard_plan`, `wizard_run` and `wizard_done` to this session. The user can also start one with `/wizard <goal>`; `/wizard list` shows the unfinished ones and `/wizard resume <slug>` goes on with one. Its brief, plan and stage log stay in its state directory.
+Call `wizard_start` with `goal` and `brief`: what a session taking over after a crash would need, never a secret value. It adds `wizard_plan`, `wizard_run` and `wizard_done` to this session. When its result says they come with the next message, end your turn: that message is sent by itself. The user can also start one with `/wizard <goal>`; `/wizard list` shows the unfinished ones and `/wizard resume <slug>` goes on with one. Its brief, plan and stage log stay in its state directory.
 
 ### The plan
 
