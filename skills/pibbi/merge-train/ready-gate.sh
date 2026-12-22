@@ -15,7 +15,8 @@
 #                    nothing is queued, whatever the mode
 #   6 waiting #N     an `- order:` line puts it after a PR that can still land and shares a file or a live system with it
 #                    (order.sh); nothing is queued, whatever the mode, and the wait is noted in the train's state dir,
-#                    where the merge train rechecks it. Any other outcome of a later run drops the note
+#                    where the merge train rechecks it. A later run drops the note when it queues the PR or, without
+#                    --yes, ends in another outcome; a failed run and a --yes run that does not queue keep it
 #   2                bad arguments, or gh, the queue or the mail failed, or the standing orders cannot be read
 # The merge mode is merge_mode.mode in <agent dir>/herr-nilsson/<owner_repo>.decisions.json (<agent dir> is
 # ${PI_CODING_AGENT_DIR:-~/.pi/agent}); no file or no mode reads as none. safe-only's risky paths are built in
@@ -64,9 +65,10 @@ change_of() {
 }
 
 repo=$(gh repo view --json nameWithOwner -q .nameWithOwner) && [ -n "$repo" ] || { echo "not a GitHub repo checkout" >&2; exit 2; }
-# This run's outcome replaces an earlier one's noted merge-order wait.
 state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
-rm -f "$state/waiting-$pr"
+# seen: an outcome that makes an earlier noted merge-order wait obsolete. A --yes run that does not queue is the user's,
+# so the owner, who has not seen it, keeps the note.
+seen() { [ $yes = 1 ] || rm -f "$state/waiting-$pr"; }
 # gh writes a usage hint on stderr when an agent calls `gh pr view`: its stderr is shown only when it fails.
 errors=$(mktemp) || exit 2
 trap 'rm -f "$errors"' EXIT
@@ -100,6 +102,7 @@ open=$(open_threads "$pr") || exit 2
 [ "$open" = 0 ] || missing+=("$open unresolved review threads")
 if [ ${#missing[@]} -gt 0 ]; then
   msg=$(printf '%s; ' "${missing[@]}")
+  seen
   echo "not-ready #$pr: ${msg%; }"
   exit 1
 fi
@@ -108,6 +111,7 @@ fi
 [ -n "$flagged" ] || flagged=$(needs_human "$view") || exit 2
 if [ -n "$flagged" ]; then
   change=$(change_of) || { echo "cannot read #$pr's change" >&2; exit 2; }
+  seen
   echo "verify #$pr: needs-human on $flagged; run your verify round on change $change, nothing was queued"
   exit 4
 fi
@@ -121,6 +125,7 @@ if [ $yes = 0 ] && [ -e "$board.orders.md" ]; then
     if [ -n "$hold" ] && held_by "${hold#hold:}" "$files"; then
       kept=""
       [ -z "$approved" ] || kept="its approval is kept, "
+      seen
       echo "held #$pr: $hold; ${kept}nothing was queued"
       exit 5
     fi
@@ -155,6 +160,7 @@ if [ -n "$ask" ]; then
   title=$(jq -r .title <<<"$view") url=$(jq -r .url <<<"$view")
   "$mail" send "herr-nilsson-$name" "decide: merge #$pr? $title $url: CI green, 0 unresolved threads; $ask" >/dev/null ||
     { echo "cannot mail herr-nilsson-$name" >&2; exit 2; }
+  seen
   echo "decide #$pr: asked herr-nilsson-$name ($ask); wait for the yes, nothing was queued"
   exit 3
 fi
@@ -162,4 +168,5 @@ fi
 gh pr merge "$pr" --squash --auto >/dev/null || { echo "gh pr merge $pr --squash --auto failed" >&2; exit 2; }
 # A green PR can merge before the train's next poll: this marker makes the train track it, and so report the merge.
 { mkdir -p "$state" && : >"$state/queued-$pr"; } || echo "cannot tell the merge train about #$pr: its merge may go unreported" >&2
+rm -f "$state/waiting-$pr"
 echo "queued #$pr: auto-merge on; the merge train lands it"

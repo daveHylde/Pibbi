@@ -53,7 +53,8 @@ A **merge order** is a standing-orders line, `- order: #A #B #C <reason>`, or `-
 for PRs that change the same live system. `order.sh <N>` prints what `#N` waits for: each earlier PR of such a line that
 can land soon (open, not a draft, not `needs-human`, not conflicting, no failed check, no unresolved thread, and no `- hold:` line covering its files unless its auto-merge is on) and shares
 a file with `#N` (a renamed file's old path counts), or whose line says `live:`. Any other earlier PR is passed. The
-gate notes a wait as `waiting-<N>` in the train's state dir, and drops the note when a later run of it ends otherwise.
+gate notes a wait as `waiting-<N>` in the train's state dir. A later run drops the note when it queues the PR or, without
+`--yes`, ends in another outcome; a failed run and a `--yes` run that does not queue keep it.
 
 ## 2. Start the train
 
@@ -108,8 +109,10 @@ Reports arrive as messages `from merge-train (<repo>): …`, to the PR's owning 
 one naming herr-nilsson only after the sessions next, then its kid listing the PR or its branch, then the decisions file's `adopted`, then a `spec/<n>-…` branch's `spec<n>-owner`
 once it has claimed its inbox), else to `--notify`, else to `herr-nilsson-<repo>`: into the receiver's inbox (a session's `inbox`, else its `name`) when it has claimed one with herr-nilsson's `mail.sh claim`, else typed into its agent's pane (by its `name`) with `herdr agent prompt`. One refused while the receiver waits on its user is resent next round.
 
-- **your turn #N** (a PR the gate left `waiting`; each round the train runs `order.sh` for every note, and drops the
-  note of a merged or closed PR): nothing is left to wait for, so its owner runs the gate again. Told once.
+- **your turn #N** (a PR the gate left `waiting`; at the end of each round the train runs `order.sh` for every note,
+  stopping at its first blocker, and drops the note of a merged or closed PR): nothing is left to wait for, so its owner
+  runs the gate again. Told once. A check that fails is logged in the train's log, once per error; a note not checked
+  for 15 minutes is no longer a wait to tingfinn.
 - **merged #N**: the work is done. Close the author's session and `wt remove` its worktree (`-D` after a squash merge).
 - **pulled #N** (auto-merge is now off, the train has moved on to the next PR): hand the PR back to its author with the
   reason, who owns the branch again until they report it ready and you queue it again (step 1). The reasons:

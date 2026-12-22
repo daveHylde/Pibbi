@@ -31,6 +31,7 @@ type Config struct {
 // it ran its hours (its status.json says so) or another one runs.
 type Down struct {
 	Why         string    // "it refused to start", "it cannot start: …", "it died (exit 1)"
+	NoRun       bool      // the latest try ran no train (refused, cannot start): status.json still says why the last one ended
 	Since, Next time.Time // since when, and when it is started again
 }
 
@@ -105,7 +106,7 @@ func Supervise(ctx context.Context, cfg Config, say func(string)) {
 			}
 			down = Down{}
 			if why != "" {
-				down = Down{Why: why, Since: since, Next: now.Add(wait)}
+				down = Down{Why: why, NoRun: refused > 0 || failed, Since: since, Next: now.Add(wait)}
 			}
 			cfg.Down(down)
 		}

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # What a PR must wait for before it is queued, without a model. The ready gate and the merge train run it.
-#   order.sh <pr>
+#   order.sh [--first] <pr>
+# --first stops at the first PR to wait for. MERGE_TRAIN_REPO is the repo's owner/name when the caller has read it.
 # Run from the repo's checkout. An `- order: #A #B [live: <system>] <reason>` line in herr-nilsson's standing orders
 # (<agent dir>/herr-nilsson/<owner_repo>.orders.md) lands its PRs in that order: its leading `#n` words, commas allowed.
 # A line that names no PR orders nothing. <pr> waits for an earlier PR of a line that can land soon (open, not a draft,
@@ -9,10 +10,12 @@
 # Exit 2 when the orders or GitHub cannot be read.
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/pr-lib.sh"
-[[ $# -eq 1 && $1 =~ ^[0-9]+$ ]] || { echo "usage: order.sh <pr>" >&2; exit 2; }
+first=0
+[ "${1:-}" != --first ] || { first=1; shift; }
+[[ $# -eq 1 && $1 =~ ^[0-9]+$ ]] || { echo "usage: order.sh [--first] <pr>" >&2; exit 2; }
 pr=$1
 
-repo=$(gh repo view --json nameWithOwner -q .nameWithOwner) && [ -n "$repo" ] || { echo "not a GitHub repo checkout" >&2; exit 2; }
+repo=${MERGE_TRAIN_REPO:-$(gh repo view --json nameWithOwner -q .nameWithOwner)} && [ -n "$repo" ] || { echo "not a GitHub repo checkout" >&2; exit 2; }
 orders="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo//\//_}.orders.md"
 [ -e "$orders" ] || exit 0
 lines=$(sed -nE 's/^[-*] *order: *//p' "$orders") || { echo "cannot read the standing orders" >&2; exit 2; }
@@ -49,7 +52,8 @@ view_of() {
 mine="" waits=""
 for n in "${earlier[@]}"; do
   view_of "$n"
-  jq -e '.state == "OPEN" and (.isDraft | not) and .mergeable != "CONFLICTING"' <<<"$view" >/dev/null || continue
+  jq -e '.state == "OPEN" and (.isDraft | not) and .mergeable != "CONFLICTING" and all(.labels[]?; .name != "needs-human")' \
+    <<<"$view" >/dev/null || continue
   if [ -n "${live[$n]:-}" ]; then
     why="live: ${live[$n]}"
   else
@@ -80,5 +84,6 @@ for n in "${earlier[@]}"; do
   flagged=$(needs_human "$view") || exit 2
   [ -z "$flagged" ] || continue
   waits="${waits:+$waits, }#$n ($why)"
+  [ $first = 0 ] || break
 done
 [ -z "$waits" ] || echo "after $waits"

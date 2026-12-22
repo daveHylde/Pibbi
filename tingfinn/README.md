@@ -109,6 +109,8 @@ about 90 columns the cards sit side by side (one to a row when very narrow) with
   red). While no train runs, lines under the heading say `down since <time>: <why>` and, when this board tries
   again, `next try <time>`: `it refused to start`, `it cannot start: …` or `it died (exit <n>)` as this board saw it,
   else from the train's `status.json`: `its hours ran out`, `the machine restarted`, `it died` or `it was stopped`.
+  A try that ran no train keeps the time the last one ran and why it ended:
+  `down since 00:36: the machine restarted; it refused to start`.
   The Merge train section of `snapshot` says the same. The line below counts `⇶` queued, `◐` with CI running, `✘` with CI failed, `⏸` held and `✔` merged today (of the
   100 last merged), and names the bottleneck: `⧗ <stage> <time>`, the stage whose PRs have waited longest added up.
   Then one line per PR: its place in the train (else a red `!` when nobody owns it, else `⏸` when a hold covers it),
@@ -238,7 +240,8 @@ those running in a checkout of the repo, in any workspace, on this machine and o
 
 Progress is a new entry in its log, a commit or a change of its PR; a call that fails again the same way is none. A
 session is not stuck or idle while it waits rightly: for its PR's CI, the merge queue, a hold, a merge order (only while
-the ready gate's `waiting-<pr>` note is in the train's state dir), a human's verification,
+the ready gate's `waiting-<pr>` note is in the train's state dir and was written or checked in the last 15 minutes), a
+human's verification,
 a subagent or background command of its own, or with its issue on `waiting` or `upcoming`. Your own tabs (`yours`) are
 never judged. herr-nilsson cannot be told of its own problems, so they show on the board at once.
 

@@ -6,7 +6,8 @@
 #
 # Run from the repo's checkout. It does nothing when a tingfinn runs in that pane's tab, or in a pane labelled
 # tingfinn elsewhere on this repo's board files; else it starts one in the tab's empty pane labelled tingfinn, or
-# splits one off. A running tingfinn is never stopped, and another repo's board never touched.
+# splits one off, closing that one again if it cannot label it or start tingfinn in it. A running tingfinn is never
+# stopped, and another repo's board never touched.
 # Exit 1: no board, the last stderr line saying why; exit 2: bad arguments. Test seams: herdr and gh come from PATH,
 # BOARD_UP_WAIT is the seconds to wait for tingfinn to show.
 set -uo pipefail
@@ -46,19 +47,24 @@ while IFS=$'\t' read -r pane in label; do
   fi
 done <<<"$panes"
 
+# drop WHY: die, closing the pane this run split off
+split=""
+drop() { [ -z "$split" ] || herdr pane close "$split" >/dev/null 2>&1; die "$@"; }
+
 dash=$(bash "$skill/../../../tingfinn/build.sh") || exit 1
 
 if [ -z "$empty" ]; then
   empty=$(herdr pane split "$me" --direction right --ratio 0.5 --cwd "$checkout" --no-focus | jq -er .result.pane.pane_id) ||
     die "cannot split a pane off $me"
-  herdr pane rename "$empty" tingfinn >/dev/null || die "cannot label pane $empty"
+  split=$empty
+  herdr pane rename "$empty" tingfinn >/dev/null || drop "cannot label pane $empty"
 fi
 cmd="cd $(printf '%q' "$checkout") &&"
 for a in "$dash" --decisions "$board.decisions.json" --sessions "$board.sessions.json" \
   --train "$skill/../merge-train/merge-train.sh" --capacity "$skill/capacity.sh" --dispatch "$skill/dispatch.sh"; do
   cmd+=" $(printf '%q' "$a")"
 done
-herdr pane run "$empty" "$cmd" >/dev/null || die "cannot start tingfinn in pane $empty"
+herdr pane run "$empty" "$cmd" >/dev/null || drop "cannot start tingfinn in pane $empty"
 
 # Held until it shows: a run meanwhile would take the pane for empty.
 end=$((SECONDS + ${BOARD_UP_WAIT:-30}))

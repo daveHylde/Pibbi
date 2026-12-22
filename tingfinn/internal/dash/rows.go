@@ -681,32 +681,43 @@ func TrainDown(d train.Down) tea.Msg {
 
 // downWhy is since when and why no train runs, and when the supervisor tries
 // again; both empty while one runs or nothing says. The supervisor's word
-// holds until a status.json written later shows another train ran since.
+// holds until a status.json written later shows another train ran since. After
+// tries that ran nothing, the file still says why the last train ended.
 func (m *Model) downWhy() (why, next string) {
 	t, d := m.ov.train, m.ov.down
 	if t != nil && t.Running {
 		return "", ""
 	}
-	if d.Why != "" && (t == nil || !t.UpdatedAt.After(d.Since)) {
-		return "down since " + m.clock(d.Since) + ": " + d.Why, "next try " + m.clock(d.Next)
+	var at time.Time // when a train last ran, as status.json has it
+	ended := ""      // why it ended; "" when nothing but a stop shows
+	if t != nil && !t.UpdatedAt.IsZero() {
+		at = t.UpdatedAt
+		boot := nilsson.BootTime()
+		switch {
+		// Within a minute: the script's clocks drop fractions of a second.
+		case !t.StopsAt.IsZero() && at.After(t.StopsAt.Add(-time.Minute)):
+			ended = "its hours ran out"
+		// A clean shutdown lets the train write that it stopped, just before.
+		case at.Before(boot) && (t.Left || boot.Sub(at) < 5*time.Minute):
+			ended = "the machine restarted"
+		case t.Left:
+			ended = "it died"
+		}
 	}
-	if t == nil || t.UpdatedAt.IsZero() {
+	if d.Why != "" && !at.After(d.Since) {
+		since, why := d.Since, d.Why
+		if d.NoRun && !at.IsZero() {
+			since = at
+			if ended != "" {
+				why = ended + "; " + why
+			}
+		}
+		return "down since " + m.clock(since) + ": " + why, "next try " + m.clock(d.Next)
+	}
+	if at.IsZero() {
 		return "", ""
 	}
-	at, boot := t.UpdatedAt, nilsson.BootTime()
-	switch {
-	// Within a minute: the script's clocks drop fractions of a second.
-	case !t.StopsAt.IsZero() && at.After(t.StopsAt.Add(-time.Minute)):
-		why = "its hours ran out"
-	// A clean shutdown lets the train write that it stopped, just before.
-	case at.Before(boot) && (t.Left || boot.Sub(at) < 5*time.Minute):
-		why = "the machine restarted"
-	case t.Left:
-		why = "it died"
-	default:
-		why = "it was stopped"
-	}
-	return "down since " + m.clock(at) + ": " + why, ""
+	return "down since " + m.clock(at) + ": " + cmp.Or(ended, "it was stopped"), ""
 }
 
 // clock is t's local time of day, with the date when it is not today's.
