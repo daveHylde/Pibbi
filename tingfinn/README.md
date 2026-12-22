@@ -98,8 +98,8 @@ ones go on the `plan`.
   `ws2 [1] docs` in another workspace; `no live tab: <label>` when no workspace of its machine has it), the **task**
   (`#n`, else its PR) and what it **unblocks**. A row starts with a block in its urgency's colour, kept while the row is
   selected: red = you hold up the release or other running work now, yellow = holds up something, not urgent, grey =
-  holds up nothing; not set or unknown = no block. A narrow pane drops `unblocks` first, then cuts the tab and the
-  action. What tingfinn finds itself (a wizard tab, a blocked agent no item names) follows below an `unranked` line.
+  holds up nothing; not set or unknown = no block. A narrow pane cuts, then drops `unblocks` first, then cuts the tab
+  and the action. What tingfinn finds itself (a wizard tab, a blocked agent no item names) follows below an `unranked` line.
   `snapshot` lists each item in full on one line instead.
 - **Priority board**: the repo's project board, the work we agreed on, with each session, PR and wait tied to its
   issue. The board is the repo's lowest-numbered open linked GitHub project (`--project <n>` picks another), read
@@ -120,18 +120,16 @@ ones go on the `plan`.
   label leads with, else an issue its PR closes (closing references: `Closes #n`), else a ticket its label or its
   PR's title names. An issue's PR is its session's, else its kid's or waiting row's `pr`, else an open PR that closes
   it, whose title names `#<issue>` or whose branch has a path segment that is the number or starts with `<issue>-`
-  (`agent/3097-keys`). A waiting row is about the ticket its `what` leads with, else its tab's kid's issue, else an
-  issue its PR closes. The board is read with the other GitHub data, so it refreshes with them; until it is read the
-  section says `loading…`, and a failed read keeps the last board under a red `board: <error>` line (also when no
-  project is linked). A red `PRs: <error>` line says GitHub's PRs failed to load. Enter on a line focuses its
-  session's tab; on a line with no session tab it does nothing. `e` and `x` act on its PR.
-
-  With Pibbi's `designer` role (the sticky role in `${PI_CODING_AGENT_DIR:-~/.pi/agent}/role-state.json`, which
-  `/role` sets; re-read every second) the screen's board keeps only the issues labelled `design` (any case; a
-  sub-issue's labels are read only when it is on the project itself, and an issue's first 100 labels), headed
-  `Priority board · design only`: a design sub-issue whose parent lacks the label stands as its own line under its
-  Priority, and Off board is left out. With none, the section says `no open design issues on the board`.
-  `snapshot`, herr-nilsson's view, keeps the whole board.
+  (`agent/3097-keys`). A waiting row is about its `issue`, else the ticket its `what` leads with, else its tab's kid's
+  issue, else an issue its PR closes. The board is read with the other GitHub data, so it refreshes with them; until it
+  is read the section says `loading…`, and a failed read keeps the last board under a red `board: <error>` line (also
+  when no project is linked). A red `PRs: <error>` line says GitHub's PRs failed to load. Enter on a line focuses its
+  session's tab; on a line with no session tab it does nothing. `e` and `x` act on its PR. With Pibbi's `designer` role
+  (the sticky role in `${PI_CODING_AGENT_DIR:-~/.pi/agent}/role-state.json`, which `/role` sets; re-read every second)
+  the screen's board keeps only the issues labelled `design` (any case; a sub-issue's labels are read only when it is on
+  the project itself, and an issue's first 100 labels), headed `Priority board · design only`: a design sub-issue whose
+  parent lacks the label stands as its own line under its Priority, and Off board is left out. With none, the section
+  says `no open design issues on the board`. `snapshot`, herr-nilsson's view, keeps the whole board.
 - **Off board** (dim heading): the sessions tied to no board issue (adopted sessions, spec grills), then the open PRs
   nothing above shows, in columns under a `PR` and `tab` heading: its agent's herdr state as a
   coloured mark, in herdr's colours (`●` working yellow, `▲` blocked red, `✔` done cyan, `○` idle green, `?` unknown
@@ -164,6 +162,7 @@ have an owner and a next action, and tingfinn mails herr-nilsson (`from tingfinn
 - a session works in it: a sessions-file or adopted session whose agent is working, or idle while its PR is open
   (the merge train and review own the PR's next step, and the train mails the session);
 - it is a Waiting on you item: a `waiting` row names it;
+- its session idles rightly: its issue is on `waiting` or `upcoming`;
 - it is yours: its label is in the decisions file's `yours`.
 
 Anything else shows on the board with a note, and goes to herr-nilsson once it outstays its grace:
@@ -191,7 +190,7 @@ only.
 | `e` | Enqueue the PR: runs the merge-train skill's `ready-gate.sh --yes <N>` (beside `--train`'s script), your yes overriding the merge mode and a `- hold:`, and shows its outcome line (`queued`, `not-ready` with what is missing, `verify`) |
 | `x` | Dequeue the PR: turns auto-merge off (`gh pr merge <N> --disable-auto`), then sends `user: pulled #N off the train (auto-merge off); it is back with you` to the PR's owner |
 | `a` | Answer the waiting item: sends `user answers ▶ <tab>: <what>` and your answer to herr-nilsson |
-| `i` | Show the waiting item in full: action, full text, urgency and what it means, tab, task with its title, PR, what it unblocks, how long it waited, its mail; any key closes it |
+| `i` | Show the waiting item in full: action, full text, urgency and what it means, tab, task with its title, PR, what it unblocks, how long it waited, its mail; `↑` `↓` scroll it when it is taller than the pane, any other key closes it |
 | `M` | Message herr-nilsson about the selected row: sends `user about <what it is> (<the row as shown, a waiting item in full>)`, then your message. It names the waiting item, PR, issue, kid or tab, so you need not retype which task you mean; with no row selected, your message goes as typed |
 | `t` | Set the merge mode: writes `merge_mode` (the mode, set today) into the decisions file, then sends `user: merge mode <mode> (set in the decisions file)` to herr-nilsson |
 | `r`, `?`, `q` | Refresh, help, quit; with `--train`, quitting stops the train, asking first while PRs are queued; `ctrl+c` quits without asking |
@@ -285,8 +284,8 @@ herr-nilsson.
     covers, shown as `+#53`. `short`: 1-3 words shown after the ticket in place of `what`.
   - `after`: what it waits on, each `{ "issue": <n>, "on": "merge" | "apply" }`. tingfinn sees merges but not applies,
     so herr-nilsson keeps `after` current. The item is drawn in a tree under its first `after`: the upcoming item with
-    that `issue`, else a root line for it, `▶` the waiting row whose `what` starts with `#<n>` or whose `tab` is a kid's
-    with that `issue` (with you now), `○` the kid with that `issue` (its state and PR) or the `plan` step whose last
+    that `issue`, else a root line for it, `▶` the waiting row about that issue (its `issue`, else as `waiting` below
+    says; with you now), `○` the kid with that `issue` (its state and PR) or the `plan` step whose last
     `(#<n>)` it is (plan step k). An item whose first `after` is none of these joins the groups below. Its note says
     `on merge`/`on apply`, its gate, its `lane` where its parent's differs and its other `after`s.
   - `gate`: what it waits on from you (a window, a slot). An item with a `gate` and no `after` on the board is one of

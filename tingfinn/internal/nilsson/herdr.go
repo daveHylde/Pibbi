@@ -30,7 +30,7 @@ func ExecHerdr(ctx context.Context, args ...string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// Tab is one herdr tab in the repo's workspace.
+// Tab is one herdr tab, in the repo's workspace unless Workspace is set.
 type Tab struct {
 	Machine string // "" = this machine
 	ID      string // herdr tab id, for tab focus

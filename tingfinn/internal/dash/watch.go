@@ -14,8 +14,8 @@ import (
 // just started, and for a done session to close its own tab.
 const tabGrace = 2 * time.Minute
 
-// idleGrace is how long a session sits idle with no open PR and no Waiting row
-// before herr-nilsson hears of it: a session waiting on CI or a reply idles a while.
+// idleGrace is how long a session sits idle with no open PR, its issue on
+// neither Waiting nor Upcoming, before herr-nilsson hears of it: a session waiting on CI or a reply idles a while.
 const idleGrace = 10 * time.Minute
 
 // stallAfter is how long plan work may go with no session working before the

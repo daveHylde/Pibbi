@@ -329,7 +329,7 @@ func issuePR(d *nilsson.Doc, ps *prSet, n int) int {
 		}
 	}
 	for _, w := range d.Waiting {
-		if _, _, wn := splitRefs(w.What); wn == n && w.PR != 0 {
+		if w.PR != 0 && waitIssue(d, ps, w) == n {
 			return w.PR
 		}
 	}

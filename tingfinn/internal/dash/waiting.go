@@ -205,34 +205,20 @@ func waitSnapshot(l waitLine, unranked bool) string {
 	return s + " · " + strings.Join(parts, " · ")
 }
 
-// Widths of the table's columns: the most an action and a tab take while
-// others need the room, and the least an unblocks column is drawn at.
-const (
-	maxWaitAction = 60
-	maxWaitTab    = 40
-	minWaitBlocks = 8
-)
+// minWaitBlocks is the least an unblocks column is drawn at.
+const minWaitBlocks = 8
 
 // waitWidths shares r columns (gaps between the three included) between
 // action, tab and unblocks of these natural widths. Unblocks gives way first
 // and is 0 (not drawn) when too little is left; then the tab, then the action.
 func waitWidths(r, action, tab, unblocks int) (a, t, u int) {
-	a, t = min(action, maxWaitAction), min(tab, maxWaitTab)
+	a, t = action, tab
 	if a+2+t > r {
-		t = min(t, max(6, r*2/5))
+		t = min(t, max(r*2/5, r-2-a))
 		a = max(1, min(a, r-2-t))
 	}
 	if left := r - a - t - 4; unblocks > 0 && left >= min(unblocks, minWaitBlocks) {
 		u = min(unblocks, left)
-	}
-	left := r - a - t - 2
-	if u > 0 {
-		left -= u + 2
-	}
-	if left > 0 { // room nobody else needs
-		more := min(left, action-a)
-		a += more
-		t += min(left-more, tab-t)
 	}
 	return a, t, u
 }
@@ -328,11 +314,24 @@ func (m *Model) waitDetail(r ovRow) [][2]string {
 	return out
 }
 
-// waitModal shows one waiting item in full; any key closes it.
-type waitModal struct{ lines [][2]string }
+// waitModal shows one waiting item in full; up and down scroll it, any other
+// key closes it.
+type waitModal struct {
+	lines [][2]string
+	top   int // the first body line drawn
+}
 
-func (*waitModal) update(m *Model, msg tea.Msg) tea.Cmd {
-	if _, ok := msg.(tea.KeyMsg); ok {
+func (w *waitModal) update(m *Model, msg tea.Msg) tea.Cmd {
+	k, ok := msg.(tea.KeyMsg)
+	if !ok {
+		return nil
+	}
+	switch k.String() {
+	case "up", "k":
+		w.top--
+	case "down", "j":
+		w.top++
+	default:
 		m.modal = nil
 	}
 	return nil
@@ -340,15 +339,22 @@ func (*waitModal) update(m *Model, msg tea.Msg) tea.Cmd {
 
 func (w *waitModal) view(m *Model) string {
 	width := clamp(m.w-8, 10, 90) // the box's border and padding take 6
-	out := []string{titleSt.Render("Waiting on you"), ""}
+	var body []string
 	for _, l := range w.lines {
 		label := fmt.Sprintf("%-9s ", l[0])
 		for i, s := range wrapLines(l[1], width, "", strings.Repeat(" ", len(label)), plain) {
 			if i == 0 {
 				s = dim.Render(label) + s
 			}
-			out = append(out, s)
+			body = append(body, s)
 		}
 	}
-	return strings.Join(append(out, "", dim.Render("any key closes")), "\n")
+	foot := "any key closes"
+	rows := max(1, m.h-6) // the title, the foot, a blank line by each and the border
+	w.top = clamp(w.top, 0, max(0, len(body)-rows))
+	if len(body) > rows {
+		foot = fmt.Sprintf("↑↓ lines %d-%d of %d · any other key closes", w.top+1, w.top+rows, len(body))
+		body = body[w.top : w.top+rows]
+	}
+	return titleSt.Render("Waiting on you") + "\n\n" + strings.Join(body, "\n") + "\n\n" + dim.Render(ansi.Truncate(foot, width, "…"))
 }

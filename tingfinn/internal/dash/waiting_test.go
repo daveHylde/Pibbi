@@ -79,11 +79,11 @@ func waitRows(m *Model) []string {
 }
 
 func TestWaitingTable(t *testing.T) {
-	m, _ := waitTest(t, 160, false)
+	m, _ := waitTest(t, 250, false)
 	s := screenText(m)
 	for _, want := range []string{
 		"▶ Waiting on you · 6",
-		"█ 1  Run the database login wizard ", " [3] wizard: #2969 prod PG roles", " #2969   production release and every",
+		"█ 1  Run the database login wizard ", " [3] wizard: #2969 prod PG roles", " #2969   production release and everything that waits for it",
 		"█ 2  Sign in to staging, one yes/no ", " [2] kid-a ",
 		"█ 3  Answer 3 questions ", " ws2 [2] wizard:collect-david-s-decisi", // another workspace's tab is live
 		"  4  Unknown urgency ", "  5  approve the privacy text", " #3286", "  6  close #44?", " PR #44",
@@ -131,7 +131,8 @@ func TestWaitWidths(t *testing.T) {
 		{58, 30, 20, 90, 30, 20, 0},   // too little for unblocks: dropped
 		{40, 30, 20, 90, 22, 16, 0},   // then the tab, then the action
 		{150, 100, 20, 20, 100, 20, 20},
-		{100, 100, 20, 20, 60, 20, 16}, // a long action leaves room for the rest
+		{148, 90, 20, 60, 90, 20, 34}, // unblocks is cut before the action
+		{100, 100, 20, 20, 78, 20, 0},
 	} {
 		if a, tb, u := waitWidths(c.r, c.a, c.t, c.u); a != c.wa || tb != c.wt || u != c.wu {
 			t.Errorf("waitWidths(%d, %d, %d, %d) = %d %d %d, want %d %d %d", c.r, c.a, c.t, c.u, a, tb, u, c.wa, c.wt, c.wu)
@@ -289,6 +290,35 @@ func TestWaitingTabOnOtherMachine(t *testing.T) {
 	machines = `[]`
 	drive(t, m, m.ovLoad(true, true))
 	place("box wizard:collect-david-s-decisi", "box nowhere")
+}
+
+// On a pane too short for it the full text scrolls to its last line, the
+// foot staying in view.
+func TestWaitingFullTextScrolls(t *testing.T) {
+	m, _ := waitTest(t, 60, false)
+	selectRow(t, m, "Run the")
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 11})
+	key(t, m, "i")
+	if s := screenText(m); strings.Contains(s, "spec2969-owner") || !strings.Contains(s, "↑↓ lines 1-5 of") {
+		t.Fatalf("short pane:\n%s", s)
+	}
+	for range 30 {
+		key(t, m, "down")
+	}
+	if s := screenText(m); !strings.Contains(s, "spec2969-owner") || !strings.Contains(s, "↑↓ lines") {
+		t.Errorf("scrolled down:\n%s", s)
+	}
+	for range 30 {
+		key(t, m, "up")
+	}
+	if s := screenText(m); !strings.Contains(s, "lines 1-5 of") {
+		t.Errorf("scrolled up:\n%s", s)
+	}
+	m.modal.update(m, tea.WindowSizeMsg{})
+	key(t, m, "x")
+	if m.modal != nil {
+		t.Error("another key did not close it")
+	}
 }
 
 // An item that is only a ticket still says so; the full text names the task's
