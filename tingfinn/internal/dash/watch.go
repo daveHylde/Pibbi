@@ -13,16 +13,20 @@ import (
 	"github.com/daveHylde/Pibbi/tingfinn/internal/sessions"
 )
 
-// tabGrace is how long a tab stays unaccounted, or a done session's tab open,
-// before herr-nilsson hears of it: time for herr-nilsson to record a session it
-// just started, and for a done session to close its own tab.
+// tabGrace is how long a done session's tab stays open before herr-nilsson
+// hears of it: time for the session to close its own tab.
 const tabGrace = 2 * time.Minute
+
+// ownerGrace is how long a tab stays unaccounted before herr-nilsson hears of
+// it: longer than a round of dispatch.sh (its --interval, 5 minutes), which
+// records a grill session just started.
+const ownerGrace = 7 * time.Minute
 
 // idleGrace is how long a session sits idle with no open PR, its issue on
 // neither Waiting nor Upcoming, before herr-nilsson hears of it: a session waiting on CI or a reply idles a while.
 const idleGrace = 10 * time.Minute
 
-// stallAfter is how long plan work may go with no session working before the
+// stallAfter is how long ready work may go with no session working before the
 // board raises `incident: stalled`.
 const stallAfter = 10 * time.Minute
 
@@ -42,7 +46,7 @@ type watch struct {
 	round   sessions.Round // the last look at every session
 	readAt  time.Time      // when it began
 	reading bool
-	worked  time.Time // when a session last worked or the plan was empty; zero = not since the board started
+	worked  time.Time // when a session last worked or nothing was ready; zero = not since the board started
 	failed  time.Time // when a mail could not be sent; zero = the last one was
 
 	judging string // the session key the judge is asked about now; "" = none
@@ -112,15 +116,19 @@ func (m *Model) judge() tea.Cmd {
 	working := m.judgeTabs(r, d, ps, &cmds)
 	m.judgeWaiting(r, d)
 
-	if working || limited || len(d.Plan) == 0 {
+	ready, known := m.readyToStart()
+	switch {
+	case working || limited || known && ready == 0:
 		w.worked = now
-	} else {
+	case !known || m.paused():
+		r.keep("stalled")
+	default:
 		p := r.begin("stalled")
 		if p.Told == 0 && !w.worked.IsZero() {
 			p.Since = w.worked
 		}
 		if idle := now.Sub(p.Since); idle >= stallAfter {
-			r.raise("stalled", fmt.Sprintf("incident: stalled: %d plan items, no session working for %d min", len(d.Plan), mins(idle)))
+			r.raise("stalled", fmt.Sprintf("incident: stalled: %d items ready in the order, slots free, no session working for %d min", ready, mins(idle)))
 		}
 	}
 	for key := range w.problems {
@@ -160,8 +168,11 @@ func (m *Model) judgeTabs(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.Cmd) 
 		key := tabKey(l.r.key, l.own)
 		p := r.begin(key)
 		grace := tabGrace
-		if l.own == ownIdle || l.own == ownGone {
+		switch l.own {
+		case ownIdle, ownGone:
 			grace = idleGrace
+		case ownNone:
+			grace = ownerGrace
 		}
 		if now.Sub(p.Since) < grace {
 			continue

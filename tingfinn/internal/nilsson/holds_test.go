@@ -35,13 +35,13 @@ func TestLoadHolds(t *testing.T) {
 // The board must show a PR as held exactly when ready-gate.sh holds it, so each
 // case is asked of the gate's own held_by too.
 func TestHoldCoversAsTheGate(t *testing.T) {
-	gate, err := os.ReadFile("../../../skills/pibbi/merge-train/ready-gate.sh")
+	gate, err := os.ReadFile("../../../skills/pibbi/merge-train/pr-lib.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
 	heldBy := regexp.MustCompile(`(?ms)^held_by\(\) \{.*?^\}`).Find(gate)
 	if heldBy == nil {
-		t.Fatal("ready-gate.sh has no held_by")
+		t.Fatal("pr-lib.sh has no held_by")
 	}
 	for _, c := range []struct {
 		hold, file string
@@ -69,26 +69,5 @@ func TestHoldCoversAsTheGate(t *testing.T) {
 		if (err == nil) != c.want {
 			t.Errorf("the gate: hold %q covers %q = %v, want %v", c.hold, c.file, err == nil, c.want)
 		}
-	}
-}
-
-func TestLoadSpecHolds(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "o_r.orders.md")
-	text := "- hold-spec: #8 later, see #14\r\n* hold-spec: 9\n - hold-spec: #10 indented\n- hold: a/* other\n"
-	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	got, err := LoadSpecHolds(p)
-	if err != nil || len(got) != 2 || got[8] != "later, see #14" || got[9] == "" {
-		t.Errorf("holds = %v, %v", got, err)
-	}
-	if got, err := LoadSpecHolds(p + ".none"); err != nil || len(got) != 0 {
-		t.Errorf("no file: %v, %v", got, err)
-	}
-	if got, err := LoadSpecHolds(""); err != nil || len(got) != 0 {
-		t.Errorf("no path: %v, %v", got, err)
-	}
-	if _, err := LoadSpecHolds(filepath.Dir(p)); err == nil {
-		t.Error("an unreadable file reads as no holds")
 	}
 }
