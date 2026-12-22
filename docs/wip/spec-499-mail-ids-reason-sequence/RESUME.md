@@ -25,7 +25,7 @@
 ## State
 
 - In progress: #500 (branch `500-mail-ids-and-kinds`)
-- In progress: #503 (branch `503-closed-card-not-answered`)
+- Done: #503 (always-on rules budget raised from 5600 to 6000 B; name it in the PR body)
 - Done: #508
 - Done: #509
 
