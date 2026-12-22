@@ -428,3 +428,35 @@ test("only urgent mail reaches a working session, on its next tool result, and l
 	h.stop();
 	assert.deepEqual(h.sent, []);
 });
+
+/** What a restarted session sends at session_start, on the given session branch. */
+async function afterRestart(state: string, pane: string, branch: unknown[]) {
+	const env = { XDG_STATE_HOME: state, HERDR_PANE_ID: pane, PI_CODING_AGENT_DIR: agentWithLedger() };
+	const h = harness(env, { ctx: { sessionManager: { getBranch: () => branch } } });
+	h.start();
+	await tick();
+	h.stop();
+	return h.sent.map((s) => s.text);
+}
+
+const compaction = { type: "compaction", summary: "s" };
+const answer = { type: "message", message: { role: "assistant", content: [{ type: "text", text: "ok" }] } };
+const later = { type: "message", message: { role: "user", content: "go on" } };
+
+test("a restart before the reminder was delivered sets it again, until a user message follows the compaction", async () => {
+	const state = tmpState();
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction]), [REMINDER]);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, later, compaction, answer]), [REMINDER]);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, later]), []);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff, compaction, later, compaction]), [REMINDER]);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [kickoff]), []);
+});
+
+test("a restarted herr-nilsson pane gets its reminder again only while no user message follows the compaction", async () => {
+	const state = tmpState();
+	mail(state, ["claim", "herr-nilsson-x"], { pane: "w1:p1" });
+	const sent = await afterRestart(state, "w1:p1", [compaction]);
+	assert.equal(sent.length, 1);
+	assert.match(sent[0], /^Compacted: re-read .*you are herr-nilsson-x/);
+	assert.deepEqual(await afterRestart(state, "w1:p1", [compaction, later]), []);
+});
