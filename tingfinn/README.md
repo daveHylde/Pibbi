@@ -290,7 +290,8 @@ line for each item of the board (sessions, `plan`, `upcoming`, `waiting`; one is
   or a changed wait. Being busy is not moving.
 - `Did not move`: nothing recorded says what it waits on, how long it has stood still, and why when code can tell; else
   `not known`. A session at work counts after an hour with no commit or PR change.
-- `At work or waiting`: what the rest waits on: CI, the train, a hold, a pause, capacity, the user, its `upcoming` entry.
+- `At work or waiting`: what the rest waits on: CI, the train, a `plan` item's open blocking issue (`waits on #n`, read
+  with the priority board), a hold, a pause, capacity, the user, its `upcoming` entry.
 - `Mailed separately`: a problem above, named only.
 
 None is sent when nothing moved and nothing is due under `Did not move`. An item that stays there is told in full each
