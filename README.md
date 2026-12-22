@@ -1083,7 +1083,9 @@ the gate on demand.
 The gate is the single review trigger: `verify_gate` and `/verify` review,
 `task_done` only checks. The core rules tell the agent to run the repo's checks
 while it works and to leave review to the gate, and `/shippediduda` calls
-`verify_gate` without running the checks itself first.
+`verify_gate` without running the checks itself first. Tool calls sent in one
+batch with `verify_gate` run one at a time, in order, so it sees the edits and
+commits sent before it.
 
 Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 `.pi/` can use `.pi/*` plus `!.pi/settings.json` in `.gitignore`):

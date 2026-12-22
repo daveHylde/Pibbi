@@ -4,6 +4,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { runAgentLoop } from "@earendil-works/pi-agent-core";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { expect } from "./expect.ts";
 import verifyGate from "../extensions/verify-gate/index.ts";
 import { retryable } from "../extensions/verify-gate/lib.ts";
@@ -706,6 +709,8 @@ async function gateHost(settings?: object, files: Record<string, string> = {}) {
 	const newTask = () => handlers.get("before_agent_start")!({ prompt: "change a.ts" }, ctx);
 	await newTask();
 	return {
+		tools,
+		ctx,
 		newTask,
 		session,
 		dir,
@@ -2119,4 +2124,50 @@ test("no findings line when the reviewers are clean or a failing check launched 
 	await failed.taskDone();
 	expect(failed.messages.at(-1)).toContain("problems found");
 	expect([...findingsLogged(clean), ...findingsLogged(failed)]).toEqual([]);
+});
+
+test("verify_gate in one batch with a commit sees that commit, and a later edit waits for it", async () => {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: passed");
+	const slowCommit = {
+		name: "commit",
+		label: "commit",
+		description: "",
+		parameters: { type: "object", properties: { file: { type: "string" } } },
+		execute: async (_id: string, { file }: any) => {
+			await sleep(100);
+			await h.write(file, lines(200));
+			h.commit(file);
+			return { content: [], details: undefined };
+		},
+	};
+	const gate = h.tools.get("verify_gate");
+	const batch = [
+		{ name: "commit", arguments: { file: "before.ts" } },
+		{ name: "verify_gate", arguments: { path: h.dir } },
+		{ name: "commit", arguments: { file: "after.ts" } },
+	].map((c, i) => ({ type: "toolCall", id: `${i}`, ...c }));
+	const results: any[] = [];
+	let turn = 0;
+	// pi's own agent loop, as pi builds the tool from its definition; the model sends the batch, then stops
+	await runAgentLoop(
+		[{ role: "user", content: "ship", timestamp: 0 }],
+		{ messages: [], tools: [slowCommit, { ...gate, execute: (id: string, p: any, s: any, u: any) => gate.execute(id, p, s, u, h.ctx) }] } as any,
+		{ model: { provider: "test" }, convertToLlm: (m: any) => m } as any,
+		(e: any) => void (e.type === "tool_execution_end" && results.push(e)),
+		undefined,
+		(() => {
+			const stream = createAssistantMessageEventStream();
+			const message: any = turn++ === 0 ? { role: "assistant", content: batch, stopReason: "toolUse" } : { role: "assistant", content: [], stopReason: "stop" };
+			stream.push({ type: "done", reason: message.stopReason, message });
+			return stream;
+		}) as any,
+	);
+	expect(results.map((r) => r.toolName)).toEqual(["commit", "verify_gate", "commit"]);
+	expect(results[1].result.content[0].text).toContain("200 lines changed since the last review");
+	expect(h.prompts.StandardsReviewer).toContain("before.ts");
+	expect(h.prompts.StandardsReviewer).not.toContain("after.ts");
 });
