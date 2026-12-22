@@ -9,7 +9,7 @@ The right to one of a limited number of places on a machine. Work without a free
 _Avoid_: Slice, capacity, headroom
 
 **Spec slot**:
-A slot held by a spec while something in it works. A waiting spec gives it up.
+A slot held by a spec while something in it works: an agent with an **agent slot**, or a **heavy job** that waits or runs. A waiting spec gives it up after 2 minutes. A spec's main session needs none to answer a mail or queue a merge.
 _Avoid_: Session limit
 
 **Agent slot**:

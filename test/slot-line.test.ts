@@ -70,7 +70,7 @@ case "$*" in *"refs("*) cat "${github}/$o.$n.branches" ;; *) cat "${github}/$o.$
 		SLOTS_MACHINE_FILE: join(dir, "machine.json"),
 	};
 	delete env.HERDR_PANE_ID;
-	const machine = (heavy: number) => writeFileSync(env.SLOTS_MACHINE_FILE!, JSON.stringify({ spec: 1, agent: 1, heavy, unfinishedSpecs: 1 }));
+	const machine = (heavy: number, spec = 9) => writeFileSync(env.SLOTS_MACHINE_FILE!, JSON.stringify({ spec, agent: 1, heavy, unfinishedSpecs: 1 }));
 	machine(1);
 
 	const checkout = (repo: string, branch = "main") => {
@@ -310,4 +310,13 @@ test("the line command refuses what it does not know", (t) => {
 	const result = w.run(["line", "turn", "heavy"], w.dir);
 	assert.equal(result.status, 2);
 	assert.match(result.stderr, /usage/);
+});
+
+test("the line keeps whether a waiting agent is a subagent", (t) => {
+	const w = world(t);
+	const env = w.env;
+	ask({ kind: "agent", pid: process.pid, id: "sub", held: 1, subagent: true, cwd: w.checkout("o/r", "441-x") }, env);
+	const [waiter] = JSON.parse(readFileSync(join(env.XDG_STATE_HOME!, "slots", "line.json"), "utf8"));
+	assert.equal(waiter.subagent, true);
+	assert.deepEqual(waiter.who, { repo: "o/r", ticket: 441 });
 });

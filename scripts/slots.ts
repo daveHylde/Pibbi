@@ -4,17 +4,18 @@
  * are never read (docs/adr/0001-slots-decide-not-machine-load.md). Extensions import the exported functions.
  *
  *   slots.ts status [--json]                      used and total spec, agent and heavy slots, and the limit on
- *                                                 unfinished specs
- *   slots.ts claim <spec|agent> --pid <n> --id <s>    take a slot for the holder; exits 3 at once when none is free
- *   slots.ts release <spec|agent> --pid <n> --id <s>  give it back
+ *                                                 unfinished specs, with its count when known
+ *   slots.ts claim agent --pid <n> --id <s>       take a slot for the holder; exits 3 at once when none is free
+ *   slots.ts release agent --pid <n> --id <s>     give it back
+ *   slots.ts claim|release spec --spec <n> …      a spec's spec slot: spec-slots.ts
  *   slots.ts line …                               who is next for a free slot: slot-line.ts
  *   slots.ts order|next|unnext …                  the order of a repo's work and its next marks: work-order.ts
  *   slots.ts take <ticket>                        take the named locks its spec needs: all or none, exit 3 to wait
  *   slots.ts tickets <spec> [--json]              per open ticket: can start, or what it waits for
  *   slots.ts locks [--json] | unlock <lock>       the named locks held, and release one by hand: named-locks.ts
  *
- * A holder is a living process and an id, so one process can hold a slot for each of its agents. The slot is free when
- * the holder releases it or its process ends, however it ends. Claiming a slot the holder has takes no second one.
+ * An agent slot's holder is a living process and an id, so one process can hold a slot for each of its agents. The slot
+ * is free when the holder releases it or its process ends, however it ends. Claiming a slot the holder has takes no second one.
  * The store, shared by every repo, is `${XDG_STATE_HOME:-~/.local/state}/slots/`; every change happens under its flock.
  *
  * Heavy slots are not claimed here: they are the flocks dotfiles' `heavy` script takes, on `slot.<n>` in /run/heavy, or
@@ -30,12 +31,14 @@ import { join } from "node:path";
 
 import { locked } from "./lock.ts";
 import { main as namedLocks } from "./named-locks.ts";
-import { lineCommand } from "./slot-line.ts";
+import { lineCommand, type Who, whoFor } from "./slot-line.ts";
+import { specCommand, specSlotsUsed, unfinishedSpecs } from "./spec-slots.ts";
 import { originRepo, main as workOrder } from "./work-order.ts";
 
 export { heldLocks, takeLocks, ticketStates, unlock } from "./named-locks.ts";
 
 export * from "./slot-line.ts";
+export { claimSpec, releaseSpec, specSlotsUsed, unfinishedSpecs } from "./spec-slots.ts";
 
 export interface Machine {
 	spec: number;
@@ -48,10 +51,11 @@ export interface Status {
 	spec: { used: number; total: number };
 	agent: { used: number; total: number };
 	heavy: { used: number; total: number };
-	unfinishedSpecs: { limit: number };
+	unfinishedSpecs: { used?: number; limit: number };
 }
 
-export type Kind = "spec" | "agent";
+/** The slots a process holds; a spec slot belongs to its spec (spec-slots.ts). */
+export type Kind = "agent";
 
 export interface Holder {
 	pid: number;
@@ -59,7 +63,7 @@ export interface Holder {
 }
 
 /** A taken slot. `start` is the process's start time, so another process that later gets the PID holds nothing. */
-type Slot = Holder & { kind: Kind; start: string };
+type Slot = Holder & { kind: Kind; start: string; who?: Who; subagent?: boolean };
 
 type Env = NodeJS.ProcessEnv;
 
@@ -67,7 +71,7 @@ type Env = NodeJS.ProcessEnv;
 const DEFAULTS: Machine = { spec: 5, agent: 12, heavy: 2, unfinishedSpecs: 10 };
 const FULL = 3;
 const USAGE =
-	"usage: slots.ts status [--json] | claim|release <spec|agent> --pid <n> --id <s> | order [--json] | next|unnext <issue> | take <ticket> | tickets <spec> [--json] | locks [--json] | unlock <lock>, order to take with [--repo <owner/name>]";
+	"usage: slots.ts status [--json] | claim|release agent --pid <n> --id <s> | claim|release spec --spec <n> | order [--json] | next|unnext <issue> | take <ticket> | tickets <spec> [--json] | locks [--json] | unlock <lock>, order to take with [--repo <owner/name>]";
 
 export function machine(env: Env = process.env): Machine {
 	const file = env.SLOTS_MACHINE_FILE || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "slots", `${hostname()}.json`);
@@ -125,7 +129,7 @@ function busyHeavy(total: number, env: Env): number {
 }
 
 /** The slots whose holder still runs. */
-function taken(env: Env): Slot[] {
+export function taken(env: Env): Slot[] {
 	let text: string;
 	try {
 		text = readFileSync(join(storeDir(env), "slots.json"), "utf8");
@@ -151,31 +155,39 @@ function change<T>(env: Env, edit: (slots: Slot[]) => { slots: Slot[]; result: T
 
 const same = (slot: Slot, kind: Kind, holder: Holder) => slot.kind === kind && slot.pid === holder.pid && slot.id === holder.id;
 
-/** Takes a slot for the holder; false when none is free. */
-export function claim(kind: Kind, holder: Holder, env: Env = process.env): boolean {
+/** Takes an agent slot for the holder, recording whom the agent works for; false when none is free. */
+export function claim(kind: Kind, holder: Holder, env: Env = process.env, { subagent = false } = {}): boolean {
 	const start = startTime(holder.pid);
 	if (!start) throw new Error(`no running process ${holder.pid}`);
 	const total = machine(env)[kind];
+	// Asked outside the lock: it runs herdr or git.
+	const record = { who: whoFor(process.cwd(), env), subagent };
 	return change(env, (slots) => {
 		if (slots.some((slot) => same(slot, kind, holder))) return { slots, result: true };
 		if (slots.filter((slot) => slot.kind === kind).length >= total) return { slots, result: false };
-		return { slots: [...slots, { kind, pid: holder.pid, id: holder.id, start }], result: true };
+		return { slots: [...slots, { kind, pid: holder.pid, id: holder.id, start, ...record }], result: true };
 	});
 }
 
-export function release(kind: Kind, holder: Holder, env: Env = process.env): void {
+export function release(kind: Kind, holder: Holder, env: Env = process.env, at = new Date()): void {
+	try {
+		specSlotsUsed(env, at); // while the slot still says whom it worked for: its spec's 2 minutes count from now
+	} catch (error) {
+		console.error(`slots: spec slots not renewed: ${(error as Error).message}`);
+	}
 	change(env, (slots) => ({ slots: slots.filter((slot) => !same(slot, kind, holder)), result: undefined }));
 }
 
-export function status(env: Env = process.env): Status {
+export function status(env: Env = process.env, at = new Date()): Status {
 	const total = machine(env);
 	const slots = taken(env);
-	const used = (kind: Kind) => slots.filter((slot) => slot.kind === kind).length;
+	const spec = specSlotsUsed(env, at);
+	const unfinished = unfinishedSpecs(env, at);
 	return {
-		spec: { used: used("spec"), total: total.spec },
-		agent: { used: used("agent"), total: total.agent },
+		spec: { used: spec, total: total.spec },
+		agent: { used: slots.filter((slot) => slot.kind === "agent").length, total: total.agent },
 		heavy: { used: busyHeavy(total.heavy, env), total: total.heavy },
-		unfinishedSpecs: { limit: total.unfinishedSpecs },
+		unfinishedSpecs: { ...(unfinished !== undefined && { used: unfinished }), limit: total.unfinishedSpecs },
 	};
 }
 
@@ -189,17 +201,19 @@ function main(args: string[]): number {
 		if (rest.length) console.log(JSON.stringify(s));
 		else {
 			for (const kind of ["spec", "agent", "heavy"] as const) console.log(`${kind} ${s[kind].used}/${s[kind].total}`);
-			console.log(`unfinished specs: limit ${s.unfinishedSpecs.limit}`);
+			const { used, limit } = s.unfinishedSpecs;
+			console.log(`unfinished specs: ${used === undefined ? `limit ${limit}` : `${used}/${limit}`}`);
 		}
 		return 0;
 	}
 	const [kind, ...flags] = rest;
+	if ((command === "claim" || command === "release") && kind === "spec") return specCommand(command, flags);
 	const given = new Map([
 		[flags[0], flags[1]],
 		[flags[2], flags[3]],
 	]);
 	const holder = { pid: Number(given.get("--pid")), id: given.get("--id") ?? "" };
-	if ((command === "claim" || command === "release") && (kind === "spec" || kind === "agent") && flags.length === 4 && holder.pid > 0 && holder.id) {
+	if ((command === "claim" || command === "release") && kind === "agent" && flags.length === 4 && holder.pid > 0 && holder.id) {
 		if (command === "release") release(kind, holder);
 		else if (!claim(kind, holder)) {
 			console.error(`slots: no free ${kind} slot`);

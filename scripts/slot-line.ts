@@ -1,10 +1,14 @@
 /**
- * The waiting line for slots (spec #437, ticket #440): who may try for a free one. It never gives a slot: the caller
- * takes it (dotfiles' `heavy` its flock, `claim` an agent slot), so nothing here can let more run than there are slots.
+ * The waiting line for slots (spec #437, ticket #440): who may try for a free one. It never gives a heavy or agent
+ * slot: the caller takes it (dotfiles' `heavy` its flock, `claim` an agent slot), so nothing here can let more run than
+ * there are slots.
  *
  * In order: a job that has waited 10 minutes, the longest first; herr-nilsson's and David's own; then by their spec's
  * place in the order (work-order.ts), a spec not found in it last; then first come, first served. When the order or
  * whom a waiter works for cannot be read, the whole line is first come, first served.
+ *
+ * A subagent or a heavy job of a spec is next only if its spec holds a spec slot or can take one (spec-slots.ts). A heavy
+ * job that got its slot stays in the file as running until its process ends, so its spec keeps its slot.
  *
  * The line is `${XDG_STATE_HOME:-~/.local/state}/slots/line.json`. Each repo's order is read from GitHub into
  * `slots/order/` by a process of its own, at most once a minute, so asking never waits for GitHub.
@@ -16,6 +20,7 @@ import { fileURLToPath } from "node:url";
 
 import { locked } from "./lock.ts";
 import { machine, startTime, storeDir } from "./slots.ts";
+import { admit } from "./spec-slots.ts";
 import { inOrder, type Item, marksFile, orderWork, originRepo, readMarks, readWork } from "./work-order.ts";
 
 export type LineKind = "heavy" | "agent";
@@ -33,6 +38,8 @@ export interface Ask {
 	waited?: number;
 	/** Its working directory. */
 	cwd?: string;
+	/** An agent asking is a subagent. Only kept on the waiter. */
+	subagent?: boolean;
 }
 
 export interface Answer {
@@ -45,14 +52,14 @@ export interface Answer {
 }
 
 /** David's own (herr-nilsson too), or a spec, or a ticket whose parent is; null: nobody could tell. */
-type Who = "own" | { repo: string | null; spec?: number; ticket?: number } | null;
-type Waiter = { kind: LineKind; pid: number; id: string; start: string; since: number; seen: number; slots?: number; who: Who };
+export type Who = "own" | { repo: string | null; spec?: number; ticket?: number } | null;
+export type Waiter = { kind: LineKind; pid: number; id: string; start: string; since: number; seen: number; slots?: number; who: Who; subagent?: boolean; running?: boolean };
 type Work = ReturnType<typeof readWork>;
 type Env = NodeJS.ProcessEnv;
 
 const LONG_WAIT = 600_000;
 /** A waiter that asks asks every few seconds; a silent one (stopped, or gone on to run) is passed over. */
-const SILENT = 30_000;
+export const SILENT = 30_000;
 const REFRESH = 60_000;
 /** An order older than this counts as unreadable. */
 const TOO_OLD = 600_000;
@@ -70,7 +77,7 @@ function repoOf(cwd: string, env: Env): string | null {
 }
 
 /** The agent in the herdr pane, else the branch of the working directory. */
-function whoFor(cwd: string, env: Env): Who {
+export function whoFor(cwd: string, env: Env): Who {
 	if (env.HERDR_PANE_ID) {
 		const herdr = run("herdr", ["agent", "list"], env);
 		try {
@@ -90,7 +97,7 @@ function whoFor(cwd: string, env: Env): Who {
 
 const orderFile = (repo: string, env: Env) => join(storeDir(env), "order", `${repo.toLowerCase().replace("/", "_")}.json`);
 
-function readJson<T>(file: string): T | undefined {
+export function readJson<T>(file: string): T | undefined {
 	try {
 		return JSON.parse(readFileSync(file, "utf8")) as T;
 	} catch {
@@ -107,6 +114,14 @@ function due(file: string): boolean {
 	}
 }
 
+/** Keeps the work just read of a repo, for the line and the count of unfinished specs. */
+export function remember(work: Work, env: Env = process.env, repo = work.repo): void {
+	const file = orderFile(repo, env);
+	mkdirSync(join(storeDir(env), "order"), { recursive: true, mode: 0o700 });
+	writeFileSync(`${file}.${process.pid}.new`, JSON.stringify({ at: Date.now(), work }));
+	renameSync(`${file}.${process.pid}.new`, file);
+}
+
 /** Reads the repo's work from GitHub into the cache; does nothing while another does, or just did. */
 export function refresh(repo: string, env: Env = process.env): void {
 	const file = orderFile(repo, env);
@@ -116,16 +131,14 @@ export function refresh(repo: string, env: Env = process.env): void {
 		() => {
 			if (!due(file)) return;
 			writeFileSync(`${file}.try`, "");
-			const work = readWork(repo);
-			writeFileSync(`${file}.new`, JSON.stringify({ at: Date.now(), work }));
-			renameSync(`${file}.new`, file);
+			remember(readWork(repo), env, repo);
 		},
 		{ skip: true },
 	);
 }
 
 /** The cached work of a repo, read again in the background when it is getting old; undefined when unreadable. */
-function workOf(repo: string, env: Env, now: number): Work | undefined {
+export function workOf(repo: string, env: Env, now: number): Work | undefined {
 	const file = orderFile(repo, env);
 	const cached = readJson<{ at: number; work: Work }>(file);
 	if ((!cached || now - cached.at >= REFRESH) && due(file)) {
@@ -137,6 +150,12 @@ function workOf(repo: string, env: Env, now: number): Work | undefined {
 /** What ranks a waiter beside its wait: David's own, its spec's place, or "none" when the order has no such spec. */
 type Standing = "own" | "none" | Item;
 
+/** The repo's work in order. Holds and the pause stop starting, not the jobs of what runs: what waits keeps its place. */
+export function itemsOf(read: Work, env: Env, now: number): Item[] {
+	const { order, waiting } = orderWork({ ...read, marks: readMarks(marksFile(env)), holds: [], pause: null, locks: [], now: new Date(now) });
+	return [...order, ...waiting];
+}
+
 /** Each waiter's standing; undefined when one cannot be told, and the line is first come, first served. */
 function standings(line: Waiter[], env: Env, now: number): Standing[] | undefined {
 	const works = new Map<string, Work | undefined>();
@@ -145,12 +164,8 @@ function standings(line: Waiter[], env: Env, now: number): Standing[] | undefine
 		return works.get(repo);
 	};
 	const items = new Map<string, Item[]>();
-	const itemsOf = (repo: string, read: Work) => {
-		if (!items.has(repo)) {
-			// Holds and the pause stop starting, not the jobs of what runs: what waits keeps its place too.
-			const { order, waiting } = orderWork({ ...read, marks: readMarks(marksFile(env)), holds: [], pause: null, locks: [], now: new Date(now) });
-			items.set(repo, [...order, ...waiting]);
-		}
+	const itemsIn = (repo: string, read: Work) => {
+		if (!items.has(repo)) items.set(repo, itemsOf(read, env, now));
 		return items.get(repo)!;
 	};
 	const standing = (who: Who): Standing | undefined => {
@@ -165,7 +180,7 @@ function standings(line: Waiter[], env: Env, now: number): Standing[] | undefine
 			({ repo, number: spec } = parent);
 		}
 		const read = work(repo);
-		return read && (itemsOf(repo, read).find((i) => i.number === spec) ?? "none");
+		return read && (itemsIn(repo, read).find((i) => i.number === spec) ?? "none");
 	};
 	// Every waiter is asked about, so that every order that is missing or old gets read.
 	const all = line.map((w) => standing(w.who));
@@ -192,6 +207,9 @@ function rank(line: Waiter[], env: Env, now: number): Waiter[] {
 
 const lineFile = (env: Env) => join(storeDir(env), "line.json");
 
+/** The line as it is stored, the dead perhaps still in it. */
+export const readLine = (env: Env) => readJson<Waiter[]>(lineFile(env)) ?? [];
+
 /** Changes the line with no other process in between, without the dead. */
 function change(env: Env, edit: (line: Waiter[]) => Waiter[]): Waiter[] {
 	mkdirSync(storeDir(env), { recursive: true, mode: 0o700 });
@@ -213,18 +231,25 @@ export function ask(question: Ask, env: Env = process.env, at: Date = new Date()
 	if (!start) throw new Error(`no running process ${pid}`);
 	const before = readJson<Waiter[]>(lineFile(env))?.find((w) => is(w, kind, pid, id) && w.start === start);
 	const who = before?.who ?? whoFor(question.cwd ?? process.cwd(), env);
-	const me: Waiter = { kind, pid, id, start, since: before?.since ?? now - (question.waited ?? 0) * 1000, seen: now, slots: question.slots, who };
+	const me: Waiter = { kind, pid, id, start, since: before?.since ?? now - (question.waited ?? 0) * 1000, seen: now, slots: question.slots, who, subagent: question.subagent };
 	const line = change(env, (all) => [...all.filter((w) => !is(w, kind, pid, id)), me]);
 
 	const total = machine(env)[kind];
 	const slots = question.slots ?? total;
-	const ranked = rank(line.filter((w) => w.kind === kind && now - w.seen < SILENT), env, now);
-	const ahead = ranked.slice(0, ranked.indexOf(me)).filter((w) => (w.slots ?? total) > held).length;
-	return { next: ahead < slots - held, slots, ahead };
+	const ranked = rank(line.filter((w) => w.kind === kind && !w.running && now - w.seen < SILENT), env, now);
+	const usable = (w: Waiter) => (w.slots ?? total) > held;
+	try {
+		return { slots, ...admit(ranked, me, usable, slots - held, env, now) };
+	} catch (error) {
+		console.error(`slots: spec slots not checked: ${(error as Error).message}`); // what cannot be read stops no work
+		const ahead = ranked.slice(0, ranked.indexOf(me)).filter(usable).length;
+		return { next: ahead < slots - held, slots, ahead };
+	}
 }
 
+/** Out of line. `heavy` leaves with its slot in hand, so its job is kept, as running, until its process ends. */
 export function leave(kind: LineKind, holder: { pid: number; id: string }, env: Env = process.env): void {
-	change(env, (line) => line.filter((w) => !is(w, kind, holder.pid, holder.id)));
+	change(env, (line) => line.flatMap((w) => (!is(w, kind, holder.pid, holder.id) ? [w] : kind === "heavy" ? [{ ...w, running: true }] : [])));
 }
 
 const USAGE = "usage: slots.ts line turn <heavy|agent> --pid <n> --id <s> --held <n> [--slots <n>] [--waited <seconds>] | line leave <heavy|agent> --pid <n> --id <s> | line refresh --repo <owner/name>";
