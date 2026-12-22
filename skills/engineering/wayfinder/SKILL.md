@@ -35,7 +35,7 @@ The whole map at low resolution, loaded once per session. Open tickets are **not
 
 ## Notes
 
-<domain; skills every session should consult; standing preferences for this effort>
+<domain; skills every session should consult, each with the absolute path of its `SKILL.md`; standing preferences for this effort>
 
 ## Decisions so far
 

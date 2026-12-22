@@ -4,6 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -28,7 +29,9 @@ test("sharedNumbers finds a clash within one ADR directory, not across two", () 
 });
 
 test("no two ADRs in one directory share a number", () => {
-	const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: ROOT, encoding: "utf8" }).split("\n");
+	const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: ROOT, encoding: "utf8" })
+		.split("\n")
+		.filter((file) => existsSync(path.join(ROOT, file))); // an ADR renamed but not staged is still listed under its old name
 	assert.ok(files.some((file) => file.startsWith("docs/adr/")), "docs/adr/ is listed");
 	assert.deepEqual(sharedNumbers(files), []);
 });
