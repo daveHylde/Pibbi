@@ -115,7 +115,9 @@ and Pibbi leaves it alone.
   on them.
 - **Optional, for `/herr-nilsson`'s work board:** Go 1.24 or newer. The first
   `/herr-nilsson` builds `tingfinn` with it; without Go herr-nilsson runs without
-  tingfinn, the board, and with it the merge train and the dispatcher.
+  tingfinn, the board, and with it the merge train and the dispatcher, which
+  also adds open issues to the repo's GitHub project and asks for missing
+  Priorities in one card a day.
 - **Optional, for [copy-last](#copy-last):** one clipboard tool — `wl-copy`
   (Wayland), `xclip` (X11), `termux-clipboard-set` (Termux); macOS and WSL have
   one built in. Pibbi picks whichever fits your session and never installs it.

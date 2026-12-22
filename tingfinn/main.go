@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -77,8 +78,8 @@ func main() {
 			fmt.Fprintln(os.Stderr, "tingfinn: --dispatch needs --decisions and --sessions") // coverage-ignore: main has no test
 			os.Exit(2)                                                                       // coverage-ignore: main has no test
 		} // coverage-ignore: main has no test
-		stopDispatch = runDispatch(*dispatch, name, *decisions, *sessions, p) // coverage-ignore: main has no test
-		m.Watch = true                                                        // coverage-ignore: main has no test; watch_test.go drives the watch
+		stopDispatch = runDispatch(*dispatch, name, dispatchArgs(*decisions, *sessions, *project), p) // coverage-ignore: main has no test
+		m.Watch = true                                                                                // coverage-ignore: main has no test; watch_test.go drives the watch
 	}
 	_, err = p.Run()
 	stopDispatch() // coverage-ignore: main has no test
@@ -120,15 +121,25 @@ func runTrain(script, repo string, p *tea.Program) func() {
 
 // runDispatch starts the dispatcher under the same supervision as the train,
 // reporting to herr-nilsson; the func it returns stops it and waits for it.
-func runDispatch(script, repo, decisions, sessions string, p *tea.Program) func() { // coverage-ignore: main has no test
+func runDispatch(script, repo string, args []string, p *tea.Program) func() { // coverage-ignore: main has no test
 	dir, _ := os.Getwd()                                                                // coverage-ignore: main has no test
 	if err := os.MkdirAll(filepath.Dir(nilsson.DispatchLog(repo)), 0o755); err != nil { // coverage-ignore: main has no test
 		fmt.Fprintln(os.Stderr, "tingfinn: dispatcher:", err) // coverage-ignore: main has no test
 		return func() {}                                      // coverage-ignore: main has no test
 	}
 	return supervise(train.Config{Name: "dispatcher", Script: script, Notify: nilsson.NilssonAgent(repo), // coverage-ignore: main has no test
-		Args: []string{"--decisions", decisions, "--sessions", sessions}, Dir: dir, // coverage-ignore: main has no test
+		Args: args, Dir: dir, // coverage-ignore: main has no test
 		Log: nilsson.DispatchLog(repo), Retry: 30 * time.Second}, p) // coverage-ignore: main has no test
+}
+
+// dispatchArgs are dispatch.sh's arguments: the board files, and the --project
+// this board was given, so both use the same project board.
+func dispatchArgs(decisions, sessions string, project int) []string {
+	args := []string{"--decisions", decisions, "--sessions", sessions}
+	if project != 0 {
+		args = append(args, "--project", strconv.Itoa(project))
+	}
+	return args
 }
 
 // supervise runs cfg's script until the func it returns is called, its notes

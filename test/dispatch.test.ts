@@ -48,7 +48,7 @@ case "$1 $2" in
   "pr list") cat "${T}/prs.json" ;;
   "api graphql") # the board add and the sweep first, then the Priority query
     case "$*" in
-      *addProjectV2ItemById*) [ -f "${T}/add-fail" ] && grep -q "content=I_$(cat "${T}/add-fail")\( \|$\)" <<<"$*" && { echo "gh: was submitted too quickly" >&2; exit 1; }; echo '{}'; exit 0 ;;
+      *addProjectV2ItemById*) [ -f "${T}/add-fail" ] && grep -qw "content=I_$(cat "${T}/add-fail")" <<<"$*" && { echo "gh: was submitted too quickly" >&2; exit 1; }; echo '{}'; exit 0 ;;
       *'issues(first:100'*) [ -f "${T}/sweep-fail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
         cat "${T}/sweep.json" 2>/dev/null || echo '{"data":{"repository":{"issueFields":{"nodes":[]},"projectsV2":{"nodes":[]},"issues":{"nodes":[]}}}}'; exit 0 ;;
     esac # the Priority query: one i<n> alias per issue, answered from priority.json (absent: no Priority field)
@@ -498,7 +498,7 @@ test("dispatch.sh adds each open issue missing from the lowest-numbered open lin
 	const r = o.run();
 	assert.equal(r.code, 0, r.err);
 	assert.deepEqual(o.added(), [2, 100, 101, 102, 103, 104, 105, 106, 107, 108], "both pages; #1 is on it; #2 is only on another project");
-	assert.match(o.ghLog(), /addProjectV2ItemById.* project=P_3 /);
+	assert.match(o.ghLog(), /-f project=P_3 /);
 	assert.match(o.ghLog(), /--paginate .*issues\(first:100,after:\$endCursor,states:OPEN\)/, "open issues only, which excludes PRs");
 	assert.doesNotMatch(o.ghLog(), /setIssueFieldValue|updateIssueFieldValue/);
 });
@@ -512,7 +512,7 @@ test("dispatch.sh adds nothing in a repo with no open linked project, and uses t
 	assert.equal(o.run(["--notify", NILSSON, "--decisions", o.decisions, "--sessions", o.sessions, "--project", "7", "--once"]).code, 0);
 	assert.deepEqual(o.added(), [2]);
 	assert.match(o.ghLog(), /picked:projectV2\(number:7\)/);
-	assert.match(o.ghLog(), /project=P_7 /);
+	assert.match(o.ghLog(), /-f project=P_7 /);
 });
 
 test("dispatch.sh logs a failed add and retries it later, and neither it nor a failed sweep holds up the starts", () => {
@@ -577,9 +577,9 @@ test("dispatch.sh starts at most one card a day, across restarts, and none while
 	o.at("2026-12-22T23:30:00"); // the machine slept through 10:00
 	o.run();
 	assert.equal(cards(o), 1);
-	o.run(); // a new process; the card session is gone without an answer
-	assert.equal(cards(o), 1);
 	o.set({ agents: [{ name: NILSSON, tab_id: "w1:t1" }, { name: CARD }] });
+	o.run(); // a new process
+	assert.equal(cards(o), 1);
 	o.at("2026-12-23T10:05:00");
 	o.run();
 	assert.equal(cards(o), 1, "yesterday's card is still open");
@@ -588,6 +588,8 @@ test("dispatch.sh starts at most one card a day, across restarts, and none while
 	o.at("2026-12-23T11:00:00");
 	o.run();
 	assert.equal(cards(o), 2, "asked again about what is still unset, once the old card closed");
+	o.run(); // gone without an answer, the same day
+	assert.equal(cards(o), 2);
 });
 
 test("dispatch.sh takes the card's time from the decisions file, and starts none when nothing is missing", () => {

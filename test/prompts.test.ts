@@ -138,7 +138,7 @@ test("herr-nilsson is the user's PA and only orchestrator: sessions report strai
 	const body = HN();
 	assert.match(body, /You are the user's PA and their workspace: \*\*their way into the system\*\*, and its only standing orchestrator/);
 	assert.match(body, /\*\*spec sessions\*\* .*\*\*implementation sessions\*\* \(one spec each, which the dispatcher starts from your `plan`\) and \*\*adopted sessions\*\*/);
-	assert.match(body, /the \*\*dispatcher\*\* starts approved work and restarts dead sessions, the \*\*ready gate\*\* applies the merge mode, the \*\*merge train\*\* lands PRs, and \*\*tingfinn\*\*/);
+	assert.match(body, /the \*\*dispatcher\*\* starts approved work, restarts dead sessions, fills the project board and asks for missing Priorities once a day, the \*\*ready gate\*\* applies the merge mode, the \*\*merge train\*\* lands PRs, and \*\*tingfinn\*\*/);
 	assert.match(body, /\*\*You do no work yourself\*\*: no code, no grilling, no spec or ticket writing, no triage, no investigation of your own/);
 	assert.match(body, /\*\*executive decisions\*\*: anything granting authority \(production, publishing, deleting data, access, spending money\)/);
 	assert.match(body, /\*\*Sessions\*\* decide what is within their spec/);
@@ -190,7 +190,7 @@ test("herr-nilsson starts one spec session per grilling, never grills itself, an
 
 test("herr-nilsson asks 'start spec #n?' and appends it to plan on yes; a standalone ticket goes on plan unasked; the dispatcher starts both", () => {
 	const hn = HN();
-	assert.match(hn, /\*\*No spec starts unasked\.\*\* On `spec #<n> ready`, ask `start spec #<n>\? <title>, Priority <level or unset>` with your recommendation \(Questions no session owns\); on their yes add it to `plan` \(`plan add`, Files\), as `<title> \(#<n>\)` with a `short` of 1-3 words, at its Priority's place\. The user saying "implement spec #<n>" is the yes/);
+	assert.match(hn, /\*\*No spec starts unasked\.\*\* On `spec #<n> ready`, ask `start spec #<n>\? <title>, Priority <level or unset>` with your recommendation \(Questions no session owns\); on their yes add it to `plan` \(`plan add`, Files\), as `<title> \(#<n>\)` with a `short` of 1-3 words, at its Priority's place \(none yet → `upcoming`, Issues\)\. The user saying "implement spec #<n>" is the yes/);
 	assert.match(hn, /A \*\*standalone ticket\*\* \(ready-for-agent, no parent spec\) needs no permission: add it to `plan` as you find it, in Priority order too/);
 	assert.match(hn, /The dispatcher starts each `plan` item by its last `\(#<n>\)`, so the title may name other issues; an item without one is never started\. It does so while capacity\.sh says go, the item has a Priority \(Issues\) and no open issue blocks it \(`blocked_by`\), as an implementation session `spec<n>-owner` in a work tab of its own, labelled `#<n> <short>` \(the first 3 words of the title without a `short`\); you never start an implementation session or check capacity yourself/);
 	assert.match(hn, /\*\*Ready-for-agent issues are for `plan`\*\* \(the string `docs\/agents\/triage-labels\.md` maps the `triage` skill's roles to; `ready-for-agent` when the repo has no mapping\)/);
@@ -201,16 +201,27 @@ test("herr-nilsson asks 'start spec #n?' and appends it to plan on yes; a standa
 });
 
 // A repo's issue-tracker doc may declare a Priority field and issue types (WeAreWorkadvisor/jobbi#3061).
-test("herr-nilsson asks the user for a Priority when it makes an issue ready-for-agent or a spec, sets none unasked, and orders plan by it", () => {
+test("herr-nilsson never asks for a Priority itself: the dispatcher's daily card does, and it orders plan by what the user set", () => {
 	const hn = HN();
-	assert.match(hn, /\*\*Priority\*\*, only where the repo's issue-tracker doc \([^)]*\) declares a Priority field/);
-	assert.match(hn, /a second question beside it: its Priority, Urgent, High, Medium, Low or leave unset, your recommendation first/);
-	// The pick lives on the source issue, not in herr-nilsson's context: a grilling can outlast a compaction.
-	assert.match(hn, /set it on the issue with the doc's set command as soon as the user picks it, before any spec exists: the issue holds the pick/);
+	assert.match(hn, /\*\*Priority\*\*, only where the repo's issues have a Priority field\. It is the user's call, and you never ask for it: the dispatcher asks once a day, in one card in a tab of its own/);
+	assert.doesNotMatch(hn, /Priority question|a second question beside it/);
+	assert.match(hn, /`set --priority-at <HH:MM>`/);
+	assert.match(hn, /`#<n> not started: no Priority …`\*\* from the dispatcher: ask nothing and set nothing\. The user sets it, in the daily Priority card or on the board/);
 	assert.match(hn, /When `spec #<n> ready <url> source #<i>` arrives, read issue `#<i>`'s Priority with the doc's read command and set the same on spec `#<n>` before you ask to start it; no source, or the source unset → leave the spec unset, never a guess/);
 	assert.match(hn, /You order `plan` by Priority: Urgent, High, Medium, Low, then unset, oldest issue first within a level\. A spec's ticket the user put on `plan` by itself goes by the spec's Priority when it has none of its own\. Each time you add or drop an item, read every item's Priority again and sort the whole list/);
 	assert.match(hn, /An issue made a spec goes into the kickoff as `source issue #<i>`/);
 	assert.match(hn, /Never set a Priority the user did not pick/);
+});
+
+test("the daily Priority card asks in cards of at most 12 questions, offers the repo's own values and leaving unset, and sets only the user's picks", () => {
+	const card = fs.readFileSync(new URL("../skills/pibbi/herr-nilsson/priority-card.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+	assert.match(card, /one of the field's `options` and no other, or "leave unset", with a reason/);
+	assert.match(card, /at most 12 questions of 2-4 options per call/);
+	assert.match(card, /\*\*One question per recommended value\*\*/);
+	assert.match(card, /`Pick single ones out`/);
+	assert.match(card, /"Leave unset" is always a choice/);
+	assert.match(card, /Set only what the user picked; every other issue stays unset and is asked again tomorrow/);
+	assert.doesNotMatch(card, /Urgent|High|Medium|\bLow\b/);
 });
 
 test("/triage sets the issue type a repo maps a category role to, in place of a category label", () => {
@@ -225,7 +236,7 @@ test("a ticket without a Priority is not put on plan, and a session that finds n
 	const hn = HN();
 	assert.match(hn, /\*\*Nothing starts without a Priority\*\*: put no ticket on `plan` that has none, its own or its parent spec's/);
 	assert.match(hn, /add it to `plan` as you find it, in Priority order too, once it has a Priority where the repo's issues have the field \(Issues\)/);
-	assert.match(hn, /\*\*`#<n> not started: no Priority …`\*\* from the dispatcher: ask for it/);
+	assert.match(hn, /\*\*`#<n> not started: no Priority …`\*\* from the dispatcher: ask nothing and set nothing/);
 	assert.match(hn, /New work it finds outside its spec it files as a ticket and does not start/);
 	assert.match(prompts().get("implement-spec")!.body, /\*\*New work\.\*\* [^\n]*file a ticket \(`gh issue create --label needs-triage`, no parent, no Priority\)[^\n]*do not start it/);
 });
@@ -244,8 +255,8 @@ test("herr-nilsson takes the user through their queue one item at a time and lea
 	assert.match(body, /`red` = the user holds up the release or other running work now; `yellow` = holds up something, not urgent; `grey` = holds up nothing/);
 	assert.match(body, /\*\*When you mention an item, name only its tab\*\*/);
 	assert.match(body, /\*\*Next item\*\* only after that one is resolved or the user says skip or later/);
-	assert.match(body, /\*\*Nothing waits\*\* \(the queue is empty\) → offer the user triage in one card \(Questions no session owns\), once each time the queue empties: one question per item, your recommendation first/);
-	assert.match(body, /The items: needs-triage and ready-for-human issues, and stale ready-for-agent ones \(open, held by no session on the board, and on neither `plan` nor the queue\)/);
+	assert.match(body, /\*\*Nothing waits\*\* \(the queue is empty\) → take the user through the open issues that need them \(Issues\), once each time the queue empties/);
+	assert.match(body, /needs-triage, needs-info, ready-for-human and unlabelled ones, and stale ready-for-agent ones \(open, held by no session on the board, and on neither `plan` nor the queue\)/);
 	assert.doesNotMatch(body, /⚑/);
 	assert.match(body, /\*\*Never ping the user\*\* \(no `herdr notification show`\): tingfinn does, when an item appears on Waiting on you and again about the top one while it waits, sooner when it is `red`\. Never change herdr.s notification settings\./);
 	assert.match(body, /The session that raised an item gets its answer directly, from its card or `a`; the item leaves `waiting` once you learn of it/);
@@ -298,7 +309,7 @@ test("herr-nilsson claims an inbox, keeps a slim ledger, writes the decisions fi
 	assert.match(body, /`herdr agent prompt` would type it into your pane's input field and send it along with whatever the user is writing there/);
 	assert.doesNotMatch(body, /agent prompt herr-nilsson-<repo>/);
 	assert.match(body, /\*\*The ledger\*\* `<owner_repo>\.md`, yours alone and slim: the end goal, the merge mode with the date it was set, each session's address \(agent name, machine, tab, inbox\) and each decision taken \(who, what, why, date\)\. No per-session state log: live state is on the board/);
-	assert.match(body, /\*\*The decisions file\*\* `<owner_repo>\.decisions\.json` .*: `goal`, `merge_mode`, `waiting`, `upcoming`, `plan`, `adopted`, `yours` \(the tabs the user marked theirs\) and `capacity`\. \*\*Change it only with the board commands\*\* \(below\), never by editing the file: they and tingfinn's `t` take turns on its lock, so nobody's change is lost/);
+	assert.match(body, /\*\*The decisions file\*\* `<owner_repo>\.decisions\.json` .*: `goal`, `merge_mode`, `waiting`, `upcoming`, `plan`, `adopted`, `yours` \(the tabs the user marked theirs\), `capacity` and `priority_at`\. \*\*Change it only with the board commands\*\* \(below\), never by editing the file: they and tingfinn's `t` take turns on its lock, so nobody's change is lost/);
 	assert.match(body, /When the user sets a cap on implementation sessions, `set --sessions-max <n>`: capacity\.sh reads it \(default 10\) and tingfinn's header shows it, so it outlives a tingfinn restart; only the user's word sets or changes it\./);
 	for (const cmd of ["waiting add", "waiting done", "waiting move", "plan add", "plan move", "plan drop", "upcoming add", "upcoming drop", "adopted add", "adopted drop", "yours add", "yours drop", "set ["]) assert.ok(body.includes("`" + cmd), `the skill lacks ${cmd}`);
 	assert.match(body, /Dropping it is how you cancel its session: once that session's agent is gone, the dispatcher restarts it only while its item is on `plan` or its spec PR \(`spec\/<n>-…`\) is open, and otherwise drops it from the sessions file\./);

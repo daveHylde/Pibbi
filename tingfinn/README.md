@@ -30,7 +30,9 @@ it by hand.
   `--train`, `e` says so and does nothing.
 - `--dispatch <path>/dispatch.sh` (herr-nilsson's, beside its skill; needs `--decisions` and `--sessions`) makes the
   dashboard run the repo's dispatcher, which starts the `plan`'s work while capacity.sh says go, restarts dead
-  implementation sessions and mails herr-nilsson (`herr-nilsson-<repo>`) failed starts and items without a Priority. Start it from the repo's
+  implementation sessions, mails herr-nilsson (`herr-nilsson-<repo>`) failed starts and items without a Priority, adds
+  open issues missing from the Priority board (`--project` is passed on to it; never setting a Priority) and, once a
+  day, starts one card session about the issues without one. Start it from the repo's
   checkout: new tabs open there. It is supervised like the train (restarted 30 s after an early exit, waiting while
   another dispatcher for the repo runs, stopped on quit); its output goes to
   `${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/dispatch/herr-nilsson-<repo>.log`. The rules are in the script's
@@ -306,6 +308,7 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
 - `version` is 1 in each; tingfinn refuses any other. Times are RFC 3339 (`date -u +%FT%TZ`).
 - `machine`: the herdr machine label, `""` on this machine.
 - `goal`: the run's end goal, shown as `snapshot`'s `goal:` line.
+- `priority_at` (optional): `HH:MM` local, from when the dispatcher starts the day's Priority card; unset, 10:00.
 - `capacity` (optional): `sessions_max`, the user's cap on implementation sessions at once. herr-nilsson's
   `capacity.sh` reads it (`CAPACITY_SESSIONS_MAX` overrides it; neither set, 10; a value that is not a positive number
   counts as unset), and with the board files the header shows the cap in force as `session cap <n>`, on the screen
@@ -353,7 +356,8 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   sessions file's first, then the adopted ones (`adopted` in `snapshot`). `name` is its herdr agent name, `tab` its
   work tab's label, `inbox` its `mail.sh` inbox name, `state` where it stands. An implementation session the
   dispatcher started for a spec has `role: "implementation"`, `issue` the spec's number, `branch` the spec branch
-  and `pr` the spec PR. Its ticket subagents are its own business and not on the board. A spec session started for a
+  and `pr` the spec PR. Its ticket subagents are its own business and not on the board. The daily Priority card's
+  session has `role: "ask"`. A spec session started for a
   grilling (`grill-<slug>`) has `role: "spec"`, shown as `spec session` in `snapshot` and `spec:` before its title on
   the screen. An adopted session has no `role`. Omit `issue`, `pr`, `asks`, `next`, `role`, `branch`, `tab`,
   `inbox` when unknown. The dispatcher adds an implementation session when it starts one (`tab` its `#<n> <short>` label, `inbox` its
@@ -379,7 +383,7 @@ one. A command that refuses changes nothing, exits 1 and says why on stderr.
 | `tingfinn upcoming add --what <w>` (`--issue`, `--also`, `--short`, `--waits-for`, `--after <n>:merge\|apply`, `--gate`, `--lane`) · `upcoming drop --issue <n>` or `--what <w>` | Adds or drops an upcoming item |
 | `tingfinn adopted add --name <n>` (`--tab`, `--machine`, `--issue`, `--pr`, `--title`, `--inbox`) · `adopted drop --name <n>` | Records or forgets an adopted session |
 | `tingfinn yours add` · `yours drop`, `--label <label>` | Marks a tab the user's own, or no longer |
-| `tingfinn set` (`--goal`, `--merge-mode all\|safe-only\|none`, `--sessions-max <n>`) | Sets the goal, merge mode (dated today) or session cap |
+| `tingfinn set` (`--goal`, `--merge-mode all\|safe-only\|none`, `--sessions-max <n>`, `--priority-at <HH:MM>`) | Sets the goal, merge mode (dated today), session cap or daily Priority card's time |
 
 `waiting add` reads herdr and refuses an item the user cannot act on: its tab must exist and have its agent blocked or
 a question or prompt open in it, or be a `wizard:` or `you:` tab; herr-nilsson's own tab is refused. When

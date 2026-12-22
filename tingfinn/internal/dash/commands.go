@@ -56,7 +56,7 @@ type cmdArgs struct {
 	decisions, repo                                       string
 	tab, action, what, urgency, unblocks, machine, mail   string
 	item, short, waitsFor, gate, lane, name, title, inbox string
-	label, goal, mergeMode                                string
+	label, goal, mergeMode, priorityAt                    string
 	issue, pr, at, to, sessionsMax                        int
 	parallelWith, also, after                             list
 }
@@ -131,6 +131,7 @@ var commands = map[string]command{
 		strFlag(fs, &a.goal, "goal")
 		strFlag(fs, &a.mergeMode, "merge-mode")
 		intFlag(fs, &a.sessionsMax, "sessions-max")
+		strFlag(fs, &a.priorityAt, "priority-at")
 	}, Commands.set},
 }
 
@@ -500,12 +501,23 @@ func (c Commands) yoursDrop(_ context.Context, a cmdArgs) (func(nilsson.Fields) 
 
 func (c Commands) set(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
 	switch {
-	case a.goal == "" && a.mergeMode == "" && a.sessionsMax <= 0:
-		return nil, errors.New("nothing to set: --goal, --merge-mode or --sessions-max")
+	case a.goal == "" && a.mergeMode == "" && a.sessionsMax <= 0 && a.priorityAt == "":
+		return nil, errors.New("nothing to set: --goal, --merge-mode, --sessions-max or --priority-at")
 	case !slices.Contains([]string{"", "all", "safe-only", "none"}, a.mergeMode):
 		return nil, fmt.Errorf("merge mode is all, safe-only or none, not %q", a.mergeMode)
 	}
+	var priorityAt string // HH:MM, as dispatch.sh reads it
+	if a.priorityAt != "" {
+		t, err := time.Parse("15:04", a.priorityAt)
+		if err != nil {
+			return nil, fmt.Errorf("--priority-at is HH:MM, not %q", a.priorityAt)
+		}
+		priorityAt = t.Format("15:04")
+	}
 	return func(f nilsson.Fields) error {
+		if priorityAt != "" {
+			f["priority_at"] = nilsson.Raw(priorityAt)
+		}
 		if a.goal != "" {
 			f["goal"] = nilsson.Raw(a.goal)
 		}
