@@ -71,13 +71,18 @@ function repoOf(cwd: string, env: Env): string | null {
 	}
 }
 
+/** The herdr agent name of this pane: "" when it has none; throws when herdr cannot tell. */
+export function herdrName(env: Env): string {
+	const herdr = run("herdr", ["agent", "list"], env);
+	const agents = JSON.parse(herdr.stdout).result.agents as { pane_id: string; name?: string }[];
+	return agents.find((a) => a.pane_id === env.HERDR_PANE_ID)?.name ?? "";
+}
+
 /** The agent in the herdr pane, else the branch of the working directory. */
 export function whoFor(cwd: string, env: Env): Who {
 	if (env.HERDR_PANE_ID) {
-		const herdr = run("herdr", ["agent", "list"], env);
 		try {
-			const agents = JSON.parse(herdr.stdout).result.agents as { pane_id: string; name?: string }[];
-			const spec = SPEC_OWNER.exec(agents.find((a) => a.pane_id === env.HERDR_PANE_ID)?.name ?? "")?.[1];
+			const spec = SPEC_OWNER.exec(herdrName(env))?.[1];
 			return spec ? { repo: repoOf(cwd, env), spec: Number(spec) } : "own";
 		} catch {
 			return null;
