@@ -73,7 +73,7 @@ test("the vendored skills patched for wizard mode are recorded, and a refresh do
 
 test("the wizard skill names the length limits the extension refuses at", () => {
 	const skill = read("skills/engineering/wizard/SKILL.md");
-	const { title, why, risk, added, target, undo, verify } = LIMITS;
+	const { title, why, risk, added, target, undo, verify, goal, tell, secret } = LIMITS;
 	assert.ok(why === risk && risk === added && target === undo);
-	assert.ok(skill.includes(`\`title\` ${title} characters, \`why\`, \`risk\` and \`added\` ${why}, \`target\` and \`undo\` ${target}, \`verify\` ${verify}.`));
+	assert.ok(skill.includes(`\`title\` ${title} characters, \`why\`, \`risk\` and \`added\` ${why}, \`target\` and \`undo\` ${target}, \`verify\` ${verify}; the \`goal\` ${goal}, a pane's \`tell\` ${tell} and a \`secret\`'s name ${secret}.`));
 });

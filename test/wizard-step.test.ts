@@ -212,3 +212,51 @@ test("a pane shows what to do, then its result, and a close after the end is no 
 	assert.equal(marker(dir, "i"), "0");
 	assert.doesNotMatch(logOf(dir), /interrupted|exit 130/);
 });
+
+/** The step helper as herdr's pane has it: the terminal's session leader. */
+const inPane = (dir: string, ...args: string[]) => pty(`exec bash ${[STEP, dir, ...args].map(shellQuote).join(" ")}`);
+
+const settled = async (dir: string) => {
+	for (const end = Date.now() + 5000; existsSync(join(dir, "running")) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+};
+
+test("closing the pane stops the script, and a sink, at once and records an interruption", async () => {
+	for (const args of [["--interactive", "echo at work; sleep 1; touch RAN", ""], ["--secret", "T", "--to", "cat >/dev/null; touch WORKS; sleep 1; touch RAN", ""]]) {
+		const dir = tmp();
+		const t = inPane(dir, "i", ...args.map((a) => a.replace(/(RAN|WORKS)/g, `${dir}/$1`)));
+		if (args[0] === "--secret") {
+			await t.waitFor(/no echo/);
+			t.send(`${TOKEN}\r`);
+			for (const end = Date.now() + 5000; !existsSync(join(dir, "WORKS")) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+		} else await t.waitFor(/at work/);
+		t.kill();
+		await settled(dir);
+		assert.equal(marker(dir, "i"), "130");
+		await new Promise((r) => setTimeout(r, 1300));
+		assert.ok(!existsSync(join(dir, "RAN")), args[0]);
+	}
+});
+
+test("ctrl-c stops the script, which reads what is typed until then", async () => {
+	const dir = tmp();
+	const t = inPane(dir, "i", "--interactive", `read -r a; echo "got $a"; sleep 5; touch ${dir}/RAN`, "");
+	t.send("word\r");
+	await t.waitFor(/got word/);
+	t.send("\x03");
+	await t.done;
+	assert.equal(marker(dir, "i"), "130");
+	assert.ok(!existsSync(join(dir, "RAN")));
+});
+
+test("a failure is kept on screen past an early Enter, and closing the pane then keeps the step's own exit code", async () => {
+	const dir = tmp();
+	const t = inPane(dir, "i", "--interactive", "echo at work; sleep 0.5; exit 7", "");
+	await t.waitFor(/at work/);
+	t.send("\r");
+	await t.waitFor(/exit 7\. Press Enter/);
+	assert.ok(existsSync(join(dir, "running")), "it waits for an Enter of its own");
+	t.kill();
+	await settled(dir);
+	assert.equal(marker(dir, "i"), "7");
+	assert.equal(logOf(dir).match(/ end /g)!.length, 1);
+});

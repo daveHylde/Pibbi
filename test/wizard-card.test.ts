@@ -21,7 +21,7 @@ const ENTER = "\r";
 const DOWN = "\x1b[B";
 
 /** A session with the real card, which `keys` answers: one list of keys for each card that opens. */
-function cards(keys: string[][]) {
+function cards(keys: string[][], { signal, ui, mode = "tui" }: { signal?: AbortSignal; ui?: object; mode?: string } = {}) {
 	const events = createEventBus();
 	let tool: { execute(id: string, params: object, signal: undefined, update: undefined, ctx: never): Promise<{ details: { answers: { answer: string }[] } }> };
 	const pi = { events, registerTool: (t: typeof tool) => (tool = t), on: () => {}, getAllTools: () => [] } as never;
@@ -36,9 +36,9 @@ function cards(keys: string[][]) {
 			shown.push(card.render(100).join("\n").replace(/\x1b\[[0-9;]*m/g, ""));
 			for (const key of keys.shift() ?? []) card.handleInput(key);
 		});
-	const ctx = { hasUI: true, mode: "tui", cwd: "/tmp", ui: { custom, notify: () => {}, onTerminalInput: () => () => {} } } as never;
+	const ctx = { hasUI: true, mode, cwd: "/tmp", ui: { custom, notify: () => {}, onTerminalInput: () => () => {}, ...ui } } as never;
 	const call = (questions: object[]) => tool.execute("call-2", { questions }, undefined, undefined, ctx);
-	return { shown, call, ask: ((question, options) => ask(pi, ctx, "call-1", question, options)) as Ask };
+	return { shown, call, ask: ((question, options) => ask(pi, ctx, "call-1", question, options, signal)) as Ask };
 }
 
 const step: Step = { id: "2", title: "Delete the old DNS zone", actor: "agent", why: "w", verify: "v", risk: "Lookups of old.example stop", target: "DNS account 42", undo: "no", risky: true, status: "running" };
@@ -66,4 +66,35 @@ test("the agent's own ask_user_question opens the same card, and a question the 
 	assert.deepEqual(details.answers.map((a) => a.answer), ["Red"]);
 	await assert.rejects(() => s.ask("Which?", options.slice(1)), /option/i);
 	assert.equal(s.shown.length, 1, "the refused one never opened");
+});
+
+test("Show the script loses no part of a line, wherever it wraps", async () => {
+	for (let pad = 60; pad < 110; pad++) {
+		const s = cards([[DOWN, DOWN, DOWN, ENTER], [DOWN, ENTER]]);
+		await askRun(s.ask, step, { ...run, code: `echo first\ntrue ${"a".repeat(pad)} \`\`\`touch HIDDEN\`\`\` end` });
+		assert.match(s.shown[1], /```touch/, `pad ${pad}`);
+		assert.equal(s.shown[1].match(/```/g)!.length, 2, `pad ${pad}: the box's own fences are not shown`);
+	}
+});
+
+test("a stopped call closes the card, and is no answer", async () => {
+	const stop = new AbortController();
+	const s = cards([[]], { signal: stop.signal });
+	const asked = askRun(s.ask, step, run);
+	const refused = assert.rejects(asked, /stopped before the user answered/);
+	while (!s.shown.length) await new Promise((r) => setImmediate(r));
+	stop.abort();
+	await refused;
+	await assert.rejects(() => askRun(s.ask, step, run), /stopped before the user answered/);
+	assert.equal(s.shown.length, 1, "none opens after the stop");
+});
+
+test("a client that would cut the script is not asked to approve it; a short one it shows whole", async () => {
+	const titles: string[] = [];
+	const select = async (title: string, options: string[]) => (titles.push(title), options.find((o) => o.includes(titles.length % 2 ? "Show the script" : "Yes")));
+	const client = { mode: "rpc", ui: { select, input: async () => undefined } };
+	assert.deepEqual(await askRun(cards([], client).ask, step, run), { choice: "Yes" });
+	assert.match(titles[1], /echo part 0[\s\S]*echo part 11/);
+	await assert.rejects(() => askRun(cards([], client).ask, step, { ...run, code: `${"echo a\n".repeat(100)}rm -rf /important` }), /cannot read all of this one here and nothing ran/);
+	assert.equal(titles.length, 3);
 });

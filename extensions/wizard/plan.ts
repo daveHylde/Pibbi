@@ -123,7 +123,7 @@ export function refuseMasterPassword(text: string, where: string): void {
 }
 
 /** The most characters of what the user reads on a card or in a pane. */
-export const LIMITS = { goal: 120, title: 80, why: 200, verify: 300, risk: 200, target: 120, undo: 120, added: 200, tell: 200 } as const;
+export const LIMITS = { goal: 120, title: 80, why: 200, verify: 300, risk: 200, target: 120, undo: 120, added: 200, tell: 200, secret: 80 } as const;
 
 /** Throws when `text` is too long for the user to read at a glance: over its {@link LIMITS}, or over `lines` lines. */
 export function checkLength(text: string, field: keyof typeof LIMITS, where: string, lines = 1): void {
@@ -142,6 +142,7 @@ function checkStep(input: StepInput, others: Step[]): Step {
 		return v.trim();
 	};
 	const id = text("id");
+	if (!/^[\w.-]{1,20}$/.test(id)) throw new Error("a step id is at most 20 letters, digits, dots, dashes or underscores: 1, 2, 2a");
 	if (others.some((s) => s.id === id)) throw new Error(`duplicate step id "${id}"`);
 	if (!ACTORS.includes(input.actor)) throw new Error(`step ${id}: actor must be you or agent`);
 	if (input.status !== undefined && input.status !== "pending") throw new Error(`step ${id}: a new step starts pending`);

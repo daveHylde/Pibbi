@@ -3,7 +3,7 @@
  * not its agent, so what the user reads is what runs and only their own answer counts as a yes.
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { ASK_USER_OPEN_EVENT, type AskUserOpenRequest } from "../../vendor/rpiv-ask-user-question/open-request.ts";
+import { ASK_USER_OPEN_EVENT, RPC_PREVIEW_CHARS, type AskUserOpenRequest } from "../../vendor/rpiv-ask-user-question/open-request.ts";
 import type { Step } from "./plan.ts";
 
 interface Option {
@@ -21,20 +21,27 @@ export interface Answer {
 
 export type Ask = (question: string, options: Option[]) => Promise<Answer>;
 
-/** `text` with characters that would hide or reorder part of it (escapes, bidi marks) made visible. */
-const visible = (text: string) =>
+/** `text` with characters that would hide or reorder part of it (escapes, bidi marks, ones no font draws) made visible. */
+export const visible = (text: string) =>
 	text
 		.replace(/\r\n/g, "\n")
 		.replace(/[\0-\x08\x0b-\x1f]/g, (c) => String.fromCharCode(0x2400 + c.charCodeAt(0)))
-		.replace(/[\x7f-\x9f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, (c) => `<U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}>`);
+		.replace(/[\x7f-\x9f\u2028\u2029\p{Default_Ignorable_Code_Point}]/gu, (c) => `<U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`);
 
-/** Opens the card with one question. Throws when the user never saw it, which is no answer. */
-export async function ask(pi: ExtensionAPI, ctx: ExtensionContext, toolCallId: string, question: string, options: Option[]): Promise<Answer> {
+/** Opens the card with one question. Throws when the user never saw it, or not all of it, and when `signal` stopped the call: none of these is an answer. */
+export async function ask(pi: ExtensionAPI, ctx: ExtensionContext, toolCallId: string, question: string, options: Option[], signal?: AbortSignal): Promise<Answer> {
+	const stopped = () => {
+		if (signal?.aborted) throw new Error("The call was stopped before the user answered: nothing ran or changed.");
+	};
+	stopped();
 	const shown = options.map((o) => ({ ...o, ...(o.preview === undefined ? {} : { preview: visible(o.preview) }) }));
-	const request: AskUserOpenRequest = { toolCallId, params: { questions: [{ question: visible(question), header: "Q1", options: shown }] }, ctx };
+	if ((ctx as { mode?: string }).mode === "rpc" && shown.some((o) => (o.preview?.length ?? 0) > RPC_PREVIEW_CHARS))
+		throw new Error(`This client shows at most ${RPC_PREVIEW_CHARS} characters of a script, so the user cannot read all of this one here and nothing ran. Split it into smaller steps, or go on with the wizard in a terminal session.`);
+	const request: AskUserOpenRequest = { toolCallId, params: { questions: [{ question: visible(question), header: "Q1", options: shown }] }, ctx, signal };
 	pi.events.emit(ASK_USER_OPEN_EVENT, request);
 	if (!request.result) throw new Error("The ask_user_question card is not loaded, so the user was not asked and nothing ran. Tell them; a restart of pi may bring it back.");
 	const { content, details } = await request.result;
+	stopped();
 	if (details.error) throw new Error(content.map((c) => c.text).join("\n"));
 	const answer = details.cancelled ? undefined : details.answers[0];
 	if (!answer) return {};
@@ -56,7 +63,7 @@ export interface Run {
 	/** The name of the value the user pastes. */
 	secret?: string;
 	pane: boolean;
-	/** The script files `code` runs, whole. */
+	/** The script files `code` names, whole. */
 	files: { file: string; code: string }[];
 }
 
@@ -71,7 +78,7 @@ function brief({ code, secret, files }: Run): string {
 	return `${secret ? `Stores ${secret}, which you paste, with` : "Runs"}: ${what}${more}`;
 }
 
-/** Everything of `run`, as markdown; a fence is longer than any run of backticks in it, so nothing gets out of it. */
+/** `run`'s code and the script files it names, as markdown; a fence is longer than any run of backticks in it, so nothing gets out of it. */
 function whole({ code, files }: Run): string {
 	const block = (text: string) => {
 		const fence = "`".repeat(Math.max(3, ...[...text.matchAll(/`+/g)].map((m) => m[0].length + 1)));
@@ -80,14 +87,14 @@ function whole({ code, files }: Run): string {
 	return [block(code), ...files.map((f) => block(`# ${f.file}\n${f.code}`))].join("\n\n");
 }
 
-/** Asks before a run of `step`. "Show the script" opens the same question again with all of it under Yes. */
+/** Asks before a run of `step`. "Show the script" opens the same question again with its code under Yes. */
 export async function askRun(ask: Ask, step: Step, run: Run): Promise<Answer> {
 	const lines = [`Run step ${step.id}: ${step.title}?`, "", brief(run)];
 	if (step.risky) lines.push("", `Target: ${step.target ?? step.title}`, `Changes: ${step.risk}`, `Can be undone: ${step.undo ?? "not stated"}`);
 	const yes = { label: "Yes", description: run.pane ? "A pane opens below this one and says what to do. It closes by itself." : "It runs now, in the background." };
 	const no = { label: "No", description: "Nothing runs." };
 	const question = lines.join("\n");
-	const answer = await ask(question, [yes, no, { label: "Show the script", description: "All of what runs. Nothing runs yet." }]);
+	const answer = await ask(question, [yes, no, { label: "Show the script", description: "The command and the script files it names, not what those call. Nothing runs yet." }]);
 	return answer.choice === "Show the script" && !answer.said ? ask(question, [{ ...yes, preview: whole(run) }, no]) : answer;
 }
 

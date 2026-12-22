@@ -14,7 +14,7 @@
  * run in the background, logged to `stage.log`.
  *
  * On a step marked risky every run asks the user first, in one short question ({@link askRun}): what runs, the target, what
- * changes and whether it can be undone, with the whole script one choice away. No yes is kept for later; only a command the
+ * changes and whether it can be undone, with the command and the script files it names one choice away; a file that changes meanwhile stops it. No yes is kept for later; only a command the
  * agent marks `verify`, as it changes nothing, runs unasked. A non-zero exit marks the step failed, which stops the run
  * (see plan.ts) until the user answers on a fix step; skipping a step asks the user too.
  *
@@ -30,7 +30,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
-import { ask, askFix, askRun, isYes, STOP, words, type Answer, type Ask } from "./ask.ts";
+import { ask, askFix, askRun, isYes, STOP, visible, words, type Answer, type Ask } from "./ask.ts";
 import { applyOp, checkLength, LIMITS, newPlan, readPlan, refuseMasterPassword, renderPlan, runningStep, slugify, stateDir, unansweredFailure, writePlan, type Plan, type PlanOp, type Step, type StepInput } from "./plan.ts";
 
 type Env = Record<string, string | undefined>;
@@ -295,7 +295,7 @@ const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], de
 const max = (field: keyof typeof LIMITS) => `at most ${LIMITS[field]} characters`;
 
 const StepFields = {
-	id: Type.String({ description: "Step id: 1, 2, 3; an added step 2a" }),
+	id: Type.String({ description: "Step id: 1, 2, 3; an added step 2a; at most 20 letters, digits, dots, dashes or underscores" }),
 	title: Type.String({ description: `The action and its object, ${max("title")}. Each field is one short line, as the user reads it on a card; a longer one is refused` }),
 	actor: Type.Union([Type.Literal("you"), Type.Literal("agent")], { description: "you: the user acts; agent: you, the agent, act" }),
 	why: Type.String({ description: `Why this step is needed, ${max("why")}` }),
@@ -405,7 +405,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		}
 	};
 	/** The card of one tool call; it tells herdr itself that this session is blocked. */
-	const asking = (ctx: ExtensionToolContext, call: string): Ask => (question, options) => ask(pi, ctx, call, question, options);
+	const asking = (ctx: ExtensionToolContext, call: string, signal?: AbortSignal): Ask => (question, options) => ask(pi, ctx, call, question, options, signal);
 	const askYesNo = (ask: Ask, question: string, yes: string, no: string): Promise<Answer> => ask(question, [{ label: "Yes", description: yes }, { label: "No", description: no }]);
 
 	/** Shows the plan as todos; returns a note for the agent when that did not work, as the wizard goes on without. */
@@ -478,9 +478,9 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				after: Type.Optional(Type.String({ description: "add: the step id it follows; fix: the failed step" })),
 				step: Type.Optional(Type.Object(StepFields, { description: "add, fix: the new step" })),
 			}),
-			async execute(call, params, _signal, _onUpdate, ctx) {
+			async execute(call, params, signal, _onUpdate, ctx) {
 				const dir = current();
-				const ask = asking(ctx, call);
+				const ask = asking(ctx, call, signal);
 				const planFile = planOf(dir);
 				await settle(dir, ctx);
 				const stop = async (why: string) => {
@@ -541,7 +541,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				"(`gh secret set NAME`, `pass insert -m path`) whose output is discarded, or env:<file> to set <secret>=… in a 0600 env file. " +
 				"Both open a pane, so use them only for what cannot be in your context or needs the user's hands in a terminal; everything else is a command. The user says yes on a card first, then the pane opens below, shows tell, runs, shows the result and closes itself. " +
 				"What is typed or shown there is in no log: you get only the exit code, or 'received <name>, <n> chars, sink exit <code>'; verify without printing the value, and never read that pane. " +
-				"On a risky step this asks the user first, naming what runs, the target, what changes and whether it can be undone, with the whole script one choice away, so never ask for that yes in the chat too. Only a command with verify: true, one that changes nothing, runs unasked. " +
+				"On a risky step this asks the user first, naming what runs, the target, what changes and whether it can be undone, with the command and the script files it names one choice away, so never ask for that yes in the chat too. Only a command with verify: true, one that changes nothing, runs unasked. " +
 				"What the user can do or answer in the open is asked in this session instead, not here. " +
 				"Anything that opens the password manager or asks for its master password is refused. " +
 				"A non-zero exit (a timeout is none) marks the step failed and stops the run: see wizard_plan op fix.",
@@ -550,7 +550,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				command: Type.Optional(Type.String({ description: "The shell command to run" })),
 				verify: Type.Optional(Type.Boolean({ description: "command: it only reads and changes nothing, as the step's verify does; never set it on anything else" })),
 				interactive: Type.Optional(Type.String({ description: `A small bash script for one thing, at most ${SCRIPT_LINES} lines` })),
-				secret: Type.Optional(Type.String({ description: "The secret's name (the variable name for an env file), never its value" })),
+				secret: Type.Optional(Type.String({ description: `The secret's name (the variable name for an env file), ${max("secret")}, never its value` })),
 				to: Type.Optional(Type.String({ description: "secret: the sink, a command reading stdin or env:<file>" })),
 				tell: Type.Optional(Type.String({ description: `interactive, secret: shown at the top of the pane: what it does, and what to type, paste or touch. One or two lines, ${max("tell")}. Where to find a value goes in the chat, before this call` })),
 				timeout: Type.Optional(Type.Number({ description: "command: seconds to wait for it (default 300)" })),
@@ -564,6 +564,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				if (script && (script.trim().split("\n").length > SCRIPT_LINES || script.length > SCRIPT_CHARS))
 					throw new Error(`the pane's script is ${script.trim().split("\n").length} lines, ${script.length} characters; at most ${SCRIPT_LINES} lines and ${SCRIPT_CHARS} characters. A pane does one thing: run what needs no hands as command, and split the rest into steps`);
 				if (!command) checkLength(tell!.trim(), "tell", "tell", 2);
+				if (secret) checkLength(secret, "secret", "secret");
 				const saved = existsSync(join(dir, "cwd")) ? readFileSync(join(dir, "cwd"), "utf8").trim() : "";
 				const cwd = saved && existsSync(saved) ? saved : ctx.cwd;
 				for (const [where, value] of Object.entries({ command, interactive, secret, to, tell })) {
@@ -586,16 +587,18 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				// a pane always asks, as it takes the focus
 				if (!command || (found.risky && !verify)) {
 					const code = (command ?? interactive ?? to)!;
-					const files = scriptsIn(code, cwd).map(({ file }) => ({ file, code: readFileSync(file, "utf8") }));
+					const read = () => scriptsIn(code, cwd).map(({ file }) => ({ file, code: readFileSync(file, "utf8") }));
+					const files = read();
 					writeFileSync(join(dir, "asked"), `${id}\n`);
-					const answer = await askRun(asking(ctx, call), found, { code, secret, pane: !command, files });
+					const answer = await askRun(asking(ctx, call, signal), found, { code, secret, pane: !command, files });
 					if (!isYes(answer)) return text(`${command ? "Nothing ran" : "No pane was opened and nothing ran"}. ${words(answer, "The user said no: ask them how to go on.")}`);
+					if (JSON.stringify(read()) !== JSON.stringify(files)) throw new Error("A script file it names changed while the user was asked, so their yes was for something else and nothing ran. Call this again: they are asked anew.");
 				}
 
 				const marker = markerOf(dir, id);
 				rmSync(marker, { force: true });
 				const from = existsSync(logFile) ? statSync(logFile).size : 0;
-				const args = [STEP, dir, id, ...(command ? [command] : interactive ? ["--interactive", interactive, tell!.trim()] : ["--secret", secret!, "--to", to!, tell!.trim()])];
+				const args = [STEP, dir, id, ...(command ? [command] : interactive ? ["--interactive", interactive, visible(tell!.trim())] : ["--secret", secret!, "--to", to!, visible(tell!.trim())])];
 				mkdirSync(dirname(marker), { recursive: true });
 				if (!verify || !command) writeFileSync(ranFile(dir, id), "");
 				const gone = command ? runDetached(cwd, args) : await openPane(dir, cwd, args);

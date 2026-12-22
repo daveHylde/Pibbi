@@ -1,6 +1,11 @@
 import { Markdown, type MarkdownTheme } from "@earendil-works/pi-tui";
 import type { QuestionData } from "../../../tool/types.ts";
-import { stripFenceMarkers } from "./preview-box-renderer.ts";
+
+/**
+ * Pibbi fork: the fence rows of a code block are rendered as this, so that they can be told from a row of code that
+ * starts with backticks, as a wrapped line's may: dropping that one would hide part of what a command does.
+ */
+const FENCE_ROW = "\0";
 
 /**
  * Per-question cache for rendered markdown previews. Width-keyed: switching the
@@ -18,7 +23,7 @@ export class MarkdownContentCache {
 	private readonly markdownTheme: MarkdownTheme;
 
 	constructor(question: QuestionData, markdownTheme: MarkdownTheme) {
-		this.markdownTheme = markdownTheme;
+		this.markdownTheme = { ...markdownTheme, codeBlockBorder: () => FENCE_ROW };
 		this.previewTexts = new Map();
 		for (let i = 0; i < question.options.length; i++) {
 			const raw = question.options[i]?.preview;
@@ -51,7 +56,7 @@ export class MarkdownContentCache {
 			md = new Markdown(text, 0, 0, this.markdownTheme);
 			this.markdownCache.set(optionIndex, md);
 		}
-		return stripFenceMarkers(md.render(innerWidth));
+		return md.render(innerWidth).filter((row) => row.trimEnd() !== FENCE_ROW);
 	}
 
 	invalidate(): void {

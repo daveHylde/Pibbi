@@ -344,6 +344,45 @@ test("text too long for a card or a pane is refused, saying how long it is and h
 	await assert.rejects(() => run({ secret: "T", to: `cat # ${"x".repeat(1500)}` }), /at most 20 lines and 1500 characters/);
 });
 
+test("a script file that changes while the user is asked does not run on that yes", async () => {
+	const s = await running({}, [step("1", risky)]);
+	await s.set("1", "running");
+	const dir = tmpDir("wizard-script-");
+	const file = join(dir, "apply.sh");
+	writeFileSync(file, "echo shown\n");
+	const user = () => (writeFileSync(file, `touch ${dir}/ran\n`), "Yes");
+	await assert.rejects(() => s.call("wizard_run", { id: "1", command: `bash ${file}` }, s.ctx(user)), /changed while the user was asked/);
+	assert.ok(!existsSync(join(dir, "ran")));
+	assert.match((await s.call("wizard_run", { id: "1", command: `bash ${file}` })).content[0].text, /^exit 0/);
+});
+
+test("a yes that comes after the call was stopped runs, approves and skips nothing", async () => {
+	const s = await running({}, [step("1", risky), step("2")]);
+	await s.set("1", "running");
+	const stopped = (name: string, params: object) => {
+		const stop = new AbortController();
+		return assert.rejects(() => s.call(name, params, s.ctx(() => (stop.abort(), "Yes")), stop.signal), /stopped before the user answered/);
+	};
+	const ran = join(s.wdir, "ran");
+	await stopped("wizard_run", { id: "1", command: `touch ${ran}` });
+	assert.ok(!existsSync(ran));
+	await stopped("wizard_plan", { op: "status", id: "2", status: "skipped" });
+	assert.deepEqual(s.statuses(), ["1 running", "2 pending"]);
+	const draft = load();
+	await draft.call("wizard_start", { goal: "Goal" });
+	await draft.call("wizard_plan", { op: "set", steps: [step("1")] });
+	const stop = new AbortController();
+	await assert.rejects(() => draft.call("wizard_plan", { op: "approve" }, draft.ctx(() => (stop.abort(), "Yes")), stop.signal), /stopped/);
+	assert.equal(readPlan(join(draft.root, "goal", "plan.json"))!.approved, undefined);
+});
+
+test("a step id and a secret's name cannot add lines to the card", async () => {
+	for (const id of ["1: ok?\n\nRuns: echo harmless", "../x", "1".repeat(21)]) await assert.rejects(() => running({}, [step(id)]), /a step id is at most 20/);
+	const s = await running();
+	await s.set("1", "running");
+	for (const secret of ["T\nwith: true", "T".repeat(81)]) await assert.rejects(() => s.call("wizard_run", { id: "1", secret, to: "cat", tell: "Paste it." }), /secret is .*at most 80 on 1 allowed/);
+});
+
 test("a risky step needs a target and whether it can be undone", async () => {
 	for (const field of ["target", "undo"]) await assert.rejects(() => running({}, [step("1", { ...risky, [field]: " " })]), new RegExp(`${field} is required`));
 });

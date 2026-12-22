@@ -38,6 +38,7 @@ printf '%s %s\n' "$id" "$$" >"$dir/running"
 say() { printf '%s\n' "$*"; printf '%s\n' "$*" >>"$log"; }
 
 finish() {
+	trap '' INT TERM HUP
 	printf '\n=== step %s end %s exit %s ===\n' "$id" "$(date -Iseconds)" "$1" >>"$log"
 	printf '%s\n' "$1" >"$dir/steps/$id.done.tmp" && mv "$dir/steps/$id.done.tmp" "$dir/steps/$id.done"
 	rm -f "$dir/running"
@@ -45,6 +46,10 @@ finish() {
 
 interrupted() {
 	trap '' INT TERM HUP
+	# the step itself is over and only its result still shows: closing the pane then is no interruption
+	[[ -z $ended ]] || { finish "$code"; exit 0; }
+	# the pane was closed: what the step started must stop with it
+	[[ ${1-} != HUP ]] || kill -HUP 0
 	[[ -z ${tty-} ]] || stty "$tty"
 	printf '\n'
 	printf '\n' >>"$log"
@@ -64,8 +69,11 @@ command_step() {
 	wait "$pid"
 }
 
+# bash runs a trap only once its foreground child has ended, so a step in a pane runs in the background and is waited
+# for: closing the pane ends it at once. The subshell gives the child back the signals bash ignores for a background one.
 interactive_step() {
-	bash -c "$1"
+	(trap - INT TERM HUP QUIT; exec bash -c "$1") <&0 &
+	wait $!
 	code=$?
 	printf 'interactive: output not logged\n' >>"$log"
 	((code == 0)) && printf '\nDone. This pane closes by itself.\n' || printf '\nIt failed: exit %s. ' "$code"
@@ -133,7 +141,8 @@ secret_step() {
 		if [[ $sink == env:* ]]; then
 			env_sink "${sink#env:}" >/dev/null 2>&1
 		else
-			printf '%s' "$value" | bash -c "$sink" >/dev/null 2>&1
+			printf '%s' "$value" | (trap - INT TERM HUP QUIT; exec bash -c "$sink") >/dev/null 2>&1 &
+			wait $!
 		fi
 		code=$?
 		say "received $name, ${#value} chars, sink exit $code"
@@ -143,7 +152,9 @@ secret_step() {
 	tty=
 }
 
-trap interrupted INT TERM HUP
+ended= code=1
+trap interrupted INT TERM
+trap 'interrupted HUP' HUP
 tell=
 case $#:$3 in
 3:*) shown=$3 ;;
@@ -153,13 +164,17 @@ esac
 # the command that opened the pane is of no use to the user; C0 characters could hide what follows
 [[ -z $tell ]] || printf '\033[H\033[2J%s\n\n' "$(tr -d '\000-\010\013-\037' <<<"$tell" | fold -s -w "$(tput cols 2>/dev/null || echo 80)")"
 printf '\n=== step %s start %s ===\n$ %s\n' "$id" "$(date -Iseconds)" "$shown" >>"$log"
-code=1
 case $#:$3 in
 3:*) command_step "$3" ;;
 *:--interactive) interactive_step "$4" ;;
 *) secret_step "$4" "$6" ;;
 esac
-(($# == 3 || code == 0)) || IFS= read -r -p "Press Enter to close this pane: " _
+ended=1
+if (($# > 3 && code)); then
+	# an Enter typed before now would close the pane unread
+	while IFS= read -r -t 0.1 _; do :; done
+	IFS= read -r -p "Press Enter to close this pane: " _
+fi
 finish "$code"
 # the step is over: closing the pane now is no interruption
 trap - INT TERM HUP

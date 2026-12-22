@@ -511,7 +511,7 @@ Preview content is rendered as markdown in a monospace box under its option's de
 export function registerAskUserQuestionTool(pi: ExtensionAPI): void {
 	const guidance = validateGuidanceFields(loadConfig().guidance);
 	const answers = registerAnswerChannel(pi);
-	const ask = async (toolCallId: string, params: QuestionParams, ctx: ExtensionContext) => {
+	const ask = async (toolCallId: string, params: QuestionParams, ctx: ExtensionContext, signal?: AbortSignal) => {
 		// Line-terminator normalization runs once here, ahead of validation, so
 		// every downstream consumer — validator, TUI, RPC walker, envelope, prompt
 		// event — sees the same clean text (#192).
@@ -537,19 +537,22 @@ export function registerAskUserQuestionTool(pi: ExtensionAPI): void {
 		// Open for inbound answers before the prompt goes out: an emitter may answer
 		// straight from its prompt listener.
 		const open = answers.open(toolCallId, typed.questions, viaRpc ? "rpc" : "tui");
+		const cancel = () => void open.settle({ answers: [], cancelled: true });
+		signal?.addEventListener("abort", cancel, { once: true });
 		try {
 			// Emit event for external listeners (e.g., notification plugins)
 			emitAskUserPromptEvent(pi, typed, toolCallId);
 			if (viaRpc) return await runRpcPath(pi, ctx.ui, typed, toolCallId);
 			return await runTuiPath(pi, ctx, typed, open);
 		} finally {
+			signal?.removeEventListener("abort", cancel);
 			answers.close(open);
 		}
 	};
 	// Pibbi fork: see open-request.ts
 	pi.events.on(ASK_USER_OPEN_EVENT, (data) => {
 		const request = data as AskUserOpenRequest;
-		request.result = ask(request.toolCallId, request.params, request.ctx);
+		request.result = ask(request.toolCallId, request.params, request.ctx, request.signal);
 	});
 	pi.registerTool({
 		name: ASK_USER_QUESTION_TOOL_NAME,
