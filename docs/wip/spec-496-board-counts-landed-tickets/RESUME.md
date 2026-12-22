@@ -6,7 +6,7 @@
 
 ## State
 
-- In progress: #496 (design settled, being built)
+- Landed: #496 (built, check green; verify gate next)
 
 ## Design
 
