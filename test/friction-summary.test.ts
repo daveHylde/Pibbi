@@ -1,7 +1,7 @@
 /**
  * `/retro note`'s friction summary: one session's verdicts, findings, tool errors,
  * repeated failures, compactions and handoffs from a fixture stats file. Clibbi prints
- * the same format, without Findings.
+ * the same format, without Findings or errors.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";

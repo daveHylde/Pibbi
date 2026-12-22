@@ -31,7 +31,7 @@ What went wrong or cost time, and the change that would prevent it.
 
 ## Note
 
-First print this session's friction summary: `node --experimental-strip-types <retro skill dir>/../../../scripts/friction-summary.ts`. It lists gate verdicts (two or more mean extra review rounds), reviewer findings, tool errors with commands failing 3+ times, compactions and handoffs. Never copy raw command detail into a note beyond what the summary shows.
+First print this session's friction summary: `node --experimental-strip-types <retro skill dir>/../../../scripts/friction-summary.ts`. It lists gate verdicts (two or more mean extra review rounds), reviewer findings, tool errors with commands failing 3+ times and their latest error, compactions and handoffs. Never copy raw command detail into a note beyond what the summary shows. The same holds for its error text, and the public-notes rule above binds both.
 
 Then check failure memory. Hermes saves lessons as `failure` entries in `<agent dir>/pi-hermes-memory/failures.md` (`$PI_CODING_AGENT_DIR`, default `~/.pi/agent`). Entries are split by `§`, and each ends `<!-- created=<date>, last=<date>, project64=<base64 of the repo folder name> -->`; an entry without `project64` is global. Read this repo's and the global entries whose `created` or `last` is today, and run `memory_search` (target `failure`) for each snag the summary shows. A lesson this session learned or hit again is a retro-worthy item, its gist (never its raw text) cited as evidence.
 

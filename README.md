@@ -962,11 +962,15 @@ verify-gate verdicts, `task_done` outcomes (a verdict, `no diff`, or `gate off`)
 edit/write calls each finished subagent made (`subagent_writes`, with a count).
 A failed write is dropped; recording never blocks a tool call.
 
-Two exceptions to "no content". A `tool_error` line carries `detail`: the
+Two exceptions to "no content". A `tool_error` line carries `detail`, the
 first 100 characters of the failing call's command (else its first string
-input, such as a path, else the input as JSON), so `/retro note`'s friction
-summary can name a command that failed three or more times. Common secret
-shapes are masked with `***` before the cut, with the same list as Clibbi:
+input, such as a path, else the input as JSON), and `error`, the last 100
+characters of its result, where the reason usually is, so `/retro note`'s friction
+summary can name a command that failed three or more times, and why. A command's
+leading environment prefix (`export X=…;`, `env X=…`, `X=… cmd`) is left out of
+`detail`; it stays when it cannot be parsed safely (such as a `$(…)` value) and
+when it is a shell variable set on its own (`d=/tmp; …`). Common secret
+shapes in both are masked with `***` before the cut and the removal, with the same list as Clibbi:
 `Bearer <x>`; the value after `…TOKEN=`, `…PASSWORD=`, `…SECRET=` or `…KEY=`
 (any case); `-p<x>` and `--password <x>`, a quoted value whole; strings starting `ghp_`, `gho_`,
 `ghs_`, `github_pat_`, `sk-` or `xox`; and the password in `user:pass@` URLs. And every verify-gate round whose reviewers
@@ -1189,8 +1193,8 @@ label, so triage and agent queues skip them.
 - `/retro note` first prints the session's friction
   summary from the usage stats (`scripts/friction-summary.ts`, about ten lines:
   gate verdicts in order, reviewer findings, tool errors with the commands that
-  failed 3+ times, compactions, handoffs; Clibbi prints the same lines without
-  findings). It then checks Hermes' failure memory: today's `failure` entries
+  failed 3+ times and their latest error, compactions, handoffs; Clibbi prints
+  the same lines without findings or errors). It then checks Hermes' failure memory: today's `failure` entries
   for the repo and global ones, plus a `memory_search` per snag. It lists the
   repo's open notes; a matching title gets a dated evidence comment and its
   `Seen` bumped, an open issue on the same snag gets the evidence instead,

@@ -289,9 +289,9 @@ test("a tool_error detail masks every listed secret shape, before the cut", () =
 		["echo github_pat_11AB_cd", "echo github_pat_***"],
 		["echo sk-proj-abc123", "echo sk-***"],
 		["echo xoxb-123-abc", "echo xox***"],
-		["GITHUB_TOKEN=t1 gh pr list", "GITHUB_TOKEN=*** gh pr list"],
-		["DB_PASSWORD='a b' run", "DB_PASSWORD=*** run"],
-		["client_secret=\"s 1\" run", "client_secret=*** run"],
+		["true; GITHUB_TOKEN=t1 gh pr list", "true; GITHUB_TOKEN=*** gh pr list"],
+		["true; DB_PASSWORD='a b' run", "true; DB_PASSWORD=*** run"],
+		["true; client_secret=\"s 1\" run", "true; client_secret=*** run"],
 		["run --api-key=k1", "run --api-key=***"],
 		["mysql -u root -phunter2 db", "mysql -u root -p*** db"],
 		["login --password hunter2", "login --password ***"],
@@ -360,7 +360,7 @@ test("a tool_error detail keeps what it cannot safely take for an environment pr
 		"set -e; cd /repo",
 		"cd /repo && export A=1; run",
 	];
-	for (const command of kept) assert.equal(errorDetail({ command }), command.replace(/\s+/g, " ").replace("TOKEN_FILE=$(mktemp);", "TOKEN_FILE=*** "), command);
+	for (const command of kept) assert.equal(errorDetail({ command }), command.replace(/\s+/g, " "), command);
 	// a mask that eats a closing quote does not disturb where the prefix ends
 	assert.equal(errorDetail({ command: 'export H="Bearer abc"; echo "hi"' }), 'echo "hi"');
 	// only a command loses a prefix
