@@ -57,6 +57,7 @@ type orderItem struct {
 	Priority *string
 	Next     *string // when it was marked next
 	Started  bool    // a started item takes no next mark
+	Tickets  int     // open tickets; more than none makes it a spec
 	Reason   string  // why it stands there, or what it waits for
 }
 
@@ -80,8 +81,29 @@ func (m *Model) places() map[int]place {
 			p := place{rank: i, next: it.Next != nil, started: it.Started, reason: clean1(it.Reason)}
 			if i < len(o.Order) {
 				p.n = i + 1
+				p.reason = m.noFreeSlot(it) + p.reason
 			}
 			out[it.Number] = p
+		}
+	}
+	return out
+}
+
+// noFreeSlot says which full slots keep a ready item from starting: every new
+// one needs an agent slot, a spec a spec slot too.
+func (m *Model) noFreeSlot(it orderItem) string {
+	s := m.ov.slots
+	if s == nil || it.Started {
+		return ""
+	}
+	var out string
+	for _, k := range []struct {
+		name   string
+		needed bool
+		slotUse
+	}{{"spec", it.Tickets > 0, s.Spec}, {"agent", true, s.Agent}} {
+		if k.needed && k.Used >= k.Total {
+			out += fmt.Sprintf("no free %s slot (%d/%d) · ", k.name, k.Used, k.Total)
 		}
 	}
 	return out

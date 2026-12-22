@@ -160,7 +160,8 @@ ones with a Priority are started by the dispatcher in the calculated order.
   **The order** (with the slots) is on the same lines, so nothing is listed twice. A first column has each issue's
   place, `1` first, or `–` when it waits, and the dimmed text starts with `slots.ts`'s own reason: why it stands there,
   or what it waits for (a slot, a lock and its holder, a blocker, a hold, a missing Priority or the limit on
-  unfinished specs, as far as the command says them); on a line with `▶`, what waits on you comes first. Within a level
+  unfinished specs, as far as the command says them; an item in line that nobody has started also says `no free spec
+  slot (8/8)`, for a spec only, or `no free agent slot (12/12)` while that kind is full); on a line with `▶`, what waits on you comes first. Within a level
   the issues stand in the order's sequence. Those marked next stand first, under **Next**, their number yellow (a
   marked sub-issue stays under its parent). An issue of the order that is not on the project board is listed under the
   Priority the order counts for it.
