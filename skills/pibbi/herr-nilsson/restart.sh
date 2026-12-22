@@ -5,14 +5,14 @@
 # dropped, so a start prompt never runs again. Never moves the focus.
 #
 #   restart.sh [--old-code] [--unfocused] <name|pane>
-#   restart.sh --drain [--wait <seconds>] [--turn <file>] <name|pane>    wait until a busy session can be restarted
+#   restart.sh --drain [--wait <seconds>] [--turn <file>] [--with-caller] <name|pane>    wait until a busy session can be restarted
 #                                                        (default 3600), and with --turn also until <file> is ours
-#   restart.sh --retry <name>                            start a session again that quit and did not come back
+#   restart.sh [--unfocused] --retry <name>              start a session again that quit and did not come back
 #   restart.sh --drain-off <name|pane>                   call a drain off
 #
 # Refused: a session that is working or blocked, has no session file, is not in herdr, is the caller's own pane, is
 # already being restarted or, from the session itself, anything a restart would lose (running subagents, unsent editor
-# text, …; extensions/session-state.ts). --unfocused also refuses a focused pane, read right before the quit.
+# text, …; extensions/session-state.ts). --unfocused also refuses a focused pane, read right before the quit or the start.
 #
 # The new pi has to be on the same session file, by its own word. Until then the session's inboxes hold their mail
 # (`restarting <pane>` in the box's pane file), and if another conversation came up they go on holding it.
@@ -36,11 +36,12 @@
 # missing, how to resume, and exit 4: pi was asked to quit and is not back. Exit 1: nothing was quit.
 #
 # --turn: of the drained sessions sharing <file>, one at a time is quit. It is created with the pane's id right before
-# the quit and stays after it, also on success: the caller removes it to let the next one go. With the caller gone, a
-# drain that has not quit its session yet is called off.
+# the quit and stays after it, also on success: the caller removes it to let the next one go. --with-caller: once
+# the caller is gone, a drain that has not quit its session yet is called off.
 #
 # From just before the quit until the session is back, pibbi/failed/<name>.json keeps what --retry needs to start it, so
 # it is there after exit 4 and after a crash of this command: not with an --api-key flag, which is not written to disk.
+# A pi that opens the conversation removes it (extensions/session-state.ts), so one resumed by hand is not started again.
 # --retry refuses a pane that is not at a shell prompt in the session's directory, and a conversation open elsewhere.
 # PIBBI_RESTART_WAIT=<seconds> overrides each wait (quit answer 10, exit 30, start 60, checks 15).
 set -uo pipefail
@@ -48,12 +49,13 @@ set -uo pipefail
 say() { echo "restart.sh: $*" >&2; }
 die() { say "$*"; exit 1; }
 
-usage() { echo "usage: restart.sh [--unfocused] [--old-code | --drain [--wait <seconds>] [--turn <file>] | --drain-off | --retry] <name|pane>" >&2; exit 2; }
+usage() { echo "usage: restart.sh [--unfocused] [--old-code | --drain [--wait <seconds>] [--turn <file>] [--with-caller] | --drain-off | --retry] <name|pane>" >&2; exit 2; }
 old_code=0
 drain=0
 drain_off=0
 unfocused=0
 retry=0
+with_caller=0
 turn=""
 drain_wait=3600
 while [[ ${1:-} == --* ]]; do
@@ -63,6 +65,7 @@ while [[ ${1:-} == --* ]]; do
     --drain-off) drain_off=1 ;;
     --unfocused) unfocused=1 ;;
     --retry) retry=1 ;;
+    --with-caller) with_caller=1 ;;
     --turn) [ -n "${2:-}" ] || usage; turn=$2; shift ;;
     --wait) [[ ${2:-} =~ ^[0-9]+$ ]] || usage; drain_wait=$2; shift ;;
     *) usage ;;
@@ -127,7 +130,9 @@ if [ "$retry" = 1 ]; then
   front=$(herdr pane process-info --pane "$pane" 2>/dev/null) || die "refused: pane $pane is closed"
   jq -e 'all(.result.process_info.foreground_processes[]; .name | test("^-?(ba|z|fi|da)?sh$"))' <<<"$front" >/dev/null ||
     die "refused: something else runs in pane $pane"
-  front=$(herdr pane get "$pane" 2>/dev/null | jq -r '.result.pane.foreground_cwd // empty')
+  front=$(herdr pane get "$pane" 2>/dev/null)
+  [ "$unfocused" = 0 ] || jq -e '.result.pane.focused == false' <<<"$front" >/dev/null || die "refused: pane $pane is focused"
+  front=$(jq -r '.result.pane.foreground_cwd // empty' <<<"$front")
   [ "${front:-$cwd}" = "$cwd" ] || die "refused: pane $pane is in $front, not $cwd"
 else
   agents=$(herdr agent list 2>/dev/null) || die "herdr does not answer: only a session in herdr can be restarted"
@@ -207,6 +212,7 @@ since=""
 marked=0
 turned=0
 kept=0
+asked=0
 quitting=0
 retries=0
 failed_file="$root/failed/$start_name.json"
@@ -216,12 +222,17 @@ unmark() {
   [ "$marked" = 1 ] && rm -f "$mark" "$request" "$answer"
   marked=0
 }
-# The quit was accepted, or may have been: the request is taken and not refused.
-accepted() { [ "$quitting" = 1 ] || { [ ! -f "$request" ] && [ "$(jq -r .ok "$answer" 2>/dev/null)" != false ]; }; }
+# This command quit nothing and its request is withdrawn: never asked, still untaken, or refused.
+not_quit() {
+  [ "$retry" = 0 ] && [ "$quitting" = 0 ] &&
+    { [ "$asked" = 0 ] || rm "$request" 2>/dev/null || [ "$(jq -r .ok "$answer" 2>/dev/null)" = false ]; }
+}
 cleanup() {
-  if [ "$kept" = 1 ] && ! gone && ! accepted; then rm -f "$failed_file"; fi
+  if not_quit; then
+    [ "$kept" = 0 ] || rm -f "$failed_file"
+    [ "$turned" = 0 ] || rm -f "$turn"
+  fi
   unmark
-  [ "$turned" = 1 ] && ! gone && rm -f "$turn"
   # A drain ends here only while the old pi still runs: after a quit, the new process takes the mark and carries on.
   [ -n "$drain_since" ] && ! gone && ours && rm -f "$drain_mark"
   return 0
@@ -254,7 +265,7 @@ wait_safe() {
     [ -f "$drain_mark" ] && ours || die "the drain of $label was called off"
     # The user quit it: nothing to carry on in a pi started later.
     gone && { rm -f "$drain_mark"; die "$label is gone (pid $pid)"; }
-    [ -z "$turn" ] || kill -0 "$PPID" 2>/dev/null || die "the caller is gone: the drain of $label is called off"
+    [ "$with_caller" = 0 ] || kill -0 "$PPID" 2>/dev/null || die "the caller is gone: the drain of $label is called off"
     # After a handoff or /new every quit request would be refused.
     opened=$(jq -r '.sessionFile // empty' "$published" 2>/dev/null)
     [ "${opened:-$session}" = "$session" ] || die "refused: $label went on to another conversation"
@@ -327,14 +338,16 @@ while [ "$retry" = 0 ]; do
   id="$$-$RANDOM$RANDOM"
   rm -f "$answer"
   keep
+  asked=1
   write "$request" "$(jq -nc --arg id "$id" --argjson pid "$pid" --arg session "$session" --argjson expires "$(($(now_ms) + answer_wait * 1000))" \
-    '{id: $id, pid: $pid, sessionFile: $session, expires: $expires}')" || die "cannot write $request"
+    '{id: $id, pid: $pid, sessionFile: $session, expires: $expires}')" || { asked=0; die "cannot write $request"; }
   answered() { [ "$(jq -r '.id // empty' "$answer" 2>/dev/null)" = "$id" ]; }
   if ! wait_for "$answer_wait" answered; then
     # Removing the request withdraws it. If it is already gone, the session took it and its answer is on the way.
     if rm "$request" 2>/dev/null; then
       rm -f "$failed_file"
       kept=0
+      asked=0
       [ "$old_code" = 1 ] || die "$label did not answer the quit request (older code?): nothing was changed. --old-code quits it by keys."
       idle "$(agent)" || die "refused: $label is no longer idle"
       herdr agent send-keys "$pane" ctrl+d >/dev/null || die "cannot send keys to $pane"
@@ -349,11 +362,12 @@ while [ "$retry" = 0 ]; do
     [ "$drain" = 1 ] || die "refused: $label: $(jq -r .reason "$answer")"
     refusal=$(jq -r .reason "$answer")
     echo "waiting for $label: $refusal"
+    [ "$kept" = 0 ] || rm -f "$failed_file"
+    kept=0
+    asked=0
     unmark
     [ "$turned" = 0 ] || rm -f "$turn"
     turned=0
-    [ "$kept" = 0 ] || rm -f "$failed_file"
-    kept=0
     in_time "$refusal"
     sleep 1
     continue

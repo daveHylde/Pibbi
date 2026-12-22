@@ -95,6 +95,7 @@ const pane = () => world.find((a) => a.pane === argv[argv.indexOf("--pane") + 1]
 if (group === "agent" && verb === "list") out({ agents: agents() });
 else if (group === "agent" && verb === "get") { const a = agents().find((x) => x.pane_id === argv[2]); if (!a) process.exit(1); out({ agent: a }); }
 else if (group === "pane" && verb === "process-info") { const a = pane(); out({ process_info: { foreground_processes: alive(a.pid) ? [{ name: "pi", pid: a.pid }] : [] } }); }
+else if (group === "pane" && verb === "get") out({ pane: { foreground_cwd: has("elsewhere") ? "/elsewhere" : world.find((a) => a.pane === argv[2]).cwd, focused: has("focused") } });
 else if (group === "pane" && verb === "send-keys") {}
 else if (group === "agent" && verb === "send-keys") fs.writeFileSync(F + "/keys", "");
 else if (group === "agent" && verb === "rename") { delete world.find((a) => a.pane === argv[2]).name; save(); }
@@ -288,7 +289,7 @@ test("a session on older code does not answer: nothing changes, unless --old-cod
 	assert.equal(no.code, 1);
 	assert.match(no.err, /did not answer .*--old-code/);
 	assert.ok(o.alive(o.first));
-	assert.deepEqual([o.files("restarting"), o.files("quit")], [[], []]);
+	assert.deepEqual([o.files("restarting"), o.files("quit"), o.files("failed")], [[], [], []]);
 	assert.ok(!o.herdr().some((c) => c.startsWith("agent send-keys")));
 
 	o.touch("editor");
@@ -359,11 +360,19 @@ test("--retry starts a session that did not come back: same conversation and fla
 	assert.deepEqual(secret.files("failed"), []);
 });
 
-test("--retry leaves a pane alone that something else runs in", () => {
+test("--retry leaves a pane alone that something else runs in, is in another directory or, with --unfocused, is focused", () => {
 	const o = fleet();
 	o.touch("start-fails");
 	assert.equal(o.run().code, 4);
 	fs.rmSync(path.join(o.T, "start-fails"));
+	for (const [file, reason] of [["elsewhere", /is in \/elsewhere, not/], ["focused", /is focused/]] as const) {
+		o.touch(file);
+		const no = o.run(["--unfocused", "--retry", NAME]);
+		assert.equal(no.code, 1);
+		assert.match(no.err, reason);
+		fs.rmSync(path.join(o.T, file));
+	}
+	assert.deepEqual(o.files("failed"), [`${NAME}.json`]);
 	// A pi somebody started in the pane meanwhile.
 	o.set({ pid: spawn("sleep", ["60"], { stdio: "ignore" }).pid! });
 	started.push(o.world().pid);
@@ -396,10 +405,13 @@ test("a drain ends when it waits too long for its turn, its session goes on to a
 	assert.match(late.err, /was not safe within 1s \(another session has the turn\)/);
 	assert.equal(o.drainMark(), undefined);
 
-	const caller = spawn("bash", ["-c", 'bash "$@" & wait', "caller", SCRIPT, "--drain", "--turn", turn, NAME], { env: o.env, stdio: "ignore" });
+	o.touch("question");
+	await until(() => o.published()?.safe === false);
+	const caller = spawn("bash", ["-c", 'bash "$@" & wait', "caller", SCRIPT, "--drain", "--with-caller", NAME], { env: o.env, stdio: "ignore" });
 	await until(() => o.drainMark() !== undefined);
 	caller.kill("SIGKILL");
 	await until(() => o.drainMark() === undefined);
+	o.touch("answered");
 
 	const d = o.start(["--drain", "--turn", turn, NAME]);
 	await until(() => o.drainMark() !== undefined);
@@ -416,19 +428,32 @@ test("a session that quits only after the command gave up, or whose command is k
 	for (const killed of [false, true]) {
 		const o = fleet();
 		o.touch("slow-exit");
-		const d = o.start([NAME]);
+		const turn = path.join(o.T, "turn");
+		const d = o.start(["--drain", "--turn", turn, NAME]);
 		if (killed) {
 			await until(() => o.files("quit").includes(`${o.first}.answer.json`));
 			d.child.kill("SIGKILL");
 			await d.done;
 			for (const f of o.files("restarting")) fs.rmSync(path.join(o.state, "pibbi/restarting", f)); // expired
 		} else assert.equal(await d.done, 4, d.got.err);
+		assert.equal(fs.readFileSync(turn, "utf8"), `${PANE}\n`, "no other session quits after it");
 		await until(() => !o.alive(o.first));
 		assert.deepEqual(o.files("failed"), [`${NAME}.json`]);
 		const r = o.run(["--retry", NAME]);
 		assert.equal(r.code, 0, r.err);
 		assert.deepEqual(o.files("failed"), []);
 	}
+});
+
+test("an interrupt before the session takes the quit request withdraws it, and nothing is left to retry", async () => {
+	const o = fleet({ oldCode: true });
+	const d = o.start([NAME]);
+	await until(() => o.files("quit").includes(`${o.first}.json`));
+	assert.deepEqual(o.files("failed"), [`${NAME}.json`]);
+	d.child.kill("SIGTERM");
+	assert.equal(await d.done, 130);
+	assert.deepEqual([o.files("quit"), o.files("failed"), o.files("restarting")], [[], [], []]);
+	assert.ok(o.alive(o.first));
 });
 
 test("--retry never opens a conversation that is open in another pi, in herdr or not", () => {
@@ -506,7 +531,11 @@ test("--drain waits for the running subagent and its result, restarts, and the s
 	o.touch("deliver");
 	assert.equal(await d.done, 0, d.got.err);
 	assert.notEqual(o.world().pid, o.first);
-	await until(() => o.read("delivered.log") !== "");
+	// It failed once in CI and never here, so a next time says what the new session saw.
+	await until(() => o.read("delivered.log") !== "").catch((e) => {
+		const facts = { now: Date.now(), mark: o.drainMark(), oldRuns: o.alive(o.first), newRuns: o.alive(o.world().pid), piErr: o.read("pi.err") };
+		throw new Error(`no carry-on: ${JSON.stringify(facts)}`, { cause: e });
+	});
 	await tick();
 	assert.equal(o.read("delivered.log"), `${o.world().pid} ${CARRY_ON}\n`);
 	assert.deepEqual([o.files("drain"), o.files("restarting"), o.files("quit")], [[], [], []]);
@@ -601,7 +630,7 @@ test("the command asks the session right before the quit: a plain restart refuse
 
 	const late = fleet();
 	late.touch("late");
-	const d = late.start();
+	const d = late.start(["--drain", "--turn", path.join(late.T, "turn"), NAME]);
 	assert.equal(await d.done, 0, d.got.err);
 	assert.match(d.got.out, /waiting for spec7-owner: queued messages/);
 });

@@ -5,8 +5,10 @@
  * that changes a reason, and every 10 s, so an idle session also notices an update; removed at shutdown. A reader
  * takes a file only when its `pid` still runs the process that started at `started`. `/pibbi doctor` lists the
  * sessions on old code.
+ *
+ * A session that opens also removes what restart.sh kept in `pibbi/failed/` to start its conversation again: it is back.
  */
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -150,6 +152,15 @@ export function sessionNotes(env: Env = process.env): string[] {
 	);
 }
 
+function forgetFailed(dir: string, session: string | undefined) {
+	if (!session || !existsSync(dir)) return;
+	for (const name of readdirSync(dir).filter((f) => f.endsWith(".json"))) {
+		try {
+			if (JSON.parse(readFileSync(path.join(dir, name), "utf8")).session === session) rmSync(path.join(dir, name), { force: true });
+		} catch {} // another process's file: gone or half written
+	}
+}
+
 export default function sessionState(pi: ExtensionAPI, { env = process.env, root = PACKAGE_ROOT, pollMs = POLL_MS }: { env?: Env; root?: string; pollMs?: number } = {}) {
 	const file = path.join(sessionsDir(env), `${process.pid}.json`);
 	let ctx: ExtensionContext | undefined; // set only in a session with a user: subagents and `pi -p` publish nothing
@@ -234,6 +245,7 @@ export default function sessionState(pi: ExtensionAPI, { env = process.env, root
 		if (!context.hasUI) return;
 		ctx = context;
 		publish();
+		forgetFailed(path.join(sessionsDir(env), "../failed"), context.sessionManager.getSessionFile());
 		clearInterval(timer);
 		timer = setInterval(publish, pollMs);
 		timer.unref();

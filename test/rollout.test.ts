@@ -103,7 +103,7 @@ else if (group === "--machine") out({ agents: [{ name: "herr-nilsson-y" }, { nam
 else if (group === "agent" && verb === "list") out({ agents: agents() });
 else if (group === "agent" && verb === "get") { const a = agents().find((x) => x.pane_id === argv[2]); if (!a) process.exit(1); out({ agent: a }); }
 else if (group === "pane" && verb === "send-keys") fs.appendFileSync(F + "/keys.log", argv.slice(2).join(" ") + "\\n");
-else if (group === "pane" && verb === "get") { read(argv[2]); out({ pane: {} }); }
+else if (group === "pane" && verb === "get") { read(argv[2]); out({ pane: { focused: has("focused-" + argv[2]) } }); }
 else if (group === "pane" && verb === "process-info") { const a = read(paneArg()); out({ process_info: { foreground_processes: alive(a.pid) ? [{ name: "pi", pid: a.pid }] : [] } }); }
 else if (group === "agent" && verb === "start") {
   const a = read(paneArg()), args = argv.slice(argv.indexOf("--") + 1);
@@ -509,13 +509,59 @@ test("the next green main starts the session again that the last rollout did not
 	o.touch(`start-fails-${o.paneOf("spec1-owner")}`);
 	assert.equal(await o.look(), 1);
 	o.remove(`start-fails-${o.paneOf("spec1-owner")}`);
-	o.free("spec2-owner");
 	o.remove("events.log");
+	// The user types in its pane, and the other one is not done.
+	o.touch(`focused-${o.paneOf("spec1-owner")}`);
+	o.commit("success");
+	await o.look({ PIBBI_ROLLOUT_IDLE_WAIT: "0", PIBBI_ROLLOUT_DRAIN_WAIT: "1" });
+	assert.deepEqual(o.events(), []);
+	assert.match(o.status()!.sessions["spec1-owner"].error!, /is focused/);
+	o.remove(`focused-${o.paneOf("spec1-owner")}`);
+	o.free("spec2-owner");
 	const fix = o.commit("success");
 	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
 	assert.deepEqual(o.events(), ["started spec1-owner", "quit spec2-owner", "started spec2-owner"]);
 	for (const name of ["spec1-owner", "spec2-owner"]) assert.equal(o.state(name)!.loaded, fix, name);
 	assert.deepEqual(fs.readdirSync(`${o.T}/state/pibbi/failed`), []);
+});
+
+test("a session that came back by hand and was closed again is not reopened", async () => {
+	const o = await fleet([{ name: "spec1-owner" }]);
+	o.commit("success");
+	o.touch(`start-fails-${o.paneOf("spec1-owner")}`);
+	assert.equal(await o.look(), 1);
+	o.remove(`start-fails-${o.paneOf("spec1-owner")}`);
+	o.open("spec1-owner");
+	await until(() => o.state("spec1-owner") !== undefined, "its state");
+	process.kill(o.world("spec1-owner").pid, "SIGKILL");
+	o.remove("events.log");
+	o.commit("success");
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.deepEqual(o.events(), []);
+});
+
+test("a restart command killed before the quit is no failure, and the drains end with a killed rollout", async () => {
+	const o = await fleet([{ name: "spec1-owner", busy: true }]);
+	const next = o.commit("success");
+	const drainer = () => execFileSync("bash", ["-c", `pgrep -f "^bash ${o.install}/.*restart.sh --drain" || true`], { encoding: "utf8" }).trim().split("\n").filter(Boolean).map(Number);
+	const done = o.look({ PIBBI_ROLLOUT_IDLE_WAIT: "0" });
+	await until(() => o.drains().length === 1, "the drain");
+	process.kill(drainer()[0], "SIGKILL");
+	assert.equal(await done, 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.statuses()["spec1-owner"], "refused");
+
+	fs.rmSync(`${o.T}/state/pibbi/drain/spec1-owner.json`); // expired
+	const second = o.look({ PIBBI_ROLLOUT_IDLE_WAIT: "0" });
+	await until(() => o.drains().length === 1, "the second drain");
+	process.kill(children.at(-1)!, "SIGKILL");
+	await second;
+	// The lock is free at once, also while that drain is still ending.
+	execFileSync("flock", ["-n", `${o.T}/state/pibbi/rollout.lock`, "true"]);
+	await until(() => o.drains().length === 0 && drainer().length === 0, "the drain to end");
+	o.free("spec1-owner");
+	await until(() => o.state("spec1-owner")?.safe === true, "the end of the turn");
+	assert.equal(await o.look(), 0, o.read("state/pibbi/rollout.log"));
+	assert.equal(o.state("spec1-owner")!.loaded, next);
 });
 
 test("a session that fails twice more, or whose name is taken, stops no later rollout; one started with a key is left alone", async () => {

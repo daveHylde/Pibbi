@@ -16,7 +16,7 @@
 #
 # Before all of them, the sessions an earlier rollout quit and did not get back (pibbi/failed/<name>.json) are started
 # again (restart.sh --retry), unless their conversation is open somewhere, another session has their name or their pane
-# is closed. One that fails twice is not tried a third time, so it cannot stop every rollout.
+# is closed; not while their pane is focused or their old pi is still quitting. One that fails twice is not tried a third time, so it cannot stop every rollout.
 #
 # Left alone: a session started with --api-key, as the key is lost if the new pi does not start.
 #
@@ -204,6 +204,8 @@ blame() {
   failed=$(jq -c --arg n "$1" '.names += [$n]' <<<"$failed")
   failures+="$1: $2"$'\n'
 }
+# <pane>: restart.sh kept what a start of its session needs, so it asked for the quit.
+quit_kept() { cat "$root"/failed/*.json 2>/dev/null | jq -se --arg p "$1" 'any(.[]; .pane_id == $p)' >/dev/null; }
 # <name> <pane> <exit code> <output file>: ok, refused or failed, in $outcome and $why.
 judge() {
   local new
@@ -217,7 +219,7 @@ judge() {
     else
       outcome=failed why="the new pi publishes no state"
     fi
-  elif [ "$3" = 1 ] || ! herdr pane get "$2" >/dev/null 2>&1; then
+  elif [ "$3" = 1 ] || ! herdr pane get "$2" >/dev/null 2>&1 || { [ "$3" != 4 ] && ! quit_kept "$2"; }; then
     outcome=refused
   else
     outcome=failed
@@ -297,15 +299,16 @@ failures=""
 first_back=0
 # The sessions an earlier rollout quit and did not get back, one at a time.
 restart_failed() {
-  local file live name pane label rc out="$root/rollout.$$.out"
+  local file live open name pane label rc out="$root/rollout.$$.out"
   live=$(herdr agent list 2>/dev/null) || return 0
   for file in "$root"/failed/*.json; do
     [ -f "$file" ] || continue
     name=$(basename "$file" .json) pane=$(jq -r .pane_id "$file")
     label=$(jq -r 'if .name == "" then .pane_id else .name end' "$file")
-    if jq -e --arg s "$(jq -r .session "$file")" --arg n "$(jq -r .name "$file")" \
+    open=$(published | jq -s --arg s "$(jq -r .session "$file")" 'any(.[]; .sessionFile == $s)')
+    [ "$open" = true ] || [ "$(pane_pi "$pane")" != "$(jq -r .pid "$file")" ] || { log "still quitting: $label"; continue; }
+    if [ "$open" = true ] || jq -e --arg s "$(jq -r .session "$file")" --arg n "$(jq -r .name "$file")" \
       'any(.result.agents[]; .agent_session.value == $s or ($n != "" and .name == $n))' <<<"$live" >/dev/null ||
-      published | jq -se --arg s "$(jq -r .session "$file")" 'any(.[]; .sessionFile == $s)' >/dev/null ||
       ! herdr pane get "$pane" >/dev/null 2>&1; then
       log "nothing to retry: $label is open again, its name is taken or its pane is closed"
       rm -f "$file"
@@ -314,7 +317,7 @@ restart_failed() {
     mark "$label" "$pane" restarting
     write first
     log "again: $label (pane $pane)"
-    bash "$here/restart.sh" --retry "$name" >"$out" 2>&1 </dev/null 9>&-
+    bash "$here/restart.sh" --unfocused --retry "$name" >"$out" 2>&1 </dev/null 9>&-
     rc=$?
     judge "$label" "$pane" "$rc" "$out"
     [ "$outcome" != failed ] || [ "$(jq '.retries // 0' "$file" 2>/dev/null || echo 0)" -lt 2 ] || rm -f "$file"
@@ -353,7 +356,7 @@ restart_first() {
     log "first: $name (pane $pane)"
     out="$root/rollout.$$.out"
     if [ "$mode" = drain ]; then
-      bash "$here/restart.sh" --drain --wait "$drain_wait" "$pane" >"$out" 2>&1 9>&-
+      bash "$here/restart.sh" --drain --with-caller --wait "$drain_wait" "$pane" >"$out" 2>&1 9>&-
     else
       bash "$here/restart.sh" "$pane" >"$out" 2>&1 9>&-
     fi
@@ -392,7 +395,7 @@ drain_all() {
     [ -n "$state_json" ] || continue
     name=$(jq -r .name <<<"$state_json") pane=$(jq -r .pane <<<"$state_json")
     mark "$name" "$pane" restarting
-    bash "$here/restart.sh" --drain --wait "$drain_wait" --turn "$turn" "$pane" >"$root/rollout.$$.$pane.out" 2>&1 9>&- &
+    bash "$here/restart.sh" --drain --with-caller --wait "$drain_wait" --turn "$turn" "$pane" >"$root/rollout.$$.$pane.out" 2>&1 9>&- &
     child=$!
     names[$child]=$name panes[$child]=$pane olds[$child]=$(jq -r .pid <<<"$state_json")
   done

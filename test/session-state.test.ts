@@ -121,6 +121,17 @@ test("an idle session publishes a safe state, and shutting down removes it", () 
 	assert.equal(existsSync(s.file), false);
 });
 
+test("a session that opens drops what was kept to start its conversation again, and only that", () => {
+	const s = session();
+	const failed = join(s.env.XDG_STATE_HOME, "pibbi", "failed");
+	mkdirSync(failed, { recursive: true });
+	writeFileSync(join(failed, "mine.json"), JSON.stringify({ session: s.read().sessionFile }));
+	writeFileSync(join(failed, "other.json"), JSON.stringify({ session: "/other.jsonl" }));
+	writeFileSync(join(failed, "broken.json"), "{");
+	s.fire("session_start");
+	assert.deepEqual([existsSync(join(failed, "mine.json")), existsSync(join(failed, "other.json"))], [false, true]);
+});
+
 test("a session whose pane claimed a mailbox is an agent session under that name", () => {
 	const s = session();
 	const box = join(s.env.XDG_STATE_HOME, "herr-nilsson", "mail", "worker-1");

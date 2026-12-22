@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -231,6 +232,7 @@ func Supervise(ctx context.Context, cfg Config, say func(string)) {
 // ends first it sends the group SIGTERM (SIGKILL after 10 s) and waits. When
 // asked closes, the script alone is sent SIGUSR1 (signalled).
 func run(ctx context.Context, cfg Config, asked <-chan struct{}) (code int, signalled bool, err error) {
+	_ = os.MkdirAll(filepath.Dir(cfg.Log), 0o755) // the open says what is wrong
 	log, err := os.OpenFile(cfg.Log, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return 0, false, err
