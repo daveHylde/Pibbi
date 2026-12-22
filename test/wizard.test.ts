@@ -543,7 +543,8 @@ async function crashed(ops: object[], opts: { steps?: number; approve?: boolean 
 	const all: any[] = [{ op: "set", steps }, ...(opts.approve === false ? [] : [{ op: "approve" }]), ...ops];
 	for (const op of all) plan = applyOp(plan, op);
 	writePlan(file, plan);
-	const crash = () => writeFileSync(join(wdir, "owner"), JSON.stringify({ pid: process.pid, started: "0", session: "s1" }));
+	/** Leaves the owner of a session that died: its pid is gone, or another process's since. */
+	const crash = (pid = 999999999) => writeFileSync(join(wdir, "owner"), JSON.stringify({ pid, started: "0", session: "s1" }));
 	crash();
 	/** Another session that resumes it. */
 	const resume = async () => {
@@ -628,7 +629,7 @@ test("a step left running is not taken as done or failed: after the re-verify, i
 test("a crash during the re-verify: resume re-verifies the same step", async () => {
 	const w = await crashed([...ran("1"), ...ran("2")]);
 	await w.resume();
-	w.crash();
+	w.crash(process.pid);
 	await w.resume();
 	assert.deepEqual(w.statuses(), ["1 done", "2 running", "3 pending"]);
 });
