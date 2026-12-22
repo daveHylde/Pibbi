@@ -112,13 +112,20 @@ func TestUpcomingTree(t *testing.T) {
 	}
 }
 
+// The plan commands name another repo's step by its number; the board never draws that number as this repo's.
+func TestPlanStepOfAnotherRepo(t *testing.T) {
+	p := nilsson.Plan{Item: "Stale lock (#430 in o/tools)"}
+	if planIssue(p) != 430 || boardIssue(p) != 0 {
+		t.Errorf("planIssue = %d, boardIssue = %d, want 430 and 0", planIssue(p), boardIssue(p))
+	}
+}
+
 func TestPlanIssueIsTheLastParenthesisedRef(t *testing.T) {
 	for item, want := range map[string]int{
 		"Egress NetPol (#3158)":                               3158,
 		"Finish #11 after the cutover (#10) (#12)":            12,
 		"Search the archive by date (#14, parallel with #12)": 14,
 		"Follow-up to #9 without its own number":              0,
-		"Stale lock (#430 in o/tools)":                        0,
 	} {
 		if got := planIssue(nilsson.Plan{Item: item}); got != want {
 			t.Errorf("planIssue(%q) = %d, want %d", item, got, want)
