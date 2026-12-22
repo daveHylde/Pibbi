@@ -21,6 +21,8 @@ for f in "${XDG_STATE_HOME:-$HOME/.local/state}"/spin-up-local/<repo>/<branch>/*
 done
 ```
 
+Then close the tunnel, if any: `$state/tunnel` holds `<label> <tab id>`; `herdr --machine <label> tab close <tab id>`, remove the file.
+
 Only pids in the state dir are yours. A port still held afterwards is someone else's: report it, leave it.
 
 ## 2. Stop the containers

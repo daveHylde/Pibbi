@@ -46,8 +46,28 @@ Backends before frontend. Wait for each to be **ready**, with a timeout near its
 
 Not ready, or dead → read the log tail, fix what is local and obvious, retry. Three failed tries: stop and report with the log excerpt.
 
-## 5. Check and report
+## 5. Check
 
 Each service runs this branch's code: `readlink /proc/<pid>/cwd` is inside the checkout (children: `pgrep -g <pgid>`). Open no browser unless asked.
 
-Report URLs (plus any login note from the docs), log paths, what you skipped and why, and `/stop-local` to tear down.
+## 6. Tunnel to the user's machine
+
+Over SSH, this machine's `localhost` URLs do not open in the user's browser. A tunnel run on their machine forwards each port to the same port there, so the URLs, and auth redirects naming `localhost`, work unchanged.
+
+1. **Their machine:** `who` lines for `$USER` ending in `(<address>)`; none → skip (they sit here). The **client** is the `herdr machine list` entry whose address resolves (`getent hosts`) to it; several logins → the newest. No match, `HERDR_ENV` unset or `herdr --machine <label> workspace list` failing → no client.
+2. **Ask:** open a tunnel from `<label>` for the services' HTTP ports? No → skip.
+3. **This machine's address** as the client sees it: `ss -Htn state established "( sport = :22 )" | awk -v c=<client address> '$4 ~ "^"c":" {sub(/:[0-9]+$/,"",$3); print $3; exit}'`.
+4. **Open** a tab on the client running the tunnel, one `-L` per port; keep `<label> <tab id>` in `$state/tunnel`:
+
+   ```bash
+   r=$(herdr --machine <label> tab create --label "tunnel <repo> <branch>" --no-focus)
+   echo "<label> $(jq -r .result.tab.tab_id <<<"$r")" > "$state/tunnel"
+   herdr --machine <label> pane run "$(jq -r .result.root_pane.pane_id <<<"$r")" \
+     "ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L <port>:localhost:<port> … <this machine's address>"
+   ```
+
+5. **Check** after a few seconds: `herdr --machine <label> pane read <pane id> --lines 20` shows no error, and `ssh <client address> curl -s -o /dev/null -w '%{http_code}' http://localhost:<port>/` answers. A port the client already uses fails the forward: close the tab, remove `$state/tunnel`, report the port. No client, or no tab → report the `ssh -N -L …` command for the user to run.
+
+## 7. Report
+
+URLs (with a tunnel: `localhost` on `<label>`; plus any login note from the docs), log paths, what you skipped and why, and `/stop-local` to tear down.
