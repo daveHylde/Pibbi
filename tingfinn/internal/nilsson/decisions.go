@@ -33,6 +33,11 @@ func EditDecisions(path, repo string, now time.Time, edit func(Fields) error) er
 	if path == "" {
 		return errors.New("no decisions file: start tingfinn with --decisions")
 	}
+	return locked(path, func() error { return editDecisions(path, repo, now, edit) })
+}
+
+// locked runs do holding an flock on <path>.lock.
+func locked(path string, do func() error) error {
 	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return err
@@ -41,6 +46,19 @@ func EditDecisions(path, repo string, now time.Time, edit func(Fields) error) er
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return fmt.Errorf("lock %s: %w", filepath.Base(path), err) // coverage-ignore: flock on an open file does not fail
 	} // coverage-ignore: flock on an open file does not fail
+	return do()
+}
+
+// writeWhole replaces path with b: temp file, then rename.
+func writeWhole(path string, b []byte, mode os.FileMode) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, mode); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func editDecisions(path, repo string, now time.Time, edit func(Fields) error) error {
 	f := Fields{}
 	b, err := os.ReadFile(path)
 	switch {
@@ -66,9 +84,5 @@ func EditDecisions(path, repo string, now time.Time, edit func(Fields) error) er
 		return err // coverage-ignore: Raw's output is JSON
 	} // coverage-ignore: Raw's output is JSON
 	out.WriteByte('\n')
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, out.Bytes(), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return writeWhole(path, out.Bytes(), 0o644)
 }
