@@ -93,3 +93,5 @@ Order of work now:
 3. **#461** (mail in the user's input field), BEFORE #460: worktree `Pibbi.461-inbox-never-in-editor`, builder prompt `~/.local/state/spec408/461.prompt.md`, model `claude-bridge/claude-sonnet-5-6`. Start it as soon as `CAPACITY_RESERVE_PCT=0 capacity.sh --ticket` says go, also before #421 has merged. Its PR opens on main after #421 merges (`git rebase --onto origin/main spec/408-nilsson-in-control`).
 4. **#460** (implementers run on the standard tier), own PR on main, Sonnet 5.6.
 5. Merged and installed: mail herr-nilsson `done:` for #461 and #460, each. Then clean up the worktrees.
+
+- **#462** (narrower session, PR and progress columns; branch `462-board-columns`) is spec437-owner's own small PR on top of this branch, merged right after #421. It edits the column drawing in `tingfinn/internal/dash/priority.go`, its tests and the board part of `tingfinn/README.md`. They take the merge conflicts once #415 lands. Mail them when #415 lands here, when #421 merges, and before any other change to the board columns.
