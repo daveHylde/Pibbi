@@ -545,6 +545,25 @@ test("fastForwarded keeps the base over the task's own commits, without a head, 
 	expect(await fastForwarded(git, clean, "main")).toEqual(clean);
 });
 
+test("without the default branch's ref, or on a branch with its own commits, a landed branch stays in the diff", async () => {
+	const { git, write, commit } = await repo();
+	await git(["checkout", "-qb", "spec"]);
+	await write("spec.ts", "s");
+	await commit("spec's own");
+	const base = { tree: (await snapshot(git))!, head: (await git(["rev-parse", "HEAD"]))! };
+	await git(["checkout", "-qb", "ticket"]);
+	await write("ticket.ts", "t");
+	await commit("ticket");
+	await git(["checkout", "-q", "spec"]);
+	await git(["merge", "-q", "--ff-only", "ticket"]);
+	expect(await fastForwarded(git, base, "main")).toEqual(base);
+	expect(await fastForwarded(git, base, "gone")).toEqual(base);
+	await git(["reset", "-q", "--hard", base.head]);
+	await git(["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-ff", "--no-edit", "ticket"]);
+	expect(await mergeAdjusted(git, base.tree, base.head, "main")).toBe(base.tree);
+	expect(await mergeAdjusted(git, base.tree, base.head, "gone")).toBe(base.tree);
+});
+
 test("snapshot ignores changes made before it and sees edits, new files and commits after", async () => {
 	const { writeFile } = await import("node:fs/promises");
 	const { join } = await import("node:path");
@@ -1110,6 +1129,75 @@ test("/verify on a branch with earlier unreviewed commits does not spend the bra
 	expect(await h.verifyGate()).toContain("passed");
 	expect([...h.spawned.slice(1)].sort()).toEqual(two);
 	expect(h.prompts.StandardsReviewer).toContain(`git diff ${mainTree(h)} `);
+});
+
+test("an old review marker does not let /verify pass off a later unreviewed landing as reviewed", async () => {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: passed"); // writes the marker
+	h.sh("git", ["checkout", "-qb", "ticket"]);
+	await h.write("b.ts", lines(300));
+	h.commit("ticket");
+	h.sh("git", ["checkout", "-q", "feat"]);
+	await h.newTask();
+	h.sh("git", ["merge", "-q", "--ff-only", "ticket"]);
+	await h.taskDone(); // checks only
+	await h.newTask();
+	await h.write("a.ts", "3\n");
+	await h.verify("");
+	h.commit("one line");
+	h.spawned.length = 0;
+	expect(await h.verifyGate()).toContain("re-reviewed (302 lines changed since the last review, over 150)");
+	expect([...h.spawned].sort()).toEqual(two);
+});
+
+test("/verify right after a recorded review covers the branch, so its round moves the marker", async () => {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: passed");
+	await h.newTask();
+	await h.write("a.ts", "3\n");
+	await h.verify("");
+	h.commit("follow-up");
+	expect(await h.verifyGate()).toContain("reviewed earlier (0 lines changed since");
+});
+
+test("/verify on a branch with earlier unreviewed commits is spent for the task: the next /verify runs the checks only, and the findings say so", async () => {
+	const h = await gateHost(passing);
+	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	await h.write("b.ts", lines(100));
+	h.commit("before the task");
+	await h.taskDone();
+	await h.newTask();
+	await h.write("a.ts", "2\n");
+	await h.verify("");
+	expect(h.messages.at(-1)).toContain("this task's review round is spent (verify_gate still reviews the whole branch");
+	await h.write("a.ts", "3\n");
+	await h.verify("");
+	expect(h.spawned).toEqual(["CombinedReviewer"]);
+});
+
+test("a later round of a ship says so when the gate was turned off or cannot read the tree, never \"no new changes\"", async () => {
+	const ship = async () => {
+		const h = await gateHost(passing);
+		h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+		await h.write("a.ts", "2\n");
+		h.commit("change");
+		expect(await h.verifyGate()).toContain("round 1: problems found");
+		await h.write("b.ts", lines(300));
+		return h;
+	};
+	const unreadable = await ship();
+	unreadable.sh("chmod", ["000", "b.ts"]);
+	expect(await unreadable.verifyGate()).toContain("NOT VERIFIED");
+	const off = await ship();
+	await off.settings({ ...passing, mode: "off" });
+	expect(await off.verifyGate()).toContain("the gate is off in this repo");
 });
 
 test("a branch ahead of main never reads as \"no changes\": a lockfile-only diff and a gate turned off say so", async () => {

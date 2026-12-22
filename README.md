@@ -1035,7 +1035,9 @@ task or session on that branch (a ship agent fixing CI review comments) runs
 the checks only too. A detached HEAD or the default branch gets no marker and
 is reviewed once per task. An explicit `/verify` ignores the marker and still
 reviews; it writes the marker only when the branch's earlier commits were
-reviewed too, since `/verify` sees just the task's own work. A round that ends not verified keeps the review round
+reviewed too, since `/verify` sees just the task's own work: otherwise the
+round is spent for the task's later `/verify` only, and `verify_gate` still
+reviews the branch. A round that ends not verified keeps the review round
 spent (unless a reviewer timed out or was refused), so a repo with no check is
 reviewed once per branch. Each repo counts its own failing rounds toward the
 3-round cap.
