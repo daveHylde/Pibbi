@@ -41,6 +41,7 @@
       "./extensions/claude-account.ts",
       "./extensions/task-name.ts",
       "./extensions/nilsson-inbox.ts",
+      "./extensions/agent-slots.ts",
       "./extensions/chrome-defaults.ts",
       "./extensions/jev.ts",
       "./extensions/review-push-guard.ts",

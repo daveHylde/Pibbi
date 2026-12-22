@@ -3,7 +3,7 @@ name: CombinedReviewer
 display_name: Combined Reviewer
 description: "The verify gate's reviewer for small diffs: one pass for standards (bugs, callers, coding standards) and spec (does it do what was asked). Reads only; runs nothing. For a larger diff, use StandardsReviewer and SpecReviewer in parallel."
 tools: read, bash, grep, find, ls, ext:pi-lsp/lsp_diagnostics, ext:pi-lsp/lsp_definition, ext:pi-lsp/lsp_references, ext:pi-lsp/lsp_hover, ext:pi-lsp/lsp_symbols
-extensions: [pi-lsp]
+extensions: [pi-lsp, agent-slots]
 skills: false
 prompt_mode: replace
 ---

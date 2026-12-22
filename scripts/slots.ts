@@ -8,6 +8,9 @@
  *   slots.ts claim agent --pid <n> --id <s>       take a slot for the holder; exits 3 at once when none is free
  *   slots.ts release agent --pid <n> --id <s>     give it back
  *   slots.ts claim|release spec --spec <n> …      a spec's spec slot: spec-slots.ts
+ *   slots.ts agent take --pid <n> --id <s> [--typed] [--main]   one try for a working agent's slot, in line: prints
+ *                                                 `taken`, `reserved` or `wait <ahead>` (extensions/agent-slots.ts)
+ *   slots.ts agent done --pid <n> --id <s>        the agent no longer works or waits: its slot and place in line go
  *   slots.ts line …                               who is next for a free slot: slot-line.ts
  *   slots.ts order|next|unnext …                  the order of a repo's work and its next marks: work-order.ts
  *   slots.ts take <ticket>                        take the named locks its spec needs: all or none, exit 3 to wait
@@ -16,6 +19,10 @@
  *
  * An agent slot's holder is a living process and an id, so one process can hold a slot for each of its agents. The slot
  * is free when the holder releases it or its process ends, however it ends. Claiming a slot the holder has takes no second one.
+ *
+ * Two agents never wait: one whose turn the user typed (`--typed`) takes a slot even when none is free, counted as used,
+ * so the others wait; and the main session (`--main`) of a herdr agent named herr-nilsson or herr-nilsson-<repo> has a
+ * reserved slot of its own, outside the machine's number.
  * The store, shared by every repo, is `${XDG_STATE_HOME:-~/.local/state}/slots/`; every change happens under its flock.
  *
  * Heavy slots are not claimed here: they are the flocks dotfiles' `heavy` script takes, on `slot.<n>` in /run/heavy, or
@@ -31,7 +38,7 @@ import { join } from "node:path";
 
 import { locked } from "./lock.ts";
 import { main as namedLocks } from "./named-locks.ts";
-import { lineCommand, type Who, whoFor } from "./slot-line.ts";
+import { ask, herdrName, leave, lineCommand, type Who, whoFor } from "./slot-line.ts";
 import { specCommand, specSlotsUsed, unfinishedSpecs } from "./spec-slots.ts";
 import { originRepo, main as workOrder } from "./work-order.ts";
 
@@ -70,8 +77,9 @@ type Env = NodeJS.ProcessEnv;
 /** The laptop's numbers. */
 const DEFAULTS: Machine = { spec: 5, agent: 12, heavy: 2, unfinishedSpecs: 10 };
 const FULL = 3;
+const RESERVED = /^herr-nilsson(-[\w.-]+)?$/;
 const USAGE =
-	"usage: slots.ts status [--json] | claim|release agent --pid <n> --id <s> | claim|release spec --spec <n> | order [--json] | next|unnext <issue> | take <ticket> | tickets <spec> [--json] | locks [--json] | unlock <lock>, order to take with [--repo <owner/name>]";
+	"usage: slots.ts status [--json] | claim|release agent --pid <n> --id <s> | agent take|done --pid <n> --id <s> [--typed] [--main] | claim|release spec --spec <n> | order [--json] | next|unnext <issue> | take <ticket> | tickets <spec> [--json] | locks [--json] | unlock <lock>, order to take with [--repo <owner/name>]";
 
 export function machine(env: Env = process.env): Machine {
 	const file = env.SLOTS_MACHINE_FILE || join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "slots", `${hostname()}.json`);
@@ -155,8 +163,11 @@ function change<T>(env: Env, edit: (slots: Slot[]) => { slots: Slot[]; result: T
 
 const same = (slot: Slot, kind: Kind, holder: Holder) => slot.kind === kind && slot.pid === holder.pid && slot.id === holder.id;
 
-/** Takes an agent slot for the holder, recording whom the agent works for; false when none is free. */
-export function claim(kind: Kind, holder: Holder, env: Env = process.env, { subagent = false } = {}): boolean {
+/**
+ * Takes an agent slot for the holder; false when none is free. With `over` it takes one all the same. It records whom the
+ * agent works for.
+ */
+export function claim(kind: Kind, holder: Holder, env: Env = process.env, { over = false, subagent = false } = {}): boolean {
 	const start = startTime(holder.pid);
 	if (!start) throw new Error(`no running process ${holder.pid}`);
 	const total = machine(env)[kind];
@@ -164,7 +175,7 @@ export function claim(kind: Kind, holder: Holder, env: Env = process.env, { suba
 	const record = { who: whoFor(process.cwd(), env), subagent };
 	return change(env, (slots) => {
 		if (slots.some((slot) => same(slot, kind, holder))) return { slots, result: true };
-		if (slots.filter((slot) => slot.kind === kind).length >= total) return { slots, result: false };
+		if (!over && slots.filter((slot) => slot.kind === kind).length >= total) return { slots, result: false };
 		return { slots: [...slots, { kind, pid: holder.pid, id: holder.id, start, ...record }], result: true };
 	});
 }
@@ -176,6 +187,75 @@ export function release(kind: Kind, holder: Holder, env: Env = process.env, at =
 		console.error(`slots: spec slots not renewed: ${(error as Error).message}`);
 	}
 	change(env, (slots) => ({ slots: slots.filter((slot) => !same(slot, kind, holder)), result: undefined }));
+}
+
+export type Turn = { state: "taken" | "reserved" } | { state: "wait"; ahead: number };
+
+export interface TurnOptions {
+	/** The user typed this turn: it never waits. */
+	typed?: boolean;
+	/** A session with a user interface, so not a subagent. */
+	main?: boolean;
+}
+
+/** Whether this pane's herdr agent has a reserved slot; false when herdr cannot tell. */
+function reserved(env: Env): boolean {
+	if (!env.HERDR_PANE_ID) return false;
+	try {
+		return RESERVED.test(herdrName(env));
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * One try for a working agent's slot. "wait" leaves the holder in line: it tries again every few seconds until it gets
+ * one, or gives up its place with `agentDone`.
+ */
+export function agentTurn(holder: Holder, { typed, main }: TurnOptions = {}, env: Env = process.env, at = new Date()): Turn {
+	if (main && reserved(env)) {
+		leave("agent", holder, env);
+		return { state: "reserved" };
+	}
+	if (!typed) {
+		const slots = taken(env).filter((slot) => slot.kind === "agent");
+		if (!slots.some((slot) => same(slot, "agent", holder))) {
+			// `ask` counts as ahead only who could use a slot with `held` taken: on a full machine, nobody.
+			const held = Math.min(slots.length, machine(env).agent - 1);
+			const { next, ahead } = ask({ kind: "agent", ...holder, held, subagent: !main }, env, at);
+			if (!next || !claim("agent", holder, env, { subagent: !main })) return { state: "wait", ahead };
+		}
+	} else claim("agent", holder, env, { over: true, subagent: !main });
+	leave("agent", holder, env);
+	return { state: "taken" };
+}
+
+export function agentDone(holder: Holder, env: Env = process.env): void {
+	release("agent", holder, env);
+	leave("agent", holder, env);
+}
+
+function agentCommand([command, ...flags]: string[]): number {
+	const holder = { pid: 0, id: "" };
+	const options: TurnOptions = {};
+	while (flags.length) {
+		const flag = flags.shift();
+		if (flag === "--pid") holder.pid = Number(flags.shift());
+		else if (flag === "--id") holder.id = flags.shift() ?? "";
+		else if (flag === "--typed") options.typed = true;
+		else if (flag === "--main") options.main = true;
+		else holder.id = command = "";
+	}
+	if ((command === "take" || command === "done") && holder.pid > 0 && holder.id) {
+		if (command === "done") agentDone(holder);
+		else {
+			const turn = agentTurn(holder, options);
+			console.log(turn.state === "wait" ? `wait ${turn.ahead}` : turn.state);
+		}
+		return 0;
+	}
+	console.error(USAGE);
+	return 2;
 }
 
 export function status(env: Env = process.env, at = new Date()): Status {
@@ -194,6 +274,7 @@ export function status(env: Env = process.env, at = new Date()): Status {
 function main(args: string[]): number {
 	const [command, ...rest] = args;
 	if (command === "line") return lineCommand(rest);
+	if (command === "agent") return agentCommand(rest);
 	if (command === "order" || command === "next" || command === "unnext") return workOrder(args);
 	if (command === "take" || command === "tickets" || command === "locks" || command === "unlock") return namedLocks(args, originRepo);
 	if (command === "status" && (rest.length === 0 || (rest.length === 1 && rest[0] === "--json"))) {

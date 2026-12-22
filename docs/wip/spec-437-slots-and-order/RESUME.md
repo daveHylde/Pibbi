@@ -74,3 +74,4 @@
   - Do not build the restart mark in #444: #468 adds marked names to the herdr agent list in `round()`, so they count as alive. Keep every alive check on that one list. (Mark: `${XDG_STATE_HOME:-~/.local/state}/pibbi/restarting/<name>.json`, epoch ms, live while `expires` > now; an unnamed session is `restart-<pane>`.)
   - #469 also touches dispatch.sh, only for a clean stop after the current round.
 - #444 waits for #442 (its formal blocker). #475 is PR #479, open and ready: check if it is on main before the brief, else build on its branch.
+- #441 and #442 are merged into the spec branch. The stray copy of the #441 builder (15:20Z) only read; nothing of it landed.
