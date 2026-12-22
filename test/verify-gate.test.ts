@@ -2661,20 +2661,20 @@ for (const [who, run] of [
 		if (who === "verify_gate") h.commit("change");
 		for (let i = 1; i <= 2; i++) {
 			const out = await run(h);
-			expect(out).toContain(`round ${i}: problems found`);
-			expect(out).toContain("A reviewer gave no `FINDINGS:` verdict");
+			expect(out).toContain("round 1: not verified");
+			expect(out).toContain("a reviewer gave no `FINDINGS:` verdict, so this work is not verified");
 			expect(out).not.toContain("review round is spent");
 			expect(out).not.toContain("without changing anything");
 			expect(out).not.toContain("reviewers got");
-			expect(h.spawned.length).toBe(i);
+			expect(h.spawned.length).toBe(2 * i); // each call retries once
 		}
 		expect(existsSync(join(h.dir, ".git", "pibbi-reviewed"))).toBe(false);
 		if (who === "verify_gate") {
 			h.restart();
 			const fresh = await run(h);
-			expect(fresh).toContain("round 1: problems found");
+			expect(fresh).toContain("round 1: not verified");
 			expect(fresh).not.toContain("reviewed earlier");
-			expect(h.spawned.length).toBe(3);
+			expect(h.spawned.length).toBe(6);
 		}
 		h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
 		const found = await run(h);
@@ -2696,9 +2696,9 @@ test("one reviewer of two without a verdict records no review of a follow-up, an
 	await h.write("a.ts", lines(200));
 	h.commit("follow-up");
 	h.reply = (type) => (type === "StandardsReviewer" ? "- a.ts:1 — bug\nFINDINGS: 1" : "(SpecReviewer timed out after 12 minutes)");
-	for (let i = 0; i < 2; i++) {
+	for (const verdict of ["round 1: problems found", "round 2: not verified"]) {
 		const out = await h.verifyGate();
-		expect(out).toContain("problems found");
+		expect(out).toContain(verdict);
 		expect(out).not.toContain("re-reviewed");
 		expect(out).not.toContain("reviewers got");
 		expect(out).not.toContain("review round is spent");
@@ -2735,7 +2735,7 @@ test("after a round without a verdict, a diff git cannot read is not passed as n
 	h.reply = () => "(CombinedReviewer failed: boom)";
 	await h.write("a.ts", "2\n");
 	h.commit("change");
-	expect(await h.verifyGate()).toContain("round 1: problems found");
+	expect(await h.verifyGate()).toContain("round 1: not verified");
 	h.gitFails = (args) => args.includes("--numstat");
 	expect(await h.verifyGate()).toContain("NOT VERIFIED — this branch has changes, but the gate could not read its diff");
 });
@@ -2801,4 +2801,146 @@ test("a first review that got less than the diff from the fork point (two merge 
 	const out = await h.verifyGate();
 	expect(out).toContain("round 1: not verified");
 	expect(out).toContain("part of the branch has no recorded review");
+});
+
+const silentReason = "a reviewer gave no `FINDINGS:` verdict, so this work is not verified";
+
+// A branch with one committed change, ready for verify_gate.
+async function featHost(reply: Reply, content = "2\n") {
+	const h = await gateHost(passing);
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	h.reply = reply;
+	await h.write("a.ts", content);
+	h.commit("change");
+	return h;
+}
+
+test("a verdict is NONE or a number after the last `FINDINGS:` label, on its line; anything else is retried once and not verified", async () => {
+	const none = [
+		"Next I will write up the findings: first I need to read b.ts",
+		"FINDINGS: <count>",
+		"End with exactly one line: `FINDINGS: NONE` or `FINDINGS: <count>`.",
+		"FINDINGS: NONE\nWait, one more thing. Findings: still reading",
+		"Findings:\n- a.ts:1 — bug",
+		"Findings:\n1. a.ts:1 — bug",
+		"FINDINGS:\n\n2",
+		"FINDINGS: 2.5",
+	];
+	for (const report of none) {
+		const h = await featHost(() => report);
+		const out = await h.verifyGate();
+		expect({ report, notVerified: out.includes("round 1: not verified") && out.includes(silentReason), spawned: h.spawned.length }).toEqual({ report, notVerified: true, spawned: 2 });
+		expect(judge({ CombinedReviewer: report }).verdict).toBe("not verified");
+		expect(existsSync(join(h.dir, ".git", "pibbi-reviewed"))).toBe(false);
+	}
+	for (const [report, verdict] of [
+		["FINDINGS: NONE", "passed"],
+		["**FINDINGS:** `0`.", "passed"],
+		["findings: **none**", "passed"],
+		["FINDINGS: **2**", "problems found"],
+		["- a.ts:1 — bug\nFINDINGS: 1\r\n", "problems found"],
+	]) {
+		const h = await featHost(() => report);
+		const out = await h.verifyGate();
+		expect({ report, has: out.includes(`round 1: ${verdict}`), spawned: h.spawned.length }).toEqual({ report, has: true, spawned: 1 });
+	}
+});
+
+test("findings listed in a cut-off report still go to usage stats", async () => {
+	const h = await featHost(() => "- a.ts:1 — bug\nNext the findings: first I need more");
+	await h.verifyGate();
+	expect(h.usage.filter((u) => u.kind === "findings")[0].findings).toEqual([{ reviewer: "CombinedReviewer", text: "a.ts:1 — bug" }]);
+});
+
+test("a reviewer without a verdict is launched once more, and the retry's verdict passes; an unknown agent type is not", async () => {
+	let n = 0;
+	const h = await featHost(() => (n++ === 0 ? "still reading" : "FINDINGS: NONE"));
+	expect(await h.verifyGate()).toContain("round 1: passed");
+	expect(h.spawned.length).toBe(2);
+	const stale = await featHost(() => "unused");
+	stale.refused.add("CombinedReviewer");
+	expect(await stale.verifyGate()).toContain("restart pi");
+	expect(stale.spawned.length).toBe(1);
+});
+
+test("real findings beside a missing verdict go back once per ship, then the round is not verified, findings included", async () => {
+	for (const changed of [true, false]) {
+		const h = await featHost((type) => (type === "StandardsReviewer" ? "- a.ts:1 — bug\nFINDINGS: 1" : "still reading"), lines(200));
+		// a /verify round does not use up the ship's fix round
+		await h.write("a.ts", lines(201));
+		await h.verify("");
+		expect(h.messages.at(-1)).toContain("problems found");
+		h.commit("fix for /verify");
+		const first = await h.verifyGate();
+		expect(first).toContain("problems found");
+		expect(first).toContain("call verify_gate again");
+		if (changed) {
+			await h.write("a.ts", lines(202));
+			h.commit("fix");
+		}
+		const second = await h.verifyGate();
+		expect(second).toContain(": not verified — " + silentReason);
+		expect(second).toContain("stop and report this to the user");
+		expect(second).toContain("a.ts:1 — bug");
+		// the ship stopped: the next one has its own fix round
+		expect(await h.verifyGate()).toContain("round 1: problems found");
+	}
+});
+
+test("a failed prove-it-works stage goes back before a missing verdict ends the ship, under its own cap", async () => {
+	const h = await gateHost({ check: "true", proveItWorks: "prove-app" });
+	h.sh("git", ["checkout", "-qb", "feat"]);
+	h.reply = (type) => (type === PROVER ? "VERDICT: FAIL" : type === "StandardsReviewer" ? "- a.ts:1 — bug\nFINDINGS: 1" : "still reading");
+	await h.write("a.ts", lines(200));
+	h.commit("change");
+	for (let i = 1; i <= 2; i++) expect(await h.verifyGate()).toContain(`round ${i}: problems found`);
+	expect(await h.verifyGate()).toContain("stopping after 3 rounds with failing checks");
+});
+
+test("/verify with findings beside a missing verdict asks for /verify again, never task_done", async () => {
+	const h = await gateHost(passing);
+	h.reply = (type) => (type === "StandardsReviewer" ? "- a.ts:1 — bug\nFINDINGS: 1" : "still reading");
+	await h.write("a.ts", lines(200));
+	await h.verify("");
+	expect(h.messages.at(-1)).toContain("Fix the real problems below, then ask the user to run `/verify` again.");
+	expect(h.messages.at(-1)).not.toContain("call task_done again");
+});
+
+for (const [name, silent] of [
+	["no verdict", "still reading"],
+	["a timeout", "(CombinedReviewer timed out after 10 minutes)"],
+] as const) {
+	test(`after a /verify round with ${name}, passing task_done rounds keep the base and the next /verify launches the reviewers`, async () => {
+		const h = await gateHost(passing);
+		h.reply = () => silent;
+		await h.write("a.ts", "2\n");
+		await h.verify("");
+		expect(h.messages.at(-1)).toContain("not verified");
+		for (let i = 0; i < 2; i++) {
+			await h.taskDone();
+			expect(h.messages.at(-1)).toContain("passed");
+			await h.newTask();
+		}
+		h.reply = () => "FINDINGS: NONE";
+		const spawns = h.spawned.length;
+		await h.verify("");
+		expect(h.spawned.length).toBe(spawns + 1);
+		expect(reviewedDiff(h, "CombinedReviewer")[0]).toBeDefined();
+		// every verdict given: task_done closes the task as before
+		await h.write("a.ts", "3\n");
+		await h.taskDone();
+		await h.verify("");
+		expect(h.spawned.length).toBe(spawns + 1);
+	});
+}
+
+test("a task_done round after a verify_gate round without a verdict keeps the base too", async () => {
+	const h = await featHost(() => "still reading");
+	await h.write("a.ts", "3\n");
+	await h.verifyGate();
+	await h.taskDone();
+	h.reply = () => "FINDINGS: NONE";
+	const spawns = h.spawned.length;
+	await h.verify("");
+	expect(h.spawned.length).toBe(spawns + 1);
 });
