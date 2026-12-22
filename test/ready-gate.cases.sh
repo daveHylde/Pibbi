@@ -29,9 +29,10 @@ case "$1 $2" in
   "api --paginate")
     [ -f "$T/gh/fail-files" ] && exit 1
     n=${3#*/pulls/}
-    jq -R 'split(" ") | {filename: .[0]} + if .[1] then {previous_filename: .[1]} else {} end' "$T/gh/files-${n%%/*}.txt" | jq -s . | jq -r "$q"
+    jq -R --arg sha "$(cat "$T/gh/sha" 2>/dev/null)" --rawfile p <(cat "$T/gh/patch" 2>/dev/null) 'split(" ") | {filename: .[0], status: "modified", sha: $sha} + if $p != "" then {patch: $p} else {} end + if .[1] then {previous_filename: .[1]} else {} end' "$T/gh/files-${n%%/*}.txt" | jq -s . | jq -r "$q"
     exit ;;
   "pr merge") [ -f "$T/gh/fail-merge" ] && exit 1; exit 0 ;;
+  "pr edit") [ -f "$T/gh/fail-edit" ] && exit 1; exit 0 ;;
   *) exit 0 ;;
 esac
 [ -f "$T/gh/$f" ] && jq -r "$q" "$T/gh/$f"
@@ -372,7 +373,7 @@ test_a_hold_stops_the_gate_when_the_files_cannot_all_be_listed() {
 
 test_a_hold_it_cannot_read_a_path_from_holds_every_pr() {
   setup_gate
-  for line in "everything until the release is out" "" "{infra,k8s}/** no applies" "infra/**,k8s/** no applies" "infra/**;k8s/** no applies" '"infra/**" no applies' "/ frozen"; do
+  for line in "everything until the release is out" "" "{infra,k8s}/** no applies" "infra/**,k8s/** no applies" "infra/**;k8s/** no applies" "app/\\[slug\\]/** frozen" '"infra/**" no applies' "/ frozen"; do
     hold "- hold: $line"
     run_gate 12
     [ "$CODE" = 5 ] || fail "'$line' let #12 through ($CODE): $OUT"
@@ -381,4 +382,163 @@ test_a_hold_it_cannot_read_a_path_from_holds_every_pr() {
   chmod 000 "$T/agent/herr-nilsson/o_r.orders.md"
   run_gate 12
   [ "$CODE" = 2 ] || fail "unreadable orders let #12 through ($CODE): $OUT"
+}
+
+# verify_round: PR 12's verify round, its change in $ID, up to the user's approval: needs-human goes on, then off
+verify_round() {
+  jq '.labels = [{name: "needs-human"}]' "$T/gh/view-12.json" >"$T/v" && cp "$T/v" "$T/gh/view-12.json"
+  run_gate 12
+  [ "$CODE" = 4 ] && [[ $OUT =~ on\ change\ ([0-9a-f]{12}), ]] || fail "no verify round ($CODE): $OUT"
+  ID=${BASH_REMATCH[1]}
+  unlabel
+}
+unlabel() { jq '.labels = []' "$T/gh/view-12.json" >"$T/v" && cp "$T/v" "$T/gh/view-12.json"; }
+patch() { printf '%s\n' "$@" >"$T/gh/patch"; }
+relabelled() { grep -qx 'pr edit 12 --add-label needs-human' "$T/gh.log"; }
+
+test_an_approval_stops_at_a_hold_and_queues_once_it_is_lifted() {
+  setup_gate
+  hold "- hold: infra/** no applies"
+  echo infra/a.tf >"$T/gh/files-12.txt"
+  verify_round
+  for m in none safe-only; do
+    mode $m
+    run_gate --approved "$ID" 12
+    [ "$CODE" = 5 ] || fail "an approval passed a hold under $m ($CODE): $OUT"
+    [[ $OUT == "held #12: hold: infra/** no applies; its approval is kept, "* ]] || fail "stdout: $OUT"
+  done
+  queued && fail "queued a held PR"
+  run_gate 12
+  [ "$CODE" = 5 ] || fail "a kept approval passed a hold ($CODE): $OUT"
+  hold
+  run_gate 12
+  [ "$CODE" = 0 ] && queued || fail "not queued once the hold was lifted ($CODE): $OUT"
+  [ -z "$(inbox)" ] || fail "asked again: $(inbox)"
+}
+
+test_new_work_after_an_approval_needs_a_new_verify_round_in_every_mode() {
+  setup_gate
+  for m in all safe-only none; do
+    for new in ' same|-old|+new|+more' '-old|+new| same'; do
+      mode $m
+      hold "- hold: docs/ frozen"
+      patch '@@ -1,2 +1,2 @@' ' same' '-old' '+new'
+      verify_round
+      run_gate --approved "$ID" 12
+      [ "$CODE" = 5 ] || fail "exit $CODE, not 5: $OUT"
+      hold
+      IFS='|' read -ra lines <<<"$new"
+      patch '@@ -1,2 +1,2 @@' "${lines[@]}"
+      : >"$T/gh.log"
+      threads false
+      run_gate 12
+      [ "$CODE" = 1 ] && relabelled || fail "a red PR kept an old approval under $m ($CODE): $OUT"
+      threads true
+      jq '.labels = [{name: "needs-human"}]' "$T/gh/view-12.json" >"$T/v" && cp "$T/v" "$T/gh/view-12.json"
+      run_gate 12
+      [ "$CODE" = 4 ] || fail "new work was not verified under $m ($CODE): $OUT"
+      queued && fail "queued unverified work under $m"
+      unlabel
+    done
+  done
+}
+
+test_an_approval_covers_what_the_round_started_on_not_what_was_pushed_since() {
+  setup_gate
+  patch '@@ -1 +1 @@' '+a'
+  verify_round
+  patch '@@ -1 +1 @@' '+b'
+  run_gate --approved "$ID" 12
+  [ "$CODE" = 4 ] && relabelled || fail "approved work pushed during the round ($CODE): $OUT"
+  [[ $OUT == *"not the change the user approved"* ]] || fail "stdout: $OUT"
+  queued && fail "queued it"
+  true
+}
+
+test_a_gate_run_during_the_round_does_not_move_its_approval_to_new_work() {
+  setup_gate
+  patch '@@ -1 +1 @@' '+a'
+  verify_round
+  old=$ID
+  patch '@@ -1 +1 @@' '+b'
+  verify_round
+  run_gate --approved "$old" 12
+  [ "$CODE" = 4 ] && relabelled || fail "an approval of the old change passed ($CODE): $OUT"
+  unlabel
+  run_gate --approved "$ID" 12
+  [ "$CODE" = 0 ] || fail "the new round's approval did not queue it ($CODE): $OUT"
+}
+
+test_new_work_after_a_pull_from_the_train_needs_a_new_verify_round() {
+  setup_gate
+  patch '@@ -1 +1 @@' '+a'
+  verify_round
+  run_gate --approved "$ID" 12
+  [ "$CODE" = 0 ] || fail "not queued ($CODE): $OUT"
+  mode none
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "asked again for an approved change ($CODE): $OUT"
+  mode all
+  patch '@@ -1 +1 @@' '+b'
+  for by in "" --yes; do
+    run_gate $by 12
+    [ "$CODE" = 4 ] && relabelled || fail "queued a fix the user never saw, $by ($CODE): $OUT"
+  done
+}
+
+test_an_approval_survives_a_red_check_and_merging_the_base() {
+  setup_gate
+  mode none
+  patch '@@ -1,2 +1,2 @@' ' same' '-old' '+new'
+  verify_round
+  threads false
+  run_gate --approved "$ID" 12
+  [ "$CODE" = 1 ] || fail "exit $CODE, not 1: $OUT"
+  threads true
+  patch '@@ -9,2 +9,2 @@ moved' ' same' '-old' '+new'
+  run_gate 12
+  [ "$CODE" = 0 ] || fail "the approval was lost ($CODE): $OUT"
+}
+
+test_an_approval_it_cannot_check_or_record_exits_2() {
+  setup_gate
+  verify_round
+  : >"$T/gh/fail-files"
+  run_gate --approved "$ID" 12
+  [ "$CODE" = 2 ] || fail "approved a change it could not read ($CODE): $OUT"
+  rm "$T/gh/fail-files"
+  mkdir -p "$T/state/merge-train/o_r/approved-12"
+  run_gate --approved "$ID" 12
+  [ "$CODE" = 2 ] && [[ $OUT == *"cannot record #12's approval"* ]] || fail "exit $CODE: $OUT"
+  for id in "" 12 xyz; do
+    run_gate --approved $id 12
+    [ "$CODE" = 2 ] || fail "took '$id' for a change ($CODE): $OUT"
+  done
+  queued && fail "queued it anyway"
+  true
+}
+
+test_a_replaced_binary_file_voids_an_approval_even_when_the_label_fails() {
+  setup_gate
+  echo b1 >"$T/gh/sha"
+  verify_round
+  run_gate --approved "$ID" 12
+  [ "$CODE" = 0 ] || fail "not queued ($CODE): $OUT"
+  echo b2 >"$T/gh/sha"
+  : >"$T/gh.log"
+  run_gate 12
+  [ "$CODE" = 4 ] && relabelled || fail "a new binary kept the approval ($CODE): $OUT"
+  : >"$T/gh/fail-edit"
+  run_gate 12
+  [ "$CODE" = 2 ] && [[ $OUT == *"cannot label #12 needs-human"* ]] || fail "exit $CODE: $OUT"
+  queued && fail "queued it anyway"
+  true
+}
+
+test_a_verify_round_needs_a_change_it_can_read() {
+  setup_gate
+  ready_pr 12 spec/7-thing needs-human
+  : >"$T/gh/fail-files"
+  run_gate 12
+  [ "$CODE" = 2 ] && [[ $OUT == *"cannot read #12's change"* ]] || fail "exit $CODE: $OUT"
 }
