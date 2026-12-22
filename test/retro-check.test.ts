@@ -1,20 +1,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { problemKey } from "../scripts/retro-check.ts";
+import { tmpDir } from "./sandbox.ts";
 
 // The automatic retro's script: stats files in a temp agent dir, the models (`pi`) and `gh` faked on PATH.
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.resolve(HERE, "../scripts/retro-check.ts");
-const roots: string[] = [];
-after(() => {
-	for (const root of roots) fs.rmSync(root, { recursive: true, force: true });
-});
 
 const START = "2026-12-22T08:00:00Z";
 const later = (minutes: number) => new Date(Date.parse(START) + minutes * 60_000).toISOString();
@@ -23,8 +19,7 @@ type Line = { at?: number; session?: string; kind?: string; name?: string; detai
 const BROKEN = { detail: "wt switch --create x", error: "error: cannot lock ref refs/heads/x Command exited with code 1" };
 
 function box() {
-	const T = fs.mkdtempSync(path.join(os.tmpdir(), "retro-"));
-	roots.push(T);
+	const T = tmpDir("retro-");
 	const bin = path.join(T, "bin");
 	const agent = path.join(T, "agent");
 	const home = path.join(T, "home");
@@ -151,8 +146,10 @@ test("an ordinary failure is no problem: a red test, a search without matches, a
 	const push = key("cd /home/u/repos/a.12-x && git push", "fatal: no upstream for /home/u/repos/a.12-x (12) Command exited with code 128");
 	assert.ok(push);
 	assert.equal(key("export X=1; git push", "fatal: no upstream for /tmp/b (7) Command exited with code 128"), push);
-	assert.ok(key("kubectl config view", "Command timed out after 30 seconds"));
-	assert.ok(key("https://x.test", "Runtime.evaluate timed out after 5000ms", "chrome_evaluate"));
+	// A timeout and an outside service's error: no change of ours would prevent them.
+	assert.equal(key("kubectl config view", "Command timed out after 30 seconds"), null);
+	assert.equal(key("https://x.test", "Runtime.evaluate timed out after 5000ms", "chrome_evaluate"), null);
+	assert.equal(key("{}", "Error: loki API returned status code 400", "mcp"), null);
 });
 
 test("given no new friction, when the hour passes, then no model runs", () => {
@@ -166,13 +163,37 @@ test("given no new friction, when the hour passes, then no model runs", () => {
 	assert.equal(b.calls().length, 0);
 });
 
-test("a session with three failed gate rounds is friction the hourly check picks up, not before", () => {
+test("a session with five failed gate rounds is friction the hourly check picks up, not before", () => {
 	const b = box();
-	b.record(...[1, 2, 3].map((at) => ({ at, kind: "verdict", name: "problems found" })));
+	b.record(...[1, 2, 3, 4].map((at) => ({ at, kind: "verdict", name: "problems found" })));
 	b.record({ kind: "findings", name: "x", findings: [{ reviewer: "R", text: "the same missing test" }] });
-	b.at(5);
-	assert.equal(b.check(), "none");
 	b.at(61);
+	assert.equal(b.check(), "none", "four rounds is an ordinary gate");
+	b.record({ at: 62, kind: "verdict", name: "problems found" });
+	b.at(65);
+	assert.equal(b.check(), "none", "the hour is not up");
+	b.at(122);
+	assert.equal(b.check(), "run");
+	b.reply({ none: true, why: "ordinary" });
+	b.retro();
+	b.record(...[1, 2, 3, 4, 5].map((i) => ({ at: 1500 + i, kind: "verdict", name: "problems found" })));
+	b.at(1700);
+	assert.equal(b.check(), "none", "one long session is raised once");
+});
+
+test("at most one run a day: a second problem waits for the next one", () => {
+	const b = box();
+	twice(b);
+	b.at(3);
+	b.reply({ none: true, why: "ordinary" });
+	b.retro();
+	const second = { detail: "gh pr view", error: "error: no pull requests found Command exited with code 1" };
+	b.record({ ...second, at: 5 }, { ...second, at: 6, session: "s2" });
+	b.at(23 * 60);
+	assert.equal(b.check(), "none");
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.calls().length, 1);
+	b.at(3 + 24 * 60);
 	assert.equal(b.check(), "run");
 });
 
@@ -273,13 +294,14 @@ test("given a rejected suggestion and no new evidence, when the retro runs, then
 	assert.equal(b.read().history[0].outcome, "refused");
 	assert.equal(b.read().suggestion, undefined);
 	assert.doesNotMatch(b.gh(), /issue create/);
-	b.at(70);
+	const day = 24 * 60;
+	b.at(day + 70);
 	assert.equal(b.check(), "none", "the old evidence");
-	b.record({ ...BROKEN, session: "s3", at: 71 }, { ...BROKEN, session: "s3", at: 72 });
-	b.at(73);
+	b.record({ ...BROKEN, session: "s3", at: day + 71 }, { ...BROKEN, session: "s3", at: day + 72 });
+	b.at(day + 73);
 	assert.equal(b.check(), "none", "one new session is not new evidence enough");
-	b.record({ ...BROKEN, session: "s4", at: 74 });
-	b.at(75);
+	b.record({ ...BROKEN, session: "s4", at: day + 74 });
+	b.at(day + 75);
 	assert.equal(b.check(), "run");
 	b.reply(suggestion(), { agree: true });
 	b.retro();

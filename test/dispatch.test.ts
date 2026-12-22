@@ -665,15 +665,9 @@ test("dispatch.sh mails a failed card start and tries it again later the same da
 });
 
 const retroCalls = (o: ReturnType<typeof org>, verb: string) => (fs.existsSync(path.join(o.T, "retro.log")) ? fs.readFileSync(path.join(o.T, "retro.log"), "utf8").split("\n").filter((l) => l.startsWith(`${verb} `)) : []);
-/** org() whose directory is removed when the test ends, passed or not. */
-const tidy = (t: { after: (fn: () => void) => void }) => {
-	const o = org();
-	t.after(() => fs.rmSync(o.T, { recursive: true, force: true }));
-	return o;
-};
 
-test("dispatch.sh runs the retro in the background on new friction, and only while the capacity check says go", async (t) => {
-	const o = tidy(t);
+test("dispatch.sh runs the retro in the background on new friction, and only while the capacity check says go", async () => {
+	const o = org();
 	const state = o.decisions.replace(".decisions.json", ".retro.json");
 	o.run();
 	assert.deepEqual(retroCalls(o, "check"), [`check --state ${state}`]);
@@ -687,8 +681,8 @@ test("dispatch.sh runs the retro in the background on new friction, and only whi
 	assert.deepEqual(o.herdr(), [], "no tab for the models");
 });
 
-test("dispatch.sh opens one retro card session for an agreed suggestion, and none while it is open", (t) => {
-	const o = tidy(t);
+test("dispatch.sh opens one retro card session for an agreed suggestion, and none while it is open", () => {
+	const o = org();
 	const state = o.decisions.replace(".decisions.json", ".retro.json");
 	fs.writeFileSync(path.join(o.T, "retro-verdict"), "card");
 	o.set({ verdict: "hold" });
@@ -707,8 +701,8 @@ test("dispatch.sh opens one retro card session for an agreed suggestion, and non
 	assert.equal(o.started().length, 1);
 });
 
-test("dispatch.sh starts a plan item of another repo in that repo's checkout, judged by that repo's blockers, Priority and PRs", (t) => {
-	const o = tidy(t);
+test("dispatch.sh starts a plan item of another repo in that repo's checkout, judged by that repo's blockers, Priority and PRs", () => {
+	const o = org();
 	const other = path.join(o.T, "tools");
 	o.set({ plan: ["Stale lock (#12 in o/tools)", "Snapshot (#12)"] });
 	const r = o.run();
