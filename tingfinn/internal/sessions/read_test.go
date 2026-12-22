@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
@@ -238,4 +239,53 @@ func TestOriginRepo(t *testing.T) {
 			t.Errorf("originRepo(%q) = %q, want %q", url, got, want)
 		}
 	}
+}
+
+// A subagent that writes its own log is running, however long ago it was started.
+func TestASubagentThatStillWritesIsOwnWorkAfterAnHour(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	now := time.Now()
+	stamp := func(ago time.Duration) string { return now.Add(-ago).UTC().Format(time.RFC3339Nano) }
+	parent := filepath.Join(home, "sessions", "--r--", "parent.jsonl")
+	child := filepath.Join(home, "sessions", "--r.wt--", "child.jsonl") // it may work in a worktree
+	other := filepath.Join(home, "sessions", "--r--", "other.jsonl")
+	idShape := filepath.Join(home, "projects", "-r", "abc.jsonl")
+	idChild := filepath.Join(home, "projects", "-r", "abc", "subagents", "agent-1.jsonl")
+	launch := `{"type":"message","timestamp":"` + stamp(3*time.Hour) + `","message":{"role":"toolResult","toolCallId":"a","toolName":"Agent","content":[{"type":"text","text":"Agent started in background."}],"details":{"status":"background","agentId":"3e8d-1"}}}`
+	write := func(path, line string, ago time.Duration) {
+		t.Helper()
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, []byte(line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		os.Chtimes(path, now.Add(-ago), now.Add(-ago))
+	}
+	header := func(of string) string { return `{"type":"session","id":"x","parentSession":"` + of + `"}` }
+	write(parent, launch, 3*time.Hour)
+	write(idShape, launch, 3*time.Hour)
+	write(other, header("/somebody/else.jsonl"), time.Minute)
+	write(child, header(parent), 2*time.Hour)
+	write(idChild, "{}", 2*time.Hour)
+	h := herd{agents: map[string]string{"": agent("a", "p1", "working", "path", parent, home) + "," + agent("b", "p2", "working", "path", idShape, home)}}
+	r := Reader{Herdr: nilsson.Herdr{Run: h.run}, Shell: func(ctx context.Context, _, script, in string) ([]byte, error) { return Shell(ctx, "", script, in) }}
+	kids := []nilsson.Kid{{Name: "a"}, {Name: "b"}}
+	prev := map[string]Log{}
+	look := func(want bool, what string) {
+		t.Helper()
+		round := r.Read(context.Background(), "o/r", kids, prev)
+		for _, s := range round.Sessions {
+			if s.Machine != "" {
+				continue
+			}
+			prev[s.Key()] = s.Log
+			if got := s.Log.OwnWork(now); got != want {
+				t.Errorf("%s: %s own work = %t", what, s.Name, got)
+			}
+		}
+	}
+	look(false, "quiet for two hours")
+	write(child, header(parent), 2*time.Minute)
+	write(idChild, "{}", 2*time.Minute)
+	look(true, "written two minutes ago")
 }
