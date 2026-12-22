@@ -10,8 +10,8 @@
 # CAPACITY_MEM_MIN_GB (8); the unfinished implementation sessions (local herdr agents named spec<n>-owner, one whose
 # agent is done or idle only while its spec/<n>-… PR is open or #<n> is on herr-nilsson's plan) are at or over
 # the session cap (below): the 5-hour token quota is shared, and the machine signals do not see it; the 5-hour
-# usage window is at or over 100 minus CAPACITY_RESERVE_PCT (30) used, --ticket included, so the user keeps a reserve
-# (the file is CAPACITY_USAGE, below). A signal it cannot read is left out of the line and the verdict, the usage window excepted:
+# usage window is at or over 100 minus CAPACITY_RESERVE_PCT (0) used, --ticket included: by default all of it is used,
+# and a user who wants to keep a reserve sets the variable (the file is CAPACITY_USAGE, below). A signal it cannot read is left out of the line and the verdict, the usage window excepted:
 # the line then says `usage window unknown`, so a dead guard shows. It never fails.
 #
 # A `- pause: <why>` line in herr-nilsson's standing orders file also holds ("paused"), --ticket included: the user
@@ -48,7 +48,7 @@ now=${CAPACITY_NOW:-$(date +%s)}
 psi_max=${CAPACITY_PSI_MAX:-60}
 mem_min=${CAPACITY_MEM_MIN_GB:-8}
 wait_max=${CAPACITY_WAIT_MAX_S:-60}
-reserve=${CAPACITY_RESERVE_PCT:-30}
+reserve=${CAPACITY_RESERVE_PCT:-0}
 usage=${CAPACITY_USAGE:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/usage-window.json}
 
 parts=()
@@ -146,7 +146,7 @@ if [ -n "$k" ]; then
   [ "$ticket" = 0 ] && [ "$k" -ge "$sessions_max" ] && why+=("sessions $k/$sessions_max")
 fi
 
-# 5-hour usage window: hold while the used share is within the reserve of 100 %, tickets too.
+# 5-hour usage window: hold once it is used up, or used down to the reserve if one is set, tickets too.
 u=$(jq -r --argjson now "$now" 'select((.resets_at // 0) > $now) | .used_percentage // empty | floor' "$usage" 2>/dev/null)
 if [ -n "$u" ]; then
   parts+=("usage window ${u}%")

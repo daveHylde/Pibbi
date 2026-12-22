@@ -222,7 +222,7 @@ func (m *Model) capacityCard() []string {
 		lines = append(lines, meter("specs", float64(c.sessions)/float64(max(1, c.sessionsMax)), st, fmt.Sprintf("%d/%d", c.sessions, c.sessionsMax)))
 	}
 	if pct, err := strconv.Atoi(strings.TrimSuffix(c.usage, "%")); err == nil {
-		lines = append(lines, meter("5h", float64(pct)/100, level(float64(pct), 50, 70), c.usage))
+		lines = append(lines, meter("5h", float64(pct)/100, level(float64(pct), 80, 100), c.usage))
 	} else if c.usage != "" {
 		lines = append(lines, warnSt.Render("usage window "+c.usage))
 	}

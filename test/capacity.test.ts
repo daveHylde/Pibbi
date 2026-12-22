@@ -206,18 +206,27 @@ test("capacity.sh holds on a pause line in herr-nilsson's standing orders, --tic
 	fs.rmSync(dir, { recursive: true });
 });
 
-test("capacity.sh holds, --ticket included, once the 5-hour usage window is within the reserve; a missing, unreadable or stale file shows as unknown", () => {
+test("capacity.sh holds, --ticket included, once the 5-hour usage window is used up, or down to a reserve that is set; a missing, unreadable or stale file shows as unknown", () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "usage-"));
 	const usage = path.join(dir, "usage-window.json");
 	const env = { CAPACITY_USAGE: usage };
 	const write = (pct: number, resets: number) => fs.writeFileSync(usage, JSON.stringify({ used_percentage: pct, resets_at: resets }));
 	write(40, NOW + 3600);
 	assert.equal(run({ psi: 5 }, env).out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · usage window 40% · verdict: go");
+	write(99, NOW + 3600);
+	assert.equal(run({ psi: 5 }, env).code, 0, "no reserve by default");
+	assert.equal(run({ psi: 5 }, env, ["--ticket"]).code, 0);
+	write(100, NOW + 3600);
+	const full = run({ psi: 5 }, env);
+	assert.equal(full.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · usage window 100% · verdict: hold (usage window 100%, reserve 0%)");
+	assert.equal(full.code, 1);
+	assert.equal(run({ psi: 5 }, env, ["--ticket"]).code, 1);
 	write(75, NOW + 3600);
-	const held = run({ psi: 5 }, env);
+	const reserve = { ...env, CAPACITY_RESERVE_PCT: "30" };
+	const held = run({ psi: 5 }, reserve);
 	assert.equal(held.out, "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · usage window 75% · verdict: hold (usage window 75%, reserve 30%)");
 	assert.equal(held.code, 1);
-	assert.equal(run({ psi: 5 }, env, ["--ticket"]).code, 1);
+	assert.equal(run({ psi: 5 }, reserve, ["--ticket"]).code, 1);
 	assert.equal(run({ psi: 5 }, { ...env, CAPACITY_RESERVE_PCT: "20" }).code, 0);
 	write(99, NOW - 60); // the window has reset since the file was written
 	const unknown = "heavy 0/2 busy, 0 waiting · cpu psi some avg60 5% · usage window unknown · verdict: go";
