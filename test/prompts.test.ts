@@ -260,6 +260,9 @@ test("the daily Priority card asks in cards of at most 12 questions, offers the 
 	assert.match(card, /"Leave unset" is always a choice/);
 	assert.match(card, /Set only what the user picked; every other issue stays unset and is asked again tomorrow/);
 	assert.doesNotMatch(card, /Urgent|High|Medium|\bLow\b/);
+	// A field of the project board (the card file's `field.project`) is set on the issue's item there.
+	assert.match(card, /`field.project`[^]*addProjectV2ItemById[^]*updateProjectV2ItemFieldValue/);
+	assert.match(card, /setIssueFieldValue/);
 });
 
 test("/triage sets the issue type a repo maps a category role to, in place of a category label", () => {

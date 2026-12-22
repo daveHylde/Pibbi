@@ -14,7 +14,11 @@ const NILSSON = "herr-nilsson-x";
 
 type Agent = { name?: string; workspace_id?: string; tab_id?: string; pane_id?: string };
 type Kid = { name: string; role?: string; issue?: number; branch?: string; pr?: number; tab?: string; inbox?: string; title?: string; state: string };
-type Open = { n: number; title?: string; on?: string[]; priority?: boolean; parent?: number; parentPriority?: boolean };
+// `items` and `parentItems`: the issue's (its parent's) items by project, each with its Priority on that board or null.
+type Items = Record<string, string | null>;
+type Open = { n: number; title?: string; on?: string[]; priority?: boolean; parent?: number; parentPriority?: boolean; items?: Items; parentItems?: Items };
+// A linked project; `priority` is its Priority field's values, when it has one.
+type Project = { id: string; number?: number; closed?: boolean; priority?: string[] };
 type Pr = { number: number; headRefName: string; state: "OPEN" | "MERGED" | "CLOSED" };
 
 function org() {
@@ -56,11 +60,16 @@ case "$1 $2" in
     f=priority.json; case "$*" in *"name=tools"*) f=priority-tools.json ;; esac
     p=$(cat "${T}/$f" 2>/dev/null || echo '{}')
     out=$(jq -nc --arg q "$*" --argjson p "$p" '
-      def issue($level): {issueFieldValues: {nodes: (if $level then [{}, {field: {name: "Priority"}}] else [{}] end)}};
+      def items($i): {pageInfo: {hasNextPage: ($p.more // false)}, nodes: [($i // {}) | to_entries[]
+        | {project: (if .key == "hidden" then null else {id: .key} end), fieldValueByName: (if .value then {name: .value} else null end)}]};
+      def issue($level; $on): {issueFieldValues: {nodes: (if $level then [{}, {field: {name: "Priority"}}] else [{}] end)}, projectItems: items($on)};
+      def project: {id, number, closed: (.closed // false), fields: (if .unread then null else {nodes: [{}, (if .priority then {name: "Priority"} else empty end)]} end)};
       [$q | scan("i([0-9]+):issue")[0]] as $ns
       | ([$ns[] | {key: "i\\(.)", value: (if . as $n | $p.missing // [] | index($n | tonumber) then null
-          else issue($p.own[.]) + {parent: (if $p.parent[.] != null then issue($p.parent[.] | select(. != "") // null) else null end)} end)}]) as $issues
-      | {data: {repository: ({issueFields: {nodes: (if $p.field then [{name: "Priority"}, {}] else [{}] end)}} + ($issues | from_entries))}}
+          else . as $n | issue($p.own[$n]; $p.items[$n]) + {parent: (if $p.parent[$n] != null then issue($p.parent[$n] | select(. != "") // null; $p.parentItems[$n]) else null end)} end)}]) as $issues
+      | {data: {repository: ({issueFields: {nodes: (if $p.field then [{name: "Priority"}, {}] else [{}] end)},
+            projectsV2: {nodes: [($p.projects // [])[] | if . == null then null else project end]}}
+          + (if $p.picked then {picked: ($p.picked | project)} else {} end) + ($issues | from_entries))}}
         + ([$issues[] | select(.value == null) | {path: ["repository", .key], message: "Could not resolve to an Issue"}] | if . == [] then {} else {errors: .} end)')
     echo "$out"
     jq -e '.errors | not' <<<"$out" >/dev/null || { echo "gh: Could not resolve to an Issue" >&2; exit 1; } ;;
@@ -113,19 +122,22 @@ esac
 	const at = (t: string) => {
 		clock = t;
 	};
-	// What the sweep answers: the open issues (in pages), the linked projects and the Priority field's values.
-	const sweep = (s: { issues?: Open[]; pages?: Open[][]; projects?: { id: string; number: number; closed?: boolean }[]; values?: string[]; picked?: string }) => {
+	// What the sweep answers: the open issues (in pages), the linked projects and the issue field Priority's values.
+	const sweep = (s: { issues?: Open[]; pages?: Open[][]; projects?: Project[]; values?: string[]; picked?: string }) => {
+		const items = (on: string[], of: Items = {}) => ({ pageInfo: { hasNextPage: false }, nodes: [...on.map((id) => [id, null] as const), ...Object.entries(of)].map(([id, v]) => ({ project: id === "hidden" ? null : { id }, fieldValueByName: v ? { name: v } : null })) });
 		const node = (i: Open) => ({
 			id: `I_${i.n}`,
 			number: i.n,
 			title: i.title ?? `issue ${i.n}`,
-			projectItems: { nodes: (i.on ?? []).map((id) => ({ project: { id } })) },
+			projectItems: items(i.on ?? [], i.items),
 			issueFieldValues: { nodes: i.priority ? [{}, { field: { name: "Priority" } }] : [{}] },
-			parent: i.parent ? { number: i.parent, issueFieldValues: { nodes: i.parentPriority ? [{ field: { name: "Priority" } }] : [] } } : null,
+			parent: i.parent ? { number: i.parent, issueFieldValues: { nodes: i.parentPriority ? [{ field: { name: "Priority" } }] : [] }, projectItems: items([], i.parentItems) } : null,
 		});
-		const field = s.values ? [{ id: "F_prio", name: "Priority", options: s.values.map((name) => ({ id: `O_${name}`, name, description: null })) }] : [];
+		const single = (id: string, values: string[]) => ({ id, name: "Priority", options: values.map((name) => ({ id: `O_${name}`, name, description: null })) });
+		const project = (p: Project) => ({ number: 1, closed: false, ...p, fields: { nodes: [{}, ...(p.priority ? [single(`F_${p.id}`, p.priority)] : [])] } });
+		const field = s.values ? [single("F_prio", s.values)] : [];
 		const pages = (s.pages ?? [s.issues ?? []]).map((page) =>
-			JSON.stringify({ data: { repository: { issueFields: { nodes: [{}, ...field] }, projectsV2: { nodes: (s.projects ?? []).map((p) => ({ closed: false, ...p })) }, ...(s.picked ? { picked: { id: s.picked } } : {}), issues: { nodes: page.map(node) } } } }),
+			JSON.stringify({ data: { repository: { issueFields: { nodes: [{}, ...field] }, projectsV2: { nodes: (s.projects ?? []).map(project) }, ...(s.picked ? { picked: project({ id: s.picked }) } : {}), issues: { nodes: page.map(node) } } } }),
 		);
 		fs.writeFileSync(path.join(T, "sweep.json"), pages.join("\n"));
 	};
@@ -134,7 +146,7 @@ esac
 	const card = path.join(board, "o_x.priority-card.json");
 	set({ agents: [{ name: NILSSON, tab_id: "w1:t1", pane_id: "w1:p1" }], prs: [], verdict: "go", plan: [] });
 	// Every issue's Priority, for a repo that has the field: own and parent are {"<n>": "High"}, "" a parent without one.
-	const priority = (p: { own?: Record<string, string>; parent?: Record<string, string>; missing?: number[] }) => fs.writeFileSync(path.join(T, "priority.json"), JSON.stringify({ field: true, ...p }));
+	const priority = (p: { field?: boolean; own?: Record<string, string>; parent?: Record<string, string>; missing?: number[]; projects?: (Project & { unread?: boolean } | null)[]; picked?: Project; items?: Record<string, Items>; parentItems?: Record<string, Items>; more?: boolean }, file = "priority.json") => fs.writeFileSync(path.join(T, file), JSON.stringify({ field: true, ...p }));
 	const gh = () => (fs.existsSync(path.join(T, "gh.log")) ? fs.readFileSync(path.join(T, "gh.log"), "utf8").split("\n").filter((l) => l.startsWith("api ") && !l.includes("issues(first:100") && !l.includes("addProjectV2ItemById")) : []);
 	const started = () => herdr().filter((c) => c.startsWith("agent start")).map((c) => c.split(" ")[2]);
 	const asked = path.join(board, "o_x.unprioritized.json");
@@ -512,6 +524,110 @@ test("dispatch.sh reads Priority in one call a round, only for items that could 
 	o.run();
 	assert.deepEqual(o.started(), ["spec12-owner"], "restarted without a Priority");
 	assert.equal(o.gh().length, 1);
+});
+
+const BOARD: Project = { id: "P_3", number: 3, priority: ["Now"] };
+
+test("dispatch.sh takes the Priority of an issue without the issue field from its item on the board, its parent's too", () => {
+	const o = org();
+	o.priority({ field: false, projects: [BOARD], parent: { "12": "", "16": "" }, items: { "12": { P_3: null }, "14": { P_3: "Now" } }, parentItems: { "16": { P_3: "Now" } } });
+	o.set({ plan: ["Unset (#12)", "Own (#14)", "Parent's (#16)"] });
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	assert.deepEqual(o.started(), ["spec14-owner"]);
+	assert.match(r.out + r.err, /#12 waits: no Priority\n/);
+	assert.deepEqual(mails(o), [NO_PRIORITY("#12")]);
+	o.set({ plan: ["Parent's (#16)"] });
+	o.run();
+	assert.deepEqual(o.started(), ["spec14-owner", "spec16-owner"]);
+	assert.match(o.ghLog(), /fieldValueByName\(name:"Priority"\)/);
+	assert.doesNotMatch(o.ghLog(), /field\(name:/, "a project is never asked for one field by name: its fields are listed");
+});
+
+test("dispatch.sh needs a Priority when the issue field or the board has it, and none when neither does", () => {
+	const neither = org();
+	neither.priority({ field: false, projects: [{ id: "P_3", number: 3 }] });
+	neither.set({ plan: ["Unset (#12)"] });
+	neither.run();
+	assert.deepEqual(neither.started(), ["spec12-owner"]);
+
+	// The issue field wins without a look at the board; a board without the field adds nothing.
+	const both = org();
+	both.priority({ projects: [{ id: "P_3", number: 3 }], own: { "14": "Low" } });
+	both.set({ plan: ["Unset (#12)", "Own (#14)"] });
+	both.run();
+	assert.deepEqual(both.started(), ["spec14-owner"]);
+	assert.deepEqual(mails(both), [NO_PRIORITY("#12")]);
+});
+
+test("dispatch.sh reads the lowest-numbered open linked board, else --project's, and another repo's own board", () => {
+	const o = org();
+	const projects = [{ id: "P_1", number: 1, closed: true, priority: ["Now"] }, BOARD, { id: "P_5", number: 5, priority: ["Now"] }];
+	const items = { "12": { P_1: "Now", P_3: null, P_5: "Now", P_7: "Now" } };
+	o.priority({ field: false, projects, items });
+	o.set({ plan: ["Snapshot (#12)"] });
+	o.run();
+	assert.deepEqual(o.started(), []);
+	o.priority({ field: false, projects, items, picked: { id: "P_7", number: 7, priority: ["Now"] } });
+	const args = ["--notify", NILSSON, "--decisions", o.decisions, "--sessions", o.sessions, "--project", "7", "--once"];
+	o.run(args);
+	assert.deepEqual(o.started(), ["spec12-owner"]);
+	assert.match(o.ghLog(), /picked:projectV2\(number:7\)/);
+
+	const other = org();
+	fs.mkdirSync(path.join(other.T, "tools"));
+	other.priority({ field: false, projects: [BOARD], picked: { id: "P_7", number: 7, priority: ["Now"] }, items: { "12": { P_9: "Now" } } }, "priority-tools.json");
+	other.set({ plan: ["Stale lock (#12 in o/tools)"] });
+	other.run(args);
+	assert.deepEqual(other.started(), [], "its item is not on the other repo's board P_3");
+	other.priority({ field: false, projects: [BOARD], items: { "12": { P_3: "Now" } } }, "priority-tools.json");
+	other.run(args);
+	assert.deepEqual(other.started(), ["spec12-tools-owner"]);
+	assert.doesNotMatch(other.ghLog().split("\n").filter((l) => l.includes("name=tools")).join("\n"), /picked:/);
+});
+
+test("dispatch.sh holds an item whose board or item it cannot read as unread, not unset", () => {
+	for (const [what, p] of [
+		["a project it cannot see", { projects: [null, BOARD] }],
+		["a board whose fields it cannot read", { projects: [{ ...BOARD, unread: true }] }],
+		["an item of a project it cannot see", { projects: [BOARD], items: { "12": { hidden: "Now" } } }],
+		["more items than were listed", { projects: [BOARD], more: true }],
+	] as const) {
+		const o = org();
+		o.priority({ field: false, ...(p as object) });
+		o.set({ plan: ["Snapshot (#12)"] });
+		const r = o.run();
+		assert.equal(r.code, 0, `${what}: ${r.err}`);
+		assert.match(r.out + r.err, /could not read the Priority of #12: /, what);
+		assert.deepEqual(o.started(), [], what);
+		assert.deepEqual(o.inbox(), [], what);
+	}
+	// A Priority the issue itself has needs no board.
+	const o = org();
+	o.priority({ projects: [null], own: { "12": "Low" } });
+	o.set({ plan: ["Snapshot (#12)"] });
+	o.run();
+	assert.deepEqual(o.started(), ["spec12-owner"]);
+});
+
+test("dispatch.sh's card covers a repo with only the project field, and names the board an answer is set on", () => {
+	const o = org();
+	o.sweep({ projects: [{ id: "P_3", number: 3, priority: VALUES }], issues: [
+		{ n: 2, title: "Two", items: { P_3: null } },
+		{ n: 3, items: { P_3: "Now" } },
+		{ n: 4, parent: 3, parentItems: { P_3: "Now" } },
+		{ n: 5, title: "Five", parent: 2, items: { P_5: "Now" }, parentItems: { P_3: null } },
+		{ n: 6, items: { hidden: "Now" } },
+	] });
+	o.at("2026-12-22T10:00:00");
+	const r = o.run();
+	assert.equal(r.code, 0, r.err);
+	const data = JSON.parse(fs.readFileSync(o.card, "utf8"));
+	assert.equal(data.field.project, "P_3");
+	assert.equal(data.field.id, "F_P_3");
+	assert.deepEqual(data.field.options.map((v: { id: string }) => v.id), ["O_Now", "O_Soon", "O_Someday"]);
+	assert.deepEqual(data.issues.map((i: { number: number }) => i.number), [2, 5], "#6 is unread, not unset");
+	assert.ok(o.herdr().some((c) => c.includes("The repo's Priority values: Now, Soon, Someday.")));
 });
 
 const P3 = [{ id: "P_3", number: 3 }, { id: "P_5", number: 5 }];

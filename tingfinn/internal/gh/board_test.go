@@ -141,3 +141,32 @@ func TestPriorityBoardProjectField(t *testing.T) {
 		t.Errorf("query does not ask for the project field: %s", f.calls[1])
 	}
 }
+
+// Every issue says whether its repo has a Priority field, on issues or on the
+// project; a sub-issue off the board keeps its issue field's Priority.
+func TestPriorityBoardNamesThePriorityField(t *testing.T) {
+	item := `{"content":{"number":1,"title":"Spec","state":"OPEN","repository":{"nameWithOwner":"o/r"},` +
+		`"subIssues":{"nodes":[{"number":2,"title":"Sub","state":"OPEN","issueFieldValues":{"nodes":[{"name":"Low","field":{"name":"Priority"}}]}}]}}}`
+	for name, c := range map[string]struct {
+		issue, project string
+		want           bool
+	}{
+		"neither": {`[{}]`, `[{"name":"Status"}]`, false},
+		"issue":   {`[{"name":"Priority"}]`, `[]`, true},
+		"project": {`[]`, `[{"name":"Priority"}]`, true},
+	} {
+		page := `{"data":{"repository":{"issueFields":{"nodes":` + c.issue + `},"projectV2":{"fields":{"nodes":` + c.project +
+			`},"items":{"pageInfo":{"hasNextPage":false},"nodes":[` + item + `]}}}}}`
+		f := &byQuery{out: [][2]string{{"projectsV2(", projectsJSON}, {"projectV2(number", page}}}
+		got, err := New(f, "o/r").PriorityBoard(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 2 || got[0].PriorityField != c.want || got[1].PriorityField != c.want || got[1].Priority != "Low" {
+			t.Errorf("%s: %+v", name, got)
+		}
+		if strings.Contains(f.calls[1], "field(name:") {
+			t.Errorf("a project is asked for its fields: %s", f.calls[1])
+		}
+	}
+}
