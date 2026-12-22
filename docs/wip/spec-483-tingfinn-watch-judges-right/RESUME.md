@@ -9,11 +9,11 @@
 
 - Done: #477
 - Done: #428
-- Blocked: #457 with #489, one ticket branch (until PR #471 merges; then merge `origin/main` in first)
+- In progress: #457 with #489 (branch `457-park-a-session`; design in the comment on #457)
 
 ## Next step
 
-Build #457 with #489 once PR #471 has merged (herr-nilsson is asked to say when). Draft PR: #528.
+Land #457 with #489, then verify gate, PR body, CI, ready gate. Draft PR: #528.
 
 ## Open decisions
 
