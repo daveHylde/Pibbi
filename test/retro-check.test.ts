@@ -210,6 +210,22 @@ test("given a repeated problem, when it is recorded, then one run starts at once
 	assert.equal(b.calls().length, 2);
 });
 
+test("no stats file yet is no friction", () => {
+	const b = box();
+	b.at(65);
+	assert.equal(b.check(), "none");
+});
+
+test("with no settings file, the models run on pi's own provider", () => {
+	const b = box();
+	fs.rmSync(path.join(b.T, "agent", "settings.json"));
+	twice(b);
+	b.at(3);
+	b.reply({ none: true, why: "ordinary" });
+	assert.equal(b.retro().code, 0);
+	assert.equal(b.calls()[0][0], "--model");
+});
+
 test("the proposer is Sonnet and the challenger Opus, on the active profile's provider, without write tools or the pane, the friction fenced as data", () => {
 	const b = box();
 	b.record({ ...BROKEN, error: "error: cannot lock /home/david/x for naia@example.com token=ghp_abcdef123 Command exited with code 1" });
