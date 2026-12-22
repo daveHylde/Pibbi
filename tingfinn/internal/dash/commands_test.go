@@ -247,6 +247,7 @@ func TestUpcomingDropFindsEntriesWrittenBeforeWhat(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.refused(`"old with issue" is already on upcoming`, "upcoming", "add", "--what", "x", "--issue", "7")
+	b.refused(`"old bare" is already on upcoming`, "upcoming", "add", "--what", "old bare")
 	b.refused("no item on upcoming matches", "upcoming", "drop", "--what", "nothing")
 	b.refused("no item on upcoming matches", "upcoming", "drop", "--what", "leftover")
 	b.ok("upcoming", "drop", "--what", "old bare")
