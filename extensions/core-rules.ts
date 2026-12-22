@@ -107,7 +107,7 @@ export const CORE_RULES: CoreRule[] = [
 		title: "Route all user input through the ask-user tool",
 		markers: ["put anything that needs the user's input", "in the ask-user tool, batched into one call"],
 		body: [
-			"Put everything needing the user's input (decisions, approvals, reviews, closing offers) in one batched ask-user call, never in prose; only a final reply's ➜ line is exempt.",
+			"Put everything needing the user's input (questions, decisions, approvals, reviews, closing offers) in one batched ask-user call, never in prose; only a final reply's ➜ line is exempt.",
 			"Head cards `Q<n>`, not titles; question holds its full body; recommended first as `(Recommended)`; each self-contained (the approved content, not a reference to it).",
 			"Lists, plans, diffs: in option previews, one item per line (multi-select ones in the message above, named by the question); else the message carries nothing required, may be empty. Past 12 questions, call again, numbering on, dropping none.",
 			"A card closed unanswered is neither yes nor no: record no decision, do nothing needing the answer, do other work, reopen it when you would otherwise stop. What the user then writes comes first; re-ask only what is still open. Closed twice in a row: never reopen it unasked; list it as open (prose allowed) and mail `waiting:` if you report to herr-nilsson.",
