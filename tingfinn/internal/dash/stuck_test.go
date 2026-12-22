@@ -120,7 +120,7 @@ func TestASessionWaitingOnItsOwnWorkOrLegitimatelyIsNotRaised(t *testing.T) {
 		"needs-human":   pr(gh.OpenPR{Labels: []string{"needs-human"}}),
 		"on the train": func(o *org) {
 			pr(gh.OpenPR{})(o)
-			o.m.ov.train = &nilsson.Train{Queue: []nilsson.Car{{PR: 42}}}
+			o.m.ov.train = &nilsson.Train{Running: true, Queue: []nilsson.Car{{PR: 42}}}
 		},
 		"the gate held it": func(o *org) {
 			pr(gh.OpenPR{})(o)
@@ -163,6 +163,15 @@ func TestAnIdleSessionWithAnOpenPRIsRaised(t *testing.T) {
 	o.quiet(0, "just idle")
 	o.quiet(9*time.Minute, "within the limit")
 	o.tells(time.Minute, `idle spec7-owner in tab "#7 thing": for 10 min with PR #42 open (CI ✗)`)
+}
+
+func TestAPRLeftInAStoppedTrainsQueueDoesNotCountAsWaiting(t *testing.T) {
+	o := newOrg(t)
+	o.round.Sessions = []sessions.Session{worker("idle", o.now)}
+	o.m.ov.prs = []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x"}}
+	o.m.ov.train = &nilsson.Train{Queue: []nilsson.Car{{PR: 42}}}
+	o.quiet(0, "just idle")
+	o.tells(10*time.Minute, `idle spec7-owner in tab "#7 thing": for 10 min with PR #42 open (ready)`)
 }
 
 func TestAnUnansweredDecideIsRaised(t *testing.T) {

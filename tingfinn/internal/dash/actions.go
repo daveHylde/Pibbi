@@ -12,6 +12,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
@@ -198,6 +199,9 @@ func rowRef(r ovRow) string {
 		what += " on " + r.machine
 	}
 	shown := strings.Join(r.lines, " ")
+	if r.from > 0 {
+		shown = ansi.TruncateLeft(ansi.Strip(shown), r.from, "")
+	}
 	if r.wait != nil {
 		shown = r.wait.Text() // the table cuts it
 	}

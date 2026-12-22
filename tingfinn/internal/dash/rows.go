@@ -1,9 +1,11 @@
 package dash
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -43,6 +45,9 @@ type ovState struct {
 	train      *nilsson.Train
 	trainErr   string
 	trainStamp string
+	holds      []nilsson.Hold // herr-nilsson's standing orders' hold lines
+	holdsErr   string
+	holdsStamp string
 
 	capLine, capErr  string // capacity.sh's line, or why it failed
 	capHold, busyCap bool
@@ -51,16 +56,17 @@ type ovState struct {
 	others     map[string][]nilsson.Tab // by machine label: tabs in other workspaces, read when a waiting row's tab is not in tabs
 	othersOld  map[string]bool          // others read before the decisions file last changed: a tab not in them may still be live
 	herdrErr   map[string]string        // by machine label; "machines" = the machine list
-	remoteRead bool                     // the machine list was read once
 	prs        []gh.OpenPR
 	prsErr     string
-	prsRead    bool     // the open PRs were read once
-	runs       []gh.Run // the newest workflow runs; nil until read
+	prsRead    bool        // the open PRs were read once
+	merged     []time.Time // when the last merged PRs merged
+	runs       []gh.Run    // the newest workflow runs; nil until read
 	runsErr    string
 	board      []forge.Issue // the priority board; nil until read
 	boardErr   string
 	triage     []gh.TriageIssue
 	slowAt     time.Time // last GitHub/remote load started
+	remoteRead bool      // the machine list was read once
 
 	ticks                         int
 	busyLocal, busyRemote, busyGH bool
@@ -82,6 +88,7 @@ type ovRow struct {
 	issue   int              // issue row
 	wait    *nilsson.Waiting // waiting-on-you row
 	head    bool             // a section header
+	from    int              // the row starts at this column; left of it is another card's line
 	mark    glyph            // a waiting row's urgency, first on its line; the selection keeps its colour
 }
 
@@ -108,6 +115,14 @@ func (m *Model) ovFiles(force bool) bool {
 			} else {
 				m.ov.doc = &d
 			}
+		}
+	}
+	if p := nilsson.OrdersPath(m.ov.decisions); force || nilsson.Stamp(p) != m.ov.holdsStamp {
+		m.ov.holdsStamp, changed = nilsson.Stamp(p), true
+		holds, err := nilsson.LoadHolds(p)
+		m.ov.holds, m.ov.holdsErr = holds, ""
+		if err != nil {
+			m.ov.holdsErr = oneLine(err.Error())
 		}
 	}
 	if s := nilsson.Stamp(m.ov.trainPath); force || s != m.ov.trainStamp || m.ov.train != nil && m.ov.train.Running {
@@ -208,7 +223,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 		cmds = append(cmds, func() tea.Msg {
 			cx, cancel := ctx()
 			defer cancel()
-			prs, err := c.OpenPRs(cx)
+			prs, merged, err := c.OpenPRs(cx)
 			tri, terr := c.TriageIssues(cx)
 			runs, rerr := c.WorkflowRuns(cx)
 			var board []forge.Issue
@@ -228,7 +243,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 				if err != nil {
 					m.ov.prsErr = oneLine(err.Error())
 				} else {
-					m.ov.prs, m.ov.prsRead = prs, true
+					m.ov.prs, m.ov.prsRead, m.ov.merged = prs, true, merged
 				}
 				if terr == nil {
 					m.ov.triage = tri
@@ -324,55 +339,86 @@ func (m *Model) ovSetErr(key string, err error) {
 	m.ov.herdrErr[key] = oneLine(err.Error())
 }
 
-// prOwner names who holds open PR n on the board files, in the merge train's
-// order (as ownerTeller): the sessions file's kid listing it, its owners entry,
-// an adopted session listing it, herr-nilsson by name in owners; then a
-// waiting item about it, or the merge train when it is queued. "" when nobody
-// does: the PR dangles.
-func (m *Model) prOwner(n int, queued, held bool) string {
+// finished reports whether session k is over: its work done or its agent gone.
+func finished(k nilsson.Kid) bool { return k.State == "done" || k.State == "gone" }
+
+// prSession names the session (or herr-nilsson) that owns open PR p on the
+// board files, finished or not: the sessions file's kid listing it, its owners
+// entry, an adopted session listing it, the session of its branch, of the issue
+// it closes or its branch names, or, for a session with no PR yet, of the issue
+// its title names; else herr-nilsson by name in owners. "" when none does.
+func (m *Model) prSession(p gh.OpenPR, ps *prSet) string {
 	d := m.ov.doc
 	if d == nil {
 		return ""
 	}
-	kid := func(adopted bool) string {
+	kid := func(match func(nilsson.Kid) bool) string { // an unfinished one first
+		over := ""
 		for _, k := range d.Kids {
-			if k.Adopted == adopted && k.PR == n && k.Name != "" {
+			if k.Name == "" || !match(k) {
+				continue
+			}
+			if !finished(k) {
 				return k.Name
 			}
+			over = cmp.Or(over, k.Name)
 		}
-		return ""
+		return over
 	}
-	o := d.Owners[n]
-	for _, who := range []string{kid(false), o, kid(true)} {
+	o := d.Owners[p.Number]
+	for _, who := range []string{
+		kid(func(k nilsson.Kid) bool { return !k.Adopted && k.PR == p.Number }),
+		o,
+		kid(func(k nilsson.Kid) bool { return k.Adopted && k.PR == p.Number }),
+		// Also a session with another PR on its entry: it may have more, stacked drafts say.
+		kid(func(k nilsson.Kid) bool { return k.Branch != "" && k.Branch == p.HeadRefName }),
+		kid(func(k nilsson.Kid) bool { return worksOn(p, k.Issue) }),
+		kid(func(k nilsson.Kid) bool {
+			return k.PR == 0 && ps.forBranch(k.Branch) == 0 && ps.forIssue(k.Issue) == p.Number &&
+				!slices.ContainsFunc(ps.prs, func(q gh.OpenPR) bool { return worksOn(q, k.Issue) })
+		}),
+	} {
 		if who != "" && who != "herr-nilsson" {
 			return who
 		}
 	}
-	if o != "" {
-		return o
+	return o
+}
+
+// prOwner names who has open PR p: its session, else a waiting item about it,
+// the user's verification, or the merge train when it is queued. "" when
+// nobody does: the PR dangles.
+func (m *Model) prOwner(p gh.OpenPR, ps *prSet) string {
+	d := m.ov.doc
+	if d == nil {
+		return ""
+	}
+	if who := m.prSession(p, ps); who != "" {
+		return who
 	}
 	for _, w := range d.Waiting {
-		if w.PR == n {
+		if w.PR == p.Number {
 			return "waiting on you"
 		}
 	}
-	if held {
+	switch {
+	case p.HasLabel(gh.NeedsHuman) || p.VerifyIssue != 0:
 		return "verification"
-	}
-	if queued {
+	case ps.queued[p.Number]:
 		return "merge train"
 	}
 	return ""
 }
 
-// onTrain reports whether PR n is in the merge train's queue, running or not.
-func (m *Model) onTrain(n int) bool {
+// onTrain reports whether PR p is in the merge train's queue. A stopped train's
+// queue is as it was left: a PR whose auto-merge went off since is not in it.
+func (m *Model) onTrain(p gh.OpenPR) bool {
 	t := m.ov.train
-	if t == nil {
+	if t == nil || !t.Running && !p.AutoMerge {
 		return false
 	}
 	for _, c := range t.Queue {
-		if c.PR == n {
+		if c.PR == p.Number {
 			return true
 		}
 	}
@@ -465,11 +511,14 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		}
 	}
 
+	ps := m.prSet()
+	act := m.activity(d, ps)
+
 	// 0. Capacity; on the screen, the dashboard
 	if snap {
 		m.capacityRows(b)
 	} else {
-		m.dashRows(b)
+		m.dashRows(b, ps, act)
 	}
 
 	// 1. Merge mode
@@ -491,7 +540,6 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 
 	// 2. Waiting on you: the decisions file's items, top first, then what herdr shows
 	// live that it has not listed yet (blocked agents, open wizard tabs).
-	ps := m.prSet()
 	m.waitingRows(b, d, ps, snap)
 
 	// Incidents: problems herr-nilsson has not solved.
@@ -501,7 +549,6 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 	// waits on; on the screen, Off board ends it with the sessions and PRs tied
 	// to no board issue. The snapshot adds Current activity and Upcoming (the
 	// plan steps and the PRs no tab has) for herr-nilsson.
-	act := m.activity(d, ps)
 	m.boardRows(b, d, ps, append([]actLine(nil), act...), snap)
 	if snap {
 		up := &ovBuilder{w: w, notReady: m.notReady}
@@ -529,7 +576,7 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		for _, p := range m.ov.prs {
 			queued := ps.queued[p.Number]
 			g, states := prGlyph(p, queued), prStates(p, queued)
-			switch owner := m.prOwner(p.Number, queued, p.HasLabel(gh.NeedsHuman)); {
+			switch owner := m.prOwner(p, ps); {
 			case d == nil:
 			case owner == "":
 				g, states = glyph{"!", errSt}, append([]string{"dangling: no owner"}, states...)
@@ -675,7 +722,7 @@ func (m *Model) offTrainRows(b *ovBuilder) {
 		why = "queued, not in the train's queue"
 	}
 	for _, p := range m.ov.prs {
-		if p.AutoMerge && !m.onTrain(p.Number) {
+		if p.AutoMerge && !m.onTrain(p) {
 			b.item(ovRow{key: fmt.Sprintf("auto:%d", p.Number), pr: p.Number, queued: true},
 				fmt.Sprintf("#%d %s · %s", p.Number, p.Title, why))
 		}

@@ -60,7 +60,7 @@ func (f *fakeHerdr) has(prefix string) bool {
 
 const (
 	openPRsJSON = `{"data":{"repository":{"pullRequests":{"nodes":[` +
-		`{"number":42,"title":"Add feature","author":{"login":"erin"},"mergeStateStatus":"BEHIND","autoMergeRequest":{"enabledAt":"x"},"reviewDecision":"APPROVED","commits":{"nodes":[]},"reviewThreads":{"nodes":[]}},` +
+		`{"number":42,"title":"Add feature","author":{"login":"erin"},"mergeStateStatus":"BEHIND","autoMergeRequest":{"enabledAt":"2026-12-19T20:00:00Z"},"reviewDecision":"APPROVED","commits":{"nodes":[]},"reviewThreads":{"nodes":[]}},` +
 		`{"number":43,"title":"Fix bug","author":{"login":"bob"},"mergeStateStatus":"BLOCKED","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]},"reviewThreads":{"nodes":[{"isResolved":false}]}},` +
 		`{"number":44,"title":"Orphan","author":{"login":"carl"},"mergeStateStatus":"CLEAN","commits":{"nodes":[]},"reviewThreads":{"nodes":[]}}]}}}}`
 	// The priority board: project 3, linked to o/r.
@@ -136,13 +136,13 @@ func TestDashSections(t *testing.T) {
 	s := screenText(m)
 	for _, want := range []string{
 		"ACTIONS  ●1", "● 3m ", " CI #42",
-		"MERGE TRAIN  ● running", "■ safe-only · queues low-risk only", "⇶ 1 queued · next #42", "✔ merged #40 · now",
+		"PULL REQUESTS 3  ● train · safe-only", "⇶1  ◐0  ✘1  ⏸0  ✔0 today", "1 #42 Add feature  queued  an update from main", "! #44 Orphan       ready   needs an owner", "  #43 Fix bug      fix     failed CI",
 		"▶ Waiting on you · 1", "  approve the schema  [2] kid-a #5",
 		"Priority board     progress  session      PR",
 		"High · 1", "▶ #5 Overview tab  ●○○ 1/3  ● kid-a [2]  #43 CI ✗  with you: approve the",
 		"Medium · 1", "  #8 Docs pass\n",
 		"No priority · 1", "  #10 Someday",
-		"Off board · 4   PR          tab", "· Add feature   #42 queued  —       erin · owner merge train",
+		"Off board · 2   PR  tab",
 		"Needs triage · herr-nilsson puts these to you", "#9 Untriaged thing",
 	} {
 		if !strings.Contains(s, want) {
@@ -218,7 +218,7 @@ func TestDashActions(t *testing.T) {
 	}
 
 	// A row with no session tab: Enter does nothing, no browser.
-	selectRow(t, m, "#42 queued")
+	selectRow(t, m, "#42 Add feature")
 	m.setStatus("", false)
 	key(t, m, "enter")
 	key(t, m, "l")
@@ -283,7 +283,7 @@ func TestDashWithoutNilsson(t *testing.T) {
 	if strings.Contains(s, "Waiting on you") {
 		t.Errorf("nilsson section without its file:\n%s", s)
 	}
-	for _, want := range []string{"Priority board", "board: no open project linked to o/r", "ACTIONS  ✔ quiet", "MERGE TRAIN  ○ never run"} {
+	for _, want := range []string{"Priority board", "board: no open project linked to o/r", "ACTIONS  ✔ quiet", "PULL REQUESTS 0  ○ no train yet"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -429,7 +429,7 @@ func TestDashEnqueueRunsTheGate(t *testing.T) {
 // listing it (into its inbox when claimed), else herr-nilsson.
 func TestDashDequeueTellsTheOwner(t *testing.T) {
 	m, f, h := overviewTest(t)
-	selectRow(t, m, "#42 queued")
+	selectRow(t, m, "#42 Add feature")
 	key(t, m, "x")
 	key(t, m, "y")
 	if f.called("pr merge 42 --disable-auto") != 1 || !h.has("agent prompt herr-nilsson-r user: pulled #42 off the train (auto-merge off); it is back with you") {
@@ -438,7 +438,7 @@ func TestDashDequeueTellsTheOwner(t *testing.T) {
 
 	m.ov.doc.Owners = map[int]string{42: "worker-b"}
 	m.ovRebuild()
-	selectRow(t, m, "#42 queued")
+	selectRow(t, m, "#42 Add feature")
 	key(t, m, "x")
 	key(t, m, "y")
 	if !h.has("agent prompt worker-b user: pulled #42") {
@@ -448,7 +448,7 @@ func TestDashDequeueTellsTheOwner(t *testing.T) {
 	m.ov.doc.Owners = nil
 	m.ov.doc.Kids[2].PR = 42 // stray-fix, adopted
 	m.ovRebuild()
-	selectRow(t, m, "#42 queued")
+	selectRow(t, m, "#42 Add feature")
 	key(t, m, "x")
 	key(t, m, "y")
 	if !h.has("agent prompt stray-fix user: pulled #42") {
@@ -458,7 +458,7 @@ func TestDashDequeueTellsTheOwner(t *testing.T) {
 	box := claimBox(t, "kid-a")
 	m.ov.doc.Kids[0].PR = 42
 	m.ovRebuild()
-	selectRow(t, m, "#42 queued")
+	selectRow(t, m, "#42 Add feature")
 	key(t, m, "x")
 	key(t, m, "y")
 	inboxHolds(t, box, "user: pulled #42 off the train (auto-merge off); it is back with you")
@@ -472,12 +472,12 @@ func TestDashAutoMergeOffTrain(t *testing.T) {
 	m.ovFiles(true)
 	m.ovRebuild()
 	s := screenText(m)
-	for _, want := range []string{"○ never run", "⚠ #42 queued, train not running"} {
+	for _, want := range []string{"○ no train yet", "the train: it is not running"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("train card missing %q:\n%s", want, s)
 		}
 	}
-	selectRow(t, m, "#42 queued")
+	selectRow(t, m, "#42 Add feature")
 	key(t, m, "x")
 	if !confirming(m) {
 		t.Error("dequeue not offered on a PR queued off the train")
@@ -492,7 +492,7 @@ func TestDashStoppedTrainStillMarks(t *testing.T) {
 	}
 	m.ovFiles(true)
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "■ stopped") || !strings.Contains(s, "#42 queued") {
+	if s := screenText(m); !strings.Contains(s, "■ train stopped") || !strings.Contains(s, "1 #42 Add feature") {
 		t.Errorf("stopped train lost its marks:\n%s", s)
 	}
 }
@@ -505,7 +505,7 @@ func TestDashScrollReachesBothEnds(t *testing.T) {
 		t.Errorf("last row not in view:\n%s", s)
 	}
 	m.cur = m.selectable(0, 1)
-	if s := screenText(m); !strings.Contains(s, "■ safe-only") {
+	if s := screenText(m); !strings.Contains(s, "● train · safe-only") {
 		t.Errorf("merge mode not in view at the first row:\n%s", s)
 	}
 }
@@ -707,7 +707,7 @@ func TestDashMessageInboxes(t *testing.T) {
 	key(t, m, "ctrl+s")
 	m.ov.doc.Kids[0].PR = 42
 	m.ovRebuild()
-	selectRow(t, m, "#42 queued")
+	selectRow(t, m, "#42 Add feature")
 	key(t, m, "x")
 	key(t, m, "y")
 	if h.has("agent prompt") {
@@ -724,23 +724,23 @@ func TestDashMessageInboxes(t *testing.T) {
 func TestDashDanglingPRs(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	s := screenText(m)
-	for _, want := range []string{"! Orphan", "carl · dangling: no owner", "● kid-a [2]  #43 CI ✗", "erin · owner merge train"} {
+	for _, want := range []string{"! #44 Orphan       ready   needs an owner", "● kid-a [2]  #43 CI ✗"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
 	}
 	m.ov.doc.Owners = map[int]string{44: "spec7-owner"}
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "carl · owner spec7-owner") {
+	if s := screenText(m); strings.Contains(s, "! #44") || !strings.Contains(s, "#44 Orphan       ready   the ready gate: safe-only") {
 		t.Errorf("owners entry not shown:\n%s", s)
 	}
 	// The merge train's order: the owners entry comes before an adopted session listing the PR.
 	m.ov.doc.Kids[2].PR = 44 // stray-fix, adopted
-	if got := m.prOwner(44, false, false); got != "spec7-owner" {
+	if got := m.prOwner(gh.OpenPR{Number: 44}, m.prSet()); got != "spec7-owner" {
 		t.Errorf("owner = %q, want the owners entry before the adopted session", got)
 	}
 	m.ov.doc.Owners = nil
-	if got := m.prOwner(44, false, false); got != "stray-fix" {
+	if got := m.prOwner(gh.OpenPR{Number: 44}, m.prSet()); got != "stray-fix" {
 		t.Errorf("owner = %q, want the adopted session", got)
 	}
 	// A session's PR sits on the session's line, not left over.
@@ -751,7 +751,7 @@ func TestDashDanglingPRs(t *testing.T) {
 	m.ov.doc.Kids[2].PR = 0
 	m.ov.doc.Waiting = append(m.ov.doc.Waiting, nilsson.Waiting{Tab: "herr-nilsson-r", What: "close #44?", PR: 44})
 	m.ovRebuild()
-	if s := screenText(m); !strings.Contains(s, "carl · owner waiting on you") {
+	if s := screenText(m); !strings.Contains(s, "  #44 Orphan       ready   the ready gate: safe-only") {
 		t.Errorf("waiting item does not own its PR:\n%s", s)
 	}
 	m.ov.doc = nil
@@ -766,7 +766,7 @@ func TestDashDanglingPRs(t *testing.T) {
 // A spec session herr-nilsson started is on the board as a kid, so it never dangles.
 func TestDashSpecSessionRow(t *testing.T) {
 	m, _, _ := overviewTest(t)
-	if s := screenText(m); !strings.Contains(s, "? Search        —           no tab  grill-search · spec: Search") {
+	if s := screenText(m); !strings.Contains(s, "? Search        —  no tab  grill-search · spec: Search") {
 		t.Errorf("spec session row missing:\n%s", s)
 	}
 }
@@ -793,7 +793,7 @@ func TestDashReadsDecisionsAndSessionsFiles(t *testing.T) {
 	for _, want := range []string{
 		"  approve the schema  [2] kid-a",                                      // waiting, from the decisions file
 		"▶ #5 Overview tab  ●○○ 1/3  ● kid-a [2]  #43 CI ✗  with you: approve", // a kid, from the sessions file, on its board issue
-		"? Hotfix login  —           no tab  stray-fix",                        // an adopted kid, from the decisions file
+		"? Hotfix login  —  no tab  stray-fix",                                 // an adopted kid, from the decisions file
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("board missing %q:\n%s", want, s)
@@ -829,7 +829,7 @@ func TestDashMissingBoardFileIsEmpty(t *testing.T) {
 			if !strings.Contains(s, c.want) || strings.Contains(s, c.gone) {
 				t.Errorf("want %q without %q:\n%s", c.want, c.gone, s)
 			}
-			for _, bad := range []string{"✘", "no such file", "waiting for"} {
+			for _, bad := range []string{"✘ ", "no such file", "waiting for"} {
 				if strings.Contains(s, bad) {
 					t.Errorf("missing file shows %q:\n%s", bad, s)
 				}
@@ -1077,8 +1077,7 @@ func TestDashCapacityLine(t *testing.T) {
 	}
 	hold = true
 	drive(t, m, m.ovLoad(false, true))
-	if r := ansi.Strip(strings.Join(m.rows[0].lines, "\n")); m.rows[0].key != "dash" ||
-		!strings.Contains(r, "CAPACITY  ▲ hold") || !strings.Contains(r, "heavy ███████ 2/2 +1") || !strings.Contains(r, "hold (heavy line)") {
+	if r := screenText(m); !strings.Contains(r, "CAPACITY  ▲ hold") || !strings.Contains(r, "heavy ███████ 2/2 +1") || !strings.Contains(r, "hold (heavy line)") {
 		t.Errorf("first row = %s, want the hold card", r)
 	}
 	m2 := New(m.c, "o/r", m.ov.decisions, m.ov.sessions)
@@ -1124,7 +1123,7 @@ func TestDashNeedsHumanHeldForVerification(t *testing.T) {
 		gh.OpenPR{Number: 51, Title: "Queued look", Author: "ann", AutoMerge: true, Labels: []string{"needs-human"}})
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 80})
 	s := screenText(m)
-	for _, want := range []string{"· Dark mode     #50 held for verify  —       ann · owner verification", "· Queued look   #51 held for verify  —       ann · owner verification"} {
+	for _, want := range []string{"#50 Dark mode    review  you to verify it", "#51 Queued look  queued  the train: not in its queue"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
@@ -1133,7 +1132,7 @@ func TestDashNeedsHumanHeldForVerification(t *testing.T) {
 
 func TestOpenPRsReadsLabels(t *testing.T) {
 	f := &fakeRunner{canned: map[string]string{"api graphql": `{"data":{"repository":{"pullRequests":{"nodes":[{"number":7,"title":"x","author":{"login":"a"},"mergeStateStatus":"CLEAN","commits":{"nodes":[]},"reviewThreads":{"nodes":[]},"labels":{"nodes":[{"name":"needs-human"}]}}]}}}}`}}
-	prs, err := gh.New(f, "o/r").OpenPRs(context.Background())
+	prs, _, err := gh.New(f, "o/r").OpenPRs(context.Background())
 	if err != nil || len(prs) != 1 || !prs[0].HasLabel("needs-human") || prs[0].HasLabel("ui") {
 		t.Errorf("OpenPRs = %+v, %v", prs, err)
 	}
