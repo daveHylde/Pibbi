@@ -477,3 +477,24 @@ test_only_a_checked_note_stays_fresh() {
   run_train
   [ -n "$(find "$note" -mmin -5)" ] || fail "a checked note went stale"
 }
+
+# The ready gate drops PR 12's note while order.sh reads #9.
+drop_note_mid_check() {
+  sed -i '2i [ "$1 $2 $3" = "pr view 9" ] \&\& rm -f "$T/state/merge-train/o_r/waiting-12"' "$T/bin/gh"
+}
+
+test_does_not_recreate_a_note_dropped_while_it_checked_a_blocked_wait() {
+  waiting
+  drop_note_mid_check
+  run_train
+  noted && fail "recreated the dropped note"
+  [ "$(told)" = 0 ] || fail "told: $(cat "$T/herdr.log")"
+}
+
+test_tells_no_turn_when_the_note_was_dropped_while_it_checked() {
+  waiting
+  view 9 MERGED
+  drop_note_mid_check
+  run_train
+  [ "$(told)" = 0 ] || fail "told: $(cat "$T/herdr.log")"
+}
