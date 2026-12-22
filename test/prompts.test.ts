@@ -144,7 +144,7 @@ test("herr-nilsson is the user's PA and only orchestrator: sessions report strai
 	assert.match(body, /\*\*Sessions\*\* decide what is within their spec/);
 	// Communication follows the org chart, with no level between herr-nilsson and the sessions.
 	assert.match(body, /The only message paths: user ↔ you ↔ sessions; plus user ↔ spec sessions, which the user works in directly\. Code sits beside the chart, not on it/);
-	assert.match(body, /\*\*Only you notify the user\.\*\* Sessions never ask the user or ping them/);
+	assert.match(body, /\*\*Sessions never ask the user or ping them\*\*; tingfinn pings them about Waiting on you/);
 	assert.doesNotMatch(body, /only channel|the one pane they talk to|head of operations|Drive pass|drive:/);
 	// Questions are answered by herr-nilsson's own read-only subagent, never relayed (#292).
 	assert.match(body, /A question \(why, what, status\) is answered by you, never relayed to a session: from the ledger, the board .* else through one read-only subagent of your own, its type yours to pick: Explore for code and state, Diagnoser for why something is broken or slow, Researcher for external docs/);
@@ -226,7 +226,7 @@ test("to-spec, its tickets and retro notes leave Priority unset", () => {
 	assert.match(prompts().get("retro")!.body, /A note gets no other label and no Priority/);
 });
 
-test("herr-nilsson takes the user through their queue one item at a time and alone pings them", () => {
+test("herr-nilsson takes the user through their queue one item at a time and leaves the pinging to tingfinn", () => {
 	const body = HN();
 	assert.match(body, /## One at a time The user.s queue is the board.s \*\*Waiting on you\*\*, the decisions file.s `waiting`: a table in the order you keep, most important first/);
 	assert.match(body, /\*\*Only what they can do now\.\*\* [^\n]*List it only once the tab has that question or prompt open/);
@@ -238,7 +238,7 @@ test("herr-nilsson takes the user through their queue one item at a time and alo
 	assert.match(body, /\*\*Nothing waits\*\* \(the queue is empty\) → offer the user triage in one ask-user card, once each time the queue empties: one question per item, your recommendation first/);
 	assert.match(body, /The items: needs-triage and ready-for-human issues, and stale ready-for-agent ones \(open, held by no session on the board, and on neither `plan` nor the queue\)/);
 	assert.match(body, /`⚑ <n> waiting on you, now: <what>`/);
-	assert.match(body, /only when the queue goes from empty to non-empty or an executive decision is urgent\. Nobody else pings the user/);
+	assert.match(body, /\*\*Never ping the user\*\* \(no `herdr notification show`\): tingfinn does, when an item appears on Waiting on you and again about the top one while it waits, sooner when it is `red`\. Never change herdr.s notification settings\./);
 	assert.match(body, /An answer goes back to the session that raised the item \(`decided: …`\), and the item leaves `waiting` in the same turn/);
 	assert.doesNotMatch(body, /`ask:`|answered:/);
 	assert.match(fs.readFileSync(new URL("../tingfinn/README.md", import.meta.url), "utf8"), /`tab`: the place to act/);
