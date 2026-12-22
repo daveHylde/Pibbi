@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { tmpDir } from "./sandbox.ts";
 import agentSlots, { slotWait, waitOrActivity } from "../extensions/agent-slots.ts";
-import { agentDone, agentTurn, claim, status } from "../scripts/slots.ts";
+import { agentDone, agentTurn, claim, claimSpec, releaseSpec, status } from "../scripts/slots.ts";
 
 const SHARED = (globalThis as any)[Symbol.for("pibbi:agent-slots")];
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -468,3 +468,47 @@ test("every agent definition that limits its extensions loads this one", () => {
 		if (list !== undefined && list !== "true") assert.match(list, /\bagent-slots\b/, file);
 	}
 });
+
+/** The world's checkout is acme/one, where #5 is a spec: it has the open ticket #6. */
+function withSpec(dir: string) {
+	for (const args of [["init", "-q"], ["remote", "add", "origin", "git@github.com:acme/one.git"]])
+		assert.equal(spawnSync("git", args, { cwd: join(dir, "work") }).status, 0);
+	const issue = { title: "", labels: ["ready-for-agent"], createdAt: "2026-01-01T00:00:00Z", priority: null, parent: null, blockedBy: [], started: false };
+	const parent = { repo: "acme/one", number: 5, open: true, labels: ["ready-for-agent"], priority: null };
+	const work = { repo: "acme/one", priorityField: false, issues: [{ ...issue, number: 5 }, { ...issue, number: 6, parent }] };
+	mkdirSync(join(dir, "state", "slots", "order"), { recursive: true });
+	writeFileSync(join(dir, "state", "slots", "order", "acme_one.json"), JSON.stringify({ at: Date.now(), work }));
+}
+
+for (const tool of ["Agent", "verify_gate"]) {
+	test(`${tool}: a child that takes a lent agent slot takes its spec's spec slot too`, async (t) => {
+		const w = world(t, 2);
+		withSpec(w.dir);
+		const parent = w.session({ herdr: "spec5-owner" });
+		await parent.request().promise;
+		assert.equal(status(w.env).spec.used, 0, "a main session needs none");
+		await parent.start("a", tool);
+		const child = w.session({ mode: "child", parent: parent.file, herdr: "spec5-owner" });
+		await child.request().promise;
+		assert.equal(w.used(), 1, "the lent one");
+		assert.equal(status(w.env).spec.used, 1);
+	});
+
+	test(`${tool}: with every spec slot taken, the child of a lending parent waits and holds nothing`, async (t) => {
+		const w = world(t, 1);
+		withSpec(w.dir);
+		assert.equal(claimSpec("acme/one", 9, w.env), undefined);
+		const parent = w.session({ herdr: "spec5-owner" });
+		await parent.request().promise;
+		await parent.start("a", tool);
+		const child = w.session({ mode: "child", parent: parent.file, herdr: "spec5-owner" });
+		const childWait = child.request();
+		await until("the child is in line", () => w.inLine() === 1 && w.used() === 0);
+		await sleep(100);
+		assert.equal(childWait.done, false);
+		releaseSpec("acme/one", 9, w.env);
+		await childWait.promise;
+		assert.equal(w.used(), 1);
+		assert.equal(status(w.env).spec.used, 1);
+	});
+}

@@ -311,3 +311,36 @@ test("claim spec and release spec take the repo and number, or the checkout's or
 		assert.match(r.stderr, /usage: slots\.ts claim\|release spec/, args.join(" "));
 	}
 });
+
+test("a lone ticket the dispatcher started, in a pane named spec<n>-owner, takes no spec slot", (t) => {
+	const w = world(t);
+	w.cache(A, [{ number: 1 }, { number: 2 }, { number: 3, parent: 2 }]);
+	assert.equal(w.waiter(1).turn().next, true);
+	assert.equal(w.waiter(1, { subagent: true }).turn().next, true);
+	w.agent(1);
+	assert.equal(w.used(), 0, "no open tickets, so no spec");
+	assert.equal(w.waiter(2, { cwd: w.checkout(B) }).turn().next, true);
+	assert.equal(w.used(), 0, "its repo was never read, so it cannot be told");
+	assert.equal(w.waiter(2).turn().next, true);
+	assert.equal(w.used(), 1, "a spec: it has an open ticket");
+});
+
+test("with every agent slot taken, a subagent takes no spec slot", (t) => {
+	const w = world(t);
+	w.machine({ agent: 1 });
+	w.cache(A, [{ number: 2 }, { number: 3, parent: 2 }]);
+	w.agent(undefined, w.checkout(A, "tidy-up"));
+	const r = w.run(["agent", "take", "--pid", String(w.process().pid), "--id", "a"], w.pane(2));
+	assert.equal(r.stdout.trim(), "wait 0", r.stderr);
+	assert.equal(w.used(), 0);
+});
+
+test("a subagent waiting for an agent slot holds no spec slot back from the spec that has the agent slot", (t) => {
+	const w = world(t);
+	w.machine({ agent: 1 });
+	w.cache(A, [{ number: 1 }, { number: 2, priority: "Urgent" }, { number: 3, parent: 1 }, { number: 4, parent: 2 }]);
+	w.agent(1);
+	const r = w.run(["agent", "take", "--pid", String(w.process().pid), "--id", "a"], w.pane(2));
+	assert.equal(r.stdout.trim(), "wait 0", r.stderr);
+	assert.equal(w.waiter(1).turn().next, true, "or neither would ever run");
+});
