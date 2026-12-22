@@ -374,9 +374,10 @@ func (m *Model) waitDetail(r ovRow) [][2]string {
 	return out
 }
 
-// waitModal shows one waiting item in full; up and down scroll it, any other
-// key closes it.
+// waitModal shows one waiting item or board line in full; up and down scroll
+// it, any other key closes it.
 type waitModal struct {
+	title string
 	lines [][2]string
 	top   int // the first body line drawn
 }
@@ -416,5 +417,5 @@ func (w *waitModal) view(m *Model) string {
 		foot = fmt.Sprintf("↑↓ lines %d-%d of %d · any other key closes", w.top+1, w.top+rows, len(body))
 		body = body[w.top : w.top+rows]
 	}
-	return titleSt.Render("Waiting on you") + "\n\n" + strings.Join(body, "\n") + "\n\n" + dim.Render(ansi.Truncate(foot, width, "…"))
+	return titleSt.Render(w.title) + "\n\n" + strings.Join(body, "\n") + "\n\n" + dim.Render(ansi.Truncate(foot, width, "…"))
 }
