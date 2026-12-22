@@ -49,9 +49,6 @@ type ovState struct {
 	holdsErr   string
 	holdsStamp string
 
-	capLine, capErr  string // capacity.sh's line, or why it failed
-	capHold, busyCap bool
-
 	slots      *slotStatus // nil until read, or when reading failed
 	order      *workOrder  // the last order read
 	slotsErr   string
@@ -227,7 +224,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 		})
 	}
 	if slow {
-		cmds = append(cmds, m.capacityLoad(), m.slotsLoad())
+		cmds = append(cmds, m.slotsLoad())
 	}
 	if slow && !m.ov.busyGH {
 		m.ov.busyGH = true
@@ -527,7 +524,6 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 
 	// 0. Capacity and slots; on the screen, the dashboard
 	if snap {
-		m.capacityRows(b)
 		m.slotsRows(b)
 	} else {
 		m.dashRows(b, ps, act)
@@ -560,11 +556,11 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 	// 3. The priority board: each open issue with its session, PR and what it
 	// waits on; on the screen, Off board ends it with the sessions and PRs tied
 	// to no board issue. The snapshot adds Current activity and Upcoming (the
-	// plan steps and the PRs no tab has) for herr-nilsson.
+	// PRs no tab has) for herr-nilsson.
 	m.boardRows(b, d, ps, append([]actLine(nil), act...), snap)
 	if snap {
 		up := &ovBuilder{w: w, notReady: m.notReady}
-		if d != nil && (len(d.Upcoming) > 0 || len(d.Plan) > 0) {
+		if d != nil && (len(d.Upcoming) > 0) {
 			up.upcomingRows(d, ps)
 		}
 		m.activityRows(b, act)
@@ -574,7 +570,7 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		}
 	}
 
-	// The snapshot keeps every open PR with its owner and the plan as written.
+	// The snapshot keeps every open PR with its owner.
 	if snap {
 		b.head("Open PRs")
 		switch {
@@ -597,16 +593,6 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 			}
 			b.oneLine(ovRow{key: fmt.Sprintf("pr:%d", p.Number), pr: p.Number, queued: queued}, g,
 				fmt.Sprintf("#%d %s (%s) · %s", p.Number, p.Title, p.Author, strings.Join(states, ", ")))
-		}
-		if d != nil && len(d.Plan) > 0 {
-			b.head("Plan ahead")
-			for i, p := range d.Plan {
-				s := fmt.Sprintf("%d. %s", i+1, p.Item)
-				if len(p.ParallelWith) > 0 {
-					s += " (parallel with " + strings.Join(p.ParallelWith, ", ") + ")"
-				}
-				b.line(fmt.Sprintf("plan:%d", i), s, plain)
-			}
 		}
 	}
 

@@ -191,20 +191,8 @@ func TestWaitingDoneAndMoveKeepWhatTheyDoNotKnow(t *testing.T) {
 	}
 }
 
-func TestPlanUpcomingAdoptedYoursAndSettings(t *testing.T) {
+func TestUpcomingAdoptedYoursAndSettings(t *testing.T) {
 	b := newBoard(t, cmdHerdr{})
-	b.ok("plan", "add", "--item", "Search (#9)", "--short", "Search")
-	b.ok("plan", "add", "--item", "Dashboard (#5, parallel with #9)", "--parallel-with", "Search")
-	b.ok("plan", "add", "--item", "Fix after #5 (#3)", "--at", "1")
-	b.refused("already on plan", "plan", "add", "--item", "Search again (#9)")
-	b.refused("(#<n>)", "plan", "add", "--item", "no issue")
-	b.ok("plan", "move", "--issue", "9", "--to", "1")
-	b.ok("plan", "drop", "--issue", "3")
-	b.refused("no item on plan", "plan", "drop", "--issue", "3")
-	if p := b.doc().Plan; len(p) != 2 || p[0].Item != "Search (#9)" || p[0].Short != "Search" || p[1].ParallelWith[0] != "Search" {
-		t.Fatalf("plan = %+v", p)
-	}
-
 	b.ok("upcoming", "add", "--what", "wizard: stripe", "--issue", "52", "--also", "53", "--short", "Stripe keys",
 		"--waits-for", "#7 merged", "--after", "7:merge", "--gate", "billing window", "--lane", "payments")
 	b.ok("upcoming", "add", "--what", "wizard: dns")
@@ -228,7 +216,7 @@ func TestPlanUpcomingAdoptedYoursAndSettings(t *testing.T) {
 	b.ok("yours", "add", "--label", "shell")
 	b.ok("yours", "drop", "--label", "Notes")
 
-	b.ok("set", "--goal", "ship it", "--merge-mode", "safe-only", "--sessions-max", "5")
+	b.ok("set", "--goal", "ship it", "--merge-mode", "safe-only")
 	b.refused("all, safe-only or none", "set", "--merge-mode", "maybe")
 	b.refused("nothing to set", "set")
 	b.ok("set", "--priority-at", "9:30")
@@ -240,16 +228,18 @@ func TestPlanUpcomingAdoptedYoursAndSettings(t *testing.T) {
 	}
 	d := b.doc()
 	if len(d.Kids) != 0 || len(d.Upcoming) != 0 || strings.Join(d.Yours, ",") != "shell" ||
-		d.Goal != "ship it" || d.MergeMode != (nilsson.MergeMode{Mode: "safe-only", SetAt: "2026-12-22"}) || d.SessionsMax != 5 {
+		d.Goal != "ship it" || d.MergeMode != (nilsson.MergeMode{Mode: "safe-only", SetAt: "2026-12-22"}) {
 		t.Fatalf("doc = %+v", d)
 	}
 }
 
 func TestCommandsRefuseBadInput(t *testing.T) {
 	b := newBoard(t, cmdHerdr{})
-	b.refused("usage", "plan", "shuffle")
-	b.refused("flag provided but not defined", "plan", "add", "--nope")
-	b.refused("unexpected", "plan", "add", "stray")
+	b.refused("usage", "plan", "add", "--item", "a (#1)")
+	b.refused("flag provided but not defined", "set", "--sessions-max", "3")
+	b.refused("usage", "upcoming", "shuffle")
+	b.refused("flag provided but not defined", "upcoming", "add", "--nope")
+	b.refused("unexpected", "upcoming", "add", "stray")
 	if _, err := b.c.Run(context.Background(), []string{"yours", "add", "--label", "x"}); err == nil || !strings.Contains(err.Error(), "--decisions") {
 		t.Fatalf("no --decisions: %v", err)
 	}
@@ -272,7 +262,7 @@ func TestTwoWritersAtOnceBothKeepTheirChanges(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			if err := b.run("plan", "add", "--item", fmt.Sprintf("item (#%d)", i+1)); err != nil {
+			if err := b.run("upcoming", "add", "--what", fmt.Sprintf("item %d", i+1)); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -285,8 +275,8 @@ func TestTwoWritersAtOnceBothKeepTheirChanges(t *testing.T) {
 	}
 	wg.Wait()
 	d := b.doc()
-	if len(d.Plan) != n || d.MergeMode.Mode != "all" {
-		t.Fatalf("plan %d of %d, mode %q", len(d.Plan), n, d.MergeMode.Mode)
+	if len(d.Upcoming) != n || d.MergeMode.Mode != "all" {
+		t.Fatalf("upcoming %d of %d, mode %q", len(d.Upcoming), n, d.MergeMode.Mode)
 	}
 	var raw map[string]any
 	out, _ := os.ReadFile(b.path)
@@ -297,13 +287,11 @@ func TestTwoWritersAtOnceBothKeepTheirChanges(t *testing.T) {
 
 func TestCommandsRefuseWhatTheyCannotRead(t *testing.T) {
 	b := newBoard(t, cmdHerdr{})
-	if err := os.WriteFile(b.path, []byte(`{"version":1,"repo":"o/r","plan":{},"capacity":[]}`), 0o644); err != nil {
+	if err := os.WriteFile(b.path, []byte(`{"version":1,"repo":"o/r","upcoming":{},"plan":{},"capacity":[]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	b.refused("plan:", "plan", "add", "--item", "a (#1)")
-	b.refused("plan:", "plan", "drop", "--issue", "1")
-	b.refused("capacity:", "set", "--sessions-max", "3")
-	b.refused("needs --to", "plan", "move", "--issue", "1")
+	b.refused("upcoming:", "upcoming", "add", "--what", "a")
+	b.refused("upcoming:", "upcoming", "drop", "--issue", "1")
 	b.refused("needs --what", "upcoming", "add")
 	b.refused("--also is an issue number", "upcoming", "add", "--what", "x", "--also", "y")
 	b.refused("needs --name", "adopted", "add")

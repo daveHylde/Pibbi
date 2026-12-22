@@ -79,7 +79,7 @@ func TestAUsageLimitIsWaitedOutAndTheSessionToldOnce(t *testing.T) {
 	for _, pi := range []bool{false, true} {
 		t.Run(fmt.Sprint("pi ", pi), func(t *testing.T) {
 			o := newOrg(t)
-			o.m.ov.doc.Plan = []nilsson.Plan{{Item: "x (#7)"}}
+			readyWork(t, o.m)
 			s := limited(owned("idle", o.now), resetsAt(t, o.now.Add(time.Hour), pi), o.now)
 			s.Unread = o.now
 			o.round.Sessions = []sessions.Session{s}
@@ -365,7 +365,7 @@ func TestARestartedBoardDoesNotCloseATabTwice(t *testing.T) {
 	board := func(at time.Time) (*Model, *fakeHerdr) {
 		m, f, h, now := watchModel(t)
 		*now = at
-		m.ov.decisions, m.ov.doc.Plan, m.ov.doc.Kids[2].PR = decisions, nil, 3999
+		m.ov.decisions, m.ov.doc.Kids[2].PR = decisions, 3999
 		f.canned["pr view 3999 --json state --jq .state"] = "MERGED\n"
 		return m, h
 	}

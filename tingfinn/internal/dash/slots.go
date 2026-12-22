@@ -87,6 +87,24 @@ func (m *Model) places() map[int]place {
 	return out
 }
 
+// readyToStart counts the order's unstarted items while a spec slot and an
+// agent slot are free; known is false while either is not read.
+func (m *Model) readyToStart() (n int, known bool) {
+	s, o := m.ov.slots, m.ov.order
+	if s == nil || o == nil {
+		return 0, false
+	}
+	if s.Spec.Used >= s.Spec.Total || s.Agent.Used >= s.Agent.Total {
+		return 0, true
+	}
+	for _, it := range o.Order {
+		if !it.Started {
+			n++
+		}
+	}
+	return n, true
+}
+
 // withOrdered is board plus the order's issues it has no card for, so that
 // each is listed where the others are.
 func (m *Model) withOrdered(board []forge.Issue) []forge.Issue {

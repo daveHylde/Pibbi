@@ -124,7 +124,6 @@ func TestWatchBoardMarksEveryTabWithItsOwner(t *testing.T) {
 
 func TestWatchMailsEachTransitionOnceAfterItsGrace(t *testing.T) {
 	m, _, h, now := watchModel(t)
-	m.ov.doc.Plan = nil // no stall here
 	drive(t, m, m.watchCmd())
 	if got := mails(h); len(got) != 0 {
 		t.Fatalf("mailed before the grace: %q", got)
@@ -163,7 +162,6 @@ func TestWatchMailsEachTransitionOnceAfterItsGrace(t *testing.T) {
 
 func TestWatchClosesTheTabOfADoneSessionWhosePRMerged(t *testing.T) {
 	m, f, h, now := watchModel(t)
-	m.ov.doc.Plan = nil
 	m.ov.doc.Kids[2].PR = 3999 // spec3068-owner, done
 	f.canned["pr view 3999 --json state --jq .state"] = "MERGED\n"
 	drive(t, m, m.watchCmd())
@@ -187,7 +185,6 @@ func TestWatchClosesTheTabOfADoneSessionWhosePRMerged(t *testing.T) {
 
 func TestWatchMailsADoneTabItCannotClose(t *testing.T) {
 	m, f, h, now := watchModel(t)
-	m.ov.doc.Plan = nil
 	m.ov.doc.Kids[2].PR = 3999
 	f.canned["pr view 3999 --json state --jq .state"] = "MERGED\n"
 	h.fail = "tab close"
@@ -200,7 +197,6 @@ func TestWatchMailsADoneTabItCannotClose(t *testing.T) {
 	}
 	// A done session whose PR did not merge keeps its tab, and herr-nilsson hears of it.
 	m2, f2, h2, now2 := watchModel(t)
-	m2.ov.doc.Plan = nil
 	m2.ov.doc.Kids[2].PR = 3998
 	f2.canned["pr view 3998 --json state --jq .state"] = "CLOSED\n"
 	drive(t, m2, m2.watchCmd())
@@ -217,7 +213,6 @@ func (errRunner) Run(context.Context, ...string) ([]byte, error) { return nil, e
 
 func TestWatchTellsTheOpenTabWhenThePRCannotBeRead(t *testing.T) {
 	m, _, h, now := watchModel(t)
-	m.ov.doc.Plan = nil
 	m.ov.doc.Kids[2].PR = 3999
 	m.c = gh.New(errRunner{}, "o/r")
 	drive(t, m, m.watchCmd())
@@ -232,6 +227,7 @@ func TestWatchRetriesAMailItCouldNotSend(t *testing.T) {
 	m, _, h, now := watchModel(t)
 	h.fail = "agent prompt"
 	m.ov.tabs[""][2].Status = "idle" // #3174, the one working session: a stall too
+	readyWork(t, m)
 	drive(t, m, m.watchCmd())
 	*now = now.Add(11 * time.Minute)
 	drive(t, m, m.watchCmd())
@@ -262,7 +258,6 @@ func TestWatchTellsNoIdleWhileThePRsCannotBeRead(t *testing.T) {
 
 func TestWatchTellsAGoneAgentAsGone(t *testing.T) {
 	m, _, h, now := watchModel(t)
-	m.ov.doc.Plan = nil
 	m.ov.tabs[""] = append(m.ov.tabs[""], nilsson.Tab{ID: "w:t9", Pos: 9, Label: "grill-search"})
 	drive(t, m, m.watchCmd())
 	*now = now.Add(11 * time.Minute)
@@ -274,7 +269,6 @@ func TestWatchTellsAGoneAgentAsGone(t *testing.T) {
 
 func TestWatchTellsATabThatWaitsOnTheUserOutsideWaiting(t *testing.T) {
 	m, _, h, now := watchModel(t)
-	m.ov.doc.Plan = nil
 	m.ov.tabs[""] = append(m.ov.tabs[""], nilsson.Tab{ID: "w:t8", Pos: 8, Label: "stray", Status: "blocked", Agents: []string{"stray"}})
 	drive(t, m, m.watchCmd())
 	*now = now.Add(3 * time.Minute)
@@ -286,7 +280,6 @@ func TestWatchTellsATabThatWaitsOnTheUserOutsideWaiting(t *testing.T) {
 
 func TestWatchLooksAgainAtAnOpenPRAndClosesTheTabOnceItMerged(t *testing.T) {
 	m, f, h, now := watchModel(t)
-	m.ov.doc.Plan = nil
 	m.ov.doc.Kids[2].PR = 3999
 	f.canned["pr view 3999 --json state --jq .state"] = "OPEN\n"
 	drive(t, m, m.watchCmd())
@@ -321,7 +314,6 @@ func TestWatchLooksAgainAtAnOpenPRAndClosesTheTabOnceItMerged(t *testing.T) {
 
 func TestWatchLooksNoMoreAtAClosedPR(t *testing.T) {
 	m, f, _, now := watchModel(t)
-	m.ov.doc.Plan = nil
 	m.ov.doc.Kids[2].PR = 3999
 	f.canned["pr view 3999 --json state --jq .state"] = "CLOSED\n"
 	drive(t, m, m.watchCmd())
@@ -348,7 +340,6 @@ func TestNoSessionIsIdleBeforeThePRsWereRead(t *testing.T) {
 
 func TestWatchClosesARemoteDoneTabAndOneWithoutAKidPR(t *testing.T) {
 	m, f, h, now := watchModel(t)
-	m.ov.doc.Plan = nil
 	m.ov.doc.Kids = append(m.ov.doc.Kids, nilsson.Kid{Name: "spec2481-owner", Machine: "Remote", Tab: "spec #2481 drafts PR #3090", State: "done"})
 	m.ov.doc.Kids[2].Branch = "spec/3068-sops" // spec3068-owner: no pr, its branch's PR
 	m.ov.prs = append(m.ov.prs, gh.OpenPR{Number: 3998, HeadRefName: "spec/3068-sops", Title: "Sops"})
@@ -367,6 +358,7 @@ func TestOnlyASessionWorkingHoldsOffTheStall(t *testing.T) {
 	m.ov.tabs[""][2].Status = "idle" // #3174, the one working session
 	m.ov.tabs[""] = append(m.ov.tabs[""], nilsson.Tab{ID: "w:t8", Pos: 8, Label: "notes", Status: "working", Agents: []string{"mine"}})
 	m.ov.doc.Yours = []string{"notes"}
+	readyWork(t, m)
 	drive(t, m, m.watchCmd())
 	*now = now.Add(11 * time.Minute)
 	drive(t, m, m.watchCmd())
@@ -375,13 +367,22 @@ func TestOnlyASessionWorkingHoldsOffTheStall(t *testing.T) {
 	}
 }
 
+// readyWork gives the board free slots and an order with ready, unstarted work.
+func readyWork(t *testing.T, m *Model) *fakeSlots {
+	t.Helper()
+	f := &fakeSlots{status: statusJSON, order: orderJSON}
+	withSlots(t, m, f)
+	return f
+}
+
 func TestWatchRaisesAStallIncidentOncePerStall(t *testing.T) {
 	m, _, h, now := watchModel(t)
+	f := readyWork(t, m)
 	m.ov.tabs[""][2].Status = "idle" // #3174, the one working session
 	incidents := func() int {
 		n := 0
 		for _, s := range mails(h) {
-			if s == "from tingfinn: incident: stalled: 3 plan items, no session working for 10 min" {
+			if s == "from tingfinn: incident: stalled: 4 items ready in the order, slots free, no session working for 10 min" {
 				n++
 			}
 		}
@@ -404,17 +405,26 @@ func TestWatchRaisesAStallIncidentOncePerStall(t *testing.T) {
 	m.ov.tabs[""][2].Status = "working"
 	drive(t, m, m.watchCmd())
 	m.ov.tabs[""][2].Status = "idle"
+	drive(t, m, m.watchCmd())
 	*now = now.Add(10 * time.Minute)
 	drive(t, m, m.watchCmd())
 	if incidents() != 2 {
 		t.Fatalf("incidents after a second stall = %d", incidents())
 	}
-	// An empty plan is no stall.
-	m.ov.doc.Plan = nil
-	*now = now.Add(30 * time.Minute)
-	drive(t, m, m.watchCmd())
-	if incidents() != 2 {
-		t.Fatal("stalled with nothing on plan")
+	// Full slots, or nothing ready to start, is no stall.
+	for name, s := range map[string][2]string{
+		"spec slots full":   {strings.Replace(statusJSON, `"used":3,"total":8`, `"used":8,"total":8`, 1), orderJSON},
+		"agent slots full":  {strings.Replace(statusJSON, `"used":12,"total":24`, `"used":24,"total":24`, 1), orderJSON},
+		"only started work": {statusJSON, `{"order":[{"number":1,"title":"a","started":true}],"waiting":[{"number":2,"title":"b"}]}`},
+	} {
+		f.status, f.order = s[0], s[1]
+		withSlots(t, m, f)
+		drive(t, m, m.watchCmd())
+		*now = now.Add(30 * time.Minute)
+		drive(t, m, m.watchCmd())
+		if incidents() != 2 {
+			t.Fatalf("stalled with %s", name)
+		}
 	}
 }
 

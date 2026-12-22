@@ -69,7 +69,6 @@ func TestSlotsCard(t *testing.T) {
 	if s := screenText(m); !strings.Contains(s, "SLOTS  checking…") {
 		t.Errorf("no checking card:\n%s", s)
 	}
-	withCapacity(t, m, "heavy 1/2 busy, 0 waiting · cpu psi some avg60 12% · mem avail 30G · usage window 34% · verdict: go", false, nil)
 	f := &fakeSlots{status: statusJSON, order: `{"order":[],"waiting":[]}`}
 	withSlots(t, m, f)
 	s := screenText(m)

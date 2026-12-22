@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -38,14 +39,13 @@ func main() {
 		fs.PrintDefaults()
 	}
 	repo := fs.String("repo", "", "repository as owner/name (default: the current directory's)")
-	decisions := fs.String("decisions", "", "herr-nilsson's decisions file (schema: README.md)")                                                                                                // coverage-ignore: main has no test; dash tests drive both paths through New
-	sessions := fs.String("sessions", "", "the dispatcher's sessions file (schema: README.md)")                                                                                                 // coverage-ignore: main has no test; dash tests drive both paths through New
-	script := fs.String("train", "", "merge-train.sh to run as this board's child, reporting each PR to its owning session, else herr-nilsson (run from the repo's checkout)")                  // coverage-ignore: main has no test
-	dispatch := fs.String("dispatch", "", "herr-nilsson's dispatch.sh to run as this board's child, starting the plan's work (needs --decisions and --sessions; run from the repo's checkout)") // coverage-ignore: main has no test
-	capacity := fs.String("capacity", "", "herr-nilsson's capacity.sh: its line in the snapshot, and its hold in herr-nilsson's digest")                                                        // coverage-ignore: main has no test
-	slots := fs.String("slots", "", "Pibbi's scripts/slots.ts: show the slots and the work order (default: the one of the Pibbi --capacity is in)")                                             // coverage-ignore: main has no test
-	project := fs.Int("project", 0, "the GitHub project number of the priority board (default: the repo's lowest-numbered open linked project)")                                                // coverage-ignore: main has no test
-	remind := fs.Duration("remind", dash.DefaultRemind, "remind the user about the top waiting item this often, a red one every 15m at most; 0 = no reminders")                                 // coverage-ignore: main has no test
+	decisions := fs.String("decisions", "", "herr-nilsson's decisions file (schema: README.md)")                                                                                           // coverage-ignore: main has no test; dash tests drive both paths through New
+	sessions := fs.String("sessions", "", "the dispatcher's sessions file (schema: README.md)")                                                                                            // coverage-ignore: main has no test; dash tests drive both paths through New
+	script := fs.String("train", "", "merge-train.sh to run as this board's child, reporting each PR to its owning session, else herr-nilsson (run from the repo's checkout)")             // coverage-ignore: main has no test
+	dispatch := fs.String("dispatch", "", "herr-nilsson's dispatch.sh to run as this board's child, starting ready work (needs --decisions and --sessions; run from the repo's checkout)") // coverage-ignore: main has no test
+	slots := fs.String("slots", defaultSlots(), "Pibbi's scripts/slots.ts: show the slots and the work order; \"\" for none")                                                              // coverage-ignore: main has no test
+	project := fs.Int("project", 0, "the GitHub project number of the priority board (default: the repo's lowest-numbered open linked project)")                                           // coverage-ignore: main has no test
+	remind := fs.Duration("remind", dash.DefaultRemind, "remind the user about the top waiting item this often, a red one every 15m at most; 0 = no reminders")                            // coverage-ignore: main has no test
 	_ = fs.Parse(args)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -61,8 +61,7 @@ func main() {
 	c := gh.New(gh.ExecRunner{}, name)            // coverage-ignore: main has no test
 	c.Project = *project                          // coverage-ignore: main has no test
 	m := dash.New(c, name, *decisions, *sessions) // coverage-ignore: main has no test; dash tests drive both paths through New
-	m.CapacityScript = *capacity
-	m.SlotsScript = slotsScript(*slots, *capacity) // coverage-ignore: main has no test
+	m.SlotsScript = *slots                        // coverage-ignore: main has no test
 	if snapshot {
 		fmt.Print(m.Snapshot())
 		return
@@ -93,13 +92,10 @@ func main() {
 	}
 }
 
-// slotsScript is --slots, else scripts/slots.ts of the Pibbi that the
-// capacity.sh of --capacity is in (skills/pibbi/herr-nilsson), else none.
-func slotsScript(slots, capacity string) string {
-	if slots != "" || capacity == "" {
-		return slots
-	}
-	return filepath.Join(filepath.Dir(capacity), "../../../scripts/slots.ts")
+// defaultSlots is scripts/slots.ts of the Pibbi this binary was built from (build.sh).
+func defaultSlots() string {
+	_, src, _, _ := runtime.Caller(0)
+	return filepath.Join(filepath.Dir(src), "../scripts/slots.ts")
 }
 
 // runCommand runs one board command, exiting 1 with the reason when it refuses.
