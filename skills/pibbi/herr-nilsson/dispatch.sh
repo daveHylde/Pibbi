@@ -288,7 +288,7 @@ round() {
   if [ -n "$kind" ] && ! (cd "$checkout" && "$capacity" >/dev/null 2>&1); then kind=''; fi
   if [ "$kind" = plan ]; then # the first item with a Priority that no open issue blocks
     item='' prio='{}'
-    for repo in $(jq -r '[.plan[].repo // "."] | unique[]' <<<"$board"); do # "." is this repo
+    for repo in $(jq -r '[.plan[] | .repo // "."] | unique[]' <<<"$board"); do # "." is this repo
       other=$(priorities "$board" "${repo#.}") || continue
       prio=$(jq -c --argjson more "$other" '. + $more' <<<"$prio")
     done

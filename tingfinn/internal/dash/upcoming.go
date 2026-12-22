@@ -17,7 +17,7 @@ var leadRefs = regexp.MustCompile(`^#(\d+)(?:[\s,+/]+#\d+)*(?:\s|$)`)
 
 // planRef is a ticket ref opening a parenthesis, "(#12)" or "(#12, parallel with #14)"; a plan step's last one is
 // its issue, as the dispatcher reads it.
-var planRef = regexp.MustCompile(`\(#(\d+)`)
+var planRef = regexp.MustCompile(`\(#(\d+)( in [\w.-]+/[\w.-]+)?`)
 
 const upcomingLegend = "▶ with you  ○ planned/elsewhere  ◷ your slot"
 
@@ -290,10 +290,10 @@ func (b *ovBuilder) upRoot(d *nilsson.Doc, ps *prSet, n int) (upLine, bool) {
 	return l, false
 }
 
-// planIssue is a plan step's own ticket, as the dispatcher reads it; 0 with none.
+// planIssue is a plan step's own ticket, as the dispatcher reads it; 0 with none, or one of another repo.
 func planIssue(p nilsson.Plan) int {
 	ms := planRef.FindAllStringSubmatch(clean1(p.Item), -1)
-	if ms == nil {
+	if ms == nil || ms[len(ms)-1][2] != "" {
 		return 0
 	}
 	n, _ := strconv.Atoi(ms[len(ms)-1][1])
