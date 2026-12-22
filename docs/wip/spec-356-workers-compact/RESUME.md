@@ -9,7 +9,7 @@ Owner: herdr agent `spec356-owner`, started by the dispatcher for herr-nilsson-p
 - In progress: #356 (implementer started)
 - In progress: #451 (diagnosing the cause, no fix yet)
 - Todo: #432 (after #356)
-- Todo: #458 (needs David: who owns the timers)
+- Out of scope: #458 stays open, David has to be grilled on it (herr-nilsson, 2026-12-22)
 
 ## Decisions
 
@@ -17,4 +17,4 @@ Owner: herdr agent `spec356-owner`, started by the dispatcher for herr-nilsson-p
 
 ## Next
 
-Merge #356, then #432, then #451 and #458 once settled. PRs #471, #476 and #491 may touch the same files: merge main before the gate.
+Merge #356, then #432, then #451 once its cause is known. The PR must not close #458. Keep the nilsson-inbox.ts edit small; merge main in after PRs #476 (#437) and #471 (#463) land, and check #491 too.
