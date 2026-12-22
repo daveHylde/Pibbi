@@ -384,6 +384,9 @@ test("herr-nilsson acts on tingfinn's tab and session problems: asks the user on
 	assert.match(HN("mail"), /`undecided <name> …: "<question>"`: answer its `decide:` now/);
 	assert.match(HN("mail"), /`unread mail for <name> …`: it does not read its inbox/);
 	assert.match(HN("mail"), /`incident: stalled …`: act \(unblock a session, or get a plan item's open blockers worked on: the dispatcher starts no blocked item, nor one without a Priority\) or put it in `waiting`; never leave it/);
+	assert.match(HN("SKILL"), /its `digest since …` \(From tingfinn\)/);
+	assert.match(HN("mail"), /`digest since <time>`, is no board message: .*For each item under `Did not move`, act now .* or record who or what it waits on: `upcoming add … --waits-for\|--after\|--gate`, .*`waiting add` when it is the user's/);
+	assert.match(HN("mail"), /Only what `In short` in SKILL\.md \(You delegate; you decide\) names goes to the user; the rest you settle/);
 	assert.match(HN("mail"), /herdr agent prompt <name> "From herr-nilsson-<repo>: you now report to herr-nilsson-<repo>\. First run <mail> claim <name>, your inbox; mail herr-nilsson only decide:, waiting:, stuck: and done: with <mail> send herr-nilsson-<repo> 'from <name>: …'; decide: is for what herr-nilsson can settle, and a decision that is the user's you open yourself as a card \(ask_user_question\) in your own tab, mailing waiting: first; never notify the user\. When your PR is ready, run <merge-train skill dir>\/ready-gate\.sh <pr> instead of merging/);
 	assert.match(HN("mail"), /Then add it to `adopted` \(`adopted add`: `name`, `tab`/);
 });

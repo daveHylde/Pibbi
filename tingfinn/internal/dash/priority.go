@@ -194,13 +194,19 @@ func (bd *boardData) hint(n int) string {
 		if u.Issue != n {
 			continue
 		}
-		h := joinNote(clean1(u.Gate), afterNote("after ", u.After))
-		if wf := clean1(u.WaitsFor); h == "" && wf != "" {
-			h = "← " + wf
-		}
-		return h
+		return upcomingNote(u)
 	}
 	return ""
+}
+
+// upcomingNote is what upcoming item u waits on: its gate and afters, else its
+// waits_for; "" when nothing is recorded.
+func upcomingNote(u nilsson.Upcoming) string {
+	h := joinNote(clean1(u.Gate), afterNote("after ", u.After))
+	if wf := clean1(u.WaitsFor); h == "" && wf != "" {
+		h = "← " + wf
+	}
+	return h
 }
 
 // isActive reports whether issue n, or a sub-issue under it, has a session,
