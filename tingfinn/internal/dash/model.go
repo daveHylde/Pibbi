@@ -65,6 +65,8 @@ type Model struct {
 	// it is gone, and closes a done session's tab once its PR merged (watch.go).
 	Watch bool
 	watch watch
+	// askJudge is one call to the judge (askHaiku).
+	askJudge func(cx context.Context, system, prompt string) (string, error)
 	// readSessions reads every session of a repo (sessions.Reader).
 	readSessions func(cx context.Context, repo string, kids []nilsson.Kid, prev map[string]sessions.Log) sessions.Round
 	// ReadyGate is the merge-train skill's ready-gate.sh, which e runs; "" = none.
@@ -84,7 +86,7 @@ type Model struct {
 func New(c *gh.Client, repo, decisions, kids string) *Model {
 	h := nilsson.Herdr{Run: nilsson.ExecHerdr}
 	return &Model{c: c, Forge: c, repo: repo, herdr: h, readSessions: (&sessions.Reader{Herdr: h, Shell: sessions.Shell}).Read, ov: ovState{decisions: decisions, sessions: kids}, w: 80, h: 24, cur: -1, field: newField(),
-		Remind: DefaultRemind, now: time.Now, capacity: Capacity}
+		Remind: DefaultRemind, now: time.Now, capacity: Capacity, askJudge: askHaiku}
 }
 
 // applyMsg runs on the UI goroutine: background loads report through it.

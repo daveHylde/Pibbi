@@ -77,8 +77,9 @@ type watched struct {
 	PR       string       `json:"pr,omitempty"`   // its PR's state (prMark); "" = never read
 	Unread   time.Time    `json:"unread"`         // when its oldest unread mail came
 	Log      sessions.Log `json:"log"`
-	Limit    *limitWait   `json:"limit,omitempty"` // the usage limit it stopped on last
-	Asked    *asked       `json:"asked,omitempty"` // the last time it was asked for its next step
+	Limit    *limitWait   `json:"limit,omitempty"`  // the usage limit it stopped on last
+	Asked    *asked       `json:"asked,omitempty"`  // the last time it was asked for its next step
+	Judged   *judged      `json:"judged,omitempty"` // the judge's last call about it
 }
 
 type watchFile struct {
@@ -188,11 +189,12 @@ func (r *round) show(key, text string) {
 	p.Text, p.Told = text, incidentAfter
 }
 
-// mail tells herr-nilsson of every due problem in one mail. When it cannot be
+// mail tells herr-nilsson of every due problem in one mail, once the judge is
+// done with what it was asked, so a round's problems go out together. When it cannot be
 // sent, the status line says so and the problems are due again after mailRetry.
 func (m *Model) mail(r *round) tea.Cmd {
 	w := r.w
-	if len(r.due) == 0 || !w.failed.IsZero() && r.now.Sub(w.failed) < mailRetry {
+	if len(r.due) == 0 || w.judging != "" || !w.failed.IsZero() && r.now.Sub(w.failed) < mailRetry {
 		return nil
 	}
 	texts, was := make([]string, len(r.due)), map[string]problem{}

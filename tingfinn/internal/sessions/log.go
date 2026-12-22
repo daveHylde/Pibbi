@@ -23,7 +23,15 @@ const ownWorkMax = time.Hour
 const (
 	maxText   = 300 // characters of an error or a question kept as evidence
 	maxFailed = 50  // failing calls remembered per session
+	maxNotes  = 12  // entries kept as the extract of a session's log
+	noteChars = 300 // characters of each
 )
+
+// Note is one entry of a log in short, its secrets masked.
+type Note struct {
+	At   time.Time `json:"at"`
+	Text string    `json:"text"`
+}
 
 // Log is what a session's log says so far. It is carried from round to round
 // (and over a restart), each round reading only what was appended since.
@@ -46,6 +54,7 @@ type Log struct {
 	Calls  map[string]call      `json:"calls,omitempty"`  // tool calls with no result yet, by id
 	Jobs   map[string]time.Time `json:"jobs,omitempty"`   // background subagents and commands with no end yet, by id
 	Failed []string             `json:"failed,omitempty"` // calls whose last result was a failure, oldest first
+	Recent []Note               `json:"recent,omitempty"` // the last entries in short, oldest first
 }
 
 // call is a tool call waiting for its result.
@@ -60,6 +69,7 @@ type call struct {
 // clone is l sharing nothing with it: Read runs off the board's goroutine.
 func (l Log) clone() Log {
 	l.Calls, l.Jobs, l.Failed = maps.Clone(l.Calls), maps.Clone(l.Jobs), slices.Clone(l.Failed)
+	l.Recent = slices.Clone(l.Recent)
 	return l
 }
 
@@ -161,6 +171,7 @@ func (l *Log) entry(e entry) {
 			msg = "an error with no message"
 		}
 		l.Error, l.ErrorAt = short(msg), e.Timestamp
+		l.note(e.Timestamp, "error", msg, false)
 	case e.Message.Role == "assistant" && e.Message.StopReason == "aborted": // the user stopped it
 	case e.Message.Role == "assistant":
 		l.assistant(e)
@@ -193,6 +204,9 @@ func (l *Log) assistant(e entry) {
 	l.Error = ""
 	calls, fresh := 0, false
 	for _, b := range blocks(e.Message.Content) {
+		if b.Type == "text" {
+			l.note(e.Timestamp, "said", b.Text, false)
+		}
 		if b.Type != "toolCall" && b.Type != "tool_use" {
 			continue
 		}
@@ -212,6 +226,7 @@ func (l *Log) assistant(e entry) {
 		}
 		l.Calls[b.ID] = c
 		l.Tool, l.ToolAt = describe(b.Name, args), e.Timestamp
+		l.note(e.Timestamp, "call", called(b.Name, args), false)
 		if b.Name == "TaskStop" || b.Name == "KillShell" {
 			for _, k := range []string{"task_id", "shell_id"} {
 				if id, _ := args[k].(string); id != "" {
@@ -263,6 +278,11 @@ func newCall(name string, args map[string]any, at time.Time) call {
 func (l *Log) result(id, out, job string, failed bool, at time.Time) {
 	c, known := l.Calls[id]
 	delete(l.Calls, id)
+	kind := "result"
+	if failed {
+		kind = "failed"
+	}
+	l.note(at, kind, out, true)
 	repeat := false
 	if known {
 		i := slices.Index(l.Failed, c.Sig)
@@ -315,6 +335,7 @@ func (l *Log) input(s string, at time.Time, prompt bool) {
 	}
 	l.Error = ""
 	l.progress(at)
+	l.note(at, "got", s, false)
 	// A call that never got a result, its process killed, is not waited for.
 	maps.DeleteFunc(l.Calls, func(_ string, c call) bool { return at.Sub(c.At) > ownWorkMax })
 	for _, m := range taskEnded.FindAllStringSubmatch(s, -1) {
@@ -330,12 +351,41 @@ func (l *Log) input(s string, at time.Time, prompt bool) {
 
 // describe is a tool call in a few words: its name and what it runs or reads.
 func describe(name string, args map[string]any) string {
-	for _, k := range []string{"command", "path", "file_path", "url", "query", "pattern"} {
-		if v, _ := args[k].(string); v != "" {
-			return name + ": " + cut(strings.Join(strings.Fields(v), " "), 100)
-		}
+	if v := subject(args); v != "" {
+		return name + ": " + cut(strings.Join(strings.Fields(v), " "), 100)
 	}
 	return name
+}
+
+// subject is what a tool call is about: its command, path or the like.
+func subject(args map[string]any) string {
+	for _, k := range []string{"command", "path", "file_path", "url", "query", "pattern"} {
+		if v, _ := args[k].(string); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// called is describe uncut, for a note.
+func called(name string, args map[string]any) string {
+	return name + ": " + subject(args)
+}
+
+// note keeps text as one short line of the extract, its end when tail. It masks
+// before it cuts: a secret cut in half is not known for one.
+func (l *Log) note(at time.Time, kind, text string, tail bool) {
+	text = strings.Join(strings.Fields(Mask(text)), " ")
+	if text == "" {
+		return
+	}
+	if r := []rune(text); tail && len(r) > noteChars {
+		text = "…" + string(r[len(r)-noteChars+1:])
+	}
+	l.Recent = append(l.Recent, Note{At: at, Text: kind + ": " + cut(text, noteChars)})
+	if len(l.Recent) > maxNotes {
+		l.Recent = slices.Delete(l.Recent, 0, len(l.Recent)-maxNotes)
+	}
 }
 
 func short(s string) string { return cut(strings.Join(strings.Fields(s), " "), maxText) }

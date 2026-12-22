@@ -65,7 +65,7 @@ func TestAHungSessionJudgedFineBothersNobodyWhileNothingChanges(t *testing.T) {
 	o.quiet(time.Minute, "still fine after a restart")
 	o.asked(1)
 	// It is not fine for ever: a hang must come out, without a second call.
-	o.tells(18*time.Minute, stuckText, "judged fine at", "unchanged since")
+	o.tells(19*time.Minute, stuckText, "judged fine at", "unchanged since")
 	o.asked(1)
 }
 
@@ -193,6 +193,7 @@ func TestACallCutOffByARestartIsNotMadeAgain(t *testing.T) {
 	if cmd == nil || o.m.watch.judging == "" {
 		t.Fatal("no call was started")
 	}
+	o.quiet(time.Minute, "while the call runs")
 	o.restart()
 	o.tells(time.Minute, stuckText, "gave no answer")
 	o.asked(0)
@@ -271,6 +272,16 @@ echo '{"verdict":"fine"}'
 		t.Fatal(err)
 	}
 	if args := read("args"); !strings.Contains(args, "--provider\nanthropic\n") || strings.Contains(args, "\n-e\n") {
+		t.Errorf("args = %s", args)
+	}
+	// With no settings, pi chooses.
+	if err := os.Remove(filepath.Join(agent, "settings.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := askHaiku(context.Background(), "r", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if args := read("args"); strings.Contains(args, "--provider\n") {
 		t.Errorf("args = %s", args)
 	}
 	t.Setenv("FAKE_FAIL", "1")
