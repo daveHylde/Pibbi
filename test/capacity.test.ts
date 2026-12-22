@@ -255,7 +255,7 @@ bash "$1" || true`;
 });
 
 // The old line-by-line read of /proc/locks missed a held slot in a third or more of the runs under this churn.
-// A slot whose entry sits at a page boundary can be missed more often, so a second try takes fresh locks.
+// The page-at-a-time read rarely misses, but a slot whose entry sits at a page boundary can be missed often, so a second try takes fresh locks.
 test("capacity.sh sees held slots while other locks come and go", { skip: (!fs.existsSync("/proc/locks") || spawnSync("python3", ["--version"]).status !== 0) && "needs /proc/locks and python3" }, () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "churn-"));
 	for (const f of ["slot.1", "slot.2", "other"]) fs.writeFileSync(path.join(dir, f), "");
