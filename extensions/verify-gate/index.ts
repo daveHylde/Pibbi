@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { accessSync, constants, statSync } from "node:fs";
 import { mkdir, readFile, realpath, statfs, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
@@ -64,7 +65,8 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // report (CHECK_TAIL characters), the full output to a log file named there, and a passing check posts no output
 // at all, so checks do not fill the agent's context. A timed-out one or none
 // configured leaves the round not verified (a docs-only diff runs no check and that is no gap; one whose code changes
-// are all deletions runs it with no arguments). A check that fails on a full temp directory (`fullTmp`) is not verified
+// are all deletions runs it with no arguments). With an executable `heavy` on PATH the check runs through it, waiting
+// in line for one of the machine's slots; the wait has no cap, and the check's cap starts when the slot is granted. A check that fails on a full temp directory (`fullTmp`) is not verified
 // either: the report says `NOT VERIFIED: /tmp is full`, and the round counts neither way.
 // `pibbi.verifyGate.mode` is on (default; `light` reads as on) or off (task_done skips the gate, /verify still runs); verify_gate reads it at the branch's fork point.
 // The diff's size picks the reviewers (`reviewersFor`): under 50 changed lines in at most 2 code files, one
@@ -128,6 +130,24 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // with one unresolved ends the task with a warning to the user, not a silent close. After CHECK_ROUNDS rounds with a
 // failing check the gate also ends the task and hands the failures to the user. Either way state is reset, never stuck.
 // shortcut: work never verified (no gate run passed) keeps its snapshots, so the next gate run or /verify reviews it too; add a reset command if that bites.
+// What `heavy` runs: the signal on fd 3 that the slot is ours, then the check ("$@": its `bash -c` arguments), which
+// does not get fd 3.
+const HEAVY_START = 'echo >&3; exec bash -c "$@" 3>&-';
+
+/** The `heavy` slot command on `path`: the first executable file of that name in an absolute entry. */
+export function findHeavy(path: string | undefined): string | undefined {
+	for (const dir of (path ?? "").split(":").filter(isAbsolute)) {
+		const file = join(dir, "heavy");
+		try {
+			accessSync(file, constants.X_OK);
+			if (statSync(file).isFile()) return file;
+		} catch {
+			// Not here, or not executable.
+		}
+	}
+	return undefined;
+}
+
 // The prove-it-works agent: it must load skills and run the app, so the general agent, told to modify no files.
 const PROVER = "general-purpose";
 
@@ -142,8 +162,9 @@ type Change = { unread?: boolean; root: string; base: string; files: string[]; l
 // `branch`: where it was reviewed; it says nothing about another branch checked out in the same worktree.
 type Reviewed = { tree: string; fork: string; branch?: string; partial?: boolean };
 
-// `exec` runs the check in its own process group, `disk` reads how full a file system is (tests stub both).
-export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (path: string) => Promise<Disk> = statfs) {
+// `exec` runs the check in its own process group, `disk` reads how full a file system is, `heavy` finds the slot
+// command the check goes through (tests stub all three).
+export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (path: string) => Promise<Disk> = statfs, heavy = () => findHeavy(process.env.PATH)) {
 	const rounds = new Map<string, number>(); // repo root -> gate rounds this task
 	const failedRounds = new Map<string, number>(); // repo root -> rounds whose check or prove-it-works stage failed there: the CHECK_ROUNDS cap counts these
 	let prompt = "";
@@ -318,7 +339,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			const changed = diff.map((d) => d.file);
 			const reviewers = reviewersFor(diff, full || mode === "full");
 			const code = changed.filter(isCode);
-			const kept = ((await git(root, ["diff", "--name-only", "--diff-filter=d", base, state])) ?? "").split("\n").filter(Boolean);
+			const kept = ((await git(root, ["diff", "--name-only", "-z", "--diff-filter=d", base, state])) ?? "").split("\0").filter(Boolean);
 			const tests = kept.filter(isCode);
 			// verify_gate (`only`) says so itself, on the empty result.
 			const unread = numstat === undefined && !only;
@@ -382,7 +403,11 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		if (error) return { command: command ?? "check", ok: false, code: 1, output: error };
 		if (command === undefined) return "unconfigured";
 		const cap = c.check.timeoutMs ?? CHECK_TIMEOUT_MS;
-		const r = await exec("bash", ["-c", command, "check", ...c.tests], { cwd: c.root, timeout: cap });
+		const args = [command, "check", ...c.tests];
+		const slots = heavy();
+		const r = slots
+			? await exec(slots, ["bash", "-c", HEAVY_START, "bash", ...args], { cwd: c.root, timeout: cap, startSignal: true })
+			: await exec("bash", ["-c", ...args], { cwd: c.root, timeout: cap });
 		const out = `${r.stdout}\n${r.stderr}`.trim();
 		const ok = !r.killed && r.code === 0;
 		// Read right after the check, before the gate writes anything there itself.
