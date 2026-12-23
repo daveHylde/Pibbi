@@ -1015,7 +1015,9 @@ the mail is shown instead
 (`skills/pibbi/herr-nilsson/mail.md`, Ids and kinds). Inside herdr,
 the `nilsson-inbox` extension checks every second for mail addressed to this
 pane and hands it to the session as one message once the session is idle. Until
-then it waits in the mailbox, so it never lands in your editor: pi puts what it
+then it waits in the mailbox (but for urgent mail, added to a tool result, and a
+`withdraw` for the open question card carrying its id, which closes at once with who
+and why), so it never lands in your editor: pi puts what it
 has queued there when you interrupt a run or press the dequeue key. Mail leaves
 the mailbox only once the session has received it, so one pi refuses, or one in
 flight when the session closes, is delivered later or by the next session. The

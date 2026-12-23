@@ -82,6 +82,14 @@ export const QuestionsSchema = Type.Array(QuestionSchema, {
 });
 
 export const QuestionParamsSchema = Type.Object({
+	// Pibbi fork: see answer-channel.ts
+	id: Type.Optional(
+		Type.String({
+			pattern: "^q[0-9]+$",
+			description:
+				"The question's mail id (q17), when the card asks an `ask the user q<n>` or a question announced with `waiting q<n>`: a withdrawal closes only the card carrying its id.",
+		}),
+	),
 	questions: QuestionsSchema,
 });
 
@@ -130,7 +138,16 @@ export type QuestionnaireError =
 	| "session_load_failed"
 	| "stale_module_cache";
 
+/** Pibbi fork: a mail that took the card's question back; `mail` is the whole mail when it says more than that. */
+export interface Withdrawal {
+	by: string;
+	reason: string;
+	mail?: string;
+}
+
 export interface QuestionnaireResult {
+	/** Set when the card was closed by a withdrawal: cancelled, with nothing the user chose or typed. */
+	withdrawn?: Withdrawal;
 	answers: QuestionAnswer[];
 	cancelled: boolean;
 	/**

@@ -8,11 +8,9 @@ import { createEventBus, initTheme } from "@earendil-works/pi-coding-agent";
 import { getKeybindings } from "@earendil-works/pi-tui";
 import { ask, askRun, type Ask } from "../extensions/wizard/ask.ts";
 import type { Step } from "../extensions/wizard/plan.ts";
-import { compileAskCard } from "./compile-ask-card.ts";
 import { stripJuicesharp } from "./strip-juicesharp.ts";
 
 stripJuicesharp();
-compileAskCard();
 const { registerAskUserQuestionTool } = await import("../vendor/rpiv-ask-user-question/ask-user-question.ts");
 
 initTheme("dark");

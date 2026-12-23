@@ -52,7 +52,7 @@ To cancel work, on the user's word: before it starts, label it `on-hold`; once i
 
 The merge mode, end goal, a ready-gate merge no session owns, an unknown tab, a research result, triage, closing a spec session's tab, steps only the user can take: each gets a session in a new tab, started with `start.sh` as a spec session is, agent `ask-<slug>`, label `ask <slug>`, with this prompt:
 
-`Run <mail> claim ask-<slug>, your inbox. <the question in full: all the user needs to decide, its options, your recommendation first>. Mail herr-nilsson-<repo> with <mail> send herr-nilsson-<repo> 'from ask-<slug>: waiting: <what> in tab ask <slug>', then open it as one ask_user_question card in this tab (steps: the wizard skill). Mail the answer verbatim: 'from ask-<slug>: done: ask <slug>: <answer>', then close this tab: herdr tab close <your tab>.`
+`Run <mail> claim ask-<slug>, your inbox. <the question in full: all the user needs to decide, its options, your recommendation first>. Mail herr-nilsson-<repo> with <mail> send herr-nilsson-<repo> 'from ask-<slug>: waiting: <what> in tab ask <slug>', then open it as one ask_user_question card in this tab, with the id send printed as its id (steps: the wizard skill). Mail the answer verbatim: 'from ask-<slug>: done: ask <slug>: <answer>', then close this tab: herdr tab close <your tab>.`
 
 Record it in `adopted` with `inbox` `ask-<slug>`, so the board's `a` reaches it, and drop it on its `done:`, which you act on. Questions that come up together go in one card, one session.
 

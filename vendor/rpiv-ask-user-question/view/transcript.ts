@@ -46,7 +46,10 @@ function recordedQuestions(args: unknown): RecordedQuestion[] {
  * terminal, so no receipt branch may hand it one.
  */
 class WidthLines implements Component {
-	constructor(private readonly layout: (width: number) => string[]) {}
+	private readonly layout: (width: number) => string[];
+	constructor(layout: (width: number) => string[]) {
+		this.layout = layout;
+	}
 	render(width: number): string[] {
 		return this.layout(width).map((line) => truncateToWidth(line, width, "…"));
 	}
@@ -66,7 +69,7 @@ export function renderAskCall(args: QuestionParams | undefined, theme: Theme): C
 /**
  * The transcript receipt: one `✓ answer` line for a single question, an aligned
  * header/answer table for several. A failure shows `✗` with the first line of the
- * model-facing message; a closed questionnaire shows a dimmed `✗ no answer`. // coverage-ignore: comment only
+ * model-facing message; a closed questionnaire shows a dimmed `✗ no answer`, a withdrawn one who and why. // coverage-ignore: comment only
  */
 export function renderAskResult(
 	result: ToolResultView,
@@ -79,6 +82,11 @@ export function renderAskResult(
 		return new WidthLines(() => [theme.fg("error", `✗ ${firstTextLine(result)}`)]);
 	}
 	if (!details) return new WidthLines(() => [theme.fg("success", "✓")]);
+	const { withdrawn } = details;
+	if (withdrawn) {
+		const line = `${t("transcript.withdrawn", "withdrawn by")} ${withdrawn.by}: ${withdrawn.reason}`;
+		return new WidthLines((width) => hanging(`${theme.fg("warning", "✗")} `, theme.fg("warning", line), width));
+	}
 	if (details.cancelled) {
 		return new WidthLines(() => [theme.fg("dim", `✗ ${t("transcript.no_answer", "no answer")}`)]);
 	}
