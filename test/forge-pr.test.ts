@@ -216,6 +216,10 @@ printf %s "$body" | ${real} "$@"
 		p.forge("pr", "create", "--head", "feat", "--title", "ours", "--body", "");
 		p.forge("pr", "close", "2");
 		assert.equal(p.json("pr", "view", "feat", "--json", "number").number, 2, "closed, and still found");
+		assert.deepEqual(p.json("pr", "list", "--state", "all", "--json", "number,isCrossRepository"), [
+			{ number: 2, isCrossRepository: false },
+			{ number: 1, isCrossRepository: true },
+		]);
 	});
 
 	test("PRs are edited, listed, commented on, closed and reopened", async () => {

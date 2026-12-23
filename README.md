@@ -1673,7 +1673,9 @@ for every one), `pr reply <id> --body` and `pr resolve <id>`. It differs from `g
   is `null`.
 - Gitea forgets `--match-head-commit` in an auto-merge it schedules, so
   `pr merge --auto` compares the branch before and after turning it on.
-- A merge closes the issues the pull request closes, dependencies first.
+- A merge closes the issues the pull request closes, dependencies first. Where
+  one of them depends on another, `pr merge --auto` names them in that order in
+  the merge message, and `--auto --rebase`, which writes none, is refused.
 - Gitea has no sub-issues: a ticket carries `Part of #<spec>` and the spec
   depends on it. A spec's own tickets are not listed as its blockers.
 - Priority is at most one of the labels `priority:urgent`, `priority:high`,
