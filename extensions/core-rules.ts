@@ -210,7 +210,7 @@ export const CORE_RULES: CoreRule[] = [
 export const SUBAGENT_RULES: ReadonlySet<string> = new Set(["worktree-changes", "process-waits", "user-input", "live-changes", "smallest-change"]);
 
 /** pi-subagents puts this marker in every subagent's prompt, in both replace and append mode. */
-const SUBAGENT_MARKER = "<active_agent name=";
+export const SUBAGENT_MARKER = "<active_agent name=";
 
 interface ResolvedSettings {
 	enabled: boolean;

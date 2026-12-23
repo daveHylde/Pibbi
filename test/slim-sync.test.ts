@@ -4,9 +4,9 @@
  * a plain install only reports; an open sync PR is not duplicated.
  */
 import { test } from "node:test";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect } from "./expect.ts";
 import { tmpDir } from "./sandbox.ts";
@@ -30,6 +30,18 @@ touch "$T/fixed"
 echo "SLIM-SYNC: OK"
 `;
 
+// The machine's job slots: note the job, then run it.
+const HEAVY_STUB = `#!/usr/bin/env bash
+echo "heavy $*" >> "$T/calls.log"
+FAKE_HEAVY=1 exec "$@"
+`;
+
+// Says whether a test run came through heavy.
+const TEST_SCRIPT = (calls: string) => `echo "tests heavy=$FAKE_HEAVY" >> "${calls}"`;
+
+// PATH without the machine's own heavy, so no test depends on it.
+const PATH_WITHOUT_HEAVY = (process.env.PATH ?? "").split(delimiter).filter((dir) => !existsSync(join(dir, "heavy"))).join(delimiter);
+
 const GH_STUB = `#!/usr/bin/env bash
 echo "gh $*" >> "$T/calls.log"
 if [[ $1 == pr && $2 == list ]]; then cat "$T/open-prs.json" 2>/dev/null || echo '[]'; exit 0; fi
@@ -37,11 +49,13 @@ if [[ $1 == pr && $2 == create ]]; then echo "https://github.com/acme/pibbi/pull
 exit 1
 `;
 
-// The worktree tool's create path, without its hooks: a sibling worktree on a new branch.
+// The worktree tool's create path: a sibling worktree on a new branch. Without --no-hooks its pre-switch
+// hook runs first and fast-forwards the checkout it was started from.
 const WT_STUB = `#!/usr/bin/env bash
 echo "wt $*" >> "$T/calls.log"
+[[ " $* " == *" --no-hooks "* ]] || git merge -q --ff-only origin/main
 branch= base=
-while [[ $# -gt 0 ]]; do case $1 in switch|--no-cd|--yes|-y) ;; --create|-c) ;; --base|-b) base=$2; shift ;; *) branch=$1 ;; esac; shift; done
+while [[ $# -gt 0 ]]; do case $1 in switch|--no-cd|--no-hooks|--yes|-y) ;; --create|-c) ;; --base|-b) base=$2; shift ;; *) branch=$1 ;; esac; shift; done
 git worktree add -q -b "$branch" "$PWD.\${branch//\\//-}" "$base"
 `;
 
@@ -49,11 +63,11 @@ function sh(cwd: string, ...args: string[]) {
 	return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 }
 
-function fixture(options: { git: boolean }) {
+function fixture(options: { git: boolean; heavy?: boolean }) {
 	const t = tmpDir("slim-sync-");
 	const bin = join(t, "bin");
 	mkdirSync(bin);
-	for (const [name, body] of [["pi", PI_STUB], ["gh", GH_STUB], ["wt", WT_STUB], ["go", "#!/bin/sh\n"]]) {
+	for (const [name, body] of [["pi", PI_STUB], ["gh", GH_STUB], ["wt", WT_STUB], ["go", "#!/bin/sh\n"], ...(options.heavy ? [["heavy", HEAVY_STUB]] : [])]) {
 		writeFileSync(join(bin, name), body);
 		chmodSync(join(bin, name), 0o755);
 	}
@@ -64,7 +78,7 @@ function fixture(options: { git: boolean }) {
 	cpSync(SCRIPT, join(root, "scripts", "slim-sync"));
 	writeFileSync(join(root, "extensions", "slim.ts"), "// slim\n");
 	writeFileSync(join(root, "config", "slim-baseline.json"), "{}\n");
-	writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fx", scripts: { test: "node -e 0", typecheck: "node -e 0", "test:go": `echo test:go >> "${join(t, "calls.log")}"` } }));
+	writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fx", scripts: { test: TEST_SCRIPT(join(t, "calls.log")), typecheck: "node -e 0", "test:go": `echo test:go >> "${join(t, "calls.log")}"` } }));
 	writeFileSync(join(root, "package-lock.json"), JSON.stringify({ name: "fx", lockfileVersion: 3, requires: true, packages: { "": { name: "fx" } } }));
 	writeFileSync(join(root, ".gitignore"), "node_modules\n");
 	if (options.git) {
@@ -80,7 +94,7 @@ function fixture(options: { git: boolean }) {
 	const env = {
 		...process.env,
 		T: t,
-		PATH: `${bin}:${process.env.PATH}`,
+		PATH: `${bin}:${PATH_WITHOUT_HEAVY}`,
 		PI_CODING_AGENT_DIR: join(t, "agent"),
 		XDG_STATE_HOME: join(t, "state"),
 		XDG_RUNTIME_DIR: t,
@@ -92,10 +106,10 @@ function fixture(options: { git: boolean }) {
 		GIT_COMMITTER_EMAIL: "t@example.com",
 	};
 	mkdirSync(env.PI_CODING_AGENT_DIR);
-	const run = () => spawnSync(join(root, "scripts", "slim-sync"), [], { env, encoding: "utf8", timeout: 120_000 });
+	const run = (...args: string[]) => spawnSync(join(root, "scripts", "slim-sync"), args, { env, encoding: "utf8", timeout: 120_000 });
 	const calls = () => (existsSync(join(t, "calls.log")) ? readFileSync(join(t, "calls.log"), "utf8") : "");
 	const log = () => readFileSync(join(t, "state", "slim-sync.log"), "utf8");
-	return { t, root, run, calls, log };
+	return { t, bin, root, run, calls, log };
 }
 
 test("drift in a dev checkout becomes a PR on a slim-sync/* branch; main is never committed to", () => {
@@ -153,4 +167,70 @@ test("a stale block the installed slim still flags after the fix still becomes a
 	expect(`${result.status} ${result.stderr}`).toBe("0 ");
 	expect(fx.calls()).toMatch(/gh pr create/);
 	expect(fx.log()).toMatch(/stale blocks still flagged/);
+});
+
+/** Holds slim-sync's lock, as a running copy does, until the returned function is called. */
+async function holdLock(t: string) {
+	const holder = spawn("flock", [join(t, "slim-sync.lock"), "sh", "-c", "echo held; read _"], { stdio: ["pipe", "pipe", "inherit"] });
+	await new Promise((resolve) => holder.stdout.once("data", resolve));
+	return () => void holder.stdin.end();
+}
+
+test("with the lock held, a second slim-sync exits at once and runs no pi, worktree or tests", async () => {
+	const fx = fixture({ git: true });
+	const release = await holdLock(fx.t);
+	try {
+		const before = Date.now();
+		const result = fx.run();
+		expect(Date.now() - before).toBeLessThanOrEqual(10_000);
+		expect(result.status).toBe(0);
+		// The line /slim-sync shows: the log's last OK:/SKIP:/no drift one.
+		expect(fx.log()).toMatch(/^SKIP: another slim-sync run is active$/m);
+		expect(result.stderr).toMatch(/another slim-sync run is active/);
+
+		// A check that did not run says neither "no drift" nor "drift" (exit 0 and 1).
+		const check = fx.run("--check-only");
+		expect(check.status).toBe(2);
+		expect(check.stderr).toMatch(/another slim-sync run is active/);
+		expect(`${check.stdout}${check.stderr}`).not.toMatch(/no drift/);
+		expect(fx.calls()).toBe("");
+	} finally {
+		release();
+	}
+});
+
+test("with a heavy on PATH, the typecheck and tests go through it", () => {
+	const fx = fixture({ git: true, heavy: true });
+	const result = fx.run();
+	expect(`${result.status} ${result.stderr}`).toBe("0 ");
+	expect(fx.calls()).toMatch(/^heavy bash -c .*npm test/m);
+	expect(fx.calls()).toMatch(/^tests heavy=1$/m);
+	expect(fx.calls()).toMatch(/^test:go$/m);
+});
+
+test("without heavy, the tests run directly", () => {
+	const fx = fixture({ git: true });
+	const result = fx.run();
+	expect(`${result.status} ${result.stderr}`).toBe("0 ");
+	expect(fx.calls()).toMatch(/^tests heavy=$/m);
+	expect(fx.calls()).not.toMatch(/^heavy /m);
+});
+
+test("the checkout slim-sync runs from does not move, and the worktree gets its dependencies", () => {
+	const fx = fixture({ git: true });
+	// npm, noting where it installs.
+	writeFileSync(join(fx.bin, "npm"), `#!/bin/sh\nif [ "$1" = ci ]; then echo "npm ci $PWD" >> "$T/calls.log"; mkdir node_modules; exit; fi\nPATH="\${PATH#*:}" exec npm "$@"\n`, { mode: 0o755 });
+	// origin/main is ahead of the checkout.
+	const other = join(fx.t, "other");
+	sh(fx.t, "clone", "-q", join(fx.t, "remote.git"), other);
+	writeFileSync(join(other, "new"), "");
+	sh(other, "add", "new");
+	sh(other, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "ahead");
+	sh(other, "push", "-q");
+	const head = sh(fx.root, "rev-parse", "HEAD");
+
+	const result = fx.run();
+	expect(`${result.status} ${result.stderr}`).toBe("0 ");
+	expect(sh(fx.root, "rev-parse", "HEAD")).toBe(head);
+	expect(fx.calls()).toMatch(/^npm ci .*pibbi\.slim-sync-9\.9\.9$/m);
 });

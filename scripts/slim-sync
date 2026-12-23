@@ -10,11 +10,14 @@
 #      config/slim-baseline.json, commits, pushes the branch and opens a PR.
 # It never commits to the default branch. From a plain package install (no git checkout) it only
 # reports the drift. An open slim-sync PR means the fix is already on its way: nothing is started.
+# One run at a time: while another holds the lock, a copy says so and exits without checking anything
+# (exit 0, or 2 for --check-only). The typecheck and tests run through `heavy` when it is on PATH. The
+# worktree is made without the worktree tool's hooks, which could move the checkout this runs from.
 #
 #   slim-sync               check, and fix through a PR
 #   slim-sync --check-only  check only: write/delete the drift report, print it, exit 1 on drift
 #
-# Started by slim at session start (once per drift set per cooldown) or by /slim-sync.
+# Started by slim at a main session's first prompt (once per drift set per cooldown) or by /slim-sync.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 AGENT_DIR=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
@@ -23,7 +26,7 @@ STATE=${XDG_STATE_HOME:-$HOME/.local/state}
 LOG=$STATE/slim-sync.log
 SNAPSHOT=$STATE/slim-drift.snapshot.json
 mkdir -p "$STATE"
-# Every pi run below loads slim; this keeps its session-start auto-sync from spawning another slim-sync.
+# Every pi run below loads slim; this keeps its auto-sync from spawning another slim-sync.
 export SLIM_SYNC_RUN=1
 
 # The session's own model for every run; without one, pi's default.
@@ -34,7 +37,14 @@ if [[ -n ${PI_MODEL:-} ]]; then
 fi
 
 exec 9>"${XDG_RUNTIME_DIR:-/tmp}/slim-sync.lock"
-flock -w 3600 9 || { echo "slim-sync: another run holds the lock" >&2; exit 1; }
+if ! flock -n 9; then
+	# The "SKIP:" line is what /slim-sync shows.
+	echo "SKIP: another slim-sync run is active" >>"$LOG"
+	echo "slim-sync: another slim-sync run is active; nothing checked (log: $LOG)" >&2
+	# --check-only: 0 would say "no drift" and 1 "drift".
+	[[ ${1:-} == --check-only ]] && exit 2
+	exit 0
+fi
 exec 3>&2 >>"$LOG" 2>&1
 echo "=== $(date -Is) slim-sync $*"
 
@@ -97,7 +107,7 @@ if git -C "$ROOT" show-ref --verify --quiet "refs/heads/$branch" || git -C "$ROO
 fi
 
 if command -v wt >/dev/null; then
-	(cd "$ROOT" && wt switch --create "$branch" --base "origin/$base" --no-cd --yes) || fail "wt switch --create $branch failed"
+	(cd "$ROOT" && wt switch --create "$branch" --base "origin/$base" --no-cd --no-hooks --yes) || fail "wt switch --create $branch failed"
 else
 	git -C "$ROOT" worktree add -q -b "$branch" "$ROOT.${branch//\//-}" "origin/$base" || fail "git worktree add $branch failed"
 fi
@@ -141,7 +151,10 @@ echo "$out"
 [[ $status -eq 0 ]] || fail "fix agent exited $status (worktree kept: $WT)"
 [[ $(tail -n1 <<<"$out") == "SLIM-SYNC: OK" ]] || fail "fix agent: $(grep 'SLIM-SYNC:' <<<"$out" | tail -n1) (worktree kept: $WT)"
 
-(cd "$WT" && npm run typecheck && npm test && { ! command -v go >/dev/null || npm run test:go; }) || fail "typecheck or tests fail after the fix (worktree kept: $WT)"
+# One job slot for all of them, as the verify gate takes for its check.
+slot=()
+command -v heavy >/dev/null && slot=(heavy)
+(cd "$WT" && "${slot[@]}" bash -c 'npm run typecheck && npm test && { ! command -v go >/dev/null || npm run test:go; }') || fail "typecheck or tests fail after the fix (worktree kept: $WT)"
 
 # The installed slim hashes the upstream text it sees; the branch's baseline takes those hashes.
 check 1 "$WT/config/slim-baseline.json"
