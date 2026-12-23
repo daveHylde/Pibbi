@@ -9,12 +9,13 @@ Worktree: `/home/david/repos/Pibbi.spec-614-one-full-check-last`, branch `spec/6
 - In progress: #616 (written, tests to be confirmed; worktree `/home/david/repos/Pibbi.616-strict-group`)
 - In progress: #617 (written, tests to be confirmed, conflicts with #616; worktree `/home/david/repos/Pibbi.617-open-pr-targeted-only`, one implementer takes both)
 - In progress: #618 (written, tests to be confirmed; worktree `/home/david/repos/Pibbi.618-pibbi-targeted-check`)
-- Not started: #619 (blocked by #616, #617)
+- In progress: #619 (started early for i731296: the spec fixes the behaviour; worktree `/home/david/repos/Pibbi.619-instructions-new-order`)
 
 ## Decisions
 
 - q731073 (herr-nilsson): #615 builds on #523's branch, merged in here. No ready gate for PR #631 before #523 is on `main` and `main` is merged in.
 - #549 compared: it changes how the check command is run (`heavy`), not when. No work redone; whoever lands second merges.
+- i731296 (herr-nilsson, from David): #523 and #614 first of all; add no automatic retries; one full check at the end; PR #631 merges right after #634.
 - i731129 (herr-nilsson): no local full check outside `verify_gate`; a ticket runs its targeted test files only.
 - #616 and #617 both hook into `planCheck` in `extensions/verify-gate/index.ts`.
 - q731149, i731211 (herr-nilsson): the machine is repaired, `gh` and push work again.
