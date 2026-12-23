@@ -33,7 +33,8 @@ it by hand.
   `--train`, `e` says so and does nothing.
 - `--dispatch <path>/dispatch.sh` (herr-nilsson's, beside its skill; needs `--decisions` and `--sessions`) makes the
   dashboard run the repo's dispatcher, which starts the work of the calculated order (`slots.ts order`)
-  while slots are free, only what David has approved item by item (`dispatch.sh --list`, `--approve <n>…`), restarts dead
+  while slots are free, only what David has approved item by item (`dispatch.sh --list`, `--approve <n>…`), proposes the
+  next spec in that spec's own session when nothing approved is ready (no notification from tingfinn for its card), restarts dead
   implementation sessions, mails herr-nilsson (`herr-nilsson-<repo>`) failed starts, adds
   open issues missing from the Priority board (`--project` is passed on to it; never setting a Priority) and, once a
   day, starts one card session about the issues without one. Start it from the repo's

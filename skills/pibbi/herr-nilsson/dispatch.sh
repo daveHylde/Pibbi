@@ -6,6 +6,7 @@
 #   dispatch.sh --notify <herr-nilsson agent> --decisions <file> --sessions <file> [--project <n>] [--interval <s>] [--once]
 #   dispatch.sh --approve <n>… [--how <text>] | --list [--sessions <file>]
 #   dispatch.sh --withdraw <n>… | --finish <n>
+#   dispatch.sh --approve <n>… --proposal <m> [--how <text>] | --propose
 #
 # Run it from the repo's checkout (new tabs open there). Each round (every --interval seconds, default 300; --once runs
 # one round and exits 0, 1 when herdr, gh or a board file could not be read):
@@ -37,6 +38,12 @@
 #     after DISPATCH_RETRY_S (600).
 #   - Nothing starts that David has not approved (below); the Priority card and the retro need no approval. With the
 #     approval record missing or unreadable nothing starts or restarts, and herr-nilsson is mailed that once.
+#   - With room for a new spec and nothing approved ready to start, one proposal opens: the session of the first
+#     unapproved issue of the order, spec<n>-owner, which asks David and builds only after his recorded yes
+#     (proposal-card.md). Room is a free agent slot, a free spec slot, no pause line and no proposal session. It is
+#     listed with `proposal: true`, holds no spec slot, and is dropped, never restarted, when it goes before the record
+#     says its work started. <owner_repo>.proposal.json in the state folder keeps the next one back until an approved
+#     spec is finished after it, David picks the proposed one, or --propose.
 #   - A session in the decisions file's `parked` is not restarted or dropped for being gone; a merged or closed PR or
 #     issue still ends an implementation session. Its issue is not started anew or listed by --list, whatever its
 #     `machine`: the issue of its name (spec<n>-owner) and of its entry (same name and machine).
@@ -72,12 +79,16 @@
 #                                issue of the order. Never give one he did not.
 #   dispatch.sh --withdraw <n>…  takes it back
 #   dispatch.sh --finish <n>     ends it for work that is done without a PR
+#   dispatch.sh --approve <n>… --proposal <m>   the answer to the card of proposed spec m; its own session runs it. With
+#                                m among them, m's spec slot is taken and its start recorded; exit 4: m is approved but
+#                                may not start yet, so ask again before building
+#   dispatch.sh --propose        David asks for a proposal: the next round with room opens one
 # The first round of a dispatcher records what runs then as approved (marked in <agent>.taken) and tells herr-nilsson.
 #
 # The repo's workspace is the one <herr-nilsson agent> runs in, else the one labelled with the repo's name (the agent
 # name without `herr-nilsson-`). State (the lock, failed starts, the approval records) is in
 # ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/dispatch/. Exit 2: bad arguments; exit 3: another dispatcher runs for
-# the same herr-nilsson. Test seams: herdr and gh come from PATH; DISPATCH_RETRO names the retro script (default:
+# the same herr-nilsson; exit 4: see --proposal. Test seams: herdr and gh come from PATH; DISPATCH_RETRO names the retro script (default:
 # scripts/retro-check.ts); DISPATCH_NOW is the clock, in epoch seconds.
 set -uo pipefail
 
@@ -99,12 +110,12 @@ ended() { # ended PID: a background job's own exit code; the signal above cuts a
 }
 
 usage() {
-  sed -n '6,8p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '6,10p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
 notify='' decisions='' sessions='' project='' interval=300 once=0 mode= how=''
-targets=()
+targets=() own=''
 while [ $# -gt 0 ]; do
   case $1 in
     --notify | --decisions | --sessions | --project | --interval)
@@ -119,7 +130,12 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     --once) once=1 && shift ;;
-    --list | --approve | --withdraw | --finish) mode=${1#--} && shift ;;
+    --list | --approve | --withdraw | --finish | --propose) mode=${1#--} && shift ;;
+    --proposal)
+      [ $# -ge 2 ] && [[ $2 =~ ^#?([1-9][0-9]*)$ ]] || usage
+      own=${BASH_REMATCH[1]}
+      shift 2
+      ;;
     --how)
       [ $# -ge 2 ] || usage
       how=$2
@@ -134,9 +150,10 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$mode" ] || { [ -n "$notify" ] && [ -n "$decisions" ] && [ -n "$sessions" ]; } || usage
 case $mode in
-  '' | list) [ ${#targets[@]} = 0 ] || usage ;;
+  '' | list | propose) [ ${#targets[@]} = 0 ] || usage ;;
   *) [ ${#targets[@]} -gt 0 ] || usage ;;
 esac
+[ -z "$own" ] || [ "$mode" = approve ] || usage
 [[ $interval =~ ^[1-9][0-9]*$ ]] || usage
 [[ $project =~ ^([1-9][0-9]*)?$ ]] || usage
 
@@ -188,9 +205,17 @@ tell() {
   "$mail" send "$notify" "from dispatcher: $*" >/dev/null 2>&1 || { say "could not mail $notify"; return 1; }
 }
 
-kickoff() { # kickoff N NAME [REPO]: the brief of spec N's implementation session, REPO when it is another repo's
+terms() { # terms N NAME [REPO]: what binds spec N's implementation session, REPO when it is another repo's
   local name=$2 orders=${decisions%.decisions.json}.orders.md
-  printf '%s' "/implement-spec $1 — started by the dispatcher for $notify: ${3:+the ticket is $3#$1, and you are in that repo; }first read the standing orders in $orders if it exists (its rules bind you; read it again before you queue a merge), then run $mail claim $name, your inbox; you report to $notify with $mail send $notify 'from $name: …'; decide: is for what $notify can settle; a question gets an id (q<n>) its answer names; withdraw q<n>: <reason> takes one back, neither a yes nor a no, and keys sent to another pane never close one; of two conflicting instructions the newest applies, else both do, and if you had done part of the old one say so in a progress: mail; a decision that is the user's you open yourself as a card (ask_user_question) in your own tab, mailing waiting: first; never notify the user. Review once, with verify_gate: no review subagent per ticket or per fix. If your work ends without a PR, run $here/dispatch.sh --finish $1 in this checkout before your done: mail"
+  printf '%s' "started by the dispatcher for $notify: ${3:+the ticket is $3#$1, and you are in that repo; }first read the standing orders in $orders if it exists (its rules bind you; read it again before you queue a merge), then run $mail claim $name, your inbox; you report to $notify with $mail send $notify 'from $name: …'; decide: is for what $notify can settle; a question gets an id (q<n>) its answer names; withdraw q<n>: <reason> takes one back, neither a yes nor a no, and keys sent to another pane never close one; of two conflicting instructions the newest applies, else both do, and if you had done part of the old one say so in a progress: mail; a decision that is the user's you open yourself as a card (ask_user_question) in your own tab, mailing waiting: first; never notify the user. Review once, with verify_gate: no review subagent per ticket or per fix. If your work ends without a PR, run $here/dispatch.sh --finish $1 in this checkout before your done: mail"
+}
+
+kickoff() { # kickoff N NAME [REPO]: the brief of an approved spec's session
+  printf '/implement-spec %s — %s' "$1" "$(terms "$@")"
+}
+
+proposal_kickoff() { # proposal_kickoff N NAME: the brief of a proposed spec's session, which asks first
+  printf '%s' "Proposal for spec #$1, ask first: read $here/proposal-card.md and follow it; do no work on #$1 before your yes is recorded, then build it with the skill $here/../../engineering/implement-spec/SKILL.md for spec #$1. The dispatcher is $here/dispatch.sh. You were $(terms "$@")"
 }
 
 remember_failure() { # remember_failure FILE KEY: KEY failed now
@@ -269,6 +294,28 @@ record_of() { # record_of [REPO]: of the checkout's repo, else of REPO
     why: (if .error then "cannot read \(.file) (\(.error))" elif .file then "no approval record at \(.file)" else $err end)}' <<<"$out"
 }
 
+proposal_file() { echo "$state/${1/\//_}.proposal.json"; } # proposal_file REPO
+
+repo_now() { (cd "$checkout" && "$approvals" read) | jq -er '.repo'; }
+
+answered() { # answered REPO: David picked from the card of spec $own, itself among the numbers: it starts now, or says why not
+  local why='' item out
+  item=$(jq -c --argjson n "$own" 'first(.order[] | select(.number == $n)) // empty' <<<"$ordered")
+  if [ -n "$paused" ]; then
+    why="the repo is $paused"
+  elif [ -z "$item" ]; then
+    why=$(jq -r --argjson n "$own" 'first(.waiting[] | select(.number == $n) | .reason) // "it is not in the order"' <<<"$ordered")
+  elif [ "$(jq -r '.tickets' <<<"$item")" -gt 0 ] && ! out=$(cd "$checkout" && "$slots" claim spec --spec "$own" --repo "$1" 2>&1); then
+    why=${out#slots: }
+  fi
+  if [ -n "$why" ]; then
+    echo "dispatch: #$own is approved but cannot start yet: $why. Run this again before you build."
+    return 4
+  fi
+  (cd "$checkout" && "$approvals" started "$own") || return 1
+  echo "#$own starts now, in this session."
+}
+
 approve() { # approve NUMBER…: David's yes, for issues the order knows
   local paused n all='' parent repo
   paused=$(cd "$checkout" && "$slots" pause) || return 1
@@ -290,6 +337,11 @@ approve() { # approve NUMBER…: David's yes, for issues the order knows
   echo "Approved in $repo:"
   jq -r --argjson all "$all" '$all[] as $n | first((.order + .waiting)[] | select(.number == $n)) | "  #\(.number) \(.title) — \(.reason)"' <<<"$ordered"
   [ -z "$paused" ] || echo "The repo is $paused (standing orders): nothing starts while it is."
+  [ -n "$own" ] || return 0
+  # A pick that passes the proposed one over keeps the next proposal back, as a no does.
+  [[ " $* " == *" $own "* ]] || return 0
+  rm -f "$(proposal_file "$repo")"
+  answered "$repo"
 }
 
 start_list() { # the approved and what waits for a yes, in the checkout's repo
@@ -328,6 +380,7 @@ if [ -n "$mode" ]; then
   case $mode in
     list) start_list ;;
     approve) approve "${targets[@]}" ;;
+    propose) repo=$(repo_now) && rm -f "$(proposal_file "$repo")" && echo "The next round with room proposes a spec of $repo." ;;
     *) (cd "$checkout" && "$approvals" "$mode" "${targets[@]}") ;;
   esac
   exit
@@ -336,15 +389,18 @@ fi
 # Once per dispatcher, when the gate is taken into use: the live implementation sessions that are not parked, held or
 # finished are approved, as they were running. Entries first, then the marker, so a crash between them repeats it.
 take_into_use() { # take_into_use SESSIONS PRS DECISIONS; 1: not yet, something could not be read
-  local found n repo name out held keep='' repos
-  found=$(jq -r --argjson ses "$1" --argjson dec "$3" --arg ws "$ws" '
+  local found n repo name out held keep='' repos asking
+  # A proposal session asks for its yes: it was never running approved work.
+  out=$(repo_now) && asking=$(jq -r '.issue | numbers' "$(proposal_file "$out")" 2>/dev/null)
+  found=$(jq -r --argjson ses "$1" --argjson dec "$3" --arg ws "$ws" --argjson asking "${asking:-null}" '
     [.result.agents[] | .name // empty] as $live
     | [($dec // {}).parked[]? | select((.machine // "") == "") | .name | ascii_downcase] as $parked
     | [(($ses // {}).kids // [])[] | select(.role == "implementation" and .issue)] as $kids
+    | [$asking // empty, ($kids[] | select(.proposal and (.repo | not)) | .issue)] as $proposed
     | [($kids[] | select(.name | IN($live[])) | {n: .issue, repo: (.repo // ""), name}),
        (.result.agents[] | select(.workspace_id == $ws) | .name // empty | . as $name | capture("^spec(?<n>[1-9][0-9]*)-owner$")
         | {n: (.n | tonumber), repo: "", name: $name} | select(.n as $n | any($kids[]; .issue == $n and (.repo | not)) | not))]
-    | unique_by([.repo, .n])[] | select(.name | ascii_downcase | IN($parked[]) | not) | "\(.n) \(.repo)"' <<<"$agents") || return 1
+    | unique_by([.repo, .n])[] | select(.repo != "" or (.n | IN($proposed[]) | not)) | select(.name | ascii_downcase | IN($parked[]) | not) | "\(.n) \(.repo)"' <<<"$agents") || return 1
   while read -r n repo; do
     [ -n "$n" ] || continue
     held=$(cd "$checkout" && "$order_script" holds ${repo:+--repo "$repo"} 2>&1) || { say "could not read the holds: $held"; return 1; }
@@ -367,6 +423,48 @@ take_into_use() { # take_into_use SESSIONS PRS DECISIONS; 1: not yet, something 
   out=$(awk 'NF {print ($2 ? $2 : "") "#" $1}' <<<"$keep" | paste -sd, - | sed 's/,/, /g')
   tell "from now on nothing new starts in $(cd "$checkout" && "$approvals" read | jq -r .repo) without David's yes (\`$here/dispatch.sh --list\` shows what waits for one, \`--approve <n>…\` records it). Recorded as approved, as it was running: ${out:-nothing}"
   return 0
+}
+
+propose() { # in round, on its ses, live, prs, dec, records, board and recent: one proposal when there is room
+  local repo file mine all item n name label out opened issue last=''
+  [ "$(jq -r '.[""].ok' <<<"$records")" = true ] || return 0
+  ! jq -e 'any(.kids[]; .proposal)' <<<"$board" >/dev/null || return 0
+  may_start && read_order || return 0
+  mine=$(record_of) || return 0
+  [ "$(jq -r '.ok' <<<"$mine")" = true ] || return 0
+  all=$(candidates "${ses:-null}" "$live" "$prs" "$dec" "$(jq -c '.entries' <<<"$mine")") || return 0
+  ! jq -e 'any(.[]; .since)' <<<"$all" >/dev/null || return 0
+  item=$(jq -c 'first(.[]) // empty' <<<"$all")
+  [ -n "$item" ] || return 0
+  n=$(jq -r '.number' <<<"$item")
+  ! jq -e --arg n "$n" 'index([$n])' <<<"$recent" >/dev/null 2>&1 || return 0
+  repo=$(jq -r '.repo' <<<"$ordered")
+  file=$(proposal_file "$repo")
+  if [ -e "$file" ]; then
+    last=$(cat "$file" 2>/dev/null)
+    out=$(jq -r 'select((.opened | type) == "string" and (.issue | type) == "number") | "\(.opened) \(.issue)"' <<<"$last" 2>/dev/null)
+    [ -n "$out" ] || { say "proposing nothing: cannot read $file"; return 0; }
+    read -r opened issue <<<"$out"
+    jq -e --arg at "$opened" 'any(.entries[]; .started and .end == "finished" and .ended > $at)' <<<"$mine" >/dev/null || return 0
+    ! jq -e --arg name "spec$issue-owner" 'index([$name])' <<<"$live" >/dev/null || return 0
+  fi
+  # A free spec slot, asked for and given back: the proposal holds none.
+  out=$(cd "$checkout" && "$slots" claim spec --spec "$n" --repo "$repo" 2>&1) || { say "proposing nothing: ${out#slots: }"; return 0; }
+  "$slots" release spec --spec "$n" --repo "$repo" || say "could not give back the spec slot of $repo#$n"
+  name=spec$n-owner
+  label=$(jq -r '.number as $n | ([.title | splits("\\s+") | select(. != "")][:3] | join(" ")) as $short
+    | if $short == "" then "#\($n)" else "#\($n) \($short)" end' <<<"$item")
+  opened=$(node -p 'new Date().toISOString()')
+  jq -nc --arg at "$opened" --argjson n "$n" '{opened: $at, issue: $n, starting: true}' >"$file" || return 0
+  if ! start "$name" "$ws" "$label" "$(proposal_kickoff "$n" "$name")" "to propose #$n"; then
+    if [ -n "$last" ]; then printf '%s\n' "$last" >"$file"; else rm -f "$file"; fi
+    remember_failure "$failed" "$n"
+    return 0
+  fi
+  jq -nc --arg at "$opened" --argjson n "$n" '{opened: $at, issue: $n}' >"$file"
+  free=$((free - 1))
+  board=$(jq -c --argjson n "$n" --arg name "$name" --arg tab "$label" --argjson item "$item" '.kids += [{name: $name, role: "implementation",
+    issue: $n, title: $item.title, tab: $tab, inbox: $name, state: "working", proposal: true}]' <<<"$board")
 }
 
 round() {
@@ -466,6 +564,8 @@ round() {
             | .held = ($state == "unread" or ($state == "held" and ($p | not)) or $entry == null or ($records[""].ok | not) or ($record.ok | not)
                 or $record.holds == null or any($record.holds[]; .issue == $n))
             | .entry = ($entry != null and $entry.ended == null)
+            # A proposal is no work until the record says it started; gone before that, it is dropped.
+            | if .proposal | not then . elif .entry and $entry.started then del(.proposal) else .closed = true end
           else .gone = (.name | IN($live[]) | not) | .closed = true end
         | if .name | ascii_downcase | IN($parked[]) then .held = true
             | if .role == "implementation" and .issue then . else .closed = false end
@@ -500,13 +600,13 @@ round() {
   # lists, are matched by their issues.
   local unowned
   mapfile -t unowned < <(jq -r --argjson prs "$prs" --argjson ses "${ses:-null}" --argjson dec "$dec" '. as $b
-    | select(any(.kids[]; .role == "implementation" and .issue and (.repo | not)))
+    | select(any(.kids[]; .role == "implementation" and .issue and (.repo | not) and (.proposal | not)))
     | $prs[] | select(.state == "OPEN") | (.number | tostring) as $n
     | select(($b.owned | has($n)) or ($ses.owners // {} | has($n)) or any($dec.adopted[]?; .pr == ($n | tonumber)) | not)
     | .number, .headRefName' <<<"$board")
   if [ ${#unowned[@]} -gt 0 ]; then
     if out=$(work_issues "${unowned[@]}" 2>"$state/$notify.gh-err"); then
-      board=$(jq -c --arg found "$out" '([.kids[] | select(.role == "implementation" and .issue and (.repo | not))
+      board=$(jq -c --arg found "$out" '([.kids[] | select(.role == "implementation" and .issue and (.repo | not) and (.proposal | not))
           | {key: (.issue | tostring), value: .name}] | from_entries) as $by
         | .owned += ([$found | split("\n")[] | split(" ") | .[0] as $pr | first(.[1:][] | $by[.] // empty) | {key: $pr, value: .}]
           | from_entries)' <<<"$board") || return 1
@@ -571,6 +671,8 @@ round() {
       [ -z "$claimed" ] || "$slots" release spec --spec "$n" --repo "$claimed" || say "could not give back the spec slot of $claimed#$n"
     fi
   done
+
+  if [[ ${starts[*]} != *'"kind":"new"'* ]]; then propose; fi
 
   # The sessions file, rewritten whole and only when it changed.
   new=$(jq -c --argjson ses "${ses:-null}" --argjson dec "$dec" --arg repo "$(jq -r '.repo // empty' <<<"${ordered:-null}")" --arg at "$(date -u +%FT%TZ)" '
