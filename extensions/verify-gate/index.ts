@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { accessSync, constants, statSync } from "node:fs";
 import { mkdir, readFile, realpath, statfs, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Box, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
@@ -62,8 +63,13 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // report (CHECK_TAIL characters), the full output to a log file named there, and a passing check posts no output
 // at all, so checks do not fill the agent's context. A timed-out one or none
 // configured leaves the round not verified (a docs-only diff runs no check and that is no gap; one whose code changes
-// are all deletions runs it with no arguments). A check that fails on a full temp directory (`fullTmp`) is not verified
-// either: the report says `NOT VERIFIED: /tmp is full`, and the round counts neither way.
+// are all deletions runs it with no arguments). With an executable `heavy` on PATH the check runs through it, waiting
+// in line for one of the machine's slots; the wait has no cap, and the check's cap starts when the slot is granted
+// (at once for a command `heavy` runs without a slot because it queues by itself: its own wait counts). A check that
+// fails on a full temp directory (`fullTmp`) is not verified either: the report says `NOT VERIFIED: /tmp is full`, and the round counts neither way. So is a `heavy` that ends
+// without starting the check: the report says so and shows its output.
+// The check is cancelled by an abort of verify_gate's signal or a session shutdown: not verified the same way; after a
+// shutdown the round posts nothing.
 // `pibbi.verifyGate.mode` is on (default; `light` reads as on) or off (task_done skips the gate, /verify still runs); verify_gate reads it at the branch's fork point.
 // The diff's size picks the reviewers (`reviewersFor`): under 50 changed lines in at most 2 code files, one
 // CombinedReviewer; anything larger or touching `.github/workflows/`, StandardsReviewer and SpecReviewer in parallel, their reports posted side by
@@ -126,6 +132,24 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // with one unresolved ends the task with a warning to the user, not a silent close. After CHECK_ROUNDS rounds with a
 // failing check the gate also ends the task and hands the failures to the user. Either way state is reset, never stuck.
 // shortcut: work never verified (no gate run passed) keeps its snapshots, so the next gate run or /verify reviews it too; add a reset command if that bites.
+// What `heavy` runs: the signal on fd 3 that the slot is ours, then the check ("$@": its `bash -c` arguments), which
+// does not get fd 3.
+const HEAVY_START = 'echo >&3; exec bash -c "$@" 3>&-';
+
+/** The `heavy` slot command on `path`: the first executable file of that name in an absolute entry. */
+export function findHeavy(path: string | undefined): string | undefined {
+	for (const dir of (path ?? "").split(":").filter(isAbsolute)) {
+		const file = join(dir, "heavy");
+		try {
+			accessSync(file, constants.X_OK);
+			if (statSync(file).isFile()) return file;
+		} catch {
+			// Not here, or not executable.
+		}
+	}
+	return undefined;
+}
+
 // The prove-it-works agent: it must load skills and run the app, so the general agent, told to modify no files.
 const PROVER = "general-purpose";
 
@@ -140,8 +164,9 @@ type Change = { unread?: boolean; root: string; base: string; files: string[]; l
 // `branch`: where it was reviewed; it says nothing about another branch checked out in the same worktree.
 type Reviewed = { tree: string; fork: string; branch?: string; partial?: boolean };
 
-// `exec` runs the check in its own process group, `disk` reads how full a file system is (tests stub both).
-export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (path: string) => Promise<Disk> = statfs) {
+// `exec` runs the check in its own process group, `disk` reads how full a file system is, `heavy` finds the slot
+// command the check goes through (tests stub all three).
+export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (path: string) => Promise<Disk> = statfs, heavy = () => findHeavy(process.env.PATH)) {
 	const rounds = new Map<string, number>(); // repo root -> gate rounds this task
 	const failedRounds = new Map<string, number>(); // repo root -> rounds whose check or prove-it-works stage failed there: the CHECK_ROUNDS cap counts these
 	let prompt = "";
@@ -154,6 +179,11 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 	const sentBack = new Set<string>(); // repo roots whose ship already sent findings beside a missing verdict back to be fixed
 	const reviewed = new Map<string, Reviewed>(); // repo root -> its reviewed state, once its review round this task (ship included) is spent: later rounds review only what changed since
 	const shipping = new Map<string, string | undefined>(); // repo roots with a verify_gate ship under way -> the snapshot its last round ran on
+	// Aborted when the session shuts down: a check still waiting or running is cancelled, so no job stays in line, and the
+	// round touches pi and ctx no more (they are stale by then).
+	const closing = new AbortController();
+	const CLOSED = "verify-gate: NOT VERIFIED — cancelled: the session shut down before the round ended. Do not push or merge.";
+	pi.on("session_shutdown", () => closing.abort());
 
 	// pi.exec has no env option, so env vars go through `env`.
 	const git = async (cwd: string, args: string[], env: Record<string, string> = {}, ok = 0) => {
@@ -307,7 +337,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			const changed = diff.map((d) => d.file);
 			const reviewers = reviewersFor(diff, full || mode === "full");
 			const code = changed.filter(isCode);
-			const kept = ((await git(root, ["diff", "--name-only", "--diff-filter=d", base, state])) ?? "").split("\n").filter(Boolean);
+			const kept = ((await git(root, ["diff", "--name-only", "-z", "--diff-filter=d", base, state])) ?? "").split("\0").filter(Boolean);
 			const tests = kept.filter(isCode);
 			// verify_gate (`only`) says so itself, on the empty result.
 			const unread = numstat === undefined && !only;
@@ -365,17 +395,25 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 	// The repo's check, with the changed code files that still exist as its arguments (`"$@"`; none when the code
 	// changes are all deletions). No code changed (docs only): undefined, nothing runs.
 	// None configured: "unconfigured". A broken legacy config fails closed as a failed check.
-	async function runCheck(c: Change): Promise<CheckResult> {
+	// `signal` cancels it, waiting in line or running.
+	async function runCheck(c: Change, signal: AbortSignal): Promise<CheckResult> {
 		if (!c.code) return undefined;
 		const { command, error } = c.check;
 		if (error) return { command: command ?? "check", ok: false, code: 1, output: error };
 		if (command === undefined) return "unconfigured";
 		const cap = c.check.timeoutMs ?? CHECK_TIMEOUT_MS;
-		const r = await exec("bash", ["-c", command, "check", ...c.tests], { cwd: c.root, timeout: cap });
+		const args = [command, "check", ...c.tests];
+		const slots = heavy();
+		const r = slots
+			? await exec(slots, ["bash", "-c", HEAVY_START, "bash", ...args], { cwd: c.root, timeout: cap, startSignal: true, signal })
+			: await exec("bash", ["-c", ...args], { cwd: c.root, timeout: cap, signal });
+		if (r.aborted) return { command, ok: false, code: r.code, output: "", cancelled: true };
 		const out = `${r.stdout}\n${r.stderr}`.trim();
-		const ok = !r.killed && r.code === 0;
+		// `heavy` gave up before running it: not the check's failure.
+		const unstarted = r.started === false;
+		const ok = !r.killed && !unstarted && r.code === 0;
 		// Read right after the check, before the gate writes anything there itself.
-		const tmpFull = ok ? undefined : fullTmp(await disk(tmpdir()).catch(() => undefined), out);
+		const tmpFull = ok || unstarted ? undefined : fullTmp(await disk(tmpdir()).catch(() => undefined), out);
 		// Failing output past the tail goes to a log file the report names; a passing check's output is never shown.
 		let tail = out;
 		if (!ok && out.length > CHECK_TAIL) {
@@ -386,7 +424,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			tail = `…${out.slice(-CHECK_TAIL)}${saved ? `\n(full output: ${log})` : ""}`;
 		}
 		const output = (r.killed ? `(killed after ${cap / 60_000} minutes)\n` : "") + tail;
-		return { command, ok, code: r.code, output, killed: r.killed, tmpFull };
+		return { command, ok, code: r.code, output, killed: r.killed, tmpFull, unstarted };
 	}
 
 	// Collapsed: the short summary (or the content itself when it is already short). Expanded: everything the agent got.
@@ -460,7 +498,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		parameters: Type.Object({ path: Type.String({ description: "Any path inside the repo/worktree being shipped" }) }),
 		// pi then runs the whole batch in order: the gate sees edits and commits sent before it, and later ones wait for it.
 		executionMode: "sequential",
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		async execute(_id, params, signal, _onUpdate, ctx) {
 			const text = (s: string) => ({ content: [{ type: "text" as const, text: s }], details: undefined });
 			if (running) return text("verify-gate: already running; wait for it and call verify_gate again.");
 			notify = (msg) => ctx.ui.notify(msg, "warning");
@@ -493,7 +531,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			if (checked.get(root) !== last) checked.delete(root);
 			// Not so after a round a reviewer gave no verdict in, or one not verified: its state is still to be reviewed.
 			const settled = checked.has(root);
-			const result = await gate(ctx, false, root);
+			const result = await gate(ctx, false, root, false, signal);
 			if (result !== undefined) return text(result);
 			// Nothing ran: a pass only when nothing changed since the ship's last round, or the branch really is empty
 			// against its fork point.
@@ -508,8 +546,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 
 	// One gate round over every tracked repo with unchecked changes. `manual` (/verify) only changes the empty case.
 	// With `only` (verify_gate), it checks just that repo and returns the result instead of posting it as a message.
-	// `full` forces Standards + Spec.
-	async function gate(ctx: ExtensionContext, manual: boolean, only?: string, full = false): Promise<string | undefined> {
+	// `full` forces Standards + Spec. `signal` (verify_gate's) cancels the check, as a session shutdown does.
+	async function gate(ctx: ExtensionContext, manual: boolean, only?: string, full = false, signal?: AbortSignal): Promise<string | undefined> {
+		const cancel = signal ? AbortSignal.any([signal, closing.signal]) : closing.signal;
 		running = true;
 		pi.events.emit(VERIFY_GATE_RUNNING, { running: true });
 		let result: string | undefined;
@@ -567,7 +606,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			ctx.ui.setStatus("verify-gate", `verify-gate: round ${round} on ${todo.length} repo(s)…`);
 
 			const branch = ctx.sessionManager.getBranch();
-			const reports = await Promise.all(
+			const settled = await Promise.all(
 				todo.map(async (c) => {
 					if (c.unread) {
 						const gap = "git could not read the diff";
@@ -578,7 +617,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					// The check runs before any reviewer; one that did not pass launches none. A spent review round, or a
 					// task_done round (review waits for the finished ticket or spec): checks only. A spent round with a follow-up
 					// since the review re-reviews that follow-up alone: one reviewer up to the threshold of non-test code, over it as many as its size asks for.
-					const check = await runCheck(c);
+					const check = await runCheck(c, cancel);
+					if (closing.signal.aborted) return undefined;
 					const ran = typeof check === "object" ? check : undefined;
 					const here = await branchOf(c.root);
 					const spentRound = reviewed.get(c.root);
@@ -676,6 +716,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 						unconfigured: check === "unconfigured",
 						stale: reviewers.some((r) => j.status[r] === "not verified" && staleAgent(reports[r] ?? "")) || (j.prove === "not verified" && staleAgent(proveReport ?? "")),
 						tmpFull: ran?.tmpFull,
+						unstarted: !!ran?.unstarted,
+						cancelled: !!ran?.cancelled,
 						stalled: (!!ran?.killed && !ran.tmpFull) || reviewers.some((r) => retryable(reports[r] ?? "", "FINDINGS")),
 						noVerdict: reviewers.some((r) => !hasVerdict(reports[r] ?? "") && !staleAgent(reports[r] ?? "") && !retryable(reports[r] ?? "", "FINDINGS")),
 						proveMissing: j.prove === "not verified" && !staleAgent(proveReport ?? ""),
@@ -684,6 +726,8 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 					};
 				}),
 			);
+			if (closing.signal.aborted) return CLOSED;
+			const reports = settled.filter((r) => r !== undefined);
 
 			const verdict = overall(reports.map((r) => r.verdict));
 			const body = reports.map((r) => r.text).join("\n\n");
@@ -694,9 +738,13 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			// The cap goes by the repo of this round that has failed most often; each repo keeps its own count.
 			const failed = Math.max(...todo.map((c) => failedRounds.get(c.root) ?? 0));
 			const step = nextStep(verdict, failed, checkFailed);
-			// A full temp directory says nothing about the code: the failures and fix rounds counted so far stay as they are.
+			// A full temp directory, a check `heavy` never started or a cancelled one says nothing about the code: the failures
+			// and fix rounds counted so far stay as they are.
 			const tmpFull = reports.find((r) => r.tmpFull)?.tmpFull;
-			if ((step === "done" || (step === "not verified" && !tmpFull)) && failingHere().length > 0) {
+			const unstarted = reports.some((r) => r.unstarted);
+			const cancelled = reports.some((r) => r.cancelled);
+			const spared = !!tmpFull || unstarted || cancelled;
+			if ((step === "done" || (step === "not verified" && !spared)) && failingHere().length > 0) {
 				await stillFailing(); // another repo's earlier check or prove-it-works failure is unresolved
 				return result;
 			}
@@ -710,12 +758,14 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 				// and reviews what no review has read yet.
 				for (const c of todo) {
 					rounds.delete(c.root);
-					if (!tmpFull) failedRounds.delete(c.root);
+					if (!spared) failedRounds.delete(c.root);
 					shipping.delete(c.root); // the ship stopped: the next verify_gate starts a new one
 					sentBack.delete(c.root);
 				}
 				const reasons = [
 					...(tmpFull ? [`NOT VERIFIED: /tmp is full (${tmpFull}): the failed check says nothing about your code, so do not look for a fault there, and this round counts as no fix round`] : []),
+					...(unstarted ? ["NOT VERIFIED: heavy did not start the check: its output says why, it says nothing about your code, and this round counts as no fix round"] : []),
+					...(cancelled ? ["NOT VERIFIED: the check was cancelled: it says nothing about your code, and this round counts as no fix round"] : []),
 					...(reports.some((r) => r.stale) ? ["Pibbi was updated under this session; restart pi (an agent type the gate launches is unknown now)"] : []),
 					...(reports.some((r) => r.unconfigured) ? [`no checks configured (set ${CHECK_KEY} in .pi/settings.json)`] : []),
 					...(reports.some((r) => r.stalled) ? ["a check or reviewer timed out or was throttled"] : []),
@@ -746,8 +796,10 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			return result;
 		} finally {
 			running = false;
-			pi.events.emit(VERIFY_GATE_RUNNING, { running: false });
-			ctx.ui.setStatus("verify-gate", undefined);
+			if (!closing.signal.aborted) {
+				pi.events.emit(VERIFY_GATE_RUNNING, { running: false });
+				ctx.ui.setStatus("verify-gate", undefined);
+			}
 		}
 	}
 }
