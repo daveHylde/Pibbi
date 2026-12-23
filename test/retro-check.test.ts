@@ -677,7 +677,7 @@ const note = (number: number, over: { repo?: string; title?: string; body?: stri
 const notes = (b: Box, ...list: ReturnType<typeof note>[]) => fs.writeFileSync(path.join(b.T, "notes.json"), JSON.stringify(list));
 const searches = (b: Box) => b.gh().split("\n").filter((l) => l.startsWith("search issues"));
 
-test("an open retro note starts a run with no measured friction, looked for hourly, within the daily limit and without a model", () => {
+test("an open retro note starts a run with no measured friction, looked for hourly and without a model", () => {
 	const b = box();
 	notes(b, note(7));
 	b.at(30);
@@ -689,6 +689,19 @@ test("an open retro note starts a run with no measured friction, looked for hour
 	assert.equal(b.check(), "none", "the next look is an hour off");
 	assert.equal(searches(b).length, 1);
 	assert.equal(b.calls().length, 0);
+});
+
+test("within a day of a run, an open note not yet suggested starts nothing, and GitHub is not asked", () => {
+	const b = box();
+	twice(b);
+	b.at(3);
+	b.reply({ none: true, why: "ordinary" });
+	assert.equal(b.retro().code, 0);
+	notes(b, note(7));
+	const asked = searches(b).length;
+	b.at(2 * 60);
+	assert.equal(b.check(), "none");
+	assert.equal(searches(b).length, asked);
 });
 
 test("an open issue that is not a retro note, or is of no own repo, starts nothing", () => {

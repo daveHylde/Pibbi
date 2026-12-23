@@ -1087,7 +1087,7 @@ test("dispatch.sh mails a failed card start and tries it again later the same da
 
 const retroCalls = (o: ReturnType<typeof org>, verb: string) => (fs.existsSync(path.join(o.T, "retro.log")) ? fs.readFileSync(path.join(o.T, "retro.log"), "utf8").split("\n").filter((l) => l.startsWith(`${verb} `)) : []);
 
-test("dispatch.sh runs the retro in the background on new friction, and not while paused or with no free agent slot", async () => {
+test("dispatch.sh runs the retro in the background when the check says run, and not while paused or with no free agent slot", async () => {
 	const o = org();
 	const state = o.decisions.replace(".decisions.json", ".retro.json");
 	o.run();
