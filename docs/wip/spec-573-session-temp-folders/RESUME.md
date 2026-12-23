@@ -8,29 +8,18 @@
 ## State
 
 - Done: #574
-- In progress: #575 (worktree `../Pibbi.575-temp-cleaner`)
-- In progress: #577 (worktree `../Pibbi.577-runaway-command`)
+- In progress: #575 (worktree `../Pibbi.575-temp-cleaner`; built, finishing check of each criterion)
+- In progress: #577 (worktree `../Pibbi.577-runaway-command`; built, finishing check of each criterion)
 - Blocked: #576 (by #575)
 
 ## Open decisions
 
 None.
 
-## Paused 23 December 2026, about 13:59 (instruction i731193: reboot)
-
-Both ticket subagents were cut off by the 5-hour usage limit (resets 16:00) and gave no report. Their work is on their local branches, last commit `wip:` where something was uncommitted; treat it as untested.
-
-- #575 subagent: building the `tmp-clean` command in `tingfinn/internal/dash`.
-- #577 subagent: building the always-on `/tmp` line, the mail and the runaway stop.
-
-Not pushed: everything on this branch after the remote tip (`git log origin/spec/573-session-temp-folders..`), so #574, the merge of main and the owner-record reader; and both ticket branches. No draft PR exists yet.
-
-Start again only when herr-nilsson mails after the reboot AND the usage limit has reset. No push, `gh` or login before he says the machine is repaired (q731147).
-
 ## Next step
 
 0. Claim the inbox (`spec573-owner`), read the standing orders. Fresh `Implementer` per ticket in the existing worktrees, from their commits; ticket texts are in `tickets/` here. Safety for both: tests use made-up roots under `t.TempDir()` only, never the real `/tmp`, `~/.cache` or `/run/user`, and signal only processes they started.
-1. Push, open the draft PR (Closes #573, #574, #575, #577; #576 is closed by hand). Land #575 and #577 as one commit each.
+1. Draft PR is open. Land #575 and #577 as one commit each.
 2. #576 in dotfiles, then `verify_gate`, CI and the ready gate.
 
 Instruction i731085: never hold a heavy slot with a placeholder; run `verify_gate` without a slot.
