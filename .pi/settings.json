@@ -1,7 +1,9 @@
 {
 	"pibbi": {
 		"verifyGate": {
-			"check": "bun run typecheck && bun run check:diff"
+			"check": "bun run typecheck && bun run check:diff && bun run smoke",
+			"checkTimeoutMinutes": 20,
+			"targetedCheck": "bun run typecheck && node --experimental-strip-types scripts/targeted-check.ts \"$@\""
 		}
 	}
 }

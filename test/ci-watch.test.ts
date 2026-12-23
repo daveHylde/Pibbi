@@ -2,13 +2,16 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { tmpDir } from "./sandbox.ts";
+import { inParts } from "./parts.ts";
 
-// herr-nilsson's ci-watch.sh against a fake gh and sleep on PATH, a temp exit-file dir and a temp mail root.
+const test = inParts(3); // also run by ci-watch.part*.test.ts
+
+// herr-nilsson's ci-watch.sh against a fake gh on PATH, fake sleep, date and timeout, a temp exit-file dir and a temp mail root.
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson");
 const SCRIPT = path.join(SKILLS, "ci-watch.sh");
+const GH_REST = path.join(path.dirname(fileURLToPath(import.meta.url)), "gh-rest.sh");
 
 // What gh 2.108.0 writes on stderr after `gh pr view` of an open PR when it detects an agent (cli/cli's
 // pkg/cmd/event/shared/hint.go).
@@ -27,13 +30,16 @@ const HINT = `hint: if you need to wait for this pull request to be reviewed, me
  * head's runs are unfinished). `restarts`: a new watch drops the old result during the head lookup. `state` and `fork` go through the script's own --jq. Each call takes `takes` seconds of
  * the fake clock, cut off at the limit the fake timeout set.
  */
-const GH = `#!/usr/bin/env bash
+const GH = `#!/bin/bash
+. "$GH_REST"
+read_or() { if [ -f "$1" ]; then echo "$(<"$1")"; else echo "$2"; fi; }
 next() {
-  n=$(( $(cat "$FAKE/$1.n" 2>/dev/null || echo 0) + 1 )); echo $n >"$FAKE/$1.n"
-  a=$(sed -n "\${n}p" "$FAKE/$1"); [ -n "$a" ] || a=$(tail -n 1 "$FAKE/$1"); echo "$a"
+  local n lines
+  n=$(( $(read_or "$FAKE/$1.n" 0) + 1 )); echo $n >"$FAKE/$1.n"
+  mapfile -t lines <"$FAKE/$1"; echo "\${lines[n-1]:-\${lines[-1]}}"
 }
-pass() { echo $(( $(cat "$FAKE/clock") + $1 )) >"$FAKE/clock"; }
-takes=$(cat "$FAKE/takes" 2>/dev/null || echo 0)
+pass() { echo $(( $(<"$FAKE/clock") + $1 )) >"$FAKE/clock"; }
+takes=$(read_or "$FAKE/takes" 0)
 if [ -n "\${LIMIT:-}" ] && [ "$takes" -gt "$LIMIT" ]; then pass "$LIMIT"; exit 124; fi
 pass "$takes"
 checks() {
@@ -41,6 +47,8 @@ checks() {
     none) pass "$(cat "$FAKE/noneTakes")"; echo "no checks reported on the 'x' branch" >&2; exit 1 ;;
     fail) echo "some check failed" >&2; exit 1 ;;
     silent|pending) exit 8 ;;
+    cancel) echo '[{"bucket":"pass"},{"bucket":"cancel"}]' ;;
+    named) [ -z "$2" ] || exit 1; echo '[{"bucket":"pass"},{"bucket":"fail"},{"bucket":"cancel"}]' ;;
     hang) pass "$LIMIT"; exit 124 ;;
     slow) [ "$LIMIT" -ge 1700 ] || { pass "$LIMIT"; exit 124; }; pass 1700; exit 0 ;;
     newer) HERDR_PANE_ID=$(cat "$FAKE/newerPane") LIMIT= bash "$SCRIPT" 7; echo "some check failed" >&2; exit 1 ;;
@@ -57,7 +65,7 @@ case "$1 $2" in
     [ "$sha" != err ] || { echo "error connecting to api.github.com" >&2; exit 1; }
     case "$*" in
       *headRefName*)
-        jq -nr --arg sha "$sha" --arg state "$(cat "$FAKE/state-pr" 2>/dev/null || echo OPEN)" --argjson fork "$(cat "$FAKE/fork" 2>/dev/null || echo false)" \\
+        jq -nr --arg sha "$sha" --arg state "$(read_or "$FAKE/state-pr" OPEN)" --argjson fork "$(read_or "$FAKE/fork" false)" \\
           '{headRefOid: $sha, headRefName: "feat", state: $state, isCrossRepository: $fork}' | jq -r "\${@: -1}" ;;
       *) echo "$sha" ;;
     esac ;;
@@ -68,8 +76,8 @@ case "$1 $2" in
   "run list")
     case "$*" in
       "run list --commit "*" --limit 1 --json databaseId --jq .[].databaseId")
-        r=$(( $(cat "$FAKE/runs" 2>/dev/null || echo 0) + 1 )); echo $r >"$FAKE/runs"
-        [ $r -gt "$(cat "$FAKE/runsAfter")" ] && echo 42 ;;
+        r=$(( $(read_or "$FAKE/runs" 0) + 1 )); echo $r >"$FAKE/runs"
+        [ $r -gt "$(<"$FAKE/runsAfter")" ] && echo 42 ;;
       "run list --commit "*" --limit 100 --json status --jq "*)
         n=$(next running)
         case $n in
@@ -77,10 +85,14 @@ case "$1 $2" in
           hang) pass "$LIMIT"; exit 124 ;;
           *) echo "$n" ;;
         esac ;;
+      "run list --commit "*" --json databaseId,workflowName,status,conclusion,createdAt")
+        [ "$(read_or "$FAKE/latest" "")" != unreadable ] || { echo "gh: HTTP 502" >&2; exit 1; }
+        echo '[{"databaseId":1,"workflowName":"ci","status":"completed","conclusion":"cancelled","createdAt":"2026-12-20T09:00:00Z"}]' |
+          jq -c --arg c "$(read_or "$FAKE/latest" cancelled)" '. + [.[0] | .databaseId = 2 | .conclusion = $c | .createdAt = "2026-12-20T10:00:00Z"]' ;;
       *) echo "bad run list: $*" >&2; exit 1 ;;
     esac ;;
   "pr checks")
-    case "$*" in *--watch*) checks "$(next answers)" ;; *) checks "$(next snapshot)" ;; esac ;;
+    case "$*" in *--watch*) checks "$(next answers)" watch ;; *) checks "$(next snapshot)" ;; esac ;;
 esac
 `;
 
@@ -100,18 +112,28 @@ interface Opts {
 	newerPane?: string;
 	noTemp?: boolean;
 	noOwner?: boolean;
+	/** forge as on Gitea: red on a cancelled check, watched or not, with no error. */
+	gitea?: boolean;
 	files?: Record<string, string>;
 }
 
-/** A temp dir with fake gh, sleep, date, timeout and herdr: only sleep and gh move the fake clock `date` reads. */
+/**
+ * A temp dir with fake gh and herdr on PATH, and fake sleep, date and timeout as functions every bash reads from $BASH_ENV:
+ * only sleep and gh move the fake clock `date` reads. Functions, so that a watch's hundreds of looks start no process
+ * for them.
+ */
 function fakes(prefix: string) {
 	const T = tmpDir(prefix);
 	const bin = path.join(T, "bin");
 	fs.mkdirSync(bin);
 	const tool = (name: string, body: string) => fs.writeFileSync(path.join(bin, name), `#!/usr/bin/env bash\n${body}\n`, { mode: 0o755 });
-	tool("sleep", `echo "$1" >>"${T}/slept"; echo $(( $(cat "${T}/clock") + $1 )) >"${T}/clock"`);
-	tool("date", `cat "${T}/clock"`);
-	tool("timeout", `LIMIT=$1; export LIMIT; shift; exec "$@"`);
+	fs.writeFileSync(
+		path.join(T, "bash_env"),
+		`sleep() { echo "$1" >>"${T}/slept"; echo $(( $(<"${T}/clock") + $1 )) >"${T}/clock"; }
+date() { echo "$(<"${T}/clock")"; }
+timeout() { local -x LIMIT=$1; shift; command "$@"; }
+`,
+	);
 	tool("herdr", `echo "$*" >>"${T}/herdr-calls"`);
 	fs.writeFileSync(path.join(bin, "gh"), GH, { mode: 0o755 });
 	fs.writeFileSync(path.join(T, "clock"), "1000\n");
@@ -144,9 +166,18 @@ function run(answers: string, pane?: string, opts: Opts = {}) {
 	if (opts.noTemp) fs.writeFileSync(path.join(bin, "mktemp"), "#!/usr/bin/env bash\necho 'No space left on device' >&2; exit 1\n", { mode: 0o755 });
 	if (opts.noOwner) fs.mkdirSync(path.join(T, "ci-7.pid"));
 	for (const [f, text] of Object.entries(opts.files ?? {})) fs.writeFileSync(path.join(T, f), text);
-	const env: NodeJS.ProcessEnv = { ...isolated(T, bin), FAKE: T, SCRIPT };
+	let script = SCRIPT;
+	if (opts.gitea) {
+		const copy = path.join(T, "copy");
+		fs.cpSync(path.dirname(SKILLS), path.join(copy, "skills/pibbi"), { recursive: true });
+		fs.mkdirSync(path.join(copy, "scripts/bin"), { recursive: true });
+		const real = path.resolve(SKILLS, "../../../scripts/bin/forge");
+		fs.writeFileSync(path.join(copy, "scripts/bin/forge"), `#!/usr/bin/env bash\n[ "$1 $2" = "pr checks" ] || exec "${real}" "$@"\nout=$("${real}" "$@"); rc=$?; [ -z "$out" ] || echo "$out"\n[ $rc != 0 ] || ! grep -q cancel <<<"$out" || exit 1\nexit $rc\n`, { mode: 0o755 });
+		script = path.join(copy, "skills/pibbi/herr-nilsson/ci-watch.sh");
+	}
+	const env: NodeJS.ProcessEnv = { ...isolated(T, bin), FAKE: T, SCRIPT, GH_REST };
 	if (pane) env.HERDR_PANE_ID = pane;
-	const r = spawnSync("bash", [SCRIPT, "7"], { env, encoding: "utf8" });
+	const r = spawnSync("bash", [script, "7"], { env, encoding: "utf8" });
 	const mailRoot = path.join(T, "state", "herr-nilsson", "mail");
 	const box = (name: string) => {
 		const dir = path.join(mailRoot, name, "new");
@@ -170,7 +201,7 @@ function run(answers: string, pane?: string, opts: Opts = {}) {
 
 /** An env that can never reach the real mail root or this session's pane: temp state, no HERDR_PANE_ID. */
 function isolated(T: string, bin: string): NodeJS.ProcessEnv {
-	const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: path.join(T, "state"), CI_WATCH_DIR: T };
+	const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: path.join(T, "state"), CI_WATCH_DIR: T, BASH_ENV: path.join(T, "bash_env") };
 	delete env.HERDR_PANE_ID;
 	delete env.LIMIT;
 	return env;
@@ -180,7 +211,7 @@ function isolated(T: string, bin: string): NodeJS.ProcessEnv {
 function checkIn(files: Record<string, string>, secs?: string) {
 	const { T, bin, slept, elapsed } = fakes("ci-watch-wait-");
 	for (const [f, text] of Object.entries({ hint: "", seen: "abc123\n", tip: "abc123\n", ...files })) fs.writeFileSync(path.join(T, f), text);
-	const r = spawnSync("bash", [SCRIPT, "--wait", "7", ...(secs ? [secs] : [])], { env: { ...isolated(T, bin), FAKE: T }, encoding: "utf8" });
+	const r = spawnSync("bash", [SCRIPT, "--wait", "7", ...(secs ? [secs] : [])], { env: { ...isolated(T, bin), FAKE: T, GH_REST }, encoding: "utf8" });
 	return { status: r.status, out: r.stdout, errOut: r.stderr, slept: slept(), elapsed: elapsed() };
 }
 
@@ -413,6 +444,53 @@ test("ci-watch.sh says the checks had not settled when timeout kills the watch a
 	assert.deepEqual(r.box("ci-w1_p3"), [`ci #7: red (exit 124): ${LATE}`]);
 });
 
+test("ci-watch.sh is red when a check was cancelled, which forge does not count as failed", () => {
+	const r = run("ok", undefined, { snapshot: "cancel" });
+	assert.equal(r.exit, "1");
+	assert.match(r.err, /cancelled: check 1$/m);
+});
+
+test("ci-watch.sh judges a cancelled check only once no run is unfinished", () => {
+	const r = run("ok", undefined, { snapshot: "cancel ok", running: "1 0" });
+	assert.deepEqual([r.exit, r.err], ["0", ""]);
+});
+
+test("ci-watch.sh is green when a later run of its workflow replaced the cancelled one", () => {
+	const r = run("ok", undefined, { snapshot: "cancel", files: { latest: "success" } });
+	assert.deepEqual([r.exit, r.err], ["0", ""]);
+});
+
+test("ci-watch.sh on Gitea waits for the run that replaces a cancelled one", () => {
+	const r = run("cancel ok", undefined, { gitea: true, snapshot: "cancel cancel ok", running: "1 0" });
+	assert.deepEqual([r.exit, r.err], ["0", ""]);
+	const replaced = run("cancel", undefined, { gitea: true, snapshot: "cancel", files: { latest: "success" } });
+	assert.deepEqual([replaced.exit, replaced.err], ["0", ""]);
+});
+
+test("ci-watch.sh on Gitea looks on when the cancelled check was replaced before its table was read", () => {
+	const r = run("cancel ok", undefined, { gitea: true, snapshot: "ok" });
+	assert.deepEqual([r.exit, r.err], ["0", ""]);
+});
+
+test("ci-watch.sh on Gitea names a cancelled check nothing replaced, also one that shows up in the second look", () => {
+	for (const answers of ["cancel", "ok"]) {
+		const r = run(answers, "w1:p3", { gitea: true, snapshot: "cancel" });
+		assert.deepEqual([r.exit, r.box("ci-w1_p3")], ["1", ["ci #7: red (exit 1): cancelled: check 1"]]);
+	}
+});
+
+test("ci-watch.sh is not green while the latest run of a cancelled check cannot be read", () => {
+	const r = run("ok", undefined, { snapshot: "cancel", files: { latest: "unreadable" } });
+	assert.equal(r.exit, "124");
+	assert.match(r.err, /HTTP 502/);
+});
+
+test("ci-watch.sh names the failed and cancelled checks when forge gives no error", () => {
+	const r = run("named", "w1:p3", { snapshot: "named" });
+	assert.equal(r.exit, "1");
+	assert.deepEqual(r.box("ci-w1_p3"), ["ci #7: red (exit 1): failed: check 1, cancelled: check 2"]);
+});
+
 test("ci-watch.sh starts no further watch once the 30 minutes are up", () => {
 	const r = run("none", "w1:p3", { noneTakes: 1000 });
 	assert.deepEqual([r.exit, r.calls], ["124", 2]);
@@ -436,7 +514,7 @@ test("ci-watch.sh --wait counts its gh calls in the time it waits, hung ones inc
 	const hung = checkIn({ ...left, takes: "1000" });
 	assert.equal(hung.status, 3);
 	assert.ok(hung.elapsed <= 270, `took ${hung.elapsed}s`);
-	assert.match(hung.errOut, /gh pr view timed out/);
+	assert.match(hung.errOut, /forge pr view timed out/);
 	const short = checkIn({ ...left, takes: "4" }, "30");
 	assert.ok(short.elapsed <= 40, `took ${short.elapsed}s`);
 });
@@ -458,7 +536,7 @@ test("ci-watch.sh superseded by a watch that mails the same box sends nothing", 
 test("ci-watch.sh cuts a hung gh call off after a minute, and gives up red with that as the error", () => {
 	const r = run("ok", "w1:p3", { takes: 1000 });
 	assert.deepEqual([r.exit, r.calls, r.elapsed], ["1", 0, 480]);
-	assert.deepEqual(r.box("ci-w1_p3"), ["ci #7: red (exit 1): ci-watch: gh pr view timed out"]);
+	assert.deepEqual(r.box("ci-w1_p3"), ["ci #7: red (exit 1): ci-watch: forge pr view timed out"]);
 });
 
 test("ci-watch.sh never counts a hung look at the settled checks or runs as green or red", () => {
