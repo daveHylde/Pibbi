@@ -22,8 +22,11 @@ function org(host?: string) {
 	const bin = path.join(T, "bin");
 	fs.mkdirSync(bin);
 	fs.writeFileSync(path.join(bin, "herdr"), `#!/bin/sh\n[ "$2" = prompt ] && printf '%s\\n' "$4" >>"${T}/prompted"\nexit 0\n`, { mode: 0o755 });
-	if (host) fs.writeFileSync(path.join(bin, "uname"), `#!/bin/sh\necho ${host}\n`, { mode: 0o755 });
-	else {
+	if (host) {
+		fs.writeFileSync(path.join(bin, "uname"), `#!/bin/sh\necho ${host}\n`, { mode: 0o755 });
+		// One machine id for every host here: the counter's start then comes from the name alone, the same in every run.
+		fs.writeFileSync(path.join(bin, "cat"), `#!/bin/sh\n[ "$1" = /etc/machine-id ] && exec echo 0123456789abcdef\nexec /bin/cat "$@"\n`, { mode: 0o755 });
+	} else {
 		fs.mkdirSync(path.join(T, "herr-nilsson/mail-ids"), { recursive: true });
 		fs.writeFileSync(path.join(T, "herr-nilsson/mail-ids/last"), "0\n");
 	}
@@ -154,6 +157,42 @@ test("code, mail between herr-nilssons, mail to his own pane and mail from a ses
 		const r = o.send(pane, to, "from x: merged #3", more);
 		assert.equal(r.status, 0, `${pane} to ${to}: ${r.stderr}`);
 	}
+});
+
+test("from herr-nilsson, a later item of another kind refuses the whole mail with the list", () => {
+	const o = org();
+	for (const text of [
+		"from herr-nilsson: decided q1: yes, because x\nprogress: foo",
+		"from herr-nilsson: decided q1: yes, because x\ndecide: which?",
+		"from herr-nilsson: instruction: a, because x\n- urgent: stuck: no access",
+		"from herr-nilsson: ask the user: A?\nwaiting q3: a card",
+		"from herr-nilsson: decided: A, because x\ninstruction i3: go, because y",
+	]) {
+		const r = o.send(HN, "spec1-owner", text);
+		assert.equal(r.status, 4, text);
+		assert.match(r.stderr, /not sent.*instruction:.*decided.*ask the user.*user asks:.*withdraw q<n>:/s, text);
+		assert.equal(r.stdout, "");
+	}
+	assert.equal(o.take("spec1-owner"), "");
+	assert.equal(o.issued(), "");
+	// The exempt senders and receivers may batch any kind.
+	const text = "decided: A, because x\nprogress: foo";
+	assert.equal(o.send(HN, "herr-nilsson-y", text).status, 0);
+	assert.equal(o.send(HN, "spec1-owner", text, { MAIL_FROM_CODE: "1" }).status, 0);
+});
+
+test("an instruction that already carries an id needs its reason too, wherever it stands", () => {
+	const o = org();
+	for (const text of ["instruction i5: stop the deploy", "progress: x\nurgent: instruction i5: stop the deploy", "instruction i5: stop\ninstruction: b, because x"]) {
+		const r = o.send(OWNER, "herr-nilsson-x", text);
+		assert.equal(r.status, 4, text);
+		assert.match(r.stderr, /because <reason>/, text);
+	}
+	assert.equal(o.take("herr-nilsson-x"), "");
+	assert.equal(o.issued(), "");
+	const r = o.send(OWNER, "herr-nilsson-x", "instruction i5: stop, because x");
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(r.stdout, "");
 });
 
 test("an instruction without a reason is refused and nothing is delivered", () => {
@@ -391,7 +430,6 @@ function machine(host: string) {
 test("two machines count from different thousands, so one's forwarded withdrawal leaves the other's question alone", () => {
 	const here = machine("desk");
 	const there = machine("laptop");
-	// The start is a hash: about one machine in 900 would give both names the same thousand.
 	assert.notEqual(there.id, here.id);
 	for (const { id } of [here, there]) assert.match(id, /^q[1-9]\d\d001$/);
 	const text = `from x: withdraw ${there.id}: settled there`;
