@@ -704,6 +704,15 @@ registration of a tool name and packages load in settings order, so the npm card
 wins and Pibbi's layout never shows. `/pibbi doctor` reports it as a twin and
 prints the `pi remove` line.
 
+## Wizard
+
+A wizard (`/wizard <goal>`) runs, in the session, steps only you can take, one
+at a time. While it is open, one line above the todos shows its goal and, once
+there is a plan, done steps of all steps not skipped
+(`Rotate the Brevo key  2/5`), until it is done or stopped; a long goal is cut
+in a narrow terminal. It is back after a reload and a resume. A client that
+takes only text lines gets it as text.
+
 ## Footer
 
 [`@narumitw/pi-starship`](https://www.npmjs.com/package/@narumitw/pi-starship)
