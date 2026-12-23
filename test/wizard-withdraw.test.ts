@@ -28,8 +28,17 @@ const MAIL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skil
 const ENTER = "\r";
 const DOWN = "\x1b[B";
 
-/** A test that fails can leave its card open: it ends here, not at the runner's patience. */
-const test = (name: string, run: () => Promise<void>) => nodeTest(name, { timeout: 20_000 }, run);
+/**
+ * A test that fails can leave its card open: it ends here, not at the runner's patience.
+ * The interval stands in for Pi's terminal, which keeps the loop alive while a card waits for the inbox's unref'd poll;
+ * without it Node 22 cancels the test.
+ */
+const test = (name: string, run: () => Promise<void>) =>
+	nodeTest(name, { timeout: 20_000 }, async (t) => {
+		const terminal = setInterval(() => {}, 1000);
+		t.after(() => clearInterval(terminal));
+		await run();
+	});
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const tick = () => sleep(80);
