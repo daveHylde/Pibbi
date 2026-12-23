@@ -323,7 +323,7 @@ approve() { # approve NUMBER…: David's yes, for issues the order knows
   repo=$(jq -r '.repo' <<<"$ordered")
   for n; do
     if ! jq -e --argjson n "$n" 'any((.order + .waiting)[]; .number == $n)' <<<"$ordered" >/dev/null; then
-      parent=$(cd "$checkout" && gh issue view "$n" --json parent 2>/dev/null | jq -r '.parent.number // empty')
+      parent=$(cd "$checkout" && gh api "repos/{owner}/{repo}/issues/$n" 2>/dev/null | jq -r '.parent_issue_url // empty | split("/") | last')
       if [ -n "$parent" ]; then
         echo "dispatch: nothing approved: #$n is a ticket of #$parent: approve #$parent" >&2
       else
@@ -405,8 +405,8 @@ take_into_use() { # take_into_use SESSIONS PRS DECISIONS; 1: not yet, something 
     [ -n "$n" ] || continue
     held=$(cd "$checkout" && "$order_script" holds ${repo:+--repo "$repo"} 2>&1) || { say "could not read the holds: $held"; return 1; }
     ! jq -e --argjson n "$n" 'any(.[]; .issue == $n)' <<<"$held" >/dev/null || continue
-    out=$(gh issue view "$n" ${repo:+-R "$repo"} --json state,labels 2>"$state/$notify.gh-err") &&
-      out=$(jq -r 'if .state == "CLOSED" or any(.labels[]; .name == "on-hold") then "no" else "yes" end' <<<"$out" 2>/dev/null) && [ -n "$out" ] ||
+    out=$(gh api "repos/${repo:-"{owner}/{repo}"}/issues/$n" 2>"$state/$notify.gh-err") &&
+      out=$(jq -r 'if .state == "closed" or any(.labels[]; .name == "on-hold") then "no" else "yes" end' <<<"$out" 2>/dev/null) && [ -n "$out" ] ||
       { say "not taking the approvals into use yet: could not read ${repo:+$repo}#$n"; return 1; }
     [ "$out" = yes ] || continue
     # another repo's PRs are not read here: its dispatcher judges a finished one.
@@ -521,10 +521,11 @@ round() {
   while read -r n repo name; do
     [ "$repo" != - ] || repo=''
     id=${repo:+$repo#}$n
-    if out=$(gh issue view "$n" ${repo:+-R "$repo"} --json state,labels,blockedBy 2>"$state/$notify.gh-err") &&
-      out=$(jq -er 'if .state == "CLOSED" then "closed"
-        elif any(.labels[]; .name == "on-hold") or any(.blockedBy.nodes[]?; .state == "OPEN")
-          or (.blockedBy.totalCount // 0) > (.blockedBy.nodes // [] | length) then "held" else "open" end' <<<"$out" 2>/dev/null); then
+    # Over REST: GraphQL's hourly quota is shared by every session and runs out (#688).
+    if out=$(gh api "repos/${repo:-"{owner}/{repo}"}/issues/$n" 2>"$state/$notify.gh-err") &&
+      out=$(jq -er 'if .state == "closed" then "closed"
+        elif any(.labels[]; .name == "on-hold") or (.issue_dependencies_summary.blocked_by | if type == "number" then . else error("no blockers") end) > 0
+        then "held" else "open" end' <<<"$out" 2>/dev/null); then
       states=$(jq -c --arg id "$id" --arg s "$out" '.[$id] = $s' <<<"$states") || return 1
     else
       say "could not read #$n$([ "$name" = - ] || echo ", not restarting $name"): $(cat "$state/$notify.gh-err") $out"

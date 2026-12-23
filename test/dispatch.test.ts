@@ -56,8 +56,8 @@ case "$1 $2" in
   "agent start") printf '%s\\n' "$*" >>"${calls}"; [ -f "${T}/start-fail" ] && { echo "pane is not at a shell prompt" >&2; exit 1; }
     # "slow-<name>" holds the start until the start of the name in it has begun, then fails it: serial starts never get there.
     if [ -f "${T}/slow-$3" ]; then for _ in $(seq 100); do grep -q "^agent start $(cat "${T}/slow-$3") " "${calls}" && { echo "timed out waiting for a turn" >&2; exit 1; }; sleep 0.05; done; echo "the other starts did not begin" >&2; exit 1; fi
-    if [ -f "${T}/stop-now" ]; then # tingfinn asks the dispatcher, the topmost dispatch.sh above this, to stop
-      p=$$ top=''; while [ "$p" -gt 1 ]; do tr '\\0' ' ' <"/proc/$p/cmdline" | grep -q 'dispatch\\.sh' && top=$p; p=$(ps -o ppid= -p "$p" | tr -d ' '); done
+    if [ -f "${T}/stop-now" ]; then # tingfinn asks the dispatcher, the topmost dispatch.sh above this, to stop; not a runner with its path as an argument
+      p=$$ top=''; while [ "$p" -gt 1 ]; do tr '\\0' ' ' <"/proc/$p/cmdline" | grep -Eq '^[^ ]*bash [^ ]*dispatch\\.sh ' && top=$p; p=$(ps -o ppid= -p "$p" | tr -d ' '); done
       kill -USR1 "$top" && touch "${T}/stop-sent"; sleep 0.3
     fi
     rm -f "${T}/prompted-$3"; echo "$3" >"${T}/pane-\${7#w1:p}/name" ;;
@@ -75,8 +75,8 @@ printf '%s\\n' "$*" >>"${T}/gh.log"
 case "$1 $2" in
   "pr list") [ -f "${T}/gh-warns" ] && echo "A new release of gh is available" >&2
     case "$*" in *"-R o/tools"*) cat "${T}/prs-tools.json" 2>/dev/null || echo "[]" ;; *) cat "${T}/prs.json" ;; esac ;;
-  "issue view") [ -f "${T}/gh-warns" ] && echo "A new release of gh is available" >&2
-    cat "${T}/issue-$3.json" 2>/dev/null || echo '{"state":"OPEN","labels":[],"blockedBy":{"nodes":[],"totalCount":0},"parent":null}' ;;
+  "api repos/"*"/issues/"*) [ -f "${T}/gh-warns" ] && echo "A new release of gh is available" >&2 # REST: GraphQL's quota runs out
+    cat "${T}/issue-\${2##*/}.json" 2>/dev/null || echo '{"state":"open","labels":[],"issue_dependencies_summary":{"blocked_by":0}}' ;;
   "api graphql") # the order's two queries first, then the board add and the sweep
     # GitHub refuses a query whose braces do not pair up, so the fake does too.
     for a in "$@"; do case "$a" in query=*) grep -o '[{}]' <<<"$a" | awk '{ d += $0 == "{" ? 1 : -1 } d < 0 { bad = 1 } END { exit bad || d != 0 }' || { echo "gh: Expected one of SCHEMA" >&2; exit 1; } ;; esac; done
@@ -213,7 +213,9 @@ esac
 	};
 	const pause = () => fs.writeFileSync(orders, "- pause: the user said stop\n");
 	const issue = (n: number, i: { state?: string; labels?: string[]; blockedBy?: string[]; parent?: number }) =>
-		fs.writeFileSync(path.join(T, `issue-${n}.json`), JSON.stringify({ state: i.state ?? "OPEN", labels: (i.labels ?? []).map((name) => ({ name })), blockedBy: { nodes: (i.blockedBy ?? []).map((state) => ({ state })), totalCount: (i.blockedBy ?? []).length }, parent: i.parent ? { number: i.parent } : null }));
+		fs.writeFileSync(path.join(T, `issue-${n}.json`), JSON.stringify({ state: (i.state ?? "open").toLowerCase(), labels: (i.labels ?? []).map((name) => ({ name })),
+			issue_dependencies_summary: { blocked_by: (i.blockedBy ?? []).filter((s) => s === "OPEN").length, total_blocked_by: (i.blockedBy ?? []).length },
+			...(i.parent ? { parent_issue_url: `https://api.github.com/repos/o/r/issues/${i.parent}` } : {}) }));
 	// What the lookup of PRs' issues answers: each alias (p<pr>, i<issue>) with its parent's and closed issues'
 	// numbers, `owner/name#n` for another repo's. This repo's nodes differ from its own name in case only.
 	const issuesOf = (aliases: Record<string, { parent?: IssueRef; closes?: [IssueRef, IssueRef?][] } | null>) => {
@@ -634,7 +636,7 @@ test("dispatch.sh drops a dead session with no spec PR once its issue is closed,
 			{ name: "spec33-owner", role: "implementation", issue: 33, state: "working" },
 		],
 	});
-	o.issue(31, { state: "CLOSED" });
+	o.issue(31, { state: "closed" });
 	o.issue(32, { labels: ["ready-for-agent", "on-hold"] });
 	fs.writeFileSync(path.join(o.T, "issue-33.json"), "not JSON");
 	const r = o.run();
@@ -642,6 +644,7 @@ test("dispatch.sh drops a dead session with no spec PR once its issue is closed,
 	assert.deepEqual(o.started(), owners(30));
 	assert.ok(o.herdr().some((c) => c.endsWith("--label #30 Kept label --no-focus")), "its own tab's label");
 	assert.match(r.out, /could not read #33, not restarting spec33-owner/);
+	assert.match(o.ghLog(), /^api repos\/\{owner\}\/\{repo\}\/issues\/31$/m, "read over REST");
 	assert.deepEqual(o.read().kids.map((k: Kid) => k.name), owners(30, 32, 33));
 	o.issue(32, {});
 	o.set({ agents: live("spec30-owner") });
@@ -658,7 +661,7 @@ test("dispatch.sh restarts another repo's session in that repo's checkout, judge
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(o.started(), [], "no checkout of o/tools");
 	assert.match(o.inbox().join(), /could not start spec12-tools-owner .*no checkout of o\/tools/);
-	assert.match(o.ghLog(), /issue view 12 .*-R o\/tools|issue view 12 -R o\/tools/);
+	assert.match(o.ghLog(), /^api repos\/o\/tools\/issues\/12$/m);
 
 	fs.mkdirSync(other);
 	for (const args of [["init", "-q"], ["remote", "add", "origin", "https://github.com/o/tools.git"]]) spawnSync("git", args, { cwd: other });
