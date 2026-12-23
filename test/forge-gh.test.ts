@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 const BIN = path.join(path.dirname(fileURLToPath(import.meta.url)), "../scripts/bin");
 const FORGE = path.join(BIN, "forge");
 
-const which = (program: string) => execFileSync("sh", ["-c", `command -v ${program}`], { encoding: "utf8" }).trim();
+const which = (program: string) => execFileSync("sh", ["-c", `command -v ${program}`], { encoding: "utf8", timeout: 60_000 }).trim();
 
 /** A PATH with git and node only: no gh, no tea. */
 const bare = tmpDir("bare-");
@@ -33,8 +33,8 @@ exit 3
 
 function repo(remotes: Record<string, string>): string {
 	const dir = tmpDir("repo-");
-	execFileSync("git", ["init", "-q", dir]);
-	for (const [name, url] of Object.entries(remotes)) execFileSync("git", ["-C", dir, "remote", "add", name, url]);
+	execFileSync("git", ["init", "-q", dir], { timeout: 60_000 });
+	for (const [name, url] of Object.entries(remotes)) execFileSync("git", ["-C", dir, "remote", "add", name, url], { timeout: 60_000 });
 	return dir;
 }
 
@@ -42,7 +42,7 @@ const env = (PATH: string, more: Record<string, string> = {}) => ({ ...process.e
 
 function forge(cwd: string, args: string[], { PATH = `${fake}:${bare}`, input = "", more = {} } = {}) {
 	fs.rmSync(path.join(ROOT, "args"), { force: true });
-	const done = spawnSync(FORGE, args, { cwd, env: env(PATH, more), input, encoding: "utf8" });
+	const done = spawnSync(FORGE, args, { cwd, env: env(PATH, more), input, encoding: "utf8", timeout: 60_000 });
 	const file = path.join(ROOT, "args");
 	const gh = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\0").slice(0, -1) : undefined;
 	return { ...done, gh };
@@ -92,10 +92,11 @@ test("an explicit repo argument with a host wins over the remote", () => {
 });
 
 test("a signal to forge reaches gh", async () => {
-	const child = spawn(FORGE, ["wait"], { cwd: repo({}), env: env(`${fake}:${bare}`), stdio: ["ignore", "pipe", "ignore"] });
+	const child = spawn(FORGE, ["wait"], { cwd: repo({}), env: env(`${fake}:${bare}`), stdio: ["ignore", "pipe", "ignore"], timeout: 60_000 });
 	let out = "";
 	const exit = new Promise((done) => child.on("close", done));
-	await new Promise<void>((ready) => child.stdout.on("data", (d) => (out += d).includes("ready") && ready()));
+	// A child that ends without saying so, at its timeout at the latest, ends the wait too.
+	await Promise.race([exit, new Promise<void>((ready) => child.stdout.on("data", (d) => (out += d).includes("ready") && ready()))]);
 	child.kill("SIGTERM");
 	assert.equal(await exit, 7);
 	assert.match(out, /stopped/);

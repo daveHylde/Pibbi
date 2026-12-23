@@ -17,7 +17,7 @@ describe("forge on Gitea", { skip: noDocker }, () => {
 	after(() => gitea?.stop());
 
 	const forge = (args: string[], { cwd = work, input = "", env = gitea.env } = {}) =>
-		spawnSync("forge", args, { cwd, env, input, encoding: "utf8" });
+		spawnSync("forge", args, { cwd, env, input, encoding: "utf8", timeout: 60_000 });
 	/** A call that works: its output without the last newline. */
 	const ok = (args: string[], options?: Parameters<typeof forge>[1]) => {
 		const done = forge(args, options);
@@ -177,8 +177,8 @@ describe("forge on Gitea", { skip: noDocker }, () => {
 
 	test("an explicit repo argument with a host wins over the remote", () => {
 		const github = tmpDir("gh-remote-");
-		execFileSync("git", ["init", "-q", github]);
-		execFileSync("git", ["-C", github, "remote", "add", "origin", "https://github.com/o/r.git"]);
+		execFileSync("git", ["init", "-q", github], { timeout: 60_000 });
+		execFileSync("git", ["-C", github, "remote", "add", "origin", "https://github.com/o/r.git"], { timeout: 60_000 });
 		const host = new URL(gitea.url).host;
 		const url = ok(["issue", "create", "-R", `${host}/tester/work`, "-t", "from elsewhere", "-b", "b"], { cwd: github });
 		assert.equal(json(["issue", "view", url, "--json", "title"], { cwd: github }).title, "from elsewhere");
@@ -215,8 +215,8 @@ describe("forge on Gitea", { skip: noDocker }, () => {
 
 	test("a host without a login fails, names the host and says how to add the login", () => {
 		const cwd = tmpDir("unknown-host-");
-		execFileSync("git", ["init", "-q", cwd]);
-		execFileSync("git", ["-C", cwd, "remote", "add", "origin", "https://git.nowhere.test/o/r.git"]);
+		execFileSync("git", ["init", "-q", cwd], { timeout: 60_000 });
+		execFileSync("git", ["-C", cwd, "remote", "add", "origin", "https://git.nowhere.test/o/r.git"], { timeout: 60_000 });
 		const said = fails(["issue", "list"], { cwd });
 		assert.match(said, /no tea login for git\.nowhere\.test/);
 		assert.match(said, /tea login add --url https:\/\/git\.nowhere\.test/);
@@ -226,7 +226,7 @@ describe("forge on Gitea", { skip: noDocker }, () => {
 	test("no token shows in arguments or output", () => {
 		const dir = tmpDir("tea-shim-");
 		const log = path.join(dir, "args");
-		const real = execFileSync("sh", ["-c", "command -v tea"], { env: gitea.env, encoding: "utf8" }).trim();
+		const real = execFileSync("sh", ["-c", "command -v tea"], { env: gitea.env, encoding: "utf8", timeout: 60_000 }).trim();
 		fs.writeFileSync(path.join(dir, "tea"), `#!/bin/sh\necho "$@" >>"${log}"\nexec "${real}" "$@"\n`, { mode: 0o755 });
 		const env = { ...gitea.env, PATH: `${dir}:${gitea.env.PATH}` };
 		const said = [

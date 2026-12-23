@@ -17,7 +17,7 @@ describe("forge on Gitea: blockers, sub-issues and Priority", { skip: noDocker }
 	});
 	after(() => gitea?.stop());
 
-	const forge = (args: string[]) => spawnSync("forge", args, { cwd: work, env: gitea.env, encoding: "utf8" });
+	const forge = (args: string[]) => spawnSync("forge", args, { cwd: work, env: gitea.env, encoding: "utf8", timeout: 60_000 });
 	const ok = (args: string[]) => {
 		const done = forge(args);
 		assert.equal(done.status, 0, `forge ${args.join(" ")}: ${done.stderr}`);

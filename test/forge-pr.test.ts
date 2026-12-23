@@ -14,7 +14,7 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 	});
 	after(() => gitea?.stop());
 
-	const run = (cwd: string, args: string[], env = gitea.env) => spawnSync("forge", args, { cwd, env, input: "", encoding: "utf8" });
+	const run = (cwd: string, args: string[], env = gitea.env) => spawnSync("forge", args, { cwd, env, input: "", encoding: "utf8", timeout: 60_000 });
 
 	/** A repository with `forge` run in it, and what a test changes there behind forge's back. */
 	async function project(name: string) {
@@ -66,7 +66,7 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 		const p = await project("ship");
 		await p.protect();
 		const head = await p.commit("feat", "a", "main");
-		spawnSync("git", ["symbolic-ref", "HEAD", "refs/heads/feat"], { cwd: p.dir, env: gitea.env });
+		spawnSync("git", ["symbolic-ref", "HEAD", "refs/heads/feat"], { cwd: p.dir, env: gitea.env, timeout: 60_000 });
 		assert.equal(p.forge("pr", "create", "--draft", "--title", "feat: a", "--body", "Adds a."), `${gitea.url}/tester/ship/pulls/1`);
 
 		const draft = p.view(1, "number,title,body,url,state,isDraft,headRefName,headRefOid,baseRefName,author,isCrossRepository,mergeStateStatus,mergeable,autoMergeRequest,mergedAt,mergeCommit,closedAt");
@@ -157,7 +157,7 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 
 		// A `tea` that pushes a commit just before it asks Gitea to schedule the merge.
 		const bin = tmpDir("racing-tea-");
-		const real = spawnSync("sh", ["-c", "command -v tea"], { env: gitea.env, encoding: "utf8" }).stdout.trim();
+		const real = spawnSync("sh", ["-c", "command -v tea"], { env: gitea.env, encoding: "utf8", timeout: 60_000 }).stdout.trim();
 		const push = `curl -sf -o /dev/null -X POST -H "Authorization: token ${gitea.tokens.tester}" -H "Content-Type: application/json" -d '{"content":"Yg==","message":"late","branch":"feat"}' ${gitea.url}/api/v1${p.at}/contents/late`;
 		fs.writeFileSync(path.join(bin, "tea"), `#!/bin/sh\nbody=$(cat)\ncase $body in *merge_when_checks_succeed*) ${push} ;; esac\nprintf %s "$body" | ${real} "$@"\n`, { mode: 0o755 });
 		const done = run(p.dir, ["pr", "merge", "1", "--squash", "--auto", "--match-head-commit", head], { ...gitea.env, PATH: gitea.env.PATH.replace(path.delimiter, `${path.delimiter}${bin}${path.delimiter}`) });
@@ -206,7 +206,7 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 		assert.match(p.forge("pr", "list"), /^2\tother\tother\tOPEN/);
 		assert.equal(p.json("pr", "view", "spec/1-x", "--json", "number").number, 1);
 		assert.equal(p.json("pr", "view", `${gitea.url}/tester/edit/pulls/2`, "--json", "number").number, 2);
-		spawnSync("git", ["symbolic-ref", "HEAD", "refs/heads/other"], { cwd: p.dir, env: gitea.env });
+		spawnSync("git", ["symbolic-ref", "HEAD", "refs/heads/other"], { cwd: p.dir, env: gitea.env, timeout: 60_000 });
 		assert.match(p.forge("pr", "view"), /title:\tother\nstate:\tOPEN/);
 		assert.match(p.fails("pr", "view", "gone"), /no pull request found for branch "gone"/);
 

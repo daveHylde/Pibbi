@@ -25,11 +25,11 @@ case "$*" in *reviewThreads*) cat "${fake}/nodes" ;; *) echo '{"data":{}}' ;; es
 	{ mode: 0o755 },
 );
 const dir = tmpDir("repo-");
-execFileSync("git", ["init", "-q", dir]);
-execFileSync("git", ["-C", dir, "remote", "add", "origin", "https://github.com/o/r.git"]);
+execFileSync("git", ["init", "-q", dir], { timeout: 60_000 });
+execFileSync("git", ["-C", dir, "remote", "add", "origin", "https://github.com/o/r.git"], { timeout: 60_000 });
 
 function forge(args: string[], more: Record<string, string> = {}) {
-	const done = spawnSync(FORGE, args, { cwd: dir, env: { ...process.env, PATH: `${fake}:${process.env.PATH}`, ...more }, encoding: "utf8" });
+	const done = spawnSync(FORGE, args, { cwd: dir, env: { ...process.env, PATH: `${fake}:${process.env.PATH}`, ...more }, encoding: "utf8", timeout: 60_000 });
 	const read = (name: string) => fs.readFileSync(path.join(ROOT, name), "utf8");
 	return { ...done, gh: () => read("args").split("\0").slice(0, -1), ghRepo: () => read("gh-repo") };
 }

@@ -1,5 +1,5 @@
 /**
- * `forge pr …`, `forge repo view` and `forge api zen` on Gitea. A draft is a `WIP:` title; auto-merge is "merge when
+ * `forge pr …`, `forge repo view`, `forge api zen` and the branch tip `forge api` call on Gitea. A draft is a `WIP:` title; auto-merge is "merge when
  * checks succeed", which only the timeline shows; Gitea has no thread object, so a thread is one review's comments on a
  * line, resolved on its first.
  *
@@ -41,10 +41,14 @@ const issue = (repo: string, pr: any) => `/repos/${repo}/issues/${pr.number}`;
 
 // Checks: the latest commit status of each context, in `gh pr checks`' words.
 
-function checks(api: Api, repo: string, pr: any): any[] {
+export function latestStatuses(api: Api, repo: string, sha: string): any[] {
 	const latest = new Map<string, any>();
-	for (const status of api.all(`/repos/${repo}/commits/${pr.head.sha}/statuses`))
+	for (const status of api.all(`/repos/${repo}/commits/${encodeURIComponent(sha)}/statuses`))
 		if (!(latest.get(status.context)?.id > status.id)) latest.set(status.context, status);
+	return [...latest.values()];
+}
+
+function checks(api: Api, repo: string, pr: any): any[] {
 	const words: Record<string, [string, string]> = {
 		success: ["pass", "SUCCESS"],
 		failure: ["fail", "FAILURE"],
@@ -53,7 +57,7 @@ function checks(api: Api, repo: string, pr: any): any[] {
 		skipped: ["skipping", "SKIPPED"],
 		warning: ["skipping", "NEUTRAL"],
 	};
-	return [...latest.values()].map((s) => {
+	return latestStatuses(api, repo, pr.head.sha).map((s) => {
 		// Actions reports a cancelled job as failed; only its description tells.
 		const [bucket, word] = /^Cancell?ed/.test(s.description) ? ["cancel", "CANCELLED"] : words[s.status];
 		const link = s.target_url.startsWith("/") ? new URL(s.target_url, pr.html_url).href : s.target_url;
@@ -408,15 +412,26 @@ export const prCommands: Record<string, Command> = {
 	},
 	"pr checks": {
 		args: 1,
-		options: JSON_OPTIONS,
+		options: { ...JSON_OPTIONS, watch: { flag: true }, "fail-fast": { flag: true }, interval: { short: "i" } },
 		run(call) {
 			const { api, repo, options } = call;
+			const interval = Number(options.interval ?? 10);
+			if (!options.watch && (options["fail-fast"] || options.interval !== undefined)) throw new Error("pr checks: --fail-fast and --interval need --watch");
+			if (options.watch && options.json !== undefined) throw new Error("pr checks: --json does not go with --watch");
+			if (!(interval > 0)) throw new Error(`--interval ${options.interval}: not a positive number`);
 			const pr = find(call);
-			const found = checks(api, repo, pr);
+			let found = checks(api, repo, pr);
+			const red = () => found.some((c) => c.bucket === "fail" || c.bucket === "cancel");
+			const pending = () => found.some((c) => c.bucket === "pending");
+			// The head stays the one the watch started on, as in gh.
+			while (options.watch && pending() && !(options["fail-fast"] && red())) {
+				sleep(interval * 1000);
+				found = checks(api, repo, pr);
+			}
 			if (!found.length) throw new Error(`no checks reported on the '${branch(pr)}' branch`);
 			const names = ["name", "state", "bucket", "link", "description", "startedAt", "completedAt"];
 			// As gh: with --json the answer is in the JSON, not in the exit code.
-			const exit = found.some((c) => c.bucket === "fail" || c.bucket === "cancel") ? 1 : found.some((c) => c.bucket === "pending") ? 8 : 0;
+			const exit = red() ? 1 : pending() ? 8 : 0;
 			if (json(found, Object.fromEntries(names.map((n) => [n, (c: any) => c[n]])), options)) return;
 			for (const c of found) console.log([c.name, c.bucket, 0, c.link].join("\t"));
 			process.exitCode = exit;
@@ -497,6 +512,12 @@ export const prCommands: Record<string, Command> = {
 			};
 			if (!json(found, fields, options)) console.log(`name:\t${found.full_name}\ndescription:\t${found.description}`);
 		},
+	},
+	// A branch's tip, as ci-watch.sh asks for it; the one `gh api` path there is an answer for.
+	"api repos/{owner}/{repo}/git/ref/heads/": {
+		args: 1,
+		options: { jq: { short: "q" } },
+		run: ({ api, repo, args: [name], options }) => printJson({ ref: `refs/heads/${name}`, object: { sha: tip(api, repo, name) } }, options.jq),
 	},
 	// The reachability check of the instruction texts.
 	"api zen": { args: 0, options: {}, run: ({ api }) => console.log(`Gitea ${api.request("GET", "/version").version} answers`) },
