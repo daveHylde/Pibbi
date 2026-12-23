@@ -11,11 +11,13 @@ Design: `git show 32690da:docs/wip/spec-480-nilsson-peers/RESUME.md`.
 - Done: #456, #459 and #480 (parts A and C), all on the branch.
 - Done: verify_gate round 1 (9 findings: 7 standards, 2 spec); fixes are commits 82e8ef0..16aae60.
 - The full `check:diff` passed before the review; since the fixes only the touched test files, typecheck and changelog-verified ran, so diff coverage of the fixes is unchecked.
-- `origin/main` was fully merged in when this was written.
+- PR #539 conflicts with main since #528 landed (23 Dec 01:31).
 
 ## Next
 
-1. Merge `origin/main` if it moved. Delete this file in the finishing commit, push.
+From herr-nilsson, 23 Dec: go on without stopping: merge main in, full check through `heavy`, verify_gate, CI, ready gate. Start a reviewer by hand (strong tier, Opus) on whatever the gate passes unread, conflict resolutions included.
+
+1. Merge `origin/main` and resolve the conflicts, then the full check through `heavy`. Delete this file in the finishing commit, push.
 2. verify_gate again on the worktree, which reruns the checks and reviews the fixes. The standing orders say to hold a heavy slot meanwhile (`setsid nohup heavy sleep 1800 &`, wait until its `sleep` child runs, end it after).
    Dismissed finding, for the gate: the wizard pane takes the focus when the session's own pane has it. Decided without David, reason on #459; he can change it.
 3. Rewrite the PR body (keep `Closes #480`, `#456`, `#459`), post the gate's report on the PR, `gh pr ready 539`, ci-watch in the background.
