@@ -744,7 +744,7 @@ test_says_so_when_it_cannot_note_the_wait() {
   [ "$CODE" = 2 ] && [[ $OUT == *"cannot note #12's wait"* ]] || fail "exit $CODE: $OUT"
 }
 
-test_shows_unread_mail_instead_of_asking() {
+test_names_the_command_for_unread_mail_instead_of_asking() {
   setup_gate
   mode none
   mkdir -p "$T/state/herr-nilsson/mail/spec7-owner/"{tmp,new,cur} "$T/state/merge-train/o_r"
@@ -754,7 +754,8 @@ test_shows_unread_mail_instead_of_asking() {
   HERDR_PANE_ID=w1:p7 run_gate 12
   [ "$CODE" = 7 ] || fail "exit $CODE, not unread (7): $OUT"
   [[ $OUT == "unread #12: "*"run the gate again"* ]] || fail "output: $OUT"
-  [[ $OUT == *"from herr-nilsson: decided q4: wait"* ]] || fail "unread mail not shown: $OUT"
+  [[ $OUT == *"run the gate again: "*"/mail.sh take spec7-owner" ]] || fail "does not end with the command: $OUT"
+  [ "$(XDG_STATE_HOME="$T/state" bash -c "${OUT##*again: }")" = 'from herr-nilsson: decided q4: wait' ] || fail "that command does not print the mail"
   queued && fail "queued #12"
   [ -z "$(inbox)" ] || fail "mailed herr-nilsson: $(inbox)"
   [ ! -e "$T/state/herr-nilsson/mail-ids/issued" ] || fail "recorded a question"

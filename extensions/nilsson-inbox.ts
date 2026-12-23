@@ -13,7 +13,7 @@
  * the mail names closes at once through its answer channel, each result says who withdrew its question and why, and the
  * first also carries the rest of the mail.
  *
- * Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` and tmp/, new/, cur/. A message
+ * Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` and tmp/, new/, cur/, read/ (the last two are mail.sh's). A message
  * stays in new/ until the session has received it (send-when-idle.ts) and is then removed: one refused, or in flight
  * when the session closes, is delivered later or by the next session. While in flight it is named `.seen`, not `.msg`,
  * so a withdrawal cannot cut it (mail.sh, Withdrawing); a refused one gets its name back. Headless sessions (subagents,
