@@ -1,8 +1,12 @@
 # Pibbi
 
-How agent work is shared out on David's machines: what may run at once, in what order, and what its sessions tell each other.
+How agent work is shared out on David's machines: what may run at once, in what order, what its sessions tell each other, and where its repositories live.
 
 ## Language
+
+**Forge**:
+The service a repository lives on, with its issues, pull requests and CI: GitHub or a Gitea. `forge` is also the command that talks to whichever it is.
+_Avoid_: Host, provider, platform
 
 **Slot**:
 The right to one of a limited number of places on a machine. Work without a free slot waits.

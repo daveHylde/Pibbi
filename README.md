@@ -118,6 +118,8 @@ and Pibbi leaves it alone.
   tingfinn, the board, and with it the merge train and the dispatcher, which
   also adds open issues to the repo's GitHub project and asks for missing
   Priorities in one card a day.
+- **For a repo on Gitea:** `tea` 0.16 with a login for its host, and `jq` for
+  [`forge`](#forge)'s `--jq`.
 - **Optional, for [copy-last](#copy-last):** one clipboard tool — `wl-copy`
   (Wayland), `xclip` (X11), `termux-clipboard-set` (Termux); macOS and WSL have
   one built in. Pibbi picks whichever fits your session and never installs it.
@@ -1476,6 +1478,32 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
   the check, files appended) and `.pi/verify-gate.json` `{"command": "..."}`.
   `check` wins over both.
 
+## Forge
+
+`forge` does what `gh` does, on the forge the repo lives on
+([why it speaks `gh`'s language](docs/adr/0002-forge-speaks-gh.md)). A session
+has it on its `PATH`; a script outside one calls it by path,
+`<Pibbi>/scripts/bin/forge`. Pibbi's own tools still call `gh`.
+
+The repo argument (`-R`, a URL, `GH_REPO`) picks the forge when it names a host,
+else the git remote (`upstream`, then `github`, then `origin`):
+
+- **GitHub**, or no remote with a host: `gh` gets the same arguments and input,
+  and its output and exit code come back unchanged.
+- **A host with a tea login**: Gitea. HTTPS and SSH remotes both work, also when
+  the SSH host or port differs from the web address.
+- **Any other host** is an error. Add the login with
+  `tea login add --url https://<host>`; the token stays in tea's own file.
+
+On Gitea it covers issues and labels, with `gh`'s options and JSON field names:
+`issue create`, `view`, `list`, `edit`, `comment`, `close` and `reopen`, and
+`label create` and `list`. Anything else, a command, an option or a `--json`
+field, fails and names itself. It differs from `gh` where Gitea does:
+
+- A label that does not exist is an error, and nothing is changed.
+- `close` takes no `--reason` but `completed`: Gitea keeps none.
+- `--search` takes words and `in:title`, no other qualifiers.
+
 ## Skills
 
 Pibbi ships [Matt Pocock's skills suite](https://github.com/mattpocock/skills)
@@ -1676,7 +1704,7 @@ a manual `/pibbi doctor` refreshes it, so a problem you fixed stops warning.
 
 ## For contributors
 
-Pibbi's own checks need nothing but Node 22+ and a `pi` on `PATH`:
+Pibbi's own checks need Node 22+ and a `pi` on `PATH`, and Docker for the Gitea tests:
 
 ```bash
 npm test        # unit tests: doctor probe, roles, profiles (no model calls), in a temp directory of their own
@@ -1692,6 +1720,11 @@ npm run typecheck
 something in the temp directory fails the run, which names it. The run's
 directory is removed afterwards, and what a killed run left goes with the next
 run, once none of its processes is alive.
+
+The Gitea tests run `forge` against a throwaway Gitea 28.5 in Docker
+(`test/gitea.ts`), under `heavy` where there is one. They need `jq` and download a
+pinned `tea` into `~/.cache/pibbi-test`. Without Docker they are skipped and say
+so; CI never skips them.
 
 The smoke is the release gate and the upstream-tracking guard: CI runs it on
 every push and once a day against both the pinned Pi release and `latest`, so an
