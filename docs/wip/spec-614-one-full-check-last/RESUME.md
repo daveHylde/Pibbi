@@ -17,7 +17,8 @@ Worktree: `/home/david/repos/Pibbi.spec-614-one-full-check-last`, branch `spec/6
 - #549 compared: it changes how the check command is run (`heavy`), not when. No work redone; whoever lands second merges.
 - i731129 (herr-nilsson): no local full check outside `verify_gate`; a ticket runs its targeted test files only.
 - #616 and #617 both hook into `planCheck` in `extensions/verify-gate/index.ts`.
-- q731149 (stuck): GitHub login invalid on this machine. Push and tick #615 once it is back. Local copies of the spec and tickets: `/tmp/spec614/`.
+- q731149 (herr-nilsson): the machine's login sockets are gone and a reboot is likely. No `gh`, push or login until he mails that it is repaired; local work goes on. Then: push, tick the merged tickets in PR #631.
+- Copies of the spec, tickets and implementer rules: `~/.local/state/spec614/` (outside `/tmp`, survives a reboot; delete at the end). After a reboot the implementers are gone: start new ones from their branches' last commits.
 
 ## Next
 
