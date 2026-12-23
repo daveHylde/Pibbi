@@ -14,3 +14,4 @@
 
 - Decided (q731325): the issue's four assumptions are built as written; David saw the main points and said go.
 - Decided (q731353): only David's own yes approves the start of a new spec; herr-nilsson cannot give it. Replaces his mail of 16:08.
+- Decided (i731364): the proposal is asked in the proposed spec's own session, which builds it after David's yes; alternatives start in their own tabs without a second card.
