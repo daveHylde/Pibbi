@@ -40,7 +40,7 @@ first word is the outcome, and exits with that outcome's code:
 | 5 | `held #N: hold: <path globs> <reason>…` | the PR touches a path that a `- hold:` line in herr-nilsson's standing orders (`<owner_repo>.orders.md` beside the decisions file) names, whatever the mode or an approval, `--yes` excepted | nothing is queued, an approval is kept: it waits until the hold is lifted, then run the gate again |
 | 6 | `waiting #N: after #A (shares <files>)…`, or `(live: <system>)` | `order.sh` (beside this file) says a merge order puts it after a PR that can still land, whatever the mode or an approval, `--yes` excepted | nothing is queued, an approval is kept: end your turn; the train mails `your turn #N`, then run the gate again |
 | 7 | `unread #N: …`, the mail below it | it had to ask `decide:` while a mailbox of its pane held unread mail (herr-nilsson's `mail.sh`, Unread mail) | nothing is queued or asked, and the mail counts as delivered: read it, then run the gate again |
-| 2 | (stderr) | bad arguments, or `gh` (in `ci-green.sh` too), the queue or the mail failed, or the standing orders cannot be read | |
+| 2 | (stderr) | bad arguments, or `gh` (`forge` in `ci-green.sh`), the queue or the mail failed, or the standing orders cannot be read | |
 
 A PR is ready when `ci-green.sh` exits 0 (else each failing, running or missing run is named), no review thread is
 open, it does not conflict with its base branch (merge the base in, resolve, wait for green CI) and it is not a draft

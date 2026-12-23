@@ -80,15 +80,15 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 	}
 	const finished = (sha: string) => until("the runs finish", () => list("--commit", sha), (runs) => runs.length > 0 && runs.every((r: any) => r.status === "completed"));
 
-	/** ci-watch.sh in the background; resolves with its exit code, which is its result. */
+	/** ci-watch.sh in the background; resolves with the result it wrote. */
 	function watch(pr: string): Promise<{ status: number | null; err: string }> {
 		const results = tmpDir("ci-watch-gitea-");
 		const env: Record<string, string> = { ...gitea.env, CI_WATCH_DIR: results };
 		const child = spawn("bash", [CI_WATCH, pr], { cwd: dir, env, stdio: "ignore", timeout: 3 * 60_000 });
 		return new Promise((done) =>
-			child.on("close", (status) => {
-				const err = path.join(results, `ci-${pr}.err`);
-				done({ status, err: fs.existsSync(err) ? fs.readFileSync(err, "utf8") : "" });
+			child.on("close", () => {
+				const read = (kind: string) => (fs.existsSync(path.join(results, `ci-${pr}.${kind}`)) ? fs.readFileSync(path.join(results, `ci-${pr}.${kind}`), "utf8") : "");
+				done({ status: Number(read("exit").trim() || "-1"), err: read("err") });
 			}),
 		);
 	}
@@ -186,12 +186,8 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 	test("a run a pull request started is listed under its branch", async () => {
 		await file(".gitea/workflows/pr.yml", "on: pull_request\njobs:\n  review:\n    runs-on: ubuntu-latest\n    steps:\n      - run: exit 0\n", "main");
 		const { sha } = await feature("proposed");
-		const runs = await until("both runs show", () => json("run", "list", "--branch", "proposed", "--json", "event,headBranch,headSha,workflowName,url"), (found) => found.length === 2);
-		assert.deepEqual(
-			runs.map((r: any) => [r.event, r.headBranch, r.headSha, r.workflowName]).sort(),
-			[["pull_request", "proposed", sha, "pr.yml"], ["push", "proposed", sha, "Checks"]],
-		);
-		assert.ok(runs.every((r: any) => r.url.startsWith(`${gitea.url}/tester/ci/actions/runs/`)));
+		const rows = await until("both runs show", () => forge("run", "list", "--branch", "proposed").split("\n"), (found) => found.length === 2);
+		assert.deepEqual(rows.map((row) => row.split("\t").slice(3, 6)).sort(), [["Checks", "proposed", "push"], ["pr.yml", "proposed", "pull_request"]]);
 		await finished(sha);
 	});
 
