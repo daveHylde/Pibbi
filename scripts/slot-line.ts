@@ -340,12 +340,29 @@ export async function waitForTurn(question: Omit<Ask, "kind" | "held">, env: Env
 	}
 }
 
+/**
+ * `line fits`: whether a heavy job of the size, last in line, would start now. It asks without joining the line.
+ * Without a room: while fewer jobs run than the machine's number and nobody waits. Spec slots are not asked.
+ */
+export function fits(size: Size, env: Env = process.env, at: Date = new Date()): boolean {
+	const now = at.getTime();
+	const { heavy, room } = machine(env);
+	const jobs = runningJobs(env);
+	const holding = new Set(jobs.map((job) => job.pid));
+	const waiting = readLine(env).filter((w) => w.kind === "heavy" && !w.running && now - w.seen < SILENT && !holding.has(w.pid) && startTime(w.pid) === w.start);
+	if (!room) return jobs.length < heavy && waiting.length === 0;
+	const me: Waiter = { kind: "heavy", pid: process.pid, id: "fits", start: "", since: now, seen: now, who: null, size };
+	// Another user's waiter that saves; one of this line is walk's own to see.
+	const elsewhere = saves(env).some((s) => !waiting.some((w) => w.pid === s.pid));
+	return walk([...rank(waiting, env, now), me], me, used(jobs), room, now, elsewhere) === "go";
+}
+
 /** Out of line. `heavy` leaves with its slot in hand, so its job is kept, as running, until its process ends. */
 export function leave(kind: LineKind, holder: { pid: number; id: string }, env: Env = process.env): void {
 	change(env, (line) => line.flatMap((w) => (!is(w, kind, holder.pid, holder.id) ? [w] : kind === "heavy" ? [{ ...w, running: true }] : [])));
 }
 
-const USAGE = "usage: slots.ts line turn <heavy|agent> --pid <n> --id <s> --held <n> [--slots <n>] [--waited <seconds>] | line wait heavy --pid <n> --id <s> --size <S|M|L|XL|XXL> [--waited <seconds>] [--command <text>] [--ci 1] | line leave <heavy|agent> --pid <n> --id <s> | line refresh --repo <owner/name> | line size … (heavy-size.ts)";
+const USAGE = "usage: slots.ts line turn <heavy|agent> --pid <n> --id <s> --held <n> [--slots <n>] [--waited <seconds>] | line wait heavy --pid <n> --id <s> --size <S|M|L|XL|XXL> [--waited <seconds>] [--command <text>] [--ci 1] | line leave <heavy|agent> --pid <n> --id <s> | line fits heavy --size <S|M|L|XL|XXL> | line refresh --repo <owner/name> | line size … (heavy-size.ts)";
 
 /** `slots.ts line …`; its exit code. */
 export function lineCommand(args: string[]): number {
@@ -361,6 +378,7 @@ export function lineCommand(args: string[]): number {
 	const whole = [held, slots, waited].every((n) => n === undefined || (Number.isInteger(n) && n >= 0));
 	const size = given.get("--size");
 	if (command === "refresh" && /^[\w.-]+\/[\w.-]+$/.test(repo)) refresh(repo);
+	else if (kind === "heavy" && command === "fits" && isSize(size)) console.log(fits(size) ? "yes" : "no");
 	else if (kind === "heavy" && pid! > 0 && id && whole && command === "wait" && isSize(size)) {
 		void waitForTurn({ pid: pid!, id, size, waited, command: given.get("--command"), ci: given.has("--ci") });
 	}

@@ -15,6 +15,7 @@
  *                                                 (extensions/agent-slots.ts)
  *   slots.ts agent done --pid <n> --id <s>        the agent no longer works or waits: its slot and place in line go
  *   slots.ts line …                               who is next for a free slot: slot-line.ts
+ *   slots.ts line fits heavy --size <s>           whether a job last in line would start now: yes or no
  *   slots.ts line size …                          the size of a heavy job, from its earlier runs: heavy-size.ts
  *   slots.ts order|next|unnext|pause …            the order of a repo's work, its next marks and its pause: work-order.ts
  *   slots.ts take <ticket>                        take the named locks its spec needs: all or none, exit 3 to wait
@@ -35,8 +36,9 @@
  *
  * The numbers come from the machine file, `${XDG_CONFIG_HOME:-~/.config}/slots/<hostname>.json`, or the file
  * SLOTS_MACHINE_FILE names: {"spec": 10, "agent": 16, "heavy": 4, "unfinishedSpecs": 20,
- * "room": {"cores": 16, "memoryGb": 32, "small": {"cores": 4, "memoryGb": 4}}}. No file: DEFAULTS. Without `room`, and
- * for an earlier `heavy`, `heavy` is the number of heavy jobs at once.
+ * "room": {"cores": 16, "memoryGb": 32, "small": {"cores": 4, "memoryGb": 4}}, "away": "laptop"}. No file: DEFAULTS.
+ * Without `room`, and for an earlier `heavy`, `heavy` is the number of heavy jobs at once. `away` is the ssh host listed
+ * heavy jobs may run on (heavy-away.ts); without it none moves.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
@@ -62,6 +64,8 @@ export interface Machine {
 	unfinishedSpecs: number;
 	/** What heavy jobs may take; without it they are counted by `heavy`. */
 	room?: Room;
+	/** The ssh host listed heavy jobs may run on when this machine has no room (heavy-away.ts). */
+	away?: string;
 }
 
 export interface Status {
@@ -102,6 +106,10 @@ export function machine(env: Env = process.env): Machine {
 		if (read.room !== undefined && !isRoom(read.room)) {
 			console.error(`slots: ${file}: "room" needs whole cores and memoryGb, also in "small"; counting heavy jobs instead`);
 			delete read.room;
+		}
+		if (read.away !== undefined && !(typeof read.away === "string" && /^[^-\s]\S*$/.test(read.away))) {
+			console.error(`slots: ${file}: "away" needs an ssh host; no job moves`);
+			delete read.away;
 		}
 		return read;
 	} catch (error) {
