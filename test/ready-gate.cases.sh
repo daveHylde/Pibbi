@@ -880,8 +880,8 @@ test_gives_up_on_an_unknown_mergeability_after_three_more_reads() {
   pr_is '.mergeable = "UNKNOWN" | .mergeStateStatus = "UNKNOWN"'
   run_gate 12
   [ "$CODE" = 0 ] || fail "exit $CODE, not queued (0): $OUT"
-  # Four of the gate, one of ci-green.sh, which asks for the head.
-  [ "$(grep -c '^pr view 12 .*mergeable' "$T/gh.log")" = 5 ] || fail "reads: $(cat "$T/gh.log")"
+  # Four of the gate, one of ci-green.sh for the head, one for the squash message's title.
+  [ "$(grep -c '^pr view 12 .*mergeable' "$T/gh.log")" = 6 ] || fail "reads: $(cat "$T/gh.log")"
 }
 
 test_an_unreadable_auto_merge_setting_exits_2() {
