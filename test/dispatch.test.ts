@@ -654,6 +654,7 @@ test("dispatch.sh restarts another repo's session in that repo's checkout, judge
 	assert.match(o.ghLog(), /issue view 12 .*-R o\/tools|issue view 12 -R o\/tools/);
 
 	fs.mkdirSync(other);
+	for (const args of [["init", "-q"], ["remote", "add", "origin", "https://github.com/o/tools.git"]]) spawnSync("git", args, { cwd: other });
 	fs.rmSync(path.join(o.state, "herr-nilsson", "dispatch", `${NILSSON}.failed`));
 	o.run();
 	assert.ok(o.herdr().includes(`tab create --workspace w1 --cwd ${other} --label #12 Stale lock --no-focus`));
@@ -709,8 +710,8 @@ test("dispatch.sh never starts what David has not approved: not Urgent, not mark
 
 test("dispatch.sh does not start an issue opened after another was approved (#686)", () => {
 	const o = org();
-	o.work([{ n: 12 }]);
-	o.work([{ n: 12 }, { n: 14, priority: "Urgent" }], { approved: false });
+	o.work([{ n: 12, priority: "Low" }]);
+	o.work([{ n: 12, priority: "Low" }, { n: 14, priority: "Urgent" }], { approved: false });
 	assert.equal(o.run().code, 0);
 	assert.deepEqual(o.started(), owners(12));
 });
@@ -835,7 +836,8 @@ test("dispatch.sh --list shows the approved in order, the approved that wait and
 
 test("dispatch.sh starts an approved item that a branch shows as started but no session works on (#686)", () => {
 	const o = org();
-	o.work([{ n: 12, tickets: [13] }, { n: 14 }, { n: 16 }], { branches: ["spec/12-begun", "spec/14-begun", "spec/16-begun"] });
+	o.work([{ n: 12, tickets: [13] }, { n: 14 }, { n: 16 }], { branches: ["spec/12-begun", "spec/14-begun", "spec/16-begun"], approved: false });
+	o.writeRecord([yes(12), yes(14), yes(16)]);
 	o.set({
 		adopted: [{ name: "davids", issue: 14, state: "working" }],
 		prs: [{ number: 40, headRefName: "spec/12-first-try", state: "MERGED", closedAt: "2026-12-01T00:00:00Z" }],

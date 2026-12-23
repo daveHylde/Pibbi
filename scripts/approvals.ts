@@ -99,8 +99,15 @@ export function main(args: string[]): number {
 		const repo = named ?? originRepo();
 		if (command === "read") {
 			const file = approvalsFile(repo);
-			const entries = readApprovals(file);
-			console.log(JSON.stringify({ repo, file, present: entries !== undefined, entries: entries ?? [] }));
+			let entries: Approval[] | undefined;
+			let error: string | undefined;
+			try {
+				entries = readApprovals(file);
+			} catch (e) {
+				error = (e as Error).message;
+			}
+			console.log(JSON.stringify({ repo, file, present: entries !== undefined, entries: entries ?? [], error }));
+			if (error) throw new Error(error);
 		} else apply(command, repo, issues, how, new Date().toISOString());
 		return 0;
 	} catch (error) {
