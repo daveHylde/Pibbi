@@ -2136,7 +2136,7 @@ test("a failing check launches no reviewer, posts its output to main, and cannot
 	expect(h.messages.at(-1)).toContain("boom-output");
 	expect(h.messages.at(-1)).not.toContain("full output"); // short output stays whole, no log file
 	expect(h.messages.at(-1)).toContain("Fix");
-	expect(h.messages.at(-1)).toContain("from outside the branch (a flaky test, a loaded machine)");
+	expect(h.messages.at(-1)).toContain("outside the branch (a flaky test, a loaded machine)");
 	await h.taskDone(); // unchanged: runs again, dismisses nothing
 	expect(h.execs.length).toBe(2);
 	expect(h.messages.at(-1)).toContain("round 2: problems found");
