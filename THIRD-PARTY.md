@@ -433,8 +433,8 @@ The rest of Pibbi's delta lives in:
 - The ask-user core rule (`pibbi_user_input` in `extensions/core-rules.ts`): a
   skill's markdown question format, such as grilling's rounds, is asked as cards.
 
-`test/prompts.test.ts` fails if a Pibbi skill or the word "Pibbi" appears in his
-suite folders, or a wrapper's description drifts from its skill's.
+`test/prompts.test.ts` fails if a wrapper's description drifts from its skill's.
+No Pibbi skill and no mention of Pibbi belongs in his suite folders.
 
 ### Refreshing the snapshot
 
@@ -464,14 +464,15 @@ git checkout -- "${patched[@]}"
 rm -f skills/engineering/wizard/template.sh
 diff -r -x deprecated -x pibbi "$mp/skills" skills   # only LICENSE and the patched files
 npm run smoke                                  # every skill and wrapper must load
-bun run typecheck && bun run test              # wrapper descriptions, no Pibbi in his folders, no Skill tool
+bun run typecheck && bun run test              # wrapper descriptions, links and SKILL.md paths
+grep -rniE 'skill\s+tool' skills --include='*.md'  # must print nothing
 ```
 
 `skills/pibbi/` is untouched by the `rm -rf`. If a test flags a wrapper (a
 description that changed, a renamed skill, a step it names that is gone), fix
-the wrapper, never his file. `test/skill-refs.test.ts` fails on a Skill tool
-mention upstream adds or brings back, and on a `SKILL.md` path that no longer
-resolves: patch his file the same way and add it to `patched` and the list above.
+the wrapper, never his file. `test/skill-refs.test.ts` fails on a `SKILL.md`
+path that no longer resolves. For that, or a Skill tool mention the grep finds,
+patch his file the same way and add it to `patched` and the list above.
 Update the commit above and add a `changelog.d/` entry in
 the same commit, so shipped skills never drift silently.
 

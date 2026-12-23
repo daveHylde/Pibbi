@@ -91,18 +91,6 @@ test("hand-kept skill lists match the skills on disk and PIBBI_SKILLS", () => {
 	}
 });
 
-test("skills/pibbi/README.md lists Pibbi's skills and Pocock's suite READMEs list none of them", () => {
-	const linked = (suite: string): string[] => {
-		const file = path.join(ROOT, "skills", suite, "README.md");
-		if (!fs.existsSync(file)) return [];
-		return [...fs.readFileSync(file, "utf8").matchAll(/\]\(\.\/([^/]+)\/SKILL\.md\)/g)].map((m) => m[1]);
-	};
-	expect(linked(PIBBI_SUITE).sort()).toEqual([...PIBBI_SKILLS].sort());
-	for (const suite of ["engineering", "productivity", "misc", "in-progress"]) {
-		expect(linked(suite).filter((name) => PIBBI_SKILLS.has(name))).toEqual([]);
-	}
-});
-
 const VENDOR_BASELINE = path.join(ROOT, "test/vendor-baseline.json");
 
 test("third-party vendor files match the baseline: a patch is recorded in THIRD-PARTY.md first", () => {

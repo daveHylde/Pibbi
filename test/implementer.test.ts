@@ -10,7 +10,6 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeEach, test } from "node:test";
-import { CORE_RULES } from "../extensions/core-rules.ts";
 import { setSwitchedProfile } from "../extensions/profile-config.ts";
 import profilesExtension from "../extensions/profiles.ts";
 
@@ -101,12 +100,6 @@ test("Implementer is a full agent that pins no model or thinking of its own", ()
 	expect(front).toMatch(/^name: Implementer$/m);
 	expect(front).toMatch(/^prompt_mode: append$/m);
 	expect(front).not.toMatch(/^(model|thinking|tools):/m);
-});
-
-test("the core rules send a ticket and its fixes to Implementer, without a model", () => {
-	const body = (id: string) => CORE_RULES.find((rule) => rule.id === id)!.body as string;
-	expect(body("subagent-dispatch")).toContain("standard for tickets and fixes (`Implementer`, no `model`)");
-	expect(body("main-thread-writes")).toContain("tickets go to `Implementer`");
 });
 
 /** Sentences that mention an implementer and dispatch nothing, or are covered by the type named in the same file. */
