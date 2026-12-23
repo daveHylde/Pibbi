@@ -9,8 +9,9 @@
  * their messages (oldest first) in one user message. Mail for a busy session waits in its mailbox: pi puts what it has
  * queued in the input field on an interrupt or the dequeue key. Only a message starting `urgent:` or `incident:`
  * (after any `from <name>: `) reaches a working session: it is added to the next tool result, which queues nothing.
- * So does a `withdraw q<n>: <reason>`, urgent or not, when the open ask_user_question card carries that id: the card
- * closes at once through its answer channel, and its result says who withdrew it and why.
+ * So does a `withdraw q<n>: <reason>`, urgent or not, when an open ask_user_question card carries that id: every card
+ * the mail names closes at once through its answer channel, each result says who withdrew its question and why, and the
+ * first also carries the rest of the mail.
  *
  * Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` and tmp/, new/, cur/. A message
  * stays in new/ until the session has received it (send-when-idle.ts) and is then removed: one refused, or in flight
@@ -233,18 +234,20 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 			if (!found.length) continue;
 			const [mail] = claim(unread);
 			if (!mail) continue;
-			const taken = found.some((w) => {
+			// Every card it names closes. The first carries the mail and its file, so the rest reaches the session once.
+			let taken = false;
+			for (const { id, withdrawn: { mail: rest, ...who } } of found) {
 				verdict = undefined;
-				const event: AskUserAnswerEventPayload = { ...w, requestId: mail.file };
+				const event: AskUserAnswerEventPayload = { id, withdrawn: taken ? who : { ...who, mail: rest }, requestId: mail.file };
 				pi.events.emit(ASK_USER_ANSWER_EVENT, event);
 				const { ok, requestId, toolCallId } = (verdict ?? {}) as Partial<AskUserAnswerResultEventPayload>;
 				if (!ok || requestId !== mail.file) {
 					if (event.note) notes.set(stem(mail.file), event.note);
-					return false;
+					continue;
 				}
-				carry(toolCallId!, [mail]);
-				return true;
-			});
+				if (!taken) carry(toolCallId!, [mail]);
+				taken = true;
+			}
 			if (!taken) unclaim([mail]);
 		}
 	};
@@ -252,11 +255,13 @@ export default function (pi: ExtensionAPI, opts: { intervalMs?: number; env?: No
 		// A call made by another tool has no result of its own in the session.
 		if (!ctx.hasUI || !timer || event.parentToolCallId) return;
 		closeCards(); // an urgent withdrawal is announced before it is read
+		// What goes with a mail this card's result already holds.
+		const noted = (carried.get(event.toolCallId) ?? []).flatMap((m) => notes.get(stem(m.file)) ?? []);
 		const taken = new Set([...carried.values()].flat().map((m) => m.file));
 		const mail = undelivered().filter((m) => URGENT.test(m.text) && !taken.has(m.file)).flatMap(claim);
-		if (!mail.length) return;
+		if (!mail.length && !noted.length) return;
 		carry(event.toolCallId, mail);
-		const text = ["Mail that arrived while you worked:", ...mail.map(body)].join("\n\n");
+		const text = [...noted, ...(mail.length ? ["Mail that arrived while you worked:", ...mail.map(body)] : [])].join("\n\n");
 		return { content: [...event.content, { type: "text" as const, text }] };
 	});
 	pi.on("message_end", (event) => {
