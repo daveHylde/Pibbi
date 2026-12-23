@@ -217,7 +217,7 @@ test("a mail that could not be delivered is not recorded", () => {
 	assert.equal(o.issued(), "");
 });
 
-test("a question with unread mail in a mailbox of the sender's pane is not sent: the mail is printed once", () => {
+test("a question with unread mail in a mailbox of the sender's pane is not sent, and the mail stays unread", () => {
 	for (const text of ["from spec1-owner: decide: merge?", "stuck: no access", "urgent: waiting: a card", "waiting q17: a card", "Decide: A?"]) {
 		for (const box of ["spec1-owner", "ci-w1p2"]) {
 			const o = org();
@@ -225,23 +225,48 @@ test("a question with unread mail in a mailbox of the sender's pane is not sent:
 			o.send("", box, "from x: decided q1: yes");
 			const r = o.send(OWNER, "herr-nilsson-x", text);
 			assert.equal(r.status, 5, `${text}: ${r.stderr}`);
-			assert.equal(r.stdout, "from x: decided q1: yes\n");
-			assert.match(r.stderr, /not sent.*unread mail.*send again if the question still stands/);
-			assert.equal(o.take(box), "");
+			assert.equal(r.stdout, "");
+			assert.equal(r.stderr, `mail.sh: not sent: unread mail came first; run this alone and read all it prints, then send again if the question still stands: ${MAIL} take ${box}\n`);
+			assert.equal(o.take(box), "from x: decided q1: yes");
 			assert.equal(o.take("herr-nilsson-x"), "");
 			assert.equal(o.issued(), "");
 		}
 	}
 });
 
-test("every mailbox of the pane is printed, and then the question goes", () => {
+test("a question held back with its output cut off loses no mail (#705)", () => {
+	const o = org();
+	o.send("", "spec1-owner", "from x: one\nsecond line");
+	const cut = spawnSync("bash", ["-c", '"$0" send herr-nilsson-x "waiting: a card" 2>&1 | tail -1', MAIL], { env: o.env(OWNER), encoding: "utf8" });
+	assert.match(cut.stdout, /^mail\.sh: not sent: .* take spec1-owner\n$/);
+	assert.equal(o.take("spec1-owner"), "from x: one\nsecond line");
+});
+
+test("take keeps what it printed in read/, the newest 200", () => {
+	const o = org();
+	const box = path.join(o.T, "herr-nilsson/mail/spec1-owner");
+	fs.mkdirSync(path.join(box, "read"));
+	for (let n = 100; n < 300; n++) fs.writeFileSync(path.join(box, "read", `${n}.msg`), "old");
+	o.send("", "spec1-owner", "one");
+	assert.equal(o.take("spec1-owner"), "one");
+	assert.equal(o.take("spec1-owner"), "");
+	const kept = fs.readdirSync(path.join(box, "read")).sort();
+	assert.equal(kept.length, 200);
+	assert.ok(!kept.includes("100.msg") && kept.includes("101.msg"), "the oldest goes");
+	assert.ok(kept.some((f) => fs.readFileSync(path.join(box, "read", f), "utf8") === "one"));
+	assert.deepEqual(fs.readdirSync(path.join(box, "cur")), []);
+});
+
+test("every mailbox of the pane with unread mail is named, and once they are read the question goes", () => {
 	const o = org();
 	o.run(OWNER, ["claim", "ci-w1p2"]);
 	o.send("", "spec1-owner", "one");
 	o.send("", "ci-w1p2", "ci #7: green");
 	const r = o.send(OWNER, "herr-nilsson-x", "decide: A?");
 	assert.equal(r.status, 5);
-	assert.deepEqual(r.stdout.trim().split("\n\n").sort(), ["ci #7: green", "one"]);
+	assert.equal(r.stdout, "");
+	assert.ok(r.stderr.endsWith(`: ${MAIL} take ci-w1p2; ${MAIL} take spec1-owner\n`), r.stderr);
+	assert.deepEqual([o.take("ci-w1p2"), o.take("spec1-owner")], ["ci #7: green", "one"]);
 	const again = o.send(OWNER, "herr-nilsson-x", "decide: A?");
 	assert.equal(again.stdout, "q1\n", again.stderr);
 });
@@ -481,7 +506,8 @@ test("unread mail holds back a mail that asks in any item, code's excepted", () 
 		o.send("", "spec1-owner", "one");
 		const r = o.send(OWNER, "herr-nilsson-x", text);
 		assert.equal(r.status, 5, `${text}: ${r.stderr}`);
-		assert.equal(r.stdout, "one\n");
+		assert.equal(r.stdout, "");
+		assert.equal(o.take("spec1-owner"), "one");
 		assert.equal(o.take("herr-nilsson-x"), "");
 	}
 	o.send("", "spec1-owner", "one");
