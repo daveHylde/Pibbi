@@ -771,9 +771,15 @@ test("a suggestion from a note keeps the friction it names; a note the models dr
 	c.at(61);
 	c.reply({ none: true, why: "ordinary" });
 	assert.equal(c.retro().code, 0);
-	assert.equal(c.read().history[0].title, "Locks go stale");
+	assert.equal(c.read().history[0].title, "open retro notes");
 	c.at(2 * DAY);
 	assert.equal(c.check(), "run");
+	c.reply({ none: true, why: "ordinary" });
+	c.retro();
+	// only what precedes the notes block: a note never proposed must not be held back
+	const before = c.calls().at(-1)!.at(-1)!.split("<notes>\n###")[0];
+	assert.match(before, /dropped: open retro notes/);
+	assert.doesNotMatch(before, /Locks go stale/);
 });
 
 test("a proposal from a note names a note that was offered and its own repo, and one with no friction names a note", () => {
