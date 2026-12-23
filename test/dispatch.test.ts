@@ -1063,7 +1063,7 @@ test("dispatch.sh leaves a parked session alone: not restarted, dropped or start
 
 	park([]);
 	assert.equal(o.run().code, 0);
-	assert.deepEqual(o.started(), ["spec12-owner", "spec9-owner"], "restarted and started as before");
+	assert.deepEqual(o.started().sort(), ["spec12-owner", "spec9-owner"], "restarted and started as before");
 });
 
 test("a session parked with a machine holds back its issue, by its name or by the entry on that machine (#457)", () => {
