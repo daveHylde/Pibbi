@@ -53,7 +53,7 @@ New PR only: the branch's unmerged work must be this task alone. `git log --onel
 
 Push only once the gate passes, in every mode. The repo's docs and CI say which checks cover the change.
 
-The pass counts for one exact state, so call the gate last: first make every edit (step 5's doc fixes, step 6's commit and its `docs/wip` deletion) and, for a new PR or a draft green or auto will mark ready, merge `<default>` in (step 7's merge). Open or ready the PR only for the state it passed; any later change needs the gate again. On an open PR every fix, and every merge that touched its files, passes the gate before its push; the gate picks the check.
+The pass counts for one exact state, so call the gate last: first make every edit (step 5's doc fixes, step 6's commit and its deletion of resume docs) and, for a new PR or a draft green or auto will mark ready, merge `<default>` in (step 7's merge). Open or ready the PR only for the state it passed; any later change needs the gate again. On an open PR every fix, and every merge that touched its files, passes the gate before its push; the gate picks the check.
 
 While fixing, run the tests of the piece. Fix root causes; never skip or loosen a check. Write the PR body while slow checks run.
 
