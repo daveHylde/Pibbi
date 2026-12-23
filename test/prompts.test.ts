@@ -721,7 +721,7 @@ test("shippediduda carries the mode table, generic identity, conditional verify 
 	assert.doesNotMatch(specBranch, /foreground/);
 	// A ticket runs its tests and the targeted check; the full check runs once, on the spec branch, before the PR is ready.
 	assert.match(specBranch, /Ticket tests plus the repo's targeted check \(`pibbi\.verifyGate\.targetedCheck`[^)]*; none named → affected lint, build and test\)\. The full check waits for § 4/);
-	assert.match(specBranch, /merge `origin\/main` in, then call `verify_gate` until it says go ahead[^.]*\.[^.]*full check runs once, here[^.]*\. Push and `gh pr ready <spec-pr>` only the state it passed/);
+	assert.match(specBranch, /merge `origin\/main` in, then call `verify_gate` until it says go ahead[^.]*\.[^.]*full check runs once, here[^.]*\. Push and `forge pr ready <spec-pr>` only the state it passed/);
 	assert.match(specBranch, /merge again only on a conflict or when it touched the spec's files/);
 	assert.doesNotMatch(specBranch, /--watch/);
 	assert.match(specBranch, /`TLS handshake timeout` is GitHub unreachable, not a CI result/);
