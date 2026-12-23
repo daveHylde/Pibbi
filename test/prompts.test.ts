@@ -563,8 +563,8 @@ test("to-spec estimates each spec's Footprint on the cheap tier and compares it 
 	assert.match(footprint, /`## Footprint` section: features, GUI areas, configuration, infrastructure and likely files, those that apply/);
 	assert.match(footprint, /the one place the spec names file paths/);
 	assert.match(footprint, /A standalone ticket gets none/);
-	assert.match(footprint, /Before the editor review, compare it \(\*\*Comparing footprints\*\*\)/);
-	assert.ok(body.indexOf(footprint) < body.indexOf("**Editor review.**"), "the footprint is in the file the user reviews");
+	assert.match(footprint, /Before the spec review, compare it \(\*\*Comparing footprints\*\*\)/);
+	assert.ok(body.indexOf(footprint) < body.indexOf("**Spec review.**"), "the footprint is in the file the user reviews");
 
 	const compare = /^- \*\*Comparing footprints\.\*\*[^\n]*$/m.exec(body)?.[0] ?? "";
 	assert.match(compare, /every other open spec in the repo/);
@@ -606,7 +606,14 @@ test("to-spec keeps the spec body out of the feed and still asks before publishi
 	const body = prompts().get("to-spec")!.body;
 	assert.match(body, /Never print the spec body/);
 	assert.match(body, /title and link only/);
-	assert.match(body, /_Publish_, _Edit again_ \(reopen\), or _Cancel_/);
+	assert.match(body, /_Publish_ \(recommended\), _Open in editor_, _Change it_[^\n]*or _Cancel_/);
+	const review = /^- \*\*Spec review\.\*\*[^\n]*$/m.exec(body)?.[0] ?? "";
+	assert.match(review, /Never open an editor unasked/);
+	assert.match(review, /short summary/);
+	assert.ok(body.indexOf("Ask on one card") < body.indexOf("xdg-terminal-exec"), "the card comes before the editor");
+	assert.match(body, /^ +- _Open in editor_ →[^\n]*the user's edits win\. Ask again/m);
+	assert.match(body, /^ +- _Change it_ →[^\n]*make the change in the file and ask again/m);
+	assert.match(body, /^ +- _Publish_ → publish the file exactly as it is then/m);
 });
 
 test("to-spec writes its seams as a test plan: a Tested through line per seam, then given/when/then scenarios with one line of why", () => {
