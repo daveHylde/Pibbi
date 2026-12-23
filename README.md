@@ -1500,12 +1500,27 @@ On Gitea it covers issues and labels, with `gh`'s options and JSON field names:
 `label create` and `list`; blocked-by and sub-issues through `gh`'s options
 (`--blocked-by`, `--parent`, `--add-blocked-by`, `--add-sub-issue` and their
 `--remove-` forms) and `--json` fields (`blockedBy`, `parent`, `subIssues`,
-`subIssuesSummary`). Anything else, a command, an option or a `--json`
-field, fails and names itself. It differs from `gh` where Gitea does:
+`subIssuesSummary`).
+
+For pull requests it covers `pr create`, `view`, `list`, `edit`, `ready`,
+`close`, `reopen`, `comment`, `diff`, `checks`, `merge` and `update-branch`,
+`repo view`, and `api zen` as the reachability call. Anything else, a command,
+an option or a `--json` field, fails and names itself.
+
+Three commands are `forge`'s own, on both forges, since GitHub offers them only
+through GraphQL: `pr threads <number>` (the unresolved review threads, `--all`
+for every one), `pr reply <id> --body` and `pr resolve <id>`. It differs from `gh` where Gitea does:
 
 - A label that does not exist is an error, and nothing is changed.
 - `close` takes no `--reason` but `completed`: Gitea keeps none.
-- `--search` takes words and `in:title`, no other qualifiers.
+- `issue list --search` takes words and `in:title`; `pr list --search` also
+  `head:` and `merged:>=`.
+- A draft is a `WIP:` title, which `forge` hides; a draft's `mergeable` is
+  `UNKNOWN`. A thread is one review's comments on a line, and its `isOutdated`
+  is `null`.
+- Gitea forgets `--match-head-commit` in an auto-merge it schedules, so
+  `pr merge --auto` compares the branch before and after turning it on.
+- A merge closes the issues the pull request closes, dependencies first.
 - Gitea has no sub-issues: a ticket carries `Part of #<spec>` and the spec
   depends on it. A spec's own tickets are not listed as its blockers.
 - Priority is at most one of the labels `priority:urgent`, `priority:high`,
