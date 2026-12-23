@@ -190,3 +190,11 @@ test("diffCoverage gives a Go block the same verdict whether its profile starts 
 	write("tingfinn/a.go", "package a\n\nvar f = func() int { return 1 }\n");
 	expect(checkGo(goBlocks("3.20,3.32 1 0")).messages[0]).toBe("tingfinn/a.go:3: no test reaches this line: var f = func() int { return 1 }");
 });
+
+test("diffCoverage does not judge an added Go comment line, so an unrun body fails alike in both profile shapes", () => {
+	write("tingfinn/a.go", "package a\n\nfunc f(x bool) int {\n\tif x { // why\n\t\t// note\n\t\treturn 1\n\t}\n\treturn 2\n}\n");
+	const go124 = checkGo(goBlocks("3.20,4.7 1 1", "4.7,7.3 1 0", "8.2,8.10 1 1"));
+	const go127 = checkGo(goBlocks("4.2,4.7 1 1", "6.3,7.1 1 0", "8.2,8.10 1 1"));
+	expect(go124).toEqual(go127);
+	expect(go124.messages[0]).toBe("tingfinn/a.go:6: no test reaches this line: return 1");
+});
