@@ -2,6 +2,7 @@
  * The Gitea side of `forge`: which tea login a repository is on, requests through `tea api` (the token stays in tea's own
  * file), `gh`'s options and its `--json`/`--jq` output. The commands themselves are in forge-issues.ts, forge-prs.ts and
  * forge-runs.ts.
+import { trainCommands } from "./forge-train.ts";
  */
 import { spawnSync } from "node:child_process";
 import type { Address } from "../forge.ts";
@@ -190,12 +191,13 @@ export function printJson(value: unknown, jq: string | undefined): void {
 
 /** Runs `args` against the Gitea at `address`; throws what there is to say when it cannot. */
 export function runGitea(args: string[], address: Address, names: string[], repo: string | undefined): void {
-	const commands: Record<string, Command> = { ...issueCommands, ...prCommands, ...runCommands };
+	const commands: Record<string, Command> = { ...issueCommands, ...prCommands, ...runCommands, ...trainCommands };
 	let name = args.slice(0, 2).join(" ");
 	let rest = args.slice(2);
 	// A branch's ref is one `api` path: the branch is the command's argument.
 	const ref = /^(api repos\/\{owner\}\/\{repo\}\/git\/ref\/heads\/)(.+)$/.exec(name);
 	if (ref) [name, rest] = [ref[1], [ref[2], ...rest]];
+	else if (/^api (--paginate )?repos\//.test(args.join(" "))) [name, rest] = ["api", args.slice(1)];
 	const { login, repo: found } = locate(address, names, repo);
 	const command = commands[name];
 	if (!command) throw new Error(`\`forge ${name}\` is not covered on Gitea`);

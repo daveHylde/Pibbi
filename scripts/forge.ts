@@ -1,11 +1,12 @@
 /**
  * `forge`: what `gh` does, on the forge the repository lives on (docs/adr/0002). The repo argument, else the git remote,
- * picks it: GitHub → `gh` with the arguments, input, output and exit code untouched, but for the named thread commands
- * `gh` does not have (lib/forge-threads.ts); a host with a tea login → Gitea
+ * picks it: GitHub → `gh` with the arguments, input, output and exit code untouched, but for the named commands
+ * `gh` does not have (lib/forge-threads.ts, lib/forge-train.ts); a host with a tea login → Gitea
  * (lib/forge-gitea.ts). Run as `forge` in a session (extensions/forge-path.ts), by the path of scripts/bin/forge outside.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { runGitea } from "./lib/forge-gitea.ts";
+import { githubWorkIssues } from "./lib/forge-train.ts";
 import { isThreadCommand, runGitHubThreads } from "./lib/forge-threads.ts";
 
 /** Where a repository is: the host, and as much of its path as was said. */
@@ -88,9 +89,11 @@ function gh(args: string[]): void {
 }
 
 function github(args: string[]): void {
-	if (!isThreadCommand(args)) return gh(args);
+	const workIssues = args[0] === "pr" && args[1] === "work-issues";
+	if (!workIssues && !isThreadCommand(args)) return gh(args);
 	try {
-		runGitHubThreads(args);
+		if (workIssues) githubWorkIssues(args.slice(2));
+		else runGitHubThreads(args);
 	} catch (error) {
 		console.error(`forge: ${(error as Error).message}`);
 		process.exitCode = 1;

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Merge train for a GitHub repo whose main requires branches up to date and has no merge queue.
+# Merge train for a repo, on GitHub or Gitea, whose main requires branches up to date and has no merge queue.
 # Lands the open PRs that have auto-merge on, one at a time: brings the oldest BEHIND one level with
 # main only while no other queued PR has CI running, so each merges on its own green run.
 #   merge-train.sh [--notify <herdr agent>] [--interval <s>] [--hours <h>] [--once]
@@ -43,7 +43,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-repo=$(gh repo view --json nameWithOwner -q .nameWithOwner) || { echo "not a GitHub repo checkout" >&2; exit 2; }
+repo=$("$forge" repo view --json nameWithOwner -q .nameWithOwner) || { echo "not a GitHub repo checkout" >&2; exit 2; }
 state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
 mkdir -p "$state"
 exec 9>"$state/lock"
@@ -101,7 +101,7 @@ owner() { # owner N [BRANCH]: the session that owns PR N (head BRANCH) on the bo
   # Its inbox when it has claimed one, else its agent name (mail.sh then prompts the agent), as tingfinn's tellerAt.
   [ -n "${box:-}" ] && [ -f "$mailroot/$box/pane" ] && name=$box
   # On no board: the implementation session of an issue the PR works on, the first that claimed its inbox (it lives and
-  # reads mail). The branch's own number first; GitHub is asked only when that one has none.
+  # reads mail). The branch's own number first; the forge is asked only when that one has none.
   if [ -z "$name" ]; then
     local issues='' n
     [[ ${2:-} =~ (^|/)([0-9]+)- ]] && issues=${BASH_REMATCH[2]}
@@ -133,7 +133,7 @@ flush_outbox() {
 }
 
 pull() { # pull N REASON [UNTIL]: UNTIL ends the report's "queue it again once …" (default: fixed)
-  gh pr merge "$1" --disable-auto >/dev/null 2>&1
+  "$forge" pr merge "$1" --disable-auto >/dev/null 2>&1
   rm -f "$state/green-blocked-$1"
   pulled[$1]=1
   last_pulled=$(jq -nc --argjson pr "$1" --arg at "$(now)" --arg reason "$2" '{pr: $pr, at: $at, reason: $reason}')
@@ -148,8 +148,8 @@ check_waits() {
   for f in "$state"/waiting-*; do
     [ -e "$f" ] || continue
     n=${f##*/waiting-} st="" branch=""
-    { read -r st; read -r branch; } < <(gh pr view "$n" --json state,headRefName -q '.state, (.headRefName // "")' 2>/dev/null)
-    [ -n "$st" ] || continue # gh failed: keep the note
+    { read -r st; read -r branch; } < <("$forge" pr view "$n" --json state,headRefName -q '.state, (.headRefName // "")' 2>/dev/null)
+    [ -n "$st" ] || continue # forge failed: keep the note
     if [ "$st" = OPEN ]; then
       if ! left=$(MERGE_TRAIN_REPO=$repo bash "$here/order.sh" --first "$n" 2>"$state/order.err"); then
         error=$(paste -sd ' ' "$state/order.err")
@@ -180,7 +180,7 @@ while :; do
     grep -qx "$n" "$state/tracked" || echo "$n" >>"$state/tracked"
     rm -f "$f"
   done
-  prs=$(gh pr list --state open --limit 100 --json number,title,autoMergeRequest,mergeStateStatus,headRefOid,headRefName,labels) \
+  prs=$("$forge" pr list --state open --limit 100 --json number,title,autoMergeRequest,mergeStateStatus,headRefOid,headRefName,labels) \
     && listed=1 shown=$prs || { listed=0 prs='[]'; }
   queued=$(jq -r '.[] | select(.autoMergeRequest != null) | "\(.number) \(.mergeStateStatus) \(.headRefOid)"' <<<"$prs")
   held=$(jq -r '.[] | select(.autoMergeRequest != null) | select([.labels[]?.name | ascii_downcase] | index("needs-human")) | .number' <<<"$prs")
@@ -190,8 +190,8 @@ while :; do
   while read -r n; do
     [ -z "$n" ] && continue
     grep -q "^$n " <<<"$queued" && continue
-    { read -r st; read -r branch; } < <(gh pr view "$n" --json state,headRefName -q '.state, (.headRefName // "")' 2>/dev/null)
-    [ -n "${st:-}" ] || continue # gh failed: ask again next round
+    { read -r st; read -r branch; } < <("$forge" pr view "$n" --json state,headRefName -q '.state, (.headRefName // "")' 2>/dev/null)
+    [ -n "${st:-}" ] || continue # forge failed: ask again next round
     if [ "$st" = MERGED ]; then
       report "$n" "merged #$n." "${branch:-}"
       last_merged=$(jq -nc --argjson pr "$n" --arg at "$(now)" '{pr: $pr, at: $at}')
@@ -209,7 +209,7 @@ while :; do
     if [ "$mss" = DIRTY ]; then pull "$n" "it conflicts with main"; continue; fi
     # A BEHIND PR cannot merge: its checks are levelling's business, so they neither block nor count.
     if [ "$mss" = BEHIND ]; then behind+="$n"$'\n'; continue; fi
-    buckets=$(gh pr checks "$n" --json bucket -q '.[].bucket' 2>/dev/null | sort | uniq -c)
+    buckets=$("$forge" pr checks "$n" --json bucket -q '.[].bucket' 2>/dev/null | sort | uniq -c)
     failing=$(awk '$2=="fail"||$2=="cancel"{s+=$1} END{print s+0}' <<<"$buckets")
     pending=$(awk '$2=="pending"{s+=$1} END{print s+0}' <<<"$buckets")
     if [ "$failing" -gt 0 ]; then
@@ -218,9 +218,9 @@ while :; do
         pull "$n" "$failing check(s) failed again after one rerun on ${sha:0:7}"
       else
         touch "$state/rerun-$sha"
-        gh run list --commit "$sha" --json databaseId,conclusion \
+        "$forge" run list --commit "$sha" --json databaseId,conclusion \
           -q '.[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .databaseId' |
-          while read -r id; do gh run rerun "$id" --failed >/dev/null 2>&1; done
+          while read -r id; do "$forge" run rerun "$id" --failed >/dev/null 2>&1; done
         log "#$n: $failing check(s) failed on ${sha:0:7}, rerunning the failed jobs once"
         ci[$n]=running
         in_flight=1
@@ -243,7 +243,7 @@ while :; do
 
   next=$(sort -n <<<"$behind" | sed '/^$/d' | head -1)
   if [ "$in_flight" -eq 0 ] && [ -n "$next" ]; then
-    gh pr update-branch "$next" >/dev/null 2>&1 && log "brought #$next level with main"
+    "$forge" pr update-branch "$next" >/dev/null 2>&1 && log "brought #$next level with main"
   fi
   log "queue: $(echo $queued | awk '{for(i=1;i<=NF;i+=3) printf "#%s %s ", $i, $(i+1)}')"
   flush_outbox
