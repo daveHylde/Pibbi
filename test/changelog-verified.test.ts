@@ -153,3 +153,35 @@ test("changelogVerified does not share names between untitled entries", () => {
 	write("CHANGELOG.md", changelog(["- Plain. Verified by `test/x.test.ts`.", "- Other. Verified by `test/x.test.ts`."]));
 	expect(changelogVerified(root).messages).toEqual(["CHANGELOG.md:8: says Verified by `test/x.test.ts`, but this branch does not change that test"]);
 });
+
+const fragment = (name: string, ...bullets: string[]) => write(`changelog.d/${name}`, ["### Fixed", "", ...bullets, ""].join("\n"));
+
+function commitFragment(name: string, ...bullets: string[]) {
+	fragment(name, ...bullets);
+	git("add", "changelog.d");
+	git("commit", "-q", "-m", "fragment");
+	git("update-ref", "refs/remotes/origin/main", "HEAD");
+}
+
+test("changelogVerified fails a new fragment naming a test the branch leaves unchanged", () => {
+	fragment("1-a.md", "- **Fix.** Verified by `test/x.test.ts`.");
+	expect(changelogVerified(root).messages).toEqual(["changelog.d/1-a.md:3: says Verified by `test/x.test.ts`, but this branch does not change that test"]);
+});
+
+test("changelogVerified passes a fragment naming a test the branch changes, and ignores changelog.d/README.md", () => {
+	fragment("1-a.md", "- **Fix.** Verified by `test/x.test.ts`.");
+	write("changelog.d/README.md", "Example: Verified by `test/old.test.ts`.\n");
+	write("test/x.test.ts", "x\ny\n");
+	expect(changelogVerified(root)).toEqual({ code: 0, messages: [] });
+});
+
+test("changelogVerified passes an unchanged fragment from the fork point", () => {
+	commitFragment("1-a.md", "- **Fix.** Verified by `test/x.test.ts`.");
+	expect(changelogVerified(root)).toEqual({ code: 0, messages: [] });
+});
+
+test("changelogVerified passes a corrected fragment keeping a test its base version names", () => {
+	commitFragment("1-a.md", "- **Fix.** Wrong. Verified by `test/x.test.ts`.");
+	fragment("1-a.md", "- **Fix.** Right. Verified by `test/x.test.ts`.");
+	expect(changelogVerified(root)).toEqual({ code: 0, messages: [] });
+});
