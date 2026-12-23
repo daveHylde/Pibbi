@@ -5,7 +5,8 @@
 - Owner session: `spec559-owner`, reports to `herr-nilsson-pibbi`
 - Draft PR: #625 (tick a ticket's line there when it merges)
 - Order: #562, then #563, then one `verify_gate`
-- Next: dispatch an `Implementer` for #562
+- Next: resume #562 with a fresh `Implementer` in its worktree, from its two commits (tests, then unfinished card code). Its builder was stopped for a restart with 16 tests failing; card code, limits, skill text, README and CHANGELOG are to be finished. Then merge it here and start #563
+- Before the final review: merge `origin/main`. Run `verify_gate` without holding a heavy slot (standing order)
 - Open decisions: none
 
 ## Decided, for the builder of #562
@@ -19,5 +20,5 @@
 - Merged: #560
 - Merged: #561
 - Merged: #621
-- Next: #562 (worktree `/home/david/repos/Pibbi.562-short-cards` ready and empty; no builder started yet, the session restart refused it)
+- In progress: #562 (worktree `/home/david/repos/Pibbi.562-short-cards`)
 - Waiting: #563 (after #562)
