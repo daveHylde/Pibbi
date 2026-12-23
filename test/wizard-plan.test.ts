@@ -163,7 +163,7 @@ test("render: the next pending step is current when none runs; failed, skipped a
 const failedAt = (id: string, plan = drafted()) => applyOp(applyOp(plan, { op: "status", id, status: "running" }), { op: "status", id, status: "failed" });
 const set = (plan: Plan, id: string, status: Plan["steps"][number]["status"]) => applyOp(plan, { op: "status", id, status, reason: "r" });
 
-test("a failed step stops the plan: nothing runs, finishes or is skipped until the user has answered on a fix step", () => {
+test("a failed step stops the plan: nothing runs, finishes or is skipped until its fix step is added", () => {
 	const plan = failedAt("2");
 	for (const [id, status] of [["3", "running"], ["3", "done"], ["3", "skipped"], ["2", "running"], ["2", "done"], ["2", "skipped"], ["2", "pending"]] as const)
 		assert.throws(() => set(plan, id, status), /step 2 failed/, `${id} ${status}`);
