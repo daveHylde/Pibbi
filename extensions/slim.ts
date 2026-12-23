@@ -32,7 +32,7 @@
  *   opening tag is present but whose pattern no longer matches warns once per session.
  * - Drift: upstream text changed since the shipped config/slim-baseline.json, or a block pattern went stale;
  *   both are notified and written to slim-drift.json in the agent dir (deleted when there is none). A subagent
- *   does neither write nor delete it and starts no slim-sync: its tools differ (a nested Agent), which reads as
+ *   neither writes nor deletes it and starts no slim-sync: its tools differ (a nested Agent), which reads as
  *   drift. In a dev
  *   checkout of Pibbi, scripts/slim-sync then branches `slim-sync/<pi version>`, lets a headless agent on the
  *   session's model update the overrides there, accepts the new baseline into that branch, and opens a PR —
