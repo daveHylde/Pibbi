@@ -6,7 +6,7 @@ import { describe, test } from "node:test";
 import { fleet, own, until } from "./rollout-fleet.ts";
 
 // The tests wait more than they work, and each has its own install.
-describe("rollout watchers", { concurrency: 4 }, () => {
+describe("rollout watchers", { concurrency: 2 }, () => {
 	test("one of David's own is restarted while an agent session still drains", async (t) => {
 		const o = await fleet(t, [{ name: "spec1-owner" }, { name: "spec2-owner", busy: true }, { name: "davids", own: true, busy: true }]);
 		const next = o.commit("success");

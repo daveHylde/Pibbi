@@ -16,7 +16,7 @@ const wizardState = (T: string) => {
 };
 
 // The tests wait more than they work, and each has its own install.
-describe("rollout", { concurrency: 4 }, () => {
+describe("rollout", { concurrency: 2 }, () => {
 	test("a green main is rolled out: Pibbi alone is updated, one idle session first, then the others drain at once, herr-nilsson and tingfinn last; others are left alone", async (t) => {
 		const o = await fleet(t, [
 			{ name: "spec1-owner", busy: true },

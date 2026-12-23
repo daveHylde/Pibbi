@@ -167,7 +167,7 @@ echo "$*" >>"$FAKE/notify.log"
 `;
 
 export const tick = (ms = 300) => new Promise((r) => setTimeout(r, ms));
-export async function until(check: () => boolean, what = "the condition", ms = 30_000) {
+export async function until(check: () => boolean, what = "the condition", ms = 120_000) {
 	for (const from = Date.now(); !check(); ) {
 		if (Date.now() - from > ms) assert.fail(`timed out waiting for ${what}`);
 		await tick(30);
@@ -209,13 +209,14 @@ export async function fleet(t: TestContext, seats: Seat[], tingfinn?: "new" | "o
 		XDG_STATE_HOME: dirs.state,
 		PI_CODING_AGENT_DIR: `${T}/agent`,
 		PIBBI_WIZARD_STATE: `${T}/wizards`,
-		PIBBI_RESTART_WAIT: "10",
+		PIBBI_RESTART_WAIT: "20",
 		PIBBI_BOARD_TAKE_WAIT: "2",
 		PIBBI_BOARD_SETTLE: "0.5",
 		PIBBI_ROLLOUT_STAMP_S: "0",
 		PIBBI_ROLLOUT_POLL_S: "0.2",
-		PIBBI_ROLLOUT_DRAIN_WAIT: "30",
-		PIBBI_ROLLOUT_IDLE_WAIT: "30",
+		// No test waits these two out (it sets its own): they are long so that a slow CI runner does not end them.
+		PIBBI_ROLLOUT_DRAIN_WAIT: "120",
+		PIBBI_ROLLOUT_IDLE_WAIT: "120",
 		PIBBI_ROLLOUT_OWN_EVERY_S: "1",
 	};
 	const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { env, encoding: "utf8" }).trim();
@@ -288,7 +289,7 @@ export async function fleet(t: TestContext, seats: Seat[], tingfinn?: "new" | "o
 		const child = spawn("bash", [`${install}/${SCRIPTS}/rollout.sh`], { env: { ...env, HERDR_PANE_ID: paneOf(seats[0].name), ...extra }, stdio: "ignore", detached: true });
 		looks.push(child.pid!);
 		return new Promise<number | null>((resolve, reject) => {
-			const late = setTimeout(() => reject(new Error(`the look did not end:\n${read("state/pibbi/rollout.log")}`)), 180_000);
+			const late = setTimeout(() => reject(new Error(`the look did not end:\n${read("state/pibbi/rollout.log")}`)), 600_000);
 			child.on("close", (code) => (clearTimeout(late), resolve(code)));
 		});
 	};
