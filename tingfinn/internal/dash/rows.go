@@ -660,10 +660,10 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 	// Rollout: a stopped one, and the sessions still on old code.
 	m.rolloutRows(b)
 
-	// 3. The priority board: each open issue with its session, PR and what it
-	// waits on; on the screen, Off board ends it with the sessions and PRs tied
-	// to no board issue. The snapshot adds Current activity and Upcoming (the
-	// PRs no tab has) for herr-nilsson.
+	// 3. The priority board: each open issue with its session and PR (what it
+	// waits on is in i and the snapshot); on the screen, Off board ends it with
+	// the sessions and PRs tied to no board issue. The snapshot adds Current
+	// activity and Upcoming (the PRs no tab has) for herr-nilsson.
 	m.boardRows(b, d, ps, append([]actLine(nil), act...), snap)
 	if snap {
 		up := &ovBuilder{w: w, notReady: m.notReady}

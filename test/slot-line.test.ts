@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ask, leave } from "../scripts/slots.ts";
+import { unfinishedSpecs } from "../scripts/spec-slots.ts";
 import { tmpDir } from "./sandbox.ts";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/slots.ts", import.meta.url));
@@ -263,7 +264,7 @@ test("a waiter that died, left or stopped asking does not hold up the line", asy
 	assert.deepEqual(ask(question(silent), env, at(41)), { next: true, slots: 1, ahead: 0 }, "back in its old place");
 });
 
-test("GitHub is read in the background, at most every 4 minutes, and the line does not wait for it", async (t) => {
+test("GitHub is read in the background, at most every 6 minutes, and the line does not wait for it", async (t) => {
 	const w = world(t);
 	w.repo(A, [{ number: 1, priority: "Low" }]);
 	writeFileSync(join(w.dir, "gh.sleep"), "1");
@@ -277,12 +278,68 @@ test("GitHub is read in the background, at most every 4 minutes, and the line do
 	w.refresh(A);
 	assert.equal(w.calls(), 2, "one read: the issues and the branches");
 	const lastTry = (seconds: number) => utimesSync(`${w.cache(A)}.try`, new Date(), new Date(Date.now() - seconds * 1000));
-	lastTry(200);
+	lastTry(300);
 	w.refresh(A);
-	assert.equal(w.calls(), 2, "read less than 4 minutes ago");
-	lastTry(241);
+	assert.equal(w.calls(), 2, "read less than 6 minutes ago");
+	lastTry(361);
 	w.refresh(A);
 	assert.equal(w.calls(), 4, "read again");
+});
+
+/** Stores the repo's work as read `minutes` ago, with no read begun since. */
+function storedAgo(w: ReturnType<typeof world>, repo: string, minutes: number) {
+	const stored = JSON.parse(readFileSync(w.cache(repo), "utf8"));
+	writeFileSync(w.cache(repo), JSON.stringify({ ...stored, at: Date.now() - minutes * 60_000 }));
+	rmSync(`${w.cache(repo)}.try`, { force: true });
+}
+const readAt = (w: ReturnType<typeof world>, repo: string): number => JSON.parse(readFileSync(w.cache(repo), "utf8")).at;
+async function readAgain(w: ReturnType<typeof world>, repo: string, since: number) {
+	for (let i = 0; i < 100 && readAt(w, repo) <= since; i++) await sleep(100);
+	assert.ok(readAt(w, repo) > since, `${repo} was read again`);
+}
+
+test("counting unfinished specs reads a stored repo again only after an hour; a waiter after 6 minutes", async (t) => {
+	const w = world(t);
+	specs(w);
+	storedAgo(w, A, 7);
+	storedAgo(w, B, 61);
+	const before = w.calls();
+	const [a, b] = [readAt(w, A), readAt(w, B)];
+	assert.equal(unfinishedSpecs(w.env), 0);
+	await readAgain(w, B, b);
+	await sleep(500);
+	assert.equal(readAt(w, A), a, "7 minutes is new enough to count by");
+	assert.equal(w.calls(), before + 2);
+	w.job(A, "spec1-owner").turn();
+	await readAgain(w, A, a);
+});
+
+test("the count tries a repo that fails no more than hourly", async (t) => {
+	const w = world(t);
+	specs(w);
+	const before = w.calls();
+	const tried = (minutes: number) => {
+		storedAgo(w, A, 120);
+		writeFileSync(`${w.cache(A)}.try`, "");
+		utimesSync(`${w.cache(A)}.try`, new Date(), new Date(Date.now() - minutes * 60_000));
+	};
+	// A count that starts no read leaves what is stored as it is.
+	tried(7);
+	unfinishedSpecs(w.env);
+	await sleep(1000);
+	assert.equal(w.calls(), before, "tried 7 minutes ago");
+
+	tried(61);
+	const a = readAt(w, A);
+	unfinishedSpecs(w.env);
+	await readAgain(w, A, a);
+	// The same process asks again: what it started itself holds it back for the hour too.
+	storedAgo(w, A, 120);
+	const now = Date.now();
+	t.mock.method(Date, "now", () => now + 7 * 60_000);
+	unfinishedSpecs(w.env);
+	await sleep(1000);
+	assert.equal(w.calls(), before + 2);
 });
 
 test("a marks file that cannot be read makes the line first come, first served; a mark moves a spec up", (t) => {
