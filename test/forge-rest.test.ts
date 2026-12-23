@@ -77,6 +77,8 @@ test("what REST cannot answer goes to gh as it is", () => {
 		["pr", "list", "--state", "all", "--json", "number"],
 		["pr", "checks", "12", "--required"],
 		["pr", "checks", "12", "--json", "workflow"],
+		["pr", "checks", "12", "--watch", "--json", "name"],
+		["pr", "checks", "12", "--jq", ".[].name"],
 		["pr", "update-branch", "12", "--rebase"],
 		["issue", "view", "7", "--comments"],
 	]) {
@@ -106,7 +108,8 @@ test("pr checks exits as gh does", () => {
 
 test("of two checks with one name the newest of a workflow and event counts", () => {
 	const runs = checksOf(run(1, "a", "failure", 1), run(2, "a", "success", 2));
-	const from = (event: string) => ({ "/actions/runs": { workflow_runs: [{ check_suite_id: 1, workflow_id: 5, event: "push" }, { check_suite_id: 2, workflow_id: 5, event }] } });
+	// The second check's run is on the second page.
+	const from = (event: string) => ({ "/actions/runs": [{ workflow_runs: [{ check_suite_id: 1, workflow_id: 5, event: "push" }] }, { workflow_runs: [{ check_suite_id: 2, workflow_id: 5, event }] }] });
 	assert.equal(look(runs, from("push")).status, 0);
 	assert.equal(look(runs, from("pull_request")).status, 1);
 });
@@ -118,6 +121,38 @@ test("a watch asks once a look, and ends at the first failure or when all is set
 	assert.equal(green.status, 0, green.stderr);
 	assert.equal(green.calls.length, 5, green.calls.join("\n")); // the PR, three looks, the statuses at the end
 	assert.equal(look({ each: [running, checksOf(run(1, "a", "failure"), run(2, "b", null))] }, {}, ...watch).status, 1);
+});
+
+test("every list is read to its last page", () => {
+	const pages = [...checksOf(run(1, "a", "success", 1)), ...checksOf(run(2, "a", "failure", 2))];
+	const done = look(pages, { "/actions/runs": [{ workflow_runs: [] }] });
+	assert.equal(done.status, 1, done.stderr);
+	for (const at of ["/commits/abc/check-runs", "/actions/runs", "/commits/abc/status"])
+		assert.match(done.calls.find((call) => call.startsWith(`api ${at} `)) ?? "", / --paginate --slurp\b/, at);
+});
+
+test("a watch goes on while a commit status is pending", () => {
+	const status = (state: string) => [{ statuses: [{ context: "ext", state }] }];
+	const done = look(checksOf(run(1, "a", "success")), { "/commits/abc/status": { each: [status("pending"), status("failure")] } }, "--watch", "--interval", "0.01");
+	assert.equal(done.status, 1, done.stderr);
+	assert.match(done.stdout, /^ext\tfail\t/m);
+});
+
+test("a cancelled check is no failure, and ends no fail-fast watch", () => {
+	const alone = look(checksOf(run(1, "a", "cancelled")), {}, "--watch", "--fail-fast");
+	assert.equal(alone.status, 0, alone.stderr);
+	assert.match(alone.stdout, /^a\tcancel\t/m);
+	const beside = (b: string | null) => checksOf(run(1, "a", "cancelled"), run(2, "b", b));
+	const done = look({ each: [beside(null), beside("failure")] }, {}, "--watch", "--fail-fast", "--interval", "0.01");
+	assert.equal(done.status, 1, done.stdout);
+	assert.match(done.stdout, /^b\tfail\t/m);
+});
+
+test("an interval that is no positive number is refused", () => {
+	for (const interval of ["x", "0"]) {
+		const done = look(checksOf(run(1, "a", null)), {}, "--watch", "--interval", interval);
+		assert.deepEqual([done.status, done.stderr], [1, `--interval ${interval}: not a positive number\n`]);
+	}
 });
 
 test("pr update-branch levels a branch, and nothing to do is no failure", () => {

@@ -98,7 +98,8 @@ function checks(rest: Rest, sha: string, runs: any[]): any[] {
 	const from = new Map<number, string>();
 	// Which workflow a check is of takes one more call, needed only to tell checks of one name apart.
 	if (new Set(names).size < names.length)
-		for (const w of rest(`repos/{owner}/{repo}/actions/runs?head_sha=${sha}&per_page=100`).workflow_runs) from.set(w.check_suite_id, `${w.workflow_id} ${w.event}`);
+		for (const page of rest(`repos/{owner}/{repo}/actions/runs?head_sha=${sha}&per_page=100`, "--paginate", "--slurp"))
+			for (const w of page.workflow_runs) from.set(w.check_suite_id, `${w.workflow_id} ${w.event}`);
 	const newest = new Map<string, any>();
 	for (const run of runs) {
 		const key = `${run.name}\n${from.get(run.check_suite?.id) ?? run.app?.slug}`;
@@ -116,16 +117,16 @@ function prChecks(rest: Rest, number: string, options: Record<string, any>): voi
 	const pr = rest(`repos/{owner}/{repo}/pulls/${number}`);
 	const interval = Number(options.interval ?? 10);
 	if (!(interval > 0)) throw new Error(`--interval ${options.interval}: not a positive number`);
-	const has = (list: any[], ...buckets: string[]) => list.some((c) => buckets.includes(c.bucket));
+	const has = (list: any[], wanted: string) => list.some((c) => c.bucket === wanted);
 	let found: any[];
 	for (;;) {
 		const runs = checkRuns(rest, pr.head.sha);
 		const seen = runs.map((r) => ({ bucket: bucket(stateOf(r)) }));
 		// One call a look while checks run; the rest is read once it can end the watch.
-		const over = !options.watch || !has(seen, "pending") || (options["fail-fast"] && has(seen, "fail", "cancel"));
+		const over = !options.watch || !has(seen, "pending") || (options["fail-fast"] && has(seen, "fail"));
 		if (over) {
 			found = checks(rest, pr.head.sha, runs);
-			if (!options.watch || !has(found, "pending") || (options["fail-fast"] && has(found, "fail", "cancel"))) break;
+			if (!options.watch || !has(found, "pending") || (options["fail-fast"] && has(found, "fail"))) break;
 		}
 		sleep(interval * 1000);
 	}
