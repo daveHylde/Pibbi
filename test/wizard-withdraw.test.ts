@@ -499,3 +499,23 @@ test("a withdrawal saved while a done step's apply is being recorded stays saved
 	assert.equal(s.plan().steps[0].status, "done");
 	s.stop();
 });
+
+test("an apply that ran before a redraft does not count for the redraft's step of the same id", async () => {
+	const s = await applying(undefined, risky);
+	await s.yes("wizard_run", { id: "1", command: "true" });
+	s.withdraw();
+	await until(() => s.plan().withdrawn);
+	await s.call("wizard_plan", { op: "question", question: "q20" });
+	await s.call("wizard_plan", { op: "set", steps: [risky, step("2")] });
+	await s.yes("wizard_plan", { op: "approve" });
+	await status(s, "1", "running");
+	const asked = await s.asking("wizard_run", { id: "1", command: "touch ran" });
+	s.withdraw("q20");
+	await assert.rejects(asked.done, /question q20 was withdrawn/);
+	await assert.rejects(() => verify(s), REFUSED);
+	await assert.rejects(() => status(s, "1", "done"), REFUSED);
+	assert.equal(s.plan().steps[0].status, "running");
+	assert.ok(!existsSync(path.join(s.state, "ran")));
+	assert.deepEqual(records(s), []);
+	s.stop();
+});
