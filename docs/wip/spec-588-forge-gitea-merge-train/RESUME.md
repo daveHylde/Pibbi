@@ -37,3 +37,4 @@ Open decisions: none.
 Overlap with #686 (approvals in `scripts/work-order.ts`) and #640 (`scripts/slots.ts`): other lines, the second one merges.
 
 Until David is back (i731413): push and fetch with `git -c url.https://github.com/.insteadOf=git@github.com: push`, no config change.
+i731580 (tonight): small one-off commands (no build, at most 2 cores and 2 GB) go through `heavy --size S`; poll no faster than every 30 s.
