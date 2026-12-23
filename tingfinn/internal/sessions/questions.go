@@ -40,10 +40,14 @@ var (
 	// An answer or withdrawal, of the question named or (decided:) of none.
 	closes  = regexp.MustCompile(`(?im)(?:^(?:- )?|\bfrom [^:\n]+: *)(?:(?:urgent|incident): *)?(?:(?:decided|ask the user|withdraw) (q\d+):|decided:)`)
 	printed = regexp.MustCompile(`(?m)^[qi]\d+$`)
-	notSent = regexp.MustCompile(`(?m)^(?:mail\.sh: not sent|agent_blocked)`)
+	// The second form is a mail to another machine that failed.
+	notSent = regexp.MustCompile(`(?m)^(?:mail\.sh: (?:\S+ on .+: )?not sent|agent_blocked)`)
 	// What the mail command prints of each mail, in the order they ran: its ids,
 	// or one line that it was not sent.
-	outcome = regexp.MustCompile(`(?m)^(?:[qi]\d+$|mail\.sh: not sent|agent_blocked$)`)
+	outcome = regexp.MustCompile(`(?m)^(?:[qi]\d+$|mail\.sh: (?:\S+ on .+: )?not sent|agent_blocked$)`)
+	// Another machine's refusal (mail.sh's exit 3, 4 or 5): its own line, then
+	// this one's of the same mail.
+	farRefusal = regexp.MustCompile(`(?m)^((?:mail\.sh: not sent.*|agent_blocked)\n)mail\.sh: \S+ on .+: not sent \(exit [345]\)$`)
 )
 
 // sends reads the mails cmd sends; one only named, in quotes, a comment or a
@@ -201,7 +205,7 @@ func number(ss []send, out string, failed bool) {
 			numbered = append(numbered, i)
 		}
 	}
-	lines := outcome.FindAllString(out, -1)
+	lines := outcome.FindAllString(farRefusal.ReplaceAllString(out, "${1}"), -1)
 	refusals := len(lines) - len(ids)
 	if len(ids) >= len(numbered) || refusals == 0 && !failed {
 		for i := len(numbered) - 1; i >= 0 && len(ids) > 0; i-- { // the last lines are the last mails' ids
