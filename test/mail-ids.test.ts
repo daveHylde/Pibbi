@@ -10,12 +10,23 @@ import { tmpDir } from "./sandbox.ts";
 const MAIL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson/mail.sh");
 const HN = "w1:p1";
 const OWNER = "w1:p2";
+const dirs: string[] = [];
+test.afterEach(() => {
+	for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
 
-function org() {
+/** A state dir whose counter is at 0, or with `host` none yet, on a machine of that name. */
+function org(host?: string) {
 	const T = tmpDir("mail-ids-");
+	dirs.push(T);
 	const bin = path.join(T, "bin");
 	fs.mkdirSync(bin);
 	fs.writeFileSync(path.join(bin, "herdr"), `#!/bin/sh\n[ "$2" = prompt ] && printf '%s\\n' "$4" >>"${T}/prompted"\nexit 0\n`, { mode: 0o755 });
+	if (host) fs.writeFileSync(path.join(bin, "uname"), `#!/bin/sh\necho ${host}\n`, { mode: 0o755 });
+	else {
+		fs.mkdirSync(path.join(T, "herr-nilsson/mail-ids"), { recursive: true });
+		fs.writeFileSync(path.join(T, "herr-nilsson/mail-ids/last"), "0\n");
+	}
 	const env = (pane: string, more: Record<string, string> = {}) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_STATE_HOME: T, HERDR_PANE_ID: pane, ...more });
 	const run = (pane: string, args: string[], more?: Record<string, string>) => spawnSync("bash", [MAIL, ...args], { env: env(pane, more), encoding: "utf8" });
 	const read = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
@@ -367,4 +378,74 @@ test("a question is recorded before it is delivered, so a quick answer or withdr
 	fs.writeFileSync(path.join(o.T, "bin/herdr"), `#!/bin/sh\n[ "$2" = prompt ] && cp "${o.T}/herr-nilsson/mail-ids/issued" "${o.T}/seen"\nexit 0\n`);
 	o.send(OWNER, "grill-a", "from spec1-owner: decide: A?");
 	assert.equal(fs.readFileSync(path.join(o.T, "seen"), "utf8"), "q1\tspec1-owner\tgrill-a\tdecide\n");
+});
+
+/** A machine that has made no id yet, and the id of its first question, unread by `spec1-owner`'s herr-nilsson. */
+function machine(host: string) {
+	const o = org(host);
+	const r = o.send(OWNER, "herr-nilsson-x", `from spec1-owner: decide: on ${host}?`);
+	assert.equal(r.status, 0, r.stderr);
+	return { ...o, id: r.stdout.trim() };
+}
+
+test("two machines count from different thousands, so one's forwarded withdrawal leaves the other's question alone", () => {
+	const here = machine("desk");
+	const there = machine("laptop");
+	// The start is a hash: about one machine in 900 would give both names the same thousand.
+	assert.notEqual(there.id, here.id);
+	for (const { id } of [here, there]) assert.match(id, /^q[1-9]\d\d001$/);
+	const text = `from x: withdraw ${there.id}: settled there`;
+	const r = here.send("", "herr-nilsson-x", text, { PIBBI_MAIL_FORWARDED: "1" });
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(here.take("herr-nilsson-x"), `from spec1-owner: decide ${here.id}: on desk?\n\n${text}`);
+	assert.equal(here.send(HN, "spec1-owner", `from herr-nilsson: decided ${here.id}: yes, because x`).status, 0);
+	assert.equal(here.send(OWNER, "herr-nilsson-x", "from spec1-owner: progress: x").status, 0);
+	// The counter goes on from there.
+	here.take("spec1-owner");
+	assert.equal(here.send(OWNER, "herr-nilsson-x", "decide: again?").stdout, `q${Number(here.id.slice(1)) + 1}\n`);
+});
+
+test("every item of a mail gets its id, printed one per line and recorded", () => {
+	const o = org();
+	const r = o.send(HN, "spec1-owner", "from herr-nilsson: decided q7: yes, because x\ninstruction: stop the deploy,\nbecause y\nask the user: A?\nor B?\n- urgent: instruction: go, because z\n");
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(r.stdout, "i1\nq2\ni3\n");
+	assert.equal(o.take("spec1-owner"), "from herr-nilsson: decided q7: yes, because x\ninstruction i1: stop the deploy,\nbecause y\nask the user q2: A?\nor B?\n- urgent: instruction i3: go, because z");
+	assert.equal(
+		o.issued(),
+		["i1\therr-nilsson-x\tspec1-owner\tinstruction", "q2\therr-nilsson-x\tspec1-owner\task the user", "i3\therr-nilsson-x\tspec1-owner\tinstruction", ""].join("\n"),
+	);
+	const s = o.send(OWNER, "herr-nilsson-x", "from spec1-owner: progress: half\nstuck: no access\nwaiting: a card");
+	assert.equal(s.stdout, "q4\nq5\n", s.stderr);
+	assert.equal(o.take("herr-nilsson-x"), "from spec1-owner: progress: half\nstuck q4: no access\nwaiting q5: a card");
+});
+
+test("an instruction without its own reason refuses the whole mail, wherever it stands", () => {
+	const o = org();
+	for (const text of [
+		"from herr-nilsson: decided q1: yes, because x\ninstruction: stop the deploy",
+		"from herr-nilsson: instruction: a, because x\ninstruction: stop the deploy",
+		"from herr-nilsson: instruction: stop the deploy\ninstruction: b, because x",
+		"from herr-nilsson: ask the user: A?\n- instruction: stop",
+	]) {
+		const r = o.send(HN, "spec1-owner", text);
+		assert.equal(r.status, 4, text);
+		assert.match(r.stderr, /because <reason>/, text);
+		assert.equal(r.stdout, "");
+	}
+	assert.equal(o.take("spec1-owner"), "");
+	assert.equal(o.issued(), "");
+});
+
+test("unread mail holds back a mail that asks in any item, code's excepted", () => {
+	const o = org();
+	for (const text of ["from spec1-owner: progress: x\ndecide: merge?", "done: x\n- stuck: no access", "progress: x\nurgent: waiting q3: a card"]) {
+		o.send("", "spec1-owner", "one");
+		const r = o.send(OWNER, "herr-nilsson-x", text);
+		assert.equal(r.status, 5, `${text}: ${r.stderr}`);
+		assert.equal(r.stdout, "one\n");
+		assert.equal(o.take("herr-nilsson-x"), "");
+	}
+	o.send("", "spec1-owner", "one");
+	assert.equal(o.send(OWNER, "herr-nilsson-x", "done: x\ndecide: merge?", { MAIL_FROM_CODE: "1" }).stdout, "q1\n");
 });

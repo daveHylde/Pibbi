@@ -10,6 +10,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 setup_gate() {
   mkdir -p "$T/bin" "$T/gh" "$T/agent/herr-nilsson" "$T/state/herr-nilsson/mail/herr-nilsson-r/"{tmp,new,cur}
   echo w1:p1 >"$T/state/herr-nilsson/mail/herr-nilsson-r/pane"
+  mkdir -p "$T/state/herr-nilsson/mail-ids" && echo 0 >"$T/state/herr-nilsson/mail-ids/last" # ids from q1
   echo '{"nameWithOwner":"o/r"}' >"$T/gh/repo.json"
   cat >"$T/bin/gh" <<'EOF'
 #!/bin/bash

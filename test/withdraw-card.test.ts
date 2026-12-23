@@ -121,6 +121,15 @@ test("given an open card with an id, when its withdrawal arrives, then the card 
 	assert.deepEqual(s.sent, []);
 });
 
+test("a withdrawal's reason ends at the next item, one still without an id too", async () => {
+	const s = session();
+	const card = await s.open({ id: "q17", questions: [question("Q1")] });
+	s.send("from herr-nilsson: withdraw q17: the plan changed\nstuck: no access");
+	await tick();
+	assert.match(card.result()!.content[0].text, /withdrawn by herr-nilsson: the plan changed\n/);
+	s.stop();
+});
+
 test("an urgent withdrawal closes the card too, and is not added to its result a second time", async () => {
 	const s = session();
 	const card = await s.open({ id: "q17", questions: [question("Q1")] });

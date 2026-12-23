@@ -293,6 +293,16 @@ func TestOnlyARealSendOpensAQuestion(t *testing.T) {
 	if got := read(l, piUser(2, "from herr-nilsson: decided q4: x, because y")); got.Decide == "" {
 		t.Error("the stuck mail's answer closed the question")
 	}
+	// A batch asks in each of its items, each with its own id.
+	batch := "~/x/mail.sh send herr-nilsson-r 'from spec1-owner: decide: A?\nstuck: s\n- decide: B?'"
+	l = read(Log{}, piCall(0, "a", batch, ""), piResult(1, "a", "q4\nq5\nq6", false))
+	got := read(l, piUser(2, "from herr-nilsson: decided q6: x, because y"))
+	if !strings.Contains(got.Decide, "A?") {
+		t.Errorf("after q6's answer: %q", got.Decide)
+	}
+	if got = read(got, piUser(3, "from herr-nilsson: decided q4: x, because y")); got.Decide != "" {
+		t.Errorf("after q4's answer: %q", got.Decide)
+	}
 }
 
 func TestAQuestionWithoutAnIdClosesAsBefore(t *testing.T) {

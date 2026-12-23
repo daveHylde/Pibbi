@@ -10,8 +10,12 @@ import inbox, { ledgerPath, mailRoot, mailboxesFor, roleReminder, waiting } from
 
 const MAIL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson/mail.sh");
 
+/** A state dir whose id counter is at 0. */
 function tmpState() {
-	return tmpDir("nilsson-inbox-");
+	const state = tmpDir("nilsson-inbox-");
+	fs.mkdirSync(path.join(state, "herr-nilsson/mail-ids"), { recursive: true });
+	fs.writeFileSync(path.join(state, "herr-nilsson/mail-ids/last"), "0\n");
+	return state;
 }
 
 /** Run mail.sh with XDG_STATE_HOME=state and the given pane. */
