@@ -185,6 +185,11 @@ test("text after an option only gh knows that starts with -R is not read as the 
 	}
 });
 
+test("nothing after -- is read as the repository", () => {
+	const args = ["pr", "review", "1", "--", "-Rgit.example.test/o/r"];
+	assertPassed(forge(repo({ origin: "https://github.com/o/r.git" }), args), args);
+});
+
 test("gh missing is said", () => {
 	const done = forge(repo({}), ["pr", "list"], { PATH: bare });
 	assert.equal(done.status, 1);

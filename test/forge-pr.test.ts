@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -259,7 +259,31 @@ printf %s "$body" | ${real} "$@"
 			{ number: 2, isCrossRepository: false },
 			{ number: 1, isCrossRepository: true },
 		]);
+		assert.equal(p.json("pr", "view", "reviewer:feat", "--json", "number").number, 1, "a fork's, by owner and branch");
 	});
+
+	test("without a pull request named, a detached HEAD and pr threads say what to give", async () => {
+		const p = await project("unnamed");
+		assert.match(p.fails("pr", "threads"), /pr threads needs the pull request's number/);
+		execFileSync("git", ["-C", p.dir, "-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "--allow-empty", "-m", "x"], { timeout: 60_000 });
+		execFileSync("git", ["-C", p.dir, "checkout", "-q", "--detach"], { timeout: 60_000 });
+		assert.match(p.fails("pr", "view"), /not on a branch/);
+	});
+
+	for (const [name, links] of [["depends-outside", true], ["depends-off", false]] as const)
+		test(links ? "a blocker the merge does not close sets no closing order" : "auto-merge is turned on in a repository without issue dependencies", async () => {
+			const p = await project(name);
+			const [first, second, outside] = ["a", "b", "c"].map((title) => p.forge("issue", "create", "--title", title, "--body", "b").split("/").pop()!);
+			if (links) p.forge("issue", "edit", second, "--add-blocked-by", outside);
+			else await gitea.api("PATCH", p.at, { has_issues: true, internal_tracker: { enable_time_tracker: true, allow_only_contributors_to_track_time: true, enable_issue_dependencies: false } });
+			const head = await p.commit("feat", "d", "main");
+			await p.protect();
+			await p.status(head, "pending");
+			const pr = p.forge("pr", "create", "--head", "feat", "--title", "t", "--body", `closes #${first}, closes #${second}`).split("/").pop()!;
+			// A rebase has no merge message to name an order in, so it is refused where there is one.
+			p.forge("pr", "merge", pr, "--rebase", "--auto");
+			assert.ok(p.view(Number(pr), "autoMergeRequest").autoMergeRequest);
+		});
 
 	test("PRs are edited, listed, commented on, closed and reopened", async () => {
 		const p = await project("edit");
