@@ -16,9 +16,11 @@ export const REVIEW_LINES_STEP = 100;
 export const REVIEW_MAX_MS = 30 * 60_000;
 export const reviewTimeoutMs = (lines: number): number => Math.min(REVIEW_MAX_MS, REVIEW_TIMEOUT_MS + Math.floor(lines / REVIEW_LINES_STEP) * REVIEW_EXTRA_MS);
 // The repo's check: still running after its cap (CHECK_TIMEOUT_MS unless `pibbi.verifyGate.checkTimeoutMinutes` sets
-// one) it is killed (not verified); a failing one goes back to the agent for fixing until CHECK_ROUNDS rounds have
-// failed it, in any mode, unless the temp directory was full (`fullTmp`: not verified). The prove-it-works agent gets the same cap.
-export const CHECK_TIMEOUT_MS = 10 * 60_000;
+// one; through `heavy` it counts from the slot, not the gate's wait in line, or from the start for a command `heavy` runs
+// without a slot because it queues by itself) it is killed (not verified); a failing one goes back to the agent for
+// fixing until CHECK_ROUNDS rounds have failed it, in any mode, unless the temp directory was full (`fullTmp`), `heavy`
+// never started it or the round was cancelled (not verified). The prove-it-works agent gets the same cap.
+export const CHECK_TIMEOUT_MS = 20 * 60_000;
 export const CHECK_ROUNDS = 3;
 // The characters of a failing check's output kept in the report; the rest goes to a log file.
 export const CHECK_TAIL = 1500;
@@ -256,11 +258,13 @@ export function gateCommand(json: string | undefined): string | undefined {
 }
 
 // Result of running the repo's check; `ok` is the exit code's verdict, not a model's. `killed`: it ran past its time cap.
-// `tmpFull`: it failed because the temp directory is full (`fullTmp`), so it says nothing about the code.
+// `tmpFull`: it failed because the temp directory is full (`fullTmp`), so it says nothing about the code. `unstarted`:
+// `heavy` ended without running it, so `code` and `output` are heavy's and say nothing about the code either.
+// `cancelled`: the round was cancelled while it waited or ran.
 // `kind`: which of the two it is, unset where the repo names no targeted check. `why`: why that one ran, or did not
 // run again (a pass on this exact state).
 export type CheckKind = "targeted" | "full";
-export type Gate = { command: string; ok: boolean; code: number; output: string; killed?: boolean; tmpFull?: string; kind?: CheckKind; why?: string };
+export type Gate = { command: string; ok: boolean; code: number; output: string; killed?: boolean; tmpFull?: string; unstarted?: boolean; cancelled?: boolean; kind?: CheckKind; why?: string };
 export const checkName = (kind: CheckKind | undefined): string => (kind === "targeted" ? "Targeted check" : kind === "full" ? "Full check" : "Checks");
 
 // The temp directory's file system, as `statfs` gives it.
@@ -284,7 +288,8 @@ export function fullTmp(disk: Disk | undefined, output: string): string | undefi
 export type Verdict = "passed" | "problems found" | "not verified";
 
 // checksOk: false when the check or the prove-it-works stage failed (undismissable); undefined when the prove-it-works
-// stage was not verified or the temp directory was full, so an earlier failure neither clears nor sticks.
+// stage was not verified, the temp directory was full, `heavy` never started the check or it was cancelled, so an
+// earlier failure neither clears nor sticks.
 // status: per launched reviewer, `clean`/`issues` or `not verified`. prove: the prove-it-works verdict word or
 // `not verified`, when it ran.
 export type Judgement = { verdict: Verdict; checksOk?: boolean; status: Partial<Record<Reviewer, string>>; prove?: string };
@@ -322,8 +327,8 @@ export function findingsOf(report: string): string[] {
 // without a verdict (a crash, a refused spawn, a timeout, `hasVerdict`) is `not verified`, never a pass. A
 // prove-it-works report without one finds problems (it reads UNKNOWN), unless the agent timed out, was throttled or
 // was refused as unknown: then it is `not verified`. The check must pass too: its failure, like a prove-it-works failure, is an
-// undismissable problem; its timeout, its absence (`unconfigured`) or a failure on a full temp directory leaves the
-// round not verified. No check at all
+// undismissable problem; its timeout or cancellation, its absence (`unconfigured`), a `heavy` that never started
+// it or a failure on a full temp directory leaves the round not verified. No check at all
 // (no code files changed) is no gap. Problems found beat not verified: there is something to fix.
 export function judge(reports: Partial<Record<Reviewer, string>>, check?: CheckResult, proveReport?: string): Judgement {
 	const status: Partial<Record<Reviewer, string>> = {};
@@ -351,7 +356,7 @@ export function judge(reports: Partial<Record<Reviewer, string>>, check?: CheckR
 			if (prove !== "PASS") checksOk = false;
 		}
 	}
-	if (typeof check === "object" && check.tmpFull) {
+	if (typeof check === "object" && (check.tmpFull || check.unstarted || check.cancelled)) {
 		missing = true;
 		checksOk = undefined;
 	} else if (check === "unconfigured" || check?.killed) missing = true;
@@ -369,7 +374,9 @@ export function describeCheck(check: CheckResult): { note: string; status?: stri
 	if (!check) return { note: "No tests ran; do not run any." };
 	const named = check.kind ? `${checkName(check.kind).toLowerCase()} \`${check.command}\`` : `checks \`${check.command}\``;
 	const note = check.ok ? `The repo's ${named} already ran on the changed files and passed; do not rerun ${check.kind ? "it" : "them"}.` : `The repo's ${named} did not pass.`;
+	if (check.cancelled) return { note, status: "NOT VERIFIED: the check was cancelled" };
 	if (check.tmpFull) return { note, status: `NOT VERIFIED: /tmp is full (${check.tmpFull})` };
+	if (check.unstarted) return { note, status: `NOT VERIFIED: heavy did not start the check (exit ${check.code})` };
 	const result = check.killed ? "not verified (timed out)" : check.ok ? "pass" : `FAIL (exit ${check.code})`;
 	return { note, status: `${checkName(check.kind)} ${result}${check.why ? ` (${check.why})` : ""}` };
 }
@@ -447,7 +454,8 @@ export function repoReport(r: {
 		(r.deprecated ? ` (\`${r.deprecated}\` is deprecated; set ${CHECK_KEY} in .pi/settings.json, files arrive as "$@")` : "") +
 		(r.warning ? ` (${r.warning})` : "");
 	const ran = typeof r.check === "object" ? r.check : undefined;
-	const checkText = ran && !ran.ok ? `#### ${checkName(ran.kind)} \`${ran.command}\` (exit ${ran.code})\n\`\`\`\n${ran.output}\n\`\`\`\n\n` : "";
+	const heading = ran?.unstarted ? `heavy (exit ${ran.code}), ${checkName(ran.kind).toLowerCase()} \`${ran.command}\` not run` : `${checkName(ran?.kind)} \`${ran?.command}\` (exit ${ran?.code})`;
+	const checkText = ran && !ran.ok && !ran.cancelled ? `#### ${heading}\n\`\`\`\n${ran.output}\n\`\`\`\n\n` : "";
 	const sections = r.reviewers.map((who) => `#### ${who}\n${r.reports[who]}`).join("\n\n");
 	const proveText = r.proveReport === undefined ? "" : `\n\n#### Prove-it-works (\`${r.skill}\` skill)\n${r.proveReport}`;
 	return { line: `${r.root}: ${status}${notes}`, text: `### ${r.root}\n${status}${notes}\n\n${checkText}${sections}${proveText}` };
