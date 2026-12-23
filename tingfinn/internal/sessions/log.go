@@ -368,7 +368,7 @@ func (l *Log) result(id, out, job string, failed bool, at time.Time) {
 		}
 		l.Jobs[job] = at
 	}
-	if c.Mail { // unread mail that held a question back, or that it took
+	if c.Mail { // the mail that `take` or `wait` printed
 		l.answers(out)
 	}
 	l.sent(c.Sends, out, failed, at)
