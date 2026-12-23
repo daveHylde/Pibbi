@@ -3,6 +3,7 @@ package dash
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -159,6 +160,29 @@ func TestAppliedAddRecordsTimeAndSourceAndRefusesAMissingStage(t *testing.T) {
 	lines := strings.Split(strings.TrimSuffix(string(got), "\n"), "\n")
 	if want := `{"issue":7,"stage":"prod","time":"2026-12-22T12:00:00Z","source":"by hand"}`; len(lines) != 41 || lines[0] != want {
 		t.Fatalf("%d records, first %q, want 41 and %q", len(lines), lines[0], want)
+	}
+}
+
+// The record is written by the wizard's own writer, run in node.
+func TestAWizardsRecordClearsTheWait(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no node")
+	}
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	b := newBoard(t, cmdHerdr{})
+	b.ok("upcoming", "add", "--issue", "60", "--what", "item", "--after", "7:apply")
+	module, err := filepath.Abs("../../../extensions/wizard/applied.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := `const [module, dir] = process.argv.slice(1); (await import(module)).record(dir, "o/r", [{ issue: 7, stage: "prod" }], "rotate-keys")`
+	out, err := exec.Command(node, "--experimental-strip-types", "--input-type=module", "-e", script, module, filepath.Dir(b.path)).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if a := upLineOf(t, snapshotOf(t, b, newWaitsGH()), "60"); strings.Contains(a, "#7") {
+		t.Fatalf("the wait stays: %q", a)
 	}
 }
 

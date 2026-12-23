@@ -45,7 +45,7 @@ async function answerCard(user: User, { params }: AskUserOpenRequest) {
 	return { content: [], details: { answers, cancelled: !reply } } as never;
 }
 
-type Opts = { root?: string; session?: string; failOn?: string; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean; noCard?: boolean; todoError?: string; busy?: () => boolean };
+type Opts = { root?: string; session?: string; failOn?: string; pane?: (command: string) => void; env?: Record<string, string | undefined>; noTodo?: boolean; noCard?: boolean; todoError?: string; busy?: () => boolean; repo?: string };
 
 /**
  * The extension in one session: a stub pi whose `exec` is a fake herdr CLI, a temp state root, and Pi's real todo
@@ -58,7 +58,10 @@ function load(opts: Opts = {}) {
 	const commands = new Map<string, any>();
 	const sent: string[] = [];
 	const handlers = new Map<string, (e: unknown, ctx: unknown) => unknown>();
-	const env = { PIBBI_WIZARD_STATE: root, HERDR_PANE_ID: "w1:p0", ...opts.env };
+	// an agent dir of its own: the applied records never reach the real one
+	const agentDir = tmpDir("wizard-agent-");
+	const env = { PIBBI_WIZARD_STATE: root, HERDR_PANE_ID: "w1:p0", PI_CODING_AGENT_DIR: agentDir, ...opts.env };
+	const repoAsked: (string | undefined)[] = [];
 	let active = ["read"];
 	const blocked: boolean[] = [];
 	const pi = {
@@ -72,8 +75,12 @@ function load(opts: Opts = {}) {
 		registerCommand: (n: string, c: any) => commands.set(n, c),
 		on: (n: string, h: (e: unknown, ctx: unknown) => unknown) => handlers.set(n, h),
 		sendUserMessage: (m: string) => sent.push(m),
-		exec: async (cmd: string, args: string[]) => {
+		exec: async (cmd: string, args: string[], o?: { cwd?: string }) => {
 			calls.push([cmd, ...args]);
+			if (cmd === "gh") {
+				repoAsked.push(o?.cwd);
+				return opts.repo === "" ? { code: 1, stdout: "", stderr: "not a git repository" } : { code: 0, stdout: `${opts.repo ?? "o/r"}\n`, stderr: "" };
+			}
 			const key = args.slice(0, 2).join(" ");
 			if (opts.failOn === key) return { code: 1, stdout: "", stderr: `${key} failed` };
 			if (key === "pane split") return { code: 0, stdout: JSON.stringify({ result: { pane: { pane_id: "w1:p1" } } }), stderr: "" };
@@ -111,7 +118,7 @@ function load(opts: Opts = {}) {
 		return notes.join("\n");
 	};
 	const todos = () => state.tasks.filter((t: any) => t.status !== "deleted").map((t: any) => `${t.subject}: ${t.status}`);
-	return { root, calls, tools, sent, handlers, ctx, call, command, todos, executeTool, env, blocked, active: () => active, drop: (name: string) => (active = active.filter((n) => n !== name)) };
+	return { root, agentDir, repoAsked, calls, tools, sent, handlers, ctx, call, command, todos, executeTool, env, blocked, active: () => active, drop: (name: string) => (active = active.filter((n) => n !== name)) };
 }
 
 const step = (id: string, more: object = {}) => ({ id, title: `Step ${id}`, actor: "agent", why: "w", verify: "v", risk: "r", ...more });
@@ -197,6 +204,99 @@ async function running(opts: Opts = {}, steps: object[] = [step("1"), step("2")]
 	const set = (id: string, status: string, c?: object) => s.call("wizard_plan", { op: "status", id, status }, c);
 	return { ...s, wdir, file, statuses, set };
 }
+
+const appliedFile = (s: { agentDir: string }) => join(s.agentDir, "herr-nilsson", "o_r.applied.jsonl");
+const records = (s: { agentDir: string }) => (existsSync(appliedFile(s)) ? readFileSync(appliedFile(s), "utf8").trimEnd().split("\n").map((l) => JSON.parse(l)) : []);
+const applying = [step("1", { applies: [{ issue: 7, stage: "prod" }, { issue: 8, stage: "staging" }] }), step("2")];
+
+test("a step that applies an issue records it when its verify has passed, with the wizard's slug as source", async () => {
+	const s = await running({}, applying);
+	const cwd = tmpDir("wizard-worktree-");
+	writeFileSync(join(s.wdir, "cwd"), `${cwd}\n`);
+	await s.set("1", "running");
+	await assert.rejects(() => s.set("1", "done"), /step 1 applies #7 prod, #8 staging: run its verify with wizard_run \(verify: true\)/);
+	await s.call("wizard_run", { id: "1", command: "true", verify: true });
+	const said = (await s.set("1", "done")).content[0].text;
+	assert.match(said, new RegExp(`Recorded as applied: #7 prod, #8 staging \\(${appliedFile(s)}\\)`));
+	assert.deepEqual(
+		records(s).map(({ time, ...r }) => (assert.match(time, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/), r)),
+		[{ issue: 7, stage: "prod", source: "goal" }, { issue: 8, stage: "staging", source: "goal" }],
+	);
+	assert.deepEqual(s.repoAsked, [cwd], "the repository is the one the wizard works in");
+});
+
+test("a failed, skipped or unverified step records nothing", async () => {
+	const s = await running({}, [step("1", { applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
+	await s.set("1", "running");
+	await s.call("wizard_run", { id: "1", command: "true", verify: true });
+	// something ran after the verify: it says nothing about what is there now
+	await s.call("wizard_run", { id: "1", command: "true" });
+	await assert.rejects(() => s.set("1", "done"), /run its verify/);
+	await s.call("wizard_run", { id: "1", command: "true", verify: true });
+	await s.set("1", "failed");
+	assert.deepEqual(records(s), []);
+
+	const skip = await running({}, [step("1", { applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
+	await skip.set("1", "skipped");
+	assert.deepEqual(records(skip), []);
+
+	const bad = await running({}, [step("1", { actor: "you", applies: [{ issue: 7, stage: "prod" }] })]);
+	await bad.set("1", "running");
+	assert.match((await bad.call("wizard_run", { id: "1", command: "false", verify: true })).content[0].text, /step 1 failed/);
+	assert.deepEqual(records(bad), []);
+});
+
+test("a verify that passes again, as after a resume, gives no second record, and a resumed step of the user's needs one by command", async () => {
+	const s = await running({}, [step("1", { actor: "you", applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
+	const verified = async () => {
+		await s.call("wizard_run", { id: "1", command: "true", verify: true });
+		return (await s.set("1", "done")).content[0].text;
+	};
+	await s.set("1", "running");
+	await verified();
+	await s.call("wizard_plan", { op: "stop" });
+	await s.call("wizard_start", { resume: "goal" });
+	assert.deepEqual(s.statuses(), ["1 running", "2 pending"]);
+	await assert.rejects(() => s.set("1", "done"), /pass its verify|run its verify/);
+	assert.match(await verified(), /Recorded as applied: #7 prod/);
+	assert.equal(records(s).length, 1);
+});
+
+test("a record that cannot be written is told to the session, with how to record it, and the step is done", async () => {
+	for (const [opts, why] of [[{}, /EISDIR/], [{ repo: "" }, /not a git repository/]] as const) {
+		const s = await running(opts, [step("1", { applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
+		mkdirSync(appliedFile(s), { recursive: true });
+		await s.set("1", "running");
+		await s.call("wizard_run", { id: "1", command: "true", verify: true });
+		const said = (await s.set("1", "done")).content[0].text;
+		assert.match(said, /NOT RECORDED as applied: #7 prod/);
+		assert.match(said, why);
+		assert.match(said, /applied add --issue <n> --stage <stage>/);
+		assert.deepEqual(s.statuses(), ["1 done", "2 pending"]);
+	}
+});
+
+test("the cards show what a step applies: the plan's, a fix step's, and a step added later asks before it goes in", async () => {
+	const s = load();
+	await s.call("wizard_start", { goal: "Goal" });
+	await s.call("wizard_plan", { op: "set", steps: applying });
+	const cards: string[] = [];
+	const answer = (reply: string) => s.ctx((c) => (cards.push(c.question), reply));
+	await s.call("wizard_plan", { op: "approve" }, answer("Yes"));
+	assert.match(cards.at(-1)!, /1  Step 1  \[agent\]  \(applies #7 prod, #8 staging\)/);
+
+	const add = { op: "add", after: "1", step: step("1a", { added: "a", applies: [{ issue: 9, stage: "prod" }] }) };
+	assert.match((await s.call("wizard_plan", add, answer("No"))).content[0].text, /Step 1a is not added/);
+	assert.match(cards.at(-1)!, /Add step 1a: Step 1a\?[\s\S]*Applies: #9 prod/);
+	assert.doesNotMatch(readFileSync(join(s.root, "goal", "plan.json"), "utf8"), /1a/);
+	await s.call("wizard_plan", add, answer("Yes"));
+	assert.match(readFileSync(join(s.root, "goal", "plan.json"), "utf8"), /1a/);
+
+	await s.call("wizard_plan", { op: "status", id: "1", status: "running" });
+	await s.call("wizard_plan", { op: "status", id: "1", status: "failed" });
+	await s.call("wizard_plan", { op: "fix", after: "1", step: step("1f", { added: "f", applies: [{ issue: 9, stage: "staging" }] }) }, answer("Yes"));
+	assert.match(cards.at(-1)!, /Applies: #9 staging/);
+});
 
 test("the plan is a draft until the user's yes; then its steps are the session's todos", async () => {
 	const s = load();

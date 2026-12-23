@@ -57,6 +57,15 @@ test("no step can run until the plan is approved", () => {
 	assert.equal(applyOp(running, { op: "status", id: "1", status: "done" }).steps[0].status, "done");
 });
 
+test("a step names the issues it applies, each with a stage; a missing or unknown one refuses the plan", () => {
+	const set = (applies: unknown) => applyOp(newPlan("g"), { op: "set", steps: [step("1", { applies: applies as never })] });
+	assert.deepEqual(set([{ issue: 7, stage: "staging" }]).steps[0].applies, [{ issue: 7, stage: "staging" }]);
+	assert.equal(set([]).steps[0].applies, undefined);
+	for (const applies of [[{ issue: 7 }], [{ issue: 7, stage: "production" }], [{ stage: "prod" }], [{ issue: 0, stage: "prod" }], [{ issue: 1.5, stage: "prod" }], [null], { issue: 7, stage: "prod" }])
+		assert.throws(() => set(applies), /step 1: applies names each issue by its number with a stage, staging or prod/);
+	assert.match(renderPlan(set([{ issue: 7, stage: "prod" }])), /· 1  Step 1  \[agent\]  \(applies #7 prod\)/);
+});
+
 test("approval is recorded in the plan with a time", () => {
 	const plan = applyOp(drafted(), { op: "approve" }, new Date("2026-12-21T10:00:00Z"));
 	assert.equal(plan.approved, "2026-12-21T10:00:00.000Z");
