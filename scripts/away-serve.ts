@@ -272,6 +272,8 @@ async function checkOut(dir: string, path: string, commit: string, stamp: string
 		bare(dir, "worktree", "prune");
 		await git(join(dir, "repo.git"), ["worktree", "add", "-f", "--detach", "--no-checkout", path, commit]);
 	}
+	// Left by a power cut or a killed git; the worktree's lock is held, so nobody is at work in it.
+	rmSync((await git(path, ["rev-parse", "--path-format=absolute", "--git-path", "index.lock"])).trim(), { force: true });
 	await git(path, ["checkout", "-f", "-q", "--detach", commit]);
 	await git(path, ["clean", "-ffd", "-q"]); // ignored files stay: dependencies and build caches
 	await git(path, ["reset", "-q", `${commit}^`]);

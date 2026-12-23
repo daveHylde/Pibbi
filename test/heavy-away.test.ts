@@ -249,3 +249,11 @@ test("after the job has started, a result or a record that cannot be written is 
 	assert.match(sent.stderr, /the run was not recorded/);
 	assert.equal(m.log("heavy.log").match(/cmd=bun nx/g)?.length, 1);
 });
+
+test("an index.lock left in the worktree there does not block it", { timeout: 60_000 }, async (t) => {
+	const m = machines(t);
+	succeeded(await m.run());
+	write(join(m.cache, "repo.git", "worktrees", "1", "index.lock"), ""); // as a power cut or a killed git leaves it
+	succeeded(await m.run());
+	assert.ok(!existsSync(join(m.cache, "2")));
+});
