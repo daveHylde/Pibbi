@@ -301,11 +301,12 @@ export function gateCommand(json: string | undefined): string | undefined {
 // Result of running the repo's check; `ok` is the exit code's verdict, not a model's. `killed`: it ran past its time cap.
 // `tmpFull`: it failed because the temp directory is full (`fullTmp`), so it says nothing about the code. `unstarted`:
 // `heavy` ended without running it, so `code` and `output` are heavy's and say nothing about the code either.
-// `cancelled`: the round was cancelled while it waited or ran.
+// `cancelled`: the round was cancelled while it waited or ran. `moved`: the full check passed, but the working tree
+// changed while it waited or ran, so no state has the pass.
 // `kind`: which of the two it is, unset where the repo names no targeted check. `why`: why that one ran, or did not
 // run again (a pass on this exact state).
 export type CheckKind = "targeted" | "full";
-export type Gate = { command: string; ok: boolean; code: number; output: string; killed?: boolean; tmpFull?: string; unstarted?: boolean; cancelled?: boolean; kind?: CheckKind; why?: string };
+export type Gate = { command: string; ok: boolean; code: number; output: string; killed?: boolean; tmpFull?: string; unstarted?: boolean; cancelled?: boolean; moved?: boolean; kind?: CheckKind; why?: string };
 export const checkName = (kind: CheckKind | undefined): string => (kind === "targeted" ? "Targeted check" : kind === "full" ? "Full check" : "Checks");
 
 // The temp directory's file system, as `statfs` gives it.

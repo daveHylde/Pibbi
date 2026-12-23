@@ -98,4 +98,6 @@ function run(cwd: string, command: string[]) {
 const nodeTests = whole ? ["test/*.test.ts"] : [...picked].sort();
 if (nodeTests.length) run(".", ["node", "--experimental-strip-types", "--test", ...(limit ? [`--test-concurrency=${limit}`] : []), ...nodeTests]);
 const goTests = whole || packages.has("./...") ? ["./..."] : [...packages].sort();
-if (goTests.length) run(join(".", "tingfinn"), ["go", "test", ...(limit ? [`-p=${limit}`, `-parallel=${limit}`] : []), ...goTests]);
+const hasGo = () => spawnSync("sh", ["-c", "command -v go"]).status === 0;
+if (goTests.length && !hasGo()) console.log("targeted-check: Go is not installed, so its tests are skipped");
+else if (goTests.length) run(join(".", "tingfinn"), ["go", "test", ...(limit ? [`-p=${limit}`, `-parallel=${limit}`] : []), ...goTests]);

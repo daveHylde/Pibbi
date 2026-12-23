@@ -260,6 +260,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 	const FULL_PASS = "pibbi-full-pass";
 	// Set while the branch's last full check or proof did not pass: an open PR must not leave the next one to CI.
 	const FULL_OWED = "pibbi-full-owed";
+	// The debt of a proof without a PASS, in the line's fork field: only a PASS pays it, not a full check that passes.
+	const PROOF = "proof";
+	const proofOwed = async (root: string) => (await readLine(root, FULL_OWED))?.fork === PROOF;
 	// The strict mark: a line's one field is why the branch is in the strict group.
 	const STRICT = "pibbi-strict";
 	const markStrict = (root: string, why: string) => writeLine(root, { tree: why.replace(/[\t\n]/g, " "), fork: "" }, STRICT);
@@ -471,12 +474,16 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		});
 	}
 
-	// The code files still there that changed since `prior`, the default branch's commits since left out; from the
-	// branch's fork point without a usable `prior` (`followUp`). undefined when git cannot tell.
-	async function changedSince(c: Change, prior: Reviewed): Promise<string[] | undefined> {
+	// The code files that changed since `prior`, the default branch's commits since left out; from the branch's fork
+	// point without a usable `prior` (`followUp`). `files`: those still there; `deleted`: whether any is gone.
+	// undefined when git cannot tell.
+	async function changedSince(c: Change, prior: Reviewed): Promise<{ files: string[]; deleted: boolean } | undefined> {
 		const since = await followUp(c, prior);
-		const names = since && (await git(c.root, ["diff", "--name-only", "-z", "--no-renames", "--diff-filter=d", since.base, c.state]));
-		return names?.split("\0").filter(isCode);
+		if (!since) return undefined;
+		const code = async (filter: string) =>
+			(await git(c.root, ["diff", "--name-only", "-z", "--no-renames", `--diff-filter=${filter}`, since.base, c.state]))?.split("\0").filter(isCode);
+		const [files, gone] = [await code("d"), await code("D")];
+		return files && gone && { files, deleted: gone.length > 0 };
 	}
 
 	// The one place a round picks its checks: the plan's check runs before the reviewers, on `files` (`recorded`: it
@@ -500,8 +507,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		const thenFull = round === "verify_gate";
 		// a dismissal, or a failed full check run again: the targeted check has nothing new to read
 		if (targetedPassed.get(c.root) === c.state) return { kind: "targeted", why: "passed on this state in an earlier round", files: [], recorded: true, thenFull };
-		const files = await changedSince(c, passed ?? { tree: "", fork: "" });
-		return files ? { kind: "targeted", files, thenFull } : full("git could not read what changed since the last full pass");
+		const since = await changedSince(c, passed ?? { tree: "", fork: "" });
+		if (since && !since.files.length && !since.deleted) return { kind: "targeted", why: "only docs changed since the last full pass", files: [], recorded: true, thenFull };
+		return since ? { kind: "targeted", files: since.files, thenFull } : full("git could not read what changed since the last full pass");
 	}
 
 	// One of the repo's checks, with the changed code files that still exist as its arguments (`"$@"`; none when the code
@@ -541,21 +549,23 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			tail = `…${out.slice(-CHECK_TAIL)}${saved ? `\n(full output: ${log})` : ""}`;
 		}
 		const output = (r.killed ? `(killed after ${cap / 60_000} minutes)\n` : "") + tail;
+		let moved = false;
 		if (!tree) {
 			if (ok) targetedPassed.set(c.root, c.state);
 		} else if (ok) {
 			// a tree that changed while the check waited for its slot or ran is not the one it passed on
-			if ((await snap(c.root)) === tree) {
+			moved = (await snap(c.root)) !== tree;
+			if (!moved) {
 				await writeLine(c.root, { tree, fork: await forkPoint(c.root) }, FULL_PASS);
-				await writeLine(c.root, undefined, FULL_OWED);
+				if (!(await proofOwed(c.root))) await writeLine(c.root, undefined, FULL_OWED);
 			}
 		}
 		// a timeout, a full temp directory or a check `heavy` never started disproves nothing
 		else if (!r.killed && !tmpFull && !unstarted) {
-			await writeLine(c.root, { tree, fork: "" }, FULL_OWED);
+			if (!(await proofOwed(c.root))) await writeLine(c.root, { tree, fork: "" }, FULL_OWED);
 			if ((await readLine(c.root, FULL_PASS))?.tree === tree) await writeLine(c.root, undefined, FULL_PASS);
 		}
-		return { command, ok, code: r.code, output, killed: r.killed, tmpFull, unstarted, kind, why };
+		return { command, ok, code: r.code, output, killed: r.killed, tmpFull, unstarted, moved, kind, why };
 	}
 
 	// Collapsed: the short summary (or the content itself when it is already short). Expanded: everything the agent got.
@@ -835,9 +845,10 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 							j = judge(reports, check, proveReport);
 						}
 					}
+					if (plan.kind && ran?.moved) covered.gap ??= "the working tree changed during the full check";
 					if (covered.gap && j.verdict === "passed") j.verdict = "not verified";
 					// CI does not prove it works: without a PASS the next fix gets the full check and the proof again.
-					if (j.prove) await writeLine(c.root, j.prove === "PASS" ? undefined : { tree: c.state, fork: "" }, FULL_OWED);
+					if (j.prove) await writeLine(c.root, j.prove === "PASS" ? undefined : { tree: c.state, fork: PROOF }, FULL_OWED);
 					// Findings beside a missing verdict go back once per ship; after that the round is not verified. A failed
 					// prove-it-works stage goes back first, under its own cap.
 					if (only && silent && reviewers.some((r) => j.status[r] === "issues")) {

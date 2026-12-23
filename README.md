@@ -1320,9 +1320,9 @@ on a [strict branch](#strict-group):
 
 The targeted check gets as `"$@"` the code files that still exist and changed
 since the branch's last recorded full pass, or since its fork point when there
-is none; what the default branch brought in is left out. There can be none (only
-deletions or docs since that pass). The gate does not run it again on a state it
-has already passed on in the same session.
+is none; what the default branch brought in is left out. After only deletions it
+gets none, and after only docs it does not run. The gate does not run it again on
+a state it has already passed on in the same session.
 
 A full pass is recorded per branch (the working-tree snapshot it passed on) in a
 `pibbi-full-pass` file in the worktree's git dir, so it outlives the session; a
@@ -1330,7 +1330,8 @@ missing or unreadable record counts as no pass, and the default branch and a
 detached HEAD get none. Where a targeted check is named, `task_done` and
 `verify_gate` run no check on exactly that state again. A full check that fails
 on a state that had passed (not a timeout or a full temp directory) drops the
-record.
+record. When the working tree changes while the full check waits or runs, no pass
+is recorded and the round is not verified.
 
 The report names each check that ran (`Targeted check pass · Full check pass`),
 why the full one ran or was not run again, and why it was held back (`Full check
