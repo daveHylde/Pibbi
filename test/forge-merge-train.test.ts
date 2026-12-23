@@ -32,16 +32,18 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 	let state: string;
 	const at = "/repos/tester/train";
 	const agent = tmpDir("agent-");
+	let key: string; // what the repo's files are named by: its host, owner and name
 
 	before(async () => {
 		gitea = await startGitea();
 		dir = await gitea.repo("train");
+		key = `${new URL(gitea.url).host}_tester_train`;
 		const bin = tmpDir("herdr-");
 		fs.writeFileSync(path.join(bin, "herdr"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 		state = tmpDir("state-");
 		env = { ...gitea.env, PATH: `${bin}${path.delimiter}${gitea.env.PATH}`, XDG_STATE_HOME: state, PI_CODING_AGENT_DIR: agent };
 		fs.mkdirSync(path.join(agent, "herr-nilsson"));
-		fs.writeFileSync(path.join(agent, "herr-nilsson/tester_train.decisions.json"), '{"merge_mode":{"mode":"all"}}');
+		fs.writeFileSync(path.join(agent, `herr-nilsson/${key}.decisions.json`), '{"merge_mode":{"mode":"all"}}');
 		await gitea.runner();
 		await file(".gitea/workflows/checks.yml", WORKFLOW, "main");
 		await file("shared.txt", "one\n", "main");
@@ -92,8 +94,8 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 		assert.equal(done.status, 0, done.stderr);
 		return done.stdout + done.stderr;
 	};
-	const status = () => JSON.parse(fs.readFileSync(path.join(state, "merge-train/tester_train/status.json"), "utf8"));
-	const told = () => fs.readFileSync(path.join(state, "merge-train/tester_train/outbox"), "utf8");
+	const status = () => JSON.parse(fs.readFileSync(path.join(state, "merge-train", key, "status.json"), "utf8"));
+	const told = () => fs.readFileSync(path.join(state, "merge-train", key, "outbox"), "utf8");
 
 	async function until<T>(what: string, poll: () => T | undefined | false | Promise<T | false>, pause = 3000): Promise<T> {
 		for (const limit = Date.now() + 4 * 60_000; ; ) {
@@ -215,7 +217,7 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 		const earlier = await open("earlier", "both.txt");
 		await file("both-too.txt", "x\n", "earlier");
 		const later = await open("later", "both.txt");
-		const orders = path.join(agent, "herr-nilsson/tester_train.orders.md");
+		const orders = path.join(agent, `herr-nilsson/${key}.orders.md`);
 		fs.writeFileSync(orders, `- order: #${earlier} #${later} first the first\n`);
 		await settled(earlier);
 		await settled(later);

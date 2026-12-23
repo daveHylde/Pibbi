@@ -35,7 +35,7 @@ it with `--yes`, the user's override of the mode, of a hold and of a merge order
 mode's question but never passes a hold or a merge order, and the gate keeps it, so a later plain run needs no second yes, also after
 a pull from the train. It covers only that change: after new work on the PR the gate puts `needs-human` back and says `verify`, whatever the mode. Merging the base branch in keeps it, unless that touched the
 lines around the PR's own. It reads the mode from `merge_mode.mode` in the decisions file,
-`<agent dir>/herr-nilsson/<owner_repo>.decisions.json` (no file or no mode counts as `none`). It prints one line whose
+`<agent dir>/herr-nilsson/<owner_repo>.decisions.json` (no file or no mode counts as `none`; `<owner_repo>`, here and below, is what `forge repo key <owner/name>` prints: a Gitea repo's has its host before it). It prints one line whose
 first word is the outcome, and exits with that outcome's code:
 
 | Exit | Stdout | When | Then |

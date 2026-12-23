@@ -10,7 +10,8 @@
 #   - stays BLOCKED with no check failing or running for 3 rounds (review or threads open);
 #   - is labelled needs-human: a human verifies it in a verify wizard first, then the label comes off.
 # Reports (pulled #N, merged #N) go to the PR's owner, read from the board files in
-# ${PI_CODING_AGENT_DIR:-~/.pi/agent}/herr-nilsson/<owner_repo>.{sessions,decisions}.json: the sessions file's
+# ${PI_CODING_AGENT_DIR:-~/.pi/agent}/herr-nilsson/<owner_repo>.{sessions,decisions}.json (<owner_repo> is what `forge repo key` prints: a Gitea repo's
+# has its host before it): the sessions file's
 # owners entry (one naming herr-nilsson only after the sessions below), then its kid with that pr or the PR's head
 # branch, then the decisions file's adopted session with that pr (a kid's or adopted session's inbox when it has claimed one, else its agent name); on none, the first
 # spec<n>-owner that has claimed its inbox, <n> being the number in the PR's branch (`<n>-…`), that issue's parent, an
@@ -50,7 +51,8 @@ while [ $# -gt 0 ]; do
 done
 
 repo=$("$forge" repo view --json nameWithOwner -q .nameWithOwner) || { echo "not a GitHub or Gitea repo checkout" >&2; exit 2; }
-state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
+key=$("$forge" repo key "$repo") && [ -n "$key" ] || { echo "cannot work out what $repo's files are named by" >&2; exit 2; }
+state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/$key"
 mkdir -p "$state"
 exec 9>"$state/lock"
 flock -n 9 || { echo "a train already runs for $repo" >&2; exit 3; }
@@ -91,7 +93,7 @@ trap 'write_status false' EXIT
 write_status true
 
 nilsson="herr-nilsson-${repo#*/}" nilsson=${nilsson,,}
-board="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo//\//_}"
+board="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/$key"
 mailroot="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/mail"
 # owner_session N [BRANCH]: the session that owns PR N (head BRANCH) on the board; empty for none. Returns 1 when none is
 # found and the forge could not be asked.

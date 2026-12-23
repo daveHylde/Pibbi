@@ -5,9 +5,9 @@
  * tea login → Gitea (lib/forge-gitea.ts). Run as `forge` in a session (extensions/forge-path.ts); outside one by the path
  * of scripts/bin/forge, or through a link to it (`pibbi-setup` offers one in ~/.local/bin).
  */
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { type Address, hostnames, isGitHub, parseUrl } from "./lib/forge-address.ts";
-import { commandOf, read, runGitea } from "./lib/forge-gitea.ts";
+import { commandOf, giteaRepo, read, runGitea } from "./lib/forge-gitea.ts";
 import { githubWorkIssues } from "./lib/forge-train.ts";
 import { runGitHubRest } from "./lib/forge-rest.ts";
 import { spawnGh } from "./lib/forge-spawn.ts";
@@ -51,8 +51,20 @@ function gh(args: string[]): void {
 	spawnGh(args, { stdio: "inherit" }, (code) => (process.exitCode = code));
 }
 
+/**
+ * `forge repo key <owner/name>`: what the repository's files in Pibbi's stores (standing orders, decisions, the merge
+ * train's state) are named by. GitHub: the name as given; Gitea: as the work order names it, its host included.
+ */
+const wantsKey = (args: string[]) => args[0] === "repo" && args[1] === "key";
+
+function printKey(repo: string | undefined): void {
+	if (!repo) throw new Error("usage: forge repo key <owner/name>");
+	console.log(repo.replaceAll("/", "_"));
+}
+
 async function github(args: string[]): Promise<void> {
 	try {
+		if (wantsKey(args)) return printKey(args[2]);
 		if (args[0] === "pr" && args[1] === "work-issues") return githubWorkIssues(args.slice(2));
 		if (runGitHubRest(args)) return;
 		if (!isThreadCommand(args)) return gh(args);
@@ -72,7 +84,9 @@ function main(args: string[]): void {
 	try {
 		// An address without a path is a bare host: the repository is the remote's.
 		const path = address.path || remoteAddress()?.path;
-		runGitea(args, { ...address, path: path ?? "" }, names, explicit.repo);
+		const at = { ...address, path: path ?? "" };
+		if (wantsKey(args)) return printKey(giteaRepo(at, names));
+		runGitea(args, at, names, explicit.repo);
 	} catch (error) {
 		console.error(`forge: ${(error as Error).message}`);
 		process.exitCode = 1;
