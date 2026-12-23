@@ -5,9 +5,18 @@ Integration worktree: `~/repos/Pibbi.spec-578-retro-reads-notes`; ticket worktre
 
 ## State
 
-- In progress: #578 (being built)
+- In progress: #578 (reading and proposing done; yes-answer, dispatcher and texts missing)
 
-Next: merge the ticket branch here, `verify_gate`, ready gate.
+Next: a fresh `Implementer` continues in the ticket worktree from its commits (branch `578-retro-notes-source`, local only). Then merge it here, `verify_gate` (no heavy slot held for it), ready gate.
+
+Done there: `check --state --checkout` and `run` read the notes and propose from them, with tests.
+Missing:
+1. The yes for a note, and only suggestions with `problems` in `changes`. Failing tests first; the fake `gh` needs `issue view` (state, labels, body) and `issue edit`.
+2. `dispatch.sh` passes `--checkout` to `check` (required now), with its test.
+3. Texts: script header, `retro-card.md`, README, `prompts/retro.md` with `test/prompts.test.ts`, `mail.md:30`, `dispatch.sh` header, CHANGELOG.
+4. Merge the spec branch in, typecheck, `check:diff`.
+
+Added to the design: a proposal with neither note nor friction fails; at yes, the note's current text is what follows its `## The retro note #n` heading, if present, so a retry nests nothing and later edits survive.
 
 ## Design (`scripts/retro-check.ts`)
 
