@@ -632,4 +632,4 @@ and a row with several, which it lists. Whatever it cannot read (GitHub, herdr, 
 
 ## Develop
 
-`go vet ./... && go test ./...` in this folder.
+`go vet ./... && go test ./...` in this folder, the tests through `heavy` where there is one.
