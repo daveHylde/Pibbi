@@ -1,0 +1,174 @@
+/**
+ * When a heavy job does not run on the other machine (spec #684): `no`, `skip` and `full`, with nothing run.
+ *   node --experimental-strip-types --test test/heavy-away-stays.test.ts
+ */
+import assert from "node:assert/strict";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+
+import { git, machines, succeeded, write } from "./away-fake.ts";
+
+type Machines = ReturnType<typeof machines>;
+
+/** It says `no` and exits without having connected. */
+async function never(m: Machines, reason: RegExp, command?: string, options?: Parameters<Machines["run"]>[1]) {
+	const sent = await m.run(command, options);
+	assert.equal(sent.messages.length, 1, sent.messages.join(" | ") + sent.stderr);
+	assert.match(sent.messages[0]!, /^no /);
+	assert.match(sent.messages[0]!, reason);
+	assert.equal(sent.code, 0);
+	assert.equal(m.read(join(m.base, "ssh.log")), "", "ssh was not run");
+}
+
+const record = (run_s: number, exit = 0) => JSON.stringify({ run_s, exit, repo: "daveHylde/Pibbi", cwd: "/x/Pibbi", cmd: ["npm", "run", "test"] });
+
+test("without the setting, off the list, naming a path of this machine, or short, it never moves", async (t) => {
+	await never(machines(t, { away: null }), /off/);
+	const m = machines(t);
+	await never(m, /not on the list/, "npm run lint");
+	await never(m, /not on the list/, "npm run test", { repo: "acme/one" });
+	await never(m, /path of this machine/, "node --test --test-name-pattern=/etc/x test/a.test.ts");
+	await never(m, /path of this machine/, "node --test --test-name-pattern ~x test/a.test.ts");
+	write(join(m.here, "state", "heavy", "runs.jsonl"), `${[record(3), record(19), record(90)].join("\n")}\n`);
+	await never(m, /median 19 s/);
+	writeFileSync(join(m.here, "state", "heavy", "runs.jsonl"), `${[record(3), record(25), record(90), record(1, 1), record(1, 1)].join("\n")}\n`);
+	succeeded(await m.run());
+});
+
+test("outside a git repo, or with one git is told to leave out, it never moves", async (t) => {
+	const outside = machines(t);
+	rmSync(join(outside.checkout, ".git"), { recursive: true });
+	await never(outside, /git repo/);
+
+	await never(machines(t), /GIT_DIR/, "npm run test", { env: { GIT_DIR: ".git" } });
+
+	for (const [flag, reason] of [["--skip-worktree", /skip-worktree/], ["--assume-unchanged", /assume-unchanged/]] as const) {
+		const m = machines(t);
+		git(m.checkout, "update-index", flag, "job.js");
+		await never(m, reason);
+	}
+	const sparse = machines(t);
+	git(sparse.checkout, "config", "core.sparseCheckout", "true");
+	await never(sparse, /sparse/);
+
+	const nested = machines(t);
+	const inner = join(nested.checkout, "inner");
+	write(join(inner, "a"), "a");
+	git(inner, "init", "-q");
+	git(inner, "add", "a");
+	git(inner, "commit", "-qm", "a");
+	await never(nested, /submodules or nested repos/);
+
+	const empty = machines(t);
+	write(join(empty.checkout, "inner", "a"), "a");
+	git(join(empty.checkout, "inner"), "init", "-q");
+	await never(empty, /git/);
+});
+
+test("an .env file that would be sent stops the move; an example or an ignored one does not", async (t) => {
+	for (const file of [".env", "apps/web/.env.local"]) {
+		const m = machines(t);
+		write(join(m.checkout, file), "TOKEN=1");
+		await never(m, /\.env/);
+	}
+	const tracked = machines(t, { files: { ".env.production": "x" } });
+	await never(tracked, /\.env/);
+
+	// Committed and removed again, but not pushed: its content would travel with the history.
+	const history = machines(t);
+	write(join(history.checkout, ".env"), "TOKEN=1");
+	git(history.checkout, "add", ".env");
+	git(history.checkout, "commit", "-qm", "oops");
+	git(history.checkout, "rm", "-q", ".env");
+	git(history.checkout, "commit", "-qm", "gone");
+	await never(history, /\.env/);
+
+	const fine = machines(t, { files: { ".gitignore": ".env\n.env.local\n" } });
+	for (const file of [".env.example", ".env.default", ".env.sample", ".env.template", ".env", ".env.local"]) write(join(fine.checkout, file), "x");
+	succeeded(await fine.run());
+});
+
+/** It skips with the reason, said once, and nothing runs there. */
+async function skips(t: TestContext, m: Machines, reason: RegExp, command?: string) {
+	const sent = m.send(command);
+	await sent.until("skip");
+	await new Promise((resolve) => setTimeout(resolve, 2500));
+	assert.equal(sent.messages.length, 1, sent.messages.join(" | "));
+	assert.match(sent.messages[0]!, /^skip there /);
+	assert.match(sent.messages[0]!, reason);
+	assert.equal(sent.child.exitCode, null, "it goes on trying");
+	assert.doesNotMatch(m.log("heavy.log"), /npm run test/);
+	sent.hangUp();
+	await sent.ended;
+}
+
+test("a missing tool, another version or a failed install there is a skip, said once", async (t) => {
+	const tool = machines(t);
+	rmSync(join(tool.there, "bin", "heavy"));
+	await skips(t, tool, /missing heavy/);
+
+	const jobbi = machines(t, { repo: "WeAreWorkadvisor/Jobbi" });
+	await skips(t, jobbi, /missing bun, dotnet/, `bun nx affected -t lint --base=${git(jobbi.checkout, "rev-parse", "HEAD")}`);
+
+	const old = machines(t);
+	const scripts = join(old.there, "other", "scripts");
+	write(join(scripts, "heavy-away.ts"), `const body = Buffer.from(JSON.stringify({ t: "hello", v: 999 })); const head = Buffer.alloc(5); head.write("c"); head.writeUInt32BE(body.length, 1); process.stdout.write(Buffer.concat([head, body])); process.stdin.resume();\n`);
+	rmSync(join(old.there, ".pi/agent/git/github.com/daveHylde/Pibbi"));
+	write(join(old.there, ".profile"), `export PATH=${old.there}/bin:$PATH\n`);
+	const { symlinkSync } = await import("node:fs");
+	symlinkSync(join(old.there, "other"), join(old.there, ".pi/agent/git/github.com/daveHylde/Pibbi"));
+	write(join(old.there, ".profile"), `export PATH=${old.there}/bin:${join(process.execPath, "..")}:$PATH\n`);
+	await skips(t, old, /another version/);
+
+	const none = machines(t);
+	rmSync(join(none.there, ".pi/agent/git/github.com/daveHylde/Pibbi"));
+	await skips(t, none, /no answer/);
+
+	const install = machines(t, { files: { "package-lock.json": "one" } });
+	write(join(install.there, "bin", "npm"), "#!/bin/sh\necho 'no network' >&2\nexit 1\n", 0o755);
+	await skips(t, install, /install failed.*no network/);
+});
+
+test("an unreachable machine is a skip, remembered for every job, and tried again later", async (t) => {
+	const m = machines(t, { unit: 20 });
+	write(join(m.base, "unreachable"), "");
+	const first = m.send();
+	await first.until("skip");
+	assert.match(first.messages[0]!, /^skip there unreachable.*No route to host/);
+	rmSync(join(m.base, "unreachable"));
+	const second = m.send();
+	await second.until("skip");
+	assert.equal(m.read(join(m.base, "connections")), "", "the failed start is remembered");
+	await first.until("done");
+	assert.equal(first.messages.filter((x) => x.startsWith("skip")).length, 1);
+	await second.until("done");
+});
+
+test("without room there it waits and runs once there is; a room gone at the start is `full`", async (t) => {
+	const m = machines(t);
+	write(join(m.there, "machine.json"), JSON.stringify({ spec: 9, agent: 9, heavy: 0, unfinishedSpecs: 9 }));
+	const sent = m.send();
+	await new Promise((resolve) => setTimeout(resolve, 3000));
+	assert.deepEqual(sent.messages, []);
+	write(join(m.there, "full"), "");
+	write(join(m.there, "machine.json"), JSON.stringify({ spec: 9, agent: 9, heavy: 2, unfinishedSpecs: 9 }));
+	await sent.until("full");
+	assert.deepEqual(sent.messages, ["ready", "full"]);
+	assert.equal(sent.stderr, "", "nothing of it is shown");
+	write(join(m.checkout, "job.js"), "console.log('later code')");
+	rmSync(join(m.there, "full"));
+	await sent.until("done");
+	assert.equal(await sent.ended, 0);
+	assert.deepEqual(sent.messages.filter((x) => !x.startsWith("started")), ["ready", "full", "ready", "done 0"]);
+	assert.match(sent.stdout, /later code/);
+});
+
+test("a heavy that starts the job here instead hangs up, and nothing runs there", async (t) => {
+	const m = machines(t);
+	const sent = m.send("npm run test", { run: false });
+	await sent.until("ready");
+	sent.hangUp();
+	await sent.ended;
+	assert.ok(!existsSync(join(m.there, "heavy.log")));
+});
