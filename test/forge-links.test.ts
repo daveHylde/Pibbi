@@ -1,6 +1,8 @@
-import "./sandbox.ts";
+import { tmpDir } from "./sandbox.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { publishedSpec } from "../extensions/verify-gate/lib.ts";
 import { type Gitea, noDocker, startGitea } from "./gitea.ts";
@@ -172,6 +174,28 @@ describe("forge on Gitea: blockers, sub-issues and Priority", { skip: noDocker }
 		assert.equal(done.status, 1, done.stderr);
 		assert.equal(done.stdout, `${gitea.url}/tester/nodeps/issues/2\n`);
 		assert.match(done.stderr, /#2 was created, but not linked: POST \/repos\/tester\/nodeps\/issues\/2\/dependencies: HTTP 404/);
+	});
+
+	test("a close Gitea refuses leaves no comment; a comment that fails after the close says the issue is closed", () => {
+		const blocker = create("still open");
+		const n = create("held", "--blocked-by", String(blocker));
+		const said = () => view(n, "comments").comments.map((c: any) => c.body);
+		assert.match(fails(["issue", "close", String(n), "--comment", "Done."]), /HTTP 412/);
+		assert.deepEqual(said(), []);
+		ok(["issue", "close", String(blocker)]);
+
+		// A `tea` that cannot post a comment.
+		const bin = tmpDir("mute-tea-");
+		const real = spawnSync("sh", ["-c", "command -v tea"], { env: gitea.env, encoding: "utf8", timeout: 60_000 }).stdout.trim();
+		fs.writeFileSync(path.join(bin, "tea"), `#!/bin/sh\ncase "$*" in *POST*/comments) echo "comment broke" >&2; exit 1 ;; esac\nexec ${real} "$@"\n`, { mode: 0o755 });
+		const env = { ...gitea.env, PATH: gitea.env.PATH.replace(path.delimiter, `${path.delimiter}${bin}${path.delimiter}`) };
+		const done = spawnSync("forge", ["issue", "close", String(n), "--comment", "Done."], { cwd: work, env, encoding: "utf8", timeout: 60_000 });
+		assert.equal(done.status, 1, done.stderr);
+		assert.match(done.stderr, new RegExp(`#${n} is closed, but the comment was not posted: .*comment broke`));
+		assert.equal(view(n, "state").state, "CLOSED");
+
+		ok(["issue", "reopen", String(n), "--comment", "Again."]);
+		assert.deepEqual(said(), ["Again."]);
 	});
 
 });

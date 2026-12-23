@@ -281,6 +281,10 @@ printf %s "$body" | ${real} "$@"
 		assert.equal(p.view(2, "state").state, "OPEN");
 
 		p.forge("pr", "merge", "2", "--squash");
+		const said = () => p.view(2, "comments").comments.length;
+		const before = said();
+		p.fails("pr", "reopen", "2", "--comment", "Once more.");
+		assert.equal(said(), before, "a refused reopen leaves no comment");
 		const day = new Date(Date.now() - 86_400_000).toISOString();
 		assert.deepEqual(numbers("--state", "merged", "--search", `merged:>=${day}`), [2]);
 		assert.deepEqual(numbers("--state", "merged", "--search", `merged:>=${new Date(Date.now() + 86_400_000).toISOString()}`), []);
