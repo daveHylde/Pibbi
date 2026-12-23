@@ -46,7 +46,7 @@ function session() {
 	mail(["claim", "spec1-owner"], "w1:p1");
 	// The tests withdraw q17 without sending it: record it as asked, with no asker.
 	fs.mkdirSync(path.join(state, "herr-nilsson/mail-ids"), { recursive: true });
-	fs.appendFileSync(path.join(state, "herr-nilsson/mail-ids/issued"), "q17\t\tspec1-owner\task the user\n");
+	fs.appendFileSync(path.join(state, "herr-nilsson/mail-ids/issued"), "q17\t\tspec1-owner\task the user\nq20\t\tspec1-owner\task the user\n");
 	const events = createEventBus();
 	const handlers = new Map<string, (e: unknown, ctx: unknown) => unknown>();
 	const sent: string[] = [];
@@ -72,10 +72,10 @@ function session() {
 			card = factory(tui, theme, getKeybindings(), done);
 		});
 	/** Opens the card and returns once it is on screen. */
-	const open = async (params: object, { mode = "tui", ui = {} } = {}) => {
+	const open = async (params: object, { mode = "tui", ui = {}, call = "call-1" } = {}) => {
 		card = undefined;
 		let result: Result | undefined;
-		const done = tool.execute("call-1", params, undefined, undefined, { hasUI: true, mode, ui: { custom, ...ui }, cwd: state } as never);
+		const done = tool.execute(call, params, undefined, undefined, { hasUI: true, mode, ui: { custom, ...ui }, cwd: state } as never);
 		void done.then((r) => (result = r));
 		for (let i = 0; mode === "tui" && !card && i < 500; i++) await new Promise((r) => setTimeout(r, 10));
 		return { done, result: () => result, press: (...keys: string[]) => keys.forEach((k) => card!.handleInput(k)), shown: () => card!.render(100).join("\n") };
@@ -127,6 +127,64 @@ test("a withdrawal's reason ends at the next item, one still without an id too",
 	s.send("from herr-nilsson: withdraw q17: the plan changed\nstuck: no access");
 	await tick();
 	assert.match(card.result()!.content[0].text, /withdrawn by herr-nilsson: the plan changed\n/);
+	s.stop();
+});
+
+/** Two cards open at once, q17 as call-1 and q20 as call-2, and one mail withdrawing both with other news. */
+async function twoCards() {
+	const s = session();
+	const first = await s.open({ id: "q17", questions: [question("Q1")] });
+	const second = await s.open({ id: "q20", questions: [question("Q2", "Deploy?")] }, { call: "call-2" });
+	return { s, first, second };
+}
+
+const BOTH = "from herr-nilsson: withdraw q17: the plan changed\nwithdraw q20: done already\nprogress: tests pass";
+const SECOND = WITHDRAWN.replace("q17", "q20").replace("the plan changed", "done already");
+const received = (s: ReturnType<typeof session>, call: string) => s.emit("message_end", { message: { role: "toolResult", toolCallId: call } });
+
+test("a mail withdrawing two open cards' questions closes both, each with its own, and hands over the rest once", async () => {
+	const { s, first, second } = await twoCards();
+	s.send(BOTH);
+	await tick();
+	assert.equal(first.result()!.content[0].text, `${WITHDRAWN}\n\nThe mail that withdrew it, to read like any other:\n${BOTH}`);
+	assert.equal(second.result()?.content[0].text, SECOND);
+	// the mail is gone only once the session has the result that holds it
+	received(s, "call-2");
+	assert.equal(s.unread().length, 1);
+	received(s, "call-1");
+	assert.deepEqual(s.unread(), []);
+	await s.idle();
+	s.stop();
+	assert.deepEqual(s.sent, []);
+});
+
+test("when one of two withdrawn cards is answered at that moment, the other closes and carries the whole mail", async () => {
+	const s = session();
+	const second = await s.open({ id: "q20", questions: [question("Q2", "Deploy?")] }, { call: "call-2" });
+	const first = await s.open({ id: "q17", questions: [question("Q1")] });
+	s.send(BOTH);
+	first.press(DOWN, ENTER); // before the inbox has seen the mail
+	await tick();
+	assert.match((await first.done).content[0].text, /"Merge\?"="Yes"/);
+	assert.equal(second.result()!.content[0].text, `${SECOND}\n\nThe mail that withdrew it, to read like any other:\n${BOTH}`);
+	received(s, "call-2");
+	await s.idle();
+	s.stop();
+	assert.deepEqual(s.unread(), []);
+	assert.deepEqual(s.sent, []);
+});
+
+test("what a listener says of a withdrawal no card takes comes with the card that carries the mail", async () => {
+	const s = session();
+	s.events.on("rpiv:ask-user:answer", (v) => {
+		const event = v as { id: string; note?: string };
+		if (event.id === "q20") event.note = "The wizard carries q20.";
+	});
+	const card = await s.open({ id: "q17", questions: [question("Q1")] });
+	s.send(BOTH);
+	await tick();
+	const added = s.emit("tool_result", { toolCallId: "call-1", content: card.result()!.content }) as Result | undefined;
+	assert.equal(added?.content[1].text, "The wizard carries q20.");
 	s.stop();
 });
 
