@@ -219,6 +219,35 @@ function closeIssues(api: Api, refs: any[]): void {
 	if (left.length) console.error(`forge: merged, but still open: ${left.map((r) => r.url).join(" ")} (${why})`);
 }
 
+/**
+ * `refs` as `owner/repo#n`, each after those of them it depends on, the only order Gitea can close them in; nothing where
+ * none depends on another.
+ */
+function closingOrder(api: Api, refs: any[]): string[] | undefined {
+	const among = new Set(refs.map((r) => lower(`${r.repository.owner.login}/${r.repository.name}#${r.number}`)));
+	const seen = new Set<string>();
+	const order: string[] = [];
+	let linked = false;
+	const place = (at: string): void => {
+		if (seen.has(at)) return;
+		seen.add(at);
+		const [repo, number] = at.split("#");
+		try {
+			for (const d of api.all(`/repos/${repo}/issues/${number}/dependencies`)) {
+				const on = lower(`${d.repository.full_name}#${d.number}`);
+				if (!among.has(on)) continue;
+				linked = true;
+				place(on);
+			}
+		} catch (error) {
+			if (!(error instanceof HttpError && error.status === 404)) throw error; // no such issue, or no dependencies there
+		}
+		order.push(at);
+	};
+	among.forEach(place);
+	return linked ? order : undefined;
+}
+
 function merge(call: Call): void {
 	const { api, repo, options } = call;
 	const methods = ["squash", "merge", "rebase"].filter((m) => options[m]);
@@ -250,8 +279,14 @@ function merge(call: Call): void {
 	}
 	const moved = () => head !== undefined && tip(api, pr.head.repo.full_name, branch(pr)) !== head;
 	if (moved()) throw new Error(`the head of #${pr.number} moved: it is no longer ${head}; nothing was turned on`);
+	// Gitea closes what a scheduled merge closes in the order it is named, and an issue with open dependencies not at all.
+	// So the merge message names them again, in an order that works; a rebase has no merge message.
+	const order = closingOrder(api, closing(api, repo, pr));
+	if (order && methods[0] === "rebase")
+		throw new Error(`pr merge --auto --rebase: Gitea could leave ${order.join(" ")} open after it, as some depend on others: use --squash or --merge, or merge once the checks have passed`);
+	const message = order ? [order.map((ref) => `closes ${ref}`).join(", "), payload.merge_message_field].filter(Boolean).join("\n\n") : payload.merge_message_field;
 	try {
-		api.request("POST", at, { ...payload, merge_when_checks_succeed: true });
+		api.request("POST", at, { ...payload, merge_message_field: message, merge_when_checks_succeed: true });
 	} catch (error) {
 		if (!(error instanceof HttpError && error.status === 409 && /already/i.test(error.message))) throw error;
 	}
