@@ -3,7 +3,8 @@
  * Release step: moves CHANGELOG's `## [Unreleased]` entries and every `changelog.d/` fragment
  * into a new `## [<version>]` section, grouped by their `### ` headings, leaves an empty
  * `## [Unreleased]` and deletes the fragments. Refuses, changing nothing, a malformed version or
- * date, a version already there, a malformed fragment and a repeated entry title.
+ * date, a version already there, a malformed fragment, a repeated entry title and a release
+ * with nothing in it.
  *
  *   changelog-join.ts <version> [YYYY-MM-DD]     from the repo root; the date defaults to today (UTC)
  */
@@ -37,6 +38,7 @@ export function changelogJoin(root: string, version: string, date: string): { co
 	const problems = [...fragments.flatMap(([file, text]) => fragmentProblems(file, text)), ...repeatedTitles([["CHANGELOG.md", section.join("\n")], ...fragments])];
 	if (problems.length) return refuse(...problems);
 	const entries = grouped([section.slice(1).join("\n"), ...fragments.map(([, text]) => text)]);
+	if (!entries) return refuse("nothing to release: [Unreleased] is empty and changelog.d/ has no fragment");
 	const released = lines.slice(start - 1 + section.length);
 	const head = [...lines.slice(0, start), "", `## [${version}] - ${date}`, "", entries];
 	writeFileSync(path, [...head, ...(released.length ? ["", ...released] : [""])].join("\n"));
