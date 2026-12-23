@@ -81,9 +81,9 @@ test("sitrep style ships a sample reply, since compaction drops the earlier repl
 	expect(/\n➜ .+ — next \//.test(body)).toBe(true);
 });
 
-test("main runs checks while working and leaves review to the verify gate", () => {
+test("main runs the tests of the piece while working and leaves the check and review to the verify gate", () => {
 	const body = CORE_RULES.find((rule) => rule.id === "main-thread-writes")?.body ?? "";
-	expect(body.includes("Run the repo's checks while working; the verify gate reviews at ship, then each fix made after that.")).toBe(true);
+	expect(body.includes("Run the tests of the piece while working; the verify gate picks the check at ship and reviews, then each fix made after that.")).toBe(true);
 	expect(body.includes("After code changes → Verifier")).toBe(false);
 	for (const reviewer of ["Verifier", "CorrectnessReviewer", "SpecReviewer"]) {
 		expect(body.includes(reviewer)).toBe(false);
