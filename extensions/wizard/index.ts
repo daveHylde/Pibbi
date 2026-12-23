@@ -672,7 +672,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				"command: a shell command of yours (the step's own, or its verify), run in the background with no input; the full output goes to the stage log and you get the exit code and the log tail. " +
 				"interactive: one small script you write for this one thing, which the user types into or touches a key for (sudo, gh auth login, ykman). secret with to: the user pastes a value, which is fed to the sink `to` on stdin, without a newline: a command " +
 				"(`gh secret set NAME`, `pass insert -m path`) whose output is discarded, or env:<file> to set <secret>=… in a 0600 env file. " +
-				"Both open a pane, so use them only for what cannot be in your context or needs the user's hands in a terminal; everything else is a command. The user says yes on a card first, then the pane opens below, shows tell, runs, shows the result and closes itself. It takes the focus only when this session's pane has it then: before the call, say in the chat which tab to type in; never move the user's focus. " +
+				"Both open a pane, so use them only for what cannot be in your context or needs the user's hands in a terminal; everything else is a command, but a change that a touch approves runs in the script with its touch. The user says yes on a card first, then the pane opens below, shows tell, runs, shows the result and closes itself. It takes the focus only when this session's pane has it then: before the call, say in the chat which tab to type in; never move the user's focus. " +
 				"What is typed or shown there is in no log: you get only the exit code, or 'received <name>, <n> chars, sink exit <code>'; verify without printing the value, and never read that pane. " +
 				"On a step with a sign-off this asks the user first, naming what runs, the target, what changes and whether it can be undone, with the command and the script files it names one choice away, so never ask for that yes in the chat too. Only a command with verify: true, one that changes nothing, runs unasked. " +
 				"What the user can do or answer in the open is asked in this session instead, not here. " +
@@ -695,7 +695,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				if (!command && !tell?.trim()) throw new Error("tell is required: what the user must do in the pane");
 				const script = interactive ?? to;
 				if (script && (script.trim().split("\n").length > SCRIPT_LINES || script.length > SCRIPT_CHARS))
-					throw new Error(`the pane's script is ${script.trim().split("\n").length} lines, ${script.length} characters; at most ${SCRIPT_LINES} lines and ${SCRIPT_CHARS} characters. A pane does one thing: run what needs no hands as command, and split the rest into steps`);
+					throw new Error(`the pane's script is ${script.trim().split("\n").length} lines, ${script.length} characters; at most ${SCRIPT_LINES} lines and ${SCRIPT_CHARS} characters. A pane does one thing: run what needs no hands as command (a change a touch approves stays with its touch), and split the rest into steps`);
 				if (!command) checkLength(tell!.trim(), "tell", "tell", 2);
 				if (secret && !new RegExp(`^[\\w./-]{1,${LIMITS.secret}}$`).test(secret)) throw new Error(`secret is a name of at most ${LIMITS.secret} letters, digits, dots, slashes, dashes or underscores: it stands in the question on the card`);
 				const cwd = workDir(dir, ctx.cwd);
