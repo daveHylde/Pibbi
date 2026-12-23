@@ -167,6 +167,9 @@ describe("forge on Gitea", { skip: noDocker }, () => {
 		// Another port of that SSH host is not this Gitea.
 		const other = await gitea.repo("other-port", () => `ssh://git@${SSH_HOST}:1/tester/other-port.git`);
 		assert.match(fails(["issue", "list"], { cwd: other }), /no tea login for git\.ssh\.test/);
+		// Nor is an SSH host for a repository no login's Gitea has: the login cannot be told from it.
+		const absent = await gitea.repo("absent-here", () => `ssh://git@${SSH_HOST}:${SSH_PORT}/tester/absent.git`);
+		assert.match(fails(["issue", "list"], { cwd: absent }), /no tea login for git\.ssh\.test:2222\. Add it: tea login add/);
 	});
 
 	test("an explicit repo argument with a host wins over the remote", () => {
