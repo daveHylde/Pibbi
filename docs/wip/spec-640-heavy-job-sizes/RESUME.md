@@ -17,4 +17,4 @@
 
 ## Open decisions
 
-None.
+Decided (i731142): PR #652 ships #641 to #645 and closes neither #640 nor #646; #646 gets its own PR once #549 is merged.
