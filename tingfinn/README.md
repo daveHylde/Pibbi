@@ -44,8 +44,9 @@ it by hand.
   live state and pushes its changes to herr-nilsson.
 - `--slots <path>/slots.ts` (Pibbi's `scripts/slots.ts`): the slots card and the work order (see What it shows), by
   running `slots.ts status --json` and `slots.ts order --json --cached --repo <repo>` with `node` on each GitHub
-  refresh. `--cached` takes the issues and branches `order` last stored, and reads GitHub only when that is 6 minutes
-  old, so the order can be that old; marks, holds, the pause and locks are current. Without the flag, the
+  refresh. `--cached` takes the issues and branches `order` last stored, and reads them from GitHub only when that is 6
+  minutes old, so the order can be that old; marks, holds, the pause and locks are current, and while a named lock is
+  held, whether it is released is looked up on GitHub every time. Without the flag, the
   `scripts/slots.ts` of the Pibbi the binary was built from; `""` shows no card and no order.
 - `--remind <duration>` (default `2h`; `0` turns reminders off): how often the board reminds you about the top
   waiting item; a red one every 15 minutes, or every `--remind` if that is shorter. See Pings.

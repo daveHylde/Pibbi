@@ -65,7 +65,10 @@ const LONG_WAIT = 600_000;
 export const SILENT = 30_000;
 /** A stored read younger than this is not read again: by the line, nor by `order --cached`. */
 export const REFRESH = 360_000;
-/** An order older than this counts as unreadable. */
+/**
+ * An order older than this counts as unreadable. A read is retried only every REFRESH, so one that fails leaves the order
+ * unreadable from minute 10 until a retry succeeds, and the line is first come, first served meanwhile.
+ */
 const TOO_OLD = 600_000;
 const SPEC_OWNER = /^spec(\d+)(?:-[\w.-]+)?-owner$/;
 const SLOTS = fileURLToPath(new URL("./slots.ts", import.meta.url));

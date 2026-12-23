@@ -6,7 +6,8 @@
  *
  *   work-order.ts [order] [--repo <owner/name>] [--json] [--cached]
  *                                                            --cached: from the stored work when it is under 6 minutes
- *                                                            old, without reading GitHub for it
+ *                                                            old, without reading GitHub for it (whether a held named
+ *                                                            lock is released is still looked up there every time)
  *   work-order.ts next <issue> [--repo <owner/name>]        puts it first until it starts; refused once started
  *   work-order.ts unnext <issue> [--repo <owner/name>]
  *   work-order.ts pause [--repo <owner/name>]               "paused: <why>" under a pause line, else nothing; reads no GitHub
@@ -440,7 +441,7 @@ function print(repo: string, { order, waiting, circles }: WorkOrder) {
 function readFresh(repo: string) {
 	const work = readWork(repo);
 	try {
-		remember(work);
+		remember(work, process.env, repo); // under the name asked for: after a rename GitHub answers another
 	} catch (error) {
 		console.error(`work-order: the work is not cached: ${(error as Error).message}`);
 	}
@@ -481,7 +482,7 @@ export function main(args: string[]): number {
 		} else {
 			// What is stored keeps its marks: it may show as started what no longer is, and `next` asks GitHub itself.
 			const stored = cached ? storedWork(repo) : undefined;
-			const work = stored && Date.now() - stored.at < REFRESH ? stored.work : readFresh(repo);
+			const work = stored && Date.now() >= stored.at && Date.now() - stored.at < REFRESH ? stored.work : readFresh(repo);
 			const used = unfinishedSpecs();
 			const unfinished = used === undefined ? undefined : { used, limit: machine().unfinishedSpecs };
 			const result = orderWork({ ...work, ...readOrders(work.repo), marks: readMarks(marksFile()), locks: heldLocks(), now: new Date(), unfinished });

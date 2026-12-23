@@ -224,7 +224,8 @@ func (m *Model) slotsLoad() tea.Cmd {
 }
 
 // orderLoad reads the order, from what `order` last stored while that is under
-// 6 minutes old, else from GitHub. A read asked for while one runs, as after n,
+// 6 minutes old, else from GitHub; whether a held named lock is released is
+// looked up on GitHub every time. A read asked for while one runs, as after n,
 // follows it.
 func (m *Model) orderLoad() tea.Cmd {
 	if m.ov.busyOrder {
