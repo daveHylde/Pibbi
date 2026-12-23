@@ -321,10 +321,14 @@ function merge(call: Call): void {
 	if (order && methods[0] === "rebase")
 		throw new Error(`pr merge --auto --rebase: Gitea could leave ${order.join(" ")} open after it, as some depend on others: use --squash or --merge, or merge once the checks have passed`);
 	const message = order ? [order.map((ref) => `closes ${ref}`).join(", "), payload.merge_message_field].filter(Boolean).join("\n\n") : payload.merge_message_field;
+	const schedule = () => api.request("POST", at, { ...payload, merge_message_field: message, merge_when_checks_succeed: true });
 	try {
-		api.request("POST", at, { ...payload, merge_message_field: message, merge_when_checks_succeed: true });
+		schedule();
 	} catch (error) {
 		if (!(error instanceof HttpError && error.status === 409 && /already/i.test(error.message))) throw error;
+		// Gitea keeps the message the first call gave: turned on anew, it takes this one's.
+		api.request("DELETE", at);
+		schedule();
 	}
 	let why: string;
 	try {

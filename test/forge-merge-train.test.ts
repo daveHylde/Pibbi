@@ -56,10 +56,10 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 	});
 	after(() => gitea?.stop());
 
-	const file = (name: string, content: string, branch: string, from?: string) =>
+	const file = (name: string, content: string, branch: string, from?: string, says = "") =>
 		gitea.api("POST", `${at}/contents/${name}`, {
 			content: Buffer.from(content).toString("base64"),
-			message: `add ${name}`,
+			message: `add ${name}${says}`,
 			...(from ? { branch: from, new_branch: branch } : { branch }),
 		});
 
@@ -68,10 +68,10 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 		await gitea.api("PUT", `${at}/contents/${name}`, { content: Buffer.from(content).toString("base64"), message: `change ${name}`, sha, new_branch: branch, branch: "main" });
 	}
 
-	/** A pull request of `branch`, which adds or changes a file. */
-	async function open(branch: string, name = `${branch}.txt`, content = `${branch}\n`, body = ""): Promise<number> {
+	/** A pull request of `branch`, which adds or changes a file; `says` ends the commit's message. */
+	async function open(branch: string, name = `${branch}.txt`, content = `${branch}\n`, body = "", says = ""): Promise<number> {
 		if (name === "shared.txt") await change(name, content, branch);
-		else await file(name, content, branch, "main");
+		else await file(name, content, branch, "main", says);
 		return (await gitea.api("POST", `${at}/pulls`, { title: branch, head: branch, base: "main", body })).number;
 	}
 
@@ -95,9 +95,9 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 	const status = () => JSON.parse(fs.readFileSync(path.join(state, "merge-train/tester_train/status.json"), "utf8"));
 	const told = () => fs.readFileSync(path.join(state, "merge-train/tester_train/outbox"), "utf8");
 
-	async function until<T>(what: string, poll: () => T | undefined | false, pause = 3000): Promise<T> {
+	async function until<T>(what: string, poll: () => T | undefined | false | Promise<T | false>, pause = 3000): Promise<T> {
 		for (const limit = Date.now() + 4 * 60_000; ; ) {
-			const found = poll();
+			const found = await poll();
 			if (found) return found;
 			assert.ok(Date.now() < limit, `${what} did not happen`);
 			await new Promise((r) => setTimeout(r, pause));
@@ -236,6 +236,27 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 		assert.equal(status().last_pulled.pr, n);
 		await gitea.api("PATCH", `${at}/branch_protections/main`, { required_approvals: 0, status_check_contexts: ["never-reported"] });
 		assert.equal(view(n, "mergeStateStatus"), "BLOCKED");
+		await gitea.api("PATCH", `${at}/branch_protections/main`, { status_check_contexts: [CHECK] });
+	});
+
+	test("what the gate queues lands with its message, which closes the issues dependencies first", async () => {
+		const issue = async (title: string) => (await gitea.api("POST", `${at}/issues`, { title })).number as number;
+		const spec = await issue("a spec");
+		const ticket = await issue("a ticket");
+		await gitea.api("POST", `${at}/issues/${spec}/dependencies`, { owner: "tester", repo: "train", index: ticket });
+		const n = await open("closing", "closing.txt", "c\n", `Closes #${spec}\nCloses #${ticket}`, `\n\nWhy. [skip ci]`);
+		// The forge runs no CI for a head whose message skips it: the marker is in an earlier commit.
+		await file("more.txt", "m\n", "closing");
+		await settled(n);
+		await file("moved-on.txt", "x\n", "main");
+		assert.equal(gate(n).code, 0);
+		await rounds("the PR merged", () => view(n, "state") === "MERGED");
+		const { message } = (await gitea.api("GET", `${at}/git/commits/${view(n, "mergeCommit").oid}`)).commit;
+		assert.match(message, new RegExp(`^closing \\(#${n}\\)\n\ncloses tester/train#${ticket}, closes tester/train#${spec}\n\n\\* add closing\\.txt\n\nWhy\\.\n\n\\* add more\\.txt`));
+		assert.doesNotMatch(message, /skip ci/);
+		const state = async (i: number) => (await gitea.api("GET", `${at}/issues/${i}`)).state;
+		await until("the issues closing", async () => (await state(spec)) === "closed" && (await state(ticket)) === "closed");
+		assert.equal(forge("api", `repos/tester/train/pulls/${n}/files?per_page=1`, "--jq", "length"), "1");
 	});
 
 	test("the train names the issues a PR works on", async () => {
