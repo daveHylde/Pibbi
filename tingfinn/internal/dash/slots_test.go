@@ -125,8 +125,9 @@ func TestSlotsErrorKeepsTheBoard(t *testing.T) {
 	}
 }
 
-// The priority board carries the order: each issue once, with its place and the
-// command's reason, or what it waits for; marked ones stand first.
+// The priority board carries the order: each issue once, with its place; the
+// command's reason, or what it waits for, is in i, not on the line. Marked ones
+// stand first.
 func TestOrderOnThePriorityBoard(t *testing.T) {
 	m := boardModel(t)
 	withSlots(t, m, &fakeSlots{status: statusJSON, order: orderJSON})

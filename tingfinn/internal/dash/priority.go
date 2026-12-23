@@ -310,8 +310,8 @@ func (bd *boardData) line(i *forge.Issue, prefix string) boardLine {
 // boardRows adds the priority board: per Priority level, top first, then
 // unset, each open top-level issue of the forge's board on one line, its
 // sub-issues with a session, PR, waiting row or place in the order nested
-// under it. The order's issues carry their place and reason; those marked
-// next stand first, under Next. Off board
+// under it. The order's issues carry their place (their reason is in i and the
+// snapshot); those marked next stand first, under Next. Off board
 // follows: the sessions and open PRs tied to no board issue.
 //
 // With the designer role the screen (not the snapshot, herr-nilsson's view)
@@ -545,20 +545,15 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 			sessW = max(sessW, 2+ansi.StringWidth(sessText(l)), len("session"))
 		}
 	}
-	fixed := 0
-	for _, w := range []int{progW, sessW, prW} {
-		if w > 0 {
-			fixed += w + 2
-		}
-	}
 	if snap {
-		// A reason takes more of the line than a hint does, so titles give way.
-		room := 12
-		if placeW > 0 {
-			room = 34
-		}
-		col = min(col, maxBoardTitle+placeW, max(20, avail-fixed-room))
+		col = min(col, maxBoardTitle+placeW)
 	} else {
+		fixed := 0
+		for _, w := range []int{progW, sessW, prW} {
+			if w > 0 {
+				fixed += w + 2
+			}
+		}
 		col = min(col, max(20, avail-fixed))
 	}
 	h := &b.rows[headRow].lines[0]
