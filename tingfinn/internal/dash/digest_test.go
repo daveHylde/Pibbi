@@ -566,6 +566,9 @@ func TestADigestSaysWhatASessionWaitsOn(t *testing.T) {
 			note(t, o.m.docRepo(), 42, "after #9 (shares a.go)")
 		}, "PR #42: waits for its turn, after #9 (shares a.go)"},
 		"the user's own tab": {func(o *digestOrg, s *sessions.Session) { o.m.ov.doc.Yours = []string{s.Tab} }, "the user: it is their own tab"},
+		"the user's own tab, marked by its herdr id": {func(o *digestOrg, s *sessions.Session) {
+			s.TabID, o.m.ov.doc.Yours = "w:t2", []string{"w:t2"}
+		}, "the user: it is their own tab"},
 		"an entry of upcoming that covers it": {func(o *digestOrg, s *sessions.Session) {
 			o.m.ov.doc.Upcoming = []nilsson.Upcoming{{Issue: 6, What: "#6 Login", Also: []int{7}, WaitsFor: "the schema"}}
 		}, "#7 Fix login: ← the schema"},

@@ -88,7 +88,7 @@ func TestReadFindsTheReposSessionsOnEveryMachine(t *testing.T) {
 	if len(got) != 4 {
 		t.Fatalf("sessions = %+v", round.Sessions)
 	}
-	if s := got["/free"]; s.Branch != "12-search" || len(s.Head) != 40 || s.Tab != "#12 Search" || !s.LogRead || !s.Log.Progress.Equal(at(1)) {
+	if s := got["/free"]; s.Branch != "12-search" || len(s.Head) != 40 || s.Tab != "#12 Search" || s.TabID != "tp1" || !s.LogRead || !s.Log.Progress.Equal(at(1)) {
 		t.Errorf("by checkout = %+v", s)
 	}
 	if s := got["/spec5-owner"]; s.Kid == nil || s.Kid.Issue != 5 || s.LogRead {

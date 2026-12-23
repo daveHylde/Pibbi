@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,7 +35,7 @@ type Doc struct {
 	// Owners names who holds an open PR no kid lists (a worker, herr-nilsson),
 	// by PR number.
 	Owners map[int]string
-	// Yours are the labels of tabs the user marked their own: owned, never
+	// Yours names the tabs the user marked their own: owned, never
 	// unaccounted.
 	Yours []string
 	// Parked are the sessions put aside on purpose (ParkedSession).
@@ -49,6 +50,9 @@ type Parked struct {
 	Reason  string    `json:"reason"`            // why, and what it waits for
 	Since   time.Time `json:"since"`
 }
+
+// IsYours reports whether the user marked t their own.
+func (d Doc) IsYours(t Tab) bool { return slices.ContainsFunc(d.Yours, t.Named) }
 
 // ParkedSession is the parked entry of the session name on machine.
 func (d Doc) ParkedSession(machine, name string) (Parked, bool) {
@@ -108,6 +112,7 @@ type Waiting struct {
 	Since    time.Time `json:"since"`
 	Mail     string    `json:"mail,omitempty"` // the mail that raised it (sender, date, subject), so a stale row is traceable
 	Label    string    `json:"-"`              // the label of its live tab, which Tab may name by herdr id
+	TabID    string    `json:"-"`              // and that tab's herdr id
 }
 
 // Text is the item in full: What, else Action.

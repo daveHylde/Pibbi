@@ -421,7 +421,8 @@ round() {
       remember_failure "$failed" "$repo#$n"
       continue
     fi
-    # the dead session's old tab (its sessions entry's tab, holding no live agent) goes first
+    # the dead session's old tab (its sessions entry's tab, holding no live agent) goes first;
+    # raw, as its work is unfinished and `tingfinn close` would refuse
     for other in $(jq -r '.oldtabs[]?' <<<"$item"); do herdr tab close "$other" >/dev/null 2>&1; done
     start "$name" "$ws" "$(jq -r '.label' <<<"$item")" "$(kickoff "$n" "$name" "$repo")" "for ${repo:-}#$n" "$dir" 9>&- &
     pids[i]=$!

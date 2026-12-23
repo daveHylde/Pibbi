@@ -69,6 +69,9 @@ func FindTab(tabs []Tab, label string) *Tab {
 	return nil
 }
 
+// Named reports whether name names t, as FindTab matches it.
+func (t Tab) Named(name string) bool { return FindTab([]Tab{t}, name) != nil }
+
 // NilssonAgent is the agent name herr-nilsson runs under for repo ("owner/name"),
 // lowercased because herdr agent names are [a-z][a-z0-9_-]*.
 func NilssonAgent(repo string) string {

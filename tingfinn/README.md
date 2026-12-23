@@ -235,7 +235,7 @@ have an owner and a next action, every session must get on, and tingfinn mails h
   (the merge train and review own the PR's next step, and the train mails the session);
 - it is a Waiting on you item: a `waiting` row names it;
 - its session idles rightly: its issue is on `waiting` or `upcoming`;
-- it is yours: its label is in the decisions file's `yours`.
+- it is yours: the decisions file's `yours` names it.
 
 A session may have several open PRs, stacked drafts say: they are those the Open PRs section names it the owner of
 (sessions of the same name on two machines are told apart), and the one it works on (its `pr`, else its branch's or
@@ -557,7 +557,7 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
   name, `state` `working`), fills in its `branch` and `pr` from the spec branch's PR (recording in `owners`, unless the PR has an entry, that one, and, when no `adopted` session lists them, its other open `spec/<n>-…` PRs and the open PRs that work on its issue), and drops it once its agent is gone
   and the PR merged or closed, or with no spec PR its issue is closed (else it closes the old `tab` and restarts
   it, relabelled; with no spec PR, not while the issue is `on-hold`); it lists a live `grill-<slug>` agent in the repo's workspace as a spec session.
-- `yours`: labels of tabs you marked your own (a shell, an editor, your own session); owned, never unaccounted
+- `yours`: tabs you marked your own, by label, herdr id or agent name (a shell, an editor, your own session); owned, never unaccounted
   (Watch), matched on any machine without case. Optional.
 - `owners`: who holds a PR (a session's name, `"herr-nilsson"`), by PR number: herr-nilsson's entries for a PR no
   session lists, and each kid's PR the dispatcher saw, kept after the kid is dropped. A kid's PRs are its spec PR, every
@@ -579,7 +579,7 @@ one. A command that refuses changes nothing, exits 1 and says why on stderr.
 | `tingfinn applied add --issue <n> --stage staging\|prod` | Appends an applied record (below), source `by hand`; a missing or unknown stage is refused |
 | `tingfinn adopted add --name <n>` (`--tab`, `--machine`, `--issue`, `--pr`, `--title`, `--inbox`) · `adopted drop --name <n>` | Records or forgets an adopted session |
 | `tingfinn close --issue <n>` or `--pr <n>` | Closes the one tab of that row (below) |
-| `tingfinn yours add` · `yours drop`, `--label <label>` | Marks a tab the user's own, or no longer |
+| `tingfinn yours add` · `yours drop`, `--label <label, herdr id or agent name>` | Marks a tab the user's own, or no longer |
 | `tingfinn parked add --name <name> --reason <why>` · `parked drop --name <name>` (`--machine`) | [Parks](#parked-sessions) a session, or ends that |
 | `tingfinn set` (`--goal`, `--merge-mode all\|safe-only\|none`, `--priority-at <HH:MM>`) | Sets the goal, merge mode (dated today) or daily Priority card's time |
 
@@ -588,7 +588,7 @@ a question or prompt open in it, or be a `wizard:` or `you:` tab; herr-nilsson's
 herdr cannot be read, or cannot tell whether something is open, it refuses.
 
 `close` closes the tab of an issue's or PR's row when the issue is closed or its PR merged, or the PR named is
-merged or closed, and no PR of the row is open. Each pane of the tab must be safe by the state its session
+merged or closed, and no PR of the row is open: one its session holds or has its branch, or one that closes, or whose branch names, the number given, the session's issue or a ticket the tab's label leads with. Each pane of the tab must be safe by the state its session
 publishes (written within the last minute by a process still running), else, with none, herdr must say it neither
 works nor asks. It also refuses a tab marked as yours, herr-nilsson's, one on another machine, a row with no tab
 and a row with several, which it lists. Whatever it cannot read (GitHub, herdr, a published state) refuses too.

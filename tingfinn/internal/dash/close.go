@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
@@ -99,22 +100,20 @@ func (c Commands) closeRow(cx context.Context, decisions, repo string, n int) (s
 		return "", fmt.Errorf("herdr could not be read: %w", err)
 	}
 	var found []nilsson.Tab
-	var kidPR int
+	var kid nilsson.Kid // of the last one found
 	for _, mc := range append([]string{""}, machines...) {
 		tabs, err := c.Herdr.Tabs(cx, mc, repo)
 		if err != nil {
 			return "", fmt.Errorf("herdr could not be read: %w", err)
 		}
 		for _, t := range tabs {
-			var kid *nilsson.Kid
-			if k, ok := kidFor(d.Kids, mc, t); ok {
-				kid = &k
+			k, ok := kidFor(d.Kids, mc, t)
+			var kp *nilsson.Kid
+			if ok {
+				kp = &k
 			}
-			if rowTab(ps, t.Label, kid, n) {
-				found = append(found, t)
-				if kid != nil {
-					kidPR = kid.PR
-				}
+			if rowTab(ps, t.Label, kp, n) {
+				found, kid = append(found, t), k
 			}
 		}
 	}
@@ -133,13 +132,22 @@ func (c Commands) closeRow(cx context.Context, decisions, repo string, n int) (s
 	switch {
 	case t.Machine != "":
 		return "", fmt.Errorf("tab %q is on %s: a tab on another machine is not closed", t.Label, t.Machine)
-	case slices.ContainsFunc(d.Yours, func(y string) bool { return strings.EqualFold(y, t.Label) }):
+	case d.IsYours(t):
 		return "", fmt.Errorf("tab %q is marked as the user's own", t.Label)
 	case strings.EqualFold(t.Label, self) || hasAgent(t.Agents, self):
 		return "", fmt.Errorf("tab %q is herr-nilsson's own tab", t.Label)
 	}
+	// The row is every PR its session holds, and every one of the numbers it goes by.
+	var held []gh.OpenPR
+	if kid.Name != "" {
+		held = (&Model{repo: repo, ov: ovState{doc: &d}}).heldPRs(ps, t.Machine, kid.Name)
+	}
+	refs, _, _ := splitRefs(t.Label)
+	nums := append(allNums(refs), n, kid.Issue)
 	for _, p := range ps.prs {
-		if p.Number == kidPR || worksOn(p, n) {
+		if p.Number == kid.PR || kid.Branch != "" && p.HeadRefName == kid.Branch ||
+			slices.ContainsFunc(held, func(h gh.OpenPR) bool { return h.Number == p.Number }) ||
+			slices.ContainsFunc(nums, func(i int) bool { return worksOn(p, i) }) {
 			return "", fmt.Errorf("#%d is unfinished: PR #%d is still open", n, p.Number)
 		}
 	}

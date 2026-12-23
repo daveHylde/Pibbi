@@ -559,7 +559,7 @@ func (m *Model) sessionWaits(k nilsson.Kid, s sessions.Session, seen bool, pull 
 		pr = "its PR is not known: the PRs could not be read"
 	}
 	switch {
-	case slices.ContainsFunc(m.ov.doc.Yours, func(y string) bool { return s.Tab != "" && strings.EqualFold(y, s.Tab) }):
+	case m.ov.doc.IsYours(sessionTab(s)):
 		return "the user: it is their own tab", false
 	case !seen:
 		return "not known: its session could not be read", true

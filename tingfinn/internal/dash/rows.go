@@ -619,7 +619,7 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 	if d != nil {
 		for i := range d.Waiting {
 			if t, _ := m.waitTab(d.Waiting[i]); t != nil {
-				d.Waiting[i].Label = t.Label
+				d.Waiting[i].Label, d.Waiting[i].TabID = t.Label, t.ID
 			}
 		}
 	}
