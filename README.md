@@ -196,7 +196,8 @@ After `pi update --extensions`, the next fresh launch shows Pi's "Extension
 Updates" block with the [changelog](CHANGELOG.md) entries newer than the version
 you ran before. Only the package's own files change: the update reconciles the
 checkout and leaves your settings, roles, profiles and rule toggles as they are.
-Releases bump the version and add the changelog entry in the same commit — the
+Each change writes its entry as a file in [`changelog.d/`](changelog.d/README.md); a
+release bumps the version and joins them into the changelog in one commit — the
 maintainer checklist is [`docs/RELEASE.md`](docs/RELEASE.md).
 
 ### Session state
@@ -233,7 +234,7 @@ one line. Your own `AGENTS.md` need hold only personal rules.
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; a skill's markdown question format (grilling's `❓ Q1 … ➡️`) becomes one card per question, recommended answer first; offer `grill-me`/`grill-with-docs` only when the task is unclear; a card closed without an answer is neither yes nor no, comes back when the session would otherwise stop, and not by itself after two closes; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ says where the session stands and suggests the agent's next step as a command you could send (`PR merged — next /retro`), never a task for you. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch each subagent on the least capable tier that fits — cheap for routine work, standard for tickets, strong for design, hard bugs and review; a tier the active profile sets is passed as the dispatch's model (the rule lists them), an unset one inherits the session; a ticket and its fixes go to `Implementer`, whose model code picks; pin another model only when the task demands that exact model. |
-| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes and `Implementer` builds tickets, open reading goes to Explore or Researcher; a design still being shaped is finished in main first, then built once by one fresh agent given only the spec path (never a resumed fork), a two-repo change built in one repo and ported to the other, and a mid-build requirement queued for the next batch; run the repo's checks while working; the verify gate reviews at ship, then each fix made after that. |
+| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes and `Implementer` builds tickets, open reading goes to Explore or Researcher; a design still being shaped is finished in main first, then built once by one fresh agent given only the spec path (never a resumed fork), a two-repo change built in one repo and ported to the other, and a mid-build requirement queued for the next batch; run the tests of the piece while working; the verify gate picks the check at ship and reviews, then each fix made after that. |
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
 | `live-changes` | `pibbi_live` | Right before a live change, blockers and locks are checked and its deletes previewed; anything the ticket or instruction does not name stops the session, and a missing preview is said first. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply; a `ready-for-agent` issue that turns human-only moves to `ready-for-human`. |
@@ -1313,7 +1314,8 @@ or rewrites anything.
 When the agent calls `task_done` and the task left a diff (uncommitted work or
 commits made during the task; lockfiles and what pi writes under `.pi/` at
 runtime, such as `.pi/subagent-schedules/`, do not count; the rest of `.pi/` does),
-the gate runs the repo's check on it. No diff: skipped silently. The default
+the gate runs one of the repo's [two checks](#full-and-targeted-check) on it. No
+diff: skipped silently. The default
 branch's commits pulled, merged or fast-forwarded in do not count as the task's
 work; any other branch landed there does (a ticket on its spec branch), since
 nothing says it was reviewed. A diff git cannot read is not skipped: the round
@@ -1321,12 +1323,100 @@ is not verified. Reviewers run
 when the ticket or spec is done, on `verify_gate` (ship) or `/verify`, and again
 on the fixes made after that; never on `task_done`.
 
-Every round first runs the repo's **check command** (on `task_done`, `/verify`
-and `verify_gate` alike). If it fails, no reviewer launches: the failing output
+### Full and targeted check
+
+A repo has a **full check** (`check`: what must pass before a PR opens) and may
+name a **targeted check** (`targetedCheck`: a shorter command for a piece of the
+work, such as types, lint and the tests tied to the changed files). Without a
+targeted check, every round runs the full check first, then the reviewers. With
+one (and a full check: it does nothing alone), the full check comes last, except
+on a [strict branch](#strict-group):
+
+- **`verify_gate`**: the targeted check, then the reviewers, then, in the same
+  call, the full check, but only when the round would pass: no finding open, no
+  verdict missing, nothing else unverified. A round with findings ends before
+  it; a call that dismisses them unchanged goes on to it. A targeted pass alone
+  says "go ahead and push" only on an [open PR](#on-an-open-pr). A fix after a
+  failed full check gets a targeted check and a review of the fix before the
+  full check runs again. A working tree changed after the snapshot the reviewers
+  read (while they ran, or rewritten by the targeted check) is `NOT VERIFIED`,
+  with no full check; the next call reviews the change.
+- **`task_done`**: the targeted check. On a strict branch, and on the default
+  branch or a detached HEAD, where no ship follows, the full check.
+- **`/verify`**: the full check, every time, then the reviewers.
+
+The targeted check gets as `"$@"` the code files that still exist and changed
+since the branch's last recorded full pass, or since its fork point when there
+is none; what the default branch brought in is left out. After only deletions, or
+only a merge of the default branch, it gets none; after only docs it does not
+run. The gate does not run it again on a state it has already passed on in the
+same session.
+
+A full pass is recorded per branch (the working-tree snapshot it passed on) in a
+`pibbi-full-pass` file in the worktree's git dir, so it outlives the session; a
+missing or unreadable record counts as no pass, and the default branch and a
+detached HEAD get none. Where a targeted check is named, `task_done` and
+`verify_gate` run no check on exactly that state again. A full check that fails
+on a state that had passed (not a timeout or a full temp directory) drops the
+record. When the working tree changes while the full check waits or runs, no pass
+is recorded and the round is not verified.
+
+The report names each check that ran (`Targeted check pass · Full check pass`),
+why the full one ran or was not run again, and why it was held back (`Full check
+not run: …`). Without a targeted check it says `Checks`.
+
+Set `targetedCheck` only where CI runs the full check on every PR.
+
+### On an open PR
+
+Once a branch has a recorded full pass and an open PR that is not a draft, a fix
+needs only the targeted check and a review of the fix: `verify_gate` then says
+"go ahead and push" and reports `Full check not run: left to CI on the open PR
+#<n>`. Findings, a missing verdict and everything else that fails closed still
+hold the go ahead back. A [strict branch](#strict-group) is never left to CI,
+also not in the round whose reviewer makes it strict, and neither is a repo with
+an invalid `strictPaths`.
+
+The gate asks for the PR over REST (`gh api`, `pulls?head=<owner>:<branch>`)
+after the reviewers, right where the full check would run. The full check runs
+when there is no PR, any such PR is a draft, only a fork has a branch of that
+name, or `gh` fails, takes more than 30 seconds or answers unclearly. It also
+runs while the branch's last full check or prove-it-works stage did not pass
+(kept per branch in `pibbi-full-owed`, beside the full pass), since CI must not
+be handed a known failure and does not run the proof.
+
+### Strict group
+
+A branch that touches production, databases, login and access, secrets or the
+deletion of data gets the full check in every round: `verify_gate` runs it before
+the reviewers, on the first review and after every fix, and `task_done` runs it
+too. A full pass on the same state is not repeated. The whole branch counts, and
+once it is strict it stays so, also after the path that made it strict is gone.
+It is strict once any of these holds:
+
+- a changed path (a renamed file's old name too) is a built-in strict path:
+  migrations, CI config, infrastructure and deploy, auth and secrets. These are
+  the [merge train](skills/pibbi/merge-train/SKILL.md)'s risky paths without
+  package manifests and lockfiles. Docs do not count, agent prompts do;
+- a changed path matches the repo's `strictPaths`;
+- a reviewer says so. Each ends its report with `STRICT: yes` or `STRICT: no`;
+  any `yes`, or a missing or unclear line, counts;
+- the changed paths cannot be read.
+
+The report says `Strict branch: …` and why. The mark is kept per branch in a
+`pibbi-strict` file in the worktree's git dir, so it outlives the session (not on
+the default branch or a detached HEAD); delete the branch's line there to drop a
+wrong one. A repo without a targeted check runs the full check in every round
+anyway, and its reports do not mention the group; a reviewer's answer is kept
+there too, for when one is named.
+
+### Rounds
+
+A check that fails launches nothing after it: the failing output
 goes back to the agent, which must fix it (it cannot be dismissed), until 3
-rounds have failed it, then it goes to you. A round with a failed check does not
+rounds have failed a check, targeted or full, then it goes to you. A round with a failed check does not
 count its state as checked: calling the gate again without a change runs the
-check again, for a failure from outside the branch (a flaky test, a loaded
+failed check again, for a failure from outside the branch (a flaky test, a loaded
 machine), and so does a round for another repo of the task. A failed
 prove-it-works stage (below) runs again only on `verify_gate`, which also takes
 an unchanged repo: check and stage both re-run. A re-run is a round like any
@@ -1372,7 +1462,7 @@ round reports `NOT VERIFIED: /tmp is full` with the used inodes and space, still
 the check's output, and counts as none of the 3 rounds. A passed check stays
 passed however full it is.
 
-Once the check passes, on
+Once the check that runs first passes, on
 `verify_gate` and `/verify`, reviewers sized by the diff run (10-minute timeout, plus a minute per 100 changed lines, up to 30):
 
 - **Small diff** (under 50 changed lines in at most 2 code files; docs and
@@ -1467,8 +1557,9 @@ branch: …`. A round with a reviewer that gave no verdict states neither. If gi
 cannot count the diff, the round is not verified.
 
 **Prove it works** (`verify_gate` only): when the repo names a skill in
-`proveItWorks`, every `verify_gate` round whose check ran and passed also has
-one agent follow that skill against the real build, beside the reviewers. It
+`proveItWorks`, every `verify_gate` round whose full check passed (not a targeted
+check alone) also has one agent follow that skill against the real build: beside
+the reviewers, or after the full check where that one comes last. It
 modifies no files and ends with its evidence (commands run, their output,
 screenshot paths) and `VERDICT: PASS` or `VERDICT: FAIL`. Anything but PASS,
 including a missing verdict line, counts as a failing check: it goes back to
@@ -1489,35 +1580,49 @@ restart pi, instead of counting the refused spawn as findings. `/verify` runs
 the gate on demand.
 
 The gate is the single review trigger: `verify_gate` and `/verify` review,
-`task_done` only checks. The core rules tell the agent to run the repo's checks
-while it works and to leave review to the gate, and `/shippediduda` calls
+`task_done` only checks. The core rules tell the agent to run the tests of
+the piece while it works and to leave review to the gate, and `/shippediduda` calls
 `verify_gate` without running the checks itself first. Tool calls sent in one
 batch with `verify_gate` run one at a time, in order, so it sees the edits and
 commits sent before it.
+
+### Settings
 
 Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 `.pi/` can use `.pi/*` plus `!.pi/settings.json` in `.gitignore`):
 
 ```json
-{ "pibbi": { "verifyGate": { "mode": "on", "check": "npm run typecheck && npx vitest related --run \"$@\"", "proveItWorks": "prove-app" } } }
+{ "pibbi": { "verifyGate": { "mode": "on", "check": "npm run typecheck && npm test", "targetedCheck": "npm run typecheck && npx vitest related --run \"$@\"", "proveItWorks": "prove-app" } } }
 ```
 
-- `check`: a shell command run before any reviewer, with the changed code
+- `check`: the full check, a shell command, with the changed code
   files (deleted files and docs left out) as its arguments, `"$@"`; it may
-  ignore them. Capped at 20 minutes (`checkTimeoutMinutes` changes it), not
-  counting the gate's wait for a `heavy` slot (above); past that its whole process group
-  is killed and the round is not verified. A non-zero exit is a problem found.
+  ignore them. It runs before any reviewer unless `targetedCheck` is set. Capped
+  at 20 minutes (`checkTimeoutMinutes` changes it), not counting the gate's wait
+  for a `heavy` slot (above); past that its whole process group is killed and the
+  round is not verified. A non-zero exit is a problem found.
   It is read when the task starts, so edits made during the task do not
   change it; `verify_gate` reads it as committed at the branch's fork point
   (absent there: the one read at task start, else the working tree). A docs-only change runs no check; one that only deletes code
   runs it with no arguments. Unset: the reviewers still
   run on `verify_gate` and `/verify`, but the result is "not verified, no
   checks configured".
+- `targetedCheck`: the targeted check, a shell command
+  ([above](#full-and-targeted-check)). Read, capped and skipped for docs-only
+  changes as `check` is, so a branch cannot name or change its own. Unset: the
+  full check in every round. A value that is not a command does the same and the
+  report says so. Set it only where CI runs the full check on every PR.
+- `strictPaths`: a list of path globs added to the built-in
+  [strict paths](#strict-group), e.g. `["billing/*", "**/ledger.ts"]`. A glob
+  covers the whole path from the repo root; `*` crosses `/`. A repo can add
+  paths, never remove one, and they are read like `targetedCheck`. A value that
+  is not a list of globs runs the full check in every round, and the report says
+  so.
 - `proveItWorks`: the name of a skill the prove-it-works agent loads and
   follows on `verify_gate` (see above), e.g. one that builds the app, starts
   it and screenshots the changed page. Read when the task starts, like
   `check`. Unset or empty: no prove-it-works stage.
-- `checkTimeoutMinutes`: the cap for `check` and the prove-it-works agent, in
+- `checkTimeoutMinutes`: the cap for each check and the prove-it-works agent, in
   minutes (default 20), e.g. `30` for a slow full test suite. The gate's wait for
   a `heavy` slot does not count; a wait inside the check does, as for one that
   queues by itself (above). Read with `check`. A value that is not a positive number up to 35791
@@ -1744,7 +1849,9 @@ Pibbi's own checks need nothing but Node 22+ and a `pi` on `PATH`:
 
 ```bash
 npm test        # unit tests: doctor probe, roles, profiles (no model calls), in a temp directory of their own
-npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines, stale "Verified by" and Unreleased changelog crumbs (the verify gate)
+npm run test:go # tingfinn's Go tests and vet, with coverage
+npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines, stale "Verified by" and changelog entry crumbs
+                    # (unsplit; CI runs the same parts as test:shard, test:go and a final job)
 npm run smoke   # package-load smoke: loads the manifest in an isolated agent
                 # dir, builds a real Pi prompt against a stub provider, and
                 # verifies the shipped rules, skills, roles, profiles, tools and
@@ -1752,18 +1859,43 @@ npm run smoke   # package-load smoke: loads the manifest in an isolated agent
 npm run typecheck
 ```
 
-`npm test` and `check:diff` run through `scripts/own-tmp.ts`: a test that leaves
+A test file too slow for one process runs in parts (`test/parts.ts`): the
+`<name>.part<n>.test.ts` files beside `<name>.test.ts` run the rest of its tests,
+so run one whole as `node --experimental-strip-types --test "test/<name>*.test.ts"`.
+
+The verify gate's full check here is `typecheck`, `check:diff` and `smoke`. CI
+(`.github/workflows/smoke.yml`) runs the same, split over jobs:
+
+| Jobs | Run |
+|---|---|
+| `tests (pi …, shard i/4)` | the node tests, split over 4 jobs (`npm run test:shard`, `SHARD=i/4`), with coverage |
+| `go tests` | the Go tests and vet with coverage (`npm run test:go`); fails without Go |
+| `load smoke (pi 1.7.0)`, `pi latest` | the type check and the load smoke, on the pinned pi and on `latest` |
+| `pi 1.7.0` | the final job: fails unless the shards, the Go tests and the 1.7.0 smoke succeeded, then judges diff coverage once on all shards and Go, and the "Verified by" and changelog checks |
+
+A pull request and a push run the node tests on the pinned pi 1.7.0 only; the
+daily and hand-started (`workflow_dispatch`) runs run them on `latest` too. A new
+push to a PR cancels that PR's older runs, and no other run cancels one. The
+branch rules require `pi 1.7.0` and `pi latest`, so those names stay. Each shard's
+artifact holds its `junit.xml`, with the time of every test. No step retries a
+failed test.
+
+After a fix it runs the targeted check instead: `typecheck`,
+then the tests tied to the changed files (`scripts/targeted-check.ts`), or the
+whole suite when a changed code file is tied to none.
+
+`npm test`, `check:diff` and CI's test jobs run through `scripts/own-tmp.ts`: a test that leaves
 something in the temp directory fails the run, which names it. The run's
 directory is removed afterwards, and what a killed run left goes with the next
 run, once none of its processes is alive.
 
-Under `heavy` both run as many test processes at a time as the job has cores
-(`HEAVY_CORES`; 4 under a `heavy` that gives only `HEAVY_SLOT`), in Go as `-p` and
-`-parallel`; elsewhere node and Go keep their own default, one per hardware
-thread or so. `TEST_CONCURRENCY=<n>` sets the limit in either place.
+Under `heavy` both, and the targeted check, run as many test processes at a time as
+the job has cores (`HEAVY_CORES`; 4 under a `heavy` that gives only `HEAVY_SLOT`),
+in Go as `-p` and `-parallel`; elsewhere node and Go keep their own default, one per
+hardware thread or so. `TEST_CONCURRENCY=<n>` sets the limit in either place.
 
 The smoke is the release gate and the upstream-tracking guard: CI runs it on
-every push and once a day against both the pinned Pi release and `latest`, so an
+every PR, every push it builds and once a day against both the pinned Pi release and `latest`, so an
 upstream release that breaks the manifest shows up as a red build rather than a
 broken install. It also asserts the gallery metadata and that a v1.0 checkout
 keeps the user's settings while showing the new changelog entry. `npm run smoke`

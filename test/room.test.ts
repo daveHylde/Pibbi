@@ -88,6 +88,33 @@ test("without a room in the machine file its totals are unknown", () => {
 	assert.deepEqual(status(m.env).room, { cores: { used: 0, total: null, small: null }, memoryGb: { used: 0, total: null, small: null } });
 });
 
+test("a record with anything but whole numbers for its cores and memory counts like none: an M", async (t) => {
+	const m = machine();
+	record(join(m.heavy, "sizes"), 1, sleeper(t), "XL", "x[$(true)]" as unknown as number, 16);
+	await hold(t, m.heavy, 1);
+	assert.deepEqual(status(m.env).room.cores.used, 4);
+	assert.deepEqual(status(m.env).jobs.map((j) => j.size), ["M"]);
+});
+
+test("a bad memory field alone, or a number of more than 12 digits, makes a record count like none", async (t) => {
+	const m = machine();
+	record(join(m.heavy, "sizes"), 1, sleeper(t), "XL", 12, "much" as unknown as number);
+	record(join(m.heavy, "sizes"), 2, sleeper(t), "XL", 1_000_000_000_000, 16);
+	record(join(m.heavy, "sizes"), 3, sleeper(t), "XL", 999_999_999_999, 16);
+	for (const n of [1, 2, 3]) await hold(t, m.heavy, n);
+	assert.deepEqual(status(m.env).jobs.map((j) => j.cores), [4, 4, 999_999_999_999]);
+});
+
+test("a pipe where a record goes is not read", async (t) => {
+	const m = machine();
+	assert.equal(spawnSync("mkfifo", [join(m.heavy, "sizes", "slot.1")]).status, 0);
+	await hold(t, m.heavy, 1);
+	// in a process of its own: reading the pipe would block this one for ever
+	const r = spawnSync("node", ["--experimental-strip-types", SCRIPT, "status", "--json"], { env: m.env, encoding: "utf8", timeout: 20_000 });
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(JSON.parse(r.stdout).room.cores.used, 4);
+});
+
 test("a room that is not whole numbers is named on stderr and left out", () => {
 	const m = machine({ cores: 16, memoryGb: 32 });
 	const r = spawnSync("node", ["--experimental-strip-types", SCRIPT, "status", "--json"], { env: m.env, encoding: "utf8" });
@@ -230,4 +257,37 @@ test("a waiter saved for that does not fit is not told to save while an older sa
 	const line = [waited("big", "XXL"), fresh("s", "S")];
 	assert.equal(walk(line, line[0], running("M"), ROOM, NOW, true), "wait");
 	assert.equal(walk(line, line[1], running("M"), ROOM, NOW, true), "go");
+});
+
+test("a waiter that may not start yet, so is not among the open ones, waits though there is room", () => {
+	const now = Date.now();
+	const me = { size: "S" as const, since: now };
+	assert.equal(walk([], me, used([]), ROOM, now), "wait");
+	assert.equal(walk([{ size: "S" as const, since: now }], me, used([]), ROOM, now), "wait");
+	assert.equal(walk([me], me, used([]), ROOM, now), "go");
+});
+
+test("a second line that is JSON but no job, or with fields of another type, names nothing and stops nothing", async (t) => {
+	const m = machine();
+	for (const [n, second] of ["null", "7", '{"command":7,"repo":{},"ci":"yes"}'].entries()) {
+		const pid = sleeper(t);
+		writeFileSync(join(m.heavy, "sizes", `slot.${n + 1}`), `${pid} ${startTime(pid)} S 2 2\n${second}\n`);
+		await hold(t, m.heavy, n + 1);
+	}
+	assert.deepEqual(status(m.env).jobs.map((j) => [j.size, j.command, j.repo, j.ci]), Array(3).fill(["S", null, null, null]));
+});
+
+test("a living process's record with a size that is none counts as M", async (t) => {
+	const m = machine();
+	record(join(m.heavy, "sizes"), 1, sleeper(t), "HUGE", 1, 1);
+	await hold(t, m.heavy, 1);
+	assert.deepEqual(status(m.env).jobs.map((j) => [j.size, j.cores]), [["M", 4]]);
+});
+
+test("line wait ends when its job's process is gone", async (t) => {
+	const m = machine();
+	const job = waiter(t, m.env, "S");
+	await job.says(/^go /);
+	process.kill(job.pid, "SIGKILL");
+	assert.equal(await Promise.race([job.exited, new Promise((r) => setTimeout(() => r("still running"), 10_000).unref())]), 0);
 });

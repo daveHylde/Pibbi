@@ -320,10 +320,11 @@ func roomStatus(waiting ...string) string {
 }
 
 // With a room the card and the snapshot give cores and memory, not a count of
-// heavy slots, and each job's size; past 6 jobs the rest are counted.
+// heavy slots, and each job's size; past 6 jobs
+// the rest are counted, with their sizes.
 func TestSlotsCardShowsTheRoomAndTheJobs(t *testing.T) {
 	m, _, _ := overviewTest(t)
-	withSlots(t, m, &fakeSlots{status: roomStatus("XL", "XXL", "M", "S"), order: `{}`})
+	withSlots(t, m, &fakeSlots{status: roomStatus("XL", "XXL", "M", "S", "L"), order: `{}`})
 	got := ansi.Strip(strings.Join(m.slotsCard(), "\n"))
 	want := strings.Join([]string{
 		"SLOTS",
@@ -339,7 +340,7 @@ func TestSlotsCardShowsTheRoomAndTheJobs(t *testing.T) {
 		"◌ XL  Jobbi dotnet test Jobbi.sln",
 		"◌ XXL Jobbi dotnet test Jobbi.sln",
 		"◌ M   Jobbi dotnet test Jobbi.sln",
-		"+1 more",
+		"+2 more: S L",
 	}, "\n")
 	if got != want {
 		t.Errorf("card:\n%s\nwant:\n%s", got, want)
@@ -350,7 +351,7 @@ func TestSlotsCardShowsTheRoomAndTheJobs(t *testing.T) {
 	for _, r := range b.rows {
 		snap = append(snap, r.lines...)
 	}
-	line := "slots: specs 3/8 · agents 12/24 · cores 14/16 · memory 14/32G · S only 4 cores 4G · running L M S · waiting XL XXL M S · unfinished specs: limit 20"
+	line := "slots: specs 3/8 · agents 12/24 · cores 14/16 · memory 14/32G · S only 4 cores 4G · running L M S · waiting XL XXL M S L · unfinished specs: limit 20"
 	if s := ansi.Strip(strings.Join(snap, "\n")); !strings.Contains(s, line) {
 		t.Errorf("snapshot:\n%s\nwant:\n%s", s, line)
 	}

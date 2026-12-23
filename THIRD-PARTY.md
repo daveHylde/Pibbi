@@ -76,7 +76,7 @@ then delete the edits.
 ### Refreshing the snapshot
 
 On an upstream release, re-vendor the published tarball and record the new
-commit in this file and the CHANGELOG entry, in the same commit:
+commit in this file and a `changelog.d/` entry, in the same commit:
 
 ```bash
 V=0.71.0                                   # the release to take
@@ -101,8 +101,7 @@ refresh that changes them must update it.
 The recipe installs with npm because `package-lock.json` is the lockfile Pi's
 `npm install` reads; `bun install` writes `bun.lock` and leaves it stale. npm 11
 re-indents the lockfile with two spaces, so the `node -e` line puts the tabs
-back; `test/package-lock.test.ts` fails on a space-indented lockfile or a
-recipe without that line.
+back; `test/package-lock.test.ts` fails on a space-indented lockfile.
 
 ## juicesharp's rpiv-ask-user-question
 
@@ -246,7 +245,7 @@ card.
 ### Refreshing the snapshot
 
 On an upstream release, re-vendor the published tarball and record the new
-version in this file and the CHANGELOG entry, in the same commit:
+version in this file and a `changelog.d/` entry, in the same commit:
 
 ```bash
 V=2.17.0                                                  # the release to take
@@ -433,8 +432,8 @@ The rest of Pibbi's delta lives in:
 - The ask-user core rule (`pibbi_user_input` in `extensions/core-rules.ts`): a
   skill's markdown question format, such as grilling's rounds, is asked as cards.
 
-`test/prompts.test.ts` fails if a Pibbi skill or the word "Pibbi" appears in his
-suite folders, or a wrapper's description drifts from its skill's.
+`test/prompts.test.ts` fails if a wrapper's description drifts from its skill's.
+No Pibbi skill and no mention of Pibbi belongs in his suite folders.
 
 ### Refreshing the snapshot
 
@@ -453,7 +452,7 @@ patched=(   # every file or folder a patch above changes
 )
 mp=$(mktemp -d)/mp-skills
 git clone https://github.com/mattpocock/skills "$mp"
-git -C "$mp" rev-parse HEAD                    # → CHANGELOG entry, this file
+git -C "$mp" rev-parse HEAD                    # → changelog.d/ entry, this file
 rm -rf skills/engineering skills/productivity skills/misc skills/in-progress
 git -C "$mp" archive HEAD \
 	skills/engineering skills/productivity skills/misc skills/in-progress |
@@ -464,15 +463,16 @@ git checkout -- "${patched[@]}"
 rm -f skills/engineering/wizard/template.sh
 diff -r -x deprecated -x pibbi "$mp/skills" skills   # only LICENSE and the patched files
 npm run smoke                                  # every skill and wrapper must load
-bun run typecheck && bun run test              # wrapper descriptions, no Pibbi in his folders, no Skill tool
+bun run typecheck && bun run test              # wrapper descriptions, links and SKILL.md paths
+grep -rniE 'skill\s+tool' skills --include='*.md'  # must print nothing
 ```
 
 `skills/pibbi/` is untouched by the `rm -rf`. If a test flags a wrapper (a
 description that changed, a renamed skill, a step it names that is gone), fix
-the wrapper, never his file. `test/skill-refs.test.ts` fails on a Skill tool
-mention upstream adds or brings back, and on a `SKILL.md` path that no longer
-resolves: patch his file the same way and add it to `patched` and the list above.
-Update the commit above and the CHANGELOG entry in
+the wrapper, never his file. `test/skill-refs.test.ts` fails on a `SKILL.md`
+path that no longer resolves. For that, or a Skill tool mention the grep finds,
+patch his file the same way and add it to `patched` and the list above.
+Update the commit above and add a `changelog.d/` entry in
 the same commit, so shipped skills never drift silently.
 
 ## Packages absorbed in Pibbi 2.0

@@ -1,6 +1,6 @@
 # Pibbi
 
-How agent work is shared out on David's machines: what may run at once, in what order, and what its sessions tell each other.
+How agent work is shared out on David's machines: what may run at once, in what order, what its sessions tell each other, and how their work is checked.
 
 ## Language
 
@@ -83,3 +83,15 @@ _Avoid_: Decline, cancel
 **Footprint**:
 The estimate of what a spec will touch: features, GUI areas, configuration, infrastructure and likely files. It is an estimate, not a promise.
 _Avoid_: Expected areas, scope
+
+**Full check**:
+The command that must pass before a PR opens. It runs what the repo's CI runs, as far as a local machine can.
+_Avoid_: Checks, full suite
+
+**Targeted check**:
+A shorter command for a piece of the work: types, lint, and the tests related to the files changed.
+_Avoid_: Quick test, partial check
+
+**Strict group**:
+Changes to production, databases, login and access, secrets, or deletion of data. They get the **full check** in every round.
+_Avoid_: Risky list (that is the merge gate's own)

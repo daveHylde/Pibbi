@@ -3,15 +3,18 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { after } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { runAgentLoop } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { expect } from "./expect.ts";
+import { inParts } from "./parts.ts";
 import verifyGate, { findHeavy } from "../extensions/verify-gate/index.ts";
 import { retryable } from "../extensions/verify-gate/lib.ts";
 import { execGroup } from "../extensions/group-exec.ts";
-import { branchIssue, issueFits, CHECK_TIMEOUT_MS, checkConfig, followUpLines, REREVIEW_KEY, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, reviewTimeoutMs, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart } from "../extensions/verify-gate/lib.ts";
+import { branchIssue, issueFits, CHECK_TIMEOUT_MS, checkConfig, followUpLines, REREVIEW_KEY, conversation, describeCheck, diffStat, fastForwarded, findingsOf, gateCommand, gateSettings, isCode, issuesText, judge as judgeReports, mergeAdjusted, nextStep, overall, provePrompt, MAX_TIMEOUT_MINUTES, REVIEW_TIMEOUT_MS, reviewTimeoutMs, repoReport, reviewersFor, TIMEOUT_KEY, reviewPrompts, snapshot, taskStart, STRICT_GLOBS, strictPath } from "../extensions/verify-gate/lib.ts";
+
+const test = inParts(7); // also run by verify-gate.part*.test.ts
 
 const tempDirs: string[] = [];
 async function tempDir(prefix: string, base = tmpdir()) {
@@ -614,7 +617,7 @@ test("snapshot sees a same-size edit made in the same second the index was writt
 
 // A subagent's final text for its type and prompt; the default passes.
 type Reply = (type: string, prompt: string) => string;
-const passReply: Reply = () => "FINDINGS: NONE";
+const passReply: Reply = () => "STRICT: no\nFINDINGS: NONE";
 
 // The gate driven end to end through a fake host: real git in a temp repo, a stub subagent fleet that records
 // which reviewers were spawned (and their prompts) and answers through `host.reply`, passing by default; set it to
@@ -3562,4 +3565,716 @@ test("a round that passes one repo while another's failed changes were reverted 
 	await other.write("b.ts", "1\n");
 	await h.taskDone();
 	expect(h.messages.at(-1)).toContain("task closed NOT VERIFIED — the checks failed in");
+});
+
+// A repo that names a targeted check beside its full check (spec #614).
+const both = { check: "true # full", targetedCheck: "true # targeted" };
+const commands = (h: Awaited<ReturnType<typeof gateHost>>) => h.execs.map((e) => e.args[1].replace("true # ", ""));
+// On branch `1-x`, with one committed code change.
+async function targetedHost(settings: object = both, files: Record<string, string> = {}) {
+	const h = await gateHost(settings, files);
+	h.sh("git", ["checkout", "-qb", "1-x"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	return h;
+}
+const finding: Reply = () => "- a.ts:1 — nit\nSTRICT: no\nFINDINGS: 1";
+// A full check that fails while the file `fail` exists, outside the repo.
+const breakable = async () => {
+	const fail = join(await tempDir("vg-full-"), "fail");
+	return { settings: { check: `test ! -f ${fail}`, targetedCheck: "true # targeted" }, break: () => writeFileSync(fail, ""), mend: () => rm(fail) };
+};
+
+test("a named targeted check: targeted check, reviewers, then the full check in the same call, and the gate says go ahead", async () => {
+	const h = await targetedHost();
+	const text = await h.verifyGate();
+	expect(h.order).toEqual(["check", "CombinedReviewer", "check"]);
+	expect(commands(h)).toEqual(["targeted", "full"]);
+	expect(text).toContain("Targeted check pass · Full check pass");
+	expect(text).toContain("Passed: go ahead and push.");
+	expect(h.prompts.CombinedReviewer).toContain("targeted check `true # targeted` already ran");
+});
+
+test("open findings hold the full check back; dismissing them unchanged runs it before go ahead", async () => {
+	const h = await targetedHost();
+	h.reply = finding;
+	const first = await h.verifyGate();
+	expect(commands(h)).toEqual(["targeted"]);
+	expect(first).toContain("Full check not run: it runs once no finding is open");
+	expect(first).not.toContain("go ahead");
+	const second = await h.verifyGate();
+	expect(commands(h)).toEqual(["targeted", "full"]);
+	expect(second).toContain("Targeted check pass (passed on this state in an earlier round) · Full check pass");
+	expect(second).toContain("Passed: go ahead and push.");
+});
+
+test("after a failed full check the fix gets a targeted check and a review before the full check runs again", async () => {
+	const full = await breakable();
+	const h = await targetedHost(full.settings);
+	full.break();
+	const failed = await h.verifyGate();
+	expect(failed).toContain("problems found");
+	expect(failed).toContain("Full check FAIL (exit 1)");
+	expect(failed).not.toContain("Fix or dismiss each reviewer finding");
+	await full.mend();
+	await h.write("a.ts", "3\n");
+	h.commit("fix");
+	h.order.length = 0;
+	expect(await h.verifyGate()).toContain("Passed: go ahead and push.");
+	expect(h.order).toEqual(["check", "CombinedReviewer", "check"]);
+});
+
+test("a failed full check runs again on an unchanged call, counts toward the cap and is never dismissed", async () => {
+	const full = await breakable();
+	const h = await targetedHost(full.settings);
+	full.break();
+	await h.verifyGate();
+	expect(await h.verifyGate()).toContain("round 2: problems found");
+	expect(await h.verifyGate()).toContain("stopping after 3 rounds with failing checks");
+	expect(commands(h).filter((c) => c !== "targeted")).toHaveLength(3);
+	expect(commands(h).filter((c) => c === "targeted")).toHaveLength(1);
+});
+
+test("a failed targeted check launches no reviewer, runs no full check, and runs again on the next call", async () => {
+	const h = await targetedHost({ check: "true # full", targetedCheck: "echo boom; exit 1" });
+	const text = await h.verifyGate();
+	expect(text).toContain("Targeted check FAIL (exit 1)");
+	expect(text).toContain("boom");
+	await h.verifyGate();
+	expect(commands(h)).toEqual(["echo boom; exit 1", "echo boom; exit 1"]);
+	expect(h.spawned).toEqual([]);
+});
+
+test("an invalid targetedCheck gives the full check before the reviewers and a note in the report", async () => {
+	for (const targetedCheck of ["", "  ", 3, ["x"], null]) {
+		const h = await targetedHost({ check: "true # full", targetedCheck });
+		const text = await h.verifyGate();
+		expect(h.order).toEqual(["check", "CombinedReviewer"]);
+		expect(commands(h)).toEqual(["full"]);
+		expect(text).toContain("pibbi.verifyGate.targetedCheck must be a command; running the full check in every round");
+	}
+});
+
+test("the targeted check is read at the branch's fork point: the branch cannot name or change it", async () => {
+	const h = await targetedHost();
+	await h.settings({ check: "true # full", targetedCheck: "true # weaker" });
+	h.commit("weaker");
+	await h.verifyGate();
+	expect(commands(h)).toEqual(["targeted", "full"]);
+	const none = await targetedHost({ check: "true # full" });
+	await none.settings(both);
+	none.commit("name one");
+	await none.verifyGate();
+	expect(commands(none)).toEqual(["full"]);
+});
+
+const fullPassFile = (h: Awaited<ReturnType<typeof gateHost>>) => join(h.dir, ".git", "pibbi-full-pass");
+// The files each targeted check run got.
+const targetedArgs = (h: Awaited<ReturnType<typeof gateHost>>) => h.execs.filter((e) => e.args[1].endsWith("targeted")).map((e) => e.args.slice(3));
+
+test("a new session knows the branch's full pass: the same state gets no check again, a changed one gets both", async () => {
+	const h = await targetedHost();
+	await h.verifyGate();
+	h.restart();
+	await h.newTask();
+	const again = await h.verifyGate();
+	expect(commands(h)).toEqual(["targeted", "full"]);
+	expect(again).toContain("Full check pass (already passed on this exact state)");
+	expect(again).toContain("Passed: go ahead and push.");
+	await h.write("b.ts", "new\n");
+	h.commit("more");
+	await h.verifyGate();
+	expect(commands(h)).toEqual(["targeted", "full", "targeted", "full"]);
+});
+
+for (const [when, config] of [
+	["last", {}],
+	["before the review of a strict branch", { strictPaths: ["a.ts"] }],
+] as const) {
+	test(`a tree that changed during the full check gets no full pass and no go ahead: ${when}`, async () => {
+		const h = await targetedHost({ ...both, ...config, check: "echo late >> a.ts # full" });
+		const text = await h.verifyGate();
+		expect(commands(h).some((c) => c.endsWith("# full"))).toBe(true);
+		expect(existsSync(fullPassFile(h))).toBe(false);
+		expect(text).toContain("the working tree changed during the full check");
+		expect(text).not.toContain("go ahead");
+	});
+}
+
+test("a full check that heavy never started keeps the recorded full pass and sets no debt", async () => {
+	const flag = join(await tempDir("vg-refuse-"), "refuse");
+	const heavy = await fakeHeavy(0, `case "$*" in *"# full"*) if [ -e '${flag}' ]; then exit 1; fi;; esac`);
+	const h = await gateHost(both, {}, heavy.path);
+	h.sh("git", ["checkout", "-qb", "1-x"]);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	await h.verifyGate();
+	const pass = readFileSync(fullPassFile(h), "utf8");
+	writeFileSync(flag, "");
+	await h.write("a.ts", "3\n");
+	h.commit("fix");
+	expect(await h.verifyGate()).toContain("heavy did not start the check");
+	expect(readFileSync(fullPassFile(h), "utf8")).toBe(pass);
+	expect(readFileSync(join(h.dir, ".git", "pibbi-full-owed"), "utf8").trim()).toBe("");
+});
+
+test("the full check runs when git cannot tell what changed since the last full pass", async () => {
+	const h = await fixAfterPass();
+	h.gitFails = (args) => args.includes("--diff-filter=d") && args.includes("--name-only");
+	const text = await h.verifyGate();
+	expect(commands(h)).toEqual(["full"]);
+	expect(text).toContain("git could not read what changed since the last full pass");
+});
+
+test("merging the default branch in after a full pass is not a docs-only fix: the targeted check runs", async () => {
+	const h = await targetedHost();
+	await h.verifyGate();
+	h.gh = openPr;
+	h.execs.length = 0;
+	h.sh("git", ["checkout", "-q", "main"]);
+	await h.write("main.ts", "from main\n");
+	h.commit("main moves");
+	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	h.sh("git", ["checkout", "-q", "1-x"]);
+	h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]);
+	expect(await h.verifyGate()).not.toContain("only docs changed");
+	expect(commands(h)).toEqual(["targeted"]);
+});
+
+test("a docs-only fix after a full pass runs no targeted check; a deletion does, without files", async () => {
+	const h = await targetedHost();
+	await h.write("b.ts", "1\n");
+	h.commit("b");
+	await h.verifyGate();
+	h.gh = openPr;
+	h.execs.length = 0;
+	await h.write("notes.md", "docs\n");
+	h.commit("docs");
+	const text = await h.verifyGate();
+	expect(commands(h)).toEqual([]);
+	expect(text).toContain("only docs changed since the last full pass");
+	expect(text).toContain("left to CI");
+	await h.remove("b.ts");
+	h.commit("drop b");
+	await h.verifyGate();
+	expect(targetedArgs(h)).toEqual([[]]);
+});
+
+test("the targeted check gets the code files changed since the last full pass, without what the default branch brought in", async () => {
+	const h = await targetedHost();
+	await h.write("notes.md", "docs\n");
+	await h.write("b.ts", "new\n");
+	h.commit("piece");
+	await h.verifyGate();
+	expect(targetedArgs(h)).toEqual([["a.ts", "b.ts"]]); // no full pass yet: since the fork point
+	h.sh("git", ["checkout", "-q", "main"]);
+	await h.write("main.ts", "from main\n");
+	h.commit("main moves");
+	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	h.sh("git", ["checkout", "-q", "1-x"]);
+	h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]);
+	await h.write("c.ts", "new\n");
+	await h.remove("b.ts");
+	h.commit("after the pass");
+	await h.verifyGate();
+	expect(targetedArgs(h).at(-1)).toEqual(["c.ts"]);
+});
+
+test("a missing or unreadable full pass counts as none", async () => {
+	const h = await targetedHost();
+	await h.verifyGate();
+	writeFileSync(fullPassFile(h), "1-x\tnot-a-tree\n\0garbage");
+	h.restart();
+	await h.newTask();
+	await h.verifyGate();
+	expect(commands(h)).toEqual(["targeted", "full", "targeted", "full"]);
+	expect(targetedArgs(h).at(-1)).toEqual(["a.ts"]);
+});
+
+test("a full check that fails on a state that had passed drops that pass", async () => {
+	const full = await breakable();
+	const h = await targetedHost(full.settings);
+	h.reply = () => "cut off"; // no verdict: the task keeps its base, so /verify reads the same state again
+	await h.verify("");
+	full.break();
+	await h.verify("");
+	expect(h.messages.at(-1)).toContain("Full check FAIL (exit 1) (/verify)");
+	h.reply = passReply;
+	expect(await h.verifyGate()).not.toContain("go ahead");
+});
+
+test("task_done runs the targeted check on a branch, and the full check on the default branch or a detached HEAD", async () => {
+	const branch = await gateHost(both);
+	branch.sh("git", ["checkout", "-qb", "1-x"]);
+	await branch.write("a.ts", "2\n");
+	await branch.taskDone();
+	expect(commands(branch)).toEqual(["targeted"]);
+	expect(branch.messages.at(-1)).toContain("Targeted check pass · Full check not run: task_done; it runs at ship");
+	for (const leave of [[], ["checkout", "-q", "--detach"]]) {
+		const h = await gateHost(both);
+		if (leave.length) h.sh("git", leave);
+		await h.write("a.ts", "2\n");
+		await h.taskDone();
+		expect(commands(h)).toEqual(["full"]);
+		expect(h.messages.at(-1)).toContain("Full check pass (no ship follows on the default branch or a detached HEAD)");
+	}
+});
+
+test("prove-it-works runs only once the full check has passed, not after a targeted check alone", async () => {
+	const h = await targetedHost({ ...both, proveItWorks: "prove-app" });
+	h.reply = (who) => (who === "general-purpose" ? "VERDICT: PASS" : "- a.ts:1 — nit\nSTRICT: no\nFINDINGS: 1");
+	await h.verifyGate();
+	expect(h.order).toEqual(["check", "CombinedReviewer"]);
+	h.order.length = 0;
+	expect(await h.verifyGate()).toContain("Prove-it-works PASS");
+	expect(h.order).toEqual(["check", "general-purpose"]);
+	const clean = await targetedHost({ ...both, proveItWorks: "prove-app" });
+	clean.reply = (who) => (who === "general-purpose" ? "VERDICT: FAIL" : "STRICT: no\nFINDINGS: NONE");
+	expect(await clean.verifyGate()).toContain("problems found");
+	expect(clean.order).toEqual(["check", "CombinedReviewer", "check", "general-purpose"]);
+	const failed = await targetedHost({ check: "exit 1", targetedCheck: "true # targeted", proveItWorks: "prove-app" });
+	await failed.verifyGate();
+	expect(failed.spawned).toEqual(["CombinedReviewer"]);
+});
+
+test("a tree changed while the reviewers ran gets no full check and no go ahead", async () => {
+	const h = await targetedHost();
+	h.reply = () => {
+		writeFileSync(join(h.dir, "a.ts"), "changed meanwhile\n");
+		return "STRICT: no\nFINDINGS: NONE";
+	};
+	const text = await h.verifyGate();
+	expect(commands(h)).toEqual(["targeted"]);
+	expect(text).toContain("the working tree changed after the snapshot the reviewers read");
+	expect(text).not.toContain("go ahead");
+});
+
+test("a branch with no targeted check runs its full check before the reviewers in every round", async () => {
+	const h = await targetedHost({ check: "true # full" });
+	h.reply = finding;
+	await h.verifyGate();
+	await h.write("a.ts", "3\n");
+	h.commit("fix");
+	h.reply = passReply;
+	const text = await h.verifyGate();
+	expect(h.order).toEqual(["check", "CombinedReviewer", "check", "CombinedReviewer"]);
+	expect(text).toContain("Checks pass");
+});
+
+test("the full pass is recorded for the tree the full check ran on, also after a targeted check that rewrites files", async () => {
+	const h = await targetedHost({ check: "true # full", targetedCheck: "echo 3 > a.ts # targeted" });
+	await h.verifyGate();
+	await h.verifyGate(); // the full check reads the rewrite
+	h.sh("git", ["checkout", "-q", "a.ts"]); // the state before the rewrite, which no full check read
+	h.restart();
+	await h.newTask();
+	expect(await h.verifyGate()).not.toContain("already passed on this exact state");
+	expect(h.execs.filter((e) => e.args[1] === "true # full")).toHaveLength(1);
+});
+
+test("a targeted check that rewrites files gets no full check and no go ahead; the next call reviews the rewrite", async () => {
+	const h = await targetedHost({ check: "true # full", targetedCheck: "echo 3 > a.ts # targeted" });
+	const first = await h.verifyGate();
+	expect(commands(h)).toEqual(["echo 3 > a.ts # targeted"]);
+	expect(first).toContain("the working tree changed after the snapshot the reviewers read");
+	expect(first).not.toContain("go ahead");
+	const second = await h.verifyGate();
+	expect(h.spawned).toEqual(["CombinedReviewer", "CombinedReviewer"]);
+	expect(commands(h).at(-1)).toBe("full");
+	expect(second).toContain("Passed: go ahead and push.");
+});
+
+// The strict group (#616): the full check in every round.
+// On branch `1-x`, with `file` committed there.
+async function branchWith(file: string, settings: object = both, files: Record<string, string> = {}) {
+	const h = await gateHost(settings, files);
+	h.sh("git", ["checkout", "-qb", "1-x"]);
+	await h.write(file, "new\n");
+	h.commit("change");
+	return h;
+}
+
+test("a branch that touches a strict path gets the full check before the reviewers in every round, and the report says why", async () => {
+	const h = await branchWith("deploy/run.sh");
+	h.reply = finding;
+	const first = await h.verifyGate();
+	expect(h.order).toEqual(["check", "CombinedReviewer"]);
+	expect(commands(h)).toEqual(["full"]);
+	expect(first).toContain("Strict branch: `deploy/run.sh` is a strict path");
+	await h.write("b.ts", "fix\n");
+	h.commit("fix");
+	h.reply = passReply;
+	expect(await h.verifyGate()).toContain("Passed: go ahead and push.");
+	expect(h.order).toEqual(["check", "CombinedReviewer", "check", "CombinedReviewer"]);
+	expect(commands(h)).toEqual(["full", "full"]);
+	await h.verifyGate();
+	expect(commands(h)).toEqual(["full", "full"]); // a full pass on the same state is not repeated
+});
+
+test("the strict mark is kept for the branch: a new session knows it, also once the strict path is gone", async () => {
+	const h = await branchWith("deploy/run.sh");
+	await h.verifyGate();
+	await h.remove("deploy/run.sh");
+	await h.write("b.ts", "new\n");
+	h.commit("back out");
+	h.restart();
+	await h.newTask();
+	expect(await h.verifyGate()).toContain("Strict branch: `deploy/run.sh` is a strict path");
+	expect(commands(h)).toEqual(["full", "full"]);
+});
+
+test("a renamed file's old path counts, docs do not, agent prompts do", async () => {
+	const moved = await gateHost(both, { "auth/token.ts": "export const token = 1;\n" });
+	moved.sh("git", ["checkout", "-qb", "1-x"]);
+	moved.sh("git", ["mv", "auth/token.ts", "token.ts"]);
+	moved.commit("rename");
+	await moved.verifyGate();
+	expect(commands(moved)).toEqual(["full"]);
+	const docs = await branchWith("docs/deploy.md");
+	await docs.write("a.ts", "2\n");
+	docs.commit("code");
+	await docs.verifyGate();
+	expect(commands(docs)).toEqual(["targeted", "full"]);
+	const prompt = await branchWith("agents/auth.md");
+	await prompt.verifyGate();
+	expect(commands(prompt)).toEqual(["full"]);
+});
+
+test("a repo adds strict paths, read at the fork point; a branch can neither add nor remove them", async () => {
+	const own = { ...both, strictPaths: ["billing/*", "**/ledger.ts", "src/{pay,refund}?.ts"] };
+	for (const file of ["billing/deep/x.ts", "ledger.ts", "a/b/ledger.ts", "src/pay1.ts", "deploy/x.sh"]) {
+		const h = await branchWith(file, own);
+		await h.verifyGate();
+		expect(commands(h)).toEqual(["full"]);
+	}
+	const removed = await branchWith("billing/x.ts", own);
+	await removed.settings(both);
+	removed.commit("drop strict paths");
+	await removed.verifyGate();
+	expect(commands(removed)).toEqual(["full"]);
+	const added = await branchWith("billing/x.ts");
+	await added.settings(own);
+	added.commit("add strict paths");
+	await added.verifyGate();
+	expect(commands(added)).toEqual(["targeted", "full"]);
+});
+
+test("invalid strictPaths give the full check before the reviewers and a note in the report", async () => {
+	for (const strictPaths of ["billing/*", [3], [""], ["[z-a]"], null]) {
+		const h = await targetedHost({ ...both, strictPaths });
+		const text = await h.verifyGate();
+		expect(h.order).toEqual(["check", "CombinedReviewer"]);
+		expect(commands(h)).toEqual(["full"]);
+		expect(text).toContain("pibbi.verifyGate.strictPaths must be a list of path globs; running the full check in every round");
+	}
+});
+
+test("changed paths that cannot be read make the branch strict", async () => {
+	const h = await targetedHost();
+	h.gitFails = (args) => args.includes("--name-only") && args.includes("--no-renames") && !args.includes("--diff-filter=d");
+	const text = await h.verifyGate();
+	expect(commands(h)).toEqual(["full"]);
+	expect(text).toContain("Strict branch: the changed paths could not be read");
+	const noFork = await gateHost(both);
+	noFork.sh("git", ["checkout", "-qb", "1-x"]);
+	noFork.sh("git", ["update-ref", "-d", "refs/remotes/origin/main"]);
+	await noFork.write("a.ts", "2\n");
+	await noFork.taskDone();
+	expect(commands(noFork)).toEqual(["full"]);
+});
+
+test("task_done runs the full check when the change is strict by path", async () => {
+	const h = await gateHost(both);
+	h.sh("git", ["checkout", "-qb", "1-x"]);
+	await h.write("deploy/run.sh", "new\n");
+	await h.taskDone();
+	expect(commands(h)).toEqual(["full"]);
+	expect(h.messages.at(-1)).toContain("Strict branch: `deploy/run.sh` is a strict path");
+});
+
+// The merge gate's risky list is in bash (ready-gate.sh), the gate's in lib.ts: these hold them together.
+const readyGate = readFileSync(new URL("../skills/pibbi/merge-train/ready-gate.sh", import.meta.url), "utf8");
+const riskyFn = /^risky\(\) \{\n[\s\S]*?^\}$/m.exec(readyGate)![0];
+const risky = (path: string) => spawnSync("bash", ["-c", `${riskyFn}\nrisky "$1"`, "bash", path]).status === 0;
+
+test("the merge gate's risky list is the gate's strict list plus package manifests and lockfiles", () => {
+	const arms = [...riskyFn.matchAll(/^\s+(\S+)\) ;;/gm)].map((m) => m[1]);
+	const manifests = arms.filter((a) => /package\.json|requirements|Directory\.Packages/.test(a));
+	expect(manifests).toHaveLength(3);
+	expect(arms.filter((a) => !manifests.includes(a)).flatMap((a) => a.split("|"))).toEqual(STRICT_GLOBS);
+	for (const path of ["db/migrations/1.sql", "src/Migrations/Init.cs", ".github/workflows/ci.yml", ".gitlab-ci.yml", "deploy/run.sh", "infra/main.bicep", "Dockerfile", "src/auth/login.ts", "src/Secrets.ts", ".env", "app/.env.production", "certs/a.pem"]) {
+		expect([path, risky(path), !!strictPath([path])]).toEqual([path, true, true]);
+	}
+	for (const path of ["package.json", "bun.lock", "go.mod", "App.csproj"]) expect([path, risky(path), !!strictPath([path])]).toEqual([path, true, false]);
+	for (const path of ["a.ts", "extensions/usage.ts", "test/github.test.ts"]) expect([path, risky(path), !!strictPath([path])]).toEqual([path, false, false]);
+});
+
+test("each reviewer is asked whether the change is strict, naming the five kinds", () => {
+	const prompts = reviewPrompts({ root: "/r", base: "a", state: "b", files: ["a.ts"] }, "req", "hist", "note");
+	for (const prompt of Object.values(prompts)) {
+		expect(prompt).toContain("`STRICT: yes` or `STRICT: no`");
+		expect(prompt).toContain("production, databases, login and access, secrets or deletion of data");
+	}
+});
+
+test("a reviewer that says strict, or gives no clear STRICT line, makes the branch strict from then on", async () => {
+	for (const [line, why] of [
+		["STRICT: yes\n", "CombinedReviewer says the change is strict"],
+		["**STRICT:** YES\n", "CombinedReviewer says the change is strict"],
+		["", "CombinedReviewer gave no clear `STRICT:` line"],
+		["STRICT: yes or no\n", "CombinedReviewer gave no clear `STRICT:` line"],
+		["STRICT: no, apart from the database\n", "CombinedReviewer gave no clear `STRICT:` line"],
+	]) {
+		const h = await targetedHost();
+		h.reply = () => `- a.ts:1 — nit\n${line}FINDINGS: 1`;
+		expect(await h.verifyGate()).toContain(`Strict branch: ${why}`);
+		await h.write("a.ts", "3\n");
+		h.commit("fix");
+		h.restart();
+		await h.newTask();
+		h.reply = passReply;
+		h.order.length = 0;
+		expect(await h.verifyGate()).toContain(`Strict branch: ${why}`);
+		expect(h.order).toEqual(["check", "CombinedReviewer"]);
+		expect(commands(h)).toEqual(["targeted", "full"]);
+	}
+});
+
+test("one strict answer among two reviewers is enough", async () => {
+	const h = await targetedHost();
+	await h.write("big.ts", "x\n".repeat(60));
+	h.commit("big");
+	h.reply = (who) => (who === "SpecReviewer" ? "STRICT: yes\nFINDINGS: NONE" : "STRICT: no\nFINDINGS: NONE");
+	expect(await h.verifyGate()).toContain("Strict branch: SpecReviewer says the change is strict");
+	await h.write("a.ts", "3\n");
+	h.commit("fix");
+	await h.verifyGate();
+	expect(commands(h)).toEqual(["targeted", "full", "full"]);
+});
+
+test("a reviewer's strict answer is kept also where no targeted check is named yet", async () => {
+	const h = await targetedHost({ check: "true # full" });
+	h.reply = () => "STRICT: yes\nFINDINGS: NONE";
+	expect(await h.verifyGate()).not.toContain("Strict branch");
+	// the default branch names a targeted check, and the branch brings it in
+	h.sh("git", ["checkout", "-q", "main"]);
+	await h.settings(both);
+	h.commit("name a targeted check");
+	h.sh("git", ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+	h.sh("git", ["checkout", "-q", "1-x"]);
+	h.sh("git", ["-c", "user.email=t@t", "-c", "user.name=t", "merge", "-q", "--no-edit", "main"]);
+	await h.write("a.ts", "3\n");
+	h.commit("fix");
+	h.reply = passReply;
+	h.order.length = 0;
+	expect(await h.verifyGate()).toContain("Strict branch: CombinedReviewer says the change is strict");
+	expect(h.order).toEqual(["check", "CombinedReviewer"]);
+	expect(commands(h)).toEqual(["full", "full"]);
+});
+
+// The REST answer to the gate's PR lookup, as `gh api repos/{owner}/{repo}/pulls` gives it: this repo's open,
+// ready PR with head `1-x` unless `over` says otherwise.
+const pull = (over: { draft?: boolean; from?: string | null; ref?: string } = {}) => ({
+	number: 12,
+	state: "open",
+	draft: over.draft ?? false,
+	head: { ref: over.ref ?? "1-x", repo: over.from === null ? null : { full_name: over.from ?? "o/r" } },
+	base: { repo: { full_name: "o/r" } },
+});
+type Gh = (args: string[]) => { code: number; stdout: string };
+const isLookup = (args: string[]) => args[0] === "api" && args[1].includes("/pulls?");
+const pulls = (...list: object[]): Gh => (args) => (isLookup(args) ? { code: 0, stdout: JSON.stringify(list) } : { code: 1, stdout: "" });
+const openPr = pulls(pull());
+// A branch with a recorded full pass (from a round before the PR was there), then a committed fix.
+async function fixAfterPass(settings: object = both) {
+	const h = await targetedHost(settings);
+	await h.verifyGate();
+	await h.write("a.ts", "3\n");
+	h.commit("fix");
+	h.execs.length = 0;
+	h.order.length = 0;
+	return h;
+}
+
+test("on an open PR that is not a draft, a fix after a full pass gets the targeted check and its review only", async () => {
+	const h = await fixAfterPass();
+	h.gh = openPr;
+	const text = await h.verifyGate();
+	expect(h.order).toEqual(["check", "CombinedReviewer"]);
+	expect(commands(h)).toEqual(["targeted"]);
+	expect(text).toContain("Full check not run: left to CI on the open PR #12");
+	expect(text).toContain("Passed: go ahead and push.");
+	expect(h.ghCalls.filter(isLookup)).toEqual([["api", "repos/{owner}/{repo}/pulls?state=open&head={owner}:1-x"]]);
+});
+
+test("no PR, a draft, a fork's branch or a lookup that fails or answers unclearly gives the full check", async () => {
+	const lookups: [string, Gh][] = [
+		["no PR", pulls()],
+		["a draft", pulls(pull({ draft: true }))],
+		["a draft beside a ready one", pulls(pull(), pull({ draft: true }))],
+		["a fork's branch of the same name", pulls(pull({ from: "someone/r" }))],
+		["a deleted fork", pulls(pull({ from: null }))],
+		["another branch", pulls(pull({ ref: "other" }))],
+		["gh fails", () => ({ code: 1, stdout: JSON.stringify([pull()]) })],
+		["no JSON", () => ({ code: 0, stdout: "<html>" })],
+		["not a list", () => ({ code: 0, stdout: '{"message":"Not Found"}' })],
+		["an entry that is not a PR", pulls({})],
+	];
+	for (const [name, gh] of lookups) {
+		const h = await fixAfterPass();
+		h.gh = gh;
+		const text = await h.verifyGate();
+		expect({ name, commands: commands(h) }).toEqual({ name, commands: ["targeted", "full"] });
+		expect(text).not.toContain("left to CI");
+	}
+});
+
+test("without a recorded full pass an open PR shortens nothing", async () => {
+	const h = await targetedHost();
+	h.gh = openPr;
+	expect(await h.verifyGate()).toContain("Passed: go ahead and push.");
+	expect(commands(h)).toEqual(["targeted", "full"]);
+});
+
+test("the PR is looked up after the reviewers: one turned draft during the round gets the full check", async () => {
+	const h = await fixAfterPass();
+	h.gh = openPr;
+	h.reply = () => {
+		h.gh = pulls(pull({ draft: true }));
+		return "STRICT: no\nFINDINGS: NONE";
+	};
+	await h.verifyGate();
+	expect(commands(h)).toEqual(["targeted", "full"]);
+});
+
+test("a PR made a draft after a go ahead that left the full check to CI gets the full check on the same state", async () => {
+	const h = await fixAfterPass();
+	h.gh = openPr;
+	await h.verifyGate();
+	h.gh = pulls(pull({ draft: true }));
+	expect(await h.verifyGate()).toContain("Full check pass");
+	expect(commands(h)).toEqual(["targeted", "full"]);
+});
+
+test("on an open PR, findings and a missing verdict still hold back the go ahead", async () => {
+	const h = await fixAfterPass();
+	h.gh = openPr;
+	h.reply = finding;
+	const open = await h.verifyGate();
+	expect(open).not.toContain("go ahead");
+	expect(open).toContain("Full check not run: it runs once no finding is open");
+	expect(await h.verifyGate()).toContain("Passed: go ahead and push."); // dismissed
+	expect(commands(h)).toEqual(["targeted"]);
+
+	const silent = await fixAfterPass();
+	silent.gh = openPr;
+	silent.reply = () => "cut off";
+	const text = await silent.verifyGate();
+	expect(text).toContain("not verified");
+	expect(text).not.toContain("go ahead");
+});
+
+test("a targeted check that rewrote files on an open PR is not left to CI", async () => {
+	const h = await fixAfterPass({ check: "true # full", targetedCheck: "echo 9 >> a.ts # targeted" });
+	h.gh = openPr;
+	expect(await h.verifyGate()).not.toContain("left to CI");
+});
+
+test("a full check that failed since the last full pass runs again on an open PR, unchanged or fixed, in a new session too", async () => {
+	const full = await breakable();
+	const h = await fixAfterPass(full.settings);
+	full.break();
+	await h.verifyGate(); // no PR found: the full check runs, and fails
+	h.gh = openPr;
+	h.restart();
+	await h.newTask();
+	const again = await h.verifyGate();
+	expect(again).toContain("Full check FAIL (exit 1)");
+	expect(again).not.toContain("go ahead");
+	await full.mend();
+	await h.write("a.ts", "4\n");
+	h.commit("fix the full check");
+	expect(await h.verifyGate()).toContain("Full check pass");
+	// that pass clears it
+	await h.write("a.ts", "5\n");
+	h.commit("another fix");
+	expect(await h.verifyGate()).toContain("left to CI");
+});
+
+test("a prove-it-works FAIL is not left to CI: its fix gets the full check and is proven again", async () => {
+	const h = await fixAfterPass({ ...both, proveItWorks: "prove-app" });
+	h.reply = (type) => (type === "general-purpose" ? "VERDICT: FAIL" : "STRICT: no\nFINDINGS: NONE");
+	await h.verifyGate(); // no PR found: full check and proof, which fails
+	h.gh = openPr;
+	h.reply = (type) => (type === "general-purpose" ? "VERDICT: PASS" : "STRICT: no\nFINDINGS: NONE");
+	await h.write("a.ts", "4\n");
+	h.commit("fix the proof");
+	h.order.length = 0;
+	expect(await h.verifyGate()).toContain("Passed: go ahead and push.");
+	expect(h.order).toEqual(["check", "CombinedReviewer", "check", "general-purpose"]);
+});
+
+test("a passed /verify does not pay for a failed proof: the next ship proves it again", async () => {
+	const h = await fixAfterPass({ ...both, proveItWorks: "prove-app" });
+	h.reply = (type) => (type === "general-purpose" ? "VERDICT: FAIL" : "STRICT: no\nFINDINGS: NONE");
+	await h.verifyGate();
+	h.gh = openPr;
+	h.reply = (type) => (type === "general-purpose" ? "VERDICT: PASS" : "STRICT: no\nFINDINGS: NONE");
+	await h.write("a.ts", "4\n");
+	h.commit("fix the proof");
+	await h.verify("");
+	await h.write("a.ts", "5\n");
+	h.commit("another edit");
+	h.order.length = 0;
+	expect(await h.verifyGate()).not.toContain("left to CI");
+	expect(h.order).toContain("general-purpose");
+});
+
+// Where the strict group (#616) and the open-PR shortcut (#617) meet.
+// An open ready PR, keeping each PR lookup in `lookups`.
+const watched = (lookups: string[][]): Gh => (args) => {
+	if (isLookup(args)) lookups.push(args);
+	return openPr(args);
+};
+
+test("a branch strict by path gets the full check before the reviewers, also with an open PR and a recorded full pass", async () => {
+	const h = await fixAfterPass();
+	await h.write("deploy/run.sh", "new\n");
+	h.commit("deploy");
+	const lookups: string[][] = [];
+	h.gh = watched(lookups);
+	const text = await h.verifyGate();
+	expect(h.order).toEqual(["check", "CombinedReviewer"]);
+	expect(commands(h)).toEqual(["full"]);
+	expect(text).toContain("Strict branch: `deploy/run.sh` is a strict path");
+	expect(text).not.toContain("left to CI");
+	expect(lookups).toEqual([]);
+});
+
+test("a reviewer that says strict, or gives no clear STRICT line, stops the open-PR shortcut in that same round", async () => {
+	for (const line of ["STRICT: yes\n", "", "STRICT: maybe\n"]) {
+		const h = await fixAfterPass();
+		const lookups: string[][] = [];
+		h.gh = watched(lookups);
+		h.reply = () => `${line}FINDINGS: NONE`;
+		const text = await h.verifyGate();
+		expect(h.order).toEqual(["check", "CombinedReviewer", "check"]);
+		expect(commands(h)).toEqual(["targeted", "full"]);
+		expect(text).toContain("Strict branch: CombinedReviewer");
+		expect(text).toContain("Full check pass (no finding is open)");
+		expect(text).not.toContain("left to CI");
+		expect(lookups).toEqual([]);
+	}
+});
+
+test("an invalid strictPaths never reaches the open-PR shortcut", async () => {
+	const h = await fixAfterPass({ ...both, strictPaths: "billing/*" });
+	const lookups: string[][] = [];
+	h.gh = watched(lookups);
+	const text = await h.verifyGate();
+	expect(h.order).toEqual(["check", "CombinedReviewer"]);
+	expect(commands(h)).toEqual(["full"]);
+	expect(text).toContain("pibbi.verifyGate.strictPaths must be a list of path globs");
+	expect(text).not.toContain("left to CI");
+	expect(lookups).toEqual([]);
 });

@@ -10,7 +10,8 @@ import (
 	"strings"
 )
 
-// jobsMax is how many jobs the card lists; the rest count as "+n more".
+// jobsMax is how many jobs the card lists; the rest show as
+// "+n more" with their sizes.
 const jobsMax = 6
 
 type roomUse struct {
@@ -61,7 +62,11 @@ func jobLines(jobs []heavyJob) []string {
 		out = append(out, st.Render(fmt.Sprintf("%s %-3s", mark, clean1(j.Size)))+" "+clean1(strings.Join(what, " ")))
 	}
 	if n := len(jobs) - jobsMax; n > 0 {
-		out = append(out, dim.Render(fmt.Sprintf("+%d more", n)))
+		var sizes []string
+		for _, j := range jobs[jobsMax:] {
+			sizes = append(sizes, clean1(j.Size))
+		}
+		out = append(out, dim.Render(fmt.Sprintf("+%d more: %s", n, strings.Join(sizes, " "))))
 	}
 	return out
 }

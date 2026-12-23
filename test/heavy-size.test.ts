@@ -113,7 +113,7 @@ test("timeout, bash -c, env and the verify gate's wrapping are looked through", 
 	const gate = (check: string) => ["bash", "-c", 'echo >&3; exec bash -c "$@" 3>&-', "bash", check, "check"];
 	const runs = [{ cmd: gate("bun run typecheck && bun run check:diff"), mem: 3 }, { cmd: "bun run check:diff", mem: 7 }];
 	const both = "bun run typecheck && bun run check:diff";
-	for (const cmd of [["bash", "-c", both], ["timeout", "-k", "5", "900", "bash", "-lc", both], ["env", "CI=1", "nice", "-n", "5", "bash", "-c", both], gate(both)])
+	for (const cmd of [["bash", "-c", both], ["timeout", "-k", "5", "900", "bash", "-lc", both], ["bash", "-euo", "pipefail", "-c", both], ["bash", "-eoc", "pipefail", both], ["env", "CI=1", "nice", "-n", "5", "bash", "-c", both], gate(both)])
 		assert.equal(size(runs, cmd), "M command", cmd.join(" "));
 	assert.equal(size(runs, "timeout 400 taskset -c 0-4 bun run check:diff"), "L command");
 	assert.equal(size([{ cmd: job, mem: 3 }], ["bash", "-c", `${job}`, "_"]), "M command");
