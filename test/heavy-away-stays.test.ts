@@ -225,6 +225,8 @@ test("no room there for the install: it waits, and runs once there is", async (t
 	write(join(m.there, "full"), "");
 	const sent = m.send();
 	await sent.until(() => m.log("heavy.log").includes("cmd=npm"));
+	// Without a size it would count as L, and never fit where only the job's own size does.
+	assert.match(m.log("heavy.log"), /size=S.*cmd=npm/);
 	await new Promise((resolve) => setTimeout(resolve, 500));
 	assert.equal(sent.messages.length, 0, sent.messages.join(" | "));
 	rmSync(join(m.there, "full"));

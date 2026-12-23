@@ -366,7 +366,7 @@ export async function serve(): Promise<void> {
 				if (hash && !(existsSync(stamp) && readFileSync(stamp, "utf8") === hash)) {
 					rmSync(stamp, { force: true });
 					let said = "";
-					const ran = await heavy(entry.install, { tree: path, cwd: path, env, signal, output: (_, chunk) => (said = (said + chunk).slice(-2000)) });
+					const ran = await heavy(entry.install, { tree: path, size: job.size, cwd: path, env, signal, output: (_, chunk) => (said = (said + chunk).slice(-2000)) });
 					stopped = !signal.aborted || ran.stopped;
 					if (signal.aborted) break;
 					if (ran.full) {
