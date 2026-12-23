@@ -25,7 +25,7 @@
 #     `parked` holds it, its issue cannot be read, or, with no spec PR, its issue is on-hold or has an open blocker.
 #   - Then new work, all of it that has a slot: `slots.ts order` says what may start and in which order (Priority,
 #     blockers, on-hold, locks, pause and hold-spec lines, the limit on unfinished specs: its rules, none here). Of that,
-#     each approved issue with no session, adopted entry or agent spec<n>-owner and no `spec/<n>-…` PR merged since the
+#     each approved issue with no session or agent spec<n>-owner (a started one: no adopted entry either) and no `spec/<n>-…` PR merged since the
 #     approval starts while an agent
 #     slot is free, the round's own starts counted. A spec (it has open tickets; they are never started themselves) also
 #     takes a spec slot (`slots.ts claim spec`, given back when the start fails); a ticket of its own takes none.
