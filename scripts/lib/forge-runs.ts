@@ -18,10 +18,10 @@ function workflowNames(api: Api, repo: string): (run: any) => string {
 	};
 }
 
-/** Every run, newest first. */
-function* runs(api: Api, repo: string, query: string): Generator<any> {
+/** Every item of an Actions list, which comes under `key`, page by page. */
+function* paged(api: Api, path: string, key: string): Generator<any> {
 	for (let page = 1; ; page++) {
-		const found: any[] = api.request("GET", `/repos/${repo}/actions/runs?${query}limit=50&page=${page}`).workflow_runs ?? [];
+		const found: any[] = api.request("GET", `${path}limit=50&page=${page}`)[key] ?? [];
 		if (!found.length) return;
 		yield* found;
 	}
@@ -82,7 +82,7 @@ function list({ api, repo, options }: Call): void {
 	const query = commit === undefined ? "" : `head_sha=${encodeURIComponent(commit)}&`;
 	// Gitea's own branch filter leaves out the runs a pull request started.
 	const matches = (run: any) => branch === undefined || branchOf(run) === branch;
-	const found = take(runs(api, repo, query), { limit: options.limit ?? 20 }, matches).map(shaped);
+	const found = take(paged(api, `/repos/${repo}/actions/runs?${query}`, "workflow_runs"), { limit: options.limit ?? 20 }, matches).map(shaped);
 	if (commit !== undefined) found.push(...statusOnly(api, repo, commit));
 	if (json(found, fields(FIELDS), options)) return;
 	for (const r of found) console.log([r.status, r.conclusion, r.title, r.workflowName, r.branch, r.event, r.databaseId].join("\t"));
@@ -95,7 +95,7 @@ function find({ api, repo, args: [id] }: Call, command: string): any {
 	return api.request("GET", `/repos/${repo}/actions/runs/${id}`);
 }
 
-const jobs = (api: Api, repo: string, run: any): any[] => api.request("GET", `/repos/${repo}/actions/runs/${run.id}/jobs?limit=100`).jobs ?? [];
+const jobs = (api: Api, repo: string, run: any): any[] => [...paged(api, `/repos/${repo}/actions/runs/${run.id}/jobs?`, "jobs")];
 
 /** The whole log of each failed job: Gitea's is not cut into steps. */
 function failedLog({ api, repo }: Call, run: any): void {

@@ -115,8 +115,13 @@ export const issueCommands: Record<string, Command> = {
 				labels: ids,
 				assignees: me(api, values(options.assignee)),
 			});
-			links.link(issue);
+			// The issue exists from here on: its URL is said whatever becomes of its links.
 			console.log(issue.html_url);
+			try {
+				links.link(issue);
+			} catch (error) {
+				throw new Error(`#${issue.number} was created, but not linked: ${(error as Error).message}`);
+			}
 		},
 	},
 	"issue view": {
