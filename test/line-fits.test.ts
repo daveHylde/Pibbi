@@ -16,6 +16,7 @@ const ROOM = { cores: 16, memoryGb: 32, small: { cores: 4, memoryGb: 4 } };
 const dir = mkdtempSync(join(tmpdir(), "line-fits-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
 let n = 0;
+// Waiters ask from `dir`: from a spec's checkout, the line would read its order from GitHub in the background.
 
 function setup(extra: Record<string, unknown> = { room: ROOM }) {
 	const home = join(dir, String(++n));
@@ -67,7 +68,7 @@ test("beside running jobs a job fits while the room holds it", async (t) => {
 
 test("the waiters in line come first", (t) => {
 	const { env } = setup();
-	ask({ kind: "heavy", pid: sleeper(t), id: "heavy", held: 0, size: "L", command: "x" }, env);
+	ask({ kind: "heavy", pid: sleeper(t), id: "heavy", held: 0, size: "L", command: "x", cwd: dir }, env);
 	assert.equal(fits(env, "L"), "no", "the waiter's 8 and our 8 do not both fit");
 	assert.equal(fits(env, "S"), "yes");
 });
@@ -85,7 +86,7 @@ test("without a room: fewer jobs than slots and nobody waiting", async (t) => {
 	await hold(t, heavy, 1, "M", 4, 4);
 	assert.equal(fits(env, "L"), "yes");
 	const waiter = setup({});
-	ask({ kind: "heavy", pid: sleeper(t), id: "heavy", held: 2 }, waiter.env);
+	ask({ kind: "heavy", pid: sleeper(t), id: "heavy", held: 2, cwd: dir }, waiter.env);
 	assert.equal(fits(waiter.env, "S"), "no");
 	await hold(t, heavy, 2, "M", 4, 4);
 	assert.equal(fits(env, "S"), "no");
