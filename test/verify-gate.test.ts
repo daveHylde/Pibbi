@@ -2127,7 +2127,7 @@ test("mode full makes /verify run Standards + Spec; task_done reviews in no mode
 	expect(on.order).toEqual(["check"]);
 });
 
-test("a failing check launches no reviewer, posts its output to main, and cannot be dismissed", async () => {
+test("a failing check launches no reviewer, posts its output to main, and cannot be dismissed: an unchanged task_done runs it again, up to the cap", async () => {
 	const h = await gateHost({ check: "echo boom-output; exit 1" });
 	await h.write("a.ts", "2\n");
 	await h.taskDone();
@@ -2136,10 +2136,78 @@ test("a failing check launches no reviewer, posts its output to main, and cannot
 	expect(h.messages.at(-1)).toContain("boom-output");
 	expect(h.messages.at(-1)).not.toContain("full output"); // short output stays whole, no log file
 	expect(h.messages.at(-1)).toContain("Fix");
-	await h.taskDone(); // unchanged: an attempt to dismiss
+	expect(h.messages.at(-1)).toContain("outside the branch (a flaky test, a loaded machine)");
+	await h.taskDone(); // unchanged: runs again, dismisses nothing
+	expect(h.execs.length).toBe(2);
+	expect(h.messages.at(-1)).toContain("round 2: problems found");
+	await h.taskDone();
+	expect(h.execs.length).toBe(3);
+	expect(h.messages.at(-1)).toContain("round 3: problems found — stopping after 3 rounds with failing checks; over to you");
 	expect(h.spawned).toEqual([]);
-	expect(h.messages.at(-1)).toContain("NOT VERIFIED");
-	expect(h.messages.at(-1)).toContain("checks still fail");
+});
+
+// A check that fails until the file `pass` exists, outside the repo: a failure that is not the branch's.
+const flaky = async () => {
+	const pass = join(await tempDir("vg-flaky-"), "pass");
+	return { settings: { check: `test -f ${pass} || { echo flaky-output; exit 1; }` }, recover: () => writeFileSync(pass, "") };
+};
+
+test("an unchanged verify_gate after a failed check runs the check again, and once it passes launches the reviewers", async () => {
+	const { settings, recover } = await flaky();
+	const h = await gateHost(settings);
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).toContain("round 1: problems found");
+	recover();
+	expect(await h.verifyGate()).toContain("round 2: passed");
+	expect(h.order).toEqual(["check", "check", "CombinedReviewer"]);
+});
+
+test("an unchanged verify_gate that keeps failing stops at the 3-round cap", async () => {
+	const h = await gateHost({ check: "exit 1" });
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	await h.verifyGate();
+	expect(await h.verifyGate()).toContain("round 2: problems found");
+	expect(await h.verifyGate()).toContain("round 3: problems found — stopping after 3 rounds with failing checks; do not push or merge");
+	expect(h.execs.length).toBe(3);
+	expect(h.spawned).toEqual([]);
+});
+
+test("an unchanged task_done after a failed check runs the check again, and passing it passes", async () => {
+	const { settings, recover } = await flaky();
+	const h = await gateHost(settings);
+	await h.write("a.ts", "2\n");
+	await h.taskDone();
+	recover();
+	await h.taskDone();
+	expect(h.execs.length).toBe(2);
+	expect(h.messages.at(-1)).toContain("round 2: passed");
+});
+
+test("after a failed check whose changes were reverted nothing runs, and the gate says the failure is the last run's", async () => {
+	const h = await gateHost({ check: "exit 1" });
+	await h.write("a.ts", "2\n");
+	await h.taskDone();
+	await h.write("a.ts", "1\n");
+	await h.taskDone();
+	expect(h.messages.at(-1)).toContain("task closed NOT VERIFIED");
+	expect(h.messages.at(-1)).toContain("have not passed since; this call got no new result there, so that is the last run's");
+	await h.write("a.ts", "2\n");
+	await h.verifyGate();
+	await h.write("a.ts", "1\n");
+	const reverted = await h.verifyGate();
+	expect(reverted).toContain("have not passed since");
+	expect(reverted).toContain("Do not push or merge");
+	expect(h.execs.length).toBe(2);
+});
+
+test("a findings-only round says nothing about running a failure again", async () => {
+	const h = await gateHost(passing);
+	h.reply = () => "- a.ts:1 — nit\nFINDINGS: 1";
+	await h.write("a.ts", "2\n");
+	h.commit("change");
+	expect(await h.verifyGate()).not.toContain("flaky");
 });
 
 test("a failing check from verify_gate returns its output and launches no reviewer", async () => {
@@ -2505,7 +2573,7 @@ test("a failing check runs no prove-it-works stage", async () => {
 	expect(h.spawned).toEqual([]);
 });
 
-test("prove-it-works FAIL counts as a failing check: its evidence goes back, and calling verify_gate unchanged stays blocked", async () => {
+test("prove-it-works FAIL counts as a failing check: its evidence goes back, and calling verify_gate unchanged proves it again", async () => {
 	const h = await gateHost(proving);
 	h.reply = proved("VERDICT: FAIL");
 	await h.write("a.ts", "2\n");
@@ -2516,10 +2584,12 @@ test("prove-it-works FAIL counts as a failing check: its evidence goes back, and
 	expect(text).toContain("Screenshot: /tmp/shot.png");
 	expect(text).toContain("call verify_gate again");
 	expect(text).toContain("cannot be dismissed");
-	const again = await h.verifyGate(); // unchanged: an attempt to dismiss
-	expect(again).toContain("NOT VERIFIED");
-	expect(again).toContain("Do not push or merge");
-	expect(h.spawned.filter((t) => t === PROVER).length).toBe(1);
+	const again = await h.verifyGate(); // unchanged: dismisses nothing
+	expect(again).toContain("round 2: problems found");
+	h.reply = proved("VERDICT: PASS");
+	expect(await h.verifyGate()).toContain("round 3: passed");
+	expect(h.spawned.filter((t) => t === PROVER).length).toBe(3);
+	expect(h.spawned.filter((t) => t === "CombinedReviewer").length).toBe(1); // the review round is spent
 });
 
 test("prove-it-works FAIL loops back like a check until it passes; the passing round re-proves", async () => {
@@ -3045,6 +3115,7 @@ for (const [ending, breakIt] of [
 		async (h: Awaited<ReturnType<typeof gateHost>>) => {
 			await h.write("a.ts", "bad\n");
 			await h.taskDone();
+			await h.write("a.ts", "1\n"); // reverted: nothing to run the check on
 			await h.verify("");
 			expect(h.messages.at(-1)).toContain("task closed NOT VERIFIED");
 		},
@@ -3091,7 +3162,8 @@ test("a task ending with a verdict owed keeps the base but reads the check again
 	await h.taskDone(); // the check captured for this task still runs
 	expect(h.messages.at(-1)).toContain("problems found");
 	await h.verify("");
-	expect(h.messages.at(-1)).toContain("task closed NOT VERIFIED");
+	await h.verify(""); // the old check again, to the cap
+	expect(h.messages.at(-1)).toContain("stopping after 3 rounds");
 	await h.newTask();
 	h.reply = () => "FINDINGS: NONE";
 	const spawns = h.spawned.length;
@@ -3123,13 +3195,33 @@ test("a passed /verify round that launches no reviewer clears an owed verdict, s
 	expect(reviewedDiff(h, "CombinedReviewer")[0]).toBe(reviewedTree);
 });
 
-test("a round that passes one repo while another's check still fails closes the task not verified", async () => {
+test("a failed repo is run again when another repo's round comes: its failure fails that round, and passing it passes", async () => {
 	const h = await gateHost(passing);
-	const other = await otherRepo(h, { check: "false" });
+	const { settings, recover } = await flaky();
+	const other = await otherRepo(h, settings);
 	await h.write("a.ts", "2\n");
 	await other.write("b.ts", "2\n");
 	await h.taskDone();
 	await h.write("a.ts", "3\n"); // the other repo is left as it failed
 	await h.taskDone();
-	expect(h.messages.at(-1)).toContain("task closed NOT VERIFIED — the checks still fail in");
+	expect(h.execs.length).toBe(4);
+	expect(h.messages.at(-1)).toContain("round 2: problems found");
+	expect(h.messages.at(-1)).toContain("flaky-output");
+	recover();
+	await h.write("a.ts", "4\n");
+	await h.taskDone();
+	expect(h.execs.length).toBe(6);
+	expect(h.messages.at(-1)).toContain("round 3: passed");
+});
+
+test("a round that passes one repo while another's failed changes were reverted closes the task not verified", async () => {
+	const h = await gateHost(passing);
+	const other = await otherRepo(h, { check: "false" });
+	await h.write("a.ts", "2\n");
+	await other.write("b.ts", "2\n");
+	await h.taskDone();
+	await h.write("a.ts", "3\n");
+	await other.write("b.ts", "1\n");
+	await h.taskDone();
+	expect(h.messages.at(-1)).toContain("task closed NOT VERIFIED — the checks failed in");
 });
