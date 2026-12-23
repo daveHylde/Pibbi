@@ -454,7 +454,7 @@ propose() { # in round, on its ses, live, prs, dec, records, board and recent: o
   name=spec$n-owner
   label=$(jq -r '.number as $n | ([.title | splits("\\s+") | select(. != "")][:3] | join(" ")) as $short
     | if $short == "" then "#\($n)" else "#\($n) \($short)" end' <<<"$item")
-  opened=$(date -u +%FT%T.%3NZ)
+  opened=$(node -p 'new Date().toISOString()')
   jq -nc --arg at "$opened" --argjson n "$n" '{opened: $at, issue: $n, starting: true}' >"$file" || return 0
   if ! start "$name" "$ws" "$label" "$(proposal_kickoff "$n" "$name")" "to propose #$n"; then
     if [ -n "$last" ]; then printf '%s\n' "$last" >"$file"; else rm -f "$file"; fi
