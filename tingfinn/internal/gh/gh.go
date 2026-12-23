@@ -329,6 +329,52 @@ func (c *Client) OpenPRs(ctx context.Context) ([]OpenPR, []time.Time, error) {
 	return out, merged, err
 }
 
+const landedQuery = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){issueOrPullRequest(number:$n){` +
+	`... on Issue{issueState:state closedByPullRequestsReferences(first:20,includeClosedPrs:true){nodes{state}}} ` +
+	`... on PullRequest{prState:state}}}}`
+
+// Landed reports whether issue n is closed or a PR that closes it is merged; n
+// may be a PR, then whether it is merged.
+func (c *Client) Landed(ctx context.Context, n int) (bool, error) {
+	done, _, err := c.landedOrDropped(ctx, n)
+	return done, err
+}
+
+// Finished is Landed, or n is a PR closed without merging.
+func (c *Client) Finished(ctx context.Context, n int) (bool, error) {
+	done, dropped, err := c.landedOrDropped(ctx, n)
+	return done || dropped, err
+}
+
+// landedOrDropped is Landed, and whether n is a PR closed without merging.
+func (c *Client) landedOrDropped(ctx context.Context, n int) (done, dropped bool, err error) {
+	var data struct {
+		Repository struct {
+			Item *struct {
+				IssueState string `json:"issueState"`
+				PRState    string `json:"prState"`
+				ClosedBy   struct {
+					Nodes []struct {
+						State string `json:"state"`
+					} `json:"nodes"`
+				} `json:"closedByPullRequestsReferences"`
+			} `json:"issueOrPullRequest"`
+		} `json:"repository"`
+	}
+	if err := c.graphQL(ctx, landedQuery, &data, "-F", "n="+strconv.Itoa(n)); err != nil {
+		return false, false, err
+	}
+	i := data.Repository.Item
+	if i == nil {
+		return false, false, nil
+	}
+	done = i.IssueState == "CLOSED" || i.PRState == "MERGED"
+	for _, p := range i.ClosedBy.Nodes {
+		done = done || p.State == "MERGED"
+	}
+	return done, i.PRState == "CLOSED", nil
+}
+
 // needsHuman says which of the issues with these ids are labelled needs-human.
 func (c *Client) needsHuman(ctx context.Context, ids []string) (map[string]bool, error) {
 	flagged := map[string]bool{}

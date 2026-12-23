@@ -736,7 +736,7 @@ func TestDashMessageInboxes(t *testing.T) {
 	}
 }
 
-// A PR nobody on the board files holds is dangling, in red; one a kid,
+// A PR nobody on the board files holds needs an owner, in red; one a kid,
 // the owners map, a waiting item or the train holds names its owner.
 func TestDashDanglingPRs(t *testing.T) {
 	m, _, _ := overviewTest(t)
@@ -773,14 +773,14 @@ func TestDashDanglingPRs(t *testing.T) {
 	}
 	m.ov.doc = nil
 	m.ovRebuild()
-	if s := screenText(m); strings.Contains(s, "dangling") {
-		t.Errorf("dangling without the board files:\n%s", s)
+	if s := screenText(m); strings.Contains(s, "needs an owner") {
+		t.Errorf("an owner asked for without the board files:\n%s", s)
 	}
 }
 
 // Communication follows the org chart: no key messages a worker session
 // directly, so there is no m.
-// A spec session herr-nilsson started is on the board as a kid, so it never dangles.
+// A spec session herr-nilsson started is on the board as a kid, so it never needs an owner.
 func TestDashSpecSessionRow(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	if s := screenText(m); !strings.Contains(s, "? Search        —  no tab  grill-search · spec: Search") {
@@ -879,7 +879,7 @@ func TestSnapshot(t *testing.T) {
 	s := m2.Snapshot()
 	for _, want := range []string{"# tingfinn · o/r · herr-nilsson-r", "## Waiting on you", "1. approve the schema · urgency not set · tab [2] kid-a · task #5 · unblocks kid-a on #5 · waited", "from mail: kid-a 2020-01-01 schema question",
 		"## Upcoming · 1", "· wizard: stripe keys  ← kid-a PR #43 merged",
-		"## Current activity", "● [2] kid-a · working", "## Open PRs", "! #44 Orphan (carl) · dangling: no owner, ready",
+		"## Current activity", "● [2] kid-a · working", "## Open PRs", "! #44 Orphan (carl) · needs an owner, ready",
 		"## Merge train", "1. #42 Add feature", "## Needs triage", "#9 Untriaged thing",
 		// What the screen leaves out, agents still read here.
 		"merge mode: safe-only (set 2026-12-18)", "● [2] kid-a · working · #5 Overview tab · working · PR #43", "build it → next: write tests",

@@ -2,8 +2,9 @@
  * Import this in a test that starts processes or writes temp files. It cuts this process's environment, which every
  * child inherits, down to an allowlist, so no key of the developer's session can end up in a file; and it keeps the
  * temp directories under one 0700 root that is removed when the process exits or is signalled (SIGKILL excepted).
+ * What the test left running in the background is killed first (Linux), so that it cannot bring the root back.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -15,5 +16,21 @@ process.env.HOME = ROOT;
 
 export const tmpDir = (prefix: string) => mkdtempSync(join(ROOT, prefix));
 
-process.on("exit", () => rmSync(ROOT, { recursive: true, force: true, maxRetries: 5 }));
+/** Every other process that was given a path under ROOT, as its HOME or in another variable. */
+function stop(): void {
+	let pids: string[] = [];
+	try {
+		pids = readdirSync("/proc").filter((p) => /^\d+$/.test(p) && Number(p) !== process.pid);
+	} catch {} // coverage-ignore: no /proc (macOS)
+	for (const pid of pids) {
+		try {
+			if (readFileSync(`/proc/${pid}/environ`, "utf8").includes(`=${ROOT}`)) process.kill(Number(pid), "SIGKILL");
+		} catch {} // gone meanwhile, or another user's
+	}
+}
+
+process.on("exit", () => {
+	stop();
+	rmSync(ROOT, { recursive: true, force: true, maxRetries: 5 });
+});
 for (const [signal, code] of [["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]] as const) process.on(signal, () => process.exit(code));

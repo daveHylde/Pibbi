@@ -385,8 +385,9 @@ test("herr-nilsson acts on tingfinn's tab and session problems: asks the user on
 	assert.match(HN("mail"), /`unaccounted tab "<label>"…`: a `research-<slug>` you started → add it to `adopted`; a `grill-<slug>` → nothing to do, the dispatcher lists it\. Otherwise ask once \(Questions no session owns\): adopt it, or mark it theirs\. Theirs → add its label to `yours` \(`yours add`\)/);
 	assert.match(HN("mail"), /`idle <name> …`: with a PR open, mail it an `instruction:` to take the PR's next step \(its state is in the mail\)\. Without one, mail it what it does next, as an `instruction:`, or add what it waits on to `waiting` when the user can act on it now, else to `upcoming`/);
 	assert.match(HN("mail"), /`tab "<label>" waits on the user …`: a `you:` tab or a blocked agent no `waiting` row names → add it to `waiting`/);
-	assert.match(HN("mail"), /`agent gone from tab …`: restart its work or, when it is finished, close the tab/);
-	assert.match(HN("mail"), /`finished <name> …`: close its tab \(`herdr tab close <tab>`\) once its work is merged or dropped/);
+	assert.match(HN("mail"), /`agent gone from tab …`: restart its work or, when it is finished, close its row \(SKILL\.md, Rows by number\)/);
+	assert.match(HN("mail"), /`finished <name> …`: once its work is merged, close its row \(SKILL\.md, Rows by number\); work the user dropped, or a tab with no row, `close` refuses: `herdr tab close <tab>`/);
+	assert.doesNotMatch(HN("mail"), /finished, close the tab \(`herdr tab close/);
 	assert.match(HN("mail"), /`stopped <name> …: on the error "<error>"`: mail it an `instruction:` to carry on/);
 	assert.match(HN("mail"), /`stuck <name> …`: working with no progress/);
 	assert.match(HN("mail"), /`undecided <name> …: "<question>"`: answer its `decide q<n>:` now/);

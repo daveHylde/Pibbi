@@ -385,7 +385,8 @@ because v1.3.2 predates skills Pibbi already shipped (`perfect-docs`,
 
 Five patches change his files. One for wizard mode (`extensions/wizard/`, which replaces his generated scripts):
 
-- `skills/engineering/wizard/`: `SKILL.md` and `openai.yaml` rewritten for wizard mode, `template.sh` deleted.
+- `skills/engineering/wizard/`: `SKILL.md` and `openai.yaml` rewritten for wizard mode, `template.sh` deleted;
+  `SKILL.md` also says when a step names the issues it applies (`applies`).
 - `skills/engineering/ask-matt/SKILL.md`: its `/wizard` line.
 - `skills/engineering/README.md`: its wizard line.
 

@@ -244,12 +244,8 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 	self := m.nilssonAgent()
 	owned := map[string]bool{} // a Waiting row's tab (waitingTabs)
 	parked := parkedIssues(d, ps)
-	yours := map[string]bool{} // label: the user's own, on any machine
 	if d != nil {
 		owned = m.waitingTabs(d.Waiting)
-		for _, y := range d.Yours {
-			yours[strings.ToLower(y)] = true
-		}
 	}
 
 	machines := []string{""}
@@ -296,7 +292,7 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 				stale = "parked: " + clean1(aside.Reason)
 			case isKid(t.Label) && len(t.Agents) == 0:
 				stale, l.own = "agent gone", ownGone
-			case owned[mc+"\x00"+t.ID] || yours[strings.ToLower(t.Label)]:
+			case owned[mc+"\x00"+t.ID] || d != nil && d.IsYours(t): // theirs on any machine
 			case isWizardTab(t.Label) && t.Prompt == nilsson.PromptNone && t.Status == "working": // between two of the user's steps
 			case isWizardTab(t.Label) && t.Prompt != nilsson.PromptNone || t.Status == "blocked":
 				stale, l.own = "waits on you, not in Waiting on you", ownWait
@@ -360,7 +356,8 @@ func (m *Model) activity(d *nilsson.Doc, ps *prSet) []actLine {
 }
 
 // kidFor is the session in tab t on machine mc: the one an agent of t names,
-// else the one whose tab is labelled so.
+// else the one whose recorded tab is t: by its herdr id, else its label, else
+// an agent in it.
 func kidFor(kids []nilsson.Kid, mc string, t nilsson.Tab) (nilsson.Kid, bool) {
 	for _, a := range t.Agents {
 		for _, k := range kids {
@@ -369,9 +366,15 @@ func kidFor(kids []nilsson.Kid, mc string, t nilsson.Tab) (nilsson.Kid, bool) {
 			}
 		}
 	}
-	for _, k := range kids {
-		if k.Tab != "" && k.Machine == mc && strings.EqualFold(k.Tab, t.Label) {
-			return k, true
+	for _, is := range []func(string) bool{
+		func(tab string) bool { return tab == t.ID },
+		func(tab string) bool { return strings.EqualFold(tab, t.Label) },
+		func(tab string) bool { return hasAgent(t.Agents, tab) },
+	} {
+		for _, k := range kids {
+			if k.Tab != "" && k.Machine == mc && is(k.Tab) {
+				return k, true
+			}
 		}
 	}
 	return nilsson.Kid{}, false

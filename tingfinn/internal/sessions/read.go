@@ -30,6 +30,7 @@ type Session struct {
 	Machine string // herdr machine label; "" = this machine
 	Name    string // herdr agent name; "" = none
 	Pane    string // herdr pane ID
+	TabID   string // herdr tab ID
 	Tab     string // its tab's label, without the "[N] "
 	Status  string // herdr's agent_status
 	Branch  string // the branch its commits land on: the board files', else its checkout's
@@ -245,7 +246,7 @@ func (r *Reader) machine(ctx context.Context, label, target, repo string, kids [
 	var all []Session
 	var in strings.Builder
 	for i, a := range al.Result.Agents {
-		s := Session{Machine: label, Name: a.Name, Pane: a.PaneID, Tab: tabs[a.TabID], Status: a.Status}
+		s := Session{Machine: label, Name: a.Name, Pane: a.PaneID, TabID: a.TabID, Tab: tabs[a.TabID], Status: a.Status}
 		for _, k := range kids {
 			if k.Machine == label && a.Name != "" && strings.EqualFold(k.Name, a.Name) {
 				s.Kid, s.Branch = &k, k.Branch

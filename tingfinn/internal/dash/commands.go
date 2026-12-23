@@ -14,22 +14,27 @@ import (
 	"strings"
 	"time"
 
+	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
 
 // The board commands: how herr-nilsson changes the decisions file, each change
 // made under its lock (nilsson.EditDecisions), so no writer loses another's. The
-// board, running or not, reads it from the file. reply is
-// the one that does not: it files an answer in the messages file (field.go).
+// board, running or not, reads it from the file. Three do not: reply files an
+// answer in the messages file (field.go), applied adds a record to the applied
+// records (applied.go), close closes a finished row's tab (close.go).
 
 // CommandUsage lists the board commands.
 const CommandUsage = `tingfinn waiting add|done|move, upcoming add|drop,
          adopted add|drop, yours add|drop,
-         parked add|drop, set, reply  (all with --decisions <file>)`
+         parked add|drop, set, reply, applied add, close
+         (all with --decisions <file>)`
 
 // Commands runs the board commands.
 type Commands struct {
 	Herdr nilsson.Herdr
+	// GitHub is the client of repo, which close reads.
+	GitHub func(repo string) *gh.Client
 	// Repo is the current directory's repository, asked only when neither
 	// --repo nor the decisions file names one.
 	Repo func(context.Context) (string, error)
@@ -38,7 +43,7 @@ type Commands struct {
 
 // IsCommand reports whether name is the first word of a board command.
 func IsCommand(name string) bool {
-	return slices.Contains([]string{"waiting", "upcoming", "adopted", "yours", "parked", "set", "reply"}, name)
+	return slices.Contains([]string{"waiting", "upcoming", "adopted", "yours", "parked", "set", "reply", "applied", "close"}, name)
 }
 
 // list is a repeatable flag.
@@ -141,6 +146,12 @@ func (c Commands) Run(cx context.Context, args []string) (string, error) {
 	name, rest := args[0], args[1:]
 	if name == "reply" {
 		return c.reply(rest)
+	}
+	if name == "applied" {
+		return c.applied(rest)
+	}
+	if name == "close" {
+		return c.close(cx, rest)
 	}
 	if name != "set" && len(rest) > 0 {
 		name, rest = name+" "+rest[0], rest[1:]
@@ -354,9 +365,10 @@ func (c Commands) waitingAdd(cx context.Context, a cmdArgs) (func(nilsson.Fields
 	if err := c.actionable(cx, a.repo, w); err != nil {
 		return nil, err
 	}
+	same := c.sameTab(cx, a.repo, w.Tab)
 	return add("waiting", w, a.at, func(raw json.RawMessage) string {
 		o := decode[nilsson.Waiting](raw)
-		if o.Machine != w.Machine || !strings.EqualFold(nilsson.TabLabel(o.Tab), w.Tab) || o.Text() != w.Text() {
+		if o.Machine != w.Machine || o.Text() != w.Text() || !same(o.Machine, o.Tab) {
 			return ""
 		}
 		return strconv.Quote(w.Text())
@@ -392,19 +404,41 @@ func (c Commands) actionable(cx context.Context, repo string, w nilsson.Waiting)
 	return nil
 }
 
+// sameTab reports whether a tab name recorded on machine is the typed one: the
+// same text, or both name one live tab (FindTab). With herdr unreadable only
+// the text tells.
+func (c Commands) sameTab(cx context.Context, repo, typed string) func(machine, recorded string) bool {
+	typed = nilsson.TabLabel(typed)
+	tabs := map[string][]nilsson.Tab{}
+	return func(machine, recorded string) bool {
+		recorded = nilsson.TabLabel(recorded)
+		if strings.EqualFold(recorded, typed) {
+			return true
+		}
+		if _, read := tabs[machine]; !read {
+			own, _ := c.Herdr.Tabs(cx, machine, repo)
+			others, _ := c.Herdr.OtherTabs(cx, machine, own)
+			tabs[machine] = append(own, others...)
+		}
+		a, b := nilsson.FindTab(tabs[machine], typed), nilsson.FindTab(tabs[machine], recorded)
+		return a != nil && b != nil && a.ID == b.ID
+	}
+}
+
 // waitingMatch matches the Waiting on you item a's --tab, --action, --issue and
 // --machine name.
-func waitingMatch(a cmdArgs) (func(json.RawMessage) string, error) {
+func (c Commands) waitingMatch(cx context.Context, a cmdArgs) (func(json.RawMessage) string, error) {
 	if a.tab == "" && a.action == "" && a.issue == 0 {
 		return nil, errors.New("name the item with --tab, --action or --issue")
 	}
+	same := c.sameTab(cx, a.repo, a.tab)
 	return func(raw json.RawMessage) string {
 		w := decode[nilsson.Waiting](raw)
 		_, _, n := splitRefs(w.What)
 		if w.Issue != 0 {
 			n = w.Issue
 		}
-		if a.tab != "" && !strings.EqualFold(nilsson.TabLabel(w.Tab), nilsson.TabLabel(a.tab)) ||
+		if a.tab != "" && !same(w.Machine, w.Tab) ||
 			a.action != "" && !strings.EqualFold(w.Action, a.action) && !strings.EqualFold(w.What, a.action) ||
 			a.issue != 0 && n != a.issue || a.machine != "" && w.Machine != a.machine {
 			return ""
@@ -413,19 +447,19 @@ func waitingMatch(a cmdArgs) (func(json.RawMessage) string, error) {
 	}, nil
 }
 
-func (c Commands) waitingDone(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
-	match, err := waitingMatch(a)
+func (c Commands) waitingDone(cx context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+	match, err := c.waitingMatch(cx, a)
 	return pick("waiting", match, drop), err
 }
 
-func (c Commands) waitingMove(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+func (c Commands) waitingMove(cx context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
 	if a.to <= 0 && a.urgency == "" {
 		return nil, errors.New("needs --to or --urgency")
 	}
 	if err := checkUrgency(a.urgency); err != nil {
 		return nil, err
 	}
-	match, err := waitingMatch(a)
+	match, err := c.waitingMatch(cx, a)
 	return pick("waiting", match, func(l []json.RawMessage, i int) []json.RawMessage {
 		if a.urgency != "" {
 			it := decode[nilsson.Fields](l[i])
@@ -466,8 +500,8 @@ func (c Commands) upcomingAdd(_ context.Context, a cmdArgs) (func(nilsson.Fields
 	for _, s := range a.after {
 		issue, on, _ := strings.Cut(s, ":")
 		n, err := strconv.Atoi(issue)
-		if err != nil || (on != "merge" && on != "apply") {
-			return nil, fmt.Errorf("--after is <issue>:merge or <issue>:apply, not %q", s)
+		if err != nil || !slices.Contains([]string{"merge", "apply", "apply:staging"}, on) {
+			return nil, fmt.Errorf("--after is <issue>:merge or <issue>:apply (prod), or <issue>:apply:staging, not %q", s)
 		}
 		u.After = append(u.After, nilsson.After{Issue: n, On: on})
 	}
@@ -505,24 +539,25 @@ func (c Commands) adoptedDrop(_ context.Context, a cmdArgs) (func(nilsson.Fields
 	return pick("adopted", adoptedMatch(a.name, a.machine), drop), nil
 }
 
-func yoursMatch(label string) func(json.RawMessage) string {
+func (c Commands) yoursMatch(cx context.Context, a cmdArgs) func(json.RawMessage) string {
+	same := c.sameTab(cx, a.repo, a.label)
 	return func(raw json.RawMessage) string {
-		if s := decode[string](raw); strings.EqualFold(s, label) {
+		if s := decode[string](raw); same("", s) {
 			return strconv.Quote(s)
 		}
 		return ""
 	}
 }
 
-func (c Commands) yoursAdd(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+func (c Commands) yoursAdd(cx context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
 	if a.label == "" {
 		return nil, errors.New("needs --label")
 	}
-	return add("yours", a.label, 0, yoursMatch(a.label)), nil
+	return add("yours", a.label, 0, c.yoursMatch(cx, a)), nil
 }
 
-func (c Commands) yoursDrop(_ context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
-	return pick("yours", yoursMatch(a.label), drop), nil
+func (c Commands) yoursDrop(cx context.Context, a cmdArgs) (func(nilsson.Fields) error, error) {
+	return pick("yours", c.yoursMatch(cx, a), drop), nil
 }
 
 func parkedMatch(name, machine string) func(json.RawMessage) string {

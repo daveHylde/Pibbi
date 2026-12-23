@@ -9,6 +9,9 @@
  * `wizard_done` ran). The root is `$PIBBI_WIZARD_STATE`, else `~/.local/state/pibbi/wizards`. The plan file is written
  * only through {@link applyOp}, which validates every write. The session shows the steps as Pi's todos (index.ts).
  *
+ * A step with `applies` is done only once a verify of it has passed (op `passed`) with nothing run since; index.ts
+ * then records its applies (applied.ts).
+ *
  * A failed step stops the plan: it stays failed until it has passed after all. {@link applyOp} lets nothing else run,
  * finish or be skipped meanwhile; the way on is a fix step (op `fix`, which the caller applies only on the user's OK),
  * then the failed step again.
@@ -24,8 +27,10 @@
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import type { Apply } from "./applied.ts";
 
 export const ACTORS = ["you", "agent"] as const;
+export const STAGES = ["staging", "prod"] as const;
 export const STATUSES = ["pending", "running", "done", "failed", "skipped"] as const;
 export type Actor = (typeof ACTORS)[number];
 export type Status = (typeof STATUSES)[number];
@@ -43,6 +48,8 @@ export interface Step {
 	target?: string;
 	/** On a risky step: whether it can be undone, and how. */
 	undo?: string;
+	/** The issues it applies to a live system, each in one stage: recorded once its verify has passed. */
+	applies?: Apply[];
 	status: Status;
 	/** Why a step was added after approval (a fix step, say). */
 	added?: string;
@@ -50,7 +57,7 @@ export interface Step {
 	fix?: string;
 	/** Set by a resume: the step must pass a verify before it is done. reverify: it was done; cut-off: it was left running. */
 	check?: "reverify" | "cut-off";
-	/** On a step with `check`: its verify has passed. */
+	/** On a step with `check` or `applies`: its verify has passed; on one with `applies`, with nothing run since. */
 	passed?: boolean;
 }
 
@@ -166,6 +173,12 @@ function checkStep(input: StepInput, others: Step[]): Step {
 	const step: Step = { id, title: text("title"), actor: input.actor, why: text("why"), verify: text("verify"), risk: text("risk"), status: "pending" };
 	if (input.risky) Object.assign(step, { risky: true, target: text("target"), undo: text("undo") });
 	if (input.added?.trim()) step.added = input.added.trim();
+	if (input.applies !== undefined) {
+		const applies = Array.isArray(input.applies) ? input.applies : [undefined];
+		if (!applies.every((a) => Number.isInteger(a?.issue) && a!.issue > 0 && STAGES.includes(a!.stage as (typeof STAGES)[number])))
+			throw new Error(`step ${id}: applies names each issue by its number with a stage, ${STAGES.join(" or ")}: ${JSON.stringify(input.applies)}`);
+		if (applies.length) step.applies = applies.map((a) => ({ issue: a!.issue, stage: a!.stage }));
+	}
 	for (const field of ["title", "why", "verify", "risk", "target", "undo", "added"] as const)
 		if (step[field]) checkLength(step[field], field, `step ${id}'s ${field}`, field === "verify" ? 5 : 1);
 	return step;
@@ -271,6 +284,8 @@ export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 			checkFailures(plan, steps[i], op.status);
 			checkVerify(plan, steps[i], op.status);
 			if (op.status === "done" && steps[i].status !== "running") throw new Error(`step ${op.id} is not running: a step is done only after it ran and its verify passed`);
+			if (op.status === "done" && steps[i].applies && !steps[i].passed)
+				throw new Error(`step ${op.id} applies ${applied(steps[i].applies!)}: run its verify with wizard_run (verify: true) before setting it done`);
 			delete steps[i].passed;
 			// a failed verify is an ordinary failure from here on
 			if (op.status === "done" || op.status === "failed") delete steps[i].check;
@@ -311,7 +326,7 @@ export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 		}
 		case "passed": {
 			const s = steps[find(plan, op.id)];
-			if (s.status !== "running" || !s.check) throw new Error(`step ${op.id} has no open verify`);
+			if (s.status !== "running" || (!s.check && !s.applies)) throw new Error(`step ${op.id} has no open verify`);
 			s.passed = true;
 			return { ...plan, steps };
 		}
@@ -326,6 +341,9 @@ export function applyOp(plan: Plan, op: PlanOp, now = new Date()): Plan {
 			throw new Error(`unknown op "${(op as { op: string }).op}"`);
 	}
 }
+
+/** The applies of a step as the user reads them: `#7 prod, #8 staging`. */
+export const applied = (applies: Apply[]): string => applies.map((a) => `#${a.issue} ${a.stage}`).join(", ");
 
 const CHECK = { reverify: "  (re-verifying)", "cut-off": "  (cut off: verify it first)" };
 
@@ -342,7 +360,7 @@ export function renderPlan(plan: Plan): string {
 	lines.push(plan.approved ? `Progress: ${plan.steps.filter((s) => s.status === "done").length}/${plan.steps.length}` : "DRAFT: waiting for your approval. Nothing runs before it.");
 	if (plan.withdrawn) lines.push(`WITHDRAWN by ${plan.withdrawn.by}: ${plan.withdrawn.reason}. Nothing runs until the user approves a new plan.`);
 	lines.push("");
-	for (const s of plan.steps) lines.push(`${MARK[s.status]} ${s.id}  ${s.title}  [${s.actor}]${s.risky ? "  (asks you first)" : ""}${s.added ? `  (added: ${s.added})` : ""}${s.check ? CHECK[s.check] : ""}`);
+	for (const s of plan.steps) lines.push(`${MARK[s.status]} ${s.id}  ${s.title}  [${s.actor}]${s.risky ? "  (asks you first)" : ""}${s.applies ? `  (applies ${applied(s.applies)})` : ""}${s.added ? `  (added: ${s.added})` : ""}${s.check ? CHECK[s.check] : ""}`);
 	const step = plan.approved ? current(plan) : undefined;
 	if (step) lines.push("", `Step ${step.id}: ${step.title}`, `  why:    ${step.why}`, `  verify: ${step.verify}`, `  risk:   ${step.risk}`);
 	lines.push("");

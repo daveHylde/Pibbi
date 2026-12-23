@@ -45,8 +45,8 @@ func splitRefs(text string) (refs, rest string, n int) {
 // its title bold, its PR (ps finds it, and marks it shown) and a dimmed note
 // in shared columns. An item with an after hangs under its first after (the
 // tree), found by issue among the other upcoming items, the waiting rows and the
-// kids, each drawn once as a root; then the user slots (a
-// gate and no after on the board, ◷); then the rest (·) with what they wait for.
+// kids, each drawn once as a root; then those with a
+// gate and no after on the board (◷, "your slot"); then the rest (·) with what they wait for.
 func (b *ovBuilder) upcomingRows(d *nilsson.Doc, ps *prSet) {
 	us := d.Upcoming
 	issue := make([]int, len(us))
@@ -126,7 +126,7 @@ func (b *ovBuilder) upcomingRows(d *nilsson.Doc, ps *prSet) {
 	for _, i := range top {
 		if us[i].Gate == "" {
 			note := afterNote("← ", us[i].After)
-			if wf := strings.TrimSpace(clean1(us[i].WaitsFor)); wf != "" {
+			if wf := waitsFor(us[i]); wf != "" {
 				note = "← " + wf
 			}
 			topItem(i, glyph{"·", dim}, joinNote(note, alsoNote(us[i].Also)))

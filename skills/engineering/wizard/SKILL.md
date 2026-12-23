@@ -36,6 +36,8 @@ A step that changes a real system (an apply, a deploy, a migration) or cannot be
 
 A YubiKey touch or PIN authorizes one named action, in a step of its own that is `risky`. Its `title` names the command and the target.
 
+A step that carries a change out on a live system for an issue (an apply, deploy or migration, yours or the user's; a merge is none) names it in `applies`: `[{"issue": 12, "stage": "prod"}]`, the stage `staging` or `prod`. The board holds the work that waits on that apply until it is recorded. The record is written when the step is set `done` after a passed verify with nothing run since, so that step's `verify` is a command that shows the change is live, run after it: a user's "done" is not enough. Name an issue on the step that completes its apply in that stage, not on a preflight or a plan. When the result says `NOT RECORDED`, tell the user and do as it says. A step added with op `add` that has `applies` asks the user first.
+
 Before op `approve`, reread each `you` step as the user: could they do it without thinking? If not, rewrite or split it.
 
 The user approves the whole plan before anything runs (op `approve`). A step needed afterwards goes in with op `add` and an `added` reason, and you say so in the chat. The todos follow the plan: change them only through `wizard_plan`, never with `todo`.
@@ -46,7 +48,7 @@ One small step at a time:
 
 1. Set it `running`.
 2. Do it: your own commands with `wizard_run`'s `command`; what the user does or answers in the open, asked in the chat, ending your turn; what must not enter the chat, with `secret` and `to` or `interactive`.
-3. Run its `verify` with `wizard_run`, marked `verify: true`. Exit 0 means passed; output showing it did not work means failed, whatever the exit code, so set the step `failed`. For a check only the user can judge, their reply is the verify; right after a resume, setting a `you` step `done` asks them.
+3. Run its `verify` with `wizard_run`, marked `verify: true`. Exit 0 means passed; output showing it did not work means failed, whatever the exit code, so set the step `failed`. For a check only the user can judge, their reply is the verify (not on a step with `applies`); right after a resume, setting such a `you` step `done` asks them.
 4. Set it `done` only once its verify has passed.
 
 Ask for one action, in numbered lines of plain words: where to go (the exact page or window), what to do there, what they will see, and what to answer. For a secret, say in the chat where to find the value and how to copy it, before you call `wizard_run`.
@@ -81,6 +83,7 @@ Without herdr no pane can open: give the user that one command to run in a termi
 The code does not check these:
 
 - Mark a command `verify` only when it changes nothing: on a risky step it runs without the user's yes.
+- On a step with `applies`, any `verify` command that exits 0 counts as passed: only its own verify, run after the change, may be the last thing before `done`.
 - Run the step's real verify: `wizard_run` accepts any command, and `done` only that the step was running.
 - A step a resume marks cut off may have finished or stopped halfway: verify it before running it again.
 - After the user stops the wizard, run nothing of the wizard and propose nothing until the user asks.

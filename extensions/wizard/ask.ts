@@ -6,6 +6,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { ASK_USER_OPEN_EVENT, RPC_PREVIEW_CHARS, type AskUserOpenRequest } from "../../vendor/rpiv-ask-user-question/open-request.ts";
 import { CLOSED_MESSAGE } from "../../vendor/rpiv-ask-user-question/tool/response-envelope.ts";
 import type { Step } from "./plan.ts";
+import { applied } from "./plan.ts";
 
 interface Option {
 	label: string;
@@ -108,6 +109,7 @@ export function askFix(ask: Ask, failed: Step, fix: Step): Promise<Answer> {
 	if (fix.risky) lines.push(`Target: ${fix.target}`);
 	lines.push(`Changes: ${fix.risk}`);
 	if (fix.risky) lines.push(`Can be undone: ${fix.undo}`);
+	if (fix.applies) lines.push(`Applies: ${applied(fix.applies)}`);
 	return ask(lines.join("\n"), [
 		{ label: "Yes", description: `The fix step is added${fix.risky ? "; it asks again before it runs" : ""}. To change it, type how instead.` },
 		{ label: STOP, description: "Nothing more runs. It can be resumed later." },

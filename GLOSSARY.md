@@ -41,6 +41,10 @@ The highest Priority among an issue's parent and everything the issue blocks. Th
 A mark by David or herr-nilsson that puts one item at the front of the **order** until it starts.
 _Avoid_: Pin, bump
 
+**Applied**:
+That an issue's change has been carried out on a live system, in staging or prod, and recorded. A merged or closed issue is not applied by that.
+_Avoid_: Deployed, rolled out
+
 **Lock**:
 A named right to change something alone, such as a live system. One spec holds it until its pull request is merged or closed.
 _Avoid_: Reservation, freeze

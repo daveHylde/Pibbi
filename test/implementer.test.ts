@@ -230,6 +230,8 @@ async function realDispatch(tiers: Record<string, unknown>, calls: readonly (rea
 		env: {
 			...process.env,
 			PI_CODING_AGENT_DIR: agentDir,
+			// jiti's cache and pi-subagents' run folder go here, and with it when this process ends.
+			TMPDIR: tmpDir("tmp-"),
 			PI_SKIP_VERSION_CHECK: "1",
 			SLIM_SYNC_RUN: "1",
 			SLIM_BASELINE: join(agentDir, "baseline.json"),

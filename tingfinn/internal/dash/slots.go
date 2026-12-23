@@ -317,6 +317,7 @@ func (m *Model) slotsRows(b *ovBuilder) {
 	if m.SlotsScript == "" {
 		return
 	}
+	m.tmpRow(b)
 	if err := m.ov.slotsErr; err != "" {
 		b.line("slots", err, errSt)
 	}

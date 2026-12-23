@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/forge"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -52,6 +53,11 @@ type ovState struct {
 	holds      []nilsson.Hold // herr-nilsson's standing orders' hold lines
 	holdsErr   string
 	holdsStamp string
+
+	landed        map[int]bool      // issues waited on for a merge, as last looked up: closed, or its PR merged
+	applied       []nilsson.Applied // the applied records
+	appliedUnread bool              // they could not be read
+	appliedStamp  string
 
 	slots      *slotStatus // nil until read, or when reading failed
 	order      *workOrder  // the last order read
@@ -137,6 +143,15 @@ func (m *Model) ovFiles(force bool) bool {
 		if err != nil {
 			m.ov.holdsErr = oneLine(err.Error())
 		}
+	}
+	if p := m.appliedPath(); force || changed || nilsson.Stamp(p) != m.ov.appliedStamp {
+		m.ov.appliedStamp, changed = nilsson.Stamp(p), true
+		records, err := nilsson.LoadApplied(p)
+		m.ov.applied, m.ov.appliedUnread = records, err != nil
+		if err != nil {
+			m.setStatus("applied records: "+oneLine(err.Error()), true)
+		}
+		m.clearWaits()
 	}
 	if s := nilsson.Stamp(m.ov.trainPath); force || s != m.ov.trainStamp || m.ov.train != nil && m.ov.train.Running {
 		// A running train is re-read every tick: its process may have died.
@@ -233,6 +248,7 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 	}
 	if slow && !m.ov.busyGH {
 		m.ov.busyGH = true
+		waits := m.mergeWaits()
 		cmds = append(cmds, func() tea.Msg {
 			cx, cancel := ctx()
 			defer cancel()
@@ -244,8 +260,24 @@ func (m *Model) ovLoad(local, slow bool) tea.Cmd {
 			if fb != nil {
 				board, berr = fb.PriorityBoard(cx)
 			}
+			landed, lerr := map[int]bool{}, error(nil)
+			for _, n := range waits {
+				if done, err := c.Landed(cx, n); err != nil {
+					lerr = fmt.Errorf("wait on #%d: %w", n, err)
+				} else {
+					landed[n] = done
+				}
+			}
 			return applyMsg(func(m *Model) tea.Cmd {
 				m.ov.busyGH = false
+				if m.ov.landed == nil {
+					m.ov.landed = map[int]bool{}
+				}
+				maps.Copy(m.ov.landed, landed) // one that could not be read stays as it was
+				m.clearWaits()
+				if lerr != nil {
+					m.setStatus(oneLine(lerr.Error()), true)
+				}
 				m.ov.boardErr = ""
 				if berr != nil {
 					m.ov.boardErr = oneLine(berr.Error())
@@ -460,7 +492,7 @@ func (m *Model) sessionPRs(ps *prSet, s sessions.Session) []gh.OpenPR {
 
 // prOwner names who has open PR p: its session, else a waiting item about it,
 // the user's verification, or the merge train when it is queued. "" when
-// nobody does: the PR dangles.
+// nobody does: the PR needs an owner.
 func (m *Model) prOwner(p gh.OpenPR, ps *prSet) string {
 	d := m.ov.doc
 	if d == nil {
@@ -584,6 +616,13 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		}
 	}
 
+	if d != nil {
+		for i := range d.Waiting {
+			if t, _ := m.waitTab(d.Waiting[i]); t != nil {
+				d.Waiting[i].Label, d.Waiting[i].TabID = t.Label, t.ID
+			}
+		}
+	}
 	ps := m.prSet()
 	act := m.activity(d, ps)
 
@@ -657,7 +696,7 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 			switch owner := m.prOwner(p, ps); {
 			case d == nil:
 			case owner == "":
-				g, states = glyph{"!", errSt}, append([]string{"dangling: no owner"}, states...)
+				g, states = glyph{"!", errSt}, append([]string{"needs an owner"}, states...)
 			default:
 				states = append(states, "owner "+owner)
 			}

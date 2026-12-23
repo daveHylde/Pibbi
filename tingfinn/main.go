@@ -58,10 +58,10 @@ func main() {
 		fmt.Fprintf(os.Stderr, "tingfinn: cannot resolve repository: %v\n(run inside a GitHub repo or pass --repo owner/name)\n", err)
 		os.Exit(1)
 	}
-	c := gh.New(gh.ExecRunner{}, name)            // coverage-ignore: main has no test
-	c.Project = *project                          // coverage-ignore: main has no test
-	m := dash.New(c, name, *decisions, *sessions) // coverage-ignore: main has no test; dash tests drive both paths through New
-	m.SlotsScript = *slots                        // coverage-ignore: main has no test
+	c := gh.New(gh.ExecRunner{}, name)             // coverage-ignore: main has no test
+	c.Project = *project                           // coverage-ignore: main has no test
+	m := dash.New(c, name, *decisions, *sessions)  // coverage-ignore: main has no test; dash tests drive both paths through New
+	m.SlotsScript, m.TmpDir = *slots, os.TempDir() // coverage-ignore: main has no test
 	if snapshot {
 		fmt.Print(m.Snapshot())
 		return
@@ -112,7 +112,8 @@ func runCommand(args []string) { // coverage-ignore: main has no test; dash's co
 	cx, cancel := context.WithTimeout(context.Background(), time.Minute)            // coverage-ignore: main has no test
 	defer cancel()                                                                  // coverage-ignore: main has no test
 	c := dash.Commands{Herdr: nilsson.Herdr{Run: nilsson.ExecHerdr}, Now: time.Now, // coverage-ignore: main has no test
-		Repo: func(cx context.Context) (string, error) { return gh.New(gh.ExecRunner{}, "").ResolveRepo(cx) }} // coverage-ignore: main has no test
+		GitHub: func(repo string) *gh.Client { return gh.New(gh.ExecRunner{}, repo) },                           // coverage-ignore: main has no test
+		Repo:   func(cx context.Context) (string, error) { return gh.New(gh.ExecRunner{}, "").ResolveRepo(cx) }} // coverage-ignore: main has no test
 	out, err := c.Run(cx, args) // coverage-ignore: main has no test
 	if err != nil {             // coverage-ignore: main has no test
 		fmt.Fprintln(os.Stderr, "tingfinn:", err) // coverage-ignore: main has no test

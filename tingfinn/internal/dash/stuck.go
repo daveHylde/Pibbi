@@ -164,7 +164,7 @@ func (m *Model) judgeSessions(r *round, d *nilsson.Doc, ps *prSet, cmds *[]tea.C
 	for _, s := range w.round.Sessions {
 		o := w.sessions[s.Key()]
 		if o == nil || w.round.NoLogs[s.Machine] != "" ||
-			slices.ContainsFunc(d.Yours, func(y string) bool { return strings.EqualFold(y, s.Tab) }) {
+			d.IsYours(sessionTab(s)) {
 			continue
 		}
 		self := strings.EqualFold(s.Name, m.nilssonAgent())
@@ -268,15 +268,20 @@ func waitsRightly(ps *prSet, s sessions.Session, pr int, parked map[int]bool) bo
 		ps.noted[pr] != "" || s.Log.Held(pr))
 }
 
+// sessionTab is s's tab, as far as a recorded name can name it.
+func sessionTab(s sessions.Session) nilsson.Tab {
+	return nilsson.Tab{ID: s.TabID, Label: s.Tab, Agents: []string{s.Name}}
+}
+
 // onWaiting reports whether a Waiting on you row is about s: its tab, PR or issue.
 func onWaiting(d *nilsson.Doc, ps *prSet, s sessions.Session, pr int) bool {
 	refs, _ := labelTitle(s.Tab, s.Kid)
 	issue := firstNum(refs)
-	tab := []nilsson.Tab{{Label: s.Tab, Agents: []string{s.Name}}}
+	tab := sessionTab(s)
 	return slices.ContainsFunc(d.Waiting, func(w nilsson.Waiting) bool {
 		n := waitIssue(d, ps, w)
 		return w.PR != 0 && w.PR == pr || n != 0 && (n == issue || s.Kid != nil && n == s.Kid.Issue) ||
-			w.Tab != "" && w.Machine == s.Machine && nilsson.FindTab(tab, w.Tab) != nil
+			w.Tab != "" && w.Machine == s.Machine && tab.Named(w.Tab)
 	})
 }
 
