@@ -294,7 +294,7 @@ record_of() { # record_of [REPO]: of the checkout's repo, else of REPO
     why: (if .error then "cannot read \(.file) (\(.error))" elif .file then "no approval record at \(.file)" else $err end)}' <<<"$out"
 }
 
-proposal_file() { echo "$state/${1/\//_}.proposal.json"; } # proposal_file REPO
+proposal_file() { local name=${1,,}; echo "$state/${name/\//_}.proposal.json"; } # proposal_file REPO: named as its approval record
 
 repo_now() { (cd "$checkout" && "$approvals" read) | jq -er '.repo'; }
 
@@ -388,7 +388,7 @@ fi
 
 # Once per dispatcher, when the gate is taken into use: the live implementation sessions that are not parked, held or
 # finished are approved, as they were running. Entries first, then the marker, so a crash between them repeats it.
-take_into_use() { # take_into_use SESSIONS PRS DECISIONS; 1: not yet, something could not be read
+take_into_use() { # take_into_use SESSIONS PRS DECISIONS; 1: not yet, `untaken` says what could not be read
   local found n repo name out held keep='' repos asking
   # A proposal session asks for its yes: it was never running approved work.
   out=$(repo_now) && asking=$(jq -r '.issue | numbers' "$(proposal_file "$out")" 2>/dev/null)
@@ -403,11 +403,11 @@ take_into_use() { # take_into_use SESSIONS PRS DECISIONS; 1: not yet, something 
     | unique_by([.repo, .n])[] | select(.repo != "" or (.n | IN($proposed[]) | not)) | select(.name | ascii_downcase | IN($parked[]) | not) | "\(.n) \(.repo)"' <<<"$agents") || return 1
   while read -r n repo; do
     [ -n "$n" ] || continue
-    held=$(cd "$checkout" && "$order_script" holds ${repo:+--repo "$repo"} 2>&1) || { say "could not read the holds: $held"; return 1; }
+    held=$(cd "$checkout" && "$order_script" holds ${repo:+--repo "$repo"} 2>&1) || { untaken="could not read the holds: $held"; return 1; }
     ! jq -e --argjson n "$n" 'any(.[]; .issue == $n)' <<<"$held" >/dev/null || continue
     out=$(gh api "repos/${repo:-"{owner}/{repo}"}/issues/$n" 2>"$state/$notify.gh-err") &&
       out=$(jq -r 'if .state == "closed" or any(.labels[]; .name == "on-hold") then "no" else "yes" end' <<<"$out" 2>/dev/null) && [ -n "$out" ] ||
-      { say "not taking the approvals into use yet: could not read ${repo:+$repo}#$n"; return 1; }
+      { untaken="could not read ${repo:+$repo}#$n"; return 1; }
     [ "$out" = yes ] || continue
     # another repo's PRs are not read here: its dispatcher judges a finished one.
     [ -n "$repo" ] || jq -e --arg head "spec/$n-" '[.[] | select(.headRefName | startswith($head))] | length == 0 or any(.[]; .state == "OPEN")' <<<"$2" >/dev/null || continue
@@ -417,12 +417,11 @@ take_into_use() { # take_into_use SESSIONS PRS DECISIONS; 1: not yet, something 
   while read -r repo; do
     # shellcheck disable=SC2046
     out=$(cd "$checkout" && "$approvals" adopt $(awk -v r="$repo" '$1 && $2 == r {print $1}' <<<"$keep") ${repo:+--repo "$repo"} 2>&1) ||
-      { say "not taking the approvals into use yet: $out"; return 1; }
+      { untaken=$out; return 1; }
   done <<<"$repos"
-  : >"$state/$notify.taken" || return 1
   out=$(awk 'NF {print ($2 ? $2 : "") "#" $1}' <<<"$keep" | paste -sd, - | sed 's/,/, /g')
-  tell "from now on nothing new starts in $(cd "$checkout" && "$approvals" read | jq -r .repo) without David's yes (\`$here/dispatch.sh --list\` shows what waits for one, \`--approve <n>…\` records it). Recorded as approved, as it was running: ${out:-nothing}"
-  return 0
+  # Kept until it is sent: this list is told once.
+  printf '%s' "from now on nothing new starts in $(cd "$checkout" && "$approvals" read | jq -r .repo) without David's yes (\`$here/dispatch.sh --list\` shows what waits for one, \`--approve <n>…\` records it). Recorded as approved, as it was running: ${out:-nothing}" >"$state/$notify.taken-mail" && : >"$state/$notify.taken"
 }
 
 propose() { # in round, on its ses, live, prs, dec, records, board and recent: one proposal when there is room
@@ -469,7 +468,7 @@ propose() { # in round, on its ses, live, prs, dec, records, board and recent: o
 
 round() {
   local tabs prs dec ses recent marked board n name title label new repo other others dir key id states live out
-  local starts=() pids=() claimed i item candidates rc records mine taken=1
+  local starts=() pids=() claimed i item candidates rc records mine taken=1 untaken='the sessions could not be read'
   agents=$(herdr agent list 2>&1) || { say "herdr agent list: $agents"; return 1; }
   # A session being restarted is alive although herdr has no agent of its name, until its mark expires.
   marked=$(cat "${XDG_STATE_HOME:-$HOME/.local/state}"/pibbi/restarting/*.json 2>/dev/null |
@@ -500,6 +499,7 @@ round() {
 
   # The approval records: this repo's, and those of the other repos the sessions are in.
   [ -e "$state/$notify.taken" ] || take_into_use "${ses:-null}" "$prs" "$dec" || taken=0
+  [ ! -e "$state/$notify.taken-mail" ] || { tell "$(cat "$state/$notify.taken-mail")" && rm -f "$state/$notify.taken-mail"; }
   mine=$(record_of) || return 1
   records=$(jq -c '{"": .} + (if .repo then {(.repo): .} else {} end)' <<<"$mine") || return 1
   for repo in $(jq -rn --argjson ses "${ses:-null}" '[($ses // {}).kids // [] | .[].repo // empty] | unique[]'); do
@@ -507,8 +507,11 @@ round() {
     records=$(jq -c --arg r "$repo" --argjson o "$other" '.[$r] //= $o' <<<"$records") || return 1
   done
   if [ "$taken" = 0 ]; then
+    say "not taking the approvals into use yet: $untaken"
     records=$(jq -c '.[""].ok = false' <<<"$records") || return 1
-  elif [ "$(jq -r '.ok' <<<"$mine")" = true ]; then
+    mine=$(jq -c --arg why "$untaken" '.ok = false | .why = $why' <<<"$mine") || return 1
+  fi
+  if [ "$(jq -r '.ok' <<<"$mine")" = true ]; then
     rm -f "$state/$notify.record-bad"
   elif [ ! -e "$state/$notify.record-bad" ]; then
     tell "starting and restarting nothing in $(jq -r '.repo // "this repo"' <<<"$mine"): $(jq -r '.why' <<<"$mine")" && : >"$state/$notify.record-bad"

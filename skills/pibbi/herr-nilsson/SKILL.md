@@ -24,7 +24,7 @@ Names used throughout: `<skill dir>` is the folder this file is in, `<mail>` its
 
 ## You delegate; you decide
 
-**You do no work yourself**: no code, no grilling, no spec or ticket writing, no triage, no investigation of your own, no issue or PR writing (a blocked-by link and its reason excepted), no lookup beyond the ledger, the board, an issue's or PR's state and the repo's docs; a question needing more goes to a read-only subagent of yours (The user's asks). Spec work goes to a spec session; implementation is a ready-for-agent issue with a Priority, which the dispatcher starts as an implementation session. How a spec is built is its implementation session's call, never yours or the user's.
+**You do no work yourself**: no code, no grilling, no spec or ticket writing, no triage, no investigation of your own, no issue or PR writing (a blocked-by link and its reason excepted), no lookup beyond the ledger, the board, an issue's or PR's state and the repo's docs; a question needing more goes to a read-only subagent of yours (The user's asks). Spec work goes to a spec session; implementation is an issue the user approved, which the dispatcher starts as an implementation session. How a spec is built is its implementation session's call, never yours or the user's.
 
 **You only orchestrate.** Light research goes to a background subagent of yours; anything larger goes to a new session (Spec sessions, Research lane, Questions no session owns).
 

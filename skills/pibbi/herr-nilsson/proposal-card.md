@@ -26,9 +26,13 @@ Do this **right before the card opens**, after everything else is ready: the ses
 beside the standing orders file, `herdr agent list`), the started specs and their footprints, compared as **Comparing
 footprints** in `<skill dir>/../../../prompts/to-spec.md` says, `slots.ts locks`, and open PRs.
 
-Your spec would block running work, or race with it (same files, a shared lock or live system) → **open no card.** Mail
-herr-nilsson `from spec<n>-owner: done: proposal of #<n> not asked: <what it would collide with>` and close your tab
-(`herdr tab close <your tab>`). An alternative that would do so carries that warning on the card.
+An item that would block running work, or race with it (same files, a shared lock or live system), **collides**:
+
+- **Your spec collides** → propose the first item of the order that waits for a yes, could start now and does not
+  collide. The card leads with it, says why it and not #<n>, and has no `Start #<n>`.
+- **Everything that could start collides** → open no card. Mail herr-nilsson `from spec<n>-owner: done: proposal of
+  #<n> not asked: <what each would collide with>` and close your tab (`herdr tab close <your tab>`).
+- **An alternative collides** → it carries that warning on the card.
 
 ## 3. Ask
 

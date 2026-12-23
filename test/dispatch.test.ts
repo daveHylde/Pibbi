@@ -64,7 +64,7 @@ case "$1 $2" in
   "agent get") name=$(cat "${T}/pane-\${3#w1:p}/name" 2>/dev/null) || exit 1 # the started agent, working once it has its prompt
     status=idle; [ -f "${T}/prompted-$name" ] && status=working
     echo "{\\"result\\":{\\"agent\\":{\\"agent\\":\\"pi\\",\\"name\\":\\"$name\\",\\"agent_status\\":\\"$status\\"}}}" ;;
-  "agent prompt") touch "${T}/prompted-$3"; printf '%s\\n' "$*" >>"${calls}" ;;
+  "agent prompt") [ ! -f "${T}/prompt-fail" ] || exit 1; touch "${T}/prompted-$3"; printf '%s\\n' "$*" >>"${calls}" ;;
   *) printf '%s\\n' "$*" >>"${calls}" ;;
 esac
 `,
@@ -1010,6 +1010,54 @@ test("dispatch.sh records the running work once when the gate is taken into use,
 	assert.match(o.inbox()[1], /starting and restarting nothing in o\/x/);
 });
 
+test("dispatch.sh neither restarts nor takes into use while the standing orders cannot be read (#686)", () => {
+	const dead = org();
+	dead.set({ kids: [impl(12)] });
+	fs.mkdirSync(dead.orders);
+	rounds(dead, 2);
+	assert.deepEqual(dead.started(), []);
+	fs.rmdirSync(dead.orders);
+	assert.equal(dead.run().code, 0);
+	assert.deepEqual(dead.started(), owners(12));
+
+	const first = org();
+	fs.rmSync(first.taken);
+	fs.rmSync(first.record());
+	first.set({ agents: live("spec12-owner") });
+	fs.mkdirSync(first.orders);
+	rounds(first, 2);
+	assert.ok(!fs.existsSync(first.record()) && !fs.existsSync(first.taken));
+	assert.equal(first.inbox().length, 1);
+});
+
+test("dispatch.sh mails once that a bad record keeps the gate from being taken into use (#686)", () => {
+	const o = org();
+	fs.rmSync(o.taken);
+	fs.writeFileSync(o.record(), "{");
+	rounds(o);
+	assert.ok(!fs.existsSync(o.taken));
+	assert.equal(o.inbox().length, 1, o.inbox().join("\n"));
+	assert.match(o.inbox()[0], /starting and restarting nothing in .*o_x\.approvals\.json/);
+});
+
+test("dispatch.sh sends the list of what it took into use again until the mail goes out (#686)", () => {
+	const o = org();
+	fs.rmSync(o.taken);
+	fs.rmSync(o.record());
+	o.set({ agents: live("spec12-owner") });
+	const box = path.join(o.state, "herr-nilsson", "mail", NILSSON);
+	fs.renameSync(box, `${box}.away`);
+	fs.writeFileSync(path.join(o.T, "prompt-fail"), "");
+	o.run();
+	assert.ok(fs.existsSync(o.taken));
+	fs.rmSync(path.join(o.T, "prompt-fail"));
+	fs.rmSync(box, { recursive: true, force: true });
+	fs.renameSync(`${box}.away`, box);
+	rounds(o, 2);
+	assert.equal(o.inbox().length, 1, o.inbox().join("\n"));
+	assert.match(o.inbox()[0], /from now on nothing new starts.*#12/s);
+});
+
 test("dispatch.sh writes the record even with nothing running, and takes nothing into use while it cannot read an issue (#686)", () => {
 	const o = org();
 	fs.rmSync(o.taken);
@@ -1634,6 +1682,38 @@ test("dispatch.sh opens no proposal while the proposal file is unreadable, and s
 		assert.match(round(o).out, /proposing nothing: cannot read \S+o_x\.proposal\.json/, text);
 		assert.deepEqual(o.started(), [], text);
 	}
+});
+
+test("dispatch.sh opens the proposal of a repo whose name has capitals (#686)", () => {
+	const o = offer();
+	assert.equal(spawnSync("git", ["remote", "set-url", "origin", "https://github.com/O/X.git"], { cwd: o.repo }).status, 0);
+	const file = path.join(o.T, "work.json");
+	fs.writeFileSync(file, fs.readFileSync(file, "utf8").replaceAll('"o/x"', '"O/X"'));
+	round(o);
+	assert.deepEqual(o.started(), owners(12), o.inbox().join("\n"));
+	assert.equal(o.proposed().issue, 12);
+});
+
+test("a yes to the proposed spec while the repo is paused is kept, but exits 4 and starts nothing (#686)", () => {
+	const o = offer();
+	round(o);
+	o.pause();
+	o.set({ agents: live("spec12-owner") });
+	const r = answer(o, 12);
+	assert.equal(r.code, 4, r.err + r.out);
+	assert.match(r.out, /cannot start yet: the repo is paused/);
+	assert.equal(o.entries()[0].started, undefined);
+	assert.deepEqual(o.specSlots(), []);
+});
+
+test("dispatch.sh opens no second proposal while the last one's session lives, listed or not (#686)", () => {
+	const o = offer();
+	fs.writeFileSync(o.proposal, JSON.stringify({ opened: LONG_AGO, issue: 12 }));
+	o.writeRecord([{ issue: 7, approved: LONG_AGO, how: "test", started: LONG_AGO, ended: "2999-01-01T00:00:00.000Z", end: "finished" }]);
+	round(o, "spec12-owner");
+	assert.deepEqual(o.started(), []);
+	round(o);
+	assert.deepEqual(o.started(), owners(12));
 });
 
 test("taking the gate into use never records a proposal session as approved (#686)", () => {

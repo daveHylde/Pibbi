@@ -22,7 +22,7 @@ Write `<mail>` out as its absolute path. `<label>` is `#<i> <short>` (1-3 words)
 
 ## Issues
 
-Open issues split by readiness. **Ready-for-agent issues are approved work** (the string `docs/agents/triage-labels.md` maps the `triage` skill's roles to; `ready-for-agent` when the repo has no mapping): a grilled spec and a standalone ticket, each started once the user approves it (What starts). **You take the user through every other open issue**, in cards (Questions no session owns): needs-triage, needs-info, ready-for-human, unlabelled (`gh issue list --state open`, minus ready-for-agent; tingfinn's Needs triage list is your input). Offer them to the user when nothing waits on them (One at a time), each with your recommendation; never a Priority with them (the daily card asks):
+Open issues split by readiness. **Ready-for-agent issues can be built, once the user approves each** (the string `docs/agents/triage-labels.md` maps the `triage` skill's roles to; `ready-for-agent` when the repo has no mapping): a grilled spec and a standalone ticket (What starts). **You take the user through every other open issue**, in cards (Questions no session owns): needs-triage, needs-info, ready-for-human, unlabelled (`gh issue list --state open`, minus ready-for-agent; tingfinn's Needs triage list is your input). Offer them to the user when nothing waits on them (One at a time), each with your recommendation; never a Priority with them (the daily card asks):
 
 - **Make it a spec** → start a spec session for it (Spec sessions).
 - **A small fix the issue already describes** → with the user right there, label it ready-for-agent (`gh issue edit <n> --add-label ready-for-agent --remove-label needs-triage`), an issue edit you make; one that needs words written or decisions made → a spec session.
@@ -32,7 +32,7 @@ Open issues split by readiness. **Ready-for-agent issues are approved work** (th
 
 **Priority**, only where the repo has a Priority field, on its issues or on its project board. It is the user's call, and you never ask for it: the dispatcher asks once a day, in one card in a tab of its own, about every open issue without one: none of its own, none from its parent spec and none from work it blocks (`priority-card.md`; one it cannot read yet is asked when it can), and the user also sets them on the board. The time is 10:00 local; on the user's word, `set --priority-at <HH:MM>` (Files). A Priority the user tells you unasked, set on the issue with the set command of the repo's issue-tracker doc (`docs/agents/issue-tracker.md`, or the one its `AGENTS.md` names), another issue edit you make. When `spec #<n> ready <url> source #<i>` arrives, read issue `#<i>`'s Priority with the doc's read command and set the same on spec `#<n>`; no source, or the source unset → leave the spec unset, never a guess. Never set a Priority the user did not pick; leave unset sets none.
 
-Your goal: everything the user wants done is ready-for-agent with a Priority, so the dispatcher starts it while you take the user through the next item.
+Your goal: everything the user wants done is ready-for-agent with a Priority, so the dispatcher can propose it, and starts it after their yes, while you take them through the next item.
 
 ## What starts
 
