@@ -246,9 +246,9 @@ describe("the merge train on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, (
 		await gitea.api("POST", `${at}/issues/${spec}/dependencies`, { owner: "tester", repo: "train", index: ticket });
 		await gitea.api("PATCH", `${at}/issues/${ticket}`, { body: `Part of #${spec}\n` });
 		const n = await open(`${ticket}-work`, "work.txt", "w\n", `Closes #${closed}`);
-		const done = spawnSync("bash", ["-c", `. "$1" && work_issues ${n} ${ticket}-work 999 999-none`, "bash", path.join(SKILL, "pr-lib.sh")], { cwd: dir, env, encoding: "utf8" });
+		const done = spawnSync("bash", ["-c", `. "$1" && work_issues ${n} ${ticket}-work 999 999-none`, "bash", path.join(SKILL, "pr-lib.sh")], { cwd: dir, env, encoding: "utf8", timeout: 60_000 });
 		assert.equal(done.status, 1, "there is no pull request 999");
-		const found = spawnSync("bash", ["-c", `. "$1" && work_issues ${n} ${ticket}-work`, "bash", path.join(SKILL, "pr-lib.sh")], { cwd: dir, env, encoding: "utf8" });
+		const found = spawnSync("bash", ["-c", `. "$1" && work_issues ${n} ${ticket}-work`, "bash", path.join(SKILL, "pr-lib.sh")], { cwd: dir, env, encoding: "utf8", timeout: 60_000 });
 		assert.equal(found.stdout, `${n} ${ticket} ${spec} ${closed}\n`, found.stderr);
 		for (const [args, said] of [
 			[["api", "repos/tester/other"], /`forge api repos\/tester\/other` is not covered on Gitea/],

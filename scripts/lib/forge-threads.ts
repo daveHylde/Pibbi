@@ -38,7 +38,7 @@ export function runGitHubThreads(args: string[]): void {
 		process.exit(done.status ?? 1);
 	};
 	if (name === "pr threads") {
-		const lines = gh("--paginate", "-F", "owner={owner}", "-F", "name={repo}", "-F", `pr=${url?.[2] ?? ref}`, "-f", `query=${LIST}`, "--jq", ".data.repository.pullRequest.reviewThreads.nodes[]");
+		const lines = gh("--paginate", "-F", "owner={owner}", "-F", "name={repo}", "-F", `pr=${url?.[2] ?? ref}`, "-f", `query=${LIST}`, "--jq", ".data.repository.pullRequest.reviewThreads.nodes[] | tojson");
 		const all = lines.split("\n").filter(Boolean).map((line) => JSON.parse(line)).map((t) => ({ ...t, comments: t.comments?.nodes }));
 		printJson(options.all ? all : all.filter((t) => !t.isResolved), options.jq);
 		return;
