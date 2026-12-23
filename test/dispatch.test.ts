@@ -52,8 +52,8 @@ case "$1 $2" in
   "agent start") printf '%s\\n' "$*" >>"${calls}"; [ -f "${T}/start-fail" ] && { echo "pane is not at a shell prompt" >&2; exit 1; }
     # "slow-<name>" holds the start until the start of the name in it has begun, then fails it: serial starts never get there.
     if [ -f "${T}/slow-$3" ]; then for _ in $(seq 100); do grep -q "^agent start $(cat "${T}/slow-$3") " "${calls}" && { echo "timed out waiting for a turn" >&2; exit 1; }; sleep 0.05; done; echo "the other starts did not begin" >&2; exit 1; fi
-    if [ -f "${T}/stop-now" ]; then # tingfinn asks the dispatcher, the topmost dispatch.sh above this, to stop
-      p=$$ top=''; while [ "$p" -gt 1 ]; do tr '\\0' ' ' <"/proc/$p/cmdline" | grep -q 'dispatch\\.sh' && top=$p; p=$(ps -o ppid= -p "$p" | tr -d ' '); done
+    if [ -f "${T}/stop-now" ]; then # tingfinn asks the dispatcher, the topmost dispatch.sh above this, to stop; not a runner with its path as an argument
+      p=$$ top=''; while [ "$p" -gt 1 ]; do tr '\\0' ' ' <"/proc/$p/cmdline" | grep -Eq '^[^ ]*bash [^ ]*dispatch\\.sh ' && top=$p; p=$(ps -o ppid= -p "$p" | tr -d ' '); done
       kill -USR1 "$top" && touch "${T}/stop-sent"; sleep 0.3
     fi
     rm -f "${T}/prompted-$3"; echo "$3" >"${T}/pane-\${7#w1:p}/name" ;;
