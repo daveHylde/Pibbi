@@ -570,8 +570,10 @@ machine.
 
 - Only the jobs listed in `scripts/away-jobs.ts` move.
 - The other machine gets the working tree as it is, with uncommitted and
-  untracked files and without ignored ones. A tree with a `.env` file, a
-  submodule or a sparse checkout stays here.
+  untracked files and without ignored ones. A job stays here when a `.env` file
+  would be sent (one git does not ignore, a tracked one included, or one in a
+  commit that is not on origin), and in a tree with a submodule or a sparse
+  checkout. With an ignored `.env` file it moves, without the file.
 - Output, the exit code and the result files the list names come back.
 - A lost connection puts the job back in line here.
 
