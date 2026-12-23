@@ -23,8 +23,8 @@ main) passed on both pi versions. #593 puts limits on the waits in test/gitea.ts
 `no docs/wip on main` is red until this file goes.
 
 `forge pr threads|reply|resolve` checked against real GitHub: queries valid, a bogus id refused.
-Check in #594 or before: Gitea drops the expected head when it schedules an auto-merge, and `forge` only compares the
-branch before and after. Try on the container whether a later push cancels the scheduled merge; if not, close that gap.
+A push after auto-merge is on lands once its checks pass, on Gitea as on GitHub (`--match-head-commit` counts only when
+it is turned on): same behaviour, nothing to close.
 
 Open decisions: none.
 
