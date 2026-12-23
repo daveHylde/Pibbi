@@ -17,7 +17,7 @@ Every mail you send a session starts `from herr-nilsson: `, so it does not count
 
 **Unread mail.** A mail with a `decide:`, `stuck:` or `waiting:` in any item, sent while the sender's own mailbox holds mail, is not sent: `send` prints that mail, which then counts as delivered, and exits 5. Read it, and send again only if the question still stands. The ready gate does the same with its `decide:` (merge-train's skill, The ready gate).
 
-An instruction may point to a blocked-by link or merge order, never sets one (work.md, Sequence).
+An instruction may point to what a blocked-by link, lock or merge order already says, also that a session's turn has come; it never sets the sequence itself (work.md, Sequence).
 
 Where two instructions conflict, the newest applies; where they do not, both do, so a new one need not name the old. A session that had done part of the old one says so (`progress:`): put that right. Each time you change an instruction, write a retro note on why the plan did not hold.
 
@@ -33,7 +33,7 @@ Where two instructions conflict, the newest applies; where they do not, both do,
 - **`merged #N`** for a PR you own: note it in the ledger. **`your turn #N`** for a PR no session owns: run `<merge-train skill dir>/ready-gate.sh <N>`. **`pulled #N`**: ask about it with the train's reason, your recommendation a ready-for-agent ticket that fixes it (Questions no session owns).
 - **`incident:`**: tell the user at once; what they must do goes to a card or wizard in the owning session's tab, or a new one (Questions no session owns), and onto `waiting`.
 
-Send no mail for an acknowledgement or a status, or to order merges: that is an `- order:` line (orders.md, Standing orders), and no session is told to wait or that it is next. A session whose last run failed on the quota or a rate limit (its pane screen shows it) is unreachable: mail it nothing more, since a rate-limited agent cannot be steered, and put the order in `<owner_repo>.orders.md` or tell the user.
+Send no mail for an acknowledgement or a status, or to order merges: that is an `- order:` line (orders.md, Standing orders), which needs no mail of its own. A session whose last run failed on the quota or a rate limit (its pane screen shows it) is unreachable: mail it nothing more, since a rate-limited agent cannot be steered, and put the order in `<owner_repo>.orders.md` or tell the user.
 
 ## Roll call
 
