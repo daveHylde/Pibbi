@@ -8,15 +8,17 @@
 ## State
 
 - Done: #574
-- In progress: #575 (worktree `../Pibbi.575-temp-cleaner`; built, gaps below open)
-- In progress: #577 (worktree `../Pibbi.577-runaway-command`; built, gaps below open)
+- In progress: #575 (worktree `../Pibbi.575-temp-cleaner`; closing the gaps below)
+- In progress: #577 (worktree `../Pibbi.577-runaway-command`; closing the gaps below)
 - Blocked: #576 (by #575)
 
 ## Open decisions
 
 None.
 
-## Stopped 23 December 2026, about 14:20 (instruction i731278: fewer sessions at once)
+## Resumed 24 December 2026
+
+`origin/main` is merged in; a fresh `Implementer` works in each ticket worktree. The gaps they close, from the stop on 23 December:
 
 Start nothing until herr-nilsson mails. No subagent or job is running. All three branches are pushed; draft PR #679 is open.
 
