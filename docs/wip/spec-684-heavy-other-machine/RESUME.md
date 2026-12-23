@@ -11,5 +11,5 @@
 
 - Done: design posted on the issue; the WireGuard rule stands before ufw's ssh limit on both machines, ssh works both ways
 - Done: Pibbi part, merged here from `684-heavy-away`; targeted tests and tsc pass; not reviewed, no real run yet
-- In progress: dotfiles part, Implementer `away-heavy`, worktree `~/repos/dotfiles.684-heavy-away`, branch `wip/pibbi-684`
+- In progress: dotfiles part, Implementer `away-heavy-2` (the first died on the usage limit), worktree `~/repos/dotfiles.684-heavy-away-2`, branch `wip/pibbi-684`
   on `origin/wip/pibbi-643`. #640 is still fixing review findings in `heavy`: merge its newest state before the real run
