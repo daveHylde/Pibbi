@@ -1,50 +1,32 @@
 /**
- * `forge`: what `gh` does, on the forge the repository lives on (docs/adr/0002). The repo argument, else the git remote,
+ * `forge`: what `gh` does, on the forge the repository lives on (docs/adr/0005). The repo argument, else the git remote,
  * picks it: GitHub → `gh` with the arguments, input, output and exit code untouched, but for the named commands
- * `gh` does not have (lib/forge-threads.ts, lib/forge-train.ts); a host with a tea login → Gitea
- * (lib/forge-gitea.ts). Run as `forge` in a session (extensions/forge-path.ts), by the path of scripts/bin/forge outside.
+ * `gh` does not have (lib/forge-threads.ts, lib/forge-train.ts) and the repeated reads answered over REST (lib/forge-rest.ts); a host with a
+ * tea login → Gitea (lib/forge-gitea.ts). Run as `forge` in a session (extensions/forge-path.ts); outside one by the path
+ * of scripts/bin/forge, or through a link to it (`pibbi-setup` offers one in ~/.local/bin).
  */
 import { spawn, spawnSync } from "node:child_process";
-import { runGitea } from "./lib/forge-gitea.ts";
+import { type Address, hostnames, isGitHub, parseUrl } from "./lib/forge-address.ts";
+import { commandOf, read, runGitea } from "./lib/forge-gitea.ts";
 import { githubWorkIssues } from "./lib/forge-train.ts";
+import { runGitHubRest } from "./lib/forge-rest.ts";
 import { isThreadCommand, runGitHubThreads } from "./lib/forge-threads.ts";
-
-/** Where a repository is: the host, and as much of its path as was said. */
-export interface Address {
-	ssh: boolean;
-	hostname: string;
-	/** "" for the scheme's own port, and for an scp-style remote. */
-	port: string;
-	/** `owner/repo`, after the web address's own path where there is one; "" for a bare `--hostname`. */
-	path: string;
-}
-
-/** A remote URL as an address; nothing for a local path. */
-function parseUrl(url: string): Address | undefined {
-	const scheme = /^([a-z][a-z+]*):\/\//i.exec(url)?.[1].toLowerCase();
-	if (scheme) {
-		const ssh = scheme.includes("ssh");
-		if (!ssh && !scheme.startsWith("http")) return undefined;
-		// Parsed as http: URL knows no default port for ssh, and leaves its host as written.
-		const u = new URL(url.replace(/^[^:]+/, ssh ? "http" : scheme));
-		return { ssh, hostname: u.hostname, port: u.port, path: u.pathname.replace(/^\/+|\/+$/g, "").replace(/\.git$/, "") };
-	}
-	const scp = /^(?:[^/@]+@)?([^/:]{2,}):(.*)$/.exec(url);
-	return scp ? { ssh: true, hostname: scp[1], port: "", path: scp[2].replace(/^\/+|\/+$/g, "").replace(/\.git$/, "") } : undefined;
-}
 
 /** What the arguments say about the repository: `OWNER/REPO` or one with a host. As in `gh`, an argument goes before GH_REPO. */
 function explicitRepo(args: string[]): { repo?: string; address?: Address } {
 	let value: string | undefined;
 	let hostname: string | undefined;
-	for (let i = 0; i < args.length && args[i] !== "--"; i++) {
-		const found = /^(?:-R=?|--repo=)(.+)$/.exec(args[i]);
-		if (found) value = found[1];
-		else if (args[i] === "-R" || args[i] === "--repo") value = args[++i];
-		else if (args[i] === "--hostname") hostname = args[++i];
+	const positional: string[] = [];
+	const { command, rest } = commandOf(args);
+	// Read as the command reads them; of one Gitea's side lacks, only these two options are known.
+	for (const token of read({ hostname: {}, ...command?.options }, command ? rest : args)) {
+		if (token.arg === "--") break;
+		if (token.name === undefined) positional.push(token.arg);
+		else if (token.name === "repo") value = token.value || value;
+		else if (token.name === "hostname") hostname = token.value;
 	}
 	// An issue's or a repository's URL in place of its number or name.
-	const url = args.slice(1, 3).find((a) => /^https?:\/\//.test(a));
+	const url = (command ? positional : positional.slice(1, 3)).find((a) => /^https?:\/\//.test(a));
 	value ??= url?.replace(/\/(issues|pull|pulls)\/\d+.*$/, "") ?? process.env.GH_REPO;
 	if (!value) return hostname ? { address: { ssh: false, hostname, port: "", path: "" } } : {};
 	// A URL or `user@host:path`; `HOST:PORT/OWNER/REPO` would pass for an scp remote.
@@ -63,15 +45,6 @@ function remoteAddress(): Address | undefined {
 	return first ? parseUrl(git("remote", "get-url", first)) : undefined;
 }
 
-/** The host names an address stands for: an SSH one may be an alias in the SSH config. */
-function hostnames(address: Address): string[] {
-	if (!address.ssh) return [address.hostname];
-	const config = spawnSync("ssh", ["-G", address.hostname], { encoding: "utf8" }).stdout ?? "";
-	return [address.hostname, /^hostname (.+)$/m.exec(config)?.[1] ?? address.hostname];
-}
-
-const isGitHub = (hostname: string) => /^((www|api|ssh|gist)\.)?github\.com$/i.test(hostname);
-
 function gh(args: string[]): void {
 	const child = spawn("gh", args, { stdio: "inherit" });
 	const signals = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
@@ -89,11 +62,11 @@ function gh(args: string[]): void {
 }
 
 function github(args: string[]): void {
-	const workIssues = args[0] === "pr" && args[1] === "work-issues";
-	if (!workIssues && !isThreadCommand(args)) return gh(args);
 	try {
-		if (workIssues) githubWorkIssues(args.slice(2));
-		else runGitHubThreads(args);
+		if (args[0] === "pr" && args[1] === "work-issues") return githubWorkIssues(args.slice(2));
+		if (runGitHubRest(args)) return;
+		if (!isThreadCommand(args)) return gh(args);
+		runGitHubThreads(args);
 	} catch (error) {
 		console.error(`forge: ${(error as Error).message}`);
 		process.exitCode = 1;

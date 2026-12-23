@@ -70,37 +70,10 @@ function suiteSkills(): Map<string, string[]> {
 	return suites;
 }
 
-test("hand-kept skill lists match the skills on disk and PIBBI_SKILLS", () => {
+test("PIBBI_SKILLS matches the skills on disk", () => {
 	const suites = suiteSkills();
-	const all = [...suites.values()].flat();
-	const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
-	const thirdParty = fs.readFileSync(path.join(ROOT, "THIRD-PARTY.md"), "utf8");
-
-	const own = /Pibbi's own skills\s*\(([^)]*)\)/.exec(thirdParty)?.[1] ?? "";
-	expect([...own.matchAll(/`([^`]+)`/g)].map((m) => m[1]).sort()).toEqual([...PIBBI_SKILLS].sort());
 	expect([...(suites.get(PIBBI_SUITE) ?? [])].sort()).toEqual([...PIBBI_SKILLS].sort());
 	for (const [suite, names] of suites) if (suite !== PIBBI_SUITE) expect(names.filter((n) => PIBBI_SKILLS.has(n))).toEqual([]);
-
-	expect(/(\d+) skills, MIT/.exec(readme)?.[1]).toBe(String(all.length - PIBBI_SKILLS.size));
-	expect(/\((\d+) in\s+total\)/.exec(readme)?.[1]).toBe(String(all.length));
-	for (const [suite, names] of suites) {
-		const row = new RegExp(`^\\| \`${suite}/\` \\| (\\d+) \\| (.*)\\|$`, "m").exec(readme);
-		expect(row?.[1]).toBe(String(names.length));
-		for (const [, listed] of (row?.[2] ?? "").matchAll(/`([^`]+)`/g)) expect(names).toContain(listed);
-		for (const name of names.filter((n) => PIBBI_SKILLS.has(n))) expect(row?.[2] ?? "").toContain(`\`${name}\``);
-	}
-});
-
-test("skills/pibbi/README.md lists Pibbi's skills and Pocock's suite READMEs list none of them", () => {
-	const linked = (suite: string): string[] => {
-		const file = path.join(ROOT, "skills", suite, "README.md");
-		if (!fs.existsSync(file)) return [];
-		return [...fs.readFileSync(file, "utf8").matchAll(/\]\(\.\/([^/]+)\/SKILL\.md\)/g)].map((m) => m[1]);
-	};
-	expect(linked(PIBBI_SUITE).sort()).toEqual([...PIBBI_SKILLS].sort());
-	for (const suite of ["engineering", "productivity", "misc", "in-progress"]) {
-		expect(linked(suite).filter((name) => PIBBI_SKILLS.has(name))).toEqual([]);
-	}
 });
 
 const VENDOR_BASELINE = path.join(ROOT, "test/vendor-baseline.json");

@@ -1,0 +1,3 @@
+### Added
+
+- **A repo's own scripts can call `forge` on Gitea, also from a plain terminal (#695, spec #588).** New there: `run list` with `--workflow`, `--event` and `--status`; `run view --log` with `--attempt`; `run download`; `workflow run -f key=value`; `api` for a run, its jobs and a commit's statuses; `pr view --json statusCheckRollup`; `auth status` and `--version`. `scripts/pibbi-setup` offers a `forge` link in `~/.local/bin` for scripts run outside a session, and never replaces a `forge` it did not make. In a GitHub repo nothing changes. Verified by `test/forge-run.test.ts`, `test/forge-gh.test.ts` and `test/host-setup.test.ts`.

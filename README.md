@@ -23,7 +23,7 @@ so `scripts/pibbi-setup --check` reports what a host is still missing and the
 wizard asks before it writes: `pibbi-host.json` (the local skills it hides and
 the local resources it vouches for), an optional `pi-lsp.json` for servers
 outside `PATH`, jev's Requesty endpoint (`pibbi-host.json` `jev`; default
-`https://router.requesty.ai`), and a marker so the first-load notice stops. Credentials are
+`https://router.requesty.ai`), a [`forge`](#forge) link in `~/.local/bin`, and a marker so the first-load notice stops. Credentials are
 never touched — `/login` and `/model` stay yours.
 
 Inside pi, `/pibbi onboard` is the first-run wizard, and its first question is
@@ -236,7 +236,7 @@ one line. Your own `AGENTS.md` need hold only personal rules.
 | `user-input` | `pibbi_user_input` | Route all user input through the ask-user tool, batched into one self-contained call, never prose; a skill's markdown question format (grilling's `❓ Q1 … ➡️`) becomes one card per question, recommended answer first; offer `grill-me`/`grill-with-docs` only when the task is unclear; a card closed without an answer is neither yes nor no, comes back when the session would otherwise stop, and not by itself after two closes; with no user present, take the recommended option and report it. |
 | `output-style` | `pibbi_output_style` | Report in sitrep style: bottom line first, fragments; at most four status-marked lines of ≤15 words, no routine passes, file lists or recaps; ➜ says where the session stands and suggests the agent's next step as a command you could send (`PR merged — next /retro`), never a task for you. |
 | `subagent-dispatch` | `pibbi_subagent_dispatch` | Dispatch each subagent on the least capable tier that fits — cheap for routine work, standard for tickets, strong for design, hard bugs and review; a tier the active profile sets is passed as the dispatch's model (the rule lists them), an unset one inherits the session; a ticket and its fixes go to `Implementer`, whose model code picks; pin another model only when the task demands that exact model. |
-| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes and `Implementer` builds tickets, open reading goes to Explore or Researcher; a design still being shaped is finished in main first, then built once by one fresh agent given only the spec path (never a resumed fork), a two-repo change built in one repo and ported to the other, and a mid-build requirement queued for the next batch; run the repo's checks while working; the verify gate reviews at ship, then each fix made after that. |
+| `main-thread-writes` | `pibbi_main_thread_writes` | Main thread writes; subagents read and review — delegate searches, web and long docs (quick library lookups stay in main), browser work and hard bugs; one Explore call orients before an edit; general-purpose subagents only make fully specified mechanical writes and `Implementer` builds tickets, open reading goes to Explore or Researcher; a design still being shaped is finished in main first, then built once by one fresh agent given only the spec path (never a resumed fork), a two-repo change built in one repo and ported to the other, and a mid-build requirement queued for the next batch; run the tests of the piece while working; the verify gate picks the check at ship and reviews, then each fix made after that. |
 | `one-slice` | `pibbi_one_slice` | One ticket or vertical slice per session; never plan and implement in the same session; hand off after three failed attempts at one bug. |
 | `live-changes` | `pibbi_live` | Right before a live change, blockers and locks are checked and its deletes previewed; anything the ticket or instruction does not name stops the session, and a missing preview is said first. |
 | `human-steps` | `pibbi_human_steps` | Work only the user can do becomes a `ready-for-human` issue in that repo, filed before the session ends and linked in the final reply; a `ready-for-agent` issue that turns human-only moves to `ready-for-human`. |
@@ -530,7 +530,7 @@ subagent, and waits in line when none is free. An idle one holds none. The
 machine file's `agent` number says how many there are (`scripts/slots.ts
 status`); `extensions/agent-slots.ts` takes and gives them back.
 
-- A session keeps its slot while its command runs or waits for a heavy slot, and
+- A session keeps its slot while its command runs, or waits as a heavy job, and
   gives it back when its run ends. A killed process's slots are free at once.
 - A session waiting for subagents (`Agent`, `get_subagent_result` with `wait`,
   `verify_gate`) lends its slot to the first of them, and waits in line when it
@@ -546,6 +546,15 @@ A waiting session says `waiting for an agent slot (3 ahead)` in its status line,
 a waiting subagent in its row. Esc stops waiting. When the slot command or its
 files cannot be used, the agent works on without a slot and says so once.
 `PIBBI_AGENT_SLOTS=off` turns the whole thing off.
+
+Heavy jobs (test runs, builds, run under dotfiles' `heavy`) take no slot number
+but a share of the machine file's `room` in cores and GB. Each has a size from S
+to XXL, taken from its earlier runs, starts when that fits beside the running
+ones and is held to its cores. A later job that fits passes one that does not,
+until that one has waited 10 minutes; part of the room is for S jobs only.
+`scripts/slots.ts status --json` gives the room taken and each running or
+waiting job. Without a `room` or a usable slot command, `heavy` runs a fixed
+number of jobs at once.
 
 Not counted: a subagent run with `isolated: true` or `extensions: false`, one
 whose definition's `extensions:` list leaves out `agent-slots`, and any pi
@@ -1092,10 +1101,15 @@ drops to an archive beside it first (`<owner_repo>.archive.md`,
 herr-nilsson's rules and pauses live in a standing orders file
 (`~/.pi/agent/herr-nilsson/<owner_repo>.orders.md`) that the dispatcher holds
 on (`- pause:`), so a pause needs no mail. The dispatcher starts work straight from GitHub, in the calculated order,
-while this machine has free slots, once you have approved the repo's first start
-list (`dispatch.sh --list` shows it, `--approve` approves). A spec you
-grilled starts by itself; `- hold-spec: #<n> <why>` there
-holds that one. An
+while this machine has free slots, but no spec and no standalone ticket before
+you have approved that one (`dispatch.sh --list` shows what waits for a yes,
+`--approve <n>…` records it, `--withdraw <n>…` takes it back, `--finish <n>` ends
+one done without a PR). When there is room for a new spec and nothing approved is
+ready, the session of the best unapproved one opens and asks you in one card,
+with what it does, estimates, what it may collide with and alternatives; it
+builds only after your yes, and you pick the alternatives there too
+(`dispatch.sh --propose` asks for a proposal). A dead session with approved, unfinished work is restarted
+without a new yes. `- hold-spec: #<n> <why>` there holds that one. An
 issue's Priority, for the dispatcher and the daily Priority card, is its issue
 field `Priority`, else the `Priority` field of its item on the repo's project
 board, so a user-owned repo, which has no issue fields, works too. The
@@ -1290,7 +1304,8 @@ or rewrites anything.
 When the agent calls `task_done` and the task left a diff (uncommitted work or
 commits made during the task; lockfiles and what pi writes under `.pi/` at
 runtime, such as `.pi/subagent-schedules/`, do not count; the rest of `.pi/` does),
-the gate runs the repo's check on it. No diff: skipped silently. The default
+the gate runs one of the repo's [two checks](#full-and-targeted-check) on it. No
+diff: skipped silently. The default
 branch's commits pulled, merged or fast-forwarded in do not count as the task's
 work; any other branch landed there does (a ticket on its spec branch), since
 nothing says it was reviewed. A diff git cannot read is not skipped: the round
@@ -1298,12 +1313,100 @@ is not verified. Reviewers run
 when the ticket or spec is done, on `verify_gate` (ship) or `/verify`, and again
 on the fixes made after that; never on `task_done`.
 
-Every round first runs the repo's **check command** (on `task_done`, `/verify`
-and `verify_gate` alike). If it fails, no reviewer launches: the failing output
+### Full and targeted check
+
+A repo has a **full check** (`check`: what must pass before a PR opens) and may
+name a **targeted check** (`targetedCheck`: a shorter command for a piece of the
+work, such as types, lint and the tests tied to the changed files). Without a
+targeted check, every round runs the full check first, then the reviewers. With
+one (and a full check: it does nothing alone), the full check comes last, except
+on a [strict branch](#strict-group):
+
+- **`verify_gate`**: the targeted check, then the reviewers, then, in the same
+  call, the full check, but only when the round would pass: no finding open, no
+  verdict missing, nothing else unverified. A round with findings ends before
+  it; a call that dismisses them unchanged goes on to it. A targeted pass alone
+  says "go ahead and push" only on an [open PR](#on-an-open-pr). A fix after a
+  failed full check gets a targeted check and a review of the fix before the
+  full check runs again. A working tree changed after the snapshot the reviewers
+  read (while they ran, or rewritten by the targeted check) is `NOT VERIFIED`,
+  with no full check; the next call reviews the change.
+- **`task_done`**: the targeted check. On a strict branch, and on the default
+  branch or a detached HEAD, where no ship follows, the full check.
+- **`/verify`**: the full check, every time, then the reviewers.
+
+The targeted check gets as `"$@"` the code files that still exist and changed
+since the branch's last recorded full pass, or since its fork point when there
+is none; what the default branch brought in is left out. After only deletions, or
+only a merge of the default branch, it gets none; after only docs it does not
+run. The gate does not run it again on a state it has already passed on in the
+same session.
+
+A full pass is recorded per branch (the working-tree snapshot it passed on) in a
+`pibbi-full-pass` file in the worktree's git dir, so it outlives the session; a
+missing or unreadable record counts as no pass, and the default branch and a
+detached HEAD get none. Where a targeted check is named, `task_done` and
+`verify_gate` run no check on exactly that state again. A full check that fails
+on a state that had passed (not a timeout or a full temp directory) drops the
+record. When the working tree changes while the full check waits or runs, no pass
+is recorded and the round is not verified.
+
+The report names each check that ran (`Targeted check pass · Full check pass`),
+why the full one ran or was not run again, and why it was held back (`Full check
+not run: …`). Without a targeted check it says `Checks`.
+
+Set `targetedCheck` only where CI runs the full check on every PR.
+
+### On an open PR
+
+Once a branch has a recorded full pass and an open PR that is not a draft, a fix
+needs only the targeted check and a review of the fix: `verify_gate` then says
+"go ahead and push" and reports `Full check not run: left to CI on the open PR
+#<n>`. Findings, a missing verdict and everything else that fails closed still
+hold the go ahead back. A [strict branch](#strict-group) is never left to CI,
+also not in the round whose reviewer makes it strict, and neither is a repo with
+an invalid `strictPaths`.
+
+The gate asks for the PR over REST (`gh api`, `pulls?head=<owner>:<branch>`)
+after the reviewers, right where the full check would run. The full check runs
+when there is no PR, any such PR is a draft, only a fork has a branch of that
+name, or `gh` fails, takes more than 30 seconds or answers unclearly. It also
+runs while the branch's last full check or prove-it-works stage did not pass
+(kept per branch in `pibbi-full-owed`, beside the full pass), since CI must not
+be handed a known failure and does not run the proof.
+
+### Strict group
+
+A branch that touches production, databases, login and access, secrets or the
+deletion of data gets the full check in every round: `verify_gate` runs it before
+the reviewers, on the first review and after every fix, and `task_done` runs it
+too. A full pass on the same state is not repeated. The whole branch counts, and
+once it is strict it stays so, also after the path that made it strict is gone.
+It is strict once any of these holds:
+
+- a changed path (a renamed file's old name too) is a built-in strict path:
+  migrations, CI config, infrastructure and deploy, auth and secrets. These are
+  the [merge train](skills/pibbi/merge-train/SKILL.md)'s risky paths without
+  package manifests and lockfiles. Docs do not count, agent prompts do;
+- a changed path matches the repo's `strictPaths`;
+- a reviewer says so. Each ends its report with `STRICT: yes` or `STRICT: no`;
+  any `yes`, or a missing or unclear line, counts;
+- the changed paths cannot be read.
+
+The report says `Strict branch: …` and why. The mark is kept per branch in a
+`pibbi-strict` file in the worktree's git dir, so it outlives the session (not on
+the default branch or a detached HEAD); delete the branch's line there to drop a
+wrong one. A repo without a targeted check runs the full check in every round
+anyway, and its reports do not mention the group; a reviewer's answer is kept
+there too, for when one is named.
+
+### Rounds
+
+A check that fails launches nothing after it: the failing output
 goes back to the agent, which must fix it (it cannot be dismissed), until 3
-rounds have failed it, then it goes to you. A round with a failed check does not
+rounds have failed a check, targeted or full, then it goes to you. A round with a failed check does not
 count its state as checked: calling the gate again without a change runs the
-check again, for a failure from outside the branch (a flaky test, a loaded
+failed check again, for a failure from outside the branch (a flaky test, a loaded
 machine), and so does a round for another repo of the task. A failed
 prove-it-works stage (below) runs again only on `verify_gate`, which also takes
 an unchanged repo: check and stage both re-run. A re-run is a round like any
@@ -1349,7 +1452,7 @@ round reports `NOT VERIFIED: /tmp is full` with the used inodes and space, still
 the check's output, and counts as none of the 3 rounds. A passed check stays
 passed however full it is.
 
-Once the check passes, on
+Once the check that runs first passes, on
 `verify_gate` and `/verify`, reviewers sized by the diff run (10-minute timeout, plus a minute per 100 changed lines, up to 30):
 
 - **Small diff** (under 50 changed lines in at most 2 code files; docs and
@@ -1444,8 +1547,9 @@ branch: …`. A round with a reviewer that gave no verdict states neither. If gi
 cannot count the diff, the round is not verified.
 
 **Prove it works** (`verify_gate` only): when the repo names a skill in
-`proveItWorks`, every `verify_gate` round whose check ran and passed also has
-one agent follow that skill against the real build, beside the reviewers. It
+`proveItWorks`, every `verify_gate` round whose full check passed (not a targeted
+check alone) also has one agent follow that skill against the real build: beside
+the reviewers, or after the full check where that one comes last. It
 modifies no files and ends with its evidence (commands run, their output,
 screenshot paths) and `VERDICT: PASS` or `VERDICT: FAIL`. Anything but PASS,
 including a missing verdict line, counts as a failing check: it goes back to
@@ -1466,35 +1570,49 @@ restart pi, instead of counting the refused spawn as findings. `/verify` runs
 the gate on demand.
 
 The gate is the single review trigger: `verify_gate` and `/verify` review,
-`task_done` only checks. The core rules tell the agent to run the repo's checks
-while it works and to leave review to the gate, and `/shippediduda` calls
+`task_done` only checks. The core rules tell the agent to run the tests of
+the piece while it works and to leave review to the gate, and `/shippediduda` calls
 `verify_gate` without running the checks itself first. Tool calls sent in one
 batch with `verify_gate` run one at a time, in order, so it sees the edits and
 commits sent before it.
+
+### Settings
 
 Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 `.pi/` can use `.pi/*` plus `!.pi/settings.json` in `.gitignore`):
 
 ```json
-{ "pibbi": { "verifyGate": { "mode": "on", "check": "npm run typecheck && npx vitest related --run \"$@\"", "proveItWorks": "prove-app" } } }
+{ "pibbi": { "verifyGate": { "mode": "on", "check": "npm run typecheck && npm test", "targetedCheck": "npm run typecheck && npx vitest related --run \"$@\"", "proveItWorks": "prove-app" } } }
 ```
 
-- `check`: a shell command run before any reviewer, with the changed code
+- `check`: the full check, a shell command, with the changed code
   files (deleted files and docs left out) as its arguments, `"$@"`; it may
-  ignore them. Capped at 20 minutes (`checkTimeoutMinutes` changes it), not
-  counting the gate's wait for a `heavy` slot (above); past that its whole process group
-  is killed and the round is not verified. A non-zero exit is a problem found.
+  ignore them. It runs before any reviewer unless `targetedCheck` is set. Capped
+  at 20 minutes (`checkTimeoutMinutes` changes it), not counting the gate's wait
+  for a `heavy` slot (above); past that its whole process group is killed and the
+  round is not verified. A non-zero exit is a problem found.
   It is read when the task starts, so edits made during the task do not
   change it; `verify_gate` reads it as committed at the branch's fork point
   (absent there: the one read at task start, else the working tree). A docs-only change runs no check; one that only deletes code
   runs it with no arguments. Unset: the reviewers still
   run on `verify_gate` and `/verify`, but the result is "not verified, no
   checks configured".
+- `targetedCheck`: the targeted check, a shell command
+  ([above](#full-and-targeted-check)). Read, capped and skipped for docs-only
+  changes as `check` is, so a branch cannot name or change its own. Unset: the
+  full check in every round. A value that is not a command does the same and the
+  report says so. Set it only where CI runs the full check on every PR.
+- `strictPaths`: a list of path globs added to the built-in
+  [strict paths](#strict-group), e.g. `["billing/*", "**/ledger.ts"]`. A glob
+  covers the whole path from the repo root; `*` crosses `/`. A repo can add
+  paths, never remove one, and they are read like `targetedCheck`. A value that
+  is not a list of globs runs the full check in every round, and the report says
+  so.
 - `proveItWorks`: the name of a skill the prove-it-works agent loads and
   follows on `verify_gate` (see above), e.g. one that builds the app, starts
   it and screenshots the changed page. Read when the task starts, like
   `check`. Unset or empty: no prove-it-works stage.
-- `checkTimeoutMinutes`: the cap for `check` and the prove-it-works agent, in
+- `checkTimeoutMinutes`: the cap for each check and the prove-it-works agent, in
   minutes (default 20), e.g. `30` for a slow full test suite. The gate's wait for
   a `heavy` slot does not count; a wait inside the check does, as for one that
   queues by itself (above). Read with `check`. A value that is not a positive number up to 35791
@@ -1520,15 +1638,25 @@ Configure per repo in `.pi/settings.json` (commit it; a repo that ignores
 ## Forge
 
 `forge` does what `gh` does, on the forge the repo lives on
-([why it speaks `gh`'s language](docs/adr/0002-forge-speaks-gh.md)). A session
-has it on its `PATH`; a script outside one calls it by path,
-`<Pibbi>/scripts/bin/forge`.
+([why it speaks `gh`'s language](docs/adr/0005-forge-speaks-gh.md)). A session
+has it on its `PATH`. A script outside one finds it through a link in
+`~/.local/bin`, which `scripts/pibbi-setup` offers to make and never puts over a
+`forge` it did not make; on a machine already set up, with `<Pibbi>` the
+directory pi installed the package in:
+
+```bash
+ln -s <Pibbi>/scripts/bin/forge ~/.local/bin/forge
+```
 
 The repo argument (`-R`, a URL, `GH_REPO`) picks the forge when it names a host,
 else the git remote (`upstream`, then `github`, then `origin`):
 
 - **GitHub**, or no remote with a host: `gh` gets the same arguments and input,
-  and its output and exit code come back unchanged.
+  and its output and exit code come back unchanged. The reads Pibbi repeats most
+  (`pr view`, `pr list`, `issue view` and `repo view` with `--json`, `pr checks`)
+  and `pr update-branch` go over GitHub's REST API instead, with the same answer:
+  `gh` uses GraphQL for them, whose hourly quota all your sessions share. A call
+  that asks for something REST does not have goes to `gh`.
 - **A host with a tea login**: Gitea. HTTPS and SSH remotes both work, also when
   the SSH host or port differs from the web address.
 - **Any other host** is an error. Add the login with
@@ -1543,30 +1671,47 @@ On Gitea it covers issues and labels, with `gh`'s options and JSON field names:
 
 For pull requests it covers `pr create`, `view`, `list`, `edit`, `ready`,
 `close`, `reopen`, `comment`, `diff`, `checks`, `merge` and `update-branch`,
-`repo view`, and `api zen` as the reachability call. Anything else, a command,
-an option or a `--json` field, fails and names itself.
+`repo view`, `auth status` for this repository's host, and `--version`. Anything
+else, a command, an option or a `--json` field, fails and names itself.
 
-CI on Gitea is its Actions: `run list` (`--commit`, `--branch`), `run view`
-(`--log-failed`), `run rerun` (`--failed`), `run cancel`, `pr checks --watch`
-(`--fail-fast`, `--interval`) and the one `api` path for a branch's tip,
-`repos/{owner}/{repo}/git/ref/heads/<branch>`. `ci-watch.sh` calls `forge`, so
-it works there.
+CI on Gitea is its Actions: `run list` (`--commit`, `--branch`, `--workflow`,
+`--event`, `--status`), `run view` (`--log`, `--log-failed`, `--attempt`),
+`run download` (`--name`, `--dir`; it needs `unzip`), `run rerun` (`--failed`),
+`run cancel`, `workflow run` (`-f key=value`, `--ref`), `pr checks --watch`
+(`--fail-fast`, `--interval`) and `pr view --json statusCheckRollup`.
 
-The merge train works there too: its ready gate, train order and train call
-`forge`, which covers two more `api` paths for them, `repos/<owner>/<repo>`
-(`allow_auto_merge`, always true on Gitea) and
-`repos/<owner>/<repo>/pulls/<n>/files`. Pibbi's other tools still call `gh`.
+`api` answers these and no other path, with `--jq`:
 
-Four commands are `forge`'s own, on both forges, since GitHub offers them only
+- `zen`, the reachability call.
+- `repos/{owner}/{repo}`, of which only `allow_auto_merge`, always true on
+  Gitea, and `repos/{owner}/{repo}/pulls/<n>/files` (`--paginate`,
+  `per_page`). For these two the repository may be named, `repos/<owner>/<repo>`.
+- `repos/{owner}/{repo}/git/ref/heads/<branch>`, a branch's tip.
+- `repos/{owner}/{repo}/git/matching-refs/heads/<prefix>`, the branches under a
+  prefix.
+- `repos/{owner}/{repo}/actions/runs/<id>`, and its `/jobs` or
+  `/attempts/<n>/jobs`.
+- `repos/{owner}/{repo}/commits/<sha>/statuses` (`--paginate`, `--slurp`,
+  `per_page`).
+
+`ci-watch.sh` and the merge train (its ready gate, train order and train) call
+`forge`, so both work there. Pibbi's other tools still call `gh`.
+
+Five commands are `forge`'s own, on both forges. GitHub offers four only
 through GraphQL: `pr threads <number>` (the unresolved review threads, `--all`
-for every one), `pr reply <id> --body`, `pr resolve <id>` and
-`pr work-issues <number> <branch>...` (for each pull request the issues it works
-on, as the merge train and the dispatcher match them to a session). It differs from `gh` where Gitea does:
+for every one), `pr reply <id> --body`, `pr resolve <id>` and `pr work-issues <number>
+<branch>...` (for each pull request the issues it works on, as the merge train
+and the dispatcher match them to a session). The fifth, `pr
+squash-message <number>`, prints the message a squash merge gets: the title,
+and the commits' messages without what skips CI. It differs from `gh` where Gitea does:
 
 - A commit's `run list` also has each check that is only a commit status, with
   no run behind it, as a run with `databaseId` 0, which cannot be rerun.
-- `run view --log-failed` prints a failed job's whole log: Gitea's is not cut
-  into steps.
+- `run view --log` and `--log-failed` print a job's whole log: Gitea's is not
+  cut into steps, so the step column is `UNKNOWN STEP`.
+- `run download` finds only artifacts uploaded as `upload-artifact` v4 does.
+- `workflow run` refuses an unknown or missing input and a value outside a
+  `choice`'s options, as GitHub does and Gitea does not.
 - A label that does not exist is an error, and nothing is changed.
 - `close` takes no `--reason` but `completed`: Gitea keeps none.
 - `issue list --search` takes words and `in:title`; `pr list --search` also
@@ -1579,7 +1724,9 @@ on, as the merge train and the dispatcher match them to a session). It differs f
   protection rules (a rejecting review, say) do not show there.
 - Gitea forgets `--match-head-commit` in an auto-merge it schedules, so
   `pr merge --auto` compares the branch before and after turning it on.
-- A merge closes the issues the pull request closes, dependencies first.
+- A merge closes the issues the pull request closes, dependencies first. Where
+  one of them depends on another, `pr merge --auto` names them in that order in
+  the merge message, and `--auto --rebase`, which writes none, is refused.
 - Gitea has no sub-issues: a ticket carries `Part of #<spec>` and the spec
   depends on it. A spec's own tickets are not listed as its blockers.
 - Priority is at most one of the labels `priority:urgent`, `priority:high`,
@@ -1587,6 +1734,14 @@ on, as the merge train and the dispatcher match them to a session). It differs f
 
 The verify gate reads the branch's spec and tickets through `forge`, and
 `/setup-matt-pocock-skills` offers Gitea for a remote with a tea login.
+
+The work order, slots, slot line and named locks (`scripts/slots.ts`) work on
+both forges, and share the machine's slots and locks between them. There a
+GitHub repo is `owner/name`, and a Gitea repo `host[:port]/owner/name` with the
+login's web host, so two of one owner and name stay apart: give `--repo` that
+form for a Gitea repo, since a bare `owner/name` is GitHub's. Its standing
+orders are `herr-nilsson/<the same, with _ for />.orders.md`. The dispatcher and
+tingfinn do not work there yet.
 
 ## Skills
 
@@ -1660,7 +1815,7 @@ label, so triage and agent queues skip them.
   one PR per repo via `/shippediduda` whose `Fixes` lines close the notes on
   merge, dotfiles as one commit on `main`. Dropped notes close as not planned.
 
-With herr-nilsson's dispatcher running, a retro also starts by itself
+With herr-nilsson's dispatcher running, a retro also runs by itself
 (`scripts/retro-check.ts`). Each round it looks, without a model, for new
 friction in the usage stats: the same `bash` error twice (red tests, searches
 without matches, aborted commands and timeouts are none), or, looked at hourly,
@@ -1669,7 +1824,7 @@ agent slot and no pause: Sonnet proposes a change, Opus challenges its cause, si
 and duplicates, at most two rounds, on the active profile's provider. An agreed
 suggestion reaches you as one yes or no card (`retro-card.md`); a yes makes a
 `ready-for-agent` issue in one of your repos under `~/repos`, which the
-dispatcher starts in its turn.
+dispatcher starts in its turn once you approve it.
 A no returns only when two more sessions hit the problem.
 
 Seven days after a merged PR closed that issue, the script counts the suggestion's
@@ -1792,7 +1947,9 @@ Pibbi's own checks need Node 22+ and a `pi` on `PATH`, and Docker for the Gitea 
 
 ```bash
 npm test        # unit tests: doctor probe, roles, profiles (no model calls), in a temp directory of their own
-npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines, stale "Verified by" and changelog entry crumbs (the verify gate)
+npm run test:go # tingfinn's Go tests and vet, with coverage
+npm run check:diff  # tests with coverage (Go too, when installed), then untested added lines, stale "Verified by" and changelog entry crumbs
+                    # (unsplit; CI runs the same parts as test:shard, test:go and a final job)
 npm run smoke   # package-load smoke: loads the manifest in an isolated agent
                 # dir, builds a real Pi prompt against a stub provider, and
                 # verifies the shipped rules, skills, roles, profiles, tools and
@@ -1800,13 +1957,39 @@ npm run smoke   # package-load smoke: loads the manifest in an isolated agent
 npm run typecheck
 ```
 
-`npm test` and `check:diff` run through `scripts/own-tmp.ts`: a test that leaves
+A test file too slow for one process runs in parts (`test/parts.ts`): the
+`<name>.part<n>.test.ts` files beside `<name>.test.ts` run the rest of its tests,
+so run one whole as `node --experimental-strip-types --test "test/<name>*.test.ts"`.
+
+The verify gate's full check here is `typecheck`, `check:diff` and `smoke`. CI
+(`.github/workflows/smoke.yml`) runs the same, split over jobs:
+
+| Jobs | Run |
+|---|---|
+| `tests (pi …, shard i/4)` | the node tests, split over 4 jobs (`npm run test:shard`, `SHARD=i/4`), with coverage |
+| `go tests` | the Go tests and vet with coverage (`npm run test:go`); fails without Go |
+| `load smoke (pi 1.7.0)`, `pi latest` | the type check and the load smoke, on the pinned pi and on `latest` |
+| `pi 1.7.0` | the final job: fails unless the shards, the Go tests and the 1.7.0 smoke succeeded, then judges diff coverage once on all shards and Go, and the "Verified by" and changelog checks |
+
+A pull request and a push run the node tests on the pinned pi 1.7.0 only; the
+daily and hand-started (`workflow_dispatch`) runs run them on `latest` too. A new
+push to a PR cancels that PR's older runs, and no other run cancels one. The
+branch rules require `pi 1.7.0` and `pi latest`, so those names stay. Each shard's
+artifact holds its `junit.xml`, with the time of every test. No step retries a
+failed test.
+
+After a fix it runs the targeted check instead: `typecheck`,
+then the tests tied to the changed files (`scripts/targeted-check.ts`), or the
+whole suite when a changed code file is tied to none.
+
+`npm test`, `check:diff` and CI's test jobs run through `scripts/own-tmp.ts`: a test that leaves
 something in the temp directory fails the run, which names it. The run's
 directory is removed afterwards, and what a killed run left goes with the next
 run, once none of its processes is alive.
 
-Inside a `heavy` slot (`HEAVY_SLOT` set) both run 4 test processes at a time (in
-Go, `-p` and `-parallel`); elsewhere node and Go keep their own default, one per
+Under `heavy` both, and the targeted check, run as many test processes at a time as
+the job has cores (`HEAVY_CORES`; 4 under a `heavy` that gives only `HEAVY_SLOT`),
+in Go as `-p` and `-parallel`; elsewhere node and Go keep their own default, one per
 hardware thread or so. `TEST_CONCURRENCY=<n>` sets the limit in either place.
 
 The Gitea tests run `forge` against a throwaway Gitea 28.5 in Docker
@@ -1815,7 +1998,7 @@ pinned `tea` into `~/.cache/pibbi-test`. Without Docker they are skipped and say
 so; CI never skips them.
 
 The smoke is the release gate and the upstream-tracking guard: CI runs it on
-every push and once a day against both the pinned Pi release and `latest`, so an
+every PR, every push it builds and once a day against both the pinned Pi release and `latest`, so an
 upstream release that breaks the manifest shows up as a red build rather than a
 broken install. It also asserts the gallery metadata and that a v1.0 checkout
 keeps the user's settings while showing the new changelog entry. `npm run smoke`

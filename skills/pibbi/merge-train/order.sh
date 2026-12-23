@@ -15,7 +15,7 @@ first=0
 [[ $# -eq 1 && $1 =~ ^[0-9]+$ ]] || { echo "usage: order.sh [--first] <pr>" >&2; exit 2; }
 pr=$1
 
-repo=${MERGE_TRAIN_REPO:-$("$forge" repo view --json nameWithOwner -q .nameWithOwner)} && [ -n "$repo" ] || { echo "not a GitHub repo checkout" >&2; exit 2; }
+repo=${MERGE_TRAIN_REPO:-$("$forge" repo view --json nameWithOwner -q .nameWithOwner)} && [ -n "$repo" ] || { echo "not a GitHub or Gitea repo checkout" >&2; exit 2; }
 orders="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo//\//_}.orders.md"
 [ -e "$orders" ] || exit 0
 lines=$(sed -nE 's/^[-*] *order: *//p' "$orders") || { echo "cannot read the standing orders" >&2; exit 2; }
@@ -45,7 +45,7 @@ errors=$(mktemp) || exit 2
 trap 'rm -f "$errors"' EXIT
 # view_of N: what order.sh reads about PR N, into $view
 view_of() {
-  view=$("$forge" pr view "$1" --json state,isDraft,mergeable,autoMergeRequest,labels,closingIssuesReferences,headRefName,changedFiles 2>"$errors") ||
+  view=$("$forge" pr view "$1" --json state,isDraft,mergeable,autoMergeRequest,labels,headRefName,changedFiles 2>"$errors") ||
     { cat "$errors" >&2; echo "cannot read #$1" >&2; exit 2; }
 }
 
@@ -81,7 +81,7 @@ for n in "${earlier[@]}"; do
   ! grep -qxE 'fail|cancel' <<<"$buckets" || continue
   open=$(open_threads "$n") || exit 2
   [ "$open" = 0 ] || continue
-  flagged=$(needs_human "$view") || exit 2
+  flagged=$(needs_human "$n" "$view") || exit 2
   [ -z "$flagged" ] || continue
   waits="${waits:+$waits, }#$n ($why)"
   [ $first = 0 ] || break

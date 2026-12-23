@@ -1,5 +1,6 @@
 # Cases for test/merge-train.test.ts: the merge-train script levels one PR at a time and pulls stuck ones.
 # Each test_ function runs in its own bash with $T a fresh temp dir and $TRAIN the script.
+export GH_REST="${CASES%/*}/gh-rest.sh"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -11,6 +12,7 @@ setup_train() {
   echo '[]' >"$T/gh/runs.json"
   cat >"$T/bin/gh" <<'EOF'
 #!/bin/bash
+. "$GH_REST"
 echo "$*" >>"$T/gh.log"
 # What the train had done by the time it read the noted PR.
 [ "$1 $2 $3" = "pr view 12" ] && { cp "$T/gh.log" "$T/gh-at-note.log"; cp "$T/state/merge-train/o_r/status.json" "$T/status-at-note.json" 2>/dev/null; }
@@ -23,7 +25,9 @@ case "$1 $2" in
   "repo view") f=repo.json ;;
   "pr list") f=prs.json ;;
   "pr checks") f="checks-$3.json" ;;
-  "pr view") f="view-$3.json" ;;
+  "pr view") f="view-$3.json"
+    # Without a view of its own, a PR is as the list has it.
+    [ -f "$T/gh/$f" ] || { jq -e --argjson n "$3" '.[] | select(.number == $n)' "$T/gh/prs.json" 2>/dev/null | jq -r "$q"; exit; } ;;
   "run list") f=runs.json ;;
   "api graphql") case "$*" in *closingIssuesReferences*) # the lookup of a PR's issues: a null alias is exit 1 with data
       [ -f "$T/gh/issues.json" ] || { echo "gh: HTTP 502" >&2; exit 1; }
@@ -31,7 +35,7 @@ case "$1 $2" in
     f=threads.json ;;
   *) exit 0 ;;
 esac
-[ -f "$T/gh/$f" ] && jq -r "$q" "$T/gh/$f"
+[ -f "$T/gh/$f" ] && jq -rc "$q" "$T/gh/$f"
 EOF
   # mail.sh only looks up where an agent lives: not logged, so herdr.log holds what was told.
   printf '#!/bin/bash\ncase "$1 $2" in "agent list"|"machine list") exit 0 ;; esac\necho "$*" >>"$T/herdr.log"\n' >"$T/bin/herdr"
@@ -563,4 +567,23 @@ test_tells_no_turn_when_the_note_was_dropped_while_it_checked() {
   drop_note_mid_check
   run_train
   [ "$(told)" = 0 ] || fail "told: $(cat "$T/herdr.log")"
+}
+
+test_a_pr_whose_checks_cannot_be_read_is_neither_pulled_nor_passed() {
+  setup_train
+  echo "[$(pr 9 BLOCKED), $(pr 12 BEHIND)]" >"$T/gh/prs.json"
+  sed -i '2a [ "$1 $2" = "pr checks" ] \&\& { echo "gh: API rate limit exceeded (HTTP 403)" >\&2; exit 1; }' "$T/bin/gh"
+  for _ in 1 2 3 4; do run_train; done
+  grep -qE 'disable-auto|update-branch' "$T/gh.log" && fail "acted without knowing: $(cat "$T/gh.log")"
+  grep -q '#9: cannot read its checks: .*rate limit' <<<"$OUT" || fail "not logged: $OUT"
+}
+
+test_a_pr_whose_view_fails_is_left_for_the_next_round() {
+  setup_train
+  echo "[$(pr 9 CLEAN), $(pr 12 BEHIND)]" >"$T/gh/prs.json"
+  checks 9 fail
+  sed -i '2a [ "$1 $2 $3" = "pr view 9" ] \&\& { echo "gh: HTTP 502" >\&2; exit 1; }' "$T/bin/gh"
+  run_train
+  grep -qE 'disable-auto|update-branch|run rerun|pr checks 9' "$T/gh.log" && fail "judged it without knowing: $(cat "$T/gh.log")"
+  grep -q '#9: cannot read its merge state: .*HTTP 502' <<<"$OUT" || fail "not logged: $OUT"
 }

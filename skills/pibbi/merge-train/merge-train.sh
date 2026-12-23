@@ -43,7 +43,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-repo=$("$forge" repo view --json nameWithOwner -q .nameWithOwner) || { echo "not a GitHub repo checkout" >&2; exit 2; }
+repo=$("$forge" repo view --json nameWithOwner -q .nameWithOwner) || { echo "not a GitHub or Gitea repo checkout" >&2; exit 2; }
 state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
 mkdir -p "$state"
 exec 9>"$state/lock"
@@ -180,8 +180,23 @@ while :; do
     grep -qx "$n" "$state/tracked" || echo "$n" >>"$state/tracked"
     rm -f "$f"
   done
-  prs=$("$forge" pr list --state open --limit 100 --json number,title,autoMergeRequest,mergeStateStatus,headRefOid,headRefName,labels) \
-    && listed=1 shown=$prs || { listed=0 prs='[]'; }
+  if prs=$("$forge" pr list --state open --limit 100 --json number,title,autoMergeRequest,headRefOid,headRefName,labels); then
+    # A list does not say whether each can merge: the queued ones are asked, one at a time. No answer is UNKNOWN,
+    # and one that cannot be asked is left alone this round.
+    states="" unread=()
+    for n in $(jq -r '.[] | select(.autoMergeRequest != null) | .number' <<<"$prs"); do
+      if ! mss=$("$forge" pr view "$n" --json mergeStateStatus -q .mergeStateStatus 2>"$state/view.err"); then
+        log "#$n: cannot read its merge state: $(paste -sd ' ' "$state/view.err")"
+        unread[$n]=1 mss=''
+      fi
+      states+="$n $mss"$'\n'
+    done
+    prs=$(jq -c --arg states "$states" '($states | split("\n") | map(split(" ") | select(length > 0) | {(.[0]): .[1]}) | add // {}) as $s
+      | map(.mergeStateStatus = (($s[.number | tostring] // "") | if . == "" then "UNKNOWN" else . end))' <<<"$prs")
+    listed=1 shown=$prs
+  else
+    listed=0 prs='[]'
+  fi
   queued=$(jq -r '.[] | select(.autoMergeRequest != null) | "\(.number) \(.mergeStateStatus) \(.headRefOid)"' <<<"$prs")
   held=$(jq -r '.[] | select(.autoMergeRequest != null) | select([.labels[]?.name | ascii_downcase] | index("needs-human")) | .number' <<<"$prs")
   ci=() pulled=()
@@ -206,10 +221,17 @@ while :; do
     [ -z "$n" ] && continue
     grep -qx "$n" "$state/tracked" || echo "$n" >>"$state/tracked"
     if grep -qx "$n" <<<"$held"; then pull "$n" "it is labelled needs-human: a human verifies it first" "approved"; continue; fi
+    if [ -n "${unread[$n]:-}" ]; then in_flight=1; continue; fi
     if [ "$mss" = DIRTY ]; then pull "$n" "it conflicts with main"; continue; fi
     # A BEHIND PR cannot merge: its checks are levelling's business, so they neither block nor count.
     if [ "$mss" = BEHIND ]; then behind+="$n"$'\n'; continue; fi
-    buckets=$("$forge" pr checks "$n" --json bucket -q '.[].bucket' 2>/dev/null | sort | uniq -c)
+    # Checks that cannot be read say nothing about the PR: it counts as in flight, and is asked again next round.
+    if ! buckets=$("$forge" pr checks "$n" --json bucket -q '.[].bucket' 2>"$state/checks.err") && ! grep -q 'no checks reported' "$state/checks.err"; then
+      log "#$n: cannot read its checks: $(paste -sd ' ' "$state/checks.err")"
+      in_flight=1
+      continue
+    fi
+    buckets=$(sort <<<"$buckets" | uniq -c)
     failing=$(awk '$2=="fail"||$2=="cancel"{s+=$1} END{print s+0}' <<<"$buckets")
     pending=$(awk '$2=="pending"{s+=$1} END{print s+0}' <<<"$buckets")
     if [ "$failing" -gt 0 ]; then

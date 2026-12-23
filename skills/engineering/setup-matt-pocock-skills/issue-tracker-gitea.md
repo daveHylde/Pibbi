@@ -30,9 +30,15 @@ Priority is at most one of the labels `priority:urgent`, `priority:high`, `prior
 
 ## Pull requests as a triage surface
 
-**PRs as a request surface: no.** _(`/triage` reads this flag. Leave it `no`: `forge` cannot list external PRs on Gitea.)_
+**PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
 
-Gitea shares one number space across issues and PRs.
+When set to `yes`, PRs run through the same labels and states as issues, using the `forge pr` equivalents:
+
+- **Read a PR**: `forge pr view <number> --json number,title,body,author,labels,comments`, and `forge pr diff <number>` for the diff.
+- **List external PRs for triage**: `forge pr list --state open --limit 500 --json number,title,author,labels,isCrossRepository,headRefName --jq '.[] | select(.isCrossRepository or .headRefName == "") | {number, title, author: .author.login, labels: [.labels[].name]}'`. Gitea does not say how an author is associated with the repo, so external means a PR from a fork, or one pushed without a branch (AGit, `refs/for/…`): a collaborator's PR of either kind is listed too.
+- **Comment / label / close**: `forge pr comment`, `forge pr edit --add-label`/`--remove-label`, `forge pr close`.
+
+Gitea shares one number space across issues and PRs, so a bare `#42` may be either: resolve with `forge pr view 42` and fall back to `forge issue view 42`.
 
 ## When a skill says "publish to the issue tracker"
 

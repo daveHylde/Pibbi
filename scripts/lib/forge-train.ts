@@ -1,11 +1,11 @@
 /**
- * What the merge train and the ready gate ask that no `forge` command covers. On Gitea, the two `gh api` paths they call:
- * the repository (whether auto-merge is on) and a pull request's files, in GitHub's shape. And `forge pr work-issues`,
- * which answers the same on both forges: pr-lib.sh's `work_issues` says what it lists.
+ * What the merge train and the ready gate ask that no `forge` command covers: on Gitea a pull request's files, in
+ * GitHub's shape (forge-api.ts routes to it). And `forge pr work-issues`, which answers the same on both forges:
+ * pr-lib.sh's `work_issues` says what it lists.
  */
 import { spawnSync } from "node:child_process";
 import type { Api, Command } from "./forge-gitea.ts";
-import { HttpError, printJson } from "./forge-gitea.ts";
+import { HttpError } from "./forge-gitea.ts";
 import { linkFields } from "./forge-links.ts";
 import { closing } from "./forge-prs.ts";
 
@@ -13,7 +13,7 @@ import { closing } from "./forge-prs.ts";
  * A pull request's files with what GitHub's REST API says of each and Gitea's does not: the hunks, and the blob for a
  * file without any. Both come from the diff, which lists the files in the same order.
  */
-function files(api: Api, repo: string, number: string): unknown[] {
+export function files(api: Api, repo: string, number: string): unknown[] {
 	const listed = [...api.all(`/repos/${repo}/pulls/${number}/files`)];
 	const sections = api.text(`/repos/${repo}/pulls/${number}.diff`).split(/^(?=diff --git )/m).filter(Boolean);
 	if (sections.length !== listed.length) throw new Error(`#${number}: its diff has ${sections.length} files, its file list ${listed.length}`); // coverage-ignore: one diff gives both; a mismatch would give a file another's hunks
@@ -30,16 +30,6 @@ function files(api: Api, repo: string, number: string): unknown[] {
 }
 
 export const trainCommands: Record<string, Command> = {
-	api: {
-		args: 1,
-		options: { jq: { short: "q" }, paginate: { flag: true } },
-		run({ api, repo, args: [at = ""], options }) {
-			const [, name, number] = /^repos\/([^/]+\/[^/]+?)(?:\/pulls\/(\d+)\/files(?:\?per_page=\d+)?)?$/.exec(at) ?? [];
-			if (name?.toLowerCase() !== repo.toLowerCase()) throw new Error(`\`forge api ${at}\` is not covered on Gitea`);
-			// Every Gitea repository can merge once the checks succeed.
-			printJson(number ? files(api, repo, number) : { allow_auto_merge: true }, options.jq);
-		},
-	},
 	"pr work-issues": {
 		args: Infinity,
 		options: {},

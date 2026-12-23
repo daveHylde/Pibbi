@@ -120,4 +120,4 @@ for name in $adopted; do
   echo "$name" >>"$prompted"
   say "re-pointed adopted session $name"
 done
-say "next: the dispatcher starts nothing new in this repo until the user has approved its start list: once it asks, show them dispatch.sh --list and run dispatch.sh --approve only on their yes"
+say "next: the dispatcher starts nothing new in this repo the user has not approved: show them dispatch.sh --list and run dispatch.sh --approve <n>… only on their yes"

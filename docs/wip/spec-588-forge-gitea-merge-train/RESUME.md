@@ -1,7 +1,7 @@
 # Spec #588: Pibbi's tools work in a repo on Gitea
 
 Spec: https://github.com/daveHylde/Pibbi/issues/588
-Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-merge-train (second branch; the first is PR #612)
+Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-merge-train (second branch; the first, PR #612, is merged)
 
 ## State
 
@@ -9,13 +9,16 @@ Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-merge-train (second branc
 - Done: #591
 - Done: #592
 - Done: #593
-- In progress: #594 (worktree Pibbi.594-forge-merge-train)
-- Blocked: #595 (#643; no code yet, findings in spec-588-notes/595.md)
-- Blocked: #596 (#594, #595)
+- Done: #595
+- Done: #695
+- In progress: #594 (594-forge-merge-train; being rebuilt on #698)
+- Blocked: #596 (#594)
 
-Plan (i731344): PR #612 ships only #590-#593, closes those four and not #588, for Jobbi#3244. Order: merge #593 here,
-wait for PR #631 (#614), take main in, delete this file, one verify_gate, CI, ready gate, then mail `progress:`.
-#594-#596 go on spec/588-forge-gitea-merge-train, a second PR (Closes #588 there); Jobbi#3246 needs #594 and #595. #595 waits for #643.
+PR #612 (#590-#593) merged 23 Dec as 0fbcaa8. The rest goes on this branch in PR #699 (Closes #588, #594-#596, #695).
+Go given 23 Dec (i731403). PR #698 (#688) is merged and taken in here; three tests in test/named-locks.test.ts fail since, their
+fake gh does not answer REST: #594's builder fixes them first. PR #700 (i731421, signal race in forge) is on its own branch
+fix/forge-signal-race, from main: CI, ready gate, then take it in.
+Low review leftovers: 593.md and the comment on #596.
 Every implementer reads brief.md in ~/.pi/agent/herr-nilsson/spec-588-notes. No local full check: only in verify_gate at the end.
 
 CI: run 51331059482 hung once on `pi latest` until the 30-minute cap, cause unknown. Run 51352946660 (ce253db, #590-#592 and
@@ -29,3 +32,5 @@ it is turned on): same behaviour, nothing to close.
 Open decisions: none.
 
 Overlap with #686 (approvals in `scripts/work-order.ts`) and #640 (`scripts/slots.ts`): other lines, the second one merges.
+
+Until David is back (i731413): push and fetch with `git -c url.https://github.com/.insteadOf=git@github.com: push`, no config change.

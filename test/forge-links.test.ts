@@ -1,6 +1,8 @@
-import "./sandbox.ts";
+import { tmpDir } from "./sandbox.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import { publishedSpec } from "../extensions/verify-gate/lib.ts";
 import { type Gitea, noDocker, startGitea } from "./gitea.ts";
@@ -51,6 +53,13 @@ describe("forge on Gitea: blockers, sub-issues and Priority", { skip: noDocker }
 		ok(["issue", "edit", String(third), "--remove-blocked-by", `${first},${second}`]);
 		assert.deepEqual(blockers(third), []);
 		assert.match(fails(["issue", "edit", String(third), "--remove-blocked-by", String(first)]), /does not exist/);
+	});
+
+	test("a sub-issue in another repository is refused, and nothing is linked", () => {
+		const spec = create("holder");
+		const there = ok(["issue", "create", "-R", "tester/other", "--title", "elsewhere ticket", "--body", "b"]);
+		assert.match(fails(["issue", "edit", String(spec), "--add-sub-issue", there]), /sub-issue in another repository is not covered/);
+		assert.deepEqual([tickets(spec), blockers(spec)], [[], []]);
 	});
 
 	test("a blocker in another repository is named by its URL", () => {
@@ -157,4 +166,36 @@ describe("forge on Gitea: blockers, sub-issues and Priority", { skip: noDocker }
 		for (const s of ["Read by the gate", "TICKET-BODY", "TICKET-DECISION"]) assert.ok(read.includes(s), `${s}: ${read}`);
 		assert.doesNotMatch(read, /BLOCKER-BODY/);
 	});
+	test("an issue that is created but cannot be linked is still named, and the failure with it", async () => {
+		const dir = await gitea.repo("nodeps");
+		await gitea.api("PATCH", "/repos/tester/nodeps", { has_issues: true, internal_tracker: { enable_issue_dependencies: false } });
+		await gitea.api("POST", "/repos/tester/nodeps/issues", { title: "blocker" });
+		const done = spawnSync("forge", ["issue", "create", "--title", "t", "--body", "", "--blocked-by", "1"], { cwd: dir, env: gitea.env, encoding: "utf8", timeout: 60_000 });
+		assert.equal(done.status, 1, done.stderr);
+		assert.equal(done.stdout, `${gitea.url}/tester/nodeps/issues/2\n`);
+		assert.match(done.stderr, /#2 was created, but not linked: POST \/repos\/tester\/nodeps\/issues\/2\/dependencies: HTTP 404/);
+	});
+
+	test("a close Gitea refuses leaves no comment; a comment that fails after the close says the issue is closed", () => {
+		const blocker = create("still open");
+		const n = create("held", "--blocked-by", String(blocker));
+		const said = () => view(n, "comments").comments.map((c: any) => c.body);
+		assert.match(fails(["issue", "close", String(n), "--comment", "Done."]), /HTTP 412/);
+		assert.deepEqual(said(), []);
+		ok(["issue", "close", String(blocker)]);
+
+		// A `tea` that cannot post a comment.
+		const bin = tmpDir("mute-tea-");
+		const real = spawnSync("sh", ["-c", "command -v tea"], { env: gitea.env, encoding: "utf8", timeout: 60_000 }).stdout.trim();
+		fs.writeFileSync(path.join(bin, "tea"), `#!/bin/sh\ncase "$*" in *POST*/comments) echo "comment broke" >&2; exit 1 ;; esac\nexec ${real} "$@"\n`, { mode: 0o755 });
+		const env = { ...gitea.env, PATH: gitea.env.PATH.replace(path.delimiter, `${path.delimiter}${bin}${path.delimiter}`) };
+		const done = spawnSync("forge", ["issue", "close", String(n), "--comment", "Done."], { cwd: work, env, encoding: "utf8", timeout: 60_000 });
+		assert.equal(done.status, 1, done.stderr);
+		assert.match(done.stderr, new RegExp(`#${n} is closed, but the comment was not posted: .*comment broke`));
+		assert.equal(view(n, "state").state, "CLOSED");
+
+		ok(["issue", "reopen", String(n), "--comment", "Again."]);
+		assert.deepEqual(said(), ["Again."]);
+	});
+
 });

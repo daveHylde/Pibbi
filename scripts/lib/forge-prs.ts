@@ -1,5 +1,5 @@
 /**
- * `forge pr …`, `forge repo view`, `forge api zen` and the branch tip `forge api` call on Gitea. A draft is a `WIP:` title; auto-merge is "merge when
+ * `forge pr …` and `forge repo view` on Gitea. A draft is a `WIP:` title; auto-merge is "merge when
  * checks succeed", which only the timeline shows; Gitea has no thread object, so a thread is one review's comments on a
  * line, resolved on its first.
  *
@@ -8,7 +8,8 @@
  */
 import { spawnSync } from "node:child_process";
 import { type Api, type Call, type Command, HttpError, json, printJson } from "./forge-gitea.ts";
-import { BODY, body, issueFields, JSON_OPTIONS, label, labelIds, LIMIT, me, take, user, values } from "./forge-issues.ts";
+import { BODY, body, commentAfter, issueFields, JSON_OPTIONS, label, labelIds, LIMIT, me, take, user, values } from "./forge-issues.ts";
+import { squashMessage } from "./squash-message.ts";
 
 const lower = (s: string) => s.toLowerCase();
 const WIP = /^\s*(?:\[WIP\]|WIP:)\s*/i;
@@ -17,7 +18,7 @@ const branch = (pr: any): string => pr.head.label.replace(/^[^:]*:/, "");
 const state = (pr: any): string => (pr.merged ? "MERGED" : pr.state.toUpperCase());
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const branchOf = (api: Api, repo: string, name: string): any => api.request("GET", `/repos/${repo}/branches/${name.split("/").map(encodeURIComponent).join("/")}`);
-const tip = (api: Api, repo: string, name: string): string => branchOf(api, repo, name).commit.id;
+export const tip = (api: Api, repo: string, name: string): string => branchOf(api, repo, name).commit.id;
 const pulls = (api: Api, repo: string, query = "state=all"): Iterable<any> => api.all(`/repos/${repo}/pulls?${query}`);
 
 function currentBranch(): string {
@@ -31,16 +32,20 @@ function find({ api, repo, args: [ref] }: Call): any {
 	const number = /^(?:#?|https?:\/\/.*\/pulls?\/)(\d+)$/.exec(ref ?? "")?.[1];
 	if (number) return api.request("GET", `/repos/${repo}/pulls/${number}`);
 	const name = ref ?? currentBranch();
-	const found = [...pulls(api, repo)].filter((pr) => branch(pr) === name);
-	const pr = found.find((p) => p.state === "open") ?? found[0];
-	if (!pr) throw new Error(`no pull request found for branch "${name}"`);
-	return pr;
+	// This repository's own branch: a fork's may have the same name.
+	const own = (pr: any) => branch(pr) === name && pr.head.repo?.full_name === pr.base.repo.full_name;
+	// The open ones first, so that all of them are read only when none is open.
+	for (const query of ["state=open", "state=all"]) for (const pr of pulls(api, repo, query)) if (own(pr)) return pr;
+	throw new Error(`no pull request found for branch "${name}"`);
 }
 
 const path = (repo: string, pr: any) => `/repos/${repo}/pulls/${pr.number}`;
 const issue = (repo: string, pr: any) => `/repos/${repo}/issues/${pr.number}`;
 
 // Checks: the latest commit status of each context, in `gh pr checks`' words.
+
+/** Whether a commit status is an Actions job's, which links to its run; any other is only a status. */
+export const isJobStatus = (repo: string, status: any): boolean => status.target_url.startsWith("/") && status.target_url.includes(`/${repo}/actions/runs/`);
 
 export function latestStatuses(api: Api, repo: string, sha: string): any[] {
 	const latest = new Map<string, any>();
@@ -62,7 +67,26 @@ function checks(api: Api, repo: string, pr: any): any[] {
 		// Actions reports a cancelled job as failed; only its description tells.
 		const [bucket, word] = /^Cancell?ed/.test(s.description) ? ["cancel", "CANCELLED"] : words[s.status];
 		const link = s.target_url.startsWith("/") ? new URL(s.target_url, pr.html_url).href : s.target_url;
-		return { name: s.context, bucket, state: word, link, description: s.description, startedAt: s.created_at, completedAt: s.updated_at };
+		return { name: s.context, bucket, state: word, link, description: s.description, startedAt: s.created_at, completedAt: s.updated_at, job: isJobStatus(repo, s) };
+	});
+}
+
+/** `gh`'s statusCheckRollup: an Actions job as a check run, any other commit status as a status context. */
+function rollup(api: Api, repo: string, pr: any): any[] {
+	return checks(api, repo, pr).map((c) => {
+		if (!c.job) return { __typename: "StatusContext", context: c.name, state: c.state, targetUrl: c.link, startedAt: c.startedAt };
+		const pending = c.bucket === "pending";
+		return {
+			__typename: "CheckRun",
+			name: c.name,
+			// Gitea names a job's status `<workflow> / <job> (<event>)`.
+			workflowName: c.name.split(" / ")[0],
+			status: !pending ? "COMPLETED" : /^(Waiting|Blocked)/.test(c.description) ? "QUEUED" : "IN_PROGRESS",
+			conclusion: pending ? "" : c.state,
+			startedAt: c.startedAt,
+			completedAt: pending ? "0001-01-01T00:00:00Z" : c.completedAt,
+			detailsUrl: c.link,
+		};
 	});
 }
 
@@ -176,6 +200,7 @@ function prFields(api: Api, repo: string): Record<string, (pr: any) => unknown> 
 		closingIssuesReferences: (p) => closing(api, repo, p),
 		mergeable: (p) => mergeable(api, repo, p),
 		mergeStateStatus: (p) => mergeStateStatus(api, repo, p),
+		statusCheckRollup: (p) => rollup(api, repo, p),
 		autoMergeRequest: (p) => autoMerge(api, repo, p),
 		reviewRequests: (p) => (p.requested_reviewers ?? []).map(user),
 		reviewDecision: (p) => reviewDecision(api, repo, p),
@@ -230,6 +255,35 @@ function closeIssues(api: Api, refs: any[]): void {
 	if (left.length) console.error(`forge: merged, but still open: ${left.map((r) => r.url).join(" ")} (${why})`);
 }
 
+/**
+ * `refs` as `owner/repo#n`, each after those of them it depends on, the only order Gitea can close them in; nothing where
+ * none depends on another.
+ */
+function closingOrder(api: Api, refs: any[]): string[] | undefined {
+	const among = new Set(refs.map((r) => lower(`${r.repository.owner.login}/${r.repository.name}#${r.number}`)));
+	const seen = new Set<string>();
+	const order: string[] = [];
+	let linked = false;
+	const place = (at: string): void => {
+		if (seen.has(at)) return;
+		seen.add(at);
+		const [repo, number] = at.split("#");
+		try {
+			for (const d of api.all(`/repos/${repo}/issues/${number}/dependencies`)) {
+				const on = lower(`${d.repository.full_name}#${d.number}`);
+				if (!among.has(on)) continue;
+				linked = true;
+				place(on);
+			}
+		} catch (error) {
+			if (!(error instanceof HttpError && error.status === 404)) throw error; // no such issue, or no dependencies there
+		}
+		order.push(at);
+	};
+	among.forEach(place);
+	return linked ? order : undefined;
+}
+
 function merge(call: Call): void {
 	const { api, repo, options } = call;
 	const methods = ["squash", "merge", "rebase"].filter((m) => options[m]);
@@ -261,14 +315,30 @@ function merge(call: Call): void {
 	}
 	const moved = () => head !== undefined && tip(api, pr.head.repo.full_name, branch(pr)) !== head;
 	if (moved()) throw new Error(`the head of #${pr.number} moved: it is no longer ${head}; nothing was turned on`);
+	// Gitea closes what a scheduled merge closes in the order it is named, and an issue with open dependencies not at all.
+	// So the merge message names them again, in an order that works; a rebase has no merge message.
+	const order = closingOrder(api, closing(api, repo, pr));
+	if (order && methods[0] === "rebase")
+		throw new Error(`pr merge --auto --rebase: Gitea could leave ${order.join(" ")} open after it, as some depend on others: use --squash or --merge, or merge once the checks have passed`);
+	const message = order ? [order.map((ref) => `closes ${ref}`).join(", "), payload.merge_message_field].filter(Boolean).join("\n\n") : payload.merge_message_field;
 	try {
-		api.request("POST", at, { ...payload, merge_when_checks_succeed: true });
+		api.request("POST", at, { ...payload, merge_message_field: message, merge_when_checks_succeed: true });
 	} catch (error) {
 		if (!(error instanceof HttpError && error.status === 409 && /already/i.test(error.message))) throw error;
 	}
-	if (moved()) {
-		api.request("DELETE", at);
-		throw new Error(`the head of #${pr.number} moved while auto-merge was being turned on; it is off again`);
+	let why: string;
+	try {
+		why = moved() ? `the head of #${pr.number} moved while auto-merge was being turned on` : "";
+	} catch (error) {
+		why = `the head of #${pr.number} could not be compared after auto-merge was turned on: ${(error as Error).message}`;
+	}
+	if (why) {
+		try {
+			api.request("DELETE", at);
+		} catch (error) {
+			throw new Error(`${why}; it is still on, as turning it off failed: ${(error as Error).message}`);
+		}
+		throw new Error(`${why}; it is off again`);
 	}
 	console.error(`Pull request #${pr.number} merges when its checks succeed`);
 }
@@ -279,9 +349,9 @@ const repoLabels = (call: Call, option: string) => labelIds(call.api, call.repo,
 
 function setState(call: Call, to: "open" | "closed"): void {
 	const pr = find(call);
-	const { api, repo, options } = call;
-	if (options.comment !== undefined) api.request("POST", `${issue(repo, pr)}/comments`, { body: options.comment });
+	const { api, repo } = call;
 	api.request("PATCH", path(repo, pr), { state: to });
+	commentAfter(call, issue(repo, pr), `#${pr.number} is ${to}`);
 	console.error(`${to === "open" ? "Reopened" : "Closed"} pull request #${pr.number} (${title(pr)})`);
 }
 
@@ -479,6 +549,15 @@ export const prCommands: Record<string, Command> = {
 			console.log("PR branch updated");
 		},
 	},
+	"pr squash-message": {
+		args: 1,
+		options: {},
+		run(call) {
+			const pr = find(call);
+			const commits = [...call.api.all(`${path(call.repo, pr)}/commits`)].reverse(); // newest first here
+			console.log(squashMessage({ number: pr.number, title: title(pr) }, commits.map((c) => ({ message: c.commit.message, parents: c.parents ?? [] }))));
+		},
+	},
 	"pr threads": {
 		args: 1,
 		options: { all: { flag: true }, jq: { short: "q" } },
@@ -525,12 +604,4 @@ export const prCommands: Record<string, Command> = {
 			if (!json(found, fields, options)) console.log(`name:\t${found.full_name}\ndescription:\t${found.description}`);
 		},
 	},
-	// A branch's tip, as ci-watch.sh asks for it; the one `gh api` path there is an answer for.
-	"api repos/{owner}/{repo}/git/ref/heads/": {
-		args: 1,
-		options: { jq: { short: "q" } },
-		run: ({ api, repo, args: [name], options }) => printJson({ ref: `refs/heads/${name}`, object: { sha: tip(api, repo, name) } }, options.jq),
-	},
-	// The reachability check of the instruction texts.
-	"api zen": { args: 0, options: {}, run: ({ api }) => console.log(`Gitea ${api.request("GET", "/version").version} answers`) },
 };

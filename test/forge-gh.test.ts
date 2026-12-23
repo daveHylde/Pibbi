@@ -15,7 +15,7 @@ const which = (program: string) => execFileSync("sh", ["-c", `command -v ${progr
 
 /** A PATH with git and node only: no gh, no tea. */
 const bare = tmpDir("bare-");
-for (const program of ["git", "node"]) fs.symlinkSync(program === "node" ? process.execPath : which(program), path.join(bare, program));
+for (const program of ["git", "node", "readlink"]) fs.symlinkSync(program === "node" ? process.execPath : which(program), path.join(bare, program));
 
 const fake = tmpDir("fake-gh-");
 fs.writeFileSync(
@@ -40,9 +40,9 @@ function repo(remotes: Record<string, string>): string {
 
 const env = (PATH: string, more: Record<string, string> = {}) => ({ ...process.env, PATH, ...more });
 
-function forge(cwd: string, args: string[], { PATH = `${fake}:${bare}`, input = "", more = {} } = {}) {
+function forge(cwd: string, args: string[], { PATH = `${fake}:${bare}`, input = "", more = {}, bin = FORGE } = {}) {
 	fs.rmSync(path.join(ROOT, "args"), { force: true });
-	const done = spawnSync(FORGE, args, { cwd, env: env(PATH, more), input, encoding: "utf8", timeout: 60_000 });
+	const done = spawnSync(bin, args, { cwd, env: env(PATH, more), input, encoding: "utf8", timeout: 60_000 });
 	const file = path.join(ROOT, "args");
 	const gh = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\0").slice(0, -1) : undefined;
 	return { ...done, gh };
@@ -89,6 +89,50 @@ test("an explicit repo argument with a host wins over the remote", () => {
 	])
 		assertPassed(forge(elsewhere, args), args);
 	assertPassed(forge(elsewhere, ["pr", "list"], { more: { GH_REPO: "github.com/o/r" } }), ["pr", "list"]);
+});
+
+test("installed under node_modules, as from npm, forge runs: Node strips no types there on its own", () => {
+	const scripts = path.join(tmpDir("npm-"), "node_modules/pibbi/scripts");
+	fs.cpSync(path.join(BIN, ".."), scripts, { recursive: true });
+	assertPassed(forge(repo({ origin: "https://github.com/o/r.git" }), ARGS, { bin: path.join(scripts, "bin/forge") }), ARGS);
+});
+
+test("an option's value is never read as the repository", () => {
+	const elsewhere = repo({ origin: "https://git.example.test/o/r.git" });
+	for (const args of [
+		["issue", "comment", "1", "--body", "-Rgithub.com/o/r"],
+		["issue", "create", "-b", "--repo=github.com/o/r"],
+		["issue", "comment", "1", "--body", "https://github.com/o/r/issues/1"],
+	]) {
+		const done = forge(elsewhere, args);
+		assert.equal(done.gh, undefined, args.join(" "));
+		assert.match(done.stderr, /git\.example\.test/);
+	}
+	// A URL among the arguments still names it, after options too.
+	const args = ["issue", "view", "--json", "comments", "https://github.com/o/r/issues/1"];
+	assertPassed(forge(elsewhere, args), args);
+});
+
+test("the calls a script makes reach gh unchanged, --paginate and all", () => {
+	const cwd = repo({ origin: "https://github.com/o/r.git" });
+	for (const args of [
+		["--version"],
+		["auth", "status"],
+		["workflow", "run", "cd.yaml", "-f", "tag=v1"],
+		["run", "download", "1", "-n", "a", "-D", "d"],
+		["run", "view", "1", "--log", "--attempt", "2"],
+		["api", "--paginate", "--slurp", "repos/{owner}/{repo}/commits/abc/statuses?per_page=100"],
+	])
+		assertPassed(forge(cwd, args), args);
+});
+
+test("a link to scripts/bin/forge, as in ~/.local/bin, runs it", () => {
+	const link = path.join(tmpDir("local-bin-"), "forge");
+	fs.symlinkSync(FORGE, link);
+	// A relative link to that link too.
+	const again = path.join(path.dirname(link), "again");
+	fs.symlinkSync("forge", again);
+	for (const bin of [link, again]) assertPassed(forge(repo({}), ARGS, { bin }), ARGS);
 });
 
 test("a signal to forge reaches gh", async () => {

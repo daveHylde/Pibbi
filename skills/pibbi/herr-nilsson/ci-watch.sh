@@ -169,9 +169,12 @@ watch() {
       [ "$rc" = 0 ] || break
       # Checks and runs that register after the first ones passed show up here.
       sleep 10
-      forge pr checks "$pr" >/dev/null 2>"$try"
+      looked=$(forge pr checks "$pr" 2>"$try")
       rc=$?
       why=$(cat "$try")
+      # gh passes a cancelled check, but it proved nothing.
+      cancelled=$(awk -F '\t' '$2 == "cancel" {printf "%s%s", sep, $1; sep = ", "}' <<<"$looked")
+      [ "$rc" != 0 ] || [ -z "$cancelled" ] || rc=1 why="cancelled: $cancelled"
       running=$(forge run list --commit "$head" --limit 100 --json status --jq '[.[] | select(.status != "completed")] | length' 2>"$try") &&
         unlisted="" || unlisted=$(cat "$try")
       lookup || return 1

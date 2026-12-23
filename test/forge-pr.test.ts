@@ -164,8 +164,63 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 
 		assert.notEqual(done.status, 0, done.stdout);
 		assert.match(done.stderr, /head .*moved/);
-		assert.notEqual(p.view(1, "headRefOid").headRefOid, head);
+		// Gitea takes a push into the pull request a moment after the branch has it.
+		assert.notEqual((await until(() => p.view(1, "headRefOid"), (v) => v.headRefOid !== head)).headRefOid, head);
 		assert.equal(p.view(1, "autoMergeRequest").autoMergeRequest, null);
+	});
+
+	test("when the branch cannot be looked up after auto-merge is turned on, it is turned off again", async () => {
+		const p = await project("lookup");
+		await p.protect();
+		const head = await p.feature();
+		await p.status(head, "pending");
+
+		// A `tea` that can no longer read a branch once the merge is scheduled, and with `$stuck` cannot unschedule it.
+		const bin = tmpDir("failing-tea-");
+		const real = spawnSync("sh", ["-c", "command -v tea"], { env: gitea.env, encoding: "utf8", timeout: 60_000 }).stdout.trim();
+		fs.writeFileSync(
+			path.join(bin, "tea"),
+			`#!/bin/sh
+body=$(cat)
+case $body in *merge_when_checks_succeed*) : >"${bin}/scheduled" ;; esac
+case "$*" in
+*/branches/*) [ -e "${bin}/scheduled" ] && { echo "branch lookup broke" >&2; exit 1; } ;;
+*DELETE*) [ -n "$stuck" ] && { echo "delete broke" >&2; exit 1; } ;;
+esac
+printf %s "$body" | ${real} "$@"
+`,
+			{ mode: 0o755 },
+		);
+		const env = { ...gitea.env, PATH: gitea.env.PATH.replace(path.delimiter, `${path.delimiter}${bin}${path.delimiter}`) };
+		const merge = (more: Record<string, string> = {}) => {
+			fs.rmSync(path.join(bin, "scheduled"), { force: true });
+			const done = run(p.dir, ["pr", "merge", "1", "--squash", "--auto", "--match-head-commit", head], { ...env, ...more });
+			assert.notEqual(done.status, 0, done.stdout);
+			return done.stderr;
+		};
+
+		assert.match(merge(), /branch lookup broke.*it is off again/s);
+		assert.equal(p.view(1, "autoMergeRequest").autoMergeRequest, null);
+		assert.match(merge({ stuck: "1" }), /branch lookup broke.*still on.*delete broke/s);
+		assert.ok(p.view(1, "autoMergeRequest").autoMergeRequest);
+	});
+
+	test("a branch names this repository's own pull request, not a fork's of the same name", async () => {
+		const p = await project("forked");
+		await gitea.api("PUT", `${p.at}/collaborators/reviewer`, { permission: "read" });
+		await gitea.api("POST", `${p.at}/forks`, {}, "reviewer");
+		await gitea.api("POST", "/repos/reviewer/forked/contents/a", { content: "YQ==", message: "a", branch: "main", new_branch: "feat" }, "reviewer");
+		await gitea.api("POST", `${p.at}/pulls`, { head: "reviewer:feat", base: "main", title: "theirs" }, "reviewer");
+		assert.match(p.fails("pr", "view", "feat"), /no pull request found for branch "feat"/);
+
+		await p.commit("feat", "b", "main");
+		p.forge("pr", "create", "--head", "feat", "--title", "ours", "--body", "");
+		p.forge("pr", "close", "2");
+		assert.equal(p.json("pr", "view", "feat", "--json", "number").number, 2, "closed, and still found");
+		assert.deepEqual(p.json("pr", "list", "--state", "all", "--json", "number,isCrossRepository"), [
+			{ number: 2, isCrossRepository: false },
+			{ number: 1, isCrossRepository: true },
+		]);
 	});
 
 	test("PRs are edited, listed, commented on, closed and reopened", async () => {
@@ -227,6 +282,10 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 		assert.equal(p.view(2, "state").state, "OPEN");
 
 		p.forge("pr", "merge", "2", "--squash");
+		const said = () => p.view(2, "comments").comments.length;
+		const before = said();
+		p.fails("pr", "reopen", "2", "--comment", "Once more.");
+		assert.equal(said(), before, "a refused reopen leaves no comment");
 		const day = new Date(Date.now() - 86_400_000).toISOString();
 		assert.deepEqual(numbers("--state", "merged", "--search", `merged:>=${day}`), [2]);
 		assert.deepEqual(numbers("--state", "merged", "--search", `merged:>=${new Date(Date.now() + 86_400_000).toISOString()}`), []);
@@ -286,6 +345,14 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 		assert.match(p.fails("pr", "merge", "1", "--squash"), /try again/i);
 	});
 
+	test("a squash message quotes the commits, oldest first, without what skips CI", async () => {
+		const p = await project("squash-message");
+		await p.feature();
+		await p.commit("feat", "b");
+		p.forge("pr", "edit", "1", "--title", "Both [skip ci]");
+		assert.match(p.forge("pr", "squash-message", "1"), /^Both \(#1\)\n\n\* .*\ba\b.*\n\n\* .*\bb\b.*$/);
+	});
+
 	test("a PR's checks answer with GitHub's result words", async () => {
 		const p = await project("checks");
 		const head = await p.feature();
@@ -334,6 +401,73 @@ describe("forge pr on Gitea", { skip: noDocker }, () => {
 		})));
 		p.forge("pr", "merge", "5", "--squash");
 		assert.deepEqual(p.json("issue", "list", "--state", "open", "--json", "number"), [{ number: 4 }]);
+	});
+
+	test("an option's value is taken as it is, and a flag's attached value is what gh would make of it", async () => {
+		const p = await project("options");
+		await p.protect();
+		const head = await p.feature();
+		await p.status(head, "pending");
+		p.forge("pr", "comment", "1", "--body", "-Rename the file");
+		p.forge("pr", "comment", "1", "-b", "--repo=tester/other");
+		assert.deepEqual(p.view(1, "comments").comments.map((c: any) => c.body), ["-Rename the file", "--repo=tester/other"]);
+
+		for (const off of ["--auto=false", "--auto=0"]) assert.match(p.fails("pr", "merge", "1", "--squash", off), /status checks/);
+		assert.equal(p.view(1, "autoMergeRequest").autoMergeRequest, null);
+		assert.match(p.fails("pr", "merge", "1", "--squash", "--auto=maybe"), /--auto=maybe: --auto is true or false/);
+		assert.match(p.fails("pr", "merge", "1", "-sd"), /-d is not covered/);
+		assert.match(p.fails("pr", "merge", "1", "-s=false"), /needs one of/);
+		p.forge("pr", "edit", "1", "-tshort");
+		p.forge("pr", "ready", "1", "--undo=true");
+		p.forge("pr", "ready", "1", "--undo=false");
+		assert.deepEqual(p.view(1, "title,isDraft"), { title: "short", isDraft: false });
+		p.forge("pr", "merge", "1", "-s", "--auto=true");
+		assert.ok(p.view(1, "autoMergeRequest").autoMergeRequest);
+	});
+
+	test("after an auto-merge that waits for its check, a spec and the tickets it depends on are all closed", async () => {
+		const p = await project("autocloses");
+		await p.protect();
+		for (const title of ["spec", "ticket", "ticket two"]) p.forge("issue", "create", "--title", title, "--body", "");
+		for (const [issue, index] of [[1, 2], [1, 3], [2, 3]]) await gitea.api("POST", `${p.at}/issues/${issue}/dependencies`, { owner: "tester", repo: "autocloses", index });
+		const head = await p.commit("feat", "a", "main");
+		// The spec is named first, and #99 is no issue at all.
+		p.forge("pr", "create", "--head", "feat", "--title", "x", "--body", "Closes #1\nCloses #2\nCloses #3\nCloses #99");
+		await p.status(head, "pending");
+		assert.match(p.fails("pr", "merge", "4", "--rebase", "--auto"), /--auto --rebase.*#1.*--squash or --merge/s);
+		assert.equal(p.view(4, "autoMergeRequest").autoMergeRequest, null);
+
+		p.forge("pr", "merge", "4", "--squash", "--auto", "--body", "Mine.");
+		await p.status(head, "success");
+		const open = () => p.json("issue", "list", "--state", "open", "--json", "number");
+		assert.deepEqual(await until(open, (found) => found.length === 0), []);
+		const { mergeCommit } = p.view(4, "mergeCommit");
+		assert.match((await gitea.api("GET", `${p.at}/git/commits/${mergeCommit.oid}`)).commit.message, /Mine\./);
+	});
+
+	test("an issue Gitea refuses to close after the merge is said to be still open", async () => {
+		const p = await project("stays");
+		for (const title of ["spec", "ticket"]) p.forge("issue", "create", "--title", title, "--body", "");
+		await gitea.api("POST", `${p.at}/issues/1/dependencies`, { owner: "tester", repo: "stays", index: 2 });
+		await p.feature();
+		p.forge("pr", "edit", "3", "--body", "Closes #1");
+		const done = run(p.dir, ["pr", "merge", "3", "--squash"]);
+		assert.equal(done.status, 0, done.stderr);
+		assert.match(done.stderr, new RegExp(`merged, but still open: ${gitea.url}/tester/stays/issues/1 `));
+		assert.equal(p.json("issue", "view", "1", "--json", "state").state, "OPEN");
+	});
+
+	test("a PR into another branch than the default one closes no issue, and a URL on another host names none", async () => {
+		const p = await project("elsewhere");
+		p.forge("issue", "create", "--title", "kept", "--body", "");
+		await p.commit("base", "a", "main");
+		await p.commit("feat", "b", "base");
+		p.forge("pr", "create", "--head", "feat", "--base", "base", "--title", "x", "--body", "Closes #1\nCloses https://git.example.test/tester/elsewhere/issues/1");
+		assert.deepEqual(p.view(2, "closingIssuesReferences").closingIssuesReferences, []);
+		p.forge("pr", "edit", "2", "--base", "main");
+		assert.deepEqual(p.view(2, "closingIssuesReferences").closingIssuesReferences.map((i: any) => i.url), [`${gitea.url}/tester/elsewhere/issues/1`]);
+		p.forge("pr", "edit", "2", "--body", "Closes https://git.example.test/tester/elsewhere/issues/1");
+		assert.deepEqual(p.view(2, "closingIssuesReferences").closingIssuesReferences, []);
 	});
 
 	test("repo view, the reachability call and what is not covered", async () => {

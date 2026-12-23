@@ -1,3 +1,5 @@
 #!/bin/sh
-# Calls forge.ts beside this directory; --no-warnings keeps Node's own lines out of what gh says.
-exec node --no-warnings --experimental-strip-types "${0%/*}/../forge.ts" "$@"
+# Calls forge.mjs beside this directory, also through a link to here; --no-warnings keeps Node's own lines out of what gh says.
+self=$0
+[ -L "$self" ] && self=$(readlink -f "$self")
+exec node --no-warnings "${self%/*}/../forge.mjs" "$@"

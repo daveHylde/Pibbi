@@ -5,7 +5,7 @@
 # it never passes needs-human or a PR that is not ready (a conflict, a draft included). --approved is the user's approval in a verify round, <change> the id that round's
 # `verify` line gave: it answers the merge mode's question, never a hold or a merge order, and is kept in the train's state dir. A PR that is
 # another change by then, or later, gets needs-human back. One stdout line, its first word the outcome, and an exit code:
-#   0 queued #N      ready, the mode allows it: `forge pr merge <N> --squash --auto` ran; in a repo with auto-merge off
+#   0 queued #N      ready, the mode allows it: `forge pr merge <N> --squash --auto` ran for the head whose CI is green, with a message that skips no CI; in a repo with auto-merge off
 #                    that merged it at once, and the line says so
 #   1 not-ready #N   lists the failing, pending or missing CI runs (ci-green.sh), the unresolved thread count, a
 #                    conflict with the base branch, that it is a draft, and, with auto-merge off in the repo, any
@@ -47,7 +47,8 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$pr" ] || usage
 
-# risky PATH: exit 0 when safe-only must ask about a PR touching PATH
+# risky PATH: exit 0 when safe-only must ask about a PR touching PATH. The verify gate's strict paths (STRICT_GLOBS in
+# extensions/verify-gate/lib.ts) are these without manifests and lockfiles; a test holds the two together.
 risky() {
   case $1 in
     *[Mm]igrat*) ;;                                                                     # migrations
@@ -70,7 +71,7 @@ change_of() {
     (if .patch then [.patch | split("\n")[] | select(startswith("@@") | not)] else .sha end)] | tojson' | sha256sum | cut -c1-12
 }
 
-repo=$("$forge" repo view --json nameWithOwner -q .nameWithOwner) && [ -n "$repo" ] || { echo "not a GitHub repo checkout" >&2; exit 2; }
+repo=$("$forge" repo view --json nameWithOwner -q .nameWithOwner) && [ -n "$repo" ] || { echo "not a GitHub or Gitea repo checkout" >&2; exit 2; }
 state="${XDG_STATE_HOME:-$HOME/.local/state}/merge-train/${repo//\//_}"
 # seen: an outcome that makes an earlier noted merge-order wait obsolete. A --yes run that does not queue is the user's,
 # so the owner, who has not seen it, keeps the note.
@@ -79,7 +80,7 @@ seen() { [ $yes = 1 ] || rm -f "$state/waiting-$pr"; }
 errors=$(mktemp) || exit 2
 trap 'rm -f "$errors"' EXIT
 read_view() {
-  view=$("$forge" pr view "$pr" --json title,url,headRefName,baseRefName,isDraft,mergeable,mergeStateStatus,labels,closingIssuesReferences,changedFiles 2>"$errors") ||
+  view=$("$forge" pr view "$pr" --json title,url,headRefName,baseRefName,isDraft,mergeable,mergeStateStatus,labels,changedFiles 2>"$errors") ||
     { cat "$errors" >&2; echo "cannot read #$pr" >&2; exit 2; }
 }
 read_view
@@ -113,7 +114,7 @@ auto=$("$forge" api "repos/$repo" --jq .allow_auto_merge 2>"$errors") ||
 missing=()
 ci=$("$here/ci-green.sh" "$pr" 2>&1)
 case $? in
-  0) ;;
+  0) head=${ci##*$'\n'} ;; # the commit judged: the merge takes no other
   2) echo "${ci//$'\n'/, }" >&2; exit 2 ;; # forge failed: no verdict on CI
   *) missing+=("CI: ${ci//$'\n'/, }") ;;
 esac
@@ -141,7 +142,7 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 
 # needs-human on the PR, an issue it closes or its spec issue: the user verifies it first, whatever the mode.
-[ -n "$flagged" ] || flagged=$(needs_human "$view") || exit 2
+[ -n "$flagged" ] || flagged=$(needs_human "$pr" "$view") || exit 2
 if [ -n "$flagged" ]; then
   change=$(change_of) || { echo "cannot read #$pr's change" >&2; exit 2; }
   seen
@@ -206,7 +207,10 @@ if [ -n "$ask" ]; then
   exit 3
 fi
 
-"$forge" pr merge "$pr" --squash --auto >/dev/null || { echo "forge pr merge $pr --squash --auto failed" >&2; exit 2; }
+# A message of its own: GitHub's default quotes the branch's commits, and a `[skip ci]` in one skips CI on the base branch.
+message=$("$forge" pr squash-message "$pr" 2>"$errors") && [ -n "$message" ] ||
+  { cat "$errors" >&2; echo "cannot read #$pr's commits" >&2; exit 2; }
+"$forge" pr merge "$pr" --squash --auto --subject "${message%%$'\n'*}" --body-file - --match-head-commit "$head" <<<"${message#*$'\n\n'}" >/dev/null || { echo "forge pr merge $pr --squash --auto failed" >&2; exit 2; }
 # A green PR can merge before the train's next poll: this marker makes the train track it, and so report the merge.
 { mkdir -p "$state" && : >"$state/queued-$pr"; } || echo "cannot tell the merge train about #$pr: its merge may go unreported" >&2
 rm -f "$state/waiting-$pr"
