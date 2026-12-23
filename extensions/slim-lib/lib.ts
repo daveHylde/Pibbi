@@ -193,22 +193,31 @@ export function baselineDriftNotes(path: string): string[] {
 /** The keys of one drift set, sorted: its identity across sessions. */
 export const driftKeys = (drift: Drift): string[] => [...Object.keys(drift.changed), ...drift.stale].sort();
 
-/** Record of the last auto-sync: the drift set it tried and when. */
-export type SyncAttempt = { key: string; at: number };
+/** When the last auto-sync of each drift set (driftKeys, comma-joined) started. */
+export type SyncAttempts = Record<string, number>;
+
+/** slim-sync-attempt.json as parsed; the old one-entry shape `{key, at}` counts as that one set, junk as none. */
+export function readAttempts(raw: unknown): SyncAttempts {
+	if (!raw || typeof raw !== "object") return {};
+	const old = raw as { key?: unknown; at?: unknown };
+	const entries = typeof old.key === "string" ? [[old.key, old.at]] : Object.entries(raw);
+	return Object.fromEntries(entries.filter(([, at]) => typeof at === "number")) as SyncAttempts;
+}
 
 /**
- * Whether session start should start a background slim-sync: only when there is drift, and only once
- * per drift set — a fix that did not help must not re-spawn every session, so the same keys retry
- * after the cooldown instead.
+ * Whether to start a sync for this drift: not without one, and not while the same drift set was tried
+ * within the cooldown, whatever other sets were tried since (a failed fix must not re-run every session).
  */
-export function shouldAutoSync(
-	drift: Drift | undefined,
-	attempt: SyncAttempt | undefined,
-	now: number,
-	cooldownMs: number,
-): boolean {
+export function shouldAutoSync(drift: Drift | undefined, attempts: SyncAttempts, now: number, cooldownMs: number): boolean {
 	if (!drift) return false;
-	return !attempt || attempt.key !== driftKeys(drift).join(",") || now - attempt.at > cooldownMs;
+	const at = attempts[driftKeys(drift).join(",")];
+	return at === undefined || now - at > cooldownMs;
+}
+
+/** The attempts with this one added; those past their cooldown are dropped, so the file stays small. */
+export function recordAttempt(attempts: SyncAttempts, drift: Drift, now: number, cooldownMs: number): SyncAttempts {
+	const live = Object.entries(attempts).filter(([, at]) => now - at <= cooldownMs);
+	return { ...Object.fromEntries(live), [driftKeys(drift).join(",")]: now };
 }
 
 /** Replace the block matched by re (non-global); stale when the block's opening tag is present but re no longer matches. */
