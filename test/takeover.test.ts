@@ -157,7 +157,7 @@ test("takeover.sh retires a live old orchestrator, splits its board JSON and re-
 	const kid = p.find((c) => c.startsWith("agent prompt kid-a ")) ?? "";
 	assert.ok(kid.includes(`${mail} claim kid-a`), kid);
 	assert.ok(kid.includes(path.resolve(SKILL, "../merge-train/ready-gate.sh")), kid);
-	assert.match(r.out, /approved its start list/);
+	assert.match(r.out, /dispatch\.sh --approve <n>… only on their yes/);
 
 	// A second Start with the old orchestrator still listed (its pane did not close) prompts nobody again.
 	assert.equal(o.run(ME, o.base).code, 0);

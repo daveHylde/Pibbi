@@ -14,6 +14,7 @@ export const AGENT_MAIL: readonly RegExp[] = [
 	/^ci #\d+: /,
 	// dispatch.sh: a spec session's kickoff, and its card and retro sessions; herr-nilsson's question sessions (work.md).
 	/^\/implement-spec \S+ — started by /,
+	/^Proposal for spec #\d+, ask first: /, // the dispatcher's proposal
 	/^Run \S*mail(?:\.sh|>)? claim \S+, your inbox\./,
 	// herr-nilsson's grill and research sessions (work.md).
 	/^\/skill:grill-with-docs [\s\S]*report to herr-nilsson-/,
