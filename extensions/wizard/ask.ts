@@ -53,17 +53,40 @@ export async function ask(pi: ExtensionAPI, ctx: ExtensionContext, toolCallId: s
 	return { said: [answer.answer, note].filter(Boolean).join("\n") };
 }
 
-/** Whether the answer is a plain yes. One with a note is not: the note may change what they agree to. */
-export const isYes = ({ choice, said }: Answer): boolean => (choice ? choice === "Yes" && !said : /^(yes|ja)[.!]?$/i.test(said?.trim() ?? ""));
+/** Whether the answer is a Go. One with a note is not, and neither are own words: they may change what the user agrees to. */
+export const isGo = ({ choice, said }: Answer): boolean => choice === "Go" && !said;
 
-/** What the agent is told after an answer that is not a plain yes. */
+/** What the agent is told after an answer that is not the one asked for. */
 export const words = ({ choice, said }: Answer, otherwise = ""): string => (said ? `The user answered${choice ? ` "${choice}" with a note` : ""}: "${said}". Act on that, then ask again if it is still needed.` : choice ? otherwise : CLOSED_MESSAGE);
+
+const LATER: Option = { label: "Later", description: "Nothing runs. The wizard stops, to be resumed." };
+
+const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+
+/** What every card of `step` says: what and why, the clicks, and what is at stake. A step saved without `intro` has its title and `why`. */
+export function cardText(step: Step): string {
+	const parts = [step.intro ?? [sentence(step.title), step.why].filter(Boolean).join(" ")];
+	if (step.clicks?.length) parts.push(step.clicks.map((click, i) => `${i + 1}. ${click}`).join("\n"));
+	if (needsSignoff(step)) parts.push(step.signoff === "irreversible" ? "This cannot be undone." : `This changes production: ${sentence(step.target ?? step.title)}`);
+	return parts.join("\n\n");
+}
+
+/** The card with `options` before Go: what a plain Go lets happen, or the user's words instead. */
+export const askGo = (ask: Ask, question: string, go: string, more: Option[] = []): Promise<Answer> => ask(question, [{ label: "Go", description: go }, LATER, ...more]);
+
+/** The card that asks what the user found, after or instead of the page. `note`: what else they must know. */
+export const askDone = (ask: Ask, step: Step, note?: string): Promise<Answer> =>
+	ask([cardText(step), note].filter(Boolean).join("\n\n"), [
+		{ label: "Done", description: "You did it; the wizard goes on." },
+		{ label: "It is not there", description: "What you were to find or see is missing." },
+		{ label: "Later", description: "The wizard stops, to be resumed." },
+	]);
 
 /** What `wizard_run` is about to run. */
 export interface Run {
-	/** The command or script, or the sink a pasted value goes to. */
+	/** The command or script, or the sinks pasted values go to, one a line. */
 	code: string;
-	/** The name of the value the user pastes. */
+	/** The names of the values the user pastes. */
 	secret?: string;
 	pane: boolean;
 	/** The script files `code` names, whole. */
@@ -71,15 +94,6 @@ export interface Run {
 }
 
 const BRIEF = 100;
-
-/** `run` in one line: itself when it is short, else its size, as a cut command would mislead. */
-function brief({ code, secret, files }: Run): string {
-	const lines = code.trim().split("\n");
-	const size = lines.length > 1 ? `${lines.length} lines` : `${code.trim().length} characters`;
-	const what = lines.length === 1 && code.trim().length <= BRIEF ? code.trim() : `${secret ? "a command" : "a script"} of ${size}, see "Show the script"`;
-	const more = files.length ? ` (runs ${files.length === 1 ? "a script file" : `${files.length} script files`}, see "Show the script")` : "";
-	return `${secret ? `Stores ${secret}, which you paste, with` : "Runs"}: ${what}${more}`;
-}
 
 /** `run`'s code and the script files it names, as markdown; a fence is longer than any run of backticks in it, so nothing gets out of it. */
 function whole({ code, files }: Run): string {
@@ -90,13 +104,20 @@ function whole({ code, files }: Run): string {
 	return [block(code), ...files.map((f) => block(`# ${f.file}\n${f.code}`))].join("\n\n");
 }
 
-/** Asks before a run of `step`. "Show the script" opens the same question again with its code under Yes. */
+/**
+ * Asks before a run of `step`. A sign-off and a script the user touches or types into show the exact command; one that does
+ * not fit, or runs script files, is behind "Show the script", which opens the same question again with the code under Go.
+ */
 export async function askRun(ask: Ask, step: Step, run: Run): Promise<Answer> {
-	const lines = [`Run step ${step.id}: ${step.title}?`, "", brief(run)];
-	if (needsSignoff(step)) lines.push("", `Target: ${step.target ?? step.title}`, `Changes: ${step.risk}`, `Can be undone: ${step.undo ?? "not stated"}`);
-	const yes = { label: "Yes", description: run.pane ? "A pane opens below this one and says what to do. It closes by itself." : "It runs now, in the background." };
-	const no = { label: "No", description: "Nothing runs." };
-	const question = lines.join("\n");
-	const answer = await ask(question, [yes, no, { label: "Show the script", description: "The command and the script files it names, not what those call. Nothing runs yet." }]);
-	return answer.choice === "Show the script" && !answer.said ? ask(question, [{ ...yes, preview: whole(run) }, no]) : answer;
+	const go = run.pane ? "A pane opens below this one. It closes by itself." : "It runs now, in the background.";
+	const question = cardText(step);
+	if (run.secret && !needsSignoff(step)) return askGo(ask, question, go);
+	const code = run.code.trim();
+	const fits = !code.includes("\n") && code.length <= BRIEF;
+	const lines = [question, "", fits ? code : `The command is too long for this card: see "Show the script".`];
+	if (fits && run.files.length) lines.push(`The script files it names: see "Show the script".`);
+	const more = fits && !run.files.length ? [] : [{ label: "Show the script", description: "The command and the script files it names, not what those call. Nothing runs yet." }];
+	const text = lines.join("\n");
+	const answer = await askGo(ask, text, go, more);
+	return answer.choice === "Show the script" && !answer.said ? ask(text, [{ label: "Go", description: go, preview: whole(run) }, LATER]) : answer;
 }

@@ -9,12 +9,14 @@
  * Every question of the wizard itself is the normal `ask_user_question` card (ask.ts). What the user can do or answer in
  * the open, the agent asks in the chat. Only what must stay out of the context or needs their hands in a terminal gets a
  * pane, for that one thing: a value they paste (`secret`) or a small script they type into or touch a key for
- * (`interactive`). The user says yes in the session first, so they are there when the pane opens. It takes the focus, so that nothing
+ * (`interactive`). The user says Go on a card first, so they are there when the pane opens. It takes the focus, so that nothing
  * meant for it is typed into the chat, only when the session's own pane has it at that moment: a user's focus is never moved. The pane says what to do there and runs step.sh in place of its shell, so it closes when the step ends; the agent gets the result, never the input. The agent's own commands
  * run in the background, logged to `stage.log`.
  *
- * On a step with a sign-off every run asks the user first, in one short question ({@link askRun}): what runs, the target, what
- * changes and whether it can be undone, with the command and the script files it names one choice away; a file that changes meanwhile stops it. No yes is kept for later; only a command the
+ * Every card has one shape ({@link cardText}): what and why, the clicks, and for a sign-off what is at stake; then Go or
+ * Later, which stops the wizard. A step of the user's with no pane gets its page on a Go and then Done / It is not there /
+ * Later. On a step with a sign-off every run asks the user first ({@link askRun}), with the command, or behind
+ * "Show the script" when it does not fit; a file that changes meanwhile stops it. No Go is kept for later; only a command the
  * agent marks `verify`, as it changes nothing, runs unasked. A non-zero exit marks the step failed, which stops the run
  * (see plan.ts) until its fix step is done; a `verify` command that fails marks nothing. The third failed fix of a step
  * stops the wizard. Adding, fixing and skipping steps asks nobody, but each keeps its reason in the plan.
@@ -44,7 +46,7 @@ import { ASK_USER_ANSWER_EVENT } from "../../vendor/rpiv-ask-user-question/event
 import { ledgerDir, mailRoot } from "../nilsson-inbox.ts";
 import { idleSender } from "../send-when-idle.ts";
 import { record } from "./applied.ts";
-import { ask, askRun, isYes, visible, words, type Answer, type Ask } from "./ask.ts";
+import { ask, askDone, askGo, askRun, cardText, isGo, visible, words, type Answer, type Ask } from "./ask.ts";
 import { goalLine } from "./goal-line.ts";
 import { applied, applyOp, checkLength, gaveUp, LIMITS, needsSignoff, newPlan, readPlan, refusal, refuseMasterPassword, renderPlan, runningStep, SIGNOFFS, slugify, STAGES, startedAt, stateDir, stillVerify, unansweredFailure, writePlan, type Plan, type PlanOp, type Step, type StepInput } from "./plan.ts";
 
@@ -57,12 +59,14 @@ const TAIL_LINES = 40;
 /** A pane runs one small script: past this it does more than one thing. */
 const SCRIPT_LINES = 20;
 const SCRIPT_CHARS = 1500;
+/** Opens `$1` with the opener `$0`, without ending a browser it starts: still running after 5 s counts as opened. */
+const OPEN = '"$0" "$1" </dev/null >/dev/null 2>&1 & p=$!; i=0; while kill -0 $p 2>/dev/null; do [ $i -lt 50 ] || exit 0; sleep 0.1; i=$((i+1)); done; wait $p';
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 const KICKOFF =
 	`You run it, here: read ${SKILL} first unless you have. Draft the whole plan with wizard_plan (op set), which starts it at once: put no plan before the user. ` +
 	"Then one step at a time: set it running, do it, run its verify with wizard_run, and set it done only once the verify passes. " +
-	"Ask the user in this session. Never ask for a secret here: use wizard_run's secret and to. After the last verify, call wizard_done.";
+	"A step of the user's shows its card with wizard_run and only the id. Never ask for a secret here: use wizard_run's secret and to. After the last verify, call wizard_done.";
 
 const SCRIPT = /\.(ba|z|fi)?sh$|\.(py|rb|pl|[cm]?[jt]s)$/;
 
@@ -345,9 +349,10 @@ const StepFields = {
 	id: Type.String({ description: "Step id: 1, 2, 3; an added step 2a; at most 20 letters, digits, dots, dashes or underscores" }),
 	title: Type.String({ description: `The action and its object, ${max("title")}. Each field is one short line, as the user reads it on a card; a longer one is refused` }),
 	actor: Type.Union([Type.Literal("you"), Type.Literal("agent")], { description: "you: the user acts; agent: you, the agent, act" }),
-	why: Type.String({ description: `Why this step is needed, ${max("why")}` }),
+	intro: Type.Optional(Type.String({ description: `Required for actor you and for a signoff, and give it to every step that opens a pane: what and why, the top of its card, at most three sentences, ${max("intro")}. No labels, no verify, risk or undo` })),
+	clicks: Type.Optional(Type.Array(Type.String(), { description: `What the user does, one to four lines, each ${max("click")}, unnumbered; required for actor you` })),
+	url: Type.Optional(Type.String({ description: "actor you: the http or https page to open for them on their Go" })),
 	verify: Type.String({ description: `How you verify it worked, ${max("verify")}` }),
-	risk: Type.String({ description: `What it changes or risks, in one sentence, ${max("risk")}` }),
 	signoff: Type.Optional(Type.Union(SIGNOFFS.map((s) => Type.Literal(s)), { description: "wizard_run changes production with it, or something that cannot be undone: the user is asked for a yes before each run of it. Not for reading, unlocking or an undoable change outside production, nor for what the user does in the open. Needs target and undo" })),
 	target: Type.Optional(Type.String({ description: `signoff: what it acts on (account, cluster, root, files), ${max("target")}` })),
 	undo: Type.Optional(Type.String({ description: `signoff: whether it can be undone, and how, ${max("undo")}` })),
@@ -523,7 +528,37 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 		if (held) throw new Error(`The user's answer counts for nothing. ${refused(dir, held)}`);
 		return answer;
 	};
-	const askYesNo = (ask: Ask, question: string, yes: string, no: string): Promise<Answer> => ask(question, [{ label: "Yes", description: yes }, { label: "No", description: no }]);
+	const openPage = async (url: string): Promise<boolean> => {
+		const opener = process.platform === "darwin" ? "open" : "xdg-open";
+		const r = await exec("sh", ["-c", OPEN, opener, new URL(url).href], { timeout: 15000 }).catch(() => undefined);
+		return r?.code === 0;
+	};
+
+	/** A step of the user's that needs no pane: its page on their Go, then what they found. */
+	const userStep = async (ctx: ExtensionToolContext, asked: Ask, dir: string, step: Step): Promise<string> => {
+		const later = () => stop(ctx, "The user said Later.");
+		mkdirSync(join(dir, "steps"), { recursive: true });
+		writeFileSync(join(dir, "asked"), `${step.id}\n`);
+		const acted = () => writeFileSync(ranFile(dir, step.id), "");
+		// what they apply may be live before they answer
+		if (step.applies) {
+			if (step.passed) writePlan(planOf(dir), applyOp(readPlan(planOf(dir))!, { op: "passed", id: step.id, passed: false }));
+			acted();
+		}
+		let unopened: string | undefined;
+		if (step.url) {
+			const go = await askGo(asked, cardText(step), `Opens ${new URL(step.url).host} in your browser.`);
+			if (go.choice === "Later") return `${await later()}${go.said ? ` ${words(go)}` : ""}`;
+			if (!isGo(go)) return `No page was opened. ${words(go)}`;
+			if (!(await openPage(step.url))) unopened = `The page could not be opened: ${step.url}`;
+		}
+		const answer = await askDone(asked, step, unopened);
+		if (answer.choice === "Later") return `${await later()}${answer.said ? ` ${words(answer)}` : ""}`;
+		if (answer.choice === "It is not there" || (answer.choice === "Done" && !answer.said)) acted();
+		if (answer.choice !== "Done" || answer.said)
+			return `Step ${step.id} is not done and still runs. ${words(answer, "The user says it is not there: ask them what they see, or set it failed and add a fix step.")}`;
+		return `The user answered Done. Where a command can prove the result, that is no proof: run it with wizard_run (verify: true)${step.applies ? ", which a step with applies needs" : ""}, then set step ${step.id} done.`;
+	};
 
 	/** Shows the plan as todos; returns a note for the agent when that did not work, as the wizard goes on without. */
 	const sync = async (ctx: ExtensionToolContext): Promise<string> => {
@@ -641,8 +676,9 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					const step = plan?.steps.find((s) => s.id === op.id);
 					// a step that applies is verified by command: its record is never only somebody's word
 					if (step?.actor === "you" && step.status === "running" && step.check && !step.passed && !step.applies && !held) {
-						const answer = await askYesNo(ask, `Is step ${step.id} done: ${step.title}?\n\nVerified by: ${step.verify}`, "It is done; the wizard goes on.", "Something is missing.");
-						if (!isYes(answer)) return text(`Step ${step.id} is not done. ${words(answer, "The user said no: ask them what is missing.")}`);
+						const answer = await askDone(ask, step);
+						if (answer.choice === "Later") return text(await stop(ctx, `The user said Later.${answer.said ? ` ${words(answer)}` : ""}`));
+						if (answer.choice !== "Done" || answer.said) return text(`Step ${step.id} is not done. ${words(answer, "The user says it is not there: ask them what is missing.")}`);
 						writePlan(planFile, applyOp(plan!, { op: "passed", id: step.id }));
 					}
 				}
@@ -653,8 +689,10 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					clearRun(dir, op.id);
 				}
 				if (op.op === "approve") {
-					const answer = await askYesNo(ask, `Approve this wizard plan?\n\n${held ? `Withdrawn before by ${held.by}: ${held.reason}\n\n` : ""}${renderPlan(next, true).trim()}`, "The first step starts. A step that asks you first still does.", "Nothing runs. Or type what to change.");
-					if (!isYes(answer)) return text(`The plan is not approved. ${words(answer, "Ask the user what to change.")}${answer.choice || answer.said ? " Redraft it with op set." : ""}`);
+					const why = held ? `${held.by} withdrew this wizard: ${held.reason}\n\n` : "";
+					const answer = await askGo(ask, `${why}Its new plan:\n${next.steps.map((s) => `${s.id}. ${s.title}`).join("\n")}`, "Its first step starts. A step that needs you still asks.");
+					if (answer.choice === "Later") return text(await stop(ctx, `The user said Later, so the plan is not approved.${answer.said ? ` ${words(answer)}` : ""}`));
+					if (!isGo(answer)) return text(`The plan is not approved. ${words(answer, "Ask the user what to change.")}${answer.choice || answer.said ? " Redraft it with op set." : ""}`);
 				}
 				const done = op.op === "status" && op.status === "done" ? next.steps.find((s) => s.id === op.id && s.applies) : undefined;
 				const note = done ? await recordApplies(dir, done, ctx) : "";
@@ -675,14 +713,14 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			executionMode: "sequential",
 			label: "Wizard Run",
 			description:
-				"Run one thing for the open wizard's running step and wait for it. Give exactly one of command, interactive or secret. " +
+				"Run one thing for the open wizard's running step and wait for it. Give exactly one of command, interactive or secret, or only the id of a step of the user's that needs no pane. " +
+				"Only the id: the user gets the step's card. With a url, Go opens it in their browser and Done / It is not there / Later follows; without one that second card is the only one. " +
 				"command: a shell command of yours (the step's own, or its verify), run in the background with no input; the full output goes to the stage log and you get the exit code and the log tail. " +
 				"interactive: one small script you write for this one thing, which the user types into or touches a key for (sudo, gh auth login, ykman). secret with to: the user pastes a value, which is fed to the sink `to` on stdin, without a newline: a command " +
 				"(`gh secret set NAME`, `pass insert -m path`) whose output is discarded, or env:<file> to set <secret>=… in a 0600 env file. " +
-				"Both open a pane, so use them only for what cannot be in your context or needs the user's hands in a terminal; everything else is a command, but a change that a touch approves runs in the script with its touch. The user says yes on a card first, then the pane opens below, shows tell, runs, shows the result and closes itself. It takes the focus only when this session's pane has it then: before the call, say in the chat which tab to type in; never move the user's focus. " +
+				"Both open a pane, so use them only for what cannot be in your context or needs the user's hands in a terminal; everything else is a command, but a change that a touch approves runs in the script with its touch. The user says Go on a card first, then the pane opens below, shows tell, runs, shows the result and closes itself. It takes the focus only when this session's pane has it then: before the call, say in the chat which tab to type in; never move the user's focus. " +
 				"What is typed or shown there is in no log: you get only the exit code, or 'received <name>, <n> chars, sink exit <code>'; verify without printing the value, and never read that pane. " +
-				"On a step with a sign-off this asks the user first, naming what runs, the target, what changes and whether it can be undone, with the command and the script files it names one choice away, so never ask for that yes in the chat too. Only a command with verify: true, one that changes nothing, runs unasked. " +
-				"What the user can do or answer in the open is asked in this session instead, not here. " +
+				"On a step with a sign-off this asks the user first, on a card with the command and what is at stake, so never ask for that yes in the chat too. Only a command with verify: true, one that changes nothing, runs unasked. A card is answered Go or Later: anything else runs nothing, and Later stops the wizard. " +
 				"Anything that opens the password manager or asks for its master password is refused. " +
 				"A non-zero exit (a timeout is none) marks the step failed and stops the run: see wizard_plan op fix. A verify: true command that exits non-zero marks nothing: correct the check, or set the step failed.",
 			parameters: Type.Object({
@@ -692,26 +730,31 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				interactive: Type.Optional(Type.String({ description: `A small bash script for one thing, at most ${SCRIPT_LINES} lines` })),
 				secret: Type.Optional(Type.String({ description: `The secret's name (the variable name for an env file), ${max("secret")}, never its value` })),
 				to: Type.Optional(Type.String({ description: "secret: the sink, a command reading stdin or env:<file>" })),
+				more: Type.Optional(Type.Array(Type.Object({ secret: Type.String(), to: Type.String() }), { description: "secret: further secrets for the same purpose, pasted in the same pane after one Go, each to its own sink" })),
 				tell: Type.Optional(Type.String({ description: `interactive, secret: shown at the top of the pane: what it does, and what to type, paste or touch. One or two lines, ${max("tell")}. Where to find a value goes in the chat, before this call` })),
 				timeout: Type.Optional(Type.Number({ description: "command: seconds to wait for it (default 300)" })),
 			}),
 			async execute(call, params, signal, _onUpdate, ctx) {
 				const dir = current();
 				const { id, command, verify, interactive, secret, to, tell } = params;
-				if ([command, interactive, secret].filter(Boolean).length !== 1 || !secret !== !to) throw new Error("give exactly one of command, interactive or secret (secret with its sink in to)");
-				if (!command && !tell?.trim()) throw new Error("tell is required: what the user must do in the pane");
-				const script = interactive ?? to;
-				if (script && (script.trim().split("\n").length > SCRIPT_LINES || script.length > SCRIPT_CHARS))
-					throw new Error(`the pane's script is ${script.trim().split("\n").length} lines, ${script.length} characters; at most ${SCRIPT_LINES} lines and ${SCRIPT_CHARS} characters. A pane does one thing: run what needs no hands as command (a change a touch approves stays with its touch), and split the rest into steps`);
-				if (!command) checkLength(tell!.trim(), "tell", "tell", 2);
-				if (secret && !new RegExp(`^[\\w./-]{1,${LIMITS.secret}}$`).test(secret)) throw new Error(`secret is a name of at most ${LIMITS.secret} letters, digits, dots, slashes, dashes or underscores: it stands in the question on the card`);
+				const kinds = [command, interactive, secret].filter(Boolean).length;
+				if (kinds > 1 || !secret !== !to || (params.more?.length && !secret)) throw new Error("give exactly one of command, interactive or secret (secret with its sink in to), or none for the card of a step of the user's");
+				const secrets = secret ? [{ secret, to: to! }, ...(params.more ?? [])] : [];
+				if (kinds && !command && !tell?.trim()) throw new Error("tell is required: what the user must do in the pane");
+				for (const script of [interactive, ...secrets.map((x) => x.to)])
+					if (script && (script.trim().split("\n").length > SCRIPT_LINES || script.length > SCRIPT_CHARS))
+						throw new Error(`the pane's script is ${script.trim().split("\n").length} lines, ${script.length} characters; at most ${SCRIPT_LINES} lines and ${SCRIPT_CHARS} characters. A pane does one thing: run what needs no hands as command (a change a touch approves stays with its touch), and split the rest into steps`);
+				if (kinds && !command) checkLength(tell!.trim(), "tell", "tell", 2);
+				for (const { secret } of secrets)
+					if (!new RegExp(`^[\\w./-]{1,${LIMITS.secret}}$`).test(secret)) throw new Error(`secret is a name of at most ${LIMITS.secret} letters, digits, dots, slashes, dashes or underscores: it stands in the pane's prompt`);
 				const cwd = workDir(dir, ctx.cwd);
-				for (const [where, value] of Object.entries({ command, interactive, secret, to, tell })) {
+				const more = secrets.slice(1).flatMap((x) => [["secret", x.secret], ["to", x.to]]);
+				for (const [where, value] of [...Object.entries({ command, interactive, secret, to, tell }), ...more]) {
 					if (!value) continue;
 					refuseMasterPassword(value, where);
 					if (where === "command" || where === "interactive" || where === "to") for (const { file, code } of scriptsIn(value, cwd)) refuseMasterPassword(code, file);
 				}
-				if (!command && !env.HERDR_PANE_ID) throw new Error("This needs herdr, to open a pane: give the user the command to run in a terminal of their own, with its target, what it changes and whether it can be undone, and ask here when it is done.");
+				if (kinds && !command && !env.HERDR_PANE_ID) throw new Error("This needs herdr, to open a pane: give the user the command to run in a terminal of their own, with its target, what it changes and whether it can be undone, and ask here when it is done.");
 				await settle(dir, ctx);
 				const plan = heed(dir);
 				const found = plan?.steps.find((s) => s.id === id);
@@ -725,14 +768,21 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				const logFile = join(dir, "stage.log");
 				const busy = runningStep(dir);
 				if (busy) throw new Error(`step ${busy} is still running: wait for its end in ${logFile} before running anything else`);
+				if (!kinds) {
+					if (found.actor !== "you") throw new Error("give exactly one of command, interactive or secret (secret with its sink in to): only a step of the user's has a card without them");
+					if (found.check) throw new Error(`step ${id} must pass its verify first: run it with a command, or set it done, which asks the user`);
+					return text(`${await userStep(ctx, asking(ctx, call, signal), dir, found)}`);
+				}
 				// a pane always asks, as it is for the user's hands
 				if (!command || (needsSignoff(found) && !verify)) {
-					const code = (command ?? interactive ?? to)!;
+					const code = command ?? interactive ?? secrets.map((x) => x.to).join("\n");
 					const read = () => scriptsIn(code, cwd).map(({ file }) => ({ file, code: readFileSync(file, "utf8") }));
 					const files = read();
 					writeFileSync(join(dir, "asked"), `${id}\n`);
-					const answer = await askRun(asking(ctx, call, signal), found, { code, secret, pane: !command, files });
-					if (!isYes(answer)) return text(`${command ? "Nothing ran" : "No pane was opened and nothing ran"}. ${words(answer, "The user said no: ask them how to go on.")}`);
+					const answer = await askRun(asking(ctx, call, signal), found, { code, secret: secrets.map((x) => x.secret).join(", ") || undefined, pane: !command, files });
+					const nothing = command ? "Nothing ran" : "No pane was opened and nothing ran";
+					if (answer.choice === "Later") return text(`${await stop(ctx, `The user said Later. ${nothing}.`)}${answer.said ? ` ${words(answer)}` : ""}`);
+					if (!isGo(answer)) return text(`${nothing}. ${words(answer)}`);
 					if (JSON.stringify(read()) !== JSON.stringify(files)) throw new Error("A script file it names changed while the user was asked, so their yes was for something else and nothing ran. Call this again: they are asked anew.");
 				}
 
@@ -741,7 +791,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				const marker = markerOf(dir, id);
 				rmSync(marker, { force: true });
 				const from = existsSync(logFile) ? statSync(logFile).size : 0;
-				const args = [STEP, dir, id, ...(command ? [command] : interactive ? ["--interactive", interactive, visible(tell!.trim())] : ["--secret", secret!, "--to", to!, visible(tell!.trim())])];
+				const args = [STEP, dir, id, ...(command ? [command] : interactive ? ["--interactive", interactive, visible(tell!.trim())] : [...secrets.flatMap((x) => ["--secret", x.secret, "--to", x.to]), visible(tell!.trim())])];
 				mkdirSync(dirname(marker), { recursive: true });
 				const verifying = !!(verify && command);
 				if (verifying) writeFileSync(join(dir, "verifying"), id);
@@ -782,7 +832,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 					const where = command ? "in the background (end it with kill -- -<the pid in `running`>)" : "in its pane";
 					return text(`${why}: the step has not finished and still runs ${where}; its result will be in ${logFile} and steps/${id}.done\n${tail}${await after()}`);
 				}
-				const report = secret && out.match(/^(received .*|secret .* not stored: .*|interrupted)$/m)?.[0];
+				const report = secret && out.match(/^(received .*|secret .* not stored: .*|interrupted)$/gm)?.join("\n");
 				const code = ended ? readFileSync(marker, "utf8").trim() : "";
 				const result = report || `${ended ? `exit ${code}` : `the ${command ? "command" : "pane"} was closed before the step ended: it may have stopped halfway`}\n${tail}`;
 				if (code === "0") {
@@ -791,7 +841,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				}
 				if (report?.includes(" not stored: ")) {
 					rmSync(marker);
-					return text(`${report}. Nothing changed and the step still runs: tell the user why, then call this again.`);
+					const kept = report.includes("received ") ? "What was received is stored; the rest is not" : "Nothing changed";
+					return text(`${report}. ${kept} and the step still runs: tell the user why, then call this again${report.includes("received ") ? " for the rest" : ""}.`);
 				}
 				if (verifying) {
 					if (found.check) writePlan(planOf(dir), applyOp(readPlan(planOf(dir))!, { op: "passed", id, passed: false }));
