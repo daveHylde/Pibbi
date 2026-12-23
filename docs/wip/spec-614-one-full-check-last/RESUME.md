@@ -26,8 +26,8 @@ Paused 2026-12-23 13:57 for a reboot (i731196). Start nothing until herr-nilsson
 
 No subagent runs any more. Each branch holds its last work, all local:
 
-- #616: the rewrite gap from #615 is fixed (c38b962); tests for strict paths committed red; the gate's part is a `wip:` commit, untested. Left: reviewers' STRICT line, `task_done`, docs. `616-edit.py` beside the spec copies is the implementer's unfinished edit script (not reviewed).
-- #617: tests in a `wip:` commit, never run. Left: the PR lookup, the shortcut in `planCheck`, docs.
+- #616: the rewrite gap from #615 is fixed (c38b962); strict paths are in the gate (97420dc); no test result was reported, so run them first. Left: reviewers' STRICT line, `task_done`, docs. `616-edit.py` beside the spec copies is the implementer's unfinished edit script (not reviewed).
+- #617: tests in a `wip:` commit (5dde56c); no test result was reported. Left: the PR lookup, the shortcut in `planCheck`, docs.
 - #618: tests committed red (04f7d70). Left: the command, settings, load smoke in the full check, CI type check, AGENTS.md.
 
 Then: one new `Implementer` per ticket from its branch, with `~/.local/state/spec614/rules.md`; merge #616, #617, #618; #619; `verify_gate`; CI; ready gate (after #523 is on `main` and `main` is merged in).
