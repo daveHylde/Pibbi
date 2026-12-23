@@ -17,6 +17,8 @@ export interface GroupResult {
 	stderr: string;
 	/** Whether the timeout killed the group. */
 	killed: boolean;
+	/** With `startSignal`: whether the command sent its signal. */
+	started?: boolean;
 }
 
 /** Output kept per stream: the tail, which is what callers report. */
@@ -32,6 +34,7 @@ export function execGroup(
 		let stdout = "";
 		let stderr = "";
 		let killed = false;
+		let started = false;
 		const child = spawn(command, args, { cwd: options.cwd, env: options.env, detached: true, stdio: ["ignore", "pipe", "pipe", ...(options.startSignal ? ["pipe" as const] : [])] });
 		let timer: NodeJS.Timeout | undefined;
 		const startTimer = () => {
@@ -43,23 +46,25 @@ export function execGroup(
 				} // coverage-ignore: end of that catch
 			}, options.timeout);
 		};
-		const signal = options.startSignal ? (child.stdio[3] as Readable) : undefined;
-		if (!signal) startTimer();
+		const start = options.startSignal ? (child.stdio[3] as Readable) : undefined;
+		if (!start) startTimer();
 		// Our end is dropped at once: a background child holding fd 3 must not keep `close` waiting.
-		signal?.once("data", () => {
+		start?.once("data", () => {
+			started = true;
 			startTimer();
-			signal.destroy();
+			start.destroy();
 		});
 		child.stdout!.on("data", (d: Buffer) => (stdout = (stdout + d.toString()).slice(-OUTPUT_CAP)));
 		child.stderr!.on("data", (d: Buffer) => (stderr = (stderr + d.toString()).slice(-OUTPUT_CAP)));
+		const end = (code: number, errors = stderr) => resolve({ code, stdout, stderr: errors, killed, ...(start && { started }) });
 		child.on("error", (error) => {
 			clearTimeout(timer);
-			resolve({ code: 1, stdout, stderr: `${stderr}${String(error)}`, killed });
+			end(1, `${stderr}${String(error)}`);
 		});
 		// `close` waits for the pipes, so a child still holding them keeps the timeout armed.
 		child.on("close", (code) => {
 			clearTimeout(timer);
-			resolve({ code: code ?? 1, stdout, stderr, killed });
+			end(code ?? 1);
 		});
 	});
 }
