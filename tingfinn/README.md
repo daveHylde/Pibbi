@@ -99,7 +99,8 @@ about 90 columns the cards sit side by side (one to a row when very narrow) with
 - **Slots** (with `--slots`): used and total spec, agent and heavy slots, yellow when full, and the
   limit on unfinished specs, as `unfinished <used>/<limit>` once the command counts them, else `unfinished limit
   <limit>`. A command that fails or is missing is one `✘ error` line in the card; the slots it could still read and the
-  last order stay.
+  last order stay. From 80% full, a `/tmp` line shows how full the temp directory's file system is
+  ([A full /tmp](#a-full-tmp)).
 - **Actions**: the repo's GitHub Actions runs worth a look, counted in its title (`✘` failing, `▲` slow, `◌` queued,
   `●` running; `✔ quiet` when none), then up to 6 of them, `+n more` past that: failures first (newest first: a
   `failure`, `timed_out` or `startup_failure` run under 24h old whose workflow has not run again since on the same PR,
@@ -265,6 +266,18 @@ the ready gate's `waiting-<pr>` note is in the train's state dir and was written
 human's verification,
 a subagent or background command of its own, or with its issue on `waiting` or `upcoming`. Your own tabs (`yours`) are
 never judged. herr-nilsson cannot be told of its own problems, so they show on the board at once.
+
+### A full /tmp
+
+Once a minute tingfinn reads how much of the inodes and of the space of the temp directory's file system (`$TMPDIR`,
+else `/tmp`) is used, as `df` counts it; the higher of the two counts. From 80% the slots card has a `/tmp` line with
+that number, yellow, red from 95% (a `/tmp: <n>% full` line in the snapshot), and the watch mails herr-nilsson:
+`<dir> is <n>% full (inodes <i>%, space <s>%); largest groups of names: <name>* ×<count> (oldest <age>), …; have the
+sessions that own the files clean up`. A group is the directory's entries whose names differ only in their random part;
+the five with the most entries are named. The entries are listed only when a mail is due. Like every problem it is
+mailed again until the number is below 80 again. tingfinn deletes nothing and holds no work back. Each repo's board tells
+its own herr-nilsson. On a system where the file system cannot be read (neither Linux nor macOS), nothing shows and
+nothing is mailed.
 
 ### The judge
 

@@ -58,10 +58,10 @@ func main() {
 		fmt.Fprintf(os.Stderr, "tingfinn: cannot resolve repository: %v\n(run inside a GitHub repo or pass --repo owner/name)\n", err)
 		os.Exit(1)
 	}
-	c := gh.New(gh.ExecRunner{}, name)            // coverage-ignore: main has no test
-	c.Project = *project                          // coverage-ignore: main has no test
-	m := dash.New(c, name, *decisions, *sessions) // coverage-ignore: main has no test; dash tests drive both paths through New
-	m.SlotsScript = *slots                        // coverage-ignore: main has no test
+	c := gh.New(gh.ExecRunner{}, name)             // coverage-ignore: main has no test
+	c.Project = *project                           // coverage-ignore: main has no test
+	m := dash.New(c, name, *decisions, *sessions)  // coverage-ignore: main has no test; dash tests drive both paths through New
+	m.SlotsScript, m.TmpDir = *slots, os.TempDir() // coverage-ignore: main has no test
 	if snapshot {
 		fmt.Print(m.Snapshot())
 		return

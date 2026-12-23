@@ -9,7 +9,7 @@
 - Done: #510
 - Done: #513
 - Done: #514
-- In progress: #455
+- Done: #455
 - In progress: #512
 - In progress: #511
 
