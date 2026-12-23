@@ -114,13 +114,13 @@ func TestTheReadyGatesOutcomeIsRead(t *testing.T) {
 	if l.Gates[12] != "waiting" {
 		t.Errorf("waiting = %+v", l)
 	}
-	l = read(l, piCall(11, "u", gate, ""), piResult(12, "u", "unread #12: unread mail came first; read it below\n\nfrom herr-nilsson: decided q4: wait", true))
+	l = read(l, piCall(11, "u", gate, ""), piResult(12, "u", "unread #12: unread mail came first, so nothing was queued or asked; run this alone and read all it prints, then run the gate again: ~/x/mail.sh take spec1-owner", true))
 	if l.Gates[12] != "unread" {
 		t.Errorf("unread = %+v", l)
 	}
 	// Stopped by other mail, the gate asked nothing anew: its earlier question is still open.
 	l = read(l, piCall(13, "d", gate, ""), piResult(14, "d", "decide #12: asked herr-nilsson-r as q5 (mode none); wait for the yes, nothing was queued", true),
-		piCall(15, "v", gate, ""), piResult(16, "v", "unread #12: unread mail came first; read it below\n\nfrom herr-nilsson: decided q4: wait", true))
+		piCall(15, "v", gate, ""), piResult(16, "v", "unread #12: unread mail came first, so nothing was queued or asked; run this alone and read all it prints, then run the gate again: ~/x/mail.sh take spec1-owner", true))
 	if l.Gates[12] != "unread" || !strings.Contains(l.Decide, "merge #12?") {
 		t.Errorf("unread after decide = %+v", l)
 	}
@@ -240,9 +240,13 @@ func TestAnAnswerClosesOnlyTheQuestionItNames(t *testing.T) {
 	if got := read(two.clone(), piCall(5, "w", withdraw, ""), piResult(6, "w", "mail.sh: not sent: no", true)); !strings.Contains(got.Decide, "A or B?") {
 		t.Errorf("after a refused withdrawal: %q", got.Decide)
 	}
-	// An answer the mail command shows it, holding back the next question.
+	// A question held back by unread mail is not asked; the answer comes with the `take` it names.
 	held := read(two.clone(), piCall(5, "c", "~/x/mail.sh send herr-nilsson-r 'decide: E?'", ""),
-		piResult(6, "c", "from herr-nilsson: decided q1: A, because x\nmail.sh: not sent: unread mail came first", true))
+		piResult(6, "c", "mail.sh: not sent: unread mail came first; run this alone and read all it prints, then send again if the question still stands: ~/x/mail.sh take spec1-owner", true))
+	if !strings.Contains(held.Decide, "A or B?") {
+		t.Errorf("held back, nothing answered yet: %q", held.Decide)
+	}
+	held = read(held, piCall(6, "t", "~/x/mail.sh take spec1-owner", ""), piResult(6, "t", "from herr-nilsson: decided q1: A, because x\n", false))
 	if !strings.Contains(held.Decide, "C or D?") {
 		t.Errorf("after the answer it was shown: %q", held.Decide)
 	}

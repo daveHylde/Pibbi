@@ -25,8 +25,8 @@
 #                    (order.sh); nothing is queued, whatever the mode, and the wait is noted in the train's state dir,
 #                    where the merge train rechecks it. A later run drops the note when it queues the PR or, without
 #                    --yes, ends in another outcome; a failed run and a --yes run that does not queue keep it
-#   7 unread #N      it had to ask, and the sender's mailboxes hold unread mail (mail.sh, Unread mail): that mail follows
-#                    the outcome line and counts as delivered; nothing is queued or asked. Read it, run the gate again
+#   7 unread #N      it had to ask, and the sender's mailboxes hold unread mail (mail.sh, Unread mail): nothing is
+#                    queued or asked. The line ends with the command that reads that mail; then run the gate again
 #   2                bad arguments, or gh, the queue or the mail failed, or the standing orders cannot be read
 # The merge mode is merge_mode.mode in <agent dir>/herr-nilsson/<owner_repo>.decisions.json (<agent dir> is
 # ${PI_CODING_AGENT_DIR:-~/.pi/agent}); no file or no mode reads as none. safe-only's risky paths are built in
@@ -233,11 +233,10 @@ if [ -n "$ask" ]; then
   fi
   case $? in
     0) ;;
-    5) # not sent: what it printed is the unread mail
+    5) # not sent: its last line ends with the command that reads the unread mail
       rm -f "$state/gated-$pr"
       seen
-      echo "unread #$pr: unread mail came first; read it below, then run the gate again; nothing was queued or asked"
-      [ -z "$id" ] || printf '\n%s\n' "$id"
+      echo "unread #$pr: unread mail came first, so nothing was queued or asked; run this alone and read all it prints, then run the gate again: $(sed -n '$s/.*: //p' "$errors")"
       exit 7 ;;
     *) rm -f "$state/gated-$pr"; cat "$errors" >&2; echo "cannot mail herr-nilsson-$name" >&2; exit 2 ;;
   esac
