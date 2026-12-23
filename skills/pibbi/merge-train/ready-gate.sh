@@ -10,6 +10,7 @@
 #   1 not-ready #N   lists the failing, pending or missing CI runs (ci-green.sh), the unresolved thread count, a
 #                    conflict with the base branch, that it is a draft, and, with auto-merge off in the repo, any
 #                    other merge state that keeps it from merging at once
+#                    (a branch rule's block is named only when nothing else is missing)
 #   3 decide #N      mailed herr-nilsson-<repo> `decide q<n>: merge #N? …`: mode none, or safe-only and a risky path
 #   4 verify #N      the PR, an issue it closes or its spec issue (branch spec/<n>-…) has needs-human, or just got it back:
 #                    run the verify round; nothing is queued, whatever the mode. A closed issue is read in its own repo;
