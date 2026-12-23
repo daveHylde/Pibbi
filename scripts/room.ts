@@ -6,7 +6,7 @@
  * Beside them `heavy` writes `slot.<n>`, what holds that slot: `<pid> <start> <size|pad> <cores> <memoryGb>`, then for
  * the job's first slot a line of JSON {command, repo, ci}. It is in `sizes/` of the lock folder, or where that cannot
  * be written, in the user's store (`heavy/`). A held slot without the record of a living process,
- * or with anything but whole numbers where one belongs, counts as M.
+ * or with anything but whole numbers of at most 12 digits where one belongs, counts as M.
  *
  * A waiting job that must save room holds one slot with `<pid> <start> save <since, epoch seconds> 0`: it is no job, and
  * a line that does not hold that waiter (another user's) lets only S jobs within the part for S start, unless its own
@@ -97,7 +97,9 @@ function recordOf(dirs: string[], n: number): Job | Save | "pad" | undefined {
 	for (const dir of dirs) {
 		let text: string;
 		try {
-			text = readFileSync(join(dir, `slot.${n}`), "utf8");
+			const file = join(dir, `slot.${n}`);
+			if (!statSync(file).isFile()) continue; // reading a pipe put there would block
+			text = readFileSync(file, "utf8");
 		} catch {
 			continue; // no record there, or another user's store
 		}
@@ -105,7 +107,7 @@ function recordOf(dirs: string[], n: number): Job | Save | "pad" | undefined {
 		const [pid, start, size, cores, memoryGb] = first.split(" ");
 		if (!start || startTime(Number(pid)) !== start) continue;
 		// Others write these: one `heavy` rejects counts for nothing here either, and NaN would stop every job.
-		if (![cores, memoryGb].every((n) => /^(0|[1-9][0-9]*)$/.test(n ?? ""))) continue;
+		if (![pid, cores, memoryGb].every((n) => /^(0|[1-9][0-9]{0,11})$/.test(n ?? ""))) continue; // as `heavy` reads them
 		if (size === "pad") return "pad";
 		if (size === "save") return { pid: Number(pid), since: Number(cores) * 1000 };
 		if (!isSize(size)) continue;

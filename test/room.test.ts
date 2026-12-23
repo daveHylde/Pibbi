@@ -96,6 +96,25 @@ test("a record with anything but whole numbers for its cores and memory counts l
 	assert.deepEqual(status(m.env).jobs.map((j) => j.size), ["M"]);
 });
 
+test("a bad memory field alone, or a number of more than 12 digits, makes a record count like none", async (t) => {
+	const m = machine();
+	record(join(m.heavy, "sizes"), 1, sleeper(t), "XL", 12, "much" as unknown as number);
+	record(join(m.heavy, "sizes"), 2, sleeper(t), "XL", 1_000_000_000_000, 16);
+	record(join(m.heavy, "sizes"), 3, sleeper(t), "XL", 999_999_999_999, 16);
+	for (const n of [1, 2, 3]) await hold(t, m.heavy, n);
+	assert.deepEqual(status(m.env).jobs.map((j) => j.cores), [4, 4, 999_999_999_999]);
+});
+
+test("a pipe where a record goes is not read", async (t) => {
+	const m = machine();
+	assert.equal(spawnSync("mkfifo", [join(m.heavy, "sizes", "slot.1")]).status, 0);
+	await hold(t, m.heavy, 1);
+	// in a process of its own: reading the pipe would block this one for ever
+	const r = spawnSync("node", ["--experimental-strip-types", SCRIPT, "status", "--json"], { env: m.env, encoding: "utf8", timeout: 20_000 });
+	assert.equal(r.status, 0, r.stderr);
+	assert.equal(JSON.parse(r.stdout).room.cores.used, 4);
+});
+
 test("a room that is not whole numbers is named on stderr and left out", () => {
 	const m = machine({ cores: 16, memoryGb: 32 });
 	const r = spawnSync("node", ["--experimental-strip-types", SCRIPT, "status", "--json"], { env: m.env, encoding: "utf8" });
