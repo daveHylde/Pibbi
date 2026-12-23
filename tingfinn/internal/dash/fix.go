@@ -29,7 +29,7 @@ const (
 	resumeWait = 5 * time.Minute
 
 	resumeMessage = "from tingfinn: usage limit reset, continue" // named in the core rules (extensions/core-rules.ts)
-	askMessage    = "from tingfinn: idle %d min with PR #%d open (%s): take its next step, or mail %s what it waits for"
+	askMessage    = "from tingfinn: idle %d min with %s: take its next step, or mail %s what it waits for"
 )
 
 // try is a fix: when it was made and why it could not be.

@@ -168,7 +168,8 @@ test("board-up.sh closes a pane it split itself when it cannot label or use it",
 function extension(script: string, claim = "herr-nilsson-r") {
 	const T = tmpDir("board-ext-");
 	const state = path.join(T, "state");
-	const env = { ...process.env, XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1" };
+	// PIBBI_MAIL_FORWARDED: the mail stays here, so no real herdr machine is asked for the name.
+	const env = { ...process.env, XDG_STATE_HOME: state, HERDR_PANE_ID: "w1:p1", PIBBI_MAIL_FORWARDED: "1" };
 	if (claim) execFileSync("bash", [MAIL, "claim", claim], { env });
 	const file = path.join(T, "board-up.sh");
 	fs.writeFileSync(file, script.replaceAll("$T", T));

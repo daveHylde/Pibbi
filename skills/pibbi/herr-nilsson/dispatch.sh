@@ -34,6 +34,9 @@
 #     after DISPATCH_RETRY_S (600).
 #   - Nothing new starts from the order until David has approved the repo's start list (below); herr-nilsson is mailed
 #     that once. The Priority card and the retro need no approval.
+#   - A session in the decisions file's `parked` is not restarted or dropped for being gone; a merged or closed PR or
+#     issue still ends an implementation session. Its issue is not started anew or listed by --list, whatever its
+#     `machine`: the issue of its name (spec<n>-owner) and of its entry (same name and machine).
 #   - A session with an unexpired ${XDG_STATE_HOME:-~/.local/state}/pibbi/restarting/<name>.json mark counts as
 #     alive: it is not dropped, restarted or started again, until the mark expires or is removed.
 #   - After that, the open issues (never PRs) are read in one paginated query. At most 10 a round not yet on the
@@ -210,28 +213,35 @@ read_order() { # sets ordered to `slots.ts order --json` of this repo, read once
   fi
 }
 
-# Of the order, what has no session yet: unstarted, not listed, no live agent of its name, no merged spec PR.
-candidates() { # candidates SESSIONS LIVE PRS: the order's items the dispatcher would start, as an array
-  jq -c --argjson ses "$1" --argjson live "$2" --argjson prs "$3" '
+# Of the order, what has no session yet: unstarted, not listed, no live agent of its name, no merged spec PR, and not
+# parked: the decisions file's `parked` holds back the issue of its name (spec<n>-owner, on any machine) and of its
+# entry of this repo (same name and machine), as tingfinn's parkedWork does.
+candidates() { # candidates SESSIONS LIVE PRS DECISIONS: the order's items the dispatcher would start, as an array
+  jq -c --argjson ses "$1" --argjson live "$2" --argjson prs "$3" --argjson dec "$4" '
     [($ses // {}).kids // [] | .[] | select(.role == "implementation" and (.repo | not)) | .issue] as $listed
+    | def session: [(.name // "" | ascii_downcase), .machine // ""];
+      [($dec // {}).parked[]? | session] as $parked
+    | [(($ses // {}).kids // [])[], ($dec // {}).adopted[]? | select((.repo | not) and (session | IN($parked[]))) | .issue] as $aside
     | [.order[] | select(.started | not) | . as $i
-       | select($i.number | IN($listed[]) | not)
-       | select("spec\($i.number)-owner" | IN($live[]) | not)
+       | select($i.number | IN($listed[], $aside[]) | not)
+       | select("spec\($i.number)-owner" | IN($live[], $parked[][0]) | not)
        | select(any($prs[]; .state == "MERGED" and (.headRefName | startswith("spec/\($i.number)-"))) | not)]' <<<"$ordered"
 }
 
 approval_file() { printf '%s/%s.start-approved' "$state" "${1/\//_}"; } # approval_file OWNER/REPO
 
 start_list() { # start_list list|approve: the start list of the checkout's repo, and David's approval of it
-  local paused repo ses='null' live='[]' prs out file text
+  local paused repo ses='null' dec='null' live='[]' prs out file text
   paused=$(cd "$checkout" && "$slots" pause) || return 1
   read_order || return 1
   repo=$(jq -r '.repo' <<<"$ordered")
   [ -n "$sessions" ] || sessions=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/herr-nilsson/${repo/\//_}.sessions.json
   [ ! -e "$sessions" ] || ses=$(jq -c . "$sessions") || return 1
+  [ -n "$decisions" ] || decisions=${sessions%.sessions.json}.decisions.json
+  [ ! -e "$decisions" ] || dec=$(jq -c . "$decisions") || return 1
   out=$(herdr agent list 2>/dev/null) && live=$(jq -c '[.result.agents[] | .name // empty]' <<<"$out" 2>/dev/null) || live='[]'
   prs=$(cd "$checkout" && gh pr list --state all --limit 200 --json number,headRefName,state) || return 1
-  text=$(candidates "$ses" "$live" "$prs" | jq -r --arg repo "$repo" '
+  text=$(candidates "$ses" "$live" "$prs" "$dec" | jq -r --arg repo "$repo" '
     if length == 0 then "nothing is ready to start in \($repo)"
     else "What the dispatcher would start in \($repo), in this order, as agent slots (and for a spec, spec slots) are free:",
       (to_entries[] | .value as $i
@@ -320,6 +330,7 @@ round() {
     [$agents.result.agents[] | select(.workspace_id == $ws)] as $here
     | ($tabs.result.tabs | map({key: .tab_id, value: (.label | bare)}) | from_entries) as $tab
     | (($ses // {}).kids // []) as $old
+    | [$dec.parked[]? | select((.machine // "") == "") | .name | ascii_downcase] as $parked
     | [$old[]
         | if .role == "implementation" and .issue then
             specpr(.issue; .repo) as $p | if $p then .branch = $p.headRefName | .pr = $p.number else . end
@@ -327,7 +338,10 @@ round() {
             | $states[id] as $state
             | .closed = (if $p then $p.state != "OPEN" else $state == "closed" end)
             | .held = ($state == "unread" or ($state == "held" and ($p | not)))
-          else .gone = (.name | IN($live[]) | not) | .closed = true end] as $seen
+          else .gone = (.name | IN($live[]) | not) | .closed = true end
+        | if .name | ascii_downcase | IN($parked[]) then .held = true
+            | if .role == "implementation" and .issue then . else .closed = false end
+          else . end] as $seen
     | [$seen[] | select((.gone and .closed) | not)] as $kept
     | ($kept + [$here[] | select((.name // "") | startswith("grill-")) | .name as $n
         | select([$kept[].name] | index($n) | not)
@@ -369,7 +383,7 @@ round() {
   free=$((free - ${#starts[@]}))
   if [ "$free" -gt 0 ] && read_order; then
     repo=$(jq -r '.repo' <<<"$ordered")
-    candidates=$(candidates "${ses:-null}" "$live" "$prs" | jq -c --argjson recent "$recent" '[.[] | select(.number | tostring | IN($recent[]) | not)]') || return 1
+    candidates=$(candidates "${ses:-null}" "$live" "$prs" "$dec" | jq -c --argjson recent "$recent" '[.[] | select(.number | tostring | IN($recent[]) | not)]') || return 1
     if [ "$candidates" = '[]' ]; then
       :
     elif [ ! -e "$(approval_file "$repo")" ]; then

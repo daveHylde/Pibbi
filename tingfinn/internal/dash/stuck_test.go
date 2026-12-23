@@ -519,3 +519,118 @@ func note(t *testing.T, repo string, pr int, after string) string {
 	}
 	return path
 }
+
+func TestAHungSubagentIsRaisedWithWhatTheSessionWaitsFor(t *testing.T) {
+	o := newOrg(t)
+	s := worker("working", o.now)
+	s.Log.Jobs = map[string]time.Time{"wf_0a1b2c": o.now, "3e8d-1": o.now}
+	s.Log.ChildAt = o.now.Add(10 * time.Minute)
+	o.round.Sessions = []sessions.Session{s}
+	o.quiet(69*time.Minute, "its subagent wrote within the hour")
+	o.tells(time.Minute, "stuck spec7-owner", "; no report from 3e8d-1 (started 70 min ago), wf_0a1b2c (started 70 min ago), its subagents silent for 60 min")
+}
+
+// stacked is spec7-owner's own PR, on CI, and its stacked draft with failing CI.
+func stacked() []gh.OpenPR {
+	return []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", ChecksState: "pending"}, {Number: 43, HeadRefName: "feat/7-y", ChecksState: "fail"}}
+}
+
+func TestAPRWaitingRightlyDoesNotHideAnotherThatNeedsWork(t *testing.T) {
+	o := newOrg(t)
+	o.round.Sessions = []sessions.Session{worker("idle", o.now)}
+	o.m.ov.prs = stacked()
+	o.quiet(0, "just idle")
+	o.tells(10*time.Minute, `idle spec7-owner in tab "#7 thing": for 10 min with PR #43 open (CI ✗)`)
+	if got := sent(o.h); strings.Contains(got[len(got)-1], "#42") {
+		t.Errorf("mail about the PR on CI: %q", got[len(got)-1])
+	}
+}
+
+func TestAnIdleMailNamesEveryPRThatNeedsWork(t *testing.T) {
+	o := newOrg(t)
+	o.round.Sessions = []sessions.Session{worker("idle", o.now)}
+	o.m.ov.prs = stacked()
+	o.m.ov.prs[0].ChecksState = "pass"
+	o.quiet(0, "just idle")
+	o.tells(10*time.Minute, `with PR #42 open (CI ✓), PR #43 open (CI ✗)`)
+}
+
+func TestAWorkingSessionIsStuckUnlessEveryPRWaitsRightly(t *testing.T) {
+	o := newOrg(t)
+	o.round.Sessions = []sessions.Session{worker("working", o.now)}
+	o.m.ov.prs = stacked()
+	o.quiet(0, "start")
+	o.tells(15*time.Minute, "stuck spec7-owner")
+}
+
+func TestAChangeOfAnyOfItsPRsIsProgress(t *testing.T) {
+	o := newOrg(t)
+	o.round.Sessions = []sessions.Session{worker("working", o.now)}
+	o.m.ov.prs = stacked()
+	o.quiet(0, "start")
+	o.m.ov.prs[1].ReviewDecision = "APPROVED"
+	o.quiet(10*time.Minute, "the draft changed")
+	o.quiet(14*time.Minute, "within the limit of the draft's change")
+	o.tells(time.Minute, "stuck spec7-owner")
+}
+
+// The user is asked about one PR: the other still needs work.
+func TestAWaitingRowAboutOnePRLeavesTheOthersJudged(t *testing.T) {
+	o := newOrg(t)
+	o.round.Sessions = []sessions.Session{worker("idle", o.now)}
+	o.m.ov.prs = stacked()
+	o.m.ov.prs[0] = gh.OpenPR{Number: 42, HeadRefName: "other", ChecksState: "fail"}
+	o.m.ov.doc.Kids[0].PR = 42
+	o.m.ov.doc.Waiting = []nilsson.Waiting{{PR: 42, Tab: "you: ask"}}
+	o.m.ov.tabs[""] = []nilsson.Tab{{ID: "w:t1", Label: "you: ask", Status: "blocked"}}
+	o.quiet(0, "just idle")
+	o.tells(10*time.Minute, `with PR #43 open (CI ✗)`)
+}
+
+// prSession gives the PR to the session the sessions file lists it on, so
+// another whose tab names it has none; nor has a session of that name elsewhere.
+func TestAPROfAnotherSessionIsNotCredited(t *testing.T) {
+	o := newOrg(t)
+	other := worker("idle", o.now)
+	other.Machine, other.Branch = "Remote", ""
+	named := sessions.Session{Name: "review", Pane: "x:p2", Tab: "review #42", Status: "idle", LogRead: true, Log: sessions.Log{Progress: o.now}}
+	o.round.Sessions = []sessions.Session{other, named}
+	o.m.ov.prs = []gh.OpenPR{{Number: 42, HeadRefName: "feat/7-x", ChecksState: "fail"}}
+	o.quiet(0, "just idle")
+	o.quiet(10*time.Minute, "not theirs")
+}
+
+func TestTheGateHoldingOnePRIsNotForgottenAtTheNext(t *testing.T) {
+	o := newOrg(t)
+	s := worker("idle", o.now)
+	s.Log.Gates = map[int]string{42: "held", 43: "queued"}
+	o.round.Sessions = []sessions.Session{s}
+	o.m.ov.prs = stacked()
+	o.m.ov.prs[0].ChecksState = "pass"
+	o.quiet(0, "just idle")
+	o.tells(10*time.Minute, `for 10 min with PR #43 open (CI ✗)`)
+	if got := sent(o.h); strings.Contains(got[len(got)-1], "#42") {
+		t.Errorf("mail about the held PR: %q", got[len(got)-1])
+	}
+}
+
+// The dispatcher writes owners for its own sessions, on this machine.
+func TestAnOwnersEntryIsNotCreditedToASameNamedSessionElsewhere(t *testing.T) {
+	o := newOrg(t)
+	o.m.ov.doc.Kids = []nilsson.Kid{{Name: "spec7-owner", Machine: "laptop"}, {Name: "spec7-owner", State: "done"}}
+	o.m.ov.doc.Owners = map[int]string{42: "spec7-owner"}
+	who, mc := o.m.prHolder(gh.OpenPR{Number: 42, HeadRefName: "other"}, o.m.prSet())
+	if who != "spec7-owner" || mc != "" {
+		t.Errorf("holder = %q on %q, want spec7-owner here", who, mc)
+	}
+}
+
+func TestTheNoOpenPRMailNamesUnreportedWork(t *testing.T) {
+	o := newOrg(t)
+	s := owned("idle", o.now)
+	s.Log.Jobs = map[string]time.Time{"wf_0a1b2c": o.now.Add(-2 * time.Hour)}
+	o.round.Sessions = []sessions.Session{s}
+	inTab(o, "idle", true)
+	o.quiet(0, "just idle")
+	o.tells(10*time.Minute, "no open PR, not in Waiting on you; no report from wf_0a1b2c (started 130 min ago)")
+}

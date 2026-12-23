@@ -8,6 +8,9 @@
 #   mail.sh send <to> <text…>   deliver to <to>'s mailbox when it has one, else `herdr agent prompt <to> <text>`
 #                               (exit 3, `agent_blocked`, when <to> shows an open selection dialog: never answered;
 #                               exit 4: refused, see Ids and kinds and Withdrawing; exit 5: not sent, see Unread mail)
+#                               <to> that is no live agent here and is one on a `herdr machine list` machine gets it
+#                               there instead, from that machine's mail.sh over ssh (a failed one exits non-zero); a
+#                               mailbox here keeps it here, except a herr-nilsson-* one
 #   mail.sh take <name>         print and remove <name>'s waiting messages, oldest first, a blank line between
 #   mail.sh wait <name> [secs]  block until <name> has mail, then take it; after secs without mail exit 0, silent
 #   mail.sh stop-hook           Stop hook: block the stop with the mail of every mailbox this pane reads as the reason
@@ -43,7 +46,7 @@ set -uo pipefail
 root="${XDG_STATE_HOME:-$HOME/.local/state}/herr-nilsson/mail"
 
 usage() {
-  sed -n '7,13p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '7,16p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -200,6 +203,29 @@ withdraw() { # withdraw WHO TO MINE TEXT: record TEXT's withdrawals and cut thei
   exit 0
 }
 
+# <to> that lives on another enabled machine and not here: that machine's own mail.sh delivers it, the installed one,
+# and PIBBI_MAIL_FORWARDED keeps it from forwarding again. False when the mail is for this machine, which a ci-watch
+# box always is, an agent live nowhere (restarting) too, and a name with a mailbox here, live or not: session names
+# repeat across machines. herr-nilsson-* names do not (peers.sh), and one may have left a mailbox here.
+forward() { # <to> <text>
+  local to=$1 label target dir rc
+  [ -z "${PIBBI_MAIL_FORWARDED:-}" ] && [[ $to =~ ^[a-z][a-z0-9_-]*$ && $to != ci-* ]] || return 1
+  [[ $to != herr-nilsson-* && -f "$root/$to/pane" ]] && return 1
+  timeout 5 herdr agent list 2>/dev/null | jq -e --arg n "$to" 'any(.result.agents[]; .name == $n)' >/dev/null && return 1
+  dir=$(cd "$(dirname "$0")" && pwd)
+  [[ $dir == */.pi/agent/git/* ]] && dir=${dir#*/.pi/agent/git/} || dir=github.com/daveHylde/Pibbi/skills/pibbi/herr-nilsson
+  while IFS=$'\t' read -r label target; do
+    timeout 5 herdr --machine "$label" agent list 2>/dev/null </dev/null |
+      jq -e --arg n "$to" 'any(.result.agents[]; .name == $n)' >/dev/null || continue
+    timeout 10 ssh -o BatchMode=yes -o ConnectTimeout=5 -- "$target" \
+      "PIBBI_MAIL_FORWARDED=1 bash \"\$HOME/.pi/agent/git/$dir/mail.sh\" send $to \"\$(cat)\"" <<<"$2" && return 0
+    rc=$?
+    echo "mail.sh: $to on $label: not sent (exit $rc)" >&2
+    exit "$rc"
+  done < <(timeout 5 herdr machine list --json 2>/dev/null | jq -r '.[] | select(.enabled) | [.label, .target] | @tsv')
+  return 1
+}
+
 cmd=${1:-}
 [ $# -gt 0 ] && shift
 case "$cmd" in
@@ -225,7 +251,7 @@ case "$cmd" in
     head=${BASH_REMATCH[1]} body=${BASH_REMATCH[5]}
     mine=$(boxes)
     nilsson=$(grep -m1 '^herr-nilsson-' <<<"$mine")
-    if [ -n "$nilsson" ] && [ -z "${MAIL_FROM_CODE:-}" ] && [[ ! $to =~ ^herr-nilsson(-|$) ]] &&
+    if [ -n "$nilsson" ] && [ -z "${MAIL_FROM_CODE:-}" ] && [[ ! $to =~ ^(herr-nilsson|hr-nilson|daddy)(-|$) ]] &&
       ! grep -qxF "$to" <<<"$mine" && [[ ! $body =~ $nilssons ]]; then
       refuse "from herr-nilsson to a session go only instruction: <what>, because <reason> | decided q<n>: … | ask the user: … | user asks: … | withdraw q<n>: <reason> (each may start urgent: or incident:)"
     fi
@@ -260,7 +286,9 @@ case "$cmd" in
     fi
     withdraw "$from" "$to" "$mine" "$text"
     shopt -u nocasematch
-    if [ -f "$root/$to/pane" ]; then
+    if forward "$to" "$text"; then
+      :
+    elif [ -f "$root/$to/pane" ]; then
       name="$(date +%s%N).$$.$RANDOM.msg"
       printf '%s' "$text" >"$root/$to/tmp/$name" && mv "$root/$to/tmp/$name" "$root/$to/new/$name" || exit 1
     else

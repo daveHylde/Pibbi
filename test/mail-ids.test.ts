@@ -131,6 +131,9 @@ test("code, mail between herr-nilssons, mail to his own pane and mail from a ses
 	for (const [pane, to, more] of [
 		[HN, "herr-nilsson-y", {}],
 		[HN, "herr-nilsson", {}],
+		// A peer under one of the old names (peers.sh).
+		[HN, "hr-nilson-y", {}],
+		[HN, "daddy-y", {}],
 		[HN, "ci-w1p1", {}],
 		[HN, "spec1-owner", { MAIL_FROM_CODE: "1" }],
 		[OWNER, "spec2-owner", {}],

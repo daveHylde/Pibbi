@@ -105,6 +105,7 @@ export function restartReasons(ctx: ExtensionContext, tracked: Tracked, env: Env
 	check("queued messages", () => ctx.hasPendingMessages() && "queued messages");
 	check("questions", () => tracked.asking && "a question is open");
 	check("the editor", () => ctx.ui.getEditorText().trim() !== "" && "unsent text in the editor");
+	// herr-nilsson's peers.sh wizards looks for this reason, word for word.
 	check("wizards", () => wizardOpenHere(env) && "a wizard is open");
 	check("subagents", () => {
 		// pi-subagents' registry answers for queued and running agents alike; absent, the session has none.
