@@ -1464,7 +1464,7 @@ const round = (o: ReturnType<typeof org>, ...names: string[]) => {
 	assert.equal(r.code, 0, r.err);
 	return r;
 };
-const yes = (o: ReturnType<typeof org>, ...numbers: number[]) => o.run(["--approve", ...numbers.map(String), "--proposal", "12", "--how", "picked on the card"]);
+const answer = (o: ReturnType<typeof org>, ...numbers: number[]) => o.run(["--approve", ...numbers.map(String), "--proposal", "12", "--how", "picked on the card"]);
 
 test("dispatch.sh opens one proposal when there is room: the best unapproved spec's own session, which asks first and takes no spec slot (#686)", () => {
 	const o = offer();
@@ -1547,7 +1547,7 @@ test("a yes to the proposed spec records it, takes the spec slot, and the same s
 	const o = offer();
 	round(o);
 	o.set({ agents: live("spec12-owner") });
-	const r = yes(o, 12);
+	const r = answer(o, 12);
 	assert.equal(r.code, 0, r.err + r.out);
 	const [entry] = o.entries();
 	assert.deepEqual([entry.issue, entry.how, typeof entry.started], [12, "picked on the card", "string"]);
@@ -1568,7 +1568,7 @@ test("a yes that cannot start yet keeps the approval, says so with exit 4, and i
 	const slots = path.join(o.state, "slots", "specs.json");
 	fs.writeFileSync(slots, JSON.stringify([{ repo: "o/x", spec: 99, at: Date.now() }]));
 	o.set({ agents: live("spec12-owner") });
-	const r = yes(o, 12);
+	const r = answer(o, 12);
 	assert.equal(r.code, 4, r.err + r.out);
 	assert.match(r.out, /#12 is approved but cannot start yet/);
 	assert.equal(o.entries()[0].started, undefined);
@@ -1586,10 +1586,10 @@ test("a yes that cannot start yet keeps the approval, says so with exit 4, and i
 	round(held);
 	fs.writeFileSync(held.orders, "- hold-spec: #12 wait\n");
 	held.set({ agents: live("spec12-owner") });
-	assert.equal(yes(held, 12).code, 4);
+	assert.equal(answer(held, 12).code, 4);
 	assert.deepEqual(held.specSlots(), []);
 	fs.rmSync(held.orders);
-	assert.equal(yes(held, 12).code, 0, "asked again once it may");
+	assert.equal(answer(held, 12).code, 0, "asked again once it may");
 	assert.deepEqual(held.specSlots(), [12]);
 });
 
@@ -1597,7 +1597,7 @@ test("a picked alternative starts in its own tab with no card, and the proposed 
 	const o = offer();
 	round(o);
 	o.set({ agents: live("spec12-owner") });
-	const r = yes(o, 14);
+	const r = answer(o, 14);
 	assert.equal(r.code, 0, r.err + r.out);
 	assert.deepEqual(o.specSlots(), []);
 	assert.equal(o.proposed(), undefined);
