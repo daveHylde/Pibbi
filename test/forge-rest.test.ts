@@ -36,8 +36,8 @@ console.log(JSON.stringify(a));
 `,
 		{ mode: 0o755 },
 	);
-	execFileSync("git", ["init", "-q", dir]);
-	execFileSync("git", ["-C", dir, "remote", "add", "origin", "https://github.com/o/r.git"]);
+	execFileSync("git", ["init", "-q", dir], { timeout: 60_000 });
+	execFileSync("git", ["-C", dir, "remote", "add", "origin", "https://github.com/o/r.git"], { timeout: 60_000 });
 	const done = spawnSync(FORGE, args, { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}` }, encoding: "utf8", timeout: 60_000 });
 	const log = path.join(dir, "log");
 	return { ...done, calls: fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n") : [] };
