@@ -8,7 +8,8 @@
 # while it lives, else in a fresh tab once the first is closed. A prompt that may have run is never sent twice. On
 # final failure the tab is closed only when no turn can have begun. Refused at once: a name herdr already has, or one
 # with an unexpired ${XDG_STATE_HOME:-~/.local/state}/pibbi/restarting/<name>.json mark, and an implementation session
-# (spec<n>-owner) whose issue David has not approved in the repo of [dir] (scripts/approvals.ts).
+# (spec<n>-owner) whose issue David has not approved in the repo of [dir] (scripts/approvals.ts), unless the dispatcher
+# is starting the proposal of exactly that issue (<owner_repo>.proposal.json beside the record), whose session asks him.
 # PIBBI_START_WAIT=<seconds> overrides the waits for a ready agent and for the turn (30 each).
 set -uo pipefail
 
@@ -106,7 +107,10 @@ jq -e --arg n "$name" 'any(.result.agents[]; .name == $n) | not' <<<"$agents" >/
 if [[ $name =~ ^spec([1-9][0-9]*)(-[A-Za-z0-9._-]+)?-owner$ ]]; then
   n=${BASH_REMATCH[1]}
   record=$(cd "$dir" && "$(dirname "${BASH_SOURCE[0]}")/../../../scripts/approvals.ts" read 2>&1) || die "refused: $record"
+  proposal=$(jq -r '.file' <<<"$record")
+  proposal=${proposal%.approvals.json}.proposal.json
   jq -e --argjson n "$n" 'any(.entries[]; .issue == $n and (.ended | not))' <<<"$record" >/dev/null ||
+    { [ "$name" = "spec$n-owner" ] && jq -e --argjson n "$n" '.starting == true and .issue == $n' "$proposal" >/dev/null 2>&1; } ||
     die "refused: David has not approved the start of #$n (dispatch.sh --approve $n)"
 fi
 

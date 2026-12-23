@@ -1600,16 +1600,19 @@ test("a picked alternative starts in its own tab with no card, and the proposed 
 	const r = answer(o, 14);
 	assert.equal(r.code, 0, r.err + r.out);
 	assert.deepEqual(o.specSlots(), []);
-	assert.equal(o.proposed(), undefined);
-	// Room stays for a later proposal, but not while this one's session lives.
+	assert.equal(o.proposed().issue, 12, "he passed 12 over: it is not asked about again at once");
 	round(o, "spec12-owner");
 	assert.deepEqual(o.started(), owners(12, 14));
 	assert.match(o.herdr().at(-1) ?? "", /^agent prompt spec14-owner \/implement-spec 14 /);
 	round(o, "spec12-owner", "spec14-owner");
 	assert.deepEqual(o.started(), owners(12, 14));
 	round(o, "spec14-owner");
-	assert.deepEqual(o.read().kids.map((k: Kid) => k.issue), [14, 12], "12 may be proposed again, as a new proposal");
-	assert.equal(o.read().kids[1].proposal, true);
+	round(o, "spec14-owner");
+	assert.deepEqual(o.started(), owners(12, 14));
+	assert.deepEqual(o.read().kids.map((k: Kid) => k.issue), [14]);
+	o.writeRecord([{ issue: 14, approved: LONG_AGO, how: "test", started: LONG_AGO, ended: "2999-01-01T00:00:00.000Z", end: "finished" }]);
+	round(o);
+	assert.deepEqual(o.started(), owners(12, 14, 12), "it may be proposed again once a spec has finished");
 });
 
 test("dispatch.sh mails a failed proposal start, leaves the block as it was and tries the same one again later (#686)", () => {
@@ -1619,12 +1622,13 @@ test("dispatch.sh mails a failed proposal start, leaves the block as it was and 
 	assert.equal(o.proposed(), undefined);
 	assert.match(o.inbox()[0], /could not start spec12-owner/);
 	assert.deepEqual(o.specSlots(), []);
+	const tried = o.started().length;
 	round(o);
-	assert.deepEqual(o.started(), owners(12), "neither it nor another one at once");
+	assert.equal(o.started().length, tried, "neither it nor another one at once");
 	fs.rmSync(path.join(o.T, "start-fail"));
 	o.at("2026-12-22T09:00:00");
 	round(o);
-	assert.deepEqual(o.started(), owners(12, 12));
+	assert.deepEqual(o.started().slice(tried), owners(12));
 	assert.equal(o.proposed().issue, 12);
 });
 
