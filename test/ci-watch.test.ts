@@ -448,7 +448,7 @@ test("ci-watch.sh --wait counts its gh calls in the time it waits, hung ones inc
 	const hung = checkIn({ ...left, takes: "1000" });
 	assert.equal(hung.status, 3);
 	assert.ok(hung.elapsed <= 270, `took ${hung.elapsed}s`);
-	assert.match(hung.errOut, /gh pr view timed out/);
+	assert.match(hung.errOut, /forge pr view timed out/);
 	const short = checkIn({ ...left, takes: "4" }, "30");
 	assert.ok(short.elapsed <= 40, `took ${short.elapsed}s`);
 });
@@ -470,7 +470,7 @@ test("ci-watch.sh superseded by a watch that mails the same box sends nothing", 
 test("ci-watch.sh cuts a hung gh call off after a minute, and gives up red with that as the error", () => {
 	const r = run("ok", "w1:p3", { takes: 1000 });
 	assert.deepEqual([r.exit, r.calls, r.elapsed], ["1", 0, 480]);
-	assert.deepEqual(r.box("ci-w1_p3"), ["ci #7: red (exit 1): ci-watch: gh pr view timed out"]);
+	assert.deepEqual(r.box("ci-w1_p3"), ["ci #7: red (exit 1): ci-watch: forge pr view timed out"]);
 });
 
 test("ci-watch.sh never counts a hung look at the settled checks or runs as green or red", () => {

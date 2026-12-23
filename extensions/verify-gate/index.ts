@@ -8,7 +8,6 @@ import { Box, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import {
 	type Base,
-	branchIssue,
 	carried,
 	CHECK_KEY,
 	CHECK_ROUNDS,
@@ -30,14 +29,13 @@ import {
 	gateSettings,
 	hasVerdict,
 	isCode,
-	issueFits,
-	issuesText,
 	judge,
 	mergeAdjusted,
 	nextStep,
 	overall,
 	PROVE_KEY,
 	provePrompt,
+	publishedSpec,
 	REREVIEW_LINES,
 	retryable,
 	repoReport,
@@ -146,8 +144,8 @@ export const VERIFY_GATE_RUNNING = "pibbi:verify-gate";
 // longer knows (Pibbi updated under the session), reported as "restart pi" rather than as findings.
 // The spec the SpecReviewer and CombinedReviewer judge against: the user's requests since the repo's base was taken or
 // checkpointed (for verify_gate all of the session's, as it reviews the whole branch), plus, on a `<n>-<slug>` or `spec/<n>-<slug>` branch, issue n and its sub-issues with their comments
-// (the published spec and tickets and the decisions posted on them), read through `gh` and bounded per issue; without
-// gh, on another branch, when issue n's title does not fit the branch's slug (`issueFits`) or when the read fails, the
+// (the published spec and tickets and the decisions posted on them), read through `forge` and bounded per issue; without
+// `gh` (in a Gitea repo, `tea`), on another branch, when issue n's title does not fit the branch's slug (`issueFits`) or when the read fails, the
 // user's requests alone.
 // A round whose check failed does not mark its state checked, so the next call runs the check again, unchanged or not (a
 // flaky test or a loaded machine fails from outside the branch), as it does in another repo's round. A prove-it-works
@@ -327,9 +325,9 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 		if (reviewing) return { note: `reviewers got ${got}; whole branch: ${all}; the rest was reviewed earlier` };
 		return { note: since?.diff.length ? `no reviewer read ${unread}; whole branch: ${all}; the rest was reviewed earlier` : `whole branch: ${all}` };
 	};
-	// `gh`'s output, or undefined when it cannot run, fails or takes too long.
-	const gh = async (root: string, args: string[]) => {
-		const r = await pi.exec("gh", args, { cwd: root, timeout: 30_000 }).catch(() => undefined);
+	// `forge`'s output, or undefined when it cannot run, fails or takes too long.
+	const forge = async (root: string, args: string[]) => {
+		const r = await pi.exec("forge", args, { cwd: root, timeout: 30_000 }).catch(() => undefined);
 		return r?.code === 0 && !r.killed ? r.stdout : undefined;
 	};
 	// The number of the branch's open PR that is not a draft, whose CI runs the full check. undefined in doubt: no
@@ -337,7 +335,7 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 	const openPr = async (root: string): Promise<number | undefined> => {
 		const branch = await branchOf(root);
 		if (!branch) return undefined;
-		const out = await gh(root, ["api", `repos/{owner}/{repo}/pulls?state=open&head={owner}:${encodeURIComponent(branch)}`]);
+		const out = await forge(root, ["api", `repos/{owner}/{repo}/pulls?state=open&head={owner}:${encodeURIComponent(branch)}`]);
 		try {
 			const pulls = JSON.parse(out ?? "").filter((p: any) => p.head.ref === branch && p.head.repo?.full_name === p.base.repo.full_name);
 			return pulls.every((p: any) => p.draft === false && typeof p.number === "number") ? pulls[0]?.number : undefined;
@@ -345,19 +343,11 @@ export default function verifyGate(pi: ExtensionAPI, exec = execGroup, disk: (pa
 			return undefined;
 		}
 	};
-	// The spec reviewer's published spec: on a `<n>-<slug>` or `spec/<n>-<slug>` branch, issue n of the repo's origin
-	// and its sub-issues, with their comments (`issuesText`). Empty without gh, on any other branch, when issue n's title
-	// does not fit the branch's slug (`issueFits`), or when gh fails.
+	// The spec reviewer's published spec (`publishedSpec`), read through `forge` in the repo.
 	const issueSpec = async (root: string): Promise<string> => {
 		const branch = await branchOf(root);
-		const n = branchIssue(branch);
-		if (n === undefined || branch === undefined) return "";
-		const view = (i: number) => gh(root, ["issue", "view", String(i), "--json", "number,title,body,comments"]);
-		const spec = await view(n);
-		if (spec === undefined || !issueFits(branch, spec)) return "";
-		const subs = ((await gh(root, ["api", `repos/{owner}/{repo}/issues/${n}/sub_issues`, "--jq", ".[].number"])) ?? "").split("\n").filter((s) => /^\d+$/.test(s));
-		const tickets = await Promise.all(subs.map((s) => view(Number(s))));
-		return issuesText([spec, ...tickets.filter((t) => t !== undefined)]);
+		if (branch === undefined) return "";
+		return publishedSpec(branch, (args) => forge(root, args));
 	};
 	// A name that stays the same across worktrees and clones: the origin remote's repo name, else the main worktree's folder.
 	const repoName = async (root: string) => {
