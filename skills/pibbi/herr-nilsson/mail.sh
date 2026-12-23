@@ -57,20 +57,27 @@ usage() {
   exit 2
 }
 
-take() { # take DIR: print the messages in DIR/new and move them to DIR/read
+has_mail() { compgen -G "$root/$1/new/*.msg" >/dev/null; } # has_mail NAME (no pipe: under pipefail a long listing cut short reads as empty)
+
+take() { # take DIR: print the messages in DIR/new and move them to DIR/read; one that cannot be printed stays unread
   local dir=$1 f base first=1
   [ -d "$dir/new" ] || return 0
+  trap '' PIPE # a reader that closes early fails the print below instead of ending this script halfway
   for f in $(ls "$dir/new" 2>/dev/null | grep '\.msg$' | sort); do
     base=$(basename "$f")
     mv "$dir/new/$base" "$dir/cur/$base" 2>/dev/null || continue # another reader took it
-    [ $first = 1 ] || printf '\n\n'
+    if ! { { [ $first = 1 ] || printf '\n\n'; } && cat "$dir/cur/$base"; } 2>/dev/null; then
+      mv "$dir/cur/$base" "$dir/new/$base"
+      echo "mail.sh: could not print all mail; the rest is still unread" >&2
+      return 1
+    fi
     first=0
-    cat "$dir/cur/$base"
-    mkdir -p "$dir/read" && mv "$dir/cur/$base" "$dir/read/$base"
+    { mkdir -p "$dir/read" && mv "$dir/cur/$base" "$dir/read/$base"; } 2>/dev/null ||
+      echo "mail.sh: cannot keep a printed mail in $dir/read; it is in $dir/cur/$base" >&2
   done
   [ $first = 0 ] || return 0
   printf '\n'
-  ls "$dir/read" | sort | head -n -200 | while IFS= read -r base; do rm -f "${dir:?}/read/${base:?}"; done
+  ls "$dir/read" 2>/dev/null | sort | head -n -200 | while IFS= read -r base; do rm -f "${dir:?}/read/${base:?}"; done
 }
 
 boxes() { # print the names of the mailboxes this pane reads
@@ -84,7 +91,7 @@ boxes() { # print the names of the mailboxes this pane reads
 unread_first() { # a question waits for its sender's unread mail: say how to read it instead of sending, exit 5
   local box takes=""
   for box in $mine; do
-    ls "$root/$box/new" 2>/dev/null | grep -q '\.msg$' && takes+="${takes:+; }$0 take $box"
+    has_mail "$box" && takes+="${takes:+; }$0 take $box"
   done
   [ -n "$takes" ] || return 0
   # ready-gate.sh reads what follows the last colon and space.
@@ -367,7 +374,7 @@ case "$cmd" in
   wait)
     [ $# -eq 1 ] || [ $# -eq 2 ] || usage
     end=$((SECONDS + ${2:-0}))
-    until ls "$root/$1/new" 2>/dev/null | grep -q '\.msg$'; do
+    until has_mail "$1"; do
       [ $# -eq 2 ] && [ "$SECONDS" -ge "$end" ] && exit 0
       sleep 1
     done

@@ -257,6 +257,37 @@ test("take keeps what it printed in read/, the newest 200", () => {
 	assert.deepEqual(fs.readdirSync(path.join(box, "cur")), []);
 });
 
+test("a question is held back however much mail is unread", () => {
+	const o = org();
+	const box = path.join(o.T, "herr-nilsson/mail/spec1-owner/new");
+	for (let n = 0; n < 3000; n++) fs.writeFileSync(path.join(box, `1766527200000000000.${10000 + n}.desktop.msg`), "x");
+	for (let i = 0; i < 5; i++) assert.equal(o.send(OWNER, "herr-nilsson-x", "decide: A?").status, 5);
+	assert.equal(o.issued(), "");
+});
+
+test("take whose reader closes early leaves the mail it could not print unread", () => {
+	const o = org();
+	const box = path.join(o.T, "herr-nilsson/mail/spec1-owner");
+	for (const n of [1, 2, 3]) fs.writeFileSync(path.join(box, "new", `${n}.msg`), `mail ${n}\n${"x".repeat(4_000_000)}`); // more than a pipe holds
+	const r = spawnSync("bash", ["-c", '"$0" take spec1-owner | head -1', MAIL], { env: o.env(OWNER), encoding: "utf8" });
+	assert.equal(r.stdout, "mail 1\n");
+	assert.match(r.stderr, /the rest is still unread/);
+	assert.deepEqual(fs.readdirSync(path.join(box, "cur")), []);
+	assert.deepEqual(fs.readdirSync(path.join(box, "new")).sort(), ["1.msg", "2.msg", "3.msg"]);
+});
+
+test("take prints mail it cannot keep in read/, and says where it is", () => {
+	const o = org();
+	const box = path.join(o.T, "herr-nilsson/mail/spec1-owner");
+	fs.writeFileSync(path.join(box, "read"), "");
+	o.send("", "spec1-owner", "one");
+	const r = o.run("", ["take", "spec1-owner"]);
+	assert.equal(r.status, 0);
+	assert.equal(r.stdout, "one\n");
+	assert.match(r.stderr, /cannot keep a printed mail in .*read; it is in .*cur/);
+	assert.equal(fs.readdirSync(path.join(box, "cur")).length, 1);
+});
+
 test("every mailbox of the pane with unread mail is named, and once they are read the question goes", () => {
 	const o = org();
 	o.run(OWNER, ["claim", "ci-w1p2"]);
