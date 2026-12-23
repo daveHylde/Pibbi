@@ -181,10 +181,15 @@ while :; do
     rm -f "$f"
   done
   if prs=$("$forge" pr list --state open --limit 100 --json number,title,autoMergeRequest,headRefOid,headRefName,labels); then
-    # A list does not say whether each can merge: the queued ones are asked, one at a time. No answer is UNKNOWN.
-    states=""
+    # A list does not say whether each can merge: the queued ones are asked, one at a time. No answer is UNKNOWN,
+    # and one that cannot be asked is left alone this round.
+    states="" unread=()
     for n in $(jq -r '.[] | select(.autoMergeRequest != null) | .number' <<<"$prs"); do
-      states+="$n $("$forge" pr view "$n" --json mergeStateStatus -q .mergeStateStatus 2>/dev/null)"$'\n'
+      if ! mss=$("$forge" pr view "$n" --json mergeStateStatus -q .mergeStateStatus 2>"$state/view.err"); then
+        log "#$n: cannot read its merge state: $(paste -sd ' ' "$state/view.err")"
+        unread[$n]=1 mss=''
+      fi
+      states+="$n $mss"$'\n'
     done
     prs=$(jq -c --arg states "$states" '($states | split("\n") | map(split(" ") | select(length > 0) | {(.[0]): .[1]}) | add // {}) as $s
       | map(.mergeStateStatus = (($s[.number | tostring] // "") | if . == "" then "UNKNOWN" else . end))' <<<"$prs")
@@ -216,6 +221,7 @@ while :; do
     [ -z "$n" ] && continue
     grep -qx "$n" "$state/tracked" || echo "$n" >>"$state/tracked"
     if grep -qx "$n" <<<"$held"; then pull "$n" "it is labelled needs-human: a human verifies it first" "approved"; continue; fi
+    if [ -n "${unread[$n]:-}" ]; then in_flight=1; continue; fi
     if [ "$mss" = DIRTY ]; then pull "$n" "it conflicts with main"; continue; fi
     # A BEHIND PR cannot merge: its checks are levelling's business, so they neither block nor count.
     if [ "$mss" = BEHIND ]; then behind+="$n"$'\n'; continue; fi

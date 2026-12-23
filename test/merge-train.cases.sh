@@ -577,3 +577,13 @@ test_a_pr_whose_checks_cannot_be_read_is_neither_pulled_nor_passed() {
   grep -qE 'disable-auto|update-branch' "$T/gh.log" && fail "acted without knowing: $(cat "$T/gh.log")"
   grep -q '#9: cannot read its checks: .*rate limit' <<<"$OUT" || fail "not logged: $OUT"
 }
+
+test_a_pr_whose_view_fails_is_left_for_the_next_round() {
+  setup_train
+  echo "[$(pr 9 CLEAN), $(pr 12 BEHIND)]" >"$T/gh/prs.json"
+  checks 9 fail
+  sed -i '2a [ "$1 $2 $3" = "pr view 9" ] \&\& { echo "gh: HTTP 502" >\&2; exit 1; }' "$T/bin/gh"
+  run_train
+  grep -qE 'disable-auto|update-branch|run rerun|pr checks 9' "$T/gh.log" && fail "judged it without knowing: $(cat "$T/gh.log")"
+  grep -q '#9: cannot read its merge state: .*HTTP 502' <<<"$OUT" || fail "not logged: $OUT"
+}
