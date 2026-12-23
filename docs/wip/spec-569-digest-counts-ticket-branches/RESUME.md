@@ -1,6 +1,5 @@
-# Spec 569 (lone ticket): paused
+# Spec 569 (lone ticket): resumed
 
-Paused by herr-nilsson's instruction i731263 (fewer sessions at once). Start nothing until he mails.
 
 - Issue: https://github.com/daveHylde/Pibbi/issues/569. Draft PR: #680. Session: `spec569-owner`, reports to herr-nilsson-pibbi.
 - Worktrees: `/home/david/repos/Pibbi.spec-569-digest-counts-ticket-branches` (integration), `/home/david/repos/Pibbi.569-ticket-branch-commits` (ticket, no changes yet).
@@ -8,7 +7,7 @@ Paused by herr-nilsson's instruction i731263 (fewer sessions at once). Start not
 
 ## State
 
-- Not started: #569 (code read, nothing written; no test run)
+- In progress: #569 (resumed, implementer building)
 
 ## Design
 
