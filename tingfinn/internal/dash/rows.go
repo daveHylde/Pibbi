@@ -111,6 +111,8 @@ type ovRow struct {
 	next    bool             // and marked next
 	mark    glyph            // ▶ and its number, first on its line; the selection keeps its colour
 	full    [][2]string      // a board line's full text, for i
+	bad     string           // the red ! after mark, in the first column
+	marks   [][2]string      // what its ! and ↻ stand for, for i
 }
 
 // hasBoard reports whether tingfinn was given a board file to read.
@@ -660,11 +662,13 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 		m.waitingRows(b, d, ps)
 	}
 
-	// Incidents: problems herr-nilsson has not solved.
-	m.incidentRows(b)
-
-	// Rollout: a stopped one, and the sessions still on old code.
-	m.rolloutRows(b)
+	// Incidents (problems herr-nilsson has not solved) and the rollout (a
+	// stopped one, and the sessions still on old code): sections of the snapshot
+	// only, marks on the screen's Priority board.
+	if snap {
+		m.incidentRows(b)
+		m.rolloutRows(b)
+	}
 
 	// 3. The priority board: each open issue with its session and PR (what it
 	// waits on is in i and the snapshot); on the screen, with what waits on the

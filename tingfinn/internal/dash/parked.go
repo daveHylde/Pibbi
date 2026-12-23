@@ -87,7 +87,9 @@ func (m *Model) judgeParked(r *round, d *nilsson.Doc) {
 		if running {
 			continue
 		}
-		if gone := r.begin(key); gone.Told == 0 && r.now.Sub(gone.Since) >= idleGrace {
+		gone := r.begin(key)
+		gone.About = &about{Machine: p.Machine, Session: p.Name}
+		if gone.Told == 0 && r.now.Sub(gone.Since) >= idleGrace {
 			r.raise(key, fmt.Sprintf("parked %s%s: its agent is gone, and nothing restarts it while it is parked (%s)", p.Name, onMachine(p.Machine), clean1(p.Reason)))
 		}
 	}

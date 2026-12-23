@@ -37,7 +37,7 @@ Send no mail for an acknowledgement or a status, or to order merges: that is an 
 
 ## Roll call
 
-tingfinn owns the org's live state: every tab of the repo's workspace has an owner and a next action, and it mails you each problem until it is gone: again after 15 minutes, then every 30 (`told <n> times before`). After the third mail it is an incident on the user's board. So solve it, do not just note it. Never poll, list or diff tabs yourself; the board shows each one (tingfinn README, Watch).
+tingfinn owns the org's live state: every tab of the repo's workspace has an owner and a next action, and it mails you each problem until it is gone: again after 15 minutes, then every 30 (`told <n> times before`). After the third mail it is an incident: a red `!` on the line of the user's Priority board it is about, its text in `i`. So solve it, do not just note it. Never poll, list or diff tabs yourself; the board shows each one (tingfinn README, Watch).
 
 - `unaccounted tab "<label>"…`: a `research-<slug>` you started → add it to `adopted`; a `grill-<slug>` → nothing to do, the dispatcher lists it. Otherwise ask once (Questions no session owns): adopt it, or mark it theirs. Theirs → add its label to `yours` (`yours add`). Adopt → as below.
 - `tab "<label>" waits on the user …`: a `you:` tab or a blocked agent no `waiting` row names → add it to `waiting` (One at a time).

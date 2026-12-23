@@ -109,15 +109,15 @@ func TestCurrentActivity(t *testing.T) {
 	rows := m.ovRows(130, false)
 	m.rows = rows
 	wantBoard(t, m,
-		"Priority board session PR",
+		"Priority board · ! 2 session PR",
 		"loading…",
 		"No issue · 6",
+		"! grill wizard-sessions [5] ○",
+		"! spec #2481 drafts PR #3090 [1] ✓ ⏸",
 		"#3174 Gitea apply [3] ● ◌",
 		"#3117 KC admin apply [4] ○ ✘",
-		"grill wizard-sessions [5] !",
 		"Search no tab ?",
 		"#3068 Sops key [2] ✓",
-		"spec #2481 drafts PR #3090 [1] ! ⏸",
 	)
 
 	got := section(m.ovRows(130, true), "Upcoming")
@@ -140,14 +140,14 @@ func TestCurrentActivity(t *testing.T) {
 
 	// Each line acts on its tab and its PR: enter focuses the tab, e and x act on the PR.
 	act := sectionRows(rows, "Priority board")
-	r := act[0]
+	r := act[2]
 	if r.tab == nil || r.tab.ID != "w:t3" || r.pr != 3210 || r.agent != "spec3174-owner" {
 		t.Errorf("first row = %+v, want tab w:t3, PR 3210, agent spec3174-owner", r)
 	}
 	if full := fmt.Sprint(r.full); !strings.Contains(full, "Gitea node apply wizard: tofu apply") {
 		t.Errorf("i lacks the session's task: %s", full)
 	}
-	if r := act[3]; r.agent != "grill-search" || r.tab != nil {
+	if r := act[4]; r.agent != "grill-search" || r.tab != nil {
 		t.Errorf("no-tab kid row = %+v", r)
 	}
 
@@ -155,10 +155,10 @@ func TestCurrentActivity(t *testing.T) {
 	defer lipgloss.SetColorProfile(old)
 	lipgloss.SetColorProfile(termenv.ANSI)
 	act = sectionRows(m.ovRows(130, false), "Priority board")
-	if l := act[0].lines[0]; !strings.Contains(l, bold.Render("#3174 Gitea apply")) {
+	if l := act[2].lines[0]; !strings.Contains(l, bold.Render("#3174 Gitea apply")) {
 		t.Errorf("working line not bold: %q", l)
 	}
-	if l := act[4].lines[0]; !strings.Contains(l, dim.Render("#3068 Sops key")) {
+	if l := act[5].lines[0]; !strings.Contains(l, dim.Render("#3068 Sops key")) {
 		t.Errorf("done line not dim: %q", l)
 	}
 }
@@ -175,7 +175,7 @@ func TestCurrentActivityNarrow(t *testing.T) {
 		}
 	}
 	if !slices.ContainsFunc(got, func(l string) bool {
-		return strings.HasPrefix(l, "#3174 a short title far") && strings.Contains(l, "…") && strings.HasSuffix(l, "[3] ●     ◌")
+		return strings.HasPrefix(strings.TrimLeft(l, " "), "#3174 a short title far") && strings.Contains(l, "…") && strings.HasSuffix(l, "[3] ●     ◌")
 	}) {
 		t.Errorf("long title not cut before the columns:\n%s", strings.Join(got, "\n"))
 	}

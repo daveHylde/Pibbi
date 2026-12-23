@@ -174,7 +174,18 @@ calculated order.
   PR as one icon: `◌` draft, `✘` conflicts or CI failing, `✎` changes requested or open threads, `⏸` held for
   verification, `⇶` queued, `◐` CI running, `↓` behind main, `✓` CI passed, `·` no CI state known, `?` not open (or not
   loaded yet). A tab without an owner (Watch)
-  has a red `!` as its state mark (dimmed once its tab is done).
+  shows its agent's state like any other and has a `!` on its line (below); in `snapshot` a red `!` is its state mark
+  (dimmed once its tab is done).
+
+  **Problems and the rollout** are on these lines too. A red `!` in the first column (`▶1!` where the line also has `▶`)
+  is on the line of what needs attention: an incident (Watch), on the line of the issue it is about (a ticket: its
+  spec), else of its session or tab, else of its PR; a tab without an owner; and a stopped rollout
+  (`pibbi/rollout.json`), on the line of the session it stopped at. What is about none of the lines is a No issue line
+  with its text as the title: such an incident, the session logs of a machine that cannot be read, and a rollout that
+  stopped before any session or at one with no line. A yellow `↻` after a session's state mark says it runs another
+  Pibbi than the installed one (`pibbi/sessions/<pid>.json`) and waits or restarts, a red one that the rollout stopped
+  there. A session is found by its pane, else its name, on this machine only; another repo's session and herr-nilsson's
+  own put no mark anywhere. `i` gives each `!` and `↻` in full. The heading counts the lines with each: `! 1 · ↻ 2`.
 
   Nothing follows the `PR` column: `i` and `snapshot` say what a line waits on and has besides. That is its further
   sessions; `with you: <action>` when a waiting item is about it, `not ready for you: <action>` when that item is not
@@ -214,11 +225,12 @@ calculated order.
   starts `labels of closing issues in other repos`, that the PRs are fresh but none is flagged for such an issue. Enter
   on a line focuses its session's tab; on a line with no session tab it does nothing. `e` and `x` act on its PR. With Pibbi's `designer` role
   (the sticky role in `${PI_CODING_AGENT_DIR:-~/.pi/agent}/role-state.json`, which `/role` sets; re-read every second)
-  the screen's board keeps only the issues labelled `design` or with a `▶` (any case; a sub-issue's labels are read only when it is on
+  the screen's board keeps only the issues labelled `design` or with a `▶` or `!` (any case; a sub-issue's labels are read only when it is on
   the project itself, and an issue's first 100 labels), headed `Priority board · design only`: a design sub-issue whose
-  parent lacks the label stands as its own line under its Priority, and No issue keeps only its `▶` lines. With none, the section
+  parent lacks the label stands as its own line under its Priority, and No issue keeps only its `▶` and `!` lines. With none, the section
   says `no open design issues on the board`. `snapshot`, herr-nilsson's view, keeps the whole board.
 - **No issue** (above **Next** and the levels, headed `No issue · <n>`, absent when empty), in the board's columns: the
+  `!` lines, the
   `▶` items with no line of an issue's, then the sessions tied to no board issue (adopted sessions, spec grills), each
   with its ticket and title, session cell and PR icon; finished ones are dimmed last. A tab or session herdr could not
   tell of is named in red under the heading. In `snapshot` those sessions are under **Off board** instead (dim heading),
@@ -393,8 +405,8 @@ unaccounted, also with the session in no file, if the watch saw it there. The bo
 reason, also when it is in no file and no tab.
 
 **Until it is gone**, herr-nilsson is told of a problem again: after 15 minutes, then every 30, with how often and since
-when (`told 2 times before, first 45 min ago`). Told three times and still there, it is an **incident**: a red line
-under `Incidents` on the board, above the Priority board. What is found in one round goes out as one mail
+when (`told 2 times before, first 45 min ago`). Told three times and still there, it is an **incident**: a red `!`
+on the Priority board (above), its text in `i`; `snapshot` lists it under `Incidents`. What is found in one round goes out as one mail
 (`2 problems: (1) …; (2) …`). A problem that goes away and comes back is a new one. A mail that fails to send shows on
 the status line and goes again after a minute. A routine close goes to the status line only.
 
@@ -422,8 +434,9 @@ while herr-nilsson is not running or the PRs are not read yet. What it compares 
 
 Problems, their start times and each session's state are kept in `<owner_repo>.watch.json` beside the decisions file, so
 a restarted board goes on where it was. Only the `--dispatch` board writes it; another shows its incidents. A machine or
-log that cannot be read is neither a problem nor a solution: what was known of it stays, and `Incidents` names the
-machine whose logs cannot be read.
+log that cannot be read is neither a problem nor a solution: what was known of it stays, and the board has a `!` line
+under No issue naming the machine whose logs cannot be read. A problem keeps what it is about (session, pane, tab, PR,
+issue) in this file; an incident written without it is under No issue.
 
 ## Restart and rollout
 
@@ -435,9 +448,9 @@ action holds it. Otherwise it first sends the merge train and the dispatcher `SI
 merge or a start in progress finished. One that does not end within the wait (default 300s) keeps tingfinn running, and
 both start again. A tingfinn too old to answer is not restarted.
 
-A **Rollout** section, under `Incidents`, shows the live pi sessions running another Pibbi than the installed one
-(`pibbi/sessions/<pid>.json`), each with why it waits, and why a rollout stopped (`pibbi/rollout.json`). With
-neither, it is not there.
+The live pi sessions running another Pibbi than the installed one have a `↻` on the Priority board, and a stopped
+rollout a `!` (Priority board, above). `snapshot` lists both under **Rollout**, under `Incidents`: each session with why
+it waits, and why the rollout stopped. With neither, that section is not there.
 
 ## Keys
 

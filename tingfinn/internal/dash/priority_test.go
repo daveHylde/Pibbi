@@ -52,14 +52,14 @@ func TestPriorityBoard(t *testing.T) {
 	rows := m.ovRows(130, false)
 	m.rows = rows
 	wantBoard(t, m,
-		"Priority board done session PR",
+		"Priority board · ! 2 done session PR",
 		"No issue · 2",
-		"grill wizard-sessions [5] !",
+		"! grill wizard-sessions [5] ○",
 		"Search no tab ?",
 		"Urgent · 1",
 		"#3117 Keycloak admin apply [4] ○ ✘",
 		"High · 1",
-		"#2481 Secrets spec 5/12 [1] ! ⏸",
+		"! #2481 Secrets spec 5/12 [1] ✓ ⏸",
 		"└─ #3097 rw keys ✘",
 		"Medium · 1",
 		"#3068 Sops key [2] ✓",
@@ -226,7 +226,7 @@ func TestPriorityBoardTitleFillsThePane(t *testing.T) {
 			if ansi.StringWidth(l) > w-1 {
 				t.Errorf("w=%d: line wider than the pane: %q", w, l)
 			}
-			if strings.HasPrefix(strings.TrimLeft(l, " "), "#2481 ") {
+			if strings.HasPrefix(strings.TrimLeft(l, " !"), "#2481 ") {
 				return l
 			}
 		}
@@ -236,7 +236,7 @@ func TestPriorityBoardTitleFillsThePane(t *testing.T) {
 	m.ov.board[0].Title = strings.Repeat("word ", 60)
 	for _, w := range []int{60, 130, 200} {
 		// The PR icon is one cell of its column's two, and the row keeps 2 free.
-		if l := line(w); !strings.HasSuffix(l, "…  5/12  [1] !     ⏸") || ansi.StringWidth(l) != w-3 {
+		if l := line(w); !strings.HasSuffix(l, "…  5/12  [1] ✓     ⏸") || ansi.StringWidth(l) != w-3 {
 			t.Errorf("w=%d: line = %q (%d), want it cut before the cells and %d wide", w, l, ansi.StringWidth(l), w-3)
 		}
 	}
@@ -262,7 +262,7 @@ func TestPriorityBoardSessionCell(t *testing.T) {
 	m.ov.tabs["Remote"][0].Status = "idle" // an unaccounted tab not done: red
 	m.ov.doc.Waiting = []nilsson.Waiting{{Tab: "you: ask", What: "#4000 merge it?"}}
 	got := strings.Join(section(m.ovRows(130, false), "Priority board"), "\n")
-	for _, want := range []string{"[12] ○", " [1] !", "no tab ?", "▶1  #4000"} {
+	for _, want := range []string{"[12] ○", " !  #2481", "no tab ?", "▶1  #4000"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("board lacks %q:\n%s", want, got)
 		}
@@ -279,7 +279,7 @@ func TestPriorityBoardSessionCell(t *testing.T) {
 	for _, r := range sectionRows(m.ovRows(130, false), "Priority board") {
 		all = append(all, r.lines[0])
 	}
-	for _, want := range []string{"[1] " + errSt.Render("!"), "▶1"} {
+	for _, want := range []string{errSt.Render("!"), "▶1"} {
 		if !strings.Contains(strings.Join(all, "\n"), want) {
 			t.Errorf("board lacks %q:\n%q", want, all)
 		}
@@ -393,6 +393,12 @@ func TestPriorityBoardDesignerSeesDesignOnly(t *testing.T) {
 		}
 	}
 	m.ov.role = "designer"
+	// A tab without an owner would show too: marks_test.go has that.
+	for mc := range m.ov.tabs {
+		m.ov.tabs[mc] = slices.DeleteFunc(m.ov.tabs[mc], func(t nilsson.Tab) bool {
+			return t.Label == "grill wizard-sessions" || t.Label == "spec #2481 drafts PR #3090"
+		})
+	}
 	rows := m.ovRows(130, false)
 	got := strings.Join(section(rows, "Priority board"), "\n")
 	if !strings.HasPrefix(got, "Priority board · design only") {

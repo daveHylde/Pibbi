@@ -504,8 +504,8 @@ func (m *Model) lines(w, h int) []string {
 				}
 				p := ansi.Truncate(ansi.Strip(l), w, "…")
 				p += strings.Repeat(" ", max(0, w-ansi.StringWidth(p)))
-				if rest, ok := strings.CutPrefix(p, r.mark.mark); ok && r.mark.mark != "" {
-					lines = append(lines, r.mark.st.Render(r.mark.mark)+selFocus.Render(rest))
+				if rest, ok := strings.CutPrefix(p, r.mark.mark+r.bad); ok && r.mark.mark+r.bad != "" {
+					lines = append(lines, firstMark(r.mark, r.bad)+selFocus.Render(rest))
 					continue
 				}
 				lines = append(lines, selFocus.Render(p))

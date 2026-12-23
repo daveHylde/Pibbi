@@ -39,6 +39,7 @@ type Tab struct {
 	Label   string // label without the "[N] " prefix
 	Status  string // agent_status: working, idle, done, …
 	Agents  []string
+	Panes   []string // the panes its agents run in
 	// Workspace names the workspace of a tab outside the repo's ("[2] docs");
 	// "" = the repo's own.
 	Workspace string
@@ -114,6 +115,7 @@ func (h Herdr) Machines(ctx context.Context) ([]string, error) {
 type herdrAgent struct {
 	Name        string `json:"name"`
 	TabID       string `json:"tab_id"`
+	PaneID      string `json:"pane_id"`
 	WorkspaceID string `json:"workspace_id"`
 }
 
@@ -190,7 +192,13 @@ func (h Herdr) Tabs(ctx context.Context, machine, repo string) ([]Tab, error) {
 		}
 		tab := Tab{Machine: machine, ID: t.ID, Pos: pos, Label: label, Status: t.Status}
 		for _, a := range al.Result.Agents {
-			if a.TabID == t.ID && a.Name != "" {
+			if a.TabID != t.ID {
+				continue
+			}
+			if a.PaneID != "" {
+				tab.Panes = append(tab.Panes, a.PaneID)
+			}
+			if a.Name != "" {
 				tab.Agents = append(tab.Agents, a.Name)
 			}
 		}
@@ -263,7 +271,13 @@ func (h Herdr) OtherTabs(ctx context.Context, machine string, own []Tab) ([]Tab,
 			tab.Workspace = t.WorkspaceID
 		}
 		for _, a := range al.Result.Agents {
-			if a.TabID == t.ID && a.Name != "" {
+			if a.TabID != t.ID {
+				continue
+			}
+			if a.PaneID != "" {
+				tab.Panes = append(tab.Panes, a.PaneID)
+			}
+			if a.Name != "" {
 				tab.Agents = append(tab.Agents, a.Name)
 			}
 		}

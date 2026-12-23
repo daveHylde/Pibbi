@@ -52,6 +52,9 @@ type boardLine struct {
 	// what its tickets have.
 	ticket  map[*actLine]int
 	tickets [][2]string
+	bad     bool        // it has a !
+	restart glyph       // ↻ when a session of it runs old code
+	marks   [][2]string // what these stand for, for i
 }
 
 // progress is sub-issue progress as "done/total"; "" without sub-issues.
@@ -419,17 +422,34 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 			byIssue[n] = append(byIssue[n], &items[i])
 		}
 	}
+	var alerts []alert
+	if !snap {
+		alerts = m.alerts()
+		for i := range act { // its ! is first on the line: the mark shows its state
+			if act[i].own == ownNone && act[i].r.tab != nil {
+				act[i].g = agentGlyph(act[i].r.tab.Status)
+			}
+		}
+	}
 	if design && board != nil {
-		board = designBoard(board, byIssue)
+		keep := m.alertIssues(alerts, act, d, ps)
+		for n := range byIssue {
+			keep[n] = true
+		}
+		board = designBoard(board, keep)
 	}
-	title := "Priority board"
-	if ready > 0 {
-		title += fmt.Sprintf(" · %s %d", waitMark, ready)
+	title := func(counts string) string {
+		s := "Priority board"
+		if ready > 0 {
+			s += fmt.Sprintf(" · %s %d", waitMark, ready)
+		}
+		s += counts
+		if design {
+			s += " · design only"
+		}
+		return s
 	}
-	if design {
-		title += " · design only"
-	}
-	b.head(title)
+	b.head(title(""))
 	headRow := len(b.rows) - 1
 	if !design {
 		board = m.withOrdered(board)
@@ -598,7 +618,10 @@ func (m *Model) boardRows(b *ovBuilder, d *nilsson.Doc, ps *prSet, act []actLine
 		b.line("board-none", "no open issues on the board", dim)
 	}
 	if !snap {
-		lines, heads = m.noIssue(b.w, ps, items, rank, drawn, bd.off, design, lines, heads)
+		lines, heads = m.noIssue(b.w, bd, items, rank, drawn, design, alerts, lines, heads)
+		h := &ovBuilder{w: b.w}
+		h.head(title(headingCounts(lines)))
+		b.rows[headRow] = h.rows[0]
 	}
 	if len(lines) > 0 || len(heads) > 0 {
 		_, repo, _ := strings.Cut(m.docRepo(), "/")
@@ -629,15 +652,15 @@ func (m *Model) sessionIssues(items []waitItem, d *nilsson.Doc, ps *prSet, act [
 	}
 }
 
-// designBoard is board's issues labelled design, and those something waits on
-// the user about, with their parents, and the tickets of all these.
-func designBoard(board []forge.Issue, waits map[int][]*waitItem) []forge.Issue {
+// designBoard is board's issues labelled design, and those marked (something
+// waits on the user about them, or needs attention), with their parents, and the tickets of all these.
+func designBoard(board []forge.Issue, marked map[int]bool) []forge.Issue {
 	by := map[int]forge.Issue{}
 	for _, i := range board {
 		by[i.Number] = i
 	}
 	keep := map[int]bool{}
-	for n := range waits {
+	for n := range marked {
 		for i, ok := by[n]; ok && !keep[i.Number]; i, ok = by[i.Parent] {
 			keep[i.Number] = true
 		}
@@ -658,20 +681,36 @@ func designBoard(board []forge.Issue, waits map[int][]*waitItem) []forge.Issue {
 
 // noIssue puts No issue above the board's levels: the items with no line of
 // their issue's, then the sessions Off board has, done ones last and dimmed,
-// under what herdr could not tell. The designer's keeps only the items.
-func (m *Model) noIssue(w int, ps *prSet, items []waitItem, rank map[*waitItem]int, drawn map[*waitItem]bool,
-	off []actLine, design bool, lines []boardLine, heads []boardHead) ([]boardLine, []boardHead) {
+// under what herdr could not tell, and above them all what is marked with a !.
+// It marks every line, the levels' too. The designer's keeps only the items and
+// the lines with a !.
+func (m *Model) noIssue(w int, bd *boardData, items []waitItem, rank map[*waitItem]int, drawn map[*waitItem]bool,
+	design bool, alerts []alert, lines []boardLine, heads []boardHead) ([]boardLine, []boardHead) {
+	ps := bd.ps
 	var top []boardLine
 	for i := range items {
 		if !drawn[&items[i]] {
 			top = append(top, itemLine(&items[i], rank[&items[i]], ps))
 		}
 	}
+	for _, a := range bd.off {
+		top = append(top, sessionLine(a, ps))
+	}
+	var all []*boardLine
+	for i := range lines {
+		all = append(all, &lines[i])
+	}
+	for i := range top {
+		all = append(all, &top[i])
+	}
+	own := m.markLines(bd, all, alerts)
+	if design {
+		top = slices.DeleteFunc(top, func(l boardLine) bool { return l.r.wait == nil && !l.bad })
+	}
+	top = append(own, top...)
+	slices.SortStableFunc(top, func(a, b boardLine) int { return noIssueGroup(a) - noIssueGroup(b) })
 	var errs []ovRow
 	if !design {
-		for _, a := range off {
-			top = append(top, sessionLine(a, ps))
-		}
 		eb := &ovBuilder{w: w}
 		for _, k := range slices.Sorted(maps.Keys(m.ov.herdrErr)) {
 			e := m.ov.herdrErr[k]
@@ -794,7 +833,7 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 	markW := 0 // the screen's ▶ column
 	for _, l := range lines {
 		if !snap {
-			markW = max(markW, ansi.StringWidth(l.mark.mark))
+			markW = max(markW, ansi.StringWidth(l.mark.mark+l.badText()))
 		}
 	}
 	markCell := func(l boardLine) (before, after string) {
@@ -806,7 +845,7 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 			after = " " // two cells between a place and what follows
 		}
 		if markW > 0 {
-			before = pad(l.mark.mark, markW) + "  "
+			before = pad(l.mark.mark+l.badText(), markW) + "  "
 		}
 		return before, after
 	}
@@ -862,7 +901,11 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 			progW = max(progW, len(c), len("done"))
 		}
 		if cellOf(l) != nil {
-			sessW = max(sessW, 2+ansi.StringWidth(sessText(l)), len("session"))
+			n := 2 + ansi.StringWidth(sessText(l))
+			if l.restart.mark != "" {
+				n += 2
+			}
+			sessW = max(sessW, n, len("session"))
 		}
 	}
 	if snap {
@@ -913,7 +956,7 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 		case snap:
 			s += l.mark.st.Render(orSpace(l.mark.mark)) + " "
 		case before != "":
-			s = l.mark.st.Render(l.mark.mark) + strings.TrimPrefix(before, l.mark.mark) + s + after
+			s = firstMark(l.mark, l.badText()) + strings.TrimPrefix(before, l.mark.mark+l.badText()) + s + after
 		default:
 			s += after
 		}
@@ -949,6 +992,9 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 					cell = mark + " " + sessText(l)
 				} else {
 					cell = sessText(l) + " " + mark
+					if l.restart.mark != "" {
+						cell += " " + l.restart.st.Render(l.restart.mark)
+					}
 				}
 			}
 			s += "  " + pad(cell, sessW)
@@ -987,7 +1033,7 @@ func layoutBoard(b *ovBuilder, ps *prSet, repo string, headRow int, lines []boar
 				s += "  " + dim.Render(last)
 			}
 		}
-		l.r.sel = true
+		l.r.sel, l.r.bad, l.r.marks = true, l.badText(), l.marks
 		if l.whole != "" { // an issue's line; the others bring their own
 			l.r.full = full
 		}

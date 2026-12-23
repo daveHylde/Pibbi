@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -120,6 +121,7 @@ var actions = []action{
 			if r.wait != nil {
 				lines = m.waitDetail(r)
 			}
+			lines = append(slices.Clip(lines), r.marks...)
 			m.modal = &waitModal{title: "Priority board", lines: lines}
 			return nil
 		}},
@@ -293,7 +295,9 @@ func (helpModal) view(*Model) string {
 		"w  write to herr-nilsson in the field: enter sends (about the selected row), tab drops the row, esc leaves", "",
 		errSt.Render("▶1") + " " + warnSt.Render("▶2") + " " + greySt.Render("▶3") + " ▶4  waits on you, in the order to do them: red holds up the release or",
 		"  running work, yellow something, grey nothing, no colour urgency not set",
-		dim.Render("▶") + "  listed for you, but nothing is open for you to act on yet", ""}
+		dim.Render("▶") + "  listed for you, but nothing is open for you to act on yet",
+		errSt.Render("!") + "  needs attention: an incident, a tab without an owner, a stopped rollout; i says what",
+		warnSt.Render("↻") + "  the session runs old code and waits or restarts; " + errSt.Render("↻") + " the rollout stopped there", ""}
 	for _, a := range actions {
 		lines = append(lines, fmt.Sprintf("%s  %s", bold.Render(a.key), a.label))
 	}

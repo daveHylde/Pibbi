@@ -78,7 +78,7 @@ func TestPlainTabUnaccounted(t *testing.T) {
 	m, _, _ := overviewTest(t)
 	m.ov.tabs = map[string][]nilsson.Tab{"": {{Pos: 1, Label: "shell"}}}
 	m.ovRebuild()
-	wantLine(t, m, "shell", "shell [1] !")
+	wantLine(t, m, "shell", "! shell [1]")
 	if full := fmt.Sprint(boardRowOf(t, m, "shell").full); !strings.Contains(full, "unaccounted: no owner") {
 		t.Errorf("plain tab: %s", full)
 	}
