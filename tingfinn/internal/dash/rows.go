@@ -16,6 +16,7 @@ import (
 
 	"github.com/daveHylde/Pibbi/tingfinn/internal/gh"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
+	"github.com/daveHylde/Pibbi/tingfinn/internal/sessions"
 	"github.com/daveHylde/Pibbi/tingfinn/internal/train"
 )
 
@@ -356,30 +357,44 @@ func (m *Model) ovSetErr(key string, err error) {
 func finished(k nilsson.Kid) bool { return k.State == "done" || k.State == "gone" }
 
 // prSession names the session (or herr-nilsson) that owns open PR p on the
-// board files, finished or not: the sessions file's kid listing it, its owners
-// entry, an adopted session listing it, the session of its branch, of the issue
-// it closes or its branch names, or, for a session with no PR yet, of the issue
-// its title names; else herr-nilsson by name in owners. "" when none does.
+// board files, finished or not (prHolder). "" when none does.
 func (m *Model) prSession(p gh.OpenPR, ps *prSet) string {
+	who, _ := m.prHolder(p, ps)
+	return who
+}
+
+// prHolder is the session that owns p and its machine: the sessions file's kid
+// listing it, its owners entry, an adopted session listing it, the session of
+// its branch, of the issue it closes or its branch names, or, for a session
+// with no PR yet, of the issue its title names; else herr-nilsson by name in
+// owners. An owners entry's machine is this one when a kid of that name is
+// here, finished or not (the dispatcher writes owners for its own sessions),
+// else its kid's.
+func (m *Model) prHolder(p gh.OpenPR, ps *prSet) (who, machine string) {
 	d := m.ov.doc
 	if d == nil {
-		return ""
+		return "", ""
 	}
-	kid := func(match func(nilsson.Kid) bool) string { // an unfinished one first
-		over := ""
+	kid := func(match func(nilsson.Kid) bool) (over nilsson.Kid) { // an unfinished one first
 		for _, k := range d.Kids {
 			if k.Name == "" || !match(k) {
 				continue
 			}
 			if !finished(k) {
-				return k.Name
+				return k
 			}
-			over = cmp.Or(over, k.Name)
+			if over.Name == "" {
+				over = k
+			}
 		}
 		return over
 	}
-	o := d.Owners[p.Number]
-	for _, who := range []string{
+	o := nilsson.Kid{Name: d.Owners[p.Number]}
+	named := func(k nilsson.Kid) bool { return strings.EqualFold(k.Name, o.Name) }
+	if !slices.ContainsFunc(d.Kids, func(k nilsson.Kid) bool { return named(k) && k.Machine == "" }) {
+		o.Machine = kid(named).Machine
+	}
+	for _, k := range []nilsson.Kid{
 		kid(func(k nilsson.Kid) bool { return !k.Adopted && k.PR == p.Number }),
 		o,
 		kid(func(k nilsson.Kid) bool { return k.Adopted && k.PR == p.Number }),
@@ -391,11 +406,56 @@ func (m *Model) prSession(p gh.OpenPR, ps *prSet) string {
 				!slices.ContainsFunc(ps.prs, func(q gh.OpenPR) bool { return worksOn(q, k.Issue) })
 		}),
 	} {
-		if who != "" && who != "herr-nilsson" {
-			return who
+		if k.Name != "" && k.Name != "herr-nilsson" {
+			return k.Name, k.Machine
 		}
 	}
-	return o
+	return o.Name, o.Machine
+}
+
+// holdings is each session's open PRs by prHolder.
+type holdings struct {
+	of    map[string][]int // by holderKey, in the order of the PR list
+	taken map[int]bool     // the PRs prHolder names anybody for
+}
+
+// holderKey is a session by machine and name: a name may be used on two machines.
+func holderKey(machine, name string) string { return machine + "/" + strings.ToLower(name) }
+
+// holdings works ps's holdings out once.
+func (m *Model) holdings(ps *prSet) *holdings {
+	if ps.held == nil {
+		h := &holdings{of: map[string][]int{}, taken: map[int]bool{}}
+		for _, p := range ps.prs {
+			if who, mc := m.prHolder(p, ps); who != "" {
+				h.of[holderKey(mc, who)] = append(h.of[holderKey(mc, who)], p.Number)
+				h.taken[p.Number] = true
+			}
+		}
+		ps.held = h
+	}
+	return ps.held
+}
+
+// heldPRs is the open PRs of the session name on machine.
+func (m *Model) heldPRs(ps *prSet, machine, name string) []gh.OpenPR {
+	var out []gh.OpenPR
+	for _, n := range m.holdings(ps).of[holderKey(machine, name)] {
+		if p, ok := ps.open(n); ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// sessionPRs is s's open PRs: those it holds, and the one it works on
+// (sessionPR) when prHolder names nobody for that.
+func (m *Model) sessionPRs(ps *prSet, s sessions.Session) []gh.OpenPR {
+	out := m.heldPRs(ps, s.Machine, s.Name)
+	if p, ok := ps.open(sessionPR(ps, s)); ok && !m.holdings(ps).taken[p.Number] {
+		out = append(out, p)
+	}
+	return out
 }
 
 // prOwner names who has open PR p: its session, else a waiting item about it,
@@ -577,6 +637,8 @@ func (m *Model) ovRows(w int, snap bool) []ovRow {
 			b.rows = append(b.rows, up.rows...)
 		}
 	}
+
+	b.parkedRows(d)
 
 	// The snapshot keeps every open PR with its owner.
 	if snap {

@@ -37,6 +37,27 @@ type Doc struct {
 	// Yours are the labels of tabs the user marked their own: owned, never
 	// unaccounted.
 	Yours []string
+	// Parked are the sessions put aside on purpose (ParkedSession).
+	Parked []Parked
+}
+
+// Parked is a session put aside on purpose, until `parked drop`: nothing
+// restarts or prompts it, and it is not idle.
+type Parked struct {
+	Name    string    `json:"name"`              // herdr agent name
+	Machine string    `json:"machine,omitempty"` // "" = this machine
+	Reason  string    `json:"reason"`            // why, and what it waits for
+	Since   time.Time `json:"since"`
+}
+
+// ParkedSession is the parked entry of the session name on machine.
+func (d Doc) ParkedSession(machine, name string) (Parked, bool) {
+	for _, p := range d.Parked {
+		if p.Machine == machine && strings.EqualFold(p.Name, name) {
+			return p, true
+		}
+	}
+	return Parked{}, false
 }
 
 // MergeMode is which ready PRs are queued without asking the user, and when it was set.
@@ -46,7 +67,7 @@ type MergeMode struct {
 }
 
 // Decisions is herr-nilsson's file: the run's goal, the merge mode, what waits
-// on the user, the sessions it adopted and the tabs the user marked theirs. herr-nilsson writes it,
+// on the user, the sessions it adopted or parked and the tabs the user marked theirs. herr-nilsson writes it,
 // through the board commands, and tingfinn's t writes merge_mode (SetMergeMode);
 // every writer goes through EditDecisions' lock.
 type Decisions struct {
@@ -59,6 +80,7 @@ type Decisions struct {
 	Upcoming  []Upcoming `json:"upcoming,omitempty"`
 	Adopted   []Kid      `json:"adopted,omitempty"`
 	Yours     []string   `json:"yours,omitempty"`
+	Parked    []Parked   `json:"parked,omitempty"`
 }
 
 // Sessions is the dispatcher's file, written by it alone: the sessions it
@@ -159,6 +181,7 @@ func LoadBoard(decisions, sessions string) (Doc, error) {
 		_, dec.Waiting[i].Tab = splitLabel(dec.Waiting[i].Tab)
 	}
 	d.Goal, d.MergeMode, d.Waiting, d.Upcoming, d.Yours = dec.Goal, dec.MergeMode, dec.Waiting, dec.Upcoming, dec.Yours
+	d.Parked = dec.Parked
 	d.Kids, d.Owners = ses.Kids, ses.Owners
 	for i := range d.Kids {
 		// Another repo's numbers would name this repo's issues and PRs on the board.

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
 )
@@ -237,5 +238,113 @@ func TestOriginRepo(t *testing.T) {
 		if got := originRepo(url); got != want {
 			t.Errorf("originRepo(%q) = %q, want %q", url, got, want)
 		}
+	}
+}
+
+// A subagent that writes its own log is running, however long ago it was started.
+func TestASubagentThatStillWritesIsOwnWorkAfterAnHour(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	now := time.Now()
+	stamp := func(ago time.Duration) string { return now.Add(-ago).UTC().Format(time.RFC3339Nano) }
+	parent := filepath.Join(home, "sessions", "--r--", "parent.jsonl")
+	child := filepath.Join(home, "sessions", "--r.wt--", "child.jsonl") // it may work in a worktree
+	other := filepath.Join(home, "sessions", "--r--", "other.jsonl")
+	idShape := filepath.Join(home, "projects", "-r", "abc.jsonl")
+	idChild := filepath.Join(home, "projects", "-r", "abc", "subagents", "agent-1.jsonl")
+	launch := `{"type":"message","timestamp":"` + stamp(3*time.Hour) + `","message":{"role":"toolResult","toolCallId":"a","toolName":"Agent","content":[{"type":"text","text":"Agent started in background."}],"details":{"status":"background","agentId":"3e8d-1"}}}`
+	write := func(path, line string, ago time.Duration) {
+		t.Helper()
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		if err := os.WriteFile(path, []byte(line+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		os.Chtimes(path, now.Add(-ago), now.Add(-ago))
+	}
+	header := func(of string) string { return `{"type":"session","id":"x","parentSession":"` + of + `"}` }
+	write(parent, launch, 3*time.Hour)
+	write(idShape, launch, 3*time.Hour)
+	write(other, header("/somebody/else.jsonl"), time.Minute)
+	write(child, header(parent), 2*time.Hour)
+	write(idChild, "{}", 2*time.Hour)
+	h := herd{agents: map[string]string{"": agent("a", "p1", "working", "path", parent, home) + "," + agent("b", "p2", "working", "path", idShape, home)}}
+	r := Reader{Herdr: nilsson.Herdr{Run: h.run}, Shell: func(ctx context.Context, _, script, in string) ([]byte, error) { return Shell(ctx, "", script, in) }}
+	kids := []nilsson.Kid{{Name: "a"}, {Name: "b"}}
+	prev := map[string]Log{}
+	look := func(want bool, what string) {
+		t.Helper()
+		round := r.Read(context.Background(), "o/r", kids, prev)
+		for _, s := range round.Sessions {
+			if s.Machine != "" {
+				continue
+			}
+			prev[s.Key()] = s.Log
+			if got := s.Log.OwnWork(now); got != want {
+				t.Errorf("%s: %s own work = %t", what, s.Name, got)
+			}
+		}
+	}
+	look(false, "quiet for two hours")
+	write(child, header(parent), 2*time.Minute)
+	write(idChild, "{}", 2*time.Minute)
+	look(true, "written two minutes ago")
+}
+
+// twoOfOneRoot reads two pi sessions under one sessions root, each with a
+// subagent that wrote its log at its own time.
+func twoOfOneRoot(t *testing.T) (root string, round Round, wrote map[string]time.Time) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	root = filepath.Join(home, "sessions")
+	wrote = map[string]time.Time{}
+	var agents []string
+	for i, name := range []string{"a", "b"} {
+		parent := filepath.Join(root, "--r--", name+".jsonl")
+		child := filepath.Join(root, "--r.wt--", name+"-child.jsonl")
+		os.MkdirAll(filepath.Dir(parent), 0o755)
+		os.MkdirAll(filepath.Dir(child), 0o755)
+		os.WriteFile(parent, []byte(piSay(1, "hi")+"\n"), 0o644)
+		os.WriteFile(child, []byte(`{"type":"session","id":"x","parentSession":"`+parent+`"}`+"\n"), 0o644)
+		wrote[name] = time.Now().Add(-time.Duration(i*10+5) * time.Minute).Truncate(time.Second).UTC()
+		os.Chtimes(child, wrote[name], wrote[name])
+		agents = append(agents, agent(name, "p"+name, "working", "path", parent, home))
+	}
+	h := herd{agents: map[string]string{"": strings.Join(agents, ",")}}
+	r := Reader{Herdr: nilsson.Herdr{Run: h.run}, Shell: func(ctx context.Context, _, script, in string) ([]byte, error) { return Shell(ctx, "", script, in) }}
+	return root, r.Read(context.Background(), "o/r", []nilsson.Kid{{Name: "a"}, {Name: "b"}}, nil), wrote
+}
+
+func TestEachSessionOfARootGetsItsOwnSubagentsTime(t *testing.T) {
+	_, round, wrote := twoOfOneRoot(t)
+	for _, s := range round.Sessions {
+		if !s.Log.ChildAt.Equal(wrote[s.Name]) {
+			t.Errorf("%s: child at %v, want %v", s.Name, s.Log.ChildAt, wrote[s.Name])
+		}
+	}
+	if len(round.Sessions) != 2 {
+		t.Errorf("sessions = %+v", round.Sessions)
+	}
+}
+
+func TestASessionsRootIsScannedOnceForAllItsSessions(t *testing.T) {
+	find, err := exec.LookPath("find")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	calls := filepath.Join(bin, "calls")
+	os.WriteFile(filepath.Join(bin, "find"), []byte("#!/bin/sh\necho \"$1\" >>\""+calls+"\"\nexec \""+find+"\" \"$@\"\n"), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	root, _, _ := twoOfOneRoot(t)
+	b, _ := os.ReadFile(calls)
+	n := 0
+	for _, dir := range strings.Split(string(b), "\n") {
+		if dir == root {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("the root was scanned %d times: %q", n, b)
 	}
 }
