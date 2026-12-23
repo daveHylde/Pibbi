@@ -156,11 +156,11 @@ function waiter(t: TestContext, env: NodeJS.ProcessEnv, size: string, extra: str
 test("line wait tells every job that fits to go, the others how many are ahead, and ends once its job holds a slot", async (t) => {
 	const m = machine();
 	const first = waiter(t, m.env, "L", ["--command", "bun test"]);
-	await first.says(/^go 4$/);
+	await first.says(/^go 4 8 8 16 32 4 4$/); // slots, the job's cores and memory, the room, its part for S
 	const second = waiter(t, m.env, "M");
-	await second.says(/^go 4$/);
+	await second.says(/^go 4 4 4 16 32 4 4$/);
 	const third = waiter(t, m.env, "XL", ["--ci"]);
-	await third.says(/^wait 4 2$/);
+	await third.says(/^wait 4 2 12 16 16 32 4 4$/);
 	const jobs = status(m.env).jobs.map((j) => [j.state, j.size, j.cores, j.command, j.ci, j.pid]);
 	assert.deepEqual(jobs, [["waiting", "L", 8, "bun test", false, first.pid], ["waiting", "M", 4, null, false, second.pid], ["waiting", "XL", 12, null, true, third.pid]]);
 
@@ -178,11 +178,11 @@ test("line wait says save to the first that has waited 10 minutes and does not f
 	const free = await hold(t, m.heavy, 1);
 	record(join(m.heavy, "sizes"), 1, pid, "M", 4, 4);
 	const big = waiter(t, m.env, "XXL", ["--waited", "600"]);
-	await big.says(/^save 4 0$/);
-	await waiter(t, m.env, "M").says(/^wait 4 1$/);
-	await waiter(t, m.env, "S").says(/^go 4$/);
+	await big.says(/^save 4 0 12 28 16 32 4 4$/);
+	await waiter(t, m.env, "M").says(/^wait 4 1 4 4 16 32 4 4$/);
+	await waiter(t, m.env, "S").says(/^go 4 2 2 16 32 4 4$/);
 	free();
-	await big.says(/^go 4$/);
+	await big.says(/^go 4 12 28 16 32 4 4$/);
 });
 
 test("line wait without a room counts jobs against the machine's number", async (t) => {
