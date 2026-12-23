@@ -13,7 +13,9 @@ Worktree: /home/david/repos/Pibbi.spec-588-forge-gitea-core-tools
 - Blocked: #595 (#643; no code yet, findings in spec-588-notes/595.md)
 - Blocked: #596 (#594, #595)
 
-Resumed 23 Dec 15:10 on David's yes. #593 first, then #594; #595 after #643 (i731329), then #596. The PR merges after #614 (PR #631).
+Plan (i731344): PR #612 ships only #590-#593, closes those four and not #588, for Jobbi#3244. Order: merge #593 here,
+wait for PR #631 (#614), take main in, delete this file, one verify_gate, CI, ready gate, then mail `progress:`.
+#594-#596 go on a second branch and PR (Closes #588 there); Jobbi#3246 needs #594 and #595. #595 waits for #643.
 Every implementer reads brief.md in ~/.pi/agent/herr-nilsson/spec-588-notes. No local full check: only in verify_gate at the end.
 
 CI: run 51331059482 hung once on `pi latest` until the 30-minute cap, cause unknown. Run 51352946660 (ce253db, #590-#592 and
