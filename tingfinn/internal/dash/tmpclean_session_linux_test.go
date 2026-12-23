@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -199,7 +200,7 @@ func TestTmpCleanFollowsNoLinkSwappedIn(t *testing.T) {
 		if !swapped {
 			swapped = true
 			for _, p := range []string{o.entry("a", "sub"), o.entry("b")} {
-				if err := os.Rename(p, outside+"/moved"+name+p[len(p)-1:]); err != nil {
+				if err := os.Rename(p, outside+"/moved-"+filepath.Base(p)); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.Symlink(outside+"/deep", p); err != nil {

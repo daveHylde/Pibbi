@@ -18,8 +18,13 @@ import (
 )
 
 const (
-	cleanAfter = 6 * time.Hour // how long an entry is unchanged before it goes
-	cleanLog   = "tmp-clean.log"
+	cleanAfter  = 6 * time.Hour      // how long an entry of the temp directory is unchanged before it goes
+	endedAfter  = 24 * time.Hour     // how long after its end a session's folder goes
+	cleanFull   = time.Hour          // both, from tmpWarn percent full
+	cacheUnused = 7 * 24 * time.Hour // how long a shared cache's file is unused before it goes
+	cleanLog    = "tmp-clean.log"
+	cleanLock   = "tmp-clean.lock"
+	endedMark   = ".ended" // in a session folder: whose end was seen, and when
 	// reading /proc takes near half a second on a busy machine, too long for
 	// every one of thousands of removals: one that old at most is used again
 	scanFresh = time.Second
@@ -29,6 +34,7 @@ const (
 type cleaning struct {
 	Commands
 	dry     bool
+	full    bool
 	out     []string
 	use     *use
 	scanned time.Time
@@ -62,13 +68,191 @@ func (c Commands) clean(dry bool) (string, error) {
 		return "", fmt.Errorf("tmp-clean: removed nothing: what processes use cannot be read: %w", err)
 	}
 	r := &cleaning{Commands: c, dry: dry, stay: map[string]int{}}
+	if !dry {
+		lock, err := r.lock()
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return "tmp-clean: another run is going", nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("tmp-clean: removed nothing: %w", err)
+		}
+		defer lock.Close()
+	}
+	if u, err := r.statTmp(r.TmpRoot); err == nil {
+		t := tmpFull{}
+		t.inodes, t.space = u.shares()
+		t.qinodes, t.qspace = u.quota.shares()
+		r.full = t.pct() >= tmpWarn
+	}
 	if err := r.scan(); err != nil {
 		return "", err
 	}
 	if err := r.leftovers(); err != nil {
 		return "", fmt.Errorf("tmp-clean: %w", err) // coverage-ignore: the temp directory went between cleanRoot and here
 	} // coverage-ignore: closes the branch above
+	r.inCache("tmp", r.sessions)
+	r.inCache("shared", r.caches)
 	return r.report()
+}
+
+// lock is held by the one run that removes, until it ends.
+func (r *cleaning) lock() (*os.File, error) {
+	dir := filepath.Join(r.CacheDir, "pibbi")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, cleanLock), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// limit is how long something stays that would stay for normal.
+func (r *cleaning) limit(normal time.Duration) time.Duration {
+	if r.full {
+		return cleanFull
+	}
+	return normal
+}
+
+// sessions judges the session folders, the directories in the root dir.
+func (r *cleaning) sessions(dir *os.File, path string, names []string) {
+	for _, name := range names {
+		var st unix.Stat_t
+		if unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFDIR {
+			r.entry(int(dir.Fd()), name, filepath.Join(path, name), true)
+		}
+	}
+}
+
+// inCache runs each on pibbi/sub of the cache directory, reached without
+// following a link: what one would lead to is not tmp-clean's to remove.
+func (r *cleaning) inCache(sub string, each func(dir *os.File, path string, names []string)) {
+	path := filepath.Join(r.CacheDir, "pibbi", sub)
+	err := func() error {
+		dir, err := os.Open(r.CacheDir)
+		if err != nil {
+			return err // coverage-ignore: it was there a moment ago
+		} // coverage-ignore: closes the branch above
+		defer func() { dir.Close() }()
+		for _, name := range []string{"pibbi", sub} {
+			next, err := openDir(int(dir.Fd()), name)
+			if err != nil {
+				return err
+			}
+			dir.Close()
+			dir = next
+		}
+		names, err := readNames(dir)
+		if err != nil {
+			return err // coverage-ignore: a directory that opens and then fails to read
+		} // coverage-ignore: closes the branch above
+		each(dir, path, names)
+		return nil
+	}()
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		r.fail(path, err)
+	}
+}
+
+func readNames(dir *os.File) ([]string, error) {
+	names, err := dir.Readdirnames(-1)
+	slices.Sort(names)
+	return names, err
+}
+
+// unused is what a shared cache has that was not used for cacheUnused.
+type unused struct {
+	files  int
+	size   int64
+	oldest time.Duration
+}
+
+// caches removes the shared caches' unused files, one line for each cache.
+// Every directory stays.
+func (r *cleaning) caches(dir *os.File, path string, names []string) {
+	for _, name := range names {
+		var u unused
+		p := filepath.Join(path, name)
+		if err := r.cache(int(dir.Fd()), name, &u); err != nil {
+			r.fail(p, err)
+		}
+		why := fmt.Sprintf("%d files unused for %s", u.files, span(cacheUnused))
+		switch {
+		case u.files > 0 && r.dry:
+			r.out = append(r.out, fmt.Sprintf("remove %s  %s  %s  %s", p, byteSize(u.size), span(u.oldest), why))
+		case u.files > 0:
+			r.log(fmt.Sprintf("removed %s  %s  %s  %s", p, byteSize(u.size), span(u.oldest), why))
+		case r.dry:
+			r.out = append(r.out, fmt.Sprintf("keep %s  no file unused for %s", p, span(cacheUnused)))
+		}
+	}
+}
+
+// cache adds to u, and removes unless this is a dry run, what of name in dirfd
+// was not read or changed for cacheUnused and is not in use.
+func (r *cleaning) cache(dirfd int, name string, u *unused) error {
+	var st unix.Stat_t
+	if err := unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); errors.Is(err, unix.ENOENT) {
+		return nil // coverage-ignore: removed by someone else during the run
+	} else if err != nil {
+		return &fs.PathError{Op: "stat", Path: name, Err: err} // coverage-ignore: the directory it is in was just read
+	} // coverage-ignore: closes the branch above
+	if st.Uid != uint32(os.Getuid()) {
+		return nil // coverage-ignore: needs a second user
+	} // coverage-ignore: closes the branch above
+	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+		dir, err := openDir(dirfd, name)
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		names, err := readNames(dir)
+		if err != nil {
+			return err // coverage-ignore: a directory that opens and then fails to read
+		} // coverage-ignore: closes the branch above
+		var failed []error
+		for _, n := range names {
+			failed = append(failed, r.cache(int(dir.Fd()), n, u))
+		}
+		return errors.Join(failed...)
+	}
+	age := r.Now().Sub(newest(st.Atim, st.Mtim, st.Ctim))
+	if age < cacheUnused {
+		return nil
+	}
+	if !r.dry {
+		if err := r.rescan(); err != nil {
+			return err // coverage-ignore: /proc was just read
+		} // coverage-ignore: closes the branch above
+	}
+	if r.use.ids[fileID{uint64(st.Dev), st.Ino}] != "" {
+		return nil
+	}
+	if !r.dry {
+		if err := r.unlink(dirfd, name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+			return &fs.PathError{Op: "remove", Path: name, Err: err}
+		}
+	}
+	u.files++
+	u.size += st.Blocks * 512
+	u.oldest = max(u.oldest, age)
+	return nil
+}
+
+func newest(times ...unix.Timespec) time.Time {
+	var out time.Time
+	for _, ts := range times {
+		if at := time.Unix(ts.Unix()); at.After(out) {
+			out = at
+		}
+	}
+	return out
 }
 
 // scan reads anew what processes use.
@@ -96,28 +280,38 @@ func (r *cleaning) leftovers() error {
 		return err
 	}
 	defer root.Close()
-	names, err := root.Readdirnames(-1)
+	names, err := readNames(root)
 	if err != nil {
 		return err // coverage-ignore: a directory that opens and then fails to read
 	} // coverage-ignore: closes the branch above
-	slices.Sort(names)
 	for _, name := range names {
-		r.entry(int(root.Fd()), name, filepath.Join(r.TmpRoot, name))
+		r.entry(int(root.Fd()), name, filepath.Join(r.TmpRoot, name), false)
 	}
 	return nil
 }
 
-// entry judges the entry name of the directory dirfd and removes it when it is
-// to go.
-func (r *cleaning) entry(dirfd int, name, path string) {
-	v, ok := r.judge(dirfd, name, path)
+// fail notes what could not be removed; the run goes on and ends non-zero.
+func (r *cleaning) fail(path string, err error) {
+	r.failed = append(r.failed, fmt.Errorf("%s: %w", path, err))
+	line := "could not remove " + path + " : " + err.Error()
+	if r.dry {
+		r.out = append(r.out, line) // coverage-ignore: a dry run fails only on a directory that cannot be opened
+		return                      // coverage-ignore: as above
+	} // coverage-ignore: closes the branch above
+	r.log(line)
+}
+
+// entry judges the entry name of the directory dirfd, a session folder or not,
+// and removes it when it is to go.
+func (r *cleaning) entry(dirfd int, name, path string, session bool) {
+	v, ok := r.judge(dirfd, name, path, session)
 	if ok && v.remove && !r.dry {
 		// use is checked again right before the removal
 		if err := r.rescan(); err != nil {
 			r.failed = append(r.failed, err) // coverage-ignore: /proc was just read
 			return                           // coverage-ignore: /proc was just read
 		} // coverage-ignore: closes the branch above
-		v, ok = r.judge(dirfd, name, path)
+		v, ok = r.judge(dirfd, name, path, session)
 	}
 	if !ok {
 		return
@@ -136,8 +330,7 @@ func (r *cleaning) entry(dirfd int, name, path string) {
 		r.out = append(r.out, line("remove"))
 	default:
 		if err := r.remove(dirfd, name); err != nil {
-			r.failed = append(r.failed, err)
-			r.log("could not remove " + path + " : " + err.Error())
+			r.fail(path, err)
 			return
 		}
 		r.removed++
@@ -145,9 +338,22 @@ func (r *cleaning) entry(dirfd int, name, path string) {
 	}
 }
 
-// judge looks at the entry name of dirfd; false when it is gone.
-func (r *cleaning) judge(dirfd int, name, path string) (verdict, bool) {
+// judge looks at the entry name of dirfd; false when it is gone. A session
+// folder with a readable owner record goes by its session's end, everything
+// else by its last change.
+func (r *cleaning) judge(dirfd int, name, path string, session bool) (verdict, bool) {
 	t := tree{use: r.use}
+	after := cleanAfter
+	var owner sessionTmp
+	ended, known := false, false
+	if session {
+		after = endedAfter
+		owner = readSessionTmp(path)
+		ended, known = owner.ended()
+	}
+	if known && !ended {
+		t.keep("of a running session", "its session runs")
+	}
 	if why := r.use.at[path]; why != "" {
 		t.used(why)
 	}
@@ -156,18 +362,67 @@ func (r *cleaning) judge(dirfd int, name, path string) (verdict, bool) {
 	} else if err != nil {
 		t.cannot(err)
 	}
-	v := verdict{size: t.size, age: r.Now().Sub(t.changed), why: t.why, kind: t.kind}
+	now := r.Now()
+	since := t.changed
+	if known && ended {
+		var err error
+		if since, err = r.endSeen(dirfd, name, owner); err != nil {
+			t.cannot(err) // coverage-ignore: the user's own folder that was just read
+		} // coverage-ignore: closes the branch above
+	}
+	v := verdict{size: t.size, age: now.Sub(since), why: t.why, kind: t.kind}
 	if v.why != "" {
 		return v, true
 	}
-	if v.age < cleanAfter {
-		v.why = fmt.Sprintf("changed %s ago (limit %s)", span(v.age), span(cleanAfter))
-		v.kind = "changed within the limit"
-		return v, true
+	limit := r.limit(after)
+	young, old, kind := "changed %s ago", "unchanged for %s", "changed within the limit"
+	if known {
+		young, old, kind = "session ended %s ago", "session ended %s ago", "ended within the limit"
 	}
-	v.remove = true
-	v.why = fmt.Sprintf("unchanged for %s (limit %s)", span(v.age), span(cleanAfter))
+	v.remove = v.age >= limit
+	if v.why = young; v.remove {
+		v.why = old
+	}
+	v.why, v.kind = fmt.Sprintf(v.why+" (limit %s)", span(v.age), span(limit)), kind
 	return v, true
+}
+
+// endSeen is when the end of owner's session was first seen: now, noted in the
+// folder name of dirfd unless this is a dry run. A resumed session rewrites its
+// record, so a note of an earlier owner counts no more.
+func (r *cleaning) endSeen(dirfd int, name string, owner sessionTmp) (time.Time, error) {
+	now := r.Now()
+	dir, err := openDir(dirfd, name)
+	if err != nil {
+		return now, err // coverage-ignore: the folder was just read
+	} // coverage-ignore: closes the branch above
+	defer dir.Close()
+	fd := int(dir.Fd())
+	whose := fmt.Sprintf("%d %s", owner.PID, owner.Started)
+	if f, err := unix.Openat(fd, endedMark, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0); err == nil {
+		mark := os.NewFile(uintptr(f), endedMark)
+		defer mark.Close()
+		var pid, started string
+		var at int64
+		if _, err := fmt.Fscan(mark, &pid, &started, &at); err == nil && pid+" "+started == whose {
+			return time.Unix(at, 0), nil
+		}
+	}
+	if r.dry {
+		return now, nil
+	}
+	const tmp = endedMark + ".tmp"
+	_ = unix.Unlinkat(fd, tmp, 0)
+	f, err := unix.Openat(fd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return now, err // coverage-ignore: the user's own folder
+	} // coverage-ignore: closes the branch above
+	mark := os.NewFile(uintptr(f), tmp)
+	_, err = fmt.Fprintln(mark, whose, now.Unix())
+	if err = errors.Join(err, mark.Close()); err != nil {
+		return now, err // coverage-ignore: a full disk
+	} // coverage-ignore: closes the branch above
+	return now, unix.Renameat(fd, tmp, fd, endedMark)
 }
 
 // tree is what the walk of an entry found: its size, its newest change and the
@@ -196,10 +451,8 @@ func (t *tree) walk(dirfd int, name string) error {
 		return &fs.PathError{Op: "stat", Path: name, Err: err}
 	}
 	t.size += st.Blocks * 512
-	for _, ts := range []unix.Timespec{st.Mtim, st.Ctim} {
-		if at := time.Unix(ts.Unix()); at.After(t.changed) {
-			t.changed = at
-		}
+	if at := newest(st.Mtim, st.Ctim); at.After(t.changed) {
+		t.changed = at
 	}
 	if st.Uid != uint32(os.Getuid()) {
 		t.keep("another user's", "another user's file: "+name)
@@ -336,7 +589,7 @@ func (r *cleaning) report() (string, error) {
 		}
 		slices.Sort(why)
 		out = append(out, fmt.Sprintf("dry run: %d would be removed, %d stay (%s)", r.removed, stay, strings.Join(why, ", ")))
-	case r.removed == 0 && len(r.failed) == 0:
+	case len(out) == 0:
 		out = append(out, "tmp-clean: nothing to remove")
 	}
 	var err error
