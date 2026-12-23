@@ -3,8 +3,8 @@ name: merge-train
 description: "Land several PRs in one repo one at a time when main requires up-to-date branches and has no merge queue. Use when queueing, levelling or overseeing PRs to auto-merge."
 ---
 
-The **train** is `merge-train.sh` beside this file: a script, no model, that lands the open PRs with auto-merge on of a
-repo on GitHub or Gitea, one at a time. Each round (every 60 s) it brings the oldest BEHIND PR level with main, but only while no other
+The **train** is `merge-train.sh` beside this file: a script, no model, that lands the open PRs of a GitHub or Gitea
+repo that have auto-merge on, one at a time. Each round (every 60 s) it brings the oldest BEHIND PR level with main, but only while no other
 queued PR has CI running, so every PR merges on its own green run instead of racing the others back behind main.
 It wakes you only when a PR needs a decision. A queued PR labelled `needs-human` (agents implemented it; a human verifies it before it merges) is pulled at once
 and reported: queue it again once the human approves and the label is off.
