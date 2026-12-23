@@ -242,6 +242,43 @@ test("a withdrawal without a question's id or a reason is refused and nothing is
 	}
 });
 
+test("only who asked a question or passed it on may withdraw it, herr-nilsson also one sent to him", () => {
+	const o = org();
+	const other = "w1:p3";
+	o.run(other, ["claim", "spec2-owner"]);
+	const refused = (pane: string, to: string, text: string, why: RegExp) => {
+		const r = o.send(pane, to, text);
+		assert.equal(r.status, 4, `${text}: ${r.stderr}`);
+		assert.match(r.stderr, why, text);
+		assert.equal(o.take(to), "", text);
+	};
+	const sent = (pane: string, to: string, text: string, more?: Record<string, string>) => assert.equal(o.send(pane, to, text, more).status, 0, text);
+	o.send(OWNER, "herr-nilsson-x", "from spec1-owner: decide: A?"); // q1
+	o.take("herr-nilsson-x");
+	refused(OWNER, "herr-nilsson-x", "from spec1-owner: withdraw q11: mistyped", /no question q11 was asked/);
+	refused(HN, "spec1-owner", "from herr-nilsson: withdraw q11: mistyped", /no question q11 was asked/);
+	// Claiming another's name in the mail does not help a sender with an inbox of its own.
+	refused(other, "herr-nilsson-x", "from spec2-owner: withdraw q1: not needed", /q1 is not yours/);
+	sent(HN, "spec1-owner", "from herr-nilsson: withdraw q1: sent to him");
+	o.send(HN, "spec1-owner", "from herr-nilsson: ask the user: B?"); // q2
+	o.take("spec1-owner");
+	refused(OWNER, "herr-nilsson-x", "from spec1-owner: withdraw q2: it was only sent to me", /q2 is not yours/);
+	// Passed on in a later item of a batch: still his.
+	sent(HN, "spec2-owner", "from herr-nilsson: decided q1: A, because x\nask the user q7: C?");
+	o.take("spec2-owner");
+	sent(HN, "spec2-owner", "from herr-nilsson: withdraw q7: passed on by him");
+	o.take("spec2-owner");
+	// One batch with a mistyped id withdraws nothing.
+	refused(HN, "spec1-owner", "from herr-nilsson: withdraw q2: settled\nwithdraw q12: mistyped", /no question q12 was asked/);
+	sent(HN, "spec1-owner", "from herr-nilsson: ask the user q2: B, still?");
+	o.take("spec1-owner");
+	// Nobody is recorded as having asked it, so anyone may.
+	o.send("", "herr-nilsson-x", "decide: C?"); // q3
+	sent(OWNER, "herr-nilsson-x", "from spec1-owner: withdraw q3: settled");
+	// Another machine's mail.sh has checked it against its own records.
+	sent("", "spec1-owner", "from x: withdraw q40: settled", { PIBBI_MAIL_FORWARDED: "1" });
+});
+
 test("an unread question that is withdrawn never reaches the receiver, from a session and from herr-nilsson", () => {
 	const o = org();
 	for (const [pane, to, ask, withdraw] of [
