@@ -152,6 +152,7 @@ func TestTmpCleanChecksUseAgainBeforeEachRemoval(t *testing.T) {
 	o.file(o.entry("a", "f"), "x")
 	o.file(o.entry("b", "f"), "x")
 	away, held := t.TempDir(), false
+	o.c.fresh = -1 // not the reading of a moment ago
 	o.c.unlink = func(fd int, name string, flags int) error {
 		if !held {
 			held = true

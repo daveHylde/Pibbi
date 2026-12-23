@@ -48,6 +48,7 @@ type Commands struct {
 	statTmp func(string) (fsUse, error)
 	unlink  func(dirfd int, name string, flags int) error
 	proc    string
+	fresh   time.Duration
 }
 
 // IsCommand reports whether name is the first word of a board command.

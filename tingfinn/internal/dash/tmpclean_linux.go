@@ -20,6 +20,9 @@ import (
 const (
 	cleanAfter = 6 * time.Hour // how long an entry is unchanged before it goes
 	cleanLog   = "tmp-clean.log"
+	// reading /proc takes near half a second on a busy machine, too long for
+	// every one of thousands of removals: one that old at most is used again
+	scanFresh = time.Second
 )
 
 // cleaning is one run.
@@ -27,6 +30,8 @@ type cleaning struct {
 	Commands
 	dry     bool
 	out     []string
+	use     *use
+	scanned time.Time
 	removed int
 	stay    map[string]int // why entries stay → how many
 	failed  []error
@@ -47,6 +52,9 @@ func (c Commands) clean(dry bool) (string, error) {
 	if c.unlink == nil {
 		c.unlink = unix.Unlinkat
 	}
+	if c.fresh == 0 {
+		c.fresh = scanFresh
+	}
 	if c.proc == "" {
 		c.proc = "/proc"
 	}
@@ -54,10 +62,31 @@ func (c Commands) clean(dry bool) (string, error) {
 		return "", fmt.Errorf("tmp-clean: removed nothing: what processes use cannot be read: %w", err)
 	}
 	r := &cleaning{Commands: c, dry: dry, stay: map[string]int{}}
+	if err := r.scan(); err != nil {
+		return "", err
+	}
 	if err := r.leftovers(); err != nil {
 		return "", fmt.Errorf("tmp-clean: %w", err) // coverage-ignore: the temp directory went between cleanRoot and here
 	} // coverage-ignore: closes the branch above
 	return r.report()
+}
+
+// scan reads anew what processes use.
+func (r *cleaning) scan() error {
+	u, err := scanUse(r.proc)
+	if err != nil {
+		return fmt.Errorf("tmp-clean: removed nothing: what processes use cannot be read: %w", err)
+	}
+	r.use, r.scanned = u, time.Now()
+	return nil
+}
+
+// rescan reads it again when the last reading is no longer fresh.
+func (r *cleaning) rescan() error {
+	if time.Since(r.scanned) < r.fresh {
+		return nil
+	}
+	return r.scan()
 }
 
 // leftovers judges and removes the entries of the temp directory.
@@ -81,7 +110,15 @@ func (r *cleaning) leftovers() error {
 // entry judges the entry name of the directory dirfd and removes it when it is
 // to go.
 func (r *cleaning) entry(dirfd int, name, path string) {
-	v, ok := r.judge(dirfd, name)
+	v, ok := r.judge(dirfd, name, path)
+	if ok && v.remove && !r.dry {
+		// use is checked again right before the removal
+		if err := r.rescan(); err != nil {
+			r.failed = append(r.failed, err) // coverage-ignore: /proc was just read
+			return                           // coverage-ignore: /proc was just read
+		} // coverage-ignore: closes the branch above
+		v, ok = r.judge(dirfd, name, path)
+	}
 	if !ok {
 		return
 	}
@@ -109,8 +146,11 @@ func (r *cleaning) entry(dirfd int, name, path string) {
 }
 
 // judge looks at the entry name of dirfd; false when it is gone.
-func (r *cleaning) judge(dirfd int, name string) (verdict, bool) {
-	var t tree
+func (r *cleaning) judge(dirfd int, name, path string) (verdict, bool) {
+	t := tree{use: r.use}
+	if why := r.use.at[path]; why != "" {
+		t.used(why)
+	}
 	if err := t.walk(dirfd, name); errors.Is(err, fs.ErrNotExist) {
 		return verdict{}, false // coverage-ignore: removed by someone else during the run
 	} else if err != nil {
@@ -133,6 +173,7 @@ func (r *cleaning) judge(dirfd int, name string) (verdict, bool) {
 // tree is what the walk of an entry found: its size, its newest change and the
 // first reason it must stay.
 type tree struct {
+	use       *use
 	size      int64
 	changed   time.Time
 	why, kind string
@@ -143,6 +184,8 @@ func (t *tree) keep(kind, why string) {
 		t.kind, t.why = kind, why
 	}
 }
+
+func (t *tree) used(why string) { t.keep("in use", "in use: "+why) }
 
 func (t *tree) cannot(err error) { t.keep("cannot be checked", "cannot be checked: "+err.Error()) }
 
@@ -161,6 +204,25 @@ func (t *tree) walk(dirfd int, name string) error {
 	if st.Uid != uint32(os.Getuid()) {
 		t.keep("another user's", "another user's file: "+name)
 		return nil
+	}
+	if why := t.use.ids[fileID{uint64(st.Dev), st.Ino}]; why != "" {
+		t.used(why)
+	}
+	switch st.Mode & unix.S_IFMT {
+	case unix.S_IFSOCK:
+		if t.use.sockets[name] {
+			t.used("a socket")
+		}
+	case unix.S_IFREG:
+		if name == "pid" || strings.HasSuffix(name, ".pid") {
+			runs, err := pidRuns(dirfd, name)
+			if err != nil {
+				return err
+			}
+			if runs {
+				t.used("a pid file whose process runs")
+			}
+		}
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
 		return nil
