@@ -1,0 +1,528 @@
+package dash
+
+// The boards here see made-up processes and record their signals; the last test
+// stops a real process tree that it starts itself.
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+const leak = "leak-000001"
+
+// runOrg is a board on a temp directory 81% full, with a session spec7-owner
+// whose command `make leak` (bash 200, its cp 201) writes in it.
+type runOrg struct {
+	*tmpOrg
+	pct     uint64
+	grown   uint64   // bytes written since the start
+	signals []string // "TERM 200"
+	ignores map[int]bool
+	reused  map[int]string // pid → the start time it has when signalled
+}
+
+// helper is a process of the session itself, sharing its process group.
+func helper(pid int) proc {
+	return proc{PID: pid, PPID: 100, PGRP: 100, SID: 100, Start: fmt.Sprintf("s%d", pid), Comm: "claude", Argv: []string{"claude"}}
+}
+
+// command is a command of pid's parent ppid, leading its own process group.
+func command(pid, ppid int, argv ...string) proc {
+	return proc{PID: pid, PPID: ppid, PGRP: pid, SID: pid, Start: fmt.Sprintf("s%d", pid), Comm: argv[0], Argv: argv}
+}
+
+// child is a process of command parent's, holding the given files.
+func child(pid int, parent proc, files ...string) proc {
+	return proc{PID: pid, PPID: parent.PID, PGRP: parent.PGRP, SID: parent.SID, Start: fmt.Sprintf("s%d", pid), Comm: "cp", Argv: []string{"cp"}, Files: files}
+}
+
+var (
+	piProc = proc{PID: 100, PPID: 1, PGRP: 100, SID: 90, Start: "s100", Comm: "pi"}
+	makeIt = command(200, 100, "bash", "-c", "make leak")
+)
+
+func newRunOrg(t *testing.T) *runOrg {
+	o := &runOrg{tmpOrg: newTmpOrg(t), pct: 81, ignores: map[int]bool{}, reused: map[int]string{}}
+	o.table = []proc{piProc, helper(110), makeIt, child(201, makeIt, "/faked/tmp/"+leak+"/f")}
+	writeSessionState(t, o.states, 100, "s100", "spec7-owner", "w:p1")
+	claimBox(t, "spec7-owner", "w:p1")
+	o.sizes = map[string][2]uint64{leak: {1 << 30, 10}}
+	o.wire()
+	o.level()
+	return o
+}
+
+// wire puts the signal seams on o's board.
+func (o *runOrg) wire() {
+	o.m.started = func(pid int) string {
+		if s, ok := o.reused[pid]; ok {
+			return s
+		}
+		for _, p := range o.table {
+			if p.PID == pid {
+				return p.Start
+			}
+		}
+		return ""
+	}
+	o.m.kill = func(pid int, sig syscall.Signal) error {
+		name := map[syscall.Signal]string{syscall.SIGTERM: "TERM", syscall.SIGKILL: "KILL"}[sig]
+		o.signals = append(o.signals, fmt.Sprintf("%s %d", name, pid))
+		if sig == syscall.SIGKILL || !o.ignores[pid] {
+			o.table = slices.DeleteFunc(o.table, func(p proc) bool { return p.PID == pid })
+		}
+		return nil
+	}
+	o.m.sleep = func(time.Duration) {}
+}
+
+// level fills the temp directory to pct percent, and what was written since.
+func (o *runOrg) level() {
+	const bsize, blocks = 1 << 18, 100000 // 25.6 GB
+	free := blocks - o.pct*blocks/100 - o.grown/bsize
+	o.use = fsUse{files: 1000000, ffree: 900000, blocks: blocks, bfree: free, bavail: free, bsize: bsize}
+}
+
+// run moves the clock by d and reads, returning the mails to herr-nilsson.
+func (o *runOrg) run(d time.Duration) []string {
+	o.t.Helper()
+	n := len(sent(o.h))
+	o.now = o.now.Add(d)
+	drive(o.t, o.m, o.m.tmpCmd())
+	return sent(o.h)[n:]
+}
+
+// write runs d in reads step apart, the command writing 100 MB before each.
+func (o *runOrg) write(d, step time.Duration) []string {
+	o.t.Helper()
+	var out []string
+	for ; d > 0; d -= step {
+		o.grown += 100 << 20
+		s := o.sizes[leak]
+		o.sizes[leak] = [2]uint64{s[0] + 100<<20, s[1]}
+		if f, ok := o.folders["aaaaaa"]; ok {
+			o.folders["aaaaaa"] = f + 100<<20
+		}
+		o.level()
+		out = append(out, o.run(step)...)
+	}
+	return out
+}
+
+// quietly runs d in reads step apart with nothing written.
+func (o *runOrg) quietly(d, step time.Duration) []string {
+	o.t.Helper()
+	var out []string
+	for ; d > 0; d -= step {
+		out = append(out, o.run(step)...)
+	}
+	return out
+}
+
+func claimBox(t *testing.T, name, pane string) {
+	t.Helper()
+	dir := filepath.Join(os.Getenv("XDG_STATE_HOME"), "herr-nilsson", "mail", name)
+	for _, d := range []string{"tmp", "new", "cur"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pane"), []byte(pane+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// box is the mail waiting in name's mailbox.
+func box(t *testing.T, name string) []string {
+	t.Helper()
+	files, _ := filepath.Glob(filepath.Join(os.Getenv("XDG_STATE_HOME"), "herr-nilsson", "mail", name, "new", "*.msg"))
+	var out []string
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, string(b))
+	}
+	return out
+}
+
+// has expects one text of texts to hold every want.
+func has(t *testing.T, texts []string, wants ...string) {
+	t.Helper()
+	if !slices.ContainsFunc(texts, func(s string) bool {
+		return !slices.ContainsFunc(wants, func(w string) bool { return !strings.Contains(s, w) })
+	}) {
+		t.Errorf("none of %q holds %q", texts, wants)
+	}
+}
+
+func (o *runOrg) stopped(want ...string) {
+	o.t.Helper()
+	got := slices.Sorted(slices.Values(o.signals))
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		o.t.Errorf("signals %q, want %q", got, want)
+	}
+}
+
+func TestARunawayCommandIsWarnedThenStoppedTwoMinutesLater(t *testing.T) {
+	o := newRunOrg(t)
+	mails := o.write(15*time.Second, 5*time.Second)
+	if len(mails) != 1 {
+		t.Fatalf("warning mails %q", mails)
+	}
+	warned := o.now.Add(-5 * time.Second) // at the second of the three reads at the latest
+	has(t, mails, "from tingfinn: ", "`bash -c make leak`", "spec7-owner", "/faked/tmp", "leak-*", "GB", "stopped at")
+	msgs := box(t, "spec7-owner")
+	if len(msgs) != 1 {
+		t.Fatalf("to the session %q", msgs)
+	}
+	has(t, msgs, "from tingfinn: urgent: ", "`bash -c make leak`", "GB", "stopped at", "95%")
+	o.write(warned.Add(110*time.Second).Sub(o.now), 5*time.Second)
+	o.stopped()
+	mails = o.write(30*time.Second, 5*time.Second)
+	o.stopped("TERM 200", "TERM 201")
+	has(t, mails, "stopped `bash -c make leak`", "spec7-owner")
+	has(t, box(t, "spec7-owner"), "from tingfinn: urgent: ", "stopped `bash -c make leak`", "two minutes", "your code is not the reason")
+	if got := o.write(time.Minute, 5*time.Second); len(got) != 0 || len(box(t, "spec7-owner")) != 2 {
+		t.Errorf("after the stop: mails %q, box %q", got, box(t, "spec7-owner"))
+	}
+}
+
+func TestACommandThatStopsGrowingIsNotStopped(t *testing.T) {
+	o := newRunOrg(t)
+	o.write(15*time.Second, 5*time.Second)
+	if got := o.quietly(5*time.Minute, 5*time.Second); len(got) != 0 {
+		t.Errorf("mails %q", got)
+	}
+	o.stopped()
+	// it writes again: a new warning, and two new minutes
+	mails := o.write(45*time.Second, 5*time.Second)
+	has(t, mails, "`bash -c make leak`", "stopped at")
+	o.stopped()
+	o.write(2*time.Minute, 5*time.Second)
+	o.stopped("TERM 200", "TERM 201")
+}
+
+func TestAtNinetyFivePercentTheCommandIsStoppedAtOnce(t *testing.T) {
+	o := newRunOrg(t)
+	o.write(15*time.Second, 5*time.Second)
+	o.stopped()
+	o.pct = 95
+	o.write(5*time.Second, 5*time.Second)
+	o.stopped("TERM 200", "TERM 201")
+
+	// found only then: stopped without a warning first
+	o = newRunOrg(t)
+	o.pct = 96
+	mails := o.write(15*time.Second, 5*time.Second)
+	o.stopped("TERM 200", "TERM 201")
+	has(t, mails, "stopped `bash -c make leak`", "95%")
+	if msgs := box(t, "spec7-owner"); len(msgs) != 1 {
+		t.Errorf("to the session %q", msgs)
+	}
+}
+
+func TestACommandThatIgnoresTermIsKilled(t *testing.T) {
+	o := newRunOrg(t)
+	o.ignores[201] = true
+	o.pct = 96
+	o.write(15*time.Second, 5*time.Second)
+	o.stopped("TERM 200", "TERM 201", "KILL 201")
+}
+
+func TestAReusedPidIsNeverSignalled(t *testing.T) {
+	o := newRunOrg(t)
+	o.write(15*time.Second, 5*time.Second)
+	o.reused[201] = "another process"
+	o.pct = 96
+	o.write(5*time.Second, 5*time.Second)
+	o.stopped("TERM 200")
+}
+
+func TestAProcessThatLeftTheTreeCountsWhileItWasSeenInIt(t *testing.T) {
+	o := newRunOrg(t)
+	daemon := command(202, 200, "server")
+	o.table = append(o.table, daemon)
+	o.write(15*time.Second, 5*time.Second)
+	// its parent is gone for it now; 203 was never in the tree
+	daemon.PPID = 1
+	other := command(203, 1, "server")
+	o.table = append(o.table[:4], daemon, other)
+	o.pct = 96
+	o.write(5*time.Second, 5*time.Second)
+	o.stopped("TERM 200", "TERM 201", "TERM 202")
+}
+
+func TestWhenItIsNotClearNothingIsStoppedAndHerrNilssonHearsItOnce(t *testing.T) {
+	file := "/faked/tmp/" + leak + "/f"
+	other := command(300, 100, "bash", "-c", "other")
+	holding := helper(110)
+	holding.Files = []string{file}
+	outside := command(400, 1, "rsync")
+	outside.Cwd = "/faked/tmp/" + leak
+	for name, table := range map[string][]proc{
+		"two commands":        {piProc, makeIt, child(201, makeIt, file), other, child(301, other, file)},
+		"one from no session": {piProc, makeIt, child(201, makeIt, file), outside},
+		"the session itself":  {piProc, holding, makeIt, child(201, makeIt, file)},
+		"no process":          {piProc, makeIt, child(201, makeIt)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := newRunOrg(t)
+			o.table = table
+			o.pct = 96
+			mails := o.write(3*time.Minute, 5*time.Second)
+			if len(mails) != 1 {
+				t.Fatalf("mails %q", mails)
+			}
+			has(t, mails, "not clear which command", "nothing is stopped", "/faked/tmp", "leak-*")
+			o.stopped()
+			if msgs := box(t, "spec7-owner"); len(msgs) != 0 {
+				t.Errorf("to the session %q", msgs)
+			}
+		})
+	}
+}
+
+func TestAHerrNilssonAWizardAndSessionsAreNeverStopped(t *testing.T) {
+	file := "/faked/tmp/" + leak + "/f"
+	t.Run("a herr-nilsson's command", func(t *testing.T) {
+		o := newRunOrg(t)
+		writeSessionState(t, o.states, 100, "s100", "herr-nilsson-r", "w:p1")
+		o.pct = 96
+		mails := o.write(time.Minute, 5*time.Second)
+		has(t, mails, "herr-nilsson", "nothing is stopped")
+		o.stopped()
+	})
+	t.Run("a wizard's step", func(t *testing.T) {
+		o := newRunOrg(t)
+		step := command(200, 100, "bash", "/pibbi/extensions/wizard/step.sh", "dir", "s1", "make leak")
+		o.table = []proc{piProc, step, child(201, step, file)}
+		o.pct = 96
+		mails := o.write(time.Minute, 5*time.Second)
+		has(t, mails, "wizard", "nothing is stopped")
+		o.stopped()
+	})
+	t.Run("a session inside the command, the board and herdr", func(t *testing.T) {
+		o := newRunOrg(t)
+		shell := child(204, makeIt)
+		inner := child(205, shell)
+		inner.Comm = "pi"
+		board, herdr := child(206, makeIt), child(207, makeIt)
+		board.PID, herdr.Comm = os.Getpid(), "herdr"
+		o.table = append(o.table, shell, inner, board, herdr)
+		o.pct = 96
+		o.write(time.Minute, 5*time.Second)
+		o.stopped("TERM 201")
+	})
+}
+
+// A session without a mailbox of its own is told through its pane's, as ci-watch.sh tells it.
+func TestASessionWithoutAMailboxIsToldInItsPanes(t *testing.T) {
+	o := newRunOrg(t)
+	writeSessionState(t, o.states, 100, "s100", "", "w1:p1")
+	o.write(15*time.Second, 5*time.Second)
+	has(t, box(t, "ci-w1_p1"), "`bash -c make leak`")
+	pane, err := os.ReadFile(filepath.Join(os.Getenv("XDG_STATE_HOME"), "herr-nilsson", "mail", "ci-w1_p1", "pane"))
+	if err != nil || string(pane) != "w1:p1\n" {
+		t.Errorf("pane %q, %v", pane, err)
+	}
+}
+
+// folderOrg is a runOrg whose session folder, not /tmp, is what grows.
+func folderOrg(t *testing.T) *runOrg {
+	o := newRunOrg(t)
+	o.pct = 10
+	o.level()
+	dir := o.sessionFolder("aaaaaa", "s-one", 100, "s100")
+	o.folders = map[string]uint64{"aaaaaa": 49 << 30}
+	o.table = []proc{piProc, helper(110), makeIt, child(201, makeIt, dir+"/f")}
+	return o
+}
+
+func TestFiftyGBInASessionFolderIsARunaway(t *testing.T) {
+	o := folderOrg(t)
+	if got := o.quietly(20*time.Minute, time.Minute); len(got) != 0 {
+		t.Fatalf("49 GB: %q", got)
+	}
+	o.folders["aaaaaa"] = 50 << 30
+	mails := o.write(6*time.Minute, 5*time.Second)
+	has(t, mails, "`bash -c make leak`", "session folder", "50.", "stopped at")
+	has(t, box(t, "spec7-owner"), "`bash -c make leak`")
+	// 95% of /tmp is not this folder's business
+	o.pct = 96
+	o.quietly(10*time.Second, 5*time.Second)
+	o.stopped()
+	o.pct = 10
+	o.write(3*time.Minute, 5*time.Second)
+	o.stopped("TERM 200", "TERM 201")
+}
+
+func TestASessionFolderNobodyWritesInNamesItsOwnersOnlyCommand(t *testing.T) {
+	o := folderOrg(t)
+	o.table = []proc{piProc, helper(110), makeIt, child(201, makeIt)}
+	o.folders["aaaaaa"] = 60 << 30
+	mails := o.write(30*time.Second, 5*time.Second)
+	has(t, mails, "`bash -c make leak`", "stopped at")
+
+	o = folderOrg(t)
+	o.table = []proc{piProc, makeIt, command(300, 100, "bun", "dev")}
+	o.folders["aaaaaa"] = 60 << 30
+	mails = o.write(5*time.Minute, 5*time.Second)
+	if len(mails) != 1 {
+		t.Fatalf("two commands: %q", mails)
+	}
+	has(t, mails, "not clear which command", "session folder")
+	o.stopped()
+}
+
+func TestAWarningIsSentOnceOverARestartAndSeveralBoards(t *testing.T) {
+	first := newRunOrg(t)
+	first.write(15*time.Second, 5*time.Second)
+	// a second board beside it neither warns nor stops
+	second := newRunOrg(t)
+	second.state = first.state
+	second.fake()
+	second.wire()
+	second.pct = 96
+	if got := second.write(30*time.Second, 5*time.Second); len(got) != 0 {
+		t.Errorf("second board: %q", got)
+	}
+	second.stopped()
+	// the first restarts
+	before := len(box(t, "spec7-owner"))
+	first.m.releaseTmp()
+	table := first.table
+	first.start()
+	first.fake()
+	first.wire()
+	first.table = table
+	claimBox(t, "spec7-owner", "w:p1")
+	if got := first.write(time.Minute, 5*time.Second); len(got) != 0 {
+		t.Errorf("after the restart: %q", got)
+	}
+	first.write(90*time.Second, 5*time.Second)
+	first.stopped("TERM 200", "TERM 201")
+	_ = before
+}
+
+// The one test with real processes: a made-up pi (a copy of bash under that name)
+// runs a command in its own session, as pi does, which writes until it is
+// stopped. The board sees only that tree.
+func TestStoppingARealProcessTree(t *testing.T) {
+	if startedAt(os.Getpid()) == "" {
+		t.Skip("no /proc")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	bin, err := os.ReadFile(bash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pi := filepath.Join(t.TempDir(), "pi")
+	if err := os.WriteFile(pi, bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	// at most 100 MB, should nothing stop it
+	writer := `exec 3>>"$0"; sleep 30 & for i in $(seq 100); do head -c 1048576 /dev/zero >&3; head -c 1048576 /dev/zero >&3; sleep 0.05; done; wait`
+	if err := os.Mkdir(filepath.Join(tmp, "job"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(pi, "-c", `setsid bash -c "$1" "$2" & echo $!; wait; sleep 30`, "pi", writer, filepath.Join(tmp, "job", "f"))
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	// its tree, and what left it but was seen in it
+	seen := map[int]string{cmd.Process.Pid: startedAt(cmd.Process.Pid)}
+	tree := func() []proc {
+		var out []proc
+		all := userProcs()
+		for again := true; again; {
+			again = false
+			for _, p := range all {
+				if _, ok := seen[p.PID]; !ok && seen[p.PPID] != "" {
+					seen[p.PID], again = p.Start, true
+				}
+			}
+		}
+		for _, p := range all {
+			if seen[p.PID] == p.Start {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	t.Cleanup(func() {
+		tree()
+		for pid, start := range seen {
+			if startedAt(pid) == start {
+				syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+		cmd.Wait()
+	})
+	for deadline := time.Now().Add(10 * time.Second); len(tree()) < 3; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the tree did not start: %+v", tree())
+		}
+	}
+
+	o := newRunOrg(t)
+	o.m.TmpDir = tmp
+	o.m.statTmp = func(dir string) (fsUse, error) {
+		if dir != tmp {
+			return o.disk, nil
+		}
+		o.grown += 50 << 20 // as the writer does
+		o.level()
+		return o.use, nil
+	}
+	o.m.measureTmp, o.m.procs, o.m.started, o.m.sleep = measureDir, tree, startedAt, time.Sleep
+	var signalled []int
+	o.m.kill = func(pid int, sig syscall.Signal) error {
+		if seen[pid] == "" || pid == cmd.Process.Pid {
+			t.Errorf("signalled %d, not of the command", pid)
+			return nil
+		}
+		signalled = append(signalled, pid)
+		return syscall.Kill(pid, sig)
+	}
+	var mails []string
+	for i := 0; i < 40 && len(signalled) == 0; i++ {
+		time.Sleep(200 * time.Millisecond)
+		mails = append(mails, o.run(20*time.Second)...)
+	}
+	has(t, mails, "stopped at")
+	has(t, mails, "stopped `bash -c")
+	if len(signalled) < 2 {
+		t.Errorf("signalled %v", signalled)
+	}
+	for _, p := range tree() {
+		if p.PPID != 1 && p.PID != cmd.Process.Pid && p.SID != p.PID && p.Comm == "head" {
+			t.Errorf("still writing: %+v", p)
+		}
+	}
+	for _, pid := range signalled {
+		for deadline := time.Now().Add(5 * time.Second); startedAt(pid) == seen[pid] && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		}
+		if startedAt(pid) == seen[pid] {
+			t.Errorf("%d still runs", pid)
+		}
+	}
+	if startedAt(cmd.Process.Pid) != seen[cmd.Process.Pid] {
+		t.Error("the session itself was stopped")
+	}
+}
