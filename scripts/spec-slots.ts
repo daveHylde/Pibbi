@@ -31,6 +31,8 @@ type Held = { repo: string; spec: number; at: number };
 type Env = NodeJS.ProcessEnv;
 
 const IDLE = 120_000;
+/** The count of unfinished specs reads a repo again only when its cached work is this old. */
+const COUNT_REFRESH = 3_600_000;
 /** A repo's cached work older than this says nothing about its unfinished specs. */
 const STALE = 86_400_000;
 
@@ -129,7 +131,8 @@ export const specSlotsUsed = (env: Env = process.env, at = new Date()) => withHe
 
 /**
  * The machine's unfinished specs: the started ones (a spec branch whose PR, if any, is open; no lone ticket) in the cached
- * work of the repos it works in, and those holding a spec slot. Undefined when that cannot be known.
+ * work of the repos it works in, and those holding a spec slot. Undefined when that cannot be known. Counting reads a
+ * repo again, in the background, at most once an hour.
  */
 export function unfinishedSpecs(env: Env = process.env, at = new Date(), held?: Held[]): number | undefined {
 	const now = at.getTime();
@@ -143,7 +146,7 @@ export function unfinishedSpecs(env: Env = process.env, at = new Date(), held?: 
 		for (const name of files) {
 			const cached = readJson<{ at: number; work: { repo: string } }>(join(dir, name));
 			if (!cached) return undefined;
-			workOf(cached.work.repo, env, now); // reads an old one again in the background
+			lastWork(cached.work.repo, env, now, COUNT_REFRESH); // reads an old one again in the background
 			if (now - cached.at >= STALE) known = false;
 			const { repo, issues } = cached.work as NonNullable<ReturnType<typeof workOf>>;
 			const { specParent, isSpec } = specs(repo, new Map(issues.map((i) => [i.number, i])));
