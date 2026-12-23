@@ -276,3 +276,13 @@ test("changelogVerified reads a continuation line starting with an issue referen
 	fragment("1-a.md", "- **Frag.** Verified by the repro of", "  #463 and `test/x.test.ts`.");
 	expect(changelogVerified(root).messages).toEqual([unchanged("changelog.d/1-a.md:4", "test/x.test.ts")]);
 });
+
+test("changelogVerified ends a Verified by sentence at a heading", () => {
+	fragment("1-a.md", "- **Frag.** Verified by a repro", "### `test/x.test.ts`", "", "- **G.** Text.");
+	expect(changelogVerified(root)).toEqual({ code: 0, messages: [] });
+});
+
+test("changelogVerified fails a fragment with a heading but no bullets", () => {
+	fragment("1-a.md");
+	expect(changelogVerified(root).messages).toEqual(["changelog.d/1-a.md: no bullet with a bold title"]);
+});
