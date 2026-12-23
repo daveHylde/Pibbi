@@ -1217,7 +1217,7 @@ test("the goal line stands from the opening of a wizard until it is done, with d
 	assert.deepEqual(s.screen(), [" Rotate the Brevo key  1/3"]);
 	await s.call("wizard_plan", { op: "status", id: "3", status: "skipped" });
 	assert.deepEqual(s.screen(), [" Rotate the Brevo key  1/2"]);
-	await s.call("wizard_plan", { op: "add", after: "2", step: step("2a") });
+	await s.call("wizard_plan", { op: "add", after: "2", step: step("2a", { added: "found while rotating" }) });
 	assert.deepEqual(s.screen(), [" Rotate the Brevo key  1/3"]);
 	for (const id of ["2", "2a"]) for (const status of ["running", "done"]) await s.call("wizard_plan", { op: "status", id, status });
 	await s.call("wizard_done", { outcome: "rotated" });
@@ -1252,15 +1252,16 @@ test("the todo extension loads after the wizard, so the goal line's place is tak
 });
 
 test("a withdrawn wizard keeps its goal line, and a long goal is cut before its progress is", async () => {
-	const s = await session({}, false);
+	const state = tmpDir("wizard-mail-");
+	const s = await session({ env: { XDG_STATE_HOME: state } }, false);
 	await s.call("wizard_start", { goal: "Move the DNS zone to the new registrar", question: "q7" });
 	await s.call("wizard_plan", { op: "set", steps: [step("1")] });
-	mkdirSync(join(s.agentDir, "herr-nilsson", "mail-ids"), { recursive: true });
-	writeFileSync(join(s.agentDir, "herr-nilsson", "mail-ids", "withdrawn"), "q7\therr-nilsson\tsuperseded\n");
+	mkdirSync(join(state, "herr-nilsson", "mail-ids"), { recursive: true });
+	writeFileSync(join(state, "herr-nilsson", "mail-ids", "withdrawn"), "q7\therr-nilsson\tsuperseded\n");
 	await assert.rejects(() => s.call("wizard_done", { outcome: "x" }), /withdrawn/);
 	assert.deepEqual(s.screen(), [" Move the DNS zone to the new registrar  0/1"]);
 	const [cut] = s.screen(20);
-	assert.equal(stripVTControlCharacters(cut), " Move the D...  0/1");
+	assert.equal(stripVTControlCharacters(cut), " Move the DN...  0/1");
 });
 
 test("a client that takes only text lines gets the goal line as text, and has it taken away", async () => {

@@ -3,7 +3,7 @@
  *
  * `wizard_start` (or `/wizard <goal>`) opens a wizard in this session: it makes the state directory (see plan.ts) and
  * registers the tools that work on it, `wizard_plan`, `wizard_run` and `wizard_done`, for the turn after this one. A session has one wizard at a
- * time. The user approves the plan on a card; until then {@link applyOp} lets no step start. From then on the steps
+ * time. Its goal and progress stand above the todos (goal-line.ts). The user approves the plan on a card; until then {@link applyOp} lets no step start. From then on the steps
  * show as Pi's own todos ({@link showTodos}); plan.json stays the truth, the todos follow it.
  *
  * Every question of the wizard itself is the normal `ask_user_question` card (ask.ts). What the user can do or answer in
@@ -44,6 +44,7 @@ import { ledgerDir, mailRoot } from "../nilsson-inbox.ts";
 import { idleSender } from "../send-when-idle.ts";
 import { record } from "./applied.ts";
 import { ask, askFix, askRun, isYes, STOP, visible, words, type Answer, type Ask } from "./ask.ts";
+import { goalLine } from "./goal-line.ts";
 import { applied, applyOp, checkLength, LIMITS, newPlan, readPlan, refusal, refuseMasterPassword, renderPlan, runningStep, slugify, STAGES, startedAt, stateDir, stillVerify, unansweredFailure, writePlan, type Plan, type PlanOp, type Step, type StepInput } from "./plan.ts";
 
 type Env = Record<string, string | undefined>;
@@ -365,16 +366,19 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	let ui: ExtensionContext["ui"] | undefined;
 	// Not Pi's queue: an interrupt would put the message in the input field.
 	const send = idleSender(pi);
+	const line = goalLine(() => open);
 
 	const attach = (dir: string, session: string) => {
 		open = dir;
 		writeFileSync(join(dir, "owner"), `${JSON.stringify({ pid: process.pid, started: startedAt(process.pid), session })}\n`);
 		if (!registered) registerTools();
 		registered = true;
+		line.draw();
 	};
 	const release = () => {
 		if (open) rmSync(join(open, "owner"), { force: true });
 		open = undefined;
+		line.draw();
 	};
 
 	const heed = (dir: string): Plan | undefined => {
@@ -408,6 +412,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	pi.on("session_start", async (_e, ctx) => {
 		if (!ctx.hasUI) return;
 		ui = ctx.ui;
+		line.place(ctx);
 		const session = ctx.sessionManager.getSessionId();
 		for (const dir of wizardDirs(env)) {
 			// this process's own: a reload
@@ -415,6 +420,8 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 			if (owner?.pid === process.pid && owner.session === session) return attach(dir, session);
 		}
 	});
+	// a text-only client is sent the line anew; the TUI's reads the plan each time it draws
+	pi.on("tool_execution_end", async () => line.draw());
 	// a crash leaves `owner` behind, whose process is gone
 	pi.on("session_shutdown", async (e) => {
 		if (e.reason !== "reload") release();
