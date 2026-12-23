@@ -1091,7 +1091,7 @@ test("dispatch.sh runs the retro in the background on new friction, and not whil
 	const o = org();
 	const state = o.decisions.replace(".decisions.json", ".retro.json");
 	o.run();
-	assert.deepEqual(retroCalls(o, "check"), [`check --state ${state}`]);
+	assert.deepEqual(retroCalls(o, "check"), [`check --state ${state} --checkout ${o.repo}`]);
 	assert.deepEqual(retroCalls(o, "measure"), [`measure --state ${state}`]);
 	fs.writeFileSync(path.join(o.T, "retro-verdict"), "run");
 	o.pause();

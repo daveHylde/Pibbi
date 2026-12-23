@@ -1552,13 +1552,19 @@ With herr-nilsson's dispatcher running, a retro also starts by itself
 (`scripts/retro-check.ts`). Each round it looks, without a model, for new
 friction in the usage stats: the same `bash` error twice (red tests, searches
 without matches, aborted commands and timeouts are none), or, looked at hourly,
-five failed gate rounds in one session. At most one run a day, and only with a free
-agent slot and no pause: Sonnet proposes a change, Opus challenges its cause, size
-and duplicates, at most two rounds, on the active profile's provider. An agreed
-suggestion reaches you as one yes or no card (`retro-card.md`); a yes makes a
-`ready-for-agent` issue in one of your repos under `~/repos`, which the
-dispatcher starts in its turn.
-A no returns only when two more sessions hit the problem.
+five failed gate rounds in one session. It also looks, at most hourly, for an open
+retro note not yet suggested: an issue labelled `needs-triage`, not
+`ready-for-agent`, starting `**Kind:**`, in one of your repos under `~/repos`.
+When GitHub cannot be asked, the retro works on friction alone. At most one run a
+day, and only with a free agent slot and no pause: Sonnet proposes a change from
+the friction and the notes, Opus challenges its cause, size and duplicates, at
+most two rounds, on the active profile's provider. An agreed suggestion reaches
+you as one yes or no card (`retro-card.md`), naming the note it comes from, if
+any. A yes makes a `ready-for-agent` issue in one of your repos under `~/repos`,
+which the dispatcher starts in its turn; for a note, the note itself becomes that
+issue, so there is no second copy. A refused friction suggestion returns only when
+two more sessions hit the problem; a note is suggested once, and stays open after
+a no.
 
 Seven days after a merged PR closed that issue, the script counts the suggestion's
 friction again, by the same rule, in the seven days before and after the merge, and

@@ -27,7 +27,7 @@ Where two instructions conflict, the newest applies; where they do not, both do,
 - **`progress: …`**: send no reply; note it for the next status.
 - **`withdraw q<n>: <reason>`**: do not answer it; drop its item from `waiting`, and `withdraw` what you passed on under the same id to another session.
 - **`done: …`**: tell the user in a few lines, unasked. Drop the item from `waiting`.
-- **`done: ask retro: …`** from the retro card (the dispatcher starts it for the automatic retro's suggestion; it mails `waiting:` first): nothing to do, a yes has already made the issue.
+- **`done: ask retro: …`** from the retro card (the dispatcher starts it for the automatic retro's suggestion; it mails `waiting:` first): nothing to do, a yes has already made the issue, or turned the retro note into it.
 - **`starting nothing new in <repo>: David has not approved its start list`** from the dispatcher: run `<herr-nilsson skill dir>/dispatch.sh --list` in the repo's checkout (it shows what would start), show the user that list and ask one card: approve it? The yes is the user's own, never yours: only after it, `dispatch.sh --approve` there records it; on a no, ask what should not start (`- hold-spec:`, or label it `on-hold`), then list again.
 - **A failed start** from the dispatcher (`could not start spec<n>-owner …`): it retries by itself; the same item failing twice → `incident:` to the user with its error.
 - **`merged #N`** for a PR you own: note it in the ledger. **`your turn #N`** for a PR no session owns: run `<merge-train skill dir>/ready-gate.sh <N>`. **`pulled #N`**: ask about it with the train's reason, your recommendation a ready-for-agent ticket that fixes it (Questions no session owns).

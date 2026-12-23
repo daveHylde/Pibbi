@@ -54,7 +54,7 @@
 #   - A session of another repo (`repo` in the sessions file) has its issue and spec PR read there and restarts in that
 #     repo's checkout under ~/repos (none: mailed, retried). New work of another repo is its own dispatcher's.
 #   - The automatic retro (scripts/retro-check.ts, state in <owner_repo>.retro.json beside the decisions file): each
-#     round asks it, without a model, what is due. `run` starts it in the background with a free agent slot and no
+#     round asks it, without a model, what is due (new friction or an open retro note). `run` starts it in the background with a free agent slot and no
 #     pause; `card` starts ask-retro-<repo> in a tab `ask retro` (retro-card.md) on the same terms. Before that it has
 #     the script measure each accepted change whose PR merged seven days ago (`measure`).
 # It is the only writer of the sessions file (schema: tingfinn/README.md, The board files), rewritten whole (a temp
@@ -565,7 +565,7 @@ list_ask() { # list_ask NAME TAB TITLE: a card session is listed at once, so its
 retro_step() { # retro_step RC: the automatic retro. Measuring and the check call no model; RC is the round's status
   local verdict prompt
   "$retro" measure --state "$retro_state" >/dev/null 2>"$state/$notify.retro-err" || say "retro measure: $(cat "$state/$notify.retro-err")"
-  verdict=$("$retro" check --state "$retro_state" 2>"$state/$notify.retro-err") || { say "retro check: $(cat "$state/$notify.retro-err")"; return 0; }
+  verdict=$("$retro" check --state "$retro_state" --checkout "$checkout" 2>"$state/$notify.retro-err") || { say "retro check: $(cat "$state/$notify.retro-err")"; return 0; }
   case $verdict in
     run)
       may_start || return 0
