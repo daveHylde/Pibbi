@@ -428,6 +428,34 @@ printf %s "$body" | ${real} "$@"
 		assert.match((await gitea.api("GET", `${p.at}/git/commits/${mergeCommit.oid}`)).commit.message, /Mine\./);
 	});
 
+	test("an issue Gitea refuses to close after the merge is said to be still open", async () => {
+		const p = await project("stays");
+		for (const title of ["spec", "ticket"]) p.forge("issue", "create", "--title", title, "--body", "");
+		await gitea.api("POST", `${p.at}/issues/1/dependencies`, { owner: "tester", repo: "stays", index: 2 });
+		await p.feature();
+		p.forge("pr", "edit", "3", "--body", "Closes #1");
+		const done = run(p.dir, ["pr", "merge", "3", "--squash"]);
+		assert.equal(done.status, 0, done.stderr);
+		assert.match(done.stderr, new RegExp(`merged, but still open: ${gitea.url}/tester/stays/issues/1 `));
+		assert.equal(p.json("issue", "view", "1", "--json", "state").state, "OPEN");
+	});
+
+	test("a PR into another branch than the default one closes no issue, and a URL on another host names none", async () => {
+		const p = await project("elsewhere");
+		p.forge("issue", "create", "--title", "kept", "--body", "");
+		await p.commit("base", "a", "main");
+		await p.commit("feat", "b", "base");
+		p.forge("pr", "create", "--head", "feat", "--base", "base", "--title", "x", "--body", "Closes #1\nCloses https://git.example.test/tester/elsewhere/issues/1");
+		assert.deepEqual(p.view(2, "closingIssuesReferences").closingIssuesReferences, []);
+		p.forge("pr", "edit", "2", "--base", "main");
+		assert.deepEqual(p.view(2, "closingIssuesReferences").closingIssuesReferences.map((i: any) => i.url), [`${gitea.url}/tester/elsewhere/issues/1`]);
+		p.forge("pr", "edit", "2", "--body", "Closes https://git.example.test/tester/elsewhere/issues/1");
+		assert.deepEqual(p.view(2, "closingIssuesReferences").closingIssuesReferences, []);
+		p.forge("pr", "edit", "2", "--base", "base", "--body", "Closes #1");
+		p.forge("pr", "merge", "2", "--squash");
+		assert.equal(p.json("issue", "view", "1", "--json", "state").state, "OPEN");
+	});
+
 	test("repo view, the reachability call and what is not covered", async () => {
 		const p = await project("about");
 		assert.deepEqual(p.json("repo", "view", "--json", "nameWithOwner,squashMergeAllowed,defaultBranchRef,url"), {
