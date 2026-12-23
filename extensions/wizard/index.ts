@@ -517,9 +517,11 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 	const recordApplies = async (dir: string, step: Step, ctx: ExtensionToolContext): Promise<string> => {
 		const what = applied(step.applies!);
 		try {
-			const r = await exec("gh", ["repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], { cwd: workDir(dir, ctx.cwd), timeout: 30000 });
-			if (r.code !== 0 || !r.stdout.trim()) throw new Error(`gh repo view failed: ${(r.stderr || r.stdout).trim()}`);
-			return `\nRecorded as applied: ${what} (${record(ledgerDir(env), r.stdout.trim(), step.applies!, basename(dir))})`;
+			const r = await exec("forge", ["repo", "view", "--json", "url", "-q", ".url"], { cwd: workDir(dir, ctx.cwd), timeout: 30000 });
+			if (r.code !== 0 || !r.stdout.trim()) throw new Error(`forge repo view failed: ${(r.stderr || r.stdout).trim()}`);
+			// `owner/name` on GitHub, `host/owner/name` elsewhere, as the board and the work order name a repository
+			const repo = r.stdout.trim().replace(/^https?:\/\/(github\.com\/)?/, "");
+			return `\nRecorded as applied: ${what} (${record(ledgerDir(env), repo, step.applies!, basename(dir))})`;
 		} catch (e) {
 			// a withdrawn wizard runs no done step again
 			const again = heed(dir)?.withdrawn ? "Have" : `Set step ${step.id} running, verify and set it done again, or have`;
@@ -657,7 +659,7 @@ export default function wizard(pi: ExtensionAPI, env: Env = process.env): void {
 				}
 				const done = op.op === "status" && op.status === "done" ? next.steps.find((s) => s.id === op.id && s.applies) : undefined;
 				const note = done ? await recordApplies(dir, done, ctx) : "";
-				// recording takes a while (gh): a hold saved meanwhile must not be overwritten
+				// recording takes a while (forge): a hold saved meanwhile must not be overwritten
 				const saved = done ? applyOp(heed(dir)!, op) : next;
 				writePlan(planFile, saved);
 				// a redraft's steps are all pending: what ran under one of their ids, then or in an earlier draft, was not them

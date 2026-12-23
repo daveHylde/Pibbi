@@ -19,7 +19,7 @@ const state = (pr: any): string => (pr.merged ? "MERGED" : pr.state.toUpperCase(
 const sleep = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const branchOf = (api: Api, repo: string, name: string): any => api.request("GET", `/repos/${repo}/branches/${name.split("/").map(encodeURIComponent).join("/")}`);
 export const tip = (api: Api, repo: string, name: string): string => branchOf(api, repo, name).commit.id;
-const pulls = (api: Api, repo: string, query = "state=all"): Iterable<any> => api.all(`/repos/${repo}/pulls?${query}`);
+export const pulls = (api: Api, repo: string, query = "state=all"): Iterable<any> => api.all(`/repos/${repo}/pulls?${query}`);
 
 function currentBranch(): string {
 	const name = spawnSync("git", ["symbolic-ref", "--short", "-q", "HEAD"], { encoding: "utf8" }).stdout.trim();
@@ -32,8 +32,10 @@ function find({ api, repo, args: [ref] }: Call): any {
 	const number = /^(?:#?|https?:\/\/.*\/pulls?\/)(\d+)$/.exec(ref ?? "")?.[1];
 	if (number) return api.request("GET", `/repos/${repo}/pulls/${number}`);
 	const name = ref ?? currentBranch();
-	// This repository's own branch: a fork's may have the same name.
-	const own = (pr: any) => branch(pr) === name && pr.head.repo?.full_name === pr.base.repo.full_name;
+	// This repository's own branch, as a fork's may have the same name; a fork's is `owner:branch`, as gh takes it.
+	const [, owner, head = name] = /^([^:]+):(.+)$/.exec(name) ?? [];
+	const own = (pr: any) =>
+		branch(pr) === head && (owner === undefined ? pr.head.repo?.full_name === pr.base.repo.full_name : lower(pr.head.repo?.owner.login ?? "") === lower(owner));
 	// The open ones first, so that all of them are read only when none is open.
 	for (const query of ["state=open", "state=all"]) for (const pr of pulls(api, repo, query)) if (own(pr)) return pr;
 	throw new Error(`no pull request found for branch "${name}"`);
