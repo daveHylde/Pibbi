@@ -2,7 +2,7 @@
  * In a pane that claimed a herr-nilsson-<repo> mailbox, the main session is refused question cards, waiting on a
  * subagent, and edit/write outside the herr-nilsson folder, and its bash commands are stopped after 30 seconds. Other
  * panes, and its own subagents, are untouched. The skill's background command form outlives the shell that started it. A command that moves the focus is refused in any
- * pane with a mailbox, its subagents too.
+ * session inside a herdr pane, mailbox or not, its subagents too.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -17,13 +17,13 @@ import { tmpDir } from "./sandbox.ts";
 const PANE = "w1:p1";
 
 /** A temp world: a mail root, an agent dir with its herr-nilsson folder, a repo as cwd, and the loaded guard. */
-function world({ claim = "herr-nilsson-x" as string | null, hasUI = true } = {}) {
+function world({ claim = "herr-nilsson-x" as string | null, hasUI = true, pane = PANE } = {}) {
 	const root = tmpDir("herr-nilsson-guard-");
 	const agent = path.join(root, "agent");
 	const own = path.join(agent, "herr-nilsson");
 	const repo = path.join(root, "repo");
 	for (const d of [own, repo]) fs.mkdirSync(d, { recursive: true });
-	const env = { HOME: os.homedir(), XDG_STATE_HOME: root, PI_CODING_AGENT_DIR: agent, HERDR_PANE_ID: PANE };
+	const env = { HOME: os.homedir(), XDG_STATE_HOME: root, PI_CODING_AGENT_DIR: agent, HERDR_PANE_ID: pane };
 	const box = (name: string) => path.join(mailRoot(env), name);
 	const claimAs = (name: string, pane = PANE) => {
 		fs.mkdirSync(box(name), { recursive: true });
@@ -232,18 +232,17 @@ const MENTIONS = [
 	"echo x > herdr; cat focus",
 ];
 
-test("a command that moves the focus is refused in any pane with a mailbox, its subagents too", async () => {
-	for (const claim of ["herr-nilsson-x", "spec12-owner"])
+test("a command that moves the focus is refused in any session inside a herdr pane, its subagents too", async () => {
+	for (const claim of ["herr-nilsson-x", "spec12-owner", null]) // none: a grill session, a user's own running a wizard
 		for (const hasUI of [true, false]) {
 			const w = world({ claim, hasUI });
 			for (const command of MOVES) assert.match(short(await w.refused("bash", { command })), /never move the user's focus.*name the tab/i, command);
 		}
 });
 
-test("a command that only mentions moving the focus passes, and a pane without a mailbox is not asked", async () => {
-	const w = world({ claim: "spec12-owner" });
+test("a command that only mentions moving the focus passes, and a session outside herdr is not asked", async () => {
+	const w = world({ claim: null });
 	for (const command of MENTIONS) assert.equal(await w.refused("bash", { command }), undefined, command);
-	const free = world({ claim: null });
-	free.claimAs("spec12-owner", "w1:p9"); // another pane's mailbox
-	assert.equal(await free.refused("bash", { command: "herdr tab focus w1:t2" }), undefined);
+	const outside = world({ claim: null, pane: "" });
+	assert.equal(await outside.refused("bash", { command: "herdr tab focus w1:t2" }), undefined);
 });

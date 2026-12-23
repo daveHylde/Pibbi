@@ -1183,6 +1183,8 @@ test("herr-nilsson, the implementation session and the wizard are told never to 
 test("herr-nilssons know their peers: the org chart path, the hello at start and what a peer is mailed (#480)", () => {
 	assert.match(HN("SKILL"), /The only message paths: user ↔ you ↔ sessions;.*plus herr-nilsson ↔ herr-nilsson \(Peers\)/);
 	assert.match(HN("SKILL"), /\*\*Peers\*\*.*Mail a peer only what changes its work: use of the shared machine, installs and restarts, open wizards, blockers\. No status, no acknowledgement\./);
+	// #459: the guard refuses in every herdr pane, not only one with a mailbox.
+	assert.match(HN("SKILL"), /In any herdr pane the guard refuses `herdr … focus` and `--focus`/);
 	// A moved pane leaves HERDR_PANE_ID stale, so the listing names the caller.
 	assert.match(HN("SKILL"), /\*\*Peers\*\*[^\n]*`<skill dir>\/peers\.sh list --as herr-nilsson-<repo>`/);
 	assert.match(HN("SKILL"), /Before a Pibbi update by hand.*peers\.sh wizards.*ask the peers on that machine.*holds it until/);
