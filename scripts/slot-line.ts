@@ -28,7 +28,7 @@ import { locked } from "./lock.ts";
 import { machine, startTime, storeDir } from "./slots.ts";
 import { admit } from "./spec-slots.ts";
 import type { Size } from "./heavy-size.ts";
-import { isSize, LONG_WAIT, runningJobs, used, walk } from "./room.ts";
+import { cost, isSize, LONG_WAIT, runningJobs, used, walk } from "./room.ts";
 import { inOrder, type Item, marksFile, orderWork, originRepo, readMarks, readWork } from "./work-order.ts";
 
 export type LineKind = "heavy" | "agent";
@@ -307,8 +307,9 @@ export function ask(question: Ask, env: Env = process.env, at: Date = new Date()
 }
 
 /**
- * `line wait`: says `go <slots>`, `wait <slots> <ahead>` or `save <slots> <ahead>` five times a second until the job of
- * `pid` holds a slot, when it marks it running, or the process ends. The line is asked when a job ended, came or started,
+ * `line wait`: says `go <slots>`, `wait <slots> <ahead>` or `save <slots> <ahead>` five times a second, each with a room
+ * followed by `<cores> <memoryGb>` of the job, of the room and of its part for S (`heavy` checks them again under its
+ * gate), until the job of `pid` holds a slot, when it marks it running, or the process ends. The line is asked when a job ended, came or started,
  * and once a second.
  */
 export async function waitForTurn(question: Omit<Ask, "kind" | "held">, env: Env = process.env): Promise<void> {
@@ -326,7 +327,10 @@ export async function waitForTurn(question: Omit<Ask, "kind" | "held">, env: Env
 			answer = ask({ kind: "heavy", ...question, held: jobs.length }, env);
 			[before, asked] = [state, Date.now()];
 		}
-		process.stdout.write(answer.next ? `go ${answer.slots}\n` : `${answer.save ? "save" : "wait"} ${answer.slots} ${answer.ahead}\n`);
+		const { room } = machine(env);
+		const takes = room && cost(question.size!, room);
+		const limits = room && takes ? ` ${takes.cores} ${takes.memoryGb} ${room.cores} ${room.memoryGb} ${room.small.cores} ${room.small.memoryGb}` : "";
+		process.stdout.write(`${answer.next ? `go ${answer.slots}` : `${answer.save ? "save" : "wait"} ${answer.slots} ${answer.ahead}`}${limits}\n`);
 		await new Promise((resolve) => setTimeout(resolve, 200));
 	}
 }
