@@ -100,7 +100,7 @@ function session(state = tmpDir("wizard-withdraw-"), gh: () => Promise<string> =
 		isIdle: () => !busy,
 		hasPendingMessages: () => false,
 		sessionManager: { getSessionId: () => "s1", getBranch: () => [] },
-		ui: { custom, notify: (m: string) => notes.push(m) },
+		ui: { custom, notify: (m: string) => notes.push(m), setWidget: () => {} },
 		executeTool: async (_name: string, args: any) => {
 			todoState = applyTaskMutation(todoState, args.action, args).state;
 			return { isError: false, result: { details: todoState } };

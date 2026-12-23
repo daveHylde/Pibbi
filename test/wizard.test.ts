@@ -1262,6 +1262,9 @@ test("a withdrawn wizard keeps its goal line, and a long goal is cut before its 
 	assert.deepEqual(s.screen(), [" Move the DNS zone to the new registrar  0/1"]);
 	const [cut] = s.screen(20);
 	assert.equal(stripVTControlCharacters(cut), " Move the DN...  0/1");
+	// a plan that cannot be read must not break the drawing of the screen
+	writeFileSync(join(s.root, "move-the-dns-zone-to-t", "plan.json"), "{");
+	assert.deepEqual(s.screen(), []);
 });
 
 test("a client that takes only text lines gets the goal line as text, and has it taken away", async () => {
