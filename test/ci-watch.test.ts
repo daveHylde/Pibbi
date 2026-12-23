@@ -48,6 +48,7 @@ checks() {
     fail) echo "some check failed" >&2; exit 1 ;;
     silent|pending) exit 8 ;;
     cancel) echo '[{"bucket":"pass"},{"bucket":"cancel"}]' ;;
+    named) [ -z "$2" ] || exit 1; echo '[{"bucket":"pass"},{"bucket":"fail"},{"bucket":"cancel"}]' ;;
     hang) pass "$LIMIT"; exit 124 ;;
     slow) [ "$LIMIT" -ge 1700 ] || { pass "$LIMIT"; exit 124; }; pass 1700; exit 0 ;;
     newer) HERDR_PANE_ID=$(cat "$FAKE/newerPane") LIMIT= bash "$SCRIPT" 7; echo "some check failed" >&2; exit 1 ;;
@@ -84,10 +85,14 @@ case "$1 $2" in
           hang) pass "$LIMIT"; exit 124 ;;
           *) echo "$n" ;;
         esac ;;
+      "run list --commit "*" --json databaseId,workflowName,status,conclusion,createdAt")
+        [ "$(read_or "$FAKE/latest" "")" != unreadable ] || { echo "gh: HTTP 502" >&2; exit 1; }
+        echo '[{"databaseId":1,"workflowName":"ci","status":"completed","conclusion":"cancelled","createdAt":"2026-12-20T09:00:00Z"}]' |
+          jq -c --arg c "$(read_or "$FAKE/latest" cancelled)" '. + [.[0] | .databaseId = 2 | .conclusion = $c | .createdAt = "2026-12-20T10:00:00Z"]' ;;
       *) echo "bad run list: $*" >&2; exit 1 ;;
     esac ;;
   "pr checks")
-    case "$*" in *--watch*) checks "$(next answers)" ;; *) checks "$(next snapshot)" ;; esac ;;
+    case "$*" in *--watch*) checks "$(next answers)" watch ;; *) checks "$(next snapshot)" ;; esac ;;
 esac
 `;
 
@@ -107,6 +112,8 @@ interface Opts {
 	newerPane?: string;
 	noTemp?: boolean;
 	noOwner?: boolean;
+	/** forge as on Gitea: red on a cancelled check, watched or not, with no error. */
+	gitea?: boolean;
 	files?: Record<string, string>;
 }
 
@@ -159,9 +166,18 @@ function run(answers: string, pane?: string, opts: Opts = {}) {
 	if (opts.noTemp) fs.writeFileSync(path.join(bin, "mktemp"), "#!/usr/bin/env bash\necho 'No space left on device' >&2; exit 1\n", { mode: 0o755 });
 	if (opts.noOwner) fs.mkdirSync(path.join(T, "ci-7.pid"));
 	for (const [f, text] of Object.entries(opts.files ?? {})) fs.writeFileSync(path.join(T, f), text);
+	let script = SCRIPT;
+	if (opts.gitea) {
+		const copy = path.join(T, "copy");
+		fs.cpSync(path.dirname(SKILLS), path.join(copy, "skills/pibbi"), { recursive: true });
+		fs.mkdirSync(path.join(copy, "scripts/bin"), { recursive: true });
+		const real = path.resolve(SKILLS, "../../../scripts/bin/forge");
+		fs.writeFileSync(path.join(copy, "scripts/bin/forge"), `#!/usr/bin/env bash\n[ "$1 $2" = "pr checks" ] || exec "${real}" "$@"\nout=$("${real}" "$@"); rc=$?; [ -z "$out" ] || echo "$out"\n[ $rc != 0 ] || ! grep -q cancel <<<"$out" || exit 1\nexit $rc\n`, { mode: 0o755 });
+		script = path.join(copy, "skills/pibbi/herr-nilsson/ci-watch.sh");
+	}
 	const env: NodeJS.ProcessEnv = { ...isolated(T, bin), FAKE: T, SCRIPT, GH_REST };
 	if (pane) env.HERDR_PANE_ID = pane;
-	const r = spawnSync("bash", [SCRIPT, "7"], { env, encoding: "utf8" });
+	const r = spawnSync("bash", [script, "7"], { env, encoding: "utf8" });
 	const mailRoot = path.join(T, "state", "herr-nilsson", "mail");
 	const box = (name: string) => {
 		const dir = path.join(mailRoot, name, "new");
@@ -432,6 +448,47 @@ test("ci-watch.sh is red when a check was cancelled, which forge does not count 
 	const r = run("ok", undefined, { snapshot: "cancel" });
 	assert.equal(r.exit, "1");
 	assert.match(r.err, /cancelled: check 1$/m);
+});
+
+test("ci-watch.sh judges a cancelled check only once no run is unfinished", () => {
+	const r = run("ok", undefined, { snapshot: "cancel ok", running: "1 0" });
+	assert.deepEqual([r.exit, r.err], ["0", ""]);
+});
+
+test("ci-watch.sh is green when a later run of its workflow replaced the cancelled one", () => {
+	const r = run("ok", undefined, { snapshot: "cancel", files: { latest: "success" } });
+	assert.deepEqual([r.exit, r.err], ["0", ""]);
+});
+
+test("ci-watch.sh on Gitea waits for the run that replaces a cancelled one", () => {
+	const r = run("cancel ok", undefined, { gitea: true, snapshot: "cancel cancel ok", running: "1 0" });
+	assert.deepEqual([r.exit, r.err], ["0", ""]);
+	const replaced = run("cancel", undefined, { gitea: true, snapshot: "cancel", files: { latest: "success" } });
+	assert.deepEqual([replaced.exit, replaced.err], ["0", ""]);
+});
+
+test("ci-watch.sh on Gitea looks on when the cancelled check was replaced before its table was read", () => {
+	const r = run("cancel ok", undefined, { gitea: true, snapshot: "ok" });
+	assert.deepEqual([r.exit, r.err], ["0", ""]);
+});
+
+test("ci-watch.sh on Gitea names a cancelled check nothing replaced, also one that shows up in the second look", () => {
+	for (const answers of ["cancel", "ok"]) {
+		const r = run(answers, "w1:p3", { gitea: true, snapshot: "cancel" });
+		assert.deepEqual([r.exit, r.box("ci-w1_p3")], ["1", ["ci #7: red (exit 1): cancelled: check 1"]]);
+	}
+});
+
+test("ci-watch.sh is not green while the latest run of a cancelled check cannot be read", () => {
+	const r = run("ok", undefined, { snapshot: "cancel", files: { latest: "unreadable" } });
+	assert.equal(r.exit, "124");
+	assert.match(r.err, /HTTP 502/);
+});
+
+test("ci-watch.sh names the failed and cancelled checks when forge gives no error", () => {
+	const r = run("named", "w1:p3", { snapshot: "named" });
+	assert.equal(r.exit, "1");
+	assert.deepEqual(r.box("ci-w1_p3"), ["ci #7: red (exit 1): failed: check 1, cancelled: check 2"]);
 });
 
 test("ci-watch.sh starts no further watch once the 30 minutes are up", () => {

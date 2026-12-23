@@ -1135,7 +1135,8 @@ board, so a user-owned repo, which has no issue fields, works too. The
 dispatcher tells each session it starts or restarts to read it first.
 `skills/pibbi/herr-nilsson/ci-watch.sh <pr>` waits for the checks of the PR's
 current head in the background (green only once every check and run on it has
-finished, red as soon as a check fails) and mails the pane that started it
+finished, red as soon as a check fails, and when one was cancelled and no later
+run of its workflow passed) and mails the pane that started it
 `ci #<pr>: green` or `ci #<pr>: red …`; a session this extension does not wake
 (a subagent, another harness) starts it with `HERDR_PANE_ID` unset and checks in
 with `ci-watch.sh --wait <pr>` in calls of at most 5 minutes (exit 3: no result
