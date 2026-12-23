@@ -2423,6 +2423,30 @@ test("execGroup with startSignal: a background child still holding fd 3 does not
 	expect(took < 5_000).toBe(true);
 });
 
+test("execGroup: aborting the signal kills the whole group, before and after the start signal", async () => {
+	const cases = [
+		["waiting in line", "sleep 30 & echo $!; wait", false],
+		["running", "echo >&3; sleep 30 & echo $!; wait", true],
+	] as const;
+	for (const [name, script, started] of cases) {
+		const cancel = new AbortController();
+		setTimeout(() => cancel.abort(), 500);
+		const r = await execGroup("bash", ["-c", script], { timeout: 30_000, startSignal: true, signal: cancel.signal });
+		expect({ name, aborted: r.aborted, killed: r.killed, started: r.started }).toEqual({ name, aborted: true, killed: false, started });
+		const pid = Number(r.stdout.trim());
+		expect(pid > 0).toBe(true);
+		expect({ name, gone: await gone(pid) }).toEqual({ name, gone: true });
+	}
+});
+
+test("execGroup: a signal already aborted runs nothing", async () => {
+	const ran = join(await tempDir("vg-abort-"), "ran");
+	const r = await execGroup("bash", ["-c", `touch '${ran}'`], { timeout: 30_000, signal: AbortSignal.abort() });
+	expect(r).toEqual({ code: 1, stdout: "", stderr: "", killed: false, aborted: true });
+	await sleep(200);
+	expect(existsSync(ran)).toBe(false);
+});
+
 test("a check that runs past its cap leaves the round not verified and launches no reviewer", async () => {
 	const h = await gateHost({ check: "sleep 999" });
 	await h.write("a.ts", "2\n");
