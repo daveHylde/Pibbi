@@ -106,16 +106,49 @@ func TestTmpCleanTreatsAFolderWithoutARecordByItsLastChange(t *testing.T) {
 	o.ahead = 23 * time.Hour
 	none := o.cached("pibbi", "tmp", "none00")
 	o.file(none+"/f", "x")
-	bad := o.cached("pibbi", "tmp", "bad000")
-	o.file(bad+"/.owner.json", "{")
 	o.run()
 	o.there(none, true)
 	o.ahead = 25 * time.Hour
 	out := o.run()
 	o.there(none, false)
-	o.there(bad, false)
 	if l := line(out, none); !strings.Contains(l, "unchanged for 25 h (limit 24 h)") {
 		t.Errorf("%q", out)
+	}
+}
+
+func TestTmpCleanKeepsAFolderWhoseRecordCannotBeRead(t *testing.T) {
+	o := newCleanOrg(t)
+	o.ahead = 30 * 24 * time.Hour
+	folders := map[string]string{}
+	for name, record := range map[string]string{"empty0": "", "broken": "{", "nopid0": `{"session":"s"}`} {
+		folders[name] = o.cached("pibbi", "tmp", name)
+		o.file(folders[name]+"/.owner.json", record)
+	}
+	// there, and not the user's to read
+	folders["shut00"] = o.folder("shut00", gone(t), "1")
+	if err := os.Chmod(folders["shut00"]+"/.owner.json", 0); err != nil {
+		t.Fatal(err)
+	}
+	// a link is not followed, so what it leads to is not this folder's record
+	folders["linked"] = o.folder("linked", gone(t), "1")
+	away := o.file(t.TempDir()+"/record", `{"session":"s","pid":1,"started":"0"}`)
+	if err := os.Remove(folders["linked"] + "/.owner.json"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(away, folders["linked"]+"/.owner.json"); err != nil {
+		t.Fatal(err)
+	}
+	o.run()
+	o.ahead += 30 * time.Hour
+	o.run()
+	for name, dir := range folders {
+		if name == "shut00" && os.Getuid() == 0 {
+			continue // root reads it
+		}
+		o.there(dir, true)
+		if l := line(o.run("-n"), dir); !strings.HasPrefix(l, "keep ") || !strings.Contains(l, "cannot be checked: its owner record") {
+			t.Errorf("%s: %q", name, l)
+		}
 	}
 }
 
