@@ -10,16 +10,17 @@ import inbox, { ledgerPath, mailRoot, mailboxesFor, roleReminder, waiting } from
 
 const MAIL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson/mail.sh");
 
-/** A state dir whose id counter is at 0. */
 function tmpState() {
-	const state = tmpDir("nilsson-inbox-");
-	fs.mkdirSync(path.join(state, "herr-nilsson/mail-ids"), { recursive: true });
-	fs.writeFileSync(path.join(state, "herr-nilsson/mail-ids/last"), "0\n");
-	return state;
+	return tmpDir("nilsson-inbox-");
 }
 
-/** Run mail.sh with XDG_STATE_HOME=state and the given pane. */
+/** Run mail.sh with XDG_STATE_HOME=state and the given pane; a state dir's first send counts its ids from 1. */
 function mail(state: string, args: string[], opts: { pane?: string; input?: string } = {}) {
+	const last = path.join(state, "herr-nilsson/mail-ids/last");
+	if (args[0] === "send" && !fs.existsSync(last)) {
+		fs.mkdirSync(path.dirname(last), { recursive: true });
+		fs.writeFileSync(last, "0\n");
+	}
 	return execFileSync("bash", [MAIL, ...args], {
 		// PIBBI_MAIL_FORWARDED: the mail stays here, so no real herdr machine is asked for the name.
 		env: { ...process.env, XDG_STATE_HOME: state, HERDR_PANE_ID: opts.pane ?? "", PIBBI_MAIL_FORWARDED: "1" },

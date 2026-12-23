@@ -410,7 +410,7 @@ test("every item of a mail gets its id, printed one per line and recorded", () =
 	const r = o.send(HN, "spec1-owner", "from herr-nilsson: decided q7: yes, because x\ninstruction: stop the deploy,\nbecause y\nask the user: A?\nor B?\n- urgent: instruction: go, because z\n");
 	assert.equal(r.status, 0, r.stderr);
 	assert.equal(r.stdout, "i1\nq2\ni3\n");
-	assert.equal(o.take("spec1-owner"), "from herr-nilsson: decided q7: yes, because x\ninstruction i1: stop the deploy,\nbecause y\nask the user q2: A?\nor B?\n- urgent: instruction i3: go, because z");
+	assert.equal(o.take("spec1-owner"), "from herr-nilsson: decided q7: yes, because x\ninstruction i1: stop the deploy,\nbecause y\nask the user q2: A?\nor B?\n- urgent: instruction i3: go, because z\n");
 	assert.equal(
 		o.issued(),
 		["i1\therr-nilsson-x\tspec1-owner\tinstruction", "q2\therr-nilsson-x\tspec1-owner\task the user", "i3\therr-nilsson-x\tspec1-owner\tinstruction", ""].join("\n"),

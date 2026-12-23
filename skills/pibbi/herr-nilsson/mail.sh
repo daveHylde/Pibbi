@@ -19,9 +19,12 @@
 # `decide:`, `stuck:`, `waiting:` and `ask the user:` get a question id (q<n>), `instruction:` an instruction id (i<n>),
 # from one counter per machine: the receiver reads `decide q17: …` and the sender gets `q17` on stdout. A mail naming an
 # id (`decided q17:`, `ask the user q17:`, `waiting q17:`, `withdraw q17:`) is sent as written. An instruction without
-# `because <reason>` is refused. From a herr-nilsson (his pane reads a herr-nilsson-<repo> mailbox) to a session, only
+# `because <reason>` is refused. herr-nilsson batches several items into one mail, each starting a line: each gets its
+# own id (printed one per line, in order) and needs its own reason, and one without refuses the whole mail. From a herr-nilsson (his pane reads a herr-nilsson-<repo> mailbox) to a session, only
 # `instruction:`, `decided`, `ask the user`, `user asks:` and `withdraw q<n>:` are sent; mail from code
 # (MAIL_FROM_CODE=1), to a herr-nilsson or to his own pane is not held to these.
+# Mail crosses machines, so their counters are apart: without `last`, a counter starts at a multiple of 1000 (100000 to
+# 999000) hashed from /etc/machine-id and the hostname (q417001), so two machines' ids differ in practice, not by proof.
 # Ids: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail-ids/ with `last` (the counter), `lock` and `issued`, one line
 # `<id>\t<sender>\t<receiver>\t<kind>` for each id delivered. A line is written before its mail is delivered, so a quick
 # answer finds it, and dropped again when delivery fails.
@@ -35,8 +38,9 @@
 # with another is left where it is. Also in mail-ids/: `passed`, lines as in `issued` for each later mail about a
 # question (each question a batch holds), and `withdrawn`, one line `<id>\t<who>\t<reason>`.
 #
-# Unread mail. `decide:`, `stuck:` and `waiting:` (with or without an id) are not sent while a mailbox the sender's pane
-# reads holds mail: it is printed on stdout and counts as delivered (exit 5); send again if the question still stands.
+# Unread mail. A mail with a `decide:`, `stuck:` or `waiting:` item (with or without an id) is not sent while a mailbox
+# the sender's pane reads holds mail: that is printed on stdout and counts as delivered (exit 5); send again if the
+# question still stands.
 # Mail from code (MAIL_FROM_CODE=1) is not held back.
 #
 # Mailbox: ${XDG_STATE_HOME:-~/.local/state}/herr-nilsson/mail/<name>/ with `pane` (the reader's pane ID) and
@@ -90,7 +94,7 @@ refuse() { echo "mail.sh: not sent: $1" >&2; exit 4; }
 
 ids="${root%/mail}/mail-ids"
 # A line that starts an item of a mail: herr-nilsson batches several into one. Matched with nocasematch.
-item='^(- )?((from [^:]+: *)?((urgent|incident): *)?)((decide|stuck|waiting|ask the user|decided|withdraw|instruction) [qi][0-9]+:|decided:|instruction:|user asks:|progress:)'
+item='^(- )?((from [^:]+: *)?((urgent|incident): *)?)((decide|stuck|waiting|ask the user|decided|withdraw|instruction) [qi][0-9]+:|(decide|stuck|waiting|ask the user|decided|instruction|user asks|progress):)'
 # The start of an item anywhere in a text.
 inline='(decided|(decide|stuck|waiting|ask the user|decided|withdraw|instruction) [qi][0-9]+|instruction|user asks):'
 
@@ -106,8 +110,14 @@ split_items() { # split_items TEXT: set items to TEXT's items, a preamble before
   done <<<"$1"
 }
 
+counter_start() { # this machine's counter before its first id
+  local hash
+  read -r hash _ < <({ cat /etc/machine-id 2>/dev/null; uname -n; } | cksum)
+  echo $(((hash % 900 + 100) * 1000))
+}
+
 may_withdraw() { # may_withdraw ID: refuse to withdraw an id never issued, or a question the sender neither asked nor passed on
-  # Ids are one counter per machine: forwarded mail was checked against the records of the machine it was sent from.
+  # Forwarded mail was checked against the records of the machine it was sent from, whose ids are not this one's.
   [ -z "${PIBBI_MAIL_FORWARDED:-}" ] || return 0
   # herr-nilsson also withdraws what was sent to him; anyone what has no recorded asker.
   NAMES=$(printf '%s\n' "$from" $mine) ID=$1 NILSSON=$nilsson awk -F'\t' '
@@ -276,38 +286,54 @@ case "$cmd" in
       ! grep -qxF "$to" <<<"$mine" && [[ ! $body =~ $nilssons ]]; then
       refuse "from herr-nilsson to a session go only instruction: <what>, because <reason> | decided q<n>: … | ask the user: … | user asks: … | withdraw q<n>: <reason> (each may start urgent: or incident:)"
     fi
-    [[ -n ${MAIL_FROM_CODE:-} || ! $body =~ ^(decide|stuck|waiting)(\ q[0-9]+)?: ]] || unread_first
-    prefix=""
-    if [[ $body =~ $asks ]]; then
-      prefix=q
-    elif [[ $body =~ ^instruction: ]]; then
-      [[ $body =~ $reason ]] || refuse "an instruction carries its reason: instruction: <what>, because <reason>"
-      prefix=i
-    fi
+    # Every item, the first and each later one that starts a line: what it is, and whether it gets an id.
+    split_items "$text"
+    heads=() prefixes=() held="" unreasoned=""
+    for i in "${!items[@]}"; do
+      part=${items[i]}
+      [[ $part =~ $item ]] || continue
+      heads[i]=${BASH_REMATCH[1]}${BASH_REMATCH[2]}
+      part=${part#"${heads[i]}"}
+      [[ ! $part =~ ^(decide|stuck|waiting)(\ q[0-9]+)?: ]] || held=1
+      if [[ $part =~ $asks ]]; then
+        prefixes[i]=q
+      elif [[ $part =~ ^instruction: ]]; then
+        [[ $part =~ $reason ]] || unreasoned=1
+        prefixes[i]=i
+      fi
+    done
+    [[ -n ${MAIL_FROM_CODE:-} || -z $held ]] || unread_first
+    [ -z "$unreasoned" ] || refuse "an instruction carries its reason: instruction: <what>, because <reason>"
     # The sender: the mailbox its pane reads (a ci-watch box is no one's name), else the name the mail starts with.
     from=${nilsson:-$(grep -v -m1 '^ci-' <<<"$mine")}
     [ -n "$from" ] || { [[ $head =~ ^from\ ([^:]+): ]] && from=${BASH_REMATCH[1]}; }
     check_withdrawn "$text" "$body"
     shopt -u nocasematch
-    id=""
-    if [ -n "$prefix" ]; then
+    made=() kinds=()
+    if [ ${#prefixes[@]} -gt 0 ]; then
       mkdir -p "$ids"
-      n=$({ flock 9 && n=$(($(cat "$ids/last" 2>/dev/null || echo 0) + 1)) && echo "$n" >"$ids/last" && echo "$n"; } 9>>"$ids/lock")
+      n=$({ flock 9 && n=$(cat "$ids/last" 2>/dev/null || counter_start) && echo $((n + ${#prefixes[@]})) >"$ids/last" && echo "$n"; } 9>>"$ids/lock")
       [ -n "$n" ] || { echo "mail.sh: not sent: cannot make an id in $ids" >&2; exit 1; }
-      id=$prefix$n
-      kind=${body%%:*}
-      text="$head$kind $id:${body#*:}"
+      for i in "${!prefixes[@]}"; do
+        id=${prefixes[i]}$((++n))
+        part=${items[i]#"${heads[i]}"}
+        made+=("$id")
+        kinds+=("${part%%:*}")
+        items[i]="${heads[i]}${part%%:*} $id:${part#*:}"
+      done
+      printf -v text '%s\n' "${items[@]}"
+      text=${text%$'\n'}
     fi
     shopt -s nocasematch
     recorded=()
-    if [ -n "$id" ]; then
-      record issued "$id"$'\t'"$from"$'\t'"$to"$'\t'"${kind,,}"
-    fi
+    for i in "${!made[@]}"; do
+      record issued "${made[i]}"$'\t'"$from"$'\t'"$to"$'\t'"${kinds[i],,}"
+    done
     split_items "$text"
     for part in "${items[@]}"; do
       [[ $part =~ $item ]] && part=${part#"${BASH_REMATCH[1]}${BASH_REMATCH[2]}"}
       [[ $part =~ ^(decide|stuck|waiting|ask\ the\ user)\ (q[0-9]+): ]] || continue
-      [ "${BASH_REMATCH[2],,}" = "$id" ] || record passed "${BASH_REMATCH[2],,}"$'\t'"$from"$'\t'"$to"$'\t'"${BASH_REMATCH[1],,}"
+      [[ " ${made[*]} " == *" ${BASH_REMATCH[2],,} "* ]] || record passed "${BASH_REMATCH[2],,}"$'\t'"$from"$'\t'"$to"$'\t'"${BASH_REMATCH[1],,}"
     done
     withdraw "$from" "$to" "$mine" "$text"
     shopt -u nocasematch
@@ -326,7 +352,7 @@ case "$cmd" in
       herdr agent prompt "$to" "$text" || exit $?
     fi
     trap - EXIT
-    [ -z "$id" ] || echo "$id"
+    [ ${#made[@]} -eq 0 ] || printf '%s\n' "${made[@]}"
     ;;
   take)
     [ $# -eq 1 ] || usage

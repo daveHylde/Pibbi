@@ -29,11 +29,13 @@ type send struct {
 
 var (
 	// A mail's kind: its first words, after its sender and urgency.
-	opening  = regexp.MustCompile(`(?i)^(?:from [^:\n]+: *)?(?:(?:urgent|incident): *)?`)
+	opening = regexp.MustCompile(`(?i)^(?:- )?(?:from [^:\n]+: *)?(?:(?:urgent|incident): *)?`)
+	// The start of an item (mail.sh's `item`): a batch holds several, each with
+	// its own id.
+	item     = regexp.MustCompile(`(?im)^(?:- )?(?:from [^:\n]+: *)?(?:(?:urgent|incident): *)?(?:(?:decide|stuck|waiting|ask the user|decided|withdraw|instruction) [qi]\d+:|(?:decide|stuck|waiting|ask the user|decided|instruction|user asks|progress):)`)
 	numbered = regexp.MustCompile(`(?i)^(?:decide|stuck|waiting|ask the user|instruction):`)
-	// A batch may hold the question on a later line.
-	asksFor = regexp.MustCompile(`(?im)^(?:- )?(?:from [^:\n]+: *)?(?:(?:urgent|incident): *)?(decide(?: (q\d+))?:(?s:.*))`)
-	takes   = regexp.MustCompile(`(?im)^(?:- )?(?:from [^:\n]+: *)?(?:(?:urgent|incident): *)?withdraw (q\d+):`)
+	asksFor  = regexp.MustCompile(`(?im)^(?:- )?(?:from [^:\n]+: *)?(?:(?:urgent|incident): *)?(decide(?: (q\d+))?:(?s:.*))`)
+	takes    = regexp.MustCompile(`(?im)^(?:- )?(?:from [^:\n]+: *)?(?:(?:urgent|incident): *)?withdraw (q\d+):`)
 	// An answer or withdrawal, of the question named or (decided:) of none.
 	closes  = regexp.MustCompile(`(?im)(?:^(?:- )?|\bfrom [^:\n]+: *)(?:(?:urgent|incident): *)?(?:(?:decided|ask the user|withdraw) (q\d+):|decided:)`)
 	printed = regexp.MustCompile(`(?m)^[qi]\d+$`)
@@ -51,18 +53,33 @@ func sends(cmd string) []send {
 				continue
 			}
 			to, text := words[i+1], strings.Join(words[i+2:], " ")
-			s := send{Numbered: mailSh && numbered.MatchString(opening.ReplaceAllString(text, ""))}
-			if m := asksFor.FindStringSubmatch(text); m != nil && (strings.HasPrefix(to, "herr-nilsson") || strings.Contains(to, "$")) {
-				s.Ask, s.ID = short(strings.TrimRight(m[1], "\n ")), strings.ToLower(m[2])
+			for _, part := range items(text) {
+				s := send{Numbered: mailSh && numbered.MatchString(opening.ReplaceAllString(part, ""))}
+				if m := asksFor.FindStringSubmatch(part); m != nil && (strings.HasPrefix(to, "herr-nilsson") || strings.Contains(to, "$")) {
+					s.Ask, s.ID = short(strings.TrimRight(m[1], "\n ")), strings.ToLower(m[2])
+				}
+				if m := takes.FindStringSubmatch(part); m != nil {
+					s.Withdraw = strings.ToLower(m[1])
+				}
+				out = append(out, s)
 			}
-			if m := takes.FindStringSubmatch(text); m != nil {
-				s.Withdraw = strings.ToLower(m[1])
-			}
-			out = append(out, s)
 			break
 		}
 	}
 	return out
+}
+
+// items splits a mail into its items, a preamble before the first one among
+// them.
+func items(text string) []string {
+	var out []string
+	from := 0
+	for _, at := range item.FindAllStringIndex(text, -1) {
+		if at[0] > from {
+			out, from = append(out, text[from:at[0]]), at[0]
+		}
+	}
+	return append(out, text[from:])
 }
 
 var heredoc = regexp.MustCompile(`^<<-?[ \t]*\\?["']?([A-Za-z_][A-Za-z0-9_]*)["']?`)

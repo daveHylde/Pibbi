@@ -121,7 +121,7 @@ const REREAD = "Compacted: re-read";
 const URGENT = /^(from [^:\n]+: )?(urgent|incident):/i;
 
 /** The start of an item in a mail (mail.sh's `item`): herr-nilsson batches several into one. */
-const ITEM = /^(?:- )?(?:from ([^:\n]+): *)?(?:(?:urgent|incident): *)?(?:(?:decide|stuck|waiting|ask the user|decided|withdraw|instruction) [qi]\d+:|decided:|instruction:|user asks:|progress:)/gim;
+const ITEM = /^(?:- )?(?:from ([^:\n]+): *)?(?:(?:urgent|incident): *)?(?:(?:decide|stuck|waiting|ask the user|decided|withdraw|instruction) [qi]\d+:|(?:decide|stuck|waiting|ask the user|decided|instruction|user asks|progress):)/gim;
 
 /** The withdrawals a mail holds, each with its sender and reason, and the whole mail when it says more. */
 function withdrawals(text: string) {
