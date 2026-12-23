@@ -7,7 +7,7 @@ import { applyOp, newPlan, readPlan, renderPlan, runningStep, slugify, stateDir,
 import { fakeStep } from "./fake-step.ts";
 import { tmpDir } from "./sandbox.ts";
 
-const step = (id: string, extra: object = {}) => ({ id, title: `Step ${id}`, actor: "agent" as const, why: `why ${id}`, verify: `verify ${id}`, risk: `risk ${id}`, ...extra });
+const step = (id: string, extra: object = {}) => ({ id, title: `Step ${id}`, actor: "agent" as const, intro: `intro ${id}`, clicks: [`click ${id}`], verify: `verify ${id}`, ...extra });
 const drafted = (): Plan => applyOp(newPlan("Retire wg0"), { op: "set", steps: [step("1", { actor: "you" }), step("2"), step("3")] });
 
 test("a slug is the goal in lowercase words, and the state dir is under the overridable root", () => {
@@ -18,10 +18,11 @@ test("a slug is the goal in lowercase words, and the state dir is under the over
 });
 
 test("no step drives the password manager or asks for its master password; saying why not is fine", () => {
-	const step = (over: Partial<StepInput>): StepInput => ({ id: "9", title: "T", actor: "you", why: "w", verify: "v", risk: "r", ...over });
+	const step = (over: Partial<StepInput>): StepInput => ({ id: "9", title: "T", actor: "you", intro: "w", clicks: ["c"], verify: "v", ...over });
 	assert.throws(() => applyOp(newPlan("g"), { op: "set", steps: [step({ title: "Type the KeePass master password" })] }), /refused: step 9's title contains "master password"/);
 	assert.throws(() => applyOp(drafted(), { op: "add", after: "1", step: step({ added: "a", verify: "keepassxc-cli ls db" }) }), /refused: step 9's verify/);
-	assert.equal(applyOp(newPlan("g"), { op: "set", steps: [step({ risk: "none: keepassxc-cli is never run" })] }).steps.length, 1);
+	assert.equal(applyOp(newPlan("g"), { op: "set", steps: [step({ title: "T", verify: "v" })] }).steps.length, 1);
+	for (const over of [{ intro: "Unlock your keepassxc-cli" }, { clicks: ["Type the master password"] }]) assert.throws(() => applyOp(newPlan("g"), { op: "set", steps: [step(over)] }), /refused: step 9's (intro|click 1)/);
 });
 
 test("set drafts every step as pending; the plan round-trips through its file", () => {
@@ -38,7 +39,7 @@ test("the plan tool rejects invalid writes and leaves the plan as it was", () =>
 	bad({ op: "set", steps: [] }, /at least one step/);
 	bad({ op: "set", steps: [step("1"), step("1")] }, /duplicate step id "1"/);
 	bad({ op: "set", steps: [step("1", { actor: "robot" })] }, /actor must be you or agent/);
-	bad({ op: "set", steps: [step("1", { why: " " })] }, /why is required/);
+	bad({ op: "set", steps: [step("1", { verify: " " })] }, /verify is required/);
 	bad({ op: "set", steps: [step("1", { status: "done" })] }, /pending/);
 	bad({ op: "set", steps: [step("1")] }, /has run something/, applyOp(drafted(), { op: "status", id: "1", status: "running" }));
 	bad({ op: "status", id: "9", status: "done" }, /no step "9"/, drafted());
@@ -106,21 +107,6 @@ test("a step added later carries its reason and sits after the step it follows",
 	assert.throws(() => applyOp(drafted(), { op: "add", after: "1", step: step("2", { added: "x" }) }), /duplicate step id "2"/);
 });
 
-test("render: a redraft of a withdrawn wizard shows every step and that it awaits approval", () => {
-	const held = applyOp(applyOp(applyOp(drafted(), { op: "question", question: "q1" }), { op: "withdraw", by: "hn", reason: "changed" }), { op: "set", steps: [step("1", { actor: "you" }), step("2")] });
-	assert.equal(
-		renderPlan(held, true),
-		[
-			"Goal: Retire wg0",
-			"DRAFT: waiting for your approval. Nothing runs before it.",
-			"",
-			"· 1  Step 1  [you]",
-			"· 2  Step 2  [agent]",
-			"",
-		].join("\n"),
-	);
-});
-
 test("a withdrawn wizard is held until its redraft is approved or carries a new question id", () => {
 	const held = applyOp(applyOp(drafted(), { op: "question", question: "q1" }), { op: "withdraw", by: "hn", reason: "changed" });
 	const redraft = (plan: Plan) => applyOp(plan, { op: "set", steps: [step("1")] });
@@ -135,7 +121,7 @@ test("a withdrawn wizard is held until its redraft is approved or carries a new 
 	assert.throws(() => applyOp(held, { op: "approve" }), /withdrawn/);
 });
 
-test("render: progress, markers and the current step's why, verify and risk", () => {
+test("render: progress, markers and the current step's verify", () => {
 	let plan = drafted();
 	assert.throws(() => applyOp(plan, { op: "status", id: "1", status: "done" }), /step 1 is not running/);
 	plan = applyOp(plan, { op: "status", id: "1", status: "running" });
@@ -152,9 +138,7 @@ test("render: progress, markers and the current step's why, verify and risk", ()
 			"· 3  Step 3  [agent]",
 			"",
 			"Step 2: Step 2",
-			"  why:    why 2",
 			"  verify: verify 2",
-			"  risk:   risk 2",
 			"",
 		].join("\n"),
 	);
@@ -168,11 +152,11 @@ test("render: the next pending step is current when none runs; failed, skipped a
 	assert.match(text, /✘ 1  Step 1  \[you\]/);
 	assert.match(text, /· 1a  Step 1a  \[agent\]  \(added: 1 failed\)/);
 	assert.match(text, /– 2  Step 2/);
-	assert.match(text, /Step 1a: Step 1a\n {2}why: {4}why 1a/);
+	assert.match(text, /Step 1a: Step 1a\n {2}verify: verify 1a/);
 	plan = applyOp(plan, { op: "fix", after: "1", step: step("1b", { added: "1 failed" }) });
 	const run = (p: Plan, id: string) => applyOp(applyOp(p, { op: "status", id, status: "running" }), { op: "status", id, status: "done" });
 	const finished = ["1b", "1", "1a", "3"].reduce(run, plan);
-	assert.doesNotMatch(renderPlan(finished), /why:/);
+	assert.doesNotMatch(renderPlan(finished), /verify:/);
 	assert.match(renderPlan(finished), /Progress: 4\/5/);
 });
 

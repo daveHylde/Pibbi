@@ -52,7 +52,7 @@ const theme = new Proxy({}, { get: () => (...args: string[]) => args.at(-1) }) a
 
 type Card = { render(width: number): string[]; handleInput(key: string): void };
 
-const step = (id: string, more: object = {}) => ({ id, title: `Step ${id}`, actor: "agent", why: "w", verify: "v", risk: "r", ...more });
+const step = (id: string, more: object = {}) => ({ id, title: `Step ${id}`, actor: "agent", intro: `We need step ${id}.`, ...((more as { actor?: string }).actor === "you" ? { clicks: ["Do it"] } : {}), verify: "v", ...more });
 
 /** A session in pane w1:p1 reading mailbox spec1-owner, with the wizard, the inbox and the card; busy until `idle()`. */
 function session(state = tmpDir("wizard-withdraw-"), gh: () => Promise<string> = async () => "o/r") {
@@ -129,7 +129,7 @@ function session(state = tmpDir("wizard-withdraw-"), gh: () => Promise<string> =
 		await until(() => cards > before);
 		return { done, press: (...keys: string[]) => keys.forEach((k) => card!.handleInput(k)), shown: () => card!.render(100).join("\n") };
 	};
-	/** Calls `name` and takes the card's first option: Yes. */
+	/** Calls `name` and takes the card's first option: Go or Done. */
 	const yes = async (name: string, params: object) => {
 		const asked = await asking(name, params);
 		asked.press(DOWN, ENTER);
