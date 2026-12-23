@@ -11,6 +11,7 @@ const test = inParts(3); // also run by ci-watch.part*.test.ts
 // herr-nilsson's ci-watch.sh against a fake gh on PATH, fake sleep, date and timeout, a temp exit-file dir and a temp mail root.
 const SKILLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../skills/pibbi/herr-nilsson");
 const SCRIPT = path.join(SKILLS, "ci-watch.sh");
+const GH_REST = path.join(path.dirname(fileURLToPath(import.meta.url)), "gh-rest.sh");
 
 // What gh 2.108.0 writes on stderr after `gh pr view` of an open PR when it detects an agent (cli/cli's
 // pkg/cmd/event/shared/hint.go).
@@ -30,6 +31,7 @@ const HINT = `hint: if you need to wait for this pull request to be reviewed, me
  * the fake clock, cut off at the limit the fake timeout set.
  */
 const GH = `#!/bin/bash
+. "$GH_REST"
 read_or() { if [ -f "$1" ]; then echo "$(<"$1")"; else echo "$2"; fi; }
 next() {
   local n lines
@@ -45,6 +47,7 @@ checks() {
     none) pass "$(cat "$FAKE/noneTakes")"; echo "no checks reported on the 'x' branch" >&2; exit 1 ;;
     fail) echo "some check failed" >&2; exit 1 ;;
     silent|pending) exit 8 ;;
+    cancel) echo '[{"bucket":"pass"},{"bucket":"cancel"}]' ;;
     hang) pass "$LIMIT"; exit 124 ;;
     slow) [ "$LIMIT" -ge 1700 ] || { pass "$LIMIT"; exit 124; }; pass 1700; exit 0 ;;
     newer) HERDR_PANE_ID=$(cat "$FAKE/newerPane") LIMIT= bash "$SCRIPT" 7; echo "some check failed" >&2; exit 1 ;;
@@ -156,7 +159,7 @@ function run(answers: string, pane?: string, opts: Opts = {}) {
 	if (opts.noTemp) fs.writeFileSync(path.join(bin, "mktemp"), "#!/usr/bin/env bash\necho 'No space left on device' >&2; exit 1\n", { mode: 0o755 });
 	if (opts.noOwner) fs.mkdirSync(path.join(T, "ci-7.pid"));
 	for (const [f, text] of Object.entries(opts.files ?? {})) fs.writeFileSync(path.join(T, f), text);
-	const env: NodeJS.ProcessEnv = { ...isolated(T, bin), FAKE: T, SCRIPT };
+	const env: NodeJS.ProcessEnv = { ...isolated(T, bin), FAKE: T, SCRIPT, GH_REST };
 	if (pane) env.HERDR_PANE_ID = pane;
 	const r = spawnSync("bash", [SCRIPT, "7"], { env, encoding: "utf8" });
 	const mailRoot = path.join(T, "state", "herr-nilsson", "mail");
@@ -192,7 +195,7 @@ function isolated(T: string, bin: string): NodeJS.ProcessEnv {
 function checkIn(files: Record<string, string>, secs?: string) {
 	const { T, bin, slept, elapsed } = fakes("ci-watch-wait-");
 	for (const [f, text] of Object.entries({ hint: "", seen: "abc123\n", tip: "abc123\n", ...files })) fs.writeFileSync(path.join(T, f), text);
-	const r = spawnSync("bash", [SCRIPT, "--wait", "7", ...(secs ? [secs] : [])], { env: { ...isolated(T, bin), FAKE: T }, encoding: "utf8" });
+	const r = spawnSync("bash", [SCRIPT, "--wait", "7", ...(secs ? [secs] : [])], { env: { ...isolated(T, bin), FAKE: T, GH_REST }, encoding: "utf8" });
 	return { status: r.status, out: r.stdout, errOut: r.stderr, slept: slept(), elapsed: elapsed() };
 }
 
@@ -423,6 +426,12 @@ test("ci-watch.sh says the checks had not settled when timeout kills the watch a
 	const r = run("hang", "w1:p3");
 	assert.deepEqual([r.exit, r.calls, r.err, r.elapsed], ["124", 1, `${LATE}\n`, 1800]);
 	assert.deepEqual(r.box("ci-w1_p3"), [`ci #7: red (exit 124): ${LATE}`]);
+});
+
+test("ci-watch.sh is red when a check was cancelled, which forge does not count as failed", () => {
+	const r = run("ok", undefined, { snapshot: "cancel" });
+	assert.equal(r.exit, "1");
+	assert.match(r.err, /cancelled: check 1$/m);
 });
 
 test("ci-watch.sh starts no further watch once the 30 minutes are up", () => {

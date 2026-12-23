@@ -159,10 +159,11 @@ A failing line → [`FAILURES.md`](FAILURES.md#merge-gate), then check again. Ea
 1. **Merge.**
 
    ```bash
-   forge pr merge <n> --squash --match-head-commit <headRefOid>
+   message=$(forge pr squash-message <n>) && [ -n "$message" ] &&
+   forge pr merge <n> --squash --match-head-commit <headRefOid> --subject "${message%%$'\n'*}" --body-file - <<<"${message#*$'\n\n'}"
    ```
 
-   Squash disallowed (`forge repo view --json squashMergeAllowed`) → the allowed method. A refusal means a push landed after the gate: back to step 9. No `--delete-branch`: it checks out `<default>` in the main checkout. Done when `state` is `MERGED`.
+   A message that cannot be read or is empty → stop and report it: the default quotes the commits, and a `[skip ci]` in one skips CI on `<default>`. Squash disallowed (`forge repo view --json squashMergeAllowed`) → the allowed method, without the message. A refusal means a push landed after the gate: back to step 9. No `--delete-branch`: it checks out `<default>` in the main checkout. Done when `state` is `MERGED`.
 
 2. **Issues.** Every `closingIssuesReferences` issue is closed; close any the merge left open with `forge issue close <N> --comment "Fixed by <merge commit URL>"`. Other referenced issues close only if fully resolved, else get a progress comment. A post-deploy issue stays open, merge commit filled in.
 3. **Main checkout** (first in `git worktree list`). Clean and on `<default>` → `git -C <main checkout> pull --ff-only`; else leave it and say so.

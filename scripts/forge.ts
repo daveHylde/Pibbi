@@ -1,11 +1,12 @@
 /**
  * `forge`: what `gh` does, on the forge the repository lives on (docs/adr/0005). The repo argument, else the git remote,
  * picks it: GitHub → `gh` with the arguments, input, output and exit code untouched, but for the named thread commands
- * `gh` does not have (lib/forge-threads.ts); a host with a tea login → Gitea
+ * `gh` does not have (lib/forge-threads.ts) and the repeated reads answered over REST (lib/forge-rest.ts); a host with a tea login → Gitea
  * (lib/forge-gitea.ts). Run as `forge` in a session (extensions/forge-path.ts), by the path of scripts/bin/forge outside.
  */
 import { spawn, spawnSync } from "node:child_process";
 import { commandOf, read, runGitea } from "./lib/forge-gitea.ts";
+import { runGitHubRest } from "./lib/forge-rest.ts";
 import { isThreadCommand, runGitHubThreads } from "./lib/forge-threads.ts";
 
 /** Where a repository is: the host, and as much of its path as was said. */
@@ -75,10 +76,11 @@ function hostnames(address: Address): string[] {
 const isGitHub = (hostname: string) => /^((www|api|ssh|gist)\.)?github\.com$/i.test(hostname);
 
 function gh(args: string[]): void {
-	const child = spawn("gh", args, { stdio: "inherit" });
 	const signals = ["SIGHUP", "SIGINT", "SIGTERM"] as const;
 	const forward = (signal: NodeJS.Signals) => child.kill(signal);
+	// Before gh starts: a signal without a handler ends forge at once and would leave gh running.
 	for (const signal of signals) process.on(signal, forward);
+	const child = spawn("gh", args, { stdio: "inherit" });
 	child.on("error", (error: NodeJS.ErrnoException) => {
 		console.error(error.code === "ENOENT" ? "forge: gh is not installed: https://cli.github.com" : `forge: ${error.message}`);
 		process.exitCode = 1;
@@ -91,8 +93,9 @@ function gh(args: string[]): void {
 }
 
 function github(args: string[]): void {
-	if (!isThreadCommand(args)) return gh(args);
 	try {
+		if (runGitHubRest(args)) return;
+		if (!isThreadCommand(args)) return gh(args);
 		runGitHubThreads(args);
 	} catch (error) {
 		console.error(`forge: ${(error as Error).message}`);
