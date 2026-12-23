@@ -345,12 +345,12 @@ const records = (s: { state: string }) => {
 };
 
 /** A wizard whose first step, which applies #7 to prod, is running. */
-async function applying(gh?: () => Promise<string>) {
+async function applying(gh?: () => Promise<string>, first: object = step("1", { applies: [{ issue: 7, stage: "prod" }] })) {
 	const s = session(undefined, gh);
 	fs.mkdirSync(ledger(s), { recursive: true });
 	writeFileSync(path.join(ledger(s), "o_r.decisions.json"), "{}\n");
 	await s.call("wizard_start", { goal: "Goal", question: "q17" });
-	await s.call("wizard_plan", { op: "set", steps: [step("1", { applies: [{ issue: 7, stage: "prod" }] }), step("2")] });
+	await s.call("wizard_plan", { op: "set", steps: [first, step("2")] });
 	await s.yes("wizard_plan", { op: "approve" });
 	await status(s, "1", "running");
 	return s;
@@ -427,6 +427,55 @@ test("an apply that cannot be recorded while the wizard is withdrawn is left to 
 	assert.match(said, /NOT RECORDED as applied: #7 prod[^\n]*applied add --issue <n> --stage <stage>/);
 	assert.doesNotMatch(said, /Set step 1 running/);
 	s.stop();
+});
+
+const risky = step("1", { applies: [{ issue: 7, stage: "prod" }], risky: true, target: "t", undo: "no" });
+
+test("a risky apply whose Start card is withdrawn never ran: no verify, no done, no record", async () => {
+	const s = await applying(undefined, risky);
+	// it passes on the old state too
+	await verify(s);
+	const asked = await s.asking("wizard_run", { id: "1", command: "touch ran" });
+	s.withdraw();
+	const refused = (e: Error) => REFUSED.test(e.message) && !STILL.test(e.message);
+	await assert.rejects(asked.done, /was withdrawn/);
+	await assert.rejects(() => verify(s), refused);
+	await assert.rejects(() => status(s, "1", "done"), refused);
+	assert.equal(s.plan().steps[0].status, "running");
+	assert.ok(!existsSync(path.join(s.state, "ran")));
+	assert.deepEqual(records(s), []);
+	s.stop();
+	const next = session(s.state);
+	const said = await next.call("wizard_start", { resume: "goal" });
+	assert.match(said, REFUSED);
+	assert.doesNotMatch(said, STILL);
+	next.stop();
+});
+
+test("the mail that withdraws an apply the user declined to start offers no verify", async () => {
+	const s = await applying(undefined, risky);
+	const asked = await s.asking("wizard_run", { id: "1", command: "touch ran" });
+	asked.press(DOWN, DOWN, ENTER);
+	await asked.done;
+	s.withdraw();
+	await s.idle();
+	const [mail] = s.sent.filter((m) => m.includes("withdraw q17"));
+	assert.match(mail, /is withdrawn/);
+	assert.doesNotMatch(mail, STILL);
+	s.stop();
+});
+
+test("a risky apply that ran is verified and recorded by the session that resumes its withdrawn wizard", async () => {
+	const s = await applying(undefined, risky);
+	await s.yes("wizard_run", { id: "1", command: "true" });
+	s.withdraw();
+	s.stop();
+	const next = session(s.state);
+	assert.match(await next.call("wizard_start", { resume: "goal" }), STILL);
+	assert.match(await verify(next), /exit 0/);
+	assert.match(await status(next, "1", "done"), /Recorded as applied: #7 prod/);
+	assert.equal(records(next).length, 1);
+	next.stop();
 });
 
 test("a running step that applies nothing gets no verify once the wizard is withdrawn", async () => {
