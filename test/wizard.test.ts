@@ -1299,6 +1299,35 @@ test("a draft saved by an earlier version goes on when resumed, and its risky st
 	assert.match(shown, /This changes production: the prod zone\./);
 });
 
+test("a step that applies to prod asks before each run but a verify, a step of the user's too, on one card with the command", async () => {
+	const s = await running({}, [step("1", { actor: "you", applies: [{ issue: 7, stage: "prod" }] }), step("2")]);
+	const shown: string[] = [];
+	const ran = join(s.wdir, "ran");
+	const run = async (params: object, reply: Reply) => (await s.call("wizard_run", { id: "1", ...params }, s.ctx((card) => (shown.push(card.question), reply)))).content[0].text as string;
+	await s.set("1", "running");
+	assert.match(await run({ command: `touch ${ran}` }, { said: "no" }), /^Nothing ran/);
+	assert.ok(!existsSync(ran));
+	assert.deepEqual(shown, [`We need step 1.\n\n1. Do it\n\nThis changes production: Step 1.\n\ntouch ${ran}`]);
+	assert.match(await run({ command: "true", verify: true }, { said: "no" }), /^exit 0/);
+	assert.equal(shown.length, 1, "its verify asks nothing");
+	assert.match(await run({ command: `touch ${ran}` }, "Go"), /^exit 0/);
+	assert.equal(shown.length, 2);
+});
+
+test("a saved agent step for prod with neither risky nor signoff asks too once resumed", async () => {
+	const w = await crashed([...ran("1")]);
+	const saved = readPlan(w.file)!;
+	Object.assign(saved.steps[0], { applies: [{ issue: 7, stage: "prod" }] });
+	writePlan(w.file, saved);
+	const a = await w.resume();
+	let shown = "";
+	const run = async (verify: boolean) => (await a.call("wizard_run", { id: "1", command: "true", verify }, a.ctx((card) => ((shown = card.question), { said: "no" })))).content[0].text as string;
+	assert.match(await run(true), /^exit 0/);
+	assert.equal(shown, "");
+	assert.match(await run(false), /^Nothing ran/);
+	assert.match(shown, /This changes production: Step 1\.\n\ntrue$/);
+});
+
 test("a wizard a live session runs, or whose last command still runs, is not resumed", async () => {
 	const w = await crashed(ran("1"));
 	const before = readFileSync(w.file, "utf8");
