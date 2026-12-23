@@ -17,6 +17,7 @@ type ifDqblk struct {
 	ihardlimit, isoftlimit, curinodes uint64
 	btime, itime                      uint64
 	valid                             uint32
+	_                                 uint32 // the kernel pads to 72 bytes, Go on 32-bit ARM does not
 }
 
 // getUserQuota is QCMD(Q_GETQUOTA, USRQUOTA).
@@ -27,7 +28,7 @@ var quotactlFd = func(fd uintptr, cmd uint32, uid int, q *ifDqblk) error {
 	if _, _, errno := unix.Syscall6(unix.SYS_QUOTACTL_FD, fd, uintptr(cmd), uintptr(uid), uintptr(unsafe.Pointer(q)), 0, 0); errno != 0 {
 		return errno
 	}
-	return nil
+	return nil // coverage-ignore: needs a file system with a user quota
 }
 
 func init() { userQuota = linuxQuota }

@@ -156,7 +156,7 @@ type Upcoming struct {
 	What     string  `json:"what"`
 	WaitsFor string  `json:"waits_for"`
 	After    []After `json:"after,omitempty"` // what it waits on; the first is its parent on the board
-	Gate     string  `json:"gate,omitempty"`  // what it waits on from the user (a window, a slot)
+	Gate     string  `json:"gate,omitempty"`  // what no after covers: from the user (a window, a slot), or, beside an after, anything else
 	// Waits is After as written, once the board has taken the waits that are over off After.
 	Waits []After `json:"-"`
 	Lane  string  `json:"lane,omitempty"` // the chain it belongs to

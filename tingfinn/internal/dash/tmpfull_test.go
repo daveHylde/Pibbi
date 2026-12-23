@@ -251,6 +251,18 @@ func TestTmpCountsTheUserQuotaWhenItIsFuller(t *testing.T) {
 	}
 }
 
+func TestTmpGroupAgeIsItsOldestWhateverTheListingOrder(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	got := tmpList("/faked/tmp", now, func(_ string, each func(string, time.Time)) error {
+		each("run-1111", now.Add(-time.Minute))
+		each("run-2222", now.Add(-3*time.Hour))
+		return nil
+	})
+	if want := "largest groups of names: run-* ×2 (oldest 3 h)"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 // The real readers, on a small directory of the test's own.
 func TestTheRealTmpReaders(t *testing.T) {
 	m := New(nil, "o/r", "", "")

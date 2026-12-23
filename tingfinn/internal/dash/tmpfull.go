@@ -41,14 +41,14 @@ type quotaUse struct{ inodes, inodeLimit, space, spaceLimit uint64 }
 
 // userQuota reads the user's quota on dir's file system. Only Linux is read
 // (quota_linux.go).
-var userQuota = func(string) quotaUse {
+var userQuota = func(string) quotaUse { // coverage-ignore: replaced on Linux, where the tests run
 	return quotaUse{} // coverage-ignore: replaced on Linux, where the tests run
 } // coverage-ignore: closes the default above
 
 // statFS reads dir's file system. It cannot be read where no file of this
 // package replaces it (tmpfs_unix.go: Linux and macOS), so nothing is shown or
 // mailed there.
-var statFS = func(string) (fsUse, error) {
+var statFS = func(string) (fsUse, error) { // coverage-ignore: replaced on Linux, where the tests run
 	return fsUse{}, errors.ErrUnsupported // coverage-ignore: replaced on Linux, where the tests run
 } // coverage-ignore: closes the default above
 

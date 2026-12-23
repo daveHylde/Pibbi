@@ -485,7 +485,7 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
       "since": "2026-12-18T09:00:00Z", "pr": 43, "mail": "spec7-owner 2026-12-18 schema question" }
   ],
   "upcoming": [
-    { "issue": 52, "also": [53], "short": "Stripe keys", "what": "wizard: stripe keys", "waits_for": "#7 merged",
+    { "issue": 52, "also": [53], "short": "Stripe keys", "what": "wizard: stripe keys",
       "after": [ { "issue": 7, "on": "merge" } ], "gate": "your billing window", "lane": "payments" },
     { "what": "wizard: mail DNS", "waits_for": "the registrar's support" }
   ],
@@ -547,8 +547,9 @@ keep their changes, and keeps every field it does not change, ones tingfinn does
     that `issue`, else a root line for it, `▶` the waiting row about that issue (its `issue`, else as `waiting` below
     says; with you now, or `○` not ready for you), `○` the kid with that `issue` (its state and PR). An item whose first `after` is none of these joins the groups below. Its note says
     `on merge`/`on apply`, its gate, its `lane` where its parent's differs and its other `after`s.
-  - `gate`: what it waits on from you (a window, a slot). An item with a `gate` and no `after` on the board is one of
-    your slots, marked `◷` with the gate as its note.
+  - `gate`: what it waits on that no `after` covers: from you (a window, a slot) or, on an item with an `after`,
+    anything else that must also happen. An item with a `gate` and no `after` on the board is marked `◷` (`your slot`
+    in the legend) with the gate as its note, whatever it waits on.
   - `lane`: the chain it belongs to (`linode root`).
   - Any other item is marked `·` with `← waits_for` (else its `after`s) as its note: the text list.
 - `kids` (sessions file) and `adopted` (decisions file) list the live sessions, in one shape; the board shows the
