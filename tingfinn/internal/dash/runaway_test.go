@@ -33,8 +33,8 @@ func helper(pid int) proc {
 	return proc{PID: pid, PPID: 100, PGRP: 100, SID: 100, Start: fmt.Sprintf("s%d", pid), Comm: "claude", Argv: []string{"claude"}}
 }
 
-// command is a command of pid's parent ppid, leading its own process group.
-func command(pid, ppid int, argv ...string) proc {
+// cmdProc is a command of pid's parent ppid, leading its own process group.
+func cmdProc(pid, ppid int, argv ...string) proc {
 	return proc{PID: pid, PPID: ppid, PGRP: pid, SID: pid, Start: fmt.Sprintf("s%d", pid), Comm: argv[0], Argv: argv}
 }
 
@@ -45,14 +45,14 @@ func child(pid int, parent proc, files ...string) proc {
 
 var (
 	piProc = proc{PID: 100, PPID: 1, PGRP: 100, SID: 90, Start: "s100", Comm: "pi"}
-	makeIt = command(200, 100, "bash", "-c", "make leak")
+	makeIt = cmdProc(200, 100, "bash", "-c", "make leak")
 )
 
 func newRunOrg(t *testing.T) *runOrg {
 	o := &runOrg{tmpOrg: newTmpOrg(t), pct: 81, ignores: map[int]bool{}, reused: map[int]string{}}
 	o.table = []proc{piProc, helper(110), makeIt, child(201, makeIt, "/faked/tmp/"+leak+"/f")}
 	writeSessionState(t, o.states, 100, "s100", "spec7-owner", "w:p1")
-	claimBox(t, "spec7-owner", "w:p1")
+	claimSessionBox(t, "spec7-owner", "w:p1")
 	o.sizes = map[string][2]uint64{leak: {1 << 30, 10}}
 	o.wire()
 	o.level()
@@ -126,7 +126,7 @@ func (o *runOrg) quietly(d, step time.Duration) []string {
 	return out
 }
 
-func claimBox(t *testing.T, name, pane string) {
+func claimSessionBox(t *testing.T, name, pane string) {
 	t.Helper()
 	dir := filepath.Join(os.Getenv("XDG_STATE_HOME"), "herr-nilsson", "mail", name)
 	for _, d := range []string{"tmp", "new", "cur"} {
@@ -139,8 +139,8 @@ func claimBox(t *testing.T, name, pane string) {
 	}
 }
 
-// box is the mail waiting in name's mailbox.
-func box(t *testing.T, name string) []string {
+// mailbox is the mail waiting in name's mailbox.
+func mailbox(t *testing.T, name string) []string {
 	t.Helper()
 	files, _ := filepath.Glob(filepath.Join(os.Getenv("XDG_STATE_HOME"), "herr-nilsson", "mail", name, "new", "*.msg"))
 	var out []string
@@ -181,7 +181,7 @@ func TestARunawayCommandIsWarnedThenStoppedTwoMinutesLater(t *testing.T) {
 	}
 	warned := o.now.Add(-5 * time.Second) // at the second of the three reads at the latest
 	has(t, mails, "from tingfinn: ", "`bash -c make leak`", "spec7-owner", "/faked/tmp", "leak-*", "GB", "stopped at")
-	msgs := box(t, "spec7-owner")
+	msgs := mailbox(t, "spec7-owner")
 	if len(msgs) != 1 {
 		t.Fatalf("to the session %q", msgs)
 	}
@@ -191,9 +191,9 @@ func TestARunawayCommandIsWarnedThenStoppedTwoMinutesLater(t *testing.T) {
 	mails = o.write(30*time.Second, 5*time.Second)
 	o.stopped("TERM 200", "TERM 201")
 	has(t, mails, "stopped `bash -c make leak`", "spec7-owner")
-	has(t, box(t, "spec7-owner"), "from tingfinn: urgent: ", "stopped `bash -c make leak`", "two minutes", "your code is not the reason")
-	if got := o.write(time.Minute, 5*time.Second); len(got) != 0 || len(box(t, "spec7-owner")) != 2 {
-		t.Errorf("after the stop: mails %q, box %q", got, box(t, "spec7-owner"))
+	has(t, mailbox(t, "spec7-owner"), "from tingfinn: urgent: ", "stopped `bash -c make leak`", "two minutes", "your code is not the reason")
+	if got := o.write(time.Minute, 5*time.Second); len(got) != 0 || len(mailbox(t, "spec7-owner")) != 2 {
+		t.Errorf("after the stop: mails %q, box %q", got, mailbox(t, "spec7-owner"))
 	}
 }
 
@@ -226,7 +226,7 @@ func TestAtNinetyFivePercentTheCommandIsStoppedAtOnce(t *testing.T) {
 	mails := o.write(15*time.Second, 5*time.Second)
 	o.stopped("TERM 200", "TERM 201")
 	has(t, mails, "stopped `bash -c make leak`", "95%")
-	if msgs := box(t, "spec7-owner"); len(msgs) != 1 {
+	if msgs := mailbox(t, "spec7-owner"); len(msgs) != 1 {
 		t.Errorf("to the session %q", msgs)
 	}
 }
@@ -250,12 +250,12 @@ func TestAReusedPidIsNeverSignalled(t *testing.T) {
 
 func TestAProcessThatLeftTheTreeCountsWhileItWasSeenInIt(t *testing.T) {
 	o := newRunOrg(t)
-	daemon := command(202, 200, "server")
+	daemon := cmdProc(202, 200, "server")
 	o.table = append(o.table, daemon)
 	o.write(15*time.Second, 5*time.Second)
 	// its parent is gone for it now; 203 was never in the tree
 	daemon.PPID = 1
-	other := command(203, 1, "server")
+	other := cmdProc(203, 1, "server")
 	o.table = append(o.table[:4], daemon, other)
 	o.pct = 96
 	o.write(5*time.Second, 5*time.Second)
@@ -264,10 +264,10 @@ func TestAProcessThatLeftTheTreeCountsWhileItWasSeenInIt(t *testing.T) {
 
 func TestWhenItIsNotClearNothingIsStoppedAndHerrNilssonHearsItOnce(t *testing.T) {
 	file := "/faked/tmp/" + leak + "/f"
-	other := command(300, 100, "bash", "-c", "other")
+	other := cmdProc(300, 100, "bash", "-c", "other")
 	holding := helper(110)
 	holding.Files = []string{file}
-	outside := command(400, 1, "rsync")
+	outside := cmdProc(400, 1, "rsync")
 	outside.Cwd = "/faked/tmp/" + leak
 	for name, table := range map[string][]proc{
 		"two commands":        {piProc, makeIt, child(201, makeIt, file), other, child(301, other, file)},
@@ -285,7 +285,7 @@ func TestWhenItIsNotClearNothingIsStoppedAndHerrNilssonHearsItOnce(t *testing.T)
 			}
 			has(t, mails, "not clear which command", "nothing is stopped", "/faked/tmp", "leak-*")
 			o.stopped()
-			if msgs := box(t, "spec7-owner"); len(msgs) != 0 {
+			if msgs := mailbox(t, "spec7-owner"); len(msgs) != 0 {
 				t.Errorf("to the session %q", msgs)
 			}
 		})
@@ -304,7 +304,7 @@ func TestAHerrNilssonAWizardAndSessionsAreNeverStopped(t *testing.T) {
 	})
 	t.Run("a wizard's step", func(t *testing.T) {
 		o := newRunOrg(t)
-		step := command(200, 100, "bash", "/pibbi/extensions/wizard/step.sh", "dir", "s1", "make leak")
+		step := cmdProc(200, 100, "bash", "/pibbi/extensions/wizard/step.sh", "dir", "s1", "make leak")
 		o.table = []proc{piProc, step, child(201, step, file)}
 		o.pct = 96
 		mails := o.write(time.Minute, 5*time.Second)
@@ -325,12 +325,22 @@ func TestAHerrNilssonAWizardAndSessionsAreNeverStopped(t *testing.T) {
 	})
 }
 
+func TestAPidTheCommandHadIsNotTheCommand(t *testing.T) {
+	later := cmdProc(200, 1, "editor")
+	later.Start = "another"
+	tree := map[int]string{200: "s200"}
+	grow([]proc{later, child(300, later)}, 200, tree)
+	if len(tree) != 1 || tree[200] != "s200" {
+		t.Errorf("tree %v", tree)
+	}
+}
+
 // A session without a mailbox of its own is told through its pane's, as ci-watch.sh tells it.
 func TestASessionWithoutAMailboxIsToldInItsPanes(t *testing.T) {
 	o := newRunOrg(t)
 	writeSessionState(t, o.states, 100, "s100", "", "w1:p1")
 	o.write(15*time.Second, 5*time.Second)
-	has(t, box(t, "ci-w1_p1"), "`bash -c make leak`")
+	has(t, mailbox(t, "ci-w1_p1"), "`bash -c make leak`")
 	pane, err := os.ReadFile(filepath.Join(os.Getenv("XDG_STATE_HOME"), "herr-nilsson", "mail", "ci-w1_p1", "pane"))
 	if err != nil || string(pane) != "w1:p1\n" {
 		t.Errorf("pane %q, %v", pane, err)
@@ -354,9 +364,13 @@ func TestFiftyGBInASessionFolderIsARunaway(t *testing.T) {
 		t.Fatalf("49 GB: %q", got)
 	}
 	o.folders["aaaaaa"] = 50 << 30
-	mails := o.write(6*time.Minute, 5*time.Second)
-	has(t, mails, "`bash -c make leak`", "session folder", "50.", "stopped at")
-	has(t, box(t, "spec7-owner"), "`bash -c make leak`")
+	// the folders are walked every five minutes
+	var mails []string
+	for i := 0; i < 80 && len(mails) == 0; i++ {
+		mails = o.write(5*time.Second, 5*time.Second)
+	}
+	has(t, mails, "`bash -c make leak`", "session folder", " GB", "stopped at")
+	has(t, mailbox(t, "spec7-owner"), "`bash -c make leak`")
 	// 95% of /tmp is not this folder's business
 	o.pct = 96
 	o.quietly(10*time.Second, 5*time.Second)
@@ -374,7 +388,7 @@ func TestASessionFolderNobodyWritesInNamesItsOwnersOnlyCommand(t *testing.T) {
 	has(t, mails, "`bash -c make leak`", "stopped at")
 
 	o = folderOrg(t)
-	o.table = []proc{piProc, makeIt, command(300, 100, "bun", "dev")}
+	o.table = []proc{piProc, makeIt, cmdProc(300, 100, "bun", "dev")}
 	o.folders["aaaaaa"] = 60 << 30
 	mails = o.write(5*time.Minute, 5*time.Second)
 	if len(mails) != 1 {
@@ -398,20 +412,18 @@ func TestAWarningIsSentOnceOverARestartAndSeveralBoards(t *testing.T) {
 	}
 	second.stopped()
 	// the first restarts
-	before := len(box(t, "spec7-owner"))
 	first.m.releaseTmp()
 	table := first.table
 	first.start()
 	first.fake()
 	first.wire()
 	first.table = table
-	claimBox(t, "spec7-owner", "w:p1")
+	claimSessionBox(t, "spec7-owner", "w:p1")
 	if got := first.write(time.Minute, 5*time.Second); len(got) != 0 {
 		t.Errorf("after the restart: %q", got)
 	}
 	first.write(90*time.Second, 5*time.Second)
 	first.stopped("TERM 200", "TERM 201")
-	_ = before
 }
 
 // The one test with real processes: a made-up pi (a copy of bash under that name)

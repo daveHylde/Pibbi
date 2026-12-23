@@ -62,6 +62,12 @@ func (o *tmpOrg) fake() {
 	}
 	o.m.measureTmp = func(dir string, want func(string) bool) ([]entryUse, error) {
 		var out []entryUse
+		if filepath.Dir(dir) == o.root { // one session folder: what is in it is one file, f
+			if b, ok := o.folders[filepath.Base(dir)]; ok && (want == nil || want("f")) {
+				out = append(out, entryUse{name: "f", bytes: b, files: 1, mod: o.now})
+			}
+			return out, nil
+		}
 		if dir != "/faked/tmp" {
 			for name, b := range o.folders {
 				if want == nil || want(name) {
@@ -70,7 +76,9 @@ func (o *tmpOrg) fake() {
 			}
 			return out, nil
 		}
-		o.listed++
+		if want == nil {
+			o.listed++ // a listing for a mail; the runaway watch looks at held entries
+		}
 		for name, age := range o.names {
 			if want == nil || want(name) {
 				size, ok := o.sizes[name]

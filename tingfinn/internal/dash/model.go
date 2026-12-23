@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -88,6 +89,14 @@ type Model struct {
 	folders                              folderSizes
 	tmpLock                              *os.File
 	leader                               bool // this board acts for the machine
+	// The runaway watch (runaway.go): what it keeps, and how it stops a command.
+	runs  runaways
+	spots map[string]*spot
+	// a look at the temp directory, or at the session folders, is under way
+	lookingTmp, lookingFolders bool
+	started                    func(pid int) string
+	kill                       func(pid int, sig syscall.Signal) error
+	sleep                      func(time.Duration)
 	// ReadyGate is the merge-train skill's ready-gate.sh, which e runs; "" = none.
 	ReadyGate string
 	// SlotsScript is Pibbi's scripts/slots.ts; "" = no slots card and no order.
@@ -105,7 +114,7 @@ type Model struct {
 func New(c *gh.Client, repo, decisions, kids string) *Model {
 	h := nilsson.Herdr{Run: nilsson.ExecHerdr}
 	return &Model{c: c, Forge: c, repo: repo, herdr: h, readSessions: (&sessions.Reader{Herdr: h, Shell: sessions.Shell}).Read, ov: ovState{decisions: decisions, sessions: kids}, w: 80, h: 24, cur: -1, field: newField(),
-		Remind: DefaultRemind, now: time.Now, slots: Slots, askJudge: askHaiku, statTmp: statFS, measureTmp: measureDir, procs: userProcs}
+		Remind: DefaultRemind, now: time.Now, slots: Slots, askJudge: askHaiku, statTmp: statFS, measureTmp: measureDir, procs: userProcs, started: startedAt, kill: syscall.Kill, sleep: time.Sleep}
 }
 
 // applyMsg runs on the UI goroutine: background loads report through it.

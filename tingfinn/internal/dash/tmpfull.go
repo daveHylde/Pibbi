@@ -88,11 +88,13 @@ type tmpFull struct {
 	inodes, space int
 	// the shares of the user's quota
 	qinodes, qspace int
-	failed          bool   // it could not be read
-	list            string // what fills it, until the mail that was due has it
-	readAt          time.Time
-	reading, read   bool
-	listing         bool
+	failed          bool // it could not be read
+	// what is used of it
+	usedBytes, usedFiles uint64
+	list                 string // what fills it, until the mail that was due has it
+	readAt               time.Time
+	reading, read        bool
+	listing              bool
 	// diskFree is the free bytes of the session folders' disk; diskRead whether
 	// they are known.
 	diskFree uint64
@@ -190,6 +192,7 @@ func (m *Model) tmpCmd() tea.Cmd {
 		if err == nil {
 			t.inodes, t.space = u.shares()
 			t.qinodes, t.qspace = u.quota.shares()
+			t.usedBytes, t.usedFiles = (u.blocks-u.bfree)*u.bsize+u.quota.space, u.files-u.ffree+u.quota.inodes
 		}
 		t.failed = err != nil || u.files == 0 && u.blocks == 0
 		if root != "" {
@@ -213,7 +216,7 @@ func (m *Model) tmpCmd() tea.Cmd {
 			if !m.leader {
 				return nil
 			}
-			return tea.Batch(m.listCmd(), m.foldersCmd())
+			return tea.Batch(m.listCmd(), m.foldersCmd(), m.runawayCmd())
 		})
 	}
 }

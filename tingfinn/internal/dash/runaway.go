@@ -1,0 +1,651 @@
+package dash
+
+// A runaway command fills the temp directory (tmpWarn and still growing) or one
+// session folder (folderLimit): its session is warned, and two minutes later it
+// is stopped if the space still grows, or at once at tmpRed of the temp
+// directory. Only the command and what it started is stopped, and only when it
+// is clear which one it is; else herr-nilsson is told.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/daveHylde/Pibbi/tingfinn/internal/nilsson"
+)
+
+const (
+	folderLimit = 50 << 30        // a session folder's bytes from which it is a runaway's
+	warnFor     = 2 * time.Minute // between the warning and the stop
+	killGrace   = 5 * time.Second // between SIGTERM and SIGKILL
+
+	// The space grows when it gained growBytes or growFiles within growWindow;
+	// an entry is being filled when it gained entryBytes or entryFiles since the
+	// last look. A command not found for unclearFor of growth is unclear.
+	growWindow = 30 * time.Second
+	growBytes  = 10 << 20
+	growFiles  = 200
+	entryBytes = 1 << 20
+	entryFiles = 20
+	unclearFor = 30 * time.Second
+
+	wizardStep = "extensions/wizard/step.sh"
+)
+
+// amount is what a place or an entry holds at one time.
+type amount struct {
+	at           time.Time
+	bytes, files uint64
+}
+
+// grewBy reports whether a holds that much more than b.
+func (a amount) grewBy(b amount, bytes, files uint64) bool {
+	return a.bytes >= b.bytes+bytes || a.files >= b.files+files
+}
+
+// spot is what was seen of one place that is over its limit: the temp directory
+// (key "") or a session folder (its name).
+type spot struct {
+	samples      []amount
+	growingSince time.Time // zero = not growing
+	quietSince   time.Time
+	entries      map[string]amount // the held entries at the last look
+	lookedAt     time.Time
+}
+
+// growing adds a and reports whether the place grew within growWindow.
+func (s *spot) growing(a amount) bool {
+	s.samples = append(s.samples, a)
+	for len(s.samples) > 2 && !s.samples[1].at.After(a.at.Add(-growWindow)) {
+		s.samples = s.samples[1:]
+	}
+	grows := len(s.samples) > 1 && a.grewBy(s.samples[0], growBytes, growFiles)
+	switch {
+	case !grows:
+		s.growingSince = time.Time{}
+		if s.quietSince.IsZero() {
+			s.quietSince = a.at
+		}
+	default:
+		s.quietSince = time.Time{}
+		if s.growingSince.IsZero() {
+			s.growingSince = a.at
+		}
+	}
+	return grows
+}
+
+// warning is a command that was told it will be stopped.
+type warning struct {
+	Cmd          string         `json:"cmd"`
+	PID          int            `json:"pid"`
+	Session      int            `json:"session"`
+	SessionStart string         `json:"sessionStart"`
+	At           time.Time      `json:"at"`
+	Tree         map[int]string `json:"tree"` // its processes, seen so far, with their start times
+}
+
+// runaways is what the leading board keeps, on disk too, so that each mail is
+// sent once: by place, the warnings, when herr-nilsson heard that nothing could
+// be stopped, and when a command was stopped.
+type runaways struct {
+	Warned  map[string]*warning  `json:"warned"`
+	Told    map[string]time.Time `json:"told"`
+	Stopped map[string]time.Time `json:"stopped"`
+}
+
+// fillPlace is one place over its limit, as read now.
+type fillPlace struct {
+	key, dir string
+	now      amount
+	full     bool // at tmpRed: stopped at once
+	entries  []entryUse
+}
+
+// look is what one round of the watch read.
+type look struct {
+	table  []proc
+	set    sessionSet
+	places []fillPlace
+}
+
+func (m *Model) loadRunaways() {
+	if m.runs.Warned != nil {
+		return
+	}
+	if m.tmpState != "" {
+		if b, err := os.ReadFile(filepath.Join(m.tmpState, "runaway.json")); err == nil {
+			json.Unmarshal(b, &m.runs)
+		}
+	}
+	if m.runs.Warned == nil {
+		m.runs.Warned = map[string]*warning{}
+	}
+	if m.runs.Told == nil {
+		m.runs.Told = map[string]time.Time{}
+	}
+	if m.runs.Stopped == nil {
+		m.runs.Stopped = map[string]time.Time{}
+	}
+}
+
+func (m *Model) saveRunaways() {
+	if m.tmpState == "" {
+		return
+	}
+	b, err := json.Marshal(m.runs)
+	f := filepath.Join(m.tmpState, "runaway.json")
+	if err == nil {
+		err = os.WriteFile(f+".tmp", b, 0o600)
+	}
+	if err == nil {
+		err = os.Rename(f+".tmp", f)
+	}
+	if err != nil {
+		m.setStatus("runaway file: "+oneLine(err.Error()), true)
+	}
+}
+
+// runawayCmd looks at the places over their limit: the temp directory, and on
+// its own, as a walk of a folder that large takes its time, the session folders.
+func (m *Model) runawayCmd() tea.Cmd {
+	m.loadRunaways()
+	return tea.Batch(m.tmpLookCmd(), m.folderLookCmd())
+}
+
+// tmpLookCmd reads the processes and the entries they hold, when the temp
+// directory is nearly full.
+func (m *Model) tmpLookCmd() tea.Cmd {
+	if m.lookingTmp {
+		return nil
+	}
+	t := m.tmp
+	if t.failed || t.pct() < tmpWarn {
+		m.forget(nil, false)
+		return nil
+	}
+	m.lookingTmp = true
+	pl := fillPlace{dir: m.TmpDir, now: amount{m.now(), t.usedBytes, t.usedFiles}, full: t.pct() >= tmpRed}
+	root, states, measure, procs := m.sessionRoot, m.sessionStates, m.measureTmp, m.procs
+	return func() tea.Msg {
+		l := look{table: procs(), set: readSessionSet(states, root)}
+		held := map[string]bool{}
+		for _, p := range l.table {
+			for _, name := range p.holds(pl.dir) {
+				held[name] = true
+			}
+		}
+		pl.entries, _ = measure(pl.dir, func(name string) bool { return held[name] })
+		l.places = []fillPlace{pl}
+		return applyMsg(func(m *Model) tea.Cmd {
+			m.lookingTmp = false
+			return m.judgeRunaways(l, false)
+		})
+	}
+}
+
+// folderLookCmd walks the session folders that were last seen at folderLimit.
+func (m *Model) folderLookCmd() tea.Cmd {
+	if m.lookingFolders {
+		return nil
+	}
+	var folders []string
+	for _, e := range m.folders.entries {
+		if e.bytes >= folderLimit {
+			folders = append(folders, e.name)
+		}
+	}
+	for key := range m.runs.Warned {
+		if key != "" && !slices.Contains(folders, key) {
+			folders = append(folders, key)
+		}
+	}
+	if len(folders) == 0 {
+		m.forget(nil, true)
+		return nil
+	}
+	m.lookingFolders = true
+	now, root, states, measure, procs := m.now(), m.sessionRoot, m.sessionStates, m.measureTmp, m.procs
+	return func() tea.Msg {
+		l := look{table: procs(), set: readSessionSet(states, root)}
+		for _, name := range folders {
+			pl := fillPlace{key: name, dir: filepath.Join(root, name), now: amount{at: now}}
+			pl.entries, _ = measure(pl.dir, nil)
+			for _, e := range pl.entries {
+				pl.now.bytes += e.bytes
+				pl.now.files += e.files
+			}
+			if pl.now.bytes >= folderLimit {
+				l.places = append(l.places, pl)
+			}
+		}
+		return applyMsg(func(m *Model) tea.Cmd {
+			m.lookingFolders = false
+			return m.judgeRunaways(l, true)
+		})
+	}
+}
+
+// forget drops what was kept of the places, session folders or the temp
+// directory, that are not over their limit.
+func (m *Model) forget(places []fillPlace, folders bool) {
+	gone := func(key string) bool {
+		return (key != "") == folders && !slices.ContainsFunc(places, func(p fillPlace) bool { return p.key == key })
+	}
+	before := len(m.runs.Warned) + len(m.runs.Told)
+	maps.DeleteFunc(m.spots, func(k string, _ *spot) bool { return gone(k) })
+	maps.DeleteFunc(m.runs.Warned, func(k string, _ *warning) bool { return gone(k) })
+	maps.DeleteFunc(m.runs.Told, func(k string, _ time.Time) bool { return gone(k) })
+	if before != len(m.runs.Warned)+len(m.runs.Told) {
+		m.saveRunaways()
+	}
+}
+
+// judgeRunaways warns, stops or tells herr-nilsson of what l shows.
+func (m *Model) judgeRunaways(l look, folders bool) tea.Cmd {
+	m.forget(l.places, folders)
+	if m.spots == nil {
+		m.spots = map[string]*spot{}
+	}
+	all := byPID(l.table)
+	var cmds []tea.Cmd
+	for _, pl := range l.places {
+		s := m.spots[pl.key]
+		if s == nil {
+			s = &spot{}
+			m.spots[pl.key] = s
+		}
+		cmds = append(cmds, m.judgePlace(pl, s, l, all))
+	}
+	m.saveRunaways()
+	return tea.Batch(cmds...)
+}
+
+// holding is who fills a place.
+type holding struct {
+	commands map[int]proc // the commands whose processes hold a filled entry, by their first process
+	sessions map[int]proc // and their sessions, by the command
+	holders  []int        // the processes that hold one
+	others   bool         // one of them is no command's
+	names    []string     // the filled entries
+}
+
+// commandOf is p's session and the command of it that p belongs to: the
+// session's child that leads its own process group. ok is false for a process
+// of no session, and for the session itself and what shares its group.
+func commandOf(all map[int]proc, set sessionSet, p proc) (session, command proc, ok bool) {
+	if set.isPi(p) {
+		return p, p, false
+	}
+	for seen := map[int]bool{}; !seen[p.PID]; {
+		seen[p.PID] = true
+		parent, found := all[p.PPID]
+		if !found {
+			break
+		}
+		if set.isPi(parent) {
+			return parent, p, p.PGRP != parent.PGRP
+		}
+		p = parent
+	}
+	return proc{}, proc{}, false
+}
+
+// holdersOf finds who holds the entries of pl that grew since s's last look.
+func (m *Model) holdersOf(pl fillPlace, s *spot, l look, all map[int]proc) holding {
+	h := holding{commands: map[int]proc{}, sessions: map[int]proc{}}
+	filled, entries := map[string]bool{}, map[string]amount{}
+	for _, e := range pl.entries {
+		a := amount{pl.now.at, e.bytes, e.files}
+		entries[e.name] = a
+		before, known := s.entries[e.name]
+		if known && a.grewBy(before, entryBytes, entryFiles) || !known && !s.lookedAt.IsZero() && e.mod.After(s.lookedAt) {
+			filled[e.name] = true
+		}
+	}
+	s.entries, s.lookedAt = entries, pl.now.at
+	warned := m.runs.Warned[pl.key]
+	for _, p := range l.table {
+		var names []string
+		for _, n := range p.holds(pl.dir) {
+			if filled[n] {
+				names = append(names, n)
+			}
+		}
+		if len(names) == 0 {
+			continue
+		}
+		h.holders = append(h.holders, p.PID)
+		for _, n := range names {
+			if !slices.Contains(h.names, n) {
+				h.names = append(h.names, n)
+			}
+		}
+		// one that left its parent is still the warned command's
+		if warned != nil && warned.Tree[p.PID] == p.Start {
+			if root, ok := all[warned.PID]; ok {
+				p = root
+			} else {
+				h.commands[warned.PID], h.sessions[warned.PID] = p, all[warned.Session]
+				continue
+			}
+		}
+		session, command, ok := commandOf(all, l.set, p)
+		if !ok {
+			h.others = true
+			continue
+		}
+		h.commands[command.PID], h.sessions[command.PID] = command, session
+	}
+	// a session folder nobody is seen filling: its owner's command, when it has one only
+	if pl.key != "" && len(h.holders) == 0 {
+		for _, f := range l.set.folders {
+			owner, ok := all[f.PID]
+			if filepath.Base(f.Path) != pl.key || !ok || owner.Start != f.Started {
+				continue
+			}
+			var own []proc
+			for _, p := range l.table {
+				if p.PPID == owner.PID && p.PGRP != owner.PGRP {
+					own = append(own, p)
+				}
+			}
+			if len(own) == 1 {
+				h.commands[own[0].PID], h.sessions[own[0].PID] = own[0], owner
+				h.names = []string{pl.key}
+			}
+		}
+	}
+	return h
+}
+
+// grow adds to tree the processes of l that the command pid started: its
+// descendants, those of its process group, and theirs.
+func grow(table []proc, pid int, tree map[int]string) {
+	alive := func(p proc) bool { s, ok := tree[p.PID]; return ok && s == p.Start }
+	all := byPID(table)
+	// pid is another process's now: neither it nor its group is the command's
+	root, running := all[pid]
+	reused := running && tree[pid] != "" && tree[pid] != root.Start
+	for again := true; again; {
+		again = false
+		for _, p := range table {
+			if alive(p) {
+				continue
+			}
+			parent, ok := all[p.PPID]
+			if ok && alive(parent) || !reused && (p.PID == pid || p.PGRP == pid) {
+				tree[p.PID], again = p.Start, true
+			}
+		}
+	}
+}
+
+// targets are the processes of tree that may be stopped. A session, a wizard,
+// herdr and a board may not, nor what they started, nor what runs them. kept
+// says what is in the way.
+func targets(table []proc, set sessionSet, tree map[int]string) (out []proc, kept string) {
+	all := byPID(table)
+	in := func(p proc) bool { s, ok := tree[p.PID]; return ok && s == p.Start }
+	protected := map[int]bool{}
+	for _, p := range table {
+		if !in(p) {
+			continue
+		}
+		why := ""
+		switch {
+		case slices.ContainsFunc(p.Argv, func(a string) bool { return strings.HasSuffix(a, wizardStep) }):
+			why = "a wizard's step"
+		case set.isPi(p):
+			why = "a session"
+		case p.PID == os.Getpid() || p.Comm == "tingfinn" || p.Comm == "herdr":
+			why = "the board or herdr"
+		default:
+			continue
+		}
+		kept = why
+		for q, seen := p, map[int]bool{}; in(q) && !seen[q.PID]; q = all[q.PPID] {
+			seen[q.PID], protected[q.PID] = true, true
+		}
+		below := map[int]string{p.PID: p.Start}
+		grow(table, p.PID, below)
+		for pid := range below {
+			protected[pid] = true
+		}
+	}
+	for _, p := range table {
+		if in(p) && !protected[p.PID] {
+			out = append(out, p)
+		}
+	}
+	return out, kept
+}
+
+// judgePlace warns, stops or tells for one place.
+func (m *Model) judgePlace(pl fillPlace, s *spot, l look, all map[int]proc) tea.Cmd {
+	now, growing := pl.now.at, s.growing(pl.now)
+	h := m.holdersOf(pl, s, l, all)
+	if !growing && !s.quietSince.IsZero() && now.Sub(s.quietSince) >= warnFor {
+		delete(m.runs.Told, pl.key)
+	}
+	var command, session proc
+	clear := len(h.commands) == 1 && !h.others
+	if clear {
+		for pid, c := range h.commands {
+			command, session = c, h.sessions[pid]
+			command.PID = pid
+		}
+	}
+	w := m.runs.Warned[pl.key]
+	if w != nil {
+		grow(l.table, w.PID, w.Tree)
+		running := slices.ContainsFunc(l.table, func(p proc) bool { start, ok := w.Tree[p.PID]; return ok && start == p.Start })
+		due := now.Sub(w.At) >= warnFor
+		switch {
+		case !running || clear && command.PID != w.PID:
+			delete(m.runs.Warned, pl.key)
+		case !growing:
+			if due && len(s.samples) > 1 {
+				delete(m.runs.Warned, pl.key)
+			}
+		case (pl.full || due) && clear:
+			why := "the space was still growing two minutes after the warning"
+			if pl.full {
+				why = fmt.Sprintf("%s reached %d%%", pl.dir, tmpRed)
+			}
+			return m.stop(pl, h, w, l, why)
+		}
+		return nil
+	}
+	if !growing {
+		return nil
+	}
+	if !clear {
+		if now.Sub(s.growingSince) < unclearFor || now.Sub(m.runs.Stopped[pl.key]) < warnFor {
+			return nil
+		}
+		return m.tellOnce(pl, l, "it is not clear which command fills it, so nothing is stopped")
+	}
+	w = &warning{Cmd: commandLine(command), PID: command.PID, Session: session.PID, SessionStart: session.Start, At: now, Tree: map[int]string{}}
+	grow(l.table, w.PID, w.Tree)
+	free, kept := targets(l.table, l.set, w.Tree)
+	herrNilsson := strings.HasPrefix(l.set.label(session.PID, session.Start), "herr-nilsson")
+	mayStop := func(pid int) bool { return slices.ContainsFunc(free, func(p proc) bool { return p.PID == pid }) }
+	if herrNilsson || len(free) == 0 || len(h.holders) > 0 && !slices.ContainsFunc(h.holders, mayStop) {
+		if herrNilsson {
+			kept = "herr-nilsson's"
+		}
+		return m.tellOnce(pl, l, fmt.Sprintf("`%s` (session %s) fills it, but it is %s; nothing is stopped",
+			w.Cmd, l.set.label(session.PID, session.Start), kept))
+	}
+	if pl.full {
+		return m.stop(pl, h, w, l, fmt.Sprintf("%s reached %d%%", pl.dir, tmpRed))
+	}
+	m.runs.Warned[pl.key] = w
+	at := now.Add(warnFor).Format("15:04:05")
+	what := m.filling(pl, h.names)
+	limit := ""
+	if pl.key == "" {
+		limit = fmt.Sprintf(", and at once if %s reaches %d%%", pl.dir, tmpRed)
+	}
+	return m.send(l, session,
+		fmt.Sprintf("urgent: your command `%s` fills %s. It is stopped at %s if the space still grows%s. Stop it, or remove what it writes.", w.Cmd, what, at, limit),
+		fmt.Sprintf("warned: `%s` (session %s) fills %s; it is stopped at %s if still growing", w.Cmd, l.set.label(session.PID, session.Start), what, at))
+}
+
+// commandLine is the command as a message names it.
+func commandLine(p proc) string {
+	s := oneLine(strings.Join(p.Argv, " "))
+	if s == "" {
+		s = p.Comm
+	}
+	if r := []rune(s); len(r) > 120 {
+		s = string(r[:120]) + "…"
+	}
+	return s
+}
+
+// filling says which place is filled, how full it is and by what.
+func (m *Model) filling(pl fillPlace, names []string) string {
+	groups := map[string]uint64{}
+	for _, e := range pl.entries {
+		if slices.Contains(names, e.name) {
+			groups[nameGroup(e.name)] += e.bytes
+		}
+	}
+	var parts []string
+	for _, k := range slices.Sorted(maps.Keys(groups)) {
+		parts = append(parts, k+" "+size(groups[k]))
+	}
+	if pl.key != "" {
+		return fmt.Sprintf("the session folder %s, which holds %s", pl.dir, size(pl.now.bytes))
+	}
+	return fmt.Sprintf("%s, %d%% full (%s)", pl.dir, m.tmp.pct(), strings.Join(parts, ", "))
+}
+
+// tellOnce tells herr-nilsson, once, why nothing is stopped, with what is known
+// of what fills the place.
+func (m *Model) tellOnce(pl fillPlace, l look, why string) tea.Cmd {
+	if !m.runs.Told[pl.key].IsZero() {
+		return nil
+	}
+	m.runs.Told[pl.key] = pl.now.at
+	_, tell := m.nilssonTeller()
+	measure, set, table, pct := m.measureTmp, l.set, l.table, m.tmp.pct()
+	return func() tea.Msg {
+		var what string
+		if pl.key == "" {
+			entries, _ := measure(pl.dir, nil)
+			what = fmt.Sprintf("%s is %d%% full and growing; %s", pl.dir, pct, groupList(entries, pl.now.at, holderSessions(pl.dir, table, set)))
+		} else {
+			what = fmt.Sprintf("the session folder %s holds %s and is growing", pl.dir, size(pl.now.bytes))
+		}
+		err := sayNilsson(tell, what+": "+why)
+		if err == nil {
+			return nil
+		}
+		return applyMsg(func(m *Model) tea.Cmd {
+			delete(m.runs.Told, pl.key)
+			m.saveRunaways()
+			m.setStatus(oneLine(err.Error()), true)
+			return nil
+		})
+	}
+}
+
+// sayNilsson sends text to herr-nilsson.
+func sayNilsson(tell func(context.Context, string) error, text string) error {
+	cx, cancel := ctx()
+	defer cancel()
+	return tell(cx, "from tingfinn: "+text)
+}
+
+// tellSession drops text in the session's mailbox: its own, or, as ci-watch.sh
+// does, its pane's ci- box. A session with neither is not told.
+func tellSession(st sessionState, text string) error {
+	name := st.Name
+	if name == "" {
+		if st.Pane == "" {
+			return fmt.Errorf("the session has no mailbox")
+		}
+		name = "ci-" + strings.Map(func(r rune) rune {
+			if r == '_' || r == '-' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+				return r
+			}
+			return '_'
+		}, st.Pane)
+		dir := filepath.Join(nilsson.MailRoot(), name)
+		for _, d := range []string{"tmp", "new", "cur"} {
+			if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
+				return err
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, "pane"), []byte(st.Pane+"\n"), 0o600); err != nil {
+			return err
+		}
+	}
+	delivered, err := nilsson.Send(name, "from tingfinn: "+text)
+	if err == nil && !delivered {
+		err = fmt.Errorf("%s has no mailbox", name)
+	}
+	return err
+}
+
+// mailRunaway sends the session and herr-nilsson their texts.
+func mailRunaway(tell func(context.Context, string) error, st sessionState, toSession, toNilsson string) tea.Msg {
+	if err := tellSession(st, toSession); err != nil {
+		toNilsson += fmt.Sprintf(" (the session could not be told: %s)", oneLine(err.Error()))
+	}
+	if err := sayNilsson(tell, toNilsson); err != nil {
+		return statusMsg{err: err}
+	}
+	return nil
+}
+
+// send mails a warning.
+func (m *Model) send(l look, session proc, toSession, toNilsson string) tea.Cmd {
+	_, tell := m.nilssonTeller()
+	st, _ := l.set.state(session)
+	return func() tea.Msg { return mailRunaway(tell, st, toSession, toNilsson) }
+}
+
+// stop stops the command w: SIGTERM, then SIGKILL for what is left after
+// killGrace. A pid is signalled only while it is the process that was seen.
+func (m *Model) stop(pl fillPlace, h holding, w *warning, l look, why string) tea.Cmd {
+	delete(m.runs.Warned, pl.key)
+	m.runs.Stopped[pl.key] = pl.now.at
+	free, _ := targets(l.table, l.set, w.Tree)
+	session := byPID(l.table)[w.Session]
+	st, _ := l.set.state(session)
+	label := l.set.label(w.Session, w.SessionStart)
+	what := m.filling(pl, h.names)
+	_, tell := m.nilssonTeller()
+	started, kill, sleep, procs, tree := m.started, m.kill, m.sleep, m.procs, maps.Clone(w.Tree)
+	signal := func(ps []proc, sig syscall.Signal) {
+		for _, p := range ps {
+			if started(p.PID) == p.Start {
+				kill(p.PID, sig)
+			}
+		}
+	}
+	return func() tea.Msg {
+		signal(free, syscall.SIGTERM)
+		sleep(killGrace)
+		table := procs()
+		grow(table, w.PID, tree) // and what it started meanwhile
+		left, _ := targets(table, l.set, tree)
+		signal(left, syscall.SIGKILL)
+		return mailRunaway(tell, st,
+			fmt.Sprintf("urgent: stopped `%s` and the processes it started: it filled %s, and %s; your code is not the reason it was stopped, the machine was running out of space. Remove what it wrote before you run it again.", w.Cmd, what, why),
+			fmt.Sprintf("stopped `%s` (session %s): it filled %s, and %s", w.Cmd, label, what, why))
+	}
+}

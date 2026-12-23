@@ -45,6 +45,10 @@ _Avoid_: Pin, bump
 That an issue's change has been carried out on a live system, in staging or prod, and recorded. A merged or closed issue is not applied by that.
 _Avoid_: Deployed, rolled out
 
+**Runaway command**:
+A session's command that fills the temp directory (from 80%) or its session's folder (from 50 GB) and still writes. Its session is warned and it is stopped; the session never is.
+_Avoid_: Rogue process, leak
+
 **Lock**:
 A named right to change something alone, such as a live system. One spec holds it until its pull request is merged or closed.
 _Avoid_: Reservation, freeze
