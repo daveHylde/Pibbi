@@ -3,7 +3,7 @@
 Start nothing, no CI, ready gate or merge, until herr-nilsson mails.
 
 - All tickets (#560, #561, #621, #562, #563) are merged here; PR #625 is ready for review; its body is in `pr-body.md`.
-- CI run 51343778449 on 9f9d6c0 failed in all three jobs: look into it first.
+- CI run 51343778449 on 9f9d6c0 was cancelled from the daveHylde account, not failed: CI has not judged this branch yet.
 - `verify_gate` was cut off at 10 minutes with no failure; not rerun, by standing order. The one reviewer was stopped before it finished.
 
 ## Findings so far
@@ -18,4 +18,4 @@ Not concluded by the reviewer: withdrawal, Go with a note, Later, secret leaks, 
 
 ## Next
 
-CI failure; reproduce 2 to 4 with tests; fix all in one `Implementer`; merge `origin/main`; one reviewer on the parts not concluded and the fixes; delete this directory; CI green; ready gate.
+Reproduce 2 to 4 with tests; fix all in one `Implementer`; merge `origin/main`; one reviewer on the parts not concluded and the fixes; delete this directory; CI green; ready gate.
