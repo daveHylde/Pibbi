@@ -198,6 +198,15 @@ describe("forge run on Gitea", { skip: noDocker, timeout: 15 * 60_000 }, () => {
 		assert.match(fails("run", "view", String(broken.databaseId), "--log-failed"), /no job/);
 	});
 
+	test("pr checks --watch returns when the checks are done, and takes its options only with it", async () => {
+		const { sha, pr } = await feature("fine-watched");
+		await until("the run shows", () => list("--commit", sha), (runs) => runs.length > 0);
+		assert.match(forge("pr", "checks", pr, "--watch", "--interval", "1"), /pass/);
+		assert.match(fails("pr", "checks", pr, "--fail-fast"), /need --watch/);
+		assert.match(fails("pr", "checks", pr, "--watch", "--json", "bucket"), /does not go with --watch/);
+		assert.match(fails("pr", "checks", pr, "--watch", "--interval", "0"), /not a positive number/);
+	});
+
 	test("what is not covered on Gitea is said", () => {
 		assert.match(fails("run", "watch", "1"), /not covered on Gitea/);
 		assert.match(fails("run", "list", "--workflow", "checks.yml"), /not covered on Gitea/);
