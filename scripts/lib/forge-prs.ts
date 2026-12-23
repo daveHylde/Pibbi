@@ -1,5 +1,5 @@
 /**
- * `forge pr …`, `forge repo view`, `forge api zen` and the branch tip `forge api` call on Gitea. A draft is a `WIP:` title; auto-merge is "merge when
+ * `forge pr …`, `forge repo view`, `forge api zen` and the branch tip and branch list `forge api` calls on Gitea. A draft is a `WIP:` title; auto-merge is "merge when
  * checks succeed", which only the timeline shows; Gitea has no thread object, so a thread is one review's comments on a
  * line, resolved on its first.
  *
@@ -564,6 +564,20 @@ export const prCommands: Record<string, Command> = {
 		args: 1,
 		options: { jq: { short: "q" } },
 		run: ({ api, repo, args: [name], options }) => printJson({ ref: `refs/heads/${name}`, object: { sha: tip(api, repo, name) } }, options.jq),
+	},
+	// The branches under a prefix, as the work order asks for them. GitHub answers none as [], Gitea as 404.
+	"api repos/{owner}/{repo}/git/matching-refs/heads/": {
+		args: 1,
+		options: { jq: { short: "q" } },
+		run({ api, repo, args: [prefix], options }) {
+			let refs: any[] = [];
+			try {
+				refs = api.request("GET", `/repos/${repo}/git/refs/heads/${prefix.split("/").map(encodeURIComponent).join("/")}`);
+			} catch (error) {
+				if (!(error instanceof HttpError && error.status === 404)) throw error;
+			}
+			printJson(refs.map((r) => ({ ref: r.ref, object: { sha: r.object.sha } })), options.jq);
+		},
 	},
 	// The reachability check of the instruction texts.
 	"api zen": { args: 0, options: {}, run: ({ api }) => console.log(`Gitea ${api.request("GET", "/version").version} answers`) },

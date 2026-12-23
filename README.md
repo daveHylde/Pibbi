@@ -1661,8 +1661,9 @@ an option or a `--json` field, fails and names itself.
 
 CI on Gitea is its Actions: `run list` (`--commit`, `--branch`), `run view`
 (`--log-failed`), `run rerun` (`--failed`), `run cancel`, `pr checks --watch`
-(`--fail-fast`, `--interval`) and the one `api` path for a branch's tip,
-`repos/{owner}/{repo}/git/ref/heads/<branch>`. `ci-watch.sh` and the merge
+(`--fail-fast`, `--interval`) and the two `api` paths for a branch's tip and the
+branches under a prefix, `repos/{owner}/{repo}/git/ref/heads/<branch>` and
+`…/git/matching-refs/heads/<prefix>`. `ci-watch.sh` and the merge
 train's `ci-green.sh` call `forge`, so both work there.
 
 Three commands are `forge`'s own, on both forges, since GitHub offers them only
@@ -1692,6 +1693,14 @@ for every one), `pr reply <id> --body` and `pr resolve <id>`. It differs from `g
 
 The verify gate reads the branch's spec and tickets through `forge`, and
 `/setup-matt-pocock-skills` offers Gitea for a remote with a tea login.
+
+The work order, slots, slot line and named locks (`scripts/slots.ts`) work on
+both forges, and share the machine's slots and locks between them. There a
+GitHub repo is `owner/name`, and a Gitea repo `host[:port]/owner/name` with the
+login's web host, so two of one owner and name stay apart: give `--repo` that
+form for a Gitea repo, since a bare `owner/name` is GitHub's. Its standing
+orders are `herr-nilsson/<the same, with _ for />.orders.md`. The dispatcher and
+tingfinn do not work there yet.
 
 ## Skills
 

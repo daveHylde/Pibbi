@@ -151,8 +151,6 @@ case "$*" in "pr list "*) echo '[]' ;; "issue view "*) echo '{"state":"OPEN"}' ;
 		const result = order();
 		assert.equal(found(result.order, orphan).priority, "High");
 		assert.equal(found(result.waiting, waits).reason, `blocked by ${new URL(gitea.url).host}/tester/other#1`);
-		forge(["issue", "close", String(orphan)]);
-		forge(["issue", "close", String(waits)]);
 	});
 
 	test("a spec branch shows its spec as started until its pull request is closed", async () => {
@@ -208,6 +206,17 @@ case "$*" in "pr list "*) echo '[]' ;; "issue view "*) echo '{"state":"OPEN"}' ;
 		assert.equal(high.turn(), "next 1");
 		low.leave();
 		high.leave();
+
+		// And one count of spec slots, claimed from a checkout of each.
+		const one = path.join(dir, "one-spec.json");
+		fs.writeFileSync(one, JSON.stringify({ spec: 1, agent: 8, heavy: 1, unfinishedSpecs: 20 }));
+		const there = { SLOTS_MACHINE_FILE: one, XDG_STATE_HOME: path.join(dir, "one-spec") };
+		assert.equal(ok(["claim", "spec", "--spec", String(ids.spec)], app, there), "");
+		const refused = slots(["claim", "spec", "--spec", "1"], hub, there);
+		assert.equal(refused.status, 3, refused.stderr);
+		assert.match(refused.stderr, /tester\/app#1 waits: no free spec slot/);
+		ok(["release", "spec", "--spec", String(ids.spec)], app, there);
+		ok(["claim", "spec", "--spec", "1"], hub, there);
 	});
 
 	test("a named lock is held until its spec's pull request is merged or closed", async () => {

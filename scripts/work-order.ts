@@ -1,25 +1,27 @@
 #!/usr/bin/env -S node --experimental-strip-types
 /**
  * The order of all of a repo's work (spec #437, ticket #439): `orderWork` calculates it, `readWork` and `readOrders` get
- * it the facts, and run as a command it prints it. It only reads GitHub and starts nothing; an `order` that reads it
- * also removes the marks of started items.
+ * it the facts, and run as a command it prints it. It only reads the repo's forge and starts nothing; an `order` that reads
+ * it also removes the marks of started items.
  *
  *   work-order.ts [order] [--repo <owner/name>] [--json] [--cached]
  *                                                            --cached: from the stored work when it is under 6 minutes
- *                                                            old, without reading GitHub for it (whether a held named
+ *                                                            old, without reading the forge for it (whether a held named
  *                                                            lock is released is still looked up there every time)
  *   work-order.ts next <issue> [--repo <owner/name>]        puts it first until it starts; refused once started
  *   work-order.ts unnext <issue> [--repo <owner/name>]
- *   work-order.ts pause [--repo <owner/name>]               "paused: <why>" under a pause line, else nothing; reads no GitHub
+ *   work-order.ts pause [--repo <owner/name>]               "paused: <why>" under a pause line, else nothing; reads no forge
  *
- * The repo is the checkout's origin unless named. Marks are in ${XDG_STATE_HOME:-~/.local/state}/pibbi/next.json;
+ * The repo is the checkout's origin unless named: `owner/name` on GitHub, `host[:port]/owner/name` on Gitea (read by
+ * lib/forge-work.ts), so that one owner and name on both are two repos. Marks are in ${XDG_STATE_HOME:-~/.local/state}/pibbi/next.json;
  * holds and the pause are the `- hold-spec:` and `- pause:` lines of herr-nilsson's standing orders. Work that needs a
  * named lock another spec holds waits (named-locks.ts). `slots.ts` hands its order, next and unnext here. At the limit on
  * unfinished specs (spec-slots.ts) new work waits, unless it is Urgent or unblocks a started spec.
  *
  * An issue's Priority is its issue field named Priority, else the Priority field of its item on the board: the repo's
- * lowest-numbered open linked project (a user-owned repo has no issue fields). A repo with neither needs none.
- * Exit 1: GitHub or
+ * lowest-numbered open linked project (a user-owned repo has no issue fields). A repo with neither needs none. On Gitea
+ * it is a label `priority:…`.
+ * Exit 1: the forge or
  * a file could not be read whole, and no order is printed (a caller falls back to first come, first served); 2: usage.
  *
  * A parent is a spec when it is open and either labelled ready-for-agent (/to-spec labels every spec so) or started
@@ -31,6 +33,10 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
+import { hostnames, isGitHub, onGitea, parseUrl, REPO_NAME } from "./lib/forge-address.ts";
+import { giteaRepo } from "./lib/forge-gitea.ts";
+import { runForge } from "./lib/forge-run.ts";
+import { readGiteaStarted, readGiteaWork } from "./lib/forge-work.ts";
 import { locked } from "./lock.ts";
 import { blockingHolds, heldLocks, holdText, type Lock, lockNames } from "./named-locks.ts";
 import { REFRESH, remember, storedWork } from "./slot-line.ts";
@@ -286,7 +292,7 @@ export function dropMark(file: string, repo: string, ...issues: number[]): boole
 /** herr-nilsson's standing orders for the repo, as dispatch.sh reads them. */
 export function readOrders(repo: string): { holds: Hold[]; pause: string | null } {
 	const agent = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi/agent");
-	const text = readIfThere(join(agent, "herr-nilsson", `${repo.replace("/", "_")}.orders.md`)) ?? "";
+	const text = readIfThere(join(agent, "herr-nilsson", `${repo.replaceAll("/", "_")}.orders.md`)) ?? "";
 	const holds = [...text.matchAll(/^[-*] *hold-spec: *#?(\d+)(?!\d)(.*)$/gm)].map((m) => ({ issue: Number(m[1]), why: m[2].trim() }));
 	const pause = /^[-*] *pause:(.*)$/m.exec(text);
 	return { holds, pause: pause ? pause[1].trim() : null };
@@ -338,11 +344,7 @@ function whole<T>(list: List<T>): T[] {
 /** Every page's repository object, or a throw. */
 function pages<R>(repo: string, query: string, connection: (r: R) => Page<unknown>): R[] {
 	const [owner, name] = repo.split("/");
-	const gh = spawnSync("gh", ["api", "graphql", "--paginate", "--slurp", "-F", `owner=${owner}`, "-F", `name=${name}`, "-f", `query=${query}`], {
-		encoding: "utf8",
-		maxBuffer: 64 * 1024 * 1024,
-		timeout: 120_000,
-	});
+	const gh = runForge(["api", "graphql", "--paginate", "--slurp", "-F", `owner=${owner}`, "-F", `name=${name}`, "-f", `query=${query}`], { timeout: 120_000 });
 	const failed = (why: string) => new Error(`could not read ${repo} from GitHub: ${why}`);
 	if (gh.status !== 0) throw failed(gh.error?.message ?? gh.stderr.trim());
 	try {
@@ -383,14 +385,16 @@ const names = (labels: Labels) => whole(labels).map((l) => l.name);
 
 /** The issues a spec/<n>-… branch shows as started. */
 function readStarted(repo: string): Set<number> {
+	if (onGitea(repo)) return readGiteaStarted(repo);
 	const branches = pages<{ refs: Page<BranchNode> }>(repo, BRANCHES, (r) => r.refs).flatMap((r) => r.refs.nodes);
 	return new Set(
 		branches.filter((b) => b.all.totalCount === 0 || b.open.totalCount > 0).map((b) => Number(/^spec\/(\d+)-/.exec(b.name)?.[1])),
 	);
 }
 
-/** The repo's open issues, in two paginated queries: the issues, and the spec branches with their pull requests. */
+/** The repo's open issues; on GitHub in two paginated queries: the issues, and the spec branches with their pull requests. */
 export function readWork(repo: string): { repo: string; priorityField: boolean; issues: Issue[] } {
+	if (onGitea(repo)) return readGiteaWork(repo);
 	type Repo = { nameWithOwner: string; issueFields: { nodes: { name?: string }[] }; projectsV2: List<Project | null>; issues: Page<IssueNode> };
 	const read = pages<Repo>(repo, ISSUES, (r) => r.issues);
 	const started = readStarted(repo);
@@ -424,7 +428,13 @@ export function readWork(repo: string): { repo: string; priorityField: boolean; 
 
 export function originRepo(cwd?: string, env = process.env): string {
 	const git = spawnSync("git", ["remote", "get-url", "origin"], { cwd, env, encoding: "utf8", timeout: 2000 });
-	const repo = /[:/]([^/:]+\/[^/]+?)(\.git)?$/.exec(git.stdout?.trim() ?? "")?.[1];
+	const url = git.stdout?.trim() ?? "";
+	const address = parseUrl(url);
+	if (address && !isGitHub(address.hostname)) {
+		const names = hostnames(address); // an SSH host may be an alias of github.com
+		if (!names.some(isGitHub)) return giteaRepo(address, names);
+	}
+	const repo = /[:/]([^/:]+\/[^/]+?)(\.git)?$/.exec(url)?.[1];
 	if (!repo) throw new Error("no origin remote here: name the repo with --repo <owner/name>");
 	return repo;
 }
@@ -437,7 +447,7 @@ function print(repo: string, { order, waiting, circles }: WorkOrder) {
 	console.log(out.join("\n"));
 }
 
-/** Reads the repo's work from GitHub, keeps it, and drops the marks of what has started. */
+/** Reads the repo's work from its forge, keeps it, and drops the marks of what has started. */
 function readFresh(repo: string) {
 	const work = readWork(repo);
 	try {
@@ -464,7 +474,7 @@ export function main(args: string[]): number {
 	const [command = "order", target, ...extra] = rest.filter((a) => a !== "--json" && a !== "--cached");
 	const issue = Number(/^#?([1-9]\d*)$/.exec(target ?? "")?.[1]);
 	const usable = command === "order" ? target === undefined : command === "pause" ? target === undefined && !json : (command === "next" || command === "unnext") && issue > 0 && !json;
-	if (!usable || (cached && command !== "order") || extra.length || (at >= 0 && !/^[\w.-]+\/[\w.-]+$/.test(named ?? ""))) {
+	if (!usable || (cached && command !== "order") || extra.length || (at >= 0 && !REPO_NAME.test(named ?? ""))) {
 		console.error("usage: work-order.ts [order] [--json] [--cached] | next <issue> | unnext <issue> | pause, each with [--repo <owner/name>]");
 		return 2;
 	}
@@ -480,7 +490,7 @@ export function main(args: string[]): number {
 		} else if (command === "unnext") {
 			console.log(dropMark(marksFile(), repo, issue) ? `#${issue} of ${repo} is no longer next` : `#${issue} of ${repo} was not marked next`);
 		} else {
-			// What is stored keeps its marks: it may show as started what no longer is, and `next` asks GitHub itself.
+			// What is stored keeps its marks: it may show as started what no longer is, and `next` asks the forge itself.
 			const stored = cached ? storedWork(repo) : undefined;
 			const work = stored && Date.now() >= stored.at && Date.now() - stored.at < REFRESH ? stored.work : readFresh(repo);
 			const used = unfinishedSpecs();
